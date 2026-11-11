@@ -338,9 +338,7 @@ def cmd_take(a):
 
         def has_work(tag):
             if tag not in waiting:
-                r = subprocess.run(["git", "-C", REPO, "rev-list", "--count", "origin/master..port-%s" % tag],
-                                   capture_output=True, text=True)
-                waiting[tag] = r.returncode == 0 and r.stdout.strip() not in ("", "0")
+                waiting[tag] = unmerged(tag) > 0
             return waiting[tag]
 
         for f, t in list(q.items()):
@@ -383,15 +381,21 @@ def cmd_take(a):
     print("%s: %d functions, %d differences in %s" % (a.tag, len(take), sum(len(by_fn[f]) for f in take), path))
 
 
+def unmerged(tag):
+    """How many of port-<tag>'s commits have no patch-equal commit on origin/master (`git cherry`: the gate cherry-picks,
+    so a pushed commit has another hash). 0 when the branch is gone."""
+    r = subprocess.run(["git", "-C", REPO, "cherry", "origin/master", "port-%s" % tag], capture_output=True, text=True)
+    return sum(1 for line in r.stdout.splitlines() if line.startswith("+")) if r.returncode == 0 else 0
+
+
 def cmd_release(a):
     """A porter's takings given back after its batch is on master: the functions leave the queue. Refused while the tag's
     branch has commits not on master, since its ported functions would be handed out again before their citations land
     (2026-11-10: releasing a READY batch's tag gave its ports to the next porter, which redid them)."""
-    r = subprocess.run(["git", "-C", REPO, "rev-list", "--count", "origin/master..port-%s" % a.tag],
-                       capture_output=True, text=True)
-    if not a.force and r.returncode == 0 and r.stdout.strip() not in ("", "0"):
-        sys.exit("%s: port-%s has %s commits not on master; release after its batch is pushed (or --force for work "
-                 "that was abandoned)" % (a.tag, a.tag, r.stdout.strip()))
+    n = unmerged(a.tag)
+    if not a.force and n:
+        sys.exit("%s: port-%s has %d commits not on master; release after its batch is pushed (or --force for work "
+                 "that was abandoned)" % (a.tag, a.tag, n))
     with Lock():
         q = queue_load()
         gone = [f for f, t in q.items() if t["tag"] == a.tag]
