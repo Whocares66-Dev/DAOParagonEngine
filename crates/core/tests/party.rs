@@ -530,6 +530,62 @@ fn set_selection_0x006368f0_sends_the_training_mode_its_select_another_event() {
             .collect::<Vec<_>>(),
         [(other, vec![2])]
     );
+
+/// `CCPlayer::RaiseEntryEvents`: with no module the JZ at 0x0069DAA7 leaves the function, so the dead entrant's DEATH
+/// (0x0069DB27, 0x0069DB35) is not raised either. With a module (0x0069DABD not taken) ENTER is queued.
+#[test]
+fn raise_entry_events_raises_nothing_without_a_module_0x0069daa7() {
+    let (mut w, _) = world();
+    let hero = w.hero();
+    common::set_health(&mut w, hero, 0.0);
+    let module = w.module();
+    paragon_core::raise_entry_events(&mut w, hero);
+    assert!(w.next_due_to().is_some(), "with the module: ENTER");
+    while w.next_due_to().is_some() {}
+    w.destroy(module);
+    paragon_core::raise_entry_events(&mut w, hero);
+    assert!(w.next_due_to().is_none(), "no module, no DEATH");
+}
+
+/// `CCCreature::IsControlled` (0x006A7D30), the term `CanGlow` ORs in: the creature's id equals the one controlled creature's
+/// (the selection's first), `controlled` answers OBJECT_INVALID, the engine's -1, where none is selected.
+#[test]
+fn is_controlled_is_the_one_controlled_creatures_id_0x006a7d30() {
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let other = creature(&mut w, area, 0, [0.0; 3]);
+    paragon_core::select(&mut w, hero, false);
+    let is_controlled = |w: &paragon_core::World, id: u32| id == paragon_core::controlled(w);
+    assert!(is_controlled(&w, hero));
+    assert!(!is_controlled(&w, other));
+    assert_ne!(paragon_core::controlled(&w), other);
+}
+
+/// A move under way retargeted in place (`CCPlayer::IssueMove`, 0x006ADF70): its sub-action's int 0 takes the new start delay
+/// (SetInteger at 0x006AE030) with the new point, so a group move's member whose move is already queued is not left with its old delay.
+#[test]
+fn issue_move_retargets_a_move_under_way_with_the_new_delay_0x006ae030() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    w.add_command(
+        c,
+        CommandData {
+            kind: MOVE_TO_LOCATION,
+            ints: vec![0, 0, 300],
+            ..CommandData::default()
+        },
+    );
+    w.start_next(c);
+    let spot = paragon_core::Location {
+        area,
+        position: [5.0, 0.0, 0.0],
+        facing: 0.0,
+        orientation: None,
+    };
+    paragon_core::issue_move(&mut Functions::new(&mut w), c, spot, true, true, 900);
+    let current = w.get(c).unwrap().current.as_ref().unwrap();
+    assert_eq!(current.ints[MOVE_DELAY], 900);
+    assert_eq!(current.location.as_ref().map(|l| l.position), Some([5.0, 0.0, 0.0]));
 }
 
 /// `CCParty::RebuildBar` 0x00635B60: the bar holds the first four of the active party (the walk stops once four slots are

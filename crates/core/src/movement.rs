@@ -376,6 +376,24 @@ pub fn plain_placement(place: [f32; 3], ground_z: f32) -> [f32; 3] {
 /// 0 or less is EXCLUDE, so no other creature's sweep meets it (0x0069EB60: INCLUDE while the count is above 0).
 pub const INTERACTION_COUNT: &str = "interaction_count";
 
+/// The state key of a creature's manual placement flag (`CCCreature` +0x420): while it is set `ApplyRootMotion` (0x006A3150) places
+/// the creature by a plain `CCObject::SetPosition` ([`plain_placement`]) instead of stepping its controller.
+pub const MANUAL_PLACEMENT: &str = "manual_placement";
+
+/// `CCCreature::DisableControllerCollision` (0x006A0DF0), from the animation event 0x23 (`OnAnimationEvent` 0x006C0BF0, a death
+/// clip's) and from `Fly` (0x007A2B60): `SetControllerInteractionCount(this, 0)` (0x0069EBB0: the count to 0, the controller
+/// EXCLUDEd from every other's sweep, [`INTERACTION_COUNT`]) and the manual placement flag set (0x006A0E02, [`MANUAL_PLACEMENT`]).
+/// The animation base's byte +0xEA, also set to 1, is the host's model's. Nothing for an object that is no creature.
+pub fn disable_controller_collision(world: &mut crate::world::World, creature: u32) {
+    if let Some(o) = world
+        .get_mut(creature)
+        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+    {
+        o.state.insert(INTERACTION_COUNT, 0);
+        o.state.insert(MANUAL_PLACEMENT, 1);
+    }
+}
+
 /// How far from a step's target another creature can be and still be met by the controller's sweep (its fall is
 /// straight down): the most a frame's slide adds (20 m/s for a frame of a tenth of a second), two of the widest capsules
 /// (a bronto's 0.9 m) and the skin, with room to spare.

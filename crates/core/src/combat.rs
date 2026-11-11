@@ -547,6 +547,11 @@ impl Functions<'_> {
                 self.apply_death_effect(o);
             }
             self.clear_perception_list(o);
+            // Unless a SimulateDeath effect is held, slot 0x78 (`SEffectsHolder_OnDeath` 0x006B3620), which ends in
+            // `RefreshTriggerMembership` (0x006B367D): the dead creature is in no region, its EXIT queued in the call.
+            if creature && !self.holds_simulate_death(o) {
+                crate::combat::aoe::refresh_regions(self.world, o);
+            }
         } else {
             self.revive(o, creature, flag);
             if let Some(x) = self.world.get_mut(o)
@@ -567,8 +572,8 @@ impl Functions<'_> {
     /// type 2, matchers 0x00651810 = 2, 0x00695400 = 5, 0x006953E0 = 0); and, unless a SimulateDeath effect is held
     /// (`HasSimulateDeath` 0x0079FD80), `OnRevive` (0x006B3690), whose `UpdateAILevel` tail is run here (the dead level was
     /// one lower, 0x007C49B0). Its look-at (`LookAt::Enable` 0x006CAB00, ID 15120), obstacle and physics controller are the host's, from state.
-    /// Not here: `RefreshTriggerMembership` (0x006B2F70), which the host's trigger pass derives from position and health
-    /// each frame (aoe.rs `creatures_moved`).
+    /// `RefreshTriggerMembership` (0x006B2F70) is called at 0x006BC5E4, after the dead time and the party's tracking and before
+    /// the innate effects: the revived creature's regions found in the call.
     fn revive(&mut self, o: u32, creature: bool, flag: bool) {
         if !creature {
             if flag {
@@ -583,6 +588,7 @@ impl Functions<'_> {
         if let Some(x) = self.world.get_mut(o) {
             x.creature.decay.dead_ms = 0.0;
         }
+        crate::combat::aoe::refresh_regions(self.world, o);
         let innate: Vec<i32> = self.world.get(o).map_or(Vec::new(), |x| {
             x.effects
                 .iter()

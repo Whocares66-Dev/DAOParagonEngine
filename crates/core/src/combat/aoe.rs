@@ -380,6 +380,16 @@ pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
     }
 }
 
+/// A creature's position set (`CCCreature::OnPositionChanged` 0x006B5EF0, called by `CCObject::SetPosition(p, 0)`): where the
+/// second argument is 0 the call at 0x006B610A refreshes the creature's regions inside the call, so a script that reads
+/// `IsInTrigger` straight after `SetPosition` sees the new set and the EXIT and ENTER are queued by then. Nothing for an
+/// object that is no creature.
+pub(crate) fn position_set(world: &mut World, object: u32) {
+    if world.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
+        refresh_regions(world, object);
+    }
+}
+
 /// The creatures' own crossings, each frame: [`enter_regions`] with [`regions_at`] for every creature. The engine diffs
 /// a creature's regions where its position changes (`SetPosition` 0x006B5EF0, every frame it moved), where it goes
 /// active or inactive (0x006B5D90), revives or dies (0x006BC4B0, slot 0x78 0x006B3620), joins or leaves an area or jumps

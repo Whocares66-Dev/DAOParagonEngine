@@ -1013,6 +1013,9 @@ pub struct World {
     /// The creatures a play call has just resumed the look-at of (`CCObject::Play`'s slot 0x114, `CCCreature::ClearByte_0x250`
     /// 0x006A53D0, then `ResumeLookAt` 0x006A0040), drained by the look-at.
     pub look_resumes: Vec<u32>,
+    /// The creatures a pooled creature's reset has played the idle row on (`ResetPooledCreature`'s slot 0xB0 call
+    /// `Play(1, 1.0, -1.0, 1)`, 0x006ABA30): the host plays row 1 on each at the blend code -1.0 and drains the list.
+    pub idle_plays: Vec<u32>,
     /// The animation requests queued on objects (`CCObject` +0x168 and +0x178), by object.
     pub animation_requests: std::collections::HashMap<u32, crate::animation::play::Requests>,
     /// Use-ability commands queued on a creature (the creature, the ability) whose modal check is still to run:
@@ -1153,6 +1156,7 @@ impl Default for World {
             look_at_asked: Vec::new(),
             look_at_disabled: Vec::new(),
             look_resumes: Vec::new(),
+            idle_plays: Vec::new(),
             animation_requests: std::collections::HashMap::new(),
             queued_abilities: Vec::new(),
             instant_visuals: Vec::new(),

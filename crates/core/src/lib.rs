@@ -152,7 +152,8 @@ pub use commands::{
 pub(crate) use creature_update::raise_update_events;
 pub use creature_update::{HEARTBEAT2, ROAM_DIST_EXCEEDED};
 pub use creature_update::{
-    ambient_branch, ambient_idle_row, effect_input_groups, movement_sound_gait, party_byte, should_play_movement_sound,
+    Rustle, ambient_branch, ambient_idle_row, effect_input_groups, movement_sound_gait, party_byte,
+    should_play_movement_sound,
 };
 pub use effects::animation::{
     DEATH_EFFECTS, EFFECT_KNOCKDOWN, EFFECT_PARALYZE, PoseClip, begin_execute_effect, effect_start_row,

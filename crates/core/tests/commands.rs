@@ -211,3 +211,13 @@ fn set_cooldown_0x0066a150_writes_only_an_existing_entry() {
     assert_eq!(set(&mut w, 20, "ring"), [F(5.0)], "an item ability's instance");
     assert_eq!(set(&mut w, 20, "belt"), [F(0.0)], "an item tag with no instance");
 }
+
+/// `CCCreature::SetIsStatue` runs `ClearAllCommands(1, 1)` (PUSH 1 / PUSH 1 / CALL 0x0073C930 at 0x0069F4B3): with
+/// and_static, a static command under way is ended as cleared too.
+#[test]
+fn set_is_statue_ends_a_static_command_under_way_0x0069f4b3() {
+    let (mut w, c) = busy(WAIT, true);
+    paragon_core::set_statue(&mut w, c, true);
+    assert!(w.get(c).unwrap().current.is_none());
+    assert_eq!(completions(&mut w, c), [(WAIT, CLEARED)]);
+}

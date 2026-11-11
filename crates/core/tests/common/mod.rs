@@ -33,11 +33,13 @@ pub fn set_health(w: &mut World, c: u32, health: f32) {
 
 /// A script command run by `caller` with `args`, as a script's ACTION runs it; what it leaves on the stack.
 pub fn call(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
-    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command,
-        args: args.len() as u8,
-    });
+    call_counted(w, caller, command, args, args.len() as u8)
+}
+
+/// [`call`] with the argument count given apart from the cells (a vector is three cells and one argument).
+pub fn call_counted(w: &mut World, caller: u32, command: u16, cells: &[Value], args: u8) -> Vec<Value> {
+    let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action { command, args });
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();

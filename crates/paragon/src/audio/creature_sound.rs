@@ -444,12 +444,10 @@ struct Voice {
     /// clip is the creature's main node at the event [inferred: the exe keys by the clip's name, and the event does not
     /// carry the node].
     attached: Vec<(AnimationNodeIndex, VoiceId)>,
-    /// The walk/run parameter, 0 to 1, and where the creature was.
+    /// The walk/run parameter, 0 to 1.
     gait: f32,
-    was: Option<Vec3>,
-    /// Distance moved since the last rustle in the vegetation, and the next threshold.
-    rustle: f32,
-    rustle_at: f32,
+    /// Where it last rustled in the vegetation and the distance for the next (`CCCreature` +0x9F0 and +0xA00).
+    rustle: Option<paragon_core::Rustle>,
 }
 
 #[derive(Resource, Default)]
@@ -500,14 +498,16 @@ fn game_at(g: &GlobalTransform) -> Vec3 {
     to_game(g.translation())
 }
 
-/// Each creature's gait from its speed (the walk/run parameter ramps over a second), and the
-/// vegetation's rustle as it goes through it (0x006A5510): a one-shot every metre or so where the
-/// ground's high nibble is above 0.
+/// Each creature's gait from its speed (the walk/run parameter ramps over a second), and the vegetation's rustle as it goes
+/// through it (`CCCreature::PlayVegetationSound` 0x006A5510, called from `OnPositionChanged` 0x006B5EF0 and
+/// `UpdateSoundEmitters` 0x006AA4D0, so for every creature at every update with no test of speed or distance to the listener):
+/// a one-shot where the creature is past its threshold from its last rustle (`paragon_core::Rustle`) and the ground's high
+/// nibble is above 0.
 #[allow(clippy::too_many_arguments)]
 fn gait_and_vegetation(
     time: Res<Time>,
     install: Res<Install>,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     grid: Option<Res<crate::movement::walk::Grid>>,
     listener: Res<Listener>,
     mut mixer: ResMut<Mixer>,
@@ -521,30 +521,18 @@ fn gait_and_vegetation(
 ) {
     let _phase = daolib_sys::profile::phase("sys creature_sound::gait_and_vegetation");
     let dt = time.delta_secs();
-    if dt <= 0.0 || !listener.placed {
+    if !listener.placed {
         return;
     }
     for (entity, g, so, walker) in &creatures {
         let at = game_at(g);
         let v = voices.0.entry(entity).or_default();
-        let moved = v.was.map_or(0.0, |w| (at - w).truncate().length());
-        v.was = Some(at);
-        let speed = moved / dt;
-        let moving = speed > 0.3;
         // `UpdateMovementSoundState` (0x006AD8F0) by the mover's state byte (+0xB20): the controller's, 0 for a creature with none.
         let state = walker.map_or(0, crate::world::level::Walker::sound_state);
         v.gait = paragon_core::movement_sound_gait(state, v.gait, dt);
-        if !moving || at.distance(listener.at) > 40.0 {
-            continue;
-        }
-        v.rustle += moved;
-        if v.rustle < v.rustle_at.max(0.8) {
-            continue;
-        }
-        v.rustle = 0.0;
-        v.rustle_at = 0.8 + 0.004 * (crate::audio::soundbank::rand() * 100.0).floor();
-        let veg = surface_byte(grid.as_deref(), at) >> 4;
-        if veg == 0 {
+        let veg = i32::from(surface_byte(grid.as_deref(), at) >> 4); // the high nibble of +0xB6C, 0x006A5510
+        let rustle = v.rustle.get_or_insert_with(paragon_core::Rustle::default);
+        if !rustle.due(at.to_array(), veg) {
             continue;
         }
         let Some(m) = materials(&install.0, &world.0, so.0) else {
@@ -553,7 +541,9 @@ fn gait_and_vegetation(
         if !movement_sound_allowed(&world.0, so.0, &m) {
             continue;
         }
-        if let Some(path) = cell_text(&install.0, "sound_vegetation_type.gda", i32::from(veg), &m.size) {
+        // 0x006A5655: the place and the threshold are renewed whether or not the table has a sound for the row.
+        rustle.rustled(at.to_array(), world.0.random.crt_rand());
+        if let Some(path) = cell_text(&install.0, "sound_vegetation_type.gda", veg, &m.size) {
             let controlled = so.0 == world.0.hero();
             play_event(&mut mixer, &listener, &path, at, !controlled, &[], "vegetation");
         }

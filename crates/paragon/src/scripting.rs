@@ -35,14 +35,14 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use chargen::new_game;
 use commands::{carry_out, carry_out_frame, show_active, stance, test_move};
-use death::{death_hooks, die, fade_corpses};
+use death::{controller_off, death_hooks, die, fade_corpses};
 use install_data::InstallData;
 use paragon_core::World;
 use performer::effects::effect_poses;
 use performer::{
     PlayRow, additive_animations, animation_requests, appear_clips, apply_mode_trees, bound_to_cut, deathblow, evade,
-    fetch_clips, hang_weapons, idle_twitch, lod_bands, mark_named_nodes, move_weapons, place_early, places_to_world,
-    play_rows, scene_fades, start_rows, trace_clips,
+    fetch_clips, hang_weapons, idle_plays, idle_twitch, lod_bands, mark_named_nodes, move_weapons, place_early,
+    places_to_world, play_rows, scene_fades, start_rows, trace_clips,
 };
 use std::sync::Arc;
 
@@ -462,8 +462,10 @@ impl Plugin for ScriptPlugin {
             )
             .add_systems(Update, mark_named_nodes.before(places_to_world))
             .add_systems(Update, start_rows.before(play_rows).after(appear_clips))
+            .add_systems(Update, idle_plays.before(play_rows))
             // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and the physics let go.
             .add_systems(Update, (apply_mode_trees.before(play_rows), death_hooks.after(die)))
+            .add_systems(Update, controller_off.after(die))
             // The combat trees switch where the combat state changes (`SetCombatState`'s enter calls `SetCombatTrees` 0x006A7F30
             // at once, 0x006ABA40), before this frame's commands begin: a move that begins in the frame the state turns would
             // otherwise start under the exploring trees, with a start clip that sets the speed at once (a hurlock's approach, #375).

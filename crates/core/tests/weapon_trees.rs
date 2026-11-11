@@ -431,3 +431,16 @@ fn only_the_equip_events_move_the_hands_0x006aac00() {
     assert!(paragon_core::hand_drawn(w.get(c).unwrap(), true));
     assert_eq!(w.get(c).unwrap().creature.tree_orders, orders);
 }
+
+/// `CAppearance::IsCombatHumanoid`: the `wstring::find` at 0x0069F0D2 is case-sensitive, so a CombatModelTree that spells
+/// `combat_humanoid` in another case names no combat humanoid.
+#[test]
+fn is_combat_humanoid_finds_the_name_with_its_case_0x0069f0d2() {
+    let named = |name: &str| AppearanceTrees {
+        combat_model: name.into(),
+        ..AppearanceTrees::default()
+    };
+    assert!(named("combat_humanoid_look").is_combat_humanoid());
+    assert!(!named("Combat_Humanoid").is_combat_humanoid());
+    assert!(!named("").is_combat_humanoid());
+}

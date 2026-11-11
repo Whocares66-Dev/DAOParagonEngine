@@ -407,6 +407,13 @@ pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, play
             c.ints.push(0);
         }
         c.ints[0] = run.into();
+        // The click's retarget also gives the move sub-action its new start delay, SetInteger(0, delay) (0x006AE030), where the
+        // host reads it ([`MOVE_DELAY`]): a group move's member whose move is not yet under way takes the new delay. (Its
+        // float 0, the distance, has no place in the command here: the new move is queued without one.)
+        if c.ints.len() <= MOVE_DELAY {
+            c.ints.resize(MOVE_DELAY + 1, 0);
+        }
+        c.ints[MOVE_DELAY] = delay_ms;
         c.set_flag(FLAG_RUN, run);
         c.set_flag(FLAG_PLAYER, player);
         // Both retargets set the sub-action's flag 3 (0x006ADF70, 0x00761042): the move update searches afresh.

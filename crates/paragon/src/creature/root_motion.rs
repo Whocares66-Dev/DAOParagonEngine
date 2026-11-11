@@ -341,10 +341,12 @@ fn apply(
             // the ground z, no collision (DAOLib dev/ANIMATION.md, "+0x420, the controller turned off"; COMBAT.md,
             // "CREATURE_SPAWN_DEAD and PHYSICS_DISABLED"). So the corpse is not pushed up a table or out of a wall: Niall's
             // body (cir230ar_tower_level_4, placed dead at (-1.6, -3.4)) lay at z 0.8 to 1.3 and a metre off on the table,
-            // where the game keeps it at its placement. INFERRED (#169): that a corpse killed in a fight is a plain placement
-            // from the start of its die clip (the animation event's time is not read), and that one placed dead takes
-            // UpdateController's no-capsule branch (0x006B6880) as a plain placement too.
-            (true, g, Some(object), walker) if script.0.creature_dead(object.0) => {
+            // where the game keeps it at its placement. A corpse killed in a fight is a plain placement from its die clip's event
+            // 0x23 (`controller_off`, scripting/death.rs: `disable_controller_collision` sets +0x420, 0x006A0E02). One placed
+            // dead builds no capsule (0x006B1ED0 returns early for a dead creature) and `plain_placed` takes it as plainly placed.
+            (true, g, Some(object), walker)
+                if script.0.creature_dead(object.0) && plain_placed(&script.0, object.0) =>
+            {
                 if let Some(mut walker) = walker {
                     walker.facing = facing;
                 }
@@ -391,6 +393,19 @@ fn apply(
         transform.translation = place;
         transform.rotation = Quat::from_rotation_z(facing);
     }
+}
+
+/// Whether a dead creature is placed plainly by its root motion: its manual placement flag is set (`CCCreature` +0x420,
+/// `paragon_core::movement::disable_controller_collision`), or it was placed dead (`CREATURE_SPAWN_DEAD` 1: no capsule built).
+fn plain_placed(world: &paragon_core::World, object: u32) -> bool {
+    world.get(object).is_some_and(|o| {
+        o.state
+            .get(paragon_core::movement::MANUAL_PLACEMENT)
+            .copied()
+            .unwrap_or(0)
+            != 0
+            || o.locals.ints.get(paragon_core::SPAWN_DEAD).copied().unwrap_or(0) == 1
+    })
 }
 
 #[cfg(test)]

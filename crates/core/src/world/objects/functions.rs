@@ -571,6 +571,8 @@ impl Functions<'_> {
                     o.position = p;
                 }
                 self.world.place(o);
+                // `OnPositionChanged` (0x006B5EF0) refreshes the creature's regions at 0x006B610A, inside SetPosition(p, 0).
+                crate::combat::aoe::position_set(self.world, o);
             }
             // GetOrientation 0x00655290: handler (DAOLib dev/script_commands)
             656 => {

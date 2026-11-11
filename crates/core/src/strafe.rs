@@ -13,7 +13,7 @@
 //!   `UpdateStrafeWeights` (0x00A6B9B0) sets the six leaves of the combat movement tree by them: [`weights`].
 
 use crate::vm::functions::Functions;
-use crate::world::{ObjectType, World};
+use crate::world::World;
 
 /// The range a melee creature takes its target as the move target from, beyond both its personal space and the target's (the
 /// float 0x00C021FC).
@@ -36,14 +36,9 @@ fn distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
     (0..3).map(|k| (a[k] - b[k]).powi(2)).sum()
 }
 
-fn normalized(v: [f32; 3]) -> [f32; 3] {
-    let l = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-    if l <= 1e-6 {
-        [0.0; 3]
-    } else {
-        [v[0] / l, v[1] / l, v[2] / l]
-    }
-}
+// `Vector3::Normalized` (0x00451A30, called at 0x006A8514): [`crate::angle::normalized`], which gives (1, 0, 0) for a
+// vector under 1e-3 m long, where the facing test's dot product then takes that vector's x.
+use crate::angle::normalized;
 
 /// The creature's attack target for the move target: `CCCreature::IsWithinCombatApproachRange` (0x006A8380). In combat only;
 /// its attack target (the combat data's +4) must be a creature that still stands; and only a melee fighter (no ranged
@@ -59,12 +54,14 @@ pub fn within_approach_range(
     check_facing: bool,
     has_target: bool,
 ) -> Option<u32> {
-    if combat_state(f.world, me) == 0 {
+    // `IsInCombat` (0x006A83A7) compares the combat state with 1 exactly.
+    if combat_state(f.world, me) != 1 {
         return None;
     }
     let (o, target) = (f.world.get(me)?, f.world.get(me)?.creature.attack_target?);
     let t = f.world.get(target)?;
-    if t.kind != ObjectType::Creature || f.world.creature_dead(target) {
+    // Slot 0x6C of the target's +0x70 (0x006A83D9) is `CCObject::IsActive` (0x00699FA0): active, no deactivation pending.
+    if !t.is_active() {
         return None;
     }
     if crate::combat::attack::ranged_range(f, me).is_some() {
@@ -182,6 +179,7 @@ pub fn weights(st: Strafe) -> [f32; 6] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::ObjectType;
 
     #[test]
     fn moving_toward_the_target_is_forward_with_all_the_weight() {
@@ -275,7 +273,7 @@ mod tests {
 
     /// The gate is per creature, not the controlled one's: an enemy in combat whose attack target is a party member takes it as
     /// its move target as a follower does (0x007A9430 asks it of every mover), and a creature with no attack target, or whose
-    /// target is not a creature that stands, does not.
+    /// target is not active, does not.
     #[test]
     fn any_creature_in_combat_with_a_standing_target_takes_it() {
         let mut w = World::default();
@@ -294,10 +292,9 @@ mod tests {
         let f = Functions::new(&mut w);
         assert_eq!(within_approach_range(&f, foe, [0.9, 0.0, 0.0], true, false), Some(hero));
         drop(f);
-        // A target that is not a creature (a placeable) is not taken.
-        let door = w.add(ObjectType::Placeable, "door", "", area, [1.5, 0.0, 0.0]);
-        w.get_mut(foe).unwrap().creature.attack_target = Some(door);
+        // A target that is not active (0x006A83D9) is not taken.
+        w.get_mut(hero).unwrap().active = false;
         let f = Functions::new(&mut w);
-        assert_eq!(within_approach_range(&f, foe, [1.4, 0.0, 0.0], true, false), None);
+        assert_eq!(within_approach_range(&f, foe, [0.9, 0.0, 0.0], true, false), None);
     }
 }

@@ -121,6 +121,7 @@ fn event_category_set_paused_reaches_the_children() {
     assert!(!category_is_paused("ambient", |c| c == "vfxambient"));
 }
 
+<<<<<<< HEAD
 /// SetSoundSet 0x006BD0E0 at 0x006BD1EB: a project with `Disable2DAProbabilities` at 1 raises the creature's flag (+0x969),
 /// and nothing lowers it, though its set is changed; a thing that is not a creature has none.
 #[test]
@@ -135,4 +136,43 @@ fn set_sound_set_disable_2da_probabilities_flag_is_raised_and_stays() {
     set_sound_set(&mut world, hero, "ss_pc_default", false);
     assert!(ignores_2da_probabilities(&world, hero));
     assert!(!ignores_2da_probabilities(&world, 999_999));
+=======
+/// The vegetation rustle's trigger (`PlayVegetationSound`): the squared 3-D distance from the last rustle is compared with the
+/// threshold (0x006A55C9: taken, a return, unless the threshold is below the squared distance), so a climb counts, and a creature
+/// that goes away and comes back to the place rustles nowhere. The callers pass no position (0x006A557D: the creature's own).
+#[test]
+fn vegetation_rustle_is_due_by_the_squared_3d_distance_0x006a55c9() {
+    use paragon_core::Rustle;
+    let mut r = Rustle::default();
+    r.rustled([0.0; 3], 50); // threshold 0.8 + 0.004 * 50 = 1.0
+    assert!((r.threshold - 1.0).abs() < 1e-6);
+    // 0.9 m along the ground: squared 0.81, not past 1.0; the same by the horizontal distance a path would have summed to 1.2.
+    assert!(!r.due([0.9, 0.0, 0.0], 3));
+    // 0.9 m horizontally and 0.5 m up: squared 1.06, past it (the 2-D distance would not have been).
+    assert!(r.due([0.9, 0.0, 0.5], 3));
+    // Equal is not past it (the compare takes the return when the threshold is not below the squared distance).
+    assert!(!r.due([1.0, 0.0, 0.0], 3));
+    // Away and back: the place is what counts, not the path.
+    assert!(!r.due([0.0; 3], 3));
+}
+
+/// A vegetation row of 0 or less ends the call before anything is renewed (0x006A55DA): the place and the threshold stay, so the
+/// first step onto vegetation after bare ground rustles at once, with the table present (0x006A55E7, 0x006A55FE: the install always
+/// has sound_vegetation_type.gda). Past the checks the call renews both whether or not the table has a sound for the row
+/// (0x006A562D), the threshold as `0.8 + 0.004 * (rand() % 100)` of the C runtime's 15-bit generator (0x006A5655); the movement
+/// sound's own gate (0x006A5557) is asked by the caller before any of it.
+#[test]
+fn vegetation_rustle_renews_only_in_vegetation_0x006a55da() {
+    use paragon_core::Rustle;
+    let mut r = Rustle::default();
+    assert!(!r.due([5.0, 0.0, 0.0], 0), "bare ground: no rustle, nothing renewed");
+    assert_eq!(r, Rustle::default());
+    assert!(r.due([5.0, 0.0, 0.0], 2), "the first step in vegetation");
+    r.rustled([5.0, 0.0, 0.0], 32767 + 7); // 32774 % 100 = 74
+    assert_eq!(r.last, [5.0, 0.0, 0.0]);
+    assert!((r.threshold - (0.8 + 0.004 * 74.0)).abs() < 1e-6);
+    // The draw is the C runtime's (the world's shared stream), not another generator.
+    let mut w = paragon_core::World::default();
+    assert!(w.random.crt_rand() <= 0x7FFF);
+>>>>>>> bc8bb5d8 (Sweep game-5: raise-entry events need a module, statue clears static commands, pooled reset renews team and plays idle, approach range reads IsActive/state 1/Normalized, regions refreshed in the call, vegetation rustle by squared 3-D distance, death clip's controller-off event, retarget keeps the delay (#353))
 }

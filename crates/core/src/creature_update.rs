@@ -296,6 +296,45 @@ pub fn effect_input_groups(flags: i32) -> (bool, bool) {
     (flags & 0x80 != 0, flags & 0x01 != 0)
 }
 
+/// A creature's vegetation rustle state (`CCCreature::PlayVegetationSound` 0x006A5510): where it last rustled (+0x9F0) and the
+/// squared distance past which it rustles again (+0xA00). `CCCreature::InitMembers` (0x006B42CA to 0x006B42F9) begins them at
+/// the origin and 1.0, so the first step in vegetation far from the origin rustles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rustle {
+    pub last: [f32; 3],
+    pub threshold: f32,
+}
+
+impl Default for Rustle {
+    fn default() -> Self {
+        Self {
+            last: [0.0; 3],
+            threshold: 1.0,
+        }
+    }
+}
+
+impl Rustle {
+    /// Whether a call of 0x006A5510 for a creature at `position` over ground whose vegetation row is `row` (the high nibble of the
+    /// ground's byte, +0xB6C) goes on to look a sound up (and, once `Audio::ShouldPlayMovementSound` (0x006A5557) lets it, to
+    /// [`Self::rustled`]).
+    /// - The squared 3-D distance from the last rustle (0x006A55C9) must be above the threshold: not the path walked, nor
+    ///   the horizontal distance alone, so a climb counts and a creature going to and fro rustles nowhere.
+    /// - A row of 0 or less (0x006A55DA) ends the call with the place and the threshold as they were: on bare ground the
+    ///   next step asks again, and the first one in vegetation rustles.
+    pub fn due(&self, position: [f32; 3], row: i32) -> bool {
+        let squared: f32 = (0..3).map(|k| (position[k] - self.last[k]).powi(2)).sum(); // 0x006A55C9
+        squared > self.threshold && row > 0
+    }
+
+    /// The end of a call that went on (0x006A5655), whether the table had a sound for the row or not: the place stored and the
+    /// threshold drawn from the C runtime's `rand() % 100` (`draw`, the shared stream, `crt_rand`) as `0.8 + 0.004 * n`.
+    pub fn rustled(&mut self, position: [f32; 3], draw: u32) {
+        self.last = position;
+        self.threshold = (f64::from(draw % 100) * 0.004 + 0.8) as f32; // 0x006A5655
+    }
+}
+
 /// Whether a creature's footsteps, foley and vegetation sounds play (`Audio::ShouldPlayMovementSound` 0x007C4A80, called by
 /// `PlayMovementSoundInstance`-side callers 0x0069E818, 0x006A554D and 0x006AAADD): never refused for a creature whose
 /// `Sound_Monster_Size` (+0x934) is not Medium or Small (the hashes 0x0D0ED12A and 0xCE0A5368, DAOLib dev/AUDIO.md 8.3), nor for

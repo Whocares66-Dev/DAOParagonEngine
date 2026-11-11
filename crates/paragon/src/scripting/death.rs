@@ -87,6 +87,29 @@ use paragon_core::performing::{DEAD, DIE};
 #[derive(Component)]
 pub(crate) struct Dying;
 
+/// The animation event that turns the controller off (`CCCreature::OnAnimationEvent` 0x006C0BF0, case 0x23, 0x006C0CC6).
+const CONTROLLER_OFF_EVENT: u32 = 0x23;
+
+/// The time at which a death clip's animation event 0x23 turns its creature's controller off (`CCCreature::OnAnimationEvent`
+/// 0x006C0BF0's case 0x23, `paragon_core::movement::disable_controller_collision`), on the world's creature clock.
+#[derive(Component, Clone, Copy)]
+pub(crate) struct ControllerOffAt(pub f32);
+
+/// The death clips' event 0x23 reached: the creature's controller is turned off (0x006A0DF0), and it is placed plainly from then.
+pub(super) fn controller_off(
+    mut commands: Commands,
+    mut world: ResMut<ScriptWorld>,
+    creatures: Query<(Entity, &ScriptObject, &ControllerOffAt)>,
+) {
+    let now = creature_clock(&world);
+    for (entity, object, at) in &creatures {
+        if now >= at.0 {
+            paragon_core::movement::disable_controller_collision(&mut world.0, object.0);
+            commands.entity(entity).remove::<ControllerOffAt>();
+        }
+    }
+}
+
 /// The death hooks the script world asked the host for. A SimulateDeath applied to a creature with no death on top
 /// (`World::death_notices`, 0x007A0E30) runs the holder's slot 0x78, `SEffectsHolder_OnDeath` 0x006B3620: its look-at back to
 /// neutral and its movement controller hard-stopped (`MovementController::HardStop` 0x00A63AF0, [`hard_stop`]); its
@@ -217,6 +240,9 @@ pub(super) fn die(
                     },
                     shown,
                 );
+                let controller_off_ms = (play != DeathPlay::Held && clip.is_some())
+                    .then(|| row_event_ms(CONTROLLER_OFF_EVENT))
+                    .flatten();
                 let step_seconds = std::time::Duration::from_millis(u64::try_from(step_ms).unwrap_or(0)).as_secs_f32();
                 // The blend codes -2.0 and -3.0 fade over a share of the step (`Animation::BlendLength` 0x00694FE0).
                 let code = |blend: f32| {
@@ -283,6 +309,12 @@ pub(super) fn die(
                         walker.facing,
                         None,
                     );
+                }
+                // The clip's event 0x23 (35) turns the controller off when the clip reaches it (`OnAnimationEvent` 0x006C0BF0).
+                if let Some(ms) = controller_off_ms {
+                    commands
+                        .entity(entity)
+                        .insert(ControllerOffAt(now + paragon_core::movement::ms_seconds(ms)));
                 }
                 commands.entity(entity).insert(Dying);
             }

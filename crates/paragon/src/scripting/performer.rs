@@ -1098,6 +1098,17 @@ pub(super) fn start_rows(
     }
 }
 
+/// The idle row a pooled creature's reset plays (`ResetPooledCreature`'s `Play(1, 1.0, -1.0, 1)`, 0x006ABA30:
+/// `paragon_core::World::idle_plays`), asked of [`play_rows`] at the blend code -1.0 as [`PlayRowNow`].
+pub(super) fn idle_plays(mut world: ResMut<ScriptWorld>, mut rows: MessageWriter<PlayRowNow>) {
+    if world.0.idle_plays.is_empty() {
+        return;
+    }
+    for object in std::mem::take(&mut world.0.idle_plays) {
+        rows.write(PlayRowNow { object, row: 1 });
+    }
+}
+
 /// The rows asked by `PlayRow` played, and a one-shot of them, done, handed to its TransitionTo as the animation set's Done
 /// does (0x00696C50, at 3.0: `TRANSITION_BLEND`): a gesture back to the pause, an enter clip on to its loop (800 to 802).
 /// A row loops by its Type bit 0 (`row_loops`), any other is a one-shot.

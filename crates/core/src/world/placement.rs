@@ -403,6 +403,8 @@ impl Functions<'_> {
             o.position = landed;
         }
         self.world.place(object);
+        // `OnPositionChanged`'s refresh of the regions (0x006B610A), inside the call.
+        crate::combat::aoe::position_set(self.world, object);
         landed
     }
 
@@ -424,6 +426,8 @@ impl Functions<'_> {
             o.position = p;
         }
         self.world.place(object);
+        // `OnPositionChanged`'s refresh of the regions (0x006B610A), inside the call.
+        crate::combat::aoe::position_set(self.world, object);
     }
 
     /// Whether the creature has a physics controller, which is all the IsLocationSafe ray and the overlap test can hit

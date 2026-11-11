@@ -29,3 +29,27 @@ fn fade_out_finished_animation_drops_the_combat_trees_only_for_a_finished_sheath
         "weapons still out, the trees stay"
     );
 }
+
+/// `SetCombatTrees` replays the animation playing only where the name of the tree its clip is found in changed, compared
+/// without case (0x006A82DA), and with a ModelTree or CombatModelTree empty leaves the trees as they were: no change, no replay.
+#[test]
+fn set_combat_trees_replays_only_for_a_changed_tree_0x006a82da() {
+    use paragon_core::animation::trees::{AppearanceTrees, TreeSet};
+    use paragon_core::performing::combat_trees_replay;
+    assert!(!combat_trees_replay(Some("Humanoid"), Some("humanoid")));
+    assert!(combat_trees_replay(Some("humanoid"), Some("combat_humanoid")));
+    assert!(!combat_trees_replay(None, None));
+    let full = AppearanceTrees {
+        model: "humanoid.anb".into(),
+        combat_model: "combat_humanoid.anb".into(),
+        ..AppearanceTrees::default()
+    };
+    let mut set = TreeSet::for_appearance(&full, false, &|_| false);
+    let before: Vec<String> = set.names().map(str::to_owned).collect();
+    let no_combat_tree = AppearanceTrees {
+        combat_model: String::new(),
+        ..full
+    };
+    set.set_combat_trees(true, &no_combat_tree, &[]);
+    assert_eq!(set.names().map(str::to_owned).collect::<Vec<_>>(), before);
+}

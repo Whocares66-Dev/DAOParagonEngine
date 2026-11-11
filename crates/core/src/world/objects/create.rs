@@ -215,11 +215,25 @@ impl Functions<'_> {
                 .unwrap_or(0.0);
             self.set_property(id, property, crate::world::properties::CURRENT, total);
         }
-        if let Some(o) = self.world.get_mut(id)
-            && let Some(&original) = o.state.get("team_original")
-        {
-            o.state.insert("team", original);
+        // 0x006AB9F6: the creature's area (slot 0xA0), when it has one, takes it out of its team (RemoveObjectFromTeam) and the
+        // current team becomes the original (0x006AB9FB, unconditional: a creature never changed has none recorded, its
+        // original is its current team, so the copy is then no change) and puts it back at the end of that team's list
+        // (AddObjectToTeam), as `SetTeamId` renews the join's number.
+        let in_area = self.world.get(id).is_some_and(|o| self.world.get(o.area).is_some());
+        let team_seq = in_area.then(|| self.world.next_team_seq());
+        if let Some(o) = self.world.get_mut(id) {
+            if let Some(&original) = o.state.get("team_original") {
+                o.state.insert("team", original);
+            }
+            if let Some(seq) = team_seq
+                && o.state.contains_key("team")
+            {
+                o.state.insert("team_seq", seq);
+            }
         }
+        // 0x006ABA30: slot 0xB0, `Play(1, 1.0, -1.0, 1)`, after the reset whatever it did: the idle row at once, which the
+        // host plays (`World::idle_plays`).
+        self.world.idle_plays.push(id);
     }
 
     /// `CCArea::CreatePool` (0x00687410) for the script's `CreatePool` (0x006598D0, DAOLib dev/script_commands/objects.md), in

@@ -125,11 +125,13 @@ pub(super) fn stance(
                 .map(|(file, _)| file)
         };
         let before = current.and_then(|row| file_of(&performer, row));
-        let old_pause = performer.pause;
-        // `SetCombatTrees` (0x006A7F30): the list's moves with the creature's modes, and the combat flag.
+        // `SetCombatTrees` (0x006A7F30): the list's moves with the creature's modes, and the combat flag. An appearance whose
+        // ModelTree or CombatModelTree is empty has its trees left alone and nothing replayed (0x006A82DA is not reached).
+        let mut trees_touched = false;
         if let Some((i, tree)) = install.as_ref().zip(clip_tree) {
             let data = InstallData::new(&i.0, None);
             let appearance = paragon_core::animation::trees::AppearanceTrees::of(&data, tree.appearance);
+            trees_touched = !appearance.model.is_empty() && !appearance.combat_model.is_empty();
             let modes = paragon_core::animation::trees::mode_trees(&world.0, &data, object.0);
             performer.clips.arrange(
                 |t| t.set_combat_trees(fighting, &appearance, &modes),
@@ -138,13 +140,10 @@ pub(super) fn stance(
         }
         performer.clips.set_combat_flag(fighting);
         let after = current.and_then(|row| file_of(&performer, row));
-        let replay = current.filter(|&row| {
-            if row == crate::creature::clipset::PAUSE_ROW {
-                // The pause's clip is the stance's (its own trees' pause, `Stance::pause`): replayed where that changed.
-                to.pause != old_pause
-            } else {
-                paragon_core::performing::combat_trees_replay(before.as_deref(), after.as_deref())
-            }
+        // The root tree name of the animation playing, before and after (0x006A82DA), for the pause row as for any other: its
+        // clip is that of the first tree of the list that has it.
+        let replay = current.filter(|_| {
+            trees_touched && paragon_core::performing::combat_trees_replay(before.as_deref(), after.as_deref())
         });
         performer.pause = to.pause;
         if performer.walk.is_some() {

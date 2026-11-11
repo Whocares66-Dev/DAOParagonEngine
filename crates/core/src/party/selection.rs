@@ -242,7 +242,11 @@ const DEATH: i32 = 4;
 pub fn raise_entry_events(world: &mut World, creature: u32) {
     let at = world.now;
     let module = world.module();
-    if world.get(module).is_some_and(|m| !m.disabled_events.contains(&ENTER)) {
+    // No module: the exe's JZ at 0x0069DAA7 leaves the function, the DEATH check (0x0069DB27) with it.
+    let Some(module_object) = world.get(module) else {
+        return;
+    };
+    if !module_object.disabled_events.contains(&ENTER) {
         let mut event = crate::vm::events::EventData::new(ENTER);
         event.creator = creature;
         event.target = module;
