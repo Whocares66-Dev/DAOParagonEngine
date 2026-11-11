@@ -268,6 +268,7 @@ gog,decision,note
 0x004572a0,not-needed,"Core::VectorReserveIfLarger<unsigned int>: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
 0x004572d0,not-needed,"construction, teardown and resource ownership of the effect classes: Rust ownership"
 0x00457330,replaced,"core's ffx::Read (DAOLib) parses the .ffx.xml; render/frame.rs Program/Instance builds effects, resources and stages from it"
+0x00457400,left,"Renderer::FrameBufferEffects::Add: left: every call into the last list that Paragon models (the blur, the colour fade, a conversation's line, a cut's action) passes sort 1, so the always-sort is the same; the area's list is made by LoadFile and sorted once."
 0x00457430,replaced,"The loaded effects are one program per name in FrameEffects' library, a second file's same-named effect resolving to the first as the merge does, each list sorted by layer once (render/frame.rs)."
 0x00457590,replaced,The request's owner links are the engine's unload bookkeeping; the requirements an effect names are loaded at once (render/frame.rs load_requirements).
 0x00457860,not-needed,"construction, teardown and resource ownership of the effect classes: Rust ownership"
@@ -397,6 +398,7 @@ gog,decision,note
 0x0045f770,replaced,"render/frame.rs: the program's events are driven by the frame's own schedule points (EndFrame only so far), not broadcast to resources"
 0x0045f820,replaced,"frame_draw.rs: Bevy owns render targets and their size follows the window; no bound-target, auto-clear or refresh bookkeeping"
 0x0045f870,replaced,"render/frame.rs: requirements are loaded names, not a dependent/requirement graph; nothing is detached because instances are never destroyed while their area lives"
+0x0045fa10,left,"Renderer::FrameBufferEffect::SetEnabled: ported the edge-checked Start event (effect_time to 0) for the blur and a cut's effects (frame.rs set_enabled); left the Stop event and UpdateDependencies's release of the requirements, which keeps a required effect running after its parent is off (no read shows that picture changing)."
 0x0045fa60,replaced,render/frame.rs: instances are found by program name in FrameEffects' lists and a program's steps are a Vec; no lookups by name over stage trees
 0x0045fbd0,replaced,A filter's instructions run in order as the plan's steps (render/frame_draw.rs run).
 0x0045fc40,not-needed,Destructor of the render target resource.
@@ -2856,6 +2858,7 @@ gog,decision,note
 0x005117e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00511810,replaced,"GuiMovieSet::FindByView: GuiMovieSet, the ordered set of open movie records (ordered by layer, found by view): Paragon's Movies list in ui/gui.rs, drawn in order by GlobalZIndex."
 0x005118c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00511940,left,"GUI::ScaleformManager::StopMovie: left: Ruffle's player replaces the manager's button bookkeeping; the release position (0,0 against the pointer) and the finished byte matter only to a movie that reads the position of a release on a loading or outro screen."
 0x00511a50,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00511a70,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00511ca0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
@@ -2864,6 +2867,8 @@ gog,decision,note
 0x00512100,replaced,"GuiMovieSet::Find: GuiMovieSet, the ordered set of open movie records (ordered by layer, found by view): Paragon's Movies list in ui/gui.rs, drawn in order by GlobalZIndex."
 0x005122a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00512310,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
+0x00512340,left,"GUI::ScaleformManager::DispatchMouseDown: left: the manager's drag list and capture movie are Scaleform's own routing, which the Ruffle host replaces (one pointer path in gui.rs)."
+0x00512480,left,GUI::ScaleformManager::DispatchMouseUp: left: a release outside the viewport lets go of the held button in Paragon (gui.rs says it is deliberate: a button never stays held under a pointer that left the window).
 0x005125e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x005126f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00512840,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
@@ -2899,6 +2904,7 @@ gog,decision,note
 0x005151f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00515290,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00515320,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005159a0,left,"GUI::ScaleformManager::StartDragging: left: the capture movie's button sync is Scaleform's drag bookkeeping, which the Ruffle host replaces."
 0x00515ce0,not-needed,GuiMovieDefCache::GuiMovieDefCache: Constructor or copy constructor of a GUI class (the data it sets is in ui/tree.rs and ui/scenes.rs): construction plumbing.
 0x00515da0,not-needed,GuiMovieDefCache::~GuiMovieDefCache: Destructor or deleting-destructor thunk: Rust drops it.
 0x00515e40,not-needed,GuiMovieViewCache::GuiMovieViewCache: Constructor or copy constructor of a GUI class (the data it sets is in ui/tree.rs and ui/scenes.rs): construction plumbing.
@@ -3178,6 +3184,7 @@ gog,decision,note
 0x00528380,replaced,"GuiMovieSet::Advance: GuiMovieSet, the ordered set of open movie records (ordered by layer, found by view): Paragon's Movies list in ui/gui.rs, drawn in order by GlobalZIndex."
 0x00528450,not-needed,ApplyLightQuality re-applies the capacities on a detail change at run time; Paragon reads the options once.
 0x005284e0,replaced,PARAGON_SCREENSHOT and the remote screenshot (bevy's screenshot); numbered TGA dump not needed
+0x00528640,left,"Eclipse::IGraphicsInternal::DisplayMovies: left: the hide-the-interface flag is set by the exe's screenshot request (Paragon's screenshot is the remote control's, which keeps the interface); the per-movie view gates are Scaleform view state that Ruffle's open/hidden state replaces."
 0x005287b0,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
 0x00528940,replaced,Eclipse::UpdateAndRenderLoadingGUITask::Execute: UpdateAndRenderLoadingGUITask: the loading screen drawn every 66 ms on a thread while the level loads: Bevy keeps drawing the frame while the load runs on its own threads (ui/loadscreen.rs).
 0x00528a30,replaced,"GuiMovieSet::Find: GuiMovieSet, the ordered set of open movie records (ordered by layer, found by view): Paragon's Movies list in ui/gui.rs, drawn in order by GlobalZIndex."
@@ -3595,6 +3602,7 @@ gog,decision,note
 0x00540450,not-needed,"a growable array's capacity, size and constructor (12-byte and 80-byte elements): a Rust Vec"
 0x00540480,not-needed,"a growable array's capacity, size and constructor (12-byte and 80-byte elements): a Rust Vec"
 0x005404e0,replaced,"ECBase::ECDynArray<?>::RemoveAt: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
+0x005411b0,left,"GraphicsStructures::ObjectNodeEmitter::UpdateSplats: left: the difference is a zero rows or columns byte on a flipbook emitter, a degenerate splat no shipped effect has."
 0x005414e0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
 0x005415d0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
 0x005415e0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
@@ -3609,7 +3617,6 @@ gog,decision,note
 0x00541ae0,not-needed,"constructor, copy or assignment: plumbing"
 0x00541bd0,not-needed,"constructors of emitter, age-map key, splat and point-light blueprint objects, zeroing and defaulting fields; the values are read from the files (core's emitter and layout readers) and held as plain Rust data"
 0x00541e00,replaced,render/vfx/emitter.rs: EmitterSim::new
-0x005420f0,ported,"ObjectNodeEmitter::BindToPhysicsShapes: ported: render/vfx/start.rs binds every shape whose allow-emitter-spawn flag is set, whatever its kind (0x00542166)."
 0x005422d0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x00542440,left,"ObjectNodeEmitter::UpdateMotionFrames: left: modes 4 and 5 are the toolset's InheritFromParentToolsetHack and InheritFromObjectBaseToolsetHack (ParseParticleInheritance 0x00596B80) and take the first attach dependency's node (ResolveAttachPose 0x005422D0, UpdateParentTransform 0x00540300, whose predicate slot 0x18 and dependency array +0x1F8 have no counterpart in Paragon's entity tree); mode 3's chain root is the effect root in Paragon's tree."
 0x00542610,replaced,"PhysX 5: PxGeometry (PxBoxGeometry/PxSphereGeometry/PxCapsuleGeometry/PxTriangleMeshGeometry) + PxShape + PxTransform, built from a .phy; core reads the .phy (daolib-sys physics_shapes, collision.rs add_prop); ControllerScene::Add via PrimitiveOf, native/physx_queries.cpp"
@@ -4134,7 +4141,6 @@ gog,decision,note
 0x005603b0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
 0x00560490,replaced,a mesh spawn volume's triangle by index: render/vfx/emitter/birth.rs sample_volume
 0x005604d0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
-0x005607c0,ported,"EvaluateAgeMap: ported for an empty map (the all-zero default key, 0x00560930; render/vfx/emitter/fill.rs age_map); left for the stored inverse span: the loader computes it as 1/(b - a) for every key the game ships, so the same results."
 0x005613d0,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
 0x00561960,not-needed,destructor: Rust ownership
 0x00561980,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
@@ -6792,6 +6798,7 @@ gog,decision,note
 0x0062bb90,replaced,"SmartData::ArrayMemberIteratorImpl<ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>>::GetValue: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0062bbc0,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::FindMember: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0062bc00,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x0062c730,left,"GuiAbilityRecords::Find: left: the shipped abi_base and guitypes tables hold every column and GUIType, so an absent record is a malformed-table case."
 0x0062cd70,replaced,"ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ECDynArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0062cdd0,replaced,"ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::operator=: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0062cdf0,not-needed,AbilityTreeNode::FreeChildren: frees child nodes; Rust ownership does.
@@ -11604,8 +11611,8 @@ gog,decision,note
 0x007b8600,replaced,"GUIPaperdoll::RefreshPaperCreature: The paper creature's life (Refresh, SetCreature, the create-creature and apply-morph commands, teardown, mode): the figure is made, dressed from the hero's look, put at the char_chargen mark, held in its pause and removed by ui/stage.rs keep_figure and ui/paperdoll.rs. Not carried: the creature cache by race and class, the pose and portrait settings handed to a new figure, the head swapped in place, local variable 11, level-of-detail mask 0xE."
 0x007b8870,replaced,"GUIPaperdoll::RefreshSourceCreature: Refresh(hero) on an equipment change or a manual refresh; keep_figure remakes the figure whenever the hero's look, equipment included, differs (ui/stage.rs). The pose is not carried over to the new figure (the engine syncs it from the old one when noPoseSync is false)."
 0x007b8880,replaced,"GUIPaperdoll::HandleMessage_EquipmentChangedMessage: Refresh(hero) on an equipment change or a manual refresh; keep_figure remakes the figure whenever the hero's look, equipment included, differs (ui/stage.rs). The pose is not carried over to the new figure (the engine syncs it from the old one when noPoseSync is false)."
-0x007b8950,ported,GUI::CopyEquipmentToPaperCreature: ported: the figure's copied emitters not born on physics shapes are presimulated for 2 s (0x007B8CCF; render/vfx/start.rs PAPERDOLL_PRESIMULATE); left: the attached and ownership filter of DuplicateAttachedEffects (0x007B8B3F): every effect Paragon holds on the hero is on the hero's own nodes.
 0x007b8d10,replaced,"GUIPaperdoll::Teardown: The paper creature's life (Refresh, SetCreature, the create-creature and apply-morph commands, teardown, mode): the figure is made, dressed from the hero's look, put at the char_chargen mark, held in its pause and removed by ui/stage.rs keep_figure and ui/paperdoll.rs. Not carried: the creature cache by race and class, the pose and portrait settings handed to a new figure, the head swapped in place, local variable 11, level-of-detail mask 0xE."
+0x007ba7f0,left,GUI::GUIPaperdoll::ReadCharFile: left: +0x130 holds the file's path in the exe and Paragon keeps the preset name the file holds; nothing reads the path.
 0x007bae00,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x007baf70,not-needed,GUIPaperdoll::RegisterHandler_EquipmentChangedMessage: Registers a message handler in the paperdoll's table; Paragon routes the movie's Paperdoll.* messages straight to Stage::message (ui/stage.rs).
 0x007baff0,not-needed,GUIPaperdoll::RegisterHandler_CharGenAssignAbilityMessage: Registers a message handler in the paperdoll's table; Paragon routes the movie's Paperdoll.* messages straight to Stage::message (ui/stage.rs).
@@ -12101,6 +12108,7 @@ gog,decision,note
 0x007f8620,not-needed,"FilteredGroupedItemView::Entry::`scalar deleting destructor': C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x007f8640,not-needed,"FilteredGroupedItemView::Entry::Entry: constructor of a list entry, a plain value in Paragon."
 0x007f89e0,not-needed,"FilteredGroupedItemView::Entry::operator=: C++ plumbing: copy or assign of a list entry, a plain value in Paragon."
+0x007f8dd0,left,"FilteredGroupedItemView::EntryNameLess::operator(): left: only for an entry whose item no longer resolves, which the list never holds in Paragon."
 0x007faeb0,not-needed,FilteredGroupedItemView::FilteredGroupedItemView: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
 0x007fb110,not-needed,adjustor thunk of a scalar deleting destructor: Rust drops it.
 0x007fb120,not-needed,adjustor thunk of a scalar deleting destructor: Rust drops it.
@@ -13087,6 +13095,7 @@ gog,decision,note
 0x00845ce0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
 0x00845d00,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
 0x00845d40,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
+0x00845d80,left,"TexManager::TextureManager::Load: left: the install has no .tga, .png or .jpg texture (ghilana lists none), so the extension search and the stem key reduce to .dds; an empty name is a malformed material the shipped files do not carry (not checked file by file)."
 0x008465e0,replaced,"a slot's default texture (Default_black, Default_FlatNM, Default_SpecularMask): render/material.rs DefaultTextures"
 0x00846680,not-needed,memory accounting and resource walking for the engine's own caches
 0x00846990,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
@@ -13394,6 +13403,7 @@ gog,decision,note
 0x0086a330,not-needed,D3DDriver::D3DIndexStreamDriver::~D3DIndexStreamDriver: destructor or scalar deleting destructor: Rust ownership
 0x0086a3d0,not-needed,D3DDriver::D3DIndexStreamDriver::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
 0x0086a3f0,not-needed,"D3DDriver::D3DGraphicsDriver::CreateIndexStream: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086a500,left,D3DDriver::D3DGraphicsDriver::UpdateAspectCorrection: left: a rotated desktop mode (dmDisplayOrientation 1 or 3) is a Direct3D 9 full-screen mode; Bevy's window takes the monitor as it is.
 0x0086a710,not-needed,"D3DDriver::D3DGraphicsDriver::CreateBatch: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x0086a950,not-needed,"D3DDriver::D3DGraphicsDriver::CreateBatchWithPrimitive: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x0086ab90,not-needed,"D3DDriver::D3DGraphicsDriver::CreateIndexedBatch: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
@@ -15154,16 +15164,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00457400,left,"Renderer::FrameBufferEffects::Add: left: every call into the last list that Paragon models (the blur, the colour fade, a conversation's line, a cut's action) passes sort 1, so the always-sort is the same; the area's list is made by LoadFile and sorted once."
-0x0045FA10,left,"Renderer::FrameBufferEffect::SetEnabled: ported the edge-checked Start event (effect_time to 0) for the blur and a cut's effects (frame.rs set_enabled); left the Stop event and UpdateDependencies's release of the requirements, which keeps a required effect running after its parent is off (no read shows that picture changing)."
-0x00511940,left,"GUI::ScaleformManager::StopMovie: left: Ruffle's player replaces the manager's button bookkeeping; the release position (0,0 against the pointer) and the finished byte matter only to a movie that reads the position of a release on a loading or outro screen."
-0x00512340,left,"GUI::ScaleformManager::DispatchMouseDown: left: the manager's drag list and capture movie are Scaleform's own routing, which the Ruffle host replaces (one pointer path in gui.rs)."
-0x00512480,left,GUI::ScaleformManager::DispatchMouseUp: left: a release outside the viewport lets go of the held button in Paragon (gui.rs says it is deliberate: a button never stays held under a pointer that left the window).
-0x005159A0,left,"GUI::ScaleformManager::StartDragging: left: the capture movie's button sync is Scaleform's drag bookkeeping, which the Ruffle host replaces."
-0x00528640,left,"Eclipse::IGraphicsInternal::DisplayMovies: left: the hide-the-interface flag is set by the exe's screenshot request (Paragon's screenshot is the remote control's, which keeps the interface); the per-movie view gates are Scaleform view state that Ruffle's open/hidden state replaces."
-0x005411B0,left,"GraphicsStructures::ObjectNodeEmitter::UpdateSplats: left: the difference is a zero rows or columns byte on a flipbook emitter, a degenerate splat no shipped effect has."
-0x0062C730,left,"GuiAbilityRecords::Find: left: the shipped abi_base and guitypes tables hold every column and GUIType, so an absent record is a malformed-table case."
-0x007BA7F0,left,GUI::GUIPaperdoll::ReadCharFile: left: +0x130 holds the file's path in the exe and Paragon keeps the preset name the file holds; nothing reads the path.
-0x007F8DD0,left,"FilteredGroupedItemView::EntryNameLess::operator(): left: only for an entry whose item no longer resolves, which the list never holds in Paragon."
-0x00845D80,left,"TexManager::TextureManager::Load: left: the install has no .tga, .png or .jpg texture (ghilana lists none), so the extension search and the stem key reduce to .dds; an empty name is a malformed material the shipped files do not carry (not checked file by file)."
-0x0086A500,left,D3DDriver::D3DGraphicsDriver::UpdateAspectCorrection: left: a rotated desktop mode (dmDisplayOrientation 1 or 3) is a Direct3D 9 full-screen mode; Bevy's window takes the monitor as it is.
