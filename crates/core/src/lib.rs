@@ -297,8 +297,8 @@ pub use world::game::{Data, ObjectTemplate, PlaceableTransition};
 pub use world::interact as use_rules;
 pub use world::objects::placeables::{
     IS_BODY_BAG, action_unless_plot, can_perform_placeable_action, jump_point_of_placeable, model_top_height,
-    patch_covers, placeable_set_facing_angle, placeable_should_show_interactive_effect, placeable_update_ai_level,
-    placeable_update_turn, set_is_body_bag,
+    patch_covers, placeable_set_facing_angle, placeable_should_show_interactive_effect, placeable_update_turn,
+    set_is_body_bag, update_ai_level as placeable_update_ai_level,
 };
 pub use world::objects::placeables::{is_usable_now, placeable_animation_done};
 pub use world::objects::plot_actions::{USE_PLOT_ACTION, use_plot_action_event};

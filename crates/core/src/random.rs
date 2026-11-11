@@ -19,6 +19,16 @@ const WORDS_LAUNCH: [u32; 4] = [0x1745_D12D, 0x2492_48ED, 0x3333_32F9, 0x383E_F9
 /// +0x50): the mask is `!0 << (32 - k)` and the right shift `k - s` (`RandomGenerator::Seed`, 0x004E70F0).
 const COMPONENTS: [(u32, u32, u32); 4] = [(31, 6, 20), (29, 2, 12), (28, 13, 7), (25, 3, 15)];
 
+/// The MSVC generator's multiplier and increment, as 0x00A62AEB and 0x00A62AF1 write them.
+const LCG_MULTIPLIER: u32 = 0x343FD;
+const LCG_INCREMENT: u32 = 0x0026_9EC3;
+/// The bits of the state that are drawn (0x00A62B02 `SHR EAX, 0x10`, 0x00A62B05 `AND EAX, 0x7FFF`).
+const LCG_SHIFT: u32 = 16;
+const LCG_MASK: u32 = 0x7FFF;
+/// The in-the-way wait's bounds in ms (`s_randomWaitMinMs` 0x00C1CEC4, `s_randomWaitMaxMs` 0x00C1CEC8), initialised data.
+const WAIT_MIN_MS: u32 = 200;
+const WAIT_MAX_MS: u32 = 400;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Randoms {
     /// `RandomFloat`'s MSVC `rand` state.
@@ -123,10 +133,8 @@ impl Randoms {
     /// lower. The bounds (`s_randomWaitMinMs` 0x00C1CEC4 = 200, `s_randomWaitMaxMs` 0x00C1CEC8 = 400, initialised data nothing
     /// writes) give 200 to 399 ms.
     pub fn random_wait_ms(&mut self) -> i32 {
-        const MIN_MS: u32 = 200;
-        const MAX_MS: u32 = 400;
-        self.wait = self.wait.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
-        (((self.wait >> 16) & 0x7FFF) % (MAX_MS - MIN_MS) + MIN_MS) as i32
+        self.wait = self.wait.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT); // 0x00A62AEB, 0x00A62AF1
+        (((self.wait >> LCG_SHIFT) & LCG_MASK) % (WAIT_MAX_MS - WAIT_MIN_MS) + WAIT_MIN_MS) as i32
     }
 
     /// `Random`'s next 32-bit value (`RandomGenerator::Next`, 0x004E7050): the four components' XOR.

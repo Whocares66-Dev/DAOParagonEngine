@@ -324,6 +324,11 @@ const GET_ITEM_IN_EQUIP_SLOT: u16 = 401;
 /// script command 320, CharGen_ClearAbilityList (0x0066A0D0).
 const CHARGEN_CLEAR_ABILITY_LIST: u16 = 320;
 
+/// script command 861, SetPlotActionCooldown (0x00665B20, registered at `00679472 PUSH 0x35d`).
+const COMMAND_SETPLOTACTIONCOOLDOWN: u16 = 861;
+/// The argument count from which its handler pops the script name (`00665bbd CMP argc,5 / JL`).
+const PLOT_ACTION_COOLDOWN_SCRIPT_ARGS: u8 = 5;
+
 impl Host for Functions<'_> {
     fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         // The commands whose handlers pop their last argument only where the instruction carries it, else take it as the
@@ -400,7 +405,9 @@ impl Host for Functions<'_> {
             COMMAND_GETOBJECTSINAREA if args <= 1 => Some(Value::String(Arc::from(""))),
             // SetPlotActionCooldown 861 (0x00665B20): the script name is popped for more than 4 arguments alone
             // (`CMP argc,5 / JL` at 0x00665BBD), else it stays empty.
-            861 if args <= 4 => Some(Value::String(Arc::from(""))),
+            COMMAND_SETPLOTACTIONCOOLDOWN if args < PLOT_ACTION_COOLDOWN_SCRIPT_ARGS => {
+                Some(Value::String(Arc::from("")))
+            }
             _ => None,
         };
         let args = if let Some(default) = default {

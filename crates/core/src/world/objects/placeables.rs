@@ -413,7 +413,7 @@ pub fn jump_point_of_placeable(
 /// (`active`: the +0x70 subobject's slot 0x6C, `CCObject::IsActive` 0x00699FA0, vtable 0x00B1BF5C) is at level 0, or 1 if it is alive
 /// (`ForScript_IsDead` 0) and in the area the controlled creature is in (+0x254 against `GetControlledCreatureAreaId`); any
 /// other is -1 (`ForScript_SetAILevel` takes it).
-pub fn placeable_update_ai_level(active: bool, dead: bool, in_controlled_area: bool) -> i32 {
+pub fn update_ai_level(active: bool, dead: bool, in_controlled_area: bool) -> i32 {
     match (active, !dead && in_controlled_area) {
         (false, _) => -1,
         (true, false) => 0,
@@ -584,9 +584,9 @@ mod rules {
 
     #[test]
     fn a_placeable_with_no_model_has_no_ai_level_and_a_live_one_in_the_controlled_area_has_one() {
-        assert_eq!(placeable_update_ai_level(false, false, true), -1);
-        assert_eq!(placeable_update_ai_level(true, false, true), 1);
-        assert_eq!(placeable_update_ai_level(true, true, true), 0);
+        assert_eq!(update_ai_level(false, false, true), -1);
+        assert_eq!(update_ai_level(true, false, true), 1);
+        assert_eq!(update_ai_level(true, true, true), 0);
     }
 
     /// A container's panel plays its type's open sound, when the type names one (0x0074C2B0).

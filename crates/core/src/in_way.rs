@@ -26,6 +26,8 @@ const NEAR_PAD: f32 = 1.0;
 /// The re-path roll: at most this out of 100 for one creature in the way (0x00C0F6A0), this less for each more
 /// (0x00C0F6A4).
 const REPATH_CHANCE: i32 = 50;
+/// The roll's range, the argument `ReactToCreatureInTheWay` 0x007A3A20 gives `RandomBelow` 0x0053DF70.
+const REPATH_ROLL_RANGE: u32 = 100;
 const REPATH_LESS_EACH: i32 = 20;
 /// The settling after every fresh search (0x007A92A7, while the byte 0x00C0F6C4 is set; it is 1).
 pub const SETTLE_MS: i32 = 200;
@@ -225,9 +227,9 @@ pub fn in_the_way(at: [f32; 3], r: f32, probe: [f32; 3], near: &[Near]) -> Vec<u
 /// more (0x0073F0E0, read whole, the call passing 0 for its party filter at 0x007A38CC and 0x007A9101). The query's entries
 /// are the creatures `CCArea::RebuildCreatureTree` (0x00686C10, each world update) keeps: those of the area's list with a
 /// room (+0x41C), flagged by `KDCreatureNode::SetCreature` (0x0067A2F0) dead (`CCCreature::IsDead` 0x006A3660, left out by
-/// 0x00685B50), party byte and active (`CCObject::IsActive`, required). INFERRED: the query's object kinds and flag bits taken
-/// as the area's active creatures, the dead left out (confirmed), and the order as the ids' (not the k-d tree's walk,
-/// 0x00685D20: unported).
+/// 0x00685B50), party byte and active (`CCObject::IsActive`, required).
+/// INFERRED: the query's object kinds and flag bits taken as the area's active creatures, the dead left out, and the order as
+/// the ids' (the first three are the reading above; the order is not the k-d tree's walk, 0x00685D20, unported).
 pub fn near(f: &Functions<'_>, mover: u32, at: [f32; 3], view: &dyn Fn(&World, u32, u32) -> bool) -> Vec<Near> {
     let Some(area) = f.world.get(mover).map(|o| o.area) else {
         return Vec::new();
@@ -425,7 +427,7 @@ pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32])
         return;
     }
     let n = list.len() as i32;
-    let roll = world.random.random_below(100) as i32; // RandomBelow 0x0053DF70
+    let roll = world.random.random_below(REPATH_ROLL_RANGE) as i32; // RandomBelow 0x0053DF70
     *blocked = if roll <= REPATH_CHANCE - (n - 1) * REPATH_LESS_EACH {
         Blocked::Repath
     } else {

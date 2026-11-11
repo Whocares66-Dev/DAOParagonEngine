@@ -96,10 +96,11 @@ pub fn nearest_objects(
         let mut next = offset;
         if !out.iter().any(|&(_, o)| o == id)
             && let Some(s) = info(id)
-            && mask & (1u32 << ((s.kind as u32).wrapping_sub(1) & 31)) != 0
+            && mask & (1u32 << ((s.kind as u32).wrapping_sub(1) % u32::BITS)) != 0
         {
-            let dx = s.pos[0] - at[0];
-            let (dy, dz) = (s.pos[1] - at[1], s.pos[2] - at[2]);
+            let [ax, ay, az] = at;
+            let [px, py, pz] = s.pos;
+            let (dx, dy, dz) = (px - ax, py - ay, pz - az);
             let d = dx * dx + dy * dy + dz * dz;
             if out.len() >= count && count > 0 && f64::from(out[count - 1].0) < f64::from(dx) * f64::from(dx) {
                 if offset < 1 {

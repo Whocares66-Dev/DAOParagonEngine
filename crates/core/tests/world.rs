@@ -434,7 +434,7 @@ mod pooled_creature {
 #[test]
 fn random_wait_ms_0x00a62ae0_has_its_own_stream_and_bounds() {
     let mut r = paragon_core::random::Randoms::default();
-    assert_eq!(r.random_wait_ms(), 0x26 % 200 + 200);
+    assert_eq!(r.random_wait_ms(), 0x26 + 200);
     let shared = paragon_core::random::Randoms::default().random_below(100);
     assert_eq!(r.random_below(100), shared);
     assert!((0..1000).all(|_| (200..400).contains(&r.random_wait_ms())));
