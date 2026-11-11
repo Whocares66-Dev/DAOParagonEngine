@@ -1302,7 +1302,7 @@ mod tests {
         assert_eq!((stun.flags, stun.animation), (543, 271));
         assert_eq!((paralysis.flags, paralysis.animation), (0, 0));
         assert_eq!(f.new_effect(0, caster).flags, 0);
-        f.apply_effect(caster, paralysis);
+        f.apply_effect_on_object(caster, paralysis);
         assert_eq!(f.world.get(caster).unwrap().effects[0].flags, 0xFF);
         // Spells (bit 16) are among both effects' flags.
         assert_eq!(
@@ -1370,7 +1370,7 @@ mod tests {
             f.data = Some(&EffectRows);
             f.new_effect(8, caster)
         };
-        Functions::new(&mut world).apply_effect(caster, paralysis);
+        Functions::new(&mut world).apply_effect_on_object(caster, paralysis);
         assert_eq!(reason(&mut world, ARCANE_BOLT, None), Err(Some(REASON_DISABLED)));
         // An active modal ability is usable with no more said (so it can be turned off).
         world.get_mut(caster).unwrap().creature.modal.push(ARCANE_BOLT);
