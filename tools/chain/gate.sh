@@ -165,9 +165,19 @@ check)
     # here, by the porter who knows the change, not at the gate (batches left on an old base conflicted for hours).
     fetch
     B=$(git rev-parse origin/master)  # a hash, read once (see gate_one)
+    # A conflict where both sides only added (two batches' tests, ledger rows) is kept both, as the gate keeps it
+    # (resolve_appends.py); any other stops the check for the porter.
     if ! git -c merge.conflictStyle=diff3 rebase -q --autostash "$B" > "$TEMP/gate-check-rebase.log" 2>&1; then
-        echo "FAIL rebase onto origin/master: conflicts in $(git diff --name-only --diff-filter=U | tr '\n' ' ')"
-        git rebase --abort; exit 1
+        while [ -d "$(git rev-parse --git-path rebase-merge)" ]; do
+            unmerged=$(git diff --name-only --diff-filter=U)
+            if [ -n "$unmerged" ] && python "$CHAIN/resolve_appends.py" $unmerged > /dev/null 2>&1; then
+                git add $unmerged
+                GIT_EDITOR=true git rebase --continue > "$TEMP/gate-check-rebase.log" 2>&1 && break
+            else
+                echo "FAIL rebase onto origin/master: conflicts in $(echo $unmerged | tr '\n' ' ')"
+                git rebase --abort; exit 1
+            fi
+        done
     fi
     # One build dir, one worktree at a time: the workspace's crates have the same artifact names in every worktree,
     # so cargo can take the last worktree's paragon_core as fresh (paragon-agent-2 saw it twice). When the dir last
