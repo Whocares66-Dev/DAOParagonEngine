@@ -31,7 +31,7 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     git diff --cached "$base" > "$log/patch.diff"
     echo "patch: $(grep -c '^diff --git' "$log/patch.diff") files, against $base"
     cargo fmt --all -- --check > "$log/fmt.log" 2>&1; say "fmt" $?
-    python "$CHAIN/lint.py" "$log/patch.diff" > "$log/lint.log" 2>&1
+    python "$CHAIN/lint.py" "$log/patch.diff" --tree . > "$log/lint.log" 2>&1
     local flagged; flagged=$(grep -Eo '^[0-9]+ flagged' "$log/lint.log" | grep -Eo '^[0-9]+')
     [ "$flagged" = 0 ] && say "lint" 0 || { say "lint ($(tail -1 "$log/lint.log"))" 1; grep -v 'flagged$' "$log/lint.log" | head -12; }
     python "$CHAIN/check_readings.py" . "$base" "$(git write-tree)" --list "$log/no-readings.txt" > "$log/readings.log" 2>&1
