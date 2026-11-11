@@ -126,6 +126,37 @@ def tests_home(found):
     return max(sorted(set(paths)), key=paths.count) if paths else None
 
 
+def module_tests_home(path, repo, rev="origin/master"):
+    """For a function with no tests yet: the test file holding the tests of its code's file, else of its module (the
+    crates/*/tests file citing most of the addresses that module's files cite); None when the module has none."""
+    crate, mod = module_of(path)
+    if not crate or not mod:
+        return None
+    src = "crates/%s/src/%s" % (crate, mod)
+    for spec in ([path], [src, src + ".rs"]):  # the code's own file first, then its whole module
+        home = _tests_citing(spec, crate, repo, rev)
+        if home:
+            return home
+    return None
+
+
+def _tests_citing(spec, crate, repo, rev):
+    """The crates/<crate>/tests file citing most of the exe addresses the files of `spec` cite; None when none does."""
+    g = subprocess.run(["git", "-C", repo, "grep", "-h", "-o", "-I", "-E", "0x00[0-9A-Fa-f]{6}", rev, "--", *spec],
+                       capture_output=True)
+    addrs = {a.lower() for a in g.stdout.decode("utf-8", "replace").split()}
+    if not addrs:
+        return None
+    t = subprocess.run(["git", "-C", repo, "grep", "-o", "-I", "-E", "0x00[0-9A-Fa-f]{6}", rev, "--",
+                        "crates/%s/tests" % crate], capture_output=True)
+    hits = []
+    for line in t.stdout.decode("utf-8", "replace").splitlines():
+        parts = line.split(":")
+        if len(parts) >= 3 and parts[-1].lower() in addrs:
+            hits.append(parts[1])
+    return max(sorted(set(hits)), key=hits.count) if hits else None
+
+
 def group_key(addr, loc):
     """What a batch shares: the located file, then its module (crate, module)."""
     path = loc["path"] if loc else ""
@@ -294,8 +325,8 @@ def render(addr, name, answer, loc, facts_val, repo, facts_dir, citations, read,
     o += ["", "## 4. Done looks like", ""]
     for n, d in behavioural:
         o += ["- %s#%d: cite %s on the line you change." % (addr, n, d.get("vanilla_address"))]
-    tf = tests_home(found)
+    tf = tests_home(found) or (module_tests_home(loc["path"], repo) if loc else None)
+    mod = module_of(loc["path"])[1] if loc else None
     o += ["- Test: one per rule, named for the exe function, through the public API, in %s." %
-          (tf or "the existing test file for what it tests (look in crates/core/tests/ first); a new file only when "
-           "none tests that yet, named for what it tests"), ""]
+          (tf or "a new file crates/core/tests/%s.rs: no test file tests this module yet" % (mod or "<module>")), ""]
     return "\n".join(o)
