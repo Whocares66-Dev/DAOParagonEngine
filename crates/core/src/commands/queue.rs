@@ -510,7 +510,7 @@ impl World {
     /// here; whether it delivers that event to the creature now inactive is not read (here it is).
     /// `CSCommandHandler::End` (0x00742190) keeps the result and the extra and runs the type's end handler.
     pub(crate) fn command_ended(&mut self, object: u32, done: &CommandData, status: i32, immediate: bool) {
-        // The deactivation pending (+0x421) is carried out by the end of a move (`MoveToLocationEnd` 0x00746D60) or of a
+        // The deactivation pending (+0x421) is carried out by the end of a move (MoveToLocationEnd) or of a
         // PlayAnimation (`PlayAnimationEnd` 0x00746E80, the animated SetObjectActive(FALSE)'s command): each reads the byte
         // before `EndShared` and calls slot 0x140(0) after it.
         let pending = matches!(done.kind, MOVE_TO_LOCATION | MOVE_TO_POINTS | PLAY_ANIMATION)

@@ -1494,7 +1494,7 @@ pub fn post_campaign_save(world: &mut bevy::ecs::world::World) {
         crate::save::saving::ask(
             world,
             crate::save::saving::SaveAsk {
-                kind: 3,
+                kind: 3, // SaveGameMessage kind 3, `case 3` of 0x006D1C60
                 file: post_campaign_name(&character),
                 name: String::new(),
             },

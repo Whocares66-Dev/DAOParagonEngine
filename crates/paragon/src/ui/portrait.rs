@@ -124,7 +124,7 @@ pub(crate) struct PortraitsPlayed;
 
 /// The scripts' calls into a movie (`Interface::movie_calls`, the `InvokeCallbackMessage`s `DisplayPortraitMessage` sends,
 /// 0x00662050) given to the movies' players through the interface tree's `invokes`; the GUI system takes them and the movie
-/// they name runs them (`HandleMessage_InvokeCallbackMessage` 0x0060ED40; gui.rs runs the tree's `invokes`).
+/// they name runs them (the GUI system's InvokeCallback handler; gui.rs runs the tree's `invokes`).
 fn script_messages(mut world: ResMut<crate::scripting::ScriptWorld>, tree: Res<crate::ui::gui::SharedTree>) {
     if world.0.interface.movie_calls.is_empty() {
         return;

@@ -541,7 +541,7 @@ impl Functions<'_> {
                 let e = EffectData {
                     ints,
                     floats: vec![amount],
-                    ..self.new_effect(TYPE_DAMAGE, self.self_creator(m))
+                    ..self.new_effect(TYPE_DAMAGE, self.self_creator(m)) // constructor called at 0x0066292D, creator set at 0x006629A6
                 };
                 let v = self.keep_effect(e);
                 m.push(v);
@@ -602,7 +602,7 @@ impl Functions<'_> {
                     ints: vec![id],
                     // String::ToLowerAscii first (0x0066271C), so a ".NCS" is cut too and the name is kept in lower case.
                     strings: vec![script.to_ascii_lowercase().replacen(".ncs", "", 1)],
-                    ..self.new_effect(TYPE_AOE, self.self_creator(m))
+                    ..self.new_effect(TYPE_AOE, self.self_creator(m)) // constructor called at 0x00662700, creator set at 0x006627B9
                 };
                 if vfx > 0 {
                     put(&mut e.engine.ints, 2, 0, vfx);

@@ -242,11 +242,11 @@ fn arity(command: u16) -> Option<u8> {
     })
 }
 
-/// PlaySoundSet, registered at 0x00677BE2 (PUSH 0x006624C0, PUSH 0x1DF).
+/// PlaySoundSet, registered in InitializeCommands 0x00675210 (`PUSH 0x6624C0 / PUSH 0x1DF` at 0x677BE2).
 const COMMAND_PLAYSOUNDSET: u16 = 479;
-/// EffectAreaOfEffect, registered at 0x00678C75 (PUSH 0x00662610, PUSH 0x27A).
+/// EffectAreaOfEffect, registered in InitializeCommands 0x00675210 (`PUSH 0x662610 / PUSH 0x27A` at 0x678C75).
 const COMMAND_EFFECTAREAOFEFFECT: u16 = 634;
-/// SetDeathHint, registered at 0x00676FF5 (PUSH 0x00660DC0, PUSH 0x141).
+/// SetDeathHint, registered in InitializeCommands 0x00675210 (`PUSH 0x660DC0 / PUSH 0x141` at 0x676FF5).
 const COMMAND_SETDEATHHINT: u16 = 321;
 
 /// A script named as the scripts name one (HandleEvent's resource, SetEventScript's, a plot's
@@ -298,8 +298,8 @@ impl Host for Functions<'_> {
             // SETCANLEVELUP 0x00662EA0 (registered as 0x2F8: `00679063 PUSH 0x662ea0 / PUSH 0x2f8 / CALL 0x0064dd40`, at
             // 0x00679068): `00662ec5 CMP dword ptr [ESP+0xc],0x2 / JL 0x00662ee0`.
             0x2F8 if args < 2 => Some(Value::Int(0)),
-            // PLAYSOUNDSET 0x006624C0 (registered as COMMAND_PLAYSOUNDSET 479: `00677be2 PUSH 0x6624c0 / PUSH 0x1df /
-            // CALL 0x0064dd40` in InitializeCommands 0x00675210): the probability float is popped for more than 2 arguments
+            // PLAYSOUNDSET 0x006624C0 (registered as COMMAND_PLAYSOUNDSET 479: `00677be2 PUSH 0x6624c0 / PUSH 0x1df`
+            // in InitializeCommands 0x00675210): the probability float is popped for more than 2 arguments
             // alone, else it stays 0.0 (`00662557 CMP dword ptr [ESP+0x4C],0x2 / JLE`).
             COMMAND_PLAYSOUNDSET if args <= 2 => Some(Value::Float(0.0)),
             // EFFECTAREAOFEFFECT 0x00662610 (COMMAND_EFFECTAREAOFEFFECT 634: `00678c75 PUSH 0x662610 / PUSH 0x27a`): the

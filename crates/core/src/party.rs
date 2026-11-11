@@ -1635,7 +1635,7 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 if is_creature(self.world, o) {
                     self.world.party_state.leader = o;
-                    move_to_front(self.world, o);
+                    move_to_front(self.world, o); // ForScript_SetPartyLeader 0x00636180, called at 0x0066135A
                     let female = self.world.get(o).and_then(|c| c.state.get("gender")).copied() == Some(2); // 0x00636180
                     self.world.party_state.talk_female = Some(female);
                 }

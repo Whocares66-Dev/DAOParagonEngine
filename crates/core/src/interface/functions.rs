@@ -731,12 +731,12 @@ impl Functions<'_> {
                 .push(format!("gui: death screen{}", if captured { ", captured" } else { "" }));
             return Ok(());
         }
+        // SaveGamePostCampaign (COMMAND_SAVEGAMEPOSTCAMPAIGN 832: `00677f76 PUSH 0x660be0 / PUSH 0x340` in
+        // InitializeCommands 0x00675210), 0x00660BE0: pops nothing; builds a SaveGameMessage (slot -1, kind 3, empty name)
+        // and sends it through `ClientExoApp+0x150` (Messages::Send 0x004D20C0) to the save proxy, whose handler
+        // (SaveLoadProxy::HandleMessage_SaveGameMessage 0x006D1C60) begins the save with `CClientExoApp::BeginSave`.
+        // Kind 3 passes the controller's gate (`save_allowed`); the host carries it out.
         if command == 832 {
-            // SaveGamePostCampaign (COMMAND_SAVEGAMEPOSTCAMPAIGN 832: `00677f76 PUSH 0x660be0 / PUSH 0x340` in
-            // InitializeCommands 0x00675210), 0x00660BE0: pops nothing; builds a SaveGameMessage (slot -1, kind 3, empty name)
-            // and sends it through `ClientExoApp+0x150` (Messages::Send 0x004D20C0) to the save proxy, whose handler
-            // (SaveLoadProxy::HandleMessage_SaveGameMessage 0x006D1C60) begins the save with `CClientExoApp::BeginSave`.
-            // Kind 3 passes the controller's gate (`save_allowed`); the host carries it out.
             self.world.interface.post_campaign_save_asked = true;
             return Ok(());
         }
@@ -871,11 +871,11 @@ impl Functions<'_> {
                 // DisplayPortraitMessage (oPlayerCreature, sMessage, nColour), 0x00661F40: the message "<object id> <colour>
                 // <text>" (the id and the colour in decimal) sent as an InvokeCallbackMessage for the movie "Portraits" and
                 // `SharedLibrary.Portrait.DisplayPortraitMessage` (0x00662050) to the GUI system (`[ClientExoApp+0x158]`), whose
-                // handler runs it with the rest of the line as its one string argument (HandleMessage_InvokeCallbackMessage
-                // 0x0060ED40; the host takes `movie_calls`).
+                // handler runs it with the rest of the line as its one string argument (the GUI system's InvokeCallback handler; the host takes
+                // `movie_calls`).
                 let object = m.pop_object()?;
                 let text = m.pop_string()?;
-                let colour = m.pop_int()?;
+                let colour = m.pop_int()?; // StackPopInteger, called at 0x00662008
                 self.log.push(format!("portrait: {text}"));
                 ui.movie_calls.push(Invoke {
                     argument: Some(format!("{object} {colour} {text}")),
@@ -1180,8 +1180,9 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         return Some(args);
     }
     Some(match command {
-        840 | 832 | 312 | 513 | 794 | 757 | 309 | 387 | 697 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836
-        | 694 | 802 | 332 => 0,
+        832 => 0, // SaveGamePostCampaign (registered in InitializeCommands 0x00675210)
+        840 | 312 | 513 | 794 | 757 | 309 | 387 | 697 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836 | 694
+        | 802 | 332 => 0,
         // StartCharGen
         746 => 3,
         // OpenStore, StopSound, PlaySoundObject, StopSoundObject, SetMusicIntensity, SetZoomLevel

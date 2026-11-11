@@ -234,9 +234,10 @@ impl Functions<'_> {
                     object.kind,
                     object.appearance,
                     object.state.get("gender").copied().unwrap_or(1),
-                    object.is_active(),
+                    object.is_active(), // slot 0x6C, called at 0x00661992 (activate) and 0x00661A91 (deactivate)
                     object.deactivating,
                 );
+                // GetTopEffectAnimationPriority, called at 0x00661977.
                 let priority = crate::effects::animation::top_animation_effect(self.data, object)
                     .map_or(0, |e| crate::effects::animation::animation_priority(self.data, e));
                 let animated = animation != 0 && priority <= 0; // 0x006619C3/0x006619CB, 0x00661AA0/0x00661AA8
@@ -307,6 +308,7 @@ impl Functions<'_> {
                     && animated
                     && let Some(length) = length
                 {
+                    // Duration type 2 (0x00661B99), the effect type 4's constructor called at 0x00661B7A.
                     crate::effects::apply_visual_effect(self, o, vfx, 2, length, 0);
                 }
             }
