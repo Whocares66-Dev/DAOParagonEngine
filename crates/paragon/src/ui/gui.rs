@@ -695,6 +695,50 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
     }
 }
 
+/// What `CCCreature::RefreshCommandDisplayStrings` (0x006AE550) gives a command: its name and icon by
+/// `Command::GetDisplayName` (0x00744A80) and `GetIconName` (0x00743B20). `number` and `text` read a worksheet's cell (table,
+/// row, column), `string` is the talk table and `item_icon` an item's icon (`CCItem::GetIconName` 0x00743990).
+fn command_strings(
+    c: &paragon_core::CommandData,
+    number: &dyn Fn(i32, i32, &str) -> Option<f64>,
+    text: &dyn Fn(i32, i32, &str) -> Option<String>,
+    string: &dyn Fn(u32) -> Option<String>,
+    item_icon: &mut dyn FnMut(u32) -> Option<String>,
+) -> (String, String) {
+    let text = |table, row, column: &str| text(table, row, column).unwrap_or_default();
+    // A name: the row's string, else "?(" and its Label, ")" (0x00744B7C).
+    let named = |table, row, column: &str| match number(table, row, column).map(|n| n as u32) {
+        Some(n) if n != 0 => string(n).unwrap_or_default(),
+        _ => format!("?({})", text(table, row, "Label")),
+    };
+    if number(COMMANDS_TABLE, c.kind, "DisplayInGUI") != Some(1.0) {
+        return Default::default();
+    }
+    if c.kind == paragon_core::USE_ABILITY {
+        let ability = c.ints.first().copied().unwrap_or(0);
+        let icon = match c.objects.get(1).and_then(|&item| item_icon(item)) {
+            Some(icon) => icon,
+            None => text(1, ability, "Icon"),
+        };
+        return (named(1, ability, "NameStrRef"), icon);
+    }
+    (
+        named(COMMANDS_TABLE, c.kind, "StrRef"),
+        text(COMMANDS_TABLE, c.kind, "Icon"),
+    )
+}
+
+/// `GuiAbilityRecords::Find` (0x0062C730): an ability is there when its abi_base row (table 1) reads and its GUIType's row of
+/// guitypes (table 111) has CombatTraining. `has` says whether a cell reads, `number` gives it.
+fn ability_exists(
+    has: &dyn Fn(i32, i32, &str) -> bool,
+    number: &dyn Fn(i32, i32, &str) -> Option<f64>,
+    id: i32,
+) -> bool {
+    has(1, id, "Label")
+        && number(1, id, "GUIType").is_some_and(|gui_type| has(GUI_TYPES_TABLE, gui_type as i32, "CombatTraining"))
+}
+
 /// commands.gda, the table (0x5E) `Command::GetDisplayName` 0x00744A80 reads a command's DisplayInGUI, StrRef and Icon from
 /// (`CRules::GetBool(0x5e, type, 0x749a882a)` at 0x00744AD0).
 const COMMANDS_TABLE: i32 = 0x5E;
@@ -1368,36 +1412,12 @@ fn refresh_tree(
     let shown = |command: Option<&paragon_core::CommandData>, items: &mut ItemCache| -> (String, String) {
         let Some(c) = command else { return Default::default() };
         let cell = |table: i32, row: i32, column: &str| install.0.worksheet_cell(table, row, column).ok();
-        let text = |table: i32, row: i32, column: &str| {
-            cell(table, row, column)
-                .and_then(|c| c.text().map(str::to_owned))
-                .unwrap_or_default()
-        };
-        let named = |table: i32, row: i32, column: &str| match cell(table, row, column)
-            .and_then(|c| c.number())
-            .map(|n| n as u32)
-        {
-            Some(n) if n != 0 => talks.string(n).unwrap_or_default(),
-            _ => format!("?({})", text(table, row, "Label")),
-        };
-        if cell(COMMANDS_TABLE, c.kind, "DisplayInGUI").and_then(|c| c.number()) != Some(1.0) {
-            return Default::default();
-        }
-        if c.kind == paragon_core::USE_ABILITY {
-            let ability = c.ints.first().copied().unwrap_or(0);
-            let icon = match c
-                .objects
-                .get(1)
-                .and_then(|&i| item_view(w, &install.0, &talks, items, i))
-            {
-                Some(item) => item.icon,
-                None => text(1, ability, "Icon"),
-            };
-            return (named(1, ability, "NameStrRef"), icon);
-        }
-        (
-            named(COMMANDS_TABLE, c.kind, "StrRef"),
-            text(COMMANDS_TABLE, c.kind, "Icon"),
+        command_strings(
+            c,
+            &|table, row, column| cell(table, row, column).and_then(|c| c.number()),
+            &|table, row, column| cell(table, row, column).and_then(|c| c.text().map(str::to_owned)),
+            &|string| talks.string(string),
+            &mut |item| item_view(w, &install.0, &talks, items, item).map(|item| item.icon),
         )
     };
     // The bar `CCParty::RebuildBar` builds (0x00635B60), called at 0x0063623B by `SetPartyLeader` and at 0x006373B5 by `OnSelectionChanged`.
@@ -2113,11 +2133,11 @@ impl Host for Hook {
             "AbilityExists" => Some(
                 ExternalValue::Bool(args.trim().parse::<i32>().is_ok_and(|id| {
                     let cell = |table: i32, row: i32, column: &str| self.install.worksheet_cell(table, row, column);
-                    cell(1, id, "Label").is_ok()
-                        && cell(1, id, "GUIType")
-                            .ok()
-                            .and_then(|c| c.number())
-                            .is_some_and(|gui_type| cell(GUI_TYPES_TABLE, gui_type as i32, "CombatTraining").is_ok())
+                    ability_exists(
+                        &|table, row, column| cell(table, row, column).is_ok(),
+                        &|table, row, column| cell(table, row, column).ok().and_then(|c| c.number()),
+                        id,
+                    )
                 }))
                 .into(),
             ),
@@ -5616,6 +5636,141 @@ fn specialisation_open(w: &paragon_core::World, data: &crate::scripting::install
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    type Cell = (Option<f64>, Option<&'static str>);
+
+    /// A worksheet fixture: (table, row, column) to the cell's number or text.
+    #[derive(Default)]
+    struct Sheet(HashMap<(i32, i32, &'static str), Cell>);
+
+    impl Sheet {
+        fn number(mut self, table: i32, row: i32, column: &'static str, n: f64) -> Self {
+            self.0.insert((table, row, column), (Some(n), None));
+            self
+        }
+        fn text(mut self, table: i32, row: i32, column: &'static str, t: &'static str) -> Self {
+            self.0.insert((table, row, column), (None, Some(t)));
+            self
+        }
+        fn find(&self, table: i32, row: i32, column: &str) -> Option<Cell> {
+            self.0
+                .iter()
+                .find(|((t, r, k), _)| (*t, *r, *k) == (table, row, column))
+                .map(|(_, v)| *v)
+        }
+        fn strings(&self, c: &paragon_core::CommandData, item_icon: Option<&str>) -> (String, String) {
+            command_strings(
+                c,
+                &|t, r, k| self.find(t, r, k).and_then(|v| v.0),
+                &|t, r, k| self.find(t, r, k).and_then(|v| v.1.map(str::to_owned)),
+                &|n| Some(format!("string {n}")),
+                &mut |_| item_icon.map(str::to_owned),
+            )
+        }
+    }
+
+    fn command(kind: i32, ints: Vec<i32>, objects: Vec<u32>) -> paragon_core::CommandData {
+        paragon_core::CommandData {
+            kind,
+            ints,
+            objects,
+            ..Default::default()
+        }
+    }
+
+    /// `Command::GetDisplayName` 0x00744A80 and `GetIconName` 0x00743B20: blank unless the command's row of table 0x5E has
+    /// DisplayInGUI (0x00744AD0, 0x00743B5A), whatever the type.
+    #[test]
+    fn a_command_with_no_display_in_gui_is_blank_get_display_name_0x00744a80() {
+        let sheet = Sheet::default()
+            .number(COMMANDS_TABLE, 4, "DisplayInGUI", 0.0)
+            .number(COMMANDS_TABLE, 4, "StrRef", 7.0)
+            .number(COMMANDS_TABLE, paragon_core::USE_ABILITY, "DisplayInGUI", 0.0)
+            .number(1, 30, "NameStrRef", 9.0);
+        assert_eq!(sheet.strings(&command(4, vec![], vec![]), None), Default::default());
+        assert_eq!(
+            sheet.strings(&command(paragon_core::USE_ABILITY, vec![30], vec![]), None),
+            Default::default()
+        );
+    }
+
+    /// An ability's use shows its abi_base name; the item's icon (0x00743990) replaces the ability's own when the command names
+    /// an item (object 1); a row with no string shows "?(" Label ")" (0x00744B7C).
+    #[test]
+    fn an_abilitys_use_takes_the_items_icon_and_the_label_fall_back_get_icon_name_0x00743b20() {
+        let sheet = Sheet::default()
+            .number(COMMANDS_TABLE, paragon_core::USE_ABILITY, "DisplayInGUI", 1.0)
+            .number(1, 30, "NameStrRef", 9.0)
+            .text(1, 30, "Icon", "ability_icon")
+            .number(1, 31, "NameStrRef", 0.0)
+            .text(1, 31, "Label", "Lbl");
+        let use_ability = |ability, objects: Vec<u32>| command(paragon_core::USE_ABILITY, vec![ability], objects);
+        assert_eq!(
+            sheet.strings(&use_ability(30, vec![0]), None),
+            ("string 9".into(), "ability_icon".into())
+        );
+        assert_eq!(
+            sheet.strings(&use_ability(30, vec![0, 77]), Some("item_icon")),
+            ("string 9".into(), "item_icon".into())
+        );
+        assert_eq!(sheet.strings(&use_ability(31, vec![0]), None).0, "?(Lbl)");
+    }
+
+    /// Another command shows its row's StrRef and Icon.
+    #[test]
+    fn another_command_shows_its_rows_name_and_icon_get_display_name_0x00744a80() {
+        let sheet = Sheet::default()
+            .number(COMMANDS_TABLE, 1, "DisplayInGUI", 1.0)
+            .number(COMMANDS_TABLE, 1, "StrRef", 5.0)
+            .text(COMMANDS_TABLE, 1, "Icon", "ic_attack");
+        assert_eq!(
+            sheet.strings(&command(1, vec![], vec![]), None),
+            ("string 5".into(), "ic_attack".into())
+        );
+    }
+
+    /// `GuiAbilityRecords::Find` 0x0062C730: the ability's abi_base row and its GUIType's guitypes CombatTraining must both read.
+    #[test]
+    fn ability_exists_needs_the_guitypes_row_find_0x0062c730() {
+        let sheet = Sheet::default()
+            .text(1, 10, "Label", "A")
+            .number(1, 10, "GUIType", 5.0)
+            .number(GUI_TYPES_TABLE, 5, "CombatTraining", 0.0)
+            .text(1, 11, "Label", "B")
+            .number(1, 11, "GUIType", 6.0);
+        let exists = |id| {
+            ability_exists(
+                &|t, r, k| sheet.find(t, r, k).is_some(),
+                &|t, r, k| sheet.find(t, r, k).and_then(|v| v.0),
+                id,
+            )
+        };
+        assert!(exists(10));
+        assert!(!exists(11), "its GUIType's row has no CombatTraining");
+        assert!(!exists(12), "no abi_base row");
+    }
+
+    /// `HideHud` 0x00606D50 (the GUI mode with neither a panel nor a box) hides the HUD's scenes, their movies kept; `CloseHud`
+    /// 0x00606CF0 (any other mode, `OnGameModeChanged` 0x0060BC60) closes them, their movies dropped.
+    #[test]
+    fn close_hud_closes_the_movies_where_hide_hud_hides_them_0x00610860() {
+        assert!(!hud_closed_on_mode(GameMode::Gui, Hud::Down));
+        for mode in [
+            GameMode::Dialog,
+            GameMode::Cutscene,
+            GameMode::Dead,
+            GameMode::CharGen,
+            GameMode::Loading,
+        ] {
+            assert!(hud_closed_on_mode(mode, Hud::Down), "{mode:?}");
+        }
+        // A shown HUD is not closed, nor one kept over a panel.
+        assert!(!hud_closed_on_mode(GameMode::Explore, Hud::Up));
+        assert!(!hud_closed_on_mode(GameMode::Gui, Hud::Panel));
+    }
+
     #[test]
     fn the_hud_follows_the_mode_and_the_panels() {
         // Explore and combat show it; a panel keeps part of it; the Escape menu's mode, the options, hides it.
