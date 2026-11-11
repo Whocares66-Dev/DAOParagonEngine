@@ -57,7 +57,7 @@ pub fn ms_of(secs: f32) -> f32 {
 pub const MS_PER_SECOND: f32 = 1000.0;
 
 /// The double 0.001 at 0x00AE7118, by which an update makes its seconds of its `ObjectTimer` milliseconds.
-const SECONDS_PER_MS: f64 = 0.001;
+pub(crate) const SECONDS_PER_MS: f64 = 0.001;
 
 /// The seconds of an update's milliseconds as `CCCreature::Update` (0x006BE4B0) makes them at 0x006BE5A1-0x006BE5BE (`FILD`
 /// the ms, `FSTP float`, `FMUL double [0x00AE7118]`, `FSTP float`), and `UpdateThreatTable` (0x006AB620) at 0x006AB6A3: the

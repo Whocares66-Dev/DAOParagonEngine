@@ -331,12 +331,15 @@ pub fn placeable_set_facing_angle(world: &mut crate::world::World, o: u32, angle
     }
 }
 
+/// `placeable_types`, m2da table 93.
+const PLACEABLE_TYPES: i32 = 93;
+
 /// A placeable's turn rate in degrees a second (+0x63C): the constructor's 0 (`InitFields` 0x0074EA90 at 0x0074EC7C), replaced when
 /// `ReadFields` (0x00750370, at 0x007508BF) finds the cell: `placeable_types` (table 93) `TurnRate` (hash 0x5F75A070, a float) at the
 /// row of the placeable's Appearance (+0x4F0). Only the core's Ballista 2 row gives one (20); a placeable told to turn with none
 /// takes its angle at once.
 pub(crate) fn turn_rate(data: Option<&dyn crate::world::game::Data>, appearance: i32) -> f32 {
-    data.and_then(|d| d.m2da_float(93, "TurnRate", appearance, ""))
+    data.and_then(|d| d.m2da_float(PLACEABLE_TYPES, "TurnRate", appearance, ""))
         .unwrap_or(0.0)
 }
 

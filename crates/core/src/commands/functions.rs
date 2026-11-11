@@ -132,6 +132,7 @@ impl Functions<'_> {
                 // more (Ballista 2's 20) it turns on each frame's update (`object_update`).
                 // Slot 0x6C of the holder at +0x70 is `IsActive` (0x00699FA0), the not-active branch above.
                 let (s, c) = angle.to_radians().sin_cos();
+                // The apply is called by SETFACING at 0x00655272.
                 crate::world::objects::shapes::apply_facing(self.world, self.data, object, [-s, c, 0.0]);
                 self.world.place(object);
             }

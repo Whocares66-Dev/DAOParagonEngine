@@ -177,7 +177,12 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
         Some(ObjectType::Placeable) => {
             // Its turn toward the angle `SetFacingAngle` was given (`UpdateTurn` 0x0074CE50, called by `UpdateRoomVisibility`
             // 0x0074D8C0 at 0x0074DA28 with the frame's seconds; the exe's is the client pass's, here the object's own turn).
-            crate::world::objects::placeables::placeable_update_turn(f.world, f.data, id, frame.frame_ms / 1000.0);
+            crate::world::objects::placeables::placeable_update_turn(
+                f.world,
+                f.data,
+                id,
+                (f64::from(frame.frame_ms) * crate::ai_slice::SECONDS_PER_MS) as f32,
+            );
             crate::effects::age_effects(f, id)
         }
         // Its effects holder (+0x70 slot +0x10, 0x007E4C43), the placeable's call, after the duration's countdown; an area of
