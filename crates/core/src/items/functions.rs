@@ -384,7 +384,7 @@ impl Functions<'_> {
                         },
                     );
                     if self.item(item).is_some_and(|i| !i.plot) {
-                        self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest)); // the move after the iterator's note, 0x00638DAE
+                        self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest)); // StorePartyInventory's MoveAllItems call, 0x00638E52
                     }
                 }
                 self.set_interactive(chest);
@@ -457,7 +457,7 @@ impl Functions<'_> {
                     if let Some(at) = self.world.party_state.stored_items.get(&item).copied() {
                         let (slot, set) = (at.slot as i32, at.weapon_set as i32);
                         self.with_flags(NO_WRAPPER_CHECK, |f| {
-                            f.take_item(item); // the chest's removal inside the move, 0x00762990
+                            f.take_item(item); // MoveItemTo's RemoveItem call, 0x00762AC5
                             f.equip(follower, item, slot, set);
                         });
                     }
