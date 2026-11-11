@@ -19,7 +19,7 @@ fn set_zoom_level_0x00666790_stores_minus_one_for_nan() {
 fn get_item_in_equip_slot_0x00669c70_takes_set_minus_one_for_two_arguments() {
     let (mut w, _) = common::world();
     let hero = w.hero();
-    let out = common::call(&mut w, hero, 401, &[Value::Object(hero), Value::Int(0)]);
+    let out = common::call(&mut w, hero, 401, &[Value::Int(0), Value::Object(hero)]);
     assert_eq!(out.len(), 1, "no extra pop: {out:?}");
 }
 
