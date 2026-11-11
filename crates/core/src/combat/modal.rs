@@ -91,14 +91,20 @@ impl crate::combat::CreatureData {
 }
 
 impl crate::combat::CreatureData {
-    /// `CCCreatureStats::SetAbilityGuiAttribute` (0x00719A40): the ability's instance's Status (`Attribute<int>::Set`) is the value,
-    /// which the interface reads ([`CreatureData::ability_gui`](crate::combat::CreatureData)). Called with 0 by the use's pending
-    /// step (`UseAbilityPending` 0x007A858A).
-    pub fn set_ability_gui_attribute(&mut self, ability: i32, value: i32) {
+    /// `CCCreatureStats::SetAbilityGuiAttribute` (0x00719A40): where the stats have their `CreatureAbilities` (`partyData`, made by
+    /// `EnsurePartyData` 0x0071CCD0 when the creature enters the party's pool and deleted by `UnregisterAttributes` 0x00719B70:
+    /// `has_party_data`) and `FindInstance` (0x00629F90) finds an instance of the ability (one the creature has), the instance's Status
+    /// (`Attribute<int>::Set`) is the value, which the interface reads ([`CreatureData::ability_gui`](crate::combat::CreatureData));
+    /// else nothing is written. Whether it wrote. Called with 0 by the use's pending step (`UseAbilityPending` 0x007A858A).
+    pub fn set_ability_gui_attribute(&mut self, has_party_data: bool, ability: i32, value: i32) -> bool {
+        if !has_party_data || !self.abilities.contains(&ability) {
+            return false;
+        }
         match self.ability_gui.iter_mut().find(|g| g.ability == ability) {
             Some(g) => g.value = value,
             None => self.ability_gui.push(AbilityGuiAttribute { ability, value }),
         }
+        true
     }
 }
 

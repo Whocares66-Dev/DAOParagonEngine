@@ -817,8 +817,9 @@ pub fn ability_pending(
     }
     // `SetAbilityGuiAttribute(ability, 0)` (0x007A858A, past the event and before the item's reservation): the quickbar's toggle of
     // the ability is reset whatever the answer.
+    let has_party_data = crate::party::in_pool(f.world, caster);
     if let Some(o) = f.world.get_mut(caster) {
-        o.creature.set_ability_gui_attribute(ability, 0); // 0x007A8585 (the call at 0x007A858A)
+        o.creature.set_ability_gui_attribute(has_party_data, ability, 0); // 0x007A8585 (the call at 0x007A858A)
     }
     // An item ability holds its item's place for the caster (0x007A8715..0x007A8790) before the answer is looked at: a refusal
     // leaves it, as the use's end lets it go; an item that is not the caster's or a stack used in full fails the use.
