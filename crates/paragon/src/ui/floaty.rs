@@ -769,7 +769,7 @@ impl View {
     fn pixel(&self, at: Vec3) -> Option<(Vec2, bool)> {
         let ndc = self.camera.world_to_ndc(&self.eye, at)?;
         let px = Vec2::new((ndc.x + 1.0) / 2.0 * self.size.x, (1.0 - ndc.y) / 2.0 * self.size.y);
-        // 0x0063C0A0 / 0x00465BB0: onScreen is z >= 0 in the game's depth (0 at the near plane, no upper bound: a point past
+        // 0x0063C0A0: onScreen is z >= 0 in the game's depth (0 at the near plane, no upper bound: a point past
         // the far plane counts). Bevy's depth is reversed and infinite, 1 at the near plane, so that is z <= 1.
         Some((px, ndc.z <= 1.0))
     }

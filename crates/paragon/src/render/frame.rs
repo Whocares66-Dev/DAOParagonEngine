@@ -687,7 +687,7 @@ impl FrameEffects {
     }
 
     /// FrameBufferEffectManager::Add 0x00457400 on the last list, with the sort: every caller that adds to it passes 1 (the
-    /// blur 0x0064C9FE, the colour fade 0x0064C5C2, a conversation's 0x0068E6F1, a cut's 0x007D4522), so it always sorts.
+    /// blur, the colour fade, a conversation's line, a cut's action), so it always sorts.
     fn add_last(&mut self, instance: Instance) {
         self.load_requirements(&instance.program.clone());
         self.last.push(instance);
