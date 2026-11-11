@@ -253,7 +253,9 @@ impl Plugin for RootMotionPlugin {
     }
 }
 
-/// Each creature placed and turned by its clip's root motion; at the clip's end the component removed.
+/// Each creature placed and turned by its clip's root motion; at the clip's end the component removed. A dead creature without
+/// a capsule is placed plainly (`plain_placed`): `MoveTo` calls `UpdateController` (CALL 0x006B6880 at 0x006BBC93), which moves a
+/// creature `CreatePhysicsController` (CALL 0x006B1ED0 at 0x006B5ECD, `SetActive`) gave no controller by `SetPosition`.
 #[allow(clippy::type_complexity)]
 fn apply(
     mut commands: Commands,
@@ -334,7 +336,6 @@ fn apply(
             commands.entity(entity).remove::<RootMotion>();
         }
         let (place, facing) = motion.at(t);
-        // MoveTo's call of UpdateController 0x006BBC93, and SetActive's of CreatePhysicsController 0x006B5ECD.
         let plain = object.is_some_and(|o| {
             paragon_core::movement::plain_placed(
                 &mut script.bypass_change_detection().0,
