@@ -40,6 +40,7 @@ gog,decision,note
 0x004021c0,replaced,"Resources::AreCoreRimFilesLoaded: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004025b0,replaced,"EclipseGame::DispatchInput: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x004025c0,replaced,"EclipseGame::FrameStep: EclipseGame::FrameStep: the frame timer's step and delta into the animation manager, and a smoothed frame rate: Bevy's Time and PARAGON_FPS."
+0x00402690,not-needed,"EclipseGame::UpdateRenderTimer: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Per-frame."
 0x00402790,not-needed,Eclipse::UpdateTask::GetName: Task name string for the thread manager log.
 0x004027a0,not-needed,Eclipse::InitializeTask::GetName: Task name string for the thread manager log.
 0x004027b0,not-needed,Eclipse::ShutdownTask::GetName: Task name string for the thread manager log.
@@ -88,6 +89,7 @@ gog,decision,note
 0x00404260,replaced,"EclipseGame::InitializeSound: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x00404350,replaced,"EclipseGame::InitializeGame: EclipseGame::InitializeGame: timers, ClientApp.Initialize, three option flags into EclipseGame (+0x208..0x20A), the Startup console file, then the start-up movies or the start menu: main.rs, ui/video.rs startup_movies."
 0x004044f0,replaced,"EclipseGame::ShutdownSystems: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
+0x00404b10,not-needed,"EclipseGame::ProcessCommandLineOption: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): __thiscall(key, value, applyDirs), ret 0xC."
 0x00404f90,replaced,"Eclipse::ShutdownTask::Execute: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
 0x00405000,replaced,"EclipseGame::PauseWhileChunksPending: Pauses the game while the area's chunk queue has rooms pending and unpauses after (the +0xD8 flag overrides): Paragon builds an area before it plays (area load step, scripting.rs load_step_pause)."
 0x00405a40,replaced,"EclipseGame::ProcessCommandIni: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
@@ -152,6 +154,7 @@ gog,decision,note
 0x00413a70,replaced,"Eclipse::PlatformWin32::DestroyMainWindow: Hide, destroy, foreground, show and client-rectangle of the main window: Bevy's Window."
 0x00413aa0,not-needed,"Eclipse::PlatformWin32::PumpSplashScreenMessages: The Win32 splash window shown during the load (its message pump, creation and destruction): Paragon opens Bevy's window and shows no splash."
 0x00413b00,not-needed,"Eclipse::PlatformWin32::DestroySplashScreen: The Win32 splash window shown during the load (its message pump, creation and destruction): Paragon opens Bevy's window and shows no splash."
+0x00413b10,not-needed,"Eclipse::PlatformWin32::MakeWindow: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Thiscall(this, width, height), RET 8."
 0x00413bd0,not-needed,"Eclipse::SplashScreen::WindowProc: The Win32 splash window shown during the load (its message pump, creation and destruction): Paragon opens Bevy's window and shows no splash."
 0x00413cb0,replaced,"Eclipse::PlatformWin32::ApplyPendingDisplayMode: Stores a pending display mode and applies it (waits for the render thread, hides, resets the driver, falls back to the desktop mode): Paragon opens in a window at the ini's resolution and does not change it (ui/options.rs)."
 0x00413d70,replaced,"Eclipse::PlatformWin32::SetPendingDisplayMode: Stores a pending display mode and applies it (waits for the render thread, hides, resets the driver, falls back to the desktop mode): Paragon opens in a window at the ini's resolution and does not change it (ui/options.rs)."
@@ -226,7 +229,9 @@ gog,decision,note
 0x00454470,not-needed,Renderer::FrameBufferStage::FrameBufferStage: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x004544f0,not-needed,"Renderer::FrameBufferStage::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
 0x00454f20,not-needed,"Core::WideIostreamClearAndWrite: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x00454f60,not-needed,"Renderer::ShadowMaps::CreateTargets: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): If the partition array (0x00C1E7F8) exists: deletes any old effect (0x00C1E7F4, vslot 0) and calls ResetPartitions."
 0x004552a0,not-needed,"Renderer::IPartitionUmbraCommander::command: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00455420,not-needed,"Renderer::ShadowMaps::SetPartitions: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Given an array of param_2 (count) partition descriptions (12 bytes each, param_1), frees any existing partition array (ehvec_dtor over 0x6d0-byte Partition objects, then frees the block and the description array)."
 0x004557d0,not-needed,Renderer::FrameBufferResource::FrameBufferResource: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x00455850,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00455860,not-needed,Renderer::IFBGenericSurfaceResource::IFBGenericSurfaceResource: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
@@ -235,6 +240,7 @@ gog,decision,note
 0x004558f0,replaced,"core's ffx::Read (DAOLib) parses the .ffx.xml; render/frame.rs Program/Instance builds effects, resources and stages from it"
 0x00455910,replaced,"core's ffx::Read (DAOLib) parses the .ffx.xml; render/frame.rs Program/Instance builds effects, resources and stages from it"
 0x00455980,replaced,"Renderer::ParseFBEffectEvent: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00455ac0,not-needed,"Renderer::GetPreallocatedResource: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Takes an index (cdecl, stack argument)."
 0x00455ae0,replaced,"Renderer::SetEffectPassFlag: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
 0x00455b00,replaced,"Renderer::ClearEffectPassFlag: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
 0x00455b20,not-needed,Renderer::SetFlag_0xC1E8B7: Sets one global flag byte of the frame's top level (no reader outside the Direct3D path).
@@ -242,6 +248,7 @@ gog,decision,note
 0x00455bf0,replaced,"SmartData::TokenManager::Get: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x00455c70,not-needed,"FBEffectRequest is the load queue's record (owner, file, effect); Paragon loads an effect by name at once (frame.rs program())."
 0x00455cf0,replaced,"Gff4::StructReader::GetValueRefById: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
+0x00455da0,not-needed,"Renderer::SetRenderTarget: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): cdecl(view, slot)."
 0x00455ec0,replaced,"Renderer::ReleaseRenderTargets: The frame's main and auxiliary Direct3D render targets, shared targets and cleared-resource list: Bevy's camera target and the effects' own textures (render/frame.rs)."
 0x00455f50,replaced,"frame_draw.rs: Bevy owns render targets and their size follows the window; no bound-target, auto-clear or refresh bookkeeping"
 0x00456000,replaced,"Renderer::BindMainRenderTarget: The frame's main and auxiliary Direct3D render targets, shared targets and cleared-resource list: Bevy's camera target and the effects' own textures (render/frame.rs)."
@@ -290,6 +297,7 @@ gog,decision,note
 0x00458e80,replaced,"Renderer::GetSharedTarget: The frame's main and auxiliary Direct3D render targets, shared targets and cleared-resource list: Bevy's camera target and the effects' own textures (render/frame.rs)."
 0x00458e90,replaced,Renderer::SetMultisampleRequest: Multisample request for the main target: Bevy's Msaa on the camera.
 0x004590b0,not-needed,Renderer::AutoDetectVideoSettings: Direct3D 9 capability probe choosing default video options.
+0x00459230,not-needed,"Renderer::SelectDepthPath: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Looks up the frame buffer effect ""da_depth"" (UTF-16 string 0x00AE7544) with FindFrameBufferEffect."
 0x004593c0,not-needed,Renderer::ReleaseDriverManagerObject: Releases the Direct3D driver manager's object.
 0x004593d0,not-needed,"Renderer::Renderer::Destroy: Renderer object's construction, destruction, validity, window mode flag or memory footprint: Bevy owns the device and window."
 0x004593f0,replaced,Renderer::Renderer::SetClearFlags: Clear flags of the frame's target: the camera's ClearColorConfig.
@@ -319,6 +327,7 @@ gog,decision,note
 0x0045ac70,not-needed,"Renderer::Renderer::~Renderer: Renderer object's construction, destruction, validity, window mode flag or memory footprint: Bevy owns the device and window."
 0x0045ad90,replaced,"Renderer::Renderer::GetTargetTexture: The renderer's target texture: the camera's RenderTarget image (the vanilla path's frame, render/frame.rs)."
 0x0045adb0,replaced,"Renderer::CreateRenderer: Makes the renderer over the window (or the overlay's over a texture): Bevy's App, window and cameras, the overlay is the Ruffle host's texture."
+0x0045ae70,not-needed,"Renderer::Renderer::CreateForTexture: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Allocates 0x80 bytes."
 0x0045af20,replaced,"Renderer::CreateOverlayRenderer: Makes the renderer over the window (or the overlay's over a texture): Bevy's App, window and cameras, the overlay is the Ruffle host's texture."
 0x0045afc0,not-needed,"Renderer::Renderer::`scalar deleting destructor': Renderer object's construction, destruction, validity, window mode flag or memory footprint: Bevy owns the device and window."
 0x0045afe0,not-needed,Renderer::GetMinOfLimits: min of the multisample request and the device limit; Bevy's Msaa setting and wgpu's limits do this
@@ -508,6 +517,7 @@ gog,decision,note
 0x00466a20,not-needed,"Renderer::EclipseUmbraScene::UpdateUmbraCamera: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x00466eb0,not-needed,"Renderer::EclipseUmbraScene::CreateObbModel: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x00466f10,not-needed,"PtrVector_AtOrDefault: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
+0x00467000,not-needed,"Renderer::EclipseUmbraScene::ClearObjectsVisibleFlag: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Takes the scene's list from the object at this+0x10 (GetAddress_0x90)."
 0x00467050,replaced,"Renderer::ResolveVisibilityAndDraw: Umbra's occlusion culling (Umbra::Camera::resolveVisibility at 0x00467095 with the commander that sets flag 0x20 on each visible object) is replaced by Bevy's frustum culling and the room graph: ViewVisibility of a creature's meshes and ring is the flag read by creature/update_gate.rs, and effect_seen in render/vfx/emitter.rs is a frustum test on a sphere about each emitter. The rest of the function goes to other parts of the renderer: SetCameraAndLodFactor is core tree_lod.rs, the shadow partition cells are Bevy's shadow cascades, the draw of the visible list is Bevy's render graph. Visible difference: a creature or effect behind a wall in a visible room counts as seen here and updates every frame, where Umbra occludes it and it updates on its level-of-detail gap; no simple fix (an occlusion query is a renderer feature), so nothing is ported"
 0x004671f0,not-needed,"Renderer::EclipseUmbraScene::SetMeshObjectsUmbraProperty0: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x004672d0,not-needed,"Renderer::EclipseUmbraScene::~EclipseUmbraScene: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
@@ -571,6 +581,7 @@ gog,decision,note
 0x0046a360,not-needed,Constructor of the XML builder; core's ffx::Read is the reader.
 0x0046a5c0,not-needed,SafePointerList reference release.
 0x0046a5e0,not-needed,SafePointer MakeWeak.
+0x0046ac30,not-needed,"Renderer::LightSlot::~LightSlot: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Thiscall destructor of a 0x14-byte LightSlot."
 0x0046aeb0,not-needed,LightList::Clear deletes the slots and the vector storage: container upkeep.
 0x0046afd0,not-needed,constructor.
 0x0046afe0,not-needed,ClearKeepStorage: container upkeep.
@@ -2321,6 +2332,7 @@ gog,decision,note
 0x004f4bc0,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x004f4c20,not-needed,per-instance cache of each pass's D3D state blocks and bound parameters; Bevy's pipeline specialisation (render/state.rs Draw key) does the job
 0x004f4cc0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f4d20,not-needed,"Graphics::MaterialStateOverride::MaterialStateOverride: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Constructor."
 0x004f4d90,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x004f4e30,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x004f4f70,not-needed,per-instance cache of each pass's D3D state blocks and bound parameters; Bevy's pipeline specialisation (render/state.rs Draw key) does the job
@@ -4163,6 +4175,7 @@ gog,decision,note
 0x00562aa0,not-needed,destructor: Rust ownership
 0x00562db0,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
 0x00562de0,not-needed,destructor: Rust ownership
+0x00562e00,not-needed,"GraphicsStructures::CrustHookMap::FindSlot: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): A thiscall wrapper with one stack argument, the hook id."
 0x00562e10,replaced,"a crust object's node tree follows the child object's like-named nodes (AttachObject 0x00562FE0 pairs the node lists by type and makes a NodeAttachDependency each): skinned parts follow the figure's bones (creature/model_parts.rs, figure.rs); unverified against the exe beyond AttachObject"
 0x00562e50,replaced,"HasSameNodeCounts refuses only where an id is in both maps with different counts (an id missing from either is skipped); the copies' counts are the owner's by construction (start.rs copy_counts), so it cannot fail"
 0x00562fe0,replaced,"a crust object's node tree follows the child object's like-named nodes (AttachObject 0x00562FE0 pairs the node lists by type and makes a NodeAttachDependency each): skinned parts follow the figure's bones (creature/model_parts.rs, figure.rs); unverified against the exe beyond AttachObject"
@@ -4464,6 +4477,7 @@ gog,decision,note
 0x0057bdd0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0057bdf0,replaced,Vector3::NormalizedPair: two vectors normalized with rsqrtps: glam's normalize (the estimate's error is far below a pixel)
 0x0057bec0,replaced,Vector3::Normalized: glam's Vec3 and Mat4 transform_point3 do this
+0x0057c4f0,not-needed,"Vector3::UnitZ: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Function-local static accessor."
 0x0057cb20,not-needed,construction and copy of the exe's object structs: the level and figure loaders build Bevy entities from the files instead
 0x0057cb80,replaced,"GraphicsStructures::ObjectNodeVFXMesh::Construct: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
 0x0057cbe0,not-needed,"constructor, copy or assignment: plumbing"
@@ -5429,6 +5443,7 @@ gog,decision,note
 0x005c80f0,replaced,"SmartData::TokenPath::TokenPath: token path constructor (split on '.', empty segments dropped, at most nine, each hashed by CRC-32 of its UTF-16 text): Tree::get splits on '.' and compares names (ui/tree.rs); a path of more than nine segments or with doubled dots is not sent by any movie."
 0x005c81c0,not-needed,"Unwind@005c81c0: Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
 0x005c81d0,replaced,"IAreaLayout::UnloadRooms: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005c8210,not-needed,"EC::ChunkManager::NewExteriorChunk: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Allocates 0x370 bytes, constructs a CExteriorChunk(id=arg1, cellIndex=arg2, name=arg3) if the allocation is non-null, stores the ChunkManager (this) at chunk+0x10, calls the chunk's vtable slot 0x8 (IRoomLayout::EnsureFr"
 0x005c82c0,not-needed,EC::ChunkManager::LoadLayoutChunk: streams the exterior layout chunk (the exe pauses the game while it loads; Paragon loads an area whole)
 0x005c8410,replaced,"EC::ChunkManager::SetGlobalFlags: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005c8420,replaced,"EC::ChunkManager::ClearGlobalFlags: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
@@ -5447,6 +5462,7 @@ gog,decision,note
 0x005c8cb0,replaced,"ECBase::ECDynArray<EC::ChunkViewer*>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x005c8ce0,not-needed,"EC::RoomBounds::RoomBounds: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x005c8d10,replaced,"EC::ChunkManager::NewRoom: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005c8e50,not-needed,"EC::ChunkManager::LoadExteriorChunks: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Fastcall on the ChunkManager."
 0x005c9170,replaced,"EC::ChunkManager::HasPendingRooms: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005c92b0,replaced,"EC::ChunkManager::RemovePendingRoom: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005c9690,not-needed,EC::ChunkManager::Initialize: starts the chunk manager's streaming of rooms or exterior chunks
@@ -5631,6 +5647,8 @@ gog,decision,note
 0x005d4eb0,not-needed,LoadExternalSaveMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x005d4f20,replaced,"CClientExoApp::SetGUISystem: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d4f50,not-needed,LoadExternalSaveMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x005d4fc0,not-needed,"CClientExoApp::GetModule: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): __fastcall getter."
+0x005d5000,not-needed,"CClientExoApp::GetCamera: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Returns the camera rig pointer."
 0x005d5020,replaced,"CClientExoApp::GetCameraPosition: The camera's position (CameraRig +0x70), zero with no camera: the game camera resource (camera/)."
 0x005d5060,not-needed,Constructor or destructor of a command table: Rust values and Drop replace it.
 0x005d5080,replaced,"CClientExoApp::LoadModuleResources: Loads and releases the module's resources (projectile manager, hostility table, the module talk tables, moduleglobal.rim and extradesignerscripts.rim): Paragon's install reads the module's archives and tables through daolib-sys's Index."
@@ -5941,6 +5959,7 @@ gog,decision,note
 0x00605d30,not-needed,Stub::Message_Read_Float4_Float8: message constructor (stores arguments into fields); plumbing.
 0x00605d60,not-needed,UpdatePortraitMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00605d90,not-needed,UpdatePortraitMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00605db0,not-needed,"SetFullScreenGUIMessage::SetFullScreenGUIMessage_FromName: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Constructor of SetFullScreenGUIMessage from a wstring name."
 0x00605e10,not-needed,SetFullScreenGUIMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00605e50,not-needed,SetFullScreenGUIMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00605eb0,not-needed,SetFullScreenGUIMessage::SetFullScreenGUIMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
@@ -6968,6 +6987,7 @@ gog,decision,note
 0x006362e0,replaced,"ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ClearAndFree: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006367d0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<CCCreature*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00636850,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
+0x00636f50,not-needed,"CCParty::HandleMessage_ApplyPartyPickerChangesMessage: not-needed by the sweep-game comparison (no Paragon counterpart a player, script or save meets): Gets the module through GetModule on the app at 0x00C327EC and reads the module's object id from its attribute at module+4."
 0x006379b0,replaced,"Save serialization: DAOLib reads, JSON writes."
 0x00637d50,replaced,"Save serialization: DAOLib reads, JSON writes."
 0x006389f0,left,"CCParty::MoveGroupTo: a mover with no follower slot (-1) or one past slot 10 gets no order in group_move, where the exe's SlotLocation still places it; the player selects only party members (at most 4 active), so no mover reaches it."
@@ -7381,6 +7401,7 @@ gog,decision,note
 0x0067a2f0,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067a350,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067a3b0,not-needed,EffectsHolder destructor: memory
+0x0067a400,not-needed,"RoomMask::IntersectsRoomMask: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): thiscall, one stack arg (RET 4)."
 0x0067a4c0,replaced,CResARE::CResARE: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
 0x0067a560,replaced,"CResGFF::~CResGFF: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x0067a570,not-needed,OnMinimapScaleChangedMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -7511,6 +7532,7 @@ gog,decision,note
 0x0068d410,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x0068d420,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x0068d490,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x0068d810,not-needed,"GameModeDialog::MarkFinished: not-needed by the sweep-ai-save-modes comparison (no Paragon counterpart a player, script or save meets): Gets the camera partner (controlled creature unless it owns the conversation, else the hero)."
 0x0068d8a0,replaced,a field read (NoVOIngame): DAOLib's no_vo_in_game
 0x0068ecc0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Response*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0068ed30,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Response*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -7619,11 +7641,13 @@ gog,decision,note
 0x00694d10,not-needed,`CCObject::GetDebugString`: debug text only.
 0x00694e10,not-needed,"`CCObject::SetHighlighted`: a byte (+0x429) for the cursor's highlight, read by the host's picking only."
 0x00694e20,not-needed,"`CCObject::IsAnimationActive`: reads the animation set's weights for rows 100/101/108/109, the host's (ANIMATION.md)."
+0x00694fc0,not-needed,"CCObject::HasAnimationModel: not-needed by the sweep-game comparison (no Paragon counterpart a player, script or save meets): Loads animBase from [this+0x154]."
 0x00695170,replaced,"CCObject::RequestAILevelUpdate: a thunk to the object's virtual UpdateAILevel (CCObject's is a no-op, the creature's 0x006A53E0, the placeable's 0x0074D840); the dispatch is Rust's match on the object kind, and the overrides are their own rows."
 0x006951a0,not-needed,`CCObject::SetModelRoom`: hands the room to the model (AnimBase vslot 0x3C): the host's.
 0x006951c0,not-needed,"`CCObject::GetShownInRoom`: returns the byte at +0x23C, the shown-in-room flag that the effects' visuals follow; the host draws the visuals and no rule in core reads it."
 0x006951d0,not-needed,`CCObject::ResetFade`: sets fade state 1/1 and alpha 1.0: the renderer clones of chargen/GUI only (CHARGEN.md); no Object in core.
 0x00695200,not-needed,"`CCObject::SetModelLodMask`: AnimBase::SetRequestedLods: model LOD loading, the host's."
+0x00695220,not-needed,"CCObject::SetUnavailableLevels: not-needed by the sweep-game comparison (no Paragon counterpart a player, script or save meets): Calls slot 0x60 of the vtable of the sub-object embedded at this+0x70, with ECX = this+0x70, to get the animation host."
 0x00695240,not-needed,`CCObject::GetUnavailableLevels`: AnimBase LOD query: the host's.
 0x00695260,not-needed,"`CCObject::UpdateModelLoads`: AnimBase vslot 0x40: model streaming, the host's."
 0x00695280,not-needed,`CCObject::SaveSchema_ScriptVarTable`: declares the GFF4 script variable templates: DAOLib reads the format.
@@ -7642,6 +7666,7 @@ gog,decision,note
 0x00695700,not-needed,`CCObject::GetNextAnimation`: the same field read back: the host's.
 0x00695780,replaced,"CCCreature::SetRootMotionEndTime: the root motion record is the app's (creature/root_motion.rs, paragon-agent's)"
 0x006958a0,not-needed,`CCObject::OnAnimEventDetonateEmitter`: a particle emitter call on the model: the host's.
+0x006958d0,not-needed,"CCObject::GetModelObject: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Calls slot 0x60 of the vtable of the sub-object embedded at CCObject+0x70."
 0x006958f0,not-needed,`CCObject::PlayOnAnimBase`: AnimBase play (and RootMotion::Init): the host's.
 0x00695970,not-needed,`CCObject::ClearByte_0x250`: clears a byte (+0x250) with no reader in the rules.
 0x00695980,not-needed,"`CCObject::ApplyRootMotion`: a clip's root motion moves the object: creature/root_motion.rs in the app (RootMotionSet), none in core."
@@ -7676,6 +7701,7 @@ gog,decision,note
 0x00697c90,not-needed,`CCObject::UpdateMovement`: plays the queued animation requests when the model is ready: the host's.
 0x00698420,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 0x00698460,not-needed,`CCObject::ListPopFront<uint>`: std::list pop: container plumbing.
+0x006984f0,not-needed,"CCObject::GetProjectileQueue: not-needed by the sweep-game comparison (no Paragon counterpart a player, script or save meets): Lazy getter."
 0x00699560,replaced,"ECBase::ECDynArray<unk_ptr>::DeleteAll: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00699f20,not-needed,SEffectsHolder::CallAttributeVfunction15 is a tail jump into the attribute table's slot; no data of its own
 0x00699f30,replaced,SEffectsHolder::PlayAnimation forwards to the object's play-animation slot; Paragon's animation commands in crates/paragon/src/creature/anim.rs
@@ -8637,6 +8663,7 @@ gog,decision,note
 0x006fe1e0,not-needed,ArmyControl::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x006fe200,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x006fe290,replaced,record or file field storage: DAOLib's reader and the journal in the core hold it
+0x006fe2f0,not-needed,"AmbientDialogEntry::IsReady: not-needed by the sweep-ai-save-modes comparison (no Paragon counterpart a player, script or save meets): Returns false if the flag byte +0x2C is zero."
 0x006fe370,replaced,"stdext::hash_map<unsigned int,?>::lower_bound: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006feab0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x006feca0,not-needed,save-schema declaration: DAOLib reads and writes the save format
@@ -9895,6 +9922,7 @@ gog,decision,note
 0x0073c420,not-needed,"GUI::GUICharacterRecord::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x0073c440,not-needed,"GUI::GUICharacterRecord::GUICharacterRecord: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x0073c620,replaced,"ECBase::ECDynArray<?>::GetAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0073c810,not-needed,"SubActionPool::Release: not-needed by the sweep-game comparison (no Paragon counterpart a player, script or save meets): Takes the pool's mutex (+0x24) with an infinite wait."
 0x0073cf50,not-needed,SubActionPool::Grow: adds a block of 32-byte sub-action slots to a pool; sub-actions are Rust values.
 0x0073d230,not-needed,SubActionPool::AllocateSubAction: takes the next free slot of the pool under a lock; sub-actions are Rust values.
 0x0073d470,not-needed,SubActionPool::New: allocates and constructs a sub-action; a Rust value.
@@ -10103,6 +10131,7 @@ gog,decision,note
 0x00751110,not-needed,"SmartData::Attribute<ItemRepository*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00751140,not-needed,CCPlaceable::RegisterClass: class registration and run-time class info; Rust types.
 0x00751160,not-needed,CCPlaceable::~CCPlaceable: destructor; Rust's Drop.
+0x007515b0,not-needed,"CCPlaceable::`scalar deleting destructor': not-needed by the sweep-game comparison (no Paragon counterpart a player, script or save meets): Thiscall with one stack arg (flags, RET 4)."
 0x007515d0,not-needed,`CCObject::CCObject_copy`: a copy constructor (the renderer's clones).
 0x00751c30,replaced,"CCPlaceable::BuildSaveTemplate (PLC1): A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
 0x00751fb0,replaced,CCPlaceable::OnModelReady: the placeable's model drawn at its place (world/level.rs draw_placeable) with its state's idle (doors.rs); top height as GetModelTopHeight (objects/placeables.rs).
@@ -11690,7 +11719,7 @@ gog,decision,note
 0x007bdee0,not-needed,"GUIPaperdoll::GUIPaperdoll(const GUIPaperdoll&): C++ constructor, destructor, copy or adjustor thunk of a paperdoll class; Rust ownership and Bevy components replace it."
 0x007be420,not-needed,"GUIPaperdoll::Clone: C++ constructor, destructor, copy or adjustor thunk of a paperdoll class; Rust ownership and Bevy components replace it."
 0x007bfd80,replaced,"GUI::HeadPreset::HeadPreset: The recipe and the compose task: core's preset::Preset and ComposeHead through daolib-sys HeadPreset, composed in ui/appearance.rs compose, synchronously."
-0x007c0480,left,"PreloadCharGen's pre-built paper creatures: a cache of the figures the paper doll builds on demand, which Paragon builds directly"
+0x007c0480,not-needed,"ScriptBackend::ForScript_PreloadCharGen: not-needed by the sweep-scripting comparison (no Paragon counterpart a player, script or save meets): Loads the chargen rims synchronously (PreloadRims), then blocks until they are loaded (WaitForRims)."
 0x007c0ac0,replaced,"GUI::ComposeMorphTask::ComposeMorphTask: The recipe and the compose task: core's preset::Preset and ComposeHead through daolib-sys HeadPreset, composed in ui/appearance.rs compose, synchronously."
 0x007c0b60,not-needed,GUI::ComposeMorphTask::~ComposeMorphTask: Destructor: Rust drops it.
 0x007c0bd0,not-needed,GUI::ComposeMorphTask::`scalar deleting destructor': Destructor: Rust drops it.
@@ -11815,6 +11844,7 @@ gog,decision,note
 0x007c9c40,replaced,GetFullMapScene: GetFullMapScene (the GUI system's scene 0xF): ui/tree.rs's Screen::Map.
 0x007c9dd0,not-needed,MinimapRefreshOperation::Restore: asks the mask to be repainted after a Direct3D 9 device reset; Paragon's mask is a CPU image made from the grid whenever it is drawn (fog.rs Grid::mask).
 0x007c9de0,replaced,"MapExploredGrid::MakeCurrent: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007c9f50,not-needed,"Money::UpdateDenominations: not-needed by the sweep-game comparison (no Paragon counterpart a player, script or save meets): Straight-line, no branches."
 0x007ca060,replaced,Money::Save: writes the purse as Money 16212; written by the .das writer and capture.rs (the party's money).
 0x007ca090,not-needed,"Money::SaveEmpty: writes Money 0; no caller of this slot was found, and a real save's pool members carry -1, which the .das writer writes."
 0x007ca0c0,replaced,Money::Load: reads Money 16212 into the purse and refreshes the denominations; applied by save/savegame.rs adopt_party (party.money).
@@ -12406,6 +12436,7 @@ gog,decision,note
 0x00810320,replaced,Animation::AnimationManager::GetTime: the animation clock (the game's or the raw): Bevy's Time<Virtual> and Time<Real>
 0x00810360,not-needed,Animation::AnimationManager::~AnimationManager: destructor of engine plumbing: Rust drops what it owns
 0x00810620,not-needed,"Animation::AnimationManager::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
+0x008107f0,not-needed,"Animation::AnimationManager::Get: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Function-local static singleton accessor (Meyers singleton) for AnimationManager."
 0x00810a60,not-needed,"Animation::AnimationManager::NameMap::operator[]: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
 0x00810b50,replaced,"Animation::AnimationManager::RegisterAnimation: the animation manager's name registry and clip cache: the creature's trees and clips are read through DAOLib (Anb, Clip) and held by creature/tree_set.rs and Bevy's asset handles, so no global registry is kept"
 0x00810c40,replaced,"Animation::AnimationManager::RegisterTree: the animation manager's name registry and clip cache: the creature's trees and clips are read through DAOLib (Anb, Clip) and held by creature/tree_set.rs and Bevy's asset handles, so no global registry is kept"
@@ -12763,6 +12794,7 @@ gog,decision,note
 0x00826cd0,not-needed,"Contact pairs of simulated bodies (onContactNotify) with no consumer except physics sprites' OnContact; PhysX 5: PxSimulationEventCallback::onContact (PxContactPair); particles sweep the scene instead, render/vfx/emitter/step.rs"
 0x00826e60,not-needed,"Contact pairs of simulated bodies (onContactNotify) with no consumer except physics sprites' OnContact; PhysX 5: PxSimulationEventCallback::onContact (PxContactPair); particles sweep the scene instead, render/vfx/emitter/step.rs"
 0x00827030,not-needed,"Plumbing, destructor of an engine record; PhysX 5: PxActor::userData / PxController hit report; Rust owns it (HitInfo in daolib-sys collision.rs)"
+0x00827690,not-needed,"Physics::PhysicsScene::PhysicsEntityReport<NxShape*>::PhysicsEntityReport: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Constructor of the overlap report object."
 0x008277d0,replaced,"PhysX 5: PxScene::sweep (PxCapsuleGeometry/PxBoxGeometry, PxSweepCallback); Collision::sweep_first / sweep_capsule / sweep_static, collision.rs (PxGeometryQuery::sweep in Cast), native/physx_queries.cpp"
 0x008278c0,not-needed,"Plumbing, constructor of a scene query's report object; PhysX 5: PxRaycastCallback/PxOverlapCallback/PxSweepCallback; the host's query functions return hits directly (native/physx_queries.cpp)"
 0x008278e0,replaced,"PhysX 5: PxScene::sweep (PxCapsuleGeometry/PxBoxGeometry, PxSweepCallback); Collision::sweep_first / sweep_capsule / sweep_static, collision.rs (PxGeometryQuery::sweep in Cast), native/physx_queries.cpp"
@@ -13105,7 +13137,9 @@ gog,decision,note
 0x008442b0,not-needed,Console::Console::HandleCharacter: The in-game console; not needed.
 0x00844400,not-needed,Console::Console::`scalar deleting destructor': The in-game console; not needed.
 0x00844420,not-needed,Console::Console::OnCharacter: The in-game console; not needed.
+0x008445d0,not-needed,"Console::Console::Get: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Function-local static singleton accessor."
 0x00844640,not-needed,Console::ExecuteFile: The in-game console; not needed.
+0x00844920,not-needed,"Console::AddTemplateFunction: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Gets the Console singleton, builds a TemplateConsoleFunc wrapping the function pointer (arg1) and name (arg2) via Create, and calls Console::AddFunction(console, func, name)."
 0x00844970,not-needed,"Console print used by the SDK's error stream; PhysX 5: PxErrorCallback::reportError (Errors, native/physx_queries.cpp)"
 0x008449a0,not-needed,"Console::ConsoleString::SetText: The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
 0x008449b0,not-needed,"Console::ConsoleString::ConsoleString: The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
@@ -13146,6 +13180,7 @@ gog,decision,note
 0x00845d00,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
 0x00845d40,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
 0x00845d80,left,"TexManager::TextureManager::Load: left: the install has no .tga, .png or .jpg texture (ghilana lists none), so the extension search and the stem key reduce to .dds; an empty name is a malformed material the shipped files do not carry (not checked file by file)."
+0x00846460,not-needed,"TexManager::TextureManager::CreateTexture: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Thiscall, 7 stack args (out, name, width, height, mips, usage, format), ret 0x1C."
 0x008465e0,replaced,"a slot's default texture (Default_black, Default_FlatNM, Default_SpecularMask): render/material.rs DefaultTextures"
 0x00846680,not-needed,memory accounting and resource walking for the engine's own caches
 0x00846990,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
@@ -13526,6 +13561,7 @@ gog,decision,note
 0x0086f470,not-needed,"D3DDriver::D3DStateCache::DrawIndexedPrimitive: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x0086f4b0,not-needed,"D3DDriver::D3DDeviceStateCache::DrawPrimitiveUP: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x0086f4e0,not-needed,"D3DDriver::D3DDeviceStateCache::DrawIndexedPrimitiveUP: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086f550,not-needed,"D3DDriver::D3DStateCache::Reset: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Pushes the default Direct3D 9 state through the state cache with force=true."
 0x0086fe10,not-needed,"D3DDriver::D3DViewport::Apply: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x0086fe50,not-needed,"D3DDriver::D3DViewport::Set: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x0086fe80,not-needed,"D3DDriver::D3DViewport::D3DViewport: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
@@ -14934,6 +14970,8 @@ gog,decision,note
 0x00a62830,not-needed,MovementParameters::MovementParameters: Constructor: fields start as the Rust type's defaults.
 0x00a62880,replaced,MovementPath::Free: The movement path's waypoint list and follower index: the walker's path and next (walk.rs Walker).
 0x00a62960,not-needed,"MovementPath::Cancel and FinishDirectPath: Cancel acts only on path state +0x18 = 2, which only FinishDirectPath sets, and that acts only on state 1, which nothing sets (a scan of the image finds no write of 1 or 2 to +0x18 but FinishDirectPath's): both are never run."
+0x00a62990,not-needed,"MovementPath::SetStart: not-needed by the sweep-ai-save-modes comparison (no Paragon counterpart a player, script or save meets): Thiscall setter (ECX = MovementPath, 3 stack args, RET 0xC, no branches, no calls)."
+0x00a629c0,not-needed,"MovementPath::SetGoal: not-needed by the sweep-ai-save-modes comparison (no Paragon counterpart a player, script or save meets): Thiscall setter with 3 stack args (callee cleans 0xC)."
 0x00a62b20,not-needed,MovementPath::MovementPath: Constructor: fields start as the Rust type's defaults.
 0x00a62b90,replaced,MovementPath::AddWaypoint: The movement path's waypoint list and follower index: the walker's path and next (walk.rs Walker).
 0x00a62c30,not-needed,"MovementPath::Cancel and FinishDirectPath: Cancel acts only on path state +0x18 = 2, which only FinishDirectPath sets, and that acts only on state 1, which nothing sets (a scan of the image finds no write of 1 or 2 to +0x18 but FinishDirectPath's): both are never run."
@@ -15022,6 +15060,7 @@ gog,decision,note
 0x00a68b30,replaced,"creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads the level's model"
 0x00a68c60,replaced,"creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads the level's model"
 0x00a68d50,replaced,"loading a model onto a crust target: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads the level's model"
+0x00a68db0,not-needed,"AnimBase::ReloadModel: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Really AnimModelLods::ReloadModel(char fromRequest)."
 0x00a69300,not-needed,"the blend curve of a clip pair from a .tbi: DAOLib dev/ANIMATION.md found no shipped pair's key matching a node, so none fires (inferred, #169)"
 0x00a69770,not-needed,"acquiring a refcounted .tbi: no .tbi pair fires (see FindBlendCurve 0x00A69300; inferred, #169)"
 0x00a698a0,not-needed,"releasing a refcounted .tbi: no .tbi pair fires (see FindBlendCurve 0x00A69300; inferred, #169)"
