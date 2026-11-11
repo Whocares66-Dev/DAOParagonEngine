@@ -891,11 +891,8 @@ fn ccparty_load_0x00637d50_joins_by_adds_rank_not_the_saved_order() {
     let (mut w, area) = world();
     let late = creature(&mut w, area, 0, [0.0; 3]);
     let early = creature(&mut w, area, 0, [0.0; 3]);
-    w.get_mut(late).unwrap().state.insert(paragon_core::world::CHAR_TYPE, 5);
-    w.get_mut(early)
-        .unwrap()
-        .state
-        .insert(paragon_core::world::CHAR_TYPE, 2);
+    w.get_mut(late).unwrap().state.insert(paragon_core::CHAR_TYPE, 5);
+    w.get_mut(early).unwrap().state.insert(paragon_core::CHAR_TYPE, 2);
     restore_follower_state(&mut w, late, 1);
     restore_follower_state(&mut w, early, 1);
     let members = paragon_core::party_members(&w);
