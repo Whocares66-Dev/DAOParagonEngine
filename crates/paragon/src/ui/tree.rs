@@ -408,7 +408,8 @@ pub fn key_text(ini: &str) -> String {
 /// 44.5 at no decimals is "45" (a binary float formatted, as Rust does, ties to even: "44"). The separators are the
 /// datetimelocalization table's (162) row for the options' language; Paragon has only "en-us" (`,` and `.`), the engine's own
 /// fall-back row. Text `GetNumberFormatW` refuses (not digits with one point and an optional minus) gives an empty answer
-/// (the output left as it was; inferred: that the minus of a result rounded to zero stays).
+/// (the output left as it was). The rounding and the minus are the system's own, KERNEL32's `GetNumberFormatW` (called at
+/// 0x0062080F, with no options, so nothing drops a minus; inferred: that the minus of a result rounded to zero stays).
 pub(crate) fn format_number(decimals: i32, text: &str) -> String {
     let (negative, digits) = text.strip_prefix('-').map_or((false, text), |t| (true, t));
     let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
@@ -573,8 +574,9 @@ impl Tree {
             "GUI.SelectedBookPage" => return Some("0".into()),
             "GUI.MinimapOpen" => return Some("1".into()),
             "Area.Name" => return Some(self.area.clone()),
-            // The tooltip's text, a string the GUI keeps that the movies write: blank until one does (that it is there before
-            // the first write is inferred; the blank reaches the movie as the empty string, player.rs, #162).
+            // The tooltip's text, a string the GUI keeps that the movies write: blank until one does (the GUI system's constructor
+            // makes the attribute at +0x16C from an empty string, 0x00613C04 to 0x00613C13; the blank reaches the movie as the
+            // empty string, player.rs, #162).
             "GUI.TooltipText" => return Some(String::new()),
             // No training step runs (issue #122): unanswered, `undefined` read as a step and the training box was shown
             // empty, its divider a gold line across the frame (popuplayer's UpdateTrainingText). The rest of `Tutorials` is
@@ -739,7 +741,8 @@ impl Tree {
                     ["LastClickedPinIndex"] => Some("-1".into()),
                     // A `MapObject*` attribute (WorldMap+0x78, 0x00702175). Unset it reads 0, which disables the movie's
                     // toggle button (`ToggleMapButton_mc_init`); set it is a node with no number of its own (as Eluvian
-                    // reads it in Denerim), null to the movie. `inferred`: the pointer attribute's getter is not read.
+                    // reads it in Denerim), null to the movie. `inferred`: the pointer attribute's text (slot 11, `GetTextInto`
+                    // 0x006BFAE0, the pointer as an integer: "0" unset) is not what the movie was seen to read once it is set.
                     ["SecondaryMap"] => w.other.is_none().then(|| "0".into()),
                     ["SecondaryMap", "Type"] => w.other.map(|k| k.to_string()),
                     ["PrimaryMap", tail @ ..] => match tail {
@@ -950,8 +953,9 @@ impl Tree {
                 // Whether the head has a tattoo (the dwarf commoner's prompt, AppearanceSoundSetScene.as:540): the token
                 // SetTattoo (0x008039B0) writes, `value != 0` (RegisterTokens 0x007BD030 gives it the paperdoll's +0x154);
                 // here the Tattoo slider's value as the movie left it, which is what the setter was given. The engine's
-                // value is the last call's, and the editor's reset (0x00808040) does not clear it (inferred: that the
-                // origin's first tattoo, a call of 1.0, is the same as the slider's first value).
+                // value is the last call's, and the editor's reset (0x00808040) does not clear it. The origin's first tattoo
+                // (the Dalish elf's, the dwarf commoner's: `SetTattoo(1.0)` at 0x0080AAF7, entry 1 of the list at +0x2C4,
+                // 0x008039B0) is the slider's first value, the place 0x00805F20 reads back for the entry the head wears.
                 ["HasTattoo"] => {
                     let at = self.appearance.sliders.iter().position(|s| s.id == 0x22)?;
                     let path = format!("GUICharGen.AppearanceSliders.{at}.Value");
@@ -963,9 +967,10 @@ impl Tree {
             "GUICharGen" => match rest {
                 ["ImportEnabled"] => Some(u8::from(self.chargen_import).to_string()),
                 // GUICharGen's CharCreatorRunning (the bool attribute at +0xD8, registered at 0x0073B67F): made false by the
-                // constructor (0x0073B50B) and written nowhere in GUICharGen's code, so false in the game, as the running
-                // game answers in a new game (inferred: it is the stand-alone character creator's, which the debug option
-                // CharCreatorCharGen, 0x006F9304, stands for). The movie then offers Quick Play and Play, which ask the
+                // constructor (0x0073B50B) and written by nothing else: GUICharGen's own code reaches +0xD8 only in its
+                // constructors and destructor, and no function but that constructor and DebugOptions' (0x006F8A80, its
+                // `CharCreatorCharGen` option) names the token, so false in the game, as the running game answers in a new game.
+                // The movie then offers Quick Play and Play, which ask the
                 // difficulty and end creation (CharGen.PromptDifficulty), where true gave Done and Exit.
                 ["CharCreatorRunning"] => Some("0".into()),
                 _ => crate::ui::appearance::get(&self.appearance, rest),
@@ -1387,8 +1392,9 @@ impl Tree {
             ["Portrait"] => m.portrait.clone(),
             ["PortraitProperties", "PortraitTint"] => Some(m.portrait_tint.to_string()),
             // The list's own notice, as a container's is (the movie observes it and then pulls the members): its string form,
-            // which changes when an icon comes or goes (INFERRED: that the engine's list notifies on a change of its
-            // membership, as `Conversation.Responses` does; the movie reads `GetNumMembers` and the members after it).
+            // which changes when an icon comes or goes (`CCCreature::RefreshEffectList` 0x006B9470, run
+            // when the creature's effects change, 0x006BBCB0, empties the list, makes an `EffectGUIInfo` for each ability not
+            // yet in it and notifies through the list's slot 0x24; the movie reads `GetNumMembers` and the members after it).
             ["EffectList"] => Some(
                 m.effects
                     .iter()
@@ -1529,8 +1535,9 @@ impl Tree {
         // A list member of the creation's and the level-up's pages (`CharGenCreature.Stats.SkillChains.<n>`, the token each
         // BookAbilityIcon observes, which then reads its `.DisplayState` and the points left again): told when the list is
         // made again, as the pages ask after each pick (AbilityScene.SendSelectionMessage's FindAbilityChains). INFERRED:
-        // that the engine's FindAbilityChains makes the list anew, so that every member's observer is told, as the
-        // engine's tree tells a parent of its children; `get` answers nothing for the member itself.
+        // that the list `AbilityChains::Find` 0x0062E9C0 empties and walks again (it ends with the list's own notice, slot
+        // 0x24, at 0x0062EA45) tells every member's observer, as the engine's tree tells a parent of its children; `get`
+        // answers nothing for the member itself.
         if let Some(tail) = path.strip_prefix("CharGenCreature.Stats.")
             && let [list @ ("SkillChains" | "SpellChains" | "TalentChains"), n] =
                 tail.split('.').collect::<Vec<_>>().as_slice()

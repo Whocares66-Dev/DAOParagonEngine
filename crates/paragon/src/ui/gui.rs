@@ -685,8 +685,8 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
                 && tree.hud == Hud::Up
                 && !(tree.training && matches!(tree.game_mode, GameMode::Explore | GameMode::Combat))
         }
-        "quickbar" | "portraits" | "minimap" | "navbar" => tree.front_end == 2 && tree.hud != Hud::Down,
-        "armycontrol" => tree.game_mode != GameMode::Dead && tree.hud != Hud::Down,
+        "quickbar" | "portraits" | "minimap" | "navbar" => tree.front_end == 2 && !tree.hud.is_down(),
+        "armycontrol" => tree.game_mode != GameMode::Dead && !tree.hud.is_down(),
         // Not in dialogue mode either (the same list), nor in a cutscene: the mode switch (OnGameModeChanged 0x0060BC60) sends
         // any mode but explore, combat, the GUI, creation, loading and the party picker's to slot 0x70, `CloseHud` (0x00606CF0,
         // vtable 0x00B03574), which closes the seven main-interface scenes, the alerts (0x2C) and the floaty layer (0x2F) among them.
@@ -696,9 +696,10 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
 }
 
 /// The scenes the engine hides and shows rather than closes (`ShowScene`/`HideScene`, slots 0x34 and 0x3C): the main
-/// interface's (`ShowHud`/`HideHud` below), the conversation's (GameModeCutscene's enter and leave, `ShowScene(4)` and
-/// `HideScene(4)`, 0x00610860, 0x00610870) and the slideshow's (0x30, 0x00610880). INFERRED (#169): the notifications'
-/// and the tooltips' layers, up the whole game, never closed.
+/// interface's (`ShowHud`/`HideHud` below; but `CloseHud` 0x00606CF0 closes its seven by slot 0x38, [`Hud::Closed`]), the
+/// conversation's (GameModeCutscene's enter and leave, `ShowScene(4)` and `HideScene(4)`, 0x00610860, 0x00610870) and the
+/// slideshow's (0x30, 0x00610880). The tooltips' layer (0x2D) is up the whole game, never closed: no function of the
+/// exe calls a scene's show, hide or close with 0x2D (every decompile searched).
 const HIDDEN_NOT_CLOSED: [&str; 9] = [
     "floatylayer",
     "navbar",
@@ -771,7 +772,8 @@ fn hud_on_mode(mode: GameMode, panel: bool, popup: bool, loading_kind: i32) -> H
         GameMode::Gui | GameMode::CharGen if panel => Hud::Panel,
         GameMode::Gui if popup => Hud::Panel,
         GameMode::Loading if loading_kind == 3 => Hud::Panel,
-        _ => Hud::Down,
+        GameMode::Gui => Hud::Down,
+        _ => Hud::Closed,
     }
 }
 
@@ -1339,13 +1341,16 @@ fn refresh_tree(
     }
     let screen_up = tree.any_screen() || tree.container.is_some();
     // What the party bar says a command is (`Party.Members.<n>.CurrentAction` and `CurrentActionIcon`, the portraits'
-    // party action beside each portrait in combat, Portrait.as `UpdateCurrentCommand`), as the game answers them (read
-    // in play through Eluvian, #182): an ability's use its name and its icon ("Flurry", tlt_ico_flurry); another command
-    // whose commands.gda row has DisplayInGUI its StrRef and Icon ("Attacking", ic_attack); none, or any other command,
-    // blank. (Blank, not missing: a path that is not there reads undefined, and the movie loaded that as the icon, a black
-    // square beside each portrait.) Where the engine makes them was not read; an item's use is taken as its row's
-    // (inferred).
-    let shown = |command: Option<&paragon_core::CommandData>| -> (String, String) {
+    // party action beside each portrait in combat, Portrait.as `UpdateCurrentCommand`), as the engine makes them:
+    // `CCCreature::RefreshCommandDisplayStrings` (0x006AE550, called at 0x0062FF67 by `CCParty::UpdateMemberGuiStats`)
+    // gives the current command's `Command::GetDisplayName` (0x00744A80) and `GetIconName` (0x00743B20), the first
+    // waiting one's (the front of the queue list at +0x2CC) for `PendingAction`, and blank (the empty string) for none.
+    // Both answer blank unless commands.gda's row (table 0x5E) of the command's type has DisplayInGUI (0x749A882A,
+    // 0x00744AD0, 0x00743B5A). An ability's use (type 0x19, with its data) gives its abi_base row's name (NameStrRef,
+    // 0x3273F70D, else "?(" and its Label, ")") and, with an item (the command's object 1, `GetItemById`), the item's
+    // icon (`CCItem::GetIconName` 0x00743990, the +0x570 attribute) in place of the ability's Icon (0xBCDDB871); another
+    // command its row's StrRef (0x406341BE, else "?(" Label ")") and Icon.
+    let shown = |command: Option<&paragon_core::CommandData>, items: &mut ItemCache| -> (String, String) {
         let Some(c) = command else { return Default::default() };
         let cell = |table: i32, row: i32, column: &str| install.0.worksheet_cell(table, row, column).ok();
         let text = |table: i32, row: i32, column: &str| {
@@ -1353,20 +1358,24 @@ fn refresh_tree(
                 .and_then(|c| c.text().map(str::to_owned))
                 .unwrap_or_default()
         };
-        let string = |table: i32, row: i32, column: &str| {
-            cell(table, row, column)
-                .and_then(|c| c.number())
-                .and_then(|n| talks.string(n as u32))
-                .unwrap_or_default()
+        let named = |table: i32, row: i32, column: &str| {
+            match cell(table, row, column).and_then(|c| c.number()).map(|n| n as u32) {
+                Some(n) if n != 0 => talks.string(n).unwrap_or_default(),
+                _ => format!("?({})", text(table, row, "Label")),
+            }
         };
-        if c.kind == paragon_core::USE_ABILITY {
-            let ability = c.ints.first().copied().unwrap_or(0);
-            return (string(1, ability, "NameStrRef"), text(1, ability, "Icon"));
-        }
         if cell(94, c.kind, "DisplayInGUI").and_then(|c| c.number()) != Some(1.0) {
             return Default::default();
         }
-        (string(94, c.kind, "StrRef"), text(94, c.kind, "Icon"))
+        if c.kind == paragon_core::USE_ABILITY {
+            let ability = c.ints.first().copied().unwrap_or(0);
+            let icon = match c.objects.get(1).and_then(|&i| item_view(w, &install.0, &talks, items, i)) {
+                Some(item) => item.icon,
+                None => text(1, ability, "Icon"),
+            };
+            return (named(1, ability, "NameStrRef"), icon);
+        }
+        (named(94, c.kind, "StrRef"), text(94, c.kind, "Icon"))
     };
     // The bar `CCParty::RebuildBar` builds (0x00635B60), called at 0x0063623B by `SetPartyLeader` and at 0x006373B5 by `OnSelectionChanged`.
     let bar = paragon_core::party_bar(w); // 0x0063623B, 0x006373B5
@@ -1417,13 +1426,14 @@ fn refresh_tree(
             bases,
             quickbar_locked_out: paragon_core::quickbar_locked_out(w, id),
             // The command under way, and the first that waits (`PendingAction`: the game's showed an ability ordered
-            // while the creature was knocked down; that it is the queue's first is inferred).
-            action: shown(o.current.as_ref()),
-            pending: shown(o.commands.front()),
+            // while the creature was knocked down; the queue's first, `std::list::front` of +0x2CC, 0x006AE550).
+            action: shown(o.current.as_ref(), &mut item_names),
+            pending: shown(o.commands.front(), &mut item_names),
             race: o.state.get("race").copied().unwrap_or(0),
             gender: o.state.get("gender").copied().unwrap_or(1),
             // `[[+0xC60]] == 1` (CCCombatData's state) as the floaty layer reads `IsInCombat` (floaty.rs): `combat_state` 1.
-            // inferred: that the token `InCombat` (CCCreature::InitMembers 0x006B4DB4) is that state.
+            // The token `InCombat` is the attribute at +0x624 (`CCCreature::InitMembers` 0x006B5297), which `SetCombatState`
+            // (0x006AE0A0) sets to `state == 1` (0x006AE0D7 to 0x006AE0E9) with the state's own write.
             in_combat: o.state.get("combat_state").copied() == Some(1),
             ability_upkeep_cost: o.creature.ability_upkeep_cost,
             equipment_locked: o.state.get("can_change_equipment").copied() == Some(0),
@@ -2074,14 +2084,18 @@ impl Host for Hook {
             }
             // "<ability>": whether abi_base has the row (the crafting screen hides its runes' tab without Awakening's
             // RUNECRAFTING, 410000). `GuiExternal::AbilityExists` 0x0051D130 answers the number 1 or 0 by whether
-            // `GuiAbilityRecords::Find` (0x0062C730) holds the ability. Inferred: that its records are abi_base's rows (a bool
-            // here, 0 == false in the movie's comparison).
+            // `GuiAbilityRecords::Find` (0x0062C730) holds the ability: its map, else a record made from the row of table 1
+            // (abi_base, `CRules::GetInt(1, id, ...)`) when each of its columns reads and its GUIType's row of table 111
+            // (guitypes) has CombatTraining (0x0062C7C4 to 0x0062C9A7). (A bool here, 0 == false in the movie's comparison.)
             "AbilityExists" => Some(
-                ExternalValue::Bool(
-                    args.trim()
-                        .parse::<i32>()
-                        .is_ok_and(|id| self.install.worksheet_cell(1, id, "Label").is_ok()),
-                )
+                ExternalValue::Bool(args.trim().parse::<i32>().is_ok_and(|id| {
+                    let cell = |table: i32, row: i32, column: &str| self.install.worksheet_cell(table, row, column);
+                    cell(1, id, "Label").is_ok()
+                        && cell(1, id, "GUIType")
+                            .ok()
+                            .and_then(|c| c.number())
+                            .is_some_and(|gui_type| cell(111, gui_type as i32, "CombatTraining").is_ok())
+                }))
                 .into(),
             ),
             // `GuiFSCommand::HasAbility` 0x00715CA0 (`CCCreatureStats::HasAbility`; no such creature, no answer).
@@ -2873,7 +2887,9 @@ fn drive(
             (screen_open(&movie.name, &t), t.screen)
         };
         let switched = movie.name == "abilities" && movie.started && movie.shown_for != screen_now;
-        if !open && !switched && HIDDEN_NOT_CLOSED.contains(&movie.name.as_str()) && movie.gui.is_some() {
+        // `CloseHud` closed the HUD's seven: their movies are dropped, made again when the HUD is shown.
+        let hud_closed = MAIN_INTERFACE.contains(&movie.name.as_str()) && tree.0.lock().unwrap().hud == Hud::Closed;
+        if !open && !switched && !hud_closed && HIDDEN_NOT_CLOSED.contains(&movie.name.as_str()) && movie.gui.is_some() {
             if !movie.hid {
                 movie.hid = true;
                 movie.held = [false; 3];
@@ -3808,8 +3824,9 @@ fn chargen_message(
         // gives the paper creature that set without making it the default (`HandleMessage_SetSoundSetMessage` 0x0060B9C0 →
         // `ForScript_SetSoundSet(name, 0)` 0x006BD0E0), and `TestSoundSet <entry>` plays that entry of its set, forced, at
         // probability 1.0 (0x0060BA20 → `ForScript_PlaySoundSet` 0x006B5740); anywhere else both are unhandled. The hero's
-        // own set is the script's, from CharGenSelectAppearanceAndSoundSet's event below. INFERRED: the paper creature is
-        // taken to be the hero object (the host draws the screen's figure from it).
+        // own set is the script's, from CharGenSelectAppearanceAndSoundSet's event below. The paper creature (the paperdoll's
+        // +0x5C attribute, +0x110 of the screen) is the hero, which the screen gives it with
+        // `GUIPaperdoll::Refresh(hero, ...)` at 0x007384C4 and 0x00738785 (below; CHARGEN.md lists the callers).
         "GUI.SetSoundSet" | "GUI.TestSoundSet" if tree.front_end != 1 => return false,
         "GUI.SetSoundSet" => {
             if let Some(set) = tokens.first() {
@@ -3828,15 +3845,17 @@ fn chargen_message(
                 });
             }
         }
-        // The page begun going forward (`CharGenStartAppearanceScene 1 <seeded>`): the head is reset (0x00739D20's
-        // 0x0074BA60), so the sliders go back to the first preset's values. Coming back from a later page (0) keeps
-        // them, as the movie's bHeadHasChanges does (inferred: whether 0x00739D20 tests its first argument before the
-        // reset is not read).
-        "GUICharGen.CharGenStartAppearanceScene" if tokens.first() == Some(&"1") => {
-            // The head saved before is forgotten (`ClearPlayerCharMorph` 0x007FEED0, called at 0x00739E4F); the sliders
-            // make it again.
+        // `CharGenStartAppearanceScene <forward> <seeded>` (0x00739D20): whichever page it begins, the head is reset
+        // (`CAppearance::ResetHead` 0x0074BA60, called at 0x00739E44, and the head saved before is forgotten,
+        // `ClearPlayerCharMorph` 0x007FEED0 at 0x00739E4F) before the message's words are read (0x00739E54). Going forward
+        // (the first word 1) with the second 0 the paperdoll loads its first head preset (`LoadHeadPreset(0)`, 0x00739E7A), so
+        // the sliders go back to its values; otherwise the preset stays. The sliders are made again either way (0x0073A0C6 on),
+        // from the head as it then is.
+        "GUICharGen.CharGenStartAppearanceScene" => {
             crate::creature::character::clear_player_char_morph();
-            state.preset_at = 0;
+            if tokens.first() == Some(&"1") && tokens.get(1).is_none_or(|seeded| *seeded == "0") {
+                state.preset_at = 0;
+            }
             appearance_sliders(state, &mut tree, install, talks);
         }
         // `CharGenResetCreature` (HandleMessage_CharGenResetCreatureMessage 0x00738410), which the movie sends as its first
@@ -4030,7 +4049,8 @@ fn screen_message(
             // Not in a conversation or a cutscene (the key is not bound there, and the navbar is not shown). A script's
             // `SetFullScreenGUI` there is the exe's `SetGameMode(3)` request (0x0060B260 → 0x005D5E90), which the controller keeps
             // until the mode is over (`World::mode_request_waits`); it is shown then ([`screen_keys`] sends it again). The last
-            // one asked wins (INFERRED: each request would be taken in turn, GameModeGUI::SetScreen keeping the last).
+            // one asked wins: the handler calls `GameModeGUI::SetScreen` (0x0060B2B7) at each request, though the mode request
+            // waits, and it only overwrites the mode's screen field (+0x14, 0x007183C0).
             if tree.game_mode.is_dialog_or_cutscene() && tree.front_end == 2 && name.starts_with("SetFullScreenGUI") {
                 tree.pending_screen = Some(args.trim().to_owned());
                 return true;
@@ -4306,7 +4326,9 @@ fn screen_message(
         // In camp (`IsInCamp` 0x0062F250, the controlled area's AREA_PARTY_CAMP) the walk is the party's pool (+0x244), else the
         // active party's (+0x234).
         //
-        // INFERRED (#169): the party's +0x100 list of ids skipped, taken as empty: its writer is not read.
+        // INFERRED (#169): the party's +0x100 list of ids skipped, taken as empty: its writer, `CCParty::RebuildBar` (call at
+        // 0x00635F2E), fills it from the bar members' SummonedCreatureID (+0x614; 0x006BBCB0 sets it at 0x006BBED3 from a lone
+        // matching effect's object 1, else -1), and that effect is not modelled.
         "SelectNextCharacterMessage"
         | "SelectPreviousCharacterMessage"
         | "SelectNextCharacter"
@@ -4333,8 +4355,10 @@ fn screen_message(
                 abilities_chains(tree, world, install, cache, talks, next);
             }
         }
-        // `RepairItemMessage` (CCItem's handler 0x00752CD0): the item mended and the click. INFERRED (#169): that a movie
-        // sends it, and how it names the item (nothing in the exe's code is known to send it).
+        // `RepairItemMessage` (CCItem's handler 0x00752CD0): the click (`PlayGUISound` row 0x4D, "Click") and the item's
+        // slot 0x54 called with 0. A text reaches it through the text registry (`RegisterText` 0x006130A0), as a movie's
+        // `SendMessage` does; no code of the exe sends it (the handler has no callers, DAOLib dev/TODO.md), so no
+        // shipped movie is known to (ledger_notes.csv).
         "RepairItem" | "RepairItemMessage" => {
             let Some(&item) = n.first() else { return true };
             let moved = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
@@ -4365,7 +4389,9 @@ fn screen_message(
         // SwitchWeaponSetMessage (0x006AB380) clears the creature's commands (ClearAllCommands(1)) when the one it is
         // doing (+0x2DC's first, its byte +2, 0x0073C600) is an attack (1) or an ability (0x19), switches to the next set
         // (ForScript_SwitchWeaponSet(-1): the set the movie sends is not read) and refreshes its quickbar (0x0071D4A0).
-        // INFERRED (#169): that the GUI's SelectedChar message reaches that handler (the data path's routing not read).
+        // The movie's `GUI.SelectedChar.SwitchWeaponSet` reaches that handler as `SetQuickslot` does (DAOLib dev/GUI.md): `BuildSendMessage`
+        // (0x00524E30) cuts the text at its last dot, finds the object `GUI.SelectedChar` in the data tree and sends the message
+        // to its receiver (slot +0x4C, the creature the attribute holds).
         "SelectedChar.SwitchWeaponSet" => {
             let busy = matches!(
                 paragon_core::current_command_type(&world.0, who),
@@ -4685,6 +4711,8 @@ fn run_chargen(
 ///
 /// INFERRED (#169), until the interface pushes its own contexts (the gate's slot 1): a popup, a pushed screen, the
 /// Escape menu and the world map's travel keep the screens' keys from opening another, as the movies' contexts would.
+/// (A movie's `PushContext` fscommand, 0x005205A0, pushes its context on the input stack, 0x00890CA0: which messages
+/// a pushed context lets through is the movie's own `EnableGameMessage` and `BlockGameMessage` calls.)
 fn screen_keys(
     mut keys: MessageReader<crate::input::KeyMessage>,
     tree: Res<SharedTree>,
@@ -5282,7 +5310,7 @@ fn actions(
                 inputs.is_down(crate::input::NumberedInput::ForceSelfTarget),
             );
             // `GameModeGUI::PerformAbility` (0x00718110): in the GUI mode the order goes to the base mode, and where that then
-            // aims (`IsInTargetingMode`, the slot it is asked by, 0x64: INFERRED), the screen's selected character is selected
+            // aims (`IsInTargetingMode`, slot 0x64 of the explore mode's vtable 0x00B16374, 0x00B163D8 → 0x0070B4E0), the screen's selected character is selected
             // and the screens are hidden, back to the world to pick the target.
             if world.0.interface.game_mode == paragon_core::GameMode::Gui && targeting.is_in_targeting_mode() {
                 if let Some(selected) = tree.0.lock().unwrap().selected_char {
@@ -5324,8 +5352,9 @@ fn actions(
             // `CenterOnObjectMessage` (0x0070C140): the object selected, the camera snapped to the controlled creature.
             crate::ui::hud::center_on_object(&mut world.0, id as u32, &mut camera);
         } else if message.trim() == "GameModeController.SkipDialogMessage" {
-            // The slideshow's click, Enter or Space (Slideshow.as's listener): the line skipped, as Space skips one
-            // (inferred: the handler is not read).
+            // The slideshow's click, Enter or Space (Slideshow.as's listener): `SkipDialogMessage`, the message the Space binding
+            // sends (input_actions R140, 0x00892820), whose handler is `GameModeDialog::HandleMessage_SkipDialogMessage`
+            // 0x0068DC10 (DAOLib dev/AUDIO.md): the line skipped, as Space skips one.
             input.0 = Some(0);
         } else if let Some(n) = message
             .strip_prefix("Conversation.SelectResponse ")
@@ -5572,12 +5601,12 @@ mod tests {
         assert_eq!(hud_on_mode(GameMode::Gui, false, false, 0), Hud::Down);
         // A box keeps it in the GUI mode only; creation needs a panel.
         assert_eq!(hud_on_mode(GameMode::Gui, false, true, 0), Hud::Panel);
-        assert_eq!(hud_on_mode(GameMode::CharGen, false, true, 0), Hud::Down);
+        assert_eq!(hud_on_mode(GameMode::CharGen, false, true, 0), Hud::Closed);
         assert_eq!(hud_on_mode(GameMode::CharGen, true, false, 0), Hud::Panel);
         // A save's load keeps it, an area's closes it; so does any other mode.
         assert_eq!(hud_on_mode(GameMode::Loading, false, false, 3), Hud::Panel);
-        assert_eq!(hud_on_mode(GameMode::Loading, false, false, 7), Hud::Down);
-        assert_eq!(hud_on_mode(GameMode::Dialog, false, false, 0), Hud::Down);
+        assert_eq!(hud_on_mode(GameMode::Loading, false, false, 7), Hud::Closed);
+        assert_eq!(hud_on_mode(GameMode::Dialog, false, false, 0), Hud::Closed);
     }
 
     /// A script's cutscene, like a conversation, closes the HUD (OnGameModeChanged 0x0060BC60 → CloseHud 0x00606CF0): no

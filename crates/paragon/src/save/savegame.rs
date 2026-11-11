@@ -1666,8 +1666,9 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, name: &str, save: Arc<Sa
     crate::save::profile::OwnProfile::of(&world.resource::<crate::scripting::ScriptWorld>().0.interface)
         .apply(&mut script.interface);
     world.insert_resource(crate::scripting::ScriptWorld(script));
-    // The HUD's selection is not the save's: a load starts with none (hud.rs).
-    world.insert_resource(crate::ui::hud::Selected::default());
+    // The HUD's selection is not the save's, and a load does not clear it: the engine's target (`g_selectedTarget`) is written
+    // by `GameModeExplore::SelectTarget` 0x0070D030 alone, so it lives on across a load and is looked up afresh
+    // (`GetObjectById`), as `drop_stale_selection` (hud.rs) does.
     world.insert_resource(crate::world::level::ShownArea::default());
     world.insert_resource(ModuleLoaded {
         sent: false,
@@ -1765,7 +1766,6 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
     // teardown lets go, not to the new game's default_player (else creation's paperdoll after New Game wore the old hero's
     // face, #301).
     crate::creature::character::embed_morph(Vec::new());
-    world.insert_resource(crate::ui::hud::Selected::default());
     world.insert_resource(crate::world::level::ShownArea::default());
     world.insert_resource(ModuleLoaded {
         held: true,

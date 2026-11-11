@@ -294,25 +294,8 @@ unknown,crates/paragon/src/render/vfx/emitter.rs,The splat's colour multiplier (
 0x00B0F44C,crates/paragon/src/ui/floaty.rs,"The creature's height where its model has no `head` (0x00B0F44C), and a placeable's (inferred, #169).",seed
 0x006FE4A0,crates/paragon/src/ui/floaty.rs,"the hover (+0x42D, `SetHighlighted`) taken as the glow's object under the cursor (+0x42F, glow.rs); the",seed
 0x00B0F44C,crates/paragon/src/ui/floaty.rs,"The object in the world: active, in the controlled creature's area (+0x1AC, inferred).",seed
-0x00730440,crates/paragon/src/ui/gui.rs,(inferred).,seed
-0x0060B260,crates/paragon/src/ui/gui.rs,"each request would be taken in turn, GameModeGUI::SetScreen keeping the last).",seed
-0x00752CD0,crates/paragon/src/ui/gui.rs,that a movie,seed
-0x0062C730,crates/paragon/src/ui/gui.rs,that its records are abi_base's rows (a bool,seed
-0x0071D4A0,crates/paragon/src/ui/gui.rs,that the GUI's SelectedChar message reaches that handler (the data path's routing not read).,seed
-0x006B4DB4,crates/paragon/src/ui/gui.rs,that the token `InCombat` (CCCreature::InitMembers 0x006B4DB4) is that state.,seed
-0x00711B50,crates/paragon/src/ui/gui.rs,the handler is not read).,seed
-0x00610860,crates/paragon/src/ui/gui.rs,the notifications',seed
-0x0060BA20,crates/paragon/src/ui/gui.rs,the paper creature is,seed
-0x0062F250,crates/paragon/src/ui/gui.rs,"the party's +0x100 list of ids skipped, taken as empty: its writer is not read.",seed
-0x00718110,crates/paragon/src/ui/gui.rs,the screen's selected character is selected,seed
-0x006E30D0,crates/paragon/src/ui/gui.rs,"until the interface pushes its own contexts (the gate's slot 1): a popup, a pushed screen, the",seed
-0x00739D20,crates/paragon/src/ui/gui.rs,whether 0x00739D20 tests its first argument before the,seed
-0x006A3EB0,crates/paragon/src/ui/gui.rs,while the creature was knocked down; that it is the queue's first is inferred).,seed
-0x0070F270,crates/paragon/src/ui/hud.rs,0x0070F270 gives for a hostile) is not read: inferred (#169).,seed
-0x006435C0,crates/paragon/src/ui/hud.rs,a target over a load is not read (inferred).,seed
-0x0076FCE0,crates/paragon/src/ui/hud.rs,"slot 0x20 is `SnapToTarget`, as hud.rs's double-click takes it.",seed
-0x0073D060,crates/paragon/src/ui/hud.rs,"that 1 is death, as glow.rs takes it).",seed
-0x0076FCE0,crates/paragon/src/ui/hud.rs,the member is the one the first click selected (the second press's pick passes over the controlled,seed
+0x0062F250,crates/paragon/src/ui/gui.rs,"the party's +0x100 list of ids skipped, taken as empty: its writer is not read.","runtime-state: party (the summoned creature ids of the bar members, written by CCParty::RebuildBar, call at 0x00635F2E)"
+0x006E30D0,crates/paragon/src/ui/gui.rs,"until the interface pushes its own contexts (the gate's slot 1): a popup, a pushed screen, the","runtime-state: controls (the input contexts a movie pushes with PushContext 0x005205A0, 0x00890CA0, and the messages each lets through)"
 0x007083F0,crates/paragon/src/ui/journal.rs,"not read in the exe): a quest's objective being the first line of its text, and which quests a finished plot",seed
 0x006C6060,crates/paragon/src/ui/map.rs,what hides it in the engine was not read).,seed
 0x005270F0,crates/paragon/src/ui/messages.rs,a value of the wrong kind for a string or bool field is read as empty or false (the readers take the,seed
@@ -334,13 +317,9 @@ unknown,crates/paragon/src/ui/portrait.rs,Setup gives the scene none that was fo
 0x007BB890,crates/paragon/src/ui/stage.rs,"not read: the sign of the camera's pitch (checked against the picture), the turn buttons' and drag's directions;",seed
 0x007ECF00,crates/paragon/src/ui/store.rs,"(a sound and a fade), so none is sent: inferred.",seed
 0x007EC8B0,crates/paragon/src/ui/store.rs,that the screen opens once the conversation whose line asked for it has ended (the plots' GEN_OPEN_STORE is,seed
-0x00702175,crates/paragon/src/ui/tree.rs,`: the pointer attribute's getter is not read.,seed
-0x0073B50B,crates/paragon/src/ui/tree.rs,"it is the stand-alone character creator's, which the debug option",seed
-unknown,crates/paragon/src/ui/tree.rs,"made again, as the pages ask after each pick (AbilityScene.SendSelectionMessage's FindAbilityChains). INFERRED:",seed
-0x00808040,crates/paragon/src/ui/tree.rs,that the,seed
-unknown,crates/paragon/src/ui/tree.rs,that the engine's list notifies on a change of its,seed
-0x00620680,crates/paragon/src/ui/tree.rs,that the minus of a result rounded to zero stays).,seed
-0x0060C830,crates/paragon/src/ui/tree.rs,"the blank reaches the movie as the empty string, player.rs, #162).",seed
+0x00702175,crates/paragon/src/ui/tree.rs,"`: the pointer attribute's text (slot 11, `GetTextInto`","runtime-state: worldmap (the SecondaryMap token's own value once the map is set; WorldMap+0x78, named at 0x00702175)"
+unknown,crates/paragon/src/ui/tree.rs,"made again, as the pages ask after each pick (AbilityScene.SendSelectionMessage's FindAbilityChains). INFERRED:",runtime-state: gui (the notice the movie's SkillChains.<n> observers get after FindAbilityChains; the list's own notice is sent at 0x0062EA45)
+0x00620680,crates/paragon/src/ui/tree.rs,that the minus of a result rounded to zero stays).,external: KERNEL32.DLL!GetNumberFormatW
 unknown,crates/paragon/src/ui/upgrade.rs,any length that covers every slot held lists the same).,seed
 unknown,crates/paragon/src/ui/upgrade.rs,as the store's).,seed
 0x00730490,crates/paragon/src/ui/upgrade.rs,"fills them was not read: here each member's items of the weapon set it is not using, with it as the owner (inferred).",seed

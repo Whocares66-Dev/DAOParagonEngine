@@ -20,8 +20,8 @@ use bevy::prelude::*;
 pub struct Selected(pub Option<u32>);
 
 /// A selection of a creature gone, or left in another area by a transition, is dropped, so nothing (the quickbar's target
-/// among them) acts on it; a load clears the selection where it replaces the world (savegame.rs). Whether the engine keeps
-/// a target over a load is not read (inferred).
+/// among them) acts on it, as the engine looks its target up afresh (`GetObjectById(g_selectedTarget)`, 0x00711B50). A load
+/// keeps it: the target is written by `GameModeExplore::SelectTarget` 0x0070D030 alone, which nothing on a load calls.
 fn drop_stale_selection(world: Res<ScriptWorld>, mut selected: ResMut<Selected>) {
     let Some(id) = selected.0 else { return };
     let w = &world.0;
@@ -274,10 +274,11 @@ pub fn pick(
     buttons: Res<crate::input::controls::MouseButtons>,
     drag: Res<crate::input::controls::DragBox>,
     inputs: Res<crate::input::Inputs>,
-    (aiming, mut cache, talks): (
+    (aiming, mut cache, talks, game): (
         Res<crate::input::aim::AbilityTargeting>,
         ResMut<crate::scripting::ScriptCache>,
         Option<Res<crate::conversation::dialogue::Talks>>,
+        Res<crate::camera::GameCamera>,
     ),
 ) {
     taken.0 = gui.0;
@@ -301,15 +302,19 @@ pub fn pick(
         return;
     };
     let hero = paragon_core::controlled(&world.0);
-    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, hero, &scene, &creatures);
+    let skipped = pick_skips(&world.0, game.is_tactical_view());
+    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, skipped, &scene, &creatures);
     if let Some(object) = hit {
         // A party member is selected (Party::Select, Shift adding); any other creature is marked.
         let add = inputs.is_down(crate::input::NumberedInput::SelectionModifier);
         // Only a party member: `Party::Select` (0x00639E50, reached from 0x0070C0B0 with the cursor's object) tests no
         // more than +0x7F9 and life, and +0x7F9 is 1 from the constructor (0x006BA402) for every creature, so a hostile
         // clicked would become the controlled creature (seen: a genlock controlled, then destroyed, and the party
-        // deaf to orders). What keeps the engine's select to the party (the binding's condition, or the hover value
-        // 0x0070F270 gives for a hostile) is not read: inferred (#169).
+        // deaf to orders). What keeps the engine's select to the party is the input context the cursor's
+        // object gives (`GameModeExplore::UpdateInputContext` 0x00710120, from the hover 0x0070F270 keeps): only the controlled
+        // creature, or a living one `CCParty::IsInParty`, is CursorOverPartyMember (or CursorOverPortrait), the contexts
+        // that bind `SelectPartyMemberUnderCursorMessage`; a hostile is CursorOverHostileNPC, which binds
+        // `SelectHostileUnderCursorMessage` alone (DAOLib dev/input_modes.csv).
         let member = paragon_core::members_in_order(&world.0).contains(&object);
         if member && paragon_core::select(&mut paragon_core::Functions::new(&mut world.0), object, add) {
             taken.0 = true;
@@ -331,39 +336,72 @@ pub fn pick(
     }
 }
 
+/// The creature the pick passes over (`GameModeExplore::PickUnderCursor` 0x0070EAA0): a creature that is the one selected
+/// member is skipped while the camera is not the tactical one (slot 0x3C, `IsTacticalCamera` 0x0076EF50) and no ability is
+/// aimed (the caller's test); no creature at all (`OBJECT_INVALID`) otherwise.
+fn pick_skips(world: &paragon_core::World, tactical: bool) -> u32 {
+    let alone = paragon_core::selection(world);
+    match alone.as_slice() {
+        [only] if !tactical => *only,
+        _ => paragon_core::OBJECT_INVALID,
+    }
+}
+
 /// The select button's double-click on a party member (two presses within 200 ms, 0x0088028F, the second a "double-click"
 /// event): `CenterOnObjectUnderCursorMessage` (`GameModeExplore::HandleMessage` 0x0070C100, bound under the cursor over a
-/// party member or a portrait) selects it (`CCParty::Select(id, 0)`) and snaps the camera to it
+/// party member or a portrait) selects the creature the cursor is over (`CCParty::Select(id, 0)`, the hover +0xCC that
+/// `UpdateCursor` 0x0070F270 takes from the pick, [`pick_skips`]) and snaps the camera to it
 /// (`CameraControllerExplore::SnapToTarget` 0x0076FCE0: the focus on the target, the pan zeroed by 0x0076EC00, no ease).
-/// INFERRED (#169): the member is the one the first click selected (the second press's pick passes over the controlled
-/// creature, as the pick does, so the press is taken as the double-click when the first click changed control).
+#[allow(clippy::too_many_arguments)]
 fn double_click(
     gui: Res<GuiTaken>,
     mouse: Res<ButtonInput<MouseButton>>,
     buttons: Res<crate::input::controls::MouseButtons>,
     time: Res<Time<Real>>,
-    world: Res<ScriptWorld>,
+    pointer: crate::input::controls::Pointer,
+    cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
+    creatures: crate::input::controls::Creatures,
+    install: Res<crate::world::level::Install>,
+    scene: crate::input::controls::PickScene,
+    mut world: ResMut<ScriptWorld>,
     mut targets: MessageWriter<crate::camera::CameraTarget>,
-    mut last: Local<(f64, u32)>,
+    mut last: Local<f64>,
     aiming: Res<crate::input::aim::AbilityTargeting>,
+    game: Res<crate::camera::GameCamera>,
 ) {
     if gui.0 || !mouse.just_pressed(buttons.select) || aiming.is_in_targeting_mode() {
         return;
     }
     let now = time.elapsed_secs_f64();
-    let controlled = paragon_core::controlled(&world.0);
-    let (at, before) = std::mem::replace(&mut *last, (now, controlled));
-    if now - at < DOUBLE_CLICK && before != controlled && paragon_core::members_in_order(&world.0).contains(&controlled)
+    let before = std::mem::replace(&mut *last, now);
+    if now - before >= DOUBLE_CLICK {
+        return;
+    }
+    *last = f64::NEG_INFINITY;
+    let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
+        return;
+    };
+    let Some(cast) = pointer
+        .position()
+        .and_then(|c| crate::camera::projection::cursor_segment(camera, eye, c, scene.aspect.0))
+    else {
+        return;
+    };
+    let skipped = pick_skips(&world.0, game.is_tactical_view());
+    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, skipped, &scene, &creatures);
+    // Only where the hover is a party member: the contexts that bind the message (`UpdateInputContext` 0x00710120).
+    if let Some(object) = hit
+        && paragon_core::members_in_order(&world.0).contains(&object)
+        && paragon_core::select(&mut paragon_core::Functions::new(&mut world.0), object, false)
     {
         targets.write(crate::camera::CameraTarget::Snap);
-        *last = (f64::NEG_INFINITY, controlled);
     }
 }
 
 /// `CenterOnMainPartyMemberMessage` (`GameModeExplore` 0x0070C0E0): the explore camera controller's slot 0x20, which
 /// `CenterOnObjectUnderCursorMessage` (0x0070C100) and `CenterOnObjectMessage` (0x0070C140, [`center_on_object`]) call as
 /// well after their `CCParty::Select(id, 0)`: `SnapToTarget` (0x0076FCE0), the focus on the controlled creature at once.
-/// INFERRED: slot 0x20 is `SnapToTarget`, as hud.rs's double-click takes it.
+/// Slot 0x20 is `SnapToTarget`: the controller's vtable is 0x00B1D954 (stored at 0x0076F8CC), and its entry 0x00B1D974 is 0x0076FCE0.
 fn center_on_party(
     mut keys: MessageReader<crate::input::KeyMessage>,
     mut targets: MessageWriter<crate::camera::CameraTarget>,
@@ -453,7 +491,7 @@ pub fn order_ability(
     target: u32,
     point: Option<[f32; 3]>,
 ) {
-    // Nothing for a caster gone or dead (its slot 0x1D0 answering 1; INFERRED that 1 is death, as glow.rs takes it).
+    // Nothing for a caster gone or dead (its slot 0x1D0, `CCCreature::IsDead` 0x006A3660, answering 1: no stats, or health below 1).
     if world.0.get(caster).is_none() || world.0.creature_dead(caster) {
         info!("ability {ability}: nobody to use it");
         return;

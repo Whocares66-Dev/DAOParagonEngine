@@ -43,3 +43,13 @@ fn update_map_icon_position_0x006a9480_unpaused_speed_is_point_six_per_metre() {
     // t = speed * dt / d = 1.2 * 0.5 / 2.
     assert!((x - 0.6).abs() < 1e-4);
 }
+
+/// GUI::DragonAgeGUISystem::HideHud 0x00606D50 hides the HUD's seven scenes (their movies kept) and CloseHud 0x00606CF0 closes
+/// them (slot 0x38, their movies dropped): the two are different states, and each takes the five main scenes down.
+#[test]
+fn hide_hud_0x00606d50_and_close_hud_0x00606cf0_are_two_ways_down() {
+    use paragon_core::interface::views::Hud;
+    assert_ne!(Hud::Down, Hud::Closed);
+    assert!(Hud::Down.is_down() && Hud::Closed.is_down());
+    assert!(!Hud::Up.is_down() && !Hud::Panel.is_down());
+}
