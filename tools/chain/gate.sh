@@ -31,18 +31,22 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     git diff --cached "$base" > "$log/patch.diff"
     echo "patch: $(grep -c '^diff --git' "$log/patch.diff") files, against $base"
     cargo fmt --all -- --check > "$log/fmt.log" 2>&1; say "fmt" $?
+    python "$CHAIN/removed_citations.py" "$log/patch.diff" > "$log/removed.log" 2>&1
+    rc=$?; say "no citation removed" $rc
+    [ $rc = 0 ] || head -8 "$log/removed.log"
+    if [ "$MECHANICAL" = 1 ]; then  # a rename: verified by the compiler; these checks would read old code as new
+        echo "(mechanical commit: lint, readings and names not run)"
+    else
     python "$CHAIN/lint.py" "$log/patch.diff" --tree . > "$log/lint.log" 2>&1
     local flagged; flagged=$(grep -Eo '^[0-9]+ flagged' "$log/lint.log" | grep -Eo '^[0-9]+')
     [ "$flagged" = 0 ] && say "lint" 0 || { say "lint ($(tail -1 "$log/lint.log"))" 1; grep -v 'flagged$' "$log/lint.log" | head -12; }
     python "$CHAIN/check_readings.py" . "$base" "$(git write-tree)" --list "$log/no-readings.txt" > "$log/readings.log" 2>&1
     local rc=$?; say "readings ($(head -1 "$log/readings.log"))" $rc
     [ $rc = 0 ] || sed -n 2,15p "$log/readings.log"
-    python "$CHAIN/removed_citations.py" "$log/patch.diff" > "$log/removed.log" 2>&1
-    rc=$?; say "no citation removed" $rc
-    [ $rc = 0 ] || head -8 "$log/removed.log"
     python "$CHAIN/check_names.py" . "$base" "$(git write-tree)" --list "$log/names.txt" > "$log/names.log" 2>&1
     rc=$?; say "names ($(head -1 "$log/names.log"))" $rc
     [ $rc = 0 ] || sed -n 2,15p "$log/names.log"
+    fi
     # The checks above take seconds; a failure there never costs the build below.
     if [ $fail != 0 ]; then echo "(core clippy and tests not run: fix the above first)"; return; fi
     pwsh -NoProfile -Command ".\\tools\\build.ps1 clippy -p paragon-core --all-targets '--' -D warnings" > "$log/clippy.log" 2>&1
@@ -93,7 +97,9 @@ gate_one() {  # <commit>...: one gate over these commits
         git add -u
         git -c core.autocrlf=true commit -q --amend --no-edit
     fi
-    pwsh -NoProfile -Command '. ./tools/env.ps1; cargo clippy -p daolib-sys --all-targets -- -D warnings 2>&1; if ($LASTEXITCODE) { exit 1 }; cargo test --workspace 2>&1' > scratch/gate/tests.log 2>&1
+    # The app's two other feature sets compile too (a check, no second test run): master broke in both unseen on
+    # 2026-11-11, since only the default set was built here.
+    pwsh -NoProfile -Command '. ./tools/env.ps1; cargo clippy -p daolib-sys --all-targets -- -D warnings 2>&1; if ($LASTEXITCODE) { exit 1 }; cargo test --workspace 2>&1; if ($LASTEXITCODE) { exit 1 }; cargo check -p paragon --no-default-features --all-targets 2>&1; if ($LASTEXITCODE) { exit 1 }; cargo check -p paragon --features remote --all-targets 2>&1' > scratch/gate/tests.log 2>&1
     say "workspace clippy and tests" $?
     [ $fail = 0 ] || sed 's/\x1b\[[0-9;]*m//g' scratch/gate/tests.log | grep -E "panicked|FAILED|^error" | cut -c1-160 | head -10
     { git log --format=%B origin/master..HEAD; git log -p --format= origin/master..HEAD | grep -aE '^\+'; } > scratch/gate/outgoing.txt

@@ -553,7 +553,7 @@ fn main() -> AppExit {
     );
     app.add_systems(
         Last,
-        ui::portrait::drop_movie_calls.run_if(not(resource_exists::<ui::portrait::PortraitsPlayed>)),
+        ui::drop_movie_calls.run_if(not(resource_exists::<ui::PortraitsPlayed>)),
     );
     if daolib_sys::profile::enabled() {
         stage_marks(&mut app);

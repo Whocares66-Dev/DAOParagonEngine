@@ -82,3 +82,14 @@ pub(crate) struct FloatyLayerPlayed;
 pub(crate) fn drop_floaty_requests(mut world: ResMut<crate::scripting::ScriptWorld>) {
     world.0.interface.floaties.clear();
 }
+
+/// The portraits movie is played (portrait.rs hands it the scripts' calls, `DisplayPortraitMessage`). Here beside the floaty
+/// layer's, outside the `gui` feature, so a build without the interface still drops those calls.
+#[derive(Resource)]
+pub(crate) struct PortraitsPlayed;
+
+/// The scripts' calls into movies dropped where no portraits movie plays them (the exe's target `[ClientExoApp+0x158]` is
+/// null): no interface, or its movie not played.
+pub(crate) fn drop_movie_calls(mut world: ResMut<crate::scripting::ScriptWorld>) {
+    world.0.interface.movie_calls.clear();
+}

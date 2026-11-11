@@ -471,7 +471,6 @@ fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if let Some(hint) = hint {
         // As SetLoadHint resolves it at the call (0x00660F8A): the row's StrRef, none for a row not found.
         let strref = install
-            .0
             .worksheet_cell(table as i32, hint as i32, "StrRef")
             .ok()
             .and_then(|c| c.number());
