@@ -599,12 +599,17 @@ impl Functions<'_> {
                 let data = self.data;
                 m.push(match command {
                     667 => Value::Int(data.and_then(|d| d.m2da_int(table, &column, row, &file)).unwrap_or(0)),
-                    138 => Value::Float(data.and_then(|d| d.m2da_float(table, &column, row, &file)).unwrap_or(0.0)),
+                    138 => Value::Float(
+                        data.and_then(|d| d.m2da_float(table, &column, row, &file))
+                            .unwrap_or(0.0),
+                    ),
                     13 => Value::Resource(Arc::from(
-                        data.and_then(|d| d.m2da_string(table, &column, row, &file)).unwrap_or_default(),
+                        data.and_then(|d| d.m2da_string(table, &column, row, &file))
+                            .unwrap_or_default(),
                     )),
                     _ => Value::String(Arc::from(
-                        data.and_then(|d| d.m2da_string(table, &column, row, &file)).unwrap_or_default(),
+                        data.and_then(|d| d.m2da_string(table, &column, row, &file))
+                            .unwrap_or_default(),
                     )),
                 });
             }

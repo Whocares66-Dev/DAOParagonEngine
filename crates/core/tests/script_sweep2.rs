@@ -6,8 +6,7 @@ mod common;
 use common::{call, creature, events, world};
 use paragon_core::Value::{Float as F, Int as I, Object as O, String as S};
 use paragon_core::{
-    CommandData, Data, FLAG_PLAYER, Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, WAIT, World,
-    queue_player_command,
+    CommandData, Data, Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, WAIT, World, queue_player_command,
 };
 use std::sync::Arc;
 
@@ -164,7 +163,7 @@ fn get_command_is_player_issued_0x00651090_reads_the_commands_flag() {
         ..CommandData::default()
     };
     assert!(queue_player_command(&mut Functions::new(&mut w), c, order, false));
-    let current = call(&mut w, hero, 539, &[O(c)])[0].clone();
+    let current = call(&mut w, hero, 536, &[O(c), I(0)])[0].clone();
     assert_eq!(call(&mut w, hero, 628, &[current]), [I(1)]);
 }
 
@@ -183,7 +182,7 @@ fn get_event_location_0x00658470_gives_the_empty_orientation() {
     let (mut w, _) = world();
     let hero = w.hero();
     let event = call(&mut w, hero, 106, &[I(5)])[0].clone();
-    let location = call(&mut w, hero, 131, &[I(0), event])[0].clone();
+    let location = call(&mut w, hero, 131, &[event, I(0)])[0].clone();
     assert_eq!(call(&mut w, hero, 463, &[location]), [F(-90.0)]);
 }
 
