@@ -959,7 +959,7 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
                         heights: ctx.heights,
                         ground: ground.as_ref(),
                     };
-                    let (position, orientation) = view.place_stage_camera(
+                    let (position, orientation) = view.place_stage_camera( // ActionJumpToCamera::Update 0x007DF2F0, CALL at 0x007DF458
                         camera,
                         x.start,
                         s + q * Vec3::from_array(camera.position),
@@ -1678,7 +1678,13 @@ impl StageView<'_> {
     /// each secondary split at spaces, backslashes and colons (0x00AF0CA4's first characters, the rest unread)), anything
     /// else nothing. `time` is the action's start (+0x4), at which the actors are looked for. The pose is what the stage put:
     /// its position and orientation.
-    fn place_stage_camera(&self, camera: &daolib_sys::StageCamera, time: f32, position: Vec3, orientation: Quat) -> (Vec3, Quat) {
+    fn place_stage_camera(
+        &self,
+        camera: &daolib_sys::StageCamera,
+        time: f32,
+        position: Vec3,
+        orientation: Quat,
+    ) -> (Vec3, Quat) {
         let height_of = |tag: &str| {
             self.jumped_to(tag, time)
                 .map(|a| self.heights.get(a).copied().unwrap_or(DEFAULT_HEIGHT))
@@ -3785,7 +3791,11 @@ mod tests {
             heights: &[],
             ground: Some(&ground),
         };
-        let lift = |kind, second| view.place_stage_camera(&camera(kind, second), 0.0, Vec3::ZERO, Quat::IDENTITY).0.z;
+        let lift = |kind, second| {
+            view.place_stage_camera(&camera(kind, second), 0.0, Vec3::ZERO, Quat::IDENTITY)
+                .0
+                .z
+        };
         assert!(
             under(0.0).abs() > 0.1 && (under(4.0) - under(0.0)).abs() > 0.01,
             "uneven ground off the stage's z"
