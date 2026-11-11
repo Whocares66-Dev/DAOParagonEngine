@@ -397,7 +397,7 @@ mod tests {
         let face_gap = node("FaceM3", Visibility::Inherited);
         let neck = node("NeckM1", Visibility::Hidden);
         let helmet = node("HelmetM1", Visibility::Inherited);
-        let mut run = |headless: bool| {
+        let run = |app: &mut App, headless: bool| {
             app.world_mut()
                 .run_system_once(
                     move |children: Query<&Children>, names: Query<&Name>, mut visibility: Query<&mut Visibility>| {
@@ -406,7 +406,7 @@ mod tests {
                 )
                 .unwrap();
         };
-        run(true);
+        run(&mut app, true);
         let seen = |app: &App, e: Entity| app.world().get::<Visibility>(e).copied();
         assert_eq!(seen(&app, face), Some(Visibility::Hidden));
         assert_eq!(seen(&app, neck), Some(Visibility::Inherited));
@@ -416,7 +416,7 @@ mod tests {
             Some(Visibility::Inherited),
             "FaceM2 is missing: the walk ended"
         );
-        run(false);
+        run(&mut app, false);
         assert_eq!(seen(&app, face), Some(Visibility::Inherited));
         assert_eq!(seen(&app, neck), Some(Visibility::Hidden));
         assert_eq!(seen(&app, helmet), Some(Visibility::Inherited));
