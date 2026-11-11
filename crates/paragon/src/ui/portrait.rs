@@ -228,6 +228,8 @@ fn row_of(
             rows.iter()
                 .skip(RENDERER_START_INDEX)
                 .copied()
+                // 0x007F3780: the search's index starts at 1, so row 0 is never examined.
+                .skip(1)
                 .find(|&r| text(r, "Tag").is_some_and(|t| t.eq_ignore_ascii_case(tag)))
         })
         .flatten();

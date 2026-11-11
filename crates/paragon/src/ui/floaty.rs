@@ -134,9 +134,10 @@ pub(crate) fn stats_flags(hostile: bool, in_party: bool, in_combat: bool, dead: 
 pub(crate) trait Scene {
     /// The owner's place raised by its height and 0.1 m, in the game's axes; none where it is gone.
     fn place(&self, owner: u32) -> Option<Vec3>;
-    /// Where a place is on the stage (`WorldToStage` 0x0063C0A0: the float projection, its `onScreen` the point in front),
-    /// none behind the camera; and its distance from the camera.
-    fn stage(&self, at: Vec3) -> Option<(f32, f32)>;
+    /// Where a place is on the stage and whether it is in front (`WorldToStage` 0x0063C0A0: the x and y are scaled
+    /// whether or not it is, and `onScreen` goes back with them, 0x0063C115); none where there is no camera.
+    fn world_to_stage(&self, at: Vec3) -> Option<(f32, f32, bool)>;
+    /// The place's distance from the camera.
     fn distance(&self, at: Vec3) -> f32;
     /// The mode lets a floaty show (0x00764983: explore, combat, party picker).
     fn mode_shows(&self) -> bool;
@@ -632,9 +633,9 @@ impl FloatyLayer {
             return;
         }
         let at = f.fixed.or_else(|| scene.place(f.owner));
-        // `WorldToStage`, called at 0x007648F9; a place not in front is not shown, as its flag says.
-        let on = at.and_then(|at| scene.stage(at).map(|s| (at, s)));
-        if let Some((at, (x, y))) = on.filter(|_| scene.mode_shows()) {
+        // `WorldToStage`, called at 0x007648F9: its flag says whether the place is in front, and only then is the floaty shown.
+        let on = at.and_then(|at| scene.world_to_stage(at).map(|s| (at, s)));
+        if let Some((at, (x, y, _))) = on.filter(|&(_, (_, _, front))| front).filter(|_| scene.mode_shows()) {
             if !f.shown {
                 f.shown = true;
                 batch.show_ids.push(id);
@@ -867,14 +868,17 @@ impl Scene for Frame<'_> {
         self.raised(owner)
     }
 
-    fn stage(&self, at: Vec3) -> Option<(f32, f32)> {
+    fn world_to_stage(&self, at: Vec3) -> Option<(f32, f32, bool)> {
         let (px, on) = self.view.pixel(self.view.bevy(at))?;
+        // 0x0063C115: x and y are divided by the GUIManager's screen rect (the back buffer) and multiplied by the
+        // stage's size, in front or not.
         let (sx, sy) = match self.view.stage {
             Some((w, h)) if w > 0.0 && h > 0.0 => (w / self.view.back_buffer.x, h / self.view.back_buffer.y),
             _ => (1.0, 1.0),
         };
-        // The pixel over the back buffer's size (0x0063C11C, 0x0063C127), times the stage's (0x0063C120, 0x0063C12E).
-        on.then_some((px.x * sx, px.y * sy))
+        // The pixel over the back buffer's size (0x0063C11C, 0x0063C127), times the stage's (0x0063C120, 0x0063C12E);
+        // the on-screen flag goes back with it (0x0063C115).
+        Some((px.x * sx, px.y * sy, on))
     }
 
     fn distance(&self, at: Vec3) -> f32 {
@@ -1289,8 +1293,8 @@ mod tests {
         fn place(&self, owner: u32) -> Option<Vec3> {
             Some(Vec3::new(owner as f32, 0.0, 0.0))
         }
-        fn stage(&self, at: Vec3) -> Option<(f32, f32)> {
-            self.shows.then_some((at.x * 100.0, 50.0))
+        fn world_to_stage(&self, at: Vec3) -> Option<(f32, f32, bool)> {
+            Some((at.x * 100.0, 50.0, self.shows))
         }
         fn distance(&self, _at: Vec3) -> f32 {
             10.0
