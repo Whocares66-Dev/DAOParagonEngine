@@ -87,7 +87,7 @@ use paragon_core::performing::{DEAD, DIE};
 #[derive(Component)]
 pub(crate) struct Dying;
 
-/// The animation event that turns the controller off (`CCCreature::OnAnimationEvent` 0x006C0BF0, case 0x23, 0x006C0CC6).
+/// The animation event that turns the controller off (`CCCreature::OnAnimationEvent` 0x006C0BF0, case 0x23, dispatched by the JMP at 0x006C0C3E, handler 0x006C0CC6).
 const CONTROLLER_OFF_EVENT: u32 = 0x23;
 
 /// The time at which a death clip's animation event 0x23 turns its creature's controller off (`CCCreature::OnAnimationEvent`
