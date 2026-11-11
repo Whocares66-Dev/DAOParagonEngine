@@ -416,7 +416,12 @@ pub(crate) fn move_linked_objects(world: &mut World, owner: u32) {
     let mut attached: Vec<u32> = world
         .ids()
         .into_iter()
-        .filter(|&id| world.get(id).and_then(|o| o.aoe.as_ref()).is_some_and(|a| a.owner == owner))
+        .filter(|&id| {
+            world
+                .get(id)
+                .and_then(|o| o.aoe.as_ref())
+                .is_some_and(|a| a.owner == owner)
+        })
         .collect();
     attached.sort_unstable();
     for aoe in attached {

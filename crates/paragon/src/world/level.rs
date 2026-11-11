@@ -4421,9 +4421,20 @@ fn lod_masks(install: &Index, model: &str, files: Vec<(String, Vec<Entity>)>) ->
 /// their names' hashes: CRC-32 of the UTF-16 names; the female column where the appearance's byte +0x50 is 2, taken to
 /// be its gender [I]); 0.6 and 1.8 where the row lacks a cell (0x00748A40's presets).
 pub fn appearance_size(install: &Index, appearance: i32, gender: i32) -> f32 {
-    let number = |column: &str| install.table_number("apr_base.gda", appearance, column).ok().map(|v| v as f32);
-    size_from_apr_base(number("PerSpace"), number(if gender == 2 { "Height_F" } else { "Height" }))
+    let number = |column: &str| {
+        install
+            .table_number("apr_base.gda", appearance, column)
+            .ok()
+            .map(|v| v as f32)
+    };
+    size_from_apr_base(
+        number("PerSpace"),
+        number(if gender == FEMALE_GENDER { "Height_F" } else { "Height" }),
+    )
 }
+
+/// The gender byte `CAppearance::SizeFromAprBase` (0x00748A40) compares the appearance's +0x50 with: 2, a woman (the `CMP byte ptr [ESI + 0x50], 0x2` at 0x00748A7C).
+const FEMALE_GENDER: i32 = 2;
 
 /// The preset radius `CAppearance::SizeFromAprBase` (0x00748A40) starts with: the float 0x3F19999A (0.6), kept where its
 /// `CRules::GetFloat` finds no cell (the call at 0x00748A77, the preset stored at 0x00748A51).
@@ -7868,7 +7879,10 @@ mod size_from_apr_base_tests {
     #[test]
     fn size_from_apr_base_0x00748a40_keeps_the_presets_only_for_missing_cells() {
         assert!((size_from_apr_base(None, None) - (1.2f32 * 1.2 + 1.8 * 1.8).sqrt()).abs() < 1e-6);
-        assert!((size_from_apr_base(Some(0.0), Some(0.0))).abs() < 1e-6, "a found 0 is stored as it is");
+        assert!(
+            (size_from_apr_base(Some(0.0), Some(0.0))).abs() < 1e-6,
+            "a found 0 is stored as it is"
+        );
         assert!((size_from_apr_base(Some(0.5), None) - (1.0f32 + 1.8 * 1.8).sqrt()).abs() < 1e-6);
     }
 }

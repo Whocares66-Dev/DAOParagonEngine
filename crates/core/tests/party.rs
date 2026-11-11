@@ -478,7 +478,10 @@ fn set_controlled_0x0069d540_updates_the_ai_levels_of_both_areas_when_the_area_c
     let near_second = creature(&mut w, there, 0, [5.0, 0.0, 0.0]);
     assert_eq!(paragon_core::ai_level(&w, near_first), -1);
     paragon_core::set_selection(&mut w, first, false);
-    assert!(paragon_core::ai_level(&w, near_first) >= 1, "the area made current wakes its objects");
+    assert!(
+        paragon_core::ai_level(&w, near_first) >= 1,
+        "the area made current wakes its objects"
+    );
     assert_eq!(paragon_core::ai_level(&w, near_second), -1);
     paragon_core::set_selection(&mut w, second, false);
     assert_eq!(paragon_core::ai_level(&w, near_first), -1, "the area left is asked too");

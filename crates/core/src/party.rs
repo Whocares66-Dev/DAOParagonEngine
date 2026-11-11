@@ -559,7 +559,11 @@ fn objects_of_area(world: &World, area: u32) -> Vec<u32> {
     let mut ids: Vec<u32> = world
         .ids()
         .into_iter()
-        .filter(|&id| world.get(id).is_some_and(|o| o.area == area && o.kind != ObjectType::Area))
+        .filter(|&id| {
+            world
+                .get(id)
+                .is_some_and(|o| o.area == area && o.kind != ObjectType::Area)
+        })
         .collect();
     ids.sort_by(|&a, &b| {
         let x = |id: u32| world.get(id).map_or(0.0, |o| o.position[0]);
@@ -580,7 +584,7 @@ fn set_current_area(world: &mut World, area: u32) {
     }
 }
 
-/// `CCArea::SetCurrent(area, false)` (0x006880E0): the same asking of each object (the loop does not read the argument); the
+/// `CCArea::SetCurrent(area, false)` (0x006880E0): each object is asked as for `true` (slot 0xA4 is `RequestAILevelUpdate`, 0x00695170, which takes the argument and passes it on to nothing); the
 /// current flag (+0x334) cleared and the area's own texture's pointer (+0x56C) dropped are the host's.
 fn set_not_current_area(world: &mut World, area: u32) {
     set_current_area(world, area);

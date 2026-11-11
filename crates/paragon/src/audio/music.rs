@@ -292,7 +292,10 @@ fn regions(
         left.sort_unstable();
         for i in left {
             if let Some(o) = music.regions[i].trigger.leave(true, mode) {
-                info!("music: the selection left region {i}: state {} after {} s", o.state, o.delay_s);
+                info!(
+                    "music: the selection left region {i}: state {} after {} s",
+                    o.state, o.delay_s
+                );
                 music.state_change = Some((o.delay_s, o.state));
             }
         }

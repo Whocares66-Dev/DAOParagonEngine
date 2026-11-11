@@ -377,7 +377,11 @@ mod aoe {
         use paragon_core::Value;
         let (mut w, area) = world();
         let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, [0.0; 3]);
-        w.get_mut(aoe).unwrap().aoe = Some(AoeData { shape: b'S', radius: 3.0, ..AoeData::default() });
+        w.get_mut(aoe).unwrap().aoe = Some(AoeData {
+            shape: b'S',
+            radius: 3.0,
+            ..AoeData::default()
+        });
         let first = creature(&mut w, area, 0, [0.0; 3]);
         let second = creature(&mut w, area, 0, [0.0; 3]);
         let elsewhere = w.add(ObjectType::Area, "", "", paragon_core::OBJECT_INVALID, [0.0; 3]);
@@ -387,7 +391,10 @@ mod aoe {
             paragon_core::enter_regions(&mut w, c, vec![aoe]);
         }
         let inside = super::common::call(&mut w, first, 337, &[Value::Object(aoe)]);
-        assert_eq!(inside, [Value::Array(0x43, vec![Value::Object(second), Value::Object(first)])]);
+        assert_eq!(
+            inside,
+            [Value::Array(0x43, vec![Value::Object(second), Value::Object(first)])]
+        );
     }
 
     /// 0x006969F0 `CCObject::MoveLinkedObjects`, called by `OnPositionChanged` at 0x00697AE3 for any position change:

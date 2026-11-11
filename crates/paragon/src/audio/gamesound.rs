@@ -537,6 +537,9 @@ mod sound_set_tests {
         assert!(disables_2da_probabilities(Some(1)));
         assert!(!disables_2da_probabilities(Some(0)));
         assert!(!disables_2da_probabilities(Some(2)));
-        assert!(!disables_2da_probabilities(None), "no project or property: the value is never written");
+        assert!(
+            !disables_2da_probabilities(None),
+            "no project or property: the value is never written"
+        );
     }
 }
