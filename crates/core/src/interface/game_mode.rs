@@ -111,6 +111,17 @@ impl GameMode {
         self.slots().base
     }
 
+    /// `GameModeController::TakeRequest`'s gate (0x00640C60: 0x00640C84, 0x00640C92, 0x00640CA0, 0x00640CAE, 0x00640CC1): a request
+    /// is taken when there is no current mode (`Invalid`), or the mode is a base mode (slot 10), or it is finished (slot 11,
+    /// `finished`), or it is interruptible (slot 12, `interruptible`) and the request stack is not empty (`stack_waiting`).
+    /// Otherwise the request waits. Slots 11 and 12 are each mode's own state, so the caller gives them: a cut's +0xCC (never
+    /// interruptible, the false stub), a conversation's +0x2BC (stub), a movie's `IsFinished` (stub), a screen's
+    /// byte (`GameModeGUI` 0x00718730, 0x00718740: interruptible while it is clear), the loading mode's +0x148
+    /// (`IsInterruptible` 0x006C58C0; `IsFinished` 0x006C51E0), character creation's +0x86 clear (0x00719260).
+    pub fn take_request(self, finished: bool, interruptible: bool, stack_waiting: bool) -> bool {
+        self == Self::Invalid || self.is_base() || finished || (interruptible && stack_waiting)
+    }
+
     /// Whether the controller's update runs the world pass (`ClientAIMaster::Update` and the objects' update,
     /// `GameModeController::Update` 0x00641F90 asks slot 18, +0x48): explore, combat, a conversation, the screens, dead, the
     /// start menu, fly-cam; not a cutscene, a load, a movie, character creation, the party picker or the fixed camera.

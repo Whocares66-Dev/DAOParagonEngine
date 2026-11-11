@@ -482,13 +482,15 @@ impl Functions<'_> {
             return Ok(());
         }
         if command == 530 {
-            // SetGameMode(nGameMode) (0x0065E4E0, then GameModeController::SetGameMode 0x006414A0 with force 0 and
+            // SetGameMode(nGameMode) (0x0065E4E0, then GameModeController::SetGameMode 0x006414A0, the CALL at 0x0065E511, with force 0 and
             // no data). A number script.ldf does not name (outside -1 to 12) indexes the controller's mode table at
             // +0x58 unbounded (0x006414D8): undefined in the exe, and no script asks for one (every call names a GM_*
             // constant), so it is dropped here.
+            // The request is filed only: the controller takes it at its next update (`World::tick`), so GetGameMode in the same run
+            // still answers the old mode, and requests made in one frame collapse to the last (0x006414A0).
             let mode = m.pop_int()?;
             match GameMode::try_from(mode) {
-                Ok(mode) => self.world.set_game_mode(mode, false),
+                Ok(mode) => self.world.interface.set_game_mode(mode, false), // CALL 0x0065E511
                 Err(mode) => self.log.push(format!("SetGameMode: no game mode {mode}, dropped")),
             }
             return Ok(());

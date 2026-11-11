@@ -223,6 +223,8 @@ pub fn write_slot(
     // Read back before anything is touched: the bytes core wrote must be a save core reads, with the hero, the pool and
     // the areas that were given, and the metadata one it reads.
     verify(&save, &written.bytes, &met)?;
+    // This stands for the exe's delete of the slot folder before the write (`GameModeLoading::Worker` 0x006C6520, state 9: 0x006C6A61;
+    // a failure ends the save, 0x006C6A86): the old folder, stale files and all, goes whole at the swap.
     // The slot is built beside the old one, in `<slot>.new`, and swapped in by renames, so that a failed or interrupted
     // write leaves the slot as it was (a replaced one is set aside as `<slot>.old` until the new one is in place). Only a
     // slot asked for is ever touched, and a replaced one only inside the target's own characters folder.

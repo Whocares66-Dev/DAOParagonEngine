@@ -650,7 +650,10 @@ fn setters_and_their_getters_agree() {
         ],
     );
     let ints: Vec<i32> = stack.iter().map(|v| v.int().unwrap()).collect();
-    assert_eq!(ints, [1, 1, 2, 0, 1, 2, 1, 0, 1]);
+    // GetGameMode in the same run answers the old mode (0): SetGameMode only files the request (0x006414A0).
+    assert_eq!(ints, [0, 1, 2, 0, 1, 2, 1, 0, 1]);
+    assert_eq!(world.interface.game_mode, GameMode::Explore);
+    world.tick(1.0);
     assert_eq!(world.interface.game_mode, GameMode::Combat);
 }
 
@@ -658,26 +661,31 @@ fn setters_and_their_getters_agree() {
 fn a_game_mode_change_is_told_to_the_module() {
     let mut world = World::default();
     let module = world.module();
-    // SetGameMode(GM_COMBAT) twice, then SetGameMode(GM_EXPLORE): two changes.
-    run(
-        &mut world,
-        vec![
-            int(1),
-            Op::Action { command: 530, args: 1 },
-            int(1),
-            Op::Action { command: 530, args: 1 },
-            int(0),
-            Op::Action { command: 530, args: 1 },
-            Op::Retn,
-        ],
-    );
-    let mut told = Vec::new();
-    while let Some((to, q)) = world.next_due_to() {
-        told.push((to, q.event.kind, q.event.ints));
-    }
-    let change = crate::world::GAMEMODE_CHANGE;
-    assert_eq!(told, [(module, change, vec![1, 0]), (module, change, vec![0, 1])]);
+    // SetGameMode(GM_COMBAT) twice, then SetGameMode(GM_EXPLORE) in one run: the base slot holds the last, the mode it
+    // is already in, so the update's take switches nothing and tells no one (0x006414A0, 0x00640D45).
+    let set = |world: &mut World, modes: &[i32]| {
+        let mut ops = Vec::new();
+        for m in modes {
+            ops.push(int(*m));
+            ops.push(Op::Action { command: 530, args: 1 });
+        }
+        ops.push(Op::Retn);
+        run(world, ops);
+    };
+    set(&mut world, &[1, 1, 0]);
+    world.tick(1.0);
+    assert!(world.next_due_to().is_none());
     assert_eq!(world.interface.game_mode, GameMode::Explore);
+    // Combat asked in one run is told at the next update: the new mode and the old.
+    set(&mut world, &[1]);
+    assert!(world.next_due_to().is_none());
+    world.tick(2.0);
+    let (to, q) = world.next_due_to().expect("event 60");
+    assert_eq!(
+        (to, q.event.kind, q.event.ints),
+        (module, crate::world::GAMEMODE_CHANGE, vec![1, 0])
+    );
+    assert_eq!(world.interface.game_mode, GameMode::Combat);
 }
 
 /// SetGameMode with a number script.ldf does not name is dropped: the exe's controller would index its mode table past

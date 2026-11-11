@@ -607,8 +607,13 @@ pub fn message(
                     let load = last_played()
                         .filter(|l| loadable(l))
                         .unwrap_or_else(|| newest.load.clone());
-                    info!("resume: {load}");
-                    job.load = Some(load);
+                    // The head's path is tested too (0x006CC8C0's second branch): a head that cannot be opened loads nothing.
+                    if loadable(&load) {
+                        info!("resume: {load}");
+                        job.load = Some(load);
+                    } else {
+                        warn!("resume: {load} cannot be opened");
+                    }
                 }
                 None => warn!("resume: {} has no save", hero.unwrap_or_default()),
             }
@@ -636,11 +641,18 @@ fn last_played() -> Option<String> {
     ))
 }
 
-/// Whether a load name's save is still there (the engine only tests that the file opens).
+/// `SaveLoadProxy::CanOpenForRead` (0x006CB910): whether the file opens for reading, as `ECFileAccess::FileAccess` opens it
+/// (GENERIC_READ 0x80000000, OPEN_EXISTING 3: the handle is not -1). A file that is there but cannot be opened fails it.
+fn can_open_for_read(path: &std::path::Path) -> bool {
+    std::fs::File::open(path).is_ok()
+}
+
+/// Whether a load name's save can be opened (`FindResumePath` 0x006CC8C0 tests the remembered path, and the list's head
+/// when that fails, with `CanOpenForRead` 0x006CB910: the file's existence is not enough).
 fn loadable(load: &str) -> bool {
     match load.strip_prefix("paragon:") {
-        Some(name) => crate::save::capture::save_file(name).is_file(),
-        None => daolib_sys::save::find_save(load).is_some(),
+        Some(name) => can_open_for_read(&crate::save::capture::save_file(name)),
+        None => daolib_sys::save::find_save(load).is_some_and(|p| can_open_for_read(&p)),
     }
 }
 

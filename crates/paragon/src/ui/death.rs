@@ -16,9 +16,8 @@
 //! The load screen shows the movie's contents again as it closes (SaveLoad's own `InvokeCallbackMessage DeathScreen
 //! DeathScreen.ShowContents`, seen in play).
 //!
-//! Not done here: Load last save is gui_saves' ResumeGame, which still loads the newest save of any character; the engine loads the
-//! save the options remember as the last (0x006CB910 over the LastSave setting at the app options +0x1A0), else the head
-//! of the proxy's list, not the newest of any character).
+//! Load last save is saves.rs' ResumeGame: the remembered last game, else the list's head, each tested with
+//! `SaveLoadProxy::CanOpenForRead` (0x006CB910) before it loads.
 
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;

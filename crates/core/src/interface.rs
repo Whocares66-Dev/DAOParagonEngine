@@ -381,6 +381,12 @@ pub struct Interface {
     /// The standing base mode: the last request for Explore, Combat, Dead, FlyCam or Fixed, which the controller's base slot
     /// (+0x8C) keeps and does not clear when taken (DAOLib dev/TURN_BASED.md). `GameModeGUI`'s leave goes back to it.
     pub base_mode: GameMode,
+    /// The base slot's force word (+0x94, `GameModeController::SetGameMode` 0x006414A0 files it with the request): a forced
+    /// request for the mode already current is still taken; zeroed once the slot's request is taken (0x00641EB7).
+    pub base_force: bool,
+    /// A request waits in the base slot (filed by [`Interface::set_game_mode`], not yet taken). The exe's slot is never
+    /// cleared and always equals the current base mode once taken; this marks the one the per-frame take has yet to act on.
+    pub base_pending: bool,
     /// The controller's stack of requests (+0x9C), first in first out (0x00641220 inserts at the front, the take reads the
     /// back, 0x00640AB0/0x00640D0F): a stack mode's request and its force, waiting while the current mode takes none (a
     /// script's cutscene: `World::set_game_mode`). Taken before the base slot when the mode is left.
@@ -424,6 +430,50 @@ impl Interface {
     pub fn unlock_achievement(&mut self, id: i32, name: String) -> bool {
         self.achievement_names.insert(name);
         self.achievements.insert(id)
+    }
+
+    /// `GameModeController::SetGameMode` (0x006414A0) files a request and switches nothing: -1 goes to the base slot's store
+    /// and waits for nothing (0x0064165A, DAOLib dev/script_commands/game_modes.md), a base mode replaces what the base slot
+    /// held (its force with it) and turns saving off at once when the mode does (0x006416B6: combat, dead), any other mode goes
+    /// on the stack, first in first out. [`crate::World`]'s per-frame take (`GameModeController::Update` 0x00641F90 ->
+    /// `SwitchMode` 0x00641D30) takes it when [`GameMode::take_request`] lets it.
+    pub fn set_game_mode(&mut self, mode: GameMode, force: bool) {
+        if mode == GameMode::Invalid {
+            self.base_mode = mode;
+            return;
+        }
+        if mode.is_base() {
+            self.base_mode = mode;
+            self.base_force = force;
+            self.base_pending = true;
+            if crate::screens::mode_saving(mode) == Some(false) {
+                self.saving_flag = false;
+            }
+            return;
+        }
+        self.mode_requests.push_back(ModeRequest {
+            mode,
+            force,
+            cutscene: None,
+            conversation: None,
+        });
+    }
+
+    /// Whether a request waits for the controller's take: the stack's, or the base slot's.
+    pub fn mode_request_waiting(&self) -> bool {
+        self.base_pending || !self.mode_requests.is_empty()
+    }
+
+    /// The gate of the current mode's take (`GameModeController::TakeRequest` 0x00640C60): the request is taken or waits by
+    /// [`GameMode::take_request`] with what the core holds of the mode's slots 11 and 12. A cutscene, a conversation and a
+    /// movie end at the host's word (`World::leave_cutscene`, `leave_dialogue`, `leave_movie`, which make the take), and a
+    /// screen closes at `World::leave_gui_mode`, so none is finished here; a screen (`GameModeGUI::IsInterruptible`
+    /// 0x00718740, while open) and the start menu are interruptible. The loading mode's and character creation's slots are
+    /// the host's (their flags are not held here), so a request waits under them until the host takes it.
+    pub fn takes_request_now(&self) -> bool {
+        let interruptible = matches!(self.game_mode, GameMode::Gui | GameMode::Pregame);
+        self.game_mode
+            .take_request(false, interruptible, !self.mode_requests.is_empty())
     }
 }
 
@@ -516,6 +566,8 @@ impl Default for Interface {
             tutorials: Default::default(),
             color_fade: Default::default(),
             base_mode: GameMode::Explore,
+            base_force: false,
+            base_pending: false,
             mode_requests: Default::default(),
             gui_was_paused: false,
             autosave_asked: false,

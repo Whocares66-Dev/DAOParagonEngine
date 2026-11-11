@@ -131,3 +131,70 @@ fn make_credits_file_name_lowercases_and_closes_up_the_name() {
     );
     assert_eq!(credits_file_name("dao", ""), "dao_.cre");
 }
+
+/// `take_request_gate_waits_under_a_mode_that_takes_none`: 0x00640CAE and 0x00640CC1, a request is taken with no mode, under a
+/// base mode, under a finished mode, and under an interruptible mode only with the stack not empty.
+#[test]
+fn take_request_gate_waits_under_a_mode_that_takes_none() {
+    assert!(GameMode::Invalid.take_request(false, false, false));
+    assert!(GameMode::Explore.take_request(false, false, false));
+    assert!(GameMode::Combat.take_request(false, false, false));
+    assert!(GameMode::Cutscene.take_request(true, false, false));
+    assert!(!GameMode::Cutscene.take_request(false, false, true));
+    assert!(!GameMode::Dialog.take_request(false, false, true));
+    assert!(GameMode::Gui.take_request(false, true, true));
+    assert!(!GameMode::Gui.take_request(false, true, false));
+    assert!(GameMode::Gui.take_request(true, false, false));
+}
+
+/// `set_game_mode_files_and_the_update_takes`: 0x006414A0 files a base request and switches nothing; the update's take
+/// (0x00640C60) acts on it at the next tick, 0x00641EB7 zeroing the slot's force once taken.
+#[test]
+fn set_game_mode_files_and_the_update_takes() {
+    let mut world = World::default();
+    world.interface.set_game_mode(GameMode::Combat, false);
+    assert_eq!(world.interface.game_mode, GameMode::Explore);
+    world.tick(1.0);
+    assert_eq!(world.interface.game_mode, GameMode::Combat);
+    assert!(!world.interface.base_force && !world.interface.base_pending);
+    // An unforced request for the current mode is dropped, a forced one is taken (0x00640D3E, 0x00640D45).
+    world.interface.set_game_mode(GameMode::Combat, false);
+    world.tick(2.0);
+    assert!(world.next_due_to().is_some(), "the first switch's event");
+    assert!(world.next_due_to().is_none());
+    world.interface.set_game_mode(GameMode::Combat, true);
+    world.tick(3.0);
+    assert!(world.next_due_to().is_some());
+}
+
+/// `take_request_waits_under_a_mode_that_takes_none`: 0x00640CAE and 0x00640CC1, a request made under a cutscene waits across
+/// updates, and is taken when the cutscene finishes; under a screen (interruptible) a stack request is taken at once.
+#[test]
+fn take_request_waits_under_a_mode_that_takes_none() {
+    let mut world = World::default();
+    world.set_game_mode(GameMode::Cutscene, true);
+    world.interface.set_game_mode(GameMode::Movie, false);
+    world.tick(1.0);
+    world.tick(2.0);
+    assert_eq!(world.interface.game_mode, GameMode::Cutscene);
+    assert_eq!(world.interface.mode_requests.len(), 1);
+    world.leave_cutscene();
+    assert_eq!(world.interface.game_mode, GameMode::Movie);
+
+    let mut world = World::default();
+    world.enter_gui_mode(false);
+    world.interface.set_game_mode(GameMode::Combat, false);
+    world.tick(1.0);
+    assert_eq!(
+        world.interface.game_mode,
+        GameMode::Gui,
+        "a base request waits for the screen to close"
+    );
+    world.interface.set_game_mode(GameMode::Movie, false);
+    world.tick(2.0);
+    assert_eq!(
+        world.interface.game_mode,
+        GameMode::Movie,
+        "a stack request interrupts the screen"
+    );
+}

@@ -1805,6 +1805,7 @@ impl World {
         // cutscene, loading) takes the mode at once and the GUI mode's leave is the first step of that switch.
         if mode.is_base() {
             self.interface.base_mode = mode;
+            self.interface.base_pending = false;
             if self.interface.game_mode == GameMode::Gui {
                 return;
             }
@@ -1948,7 +1949,9 @@ impl World {
     /// is dropped: from the stack the take goes on to the next (0x00640C80), from the base slot it ends with no switch
     /// (0x00640D86). A cutscene's request hands its cut over as the mode is entered. The requests behind the one taken stay
     /// on the stack for the next take; Paragon makes one only at a cut's or a conversation's end (the other modes' takes,
-    /// a screen's or the start menu's while interruptible, are not modelled), and a host's load clears them.
+    /// a screen's or the start menu's while interruptible, are not modelled: their gate is [`GameMode::take_request`]
+    /// (0x00640CAE), which waits on `Self::set_game_mode` filing the request instead of switching at once), and a host's load
+    /// clears them.
     fn take_mode_request(&mut self) {
         self.take_mode_request_with(&mut |_| {});
     }
@@ -1960,7 +1963,12 @@ impl World {
         loop {
             let Some(request) = self.interface.mode_requests.pop_front() else {
                 let base = self.interface.base_mode;
-                if base != self.interface.game_mode {
+                // A forced request for the current mode is taken all the same (0x00640D3E); an unforced one is dropped
+                // (0x00640D45). The slot keeps its mode; its force word is zeroed once taken (0x00641EB7).
+                let taken = base != self.interface.game_mode || self.interface.base_force;
+                self.interface.base_pending = false;
+                self.interface.base_force = false;
+                if taken {
                     self.switch_taken(base, true, leave, true);
                 }
                 return;
@@ -2084,8 +2092,9 @@ impl World {
             }
         }
         self.interface.game_mode = mode;
-        // The switch (0x00641D30) clears the waiting requests at the pregame mode's enter (0x00641EA7) and at the loading
-        // mode's unless its kind is 3 (0x00641EA0).
+        // The switch (0x00641D30) clears the waiting requests (`ClearRequests`, 0x00641EAB) at the pregame mode's enter (0x00641EA7) and at the loading
+        // mode's unless its kind is 3 (0x00641EA0). The base slot's request word (+0x94, 0x00641EB7) is zeroed there for a request
+        // not from the stack: the controller keeps no such word here (`Interface::base_mode` is the slot's mode), so nothing is held to clear.
         if mode == GameMode::Pregame || (mode == GameMode::Loading && self.interface.loading_kind != 3) {
             self.interface.mode_requests.clear();
         }
@@ -2238,6 +2247,11 @@ impl World {
     /// dev/script_commands/item_prop.md, GetPlayTime), not the world timer. Let go, `now` goes on from where it stood.
     pub fn tick(&mut self, elapsed: f64) {
         self.step += 1;
+        // The controller's update takes a waiting request first (`GameModeController::Update` 0x00641F90, the CALL to `SwitchMode`
+        // 0x00641D30 at 0x00641F9A), before the world's pass.
+        if self.interface.mode_request_waiting() && self.interface.takes_request_now() {
+            self.take_mode_request();
+        }
         if self.held {
             let behind = elapsed - self.now;
             self.play_zero -= behind - self.held_for;
