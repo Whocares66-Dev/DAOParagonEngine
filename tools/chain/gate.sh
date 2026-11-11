@@ -1,0 +1,117 @@
+#!/bin/bash
+# gate.sh check <worktree> <build dir>   a porter's checks on its worktree (what the gate will enforce), each PASS or FAIL
+# gate.sh push <commit>...               the commits queued for the gate; the gate runs them in order, one at a time
+#
+# The checks (both modes): fmt, the lint (tools/chain/lint.py), check_readings.py (two reconciled readings for every exe
+# function cited, a real exe CALL for every call of a ported function), core clippy -D warnings, core tests. The push
+# adds what porters don't build: daolib-sys clippy, the workspace's tests (the app), the PII guard. A push cherry-picks
+# each commit onto a fresh origin/master; a dev/ledger_notes.csv conflict is merged (chain.py notes), any other skips
+# the commit (SKIPPED: rebase it and push again). Each commit keeps its own message.
+#
+# Config: GATE_WORKTREE (a worktree of this repository the gate owns), DAOLIB_DIR (the DAOLib checkout to build with),
+# GATE_QUEUE (the queue file).
+CHAIN=$(cd "$(dirname "$0")" && pwd)
+GATE_WORKTREE=${GATE_WORKTREE:-C:/project/DAOParagonEngine-vfx}
+GATE_QUEUE=${GATE_QUEUE:-C:/project/scratch/gate-queue.txt}
+export DAOLIB_DIR=${DAOLIB_DIR:-'C:\project\DAOLib-gate'}
+fetch() { git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch -q origin; }
+fail=0
+say() { if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
+
+checks() {  # <base> <log dir>: the checks over the working tree against base
+    local base=$1 log=$2
+    mkdir -p "$log"
+    cargo fmt --all
+    git add -A
+    git diff --cached "$base" > "$log/patch.diff"
+    echo "patch: $(grep -c '^diff --git' "$log/patch.diff") files, against $base"
+    cargo fmt --all -- --check > "$log/fmt.log" 2>&1; say "fmt" $?
+    python "$CHAIN/lint.py" "$log/patch.diff" > "$log/lint.log" 2>&1
+    local flagged; flagged=$(grep -Eo '^[0-9]+ flagged' "$log/lint.log" | grep -Eo '^[0-9]+')
+    [ "$flagged" = 0 ] && say "lint" 0 || { say "lint ($(tail -1 "$log/lint.log"))" 1; grep -v 'flagged$' "$log/lint.log" | head -12; }
+    python "$CHAIN/check_readings.py" . "$base" "$(git write-tree)" --list "$log/no-readings.txt" > "$log/readings.log" 2>&1
+    local rc=$?; say "readings ($(head -1 "$log/readings.log"))" $rc
+    [ $rc = 0 ] || sed -n 2,15p "$log/readings.log"
+    pwsh -NoProfile -Command ".\\tools\\build.ps1 clippy -p paragon-core --all-targets '--' -D warnings" > "$log/clippy.log" 2>&1
+    rc=$?; say "core clippy" $rc
+    [ $rc = 0 ] || grep -E '^(error|warning)' "$log/clippy.log" | head -8
+    pwsh -NoProfile -Command ".\\tools\\build.ps1 test -p paragon-core" > "$log/core-tests.log" 2>&1
+    rc=$?; say "core tests" $rc
+    [ $rc = 0 ] || grep -E 'FAILED|panicked' "$log/core-tests.log" | head -10
+}
+
+gate_one() {  # <commit>...: one gate over these commits
+    cd "$GATE_WORKTREE" || exit 1
+    fetch
+    git checkout -q -f -B integrate origin/master
+    for c in "$@"; do
+        if ! git cherry-pick "$c" >/dev/null 2>&1; then
+            others=$(git diff --name-only --diff-filter=U | grep -v '^dev/ledger_notes.csv$')
+            if [ -n "$others" ]; then
+                echo "SKIPPED $c (conflict: $(echo $others | tr '\n' ' '))"
+                git cherry-pick --abort
+                continue
+            fi
+            python "$CHAIN/chain.py" notes dev/ledger_notes.csv && git add dev/ledger_notes.csv
+            GIT_EDITOR=true git -c core.autocrlf=true cherry-pick --continue >/dev/null 2>&1 || { echo "SKIPPED $c (continue failed)"; git cherry-pick --abort; continue; }
+        fi
+        echo "picked $c"
+    done
+    [ "$(git rev-list --count origin/master..HEAD)" = "0" ] && { echo "NOTHING TO GATE"; return; }
+    python "$CHAIN/chain.py" notes dev/ledger_notes.csv
+    echo "ledger rows added: $(git diff origin/master -- dev/ledger_notes.csv | grep -c '^+0x.*,left,') left, $(git diff origin/master -- dev/ledger_notes.csv | grep -c '^+0x.*,not-needed,') not-needed"
+    fail=0
+    export PARAGON_NO_SCCACHE=1
+    checks origin/master scratch/gate
+    git reset -q
+    if [ $fail != 0 ]; then echo "NOT PUSHED (the porter's checks fail; the logs are in scratch/gate)"; return; fi
+    if [ -n "$(git status --short | grep -v '^??')" ]; then  # fmt and the notes merge folded into the last commit
+        git add -u
+        git -c core.autocrlf=true commit -q --amend --no-edit
+    fi
+    pwsh -NoProfile -Command '. ./tools/env.ps1; cargo clippy -p daolib-sys --all-targets -- -D warnings 2>&1; if ($LASTEXITCODE) { exit 1 }; cargo test --workspace 2>&1' > scratch/gate/tests.log 2>&1
+    say "workspace clippy and tests" $?
+    [ $fail = 0 ] || sed 's/\x1b\[[0-9;]*m//g' scratch/gate/tests.log | grep -E "panicked|FAILED|^error" | cut -c1-160 | head -10
+    { git log --format=%B origin/master..HEAD; git log -p --format= origin/master..HEAD | grep -aE '^\+'; } > scratch/gate/outgoing.txt
+    python "$HOME/.claude/hooks/pii_guard.py" --check scratch/gate/outgoing.txt > scratch/gate/pii.log 2>&1
+    say "PII guard" $?
+    if [ $fail != 0 ]; then echo "NOT PUSHED"; return; fi
+    fetch
+    git rebase -q origin/master
+    for i in 1 2 3 4 5 6 7 8; do
+        if git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push -q origin HEAD:master > scratch/gate/push.log 2>&1; then
+            echo "PUSHED"
+            git log origin/master --oneline -6 | cut -c1-70
+            return
+        fi
+        sleep 45
+    done
+    echo "PUSH FAILED"
+    tail -5 scratch/gate/push.log | cut -c1-200
+}
+
+case "$1" in
+check)
+    [ -d "$2" ] && [ -n "$3" ] || { echo "usage: gate.sh check <worktree> <build dir>"; exit 2; }
+    cd "$2" || exit 2
+    export CARGO_TARGET_DIR="$3"
+    checks origin/master "$TEMP/gate-check-$(basename "$3")"
+    git reset -q
+    [ $fail = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
+    exit $fail ;;
+push)
+    shift
+    [ $# -gt 0 ] || { echo "usage: gate.sh push <commit>..."; exit 2; }
+    echo "$*" >> "$GATE_QUEUE"
+    # One runner at a time: whoever holds the lock gates the queue's lines until it is empty; others only queue.
+    if ! mkdir "$GATE_QUEUE.lock" 2>/dev/null; then echo "queued behind the running gate"; exit 0; fi
+    trap 'rmdir "$GATE_QUEUE.lock"' EXIT
+    while [ -s "$GATE_QUEUE" ]; do
+        line=$(head -1 "$GATE_QUEUE")
+        echo "== gate $line"
+        ( gate_one $line )
+        tail -n +2 "$GATE_QUEUE" > "$GATE_QUEUE.tmp" && mv "$GATE_QUEUE.tmp" "$GATE_QUEUE"
+    done ;;
+*)
+    echo "usage: gate.sh check <worktree> <build dir> | gate.sh push <commit>..."; exit 2 ;;
+esac

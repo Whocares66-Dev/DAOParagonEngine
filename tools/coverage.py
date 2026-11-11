@@ -118,6 +118,10 @@ def ledger_notes():
     with open(path, encoding="utf-8") as f:
         for r in csv.DictReader(f):
             decision = r["decision"].strip()
+            if decision == "left":
+                # A difference left on purpose (keyed by its instruction or its function): the function's own state
+                # stays what the code says, so it decides nothing here.
+                continue
             if decision not in DECISIONS:
                 sys.exit(f"dev/ledger_notes.csv: {r['gog']}: decision {decision!r} is not one of {DECISIONS}")
             out[r["gog"].strip().lower()] = (decision, r["note"].strip())

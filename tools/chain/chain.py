@@ -49,6 +49,7 @@ sys.path.insert(0, HERE)
 from ghidra_mcp import CACHE, Exe, _cached  # noqa: E402
 import rules  # noqa: E402
 import extras  # noqa: E402
+import pipeline  # noqa: E402
 
 # The repository is two folders up (tools/chain/); the siblings sit beside it, as CLAUDE.md lays them out.
 REPO = os.environ.get("PARAGON_REPO") or os.path.dirname(os.path.dirname(HERE))
@@ -2430,6 +2431,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
+    piped = pipeline.add_commands(sp)
     n = sp.add_parser("new")
     n.add_argument("run")
     n.add_argument("roots", nargs="+")
@@ -2508,6 +2510,8 @@ def main():
     v.add_argument("--branches-only", action="store_true",
                    help="a follow-up batch of tests: check the batch's branch tests only, not the differences ported earlier")
     a = ap.parse_args()
+    if a.cmd in piped:
+        return piped[a.cmd](a)
     {"new": cmd_new, "run": cmd_run, "rerun": cmd_rerun, "status": cmd_status, "report": cmd_report, "spec": cmd_spec,
      "fields": cmd_fields, "reconcile": cmd_reconcile, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit, "usage": cmd_usage, "porter": cmd_porter, "prefetch": cmd_prefetch, "migrate": cmd_migrate,
      "plan": lambda a: extras.cmd_plan(sys.modules[__name__], a), "readings-stats": lambda a: extras.cmd_readings_stats(sys.modules[__name__], a),

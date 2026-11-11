@@ -1,0 +1,383 @@
+"""The port pipeline's chain.py commands: open, calls, notes, confirm (.claude/skills/port-pipeline/SKILL.md).
+
+A sweep's difference is in one of four states:
+- open: to port, or to leave with a reason;
+- claimed: in the claims file, a porter has it;
+- ported: its exe instruction is cited on a non-test line added to crates/ since the sweep's commit (a claim, until
+  confirmed);
+- left: dev/ledger_notes.csv has a `left` row for its instruction, or for its whole function;
+- confirmed: `confirm` compared the function again at a later master and the difference is gone.
+"""
+import csv
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+
+import check_readings as cr
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.environ.get("PARAGON_REPO") or os.path.dirname(os.path.dirname(HERE))
+CLAIMS = os.environ.get("CHAIN_CLAIMS", r"C:\project\scratch-tools\sweep-claims.md")
+FACTS = os.path.join(os.environ.get("CHAIN_CACHE") or os.path.join(os.environ.get("LOCALAPPDATA", ""), "paragon-chain"), "facts")
+
+
+def git(*a):
+    return subprocess.run(["git", "-C", REPO, *a], capture_output=True, check=True).stdout.decode("utf-8", "replace")
+
+
+def fetch():
+    subprocess.run(["git", "-C", REPO, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+                    "fetch", "-q", "origin", "master"], check=True)
+
+
+def hexa(v):
+    return "0x%08X" % v
+
+
+def instruction(d):
+    try:
+        return int(str(d.get("vanilla_address", "")).split()[0], 16)
+    except (ValueError, IndexError):
+        return None
+
+
+def load_state(run):
+    with open(os.path.join(run, "state.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def confirmed_of(run):
+    p = os.path.join(run, "confirmed.json")
+    return json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
+
+
+def states(run):
+    """id -> (state, why) for each behavioural difference of the run, against origin/master (fetched).
+
+    A difference counts as ported by a citation added after the commit it was found at: the sweep's, or for a reopened
+    one (still there when confirmed) the confirm's, or for one a port introduced (new at a confirm) that confirm's."""
+    fetch()
+    state = load_state(run)
+    cited_since = {}
+
+    def cited(commit):
+        if commit not in cited_since:
+            s = set()
+            for path, _, line in cr.added_lines(REPO, commit, "origin/master", ["crates"]):
+                if path.endswith(".rs") and not cr.is_test_path(path):
+                    s |= {int(x, 16) for x in cr.addrs_in(line)}
+            cited_since[commit] = s
+        return cited_since[commit]
+
+    left = {}
+    for r in csv.DictReader(io.StringIO(git("show", "origin/master:dev/ledger_notes.csv"))):
+        if r["decision"] == "left":
+            left[int(r["gog"], 16)] = r["note"]
+    claimed = {int(f, 16) for f in queue_load()}
+    if os.path.exists(CLAIMS):  # the old hand-written claims, until they drain
+        for line in open(CLAIMS, encoding="utf-8"):
+            m = re.match(r"\s*(0x[0-9A-Fa-f]{6,8})\b", line)
+            if m:
+                claimed.add(int(m.group(1), 16))
+    confirmed = confirmed_of(run)
+    reopened = {}
+    p = os.path.join(run, "reopened.txt")
+    if os.path.exists(p):
+        for line in open(p, encoding="utf-8"):
+            if "\t" in line:
+                i, c = line.split()[:2]
+                reopened[i] = c
+    found = []  # (id, function, difference, the commit it was found at)
+    for addr, v in sorted(state["nodes"].items()):
+        a = v.get("answer") or {}
+        if v.get("status") != "done" or not a:
+            continue
+        for n, d in enumerate(a.get("differences") or [], 1):
+            if d.get("kind") != "structural":
+                i = "%s#%d" % (addr, n)
+                found.append((i, addr, d, reopened.get(i, state["commit"])))
+    for i, (addr, d, c) in sorted(new_diffs_of(run).items()):
+        found.append((i, addr, d, c))
+    out = {}
+    for i, addr, d, since in found:
+        f, ins = int(addr, 16), instruction(d)
+        if i in confirmed:
+            out[i] = ("confirmed", confirmed[i])
+        elif ins is not None and ins in left:
+            out[i] = ("left", "row at %s" % hexa(ins))
+        elif f in left:
+            out[i] = ("left", "function row")
+        elif ins is not None and ins != f and ins in cited(since):
+            out[i] = ("ported", "cites %s" % hexa(ins))
+        elif f in claimed:
+            out[i] = ("claimed", "")
+        else:
+            why = "whole function: port it, or leave it" if ins == f else ""
+            if i in reopened:
+                why = "still different at %s" % reopened[i]
+            elif "#c" in i:
+                why = "new at %s: %s" % (since[:10], d.get("what", ""))
+            out[i] = ("open", why)
+    return state, out
+
+
+def new_diffs_of(run):
+    """The differences a confirm found that the sweep had not: id (<function>#c<n>) -> (function, difference, commit)."""
+    p = os.path.join(run, "new_diffs.json")
+    if not os.path.exists(p):
+        return {}
+    return {i: (v["function"], v["difference"], v["commit"]) for i, v in json.load(open(p, encoding="utf-8")).items()}
+
+
+def cmd_open(a):
+    state, st = states(a.run)
+    with open(os.path.join(a.run, "open_diffs.txt"), "w", encoding="utf-8") as f:
+        f.write("".join("%s\t%s\n" % (i, why) for i, (s, why) in sorted(st.items()) if s == "open"))
+    counts = {}
+    for s, _ in st.values():
+        counts[s] = counts.get(s, 0) + 1
+    nodes = state["nodes"]
+    missing = [k for k, v in nodes.items() if v.get("status") == "done" and (v.get("answer") or {}).get("verdict") == "missing"]
+    failed = [k for k, v in nodes.items() if v.get("status") == "failed"]
+    print("%s: %s; open ids in open_diffs.txt" % (os.path.basename(a.run.rstrip("\\/")),
+                                                 ", ".join("%s %d" % kv for kv in sorted(counts.items()))))
+    print("  missing in Paragon (port, or a not-needed row): %d; failed readings (run --retry-failed, then a third): %d"
+          % (len(missing), len(failed)))
+
+
+def cmd_calls(a):
+    """Each exe CALL instruction to the callees, from the facts store's disassembly (cite these, nothing near them)."""
+    def facts(addr):
+        p = os.path.join(FACTS, "0x%08X.json" % int(addr, 16))
+        return json.load(open(p, encoding="utf-8"))["value"] if os.path.exists(p) else None
+    for callee in a.callee:
+        c = int(callee, 16)
+        f = facts(callee)
+        if f is None:
+            print("%s: not in the facts store (chain.py prefetch, or read it through a sweep)" % callee)
+            continue
+        print("%s %s:" % (hexa(c), f.get("name")))
+        for r in f.get("callers") or []:
+            caller = r["address"] if isinstance(r, dict) else r
+            g = facts(caller)
+            sites = re.findall(r"^([0-9a-f]{8}): CALL 0x0*%x\b" % c, (g or {}).get("disassembly") or "", re.M | re.I)
+            print("  from %s %s: %s" % (caller, (g or {}).get("name", "(no facts)"),
+                                      ", ".join("0x" + s.upper() for s in sites) or "no direct CALL"))
+
+
+def cmd_notes(a):
+    """dev/ledger_notes.csv made whole: conflict markers dropped (the union of both sides), one row an address (the later
+    wins), sorted, proper CSV. Rows with no decision, or `ported` (counted by citation instead), are dropped."""
+    path = a.file
+    lines = open(path, encoding="utf-8").read().splitlines()
+    kept = [l for l in lines if not l.startswith(("<<<<<<< ", "=======", ">>>>>>> ")) and l.strip()]
+    rows = {}
+    for fields in csv.reader(kept):
+        if not fields or fields[0].strip().lower() == "gog":
+            continue
+        gog, decision = fields[0].strip().lower(), (fields[1].strip() if len(fields) > 1 else "")
+        if decision and decision != "ported":
+            rows[gog] = (gog, decision, ",".join(fields[2:]).strip())
+    out = io.StringIO()
+    w = csv.writer(out, lineterminator="\n")
+    w.writerow(("gog", "decision", "note"))
+    for k in sorted(rows):
+        w.writerow(rows[k])
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
+        f.write(out.getvalue())
+    os.replace(tmp, path)
+
+
+def cmd_confirm(a):
+    """The functions with ported differences compared again at master (the exe half is cached, so one comparison each).
+    A difference gone from the new comparison is confirmed; one still there goes back to open, named."""
+    chain = sys.modules["__main__"]
+    state, st = states(a.run)
+    funcs = sorted({i.split("#")[0] for i, (s, _) in st.items() if s == "ported"})
+    if not funcs:
+        print("nothing ported to confirm")
+        return
+    commit = git("rev-parse", "origin/master").strip()
+    out = "%s-confirm-%s" % (a.run.rstrip("\\/"), commit[:8])
+    if not os.path.exists(os.path.join(out, "state.json")):
+        os.makedirs(out, exist_ok=True)
+        dl = chain.daolib_head()
+        snap = chain.snapshot(out, commit, dl)
+        nodes = {k: {"status": "queued", "depth": 0, "via": [], "attempts": []} for k in funcs}
+        chain.save(out, {"commit": commit, "daolib_commit": dl, "snapshot": snap, "purpose": state.get("purpose", "port"),
+                         "readings": state.get("readings", 2), "critical": [], "stop": state.get("stop", []),
+                         "roots": funcs, "nodes": nodes, "no_expand": True, "previous": os.path.abspath(a.run)})
+    print("confirming %d functions in %s" % (len(funcs), out), flush=True)
+    rc = subprocess.run([sys.executable, os.path.join(HERE, "chain.py"), "run", out, "--workers", str(a.workers),
+                         "--model", "sonnet", "--big-model", "sonnet"]).returncode
+    if rc:
+        sys.exit("confirm run stopped (exit %d); run confirm again to resume" % rc)
+    cur = load_state(out)
+    known = all_diffs(a.run, state)
+    confirmed, news = confirmed_of(a.run), {}
+    p = os.path.join(a.run, "new_diffs.json")
+    if os.path.exists(p):
+        news = json.load(open(p, encoding="utf-8"))
+    back, added = [], []
+    for fn in funcs:
+        v = cur["nodes"].get(fn) or {}
+        if v.get("status") != "done":
+            print("  %s not compared again (%s): its differences stay ported, unconfirmed" % (fn, v.get("status")))
+            continue
+        facts = chain.exe().facts(fn)
+        now = {chain.block_of(facts, d["vanilla_address"]): d for d in (v.get("answer") or {}).get("differences") or []
+               if d.get("kind") != "structural"}
+        mine = {i: d for i, (f, d) in known.items() if f == fn}
+        blocks = {chain.block_of(facts, d["vanilla_address"]) for d in mine.values()}
+        for i, d in mine.items():
+            if st.get(i, ("",))[0] != "ported":
+                continue
+            if chain.block_of(facts, d["vanilla_address"]) in now:
+                back.append(i)
+            else:
+                confirmed[i] = commit[:10]
+        for b, d in now.items():
+            if b not in blocks:  # what the port broke, or a difference the sweep missed
+                i = "%s#c%s" % (fn, b)
+                news[i] = {"function": fn, "difference": d, "commit": commit[:10]}
+                added.append(i)
+    with open(os.path.join(a.run, "confirmed.json"), "w", encoding="utf-8") as f:
+        json.dump(confirmed, f, indent=1, sort_keys=True)
+    with open(os.path.join(a.run, "new_diffs.json"), "w", encoding="utf-8") as f:
+        json.dump(news, f, indent=1, sort_keys=True)
+    if back:
+        with open(os.path.join(a.run, "reopened.txt"), "a", encoding="utf-8") as f:
+            f.write("".join("%s\t%s\n" % (i, commit[:10]) for i in back))
+    print("confirmed %d; still different, open again: %s" % (sum(1 for c in confirmed.values() if c == commit[:10]),
+                                                           ", ".join(back) or "none"))
+    print("new differences, open: %s" % (", ".join("%s (%s)" % (i, news[i]["difference"].get("what", "")[:60])
+                                                     for i in added) or "none"))
+
+
+def all_diffs(run, state):
+    """id -> (function, difference): the sweep's behavioural differences and the confirms' new ones."""
+    out = {}
+    for addr, v in state["nodes"].items():
+        a = v.get("answer") or {}
+        if v.get("status") == "done" and a:
+            for n, d in enumerate(a.get("differences") or [], 1):
+                if d.get("kind") != "structural":
+                    out["%s#%d" % (addr, n)] = (addr, d)
+    for i, (fn, d, _) in new_diffs_of(run).items():
+        out[i] = (fn, d)
+    return out
+
+
+QUEUE = os.environ.get("CHAIN_QUEUE", r"C:\project\scratch\queue.json")
+STALE_HOURS = 24
+
+
+class Lock:
+    """The queue's lock: one taker at a time, machine-wide (a lock file made exclusively; a stale one is broken after 60 s)."""
+
+    def __enter__(self):
+        import time
+        self.path = QUEUE + ".lock"
+        t0 = time.time()
+        while True:
+            try:
+                os.close(os.open(self.path, os.O_CREAT | os.O_EXCL))
+                return self
+            except FileExistsError:
+                if time.time() - os.path.getmtime(self.path) > 60:
+                    os.remove(self.path)
+                elif time.time() - t0 > 120:
+                    sys.exit("queue lock held: %s" % self.path)
+                time.sleep(0.5)
+
+    def __exit__(self, *exc):
+        os.remove(self.path)
+
+
+def queue_load():
+    return json.load(open(QUEUE, encoding="utf-8")) if os.path.exists(QUEUE) else {}
+
+
+def queue_save(q):
+    tmp = QUEUE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(q, f, indent=1, sort_keys=True)
+    os.replace(tmp, QUEUE)
+
+
+def cmd_take(a):
+    """The next open functions of a run handed to one porter, all of each function's open differences together, and
+    marked taken in the queue (queue.json) under the lock, so no two porters are ever given the same function. A taking
+    older than a day whose differences are still open is released."""
+    import time
+    _, st = states(a.run)
+    with Lock():
+        q = queue_load()
+        now = time.time()
+        waiting = {}  # a tag whose branch has commits not yet on master is READY at the gate or SKIPPED for a rebase
+
+        def has_work(tag):
+            if tag not in waiting:
+                r = subprocess.run(["git", "-C", REPO, "rev-list", "--count", "origin/master..port-%s" % tag],
+                                   capture_output=True, text=True)
+                waiting[tag] = r.returncode == 0 and r.stdout.strip() not in ("", "0")
+            return waiting[tag]
+
+        for f, t in list(q.items()):
+            if now - t["at"] > STALE_HOURS * 3600 and t["tag"] != a.tag and not has_work(t["tag"]):
+                del q[f]
+        by_fn = {}
+        for i, (s, _) in sorted(st.items()):
+            if s == "open":
+                by_fn.setdefault(i.split("#")[0], []).append(i)
+        mine = [f for f, t in q.items() if t["tag"] == a.tag and f in by_fn]
+        free = [f for f in sorted(by_fn) if f not in q]
+        if a.subsystem:
+            subs = set(a.subsystem.split(","))
+            nodes = load_state(a.run)["nodes"]
+            free = [f for f in free if nodes[f].get("subsystem") in subs]
+        take = mine + free[:max(0, a.count - len(mine))]
+        for f in take:
+            q[f] = {"tag": a.tag, "run": os.path.basename(a.run.rstrip("\\/")), "at": q.get(f, {}).get("at", now)}
+        queue_save(q)
+    path = os.path.join(a.run, "take-%s.txt" % a.tag)
+    with open(path, "w", encoding="utf-8") as f:
+        for fn in take:
+            f.write("".join("%s\n" % i for i in by_fn[fn]))
+    print("%s: %d functions, %d differences in %s" % (a.tag, len(take), sum(len(by_fn[f]) for f in take), path))
+
+
+def cmd_release(a):
+    """A porter's takings given back (on READY, after the gate, or when stopped): the functions leave the queue."""
+    with Lock():
+        q = queue_load()
+        gone = [f for f, t in q.items() if t["tag"] == a.tag]
+        for f in gone:
+            del q[f]
+        queue_save(q)
+    print("%s: released %d functions" % (a.tag, len(gone)))
+
+
+def add_commands(sp):
+    t = sp.add_parser("take", help="the next open functions of a run, taken for one porter")
+    t.add_argument("run")
+    t.add_argument("count", type=int)
+    t.add_argument("tag")
+    t.add_argument("--subsystem", help="only these subsystems (comma-separated)")
+    r = sp.add_parser("release", help="a porter's takings given back")
+    r.add_argument("tag")
+    o = sp.add_parser("open", help="the sweep's differences by state; open ids to open_diffs.txt")
+    o.add_argument("run")
+    c = sp.add_parser("calls", help="the exe CALL instructions to each callee")
+    c.add_argument("callee", nargs="+")
+    n = sp.add_parser("notes", help="dev/ledger_notes.csv merged and normalised")
+    n.add_argument("file")
+    f = sp.add_parser("confirm", help="the ported differences' functions compared again at master")
+    f.add_argument("run")
+    f.add_argument("--workers", type=int, default=1)
+    return {"open": cmd_open, "calls": cmd_calls, "notes": cmd_notes, "confirm": cmd_confirm, "take": cmd_take,
+            "release": cmd_release}
