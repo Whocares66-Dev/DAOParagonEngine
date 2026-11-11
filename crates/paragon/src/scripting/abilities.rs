@@ -1204,7 +1204,7 @@ impl Abilities<'_> {
         // With CastAnim 0 the impact is raised at once only when the step's flag 1 is set, that is `Flags` & 1 clear
         // (0x007A7440, data flag 1 clear at 0x007A76AB: DAOLib 5996ac5 dev/ABILITIES.md). An aimed ability (`Flags` & 1) raises
         // none there in the exe, its shot's clips do (`0x007A4DD0`); a caster with no Aim clip (the hero, timed without clips)
-        // comes here and gets the instant impact, which is this host's stand-in for the shot's own.
+        // comes here and gets the instant impact: Paragon's timing for it, with no shot clips to raise the shot's own.
         let clip = (state.row.cast_anim > 0).then(|| body.clip(state.row.cast_anim));
         // The impact comes from the cast animation's own event (0x007A7440, DAOLib dev/ABILITIES.md): a body whose
         // animation set has no such clip plays nothing, so the use ends at once with the cost paid and no impact,

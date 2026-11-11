@@ -749,8 +749,8 @@ pub(super) fn deathblow(
         info!("{now:.2} s: object {attacker}'s deathblow row {row}, placement {placement}, victim {victim:?} ({why})");
         if row == paragon_core::DEATHBLOW_REFUSED {
             // The weapon class test refused it (0x00745F3D): the handler answers 0 and queues nothing, having already put the
-            // movement controller in state 0 (0x00745EC4) and removed the temporary trees (0x00745EF9); the command ends as
-            // the humanoid test's does.
+            // movement controller in state 0 (0x00745EC4) and run `RemoveTemporaryAnimationTrees` (0x00745EF9); the command
+            // ends as the humanoid test's does.
             if let Some(mut c) = creatures.iter_mut().find(|c| c.0.0 == attacker) {
                 state_zero(&mut c.1, &mut c.4);
             }
