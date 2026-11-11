@@ -154,7 +154,7 @@ fn update_between_categories_turns_an_actor_toward_its_camera_target() {
 /// actor's height less 1.75, divided by their count; a place no actor jumped to counts for nothing; none at all adds 0.
 #[test]
 fn apply_look_at_height_averages_the_places_actors_jumped_to() {
-    use paragon_core::cutscene::{LookPlace, look_at_lift};
+    use paragon_core::cutscene::{LookPlace, apply_look_at_height};
     let places = [
         LookPlace {
             ground_delta: 0.5,
@@ -169,9 +169,9 @@ fn apply_look_at_height_averages_the_places_actors_jumped_to() {
             actor_height: Some(1.75),
         },
     ];
-    assert!((look_at_lift(3, &places) - 0.0).abs() < 1e-6);
-    assert!((look_at_lift(1, &places) - 0.25).abs() < 1e-6);
-    assert_eq!(look_at_lift(1, &[]), 0.0);
+    assert!((apply_look_at_height(3, &places) - 0.0).abs() < 1e-6);
+    assert!((apply_look_at_height(1, &places) - 0.25).abs() < 1e-6);
+    assert_eq!(apply_look_at_height(1, &[]), 0.0);
 }
 
 /// FindActorJumpedToPlaceAt 0x007D0360: of the actors with a JumpToPlace (25) action of the tag begun by the time, the one whose
@@ -195,7 +195,7 @@ fn find_actor_jumped_to_place_at_takes_the_latest_stop_among_those_begun() {
 #[test]
 fn apply_look_at_pitch_lifts_the_camera_and_tilts_it_toward_the_place() {
     use paragon_core::animation::quat::Quat;
-    use paragon_core::cutscene::{PitchPlaces, look_at_pitch};
+    use paragon_core::cutscene::{PitchPlaces, apply_look_at_pitch};
     // A camera 2 m above place A, looking along +y; place B 10 m ahead. Actor A is as tall as the default, so the height
     // lift is only the ground delta; B's actor is 2.75 m, so the vertical part is 1 m less the lift of 0.5.
     let places = PitchPlaces {
@@ -206,7 +206,7 @@ fn apply_look_at_pitch_lifts_the_camera_and_tilts_it_toward_the_place() {
         place_a: [0.0, 0.0, 0.0],
         place_b: [0.0, 10.0, 0.0],
     };
-    let (position, turn) = look_at_pitch([0.0, 0.0, 2.0], Quat::IDENTITY, &places);
+    let (position, turn) = apply_look_at_pitch([0.0, 0.0, 2.0], Quat::IDENTITY, &places);
     assert!((position[2] - 2.5).abs() < 1e-5, "{position:?}");
     let expected = (0.5f32 / 10.0).atan();
     let forward = turn.rotate([0.0, 1.0, 0.0]);
@@ -217,6 +217,6 @@ fn apply_look_at_pitch_lifts_the_camera_and_tilts_it_toward_the_place() {
         ground_delta_a: 0.0,
         ..places
     };
-    let (position, _) = look_at_pitch([0.0, 0.0, 2.0], Quat::IDENTITY, &tall);
+    let (position, _) = apply_look_at_pitch([0.0, 0.0, 2.0], Quat::IDENTITY, &tall);
     assert!((position[2] - 4.0).abs() < 1e-5, "{position:?}");
 }

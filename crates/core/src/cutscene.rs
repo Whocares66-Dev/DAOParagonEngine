@@ -1371,7 +1371,7 @@ pub fn skips_when_seeking(kind: u8) -> bool {
     .any(|k| *k as u8 == kind)
 }
 
-/// `Actor::UpdateBetweenCategories` category 50's re-aim of an actor at its camera target (0x007D8740..0x007D87F0): the unit
+/// Part of `Actor::UpdateBetweenCategories` (0x007D8610): category 50's re-aim of an actor at its camera target (0x007D8740..0x007D87F0): the unit
 /// vector from the actor to the target in the stage's frame, its yaw (`Vector3::ToAngle`) and pitch (`Vector3::Elevation`), the roll
 /// kept from the actor's own stage-local turn (`Quaternion::Roll`), all through `FromYawPitchRoll`. A target at the actor's place has
 /// no direction (`Vector3::Normalized` of zero), which the angle functions read as they are.
@@ -1401,7 +1401,7 @@ pub struct LookPlace {
 /// `ActionJumpToCamera::ApplyLookAtHeight` (0x007DE060): the camera's z added for a LookingAtType of 1 or 3. Each place an actor
 /// jumped to counts: its ground delta, and for type 1 the actor's height less 1.75; the sum is divided by the count (a sum of none
 /// is 0). `places` are the primary then each secondary, in order.
-pub fn look_at_lift(looking_at_type: u8, places: &[LookPlace]) -> f32 {
+pub fn apply_look_at_height(looking_at_type: u8, places: &[LookPlace]) -> f32 {
     let (mut sum, mut count) = (0.0f32, 0u32);
     for place in places {
         if let Some(height) = place.actor_height {
@@ -1433,7 +1433,7 @@ pub struct PitchPlaces {
 /// that lift (0x007DE3AF..0x007DE3C1), the horizontal the x and y length of B less the camera's old position projected on the
 /// camera's forward (`Vector3::ProjectOnto`, the z taken as 0, 0x007DE3D1); the camera's turn is multiplied on the left
 /// by that angle about its own X axis (`FromAxisAngle` 0x004CBC40 of `GetXAxis` 0x004CBCE0, `Multiply` 0x007DE434).
-pub fn look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -> (Vec3, Quat) {
+pub fn apply_look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -> (Vec3, Quat) {
     let [px, py, pz] = position;
     let [_, _, place_a_z] = p.place_a;
     let d = pz - place_a_z;

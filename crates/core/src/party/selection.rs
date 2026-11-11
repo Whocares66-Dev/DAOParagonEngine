@@ -94,7 +94,7 @@ pub fn selection_filtered(world: &World, data: Option<&dyn Data>, mask: i32) -> 
 pub const MARKER_FILTER: i32 = 0x80;
 
 /// `GameModeExplore::AttackTarget` (0x0070B980): a creature's attack target (`[[creature+0xC60]+4]`), -1 (none here) for a dead one.
-pub fn attack_target_unless_dead(world: &World, creature: u32) -> Option<u32> {
+pub fn attack_target(world: &World, creature: u32) -> Option<u32> {
     if world.is_dead(creature) {
         None
     } else {
@@ -108,8 +108,8 @@ pub fn attack_target_unless_dead(world: &World, creature: u32) -> Option<u32> {
 /// member left or no party.
 pub fn common_attack_target(world: &World, data: Option<&dyn Data>) -> Option<u32> {
     let members = selection_filtered(world, data, MARKER_FILTER);
-    let first = attack_target_unless_dead(world, *members.first()?);
-    if members.iter().all(|&m| attack_target_unless_dead(world, m) == first) {
+    let first = attack_target(world, *members.first()?);
+    if members.iter().all(|&m| attack_target(world, m) == first) {
         first
     } else {
         None

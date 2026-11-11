@@ -741,6 +741,6 @@ fn update_selected_target_marker_0x00712700_finds_the_target_every_selected_memb
     // A dead member's target is none, so it breaks the agreement it would have made.
     w.get_mut(m).unwrap().creature.attack_target = Some(foe);
     common::set_health(&mut w, m, 0.0);
-    assert_eq!(paragon_core::attack_target_unless_dead(&w, m), None);
+    assert_eq!(paragon_core::attack_target(&w, m), None);
     assert_eq!(paragon_core::common_attack_target(&w, None), None);
 }

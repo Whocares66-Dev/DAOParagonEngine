@@ -159,7 +159,7 @@ impl Plugin for CutscenePlugin {
                     follow_dialogue,
                     prepare,
                     skip,
-                    advance,
+                    update,
                     drive_links,
                     drive_weapons,
                     drive_gore,
@@ -677,7 +677,7 @@ struct JumpPose {
 /// (0x007DA40F, [`rules::skips_when_seeking`]). Only the actions that set an actor's place, turn, look, camera, subtitle,
 /// visibility or weapons are updated here: sounds, voices, movies, faces and head tracking are begun by `start_actions`, and an
 /// animation's clips are the host's (`weights`). `positions` are every actor's place as the step has it (for a camera target).
-fn advance_actor(
+fn advance(
     ctx: &Ctx,
     a: usize,
     time: f32,
@@ -692,18 +692,18 @@ fn advance_actor(
     let mut from = rules::BEFORE_FIRST;
     for (n, x) in actor.actions.iter().enumerate() {
         let to = i32::from(x.category);
-        cross_between(ctx, a, (from, to), time, positions, acted, player);
+        update_between_categories(ctx, a, (from, to), time, positions, acted, player);
         from = to;
         if live(x, time) && (play_all || !rules::skips_when_seeking(x.kind_type)) {
             update_action(ctx, a, n, time, acted, player);
         }
     }
-    cross_between(ctx, a, (from, rules::AFTER_LAST), time, positions, acted, player);
+    update_between_categories(ctx, a, (from, rules::AFTER_LAST), time, positions, acted, player);
 }
 
 /// `UpdateBetweenCategories` (0x007D8610) from one category to another: the crossing of 20 (the gads), then that of 50 (the camera
 /// target's re-aim and the conversation's offset).
-fn cross_between(
+fn update_between_categories(
     ctx: &Ctx,
     a: usize,
     (from, to): (i32, i32),
@@ -959,7 +959,7 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
                         heights: ctx.heights,
                         ground: ground.as_ref(),
                     };
-                    let (position, orientation) = view.look_at(
+                    let (position, orientation) = view.place_stage_camera(
                         camera,
                         x.start,
                         s + q * Vec3::from_array(camera.position),
@@ -991,6 +991,7 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
         ANIMATION => gad_update(ctx, a, n, x, t, acted),
         SHAKE => shake(ctx, a, acted, x, n, t, player),
         // ActionSnapToWalkmesh::Update (0x007DCD50): each live update, the place on the ground (the ground, where the area has one).
+        // (An earlier citation here, 0x007CCD50, was a typo for this address.)
         SNAP_TO_WALKMESH => {
             if let (Some(p), Some(ground)) = (acted.position, crate::movement::ground::current())
                 && let Some(snapped) = snap_to_walkmesh(p, |at, range| ground.trace_ground_height(at, range))
@@ -1453,7 +1454,7 @@ impl Playing {
         for time in times {
             for &a in &self.step_order {
                 let positions: Vec<Option<Vec3>> = self.actors.iter().map(|x| x.position).collect();
-                advance_actor(&ctx, a, time, play_all, &positions, &mut self.actors[a], &mut player);
+                advance(&ctx, a, time, play_all, &positions, &mut self.actors[a], &mut player);
             }
         }
         self.camera_id = player.camera_id;
@@ -1632,8 +1633,9 @@ struct StageView<'a> {
 }
 
 impl StageView<'_> {
-    /// `CutscenePlayer::FindActorJumpedToPlaceAt` (0x007D0360, [`rules::find_actor_jumped_to_place_at`]) over the actors in the
-    /// player's list order: the actor with a JumpToPlace (25) action of this tag begun by `time` that stops the latest.
+    /// Over the actors in the player's list order, core's port of `CutscenePlayer::FindActorJumpedToPlaceAt` (0x007D0360,
+    /// [`rules::find_actor_jumped_to_place_at`]): the actor with a JumpToPlace (25) action of this tag begun by `time` that
+    /// stops the latest. This only gathers the stage's actors for it.
     fn jumped_to(&self, tag: &str, time: f32) -> Option<usize> {
         let jumps: Vec<Vec<(&str, f32, f32)>> = self
             .order
@@ -1653,7 +1655,7 @@ impl StageView<'_> {
     /// `Actor::GetStagePlacePosition` (0x007D3600) of a tag in the world: the stage's place put by the stage's turn and place
     /// (`RotateVector` of the stage's orientation, plus its position: 0x007DC8B4..); a place the stage lacks is at its origin
     /// (the out vector is zeroed first).
-    fn place_in_world(&self, tag: &str) -> Vec3 {
+    fn get_stage_place_position(&self, tag: &str) -> Vec3 {
         let local = self
             .file
             .and_then(|f| f.place(tag))
@@ -1663,8 +1665,8 @@ impl StageView<'_> {
 
     /// `Action::GetGroundDelta` (0x007DC890): how far `SnapToWalkmesh` moves the place's world position in z, 0 where it finds no
     /// ground.
-    fn ground_delta(&self, tag: &str) -> f32 {
-        let at = self.place_in_world(tag);
+    fn get_ground_delta(&self, tag: &str) -> f32 {
+        let at = self.get_stage_place_position(tag);
         self.ground
             .and_then(|g| snap_to_walkmesh(at, |p, range| g.trace_ground_height(p, range)))
             .map_or(0.0, |snapped| snapped.z - at.z)
@@ -1676,7 +1678,7 @@ impl StageView<'_> {
     /// each secondary split at spaces, backslashes and colons (0x00AF0CA4's first characters, the rest unread)), anything
     /// else nothing. `time` is the action's start (+0x4), at which the actors are looked for. The pose is what the stage put:
     /// its position and orientation.
-    fn look_at(&self, camera: &daolib_sys::StageCamera, time: f32, position: Vec3, orientation: Quat) -> (Vec3, Quat) {
+    fn place_stage_camera(&self, camera: &daolib_sys::StageCamera, time: f32, position: Vec3, orientation: Quat) -> (Vec3, Quat) {
         let height_of = |tag: &str| {
             self.jumped_to(tag, time)
                 .map(|a| self.heights.get(a).copied().unwrap_or(DEFAULT_HEIGHT))
@@ -1692,11 +1694,11 @@ impl StageView<'_> {
                     core_quat(orientation),
                     &rules::PitchPlaces {
                         height_a,
-                        ground_delta_a: self.ground_delta(a),
-                        ground_delta_b: self.ground_delta(b),
+                        ground_delta_a: self.get_ground_delta(a),
+                        ground_delta_b: self.get_ground_delta(b),
                         height_b,
-                        place_a: self.place_in_world(a).to_array(),
-                        place_b: self.place_in_world(b).to_array(),
+                        place_a: self.get_stage_place_position(a).to_array(),
+                        place_b: self.get_stage_place_position(b).to_array(),
                     },
                 );
                 (Vec3::from_array(position), from_core(turn))
@@ -1710,12 +1712,12 @@ impl StageView<'_> {
                             .filter(|t| !t.is_empty()),
                     )
                     .map(|tag| rules::LookPlace {
-                        ground_delta: self.ground_delta(tag),
+                        ground_delta: self.get_ground_delta(tag),
                         actor_height: height_of(tag),
                     })
                     .collect();
                 (
-                    position + Vec3::Z * rules::look_at_lift(camera.looking_at_type, &places),
+                    position + Vec3::Z * rules::apply_look_at_height(camera.looking_at_type, &places),
                     orientation,
                 )
             }
@@ -2980,7 +2982,7 @@ fn skip(
 /// area's sound objects (`AIUpdate`, slot 0x160, over the area's vector at +0x408: audio/ambience.rs, which runs in every
 /// mode but loading); the bound objects `GameModeCutscene::HasActor` (0x00691EE0) answers for are `World::scene_bound`.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn advance(
+fn update(
     mut commands: Commands,
     time: Res<Time>,
     install: Res<crate::world::level::Install>,
@@ -3783,7 +3785,7 @@ mod tests {
             heights: &[],
             ground: Some(&ground),
         };
-        let lift = |kind, second| view.look_at(&camera(kind, second), 0.0, Vec3::ZERO, Quat::IDENTITY).0.z;
+        let lift = |kind, second| view.place_stage_camera(&camera(kind, second), 0.0, Vec3::ZERO, Quat::IDENTITY).0.z;
         assert!(
             under(0.0).abs() > 0.1 && (under(4.0) - under(0.0)).abs() > 0.01,
             "uneven ground off the stage's z"
