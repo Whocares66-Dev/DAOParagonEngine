@@ -86,6 +86,18 @@ class CheckReadings(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(lines, ["0x00600000"])
 
+    def test_a_stub_is_citable_without_readings(self):
+        # Stub::ReturnFalse is a constant and RET: chain.py never reads it, so it counts as read; another unread fails.
+        write(self.csv, "kind,gog-1.05,name\nfunction,0x00500000,AddItem\nfunction,0x00600000,Other\n"
+                        "function,0x005C5E80,Stub::ReturnFalse\nfunction,0x00700000,End\n")
+        write(self.lib, PORTED + "/// Slot 0x9C reaches Stub::ReturnFalse (0x005C5E80).\npub const NONE: bool = false;\n")
+        rc, lines, _ = self.run_check()
+        self.assertEqual((rc, lines), (0, []))
+        write(self.lib, PORTED + "/// At 0x00600010.\npub const OTHER: bool = false;\n")
+        rc, lines, _ = self.run_check()
+        self.assertEqual(rc, 1)
+        self.assertEqual(lines, ["0x00600000"])
+
     def test_new_call_without_an_exe_call_site_fails(self):
         write(self.lib, PORTED + "fn user() {\n    add_item();\n}\n")
         code, lines, _ = self.run_check()

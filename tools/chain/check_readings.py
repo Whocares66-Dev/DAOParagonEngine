@@ -95,8 +95,25 @@ DATA_TABLES = {
 }
 
 
+def stubs():
+    """The entry points the address library names `Stub::` (a constant and RET: `ReturnFalse`, `ReturnZeroFloat`, ...).
+    chain.py stops these names as library plumbing and never reads them; their whole body is the stored facts' few
+    instructions, so they count as read."""
+    path = os.environ.get("ADDRLIB_CSV", r"C:\project\DAOAddressLibrary\data\addresses.csv")
+    with open(path, encoding="utf-8") as f:
+        return {int(r["gog-1.05"], 16) for r in csv.DictReader(f)
+                if r["kind"] == "function" and r.get("gog-1.05") and (r.get("name") or "").startswith("Stub::")}
+
+
+_STUBS = None
+
+
 def ok_at(addr):
-    return int(addr, 16) in DATA_TABLES or extras.reconciled(extras.reading_at(cache_dir(), addr))
+    global _STUBS
+    if _STUBS is None:
+        _STUBS = stubs()
+    n = int(addr, 16)
+    return n in DATA_TABLES or n in _STUBS or extras.reconciled(extras.reading_at(cache_dir(), addr))
 
 
 def doc_above(lines, i):
