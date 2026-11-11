@@ -57,7 +57,7 @@ pub struct PartyData {
     /// state 0 (0x0063B8B0). A save lists the pool in it (CCParty::WriteToSave 0x006347B8 after the active list); a
     /// creature whose entry was not seen (none in a fresh world) comes after these, by id.
     pub pooled: Vec<u32>,
-    /// Each pool member's item abilities (the `PartyData` instance list, +0x168 of its stats; `item_abilities.rs`).
+    /// Each pool member's item abilities (the `CreatureAbilities` instance list, +0x168 of its stats; `item_abilities.rs`).
     pub item_abilities: std::collections::BTreeMap<u32, Vec<item_abilities::ItemInstance>>,
     /// #34: the party's HoldPositions (+0xA4, ToggleHoldPartyMessage 0x0062F1F0): the follow and
     /// its jumps stop while it is set, and the conversation's end places no one.
@@ -1504,7 +1504,7 @@ impl Functions<'_> {
         // destructor) gives the creature a new empty Inventory of its own (0x006A29A0); the party's and its
         // items stay as they are (lib-agent-2-pinv-events.md).
         // The pool's join copies the party's AutoLevelDefault to the creature's auto level-up unless that is 2 (forced), by
-        // SetAutoLevelUp at 0x0063A0C1, before EnsurePartyData (0x0063A11C) makes the creature's party data: so only a
+        // SetAutoLevelUp at 0x0063A0C1, before EnsureCreatureAbilities (0x0063A11C) makes the creature's abilities: so only a
         // creature that already has the data (one joining again) takes it (DAOLib dev/script_commands/inventory.md).
         if !was_in_pool
             && in_pool(self.world, o)

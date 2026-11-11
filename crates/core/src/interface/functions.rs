@@ -334,7 +334,7 @@ impl Functions<'_> {
             // SetAutoLevelUp (0x00719B10, DAOLib dev/script_commands/inventory.md): the int as
             // given on the creature's party data (tested at +0x1B4, whose quick bars are here: the hero has it, a creature
             // that left the pool keeps it), which a member of the party pool gets at its join: the pool join
-            // 0x0063A020 calls SetAutoLevelUp at 0x0063A0C1, before EnsurePartyData at 0x0063A11C makes the data, so on a
+            // 0x0063A020 calls SetAutoLevelUp at 0x0063A0C1, before EnsureCreatureAbilities at 0x0063A11C makes the data, so on a
             // first join it does nothing (inventory.md); nothing for a creature without the data.
             let o = m.pop_object()?;
             let auto = m.pop_int()?;

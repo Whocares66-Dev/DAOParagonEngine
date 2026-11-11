@@ -805,7 +805,7 @@ impl Functions<'_> {
                     let held = c.abilities.remove(&ability);
                     self.sync_passives(o);
                     // RemoveAbility (0x0071EF00) goes on for a held ability only: its slots on the current quickbar are emptied
-                    // (mode 3 of this native: `PartyData::RemoveAbility` 0x0062CF60, no tag), then its queued uses go
+                    // (mode 3 of this native: `CreatureAbilities::RemoveAbility` 0x0062CF60, no tag), then its queued uses go
                     // (0x0071F12C). The ability-acquired event is an item ability's alone (type 4), and the animation tree
                     // is counted down with the passive (`sync_passives`).
                     if held {

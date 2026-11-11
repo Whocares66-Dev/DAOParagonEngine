@@ -202,7 +202,7 @@ fn set_quickslot_0x0071f230_takes_a_given_template_and_needs_an_item_for_none() 
 }
 
 /// The ability a slot held, an item ability the creature has no source for (0x0071F4A5: `RemoveAbility(ability, 4, tag, 2)`):
-/// its instance is destroyed with the slot's bar entries (`PartyData::RemoveAbility` 0x0062CF60), and its queued uses are
+/// its instance is destroyed with the slot's bar entries (`CreatureAbilities::RemoveAbility` 0x0062CF60), and its queued uses are
 /// dropped (`RemoveQueuedAbilityCommands` 0x0071E0D0). Kind 2 skips the vector's erase (the jump at 0x0071EF66 past the erase at 0x0071EFD5),
 /// so the creature still has the ability.
 #[test]
@@ -226,7 +226,7 @@ fn set_quickslot_0x0071f230_lets_go_of_a_replaced_item_ability_with_no_source() 
 }
 
 /// The instance is only reset (no source item) while another slot of the current bar still shows the ability for the tag
-/// (`PartyData::RemoveAbility` 0x0062CF60: `HasQuickslotFor` then `ResetAttributes` 0x00759FA0); the queued uses go all the same.
+/// (`CreatureAbilities::RemoveAbility` 0x0062CF60: `HasQuickslotFor` then `ResetAttributes` 0x00759FA0); the queued uses go all the same.
 #[test]
 fn set_quickslot_0x0071f230_keeps_the_instance_while_another_slot_shows_it() {
     let mut r = Rig::new();

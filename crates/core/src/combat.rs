@@ -670,7 +670,7 @@ impl Functions<'_> {
     /// 0x0062DC4D..54; the depth adds 1 unless the row's GUIType (+0x1B8) is 12, 0x0062DC64, recursing into the children at
     /// 0x0062DCAC; 0x0062E050 starts each AbilityType tree at depth 1, so a root is 1 and the next 2). Whether it has the
     /// ability already is
-    /// not asked. The exe's 0 for a creature with no stats+0x1B4 (the party's data, made lazily by `CCCreatureStats::EnsurePartyData` 0x0071CCD0 and tested by
+    /// not asked. The exe's 0 for a creature with no stats+0x1B4 (the creature's ability interface, made lazily by `CCCreatureStats::EnsureCreatureAbilities` 0x0071CCD0 and tested by
     /// the command's stats getter `CCCreature::GetStats` 0x0069FE20, not by 0x0071BEF0) is not kept: Paragon makes no such record. With no tables
     /// at hand there is no row, so FALSE.
     pub(crate) fn ability_available(&mut self, o: u32, ability: i32) -> bool {

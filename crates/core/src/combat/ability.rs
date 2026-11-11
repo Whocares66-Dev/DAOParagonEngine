@@ -505,7 +505,7 @@ fn engine_cost(cost: f32, fatigue: f32) -> f32 {
     (f64::from(cost) * (f64::from(fatigue) * f64::from(0.01_f32) + 1.0)) as f32
 }
 
-/// `PartyData::CanUseItem` (0x0062AA80): the instance of the ability and `tag` in the creature's list (`FindInList`
+/// `CreatureAbilities::CanUseItem` (0x0062AA80): the instance of the ability and `tag` in the creature's list (`FindInList`
 /// 0x0062A300, 0x0062AAB1), its `SourceItem` an item that exists (`GetItemById` 0x005D5870, 0x0062AACC), and the
 /// creature's use test of that item (`ForScript_CanUseItem` 0x006AE8B0, returned at 0x0062AAD1). False where any is
 /// missing.

@@ -5950,19 +5950,19 @@ Game,0x0062a300,12116,AbilityInstance::FindInList,ported,crates/paragon/src/save
 Game,0x0062a8a0,12119,CreatureAbilities::AddInstancesToStats,ported,crates/core/src/party/item_abilities.rs,yes,
 Game,0x0062a980,12120,CreatureAbilities::RemoveInstancesFromStats,replaced,,yes,"CreatureAbilities::RemoveInstancesFromStats: drops each of the party data's ability instances from the creature's stats (RemoveAbility mode 3); Paragon keeps no per-ability GUI instance list beside the creature's abilities and its quickbar slots, so there is nothing to detach."
 Game,0x0062aa20,12121,CreatureAbilities::HasItemAbilitySource,ported,crates/core/src/combat/ability.rs,yes,
-Game,0x0062aa80,12122,PartyData::CanUseItem,ported,crates/core/src/combat/ability.rs,yes,
+Game,0x0062aa80,12122,CreatureAbilities::CanUseItem,ported,crates/core/src/combat/ability.rs,yes,
 Game,0x0062ad80,12129,CreatureAbilities::NextFreeQuickslot,ported,crates/core/src/interface/quickbar.rs,yes,
-Game,0x0062af50,12130,PartyData::DetachInstanceCooldown,replaced,,yes,PartyData::DetachInstanceCooldown: the item abilities' cooldown link kept in party/item_abilities.rs.
+Game,0x0062af50,12130,CreatureAbilities::DetachInstanceCooldown,replaced,,yes,CreatureAbilities::DetachInstanceCooldown: the item abilities' cooldown link kept in party/item_abilities.rs.
 Game,0x0062afd0,12132,CreatureAbilities::SetInstanceError,replaced,,yes,CreatureAbilities::SetInstanceError: files the refusal text on a GUI ability instance; Paragon's quickslot_usable answers the reason on demand.
 Game,0x0062b1e0,12136,CreatureAbilities::SaveQuickbars,ported,crates/core/src/interface/quickbar.rs,yes,
 Game,0x0062c0f0,12171,CreatureAbilities::ClearQuickslot,ported,crates/core/src/interface/quickbar.rs,yes,
 Game,0x0062c3d0,12175,CreatureAbilities::LoadQuickbars,ported,crates/core/src/interface/quickbar.rs,yes,
-Game,0x0062cf60,12182,PartyData::RemoveAbility,ported,crates/core/src/interface/quickbar.rs,yes,PartyData::RemoveAbility: party/item_abilities.rs removes an item instance with its quickslots.
+Game,0x0062cf60,12182,CreatureAbilities::RemoveAbility,ported,crates/core/src/interface/quickbar.rs,yes,CreatureAbilities::RemoveAbility: party/item_abilities.rs removes an item instance with its quickslots.
 Game,0x0062d000,12183,AbilityTreeNode::DestroyChildren,not-needed,,yes,AbilityTreeNode::DestroyChildren: frees a GUI tree's child nodes recursively; Rust ownership drops them.
 Game,0x0062d380,12192,CreatureAbilities::~CreatureAbilities,not-needed,,yes,C++ destructor: Rust drops the value. (CreatureAbilities::~CreatureAbilities)
 Game,0x0062d550,12193,CCCreatureStats::DefineCPS1Schema,not-needed,,yes,CCCreatureStats::DefineCPS1Schema: serialization of a format DAOLib reads
 Game,0x0062d6d0,12194,CCCreatureStats::BuildCPS1Template,not-needed,,yes,CCCreatureStats::BuildCPS1Template: serialization of a format DAOLib reads
-Game,0x0062d760,12195,PartyData::AddOrUpdateInstance,ported,crates/core/src/interface/quickbar.rs,yes,
+Game,0x0062d760,12195,CreatureAbilities::AddOrUpdateInstance,ported,crates/core/src/interface/quickbar.rs,yes,
 Game,0x0062d960,12196,AbilityChains::CreateAbilityInstance,not-needed,,yes,AbilityInstance objects are the Scaleform movie's data binding for the level-up and ability lists; Paragon's chains.rs gives the entries plain.
 Game,0x0062da80,12197,AbilityChains::Clear,not-needed,,,Frees the GUI ability records and tree roots; Rust drops chains.rs's entries.
 Game,0x0062dab0,12198,AbilityChains::CreateNode,not-needed,,yes,Allocates one tree node of the ability chains for the GUI; chains.rs walks the same tree as plain rows.
@@ -5970,7 +5970,7 @@ Game,0x0062db40,12199,AbilityChains::AddNodeRecursive,ported,crates/core/src/com
 Game,0x0062dcd0,12200,AbilityChains::Walk,ported,crates/core/src/interface/chains.rs,yes,
 Game,0x0062e050,12201,AbilityChains::Build,ported,crates/core/src/combat.rs,yes,
 Game,0x0062e2c0,12203,AbilityChains::CollectEntriesNotIn,not-needed,,yes,"Set difference of two (ability, item) lists for the GUI's ready flags (see RefreshReadyFlags); no other use."
-Game,0x0062e460,12205,PartyData::PartyData,not-needed,,yes,PartyData::PartyData: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+Game,0x0062e460,12205,CreatureAbilities::CreatureAbilities,not-needed,,yes,CreatureAbilities::CreatureAbilities: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 Game,0x0062e680,12206,AbilityChains::RebuildMovieQuickSlots,ported,crates/paragon/src/ui/gui.rs,yes,
 Game,0x0062e7d0,12207,AbilityChains::RefreshReadyFlags,replaced,,yes,AbilityChains::RefreshReadyFlags: sets each listed GUI ability instance's ready flag from its cooldown and three attributes; Paragon's ability screens ask the creature's cooldown and use rules when they are built.
 Game,0x0062e9c0,12208,AbilityChains::Find,ported,crates/core/src/interface/chains.rs,,
@@ -7014,7 +7014,7 @@ Game,0x0071a710,16501,CreatureProperties::AddCurrent,ported,crates/core/src/worl
 Game,0x0071a800,16502,CreatureProperties::AddModifier,ported,crates/core/src/world/properties.rs,yes,
 Game,0x0071a8f0,16503,CooldownEntry::CooldownEntry,not-needed,,yes,C++ constructor: the Rust type is built by its own constructor or Default. (CooldownEntry::CooldownEntry)
 Game,0x0071a940,16504,CCCreatureStats::RegisterAttributes,not-needed,,,RegisterAttributes: interface attribute registration
-Game,0x0071ab10,16505,CCCreatureStats::RegisterPartyDataAttributes,ported,crates/paragon/src/ui/tree.rs,yes,
+Game,0x0071ab10,16505,CCCreatureStats::RegisterCreatureAbilitiesAttributes,ported,crates/paragon/src/ui/tree.rs,yes,
 Game,0x0071afb0,16506,CCCreatureStats::GetBackground,ported,crates/core/src/party/names.rs,yes,
 Game,0x0071b010,16507,CCCreatureStats::GetClass,ported,crates/core/src/combat.rs,,
 Game,0x0071b070,16508,CCCreatureStats::SetClass,ported,crates/core/src/combat/ability.rs,yes,SetClass: property 27 base; has-mana derived from it where asked
@@ -7040,7 +7040,7 @@ Game,0x0071c840,16532,CooldownManager::Tick,ported,crates/core/src/world/propert
 Game,0x0071c990,16533,CCCreatureStats::ReapplyAnimationTrees,not-needed,,yes,ReapplyAnimationTrees: the host's animation
 Game,0x0071ca00,16534,CCCreatureStats::Cooldowns,replaced,,,CCCreatureStats::Cooldowns: accessor; cooldowns live on the creature data
 Game,0x0071ca70,16535,CCCreatureStats::TickCooldowns,ported,crates/core/src/world/properties.rs,yes,TickCooldowns: remaining times are end times that the properties pass moves on for a creature not ticked
-Game,0x0071ccd0,16537,CCCreatureStats::EnsurePartyData,ported,crates/core/src/combat.rs,,
+Game,0x0071ccd0,16537,CCCreatureStats::EnsureCreatureAbilities,ported,crates/core/src/combat.rs,,
 Game,0x0071ce90,16539,CCCreatureStats::CanUseAbility,ported,crates/core/src/combat/ability.rs,,
 Game,0x0071d1b0,16540,CCCreatureStats::RefreshQuickslotUsable,ported,crates/core/src/combat/ability.rs,yes,
 Game,0x0071d2b0,16541,CCCreatureStats::PublishQuickslotReasons,not-needed,,yes,PublishQuickslotReasons: quickbar UI

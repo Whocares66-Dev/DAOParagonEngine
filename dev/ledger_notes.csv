@@ -6794,7 +6794,7 @@ gog,decision,note
 0x0062a1b0,replaced,ReadItemDisplay: DAOLib reads the .uti.
 0x0062a260,replaced,"Gff4::BlockRef::GetWideStringPointer: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0062a980,not-needed,"CreatureAbilities::RemoveInstancesFromStats: its only caller is GuiAbilitiesRemoveIfOwner (0x00719B67), which never reaches it (see 0x00719b50): no creature has an item ability taken by it."
-0x0062af50,replaced,PartyData::DetachInstanceCooldown: the item abilities' cooldown link kept in party/item_abilities.rs.
+0x0062af50,replaced,CreatureAbilities::DetachInstanceCooldown: the item abilities' cooldown link kept in party/item_abilities.rs.
 0x0062af90,replaced,CreatureAbilities::FindInstance: The creature's ability instance lists by type: party/item_abilities.rs and combat/modal.rs find an instance by ability and item tag.
 0x0062afd0,replaced,CreatureAbilities::SetInstanceError: files the refusal text on a GUI ability instance; Paragon's quickslot_usable answers the reason on demand.
 0x0062b020,replaced,"CreatureAbilities::DeleteAndClearMap<int,QuickslotEntry *>: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
@@ -6829,7 +6829,7 @@ gog,decision,note
 0x0062cdd0,replaced,"ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::operator=: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0062cdf0,not-needed,AbilityTreeNode::FreeChildren: frees child nodes; Rust ownership does.
 0x0062cf10,not-needed,Destroyer::AddAbilityInstance: Deferred-delete queue for ability instances; Rust ownership drops them.
-0x0062cf60,replaced,PartyData::RemoveAbility: party/item_abilities.rs removes an item instance with its quickslots.
+0x0062cf60,replaced,CreatureAbilities::RemoveAbility: party/item_abilities.rs removes an item instance with its quickslots.
 0x0062d000,not-needed,AbilityTreeNode::DestroyChildren: frees a GUI tree's child nodes recursively; Rust ownership drops them.
 0x0062d060,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0062d0e0,replaced,"ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ECDynArray: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
@@ -6849,7 +6849,7 @@ gog,decision,note
 0x0062e250,replaced,"ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ClearAndFree: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0062e2c0,not-needed,"Set difference of two (ability, item) lists for the GUI's ready flags (see RefreshReadyFlags); no other use."
 0x0062e3d0,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
-0x0062e460,not-needed,PartyData::PartyData: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+0x0062e460,not-needed,CreatureAbilities::CreatureAbilities: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 0x0062e7d0,replaced,AbilityChains::RefreshReadyFlags: sets each listed GUI ability instance's ready flag from its cooldown and three attributes; Paragon's ability screens ask the creature's cooldown and use rules when they are built.
 0x0062e9c0,left,"AbilityChains::Find: left: a creature with no +0x1B4 object does not occur (every creature that opens the level-up screen has stats), and Paragon builds the list fresh for each read of the tree, so the screen always shows the current chains where the exe stores them and notifies its observers."
 0x0062ea50,not-needed,Vector3::IsZeroXYZ: three float compares with 0; an array compare.
@@ -9137,7 +9137,7 @@ gog,decision,note
 0x0071a450,left,"CCCreatureStats::QueueAbilityAcquiredEvent: left: the removal side is already ported: item_abilities.rs remove_ability announces the event with -1 for the given and the item (Removal::Whole), the call of RemoveAbility 0x0071EF00."
 0x0071a8f0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CooldownEntry::CooldownEntry)
 0x0071a940,not-needed,RegisterAttributes: interface attribute registration
-0x0071ab10,left,"CCCreatureStats::RegisterPartyDataAttributes: left: no shipped movie binds Stats.Spells, Talents, Skills or ItemAbilities (DAOLib dev/gui_data_paths.csv), and the three chains are answered by the tree (ui/tree.rs)."
+0x0071ab10,left,"CCCreatureStats::RegisterCreatureAbilitiesAttributes: left: no shipped movie binds Stats.Spells, Talents, Skills or ItemAbilities (DAOLib dev/gui_data_paths.csv), and the three chains are answered by the tree (ui/tree.rs)."
 0x0071b070,replaced,SetClass: property 27 base; has-mana derived from it where asked
 0x0071b3c0,left,"CCCreatureStats::ApplyItemStats: left: materialrules row 0 (the multiplier read for material 0) has Armor 1 and every stat column 0 or 1, which count as 1, and no itemstatdefines row has a negative CreatureProp; a zero modifier changes no property."
 0x0071b600,left,"CCCreatureStats::ApplyPassive: left (#2): the only callers that remove (ReapplyPassivesForCondition 0x0071B970, RemoveAbility) pass the condition the passive was applied with (+0x1B8), so recomputing equals removing what was stored; #1 (the loop ends at the first missing Prop) is ported."
@@ -9150,7 +9150,7 @@ gog,decision,note
 0x0071c990,not-needed,ReapplyAnimationTrees: the host's animation
 0x0071ca00,replaced,CCCreatureStats::Cooldowns: accessor; cooldowns live on the creature data
 0x0071ca70,replaced,TickCooldowns: remaining times are end times that the properties pass moves on for a creature not ticked
-0x0071ccd0,left,"CCCreatureStats::EnsurePartyData: left: party data exists for the pool's creatures here as it does for the members vanilla makes it for; the instances are seeded as the abilities are added (item_abilities.rs, quickbar.rs)."
+0x0071ccd0,left,"CCCreatureStats::EnsureCreatureAbilities: left: party data exists for the pool's creatures here as it does for the members vanilla makes it for; the instances are seeded as the abilities are added (item_abilities.rs, quickbar.rs)."
 0x0071d2b0,not-needed,PublishQuickslotReasons: quickbar UI
 0x0071d570,replaced,"ECBase::ECDynArray<unsigned int>::`default constructor closure': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0071d630,replaced,"SetCooldown: ported in combat/functions.rs SetCooldown (acts only on an ability the creature has, a time under 0 stored as 0); the remaining time is an end time on the world's clock."

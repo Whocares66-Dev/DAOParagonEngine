@@ -416,7 +416,7 @@ fn party_quickbar(world: &mut crate::world::World, o: u32) -> Option<&mut Quickb
     Some(world.interface.quickbars.entry(o).or_default())
 }
 
-/// `CreatureAbilities::RemoveQuickslotsFor` (0x0062BFA0), which `PartyData::RemoveAbility` (0x0062CF60) runs for an ability lost: in
+/// `CreatureAbilities::RemoveQuickslotsFor` (0x0062BFA0), which `CreatureAbilities::RemoveAbility` (0x0062CF60) runs for an ability lost: in
 /// the creature's CURRENT bar (+0x1B0) only, each slot whose instance is `ability` (and, given a tag, an item ability of that tag)
 /// is emptied. A creature without party data has no bars to clear.
 pub fn remove_quickslots_for(world: &mut crate::world::World, o: u32, ability: i32, tag: Option<&str>) {

@@ -1,5 +1,5 @@
 //! The use of an ability, its contracts: whether a creature may use it (`CCCreatureStats::CanUseAbility` 0x0071CE90, with
-//! `HasAbilitySource` 0x0071C0A0, `PartyData::CanUseItem` 0x0062AA80 and the use conditions
+//! `HasAbilitySource` 0x0071C0A0, `CreatureAbilities::CanUseItem` 0x0062AA80 and the use conditions
 //! `ForScript_CanUseConditionedAbility` 0x0071C310), what the command's builder makes of the use (`Commands::UseAbilityStart`
 //! 0x00743F50), its conjure (`CSSubActionHandler::Conjure` 0x007A66A0) and its use (`CSSubActionHandler::UseAbility`
 //! 0x007A7440), and the engine event a save can hold for a creature (`CCCreature::EventHandler` 0x006A25C0).

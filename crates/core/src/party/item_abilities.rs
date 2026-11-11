@@ -1,11 +1,11 @@
-//! The item abilities a party member holds: the `AbilityInstance`s of `PartyData` (stats +0x168, `GetInstanceList(4)`),
+//! The item abilities a party member holds: the `AbilityInstance`s of `CreatureAbilities` (stats +0x168, `GetInstanceList(4)`),
 //! one list a creature, which `CCCreatureStats::CanUseAbility` (0x0071CE90) asks for an item ability before anything else
-//! (`HasAbilitySource` 0x0071C0A0, then `PartyData::CanUseItem` 0x0062AA80). The backpack is shared by the pool, the
+//! (`HasAbilitySource` 0x0071C0A0, then `CreatureAbilities::CanUseItem` 0x0062AA80). The backpack is shared by the pool, the
 //! instances are not: a pool member without one cannot use the item, whatever the pack holds.
 //!
 //! Made when an item with an ability enters the party's pack (`CCParty::OnItemAdded` 0x006313A0 ->
 //! `AddItemAbilityToMembers` 0x0062FA70): unless the hero already has a source for the ability and the item's tag, one
-//! `AddAbility` (0x0071EAC0 -> `PartyData::AddOrUpdateInstance` 0x0062D760) on every creature of the pool (+0x240). Taken
+//! `AddAbility` (0x0071EAC0 -> `CreatureAbilities::AddOrUpdateInstance` 0x0062D760) on every creature of the pool (+0x240). Taken
 //! away when the item leaves it (`OnItemRemoved` 0x00631470 -> `RemoveItemAbilityFromMembers` 0x0062FB40): when the
 //! first active member's instance holds that very item, another item of the pack with the ability and the same tag takes
 //! its place on every member (`CCCreature::FindAbilityItem`'s exact-tag search), else the instance goes from every member.
@@ -121,7 +121,7 @@ fn queue_ability_acquired_event(world: &mut World, creature: u32, ability: i32, 
 /// the creature's type-4 vector (stats +0x180, kept in [`crate::world::Object::abilities`] with the other types) gains
 /// the ability once, whatever the item's tag; one already there with an item given goes on to the instance only. A
 /// creature with party data then has the instance of the ability and the item's tag made or given this item
-/// (`PartyData::AddOrUpdateInstance` 0x0062D760). Only an ability new to the vector is announced (the test of 0x0071EC77 on
+/// (`CreatureAbilities::AddOrUpdateInstance` 0x0062D760). Only an ability new to the vector is announced (the test of 0x0071EC77 on
 /// creature +0xC58, which only `CCCreature::Load` 0x006ABDC0 sets, around a `LoadFromStruct` 0x0071EDC0 that gives no type-4
 /// ability: it is never set where this is called, a load of the party's pack included). The vector and the instances are two things in the exe: the vector is
 /// what `HasAbility` (0x0071BEC0), `GetAbilityCount` and `RemoveAbility`'s gate read, the instances what
@@ -164,7 +164,7 @@ pub(crate) enum Removal {
 /// ability not in the creature's type-4 vector (`HasAbility`, the jump at its head). [`Removal::Whole`] tells the
 /// creature (ABILITY_ACQUIRED, -1 for the given and the item) and takes the ability out of the vector, the party's
 /// tracking worked out again for a member (`CCParty::UpdateSurvival`). Then, for a creature with party data, the
-/// instance of the ability and `tag` (`PartyData::RemoveAbility` 0x0062CF60, `AbilityInstance::FindInList`: an empty tag
+/// instance of the ability and `tag` (`CreatureAbilities::RemoveAbility` 0x0062CF60, `AbilityInstance::FindInList`: an empty tag
 /// the first of the ability): kept with no source item (`ResetAttributes`) while the current bar has a slot for the
 /// ability and tag (`HasQuickslotFor`), else the bar's slots for it emptied (`RemoveQuickslotsFor`) and the instance
 /// destroyed. Last the creature's queued uses of the ability go (`RemoveQueuedAbilityCommands` 0x0071E0D0).
@@ -282,7 +282,7 @@ pub(crate) fn on_join_pool(world: &mut World, who: u32) {
 }
 
 /// A creature out of the pool has no party data (`CCParty::RemoveFromPartyPool` 0x0063B8B0 calls
-/// `CCCreatureStats::UnregisterAttributes` 0x00719B70 at 0x0063B962, which deletes the stats' `PartyData` and sets +0x1B4 to
+/// `CCCreatureStats::UnregisterAttributes` 0x00719B70 at 0x0063B962, which deletes the stats' `CreatureAbilities` and sets +0x1B4 to
 /// 0): the instances go, and with them what the party data holds here, the quick bars and the auto level-up. What the
 /// creature's own ability vector has stays: nothing takes a type-4 ability out of a creature leaving the pool (the one
 /// that might, `CCParty::Remove` 0x006377E0's `GuiAbilitiesRemoveIfOwner` call at 0x006378EB, acts only for a creature
