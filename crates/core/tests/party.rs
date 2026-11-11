@@ -882,6 +882,8 @@ fn is_pickable_lets_a_party_member_through_stealth_and_non_interactive() {
     assert!(paragon_core::is_pickable(&w, member));
     w.get_mut(member).unwrap().state.insert("interactive", 0);
     assert!(paragon_core::is_pickable(&w, member));
+}
+
 /// `CCParty::Load` (0x00637D50) reads no saved active list: each creature it loads has `SetFollowerState` (0x0063B9A0) called,
 /// so `CCParty::Add` (0x00637560) places it by CharType, not by the order the save lists them.
 #[test]

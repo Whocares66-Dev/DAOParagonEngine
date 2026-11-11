@@ -80,14 +80,7 @@ unknown,crates/core/src/interface/game_mode.rs,from which modes,seed
 0x00700A90,crates/core/src/interface/worldmap.rs,"(the exe's module's current area; its tag compared, inferred).",seed
 0x007006F0,crates/core/src/interface/worldmap.rs,the loader was not read). The host gives their definitions (`MapDef`; a reader of the,seed
 0x00A66570,crates/core/src/items.rs,"0x0075473A, it",runtime-state: whether the inventory movie reads the item data tree's width and height; eluvian gui.item_data_tree
-0x00A66570,crates/core/src/items.rs,`CItem::GetInventorySize` 0x00A66570 reads bitm_base's InvSlotWidth and InvSlotHeight (-1,seed
-0x00752CD0,crates/core/src/items.rs,a movie or a plugin).,seed
-0x00672410,crates/core/src/items/functions.rs,its iterator's reach over the plot and money locations is not,seed
-0x00665510,crates/core/src/items/functions.rs,not read),seed
 0x00673280,crates/core/src/multi_move.rs,0x007A9CF3) with `most` and `least` the floats 0 and 1.,"runtime-state: the content of vector 4 (read by GetVector at 0x007A9CF3, an element SetCapacity 0x0053F150 constructs); eluvian creature.destination after CommandMoveToMultiLocations with nStartAt -1"
-0x00673280,crates/core/src/multi_move.rs,with `most` and `least` the floats 0 and 1.,seed
-0x0071B010,crates/core/src/party/names.rs,"that the background's value is the base one (the class's is, 0x0071B010; the",seed
-0x00637460,crates/core/src/party/selection.rs,what slot 0x24's object is (not read); [`Data::object_rooms`] answers the object's own room first and,seed
 0x00A5E8A0,crates/core/src/performing.rs,"from the rise), to [`BLEND_START_WEIGHT`]. Only an override",seed
 0x007AB368,crates/core/src/performing.rs,inferred (#169).,seed
 0x006AAF4E,crates/core/src/performing.rs,or its own attack command is in its Swing,seed
