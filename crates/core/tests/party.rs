@@ -589,3 +589,37 @@ fn restore_state_0x006a8ac0_leaves_plot_items_and_chooses_the_ai_level() {
         "UpdateAILevel ran for the player's character"
     );
 }
+
+/// A non-party follower (party+0x260) is never in the pool (`AddNonPartyFollower` 0x006342E0 refuses a pool member), so it is
+/// not among the creatures `GameModeLoading::RemovePartyFromArea` 0x006C8720 / `PlaceParty` 0x006C73C0 walk; it stays with its
+/// area, and unloaded with it leaves the list (the area's load lists it again from its saved non-party byte, 0x00631870).
+#[test]
+fn remove_party_from_area_0x006c8720_leaves_a_non_party_follower_with_its_area() {
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let dog = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+    assert_eq!(call(&mut w, hero, 351, &[O(dog)]), [I(1)]);
+    assert!(!paragon_core::party_pool(&w).contains(&dog), "never in the pool");
+    w.unload(&[dog]);
+    assert!(w.party_state.non_party.is_empty(), "unloaded with its area");
+}
+
+/// `CCCreature::LoadFromStruct` 0x006BE980 lists a saved non-party creature through AddNonPartyFollower (0x006342E0, call
+/// 0x006BEB09): a creature outside the pool joins the list and is made active; a pool member is refused.
+#[test]
+fn load_from_struct_0x006be980_lists_a_non_party_byte_by_add_non_party_follower() {
+    let (mut w, area) = world();
+    let dog = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+    w.get_mut(dog).unwrap().active = false;
+    assert!(paragon_core::add_non_party_follower(&mut w, dog));
+    assert!(w.party_state.non_party.contains(&dog));
+    assert!(w.get(dog).unwrap().is_active());
+    assert!(!paragon_core::add_non_party_follower(&mut w, dog), "already listed");
+    let pooled = paragon_core::party_pool(&w).first().copied();
+    if let Some(m) = pooled {
+        assert!(
+            !paragon_core::add_non_party_follower(&mut w, m),
+            "a pool member is refused (0x006342E0)"
+        );
+    }
+}

@@ -495,11 +495,13 @@ fn store_of(world: &World, id: u32, o: &Object) -> SavedStore {
     }
 }
 
-/// The objects that go with the party from area to area: the hero, the pool, the followers outside it.
+/// The objects that go with the party from area to area: the hero and the pool (party+0x244), which is what
+/// `GameModeLoading::RemovePartyFromArea` 0x006C8720 takes out of the old area and `PlaceParty` 0x006C73C0 places. A non-party
+/// follower (party+0x260) is never in the pool (`AddNonPartyFollower` 0x006342E0 refuses a pool member), so it stays in its area
+/// and is saved with that area's creatures (`CCCreature::SaveToStruct` 0x006B2470 writes its non-party byte 0x3F97 (`IsNonPartyFollower` 0x00631870)).
 pub(crate) fn travelling(world: &World) -> Vec<u32> {
     let mut all = paragon_core::party_pool(world);
     all.push(world.hero());
-    all.extend(world.party_state.non_party.iter().copied());
     all
 }
 

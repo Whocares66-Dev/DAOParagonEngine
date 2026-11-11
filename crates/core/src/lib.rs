@@ -243,12 +243,12 @@ pub use party::selection::{
     set_selection_list,
 };
 pub use party::{
-    BAND_PERIOD, GIFT_ITEM, ON_SELECT, PartyBar, ai_level, away as scene_away, band, band_of, client_listed,
-    controlled, creature_show_distance, deselect, draw_alpha, drawn, in_camp, in_pool, in_scene, join_new_game, leader,
-    members as party_members, members_in_order, on_death, party_ai, party_bar, pool as party_pool,
-    restore_follower_state, restore_selected, scene_alpha, select, select_all, select_next, selection, set_ai_level,
-    set_band, set_follower_state, set_party_ai, set_selection, set_visible, shown_at, tick_scene, update_ai_level,
-    update_all_ai_levels, updated as ai_updated,
+    BAND_PERIOD, GIFT_ITEM, ON_SELECT, PartyBar, add_non_party_follower, ai_level, away as scene_away, band, band_of,
+    client_listed, controlled, creature_show_distance, deselect, draw_alpha, drawn, in_camp, in_pool, in_scene,
+    join_new_game, leader, members as party_members, members_in_order, on_death, party_ai, party_bar,
+    pool as party_pool, restore_follower_state, restore_selected, scene_alpha, select, select_all, select_next,
+    selection, set_ai_level, set_band, set_follower_state, set_party_ai, set_selection, set_visible, shown_at,
+    tick_scene, update_ai_level, update_all_ai_levels, updated as ai_updated,
 };
 pub use party::{
     approval_records, gift_item, restore_approval, take_alert_requests, take_approval_notices, take_autosave,

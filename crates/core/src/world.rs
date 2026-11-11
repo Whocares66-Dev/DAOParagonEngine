@@ -2538,6 +2538,9 @@ impl World {
         self.effect_poses.retain(|(o, ..)| !gone.contains(o));
         self.deactivated_at_end.retain(|o, _| !gone.contains(o));
         self.party_state.motion.retain(|o, _| !gone.contains(o));
+        // A non-party follower stays with its area (RemovePartyFromArea 0x006C8720 takes only the pool): unloaded with it, it
+        // leaves the list, and the area's load lists it again.
+        self.party_state.non_party.retain(|o| !gone.contains(o));
         for id in ids {
             self.melee.forget(*id);
         }

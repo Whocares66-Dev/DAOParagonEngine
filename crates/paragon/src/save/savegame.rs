@@ -372,7 +372,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         no_perm_death: _,    // not restored: no reader of it yet
         can_level_up: _,     // not restored: derived from the points (CanLevelUp 0x006ACBC0)
         controllable: _,     // not restored: no reader of it yet
-        non_party: _,        // the caller (adopt_party) lists it
+        non_party,           // through AddNonPartyFollower below
         pool_name,           // the area's pool it joins (SetLocation 0x006B6E0B, CCArea::AddPooledObject)
         pool_available,      // the pool reference's available byte (0x405F)
         money: _,            // the party's purse, restored with the party
@@ -402,6 +402,11 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             f.world.set_pool_available(id, available);
         }
         f.world.add_pooled_object(area, id);
+    }
+    // The saved non-party byte (0x3F97) goes through AddNonPartyFollower (0x006342E0, called from CCCreature::LoadFromStruct
+    // 0x006BE980 at 0x006BEB09), after the follower state: a pool member is refused, as the exe refuses it.
+    if *non_party {
+        paragon_core::add_non_party_follower(f.world, id); // CALL 0x006BEB09 in 0x006BE980
     }
     if let Some(o) = f.world.get_mut(id) {
         o.set_loaded_active(c.active);
@@ -946,9 +951,6 @@ pub fn world_from_save(
             if let Some(o) = f.world.get_mut(id) {
                 o.state.insert("humanoid", 1);
                 o.state.insert("parts_built", 1);
-            }
-            if m.non_party {
-                f.world.party_state.non_party.push(id);
             }
         }
         restore_inventory(f, party, &save.party);

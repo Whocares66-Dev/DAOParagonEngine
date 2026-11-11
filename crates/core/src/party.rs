@@ -1190,6 +1190,27 @@ pub fn set_party_ai(world: &mut World, o: u32, on: bool) {
     }
 }
 
+/// `ScriptBackend::ForScript_AddNonPartyFollower` 0x006342E0, which the script command and the creature load both call: a
+/// creature in neither the list nor the pool joins the list, UpdateAILevel is run on it (0x00634347) and it is made active if
+/// IsActive says it is not (0x0063436E); true. Else false.
+pub fn add_non_party_follower(world: &mut World, o: u32) -> bool {
+    let creature = is_creature(world, o);
+    let in_pool = pool(world).contains(&o);
+    let list = &mut world.party_state.non_party;
+    let added = creature && !in_pool && !list.contains(&o);
+    if added {
+        list.push(o);
+        update_ai_level(world, o); // 0x00634347
+        let active = world.get(o).is_some_and(|c| c.is_active()); // IsActive, 0x00634360
+        if !active {
+            world.set_active(o, true);
+        }
+        // The band pass is asked at once (0x00634378).
+        world.band_pass_due = true;
+    }
+    added
+}
+
 /// A follower's state as a save's load puts it back (issue #20): the state as it was, with the
 /// follower-map entry and tactics made anew as joining the pool makes them, and none of
 /// SetFollowerState's work (the group, the activation, the selection): the save keeps those.
@@ -1827,22 +1848,9 @@ impl Functions<'_> {
                 // read where the band pass lists its candidates: a member of the list is class 0) and it is made active
                 // if IsActive says it is not (0x0063436E); TRUE. Else FALSE. The party's slot +0x64 is a no-op.
                 let o = m.pop_object()?;
-                let creature = is_creature(self.world, o);
-                let in_pool = pool(self.world).contains(&o);
-                let list = &mut self.world.party_state.non_party;
-                let added = creature && !in_pool && !list.contains(&o);
-                if added {
-                    // The LOD class +0x240 = 0 (`MOV [ESI+0x240],0` at 0x00634352) is this list's membership: the band pass
-                    // reads a member of it as class 0 (performer.rs), so there is no field to write.
-                    list.push(o);
-                    update_ai_level(self.world, o); // 0x00634347
-                    let active = self.world.get(o).is_some_and(|c| c.is_active()); // IsActive, 0x00634360
-                    if !active {
-                        self.world.set_active(o, true);
-                    }
-                    // `ScriptBackend::ForScript_AddNonPartyFollower` (0x006342E0) asks the band pass at once (0x00634378).
-                    self.world.band_pass_due = true;
-                }
+                // The LOD class +0x240 = 0 (`MOV [ESI+0x240],0` at 0x00634352) is the list's membership: the band pass reads a
+                // member of it as class 0 (performer.rs), so there is no field to write.
+                let added = add_non_party_follower(self.world, o); // CALL 0x006613B0 (0x00661370 -> 0x006342E0)
                 m.push(Value::Int(added.into()));
             }
             // RemoveNonPartyFollower 0x006613E0: handler (DAOLib dev/script_commands)
