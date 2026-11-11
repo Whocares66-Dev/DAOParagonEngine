@@ -145,7 +145,7 @@ impl SlotLooks {
     }
 
     /// `CAppearance::GetSlotMaterialType` (0x00747DB0): the material kept for a slot below 7, else [`NO_SLOT_MATERIAL`].
-    pub fn slot_material_type(&self, slot: u8) -> i32 {
+    pub fn get_slot_material_type(&self, slot: u8) -> i32 {
         self.material
             .get(usize::from(slot))
             .copied()

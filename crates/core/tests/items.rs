@@ -992,9 +992,9 @@ fn slot_of_inventory_slot_and_mask_to_slot_pick_the_appearance_slot_that_equip_a
     assert_eq!((looks.heraldry[0], looks.material[0]), (Some(0xFF), -1));
     // A slot nothing has written holds the constructor's -1 (0x0074A52B), and a slot of 7 or more answers 0xFF (0x00747DC5).
     let fresh = SlotLooks::default();
-    assert_eq!(fresh.slot_material_type(3), -1);
-    assert_eq!(fresh.slot_material_type(7), 0xFF);
-    assert_eq!(fresh.slot_material_type(NO_SLOT), 0xFF);
+    assert_eq!(fresh.get_slot_material_type(3), -1);
+    assert_eq!(fresh.get_slot_material_type(7), 0xFF);
+    assert_eq!(fresh.get_slot_material_type(NO_SLOT), 0xFF);
     // A slot of 7 or more is not kept (0x00747D90, 0x00747DD0).
     looks.set_slot_heraldry(7, 1);
     looks.set_slot_material_type(NO_SLOT, 1);
