@@ -634,9 +634,8 @@ mod tests {
 
     #[test]
     fn a_sustained_modes_blend_tree_goes_on_and_off_with_it() {
-        // 0x0071DA90 queues the tree on (0x88) and off (0x89); the switch-off by the engine (0x006B9970) queues it for an
-        // idle creature and applies it at once for one under a command; the script's own SetModalAbilityGUI off queues
-        // one too, as in the exe, so each switch-off gives two.
+        // 0x0071DA90 queues the tree on (0x88) and off (0x89) as a PlayAnimation command; the switch-off by the engine (0x006B9970)
+        // queues one for a creature with nothing at the head of its list and applies the tree at once for one with a command.
         let (mut world, mut scripts, c) = scene(&[]);
         let mut f = Functions::new(&mut world);
         f.data = Some(&Rows);
@@ -645,20 +644,23 @@ mod tests {
         let tree = |kind| (kind, "bear_tree".to_owned());
         // A script's switch-on is kind 1 (the tree first), the off kind 2.
         assert_eq!(asked_trees(&mut world, c), [tree(1)]);
+        // The script's own switch-off queues its command first; the engine's, asked after the event, finds a command at the head of
+        // the list (0x0073C600 counts a queued one as the current) and applies its tree at once.
         order_modal_off(&mut world, &mut scripts, Some(&Rows), c, BEAR);
-        assert_eq!(asked_trees(&mut world, c), [tree(2), tree(2)]);
-        assert!(world.get(c).unwrap().creature.blend_tree_changes.is_empty());
+        assert_eq!(asked_trees(&mut world, c), [tree(2)]);
+        let direct = [BlendTreeChange {
+            tree: "bear_tree".into(),
+        }];
+        assert_eq!(
+            std::mem::take(&mut world.get_mut(c).unwrap().creature.blend_tree_changes),
+            direct
+        );
         world.get_mut(c).unwrap().creature.modal.push(BEAR);
         world.add_command(c, use_ability(PLAIN, c));
         world.start_next(c);
         order_modal_off(&mut world, &mut scripts, Some(&Rows), c, BEAR);
         assert_eq!(asked_trees(&mut world, c), [tree(2)]);
-        assert_eq!(
-            world.get(c).unwrap().creature.blend_tree_changes,
-            [BlendTreeChange {
-                tree: "bear_tree".into()
-            }]
-        );
+        assert_eq!(world.get(c).unwrap().creature.blend_tree_changes, direct);
     }
 
     /// The trees the PlayAnimation commands queued on `c` carry, as `(kind, name)`, the queue emptied.
