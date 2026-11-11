@@ -762,7 +762,11 @@ mod tests {
         std::fs::create_dir_all(dir.join("AnaMaria").join("Saves")).unwrap();
         assert_eq!(make_new_hero_folder_name(&dir, "Ana Maria"), "AnaMaria1");
         std::fs::create_dir_all(dir.join("AnaMaria1")).unwrap();
-        assert_eq!(make_new_hero_folder_name(&dir, "Ana Maria"), "AnaMaria1", "no Saves, no .gff: free");
+        assert_eq!(
+            make_new_hero_folder_name(&dir, "Ana Maria"),
+            "AnaMaria1",
+            "no Saves, no .gff: free"
+        );
         std::fs::write(dir.join("AnaMaria1").join("x.gff"), b"").unwrap();
         assert_eq!(make_new_hero_folder_name(&dir, "Ana Maria"), "AnaMaria2");
         assert_eq!(make_new_hero_folder_name(&dir, "!!"), "Hero");

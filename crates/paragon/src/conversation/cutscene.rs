@@ -1898,9 +1898,9 @@ fn party_member_of(
     rules::party_member_of(&party, |m| world.0.get(m).map(|o| o.tag.clone()), tag, owner, index)
 }
 
-/// The head-tracking part of `CutscenePlayer::ApplyHenchmanActions` (0x007DF120, called from `BindObjectToActor` 0x007E30B0 when
+/// The head-tracking part of `CutscenePlayer::ApplyHenchmanActions` (0x007DF120, called from `BindObjectToActor` when
 /// the henchman's actor is first bound): in every actor, last action to first, a head-tracking action (type 0x1C, the
-/// compare at 0x007DF2A8) whose target is the placeholder [`HENCHMAN_TARGET`] (0x007DF2B1) is taken off the henchman's own
+/// compare at 0x007DF2A8) whose target id is [`HENCHMAN_TARGET`] (0x007DF2B1) is taken off the henchman's own
 /// list (0x007DF2BB, `VectorRemoveValue`) and, on every other actor, aimed at the henchman's id (`Actor+0x1C`).
 /// NOT PORTED: the removal of the henchman's animation actions after the first (0x007DF193) and the adding of the cut's own
 /// henchman template list (+0x230, read at 0x007E1910 from a field `daolib_sys::Cutscene` does not carry; DAOLib has no reader
@@ -1960,7 +1960,7 @@ fn bind(
                 // What this actor keeps on of the look it was bound in (Actor::Bind, at 0x007E3C29; character::CUT_WORN).
                 o.state
                     .insert(crate::creature::character::CUT_WORN, i32::from(actor.inventory));
-                // BindObjectToActor 0x007E30B0 (the call of ApplyHenchmanActions): only while the player has no henchman actor
+                // BindObjectToActor (the caller of ApplyHenchmanActions): only while the player has no henchman actor
                 // yet (+0x22C == 0), the cut having a henchman tag (+0x224), and the object's tag is it (the compare at +0x210).
                 if playing.henchman.is_none()
                     && !playing.cut.henchman_tag.is_empty()
@@ -3482,10 +3482,10 @@ mod tests {
     }
     use daolib_sys::{CurveVertex, CutsceneCurve};
 
-    /// `CutscenePlayer::ApplyHenchmanActions` 0x007DF120: the placeholder target is taken off the henchman actor's own
+    /// `CutscenePlayer::ApplyHenchmanActions` 0x007DF120: the target id [`HENCHMAN_TARGET`] is taken off the henchman actor's own
     /// head-tracking and set to its id on every other actor's.
     #[test]
-    fn apply_henchman_actions_retargets_the_placeholder_head_tracking() {
+    fn apply_henchman_actions_retargets_head_tracking_aimed_at_the_henchman_id() {
         let look = |target: i32| CutsceneAction {
             kind_type: HEADTRACKING,
             actor: target,
@@ -3505,7 +3505,10 @@ mod tests {
         };
         retarget_henchman_headtracking(&mut cut, 0);
         assert_eq!(cut.actors[0].actions.iter().map(|x| x.actor).collect::<Vec<_>>(), [9]);
-        assert_eq!(cut.actors[1].actions.iter().map(|x| x.actor).collect::<Vec<_>>(), [5, 9]);
+        assert_eq!(
+            cut.actors[1].actions.iter().map(|x| x.actor).collect::<Vec<_>>(),
+            [5, 9]
+        );
     }
 
     /// A conversation's cut puts the party's followers on its stage: the actors `HENCHMAN <n>` and `HENCH:<tag>` bind the
