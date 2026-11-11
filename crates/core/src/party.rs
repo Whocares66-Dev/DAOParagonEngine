@@ -1330,7 +1330,7 @@ pub fn restore_follower_state(world: &mut World, o: u32, state: i32) {
     note_pooled(world, o);
     // A pool member a save puts back has the party data it was saved with (its quick bars, read by `LoadQuickbars`
     // 0x0062C554), the saved bars replacing these where the host has them; made as `EnsurePartyData` (0x0071CCD0) makes it.
-    crate::interface::quickbar::ensure_party_data(world, o);
+    crate::interface::quickbar::ensure_party_data(world, o); // CALL 0x0071CCD0 at 0x0063A11C, the join's
     // In the order the save lists its pool (inferred: the saved order of the list at +0x244 is taken for the joins').
     note_joined(world, o, false);
 }

@@ -3423,7 +3423,9 @@ mod clock_tests {
 /// (0x0068BF90, CALL at 0x0068C00E) is where a creature is put in an area.
 pub fn add_to_object_lists(world: &mut World, object: u32, area: u32) {
     let next = world.area_joins + 1;
-    let Some(o) = world.objects.get_mut(&object) else { return };
+    let Some(o) = world.objects.get_mut(&object) else {
+        return;
+    };
     if o.area != area {
         o.area = area;
         o.area_joined = next;
