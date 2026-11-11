@@ -332,10 +332,10 @@ pub(in crate::scripting) fn effect_poses(
                     animation,
                 ) {
                     let repeat = looping(animation);
-                    // A one-shot's holder is placed by its partner as the clip begins (sub-action 51's, its
+                    // A one-shot's holder is placed by its partner as the clip begins (sub-action 51's 0x007A7290, its
                     // effect's int 3 and flag 0 both 0; DAOLib dev/ANIMATION.md, "Sync abilities"): its partner's facing is the root
                     // motion's target yaw (0x00695750), and its place is the root-motion
-                    // object's target (0x00695720: AnimBase+0x80, +0x50, with its flag +0x68), which the update
+                    // object's target (0x00695720: AnimBase+0x80, +0x50, with its flag +0x68), which the update 0x00A65ED0
                     // (from CCCreature 0x006A3150) lerps to over `ApplyAnimationPlacement`'s end time for a clip holding
                     // a gob track (field 4008, 0x00A38F20): the knockdown's fall has one, so the victim is pushed
                     // (a Glyph of Repulsion's 3 m, the clip's 2.65 m more) through the movement controller, as a creature
@@ -362,8 +362,9 @@ pub(in crate::scripting) fn effect_poses(
                         play.repeat();
                     }
                     // The partner's facing is not turned to at once: `SetRootMotionTargetYaw` (0x00695750, called from the
-                    // sub-action) only stores it as the root motion's target yaw with its ease flag (AnimBase
-                    // +0xE0 and +0xE9, at 0x00695763), and `RootMotion::Update` eases the creature's yaw to it over
+                    // sub-action 0x007A7290) only stores it as the root motion's target yaw with its ease flag (AnimBase
+                    // +0xE0 and +0xE9, at 0x00695763); it does not call `MovementController::SetDesiredFacing` (0x00A638B0),
+                    // as the note here had it. `RootMotion::Update` (0x00A65ED0) eases the creature's yaw to it over
                     // the clip's end time. That is `start_motion`'s `placed` below (the lerp's yaw), which runs for a clip
                     // holding a gob track, as the update does; a clip without one never turns the creature.
                     start_motion(
