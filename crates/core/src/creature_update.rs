@@ -363,6 +363,16 @@ pub fn should_play_movement_sound(size: &str, model_level: usize, mode: crate::i
     true
 }
 
+/// The appearance (apr_base row, the word at [+0x7B0]+0x58) whose controlled creature `BuildFootDownSoundKey` (0x006AAAA0)
+/// gives no footstep while its movement-sound gait is above 0 (`CMP AX, 0xC` at 0x006AAB02).
+pub const FOOT_DOWN_SILENT_APPEARANCE: i32 = 12;
+
+/// `CCCreature::BuildFootDownSoundKey` (0x006AAAA0), after `ShouldPlayMovementSound` agreed: whether it builds the footstep key: it does not for the controlled creature (`IsControlled` 0x006A7D30, `JZ` 0x006AAAF6) of appearance 12 (`JNZ`
+/// 0x006AAB06) whose gait (+0x954) is above 0 (`JNP` 0x006AAB15, taken for 0 < gait; a NaN gait builds the key).
+pub fn build_foot_down_sound_key(controlled: bool, appearance: i32, gait: f32) -> bool {
+    !(controlled && appearance == FOOT_DOWN_SILENT_APPEARANCE && gait > 0.0)
+}
+
 /// The movement-sound state's gait, +0x954 (`CCCreature::UpdateMovementSoundState` 0x006AD8F0, after `UpdateSoundEmitters`): by the
 /// mover's state byte (+0xB20, copied to +0x958) it is 0 for states 0 and 3, runs down by the frame's seconds to 0 for states
 /// 1 and 4, and builds up by them to 1 for state 2; any other state leaves it. The footstep key (`BuildFootDownSoundKey`
@@ -515,6 +525,17 @@ mod tests {
         assert_eq!(effect_input_groups(0x80), (true, false));
         assert_eq!(effect_input_groups(0x01), (false, true));
         assert_eq!(effect_input_groups(0xFF), (true, true));
+    }
+
+    /// `CCCreature::BuildFootDownSoundKey` (0x006AAAA0): no footstep key for the controlled creature of appearance 12 while its
+    /// gait is above 0 (0x006AAB15); any other creature, appearance or a gait of 0 builds it.
+    #[test]
+    fn build_foot_down_sound_key_refuses_the_controlled_appearance_12_while_the_gait_is_up() {
+        assert!(!build_foot_down_sound_key(true, 12, 0.1));
+        assert!(build_foot_down_sound_key(true, 12, 0.0));
+        assert!(build_foot_down_sound_key(false, 12, 0.5));
+        assert!(build_foot_down_sound_key(true, 13, 0.5));
+        assert!(build_foot_down_sound_key(true, 12, f32::NAN));
     }
 
     #[test]

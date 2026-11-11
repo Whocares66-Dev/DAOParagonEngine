@@ -701,6 +701,15 @@ fn clip_sounds(
             |left: bool, column: &str| cell_text(install, "sound_weapon_actions.gda", hand_material(left), column);
         match ev.id {
             14 => {
+                // `BuildFootDownSoundKey` (0x006AAAA0) builds no key for the controlled creature of appearance 12 while its
+                // gait is up (0x006AAB15); the sound is not played.
+                if paragon_core::foot_down_sound_refused(
+                    controlled,
+                    w.get(so.0).map_or(0, |o| o.appearance),
+                    state.gait,
+                ) {
+                    continue;
+                }
                 let foot = usize::from(left);
                 if !gap_passed(state.last_foot[foot], now, STEP_GAP_MS) {
                     continue;

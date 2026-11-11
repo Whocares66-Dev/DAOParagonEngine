@@ -484,7 +484,7 @@ impl Functions<'_> {
     /// Its removal from its area (slot 64, 0x007E5670, from `CCObject::EventHandler`'s destroy at 0x00698B41): the EXITs
     /// of [`Self::exit_listed_inside`]. Then it is gone.
     fn destroy_area_of_effect(&mut self, aoe: u32) {
-        self.exit_listed_inside(aoe);
+        remove_from_area(self, aoe);
         self.world.destroy(aoe);
     }
 
@@ -522,17 +522,33 @@ impl Functions<'_> {
             return;
         };
         if effect >= 0 {
+            // The pending flag (+0x2BD) is cleared before the owner is looked up (0x007E4A5C..0x007E4AA3).
             if let Some(o) = self.world.get_mut(aoe) {
                 o.destroy_at = None;
             }
             if self.world.get(owner).is_some() {
                 self.remove_effect(owner, effect);
+                return;
             }
-        } else if destroyable {
+            // Neither an area nor an object (JZ at 0x007E4AAA): on to CCObject::EventHandler (0x007E4AD8).
+        }
+        if destroyable {
             self.destroy_area_of_effect(aoe);
         } else if let Some(o) = self.world.get_mut(aoe) {
             o.destroy_at = Some(f64::INFINITY);
         }
+    }
+}
+
+/// `CCAreaOfEffectObject::RemoveFromArea` (slot 64, 0x007E5670) does anything only where `CCObject::Area` (0x00695180) finds an
+/// area (`JZ` at 0x007E567E: with none no EXIT is raised); else `ExitListedCreatures(1)` (0x007E5689).
+fn remove_from_area(f: &mut Functions<'_>, aoe: u32) {
+    let in_area = f
+        .world
+        .get(aoe)
+        .is_some_and(|o| o.area != OBJECT_INVALID && f.world.get(o.area).is_some());
+    if in_area {
+        f.exit_listed_inside(aoe);
     }
 }
 
@@ -777,7 +793,7 @@ impl Functions<'_> {
         if self.world.get(aoe).is_none_or(|o| o.area == area) {
             return;
         }
-        self.exit_listed_inside(aoe);
+        remove_from_area(self, aoe);
         if let Some(o) = self.world.get_mut(aoe) {
             o.area = area;
             o.position = at;
@@ -1096,6 +1112,50 @@ mod tests {
         assert!(w.get(plate).is_none() && w.get(aoe).is_some());
         assert_eq!(w.get(aoe).unwrap().aoe.as_ref().unwrap().effect, -1);
         frame(&mut w, 16);
+        assert!(w.get(aoe).is_none());
+    }
+
+    /// `CCAreaOfEffectObject::EventHandler` (0x007E4A50): its destroy event with the effect still on and an owner that is
+    /// neither an area nor an object (both lookups 0, `JZ` at 0x007E4AAA) goes on to `CCObject::EventHandler`, which
+    /// destroys a destroyable area of effect; the pending destroy is cleared first.
+    #[test]
+    fn area_of_effect_event_handler_with_an_owner_gone_destroys_it() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, [10.0, 10.0, 0.0]);
+        assert!(apply_on(&mut w, plate, plate, 10, 3, 0.0).is_empty());
+        let aoe = the_aoe(&w).expect("an area of effect made");
+        let gone = 0x7fff_0000;
+        assert!(w.get(gone).is_none());
+        {
+            let o = w.get_mut(aoe).unwrap();
+            let a = o.aoe.as_mut().unwrap();
+            a.owner = gone;
+            a.effect = 5;
+            o.destroy_at = Some(0.0);
+        }
+        frame(&mut w, 16);
+        assert!(w.get(aoe).is_none());
+    }
+
+    /// `CCAreaOfEffectObject::RemoveFromArea` (0x007E5670): where `CCObject::Area` finds no area (`JZ` at 0x007E567E) the
+    /// EXIT to a creature listed and inside is not raised, though the area of effect is destroyed.
+    #[test]
+    fn area_of_effect_remove_from_area_without_an_area_raises_no_exit() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, [10.0, 10.0, 0.0]);
+        w.get_mut(plate).unwrap().state.insert("health", 1);
+        let c = w.add(ObjectType::Creature, "c", "c", area, [10.0, 10.0, 0.0]);
+        w.set_dead_for_test(c, false);
+        assert!(apply_on(&mut w, plate, plate, 10, 2, 30.0).is_empty());
+        let aoe = the_aoe(&w).expect("an area of effect made");
+        frame(&mut w, 16);
+        assert_eq!(call(&mut w, c, 336, &[O(c), O(aoe)]), [I(1)]);
+        w.get_mut(aoe).unwrap().area = 0x7fff_0001;
+        w.now = 31.0;
+        assert!(expire(&mut w).is_empty());
+        assert!(frame(&mut w, 16).is_empty());
         assert!(w.get(aoe).is_none());
     }
 

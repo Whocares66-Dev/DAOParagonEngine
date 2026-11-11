@@ -596,7 +596,7 @@ impl Functions<'_> {
             // party's hero set-up computes it (party/names.rs); -1 for anything not a creature.
             let o = m.pop_object()?;
             // A creature without a stats object (no properties, the convention `set_hero` uses) leaves the result -1
-            // (`0066c548`, the +0x7C4 attribute's Get answering null).
+            // (`JZ` at 0x0066C548, the +0x7C4 attribute's Get answering null).
             let v = if self
                 .world
                 .get(o)

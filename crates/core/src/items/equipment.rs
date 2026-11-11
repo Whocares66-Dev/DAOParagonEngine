@@ -207,6 +207,8 @@ impl Functions<'_> {
     /// (`MakeAmmunition`). With the slot empty, holding made ammunition or an item with no `Projectile` nothing happens.
     pub(crate) fn shot_fired(&mut self, creature: u32) {
         let set = active_set(self.world, creature);
+        // An empty RANGEDAMMO ends the call (`JZ` 0x006A678E), as do made ammunition (`JNZ` 0x006A67A1) and an item with no
+        // `Projectile` (0x006A67D6): the ammunition is made again only after a removal, never on its own.
         let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set) else {
             return;
         };
@@ -221,7 +223,8 @@ impl Functions<'_> {
         } else {
             self.remove_and_destroy(ammo);
         }
-        // The launcher in the main hand and its `Ammo` column (`0xe6203b7e`), as `default_ammo` reads them.
+        // The launcher in the main hand and its `Ammo` column (`0xe6203b7e`), as `default_ammo` reads them, only where the
+        // slot is empty after the removal (`JNZ` 0x006A6821 leaves a stack with ammunition left alone) and displacing none.
         if in_slot(self.world, creature, SLOT_RANGEDAMMO, set).is_none()
             && let Some(main) = in_slot(self.world, creature, SLOT_MAIN, set)
         {
@@ -535,8 +538,11 @@ impl Functions<'_> {
     /// `EQUIPMENT_SLOTS` (20, added by the constructor 0x00798C60) that is empty or holds a removable item (the byte at
     /// item +0x630) and that `CanEquipItemInSlot` (0x006AF630, use test and all, 0x00797EC0's call) takes; an irremovable item in the main
     /// hand that is two-handed also shuts the off hand, so the search goes on at slot 2. None where no slot fits (the exe's
-    /// slot 255 and set -1).
-    pub(crate) fn find_location_for(&mut self, creature: u32, item: u32, set: i32) -> Option<i32> {
+    /// slot 255 and set -1). The slot comes with the equipment's active set.
+    pub(crate) fn find_location_for(&mut self, creature: u32, item: u32) -> Option<(i32, i32)> {
+        // The equipment's slots are those of its active set (`SlotItemLocation::ItemIn` 0x007F4EA0 asks no set), and the
+        // record's set is that attribute (+0x10, read at 0x00797F2B).
+        let set = active_set(self.world, creature);
         let mut slot = 0;
         while slot < EQUIPMENT_SLOTS {
             match in_slot(self.world, creature, slot, set) {
@@ -547,8 +553,9 @@ impl Functions<'_> {
                     }
                 }
                 _ => {
+                    // `CanEquipItemInSlot` (0x006AF630) with its use test, as the exe's call at 0x00797F1A (flag 0).
                     if self.can_equip_item_in_slot(creature, item, slot) == EQUIP_OK {
-                        return Some(slot);
+                        return Some((slot, set));
                     }
                 }
             }
@@ -715,15 +722,16 @@ impl Functions<'_> {
     fn equip_move(&mut self, creature: u32, item: u32, slot: i32, set: i32) -> Option<i32> {
         let mask = self.base_column(item, "EquippableSlots");
         let active = active_set(self.world, creature);
-        let slot = if slot == SLOT_INVALID {
-            // The item chooses its slot (`MoveItem`'s 0x00762C40 through `Equipment::FindLocationFor` 0x00797EC0).
-            self.find_location_for(creature, item, set)?
+        let (slot, set) = if slot == SLOT_INVALID {
+            // The item chooses its slot (`MoveItem`'s 0x00762C40 through `Equipment::FindLocationFor` 0x00797EC0), whose
+            // record carries the equipment's active set (0x00797F2B), not the set asked for.
+            self.find_location_for(creature, item)?
         } else {
             // Where bitm_base is not at hand, any slot takes it.
             if mask.is_some_and(|m| !(0..32).contains(&slot) || m & (1 << slot) == 0) {
                 return None;
             }
-            slot
+            (slot, set)
         };
         // Already there: the move is done with nothing moved (0x00762A62).
         if in_slot(self.world, creature, slot, set) == Some(item) {

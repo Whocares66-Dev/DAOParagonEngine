@@ -214,13 +214,13 @@ impl Functions<'_> {
     fn plot_destinations(&mut self, key: &str, assists: &[(String, bool)]) {
         let list = &mut self.world.interface.plot_destinations;
         for (tag, advances) in assists {
-            // The map is keyed by the wide string, compared exactly: `std::map::lower_bound` 0x006EE3E0 compares each wchar_t
+            // The map is keyed by the wide string, compared exactly (the find at 0x006F6175): `std::map::lower_bound` 0x006EE3E0 compares each wchar_t
             // (`CMP AX,[ECX]` 0x006EE448), so tags that differ in case are two entries.
             let at = list.iter().position(|(t, _)| t == tag);
             match (advances, at) {
                 (true, _) if tag.is_empty() => {}
                 (true, Some(at)) => list[at].1.push(key.to_owned()),
-                // `PlotDestinationMap::Insert` (0x006F61D4) puts the new key where the sorted map has it, so the list a rebuild
+                // `PlotDestinationMap::Insert` (the call at 0x006F61D4) puts the new key where the sorted map has it, so the list a rebuild
                 // walks (`RebuildPlotDestinations` 0x006F20E0) is in the map's key order.
                 (true, None) => {
                     let place = list.partition_point(|(t, _)| t.encode_utf16().lt(tag.encode_utf16()));

@@ -1053,7 +1053,7 @@ fn on_item_added_0x006a2ee0_tells_only_a_party_member() {
     assert_eq!(told(&mut r, stranger), 0, "a creature outside the party is not");
 }
 
-/// `CCCreature::ConsumeAmmunition` (0x006A6740): made ammunition (0x006A67A1) and an item with no `Projectile` (0x006A67D6)
+/// `CCCreature::ConsumeAmmunition` (0x006A6740): an empty slot (0x006A678E), made ammunition (0x006A67A1) and an item with no `Projectile` (0x006A67D6)
 /// are left alone, and ammunition is made only after a real one was spent and the slot is empty (0x006A6821), never over a
 /// stack with items left.
 #[test]

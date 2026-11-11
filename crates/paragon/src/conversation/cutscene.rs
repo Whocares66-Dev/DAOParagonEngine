@@ -599,9 +599,23 @@ fn snap_to_walkmesh(place: Vec3, trace: impl Fn([f32; 3], f32) -> Option<f32>) -
 /// every action's start and stop in (before, t], ascending, once each, and t where none is within 1e-4 below it. The cut's first
 /// step has no time before it. The look-at blends' ends the exe adds are not here (no actor of Paragon's has the blend: INFERRED
 /// in the core, #169).
-fn step_times(cut: &Cutscene, before: f32, t: f32) -> Vec<f32> {
+fn step_times(cut: &Cutscene, seeking: bool, before: f32, t: f32) -> Vec<f32> {
     let intervals = cut.actors.iter().flat_map(|a| &a.actions).map(|x| (x.start, x.stop));
-    rules::step_times(intervals, [], before, t)
+    // In the seek's state (5) each action that wants substeps adds the 1/30 s grid (0x007D8D8D); only a head tracking does
+    // (`ActionHeadtracking::WantsSubsteps` 0x007CD310, the player's bytes +0x118 and +0x11E being its constructor's 0).
+    let wants = seeking
+        && rules::wants_substeps(false, false)
+        && cut
+            .actors
+            .iter()
+            .flat_map(|a| &a.actions)
+            .any(|x| x.kind_type == HEADTRACKING);
+    let substeps = if wants {
+        rules::seek_substeps(before, t)
+    } else {
+        Vec::new()
+    };
+    rules::step_times(intervals, [], &substeps, before, t)
 }
 
 /// The core's quaternion from Bevy's, and back (both x, y, z, w in the game's space).
@@ -992,6 +1006,7 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
         ANIMATION => gad_update(ctx, a, n, x, t, acted),
         SHAKE => shake(ctx, a, acted, x, n, t, player),
         // ActionSnapToWalkmesh::Update (0x007DCD50): each live update, the place on the ground (the ground, where the area has one).
+        // The trace's ranges 2.0 then 100000.0 and the place moved by the snapped delta, from the `JZ` at 0x007DCD78 on.
         // (An earlier citation here, 0x007CCD50, was a typo for this address.)
         SNAP_TO_WALKMESH => {
             if let (Some(p), Some(ground)) = (acted.position, crate::movement::ground::current())
@@ -1247,7 +1262,7 @@ impl Playing {
     /// (`before`, t]: a line whose start the steps passed over, as a seek (`seek_marker`) does, never sounds.
     fn start_actions(&mut self, before: f32) {
         let t = self.clock.t;
-        let times = step_times(&self.cut, before, t);
+        let times = step_times(&self.cut, false, before, t);
         let line = self.line.is_some();
         for (a, actor) in self.cut.actors.iter().enumerate() {
             for (n, x) in actor.actions.iter().enumerate() {
@@ -1430,7 +1445,7 @@ impl Playing {
     fn step_to(&mut self, t: f32, play_all: bool) {
         let before = std::mem::replace(&mut self.stepped, t);
         // The step's own time is among them (0x007DA0F0's final rule).
-        let times = step_times(&self.cut, before, t);
+        let times = step_times(&self.cut, !play_all, before, t);
         let heights: Vec<f32> = self.actors.iter().map(|a| a.height.unwrap_or(DEFAULT_HEIGHT)).collect();
         let ctx = Ctx {
             name: &self.name,
@@ -4587,8 +4602,8 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert_eq!(step_times(&cut, f32::NEG_INFINITY, 3.0), [0.0, 1.0, 2.0, 3.0]);
-        assert_eq!(step_times(&cut, 1.0, 5.0), [2.0, 5.0]);
+        assert_eq!(step_times(&cut, false, f32::NEG_INFINITY, 3.0), [0.0, 1.0, 2.0, 3.0]);
+        assert_eq!(step_times(&cut, false, 1.0, 5.0), [2.0, 5.0]);
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         // At 0.5 only the track is live; at 1.5 both, the jump (category 10) last; at 3.0 the track has stopped.
         playing.run_to(0.5);

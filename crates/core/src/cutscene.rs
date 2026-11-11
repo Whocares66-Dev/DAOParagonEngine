@@ -157,14 +157,49 @@ pub fn covers(start: f32, stop: f32, t: f32) -> bool {
     start <= t && t < stop
 }
 
+/// The substep (1/30 s) the step-time gatherer adds in: the double at 0x00B231B8 holds the float 1/30, 0.033333335.
+const SUBSTEP: f64 = 0.033_333_335_f32 as f64;
+/// The substep grid's scale (the double 30.0 at 0x00AF7068) and the rounding half (0.5 at 0x00AE70F8) `Actor::CollectStepTimes`
+/// (0x007D8B00) starts it from: `ftol(prev * 30 + 0.5) / 30` (0x007D8D9A..0x007D8DBC).
+const SUBSTEP_RATE: f64 = 30.0;
+const SUBSTEP_ROUND: f64 = 0.5; // 0x00AE70F8
+
+/// `ActionHeadtracking::WantsSubsteps` (0x007CD310): false only where the player's byte +0x118 is set and +0x11E is clear
+/// (`CMP` at 0x007CD319 and 0x007CD322); the other actions' base answer (0x005C5E80) is false. Both bytes are written by the
+/// player's constructors alone (0x007E2844, 0x007E285E; DAOLib dev/CUTSCENES.md), so a head tracking always wants them.
+pub fn wants_substeps(player_118: bool, player_11e: bool) -> bool {
+    !(player_118 && !player_11e)
+}
+
+/// The times `Actor::CollectStepTimes` (0x007D8B00, 0x007D8D9A..0x007D8E8A) adds for one action that wants substeps while the
+/// player is seeking (state 5): from `prev` rounded to the 1/30 s grid (stepped up while still below `prev`), each time below
+/// `time`, each added to the step's times where not there already (the caller's test). The first step (no time before) has none.
+pub fn seek_substeps(prev: f32, time: f32) -> Vec<f32> {
+    let mut out = Vec::new();
+    if !prev.is_finite() {
+        return out;
+    }
+    let mut t = ((f64::from(prev) * SUBSTEP_RATE + SUBSTEP_ROUND).trunc() / SUBSTEP_RATE) as f32;
+    while t < prev {
+        t = (f64::from(t) + SUBSTEP) as f32;
+    }
+    while t < time {
+        out.push(t);
+        t = (f64::from(t) + SUBSTEP) as f32;
+    }
+    out
+}
+
 /// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0 over `Actor::CollectStepTimes` 0x007D8B00):
 /// each action's start and stop that lies in (`before`, `t`], once each in the order met, then the `extra` times (an actor's
 /// look-at blend ending, `+0x4D8 + +0x4D0` while it has a pose and a positive blend: INFERRED which), the whole sorted
 /// ascending, and `t` itself added when there is none or the last is more than 1e-4 below it. `intervals` are the actions'
-/// (start, stop). Not ported: the 1/30 s substeps a head-tracking action gets while the player is seeking (state 5).
+/// (start, stop). `substeps` are the 1/30 s times a seeking step's head-tracking actions add ([`seek_substeps`]), kept as they come, not
+/// limited to the window or sorted before the sort here (0x007D8DF0..0x007D8E8A push them without the window's test).
 pub fn step_times(
     intervals: impl IntoIterator<Item = (f32, f32)>,
     extra: impl IntoIterator<Item = f32>,
+    substeps: &[f32],
     before: f32,
     t: f32,
 ) -> Vec<f32> {
@@ -179,6 +214,11 @@ pub fn step_times(
         add(stop);
     }
     extra.into_iter().for_each(&mut add);
+    for &x in substeps {
+        if !times.contains(&x) {
+            times.push(x);
+        }
+    }
     times.sort_by(f32::total_cmp);
     if times.last().is_none_or(|&last| last + 0.0001 < t) {
         times.push(t);
@@ -1041,19 +1081,32 @@ mod tests {
     fn intervals_and_steps() {
         assert!(live(1.0, 2.0, 2.00005) && !live(1.0, 2.0, 2.01));
         assert!(covers(1.0, 2.0, 1.0) && !covers(1.0, 2.0, 2.0));
-        let times = step_times([(0.0, 1.0), (1.0, 1.0), (0.5, 3.0)], [], 0.0, 1.0);
+        let times = step_times([(0.0, 1.0), (1.0, 1.0), (0.5, 3.0)], [], &[], 0.0, 1.0);
         assert_eq!(
             times,
             [0.5, 1.0],
             "a start equal to a stop is once; the time itself ends the list"
         );
         assert_eq!(
-            step_times([], [], 0.0, 0.2),
+            step_times([], [], &[], 0.0, 0.2),
             [0.2],
             "a step with nothing in it still lands on its time"
         );
-        assert_eq!(step_times([(0.1, 0.5)], [], 0.0, 0.3), [0.1, 0.3]);
+        assert_eq!(step_times([(0.1, 0.5)], [], &[], 0.0, 0.3), [0.1, 0.3]);
         assert_eq!(frame_time(0.02, 30.0), 1.0 / 30.0);
+    }
+
+    /// `Actor::CollectStepTimes` (0x007D8B00) and `ActionHeadtracking::WantsSubsteps` (0x007CD310): a seeking step's head
+    /// tracking adds the 1/30 s grid.
+    #[test]
+    fn collect_step_times_0x007d8b00_adds_the_seek_substeps_of_a_head_tracking() {
+        // 0x007D8B00's seek substeps: the 1/30 s grid from the rounded `prev` up to below `t`.
+        let sub = seek_substeps(0.1, 0.2);
+        assert_eq!(sub.len(), 3, "{sub:?}");
+        assert!((sub[0] - 0.1).abs() < 1e-6 && (sub[2] - 0.1667).abs() < 1e-3);
+        assert!(seek_substeps(f32::NEG_INFINITY, 1.0).is_empty());
+        assert!(wants_substeps(false, false) && wants_substeps(true, true));
+        assert!(!wants_substeps(true, false), "0x007CD329");
     }
 
     /// A linear curve's slope is its rise over its span, a step's is zero, and a curve is flat outside its span's ends.

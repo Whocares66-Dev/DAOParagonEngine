@@ -430,11 +430,9 @@ mod tests {
             update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         }
         assert!(w.get(lasting).unwrap().effects.is_empty(), "aged at its turn");
-        let spent = w.get(spent).unwrap();
-        assert!(
-            spent.destroy_at.is_some() && spent.effects.len() == 1,
-            "destroyed, its effects not aged"
-        );
+        // Its destroy comes due with its owner gone (neither an area nor an object), so the handler goes on to
+        // `CCObject::EventHandler` and the area of effect is destroyed (0x007E4AAA), its effects not aged first.
+        assert!(w.get(spent).is_none(), "destroyed, its effects not aged");
     }
 
     /// The order is the slice's lists, never a hash map's: the same world updates its creatures in the same order every run.

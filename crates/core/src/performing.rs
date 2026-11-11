@@ -480,23 +480,27 @@ pub fn run_flag(command: &CommandData) -> bool {
     }
 }
 
+/// The limit the walk's start gives `IsLongPath` (0x00A62E00), in metres.
+const LONG_PATH_LIMIT: f32 = 2.0;
+
 /// #277: whether a walk runs, as the move update decides it when it starts the walk on a new path
 /// (`CSSubActionHandler::MoveUpdate` 0x007A9130, at 0x007A9370..0x007A93D0): `SetMoving(run)` (0x00A639C0: movement
 /// state 2, run, else 1, walk) with run = (the sub-action's flag 1, or the creature's combat state, the first dword of
-/// its combat data +0xC60, non-zero) and its byte +0xB25 clear and the path long ([`long_way`] with 2.0). In combat the
+/// its combat data +0xC60, non-zero) and its byte +0xB25 clear and the path long ([`is_long_path`] with 2.0). In combat the
 /// speed is the combat one whichever (`Mover::GetSpeed` 0x00A63120 takes Game_CbtSpeed for states 1 and 2 once the
 /// combat trees are on, 0x00A631D0 from 0x006A7F30), which the stance's walk and run both are here.
+/// `start` and `goal` are the walk's ends the path holds (`MovementPath::SetStart`, `SetGoal`).
 /// Byte +0xB25 is the controller's +0xF5, written only by its constructor, so it never blocks a run (DAOLib dc0d73b).
-pub fn runs<P: Copy + Into<[f32; 3]>>(flag: bool, fighting: bool, path: &[P]) -> bool {
-    (flag || fighting) && long_way(path, 2.0)
+pub fn runs<P: Copy + Into<[f32; 3]>>(flag: bool, fighting: bool, start: [f32; 3], goal: [f32; 3], path: &[P]) -> bool {
+    (flag || fighting) && is_long_path(start, goal, path, LONG_PATH_LIMIT)
 }
 
-/// The walk-or-run length test, 0x00A62E00(limit) (the creature's MovementPath at [creature+0xA40], ID 33580; DAOLib PATHFINDING.md), on a path whose first point is where
-/// the walk starts (INFERRED: the engine's path holds its start as Paragon's does, `walker.next` being 1): 5 points or
-/// more is long; under 2 is not; else the start (MovementPath +0x60, `SetStart` 0x00A62990) more
-/// than `limit` from the goal (+0x30, `SetGoal` 0x00A629C0) on the ground, or the squares of the legs' ground lengths
-/// summed past limit squared (sic: the squares summed, 0x00A62EA8..0x00A62F16), each leg added and tested in turn.
-pub fn long_way<P: Copy + Into<[f32; 3]>>(path: &[P], limit: f32) -> bool {
+/// `MovementPath::IsLongPath` (0x00A62E00, `limit`; the creature's MovementPath at [creature+0xA40], ID 33580; DAOLib
+/// PATHFINDING.md): 5 waypoints or more is long; under 2 is not; else the path's stored start (+0x60, `SetStart` 0x00A62990, the walk's own start) more than `limit` from its stored goal (+0x30, `SetGoal` 0x00A629C0)
+/// on the ground (`MOVAPS` of +0x60 and +0x30 at 0x00A62E50, not the first and last waypoints), or the squares of
+/// the waypoint legs' ground lengths summed past limit squared (sic: the squares summed, 0x00A62EA8..0x00A62F16), each leg
+/// added and tested in turn.
+pub fn is_long_path<P: Copy + Into<[f32; 3]>>(start: [f32; 3], goal: [f32; 3], path: &[P], limit: f32) -> bool {
     let n = path.len();
     if n >= 5 {
         return true;
@@ -504,17 +508,17 @@ pub fn long_way<P: Copy + Into<[f32; 3]>>(path: &[P], limit: f32) -> bool {
     if n < 2 {
         return false;
     }
-    let flat = |a: P, b: P| {
-        let (a, b): ([f32; 3], [f32; 3]) = (a.into(), b.into());
-        (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)
+    let flat = |a: [f32; 3], b: [f32; 3]| {
+        let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
+        dx * dx + dy * dy
     };
     let limit = limit * limit;
-    if flat(path[0], path[n - 1]) > limit {
+    if flat(start, goal) > limit {
         return true;
     }
     let mut sum = 0.0;
     for leg in path.windows(2) {
-        sum += flat(leg[0], leg[1]);
+        sum += flat(leg[0].into(), leg[1].into());
         if sum > limit {
             return true;
         }
@@ -927,7 +931,7 @@ pub fn drop_undrawn_blend_trees(world: &mut World, drawn: &HashSet<u32>) {
     }
 }
 
-/// #277: which walks run (`run_flag`, `runs`, `long_way`: the move update 0x007A9130 and 0x00A62E00).
+/// #277: which walks run (`run_flag`, `runs`, `is_long_path`: the move update and 0x00A62E00).
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1050,32 +1054,54 @@ mod tests {
     }
 
     #[test]
-    fn a_long_way_is_five_points_or_more_than_two_metres() {
-        assert!(!long_way(&line(&[(0.0, 0.0)]), 2.0));
+    fn is_long_path_0x00a62e00_is_five_points_or_the_stored_ends_or_the_squared_legs_past_the_limit() {
+        let long = |p: &[[f32; 3]]| {
+            let (start, goal) = (
+                p.first().copied().unwrap_or_default(),
+                p.last().copied().unwrap_or_default(),
+            );
+            is_long_path(start, goal, p, 2.0)
+        };
+        assert!(!long(&line(&[(0.0, 0.0)])));
         // Two points: the start more than 2 m from the goal.
-        assert!(long_way(&line(&[(0.0, 0.0), (2.1, 0.0)]), 2.0));
-        assert!(!long_way(&line(&[(0.0, 0.0), (1.9, 0.0)]), 2.0));
+        assert!(long(&line(&[(0.0, 0.0), (2.1, 0.0)])));
+        assert!(!long(&line(&[(0.0, 0.0), (1.9, 0.0)])));
         // Height does not count.
-        assert!(!long_way(&[[0.0; 3], [1.9, 0.0, 5.0]], 2.0));
+        assert!(!long(&[[0.0; 3], [1.9, 0.0, 5.0]]));
         // Five points, however short.
-        assert!(long_way(
-            &line(&[(0.0, 0.0), (0.1, 0.0), (0.2, 0.0), (0.3, 0.0), (0.4, 0.0)]),
+        assert!(long(&line(&[
+            (0.0, 0.0),
+            (0.1, 0.0),
+            (0.2, 0.0),
+            (0.3, 0.0),
+            (0.4, 0.0)
+        ])));
+        // The goal near the start, the legs' squares summed past 4: 1.5^2 * 2 = 4.5.
+        assert!(long(&line(&[(0.0, 0.0), (1.5, 0.0), (0.0, 0.1)])));
+        // Their lengths summed are 2.4 m, past 2, but their squares 1.44 + 1.44 = 2.88, under 4: not long (sic).
+        assert!(!long(&line(&[(0.0, 0.0), (1.2, 0.0), (0.0, 0.0)])));
+        // The first test reads the stored start and goal (0x00A62E50), not the waypoints' ends: ends 2.1 m apart, legs'
+        // squares 1.44 + 0.81 = 2.25 under 4.
+        let bent = line(&[(0.0, 0.0), (1.2, 0.0), (2.1, 0.0)]);
+        assert!(long(&bent));
+        assert!(!is_long_path([0.0; 3], [0.5, 0.0, 0.0], &bent, 2.0));
+        assert!(is_long_path(
+            [0.0; 3],
+            [2.5, 0.0, 0.0],
+            &line(&[(0.0, 0.0), (1.0, 0.0)]),
             2.0
         ));
-        // The goal near the start, the legs' squares summed past 4: 1.5^2 * 2 = 4.5.
-        assert!(long_way(&line(&[(0.0, 0.0), (1.5, 0.0), (0.0, 0.1)]), 2.0));
-        // Their lengths summed are 2.4 m, past 2, but their squares 1.44 + 1.44 = 2.88, under 4: not long (sic).
-        assert!(!long_way(&line(&[(0.0, 0.0), (1.2, 0.0), (0.0, 0.0)]), 2.0));
     }
 
     #[test]
     fn a_walk_runs_on_its_flag_or_in_combat_when_long() {
         let far = line(&[(0.0, 0.0), (10.0, 0.0)]);
         let near = line(&[(0.0, 0.0), (1.0, 0.0)]);
-        assert!(runs(true, false, &far));
-        assert!(runs(false, true, &far));
-        assert!(!runs(false, false, &far));
-        assert!(!runs(true, true, &near));
+        let (o, to) = ([0.0; 3], [10.0, 0.0, 0.0]);
+        assert!(runs(true, false, o, to, &far));
+        assert!(runs(false, true, o, to, &far));
+        assert!(!runs(false, false, o, to, &far));
+        assert!(!runs(true, true, o, [1.0, 0.0, 0.0], &near));
     }
 
     /// Vanilla's quick draw (anim_combat 177, a 1.1333 s clip) ended its command 0.93 s after its start (Eluvian, Lyna, the

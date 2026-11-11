@@ -2315,14 +2315,29 @@ fn an_item_choosing_its_slot_takes_the_first_fitting_one_and_passes_irremovables
     let (a, b, two) = (made(&mut w, 300), made(&mut w, 300), made(&mut w, 301));
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    assert_eq!(f.find_location_for(c, a, -1), Some(SLOT_MAIN));
+    assert_eq!(f.find_location_for(c, a), Some((SLOT_MAIN, 0)));
     assert!(f.equip(c, a, SLOT_INVALID, -1));
     // The main hand holds a removable item: it is still the first slot that fits.
-    assert_eq!(f.find_location_for(c, b, -1), Some(SLOT_MAIN));
+    assert_eq!(f.find_location_for(c, b), Some((SLOT_MAIN, 0)));
     f.item_mut(a).unwrap().irremovable = true;
-    assert_eq!(f.find_location_for(c, b, -1), Some(SLOT_OFFHAND));
+    assert_eq!(f.find_location_for(c, b), Some((SLOT_OFFHAND, 0)));
     assert!(f.equip(c, b, SLOT_INVALID, -1));
-    assert_eq!(f.find_location_for(c, two, -1), None, "the main hand is irremovable");
+    assert_eq!(f.find_location_for(c, two), None, "the main hand is irremovable");
+}
+
+/// `Equipment::FindLocationFor` (0x00797EC0): the record it answers carries the equipment's active set (0x00797F2B), so an
+/// item that chooses its slot while another set is asked for goes into the active set.
+#[test]
+fn find_location_for_0x00797ec0_answers_the_active_set() {
+    let mut data = Tables::new();
+    data.ints.insert((BITM_BASE, "equippableslots".into(), 300), 3);
+    let (mut w, c) = rigged(&data);
+    let a = made(&mut w, 300);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, a, SLOT_INVALID, 1));
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&a));
+    assert!(f.world.get(c).unwrap().weapon_sets.is_empty());
 }
 
 /// `CCCreature::OnItemRemoved` (0x006A2FA0): the holder's override of the base call that raises INVENTORY_REMOVED sets the

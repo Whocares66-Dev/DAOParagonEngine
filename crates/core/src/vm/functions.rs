@@ -374,14 +374,14 @@ impl Host for Functions<'_> {
             HIGHLIGHT_GUI_ELEMENT if args <= 1 => Some(Value::Int(0)),
             // GETITEMINEQUIPSLOT 0x00669C70: the set is popped for 3 or more arguments alone (`00669CB2 CMP argc,0x3`, `00669CBB JL`), else -1.
             GET_ITEM_IN_EQUIP_SLOT if args < 3 => Some(Value::Int(-1)),
-            // CHARGEN_CLEARABILITYLIST 0x0066A0D0: the kind is popped for more than 1 argument alone (`0066A106
-            // CMP argc,1 / JLE`), else 0.
+            // CHARGEN_CLEARABILITYLIST 0x0066A0D0: the kind is popped for more than 1 argument alone (`CMP argc,1 / JLE`
+            // at 0x0066A106), else 0.
             CHARGEN_CLEAR_ABILITY_LIST if args <= 1 => Some(Value::Int(0)),
             // SETCOOLDOWN 0x0066A150 (COMMAND_SETCOOLDOWN 194): the tag is popped for 4 or more arguments alone, else it is
-            // the empty string (`0066a1e6 CMP argc,4 / JL`).
+            // the empty string (`CMP argc,4 / JL` at 0x0066A1E6).
             COMMAND_SETCOOLDOWN if args < 4 => Some(Value::String(Arc::from(""))),
             // GETREMAININGCOOLDOWN 0x0066A280 (COMMAND_GETREMAININGCOOLDOWN 195): the tag for 3 or more arguments alone
-            // (`0066a2fc CMP argc,3 / JL`).
+            // (`CMP argc,3 / JL` at 0x0066A2FC).
             COMMAND_GETREMAININGCOOLDOWN if args < 3 => Some(Value::String(Arc::from(""))),
             // SETWORLDMAPLOCATIONSTATUS 0x0066DC90 (COMMAND_SETWORLDMAPLOCATIONSTATUS 753): the suppress-flash flag for more
             // than 2 arguments alone, else FALSE (`0066dcd2 CMP argc,2 / JLE`).

@@ -918,9 +918,11 @@ pub fn world_from_save(
             last_pin_clicked: save.campaign.world_map_last_pin,
         },
     );
+    // The destinations (field 0x4081, one `AddPlotDestination` per tag and GUID, 0x006F7F2D) and the story so far (0x4084 and
+    // 0x407F, the records restored at 0x006F8045), as saved.
     world.interface.plot_destinations = save.campaign.plot_destinations.clone();
     world.journal.conversations = save.campaign.journal_conversations.clone();
-    // The active (marked) quest, made active after the quest lists as the engine's load does (0x006F81F5) if it is still
+    // The active (marked) quest, made active after the quest lists as the engine's load does (the `SetActivePlot` call at 0x006F81F5) if it is still
     // among the active ones, else none (lib-agent-2's reading; DAOLib dev/SAVES.md).
     let marked = &save.campaign.journal_marked;
     world.journal.marked = if world
