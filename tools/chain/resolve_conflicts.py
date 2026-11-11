@@ -147,8 +147,45 @@ if a.dry_run:
     print(prompt)
     sys.exit(0)
 
+def settled():
+    """Whether the files are merged whatever the answer said: no markers left, and everything outside the original
+    conflict blocks byte-identical (so only the blocks changed). Then they are staged."""
+    for f in unmerged:
+        now = open(os.path.join(WT, f), encoding="utf-8", newline="").read()
+        if re.search(r"^(<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)", now, re.M):
+            return False
+        at = 0
+        for k, part in enumerate(BLOCK.split(texts[f])[::4]):  # the text between blocks (split keeps 3 groups)
+            if k == 0:
+                if not now.startswith(part):
+                    return False
+                at = len(part)
+                continue
+            found = now.find(part, at)
+            if found < 0:
+                return False
+            at = found + len(part)
+        if not now.endswith(BLOCK.split(texts[f])[-1]):
+            return False
+    for f in unmerged:
+        git("add", f)
+    return True
+
+
+def fail(why):
+    if settled():
+        line = "conflict in %s resolved (by the files, the answer said: %s)" % (", ".join(unmerged), why)
+        if a.note:
+            open(a.note, "w", encoding="utf-8").write(line + "\n")
+        print("RESOLVED:", line)
+        sys.exit(0)
+    print("UNRESOLVED:", why)
+    sys.exit(1)
+
+
 cmd = [a.claude, "-p", "--output-format", "json", "--model", a.model, "--max-turns", str(a.max_turns),
-       "--append-system-prompt", SYSTEM, "--json-schema", json.dumps(SCHEMA), "--allowedTools", "Read", "Grep", "Glob"]
+       "--append-system-prompt", SYSTEM, "--json-schema", json.dumps(SCHEMA), "--allowedTools", "Read", "Grep", "Glob",
+       "--disallowedTools", "Edit", "Write", "NotebookEdit", "Bash"]
 p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=WT,
                    timeout=3600)
 try:
@@ -157,16 +194,13 @@ try:
     if isinstance(ans, str):
         ans = json.loads(ans)
 except Exception:
-    print("no answer from the agent:", (p.stderr or p.stdout)[-400:])
-    sys.exit(1)
+    fail("no answer from the agent: " + (p.stderr or p.stdout)[-400:])
 if not ans.get("resolved"):
-    print("UNRESOLVED:", ans.get("why", ""))
-    sys.exit(1)
+    fail(ans.get("why", ""))
 given = {(x["file"], x["index"]): x["text"] for x in ans.get("blocks", [])}
 missing = [(b["file"], b["index"]) for b in blocks if (b["file"], b["index"]) not in given]
 if missing:
-    print("UNRESOLVED: the answer left blocks out:", missing)
-    sys.exit(1)
+    fail("the answer left blocks out: %s" % missing)
 for f in unmerged:
     i = [-1]
 
@@ -178,8 +212,7 @@ for f in unmerged:
 
     new = BLOCK.sub(splice, texts[f])
     if re.search(r"^(<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)", new, re.M):
-        print("UNRESOLVED: markers left in", f)
-        sys.exit(1)
+        fail("markers left in " + f)
     texts[f] = new
 for f in unmerged:
     path = os.path.join(WT, f)
