@@ -37,6 +37,9 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     python "$CHAIN/check_readings.py" . "$base" "$(git write-tree)" --list "$log/no-readings.txt" > "$log/readings.log" 2>&1
     local rc=$?; say "readings ($(head -1 "$log/readings.log"))" $rc
     [ $rc = 0 ] || sed -n 2,15p "$log/readings.log"
+    python "$CHAIN/removed_citations.py" "$log/patch.diff" > "$log/removed.log" 2>&1
+    rc=$?; say "no citation removed" $rc
+    [ $rc = 0 ] || head -8 "$log/removed.log"
     # The checks above take seconds; a failure there never costs the build below.
     if [ $fail != 0 ]; then echo "(core clippy and tests not run: fix the above first)"; return; fi
     pwsh -NoProfile -Command ".\\tools\\build.ps1 clippy -p paragon-core --all-targets '--' -D warnings" > "$log/clippy.log" 2>&1
@@ -52,15 +55,26 @@ gate_one() {  # <commit>...: one gate over these commits
     fetch
     git checkout -q -f -B integrate origin/master
     for c in "$@"; do
-        if ! git cherry-pick "$c" >/dev/null 2>&1; then
-            others=$(git diff --name-only --diff-filter=U | grep -v '^dev/ledger_notes.csv$')
-            if [ -n "$others" ]; then
-                echo "SKIPPED $c (conflict: $(echo $others | tr '\n' ' '))"
+        # diff3: every conflict carries its base, so a resolution can tell an append from an edit.
+        if ! git -c merge.conflictStyle=diff3 cherry-pick "$c" >/dev/null 2>&1; then
+            unmerged=$(git diff --name-only --diff-filter=U)
+            rm -f scratch/resolve-note.txt
+            if python "$CHAIN/resolve_appends.py" $unmerged; then  # both sides only added (an empty base)
+                echo "resolved pure appends in $c: $(echo $unmerged | tr '\n' ' ')"
+            elif python "$CHAIN/resolve_conflicts.py" . --note scratch/resolve-note.txt; then  # one agent, inside the markers
+                echo "resolved by the agent in $c: $(cat scratch/resolve-note.txt)"
+            else
+                echo "SKIPPED $c (conflict: $(echo $unmerged | tr '\n' ' '))"
                 git cherry-pick --abort
                 continue
             fi
-            python "$CHAIN/chain.py" notes dev/ledger_notes.csv && git add dev/ledger_notes.csv
             GIT_EDITOR=true git -c core.autocrlf=true cherry-pick --continue >/dev/null 2>&1 || { echo "SKIPPED $c (continue failed)"; git cherry-pick --abort; continue; }
+            if [ -s scratch/resolve-note.txt ]; then  # the resolution on the record, above the commit's own trailers
+                git log -1 --format=%B | awk -v note="$(cat scratch/resolve-note.txt)" '
+                    /^(Co-Authored-By|Claude-Session):/ && !done { print note; print ""; done = 1 } { print }
+                    END { if (!done) { print ""; print note } }' > scratch/msg.txt
+                git -c core.autocrlf=true commit -q --amend -F scratch/msg.txt 2>/dev/null
+            fi
         fi
         echo "picked $c"
     done
@@ -106,6 +120,11 @@ check)
     git reset -q
     [ $fail = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
     exit $fail ;;
+once)
+    # One gate over these commits, now, with no queue: for a runner that keeps its own queue.
+    shift
+    [ $# -gt 0 ] || { echo "usage: gate.sh once <commit>..."; exit 2; }
+    gate_one "$@" ;;
 push)
     shift
     [ $# -gt 0 ] || { echo "usage: gate.sh push <commit>..."; exit 2; }
