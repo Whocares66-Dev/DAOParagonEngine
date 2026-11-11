@@ -742,7 +742,7 @@ impl crate::world::Journal {
     }
 
     /// `Journal::FindEntryIndexByName` (0x006EB9B0): the first entry whose name text (the LocString at +0x80) is the one
-    /// given. `LocString::operator==` (0x004D1F00) is the string ids being equal (both set, neither a literal text, +0x26 clear) with the
+    /// given. `LocString::operator==` is the string ids being equal (both set, neither a literal text, +0x26 clear) with the
     /// byte +0x24 alike, and the texts being equal otherwise (literal or unset ids, +0x24 alike); the host keeps ids alone.
     pub fn find_entry_index_by_name(list: &[crate::world::JournalEntry], name: u32) -> Option<usize> {
         list.iter().position(|e| e.title == Some(name))

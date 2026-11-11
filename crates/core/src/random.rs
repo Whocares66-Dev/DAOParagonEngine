@@ -19,14 +19,17 @@ const WORDS_LAUNCH: [u32; 4] = [0x1745_D12D, 0x2492_48ED, 0x3333_32F9, 0x383E_F9
 /// +0x50): the mask is `!0 << (32 - k)` and the right shift `k - s` (`RandomGenerator::Seed`, 0x004E70F0).
 const COMPONENTS: [(u32, u32, u32); 4] = [(31, 6, 20), (29, 2, 12), (28, 13, 7), (25, 3, 15)];
 
-/// The MSVC generator's multiplier and increment, as 0x00A62AEB and 0x00A62AF1 write them.
+/// The MSVC generator's multiplier (`IMUL EAX, EAX, 0x343fd` at 0x00A62AEB in `MovementPath::RandomWaitMs` 0x00A62AE0).
 const LCG_MULTIPLIER: u32 = 0x343FD;
+/// Its increment (`ADD EAX, 0x269ec3` at 0x00A62AF1 in `MovementPath::RandomWaitMs` 0x00A62AE0).
 const LCG_INCREMENT: u32 = 0x0026_9EC3;
-/// The bits of the state that are drawn (0x00A62B02 `SHR EAX, 0x10`, 0x00A62B05 `AND EAX, 0x7FFF`).
+/// The bits drawn (`SHR EAX, 0x10` at 0x00A62B02 in `MovementPath::RandomWaitMs` 0x00A62AE0).
 const LCG_SHIFT: u32 = 16;
+/// The mask of the drawn bits (`AND EAX, 0x7fff` at 0x00A62B05 in `MovementPath::RandomWaitMs` 0x00A62AE0).
 const LCG_MASK: u32 = 0x7FFF;
-/// The in-the-way wait's bounds in ms (`s_randomWaitMinMs` 0x00C1CEC4, `s_randomWaitMaxMs` 0x00C1CEC8), initialised data.
+/// The wait's lower bound in ms (`s_randomWaitMinMs` 0x00C1CEC4, read at 0x00A62AE5 in `MovementPath::RandomWaitMs` 0x00A62AE0), data of 200.
 const WAIT_MIN_MS: u32 = 200;
+/// The wait's upper bound in ms (`s_randomWaitMaxMs` 0x00C1CEC8, read at 0x00A62AFC in `MovementPath::RandomWaitMs` 0x00A62AE0), data of 400.
 const WAIT_MAX_MS: u32 = 400;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

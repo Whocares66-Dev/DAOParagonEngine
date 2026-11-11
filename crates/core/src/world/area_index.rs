@@ -62,7 +62,7 @@ pub struct Spatial {
 /// side's, else steps outward; once a side has ended it only steps outward on the other), the index itself never visited. An
 /// offset below the list's start ends the left side and goes to the same offset to the right (0x00684ED9), one past its end ends
 /// the right side and goes to the same to the left (0x00684F01); an object already in the result is skipped (`VectorContains`
-/// 0x008663A0 on it, 0x00684F33), one that does not exist or is not of a wanted kind (bit `kind - 1` of the mask) is stepped
+/// on it, 0x00684F33), one that does not exist or is not of a wanted kind (bit `kind - 1` of the mask) is stepped
 /// past. Of a wanted object, once `count` are held and its X offset squared is above the `count`th's squared distance, its
 /// side ends (the object is still inserted, so more than `count` can come back), and it is inserted by its squared distance in
 /// three axes, after those at the same distance.

@@ -326,7 +326,7 @@ const CHARGEN_CLEAR_ABILITY_LIST: u16 = 320;
 
 /// script command 861, SetPlotActionCooldown (0x00665B20, registered at `00679472 PUSH 0x35d`).
 const COMMAND_SETPLOTACTIONCOOLDOWN: u16 = 861;
-/// The argument count from which its handler pops the script name (`00665bbd CMP argc,5 / JL`).
+/// The argument count from which its handler 0x00665B20 pops the script name (`00665bbd CMP argc,5 / JL`, 5).
 const PLOT_ACTION_COOLDOWN_SCRIPT_ARGS: u8 = 5;
 
 impl Host for Functions<'_> {
