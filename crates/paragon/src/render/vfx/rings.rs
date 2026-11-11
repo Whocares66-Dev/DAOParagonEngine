@@ -64,8 +64,8 @@ pub(crate) struct SelectionRing {
 /// no: `GameModeCombat`'s answers yes (0x004137C0); `GameModeExplore`'s (0x0070B540) yes in combat (its +0x5C 1), or
 /// with the explore camera in the tactical view (`CameraControllerExplore` slot 0x3C, 0x0076EF50: its +0x90, the view
 /// flag zc < 0.5, CAMERA.md), or with input state 0x3A held; every other mode's (dialog, cutscene, GUI, ...) is the
-/// base's no (0x005C5E80). Input state 0x3A is `RadialPartySelectMode`, read from [`crate::input::Inputs`]. Not read: that the cursor's creature (the glow's hover) is the global 0x00C06798 the target marker keeps; that
-/// `IsHostile` is hostility to the creature controlled (the setter's test 0x0064B9A0, not read whole). The engine
+/// base's no (0x005C5E80). Input state 0x3A is `RadialPartySelectMode`, read from [`crate::input::Inputs`]. The cursor's creature is the glow's hover (the global 0x00C06798 the target marker keeps) and
+/// `IsHostile` is hostility to the creature controlled (the setter's test 0x0064B9A0). The engine
 /// re-chooses only when a caller asks (below), and `SetLocation` places the held row again after a move (0x006B6DE3, core's
 /// `selection_ring::set_location`, asked by `World::located`). The slot 0x1D0 is `CCCreature::IsDead` (0x006A3660: no stats, or
 /// the health at slot 0x120 below 1).
