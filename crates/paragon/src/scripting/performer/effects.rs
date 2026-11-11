@@ -211,7 +211,9 @@ pub(in crate::scripting) fn effect_poses(
         if let Some(pose) = performer.pose.as_mut() {
             raise_pose_impacts(&mut world.0, &data, object.0, pose, now);
         }
-        let top = top_effect(&world.0, object.0);
+        // The effect command's top effect, as `CSSubActionHandler::ExecuteEffect` (0x007AAC10) fills its cast record
+        // from it.
+        let top = top_effect(&world.0, object.0); // CALL FillCastRecordFromEffect at 0x007AB171
         let shown = performer.pose.as_ref().map(|p| (p.kind, p.row, p.step_end, p.ending));
         match (top, shown) {
             // The same effect still tops: a one-shot's step ends and its TransitionTo takes over.
