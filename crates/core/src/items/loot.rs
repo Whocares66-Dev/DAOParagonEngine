@@ -588,6 +588,21 @@ mod tests {
         assert_eq!(s.world.queue_len(), queued + 1);
     }
 
+    /// `CCItem::CanStack` (0x00755CB0) has no identity test: a stack under its maximum says yes to itself, and the walk of
+    /// `ItemLocation::Add` (0x00762240) is what skips the item's own cell, so a stack in the pack is never merged onto itself.
+    #[test]
+    fn can_stack_0x00755cb0_has_no_identity_test_and_add_skips_the_items_own_cell() {
+        let mut s = scene();
+        let hero = s.hero;
+        let base = s.give(hero, "arrows", 1);
+        // Under its maximum, as a stack that can take more is.
+        let held = s.with(|f| f.max_stack(base)).0 - 1;
+        s.world.get_mut(base).unwrap().item.as_mut().unwrap().stack = held;
+        assert_eq!(s.with(|f| f.find_location_for_or_invalid(hero, base)).0, Some(base));
+        assert!(!s.with(|f| f.merge_onto_stacks(hero, base)).0);
+        assert_eq!(s.world.get(base).unwrap().item.as_ref().unwrap().stack, held);
+    }
+
     #[test]
     fn stacks_merge_only_when_can_stack_says_so() {
         let mut s = scene();
@@ -600,10 +615,10 @@ mod tests {
             let holder = s.world.add(ObjectType::Placeable, "h", "h", area, [0.0; 3]);
             let item = s.give(holder, "arrows", 5);
             change(s.world.get_mut(item).unwrap());
-            s.with(|f| f.stack_for(hero, item)).0
+            s.with(|f| f.find_location_for_or_invalid(hero, item)).0
         };
         // The same tag, material, ability, trade state, flags and properties: it merges (the resref is not compared).
-        assert_eq!(s.with(|f| f.stack_for(hero, alike)).0, Some(base));
+        assert_eq!(s.with(|f| f.find_location_for_or_invalid(hero, alike)).0, Some(base));
         // A different tag (the compare is case-sensitive), material, ability, trade state or property list: it does not.
         assert_eq!(other(&mut s, &|o| o.tag = "ARROWS".into()), None);
         assert_eq!(other(&mut s, &|o| o.item.as_mut().unwrap().material = 3), None);

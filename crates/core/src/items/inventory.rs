@@ -581,25 +581,33 @@ impl Functions<'_> {
         self.item(item).is_some_and(|i| !i.plot && i.base_item != COPPER)
     }
 
-    /// The stack in `to`'s backpack an item merges onto (`FindLocationFor`, 0x00761340, through
-    /// `Backpack`'s 0x007CA5E0): the first for which `CanStack` (0x00755CB0, `this` the stack there) says yes: both
-    /// stack (0x00753C60), the arriving item's size is below its base item's maximum (0x00753070, table 6's column
-    /// 0x39974122: that it is `StackSize` is [I]), and 0x00755A70 finds them alike: the tag (+0xB8, an ordinal,
+    /// `ItemLocation::FindLocationForOrInvalid` (0x00761340, through `ListItemLocation::FindLocationFor` 0x007CA5E0 for
+    /// the backpack): the stack in `to`'s backpack an item merges onto, None for the invalid location: the first for which `CanStack` (0x00755CB0, see `can_stack`) says yes, the item's own
+    /// entry not excluded. `CanAdd` (0x007CA890) takes the entry at the location its caller gives rather than walking
+    /// the list; the exe checks the entry at the location its caller passes; this walks every stack, as before. 0x00755A70 finds them alike: the tag (+0xB8, an ordinal,
     /// case-sensitive wstring compare), MaterialType (+0x4FC), the ability (+0x660), the trade state (+0x5C0), +0x5E0
     /// (damaged), +0x640 (indestructible), +0x630 (irremovable) and the property lists (+0x680, +0x69C: the same size,
     /// each id in the other with the same power). The template resref and the base item are not compared (the tag stands
     /// for them).
-    pub(crate) fn stack_for(&self, to: u32, item: u32) -> Option<u32> {
+    pub(crate) fn find_location_for_or_invalid(&self, to: u32, item: u32) -> Option<u32> {
+        // `FindLocationFor` calls CanStack with `this` the arriving item and the argument the stack in the list
+        // (0x007CA618: ECX = the item, the entry pushed; 0x007CA61A), so the room test is on the stack there; no entry
+        // is excluded (an in-pack item answers for itself, as it does in `CanAdd`, 0x007CA900).
         self.world
             .backpack(to)
             .iter()
             .copied()
-            .find(|&e| self.can_stack(e, item))
+            .find(|&e| self.can_stack(item, e))
     }
 
-    /// `CCItem::CanStack` (0x00755CB0): whether the stack `onto` takes `item` ([`Self::stack_for`] says on what).
-    fn can_stack(&self, onto: u32, item: u32) -> bool {
-        if onto == item || !self.stacks(item) || !self.stacks(onto) {
+    /// `CCItem::CanStack` (0x00755CB0) on `this` with `arg`: both stack (0x00753C60), `arg`'s size is below its base
+    /// item's maximum (0x00753070, table 6's column 0x39974122: that it is `StackSize` is [I]), and `this` finds them
+    /// alike (CanMergeWith 0x00755A70, [`Self::find_location_for`] says on what). It has no test of `this == arg`. `MergeStack`
+    /// (0x00755D10) calls it with `this` the stack in place and `arg` the arriving item; `FindLocationFor`
+    /// (0x007CA5E0) and `CanAdd` (0x007CA890) with `this` the arriving item and `arg` the stack in place.
+    fn can_stack(&self, this: u32, arg: u32) -> bool {
+        let (onto, item) = (this, arg);
+        if !self.stacks(item) || !self.stacks(onto) {
             return false;
         }
         let (Some(a), Some(ao), Some(b), Some(bo)) = (
@@ -627,7 +635,10 @@ impl Functions<'_> {
     /// if not it is placed with what is left.
     pub(crate) fn merge_onto_stacks(&mut self, to: u32, item: u32) -> bool {
         for onto in self.world.backpack(to).to_vec() {
-            if !self.can_stack(onto, item) {
+            // `Add`'s walk of the location's iterator skips the stack whose index is the item's own slot attribute
+            // (+4, 0x00762240's loop): an item already in the list is never merged onto itself. `CanStack`
+            // (0x00755CB0) has no such test, so it is here, where the exe has it; the item is its own cell.
+            if onto == item || !self.can_stack(onto, item) {
                 continue;
             }
             let (Some(there), Some(arriving)) = (self.item(onto), self.item(item)) else {
@@ -662,7 +673,7 @@ impl Functions<'_> {
         let max = self.world.max_slots(to);
         max < 0
             || (self.world.is_inventory(to) && !self.in_backpack(item))
-            || self.stack_for(to, item).is_some()
+            || self.find_location_for_or_invalid(to, item).is_some()
             || (self.world.backpack_entries(to) as i32) < max
     }
 

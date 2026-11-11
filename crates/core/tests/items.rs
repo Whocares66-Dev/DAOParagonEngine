@@ -818,3 +818,36 @@ fn refresh_wielded_weapons_0x006a6640_an_ammunition_equip_keeps_a_drawn_hand() {
     assert!(paragon_core::hand_drawn(o, true), "the main hand stays drawn");
     assert!(paragon_core::weapons_drawn(o));
 }
+
+/// `CCItem::CanStack` (0x00755CB0) through `ItemLocation::Add` (0x00762240): items alike merge into one stack in the
+/// pack (CreateItemOnObject, 212), and an item already held is not moved again nor merged onto itself (the move's
+/// already-there test, 0x00762A62), so its stack stays as it was.
+#[test]
+fn can_stack_0x00755cb0_merges_alike_items_and_never_an_item_onto_itself() {
+    let mut r = Rig::new();
+    r.rows.templates.insert(
+        "quiver".into(),
+        ItemTemplate {
+            base_item: ARROWS,
+            stack: 5,
+            ability: -1,
+            ..Default::default()
+        },
+    );
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let stack = |w: &World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().stack;
+    let first = r.call(c, 212, &[text("quiver"), O(c), I(1), text(""), I(0), I(1)]);
+    let [O(first)] = first[..] else { panic!("{first:?}") };
+    let pack_before = r.w.backpack(c).len();
+    r.call(c, 212, &[text("quiver"), O(c), I(1), text(""), I(0), I(1)]);
+    assert_eq!(
+        r.w.backpack(c).len(),
+        pack_before,
+        "the second quiver merged onto the first"
+    );
+    assert_eq!(stack(&r.w, first), 10);
+    // The item moved to the pack it is in: nothing happens, no doubling.
+    r.with(|f| paragon_core::acquire_item(f, c, first));
+    assert_eq!(stack(&r.w, first), 10);
+    assert_eq!(r.w.backpack(c), [first]);
+}
