@@ -919,7 +919,7 @@ pub fn set_selection(world: &mut World, o: u32) -> bool {
         update_ai_level(world, old);
         update_ai_level(world, new);
     }
-    // The follow's catch-up is reset (`ResetCatchUp` 0x00760C60, at 0x00636B91), whatever the id.
+    // The follow's catch-up is reset (`PartyFollow::ResetCatchUp`, at 0x00636B91), whatever the id.
     world.party_state.catch_up.clear();
     // 1 only where the id's creature was found (0x00636A9F): -1 or a non-creature clears the selection and answers 0.
     is_creature(world, o)

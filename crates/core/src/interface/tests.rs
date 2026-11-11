@@ -461,7 +461,8 @@ fn quickbars_are_the_party_datas() {
         .iter()
         .map(|v| if let Value::Int(i) = v { *i } else { -99 })
         .collect();
-    assert_eq!(ints, [200, 201, 0, 200, 0, 0, 201, 0]);
+    // An empty bar's first free slot is 1 (0x0062AD80), then 0 below the key 1.
+    assert_eq!(ints, [201, 200, 0, 201, 0, 0, 200, 0]);
     assert!(world.interface.quickbars[&hero].locked);
     assert!(!world.interface.quickbars.contains_key(&stranger));
     assert_eq!(world.get(hero).unwrap().locals.ints.get(PHYSICS_DISABLED), Some(&1));

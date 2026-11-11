@@ -6818,6 +6818,7 @@ gog,decision,note
 0x0062d960,not-needed,AbilityInstance objects are the Scaleform movie's data binding for the level-up and ability lists; Paragon's chains.rs gives the entries plain.
 0x0062da80,not-needed,Frees the GUI ability records and tree roots; Rust drops chains.rs's entries.
 0x0062dab0,not-needed,Allocates one tree node of the ability chains for the GUI; chains.rs walks the same tree as plain rows.
+0x0062dcd0,left,"AbilityChains::Walk: left: Row and Column are the readers' labels of AbilityGUIInfo +0x68 and +0x78, and the interface reads the depth as AbilityTemplate.Rank (views.rs); swapping them on the labels alone would break the screen, so it stays until the GUI's binding is read; the humanoid test follows the combat model tree and agrees for shipped appearances."
 0x0062e250,replaced,"ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ClearAndFree: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0062e2c0,not-needed,"Set difference of two (ability, item) lists for the GUI's ready flags (see RefreshReadyFlags); no other use."
 0x0062e3d0,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
@@ -6927,6 +6928,7 @@ gog,decision,note
 0x006325c0,replaced,SmartData::PointerArrayMemberIteratorImpl<ECBase::ECDynArray<PartyMemberApproval*>>::GetValue: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
 0x00632600,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PartyPickerEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00632620,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PartyMemberApproval*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x00632640,left,"CCParty::GetFollowerWouldBeLocation: left: the leader's own id is never asked (the only caller, the follower-location script command, passes a follower), and a slot past 10 uses the leader's own place where the exe asks GetSafeLocation within 4 m, which only strangers outside the party's slots reach."
 0x00632810,left,"ScriptBackend::ForScript_GetFollowerState: the exe's lookup is a lower_bound with no key test, so an object absent from the follower map can read a bucket neighbour's state; an accident of the lookup, scripts ask it of party members, and Paragon answers 0 for an absent one as the design intends."
 0x00632880,left,"ScriptBackend::ForScript_SetFollowerSubState: the exe's no-key-test lookup can write another follower's substate for a creature absent from the map; a lookup accident outside any designed call (scripts name followers), Paragon writes nothing for an absent one."
 0x00632a20,left,"ScriptBackend::ForScript_SetFollowPartyLeader: the same no-key-test lookup can flip an unrelated follower's flag for an absent creature; a lookup accident outside any designed call, Paragon writes nothing for an absent one."
@@ -6989,6 +6991,7 @@ gog,decision,note
 0x0063a330,not-needed,CCParty::RegisterHandler_SelectPartyMemberIndexMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
 0x0063a3b0,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x0063b830,not-needed,Registration with the engine's object system: the world's ids.
+0x0063b8b0,left,"CCParty::RemoveFromPartyPool: left: a hero set INVALID while others are active leaves the active list in the exe and not here, because membership is the follower state alone (party.rs set_follower_state, a structural difference); the shipped scripts never set the hero INVALID."
 0x0063b9a0,left,"ScriptBackend::SetFollowerState: state 0 on the hero while others are active leaves the exe a half effect (off the active list, kept in the pool); a call no shipped script makes, the hero being the party's permanent first member, and Paragon refuses it whole."
 0x0063ba30,not-needed,CCParty::RegisterClass: class registration and run-time class info; Rust types.
 0x0063ba50,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
@@ -9891,6 +9894,7 @@ gog,decision,note
 0x0073fc10,replaced,"SmartData::Attribute<Backpack*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0073fc40,replaced,"SmartData::Attribute<PlotItems*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0073fc70,replaced,"Inventory::Save: the creature's Backpack, PlotItems, Money, MaxItems and CraftingRecipeList written by the .das writer (native/save_write.inc) and the JSON capture (save/capture.rs); Paragon keeps one copy of the party's pack."
+0x0073fe00,left,"Inventory::CraftRecipe: left: the tag compare is already exact (crafting.rs backpack_count, as 0x007613A0); whether the plot items of the backpack count is the container's content and the party's backpack lists them apart."
 0x00740200,not-needed,"Inventory::~Inventory: Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
 0x007402e0,not-needed,"Inventory::`scalar deleting destructor': Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
 0x00740530,replaced,"Inventory::CreateIterator: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
@@ -10181,6 +10185,7 @@ gog,decision,note
 0x00763020,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ItemPossessor::ItemPossessor)
 0x00763030,not-needed,C++ destructor: Rust drops the value. (ItemPossessor::~ItemPossessor)
 0x00763040,not-needed,ScriptBackend::ForScript_RemoveItem_stdcall: a thunk that forwards to ForScript_RemoveItem.
+0x00763240,left,ItemPossessor::RaiseInventoryRemovedEvent: left: event flag 0 (destruction) is not read by any shipped script's INVENTORY_REMOVED handler.
 0x00763650,replaced,"PlayerSteering::PlayerSteering: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x007641d0,not-needed,"ItemIteratorHandle::ItemIteratorHandle: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x007641f0,not-needed,"ItemIteratorHandle::~ItemIteratorHandle: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
@@ -11934,6 +11939,7 @@ gog,decision,note
 0x007e45e0,not-needed,CCAreaOfEffectObject::FreeStateBuffers frees the state-animation buffers; Paragon keeps no per-state animation buffers
 0x007e4680,not-needed,"CCAreaOfEffectObject::SetStateAnimation sets a state's anim_NN visual; the area's visual is the effect's crust row, drawn by the host"
 0x007e4780,not-needed,CCAreaOfEffectObject::AIUpdate only moves the state-animation flags (state 1 to 2) and a visual-ready flag; no rule
+0x007e5560,left,"CCAreaOfEffectObject::ExitListedCreatures: left: the EXIT order is id order here and the area's join order in the exe; the same set of scripts runs, and the join order is kept nowhere else."
 0x007e5770,not-needed,CCAreaOfEffectObject destructor: memory and the state buffers
 0x007e58e0,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 112): memory
 0x007e58f0,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 52): memory
@@ -15164,9 +15170,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x0063b8b0,left,"CCParty::RemoveFromPartyPool: left: a hero set INVALID while others are active leaves the active list in the exe and not here, because membership is the follower state alone (party.rs set_follower_state, a structural difference); the shipped scripts never set the hero INVALID."
-0x00632640,left,"CCParty::GetFollowerWouldBeLocation: left: the leader's own id is never asked (the only caller, the follower-location script command, passes a follower), and a slot past 10 uses the leader's own place where the exe asks GetSafeLocation within 4 m, which only strangers outside the party's slots reach."
-0x0062dcd0,left,"AbilityChains::Walk: left: Row and Column are the readers' labels of AbilityGUIInfo +0x68 and +0x78, and the interface reads the depth as AbilityTemplate.Rank (views.rs); swapping them on the labels alone would break the screen, so it stays until the GUI's binding is read; the humanoid test follows the combat model tree and agrees for shipped appearances."
-0x0073fe00,left,"Inventory::CraftRecipe: left: the tag compare is already exact (crafting.rs backpack_count, as 0x007613A0); whether the plot items of the backpack count is the container's content and the party's backpack lists them apart."
-0x00763240,left,"ItemPossessor::RaiseInventoryRemovedEvent: left: event flag 0 (destruction) is not read by any shipped script's INVENTORY_REMOVED handler."
-0x007e5560,left,"CCAreaOfEffectObject::ExitListedCreatures: left: the EXIT order is id order here and the area's join order in the exe; the same set of scripts runs, and the join order is kept nowhere else."
