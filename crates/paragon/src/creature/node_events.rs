@@ -23,8 +23,8 @@ pub const VFX_INSTANT: u32 = 0x26;
 /// "DeathblowDamage" (events.gda 30): the blood of a deathblow, its text the visual effects row (`OnAnimEventDeathblowDamage` 0x006A62F0, case 0x1E of `CCCreature::OnAnimationEvent` 0x006C0BF0, its switch at 0x006C0C3E, the call at 0x006C0CA5).
 pub const DEATHBLOW_DAMAGE: u32 = 0x1E;
 /// "Decapitate" (events.gda 28): the creature's appearance byte +0x5D set (`CCCreature::OnDecapitateEvent` 0x006AAC20, case 0x1C of
-/// `CCCreature::OnAnimationEvent` 0x006C0BF0). The head part's visibility it then updates (`CAppearance::UpdateHeadPartVisibility`) is
-/// not drawn here.
+/// `CCCreature::OnAnimationEvent` 0x006C0BF0). The head parts' visibility it then updates (`CAppearance::UpdateHeadPartVisibility`
+/// 0x006A6B90) is [`update_head_part_visibility`].
 pub const DECAPITATE: u32 = 0x1C;
 /// "GameSpeed" (events.gda 33): the game's time scale, the event's text (`CCObject::OnAnimEventGameSpeed` 0x00696D20).
 pub const GAME_SPEED: u32 = 0x21;
@@ -184,16 +184,82 @@ fn deathblow_damages(
     }
 }
 
-/// Each event 28 handed to its creature (`CCCreature::OnDecapitateEvent` 0x006AAC20: `MOV byte ptr [appearance+0x5D], 1`).
+/// The head part nodes `CAppearance::UpdateHeadPartVisibility` (0x006A6B90) walks, by part index 0 to 5 (`CAppearance::HeadPartName`
+/// 0x00748160 over `s_headPartNames` 0x00C36DE0, filled by 0x00AD20C0 from the wide strings at 0x00B1BC88, 0x00B1BC78,
+/// 0x00B1BC68, 0x00B1BC58, 0x00B1BC48 and 0x00B1BC34): each is "<name>M1", and its nodes are the name cut of its last character
+/// with 1 to 9 after it (0x006A6C30, 0x006A6CEB), the walk of a part ending at the first node the model lacks (0x006A6C9A).
+const HEAD_PART_NODES: [&str; 6] = ["FaceM", "EyesM", "HairM", "BeardM", "NeckM", "LashesM"];
+/// The index of the neck in [`HEAD_PART_NODES`], the part kept when the creature is headless (the compare with 4 at
+/// 0x006A6CAC and 0x006A6CBA).
+const NECK_PART: usize = 4;
+/// The last node number of a head part (the loop's `< 10`, 0x006A6CEB).
+const LAST_PART_NODE: u32 = 9;
+/// The helmet's node, `FindEquipmentPartNode` 0x006A1090 for part 5, `CAppearance::EquipmentPartName` 0x00748120 over
+/// `s_equipmentPartNames` 0x00C36D18 (filled by 0x00AD1FF0 from the wide string at 0x00B1BBBC).
+const HELMET_NODE: &str = "HelmetM1";
+
+/// `CAppearance::UpdateHeadPartVisibility` (0x006A6B90) of a figure, called by `OnDecapitateEvent` (0x006AAC20, the call at
+/// 0x006AAC3E) and by `SetupHeadParts` (0x006BFCD0, at 0x006C0424): a headless creature (the byte +0x5D at 1, 0x006A6CA5) has every
+/// head part hidden but the neck, which is shown (0x006A6CAC), and its helmet hidden (0x006A6D4D); one that is not has the neck alone
+/// hidden (0x006A6CBA) and the helmet shown. The flag is the node's own bit, apart from the level of detail's
+/// ([`ModelLods::shows`]).
+pub fn update_head_part_visibility(
+    figure: Entity,
+    headless: bool,
+    lods: Option<&ModelLods>,
+    children: &Query<&Children>,
+    names: &Query<&Name>,
+    visibility: &mut Query<&mut Visibility>,
+) {
+    let mut set = |node: Entity, hidden: bool| {
+        if let Ok(mut v) = visibility.get_mut(node) {
+            let drawn = !hidden && lods.is_none_or(|l| l.shows(node));
+            let want = if drawn {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            if *v != want {
+                *v = want;
+            }
+        }
+    };
+    let find = |name: &str| {
+        children
+            .iter_descendants(figure)
+            .find(|&n| names.get(n).is_ok_and(|n| n.eq_ignore_ascii_case(name)))
+    };
+    for (part, prefix) in HEAD_PART_NODES.iter().enumerate() {
+        for number in 1..=LAST_PART_NODE {
+            let Some(node) = find(&format!("{prefix}{number}")) else {
+                break;
+            };
+            set(node, (part == NECK_PART) != headless);
+        }
+    }
+    if let Some(helmet) = find(HELMET_NODE) {
+        set(helmet, headless);
+    }
+}
+
+/// Each event 28 handed to its creature (`CCCreature::OnDecapitateEvent` 0x006AAC20: `MOV byte ptr [appearance+0x5D], 1`, then the
+/// head parts' visibility, 0x006AAC3E), and a creature drawn with the byte already set (a saved one, `SetupHeadParts` 0x006C0424).
 fn decapitates(
     mut events: MessageReader<Decapitate>,
     world: Option<ResMut<crate::scripting::ScriptWorld>>,
     objects: Query<&crate::scripting::ScriptObject>,
+    fresh: Query<(Entity, &crate::creature::figure::HasFigure), Added<crate::creature::figure::HasFigure>>,
+    creatures: Query<&crate::creature::figure::HasFigure>,
+    figures: Query<&ModelLods>,
+    children: Query<&Children>,
+    names: Query<&Name>,
+    mut visibility: Query<&mut Visibility>,
 ) {
     let Some(mut world) = world else {
         events.clear();
         return;
     };
+    let mut headless: Vec<Entity> = Vec::new();
     for event in events.read() {
         let Ok(object) = objects.get(event.entity).map(|o| o.0) else {
             continue;
@@ -204,7 +270,24 @@ fn decapitates(
             .filter(|o| o.kind == paragon_core::ObjectType::Creature)
         {
             o.creature.decapitated = true;
+            headless.push(event.entity);
         }
+    }
+    for (entity, _) in &fresh {
+        let decapitated = objects
+            .get(entity)
+            .ok()
+            .and_then(|o| world.0.get(o.0))
+            .is_some_and(|o| o.creature.decapitated);
+        if decapitated && !headless.contains(&entity) {
+            headless.push(entity);
+        }
+    }
+    for entity in headless {
+        let Ok(figure) = creatures.get(entity).map(crate::creature::figure::HasFigure::entity) else {
+            continue;
+        };
+        update_head_part_visibility(figure, true, figures.get(figure).ok(), &children, &names, &mut visibility);
     }
 }
 
@@ -288,5 +371,43 @@ mod tests {
         assert_eq!(app.world().get::<Visibility>(node), Some(&Visibility::Hidden));
         send(&mut app, true, "HOOD");
         assert_eq!(app.world().get::<Visibility>(node), Some(&Visibility::Inherited));
+    }
+
+    /// `CAppearance::UpdateHeadPartVisibility` 0x006A6B90: headless (0x006A6CA5), every head part's nodes but the neck's are hidden
+    /// and the neck's shown (0x006A6CAC), the helmet hidden (0x006A6D4D); not headless, the neck alone is hidden (0x006A6CBA); a
+    /// part's walk ends at the first node number the model lacks (0x006A6C9A).
+    #[test]
+    fn update_head_part_visibility_0x006a6b90_shows_the_stump_and_hides_the_rest_when_headless() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        let figure = app.world_mut().spawn_empty().id();
+        let mut node = |name: &str, visibility: Visibility| {
+            app.world_mut()
+                .spawn((Name::new(name.to_owned()), visibility, ChildOf(figure)))
+                .id()
+        };
+        let face = node("FaceM1", Visibility::Inherited);
+        let face_gap = node("FaceM3", Visibility::Inherited);
+        let neck = node("NeckM1", Visibility::Hidden);
+        let helmet = node("HelmetM1", Visibility::Inherited);
+        let mut run = |headless: bool| {
+            app.world_mut()
+                .run_system_once(
+                    move |children: Query<&Children>, names: Query<&Name>, mut visibility: Query<&mut Visibility>| {
+                        update_head_part_visibility(figure, headless, None, &children, &names, &mut visibility);
+                    },
+                )
+                .unwrap();
+        };
+        run(true);
+        let seen = |app: &App, e: Entity| app.world().get::<Visibility>(e).copied();
+        assert_eq!(seen(&app, face), Some(Visibility::Hidden));
+        assert_eq!(seen(&app, neck), Some(Visibility::Inherited));
+        assert_eq!(seen(&app, helmet), Some(Visibility::Hidden));
+        assert_eq!(seen(&app, face_gap), Some(Visibility::Inherited), "FaceM2 is missing: the walk ended");
+        run(false);
+        assert_eq!(seen(&app, face), Some(Visibility::Inherited));
+        assert_eq!(seen(&app, neck), Some(Visibility::Hidden));
+        assert_eq!(seen(&app, helmet), Some(Visibility::Inherited));
     }
 }

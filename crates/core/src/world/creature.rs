@@ -378,7 +378,7 @@ pub fn sound_set(world: &crate::world::World, creature: u32) -> &str {
 }
 
 /// A creature's Disable2DAProbabilities flag (+0x969, a byte): the set's project says so (its group `VO`'s property of that
-/// name is 1) when `SetSoundSet` 0x006BD0E0 loads it (0x006BD1EB: `mov [esi+0x969], 1`), and nothing clears it, not even a
+/// name is 1) when `SetSoundSet` 0x006BD0E0 loads it (0x006BD1EB tests it, 0x006BD1ED: `mov [ebx+0x969], 1`), and nothing clears it, not even a
 /// set that is changed. While it stands, every bark of the creature plays (`EntryTables::ignores_probabilities`). It is
 /// kept in the creature's `state`, set by the host's audio, which is the one that reads the project.
 pub const IGNORES_2DA_PROBABILITIES: &str = "ignores_2da_probabilities";

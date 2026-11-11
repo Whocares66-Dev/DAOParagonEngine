@@ -5998,8 +5998,8 @@ pub fn draw_sitters(
 /// stump, its texture a gore cap and a bloodied band) is loaded with every humanoid head, and the
 /// engine hides its NeckM1..NeckM9 nodes after each head build (0x006A6B90: flag 0x400 on each
 /// head part's <part>M1..M9 node, the neck's set while CAppearance+0x5D is 0; lib-agent-2,
-/// 2026-10-18). Not yet: decapitation (animation event 28, 0x006AAC20, which sets +0x5D and
-/// shows the stump in place of the face, eyes, hair, beard, lashes and helmet).
+/// 2026-10-18). Decapitation (animation event 28, 0x006AAC20, which sets +0x5D and shows the stump in place of the face,
+/// eyes, hair, beard, lashes and helmet, 0x006A6CA5) is `node_events::update_head_part_visibility`.
 fn is_stump(node: &str) -> bool {
     node.strip_prefix("NeckM")
         .or_else(|| node.strip_prefix("neckm"))
