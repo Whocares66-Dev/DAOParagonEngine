@@ -548,7 +548,7 @@ pub(crate) fn appear(world: &mut World, perceiver: u32, other: u32) {
 /// party (0x006B328B), `other` marked seen by the party (+0xB80 = 1, 0x006B3291) whether or not it was put in.
 fn add_perceived(world: &mut World, perceiver: u32, other: u32, skip_insert: bool) {
     if !skip_insert && let Some(o) = world.get_mut(perceiver) {
-        // std::set<uint> (the insert in 0x006B3240): ascending ids, no duplicate, so the list scripts and the AI walk is
+        // std::set<uint> (the insert in 0x006B3240, at 0x006B324D): ascending ids, no duplicate, so the list scripts and the AI walk is
         // in id order whatever the order perceived.
         if let Err(at) = o.creature.perceived.binary_search(&other) {
             o.creature.perceived.insert(at, other);

@@ -369,6 +369,7 @@ pub fn set_is_body_bag(world: &mut crate::world::World, o: u32, flag: i32) {
         return;
     }
     crate::party::set_visibility_target(world, o, flag == 0);
+    // 0x00695C34: SetVisibilityImmediate stores the shown state and its target alpha at once.
     crate::party::set_visibility_immediate(world, o, flag == 0);
     if let Some(p) = world.get_mut(o) {
         p.state.insert(IS_BODY_BAG, flag);

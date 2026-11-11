@@ -62,7 +62,7 @@ impl Functions<'_> {
     /// row, its ability the property, its creator the outer item (0x00759135 `SetCreatorFromObjectId`), `AddEffect`. The
     /// effect's id.
     fn add_property_vfx_effect(&mut self, holder: u32, outer: u32, row: i32, property: i32) -> i32 {
-        // 0x007594F0 `SetCreatorFromObjectId` (0x0079F410): an area of effect stands for its own creator (never an item).
+        // 0x007594F0 `SetCreatorFromObjectId` (0x0079F410; the call at 0x0075954F): an area of effect stands for its own creator (never an item).
         let mut e = self.new_effect(TYPE_VISUAL_EFFECT, crate::effects::creator_of(self.world, outer));
         e.duration_type = DURATION_EQUIPPED;
         e.ints = vec![row];

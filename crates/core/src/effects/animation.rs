@@ -251,7 +251,7 @@ pub fn effect_start_row(world: &World, object: u32, data: &dyn crate::world::gam
     use crate::performing::{row_loops, row_transition};
     let e = top_shown(world, object)?;
     let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
-    // `GetAnimState` answers -1 for a row or a cell that is missing, not 0 (`SkipToStateLoop` 0x00696060, the compare and the
+    // `GetAnimState` answers -1 for a row or a cell that is missing, not 0 (`SkipToStateLoop` 0x00696060, 0x0069607E, the compare and the
     // zero test at 0x00696080 and 0x00696084).
     let state = |r| crate::animation::rows::get_anim_state(data, r);
     let row = if e.marks.first().copied().unwrap_or(0) != 0 {

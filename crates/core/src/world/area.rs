@@ -57,6 +57,53 @@ pub struct InstanceValues {
     pub rank: Option<i32>,
 }
 
+/// The state key of an object's last hostile actor (`CCObject` +0x3B4): its object id, absent until one is read or set.
+pub const LAST_HOSTILE_ACTOR: &str = "last_hostile_actor";
+
+/// What `CCObject::ReadFields` (0x0069AAD0) reads of an `.are` instance besides its template's fields: none where the instance
+/// lacks the field, which then keeps the object's own value (each is read with the current value as the default).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InstanceReactions {
+    /// LastHostileActor (+0x3B4).
+    pub last_hostile_actor: Option<u32>,
+    /// GroupOverridden (+0x3B8).
+    pub group_overridden: Option<i32>,
+    /// GroupForceHsti (+0x3BC).
+    pub group_force_hostile: Option<i32>,
+    /// EventListeners (+0x298): each record's event type and the ids listening, in the file's order.
+    pub listeners: Vec<(i32, Vec<u32>)>,
+}
+
+impl crate::world::World {
+    /// The reaction block of `CCObject::ReadFields` (0x0069B0CB): LastHostileActor, GroupOverridden and GroupForceHsti each
+    /// read with the object's current value as the default, and the EventListeners appended to the object's list (0x0069B0B1
+    /// loops over the records, each pushed with its ids). The override pair is one state, `reaction_override`
+    /// (`SetReactionOverride`: +0x3B8 = 1, +0x3BC = bHostile; present while overridden, its value the hostility),
+    /// so an instance's overridden byte of 0 takes it off and a nonzero one puts it on with GroupForceHsti (the current
+    /// hostility where the instance lacks it).
+    pub fn read_instance_reactions(&mut self, object: u32, r: &InstanceReactions) {
+        let Some(o) = self.get_mut(object) else {
+            return;
+        };
+        if let Some(actor) = r.last_hostile_actor {
+            o.state.insert(LAST_HOSTILE_ACTOR, actor as i32);
+        }
+        let current = o.state.get("reaction_override").copied();
+        let overridden = r.group_overridden.map_or(current.is_some(), |v| v != 0);
+        let hostile = r.group_force_hostile.unwrap_or_else(|| current.unwrap_or(0));
+        if overridden {
+            o.state.insert("reaction_override", hostile);
+        } else {
+            o.state.remove("reaction_override");
+        }
+        for (kind, ids) in &r.listeners {
+            for &listener in ids {
+                self.listen(object, listener, *kind);
+            }
+        }
+    }
+}
+
 /// An instance's own fields as script states, those it has alone, to be set over its template's (#275). The engine loads the
 /// template, then runs the object's field reader over the .are instance (a placeable: 0x0074EFE0 loads the .utp through slot +0x1C0
 /// at 0x0074F0BE, then CCPlaceable::ReadFields 0x00750370 through slot +0x5C with flag 2 at 0x0074F0FA; a creature:

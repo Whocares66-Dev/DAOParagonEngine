@@ -562,6 +562,7 @@ impl Functions<'_> {
     /// `CompletePlotGroup` passes its own), once, after the move (0x006F5688).
     pub(crate) fn complete_plot(&mut self, resref: &str, fire_event: bool) {
         let journal = &mut self.world.journal;
+        // FindEntryIndexByResRef compares exactly (0x006F53BF), not ignoring case.
         let Some(at) = journal.active.iter().position(|e| e.resref == resref) else {
             return;
         };
@@ -605,6 +606,7 @@ impl Functions<'_> {
             e.updated = false;
             e
         }));
+        // One event, built after the move loop (0x006F5696), only for a plot with no parent (the return above).
         let name = title.map(|t| self.text_of(t)).unwrap_or_default();
         if !fire_event {
             return;

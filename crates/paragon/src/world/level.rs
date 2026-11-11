@@ -4409,7 +4409,7 @@ fn lod_masks(install: &Index, model: &str, files: Vec<(String, Vec<Entity>)>) ->
 /// their names' hashes: CRC-32 of the UTF-16 names; the female column where the appearance's byte +0x50 is 2, taken to
 /// be its gender [I]); 0.6 and 1.8 where the row lacks a cell (0x00748A40's presets).
 pub fn appearance_size(install: &Index, appearance: i32, gender: i32) -> f32 {
-    // 0x00748A40 presets 0.6 and 1.8 (0x3F19999A, 0x3FE66666); CRules::GetFloat leaves them where the cell is not found.
+    // 0x00748A40 presets 0.6 and 1.8 (0x3F19999A, 0x3FE66666; the defaults stay where the cell is not found, 0x00748A51); CRules::GetFloat leaves them where the cell is not found.
     let number = |column: &str, default: f32| {
         install
             .table_number("apr_base.gda", appearance, column)
@@ -5480,6 +5480,7 @@ pub fn draw_made(
                         rooms: (-1, -1),
                         map_note: None,
                         fields: Default::default(),
+                        reactions: Default::default(),
                         saved: None,
                     },
                     creature,
@@ -5757,6 +5758,7 @@ pub fn draw_figures(
             rooms: (-1, -1),
             map_note: None,
             fields: Default::default(),
+            reactions: Default::default(),
             saved: None,
         };
         // A figure of a template wears what its actor keeps on of that template's items (Actor::Bind's unmapped branch:
@@ -5795,6 +5797,7 @@ pub fn draw_figures(
             rooms: (-1, -1),
             map_note: None,
             fields: Default::default(),
+            reactions: Default::default(),
             saved: None,
         };
         // What it is doing goes through its new figure (as the hero's does, `refigure`): its commands, its walk, its drawn state.
@@ -5842,6 +5845,7 @@ pub fn draw_figures(
             rooms: (-1, -1),
             map_note: None,
             fields: Default::default(),
+            reactions: Default::default(),
             saved: None,
         };
         let (entity, built) = d.draw_creature_into(entity, &placed, paper.look.as_ref());
@@ -6588,6 +6592,9 @@ pub fn spawn_area(
             area_object,
             placed.at.to_array(),
         );
+        // The instance's reaction block, after the template's (`CCObject::ReadFields` 0x0069B0CB, called by the placeable's
+        // ReadFields at 0x007503C9).
+        world.0.read_instance_reactions(object, &placed.instance_reactions()); // call 0x007503C9
         if let Some(o) = world.0.get_mut(object) {
             o.active = placed.active;
             // Its facing from the area's orientation, as a waypoint's above, before anything reads it (#284). Its shapes
@@ -6754,6 +6761,9 @@ pub fn spawn_area(
             area_object,
             placed.at.to_array(),
         );
+        // The instance's reaction block, after the template's (`CCObject::ReadFields` 0x0069B0CB, called by the creature's
+        // ReadFields at 0x006C0745).
+        world.0.read_instance_reactions(object, &placed.instance_reactions()); // call 0x006C0745
         // Its script and its template's variables, the instance's ints over them; then the
         // engine's EVENT_TYPE_SPAWN (3), which the creature's script (creature_core) handles.
         let template = {

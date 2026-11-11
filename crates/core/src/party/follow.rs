@@ -316,7 +316,7 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
     if distance_2d(o.position, reference) < start {
         return false;
     }
-    // The head of the leader's command list (`GetCurrentCommandType` 0x0073C600 at 0x00760AFC): the command under way or,
+    // The head of the leader's command list (`GetCurrentCommandType` 0x0073C600 at 0x00760AFC; it returns the head's type, 0x0073C60A): the command under way or,
     // with none begun, the next queued. A Deathblow behind another command does not hold the party.
     if crate::commands::current_command_type(world, leader) == DEATHBLOW {
         return false;

@@ -361,6 +361,17 @@ pub mod ffi {
         pub importance: i32,
     }
 
+    /// `dl_area_object_reactions` (daolib_shim.h's DL_AREA_REACTION_*).
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct dl_area_object_reactions {
+        pub present: u32,
+        pub last_hostile_actor: u32,
+        pub group_overridden: i32,
+        pub group_force_hostile: i32,
+        pub listener_count: u32,
+    }
+
     /// A creature's or placeable's own fields over its template's, with a bit of `present` for each the instance has
     /// (daolib_shim.h's DL_AREA_FIELD_*).
     #[repr(C)]
@@ -1092,6 +1103,20 @@ pub mod ffi {
         ) -> i32;
         pub fn dl_area_object_fields(area: *const Area, kind: u32, at: u32, out: *mut dl_area_instance_fields) -> i32;
         pub fn dl_area_creature_weapons_drawn(area: *const Area, at: u32) -> i32;
+        pub fn dl_area_object_reactions_at(
+            area: *const Area,
+            kind: u32,
+            at: u32,
+            out: *mut dl_area_object_reactions,
+        ) -> i32;
+        pub fn dl_area_object_listener(
+            area: *const Area,
+            kind: u32,
+            at: u32,
+            index: u32,
+            event_type: *mut i32,
+            count: *mut u32,
+        ) -> *const i32;
         pub fn dl_gff3_float(gff: *const Gff3, path: *const c_char, out: *mut f64) -> i32;
         pub fn dl_template_parse(data: *const u8, len: usize, kind: i32) -> *mut Template;
         pub fn dl_template_free(t: *mut Template);
@@ -5238,6 +5263,9 @@ pub struct AreaObject {
     /// A creature's or placeable's own fields which the engine takes over its template's (#275); all none for the other
     /// kinds.
     pub fields: InstanceFields,
+    /// What `CCObject::ReadFields` (0x0069AAD0) reads of the instance besides: its reaction override, last hostile actor and
+    /// event listeners.
+    pub reactions: ObjectReactions,
 }
 
 /// A creature's or placeable's own fields as the area places it, each of which the engine's field reader takes over the
@@ -5266,6 +5294,54 @@ pub struct InstanceFields {
     /// A placeable's Useable: its interactive flag (SetObjectInteractive, +0x42C; the Fade's weapon racks, fire and
     /// portal are 0 in the .are).
     pub useable: Option<bool>,
+}
+
+/// The fields `CCObject::ReadFields` (0x0069AAD0) reads of an instance with the object's own value as the default, none
+/// where the instance lacks one (core's area::Placed, DAOLib 2e5037f).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ObjectReactions {
+    /// LastHostileActor (+0x3B4).
+    pub last_hostile_actor: Option<u32>,
+    /// GroupOverridden (+0x3B8).
+    pub group_overridden: Option<i32>,
+    /// GroupForceHsti (+0x3BC).
+    pub group_force_hostile: Option<i32>,
+    /// EventListeners (+0x298): each record's event type and the ids listening to it, in the file's order.
+    pub listeners: Vec<(i32, Vec<u32>)>,
+}
+
+impl ObjectReactions {
+    fn of(raw: *const ffi::Area, kind: u32, at: u32) -> Self {
+        let mut r = ffi::dl_area_object_reactions::default();
+        if unsafe { ffi::dl_area_object_reactions_at(raw, kind, at, &mut r) } == 0 {
+            return Self::default();
+        }
+        const LAST_HOSTILE_ACTOR: u32 = 1;
+        const GROUP_OVERRIDDEN: u32 = LAST_HOSTILE_ACTOR << 1;
+        const GROUP_FORCE_HOSTILE: u32 = GROUP_OVERRIDDEN << 1;
+        // Each index is below the count, so the call answers; an empty record's data pointer may be null.
+        let listeners = (0..r.listener_count)
+            .map(|index| {
+                let (mut event_type, mut count) = (0i32, 0u32);
+                let ids = unsafe { ffi::dl_area_object_listener(raw, kind, at, index, &mut event_type, &mut count) };
+                let ids = if ids.is_null() || count == 0 {
+                    Vec::new()
+                } else {
+                    unsafe { std::slice::from_raw_parts(ids, count as usize) }
+                        .iter()
+                        .map(|&id| id as u32)
+                        .collect()
+                };
+                (event_type, ids)
+            })
+            .collect();
+        Self {
+            last_hostile_actor: (r.present & LAST_HOSTILE_ACTOR != 0).then_some(r.last_hostile_actor),
+            group_overridden: (r.present & GROUP_OVERRIDDEN != 0).then_some(r.group_overridden),
+            group_force_hostile: (r.present & GROUP_FORCE_HOSTILE != 0).then_some(r.group_force_hostile),
+            listeners,
+        }
+    }
 }
 
 impl InstanceFields {
@@ -5414,6 +5490,7 @@ impl Area {
                             rooms: (rooms[0], rooms[1]),
                             weapons_drawn: kind == 0 && unsafe { ffi::dl_area_creature_weapons_drawn(raw, i) } == 1,
                             fields: InstanceFields::of(raw, kind, i),
+                            reactions: ObjectReactions::of(raw, kind, i),
                             map_note: (kind == 2)
                                 .then(|| {
                                     let (mut has, mut text, mut note, mut enabled) = (0i32, u32::MAX, 0i32, 0i32);

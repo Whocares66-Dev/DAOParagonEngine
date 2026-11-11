@@ -663,6 +663,26 @@ extern "C"
         int32_t team, rank, useable;
     } dl_area_instance_fields;
     int dl_area_object_fields(const dl_area *area, uint32_t kind, uint32_t at, dl_area_instance_fields *out);
+    /* What CCObject::ReadFields (0x0069AAD0) reads of an instance over the object's own: LastHostileActor (+0x3B4),
+       GroupOverridden (+0x3B8), GroupForceHsti (+0x3BC), each only where the instance has it (a bit of `present`), and the
+       EventListeners (+0x298): a record's event type and the object ids listening to it. 0 for no such object. */
+    enum
+    {
+        DL_AREA_REACTION_LAST_HOSTILE_ACTOR = 1u << 0,
+        DL_AREA_REACTION_GROUP_OVERRIDDEN = 1u << 1,
+        DL_AREA_REACTION_GROUP_FORCE_HOSTILE = 1u << 2,
+    };
+    typedef struct dl_area_object_reactions
+    {
+        uint32_t present;
+        uint32_t last_hostile_actor;
+        int32_t group_overridden, group_force_hostile;
+        uint32_t listener_count;
+    } dl_area_object_reactions;
+    int dl_area_object_reactions_at(const dl_area *area, uint32_t kind, uint32_t at, dl_area_object_reactions *out);
+    /* Listener `index`'s event type and its `count` object ids; null past the list. */
+    const int32_t *dl_area_object_listener(const dl_area *area, uint32_t kind, uint32_t at, uint32_t index,
+                                           int32_t *event_type, uint32_t *count);
     /* A creature's WeaponsDrawn as the area places it: 1 drawn, 0 not or the instance has no such field (no template
        has it), -1 for no such creature. */
     int dl_area_creature_weapons_drawn(const dl_area *area, uint32_t at);

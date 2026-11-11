@@ -42,6 +42,9 @@ pub struct Placed {
     /// A creature's or placeable's own fields which the engine takes over its template's (`instance_state`, #275); all
     /// none for the other kinds and for one restored from a save (whose values are the save's).
     pub fields: daolib_sys::InstanceFields,
+    /// Its reaction override, last hostile actor and event listeners (`World::read_instance_reactions`); empty for an
+    /// object restored from a save.
+    pub reactions: daolib_sys::ObjectReactions,
     /// What the save it was restored from kept of it (savegame.rs); none for an object of the file.
     pub saved: Option<crate::save::savegame::SavedObject>,
 }
@@ -61,6 +64,16 @@ fn instance_state_of(f: &daolib_sys::InstanceFields) -> Vec<(&'static str, i32)>
 }
 
 impl Placed {
+    /// Its reaction block as core's rule takes it.
+    pub fn instance_reactions(&self) -> paragon_core::area_rules::InstanceReactions {
+        paragon_core::area_rules::InstanceReactions {
+            last_hostile_actor: self.reactions.last_hostile_actor,
+            group_overridden: self.reactions.group_overridden,
+            group_force_hostile: self.reactions.group_force_hostile,
+            listeners: self.reactions.listeners.clone(),
+        }
+    }
+
     /// Its own fields as script states, to be set over its template's (#275; the engine's reading is in
     /// `paragon_core::area_rules::instance_state`).
     pub fn instance_state(&self) -> Vec<(&'static str, i32)> {
@@ -174,9 +187,29 @@ impl From<&daolib_sys::AreaObject> for Placed {
             rooms: o.rooms,
             map_note: o.map_note,
             fields: o.fields,
+            reactions: o.reactions.clone(),
             saved: None,
         }
     }
+}
+
+/// An instance as the area places it, its tag over the template's: `CCObject::ReadFields` (0x0069AAD0) assigns the Tag read
+/// to +0xB8 only where it is not empty (0x0069AD0B; called from a creature's ReadFields at 0x006C0745, a placeable's at
+/// 0x007503C9), so an instance with none keeps the tag its template's load gave. A
+/// template without a Tag is left to [`paragon_core::area_rules::names`] (the resref).
+fn placed_over_template(install: &Index, o: &daolib_sys::AreaObject, extension: &str) -> Placed {
+    let mut placed = Placed::from(o);
+    if o.tag.is_empty() && !o.template.is_empty() {
+        let template = install.read(&format!("{}.{extension}", o.template)).ok();
+        let tag = template.and_then(|bytes| match extension {
+            "utc" => Creature::parse(&bytes).ok()?.text(CreatureText::Tag),
+            _ => Placeable::parse(&bytes).ok()?.text(daolib_sys::PlaceableText::Tag),
+        });
+        if let Some(tag) = tag.filter(|t| !t.is_empty()) {
+            placed.tag = tag;
+        }
+    }
+    placed
 }
 
 impl Area {
@@ -209,8 +242,16 @@ impl Area {
             tag: area.tag,
             layout: area.layout,
             script: area.script,
-            creatures: area.creatures.iter().map(Placed::from).collect(),
-            placeables: area.placeables.iter().map(Placed::from).collect(),
+            creatures: area
+                .creatures
+                .iter()
+                .map(|o| placed_over_template(install, o, "utc")) // call 0x006C0745
+                .collect(),
+            placeables: area
+                .placeables
+                .iter()
+                .map(|o| placed_over_template(install, o, "utp")) // call 0x007503C9
+                .collect(),
             waypoints: area.waypoints.iter().map(Placed::from).collect(),
             stages: area.stages.iter().map(Placed::from).collect(),
             stores: area.stores.iter().map(Placed::from).collect(),
@@ -530,6 +571,7 @@ mod tests {
             rooms: (-1, -1),
             map_note: None,
             fields: Default::default(),
+            reactions: Default::default(),
             saved: None,
         }
     }

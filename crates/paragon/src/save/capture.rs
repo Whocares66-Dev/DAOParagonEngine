@@ -2710,6 +2710,7 @@ mod tests {
             weapons_drawn: false,
             map_note: None,
             fields: Default::default(),
+            reactions: Default::default(),
         })
     }
 

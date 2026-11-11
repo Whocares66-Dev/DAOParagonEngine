@@ -152,7 +152,7 @@ impl Functions<'_> {
         };
         match self.property_int(id, "IPType") {
             IP_PASSIVE => {
-                // The effect's id, or -1 where the row makes none (0x007594BC, reached from the Effect == 0 jump at 0x007592C7
+                // The effect's id, or -1 where the row makes none (0x007594BC, 0x007594C7, reached from the Effect == 0 jump at 0x007592C7
                 // too), goes to SetPropertyEffectId: a stale id from an earlier application is overwritten.
                 let effect = self.property_effect(outer, id, power);
                 let effect_id = effect.as_ref().map_or(-1, |e| e.id);

@@ -1342,6 +1342,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
             rooms: (-1, -1),
             map_note: None,
             fields: Default::default(),
+            reactions: Default::default(),
             saved: Some(SavedObject::Creature(Box::new(c.clone()))),
         })
         .collect();
@@ -1367,6 +1368,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
             ),
             map_note: None,
             fields: Default::default(),
+            reactions: Default::default(),
             saved: Some(SavedObject::Placeable(Box::new(p.clone()))),
         })
         .collect();
@@ -1405,6 +1407,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
                     rooms: (-1, -1),
                     map_note: None,
                     fields: Default::default(),
+                    reactions: Default::default(),
                     saved: Some(SavedObject::Store(Box::new(s.clone()))),
                 }
             })
@@ -1445,6 +1448,7 @@ fn placed_of(template: String, tag: String, at: [f32; 3], turn: [f32; 4], active
         rooms: (-1, -1),
         map_note: None,
         fields: Default::default(),
+        reactions: Default::default(),
         saved: Some(saved),
     }
 }

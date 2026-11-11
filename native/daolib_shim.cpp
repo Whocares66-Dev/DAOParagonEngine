@@ -3771,7 +3771,8 @@ extern "C"
             return 0;
         std::memcpy(out->at, placed->at.data(), sizeof(out->at));
         std::memcpy(out->turn, placed->turn.data(), sizeof(out->turn));
-        out->active = placed->active;
+        // CCObject::CCObject sets +0x2C5 = 1 (0x00699BA4); ReadFields writes it only where Active is found (0x0069AD39).
+        out->active = placed->active.value_or(1);
         out->importance = placed->importance;
         return 1;
     }
@@ -3934,6 +3935,43 @@ extern "C"
             return 1;
         }
         return 0;
+    }
+
+    int dl_area_object_reactions_at(const dl_area *area, uint32_t kind, uint32_t at, dl_area_object_reactions *out)
+    {
+        *out = {};
+        const auto *placed = area->Object(kind, at);
+        if (!placed)
+            return 0;
+        if (placed->lastHostileActor)
+        {
+            out->present |= DL_AREA_REACTION_LAST_HOSTILE_ACTOR;
+            out->last_hostile_actor = *placed->lastHostileActor;
+        }
+        if (placed->groupOverridden)
+        {
+            out->present |= DL_AREA_REACTION_GROUP_OVERRIDDEN;
+            out->group_overridden = *placed->groupOverridden;
+        }
+        if (placed->groupForceHostile)
+        {
+            out->present |= DL_AREA_REACTION_GROUP_FORCE_HOSTILE;
+            out->group_force_hostile = *placed->groupForceHostile;
+        }
+        out->listener_count = static_cast<uint32_t>(placed->eventListeners.size());
+        return 1;
+    }
+
+    const int32_t *dl_area_object_listener(const dl_area *area, uint32_t kind, uint32_t at, uint32_t index,
+                                           int32_t *event_type, uint32_t *count)
+    {
+        const auto *placed = area->Object(kind, at);
+        if (!placed || index >= placed->eventListeners.size())
+            return nullptr;
+        const auto &l = placed->eventListeners[index];
+        *event_type = l.eventType;
+        *count = static_cast<uint32_t>(l.objectIds.size());
+        return l.objectIds.data();
     }
 
     int dl_area_creature_weapons_drawn(const dl_area *area, uint32_t at)
@@ -7990,7 +8028,8 @@ void FillSound(const core::area::Sound &s, dl_sound_object *out)
     out->at[2] = s.placed.at[2];
     for (std::size_t i = 0; i < 4; ++i)
         out->turn[i] = s.placed.turn[i];
-    out->active = s.placed.active;
+    // The constructor's 1 (0x00699BA4) stays where the instance lacks Active (ReadFields 0x0069AD39).
+    out->active = s.placed.active.value_or(1);
     out->volume = s.volume;
     out->pitch = s.pitch;
     out->fade_in = s.fadeIn;
