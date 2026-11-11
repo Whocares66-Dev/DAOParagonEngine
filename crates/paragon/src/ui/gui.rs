@@ -44,7 +44,7 @@ use std::sync::{Arc, Mutex};
 
 /// What the render world and the main world share.
 #[derive(Resource, Clone, Default)]
-struct Shared(Arc<SharedInner>);
+pub(crate) struct Shared(Arc<SharedInner>);
 
 #[derive(Default)]
 struct SharedInner {
@@ -262,6 +262,7 @@ impl Plugin for GuiPlugin {
         app.init_non_send::<Movies>()
             .init_non_send::<Lend>()
             .insert_resource(shared.clone())
+            .add_plugins(crate::ui::picture::PicturePlugin)
             .insert_resource(MovieNames(self.0.clone()))
             .init_resource::<GuiCalls>()
             .add_message::<SelectionChanged>()
@@ -300,11 +301,9 @@ impl Plugin for GuiPlugin {
             .init_resource::<crate::ui::stage::Stage>()
             .add_plugins(crate::ui::picker_stage::PickerStagePlugin)
             .init_resource::<crate::ui::saves::SaveJob>()
-            .init_resource::<crate::ui::saves::PendingShot>()
             .add_systems(
                 Update,
                 (
-                    crate::ui::saves::menu_shot,
                     crate::ui::journal::journal_view,
                     crate::ui::requirements::ask_item_property_conditions,
                     crate::ui::map::map_view,
@@ -542,7 +541,7 @@ fn over_frame(
 /// engine's GUI pass draws each movie's view into the back buffer (paragon-gui's layers.rs). The frame is copied into the
 /// movies' picture (black while a loading screen keeps the world from being drawn), their command buffers follow, and the
 /// picture is copied back into the frame, which Bevy's last blit then takes to the window as it is.
-fn interface_over_frame(
+pub(crate) fn interface_over_frame(
     view: ViewQuery<&ViewTarget, With<crate::render::frame::GameFrameEffects>>,
     shared: Res<Shared>,
     mut ctx: RenderContext,

@@ -478,12 +478,30 @@ pub(crate) fn carry_out(
                     at: &at,
                     walker: &mut walker,
                 };
-                if interact::tick(&mut world, &install.0, object.0, &mut body, now, &mut trace_lines) {
+                if interact::tick(
+                    &mut world,
+                    &install.0,
+                    object.0,
+                    &mut body,
+                    now,
+                    &mut trace_lines,
+                    &mut motions,
+                ) {
                     interact::finish(&mut world, object.0, &mut at, ground.as_deref(), true);
                 }
                 continue;
             } else if !performer.moving && performer.searching.is_none() {
-                interact::after_walk(&mut world, object.0, &mut performer, &mut walker, at.translation);
+                let partner = performer.interact.as_ref().map(|s| s.partner);
+                let goal = partner.and_then(|p| {
+                    crate::scripting::with_world_functions(
+                        &mut world.0,
+                        &install.0,
+                        &mut cache,
+                        talks.as_deref(),
+                        |f| paragon_core::turn_goal(f, object.0, p),
+                    )
+                });
+                interact::after_walk(&mut world, object.0, &mut performer, &mut walker, at.translation, goal);
                 continue;
             }
         }
@@ -960,8 +978,10 @@ pub(crate) fn carry_out(
                 // Standing too long fails the move with -4 (#72): sub-action 14, a move to a location (0x007A99B0), ends in
                 // the move update 0x007A9130, whose counter fails a walker that has stood under 2 cm for 1 s of updates under
                 // 300 ms (2 s out of combat) (DAOLib dev/TURN_BASED.md, `Stall`); a use's walk is ApproachMelee's, the same
-                // update. INFERRED: a move to an object's update (sub-action 52's 0x007A9BD0 also calls 0x007A9130; the
-                // command's sub-action for a move to an object is not read) counts the same way.
+                // update. A move to an object's update counts the same way: the command adds sub-action 4 for a placeable or 15
+                // for another object (`MoveToObjectStart` 0x00746F00), and the approaches that run them (`ApproachMelee`
+                // 0x007AA560 at 0x007AA7CC, `ApproachRanged` 0x007AA200 at 0x007AA546) and a move to several places
+                // (sub-action 52, 0x007A9BD0) call 0x007A9130 with the parameter 7, as `MoveToLocation` does (0x007A9BB9).
                 if (performer.band.is_some() || walker.next < walker.path.len())
                     && performer.stall.stood(
                         at.translation.truncate().to_array(),
@@ -1940,20 +1960,20 @@ pub(crate) fn carry_out(
         // A PlayAnimation, stepped as the exe's sub-action runs it (step_animation); it may end
         // on its first step.
         if command.kind == PLAY_ANIMATION {
-            // Resumed (flag 0 set): at the animation and the phase the record names, for what is left of its step; the exe's
-            // handler makes no play call then (0x007A4390), the clip is shown again from its start so the creature is not
-            // left standing (inferred).
+            // Resumed (flag 0 set): at the animation and the phase the record names, for what is left of its step. The exe's
+            // handler makes no play call then (0x007A4390); the clip the creature shows is the loop the loader plays from its
+            // start (`CCObject::LoadFromStruct` 0x00698ED0, ObjectLoopingAnimation), the step's phase 1
+            // ([`carry_out::resumed_clip_plays`]); a one-shot's step runs out with the creature standing.
             if let Some((animation, phase, saved)) = resumed_animation {
-                // The step is where the record puts it: TimeIndex gone of Length, the clip at that time (a loop's modulo its
-                // length), and the record's other fields as read (a save taken now keeps them).
+                // The step is where the record puts it: TimeIndex gone of Length, and the record's other fields as read (a
+                // save taken now keeps them).
                 let length = saved.length_ms.max(0) as f32 / 1000.0;
                 let elapsed = (saved.elapsed_ms.max(0) as f32 / 1000.0).min(length);
                 performer.animation = Some(PlayingAnimation::resumed(&command, animation, phase));
-                if let Some(&(node, clip)) = performer.clips.get(&animation) {
-                    transitions
-                        .play(&mut player, node, BLEND)
-                        .repeat()
-                        .seek_to(carry_out::clip_time(elapsed, clip, phase == 1));
+                if carry_out::resumed_clip_plays(phase)
+                    && let Some(&(node, _)) = performer.clips.get(&animation)
+                {
+                    transitions.play(&mut player, node, BLEND).repeat();
                 }
                 performer.until = Some(now + length - elapsed);
                 performer.step = Some((now - elapsed, length));
@@ -1998,6 +2018,49 @@ pub(crate) fn carry_out(
     // The root motions the attacks asked for: a swing's lunge, a side turn attack's placement.
     for ask in motions {
         let object = ask.object();
+        if let super::attack::MotionAsk::PartnerClip {
+            row,
+            looping,
+            placement,
+            ..
+        } = ask
+        {
+            if let Some((entity, _, performer, mut player, mut transitions, at, walker, _, _, tree)) =
+                creatures.iter_mut().find(|(_, o, ..)| o.0 == object)
+                && let Some((node, length)) = performer.clips.get(&row).copied()
+            {
+                let blend = match placement {
+                    Some(p) if p.percentage >= 0.01 => super::performer::TRANSITION_BLEND,
+                    Some(_) => std::time::Duration::ZERO,
+                    None => std::time::Duration::from_millis(
+                        paragon_core::performing::blend_length(
+                            (length * 1000.0) as i32,
+                            paragon_core::performing::BLEND_CODE_FIFTH,
+                        )
+                        .max(0) as u64,
+                    ),
+                };
+                let played = transitions.play(&mut player, node, blend);
+                if looping {
+                    played.repeat();
+                }
+                if let (Some(placement), Some(tree)) = (placement, tree) {
+                    super::performer::effects::start_motion(
+                        &mut commands,
+                        entity,
+                        &install.0,
+                        tree,
+                        &performer,
+                        row,
+                        length,
+                        at.translation,
+                        walker.facing,
+                        Some(placement),
+                    );
+                }
+            }
+            continue;
+        }
         let Some((entity, _, performer, _, _, at, walker, _, _, tree)) =
             creatures.iter().find(|(_, o, ..)| o.0 == object)
         else {
@@ -2015,6 +2078,7 @@ pub(crate) fn carry_out(
                         rate,
                     ));
             }
+            super::attack::MotionAsk::PartnerClip { .. } => {}
             super::attack::MotionAsk::Placed {
                 row,
                 seconds,
@@ -2168,8 +2232,9 @@ pub(crate) fn live_subactions(
 /// writes the record only for an effect of another type than int 0: 0x007AAC10), so a record a load put back and the
 /// performer has not taken up stands; else it is made of the effect shown (`execute_effect_subaction`).
 fn executing_effect_subactions(world: &paragon_core::World, object: u32) -> Option<Vec<paragon_core::Subaction>> {
-    // An inactive creature's update and steps do not run (0x006BE6FF; INFERRED, #169): its 32 stands queued, as the
-    // game's file has it, and is not begun here.
+    // An inactive creature's update and steps do not run (`CCCreature::Update` 0x006BE4B0 returns at once when +0x2C5 is 0,
+    // 0x006BE4D9, before the effects' update that queues ExecuteEffect, 0x006BE70A, and before `StepCommands`): its 32
+    // stands queued, as the game's file has it, and is not begun here.
     if !world.get(object)?.active {
         return None;
     }

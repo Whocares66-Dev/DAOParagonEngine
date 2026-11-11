@@ -7,21 +7,24 @@
 //! count 0, +0x778; manual placement, +0x420), plays the phases, and the end handler (0x007472E0) switches it on again
 //! and snaps the creature to the ground (`CCCreature::EndManualPlacement` 0x006BA870) whatever ended the command.
 //!
-//! INFERRED (#169), here: the clips are timed by their own length (`AnimationStepLength`, 0x006957A0, is the clip and what
-//! it runs on into); the initiator's Enter clip is played plainly, not placed against the partner (`ComputeClipPlacement`
-//! 0x007A5A30 and `PlayClipTimed` are not read for this caller); a creature partner plays its own Sync columns from its own
-//! type-37 command (the script gives it one), where the exe's initiator also plays them in the same step unless already
-//! playing; the controller being off is modelled as the others' sweeps not meeting the creature
-//! (`INTERACTION_COUNT`, movement/walk.rs); the turn to the partner (sub-action 39) is taken to the partner's position;
-//! the placeable's direction is its facing (see `paragon_core::interact`).
+//! The clips are timed by their own length (`AnimationStepLength` 0x006957A0 sums a row's node lengths along TransitionTo to the
+//! first loop, a loop's `AnimationLength` times the loops); the initiator's Enter clip is placed against the partner
+//! (`PlayClipWithPlacement` 0x007A6C10, `ComputeClipPlacement` 0x007A5A30: `paragon_core::sync::clip_placement`) and a creature
+//! partner's clip of the other side is played in the same step where the clip was not already playing, placed for the
+//! non-initiator in phase 0 (0x007A6EA0); the controller being off is the physics interaction flag
+//! (`SetControllerInteractionCount` 0x0069EBB0 into `ApplyControllerInteraction` 0x0069EB60 excludes the creature from
+//! the others' sweeps: `INTERACTION_COUNT`, movement/walk.rs); the turn to the partner (sub-action 39) is `TurnToObject`'s
+//! (0x007A69E0: the partner's strike point, `paragon_core::turn_goal`); the placeable's direction is its facing (see
+//! `paragon_core::interact`).
 
 use super::attack::Body;
 use super::install_data::InstallData;
-use super::performer::{BLEND, Performer};
+use super::performer::{BLEND, Performer, TRANSITION_BLEND};
 use super::{FAILED, ScriptTrace, ScriptWorld};
 use bevy::prelude::*;
 use paragon_core::interact::{self, Interaction, Step};
 use paragon_core::{CommandData, LOOPING, ObjectType, SUCCESSFUL};
+use std::time::Duration;
 
 /// The script world object's state key for the controller's interaction count (`creature+0x778`): absent is 1.
 pub use paragon_core::movement::INTERACTION_COUNT;
@@ -36,7 +39,7 @@ use paragon_core::{INVALID_DATA, TARGET_DESTROYED};
 /// An interact command under way on a creature.
 pub(super) struct Interacting {
     pub(super) command: u64,
-    partner: u32,
+    pub(super) partner: u32,
     /// The walk's goal, kept for the debug line saying where the walk ended against it.
     spot: Option<Vec3>,
     pub(super) stage: Stage,
@@ -119,6 +122,7 @@ pub(super) fn after_walk(
     performer: &mut Performer,
     walker: &mut crate::world::level::Walker,
     here: Vec3,
+    partner_goal: Option<[f32; 3]>,
 ) {
     let Some(st) = performer.interact.as_mut() else { return };
     match st.stage {
@@ -133,7 +137,9 @@ pub(super) fn after_walk(
                     walker.path.last()
                 );
             }
-            let partner = world.0.get(st.partner).map(|p| [p.position[0], p.position[1]]);
+            // The turn to the partner is `TurnToObject`'s (0x007A69E0): its position for a ranged owner, else its strike point
+            // ([`paragon_core::turn_goal`]); none where the partner is gone or the owner dead (-1).
+            let partner = partner_goal.map(|g| [g[0], g[1]]);
             let Some(angle) = interact::turn_angle(st.turn, partner, [here.x, here.y]) else {
                 // Sub-action 39: the object gone, -1.
                 world.0.complete(object, FAILED);
@@ -169,6 +175,7 @@ pub(super) fn tick(
     body: &mut Body<'_>,
     now: f32,
     trace_lines: &mut ScriptTrace,
+    motions: &mut Vec<super::attack::MotionAsk>,
 ) -> bool {
     let Some(mut st) = body.performer.interact.take() else {
         return true;
@@ -202,9 +209,58 @@ pub(super) fn tick(
             let length = clip.map_or(0.0, |c| c.1);
             st.ends = now + interact::phase_seconds(looping, length, length, loops);
             if let Some((node, _)) = clip {
-                let played = body.transitions.play(body.player, node, BLEND);
-                if looping {
-                    played.repeat();
+                // The initiator's Enter clip is placed against its partner (`InteractWithObject` 0x007A6EA0 asks
+                // `PlayClipWithPlacement` 0x007A6C10 for a placed play where the initiator flag is set and the phase is 0:
+                // `ComputeClipPlacement` 0x007A5A30, `PlayClipTimed` 0x007A4D50, which blends at 3.0 from a share of 0.01 and at
+                // -1.0 below it); any other is played plain with the blend code -2.0 (a fifth of the clip's length).
+                let already = body.transitions.row() == Some(row);
+                let placed = (first && phase == interact::ENTER)
+                    .then(|| paragon_core::sync::clip_placement(&world.0, &data, object, st.partner, first, table, id))
+                    .flatten();
+                let blend = match placed {
+                    Some(p) if p.percentage >= 0.01 => TRANSITION_BLEND,
+                    Some(_) => Duration::ZERO,
+                    None => Duration::from_millis(
+                        paragon_core::performing::blend_length(
+                            (length * 1000.0) as i32,
+                            paragon_core::performing::BLEND_CODE_FIFTH,
+                        )
+                        .max(0) as u64,
+                    ),
+                };
+                if !already {
+                    let played = body.transitions.play(body.player, node, blend);
+                    if looping {
+                        played.repeat();
+                    }
+                }
+                // A creature partner's clip of the other side is played in the same step, where the actor's was not already
+                // playing, placed for the non-initiator in phase 0 (0x007A70F5 onward).
+                if !already && partner_creature {
+                    let other = interact::clip_of(&data, table, !first, phase, id, pose);
+                    let other_looping =
+                        paragon_core::Data::m2da_int(&data, TABLE_ANIMATIONS, "Type", other, "").unwrap_or(0) & 1 != 0;
+                    let placement = (!first && phase == interact::ENTER)
+                        .then(|| {
+                            paragon_core::sync::clip_placement(&world.0, &data, st.partner, object, !first, table, id)
+                        })
+                        .flatten();
+                    if other != 0 {
+                        motions.push(super::attack::MotionAsk::PartnerClip {
+                            object: st.partner,
+                            row: other,
+                            looping: other_looping,
+                            placement,
+                        });
+                    }
+                }
+                if let Some(placement) = placed.filter(|_| !already) {
+                    motions.push(super::attack::MotionAsk::Placed {
+                        object,
+                        row,
+                        seconds: length,
+                        placement,
+                    });
                 }
             }
             trace_lines.push(format!(

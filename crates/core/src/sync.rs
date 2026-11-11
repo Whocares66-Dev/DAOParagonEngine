@@ -228,6 +228,53 @@ pub fn placement(world: &World, data: &dyn Data, holder: u32, e: &EffectData) ->
     })
 }
 
+/// The placement `ComputeClipPlacement` (0x007A5A30) gives an interaction's clip (sub-action 53, `InteractWithObject` 0x007A6EA0
+/// through `PlayClipWithPlacement` 0x007A6C10; its record is the one `DeathblowParams` zeroes, so no float 2, no point and no
+/// ground height): with a partner other than the actor, the sync row `row` of `table` (123 or 124, `GetSyncPlacement`
+/// 0x005CA7B0: `Percentage` above 0, `AngleATK`, `AngleTarg`, `Distance`) puts the actor at the partner's place plus Distance
+/// along the partner's orientation turned by -AngleTarg (the initiator, the record's byte +4) or AngleATK, facing the partner's
+/// orientation reversed plus AngleATK (the initiator) or AngleTarg, over Percentage of the clip; with no row it only turns to
+/// face the partner, over the record's 0.25. None where the actor is its own partner or the partner is gone.
+pub fn clip_placement(
+    world: &World,
+    data: &dyn Data,
+    actor: u32,
+    partner: u32,
+    initiator: bool,
+    table: i32,
+    row: i32,
+) -> Option<Placement> {
+    if actor == partner {
+        return None;
+    }
+    let (me, p) = (world.get(actor)?, world.get(partner)?);
+    let float = |column: &str| data.m2da_float(table, column, row, "");
+    let found = float("Percentage")
+        .filter(|&x| x > 0.0)
+        .and_then(|pct| Some((pct, float("AngleATK")?, float("AngleTarg")?, float("Distance")?)));
+    Some(match found {
+        Some((percentage, atk, targ, distance)) => {
+            let (turn, then) = if initiator { (-targ, atk) } else { (atk, targ) };
+            let along = (p.facing() + turn).to_radians();
+            let [x, y, _] = p.orientation;
+            Placement {
+                position: Some([
+                    p.position[0] - along.sin() * distance,
+                    p.position[1] + along.cos() * distance,
+                    p.position[2],
+                ]),
+                facing: Some(crate::commands::facing_from(x.atan2(-y).to_degrees() + then)),
+                percentage,
+            }
+        }
+        None => Placement {
+            position: None,
+            facing: Some(to_angle(sub(p.position, me.position))),
+            percentage: DEFAULT_PERCENTAGE,
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,5 +446,41 @@ mod tests {
         assert!(at[0].abs() < 1e-4 && (at[1] - 0.5).abs() < 1e-4);
         // Its own effect with no partner places nothing.
         assert_eq!(placement(&w, &Rows, ogre, &effect(1014, ogre, 0, OBJECT_INVALID)), None);
+    }
+
+    #[test]
+    fn an_interaction_clip_is_placed_by_the_partners_row_and_the_role() {
+        struct Table123;
+        impl Data for Table123 {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+                match (table, row, column) {
+                    (123, 7, "Percentage") => Some(0.5),
+                    (123, 7, "Distance") => Some(1.0),
+                    (123, 7, "AngleATK" | "AngleTarg") => Some(0.0),
+                    _ => None,
+                }
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let mut w = World::default();
+        let placeable = creature(&mut w, [0.0, 0.0, 0.0], 0.0);
+        let hero = creature(&mut w, [3.0, 3.0, 0.0], 0.0);
+        // A row: one metre along the partner's facing (+y), facing back at it, over half the clip.
+        let p = clip_placement(&w, &Table123, hero, placeable, true, 123, 7).unwrap();
+        let at = p.position.unwrap();
+        assert!(at[0].abs() < 1e-4 && (at[1] - 1.0).abs() < 1e-4);
+        assert!((p.facing.unwrap().abs() - 180.0).abs() < 1e-3);
+        assert_eq!(p.percentage, 0.5);
+        // No row: only turned to face the partner, over the record's 0.25.
+        let p = clip_placement(&w, &Table123, hero, placeable, true, 123, 8).unwrap();
+        assert_eq!((p.position, p.percentage), (None, DEFAULT_PERCENTAGE));
+        // Its own partner, or one that is gone: nothing.
+        assert_eq!(clip_placement(&w, &Table123, hero, hero, true, 123, 7), None);
+        assert_eq!(clip_placement(&w, &Table123, hero, 0x7ffe_0001, true, 123, 7), None);
     }
 }

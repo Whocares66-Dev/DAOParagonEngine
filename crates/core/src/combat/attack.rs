@@ -524,6 +524,14 @@ pub fn has_ranged_weapon(f: &Functions<'_>, creature: u32) -> bool {
     f.has_ranged_weapon(creature)
 }
 
+/// `Commands::AttackEnd` (0x00746B30): the pause is played (row 1 through the creature's slot 44) only where the command's status
+/// (the handler's +0x50, the status `SendCommandComplete` 0x00743DD0 sends as the event's int 1) is not 1, successful, and
+/// the creature has a ranged weapon (`HasRangedWeapon` 0x006A2AD0, `ranged`); a melee attacker's, or a ranged one's after a
+/// success, is played nothing.
+pub fn attack_end_plays_pause(status: i32, ranged: bool) -> bool {
+    status != crate::SUCCESSFUL && ranged
+}
+
 /// Whether a ranged attacker stands within its range of the target: the distance on the ground (x and y) at most
 /// the weapon's `range` and at least both personal spaces (the approach's arrival, `0x007AA200`: the spaces are a
 /// least distance, not added to the range). A target that is not a creature has no space of its own: `PersonalSpaces`

@@ -48,6 +48,8 @@ pub(crate) mod party;
 #[cfg(feature = "gui")]
 pub(crate) mod picker_stage;
 #[cfg(feature = "gui")]
+pub(crate) mod picture;
+#[cfg(feature = "gui")]
 pub(crate) mod popup;
 #[cfg(feature = "gui")]
 pub(crate) mod portrait;

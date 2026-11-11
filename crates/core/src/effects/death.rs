@@ -129,6 +129,23 @@ pub fn death_shown(world: &World, creature: u32) -> Option<(i32, bool)> {
         })
 }
 
+/// Where a sync death puts its creature as its clip begins: `PlayEffectOneShotPlaced` (0x007A7290) fills the record through
+/// `SyncEffectPlacement` (0x007A6DA0) and plays the clip with it (`PlayClipTimed` 0x007A4D50, `ApplyAnimationPlacement`
+/// 0x007A3370), the placement of [`crate::sync::placement`] for the first valid death effect the creature holds. None for a
+/// creature with none, or one the effect's int 3 leaves unplaced (a death `Play` plays through slot 0xB0).
+pub fn death_placement(
+    world: &World,
+    data: &dyn crate::world::game::Data,
+    creature: u32,
+) -> Option<crate::sync::Placement> {
+    let e = world
+        .get(creature)?
+        .effects
+        .iter()
+        .find(|e| e.kind == TYPE_DEATH && !e.invalid)?;
+    crate::sync::placement(world, data, creature, e)
+}
+
 /// What `AnimationStepLength`'s event branch (0x006957A0, at 0x006957EC) adds for a creature: its own deathblow attack row
 /// (`GetDeathblowAttackAnimationId` 0x006A9140, from its weapon-set record) and the death row of its killer
 /// (`GetKillerDeathAnimation` 0x006BF8A0: the creator of the first death effect (type 7) it holds, its weapon-set record; 0

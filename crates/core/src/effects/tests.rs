@@ -1410,6 +1410,40 @@ fn death_kills_and_hands_the_death_on() {
     assert!(!world.is_dead(spared) && o.effects.iter().all(|e| e.invalid) && world.dying.is_empty());
 }
 
+/// An unsync death is played through `Play` (slot 0xB0), unplaced: the type-7 handler sets the effect's engine int 3 for it, which
+/// `SyncEffectPlacement`'s record (0x007A6DA0) never reaches (`PlayEffectOneShotPlaced` 0x007A7290 is the sync death's).
+#[test]
+fn an_unsync_death_is_not_placed() {
+    let mut world = World::default();
+    let killer = creature(&mut world, "");
+    let victim = creature(&mut world, "keeper");
+    assert_eq!(
+        super::death::death_placement(&world, &DeathRows, victim),
+        None,
+        "no death effect"
+    );
+    apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
+    assert_eq!(super::death::death_placement(&world, &DeathRows, victim), None);
+}
+
+/// A death with no clip to play has a step of 0 (`AnimationStepLength` 0x006957A0 is 0 with no animation base): the host gives
+/// [`play_death`] 0 seconds and DEATH is raised at the next tick (0x007AB417), not after [`DEATH_DELAY`].
+#[test]
+fn a_death_with_no_clip_is_due_at_the_next_tick() {
+    let mut world = World::default();
+    let killer = creature(&mut world, "");
+    let victim = creature(&mut world, "keeper");
+    world.now = 1.0;
+    apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
+    play_death(&mut world, victim, 0.0);
+    assert_eq!(
+        world.dying[0].due,
+        Some(1.0),
+        "due now, DEATH_DELAY is the host-less stand-in"
+    );
+    assert_eq!(expire(&mut world), ["4", "-1", "-1", "-1", "1"]);
+}
+
 /// Table 102's row 3 (React 321) and table 103's row 1 (React 250): the death animations 0x005CA740 reads.
 struct DeathRows;
 

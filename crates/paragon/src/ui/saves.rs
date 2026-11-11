@@ -11,7 +11,7 @@
 
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
-use crate::ui::tree::{HeroEntry, SaveEntry, Screen};
+use crate::ui::tree::{HeroEntry, SaveEntry};
 use bevy::prelude::*;
 use paragon_core::panels::saves::{hero_folders, kind_word, newest_first, original_folder, own_slot, stem};
 use serde::{Deserialize, Serialize};
@@ -785,15 +785,11 @@ pub fn write_meta(world: &World, name: &str, save_name: String) {
     }
 }
 
-/// The window's picture of this frame, put into `into` when it comes (a save's, saving.rs: taken as the save begins).
+/// The world's picture without the interface, put into `into` when it comes (a save's, saving.rs: [`crate::ui::picture`]).
 pub fn shot_into(world: &mut World, into: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>) {
-    world
-        .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
-        .observe(
-            move |captured: On<bevy::render::view::screenshot::ScreenshotCaptured>| {
-                *into.lock().unwrap() = dds_of(&captured.image);
-            },
-        );
+    if let Some(picture) = world.get_resource::<crate::ui::picture::Picture>() {
+        picture.ask(into);
+    }
 }
 
 /// The picture of an own save named `name`, written beside it after the save (the engine asks for the slot's `screen.dds`
@@ -866,36 +862,8 @@ fn close_screens(world: &mut World) {
     t.chanters = None;
 }
 
-/// The picture of the game as it was when the menu was opened, for the save made from it (the engine's `screen.dds` is taken
-/// as it saves; a frame of the menu's own would show the menu).
-#[derive(Resource, Default)]
-pub struct PendingShot(pub Option<Vec<u8>>);
-
-/// The window's picture, asked for in the frame the Escape menu is opened (the menu's movie has drawn nothing yet).
-pub fn menu_shot(
-    tree: Res<crate::ui::gui::SharedTree>,
-    mut commands: Commands,
-    mut was_up: Local<bool>,
-    mut asked: Local<bool>,
-) {
-    let up = tree.0.lock().unwrap().up(Screen::MainMenu);
-    if up && !*was_up {
-        *asked = true;
-    }
-    *was_up = up;
-    if std::mem::take(&mut *asked) {
-        commands
-            .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
-            .observe(
-                |captured: On<bevy::render::view::screenshot::ScreenshotCaptured>, mut pending: ResMut<PendingShot>| {
-                    pending.0 = dds_of(&captured.image);
-                },
-            );
-    }
-}
-
 /// An uncompressed 32-bit DDS of a picture, 320 wide (the size the screens show it at is about that).
-fn dds_of(image: &Image) -> Option<Vec<u8>> {
+pub(crate) fn dds_of(image: &Image) -> Option<Vec<u8>> {
     let rgba = image.clone().try_into_dynamic().ok()?.to_rgba8();
     let (sw, sh) = (rgba.width() as usize, rgba.height() as usize);
     if sw == 0 || sh == 0 {

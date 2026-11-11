@@ -256,29 +256,9 @@ unknown,crates/paragon/src/render/vfx/emitter.rs,The splat's colour multiplier (
 0x00C35E74,crates/paragon/src/render/vfx/rings.rs,the,seed
 0x007A0520,crates/paragon/src/render/vfx/start.rs,inferred.,seed
 0x006978F0,crates/paragon/src/render/vfx/start.rs,the activation's 0x006978F0 is not read through).,seed
-0x005FEF26,crates/paragon/src/save/capture.rs,"from the saves, not read in the exe's writer.",seed
-0x006980E8,crates/paragon/src/save/capture.rs,the byte's values are not read).,seed
-0x006C6520,crates/paragon/src/save/profile.rs,the New flag and the date are not kept (nothing reads,seed
-0x005DA500,crates/paragon/src/save/savegame.rs,"its actors are the world's objects, all replaced). Its movie ends",seed
-0x005D7FC0,crates/paragon/src/save/saving.rs,"the picture is the world without the interface, taken here in the frame the save begins, before the scene is",seed
 0x0051B97D,crates/paragon/src/scripting.rs,[I]: character creation's,seed
-0x00A630E0,crates/paragon/src/scripting/approach.rs,"0x00A630E0's flags +0x75/+0x76 read as ""moving"").",seed
-0x00AFF63C,crates/paragon/src/scripting/attack.rs,a melee,seed
-0x007A9BD0,crates/paragon/src/scripting/commands.rs,a move to an object's update (sub-action 52's 0x007A9BD0 also calls 0x007A9130; the,seed
-0x006BE6FF,crates/paragon/src/scripting/commands.rs,"its 32 stands queued, as the",seed
-0x007A4390,crates/paragon/src/scripting/commands.rs,left standing (inferred).,seed
-0x007AB368,crates/paragon/src/scripting/death.rs,inferred (#169).,seed
-0x00A63AF0,crates/paragon/src/scripting/death.rs,the controller's,seed
-0x007AB368,crates/paragon/src/scripting/death.rs,"the death effect's placement,",seed
-0x007AB1D4,crates/paragon/src/scripting/death.rs,"With no clip, the death is left to paragon-core's DEATH_DELAY. A creature",seed
+0x007AB368,crates/paragon/src/scripting/death.rs,inferred (#169).,"runtime-state: the animation rows a dying creature plays and when (AnimBase +0x13C, stored by CCObject::Play 0x0069B3D0), mcp__eluvian__game_events eluvian.animation.played row and time"
 0x0057E640,crates/paragon/src/scripting/install_data.rs,that the cache is filled when,seed
-0x006A25A0,crates/paragon/src/scripting/install_data.rs,the exe's source for that,seed
-0x006957A0,crates/paragon/src/scripting/interact.rs,"here: the clips are timed by their own length (`AnimationStepLength`, 0x006957A0, is the clip and what",seed
-0x007A9BD0,crates/paragon/src/scripting/multi_move.rs,queued for this tick where the exe runs the script,seed
-0x007A935F,crates/paragon/src/scripting/multi_move.rs,the path's next waypoint after a fresh,seed
-0x006F5750,crates/paragon/src/scripting/plots.rs,"the plot map's order, here [`all`]'s; the sort makes the codex's own order whatever it is.",seed
-0x007A92F8,crates/paragon/src/scripting/route.rs,as there).,seed
-0x006A9430,crates/paragon/src/scripting/route.rs,the flag-3 stop 0x006A9430 leaves the,seed
 0x00805F20,crates/paragon/src/ui/appearance.rs,not read: that a pair slider's value read back is its positive target's weight less its negative one's (the,seed
 0x00805F20,crates/paragon/src/ui/appearance.rs,the engine's test of,seed
 0x0080ADA0,crates/paragon/src/ui/appearance.rs,the first values the code below gives where it does not read them (marked inferred).,seed

@@ -28,9 +28,12 @@
 //! `BeginSave` (0x005D7FC0) first makes the save's record and tells the module (`RaiseModulePresave` 0x005D6C40, event 62: core's
 //! `screens::raise_module_presave`, at the ask).
 //!
-//! Inferred: the picture is the world without the interface, taken here in the frame the save begins, before the scene is
-//! drawn (what the graphics' slot 0x8C renders was not read); the quicksave key is taken where the screens' keys are, in
-//! the explore and combat modes with no screen up (the contexts it is bound in were not read).
+//! The picture is the world without the interface (`crate::ui::picture`: the engine's deferred screenshot with the hide-the-interface
+//! flag, `RequestScreenshot` 0x00527F90 at 0x006C6BC0, taken by `EndFrame` 0x00528BB0 before the movies are drawn), asked for here as
+//! the save begins: the world is paused from then, so the frame is the one the engine's state 10 takes. The quicksave key is
+//! bound in the groups `RegisterInputMessages` (0x006DC900) gives it: allowed in GameModeExplore alone and barred in
+//! TrainingTutorialMode (tables.rs's `GROUP_RULES`, applied by `input/modes.rs`), and the proxy refuses it in combat
+//! (`screens::save_allowed`).
 
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
@@ -153,9 +156,7 @@ pub fn run(world: &mut World) {
         world.resource_mut::<Time<Virtual>>().pause();
         let picture = Arc::new(Mutex::new(None));
         #[cfg(feature = "gui")]
-        if what.kind != 0 {
-            crate::ui::saves::shot_into(world, picture.clone());
-        }
+        crate::ui::saves::shot_into(world, picture.clone());
         let mut saving = world.resource_mut::<Saving>();
         saving.asked = None;
         saving.key_frame = false;
@@ -235,11 +236,7 @@ fn write_das(world: &mut World, run: &Run) {
         Ok(made) => {
             #[cfg(feature = "gui")]
             {
-                let picture = if what.kind == 0 {
-                    world.resource::<crate::ui::saves::PendingShot>().0.clone()
-                } else {
-                    run.picture.lock().unwrap().take()
-                };
+                let picture = run.picture.lock().unwrap().take();
                 crate::ui::saves::write_picture_to(&made.folder.join("screen.dds"), picture);
             }
             #[cfg(not(feature = "gui"))]
@@ -269,11 +266,7 @@ fn write_json(world: &mut World, run: &Run) {
             #[cfg(feature = "gui")]
             {
                 crate::ui::saves::write_meta(world, &what.file, what.name.trim().to_owned());
-                let picture = if what.kind == 0 {
-                    world.resource::<crate::ui::saves::PendingShot>().0.clone()
-                } else {
-                    run.picture.lock().unwrap().take()
-                };
+                let picture = run.picture.lock().unwrap().take();
                 crate::ui::saves::write_picture(&what.file, picture);
             }
             #[cfg(not(feature = "gui"))]

@@ -141,7 +141,8 @@ const CODEX_GROUP_COLUMN: u32 = 0xA422_7C06;
 /// `LoadPlotResources` 0x0075DB80): a codex group for each plottypes row (108) with the group column set, its id the row; an
 /// entry for each plot of a codex type (`Plots::IsCodexType`, IsCodex) in its entry type's group, its resref the plot's and its
 /// name the PlotName; each plot of the group type (14) a plot group; then the codex sorted (`SortCodexEntries` 0x006F5750).
-/// INFERRED (#169): the plot map's order, here [`all`]'s; the sort makes the codex's own order whatever it is.
+/// The entries' order of arrival is [`all`]'s; the sort (`CodexEntryNameLess`, 0x006EE640) orders them by resref, which is
+/// unique to a plot's file, so the codex's order is the same whatever the plot map's.
 pub(crate) fn fill_journal(world: &mut paragon_core::World, install: &daolib_sys::Index) {
     let rows = install.worksheet_rows(108).unwrap_or_default();
     let set = |row: i32, cell: Option<f64>| cell.is_some_and(|n| n != 0.0).then_some(row);

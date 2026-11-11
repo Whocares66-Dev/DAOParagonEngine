@@ -9,15 +9,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// The two things a creature's appearance says about its body, which are not one:
-/// - `humanoid`, what the scripts' IsHumanoid answers (`ForScript_IsHumanoid`, 0x006A25A0, DAOLib
-///   dev/script_commands/item_prop.md): apr_base's `CombatModelTree` contains "combat_humanoid". It gates the
-///   scripts' SetAttackDuration and SetAimLoopDuration (combat_h), the weapon style and the draw and sheathe
-///   (DAOLib dev/ANIMATION.md). A genlock or a hurlock is one (ModelType H).
-/// - `parts_built`, apr_base's `ModelType` starting with P: the body is assembled from parts (head, armour). Only
-///   the deathblow's row filter reads it (`Appearance` of syncdeathanimations; inferred: the exe's source for that
-///   column was not read).
-pub(crate) fn body_states(install: &daolib_sys::Index, appearance: i32) -> [(&'static str, i32); 2] {
+/// What a creature's appearance says about its body: `humanoid`, what the scripts' IsHumanoid answers
+/// (`ForScript_IsHumanoid`, 0x006A25A0, DAOLib dev/script_commands/item_prop.md): apr_base's `CombatModelTree` contains
+/// "combat_humanoid". It gates the scripts' SetAttackDuration and SetAimLoopDuration (combat_h), the weapon style and the
+/// draw and sheathe (DAOLib dev/ANIMATION.md). A genlock or a hurlock is one (ModelType H). The deathblow's row filter does
+/// not read the appearance's ModelType: its `Partsbased` is the gore option with a non-empty `Neck_Model` and its `Appearance`
+/// column apr_base's `ValidDeathBlows` (`deathblow_choice`, `Commands::DeathblowStart` 0x00745E10), so no such state is kept.
+pub(crate) fn body_states(install: &daolib_sys::Index, appearance: i32) -> [(&'static str, i32); 1] {
     let text = |column: &str| {
         install
             .table_cell("apr_base.gda", appearance, column)
@@ -25,11 +23,7 @@ pub(crate) fn body_states(install: &daolib_sys::Index, appearance: i32) -> [(&'s
             .and_then(|c| c.text().map(str::to_owned))
     };
     let humanoid = text("CombatModelTree").is_some_and(|t| t.to_ascii_lowercase().contains("combat_humanoid"));
-    let parts_built = text("ModelType").is_some_and(|t| t.to_ascii_lowercase().starts_with('p'));
-    [
-        ("humanoid", i32::from(humanoid)),
-        ("parts_built", i32::from(parts_built)),
-    ]
+    [("humanoid", i32::from(humanoid))]
 }
 
 /// The data tables as `GetM2DA*` read them: core's merged tables by their m2da_base number (a
@@ -501,8 +495,8 @@ impl paragon_core::Data for InstallData<'_> {
     /// A `.utc`'s or `.utp`'s script, VarTable, state, abilities and conversation as an area's
     /// spawn reads them (area.rs's `template_script`), with its Tag, its appearance (a creature's
     /// Appearance Data/Appearance_Type, a placeable's Appearance) and its perception range
-    /// (ranges.gda's PrimaryRange at its PerceptionClass); a creature's `humanoid` and `parts_built`
-    /// states as `body_states` gives a placed one's.
+    /// (ranges.gda's PrimaryRange at its PerceptionClass); a creature's `humanoid`
+    /// state as `body_states` gives a placed one's.
     fn object_template(&self, resref: &str) -> Option<paragon_core::ObjectTemplate> {
         let t = crate::world::area::template_script(self.install, resref)?;
         let bytes = self.install.read(resref).ok()?;
@@ -631,8 +625,12 @@ impl paragon_core::Data for InstallData<'_> {
 /// by `Object::GetBounds` 0x00549B80): the union over the mesh nodes of each chunk's stored box (`MeshChunk::GetBounds`
 /// 0x0057E640, the file's, not the vertices') moved by the node's place (the translation of its composed transform,
 /// the object's own taken off; not its rotation or scale), and of a model with no mesh node that has a box, zero (the
-/// out-parameters' initial 0). `bounds_of` gives a chunk's box by its name. INFERRED (#169): that the cache is filled when
-/// `LoadModel` reads it (the arrow's measured stop depth, 0.68 to 0.46 m, says it is) and the object's orientation at
+/// out-parameters' initial 0). `bounds_of` gives a chunk's box by its name. The corners read the object's cached box
+/// (+0x13C min, +0x14C max) without computing it (`GetWorldBoundingBoxCorners` 0x00543010); the cache holds the constructor's
+/// empty box (0x0054FB5F) until `GetBounds` (0x00549B80, its only writer, 0x00549C0C) runs, and its only caller is the shadow
+/// casters' cull (`CShadowCasterCuller::TestObject` 0x00A24E57, slot 0x14 of the object's second vtable). INFERRED (#169): that the cache is filled when
+/// `LoadModel` reads it (the arrow's measured stop depth, 0.68 to 0.46 m, says it is: a model copied from one the cull has
+/// measured would carry its box) and the object's orientation at
 /// that moment is the identity (a projectile is placed before it turns).
 fn model_length(nodes: &[daolib_sys::Node], bounds_of: impl Fn(&str) -> Option<([f32; 3], [f32; 3])>) -> f32 {
     let mut places: Vec<Mat4> = Vec::with_capacity(nodes.len());

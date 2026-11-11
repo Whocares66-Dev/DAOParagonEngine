@@ -166,12 +166,20 @@ pub(super) enum MotionAsk {
         seconds: f32,
         placement: paragon_core::sync::Placement,
     },
+    /// The partner's opposite-side clip an interaction's step plays on it (`InteractWithObject` 0x007A6EA0 through
+    /// `PlayClipWithPlacement` 0x007A6C10, placed only for a non-initiator in phase 0).
+    PartnerClip {
+        object: u32,
+        row: i32,
+        looping: bool,
+        placement: Option<paragon_core::sync::Placement>,
+    },
 }
 
 impl MotionAsk {
     pub(super) fn object(&self) -> u32 {
         match self {
-            Self::Lunge { object, .. } | Self::Placed { object, .. } => *object,
+            Self::Lunge { object, .. } | Self::Placed { object, .. } | Self::PartnerClip { object, .. } => *object,
         }
     }
 }
@@ -214,16 +222,17 @@ impl Attacking<'_> {
         if command.is_some() && command == current {
             self.world.0.complete(object, status);
         }
-        // The attack's end (AttackEnd 0x00746B30, DAOLib dev/COMBAT.md): a creature with a ranged weapon (HasRangedWeapon
-        // 0x006A2AD0: humanoid, main hand Type 5 or 6) plays row 1, the pause, through its slot 44 at speed 1.0 with the
-        // blend code -2.0 (0x00AFF63C), a fade over a fifth of the clip, before the shared end. Inferred: a melee
-        // attacker's pause comes from its animation tree and is `stand`'s stand-in here; the handler's skip when its
-        // field +0x50 is 1 is not modelled (its meaning unread). The root motion's flags (a lunge's) are cleared by the
-        // shared end (movement/command_end.rs).
+        // The attack's end (AttackEnd 0x00746B30, DAOLib dev/COMBAT.md): where the command's status (the handler's +0x50, as
+        // `SendCommandComplete` 0x00743DD0 sends it) is not 1 and the creature has a ranged weapon (HasRangedWeapon 0x006A2AD0:
+        // humanoid, main hand Type 5 or 6) it plays row 1, the pause, through its slot 44 at speed 1.0 with the blend code -2.0
+        // (0x00AFF63C), a fade over a fifth of the clip, before the shared end ([`paragon_core::attack_end_plays_pause`]). It
+        // plays nothing for a melee attacker or after a success: the creature's pose then is its movement animation controller's
+        // (state 0, `MovementController::SetState` 0x00A63800), which `stand` stands in for. The root motion's flags (a lunge's)
+        // are cleared by the shared end (movement/command_end.rs).
         let ranged = with_functions(self.world, self.install, self.cache, self.talks, |f| {
             paragon_core::has_ranged_weapon(f, object)
         });
-        if ranged {
+        if paragon_core::attack_end_plays_pause(status, ranged) {
             body.stand_blended(PAUSE_ROW);
         } else {
             body.stand();

@@ -12,6 +12,7 @@ use super::move_update::clamp_range;
 use super::performer::runs;
 use super::route::{PathAnswer, mover_of, request_path};
 use super::{ScriptCache, ScriptWorld, with_functions};
+use crate::movement::transition::Motion;
 use bevy::prelude::*;
 use paragon_core::approach::TIMEOUT;
 use paragon_core::movement::search_block;
@@ -134,7 +135,10 @@ pub(super) enum Walk {
 /// One update of an approach not yet arrived (the move update 0x007A9130): the timeout (-10), the path found again when
 /// the goal has moved ([`paragon_core::approach::goal_moved`]), the walk is over or a search is under way, and the standing
 /// counter (-4). `flag` is the sub-action's flag 1 ([`super::performer::run_flag`]'s account), deciding run or walk where the
-/// walk starts (#277; the walker's state is kept while it walks, inferred: 0x00A630E0's flags +0x75/+0x76 read as "moving").
+/// walk starts (#277; the update decides again where the path's next waypoint index is 0 or the controller is not moving,
+/// 0x007A935F: `MovementPath::NextWaypoint` 0x00A625E0 answers the follower's index +0x88, and `MovementController::IsMoving`
+/// 0x00A630E0 is the state +0x76 (`SetState` 0x00A63800: state != 0; +0x75 is set by the constructor alone, 0x00A63322),
+/// [`crate::movement::transition::Motion`]'s not `Idle`).
 pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bool) -> Walk {
     if approach.timed_out() {
         return Walk::Ended(TIMEOUT);
@@ -266,6 +270,12 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
                     approach.growing = true;
                 }
                 if path.len() > 1 {
+                    // A path that grows keeps the follower's index; the run or walk is decided again only when the controller
+                    // is not moving (0x007A935F).
+                    if cx.walker.motion == Motion::Idle {
+                        let (start, goal) = (path[0].to_array(), goal.extend(0.0).to_array());
+                        cx.walker.running = runs(flag, fighting(cx.world, cx.object), start, goal, &path);
+                    }
                     cx.walker.next = paragon_core::movement::grown_path_next(cx.walker.next, path.len());
                     cx.walker.path = path;
                 }
@@ -275,12 +285,14 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
                     approach.search = Some((goal.to_array(), calls));
                     approach.growing = true;
                 }
-                if walked {
-                    // The walk's own start and requested goal, `IsLongPath`'s first test (`SetStart` 0x00A62990 and `SetGoal` 0x00A629C0 in
-                    // `RequestPath` 0x0073EA80), not the path's ends: a path still growing ends short of its goal.
-                    let (start, goal) = (path[0].to_array(), goal.extend(0.0).to_array());
-                    cx.walker.running = runs(flag, fighting(cx.world, cx.object), start, goal, &path);
-                }
+                // A path a search gives for the first time is decided on whatever the walker was doing: the settling search block
+                // freed and reset the path (`MovementPath::Reset` 0x00A62890, the follower's index 0), and a begun walk's held
+                // waypoints are cancelled as the path comes (`MovementPath::Cancel` 0x00A62960 sets the index 0), so
+                // `NextWaypoint()` is 0 at 0x007A935F, a retarget's among them.
+                // The walk's own start and requested goal, `IsLongPath`'s first test (`SetStart` 0x00A62990 and `SetGoal` 0x00A629C0 in
+                // `RequestPath` 0x0073EA80), not the path's ends: a path still growing ends short of its goal.
+                let (start, requested) = (path[0].to_array(), goal.extend(0.0).to_array());
+                cx.walker.running = runs(flag, fighting(cx.world, cx.object), start, requested, &path);
                 started = Some(Started {
                     first: approach.goal.is_none(),
                     fresh: walked,

@@ -100,12 +100,12 @@ pub use combat::attack::{
     DEATHBLOW_REFUSED, DEFAULT_HEAD, DeathblowChoice, FAILED, Flying, Hand, LONGEST_FLIGHT, MELEE_REACH, NO_IGNORE,
     PLACEABLE_SIGHT_MASK, PLC_AT_DEST_AREA_TAG, RESULT_BLOCKED, RESULT_DEATHBLOW, RESULT_MISS, SightRay, Struck, Swing,
     SwingTiming, TARGET_DESTROYED, TURN_DISABLED, TURN_TOWARD_DONE, TurnRun, ability_projectile, arrow_stopped_by,
-    arrow_sweep_skip, attack_impact, attack_pending, attack_sight_ray, block_arrow, combat_humanoid,
-    combat_humanoid_look, deathblow_choice, has_los_mask, has_ranged_weapon, head_height, impact_hand, in_ranged_reach,
-    in_striking_reach, line_of_sight_passes, miss_destination, per_space, per_space_of, placeable_strike_point,
-    point_sight_ray, ranged_flight, ranged_flight_seconds, ranged_projectile, ranged_projectile_crust, ranged_range,
-    ranged_run, ranged_sight_offset, ranged_spaces, reach, script_placement, sight_cut, sight_ray, sight_ray_from,
-    swing_run_failure, swing_timing, turn_disabled, turn_toward_run,
+    arrow_sweep_skip, attack_end_plays_pause, attack_impact, attack_pending, attack_sight_ray, block_arrow,
+    combat_humanoid, combat_humanoid_look, deathblow_choice, has_los_mask, has_ranged_weapon, head_height, impact_hand,
+    in_ranged_reach, in_striking_reach, line_of_sight_passes, miss_destination, per_space, per_space_of,
+    placeable_strike_point, point_sight_ray, ranged_flight, ranged_flight_seconds, ranged_projectile,
+    ranged_projectile_crust, ranged_range, ranged_run, ranged_sight_offset, ranged_spaces, reach, script_placement,
+    sight_cut, sight_ray, sight_ray_from, swing_run_failure, swing_timing, turn_disabled, turn_toward_run,
 };
 pub use combat::attack::{
     LUNGE_MS, NO_SHOOTER, PENDING_TURN_BLEND, PENDING_TURN_LEFT, PENDING_TURN_RIGHT, PLAY_REFUSED, PendingTurn,
@@ -164,7 +164,8 @@ pub use effects::animation::{
 pub use effects::animation::{animation_priority, top_animation_effect, update_execute_effect};
 pub use effects::death::has_simulate_death;
 pub use effects::death::{
-    DeathPlay, SPAWN_DEAD, TYPE_SIMULATE_DEATH, death_shown, death_step, finish_death, killer_rows, play_death,
+    DeathPlay, SPAWN_DEAD, TYPE_SIMULATE_DEATH, death_placement, death_shown, death_step, finish_death, killer_rows,
+    play_death,
 };
 pub use effects::holder::{
     SUMMON_LINK, has_effect_of_type, is_summoned_creature, saved_effects, summon_effect_object, summon_redirect,

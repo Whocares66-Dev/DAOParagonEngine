@@ -473,8 +473,9 @@ fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -> SavedPlac
         team: state("team").unwrap_or(-1),
         pick_lock: state("pick_lock_level").unwrap_or(0),
         // SavegameObjectTrapDetected (16259), the byte at +0x5EC (DAOLib dev/SAVE_WRITER.md): kept as a flag, the
-        // script's value (SetTrapDetected's) being any nonzero (inferred: the byte's values are not read).
-        trap_detected: state("trap_detected").unwrap_or(0) != 0,
+        // script's value (SetTrapDetected's, an int stored whole at +0x5EC, 0x0074FBD0) being any nonzero; the writer keeps its
+        // low byte (0x0074D7D8 `MOV AL, byte ptr [EDI + 0x5ec]`), which scripts' 0 and 1 fill alike.
+        trap_detected: state("trap_detected").unwrap_or(0) as u8 != 0,
         // SavegameObjectDCDetectCheck / DCDisarmCheck (16260, 16261: +0x644, +0x648; DAOLib dev/SAVE_WRITER.md), written
         // where the placeable has them, as `CCPlaceable::SaveToStruct` does where the template has them.
         detect_check: state("trap_detection_difficulty"),
@@ -899,7 +900,8 @@ pub fn capture(
         entry_area_list: base.map(|b| b.campaign.entry_area_list.clone()).unwrap_or_default(),
         // The controlled character's place, not the hero's: an original save (Brecilian Forest, the
         // hero leading and Morrigan selected, SavegameSelectedCharacter 26306) keeps hers here, 0.8 m
-        // from the hero's own record. Inferred from the saves, not read in the exe's writer.
+        // from the hero's own record: `CCModule::WriteToSave` (0x005FEC00) writes the controlled creature's place (the player's
+        // controlled creature, its position +0x120 and orientation +0x130) as the entry place.
         entry_position: lead.position,
         entry_orientation: {
             let t = Quat::from_rotation_z(lead.facing().to_radians()) * Vec3::Y;

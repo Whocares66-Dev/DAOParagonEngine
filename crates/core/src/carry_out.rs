@@ -726,16 +726,12 @@ pub fn live_subactions(
     }
 }
 
-/// Where a clip of `clip` seconds is when its step has run `elapsed` seconds: a loop's step runs over its repeats, so the time is
-/// the remainder; any other holds its end.
-pub fn clip_time(elapsed: f32, clip: f32, looping: bool) -> f32 {
-    if clip <= 0.0 {
-        0.0
-    } else if looping {
-        elapsed % clip
-    } else {
-        elapsed.min(clip)
-    }
+/// Whether a resumed `PlayAnimation` step shows a clip: `CSSubActionHandler::PlayAnimation` (0x007A4390) makes no play call
+/// for a step whose flag 0 is set, so the clip the creature shows after a load is the one the loader plays,
+/// `CCObject::LoadFromStruct`'s ObjectLoopingAnimation (0x3F80, 0x00698F9D to 0x00699045: the saved id played from its start),
+/// which is a loop's: the step's phase 1. A one-shot's or a tail's step runs out standing.
+pub fn resumed_clip_plays(phase: u8) -> bool {
+    phase == 1
 }
 
 #[cfg(test)]
@@ -957,10 +953,10 @@ mod tests {
     }
 
     #[test]
-    fn a_clip_is_shown_at_the_steps_time() {
-        assert_eq!(clip_time(5.5, 2.0, true), 1.5);
-        assert_eq!(clip_time(5.5, 2.0, false), 2.0);
-        assert_eq!(clip_time(1.0, 0.0, true), 0.0);
+    fn only_a_loops_clip_is_shown_after_a_load() {
+        assert!(!resumed_clip_plays(0), "a one-shot is not played again");
+        assert!(resumed_clip_plays(1), "the loader plays the saved loop");
+        assert!(!resumed_clip_plays(2), "a tail is not played again");
     }
 
     /// A command put back by a load resumes from its saved sub-actions (DAOLib dev/SAVES.md :92): an empty list ends it

@@ -996,7 +996,6 @@ pub fn world_from_save(
             barred.push((id, m));
             if let Some(o) = f.world.get_mut(id) {
                 o.state.insert("humanoid", 1);
-                o.state.insert("parts_built", 1);
             }
         }
         restore_inventory(f, party, &save.party);
@@ -1068,7 +1067,6 @@ fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
             h.event_script.clone()
         };
         o.state.insert("humanoid", 1);
-        o.state.insert("parts_built", 1);
     }
 }
 
@@ -1645,8 +1643,9 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, name: &str, save: Arc<Sa
     if let Err(e) = world.run_system_cached(crate::conversation::cutscene::let_go_line) {
         warn!("load: the line's cut: {e}");
     }
-    // A script's cutscene under way goes with the world it plays in, as the start menu lets it go (#195; that the engine's
-    // load ends it rather than resuming it is inferred: its actors are the world's objects, all replaced). Its movie ends
+    // A script's cutscene under way goes with the world it plays in, as the start menu lets it go (#195; the engine's
+    // load ends it: `GameModeController::SwitchMode` 0x00641D30 calls the current mode's Leave, `GameModeCutscene::Leave`
+    // 0x00692450 tears the player down and runs its end script, before `UnloadModule` 0x005D6A50). Its movie ends
     // with it (video.rs: a cutscene's movie is cut once no cutscene plays).
     world.resource_mut::<crate::conversation::cutscene::Cutscenes>().playing = None;
     let roots: Vec<Entity> = world.query_filtered::<Entity, With<LevelRoot>>().iter(world).collect();

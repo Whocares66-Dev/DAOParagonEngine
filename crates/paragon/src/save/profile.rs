@@ -8,8 +8,9 @@
 //! (`Profile.json`, [`profile_file`]): the player's original profile is never written, and the blob's encoding (the online
 //! SDK's offline awards, DAOLib dev/SAVES.md "Achievements and the profile") is not Paragon's to produce. A start reads the
 //! original first (`scripting::seed_achievements`) and then this file, which has everything the original gave and what play
-//! added since, so it replaces what the original gave. INFERRED (#169): the New flag and the date are not kept (nothing reads
-//! them; the achievements screen's "new" marker is not ported), nor is the account name (`default`).
+//! added since, so it replaces what the original gave. The New flag and the date are not kept: only the community
+//! achievements panel reads them (`GUIAchievementInfo::Init` 0x00622A00, the online services the ledger leaves out), nor is
+//! the account name (`default`).
 
 use bevy::prelude::*;
 use paragon_core::Interface;

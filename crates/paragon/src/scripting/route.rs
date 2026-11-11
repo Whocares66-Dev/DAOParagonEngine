@@ -300,8 +300,10 @@ pub(super) fn step_search(
                     walker.path.clear();
                     walker.next = 0;
                 } else {
-                    // #277: run or walk decided again on the new path (INFERRED: the flag-3 stop 0x006A9430 leaves the
-                    // controller not moving, so the move update's SetMoving runs again, 0x007A9370).
+                    // #277: run or walk decided again on the new path: the settling search block cleared the path
+                    // (`StopMovement` 0x006A9430, `MovementPath::Reset` 0x00A62890: the follower's index 0) and a held waypoint is
+                    // cancelled as the path comes (`MovementPath::Cancel` 0x00A62960 sets the index 0), so `NextWaypoint()`
+                    // (0x00A625E0) is 0 and the move update's SetMoving runs (0x007A935F).
                     // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in `RequestPath`
                     // 0x0073EA80): the search's goal, not the path's last waypoint.
                     walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
@@ -415,7 +417,8 @@ pub(super) fn step_search(
                 walker.next = 0;
                 return;
             }
-            // #277: a search afresh (state 2's forced flag 3) decides again, as a retarget does (INFERRED, as there).
+            // #277: a search afresh (state 2's forced flag 3, whose block resets the path as a retarget's does) decides again,
+            // as a retarget does (0x007A935F).
             walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
             walker.path = points;
             walker.next = 1;

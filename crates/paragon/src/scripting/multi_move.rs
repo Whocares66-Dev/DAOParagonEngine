@@ -16,7 +16,7 @@ use super::{ScriptCache, ScriptWorld, with_functions};
 use bevy::prelude::*;
 use paragon_core::in_way::Blocked;
 use paragon_core::multi_move::{EVENT_REACHED, Mover, MultiMove, PathSlots};
-use paragon_core::{CommandData, EventData, Queued, SUCCESSFUL};
+use paragon_core::{CommandData, EventData, SUCCESSFUL};
 
 /// One path slot of the controller (`MovementPath`): its waypoints and the next to walk to, its search between RequestPath's
 /// calls, and the in-the-way state the path object carries.
@@ -169,17 +169,16 @@ impl Host<'_, '_> {
                 // 1 clears flag 4; 2, 3 and 7 walk with it set, the later calls making the path longer.
                 PathAnswer::Path { points, done } => {
                     walk.searching = !done;
-                    // `SetMoving` (0x007A935F) where the controller is not moving: run or walk decided on the path found
-                    // (#277, `paragon_core::performing::runs`). INFERRED (#169): the path's next waypoint after a fresh
-                    // search, which 0x007A935F also tests for 0, is taken as not 0, so only the controller's state decides.
+                    // `SetMoving` (0x007A935F) where the path's next waypoint index is 0 or the controller is not moving: a path
+                    // given afresh has the index 0 (`MovementPath::NextWaypoint` 0x00A625E0 reads the follower's +0x88, which a new
+                    // path starts at), so run or walk is decided on every fresh path (#277, `paragon_core::performing::runs`).
+                    let command = self.world.0.get(self.object).and_then(|o| o.current.as_ref());
+                    let flag = command.is_some_and(run_flag);
+                    // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in `RequestPath`
+                    // 0x0073EA80), the goal the search's.
+                    let (start, goal) = (points[0].to_array(), goal.to_array());
+                    self.body.walker.running = runs(flag, fighting(&self.world.0, self.object), start, goal, &points);
                     if self.body.walker.motion != crate::movement::transition::Motion::Moving {
-                        let command = self.world.0.get(self.object).and_then(|o| o.current.as_ref());
-                        let flag = command.is_some_and(run_flag);
-                        // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in `RequestPath`
-                        // 0x0073EA80), the goal the search's.
-                        let (start, goal) = (points[0].to_array(), goal.to_array());
-                        self.body.walker.running =
-                            runs(flag, fighting(&self.world.0, self.object), start, goal, &points);
                         self.body
                             .performer
                             .begin_move(self.body.walker, self.body.player, self.body.transitions);
@@ -254,8 +253,7 @@ impl Mover for Host<'_, '_> {
 }
 
 /// The event 0x4F a walk through places raises at a place (0x007A9BD0: `CCObject::RunEventScript` on the creature, its +4 the
-/// creature, int 0 the place's index and int 1 the count). INFERRED (#169): queued for this tick where the exe runs the script
-/// at once, as `speak_to`'s.
+/// creature, int 0 the place's index and int 1 the count), run at once as the exe does.
 fn reached_event(object: u32, index: usize, count: usize) -> EventData {
     let mut event = EventData::new(EVENT_REACHED);
     event.creator = object;
@@ -345,12 +343,10 @@ pub(super) fn step(
     body.walker.next = slot.next;
     body.walker.search = slot.search.take();
     body.performer.blocked = slot.blocked;
-    let at = world.0.now;
+    // `RunEventScript` runs the script at once (0x007A9BD0), here after the update's walk, before the next update.
     for (index, count) in reached {
-        world.0.queue(Queued {
-            at,
-            event: reached_event(object, index, count),
-            script: None,
+        crate::scripting::with_world_functions(&mut world.0, install, cache, talks, |f| {
+            f.run_event_script(object, reached_event(object, index, count));
         });
     }
     if answer == 0 {
