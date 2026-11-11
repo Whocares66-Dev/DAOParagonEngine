@@ -1689,6 +1689,7 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, name: &str, save: Arc<Sa
     let tag = area.tag.clone();
     world.insert_resource(AreaToShow(Some(area)));
     world.insert_resource(SaveTree::of(save.clone()));
+    world.insert_resource(crate::save::savewrite::HeroFolder::default()); // the save's own folder is the game's (0x006460E0)
     world.insert_resource(LoadedGame {
         name: name.to_owned(),
         save,
@@ -1771,6 +1772,7 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
         ..Default::default()
     });
     world.remove_resource::<LoadedGame>();
+    world.insert_resource(crate::save::savewrite::HeroFolder::default()); // a new game has no hero folder (0x006460E0)
     world.insert_resource(SaveTree::default());
     let grade = area
         .area_id

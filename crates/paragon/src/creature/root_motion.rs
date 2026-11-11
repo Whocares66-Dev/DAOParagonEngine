@@ -99,9 +99,6 @@ pub struct RootMotion {
     turns: bool,
     /// A placement's lerp, where the clip was played with one.
     lerp: Option<Lerp>,
-    /// Whether the creature's place is the movement controller's step toward the root motion's (a victim's), not a
-    /// plain write (a stop's).
-    pub by_controller: bool,
     /// The controller's facing change this frame, radians, to turn the clip's base by (consumed each frame).
     pub facing_delta: f32,
 }
@@ -124,7 +121,6 @@ impl RootMotion {
             rate,
             turns,
             lerp: None,
-            by_controller: false,
             facing_delta: 0.0,
         }
     }
@@ -171,7 +167,6 @@ impl RootMotion {
                 end_ms,
                 time_ms: 0,
             }),
-            by_controller: true,
             facing_delta: 0.0,
         }
     }
@@ -179,7 +174,6 @@ impl RootMotion {
     /// The root motion of a victim's clip, its output stepped by the movement controller: lerped to the placement's
     /// `target` place and `yaw` (radians), where it has them, by `end_ms`.
     pub fn placed(mut self, target: Option<Vec3>, yaw: Option<f32>, end_ms: i32) -> Self {
-        self.by_controller = true;
         self.lerp = Some(Lerp {
             target,
             yaw,
@@ -343,7 +337,7 @@ fn apply(
                 o.0,
             )
         });
-        let place = match (motion.by_controller, ground.as_deref(), object, walker) {
+        let place = match (ground.as_deref(), object, walker) {
             // A dead creature without a capsule is placed plainly (`paragon_core::movement::plain_placed`): `CreatePhysicsController`
             // (0x006B1ED0) builds none for one dead whose decay behaviour is not 2, and `UpdateController` (0x006B6880) then
             // moves it by `CCObject::SetPosition`; the death's animation event turns the controller of the others off
@@ -352,7 +346,7 @@ fn apply(
             // controller turned off"). So the corpse is not pushed up a table or out of a wall: Niall's body
             // (cir230ar_tower_level_4, placed dead at (-1.6, -3.4)) lay at z 0.8 to 1.3 and a metre off on the table, where the
             // game keeps it at its placement.
-            (true, g, Some(object), walker) if plain => {
+            (g, Some(object), walker) if plain => {
                 if let Some(mut walker) = walker {
                     walker.facing = facing;
                 }
@@ -373,7 +367,9 @@ fn apply(
                 positions.insert(object.0, placed.to_array());
                 placed
             }
-            (true, Some(ground), Some(object), Some(mut walker)) => {
+            // Whatever the clip (0x006A34BD: with +0x420 clear the target, z the ground cache's +0x1C0, goes through the
+            // controller's MoveTo, vtable +0x11C): a start's, a stop's or a turn's too, not only a victim's.
+            (Some(ground), Some(object), Some(mut walker)) => {
                 let stepped = crate::movement::walk::controller_move(
                     ground,
                     script.bypass_change_detection(),
@@ -389,7 +385,7 @@ fn apply(
                 positions.insert(object.0, stepped.to_array());
                 stepped
             }
-            (_, _, _, walker) => {
+            (_, _, walker) => {
                 if let Some(mut walker) = walker {
                     walker.facing = facing;
                 }

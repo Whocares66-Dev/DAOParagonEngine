@@ -126,6 +126,40 @@ pub struct Target<'a> {
     pub characters: Option<&'a Path>,
     /// A slot that exists is written over (only with `characters`: a save over its own slot, an autosave over the oldest).
     pub replace: bool,
+    /// The game's hero folder name, once it has one (the character folder of the save it was loaded from, or of the first
+    /// save written); none: a new game's, which gets an unused one ([`make_new_hero_folder_name`]). `SaveGame::CreateSlotFolder`
+    /// 0x006460E0 makes one at 0x0064611C only while the name's length field (+0x2C) is zero.
+    pub hero_folder: Option<&'a str>,
+}
+
+/// The hero folder name of the running game: set from the save it was loaded from, or by its first own save, as the
+/// `SaveGame`'s wstring at +0x18 is (0x006460E0). A new game has none.
+#[derive(bevy::prelude::Resource, Default)]
+pub struct HeroFolder(pub Option<String>);
+
+/// `SaveGame::MakeNewHeroFolderName` 0x00645A60: the hero's name cleaned ([`hero_folder`], 0x00645B15) is the folder's name
+/// where `<characters>\<name>` is not there (the search at 0x00645BAD), or is there with neither a `Saves` folder (0x00645C27)
+/// nor a `*.gff` (0x00645C8D); else the name with 1, 2, ... after it (the `%ls%d` format at 0x00645CE5, the counter from 1,
+/// 0x00645B8D, added to at 0x00645CF4) is tried the same, the first that is free.
+pub fn make_new_hero_folder_name(characters: &Path, hero_name: &str) -> String {
+    let base = hero_folder(hero_name);
+    let taken = |name: &str| {
+        let folder = characters.join(name);
+        folder.exists()
+            && (folder.join("Saves").exists()
+                || std::fs::read_dir(&folder)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| e.ok())
+                    .any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("gff"))))
+    };
+    if !taken(&base) {
+        return base;
+    }
+    (1u32..)
+        .map(|n| format!("{base}{n}"))
+        .find(|name| !taken(name))
+        .expect("a free name")
 }
 
 /// Writes `save` as a saved game of the original into a slot folder (made here as `SaveGame::CreateSlotFolder` 0x006460E0
@@ -150,7 +184,11 @@ pub fn write_slot(
     };
     let (saves, character) = match (target.characters, &base_das) {
         (Some(root), _) => {
-            let character = remove_invalid_characters(&meta.character, "Hero");
+            // 0x00646115 (0x006460E0): a name the game has is kept; none, an unused one is made (0x0064611C).
+            let character = match target.hero_folder {
+                Some(name) => name.to_owned(),
+                None => make_new_hero_folder_name(root, &meta.character),
+            };
             (root.join(&character).join("Saves"), character)
         }
         (None, Some(das)) => {
@@ -478,6 +516,7 @@ fn loaded_base(world: &World) -> Option<String> {
 /// else over core's blank. `any`: whatever the mode (an autosave: `capture_any`).
 pub fn save_own(world: &mut World, file: &str, name: &str, any: bool) -> Result<Made, String> {
     let slot = slot_folder_of(file).ok_or_else(|| format!("{file}: not a slot's name"))?;
+    world.init_resource::<HeroFolder>();
     let (save, _) = if any {
         crate::save::capture::capture_any(world)?
     } else {
@@ -488,11 +527,21 @@ pub fn save_own(world: &mut World, file: &str, name: &str, any: bool) -> Result<
     let script = &world.resource::<crate::scripting::ScriptWorld>().0;
     let deactivating = |id: u32| script.get(id).is_some_and(|o| o.deactivating);
     let root = daolib_sys::save::own_characters_dir();
+    let known = world.resource::<HeroFolder>().0.clone().or_else(|| {
+        // A game loaded from a save has that save's character folder (`<character>/<slot>`, `own:` for Paragon's own).
+        let loaded = world.get_resource::<crate::save::savegame::LoadedGame>()?;
+        let name = loaded.name.strip_prefix("own:").unwrap_or(&loaded.name);
+        (!loaded.name.starts_with("paragon:") && !loaded.name.ends_with(".json"))
+            .then(|| name.split_once(['/', '\\']).map(|(c, _)| c.to_owned()))
+            .flatten()
+    });
     let target = Target {
         characters: Some(&root),
         replace: true,
+        hero_folder: known.as_deref(),
     };
     let made = write_slot(save, base.as_deref(), Some(&slot), name, &deactivating, meta, &target)?;
+    world.resource_mut::<HeroFolder>().0 = Some(made.character.clone());
     crate::save::capture::remember_played(&format!("own:{}/{}", made.character, made.slot));
     Ok(made)
 }
@@ -678,6 +727,7 @@ mod tests {
                 &Target {
                     characters: Some(&dir),
                     replace,
+                    hero_folder: Some("TestHero"),
                 },
             )
         };
@@ -699,6 +749,23 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(left, vec!["Slot_1".to_owned()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `SaveGame::MakeNewHeroFolderName` 0x00645A60: a name is free where its folder is not there, or has no `Saves` and no
+    /// `.gff`; else 1, 2, ... follow the cleaned name.
+    #[test]
+    fn make_new_hero_folder_name_counts_up_past_a_character_that_has_saves() {
+        let dir = std::env::temp_dir().join(format!("paragon-hero-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(make_new_hero_folder_name(&dir, "Ana Maria"), "AnaMaria");
+        std::fs::create_dir_all(dir.join("AnaMaria").join("Saves")).unwrap();
+        assert_eq!(make_new_hero_folder_name(&dir, "Ana Maria"), "AnaMaria1");
+        std::fs::create_dir_all(dir.join("AnaMaria1")).unwrap();
+        assert_eq!(make_new_hero_folder_name(&dir, "Ana Maria"), "AnaMaria1", "no Saves, no .gff: free");
+        std::fs::write(dir.join("AnaMaria1").join("x.gff"), b"").unwrap();
+        assert_eq!(make_new_hero_folder_name(&dir, "Ana Maria"), "AnaMaria2");
+        assert_eq!(make_new_hero_folder_name(&dir, "!!"), "Hero");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
