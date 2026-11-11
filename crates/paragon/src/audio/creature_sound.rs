@@ -239,7 +239,7 @@ pub fn materials(install: &Index, world: &paragon_core::World, id: u32) -> Optio
 /// The material is read at 0x006A0270, the label's test at 0x006A02E6 and 0x006A0343: an empty label or "INVALID" is "Unknown"
 /// (0x006A0341 to 0x006A035E).
 fn impact_armour_label(install: &Index, target: &paragon_core::Object) -> String {
-    // A slot nothing has written holds the appearance constructor's -1 (0x0074A52B); the template's equips write it
+    // A slot nothing has written holds the appearance constructor's -1; the template's equips write it
     // through `SetSlotFromItem` as they are made (0x006C1801).
     let mut material = target.creature.slot_looks.get_slot_material_type(CHEST_APPEARANCE_SLOT);
     if let Some(m) = cell_int(install, "materialtypes.gda", material, "Sound_MatType") {
