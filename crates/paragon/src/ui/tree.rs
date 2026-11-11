@@ -333,6 +333,8 @@ pub struct Tree {
     pub training: bool,
     /// The creature whose tactics the interface has written since the world was last read (gui_tactics.rs).
     pub tactics_written: Option<u32>,
+    /// Tutorial events the tactics screen's messages sent (`TutorialControl::SendEvent`), queued on the world at the next sync.
+    pub training_events: Vec<i32>,
     /// The party's pool (the hero first, then every follower with a state) and their names.
     pub pool: Vec<(u32, String)>,
     /// The party's inventory for the tactics screen's item list (`paragon_core::panels::tactics::party_items`).

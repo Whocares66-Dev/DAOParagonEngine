@@ -90,6 +90,18 @@ impl crate::combat::CreatureData {
     }
 }
 
+impl crate::combat::CreatureData {
+    /// `CCCreatureStats::SetAbilityGuiAttribute` (0x00719A40): the ability's instance's Status (`Attribute<int>::Set`) is the value,
+    /// which the interface reads ([`CreatureData::ability_gui`](crate::combat::CreatureData)). Called with 0 by the use's pending
+    /// step (`UseAbilityPending` 0x007A858A).
+    pub fn set_ability_gui_attribute(&mut self, ability: i32, value: i32) {
+        match self.ability_gui.iter_mut().find(|g| g.ability == ability) {
+            Some(g) => g.value = value,
+            None => self.ability_gui.push(AbilityGuiAttribute { ability, value }),
+        }
+    }
+}
+
 impl Functions<'_> {
     /// `0x006B9970`: the creature's scripts asked to switch a modal ability off (the module's head).
     pub(crate) fn switch_modal_off(&mut self, creature: u32, ability: i32) {

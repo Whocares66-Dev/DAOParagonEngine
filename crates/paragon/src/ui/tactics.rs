@@ -36,7 +36,10 @@
 //! Use Item action), the save-preset dialog's custom names, the tutorial highlight.
 
 use crate::ui::tree::Tree;
-use paragon_core::panels::tactics::{AbilityColumns, load_preset, mark_dirty, refuse_row, save_preset};
+use paragon_core::panels::tactics::{
+    AbilityColumns, LOAD_PRESET_SCRIPT, LoadedPreset, TRAINING_PRESET_LOADED, load_preset, mark_dirty, refuse_row,
+    save_preset,
+};
 use paragon_core::{TACTIC_USE_ITEM, Tactic, TacticsData};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -161,14 +164,19 @@ pub fn hook_message(
         }
         // 0x007AE4B0, types 0 and 1: Dirty 0; Off: disabled, no preset, every row reset (0x007ABEC0: enabled, the rest 0,
         // no item, TargetID and ConditionID kept); custom: enabled, the rows the slot's.
-        "LoadPreset" if n.get(1).is_some_and(|ty| *ty != 2) => {
+        "LoadPreset" if n.get(1).is_some_and(|ty| *ty != LOAD_PRESET_SCRIPT) => {
             let (Some(&index), Some(&kind)) = (n.first(), n.get(1)) else {
                 return true;
             };
             let Some(t) = tree.members[tree.selected].tactics.as_mut() else {
                 return true;
             };
-            load_preset(t, index, kind);
+            // A loaded custom slot sends the tutorial event (0x007AE663); the world's turn comes at `apply_pending`.
+            // The handler the message bus delivers to is registered at 0x007AE861; the custom slot's SendEvent is the call at 0x007AE681.
+            let loaded = load_preset(t, index, kind); // the handler registered at 0x007AE861
+            if loaded == LoadedPreset::Custom {
+                tree.training_events.push(TRAINING_PRESET_LOADED);
+            }
         }
         _ => return false,
     }
@@ -189,6 +197,9 @@ pub fn apply_pending(
     let Some(id) = tree.tactics_written.take() else { return };
     if let Some(t) = tree.members.iter().find(|m| m.id == id).and_then(|m| m.tactics.clone()) {
         paragon_core::restore_tactics(world, id, t);
+    }
+    for kind in std::mem::take(&mut tree.training_events) {
+        paragon_core::tutorials::queue_training_event(world, kind);
     }
     let asked: Vec<(u32, bool)> = std::mem::take(&mut *REFRESH.lock().unwrap());
     for (who, flag) in asked {
@@ -314,12 +325,14 @@ pub(crate) fn message(
             let Some(mut t) = paragon_core::tactics_of(&world.0, who) else {
                 return true;
             };
-            let Some(&preset) = usize::try_from(index).ok().and_then(|i| t.presets.get(i)) else {
+            // 0x007AE4B0 type 2: Dirty 0 and Enabled 1 whatever the index, the id only where it is in range and nonzero.
+            let loaded = load_preset(&mut t, index, LOAD_PRESET_SCRIPT); // the rows' reset is the call at 0x007AE71F
+            // The attributes are written where they are in the exe; this puts the tree's copy back (the saved tactics' own load is the call at
+            // 0x006BECDF).
+            paragon_core::restore_tactics(&mut world.0, who, t); // as 0x006BECDF's load
+            let LoadedPreset::Script(preset) = loaded else {
                 return true;
             };
-            t.dirty = false;
-            t.enabled = true;
-            paragon_core::restore_tactics(&mut world.0, who, t);
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
                 let mut m = Machine::default();
                 m.push(Value::Int(preset));
@@ -328,6 +341,8 @@ pub(crate) fn message(
                     bevy::log::warn!("gui: tactics preset {preset}: {e}");
                 }
             });
+            // The call at 0x007AE563 once the preset is set (the control has to be there, gated as `SendEvent` is).
+            paragon_core::tutorials::queue_training_event(&mut world.0, TRAINING_PRESET_LOADED); // the call at 0x007AE581
             bevy::log::info!("gui: tactics of {who}: preset {preset} loaded");
         }
         _ => {
@@ -369,7 +384,7 @@ mod tests {
                 Tactic::default(),
             ],
             presets: vec![2001, 2004],
-            custom: vec![Vec::new(); 3],
+            custom: vec![vec![Tactic::default(); 2]; 3],
             ..TacticsData::default()
         }
     }

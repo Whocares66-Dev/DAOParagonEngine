@@ -1,7 +1,8 @@
 //! The tactics screen's item list and the validity of a Use Item row, through the panel's public lists.
 
 use paragon_core::Tactic;
-use paragon_core::panels::tactics::{AbilityColumns, Lists, Tables};
+use paragon_core::TacticsData;
+use paragon_core::panels::tactics::{AbilityColumns, Lists, LoadedPreset, Tables, load_preset, save_preset};
 
 /// A party holding an item of ability 5 (shown in tactics, TargetType 1: self), one of ability 6 (not shown), one with no
 /// ability, and one of ability 7 (shown, TargetType 4: an enemy).
@@ -66,4 +67,81 @@ fn party_tactics_is_command_valid_tests_the_param_against_the_items() {
         "an item whose ability does not show is not listed"
     );
     assert!(!lists.valid(0, &row(10), -1), "no item given (0x007B00FE)");
+}
+
+fn panel(rows: usize, custom_rows: usize) -> TacticsData {
+    let marked = |command| Tactic {
+        command,
+        ..Tactic::default()
+    };
+    TacticsData {
+        enabled: false,
+        dirty: true,
+        entries: (0..rows).map(|i| marked(i as i32 + 1)).collect(),
+        presets: vec![2001, 0],
+        custom: vec![(0..custom_rows).map(|i| marked(i as i32 + 10)).collect(); 3],
+        ..TacticsData::default()
+    }
+}
+
+/// `HandleMessage_LoadPreset` Off (0x007AE4B0, the branch at 0x007AE59E: any type but 1 and 2): every row reset and then its Enabled
+/// written 0 (the call at 0x007AE750), so no row reads enabled.
+#[test]
+fn party_tactics_handle_message_load_preset_off_leaves_every_row_disabled() {
+    let mut t = panel(2, 2);
+    for kind in [0, 3] {
+        t.enabled = true;
+        assert_eq!(load_preset(&mut t, 0, kind), LoadedPreset::Nothing);
+        assert!(
+            !t.enabled && t.entries.iter().all(|e| !e.enabled && e.command == 0),
+            "type {kind}"
+        );
+        assert_eq!((t.preset_type, t.preset_index, t.dirty), (0, 0, false));
+    }
+}
+
+/// `HandleMessage_LoadPreset` type 1 (0x007AE4B0): Enabled 1 before the index is tested (0x007AE5A9); the rows copied only where the
+/// slot's are as many as the list's (`CopyEntryValues` 0x007AE160), PresetIndex and PresetType still set.
+#[test]
+fn party_tactics_handle_message_load_preset_custom_enables_first_and_copies_equal_lengths() {
+    let mut t = panel(2, 2);
+    assert_eq!(load_preset(&mut t, 9, 1), LoadedPreset::Nothing);
+    assert!(t.enabled, "an index out of range still enables");
+    assert_eq!(t.entries[0].command, 1);
+    assert_eq!(load_preset(&mut t, 1, 1), LoadedPreset::Custom);
+    assert_eq!((t.entries[0].command, t.entries[1].command), (10, 11));
+    assert_eq!((t.preset_type, t.preset_index), (1, 1));
+    let mut t = panel(2, 3);
+    assert_eq!(load_preset(&mut t, 2, 1), LoadedPreset::Custom);
+    assert_eq!(t.entries[0].command, 1, "unequal lengths copy nothing");
+    assert_eq!((t.preset_type, t.preset_index), (1, 2));
+}
+
+/// `HandleMessage_LoadPreset` type 2 (0x007AE4B0): Enabled 1 (0x007AE4DD), the id at `PresetIdList[index]` handed on only where in
+/// range and nonzero (0x007AE519, 0x007AE530).
+#[test]
+fn party_tactics_handle_message_load_preset_script_takes_a_nonzero_id_in_range() {
+    let mut t = panel(2, 2);
+    assert_eq!(load_preset(&mut t, 0, 2), LoadedPreset::Script(2001));
+    assert!(t.enabled && !t.dirty);
+    t.enabled = false;
+    assert_eq!(load_preset(&mut t, 1, 2), LoadedPreset::Nothing, "id 0");
+    assert!(t.enabled);
+    assert_eq!(load_preset(&mut t, 5, 2), LoadedPreset::Nothing, "out of range");
+    assert_eq!(load_preset(&mut t, -1, 2), LoadedPreset::Nothing, "negative");
+}
+
+/// `HandleMessage_SavePresetMessage` (0x007AE780): the slot's rows are copied only where as many as the list's, and the slot is
+/// the preset all the same.
+#[test]
+fn party_tactics_handle_message_save_preset_copies_only_equal_lengths() {
+    let mut t = panel(2, 2);
+    save_preset(&mut t, 0);
+    assert_eq!((t.custom[0][0].command, t.custom[0][1].command), (1, 2));
+    assert_eq!((t.preset_type, t.preset_index, t.dirty), (1, 0, false));
+    let mut t = panel(2, 3);
+    save_preset(&mut t, 1);
+    assert_eq!(t.custom[1].len(), 3);
+    assert_eq!(t.custom[1][0].command, 10, "not resized, not copied");
+    assert_eq!((t.preset_type, t.preset_index), (1, 1));
 }

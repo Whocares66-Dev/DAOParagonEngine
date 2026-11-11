@@ -563,16 +563,11 @@ impl Functions<'_> {
         }
         // 0x00756540 step 5: the rune slots sized to the new count (runes.rs).
         self.fit_runes(item);
-        // The holder's slot 0x28 with the item (0x007566D8), `ListItemLocation::ReAddItem` (0x007CA770) for a list location (a
-        // Backpack, the plot items and an ItemRepository share it, an equipment slot's does nothing): with the global flags or'd
-        // with 0x46 (no events, no alert, no new mark) the item is removed whole (`ItemLocation::Remove` with count -1, the
-        // vtable's slot 2) and added again (`Backpack::AddItem` 0x00761940, 0x007CA7DF), which `FindLocationFor` places.
+        // The holder's slot 0x28 with the item (0x007566D8): for a list location (a Backpack, the plot items and an
+        // ItemRepository share it, an equipment slot's does nothing) `ListItemLocation::ReAddItem` (0x007CA770).
         let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
         if owner != OBJECT_INVALID && self.wearer(item).is_none() && self.world.backpack(owner).contains(&item) {
-            self.with_flags(NO_EVENTS | NO_ALERT | NO_NEW_MARK, |f| {
-                f.take_item(item);
-                f.add_item(item, owner);
-            });
+            re_add_item(self, item, owner); // 0x007566D8
         }
         // Then the Cost counted again (0x007566DC).
         self.recalculate_cost(item);
@@ -605,6 +600,17 @@ fn same_properties(a: &crate::items::ItemProps, b: &crate::items::ItemProps) -> 
         })
 }
 
+/// `ListItemLocation::ReAddItem` (0x007CA770): an item of a list location taken out whole (`ItemLocation::Remove` with count -1, the
+/// holder's vtable slot 0x8 at 0x007CA7CC) and added again (`Backpack::AddItem` 0x00761940, 0x007CA7DF), which finds it a new place,
+/// with the global flags or'd with 0x46 = no events, no alert, no new mark ([`NO_EVENTS`], [`NO_ALERT`], [`NO_NEW_MARK`]) and put
+/// back after. Called by `SetItemMaterialType` (0x007566D8).
+pub(crate) fn re_add_item(f: &mut Functions<'_>, item: u32, owner: u32) {
+    f.with_flags(NO_EVENTS | NO_ALERT | NO_NEW_MARK, |f| {
+        f.take_item(item);
+        f.add_item(item, owner);
+    });
+}
+
 /// Where `ListItemLocation::FindLocationFor` (0x007CA5E0) puts an arriving item.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ListPlace {
@@ -618,7 +624,8 @@ pub(crate) enum ListPlace {
 
 impl ListPlace {
     /// The placement of `ListItemLocation::InsertItem` (0x007CAC30, the list's slot 0x38) for an item newly in `list`: the
-    /// array's InsertAt at the place's index, just before the entry it went beside; at the end, where it was put, for none.
+    /// array's InsertAt at the place's index (`PUSH EAX` of location word 0 at 0x007CAC3B, then the call 0x007CAC46), just before the
+    /// entry it went beside; at the end, where it was put, for none. The count attribute (0x007CAC68) is the list's length.
     pub(crate) fn insert_item(self, list: &mut Vec<u32>, item: u32) {
         let (Self::Stack(beside) | Self::Before { entry: beside, .. }) = self else {
             return;
@@ -632,7 +639,8 @@ impl ListPlace {
         }
     }
 
-    /// The `StackingGroupID` (+0x600) the item takes, the place's second word.
+    /// The `StackingGroupID` (+0x600) the item takes, the place's second word (the attribute's slot 0x54 called with location
+    /// word 1 at 0x007CAC81), for every item put in a list, not only a restored one.
     pub(crate) fn group(self, entry_group: impl FnOnce(u32) -> f32) -> f32 {
         match self {
             Self::Stack(entry) => entry_group(entry),
@@ -733,7 +741,10 @@ impl<'a> ListItemLocation<'a> {
     /// `ListItemLocation::FindLocationFor` (0x007CA5E0), `this` the list: walking it in order, the first entry that matches
     /// decides. A stackable item (0x00753C60) asks `CanStack` of each with itself as `this` and the entry pushed (0x007CA618,
     /// the call 0x007CA61A), any other asks `CanMergeWith` (0x007CA63C) and takes the entry's `StackingGroupID`; no entry is
-    /// skipped, the item's own included.
+    /// skipped, the item's own included. `CanStack` is `this` the arriving item, the entry its argument (0x007CA616 is the item,
+    /// 0x007CA615 pushes the entry), so the size-below-maximum test (0x007CA621 on its answer) is the entry's own against its own
+    /// maximum (0x00755CB0): a full entry is passed over. A non-stackable item's `CanMergeWith` (0x007CA63C, taken at 0x007CA643)
+    /// is asked of every entry just the same.
     pub(crate) fn find_location_for(&self, item: u32) -> ListPlace {
         let r = self.records;
         let group = |e: u32| r.item(e).map_or(0.0, |i| i.props.stacking_group);

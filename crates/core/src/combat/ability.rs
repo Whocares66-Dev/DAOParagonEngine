@@ -800,8 +800,9 @@ pub fn ability_pending(
     point: [f32; 3],
 ) -> Result<(), i32> {
     let location = location_of(f.world, caster, target, point);
+    // The owner's creature absent: -3 (`LEA EAX,[ESI-3]` at 0x007A8432, the same answer as the conjure's, [`NOT_A_CREATURE`]).
     let Some(o) = f.world.get_mut(caster) else {
-        return Err(FAILED);
+        return Err(NOT_A_CREATURE);
     };
     o.command_result = 0;
     let mut e = EventData::new(COMMAND_PENDING);
@@ -813,6 +814,11 @@ pub fn ability_pending(
     if let Err(error) = f.run_on_object(caster, e) {
         f.log
             .push(format!("COMMAND_PENDING (ability {ability}) of {caster}: {error}"));
+    }
+    // `SetAbilityGuiAttribute(ability, 0)` (0x007A858A, past the event and before the item's reservation): the quickbar's toggle of
+    // the ability is reset whatever the answer.
+    if let Some(o) = f.world.get_mut(caster) {
+        o.creature.set_ability_gui_attribute(ability, 0); // 0x007A8585 (the call at 0x007A858A)
     }
     // An item ability holds its item's place for the caster (0x007A8715..0x007A8790) before the answer is looked at: a refusal
     // leaves it, as the use's end lets it go; an item that is not the caster's or a stack used in full fails the use.
@@ -827,6 +833,23 @@ pub fn ability_pending(
         Some(RESULT_SUCCESS) => Ok(()),
         _ => Err(FAILED),
     }
+}
+
+/// `CSSubActionHandler::QueueAimFireIfSeen`'s test (0x007A4DD0): whether the caster sees what the use is aimed at, which decides that
+/// the pending step queues the Aim (animation 0xF9), the aim's wait (sub-action 6) and Fire (0xF3) steps (the caller does that
+/// only for an ability whose rules column 0xD97C90C5 has bit 0, abi_base `Flags` & 1, 0x007A8752). A target that exists:
+/// `Combat::LineOfSight(caster, target, target id, 0)` (0x007A4DF3), [`attack_sight_ray`]; none: `Combat::LineOfSightToPoint(caster,
+/// point, -1)` (0x007A4DE1), [`point_sight_ray`]. Seen where the host has no collision; not where the caster is in no area or gone.
+pub fn queue_aim_fire_if_seen(f: &Functions<'_>, caster: u32, target: u32, point: [f32; 3]) -> bool {
+    let ray = if f.world.get(target).is_some() {
+        crate::combat::attack::attack_sight_ray(f, caster, target).map(|r| (r, target))
+    } else {
+        crate::combat::attack::point_sight_ray(f.world, caster, point).map(|r| (r, crate::combat::attack::NO_IGNORE))
+    };
+    let Some((ray, ignore)) = ray else { return false };
+    f.data
+        .and_then(|d| d.attack_line_of_sight(ray.from, ray.to, ignore, ray.end, ray.mask))
+        .unwrap_or(true)
 }
 
 /// Sub-action 8, the use (`0x007A7440`): −1 with no caster or no row (0x007A74B6); −8 where the use's disabled flags (its

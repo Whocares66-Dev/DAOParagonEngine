@@ -90,8 +90,8 @@ pub use combat::ability::{
     REASON_NO_ITEM, REASON_NO_MANA, REASON_NO_STAMINA, RESULT_SUCCESS, Refusal, UseMoves, ability_pending,
     ability_stance, animation_impact, approach_kind, can_use_ability, cast_impact, cast_impact_with, cast_start,
     check_use_why, conjure_disabled, conjure_effect_ms, conjure_first_run, conjure_seconds, conjure_speed,
-    disabled_mask, effect_shown, item_for_use, launch_record, projectile_launched, reset_cast_record, target_valid,
-    turn_kind, usable, use_item, use_moves, use_target, uses_mana,
+    disabled_mask, effect_shown, item_for_use, launch_record, projectile_launched, queue_aim_fire_if_seen,
+    reset_cast_record, target_valid, turn_kind, usable, use_item, use_moves, use_target, uses_mana,
 };
 pub use combat::aoe::{AoeData, creatures_moved, enter_regions, regions_at, update_area_of_effect};
 pub use combat::attack::{
@@ -113,8 +113,8 @@ pub use combat::attack::{
 };
 pub use combat::decay::{CorpseDecay, Decays, corpse_fade, decay_corpse_hidden, decay_corpses_shown};
 pub use combat::melee_ring::{
-    RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place,
-    refresh_melee_ring as refresh_melee_rings, ring_facing, sweep as sweep_melee_rings, within_band,
+    RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place, place_covered_by_circle,
+    refresh_melee_ring as refresh_melee_rings, ring_facing, sweep as sweep_melee_rings, width_in_places, within_band,
 };
 pub use combat::modal::{
     AbilityGuiAttribute, BlendTreeChange, TYPE_SHAPECHANGE, order_modal_off, queue_player_command_now,

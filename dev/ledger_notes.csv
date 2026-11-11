@@ -11619,6 +11619,8 @@ gog,decision,note
 0x007a73f0,not-needed,SubActionPool::ReleaseAll gives every pooled SubAction record back and empties the pool; sub-actions are plain values dropped with their command here.
 0x007a779b,left,"CSSubActionHandler::UseAbility: left: IsActivePartyMember (0x006A2CE0) is CCParty::IsInParty, the active list; crate::party::in_party is that same test (active or locked-active, not a non-party follower), so the two games agree."
 0x007a7840,not-needed,C++ destructor: Rust drops the value. (SubActionPool::~SubActionPool)
+0x007a857f,left,"UseAbilityPending guards the GUI attribute clear and the item reservation on the creature having stats (+0x7C4): every creature Paragon holds has its property rows with it (properties.rs health_of reads them for each creature), so a creature without stats cannot arise; the clear and the reservation run for every creature."
+0x007a8779,left,"UseAbilityPending acquires the ability's form package (FormPackage::AcquireForAbility 0x00706E70: LoadRim of the slot's rim and a reference count in g_rimRefCounts): Paragon reads the install's files directly with no rim to load or count, so nothing of the game can see it."
 0x007a98c0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (SubActionPool::SubActionPool)
 0x007aaa50,replaced,CombatAnimPicker::CombatAnimPicker builds the table and the empty map of each attacker's last pick; the performer's swing_pick keeps that memory.
 0x007aaad0,replaced,CombatAnimPicker::~CombatAnimPicker frees the last-pick map and the table; Rust's Drop does it.
@@ -11843,6 +11845,7 @@ gog,decision,note
 0x007c3110,replaced,"CCSoundObject::AddToArea: The area's sound objects are made and ended with the area shown (ambience.rs area_sounds), the sounds regions' with theirs."
 0x007c3170,not-needed,"CCSoundObject::SaveTemplate: Schema registration, data-class registry or toolset template save of an engine object; DAOLib reads the formats and Paragon saves its own."
 0x007c3410,replaced,WeaponSetRecord::WeaponSetRecord stores a record's id and its two tree names; the core keeps the weapon-set record's id and style on the creature and the host names the trees from the id.
+0x007c34b0,left,"ClearTargetIfGone tests ForScript_IsDead (0x00695300: slot 0x120 returns an int in EAX, SETLE after TEST EAX,EAX, so health at most 0), the same as World::is_dead over an integer health; no fractional health reaches the test."
 0x007c38d0,not-needed,"CCCombatData::~CCCombatData frees the impact-effect list, the name registry entry and the threat table; Rust's Drop does it."
 0x007c3950,replaced,"CCWayPoint::SetMapNoteText: Sets a waypoint's map note text: the note is plain object state (ui/fog.rs set_map_note), the map reads it when shown."
 0x007c39c0,replaced,"CCWayPoint::SetMapNoteLocString: Sets a waypoint's map note LocString: the note is plain object state (ui/fog.rs set_map_note), the map reads it when shown."

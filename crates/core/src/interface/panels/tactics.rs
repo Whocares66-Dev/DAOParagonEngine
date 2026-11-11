@@ -460,38 +460,84 @@ pub fn refuse_row(e: &mut Tactic) {
     e.command_item = OBJECT_INVALID;
 }
 
-/// `SavePreset <slot>` (0x007AE780): the rows copied into the custom slot, which becomes the preset.
+/// `PartyTactics::CopyEntryValues` (0x007AE160): the fields of each row, only where the two lists are of one length (0x007AE160:
+/// it never resizes); true where it copied.
+pub fn copy_entry_values(from: &[Tactic], to: &mut [Tactic]) -> bool {
+    if from.len() != to.len() {
+        return false;
+    }
+    for (to, from) in to.iter_mut().zip(from) {
+        copy_preset_fields(from, to);
+    }
+    true
+}
+
+/// `SavePreset <slot>` (0x007AE780): the rows copied into the custom slot (`CopyEntryValues`, so only where the slot's rows are
+/// as many as the list's, 0x007AE7E2), which becomes the preset; a slot outside the custom ones changes nothing.
 pub fn save_preset(t: &mut TacticsData, slot: usize) {
     if slot < t.custom.len() {
-        let rows = &mut t.custom[slot];
-        rows.resize(t.entries.len(), Tactic::default());
-        for (to, from) in rows.iter_mut().zip(&t.entries) {
-            copy_preset_fields(from, to);
-        }
+        copy_entry_values(&t.entries, &mut t.custom[slot]);
         t.preset_index = slot as u8;
         t.preset_type = 1;
         t.dirty = false;
     }
 }
 
-/// `LoadPreset <index> <kind>` (0x007AE4B0), kinds 0 and 1: Dirty 0; Off: disabled, no preset, every row reset (0x007ABEC0: enabled,
-/// the rest 0, no item, TargetID and ConditionID kept); custom: enabled, the rows the slot's.
-pub fn load_preset(t: &mut TacticsData, index: i32, kind: i32) {
+/// `LoadPreset`'s message type 1 (0x007AE59E): a custom slot.
+pub const LOAD_PRESET_CUSTOM: i32 = 1;
+/// `LoadPreset`'s message type 2 (0x007AE4D7): a script's predefined preset.
+pub const LOAD_PRESET_SCRIPT: i32 = 2;
+/// The tutorial event `LoadPreset` sends on a loaded preset (`TutorialControl::SendEvent(0x430, 0)`: the call at 0x007AE581 for a
+/// script's, 0x007AE681 for a custom slot's, behind the gates at 0x007AE563 and 0x007AE663).
+pub const TRAINING_PRESET_LOADED: i32 = 0x430;
+
+/// What `LoadPreset` (0x007AE4B0) left for its caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadedPreset {
+    /// Nothing more (Off, or no preset at that index).
+    Nothing,
+    /// A script's preset id, for `ForScript_SetTacticPresetID` (0x007ADB40, the call at 0x007AE53D); the tutorial event follows it.
+    Script(i32),
+    /// A custom slot's rows were taken; the tutorial event follows.
+    Custom,
+}
+
+/// `LoadPreset <index> <type>` (0x007AE4B0): Dirty 0; type 2 a script's preset: Enabled 1 (0x007AE4DD), and the id at
+/// `PresetIdList[index]` where it is in range and nonzero (0x007AE519, 0x007AE530); type 1 a custom slot: Enabled 1 (0x007AE5A9)
+/// before the index is tested, then where it is in range the slot's rows over the list's (`CopyEntryValues`, only for equal
+/// lengths, 0x007AE5F6), PresetIndex the index and PresetType 1; any other type is Off (the branch at 0x007AE59E): disabled,
+/// no preset, every row reset (0x007ABEC0) and then its Enabled 0 (the call at 0x007AE750).
+pub fn load_preset(t: &mut TacticsData, index: i32, kind: i32) -> LoadedPreset {
     t.dirty = false;
-    if kind == 0 {
-        t.enabled = false;
-        t.preset_index = 0;
-        t.preset_type = 0;
-        t.entries.iter_mut().for_each(Tactic::reset);
-    } else if let Some(rows) = usize::try_from(index).ok().and_then(|i| t.custom.get(i)).cloned() {
-        t.enabled = true;
-        // The slot's rows over the list's, which keeps its length (SetNumTactics resizes both); a row past the
-        // slot's end takes a default row's fields (inferred: the reading doesn't say).
-        for (i, e) in t.entries.iter_mut().enumerate() {
-            copy_preset_fields(rows.get(i).unwrap_or(&Tactic::default()), e);
+    let slot = usize::try_from(index).ok();
+    match kind {
+        LOAD_PRESET_SCRIPT => {
+            t.enabled = true;
+            match slot.and_then(|i| t.presets.get(i)) {
+                Some(&id) if id != 0 => LoadedPreset::Script(id),
+                _ => LoadedPreset::Nothing,
+            }
         }
-        t.preset_index = index as u8;
-        t.preset_type = 1;
+        LOAD_PRESET_CUSTOM => {
+            t.enabled = true;
+            let Some(i) = slot.filter(|i| *i < t.custom.len()) else {
+                return LoadedPreset::Nothing;
+            };
+            copy_entry_values(&t.custom[i], &mut t.entries);
+            t.preset_index = i as u8;
+            t.preset_type = 1;
+            LoadedPreset::Custom
+        }
+        _ => {
+            t.enabled = false;
+            t.preset_index = 0;
+            t.preset_type = 0;
+            for e in &mut t.entries {
+                e.reset();
+                e.enabled = false;
+            }
+            LoadedPreset::Nothing
+        }
     }
 }
 
@@ -522,7 +568,7 @@ mod tests {
                 Tactic::default(),
             ],
             presets: vec![2001, 2004],
-            custom: vec![Vec::new(); 3],
+            custom: vec![vec![Tactic::default(); 2]; 3],
             ..TacticsData::default()
         }
     }
@@ -568,7 +614,7 @@ mod tests {
         assert!(d.dirty);
         load_preset(&mut d, 0, 0);
         assert!(!d.enabled && !d.dirty && d.preset_type == 0);
-        assert!(d.entries.iter().all(|e| e.enabled && e.command == 0));
+        assert!(d.entries.iter().all(|e| !e.enabled && e.command == 0));
         load_preset(&mut d, 2, 1);
         assert!(d.enabled);
         assert_eq!(d.entries[0].command, 2);

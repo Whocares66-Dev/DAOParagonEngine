@@ -4,7 +4,9 @@
 mod common;
 
 use common::{creature, world};
-use paragon_core::{Functions, RingWalls, World, melee_ring_spot, refresh_melee_rings};
+use paragon_core::{
+    Functions, RingWalls, World, melee_ring_spot, place_covered_by_circle, refresh_melee_rings, width_in_places,
+};
 
 /// The ring is refreshed through the whole ring clear (0x006AC659 taken), then the slope pass over its places (0x006AC7C1
 /// the count, 0x006AC7E0 not disabled, 0x006AC7FC not yet near-only, 0x006AC8BD the next place); the bounds checks
@@ -169,4 +171,28 @@ fn refresh_melee_ring_without_a_walk_grid_leaves_no_place_from_afar() {
         melee_ring_spot(&mut Functions::new(&mut w), far, target, true, &|_| true),
         None
     );
+}
+
+/// `MeleeRing::WidthInPlaces` (0x007CB9E0): 1 for place 0 and 2 more for each place after it that the circle about the ring's point on
+/// place 0's middle covers, up to the first it does not (0x007CBA6C). On a ring of radius 3 the places' near edges are 3 sin(9k - 4.5)
+/// degrees from that point: 0.235 m, 0.70 m, 1.15 m.
+#[test]
+fn melee_ring_width_in_places_counts_the_places_the_circle_reaches() {
+    assert_eq!(width_in_places(3.0, 0.2), 1);
+    assert_eq!(width_in_places(3.0, 0.24), 3);
+    assert_eq!(width_in_places(3.0, 1.0), 5);
+    // Every place of the 40 covered (0x007CBA77's end): 1 + 2 * 39.
+    assert_eq!(width_in_places(3.0, 100.0), 79);
+}
+
+/// `MeleeRing::PlaceCoveredByCircle` (0x007CB790): a point inside the place's triangle is covered with no width; one outside it is
+/// covered only by a circle that reaches one of its edges.
+#[test]
+fn melee_ring_place_covered_by_circle_needs_an_edge_in_reach_or_the_point_inside() {
+    let on = |deg: f32| [deg.to_radians().sin() * 3.0, deg.to_radians().cos() * 3.0];
+    // The ring's arc bulges past the triangle's chord, so a point inside it is taken a little in from the radius.
+    let inside = [on(4.5)[0] * 0.9, on(4.5)[1] * 0.9];
+    assert!(place_covered_by_circle([0.0, 0.0], 3.0, 0, inside, 0.0));
+    assert!(!place_covered_by_circle([0.0, 0.0], 3.0, 2, on(4.5), 0.5));
+    assert!(place_covered_by_circle([0.0, 0.0], 3.0, 2, on(4.5), 0.8));
 }

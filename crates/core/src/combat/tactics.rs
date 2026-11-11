@@ -161,7 +161,7 @@ pub fn restore_tactics(world: &mut World, o: u32, t: TacticsData) -> bool {
     // The saved custom lists fill the rows the object has, for the fewer of the two (0x007AFDE0): the engine's three slots
     // stay, one a save lacks as built, one past them dropped.
     let mut custom = t.custom;
-    custom.resize(CUSTOM_SLOTS, Vec::new());
+    custom.resize(CUSTOM_SLOTS, vec![Tactic::default(); c.tactics.len()]);
     c.tactic_custom = custom;
     true
 }
@@ -187,7 +187,9 @@ pub(crate) fn fresh_tactics(c: &mut CreatureData) {
     // 0x007B1247, then the bool attribute's constructor on +0xE4).
     c.tactic_dirty = false;
     c.tactic_presets.clear();
-    c.tactic_custom = vec![Vec::new(); CUSTOM_SLOTS];
+    // Each slot's rows are as many as the list's: the constructor's `SetNumTactics(4)` (0x007B162E) resizes every custom preset
+    // with it (0x007AFB70), which is what lets `CopyEntryValues` (0x007AE160, equal lengths only) copy into one.
+    c.tactic_custom = vec![vec![Tactic::default(); TACTICS_AT_FIRST as usize]; CUSTOM_SLOTS];
     c.party_ai_off = false;
 }
 

@@ -128,6 +128,9 @@ pub struct Casting {
     /// The approach's and the turn's sub-actions have had their first step (their `begin` on the progress record is once).
     approach_begun: bool,
     turn_begun: bool,
+    /// The pending step saw its target and the ability's rules column 0xD97C90C5 has bit 0 (abi_base `Flags` & 1): it queued the
+    /// aim steps (`QueueAimFireIfSeen`, 0x007A4DD0, called at 0x007A876F), which [`CastPhase::Aimed`] plays.
+    aim_fire: bool,
     /// The walk into range, the same as an attack's (approach.rs); its timeout is the command's float 5 ([`approach_timeout`]).
     approach: Approach,
     phase: CastPhase,
@@ -564,6 +567,7 @@ impl Abilities<'_> {
             turning: false,
             approach_begun: false,
             turn_begun: false,
+            aim_fire: false,
             approach: Approach::new(now, approach_timeout(command)),
             phase: CastPhase::Approach,
             away: paragon_core::scene_away(&self.world.0, object),
@@ -1068,6 +1072,11 @@ impl Abilities<'_> {
         ));
         // `UseAbilityPending` (0x007A83F0) clears the creature's progress record once it has queued the conjure and the use.
         paragon_core::cast::sub_action_pending_done(&mut self.world.0, object);
+        // Steps 7 and 8 are the conjure and the use below, copies of this step's data (the queueing at 0x007A86BD). The use's step 8 carries flag 1 = !(column & 1) (0x007A8704-0x007A870E), which the cast below reads as `Flags` & 1: no
+        // instant impact for an aimed ability. With the bit set and the target seen the aim steps are queued (the column test at
+        // 0x007A8752, `QueueAimFireIfSeen` at 0x007A876F).
+        state.aim_fire = state.row.flags & 1 != 0
+            && self.with(|f| paragon_core::queue_aim_fire_if_seen(f, object, state.target, state.point.to_array())); // the call at 0x007A876F
         // The conjure (sub-action 7), its first run (`paragon_core::conjure_first_run`): −8 for a disabling effect; with a
         // ConjureAnim its held visual effect started and the caster's walk dropped.
         let (ability_type, conjure_anim, effect) =
@@ -1183,7 +1192,7 @@ impl Abilities<'_> {
         let ability = state.ability;
         // The stance's and the cast clip's sub-actions (37) begin here, as do the aim's.
         self.progress_begin(object, SUBACTION_ANIMATION);
-        if state.row.flags & 1 != 0
+        if state.aim_fire
             && let Some((aim, aim_length)) = body.clip(AIM)
         {
             return self.aimed(object, state, body, aim, aim_length);
@@ -1912,6 +1921,7 @@ mod cast_end_tests {
             turning: false,
             approach_begun: false,
             turn_begun: false,
+            aim_fire: false,
             approach: Approach::default(),
             away: 0.0,
             // CastAnim 0: no clip, so the impact and the end of the sub-actions come at once (0x007A7440).

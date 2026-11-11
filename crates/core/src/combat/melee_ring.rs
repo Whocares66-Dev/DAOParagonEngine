@@ -89,6 +89,12 @@ const MOST_RINGS: i32 = 9;
 /// The places of a ring and the degrees of each (the table at `0x00B230F8`).
 const PLACES: usize = 40;
 const STEP: f32 = 9.0;
+/// The places a run has before any other is covered: place 0's own (`WidthInPlaces`' `uVar5 = 1`, 0x007CB9E0).
+const RUN_CENTRE: i32 = 1;
+/// The places each covered place adds to a run, one to each side (`uVar5 + 2`, 0x007CB9E0's loop).
+const RUN_PER_COVERED: i32 = 2;
+/// What a place's two vertices summed are divided by for its middle (`PlaceMiddle` 0x007CB620, `Vector3::DivideScalar` by 2.0).
+const MIDDLE_DIVISOR: f32 = 2.0;
 /// What the ring's radius adds to the personal space (1.2 and the 0.1 `0x007CB400` adds).
 const RING_EXTRA: f32 = MELEE_REACH + 0.1;
 /// The most `MeleeRingOffset` moves a centre (`0x00C02204`).
@@ -444,11 +450,47 @@ pub fn ring_facing(o: &crate::world::Object) -> f32 {
 /// its run takes: the m of the run's 1 + 2m (`0x007CB9E0`). The run is free as a whole in [`claim_in_ring`] (`MeleeRing::RunFree`
 /// `0x007CB010`: places c+k and c-k free for k up to half the run, with the place itself).
 fn run_half(radius: f32, space: f32, offset: f32) -> i32 {
+    // The width `MeleeRing::Claim` passes (0x007CC2B0): the ring's radius over the stand radius, times the personal space.
     let den = (radius - 0.1) + space + offset;
-    let w = space * radius / den;
-    (1..PLACES)
-        .take_while(|k| 2.0 * radius * ((STEP * *k as f32 - STEP / 2.0) / 2.0).to_radians().sin() <= w)
-        .count() as i32
+    let width = radius / den * space;
+    // The run is 1 + 2m places (`uVar3 - 1 >> 1` of the claim's marking loop).
+    (width_in_places(radius, width) as i32 - RUN_CENTRE) / RUN_PER_COVERED
+}
+
+/// `MeleeRing::WidthInPlaces` (0x007CB9E0): a run of places, 1 + 2 per further place whose triangle a circle of `width` about
+/// the ring's point on place 0 (the centre plus the radius times `PlaceDirection` 0x007CB6B0 of place 0: its middle) covers
+/// (`PlaceCoveredByCircle` 0x007CB790, called at 0x007CBA65, [`place_covered_by_circle`]), from place 1 up to the first that it does not (0x007CBA6C) or
+/// the last (0x007CBA77). The ring's centre is taken as the origin: the geometry is the same wherever it is.
+pub fn width_in_places(radius: f32, width: f32) -> u32 {
+    let middle = (STEP / MIDDLE_DIVISOR).to_radians();
+    let point = [middle.sin() * radius, middle.cos() * radius];
+    let mut count = RUN_CENTRE as u32;
+    for place in 1..PLACES {
+        if !place_covered_by_circle([0.0, 0.0], radius, place, point, width) {
+            return count;
+        }
+        count += RUN_PER_COVERED as u32;
+    }
+    count
+}
+
+/// `MeleeRing::PlaceCoveredByCircle` (0x007CB790): the circle of `width` about `point` meets an edge of the triangle of the ring's
+/// centre and the place's two vertices (the points on the radius at the place's two ends, 0x004EB240: an end strictly inside the
+/// circle or the nearest point of the segment at most `width` away), or the point lies in that triangle
+/// (`Geometry::PointInTriangle`, `point_in_triangle`).
+pub fn place_covered_by_circle(centre: [f32; 2], radius: f32, place: usize, point: [f32; 2], width: f32) -> bool {
+    let on = |a: f32| {
+        [
+            centre[0] + a.to_radians().sin() * radius,
+            centre[1] + a.to_radians().cos() * radius,
+        ]
+    };
+    let low = place as f32 * STEP;
+    let (e0, e1) = (on(low), on(low + STEP));
+    [(centre, e0), (e0, e1), (e1, centre)]
+        .iter()
+        .any(|(a, b)| segment_distance(point, *a, *b) <= width)
+        || point_in_triangle(point, centre, e0, e1)
 }
 
 /// `MeleeRingSpot` (`0x006A8EE0`, then the choice `0x007CC5B0`): the place on one of `target`'s rings for
@@ -633,12 +675,6 @@ fn body_places(centre: [f32; 2], radius: f32, at: [f32; 2], width: f32, near: &[
     if d * d >= (width + radius) * (width + radius) {
         return Vec::new();
     }
-    let on = |a: f32| {
-        [
-            centre[0] + a.to_radians().sin() * radius,
-            centre[1] + a.to_radians().cos() * radius,
-        ]
-    };
     // `MarkPerceivedBody` (0x007CC870) puts the point on the radius only when it lies inside it (0x007CC934) and its squared
     // distance from the centre, at the ring's height, is above 1e-6 (0x007CC969 against the float at 0x00B23120): a body
     // within a millimetre of the centre stays where it is.
@@ -658,12 +694,7 @@ fn body_places(centre: [f32; 2], radius: f32, at: [f32; 2], width: f32, near: &[
         if len > 0.0 && (middle.sin() * px + middle.cos() * py) / len < 0.0 {
             return true;
         }
-        let (e0, e1) = (on(low), on(low + STEP));
-        // `PlaceCoveredByCircle` 0x007CB790: the circle meets an edge of the place's triangle, or the point lies in it.
-        [(centre, e0), (e0, e1), (e1, centre)]
-            .iter()
-            .all(|(a, b)| segment_distance(point, *a, *b) > width)
-            && !point_in_triangle(point, centre, e0, e1)
+        !place_covered_by_circle(centre, radius, p as usize, point, width)
     };
     let mut run = vec![c.rem_euclid(n) as usize];
     for dir in [1, -1] {
