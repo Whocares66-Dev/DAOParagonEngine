@@ -300,12 +300,14 @@ mod controller {
             obstacles(&f, walker, &HashMap::new(), [1.0, 0.0]).len()
         };
         super::common::set_health(&mut w, other, 10.0);
-        assert_eq!(blocking(&mut w), 1);
+        // The world's own hero is shown and has a controller too (nothing reads health: only the visible byte and the count).
+        let before = blocking(&mut w);
+        assert_eq!(before, 2);
         assert!(!w.get(other).unwrap().state.contains_key(MANUAL_PLACEMENT));
         disable_controller_collision(&mut w, other);
         assert_eq!(w.get(other).unwrap().state[INTERACTION_COUNT], 0);
         assert_eq!(w.get(other).unwrap().state[MANUAL_PLACEMENT], 1);
-        assert_eq!(blocking(&mut w), 0);
+        assert_eq!(blocking(&mut w), before - 1);
         // A placeable has no controller: nothing is set.
         let door = w.add(ObjectType::Placeable, "d", "d", area, [2.0, 0.0, 0.0]);
         disable_controller_collision(&mut w, door);
