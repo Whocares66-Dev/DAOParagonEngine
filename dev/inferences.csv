@@ -227,7 +227,6 @@ unknown,crates/paragon/src/input/tables.rs,which argument lands in which byte (A
 0x00639E50,crates/paragon/src/movement/follow.rs,adding it to the selection instead;,seed
 0x00760A06,crates/paragon/src/movement/follow.rs,"cleared) is not kept here, so its formation turns by its facing (INFERRED, #169).",seed
 0x007C4D20,crates/paragon/src/movement/follow.rs,the creature's chest point inside the game camera's,seed
-0x005405E0,crates/paragon/src/movement/ground.rs,` for the,seed
 0x005429C0,crates/paragon/src/movement/ground.rs,"A placeable's shape takes its owner object's +0x2F0 (0x005429C0), the model's sound material, which the scene's hit now carries (`Hit::sound`); that the first top node is the model's is `inferred`.",seed
 0x005CFAF0,crates/paragon/src/movement/ground.rs,its list of chunks is not read into `sees`.,seed
 0x0074E850,crates/paragon/src/movement/ground.rs,"Out of the scene: an inactive placeable (seen in vanilla, #242; how is inferred).",seed
@@ -235,7 +234,6 @@ unknown,crates/paragon/src/input/tables.rs,which argument lands in which byte (A
 0x00551908,crates/paragon/src/movement/ground.rs,"render-42's reading of 0x00551908),",seed
 0x00A2C700,crates/paragon/src/movement/ground.rs,"single-sided faces, as [`Ground::cursor_hits`]'s ray (the same scene query).",seed
 0x0074F200,crates/paragon/src/movement/ground.rs,the 0.5 s fade is not kept.,seed
-0x006954C0,crates/paragon/src/movement/ground.rs,the cache's normal with no hit is not,seed
 0x0074F7A0,crates/paragon/src/movement/ground.rs,"the controller is the vertical capsule `overlaps_capsule` takes, not PhysX's own",seed
 0x007515B0,crates/paragon/src/movement/ground.rs,the deleting destructor,seed
 0x00554080,crates/paragon/src/movement/ground.rs,what PhysX 2.8 reports for a body starting in contact is unread). This scene answers queries and,seed
@@ -414,20 +412,11 @@ unknown,crates/paragon/src/ui/upgrade.rs,as the store's).,seed
 0x0074DAA0,crates/paragon/src/world/interact.rs,for the cutscene: no creature is,seed
 0x0057D430,crates/paragon/src/world/level.rs,"(inferred, #169).",seed
 unknown,crates/paragon/src/world/level.rs,A mesh with none is not spawned.,seed
-0x00464310,crates/paragon/src/world/level.rs,a room's mesh is of the,seed
-0x005459E0,crates/paragon/src/world/level.rs,"as the identity the unlit default has, [0, 0, 1, 1]. An empty id is the empty variant, whose",seed
 0x0086F550,crates/paragon/src/world/level.rs,black).,seed
 0x00A66B70,crates/paragon/src/world/level.rs,"fallback, its callers going on (DAOLib dev/CHARACTERS.md, ""A node the body lacks"", 44788f4). Inferred",seed
-unknown,crates/paragon/src/world/level.rs,g_vLightParams[4] is 0 as on every Static1 and Terrain1 draw (the ambient group is chosen only,seed
-unknown,crates/paragon/src/world/level.rs,inferred.,seed
-0x00B2B3E0,crates/paragon/src/world/level.rs,"install's other volumes is read. Linear, repeating (the unnamed sampler of Direct3D 9; INFERRED, #169).",seed
-0x00462210,crates/paragon/src/world/level.rs,of equal scores the first in the list's order stays (the sort's stability).,seed
 0x007B4BB0,crates/paragon/src/world/level.rs,on the parent the studio puts it under.,seed
-unknown,crates/paragon/src/world/level.rs,"slot, which only hair reads besides. Weapon.mat's default being Default_Black, as Cloth.mat's is, is inferred (#169).",seed
 0x0074F7A0,crates/paragon/src/world/level.rs,that the engine's load sets the orientation before AddToScene,seed
 unknown,crates/paragon/src/world/level.rs,the game draws such a chunk at its rest too; how it draws a level model's skinned,seed
-0x00464CF8,crates/paragon/src/world/level.rs,the maps are not otherwise gated,seed
-0x00A5DEC0,crates/paragon/src/world/level.rs,the nodes' names in a part's file are unchecked for every item).,seed
 0x0046B80F,crates/paragon/src/world/level.rs,"the object's room (its slot +0x6C) is the room under its middle, as a",seed
 0x0053A649,crates/paragon/src/world/room_anim.rs,listed on #169): that the,seed
 unknown,crates/paragon/src/world/rooms.rs,Castle,seed

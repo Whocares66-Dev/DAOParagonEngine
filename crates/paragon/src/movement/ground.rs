@@ -79,8 +79,11 @@ const REACH: f32 = 100_000.0;
 /// The mask of the creature's capsule controller's moves.
 const WALK_MASK: u32 = controller::MOVE_MASK;
 
-/// What a physics particle lands on: the mask a splat's own probes take (0x20: SpawnSplat 0x005405E0). `inferred` for the
+/// What a physics particle lands on: the mask a splat's own probes take (0x20: SpawnSplat 0x005405E0, both queries, `push 0x20`
+/// at 0x00540ada). For the
 /// particle's actor: its shape has +0xD0 = 0x40 and +0xD4 = 6 or 1 (both inferred, render-42's reading of 0x00551908),
+/// as `PhysicsSpriteParticle::CreatePhysicsActor` (0x00554080) makes it: +0xD0 = 0x40 at 0x00554121, +0xD4 = 6 when the emitter's
+/// +0x20C is 1, else 1 (0x00554131..0x00554153),
 /// and what group 0x40 means, whether drops hit creatures, is not read.
 const PARTICLE_MASK: u32 = 0x20;
 
@@ -366,8 +369,8 @@ impl Ground {
     /// are on under the move's groups 0x2011134, the other creatures' controllers (`others`: each one's feet and capsule)
     /// its obstacles (PhysX's `Controller::move` takes every other controller its filter keeps as a capsule of its own
     /// radius and height; the game's filter is the interaction flag, DAOLib dev/PATHFINDING.md). The ground's normal
-    /// under the creature, which the slide reads, is GroundHeight's there (the cached ground 0x006954C0); level where nothing is met (INFERRED: the cache's normal with no hit is not
-    /// read).
+    /// under the creature, which the slide reads, is GroundHeight's there (the cached ground 0x006954C0); level where nothing is met (RefreshGroundCache sets the cache's normal to (0, 0, 1) at 0x006954D6..0x006954F1 before the
+    /// call, and GroundHeight copies the normal out only after a hit, 0x00685480 and 0x00685493 leaving without it).
     pub fn controller_step(
         &self,
         feet: [f32; 3],

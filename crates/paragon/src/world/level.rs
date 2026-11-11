@@ -106,7 +106,9 @@ impl LevelLights {
 
     /// What lights an object of that centre and radius (the game's space): the lamps that reach
     /// it and the probe, as ChooseForLevel gives a level's prop them in the object's room, and the
-    /// ambient. INFERRED: the object's room (its slot +0x6C) is the room under its middle, as a
+    /// ambient. A game object's room is `CCObject::UpdateRoom` (0x00695D70): `RoomAt` of its place raised by its height
+    /// (`GetHeight`, vtable 0x1B0: a placeable's +0x6C8, a creature's appearance height); the callers give a metre above the place.
+    /// INFERRED: the object's room (its slot +0x6C) is the room under its middle, as a
     /// figure's is cast.
     fn for_object(&self, centre: Vec3, radius: f32, ambient: Vec3) -> ObjectLighting {
         let room = crate::movement::ground::current().and_then(|g| g.room_at(centre.to_array()));
@@ -474,8 +476,9 @@ impl MaterialObject {
 /// first record naming the node (0x00548860), the record's file on `mml_tLightmap` with its four floats, and a node no
 /// record names is left alone. Only with the list empty does `EnvModelInstanceID` apply (`SetTextureVariant`
 /// 0x005459E0, name 0x0055AB10): a node whose material has the RequiresID lightmap texture (0x004F6310) gets `lm` +
-/// the id + its MMHID + `.dds`. Never both. The variant sets no offset and scale, so the material's default stands:
-/// INFERRED (#169) as the identity the unlit default has, [0, 0, 1, 1]. An empty id is the empty variant, whose
+/// the id + its MMHID + `.dds`. Never both. The variant sets no offset and scale (`ApplyTextureVariant` 0x0055AB10 only calls
+/// `ApplyDeclaredTextures` 0x004F6310; `SetLightmapOffsetAndScale` is not reached), so the material's default
+/// stands: `mml_vLightmapOffsetAndScale` Default = "0 0 1 1" in Static.mat (materials.erf), [0, 0, 1, 1]. An empty id is the empty variant, whose
 /// substitute (Default_Black) is what a node with no lightmap shows already.
 fn choose_lightmap(
     parts: &[LightmapPart],
@@ -1604,7 +1607,8 @@ impl Loader<'_> {
         };
         let mut params = self.character_params(object, lighting);
         // Cloth.mat (Cloth1.psh) and Weapon.mat (Weapon1.psh): the heraldry map (smpHeraldry, Default_Black) in the noise
-        // slot, which only hair reads besides. Weapon.mat's default being Default_Black, as Cloth.mat's is, is inferred (#169).
+        // slot, which only hair reads besides. Weapon.mat's (SM3 Weapon1.psh pass) is `mml_tHeraldryMap` Default = "Default_Black",
+        // as Cloth.mat's is (materials.erf); the default is applied as `MaterialObject::ApplyParamDefaults` 0x005028C0 gives.
         let mut noise = self.defaults.black.clone();
         if (params.variant.x == f32::from(crate::render::material::CLOTH_VARIANT)
             || object.pixel_shader == "weapon1.psh")
@@ -2005,8 +2009,9 @@ impl Loader<'_> {
                     .or_else(|| object.texture(slot).map(str::to_owned))
             };
             // A slot the .mao leaves empty takes HairAlpha.mat's Default_Missing, flat grey (an L3 hair names
-            // neither; DAOLib dev/CHARACTERS.md, 9dfe1ce); that the engine falls back to the material's default is
-            // inferred.
+            // neither; DAOLib dev/CHARACTERS.md, 9dfe1ce); the engine falls back to the material's default for a texture the
+            // .mao lacks (`MaterialObject::ApplyParamDefaults` 0x005028C0: `HasTextureParameter` 0x00502955, then
+            // `SetTextureParameterByName` 0x0050297C with the declared default's name; run by `ApplyMaterialDefaults` 0x00502BB0).
             decal = own("mml_tpackedtexture")
                 .and_then(|t| self.image(&t, false))
                 .unwrap_or_else(|| self.defaults.missing.clone());
@@ -2178,8 +2183,10 @@ impl Loader<'_> {
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         let tint_add = parameter("mml_vtintaddvalue").and_then(vector).unwrap_or(Vec4::ZERO);
         let mut params = crate::render::material::DaoVistaParams {
-            // inferred: g_vLightParams[4] is 0 as on every Static1 and Terrain1 draw (the ambient group is chosen only
-            // for an object whose owner's flags hold 0x10000); not captured for a vista.
+            // g_vLightParams[4] is 0 as on every Static1 and Terrain1 draw: the ambient group is chosen only for an object whose
+            // owner's flags hold 0x10000 (`ChooseLightsOf` 0x004654E0, the test at 0x00465533), which `CreateMaterialInstance`
+            // sets for the prop category alone, and a vista's category sets 0x800 (Vista.mat: RenderClass "Opaque, Vista");
+            // not captured for a vista.
             ambient: tint_add.truncate().extend(1.0),
             opacity: Vec4::new(
                 parameter("mml_fopacitymultiplier")
@@ -2692,7 +2699,8 @@ fn read_image_addressed(install: &Index, file: &str, srgb: bool, addressing: Add
 
 /// A volume texture (a DDS with the volume cap, `DDSCAPS2_VOLUME`) of one 8-bit channel with no mips, as `gore_default.dds` is
 /// (512 x 512 x 4, L8): the slices one after the other, read as stored. Bevy's DDS reading has no 8-bit luminance; none of the
-/// install's other volumes is read. Linear, repeating (the unnamed sampler of Direct3D 9; INFERRED, #169).
+/// install's other volumes is read. Its sampler, smpGore, is named in the states of every material that has it (49 of the
+/// install's states.erf `.sta`s, e.g. Weapon.sta, Character.sta): linear in min, mag and mip, wrap in U and V, clamp in W.
 fn read_volume(bytes: &[u8]) -> Option<Image> {
     let word = |at: usize| {
         bytes
@@ -2724,7 +2732,7 @@ fn read_volume(bytes: &[u8]) -> Option<Image> {
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
         address_mode_v: ImageAddressMode::Repeat,
-        address_mode_w: ImageAddressMode::Repeat,
+        address_mode_w: ImageAddressMode::ClampToEdge,
         ..ImageSamplerDescriptor::linear()
     });
     Some(image)
@@ -3039,7 +3047,11 @@ fn lamp_flicker(
 /// The ambient light a flagged object takes, from the level's ambient lights (one per room layout): `ChooseForLevel`
 /// (0x00464310) asks the whole list, which scores each by the mean of |r|, |g|, |b| (`ObjectNodeAmbientLight::Score`,
 /// 0x0053D040; alpha left out), drops the scores not above 0 and keeps the best up to the group's capacity, 1
-/// (`ApplyQuality`, 0x00462210). INFERRED: of equal scores the first in the list's order stays (the sort's stability).
+/// (`ApplyQuality`, 0x00462210). The candidates are sorted by `LightBefore` (0x00461EB0, a strict order: the score, among other
+/// keys) with MSVC's `std::sort` that `LightList::ChooseFor` (0x00463E40) calls: a list of 32 or fewer (`cmp eax, 0x20` in the
+/// sort) goes to its insertion sort, which moves an element only past a strictly worse one, so of equal scores the first in the
+/// list's order stays.
+/// A list over 32 takes the introsort's partitions, whose order among equals is not kept here.
 pub(crate) fn best_ambient(lights: impl IntoIterator<Item = Vec3>) -> Option<Vec3> {
     let mut best: Option<(f32, Vec3)> = None;
     for colour in lights {
@@ -3290,8 +3302,10 @@ pub fn spawn_level(
         && std::env::var_os("PARAGON_NO_SUN_SHADOWS").is_none()
     {
         // A room level has no sun, and its shadows follow a room's dynamic shadow (`steer_sun`): the sun that casts them
-        // starts straight down (LightManagerDefault's +0xC0, 0x00464CF8). INFERRED: the maps are not otherwise gated
-        // here (the flags at 0x00C1E7E4 are unread).
+        // starts straight down (LightManagerDefault's +0xC0..+0xC8, written -UnitZ by its constructor at 0x00464CF8..0x00464D00 and
+        // handed out by `GetShadowDirection` 0x00462290; `ShadowMaps::Update` 0x00453900 falls back to (0, 0, -1) too, 0x004539A7).
+        // The maps' own gates are that Update's: a camera (0x0045392D) and bits 1 and 2 of the flags at 0x00C1E7E4 (0x00453935,
+        // 0x0045393D; the options' `Quality`, shadow.rs).
         commands.spawn((crate::render::shadow::vanilla_sun(Vec3::NEG_Z), ChildOf(world)));
     }
     // A lamp with an IntensityVariation above 0 flickers (render/lamp_flicker.rs): its entity holds the one factor the
@@ -3459,8 +3473,9 @@ pub fn spawn_level(
                     // box of the positions here gives the same sphere.
                     let centre = matrix.transform_point3((low + high) * 0.5);
                     let radius = (high - low).length() * 0.5;
-                    // The lamps and the probe in the chunk's room. INFERRED: a room's mesh is of the
-                    // room whose .rml placed it (its slot +0x6C), as its layout's lamps are.
+                    // The lamps and the probe in the chunk's room: a room's mesh is of the room whose .rml placed it
+                    // (`CRoom::TakeInObjects` 0x005D2970 gives each model object of its placements the room, 0x005D2A24:
+                    // `Object::SetRoom`, whose nodes keep the room's id), as its layout's lamps are.
                     let lighting = ObjectLighting {
                         lamps: lamps_for(&loader.lamps, &light_vis, centre, radius, room_id),
                         // A room model's mesh is a level draw: ChooseForLevel (0x00464310, DAOLib dev/EFFECTS.md "What a draw
@@ -4234,14 +4249,11 @@ fn spawn_model_tree(
             materials.vanilla = Vanilla::Character(tinted);
         } else if let Vanilla::Character(made) = &materials.vanilla
             && let item = assembly.item_tints.get(&file.to_ascii_lowercase()).filter(|_| {
-                // A tint block names one mesh (ApplyMaterialOverrides 0x00A5DEC0): the item's slot's, the chest's being the first
-                // of ArmorM1, RobeM1 and ClothesM1 the model has. A model with none of its candidates keeps the whole part's tint
-                // (inferred: the nodes' names in a part's file are unchecked for every item).
-                assembly.item_slots.get(&file.to_ascii_lowercase()).is_none_or(|slot| {
-                    let has = |n: &str| nodes.iter().any(|x| x.name.eq_ignore_ascii_case(n));
-                    paragon_core::animation::character::tinted_node(*slot, has)
-                        .is_none_or(|named| named.eq_ignore_ascii_case(&node.name))
-                })
+                tint_block_names(
+                    assembly.item_slots.get(&file.to_ascii_lowercase()).copied(),
+                    &nodes,
+                    &node.name,
+                )
             })
             && let skin = if takes_morph_skin(&node.name) {
                 assembly.morph_skin.or(assembly.skin)
@@ -7733,6 +7745,89 @@ mod lightmap_choice_tests {
     fn the_variant_needs_an_id_and_a_material_that_requests_a_lightmap() {
         assert!(choose_lightmap(&[], "", "_z", true).is_none());
         assert!(choose_lightmap(&[], "Brc201d_ri_0", "_z", false).is_none());
+    }
+}
+
+/// Whether an item's tint block tints the mesh node `node`: a block names one mesh. `slot` is the appearance slot of an item
+/// that names its block so; an item with none (a weapon's tint) is the whole part's.
+fn tint_block_names(slot: Option<usize>, nodes: &[daolib_sys::Node], node: &str) -> bool {
+    let Some(slot) = slot else { return true };
+    let has = |n: &str| nodes.iter().any(|x| x.name.eq_ignore_ascii_case(n));
+    // ApplyMaterialOverrides 0x00A5DEC0 looks the block's name up among the part's nodes (`<chest>` is the first of ArmorM1,
+    // RobeM1 and ClothesM1 the model has, the loop 0x00A5DF39..0x00A5DF5E) and tints that node alone, none where it finds none.
+    let named = paragon_core::animation::character::tinted_node(slot, has); // 0x00A5DEC0
+    named.is_some_and(|n| n.eq_ignore_ascii_case(node))
+}
+
+#[cfg(test)]
+mod tint_block_tests {
+    use super::tint_block_names;
+
+    fn node(name: &str) -> daolib_sys::Node {
+        daolib_sys::Node {
+            name: name.to_owned(),
+            kind: String::new(),
+            parent: None,
+            translation: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: 1.0,
+            bone: None,
+            mesh: None,
+            trail: None,
+        }
+    }
+
+    /// ApplyMaterialOverrides (0x00A5DEC0): `<chest>` is the first of ArmorM1, RobeM1 and ClothesM1 the model has.
+    #[test]
+    fn a_chest_block_tints_the_first_chest_node_the_model_has() {
+        let nodes = [node("RobeM1"), node("ClothesM1"), node("GlovesM1")];
+        assert!(tint_block_names(Some(0), &nodes, "robem1"));
+        assert!(!tint_block_names(Some(0), &nodes, "ClothesM1"));
+        assert!(!tint_block_names(Some(0), &nodes, "GlovesM1"));
+    }
+
+    /// The exe's lookup finds no node and the block is applied to none: the part is not tinted as a whole.
+    #[test]
+    fn a_block_whose_node_the_model_lacks_tints_nothing() {
+        let nodes = [node("ArmorM1")];
+        assert!(!tint_block_names(Some(1), &nodes, "ArmorM1"));
+        assert!(!tint_block_names(Some(5), &nodes, "ArmorM1"));
+    }
+
+    #[test]
+    fn an_item_with_no_slot_tints_the_whole_part() {
+        assert!(tint_block_names(None, &[node("Any")], "Any"));
+    }
+}
+
+#[cfg(test)]
+mod volume_sampler_tests {
+    use super::read_volume;
+    use bevy::image::{ImageAddressMode, ImageSampler};
+
+    /// A DDS volume of one 8-bit luminance channel, 1 x 1 x 2, as `gore_default.dds` is made.
+    fn volume() -> Vec<u8> {
+        let mut bytes = vec![0u8; 128 + 2];
+        bytes[..4].copy_from_slice(b"DDS ");
+        bytes[12..16].copy_from_slice(&1u32.to_le_bytes());
+        bytes[16..20].copy_from_slice(&1u32.to_le_bytes());
+        bytes[24..28].copy_from_slice(&2u32.to_le_bytes());
+        bytes[80..84].copy_from_slice(&0x0002_0000u32.to_le_bytes());
+        bytes[88..92].copy_from_slice(&8u32.to_le_bytes());
+        bytes[112..116].copy_from_slice(&0x0020_0000u32.to_le_bytes());
+        bytes
+    }
+
+    /// smpGore in every `.sta` that has it (states.erf): wrap in U and V, clamp in W.
+    #[test]
+    fn the_gore_volume_wraps_in_u_and_v_and_clamps_in_w() {
+        let image = read_volume(&volume()).expect("a luminance volume reads");
+        let ImageSampler::Descriptor(sampler) = &image.sampler else {
+            panic!("the volume has its own sampler");
+        };
+        assert_eq!(sampler.address_mode_u, ImageAddressMode::Repeat);
+        assert_eq!(sampler.address_mode_v, ImageAddressMode::Repeat);
+        assert_eq!(sampler.address_mode_w, ImageAddressMode::ClampToEdge);
     }
 }
 
