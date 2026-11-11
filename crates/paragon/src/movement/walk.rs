@@ -582,7 +582,7 @@ fn clear_transition(
     commands: &mut Commands,
     entity: Entity,
     walker: &mut Walker,
-    root: &mut Option<&mut RootMotion>,
+    root: &mut Option<Mut<RootMotion>>,
     player: Option<&AnimationPlayer>,
     transitions: Option<&mut ClipSet>,
 ) {
