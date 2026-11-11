@@ -421,7 +421,7 @@ impl Functions<'_> {
                     match (command, value, usize::try_from(index)) {
                         (547, Value::Float(_), Err(_)) => c.floats.clear(),
                         // 0x0066F03D: CDataArrays::SetObject resizes the objects to index + 1 (0 for -1) and loses the value.
-                        (551, Value::Object(_), Err(_)) => c.objects.clear(),
+                        (SET_COMMAND_OBJECT, Value::Object(_), Err(_)) => c.objects.clear(),
                         (547, Value::Float(v), Ok(i)) => put(&mut c.floats, i, 0.0, v),
                         (551, Value::Object(v), Ok(i)) => put(&mut c.objects, i, OBJECT_INVALID, v),
                         (_, v, _) => return Err(format!("SetCommand ({command}) given {v:?}")),
@@ -866,6 +866,10 @@ impl Functions<'_> {
     }
 }
 
+/// script command 246, CommandDeathBlow (0x0066E860).
+const COMMAND_DEATH_BLOW: u16 = 246;
+/// script command 551, SetCommandObject (0x0066EFC0).
+const SET_COMMAND_OBJECT: u16 = 551;
 /// The arguments script.ldf declares for CommandDeathBlow (0x0066E860): the target and the death flag.
 const DEATHBLOW_DECLARED_ARGUMENTS: u8 = 2;
 
@@ -876,7 +880,7 @@ pub(crate) fn undeclared_arguments(command: u16) -> u8 {
     match command {
         811 => 1,
         // CommandDeathBlow's optional replacing target object (0x0066E8DF).
-        246 => 1,
+        COMMAND_DEATH_BLOW => 1,
         _ => 0,
     }
 }

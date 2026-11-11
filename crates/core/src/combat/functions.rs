@@ -15,6 +15,10 @@ use crate::world::properties::{BASE, CURRENT, TOTAL};
 const VISUAL_RADIUS: f32 = 60.0;
 
 /// The hostile flag of GetCreaturesInMeleeRing that filters: exactly 1 (`0067143E CMP [ESP+0x20],1`).
+/// The first and last ability type of GetAbilityList's single-type case: talents, spells, skills (0x0071D920 case 1 to 3; type 4 is item abilities).
+const TALENTS: i32 = 1;
+const SKILLS: i32 = 3;
+
 const HOSTILE_ONLY_FLAG: i32 = 1;
 
 /// The default float answer of the weapon getters' shared handler (0x0066A3B0): -0.1, the
@@ -300,8 +304,8 @@ impl Functions<'_> {
                 let start = m.pop_float()?;
                 let end = m.pop_float()?;
                 // The filter runs for exactly 1 (`0067143E CMP [ESP+0x20],1 / JNZ`), not any nonzero flag.
-                let hostile_only = m.pop_int()? == HOSTILE_ONLY_FLAG;
-                let ring = m.pop_int()?;
+                let hostile_only = m.pop_int()? == HOSTILE_ONLY_FLAG; // StackPopInteger called at 0x0067138F
+                let ring = m.pop_int()?; // StackPopInteger called at 0x006713AE
                 let found =
                     crate::combat::melee_ring::creatures_in_ring(self.world, owner, start, end, hostile_only, ring)
                         .into_iter()
@@ -361,11 +365,11 @@ impl Functions<'_> {
                     .get(o)
                     .filter(|c| c.kind == ObjectType::Creature)
                     // GetStats is 0 without the party data (stats+0x1B4), and no list is built (0x00673144).
-                    .filter(|_| crate::interface::quickbar::has_party_data(self.world, o))
+                    .filter(|_| crate::interface::quickbar::has_party_data(self.world, o)) // GetStats called at 0x0067313D
                     .map_or(Vec::new(), |c| {
                         let mut found = match kind {
-                            0 => c.abilities.talents_spells_skills(type_of),
-                            1..=3 => c.abilities.of_type(kind, type_of),
+                            0 => c.abilities.talents_spells_skills(type_of), // GetAbilityList called at 0x00673157
+                            TALENTS..=SKILLS => c.abilities.of_type(kind, type_of), // GetAbilityList called at 0x00673157
                             _ => Vec::new(),
                         };
                         if cooling {

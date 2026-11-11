@@ -297,8 +297,8 @@ pub fn arity_of(command: u16) -> Option<u8> {
 const COMMAND_REMOVE_ITEMS_BY_TAG: u16 = 379;
 /// script command 808, GetTeam (0x0066E570).
 const COMMAND_GETTEAM: u16 = 808;
-/// OBJECT_TYPE_CREATURE as a script's mask: the exe's default type 6 (0x0066E5D6) is floor(log2(32)) + 1.
-const OBJECT_TYPE_CREATURE_MASK: i32 = 32;
+/// GetTeam's default object type number, the creature's (0x0066E5D6 keeps 6): floor(log2(mask)) + 1 of OBJECT_TYPE_CREATURE.
+const GET_TEAM_DEFAULT_TYPE: i32 = 6;
 /// script command 205, GetCreaturesInMeleeRing (0x006712F0).
 const COMMAND_GETCREATURESINMELEERING: u16 = 205;
 /// script command 180, GetItemsInInventory (0x00672410).
@@ -369,7 +369,7 @@ impl Host for Functions<'_> {
             CHARGEN_CLEAR_ABILITY_LIST if args <= 1 => Some(Value::Int(0)),
             // GetTeam 808 (0x0066E570): the type is popped for more than 1 argument alone (`0066E5D6 CMP argc,1 / JLE`), else it
             // stays 6, the creature's number, OBJECT_TYPE_CREATURE (32) as a script's mask.
-            COMMAND_GETTEAM if args <= 1 => Some(Value::Int(OBJECT_TYPE_CREATURE_MASK)),
+            COMMAND_GETTEAM if args <= 1 => Some(Value::Int(1 << (GET_TEAM_DEFAULT_TYPE - 1))),
             // GetCreaturesInMeleeRing 205 (0x006712F0): the ring is popped for more than 4 arguments alone (`006713A1`), else 0.
             COMMAND_GETCREATURESINMELEERING if args <= 4 => Some(Value::Int(0)),
             // GetItemsInInventory 180 (0x00672410): bIgnorePlotItems is popped for more than 4 arguments alone (`006724F7`), else 0.

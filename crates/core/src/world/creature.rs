@@ -14,6 +14,9 @@
 //! `ForScript_GetClassRank` 0x006B1560 and `ForScript_SetClassRank` 0x006B6120 are the arms 623 and 325 below.
 
 use crate::interface::GameMode;
+
+/// The ScriptArray type of an object array, built by GetNearestObjects 0x00671510 (the ids pushed with StackPushArray).
+const OBJECT_ARRAY: u8 = 0x43;
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::Value;
@@ -938,7 +941,7 @@ impl Functions<'_> {
                 let l = self.pop_location(m)?;
                 let kind = m.pop_int()?;
                 // A count of 0 or less is 1 (0x006716AB), and the ids are cut to it (0x00671845).
-                let count = m.pop_int()?.max(1) as usize;
+                let count = m.pop_int()?.max(1) as usize; // StackPopInteger called at 0x0067166D
                 let sorted = area_by_x(self.world, l.area);
                 let world = &*self.world;
                 let found = crate::area_index::nearest_objects(
@@ -954,8 +957,9 @@ impl Functions<'_> {
                     },
                     |id| world.get(id).map(|o| o.position[0]),
                 );
+                // StackPushArray called at 0x00671900
                 m.push(Value::Array(
-                    0x43,
+                    OBJECT_ARRAY,
                     found.into_iter().take(count).map(Value::Object).collect(),
                 ));
             }

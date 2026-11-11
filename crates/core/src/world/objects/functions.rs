@@ -341,7 +341,7 @@ impl Functions<'_> {
                 let kind = m.pop_int()?;
                 let wanted = (kind > 0).then(|| 1 << kind.ilog2());
                 // Only the module's current area's team (0x0066E638 CurrentArea, then CCArea::GetTeam 0x0066E3D0); none without one.
-                let area = crate::party::selection::current_area(self.world);
+                let area = crate::party::selection::current_area(self.world); // CurrentArea called at 0x0066E631
                 let mut ids: Vec<(i32, u32)> = if team == -1 || area.is_none() {
                     Vec::new()
                 } else {
