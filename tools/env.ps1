@@ -55,3 +55,35 @@ if ($env:RUSTC_WRAPPER -eq 'sccache' -and $env:CARGO_TARGET_DIR) {
     $TargetDirArgs = @('--target-dir', $env:CARGO_TARGET_DIR)
     Remove-Item Env:CARGO_TARGET_DIR
 }
+
+# Children die with this shell. Killing a build's pwsh (TaskStop, taskkill without /T, an agent ending) used to leave its
+# cargo, rustc, cl and link running. This process joins a Job Object with KILL_ON_JOB_CLOSE: everything it starts inherits
+# the job, and when this process dies its handle closes and the job's processes are killed. (A dead bash above a living pwsh
+# is not covered.) PARAGON_NO_JOB=1 skips it, for your own terminal. Shared daemons are started first, so they stay outside
+# the job and survive one build's death for the builds still using them: the sccache server, and mspdbsrv (the PDB server
+# link.exe uses, the shim's /Zi objects included; link starts one itself if none runs, and that one would be in the job).
+if (-not $env:PARAGON_NO_JOB -and -not $global:ParagonBuildJob) {
+    if ($env:RUSTC_WRAPPER -eq 'sccache') { & sccache --start-server *> $null }   # errors harmlessly if already running
+    if (-not (Get-Process mspdbsrv -ErrorAction SilentlyContinue)) {
+        Start-Process mspdbsrv.exe -ArgumentList '-start', '-spawn', '-shutdowntime', '-1' -WindowStyle Hidden
+    }
+    try {
+        Add-Type -Namespace Paragon -Name Job -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)] public struct BASIC { public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinWs, MaxWs; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint Priority, Scheduling; }
+[StructLayout(LayoutKind.Sequential)] public struct IOC { public ulong a, b, c, d, e, f; }
+[StructLayout(LayoutKind.Sequential)] public struct EXT { public BASIC Basic; public IOC Io; public UIntPtr ProcessMem, JobMem, PeakProcessMem, PeakJobMem; }
+[DllImport("kernel32.dll")] public static extern IntPtr CreateJobObjectW(IntPtr attrs, string name);
+[DllImport("kernel32.dll")] public static extern bool SetInformationJobObject(IntPtr job, int cls, ref EXT info, int size);
+[DllImport("kernel32.dll")] public static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+public static IntPtr KillOnClose() {
+    IntPtr job = CreateJobObjectW(IntPtr.Zero, null);
+    EXT e = new EXT(); e.Basic.LimitFlags = 0x2000;   // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if (job == IntPtr.Zero || !SetInformationJobObject(job, 9, ref e, System.Runtime.InteropServices.Marshal.SizeOf(typeof(EXT)))) return IntPtr.Zero;
+    return AssignProcessToJobObject(job, System.Diagnostics.Process.GetCurrentProcess().Handle) ? job : IntPtr.Zero;
+}
+'@
+        # Global, so the handle lives as long as the shell (it is never closed on purpose).
+        $global:ParagonBuildJob = [Paragon.Job]::KillOnClose()
+        if ($global:ParagonBuildJob -eq [IntPtr]::Zero) { $global:ParagonBuildJob = $null; Write-Warning 'build job object not set' }
+    } catch { Write-Warning "build job object not set: $_" }
+}
