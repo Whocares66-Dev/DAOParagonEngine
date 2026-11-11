@@ -158,7 +158,7 @@ pub trait Data {
         None
     }
     /// The rooms an object counts in for the party's room tests (`CCParty::IsObjectInMemberRoom` 0x00637460): its own room
-    /// (+0x150) first, then the two (+0x6A8, +0x6AC) of the object its slot 0x24 answers; empty where the host has no rooms.
+    /// (+0x150) first, then the two (+0x6A8, +0x6AC) of the object its slot 0x24 (`AsPlaceable`) answers, the placeable itself; empty where the host has no rooms.
     fn object_rooms(&self, _world: &crate::World, _o: u32) -> Vec<i32> {
         Vec::new()
     }

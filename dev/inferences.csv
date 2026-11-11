@@ -19,8 +19,7 @@ gog,file,statement,read
 0x007A2110,crates/core/src/carry_out.rs,"its answer (the code leaves no value in the result register), taken as done, 1.",seed
 0x007A4390,crates/core/src/carry_out.rs,the animation's Length and TimeIndex are the step's own (the,seed
 0x007A3700,crates/core/src/carry_out.rs,the event queued for this tick where the exe runs the script at once (`RunEventScript`).,seed
-0x00A5EEA0,crates/core/src/cast.rs,"that the Object's +0x180 holds those ModelAnimationTrees). The arcane horror's Cast Area (247,",seed
-0x004D9F90,crates/core/src/chargen.rs,"the engine tests each field alone, and a save made by the game has all seven or",seed
+0x007FECF0,crates/core/src/chargen.rs,a save made,"runtime-state: which of the seven portrait fields a save's PlayerChar struct holds (HasField 0x004D9F90 at 0x007FED37, 0x007FED6F, 0x007FEDA7...); Eluvian's saves tool on a game-made save"
 0x006A3700,crates/core/src/combat.rs,the constructor is unread).,seed
 0x0073C930,crates/core/src/combat.rs,"the flag of `SetMaxHealth`'s write (taken as 1); the rest of 0x0073C930, 0x006B2F70 and 0x0069B830, unread.",seed
 0x006AFA50,crates/core/src/combat/ability.rs,the engine's vector 0 is the record's dwords from +0x10). `ability_core` sets a projectile ability's,seed
@@ -36,12 +35,6 @@ unknown,crates/core/src/combat/aoe.rs,""" marks what is inferred (#169); the eig
 0x006B89B0,crates/core/src/combat/perception.rs,"read in the exe by lib-agent-2 (DAOLib's `dev/COMBAT.md`, ""Perception""); what is inferred is",seed
 0x006B87A9,crates/core/src/combat/perception.rs,the Attributes vector is the interface's mirror and its refresh was not read.,seed
 0x007AF6C0,crates/core/src/combat/tactics.rs,that it walks the backpack without the,seed
-0x00746E80,crates/core/src/commands/animation.rs,else with bPlayNext the loop's `TransitionTo` (its,seed
-0x0074BB10,crates/core/src/commands/functions.rs,"`CCPlaceable::SetFacingAngle` 0x0074BB10), turned by its update (`UpdateTurn` 0x0074CE50). INFERRED (#169):",seed
-unknown,crates/core/src/commands/interact.rs,its facing as a use takes it).,seed
-0x00746900,crates/core/src/commands/queue.rs,"debt: that the shared end is what calls it, its vtable caller not traced).",seed
-0x006FE8A0,crates/core/src/conversation.rs,the first such update sets every entry's timer to 0 (`ResetEntryTimers` 0x006FE8A0) and the flag; a running update,seed
-0x006AAAA0,crates/core/src/creature_update.rs,2 is running).,seed
 0x0068CCF0,crates/core/src/cutscene.rs,"0x0068CCF0; a label of the database says it is the no-cut participants' box or the cutscene's stage bounds, INFERRED, #169,",seed
 0x007E2ECB,crates/core/src/cutscene.rs,as the list's; a cycle takes the first remaining actor (0x007E2ECB).,seed
 0x007D8EB0,crates/core/src/cutscene.rs,"left. `hits` are the ray's hits as (height, ignored). The two ranges the exe tries (2.0, then 100000.0, from the snap, INFERRED",seed
@@ -88,17 +81,13 @@ unknown,crates/core/src/interface/game_mode.rs,from which modes,seed
 0x00717100,crates/core/src/interface/views.rs,that the book's going hides it with the back.,seed
 0x00700A90,crates/core/src/interface/worldmap.rs,"(the exe's module's current area; its tag compared, inferred).",seed
 0x007006F0,crates/core/src/interface/worldmap.rs,the loader was not read). The host gives their definitions (`MapDef`; a reader of the,seed
-0x00A66570,crates/core/src/items.rs,`CItem::GetInventorySize` 0x00A66570 reads bitm_base's InvSlotWidth and InvSlotHeight (-1,seed
-0x00752CD0,crates/core/src/items.rs,a movie or a plugin).,seed
-0x00672410,crates/core/src/items/functions.rs,its iterator's reach over the plot and money locations is not,seed
-0x00665510,crates/core/src/items/functions.rs,not read),seed
+0x00752CD0,crates/core/src/items.rs,a movie or a plugin posts it by name).,"runtime-state: who posts GUI.RepairItemMessage (Create 0x00607BD0 has no caller, registered by name at 0x006130EF); Eluvian's game_events while the repair is used"
+0x00A66570,crates/core/src/items.rs,"call at 0x0075473A), which `ItemView` has no field for. Whether the inventory movie reads them is the movie's (INFERRED: it",runtime-state: whether the inventory movie reads the item data tree's width and height set at 0x0075473A; Eluvian's gui tool on an item's data tree
 0x0069EB60,crates/core/src/movement.rs,"`+0x1AC` (CCObject's vfunction 80,",seed
 0x00B270E8,crates/core/src/movement.rs,and,seed
-0x00673280,crates/core/src/multi_move.rs,with `most` and `least` the floats 0 and 1.,seed
+0x00673280,crates/core/src/multi_move.rs,with `most` and `least` the floats 0 and 1.,"runtime-state: the content of vector 4 (read by GetVector at 0x007A9CF3, an element SetCapacity 0x0053F150 constructs); Eluvian: CommandMoveToMultiLocations with nStartAt -1, the creature's first destination"
 0x0069AA21,crates/core/src/party.rs,"its writers were not found), so it is not modelled. An object shown",seed
 0x00634378,crates/core/src/party.rs,the saved order of the list at +0x244 is taken for the joins').,seed
-0x0071B010,crates/core/src/party/names.rs,"that the background's value is the base one (the class's is, 0x0071B010; the",seed
-0x00637460,crates/core/src/party/selection.rs,what slot 0x24's object is (not read); [`Data::object_rooms`] answers the object's own room first and,seed
 0x00A5E8A0,crates/core/src/performing.rs,"from the rise), to [`BLEND_START_WEIGHT`]. Only an override",seed
 0x007AB368,crates/core/src/performing.rs,inferred (#169).,seed
 0x006AAF4E,crates/core/src/performing.rs,or its own attack command is in its Swing,seed
@@ -113,12 +102,9 @@ unknown,crates/core/src/interface/game_mode.rs,from which modes,seed
 0x006CB6F0,crates/core/src/screens.rs,from the same offset in,seed
 0x005D5CA0,crates/core/src/screens.rs,"the hero),",seed
 0x005D6C40,crates/core/src/screens.rs,the script's name for type 62.,seed
-0x005B80B0,crates/core/src/sound_set.rs,"the manager registers a set when a creature takes it (`LoadSoundSet` 0x005B80B0, from `SetSoundSet`) and",seed
-0x0067C700,crates/core/src/swing.rs,"(an attack's: nothing is then tested, inferred).",seed
-0x0074D8C0,crates/core/src/traps.rs,the physics scene's trigger reports stand for a per-frame overlap test between the creature's capsule,seed
-0x006939E0,crates/core/src/tutorials.rs,"(+0xA0, by identity; None for any) that counts. 0 from the constructor (0x006939E0); who sets them is unread (INFERRED:",seed
-0x00698960,crates/core/src/vm/events.rs,else the object's. Empty for none.,seed
-0x00650550,crates/core/src/vm/strings.rs,(MSVC's `find`; strings.md marks it inferred).,seed
+0x005B8970,crates/core/src/sound_set.rs,"which projects the manager holds is not told us by the host, so a set's bags here are never let go, and every",runtime-state: which sound projects the manager holds (the project found by name at 0x005B89AF); Eluvian's state tool on the SoundManager project map at +0x94
+0x0074D8C0,crates/core/src/traps.rs,the physics scene's trigger reports stand for a per-frame overlap test between the creature's capsule,external: PhysXLoader.dll!NxCreatePhysicsSDK
+0x006939E0,crates/core/src/tutorials.rs,class (INFERRED:,"runtime-state: who stores TutorialControl +0x88, +0x9C and +0xA0 (only the constructor 0x00693A7A/97/9D and copy 0x00693D9D do among its functions); Eluvian's state tool on the tutorial control during the training"
 0x006BAFE0,crates/core/src/world.rs,`CCCreature::~CCCreature` 0x006BAFE0 touches no other creature's rings and,seed
 0x0066BE50,crates/core/src/world.rs,and a paralysis,seed
 0x00751FB0,crates/core/src/world.rs,every creature and placeable the save writes has its model (those of the area shown do).,seed

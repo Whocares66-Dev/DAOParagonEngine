@@ -68,7 +68,7 @@ fn sub_string(s: &str, start: i32, count: i32) -> String {
 
 /// `FindSubString` (0x00650550, `std::wstring::find` 0x004C0F70): the unit index of the first match at or after `start`
 /// (unsigned: past the end, or negative, finds nothing), exact in case; -1 for none. An empty `sub` is found at `start`
-/// (MSVC's `find`; strings.md marks it inferred).
+/// (`std::wstring::find` 0x004C0F70 answers -1 past the end, then its search 0x004C03F0 returns the start (its param_3) for a length-0 `sub` not past the end).
 fn find_sub_string(s: &str, sub: &str, start: i32) -> i32 {
     let (u, sub) = (units(s), units(sub));
     let start = unsigned(start);

@@ -1004,8 +1004,10 @@ pub fn restored_start(save: &BarkSave) -> (u32, u32, Option<String>, u32) {
 }
 
 /// The manager's per-frame state (`CAmbientDialogManager::Update` 0x006FF570, flag at +0): while the game is not running (paused,
-/// or the mode that decides ambient dialogue is not on; the second test is vtable slot 0x54 of the object at app +0x114's +0x74,
-/// INFERRED) the first such update sets every entry's timer to 0 (`ResetEntryTimers` 0x006FE8A0) and the flag; a running update
+/// or the mode that decides ambient dialogue is not on; the second test is vtable slot 0x54, `IsInterruptible`, of the
+/// current mode: app +0x114 is the `GameModeController`, its +0x74 the current `GameMode` (`GetGameMode` 0x00640060); the
+/// slot holds 0x006C58C0 for `GameModeLoading`, 0x00718740 for `GameModeGUI` and 0x00719260 for `GameModeCharGen`, read at the
+/// call 0x006FF5C0) the first such update sets every entry's timer to 0 (`ResetEntryTimers` 0x006FE8A0) and the flag; a running update
 /// clears the flag and runs the entries.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AmbientManager {

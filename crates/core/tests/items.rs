@@ -1155,3 +1155,43 @@ fn position_to_location_0x00797420_truncates_toward_zero() {
     assert_eq!(paragon_core::position_to_location([2.7, 0.5]), (2, 0));
     assert_eq!(paragon_core::position_to_location([-0.9, 1.99]), (0, 1));
 }
+
+/// `GetItemsInInventory` (0x00672410) lists a creature's `Inventory` by `Inventory::CreateIterator` (0x00740530), which
+/// appends the Backpack (+0x4) and the PlotItems (+0x14) and never the Money: a copper item is not listed, with
+/// bIgnorePlotItems or without, while a plot item is listed unless the flag is set.
+#[test]
+fn get_items_in_inventory_0x00672410_never_lists_copper() {
+    const GET_ITEMS_IN_INVENTORY: u16 = 180;
+    const COPPER: i32 = 17;
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    let add = |w: &mut World, base_item: i32, plot: bool| {
+        let item = w.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+        let mut data = ItemData::of(&ItemTemplate {
+            base_item,
+            stack: 1,
+            ..Default::default()
+        });
+        data.owner = c;
+        data.plot = plot;
+        w.get_mut(item).unwrap().item = Some(data);
+        w.get_mut(c).unwrap().inventory.push(item);
+        item
+    };
+    let (plain, plot) = (add(&mut w, 1, false), add(&mut w, 1, true));
+    add(&mut w, COPPER, false);
+    let list = |w: &mut World, ignore_plot: i32| {
+        let got = call(
+            w,
+            c,
+            GET_ITEMS_IN_INVENTORY,
+            &[O(c), I(0), I(0), S(Arc::from("")), I(ignore_plot)],
+        );
+        let [Value::Array(_, items)] = got.as_slice() else {
+            panic!("{got:?}")
+        };
+        items.clone()
+    };
+    assert_eq!(list(&mut w, 0), [O(plain), O(plot)]);
+    assert_eq!(list(&mut w, 1), [O(plain)]);
+}

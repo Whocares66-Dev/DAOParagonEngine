@@ -7,9 +7,13 @@
 //! drawn from the bag by the C runtime's `rand` (`rand() % size`) and leaves it; an empty bag is dropped, and the next
 //! play fills a new one with every line but the last played, so no line plays twice in a row across a refill.
 //!
-//! INFERRED: the manager registers a set when a creature takes it (`LoadSoundSet` 0x005B80B0, from `SetSoundSet`) and
-//! the bags go with it (`UnloadProject` 0x005B8630); the host does not tell us of that, so a set's bags here are
-//! never let go, and every set counts as registered.
+//! The bags live in the entry of the sound project the set names: `AddSoundSetEntries` finds it (`WStringMap::Find` 0x005B8060,
+//! called at 0x005B89AF) and does nothing where the manager holds no such project; `LoadSoundSet` 0x005B80B0 is only a
+//! project group's property getter (its slot 5, `CContentBank_FMOD::GetGroupProperty` 0x005C2290), not a registration.
+//! Projects come in by `LoadProject` 0x005BA220 (`SyncProjects` 0x005BB040, a conversation's start) and go by `UnloadProject`
+//! 0x005B8630 (`SyncProjects`, a creature's destruction, a conversation's end), taking their bags with them.
+//! INFERRED: which projects the manager holds is not told us by the host, so a set's bags here are never let go, and every
+//! set counts as loaded.
 
 use std::collections::HashMap;
 

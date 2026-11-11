@@ -636,7 +636,7 @@ impl World {
         if let Some(o) = self.get_mut(object) {
             o.previous = Some(done.clone());
         }
-        // EndShared (0x00746900) then resumes the creature's look-at (CCCreature::ResumeLookAt, 0x006A0040; the creature's virtual 0x006A53D0, `ClearByte_0x250`, clears the byte +0x24C and does that resume; INFERRED, debt: that the shared end is what calls it, its vtable caller not traced).
+        // EndShared (0x00746900) calls CCCreature::ResumeLookAt (0x006A0040) itself, at 0x00746A88, for a creature, after ReleaseLookAtAndProjectiles.
         self.commands_ended.push(object);
         self.twitch_resets.push(object);
         if drops_walk(done.kind, status)

@@ -310,6 +310,28 @@ fn aim_wait_0x007a2410_fails_an_unseen_point() {
     assert_eq!(unseen, Some(FAILED));
 }
 
+/// `CSSubActionHandler::AimWait` (0x007A2410) with no object and no point kept: `CDataArrays::GetVector` (0x00A59F10) answers
+/// the zero vector, which `ShotPending` (0x007A6490) gives an attack's aim, so the line of sight is asked of the origin (not
+/// skipped), from the shooter, both ends raised 1.8.
+#[test]
+fn aim_wait_0x007a2410_tests_the_origin_where_no_point_is_kept() {
+    let (mut w, area) = world();
+    let shooter = creature(&mut w, area, 0, [0.0, 5.0, 0.0]);
+    let got = aim_wait_failure(
+        &w,
+        shooter,
+        OBJECT_INVALID,
+        None,
+        std::f32::consts::PI,
+        || true,
+        |ray| {
+            assert_eq!(ray.to, [0.0, 0.0, 1.8]);
+            false
+        },
+    );
+    assert_eq!(got, Some(FAILED));
+}
+
 // An area of effect and the creatures in it: what a creature's placing does to the areas of effect attached to it (`CCCreature::ReattachAreasOfEffect` 0x006B3070).
 mod aoe {
     use super::common::{creature, set_health, world};

@@ -396,8 +396,9 @@ pub fn past_aim_cone(facing: f32, to: [f32; 3]) -> bool {
 
 /// One run of the aim's wait, sub-action 6 (`CSSubActionHandler::AimWait` 0x007A2410; DAOLib dev/ABILITIES.md, "The aim"):
 /// the status it fails with, none while it goes on. A dead target -7; no line of sight or past the cone -1. A target
-/// that has gone does not fail: the aim goes on at `point`, the sub-action's vector 0, none where the host keeps none
-/// (an attack's: nothing is then tested, inferred).
+/// that has gone does not fail: the aim goes on at `point`, the sub-action's vector 0 (`CDataArrays::GetVector` 0x00A59F10
+/// answers the zero vector where there is none, and `QueueAimFireIfSeen` 0x007A4DD0 stores the zero vector it is given by
+/// `ShotPending` 0x007A6490, a shooter's attack), so with none the point is the origin and is tested like any other.
 /// The line of sight is `sees`, asked only of a target that exists; of a point (`Combat::LineOfSightToPoint` 0x0067C700, called
 /// at 0x007A252D with ignore id -1) it is `sees_point` over [`point_sight_ray`], and a shooter in no area fails it (0x0067C713),
 /// before the cone (0x007A2537).
@@ -422,7 +423,7 @@ pub fn aim_wait_failure(
             t.position
         }
         None => {
-            let point = point?;
+            let point = point.unwrap_or([0.0; 3]);
             match crate::combat::attack::point_sight_ray(world, shooter, point) {
                 Some(ray) if sees_point(ray) => point,
                 _ => return Some(crate::FAILED),
@@ -617,9 +618,10 @@ mod tests {
             |w: &World, target, point, facing| aim_wait_failure(w, shooter, target, point, facing, || true, |_| true);
         assert_eq!(failure(&world, target, None, 0.0), None);
         assert_eq!(failure(&world, target, None, std::f32::consts::PI), Some(crate::FAILED));
-        // No such object: the point, or with none nothing to test.
+        // No such object: the point, or with none the origin (`GetVector` 0x00A59F10's zero vector), seen here by the stand-in.
         let gone = crate::OBJECT_INVALID;
-        assert_eq!(failure(&world, gone, None, std::f32::consts::PI), None);
+        assert_eq!(failure(&world, gone, None, 0.0), None);
+        assert_eq!(failure(&world, gone, None, std::f32::consts::PI), Some(crate::FAILED));
         assert_eq!(failure(&world, gone, Some([0.0, 1.0, 0.0]), 0.0), None);
         assert_eq!(failure(&world, gone, Some([0.0, -1.0, 0.0]), 0.0), Some(crate::FAILED));
         world.get_mut(target).unwrap().properties.insert(health, 0.0);

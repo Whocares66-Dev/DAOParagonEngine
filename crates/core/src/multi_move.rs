@@ -158,7 +158,9 @@ pub struct MultiMove {
 
 impl MultiMove {
     /// The sub-action's data as the command makes it (0x00673280: ints 5 and 6 the first place, lowered to the last when past it;
-    /// a first place below 0, which the exe reads vector 4 for, is taken as 0: INFERRED) with `most` and `least` the floats 0 and 1.
+    /// a first place below 0 stays below 0, and the sub-action then reads vector 4 for it (`GetVector` 0x00A59F10 at 0x007A9CF3), an
+    /// element of the vector array that `SetCapacity` 0x0053F150 constructs and this command never sets, before it goes on to place 0;
+    /// taken here as 0: INFERRED) with `most` and `least` the floats 0 and 1.
     /// `places` are the command's own; the first run ([`MultiMove::first_run`]) gives each its approach goal.
     pub fn new(places: Vec<[f32; 3]>, first: i32, looped: bool, most: f32, least: f32) -> Option<Self> {
         if places.is_empty() {

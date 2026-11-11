@@ -126,10 +126,11 @@ impl Functions<'_> {
                 };
                 // The apply (ScriptBackend::SetFacing 0x00655170, `apply_facing`) of the direction (-sin a, cos a, 0): an
                 // object not active stores it, an active placeable is given the angle to turn to (its slot 0x78,
-                // `CCPlaceable::SetFacingAngle` 0x0074BB10), turned by its update (`UpdateTurn` 0x0074CE50). INFERRED (#169):
-                // the update's step taken here at once with no time, which with the constructor's turn rate 0 (no writer of
-                // +0x63C found) ends on the angle, as the exe's next update does; and the model holder's slot 0x6C (without a
-                // model the orientation is set directly) taken as true.
+                // `CCPlaceable::SetFacingAngle` 0x0074BB10), turned by its update (`UpdateTurn` 0x0074CE50). The turn rate (+0x63C) is
+                // the placeable_types row's TurnRate (`ReadFields` 0x00750370 at 0x007508BF; the constructor's 0, `InitFields`
+                // 0x0074EC7C): with it 0 or less the update ends on the angle (0x0074CEF2), which the step taken here at once
+                // is. Departure: the install's one nonzero row, Ballista 2 (TurnRate 20), turns over time in the exe and at
+                // once here. Slot 0x6C of the holder at +0x70 is `IsActive` (0x00699FA0), the not-active branch above.
                 let (s, c) = angle.to_radians().sin_cos();
                 crate::world::objects::shapes::apply_facing(self.world, object, [-s, c, 0.0]);
                 self.world.place(object);

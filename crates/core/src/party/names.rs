@@ -28,8 +28,8 @@ impl PartyNames {
 
 /// `GetBackgroundDefaultsIndex` (0x0071BE90, DAOLib dev/script_commands/item_prop.md): race x 1000 + class x 100 +
 /// background, the race the creature's racial type, the class property 27 and the background property 37 (their base
-/// values, truncated). INFERRED: that the background's value is the base one (the class's is, 0x0071B010; the
-/// background's getter 0x0071AFB0 was not compared slot by slot).
+/// values, truncated): `GetClass` 0x0071B010 and `GetBackground` 0x0071AFB0 each call vtable slot 5 (0x14), the base
+/// getter `CreaturePropertySimple::GetBase` 0x00795A10, on property 27 and 37 (0x25), and truncate it by `_ftol2_sse`.
 pub fn background_defaults_index(world: &World, o: u32) -> i32 {
     let Some(c) = world.get(o) else { return -1 };
     let property = |id: i32| {

@@ -66,6 +66,10 @@ pub fn trap_on_use(world: &mut World, target: u32, user: u32) -> bool {
 /// (0x0074D8C0), every unpaused frame: so one placeable raises once a frame, though two of its boxes are entered
 /// together.
 ///
+/// The reports come from PhysX 2.8.1's simulation, a DLL the exe only loads (`PhysXLoader.dll!NxCreatePhysicsSDK`, called at
+/// 0x008194A6 in `PhysicsManager::Initialize` 0x00819420), and reach `CPhysicsTriggerReport::OnTrigger` 0x007E96B0 as its
+/// flags say (enter 0x10 or 0x4 of the shape flags, 1 the status's enter bit); the rule that makes them is the DLL's.
+///
 /// Inferred: the physics scene's trigger reports stand for a per-frame overlap test between the creature's capsule
 /// and each box (the host's), and the first sample after the controlled creature changes is a baseline, with no
 /// enter.

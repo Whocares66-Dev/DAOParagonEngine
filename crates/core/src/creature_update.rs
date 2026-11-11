@@ -364,8 +364,9 @@ pub fn should_play_movement_sound(size: &str, model_level: usize, mode: crate::i
 /// The movement-sound state's gait, +0x954 (`CCCreature::UpdateMovementSoundState` 0x006AD8F0, after `UpdateSoundEmitters`): by the
 /// mover's state byte (+0xB20, copied to +0x958) it is 0 for states 0 and 3, runs down by the frame's seconds to 0 for states
 /// 1 and 4, and builds up by them to 1 for state 2; any other state leaves it. The footstep key (`BuildFootDownSoundKey`
-/// 0x006AAAA0) plays none for the controlled creature of appearance 12 while it is above 0. Which movement each state is, is not
-/// read (INFERRED: 2 is running).
+/// 0x006AAAA0) plays none for the controlled creature of appearance 12 while it is above 0. The states are `MovementController::SetState`'s
+/// (0x00A63800): 0 idle, 1 walk, 2 run, 3 stopping, 4 turning in place; `SetMoving` 0x00A639C0 takes its argument as the run
+/// flag, nonzero to state 2 and zero to state 1 (its callers 0x007A8C20 and 0x007A9130 pass the command's flag).
 pub fn movement_sound_gait(state: u8, gait: f32, dt: f32) -> f32 {
     match state {
         0 | 3 => 0.0,

@@ -10,9 +10,10 @@
 //! backpack, plot items and purse are the party object's (`World::pack_of`), held once; equipment stays on
 //! each creature. A creature outside the pool, a placeable and a store keep their own.
 //!
-//! Read and not ported (INFERRED, #169): `CItem::GetInventorySize` 0x00A66570 reads bitm_base's InvSlotWidth and InvSlotHeight (-1
-//! where none) for the item's data tree (`CCItem::RegisterDataTree` 0x007546F0), which `ItemView` has no field for, whether the
-//! inventory movie reads them being unread. `ListItemLocation::ReAddItem` 0x007CA770 (a backpack's slot) takes an item out and
+//! Read and not ported: `CItem::GetInventorySize` 0x00A66570 reads bitm_base's InvSlotWidth and InvSlotHeight (-1
+//! where none; the table has 1x1, 2x1, 2x2 and 2x3 rows) for the item's data tree (`CCItem::RegisterDataTree` 0x007546F0, the
+//! call at 0x0075473A), which `ItemView` has no field for. Whether the inventory movie reads them is the movie's (INFERRED: it
+//! does not, observed by Eluvian's `gui` tool on the item's data tree). `ListItemLocation::ReAddItem` 0x007CA770 (a backpack's slot) takes an item out and
 //! adds it again with the inventory flags 0x46 (no events, no alert, no new mark): `set_material` does it (SetItemMaterialType 0x00756540).
 //!
 //! An item's own properties (the `.uti`'s PropertiesList, AddItemProperty) are item_props.rs's. An item's heraldry is
@@ -576,8 +577,9 @@ pub fn unequip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32) -> GuiI
 }
 
 /// `CCItem::HandleMessage_RepairItemMessage` (0x00752CD0): the item is no longer damaged (its attribute +0x5E0, the field saved
-/// as Damaged, set 0 through the attribute's vtable +0x54) and the interface plays row 0x4D, "Click". Whatever sends the
-/// message is unread: no sender is in the exe's code that was searched, and DAOLib has none (INFERRED: a movie or a plugin).
+/// as Damaged, set 0 through the attribute's vtable +0x54) and the interface plays row 0x4D, "Click". The message is
+/// `GUI::RepairItemMessage`, whose `Create` 0x00607BD0 has no caller but the by-name registration (0x006130EF, from
+/// `DragonAgeGUISystem` 0x00613B40) and DAOLib has no sender (INFERRED: a movie or a plugin posts it by name).
 pub fn repair_item_gui(f: &mut Functions<'_>, item: u32) -> GuiItemMove {
     let Some(data) = f.world.get_mut(item).and_then(|o| o.item.as_mut()) else {
         return GuiItemMove::default();

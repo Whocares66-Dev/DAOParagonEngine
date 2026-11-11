@@ -62,7 +62,7 @@ pub enum AnimationStep {
 /// `TransitionTo` is taken up and timed the same way (a looping one by nLoops), else the command
 /// ends with 1; a loop ended: nLoops below 0 ends it with COMMAND_LOOPING (2), so nLoops -1 ends it
 /// as soon as the loop is reached, the clip going on looping on the creature (the end handler
-/// `0x00746E80` does not stop it, inferred); else with bPlayNext the loop's `TransitionTo` (its
+/// `PlayAnimationEnd` 0x00746E80 and `EndShared` 0x00746900 stop no animation: neither calls the animation player); else with bPlayNext the loop's `TransitionTo` (its
 /// exit) is played and timed, else it ends with 1; the play-next tail ended, 1. A creature that
 /// lacks a clip has its length 0 in the exe, so the step is untimed. A one-shot with bPlayNext whose
 /// row has no TransitionTo plays, then takes up animation 0 and fails the next step's test: -3

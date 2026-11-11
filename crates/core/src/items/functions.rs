@@ -178,7 +178,7 @@ impl Functions<'_> {
                             296 => i.droppable = v != 0,
                             // SetItemIrremovable 0x006654B0 (ForScript_SetItemIrremovable 0x00752BF0: the attribute set, the holder told)
                             375 => i.irremovable = v != 0,
-                            // SetItemIndestructible 0x00665510 (ForScript_SetItemIndestructible 0x00752C30: the attribute set, the holder told, then one more virtual call of the item's, slot 25, INFERRED not read)
+                            // SetItemIndestructible 0x00665510 (ForScript_SetItemIndestructible 0x00752C30: the attribute set, the holder told, then one more virtual call of the item's, slot 25 (0x64), which for CCItem is Stub::NoOp 0x005BDCF0)
                             377 => i.indestructible = v != 0,
                             _ if worn => {}
                             _ => i.damaged = v != 0,
@@ -215,8 +215,9 @@ impl Functions<'_> {
                 // has five arguments, bIgnorePlotItems. By the object's type: a creature lists its equipment when the
                 // option is above 0 (1 all, 2 equipment only), then its Inventory unless the option is 2: with
                 // bIgnorePlotItems the backpack location alone (+0x8; plot items and copper have locations of their own),
-                // else the whole Inventory (INFERRED, #169: its iterator's reach over the plot and money locations is not
-                // read; here the backpack as Paragon keeps it, which holds both); a placeable's inventory or a store's
+                // else the whole Inventory, which `Inventory::CreateIterator` 0x00740530 makes of the Backpack (+0x4) and the
+                // PlotItems (+0x14) alone: the Money is never listed, so a copper item is left out either way (here the
+                // backpack as Paragon keeps it holds the plot items too); a placeable's inventory or a store's
                 // items are listed by the tag alone, whatever the option, base type and plot flag. Any other object: none.
                 let o = m.pop_object()?;
                 let option = m.pop_int()?;
@@ -244,8 +245,9 @@ impl Functions<'_> {
                             (base == 0 || data.is_some_and(|d| d.base_item == base))
                                 && matches_tag(object)
                                 && !(in_backpack
-                                    && ignore_plot
-                                    && data.is_some_and(|d| d.plot || d.base_item == crate::items::loot::COPPER))
+                                    && data.is_some_and(|d| {
+                                        (ignore_plot && d.plot) || d.base_item == crate::items::loot::COPPER
+                                    }))
                         };
                         equipped
                             .into_iter()

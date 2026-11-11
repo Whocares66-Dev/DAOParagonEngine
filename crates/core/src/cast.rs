@@ -15,7 +15,8 @@ pub const CONJURE_CLIP_SECONDS: f32 = 1.0;
 /// 0x00A5EE50, which asks the model (`GraphicsStructures::Object` slot 27, 0x00547210) by the row's AnimName with an
 /// empty root tree's name, so each of its trees is asked (`ModelAnimationTree` 0x00813E60, which starts at -1.0 and
 /// keeps it on a missing name); -1.0 s, times 1000 (0x00A5EEA0) (DAOLib 26f1d38, dev/ANIMATION.md "Its length";
-/// inferred: that the Object's +0x180 holds those ModelAnimationTrees). The arcane horror's Cast Area (247,
+/// the trees are the Object's +0x180 array of ModelAnimationTree pointers, `Object::GetClipLength` 0x00547210 reading it at
+/// 0x00547261, starting at -1.0 and stopping at the first answer other than -1.0). The arcane horror's Cast Area (247,
 /// `c_rah.a_end` 2.267 s) runs on into Cast Area end (291), which its trees lack: 2267 - 1000 = 1267, so its casts last
 /// 1014 ms, as vanilla's 1.05 to 1.15 s with the step's lag (#213).
 pub const MISSING_NODE_MS: i32 = -1000;

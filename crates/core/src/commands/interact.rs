@@ -244,7 +244,7 @@ pub fn angle_of(direction: [f32; 2]) -> f32 {
     (-direction[0]).atan2(direction[1])
 }
 
-/// A placeable's direction in the ground plane (its +0x130; INFERRED: its facing as a use takes it).
+/// A placeable's direction in the ground plane (its +0x130 orientation: `UpdateTurn` 0x0074CE50 writes (sin(-a), cos(-a)) for the angle a in degrees, and `Vector3::ToAngle` 0x004EE570 reads it back as atan2(-x, y)).
 pub fn direction_of(facing_degrees: f32) -> [f32; 2] {
     let f = facing_degrees.to_radians();
     [-f.sin(), f.cos()]

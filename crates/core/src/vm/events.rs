@@ -122,8 +122,9 @@ pub(crate) fn gated(world: &World, object: u32, kind: i32) -> bool {
 /// The script `RunEventScript` (0x00698960, events.md) runs an event with on an object:
 /// engineevents.gda's Script at the row whose ID is the event type where it names one (the shipped
 /// table sends 33 to 36 and 65, APPLY_EFFECT to COMMAND_COMPLETE and ITEM_ONHIT, to rules_core
-/// whatever the object's script); else the event's own (`own`: DelayEvent's scriptname, taken to
-/// be the event's own script, inferred); else the object's. Empty for none.
+/// whatever the object's script); else the event's own (`own`: the wstring at the event's +0x2C, which
+/// `DELAYEVENT` 0x00657F30 sets from its scriptname argument at 0x00658020; used when its length, +0x40, is not 0); else the
+/// object's (+0x26C). Empty for none.
 pub(crate) fn event_script(
     world: &World,
     data: Option<&dyn crate::world::game::Data>,

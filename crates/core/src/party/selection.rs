@@ -133,8 +133,10 @@ pub fn member_rooms(world: &World, data: &dyn Data) -> Vec<i32> {
 
 /// Whether an object is in a room an active member stands in (`CCParty::IsObjectInMemberRoom` 0x00637460): its own room
 /// (+0x150) is one of theirs, or the object its slot 0x24 answers has either of its two rooms (+0x6A8, +0x6AC) among
-/// them. INFERRED: what slot 0x24's object is (not read); [`Data::object_rooms`] answers the object's own room first and
-/// those two after it.
+/// them. Slot 0x24 is `AsPlaceable`: only `CCPlaceable`'s vtable (0x00B1C084) has `Stub::ReturnThis` 0x0079AF30 there (at
+/// 0x00B1C0A8), every other class read (creature, item, trigger, waypoint, area, module, sound, effects) the null stub
+/// 0x004137B0, so the two rooms are a placeable's. [`Data::object_rooms`] answers the object's own room first and those two
+/// after it.
 pub fn is_object_in_member_room(world: &World, data: &dyn Data, o: u32) -> bool {
     let rooms = member_rooms(world, data);
     data.object_rooms(world, o).iter().any(|r| rooms.contains(r))
