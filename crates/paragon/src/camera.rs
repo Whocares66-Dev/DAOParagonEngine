@@ -197,6 +197,7 @@ impl Plugin for GameCameraPlugin {
                 (
                     zoom::script_zoom.before(explore::controls),
                     explore::controls,
+                    explore::on_zoom_changed.after(explore::controls),
                     apply_camera_shake.after(explore::controls),
                 )
                     .in_set(CameraUpdateSet),

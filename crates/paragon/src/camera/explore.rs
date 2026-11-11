@@ -220,6 +220,25 @@ pub(super) fn controls(
     }
 }
 
+/// `OnZoomChanged`'s tutorial event (0x007EE680, past its clamp: 0x007EE6F8..0x007EE733): `TutorialControl::SendEvent(0x429, 0)` on
+/// the module's control, which a training step waiting for it (the Fade's first, `genev_tutorial` session 1) takes as its end.
+pub(super) fn on_zoom_changed(
+    mut game: ResMut<GameCamera>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
+    install: Res<crate::world::level::Install>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+) {
+    if game.take_zoom_event() {
+        crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+            f.send_training_event(ZOOM_TRAINING_EVENT, None)
+        });
+    }
+}
+
+/// `EVENT_TYPE_TRAINING_ZOOM_IN` (script.ldf), the event number `OnZoomChanged` pushes (0x007EE72E).
+const ZOOM_TRAINING_EVENT: i32 = 0x429;
+
 /// F switches the game's camera and the free one only where `PARAGON_DEBUG_CAMERA` is set.
 fn debug_camera() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

@@ -323,6 +323,9 @@ pub struct Camera {
     /// The scene flagged the tactical camera's place as in the level (+0x26, `FlagControllerBlocked` 0x006C2930 from
     /// `UpdateTacticalCollision` 0x006C3180): lets a zero change of the zoom through, and is cleared by any change.
     pub zoom_blocked: bool,
+    /// `OnZoomChanged`'s tutorial event 0x429 is due (0x007EE6F8..0x007EE733): the host sends it to the training tutorial
+    /// ([`Camera::take_zoom_event`]).
+    pub zoom_event: bool,
     /// The tactical view's pan over the ground (the game's x and y), as the view's tests last kept it: the focus's offset
     /// (`GetFocusOffset` 0x0076EBB0, the controller's +0xF0 and +0x100 summed).
     pub pan: [f32; 2],
@@ -454,6 +457,7 @@ impl Default for Camera {
             room_level: false,
             view_blocked: false,
             zoom_blocked: false,
+            zoom_event: false,
             pan: [0.0; 2],
             pan_wanted: None,
             target_was: None,
@@ -529,7 +533,6 @@ impl Camera {
     /// of zero only while the scene's flag (+0x26, [`Camera::zoom_blocked`]) is up, and ends in `OnZoomChanged`
     /// ([`Camera::zoom_changed`]). A script's pending zoom goes first and the input is dropped while it lasts (0x007EEB70).
     /// Then the scene's zoom eases to the setting and the pitch follows. `scene` answers the tactical view's clearance.
-    /// Not ported: ClampZoom's tutorial event 0x429 (0x007EE680: Paragon has no TutorialControl).
     pub fn zoom_frame(&mut self, input: ZoomInput, scene: Option<&dyn Sweeps>, dt: f32) {
         let (setting, flag, keep) = view_switch(self.zoom, self.setting, self.tactical_view);
         self.setting = setting;
@@ -575,7 +578,19 @@ impl Camera {
             }
         }
         self.setting = self.setting.clamp(-1.0, 1.0);
+        // `CameraControllerBase::OnZoomChanged` (0x007EE680): past the clamp, a setting at the maximum (+0x68, 1.0) or a change
+        // above zero sends `TutorialControl::SendEvent(0x429, 0)` (0x007EE6E4..0x007EE733; the gates of the module and its
+        // control are the host's, [`paragon_core::Functions::send_training_event`]), then +0x26 is cleared.
+        if self.setting == 1.0 || change > 0.0 {
+            self.zoom_event = true;
+        }
         self.zoom_blocked = false;
+    }
+
+    /// The tutorial event `OnZoomChanged` is due to send (`EVENT_TYPE_TRAINING_ZOOM_IN`, 0x429 = 1065: the Fade's first training
+    /// step waits for it), taken: whether it was due.
+    pub fn take_zoom_event(&mut self) -> bool {
+        std::mem::take(&mut self.zoom_event)
     }
 
     /// `IsTacticalViewClear` (0x0076F380) with `CameraRig::GetOrbitPlace` (0x006C3270) and `IsSphereClear` (0x006C28B0): the
@@ -1791,6 +1806,33 @@ mod tests {
         rooms.view_blocked = true;
         rooms.release_blocked_tactical(Some(&Solid(true)));
         assert_eq!(rooms.setting, -1.0);
+    }
+
+    /// `OnZoomChanged` (0x007EE680) sends the tutorial event 0x429 for a change above zero or a setting at the maximum, and for
+    /// no other: a notch out below the maximum sends nothing.
+    #[test]
+    fn zooming_in_is_due_a_tutorial_event() {
+        let notch = |notches: f32, setting: f32| {
+            let mut cam = Camera {
+                zoom: setting,
+                setting,
+                ..Camera::default()
+            };
+            cam.zoom_frame(ZoomInput { notches, ..NO_INPUT }, None, 1.0 / 60.0);
+            cam.take_zoom_event()
+        };
+        assert!(notch(1.0, 0.0), "a change toward the close view");
+        // A zero change the scene's flag lets through, with the setting at the maximum.
+        let mut at_max = Camera {
+            zoom: 1.0,
+            setting: 1.0,
+            zoom_blocked: true,
+            ..Camera::default()
+        };
+        at_max.zoom_frame(NO_INPUT, None, 1.0 / 60.0);
+        assert!(at_max.take_zoom_event(), "a setting at the maximum");
+        assert!(!notch(-1.0, 0.0), "a change away from the close view");
+        assert!(!notch(0.0, 0.2), "no change");
     }
 
     /// `OnZoomChanged`: a notch toward the tactical view stops at 0.5 where the tactical camera would be in the level; a notch

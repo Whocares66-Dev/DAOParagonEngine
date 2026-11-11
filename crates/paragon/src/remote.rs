@@ -2406,13 +2406,17 @@ fn tutorials(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let _ = consume;
     let talks = world.resource::<Talks>();
     let text = |id: u32| talks.string(id).unwrap_or_default();
+    let training = world.resource::<ScriptWorld>().0.interface.training_mode;
+    let world_paused = world.resource::<ScriptWorld>().0.paused();
     let t = &world.resource::<ScriptWorld>().0.interface.tutorials;
     let entries: Vec<Value> = t
         .entries
         .iter()
         .map(|e| json!({ "title": text(e.title), "text": text(e.text), "codex": e.codex, "allowPausing": e.allow_pausing }))
         .collect();
-    Ok(json!({ "entries": entries, "enabled": t.enabled, "paused": t.paused, "show": t.show }))
+    Ok(
+        json!({ "entries": entries, "enabled": t.enabled, "paused": t.paused, "show": t.show, "trainingMode": training, "worldPaused": world_paused }),
+    )
 }
 
 /// The loot panel's buttons (`paragon_core::acquire_all_items`, `acquire_item`, `container_acquire_item`):
