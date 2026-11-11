@@ -48,6 +48,9 @@ const SUPER_MIDPOINT_AT: usize = 26;
 const CHILD_BLOCKS_PER_SIDE: i32 = 2;
 /// The middle of a route is its index over 2 (the route goal-first, 0x00A4D8E0).
 const ROUTE_HALVES: usize = 2;
+/// A cell with no light subset: `Pathfinding::Grid::GetLightSubset` (0x00A49010) answers -1 for an entry of 0xFF, in the
+/// 16-bit list as in the 8-bit one (the word compared with 0xFF at 0x00A49056).
+const NO_LIGHT_SUBSET: u16 = 0xFF;
 
 /// The driver call (RequestPath's slice, 0x00A4E1B0's counter) on which a long route's second half is planned
 /// (0x00A4DDA0, lib-agent-2's pf3 section 2c): the 10th, when the super route has `SUPER_MIDPOINT_AT` nodes or more.
@@ -232,9 +235,10 @@ pub struct WalkGrid {
     bytes: Vec<u8>,
     /// AreaGridSoundData, a byte a cell: the footstep surface (low nibble) and the vegetation (high).
     sounds: Arc<Vec<i8>>,
-    /// AreaGridLightSubsetData8, a byte a cell (255 for none): the layout's light subset of the cell, which
-    /// the renderer dims a figure's sun by (figure_light.rs). Empty where the file has none.
-    light_subsets: Arc<Vec<u8>>,
+    /// The layout's light subset of each cell ([`NO_LIGHT_SUBSET`] for none; the 8-bit list, else the 16-bit one,
+    /// daolib-sys `Grid::light_subsets`), which the renderer dims a figure's sun by (figure_light.rs). Empty where
+    /// the file has neither.
+    light_subsets: Arc<Vec<u16>>,
     heights: Arc<Vec<i16>>,
     height_unit: f32,
     /// AreaGridClearance as written (the engine's grid +0x34): the most RequestPath's physics line climbs
@@ -302,8 +306,8 @@ impl WalkGrid {
             .map_or(0, |b| b as u8)
     }
 
-    /// The light subset of the cell a point is in (0x00A49010, which turns 255 into -1): none off the grid, for
-    /// 255, or where the file has no subsets. The engine also takes a list coarser than the grid by a power of
+    /// The light subset of the cell a point is in (0x00A49010, which turns 255 into -1, in the 8-bit list and the
+    /// 16-bit one alike): none off the grid, for 255, or where the file has no subsets. The engine also takes a list coarser than the grid by a power of
     /// two (0x00A48FB0); every file's has one a cell, the only form read here.
     pub fn light_subset(&self, p: Vec2) -> Option<usize> {
         let (row, column) = self.cell_of(p);
@@ -312,7 +316,7 @@ impl WalkGrid {
         }
         self.index(row, column)
             .and_then(|i| self.light_subsets.get(i).copied())
-            .filter(|s| *s != 0xFF)
+            .filter(|s| *s != NO_LIGHT_SUBSET)
             .map(usize::from)
     }
 
@@ -2558,6 +2562,19 @@ pub(crate) mod tests {
             trap_sprung: Default::default(),
             creatures: stamps::Creatures::default(),
         }
+    }
+
+    /// `GetLightSubset` (0x00A49010): 255 is none in the 16-bit list as in the 8-bit one; any other entry, 0xFFFF
+    /// included, is the subset's index.
+    #[test]
+    fn get_light_subset_0x00a49010_255_is_none_in_either_list() {
+        let mut g = make(vec![0u8; 4], 2);
+        g.light_subsets = Arc::new(vec![NO_LIGHT_SUBSET, 300, 0xFFFF, 0]);
+        // Cell size 0.5 from the origin: (row 0, column 0), (0, 1), (1, 0), (1, 1).
+        assert_eq!(g.light_subset(Vec2::new(0.25, 0.25)), None);
+        assert_eq!(g.light_subset(Vec2::new(0.75, 0.25)), Some(300));
+        assert_eq!(g.light_subset(Vec2::new(0.25, 0.75)), Some(0xFFFF));
+        assert_eq!(g.light_subset(Vec2::new(0.75, 0.75)), Some(0));
     }
 
     /// `CellSoundData` returns the cell's raw byte: a -1 cell is 0xFF, surface 15, not silence.

@@ -494,6 +494,9 @@ extern "C"
     // AreaGridLightSubsetData8 (core's Grid::lightSubsets), a byte a cell, 255 for none: an index into the
     // layout's light subsets (dl_level_light_subset). Its length, which is 0 where the file has none.
     uint32_t dl_grid_light_subsets(const dl_grid *grid, const uint8_t **out);
+    // AreaGridLightSubsetData16 (core's Grid::lightSubsets16), two bytes a cell, read only where the file has no
+    // 8-bit list (AreaGridEntry::Load 0x00A48900). Its length, which is 0 where the file has none.
+    uint32_t dl_grid_light_subsets16(const dl_grid *grid, const uint16_t **out);
     // EnvStatPhysData as written (the level's static physics, for dl_collision_add_level); *len 0 if none.
     const uint8_t *dl_grid_collision(const dl_grid *grid, size_t *len);
     // The coarse levels: how many, and of one its block size in cells and its blocks across and down.

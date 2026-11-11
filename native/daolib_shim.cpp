@@ -3097,6 +3097,12 @@ extern "C"
         return static_cast<uint32_t>(grid->grid.lightSubsets.size());
     }
 
+    uint32_t dl_grid_light_subsets16(const dl_grid *grid, const uint16_t **out)
+    {
+        *out = grid->grid.lightSubsets16.data();
+        return static_cast<uint32_t>(grid->grid.lightSubsets16.size());
+    }
+
     const uint8_t *dl_grid_collision(const dl_grid *grid, size_t *len)
     {
         *len = grid->grid.collision.size();

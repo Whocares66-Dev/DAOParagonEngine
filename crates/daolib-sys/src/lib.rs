@@ -655,6 +655,7 @@ pub mod ffi {
         pub fn dl_grid_heights(grid: *const Grid) -> *const i16;
         pub fn dl_grid_sounds(grid: *const Grid) -> *const i8;
         pub fn dl_grid_light_subsets(grid: *const Grid, out: *mut *const u8) -> u32;
+        pub fn dl_grid_light_subsets16(grid: *const Grid, out: *mut *const u16) -> u32;
         pub fn dl_grid_collision(grid: *const Grid, len: *mut usize) -> *const u8;
         pub fn dl_grid_level_count(grid: *const Grid) -> u32;
         pub fn dl_grid_level(grid: *const Grid, level: u32, block_cells: *mut i32, columns: *mut i32, rows: *mut i32);
@@ -3371,9 +3372,12 @@ pub struct Grid {
     /// AreaGridSoundData, a byte a cell (-1 at the edges): the low nibble the footstep surface's
     /// row, the high the vegetation's (DAOLib #187: not a room, as xoreos had it).
     pub sounds: Vec<i8>,
-    /// AreaGridLightSubsetData8, a byte a cell, 255 for none: an index into the layout's
-    /// [`LevelLayout::light_subsets`]. Empty where the file has none.
-    pub light_subsets: Vec<u8>,
+    /// A cell's light subset, an index into the layout's [`LevelLayout::light_subsets`], one a cell:
+    /// AreaGridLightSubsetData8 where the file has it, else AreaGridLightSubsetData16, as
+    /// `Pathfinding::Grid::GetLightSubset` (0x00A49010) reads the 8-bit list when there is one and the 16-bit one
+    /// otherwise. 255 is none in both: the exe compares a 16-bit entry with 0xFF too (0x00A49056), so 0xFFFF is an
+    /// index. Empty where the file has neither.
+    pub light_subsets: Vec<u16>,
     /// EnvStatPhysData as written: the level's static physics, the same collection as its `.opf`
     /// (NXU's binary form; DAOLib #197), for [`Collision::add_level`]. Empty where it has none.
     pub collision: Vec<u8>,
@@ -3410,13 +3414,24 @@ impl Grid {
         } else {
             unsafe { std::slice::from_raw_parts(ffi::dl_grid_sounds(raw), count) }.to_vec()
         };
-        let light_subsets = {
+        // The 8-bit list when the file has one (the grid's +0x48, which GetLightSubset 0x00A49010 tests first), else
+        // the 16-bit one (+0x4C).
+        let light_subsets: Vec<u16> = {
             let mut p: *const u8 = std::ptr::null();
             let n = unsafe { ffi::dl_grid_light_subsets(raw, &mut p) };
-            if n == 0 || p.is_null() {
-                Vec::new()
+            if n != 0 && !p.is_null() {
+                unsafe { std::slice::from_raw_parts(p, n as usize) }
+                    .iter()
+                    .map(|&s| u16::from(s))
+                    .collect()
             } else {
-                unsafe { std::slice::from_raw_parts(p, n as usize) }.to_vec()
+                let mut p: *const u16 = std::ptr::null();
+                let n = unsafe { ffi::dl_grid_light_subsets16(raw, &mut p) };
+                if n == 0 || p.is_null() {
+                    Vec::new()
+                } else {
+                    unsafe { std::slice::from_raw_parts(p, n as usize) }.to_vec()
+                }
             }
         };
         let levels = (0..unsafe { ffi::dl_grid_level_count(raw) })
