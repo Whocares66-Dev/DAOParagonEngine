@@ -177,6 +177,11 @@ pub struct Pin {
     pub name: u32,
 }
 
+/// The travel state to a random encounter's area: `WorldMapPreTransitionMessage` compares the attribute with it at 0x00700BE8.
+pub const TRAVEL_STATE_ENCOUNTER: u8 = 1;
+/// The travel state to the destination, whose pre-transition raises the module's event: the compare at 0x00700C6F.
+pub const TRAVEL_STATE_EVENT: u8 = 2;
+
 /// The travel under way (`WorldMap` +0xA8, +0xB8, +0xC8, +0xE4, +0x100).
 #[derive(Clone, Debug)]
 pub struct Travel {
@@ -185,7 +190,7 @@ pub struct Travel {
     pub destination: u32,
     pub area: String,
     pub waypoint: String,
-    /// The pre-transition message has been sent for this state.
+    /// The pre-transition message has been sent for this state (the screen's driver tests it; the exe's handler does not).
     pub started: bool,
 }
 
@@ -649,30 +654,43 @@ impl World {
     /// The movie's `WorldMapPreTransitionMessage` (0x00700B90; the module's event is `WorldMap::RaisePreTransitionEvent` 0x00700830:
     /// a code 92 event, delivered at once, creator and target the module), which the screen sends at the click, as the route's animation
     /// begins (arrays.md): it sets `WorldMap` +0x100 (`travelling`); state 1 asks for the area transition to the encounter, state 2
-    /// raises `EVENT_TYPE_WORLDMAP_PRETRANSITION` to the module. There is no wait before it. True where it did; the screen then holds
+    /// raises `EVENT_TYPE_WORLDMAP_PRETRANSITION` to the module, any other state nothing; no wait, no guard: every message acts (true
+    /// always, the handler's `return 1`). State 1 with no module, or an area it has not, completes the encounter (state 2). The screen then holds
     /// the load with `set_world_map_animating` while its movie animates, and closes (`world_map_closed`) after the load.
     pub fn world_map_pre_transition(&mut self) -> bool {
+        // 0x00700BD9: +0x100 is set on every message, whatever the state and however often it comes; the screen's own
+        // driver (`started`) is what sends it once, the exe's handler has no guard.
         let travel = &mut self.interface.world_map.travel;
-        if travel.state == 0 || travel.started {
-            return false;
-        }
         travel.started = true;
         let state = travel.state;
         let area = (travel.area.clone(), travel.waypoint.clone());
         self.interface.world_map.travelling = true;
-        match state {
-            1 => self.area_transition = Some(area),
-            _ => {
-                let mut event = EventData::new(PRE_TRANSITION);
-                event.creator = self.module();
-                event.target = self.module();
-                let at = self.now;
-                self.queue(Queued {
-                    at,
-                    event,
-                    script: None,
-                });
+        // The state read at 0x00700BE8 (`Attribute::Get` 0x0053CC40): 1 asks for the area, 2 raises the event, any other does nothing.
+        if state == TRAVEL_STATE_ENCOUNTER {
+            // ForScript_DoAreaTransition (0x00600A40) through the module (0x00700C2B: no module goes to the fallback; the
+            // area unknown to it answers false at 0x00700C46): the same lookup as command 745's.
+            let module = self.get(self.module()).is_some();
+            if module && self.module_has_area(&area.0) {
+                self.area_transition = Some(area);
+            } else {
+                // WorldMapCompleteRandomEncounter (0x00700A60, called at 0x00700C48): the state 2 and the primary map opened.
+                let wm = &mut self.interface.world_map;
+                wm.travel.state = TRAVEL_STATE_EVENT;
+                wm.travel.started = false;
+                wm.open = true;
             }
+        } else if state == TRAVEL_STATE_EVENT {
+            // 0x00700C6F: RaisePreTransitionEvent (0x00700830), delivered at once (`queue` at the present time is
+            // `AIMaster::DeliverNow`, 0x0064AD80).
+            let mut event = EventData::new(PRE_TRANSITION);
+            event.creator = self.module();
+            event.target = self.module();
+            let at = self.now;
+            self.queue(Queued {
+                at,
+                event,
+                script: None,
+            });
         }
         true
     }
@@ -1013,6 +1031,11 @@ mod tests {
         (w, ids.0, ids.1, ids.2)
     }
 
+    fn add_area(w: &mut World, tag: &str) {
+        let module = w.module();
+        w.add(ObjectType::Area, tag, tag, module, [0.0; 3]);
+    }
+
     fn run(w: &mut World, ops: Vec<Op>) -> Vec<Value> {
         let script = Arc::new(Script::assemble("test", ops));
         let mut f = Functions::new(w);
@@ -1164,6 +1187,7 @@ mod tests {
             Op::Retn,
         ];
         run(&mut w, script);
+        add_area(&mut w, "ran270ar");
         assert!(w.world_map_pre_transition());
         w.world_map_closed(1);
         w.take_due_events_for_test();
@@ -1194,8 +1218,10 @@ mod tests {
         assert!(!w.interface.world_map.travelling);
         assert!(w.world_map_pre_transition(), "no delay before the pre-transition");
         assert!(w.interface.world_map.travelling, "+0x100 set");
-        assert!(!w.world_map_pre_transition(), "once");
-        assert!(w.take_due_events_for_test().iter().any(|e| e.kind == PRE_TRANSITION));
+        // 0x00700BD9: no guard, a second message acts as the first did.
+        assert!(w.world_map_pre_transition(), "every message acts");
+        let raised = w.take_due_events_for_test().iter().filter(|e| e.kind == PRE_TRANSITION).count();
+        assert_eq!(raised, 2);
         // An encounter: the area transition is asked for, and completing it travels on.
         let script = vec![
             Op::Const(Value::Object(OBJECT_INVALID)),
@@ -1206,6 +1232,7 @@ mod tests {
         ];
         run(&mut w, script);
         assert_eq!(w.interface.world_map.travel.state, 1);
+        add_area(&mut w, "ran100ar");
         assert!(w.world_map_pre_transition());
         assert_eq!(w.area_transition, Some(("ran100ar".into(), "start".into())));
         run(&mut w, vec![Op::Action { command: 697, args: 0 }, Op::Retn]);
@@ -1214,6 +1241,33 @@ mod tests {
         w.world_map_closed(1);
         assert_eq!(w.interface.world_map.travel.state, 0);
         assert!(!w.interface.world_map.travelling, "only WorldMapClosed clears +0x100");
+    }
+
+    /// WorldMapPreTransitionMessage 0x00700B90: state 1 asks the module for the area (0x00700C2B); one it has not goes to
+    /// WorldMapCompleteRandomEncounter (0x00700C46, 0x00700C48): the state 2, the map open, no area transition. A state
+    /// other than 1 or 2 (0x00700C6F) does nothing but set +0x100 (0x00700BD9).
+    #[test]
+    fn world_map_pre_transition_0x00700b90_falls_back_where_the_area_is_unknown() {
+        let (mut w, ..) = world();
+        let script = vec![
+            Op::Const(Value::Object(OBJECT_INVALID)),
+            Op::Const(Value::String("start".into())),
+            Op::Const(Value::String("nowhere".into())),
+            Op::Action { command: 696, args: 3 },
+            Op::Retn,
+        ];
+        run(&mut w, script);
+        w.interface.world_map.open = false;
+        assert!(w.world_map_pre_transition());
+        assert!(w.area_transition.is_none());
+        assert_eq!(w.interface.world_map.travel.state, 2);
+        assert!(w.interface.world_map.open);
+        assert!(w.take_due_events_for_test().is_empty(), "the event is the next message's");
+        // No travel: +0x100 and nothing else.
+        let (mut w, ..) = world();
+        assert!(w.world_map_pre_transition());
+        assert!(w.interface.world_map.travelling);
+        assert!(w.take_due_events_for_test().is_empty() && w.area_transition.is_none());
     }
 
     fn straight_travel(w: &mut World, area: &str, waypoint: &str) {

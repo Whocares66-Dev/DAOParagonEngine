@@ -307,6 +307,8 @@ pub(crate) fn end_finished_commands(
 
 /// script.ldf's `EVENT_TYPE_EXIT`.
 const EXIT: i32 = 9;
+/// script.ldf's `EVENT_TYPE_ENTER`: the type `CCArea::AddObject` writes at +0x20 of its event (0x0068C09E).
+const ENTER: i32 = 8;
 
 /// The party leaves its area for another: `CCArea::RemoveObject` (0x0068B050) queues `EVENT_TYPE_EXIT` (9) to the area left,
 /// the creature its creator, for the controlled creature and it alone (its id against `[[app+0xD0]+0x5C]`'s, 0x0069D2E0 at
@@ -372,6 +374,33 @@ fn queue_controlled_exit(world: &mut World) -> bool {
 /// the controlled creature's leaving by it queues the same EXIT (the id compared at 0x0068B115). Whether one was queued.
 pub(crate) fn queue_exit_of_removed(world: &mut World, object: u32, area: u32) -> bool {
     object == crate::party::controlled(world) && queue_exit_of(world, object, area)
+}
+
+/// The other half of `CCArea::AddObject` (0x0068BF90), reached from `CCObject::SetLocation` (0x00696F90 at 0x00697001) as the
+/// object is added to `area`: for the controlled creature (its id against `[[app+0xD0]+0x5C]`'s, 0x0068C05A, as the exit's,
+/// `party::controlled`) with the flag argument 1 (0x0068C061; the flag is `param_3 != 1` of SetLocation, and the script's
+/// command and the LOCATION event pass 0, 0x0065B448 and 0x006A26AF, so it is 1 for every add here) and ENTER enabled in the
+/// area (`IsEventTypeEnabled` 0x006800F0, tested when queued, 0x0068C06F), `EVENT_TYPE_ENTER` is queued to the area from the
+/// creature, due now through `AIMaster::AddEventDeltaTime` (delta 10, 0x0068C0B0). Whether one was queued. NOT ported: the
+/// `SetCurrent(true)` that follows it (the area's current flag, the objects told, the reverb and the map refreshed).
+pub(crate) fn queue_enter_of_added(world: &mut World, object: u32, area: u32) -> bool {
+    if object != crate::party::controlled(world)
+        || !world.get(object).is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+        || !world
+            .get(area)
+            .is_some_and(|a| a.kind == crate::world::ObjectType::Area && !a.disabled_events.contains(&ENTER))
+    {
+        return false;
+    }
+    let mut event = EventData::new(ENTER);
+    (event.creator, event.target) = (object, area);
+    let at = world.now;
+    world.queue_delayed(Queued {
+        at,
+        event,
+        script: None,
+    });
+    true
 }
 
 /// The EXIT queued to `area`, from `controlled`, due now. False where `area` is no area, or the creature is dead.
@@ -650,6 +679,30 @@ mod tests {
         assert!(!world.has_queued(EXIT), "not leaving");
         crate::vm::functions::Functions::new(&mut world).set_location(hero, b, [0.0; 3], None);
         assert!(world.has_queued(EXIT));
+    }
+
+    /// `CCArea::AddObject` (0x0068BF90, 0x0068C05A to 0x0068C06F): the script's `SetLocation` of the controlled creature into
+    /// an area queues ENTER to it from the creature, unless the area has ENTER disabled; another creature's add queues none.
+    #[test]
+    fn area_add_object_0x0068bf90_queues_enter_for_the_controlled_creature_alone() {
+        let mut world = World::default();
+        let (a, b) = (
+            world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]),
+            world.add(ObjectType::Area, "b", "b", 0, [0.0; 3]),
+        );
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = a;
+        let other = world.add(ObjectType::Creature, "o", "o", a, [0.0; 3]);
+        crate::vm::functions::Functions::new(&mut world).set_location(other, b, [0.0; 3], None);
+        assert!(!world.has_queued(ENTER));
+        world.get_mut(b).unwrap().disabled_events.insert(ENTER);
+        crate::vm::functions::Functions::new(&mut world).set_location(hero, b, [0.0; 3], None);
+        assert!(!world.has_queued(ENTER), "ENTER disabled in the area");
+        world.get_mut(a).unwrap().disabled_events.remove(&ENTER);
+        crate::vm::functions::Functions::new(&mut world).set_location(hero, a, [0.0; 3], None);
+        let queued = world.take_due_for_test();
+        let enter = queued.iter().find(|(_, e)| e.kind == ENTER).expect("ENTER queued");
+        assert_eq!((enter.0, enter.1.creator, enter.1.target), (a, hero, a));
     }
 
     /// #299: a party creature taken out of its area has its commands cleared hard (0x006B6E60's ClearAllCommands(1, 0)):

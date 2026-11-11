@@ -51,6 +51,8 @@ impl Functions<'_> {
             self.world.located.push(object);
         }
         if changed {
+            // CCArea::AddObject (0x0068BF90), called at 0x00697001: the controlled creature's ENTER of the area it is added to.
+            crate::vm::events::queue_enter_of_added(self.world, object, area);
             self.carry_attached(object);
         }
     }
