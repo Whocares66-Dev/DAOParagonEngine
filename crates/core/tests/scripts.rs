@@ -207,3 +207,181 @@ fn set_auto_level_up_0x00719b10_needs_party_data_not_pool_membership() {
     );
     assert_eq!(set_and_get(&mut world, other), [Value::Int(0)]);
 }
+
+/// Runs `command` with `cells` pushed (the last on top) and the count the instruction carries.
+fn run_action(command: u16, cells: Vec<Value>, count: u8) -> (Result<(), String>, Vec<Value>, Vec<String>) {
+    let mut world = World::default();
+    let mut ops: Vec<Op> = cells.into_iter().map(Op::Const).collect();
+    ops.push(Op::Action { command, args: count });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(&mut world);
+    let result = machine.run(&script, &mut functions).map_err(|e| e.to_string());
+    let log = functions.log.clone();
+    (result, machine.stack().to_vec(), log)
+}
+
+/// `ScriptCommand::PRINTTOLOGWINDOW` (0x0064E370): the second string is popped only with 2 arguments or more (`CMP argcount,2 /
+/// JL`, 0x0064E3D6), so a call of one leaves the cell below alone.
+#[test]
+fn printtologwindow_0x0064e370_pops_the_second_string_only_with_two_arguments() {
+    let (result, stack, _) = run_action(82, vec![Value::Int(7), text("hello")], 1);
+    result.unwrap();
+    assert_eq!(stack, [Value::Int(7)], "one cell popped");
+    let (result, stack, _) = run_action(82, vec![text("prefix"), text("hello")], 2);
+    result.unwrap();
+    assert!(stack.is_empty());
+    let (result, _, _) = run_action(82, vec![Value::Int(1), text("hello")], 2);
+    assert!(result.is_err(), "a wrong-typed second pop fails (-639)");
+}
+
+/// `ScriptCommand::SENDGAMEEVENTTORUNDB` (0x0064E4E0): an int, two objects, two ints and two strings, and a third string only
+/// with 8 arguments (`CMP argcount,8 / JL`, 0x0064E64D); each pop's type is checked (0x0064E6E9: a failure is -639).
+#[test]
+fn sendgameeventtorundb_0x0064e4e0_pops_seven_or_eight_cells_by_type() {
+    // The top of the stack is the last cell: the first pop is the int.
+    let seven = vec![
+        text("b"),
+        text("a"),
+        Value::Int(1),
+        Value::Int(2),
+        Value::Object(3),
+        Value::Object(4),
+        Value::Int(5),
+    ];
+    let mut below = vec![Value::Int(99)];
+    below.extend(seven.clone());
+    let (result, stack, _) = run_action(175, below, 7);
+    result.unwrap();
+    assert_eq!(stack, [Value::Int(99)], "seven popped, the cell below kept");
+    let mut eight = vec![Value::Int(99), text("c")];
+    eight.extend(seven.clone());
+    let (result, stack, _) = run_action(175, eight, 8);
+    result.unwrap();
+    assert_eq!(stack, [Value::Int(99)]);
+    let mut wrong = seven;
+    wrong[6] = text("not an int");
+    let (result, _, _) = run_action(175, wrong, 7);
+    assert!(result.is_err());
+}
+
+/// `ScriptCommand::PROBE` (0x0064E8B0): pops a string and a float and writes nothing, the log included.
+#[test]
+fn probe_0x0064e8b0_pops_and_logs_nothing() {
+    let (result, stack, log) = run_action(680, vec![Value::Float(1.5), text("x")], 2);
+    result.unwrap();
+    assert!(stack.is_empty());
+    assert!(log.is_empty(), "no log line (0x0064E8F0)");
+}
+
+/// `ScriptCommand::RANDOM` (0x0064EAB0): n = 0 draws nothing; a negative n divides the next word by 2^32 - |n| unsigned
+/// (0x0064EAEA) and negates the remainder (0x0064EAF2), the draw consumed.
+#[test]
+fn random_0x0064eab0_negative_n_draws_and_negates() {
+    let mut world = World::default();
+    let mut twin = world.random;
+    let word = twin.next_word();
+    let ops = vec![
+        Op::Const(Value::Int(-10)),
+        Op::Action { command: 25, args: 1 },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+    let expected = ((word % (-10i32 as u32)) as i32).wrapping_neg();
+    assert_eq!(machine.stack(), [Value::Int(expected)]);
+    assert_eq!(world.random.next_word(), twin.next_word(), "exactly one word was drawn");
+    let (_, stack, _) = run_action(25, vec![Value::Int(0)], 1);
+    assert_eq!(stack, [Value::Int(0)]);
+}
+
+fn float_of(command: u16, cells: Vec<Value>, count: u8) -> f32 {
+    let (result, stack, _) = run_action(command, cells, count);
+    result.unwrap();
+    match stack.as_slice() {
+        [Value::Float(f)] => *f,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// `ScriptCommand::POW` (0x0064EF00): a zero base and an exponent that is not >= 0 (a NaN too: `FCOM`/`TEST AH,1` at
+/// 0x0064EF4D counts unordered as less) answer 0.0.
+#[test]
+fn pow_0x0064ef00_zero_base_with_a_nan_exponent_is_zero() {
+    // The base is popped first, so it is pushed last.
+    assert_eq!(float_of(35, vec![Value::Float(f32::NAN), Value::Float(0.0)], 2), 0.0);
+    assert_eq!(float_of(35, vec![Value::Float(-1.0), Value::Float(0.0)], 2), 0.0);
+    assert_eq!(float_of(35, vec![Value::Float(3.0), Value::Float(2.0)], 2), 8.0);
+}
+
+/// `ScriptCommand::FEETTOMETERS` (0x0064FD70) and `YARDSTOMETERS` (0x0064FDD0) multiply in double (`FMUL qword ptr`) and round
+/// once to a float.
+#[test]
+fn feettometers_0x0064fd70_and_yardstometers_0x0064fdd0_round_the_double_product_once() {
+    for x in [1.0f32, 3.3, 7.77, 12345.678, 0.1, 1e-3, 99.99] {
+        assert_eq!(float_of(61, vec![Value::Float(x)], 1), (f64::from(x) * 0.3048) as f32);
+        assert_eq!(float_of(62, vec![Value::Float(x)], 1), (f64::from(x) * 0.9114) as f32);
+    }
+}
+
+/// `ScriptCommand::ANGLETOVECTOR` (0x0064F260): the angle times the exe's pi/180 is stored to a float (0x0064F2B4) before it
+/// is sin/cos'd.
+#[test]
+fn angletovector_0x0064f260_rounds_the_angle_to_a_float_first() {
+    for degrees in [10.0f32, 33.3, 91.7, 359.9, -12.5] {
+        let (result, stack, _) = run_action(44, vec![Value::Float(degrees)], 1);
+        result.unwrap();
+        let a = f64::from((-f64::from(degrees) * f64::from_bits(0x3F91_DF45_C000_0000)) as f32);
+        assert_eq!(
+            stack,
+            [
+                Value::Float(a.sin() as f32),
+                Value::Float(a.cos() as f32),
+                Value::Float(0.0)
+            ]
+        );
+    }
+}
+
+/// `ScriptCommand::STRINGTOFLOAT` (0x0064F7C0): the CRT reads `D` and `d` as exponent letters (0x0064F82B) as it does `E`.
+#[test]
+fn stringtofloat_0x0064f7c0_reads_d_as_an_exponent() {
+    assert_eq!(float_of(53, vec![text("1d2")], 1), 100.0);
+    assert_eq!(float_of(53, vec![text("1.5D-1")], 1), 0.15);
+    assert_eq!(float_of(53, vec![text("1e2")], 1), 100.0);
+    assert_eq!(
+        float_of(53, vec![text("1d")], 1),
+        1.0,
+        "no digits after the letter: it is junk"
+    );
+}
+
+/// `ScriptCommand::VECTORTOSTRING` (0x0064F9D0): "%f %f %f" of the CRT, a tie rounded away from zero (Rust's rounds to even)
+/// and a value that is not finite in the CRT's words.
+#[test]
+fn vectortostring_0x0064f9d0_formats_as_the_crt_does() {
+    let s = |v: [f32; 3]| {
+        let (result, stack, _) = run_action(55, v.iter().map(|&f| Value::Float(f)).collect(), 1);
+        result.unwrap();
+        match stack.as_slice() {
+            [Value::String(s)] => s.to_string(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(
+        s([0.0078125, 1.0, -2.5]),
+        "0.007813 1.000000 -2.500000",
+        "the tie at 0.0078125 goes up"
+    );
+    assert_eq!(s([0.0234375, 0.5, 123_456.79]), "0.023438 0.500000 123456.789063");
+    assert_eq!(
+        s([f32::INFINITY, f32::NEG_INFINITY, 0.0]),
+        "1.#INF00 -1.#INF00 0.000000"
+    );
+    assert_eq!(
+        s([f32::from_bits(0xFFC0_0000), f32::NAN, -0.0]),
+        "-1.#IND00 1.#QNAN0 -0.000000"
+    );
+}

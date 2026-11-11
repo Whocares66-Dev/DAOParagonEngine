@@ -430,13 +430,6 @@ impl Functions<'_> {
                 let s = m.pop_string()?;
                 m.push(Value::Int(s.is_empty().into()));
             }
-            // SendGameEventRunDatabase 0x0064E4E0: pops its arguments, sends nothing.
-            175 => {
-                // SendGameEventRunDatabase: the game's telemetry, nothing to play.
-                for _ in 0..8 {
-                    m.pop()?;
-                }
-            }
             // GetArraySize 0x006608F0: handler (DAOLib dev/script_commands)
             708 => match m.pop()? {
                 Value::Array(_, elements) => m.push(Value::Int(elements.len() as i32)),

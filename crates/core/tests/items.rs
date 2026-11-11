@@ -30,22 +30,27 @@ fn held_item(w: &mut World, holder: u32, stale: u32) -> u32 {
     item
 }
 
-/// `CCItem::GetArea` asks the holder for its area at each call (0x00753047 the holder by id, 0x00753050 the tail jump to its slot 0xA0): GetArea
-/// (223) of a held item follows its holder into another area. With no holder (0x0075303B) or one that `GetObjectById` does
-/// not find (0x0075304E, the party among them), there is none.
+/// GetArea (223, `ScriptCommand::GetAreaOrAttackTarget` 0x00655000) reads the object's own area dword (`MOV ESI, [EAX+0x254]`,
+/// 0x00655048) and makes no call to the holder: a held item answers the area it holds, whatever its holder's, and an item
+/// with no holder or one in the party's pool answers its own too.
 #[test]
-fn get_area_0x00753030_asks_a_held_items_holder() {
+fn get_area_0x00655000_reads_a_held_items_own_area() {
     let (mut w, area) = world();
     let other = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
     let holder = creature(&mut w, area, 0, [0.0; 3]);
     let item = held_item(&mut w, holder, area);
     w.get_mut(holder).unwrap().area = other;
-    assert_eq!(call(&mut w, holder, 223, &[O(item)]), [O(other)]);
+    assert_eq!(call(&mut w, holder, 223, &[O(item)]), [O(area)]);
     let party = w.party();
     let pooled = held_item(&mut w, party, area);
-    assert_eq!(call(&mut w, holder, 223, &[O(pooled)]), [O(OBJECT_INVALID)]);
+    assert_eq!(call(&mut w, holder, 223, &[O(pooled)]), [O(area)]);
     let loose = held_item(&mut w, OBJECT_INVALID, area);
-    assert_eq!(call(&mut w, holder, 223, &[O(loose)]), [O(OBJECT_INVALID)]);
+    assert_eq!(call(&mut w, holder, 223, &[O(loose)]), [O(area)]);
+    assert_eq!(
+        call(&mut w, holder, 223, &[O(area)]),
+        [O(OBJECT_INVALID)],
+        "an area is no object"
+    );
 }
 
 /// bitm_base (table 6) as the game's rows have it, cut down: a shortbow (19) shooting arrows (27), crossbow bolts (28), a

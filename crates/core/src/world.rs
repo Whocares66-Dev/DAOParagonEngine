@@ -1216,20 +1216,11 @@ impl World {
         self.get(id).filter(|o| o.kind.is_object())
     }
 
-    /// An object's area as its own `GetArea` answers it (the script's GetArea 0x00655000 asks the object by
-    /// `GetObjectById`, then its vtable slot 0xA0): a CCObject's own (`CCObject::GetArea` 0x00695CD0); an item's asked of
-    /// its holder at each call (`CCItem::GetArea` 0x00753030), so a held item follows its holder into another area: none
-    /// with no holder (0x0075303B, the location +0x4E8 null), none where the holder is not an object `GetObjectById` finds
-    /// (0x0075304E: the party's inventory answers none, the party not being a CCObject), else the holder's area.
-    /// OBJECT_INVALID for an id `GetObjectById` does not find (an area, the module, the party).
+    /// An object's area as the script's GetArea (0x00655000) answers it: the object found by `GetObjectById`, and its own
+    /// stored area dword (`MOV ESI, [EAX+0x254]` at 0x00655048), read directly and for an item too, with no call to the
+    /// holder. OBJECT_INVALID for an id `GetObjectById` does not find (an area, the module, the party).
     pub fn area_of(&self, id: u32) -> u32 {
-        let Some(o) = self.object(id) else {
-            return OBJECT_INVALID;
-        };
-        match &o.item {
-            None => o.area,
-            Some(item) => self.object(item.owner).map_or(OBJECT_INVALID, |holder| holder.area),
-        }
+        self.object(id).map_or(OBJECT_INVALID, |o| o.area)
     }
 
     pub fn object_mut(&mut self, id: u32) -> Option<&mut Object> {

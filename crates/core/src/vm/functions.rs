@@ -172,10 +172,15 @@ impl<'a> Functions<'a> {
     /// GetEventInteger answers -1: DAOLib dev/script_commands/events.md); here it is the empty
     /// event, as safe.
     pub(crate) fn pop_event(&mut self, m: &mut Machine) -> Result<EventData, String> {
+        Ok(self.pop_event_or_null(m)?.unwrap_or_else(|| EventData::new(0)))
+    }
+
+    /// As [`Self::pop_event`], with `None` for the null event, the handle that stands for nothing (the exe's null pointer).
+    pub(crate) fn pop_event_or_null(&mut self, m: &mut Machine) -> Result<Option<EventData>, String> {
         match m.pop()? {
             Value::Engine(Engine { kind: EVENT, id }) => Ok(match self.world.engine(id) {
-                Some(EngineData::Event(e)) => e.clone(),
-                _ => EventData::new(0),
+                Some(EngineData::Event(e)) => Some(e.clone()),
+                _ => None,
             }),
             v => Err(format!("an event wanted, {v:?} found")),
         }
@@ -192,6 +197,13 @@ impl<'a> Functions<'a> {
         self.world.random_below(below)
     }
 }
+
+/// PrintToLogWindow's command id, from script.ldf (handler ScriptCommand::PRINTTOLOGWINDOW 0x0064E370; registered by the PUSH at 0x00675357, its immediate at 0x00675358).
+const PRINT_TO_LOG_WINDOW: u16 = 82;
+/// SendGameEventRunDatabase's command id, from script.ldf (handler ScriptCommand::SENDGAMEEVENTTORUNDB 0x0064E4E0; registered by the PUSH at 0x00675396, its immediate at 0x00675397).
+const SEND_GAME_EVENT_RUN_DATABASE: u16 = 175;
+/// GetEventInteger's command id, from script.ldf (handler ScriptCommand::GETEVENTINTEGER 0x00650740; registered by the PUSH at 0x00675C4B, its immediate at 0x00675C4C).
+const GET_EVENT_INTEGER: u16 = 113;
 
 /// The arguments a command takes, by its declaration in script.ldf: None for one not here.
 fn arity(command: u16) -> Option<u8> {
@@ -334,6 +346,34 @@ impl Host for Functions<'_> {
                 .request_target(caller, target_type, radius, event, receiver, text);
             return Ok(());
         }
+        // PrintToLogWindow (handler 0x0064E370): pops the text (0x0064E3BA), and the prefix only with a second argument; it shows
+        // nothing (the log line here is Paragon's trace). A failed pop is the script's -639.
+        if command == PRINT_TO_LOG_WINDOW {
+            let s = m.pop_string()?; // 0x0064E3BA
+            // 0x0064E370: `CMP argcount,2 / JL` at 0x0064E3D6 skips the second StackPopString (0x0064E3E3).
+            if args >= 2 {
+                m.pop_string()?;
+            }
+            self.log.push(s.to_string());
+            return Ok(());
+        }
+        // SendGameEventRunDatabase (handler 0x0064E4E0): pops, each with its type checked (a failed pop is -639), an int, two
+        // objects, two ints and two strings, and a third string only with 8 arguments or more; else the exe fills a default
+        // string. It sends nothing, the game's telemetry.
+        if command == SEND_GAME_EVENT_RUN_DATABASE {
+            m.pop_int()?; // 0x0064E5BC
+            m.pop_object()?; // 0x0064E5D4
+            m.pop_object()?; // 0x0064E5EC
+            m.pop_int()?; // 0x0064E600
+            m.pop_int()?; // 0x0064E614
+            m.pop_string()?; // 0x0064E628
+            m.pop_string()?; // 0x0064E63C
+            // 0x0064E4E0: `CMP argcount,8 / JL` at 0x0064E64D skips the eighth pop (0x0064E65E).
+            if args >= 8 {
+                m.pop_string()?;
+            }
+            return Ok(());
+        }
         let wanted = arity_of(command).ok_or_else(|| format!("script function {command} is not here yet"))?;
         // More than script.ldf declares only where the exe's handler pops more by the call's count (the
         // shipped scripts were compiled with such parameters: CommandFly's second int, 82 calls).
@@ -415,12 +455,10 @@ impl Host for Functions<'_> {
                 m.pop_int()?;
                 self.log.push(format!("{:.3} {:.3} {:.3}", v[0], v[1], v[2]));
             }
-            // Probe 0x0064E8B0: pops the string, then the float, writes nothing.
+            // Probe 0x0064E8B0: pops the string, then the float (0x0064E8F0), and uses neither: no log line, no state.
             680 => {
-                // Probe: the game's stat tracking, to the log.
-                let s = m.pop_string()?;
-                let f = m.pop_float()?;
-                self.log.push(format!("probe: {s} {f}"));
+                m.pop_string()?;
+                m.pop_float()?;
             }
             8 => {
                 // Deprecated_ExecuteScript (0x00653DE0, DAOLib dev/script_commands/actionsys.md):
@@ -536,14 +574,6 @@ impl Host for Functions<'_> {
                     }
                 }
             }
-            // PrintToLogWindow 0x0064E370 (server VM: pops the text, the type only with a second argument, shows nothing).
-            82 => {
-                // PrintToLogWindow: ClientScriptCommand::PRINTTOLOGWINDOW (0x006D4230) pops the text, then the prefix when
-                // it has a second argument, and sends them to the log window as a PrintToLogWindowMessage (here the log).
-                let s = m.pop_string()?;
-                m.pop_string()?;
-                self.log.push(s.to_string());
-            }
             96 => {
                 let s = m.pop_string()?;
                 m.push(Value::Int(s.encode_utf16().count() as i32)); // in UTF-16 units (0x00657CC0)
@@ -603,8 +633,8 @@ impl Host for Functions<'_> {
             }
             223 => {
                 // GetArea (0x00655000, objects.md): the object's area by `GetObjectById`, so an
-                // area, the module or the party gives OBJECT_INVALID, not itself or the module; an item's is its
-                // holder's at the time of asking (`World::area_of`; `CCItem::GetArea` 0x00753047 the holder by id, 0x00753050 its own GetArea).
+                // area, the module or the party gives OBJECT_INVALID, not itself or the module; an item's is its own
+                // stored dword like any other's (`World::area_of`, `MOV ESI, [EAX+0x254]` at 0x00655048).
                 let object = m.pop_object()?;
                 m.push(Value::Object(self.world.area_of(object)));
             }
@@ -701,8 +731,15 @@ impl Host for Functions<'_> {
             }
             // GetEventInteger 0x00650740, GetEventFloat 0x00650860, GetEventObject 0x00650990, GetEventString 0x00650AB0: handler (DAOLib dev/script_commands)
             113 | 115 | 117 | 119 => {
-                let e = self.pop_event(m)?;
+                // GetEventInteger (handler 0x00650740) answers -1 for the null event, without reading its array (0x0065077F).
+                let integer = command == GET_EVENT_INTEGER;
+                let e = self.pop_event_or_null(m)?;
                 let index = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
+                if integer && e.is_none() {
+                    m.push(Value::Int(-1));
+                    return Ok(());
+                }
+                let e = e.unwrap_or_else(|| EventData::new(0));
                 m.push(match command {
                     113 => Value::Int(e.ints.get(index).copied().unwrap_or(0)),
                     115 => Value::Float(e.floats.get(index).copied().unwrap_or(0.0)),

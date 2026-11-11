@@ -1728,6 +1728,8 @@ impl Functions<'_> {
                 let list = &mut self.world.party_state.non_party;
                 let added = creature && !in_pool && !list.contains(&o);
                 if added {
+                    // The LOD class +0x240 = 0 (`MOV [ESI+0x240],0` at 0x00634352) is this list's membership: the band pass
+                    // reads a member of it as class 0 (performer.rs), so there is no field to write.
                     list.push(o);
                     update_ai_level(self.world, o); // 0x00634347
                     let active = self.world.get(o).is_some_and(|c| c.is_active()); // IsActive, 0x00634360

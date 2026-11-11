@@ -489,28 +489,9 @@ pub fn heading_degrees(velocity: [f32; 2]) -> f32 {
     (-velocity[0]).atan2(velocity[1]).to_degrees()
 }
 
-/// C's `wcstol(s, 0, 0)`, which `ForScript_StringToInt` (0x004C0950) is: leading blanks, a sign, then a number in the base its
-/// prefix says (`0x` hex, `0` octal, else decimal), read as far as it goes, 0 where it does not start, and the type's end where
-/// it overflows.
-pub fn string_to_int(s: &str) -> i32 {
-    let s = s.trim_start_matches(|c: char| c.is_whitespace());
-    let (negative, s) = match s.chars().next() {
-        Some('-') => (true, &s[1..]),
-        Some('+') => (false, &s[1..]),
-        _ => (false, s),
-    };
-    let (radix, digits) = match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        Some(rest) if rest.starts_with(|c: char| c.is_ascii_hexdigit()) => (16, rest),
-        _ if s.starts_with('0') => (8, s),
-        _ => (10, s),
-    };
-    let mut value: i64 = 0;
-    for digit in digits.chars().map_while(|c| c.to_digit(radix)) {
-        value = (value * i64::from(radix) + i64::from(digit)).min(i64::from(i32::MAX) + 1);
-    }
-    let value = if negative { -value } else { value };
-    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-}
+/// `ForScript_StringToInt`: `_wcstol(str, &end, 0)` (0x004C0975), the one parse of the script world (`vm::strings::wcstol`): the C
+/// blanks alone skipped, a sign, the base from the prefix, as far as the digits go, 0 for none, the type's end on overflow.
+pub use crate::vm::strings::wcstol as string_to_int;
 
 /// A party member named by a mapping tag (`Conversation::ResolveObjectTag` 0x007F2D80): tags of ten UTF-16 units or more that
 /// begin `HENCH` (exact in case), `HENCH:<tag>` the member of `party` after its first whose tag is the rest (`tag_of` gives a
@@ -1111,9 +1092,6 @@ mod tests {
         assert_eq!(party_member_of(&party, tags, "HENCHMAN_1", None, 0), Some(Some(11)));
         assert_eq!(party_member_of(&party, tags, "HENCHMAN_1", Some(11), 0), Some(None));
         assert_eq!(party_member_of(&party, tags, "HENCHMAN_9", None, 0), Some(None));
-        assert_eq!(string_to_int("0x1F"), 31);
-        assert_eq!(string_to_int(" 010"), 8);
-        assert_eq!(string_to_int("-5x"), -5);
     }
 
     /// Clips that blend share the actor's turn by their weights, and a lone one applies whole (ApplyBlendGads 0x007D8240); a

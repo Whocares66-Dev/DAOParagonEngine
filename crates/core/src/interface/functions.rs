@@ -28,6 +28,14 @@ fn achievement_id(data: &dyn crate::world::game::Data, name: &str) -> Option<i32
         .find(|&id| achievement_name(data, id).is_some_and(|n| n == name))
 }
 
+/// The largest `ID` of the achievements table: the online layer's offline loader sizes its array of records to it plus one,
+/// so every id from 0 to it has a record.
+fn largest_achievement_id(data: &dyn crate::world::game::Data) -> Option<i32> {
+    (0..data.m2da_rows(ACHIEVEMENTS, "")?)
+        .filter_map(|i| data.m2da_row_id(ACHIEVEMENTS, i, ""))
+        .max()
+}
+
 const NOTHING_YET: &[(u16, u8)] = &[
     // TakeScreenshot 0x00653700: needs both strrefs in a talk table and the AutoScreenshots option, then hands a message to the game mode controller; the host writes the file (no game state).
     (599, 5), // TakeScreenshot: the achievement screenshots
@@ -979,13 +987,20 @@ impl Functions<'_> {
                 // The threshold is achievements.gda's `UnlockedAt`, which `InitializeOfflineAchievements` 0x00486B80 reads into
                 // the record (column 0xE43D219B; 1 where the cell is empty): on reaching it the count is held there and, if the
                 // record was not unlocked, it is (`UnlockAchievementByIndex` 0x0047DAC0) and the command answers TRUE; else FALSE.
-                // An id the table has no row for has no record: nothing happens (INFERRED: the exe's array runs to the largest
-                // id, so an id between rows has a default record whose target is not read). With no tables the count is only kept.
+                // An id from 0 to the table's largest has a record (the array is sized to the largest id plus one); one with
+                // no row holds the default `Achievement` (target 1, count 0, not unlocked), which counts and unlocks as the
+                // rest (the call at 0x00651E72). Ids above the largest, or negative, have none: FALSE, no state. With no tables
+                // the count is only kept.
                 let id = m.pop_int()?;
                 let by = m.pop_int()?;
                 let threshold = self.data.map(|d| {
-                    d.m2da_string(ACHIEVEMENTS, "AchievementID", id, "")
-                        .map(|_| d.m2da_int(ACHIEVEMENTS, "UnlockedAt", id, "").unwrap_or(1))
+                    if d.m2da_string(ACHIEVEMENTS, "AchievementID", id, "").is_some() {
+                        Some(d.m2da_int(ACHIEVEMENTS, "UnlockedAt", id, "").unwrap_or(1))
+                    } else {
+                        largest_achievement_id(d)
+                            .filter(|&largest| (0..=largest).contains(&id))
+                            .map(|_| 1)
+                    }
                 });
                 let unlocked = match threshold {
                     Some(None) => false,

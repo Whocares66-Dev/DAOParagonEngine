@@ -124,13 +124,15 @@ impl Randoms {
         self.words.iter().fold(0, |x, w| x ^ w)
     }
 
-    /// `Random(n)` (0x0064EAB0): n = 0 answers 0 with no draw, else the next value modulo n. A negative n is garbage in
-    /// the exe (a divisor of 2^32 - |n|); here 0, with no draw, as no script asks it.
+    /// `Random(n)` (0x0064EAB0): n = 0 answers 0 with no draw, else the next value modulo n. The exe's `DIV` is unsigned
+    /// (0x0064EAEA), so a negative n divides by 2^32 - |n|, and the remainder is then negated (0x0064EAF2): the draw is
+    /// made and the answer is minus a remainder.
     pub fn below(&mut self, n: i32) -> i32 {
-        if n <= 0 {
+        if n == 0 {
             return 0;
         }
-        (self.next_word() % n as u32) as i32
+        let remainder = (self.next_word() % n as u32) as i32;
+        if n < 0 { remainder.wrapping_neg() } else { remainder }
     }
 
     /// `RandomFloat()` (0x0064EB20): MSVC's `rand` on its own state, bits 16 to 30 times 1/32767, so 0 to 1 inclusive.

@@ -149,9 +149,9 @@ pub(crate) fn wcstoul(s: &str) -> u32 {
 }
 
 /// `ForScript_StringToFloat` (0x004C09D0): the CRT's `wcstod` (0x008E84B5) of the string, narrowed to a float. Blanks, a
-/// sign, digits with a point and an `e` exponent are read as far as they go; no digits gives 0, trailing junk is ignored,
-/// the C locale's point. INFERRED: that this MSVC 8 CRT reads no `inf` or `nan` and takes no `d` exponent (its age; the
-/// routine was not read past its call).
+/// sign, digits with a point and an `e`, `E`, `d` or `D` exponent (the CRT's, 0x0064F82B) are read as far as they go; no
+/// digits gives 0, trailing junk is ignored, the C locale's point. Open, on #169: whether this CRT reads an `inf` or `nan`
+/// word. Left: its 25-digit mantissa and the 80-bit rounding before the float (dev/ledger_notes.csv, 0x0064f830).
 pub(crate) fn wcstod_f32(s: &str) -> f32 {
     let s = s.trim_start_matches(is_space);
     let b = s.as_bytes();
@@ -167,20 +167,58 @@ pub(crate) fn wcstod_f32(s: &str) -> f32 {
     if whole + fraction == 0 {
         return 0.0;
     }
-    if matches!(b.get(end), Some(b'e' | b'E')) {
+    if matches!(b.get(end), Some(b'e' | b'E' | b'd' | b'D')) {
         let sign = usize::from(matches!(b.get(end + 1), Some(b'+' | b'-')));
         let exponent = digits(end + 1 + sign);
         if exponent > 0 {
             end += 1 + sign + exponent;
         }
     }
-    s[..end].parse::<f64>().map_or(0.0, |d| d as f32)
+    // Rust's parser takes `e` alone.
+    s[..end]
+        .replace(['d', 'D'], "e")
+        .parse::<f64>()
+        .map_or(0.0, |d| d as f32)
+}
+
+/// The CRT's `%f` of a float widened to a double (`ECString::Format` with `L"%f %f %f"`, the CALL at 0x0064FA6F): the exact
+/// decimal expansion rounded half away from zero (Rust's `{:.6}` rounds a tie to even), and for a value that is not finite
+/// the CRT's own words: `1.#INF00`, `1.#QNAN0`, and `-1.#IND00` for the x87's default NaN (the negative quiet NaN), each with
+/// its sign.
+pub(crate) fn msvc_fixed(f: f32) -> String {
+    let sign = if f.is_sign_negative() { "-" } else { "" };
+    if f.is_infinite() {
+        return format!("{sign}1.#INF00");
+    }
+    if f.is_nan() {
+        return if f.to_bits() == (-f32::NAN).to_bits() {
+            "-1.#IND00".to_owned()
+        } else {
+            format!("{sign}1.#QNAN0")
+        };
+    }
+    let magnitude = f64::from(f.abs());
+    // The doubles either side of a value that is exactly halfway between two numbers of six places round apart; elsewhere
+    // they round alike (the float is far from any halfway point that it is not). At a tie the one above is the answer: away
+    // from zero, where Rust rounds the tie itself to even.
+    let fixed = |x: f64| format!("{x:.6}");
+    let below = f64::from_bits(magnitude.to_bits().saturating_sub(1));
+    let above = f64::from_bits(magnitude.to_bits() + 1);
+    let shown = if fixed(below) == fixed(above) {
+        fixed(magnitude)
+    } else {
+        fixed(above)
+    };
+    format!("{sign}{shown}")
 }
 
 /// The type byte of a string array.
 const STRINGS: u8 = 0x42;
 
 /// The exe's pi/180 (double 0x00AF14C0, a little short of the true value) and 180/pi (0x00AF0E50).
+/// FeetToMeters's command id, from script.ldf (handler ScriptCommand::FEETTOMETERS 0x0064FD70; registered by the PUSH at 0x006758FE, its immediate at 0x006758FF).
+const FEET_TO_METERS: u16 = 61;
+
 const DEGREE: u64 = 0x3F91_DF45_C000_0000;
 const RADIAN: u64 = 0x404C_A5DD_A000_0000;
 
@@ -226,15 +264,24 @@ impl Functions<'_> {
                     }
                     // FeetToMeters 0x0064FD70 (0.3048 as a float) and YardsToMeters 0x0064FDD0, whose factor is 0.9114: the
                     // exe's error, as script.ldf's.
-                    61 => f * 0.3048,
-                    _ => f * 0.9114,
+                    // The product is made in double (`FMUL qword ptr` at 0x0064FD95 and 0x0064FDF5) and rounded once to a float.
+                    // FeetToMeters 0x0064FD70.
+                    FEET_TO_METERS => (d * 0.3048) as f32,
+                    // YardsToMeters 0x0064FDD0.
+                    _ => (d * 0.9114) as f32,
                 }));
             }
             35 => {
                 let f = m.pop_float()?;
                 let e = m.pop_float()?;
                 // pow 0x0064EF00: a zero base to a negative exponent is 0.0, not infinity; the rest is the CRT's.
-                m.push(Value::Float(if f == 0.0 && e < 0.0 { 0.0 } else { f.powf(e) }));
+                // The test is `FCOM` of the exponent against 0 and `TEST AH,1` (0x0064EF4D): C0 is set for a NaN as for less,
+                // so a NaN exponent answers 0.0 too.
+                m.push(Value::Float(if f == 0.0 && (e.is_nan() || e < 0.0) {
+                    0.0
+                } else {
+                    f.powf(e)
+                }));
             }
             // GetDistanceBetweenLocations 0x00655B70: the 3D distance when both areas' ids are equal, else -1.0.
             38 => {
@@ -265,7 +312,8 @@ impl Functions<'_> {
             44 => {
                 // AngleToVector 0x0064F260: a' = -angle * k (degrees), the vector (sin a', cos a', 0): 0 degrees is +Y
                 // and 90 is -X, counter-clockwise.
-                let a = -f64::from(m.pop_float()?) * f64::from_bits(DEGREE);
+                // The product is stored to a float before `FSINCOS` (`FSTP dword ptr` at 0x0064F2B4), so the angle is rounded to f32.
+                let a = f64::from((-f64::from(m.pop_float()?) * f64::from_bits(DEGREE)) as f32);
                 m.push_vector([a.sin() as f32, a.cos() as f32, 0.0]);
             }
             45 => {
@@ -289,7 +337,9 @@ impl Functions<'_> {
             55 => {
                 // VectorToString 0x0064F9D0: "%f %f %f", six decimals each.
                 let v = m.pop_vector()?;
-                m.push(text(format!("{:.6} {:.6} {:.6}", v[0], v[1], v[2])));
+                // "%f %f %f" of the three floats widened to double, the CRT's %f (`msvc_fixed`).
+                let [x, y, z] = v.map(msvc_fixed); // 0x0064FA6F
+                m.push(text(format!("{x} {y} {z}")));
             }
             56 => {
                 // StringToVector 0x0064FAD0 always pushes (0, 0, 0): the exe's handler formats into the popped string with

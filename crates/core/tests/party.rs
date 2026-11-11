@@ -362,6 +362,27 @@ fn add_non_party_follower_0x006342e0_activates_the_creature_and_refuses_a_second
     assert_eq!(call(&mut w, hero, 351, &[O(dog)]), [I(0)]);
 }
 
+/// `AddNonPartyFollower` (0x006342E0): an id `GetObjectById` does not find answers FALSE (0x006342F8) and joins nothing; a member
+/// of the party pool answers FALSE (0x0063432F); the creature added is of LOD class 0 (`MOV [ESI+0x240],0`, 0x00634352), which
+/// the band pass reads from the list's membership; one already active is not made active again (0x00634360).
+#[test]
+fn add_non_party_follower_0x006342e0_refuses_a_stranger_and_a_pool_member_and_gives_class_0() {
+    let (mut w, members) = party_of(1, [1.0, 0.0, 0.0]);
+    let hero = w.hero();
+    assert_eq!(call(&mut w, hero, 351, &[O(9999)]), [I(0)], "0x006342F8");
+    assert_eq!(call(&mut w, hero, 351, &[O(members[0])]), [I(0)], "0x0063432F");
+    assert!(w.party_state.non_party.is_empty());
+    let area = w.get(hero).unwrap().area;
+    let dog = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+    assert!(w.get(dog).unwrap().is_active());
+    assert_eq!(call(&mut w, hero, 351, &[O(dog)]), [I(1)]);
+    assert_eq!(
+        w.party_state.non_party,
+        [dog],
+        "class 0 (0x00634352) is the list's membership"
+    );
+}
+
 /// `SetPartyLeader` (0x00636180, script command 625): the talk table's gender is set from the new leader, female when its gender
 /// byte is 2 (0x006361D5, `CTlkTable::SetGender`).
 #[test]

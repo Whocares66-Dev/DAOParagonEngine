@@ -317,37 +317,8 @@ pub fn resolve_object_tag(world: &World, tag: &str, owner: u32, include_inactive
     find_nearest_by_tag(world, reference, tag, include_inactive)
 }
 
-/// `ScriptBackend::ForScript_StringToInt` (0x004C0950): `wcstol(s, &end, 0)` (0x008E835F): white space skipped, a sign, then
-/// the base from the digits (`0x` or `0X` hexadecimal, a leading `0` octal, else decimal), as far as the digits go; 0 where
-/// there are none; clamped to the 32-bit range on overflow.
-fn string_to_int(s: &str) -> i32 {
-    let s = s.trim_start_matches([' ', '\t', '\n', '\r', '\u{b}', '\u{c}']);
-    let (negative, s) = match s.as_bytes().first() {
-        Some(b'-') => (true, &s[1..]),
-        Some(b'+') => (false, &s[1..]),
-        _ => (false, s),
-    };
-    let hex = (s.starts_with("0x") || s.starts_with("0X")) && s[2..].starts_with(|c: char| c.is_ascii_hexdigit());
-    // ForScript_StringToInt 0x004C0950: 0x004C0975 `push 0`, the base given `_wcstol` 0x008E835F, whose 0 takes 16 after "0x",
-    // 8 after a leading 0, else 10.
-    let (radix, digits) = if hex {
-        // _wcstol 0x008E835F -> 0x008E8168, base 0: hexadecimal.
-        (16, &s[2..])
-    } else if s.starts_with('0') {
-        // _wcstol 0x008E835F -> 0x008E8168, base 0: octal.
-        (8, s)
-    } else {
-        // _wcstol 0x008E835F -> 0x008E8168, base 0: decimal.
-        (10, s)
-    };
-    let mut n: i64 = 0;
-    for c in digits.chars() {
-        let Some(d) = c.to_digit(radix) else { break };
-        n = (n * i64::from(radix) + i64::from(d)).min(i64::from(i32::MAX) + 1);
-    }
-    let n = if negative { -n } else { n };
-    n.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-}
+// `ScriptBackend::ForScript_StringToInt`: `_wcstol(str, &end, 0)` (0x004C0975), the one parse (`vm::strings::wcstol`).
+use crate::vm::strings::wcstol as string_to_int;
 
 /// The line at an index (`Conversation::GetLine` 0x0068D840: none past the list or for an index the file does not hold).
 pub fn line_at<L>(lines: &[Option<L>], i: u32) -> Option<&L> {

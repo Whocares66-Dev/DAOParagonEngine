@@ -7285,8 +7285,10 @@ gog,decision,note
 0x0064f6f0,replaced,DisplayFloatyMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
 0x0064f740,not-needed,DisplayFloatyMessage::DisplayFloatyMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0064f7c0,left,"StringToFloat's D exponent and 25-digit 80-bit intermediate: shipped data has neither (as 0x004C09D0, left in the first batch)"
+0x0064f830,left,"ScriptCommand::STRINGTOFLOAT 0x0064F7C0#2: the CRT reads at most 25 significant digits and rounds through an 80-bit value to a double and then a float; a string of more than 17 digits can differ in the last float bit, and no shipped script gives StringToFloat such a string (the D exponent is ported)."
 0x0064f970,not-needed,DisplayFloatyMessage::~DisplayFloatyMessage: destructor plumbing; Rust drops it.
 0x0064f9d0,left,"VectorToString's tie rounding and MSVC non-finite text, and a partial pop failure: no shipped script reaches them"
+0x0064fa39,left,"ScriptCommand::VECTORTOSTRING 0x0064F9D0#2: StackPopVector swallows a pop failure and the handler formats the part-filled vector; compiled scripts always push the three floats of a vector, so no script reaches the failed pop."
 0x0064fd70,left,FeetToMeters multiplies in x87 double and rounds once: a last-ulp difference of a float result
 0x0064fdd0,left,YardsToMeters multiplies in x87 double and rounds once: a last-ulp difference of a float result
 0x00650740,left,"GetEventInteger's null event (-1): Paragon's null handle also stands for RSADD's empty event, and a null event is only an array element past its end, which no shipped script reads"
