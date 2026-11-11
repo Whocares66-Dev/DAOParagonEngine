@@ -1020,11 +1020,14 @@ impl Functions<'_> {
                 // 0x0066696F: a creature found gives its roam position (+0xCD0, zero until set: the creature's
                 // memory is zeroed when it is made), its own area (+0x254) and the zero orientation; none found keeps the
                 // constructor's default (0x007ABD00, area -1), pushed as it is (0x00666916).
-                let l = self.world.get(o).map_or_else(Location::empty, |c| Location {
-                    area: c.area,
-                    position: c.roam.map_or([0.0; 3], |r| r.position),
-                    ..Location::empty()
-                });
+                let l =
+                    self.world
+                        .get(o)
+                        .map_or_else(crate::commands::Location::empty, |c| crate::commands::Location {
+                            area: c.area,
+                            position: c.roam.map_or([0.0; 3], |r| r.position),
+                            ..crate::commands::Location::empty()
+                        });
                 let v = self.keep_location(l);
                 m.push(v);
             }
