@@ -8630,7 +8630,7 @@ gog,decision,note
 0x006fc3a0,not-needed,"CSAreaList::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x006fc3c0,not-needed,ArmyControl::StaticClassInfo: class registration and run-time class info; Rust types.
 0x006fc420,replaced,"ECBase::ECDynArray<ArmyInfo*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-0x006fc450,left,"ScriptBackend::ForScript_SetPlotActionsEnabled: the flag is stored and saved; what the attribute's observers do (the army movie's buttons) is not read, so no behaviour to port yet."
+0x006fc450,left,"ScriptBackend::ForScript_SetPlotActionsEnabled: the attribute (ArmyControl+0x94, the movie's `Enabled`) has the movie's data binding as its observer, which NotifyObservers refreshes; ui/army.rs sync copies plot_actions.enabled into the movie's view every frame, so the bar follows the flag as soon as it is set. The notification has nothing else to reach."
 0x006fc580,not-needed,ArmyInfo::~ArmyInfo: destructor; Rust's Drop.
 0x006fc650,not-needed,ArmyInfo::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x006fc660,not-needed,ArmyInfo::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
@@ -8737,15 +8737,15 @@ gog,decision,note
 0x00702870,replaced,"Gff4::GenericRef::GetInt32: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x007028a0,replaced,"Gff4::File::NewUInt32Value: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00702fb0,left,GetLocalObject's miss answer: the exe's -1 and Paragon's one invalid object id are the same value to every script
-0x00703170,left,"ScriptBackend::ForScript_GetLocalCommand: a missing local gives a default Command where the exe gives a null one; only a script reading a local command it never set sees it, and no shipped case is known."
+0x00703170,left,"ScriptBackend::ForScript_GetLocalCommand: none of the install's 2766 compiled scripts (ghilana extract of every .ncs, scanned for ACTION 87) calls GetLocalCommand, so the null command a missing local gives is never read."
 0x007032c0,not-needed,ForScript_GetLocalItemProperty: command 93 has a null handler and aborts the script
 0x00703410,replaced,"ECBase::ECDynArray<ScriptVariable>::Back: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00703480,not-needed,"ScriptVariableTable::~ScriptVariableTable: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00703a00,replaced,ScriptVarTable::CreateVariable: typed local maps on the object made on first set.
 0x00703d80,not-needed,"ScriptVariableTable::ScriptVariableTable: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
-0x00703f50,left,"ScriptBackend::ForScript_SetLocalPlayer: the flag byte at +0x10 is written by the save's reader; no reader of the byte is known in the exe's readings, so nothing a player, script or save shows is known to depend on it."
+0x00703f50,left,"ScriptBackend::ForScript_SetLocalPlayer: the flag byte at entry+0x10 is read by ScriptVariableTable::WriteToSave 0x00705A70 and WriteToSaveFixedList 0x00704BA0 alone (decompiled): they write a variable into a save only when it is set, as a delta over the template. Paragon writes every local, and a load applies the save's value over the template's either way, so the loaded state is the same; only the saved file's size differs., so nothing a player, script or save shows is known to depend on it."
 0x00704160,not-needed,ForScript_SetLocalItemProperty: command 94 has a null handler and aborts the script
-0x00704200,left,"ScriptBackend::ForScript_SetLocalResource: an undeclared name is created here, ignored by the exe; only a script that sets a local its object never declared sees the difference, and no shipped case is known."
+0x00704200,left,"ScriptBackend::ForScript_SetLocalResource: the shipped scripts that call it (ghilana extract of every .ncs, ACTION 737: item_trap, item_trap_lure, item_singletarget) set PLC_TRAP_ITEM on the trap placeable, whose template genip_trap_trigger_1 declares it (VarTable type 12), so the exe's no-create path writes what Paragon's create path writes. Three more byte hits sit in long scripts that show no resource local."
 0x007048d0,replaced,"ScriptVariableTable::DefineSaveStruct: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x00704ba0,replaced,"ScriptVariableTable::WriteToSaveFixedList: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x00704f60,replaced,ScriptVariableTable::ReadFromListField17000: Reads a script-variable table from a save's list field 17000: DAOLib's save reader gives the variables (save/savegame.rs).
