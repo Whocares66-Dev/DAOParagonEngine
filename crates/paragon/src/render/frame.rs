@@ -1218,7 +1218,7 @@ mod tests {
         assert!(effects.area[0].floats[0].ramp.is_none());
     }
 
-    /// `effect_time` while on; ScreenFade's three states (0x0064C420), a second open starting its time over.
+    /// `effect_time` while on; ScreenFade's three states (0x0064C420), a second open starting its time over only through the off state.
     #[test]
     fn the_blurs_states() {
         let mut p = compile(&read_frame_effects(BLOOM.as_bytes()).expect("read")[0]);
@@ -1242,9 +1242,16 @@ mod tests {
         effects.set_book_state(1);
         assert_eq!(effects.last[0].get("FadeOutStart"), 0.25);
         assert_eq!(effects.last[0].get("FadeDirection"), 1.0);
+        // Faded back in while still fading out: SetEnabled(true) on an enabled effect does nothing (0x0045FA3F), so the time
+        // goes on (0x0064C434-0x0064C44B: only the direction is put to 0).
+        effects.set_book_state(0);
+        assert_eq!(effects.last[0].time, 0.25);
+        assert_eq!(effects.last[0].get("FadeDirection"), 0.0);
+        // Off (SetEnabled(false), 0x0064C522) and open again: the rising edge's Start event puts the time to 0.
+        effects.set_book_state(2);
+        assert!(!effects.last[0].enabled);
         effects.set_book_state(0);
         assert_eq!(effects.last[0].time, 0.0);
-        assert_eq!(effects.last[0].get("FadeDirection"), 0.0);
         effects.begin_frame(0.5, false);
         effects.set_book_state(1);
         effects.begin_frame(0.5, false);
