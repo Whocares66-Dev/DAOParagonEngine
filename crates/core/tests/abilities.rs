@@ -613,6 +613,54 @@ fn use_ability_0x007a7440_a_party_members_item_impact_runs_at_once() {
     );
 }
 
+/// A save's engine event 24 as `AIMaster::Load` queues it: its place, the creature it places, and the script record's own fields.
+fn location_event(at: f64, place: [f32; 3], mover: u32) -> paragon_core::Queued {
+    let mut event = paragon_core::EventData::new(1001);
+    event.floats = place.to_vec();
+    event.objects = vec![mover];
+    paragon_core::Queued {
+        at,
+        event,
+        script: None,
+    }
+}
+
+/// The engine event 24 stays in the world's one event queue where the save had it, with its data, for a save to write back
+/// (`CAIEvent::WriteToSave` 0x0079BF10 writes types 10 and 24 with their data), and is taken out in queue order when due.
+#[test]
+fn ai_event_write_to_save_0x0079bf10_event_24_stays_in_the_queue_with_its_data() {
+    let (mut w, area) = world();
+    let receiver = creature(&mut w, area);
+    let mover = creature(&mut w, area);
+    let now = w.now;
+    let mut script = paragon_core::EventData::new(1002);
+    script.target = receiver;
+    w.queue_restored(
+        receiver,
+        paragon_core::Queued {
+            at: now + 5.0,
+            event: script,
+            script: None,
+        },
+    );
+    w.restore_location_event(receiver, location_event(now + 5.0, [4.0, 5.0, 6.0], mover));
+    let pending = w.pending_events();
+    assert_eq!(pending.len(), 2, "one queue holds both");
+    assert_eq!(pending[0].1.event.plain, None);
+    let (to, e) = (pending[1].0, &pending[1].1.event);
+    assert_eq!((to, e.plain), (receiver, Some(24)));
+    assert_eq!(
+        (e.floats.as_slice(), e.objects.as_slice()),
+        (&[4.0, 5.0, 6.0][..], &[mover][..])
+    );
+    // Due: the script event is handed out, the engine event places the creature and is gone.
+    w.now += 5.0;
+    assert_eq!(w.next_due().map(|q| q.event.kind), Some(1002));
+    assert!(w.next_due().is_none());
+    assert_eq!(w.get(mover).unwrap().position, [4.0, 5.0, 6.0]);
+    assert!(w.pending_events().is_empty());
+}
+
 /// A save's engine event 24 (`CCCreature::EventHandler` 0x006A25C0, taken at 0x006A2633) runs no script: it places the
 /// creature of its object 0 at its floats 0 to 2 in the receiver's area (the call at 0x006A26AF), that creature and that
 /// area both there (0x006A267F, 0x006A2683), the facing kept; its data is freed (0x006A26B3).
@@ -624,7 +672,7 @@ fn event_handler_0x006a25c0_engine_event_24_places_the_named_creature() {
     let mover = creature(&mut w, elsewhere);
     w.get_mut(mover).unwrap().set_facing(90.0);
     let now = w.now;
-    w.restore_location_event(receiver, now + 1.0, &[1.0, 2.0, 3.0], &[mover]);
+    w.restore_location_event(receiver, location_event(now + 1.0, [1.0, 2.0, 3.0], mover));
     assert!(w.next_due().is_none());
     assert_eq!(w.get(mover).unwrap().area, elsewhere, "not due yet");
     w.now += 1.0;
@@ -635,8 +683,8 @@ fn event_handler_0x006a25c0_engine_event_24_places_the_named_creature() {
     // A mover that is not a creature, or a receiver that is not one, places nothing.
     let placeable = w.add(ObjectType::Placeable, "p", "p", elsewhere, [0.0; 3]);
     let now = w.now;
-    w.restore_location_event(receiver, now, &[5.0, 5.0, 5.0], &[placeable]);
-    w.restore_location_event(placeable, now, &[5.0, 5.0, 5.0], &[mover]);
+    w.restore_location_event(receiver, location_event(now, [5.0, 5.0, 5.0], placeable));
+    w.restore_location_event(placeable, location_event(now, [5.0, 5.0, 5.0], mover));
     assert!(w.next_due().is_none());
     assert_eq!(w.get(placeable).unwrap().area, elsewhere);
     assert_eq!(w.get(mover).unwrap().position, [1.0, 2.0, 3.0]);

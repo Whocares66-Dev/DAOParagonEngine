@@ -29,9 +29,14 @@ pub struct EventData {
     /// Its effects: an APPLY_EFFECT or REMOVE_EFFECT event's effect is effect 0
     /// (`GetCurrentEffect`, effects.rs).
     pub effects: Vec<crate::effects::EffectData>,
-    /// A plain engine event (`EBAS`, no data) a save held: `kind` is its id, `creator` its caller. It runs no script
-    /// (`World::restore_plain_event`).
-    pub plain: bool,
+    /// The engine's own event id (`SavegameEventID`) where the event is one the engine's handler takes and no script runs,
+    /// kept so the save writes the event back as it was read (`CAIEvent::WriteToSave` 0x0079BF10: types 10 and 24 with their
+    /// data, every other type its five base fields; `AIMaster::WriteEventQueue` 0x0064A9D0 writes each queued event whatever
+    /// its id). Two kinds: a plain engine event a save held (`EBAS`, no data: `kind` is its id and `creator` its caller,
+    /// `CAIEvent::ReadBaseFromSave` 0x0079BF60; `World::restore_plain_event`), and 24, a save's script-event record (SCE1)
+    /// that `CCCreature::EventHandler` (0x006A25C0) places a creature by (`World::restore_location_event`), which keeps its
+    /// data. None for a script event (handler id 10). It runs no script.
+    pub plain: Option<i32>,
 }
 
 impl EventData {

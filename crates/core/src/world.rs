@@ -696,15 +696,9 @@ pub struct Dying {
     pub due: Option<f64>,
 }
 
-/// An engine event 24 a save held ([`World::restore_location_event`]): when due, to whom, the creature it places (its data's
-/// object 0) and where (floats 0 to 2).
-#[derive(Clone, Copy, Debug)]
-struct LocationEvent {
-    at: f64,
-    receiver: u32,
-    mover: u32,
-    position: [f32; 3],
-}
+/// The engine's event id 24 (`SavegameEventID`; `CMP EAX, 0x18` at 0x006A2630 in `CCCreature::EventHandler`, 0x006A25C0):
+/// the creature handler's own, which places a creature.
+pub const LOCATION_EVENT: i32 = 0x18;
 
 #[derive(Debug)]
 pub struct World {
@@ -961,8 +955,7 @@ pub struct World {
     /// `destroy_at` when one of that id is added, and dropped once due without one, as `AIMaster::ProcessEvent` (0x0064A8C0)
     /// drops an event no object answers.
     pub restored_destroys: HashMap<u32, f64>,
-    /// A save's engine events 24 ([`World::restore_location_event`]), in the order read, each with when it is due.
-    restored_locations: Vec<LocationEvent>,
+
     /// How many tag registrations there have been (`Object::registered`).
     registrations: u64,
     /// The areas' creature pools (`CCArea` +0x1D0; pool.rs).
@@ -1136,7 +1129,7 @@ impl Default for World {
             release_shown: Vec::new(),
             bark_clears: Vec::new(),
             restored_destroys: HashMap::new(),
-            restored_locations: Vec::new(),
+
             registrations: 0,
             pools: Vec::new(),
             pools_due: false,
@@ -1334,7 +1327,7 @@ impl World {
             let mut event = crate::vm::events::EventData::new(id);
             event.creator = caller;
             event.target = target;
-            event.plain = true;
+            event.plain = Some(id);
             // As `AIMaster::Load` (0x0064AAD0) appends each event it reads (`AIEventList::PushBack`, the call at 0x0064ABD9).
             self.queue_restored(
                 target,
@@ -1358,7 +1351,7 @@ impl World {
         let now = self.now;
         let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue)
             .into_iter()
-            .partition(|(_, q, _)| q.event.plain && q.at <= now);
+            .partition(|(_, q, _)| q.event.plain.is_some_and(|id| id != LOCATION_EVENT) && q.at <= now);
         self.queue = kept;
         for (target, q, _) in due {
             if q.event.kind == 0x10 && self.get(target).is_some_and(|o| o.kind == ObjectType::Item) {
@@ -1368,44 +1361,37 @@ impl World {
     }
 
     /// A save's engine event 24 read back (`SavegameEventID` 24, a script event's record, SCE1, read by 0x0079C000; DAOLib
-    /// dev/SAVES.md), due `at`, for `receiver`, with its data's floats and objects. Nothing in the exe queues one (no caller
-    /// of `AIMaster::AddEvent` 0x0064ACE0 or `AddEventDeltaTime` 0x0064A230 pushes 24), so a save is where it comes from. When
-    /// it falls due, `CCCreature::EventHandler` (0x006A25C0) acts on it alone and runs no script (0x006A2633, event 0x18): see
-    /// [`World::location_events_due`].
-    pub fn restore_location_event(&mut self, receiver: u32, at: f64, floats: &[f32], objects: &[u32]) {
-        let float = |i: usize| floats.get(i).copied().unwrap_or(0.0);
-        self.restored_locations.push(LocationEvent {
-            at,
-            receiver,
-            mover: objects.first().copied().unwrap_or(OBJECT_INVALID),
-            position: [float(0), float(1), float(2)],
-        });
+    /// dev/SAVES.md), queued for `receiver` where the file had it (`AIMaster::Load` 0x0064AAD0 appends in file order), with
+    /// its data's floats and objects. It stays in the world's one event queue, so a save writes it back in its place with
+    /// its data (`CAIEvent::WriteToSave` 0x0079BF10: types 10 and 24 with their data). Nothing in the exe queues one (no
+    /// caller of `AIMaster::AddEvent` 0x0064ACE0 or `AddEventDeltaTime` 0x0064A230 pushes 24), so a save is where it comes
+    /// from. When it falls due, `CCCreature::EventHandler` (0x006A25C0) acts on it alone and runs no script (0x006A2633,
+    /// event 0x18): see [`World::next_due_to`].
+    pub fn restore_location_event(&mut self, receiver: u32, mut queued: Queued) {
+        queued.event.plain = Some(LOCATION_EVENT);
+        self.queue_restored(receiver, queued);
     }
 
-    /// The engine events 24 due by now, in the order they were read, as `CCCreature::EventHandler` (0x006A25C0, event 0x18
-    /// at 0x006A2633) handles one: floats 0, 1 and 2 of its data the place (0x006A263C..0x006A265B) and object 0 a creature
-    /// (`GetCreatureById` 0x005D58C0); where that creature and the receiver's area (`CCObject::Area` 0x00695180) both exist
-    /// (0x006A267F, 0x006A2683) the creature is placed there through its slot 0xF8 (`CCCreature::SetLocation` 0x006B6BC0
-    /// with (area, &place, 0), the call at 0x006A26AF), its facing kept; the data is then freed (0x006A26B3) and no script
-    /// runs. One whose receiver is gone, or is not a creature, is dropped (`AIMaster::ProcessEvent` 0x0064A8C0 frees an event
-    /// no object answers; any other object's handler passes 24 by).
-    pub fn location_events_due(&mut self) {
-        let now = self.now;
-        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.restored_locations)
-            .into_iter()
-            .partition(|e| e.at <= now);
-        self.restored_locations = kept;
-        for e in due {
-            let creature = |w: &World, id: u32| w.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
-            if !creature(self, e.receiver) || !creature(self, e.mover) {
-                continue;
-            }
-            let area = self.get(e.receiver).map_or(OBJECT_INVALID, |o| o.area);
-            if self.get(area).is_none_or(|a| a.kind != ObjectType::Area) {
-                continue;
-            }
-            crate::vm::functions::Functions::new(self).set_location(e.mover, area, e.position, None);
+    /// An engine event 24 falling due, as `CCCreature::EventHandler` (0x006A25C0, event 0x18 at 0x006A2633) handles it:
+    /// floats 0, 1 and 2 of its data the place (0x006A263C..0x006A265B) and object 0 a creature (`GetCreatureById`
+    /// 0x005D58C0); where that creature and the receiver's area (`CCObject::Area` 0x00695180) both exist (0x006A267F,
+    /// 0x006A2683) the creature is placed there through its slot 0xF8 (`CCCreature::SetLocation` 0x006B6BC0 with
+    /// (area, &place, 0), the call at 0x006A26AF), its facing kept; the data is then freed (0x006A26B3) and no script runs.
+    /// One whose receiver is gone, or is not a creature, is dropped (`AIMaster::ProcessEvent` 0x0064A8C0 frees an event no
+    /// object answers; any other object's handler passes 24 by).
+    fn handle_location_event(&mut self, receiver: u32, event: &EventData) {
+        let float = |i: usize| event.floats.get(i).copied().unwrap_or(0.0);
+        let mover = event.objects.first().copied().unwrap_or(OBJECT_INVALID);
+        let creature = |w: &World, id: u32| w.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
+        if !creature(self, receiver) || !creature(self, mover) {
+            return;
         }
+        let area = self.get(receiver).map_or(OBJECT_INVALID, |o| o.area);
+        if self.get(area).is_none_or(|a| a.kind != ObjectType::Area) {
+            return;
+        }
+        let place = std::array::from_fn(float);
+        crate::vm::functions::Functions::new(self).set_location(mover, area, place, None);
     }
 
     /// Keeps `ClientAIMaster`'s id list (app+0xC4) as the scene's state asks: an object shown, or hidden and not yet faded out,
@@ -2644,7 +2630,7 @@ impl World {
     /// to run at once rather than wait for the next drain (`events::end_finished_command`).
     pub(crate) fn take_last_queued(&mut self, to: u32, kind: i32) -> Option<Queued> {
         let i = self.queue.iter().rposition(|(t, ..)| *t == to)?;
-        (!self.queue[i].1.event.plain && self.queue[i].1.event.kind == kind).then(|| self.queue.remove(i).1)
+        (self.queue[i].1.event.plain.is_none() && self.queue[i].1.event.kind == kind).then(|| self.queue.remove(i).1)
     }
 
     /// `queue_delayed` to `to` whatever the event's target: an area of effect's ENTER and EXIT, whose target is the
@@ -2762,7 +2748,7 @@ impl World {
     pub fn has_queued(&self, kind: i32) -> bool {
         self.queue
             .iter()
-            .any(|(_, q, _)| !q.event.plain && q.event.kind == kind)
+            .any(|(_, q, _)| q.event.plain.is_none() && q.event.kind == kind)
     }
 
     /// How many events wait.
@@ -2897,18 +2883,24 @@ impl World {
     pub fn next_due_to(&mut self) -> Option<(u32, Queued)> {
         crate::effects::projectiles::land_projectiles(self);
         self.destroy_due();
-        self.location_events_due();
         self.stack_uses_due();
-        let at = self.queue.iter().position(|(_, q, delayed)| {
-            q.at <= self.now && !(self.held && *delayed) && !self.world_map_holds(q.event.kind)
-        });
-        let Some(at) = at else {
-            self.load_step_pause(None);
-            return None;
-        };
-        let (to, queued, _) = self.queue.remove(at);
-        self.load_step_pause(Some(queued.event.kind));
-        Some((to, queued))
+        loop {
+            let at = self.queue.iter().position(|(_, q, delayed)| {
+                q.at <= self.now && !(self.held && *delayed) && !self.world_map_holds(q.event.kind) // load step 7, 0x006C91F2
+            });
+            let Some(at) = at else {
+                self.load_step_pause(None); // GameModeLoading::Update's AreaLoadSteps, CALL 0x006C9705
+                return None;
+            };
+            let (to, queued, _) = self.queue.remove(at);
+            // An engine event is the creature handler's own and runs no script, in the queue's order (0x006A2633).
+            if queued.event.plain == Some(LOCATION_EVENT) {
+                self.handle_location_event(to, &queued.event); // ProcessEvent's call of slot 0xC8, 0x0064A950
+                continue;
+            }
+            self.load_step_pause(Some(queued.event.kind)); // AreaLoadSteps, CALL 0x006C9705
+            return Some((to, queued));
+        }
     }
 
     /// The `nth` object (from 0) with a tag, as GetObjectByTag (211) finds it in the module's tag

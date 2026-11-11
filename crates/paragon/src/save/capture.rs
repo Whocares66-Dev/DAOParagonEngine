@@ -1330,7 +1330,7 @@ pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
     let script = world.pending_events().into_iter().map(|(to, q)| {
         let e = &q.event;
         let (day, time) = world.timer_after((q.at - world.now).max(0.0));
-        if e.plain {
+        if e.plain.is_some_and(|id| id != paragon_core::LOCATION_EVENT) {
             return SavedEvent {
                 // `CAIEvent::GetSaveStructType` (0x0079BDF0): ESCR for event type 10, EBAS for every other.
                 kind: String::from(if e.kind == SCRIPT_EVENT { "ESCR" } else { "EBAS" }),
@@ -1343,12 +1343,14 @@ pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
             };
         }
         SavedEvent {
-            kind: "ESCR".into(),
+            kind: if e.plain.is_some() { "EBAS" } else { "ESCR" }.into(),
             day,
             time,
             caller: e.creator,
             target: to,
-            id: 10,
+            // An engine event 24 is written as the id it came with (`CAIEvent::WriteToSave` 0x0079BF10: types 10 and 24 with
+            // their data); its template by `CAIEvent::GetSaveStructType` (0x0079BDF0): ESCR for 10 alone, EBAS for 24.
+            id: e.plain.unwrap_or(savegame::SCRIPT_EVENT),
             script: Some(SavedScriptEvent {
                 kind: e.kind,
                 creator: e.creator,

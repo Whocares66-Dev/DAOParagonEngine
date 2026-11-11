@@ -1188,9 +1188,10 @@ const DAY_MS: i64 = paragon_core::DAY_MS;
 /// as a plain `EBAS` entry.
 pub(crate) const DESTROY_EVENT: i32 = 0xB;
 
-/// The engine event `CCCreature::EventHandler` (0x006A25C0) handles itself, placing a creature (`CMP EAX, 0x18` at
-/// 0x006A2630).
-const LOCATION_EVENT: i32 = 0x18;
+/// The engine's script event, the id `SignalEvent` and `DelayEvent` queue a script's event with (type 10: `SignalEvent`
+/// 0x00657E40 passes it to `AddEventDeltaTime`) and a save keeps it as (`CAIEvent::GetSaveStructType` 0x0079BDF0 answers ESCR
+/// for it alone).
+pub(crate) const SCRIPT_EVENT: i32 = 10;
 
 /// The AI master's queue as the save keeps it (SavegameEventQueue, read back at 0x0064AAD0): each script
 /// event queued again for its target, due as far from now as it was from the save's world timer. An
@@ -1228,11 +1229,6 @@ pub fn restore_events(world: &mut World, save: &Save) {
             continue;
         };
         let at = world.now + due_ms.max(0) as f64 / f64::from(paragon_core::MS_PER_SECOND);
-        if e.id == LOCATION_EVENT {
-            world.restore_location_event(e.target, at, &s.data.floats, &s.data.objects);
-            queued += 1;
-            continue;
-        }
         let mut event = paragon_core::EventData::new(s.kind);
         event.creator = s.creator;
         // The event's own target, apart from the object it is delivered to (a perception event names another).
@@ -1241,14 +1237,16 @@ pub fn restore_events(world: &mut World, save: &Save) {
         event.floats = s.data.floats.clone();
         event.objects = s.data.objects.clone();
         event.strings = s.data.strings.clone();
-        world.queue_restored(
-            e.target,
-            paragon_core::Queued {
-                at,
-                event,
-                script: (!s.script.is_empty()).then(|| s.script.clone()),
-            },
-        );
+        let queued_event = paragon_core::Queued {
+            at,
+            event,
+            script: (!s.script.is_empty()).then(|| s.script.clone()),
+        };
+        if e.id == paragon_core::LOCATION_EVENT {
+            world.restore_location_event(e.target, queued_event);
+        } else {
+            world.queue_restored(e.target, queued_event);
+        }
         queued += 1;
     }
     if queued + skipped > 0 {
@@ -2150,6 +2148,64 @@ mod tests {
         assert_eq!((due.event.kind, due.event.creator, due.event.target), (81, 7, 9));
         assert_eq!(due.event.floats, vec![1.013]);
         assert_eq!(due.script.as_deref(), Some("gen00pt_test"));
+    }
+
+    /// An engine event 24 is loaded into the world's one queue (`AIMaster::Load` 0x0064AAD0) and written back with its id and
+    /// data in queue order (`CAIEvent::WriteToSave` 0x0079BF10), beside the script events and as one list.
+    #[test]
+    fn an_engine_event_24_is_written_back_in_queue_order_with_its_data() {
+        let mut save = Save::from_parts(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+        );
+        save.world_timer = (450_162, 2_000_000);
+        let payload = |kind, floats: Vec<f32>, objects: Vec<u32>| {
+            Some(daolib_sys::save::SavedScriptEvent {
+                kind,
+                creator: 7,
+                target: 9,
+                script: String::new(),
+                data: daolib_sys::save::DataArrays {
+                    floats,
+                    objects,
+                    ..Default::default()
+                },
+            })
+        };
+        let event = |id, time, script| daolib_sys::save::SavedEvent {
+            kind: "ESCR".into(),
+            day: 450_162,
+            time,
+            caller: 7,
+            target: 9,
+            id,
+            script,
+        };
+        save.events = vec![
+            event(10, 2_001_000, payload(81, vec![1.5], Vec::new())),
+            event(24, 2_002_000, payload(1001, vec![1.0, 2.0, 3.0], vec![42])),
+        ];
+        let mut world = World::default();
+        world.now = 50.0;
+        world.set_clocks(450_162, 2_000_000, 0.0);
+        restore_events(&mut world, &save);
+        assert_eq!(world.queue_len(), 2, "one queue holds both");
+        let written = crate::save::capture::events_of(&world);
+        assert_eq!(written.len(), 2);
+        assert_eq!((written[0].id, written[0].kind.as_str()), (10, "ESCR"));
+        let (e, s) = (&written[1], written[1].script.as_ref().expect("its data"));
+        assert_eq!((e.id, e.kind.as_str(), e.target), (24, "EBAS", 9));
+        assert_eq!((e.day, e.time), (450_162, 2_002_000));
+        assert_eq!((s.kind, s.creator, s.target), (1001, 7, 9));
+        assert_eq!(
+            (s.data.floats.as_slice(), s.data.objects.as_slice()),
+            (&[1.0, 2.0, 3.0][..], &[42][..])
+        );
     }
 
     /// A new game's first transition leaves no area (the hero is in none): the save tree must still be there for the
