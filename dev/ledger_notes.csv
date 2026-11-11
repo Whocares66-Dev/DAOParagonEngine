@@ -12127,6 +12127,7 @@ gog,decision,note
 0x007d7ce0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007d7d50,replaced,"cutscene player plumbing (load, resource wait, sound project, view): cutscene.rs and Bevy assets replace it"
 0x007d8140,replaced,"cutscene player plumbing (load, resource wait, sound project, view): cutscene.rs and Bevy assets replace it"
+0x007d8a91,left,"EC::Cutscene::Actor::Reset: left: its parts are each action's own Reset (slot 0x8) and the actor's state, which Paragon has as per-action releases at the cut's end (CutHidden for ChangeVisibility 0x007D44D0, drive_gore for SetGore, the link and weapon actions' detach) and as the Acted state dropped with the player (recorded clips, blend gads and the look-at blend, +0x164, the first-frame flags +0x14, which JumpPose and the per-update pose have no counterpart of); the look-at neutral without a participant (0x007D8AE1) is the release's (0x007F2800, release_look_at) and ResetModelAnimation is the release's clip for settle. No state outlives the cut for a Reset to clear."
 0x007d8b00,left,"EC::Cutscene::Actor::CollectStepTimes: left #1: the inclusive window at prev only steps the previous step's own time again; a start or stop at prev was already in the previous window (its t), so nothing is missed. #2, #3 (the seek's 1/30 s substeps) are open."
 0x007d9040,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x007d90a0,replaced,loads an action's curves from the .cut: DAOLib's Cutscene reader holds them
@@ -12171,6 +12172,7 @@ gog,decision,note
 0x007dd050,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x007dd0b0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x007dd380,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007dd7b6,left,"EC::Cutscene::CutscenePlayer::Step: left: UpdateRoom refreshes the cut actors' stored room (+0x20); Paragon has no stored room for an object and finds it from the position when asked (movement/ground.rs room_of, rooms.rs update_rooms), and the area is suspended with every room in view during a cut (suspend_rooms_for_cutscene, CCArea::SuspendForCutscene 0x0067C980), so a cut actor's room is read by nothing until the cut's release."
 0x007dd8d0,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007dda00,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007de460,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
@@ -15456,5 +15458,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x007d8a91,left,"EC::Cutscene::Actor::Reset: left: its parts are each action's own Reset (slot 0x8) and the actor's state, which Paragon has as per-action releases at the cut's end (CutHidden for ChangeVisibility 0x007D44D0, drive_gore for SetGore, the link and weapon actions' detach) and as the Acted state dropped with the player (recorded clips, blend gads and the look-at blend, +0x164, the first-frame flags +0x14, which JumpPose and the per-update pose have no counterpart of); the look-at neutral without a participant (0x007D8AE1) is the release's (0x007F2800, release_look_at) and ResetModelAnimation is the release's clip for settle. No state outlives the cut for a Reset to clear."
-0x007dd7b6,left,"EC::Cutscene::CutscenePlayer::Step: left: UpdateRoom refreshes the cut actors' stored room (+0x20); Paragon has no stored room for an object and finds it from the position when asked (movement/ground.rs room_of, rooms.rs update_rooms), and the area is suspended with every room in view during a cut (suspend_rooms_for_cutscene, CCArea::SuspendForCutscene 0x0067C980), so a cut actor's room is read by nothing until the cut's release."

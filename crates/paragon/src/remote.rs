@@ -2397,9 +2397,13 @@ fn tutorials(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         Some("all") => Some(paragon_core::tutorials::Consume::All),
         Some(_) => return Err(bad("consume is head or all")),
     };
+    // The interface's tutorial box consumes it; without the interface (no-default-features) there is no box to consume.
+    #[cfg(feature = "gui")]
     if let Some(what) = consume {
         crate::ui::tutorials::consume_what(&mut world.resource_mut::<ScriptWorld>(), what);
     }
+    #[cfg(not(feature = "gui"))]
+    let _ = consume;
     let talks = world.resource::<Talks>();
     let text = |id: u32| talks.string(id).unwrap_or_default();
     let t = &world.resource::<ScriptWorld>().0.interface.tutorials;
