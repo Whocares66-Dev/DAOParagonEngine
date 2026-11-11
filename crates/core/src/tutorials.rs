@@ -200,7 +200,8 @@ impl TutorialControl {
     }
 
     /// `Tutorials.Enabled` as a switch of game mode moves it. The controller call that leaving explore into loading asks
-    /// (`0x00711480`) is taken as answering 3 (so nothing changes): what it answers is [I], see [`Self::mode_changed_by`].
+    /// (`0x00711480`) is taken as answering 3 (so nothing changes); the world's switch gives the loading mode's load kind
+    /// ([`Self::mode_changed_by`]).
     pub fn mode_changed(&mut self, old: GameMode, new: GameMode) {
         self.mode_changed_by(old, new, 3);
     }

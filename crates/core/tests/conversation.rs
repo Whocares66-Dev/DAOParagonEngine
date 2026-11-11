@@ -240,3 +240,14 @@ fn arm_0x006ff190_a_placeable_speaker_is_never_near() {
     assert!(near_hero(&world, creature));
     assert!(!near_hero(&world, placeable));
 }
+
+/// `GameModeExplore::Leave` 0x00711480 (0x007114D1): leaving explore for the loading mode turns the tutorials off unless the load's
+/// kind is 3 (`GetLoadKind` 0x006C58D0); an area transition (kind 7) does.
+#[test]
+fn explore_leave_0x00711480_tutorials_off_for_a_load_but_kind_3() {
+    use paragon_core::World;
+    let mut world = World::default();
+    world.interface.tutorials.enabled = true;
+    world.begin_loading(7);
+    assert!(!world.interface.tutorials.enabled);
+}

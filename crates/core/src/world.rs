@@ -2031,7 +2031,11 @@ impl World {
         // The cutscene mode's enter holds the world (0x005D5540(1), 0x00692B17) and its leave lets it go
         // (0x005D5540(0), 0x006925F5), whatever it was before: `held`. No other mode touches it.
         self.set_held(mode == GameMode::Cutscene);
-        self.interface.tutorials.mode_changed(old, mode);
+        // Leaving explore for loading, `GameModeExplore::Leave` (0x00711480, 0x007114D1) asks the loading mode's load kind
+        // (`GetLoadKind` 0x006C58D0): kind 3 leaves the tutorials as they are, any other turns them off.
+        self.interface
+            .tutorials
+            .mode_changed_by(old, mode, self.interface.loading_kind);
         // `GameModeExplore::Enter` (0x0070E820) has the party's members auto levelled (0x0070E966, `AutoLevelUpParty`); the combat
         // mode's (+0x5C 1) does not.
         if mode == GameMode::Explore {
