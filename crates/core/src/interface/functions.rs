@@ -518,7 +518,13 @@ impl Functions<'_> {
             // its end script. oPlayer, bPlayImmediately and bActorsHaveWeapons are popped and not
             // used; each tag of aTags is the actor whose mapping tag it is, played by the object
             // at the same place of aReplacements (lib-agent-2's reading, 0x007E3390).
-            let cutscene = m.pop_string()?.to_string();
+            // The GUI table pops its arguments with no type test (LoadCutscene 0x0066D230 through the GUI table's own loop),
+            // so the cut's name is taken as the script pushed it: shipped scripts push a resource (bhm000ar_generic_area's
+            // `bhmcs_intro.cut`), others a string.
+            let cutscene = match m.pop()? {
+                Value::String(s) | Value::Resource(s) => s.to_string(),
+                _ => String::new(),
+            };
             m.pop()?;
             m.pop()?;
             let tags = m.pop()?;

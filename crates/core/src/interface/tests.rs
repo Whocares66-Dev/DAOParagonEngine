@@ -861,6 +861,21 @@ fn conversations_and_modes_share_one_stack() {
     assert_eq!(world.interface.game_mode, GameMode::Dialog);
 }
 
+/// LoadCutscene (0x0066D230) takes its cut's name through the GUI table's own pops, with no type test: a shipped script
+/// pushes it as a resource (bhm000ar_generic_area's `bhmcs_intro.cut`, the Harrowing's intro), another as a string.
+#[test]
+fn load_cutscene_0x0066d230_takes_the_name_as_a_resource_or_a_string() {
+    use crate::combat::tests::call;
+    use Value::{Int as I, Object as O, Resource as R, String as S};
+    for name in [R(Arc::from("bhmcs_intro.cut")), S(Arc::from("bhmcs_intro.cut"))] {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        call(&mut w, c, 647, &[name, O(c), I(1), I(0), I(0), I(0)]);
+        assert_eq!(w.cutscenes_asked.len(), 1, "the cut is asked for");
+        assert_eq!(w.cutscenes_asked[0].0, "bhmcs_intro.cut");
+    }
+}
+
 /// LoadCutscene only asks: the mode is requested once the host has the cut loaded (#367 review 3.4), so a cut that
 /// fails to read switches nothing and fires no event 60.
 #[test]
