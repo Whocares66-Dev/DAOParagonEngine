@@ -167,6 +167,12 @@ def save(run, state):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(state, f, indent=1)
+    for attempt in range(50):  # Windows refuses the replace while a reader (a watch, a report) has the file open
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            time.sleep(0.2)
     os.replace(tmp, path)
 
 
@@ -437,6 +443,16 @@ class AskError(RuntimeError):
         self.cost = cost
 
 
+class LimitHit(RuntimeError):
+    """Claude Code refused the call for a usage limit (the 5-hour or weekly cap, HTTP 429). Not the function's fault: the
+    run stops launching, puts the node back in the queue and exits; nothing is marked failed (on 2026-11-07 a weekly cap
+    failed about 1,680 readings in a burst while the driver kept launching)."""
+
+
+LIMIT = re.compile(r"hit your (?:5-hour |weekly |usage |daily )?limit|rate_limit|HTTP 429|usage limit reached", re.I)
+STOP = threading.Event()  # set by the first LimitHit: no worker starts another call
+
+
 def ask(prompt, snap, model, max_turns, addr=None, schema=None, tools=None):
     system, prompt = prompt
     tools = EXE_TOOLS + ["Bash(python " + ADDRLIB.replace("\\", "/") + ":*)"] if tools is None else tools
@@ -448,9 +464,14 @@ def ask(prompt, snap, model, max_turns, addr=None, schema=None, tools=None):
            "--add-dir", snap, DAOLIB_DEV]
     home = os.path.join(CACHE, "agent-cwd")  # empty: no project instructions, memory or git status in the prompt
     os.makedirs(home, exist_ok=True)
+    if STOP.is_set():
+        raise LimitHit("a usage limit was hit; no new calls")
     p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", timeout=3600, cwd=home)
     paid = extras.cost_from_output(p.stdout)  # a call that fails (max turns, a bad answer) is still billed
     BUDGET.add(addr, paid)
+    if p.returncode != 0 and LIMIT.search((p.stderr or "") + (p.stdout or "")):
+        STOP.set()
+        raise LimitHit((p.stderr or p.stdout)[-400:])
     if p.returncode != 0:
         raise AskError("claude exit %d: %s" % (p.returncode, (p.stderr or p.stdout)[-2000:]), paid)
     try:
@@ -842,6 +863,8 @@ def recheck(addr, facts, ex, info, opts):
             cost += c
             answer = compose(ex, {k: got.get(k) for k in CMP_KEYS}, addr)
             errors = [e for e in check(addr, facts, answer, info, set())[0] if e not in stale]
+        except LimitHit:
+            raise
         except Exception as e:  # a crash is an error to retry, not a pass
             cost += getattr(e, "cost", 0.0)
             errors = ["The run failed: %s" % e]
@@ -908,6 +931,8 @@ def reading(addr, facts, info, opts, start_text=""):
             cost += c
             errors, derived = check(addr, facts, answer, info, dumped)
             errors += extras.prior_errors(addr, facts, answer, info.get("prior"))
+        except LimitHit:
+            raise
         except Exception as e:  # a crash is an error to retry, not a pass
             cost += getattr(e, "cost", 0.0)
             errors = ["The run failed: %s" % e]
@@ -1332,6 +1357,7 @@ def cmd_run(a):
         promote(state)
         save(a.run, state)
     started = 0
+    limit_msg = [""]
     halted = None
     read_here = []  # the nodes an agent read in this invocation: the scope check's sample
     with concurrent.futures.ThreadPoolExecutor(max_workers=a.workers) as pool:
@@ -1390,6 +1416,12 @@ def cmd_run(a):
                     state = load(a.run)
                     state["nodes"][k]["status"] = "running"
                     save(a.run, state)
+                if STOP.is_set():
+                    with LOCK:
+                        state = load(a.run)
+                        state["nodes"][k]["status"] = "queued"
+                        save(a.run, state)
+                    break
                 running[k] = pool.submit(work, a.run, k, opts)
                 started += 1
             if not running:
@@ -1400,6 +1432,13 @@ def cmd_run(a):
                 BUDGET.end(k)
                 try:
                     _, status = f.result()
+                except LimitHit as e:
+                    with LOCK:
+                        state = load(a.run)
+                        state["nodes"][k]["status"] = "queued"
+                        save(a.run, state)
+                    status = "queued again (usage limit)"
+                    limit_msg[0] = str(e)
                 except Exception as e:
                     with LOCK:
                         state = load(a.run)
@@ -1412,6 +1451,9 @@ def cmd_run(a):
                 if status == "done" and not n.get("cached") and n.get("cost", 0) > 0:
                     read_here.append(k)
     cmd_status(a)
+    if STOP.is_set():
+        print("STOPPED: usage limit hit (%s). Nothing was marked failed for it; rerun when the limit resets." % limit_msg[0][-300:])
+        sys.exit(4)
     if halted:
         state = load(a.run)
         mix = verdict_mix(state["nodes"])
