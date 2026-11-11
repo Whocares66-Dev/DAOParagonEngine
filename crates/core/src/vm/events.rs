@@ -307,7 +307,7 @@ pub(crate) fn end_finished_commands(
 
 /// script.ldf's `EVENT_TYPE_EXIT`.
 const EXIT: i32 = 9;
-/// script.ldf's `EVENT_TYPE_ENTER`: the type `CCArea::AddObject` writes at +0x20 of its event (0x0068C09E).
+/// script.ldf's `EVENT_TYPE_ENTER`: the type `CCArea::AddObject` writes at +0x20 of its event (0x0068C0A4).
 const ENTER: i32 = 8;
 
 /// The party leaves its area for another: `CCArea::RemoveObject` (0x0068B050) queues `EVENT_TYPE_EXIT` (9) to the area left,
@@ -380,12 +380,14 @@ pub(crate) fn queue_exit_of_removed(world: &mut World, object: u32, area: u32) -
 /// object is added to `area`: for the controlled creature (its id against `[[app+0xD0]+0x5C]`'s, 0x0068C05A, as the exit's,
 /// `party::controlled`) with the flag argument 1 (0x0068C061; the flag is `param_3 != 1` of SetLocation, and the script's
 /// command and the LOCATION event pass 0, 0x0065B448 and 0x006A26AF, so it is 1 for every add here) and ENTER enabled in the
-/// area (`IsEventTypeEnabled` 0x006800F0, tested when queued, 0x0068C06F), `EVENT_TYPE_ENTER` is queued to the area from the
-/// creature, due now through `AIMaster::AddEventDeltaTime` (delta 10, 0x0068C0B0). Whether one was queued. NOT ported: the
+/// area (`IsEventTypeEnabled` 0x006800F0 with 8, called at 0x0068C067, tested when queued, 0x0068C06F), `EVENT_TYPE_ENTER` is queued to the area from the
+/// creature, due now through `AIMaster::AddEventDeltaTime` (delta 10, the call at 0x0068C0C5). Whether one was queued. NOT ported: the
 /// `SetCurrent(true)` that follows it (the area's current flag, the objects told, the reverb and the map refreshed).
 pub(crate) fn queue_enter_of_added(world: &mut World, object: u32, area: u32) -> bool {
     if object != crate::party::controlled(world)
-        || !world.get(object).is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+        || !world
+            .get(object)
+            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
         || !world
             .get(area)
             .is_some_and(|a| a.kind == crate::world::ObjectType::Area && !a.disabled_events.contains(&ENTER))

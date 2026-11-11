@@ -665,7 +665,7 @@ impl World {
         let state = travel.state;
         let area = (travel.area.clone(), travel.waypoint.clone());
         self.interface.world_map.travelling = true;
-        // The state read at 0x00700BE8 (`Attribute::Get` 0x0053CC40): 1 asks for the area, 2 raises the event, any other does nothing.
+        // The state read at 0x00700BE8: 1 asks for the area, 2 raises the event, any other does nothing.
         if state == TRAVEL_STATE_ENCOUNTER {
             // ForScript_DoAreaTransition (0x00600A40) through the module (0x00700C2B: no module goes to the fallback; the
             // area unknown to it answers false at 0x00700C46): the same lookup as command 745's.
@@ -1220,7 +1220,11 @@ mod tests {
         assert!(w.interface.world_map.travelling, "+0x100 set");
         // 0x00700BD9: no guard, a second message acts as the first did.
         assert!(w.world_map_pre_transition(), "every message acts");
-        let raised = w.take_due_events_for_test().iter().filter(|e| e.kind == PRE_TRANSITION).count();
+        let raised = w
+            .take_due_events_for_test()
+            .iter()
+            .filter(|e| e.kind == PRE_TRANSITION)
+            .count();
         assert_eq!(raised, 2);
         // An encounter: the area transition is asked for, and completing it travels on.
         let script = vec![
@@ -1262,7 +1266,10 @@ mod tests {
         assert!(w.area_transition.is_none());
         assert_eq!(w.interface.world_map.travel.state, 2);
         assert!(w.interface.world_map.open);
-        assert!(w.take_due_events_for_test().is_empty(), "the event is the next message's");
+        assert!(
+            w.take_due_events_for_test().is_empty(),
+            "the event is the next message's"
+        );
         // No travel: +0x100 and nothing else.
         let (mut w, ..) = world();
         assert!(w.world_map_pre_transition());

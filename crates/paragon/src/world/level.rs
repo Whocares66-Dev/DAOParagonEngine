@@ -6991,7 +6991,12 @@ pub fn spawn_area(
         }
         // CCArea::AddObject (0x0068BF90) queues the area's ENTER only where the area has it enabled (`IsEventTypeEnabled`
         // 0x006800F0, tested at 0x0068C06F, the jump to SetCurrent past the queueing).
-        if kind == 8 && world.0.get(area_object).is_some_and(|a| a.disabled_events.contains(&kind)) {
+        if kind == 8
+            && world
+                .0
+                .get(area_object)
+                .is_some_and(|a| a.disabled_events.contains(&kind))
+        {
             continue;
         }
         let mut e = paragon_core::EventData::new(kind);
