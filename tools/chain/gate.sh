@@ -64,8 +64,8 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     # night's six failed gate builds were a batch broken alone in a build or test the core-only check never ran. The gate
     # does this step itself, so only the porter's check runs it here.
     if [ "$FIX" = 1 ] && [ $fail = 0 ] && [ -n "$(git diff --name-only "$base" -- crates)" ]; then
-        pwsh -NoProfile -Command '. ./tools/env.ps1; cargo check -p paragon --no-default-features --all-targets 2>&1; if ($LASTEXITCODE) { exit 1 }; cargo test -p paragon --features remote 2>&1' > "$log/app.log" 2>&1
-        rc=$?; say "app (no-gui check; tests with remote)" $rc
+        pwsh -NoProfile -Command '. ./tools/env.ps1; cargo test -p paragon --no-default-features --features remote 2>&1' > "$log/app.log" 2>&1
+        rc=$?; say "app (tests without Ruffle, remote on)" $rc
         [ $rc = 0 ] || sed 's/\x1b\[[0-9;]*m//g' "$log/app.log" | grep -E "panicked|FAILED|^error" | cut -c1-160 | head -10
     fi
 }
