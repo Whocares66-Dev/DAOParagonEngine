@@ -12,7 +12,7 @@
 //! project group's property getter (its slot 5, `CContentBank_FMOD::GetGroupProperty` 0x005C2290), not a registration.
 //! Projects come in by `LoadProject` 0x005BA220 (`SyncProjects` 0x005BB040, a conversation's start) and go by `UnloadProject`
 //! 0x005B8630 (`SyncProjects`, a creature's destruction, a conversation's end), taking their bags with them.
-//! INFERRED: which projects the manager holds is not told us by the host, so a set's bags here are never let go, and every
+//! INFERRED: 0x005B89AF, which projects the manager holds is not told us by the host, so a set's bags here are never let go, and every
 //! set counts as loaded.
 
 use std::collections::HashMap;

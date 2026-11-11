@@ -618,7 +618,7 @@ mod tests {
             |w: &World, target, point, facing| aim_wait_failure(w, shooter, target, point, facing, || true, |_| true);
         assert_eq!(failure(&world, target, None, 0.0), None);
         assert_eq!(failure(&world, target, None, std::f32::consts::PI), Some(crate::FAILED));
-        // No such object: the point, or with none the origin (`GetVector` 0x00A59F10's zero vector), seen here by the stand-in.
+        // No such object: the point, or with none the origin (`GetVector` 0x00A59F10's zero vector), which the stand-in sees.
         let gone = crate::OBJECT_INVALID;
         assert_eq!(failure(&world, gone, None, 0.0), None);
         assert_eq!(failure(&world, gone, None, std::f32::consts::PI), Some(crate::FAILED));

@@ -117,8 +117,7 @@ pub struct TutorialControl {
     /// The training step the control waits on (+0x88; 0 for none), the event type it waits for (+0x9C) and the one event
     /// (+0xA0, by identity; None for any) that counts. 0 from the constructor (0x006939E0); no `TutorialControl` function but the
     /// constructor (0x00693A7A, 0x00693A97, 0x00693A9D) and its copy (0x00693D9D) stores them, so who sets them is outside the
-    /// class (INFERRED:
-    /// the training tutorials of the script).
+    /// class (INFERRED: 0x00693A7A, the training tutorials of the script).
     pub waiting: Option<Waiting>,
     /// A consume asked the game unpaused (`SetPaused(0)`, [`Self::consume_in`]'s answer): the host's to do, and to clear.
     pub unpause: bool,

@@ -636,7 +636,7 @@ impl World {
         if let Some(o) = self.get_mut(object) {
             o.previous = Some(done.clone());
         }
-        // EndShared (0x00746900) calls CCCreature::ResumeLookAt (0x006A0040) itself, at 0x00746A88, for a creature, after ReleaseLookAtAndProjectiles.
+        // EndShared (0x00746900) calls CCCreature::ResumeLookAt (0x006A0040) itself, at 0x00746A88, for a creature, after ReleaseLookAtAndProjectiles (the creature's virtual 0x006A53D0, `ClearByte_0x250`, which clears the byte +0x24C and does that resume, is another way to it).
         self.commands_ended.push(object);
         self.twitch_resets.push(object);
         if drops_walk(done.kind, status)
