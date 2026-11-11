@@ -30,6 +30,14 @@ class Numbers(unittest.TestCase):
     def test_a_bare_decimal_is_flagged(self):
         self.assertEqual(kinds("82"), ["NUMBER"])
 
+    def test_a_build_script_and_tools_are_not_judged(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "p.diff")
+            with open(p, "w", encoding="utf-8", newline="\n") as f:
+                f.write((PATCH % "82").replace("crates/x/src/lib.rs", "crates/x/build.rs"))
+                f.write((PATCH % "82").replace("crates/x/src/lib.rs", "tools/x/src/main.rs"))
+            self.assertEqual([k for _, _, k, _ in lint.lint(p, ghidra=False)], [])
+
     def test_the_same_number_in_hex_is_flagged(self):
         self.assertEqual(kinds("0x52"), ["NUMBER"])
 

@@ -20,6 +20,7 @@ Flags, on added lines of .rs files:
 - TABLE: a const or static whose name has a table's row or column as a word (ROW, COLUMN, GDA, 2DA, ADD_BEHAVIOUR)
   with a literal value: the game reads those from data, whatever address is cited above. A table's id (TABLE_X) is
   the exe's own immediate and is not flagged, nor is "ARROW" a row.
+Build scripts (build.rs) and tools/ are not ported code and are not judged at all.
 Test code (#[cfg(test)] modules, tests.rs, tests/) is skipped for NUMBER and TABLE, not for GUESS. Each flag prints
 file:line, the kind and the line. The lint cannot prove a port right; it catches the known shortcuts.
 """
@@ -49,6 +50,14 @@ TABLE = re.compile(r"\b(const|static)\s+([A-Z0-9_]*_)?(ROWS?|COLUMNS?|GDA|2DA|AD
 ITEM = re.compile(r"^\s*(pub(\([\w:]+\))?\s+)?(const|static)\s+\w+\s*:")
 
 
+def not_game_code(path):
+    """A build script (build.rs) or a tool (tools/): the project's own machinery, not a port of the game. Its numbers and
+    words are Paragon's, so the rules for ported code don't judge it (the user: "Why the fuck is the build script being
+    subject to the same criteria as porting?")."""
+    p = path.replace("\\", "/")
+    return p.endswith("/build.rs") or p == "build.rs" or p.startswith("tools/")
+
+
 def files(patch, all_ext=False):
     """(file, line, added, text, comment lines above, in test code) for each new-side line of the patch."""
     cur, line, comments, in_test = None, 0, [], False
@@ -64,6 +73,8 @@ def files(patch, all_ext=False):
             line = int(m.group(1)) - 1 if m else 0
             continue
         if cur is None or (not all_ext and not cur.endswith(".rs")) or raw.startswith(("-", "diff ", "index ", "--- ")):
+            continue
+        if not_game_code(cur):
             continue
         line += 1
         text = raw[1:] if raw[:1] in "+ " else raw
