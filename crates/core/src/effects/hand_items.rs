@@ -122,7 +122,7 @@ pub(crate) fn set_stealth_enabled(world: &mut crate::world::World, creature: u32
 /// update tries again. The model and its physics object are the host's, which core does not hold, so core clears the byte for
 /// every creature outside the party.
 // INFERRED: core clears the byte at once for a creature outside the party; the exe requires the creature's model, with its
-// physics object, first, and till then keeps the byte set and runs ApplyShownInRoomFlag again each update.
+// physics object (the test at 0x006BC48A), and till then keeps the byte set and runs ApplyShownInRoomFlag again each update.
 pub(crate) fn refresh_hand_item_stealth(f: &mut Functions<'_>, creature: u32) {
     let Some(o) = f.world.get(creature) else { return };
     if !o.creature.timers.stealth_dirty {
