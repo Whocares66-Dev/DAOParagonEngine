@@ -5886,6 +5886,7 @@ gog,decision,note
 0x005feb00,replaced,CCModule::RunEventScripts: vm/events.rs dispatch runs the module's script; the add-ins' extra scripts are not run yet (add-ins last)
 0x005ff010,replaced,"CCModule::ReadScriptVariablesFromCifs: daolib-sys Campaign.variables, DAOLib's campaign reader"
 0x005ff100,replaced,"CCModule::ReadRimTreesFromCifs: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005ff580,left,"CCModule::GetObjectIdByTag: the 64-character truncation and the sorted-index lower bound agree with a linear case-insensitive scan for the shipped data (tags under 64 characters, no waypoints sharing a tag with different case); duplicate-tag order is not observable with the shipped areas."
 0x005ff740,replaced,"CCModule::ReleaseResources: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x005ff7a0,replaced,"Gff4::BlockRef::ReadVector3ById: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x005ff850,replaced,"CCModule::EventHandler: vm/events.rs dispatch (kind 1 runs the script situation, else the module's scripts)"
@@ -6846,6 +6847,7 @@ gog,decision,note
 0x0062f800,not-needed,"SmartData::Attribute<CCCreature*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0062f820,not-needed,Telemetry.
 0x0062f9d0,not-needed,"ForScript_GETPARTYSIZE (command 398): no script.ldf declaration, so no compiled script can call it; it counts the party vector at +0x238."
+0x0062fb40,left,"The ForceInventoryRefreshMessage sent after the removal (0x0062FCE0) has no counterpart: the inventory's item list is rebuilt from the party's backpack on every sync while a screen shows it (crates/paragon/src/ui/gui.rs, tree.backpack_items), so nothing waits for the message."
 0x00630040,replaced,The GUI side: the app's interface tree.
 0x006300b0,replaced,The GUI side: the app's interface tree.
 0x006303c0,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
@@ -6940,6 +6942,7 @@ gog,decision,note
 0x00636850,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006379b0,replaced,"Save serialization: DAOLib reads, JSON writes."
 0x00637d50,replaced,"Save serialization: DAOLib reads, JSON writes."
+0x006389f0,left,"CCParty::MoveGroupTo: a mover with no follower slot (-1) or one past slot 10 gets no order in group_move, where the exe's SlotLocation still places it; the player selects only party members (at most 4 active), so no mover reaches it."
 0x00639530,replaced,"Messages::RegisterText<HideAlertMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x006395f0,replaced,"Messages::RegisterText<HideUberAlertMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x006396b0,not-needed,CCParty::RegisterHandler_SelectNextCharacterMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
@@ -7112,7 +7115,9 @@ gog,decision,note
 0x006489a0,replaced,"SaveGame::CreateFile: the .das writer; JSON by default, core's savegame::Write for the original format."
 0x00648b10,not-needed,"World::HitResult::HitResult: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00648b30,replaced,World::CurrentScene: The current area's physics scene handle: the world's one collision scene (movement/ground.rs) answers rays.
+0x00648bd0,left,World::CollectRayHits: whether PhysX 2.8's raycastAllShapes culls back faces is a SDK property the game's code does not show; Paragon's single-sided sound and cursor rays stay INFERRED (#169) until the SDK is read.
 0x00648fc0,replaced,"World::RaycastObjectIds: Ray test returning object ids: ground.rs's ray query and the cursor classifier (input/controls.rs, 0x00648B70) give the objects a ray meets."
+0x006490b0,left,"World::SweepCapsuleNearest: the start-overlap answer depends on PhysX 2.8's SweepCapsule initial-overlap output, not read; the shim's NaN test over all axes cannot differ for finite hits. Open: read the SDK behaviour first."
 0x00649990,not-needed,ClientAIMaster::DiscardDelayedPayload: deletes a kind-1 delayed event's script state when the client queue drops it (ClientAIMaster::Update 0x0064A3FA); Rust drops the payload.
 0x00649a40,not-needed,"ClientAIMaster::~ClientAIMaster: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00649b30,not-needed,"ClientAIMaster::ClientAIMaster: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
@@ -7348,6 +7353,8 @@ gog,decision,note
 0x0067cba0,replaced,CCArea::DeleteListedObjects: an area's objects are destroyed with it by World::destroy
 0x0067cc00,replaced,CCArea::GetFirstObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
 0x0067cc80,replaced,CCArea::GetNextObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
+0x0067cd00,left,"CCArea::FindObjectIndexByX: the NaN direction and the inclusive-bound probing differ only for an x that is NaN or an object missing from the list; no shipped area has either, and a found object gives the same index."
+0x0067cfa0,left,"CCArea::IsSegmentClearExceptMover: OPEN, not left: the flag-1 ray (mask 0x2011124, ends lifted 0.500001) for GetSafeLocation's reachable test and FanSearch needs the fan search itself ported with IsLocationSafe's ray (walkgrid.rs fan_search tests IsFree alone); WalkGrid::sight stays the stand-in until then."
 0x0067d0f0,replaced,CCArea::RemoveFromCreatureTree: combat/perception.rs rebuilds the creature trees every frame
 0x0067d110,replaced,CCArea::StopVfxByKey: hides a pooled visual by its owner key; the host stops the effect whose key (the slot's serial) is gone (render/vfx/start.rs).
 0x0067d3b0,not-needed,"CCArea::RegisterHandler_OnMinimapScaleChangedMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
@@ -7366,6 +7373,7 @@ gog,decision,note
 0x0067f420,replaced,CCArea::AddWaitingObjects: world/area.rs places the placeables then the creatures of the area as it loads
 0x0067f5c0,not-needed,CCArea::SetFocusObject: sets the render scene's focus object
 0x0067f5f0,replaced,CCArea::DestroyOwnedObjects: an area's owned objects are destroyed with it by World::destroy
+0x0067f660,left,"CCArea::ResortObjectByX: differs only for a dangling id next to the moved object, a stale list the shipped game never builds."
 0x0067f960,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067f9e0,not-needed,CCArea::RegisterMessageHandlers: registers the area's message handlers (the engine's message dispatch is Bevy messages)
 0x0067fb20,replaced,CCArea::DestroyMobileObject: World::destroy removes the object from its area
@@ -7379,10 +7387,13 @@ gog,decision,note
 0x00681f50,replaced,CCArea::ReadSavedAreaMap: the saved explored map is read by DAOLib's save reader and kept as interface/panels/fog.rs
 0x00682020,replaced,CCArea::UpdateTriggersAtListener: audio/music.rs and audio/ambience.rs enter and leave the regions as the listener crosses them
 0x006823f0,replaced,CCArea::AddToStaticObjectList: an area's objects are the world's objects of that area (in_index)
+0x00682420,left,"CCArea::AddToMobileObjectList: the join-order list is derived from ids in Paragon. OPEN, not left: GetCreaturesInAOE's order follows it once a creature has changed area; needs per-area lists kept at add and remove time."
+0x00682450,left,"CCArea::AddToObjectLists: as 0x00682420, the same per-area join-order lists (OPEN)."
 0x006825e0,replaced,CCModule::GetLinkAreaMiniMaps: interface/functions.rs LinkAreaMiniMaps keeps the pairs in interface.minimap_links
 0x00683380,replaced,CCArea::ReadPlaceableList: DAOLib's reader gives the placeables (AreaObject) and world/area.rs places them
 0x00684760,replaced,CCArea::DestroyContents: an area's unload (world/level.rs unload) frees what the area made
 0x00685a60,not-needed,CCArea::AllocCreatureTreeNode: allocates a node of the creature KD tree from a pool
+0x00685d20,left,CCArea::BuildCreatureTreeNode: the tie order differs only where every creature of a subtree shares a coordinate on the split axis; the perception walk's announce order there is a rare edge.
 0x00685e50,replaced,"CCArea::PlacePooledVfx: the area's pool of reusable visuals exists to avoid making them again; Bevy spawns and despawns the marker entity (render/vfx/start.rs, the slot's serial the key)."
 0x00686080,replaced,"Map<std::wstring,float>::Map: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x00686490,not-needed,CCArea::BuildSaveTemplate: declares the area's save template (DAOLib's save writer owns the schema)
@@ -7416,6 +7427,7 @@ gog,decision,note
 0x0068a5b0,not-needed,"NamedHashMap::NamedHashMap_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0068a7e0,not-needed,CCArea::~CCArea: object construction or destruction plumbing; Rust values own their fields
 0x0068bf70,not-needed,CCArea scalar deleting destructor: object construction or destruction plumbing; Rust values own their fields
+0x0068bf90,left,"CCArea::AddObject: every arrival in Paragon builds its area through spawn_area, which queues ENTER once for the controlled creature, and the disabled-set gate is applied at delivery (events.rs), so the shipped transitions see the engine's ENTER; the per-add SetCurrent(true) and RoomAt/SetRoom steps have no state Paragon reads. A SetLocation add outside a transition is not a shipped path."
 0x0068c120,not-needed,"RoomDoorMap::RoomDoorMap_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0068c1e0,not-needed,"CCArea::CCArea_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0068ca40,not-needed,CCArea::CloneArea: copy of the engine structure (the shared character stage's clone)
@@ -8932,6 +8944,8 @@ gog,decision,note
 0x0071dde0,not-needed,CCCreatureStats::SaveSchema_Fields: DAOLib reads the save
 0x0071de50,not-needed,CCCreatureStats::SaveSchema: DAOLib reads the save
 0x0071e1d0,not-needed,RefreshQueuedAbilities: feeds the quickbar ready flags
+0x0071eac0,left,"On the item paths (party/item_abilities.rs add_ability) the type gate (GetAbilityType != 0, 0x0071EB07) is not asked and the ability is taken as type 4: every shipped .uti AbilityID is -1, 200000 or an abi_base AbilityType 4 row (ghilana, 1275 templates). The add's ApplyPassive (0x0071EC8C) and animation tree count (0x0071EBD8 on) are taken by the creature's next sync_passives: no type-4 row has a Passive_ID, and their GUIType 14 has no BlendTree."
+0x0071ef00,left,"For an item ability taken as a whole (party/item_abilities.rs remove_ability) the cooldown's Remove (0x0071EFB7) and DetachInstanceCooldown (0x0071F0E8) are not copied: the cooling entry stays readable by Find until it runs out, as world/creature.rs's RemoveAbility says, so the kept cooldown is what scripts see. The passive and tree count-down are sync_passives' (no type-4 row has a Passive_ID or a BlendTree)."
 0x0071f520,replaced,"CCCreatureStats::LoadFromTemplate: sets the stats' defaults, class, starting package, ability lists and perception class and range from a creature template; the template is read through DAOLib's typed view into ObjectTemplate (area.rs: abilities, perception_class) and the spawn applies it."
 0x0071f6c0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x0071f760,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
@@ -9806,6 +9820,7 @@ gog,decision,note
 0x0073d520,replaced,CCArea::GetGroundHeight: ground height is movement/walkgrid.rs
 0x0073d710,not-needed,CCArea::VisitCreatures_NoOp: empty visitor
 0x0073de50,replaced,CCArea::GetGridCellSize: the grid's cell size is movement/walkgrid.rs
+0x0073f0e0,left,"CCArea::ObjectsNearCreature: the one caller (0x0073F230, DAOLib PATHFINDING.md) passes param_3 = 0, so the party-only mode is never used; the entry flags #2 stand in for the tree's (bit0 is IsDead, as creature_dead; bit2's vslot 0x6C is unread, INFERRED #169); the radius is the caller's per_space + 1.0 as near() computes."
 0x0073f5c0,replaced,"Inventory::SameKey: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
 0x0073f5e0,replaced,"Inventory::GetItemByIndex: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
 0x0073f640,replaced,"Inventory::CanRemove: True for a plot item or copper, else the location's CanRemove, which is true for any item (no override of 0x007612B0): the exe never refuses a removal here, nor does items/inventory.rs."
@@ -10099,6 +10114,7 @@ gog,decision,note
 0x0075f520,replaced,"PlotManager::GetFlagJournalText: PlotFlagData::journal of the plot's flag (the host's plot reader), looked up in plots.rs."
 0x00760250,not-needed,ForScript_ShowAllCodexEntries: a debug command that sets every codex plot's flags; no shipped script calls it (interface/functions.rs's list says so).
 0x007607f0,not-needed,PartyFollow::PartyFollow: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+0x00760980,left,"PartyFollow::ShouldMove: its test that an IsInParty follower's state is ACTIVE or LOCKEDACTIVE (0x00760B32-0x00760B70) is not made: core's active members are those of that state, the hero included (AddToPool 0x0063A020 enters it in the follower map by its state), so the test always holds."
 0x00761170,not-needed,"ItemLocation::ItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x00761190,not-needed,"ItemLocation::~ItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x007611e0,replaced,ItemLocation::CanRemoveChecked: The base location's test is item != null (the flag 0x100 passes it at once); items/inventory.rs can_add holds the flag test (NO_WRAPPER_CHECK) and removal never refuses.
@@ -11697,6 +11713,7 @@ gog,decision,note
 0x007c7cb0,not-needed,MapObject::SaveTemplate: declares the map object's save template
 0x007c81f0,not-needed,"MapObject::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c89f0,not-needed,MapObject::MapObject: object construction or destruction plumbing; Rust values own their fields
+0x007c9580,left,MapExploredGrid::Init: a degenerate area rectangle (width or height 0 or negative) does not occur in the shipped areas' map data.
 0x007c9680,replaced,"MapExploredGrid::GetBits: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
 0x007c9840,replaced,"MinimapRenderOperation::Execute: the render thread's stamp of one explored cell's brush into the mask target (BeginMaskRender, StampBrush, EndMaskRender); core's Grid::mask (interface/panels/fog.rs) adds every cell's brush into one 256 by 256 image."
 0x007c9870,not-needed,IGameRenderOperation::`scalar deleting destructor': Destructor or deleting-destructor thunk: Rust drops it.
@@ -11900,6 +11917,7 @@ gog,decision,note
 0x007e8b30,not-needed,Allocates a projectile cache entry; the M2DA reads need none.
 0x007e8ba0,not-needed,C++ destructor: Rust drops the value. (ProjectileCache::ProjectileEntry::~ProjectileEntry)
 0x007e8bf0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ProjectileCache::ProjectileEntry::`scalar deleting destructor')
+0x007e8c10,left,"CProjectile::SweepCollision: the owner, caster and width differences (#1, #3, #4) are unreachable: Paragon models script projectiles only, which have no owner or caster (-1) and width 0; #2 (a ray against creature shapes, not a cylinder) waits for creature physics shapes in the script world (#169 INFERRED stays)."
 0x007e9840,not-needed,"Stub::FreeBuffer_0xC: Entry point, folded stub or thunk."
 0x007e9860,replaced,render/vfx/playing.rs: the VisualEffect component's fields and spawn_visual
 0x007e9910,replaced,"render/vfx/playing.rs: the phase machine's start (phase, time and weight reset in spawn_visual and next_phase)"
@@ -12717,6 +12735,7 @@ gog,decision,note
 0x0082deb0,replaced,"PhysX 5: PxScene::raycast (PxHitFlag, PxQueryFilterData/PxQueryFilterCallback); Collision::cast (dl_collision_cast; PxGeometryQuery::raycast in Raycast), collision.rs, native/physx_queries.cpp"
 0x0082e1c0,replaced,"PhysX 5: PxScene::raycast (PxHitFlag, PxQueryFilterData/PxQueryFilterCallback); Collision::cast (dl_collision_cast; PxGeometryQuery::raycast in Raycast), collision.rs, native/physx_queries.cpp"
 0x0082e620,replaced,"PhysX 5: PxScene::raycast (PxHitFlag, PxQueryFilterData/PxQueryFilterCallback); Collision::cast (dl_collision_cast; PxGeometryQuery::raycast in Raycast), collision.rs, native/physx_queries.cpp"
+0x0082e830,left,"Physics::PhysicsScene::RaycastAllRay: the hit order is PhysX's own and its traversal is SDK code, not the game's; callers that take the first hit (RoomAt) keep the nearest-first order (INFERRED #169). The reach is unbounded in the cursor ray now (ground.rs REACH)."
 0x0082f0d0,replaced,"PhysX 5: PxScene::overlap (PxSphereGeometry/PxCapsuleGeometry/PxBoxGeometry, PxOverlapCallback); Collision::overlaps_capsule / prop_trigger_overlaps, collision.rs; Overlaps(Geometry, Geometry), native/physx_queries.cpp"
 0x0082fa20,replaced,"PhysX 5: PxScene::sweep (PxCapsuleGeometry/PxBoxGeometry, PxSweepCallback); Collision::sweep_first / sweep_capsule / sweep_static, collision.rs (PxGeometryQuery::sweep in Cast), native/physx_queries.cpp"
 0x0082ff70,not-needed,"NxStream over a growable buffer for cooking and loading the SDK's blobs; PhysX 5: PxOutputStream/PxInputStream (PxDefaultMemoryOutputStream); Mesh::Mesh cooks in memory with PxCreateTriangleMesh, native/physx_queries.cpp"
