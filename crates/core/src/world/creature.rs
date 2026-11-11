@@ -411,6 +411,9 @@ fn area_by_x(world: &crate::World, area: u32) -> Vec<u32> {
 }
 
 impl Functions<'_> {
+    /// The body of script command 433 (GetNearestObject) and of 127, 434 and 435 (GetNearestObjectByHostility,
+    /// GetNearestObjectToLocation, GetNearestObjectByTag), which share its handler 0x00671510.
+    ///
     /// The GetNearestObject* search (ScriptBackend::GetNearestObjects 0x006849C0 and its filter
     /// 0x0067FEC0; lib-agent-2's reading, 2026-10-18, lib-agent-2-nearest.md): the objects of the
     /// source's area, nearest first by squared 3-D distance from `at`, as many as asked (0 or
@@ -521,7 +524,6 @@ impl Functions<'_> {
             .map(|(_, id)| Value::Object(id))
             .collect()
     }
-
 
     /// The banner of an ability given (`Notifications::AddUberAbilityAlert` 0x006291C0): only when the ability's GUI record
     /// (`GuiAbilityRecords::Find` 0x0062C730: here an abi_base row) exists and its GUIType (+0x1B8) is not 12; the record's
