@@ -281,10 +281,13 @@ enum CastPhase {
     /// `World::finished`), and its step's head ends it (`paragon_core::end_finished_command`, at its turn in the world pass after
     /// the frame's drain), as every command's end is; the use waits here for that end, with the cast-end clip still to
     /// hand back to the pause (`Abilities::ended`'s `until`).
-    /// Inferred: the creature's next step is taken as the next frame. The AIMaster's time slice (DAOLib
-    /// dev/TURN_BASED.md:209, per-AI-level budgets) can leave a creature un-updated for a frame, which is not modelled.
-    /// Inferred: that the finished sub-action is taken off the list by 0x00745240 and 0x0073C810 (called where
-    /// RunCurrentCommand takes a 1), from their place in the runner; neither is read.
+    /// The creature's next step is its next turn in the world pass: the AIMaster's time slice (DAOLib dev/TURN_BASED.md:209,
+    /// per-AI-level budgets; `paragon_core::ai_slice`, `World_Update` 0x0064B010) can leave a creature un-updated for a
+    /// frame, and `world_pass` runs each creature's step only at the turn the slice gives it.
+    /// The finished sub-action is taken off the list by `CurrentActionQueue::RemoveSubAction` (0x00745240, the call at
+    /// 0x0073CC65: every node of the command id off the list at +0xC) and its record let go by `SubActionPool::Release`
+    /// (0x0073C810, the call at 0x0073CC7A), both in `RunCurrentCommand` (0x0073CB60) right after the handler's answer when
+    /// that is not 0 (or the command was cleared meanwhile, -2); a 1 then goes on to the next sub-action.
     Done {
         keep: Option<(f32, AnimationNodeIndex)>,
     },
@@ -388,8 +391,9 @@ impl Caster<'_> {
     }
 
     /// `0x007A4F90` with its overlay clear, as the use's sub-action 8 calls it: weapons not as asked get sub-action 48, whose
-    /// clip's length is answered; weapons as asked only have the combat trees set to match. Inferred: the check of the
-    /// creature's +0x588 record before those trees change (unread) is taken as passing.
+    /// clip's length is answered; weapons as asked only have the combat trees set to match. Nothing else is checked before
+    /// the trees change: the function (read whole) tests the mode (0 returns), then `WeaponsDrawn` against the wanted state
+    /// (0x007A4FDD), and for weapons as asked the combat flag +0xB29 and the weapon set record being none (0x007A5099).
     fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool, now: f32) -> Option<f32> {
         let (was, fighting) = world.get(object).map_or((drawn, false), |o| {
             (
@@ -1198,9 +1202,9 @@ impl Abilities<'_> {
             return self.aimed(object, state, body, aim, aim_length);
         }
         // With CastAnim 0 the impact is raised at once only when the step's flag 1 is set, that is `Flags` & 1 clear
-        // (0x007A7440; DAOLib 5996ac5 dev/ABILITIES.md). Inferred: an aimed ability (`Flags` & 1) whose caster has no Aim
-        // clip (the hero, timed without clips) comes here and gets the instant impact anyway, as the stand-in for its
-        // shot's own impact, which the exe raises from the shot's clips.
+        // (0x007A7440, data flag 1 clear at 0x007A76AB: DAOLib 5996ac5 dev/ABILITIES.md). An aimed ability (`Flags` & 1) raises
+        // none there in the exe, its shot's clips do (`0x007A4DD0`); a caster with no Aim clip (the hero, timed without clips)
+        // comes here and gets the instant impact, which is this host's stand-in for the shot's own.
         let clip = (state.row.cast_anim > 0).then(|| body.clip(state.row.cast_anim));
         // The impact comes from the cast animation's own event (0x007A7440, DAOLib dev/ABILITIES.md): a body whose
         // animation set has no such clip plays nothing, so the use ends at once with the cost paid and no impact,
@@ -1260,7 +1264,10 @@ impl Abilities<'_> {
         // creature's own trees, a missing node counting -1 s (`cast_command_seconds`); the arcane horror's Cast Area has
         // no Cast Area end, so its area casts end at 1.01 s, not at its 2.27 s clip's end (#213; DAOLib 26f1d38). A time
         // of 0 or less leaves no time (0x007A1AE0, signed), so sub-action 37 reaches its phase switch in the run that
-        // played the clip; that a cast then ends at its next step, its impact not raised if not yet due, is inferred.
+        // played the clip: `SubAction::RemainingMs` (0x007A1AE0, called at 0x007A464E) answers 0 for a duration of 0 or less, and
+        // with its phase 0 and no TransitionTo asked the step answers 1 (0x007A4390). The cast then ends at its next step, and
+        // the end resets the cast record (`Commands::EndShared` 0x00746900, `CastRecord::Reset` at 0x00746ABF), so an impact
+        // not yet due finds the record's ability 0 and raises nothing (`RaiseAbilityImpact` 0x006AF488).
         let loaded = |r: i32| body.clip(r).map(|(_, length)| length);
         let timed = matches!(clip, Some(Some(_)))
             .then(|| {
@@ -1297,8 +1304,9 @@ impl Abilities<'_> {
     /// "Activating with an animation queues a Wait" has the other length, the single clip). Each clip is the creature's
     /// own (`InstallData::animation_length`, 0x00A5F7A0). None where the tree has no clip of its own for the row (core's
     /// lookup then falls back to the pause, which is not a cast).
-    /// The clip is looked up in the weapon set's tree first, then in apr_base's (#304; the order between the two for a
-    /// row both have is not read, as for the swings and casts level.rs loads: inferred, #169). With the clip's ability
+    /// The clip is looked up in the animation set's trees in the list's order (`AnimBase::GetNodeById` 0x00A5E390 walks the
+    /// tree names from index 0 and takes the first node found; the weapon set's tree is in the list, `own_cast_clip`), then
+    /// in apr_base's (#304). With the clip's ability
     /// impacts (event 7), each raised in its turn (`CCCreature::OnAnimationEvent` 0x006C0BF0's case 7 ->
     /// `RaiseAbilityImpact` 0x006AF430): Assault's `sw_tal_aslt` has four, at 0.60, 1.23, 1.80 and 2.43 s, vanilla's
     /// four ABILITY_CAST_IMPACTs at those times with nHit 1 to 4 (Eluvian, #304).
@@ -1512,8 +1520,9 @@ impl Abilities<'_> {
         if state.row.cast_anim > 0 {
             // A cast clip's impact is its animation's (its event 7, or event 9 with no projectile: 0x006B6F60 goes to
             // 0x006AF430(0)), raised from the cast record SetAbilityResult filled, `nHit` from 1; none when the record
-            // is empty (ABILITIES.md, ANIMATION.md "Impact timing"). [inferred: the cast's event 7 string is not
-            // carried here, so the impact has no int 3, as 0x006AF430(0)'s]
+            // is empty (ABILITIES.md, ANIMATION.md "Impact timing"). The impact has no int 3 here: int 3 is set only when the
+            // record's event string is not empty (0x006AF53D), which only an event 7 assigns (`OnAnimationEvent` 0x006C0C63)
+            // and `CastRecord::Reset` (0x00695420) empties; no event 7 has run on this path, as 0x006AF430(0)'s.
             let data = InstallData::new(self.install, self.talks);
             let raised = paragon_core::animation_impact(&mut self.world.0, Some(&data), object, "");
             self.say(format!(
@@ -1641,8 +1650,10 @@ pub(super) fn abilities_frame(
             continue;
         }
         if arrived || stop.is_some() {
-            // It lands where it stopped, else at the target's feet (inferred: the impact's point; a stop's other object is not
-            // taken as the target, +0x4C0, and the attack record's result 5 is an attack's alone).
+            // It lands where it stopped, else at the target's feet: the impact's vector 0 is the projectile's own position
+            // (`QueueAbilityCastImpact` 0x007E71C0 from `RaiseImpact` 0x007E89F0, called by `Arrive` 0x007E90B0 at 0x007E961E),
+            // its target the cast record's (+4); what a stop hit (+0x4C0, 0x007E9170) only drives `StickInTarget`, and the
+            // attack record's result 5 (0x007E94A9) is an attack's alone (`RaiseAttackImpact`).
             let point = stop.map_or(aim - Vec3::Z * PROJECTILE_HEIGHT, |s| Vec3::from_array(s.stuck));
             let health = current_of(&abilities.world.0, p.target, 7);
             paragon_core::cast_impact_with(

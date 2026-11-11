@@ -262,14 +262,6 @@ unknown,crates/paragon/src/render/vfx/emitter.rs,The splat's colour multiplier (
 0x005DA500,crates/paragon/src/save/savegame.rs,"its actors are the world's objects, all replaced). Its movie ends",seed
 0x005D7FC0,crates/paragon/src/save/saving.rs,"the picture is the world without the interface, taken here in the frame the save begins, before the scene is",seed
 0x0051B97D,crates/paragon/src/scripting.rs,[I]: character creation's,seed
-0x007A7440,crates/paragon/src/scripting/abilities.rs,an aimed ability (`Flags` & 1) whose caster has no Aim,seed
-0x007A1AE0,crates/paragon/src/scripting/abilities.rs,"played the clip; that a cast then ends at its next step, its impact not raised if not yet due, is inferred.",seed
-0x00745240,crates/paragon/src/scripting/abilities.rs,that the finished sub-action is taken off the list by 0x00745240 and 0x0073C810 (called where,seed
-0x006AF430,crates/paragon/src/scripting/abilities.rs,the cast's event 7 string is not,seed
-0x007A4F90,crates/paragon/src/scripting/abilities.rs,the check of the,seed
-0x00745240,crates/paragon/src/scripting/abilities.rs,the creature's next step is taken as the next frame. The AIMaster's time slice (DAOLib,seed
-0x007E9170,crates/paragon/src/scripting/abilities.rs,the impact's point; a stop's other object is not,seed
-0x006C0BF0,crates/paragon/src/scripting/abilities.rs,With the clip's ability,seed
 0x00A630E0,crates/paragon/src/scripting/approach.rs,"0x00A630E0's flags +0x75/+0x76 read as ""moving"").",seed
 0x00AFF63C,crates/paragon/src/scripting/attack.rs,a melee,seed
 0x007A9BD0,crates/paragon/src/scripting/commands.rs,a move to an object's update (sub-action 52's 0x007A9BD0 also calls 0x007A9130; the,seed
@@ -287,16 +279,6 @@ unknown,crates/paragon/src/render/vfx/emitter.rs,The splat's colour multiplier (
 0x006A56B0,crates/paragon/src/scripting/performer.rs,"a direct one, and an ability's, is",seed
 0x006170B0,crates/paragon/src/scripting/performer.rs,and it only orders the queues).,seed
 unknown,crates/paragon/src/scripting/performer.rs,any other end goes back to the pause. Whether it ended.,seed
-0x00694E70,crates/paragon/src/scripting/performer.rs,as `own_cast_clip`'s).,seed
-0x006A56B0,crates/paragon/src/scripting/performer.rs,"as the sub-action 0x88/0x89's own record is unread). The set's effect is `TreeSet::apply`, which also says when",seed
-0x00A6BE10,crates/paragon/src/scripting/performer.rs,"dropped, the motion idle, the start or stop clip let go (`held`, `stop_row`) and the clip's root motion ended. Inferred",seed
-0x00A6B750,crates/paragon/src/scripting/performer.rs,from the reconciled reading); a play,seed
-0x006A56B0,crates/paragon/src/scripting/performer.rs,inferred).,seed
-0x0073C7B0,crates/paragon/src/scripting/performer.rs,"or its own attack command is in its Swing sub-action (1: `0x0073C7B0`), aimed at this attacker, with a",seed
-0x00745EAF,crates/paragon/src/scripting/performer.rs,that the command then ends FAILED (what the answer 0 does to a command is unread).,seed
-0x00745F3D,crates/paragon/src/scripting/performer.rs,the,seed
-0x006ABA40,crates/paragon/src/scripting/performer.rs,the engine sets +0x13C where its animation set,seed
-0x00694E70,crates/paragon/src/scripting/performer.rs,"the pool's order; the humanoid's own trees have no clip for the monster's grab rows, which",seed
 0x006B9330,crates/paragon/src/scripting/performer/effects.rs,"that moment, the end clip needs the tree to the end].",seed
 0x006957A0,crates/paragon/src/scripting/performer/effects.rs,"the root motion's place starts at the holder's (its Reset is unread), the clip's translation scale",seed
 0x006F5750,crates/paragon/src/scripting/plots.rs,"the plot map's order, here [`all`]'s; the sort makes the codex's own order whatever it is.",seed

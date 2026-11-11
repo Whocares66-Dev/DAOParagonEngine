@@ -444,3 +444,32 @@ fn is_combat_humanoid_finds_the_name_with_its_case_0x0069f0d2() {
     assert!(!named("Combat_Humanoid").is_combat_humanoid());
     assert!(!named("").is_combat_humanoid());
 }
+
+/// A mode's blend tree as `Engine_SetModalAbilityGUI` (0x0071DA90) queues it: the play-animation command's data int 1 is the
+/// `ApplyAnimationTree` kind (`QueuePlayAnimation` 0x0073D150, then sub-action 5, 0x007A2110): 2 for the off change's row 0x89
+/// (0x0071DC07), `quiet == 0` for the on change's row 0x88 (0x0071DC78), so a script's switch-on puts the tree first (1) and a
+/// save load's (quiet) last (0).
+#[test]
+fn set_modal_ability_gui_0x0071da90_queues_the_kind_of_its_blend_tree() {
+    use paragon_core::BlendTreeChange;
+    use paragon_core::animation::trees::{APPLY_FIRST, REMOVE};
+    let mut w = World::default();
+    let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+    let change = |on, quiet| BlendTreeChange {
+        tree: "mode".into(),
+        on,
+        queued: false,
+        quiet,
+    };
+    w.get_mut(c).unwrap().creature.blend_tree_changes =
+        vec![change(true, false), change(true, true), change(false, false)];
+    let due = paragon_core::performing::due_blend_tree_changes(w.get_mut(c).unwrap());
+    assert_eq!(
+        due,
+        [
+            ("mode".to_owned(), APPLY_FIRST),
+            ("mode".to_owned(), APPLY),
+            ("mode".to_owned(), REMOVE)
+        ]
+    );
+}

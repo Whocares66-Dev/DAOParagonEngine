@@ -61,6 +61,12 @@ pub const PATH_ACTION_REQUIRED: i32 = -9;
 /// script.ldf's `COMMAND_SUCCESSFUL`, `COMMAND_FAILED_COMMAND_CLEARED`.
 pub const SUCCESSFUL: i32 = 1;
 pub const CLEARED: i32 = -2;
+/// What a command ends with when its start handler answered 0 and queued no sub-action (a deathblow's refused start,
+/// `Commands::DeathblowStart` 0x00745E10 at 0x00745EAF and 0x00745F3D): `CSCommandHandler::Start` (0x00742DA0) marks the command
+/// current and returns the handler's answer, which `StartNextCommand` (0x0073C7D0) drops; the command then has no sub-action
+/// (+0x14 == 0), `RunCurrentCommand` (0x0073CB60) answers 1 and the next step's head ends it with `ClearCurrentCommand(1, 1, 1, 0)`
+/// (`CCObject::StepCommands` 0x0073D320 at 0x0073D377): COMMAND_SUCCESSFUL, not a failure.
+pub const START_REFUSED_END: i32 = SUCCESSFUL;
 
 /// A place: its area, its position in the game's axes, its facing.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

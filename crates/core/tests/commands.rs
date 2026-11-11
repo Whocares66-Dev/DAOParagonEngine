@@ -284,3 +284,48 @@ fn set_cooldown_0x0071d630_stores_a_negative_time_as_0() {
     call(&mut w, hero, 194, &[O(hero), I(7), F(-3.0), S("".into())]);
     assert_eq!(call(&mut w, hero, 195, &[O(hero), I(7), S("".into())]), [F(0.0)]);
 }
+
+/// `CCCreature::PlayMissEvadeReaction` (0x006AAE20) counts the attacker's waiting commands (the list at +0x2CC, size +0x2D4,
+/// 0x006AAEC6): `StartNextCommand` (0x0073C7D0) pops the head into the command under way, so an attacker mid-attack with nothing
+/// queued after it counts 0 and the idle target may evade; one more queued behind it counts 1 and the target may not.
+#[test]
+fn play_miss_evade_reaction_0x006aae20_counts_only_the_waiting_commands() {
+    use paragon_core::performing::{evade_allowed, waiting_commands};
+    let (mut w, area) = world();
+    let attacker = creature(&mut w, area, 0, [0.0; 3]);
+    let attack = || CommandData {
+        kind: ATTACK,
+        ..CommandData::default()
+    };
+    w.add_command(attacker, attack());
+    assert_eq!(waiting_commands(&w, attacker), 1);
+    w.start_next(attacker);
+    assert!(w.get(attacker).unwrap().current.is_some());
+    assert_eq!(waiting_commands(&w, attacker), 0);
+    assert!(evade_allowed(None, waiting_commands(&w, attacker), false));
+    w.add_command(attacker, attack());
+    assert!(!evade_allowed(None, waiting_commands(&w, attacker), false));
+}
+
+/// `Commands::DeathblowStart` (0x00745E10) answers 0 at 0x00745EAF and 0x00745F3D with no sub-action queued; `StartNextCommand`
+/// (0x0073C7D0) drops the answer and the command, left current with nothing to run, ends in success at the next step's head
+/// (`StepCommands` 0x0073D320, `ClearCurrentCommand(1, 1, 1, 0)`): finished, its COMMAND_COMPLETE not sent before that.
+#[test]
+fn deathblow_start_0x00745e10_refused_ends_as_a_finished_success() {
+    use paragon_core::START_REFUSED_END;
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    w.add_command(
+        c,
+        CommandData {
+            kind: paragon_core::DEATHBLOW,
+            ..CommandData::default()
+        },
+    );
+    w.start_next(c);
+    events(&mut w);
+    w.complete(c, START_REFUSED_END);
+    assert!(w.finished(c));
+    assert!(w.get(c).unwrap().current.is_some());
+    assert!(completions(&mut w, c).is_empty());
+}

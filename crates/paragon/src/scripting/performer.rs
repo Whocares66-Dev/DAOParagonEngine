@@ -8,7 +8,7 @@ use super::abilities::{CASTS, MISSING_NODE_MS, cast_events};
 use super::attack::{ATTACK_SWING, AttackState, Body, CombatAnimTable, SwingEvents};
 use super::install_data::InstallData;
 use super::route::Searching;
-use super::{FAILED, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
+use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
 use crate::creature::clipset::{ClipSet, PAUSE_ROW};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -159,8 +159,10 @@ pub struct Performer {
     /// The interact command (type 37) under way: its reposition and sync animation (`interact`).
     pub(super) interact: Option<super::interact::Interacting>,
     /// The row of the animation last played (the animation controller's current animation, AnimBase +0x13C, which the
-    /// look-at's resume reads), and the main node it was seen on. Inferred: the engine sets +0x13C where its animation set
-    /// plays a row; here it is the last main animation that is one of the clips loaded for a row.
+    /// look-at's resume reads), and the main node it was seen on. The engine sets +0x13C in `AnimBase::SetCurrentAnimation`
+    /// (0x00A5FCC0, `GetPlayingAnimation` 0x006956B0 reads it), which `CCObject::PlayOnAnimBase` (0x006958F0) calls for a
+    /// row played and the movement controller for its own; here it is taken from the pose: the last main animation that is
+    /// one of the clips loaded for a row.
     last_row: Option<i32>,
     last_node: Option<AnimationNodeIndex>,
 }
@@ -554,8 +556,8 @@ pub(super) fn additive_animations(
 
 /// The target's evade on a miss (lib-agent-2, anim2hit 3 and cbt-ev, 0x006AAE20): the attacker's swing clip reached its event 2 with
 /// the blow a miss. The gate (cbt-ev, "Q3", read at 0x006AAE9E to 0x006AAF4E), after the clip and facing: the target is
-/// idle (no command) and the attacker's own queue is empty (its count includes the command under way, so an attacker mid-attack
-/// never finds it so: inferred); or its own attack command is in its Swing sub-action (1: `0x0073C7B0`), aimed at this attacker, with a
+/// idle (no command) and the attacker's own queue is empty (`paragon_core::performing::waiting_commands`: the command under way is
+/// not in it); or its own attack command is in its Swing sub-action (1: `0x0073C7B0`), aimed at this attacker, with a
 /// melee weapon, and both its hands' results still 0 or 3 (no result yet, or a miss). Never while it walks up (sub-actions 4, 50, 39),
 /// turns or uses an ability. The event's own hand's record must be a miss (the "Left" event the off hand's: a dual wielder's hit
 /// and miss can be evaded on the miss), and the attacker must have the target in striking reach (`0x006A3DC0`, measured now).
@@ -575,10 +577,7 @@ pub(super) fn evade(
         let Some(from) = world.0.get(attacker).map(|o| Vec2::new(o.position[0], o.position[1])) else {
             continue;
         };
-        let attacker_queue = world
-            .0
-            .get(attacker)
-            .map_or(0, |o| o.commands.len() + usize::from(o.current.is_some()));
+        let attacker_queue = paragon_core::performing::waiting_commands(&world.0, attacker);
         for (object, mut performer, walker) in &mut creatures {
             if object.0 != target || world.0.creature_dead(target) || world.0.update_held(target) {
                 continue;
@@ -704,7 +703,8 @@ pub(super) fn deathblow(
             .then_some((1, wield));
         // The start's first gate (0x00745EAF: ForScript_IsHumanoid 0x006A25A0 on the attacker, else the handler answers 0 and
         // does nothing): the attacker's apr_base CombatModelTree has "combat_humanoid". It holds for every row, a script's
-        // included. Inferred: that the command then ends FAILED (what the answer 0 does to a command is unread).
+        // included. The answer 0 is dropped by `StartNextCommand` (0x0073C7D0) and the command, with no sub-action, ends in
+        // success at the next step's head (`paragon_core::START_REFUSED_END`, `StepCommands` 0x0073D320).
         let attacker_look = creatures.iter().find(|c| c.0.0 == attacker).map(|c| c.7.appearance);
         let humanoid = {
             let row = world
@@ -719,7 +719,7 @@ pub(super) fn deathblow(
             paragon_core::combat_humanoid_look(&functions, row)
         };
         if !humanoid {
-            world.0.complete(attacker, FAILED);
+            world.0.complete(attacker, paragon_core::START_REFUSED_END);
             info!(
                 "{now:.2} s: object {attacker}'s deathblow on {target} is refused: the attacker is no combat humanoid"
             );
@@ -748,9 +748,13 @@ pub(super) fn deathblow(
         } = choice;
         info!("{now:.2} s: object {attacker}'s deathblow row {row}, placement {placement}, victim {victim:?} ({why})");
         if row == paragon_core::DEATHBLOW_REFUSED {
-            // The weapon class test refused it (0x00745F3D): the handler answers 0 and has done nothing. Inferred: the
-            // command then ends FAILED.
-            world.0.complete(attacker, FAILED);
+            // The weapon class test refused it (0x00745F3D): the handler answers 0 and queues nothing, having already put the
+            // movement controller in state 0 (0x00745EC4) and removed the temporary trees (0x00745EF9); the command ends as
+            // the humanoid test's does.
+            if let Some(mut c) = creatures.iter_mut().find(|c| c.0.0 == attacker) {
+                state_zero(&mut c.1, &mut c.4);
+            }
+            world.0.complete(attacker, paragon_core::START_REFUSED_END);
             continue;
         }
         if let Some(victim) = victim {
@@ -876,9 +880,10 @@ pub(super) fn bound_to_cut(
 
 /// The movement controller to idle at once, with no clip left: `MovementController::HardStop` 0x00A63AF0 (`SetState(0)`, then
 /// `MovementAnimController::HardStop` 0x00A6BE10: `SetMode(1, 0)`, tree weights zeroed, leaf clips stopped). Here: the path
-/// dropped, the motion idle, the start or stop clip let go (`held`, `stop_row`) and the clip's root motion ended. Inferred
-/// (#169): that HardStop ends the root motion (the stopped leaf clip implies it), and that a creature's death does the same
-/// (what a death does to the controller is unread).
+/// dropped, the motion idle, the start or stop clip let go (`held`, `stop_row`) and the clip's root motion ended: `SetMode(1, 0)`
+/// enters idle, `OnEnterIdleMode` (0x00A6B6C0) calls `ClearTransition` (0x00A6B6ED), which resets the root motion
+/// (`RootMotion::Reset` 0x00A65CF0, at 0x00A6A2D2) where its held clip is the controller's transition clip. A creature's death
+/// does the same: `SEffectsHolder_OnDeath` (0x006B3620) calls `MovementController::HardStop` at 0x006B363B.
 pub(crate) fn hard_stop(
     commands: &mut Commands,
     entity: Entity,
@@ -920,11 +925,11 @@ fn tree_has(install: &daolib_sys::Index, tree: &str, row: i32) -> bool {
 /// What the script world asked of a creature's animation set, in order: the trees its abilities hold, its wielded items's and
 /// its weapon set's (`creature.tree_orders`, as `ApplyAnimationTree` 0x006B5B30 is called by `AddAbility`, `RemoveAbility`,
 /// `OnItemEquipped` and `OnItemUnequipped`), the moves `UpdateWeaponTrees` 0x006A56B0 makes at a draw and a sheathe, and the blend
-/// trees its sustained modes asked for (`creature.blend_tree_changes`, `paragon_core::BlendTreeChange`: on is kind 0, off kind 2;
-/// inferred, #169, as the sub-action 0x88/0x89's own record is unread). The set's effect is `TreeSet::apply`, which also says when
-/// the removed tree was the playing clip's: that clip is played again (kind 2's tail, `CCCreature::Play` at speed 1.0, blend
-/// -2.0), the same row if it loops, else the pause, by a [`PlayRow`] (the playing row taken as the last the performer began,
-/// inferred).
+/// trees its sustained modes asked for (`creature.blend_tree_changes`, `paragon_core::BlendTreeChange`: on is kind 1 or 0, off kind
+/// 2, as the play-animation command of row 0x88 or 0x89 carries them, `due_blend_tree_changes`). The set's effect is
+/// `TreeSet::apply`, which also says when the removed tree was the playing clip's: that clip is played again (kind 2's tail,
+/// `CCCreature::Play` at speed 1.0, blend -2.0), the same row if it loops, else the pause, by a [`PlayRow`] (the playing row is
+/// `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read at the head of kind 2: [`Performer::current_row`]).
 ///
 /// The exe queues a play-animation sub-action when a mode's change is queued, which runs after the commands before it, so a queued
 /// change waits here until the creature has no command under way or queued (inferred, #169); a direct one, and an ability's, is
@@ -944,10 +949,7 @@ pub(super) fn apply_mode_trees(
         orders.extend(
             paragon_core::performing::due_blend_tree_changes(o)
                 .into_iter()
-                .map(|(name, on)| TreeOrder::Apply {
-                    kind: if on { APPLY_TREE } else { REMOVE_TREE },
-                    name,
-                }),
+                .map(|(name, kind)| TreeOrder::Apply { kind, name }),
         );
         for order in orders {
             let replay = match (order, install.as_deref(), tree) {
@@ -977,8 +979,6 @@ pub(super) fn apply_mode_trees(
     }
     paragon_core::performing::drop_undrawn_blend_trees(&mut world.0, &drawn);
 }
-
-use paragon_core::animation::trees::{APPLY as APPLY_TREE, REMOVE as REMOVE_TREE};
 
 /// `ApplyAnimationTree`'s kind and name applied to the performer's set, the row to play again.
 fn apply_tree(
@@ -1618,7 +1618,8 @@ pub(super) const TRANSITION_BLEND: Duration = Duration::from_nanos(333_333_333);
 /// The movement tree's blend (rate 4.0, 0.25 s: animmove, MovementAnimController's [+0x50] = the float at 0x00ADEF1C), for its
 /// cycles and the pause it goes back to. The controller sets it entering idle from the modes 2, 4, 8 and 0x10 (the byte table at
 /// 0x00A6B700, read in the exe: 0 at those, 1 at the others; 0x00A6B6C0), entering a start from 1, 4, 8 and 0x10 (the table at
-/// 0x00A6B750; 0x00A6B710), and entering motion from 1, 4 and 8 (0x00A6A865, inferred from the reconciled reading); a play
+/// 0x00A6B750; 0x00A6B710), and entering motion from 1, 4 and 8 (`OnEnterMotionMode` 0x00A6A830: the compares at 0x00A6A865 to
+/// 0x00A6A872 and the float's store at 0x00A6A87A); a play
 /// through the pause from the tree's own weights is not a mode change.
 pub(crate) const MOVE_BLEND: Duration = Duration::from_millis(250);
 
@@ -2128,9 +2129,10 @@ pub(super) fn fetch_clips(
 use paragon_core::performing::Tree;
 
 /// The file a row's clip is read from, and whether it is the effect creator's override tree's: the creator's tree is
-/// searched first [inferred: the pool's order; the humanoid's own trees have no clip for the monster's grab rows, which
-/// the override tree holds], then the weapon set's tree as HasAnimation asks each tree of the creature's set (0x00694E70;
-/// the order between the two for a row both have is inferred, #169, as `own_cast_clip`'s).
+/// searched first (the tree is loaded with `ApplyAnimationTree` kind 1, which moves it to position 0 of the creature's tree list:
+/// `AnimBase::MoveTreeToPosition` 0x00A60810 called at 0x006B5CB4; the humanoid's own trees have no clip for the monster's grab
+/// rows, which the override tree holds), then the creature's own trees in the list's order (`HasAnimation` 0x00694E70 and
+/// `AnimBase::GetNodeById` 0x00A5E390 take the first tree from index 0 that has the row, as `own_cast_clip`'s).
 /// `AnimBase::ClipEventsEntry::GetEventTimeMs` (0x00A38780) of the clip `file`: the first event of this id in whole
 /// milliseconds, none where the clip has none or no events file (`paragon_core::animation::event_time_ms`).
 pub(crate) fn clip_event_ms(install: &daolib_sys::Index, file: &str, id: u32) -> Option<i32> {

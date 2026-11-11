@@ -427,10 +427,10 @@ impl SwingPick {
 }
 
 /// The target's evade on a miss (lib-agent-2, anim2hit 3 and cbt-ev, 0x006AAE20): the gate (cbt-ev, "Q3", read at 0x006AAE9E to
-/// 0x006AAF4E), after the clip and facing: the target is idle (no command) and the attacker's own queue is empty (its count includes
-/// the command under way, so an attacker mid-attack never finds it so: inferred); or its own attack command is in its Swing
-/// sub-action (1: `0x0073C7B0`), aimed at this attacker, with a melee weapon, and both its hands' results still 0 or 3 (no result
-/// yet, or a miss), which is `swinging_at_attacker`. Never while it walks up (sub-actions 4, 50, 39), turns or uses an ability.
+/// 0x006AAF4E), after the clip and facing: the target is idle (no command) and the attacker's own queue is empty
+/// ([`waiting_commands`]: the command under way is not in it); or its own attack command is in its Swing sub-action (1:
+/// `0x0073C7B0`), aimed at this attacker, with a melee weapon, and both its hands' results still 0 or 3 (no result yet, or a
+/// miss), which is `swinging_at_attacker`. Never while it walks up (sub-actions 4, 50, 39), turns or uses an ability.
 /// `current` is the kind of the target's command under way.
 pub fn evade_allowed(current: Option<i32>, attacker_queue: usize, swinging_at_attacker: bool) -> bool {
     match current {
@@ -438,6 +438,13 @@ pub fn evade_allowed(current: Option<i32>, attacker_queue: usize, swinging_at_at
         Some(kind) if kind == ATTACK => swinging_at_attacker,
         Some(_) => false,
     }
+}
+
+/// The attacker's queue as `PlayMissEvadeReaction` counts it (0x006AAEC6: `Stub::GetDword_0x8` of the list at +0x2CC, the size
+/// at +0x2D4): the commands waiting. `StartNextCommand` (0x0073C7D0) pops the head into the command under way, so that one is
+/// not in the count, and an attacker mid-attack with nothing queued after it counts 0.
+pub fn waiting_commands(world: &World, object: u32) -> usize {
+    world.get(object).map_or(0, |o| o.commands.len())
 }
 
 /// The target must face the attacker within 30 degrees (0x006AAE20): the target's facing in the walker's radians, both places
@@ -876,12 +883,16 @@ pub fn scene_fade_needs_write(alpha: f32, last: Option<f32>) -> bool {
     !(alpha >= 1.0 && last.is_none() || last == Some(alpha))
 }
 
-/// The blend trees a creature's sustained modes asked for (`BlendTreeChange`), those due now, as `(tree, on)` in order: a mode's
-/// tree is put on its creature in slot 2 (`ApplyAnimationTree(creature, 2, tree, 0)` 0x006B5B30), and taken off with it. The
+/// The blend trees a creature's sustained modes asked for (`BlendTreeChange`), those due now, as `(tree, kind)` in order, the
+/// kind the `ApplyAnimationTree` (0x006B5B30) kind: the play-animation command a mode's change queues (`Engine_SetModalAbilityGUI`
+/// 0x0071DA90 through `QueuePlayAnimation` 0x0073D150) carries the kind as its data int 1, 2 for the off change's row 0x89
+/// (0x0071DC07) and `quiet == 0` for the on change's row 0x88 (0x0071DC78: 1 puts the tree first in the creature's list, 0, a
+/// quiet one's, last); `PlayAnimationStart` (0x00744870) hands it to sub-action 5 (0x007A2110), which applies it. A direct
+/// switch-off is kind 2 (`ApplyAnimationTree(creature, 2, tree, 0)`, 0x006B9970's tail). The
 /// exe queues a play-animation sub-action (0x88 on, 0x89 off) when the change is queued, which runs after the commands before
 /// it, so a queued change waits until the creature has no command under way or queued (inferred, #169: the sub-action's
 /// own record is unread), with the changes after it; a direct one is applied at once.
-pub fn due_blend_tree_changes(o: &mut Object) -> Vec<(String, bool)> {
+pub fn due_blend_tree_changes(o: &mut Object) -> Vec<(String, i32)> {
     if o.creature.blend_tree_changes.is_empty() {
         return Vec::new();
     }
@@ -894,7 +905,12 @@ pub fn due_blend_tree_changes(o: &mut Object) -> Vec<(String, bool)> {
             o.creature.blend_tree_changes.push(change);
             break;
         }
-        due.push((change.tree, change.on));
+        let kind = match (change.on, change.quiet) {
+            (false, _) => crate::animation::trees::REMOVE,
+            (true, true) => crate::animation::trees::APPLY,
+            (true, false) => crate::animation::trees::APPLY_FIRST,
+        };
+        due.push((change.tree, kind));
     }
     o.creature.blend_tree_changes.extend(changes);
     due
