@@ -555,7 +555,7 @@ fn is_controlled_is_the_one_controlled_creatures_id_0x006a7d30() {
     let (mut w, area) = world();
     let hero = w.hero();
     let other = creature(&mut w, area, 0, [0.0; 3]);
-    paragon_core::select(&mut w, hero, false);
+    paragon_core::select(&mut Functions::new(&mut w), hero, false);
     let is_controlled = |w: &paragon_core::World, id: u32| id == paragon_core::controlled(w);
     assert!(is_controlled(&w, hero));
     assert!(!is_controlled(&w, other));
