@@ -286,11 +286,24 @@ fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
 }
 
 /// Whether a creature has the party's per-member data (`CCCreatureStats`+0x1B4: its quickbars, and what IsAbilityAvailable
-/// asks for): made when it joins the pool (0x0071CCD0 from `CCParty` 0x0063A020, DAOLib dev/script_commands/inventory.md
-/// and stats.md), and kept after, as its quickbars here (whether leaving the pool deletes it was not read).
+/// asks for): the party data is the quickbars here, made by [`ensure_party_data`] where a creature joins the pool and
+/// dropped where it leaves ([`crate::party::item_abilities::on_leave_pool`]), so a creature in the pool without it is
+/// one whose join did not run (a test's).
 pub(crate) fn has_party_data(world: &crate::world::World, o: u32) -> bool {
-    world.get(o).is_some_and(|c| c.kind == ObjectType::Creature)
-        && (world.interface.quickbars.contains_key(&o) || crate::party::in_pool(world, o))
+    world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && world.interface.quickbars.contains_key(&o)
+}
+
+/// `CCCreatureStats::EnsurePartyData` (0x0071CCD0, the CALL in `CCParty::AddToPool` at 0x0063A11C): a creature with no
+/// party data is given it, the constructor's (0x0062E4D0, [`Quickbar::default`]: dirty, so the first rebuild runs); one
+/// that has it (the pointer at +0x1B4 not null, 0x0071CD0C) is left as it is. Nothing for anything but a creature. The
+/// instances the exe seeds from the creature's four ability lists (`AddOrUpdateInstance`, 0x0062D760) are not a list
+/// here: a creature's own ability has its instance whatever the bars did ([`Quickbar::has_instance`]), and the item
+/// abilities' are made by the rebuild; the heroic definitions it loads (`LoadHeroicDefinitions`, 0x007966D0) are the
+/// stats' (`World::heroic`).
+pub(crate) fn ensure_party_data(world: &mut crate::world::World, o: u32) {
+    if world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
+        world.interface.quickbars.entry(o).or_default();
+    }
 }
 
 /// SetQuickslot's rule (CCCreatureStats 0x0071F230), the script command's (748, 0x0066B690, which passes no template), the
@@ -521,5 +534,25 @@ mod tests {
             "another item's slot is not this item's"
         );
         assert!(!bar.has_quickslot_for(9, ""), "the other bar is not the current one");
+    }
+
+    /// `CCCreatureStats::EnsurePartyData` 0x0071CCD0: a creature joining the pool has party data made (0x0071CD0C: none yet),
+    /// one that has it keeps what it holds; a creature outside the pool has none, so `IsAbilityAvailable` and
+    /// `SetAutoLevelUp` see none; a thing that is no creature gets none.
+    #[test]
+    fn ensure_party_data_0x0071ccd0_makes_it_once_and_only_at_the_join() {
+        let mut w = crate::World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let chest = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        assert!(!has_party_data(&w, c), "in no pool: none");
+        ensure_party_data(&mut w, chest);
+        assert!(!has_party_data(&w, chest));
+        ensure_party_data(&mut w, c);
+        assert!(has_party_data(&w, c));
+        w.interface.quickbars.get_mut(&c).unwrap().current = 3;
+        ensure_party_data(&mut w, c);
+        assert_eq!(w.interface.quickbars[&c].current, 3, "present already: left as it is");
+        assert!(has_party_data(&w, w.hero()), "the hero's join made its data");
     }
 }

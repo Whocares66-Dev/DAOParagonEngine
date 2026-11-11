@@ -20,7 +20,7 @@
 //! - `GetArea` 0x00695CD0: Object.area.
 //! - `ApplyScreenFade` 0x00695FE0: a camera shake in the exe (Camera::StartShake); core hands the host the shake (world.rs ApplyCameraShake).
 //! - `ReplayEffectAnimation` 0x006964D0: effects/animation.rs: the top effect's row, TransitionTo up to five times to a loop.
-//! - `MoveLinkedObjects` 0x006969F0: aoe.rs carry_attached.
+//! - `MoveLinkedObjects` 0x006969F0: aoe.rs move_linked_objects (every frame's diff, creatures_moved); the jump's carry is carry_attached.
 //! - `RunScriptWithEvent` 0x00697310: vm/events.rs dispatch: the event parked while the script runs.
 //! - `FindEventEntry` 0x00697350: World::listen/unlisten (a flat list in registration order).
 //! - `OnPositionChanged` 0x00697AE0: MoveLinkedObjects done; ResortObjectByX is CCArea's (the World batch); the model position is the host's.

@@ -101,8 +101,8 @@ pub fn place_party(
         .filter(|m| *m != hero && !members.contains(m))
         .collect();
     for m in rest {
+        world.set_area(m, area);
         if let Some(o) = world.get_mut(m) {
-            o.area = area;
             o.active = false;
         }
     }
@@ -129,8 +129,8 @@ pub fn place_party(
             spot = found;
             moved = true;
         }
+        world.set_area(member, area);
         if let Some(o) = world.get_mut(member) {
-            o.area = area;
             o.position = spot;
             o.set_facing(arrival.facing);
             o.commands.clear();

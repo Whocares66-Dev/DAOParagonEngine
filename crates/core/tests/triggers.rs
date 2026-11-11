@@ -86,6 +86,7 @@ fn kinds(w: &mut paragon_core::World, trigger: u32) -> Vec<i32> {
 /// the set is read at once and the ENTER and EXIT are queued, where a move undone before the frame would have raised none.
 #[test]
 fn set_position_refreshes_the_trigger_set_inside_the_call_0x006b610a() {
+    // `RefreshTriggerMembership` 0x006B2F70, called in place from the position set, a health change and a death.
     let (mut w, trigger, c) = plate([5.0, 0.0, 0.0]);
     // Away from it (the old set empty and nothing found, 0x006B301F): nothing raised.
     set_position(&mut w, c, 6.0);

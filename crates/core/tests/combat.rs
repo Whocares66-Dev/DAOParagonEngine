@@ -369,6 +369,36 @@ mod aoe {
         Functions::new(&mut w).carry_attached(owner);
         assert_eq!(w.get(aoe).unwrap().position, [10.0, 0.0, 0.0]);
     }
+
+    /// 0x007E5E90 `CCAreaOfEffectObject::GetCreaturesInside` walks the area's +0x680 list by index: the creatures in the
+    /// order they joined the area (0x00682420 pushes), not in id order; one that left and came back is last.
+    #[test]
+    fn get_creatures_inside_0x007e5e90_lists_in_the_order_the_creatures_joined_the_area() {
+        use paragon_core::Value;
+        let (mut w, area) = world();
+        let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, [0.0; 3]);
+        w.get_mut(aoe).unwrap().aoe = Some(AoeData { shape: b'S', radius: 3.0, ..AoeData::default() });
+        let first = creature(&mut w, area, 0, [0.0; 3]);
+        let second = creature(&mut w, area, 0, [0.0; 3]);
+        let elsewhere = w.add(ObjectType::Area, "", "", paragon_core::OBJECT_INVALID, [0.0; 3]);
+        w.set_area(first, elsewhere);
+        w.set_area(first, area);
+        for c in [first, second] {
+            paragon_core::enter_regions(&mut w, c, vec![aoe]);
+        }
+        let inside = super::common::call(&mut w, first, 337, &[Value::Object(aoe)]);
+        assert_eq!(inside, [Value::Array(0x43, vec![Value::Object(second), Value::Object(first)])]);
+    }
+
+    /// 0x006969F0 `CCObject::MoveLinkedObjects`, called by `OnPositionChanged` at 0x00697AE3 for any position change:
+    /// an attached area of effect follows a creature that walked, active or not, with no jump or area change.
+    #[test]
+    fn move_linked_objects_0x006969f0_carries_attached_with_every_position_change() {
+        let (mut w, owner, aoe) = owner_with_area_of_effect();
+        w.get_mut(owner).unwrap().active = false;
+        paragon_core::creatures_moved(&mut w);
+        assert_eq!(w.get(aoe).unwrap().position, [10.0, 0.0, 0.0]);
+    }
 }
 
 /// `EffectsManager::ApplyAreaOfEffect` (0x007A0230, 0x007A04BA): the effect's creator stays on the area of effect when no

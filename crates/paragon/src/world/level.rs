@@ -4421,14 +4421,22 @@ fn lod_masks(install: &Index, model: &str, files: Vec<(String, Vec<Entity>)>) ->
 /// their names' hashes: CRC-32 of the UTF-16 names; the female column where the appearance's byte +0x50 is 2, taken to
 /// be its gender [I]); 0.6 and 1.8 where the row lacks a cell (0x00748A40's presets).
 pub fn appearance_size(install: &Index, appearance: i32, gender: i32) -> f32 {
-    // 0x00748A40 presets 0.6 and 1.8 (0x3F19999A, 0x3FE66666; the defaults stay where the cell is not found, 0x00748A51); CRules::GetFloat leaves them where the cell is not found.
-    let number = |column: &str, default: f32| {
-        install
-            .table_number("apr_base.gda", appearance, column)
-            .map_or(default, |v| v as f32)
-    };
-    let radius = number("PerSpace", 0.6); // 0x00748A40: the preset 0x3F19999A
-    let height = number(if gender == 2 { "Height_F" } else { "Height" }, 1.8); // 0x00748A40: the preset 0x3FE66666
+    let number = |column: &str| install.table_number("apr_base.gda", appearance, column).ok().map(|v| v as f32);
+    size_from_apr_base(number("PerSpace"), number(if gender == 2 { "Height_F" } else { "Height" }))
+}
+
+/// The preset radius `CAppearance::SizeFromAprBase` (0x00748A40) starts with: the float 0x3F19999A (0.6), kept where its
+/// `CRules::GetFloat` finds no cell (the call at 0x00748A77, the preset stored at 0x00748A51).
+const PRESET_RADIUS: f32 = 0.6;
+/// The preset height of the same function: the float 0x3FE66666 (1.8), kept where its second `CRules::GetFloat`
+/// (the call at 0x00748AAA) finds no cell.
+const PRESET_HEIGHT: f32 = 1.8;
+
+/// `CAppearance::SizeFromAprBase`'s size from the two cells read (`None` where the row has none): the presets stand for a
+/// missing cell (0x00748A51, 0x00748AAA), a found one whatever it holds, 0 too; the diagonal of its radius and height as
+/// `SetRadius` (0x007484A0, CALL 0x00748AB9) and `SetHeight` (0x007484E0, CALL 0x00748AC8) keep it.
+fn size_from_apr_base(radius: Option<f32>, height: Option<f32>) -> f32 {
+    let (radius, height) = (radius.unwrap_or(PRESET_RADIUS), height.unwrap_or(PRESET_HEIGHT));
     ((2.0 * radius).powi(2) + height.powi(2)).sqrt()
 }
 
@@ -7848,5 +7856,19 @@ mod tattoo_tint_tests {
     #[test]
     fn an_empty_tint_slot_is_the_blocks_defaults_all_white() {
         assert_eq!(tattoo_colours(None), [Vec4::ONE; 4]);
+    }
+}
+
+#[cfg(test)]
+mod size_from_apr_base_tests {
+    use super::size_from_apr_base;
+
+    /// `CAppearance::SizeFromAprBase` 0x00748A40: a missing cell keeps its preset (0.6 and 1.8, 0x00748A51), a found one is
+    /// taken as it is, a 0 too (0x00748AAA).
+    #[test]
+    fn size_from_apr_base_0x00748a40_keeps_the_presets_only_for_missing_cells() {
+        assert!((size_from_apr_base(None, None) - (1.2f32 * 1.2 + 1.8 * 1.8).sqrt()).abs() < 1e-6);
+        assert!((size_from_apr_base(Some(0.0), Some(0.0))).abs() < 1e-6, "a found 0 is stored as it is");
+        assert!((size_from_apr_base(Some(0.5), None) - (1.0f32 + 1.8 * 1.8).sqrt()).abs() < 1e-6);
     }
 }

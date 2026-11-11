@@ -173,10 +173,12 @@ pub(crate) fn remove_ability(world: &mut World, creature: u32, ability: i32, tag
         return;
     }
     if how == Removal::Whole {
+        // `QueueAbilityAcquiredEvent(ability, -1, -1)` (CALL at 0x0071EF73), for a mode other than 2 (0x0071EF66).
         queue_ability_acquired_event(world, creature, ability, crate::vm::value::OBJECT_INVALID, LOST);
         if let Some(o) = world.get_mut(creature) {
             o.abilities.remove(&ability);
         }
+        // `CCParty::UpdateSurvival` for a creature in the party (`IsInParty`, tested at 0x0071EFF6).
         if crate::party::in_party(world, creature) {
             crate::combat::perception::refresh_survival(world, None);
         }

@@ -90,7 +90,7 @@ impl Functions<'_> {
             };
             running.last_id
         };
-        // The effect's constructor reads its row of effects.gda (`CGameEffect::ReadEffectRow` 0x00A650C0) only for a type of 12 and
+        // The effect's constructor reads its row of effects.gda (`CGameEffect::ReadEffectRow` 0x00A650C0, CALL at 0x00A6533E) only for a type of 12 and
         // up (`JL` at 0x00A650E2 skips the native types, 0 to 11): `Priority` into +0x38 (0x00A650F5), `Animation` into +0x34 and `Flags` into
         // +0x3C. A native type keeps the constructor's 0 and its handler sets what it sets (the paralysis's 0xFF and 998, the
         // death's animation and 999), so `GetEffectsFlags` and the engine's own refusals see the row's of a scripted effect

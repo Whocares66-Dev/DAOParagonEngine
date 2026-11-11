@@ -428,13 +428,19 @@ fn cycle_selection_0x00636cd0_wraps_to_the_controlled_creature_and_collapses_the
 }
 
 /// `CCParty::SetSelection` 0x006368F0 (0x00636B91): a changed selection resets the follow's catch-up, and the answer is 1
-/// only where the creature was found (0x00636A9F).
+/// only where the creature was found (0x00636A9F, set at 0x00636B1B, returned at 0x00636B9D); each change is counted for the
+/// host's music regions, which the old and the new creature's trigger loops (0x00636A1B, 0x00636B05) tell; the same
+/// selection again is not (0x0063697E returns 0).
 #[test]
 fn set_selection_0x006368f0_resets_the_catch_up_and_answers_for_a_found_creature() {
     let (mut w, members) = party_of(1, [0.0, -2.0, 0.0]);
     let hero = w.hero();
     w.party_state.catch_up.insert(members[0], 1.0);
+    let serial = w.party_state.selection_serial;
     assert!(paragon_core::set_selection(&mut w, members[0], false));
+    assert_eq!(w.party_state.selection_serial, serial + 1);
+    assert!(!paragon_core::set_selection(&mut w, members[0], false));
+    assert_eq!(w.party_state.selection_serial, serial + 1);
     assert!(w.party_state.catch_up.is_empty());
     assert!(
         !paragon_core::set_selection(&mut w, u32::MAX, false),
@@ -442,6 +448,41 @@ fn set_selection_0x006368f0_resets_the_catch_up_and_answers_for_a_found_creature
     );
     assert!(selection(&w).is_empty());
     let _ = hero;
+}
+
+/// `CCCreatureStats::EnsurePartyData` 0x0071CCD0 (the CALL in `AddToPool` at 0x0063A11C, the party data not there yet at
+/// 0x0071CD0C): a creature has party data once it has joined the pool and not before.
+#[test]
+fn ensure_party_data_0x0071cd0c_is_made_by_the_pool_join() {
+    let (mut w, area) = world();
+    let other = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    assert!(!w.interface.quickbars.contains_key(&other));
+    paragon_core::set_follower_state(&mut w, other, 1);
+    assert!(w.interface.quickbars.contains_key(&other));
+    assert!(w.interface.quickbars.contains_key(&w.hero()));
+}
+
+/// `CCPlayer::SetControlled` 0x0069D540 (CALL of `CCArea::SetCurrent` at 0x0069D5DC): when the controlled creature's area
+/// changes, every object of the new area (current) and of the old one is asked to update its AI level (slot 0xA4,
+/// `RequestAILevelUpdate`), so a bystander of the area left falls out of the lists and one of the area entered joins them.
+#[test]
+fn set_controlled_0x0069d540_updates_the_ai_levels_of_both_areas_when_the_area_changes() {
+    let (mut w, here) = world();
+    let there = w.add(paragon_core::ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+    let away = w.add(paragon_core::ObjectType::Area, "c", "c", w.module(), [0.0; 3]);
+    let hero = w.hero();
+    w.get_mut(hero).unwrap().area = away;
+    let first = creature(&mut w, here, 0, [0.0; 3]);
+    let near_first = creature(&mut w, here, 0, [5.0, 0.0, 0.0]);
+    let second = creature(&mut w, there, 0, [0.0; 3]);
+    let near_second = creature(&mut w, there, 0, [5.0, 0.0, 0.0]);
+    assert_eq!(paragon_core::ai_level(&w, near_first), -1);
+    paragon_core::set_selection(&mut w, first, false);
+    assert!(paragon_core::ai_level(&w, near_first) >= 1, "the area made current wakes its objects");
+    assert_eq!(paragon_core::ai_level(&w, near_second), -1);
+    paragon_core::set_selection(&mut w, second, false);
+    assert_eq!(paragon_core::ai_level(&w, near_first), -1, "the area left is asked too");
+    assert!(paragon_core::ai_level(&w, near_second) >= 1);
 }
 
 /// `GameModePartyPicker::HandleMessage_ClearPartyPickerMessage` (0x00767230) runs the unselect of slots 0 to 3 (0x00767284), and

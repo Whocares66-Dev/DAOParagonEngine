@@ -907,11 +907,15 @@ impl Functions<'_> {
                     // (0x0071F12C). The ability-acquired event is an item ability's alone (type 4), and the animation tree
                     // is counted down with the passive (`sync_passives`).
                     if held {
+                        // 0x00669AB0 calls RemoveAbility (0x0071EF00, at 0x00669BA2), which works the party's tracking out again
+                        // (`CCParty::UpdateSurvival`, 0x0071F002) only for a held ability, past the mode test (0x0071EF66: the
+                        // script's mode is 3) and only for a creature in the party (`IsInParty`, tested at 0x0071EFF6).
+                        if crate::party::in_party(self.world, o) {
+                            self.refresh_survival();
+                        }
                         crate::interface::quickbar::remove_quickslots_for(self.world, o, ability, None);
                         self.world.remove_queued_ability_commands(o, ability);
                     }
-                    // 0x00669AB0 calls RemoveAbility (0x0071EF00, at 0x00669BA2), which works it out again (0x0071F002).
-                    self.refresh_survival();
                 }
             }
             // GetItemInEquipSlot 0x00669C70: handler (DAOLib dev/script_commands)

@@ -410,6 +410,10 @@ pub struct Object {
     /// Its place in the tag index's order (`World::by_tag`): the world's registration count when
     /// it was added or last given a tag, the newest first among equal tags.
     pub registered: u64,
+    /// The order it joined its area in: the world's join count when it was added or last put in another area
+    /// (`CCArea::AddToMobileObjectList` 0x00682420 pushes a creature on the area's +0x680 list where it is not, so the
+    /// list is in this order). [`World::set_area`] gives it.
+    pub area_joined: u64,
     /// An area's area list, the campaign's group of areas it is built with (`World::by_tag`); empty
     /// for none known and for every other object.
     pub list: String,
@@ -962,6 +966,8 @@ pub struct World {
 
     /// How many tag registrations there have been (`Object::registered`).
     registrations: u64,
+    /// How many objects have joined an area (`Object::area_joined`).
+    area_joins: u64,
     /// The areas' creature pools (`CCArea` +0x1D0; pool.rs).
     pools: Vec<pool::AreaPool>,
     /// Whether an area's load has reached its step 5 (PRELOADEXIT delivered), where `CreatePoolCreatures` runs (0x006C9186).
@@ -1139,6 +1145,7 @@ impl Default for World {
             restored_destroys: HashMap::new(),
 
             registrations: 0,
+            area_joins: 0,
             pools: Vec::new(),
             pools_due: false,
             area_lists: HashMap::new(),
@@ -1207,6 +1214,7 @@ impl World {
             return OBJECT_INVALID;
         };
         self.registrations += 1;
+        self.area_joins += 1;
         let list = if kind == ObjectType::Area {
             self.list_named(resref)
                 .or_else(|| self.list_named(tag))
@@ -1229,6 +1237,7 @@ impl World {
                 deactivating: false,
                 finished: None,
                 registered: self.registrations,
+                area_joined: self.area_joins,
                 list,
                 script: String::new(),
                 locals: Locals::default(),
@@ -1532,6 +1541,19 @@ impl World {
     pub fn is_hero(&self, o: u32) -> bool {
         self.get(o)
             .is_some_and(|o| o.kind == ObjectType::Creature && o.state.get(CHAR_TYPE) == Some(&1))
+    }
+
+    /// An object put in `area`: where it is another one than it was in, it joins the new at the end of the area's list
+    /// (`CCArea::AddToMobileObjectList` 0x00682420, a push where the id is absent, called by `AddToObjectLists`
+    /// 0x00682450), so [`Object::area_joined`] is the next join's number; into the area it is in, nothing changes.
+    pub fn set_area(&mut self, object: u32, area: u32) {
+        let next = self.area_joins + 1;
+        let Some(o) = self.objects.get_mut(&object) else { return };
+        if o.area != area {
+            o.area = area;
+            o.area_joined = next;
+            self.area_joins = next;
+        }
     }
 
     /// An object's place or facing set by a script: kept for the host (`placed`).
@@ -2408,6 +2430,8 @@ impl World {
             // The player's own group, GROUP_PC (0): the template's GroupId, which `ReadFields` reads over the constructor's -1.
             h.state.insert("group", 0);
         }
+        // `CCPlayer::CreateHero` puts the hero in the pool (`AddToPool` 0x0063A020), which makes its party data (0x0063A11C).
+        crate::interface::quickbar::ensure_party_data(self, self.hero);
         self.hero
     }
 

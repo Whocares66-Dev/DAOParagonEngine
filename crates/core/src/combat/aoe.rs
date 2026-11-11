@@ -198,9 +198,9 @@ pub(crate) fn listed(world: &World, creature: u32, region: u32) -> bool {
 }
 
 /// GetCreaturesInAOE (337, `GetObjectsInAreaOrAOE` 0x00672CC0 → 0x007E5E60): the area's creatures (its +0x680 list)
-/// listed in the area of effect; none for an id that is not one. In id order: the list's own order is the order the
-/// creatures joined the area (0x00682450 adds a creature, type 6, 7 or 9, to it by 0x00682420, a push where absent; read),
-/// which the ids follow so long as no creature has changed area since it was made.
+/// listed in the area of effect; none for an id that is not one. In the list's own order, the order the creatures joined
+/// the area (`AddToObjectLists` 0x00682450 adds a creature, type 6, 7 or 9, to it by 0x00682420, a push where absent;
+/// the walk by index at 0x007E5E90, `GetCreaturesInside` 0x007E5E60): [`crate::Object::area_joined`].
 pub(crate) fn creatures_in(world: &World, aoe: u32) -> Vec<u32> {
     let Some(area) = world.get(aoe).filter(|o| o.aoe.is_some()).map(|o| o.area) else {
         return Vec::new();
@@ -210,7 +210,7 @@ pub(crate) fn creatures_in(world: &World, aoe: u32) -> Vec<u32> {
         .into_iter()
         .filter(|&c| world.get(c).is_some_and(|o| o.area == area) && listed(world, c, aoe))
         .collect();
-    ids.sort_unstable();
+    ids.sort_unstable_by_key(|&c| (world.get(c).map_or(0, |o| o.area_joined), c)); // 0x007E5E90: the list's order
     ids
 }
 
@@ -390,6 +390,40 @@ pub(crate) fn position_set(world: &mut World, object: u32) {
     }
 }
 
+/// `CCObject::SetPosition(aoe, at, false)` (0x00695540) of an area of effect: nothing where it stands at `at`
+/// already, else its position set and its own scan run with the centre it is at and the one it left (slot 31).
+fn set_aoe_position(world: &mut World, aoe: u32, at: [f32; 3]) {
+    if let Some(left) = world.get(aoe).map(|o| o.position).filter(|&p| p != at) {
+        if let Some(o) = world.get_mut(aoe) {
+            o.position = at;
+        }
+        scan_area_of_effect(world, aoe, Some(at), Some(left)); // the current centre and the one it left
+    }
+}
+
+/// `CCObject::MoveLinkedObjects` (0x006969F0), which `CCObject::OnPositionChanged` (0x00697AE0) calls first of all
+/// (CALL at 0x00697AE3) for every position change of an object (a creature's walking included, 0x006B5EF0 calls it
+/// through the base): each area of effect attached to `owner` (the exe's id vector at +0x10C, in attach order) is
+/// set to the owner's position (`SetPosition(linked, owner + 0x120, false)`, CALL 0x00696A4C). The attachment is the
+/// area of effect's `owner` link (the exe's list is derived from it, `RemoveAttachedObject` 0x006983D0), taken in id
+/// order: the attach order is not kept, and the order shows only in which of two scans of one centre runs first. The
+/// host reports a position by its frame's diff, as [`creatures_moved`] does for the regions: an owner that has not
+/// moved moves none of its area of effect, since `SetPosition` does nothing for a place it holds already.
+pub(crate) fn move_linked_objects(world: &mut World, owner: u32) {
+    let Some(at) = world.get(owner).map(|o| o.position) else {
+        return;
+    };
+    let mut attached: Vec<u32> = world
+        .ids()
+        .into_iter()
+        .filter(|&id| world.get(id).and_then(|o| o.aoe.as_ref()).is_some_and(|a| a.owner == owner))
+        .collect();
+    attached.sort_unstable();
+    for aoe in attached {
+        set_aoe_position(world, aoe, at); // CALL 0x00695540 at 0x00696A4C
+    }
+}
+
 /// The creatures' own crossings, each frame: [`enter_regions`] with [`regions_at`] for every creature. The engine diffs
 /// a creature's regions where its position changes (`SetPosition` 0x006B5EF0, every frame it moved), where it goes
 /// active or inactive (0x006B5D90), revives or dies (0x006BC4B0, slot 0x78 0x006B3620), joins or leaves an area or jumps
@@ -408,6 +442,8 @@ pub fn creatures_moved(world: &mut World) {
     // queues events, so none is made or lost in between.
     let candidates = region_candidates(world);
     for creature in creatures {
+        // OnPositionChanged's first act (0x00697AE3): the areas of effect attached go to the creature's place.
+        move_linked_objects(world, creature);
         let set = regions_among(world, creature, &candidates);
         let same = world.get(creature).is_some_and(|c| {
             c.creature.regions.len() == set.len() && set.iter().all(|r| c.creature.regions.contains(r))
@@ -811,8 +847,9 @@ impl Functions<'_> {
     /// (0x007E5D80): the creature's own listing of it taken off, EXIT now to those inside (0x007E5560), the area of
     /// effect set at the creature's position (`CCObject::SetPosition` 0x00695540, force 0: its own scan with the centre
     /// it left, slot 31, when it is not there already; its rectangle's corners stay where they were), the creature
-    /// listed in it again and one more scan. Walking does none of this: only an area change (a script's SetLocation
-    /// to another area, command 458) and a jump (the host's, `paragon::scripting`) come here. A creature that
+    /// listed in it again and one more scan. Walking does not come here (it is [`move_linked_objects`]'s, 0x006969F0:
+    /// the position only): an area change (a script's SetLocation to another area, command 458) and a jump (the
+    /// host's, `paragon::scripting`) do. A creature that
     /// holds none does nothing. The attached are taken in id order (the creature's +0xB98 order is that of attaching).
     pub fn carry_attached(&mut self, creature: u32) {
         let Some((area, at)) = self
@@ -852,12 +889,7 @@ impl Functions<'_> {
             }
             list_in(self.world, creature, aoe, false);
             self.exit_listed_inside(aoe);
-            if let Some(left) = self.world.get(aoe).map(|o| o.position).filter(|&p| p != at) {
-                if let Some(o) = self.world.get_mut(aoe) {
-                    o.position = at;
-                }
-                scan_area_of_effect(self.world, aoe, Some(at), Some(left)); // the current centre and the one it left
-            }
+            set_aoe_position(self.world, aoe, at);
             list_in(self.world, creature, aoe, true);
             scan_area_of_effect(self.world, aoe, None, None);
         }
@@ -1317,12 +1349,12 @@ mod tests {
         assert_eq!(log, printed(ENTER, OBJECT_INVALID, there, 0, aoe, true));
     }
 
-    /// An area of effect attached to a creature stays where it was when the creature walks (nothing in the exe moves it),
-    /// follows it when its location is set (a jump, a SetLocation to another area: `carry_attached`), is listed on the
+    /// An area of effect attached to a creature follows it when the creature walks (`MoveLinkedObjects` 0x006969F0, from
+    /// every position change) and when its location is set (a jump, a SetLocation to another area: `carry_attached`), is listed on the
     /// owner again and enters those at the new place; a loaded one without an owner is attached by the effect that
     /// names it, and one whose placing is pending is put in the owner's area.
     #[test]
-    fn an_area_of_effect_follows_its_owner_only_when_the_owner_is_placed() {
+    fn an_area_of_effect_follows_its_owner_when_the_owner_walks_and_is_placed() {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
@@ -1344,32 +1376,31 @@ mod tests {
         assert!(listed(&w, owner, aoe) && !listed(&w, near, aoe));
         crate::vm::events::dispatch(&mut w, &mut Table, None);
 
-        // Walking: it stays.
+        // Walking: it follows (`MoveLinkedObjects` 0x006969F0, from `OnPositionChanged` for every position change),
+        // entering the one near.
         walk(&mut w, owner, [10.0, 0.0, 0.0]);
-        frame(&mut w, 16);
-        assert_eq!(w.get(aoe).unwrap().position, [0.0; 3]);
+        let walked = frame(&mut w, 16);
+        assert_eq!(w.get(aoe).unwrap().position, [10.0, 0.0, 0.0]);
+        assert_eq!(walked, printed(ENTER, OBJECT_INVALID, near, 0, aoe, true));
 
-        // Placed there: it is put where the owner is, listed on it, entering the one near; the owner's own listing
-        // taken off and put back without a second ENTER.
+        // Placed there as well (a jump): it is where the owner is already, listed on it, the owner's own listing
+        // taken off and put back, and what stood inside leaves and enters again.
         {
             let mut scripts = Table;
             let mut f = Functions::new(&mut w);
             f.scripts = Some(&mut scripts);
             f.data = Some(&Persistent);
             f.carry_attached(owner);
-            assert!(f.log.is_empty());
+            // The jump's re-attaching (0x007E5D80) sends EXIT at once to those inside, the one near.
+            assert_eq!(f.log, printed(EXIT, OBJECT_INVALID, near, 0, aoe, false));
         }
         assert_eq!(w.get(aoe).unwrap().position, [10.0, 0.0, 0.0]);
         assert!(listed(&w, owner, aoe) && listed(&w, near, aoe));
         let entered = crate::vm::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
         let mut got: Vec<Vec<String>> = entered.chunks(6).map(<[String]>::to_vec).collect();
         got.sort();
-        let mut want = vec![
-            printed(ENTER, OBJECT_INVALID, near, 0, aoe, true),
-            printed(ENTER, OBJECT_INVALID, owner, 0, aoe, true),
-        ];
-        want.sort();
-        assert_eq!(got, want);
+        // The owner is listed on it again with no second ENTER; the one near enters again.
+        assert_eq!(got, vec![printed(ENTER, OBJECT_INVALID, near, 0, aoe, true)]);
 
         // Another area: the area of effect goes with it.
         w.get_mut(owner).unwrap().area = elsewhere;

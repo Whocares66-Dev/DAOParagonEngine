@@ -257,13 +257,24 @@ fn regions(
     listener: Res<Listener>,
     world: Res<ScriptWorld>,
     player: Query<&GlobalTransform, With<crate::movement::follow::Controlled>>,
+    mut seen: Local<u64>,
 ) {
+    // `CCParty::SetSelection` (0x006368F0) calls the slot 0x1E8 (leave, with 1) of each trigger the old first creature holds
+    // (0x00636A1B) and the slot 0x1E4 (enter, with 1) of each the new one does (0x00636B05); the music volumes among them
+    // act. The creature the selection now has is the world's, so its place is read there, whether the follow has marked it
+    // yet or not.
+    let w = &world.0;
+    let switched = std::mem::replace(&mut *seen, w.party_state.selection_serial) != w.party_state.selection_serial;
     if music.regions.is_empty() || !listener.placed {
         return;
     }
-    let at = player
-        .single()
-        .map_or(listener.at, |p| crate::audio::mixer::to_game(p.translation()));
+    let at = if let Some(c) = switched.then(|| w.get(paragon_core::controlled(w))).flatten() {
+        Vec3::from_array(c.position)
+    } else {
+        player
+            .single()
+            .map_or(listener.at, |p| crate::audio::mixer::to_game(p.translation()))
+    };
     let here = at.truncate();
     let now: HashSet<usize> = music
         .regions
@@ -272,8 +283,21 @@ fn regions(
         .filter(|(_, r)| inside(here, &r.outline))
         .map(|(i, _)| i)
         .collect();
-    let before = music.inside.clone();
+    let mut before = music.inside.clone();
     let mode = world.0.interface.game_mode;
+    if switched {
+        // The old creature's regions all leave (0x00636A1B), then the new one's all enter (0x00636B05), those they share
+        // too: the states are set in that order, the last winning.
+        let mut left: Vec<usize> = before.iter().copied().collect();
+        left.sort_unstable();
+        for i in left {
+            if let Some(o) = music.regions[i].trigger.leave(true, mode) {
+                info!("music: the selection left region {i}: state {} after {} s", o.state, o.delay_s);
+                music.state_change = Some((o.delay_s, o.state));
+            }
+        }
+        before.clear();
+    }
     // Only the controlled creature's crossing (the player here) reaches the slots, which ask it themselves.
     for &i in now.difference(&before) {
         if let Some(o) = music.regions[i].trigger.enter(true) {

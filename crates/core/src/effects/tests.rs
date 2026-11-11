@@ -2140,7 +2140,7 @@ fn a_simulated_death_notifies_the_holders_death_hook_once() {
     assert_eq!(world.death_notices, [c]);
 }
 
-/// `CGameEffect::ReadEffectRow` 0x00A650C0 (`JL` at 0x00A650E2): a new effect of a type of 12 and up has its row's Priority,
+/// `CGameEffect::ReadEffectRow` 0x00A650C0 (`JL` at 0x00A650E2, CALL at 0x00A6533E): a new effect of a type of 12 and up has its row's Priority,
 /// Animation and Flags; a native type (0 to 11) none of them, its handler setting what it sets (the paralysis's 0xFF and 998).
 #[test]
 fn read_effect_row_0x00a650c0_reads_the_row_only_for_a_scripted_type() {

@@ -1148,3 +1148,31 @@ fn set_ability_gui_attribute_writes_only_for_an_instance_of_a_creature_with_part
     assert!(o.set_ability_gui_attribute(true, true, ITEM, 1));
     assert_eq!(o.creature.ability_status(ITEM), 1);
 }
+
+/// `CCCreatureStats::RemoveAbility` 0x0071EF00 (script command 254, 0x00669BA2): the party's tracking is worked out again
+/// only for a held ability, and only for a creature in the party (`IsInParty`, tested at 0x0071EFF6): one outside it, or one
+/// that does not hold the ability, leaves the stored tracking as it is.
+#[test]
+fn remove_ability_0x0071eff6_works_out_the_tracking_only_for_a_held_ability_of_a_party_member() {
+    const REMOVE_ABILITY: u16 = 254;
+    const SURVIVAL_RANK_ONE: i32 = 100_051;
+    let (mut w, area) = world();
+    let member = common::creature(&mut w, area, 0, [0.0; 3]);
+    let outsider = common::creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    set_follower_state(&mut w, member, 1);
+    for c in [member, outsider] {
+        w.get_mut(c).unwrap().abilities.add_ability(SURVIVAL_RANK_ONE);
+    }
+    let stale = |w: &mut World| w.survival.rank = 3;
+    let remove = |w: &mut World, c: u32, ability: i32| {
+        common::call(w, c, REMOVE_ABILITY, &[Value::Object(c), Value::Int(ability)]);
+    };
+    stale(&mut w);
+    remove(&mut w, outsider, SURVIVAL_RANK_ONE);
+    assert_eq!(w.survival.rank, 3, "outside the party: not worked out");
+    stale(&mut w);
+    remove(&mut w, member, SURVIVAL_RANK_ONE + 1);
+    assert_eq!(w.survival.rank, 3, "not held: not worked out");
+    remove(&mut w, member, SURVIVAL_RANK_ONE);
+    assert_eq!(w.survival.rank, 0, "a held ability of a member: worked out again");
+}

@@ -819,6 +819,12 @@ struct Frame<'a> {
     ground: Option<&'a crate::movement::ground::Ground>,
 }
 
+/// A creature's height as slot 0x1B0 gives it: the apr_base cell `CAppearance::SizeFromAprBase` (0x00748A40) stored, a found
+/// 0 too (the call at 0x00748AAA leaves the preset only for a missing cell), else the node `head`, else [`NO_HEAD`].
+fn creature_height(cell: Option<f32>, head: Option<f32>) -> f32 {
+    cell.or(head).unwrap_or(NO_HEAD)
+}
+
 impl Frame<'_> {
     /// `CCPlaceable::IsWithinCameraRange` (0x0074CA20)'s last test, after its two distances: outside a room-level area
     /// (`IsCurrentAreaRoomLevel`, 0x0074CA48) true; in one, false with no party (`GetParty`), else `CCParty::IsObjectInMemberRoom`
@@ -863,7 +869,7 @@ impl Frame<'_> {
                     // 0x00748AAA: a found cell is stored as it is, even 0; only a missing one falls back.
                     .map(|h| h as f32)
             });
-        row.or(o.creature.head).unwrap_or(NO_HEAD)
+        creature_height(row, o.creature.head)
     }
 
     /// The object in the world: active, in the controlled creature's area (+0x1AC, inferred).
@@ -1560,5 +1566,19 @@ mod tests {
         assert_eq!(tree.floaty_stage, Some((1920.0, 1080.0)));
         stage_size(&mut tree, "GUI.Other 1 2");
         assert_eq!(tree.floaty_stage, Some((1920.0, 1080.0)));
+    }
+}
+
+#[cfg(test)]
+mod creature_height_tests {
+    use super::{NO_HEAD, creature_height};
+
+    /// `CAppearance::SizeFromAprBase` 0x00748A40 (the call at 0x00748AAA): a Height cell of 0 is stored as it is, so the
+    /// height is 0; only a missing cell falls back to the node head, and then to the default.
+    #[test]
+    fn size_from_apr_base_0x00748a40_a_found_zero_height_stands() {
+        assert_eq!(creature_height(Some(0.0), Some(1.2)), 0.0);
+        assert_eq!(creature_height(None, Some(1.2)), 1.2);
+        assert_eq!(creature_height(None, None), NO_HEAD);
     }
 }

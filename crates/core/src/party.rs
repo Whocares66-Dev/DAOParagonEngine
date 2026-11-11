@@ -42,6 +42,10 @@ pub struct PartyData {
     /// the interface its `SelectionChanged` message. The exe's observer of the selection (`CCParty::OnSelectionChanged`
     /// 0x00637220) runs on each change and ends by resetting the screens' selected character (0x00637430).
     pub selection_changed: bool,
+    /// How many times `CCParty::SetSelection` (0x006368F0) has changed the selection: the host's music regions leave and
+    /// enter again by it (the exe's loops over the old and the new first creature's triggers, 0x00636A1B and 0x00636B05),
+    /// which a count of changes tells it without a flag it would have to take.
+    pub selection_serial: u64,
     /// #34: the party's leader (+0x1E8), `SetPartyLeader`'s, apart from control (a switch of control
     /// leaves it); none for the hero, the first to join the party.
     pub leader: u32,
@@ -108,6 +112,7 @@ impl Default for PartyData {
             approval_unplaced: Vec::new(),
             selection: Vec::new(),
             selection_changed: false,
+            selection_serial: 0,
             leader: OBJECT_INVALID,
             non_party: Vec::new(),
             talk_female: None,
@@ -545,6 +550,40 @@ pub(crate) fn store_ai_level(world: &mut World, o: u32, level: i32) {
     }
     c.state.insert("ai_level", level);
     world.slice.move_level(o, held, level);
+}
+
+/// The objects of an area in the order of its object list (+0x694, kept in x order: `AddToObjectLists` 0x00682450 inserts
+/// by `FindObjectIndexByX`, `ResortObjectByX` 0x0067F660), objects of one x in id order (the order the list's insertion
+/// keeps them is not modelled).
+fn objects_of_area(world: &World, area: u32) -> Vec<u32> {
+    let mut ids: Vec<u32> = world
+        .ids()
+        .into_iter()
+        .filter(|&id| world.get(id).is_some_and(|o| o.area == area && o.kind != ObjectType::Area))
+        .collect();
+    ids.sort_by(|&a, &b| {
+        let x = |id: u32| world.get(id).map_or(0.0, |o| o.position[0]);
+        x(a).total_cmp(&x(b)).then(a.cmp(&b))
+    });
+    ids
+}
+
+/// `CCArea::SetCurrent(area, true)` (0x006880E0) for the part the script world holds: each object of the area is asked
+/// through slot 0xA4 (`CCObject::RequestAILevelUpdate` 0x00695170, which runs slot 0x154, `UpdateAILevel`), in the
+/// list's order (the loop at 0x006880E0 over +0x694). Its other effects are the host's, which shows the area the controlled
+/// creature is in (the explored map made current, the reverb presets, the portraits, the minimap's texture); the party's
+/// byte +0x4AB it clears (0x006880E0) is written there and in the party's constructor and read nowhere (the stored
+/// decompiles name no reader).
+fn set_current_area(world: &mut World, area: u32) {
+    for o in objects_of_area(world, area) {
+        update_ai_level(world, o);
+    }
+}
+
+/// `CCArea::SetCurrent(area, false)` (0x006880E0): the same asking of each object (the loop does not read the argument); the
+/// current flag (+0x334) cleared and the area's own texture's pointer (+0x56C) dropped are the host's.
+fn set_not_current_area(world: &mut World, area: u32) {
+    set_current_area(world, area);
 }
 
 /// `UpdateAILevel` for every creature: an area load or a change of the controlled creature's area (the exe's show/hide
@@ -1014,19 +1053,43 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     // Any creature (step 4: id not -1 and a creature), in the party or not.
     world.party_state.selection = if is_creature(world, o) { vec![o] } else { Vec::new() };
     world.party_state.selection_changed = true;
+    // The old first creature's triggers are told it is no longer the controlled (slot 0x1E8 with 1, 0x00636A1B) and the new
+    // one's that it is (slot 0x1E4 with 1, 0x00636B05): of the triggers a creature holds (+0xBA8) only the music volumes act
+    // on it (`CCTriggerAudioMusicVolume` 0x00799A80 and 0x00799380; the script, trap and transition triggers' slots are
+    // no-ops, 0x00455850), and those the host keeps, so it is told by this count.
+    world.party_state.selection_serial += 1;
     let new = controlled(world);
-    // The training session's step for taking another character (`TutorialControl::SendEvent(0x424, 0)`, 0x00636B73), when
+    // The training session's step for taking another character (`TutorialControl::SendEvent(0x424, 0)`, CALL at 0x00636B73), when
     // the id is not -1 and not the leader (0x00636B4C-0x00636B6A).
     if o != crate::vm::value::OBJECT_INVALID && o != leader(world) {
         crate::tutorials::queue_training_event(world, SELECTED_ANOTHER);
     }
     if new != old {
+        let area_of = |world: &World, o: u32| {
+            world
+                .get(o)
+                .filter(|c| c.kind == ObjectType::Creature)
+                .map(|c| c.area)
+                .filter(|&a| world.get(a).is_some())
+        };
+        let (was_in, now_in) = (area_of(world, old), area_of(world, new));
         update_ai_level(world, old);
         update_ai_level(world, new);
+        // `CCPlayer::SetControlled` (0x0069D540) for a creature that is found: where the two areas differ (0x0069D5D2), the
+        // new area is made the current one (CALL 0x006880E0 at 0x0069D5DC) and the old one not (0x0069D5E3).
+        if is_creature(world, new) && was_in != now_in {
+            if let Some(area) = now_in {
+                set_current_area(world, area);
+            }
+            if let Some(area) = was_in {
+                set_not_current_area(world, area);
+            }
+        }
     }
     // The follow's catch-up is reset (`PartyFollow::ResetCatchUp`, at 0x00636B91), whatever the id.
     world.party_state.catch_up.clear();
-    // 1 only where the id's creature was found (0x00636A9F): -1 or a non-creature clears the selection and answers 0.
+    // 1 only where the id's creature was found (the byte set at 0x00636B1B, after 0x00636A9F; the answer returned at
+    // 0x00636B9D): -1 or a non-creature clears the selection and answers 0.
     let found = is_creature(world, o);
     if found && click {
         world.interface.sounds.push(crate::interface::sound::SoundRequest::Gui {
@@ -1267,6 +1330,9 @@ pub fn restore_follower_state(world: &mut World, o: u32, state: i32) {
     }
     renew_follower_entry(world, o);
     note_pooled(world, o);
+    // A pool member a save puts back has the party data it was saved with (its quick bars, read by `LoadQuickbars`
+    // 0x0062C554), the saved bars replacing these where the host has them; made as `EnsurePartyData` (0x0071CCD0) makes it.
+    crate::interface::quickbar::ensure_party_data(world, o);
     // In the order the save lists its pool (inferred: the saved order of the list at +0x244 is taken for the joins').
     note_joined(world, o, false);
 }
@@ -1557,6 +1623,10 @@ impl Functions<'_> {
         {
             let auto = i32::from(self.world.party_state.auto_level_default);
             self.world.interface.auto_level_up.insert(o, auto);
+        }
+        // Then the party data is made where the creature has none (`EnsurePartyData`, CALL at 0x0063A11C).
+        if !was_in_pool && in_pool(self.world, o) {
+            crate::interface::quickbar::ensure_party_data(self.world, o);
         }
         // The join's end names the party's dog (`AddToPool` 0x0063A020): a creature whose tag (+0xB8) is gen00fl_dog (0x0063A172)
         // gives the party's dog name (+0x48C) its own LocString text (+0xD4), here the object's "name" string where the host

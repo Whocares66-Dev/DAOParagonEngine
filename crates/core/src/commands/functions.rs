@@ -37,10 +37,10 @@ impl Functions<'_> {
             // 0x0068B050 (the id compared at 0x0068B115): the controlled creature taken out of the area it leaves queues EXIT.
             crate::vm::events::queue_exit_of_removed(self.world, object, left);
         }
+        if to_area {
+            self.world.set_area(object, area);
+        }
         if let Some(o) = self.world.get_mut(object) {
-            if to_area {
-                o.area = area;
-            }
             o.position = position;
             if let Some(orientation) = orientation {
                 o.orientation = orientation;

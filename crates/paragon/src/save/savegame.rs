@@ -1595,9 +1595,7 @@ pub fn adopt_party(world: &mut World, area: u32) {
     let hero = world.hero();
     let members: Vec<u32> = paragon_core::party_pool(world).into_iter().chain([hero]).collect();
     for m in members {
-        if let Some(o) = world.get_mut(m) {
-            o.area = area;
-        }
+        world.set_area(m, area);
     }
     paragon_core::update_all_ai_levels(world);
 }
