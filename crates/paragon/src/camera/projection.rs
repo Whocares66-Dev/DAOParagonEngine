@@ -82,11 +82,6 @@ impl Segment {
             .ok()
             .map(|direction| Ray3d::new(self.from, direction))
     }
-
-    /// Its length.
-    pub fn length(&self) -> f32 {
-        self.from.distance(self.to)
-    }
 }
 
 /// The near and far points, in the camera's own space (looking down -Z), of the pixel at normalised `(nx, ny)` (y up).

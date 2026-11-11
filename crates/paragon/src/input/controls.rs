@@ -632,14 +632,13 @@ fn cursor_pick_traced(
     trace: Option<&mut Vec<String>>,
 ) -> Picked {
     let game = |v: Vec3| [v.x, -v.z, v.y];
-    // The cast is a segment from the camera's near point to its far one (CastCursorRay's slot 0x44 unprojects the pixel to
-    // both, `UnprojectScreenPoint` 0x00A262D0): nothing nearer the camera than its near plane or beyond the far one is met.
+    // The cast starts at the camera's near point and runs on without a length: CastCursorRay (0x0070B590) unprojects the
+    // pixel to the near and far points only to find the direction, and World::Raycast
+    // gets an origin and that direction (0x0070B683). Nothing nearer than the near plane is met; beyond the far plane is.
     let Some(ray) = cast.ray() else {
         return Picked::Nothing;
     };
-    let reach = cast.length();
-    let mut raw = collision.cursor_hits(game(ray.origin), game(*ray.direction));
-    raw.retain(|(h, _)| h.distance <= reach);
+    let raw = collision.cursor_hits(game(ray.origin), game(*ray.direction)); // the pick that calls it at 0x0070EB21
     if let Some(trace) = trace {
         let tag = |id: u32| w.get(id).map_or_else(|| id.to_string(), |o| o.tag.clone());
         trace.extend(raw.iter().map(|(h, owner)| {
@@ -689,7 +688,6 @@ fn cursor_pick_traced(
             creatures.iter(),
         )
         .into_iter()
-        .filter(|(_, t)| *t <= reach)
         .map(|(id, t)| (t, Met::Object(id))),
     );
     hits.sort_by(|a, b| a.0.total_cmp(&b.0));

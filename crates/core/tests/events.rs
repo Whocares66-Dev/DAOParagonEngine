@@ -236,3 +236,22 @@ fn deliver_event_script_0x006985f0_tells_an_area_through_its_own_script() {
     assert_eq!(kept.get("watcher_target"), Some(&watcher));
     assert_eq!(w.get(area).unwrap().kind, ObjectType::Area);
 }
+
+/// `CCArea::RemoveObject` 0x0068B050: the controlled creature leaving sends EXIT to the area, unless it is dead
+/// (0x0068B0DC jumps over it when `IsDead` answers nonzero).
+#[test]
+fn remove_object_0x0068b050_sends_no_exit_for_a_dead_controlled_creature() {
+    let (mut w, area) = world();
+    w.get_mut(area).unwrap().script = "rec".into();
+    let hero = w.hero();
+    let mut scripts = Table::default().with("rec", Vec::new());
+    let alive = paragon_core::controlled_exits_area(&mut w, &mut scripts, None);
+    assert_eq!(
+        alive.ran.len(),
+        1,
+        "a living controlled creature's leaving runs the area's EXIT"
+    );
+    common::set_health(&mut w, hero, 0.0);
+    let dead = paragon_core::controlled_exits_area(&mut w, &mut scripts, None);
+    assert!(dead.ran.is_empty(), "a dead one sends none");
+}

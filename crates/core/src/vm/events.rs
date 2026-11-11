@@ -341,6 +341,11 @@ fn party_leaves_area(world: &mut World) -> bool {
 /// creature is in no area (0x00697060 tests `CCObject::Area` first).
 fn queue_controlled_exit(world: &mut World) -> bool {
     let controlled = crate::party::controlled(world);
+    // A dead controlled creature leaving the area sends no EXIT (0x0068B0DC: the jump over it when slot 0x1D0,
+    // `CCCreature::IsDead` 0x006A3660, answers nonzero).
+    if world.creature_dead(controlled) {
+        return false;
+    }
     let Some(area) = world
         .get(controlled)
         .map(|c| c.area)

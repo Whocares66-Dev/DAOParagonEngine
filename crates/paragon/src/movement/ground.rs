@@ -62,8 +62,6 @@ pub const SELECTION: u32 = 0x2_0000;
 const CURSOR_HITS: usize = 32;
 /// The most shapes a sound's ray keeps (the engine's vector is unbounded; a ray through a level meets few).
 const SOUND_RAY_HITS: usize = 64;
-/// How far the cursor's ray reaches (the engine's is unbounded).
-const CURSOR_REACH: f32 = 1000.0;
 /// The groups mask SetCollisionBlocking (0x0074D350) writes over a door's shapes while its state does not block:
 /// Items alone.
 const DOOR_OPEN_MASK: u32 = 0x1;
@@ -73,6 +71,10 @@ pub const NONWALKABLE: u32 = 0x0100_0000;
 /// without end (FLT_MAX in the engine; far below any level here).
 const LIFT: f32 = 3.0;
 const RAY2_LIFT: f32 = 100.0;
+/// The most hits ray 2 of GroundHeight keeps (the engine's vector is unbounded; a ray down through a level meets few).
+const RAY2_HITS: usize = SOUND_RAY_HITS;
+/// The height WalkSegment (0x00685790) asks GroundHeight about above the segment's end: twice its lift of 0.5.
+const WALK_PROBE_RAISE: f32 = 1.0;
 const REACH: f32 = 100_000.0;
 /// The mask of the creature's capsule controller's moves.
 const WALK_MASK: u32 = controller::MOVE_MASK;
@@ -300,16 +302,21 @@ impl Ground {
     /// brings a creature put below the ground back onto it (lib-agent-2, #72).
     pub fn probe(&self, at: [f32; 3]) -> Option<daolib_sys::Hit> {
         let c = self.0.collision.read().ok()?;
-        let mask = if self.0.chunked { SIGHT_MASK } else { WALKABLE };
         let down = |top: f32| ([at[0], at[1], top], [at[0], at[1], top - REACH]);
         let (from, to) = down(at[2] + LIFT);
-        if let Some(hit) = c.cast(from, to, mask)
-            && hit.bits0 & NONWALKABLE == 0
-        {
-            return Some(hit);
+        // Ray 1: mask 0x24 and a hit that is not Nonwalkable in a chunked area (0x00685561, 0x0068558B); mask 0x02000000 and
+        // any hit, Nonwalkable bit or not, in the others (0x006855AF).
+        let ray1 = if self.0.chunked {
+            c.cast(from, to, SIGHT_MASK).filter(|h| h.bits0 & NONWALKABLE == 0)
+        } else {
+            c.cast(from, to, WALKABLE)
+        };
+        if ray1.is_some() {
+            return ray1;
         }
+        // Ray 2 casts under 0x24 in every area (0x006855D9: PUSH 0x24), where the others' walkable shapes may be absent.
         let (from, to) = down(at[2] + RAY2_LIFT);
-        c.cast_all(from, to, mask, 64)
+        c.cast_all(from, to, SIGHT_MASK, RAY2_HITS)
             .into_iter()
             .filter(|h| h.bits0 & NONWALKABLE == 0)
             .min_by(|a, b| (a.point[2] - at[2]).abs().total_cmp(&(b.point[2] - at[2]).abs()))
@@ -601,7 +608,7 @@ impl Ground {
         let Ok(c) = self.0.collision.read() else {
             return Vec::new();
         };
-        let to = [0, 1, 2].map(|i| eye[i] + direction[i] * CURSOR_REACH);
+        let to: [f32; 3] = std::array::from_fn(|i| eye[i] + direction[i] * REACH);
         let owners = self.0.owners.lock().ok();
         let mut seen = Vec::new();
         let mut out = Vec::new();
@@ -667,7 +674,12 @@ impl Ground {
         [Vec2::ZERO, side, -side].into_iter().all(|o| {
             let (a, b) = (from + o.extend(0.0), to + o.extend(0.0));
             let start = a.z + LIFT;
-            let mut end = self.height([b.x, b.y, b.z + 2.0 * LIFT]) + LIFT;
+            // GroundHeight asked at the end's z + 2 * lift; where it meets nothing the segment ends at the end's own z + lift
+            // (0x00685829: found == 0 uses the original to.z, not the raised probe's).
+            let mut end = self
+                .probe([b.x, b.y, b.z + WALK_PROBE_RAISE])
+                .map_or(b.z, |h| h.point.into_iter().last().unwrap_or(b.z))
+                + LIFT;
             if start < end && clearance < end - start {
                 end = start + clearance;
             }

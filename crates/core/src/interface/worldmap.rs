@@ -267,15 +267,11 @@ fn map_player(wm: &WorldMap, map: u32) -> u32 {
 /// the file's order (0x007C5FF0 links both ends of each trail whose two tags are pins of the map); the open pin taken next is
 /// the first by the map's order of the least distance (0x007C57E0), and a neighbour's distance is replaced only by a smaller
 /// one (0x007C6480). The trails are then walked from the start, the route's tag at each step the far end of the trail taken
-/// (0x007C7720). Pins are matched by tag (their +0x130; case not told apart here, inferred), the start by the first pin of its
+/// (0x007C7720). Pins are matched by tag (their +0x130, compared exactly: `FindPinIndexByTag` 0x007C5F40 and `ResolveRouteConnections` 0x007C5FF0 use the wide-string ==, 0x007C5FAF and 0x007C6072), the start by the first pin of its
 /// tag (0x007C5F40). None where there is no start or no route; empty where the start is the destination.
 fn route(map: &Map, pins: &BTreeMap<u32, Pin>, start: u32, dest: u32) -> Option<Vec<(f32, f32)>> {
     let tag = |id: u32| pins.get(&id).map(|p| p.def.tag.as_str());
-    let index_of = |t: &str| {
-        map.pins
-            .iter()
-            .position(|p| tag(*p).is_some_and(|o| o.eq_ignore_ascii_case(t)))
-    };
+    let index_of = |t: &str| map.pins.iter().position(|p| tag(*p).is_some_and(|o| o == t));
     let mut node = tag(start)?.to_owned();
     let start = index_of(&node)?;
     let dest = map.pins.iter().position(|p| *p == dest)?;
@@ -326,7 +322,8 @@ fn route(map: &Map, pins: &BTreeMap<u32, Pin>, start: u32, dest: u32) -> Option<
     while i != dest {
         let trail = &map.trails[via[i]];
         let place = |&(x, y): &(i32, i32)| (x as f32, y as f32);
-        if node.eq_ignore_ascii_case(&trail.pins.0) {
+        // The walk's trail test is the exact wide-string == as well (0x007C7899).
+        if node == trail.pins.0 {
             points.extend(trail.points.iter().map(place));
             node.clone_from(&trail.pins.1);
         } else {
@@ -414,8 +411,8 @@ impl World {
     /// set at load by 0x007F7090) from `activated`, the pins that have it. With `None` (a save of Paragon's older JSON, which kept
     /// no flag) a pin that was not "not active" is taken as having been active, so it does not flash again. `secondary` is the
     /// map the toggle swaps to (`SavegameWorldmapSecondaryMap` 16782, which the load reads into `WorldMap` +0x78, 0x00701250;
-    /// DAOLib dev/SAVES.md), none for "" or a tag of no map. It is set after the primary's refresh, without a refresh of its
-    /// own (INFERRED, #169: the load's write of +0x78 is not read to run `SetWorldMapSecondary`'s 0x00700A90).
+    /// DAOLib dev/SAVES.md), left as it was for "" or a tag of no map. It is set after the primary's refresh, and the pins are refreshed again
+    /// (0x00701120 runs `SetWorldMapSecondary`, 0x00700A90).
     pub fn restore_world_map(
         &mut self,
         primary: &str,
@@ -441,8 +438,13 @@ impl World {
             wm.primary = map;
             self.refresh_player_pins();
         }
-        let wm = &mut self.interface.world_map;
-        wm.secondary = wm.map_tagged(secondary).unwrap_or(OBJECT_INVALID);
+        // The secondary map is set only where the saved tag names a map, and then the player pins are refreshed once more
+        // (`WorldMap::ApplyLoadedMaps` 0x00701120, 0x007011B5: SetWorldMapSecondary sets the map and calls RefreshPlayerPins);
+        // a tag that names none leaves it as it was.
+        if let Some(map) = self.interface.world_map.map_tagged(secondary) {
+            self.interface.world_map.secondary = map;
+            self.refresh_player_pins();
+        }
     }
 
     /// Each map's player pin and route as a save kept them (`MapObject`'s loader 0x007C7DD0, read here in the GOG exe), by map
@@ -541,10 +543,9 @@ impl World {
         let Some((dest_id, dest)) = map.pins.get(index).and_then(|id| wm.pins.get(id).map(|p| (*id, p))) else {
             return false;
         };
-        // The first pin by its area string (the case not told apart here: [I]), else an empty location.
-        let source = wm
-            .primary_pins()
-            .find(|(_, p)| p.def.area.eq_ignore_ascii_case(source_area));
+        // The first pin by its area string, compared exactly (`MapObject::FindPinByString` 0x007C5E30, the wide-string ==
+        // at 0x007C5E8F), else an empty location.
+        let source = wm.primary_pins().find(|(_, p)| p.def.area == source_area);
         let mut event = EventData::new(BEGIN_TRAVEL);
         event.creator = self.module();
         event.target = self.module();
@@ -593,7 +594,9 @@ impl World {
             let n = after.len();
             if n > 0 {
                 let third = n / 3;
-                let k = self.random_below((n - 2 * third) as i32) as usize + third + 1;
+                // The C runtime's rand() (called at 0x007C7AE3), modulo n less two thirds, plus a third and one
+                // (`MapObject::BuildTravelPath` 0x007C7720).
+                let k = (self.random.crt_rand() as usize) % (n - 2 * third) + third + 1;
                 before = after.drain(..k).collect();
             } else {
                 let wm = &self.interface.world_map;
@@ -948,8 +951,12 @@ mod tests {
             "the second trail walked backwards"
         );
         // An encounter is met in the middle third: of 5 points, after the 2nd to the 4th.
+        // The split is the C runtime's rand() % (n - 2 (n / 3)) + n / 3 + 1 (0x007C7AE3), its own stream.
+        let mut stream = w.random;
+        stream.crt_rand(); // the split's one draw
         w.build_route(true, OBJECT_INVALID);
         let m = &w.interface.world_map.maps[&map];
+        assert_eq!(w.random, stream, "the draw came from the C runtime's stream, once");
         assert!((2..=4).contains(&m.before.len()), "{}", m.before.len());
         assert_eq!(m.before.len() + m.after.len(), 5);
         // No route (the start is the destination): the encounter halfway between the player's pin and the destination.
@@ -1350,8 +1357,9 @@ mod tests {
             (other, map)
         );
         assert!(w.world_map_swap_maps(), "the toggle has its other map");
+        // A tag of no map leaves it (0x007011B5).
+        let kept = w.interface.world_map.secondary;
         w.restore_world_map("wm_und", "", 2, &[], None);
-        assert_eq!(w.interface.world_map.secondary, OBJECT_INVALID);
-        assert!(!w.world_map_swap_maps());
+        assert_eq!(w.interface.world_map.secondary, kept);
     }
 }

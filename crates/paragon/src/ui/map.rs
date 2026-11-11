@@ -141,9 +141,10 @@ impl Fog {
         };
         grid.load(&kept(tag));
         for (a, b) in &world.interface.minimap_links {
-            let other = if a == tag {
+            // The pairs keep the script's case; the area tags are matched without it, as an area's name is everywhere else.
+            let other = if a.eq_ignore_ascii_case(tag) {
                 b
-            } else if b == tag {
+            } else if b.eq_ignore_ascii_case(tag) {
                 a
             } else {
                 continue;

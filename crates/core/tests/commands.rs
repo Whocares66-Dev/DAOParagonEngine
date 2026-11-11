@@ -127,3 +127,16 @@ fn clear_all_commands_is_hard_only_for_1_and_answers_whether_the_object_exists()
     assert_eq!(call(&mut w, c, 538, &[O(c), I(1)]), [I(1)], "nothing left to clear");
     assert_eq!(call(&mut w, c, 538, &[O(paragon_core::OBJECT_INVALID), I(1)]), [I(0)]);
 }
+
+/// `CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0: the script gets TRUE (0x00602B4E), and each call keeps the pair as
+/// given, in the script's case, with repeats (0x00602B24, 0x00602B38).
+#[test]
+fn link_area_mini_maps_0x00602af0_answers_true_and_appends_the_pair_as_given() {
+    use paragon_core::Value::String as S;
+    let (mut w, _) = world();
+    let args = [S("Lot100AR".into()), S("lot101ar".into())];
+    assert_eq!(call(&mut w, 0, 357, &args), [I(1)]);
+    assert_eq!(call(&mut w, 0, 357, &args), [I(1)]);
+    let pair = ("Lot100AR".to_owned(), "lot101ar".to_owned());
+    assert_eq!(w.interface.minimap_links, [pair.clone(), pair]);
+}

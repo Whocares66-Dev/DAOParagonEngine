@@ -1035,17 +1035,15 @@ impl Functions<'_> {
                 let whole = !uid.is_empty() && self.data.is_some_and(|d| d.addin_whole(&uid));
                 m.push(Value::Int(whole.into()));
             }
-            // LinkAreaMiniMaps (`CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0): the pair is kept, as the module keeps
-            // it (+0x340), for the explored ground to be shared (the host reads the pairs as an area loads); FALSE.
+            // LinkAreaMiniMaps (`CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0): each call appends the pair as given
+            // to the module's list (+0x340, 0x00602B24 copies the two strings, 0x00602B38 pushes without a search) and the
+            // script gets TRUE (0x00602B4E); the host reads the pairs as an area loads, for the explored ground to be shared.
             // LinkAreaMiniMaps 0x0065F7C0: handler (DAOLib dev/script_commands)
             357 => {
-                let a = m.pop_string()?.to_ascii_lowercase();
-                let b = m.pop_string()?.to_ascii_lowercase();
-                let links = &mut self.world.interface.minimap_links;
-                if !links.contains(&(a.clone(), b.clone())) {
-                    links.push((a, b));
-                }
-                m.push(Value::Int(0));
+                let a = m.pop_string()?;
+                let b = m.pop_string()?;
+                self.world.interface.minimap_links.push((a.to_string(), b.to_string()));
+                m.push(Value::Int(1));
             }
             // CreatePool (0x006598D0, DAOLib dev/script_commands/objects.md): the pool in the area of the controlled
             // creature (`Functions::create_pool`).
