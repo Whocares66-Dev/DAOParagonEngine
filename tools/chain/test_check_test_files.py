@@ -22,9 +22,9 @@ class CheckTestFiles(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.repo = self.tmp.name
         self.git("init", "-q")
-        for p in ("crates/core/src/items.rs", "crates/core/src/effects/mod.rs", "crates/core/src/vm.rs",
-                  "crates/core/tests/items.rs", "crates/core/tests/scripts.rs", "crates/core/tests/script_sweep2.rs"):
+        for p in ("crates/core/tests/scripts.rs", "crates/core/tests/script_sweep2.rs"):
             write(os.path.join(self.repo, p))
+        write(os.path.join(self.repo, "crates/core/tests/items.rs"), "// CCArea::CreateObject 0x006b1c80\n")
         self.base = self.tree()
 
     def git(self, *args):
@@ -44,21 +44,20 @@ class CheckTestFiles(unittest.TestCase):
     def test_a_batch_named_file_is_refused(self):
         m = self.misses("crates/core/tests/script_sweep_s2c.rs")
         self.assertEqual(len(m), 1)
-        self.assertIn("crates/core/tests/script_sweep_s2c.rs: no module crates/core/src/script_sweep_s2c", m[0])
+        self.assertIn("crates/core/tests/script_sweep_s2c.rs: named for a batch or run", m[0])
+        self.assertEqual(len(self.misses("crates/core/tests/game_5.rs")), 2, "the earlier file is still new too")
 
-    def test_a_file_named_for_a_module_or_folder_passes(self):
-        self.assertEqual(self.misses("crates/core/tests/effects.rs"), [])
+    def test_a_file_for_a_new_subject_passes(self):
+        self.assertEqual(self.misses("crates/core/tests/crafting.rs"), [])
 
-    def test_a_new_subsystem_with_its_tests_passes(self):
-        self.assertEqual(self.misses("crates/core/src/crafting.rs", "crates/core/tests/crafting.rs"), [])
+    def test_a_function_with_a_test_file_keeps_its_tests_there(self):
+        write(os.path.join(self.repo, "crates/core/tests/world.rs"), "// CCArea::CreateObject 0x006B1C80\n")
+        m = self.misses()
+        self.assertEqual(m, ["TESTFILE crates/core/tests/world.rs: 0x006b1c80 already has its tests in "
+                             "crates/core/tests/items.rs; add these there"])
 
-    def test_a_module_with_a_home_elsewhere_is_sent_there(self):
-        m = self.misses("crates/core/tests/vm.rs")
-        self.assertEqual(m, ["TESTFILE crates/core/tests/vm.rs: tests for crates/core/src/vm go in "
-                             "crates/core/tests/scripts.rs"])
-
-    def test_existing_batch_named_files_and_edits_are_not_judged(self):
-        write(os.path.join(self.repo, "crates/core/tests/script_sweep2.rs"), "// a new test\n")
+    def test_edits_to_existing_files_are_not_judged(self):
+        write(os.path.join(self.repo, "crates/core/tests/script_sweep2.rs"), "// a new test 0x006B1C80\n")
         self.assertEqual(self.misses(), [])
 
     def test_a_subfolder_file_is_not_judged(self):

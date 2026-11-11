@@ -38,7 +38,7 @@ A porter is a Sonnet subagent. Start one with its tag and build dir (at most 3 a
 >    - **Name every number:** no magic numbers. A value gets a `const` named for what it is, and its doc gives the source: the exe address holding it, the switch it's a case of, `script command <id>`, `GFF field <n>` or `TLK <n>`. The lint checks the source. Never fold a named constant back into a bare number to get past the lint: report the flag instead.
 >
 >    Cite the difference's exe instruction on the line you change. Where Paragon calls a ported function, cite the exe's CALL to it (`chain.py calls <callee>`). If no player, shipped script or save can meet a difference, don't port it: give it a `left` row in dev/ledger_notes.csv, keyed by the difference's instruction, with the fact that shows it.
-> 4. **Test it:** one test per rule, in crates/core/tests/, through the public API, named for the exe function.
+> 4. **Test it:** one test per rule, through the public API, named for the exe function, in the existing test file for what it tests (the port file names it); a new file only when none tests that yet, named for what it tests.
 > 5. **Check it:** `bash tools/chain/gate.sh check <worktree> <build dir>`. If a check fails and you can't fix it honestly, stop and say why. Never change code just to make a check pass.
 >
 > Work in your own worktree from a fetched origin/master. Commit there, but never push. The check also compiles the app (all targets, without Ruffle, remote on) in your build dir; its tests run at the gate. Report `READY <hash>` or `BLOCKED <reason>`, what you ported, what you left and why, and the check results.

@@ -65,10 +65,9 @@ class Locate(unittest.TestCase):
 
 class Home(unittest.TestCase):
     def test_test_files(self):
-        self.assertEqual(pf.tests_home("crates/core/src/vm/functions.rs"), "crates/core/tests/scripts.rs")
-        self.assertEqual(pf.tests_home("crates/core/src/combat/ability.rs"), "crates/core/tests/combat.rs")
-        self.assertEqual(pf.tests_home("crates/core/src/performing.rs"), "crates/core/tests/performing.rs")
-        self.assertIsNone(pf.tests_home("native/x.cpp"))
+        found = ["crates/core/tests/world.rs:3: a", "crates/core/tests/combat.rs:9: b", "crates/core/tests/combat.rs:20: c"]
+        self.assertEqual(pf.tests_home(found), "crates/core/tests/combat.rs")
+        self.assertIsNone(pf.tests_home([]))
 
 
 class Grouping(unittest.TestCase):

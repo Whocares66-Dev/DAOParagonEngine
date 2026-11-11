@@ -10,7 +10,6 @@ import re
 import subprocess
 
 import check_readings as cr
-import check_test_files as ctf
 
 CITED = "located by citation"
 FROM_READING = "from the reading, may be stale"
@@ -120,14 +119,11 @@ def module_of(path):
     return (m.group(1), m.group(2)) if m else (None, None)
 
 
-def tests_home(path):
-    """The file a test for a port in `path` goes in (check_test_files' homes): crates/core/tests/<module>.rs for core."""
-    crate, mod = module_of(path)
-    if not crate or not mod:
-        return None
-    if crate == "core":
-        return "%s%s.rs" % (ctf.TESTS, ctf.TEST_HOMES.get(mod, mod))
-    return "crates/%s/tests/%s.rs" % (crate, mod)
+def tests_home(found):
+    """The file a test for this function goes in: the test file most of its existing tests (`tests_naming`'s
+    `path:line: text` lines) are in; None when it has none (check_test_files: a function's tests stay in one file)."""
+    paths = [t.split(":", 1)[0] for t in found]
+    return max(sorted(set(paths)), key=paths.count) if paths else None
 
 
 def group_key(addr, loc):
@@ -298,7 +294,8 @@ def render(addr, name, answer, loc, facts_val, repo, facts_dir, citations, read,
     o += ["", "## 4. Done looks like", ""]
     for n, d in behavioural:
         o += ["- %s#%d: cite %s on the line you change." % (addr, n, d.get("vanilla_address"))]
-    tf = tests_home(loc["path"]) if loc else None
-    o += ["- Test: one per rule, named for the exe function, in %s (through the public API)." %
-          (tf or "crates/core/tests/<module>.rs, the module's own file (check_test_files.py's TEST_HOMES: vm -> scripts)"), ""]
+    tf = tests_home(found)
+    o += ["- Test: one per rule, named for the exe function, through the public API, in %s." %
+          (tf or "the existing test file for what it tests (look in crates/core/tests/ first); a new file only when "
+           "none tests that yet, named for what it tests"), ""]
     return "\n".join(o)
