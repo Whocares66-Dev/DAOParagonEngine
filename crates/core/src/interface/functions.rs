@@ -645,7 +645,7 @@ impl Functions<'_> {
             // at the first '.', a conversation built from it with no participants and forced (0x0068CEE0(-1, -1, name,
             // 1)) and game mode 4 asked for with it (0x006414A0); building it is the host's, which drops a conversation it
             // cannot build (nothing happens, the script goes on).
-            let name = m.pop_resource()?; // StackPopResource, 0x0065DC7A
+            let name = m.stack_pop_resource()?; // StackPopResource, 0x0065DC7A
             let stem = name.split('.').next().unwrap_or_default().to_owned();
             self.log.push(format!("gui: slideshow {stem}"));
             self.world.interface.slideshow = Some(stem);
@@ -662,7 +662,7 @@ impl Functions<'_> {
             // ini key is known to fill it.
             // StackPopResource at 0x0065ECFB: a top cell that is no resource (an int, a string, the empty stack) fails the
             // command with -639 (`JNZ` at 0x0065ED02) before the movie is queued or the mode asked for.
-            let name = m.pop_resource()?.to_string();
+            let name = m.stack_pop_resource()?.to_string(); // StackPopResource at 0x0065ECFB
             if !name.is_empty() {
                 self.world.interface.movies.push(name.clone());
             }
@@ -1122,7 +1122,7 @@ impl Functions<'_> {
             // CreatePool (0x006598D0, DAOLib dev/script_commands/objects.md): the pool in the area of the controlled
             // creature (`Functions::create_pool`).
             213 => {
-                let template = m.pop_resource()?; // StackPopResource, 0x0065991D
+                let template = m.stack_pop_resource()?; // StackPopResource, 0x0065991D
                 let size = m.pop_int()?;
                 let area = crate::party::controlled(self.world);
                 let area = self.world.get(area).map_or(0, |c| c.area);

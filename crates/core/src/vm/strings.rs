@@ -418,12 +418,12 @@ impl Functions<'_> {
             }
             // ResourceToString 0x00655E90: handler (DAOLib dev/script_commands)
             732 => {
-                let r = m.pop_resource()?; // StackPopResource, 0x00655EE7
+                let r = m.stack_pop_resource()?; // StackPopResource, 0x00655EE7
                 m.push(text(r));
             }
             // PrintResource 0x00653650: handler (DAOLib dev/script_commands)
             733 => {
-                let r = m.pop_resource()?; // StackPopResource, 0x0065369A
+                let r = m.stack_pop_resource()?; // StackPopResource, 0x0065369A
                 m.pop_int()?;
                 self.log.push(r.to_string());
             }

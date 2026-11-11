@@ -22,6 +22,10 @@ const SETTERS: &[u16] = &[137, 301, 296, 375, 377, 645, 172];
 
 /// SetMaxInventorySize's bounds (0x007CA4F0).
 const MAX_INVENTORY: i32 = 125;
+/// SetItemIrremovable's command id: script command 375, handler 0x006654B0 (`ForScript_SetItemIrremovable` 0x00752BF0).
+const SET_ITEM_IRREMOVABLE: u16 = 375;
+/// SetItemIndestructible's command id: script command 377, handler 0x00665510 (`ForScript_SetItemIndestructible` 0x00752C30).
+const SET_ITEM_INDESTRUCTIBLE: u16 = 377;
 
 /// GetItemsInInventory's number (script.ldf).
 pub(super) const ITEMS_IN_INVENTORY: u16 = 180;
@@ -186,8 +190,8 @@ impl Functions<'_> {
                     }
                     // The holder's slot 0x28 with the item after the attribute is set: `CALL EAX` at 0x00752C1E
                     // (ForScript_SetItemIrremovable) and at 0x00752C5E (ForScript_SetItemIndestructible).
-                    if matches!(command, 375 | 377) {
-                        self.notify_holder(item);
+                    if matches!(command, SET_ITEM_IRREMOVABLE | SET_ITEM_INDESTRUCTIBLE) {
+                        self.notify_holder(item); // CALL EAX at 0x00752C1E (irremovable), 0x00752C5E (indestructible)
                     }
                 }
             }
@@ -286,7 +290,7 @@ impl Functions<'_> {
                 m.push(Value::Int(done.into()));
             }
             212 => {
-                let resref = m.pop_resource()?; // StackPopResource, 0x00673690
+                let resref = m.stack_pop_resource()?; // StackPopResource, 0x00673690
                 let target = m.pop_object()?;
                 let count = m.pop_int()?;
                 let tag = m.pop_string()?;
@@ -409,7 +413,7 @@ impl Functions<'_> {
                 if let Some(i) = self.item_mut(item) {
                     i.ability = ability;
                     // The holder's slot 0x28 with the item (`CALL EAX` at 0x00752DAE): a list location re-adds it.
-                    self.notify_holder(item);
+                    self.notify_holder(item); // CALL EAX at 0x00752DAE
                 }
             }
             // StorePartyInventory 0x00665CF0: handler (DAOLib dev/script_commands)

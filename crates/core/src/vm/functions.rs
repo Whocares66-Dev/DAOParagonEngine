@@ -914,7 +914,7 @@ impl Host for Functions<'_> {
                 // listeners), not through engineevents.gda. A script not in the install runs nothing
                 // and the caller goes on (handle_event).
                 let e = self.pop_event(m)?;
-                let name = m.pop_resource()?; // StackPopResource, 0x0065874C
+                let name = m.stack_pop_resource()?; // StackPopResource, 0x0065874C
                 let caller = m.caller;
                 let stem = name.split_once('.').map_or(&*name, |(stem, _)| stem);
                 let name = if stem.is_empty() {

@@ -569,7 +569,8 @@ impl Functions<'_> {
         self.recalculate_cost(item);
     }
 
-    /// The holder's slot 0x28 with the item, which an attribute's setter calls where the holder (+0x4E8) is non-null:
+    /// The tail of `ForScript_SetItemMaterialType`, `ForScript_SetItemIrremovable` (0x00752BF0), `ForScript_SetItemIndestructible`
+    /// (0x00752C30) and `ForScript_SetItemAbilityId` (0x00752D80): the holder's slot 0x28 with the item, called where the holder (+0x4E8) is non-null:
     /// `ListItemLocation::ReAddItem` (0x007CA770) for a list location (a Backpack, the plot items and an ItemRepository share
     /// it), a bare `ret 4` (0x00455850) for an equipment slot and for the base `ItemLocation`. With the global flags or'd
     /// with 0x46 (no events, no alert, no new mark) the item is removed whole (`ItemLocation::Remove` with count -1, the

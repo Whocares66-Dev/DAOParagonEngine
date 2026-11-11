@@ -744,7 +744,7 @@ impl Functions<'_> {
                     .world
                     .get(o)
                     .is_some_and(|x| self.world.get(x.area).is_some_and(|a| a.kind == ObjectType::Area));
-            let team_seq = (key == "team" && in_area).then(|| self.world.next_team_seq());
+            let team_seq = (key == "team" && in_area).then(|| self.world.next_team_seq()); // CALL AddObjectToTeam at 0x0065BCAD
             if let Some(x) = self.world.get_mut(o).filter(|o| in_area && fits(o)) {
                 if let Some(seq) = team_seq {
                     x.state.insert("team_seq", seq);
@@ -1293,10 +1293,13 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
         let inside = w.add(ObjectType::Creature, "in", "in", area, [0.0; 3]);
         let outside = w.add(ObjectType::Creature, "out", "out", w.module(), [0.0; 3]);
-        call(&mut w, inside, 806, &[O(inside), I(7)]);
-        call(&mut w, outside, 806, &[O(outside), I(7)]);
-        assert_eq!(call(&mut w, inside, 807, &[O(inside)]), [I(7)]);
-        assert_eq!(call(&mut w, outside, 807, &[O(outside)]), [I(-1)]);
+        const SET_TEAM_ID: u16 = 806; // SetTeamID, handler 0x0065BC30
+        const GET_TEAM_ID: u16 = 807; // GetTeamId, handler 0x0065BCD0
+        const TEAM: i32 = 7; // any team id
+        call(&mut w, inside, SET_TEAM_ID, &[O(inside), I(TEAM)]);
+        call(&mut w, outside, SET_TEAM_ID, &[O(outside), I(TEAM)]);
+        assert_eq!(call(&mut w, inside, GET_TEAM_ID, &[O(inside)]), [I(TEAM)]);
+        assert_eq!(call(&mut w, outside, GET_TEAM_ID, &[O(outside)]), [I(-1)]);
         assert!(w.get(outside).is_some_and(|o| !o.state.contains_key("team_seq")));
     }
 
