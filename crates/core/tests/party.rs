@@ -702,17 +702,17 @@ fn set_selection_0x006368f0_clicks_when_the_selection_took_a_creature() {
         column: "Click",
     };
     assert_eq!(SELECTION_CLICK, 0x2B);
-    paragon_core::select(&mut w, members[0], false);
+    paragon_core::select(&mut paragon_core::Functions::new(&mut w), members[0], false);
     assert_eq!(w.interface.sounds, vec![click.clone()]);
     // Already just it: no second click.
     w.interface.sounds.clear();
-    paragon_core::select(&mut w, members[0], false);
+    paragon_core::select(&mut paragon_core::Functions::new(&mut w), members[0], false);
     assert!(w.interface.sounds.is_empty());
     // The cycle takes the hero: a click.
     paragon_core::select_next(&mut w, 1);
     assert_eq!(w.interface.sounds, vec![click]);
     // Shift appends, with no SetSelection.
     w.interface.sounds.clear();
-    paragon_core::select(&mut w, members[0], true);
+    paragon_core::select(&mut paragon_core::Functions::new(&mut w), members[0], true);
     assert!(w.interface.sounds.is_empty());
 }
