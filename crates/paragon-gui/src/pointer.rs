@@ -73,6 +73,34 @@ pub fn scene_flags(movie: &str) -> u8 {
     }
 }
 
+/// `GUIScene::OnShow` (0x00A55820) tests the scene's `b` (+0xA0) against this bit to switch the 3D world off
+/// (`IGraphicsInternal::SetWorldVisible(0)` at 0x00A55869, behind the test at 0x00A55857): the loading screens.
+pub const SCENE_B_WORLD_OFF: u8 = 1;
+/// The bit of `b` that plays the interface sound row 2, "Click" (`GUIManager::PlayGUISound` after the test at 0x00A55883).
+pub const SCENE_B_CLICK: u8 = 2;
+/// The bit of `b` that puts the book's backing up (`SetShowBookBack(true)`, then `ShowScene(0x3B)`, behind the test at 0x00A558D4).
+pub const SCENE_B_BOOK: u8 = 8;
+
+/// A scene's `b` (`GUIScene(name, filename, layer, b, flags)`, +0xA0, which the scene's show reads, constants above; DAOLib
+/// dev/GUI.md "Table of the 61 scenes"), by the scene's movie: the character record, journal, map and store 0xA (book and click),
+/// the saving screen 6 (click and outro), the achievement popup 2, the inventory, level-up, crafting, tactics and the world map 8,
+/// the loading screens 5 (`load_town`), 1 (`load_light`, `load_custom`) and 4 (`load_fade`). Every other movie is 0.
+pub fn scene_b(movie: &str) -> u8 {
+    match movie {
+        "characterrecord" | "journal" | "map" | "store" | "skills" | "spellstalents" => SCENE_B_CLICK | SCENE_B_BOOK,
+        "savescreen" => SCENE_B_CLICK | SCENE_B_OUTRO,
+        "guiachievementunlocked" => SCENE_B_CLICK,
+        "inventory" | "levelup" | "crafting" | "tactics" | "worldmap" => SCENE_B_BOOK,
+        "load_town" => SCENE_B_WORLD_OFF | SCENE_B_OUTRO,
+        "load_light" | "load_custom" => SCENE_B_WORLD_OFF,
+        "load_fade" => SCENE_B_OUTRO,
+        _ => 0,
+    }
+}
+
+/// The bit of `b` that plays the outro on hide (`GUIScene::Close`/`Hide`, 0x00A55910; the Saving and Loading scenes).
+pub const SCENE_B_OUTRO: u8 = 4;
+
 /// `GuiMovie::SendMouseMove` 0x00518860: where the move goes (the off-screen point is sent at 0x005188FD).
 /// The pointer's own point when `inside` is set, the movie's state is
 /// not 1 (finished) and neither coordinate is -1 (0x00518890, 0x00518895, 0x005188A0, 0x005188A8); otherwise `OFF_SCREEN`.

@@ -3435,7 +3435,8 @@ mod clock_tests {
 }
 
 /// `CCArea::AddToObjectLists` (0x00682450) for an object put in `area`: where it is another area than it was in, it joins the
-/// new one's list at the end (`CCArea::AddToMobileObjectList` 0x00682420, called at 0x00682483: a push where the id is absent),
+/// new one's list at the end (`CCArea::AddToMobileObjectList` 0x00682420, called at 0x00682483: a push at the end (0x0068243f, the call of the vector's push_back) where the id is absent, the
+/// find at 0x0068242e giving -1, tested at 0x00682436),
 /// so [`Object::area_joined`] is the next join's number; into the area it is in, nothing changes. Its caller `CCArea::AddObject`
 /// (0x0068BF90, CALL at 0x0068C00E) is where a creature is put in an area.
 pub fn add_to_object_lists(world: &mut World, object: u32, area: u32) {

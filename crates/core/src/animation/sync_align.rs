@@ -196,8 +196,8 @@ impl SyncAlign {
 
     /// `UpdateRecord` (0x007C17C0, called by `AttachRecord` and `RefreshWithPartner`): a record that has a
     /// bound creature (0x007C17EB, 0x007C17F0) takes what the animation host answers: `slot_of_bound` is the bound creature's
-    /// animation object's slot 0x7C asked with 3, kept in `a` (+4), and `root_of_owner` the "root" node of the owning creature's
-    /// model (`Object::FindRootNodeByName`, a creature with no model giving none), kept in `b` (+8). A record with none, or bound to
+    /// animation object's slot 0x7C asked with 3 (0x007C180A), kept in `a` (+4: the store at 0x007C1811), and `root_of_owner` the "root" node of the owning creature's
+    /// model (`Object::FindRootNodeByName`, a creature with no model giving none), kept in `b` (+8: the store at 0x007C1856). A record with none, or bound to
     /// none, is left as it is. The host calls it after [`Self::attach_record`] and when the partner's record is refreshed.
     pub fn update_record(
         &mut self,

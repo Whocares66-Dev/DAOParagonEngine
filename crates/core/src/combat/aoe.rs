@@ -199,7 +199,8 @@ pub(crate) fn listed(world: &World, creature: u32, region: u32) -> bool {
 
 /// GetCreaturesInAOE (337, `GetObjectsInAreaOrAOE` 0x00672CC0 → 0x007E5E60): the area's creatures (its +0x680 list)
 /// listed in the area of effect; none for an id that is not one. In the list's own order, the order the creatures joined
-/// the area (`AddToObjectLists` 0x00682450 adds a creature, type 6, 7 or 9, to it by 0x00682420, a push where absent;
+/// the area (`AddToObjectLists` 0x00682450 adds a creature, type 6, 7 or 9, to it by 0x00682420, a push where absent: the call at 0x0068243f; the type switch
+/// of 0x00682450 reaches it at 0x00682480;
 /// the walk by index at 0x007E5E90, `GetCreaturesInside` 0x007E5E60): [`crate::Object::area_joined`].
 pub(crate) fn creatures_in(world: &World, aoe: u32) -> Vec<u32> {
     let Some(area) = world.get(aoe).filter(|o| o.aoe.is_some()).map(|o| o.area) else {

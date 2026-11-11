@@ -10024,7 +10024,7 @@ gog,decision,note
 0x0073d520,replaced,CCArea::GetGroundHeight: ground height is movement/walkgrid.rs
 0x0073d710,not-needed,CCArea::VisitCreatures_NoOp: empty visitor
 0x0073de50,replaced,CCArea::GetGridCellSize: the grid's cell size is movement/walkgrid.rs
-0x0073f1dd,left,"CCArea::ObjectsNearCreature: the party-only byte (param_3) is 0 at both exe callers of CreaturesInTheWay (0x007A3810's PUSH 0x0 at 0x007A389F, CreaturesInTheWayInCombat's at 0x007A90F7), which hands it down at 0x0073F2EE; no path of the game sets it."
+0x0073f1dd,left,"CCArea::ObjectsNearCreature #1 (the party-only test, entry flag value 2): its one caller CCArea::CreaturesInTheWay (0x0073F230) passes it its own third argument, and both of that function's callers pass 0 for it (PUSH 0x0 at 0x007A389F in 0x007A3810 for the call at 0x007A38CC, PUSH 0x0 at 0x007A90F7 in 0x007A8FF0 for the call at 0x007A9101), so the test is never taken."
 0x0073f5c0,replaced,"Inventory::SameKey: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
 0x0073f5e0,replaced,"Inventory::GetItemByIndex: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
 0x0073f640,replaced,"Inventory::CanRemove: True for a plot item or copper, else the location's CanRemove, which is true for any item (no override of 0x007612B0): the exe never refuses a removal here, nor does items/inventory.rs."

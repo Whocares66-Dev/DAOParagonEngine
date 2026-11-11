@@ -660,7 +660,8 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
             }
         }
     }
-    // A man has no make-up; a woman no beard; a woman or an elf no stubble (0x00809980's setters on its copy).
+    // A man has no make-up; a woman no beard; a woman or an elf no stubble (0x00809980's setters on its copy: for a man the
+    // colour setters at 0x00809C8A write the intensity the editor holds where the tint is not empty, else 0).
     if male {
         for (kind, slot, component, intensity) in MAKEUP_SETTERS {
             let colour = entry(kind, 0.0);

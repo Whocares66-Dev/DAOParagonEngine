@@ -219,6 +219,27 @@ fn deliver_all_tokens_0x00511ca0_gate() {
     assert_eq!(pointer::scene_flags("quickbar"), 0);
 }
 
+/// GUIScene::OnShow 0x00A55820: the click is the scene's `b` bit 2 (0x00A55883), not a list of names; the book bit (0x00A558D4)
+/// is the inventory's and the world map's too, which do not click.
+#[test]
+fn gui_scene_on_show_0x00a55820_b_bits() {
+    for movie in [
+        "characterrecord",
+        "journal",
+        "map",
+        "store",
+        "savescreen",
+        "guiachievementunlocked",
+    ] {
+        assert_ne!(pointer::scene_b(movie) & pointer::SCENE_B_CLICK, 0, "{movie}");
+    }
+    for movie in ["inventory", "worldmap", "load_town", "quickbar"] {
+        assert_eq!(pointer::scene_b(movie) & pointer::SCENE_B_CLICK, 0, "{movie}");
+    }
+    assert_ne!(pointer::scene_b("inventory") & pointer::SCENE_B_BOOK, 0);
+    assert_ne!(pointer::scene_b("load_light") & pointer::SCENE_B_WORLD_OFF, 0);
+}
+
 /// DeliverTokens 0x00519B00: branches 0x00519B50, 0x00519B6B (nothing pending: no round), 0x00519B99 to 0x00519C33 (the slice
 /// from the start to the count is delivered), 0x00519D23 (the count is read again), 0x00519D7B (11 rounds at most), 0x00519D85
 /// (another round only when the count grew, for the new tail only).

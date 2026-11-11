@@ -1888,7 +1888,7 @@ fn flash_if_full(tree: &SharedTree, failed: bool) {
 
 /// A table cell as the interface's `Gui_Get2DACellAsString` (0x0051C580) writes it, by its column's type: an int (type 1,
 /// `IntToString`, `%d`) or a bool (type 3, 0 or 1) in decimal, a float (type 2, `FloatToString`,
-/// `%f`, 0x0051C603) with six decimals, a string or resource (types 0 and 4) as it is; the M2DA forms
+/// `%f`, 0x0051C603; type 2 reads the float through the M2DA's float slot, 0x0051C5DF) with six decimals, a string or resource (types 0 and 4) as it is; the M2DA forms
 /// (`GetM2DAValue*`, `number`) answer a number as a number. The type is the cell's own, as the table's rows hold it; a cell of
 /// no type (the exe's "any other type", 0x0051C646) writes nothing.
 fn cell_as_string(
@@ -3109,12 +3109,10 @@ fn drive(
             // The movie's own name (the engine's record name, which a message box's callbacks name the movie by).
             gui.set_variable("_root.Filename", ExternalValue::String(movie.name.clone()));
             // `GUIScene::OnShow` (0x00A55820) plays the interface sound row 2, "Click" (the book opening), for a scene whose `b`
-            // has bit 2 and a movie: the character record, the journal, the map and the store (b = 10) and the saving screen
-            // (b = 6), not the abilities' scenes (no movie of their own) (DAOLib dev/GUI.md "The scenes").
-            if matches!(
-                movie.name.as_str(),
-                "characterrecord" | "journal" | "map" | "store" | "savescreen"
-            ) {
+            // has bit 2 (the test at 0x00A55883): `pointer::scene_b`, the character record, the journal, the map and the store
+            // (b = 10), the saving screen (b = 6) and the achievement popup (b = 2). Closing a screen resets `started`, so it is
+            // every show of the scene, as the exe's.
+            if pointer::scene_b(&movie.name) & pointer::SCENE_B_CLICK != 0 {
                 sounds.push(2, "Click");
             }
             gui.invoke("_root", "StartSceneFromGame", &[]);

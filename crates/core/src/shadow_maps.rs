@@ -59,7 +59,7 @@ pub const CREATED_REACHES: (f32, f32) = (10.0, 30.0);
 /// The near and far reaches `SetDetailLevel` (0x004556E0) writes for a level changed while the game runs: the tables near
 /// {0, 5, 7, 10} and far {0, 15, 20, 30} on its stack, read by the level (0x00455728 on).
 pub fn reaches_of_level(level: i32) -> Option<(f32, f32)> {
-    // 0x004556E0: the tables on its stack.
+    // 0x004556E0: the tables on its stack, written to the descriptor at 0x00455731.
     const NEAR: [f32; 4] = [0.0, 5.0, 7.0, 10.0];
     // 0x004556E0
     const FAR: [f32; 4] = [0.0, 15.0, 20.0, 30.0];
@@ -90,7 +90,7 @@ impl ShadowMaps {
     pub fn set_graphics_detail_level(&mut self, level: i32) {
         self.set_enabled(level != 0);
         // `SetDetailLevel` (0x004556E0): a level equal to the stored one returns at once (0x004556FC); else the reaches
-        // follow the level (0x00455728).
+        // follow the level (0x00455728; `SetGraphicsDetailLevel` calls it at 0x00458FF7).
         if level != self.detail {
             self.reaches_of = Some(level);
         }

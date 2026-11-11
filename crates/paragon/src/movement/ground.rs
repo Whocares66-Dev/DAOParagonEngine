@@ -625,6 +625,8 @@ impl Ground {
         let Ok(c) = self.0.collision.read() else {
             return Vec::new();
         };
+        // The ray's reach is unbounded: `RaycastAllRay` (0x0082E830) passes maxDist as the float at 0x00AF0D18 (0x0082E913), which
+        // is FLT_MAX (bytes ff ff 7f 7f in the exe's .rdata); the segment's end is [`REACH`] out, past any level.
         let to: [f32; 3] = std::array::from_fn(|i| eye[i] + direction[i] * REACH);
         let owners = self.0.owners.lock().ok();
         let mut seen = Vec::new();

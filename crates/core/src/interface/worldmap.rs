@@ -681,7 +681,7 @@ impl World {
             }
         } else if state == TRAVEL_STATE_EVENT {
             // 0x00700C6F: RaisePreTransitionEvent (0x00700830), delivered at once (`queue` at the present time is
-            // `AIMaster::DeliverNow`, 0x0064AD80).
+            // `AIMaster::DeliverNow`, 0x0064AD80; the call at 0x00700C73).
             let mut event = EventData::new(PRE_TRANSITION);
             event.creator = self.module();
             event.target = self.module();
