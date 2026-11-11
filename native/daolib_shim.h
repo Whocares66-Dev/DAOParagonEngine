@@ -918,6 +918,7 @@ extern "C"
         float speed, start_offset;
         uint32_t text;               // ASLN's line, AANF's (a string reference; 0xFFFFFFFF for none)
         const char *vo_bank;         // ASLN
+        uint8_t no_vo_in_game;       // ASLN: CutsceneActionSpeakLineNoVOIngame (5565), 0 if unwritten (0x007DC2A7)
         uint8_t fa_head_move;        // AANF's CutsceneActionSpeakLineFaHeadMove (5564): its face's level
         const char *sound;           // ACSP
         int32_t actor;               // another actor's id: AACC's camera, ACHT's look, ALNK's target

@@ -267,6 +267,7 @@ pub mod ffi {
         pub start_offset: f32,
         pub text: u32,
         pub vo_bank: *const c_char,
+        pub no_vo_in_game: u8,
         pub fa_head_move: u8,
         pub sound: *const c_char,
         pub actor: i32,
@@ -3836,7 +3837,7 @@ impl Index {
 }
 
 /// A conversation line's condition or action (core's PlotCheck): a plot's flag tested or set (the
-/// plot by its GUID; flag -1 for none; the test as the file has it), or a script with a parameter.
+/// plot by its GUID; flag 0 where none is written; the test as the file has it), or a script with a parameter.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlotCheck {
     pub plot: String,
@@ -3848,7 +3849,7 @@ pub struct PlotCheck {
 
 impl PlotCheck {
     pub fn is_empty(&self) -> bool {
-        self.plot.is_empty() && self.flag == -1 && self.script.is_empty()
+        self.plot.is_empty() && self.script.is_empty()
     }
 }
 
@@ -3925,7 +3926,7 @@ impl Conversation {
         };
         let empty = || ffi::PlotCheck {
             plot: std::ptr::null(),
-            flag: -1,
+            flag: 0,
             test: 0,
             script: std::ptr::null(),
             parameter: 0,
@@ -4135,6 +4136,8 @@ pub struct CutsceneAction {
     pub vo_bank: String,
     /// AnimateFace's CutsceneActionSpeakLineFaHeadMove: the face player's level (0 or 1).
     pub fa_head_move: bool,
+    /// ASLN's CutsceneActionSpeakLineNoVOIngame (5565): the line's voice is not played in the game; 0 if unwritten (0x007DC2A7).
+    pub no_vo_in_game: bool,
     pub sound: String,
     /// Another actor's id: the active camera's, a look's, a link's; -1 for none.
     pub actor: i32,
@@ -4455,6 +4458,7 @@ fn cutscene_action(raw: *const ffi::Cutscene, actor: u32, at: u32) -> Option<Cut
         text: g.text,
         vo_bank: text(g.vo_bank),
         fa_head_move: g.fa_head_move != 0,
+        no_vo_in_game: g.no_vo_in_game != 0,
         sound: text(g.sound),
         actor: g.actor,
         node: g.node,

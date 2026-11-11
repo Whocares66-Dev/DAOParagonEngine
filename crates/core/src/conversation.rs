@@ -52,7 +52,7 @@ use std::collections::HashSet;
 pub trait Check {
     /// The plot's GUID; empty for none.
     fn plot(&self) -> &str;
-    /// The plot's flag; -1 for none.
+    /// The plot's flag; 0 where the line writes none (GetLineActionPlotFlag 0x007EFA00).
     fn flag(&self) -> i32;
     /// The value the flag is tested against, or set to (non-zero true).
     fn test(&self) -> u8;
@@ -124,8 +124,8 @@ pub fn script_holds<L: Line>(world: &mut World, scripts: &mut dyn Scripts, owner
 }
 
 /// The line's plot condition (`PlotConditionHolds` 0x007EF090; the plot, flag and test read by 0x007EF610..0x007EF7D0): no plot
-/// is true, else the flag's value (the plot's script called, as the engine's GetPlotFlag does) is the test. A flag of -1 is
-/// asked as any other (no test of it in 0x007EF090): GetPlotFlag's answer for a flag the plot does not have decides.
+/// is true, else the flag's value (the plot's script called, as the engine's GetPlotFlag does) is the test. A flag the line
+/// lacks is 0 (LineCondPlotFlag 0x007EF740, 0x007EF790), asked as any other: GetPlotFlag's answer decides.
 pub fn plot_holds<L: Line>(world: &mut World, scripts: &mut dyn Scripts, owner: u32, l: &L) -> bool {
     let check = l.condition();
     if check.plot().is_empty() {
@@ -178,7 +178,7 @@ pub fn is_available<L: Line>(
 /// (0x007EEE1C..0x007EEE3E); then, whatever the script did, a plot named has its flag set to the test (0x007EEE59, `setnz` at
 /// 0x007EEE96): the test is the value written, not a condition. It answers whether the script could be run (RunScript's 1
 /// after a balanced run, 0 for a missing script or an aborted run, 0x00A31E70), not what the script returned. Every flag is
-/// passed on, -1 too: `SetPlotFlag` (0x0075F7E0) itself does nothing for a flag its plot does not list (`FindFlagStruct`
+/// passed on, an absent one as 0 (GetLineActionPlotFlag 0x007EFA00): `SetPlotFlag` (0x0075F7E0) itself does nothing for a flag its plot does not list (`FindFlagStruct`
 /// 0x0075C250, the plots' `set_plot_flag`).
 pub fn run_action(world: &mut World, scripts: &mut dyn Scripts, owner: u32, check: &impl Check, ambient: bool) -> bool {
     world.conversation_globals = ConversationGlobals {
@@ -1211,7 +1211,6 @@ mod tests {
     fn scripted(script: &str) -> C {
         C {
             script: script.into(),
-            flag: -1,
             ..C::default()
         }
     }
@@ -1267,7 +1266,6 @@ mod tests {
             ambient: true,
             condition: C {
                 parameter: 9,
-                flag: -1,
                 ..C::default()
             },
             ..L::default()
@@ -1300,14 +1298,13 @@ mod tests {
         assert_eq!(world.conversation_globals.parameter, 4);
         let none = C {
             plot: "p".into(),
-            flag: -1,
             ..C::default()
         };
         assert!(run_action(&mut world, &mut scripts, 0, &none, false));
         assert_eq!(
             scripts.set.last(),
-            Some(&("p".to_string(), -1, false)),
-            "-1 is passed to SetPlotFlag, which finds no such flag"
+            Some(&("p".to_string(), 0, false)),
+            "a flag the line lacks is 0 (GetLineActionPlotFlag 0x007EFA00), passed on as any other"
         );
     }
 

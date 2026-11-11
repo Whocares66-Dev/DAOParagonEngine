@@ -4870,7 +4870,7 @@ extern "C"
         if (at >= conversation->lines.size() || !conversation->lines[at])
             return 0;
         const auto &l = conversation->lines[at]->line;
-        return !l.cutscene.empty() || l.cutsceneInLine ? 1 : 0;
+        return l.hasCut ? 1 : 0; // LineHasCut (0x007EFC30): the cut field holds a CUTR or a CUT
     }
 
     int dl_conversation_line_cut(const dl_conversation *conversation, uint32_t at, const char **cutscene,
@@ -5153,6 +5153,7 @@ extern "C"
         out->text = a->text.strref;
         out->vo_bank = text.voBank.c_str();
         out->fa_head_move = a->faHeadMove ? 1 : 0;
+        out->no_vo_in_game = a->noVoInGame ? 1 : 0;
         out->sound = text.sound.c_str();
         out->actor = a->actor;
         out->node = a->node;

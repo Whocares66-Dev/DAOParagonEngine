@@ -288,8 +288,8 @@ pub struct Playing {
     started: std::collections::HashSet<(usize, usize)>,
     movie_requests: Vec<crate::ui::video::Request>,
     voice_requests: Vec<(String, u32, Option<u32>)>,
-    /// A line cut of a line with no voice in game: its spoken lines are not heard. INFERRED (#169): the engine goes by each
-    /// action's own CutsceneActionSpeakLineNoVOIngame (5565, 0x007DC0D0), which core does not read; this is the line's.
+    /// A line cut of a line with no voice in game: its spoken lines are not heard (the line's NoVOIngame; each action's own, 0x007DC2A7,
+    /// is `Action::no_vo_in_game`, honoured when the voice is asked for).
     no_voice: bool,
     /// The line (a string reference) whose voice was found and started last.
     voiced: Option<u32>,
@@ -1028,7 +1028,7 @@ impl Playing {
                 .actors
                 .iter()
                 .flat_map(|a| &a.actions)
-                .any(|x| x.kind_type == SPEAK_LINE && x.text != u32::MAX && !x.vo_bank.is_empty())
+                .any(|x| x.kind_type == SPEAK_LINE && x.text != u32::MAX && !x.vo_bank.is_empty() && !x.no_vo_in_game)
     }
 
     /// The line whose subtitle shows: the one spoken last, unless its voice is over (0x006920B0 clears the text then).
@@ -1039,6 +1039,8 @@ impl Playing {
     fn new(name: String, mut cut: Cutscene, stage: (Vec3, Quat), line: Option<LineKey>) -> Self {
         // `CutscenePlayer::AddActor` (0x007E0D20): an actor of id -1 is dropped at once.
         cut.actors.retain(|a| rules::actor_kept(a.id as i32));
+        // The load takes 30 for an FPS the file does not write and keeps a written 0 (0x007E1AEB, 0x007E1B1E; core's reader), which
+        // the clock takes as 30 (core's FrameTime). AreaRequired is 1 unwritten (0x007E19F6); ACHT's speed 1 (0x007DA85A).
         let fps = if cut.fps == 0 {
             DEFAULT_FPS as f32
         } else {
@@ -1196,7 +1198,8 @@ impl Playing {
                             origin: crate::ui::video::Origin::Cutscene,
                         });
                     }
-                } else if x.text != u32::MAX && !x.vo_bank.is_empty() {
+                } else if x.text != u32::MAX && !x.vo_bank.is_empty() && !x.no_vo_in_game {
+                    // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7) plays no voice.
                     // Its speaker, whose face moves with the line (face.rs): the actor's bound creature.
                     self.voice_requests
                         .push((x.vo_bank.clone(), x.text, self.actors[a].object));
