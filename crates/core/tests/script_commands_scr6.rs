@@ -177,7 +177,12 @@ fn set_active_0x006618b0_queues_the_animated_deactivation() {
 fn effect_area_of_effect_0x00662610_lowercases_the_script_and_takes_two_arguments() {
     let (mut w, _) = common::world();
     let hero = w.hero();
-    let stack = common::call(&mut w, hero, 634, &[Value::Int(3), string("My_Script.NCS")]);
+    let stack = common::call(
+        &mut w,
+        hero,
+        634,
+        &[Value::Int(3), Value::Resource("My_Script.NCS".into())],
+    );
     let Some(Value::Engine(e)) = stack.first() else {
         panic!("{stack:?}")
     };
