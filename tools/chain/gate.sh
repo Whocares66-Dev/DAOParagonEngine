@@ -108,6 +108,13 @@ gate_one() {  # <commit>...: one gate over these commits
         # diff3: every conflict carries its base, so a resolution can tell an append from an edit.
         if ! git -c merge.conflictStyle=diff3 cherry-pick "$c" >/dev/null 2>&1; then
             unmerged=$(git diff --name-only --diff-filter=U)
+            # A pick that changes nothing is a commit already on master, landed in another form (fmt folded in, a ledger
+            # merge, a resolved append: its patch id differs, so judge the result, not the id).
+            if [ -z "$unmerged" ] && git diff --cached --quiet; then
+                git cherry-pick --skip >/dev/null 2>&1 || git cherry-pick --abort
+                echo "already on master: $c"
+                continue
+            fi
             rm -f scratch/resolve-note.txt
             if python "$CHAIN/resolve_appends.py" $unmerged; then  # both sides only added (an empty base)
                 echo "resolved pure appends in $c: $(echo $unmerged | tr '\n' ' ')"
@@ -126,9 +133,15 @@ gate_one() {  # <commit>...: one gate over these commits
                 git -c core.autocrlf=true commit -q --amend -F scratch/msg.txt 2>/dev/null
             fi
         fi
+        if git diff --quiet HEAD~1 HEAD; then  # picked, but empty in effect: on master already
+            git reset -q --hard HEAD~1
+            echo "already on master: $c"
+            continue
+        fi
         echo "picked $c"
     done
-    [ "$(git rev-list --count "$B"..HEAD)" = "0" ] && { echo "NOTHING TO GATE"; return; }
+    # Nothing to gate: no commit picked, or the picks together change nothing against master (they cancel out).
+    if [ "$(git rev-list --count "$B"..HEAD)" = "0" ] || git diff --quiet "$B" HEAD; then echo "NOTHING TO GATE"; return; fi
     python "$CHAIN/chain.py" notes dev/ledger_notes.csv
     [ -f dev/inferences.csv ] && python "$CHAIN/inferences.py" normalise dev/inferences.csv
     echo "ledger rows added: $(git diff "$B" -- dev/ledger_notes.csv | grep -c '^+0x.*,left,') left, $(git diff "$B" -- dev/ledger_notes.csv | grep -c '^+0x.*,not-needed,') not-needed"
@@ -247,8 +260,13 @@ train)
         rm -rf "$d" && mkdir -p "$d" && git -C "$GATE_WORKTREE" archive origin/master tools/chain | tar -x -C "$d"
         timeout 3600 bash "$d/tools/chain/gate.sh" once "$@" > "$log" 2>&1
     }
-    while [ -s "$GATE_QUEUE" ]; do
-        cp "$GATE_QUEUE" "$logs/train.txt"
+    # Nothing rewrites the queue (the overseer: a line appended while the runner rewrote it was lost): it is the record
+    # of every batch queued, in order, and $GATE_QUEUE.done counts the lines gated. The pending lines are the rest.
+    done_file="$GATE_QUEUE.done"
+    gated() { cat "$done_file" 2>/dev/null || echo 0; }
+    pending() { touch "$GATE_QUEUE"; tail -n +$(( $(gated) + 1 )) "$GATE_QUEUE"; }  # one batch a line, no blank lines
+    while [ -n "$(pending)" ]; do
+        pending > "$logs/train.txt"
         k=$(wc -l < "$logs/train.txt")
         while :; do
             head -n "$k" "$logs/train.txt" > "$logs/try.txt"
@@ -265,7 +283,7 @@ train)
             fi
             k=$(( (k + 1) / 2 ))
         done
-        tail -n +$((k + 1)) "$GATE_QUEUE" > "$GATE_QUEUE.tmp" && mv "$GATE_QUEUE.tmp" "$GATE_QUEUE"
+        echo $(( $(gated) + k )) > "$done_file.tmp" && mv "$done_file.tmp" "$done_file"  # only the runner writes it
     done
     echo "queue empty" ;;
 *)

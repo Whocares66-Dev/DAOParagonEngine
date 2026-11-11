@@ -31,7 +31,8 @@ class GateTrain(unittest.TestCase):
             runs = len(open(os.path.join(d, "runs")).read().split())
             self.assertEqual(sorted(pushed), ["c1", "c2", "c3", "c4", "c6", "c7"], out)
             self.assertIn("failing batch: e", out)
-            self.assertEqual(open(queue).read(), "", "the queue is emptied")
+            self.assertEqual(len(open(queue).read().splitlines()), 7, "the queue is kept as the record")
+            self.assertEqual(open(queue + ".done").read().strip(), "7", "every line gated")
             self.assertLess(runs, 7, "fewer builds than one at a time")
 
 
