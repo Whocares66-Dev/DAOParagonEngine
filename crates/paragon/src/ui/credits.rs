@@ -56,14 +56,11 @@ fn read_credits(install: &daolib_sys::Index, file_name: &str) -> Option<(String,
 /// copies). The base entry's title is the talk-table string 0x63788; an add-in's is its English title, the only one DAOLib
 /// reads. Paragon makes the list at the start menu's enter.
 fn refresh_credit_entries(install: &daolib_sys::Index, talks: &Talks) -> Vec<paragon_core::mode_effects::CreditEntry> {
-    let records = install.addins();
+    let records = install.addins(); // the manager's records, 0x0064D8C4 to 0x0064D8D5
     let add_ins: Vec<(&str, &str)> = records.iter().map(|r| (r.name.as_str(), r.title.as_str())).collect();
-    paragon_core::mode_effects::handle_message_refresh_credit_entries_message(
-        &talks.string(CREDITS_TITLE_STRING).unwrap_or_default(),
-        &add_ins,
-        &daolib_sys::language(),
-        |file| install.has(file),
-    )
+    use paragon_core::mode_effects::handle_message_refresh_credit_entries_message as refresh;
+    let title = talks.string(CREDITS_TITLE_STRING).unwrap_or_default();
+    refresh(&title, &add_ins, &daolib_sys::language(), |file| install.has(file)) // text factory 0x00788FA0; GetLocalizedText 0x005EDEE0
 }
 
 /// ShowStartMenu's switch to GM_PREGAME, taken by the host: the music object's flag kept, the scene the pregame data
