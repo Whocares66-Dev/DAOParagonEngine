@@ -135,7 +135,7 @@ impl RootMotion {
     /// The clip's root motion from the creature's place and facing now, scaled by the controller's translation and yaw
     /// scales, its time running at the clip's play rate.
     pub fn start(gad: Arc<Gad>, from: Vec3, facing: f32, translation_scale: f32, yaw_scale: f32, rate: f32) -> Self {
-        let turns = has_gob_yaw(&gad);
+        let turns = has_gob_yaw(&gad); // 0x006BBA83, in UpdateMovement
         Self {
             gad: Some(gad),
             clip_row: None,

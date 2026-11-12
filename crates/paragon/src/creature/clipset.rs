@@ -133,7 +133,7 @@ impl ClipSet {
                 .or_insert_with(|| WeightTween::at(weight))
                 .set_linear(0.0, blend);
             self.releasing.push(old);
-            self.set_weight(old, weight);
+            self.set_weight(old, weight); // the previous clip to 0 over the blend, 0x00A5F9C0
         }
         self.releasing.retain(|&n| n != node);
         self.tweens
@@ -266,7 +266,7 @@ impl ClipSet {
             .or_insert_with(|| WeightTween::at(weight))
             .set_linear(0.0, blend);
         self.releasing.push(node);
-        self.set_weight(node, weight);
+        self.set_weight(node, weight); // a clip to 0 over a blend, as the play switch does, 0x00A5F9C0
     }
 
     /// Whether a clip is being let go: faded out by a play after it, its weight on its way to 0 (it is stopped when out).
