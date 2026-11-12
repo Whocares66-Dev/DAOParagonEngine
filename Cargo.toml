@@ -40,6 +40,11 @@ opt-level = 1
 
 # The per-pixel loops of the textures' conversions and the faces' bakes run on every area load (issue #93): optimised too, a
 # small crate so that the rest stays quick to build.
+# The game's rules run every frame against real-time budgets the exe measures (the AI slice, 0x00B06AFC), so the core is
+# optimised as the game is: at opt-level 1 a creature's update took a median 212 us against the slice's 192 us.
+[profile.dev.package.paragon-core]
+opt-level = 3
+
 [profile.dev.package.paragon-convert]
 opt-level = 3
 
