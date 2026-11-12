@@ -391,19 +391,25 @@ impl Caster<'_> {
     }
 
     /// `0x007A4F90` with its overlay clear, as the use's sub-action 8 calls it: weapons not as asked get sub-action 48, whose
-    /// clip's length is answered; weapons as asked only have the combat trees set to match. Nothing else is checked before
-    /// the trees change: the function (read whole) tests the mode (0 returns), then `WeaponsDrawn` against the wanted state
-    /// (0x007A4FDD), and for weapons as asked the combat flag +0xB29 and the weapon set record being none (0x007A5099).
+    /// clip's length is answered; weapons as asked only have the combat trees set to match, where the combat flag +0xB29 is not already the wanted
+    /// state (0x007A509F) and the weapon set record is none (0x007A50CC, [`paragon_core::performing::as_asked_trees`]).
     fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool, now: f32) -> Option<f32> {
-        let (was, combat_state) = world.get(object).map_or((drawn, 0), |o| {
+        let (was, combat_state, has_weapon_set) = world.get(object).map_or((drawn, 0, false), |o| {
             (
                 paragon_core::weapons_drawn(o),
                 o.state.get("combat_state").copied().unwrap_or(0),
+                // 0x007A50CC: the weapon set record (`CCCombatData` +0x1C) is not `s_weaponSetNone`, a record of -1.
+                o.state.get(paragon_core::WEAPON_RECORD).copied().unwrap_or(-1) != -1,
             )
         });
         if was == drawn {
-            if let Some(performer) = self.performer.as_deref_mut() {
-                performer.stance_wanted = drawn;
+            // 0x007A509F, 0x007A50CC: weapons as asked leave the trees alone where the combat flag already is (`stance_wanted`) or
+            // the creature has a weapon set record, else the combat trees follow.
+            if let Some(performer) = self.performer.as_deref_mut()
+                && let Some(on) =
+                    paragon_core::performing::as_asked_trees(performer.stance_wanted, drawn, has_weapon_set)
+            {
+                performer.stance_wanted = on;
             }
             return None;
         }
