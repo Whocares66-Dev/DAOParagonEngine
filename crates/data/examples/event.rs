@@ -104,6 +104,7 @@ fn main() {
                 TemplateVar::Int(v) => _ = o.locals.ints.declare(name, v),
                 TemplateVar::Float(v) => _ = o.locals.floats.declare(name, v),
                 TemplateVar::String(v) | TemplateVar::Resource(v) => _ = o.locals.strings.declare(name, v),
+                TemplateVar::Object => _ = o.locals.objects.declare(name, paragon_core::OBJECT_INVALID),
             }
         }
     }

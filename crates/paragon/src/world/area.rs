@@ -389,6 +389,10 @@ fn locals_of(vars: Vec<(String, TemplateVar)>) -> paragon_core::Locals {
             TemplateVar::Int(v) => _ = locals.ints.declare(name, v),
             TemplateVar::Float(v) => _ = locals.floats.declare(name, v),
             TemplateVar::String(v) => _ = locals.strings.declare(name, v),
+            // An object variable loads as OBJECT_INVALID whatever the file holds (-1 passed at 0x00704520), and must be
+            // declared: SetLocalObject of an undeclared name does nothing (0x00703E70), so rules_core's
+            // AI_THREAT_TARGET was never kept and no creature attacked (#429).
+            TemplateVar::Object => _ = locals.objects.declare(name, paragon_core::OBJECT_INVALID),
             // A resource is GetLocalResource's, not GetLocalString's: a talk trigger's
             // TRIG_TALK_DIALOG_OVERRIDE (sf-creatures, the basement's first door).
             TemplateVar::Resource(v) => _ = locals.resources.declare(name, v),
@@ -570,6 +574,17 @@ pub fn placeable_model(install: &Index, template: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The template loader 0x00704240 declares a template's object variable as OBJECT_INVALID (-1 passed at 0x00704520),
+    /// so a script's SetLocalObject of it, which never creates (0x00703E70), keeps its value: rules_core's AI_THREAT_TARGET
+    /// (#429).
+    #[test]
+    fn template_loader_0x00704240_declares_an_object_variable_as_object_invalid() {
+        /// Fixture: a creature template's object variable, as rules_core keeps its threat target.
+        const THREAT_TARGET: &str = "AI_THREAT_TARGET";
+        let locals = locals_of(vec![(THREAT_TARGET.into(), TemplateVar::Object)]);
+        assert_eq!(locals.objects.get(THREAT_TARGET), Some(&paragon_core::OBJECT_INVALID));
+    }
 
     fn creature(template: &str, importance: i32) -> Placed {
         Placed {
