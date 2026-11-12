@@ -169,6 +169,10 @@ gate_one() {  # <commit>...: one gate over these commits
     python "$CHAIN/chain.py" notes dev/ledger_notes.csv
     [ -f dev/inferences.csv ] && python "$CHAIN/inferences.py" normalise dev/inferences.csv
     echo "ledger rows added: $(git diff "$B" -- dev/ledger_notes.csv | grep -c '^+0x.*,left,') left, $(git diff "$B" -- dev/ledger_notes.csv | grep -c '^+0x.*,not-needed,') not-needed"
+    # A change to the checks themselves is always shown (the overseer's review): the train is judged by master's tools, and
+    # what it changes in them applies from the next train on.
+    changed_checks=$(git diff --name-only "$B" -- tools/chain | tr '\n' ' ')
+    [ -n "$changed_checks" ] && echo "NOTICE: this train changes the checks: $changed_checks"
     fail=0
     export PARAGON_NO_SCCACHE=1
     checks "$B" scratch/gate

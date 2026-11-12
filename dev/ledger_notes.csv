@@ -7408,6 +7408,7 @@ gog,decision,note
 0x00670a80,replaced,EffectMatcherVector::PushBack: appends a matcher; EffectFilter's require and exclude (effects/manager.rs).
 0x00670b20,replaced,EffectMatcherVector::EffectMatcherVector: constructor of the matcher list; EffectFilter::default (effects/manager.rs).
 0x00670ba0,replaced,"ThreatTable::Resize: resizes the table's vector (0xC-byte entries, new ones empty); creature.threat is a Vec."
+0x00672410,left,"GetItemsInInventory: #3 (an Equipment attribute at +0xBE0 that is null ends the call with an empty array, 0x00672556) cannot be met: CCCreature::InitMembers 0x006B4070 makes the Equipment with operator_new and sets it into +0xBE0 for every creature it initialises."
 0x00672e70,replaced,EffectMatcherVector::PushBackMatcher: appends a matcher; EffectFilter's require and exclude (effects/manager.rs).
 0x006741e0,replaced,"ScriptBackend::MakeEffectFilter: a matcher list of one entry (function, parameter, expected byte); an EffectFilter with one require or exclude (effects/manager.rs)."
 0x006744e0,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
@@ -10065,6 +10066,7 @@ gog,decision,note
 0x0073fe00,left,"Inventory::CraftRecipe: left (#1): the tag compare is already exact (crafting.rs backpack_count, as Backpack::CountByTag 0x007615F0); #2 is ported: the count and the take walk the whole backpack, plot items too."
 0x00740200,not-needed,"Inventory::~Inventory: Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
 0x007402e0,not-needed,"Inventory::`scalar deleting destructor': Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
+0x00740300,left,"Inventory::Remove: #1 and #2 (the copper branch, Money::Subtract at 0x007403A7) are reached only for a copper item that has the Inventory as its location (+0x4E8, which ForScript_RemoveItem 0x00762100 tests before it calls the holder's Remove: a null one answers done at once): Inventory::FindLocationFor 0x0073F710 gives a copper item (+0x464 == 0x11) the invalid location and Inventory::Add consumes one into the purse and deletes it (0x00740A01-0x00740A56), so no copper item is ever placed there."
 0x00740530,replaced,"Inventory::CreateIterator: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
 0x007405e0,not-needed,"Inventory::Inventory: Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
 0x00740750,not-needed,"Inventory::SaveSchema: declares the GFF4 template of the Inventory's fields (backpack list, plot list, money, field 0x3F63); DAOLib's writer owns the .das schema."
@@ -15393,5 +15395,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00740300,left,"Inventory::Remove: #1 and #2 (the copper branch, Money::Subtract at 0x007403A7) are reached only for a copper item that has the Inventory as its location (+0x4E8, which ForScript_RemoveItem 0x00762100 tests before it calls the holder's Remove: a null one answers done at once): Inventory::FindLocationFor 0x0073F710 gives a copper item (+0x464 == 0x11) the invalid location and Inventory::Add consumes one into the purse and deletes it (0x00740A01-0x00740A56), so no copper item is ever placed there."
-0x00672410,left,"GetItemsInInventory: #3 (an Equipment attribute at +0xBE0 that is null ends the call with an empty array, 0x00672556) cannot be met: CCCreature::InitMembers 0x006B4070 makes the Equipment with operator_new and sets it into +0xBE0 for every creature it initialises."
