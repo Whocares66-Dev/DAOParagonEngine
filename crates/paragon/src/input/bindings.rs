@@ -549,8 +549,8 @@ pub fn ini_text(word: InputWord) -> String {
     text
 }
 
-/// A modifier change's events (`PollKeyboard` calls `EmitKeyReleases` 0x0087F210, at 0x0087FEBA, and then `EmitKeyPresses`
-/// 0x0087F2A0, at 0x0087FEC3, for it): every held key's release under the old modifiers is queued before any press under the new
+/// A modifier change's events (`PollKeyboard` calls `EmitKeyReleases` 0x0087F210 and then `EmitKeyPresses`
+/// 0x0087F2A0 for it): every held key's release under the old modifiers is queued before any press under the new
 /// (0x0087F242: one pass over the keys pushes only releases), so with two held keys the order is release, release, press,
 /// press. The exe does this for each modifier event in its buffer, with the key state as the earlier events left it; the
 /// frame's `ButtonInput` has the net change alone and no order between a key and a modifier, so the pass is made once for
