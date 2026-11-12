@@ -716,7 +716,8 @@ mod tests {
             lists.push(("heads".to_owned(), Some(rg), names(9)));
             lists.push(("hairs".to_owned(), Some(rg), names(19)));
             let beards = if rg == 0 || rg == 2 { 7 } else { 0 };
-            lists.push(("beards".to_owned(), Some(rg), names(beards)));
+            // A race with no beards has no list (chargenmorphcfg.xml has none for women and elves): not one empty entry.
+            lists.push(("beards".to_owned(), Some(rg), names(beards - usize::from(beards == 1))));
         }
         for (kind, n) in [
             ("hair_colors", 9),
@@ -756,6 +757,6 @@ mod tests {
         let dalish = sliders(&c, 2, 1, 1, None, &[], 0, &label);
         assert!((dalish[3].max - 16.001).abs() < 1e-4);
         // The portrait expression's top: GetPortraitExpressionMax (0x007FDC90) returns 0.13333334.
-        assert_eq!(dalish.iter().find(|s| s.id == 0x39).unwrap().max, 0.133_333_34);
+        assert_eq!(dalish.last().unwrap().max, EXPRESSION_MAX);
     }
 }

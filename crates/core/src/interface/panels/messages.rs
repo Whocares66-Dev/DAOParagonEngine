@@ -213,7 +213,10 @@ mod tests {
     #[test]
     fn a_bool_field_takes_the_first_payload_byte_of_a_number() {
         assert_eq!(field_text(Field::Bool, &Value::Number(1.0)), "0");
-        assert_eq!(field_text(Field::Bool, &Value::Number(f64::from_bits(0x1_01))), "1");
+        assert_eq!(
+            field_text(Field::Bool, &Value::Number(f64::from_bits(u64::MAX))),
+            u8::MAX.to_string()
+        );
         assert_eq!(field_text(Field::Bool, &Value::Bool(true)), "1");
     }
 

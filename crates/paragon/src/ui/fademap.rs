@@ -32,7 +32,7 @@ use bevy::prelude::*;
 const FADE_MAP: &str = "fade_map.map";
 
 /// The world map's `FadeMap` (+0x88): the map whose resource is `fade_map.map` (0x00701B5D's `==`).
-fn fade_map(wm: &paragon_core::WorldMap) -> Option<&paragon_core::Map> {
+fn fade_map_of(wm: &paragon_core::WorldMap) -> Option<&paragon_core::Map> {
     wm.maps.values().find(|m| m.name == FADE_MAP)
 }
 
@@ -117,7 +117,7 @@ pub(crate) fn open(
         return;
     }
     // What the movie wrote: each pin's LastState, kept on the pin (+0x98).
-    let ids: Vec<u32> = fade_map(&world.0.interface.world_map)
+    let ids: Vec<u32> = fade_map_of(&world.0.interface.world_map)
         .map(|m| m.pins.clone())
         .unwrap_or_default();
     for (n, id) in ids.iter().enumerate() {
@@ -134,7 +134,7 @@ pub(crate) fn open(
         .and_then(|c| w.get(c.area))
         .map(|a| a.tag.to_ascii_lowercase())
         .unwrap_or_default();
-    let pins = fade_map(wm)
+    let pins = fade_map_of(wm)
         .map(|m| {
             m.pins
                 .iter()
@@ -152,7 +152,7 @@ pub(crate) fn open(
                 .collect()
         })
         .unwrap_or_default();
-    let last_states = fade_map(wm)
+    let last_states = fade_map_of(wm)
         .map(|m| {
             m.pins
                 .iter()
@@ -186,9 +186,9 @@ mod tests {
             ..Default::default()
         };
         wm.maps.insert(1, map("wide_open_world.map", "fade_map"));
-        assert!(fade_map(&wm).is_none());
-        wm.maps.insert(2, map("fade_map.map", "other"));
-        assert_eq!(fade_map(&wm).map(|m| m.tag.as_str()), Some("other"));
+        assert!(fade_map_of(&wm).is_none());
+        wm.maps.insert(u32::MAX, map("fade_map.map", "other"));
+        assert_eq!(fade_map_of(&wm).map(|m| m.tag.as_str()), Some("other"));
     }
 
     #[test]

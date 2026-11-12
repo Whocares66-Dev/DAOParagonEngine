@@ -138,8 +138,8 @@ mod tests {
                     state: 1,
                     health: -1,
                     updated: true,
-                    cooldown_time: 2.5,
-                    cooldown_percent: 0.5,
+                    cooldown_time: f32::MAX,
+                    cooldown_percent: f32::MIN_POSITIVE,
                 }],
             }),
             ..Default::default()
@@ -151,8 +151,14 @@ mod tests {
         assert_eq!(tree.get("ArmyControl.Armies.3.ArmyId").as_deref(), Some("0"));
         assert_eq!(tree.get("ArmyControl.Armies.3.Health").as_deref(), Some("-1"));
         // The cooldown the action has left (ArmyInfo +0xA0, +0xB0), 0 for a slot with none.
-        assert_eq!(tree.get("ArmyControl.Armies.0.CooldownTime").as_deref(), Some("2.5"));
-        assert_eq!(tree.get("ArmyControl.Armies.0.CooldownPercent").as_deref(), Some("0.5"));
+        assert_eq!(
+            tree.get("ArmyControl.Armies.0.CooldownTime"),
+            Some(f32::MAX.to_string())
+        );
+        assert_eq!(
+            tree.get("ArmyControl.Armies.0.CooldownPercent"),
+            Some(f32::MIN_POSITIVE.to_string())
+        );
         assert_eq!(tree.get("ArmyControl.Armies.3.CooldownPercent").as_deref(), Some("0"));
     }
 }

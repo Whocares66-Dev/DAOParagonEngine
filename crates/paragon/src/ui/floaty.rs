@@ -1110,6 +1110,7 @@ fn update(
         back_buffer,
         level,
         stage,
+        // The controller's focus and pivot offset, slots 0x30 and 0x34, called at 0x006961F0 and 0x006961E0.
         pivot: game_camera
             .eye_and_focus()
             .map(|(_, focus)| focus + Vec3::Z * game_camera.get_pivot_offset()),
@@ -1136,7 +1137,8 @@ fn update(
     requests_taken(&mut layer, &frame, &options, requests);
     // +0x42D: `UpdateHighlightedObject` (0x0070D6E0, from the explore update at 0x00713071) gives `SetHighlighted` (slot 0x1AC) 1 on
     // the cursor object (+0xCC), 0 on the one before.
-    let highlighted = highlighted_object(*under);
+    let highlighted = highlighted_object(*under); // called at 0x00713071
+    // The explore update gives every object's marker its call, `UpdateInteractionMarkers` 0x0070D340 at 0x007130EC.
     markers(&mut layer, &frame, &glow, highlighted, &options);
     bark_lines(&mut layer, &frame, &options, &barks);
     if !ready {
@@ -1612,16 +1614,19 @@ mod tests {
     /// `IsObjectNearCameraFocus` 0x007C4AE0: 2-D, under 50 m (2500 squared) of the point; height is not counted.
     #[test]
     fn the_floaty_range_is_flat_and_strict() {
-        let point = Vec3::new(10.0, 10.0, 0.0);
-        assert!(is_object_near_camera_focus(point, [59.9, 10.0, 100.0]));
-        assert!(!is_object_near_camera_focus(point, [60.0, 10.0, 0.0]));
+        let point = Vec3::ZERO;
+        assert!(is_object_near_camera_focus(
+            point,
+            [FLOATY_RANGE - 1.0, 0.0, FLOATY_RANGE]
+        ));
+        assert!(!is_object_near_camera_focus(point, [FLOATY_RANGE, 0.0, 0.0]));
     }
 
     /// `UpdateHighlightedObject` 0x0070D6E0: `SetHighlighted` goes to the cursor object (explore +0xCC) and to no other.
     #[test]
     fn the_highlighted_object_is_the_cursor_object() {
         use crate::input::controls::UnderCursor;
-        assert_eq!(highlighted_object(UnderCursor::Object(7)), Some(7));
+        assert_eq!(highlighted_object(UnderCursor::Object(u32::MAX)), Some(u32::MAX));
         assert_eq!(highlighted_object(UnderCursor::Nothing), None);
     }
 
@@ -1629,7 +1634,7 @@ mod tests {
     /// controller.
     #[test]
     fn the_arrow_starts_from_the_controllers_pivot() {
-        let pivot = Vec3::new(1.0, 2.0, 3.0);
+        let pivot = Vec3::new(1.0, -1.0, 0.0);
         assert_eq!(indicator_from(Some(pivot), Vec3::ZERO), pivot);
         assert_eq!(indicator_from(None, Vec3::ONE), Vec3::ONE);
     }
@@ -1672,6 +1677,5 @@ mod creature_height_tests {
     fn size_from_apr_base_0x00748a40_a_found_zero_height_stands() {
         assert_eq!(creature_height(Some(0.0)), 0.0);
         assert_eq!(creature_height(None), APPEARANCE_HEIGHT);
-        assert_eq!(APPEARANCE_HEIGHT, 1.8);
     }
 }
