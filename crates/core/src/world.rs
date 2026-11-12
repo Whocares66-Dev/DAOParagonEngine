@@ -2152,8 +2152,8 @@ impl World {
     pub fn begin_loading(&mut self, kind: i32) {
         self.interface.loading_kind = kind;
         // `GameModeLoadingState::Begin` (0x006C50B0) sets the state's active byte, which `IsFinished` (0x006C51E0) answers by, and
-        // clears its fields, the interruptible byte (+0xC4) among them; the host's loads are none of the new game's, whose
-        // `NewSave` phase sets it ([`LoadPhase::NewSave`]).
+        // clears its fields (not the interruptible byte, +0xC4: the mode's enter clears it, and a new game's `NewSave` phase
+        // sets it, [`LoadPhase::NewSave`]; the host's loads are none of the new game's).
         // `Begin` returns at once, changing nothing, where the active byte is already set (0x006C50B9), so a second begin
         // during a load keeps its fields.
         if !self.interface.loading.active {
@@ -2577,10 +2577,16 @@ impl World {
         if mode == GameMode::PartyPicker {
             self.interface.picker_finished = false;
         }
-        // `GameModeLoading::Enter` clears the mode's LOD gate (0x006C5953) and its interruptible byte (+0x148, which `IsInterruptible` 0x006C58C0 reads; the store at 0x006C5966).
+        // `GameModeLoading::Enter` clears the mode's LOD gate (0x006C5953) and its interruptible byte (+0x148, which `IsInterruptible`
+        // 0x006C58C0 reads; the store at 0x006C5966). `GameModeLoadingState::Begin` (0x006C50B0) does not touch that byte (it
+        // is the state's +0xC4; Begin writes +0, +4, +8, +0xC, +0x10, +0x48, +0x64, +0x68, +0x6C, +0x70, +0x74) and keeps every field
+        // of a load under way (0x006C50B9), so the byte is cleared by the mode's enter alone, and a begin during a load, which
+        // the host files forced while the mode is already 9, is no new enter.
         if mode == GameMode::Loading {
             self.interface.loading_lod = false;
-            self.interface.loading.interruptible = false;
+            if old != GameMode::Loading {
+                self.interface.loading.interruptible = false;
+            }
         }
         // `GameModeCharGen::Enter` (0x00719540) remembers whether the game was paused (before its own `SetPaused(1)`) and clears the
         // finished byte, which `IsInterruptible` (0x00719260) reads.
