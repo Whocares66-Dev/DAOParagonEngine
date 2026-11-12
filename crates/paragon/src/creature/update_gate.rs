@@ -48,7 +48,7 @@ impl Plugin for UpdateGatePlugin {
     fn build(&self, app: &mut App) {
         // The client pass reads the rooms' darkness before the area's update of them (`ClientAIMaster::Update` precedes
         // `World_Update`, whose area update runs `RoomsSeen`, 0x0068AF30).
-        app.add_systems(
+        app.init_resource::<ClientAiMaster>().add_systems(
             Update,
             gate.in_set(UpdateGateSet).before(crate::world::rooms::update_rooms),
         );
@@ -58,6 +58,17 @@ impl Plugin for UpdateGatePlugin {
 /// The systems that read the gate run after it.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct UpdateGateSet;
+
+/// `ClientAIMaster`'s own update timer (`ClientAIMaster` +0x58, an `ObjectTimer`): the client app's, so it outlives a load,
+/// which makes a new world. Each `ClientAIMaster::Update` (0x0064A2D0) runs `ObjectTimer::Update` first (CALL 0x0064A2D9) and
+/// gives every listed object's slot 0x160 its milliseconds as seconds (0x0064A2E4-0x0064A303). Across a load from the main menu
+/// the timer was last stamped at the menu's clock, so its next update gives the gap to the save's time: on vanilla's Ladder
+/// Slot_8, 4,480,647 ms, which decays every pending corpse at once (#428). In a load from a session that ran past the save's
+/// time it gives 0.
+#[derive(Resource, Default)]
+pub struct ClientAiMaster {
+    timer: paragon_core::ObjectTimer,
+}
 
 /// A creature's `+0xD00` and this frame's answer.
 #[derive(Component, Default)]
@@ -89,7 +100,7 @@ impl UpdateGate {
 #[allow(clippy::type_complexity)]
 pub(crate) fn gate(
     mut commands: Commands,
-    time: Res<Time>,
+    mut client: ResMut<ClientAiMaster>,
     mut world: ResMut<ScriptWorld>,
     mut creatures: Query<(
         Entity,
@@ -106,7 +117,8 @@ pub(crate) fn gate(
     rooms: Option<Res<crate::world::rooms::RoomVisibility>>,
 ) {
     let held = world.0.world_held();
-    let dt = time.delta_secs();
+    // `ClientAIMaster::Update`'s timer (CALL 0x0064A2D9), its milliseconds as seconds (FMUL by 0.001 at 0x0064A2F1).
+    let dt = paragon_core::secs_of_ms(client.timer.update(world.0.world_timer()) as f32);
     // A cut's suspension or release turned these on (`CCCreature::SetShownInRoom` 0x006A0EA0 stores the wake-up value).
     let turned_on = std::mem::take(&mut world.0.shown_on);
     // `CCCreature::SetVisible` (0x006AA890) stores the throttle's accumulator on every change of the visible byte.

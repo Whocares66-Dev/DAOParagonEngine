@@ -726,9 +726,85 @@ pub const fn date_time_ms(year: u32, month: u32, day: u32, hour: u32, minute: u3
 /// reads as day 450,381 and 3,296,000 ms.
 const NEW_GAME_TIMER_MS: f64 = date_time_ms(1340, 6, 1, 23, 59, 56, 0) as f64;
 
+/// The milliseconds from `then` to `now` as `EC::WorldTimer::SubtractTimes` (0x00A35ED0) answers them to
+/// `ObjectTimer::Update` (0x006FA1D0), as world-timer (day, ms of day) pairs. None where `now` is earlier
+/// (`CompareTimes` 0x00A35BE0 answering -1: SubtractTimes returns -2 and writes nothing). Otherwise the day and the
+/// milliseconds, a negative difference of milliseconds borrowing a day (the unsigned test against the day's length +0x2C).
+/// The caller keeps only the milliseconds (`ObjectTimer` +8): whole days apart drop out.
+pub fn subtract_times(now: (i32, i32), then: (i32, i32)) -> Option<(i32, i32)> {
+    if now < then {
+        return None;
+    }
+    let (mut days, mut ms) = (now.0 - then.0, now.1.wrapping_sub(then.1));
+    if ms < 0 {
+        days -= 1;
+        ms += DAY_MS as i32;
+    }
+    Some((days, ms))
+}
+
+/// An object's update timer (`ObjectTimer`, 12 bytes: the world-timer day and milliseconds of its last update, and the
+/// milliseconds since the one before). `ObjectTimer::Update` (0x006FA1D0): the first update, the stamp unset (both words 0),
+/// only stamps the world time and gives 0; every later one gives [`subtract_times`]' milliseconds from the stamp, 0 where the
+/// world time is now earlier than it (SubtractTimes' -2 leaves the result 0), and stamps the time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ObjectTimer {
+    stamp: Option<(i32, i32)>,
+}
+
+impl ObjectTimer {
+    /// `ObjectTimer::Update` (0x006FA1D0) at the world time `now` (`WorldTimer::WorldTime` 0x00A35AF0): the milliseconds since
+    /// the last update.
+    pub fn update(&mut self, now: (i32, i32)) -> u32 {
+        let Some(then) = self.stamp.replace(now) else { return 0 };
+        subtract_times(now, then).map_or(0, |(_, ms)| ms as u32)
+    }
+}
+
 #[cfg(test)]
 mod date_tests {
     use super::*;
+
+    /// Fixture: Ladder Slot_8's saved world time (SavegameWorldTimerDay 450379, SavegameWorldTimerTime 2047577).
+    const SAVED: (i32, i32) = (450_379, 2_047_577);
+
+    /// `ObjectTimer::Update` (0x006FA1D0) across a load, as vanilla measured on Ladder Slot_8 (#428, Eluvian's call_trace):
+    /// `ClientAIMaster`'s timer, last stamped at the main menu's clock before the save's time was set, gives the whole gap on its
+    /// next update (4,480,647 ms there: the corpses decay at once). A timer last stamped later than the save's time (a load in
+    /// the session that ran on from it) gives 0.
+    #[test]
+    fn object_timer_update_0x006fa1d0_gives_the_gap_across_a_load_or_0_when_the_save_is_earlier() {
+        /// Fixture: the main menu's clock where the menu-load trace's timer was last stamped (its gap 4,480,647 ms).
+        const MENU: (i32, i32) = (450_331, 4_766_930);
+        /// Fixture: a session's clock run on past the save's time.
+        const LATER: (i32, i32) = (450_379, 2_120_000);
+        /// Fixture: the menu load's measured gap, ms.
+        const MENU_GAP: u32 = 4_480_647;
+        let mut menu = ObjectTimer::default();
+        assert_eq!(menu.update(MENU), 0, "the first update only stamps");
+        assert_eq!(menu.update(SAVED), MENU_GAP);
+        let mut session = ObjectTimer::default();
+        session.update(LATER);
+        assert_eq!(session.update(SAVED), 0, "SubtractTimes answers -2 and the gap stays 0");
+    }
+
+    /// `SubtractTimes` (0x00A35ED0): a negative difference of milliseconds borrows a day; a later day with fewer milliseconds
+    /// is still later; an earlier time answers none.
+    #[test]
+    fn subtract_times_0x00a35ed0_borrows_a_day() {
+        /// Fixture: a stamp the day before the save, later in its day.
+        const DAY_BEFORE: (i32, i32) = (450_378, 5_000_000);
+        /// Fixture: a stamp two days after the save at the same time of day.
+        const TWO_DAYS_ON: (i32, i32) = (450_381, 2_047_577);
+        /// Fixture: a stamp the day before the save, earlier than it.
+        const EARLIER: (i32, i32) = (450_378, 9);
+        assert_eq!(
+            subtract_times(SAVED, DAY_BEFORE),
+            Some((0, SAVED.1 + DAY_MS as i32 - DAY_BEFORE.1))
+        );
+        assert_eq!(subtract_times(TWO_DAYS_ON, SAVED), Some((2, 0)));
+        assert_eq!(subtract_times(EARLIER, SAVED), None);
+    }
 
     /// The new game's date is the day and time the save format reads it as (DAOLib dev/SAVES.md).
     #[test]

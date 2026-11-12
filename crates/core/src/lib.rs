@@ -82,7 +82,7 @@ mod vm;
 mod world;
 pub mod world_update;
 
-pub use ai_slice::MS_PER_SECOND;
+pub use ai_slice::{MS_PER_SECOND, secs_of_ms};
 pub use chanters::{ChanterBoard, ChanterEntry};
 pub use combat::CastRecord;
 pub use combat::abilities::{Abilities, SKILL as SKILL_ABILITY, SPELL as SPELL_ABILITY, TALENT as TALENT_ABILITY};
@@ -338,6 +338,7 @@ pub use world::rooms::RoomMask;
 pub use world::transition;
 pub use world::{
     CHAR_TYPE, ConversationGlobals, DAY_MS, DAY_SECONDS, EngineData, HolderEffects, Journal, JournalEntry,
-    LOCATION_EVENT, LOD_CLASS_CONSTRUCTED, LOD_CLASS_LEFT, LOD_CLASS_PARTY, LocalKind, Locals, Object, ObjectType,
-    PlotGroup, Vars, World, add_to_object_lists, seconds_to_day_milliseconds, seconds_to_days,
+    LOCATION_EVENT, LOD_CLASS_CONSTRUCTED, LOD_CLASS_LEFT, LOD_CLASS_PARTY, LocalKind, Locals, Object, ObjectTimer,
+    ObjectType, PlotGroup, Vars, World, add_to_object_lists, seconds_to_day_milliseconds, seconds_to_days,
+    subtract_times,
 };
