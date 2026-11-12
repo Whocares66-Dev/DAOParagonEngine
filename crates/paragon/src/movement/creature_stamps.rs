@@ -30,6 +30,9 @@ use bevy::prelude::*;
 use paragon_core::Data;
 use std::collections::{HashMap, HashSet};
 
+/// The DecayBehaviour whose corpse keeps its obstacle: the death hook skips `LiftObstacle` for it (`CMP EAX, 2` at 0x006B3647).
+const DECAY_KEPT: i32 = 2;
+
 /// The `ghost` state a creature's `SetCreatureIsGhost` (property 643) leaves: `creature+0xC90`.
 pub fn is_ghost(o: &paragon_core::Object) -> bool {
     o.state.get("ghost").is_some_and(|&g| g != 0)
@@ -95,7 +98,7 @@ pub fn sync(
             // and the IsDead gate refuses the new stamp. SetActive off lifts.
             // The hook's DecayBehaviour test (0x006B364A) is all it asks: a creature playing dead keeps its stamp as a dead one.
             let kept = (dead || paragon_core::has_simulate_death(o)) // CALL 0x007A1284
-                && row.decay == 2
+                && row.decay == DECAY_KEPT
                 && placed.is_some_and(|p| p.position == position);
             if placed.is_some() && !kept {
                 grid.lift_creature(id);
