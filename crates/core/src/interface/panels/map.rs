@@ -14,7 +14,7 @@ pub struct AreaMap {
     /// The part of the picture the map fills.
     pub width: f32,
     pub height: f32,
-    /// The picture's size in pixels, which the movie's map is laid out in (`MapImage_mc._width * Area.MinimapWidth`).
+    /// The size the area map is laid out in: the picture's width and height in pixels times `width` and `height` (`MapImage_mc._width * Area.MinimapWidth`).
     pub pixels: (f32, f32),
 }
 
@@ -49,8 +49,9 @@ pub const MINIMAP_RADIUS: f32 = 73.0;
 impl AreaMap {
     /// `GUI::WorldToMapPosition` (0x0060CA10): a place in the controlled creature's area as the movies lay it out, in the map
     /// picture's pixels: x from the left edge over the width of the rectangle, y from the top edge down (the area's Top, +0x52C,
-    /// is the one taken off, over Bottom - Top, +0x50C), each times the area's map size (+0x578, +0x57C). INFERRED: that size
-    /// is the picture's own pixels (`pixels`, what the movie's `OriginalWidth` is); the writer of those two words is not found.
+    /// is the one taken off, over Bottom - Top, +0x50C), each times the area's map size (+0x578, +0x57C). That size
+    /// is `pixels`: `CCArea::SetCurrent` (0x006880E0) writes +0x578 and +0x57C as the area's two fractions (+0x54C, +0x55C: `width`
+    /// and `height`) times the map texture's width and height (0x00688273, 0x00688282).
     pub fn world_to_map_position(&self, x: f32, y: f32) -> (f32, f32) {
         (
             (x - self.left) / (self.right - self.left) * self.pixels.0,

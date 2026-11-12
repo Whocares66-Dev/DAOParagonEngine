@@ -157,7 +157,8 @@ impl Functions<'_> {
     /// - 0 ends the session: kept 0, the GUI highlights cleared (0x0060EAE0, only here), the game unpaused in explore or combat
     ///   (0x00693140) and the tutorial's input mode popped, the host's.
     ///
-    /// Inferred: that the mode pushed for the tutorial (INPUT.md, TrainingTutorialMode) is the host's input, not here.
+    /// The input mode `TrainingTutorialMode` that the exe pushes with a session begun (0x00692FBE) and pops when it ends (0x006930A2)
+    /// is the host's input groups (`input/contexts.rs`), which reads `Interface::training_mode`.
     pub(crate) fn set_training_mode(&mut self, requested: i32) -> Result<(), String> {
         let ui = &mut self.world.interface;
         let mut mode = requested;
@@ -508,7 +509,7 @@ impl Functions<'_> {
             return Ok(());
         }
         if command == SET_LOOK_AT_ENABLED {
-            // SetLookAtEnabled(oCreature, bEnabled) (0x0066BE50): the look-at's side applies it (inferred, #169).
+            // SetLookAtEnabled(oCreature, bEnabled) (case 0x325 of 0x0066BE50, into `CCCreature::SetLookAtEnabled` 0x0069EA50): the look-at applies it, on its next update (the byte +0x76C).
             let o = m.pop_object()?;
             let enabled = m.pop_int()? != 0;
             self.world.look_at_asked.push((o, enabled));
@@ -844,7 +845,7 @@ impl Functions<'_> {
             // ShowPartyPickerGUI (0x006635E0, DAOLib dev/script_commands/inventory.md "Which modes take it", corrected
             // 2026-10-23): ShowPartyPickerMessage always goes to the mode at index 0 (explore), whatever the mode, whose
             // handler (0x007183A0) only asks SetGameMode(12, 0, 0), with no test of the mode: taken at once from explore,
-            // combat or GUI, and under a conversation or a cutscene (not interruptible) it waits until they end inferred.
+            // combat or GUI, and under a conversation or a cutscene (not interruptible) it waits until they end (`GameModeController::TakeRequest` 0x00640C60: a mode that is neither a base mode, finished nor interruptible takes no request, 0x00640CAE; a conversation's and a cutscene's modes override neither).
             // Asked for here; the host's party picker (GameModePartyPicker) opens it when it may, keeping the request.
             self.world.interface.party_picker_asked = true;
             self.log.push("gui: party picker".into());
@@ -886,8 +887,8 @@ impl Functions<'_> {
             // SetLocName (0x00664440, DAOLib dev/script_commands/bio_appearance.md): the object's
             // name attribute (+0xD4) given the string id with its text empty, so a name SetName
             // gave it is gone; the strref is not checked. Nothing for no object. GetNameStrref (838,
-            // 0x00669370) reads the dword at object+0xE4, the strref of the same +0xD4 attribute (objects.md; that it is
-            // the LocName is inferred there).
+            // 0x00669370) reads the dword at +4 of the +0xD4 attribute, the strref of the same attribute (SetLocName's slot +0x130, 0x00699F80, writes
+            // the name attribute at object+0xD4: DAOLib bio_appearance.md, checked).
             let o = m.pop_object()?;
             let id = m.pop_int()?;
             if let Some(x) = self.world.get_mut(o) {
@@ -1092,7 +1093,7 @@ impl Functions<'_> {
                 let id = m.pop_int()?;
                 m.push(Value::Int(ui.achievements.contains(&id).into()));
             }
-            // IncrementAchievementCountByID 0x00651E20 (ForScript_IncrementAchievementCountByID 0x0047EB30: adds to record `index` (0x124 bytes each) count +0x114 and, once it reaches the record's target +0x110, pins it there and, if not yet unlocked (+0x10C), unlocks it with `UnlockAchievementByIndex`; a bad index does nothing). INFERRED, debt: the records and their targets come from the online layer's own load, not read.
+            // IncrementAchievementCountByID 0x00651E20 (ForScript_IncrementAchievementCountByID 0x0047EB30: adds to record `index` (0x124 bytes each) count +0x114 and, once it reaches the record's target +0x110, pins it there and, if not yet unlocked (+0x10C), unlocks it with `UnlockAchievementByIndex`; a bad index does nothing). The records and their targets are those `InitializeOfflineAchievements` 0x00486B80 makes of achievements.gda (below).
             INCREMENT_ACHIEVEMENT_COUNT_BY_ID => {
                 // The threshold is achievements.gda's `UnlockedAt`, which `InitializeOfflineAchievements` 0x00486B80 reads into
                 // the record (column 0xE43D219B; 1 where the cell is empty): on reaching it the count is held there and, if the
@@ -1161,7 +1162,7 @@ impl Functions<'_> {
             // GetPlayTime: this playthrough's seconds, from the save's time played. `ForScript_GetPlayTime` 0x0069D340 adds
             // each call the whole seconds the frame clock has moved since the last call (a truncation per call), so its total can
             // be up to a second behind this one, which truncates the sum.
-            // GetPlayTime 0x00666B40 (ForScript_GetPlayTime 0x0069D340: the frame clock's whole seconds, the change since its last reading added to the running total). INFERRED, debt: the exe truncates the clock and adds the whole-second change, Paragon truncates the difference, which can be a second off.
+            // GetPlayTime 0x00666B40 (ForScript_GetPlayTime 0x0069D340: the frame clock's whole seconds, the change since its last reading added to the running total). Each reading's added change telescopes to the clock's whole seconds now less those at the sample the reset or load took (`World::set_clocks`, `reset_play_time`), which is what truncating `play_time` gives.
             GET_PLAY_TIME => m.push(Value::Int(self.world.play_time() as i32)),
             // GetPRCEnabled (0x0066D6D0, DAOLib dev/script_commands/item_prop.md): the add-in of that UID
             // (exactly as given) installed, enabled and authorised. Here: installed, enabled in AddIns.xml and its

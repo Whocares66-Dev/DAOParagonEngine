@@ -192,7 +192,8 @@ pub fn seek_substeps(prev: f32, time: f32) -> Vec<f32> {
 
 /// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0 over `Actor::CollectStepTimes` 0x007D8B00):
 /// each action's start and stop that lies in (`before`, `t`], once each in the order met, then the `extra` times (an actor's
-/// look-at blend ending, `+0x4D8 + +0x4D0` while it has a pose and a positive blend: INFERRED which), the whole sorted
+/// follower pose's end, `+0x4D8 + +0x4D0` (the pose's start, read from the file by the constructor 0x007DFC60, and its clip's length, which
+/// `UpdateFollowerAniHack` 0x007D6140 sets) while it has a pose (+0x450) and a positive length: 0x007D8CED), the whole sorted
 /// ascending, and `t` itself added when there is none or the last is more than 1e-4 below it. `intervals` are the actions'
 /// (start, stop). `substeps` are the 1/30 s times a seeking step's head-tracking actions add ([`seek_substeps`]), kept as they come, not
 /// limited to the window or sorted before the sort here (0x007D8DF0..0x007D8E8A push them without the window's test).
@@ -293,7 +294,8 @@ pub fn move_crust_actors_to_end(has_crust: &[bool]) -> Vec<usize> {
 /// (`Actor::CollectDependencies` 0x007D7180: a LinkToActor's target; `deps[a]` are the indices actor `a` waits for), each
 /// round taking the first actor with none left and removing it from the rest's lists; then the first actor with the flag at
 /// +0x24 is moved to the front. The exe walks a map keyed by the actors' addresses, so the order of independent actors is
-/// INFERRED as the list's; a cycle takes the first remaining actor (0x007E2ECB).
+/// INFERRED as the list's (0x007E2DFD: the map's key is the actor's address, a runtime value); a cycle takes the first remaining
+/// entry in that order (0x007E2ECB).
 pub fn sort_actors(deps: &[Vec<usize>], first_flag: &[bool]) -> Vec<usize> {
     let mut left: Vec<usize> = (0..deps.len()).collect();
     let mut waiting: Vec<Vec<usize>> = deps.to_vec();
@@ -628,7 +630,8 @@ pub struct Placed {
 /// orientation): with the weights' sum W above 1e-6, each entry in order has `s = w / W`, the place `+= pos x s` and the
 /// orientation `slerp(identity, quat, s) x cur` (0x007D8469); the list is cleared whether or not (0x007D8481). Alone, a clip
 /// applies whole at any weight above 1e-6; one of weight 0 changes nothing. The extended entries follow the live clips on the
-/// list, in the order they were made, which is by stop (INFERRED, #169: ties by action order). `placed` is none for an actor
+/// list, in the order they were made (`AddExtendedGad` 0x007D81E0 pushes at the end, from `AddExtendedGadAtEnd` 0x007D9450 as an
+/// action ends), which is by stop, ties by the action vector's order (`Advance` 0x007DA1E0 updates the actions in it). `placed` is none for an actor
 /// not placed yet, which the blends then leave be.
 pub fn cross_twenty(
     placed: &mut Option<Placed>,
@@ -666,8 +669,8 @@ pub fn cross_twenty(
 }
 
 /// The dialogue mode's box in xy that walkers are kept out of (`GameModeDialog` +0x2D0..+0x2E4, tested by `IsPointInBounds`
-/// 0x0068CCF0; a label of the database says it is the no-cut participants' box or the cutscene's stage bounds, INFERRED, #169,
-/// for the first), and the creatures it has held (`AddKeptCreature` 0x0068F820, the mode's vector at +0x2F0).
+/// 0x0068CCF0; a line with no cut writes it as the speaker's and the camera partner's box, a line with a cut as the cutscene's
+/// stage bounds: [`KeepOut::around`], [`KeepOut::from_stage`]), and the creatures it has held (`AddKeptCreature` 0x0068F820, the mode's vector at +0x2F0).
 ///
 /// The kept walkers are a set, never cleared, as the mode is: `GameModeDialog` is made once (`GameModeController::Initialize`
 /// 0x00641A1B, the one caller of its constructor 0x00690E70) and its vector is touched only by `AddKeptCreature` and the destructor, so
@@ -687,7 +690,7 @@ pub const KEPT_STATE: i32 = 4;
 pub const KEPT_TIMER: i32 = i32::MAX;
 
 impl KeepOut {
-    /// The box a line with no cut sets (`GameModeDialog::ShowLine` 0x0068E250, 0x0068E3A0-0x0068E43A): the speaker's place and
+    /// The box a line with no cut sets (`GameModeDialog::ShowLine` 0x0068E250, 0x0068EA0A-0x0068EA77: MINPS, MAXPS, then 1.0 off each minimum and on each maximum): the speaker's place and
     /// the camera partner's, the least and the most of each axis, widened by 1.0 in x and y (z is stored but never tested).
     pub fn around(&mut self, speaker: [f32; 3], partner: [f32; 3]) {
         self.min = [speaker[0].min(partner[0]) - 1.0, speaker[1].min(partner[1]) - 1.0];
@@ -695,7 +698,7 @@ impl KeepOut {
     }
 
     /// A line's cut sets it from the stage (`CutscenePlayer::GetStageBounds` 0x007D2CA0, written straight into +0x2D0 and +0x2E0
-    /// at 0x0068E4A5): [`stage_bounds`]' answer; where the stage has none (it answers false), the box stands as it was.
+    /// at 0x0068E5A5, the call at 0x0068E5B9): [`stage_bounds`]' answer; where the stage has none (it answers false), the box stands as it was.
     pub fn from_stage(&mut self, bounds: Option<(Vec3, Vec3)>) {
         if let Some((min, max)) = bounds {
             self.min = [min[0], min[1]];
@@ -780,8 +783,10 @@ pub fn jump_applies_at_bind(start: f32) -> bool {
     start <= 0.0
 }
 
-/// An animation action's applied travel (`ActionPlayAnimation` +0x68 applied, +0x69 and +0x6A two flags set where a clip is
-/// blended or extended, INFERRED which, +0x78 the position delta added, +0x88 the orientation multiplied in).
+/// An animation action's applied travel (`ActionPlayAnimation` +0x68 applied, +0x69 and +0x6A two flags the file gives
+/// (the constructor 0x007DAD20 reads them as bytes): +0x69 keeps the stored weight where it is set (`AddExtendedGadAtEnd` 0x007D9450 stores -1 else,
+/// which is added directly), the clip is blended; +0x6A, once the clip's end is passed, adds one extended entry in its place
+/// (`Update` 0x007DB400), the clip is extended; +0x78 the position delta added, +0x88 the orientation multiplied in).
 #[derive(Clone, Copy, Debug)]
 pub struct AppliedGad {
     pub applied: bool,
@@ -814,8 +819,8 @@ pub fn make_active_camera(current: Option<usize>, ids: &[i32], id: i32) -> Optio
 
 /// `Actor::TraceGroundHeight` (0x007D8EB0): a ray from `range` above the point straight down (to -100000), the highest hit that
 /// does not carry the ignore flag (bit 24 of the hit's flags) gives the height; none where nothing qualifies, and the point is
-/// left. `hits` are the ray's hits as (height, ignored). The two ranges the exe tries (2.0, then 100000.0, from the snap, INFERRED
-/// here) are the caller's.
+/// left. `hits` are the ray's hits as (height, ignored). The two ranges the exe tries (2.0, then 100000.0: `SnapToWalkmesh`
+/// 0x007DA4F0, the calls at 0x007DA503 and 0x007DA520) are the caller's.
 pub fn trace_ground_height(hits: &[(f32, bool)]) -> Option<f32> {
     hits.iter().filter(|h| !h.1).map(|h| h.0).reduce(f32::max)
 }

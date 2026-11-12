@@ -335,8 +335,27 @@ pub fn event_now(
     target: u32,
     event: paragon_core::EventData,
 ) -> Result<Vec<String>, String> {
+    event_now_with(world, install, cache, talks, target, event, None)
+}
+
+/// [`event_now`] for an event with its own script (the wstring at the event's +0x2C, which the engine runs in place of the
+/// object's own where the event has one: `RunEventScript` 0x00698960, DAOLib dev/script_commands/events.md; no row of
+/// engineevents.gda names a script for the numbers the scripts' own events have).
+pub fn event_now_with(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    target: u32,
+    event: paragon_core::EventData,
+    own: Option<&str>,
+) -> Result<Vec<String>, String> {
     use paragon_core::Scripts as _;
-    let name = world.0.get(target).map(|o| o.script.clone()).unwrap_or_default();
+    let name = own
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| world.0.get(target).map(|o| o.script.clone()))
+        .unwrap_or_default();
     if name.is_empty() {
         return Err(format!("object {target} has no script"));
     }

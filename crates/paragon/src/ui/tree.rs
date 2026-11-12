@@ -339,6 +339,8 @@ pub struct Tree {
     pub training_events: Vec<i32>,
     /// The party's pool (the hero first, then every follower with a state) and their names.
     pub pool: Vec<(u32, String)>,
+    /// The names `GetObjectNameByID` answers: the pool's, and any other object a pool member's tactics name.
+    pub object_names: Vec<(u32, String)>,
     /// The party's inventory for the tactics screen's item list (`paragon_core::panels::tactics::party_items`).
     pub party_items: Vec<(u32, i32)>,
 }

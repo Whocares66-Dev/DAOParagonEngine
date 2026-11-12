@@ -181,3 +181,24 @@ fn set_world_map_location_status_0x0066dc90_pops_the_flag_only_for_three_argumen
         []
     );
 }
+
+/// `WorldMap::RefreshPlayerPins` 0x00700A90 over `MapObject::SetPlayerLocationByArea` 0x007C5D60: the module's current area's tag
+/// (`CCModule::CurrentArea`, +0x180) is compared with each pin's area string by `std::operator==`, so a tag differing in case
+/// matches no pin, and the map keeps its old pin.
+#[test]
+fn refresh_player_pins_0x00700a90_compares_the_current_areas_tag_exactly() {
+    let (mut w, area) = common::world();
+    w.add_world_maps(vec![map(
+        "wm_a",
+        vec![pin("a_camp", "camp"), pin("a_lot", "lot100ar_lothering")],
+    )]);
+    let a = w.by_tag("wm_a", 0).unwrap();
+    let a_lot = w.by_tag("a_lot", 0).unwrap();
+    w.interface.world_map.primary = a;
+    w.get_mut(area).unwrap().tag = "LOT100AR_lothering".into();
+    w.refresh_player_pins();
+    assert_ne!(w.interface.world_map.maps[&a].player, a_lot);
+    w.get_mut(area).unwrap().tag = "lot100ar_lothering".into();
+    w.refresh_player_pins();
+    assert_eq!(w.interface.world_map.maps[&a].player, a_lot);
+}

@@ -159,7 +159,9 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
                 number,
                 &meta.name,
                 &meta.area,
-                &name,
+                // The `.das` entry's own file name, with its extension (`GatherSaves` 0x006D0A50 hands `AddSaveFileInfo` the entry
+                // the `*.das` search found, whose name is the list name's last resort, 0x006CF6ED).
+                das.file_name().and_then(|f| f.to_str()).unwrap_or(&name),
             );
             out.push(SaveEntry {
                 name: label,

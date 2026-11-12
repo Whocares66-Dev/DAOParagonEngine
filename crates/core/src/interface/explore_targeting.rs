@@ -13,8 +13,10 @@
 //!   sends each party member that can level up and has auto level-up on (`GetAutoLevelUp` not 0) an `AutoLevelUpMessage` to the
 //!   level-up scene, whose handler (`GUICharGenBase` 0x007FCF60) raises the chargen event 56 ([`auto_level_up_party`]).
 //!
-//! INFERRED (#169): the string goes in string 0 of the event where it is not empty (the decompile hides the call's arguments); the
-//! calling object (+0x60) is the AI event's sender, which the script event does not carry.
+//! The string goes to the event's own script, the wstring at +0x2C (0x0070D959-0x0070D966: where the string's length, +0x7C, is not
+//! 0, `LEA ECX,[ESI+0x2C]` and the assignment 0x004C2AB0), which delivery runs in place of the receiver's own (DAOLib
+//! dev/script_commands/events.md), not string 0 of the data arrays; the calling object (+0x60) is `DeliverNow`'s sender
+//! (0x0070D97A, the argument pushed first), which the script event does not carry.
 
 use crate::commands::Location;
 use crate::vm::events::EventData;
@@ -31,7 +33,7 @@ pub struct ScriptTarget {
     pub caller: u32,
     /// The object that gets the event.
     pub receiver: u32,
-    /// The event's string 0, empty for none.
+    /// The event's own script (+0x2C), empty for none.
     pub text: String,
     /// The aim's size: the radius of a circle, 0 for a creature's shape (0x00C35F78).
     pub size: f32,
@@ -51,10 +53,12 @@ impl ScriptTarget {
             facing: 0.0,
             ..Location::default()
         }];
-        if !self.text.is_empty() {
-            e.strings = vec![self.text.clone()];
-        }
         e
+    }
+
+    /// The event's own script (+0x2C), where the request gave a string.
+    pub fn own_script(&self) -> Option<&str> {
+        Some(self.text.as_str()).filter(|s| !s.is_empty())
     }
 }
 
@@ -144,13 +148,15 @@ mod tests {
         assert_eq!((e.kind, e.creator, e.target), (1001, hero, area));
         assert_eq!(e.objects, vec![foe]);
         assert_eq!(e.locations[0].position, [3.0, 0.0, 0.0]);
-        assert_eq!(e.strings, vec!["tag".to_string()]);
-        // Without text, no string.
+        // The string is the event's own script (+0x2C, 0x0070D966), not string 0 of its data arrays.
+        assert!(e.strings.is_empty());
+        assert_eq!(ask.own_script(), Some("tag"));
+        // Without text, no script.
         let plain = ScriptTarget {
             text: String::new(),
             ..ask
         };
-        assert!(plain.build_target_event(&w, foe, [0.0; 3]).strings.is_empty());
+        assert!(plain.own_script().is_none());
     }
 
     /// Only a member that can level up and has auto level-up on is sent; the rest are left to the player.

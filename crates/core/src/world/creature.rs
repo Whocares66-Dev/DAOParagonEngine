@@ -679,7 +679,10 @@ impl Functions<'_> {
     /// +0x1B8 at 0x0062C97D).
     fn alert_ability_given(&mut self, creature: u32, ability: i32, kind: i32) {
         let Some(d) = self.data else { return };
-        if d.m2da_int(1, "AbilityType", ability, "").is_none() || d.m2da_int(1, "GUIType", ability, "") == Some(12) {
+        let Some(ability_type) = d.m2da_int(1, "AbilityType", ability, "") else {
+            return;
+        };
+        if d.m2da_int(1, "GUIType", ability, "") == Some(12) {
             return;
         }
         let name = d.m2da_int(1, "NameStrRef", ability, "").unwrap_or(0);
@@ -693,6 +696,7 @@ impl Functions<'_> {
                 kind,
                 name,
                 icon,
+                ability_type,
             });
     }
 

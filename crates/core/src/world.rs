@@ -2658,9 +2658,13 @@ impl World {
     /// Puts the clocks to a save's, as of `now`: the world timer at its day and milliseconds (`WorldTimer::Load`,
     /// 0x00A36010: 16701, 16702, then `SetTime`, `SetWorldTime` 0x00A35A80: the offsets are the loaded time less the running total;
     /// the total moves on by `Advance`, 0x00A35A10, which the host's clock does), the play time at the seconds played.
+    /// The time played is `CCPlayer::ResetPlayTime`'s (0x0069D2B0, which the load runs, 0x0069D2B0's caller `UpdateGameLoad`) sample
+    /// of the clock's whole seconds and the save's total on top: GetPlayTime (0x0069D340) then gives the total plus the whole
+    /// seconds the clock has moved past the sample, so the clock's fraction at the load is counted as [`Self::reset_play_time`] does.
     pub fn set_clocks(&mut self, day: i32, time_ms: i32, played: f64) {
         self.set_timer(day, time_ms);
-        self.play_zero = self.now - played;
+        let clock = self.now + self.held_for;
+        self.play_zero = self.now - played - clock.fract();
     }
 
     /// `WorldTimer::SetWorldTime` (0x00A35A80): the offsets are the given time less the running total; a frozen timer's kept

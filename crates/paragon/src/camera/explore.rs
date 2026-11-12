@@ -14,6 +14,7 @@ use super::{
 };
 use crate::coords::to_bevy;
 use crate::input::{KeyMessage, NumberedInput};
+use crate::scripting::install_data::InstallData;
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::platform::collections::HashMap;
@@ -383,8 +384,17 @@ pub(crate) fn place(
             .map(|o| o.position)
             .collect()
     };
+    // Each one's radius, `CCCreature::PersonalSpace` (0x006A21A0), the appearance's PerSpace (`PartyInView` 0x00770230).
+    let data = InstallData::new(&install.0, None);
+    let space_of = |id: u32| paragon_core::per_space_of(Some(&data), world.0.get(id).map_or(0, |o| o.appearance));
+    let spaces = party
+        .iter()
+        .filter(|&&m| world.0.get(m).is_some())
+        .map(|&m| space_of(m))
+        .collect();
     let watched = Watched {
         members,
+        spaces,
         hostile_targets,
     };
     game.step_party_height(&watched.members, dt);
@@ -399,6 +409,7 @@ pub(crate) fn place(
         fov,
         size: size.into(),
         focus_z,
+        space: space_of(controlled),
     };
     tactical_step(&mut game, &view, &watched, ground.sweeps(), dt);
     // While the focus's ease runs that is the focus, with no pan or party's height.

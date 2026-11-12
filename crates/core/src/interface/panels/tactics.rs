@@ -331,8 +331,8 @@ impl Lists<'_> {
 }
 
 /// The value of a list token as the movie observes it (`GUI.SelectedChar.Tactics.TacticsList`): its rows in one string,
-/// so a change of any row or of the creature tells the observer (inferred: the engine's list attribute's value was not
-/// read; the movie's observer only rebuilds the list).
+/// so a change of any row or of the creature tells the observer.
+/// INFERRED: the movie's observer only rebuilds the list on the attribute's change notice (slot 0x24, 0x007AE4E7) and reads no part of the value.
 pub fn digest(id: u32, t: &TacticsData) -> String {
     let mut s = format!("{id}:{}", t.entries.len());
     for e in &t.entries {
@@ -541,8 +541,9 @@ pub fn load_preset(t: &mut TacticsData, index: i32, kind: i32) -> LoadedPreset {
     }
 }
 
-/// A creature's name by its id (`GetObjectNameByID`, the per-follower targets' and conditions' names): one of the pool's,
-/// else blank (inferred: any object's name in the engine).
+/// An object's name by its id (`GuiFSCommand::GetObjectNameByID` 0x007160B0: `GetObjectById`, then the text of its name attribute
+/// +0xD4, blank for no object): the host gives the `names` of the objects the screen can ask about (the pool's and those its rows
+/// name); an id not among them is blank.
 pub fn name_of(pool: &[(u32, String)], id: i64) -> String {
     pool.iter()
         .find(|(m, _)| i64::from(*m) == id)

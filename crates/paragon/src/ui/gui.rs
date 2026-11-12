@@ -1551,6 +1551,21 @@ fn refresh_tree(
         .into_iter()
         .filter_map(|id| Some((id, creature_name(w.get(id)?, &install.0, &talks, creature_names))))
         .collect();
+    // `GuiFSCommand::GetObjectNameByID` (0x007160B0) answers any object's name (`GetObjectById`, its +0xD4 attribute): the movie asks
+    // for the objects a row's TargetID and ConditionID name, which a follower that left the pool may still be.
+    tree.object_names = tree.pool.clone();
+    for member in paragon_core::party_pool(w) {
+        for e in paragon_core::tactics_of(w, member).map_or_else(Vec::new, |t| t.entries) {
+            for id in [e.target_object, e.condition_object].into_iter().flatten() {
+                if !tree.object_names.iter().any(|(n, _)| *n == id)
+                    && let Some(o) = w.get(id)
+                {
+                    tree.object_names
+                        .push((id, creature_name(o, &install.0, &talks, creature_names)));
+                }
+            }
+        }
+    }
     // The party's inventory, for the item list and `IsCommandValid`'s.
     tree.party_items = paragon_core::panels::tactics::party_items(w); // ListItems 0x007AF6C0, called at 0x007B0116
     tree.selection = selection_now;
@@ -2207,7 +2222,7 @@ impl Host for Hook {
             // `GuiFSCommand::GetObjectNameByID` 0x007160B0: the object's name, "" with none.
             "GetObjectNameByID" => {
                 let id = args.trim().parse::<f64>().map_or(-1, |v| v as i64);
-                let name = crate::ui::tactics::name_of(&self.tree.lock().unwrap().pool, id);
+                let name = crate::ui::tactics::name_of(&self.tree.lock().unwrap().object_names, id);
                 Some(ExternalValue::String(name).into())
             }
             // `GuiFSCommand::GetNumMembers` 0x0051BE40: the attribute's child count (for a path the tree lacks the exe sets no answer and the movie keeps its preset; here 0).

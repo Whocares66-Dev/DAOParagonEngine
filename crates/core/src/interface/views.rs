@@ -616,10 +616,11 @@ pub struct BookBack {
     /// `ShowBlack` (+0xD0): 1 while the world map is the loading screen (0x006C60D5), 0 on the world map's close (0x0072EF61).
     pub show_black: bool,
     /// Scene 0x3C (BookFront) shown: up with a book screen (`ShowBookFront`, 0x007170C0, which the book's movies send), down on
-    /// `HideBookFront` (0x00717100) and when the book goes. INFERRED: that the book's going hides it with the back.
+    /// `HideBookFront` (0x00717100), which the book's movie sends, and by `CloseInGameScenes` (0x006065C0, with the back, 0x3B); the
+    /// book's going (`SetShowBookBack(false)`, 0x0060B1A0) closes neither scene.
     pub front_up: bool,
     /// Scene 0x3B (BookBack) shown: up with a book screen, down on `HideBookBack` (0x00717120, the movie's outro end) unless
-    /// `ShowBookBack` is still set, and by `SetShowBookBack(false)` (0x0060B1A0).
+    /// `ShowBookBack` is still set (what `SetShowBookBack(false)`, 0x0060B1A0, clears), and by `CloseInGameScenes` (0x006065C0).
     pub back_up: bool,
 }
 
@@ -630,10 +631,10 @@ impl BookBack {
         self.back_up = true;
     }
 
-    /// The book went away (`SetShowBookBack(false)`, 0x0060B1A0): the back scene is closed, and with it the front.
+    /// The book went away (`SetShowBookBack(false)`, 0x0060B1A0): it sets the attribute, the contents hidden and the blur, and closes
+    /// neither scene (the movie's `HideBookBack` and `HideBookFront` do, [`Self::hide_book_back`], [`Self::hide_book_front`]).
     pub fn book_hidden(&mut self) {
-        self.back_up = false;
-        self.front_up = false;
+        self.show_contents = false;
     }
 
     /// `ShowBookFrontMessage` (0x007170C0): shows scene 0x3C unless the world map is travelling to its destination
@@ -860,6 +861,11 @@ mod tests {
         assert!(b.back_up, "ShowBookBack still set: the back stays");
         b.hide_book_back(false);
         assert!(!b.back_up);
+        // SetShowBookBack(false) (0x0060B1A0) closes neither scene: only the contents go.
+        b.book_shown();
+        b.show_contents = true;
+        b.book_hidden();
+        assert!(b.back_up && b.front_up && !b.show_contents);
     }
 
     /// A drag ends by telling the movie it began over (0x0060F5E0), whether or not the pointer is over it still, and a drag

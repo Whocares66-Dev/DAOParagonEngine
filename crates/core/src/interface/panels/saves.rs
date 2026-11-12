@@ -24,7 +24,8 @@ pub fn kind_word(kind: i32) -> Option<u32> {
 /// "Post-Campaign Save" (3), none for a manual save (0); with a word, ` (<slot>) - ` after it (0x00B10F74); then the save's
 /// own name (the metadata's 16808), else the area's (16800), else `fallback`. So an autosave lists as
 /// `Auto-save (2) - Redcliffe`, a manual save with no name as its area. `fallback` is the proxy's string argument, taken
-/// here for the save's folder or file (inferred: what 0x006D0A50 passes was not followed).
+/// here for the save's `.das` file name with its extension (`GatherSaves` 0x006D0A50 gives `AddSaveFileInfo` the entry its `*.das`
+/// search found, and the last `%ls` is that entry's name).
 pub fn list_name(word: &str, slot: i32, save_name: &str, area: &str, fallback: &str) -> String {
     let middle = if word.is_empty() {
         String::new()

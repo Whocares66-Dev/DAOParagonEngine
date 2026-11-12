@@ -606,8 +606,8 @@ fn snap_to_walkmesh(place: Vec3, trace: impl Fn([f32; 3], f32) -> Option<f32>) -
 
 /// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0, `paragon_core::cutscene::step_times`):
 /// every action's start and stop in (before, t], ascending, once each, and t where none is within 1e-4 below it. The cut's first
-/// step has no time before it. The look-at blends' ends the exe adds are not here (no actor of Paragon's has the blend: INFERRED
-/// in the core, #169).
+/// step has no time before it. The follower poses' ends the exe adds (start + length of the pose clip, 0x007D8CED) are not here:
+/// DAOLib's `CutsceneActor` reads a pose's id only, not its start (+0x4D8, 0x007DFC60), which its reader is to give.
 fn step_times(cut: &Cutscene, seeking: bool, before: f32, t: f32) -> Vec<f32> {
     let intervals = cut.actors.iter().flat_map(|a| &a.actions).map(|x| (x.start, x.stop));
     // In the seek's state (5) each action that wants substeps adds the 1/30 s grid (0x007D8D8D); only a head tracking does

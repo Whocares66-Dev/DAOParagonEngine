@@ -9,13 +9,6 @@ gog,file,statement,read
 0x006A7AE0,crates/core/src/animation/tilt.rs,"not in the engine's reading: the idle rate 0.1 while a root-motion clip plays (`IsRootMotionClipHeld`, 0x006A7AE0)",seed
 0x00A61B7F,crates/core/src/animation/trees.rs,"the name compared without case, as `index_of` does; the exe's `StringList::Contains` was not read for it.",seed
 0x005C1BC0,crates/core/src/audio.rs,DAOLib dev/AUDIO.md).,external: fmodex.dll!FMOD::ChannelGroup::setPaused
-0x0076EBE0,crates/core/src/camera.rs,"a member's radius (its vslot 0x9C) taken as half a metre, as objects.rs takes apr_base's PERSPACE.",seed
-0x0076F0B0,crates/core/src/camera.rs,"the first touch along the sweep is the hit nearest its start, a capsule that overlaps at the",seed
-0x006C2350,crates/core/src/camera.rs,the reset's,seed
-0x0073CB60,crates/core/src/carry_out.rs,every animation sub-action of the late-game save has it).,seed
-0x007A2110,crates/core/src/carry_out.rs,"its answer (the code leaves no value in the result register), taken as done, 1.",seed
-0x007A4390,crates/core/src/carry_out.rs,the animation's Length and TimeIndex are the step's own (the,seed
-0x007A3700,crates/core/src/carry_out.rs,the event queued for this tick where the exe runs the script at once (`RunEventScript`).,seed
 0x007FECF0,crates/core/src/chargen.rs,"0x007FED37, a save made",runtime-state: which of the seven portrait fields a save's PlayerChar struct holds; eluvian saves.portrait on a game-made save
 0x006A3700,crates/core/src/combat.rs,the constructor is unread).,seed
 0x0073C930,crates/core/src/combat.rs,"the flag of `SetMaxHealth`'s write (taken as 1); the rest of 0x0073C930, 0x006B2F70 and 0x0069B830, unread.",seed
@@ -32,12 +25,7 @@ unknown,crates/core/src/combat/aoe.rs,""" marks what is inferred (#169); the eig
 0x006B89B0,crates/core/src/combat/perception.rs,"read in the exe by lib-agent-2 (DAOLib's `dev/COMBAT.md`, ""Perception""); what is inferred is",seed
 0x006B87A9,crates/core/src/combat/perception.rs,the Attributes vector is the interface's mirror and its refresh was not read.,seed
 0x007AF6C0,crates/core/src/combat/tactics.rs,that it walks the backpack without the,seed
-0x0068CCF0,crates/core/src/cutscene.rs,"0x0068CCF0; a label of the database says it is the no-cut participants' box or the cutscene's stage bounds, INFERRED, #169,",seed
-0x007E2ECB,crates/core/src/cutscene.rs,as the list's; a cycle takes the first remaining actor (0x007E2ECB).,seed
-0x007D8EB0,crates/core/src/cutscene.rs,"left. `hits` are the ray's hits as (height, ignored). The two ranges the exe tries (2.0, then 100000.0, from the snap, INFERRED",seed
-0x007D8469,crates/core/src/cutscene.rs,ties by action order). `placed` is none for an actor,seed
-0x007DA0F0,crates/core/src/cutscene.rs,"which), the whole sorted",seed
-0x007CD3C0,crates/core/src/cutscene.rs,"which, +0x78 the position delta added, +0x88 the orientation multiplied in).",seed
+0x007E2D70,crates/core/src/cutscene.rs,"as the list's (0x007E2DFD: the map's key is the actor's address, a runtime value); a cycle takes the first remaining","runtime-state: eluvian state, the cut's actors' pointers (the map's key order)"
 0x00C2A8D4,crates/core/src/effects.rs,and here changes nothing.,seed
 0x0079FC10,crates/core/src/effects.rs,as EffectDeath() and a deathblow's death set only script,seed
 0x00A64640,crates/core/src/effects/animation.rs,keeps the first it met; a new effect takes the top at a priority no lower). Which effects that list holds is not read inferred.,seed
@@ -54,42 +42,13 @@ unknown,crates/core/src/combat/aoe.rs,""" marks what is inferred (#169); the eig
 0x007E8C10,crates/core/src/effects/projectiles.rs,the,seed
 0x00759190,crates/core/src/effects/property_vfx.rs,"to need nothing here, where the host reads the effect list afresh.",seed
 0x007A13EC,crates/core/src/effects/tests.rs,A placeable queues none (only a creature is taken to have the list at +0xE8) inferred.,seed
-0x007FCF60,crates/core/src/interface/explore_targeting.rs,the string goes in string 0 of the event where it is not empty (the decompile hides the call's arguments); the,seed
-0x007183A0,crates/core/src/interface/functions.rs,"combat or GUI, and under a conversation or a cutscene (not interruptible) it waits until they end inferred.",seed
-0x00666B40,crates/core/src/interface/functions.rs,"debt: the exe truncates the clock and adds the whole-second change, Paragon truncates the difference, which can be a second off.",seed
-0x00651E20,crates/core/src/interface/functions.rs,"debt: the records and their targets come from the online layer's own load, not read.",seed
-0x0066BE50,crates/core/src/interface/functions.rs,"SetLookAtEnabled(oCreature, bEnabled) (0x0066BE50): the look-at's side applies it (inferred, #169).",seed
-0x00693140,crates/core/src/interface/functions.rs,"that the mode pushed for the tutorial (INPUT.md, TrainingTutorialMode) is the host's input, not here.",seed
-0x00669370,crates/core/src/interface/functions.rs,there).,seed
-unknown,crates/core/src/interface/game_mode.rs,from which modes,seed
-0x006C9186,crates/core/src/interface/mode_effects.rs,no routine runs for it) are none.,seed
-0x006C58E0,crates/core/src/interface/mode_effects.rs,"no writer was read, so the host takes it as off).",seed
-0x00713238,crates/core/src/interface/mode_effects.rs,the explore mode's update runs for combat too; what raises the value (`SetColorFade`'s one caller is this,seed
-0x00629DC0,crates/core/src/interface/panels/approval.rs,"the record's +0x68,",seed
-0x0060CA10,crates/core/src/interface/panels/map.rs,that size,seed
-0x00718740,crates/core/src/interface/panels/party.rs,as DAOLib,seed
-0x006D0A50,crates/core/src/interface/panels/saves.rs,what 0x006D0A50 passes was not followed).,seed
-0x007AE4B0,crates/core/src/interface/panels/tactics.rs,any object's name in the engine).,seed
-0x007B00FE,crates/core/src/interface/panels/tactics.rs,the engine's list attribute's value was not,seed
-0x007AE4B0,crates/core/src/interface/panels/tactics.rs,the reading doesn't say).,seed
-0x00717100,crates/core/src/interface/views.rs,that the book's going hides it with the back.,seed
-0x00700A90,crates/core/src/interface/worldmap.rs,"(the exe's module's current area; its tag compared, inferred).",seed
-0x007006F0,crates/core/src/interface/worldmap.rs,the loader was not read). The host gives their definitions (`MapDef`; a reader of the,seed
+0x007AE4B0,crates/core/src/interface/panels/tactics.rs,"the movie's observer only rebuilds the list on the attribute's change notice (slot 0x24, 0x007AE4E7) and reads no part of the value.","runtime-state: eluvian gui, the value of GUI.SelectedChar.Tactics.TacticsList"
 0x00A66570,crates/core/src/items.rs,"0x0075473A, it",runtime-state: whether the inventory movie reads the item data tree's width and height; eluvian gui.item_data_tree
 0x00673280,crates/core/src/multi_move.rs,0x007A9CF3) with `most` and `least` the floats 0 and 1.,"runtime-state: the content of vector 4 (read by GetVector at 0x007A9CF3, an element SetCapacity 0x0053F150 constructs); eluvian creature.destination after CommandMoveToMultiLocations with nStartAt -1"
-0x00A5E8A0,crates/core/src/performing.rs,"from the rise), to [`BLEND_START_WEIGHT`]. Only an override",seed
-0x007AB368,crates/core/src/performing.rs,inferred (#169).,seed
-0x006AAF4E,crates/core/src/performing.rs,or its own attack command is in its Swing,seed
-0x00A62E00,crates/core/src/performing.rs,"the engine's path holds its start as Paragon's does, `walker.next` being 1): 5 points or",seed
-0x00694E90,crates/core/src/performing.rs,the flinch's 5.0 is the,seed
-0x006B5B30,crates/core/src/performing.rs,the sub-action's,seed
+0x007A4390,crates/core/src/performing.rs,"the hand over's blend is 3.0 (1/3 s) as Done's; the sub-action's own is 1000 / lead (0x007A47D3), the lead set at runtime.","runtime-state: eluvian game_events, animation.played blend of a death clip's hand over"
 0x005BFC70,crates/core/src/reverb.rs,from the count and the order the file keeps). The same fifteen are [`ReverbProps`]: the file's,external: fmodex.dll!FMOD::DSP::setParameter
 0x005BFC70,crates/core/src/reverb.rs,here and in [`ReverbDesign`]: how the fifteen,external: fmodex.dll!FMOD::DSP::setParameter
 0x005BFC70,crates/core/src/reverb.rs,"throughout: FMOD's reverb is closed, the exe only hands it the values).",external: fmodex.dll!FMOD::DSP::setParameter
-0x00768AE0,crates/core/src/screens.rs,"disassembly with DAOLib's `tools/daoexe.py` (addresses below), ""(checked)"" where the code was read and ""(INFERRED)""",seed
-0x006CB6F0,crates/core/src/screens.rs,from the same offset in,seed
-0x005D5CA0,crates/core/src/screens.rs,"the hero),",seed
-0x005D6C40,crates/core/src/screens.rs,the script's name for type 62.,seed
 0x005B8970,crates/core/src/sound_set.rs,"0x005B89AF, which projects the manager holds is not told us by the host, so a set's bags here are never let go, and every",runtime-state: which sound projects the manager holds; eluvian state.sound_manager_projects (SoundManager +0x94)
 0x00819420,crates/core/src/traps.rs,the physics scene's trigger reports stand for a per-frame overlap test between the creature's capsule,external: PhysXLoader.dll!NxCreatePhysicsSDK
 0x0081C4F0,crates/daolib-sys/src/collision.rs,0 with none).,seed

@@ -658,8 +658,10 @@ pub fn resume_of(command: &CommandData, subs: &[Subaction]) -> Resume {
 /// back by `resume_of`: the wait (36), whose Length is the whole wait and TimeIndex what has gone (0x007A20C0), and the
 /// animation (37) with its flag 0 set once its set-up is done, the animation now playing in int 0 and the phase in int 3
 /// (0x007A4390), the command's other ints and flags (flag 4 the play-next) as its constructor made them. Any other
-/// command is none: a save of it begins it again. Inferred: the animation's Length and TimeIndex are the step's own (the
-/// exe accumulates them over its phases, so a left of Length - TimeIndex is the same), and the interruptible byte is 0.
+/// command is none: a save of it begins it again. The animation's Length and TimeIndex are the step's own: the exe adds the
+/// next step's length to the TimeIndex at each phase change (`PlayAnimation` 0x007A4390 sets +0x14 = +0xC + length), so it
+/// accumulates them over the phases, and only what is left, Length - TimeIndex, is read (`SubAction::RemainingMs` 0x007A1AE0), the same.
+/// The interruptible byte is 0 (`SubAction::SubAction` 0x00742120 clears it, and the animation's creators leave it).
 /// `saved_data` gives a command's saved ints and flags, the save's layout.
 pub fn live_subactions(
     command: &CommandData,
@@ -702,7 +704,8 @@ pub fn live_subactions(
                 flags,
                 // What a load put back stands as read, the sub-action's own bytes (CoreSubaction, the interruptible byte,
                 // LastTimeIndex, the delay): nothing in the exe's runner (0x0073CB60) moves them.
-                // A new one has CoreSubaction set (inferred: every animation sub-action of the late-game save has it).
+                // A new one has CoreSubaction set: `Commands::PlayAnimationStart` (0x00744870) passes GetFlag(7) == 0 to
+                // `AddSubAction` (0x0073D4D0, which stores it at +4), and the command's flag 7 is never set (0x0066FC20).
                 flag: kept.is_none_or(|k| k.flag),
                 interruptable: kept.map_or(0, |k| k.interruptable),
                 last_ms: kept.map_or(0, |k| k.last_ms),

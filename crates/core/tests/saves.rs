@@ -252,3 +252,16 @@ fn appearance_save_to_struct_0x00748e90_writes_the_slots_heraldry_and_the_gore_t
     w.interface.show_gore = false;
     assert_eq!(w.gore_level(c), 0.0, "the option off: 0");
 }
+
+/// ScriptBackend::ForScript_GetPlayTime 0x0069D340 after a load: the load's `ResetPlayTime` (0x0069D2B0) samples the clock's whole
+/// seconds, so the time played is the save's total plus the whole seconds the clock has passed since, not the truncated difference:
+/// loaded at 120.4 s, 121.2 s is 1 whole second on (121 - 120), where the difference of 0.8 s would have given none.
+#[test]
+fn get_play_time_0x0069d340_counts_the_clocks_whole_seconds_from_the_load() {
+    let mut w = paragon_core::World::default();
+    w.now = 120.4;
+    w.set_clocks(450_280, 5_610_030, 100.0);
+    assert_eq!(w.play_time() as i32, 100);
+    w.now = 121.2;
+    assert_eq!(w.play_time() as i32, 101);
+}

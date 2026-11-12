@@ -148,6 +148,8 @@ fn mode_group(mode: GameMode, level_up: bool) -> Option<Group> {
 pub struct ModeContext {
     mode: Option<GameMode>,
     filter_left: f32,
+    /// The tutorial's mode as the last frame saw it (`SetTrainingMode`'s session).
+    training: i32,
 }
 
 /// The game mode's group, on the mode's change; the conversation's on its first line; the post-cutscene filter.
@@ -186,8 +188,21 @@ pub fn game_mode(
             context.filter_left = 2.0;
             modes.push(Group::PostCutsceneInputFilter);
         }
+        // `SetTrainingMode` pushes `TrainingTutorialMode` (0x00692FBE, `InputModes::Push` 0x00890D40) when a session begins in explore or
+        // combat (0x00692F7B: the game mode 0 or 1), and Explore's Enter does while the mode is set (INPUT.md).
+        if mode.is_explore_or_combat() && w.interface.training_mode != 0 {
+            modes.push(Group::TrainingTutorialMode);
+        }
         context.mode = Some(mode);
     }
+    // A session over pops it (0x006930A2, `InputModes::Pop` 0x0088F8B0); one begun in explore or combat pushes it.
+    let training = w.interface.training_mode;
+    if training != 0 && context.training == 0 && mode.is_explore_or_combat() {
+        modes.push(Group::TrainingTutorialMode);
+    } else if training == 0 && context.training != 0 {
+        modes.pop(Group::TrainingTutorialMode);
+    }
+    context.training = training;
     // Paragon's conversation shows its first line as it starts playing.
     if mode == GameMode::Dialog && lines.is_playing() {
         modes.activate(Slot::GameMode, Group::GameModeDialog);

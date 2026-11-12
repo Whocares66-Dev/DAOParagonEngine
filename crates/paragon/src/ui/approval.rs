@@ -123,6 +123,7 @@ pub fn refresh(
                 ability,
                 name,
                 icon,
+                ability_type,
                 ..
             } => {
                 let text = u32::try_from(name)
@@ -131,7 +132,7 @@ pub fn refresh(
                     .unwrap_or_default();
                 let portrait = portraits.0.get(&creature).map(String::as_str);
                 tree.alerts
-                    .add_uber_ability_alert(creature, ability, portrait, &text, &icon);
+                    .add_uber_ability_alert(creature, ability, ability_type, portrait, &text, &icon);
             }
         }
     }

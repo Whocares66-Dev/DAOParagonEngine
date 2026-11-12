@@ -120,6 +120,8 @@ pub enum AlertRequest {
         kind: i32,
         name: i32,
         icon: String,
+        /// The record's +0x68, the ability's `AbilityType` (`Find` 0x0062C730 reads its column first, 0x0062C833).
+        ability_type: i32,
     },
     /// `ShowSpecUnlockedNotification` (722, `ForScript_ShowSpecUnlockedNotification` 0x00628E10: kind 11, the class row's
     /// name and icon) and `ShowAreaUnlockedNotification` (723, 0x00629360: kind 10, the area name and image as given): a

@@ -42,8 +42,9 @@ pub enum GameMode {
 /// The answers a mode's vftable gives the controller and the world (the exe's mode table).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModeSlots {
-    /// Slot 9 (+0x24): the take calls the mode's `AcceptData` (slot 5) with the request's data (inferred from which modes
-    /// have data: a conversation, a cutscene, a load, the start menu).
+    /// Slot 9 (+0x24): the take calls the mode's `AcceptData` (slot 5) with the request's data (0x00640C60). The modes that
+    /// have it are the four that override `AcceptData`: a conversation (0x0068FDA0), a cutscene (0x00691D20), a load
+    /// (0x006C6D90) and the start menu (0x0064CA30); every other mode has the base's (0x006942A0), which only frees the data.
     pub takes_data: bool,
     /// Slot 10 (+0x28): a base mode.
     pub base: bool,

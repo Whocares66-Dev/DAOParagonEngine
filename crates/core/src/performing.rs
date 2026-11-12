@@ -412,8 +412,9 @@ pub fn finished_animation_ends_stance(row: i32, combat_state: i32, unsheathed: b
 /// `FadeOutFinishedAnimation` (0x00694E90, State 1 and 2 rows) takes its weight to 0 at once and stops the clip.
 pub const OVERRIDE_WEIGHT: f32 = 1.0;
 pub const OVERRIDE_RISE: f32 = 0.20;
-/// The equip overlay's (rows 108, 109) rise: they are played at a 3.0 blend, 1/3 s (inferred, #169: the flinch's 5.0 is the
-/// only rise read).
+/// The equip overlay's (rows 108, 109) rise: they are played at a 3.0 blend, so 1/3 s: a blend is the weight's change a second
+/// (`WeightTween::SetLinear` 0x00815130 sets the rate to blend / |target - weight|, `Update` 0x008151F0 takes it up over the time
+/// stepped), as for the flinch's 5.0, 0.2 s.
 pub const UPPER_RISE: f32 = 1.0 / 3.0;
 
 /// The weight of a layer `t` seconds after it began (`upper`: the equip overlay's rise, else the flinch's): it rises over the blend
@@ -431,7 +432,7 @@ pub const BLEND_START_WEIGHT: f32 = 1e-6;
 
 /// A layer's weight `t` seconds after it began as [`layer_weight`] gives it, and once its BlendStart has come (at
 /// `blend_start`, seconds from the clip's start; `None` for a clip with none) falling from what it had then at the 3.0 blend's
-/// rate, as the rise runs (the rate is the blend a second, INFERRED from the rise), to [`BLEND_START_WEIGHT`]. Only an override
+/// rate, as the rise runs (the rate is the blend a second: `WeightTween::SetLinear` 0x00815130), to [`BLEND_START_WEIGHT`]. Only an override
 /// or additive row (animation state 1 or 2, `AnimBase::GetAnimationState` 0x00A5E8A0) fades; any other clip's BlendStart is the
 /// object's slot 52, which no object here has a rule for.
 pub fn layer_weight_fading(t: f32, upper: bool, blend_start: Option<f32>) -> f32 {
@@ -922,8 +923,8 @@ pub fn death_chain_lengths(
 
 /// A death clip's hand-over: its row's TransitionTo, the dead loop (3) where there is none. Not Done's own: a death row is State 1,
 /// which 0x00696C50 sends to FadeOutFinishedAnimation (0x006AA8F0, 0x00694E90: weight 0, the clip stopped, nothing played). The dead
-/// loop comes from the ExecuteEffect sub-action (`(3, 1.0, -2.0, loop)` at 0x007AB368, DAOLib COMBAT.md); this hand over at 1/3 s is
-/// inferred (#169).
+/// loop comes from the ExecuteEffect sub-action (`(3, 1.0, -2.0, loop)` at 0x007AB368, DAOLib COMBAT.md).
+/// INFERRED: the hand over's blend is 3.0 (1/3 s) as Done's; the sub-action's own is 1000 / lead (0x007A47D3), the lead set at runtime.
 pub fn death_transition(data: &dyn Data, row: i32) -> i32 {
     match row_transition(data, row) {
         0 => DEAD,

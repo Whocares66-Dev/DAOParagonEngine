@@ -15399,3 +15399,4 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x0064c5a0,left,"FadeEffects::SetColorFade: left: the colour fade value (+0x1C) is written only by the constructors (0) and by this function, whose one caller (GameModeExplore::Update) runs it only while the value is above 0, so it is always 0 in the shipped game; the core keeps the explore mode's fade-out as the exe has it and the host draws nothing."

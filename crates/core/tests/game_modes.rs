@@ -214,3 +214,25 @@ fn handle_message_show_credits_message_takes_entry_n_or_nothing() {
     assert_eq!(handle_message_show_credits_message(&entries, -1), None);
     assert_eq!(handle_message_show_credits_message(&[], 0), None);
 }
+
+/// GameModeController::TakeRequest 0x00640C60 for the party picker's request (a stack request): taken by a base mode, by the
+/// screens and character creation (interruptible while open, 0x00718740 and 0x00719260, finished once closed, 0x00718730 and
+/// 0x00719250), and left waiting under a conversation, a cutscene and the start menu, which override neither slot.
+#[test]
+fn take_request_0x00640c60_gives_the_picker_to_the_modes_that_yield() {
+    use paragon_core::panels::party::mode_takes_picker;
+    for mode in [
+        GameMode::Explore,
+        GameMode::Combat,
+        GameMode::Dead,
+        GameMode::Fixed,
+        GameMode::FlyCam,
+        GameMode::Gui,
+        GameMode::CharGen,
+    ] {
+        assert!(mode_takes_picker(mode), "{mode:?}");
+    }
+    for mode in [GameMode::Dialog, GameMode::Cutscene, GameMode::Pregame] {
+        assert!(!mode_takes_picker(mode), "{mode:?}");
+    }
+}

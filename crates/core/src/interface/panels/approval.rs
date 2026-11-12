@@ -66,6 +66,9 @@ pub struct AlertView {
     /// creature's portrait.
     pub custom_text: String,
     pub custom_icon: String,
+    /// An ability banner's ability's `AbilityType` (its GUI record's +0x68, `GuiAbilityRecords::Find` 0x0062C730 at 0x0062CAF8, the
+    /// first column it reads): what the small alert it ends in is given (`AddAbilityAlert` 0x00629DC0 at 0x00629E01).
+    pub ability_type: i32,
     pub portrait: String,
 }
 
@@ -199,8 +202,8 @@ impl Alerts {
     /// place, `AddJournalAlert(QuestResRef, QuestName, completed = the plot in CompletedPlots, wasUber = 1)` (0x00629F0C to
     /// 0x00629F5A); a codex entry's (type 2) `AddCodexAlert(QuestResRef, 1)`. Type 7 (an ability's) leaves the small alert too,
     /// `AddAbilityAlert(creature, ability, 1)` (0x00629DC0, at 0x00629EEE), from the banner's creature and ability (its
-    /// `IntegerArg`); the record was found when the banner was made, so it is taken as present (inferred: the record's +0x68,
-    /// which the alert then shows, is the ability's id).
+    /// `IntegerArg`); the GUI record is a lookup in the static abi_base table that the banner's own was (so present), and what
+    /// the small alert is given as its `IntegerArg` is the record's +0x68, the ability's `AbilityType`, not its id.
     pub fn hide_uber_alert(&mut self, mode: GameMode, completed: impl Fn(&str) -> bool) {
         let Some(head) = self.uber.pop_front() else { return };
         if head.kind == ALERT_QUEST {
@@ -209,7 +212,7 @@ impl Alerts {
         } else if head.kind == ALERT_CODEX {
             self.codex_alert(mode, &head.quest_resref, true);
         } else if head.kind == ALERT_ABILITY {
-            self.add_ability_alert(head.object, Some(head.amount), true);
+            self.add_ability_alert(head.object, Some(head.ability_type), true);
         }
         self.notify_uber();
     }
@@ -385,6 +388,7 @@ impl Alerts {
         &mut self,
         creature: u32,
         ability: i32,
+        ability_type: i32,
         portrait: Option<&str>,
         name: &str,
         icon: &str,
@@ -392,6 +396,7 @@ impl Alerts {
         self.uber.push_back(AlertView {
             object: creature,
             amount: ability,
+            ability_type,
             portrait: portrait.unwrap_or_default().to_owned(),
             custom_text: name.to_owned(),
             custom_icon: icon.to_owned(),
@@ -679,11 +684,12 @@ mod tests {
     #[test]
     fn an_ability_banner_ends_in_the_small_ability_alert() {
         let mut alerts = Alerts::default();
-        alerts.add_uber_ability_alert(3, 101, Some("p"), "Name", "icon");
+        alerts.add_uber_ability_alert(3, 101, 2, Some("p"), "Name", "icon");
         alerts.hide_uber_alert(GameMode::Explore, |_| false);
         assert!(alerts.uber.is_empty());
         let a = alerts.list.iter().find(|a| a.kind == ALERT_ABILITY).unwrap();
-        assert_eq!((a.object, a.amount, a.was_uber), (3, 101, true));
+        // The small alert is given the record's +0x68, the ability's AbilityType (0x00629E01), not its id.
+        assert_eq!((a.object, a.amount, a.was_uber), (3, 2, true));
     }
 
     /// One alert of a type at a time: a second tactics slot, offer or connection-lost notice makes none (0x00629870,
@@ -703,8 +709,8 @@ mod tests {
         assert_eq!((tactics.object, tactics.amount), (3, 2));
         let ability = alerts.list.iter().find(|a| a.kind == ALERT_ABILITY).unwrap();
         assert_eq!((ability.object, ability.amount, ability.was_uber), (4, 11, true));
-        alerts.add_uber_ability_alert(3, 1, None, "A", "i");
-        alerts.add_uber_ability_alert(3, 2, None, "B", "j");
+        alerts.add_uber_ability_alert(3, 1, 0, None, "A", "i");
+        alerts.add_uber_ability_alert(3, 2, 0, None, "B", "j");
         assert_eq!(alerts.uber.len(), 2);
     }
 }

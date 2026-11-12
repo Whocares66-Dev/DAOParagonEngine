@@ -769,10 +769,9 @@ impl Camera {
         self.target_was = None;
         self.focus = None;
         self.height = tall;
-        // The ease of a switch of control before it is let go too, and its height ramp with it (inferred, #169: the reset's
-        // own clear of +0x188 and +0x1AC was not read).
-        self.easing = None;
-        self.height_ramp = None;
+        // A running ease of a switch of control, and its height ramp, go on: `ResetBehind` (0x00770FF0) and `SetTarget`'s
+        // `OnTargetChanged` (0x007709B0, no earlier creature: no `BeginFocusEase`) write neither +0x188 nor +0x1AC (only
+        // `BeginFocusEase` 0x007707D0 clears them, for a far target).
         // The pull-in cleared (0x006C2350).
         self.pull = 0.0;
         self.release = 0.0;
@@ -820,9 +819,11 @@ impl Camera {
     /// growing by 10 a second (300 in the band, mode 2). The tactical view (mode 3) casts nothing. The manager's step is at
     /// most 0.15 s. The mode is `UpdateCollisionMode`'s (0x0076F0B0): 1 at zc >= 0.5, 2 in the band, and at the far end 0 in a
     /// level of rooms, else 3.
-    /// Inferred: the first touch along the sweep is the hit nearest its start, a capsule that overlaps at the
-    /// pivot touches there (PhysX 2.8's sweep from an overlap was not read), the camera's look the way from the orbit's place
-    /// to the pivot (the orientation +0x90 tested), and the trees' capsules (0x1000) not in Paragon's scene.
+    /// The first touch along the sweep is the hit nearest its start (`World::SweepCapsuleNearest` 0x006490B0, mode 0 at
+    /// 0x006C3774 and 0x006C3693: a record replaces the pick only if strictly nearer the start); what a sweep that starts in
+    /// an overlap answers is the physics host's ([`Sweeps::camera_sweep`]), as is the trees' capsules (0x1000), which its scene
+    /// holds. The camera's look is the way from the orbit's place to the pivot (the orientation +0x90, which `UpdateLookAt`
+    /// 0x006C3010 sets as the unit way from the place +0x80 to the focus), the y axis of which `ApplyPullInHit` tests.
     pub fn pull_in(&mut self, ground: Option<&dyn Sweeps>, raw: [f32; 3], pivot: [f32; 3], dt: f32) -> [f32; 3] {
         let dt = dt.min(MANAGER_STEP);
         let close = !self.is_tactical_view();
@@ -908,6 +909,9 @@ pub struct View {
     pub size: [f32; 2],
     /// The focus's height, the party's blend included.
     pub focus_z: f32,
+    /// The controlled creature's radius for `PartyInView`: its vslot 0x9C, `CCCreature::PersonalSpace` (0x006A21A0), the
+    /// appearance row's PerSpace.
+    pub space: f32,
 }
 
 /// Who the tactical view's tests look at.
@@ -916,6 +920,8 @@ pub struct Watched {
     /// The active party's places (party +0x234, `CollectActivePartyMembers` 0x00770E80), each with whether it is selected
     /// (party +0x184).
     pub members: Vec<([f32; 3], bool)>,
+    /// Each of `members`' radius for `PartyInView` (vslot 0x9C, `CCCreature::PersonalSpace` 0x006A21A0: PerSpace), in step.
+    pub spaces: Vec<f32>,
     /// `IsHostileTargetInCentre`'s creatures: of the members' attack targets (combat data +4), those active (+0x70's slot
     /// 0x6C) and hostile to the controlled creature (`IsObjectHostile` 0x0064B900, `ForScript_IsObjectHostile` 0x0064BB40).
     pub hostile_targets: Vec<[f32; 3]>,
@@ -963,22 +969,34 @@ impl View {
     /// `PartyInView` (0x00770230) with the focus last at `last`: the controlled creature, or else some member, is on the
     /// screen (`ObjectScreenPosition` 0x0076EBE0, no margin). With no `trial`, as they stand. With a trial focus, on the
     /// camera moved to it, each pushed its radius and 0.5 m along the one way from the trial focus to the last.
-    /// INFERRED (#169): a member's radius (its vslot 0x9C) taken as half a metre, as objects.rs takes apr_base's PERSPACE.
-    pub fn party_in_view(&self, last: [f32; 2], trial: Option<[f32; 2]>, members: &[([f32; 3], bool)]) -> bool {
+    /// Each one's radius is its vslot 0x9C (0x00770230 calls it for the creature and for every member): `CCCreature::PersonalSpace`
+    /// (0x006A21A0), the appearance row's PerSpace, from `self.space` and `spaces` (in step with `members`).
+    pub fn party_in_view(
+        &self,
+        last: [f32; 2],
+        trial: Option<[f32; 2]>,
+        members: &[([f32; 3], bool)],
+        spaces: &[f32],
+    ) -> bool {
         let view = self.camera(trial.unwrap_or(last));
-        let push = trial.map_or([0.0; 2], |t| {
-            let way = [last[0] - t[0], last[1] - t[1]];
-            let l = len2(way);
-            if l > 1e-6 {
-                let k = (0.5 + MEMBER_MARGIN) / l;
-                [way[0] * k, way[1] * k]
-            } else {
-                [0.0; 2]
-            }
-        });
-        std::iter::once(self.at)
-            .chain(members.iter().map(|m| m.0))
-            .any(|m| self.on_screen(&view, [m[0] + push[0], m[1] + push[1], m[2]], [0.0; 2]))
+        let push = |space: f32| {
+            trial.map_or([0.0; 2], |t| {
+                let way = [last[0] - t[0], last[1] - t[1]];
+                let l = len2(way);
+                if l > 1e-6 {
+                    let k = (space + MEMBER_MARGIN) / l;
+                    [way[0] * k, way[1] * k]
+                } else {
+                    [0.0; 2]
+                }
+            })
+        };
+        std::iter::once((self.at, self.space))
+            .chain(members.iter().zip(spaces).map(|(m, &space)| (m.0, space)))
+            .any(|(m, space)| {
+                let push = push(space);
+                self.on_screen(&view, [m[0] + push[0], m[1] + push[1], m[2]], [0.0; 2])
+            })
     }
 
     /// `World::IsObjectOnScreen` (0x007C4D20): the game's point `p` is in front of the camera `view` and its pixel inside the
@@ -1082,7 +1100,7 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
         }
         return;
     }
-    let visible = view.party_in_view(last, None, &watched.members);
+    let visible = view.party_in_view(last, None, &watched.members, &watched.spaces);
     if len2_sq(game.pan) < 1e-6 {
         game.pull_party = 0.0;
     } else {
@@ -1125,7 +1143,14 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
                 ),
                 _ => true,
             };
-            if clears && view.party_in_view(last, Some([at[0] + trial[0], at[1] + trial[1]]), &watched.members) {
+            if clears
+                && view.party_in_view(
+                    last,
+                    Some([at[0] + trial[0], at[1] + trial[1]]),
+                    &watched.members,
+                    &watched.spaces,
+                )
+            {
                 game.pan = trial;
                 if let Some(grab) = &mut game.grab {
                     grab.1 = [grab.1[0] + moved[0], grab.1[1] + moved[1]];
@@ -1510,6 +1535,7 @@ mod tests {
             fov: FOV_TACTICAL.to_radians(),
             size: [1600.0, 900.0],
             focus_z: at[2],
+            space: 0.35,
         }
     }
 
@@ -1527,10 +1553,11 @@ mod tests {
     fn the_tactical_pan_comes_back_to_the_party() {
         let view = tactical_view([0.0; 3]);
         let party = [([0.0; 3], true)];
-        assert!(view.party_in_view([0.0; 2], None, &party));
-        assert!(!view.party_in_view([0.0, 60.0], None, &party));
+        assert!(view.party_in_view([0.0; 2], None, &party, &[0.35]));
+        assert!(!view.party_in_view([0.0, 60.0], None, &party, &[0.35]));
         let watched = Watched {
             members: party.to_vec(),
+            spaces: vec![0.35],
             hostile_targets: vec![],
         };
         let mut game = tactical_camera();
@@ -1575,6 +1602,7 @@ mod tests {
         let view = tactical_view([0.0; 3]);
         let watched = Watched {
             members: vec![([0.0; 3], true)],
+            spaces: vec![0.35],
             hostile_targets: vec![],
         };
         let cliff = Cliff {
@@ -1604,6 +1632,7 @@ mod tests {
         let view = tactical_view(at);
         let watched = Watched {
             members: vec![(at, true)],
+            spaces: vec![0.35],
             hostile_targets: vec![],
         };
         let mut game = tactical_camera();
@@ -1626,6 +1655,7 @@ mod tests {
             game.focus = Some(extend(was, 0.0));
             let watched = Watched {
                 members: vec![([0.0; 3], true)],
+                spaces: vec![0.35],
                 hostile_targets: vec![target],
             };
             tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
@@ -1647,6 +1677,7 @@ mod tests {
         let view = tactical_view(at);
         let watched = Watched {
             members: vec![(at, true), ([0.0; 3], false)],
+            spaces: vec![0.35, 0.35],
             hostile_targets: vec![],
         };
         let mut game = tactical_camera();

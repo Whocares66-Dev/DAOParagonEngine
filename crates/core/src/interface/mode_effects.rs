@@ -32,7 +32,8 @@ pub enum LoadKind {
 
 impl LoadKind {
     /// A kind from the exe's number; 0 and the numbers no `Update` case takes (1 is the kind `UpdateAreaTransition` sets when the
-    /// arrival point is read, INFERRED: no routine runs for it) are none.
+    /// arrival point is read: the switch of `GameModeLoading::Update` 0x006C9680 has cases 2 to 8 only, so no routine runs for it)
+    /// are none.
     pub fn from_i32(n: i32) -> Option<Self> {
         Some(match n {
             2 => Self::GameLoad,
@@ -82,7 +83,7 @@ pub enum LoadRoutine {
 
 /// The loading mode's small answers, from its data: `IsFinished` (0x006C51E0) is the state's active byte (+0xAC +4) clear;
 /// `IsInterruptible` (0x006C58C0) is +0xC4, set in [`LoadPhase::NewSave`] for a new game with no start cutscene and cleared in
-/// [`LoadPhase::AreaList`]; `ShouldUpdateLod` (0x006C58E0) is +0xC7 (INFERRED: no writer was read, so the host takes it as off).
+/// [`LoadPhase::AreaList`]; `ShouldUpdateLod` (0x006C58E0) is +0xC7, which the mode's enter clears and the load's routines set (`GameMode::should_update_lod`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LoadingFlags {
     /// The load is under way (the state's byte set by `GameModeLoadingState::Begin` 0x006C50B0, which also clears its fields).
@@ -477,8 +478,9 @@ pub fn leave_resets_camera(mode: GameMode) -> bool {
 /// 0x00713238). The mode waits 2 s from the first frame it sees the value above 0 (its timer +0xC0, flag +0xC4, the value then
 /// +0xC8), then takes the value down by half of it a second from what it was, to 0, where the flag is cleared.
 ///
-/// INFERRED (#169): the explore mode's update runs for combat too; what raises the value (`SetColorFade`'s one caller is this
-/// fade-out, so the writer is another path, not found) is unread, and the host does not yet draw the effect.
+/// The explore mode's update runs for combat too (`GameModeCombat::Update` 0x0076E6C0 is its). Nothing raises the value: only the
+/// constructors (`ScreenFade::ScreenFade` 0x0064C3F0, `CreateEffects` 0x0064C630) and `SetColorFade`, whose one caller is this fade-out
+/// that needs it above 0, write +0x1C, so in the shipped game the value stays 0 and the effect is never drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ColorFade {
     /// The fade's value (+0x1C): above 0 the effect is in the screen's effect list.

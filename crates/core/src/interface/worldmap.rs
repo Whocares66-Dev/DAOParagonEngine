@@ -4,7 +4,8 @@
 //! event, here (0x007006F0 and its caller 0x00700CA0, read through Ghidra). A map is an object of type 19 (`OBJECT_TYPE_MAP`),
 //! a pin, which the scripts call a location, one of type 17 (`OBJECT_TYPE_MAPPATCH`); both are made from the game's `.map` files
 //! when the module loads (`sp_module_start` asks for `wm_wow` by tag, so they exist by then; that the module makes them from
-//! every `.map` of the install is inferred, the loader was not read). The host gives their definitions (`MapDef`; a reader of the
+//! every `.map` of the install is read: `CCModule::Load` calls `WorldMap::LoadMapResources` 0x00701990, which lists every MAP resource and makes
+//! a `MapObject` of each it finds). The host gives their definitions (`MapDef`; a reader of the
 //! format is core's), and every state lives here: the pins' statuses, the primary and secondary maps, the player's pin on each
 //! map, the GUI status and the travel under way. The screen (paragon's `gui_map.rs`) draws these and asks for a travel.
 //!
@@ -545,12 +546,12 @@ impl World {
     }
 
     /// The refresh `SetWorldMapPrimary` and `Secondary` run (0x00700A90): on the primary and then the secondary map, the first pin
-    /// whose area is the current one becomes the player's pin; a map with none keeps its old pin. The current area is the hero's
-    /// (the exe's module's current area; its tag compared, inferred).
+    /// whose area is the current one becomes the player's pin; a map with none keeps its old pin. The current area is the module's
+    /// (`CCModule::CurrentArea` 0x005FE470, [`crate::party::selection::current_area`]), its tag (+0x180) compared as `MapObject::SetPlayerLocationByArea`
+    /// (0x007C5D60) compares it with each pin's area string, `std::operator==`: exactly.
     pub fn refresh_player_pins(&mut self) {
-        let area = self
-            .get(self.hero())
-            .and_then(|h| self.get(h.area))
+        let area = crate::party::selection::current_area(self)
+            .and_then(|a| self.get(a))
             .map(|a| a.tag.clone());
         let Some(area) = area else { return };
         let wm = &mut self.interface.world_map;
@@ -559,7 +560,7 @@ impl World {
                 m.pins
                     .iter()
                     .copied()
-                    .find(|p| wm.pins.get(p).is_some_and(|p| p.def.area.eq_ignore_ascii_case(&area)))
+                    .find(|p| wm.pins.get(p).is_some_and(|p| p.def.area == area))
             });
             if let (Some(pin), Some(m)) = (found, wm.maps.get_mut(&map)) {
                 m.player = pin;

@@ -300,3 +300,42 @@ fn camera_rig_pull_in_0x006c3710_sweeps_0x1024_and_no_hit_leaves_the_orbit_place
     assert_eq!(scene.0.borrow().first(), Some(&(0.25, 0x1024)));
     assert_eq!(camera.pull_in(None, raw, pivot, 1.0 / 30.0), raw);
 }
+
+/// CameraControllerExplore::PartyInView 0x00770230: each creature (the controlled one and every member) is pushed along the way
+/// from the trial focus to the last by its own radius, vslot 0x9C (`CCCreature::PersonalSpace` 0x006A21A0, PerSpace) plus the
+/// margin (0x00770294, 0x00770310 call the slot per creature), so a wide creature is pushed off the screen and a narrow one not.
+#[test]
+fn camera_controller_explore_party_in_view_0x00770230_pushes_each_by_its_own_personal_space() {
+    use paragon_core::camera::{FAR_RADIUS, FOV_TACTICAL, TACTICAL_HEIGHT, TACTICAL_PITCH, View};
+    let view = |space: f32| View {
+        // The controlled creature far off the screen, so that only the member can be seen.
+        at: [0.0, -500.0, 0.0],
+        height: TACTICAL_HEIGHT,
+        radius: FAR_RADIUS,
+        pitch: TACTICAL_PITCH.to_radians(),
+        yaw: 0.0,
+        fov: FOV_TACTICAL.to_radians(),
+        size: [1600.0, 900.0],
+        focus_z: 0.0,
+        space,
+    };
+    let member = [([0.0; 3], false)];
+    let seen = |space: f32| view(0.35).party_in_view([0.0, 1.0], Some([0.0, 0.0]), &member, &[space]);
+    assert!(seen(0.35));
+    assert!(!seen(1000.0));
+}
+
+/// CameraControllerExplore::ResetBehind 0x00770FF0 (with `OnTargetChanged` 0x007709B0 for a first creature): neither writes the
+/// focus ease's flag +0x188 or the height ramp's +0x1AC, so an ease that runs goes on through a reset.
+#[test]
+fn camera_controller_explore_reset_behind_0x00770ff0_leaves_a_running_ease() {
+    use paragon_core::camera::Camera;
+    let mut camera = Camera {
+        easing: Some(([1.0, 2.0, 3.0], 0.1, 0.5)),
+        height_ramp: Some((1.8, 0.1, 0.5)),
+        ..Camera::default()
+    };
+    camera.target_entered(0.0, 1.75);
+    assert_eq!(camera.easing, Some(([1.0, 2.0, 3.0], 0.1, 0.5)));
+    assert_eq!(camera.height_ramp, Some((1.8, 0.1, 0.5)));
+}

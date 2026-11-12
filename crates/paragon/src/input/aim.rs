@@ -429,7 +429,9 @@ fn deliver_target_event(
 ) {
     let event = request.build_target_event(&world.0, target, point.to_array());
     let receiver = request.receiver;
-    if let Err(e) = crate::scripting::event_now(world, install, cache, talks, receiver, event) {
+    if let Err(e) =
+        crate::scripting::event_now_with(world, install, cache, talks, receiver, event, request.own_script())
+    {
         info!("target event {}: {e}", request.event);
     }
     targeting.end();

@@ -1,7 +1,7 @@
 //! The rules behind the interface screens the host shows (#146, #147, the death screen): what the engine does with
 //! their messages, over the script world, so the host keeps only the screens. Each rule says where it was read; the
 //! readings are lib-agent-2's of the GOG exe (DAOLib dev/GUI.md, COMBAT.md "GM_DEAD", PARTY.md) and this session's own
-//! disassembly with DAOLib's `tools/daoexe.py` (addresses below), "(checked)" where the code was read and "(INFERRED)"
+//! disassembly with DAOLib's `tools/daoexe.py` (addresses below), "(checked)" where the code was read and "(not read)"
 //! where it was not.
 //!
 //! # The party picker (GameModePartyPicker, game mode 12)
@@ -35,7 +35,7 @@
 //!
 //! ShowPopup (0x00663810) builds a callback per button, `GUIPopupLayer.ScriptDialogResult <row> <button> <owner>`, and the
 //! popup layer's handler (0x007098C0, checked) makes EVENT_TYPE_POPUP_RESULT (76): object 0 the owner, int 0 the row, int 1
-//! the button, string 0 `GUIPopupLayer.InputText`, creator the main controlled creature (0x005D5CA0, INFERRED the hero),
+//! the button, string 0 `GUIPopupLayer.InputText`, creator the main controlled creature (`GetControlledCreatureId` 0x005D5CA0: CCPlayer+0x5C, which is not always the hero),
 //! target the module, and delivers it **at once** (0x0064AD80, SignalEvent's bProcessImmediate path: the target's script
 //! runs before the handler returns), then tells the GUI system the box is done. [`popup_result`] makes the event; the host
 //! runs it on the module.
@@ -256,8 +256,8 @@ pub fn mode_saving(mode: GameMode) -> Option<bool> {
 
 /// The save proxy's `SavingEnabled` attribute (+0x5C, the data path `SaveLoad.SavingEnabled` the main menu greys Save by):
 /// the flag the modes set, and off while a training session runs (`PublishSavingEnabled` 0x006CB6F0 writes 0 if the module's
-/// +0x498 object has a value at +0x88; that is `SetTrainingMode`'s `ScriptBackend`+0x88, INFERRED from the same offset in
-/// 0x00692EF0, not checked that module+0x498 is that object).
+/// +0x498 object has a value at +0x88; that object is `SetTrainingMode`'s `ScriptBackend`: `SETTRAININGMODE` calls
+/// `ForScript_SetTrainingMode` on the module's +0x498 (0x00692E90 keeps the mode at +0x88)).
 pub fn saving_enabled(world: &World) -> bool {
     world.interface.saving_flag && world.interface.training_mode == 0
 }
@@ -361,7 +361,7 @@ pub const MODULE_PRESAVE: i32 = 62;
 /// The event a save's start gives the module (`CClientExoApp::RaiseModulePresave` 0x005D6C40, from `BeginSave` 0x005D7FC0 for
 /// every kind of save, before the loading mode is asked for): type 62 from the controlled creature (the event's +4), to the
 /// module, delivered at once (`AIMaster::DeliverNow(module, 10)`). Nothing without a controlled creature or a module (the
-/// app's +0x1AC, the module object), so a save in no game raises none. INFERRED (#169): the script's name for type 62.
+/// app's +0x1AC, the module object), so a save in no game raises none. The script's name for type 62 is `EVENT_TYPE_MODULE_PRESAVE` (script.ldf, DAOLib's `EventType::ModulePresave`).
 pub fn module_presave_event(world: &World) -> Option<EventData> {
     let player = crate::party::controlled(world);
     let module = world.module();
