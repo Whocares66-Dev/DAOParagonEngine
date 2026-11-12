@@ -142,7 +142,7 @@ pub fn set_effects_active(world: &mut World, creature: u32, run: bool) {
 }
 
 /// The manager's type 2, whose apply (`ApplyEffectType2` 0x007A01A0) writes this in the effect's engine int 0.
-pub(super) const TYPE_2: i32 = 2;
+const TYPE_2: i32 = 2;
 const TYPE_2_ENGINE_INT: i32 = 0x47B;
 
 /// `SEffectsHolder::HasTopDeathEffect(requireFlag3)` (0x0079F4A0): the holder's top effect (its slot 17's list, +0x158),

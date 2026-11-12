@@ -3050,7 +3050,9 @@ fn apply_visual_effect_answers_by_its_branches() {
 /// type 4 only (`+0x24 == 4` at 0x007A00C9): an innate type 2, the loot shimmer, goes on to make its visual.
 #[test]
 fn apply_visual_effect_0x007a00a0_refuses_under_a_death_only_a_type_4() {
-    use super::apply::{TYPE_2, VisualApplied, apply_visual_effect};
+    use super::apply::{VISUAL_HANDLER_TYPES, VisualApplied, apply_visual_effect};
+    // The manager's type 2 (the loot shimmer), the first of the types whose handler makes a visual.
+    let [type_2, _] = VISUAL_HANDLER_TYPES;
     let mut world = World::default();
     let c = creature(&mut world, "");
     world.get_mut(c).unwrap().effects = vec![held(TYPE_DEATH, DURATION_DEATH, 0, c, FIRST_ID)];
@@ -3060,7 +3062,7 @@ fn apply_visual_effect_0x007a00a0_refuses_under_a_death_only_a_type_4() {
         apply_visual_effect(&world, c, &mut four),
         VisualApplied::Answered(false)
     );
-    let mut two = held(TYPE_2, DURATION_INNATE, 0, c, SECOND_ID);
+    let mut two = held(type_2, DURATION_INNATE, 0, c, SECOND_ID);
     two.ints = vec![VISUAL_ROW];
     assert_eq!(apply_visual_effect(&world, c, &mut two), VisualApplied::Answered(true));
 }

@@ -327,7 +327,7 @@ mod controller {
 
     /// `CCCreature::ApplyControllerInteraction` (0x0069EB60): INCLUDE where the count's low byte is not 0 (the byte
     /// `SetControllerInteractionCount` 0x0069EBB0 passes, tested at 0x0069EB6E) and the creature is shown (+0x1AC, 0x0069EB77),
-    /// applied when the count is set and when `SetVisible` refreshes it (0x006AA8DD), not read live by each sweep.
+    /// applied when the count is set and when `SetVisible` refreshes it (0x006AA8DD); each sweep reads the flag so applied.
     #[test]
     fn apply_controller_interaction_0x0069eb60_takes_the_counts_low_byte_and_the_shown_byte_when_applied() {
         use paragon_core::movement::set_controller_interaction_count;
