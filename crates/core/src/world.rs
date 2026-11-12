@@ -768,6 +768,26 @@ impl ObjectTimer {
     }
 }
 
+/// The world timer as the client app makes it at its start (`EC::WorldTimer::WorldTimer` 0x00A35F30), given the machine's
+/// `Clock::Microseconds` (`EngineServices::GetMicroseconds` 0x004BFF40, `QueryPerformanceCounter` scaled to microseconds, the time since Windows started)
+/// at that moment:
+/// - `ITimer`'s constructor keeps that clock reading (`ITimer` +4), and the timer's running total starts at it (+0x28
+///   and +0x30, copied in the constructor);
+/// - `SetDateTime` (CALL 0x00A35FA3) then sets the offsets as the new-game date less that total, in whole milliseconds
+///   (`SetWorldTime` 0x00A35A80, the total over 1,000);
+/// - the first `Advance` (0x00A35A10) puts the total at the seconds the timer has run since.
+///
+/// So the main menu's world time is the date less the machine's time since it started, plus the seconds run since. On a
+/// machine up about a hundred hours that is 50 days (of two hours) before the date: vanilla showed day 450331 at the menu
+/// (#428). A load from the menu then sets the save's time (`WorldTimer::Load` 0x00A36010), and an object timer last
+/// stamped at the menu gives the whole gap on its next update.
+pub fn world_timer(world: &mut World, clock_us: i64) {
+    let date = NEW_GAME_TIMER_MS as i64;
+    let (day, ms) = (date.div_euclid(DAY_MS) as i32, date.rem_euclid(DAY_MS) as i32);
+    world.set_timer(day, ms);
+    world.timer_offset_ms -= (clock_us / TIMER_US_PER_MS) as f64;
+}
+
 #[cfg(test)]
 mod date_tests {
     use super::*;
@@ -786,7 +806,7 @@ mod date_tests {
         /// Fixture: the world time vanilla's menu read with the total near 0.
         const MENU_START: (i32, i32) = (450_331, 4_850_477);
         let mut world = World::default();
-        world.start_timer_at_clock(CLOCK_US);
+        world_timer(&mut world, CLOCK_US);
         assert_eq!(world.world_timer(), MENU_START);
         let mut client = ObjectTimer::default();
         client.update(world.world_timer());
@@ -2827,26 +2847,6 @@ impl World {
         self.set_timer(day, time_ms);
         let clock = self.now + self.held_for;
         self.play_zero = self.now - played - clock.fract();
-    }
-
-    /// The world timer as the client app makes it at its start (`EC::WorldTimer::WorldTimer` 0x00A35F30), given the machine's
-    /// `Clock::Microseconds` (0x004BFFF0, `QueryPerformanceCounter` scaled to microseconds, the time since Windows started)
-    /// at that moment:
-    /// - `ITimer`'s constructor keeps that clock reading (`ITimer` +4), and the timer's running total starts at it (+0x28
-    ///   and +0x30, copied in the constructor);
-    /// - `SetDateTime` (CALL 0x00A35FA3) then sets the offsets as the new-game date less that total, in whole milliseconds
-    ///   (`SetWorldTime` 0x00A35A80, the total over 1,000);
-    /// - the first `Advance` (0x00A35A10) puts the total at the seconds the timer has run since.
-    ///
-    /// So the main menu's world time is the date less the machine's time since it started, plus the seconds run since. On a
-    /// machine up about a hundred hours that is 50 days (of two hours) before the date: vanilla showed day 450331 at the menu
-    /// (#428). A load from the menu then sets the save's time (`WorldTimer::Load` 0x00A36010), and an object timer last
-    /// stamped at the menu gives the whole gap on its next update.
-    pub fn start_timer_at_clock(&mut self, clock_us: i64) {
-        let date = NEW_GAME_TIMER_MS as i64;
-        let (day, ms) = (date.div_euclid(DAY_MS) as i32, date.rem_euclid(DAY_MS) as i32);
-        self.set_timer(day, ms);
-        self.timer_offset_ms -= (clock_us / TIMER_US_PER_MS) as f64;
     }
 
     /// `WorldTimer::SetWorldTime` (0x00A35A80): the offsets are the given time less the running total; a frozen timer's kept

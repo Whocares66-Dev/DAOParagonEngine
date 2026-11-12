@@ -75,12 +75,12 @@ pub struct ClientAiMaster {
 /// The client app's world timer made at its start (`EC::WorldTimer::WorldTimer` 0x00A35F30): the new-game date less the
 /// machine's `Clock::Microseconds` then, so the main menu's world time, and the gap a load from it gives, are vanilla's.
 fn start_world_timer(mut world: ResMut<ScriptWorld>) {
-    world.0.start_timer_at_clock(clock_microseconds());
+    paragon_core::world_timer(&mut world.0, microseconds()); // CALL 0x00A35FA3 (SetDateTime in the constructor)
 }
 
-/// `Clock::Microseconds` (0x004BFFF0) as `EngineServices::GetMicroseconds` (0x004BFF40) reads it: `QueryPerformanceCounter`
+/// `Clock::Microseconds` as `EngineServices::GetMicroseconds` (0x004BFF40) reads it: `QueryPerformanceCounter`
 /// times 1,000,000 over `QueryPerformanceFrequency`, 0 where either call fails. The counter runs from Windows' start.
-fn clock_microseconds() -> i64 {
+fn microseconds() -> i64 {
     /// The microseconds in a second the counter is scaled by (0x004BFF40).
     const US_PER_SECOND: i128 = 1_000_000;
     #[cfg(windows)]
