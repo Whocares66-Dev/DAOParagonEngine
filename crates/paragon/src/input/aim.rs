@@ -245,7 +245,8 @@ pub fn valid_target(w: &paragon_core::World, id: u32, target_type: i32) -> bool 
 /// The player's order to use an ability (`PerformAbilityMessage`, 0x00711B50): used at once on whatever the row allows,
 /// or the aim begun. `item` is the slot's item (`OBJECT_INVALID` for none); `conjuring` the ability the caster's use is
 /// conjuring (scripting/abilities.rs `conjuring_of`), for CanUseAbility; `force_self` whether input 0x2F `ForceSelfTarget` is
-/// held now (`Input::IsDown`, 0x00711B50).
+/// held now (`Input::IsDown`, 0x00711B50); `selected` the target the cycling messages selected (`g_selectedTarget`,
+/// target_cycle.rs `SelectedTarget`).
 #[allow(clippy::too_many_arguments)]
 pub fn perform_ability(
     world: &mut ScriptWorld,
@@ -258,6 +259,7 @@ pub fn perform_ability(
     item: u32,
     conjuring: Option<i32>,
     force_self: bool,
+    selected: Option<u32>,
 ) {
     let row = |column: &str| number(install, ABILITIES, ability, column).map_or(0, |n| n as i32);
     let target_type = row("TargetType");
@@ -282,24 +284,16 @@ pub fn perform_ability(
     let w = &world.0;
     let mode_on = w.get(caster).is_some_and(|o| o.creature.modal.contains(&ability));
     let on_caster = on_caster(target_type, force_self, row("UseType") == USE_MODE && mode_on);
-    let auto = (row("AutoTarget") != 0)
-        .then(|| {
-            w.get(caster)
-                .filter(|_| !w.creature_dead(caster))
-                .and_then(|o| o.creature.attack_target)
-        })
-        .flatten()
-        .filter(|t| valid_target(w, *t, target_type));
-    if on_caster {
-        use_ability(
-            world, install, cache, talks, targeting, ability, caster, item, caster, None,
-        );
-    } else if let Some(target) = auto {
-        use_ability(
-            world, install, cache, talks, targeting, ability, caster, item, target, None,
-        );
+    let choice = if on_caster {
+        Order::Use(caster)
     } else {
-        begin_targeting(
+        order_off_caster(w, caster, selected, row("AutoTarget") != 0, target_type)
+    };
+    match choice {
+        Order::Use(target) => use_ability(
+            world, install, cache, talks, targeting, ability, caster, item, target, None,
+        ),
+        Order::Begin => begin_targeting(
             &mut world.0.interface,
             install,
             targeting,
@@ -307,8 +301,59 @@ pub fn perform_ability(
             caster,
             item,
             target_type,
-        );
+        ),
+        Order::Nothing => {}
     }
+}
+
+/// What the order does when it is not for the caster (0x00711D0C to 0x00711DFA): the target the cycling messages selected
+/// (`GetObjectById(g_selectedTarget)`, 0x00711D3A; set by `SelectTarget` 0x0070D030 alone) is used on if `ValidTarget` takes it,
+/// else the aim begins (0x00711D60), and AutoTarget is not asked; with none, no AutoTarget begins the aim (0x00711D97); a
+/// caster that is no creature does nothing (0x00711DAA); else the caster's attack target (`AttackTarget` 0x0070B980: none for
+/// a dead caster) is used on if `ValidTarget` takes it, else the aim begins (0x00711DC6, 0x00711DD7).
+fn order_off_caster(
+    w: &paragon_core::World,
+    caster: u32,
+    selected: Option<u32>,
+    auto_target: bool,
+    target_type: i32,
+) -> Order {
+    let valid = |id: u32| w.get(id).is_some() && valid_target(w, id, target_type);
+    if let Some(selected) = selected.filter(|id| w.get(*id).is_some()) {
+        if valid(selected) {
+            Order::Use(selected)
+        } else {
+            Order::Begin
+        }
+    } else if !auto_target {
+        Order::Begin
+    } else if w.get(caster).is_none() {
+        Order::Nothing
+    } else {
+        let target = (!w.creature_dead(caster))
+            .then(|| w.get(caster).and_then(|o| o.creature.attack_target))
+            .flatten()
+            .filter(|t| valid(*t));
+        target.map_or(Order::Begin, Order::Use)
+    }
+}
+
+/// Whether the aim's circle is out of reach (`UpdateAim` 0x00710F80): only an ability's circle has a reach to be beyond
+/// (0x0071105B: with no ability the reach is not computed), and a script's request is never out of reach (0x007110E9).
+fn out_of_reach(aim: &Aim, at: Vec3, caster_at: Vec3) -> bool {
+    aim.ability != 0
+        && aim.script.is_none()
+        && at.truncate().distance(caster_at.truncate()) > aim.reach.min(REACH_LIMIT)
+}
+
+/// What `PerformAbilityMessage` (0x00711B50) does once the ability is allowed.
+enum Order {
+    /// `UseAbility` on this object (0x00711680).
+    Use(u32),
+    /// `BeginTargeting` (0x0070BA30).
+    Begin,
+    /// Neither (0x00711DAA).
+    Nothing,
 }
 
 /// Whether the order is for the caster itself (0x00711B50): the ability's `TargetType` is the self bit alone, or
@@ -379,7 +424,8 @@ fn begin_targeting(
 /// `GameModeExplore::BeginScriptTargeting` (0x0070BB70): the aim of a script's `RequestTarget`, judged by the script's own
 /// target-type mask (`GetAimTargetType`, +0x54, with no ability). The size is the script's radius and the length 0; a size
 /// that is not 0 makes it a circle, else the creature's shape. A radius or length of 0 is taken as 10 as an ability's is
-/// (`UpdateAim`). The caster is the controlled creature; no reach (INFERRED: there is no ability row to give one).
+/// (`UpdateAim`). The caster is the controlled creature; no reach: with no ability the reach is not computed and a script's
+/// request is never out of reach (0x0071105B, 0x007110E9).
 fn begin_script_targeting(targeting: &mut AbilityTargeting, request: paragon_core::ScriptTarget, caster: u32) {
     let (shape, mut size, mut length, mut scale) = if request.size != 0.0 {
         (Shape::Circle, request.size, 0.0, request.size / 10.0)
@@ -741,7 +787,7 @@ fn update_aim(
                 .unwrap_or_default();
             let mark = match aim.shape {
                 Shape::Circle => {
-                    let far = at.truncate().distance(me_at.truncate()) > aim.reach.min(REACH_LIMIT);
+                    let far = out_of_reach(aim, at, me_at);
                     Mark {
                         row: if far { RING_OUT_OF_REACH } else { RING_CIRCLE },
                         at,
@@ -934,5 +980,81 @@ mod tests {
         assert!(!in_cone(Vec2::new(-5.0, 0.0), 0.0, apex, along, 35.0, 10.0));
         assert!(!in_cone(Vec2::new(11.0, 0.0), 0.0, apex, along, 35.0, 10.0));
         assert!(in_cone(Vec2::new(5.0, 3.0), 1.5, apex, along, 35.0, 10.0));
+    }
+
+    /// 0x00711B50 at 0x00711D3A: a selected target is used on when valid and begins the aim when not, without asking AutoTarget;
+    /// at 0x00711DAA a caster that is no creature does nothing when AutoTarget is set, and begins the aim when it is not.
+    #[test]
+    fn perform_ability_message_0x00711b50_selected_target_and_missing_caster() {
+        let mut w = paragon_core::World::default();
+        let module = w.module();
+        let caster = w.add(paragon_core::ObjectType::Creature, "c", "c", module, [0.0; 3]);
+        let friend = w.add(paragon_core::ObjectType::Creature, "f", "f", module, [1.0, 0.0, 0.0]);
+        let placeable = w.add(paragon_core::ObjectType::Placeable, "p", "p", module, [2.0, 0.0, 0.0]);
+        // The selection is taken: the placeable is valid for the placeable bit, and AutoTarget is not asked.
+        assert!(matches!(
+            order_off_caster(&w, caster, Some(placeable), true, TARGET_PLACEABLE),
+            Order::Use(t) if t == placeable
+        ));
+        // The selection is not taken: the aim begins, though AutoTarget is set and the caster has a valid attack target.
+        w.get_mut(caster).unwrap().creature.attack_target = Some(friend);
+        assert!(matches!(
+            order_off_caster(&w, caster, Some(placeable), true, TARGET_SELF),
+            Order::Begin
+        ));
+        // A selection that is no object is none.
+        assert!(matches!(
+            order_off_caster(&w, caster, Some(OBJECT_INVALID), true, TARGET_FRIENDLY),
+            Order::Use(t) if t == friend
+        ));
+        // No AutoTarget: the aim begins; a caster that is no creature with AutoTarget: nothing.
+        assert!(matches!(
+            order_off_caster(&w, caster, None, false, TARGET_FRIENDLY),
+            Order::Begin
+        ));
+        assert!(matches!(
+            order_off_caster(&w, OBJECT_INVALID, None, true, TARGET_FRIENDLY),
+            Order::Nothing
+        ));
+        assert!(matches!(
+            order_off_caster(&w, OBJECT_INVALID, None, false, TARGET_FRIENDLY),
+            Order::Begin
+        ));
+    }
+
+    /// `UpdateAim` 0x00710F80 at 0x0071105B and 0x007110E9: an aim with no ability, or a script's request, is never out of reach;
+    /// an ability's circle is beyond its reach, clamped to `REACH_LIMIT`.
+    #[test]
+    fn update_aim_0x00710f80_reach_is_only_an_abilitys() {
+        let mut aim = Aim {
+            ability: 0,
+            item: OBJECT_INVALID,
+            target_type: 0,
+            caster: 0,
+            shape: Shape::Circle,
+            size: 10.0,
+            length: 0.0,
+            scale: 1.0,
+            reach: 0.0,
+            generation: 0,
+            script: None,
+        };
+        let (me, far) = (Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0));
+        assert!(!out_of_reach(&aim, far, me));
+        aim.ability = 7;
+        assert!(out_of_reach(&aim, far, me));
+        aim.reach = 5.0;
+        assert!(!out_of_reach(&aim, far, me));
+        aim.reach = 1000.0;
+        assert!(out_of_reach(&aim, Vec3::new(REACH_LIMIT + 1.0, 0.0, 0.0), me));
+        aim.script = Some(paragon_core::ScriptTarget {
+            target_type: 0,
+            event: 0,
+            caller: OBJECT_INVALID,
+            receiver: OBJECT_INVALID,
+            text: String::new(),
+            size: 10.0,
+        });
+        assert!(!out_of_reach(&aim, Vec3::new(REACH_LIMIT + 1.0, 0.0, 0.0), me));
     }
 }

@@ -520,6 +520,53 @@ pub fn register(keys: Res<ActionKeys>, mut registered: ResMut<Registered>) {
     }
 }
 
+/// The prefix `InputWord::ToIniText` (0x0088E560) writes for the Shift bit (0x0088E5C1: 0x100000), the literal at 0x00B30F44.
+const INI_SHIFT: &str = "Shift + ";
+/// The prefix for the Alt bit (0x0088E5DF: 0x400000), the literal at 0x00B30F34.
+const INI_ALT: &str = "Alt + ";
+/// The prefix for the Control bit (0x0088E5F5: 0x200000), the literal at 0x00B30F1C.
+const INI_CONTROL: &str = "Control + ";
+
+/// A word's text as the ini writes it (`InputWord::ToIniText` 0x0088E560, `SaveToConfig` 0x00895980's): empty for no word
+/// (0x0088E5AA), else the modifiers as `Shift + `, `Alt + `, `Control + ` in that order (0x0088E5CF, 0x0088E5E5, 0x0088E5FB), then
+/// the key's name, [`super::tables::UNREGISTERED_NAME`] where there is none (`NameOf` 0x00882070). [`parse`] reads it back.
+pub fn ini_text(word: InputWord) -> String {
+    if word.is_none() {
+        return String::new();
+    }
+    let modifiers = word.modifiers();
+    let mut text = String::new();
+    for (modifier, prefix) in [
+        (Modifiers::SHIFT, INI_SHIFT),
+        (Modifiers::ALT, INI_ALT),
+        (Modifiers::CTRL, INI_CONTROL),
+    ] {
+        if modifiers.contains(modifier) {
+            text.push_str(prefix);
+        }
+    }
+    text.push_str(super::tables::key_name(word));
+    text
+}
+
+/// A modifier change's events (`PollKeyboard` 0x0087FCF0 calls `EmitKeyReleases` 0x0087F210 and then `EmitKeyPresses`
+/// 0x0087F2A0 for it): every held key's release under the old modifiers is queued before any press under the new
+/// (0x0087F242: one pass over the keys pushes only releases), so with two held keys the order is release, release, press,
+/// press. The exe does this for each modifier event in its buffer, with the key state as the earlier events left it; the
+/// frame's `ButtonInput` has the net change alone and no order between a key and a modifier, so the pass is made once for
+/// the frame, over the keys held before it (a key pressed in it is pressed under the new modifiers below).
+fn modifier_change_events(held: &[InputWord], old: Modifiers, new: Modifiers) -> Vec<Event> {
+    let release = held.iter().map(|word| Event {
+        word: word.with(old),
+        trigger: Trigger::Release,
+    });
+    let press = held.iter().map(|word| Event {
+        word: word.with(new),
+        trigger: Trigger::Press,
+    });
+    release.chain(press).collect()
+}
+
 /// The frame's input: each event's messages through the gate, sent; each numbered input's state through the gate.
 pub fn read(
     keys: Res<ButtonInput<KeyCode>>,
@@ -562,16 +609,7 @@ pub fn read(
                     .filter_map(|b| engine_mouse_code(*b, swapped).map(InputWord::mouse)),
             )
             .collect::<Vec<_>>();
-        for word in held {
-            events.push(Event {
-                word: word.with(old),
-                trigger: Trigger::Release,
-            });
-            events.push(Event {
-                word: word.with(modifiers),
-                trigger: Trigger::Press,
-            });
-        }
+        events.extend(modifier_change_events(&held, old, modifiers));
         registered.modifiers = modifiers;
     }
     for (pressed, trigger) in [(true, Trigger::Press), (false, Trigger::Release)] {
@@ -850,5 +888,42 @@ ToggleMap_0=
         );
         assert_eq!(keys.get(Action::ToggleMap, 1), InputWord::NONE);
         assert_eq!(keys.get(Action::ToggleJournal, 0), InputWord::NONE);
+    }
+
+    /// `InputWord::ToIniText` 0x0088E560: empty for no word (0x0088E5AA); Shift, Alt, Control in that order (0x0088E5CF,
+    /// 0x0088E5E5, 0x0088E5FB) whatever order they are set in; then the name, or the unregistered text of `NameOf` 0x00882070
+    /// (0x008820AD). What it writes [`parse`] reads back.
+    #[test]
+    fn input_word_to_ini_text_0x0088e560() {
+        let f1 = parse("Keyboard::Button_F1");
+        assert_ne!(f1, InputWord::NONE);
+        assert_eq!(ini_text(InputWord::NONE), "");
+        assert_eq!(ini_text(f1), "Keyboard::Button_F1");
+        let all = Modifiers::CTRL | Modifiers::ALT | Modifiers::SHIFT;
+        assert_eq!(ini_text(f1.with(all)), "Shift + Alt + Control + Keyboard::Button_F1");
+        assert_eq!(ini_text(f1.with(Modifiers::CTRL)), "Control + Keyboard::Button_F1");
+        assert_eq!(parse(&ini_text(f1.with(all))), f1.with(all));
+        assert_eq!(
+            ini_text(InputWord::key(0xFFFF)),
+            super::super::tables::UNREGISTERED_NAME
+        );
+    }
+
+    /// `EmitKeyReleases` 0x0087F210 at 0x0087F242 with `EmitKeyPresses` 0x0087F2A0: every release under the old modifiers comes
+    /// before any press under the new: R(k1) R(k2) P(k1) P(k2).
+    #[test]
+    fn emit_key_releases_0x0087f210_queues_all_releases_before_the_presses() {
+        let (k1, k2) = (InputWord::key(0x1E), InputWord::key(0x30));
+        let events = modifier_change_events(&[k1, k2], Modifiers::NONE, Modifiers::SHIFT);
+        let at = |word: InputWord, trigger| Event { word, trigger };
+        assert_eq!(
+            events,
+            vec![
+                at(k1.with(Modifiers::NONE), Trigger::Release),
+                at(k2.with(Modifiers::NONE), Trigger::Release),
+                at(k1.with(Modifiers::SHIFT), Trigger::Press),
+                at(k2.with(Modifiers::SHIFT), Trigger::Press),
+            ]
+        );
     }
 }

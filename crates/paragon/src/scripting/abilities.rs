@@ -1425,20 +1425,13 @@ impl Abilities<'_> {
                 }),
             }
         };
+        // No node of its own in the creature's trees: the row's AnimName is asked of the model (0x005CB720, 0x00A5EE50; core's
+        // `node_length_ms`).
         let node = |r: i32| -> i32 {
-            if r == 0 {
-                return 0;
-            }
-            if let Some(seconds) = own_length(r) {
-                return (seconds * 1000.0) as i32;
-            }
-            // No node of its own in the creature's trees: 0x00A5F7A0 asks the model by the row's AnimName (0x005CB720,
-            // 0x00A5EE50) with an empty root tree's name, every tree answering -1.0 s for it, x 1000
-            // (`MISSING_NODE_MS`); a row without an AnimName answers 0.
             let named = data
                 .m2da_string(TABLE_ANIMATIONS, "AnimName", r, "")
                 .is_some_and(|n| !n.is_empty());
-            if named { MISSING_NODE_MS } else { 0 }
+            paragon_core::animation::node_length_ms(r, own_length(r), named)
         };
         let looping = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", r, "").unwrap_or(0) & 1 != 0;
         let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);

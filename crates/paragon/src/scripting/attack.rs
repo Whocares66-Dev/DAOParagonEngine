@@ -847,13 +847,16 @@ impl Attacking<'_> {
             let data = InstallData::new(self.install, self.talks);
             let tree = super::approach::clip_tree_of(&self.world.0, object);
             let clips = &body.performer.clips;
+            // A row the creature's trees lack but which has an AnimName is -1 s (0x00A5F7FB, core's `node_length_ms`), not 0.
             let node = |r: i32| -> i32 {
                 let seconds = clips.get(&r).map(|c| c.1).or_else(|| {
                     tree.as_ref()
                         .and_then(|t| data.animation_length(t.appearance, t.gender, r))
                 });
-                // `AnimBase::GetNodeLengthById` 0x00A5F7A0: whole milliseconds.
-                paragon_core::ai_slice::ms_of(seconds.unwrap_or(0.0)) as i32
+                let named = data
+                    .m2da_string(TABLE_ANIMATIONS, "AnimName", r, "")
+                    .is_some_and(|n| !n.is_empty());
+                paragon_core::animation::node_length_ms(r, seconds, named)
             };
             let looping = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", r, "").unwrap_or(0) & 1 != 0;
             let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);

@@ -3746,8 +3746,16 @@ pub fn key_named(name: &str) -> Option<InputWord> {
     KEY_NAMES.iter().find(|(n, _)| *n == name).map(|(_, w)| *w)
 }
 
-/// A word's key name, its modifiers left out (0x00882070, as the ini writer 0x0088E560 asks).
-pub fn key_name(word: InputWord) -> Option<&'static str> {
+/// The text `InputNames::NameOf` (0x00882070) gives a word that is in no name table (the literal at 0x00B2ED38).
+pub const UNREGISTERED_NAME: &str = "---<ERROR - Unregistered value >---";
+
+/// A word's key name, as the map the names are kept in answers it (0x00882070): the word looked up as given (0x0088208E), and
+/// [`UNREGISTERED_NAME`] where it is not there (0x008820AD). Its caller, the ini writer (0x0088E560, bindings.rs
+/// `ini_text`), strips the modifiers first; this does too, since nothing else asks.
+pub fn key_name(word: InputWord) -> &'static str {
     let bare = word.with(super::word::Modifiers::NONE);
-    KEY_NAMES.iter().find(|(_, w)| *w == bare).map(|(n, _)| *n)
+    KEY_NAMES
+        .iter()
+        .find(|(_, w)| *w == bare)
+        .map_or(UNREGISTERED_NAME, |(n, _)| *n)
 }

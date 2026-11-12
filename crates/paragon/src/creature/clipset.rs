@@ -129,9 +129,11 @@ impl ClipSet {
 
     /// `AnimBase::SetWeight` (0x00A605E0) with weight 0 lets go the sounds a clip's events kept (`ReleaseClipAttachments` 0x00A603C0,
     /// the call at 0x00A60675), but only where the weight read back after the set (the tree's slot 0x54, 0x00A60658) is not 0
-    /// (the jump at 0x00A60665): a clip already out of weight keeps its sounds. `weight` is the clip's weight as the fade starts.
-    fn set_weight(&mut self, node: AnimationNodeIndex, weight: f32) {
-        if weight != 0.0 {
+    /// (the jump at 0x00A60665): a clip already out of weight keeps its sounds, and so does one set to 0 at once (blend code -1.0,
+    /// `SetImmediate`, `ModelAnimationTree::SetWeight` 0x00813740), whose weight reads back 0. `read_back` is the clip's weight
+    /// after its tween was set to 0.
+    fn set_weight(&mut self, node: AnimationNodeIndex, read_back: f32) {
+        if read_back != 0.0 {
             // ReleaseClipAttachments, called at 0x00A60675.
             self.released.push(node);
         }
@@ -158,6 +160,15 @@ impl ClipSet {
     /// [`with_table`](Self::with_table) over the install's tables.
     pub fn of_install(install: &std::sync::Arc<daolib_sys::Index>) -> Self {
         Self::with_table(std::sync::Arc::new(InstallTable(install.clone())))
+    }
+
+    /// Sets a node's weight tween to 0 over `blend` from the weight it has (`SetWeightById(node, 0, blend)`, 0x00A5F9C0), the
+    /// sounds released as `SetWeight` does with the weight read back after the set (0x00A60670).
+    fn fade_to_zero(&mut self, node: AnimationNodeIndex, weight: f32, blend: Duration) {
+        let tween = self.tweens.entry(node).or_insert_with(|| WeightTween::at(weight));
+        tween.set_linear(0.0, blend);
+        let read_back = tween.weight();
+        self.set_weight(node, read_back);
     }
 
     /// Plays the animation table's `row` as the main clip, `node` its clip, fading out the one before it over `blend` (zero: at
@@ -220,12 +231,8 @@ impl ClipSet {
             && !active.is_paused()
         {
             let weight = active.weight();
-            self.tweens
-                .entry(old)
-                .or_insert_with(|| WeightTween::at(weight))
-                .set_linear(0.0, blend);
             self.releasing.push(old);
-            self.set_weight(old, weight); // the previous clip to 0 over the blend, 0x00A5F9C0
+            self.fade_to_zero(old, weight, blend); // the previous clip to 0 over the blend, 0x00A5F9C0
         }
         self.releasing.retain(|&n| n != node);
         self.tweens
@@ -351,12 +358,8 @@ impl ClipSet {
             return;
         };
         let weight = active.weight();
-        self.tweens
-            .entry(node)
-            .or_insert_with(|| WeightTween::at(weight))
-            .set_linear(0.0, blend);
         self.releasing.push(node);
-        self.set_weight(node, weight); // a clip to 0 over a blend, as the play switch does, 0x00A5F9C0
+        self.fade_to_zero(node, weight, blend); // a clip to 0 over a blend, as the play switch does, 0x00A5F9C0
     }
 
     /// Whether a clip is being let go: faded out by a play after it, its weight on its way to 0 (it is stopped when out).
@@ -604,9 +607,25 @@ mod tests {
         assert_eq!(set.take_released(), [a]);
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         set.take_released();
-        player.animation_mut(a).unwrap().set_weight(0.0);
+        set.tweens.get_mut(&a).unwrap().set_immediate(0.0);
         set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
         assert!(set.take_released().is_empty(), "no weight, no release");
+    }
+
+    /// `AnimBase::SetWeight` (0x00A605E0, the jump at 0x00A60665): a clip set to 0 at once (no blend: `SetImmediate`) reads back 0 and
+    /// keeps its sounds; one faded over a blend, its weight still on, lets them go.
+    #[test]
+    fn set_weight_0x00a605e0_releases_only_a_blended_fade() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
+        set.play(&mut player, ROW_B, b, Duration::ZERO).repeat();
+        assert!(
+            set.take_released().is_empty(),
+            "set to 0 at once: the weight read back is 0"
+        );
+        set.play(&mut player, ROW_A, a, Duration::from_secs(1)).repeat();
+        assert_eq!(set.take_released(), [b]);
     }
 
     /// A clip played beside the main one and let go fades out over the blend and is stopped when out, as a play lets the clip

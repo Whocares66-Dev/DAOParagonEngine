@@ -444,6 +444,7 @@ fn quickbar_keys(
     mut cache: ResMut<crate::scripting::ScriptCache>,
     mut targeting: ResMut<crate::input::aim::AbilityTargeting>,
     inputs: Res<crate::input::Inputs>,
+    selected: Res<crate::input::target_cycle::SelectedTarget>,
 ) {
     let Some(n) = messages.read().find_map(|m| match *m {
         crate::input::KeyMessage::ActivateQuickslot(n) => Some(n),
@@ -474,6 +475,7 @@ fn quickbar_keys(
         s.item,
         conjuring,
         inputs.is_down(crate::input::NumberedInput::ForceSelfTarget),
+        selected.0,
     );
 }
 

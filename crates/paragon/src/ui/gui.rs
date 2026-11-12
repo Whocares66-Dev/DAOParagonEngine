@@ -5349,9 +5349,10 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
 fn actions(
     messages: Res<Messages>,
     install: Res<Install>,
-    (casts, mut targeting): (
+    (casts, mut targeting, selected): (
         Query<(&crate::scripting::ScriptObject, &crate::scripting::abilities::Casting)>,
         ResMut<crate::input::aim::AbilityTargeting>,
+        Res<crate::input::target_cycle::SelectedTarget>,
     ),
     mut world: ResMut<ScriptWorld>,
     mut input: ResMut<crate::conversation::dialogue::DialogueInput>,
@@ -5413,6 +5414,7 @@ fn actions(
                 item,
                 conjuring,
                 inputs.is_down(crate::input::NumberedInput::ForceSelfTarget),
+                selected.0,
             );
             // `GameModeGUI::PerformAbility` (0x00718110): in the GUI mode the order goes to the base mode, and where that then
             // aims (`IsInTargetingMode`, slot 0x64 of the explore mode's vtable 0x00B16374, 0x00B163D8 → 0x0070B4E0), the screen's selected character is selected

@@ -34,6 +34,11 @@ impl Modifiers {
         m
     }
 
+    /// Whether every modifier of `other` is among these (the exe tests the word's bit, 0x0088E5C1, 0x0088E5DF, 0x0088E5F5).
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
     /// Every combination of the three, the eight a modifier-free binding is registered under (0x00892850).
     pub fn every() -> impl Iterator<Item = Self> {
         (0..8).map(Self)

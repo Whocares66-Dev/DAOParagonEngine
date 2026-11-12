@@ -33,6 +33,22 @@ pub struct StepRows<'a> {
     pub killer: Option<(i32, i32)>,
 }
 
+/// `AnimBase::GetNodeLengthById` (0x00A5F7A0): the length in ms of the clip an animation row plays. 0 for row 0 (0x00A5F7AD); the
+/// length of the node the creature's own trees have for the row (0x00A5F7BF), `own_seconds` truncated to whole milliseconds
+/// (`AnimClip::GetLengthMs` 0x00A38ED0); else, where the row has an AnimName (`GdaTables::GetAnimName` 0x005CB720's found
+/// flag, 0x00A5F7FB), [`crate::cast::MISSING_NODE_MS`], as `GetNodeLengthByName` (0x00A5EE50) answers it where no tree has the clip;
+/// else 0.
+pub fn node_length_ms(row: i32, own_seconds: Option<f32>, has_anim_name: bool) -> i32 {
+    if row == 0 {
+        return 0;
+    }
+    match own_seconds {
+        Some(seconds) => (seconds * crate::ai_slice::MS_PER_SECOND) as i32,
+        None if has_anim_name => crate::cast::MISSING_NODE_MS,
+        None => 0,
+    }
+}
+
 /// `AnimBase::ClipEventsEntry::GetEventTimeMs` (0x00A38780): the time in whole milliseconds (the seconds x 1000.0, 0x00AEBC00,
 /// truncated) of the first event of the clip with this id, in the file's order; none for no such event (-1 in the exe).
 pub fn event_time_ms(events: impl IntoIterator<Item = (u32, f64)>, id: u32) -> Option<i32> {
@@ -146,6 +162,17 @@ pub fn skip_to_state_loop(rows: &StateRows, current: i32, effect: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `AnimBase::GetNodeLengthById` 0x00A5F7A0: 0 for row 0 (0x00A5F7AD); a node's own length in whole ms; no node and an
+    /// AnimName is `MISSING_NODE_MS` (0x00A5F7FB not taken); no node and no AnimName is 0.
+    #[test]
+    fn get_node_length_by_id_0x00a5f7a0() {
+        use crate::cast::MISSING_NODE_MS;
+        assert_eq!(node_length_ms(0, Some(2.0), true), 0);
+        assert_eq!(node_length_ms(5, Some(2.2679), true), 2267);
+        assert_eq!(node_length_ms(5, None, true), MISSING_NODE_MS);
+        assert_eq!(node_length_ms(5, None, false), 0);
+    }
 
     /// `AnimationStepLength`: a death row's length is its own when its TransitionTo loops; a chain sums to the first loop, at
     /// most 5 rows; a looping row is its own; a row with event 0x1F adds the killer's attack row.
