@@ -8,6 +8,7 @@
 //! never held twice. The in-the-way state lives on the path object (`[creature+0xA40]` is the current path's +0), so it moves
 //! with its slot too (`Performer::blocked` between runs).
 
+use super::approach::decides_run_or_walk;
 use super::attack::{Body, fighting};
 use super::install_data::InstallData;
 use super::performer::{BLEND, MOVE_BLEND, run_flag, runs};
@@ -162,6 +163,14 @@ impl Host<'_, '_> {
                 PathAnswer::Path { points, done } if growing => {
                     walk.searching = !done;
                     if points.len() > 1 {
+                        // The index is kept, so only a controller that is not moving decides run or walk again (0x007A935F).
+                        if decides_run_or_walk(false, self.body.walker.motion) {
+                            let command = self.world.0.get(self.object).and_then(|o| o.current.as_ref());
+                            let flag = command.is_some_and(run_flag);
+                            let (start, goal) = (points[0].to_array(), goal.to_array());
+                            self.body.walker.running =
+                                runs(flag, fighting(&self.world.0, self.object), start, goal, &points);
+                        }
                         slot.next = paragon_core::movement::grown_path_next(slot.next, points.len());
                         slot.path = points;
                     }
@@ -172,12 +181,15 @@ impl Host<'_, '_> {
                     // `SetMoving` (0x007A935F) where the path's next waypoint index is 0 or the controller is not moving: a path
                     // given afresh has the index 0 (`MovementPath::NextWaypoint` 0x00A625E0 reads the follower's +0x88, which a new
                     // path starts at), so run or walk is decided on every fresh path (#277, `paragon_core::performing::runs`).
-                    let command = self.world.0.get(self.object).and_then(|o| o.current.as_ref());
-                    let flag = command.is_some_and(run_flag);
-                    // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in `RequestPath`
-                    // 0x0073EA80), the goal the search's.
-                    let (start, goal) = (points[0].to_array(), goal.to_array());
-                    self.body.walker.running = runs(flag, fighting(&self.world.0, self.object), start, goal, &points);
+                    if decides_run_or_walk(true, self.body.walker.motion) {
+                        let command = self.world.0.get(self.object).and_then(|o| o.current.as_ref());
+                        let flag = command.is_some_and(run_flag);
+                        // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in
+                        // `RequestPath` 0x0073EA80), the goal the search's.
+                        let (start, goal) = (points[0].to_array(), goal.to_array());
+                        self.body.walker.running =
+                            runs(flag, fighting(&self.world.0, self.object), start, goal, &points);
+                    }
                     if self.body.walker.motion != crate::movement::transition::Motion::Moving {
                         self.body
                             .performer
@@ -262,6 +274,14 @@ fn reached_event(object: u32, index: usize, count: usize) -> EventData {
     event
 }
 
+/// Each place reached this update raises its event 0x4F on the creature at once (`RunEventScript`, 0x007A9BD0), one after
+/// another in the order reached, each through `run` as it is made: nothing is queued for a later pass.
+fn deliver_reached(reached: Vec<(usize, usize)>, object: u32, mut run: impl FnMut(EventData)) {
+    for (index, count) in reached {
+        run(reached_event(object, index, count));
+    }
+}
+
 /// One run of the walk through places of the creature's command under way (0x007A9BD0, once an update): the sub-action's answer,
 /// 0 going on, 1 done (the last place passed), or a failure (-4, -8, -9); none where the creature has no such walk for its
 /// command. `met` is the in-the-way pass's meeting the controlled creature this update.
@@ -344,11 +364,11 @@ pub(super) fn step(
     body.walker.search = slot.search.take();
     body.performer.blocked = slot.blocked;
     // `RunEventScript` runs the script at once (0x007A9BD0), here after the update's walk, before the next update.
-    for (index, count) in reached {
+    deliver_reached(reached, object, |event| {
         crate::scripting::with_world_functions(&mut world.0, install, cache, talks, |f| {
-            f.run_event_script(object, reached_event(object, index, count));
+            f.run_event_script(object, event);
         });
-    }
+    });
     if answer == 0 {
         body.performer.points = Some(points);
     }
@@ -377,6 +397,24 @@ pub(super) fn end(world: &mut ScriptWorld, object: u32, body: &mut Body<'_>, ans
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Event 0x4F (0x007A9BD0) runs its script at once for each place reached: the closure that runs it is called for each, in
+    /// the order reached, before the delivery returns, with the creature as its creator and target and the place's index and
+    /// the count as its ints.
+    #[test]
+    fn each_place_reached_runs_its_event_at_once_in_order() {
+        let mut run = Vec::new();
+        deliver_reached(vec![(0, 3), (1, 3)], 42, |event| run.push(event));
+        assert_eq!(
+            run.len(),
+            2,
+            "run before the delivery returned, none left for a later pass"
+        );
+        for (i, event) in run.iter().enumerate() {
+            assert_eq!((event.creator, event.target), (42, 42));
+            assert_eq!(event.ints, vec![i as i32, 3]);
+        }
+    }
     use paragon_core::{Location, MOVE_TO_POINTS};
 
     fn command(first: i32, looped: bool) -> CommandData {
