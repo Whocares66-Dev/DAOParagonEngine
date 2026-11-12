@@ -458,7 +458,7 @@ mod paired_animation {
         w.sync_requests.clear();
         assert!(w.clear_current_command(attacker, true, true));
         assert!(!w.get(attacker).unwrap().state.contains_key(MANUAL_PLACEMENT));
-        assert_eq!(w.deathblow_snaps, [attacker]);
+        assert_eq!(w.placement_snaps, [attacker]);
         assert!(w.sync_align(attacker).unwrap().is_rate_negative());
         assert!(w.sync_requests.contains(&SyncRequest::RebaseRootMotion(attacker)));
     }
@@ -560,4 +560,148 @@ fn on_attach_point_event_0x0069e5b0_reads_its_rate_as_wcstod_does() {
     d.set_dwarf_offset_from_table(true, None::<f32>);
     d.set_dwarf_offset_from_table(true, Some(TABLE_VALUE));
     assert_eq!(d.record().map(|r| r.dwarf_offset), Some(TABLE_VALUE));
+}
+
+/// A sync effect's start as the apply makes it (`EffectsManager::ApplyEffect` 0x007A0E30: `TryStartEffectAnimation` 0x0079F180, then
+/// the holder's slot 0x70, `CCCreature::SEffectsHolder_OnSyncEffectApplied` 0x006B9170) and its give-back at the 32's end
+/// (`Commands::ExecuteEffectEnd` 0x00747250).
+mod sync_effect_start {
+    use super::common::{creature, world};
+    use paragon_core::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
+    use paragon_core::script_commands::ENGINE_APPLY_EFFECT_ON_OBJECT;
+    use paragon_core::{
+        CommandData, Data, EXECUTE_EFFECT, EffectData, Engine, EngineArguments, EngineData, Functions, Machine, Op,
+        SYNC_FLAG_STARTED, SYNC_FLAG_TREE_ADDED, SYNC_FLAG_UNCOLLIDED, Script, Value, World,
+    };
+    use std::sync::Arc;
+
+    /// Fixture: the sync ability (a row of syncabilityanimations, table 101, with a `Percentage`).
+    const ABILITY: i32 = 90;
+    /// Fixture: the attacker's appearance row, whose apr_base `OverrideTree` names a sync tree.
+    const ATTACKER_APPEARANCE: i32 = 40;
+    /// Fixture: a scripted effect type (any of 1000 and up has no native handler).
+    const SCRIPTED_TYPE: i32 = 1100;
+    /// Fixture: the effect's animation priority and row.
+    const PRIORITY: i32 = 10;
+    const ANIMATION: i32 = 600;
+    /// Fixture: the row's share (`Percentage`), above 0 so the effect is sync.
+    const SHARE: f32 = 0.1;
+    /// Fixture: the effect's engine int 0 at 1, which takes the holder out of the controllers' sweeps (0x006B92D4).
+    const UNCOLLIDE: i32 = 1;
+
+    struct Tables;
+
+    impl Data for Tables {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            (table == paragon_core::sync::TABLE_SYNC_ABILITIES && column == "Percentage" && row == ABILITY)
+                .then_some(SHARE)
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == paragon_core::TABLE_APPEARANCE && column == "OverrideTree" && row == ATTACKER_APPEARANCE)
+                .then(|| "sync_tree".to_owned())
+        }
+    }
+
+    /// `ApplyEffectOnObject` run by `attacker` on `victim` with the tables, a temporary sync effect of int 0 `int0`.
+    fn apply(w: &mut World, attacker: u32, victim: u32, int0: i32) {
+        use Value::{Engine as E, Float, Int, Object};
+        let id = w.keep(EngineData::Effect(EffectData {
+            kind: SCRIPTED_TYPE,
+            priority: PRIORITY,
+            animation: ANIMATION,
+            engine: EngineArguments {
+                ints: vec![int0],
+                ..Default::default()
+            },
+            ..Default::default()
+        }));
+        let effect = E(Engine { kind: 0x13, id });
+        let args = [
+            Int(1),
+            effect,
+            Object(victim),
+            Float(5.0),
+            Object(attacker),
+            Int(ABILITY),
+        ];
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: ENGINE_APPLY_EFFECT_ON_OBJECT,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = attacker;
+        let mut f = Functions::new(w);
+        f.data = Some(&Tables);
+        machine.run(&script, &mut f).unwrap();
+    }
+
+    fn listed(w: &World, victim: u32) -> EffectData {
+        w.get(victim)
+            .unwrap()
+            .effects
+            .iter()
+            .find(|e| e.kind == SCRIPTED_TYPE)
+            .cloned()
+            .expect("the effect is listed")
+    }
+
+    /// `OnSyncEffectApplied` (0x006B9170): flag 0 marks the clip started, flag 1 the creator's sync tree added, and an effect of
+    /// int 0 at 1 takes its holder out of the other controllers' sweeps (count 0, 0x006B92E7) and places it plainly (+0x420,
+    /// 0x006B92EC), flag 2 set.
+    #[test]
+    fn on_sync_effect_applied_0x006b9170_marks_the_start_and_uncollides_the_holder() {
+        let (mut w, area) = world();
+        let attacker = creature(&mut w, area, 0, [0.0; 3]);
+        let victim = creature(&mut w, area, 1, [1.0, 0.0, 0.0]);
+        w.get_mut(attacker).unwrap().appearance = ATTACKER_APPEARANCE;
+        apply(&mut w, attacker, victim, UNCOLLIDE);
+        let e = listed(&w, victim);
+        for flag in [SYNC_FLAG_STARTED, SYNC_FLAG_TREE_ADDED, SYNC_FLAG_UNCOLLIDED] {
+            assert_eq!(e.marks.get(flag), Some(&1), "flag {flag}");
+        }
+        let v = w.get(victim).unwrap();
+        assert_eq!(v.state.get(INTERACTION_COUNT), Some(&0));
+        assert_eq!(v.state.get(MANUAL_PLACEMENT), Some(&1));
+    }
+
+    /// Without int 0 at 1 the holder keeps its controller (0x006B92D7), and a creator with no sync tree adds none (0x006B91FE).
+    #[test]
+    fn on_sync_effect_applied_0x006b92d7_leaves_the_controller_without_int_0() {
+        let (mut w, area) = world();
+        let attacker = creature(&mut w, area, 0, [0.0; 3]);
+        let victim = creature(&mut w, area, 1, [1.0, 0.0, 0.0]);
+        apply(&mut w, attacker, victim, 0);
+        let e = listed(&w, victim);
+        assert_eq!(e.marks.get(SYNC_FLAG_STARTED), Some(&1));
+        assert_ne!(e.marks.get(SYNC_FLAG_TREE_ADDED), Some(&1));
+        assert_ne!(e.marks.get(SYNC_FLAG_UNCOLLIDED), Some(&1));
+        let v = w.get(victim).unwrap();
+        assert!(!v.state.contains_key(MANUAL_PLACEMENT));
+        assert_ne!(v.state.get(INTERACTION_COUNT), Some(&0));
+    }
+
+    /// `ExecuteEffectEnd` (0x00747250): the 32's end, however it ends, counts the creature's controller in again (0x0074727F) and
+    /// ends its manual placement (slot +0x178 at 0x0074728E, `EndManualPlacement` 0x006BA870), which asks for its snap.
+    #[test]
+    fn execute_effect_end_0x00747250_gives_the_controller_back() {
+        let (mut w, area) = world();
+        let attacker = creature(&mut w, area, 0, [0.0; 3]);
+        let victim = creature(&mut w, area, 1, [1.0, 0.0, 0.0]);
+        apply(&mut w, attacker, victim, UNCOLLIDE);
+        w.get_mut(victim).unwrap().current = Some(CommandData {
+            kind: EXECUTE_EFFECT,
+            ..CommandData::default()
+        });
+        assert!(w.clear_current_command(victim, true, true));
+        let v = w.get(victim).unwrap();
+        assert_eq!(v.state.get(INTERACTION_COUNT), Some(&1));
+        assert!(!v.state.contains_key(MANUAL_PLACEMENT));
+        assert_eq!(w.placement_snaps, [victim]);
+    }
 }

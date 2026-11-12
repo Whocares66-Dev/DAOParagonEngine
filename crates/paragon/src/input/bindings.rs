@@ -389,6 +389,8 @@ pub enum KeyMessage {
         inclusive: bool,
     },
     ToggleFullPartySelect,
+    /// `SelectNextCharacterMessage` (true) or `SelectPreviousCharacterMessage` (false).
+    SelectAdjacentCharacter(bool),
     ToggleHoldParty,
     ToggleRunWalk,
     /// `InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet`.
@@ -444,6 +446,8 @@ impl KeyMessage {
                 _ => Self::Other(text),
             },
             ("ToggleFullPartySelectMessage", []) => Self::ToggleFullPartySelect,
+            ("SelectNextCharacterMessage", []) => Self::SelectAdjacentCharacter(true),
+            ("SelectPreviousCharacterMessage", []) => Self::SelectAdjacentCharacter(false),
             ("ToggleHoldPartyMessage", []) => Self::ToggleHoldParty,
             ("ToggleRunWalkMessage", []) => Self::ToggleRunWalk,
             ("InvokeCallbackMessage", ["Quickbar", "Quickbar.SwitchWeaponSet"]) => Self::SwitchWeaponSet,

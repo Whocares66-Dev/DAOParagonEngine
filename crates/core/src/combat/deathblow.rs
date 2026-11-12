@@ -95,16 +95,9 @@ impl World {
             self.interface.camera_followed.retain(|&c| c != attacker);
         }
         self.interface.time_scale.release(attacker);
-        let mut manual = false;
         crate::movement::set_controller_interaction_count(self, attacker, 1); // SetControllerInteractionCount 0x0069EBB0
-        if let Some(o) = self.get_mut(attacker) {
-            // `CCCreature::EndManualPlacement` (0x006BA870, the creature's vtable call after `SetControllerInteractionCount` in
-            // 0x00747360): where +0x420 was set it is cleared and the creature snapped to the ground (`SnapToGround(0)`).
-            manual = o.state.remove(MANUAL_PLACEMENT).is_some_and(|v| v != 0);
-        }
-        if manual && !self.deathblow_snaps.contains(&attacker) {
-            self.deathblow_snaps.push(attacker);
-        }
+        // The creature's vtable call after it in 0x00747360.
+        self.end_manual_placement(attacker);
         // Then `SyncAlign::ReverseIfPositive` (0x007C1A30) on +0x744: a rate still running is turned to a reverse.
         crate::animation::sync_align::reverse_if_positive(self, attacker);
         if !self.deathblow_ends.contains(&attacker) {
@@ -172,22 +165,12 @@ impl Functions<'_> {
     /// creature check; a place found other than its own is where it is put. With no walk grid (the outer None) or nothing found
     /// it stays.
     pub fn deathblow_safe_places(&mut self) {
-        let snaps = std::mem::take(&mut self.world.deathblow_snaps);
+        // `EndManualPlacement`'s `SnapToGround(0)` (0x006BA870) comes before the safe place is looked for.
+        self.snap_ended_placements();
         for attacker in std::mem::take(&mut self.world.deathblow_ends) {
-            let Some(mut at) = self.world.get(attacker).map(|o| o.position) else {
+            let Some(at) = self.world.get(attacker).map(|o| o.position) else {
                 continue;
             };
-            // `EndManualPlacement`'s `SnapToGround(0)` (0x006BA870) comes before the safe place is looked for.
-            if snaps.contains(&attacker) {
-                let snapped = self.snap_placement(attacker, at);
-                if snapped != at {
-                    at = snapped;
-                    if let Some(o) = self.world.get_mut(attacker) {
-                        o.position = at;
-                    }
-                    self.world.place(attacker);
-                }
-            }
             let probe = self.safe_probe(attacker, false);
             let Some(Some(found)) = self
                 .data
@@ -444,6 +427,6 @@ mod tests {
         let done = w.get_mut(a).unwrap().current.take().unwrap();
         w.command_ended(a, &done, CLEARED, false);
         assert!(!w.get(a).unwrap().state.contains_key(MANUAL_PLACEMENT));
-        assert_eq!(w.deathblow_snaps, [a]);
+        assert_eq!(w.placement_snaps, [a]);
     }
 }

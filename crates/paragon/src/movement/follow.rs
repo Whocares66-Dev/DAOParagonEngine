@@ -71,6 +71,9 @@ impl Plugin for FollowPlugin {
 ///   (`Party::Select` 0x00639E50: control passes to it, ON_SELECT), Shift (the "Inclusive" bindings, the message's add
 ///   byte, inferred) adding it to the selection instead;
 /// - `=` (Button_Equals) or Control+A, `ToggleFullPartySelect` (0x00636E40): select all, or back to the first selected;
+/// - `SelectNextCharacterMessage` and `SelectPreviousCharacterMessage` (`CCParty`'s handlers 0x00636E20 and 0x00636E30, which
+///   write 1 or -1 over the message and jump to `CCParty::CycleSelection` 0x00636CD0): the next or previous character along the
+///   bar made the selection;
 /// - H, `ToggleHoldParty` (0x0062F1F0): the party's HoldPositions;
 /// - the keypad's `/` (Divide), `ToggleRunWalk` (0x0062EC60): the party's run/walk toggle.
 ///
@@ -86,6 +89,15 @@ fn party_keys(mut messages: MessageReader<KeyMessage>, mut world: ResMut<ScriptW
                 }
             }
             KeyMessage::ToggleFullPartySelect => paragon_core::select_all(w),
+            // JMP 0x00636CD0 at 0x00636E28 (next) and 0x00636E38 (previous).
+            KeyMessage::SelectAdjacentCharacter(next) => paragon_core::select_next(
+                w,
+                if next {
+                    paragon_core::CYCLE_NEXT
+                } else {
+                    paragon_core::CYCLE_PREVIOUS
+                },
+            ),
             KeyMessage::ToggleHoldParty => w.party_state.hold = !w.party_state.hold,
             KeyMessage::ToggleRunWalk => w.party_state.run = !w.party_state.run,
             _ => {}

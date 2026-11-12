@@ -455,6 +455,37 @@ pub fn controller_included(o: &crate::world::Object) -> bool {
 /// the creature by a plain `CCObject::SetPosition` ([`plain_placement`]) instead of stepping its controller.
 pub const MANUAL_PLACEMENT: &str = "manual_placement";
 
+impl crate::world::World {
+    /// `CCCreature::EndManualPlacement` (0x006BA870, the creature's slot +0x178): where +0x420 is set it is cleared and the creature
+    /// snapped to the ground (`SnapToGround(0)`), which the host's pass asks of the walk grid ([`World::placement_snaps`],
+    /// `Functions::snap_ended_placements`).
+    pub fn end_manual_placement(&mut self, creature: u32) {
+        let Some(o) = self.get_mut(creature) else { return };
+        if o.state.remove(MANUAL_PLACEMENT).is_some_and(|v| v != 0) && !self.placement_snaps.contains(&creature) {
+            self.placement_snaps.push(creature);
+        }
+    }
+}
+
+impl crate::vm::functions::Functions<'_> {
+    /// The snaps the ended manual placements asked for (`SnapToGround(0)` in `EndManualPlacement` 0x006BA870): each creature put on
+    /// the ground under it where that is elsewhere.
+    pub fn snap_ended_placements(&mut self) {
+        for creature in std::mem::take(&mut self.world.placement_snaps) {
+            let Some(at) = self.world.get(creature).map(|o| o.position) else {
+                continue;
+            };
+            let snapped = self.snap_placement(creature, at);
+            if snapped != at {
+                if let Some(o) = self.world.get_mut(creature) {
+                    o.position = snapped;
+                }
+                self.world.place(creature);
+            }
+        }
+    }
+}
+
 /// `CCCreature::DisableControllerCollision` (0x006A0DF0), from the animation event 0x23 (`OnAnimationEvent` 0x006C0BF0, a death
 /// clip's) and from the `Fly` sub-action: `SetControllerInteractionCount(this, 0)` (0x0069EBB0: the count to 0, the controller
 /// EXCLUDEd from every other's sweep, [`INTERACTION_COUNT`]) and the manual placement flag set (0x006A0E02, [`MANUAL_PLACEMENT`]).

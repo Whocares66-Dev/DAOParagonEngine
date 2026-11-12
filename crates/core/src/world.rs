@@ -1302,9 +1302,10 @@ pub struct World {
     /// Attackers whose deathblow ended (`Commands::DeathblowEnd` 0x00747360), waiting for their safe place
     /// (`Functions::deathblow_safe_places`).
     pub deathblow_ends: Vec<u32>,
-    /// Attackers whose manual placement ended with their deathblow (`CCCreature::EndManualPlacement` 0x006BA870, slot +0x178): each
-    /// is snapped to the ground before its safe place is looked for (`Functions::deathblow_safe_places`).
-    pub deathblow_snaps: Vec<u32>,
+    /// Creatures whose manual placement a command's end let go (`CCCreature::EndManualPlacement` 0x006BA870, slot +0x178, from
+    /// `DeathblowEnd` 0x00747360 and `ExecuteEffectEnd` 0x00747250): each is snapped to the ground, a blow's attacker before its
+    /// safe place is looked for (`Functions::deathblow_safe_places`).
+    pub placement_snaps: Vec<u32>,
     /// Each creature's sync-align (creature +0x744, `SyncAlign`, made by the constructor 0x006B9ED0): the partner it is bound to and
     /// its record. A creature with none has none bound ([`World::sync_align`]).
     pub sync_aligns: std::collections::BTreeMap<u32, crate::animation::sync_align::SyncAlign>,
@@ -1548,7 +1549,7 @@ impl Default for World {
             command_ends: Vec::new(),
             root_motion_resets: Vec::new(),
             deathblow_ends: Vec::new(),
-            deathblow_snaps: Vec::new(),
+            placement_snaps: Vec::new(),
             sync_aligns: std::collections::BTreeMap::new(),
             sync_requests: Vec::new(),
             spawn_dead_pending: Vec::new(),

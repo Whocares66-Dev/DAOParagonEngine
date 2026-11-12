@@ -9088,6 +9088,8 @@ dl_sv_placeable Placeable(Arena &a, const sv::Placeable &p)
     o.body_bag = p.isBodybag.value_or(0);
     o.lootable_object = p.lootableObjectId ? static_cast<int32_t>(*p.lootableObjectId) : -1;
     o.lootable_appearance = p.lootableCreatureAppearanceType ? static_cast<int32_t>(*p.lootableCreatureAppearanceType) : -1;
+    o.has_interaction_radius = p.interactionRadius.has_value();
+    o.interaction_radius = p.interactionRadius.value_or(0.0f);
     Effects(a, p.effects, o.effects, o.effect_count);
     Vars(a, p.variables, o.vars, o.var_count);
     Commands(a, p.commands, p.actionQueue, o);

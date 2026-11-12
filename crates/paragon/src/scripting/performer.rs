@@ -901,8 +901,9 @@ pub(super) fn deathblow(
             }
         }
     }
-    // The ended blows' safe places (DeathblowEnd 0x00747447), whatever ended them.
-    if !world.0.deathblow_ends.is_empty() {
+    // The ended manual placements' snaps (`EndManualPlacement` 0x006BA870, from DeathblowEnd and ExecuteEffectEnd) and the ended
+    // blows' safe places (DeathblowEnd 0x00747447), whatever ended them.
+    if !world.0.deathblow_ends.is_empty() || !world.0.placement_snaps.is_empty() {
         with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
             f.deathblow_safe_places()
         });

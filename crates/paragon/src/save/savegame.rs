@@ -640,6 +640,7 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         body_bag: _,
         lootable_object: _,
         lootable_appearance: _,
+        interaction_radius: _, // read with the object's fields as the area's placeables are made (`Placed::fields`)
         effects: _,
         vars: _,
         commands: _,
@@ -1451,7 +1452,12 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
                 area.placeables.iter().map(|f| ([f.at.x, f.at.y], f.rooms)),
             ),
             map_note: None,
-            fields: Default::default(),
+            // Its InteractRadius as saved (`CCObject::LoadFromStruct` 0x00698ED0 reads 0x3F86 where the record has it, 0x006993D5),
+            // over its template's as the area's instances are.
+            fields: daolib_sys::InstanceFields {
+                interact_radius: p.interaction_radius,
+                ..Default::default()
+            },
             reactions: Default::default(),
             saved: Some(SavedObject::Placeable(Box::new(p.clone()))),
         })

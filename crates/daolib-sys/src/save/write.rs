@@ -417,6 +417,8 @@ fn placeable(a: &mut Arena, p: &SavedPlaceable) -> sys::dl_sv_placeable {
     o.body_bag = u8::from(p.body_bag);
     o.lootable_object = p.lootable_object.map_or(-1, |c| c as i32);
     o.lootable_appearance = p.lootable_appearance.map_or(-1, i32::from);
+    o.has_interaction_radius = i32::from(p.interaction_radius.is_some());
+    o.interaction_radius = p.interaction_radius.unwrap_or(0.0);
     (o.effects, o.effect_count) = effects(a, &p.effects);
     (o.vars, o.var_count) = vars(a, &p.vars);
     let q = queue(a, &p.commands, &p.current_command, &p.current_subactions);

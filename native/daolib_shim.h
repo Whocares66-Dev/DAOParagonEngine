@@ -1756,6 +1756,8 @@ extern "C"
         uint8_t body_bag;
         int32_t lootable_object; // a body bag's creature (SavegamePlaceableLootableObject, +0x664), -1 for none
         int32_t lootable_appearance; // its creature's appearance (SavegameObjectLootableCreatureAppearanceType, +0x668), -1 for none
+        int32_t has_interaction_radius; // SavegameObjectInteractionRadius (16262, +0x3CC); has: the record keeps it
+        float interaction_radius;
         const dl_sv_effect *effects;
         uint32_t effect_count;
         const struct dl_sv_var *vars;

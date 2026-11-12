@@ -38,8 +38,7 @@ pub fn animation_priority(e: &EffectData) -> i32 {
 /// 0, 0x0079F193), for a holder whose top effect's animation priority is strictly above the new effect's (the signed compare at
 /// 0x0079F1B6), and for an effect that is not sync (`CGameEffect::IsSync` 0x00A653D0, [`crate::sync::is_sync`]); else the holder's slot 0x68,
 /// `CCObject::IsNotDeathblowing` (0x006953C0, tail jump at 0x0079F1D0): its current command's type is not the deathblow's
-/// ([`crate::commands::DEATHBLOW`]). The caller then calls the holder's slot 0x70 (`OnSyncEffectApplied` 0x006B9170, the host's
-/// start of the clip) when this is true.
+/// ([`crate::commands::DEATHBLOW`]). The caller then calls the holder's slot 0x70 ([`on_sync_effect_applied`]) when this is true.
 pub fn try_start_effect_animation(
     world: &World,
     data: &dyn crate::world::game::Data,
@@ -54,6 +53,67 @@ pub fn try_start_effect_animation(
         return false;
     }
     o.current.as_ref().is_none_or(|c| c.kind != crate::commands::DEATHBLOW)
+}
+
+/// The effect's flag (its engine array's, +0x54) `OnSyncEffectApplied` sets once it has started the clip (`SetFlag(0, 1)` at
+/// 0x006B92C6): sub-action 51 then plays the effect's animation as it is, not through `SkipToStateLoop` ([`effect_start_row`]).
+pub const SYNC_FLAG_STARTED: usize = 0;
+/// The flag set where the creator's sync tree was added to the holder (`SetFlag(1, 1)` at 0x006B9217).
+pub const SYNC_FLAG_TREE_ADDED: usize = 1;
+/// The flag set with the holder taken out of the controllers' sweeps (`SetFlag(2, 1)` at 0x006B92DE).
+pub const SYNC_FLAG_UNCOLLIDED: usize = 2;
+/// The engine int whose 1 takes the holder out of the controllers' sweeps (`GetInteger(0)` at 0x006B92CF).
+const SYNC_INT_UNCOLLIDE: usize = 0;
+/// That int's value (`CMP EAX, 0x1` at 0x006B92D4).
+const UNCOLLIDE: i32 = 1;
+
+/// `CCCreature::SEffectsHolder_OnSyncEffectApplied` (0x006B9170), the holder's slot 0x70, which `EffectsManager::ApplyEffect`
+/// calls for an effect [`try_start_effect_animation`] passes while the holder's events byte (+4) is set (0x007A12AE), before
+/// the effect is listed. On a creature it:
+/// - marks the effect's flag 1 where its creator, a creature other than the holder, names a sync tree (`GetSyncTreeName`
+///   0x006A51C0: apr_base's OverrideTree, not empty), which `ApplyAnimationTree` kind 1 adds to the holder (the host lends it as
+///   the pose begins: performer/effects.rs);
+/// - with the effect's int 3 (`EFFECT_INTEGER_DONT_INTERPOLATE`) set and the holder its creator, the creator's dwarf offset
+///   ([`crate::sync::creator_dwarf_offset`], 0x006B9267..0x006B9291); with int 3 clear the clip is played placed
+///   (`PlayEffectOneShotPlaced` 0x007A7290), whose record does the same ([`crate::sync::sync_effect_record`]);
+/// - marks flag 0, the clip started;
+/// - with the effect's int 0 at 1 marks flag 2, sets the controller's interaction count to 0 (`SetControllerInteractionCount`
+///   0x0069EBB0, at 0x006B92E7: no other creature's sweep meets it) and the manual placement byte (+0x420, 0x006B92EC), so its root
+///   motion places it plainly until the 32's end clears it (`ExecuteEffectEnd` 0x00747250, [`World::end_manual_placement`]).
+///
+/// The clip itself (the placed one-shot or, with int 3 set, slot 0xB0's unplaced play) is the host's, as the pose begins.
+pub(crate) fn on_sync_effect_applied(
+    world: &mut World,
+    data: &dyn crate::world::game::Data,
+    holder: u32,
+    e: &mut EffectData,
+) {
+    if !world.get(holder).is_some_and(|o| o.kind == ObjectType::Creature) {
+        return;
+    }
+    // `GetCreatureById(effect +0x40)` at 0x006B91B5, the ids compared at 0x006B91EE, `GetSyncTreeName` at 0x006B91F7.
+    let lends = e.creator != holder
+        && world
+            .get(e.creator)
+            .filter(|c| c.kind == ObjectType::Creature)
+            .and_then(|c| data.m2da_string(crate::tables::TABLE_APPEARANCE, "OverrideTree", c.appearance, ""))
+            .is_some_and(|name| !name.is_empty());
+    if lends {
+        super::put(&mut e.marks, SYNC_FLAG_TREE_ADDED, 0, 1);
+    }
+    // `GetInteger(3)` at 0x006B9242, `JNZ` at 0x006B924A; `IsHolderCreator` (0x0079F4F0) at 0x006B925D, `JZ` at 0x006B9267.
+    if crate::sync::dont_interpolate(e) && e.creator == holder {
+        crate::sync::creator_dwarf_offset(world, data, holder, e);
+    }
+    super::put(&mut e.marks, SYNC_FLAG_STARTED, 0, 1);
+    // `GetInteger(0)` at 0x006B92CF, `JNZ` at 0x006B92D7.
+    if e.engine.ints.get(SYNC_INT_UNCOLLIDE).copied() == Some(UNCOLLIDE) {
+        super::put(&mut e.marks, SYNC_FLAG_UNCOLLIDED, 0, 1);
+        crate::movement::set_controller_interaction_count(world, holder, 0); // CALL 0x0069EBB0 at 0x006B92E7
+        if let Some(o) = world.get_mut(holder) {
+            o.state.insert(crate::movement::MANUAL_PLACEMENT, 1); // 0x006B92EC
+        }
+    }
 }
 
 /// The creature's top effect as its `EffectList` keeps it (at creature +0x158, 0x004621C0): the effect of the highest

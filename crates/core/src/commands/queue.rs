@@ -638,6 +638,21 @@ impl World {
         {
             crate::animation::sync_align::reverse_if_positive(self, object);
         }
+        // ExecuteEffectEnd's (0x00747250), whatever the status, for an object that is a creature (its slot 0x10 at 0x0074726B):
+        // its controller counted in again (`SetControllerInteractionCount(1)`, CALL 0x0069EBB0 at 0x0074727F), its manual
+        // placement ended (slot +0x178 at 0x0074728E), a sync rate still running turned to a reverse (`ReverseIfPositive`
+        // 0x007C1A30 at 0x00747298) and its partner's stopped (`StopPartnerRate` 0x007C1EA0 at 0x0074729F): what
+        // `OnSyncEffectApplied` (0x006B9170) took for the effect's clip is given back as the 32 ends.
+        if done.kind == crate::commands::EXECUTE_EFFECT
+            && self
+                .get(object)
+                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+        {
+            crate::movement::set_controller_interaction_count(self, object, 1);
+            self.end_manual_placement(object);
+            crate::animation::sync_align::reverse_if_positive(self, object);
+            crate::animation::sync_align::stop_partner_rate(self, object);
+        }
         // A death's ExecuteEffect that ends before DEATH leaves the death waiting for the command again
         // (`crate::effects::death::death_command_ended`).
         if done.kind == crate::commands::EXECUTE_EFFECT && status != SUCCESSFUL {

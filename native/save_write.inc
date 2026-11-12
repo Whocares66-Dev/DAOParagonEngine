@@ -975,6 +975,9 @@ void PutPlaceable(WriteCtx &ctx, sv::Placeable &p, const dl_sv_placeable &v, boo
         Put(p.lootableObjectId, 0xFFFFFFFFu, true); // none, as 3337 of the 3345 placeables of a real save have it
     if (v.lootable_appearance >= 0)
         Put(p.lootableCreatureAppearanceType, static_cast<uint16_t>(v.lootable_appearance), true);
+    // `CCPlaceable::SaveToStruct` writes the object's +0x3CC wherever the struct has the field (0x0074D7C3).
+    if (v.has_interaction_radius)
+        Put(p.interactionRadius, v.interaction_radius, true);
     SyncItems(ctx, p.items, Span(v.items, v.item_count), false);
     SyncEffects(p.effects, Span(v.effects, v.effect_count), ctx);
     SyncVars(p.variables, Span(v.vars, v.var_count), make);

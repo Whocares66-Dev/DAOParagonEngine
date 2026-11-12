@@ -167,7 +167,8 @@ pub use effects::animation::{
     top_effect,
 };
 pub use effects::animation::{
-    animation_priority, top_animation_effect, try_start_effect_animation, update_execute_effect,
+    SYNC_FLAG_STARTED, SYNC_FLAG_TREE_ADDED, SYNC_FLAG_UNCOLLIDED, animation_priority, top_animation_effect,
+    try_start_effect_animation, update_execute_effect,
 };
 pub use effects::death::has_simulate_death;
 pub use effects::death::{
@@ -264,19 +265,20 @@ pub use party::selection::{
     selection_filtered, set_selection_list, take_money_changed,
 };
 pub use party::{
-    BAND_PERIOD, GIFT_ITEM, ON_SELECT, PartyBar, SELECTION_CLICK, add_non_party_follower, ai_level, away as scene_away,
-    band, band_of, client_listed, controlled, creature_show_distance, deselect, draw_alpha, drawn,
-    follower_state as follower_state_of, in_camp, in_pool, in_scene, join_new_game, leader, members as party_members,
-    members_in_order, on_death, party_ai, party_bar, pool as party_pool, restore_follower_state, restore_selected,
-    scene_alpha, select, select_all, select_next, selection, set_ai_level, set_band, set_follower_state, set_party_ai,
-    set_selection, set_visible, shown_at, tick_scene, update_ai_level, update_all_ai_levels, updated as ai_updated,
+    BAND_PERIOD, CYCLE_NEXT, CYCLE_PREVIOUS, GIFT_ITEM, ON_SELECT, PartyBar, SELECTION_CLICK, add_non_party_follower,
+    ai_level, away as scene_away, band, band_of, client_listed, controlled, creature_show_distance, deselect,
+    draw_alpha, drawn, follower_state as follower_state_of, in_camp, in_pool, in_scene, join_new_game, leader,
+    members as party_members, members_in_order, on_death, party_ai, party_bar, pool as party_pool,
+    restore_follower_state, restore_selected, scene_alpha, select, select_all, select_next, selection, set_ai_level,
+    set_band, set_follower_state, set_party_ai, set_selection, set_visible, shown_at, tick_scene, update_ai_level,
+    update_all_ai_levels, updated as ai_updated,
 };
 pub use party::{
     approval_records, gift_item, restore_approval, take_alert_requests, take_approval_notices, take_autosave,
     take_items_alert, take_level_up_notices, take_post_campaign_save,
 };
 pub use store::{Refused, StoreData, StoreStock, StoreTemplate};
-pub use tables::{TABLE_GLOBAL, global_float};
+pub use tables::{TABLE_APPEARANCE, TABLE_GLOBAL, global_float};
 pub use vm::commands as script_commands;
 pub use vm::decode::{Fields, op_of};
 pub use vm::events::{

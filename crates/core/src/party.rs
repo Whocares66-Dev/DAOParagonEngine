@@ -1304,6 +1304,11 @@ pub fn party_bar(world: &World) -> PartyBar {
     bar
 }
 
+/// The step `SelectNextCharacterMessage`'s handler hands `CCParty::CycleSelection` (`MOV dword ptr [ESP + 0x4], 0x1` at 0x00636E20).
+pub const CYCLE_NEXT: i32 = 1;
+/// The step `SelectPreviousCharacterMessage`'s handler hands it (`MOV dword ptr [ESP + 0x4], 0xffffffff` at 0x00636E30).
+pub const CYCLE_PREVIOUS: i32 = -1;
+
 /// The next (`step` 1) or previous (-1) character made the selection (0x00636CD0, `CycleSelection(1)` / `(-1)` by the handlers of
 /// `SelectNextCharacterMessage` 0x00636E20 and `SelectPreviousCharacterMessage` 0x00636E30), from the
 /// controlled creature along the bar, past the uncontrollable and the dead; nothing where the

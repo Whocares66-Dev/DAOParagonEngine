@@ -3,7 +3,7 @@
 /// abi_base (Abilities), m2da_base's table 1.
 pub(crate) const TABLE_ABILITIES: i32 = 1;
 /// apr_base (the appearances), table 2.
-pub(crate) const TABLE_APPEARANCE: i32 = 2;
+pub const TABLE_APPEARANCE: i32 = 2;
 /// The global table (`CRules::GetGlobalFloat` 0x00A2CD70 reads table 0x69, 105) as `Data` answers it.
 pub const TABLE_GLOBAL: i32 = 105;
 

@@ -300,7 +300,7 @@ pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &
 ///
 /// [I: that the scripts' DONT_INTERPOLATE on the attacker's effect is the int 3 the engine reads there; slot 29's callers.]
 pub fn placement(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Option<Placement> {
-    if e.engine.ints.get(DONT_INTERPOLATE).copied().unwrap_or(0) != 0 {
+    if dont_interpolate(e) {
         return None;
     }
     let int1 = e.engine.ints.get(RECORD_INT_FACING).copied().unwrap_or(0);
@@ -349,10 +349,8 @@ pub fn sync_effect_shown(world: &mut World, data: &dyn Data, holder: u32, kind: 
 }
 
 /// The record side of `SyncEffectPlacement` (0x007A6DA0, before `ComputeClipPlacement`), for the holder's effect of `kind` as the
-/// sub-action places it (its int 3 clear, [`placement`]'s gate): where the holder made the effect (`IsHolderCreator`) its record's
-/// dwarf offset is set back to 1.0 where it has one (0x007A6E12) and `SetDwarfOffsetFromTable` is asked of table 0x65, the effect's
-/// ability row and the partner's id (0x007A6E1F): the offset is set where the partner's appearance row is
-/// [`crate::combat::deathblow::DWARF_APPEARANCE`] and the row has a `DwarfOffset` above 1e-6.
+/// sub-action places it (its int 3 clear, [`placement`]'s gate): where the holder made the effect (`IsHolderCreator`), the
+/// creator's dwarf offset ([`creator_dwarf_offset`], 0x007A6E12 and 0x007A6E1F).
 pub fn sync_effect_record(world: &mut World, data: &dyn Data, holder: u32, kind: i32) {
     let Some(e) = world
         .get(holder)
@@ -361,13 +359,28 @@ pub fn sync_effect_record(world: &mut World, data: &dyn Data, holder: u32, kind:
     else {
         return;
     };
-    if e.engine.ints.get(DONT_INTERPOLATE).copied().unwrap_or(0) != 0 || e.creator != holder {
+    if dont_interpolate(&e) || e.creator != holder {
         return;
     }
+    creator_dwarf_offset(world, data, holder, &e);
+}
+
+/// Whether the effect has `EFFECT_INTEGER_DONT_INTERPOLATE` (its engine int 3) set: its holder is not placed as its clip begins
+/// (`GetInteger(3)` at 0x006B9242 in `OnSyncEffectApplied`, and sub-action 51's at 0x007AB1A5).
+pub fn dont_interpolate(e: &EffectData) -> bool {
+    e.engine.ints.get(DONT_INTERPOLATE).copied().unwrap_or(0) != 0
+}
+
+/// The dwarf offset of a sync effect's creator, as its clip begins: its record's dwarf offset set back to 1.0 where it has one
+/// (0x007A6E12 in the placed one-shot's record; 0x006B9279 in `OnSyncEffectApplied`'s unplaced branch) and
+/// `SetDwarfOffsetFromTable` asked of table 0x65, the effect's ability row and the partner's id (0x007A6E1F; 0x006B9291): the
+/// offset is set where the partner's appearance row is [`crate::combat::deathblow::DWARF_APPEARANCE`] and the row has a
+/// `DwarfOffset` above 1e-6.
+pub fn creator_dwarf_offset(world: &mut World, data: &dyn Data, holder: u32, e: &EffectData) {
     if let Some(r) = world.sync_aligns.get_mut(&holder).and_then(|s| s.record_mut_if_made()) {
         r.dwarf_offset = 1.0;
     }
-    let other = partner(holder, &e);
+    let other = partner(holder, e);
     let kind_three = world
         .get(other)
         .is_some_and(|o| o.appearance == crate::combat::deathblow::DWARF_APPEARANCE);

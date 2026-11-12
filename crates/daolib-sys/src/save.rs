@@ -313,6 +313,8 @@ mod sys {
         pub body_bag: u8,
         pub lootable_object: i32,
         pub lootable_appearance: i32,
+        pub has_interaction_radius: i32,
+        pub interaction_radius: f32,
         pub effects: *const dl_sv_effect,
         pub effect_count: u32,
         pub vars: *const dl_sv_var,
@@ -1201,6 +1203,10 @@ pub struct SavedPlaceable {
     /// names its model once the corpse has decayed (0x0074CB30, 0x0074CB80).
     #[serde(default)]
     pub lootable_appearance: Option<u16>,
+    /// SavegameObjectInteractionRadius (16262, +0x3CC): how near a user comes to use it, the instance's or the template's
+    /// (`CCObject::LoadFromStruct` 0x00698ED0 reads it back where the record has it, 0x006993D5).
+    #[serde(default)]
+    pub interaction_radius: Option<f32>,
     pub effects: Vec<SavedEffect>,
     pub vars: Vec<Var>,
     #[serde(default)]
@@ -1966,6 +1972,7 @@ fn placeable(p: &sys::dl_sv_placeable) -> SavedPlaceable {
         body_bag: p.body_bag != 0,
         lootable_object: u32::try_from(p.lootable_object).ok(),
         lootable_appearance: u16::try_from(p.lootable_appearance).ok(),
+        interaction_radius: (p.has_interaction_radius != 0).then_some(p.interaction_radius),
         effects: effects(list(p.effects, p.effect_count)),
         vars: vars(list(p.vars, p.var_count)),
         commands: commands(p.commands, p.command_count),

@@ -221,6 +221,10 @@ fn clamp_armour(v: i32) -> i32 {
     }
 }
 
+/// The footstep type and the size `SetSoundMaterials` (0x006A0910) gives a creature whose apr_base row lacks the cell: the default
+/// its `CRules::GetString` calls are handed ("Unknown", the string at 0x00AFEBC8).
+const MISSING_SOUND_LABEL: &str = "Unknown";
+
 /// A hand's sound material when none is read (`SetSoundMaterials` 0x006A0910 sets +0x938 and +0x93C to -1 at 0x006A0ABE).
 const NO_HAND_MATERIAL: i32 = -1;
 
@@ -270,8 +274,10 @@ pub fn materials(install: &Index, world: &paragon_core::World, id: u32) -> Optio
         cell_int(install, "bitm_base.gda", i32::from(base_item), "InvSoundType").unwrap_or(NO_HAND_MATERIAL)
     };
     Some(Materials {
-        footstep: cell_text(install, apr, a, "Sound_Footstep_Type").unwrap_or_else(|| "Humanoid_Large".into()),
-        size: cell_text(install, apr, a, "Sound_Monster_Size").unwrap_or_else(|| "Medium".into()),
+        // `CRules::GetString` with the default "Unknown" (the string 0x00AFEBC8 pushed at 0x006A096E and 0x006A0A00), read where the row lacks
+        // the cell (the `JNZ` at 0x006A0968 skips both reads only for a caller keeping them).
+        footstep: cell_text(install, apr, a, "Sound_Footstep_Type").unwrap_or_else(|| MISSING_SOUND_LABEL.into()),
+        size: cell_text(install, apr, a, "Sound_Monster_Size").unwrap_or_else(|| MISSING_SOUND_LABEL.into()),
         armour: clamp_armour(armour),
         // The appearance slots of the hands (`SlotOfInventorySlot` 0x007480D0), whose base items `SetSoundMaterials` 0x006A0910 reads.
         right: hand(slot_of_inventory_slot(paragon_core::SLOT_MAIN)),

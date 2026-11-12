@@ -246,8 +246,7 @@ pub fn apply_requested_effects(f: &mut Functions<'_>) {
 /// stop of the crust, a death effect's slot 0x1C and a timed effect's added clip are done at each apply as the exe's apply does
 /// them. An area of effect made already is only attached ([`Functions::apply_area_of_effect`]).
 ///
-/// Left: the holder's slot 0x6C (the exe calls the handler only where it answers true; the class overrides are the host's) and
-/// the sync animation start after `TryStartEffectAnimation` 0x0079F180 (its gate is [`super::animation::try_start_effect_animation`]; the start itself, holder slot 0x70 `OnSyncEffectApplied` 0x006B9170, is the host's, from the list).
+/// Left: the holder's slot 0x6C (the exe calls the handler only where it answers true; the class overrides are the host's).
 pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, events: bool) {
     let Some(mut e) = f
         .world
@@ -555,10 +554,19 @@ impl Functions<'_> {
         }
         // The apply's last step for an effect still valid (0x007A0E30: +0x48 tested at 0x007A1260, the call at 0x007A129E), and
         // the death handler's (0x007A12E0, at 0x007A13EC): the holder's slot 0x1C, which may queue ExecuteEffect. It comes
-        // before the effect is listed: the manager's apply 0x007A0E30 has no list add (0x0079F180 at 0x007A12A2 is
-        // `TryStartEffectAnimation`, which starts a sync animation through holder slots 0x68 and 0x70, the host's); the add is the
-        // caller's (`EffectsManager::AddEffect` 0x007A1920, after the apply returns), so the top effect it compares with is another.
+        // before the effect is listed: the manager's apply 0x007A0E30 has no list add; the add is the caller's
+        // (`EffectsManager::AddEffect` 0x007A1920, after the apply returns), so the top effect it compares with is another.
         self.execute_effect(target, e);
+        // Then `TryStartEffectAnimation` (CALL 0x0079F180 at 0x007A12A2) and, where it passes with the holder's events byte set
+        // (`CMP byte ptr [EDI + 0x4], 0x0` at 0x007A12AE), the holder's slot 0x70 (0x007A12BC). The death handler (0x007A12E0)
+        // ends at its own slot 0x1C call (0x007A13EC) and asks neither.
+        if events
+            && e.kind != TYPE_DEATH
+            && let Some(data) = self.data
+            && super::animation::try_start_effect_animation(self.world, data, target, e)
+        {
+            super::animation::on_sync_effect_applied(self.world, data, target, e);
+        }
         // EFFECT_TYPE_AOE's native handler (0x007A0230): its area of effect made, its id in the effect's object 0 (aoe.rs).
         if e.kind == TYPE_AOE {
             self.apply_area_of_effect(target, e);

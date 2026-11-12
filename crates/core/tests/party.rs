@@ -442,6 +442,24 @@ fn cycle_selection_0x00636cd0_wraps_to_the_controlled_creature_and_collapses_the
     assert_eq!(selection(&w), vec![hero]);
 }
 
+/// `SelectNextCharacterMessage` (0x00636E20) and `SelectPreviousCharacterMessage` (0x00636E30): `CCParty::CycleSelection` with 1
+/// or -1 (written over the message at 0x00636E20 and 0x00636E30), the next or the previous character along the bar, wrapping.
+#[test]
+fn select_next_and_previous_character_0x00636e20_cycle_along_the_bar() {
+    let (mut w, members) = party_of(2, [0.0, -2.0, 0.0]);
+    let hero = w.hero();
+    paragon_core::select_next(&mut w, paragon_core::CYCLE_NEXT);
+    assert_eq!(selection(&w), vec![members[0]]);
+    paragon_core::select_next(&mut w, paragon_core::CYCLE_PREVIOUS);
+    assert_eq!(selection(&w), vec![hero]);
+    paragon_core::select_next(&mut w, paragon_core::CYCLE_PREVIOUS);
+    assert_eq!(
+        selection(&w),
+        vec![members[1]],
+        "the previous of the bar's first is its last"
+    );
+}
+
 /// `CCParty::SetSelection` 0x006368F0 (0x00636B91): a changed selection resets the follow's catch-up, and the answer is 1
 /// only where the creature was found (0x00636A9F, set at 0x00636B1B, returned at 0x00636B9D); each change is counted for the
 /// host's music regions, which the old and the new creature's trigger loops (0x00636A1B, 0x00636B05) tell; the same

@@ -262,7 +262,13 @@ fn stats_of(world: &World, o: &Object) -> Vec<Stat> {
                     p,
                     o.properties.get(&(p, 4)).copied().unwrap_or(0.0),
                 ),
-                current: o.properties.get(&(p, 3)).copied(),
+                // `CreaturePropertyDepletable::WriteToSave` (0x0079CA80) writes its current (+0x5C, 0x3FAE) always, the default
+                // where nothing set it; the other kinds write none.
+                current: if regeneration.is_some() {
+                    Some(paragon_core::property_current(world, o.id, p))
+                } else {
+                    o.properties.get(&(p, 3)).copied()
+                },
                 regen: regeneration.map(|r| r.0),
                 combat_regen: regeneration.map(|r| r.1),
             }
@@ -495,6 +501,9 @@ fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -> SavedPlac
         lootable_appearance: state(paragon_core::doors::BODY_BAG_APPEARANCE)
             .filter(|&a| a != 0)
             .and_then(|a| u16::try_from(a).ok()),
+        // The object's +0x3CC, written wherever the struct has the field (`HasField` tested at 0x0074D7B3, SetFloat 0x3F86 at
+        // 0x0074D7C3).
+        interaction_radius: Some(o.interaction_radius),
         effects: effects_of(&o.effects, world.now),
         vars: script_variable_table_write_to_save(&o.locals), // CALL 0x006980E8
         commands,
