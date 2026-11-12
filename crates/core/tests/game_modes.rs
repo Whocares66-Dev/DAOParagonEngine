@@ -281,3 +281,33 @@ fn take_request_0x00640c60_gives_the_picker_to_the_modes_that_yield() {
         assert!(!mode_takes_picker(mode), "{mode:?}");
     }
 }
+
+/// `GameModeMovie::Finish` 0x006DC040 clears +0x84 (0x006DC0F9) before `ReturnToStartMenu(0)` files GM_PREGAME (0x005DD51F): a
+/// movie playing (+0x84 set by `ForScript_PlayMovie`, 0x006DC713) takes no request; once finished, the controller's update takes
+/// it straight, with no stop at the standing base mode between (one event 60, Movie to Pregame).
+#[test]
+fn movie_finish_clears_the_byte_then_the_update_takes_the_start_menu() {
+    let mut world = World::default();
+    world.interface.play_movie();
+    world.tick(1.0);
+    assert_eq!(world.interface.game_mode, GameMode::Movie);
+    world.return_to_start_menu(false);
+    world.tick(2.0);
+    assert_eq!(
+        world.interface.game_mode,
+        GameMode::Movie,
+        "+0x84 still set: IsFinished 0x006DC3A0 false"
+    );
+    world.finish_movie();
+    world.return_to_start_menu(false);
+    world.tick(3.0);
+    assert_eq!(world.interface.game_mode, GameMode::Pregame);
+    let mut told = Vec::new();
+    while let Some((_, q)) = world.next_due_to() {
+        told.push(q.event.ints);
+    }
+    assert_eq!(
+        told.last(),
+        Some(&vec![GameMode::Pregame as i32, GameMode::Movie as i32])
+    );
+}
