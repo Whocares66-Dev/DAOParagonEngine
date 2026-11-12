@@ -480,6 +480,109 @@ pub fn has_realign_cont_at(tracks: &[(bool, f32, f32)], time: f32) -> bool {
         .any(|&(realign, start, stop)| realign && start <= time + 0.0001 && time - 0.0001 <= stop)
 }
 
+/// The double 1e-4 at 0x00B10B98 a time is compared with for the cut's start (`UpdateBetweenCategories` 0x007D8687, 0x007D86D0).
+pub const SEEK_NEAR: f64 = 1e-4;
+
+/// The angle `RealignOrientation` (0x007D0850) holds the offset to, in degrees: the float at 0x00C111DC (10.0 in the exe's image,
+/// read by `FLD` at 0x007D095B and written by nothing in the exe).
+pub const REALIGN_LIMIT_DEGREES: f32 = 10.0;
+
+/// The double 0.5 at 0x00AE70F8 the limit is multiplied by (`FMUL` at 0x007D0967), a quaternion's dot being the cosine of half the
+/// angle between two turns.
+pub const REALIGN_HALF: f64 = 0.5;
+
+/// The cosine `RealignOrientation` compares the offsets' dot with (0x007D095B to 0x007D0974): the limit times the degrees' double
+/// at 0x00AF14C0 (0x007D0961, [`crate::angle::RADIANS_PER_DEGREE`]) times 0.5, `_CIcos` of it.
+pub fn realign_cos_limit() -> f32 {
+    let angle = (f64::from(REALIGN_LIMIT_DEGREES) * crate::angle::RADIANS_PER_DEGREE * REALIGN_HALF) as f32;
+    f64::from(angle).cos() as f32
+}
+
+/// The look-at flags an actor keeps (`Actor` +0x15E, +0x15F, +0x160, +0x161, +0x162) for `RealignOrientation` (0x007D0850): whether the
+/// model's eye offset is passed to the look-at (+0x15E), whether the test against the offset it has is skipped (+0x15F), whether the
+/// offset was passed the last time (+0x160), the start of a head tracking realigning (+0x161), and whether a head tracking has
+/// applied the look since the step began (+0x162). The counter +0x164 and the player byte +0x11E that gates it are not kept:
+/// +0x11E is written by the player's two constructors (0x007E26E0, 0x007E2A70) as 0 and by nothing else, so the counter's branch
+/// (0x007D088B, 0x007D0899) never realigns, and the counter is read only there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Realign {
+    pub offset: bool,
+    pub skip_test: bool,
+    pub passed: bool,
+    pub start: bool,
+    pub applied: bool,
+}
+
+impl Realign {
+    /// `Actor::Advance` (0x007DA1E0) clears +0x15E, +0x15F and +0x161 first (the stores at 0x007DA24E, 0x007DA255, 0x007DA25C).
+    pub fn advance(&mut self) {
+        self.offset = false;
+        self.skip_test = false;
+        self.start = false;
+    }
+
+    /// `CutscenePlayer::Step` (0x007DD4C0) clears +0x162 of every actor before its times (the store at the head of its loop).
+    pub fn step(&mut self) {
+        self.applied = false;
+    }
+
+    /// The look-at part of `UpdateBetweenCategories` (0x007D8610) in the crossing of category 20, for an actor that has a look-at
+    /// (`GetLookAt` null ends it, 0x007D865E) and a head-tracking action (`HasHeadtrackingAction` 0x007D09C0, the call at 0x007D86B9):
+    /// at a time under 1e-4 (0x007D86D0) with a look-at the offset and the realign are set (the stores at 0x007D86E3, 0x007D86E9),
+    /// and with the player seeking (state 5, 0x007D86F6) the test is skipped (0x007D86F8); a `RealignCont` action live at the time
+    /// (`HasRealignContAt` 0x007D0A50, 0x007D8707) sets the offset (0x007D8710). Answers whether `RealignOrientation` follows (the call at
+    /// 0x007D871F is made for any head-tracking actor with a look-at).
+    pub fn crossing(
+        &mut self,
+        time: f32,
+        seeking: bool,
+        has_look_at: bool,
+        has_headtracking: bool,
+        realign_cont_at: bool,
+    ) -> bool {
+        if !(has_look_at && has_headtracking) {
+            return false;
+        }
+        if f64::from(time) < SEEK_NEAR {
+            self.offset = true;
+            self.start = true;
+            if seeking {
+                self.skip_test = true;
+            }
+        }
+        if realign_cont_at {
+            self.offset = true;
+        }
+        true
+    }
+
+    /// `ActionHeadtracking::Update` (0x007D0D00) on its first update with RealignStart (+0x30, the action's field 5628): the three
+    /// flags set (the stores at 0x007D0D84, 0x007D0D8E and 0x007D0D98) and `RealignOrientation` at once.
+    pub fn update(&mut self) {
+        self.offset = true;
+        self.skip_test = true;
+        self.start = true;
+    }
+
+    /// `Actor::RealignOrientation` (0x007D0850) for the offset it passes to the look-at, `dot` being the absolute dot of the model's
+    /// eye offset with the one the look-at holds (`Dot4` 0x004CB3B0, called at 0x007D093D, `FABS` 0x007D0942). With +0x162 set and no
+    /// realign (+0x161 clear, 0x007D08BA) the offset flag is cleared first (0x007D08C0); the offset is then asked for as +0x15E says
+    /// (0x007D08F7). Unless +0x15F or +0x160 is set (0x007D092A, 0x007D0933) an offset within the limit's cosine of the one held
+    /// (`cos` < `dot` is false, the test at 0x007D0988, 0x007D098B) is not passed. Stores +0x160 (0x007D099E) and answers whether to
+    /// pass the offset to `SetEyePlacement` (the call at 0x007D09A7).
+    pub fn realign_orientation(&mut self, dot: f32) -> bool {
+        if self.applied && !self.start {
+            self.offset = false;
+        }
+        let passed = self.offset
+            && (self.skip_test
+                || self.passed
+                || realign_cos_limit().partial_cmp(&dot.abs()) != Some(std::cmp::Ordering::Less));
+        self.passed = passed;
+        passed
+    }
+}
+
 /// A cutscene player's state numbers (`CutscenePlayer` +0x94): 3 playing, 5 seeking fast, 6 failed to load, 7 ending.
 pub const STATE_PLAYING: u32 = 3;
 pub const STATE_SEEKING: u32 = 5;
@@ -1130,6 +1233,103 @@ pub fn follower_pose_step(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fixture: a time past the cut's start, in seconds.
+    const FIXTURE_LATER: f32 = 1.5;
+    /// Fixture: the absolute dot of two offsets of the same turn.
+    const FIXTURE_SAME: f32 = 1.0;
+    /// Fixture: the absolute dot of two offsets a quarter turn apart.
+    const FIXTURE_APART: f32 = 0.5;
+    /// Fixture: the cosine of half the limit, 5 degrees, to the precision of a float.
+    const FIXTURE_COS_LIMIT: f32 = 0.996_194_7;
+    /// Fixture: the tolerance the cosine is compared to.
+    const FIXTURE_TOLERANCE: f32 = 1e-6;
+
+    /// A realign with the offset asked for.
+    fn asking() -> Realign {
+        Realign {
+            offset: true,
+            ..Default::default()
+        }
+    }
+
+    /// `RealignOrientation` (0x007D0850): the limit is the cosine of half 10 degrees (0x00C111DC, 0x00AF14C0, 0x00AE70F8); an offset
+    /// within it of the one held is not passed, one beyond it is, and +0x15F or +0x160 passes it whatever the dot (0x007D092A,
+    /// 0x007D0933); +0x160 records whether it was passed (0x007D099E); no offset asked for (+0x15E clear) is none passed.
+    #[test]
+    fn realign_orientation_0x007d0850_passes_an_offset_only_outside_the_limit() {
+        assert!((realign_cos_limit() - FIXTURE_COS_LIMIT).abs() < FIXTURE_TOLERANCE);
+        assert!(
+            !Realign::default().realign_orientation(FIXTURE_APART),
+            "none asked for, none passed"
+        );
+        let mut r = asking();
+        assert!(!r.realign_orientation(FIXTURE_SAME), "within the limit of the one held");
+        assert!(!r.passed);
+        assert!(r.realign_orientation(FIXTURE_APART), "beyond it");
+        assert!(r.passed);
+        assert!(
+            r.realign_orientation(FIXTURE_SAME),
+            "passed last time: kept without the test (+0x160)"
+        );
+        let mut skip = Realign {
+            skip_test: true,
+            ..asking()
+        };
+        assert!(skip.realign_orientation(FIXTURE_SAME), "+0x15F skips the test");
+        assert!(
+            !asking().realign_orientation(-FIXTURE_SAME),
+            "the dot is taken absolute (0x007D0942)"
+        );
+    }
+
+    /// `RealignOrientation` (0x007D0850): with the look applied since the step began (+0x162) and no realign (+0x161) the offset is
+    /// no longer asked for (0x007D08C0); a realign keeps it. `Step` clears +0x162 (0x007DD4C0).
+    #[test]
+    fn realign_orientation_0x007d0850_stops_asking_once_applied_without_a_realign() {
+        let mut r = Realign {
+            applied: true,
+            ..asking()
+        };
+        assert!(!r.realign_orientation(FIXTURE_APART));
+        assert!(!r.offset);
+        let mut start = Realign {
+            applied: true,
+            start: true,
+            ..asking()
+        };
+        assert!(start.realign_orientation(FIXTURE_APART));
+        r.step();
+        assert!(!r.applied);
+    }
+
+    /// `UpdateBetweenCategories` (0x007D8610), the crossing of category 20 for a head tracking: the start sets the offset and the
+    /// realign (0x007D86E3, 0x007D86E9), a seek also skips the test (0x007D86F8), a `RealignCont` action sets the offset at any
+    /// time (0x007D8710), and an actor with no look-at or no head tracking does nothing; `Advance` clears the three first.
+    #[test]
+    fn update_between_categories_0x007d8610_head_tracking_flags() {
+        let mut r = Realign::default();
+        assert!(!r.crossing(0.0, false, false, true, true), "no look-at");
+        assert!(!r.crossing(0.0, false, true, false, true), "no head tracking");
+        assert_eq!(r, Realign::default());
+        assert!(r.crossing(0.0, false, true, true, false));
+        assert!(r.offset && r.start && !r.skip_test);
+        r.advance();
+        assert!(!r.offset && !r.start);
+        assert!(r.crossing(0.0, true, true, true, false));
+        assert!(r.skip_test);
+        r.advance();
+        assert!(r.crossing(FIXTURE_LATER, false, true, true, false));
+        assert!(!r.offset && !r.start, "past the start nothing is set");
+        assert!(r.crossing(FIXTURE_LATER, false, true, true, true));
+        assert!(r.offset && !r.start, "RealignCont sets the offset alone");
+        r.advance();
+        r.update();
+        assert!(
+            r.offset && r.skip_test && r.start,
+            "ActionHeadtracking::Update (0x007D0D84, 0x007D0D8E, 0x007D0D98)"
+        );
+    }
 
     /// The file's 27 action kinds are told apart by number, and a number outside them makes no action (`CreateAction`).
     #[test]

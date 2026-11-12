@@ -9,6 +9,7 @@
 
 use super::quat::{Quat, Vec3, normalize_or_zero};
 use crate::angle::{elevation, normalized, to_angle};
+use crate::cutscene::Realign;
 use crate::random::Randoms;
 use crate::world::game::Data;
 use std::f32::consts::{PI, TAU};
@@ -858,6 +859,17 @@ impl Aim {
         let offset = (!self.keep_offset).then_some(model_offset);
         self.set_eye_placement(Some(eye), Some(orientation), offset);
         (orientation * offset.unwrap_or(Quat::IDENTITY)).rotate([0.0, 1.0, 0.0])
+    }
+
+    /// The placement `Actor::RealignOrientation` (0x007D0850) gives a cut's head tracking each step: the eyes and the orientation from
+    /// `GetModelPlacement` (0x007D07A0, the call at 0x007D091A), the model's eye offset `model_offset` passed only when the actor's
+    /// flags say so ([`Realign::realign_orientation`], the dot of the offset with the one held, `Dot4`
+    /// 0x004CB3B0), else none, which leaves the held offset (`SetEyePlacement` 0x006CA040, the call at 0x007D09A7).
+    pub fn realign_placement(&mut self, eye: Vec3, orientation: Quat, model_offset: Quat, realign: &mut Realign) {
+        let offset = realign
+            .realign_orientation(model_offset.dot(self.offset))
+            .then_some(model_offset);
+        self.set_eye_placement(Some(eye), Some(orientation), offset);
     }
 
     /// A line's speaker or listener (`GameModeDialog::ShowLine` 0x0068E694 to 0x0068E6E4): the offset cleared and kept so.

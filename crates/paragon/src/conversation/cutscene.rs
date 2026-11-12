@@ -476,6 +476,17 @@ struct Acted {
     /// cutscene player calls `AnimBase::SetCurrentAnimation` (0x00A5FCC0, whose callers are 0x00695932, 0x00699045, AnimBase's
     /// own and the movement controller's).
     row_before: Option<i32>,
+    /// The look-at flags `RealignOrientation` keeps for it (`Actor` +0x15E to +0x162).
+    realign: rules::Realign,
+    /// `RealignOrientation` (0x007D0850) ran at a step and its placement of the look-at is due: the look-at's own system makes it
+    /// (`take_realign`), as the model's eye placement is its to read.
+    realign_due: bool,
+    /// The actions updated since the cut began (`Action` +0x14 cleared by `Advance`, 0x007DA4A5): a head tracking's first update is
+    /// the first of these it is not in.
+    updated: std::collections::HashSet<usize>,
+    /// Each head tracking's applied time (`ActionHeadtracking` +0x1C, 0 from its constructor 0x007DA820): the look's own steps
+    /// of one frame's length, taken while they fall short of the action's time (0x007D0DBB to 0x007D0E00).
+    head_applied: HashMap<usize, f32>,
 }
 
 /// An ActionLinkToActor live before its end: the target actor's id, the node (a `weaponparts.gda` row, or a crust hook's id when
@@ -675,6 +686,10 @@ struct Ctx<'a> {
     /// A line's cut: it has a conversation (+0x23C), and the offset it began with (+0x180).
     conversation: bool,
     incoming: Vec3,
+    /// The player is seeking (state 5; the step's `playAll` clear), which `UpdateBetweenCategories` tests at 0x007D86EF.
+    seeking: bool,
+    /// The cut's frames a second (`CutscenePlayer` +4), whose reciprocal is the length of a head tracking's look steps (0x007D0DAA).
+    fps: f32,
 }
 
 /// The player's own state the actions set: the active camera (+0x1D8) and the line whose subtitle shows.
@@ -724,6 +739,8 @@ fn advance(
     let actor = &ctx.cut.actors[a];
     // A link holds only for the step it is updated in (it detaches at its length, and Reset detaches it).
     acted.link = None;
+    // `Advance` clears the offset, the skipped test and the realign flags first (0x007DA24E, 0x007DA255, 0x007DA25C).
+    acted.realign.advance();
     let mut from = rules::BEFORE_FIRST;
     for (n, x) in actor.actions.iter().enumerate() {
         let to = i32::from(x.category);
@@ -731,6 +748,8 @@ fn advance(
         from = to;
         if live(x, time) && (play_all || !rules::skips_when_seeking(x.kind_type)) {
             update_action(ctx, a, n, time, acted, player);
+            // The update done, the action is no longer on its first (`Advance` stores 0 at +0x14, 0x007DA4A5).
+            acted.updated.insert(n);
         }
     }
     update_between_categories(ctx, a, (from, rules::AFTER_LAST), time, positions, acted, player);
@@ -756,6 +775,26 @@ fn update_between_categories(
             acted.pose_length = pose.length;
         }
         cross_twenty(ctx, acted);
+        // The look-at's part of the crossing (0x007D865E to 0x007D871F): for an actor with a look-at (a creature or a figure) and a
+        // head tracking, the flags at the cut's start and by `RealignCont`, then `RealignOrientation`, whose placement is due.
+        // The neutral reset for an actor whose pose field +0x458 is set with +0x454 clear (0x007D866F to 0x007D86B7) is NOT PORTED:
+        // +0x458 is the actor's field 5212, which DAOLib's `CutsceneActor` does not carry.
+        let actions = &ctx.cut.actors[a].actions;
+        let kinds: Vec<u8> = actions.iter().map(|x| x.kind_type).collect();
+        let tracks: Vec<(bool, f32, f32)> = actions
+            .iter()
+            .filter(|x| x.kind_type == HEADTRACKING)
+            .map(|x| (x.realign_continue, x.start, x.stop))
+            .collect();
+        if acted.realign.crossing(
+            t,
+            ctx.seeking,
+            acted.entity.is_some(),
+            rules::has_headtracking_action(&kinds),
+            rules::has_realign_cont_at(&tracks, t),
+        ) {
+            acted.realign_due = true;
+        }
     }
     if offset {
         cross_fifty(ctx, a, t, positions, acted, player);
@@ -1075,6 +1114,22 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
         }
         // ActionDrawWeapon (0x007D1210): each hand's weapon on its drawn or sheathed node, every live update.
         DRAW_WEAPON => acted.weapons = Some((x.draw_main, x.draw_off)),
+        // `ActionHeadtracking::Update` (0x007D0D00), for what the actor's look-at flags take of it: with a look-at, its first update with
+        // RealignStart sets the flags and realigns at once (0x007D0D7B to 0x007D0DB4); the look then takes its own steps of a frame's
+        // length up to the action's time, each setting the applied flag (the store at 0x007D0DF2). The turns themselves are the
+        // look-at system's (lookat.rs).
+        HEADTRACKING if acted.entity.is_some() => {
+            if !acted.updated.contains(&n) && x.realign_start {
+                acted.realign.update();
+                acted.realign_due = true;
+            }
+            let step = 1.0 / ctx.fps;
+            let applied = acted.head_applied.entry(n).or_insert(0.0);
+            while *applied + step < t - x.start {
+                *applied += step;
+                acted.realign.applied = true;
+            }
+        }
         _ => {}
     }
 }
@@ -1407,6 +1462,20 @@ impl Playing {
             .collect()
     }
 
+    /// What `RealignOrientation` (0x007D0850) asks of the look-at of the entity that is a head-tracking actor's (an actor with a
+    /// head-tracking action, live or not: `HasHeadtrackingAction` 0x007D09C0): its flags, and whether the step made the call, which
+    /// the look-at's system answers with the placement, taking the call as made. None for an entity that is no such actor.
+    pub fn take_realign(&mut self, entity: Entity) -> Option<(&mut rules::Realign, bool)> {
+        let at = self.actors.iter().position(|a| a.entity == Some(entity))?;
+        let kinds: Vec<u8> = self.cut.actors[at].actions.iter().map(|x| x.kind_type).collect();
+        if !rules::has_headtracking_action(&kinds) {
+            return None;
+        }
+        let acted = &mut self.actors[at];
+        let due = std::mem::take(&mut acted.realign_due);
+        Some((&mut acted.realign, due))
+    }
+
     /// Each actor as of t, for looking at (the remote control): its name, the object it drives,
     /// where it is in the game's frame, and its facing's yaw in degrees; and the camera's actor.
     #[cfg_attr(not(feature = "remote"), allow(dead_code))]
@@ -1507,6 +1576,8 @@ impl Playing {
             auto_lift: self.auto_lift.unwrap_or(0.0),
             conversation: self.line.is_some(),
             incoming: self.incoming,
+            seeking: !play_all,
+            fps: self.clock.fps,
         };
         let mut player = PlayerState {
             camera_id: self.camera_id,
@@ -1514,6 +1585,10 @@ impl Playing {
             fog: self.fog,
             offset: self.offset,
         };
+        // `Step` clears each actor's applied-look flag before its times (0x007DD4C0, the store of +0x162 at the head of the function).
+        for acted in &mut self.actors {
+            acted.realign.step();
+        }
         // Each time, the actors in the player's sorted list (`Step` 0x007DD4C0 over +0x1CC, sorted at 0x007E3F45): the later
         // one's camera, subtitle and fog stand.
         for time in times {
@@ -4302,6 +4377,55 @@ mod tests {
         let (requests, creature, out) = hide(&[actor(PARENT, None), actor(CRUST, None)]);
         assert_eq!(requests, [(creature, HolderEffects::Remove)]);
         assert!(out);
+    }
+
+    /// `Actor::Advance` (0x007DA1E0), `UpdateBetweenCategories` (0x007D8610) and `ActionHeadtracking::Update` (0x007D0D00): an
+    /// actor with a look-at and a head tracking realigns with the offset at the cut's start (0x007D86E3, 0x007D86E9) and, with the
+    /// action's RealignStart, at its first update (0x007D0D84); at the steps after, `Advance` has cleared the flags (0x007DA24E), so
+    /// the call to `RealignOrientation` is made (0x007D871F) with no offset asked for.
+    #[test]
+    fn head_tracking_realigns_at_the_start_and_then_asks_for_no_offset() {
+        /// Fixture: a head tracking's start.
+        const FIXTURE_START: f32 = 0.5;
+        /// Fixture: the later step's time.
+        const FIXTURE_LATER: f32 = 2.0;
+        /// Fixture: the head tracking's stop.
+        const FIXTURE_STOP: f32 = 3.0;
+        /// Fixture: the actor's id.
+        const FIXTURE_ID: u32 = 7;
+        let actor = CutsceneActor {
+            id: FIXTURE_ID,
+            actions: vec![CutsceneAction {
+                kind_type: HEADTRACKING,
+                start: FIXTURE_START,
+                stop: FIXTURE_STOP,
+                realign_start: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let cut = Cutscene {
+            run_time: FIXTURE_STOP,
+            actors: vec![actor],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let entity = bevy::prelude::World::new().spawn_empty().id();
+        playing.actors[0].entity = Some(entity);
+        playing.run_to(0.0);
+        let (realign, due) = playing.take_realign(entity).unwrap();
+        assert!(due && realign.offset && realign.start, "the cut's start");
+        playing.run_to(FIXTURE_START);
+        let (realign, due) = playing.take_realign(entity).unwrap();
+        assert!(
+            due && realign.offset && realign.start && realign.skip_test,
+            "the first update realigns"
+        );
+        playing.run_to(FIXTURE_LATER);
+        let (realign, due) = playing.take_realign(entity).unwrap();
+        assert!(due, "the call is made at each step");
+        assert!(!realign.offset && !realign.start, "and asks for no offset");
+        assert!(playing.take_realign(entity).is_some_and(|(_, due)| !due), "taken once");
     }
 
     /// A creature a conversation still has bound between two line cuts keeps the weapons the last cut gave it.

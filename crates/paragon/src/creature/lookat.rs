@@ -33,10 +33,11 @@
 //! `+0x16C = 0`), and on again, from neutral at a multiplier of 1, when it is let go (0x007F2800); in a
 //! conversation that is at its end. Meanwhile only the cut's head tracking (action 28) turns it, toward
 //! the eyes of the actor it names, and it holds where it was left between. The frame it turns from is the actor's as the
-//! cut has it now: each step of an actor with a head tracking (0x007D8610 → 0x007D0850) hands the look-at the actor's
-//! current place and orientation (0x007D07A0 → 0x006CA040: +0xE0 and +0x100, the reference +0xF0 their product with
-//! +0x110), whatever its realign flags, which change only +0x110 (#348: a facing kept from the conversation's first cut
-//! turned Gorim's head away from the hero in the next).
+//! cut has it now: each step of an actor with a head tracking that makes the call (0x007D8610 and 0x007D0D00 → 0x007D0850) hands
+//! the look-at the actor's current place and orientation (0x007D07A0 → 0x006CA040: +0xE0 and +0x100), and the model's eye offset
+//! (+0x110) only as the actor's realign flags pass it (`Realign`, core's cutscene.rs): at the cut's start, by a realigning action or
+//! by `RealignCont`, and when it is beyond the limit of the one held; otherwise the look-at keeps its offset (#348: a facing kept
+//! from the conversation's first cut turned Gorim's head away from the hero in the next).
 
 use crate::conversation::cutscene::{Acting, Cutscenes};
 use crate::conversation::dialogue::Dialogue;
@@ -388,7 +389,7 @@ pub(crate) fn look_at(
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
     dialogue: Option<Res<Dialogue>>,
-    cutscenes: Option<Res<Cutscenes>>,
+    mut cutscenes: Option<ResMut<Cutscenes>>,
     mut figures: Query<(
         &crate::creature::figure::FigureOf,
         &mut LookAt,
@@ -559,12 +560,28 @@ pub(crate) fn look_at(
         let level = object.map(|_| lods.map_or(-1, |l| l.level()));
         let far = !model_level_at_most_2_or_null(level);
         let mut forward = Vec3::Y.to_array();
-        if look.aim.mode == Mode::Automatic && !dead && !far {
-            forward = look.aim.place(
-                eye.to_array(),
-                placement.rotation.unwrap_or(CoreQuat::IDENTITY),
-                placement.up.unwrap_or(CoreQuat::IDENTITY),
-            );
+        // A head-tracking actor a cut has bound is placed as `RealignOrientation` places it (0x007D0850, which `UpdateBetweenCategories`
+        // calls at 0x007D871F for an actor `HasHeadtrackingAction` says has one, 0x007D86B9, and `ActionHeadtracking::Update` at
+        // 0x007D0DB4): at a step that made the call only, with `GetModelPlacement` (CALL at 0x007D091A), the model's offset passed
+        // as its flags and the `Dot4` limit (CALL at 0x007D093D) say, to `SetEyePlacement` (CALL at 0x007D09A7). Any other is
+        // placed from the model each update (`LookAt::Update` 0x006CAD80, CALL from `UpdateLookAt` at 0x0069EB16: its
+        // `GetObjectEyePlacement` at 0x006CAE8E and the `Multiply` at 0x006CAECC).
+        let realign = cutscenes
+            .as_mut()
+            .and_then(|c| c.bypass_change_detection().playing.as_mut())
+            .filter(|_| look.bound && acting)
+            .and_then(|p| p.take_realign(entity)); // HasHeadtrackingAction CALL 0x007D86B9, RealignOrientation CALL 0x007D871F
+        let rotation = placement.rotation.unwrap_or(CoreQuat::IDENTITY);
+        let up = placement.up.unwrap_or(CoreQuat::IDENTITY);
+        match realign {
+            Some((realign, true)) => {
+                look.aim.realign_placement(eye.to_array(), rotation, up, realign) // GetModelPlacement 0x007D091A, Dot4 0x007D093D, SetEyePlacement 0x007D09A7
+            }
+            Some((_, false)) => {}
+            None if look.aim.mode == Mode::Automatic && !dead && !far => {
+                forward = look.aim.place(eye.to_array(), rotation, up); // 0x006CAE8E 0x006CAECC 0x0069EB16
+            }
+            None => {}
         }
         let mut hold = false;
         // A cut's head tracking begins with a Resume (0x007D0D00), whatever the last row disabled.
