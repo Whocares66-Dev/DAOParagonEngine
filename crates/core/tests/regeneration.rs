@@ -82,15 +82,21 @@ fn update_regeneration_tells_a_creature_its_mana_ran_out() {
 /// 0x0079CA92), the default where nothing set it; an attribute's stored nothing to write.
 #[test]
 fn depletable_write_to_save_0x0079ca80_writes_the_current_always() {
+    /// Fixture: the property value kinds the test sets and reads (script.ldf's PROPERTY_VALUE_BASE and _CURRENT).
+    const BASE: i32 = 2;
+    /// Fixture: PROPERTY_VALUE_CURRENT.
+    const CURRENT: i32 = 3;
+    /// Fixture: the mana's base.
+    const MANA: f32 = 30.0;
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, [0.0; 3]);
-    w.get_mut(c).unwrap().properties.insert((MANA_STAMINA, 2), 30.0);
+    w.get_mut(c).unwrap().properties.insert((MANA_STAMINA, BASE), MANA);
     let mut f = Functions::new(&mut w);
     f.data = Some(&Properties);
     paragon_core::load_property_rows(&mut f);
     let o = w.get(c).unwrap();
     assert!(
-        !o.properties.contains_key(&(MANA_STAMINA, 3)),
+        !o.properties.contains_key(&(MANA_STAMINA, CURRENT)),
         "nothing set the current"
     );
     assert_eq!(
