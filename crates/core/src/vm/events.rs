@@ -518,8 +518,8 @@ fn deliver_event(
     let area = world
         .get(target)
         .is_some_and(|o| o.kind == crate::world::ObjectType::Area);
-    if (!area && gated(world, target, kind)) || name.is_empty() {
-        // CALL 0x00698633 in 0x006985F0
+    let gate = !area && gated(world, target, kind); // CALL 0x00698633 in 0x006985F0
+    if gate || name.is_empty() {
         return;
     }
     let mut event = queued.event;
