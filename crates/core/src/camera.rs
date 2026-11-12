@@ -2187,14 +2187,16 @@ mod tests {
     fn reset_behind_snaps_the_party_height_only_in_the_tactical_view() {
         /// Fixture: a party height under way.
         const FIXTURE_PARTY_Z: Option<f32> = Some(3.0);
+        /// Fixture: the creature's height.
+        const FIXTURE_TALL: f32 = 1.75;
         let mut cam = Camera {
             party_z: FIXTURE_PARTY_Z,
             ..Camera::default()
         };
-        cam.target_entered(0.0, 1.75);
+        cam.target_entered(0.0, FIXTURE_TALL);
         assert_eq!(cam.party_z, FIXTURE_PARTY_Z);
         cam.tactical_view = true;
-        cam.target_entered(0.0, 1.75);
+        cam.target_entered(0.0, FIXTURE_TALL);
         assert_eq!(cam.party_z, None);
     }
 
