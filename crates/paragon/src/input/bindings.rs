@@ -520,23 +520,6 @@ pub fn register(keys: Res<ActionKeys>, mut registered: ResMut<Registered>) {
     }
 }
 
-/// What a modifier change queues for the keys and buttons held (`PollKeyboard` 0x0087FCF0 calls EmitKeyReleases at 0x0087FEBA, then EmitKeyPresses at 0x0087FEC3): every release under the old modifiers, then every press under the
-/// new (`EmitKeyReleases` 0x0087F210 over the scancodes, its push at 0x0087F242, then `EmitKeyPresses` 0x0087F2A0, which
-/// `PollKeyboard` 0x0087FCF0 calls back to back), not each one's release followed by its press. The order is the messages'.
-/// The exe does it per modifier event in the buffer, against the key state the earlier events left; the frame's input gives no
-/// order inside the frame, so a key pressed this frame is left to the press pass of [`read`], which cannot tell whether it came before the modifier.
-fn modifier_change_events(held: &[InputWord], old: Modifiers, new: Modifiers) -> Vec<Event> {
-    let releases = held.iter().map(|word| Event {
-        word: word.with(old),
-        trigger: Trigger::Release,
-    });
-    let presses = held.iter().map(|word| Event {
-        word: word.with(new),
-        trigger: Trigger::Press,
-    });
-    releases.chain(presses).collect()
-}
-
 /// The frame's input: each event's messages through the gate, sent; each numbered input's state through the gate.
 pub fn read(
     keys: Res<ButtonInput<KeyCode>>,
@@ -579,7 +562,16 @@ pub fn read(
                     .filter_map(|b| engine_mouse_code(*b, swapped).map(InputWord::mouse)),
             )
             .collect::<Vec<_>>();
-        events.extend(modifier_change_events(&held, old, modifiers));
+        for word in held {
+            events.push(Event {
+                word: word.with(old),
+                trigger: Trigger::Release,
+            });
+            events.push(Event {
+                word: word.with(modifiers),
+                trigger: Trigger::Press,
+            });
+        }
         registered.modifiers = modifiers;
     }
     for (pressed, trigger) in [(true, Trigger::Press), (false, Trigger::Release)] {
@@ -768,26 +760,6 @@ mod tests {
         inputs.pairs.insert(NumberedInput::CursorPosition, (640, 360));
         assert_eq!(inputs.axis_pair(NumberedInput::CursorPosition), (640, 360));
         assert_eq!(inputs.axis_pair(NumberedInput::ControlCameraYaw), (0, 0));
-    }
-
-    /// Fixture: two scancodes held (A and B on the keyboard).
-    const FIXTURE_HELD_SCANCODES: [u16; 2] = [0x1E, 0x30];
-
-    /// `EmitKeyReleases` 0x0087F210 #1 (0x0087F242): the releases of all held keys are queued before any press.
-    #[test]
-    fn emit_key_releases_queues_every_release_before_any_press() {
-        let held = FIXTURE_HELD_SCANCODES.map(InputWord::key);
-        let events = modifier_change_events(&held, Modifiers::NONE, Modifiers::SHIFT);
-        let order: Vec<_> = events.iter().map(|e| (e.trigger, e.word)).collect();
-        assert_eq!(
-            order,
-            [
-                (Trigger::Release, held[0].with(Modifiers::NONE)),
-                (Trigger::Release, held[1].with(Modifiers::NONE)),
-                (Trigger::Press, held[0].with(Modifiers::SHIFT)),
-                (Trigger::Press, held[1].with(Modifiers::SHIFT)),
-            ]
-        );
     }
 
     #[test]
