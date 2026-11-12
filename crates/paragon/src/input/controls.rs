@@ -724,7 +724,7 @@ fn cursor_pick_traced(
             w,
             |c| body_size(install, c),
             |e| scene.body_capsules(e),
-            |e| scene.is_faded_object(e),
+            |e| scene.is_faded_object(e), // CALL 0x006c37a0 at 0x0070ebf4
             ray,
             controlled,
             creatures.iter(),
