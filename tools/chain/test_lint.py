@@ -110,11 +110,36 @@ class TestRegion(unittest.TestCase):
 
     def test_code_after_a_test_module_is_linted(self):
         src = "#[cfg(test)]\nmod tests {\n    fn t() -> u16 { 82 }\n}\n\npub fn f(c: u16) -> bool {\n    c == 82\n}"
-        self.assertEqual(self.kinds_in(src), [(7, "NUMBER")])
+        self.assertEqual(self.kinds_in(src), [(3, "NUMBER"), (7, "NUMBER")])
 
     def test_code_below_a_test_only_item_is_linted(self):
         src = "#[cfg(test)]\nfn helper() -> u16 { 82 }\n\npub fn f(c: u16) -> bool {\n    c == 82\n}"
-        self.assertEqual(self.kinds_in(src), [(5, "NUMBER")])
+        self.assertEqual(self.kinds_in(src), [(2, "NUMBER"), (5, "NUMBER")])
+
+
+    def test_a_bare_number_in_a_test_is_flagged(self):
+        src = "#[test]\nfn t() {\n    assert_eq!(call(647), 6);\n}"
+        self.assertEqual(self.kinds_in(src), [(3, "NUMBER")])
+
+    def test_a_test_with_no_bare_number_passes(self):
+        src = "#[test]\nfn t() {\n    assert_eq!(call(LOAD_CUTSCENE), 0);\n}"
+        self.assertEqual(self.kinds_in(src), [])
+
+    def test_the_flag_names_the_source_constant_holding_the_value(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "crates", "x", "src"))
+            with open(os.path.join(d, "crates", "x", "src", "lib.rs"), "w", encoding="utf-8", newline="\n") as f:
+                f.write("pub const LOAD_CUTSCENE: u16 = 647;\n#[test]\nfn t() {\n    call(647);\n}\n")
+            diff = ("diff --git a/crates/x/src/lib.rs b/crates/x/src/lib.rs\n--- a/crates/x/src/lib.rs\n"
+                    "+++ b/crates/x/src/lib.rs\n@@ -0,0 +1,4 @@\n+#[test]\n+fn t() {\n+    call(647);\n+}\n")
+            p = os.path.join(d, "p.diff")
+            with open(p, "w", encoding="utf-8", newline="\n") as f:
+                f.write(diff)
+            lint._named = None
+            flags = lint.lint(p, tree=d, ghidra=False)
+            lint._named = None
+        self.assertEqual([k for _, _, k, _ in flags], ["NUMBER"])
+        self.assertIn("LOAD_CUTSCENE", flags[0][3])
 
 
 if __name__ == "__main__":

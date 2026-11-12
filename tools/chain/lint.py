@@ -21,7 +21,9 @@ Flags, on added lines of .rs files:
   with a literal value: the game reads those from data, whatever address is cited above. A table's id (TABLE_X) is
   the exe's own immediate and is not flagged, nor is "ARROW" a row.
 Build scripts (build.rs) and tools/ are not ported code and are not judged at all.
-Test code (#[cfg(test)] modules, tests.rs, tests/) is skipped for NUMBER and TABLE, not for GUESS. Each flag prints
+Test code (#[cfg(test)] modules, tests.rs, tests/) is judged for NUMBER and GUESS as code is (a test uses the source's
+named values, never bare ones: the user, 2026-11-11), and skipped for TABLE. A NUMBER flag names the source's constant
+holding the value when one does (a `const` in crates/*/src outside test files). Each flag prints
 file:line, the kind and the line. The lint cannot prove a port right; it catches the known shortcuts.
 """
 import os
@@ -101,6 +103,41 @@ def test_region(tree, f):
     import check_readings
     lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
     return {i + 1 for i in check_readings.test_lines(lines)}
+
+
+SOURCE_CONST = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?const\s+([A-Z][A-Z0-9_]*)\s*:\s*[\w<>&\[\]' ]+=\s*(-?[\d_]+(?:\.[\d_]+)?)(?:_?[fiu](?:8|16|32|64|size))?\s*;")
+_named = None
+
+
+def source_names(lit, tree=None):
+    """The source's constants whose value is the literal's (const NAME: T = value; in crates/*/src, test files left out),
+    so a flag in a test says what to use. Read once from the checkout the lint runs in (or the tree it is given)."""
+    global _named
+    if _named is None:
+        _named = {}
+        root = os.path.join(tree or os.path.dirname(os.path.dirname(HERE)), "crates")
+        for d, _, fs in os.walk(root):
+            dd = d.replace("\\", "/")
+            if "/src" not in dd or "/tests" in dd:
+                continue
+            for fn in fs:
+                if not fn.endswith(".rs") or fn == "tests.rs":
+                    continue
+                try:
+                    lines = open(os.path.join(d, fn), encoding="utf-8").read().splitlines()
+                except OSError:
+                    continue
+                for ln in lines:
+                    m = SOURCE_CONST.match(ln)
+                    if m:
+                        try:
+                            _named.setdefault(value(m.group(2)), []).append(m.group(1))
+                        except ValueError:
+                            pass
+    try:
+        return _named.get(value(lit), [])
+    except ValueError:
+        return []
 
 
 def value(lit):
@@ -461,10 +498,8 @@ def lint(patch, all_lines=False, tree=None, ghidra=True):
                 flags.append((f, n, "INFERRED", t.strip() + "   <- " + INFER_HINT))
             if any(m != "inferred" for m in marks):
                 flags.append((f, n, "GUESS", t.strip() + "   <- " + GUESS_HINT))
-        if it["test"]:
-            continue
         first = it["lines"][0][2].split("//")[0]
-        if TABLE.search(first):
+        if not it["test"] and TABLE.search(first):
             flags.append((f, it["first"], "TABLE", it["lines"][0][2].strip()))
         bad = []
         for n, t in added:
@@ -483,7 +518,9 @@ def lint(patch, all_lines=False, tree=None, ghidra=True):
         if CONST_DEF.match(first) and len({lit for _, lit in bad}) == 1 and named_source(context, value(bad[0][1]), addrs):
             continue  # a named constant whose doc gives its source (the user: name the numbers, no magic numbers)
         if not addrs:
-            flags.append((f, n0, "NUMBER", text0))
+            names = sorted(set(sum((source_names(lit, tree) for _, lit in bad), [])))
+            hint = "   <- the source names it: " + ", ".join(names[:6]) if it["test"] and names else ""
+            flags.append((f, n0, "NUMBER", text0 + hint))
             continue
         held = consts.get(addrs)
         if held is None:
