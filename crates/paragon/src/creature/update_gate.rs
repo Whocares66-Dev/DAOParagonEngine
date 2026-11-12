@@ -48,10 +48,12 @@ impl Plugin for UpdateGatePlugin {
     fn build(&self, app: &mut App) {
         // The client pass reads the rooms' darkness before the area's update of them (`ClientAIMaster::Update` precedes
         // `World_Update`, whose area update runs `RoomsSeen`, 0x0068AF30).
-        app.init_resource::<ClientAiMaster>().add_systems(
-            Update,
-            gate.in_set(UpdateGateSet).before(crate::world::rooms::update_rooms),
-        );
+        app.init_resource::<ClientAiMaster>()
+            .add_systems(Startup, start_world_timer)
+            .add_systems(
+                Update,
+                gate.in_set(UpdateGateSet).before(crate::world::rooms::update_rooms),
+            );
     }
 }
 
@@ -68,6 +70,39 @@ pub struct UpdateGateSet;
 #[derive(Resource, Default)]
 pub struct ClientAiMaster {
     timer: paragon_core::ObjectTimer,
+}
+
+/// The client app's world timer made at its start (`EC::WorldTimer::WorldTimer` 0x00A35F30): the new-game date less the
+/// machine's `Clock::Microseconds` then, so the main menu's world time, and the gap a load from it gives, are vanilla's.
+fn start_world_timer(mut world: ResMut<ScriptWorld>) {
+    world.0.start_timer_at_clock(clock_microseconds());
+}
+
+/// `Clock::Microseconds` (0x004BFFF0) as `EngineServices::GetMicroseconds` (0x004BFF40) reads it: `QueryPerformanceCounter`
+/// times 1,000,000 over `QueryPerformanceFrequency`, 0 where either call fails. The counter runs from Windows' start.
+fn clock_microseconds() -> i64 {
+    /// The microseconds in a second the counter is scaled by (0x004BFF40).
+    const US_PER_SECOND: i128 = 1_000_000;
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn QueryPerformanceCounter(count: *mut i64) -> i32;
+            fn QueryPerformanceFrequency(frequency: *mut i64) -> i32;
+        }
+        let (mut count, mut frequency) = (0i64, 0i64);
+        // SAFETY: each call writes one i64 through a pointer to a local that outlives it.
+        let ok = unsafe { QueryPerformanceCounter(&mut count) != 0 && QueryPerformanceFrequency(&mut frequency) != 0 };
+        if !ok || frequency == 0 {
+            return 0;
+        }
+        (i128::from(count) * US_PER_SECOND / i128::from(frequency)) as i64
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = US_PER_SECOND;
+        0
+    }
 }
 
 /// A creature's `+0xD00` and this frame's answer.
