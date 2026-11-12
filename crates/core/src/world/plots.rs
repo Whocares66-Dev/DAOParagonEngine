@@ -111,7 +111,7 @@ fn set_stored_flag(words: &mut [u32; 4], flag: i32, value: bool) {
 }
 
 /// `Plots::IsPlotGroupType` (0x0075BCA0): a plot of this entry type is a journal group (`CMP dword ptr [ESP+0x4],0xe`).
-pub(crate) const PLOT_GROUP_TYPE: i32 = 14;
+pub const PLOT_GROUP_TYPE: i32 = 14;
 
 /// `Journal::ReadFromSave` (0x006F7290) for the quest lists, each saved entry replayed through the journal's own rules rather than
 /// copied: the active list's (0x4079) through `UpdateEntry` (a name already listed takes the text, else the entry is filed,

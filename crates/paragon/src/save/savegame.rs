@@ -900,7 +900,7 @@ pub fn world_from_save(
     };
     // The GROU list (0x408D) first: each group added (`AddPlotGroup` 0x006F1DF0, a name already there kept) and given its Priority,
     // open-in-current and open-in-completed values (`Journal::ReadFromSave` 0x006F73B0 on). `g_plotGroupLastId` (0x00C04410), which
-    // the same loop sets to the highest priority saved, is read by `PlotGroup::PlotGroup`, not read here.
+    // the same loop raises to the highest priority saved, is kept by nothing here (`PlotGroup::PlotGroup` is its reader).
     for g in &save.campaign.journal_groups {
         let group = world.journal.add_plot_group(&g.resref); // 0x006F73B0
         group.priority = Some(g.priority);
@@ -2079,10 +2079,14 @@ mod tests {
     /// ignored (the `JZ` at 0x0074A965).
     #[test]
     fn the_original_appearance_is_derived_from_the_race_when_the_save_has_none() {
-        /// Fixture: a race, its table's appearance, and a type.
+        /// Fixture: a race.
         const RACE: i32 = 3;
+        /// Fixture: the races table's appearance for it.
         const RACE_APPEARANCE: i32 = 40;
+        /// Fixture: the saved appearance type.
         const TYPE: i32 = 9;
+        /// Fixture: a saved original type.
+        const SAVED_ORIGINAL: i32 = 5;
         struct Races;
         impl paragon_core::Data for Races {
             fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
@@ -2115,7 +2119,7 @@ mod tests {
         assert_eq!(load(RACE, None), Some(RACE_APPEARANCE));
         assert_eq!(load(0, None), Some(TYPE));
         assert_eq!(load(RACE, Some(0)), Some(RACE_APPEARANCE));
-        assert_eq!(load(RACE, Some(3)), Some(3));
+        assert_eq!(load(RACE, Some(SAVED_ORIGINAL)), Some(SAVED_ORIGINAL));
     }
 
     #[test]

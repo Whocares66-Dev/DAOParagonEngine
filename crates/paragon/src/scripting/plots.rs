@@ -161,7 +161,7 @@ pub(crate) fn fill_journal(world: &mut paragon_core::World, install: &daolib_sys
     for p in all(install) {
         if types.contains(&p.entry_type) {
             codex.add_codex_entry(p.entry_type, &p.resref, p.name);
-        } else if p.entry_type == 14 {
+        } else if p.entry_type == paragon_core::PLOT_GROUP_TYPE {
             journal.add_plot_group(&p.resref);
         }
     }

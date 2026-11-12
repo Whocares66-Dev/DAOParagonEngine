@@ -3678,10 +3678,13 @@ pub(crate) mod tests {
         const SIDE: f32 = 20.0;
         /// Fixture: no penalty.
         const NONE: f32 = 0.0;
-        /// Fixture: the entrance cell, a cell beside it, and a cell far from any blocked one.
+        /// Fixture: the entrance cell.
         const ENTRANCE: (i32, i32) = (12, 12);
+        /// Fixture: a cell beside the entrance.
         const NEXT_TO: (i32, i32) = (12, 13);
+        /// Fixture: a cell far from any blocked one.
         const FAR: (i32, i32) = (5, 5);
+
         assert_eq!(g.coarse_penalty(ENTRANCE, SIDE, narrow, true), NONE);
         assert_eq!(g.coarse_penalty(ENTRANCE, SIDE, wide, true), SIDE);
         // The entrance cell itself kind 8 costs both; a cell with no blocked neighbour costs neither.

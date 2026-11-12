@@ -316,6 +316,7 @@ pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFO
 pub use world::placement::{
     Contact, Controller, Disc, Placed, RAY_LIFT, SafeProbe, SafeSearch, segment_clear_of_creatures,
 };
+pub use world::plots::PLOT_GROUP_TYPE;
 pub use world::plots::read_from_save as read_journal_from_save;
 pub use world::plots::stored as plot_stored;
 pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT, root_plot_of};
