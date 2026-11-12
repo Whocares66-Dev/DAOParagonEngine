@@ -263,8 +263,8 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
             turn,
             bodies: entities.clone(),
         });
-        if turn.twitch_in_ambient() {
-            // CALL 0x006BE6D2
+        let twitch_first = turn.twitch_in_ambient(); // CALL 0x006BE6D2
+        if twitch_first {
             run_timed(world, id, "twitch", CreatureTwitch);
         }
         // V8c to V8f: the effects, the decay, perception and the statue block to its rings.
@@ -303,8 +303,8 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
         if turn.statue_block {
             run_timed(world, id, "statue", CreatureStatue);
         }
-        if turn.twitch_in_statue_block() {
-            // CALL 0x006BE884
+        let twitch_second = turn.twitch_in_statue_block(); // CALL 0x006BE884
+        if twitch_second {
             run_timed(world, id, "twitch", CreatureTwitch);
         }
         core.get_mut(world)

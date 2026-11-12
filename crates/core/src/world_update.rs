@@ -291,8 +291,8 @@ pub fn update_creatures(
             .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
         {
             // `CCCreature::Update` returns at its head (0x006BE4D9-0x006BE51C): none of it runs, its step included.
-            let Some(turn) = ambient_part(f, &frame, id, &mut done) else {
-                // CALL 0x0064B169
+            let turn = ambient_part(f, &frame, id, &mut done); // CALL 0x0064B169
+            let Some(turn) = turn else {
                 continue;
             };
             statue_block(f, &frame, turn, host);

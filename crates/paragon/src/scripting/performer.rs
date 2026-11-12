@@ -2163,8 +2163,8 @@ pub(super) fn fetch_clips(
     // whether or not it has a command of its own: this step, the actor's, readies the partner's rows, found by its id among
     // the frame's bodies.
     let rows = InstallData::new(&install.0, None);
-    if let Some((partner, owed)) = paragon_core::interact::partner_rows(&world.0, pass.id, &rows) {
-        // CALL 0x007A7206
+    let partner = paragon_core::interact::partner_rows(&world.0, pass.id, &rows); // CALL 0x007A7206
+    if let Some((partner, owed)) = partner {
         for &entity in pass.bodies.get(&partner).into_iter().flatten() {
             let Ok((_, mut performer, graph, rest, tree)) = creatures.get_mut(entity) else {
                 continue;
