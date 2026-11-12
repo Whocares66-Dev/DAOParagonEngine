@@ -161,6 +161,10 @@ def same(v, c):
 
 
 CONST_DEF = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?(const|static)\s+[A-Z][A-Z0-9_]*\s*:")
+# A test's own chosen value (a geometry, a tolerance, an arbitrary id) has no source in the game: it says so in its doc.
+FIXTURE = re.compile(r"^\s*///\s*Fixture:\s*\S")
+# The most source names a test NUMBER's hint lists; more share the value than that, and the list is noise.
+HINT_NAMES = 3
 _COMMANDS = None
 
 
@@ -517,9 +521,14 @@ def lint(patch, all_lines=False, tree=None, ghidra=True):
         n0, text0 = bad[0][0], dict((n, t) for n, _, t in it["lines"])[bad[0][0]].strip()
         if CONST_DEF.match(first) and len({lit for _, lit in bad}) == 1 and named_source(context, value(bad[0][1]), addrs):
             continue  # a named constant whose doc gives its source (the user: name the numbers, no magic numbers)
+        if it["test"] and CONST_DEF.match(first) and any(FIXTURE.match(c) for c in it["above"]):
+            continue  # a test's own value, said to be one: a const whose doc begins "Fixture:" (no source in the game)
         if not addrs:
             names = sorted(set(sum((source_names(lit, tree) for _, lit in bad), [])))
-            hint = "   <- the source names it: " + ", ".join(names[:6]) if it["test"] and names else ""
+            # The source's names for the value, only where few share it: for 2 or 1000 a list of every constant is noise.
+            hint = ("   <- the source names it: " + ", ".join(names)
+                    if it["test"] and 0 < len(names) <= HINT_NAMES else
+                    "   <- in a test: the source's constant, or a const whose doc begins \"Fixture:\"" if it["test"] else "")
             flags.append((f, n0, "NUMBER", text0 + hint))
             continue
         held = consts.get(addrs)

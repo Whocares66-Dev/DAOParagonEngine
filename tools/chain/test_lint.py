@@ -141,6 +141,16 @@ class TestRegion(unittest.TestCase):
         self.assertEqual([k for _, _, k, _ in flags], ["NUMBER"])
         self.assertIn("LOAD_CUTSCENE", flags[0][3])
 
+    def test_a_fixture_const_in_a_test_passes_and_says_it_is_one(self):
+        named = "#[cfg(test)]\nmod tests {\n    /// Fixture: the reach a test stands the target at, in metres.\n    const FAR: f32 = 1.5;\n}"
+        self.assertEqual(self.kinds_in(named), [])
+        unnamed = "#[cfg(test)]\nmod tests {\n    /// The reach a test stands the target at.\n    const FAR: f32 = 1.5;\n}"
+        self.assertEqual(self.kinds_in(unnamed), [(4, "NUMBER")], "a fixture says it is one")
+
+    def test_a_fixture_marker_outside_tests_is_no_source(self):
+        src = "/// Fixture: the reach.\npub const FAR: f32 = 1.5;"
+        self.assertEqual(self.kinds_in(src), [(2, "NUMBER")], "game code needs the game's source")
+
 
 if __name__ == "__main__":
     unittest.main()
