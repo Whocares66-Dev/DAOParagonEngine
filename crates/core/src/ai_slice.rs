@@ -1012,6 +1012,45 @@ mod tests {
         assert_eq!(w.get(ids[2]).unwrap().state.get("ai_level"), Some(&2));
     }
 
+    /// `LevelList::AddUnique` (0x0064B2B0), reached through `SetAILevel` (0x0064B400): an object not in the level's list
+    /// (`VectorIndexOf` 0x0063C4B0 gives -1) is `push_back`ed, after those already there, in their order.
+    #[test]
+    fn level_list_add_unique_appends_an_object_not_listed() {
+        let mut w = crate::world::World::default();
+        let ids = unlevelled(&mut w, 3);
+        crate::party::set_ai_level(&mut w, ids[0], 1);
+        crate::party::set_ai_level(&mut w, ids[1], 1);
+        assert_eq!(w.slice.list(1), &[ids[0], ids[1]]);
+        crate::party::set_ai_level(&mut w, ids[2], 1);
+        assert_eq!(w.slice.list(1), &[ids[0], ids[1], ids[2]]);
+    }
+
+    /// An object `VectorIndexOf` (0x0063C4B0) finds in the list is not pushed again (`JNZ 0x0064B2CE`): the list keeps its
+    /// length and order, the object its place.
+    #[test]
+    fn level_list_add_unique_leaves_the_list_for_an_object_already_in_it() {
+        let mut w = crate::world::World::default();
+        let ids = unlevelled(&mut w, 3);
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+        // `a` holds no level (so `ClearAILevel` takes it from no list) yet is listed at level 2.
+        w.slice.lists[2] = vec![b, a, c];
+        crate::party::set_ai_level(&mut w, a, 2);
+        assert_eq!(w.slice.list(2), &[b, a, c]);
+    }
+
+    /// `AddUnique` answers 1 whether it appended or not (0x0064B2CE), so `SetAILevel` (`TEST EBX, EBX` 0x0064B458) always
+    /// stores the new level through slot 0x150: an object already listed still holds the level.
+    #[test]
+    fn level_list_add_unique_lets_the_level_be_stored_for_an_object_already_listed() {
+        let mut w = crate::world::World::default();
+        let ids = unlevelled(&mut w, 2);
+        let (a, b) = (ids[0], ids[1]);
+        w.slice.lists[2] = vec![a, b];
+        crate::party::set_ai_level(&mut w, a, 2);
+        assert_eq!(w.get(a).unwrap().state.get("ai_level"), Some(&2));
+        assert_eq!(w.slice.list(2), &[a, b]);
+    }
+
     /// The `ObjectTimer` is the world time since the creature's own last update (0x006FA1D0), whatever kept the update from
     /// running: a creature that left the AI levels for a while is handed all of it at its next update; an inactive one none
     /// of its inactive time (`SetActive` sets the timer again as it is reactivated), and is passed by (0x0064B12F).
