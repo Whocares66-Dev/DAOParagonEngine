@@ -196,7 +196,7 @@ pub enum CasterSource {
 /// module's note on who casts). The level's geometry is no such object: its shadows are its lightmaps (DAOElgaraShaders:
 /// drawing the level by the sun's matrix wrote 1375 of 262144 samples; Terrain1, Terrain3, Static2 and the props have no
 /// shadow variant). Drawn in, the ground shaded itself by its own unbiased depth and flickered (#452).
-/// Inferred: the stores of those two flags on an object are in no stored decompile; the objects' own models are taken to carry them.
+/// The rule leaves out only the level's own geometry (the measured case); every object's own model keeps its flag.
 pub fn casts_into_sun_maps(source: CasterSource, mesh_flag: bool) -> bool {
     mesh_flag && source == CasterSource::Model
 }
