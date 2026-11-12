@@ -238,6 +238,7 @@ pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::light::DynShadow> {
 fn steer_sun(
     lights: Option<Res<crate::world::level::LevelLights>>,
     script: Option<Res<crate::scripting::ScriptWorld>>,
+    cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     creatures: Query<(&Transform, &crate::scripting::ScriptObject)>,
     mut manager: ResMut<LightManager>,
     mut suns: Query<(&mut VanillaSun, &mut Transform), Without<crate::scripting::ScriptObject>>,
@@ -254,8 +255,13 @@ fn steer_sun(
     };
     let at = at.translation;
     manager.0.set_player_position([at.x, at.y, at.z, 1.0]);
+    let camera = cutscenes
+        .as_ref()
+        .and_then(|c| c.playing.as_ref())
+        .and_then(|p| p.camera)
+        .map(|(eye, _, _)| eye);
     let focus = ground
-        .room_at(at.to_array())
+        .room_at(focus_place(at, camera).to_array())
         .and_then(|room| lights.shadow_rooms.get(&room).copied());
     manager
         .0
@@ -268,6 +274,13 @@ fn steer_sun(
             *transform = Transform::default().looking_to(going.normalize_or(Vec3::NEG_Z), Vec3::Z);
         }
     }
+}
+
+/// The place whose room is the scene's focus: the controlled creature's, and while a cut runs the camera rig's
+/// (`GameModeCutscene::Update` 0x00692C60 compares the scene's focus with `CCArea::RoomAt` of the rig's place, rig +0x70, at
+/// 0x00692CCD and sets it where they differ, every update the cut is running).
+fn focus_place(creature: Vec3, cutscene_camera: Option<Vec3>) -> Vec3 {
+    cutscene_camera.unwrap_or(creature)
 }
 
 /// The sun that casts the vanilla path's shadows, its light going along `direction` (the game's axes).
@@ -601,6 +614,16 @@ fn fit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `GameModeCutscene::Update` (0x00692C60, 0x00692CCD): a running cut's focus room is the camera rig's place's, not the
+    /// controlled creature's.
+    #[test]
+    fn the_focus_follows_the_cuts_camera_rig() {
+        let creature = Vec3::new(1.0, 2.0, 3.0);
+        let eye = Vec3::new(40.0, 50.0, 60.0);
+        assert_eq!(focus_place(creature, None), creature);
+        assert_eq!(focus_place(creature, Some(eye)), eye);
+    }
 
     #[test]
     fn the_levels_geometry_never_casts_into_the_sun_maps() {

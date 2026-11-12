@@ -58,6 +58,26 @@ fn gad_length_ms(gad: &Gad) -> i32 {
     (gad.length() * MS_PER_SECOND) as i32
 }
 
+/// The yaw (degrees) at or under which a clip does not turn: the float at 0x00B58C98 `HasGobYaw` compares against (0x00A3953A).
+const GOB_YAW_EPSILON: f32 = 1e-6;
+
+/// `AnimClip::HasGobYaw` (0x00A394F0, from `UpdateMovement` 0x006BBA83): the yaw (degrees, `Quaternion::Yaw` 0x004EE310, called
+/// at 0x00A39528) of the absolute gob rotation sampled at the clip's length in ms (`GetLengthMs` 0x00A38ED0, `GetGobRotation`
+/// 0x00A38F70 at 0x00A3951A), with no first-key turn taken off, is above [`GOB_YAW_EPSILON`] in absolute value; false where
+/// there is no rotation track or no key (0x00A39521).
+fn has_gob_yaw(gad: &Gad) -> bool {
+    let at_length = paragon_core::movement::ms_seconds(gad_length_ms(gad));
+    gad.orientation_at(at_length).is_some_and(|q| rotation_turns(q))
+}
+
+/// The comparison of `HasGobYaw` on a sampled rotation (x, y, z, w): its yaw's absolute value above the epsilon (0x00A39540).
+fn rotation_turns(q: [f32; 4]) -> bool {
+    paragon_core::animation::quat::Quat::from_xyzw(q[0], q[1], q[2], q[3])
+        .yaw()
+        .abs()
+        > GOB_YAW_EPSILON
+}
+
 /// The double at 0x00AEBC00 that the clip's length is multiplied by (at 0x006A327D in `ApplyRootMotion`).
 const MS_PER_SECOND: f32 = 1000.0;
 
@@ -116,9 +136,7 @@ impl RootMotion {
     /// The clip's root motion from the creature's place and facing now, scaled by the controller's translation and yaw
     /// scales, its time running at the clip's play rate.
     pub fn start(gad: Arc<Gad>, from: Vec3, facing: f32, translation_scale: f32, yaw_scale: f32, rate: f32) -> Self {
-        // HasGobYaw (0x00A394F0, from UpdateMovement 0x006BBA83): the yaw (degrees, Quaternion::Yaw 0x004EE310) of the clip's
-        // rotation at its length (GetGobRotation 0x00A38F70) is above 1e-6 (0x00B58C98) in absolute value.
-        let turns = gad.yaw_degrees().abs() > 1e-6;
+        let turns = has_gob_yaw(&gad);
         Self {
             gad: Some(gad),
             clip_row: None,
@@ -573,6 +591,19 @@ fn apply_sync(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `HasGobYaw` (0x00A394F0): a rotation sampled at the clip's length that is not a yaw (identity, or a pitch alone) is no turn;
+    /// a quarter turn about z is one, whatever the first key was.
+    #[test]
+    fn has_gob_yaw_tests_the_absolute_rotation_at_the_length() {
+        let half = std::f32::consts::FRAC_PI_4.sin_cos();
+        assert!(!rotation_turns([0.0, 0.0, 0.0, 1.0]));
+        assert!(
+            !rotation_turns([half.0, 0.0, 0.0, half.1]),
+            "a pitch about x is not a yaw"
+        );
+        assert!(rotation_turns([0.0, 0.0, half.0, half.1]));
+    }
 
     /// The walk's stop to the pause, from the install: 0.813 m over 1.033 s, no turn; played from (10, 0) facing -x
     /// (a quarter turn), halfway it is partway along -x, at the end ~0.81 m out.

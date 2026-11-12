@@ -274,6 +274,11 @@ pub(crate) fn drive_leader(
         }
         return;
     }
+    // `GameModeExplore::Update` runs `UpdatePlayerSteering` only where `CClientExoApp` byte +0x100 is 0 (the test at 0x0071314E,
+    // the jump at 0x00713155): that byte is `SetWorldClocksStopped`'s (0x005D5540), set by a script cutscene's enter and by a pause.
+    if world.0.world_held() {
+        return;
+    }
     // The explore mode updates no steering in a pause; the game going on again, `StopIfNoInput` (0x00763C90).
     let paused = clock.is_paused();
     if paused {

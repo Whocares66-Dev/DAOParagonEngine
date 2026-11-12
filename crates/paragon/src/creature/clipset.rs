@@ -92,6 +92,15 @@ impl ClipSet {
         Self::default()
     }
 
+    /// `AnimBase::SetWeight` (0x00A605E0) with weight 0 lets go the sounds a clip's events kept (`ReleaseClipAttachments` 0x00A603C0,
+    /// the call at 0x00A60675), but only where the weight read back after the set (the tree's slot 0x54, 0x00A60658) is not 0
+    /// (the jump at 0x00A60665): a clip already out of weight keeps its sounds. `weight` is the clip's weight as the fade starts.
+    fn release_if_weighed(&mut self, node: AnimationNodeIndex, weight: f32) {
+        if weight != 0.0 {
+            self.released.push(node);
+        }
+    }
+
     /// Plays `node` as the main clip, fading out the one before it over `blend` (zero: at once). It does not loop
     /// unless the caller asks; what was asked of [`ClipSet::then`] for the clip before is let go.
     pub fn play<'p>(
@@ -123,8 +132,7 @@ impl ClipSet {
                 .or_insert_with(|| WeightTween::at(weight))
                 .set_linear(0.0, blend);
             self.releasing.push(old);
-            // `AnimBase::SetWeight` 0x00A605E0 with weight 0 lets go the sounds a clip's events kept (0x00A603C0).
-            self.released.push(old);
+            self.release_if_weighed(old, weight);
         }
         self.releasing.retain(|&n| n != node);
         self.tweens
@@ -257,7 +265,7 @@ impl ClipSet {
             .or_insert_with(|| WeightTween::at(weight))
             .set_linear(0.0, blend);
         self.releasing.push(node);
-        self.released.push(node);
+        self.release_if_weighed(node, weight);
     }
 
     /// Whether a clip is being let go: faded out by a play after it, its weight on its way to 0 (it is stopped when out).
@@ -424,6 +432,22 @@ mod tests {
         assert!(!set.is_releasing(a));
         set.play(&mut player, b, Duration::from_secs(1)).repeat();
         assert!(set.is_releasing(a) && !set.is_releasing(b));
+    }
+
+    /// `AnimBase::SetWeight` (0x00A605E0, the jump at 0x00A60665): a clip let go while it has weight lets go its sounds; one already
+    /// out of weight (the weight read back is 0) does not.
+    #[test]
+    fn set_weight_releases_the_sounds_only_of_a_clip_with_weight() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, a, Duration::ZERO).repeat();
+        set.play(&mut player, b, Duration::from_secs(1)).repeat();
+        assert_eq!(set.take_released(), [a]);
+        set.play(&mut player, a, Duration::ZERO).repeat();
+        set.take_released();
+        player.animation_mut(a).unwrap().set_weight(0.0);
+        set.play(&mut player, b, Duration::from_secs(1)).repeat();
+        assert!(set.take_released().is_empty(), "no weight, no release");
     }
 
     /// A clip played beside the main one and let go fades out over the blend and is stopped when out, as a play lets the clip
