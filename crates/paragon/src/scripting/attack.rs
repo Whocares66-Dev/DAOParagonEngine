@@ -333,7 +333,7 @@ impl Attacking<'_> {
             {
                 s.steps.remove(0);
                 if let Some(&(node, _)) = body.performer.clips.get(&row) {
-                    let active = body.transitions.play(body.player, node, blend);
+                    let active = body.transitions.play(body.player, row, node, blend);
                     if repeat {
                         active.repeat();
                     }
@@ -646,7 +646,7 @@ impl Attacking<'_> {
                         }
                     {
                         body.transitions
-                            .play(body.player, walk, MOVE_BLEND)
+                            .play_movement(body.player, walk, MOVE_BLEND)
                             .repeat()
                             .set_speed(rate);
                     }
@@ -876,7 +876,7 @@ impl Attacking<'_> {
             ))
         };
         // Sub-action 37's play at its default rate (int 7 unset: 2.5, `PlayAnimation` 0x007A4390), the commands' `BLEND`.
-        body.transitions.play(body.player, node, BLEND);
+        body.transitions.play(body.player, turn.clip, node, BLEND);
         self.motions.push(MotionAsk::Placed {
             object,
             row: turn.clip,
@@ -955,8 +955,8 @@ impl Attacking<'_> {
         let fade = Duration::from_secs_f32(timing.fade);
         let pause = body.performer.pause;
         match clip {
-            Some((node, _)) => _ = body.transitions.play(body.player, node, fade).set_speed(speed),
-            None => _ = body.transitions.play(body.player, pause, BLEND).repeat(),
+            Some((node, _)) => _ = body.transitions.play(body.player, row, node, fade).set_speed(speed),
+            None => _ = body.transitions.play(body.player, PAUSE_ROW, pause, BLEND).repeat(),
         }
         // The lunge, after the play (0x007A8A8E), only for a swing of some time (0x007A8A88 `JLE` past it): to the attacker's
         // ring place, at the space 0.0.
@@ -1225,8 +1225,13 @@ impl Attacking<'_> {
             });
         let pause = body.performer.pause;
         match aim {
-            Some((node, _)) => _ = body.transitions.play(body.player, node, BLEND).set_speed(aim_speed),
-            None => _ = body.transitions.play(body.player, pause, BLEND).repeat(),
+            Some((node, _)) => {
+                _ = body
+                    .transitions
+                    .play(body.player, AIM, node, BLEND)
+                    .set_speed(aim_speed)
+            }
+            None => _ = body.transitions.play(body.player, PAUSE_ROW, pause, BLEND).repeat(),
         }
         let results: Vec<i32> = swing.hands.iter().map(|h| h.result).collect();
         self.say(format!(
@@ -1293,7 +1298,7 @@ impl Body<'_> {
         self.walker.stop_movement(!self.walker.driven);
         if self.walker.motion == crate::movement::transition::Motion::Idle {
             let pause = self.performer.pause;
-            self.transitions.play(self.player, pause, BLEND).repeat();
+            self.transitions.play(self.player, PAUSE_ROW, pause, BLEND).repeat();
         }
     }
 
@@ -1302,18 +1307,17 @@ impl Body<'_> {
     fn stand_blended(&mut self, row: i32) {
         self.walker.path.clear();
         self.walker.next = 0;
-        let (node, length) = self
+        let (row, (node, length)) = self
             .performer
             .clips
             .get(&row)
-            .copied()
-            .unwrap_or((self.performer.pause, 0.0));
+            .map_or((PAUSE_ROW, (self.performer.pause, 0.0)), |&clip| (row, clip));
         let blend = if length > 0.0 {
             Duration::from_secs_f32(length * 0.2)
         } else {
             BLEND
         };
-        self.transitions.play(self.player, node, blend).repeat();
+        self.transitions.play(self.player, row, node, blend).repeat();
     }
 }
 

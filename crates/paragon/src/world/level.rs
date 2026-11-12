@@ -4850,8 +4850,19 @@ fn keep_through_redress(
         e.remove::<crate::creature::root_motion::RootMotion>();
     }
     let mut player = AnimationPlayer::default();
-    let mut transitions = crate::creature::clipset::ClipSet::new();
-    transitions.play(&mut player, pause, std::time::Duration::ZERO).repeat();
+    let mut transitions = install
+        .as_ref()
+        .map_or_else(crate::creature::clipset::ClipSet::new, |i| {
+            crate::creature::clipset::ClipSet::of_install(&i.0)
+        });
+    transitions
+        .play(
+            &mut player,
+            crate::creature::clipset::PAUSE_ROW,
+            pause,
+            std::time::Duration::ZERO,
+        )
+        .repeat();
     e.insert((player, transitions));
 }
 
@@ -5262,11 +5273,16 @@ impl Drawing<'_, '_, '_, '_> {
         let mut draw =
             crate::creature::ambient::Draw((u64::from(placed.at.x.to_bits()) << 32) ^ u64::from(placed.at.y.to_bits()));
         let mut player = AnimationPlayer::default();
-        let mut transitions = crate::creature::clipset::ClipSet::new();
+        let mut transitions = crate::creature::clipset::ClipSet::of_install(&self.loader.shared);
         let phase = draw.pause_phase();
         let start = if phase < 0.0 { lengths[0] + phase } else { phase };
         transitions
-            .play(&mut player, nodes[0], std::time::Duration::ZERO)
+            .play(
+                &mut player,
+                crate::creature::clipset::PAUSE_ROW,
+                nodes[0],
+                std::time::Duration::ZERO,
+            ) // ids[0], row 1
             .repeat()
             .seek_to(start.max(0.0));
         // Its clips by animation for the commands it is given.
@@ -7673,14 +7689,21 @@ pub fn spawn_character(
                 // The new figure's player starts in its pause: the kept Performer is not new, so nothing else would start a
                 // clip on it, and the figure stood in its rest pose until the next command's clip.
                 let mut player = AnimationPlayer::default();
-                let mut transitions = crate::creature::clipset::ClipSet::new();
-                transitions.play(&mut player, pause, std::time::Duration::ZERO).repeat();
+                let mut transitions = crate::creature::clipset::ClipSet::of_install(&install.0);
+                transitions
+                    .play(
+                        &mut player,
+                        crate::creature::clipset::PAUSE_ROW,
+                        pause,
+                        std::time::Duration::ZERO,
+                    )
+                    .repeat();
                 commands.entity(walker).insert((player, transitions));
             }
             None => {
                 commands
                     .entity(walker)
-                    .insert((performer, crate::creature::clipset::ClipSet::new()));
+                    .insert((performer, crate::creature::clipset::ClipSet::of_install(&install.0)));
             }
         }
         if let Some(look) = built

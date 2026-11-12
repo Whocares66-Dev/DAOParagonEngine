@@ -166,7 +166,7 @@ impl Core<'_, '_> {
     /// The creature's playing animation row (`CCObject::GetPlayingAnimation` 0x006956B0), from its first body.
     fn playing(&mut self, entities: &[Entity]) -> Option<i32> {
         let (_, _, performer, clips) = self.bodies.get_mut(*entities.first()?).ok()?;
-        performer?.current_row(clips?.main())
+        performer.and(clips?.row()) // the recorded +0x13C, 0x006956B8
     }
 
     /// A part of a creature's turn run with the world's functions, its scripts traced.

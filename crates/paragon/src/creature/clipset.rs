@@ -33,17 +33,22 @@ pub const DONE_BLEND: Duration = Duration::from_nanos(333_333_333);
 /// anim_base's row 1, the pause.
 pub const PAUSE_ROW: i32 = 1;
 
+/// The current animation id the movement controller records for its own clips (its cycles, starts and stops): 0, the
+/// movement tree, which `MovementAnimController::OnEnterMotionMode` (at 0x00A6A90E) and `PlayTransition` (0x00A6A417,
+/// 0x00A6A64E, 0x00A6A744) pass to `AnimBase::SetCurrentAnimation`.
+pub const MOVEMENT_ANIMATION: i32 = 0;
+
 /// What a clip hands to when it is done: a node, its row where known, whether it loops.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Next {
     pub node: AnimationNodeIndex,
-    pub row: Option<i32>,
+    pub row: i32,
     pub repeat: bool,
 }
 
 impl Next {
     /// A looping clip (the pause, a loop a one-shot enters).
-    pub fn looping(node: AnimationNodeIndex, row: Option<i32>) -> Self {
+    pub fn looping(node: AnimationNodeIndex, row: i32) -> Self {
         Self {
             node,
             row,
@@ -52,7 +57,7 @@ impl Next {
     }
 
     /// A one-shot clip.
-    pub fn once(node: AnimationNodeIndex, row: Option<i32>) -> Self {
+    pub fn once(node: AnimationNodeIndex, row: i32) -> Self {
         Self {
             node,
             row,
@@ -78,13 +83,43 @@ pub struct ClipSet {
     previous: Option<i32>,
     /// How many times a row was set (a play of an animation), for what marks a play (the body tilt's).
     plays: u32,
-    /// The next clip (+0x140, the TransitionTo), taken when the main clip is done.
+    /// The next animation (AnimBase +0x140, `GetNextAnimation` 0x00695700), which each play sets as `SetCurrentAnimation`
+    /// (0x00A5FCC0) does, by `paragon_core::performing::next_animation` over the animation table.
+    next_animation: Option<i32>,
+    /// The install whose animation table a play reads for the next animation (none in a set made without one).
+    table: Option<AnimTable>,
+    /// The clips Done is asked to hand to, in turn, when the main clip is done (0x00696C50).
     next: Vec<Next>,
     /// The shares of the clips played together under the main one (a walk and a run, the run's lean), by node: each is
     /// weighed relative to the main clip's share. Set every frame by the movement.
     shares: Vec<(AnimationNodeIndex, f32)>,
     /// The override clips (the flinch, the equip overlays) and their weights this frame, each a share of the whole.
     overrides: Vec<(AnimationNodeIndex, f32)>,
+}
+
+/// The animation table a clip set's plays read (`ClipSet::with_table`): the install's ([`InstallTable`]).
+#[derive(Clone)]
+pub struct AnimTable(pub std::sync::Arc<dyn paragon_core::Data + Send + Sync>);
+
+/// The install's tables, owned, for a clip set to keep.
+pub struct InstallTable(pub std::sync::Arc<daolib_sys::Index>);
+
+impl paragon_core::Data for InstallTable {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+        crate::scripting::install_data::InstallData::new(&self.0, None).m2da_int(table, column, row, file)
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
+        crate::scripting::install_data::InstallData::new(&self.0, None).m2da_float(table, column, row, file)
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
+        crate::scripting::install_data::InstallData::new(&self.0, None).m2da_string(table, column, row, file)
+    }
+}
+
+impl std::fmt::Debug for AnimTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AnimTable")
+    }
 }
 
 impl ClipSet {
@@ -102,9 +137,66 @@ impl ClipSet {
         }
     }
 
-    /// Plays `node` as the main clip, fading out the one before it over `blend` (zero: at once). It does not loop
-    /// unless the caller asks; what was asked of [`ClipSet::then`] for the clip before is let go.
+    /// A clip set whose plays read `table` (the install's, [`InstallTable`]) for the next animation (+0x140).
+    pub fn with_table(table: std::sync::Arc<dyn paragon_core::Data + Send + Sync>) -> Self {
+        Self {
+            table: Some(AnimTable(table)),
+            ..Self::default()
+        }
+    }
+
+    /// The set emptied for a cut, which plays its clips on the player itself: the table and the next animation (+0x140) stay,
+    /// as the cutscene player never records a play ([`set_current_animation`](Self::set_current_animation)).
+    pub fn cleared(&self) -> Self {
+        Self {
+            table: self.table.clone(),
+            next_animation: self.next_animation,
+            ..Self::default()
+        }
+    }
+
+    /// [`with_table`](Self::with_table) over the install's tables.
+    pub fn of_install(install: &std::sync::Arc<daolib_sys::Index>) -> Self {
+        Self::with_table(std::sync::Arc::new(InstallTable(install.clone())))
+    }
+
+    /// Plays the animation table's `row` as the main clip, `node` its clip, fading out the one before it over `blend` (zero: at
+    /// once), the row recorded by [`set_current_animation`](Self::set_current_animation). It does not loop unless the caller asks; what was asked of
+    /// [`ClipSet::then`] for the clip before is let go.
     pub fn play<'p>(
+        &mut self,
+        player: &'p mut AnimationPlayer,
+        row: i32,
+        node: AnimationNodeIndex,
+        blend: Duration,
+    ) -> &'p mut ActiveAnimation {
+        self.set_current_animation(row); // PlayOnAnimBase's call at 0x00695932
+        self.play_node(player, node, blend)
+    }
+
+    /// A clip the movement controller plays (a cycle, a start or a stop): recorded as the movement tree, [`MOVEMENT_ANIMATION`].
+    pub fn play_movement<'p>(
+        &mut self,
+        player: &'p mut AnimationPlayer,
+        node: AnimationNodeIndex,
+        blend: Duration,
+    ) -> &'p mut ActiveAnimation {
+        self.play(player, MOVEMENT_ANIMATION, node, blend)
+    }
+
+    /// `MovementAnimController::EnterIdle` (0x00A6ABF0): where the current animation is the movement tree (+0x13C 0, the test
+    /// before the call at 0x00A6AC81), the pause (row 1) is played; any other animation the creature plays is left as it is.
+    pub fn enter_idle<'p>(
+        &mut self,
+        player: &'p mut AnimationPlayer,
+        pause: AnimationNodeIndex,
+        blend: Duration,
+    ) -> Option<&'p mut ActiveAnimation> {
+        (self.row == Some(MOVEMENT_ANIMATION)).then(|| self.play(player, PAUSE_ROW, pause, blend))
+    }
+
+    /// The clip itself: the main one replaced, the one before faded out over `blend`.
+    fn play_node<'p>(
         &mut self,
         player: &'p mut AnimationPlayer,
         node: AnimationNodeIndex,
@@ -147,24 +239,17 @@ impl ClipSet {
         active
     }
 
-    /// [`play`](Self::play) a clip of the animation table's `row`: the current row becomes that, the previous the one it was.
-    pub fn play_row<'p>(
-        &mut self,
-        player: &'p mut AnimationPlayer,
-        row: i32,
-        node: AnimationNodeIndex,
-        blend: Duration,
-    ) -> &'p mut ActiveAnimation {
-        self.set_row(row);
-        self.play(player, node, blend)
-    }
-
-    /// The current row becomes `row` (AnimBase +0x13C), the previous (+0x144) the one it was, as 0x00A5FCC0 stores them
-    /// whether or not the clip is played again.
-    pub fn set_row(&mut self, row: i32) {
+    /// `AnimBase::SetCurrentAnimation` (0x00A5FCC0), which every play of the exe goes through (`CCObject::PlayOnAnimBase`
+    /// 0x006958F0 at 0x00695932, the load at 0x00699045, the movement controller's, [`play_movement`](Self::play_movement)):
+    /// the current row becomes `row` (AnimBase +0x13C), the previous (+0x144) the one it was, whether or not the clip is
+    /// played again, and the next (+0x140) is [`next_animation`](paragon_core::performing::next_animation) of the two.
+    fn set_current_animation(&mut self, row: i32) {
         self.previous = self.row;
         self.row = Some(row);
         self.plays = self.plays.wrapping_add(1);
+        if let Some(table) = &self.table {
+            self.next_animation = paragon_core::performing::next_animation(self.next_animation, row, table.0.as_ref());
+        }
     }
 
     /// The number of plays so far, with [`previous_row`](Self::previous_row) and [`row`](Self::row) for the last.
@@ -172,10 +257,15 @@ impl ClipSet {
         self.plays
     }
 
-    /// The current row, if one was played through [`play_row`](Self::play_row). The look-at still reads
-    /// `Performer::current_row`'s inference (#169) until every play names its row.
+    /// The current animation (AnimBase +0x13C, `CCObject::GetPlayingAnimation` 0x006956B0 at 0x006956B8): the row of the last
+    /// play, none before the first.
     pub fn row(&self) -> Option<i32> {
         self.row
+    }
+
+    /// The next animation (AnimBase +0x140, `GetNextAnimation` 0x00695700), as the plays so far set it.
+    pub fn next_animation(&self) -> Option<i32> {
+        self.next_animation
     }
 
     /// The previous row.
@@ -240,7 +330,7 @@ impl ClipSet {
             let repeat = next == PAUSE_ROW || loops(next);
             self.next.push(Next {
                 node,
-                row: Some(next),
+                row: next,
                 repeat,
             });
             if repeat {
@@ -347,10 +437,7 @@ pub fn advance(mut sets: Query<(&mut ClipSet, &mut AnimationPlayer)>, time: Res<
         if !set.next.is_empty() && set.done(&player) {
             let mut queue = std::mem::take(&mut set.next);
             let next = queue.remove(0);
-            if let Some(row) = next.row {
-                set.set_row(row);
-            }
-            let active = set.play(&mut player, next.node, DONE_BLEND);
+            let active = set.play(&mut player, next.row, next.node, DONE_BLEND);
             if next.repeat {
                 active.repeat();
             }
@@ -398,8 +485,79 @@ impl Plugin for ClipSetPlugin {
 mod tests {
     use super::*;
 
+    /// Fixture: the row of the tests' first clip.
+    const ROW_A: i32 = 103;
+    /// Fixture: the row of the tests' second clip.
+    const ROW_B: i32 = 104;
+    /// Fixture: the row of the tests' third clip.
+    const ROW_C: i32 = 105;
+    /// Fixture: a blend of 0.4 s, the blend code 2.5.
+    const BLEND_TWO_AND_A_HALF: Duration = Duration::from_millis(400);
+
     fn nodes() -> (AnimationNodeIndex, AnimationNodeIndex) {
         (AnimationNodeIndex::new(1), AnimationNodeIndex::new(2))
+    }
+
+    /// `CCObject::GetPlayingAnimation` (0x006956B0) answers what `SetCurrentAnimation` (0x00A5FCC0) recorded: the row of each
+    /// play, and the movement tree (0) for the movement controller's clips.
+    #[test]
+    fn get_playing_animation_0x006956b0_is_the_recorded_row() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        assert_eq!(set.row(), None);
+        set.play(&mut player, ROW_A, a, Duration::ZERO);
+        assert_eq!(set.row(), Some(ROW_A));
+        set.play_movement(&mut player, b, Duration::ZERO);
+        assert_eq!(set.row(), Some(MOVEMENT_ANIMATION));
+    }
+
+    /// `MovementAnimController::EnterIdle` (0x00A6ABF0) plays the pause only over the movement tree (+0x13C 0, 0x00A6AC81).
+    #[test]
+    fn enter_idle_0x00a6abf0_plays_the_pause_only_over_the_movement_tree() {
+        let (pause, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, ROW_B, b, Duration::ZERO);
+        assert!(set.enter_idle(&mut player, pause, Duration::ZERO).is_none());
+        assert_eq!(set.row(), Some(ROW_B));
+        set.play_movement(&mut player, b, Duration::ZERO);
+        assert!(set.enter_idle(&mut player, pause, Duration::ZERO).is_some());
+        assert_eq!((set.row(), set.main()), (Some(PAUSE_ROW), Some(pause)));
+    }
+
+    /// The animation table's rows the next-animation test plays: [`ROW_A`] loops, [`ROW_B`] hands to [`ROW_C`].
+    struct AnimRows;
+
+    impl paragon_core::Data for AnimRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
+            match (table, column, row) {
+                (crate::scripting::performer::TABLE_ANIMATIONS, "Type", ROW_A) => Some(1),
+                (crate::scripting::performer::TABLE_ANIMATIONS, "TransitionTo", ROW_B) => Some(ROW_C),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// The next animation (AnimBase +0x140, `GetNextAnimation` 0x00695700) follows the plays as `SetCurrentAnimation`
+    /// (0x00A5FCC0) leaves it: a looping clip is its own next, so a statue made over a loop replays the loop; a one-shot hands
+    /// to its TransitionTo.
+    #[test]
+    fn the_next_animation_follows_the_plays() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (
+            ClipSet::with_table(std::sync::Arc::new(AnimRows)),
+            AnimationPlayer::default(),
+        );
+        assert_eq!(set.next_animation(), None);
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
+        assert_eq!(set.next_animation(), Some(ROW_A), "a loop is its own next");
+        set.play(&mut player, ROW_B, b, Duration::ZERO);
+        assert_eq!(set.next_animation(), Some(ROW_C), "a one-shot's TransitionTo");
     }
 
     /// A clip played over another fades the first out as the second comes in, the weights totalling 1, and the first
@@ -408,9 +566,9 @@ mod tests {
     fn a_play_fades_the_clip_before_it() {
         let (a, b) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
-        set.play(&mut player, a, Duration::ZERO).repeat();
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         advance_weights(&mut set, &mut player, 0.0);
-        set.play(&mut player, b, Duration::from_secs(1)).repeat();
+        set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
         advance_weights(&mut set, &mut player, 0.25);
         let (wa, wb) = (
             player.animation(a).unwrap().weight(),
@@ -429,9 +587,9 @@ mod tests {
     fn a_clip_a_play_fades_is_releasing_until_out() {
         let (a, b) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
-        set.play(&mut player, a, Duration::ZERO).repeat();
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         assert!(!set.is_releasing(a));
-        set.play(&mut player, b, Duration::from_secs(1)).repeat();
+        set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
         assert!(set.is_releasing(a) && !set.is_releasing(b));
     }
 
@@ -441,13 +599,13 @@ mod tests {
     fn set_weight_releases_the_sounds_only_of_a_clip_with_weight() {
         let (a, b) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
-        set.play(&mut player, a, Duration::ZERO).repeat();
-        set.play(&mut player, b, Duration::from_secs(1)).repeat();
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
+        set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
         assert_eq!(set.take_released(), [a]);
-        set.play(&mut player, a, Duration::ZERO).repeat();
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         set.take_released();
         player.animation_mut(a).unwrap().set_weight(0.0);
-        set.play(&mut player, b, Duration::from_secs(1)).repeat();
+        set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
         assert!(set.take_released().is_empty(), "no weight, no release");
     }
 
@@ -457,7 +615,7 @@ mod tests {
     fn a_side_clip_let_go_fades_before_it_stops() {
         let (a, b) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
-        set.play(&mut player, a, Duration::ZERO).repeat();
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         player.start(b).repeat();
         set.let_go(&player, a, Duration::from_secs(1));
         assert!(!set.is_releasing(a), "the main clip is a play's to replace");
@@ -472,10 +630,10 @@ mod tests {
     fn the_rows_follow_the_plays() {
         let (a, b) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
-        set.play_row(&mut player, 1, a, Duration::ZERO);
-        set.play_row(&mut player, 103, b, Duration::ZERO);
-        set.play_row(&mut player, 103, b, Duration::ZERO);
-        assert_eq!((set.row(), set.previous_row()), (Some(103), Some(103)));
+        set.play(&mut player, 1, a, Duration::ZERO);
+        set.play(&mut player, ROW_A, b, Duration::ZERO);
+        set.play(&mut player, ROW_A, b, Duration::ZERO);
+        assert_eq!((set.row(), set.previous_row()), (Some(ROW_A), Some(ROW_A)));
     }
 
     /// The clips played with the main one are weighed against its share.
@@ -483,7 +641,7 @@ mod tests {
     fn shares_are_relative_to_the_main_clip() {
         let (a, b) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
-        set.play(&mut player, a, Duration::ZERO).repeat();
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         player.start(b).repeat();
         set.set_shares(&[(a, 0.5), (b, 0.25)]);
         advance_weights(&mut set, &mut player, 0.0);
@@ -497,19 +655,19 @@ mod tests {
         let (a, b) = nodes();
         let c = AnimationNodeIndex::new(3);
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
-        set.play(&mut player, a, Duration::ZERO);
-        set.then(Next::once(b, Some(5)));
-        set.and_then(Next::looping(c, Some(1)));
+        set.play(&mut player, ROW_A, a, Duration::ZERO);
+        set.then(Next::once(b, ROW_B));
+        set.and_then(Next::looping(c, 1));
         assert!(!set.done(&player));
         player.animation_mut(a).unwrap().set_repeat(RepeatAnimation::Count(0));
         assert!(set.done(&player));
         let mut queue = std::mem::take(&mut set.next);
         let next = queue.remove(0);
-        set.play(&mut player, next.node, DONE_BLEND);
+        set.play(&mut player, next.row, next.node, DONE_BLEND);
         set.next = queue;
         assert_eq!((set.main(), set.handing_on()), (Some(b), true));
-        set.play(&mut player, c, Duration::ZERO).repeat();
-        set.then(Next::once(a, None));
+        set.play(&mut player, ROW_C, c, Duration::ZERO).repeat();
+        set.then(Next::once(a, ROW_A));
         player.animation_mut(c).unwrap().set_seek_time(9.0);
         assert!(!set.done(&player));
     }
@@ -519,19 +677,19 @@ mod tests {
     fn a_loop_asked_again_is_a_no_op() {
         let (a, b) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
-        set.play(&mut player, a, Duration::ZERO).repeat();
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         player.animation_mut(a).unwrap().set_seek_time(0.5);
         let at = player.animation(a).unwrap().seek_time();
-        set.play(&mut player, a, Duration::ZERO);
+        set.play(&mut player, ROW_A, a, Duration::ZERO);
         assert_eq!(player.animation(a).unwrap().seek_time(), at);
         assert!(set.releasing.is_empty());
-        set.play(&mut player, b, Duration::ZERO);
+        set.play(&mut player, ROW_B, b, Duration::ZERO);
         player.animation_mut(b).unwrap().set_seek_time(0.5);
-        set.play(&mut player, b, Duration::ZERO);
+        set.play(&mut player, ROW_B, b, Duration::ZERO);
         assert_eq!(player.animation(b).unwrap().seek_time(), 0.0);
     }
 
-    /// The chain follows TransitionTo to the first loop: 650 to its loop 652; a row with none goes to the pause; a row with
+    /// The chain follows TransitionTo to the first loop: ROW_A to its loop ROW_C; a row with none goes to the pause; a row with
     /// no clip ends it.
     #[test]
     fn follow_walks_transition_to_the_first_loop() {
@@ -539,22 +697,22 @@ mod tests {
         let b = AnimationNodeIndex::new(3);
         let mut set = ClipSet::new();
         let transition = |r: i32| match r {
-            650 => 651,
-            651 => 652,
+            ROW_A => ROW_B,
+            ROW_B => ROW_C,
             _ => 0,
         };
-        let loops = |r: i32| r == 652;
+        let loops = |r: i32| r == ROW_C;
         let node_of = |r: i32| match r {
-            651 => Some(a),
-            652 => Some(b),
+            ROW_B => Some(a),
+            ROW_C => Some(b),
             _ => None,
         };
-        assert!(set.follow(650, pause, transition, loops, node_of));
+        assert!(set.follow(ROW_A, pause, transition, loops, node_of));
         let rows: Vec<_> = set.next.iter().map(|n| (n.row, n.repeat)).collect();
-        assert_eq!(rows, [(Some(651), false), (Some(652), true)]);
+        assert_eq!(rows, [(ROW_B, false), (ROW_C, true)]);
         assert!(set.follow(7, pause, transition, loops, node_of));
-        assert_eq!(set.next, [Next::looping(pause, Some(1))]);
-        assert!(!set.follow(650, pause, transition, loops, |_| None));
+        assert_eq!(set.next, [Next::looping(pause, 1)]);
+        assert!(!set.follow(ROW_A, pause, transition, loops, |_| None));
     }
 
     /// The blend's curve (0x00A5F9C0 with `WeightTween::SetLinear` 0x00815130): the old clip's weight goes 1 to 0 and the new
@@ -564,9 +722,9 @@ mod tests {
     fn a_blend_is_linear_both_ways_over_its_time() {
         let (a, b) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
-        set.play(&mut player, a, Duration::ZERO).repeat();
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         advance_weights(&mut set, &mut player, 0.0);
-        set.play(&mut player, b, Duration::from_millis(400)).repeat();
+        set.play(&mut player, ROW_B, b, BLEND_TWO_AND_A_HALF).repeat();
         let mut seen = Vec::new();
         for _ in 0..4 {
             advance_weights(&mut set, &mut player, 0.1);
@@ -591,12 +749,12 @@ mod tests {
     fn a_node_played_again_starts_at_the_weight_it_was_left_at() {
         let (a, b) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
-        set.play(&mut player, a, Duration::ZERO).repeat();
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         advance_weights(&mut set, &mut player, 0.0);
-        set.play(&mut player, b, Duration::from_secs(1)).repeat();
+        set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
         advance_weights(&mut set, &mut player, 0.5);
         // a is at 0.5 and b at 0.5; a is asked for again over a third of a second.
-        set.play(&mut player, a, DONE_BLEND).repeat();
+        set.play(&mut player, ROW_A, a, DONE_BLEND).repeat();
         assert!((set.tweens[&a].weight() - 0.5).abs() < 1e-5);
         advance_weights(&mut set, &mut player, 1.0 / 6.0);
         assert!((set.tweens[&a].weight() - 1.0).abs() < 1e-5, "{:?}", set.tweens[&a]);
@@ -627,7 +785,7 @@ mod tests {
     fn an_override_is_its_weight_of_the_whole() {
         let (a, o) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
-        set.play(&mut player, a, Duration::ZERO).repeat();
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         player.start(o).repeat();
         for (base, weight, share) in [(1.0, 0.5, 0.5), (1.0, 0.0, 0.0), (0.4, 0.25, 0.25)] {
             set.tweens.get_mut(&a).unwrap().set_immediate(base);

@@ -659,7 +659,7 @@ fn enter_stop(
     commands
         .entity(entity)
         .insert(RootMotion::start(gad, at.translation, walker.facing, scale, 1.0, 1.0).of_row(row));
-    transitions.play(player, node, crate::scripting::performer::MOVE_BLEND);
+    transitions.play_movement(player, node, crate::scripting::performer::MOVE_BLEND);
     walker.held = Some(Held {
         kind: Kind::Stop,
         row,
@@ -863,7 +863,7 @@ fn walk(
                     {
                         let phase = walker.leaf_phase.restart(false, 0.0, 0.0).unwrap_or(0.0);
                         transitions
-                            .play(player, cycle, crate::scripting::performer::MOVE_BLEND)
+                            .play_movement(player, cycle, crate::scripting::performer::MOVE_BLEND)
                             .repeat()
                             .set_speed(rate)
                             .set_seek_time(phase);
@@ -894,9 +894,12 @@ fn walk(
                         (performer, player.as_deref_mut(), transitions.as_deref_mut())
                         && transitions.main() == Some(held.node)
                     {
-                        transitions
-                            .play(player, p.pause, crate::scripting::performer::MOVE_BLEND)
-                            .repeat();
+                        // `EnterIdle` (0x00A6ABF0): the pause over the movement tree (+0x13C 0, 0x00A6AC81).
+                        if let Some(pause) =
+                            transitions.enter_idle(player, p.pause, crate::scripting::performer::MOVE_BLEND)
+                        {
+                            pause.repeat();
+                        }
                     }
                 }
             }
@@ -972,7 +975,7 @@ fn walk(
                     commands.entity(entity).insert(
                         RootMotion::start(gad, at.translation, walker.facing, scale, yaw_scale, 1.0).of_row(row),
                     );
-                    transitions.play(player, node, crate::scripting::performer::MOVE_BLEND);
+                    transitions.play_movement(player, node, crate::scripting::performer::MOVE_BLEND);
                     walker.held = Some(Held {
                         kind: Kind::Start,
                         row,
@@ -984,7 +987,7 @@ fn walk(
                     if let Some((cycle, rate)) = performer.and_then(|p| p.cycle(walker.running)) {
                         let phase = walker.leaf_phase.restart(false, 0.0, 0.0).unwrap_or(0.0);
                         transitions
-                            .play(player, cycle, crate::scripting::performer::MOVE_BLEND)
+                            .play_movement(player, cycle, crate::scripting::performer::MOVE_BLEND)
                             .repeat()
                             .set_speed(rate)
                             .set_seek_time(phase);
@@ -1017,7 +1020,7 @@ fn walk(
                         RootMotion::start(gad, at.translation, walker.facing, 1.0, yaw_scale, rate).of_row(row),
                     );
                     transitions
-                        .play(player, node, crate::scripting::performer::MOVE_BLEND)
+                        .play_movement(player, node, crate::scripting::performer::MOVE_BLEND)
                         .set_speed(rate);
                     walker.held = Some(Held {
                         kind: Kind::Turn,
@@ -1249,9 +1252,10 @@ fn walk(
                 transitions.as_deref_mut(),
             ) && hands_back_to_pause(clips.main(), pause, &move_nodes(&walker, ended_clip))
             {
-                clips
-                    .play(player, pause, crate::scripting::performer::MOVE_BLEND)
-                    .repeat();
+                // `EnterIdle` (0x00A6ABF0): the pause over the movement tree (+0x13C 0, 0x00A6AC81).
+                if let Some(pause) = clips.enter_idle(player, pause, crate::scripting::performer::MOVE_BLEND) {
+                    pause.repeat();
+                }
             }
         }
 
@@ -1435,7 +1439,7 @@ fn walk(
                     // The first leaf is the main clip: the others weigh against it (`ClipSet`'s shares).
                     if clips.main() != Some(set.nodes[0]) {
                         clips
-                            .play(&mut player, set.nodes[0], crate::scripting::performer::MOVE_BLEND)
+                            .play_movement(&mut player, set.nodes[0], crate::scripting::performer::MOVE_BLEND)
                             .repeat();
                     }
                 }
@@ -1458,7 +1462,7 @@ fn walk(
                                 && let Some(cycle) = cycle
                             {
                                 clips
-                                    .play(&mut player, cycle, crate::scripting::performer::MOVE_BLEND)
+                                    .play_movement(&mut player, cycle, crate::scripting::performer::MOVE_BLEND)
                                     .repeat()
                                     .set_speed(rate);
                             } else {

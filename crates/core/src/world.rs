@@ -1306,6 +1306,10 @@ pub struct World {
     /// The creatures a pooled creature's reset has played the idle row on (`ResetPooledCreature`'s slot 0xB0 call
     /// `Play(1, 1.0, -1.0, 1)`, 0x006ABA30): the host plays row 1 on each at the blend code -1.0 and drains the list.
     pub idle_plays: Vec<u32>,
+    /// The creatures made a statue (true) or a creature again (false) since the host last looked (`CCCreature::SetIsStatue`
+    /// 0x0069F4A0): the host replays a new statue's next animation and freezes it, or thaws a creature again
+    /// ([`crate::world::creature::set_is_statue`]).
+    pub statues: Vec<(u32, bool)>,
     /// The animation requests queued on objects (`CCObject` +0x168 and +0x178), by object.
     pub animation_requests: std::collections::HashMap<u32, crate::animation::play::Requests>,
     /// Use-ability commands queued on a creature (the creature, the ability) whose modal check is still to run:
@@ -1470,6 +1474,7 @@ impl Default for World {
             look_at_disabled: Vec::new(),
             look_resumes: Vec::new(),
             idle_plays: Vec::new(),
+            statues: Vec::new(),
             animation_requests: std::collections::HashMap::new(),
             queued_abilities: Vec::new(),
             instant_visuals: Vec::new(),

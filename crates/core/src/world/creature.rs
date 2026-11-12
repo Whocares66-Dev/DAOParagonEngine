@@ -1231,14 +1231,20 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 
 /// `CCCreature::SetIsStatue` (0x0069F4A0, from SetCreatureIsStatue 0x0066BE50): a creature made a statue has everything it was
 /// doing ended, `ClearAllCommands(1, 1)` (the hard clear: what is not static dropped, the command under way ended as cleared).
-/// Its animation is then paused and its speed set to 0, and back to 1 when it is made a creature again; that is the host's
-/// (the creature's `statue` state is what it reads). The update's statue block, which a statue skips, is
-/// the turn's [`crate::world_update::Turn::statue_block`]. Nothing for a thing that is not a creature.
+/// Then its animation is paused (slot 0x4C at 0x0069F4C9), its next animation (`GetNextAnimation` 0x00695700, AnimBase +0x140)
+/// played again from its start (slot 0xB0 `Play(anim, 1.0, -2.0, 1)` at 0x0069F4F1) and its speed set to 0 (slot 0x58 at
+/// 0x0069F500); made a creature again, it is unpaused (0x0069F515) and its speed set back to 1 (0x0069F524). The clips are the
+/// host's: the change is queued for it ([`crate::world::World::statues`]). The update's statue block, which a statue skips, is the turn's
+/// [`crate::world_update::Turn::statue_block`]. Nothing for a thing that is not a creature.
 pub fn set_is_statue(world: &mut crate::world::World, o: u32, statue: bool) {
-    if statue && world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+    if !world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+        return;
+    }
+    if statue {
         // PUSH 1 / PUSH 1 / CALL 0x0073C930 at 0x0069F4B3: hard and and_static, a static command under way ended too.
         world.clear_all_commands_with(o, true, true);
     }
+    world.statues.push((o, statue));
 }
 
 /// `CCCreature::ForScript_SetClassRank` (0x006B6120): the creature's class list (+0x544) walked in order for the first entry of

@@ -14,6 +14,7 @@ use super::install_data::InstallData;
 use super::performer::{BLEND, MOVE_BLEND, run_flag, runs};
 use super::route::{PathAnswer, request_path};
 use super::{ScriptCache, ScriptWorld, with_functions};
+use crate::creature::clipset::PAUSE_ROW;
 use bevy::prelude::*;
 use paragon_core::in_way::Blocked;
 use paragon_core::multi_move::{EVENT_REACHED, Mover, MultiMove, PathSlots};
@@ -384,13 +385,16 @@ pub(super) fn end(world: &mut ScriptWorld, object: u32, body: &mut Body<'_>, ans
     let pause = body.performer.pause;
     if answer == SUCCESSFUL {
         world.0.complete(object, SUCCESSFUL);
-        if body.walker.held.is_none() {
-            body.transitions.play(body.player, pause, MOVE_BLEND).repeat();
+        // The movement controller goes idle (`EnterIdle` 0x00A6ABF0: the pause over the movement tree, 0x00A6AC81).
+        if body.walker.held.is_none()
+            && let Some(pause) = body.transitions.enter_idle(body.player, pause, MOVE_BLEND)
+        {
+            pause.repeat();
         }
     } else {
         body.walker.drop_walk();
         world.0.complete(object, answer);
-        body.transitions.play(body.player, pause, BLEND).repeat();
+        body.transitions.play(body.player, PAUSE_ROW, pause, BLEND).repeat();
     }
 }
 

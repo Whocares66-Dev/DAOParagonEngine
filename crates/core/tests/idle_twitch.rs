@@ -50,8 +50,7 @@ fn expire(mode: GameMode) -> Expired {
     let party = Party { controlled: hero, mode };
     let frame = Frame {
         elapsed_ms: 1,
-        pause_main: true,
-        moving: false,
+        playing: Some(paragon_core::performing::PAUSE_ROW),
         combat_trees: false,
         command_ended: false,
     };
@@ -103,5 +102,32 @@ fn update_idle_twitch_draws_no_pick_outside_its_modes() {
         assert!(e.rows.is_empty(), "{mode:?}");
         assert!(!e.look_at_disabled, "{mode:?}");
         assert_eq!(e.countdown, countdown_ms(e.base, stream.crt_rand(), 0), "{mode:?}");
+    }
+}
+
+/// `UpdateIdleTwitch` 0x006AB71F: the twitch needs the playing animation (`GetPlayingAnimation` 0x006956B0, the row
+/// `SetCurrentAnimation` recorded) to be the pause, row 1. The movement controller's own row (0, while a creature moves) or a
+/// death's row is not, so neither twitches, with no test of moving or dead of its own.
+#[test]
+fn update_idle_twitch_0x006ab6e0_needs_the_recorded_pause() {
+    /// Fixture: a death row the creature last played.
+    const DEATH_ROW: i32 = 250;
+    for playing in [None, Some(0), Some(DEATH_ROW)] {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let party = Party {
+            controlled: w.hero(),
+            mode: GameMode::Explore,
+        };
+        let frame = Frame {
+            elapsed_ms: 1,
+            playing,
+            combat_trees: false,
+            command_ended: false,
+        };
+        let mut countdown = Some(0);
+        update(&mut w, c, &party, &frame, &mut countdown, &NoTables);
+        assert!(w.get(c).unwrap().commands.is_empty(), "{playing:?}");
+        assert_eq!(countdown, Some(0), "{playing:?}: the countdown waits");
     }
 }

@@ -13,7 +13,7 @@ use super::performer::{
 };
 use super::route::{Searching, Then, mover_of, step_search};
 use super::{FAILED, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
-use crate::creature::clipset::ClipSet;
+use crate::creature::clipset::{ClipSet, PAUSE_ROW};
 use bevy::prelude::*;
 use paragon_core::carry_out::{self, Resume, resume_of};
 use paragon_core::{
@@ -99,8 +99,6 @@ pub(super) fn stance(
         let humanoid = o.state.get("humanoid").copied().unwrap_or(0) != 0 || weapons.is_some();
         // The mover's state (+0xB20) is not 0 (`Walker::sound_state`), the flag both functions test (0x006ABC4E, 0x006ABB30).
         let mover_moving = walker.sound_state() != 0; // `CMP [ESI+0xB20]` at 0x006ABC4E
-        let moving = performer.moving;
-        let idle = o.current.is_none() && !moving && performer.until.is_none() && performer.attack.is_none();
         let edge = fighting != performer.combat_seen;
         performer.combat_seen = fighting;
         // What the change of state does (`CCCreature::SetCombatState` 0x006AE0A0 calls `EnterCombat` 0x006ABA40 or `LeaveCombat`
@@ -114,7 +112,7 @@ pub(super) fn stance(
                 kept: template_drawn,
             };
             // `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight, as the playing animation or the overlay under way.
-            let playing = performer.current_row(transitions.main());
+            let playing = transitions.row(); // GetPlayingAnimation 0x006956B8: the recorded +0x13C
             let drawing = performer.drawing;
             let active = |row: i32| is_animation_active(playing, drawing, row, now); // CALL 0x006ABC5B, 0x006ABC6C
             let change = if fighting {
@@ -165,10 +163,8 @@ pub(super) fn stance(
         };
         // The animation playing (AnimBase +0x13C) and the file its row comes from, before and after the trees' order changes: the
         // exe replays it where the tree it is found in changed (0x006A82DA), whatever the animation is, and not otherwise.
-        let current = performer
-            .current_row(transitions.main())
-            .or(idle.then_some(crate::creature::clipset::PAUSE_ROW))
-            .filter(|_| !moving);
+        // The recorded row (`GetPlayingAnimation` 0x006956B8): the movement controller's 0 while it walks, which no tree holds.
+        let current = transitions.row(); // SetCombatTrees reads +0x13C at 0x006A80FF
         let file_of = |performer: &Performer, row: i32| {
             install
                 .as_ref()
@@ -215,7 +211,7 @@ pub(super) fn stance(
             Some(row) if row == crate::creature::clipset::PAUSE_ROW => {
                 let blend =
                     std::time::Duration::from_secs_f32(1.0 / paragon_core::performing::COMBAT_TREES_REPLAY_BLEND);
-                transitions.play(&mut player, to.pause, blend).repeat();
+                transitions.play(&mut player, PAUSE_ROW, to.pause, blend).repeat();
             }
             Some(row) => {
                 replays.write(super::performer::ReplayRow { object: object.0, row });
@@ -356,7 +352,7 @@ pub(crate) fn carry_out_frame(
             ));
             walker.stop_movement(true);
             let pause = performer.pause;
-            transitions.play(&mut player, pause, BLEND).repeat();
+            transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
         }
     }
     projectile_sounds.write_batch(shots);
@@ -482,7 +478,7 @@ pub(crate) fn carry_out(
                 walker.turning = None;
                 if world.0.get(object.0).is_some_and(|o| o.current.is_none()) {
                     let pause = performer.pause;
-                    transitions.play(&mut player, pause, BLEND).repeat();
+                    transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
                 }
             } else if st.playing() {
                 let mut body = Body {
@@ -552,9 +548,7 @@ pub(crate) fn carry_out(
             // Bolt ordered over her AI's Wait played Cast Direct end 290 and never Cast Direct 246).
             // A cleared PlayAnimation stops no clip (`Commands::PlayAnimationEnd` 0x00746E80): its clip runs out.
             if current == Some(None) && animating {
-                let row = performer
-                    .current_row(transitions.main())
-                    .unwrap_or(crate::creature::clipset::PAUSE_ROW);
+                let row = transitions.row().unwrap_or(crate::creature::clipset::PAUSE_ROW); // 0x006956B8
                 super::performer::let_clip_run_out(
                     &performer,
                     &mut transitions,
@@ -564,7 +558,7 @@ pub(crate) fn carry_out(
                 );
             } else if current == Some(None) {
                 let pause = performer.pause;
-                transitions.play(&mut player, pause, BLEND).repeat();
+                transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
             }
         }
         // #34: a move whose start a group move put off (0x006ADF70's delay) sets off when it is
@@ -608,7 +602,7 @@ pub(crate) fn carry_out(
                 walker.drop_walk(); // the move's end drops the walk (MoveToLocationEnd 0x00746D60)
                 world.0.complete(object.0, paragon_core::TARGET_DESTROYED);
                 let pause = performer.pause;
-                transitions.play(&mut player, pause, BLEND).repeat();
+                transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
                 trace_lines.push(format!("{now:.2} s: object {} loses its target", object.0));
                 continue;
             }
@@ -645,7 +639,7 @@ pub(crate) fn carry_out(
                     walker.drop_walk(); // the move's end drops the walk (MoveToLocationEnd 0x00746D60)
                     world.0.complete(object.0, TIMEOUT);
                     let pause = performer.pause;
-                    transitions.play(&mut player, pause, BLEND).repeat();
+                    transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
                     trace_lines.push(format!("{now:.2} s: object {} times out", object.0));
                     continue;
                 }
@@ -771,7 +765,7 @@ pub(crate) fn carry_out(
                 walker.drop_walk(); // the move's end drops the walk (MoveToLocationEnd 0x00746D60)
                 world.0.complete(object.0, TIMEOUT);
                 let pause = performer.pause;
-                transitions.play(&mut player, pause, BLEND).repeat();
+                transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
                 trace_lines.push(format!("{now:.2} s: object {} times out", object.0));
                 continue;
             }
@@ -799,7 +793,9 @@ pub(crate) fn carry_out(
                         walker.drop_walk(); // the move's end drops the walk (MoveToLocationEnd 0x00746D60)
                         world.0.complete(object.0, paragon_core::DISABLED);
                         let pause = performer.pause;
-                        transitions.play(&mut player, pause, BLEND).repeat();
+                        transitions
+                            .play(&mut player, PAUSE_ROW, pause, BLEND)
+                            .repeat();
                         trace_lines.push(format!(
                             "{now:.2} s: object {} is held in position",
                             object.0
@@ -1012,7 +1008,7 @@ pub(crate) fn carry_out(
                     walker.drop_walk(); // the move's end drops the walk (MoveToLocationEnd 0x00746D60)
                     world.0.complete(object.0, -4);
                     let pause = performer.pause;
-                    transitions.play(&mut player, pause, BLEND).repeat();
+                    transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
                     trace_lines.push(format!("{now:.2} s: object {} stood too long", object.0));
                     continue;
                 }
@@ -1173,9 +1169,10 @@ pub(crate) fn carry_out(
             }
             // A walk stops dead, the pause fading in (the anim controller's stop with no clip goes to its idle,
             // `EndTransition` 0x00A6BF70); a run's stop clip (movement/walk.rs) hands back to the pause itself.
-            if walker.held.is_none() {
-                let pause = performer.pause;
-                transitions.play(&mut player, pause, MOVE_BLEND).repeat();
+            if walker.held.is_none()
+                && let Some(pause) = transitions.enter_idle(&mut player, performer.pause, MOVE_BLEND)
+            {
+                pause.repeat(); // `EnterIdle` 0x00A6ABF0: the pause over the movement tree (0x00A6AC81)
             }
             // Its command goes on, not to begin again: `interact::after_walk` takes it from here at the next step.
             if performer.interact.is_some() {
@@ -1226,7 +1223,7 @@ pub(crate) fn carry_out(
                     info!("{now:.2} s: object {} completes its command", object.0);
                 }
                 let pause = performer.pause;
-                transitions.play(&mut player, pause, BLEND).repeat();
+                transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
             }
         }
         // A command a load put back as under way resumes from its saved sub-actions: the engine's restore calls no start
@@ -2041,7 +2038,8 @@ pub(crate) fn carry_out(
                 if carry_out::resumed_clip_plays(phase)
                     && let Some(&(node, _)) = performer.clips.get(&animation)
                 {
-                    transitions.play(&mut player, node, BLEND).repeat();
+                    // The loader records it as the current animation (`SetCurrentAnimation` at 0x00699045).
+                    transitions.play(&mut player, animation, node, BLEND).repeat();
                 }
                 performer.until = Some(now + length - elapsed);
                 performer.step = Some((now - elapsed, length));
@@ -2106,7 +2104,7 @@ pub(crate) fn carry_out(
                     Some(_) => std::time::Duration::ZERO,
                     None => std::time::Duration::from_millis(fifth_ms.max(0) as u64),
                 };
-                let played = transitions.play(&mut player, node, blend);
+                let played = transitions.play(&mut player, row, node, blend);
                 if looping {
                     played.repeat();
                 }

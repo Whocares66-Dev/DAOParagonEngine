@@ -240,6 +240,20 @@ pub fn row_transition(data: &dyn Data, row: i32) -> i32 {
     data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", row, "").unwrap_or(0)
 }
 
+/// The next animation (AnimBase +0x140, `CCObject::GetNextAnimation` 0x00695700) after a play of `row`, as
+/// `AnimBase::SetCurrentAnimation` (0x00A5FCC0) leaves it: a looping row is its own next (`IsAnimationLooping` 0x00A5E940, then
+/// the store); a one-shot's next is its TransitionTo where that is not 0 (`SetNextAnimationIfNotLooping` 0x00A5F480, the low
+/// word, zero-extended); a one-shot without one leaves the next it found.
+pub fn next_animation(next: Option<i32>, row: i32, data: &dyn Data) -> Option<i32> {
+    if row_loops(data, row) {
+        return Some(row);
+    }
+    match row_transition(data, row) {
+        0 => next,
+        to => Some(i32::from(to as u16)), // MOVZX EAX, AX at 0x00A5F49F
+    }
+}
+
 /// The play call's blend code for a fade over a fifth of the step (the float at 0x00AFF63C).
 pub const BLEND_CODE_FIFTH: f32 = -2.0;
 /// The play call's blend code for a fade over a twentieth of the step (the float at 0x00AF553C).
@@ -1024,6 +1038,41 @@ mod tests {
         assert_eq!(blend_length(1999, BLEND_CODE_FIFTH), 399);
         assert_eq!(blend_length(1999, BLEND_CODE_TWENTIETH), 99);
         assert_eq!(blend_length(1999, -7.0), 399);
+    }
+
+    /// Fixture: a looping row.
+    const LOOP_ROW: i32 = 800;
+    /// Fixture: a one-shot that hands to [`LOOP_ROW`].
+    const ENTER_ROW: i32 = 801;
+    /// Fixture: a one-shot with no TransitionTo.
+    const GESTURE_ROW: i32 = 802;
+
+    struct AnimRows;
+
+    impl Data for AnimRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
+            match (table, column, row) {
+                (TABLE_ANIMATIONS, "Type", LOOP_ROW) => Some(1),
+                (TABLE_ANIMATIONS, "TransitionTo", ENTER_ROW) => Some(LOOP_ROW),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// `AnimBase::SetCurrentAnimation` (0x00A5FCC0) leaves +0x140 (`GetNextAnimation` 0x00695700): a looping row its own row,
+    /// a one-shot its TransitionTo (`SetNextAnimationIfNotLooping` 0x00A5F480), a one-shot with none the next it found.
+    #[test]
+    fn set_current_animation_0x00a5fcc0_leaves_the_next_animation() {
+        assert_eq!(next_animation(None, LOOP_ROW, &AnimRows), Some(LOOP_ROW));
+        assert_eq!(next_animation(Some(PAUSE_ROW), ENTER_ROW, &AnimRows), Some(LOOP_ROW));
+        assert_eq!(next_animation(Some(LOOP_ROW), GESTURE_ROW, &AnimRows), Some(LOOP_ROW));
+        assert_eq!(next_animation(None, GESTURE_ROW, &AnimRows), None);
     }
 
     /// A creature that has switched to two weapons lands off-hand blows with off-hand rows: the mask follows its weapon style now

@@ -286,7 +286,7 @@ pub(in crate::scripting) fn effect_poses(
                     ))
                     .unwrap_or(0),
                 );
-                let play = transitions.play(&mut player, node, fade);
+                let play = transitions.play(&mut player, row, node, fade);
                 if looping(row) {
                     play.repeat();
                 }
@@ -312,7 +312,7 @@ pub(in crate::scripting) fn effect_poses(
                 };
                 if let Some((node, length)) = made {
                     let repeat = looping(next);
-                    let play = transitions.play(&mut player, node, TRANSITION_BLEND);
+                    let play = transitions.play(&mut player, next, node, TRANSITION_BLEND);
                     if repeat {
                         play.repeat();
                     }
@@ -462,7 +462,7 @@ pub(in crate::scripting) fn effect_poses(
                         Some(_) => Duration::ZERO,
                         None => start_blend(kind),
                     };
-                    let play = transitions.play(&mut player, node, blend);
+                    let play = transitions.play(&mut player, animation, node, blend);
                     if repeat {
                         play.repeat();
                     }
@@ -525,7 +525,7 @@ pub(in crate::scripting) fn effect_poses(
                     )
                 };
                 if let Some((node, length)) = made {
-                    transitions.play(&mut player, node, TRANSITION_BLEND);
+                    transitions.play(&mut player, end, node, TRANSITION_BLEND);
                     start_motion(
                         &mut commands,
                         entity,
@@ -553,14 +553,16 @@ pub(in crate::scripting) fn effect_poses(
                         .get(&PAUSE_ROW)
                         .map_or(BLEND, |&(_, length)| Duration::from_secs_f32((length * 0.2).max(0.05)));
                     let pause = performer.pause;
-                    transitions.play(&mut player, pause, fade).repeat();
+                    transitions.play(&mut player, PAUSE_ROW, pause, fade).repeat();
                     performer.pose = None;
                 }
             }
             (None, Some((_, _, _, Some(done)))) => {
                 if now >= done {
                     let pause = performer.pause;
-                    transitions.play(&mut player, pause, TRANSITION_BLEND).repeat();
+                    transitions
+                        .play(&mut player, PAUSE_ROW, pause, TRANSITION_BLEND)
+                        .repeat();
                     performer.pose = None;
                 }
             }

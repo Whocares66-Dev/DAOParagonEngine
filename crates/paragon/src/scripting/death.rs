@@ -16,7 +16,7 @@ use super::install_data::InstallData;
 use super::performer::{BLEND, Performer, TRANSITION_BLEND, load_row, row_loops, row_transition};
 use super::{ScriptObject, ScriptWorld, creature_clock};
 use crate::creature::anim::{StepRows, animation_step_length};
-use crate::creature::clipset::{ClipSet, Next};
+use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use bevy::prelude::*;
 use paragon_core::DeathPlay;
 
@@ -181,7 +181,7 @@ pub(super) fn die(
             (Some(_), false) => {
                 commands.entity(entity).remove::<Dying>();
                 let pause = performer.pause;
-                transitions.play(&mut player, pause, BLEND).repeat();
+                transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
             }
             // The death's clip played out: the clip set's Done rule hands it to the loop.
             (Some(_), true) if !restarted.contains(&object.0) => {}
@@ -280,11 +280,11 @@ pub(super) fn die(
                     && let Some((node, _)) = clip
                 {
                     // Already in the row's state: its loop, and the step's time 0, so DEATH at once.
-                    transitions.play_row(&mut player, shown, node, blend).repeat();
+                    transitions.play(&mut player, shown, node, blend).repeat();
                     paragon_core::play_death(&mut world.0, object.0, 0.0);
                 } else if let Some((node, _)) = clip {
                     let seconds = step_seconds;
-                    transitions.play_row(&mut player, shown, node, blend);
+                    transitions.play(&mut player, shown, node, blend);
                     // The death's clip on to its TransitionTo and the first loop, the dead loop (3) where there is none.
                     // Not Done's own: a death row is State 1, which 0x00696C50 sends to FadeOutFinishedAnimation (0x006AA8F0,
                     // 0x00694E90: weight 0, the clip stopped, nothing played). The dead loop comes from the ExecuteEffect
@@ -304,7 +304,7 @@ pub(super) fn die(
                         |r| clip_of(&mut performer, r).map(|c| c.0),
                     );
                     if !ended_in_loop && let Some((dead, _)) = clip_of(&mut performer, DEAD) {
-                        transitions.and_then(Next::looping(dead, Some(DEAD)));
+                        transitions.and_then(Next::looping(dead, DEAD));
                     }
                     paragon_core::play_death(&mut world.0, object.0, seconds);
                     info!(
@@ -318,7 +318,7 @@ pub(super) fn die(
                     // already out and DEATH is raised on the next tick (0x007AB417), not after paragon-core's DEATH_DELAY.
                     paragon_core::play_death(&mut world.0, object.0, step_seconds);
                     if let Some((dead, _)) = clip_of(&mut performer, DEAD) {
-                        transitions.play_row(&mut player, DEAD, dead, BLEND).repeat();
+                        transitions.play(&mut player, DEAD, dead, BLEND).repeat();
                     }
                 }
                 // A death clip with a gob track moves the dying creature (the deathblow's `sw_dblow_die_v1`), by its root

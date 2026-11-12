@@ -3222,7 +3222,7 @@ fn prepare(
         player.stop_all();
         if let Some(mut transitions) = transitions {
             acted.row_before = transitions.row();
-            *transitions = ClipSet::new();
+            *transitions = transitions.cleared();
         }
         debug!(
             "cutscene {}: actor {} with {} clips",
@@ -3609,7 +3609,7 @@ pub(crate) fn settle(
                 .or((row == paragon_core::performing::PAUSE_ROW).then_some(performer.pause));
                 if let Some(node) = node {
                     transitions
-                        .play_row(&mut player, row, node, std::time::Duration::ZERO)
+                        .play(&mut player, row, node, std::time::Duration::ZERO)
                         .repeat();
                 }
             }

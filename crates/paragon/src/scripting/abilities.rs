@@ -379,8 +379,9 @@ impl Caster<'_> {
             .unwrap_or_default()
     }
 
-    fn play(&mut self, node: AnimationNodeIndex, repeat: bool) {
-        self.play_with(node, repeat, BLEND);
+    /// The animation table's `row` played, `node` its clip (its row recorded by [`ClipSet::play`]).
+    fn play(&mut self, row: i32, node: AnimationNodeIndex, repeat: bool) {
+        self.play_with(row, node, repeat, BLEND);
     }
 
     /// `play` at another blend: a TransitionTo's (`TRANSITION_BLEND`).
@@ -440,9 +441,9 @@ impl Caster<'_> {
         }
     }
 
-    fn play_with(&mut self, node: AnimationNodeIndex, repeat: bool, blend: Duration) {
+    fn play_with(&mut self, row: i32, node: AnimationNodeIndex, repeat: bool, blend: Duration) {
         if let (Some(player), Some(transitions)) = (self.player.as_deref_mut(), self.transitions.as_deref_mut()) {
-            let active = transitions.play(player, node, blend);
+            let active = transitions.play(player, row, node, blend);
             if repeat {
                 active.repeat();
             }
@@ -453,7 +454,7 @@ impl Caster<'_> {
     fn stand(&mut self) {
         self.walker.stop_movement(true);
         if let Some(pause) = self.performer.as_ref().map(|p| p.pause) {
-            self.play(pause, true);
+            self.play(PAUSE_ROW, pause, true);
         }
     }
 }
@@ -647,7 +648,7 @@ impl Abilities<'_> {
                 if let Some(clips) = body.transitions.as_deref_mut()
                     && clips.main() == Some(clip)
                 {
-                    clips.then(Next::looping(performer.pause, Some(PAUSE_ROW)));
+                    clips.then(Next::looping(performer.pause, PAUSE_ROW));
                 }
             }
             _ => {
@@ -667,7 +668,7 @@ impl Abilities<'_> {
                     body.walker.path.clear();
                     body.walker.next = 0;
                     let pause = body.performer.as_ref().map_or_else(|| unreachable!(), |p| p.pause);
-                    body.then(Next::looping(pause, Some(PAUSE_ROW)));
+                    body.then(Next::looping(pause, PAUSE_ROW));
                 } else {
                     body.stand();
                 }
@@ -774,7 +775,7 @@ impl Abilities<'_> {
                     if at.is_some_and(|t| now >= t) {
                         *at = None;
                         if let Some((node, _)) = body.clip(row) {
-                            body.play_with(node, repeat, blend);
+                            body.play_with(row, node, repeat, blend);
                         }
                     }
                 }
@@ -813,7 +814,7 @@ impl Abilities<'_> {
                     && now >= from
                 {
                     if let Some((node, _)) = body.clip(row) {
-                        body.play_with(node, true, TRANSITION_BLEND);
+                        body.play_with(row, node, true, TRANSITION_BLEND);
                     }
                     state.phase = CastPhase::Conjure {
                         from,
@@ -1008,7 +1009,10 @@ impl Abilities<'_> {
                         && let (Some(player), Some(transitions)) =
                             (body.player.as_deref_mut(), body.transitions.as_deref_mut())
                     {
-                        transitions.play(player, walk, MOVE_BLEND).repeat().set_speed(rate);
+                        transitions
+                            .play_movement(player, walk, MOVE_BLEND)
+                            .repeat()
+                            .set_speed(rate);
                     }
                 }
                 Walk::Going(None) => {}
@@ -1134,7 +1138,7 @@ impl Abilities<'_> {
         }
         if seconds > 0.0 {
             if let Some((node, _)) = start {
-                body.play(node, false);
+                body.play(state.row.conjure_anim, node, false);
             }
             let loop_from = state.loop_anim.and_then(|row| {
                 conjure_loop_from(now, seconds, start.map(|c| c.1), looped.is_some()).map(|at| (at, row))
@@ -1260,7 +1264,7 @@ impl Abilities<'_> {
             .flatten();
         let seconds = match clip {
             Some(Some((node, length))) => {
-                body.play(node, false);
+                body.play(state.row.cast_anim, node, false);
                 own.as_ref().map_or(length, |own| own.command)
             }
             Some(None) => own.as_ref().map_or(CAST_SECONDS, |own| own.command),
@@ -1314,7 +1318,7 @@ impl Abilities<'_> {
         if then.is_some()
             && let Some((node, _)) = end
         {
-            body.then(Next::once(node, Some(end_row)));
+            body.then(Next::once(node, end_row));
         }
         state.phase = CastPhase::Cast {
             impacts,
@@ -1493,7 +1497,7 @@ impl Abilities<'_> {
             .map(|at| now + at)
             .or_else(|| load_of(FIRE).zip(plan.fire_at).map(|(at, fire)| fire + at))
             .or(Some(plan.impact_at));
-        body.play(aim, false);
+        body.play(AIM, aim, false);
         self.say(format!(
             "{now:.2} s: object {object} aims ability {}: aim {aim_length:.2} s, wait {wait:.2} s, fire {:.2} s",
             state.ability,

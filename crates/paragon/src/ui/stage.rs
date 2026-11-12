@@ -535,7 +535,12 @@ fn twitch_figure(
         if left - dt <= 0.0 {
             stage.twitching = None;
             transitions
-                .play(&mut player, performer.pause, Duration::from_millis(200))
+                .play(
+                    &mut player,
+                    crate::creature::clipset::PAUSE_ROW,
+                    performer.pause,
+                    crate::creature::clipset::DONE_BLEND,
+                )
                 .repeat();
         } else {
             stage.twitching = Some(left - dt);
@@ -552,7 +557,11 @@ fn twitch_figure(
     stage.twitch_in = 10.0 + (stage.random() % 40) as f32;
     let row = crate::scripting::performer::TWITCHES[(stage.random() % 5) as usize];
     if let Some(&(node, seconds)) = performer.clips.get(&row) {
-        transitions.play(&mut player, node, Duration::from_millis(200));
+        // Played with the blend code -2.0 (0x00AFF63C, loaded at 0x007B4C16): a fade over a fifth of the clip.
+        let step_ms = i32::try_from(Duration::from_secs_f32(seconds).as_millis()).unwrap_or(i32::MAX);
+        let fade_ms = paragon_core::performing::blend_length(step_ms, paragon_core::performing::BLEND_CODE_FIFTH);
+        let fade = Duration::from_millis(u64::try_from(fade_ms).unwrap_or(0));
+        transitions.play(&mut player, row, node, fade); // 0x007B4C35
         stage.twitching = Some((seconds - 0.2).max(0.1));
     }
 }

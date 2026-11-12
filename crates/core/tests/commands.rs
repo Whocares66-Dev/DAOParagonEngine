@@ -239,6 +239,17 @@ fn set_is_statue_ends_a_static_command_under_way_0x0069f4b3() {
     assert_eq!(completions(&mut w, c), [(WAIT, CLEARED)]);
 }
 
+/// `CCCreature::SetIsStatue` (0x0069F4A0) freezes a statue's animation (pause 0x0069F4C9, its next animation played again at
+/// 0x0069F4F1, speed 0 at 0x0069F500) and thaws a creature made one again (0x0069F515, 0x0069F524): both are queued for the host,
+/// in order, a creature's only.
+#[test]
+fn set_is_statue_0x0069f4a0_queues_the_freeze_and_the_thaw() {
+    let (mut w, c) = busy(WAIT, true);
+    paragon_core::set_is_statue(&mut w, c, true);
+    paragon_core::set_is_statue(&mut w, c, false);
+    assert_eq!(w.statues, [(c, true), (c, false)]);
+}
+
 /// `EffectsManager::ApplyEffectType2` (0x007A01A0, 0x007A01CD): the type 2 effect's visual starts only with the LootShimmer
 /// option on; engine int 0 is written either way.
 #[test]

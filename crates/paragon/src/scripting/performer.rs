@@ -158,13 +158,6 @@ pub struct Performer {
     pub(super) pose: Option<Pose>,
     /// The interact command (type 37) under way: its reposition and sync animation (`interact`).
     pub(super) interact: Option<super::interact::Interacting>,
-    /// The row of the animation last played (the animation controller's current animation, AnimBase +0x13C, which the
-    /// look-at's resume reads), and the main node it was seen on. The engine sets +0x13C in `AnimBase::SetCurrentAnimation`
-    /// (0x00A5FCC0, `GetPlayingAnimation` 0x006956B0 reads it), which `CCObject::PlayOnAnimBase` (0x006958F0) calls for a
-    /// row played and the movement controller for its own; here it is taken from the pose: the last main animation that is
-    /// one of the clips loaded for a row.
-    last_row: Option<i32>,
-    last_node: Option<AnimationNodeIndex>,
 }
 
 /// Whether the animation table's row has DisableLookAt set (`GdaTables::GetAnimDisableLookAt` 0x005CA660, read by
@@ -274,7 +267,7 @@ pub(super) fn play_stance(
             performer.stance_wanted = drawn;
         }
         let (node, seconds) = performer.clips.get(&row).copied()?;
-        transitions.play(player, node, BLEND);
+        transitions.play(player, row, node, BLEND);
         // The step's own sub-action 37 has its flag 3 set (0x007A26E0, `CDataArrays::SetFlag(3, 1)` on the row's and the unarmed row's):
         // its duration is `L - L * 20 / 100` in integer milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), the clip's last fifth left
         // to the animation's own end. Vanilla's quick draw (1.133 s clip) ends its command 0.93 s in, Eluvian 2026-11-04.
@@ -487,8 +480,8 @@ pub(super) fn additive_animations(
         for (_, row, force) in asked.iter().filter(|(o, ..)| *o == object.0) {
             let Some(data) = data.as_ref() else { continue };
             // PLAYOVERLAYANIMATION (0x00659300) declines while the playing animation's State is 1 (0x006593A6).
-            if performer
-                .last_row
+            if set
+                .row() // GetPlayingAnimation 0x006956B0, the recorded +0x13C
                 .is_some_and(|r| paragon_core::animation::rows::get_anim_state(data, r) == 1)
             {
                 continue;
@@ -721,10 +714,7 @@ pub(super) fn deathblow(
         // style its model was built in, where the engine would find no row for an empty hand.
         let look = creatures.iter().find(|c| c.0.0 == target).map(|c| c.7.appearance);
         // The target's playing animation (`GetPlayingAnimation` 0x006956B0), whose state the automatic choice reads.
-        let playing = creatures.iter_mut().find(|c| c.0.0 == target).and_then(|mut c| {
-            let main = c.3.main();
-            c.1.current_row(main)
-        });
+        let playing = creatures.iter().find(|c| c.0.0 == target).and_then(|c| c.3.row()); // 0x006956B8
         let standin = world
             .0
             .get(attacker)
@@ -838,7 +828,7 @@ pub(super) fn deathblow(
             c.4.stop_movement(true);
             c.4.speed = 0.0;
             c.4.running = false;
-            c.3.play(&mut c.2, cast_node, BLEND);
+            c.3.play(&mut c.2, cast, cast_node, BLEND);
             // The cast's placement reaches the root motion (`ApplyAnimationPlacement` 0x007A3370 through `PlayAnimation` 0x007A4390, at
             // its step length): a clip with a gob track slides the attacker to it over the share of the clip, by the controller (here
             // plainly: its manual placement is set).
@@ -907,7 +897,7 @@ pub(super) fn deathblow(
             // The pause comes by the clip's Done, asked at its start; a clip that had not ended is handed back now.
             if !transitions.handing_on() {
                 let pause = performer.pause;
-                transitions.play(&mut player, pause, BLEND).repeat();
+                transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
             }
         }
     }
@@ -991,7 +981,7 @@ fn tree_has(install: &daolib_sys::Index, tree: &str, row: i32) -> bool {
 /// `due_blend_tree_changes`). The set's effect is
 /// `TreeSet::apply`, which also says when the removed tree was the playing clip's: that clip is played again (kind 2's tail,
 /// `CCCreature::Play` at speed 1.0, blend -2.0), the same row if it loops, else the pause, by a [`PlayRow`] (the playing row is
-/// `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read at the head of kind 2: [`Performer::current_row`]).
+/// `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read at the head of kind 2: [`ClipSet::row`]).
 ///
 /// A mode's change through the queue is a PlayAnimation command of the creature's own (`queue_blend_tree`, 0x0073D150), whose
 /// tree order is carried out as it starts or ends (`paragon_core::performing::animation_tree_order`); a direct one, and an
@@ -1000,11 +990,18 @@ pub(super) fn apply_mode_trees(
     install: Option<Res<crate::world::level::Install>>,
     mut world: ResMut<ScriptWorld>,
     mut rows: MessageWriter<PlayRow>,
-    mut creatures: Query<(&ScriptObject, &mut Performer, Option<&crate::world::level::ClipTree>)>,
+    mut creatures: Query<(
+        &ScriptObject,
+        &mut Performer,
+        Option<&crate::world::level::ClipTree>,
+        Option<&ClipSet>,
+    )>,
 ) {
     use paragon_core::TreeOrder;
     let mut drawn = std::collections::HashSet::new();
-    for (object, mut performer, tree) in &mut creatures {
+    for (object, mut performer, tree, set) in &mut creatures {
+        // The playing animation (AnimBase +0x13C, `GetPlayingAnimation` 0x006956B0) the trees' order replays.
+        let playing = set.and_then(ClipSet::row);
         drawn.insert(object.0);
         let Some(o) = world.0.get_mut(object.0) else { continue };
         let mut orders = paragon_core::performing::due_tree_orders(o);
@@ -1016,7 +1013,7 @@ pub(super) fn apply_mode_trees(
         for order in orders {
             let replay = match (order, install.as_deref(), tree) {
                 (TreeOrder::Apply { kind, name }, Some(install), Some(tree)) => {
-                    apply_tree(&install.0, tree, &mut performer, kind, &name)
+                    apply_tree(&install.0, tree, &mut performer, playing, kind, &name)
                 }
                 (TreeOrder::Apply { kind, name }, ..) => {
                     performer.clips.arrange(|t| _ = t.apply(kind, &name, None), |_, _| None);
@@ -1047,11 +1044,11 @@ fn apply_tree(
     install: &daolib_sys::Index,
     tree: &crate::world::level::ClipTree,
     performer: &mut Performer,
+    row: Option<i32>,
     kind: i32,
     name: &str,
 ) -> Option<i32> {
     let data = InstallData::new(install, None);
-    let row = performer.last_row;
     let has = |tree: &str, row: i32| tree_has(install, tree, row);
     let playing = row.map(|row| paragon_core::animation::trees::Playing {
         row,
@@ -1104,7 +1101,7 @@ pub(super) fn appear_clips(
             &mut performer,
             row,
         ) {
-            transitions.play(&mut player, node, Duration::ZERO);
+            transitions.play(&mut player, row, node, Duration::ZERO);
             debug!("object {} appears: row {row} ({length:.2} s)", object.0);
         }
     }
@@ -1168,6 +1165,57 @@ pub(super) fn idle_plays(mut world: ResMut<ScriptWorld>, mut rows: MessageWriter
     }
     for object in std::mem::take(&mut world.0.idle_plays) {
         rows.write(PlayRowNow { object, row: 1 });
+    }
+}
+
+/// A creature made a statue (`CCCreature::SetIsStatue` 0x0069F4A0): its clips stand paused at speed 0 until it is made a
+/// creature again.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Statue;
+
+/// The statue changes `SetIsStatue` (0x0069F4A0) queued (`paragon_core::World::statues`): a new statue's next animation
+/// (`GetNextAnimation` 0x00695700, AnimBase +0x140, nothing for 0) played again from its start, as slot 0xB0's
+/// `Play(anim, 1.0, -2.0, 1)` at 0x0069F4F1 does ([`PlayRow`]'s fifth of the clip), and the creature marked [`Statue`] for
+/// [`freeze_statues`]; a creature made one again unpaused (slot 0x4C at 0x0069F515) at speed 1 (slot 0x58 at 0x0069F524).
+pub(super) fn statues(
+    mut world: ResMut<ScriptWorld>,
+    mut commands: Commands,
+    mut rows: MessageWriter<PlayRow>,
+    mut creatures: Query<(Entity, &ScriptObject, &ClipSet, &mut AnimationPlayer)>,
+) {
+    if world.0.statues.is_empty() {
+        return;
+    }
+    for (object, statue) in std::mem::take(&mut world.0.statues) {
+        let Some((entity, _, set, mut player)) = creatures.iter_mut().find(|c| c.1.0 == object) else {
+            continue;
+        };
+        if statue {
+            if let Some(row) = set
+                .next_animation()
+                .filter(|&row| row != crate::creature::clipset::MOVEMENT_ANIMATION)
+            {
+                rows.write(PlayRow { object, row }); // CALL [slot 0xB0] at 0x0069F4F1
+            }
+            commands.entity(entity).insert(Statue);
+        } else {
+            player.resume_all(); // SetAnimationPaused(false), 0x0069F515
+            for (_, active) in player.playing_animations_mut() {
+                active.set_speed(1.0); // SetAnimationSpeed(1.0), 0x0069F524
+            }
+            commands.entity(entity).remove::<Statue>();
+        }
+    }
+}
+
+/// A new statue's clips, its replay among them, paused (slot 0x4C at 0x0069F4C9) at speed 0 (slot 0x58 at 0x0069F500), after
+/// the replay's play.
+pub(super) fn freeze_statues(mut statues: Query<&mut AnimationPlayer, Added<Statue>>) {
+    for mut player in &mut statues {
+        player.pause_all();
+        for (_, active) in player.playing_animations_mut() {
+            active.set_speed(0.0);
+        }
     }
 }
 
@@ -1326,7 +1374,7 @@ pub(super) fn play_rows(
             Duration::ZERO
         };
         let one_shot = !row_loops(&data, shown);
-        let playing = transitions.play_row(&mut player, shown, node, blend);
+        let playing = transitions.play(&mut player, shown, node, blend);
         if !one_shot {
             playing.repeat();
         } else {
@@ -1430,9 +1478,8 @@ pub use paragon_core::performing::TWITCHES;
 /// the base animation (0x006956B0 == 1), no current command (0x0073C600), and below AI level 2 a party member within 50 m
 /// on the ground (0x006AB749: 0x00630120, squared 2500); the countdown (`paragon_core::idle_twitch`,
 /// `ResetTwitchCountdown` 0x006A59D0) then runs down by the frame's time, so what it keeps while the creature is busy is
-/// not lost. The creature's own update (`CCCreature::Update`) must run: active, not held, in an AI level list. Paragon
-/// keeps a mover and a dead creature apart from "the pause is the base animation" as `moving` and `creature_dead`, as its
-/// locomotion and death are not the clip set's main clip.
+/// not lost. The creature's own update (`CCCreature::Update`) must run: active, not held, in an AI level list. The pause is
+/// the recorded row ([`ClipSet::row`]): a mover's is the movement controller's 0, a dead creature's its death's.
 ///
 /// The countdown is rolled at the creature's load (`OnCreated` 0x006C2118, its initial offset), at every command's end
 /// (`EndShared`, `World::twitch_resets`) and when it runs out, whatever else happens then (0x006AB8DC). When it runs out
@@ -1468,8 +1515,7 @@ pub(super) fn idle_twitch(
         let elapsed_ms = world.0.update_ms(object.0, frame_ms) as i32;
         let frame = paragon_core::idle_twitch::Frame {
             elapsed_ms,
-            pause_main: transitions.main() == Some(performer.pause),
-            moving: performer.moving,
+            playing: transitions.row(), // the recorded +0x13C, 0x006956B8
             combat_trees: performer.clips.combat_trees(),
             command_ended: ended,
         };
@@ -1549,31 +1595,7 @@ impl Performer {
             pose: None,
             blow: None,
             interact: None,
-            last_row: None,
-            last_node: None,
         }
-    }
-
-    /// The current animation's row (AnimBase +0x13C) given the main animation now playing: the row of the clip when this
-    /// is a new one (the pause is row 1), else the last (a movement cycle is the movement controller's, not the set's).
-    pub(crate) fn current_row(&mut self, main: Option<AnimationNodeIndex>) -> Option<i32> {
-        if main != self.last_node {
-            self.last_node = main;
-            let row = main.and_then(|node| {
-                if node == self.pause {
-                    return Some(1);
-                }
-                self.clips
-                    .iter()
-                    .chain(self.borrowed_clips.iter())
-                    .find(|(_, (n, _))| *n == node)
-                    .map(|(row, _)| *row)
-            });
-            if row.is_some() {
-                self.last_row = row;
-            }
-        }
-        self.last_row
     }
 
     /// A figure drawn again (the hero's shape changed, `level::redraw_hero`): the new figure's clips, cycles, stances and
@@ -1658,7 +1680,10 @@ impl Performer {
             && transitions.main() != Some(cycle)
             && walker.held.is_none()
         {
-            transitions.play(player, cycle, MOVE_BLEND).repeat().set_speed(rate);
+            transitions
+                .play_movement(player, cycle, MOVE_BLEND)
+                .repeat()
+                .set_speed(rate);
         }
     }
 
@@ -2133,7 +2158,7 @@ pub(super) fn mark_named_nodes(mut commands: Commands, named: Query<(Entity, &Na
 }
 
 /// The animation tables' number among the m2da tables (anim_base): `TransitionTo` is a row's next.
-pub(super) const TABLE_ANIMATIONS: i32 = 0;
+pub(crate) const TABLE_ANIMATIONS: i32 = 0;
 /// apr_base, the appearances.
 pub(super) const TABLE_APPEARANCE_ROWS: i32 = 2;
 
@@ -2415,7 +2440,7 @@ pub(super) fn step_animation(
                 if let Some(on) = paragon_core::performing::combat_trees_asked_by(row) {
                     body.performer.stance_wanted = on;
                 }
-                let active = body.transitions.play_row(body.player, row, node, fade(blend, play));
+                let active = body.transitions.play(body.player, row, node, fade(blend, play));
                 if looping {
                     active.repeat();
                 }
@@ -2441,10 +2466,13 @@ pub(super) fn step_animation(
             if trace {
                 info!("{now:.2} s: object {object} completes its animation, {status}");
             }
-            let looped = play.and_then(|a| body.performer.clips.get(&a)).map(|&(node, _)| node);
+            let looped = play.and_then(|a| body.performer.clips.get(&a).map(|&(node, _)| (a, node)));
             match looped {
-                Some(node) if status == LOOPING => {
-                    _ = body.transitions.play(body.player, node, fade(blend, play)).repeat()
+                Some((row, node)) if status == LOOPING => {
+                    _ = body
+                        .transitions
+                        .play(body.player, row, node, fade(blend, play))
+                        .repeat()
                 }
                 _ if status == LOOPING => {}
                 _ => let_clip_run_out(
@@ -2500,22 +2528,6 @@ pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<S
 #[cfg(test)]
 mod run_tests {
     use super::*;
-
-    /// The current animation (AnimBase +0x13C, which the look-at's resume reads) is the last row played: a node that is no
-    /// row's (a movement cycle) leaves it.
-    #[test]
-    fn the_current_row_is_the_last_one_played() {
-        let (pause, hit, walk) = (
-            AnimationNodeIndex::new(1),
-            AnimationNodeIndex::new(2),
-            AnimationNodeIndex::new(3),
-        );
-        let mut performer = Performer::new(pause, HashMap::from_iter([(103, (hit, 1.0))]));
-        assert_eq!(performer.current_row(None), None);
-        assert_eq!(performer.current_row(Some(pause)), Some(1));
-        assert_eq!(performer.current_row(Some(hit)), Some(103));
-        assert_eq!(performer.current_row(Some(walk)), Some(103));
-    }
 
     /// `MovementController::SetAppearanceType` (0x00A63D10): a figure built again of the same appearance row (other weapons in
     /// hand, a cut's clothes) keeps the walk; one of another row (a shape taken) asks the hard stop (`HardStop` 0x00A63AF0),

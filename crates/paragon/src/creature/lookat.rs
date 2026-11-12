@@ -456,7 +456,7 @@ pub(crate) fn look_at(
     resets: Query<&ActorReset>,
     mut commands: Commands,
     install: Option<Res<crate::world::level::Install>>,
-    mut performers: Query<(&mut crate::scripting::performer::Performer, &ClipSet)>,
+    performers: Query<(&crate::scripting::performer::Performer, &ClipSet)>,
     controlled: Query<&ScriptObject, With<crate::movement::follow::Controlled>>,
     mut bones: Query<&mut Transform, Without<LookAt>>,
 ) {
@@ -506,9 +506,10 @@ pub(crate) fn look_at(
         // The current animation's row, followed every frame; ResumeLookAt reads it (0x006A0040).
         // A creature with no performer has no animation object (`GetAnimation`, slot 0x60, null at 0x006A0050).
         let animated = performers.get(entity).is_ok();
-        let (row, combat) = performers.get_mut(entity).ok().map_or((None, false), |(mut p, t)| {
-            (p.current_row(t.main()), p.clips.combat_trees())
-        });
+        let (row, combat) = performers
+            .get(entity)
+            .ok()
+            .map_or((None, false), |(p, t)| (t.row(), p.clips.combat_trees())); // the recorded +0x13C, 0x006956B8
         // The stance switch (0x006A7F30): the eyes and head are off in the combat trees; a loaded shot is the alternate set,
         // which has the body on (`LookAt::Apply` 0x006CA990).
         look.parts.switches.set_parts_for_combat(combat);

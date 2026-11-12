@@ -128,16 +128,15 @@ pub fn pick_pause_twitch_animation(mode: GameMode, random: &mut crate::random::R
     }
 }
 
-/// What the host knows of one creature's frame for [`update`]: the milliseconds since its last pass, whether its pause is its
-/// main clip (the base animation row 1), whether it is moving (a mover, kept apart from "the pause is the base animation" as its
-/// locomotion is not the clip set's main clip), whether its combat trees are on, whether a command of it ended since the last
+/// What the host knows of one creature's frame for [`update`]: the milliseconds since its last pass, its playing animation
+/// (`GetPlayingAnimation` 0x006956B0, the row `SetCurrentAnimation` 0x00A5FCC0 recorded: the movement controller's 0 while
+/// it moves, a death's row once dead), whether its combat trees are on, whether a command of it ended since the last
 /// pass (`World::twitch_resets`). Which of its two calls this is (the ambient branch's or the statue block's) is the turn's
 /// ([`crate::world_update::Turn`]), not the twitch's.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
     pub elapsed_ms: i32,
-    pub pause_main: bool,
-    pub moving: bool,
+    pub playing: Option<i32>,
     pub combat_trees: bool,
     pub command_ended: bool,
 }
@@ -167,9 +166,7 @@ const TWITCH_RANGE_SQUARED: f32 = 2500.0;
 /// `ResetTwitchCountdown` 0x006A59D0) then runs down by the frame's time, so what it keeps while the creature is busy is
 /// not lost. It is called only where the creature's turn calls it ([`crate::world_update::Turn::twitch_in_ambient`],
 /// [`crate::world_update::Turn::twitch_in_statue_block`]), and tests none of the update's own conditions. `elapsed_ms` is the
-/// update's `ObjectTimer` milliseconds, all the time since its last update. Paragon
-/// keeps a mover and a dead creature apart from "the pause is the base animation" as `moving` and `creature_dead`, as its
-/// locomotion and death are not the clip set's main clip.
+/// update's `ObjectTimer` milliseconds, all the time since its last update.
 ///
 /// The countdown is rolled at the creature's load (`OnCreated` 0x006C2118, its initial offset), at every command's end
 /// (`EndShared`, `World::twitch_resets`) and when it runs out, whatever else happens then (0x006AB8DC). When it runs out
@@ -211,9 +208,7 @@ pub fn update(
     // The tests in the exe's order, each returning (0x006AB708 to 0x006AB793): out of combat by the combat state
     // (0x006A2580), not by the stance (a drawn creature keeps the combat trees); the pause the base animation; no command.
     let idle = o.state.get("combat_state").copied().unwrap_or(0) != 1
-        && frame.pause_main
-        && !frame.moving
-        && !world.creature_dead(object)
+        && frame.playing == Some(crate::performing::PAUSE_ROW) // GetPlayingAnimation 0x006956B0 == 1, at 0x006AB71F
         && o.current.is_none()
         && o.commands.is_empty();
     if !idle {

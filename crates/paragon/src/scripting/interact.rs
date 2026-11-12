@@ -21,6 +21,7 @@ use super::attack::Body;
 use super::install_data::InstallData;
 use super::performer::{BLEND, Performer, TRANSITION_BLEND};
 use super::{FAILED, ScriptTrace, ScriptWorld};
+use crate::creature::clipset::PAUSE_ROW;
 use bevy::prelude::*;
 use paragon_core::interact::{self, Interaction, Step};
 use paragon_core::{CommandData, LOOPING, ObjectType, SUCCESSFUL};
@@ -226,7 +227,7 @@ pub(super) fn tick(
                     None => Duration::from_millis(fifth_ms.max(0) as u64),
                 };
                 if !already {
-                    let played = body.transitions.play(body.player, node, blend);
+                    let played = body.transitions.play(body.player, row, node, blend);
                     if looping {
                         played.repeat();
                     }
@@ -274,7 +275,7 @@ pub(super) fn tick(
             // A held pose is left playing; the other ends go back to the pause.
             if status != LOOPING {
                 let pause = body.performer.pause;
-                body.transitions.play(body.player, pause, BLEND).repeat();
+                body.transitions.play(body.player, PAUSE_ROW, pause, BLEND).repeat();
             }
             return true;
         }
