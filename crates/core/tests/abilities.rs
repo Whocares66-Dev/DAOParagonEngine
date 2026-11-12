@@ -737,9 +737,11 @@ fn load_0x0064aad0_keeps_the_files_order() {
     let now = w.now;
     /// Fixture: a later due time than `now`, in seconds.
     const LATER: f64 = 5.0;
+    /// Fixture: a plain type `ReadFromSave` keeps (27, one of its switch's cases).
+    const KEPT: i32 = 0x1B;
     // The file holds the later event first.
-    assert!(w.restore_plain_event(0x1B, c, c, now + LATER));
-    assert!(w.restore_plain_event(0x1B, c, c, now));
+    assert!(w.restore_plain_event(KEPT, c, c, now + LATER));
+    assert!(w.restore_plain_event(KEPT, c, c, now));
     let due: Vec<f64> = w.pending_events().iter().map(|(_, q)| q.at).collect();
     assert_eq!(due, [now + LATER, now], "appended as read, not sorted");
 }

@@ -2154,13 +2154,13 @@ fn a_conversations_start_leaves_an_invalid_type_2_effect_alone() {
 }
 
 /// `SEffectsHolder::RemoveEffectById` (0x007A1740): includeProtected false (0x007A179C), so an equipped, innate or death
-/// effect of the id stays and a temporary one goes.
+/// effect of the id stays and a timed one goes.
 #[test]
 fn remove_effect_by_id_0x007a1740_spares_the_protected_durations() {
     let mut world = World::default();
     let c = creature(&mut world, "");
-    /// Fixture: the temporary effect's id.
-    const TEMPORARY_ID: i32 = 1;
+    /// Fixture: the timed effect's id.
+    const TIMED_ID: i32 = 1;
     /// Fixture: the equipped effect's id.
     const EQUIPPED_ID: i32 = 2;
     /// Fixture: the innate effect's id.
@@ -2168,13 +2168,13 @@ fn remove_effect_by_id_0x007a1740_spares_the_protected_durations() {
     /// Fixture: the death effect's id.
     const DEATH_ID: i32 = 4;
     world.get_mut(c).unwrap().effects = vec![
-        held(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0, c, TEMPORARY_ID),
+        held(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0, c, TIMED_ID),
         held(TYPE_VISUAL_EFFECT, DURATION_EQUIPPED, 0, c, EQUIPPED_ID),
         held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, INNATE_ID),
         held(TYPE_VISUAL_EFFECT, DURATION_DEATH, 0, c, DEATH_ID),
     ];
     let mut f = Functions::new(&mut world);
-    for id in [TEMPORARY_ID, EQUIPPED_ID, INNATE_ID, DEATH_ID] {
+    for id in [TIMED_ID, EQUIPPED_ID, INNATE_ID, DEATH_ID] {
         f.remove_effect_by_id(c, id);
     }
     let left: Vec<_> = world

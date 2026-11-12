@@ -552,7 +552,7 @@ pub fn update_ai_level(world: &mut World, o: u32) {
 /// another object's level moves it in the pass under way: taken from a list the pass has yet to walk, or put at the end of
 /// one. The guards against the level held and the pin are `ForScript_SetAILevel`'s ([`for_script_set_ai_level`]).
 pub(crate) fn store_ai_level(world: &mut World, o: u32, level: i32) {
-    if !(0..AI_LEVELS).contains(&level) {
+    if !(0..=MAX_AI_LEVEL).contains(&level) {
         return;
     }
     clear_ai_level(world, o); // CALL 0x0064B420
@@ -561,8 +561,8 @@ pub(crate) fn store_ai_level(world: &mut World, o: u32, level: i32) {
     world.slice.move_level(o, -1, level);
 }
 
-/// The AI levels a list exists for (`AIMaster::SetAILevel` 0x0064B400 takes 0..=4: `CMP EDI, 4; JA` at 0x0064B40C).
-const AI_LEVELS: i32 = 5;
+/// The highest AI level a list exists for (`AIMaster::SetAILevel` 0x0064B400 takes 0..=4: `CMP EDI, 4; JA` at 0x0064B40C).
+const MAX_AI_LEVEL: i32 = 4;
 
 /// `AIMaster::ClearAILevel` (0x0064B240): an object at a level of 0..=4 (`CMP ESI, 4; JA` at 0x0064B24D) is erased from
 /// that level's list (`LevelList::Remove` 0x0064B210, the rest keeping their order and the list's cursor +0x10 where it is)
@@ -570,7 +570,7 @@ const AI_LEVELS: i32 = 5;
 pub(crate) fn clear_ai_level(world: &mut World, o: u32) {
     let Some(c) = world.get_mut(o) else { return };
     let held = c.state.get("ai_level").copied().unwrap_or(-1);
-    if !(0..AI_LEVELS).contains(&held) {
+    if !(0..=MAX_AI_LEVEL).contains(&held) {
         return;
     }
     c.state.insert("ai_level", -1);
