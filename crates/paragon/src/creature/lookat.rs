@@ -174,6 +174,14 @@ struct Clips {
     length: f32,
 }
 
+/// `Actor::Reset` (0x007D8920) ran on the creature's actor, as the cut's teardown (`CutscenePlayer::Teardown` 0x007E10A0) runs it on every
+/// actor: its look-at is reset to neutral and its clips begun again unless the cut's conversation lists the creature
+/// ([`paragon_core::cutscene::resets_look_at_at_cut_end`]). Taken by the look-at's system.
+#[derive(Component)]
+pub struct ActorReset {
+    pub participant: bool,
+}
+
 /// A creature's look-at: its clips' keys, where it looks, and its glances.
 #[derive(Component)]
 pub struct LookAt {
@@ -445,6 +453,8 @@ pub(crate) fn look_at(
         Option<&crate::creature::model_lod::ModelLods>,
     )>,
     creatures: Query<(Option<&ScriptObject>, Has<Acting>)>,
+    resets: Query<&ActorReset>,
+    mut commands: Commands,
     install: Option<Res<crate::world::level::Install>>,
     mut performers: Query<(&mut crate::scripting::performer::Performer, &ClipSet)>,
     controlled: Query<&ScriptObject, With<crate::movement::follow::Controlled>>,
@@ -507,6 +517,19 @@ pub(crate) fn look_at(
         // The alternate set the projectile load wrote (0x006B72DD).
         if let Some(shots) = shots {
             look.parts.switches.alternate = shots.look_parts;
+        }
+        // `Actor::Reset` (0x007D8920) at the cut's teardown, before the creature is let go (its `ResumeLookAt` below): the look-at to
+        // neutral, off (`ResetToNeutralNoRestart` 0x006CAB40), and its clips begun again at where the parts are (`StartPartClips` 0x006C9EF0).
+        if let Ok(reset) = resets.get(entity) {
+            commands.entity(entity).remove::<ActorReset>();
+            // GetLookAt CALL 0x007D8ACD, FindConversationParticipant CALL 0x007D8AD6, the tests at 0x007D8ADD and 0x007D8AE1.
+            let neutral = paragon_core::cutscene::resets_look_at_at_cut_end(true, reset.participant); // CALL 0x007D8AD6
+            if neutral {
+                let look = &mut *look;
+                look.aim.reset_to_neutral_no_restart(&mut look.parts); // ResetToNeutralNoRestart CALL 0x006CAB40 at 0x007D8AE5
+                look.on = false;
+                look.parts.start_part_clips(); // StartPartClips CALL 0x006C9EF0 at 0x007D8AEC
+            }
         }
         // ResumeLookAt (0x006A0040): the animation's DisableLookAt puts the look-at to neutral and off
         // (ResetToNeutralNoRestart 0x006CAB40); otherwise it goes on (CCreatureAnimController::Resume 0x006CAB00, which

@@ -437,6 +437,8 @@ struct Acted {
     /// 0x007F2460): a line cut's release leaves a creature a script has moved since (0x007E10A0).
     bound_place: Option<([f32; 3], f32)>,
     position: Option<Vec3>,
+    /// The light subset its model holds (`Actor::SetModelPlace` 0x007CF450).
+    subset: paragon_core::light_group::CutActorSubset,
     orientation: Option<Quat>,
     /// Its field of view as a camera (degrees), from its CameraFOV.
     fov: Option<f32>,
@@ -611,6 +613,7 @@ fn shake(
         2 => {
             if let Some(p) = acted.position.as_mut() {
                 *p += stage.1 * Vec3::new(a, b, c);
+                set_model_place(ctx, acted); // SetStagePlace CALL 0x007D108A, then SetModelPlace
             }
         }
         _ => {}
@@ -702,6 +705,24 @@ struct Ctx<'a> {
     seeking: bool,
     /// The cut's frames a second (`CutscenePlayer` +4), whose reciprocal is the length of a head tracking's look steps (0x007D0DAA).
     fps: f32,
+    /// The walk grid `GetCellData` (0x00A46870) reads, and the cut's light occlusion (the player's +0x28) `SetModelPlace` tests.
+    grid: Option<std::sync::Arc<crate::movement::walkgrid::WalkGrid>>,
+    light_occlusion: bool,
+}
+
+/// `Actor::SetModelPlace` (0x007CF450), its light subset: what the actions that call it do after they put the actor's place in `acted` (the
+/// callers: `SetStagePlace` 0x007D0660 at 0x007D06A8, `ActionLinkToActor::Update` 0x007D3F7F, `ActionJumpToPlace::Update` 0x007DC863,
+/// `ActionJumpToCamera::Update` 0x007DF46A). The cell is the walk grid's under the place (`GetCellData` 0x00A46870 finds one where the area has a
+/// grid; a cell without a subset reads -1, `GetLightSubset` 0x00A49010).
+fn set_model_place(ctx: &Ctx, acted: &mut Acted) {
+    let Some(place) = acted.position else { return };
+    let cell = ctx.grid.as_ref().map(|g| {
+        g.light_subset(place.truncate())
+            .and_then(|s| i32::try_from(s).ok())
+            .unwrap_or(paragon_core::light_group::NO_CELL_SUBSET)
+    });
+    let mapped = acted.object.is_some() && !acted.figure;
+    acted.subset.set_model_place(mapped, ctx.light_occlusion, cell);
 }
 
 /// The player's own state the actions set: the active camera (+0x1D8) and the line whose subtitle shows.
@@ -887,6 +908,7 @@ fn gad_update(ctx: &Ctx, a: usize, n: usize, x: &CutsceneAction, t: f32, acted: 
     }
     if let Some(p) = acted.position.as_mut() {
         *p += ctx.stage.1 * delta;
+        set_model_place(ctx, acted); // ApplyGadStep's SetStagePlace CALL 0x007D93BD
     }
     if let Some(o) = acted.orientation.as_mut() {
         *o *= orientation;
@@ -917,6 +939,7 @@ fn cross_twenty(ctx: &Ctx, acted: &mut Acted) {
     if let Some(placed) = placed {
         if let Some(p) = acted.position.as_mut() {
             *p = Vec3::from_array(placed.position);
+            set_model_place(ctx, acted); // ApplyExtendedGads' SetStagePlace CALL 0x007D859C, ApplyBlendGads' 0x007D8448
         }
         if let Some(o) = acted.orientation.as_mut() {
             *o = from_core(placed.orientation);
@@ -980,6 +1003,7 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
         // MoveSpline (0x007D32F0): the place absolutely, and the curves' slopes stored as the actor's velocity.
         POSITION => {
             acted.position = Some(position_at(actor, x, t, ctx.stage));
+            set_model_place(ctx, acted); // MoveSpline's SetStagePlace CALL 0x007D3388
             acted.velocity = track_velocity(x, t);
         }
         // ActionRotate::Update (0x007D3460): yaw, pitch and roll from curves 0 to 2, turned by the actor's base.
@@ -999,6 +1023,7 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
                 .or_else(|| acted.bound_at.map(|b| b.translation))
                 .unwrap_or(s + q * Vec3::from_array(actor.origin_position));
             acted.position = Some(standing + Vec3::Z * ctx.auto_lift);
+            set_model_place(ctx, acted); // AutoAdjustHeight's SetStagePlace CALL 0x007D12B2
         }
         // A stage place (category 10, after the tracks; 0x007DC720): the .stg's place
         // of the action's tag, at S.p + R(S.q)·place.pos snapped to the ground
@@ -1038,6 +1063,7 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
                 }
             });
             acted.position = Some(pose.position);
+            set_model_place(ctx, acted); // ActionJumpToPlace::Update CALL 0x007DC863
             acted.orientation = Some(pose.orientation);
         }
         // A stage camera (0x007DF2F0): the .stg's camera camera_tag names, placed by the
@@ -1082,6 +1108,7 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
                 }
             });
             acted.position = Some(pose.position);
+            set_model_place(ctx, acted); // ActionJumpToCamera::Update CALL 0x007DF46A
             acted.orientation = Some(pose.orientation);
             acted.fov = pose.fov;
         }
@@ -1099,6 +1126,7 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
                 && let Some(snapped) = snap_to_walkmesh(p, |at, range| ground.trace_ground_height(at, range))
             {
                 acted.position = Some(snapped);
+                set_model_place(ctx, acted); // SnapToWalkmesh's SetStagePlace CALLs 0x007DCDDD and 0x007DCDFB
             }
         }
         SET_GORE => acted.gore = Some(x.gore),
@@ -1619,6 +1647,8 @@ impl Playing {
             incoming: self.incoming,
             seeking: !play_all,
             fps: self.clock.fps,
+            grid: crate::movement::walk::current(),
+            light_occlusion: self.cut.light_occlusion,
         };
         let mut player = PlayerState {
             camera_id: self.camera_id,
@@ -2273,6 +2303,18 @@ fn release(
             set_visible(&mut world.0, &playing.cut.actors, i, &mut playing.actors[i], active);
         }
     }
+    // `CutscenePlayer::Teardown` (0x007E10A0) calls `Actor::Reset` (0x007D8920) on every actor first; its look-at part is the look-at's own
+    // system's (`ActorReset`), told whether the cut's conversation lists the actor (`FindConversationParticipant` 0x007CD250).
+    for acted in &playing.actors {
+        if let Some(entity) = acted.entity.filter(|_| !acted.figure) {
+            let participant = acted
+                .object
+                .is_some_and(|o| participants.as_deref().is_some_and(|p| p.ids().contains(&o)));
+            commands
+                .entity(entity)
+                .try_insert(crate::creature::lookat::ActorReset { participant });
+        }
+    }
     for (actor, acted) in playing.cut.actors.iter().zip(&playing.actors) {
         let Some(entity) = acted.entity else { continue };
         if acted.figure {
@@ -2324,7 +2366,10 @@ fn release(
             None
         };
         let mut e = commands.entity(entity);
-        e.try_remove::<Acting>().try_remove::<CutHidden>().try_insert(Released);
+        e.try_remove::<Acting>()
+            .try_remove::<CutHidden>()
+            .try_remove::<crate::render::figure_light::HeldSubset>()
+            .try_insert(Released);
         if let Some(mut back) = back {
             // Put on the ground as a run-time SetPosition puts a creature (its snap 0x006B1790, for a
             // move over 0.05 m outside loading: GroundHeight with both rays; lib-agent-2, #72). That
@@ -3374,6 +3419,14 @@ fn update(
             set_visible(&mut world.0, &playing.cut.actors, i, &mut playing.actors[i], visible);
         }
     }
+    // The light subset `SetModelPlace` (0x007CF450) set on the model, held by the figure until the cut lets it go.
+    for acted in &playing.actors {
+        if let (Some(entity), Some(held)) = (acted.entity, acted.subset.held) {
+            commands
+                .entity(entity)
+                .try_insert(crate::render::figure_light::HeldSubset(held));
+        }
+    }
     for (i, acted) in playing.actors.iter().enumerate() {
         let Some(entity) = acted.entity.filter(|_| acted.prepared) else {
             continue;
@@ -4026,6 +4079,58 @@ mod tests {
         let script = release_with(None);
         assert_eq!(script[0].0, Vec3::new(1.0, 2.0, 0.0));
         assert_eq!(script[1].0, Vec3::new(1.0, 2.0, 0.0));
+    }
+
+    /// `Actor::Reset` (0x007D8920) at the teardown (0x007E10A0) on every actor, its look-at part told whether the cut's conversation lists the
+    /// creature (`FindConversationParticipant` 0x007CD250); the model's held light subset (`SetModelPlace` 0x007CF450) goes with the cut.
+    #[test]
+    fn the_teardown_resets_each_actor_and_lets_its_light_subset_go() {
+        /// Fixture: the subset a cut set.
+        const HELD: i32 = 4;
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = world.0.add(
+            paragon_core::ObjectType::Area,
+            "area",
+            "area",
+            world.0.module(),
+            [0.0; 3],
+        );
+        let cut = Cutscene {
+            actors: vec![CutsceneActor::default(), CutsceneActor::default()],
+            ..default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), Some(("c".into(), 1)));
+        let mut participants = Participants::default();
+        let mut entities = Vec::new();
+        for (i, tag) in ["listed", "unlisted"].into_iter().enumerate() {
+            let object = world
+                .0
+                .add(paragon_core::ObjectType::Creature, tag, tag, area, [0.0; 3]);
+            let entity = ecs
+                .spawn((
+                    Transform::default(),
+                    crate::render::figure_light::HeldSubset(HELD),
+                    Acting,
+                ))
+                .id();
+            playing.actors[i].entity = Some(entity);
+            playing.actors[i].object = Some(object);
+            if i == 0 {
+                participants.add_participant(object);
+            }
+            entities.push(entity);
+        }
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, &ecs);
+        release(&mut commands, playing, &mut world, Some(&mut participants));
+        queue.apply(&mut ecs);
+        let listed = ecs.get::<crate::creature::lookat::ActorReset>(entities[0]).unwrap();
+        let unlisted = ecs.get::<crate::creature::lookat::ActorReset>(entities[1]).unwrap();
+        assert!(listed.participant && !unlisted.participant);
+        for e in entities {
+            assert!(ecs.get::<crate::render::figure_light::HeldSubset>(e).is_none());
+        }
     }
 
     #[test]

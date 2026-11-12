@@ -216,6 +216,59 @@ impl LightGroup {
     }
 }
 
+/// The light subset a cut actor's model holds, which `LightSubsetOf` (0x004622C0) gives a figure while the manager's switch is on and which
+/// only `Actor::SetModelPlace` (0x007CF450) sets for the actor: the walk grid's subset of the cell it places the actor in
+/// (`Pathfinding::World::GetCellData` 0x00A46870's last out parameter, -1 where there is no cell, the local at 0x007CF450's start), but
+/// only while the cut's `CutsceneLightOcclusion` (the player's +0x28, the byte `SetModelPlace` loads at 0x007CF47A) is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CutActorSubset {
+    /// The subset index the actor's model holds, None while the cut has set none (the model's own, from where it stands, applies).
+    pub held: Option<i32>,
+    /// The cell's subset the actor last placed its model in (`Actor` +0x514), `0xFFFFFFFE` from the constructor (0x007DFC60).
+    cache: i32,
+}
+
+/// The value of `Actor` +0x514 the constructor stores (0x007DFC60), different from any cell's subset (-1 or an index).
+pub const ACTOR_SUBSET_CACHE_START: i32 = -2;
+/// The subset `SetModelPlace` takes where `GetCellData` finds no cell (its local at ESP + 0x18, stored as -1 at 0x007CF48B).
+pub const NO_CELL_SUBSET: i32 = -1;
+
+impl Default for CutActorSubset {
+    fn default() -> Self {
+        Self {
+            held: None,
+            cache: ACTOR_SUBSET_CACHE_START,
+        }
+    }
+}
+
+impl CutActorSubset {
+    /// `Actor::SetModelPlace` (0x007CF450), the subset's part, for the cell the new place is in (`cell` None where `GetCellData` finds
+    /// none). An actor that drives an area's creature (`mapped`, +0x1C0 not -1: the `CMP` at 0x007CF4EF) gives it the cell's index
+    /// whenever the cut's light occlusion is on (the test at 0x007CF524, then `CCCreature::SetLightSubsetIndex` 0x0069E550, which keeps the creature's own index when
+    /// it is the same). An actor with a model of its own (the first branch) gives it the index only where the cell was found, differs
+    /// from the cache and the occlusion is on (`bVar7` and `cVar4`, the tests at 0x007CF4F6..0x007CF50B and 0x007CF549), and the cache
+    /// then takes it (0x007CF5CA).
+    ///
+    /// The slot behind the index is the model's +0x38 (`AnimBase::SetFlaggedMeshValue` 0x00A61920, `AnimBaseWield`'s 0x00A67180 for a
+    /// wielding model), which writes the index into each mesh the model has that is flagged for it (the mesh's +0x24 bit 0x4000, or any
+    /// mesh while the model's state bit 16 is set, `AnimBase::SetMeshes28` 0x00A61500) and answers whether it wrote one.
+    /// INFERRED: the cut actor's model has a mesh flagged for the subset (the tests at 0x00A61571 and 0x00A615CC), so the slot answers true and the cache takes the index.
+    pub fn set_model_place(&mut self, mapped: bool, occlusion: bool, cell: Option<i32>) {
+        let index = cell.unwrap_or(NO_CELL_SUBSET);
+        if mapped {
+            if occlusion {
+                self.held = Some(index);
+            }
+            return;
+        }
+        if occlusion && cell.is_some() && index != self.cache {
+            self.held = Some(index);
+            self.cache = index;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +295,37 @@ mod tests {
         let mut stamp = LayoutStamp(LAYOUT_STAMP_SKIPPED - 1);
         stamp.mark_layout_changed();
         assert_eq!(stamp, LayoutStamp(LAYOUT_STAMP_START));
+    }
+
+    /// `SetModelPlace` (0x007CF450): a creature's actor sets the cell's subset while the cut's light occlusion is on, none while it is off;
+    /// a model's actor sets it where the cell is found and is not the one last set (the cache starts at -2, 0x007DFC60).
+    #[test]
+    fn set_model_place_0x007cf450_sets_the_cells_subset_by_the_cuts_occlusion() {
+        /// Fixture: a cell's subset.
+        const CELL: i32 = 3;
+        let mut creature = CutActorSubset::default();
+        creature.set_model_place(true, false, Some(CELL));
+        assert_eq!(creature.held, None, "occlusion off: the creature keeps its own");
+        creature.set_model_place(true, true, Some(CELL));
+        assert_eq!(creature.held, Some(CELL));
+        creature.set_model_place(true, true, None);
+        assert_eq!(creature.held, Some(NO_CELL_SUBSET), "no cell: -1");
+
+        let mut model = CutActorSubset::default();
+        model.set_model_place(false, true, None);
+        assert_eq!(model.held, None, "no cell found: nothing set");
+        model.set_model_place(false, true, Some(CELL));
+        assert_eq!(model.held, Some(CELL));
+        model.held = None;
+        model.set_model_place(false, true, Some(CELL));
+        assert_eq!(model.held, None, "the same cell as the last: not set again");
+        model.set_model_place(false, false, Some(CELL + 1));
+        assert_eq!(model.held, None, "occlusion off");
+        model.set_model_place(false, true, Some(NO_CELL_SUBSET));
+        assert_eq!(
+            model.held,
+            Some(NO_CELL_SUBSET),
+            "a found cell with no subset differs from the start's -2"
+        );
     }
 }

@@ -233,6 +233,20 @@ impl Default for LightLayout {
     }
 }
 
+/// The light subset index a cut set on an actor's model (`Actor::SetModelPlace` 0x007CF450, [`paragon_core::light_group::CutActorSubset`]):
+/// the figure is shaded by it (`LightSubsetOf` 0x004622C0 gives the model's own index) in place of the one under where it stands, until
+/// the cut lets the actor go. -1 is none (`GetLightSubset` 0x00A49010's no subset).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldSubset(pub i32);
+
+/// The subset a figure is shaded by: the one a cut set, else the walk grid's under it.
+fn subset_of(held: Option<&HeldSubset>, under: impl FnOnce() -> Option<usize>) -> Option<usize> {
+    match held {
+        Some(HeldSubset(index)) => usize::try_from(*index).ok(),
+        None => under(),
+    }
+}
+
 /// What a figure is lit by in its place: its room and the share of the sun its cell gives it.
 #[derive(Clone, Copy)]
 struct Place {
@@ -252,7 +266,12 @@ fn light_figures(
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     parents: Query<&ChildOf>,
     figures: Query<
-        (&Transform, Option<&crate::scripting::ScriptObject>, Option<&SunShare>),
+        (
+            &Transform,
+            Option<&crate::scripting::ScriptObject>,
+            Option<&SunShare>,
+            Option<&HeldSubset>,
+        ),
         Or<(With<DrawnAs>, With<Player>)>,
     >,
     mut meshes: Query<(
@@ -292,7 +311,7 @@ fn light_figures(
             continue;
         };
         let place = *places.entry(figure).or_insert_with(|| {
-            let Ok((transform, object, share)) = figures.get(figure) else {
+            let Ok((transform, object, share, held)) = figures.get(figure) else {
                 return Place { room: None, share: 1.0 };
             };
             let at = transform.translation;
@@ -302,9 +321,7 @@ fn light_figures(
             });
             let shaded = lights.sun_occluded_char
                 && layout.light_occlusion // LightSubsetOf 0x004622C0
-                && grid
-                    .as_ref()
-                    .and_then(|g| g.0.light_subset(at.truncate()))
+                && subset_of(held, || grid.as_ref().and_then(|g| g.0.light_subset(at.truncate()))) // GetLightSubset CALL 0x00A49010 at 0x00A468CD, 0x007CF450's held index otherwise
                     .is_some_and(|s| !lights.sun_subsets.get(s).copied().unwrap_or(false));
             let target = if shaded { SHADED_SUN } else { 1.0 };
             let mut seen = share.map_or_else(Default::default, |s| s.1);
@@ -466,5 +483,17 @@ mod tests {
         assert!((score(&l, Vec3::ZERO, 0.0) - 0.5 * 3.0).abs() < 1e-6);
         assert_eq!(score(&lamp(2, 10.0, 5.0), Vec3::ZERO, 0.0), 0.0);
         assert_eq!(score(&lamp(0, 10.0, 11.0), Vec3::ZERO, 0.0), 0.0);
+    }
+
+    /// A subset a cut set on the model (`SetModelPlace` 0x007CF450) is the one it is shaded by, -1 none; with none set the grid's applies.
+    #[test]
+    fn a_held_subset_replaces_the_one_under_the_figure() {
+        /// Fixture: the subset under the figure.
+        const UNDER: usize = 5;
+        /// Fixture: the subset a cut set.
+        const SET: usize = 2;
+        assert_eq!(subset_of(None, || Some(UNDER)), Some(UNDER));
+        assert_eq!(subset_of(Some(&HeldSubset(SET as i32)), || Some(UNDER)), Some(SET));
+        assert_eq!(subset_of(Some(&HeldSubset(-1)), || Some(UNDER)), None);
     }
 }

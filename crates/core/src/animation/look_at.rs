@@ -251,6 +251,15 @@ impl Controller {
         self.speed = -1.0;
     }
 
+    /// `PartLookAtController::StartClips` (0x007F5A20) on a controller that has run: where the part has its three clips
+    /// (`HasAnimationById`, +0x18) they are begun again and one update with a dt of 0, the part's own quaternion (+0x20..+0x2C) and the
+    /// write forced (`PUSH 1`, the last argument of the `Update` call) puts them at where the part is. A part without clips does nothing.
+    pub fn start_clips(&mut self) {
+        if self.sweep_length.is_some() {
+            self.step(0.0, self.current, true);
+        }
+    }
+
     /// `SetTurnSpeedMultiplier` (0x006C9F10), one part's share: the settings' speeds times `k`, the turn in hand forgotten.
     pub fn set_turn_speed_multiplier(&mut self, k: f32) {
         self.min_speed = self.config.min_speed * k;
@@ -419,6 +428,14 @@ impl Parts {
     pub fn forget_turns(&mut self) {
         for c in [&mut self.eyes, &mut self.head, &mut self.body] {
             c.forget_turn();
+        }
+    }
+
+    /// `LookAt::StartPartClips` (0x006C9EF0): `StartClips` of the three controllers (at +0x10, +0x54 and +0x98), the head's, eyes' and body's
+    /// in the order the struct holds them.
+    pub fn start_part_clips(&mut self) {
+        for c in [&mut self.eyes, &mut self.head, &mut self.body] {
+            c.start_clips();
         }
     }
 
@@ -740,7 +757,7 @@ pub enum Mode {
     Returning,
 }
 
-/// The seconds `ResetToNeutral` hands its `Apply`: the float 0x461C3C00 (9999.0) it pushes at 0x006CABBB, long enough to snap every part.
+/// The seconds `ResetToNeutral` (and `ResetToNeutralNoRestart` 0x006CAB40) hand their `Apply`: the float 0x461C3C00 (9999.0) it pushes at 0x006CABBB, long enough to snap every part.
 const RESET_TO_NEUTRAL_DT: f32 = 9999.0;
 /// The `LookAt::Apply` tail's bound on the leftover rotation's x (the double 0x00B10B98: 0.0001, as [`WRITE_THRESHOLD`]).
 const RETURN_DONE_ABOVE: f32 = 0.0001;
@@ -987,6 +1004,19 @@ impl Aim {
         if was == Mode::Automatic {
             self.enable(parts);
         }
+    }
+
+    /// `LookAt::ResetToNeutralNoRestart` (0x006CAB40): `ResetToNeutral` (above) without its tail: a look-at that is on has its mode Returning
+    /// and the aim dirty (the `CMP [ESI + 0xDC], 0` test), one `Apply` (which does nothing in mode 0) snaps every part to neutral, the mode goes off and the
+    /// parts' turns are forgotten (+0x24, +0x68, +0xAC at -1.0), and an automatic look-at is not enabled again.
+    pub fn reset_to_neutral_no_restart(&mut self, parts: &mut Parts) {
+        if self.mode != Mode::Off {
+            self.mode = Mode::Returning;
+            self.dirty = true;
+            parts.apply(self.recompute_target_rotation(), RESET_TO_NEUTRAL_DT);
+        }
+        parts.forget_turns();
+        self.mode = Mode::Off;
     }
 
     /// `CCCreature::SetLookAtEnabled` (0x0069EA50): turning it off, from on, returns the look-at to neutral; the byte is then
@@ -1521,6 +1551,47 @@ mod tests {
         // A look-at that was off stays off.
         let mut off = Aim::default();
         off.set_look_at_enabled(false, &mut p);
+        assert_eq!(off.mode, Mode::Off);
+    }
+
+    /// `ResetToNeutralNoRestart` (0x006CAB40) snaps the parts to neutral and leaves the mode off, where `ResetToNeutral` (0x006CAB90) enables
+    /// an automatic look-at again; `StartPartClips` (0x006C9EF0) then writes the clips at where the parts are, a part without clips none.
+    #[test]
+    fn reset_to_neutral_no_restart_leaves_the_look_at_off() {
+        let on = || Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        /// Fixture: the turn the parts are given before the reset, radians, and for how long.
+        const TURN: (f32, f32) = (0.6, 0.0);
+        /// Fixture: seconds the turn runs.
+        const TURN_SECONDS: f32 = 1.0;
+        /// Fixture: the least angle a turned part has, and the most a reset one.
+        const TURNED: f32 = 0.1;
+        /// Fixture: how near neutral a reset part is.
+        const NEUTRAL_EPSILON: f32 = 1e-6;
+        let mut p = parts([true, true, false]);
+        run(&mut p, TURN, TURN_SECONDS);
+        assert!(angle_of(p.head.current()) > TURNED);
+        let mut aim = on();
+        aim.reset_to_neutral_no_restart(&mut p);
+        assert_eq!(aim.mode, Mode::Off, "not enabled again");
+        assert!(angle_of(p.head.current()) < NEUTRAL_EPSILON && angle_of(p.eyes.current()) < NEUTRAL_EPSILON);
+        p.start_part_clips();
+        assert_eq!(
+            p.head.pose().weights,
+            [1.0, 0.0, 0.0],
+            "StartClips' forced write puts the clips at the centre"
+        );
+        assert_eq!(p.body.pose(), Pose::default(), "a part with no clips is not written");
+        // The restarting variant ends in Enable.
+        let mut p = parts([true; 3]);
+        let mut restarted = on();
+        restarted.reset_to_neutral(&mut p);
+        assert_eq!(restarted.mode, Mode::Automatic);
+        // An off look-at stays off.
+        let mut off = Aim::default();
+        off.reset_to_neutral_no_restart(&mut p);
         assert_eq!(off.mode, Mode::Off);
     }
 

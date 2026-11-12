@@ -537,6 +537,15 @@ pub struct Crossed {
     pub realign: bool,
 }
 
+/// The look-at part of `Actor::Reset` (0x007D8920, from `CutscenePlayer::Teardown` 0x007E10A0 for every actor and from `Update`'s
+/// state 5 rewind, which the player never enters): an actor with a look-at (`GetLookAt` 0x007CF730, not null: `TEST` of the result at
+/// 0x007D8AD9) that is no participant of the cut's conversation (`FindConversationParticipant` 0x007CD250 null, `JNZ` at 0x007D8ADD) has
+/// it reset to neutral without a restart (`ResetToNeutralNoRestart` 0x006CAB40) and its clips begun again (`StartPartClips` 0x006C9EF0).
+/// A participant's look-at is the conversation's (`Conversation::~Conversation` 0x007F1040 resumes it).
+pub fn resets_look_at_at_cut_end(has_look_at: bool, conversation_participant: bool) -> bool {
+    has_look_at && !conversation_participant
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Realign {
     pub offset: bool,
@@ -1389,6 +1398,14 @@ mod tests {
             ..posed(None, Some(POSE))
         };
         assert!(!Realign::default().crossing(0.0, false, no_look_at).reset_to_neutral);
+    }
+
+    /// `Actor::Reset` (0x007D8920): the look-at is reset to neutral only for an actor that has one and is no conversation participant.
+    #[test]
+    fn actor_reset_0x007d8920_resets_the_look_at_of_a_non_participant() {
+        assert!(resets_look_at_at_cut_end(true, false));
+        assert!(!resets_look_at_at_cut_end(true, true));
+        assert!(!resets_look_at_at_cut_end(false, false));
     }
 
     #[test]
