@@ -229,6 +229,8 @@ impl Attacking<'_> {
         // plays nothing for a melee attacker or after a success: the creature's pose then is its movement animation controller's
         // (state 0, `MovementController::SetState` 0x00A63800), which `stand` stands in for. The root motion's flags (a lunge's)
         // are cleared by the shared end (movement/command_end.rs).
+        // (`AttackEnd` asks `HasRangedWeapon` at 0x00746B50; the status is the handler's +0x50 that `EndShared` hands
+        // `SendCommandComplete` at 0x007469F4.)
         let ranged = with_functions(self.world, self.install, self.cache, self.talks, |f| {
             paragon_core::has_ranged_weapon(f, object)
         });

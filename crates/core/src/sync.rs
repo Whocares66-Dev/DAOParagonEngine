@@ -262,7 +262,7 @@ pub fn clip_placement(
                 position: Some([
                     p.position[0] - along.sin() * distance,
                     p.position[1] + along.cos() * distance,
-                    p.position[2],
+                    p.position[2], // 0x007A5A30
                 ]),
                 facing: Some(crate::commands::facing_from(x.atan2(-y).to_degrees() + then)),
                 percentage,

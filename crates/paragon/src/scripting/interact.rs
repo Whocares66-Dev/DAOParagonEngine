@@ -213,17 +213,19 @@ pub(super) fn tick(
                 // `PlayClipWithPlacement` 0x007A6C10 for a placed play where the initiator flag is set and the phase is 0:
                 // `ComputeClipPlacement` 0x007A5A30, `PlayClipTimed` 0x007A4D50, which blends at 3.0 from a share of 0.01 and at
                 // -1.0 below it); any other is played plain with the blend code -2.0 (a fifth of the clip's length).
+                // (`InteractWithObject` calls `PlayClipWithPlacement` at 0x007A7206, which calls `ComputeClipPlacement` at 0x007A6C54,
+                // which reads the sync row through `GetSyncPlacement` at 0x007A5B1C.)
                 let already = body.transitions.row() == Some(row);
                 let placed = (first && phase == interact::ENTER)
                     .then(|| paragon_core::sync::clip_placement(&world.0, &data, object, st.partner, first, table, id))
                     .flatten();
                 // (`PlayClipTimed` 0x007A4D83: the share 0.01; `BlendLength` 0x00694FE0 over the clip's milliseconds.)
                 let blend = match placed {
-                    Some(p) if p.percentage >= 0.01 => TRANSITION_BLEND,
+                    Some(p) if p.percentage >= 0.01 => TRANSITION_BLEND, // 0x007A4D83
                     Some(_) => Duration::ZERO,
                     None => Duration::from_millis(
                         paragon_core::performing::blend_length(
-                            (length * 1000.0) as i32,
+                            (length * 1000.0) as i32, // `BlendLength` 0x00694FE0, called by `PlayAnimation` at 0x007A44C2
                             paragon_core::performing::BLEND_CODE_FIFTH,
                         )
                         .max(0) as u64,
@@ -241,6 +243,7 @@ pub(super) fn tick(
                     let other = interact::clip_of(&data, table, !first, phase, id, pose);
                     let other_looping =
                         paragon_core::Data::m2da_int(&data, TABLE_ANIMATIONS, "Type", other, "").unwrap_or(0) & 1 != 0;
+                    // (the same `PlayClipWithPlacement` call, 0x007A7206, for the partner: 0x007A7206 onward)
                     let placement = (!first && phase == interact::ENTER)
                         .then(|| {
                             paragon_core::sync::clip_placement(&world.0, &data, st.partner, object, !first, table, id)

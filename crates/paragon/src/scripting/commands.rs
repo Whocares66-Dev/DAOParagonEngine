@@ -2032,11 +2032,11 @@ pub(crate) fn carry_out(
                 // `PlayClipTimed` 0x007A4D50 blends at 3.0 from a share of 0.01 (0x007A4D83), else -1.0; the code -2.0 is a fifth of
                 // the clip's milliseconds (`PlayClipWithPlacement` 0x007A6C10, `Animation::BlendLength` 0x00694FE0).
                 let blend = match placement {
-                    Some(p) if p.percentage >= 0.01 => super::performer::TRANSITION_BLEND,
+                    Some(p) if p.percentage >= 0.01 => super::performer::TRANSITION_BLEND, // 0x007A4D83
                     Some(_) => std::time::Duration::ZERO,
                     None => std::time::Duration::from_millis(
                         paragon_core::performing::blend_length(
-                            (length * 1000.0) as i32,
+                            (length * 1000.0) as i32, // `BlendLength` 0x00694FE0, called by `PlayAnimation` at 0x007A44C2
                             paragon_core::performing::BLEND_CODE_FIFTH,
                         )
                         .max(0) as u64,

@@ -254,6 +254,8 @@ pub(super) fn die(
                 // record, `PlayClipTimed` 0x007A4D50 plays the clip with it through `ApplyAnimationPlacement` 0x007A3370): the
                 // killer's grab puts the victim where the ability's sync row says, and the clip's share of the lerp decides
                 // its blend (3.0 from 0.01, else -1.0, 0x007A4D83), as for any placed clip.
+                // (`ExecuteEffect` calls `PlayEffectOneShotPlaced` at 0x007AB1C7, which calls `SyncEffectPlacement` at 0x007A72CE
+                // and `PlayClipTimed` at 0x007A72E8, which calls `ApplyAnimationPlacement` at 0x007A4D6D.)
                 let placed = (play == DeathPlay::Sync)
                     .then(|| paragon_core::death_placement(&world.0, &data, object.0))
                     .flatten();
@@ -262,7 +264,7 @@ pub(super) fn die(
                     DeathPlay::Loop => code(paragon_core::performing::BLEND_CODE_FIFTH),
                     DeathPlay::OnceShort => code(paragon_core::performing::BLEND_CODE_TWENTIETH),
                     DeathPlay::Sync => match placed {
-                        Some(p) if p.percentage < 0.01 => std::time::Duration::ZERO,
+                        Some(p) if p.percentage < 0.01 => std::time::Duration::ZERO, // 0x007A4D83
                         _ => TRANSITION_BLEND,
                     },
                     DeathPlay::Once | DeathPlay::Held => BLEND,
