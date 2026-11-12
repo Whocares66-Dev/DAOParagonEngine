@@ -360,13 +360,13 @@ pub(crate) fn close_step(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, 
     close(&mut world);
 }
 
-/// The picker's mode finished: the controller, its stack empty, takes the base slot (+0x8C), the standing explore or combat
-/// (DAOLib dev/CUTSCENES.md "Who takes it": the base slot is not cleared when taken, so a finished stack mode falls back to
-/// it), whatever mode the picker was asked from.
+/// The picker's mode finished (`IsFinished` 0x0076AAB0): the controller's take (0x00640C60) serves the stack first, a
+/// conversation or a cut a script asked for while the picker was up, and then the base slot (+0x8C), the standing explore or
+/// combat (DAOLib dev/CUTSCENES.md "Who takes it": the base slot is not cleared when taken, so a finished stack mode falls
+/// back to it), whatever mode the picker was asked from.
 fn close(world: &mut ScriptWorld) {
     let w = &mut world.0;
-    let base = w.interface.base_mode;
-    w.switch_mode(base, false);
+    w.interface.finish_party_picker();
     info!("party picker: closed, the party {:?}", paragon_core::party_members(w));
 }
 

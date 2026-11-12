@@ -2490,6 +2490,10 @@ impl World {
             // second cut plays after the first has ended by itself, its end script run in its time. A movie's mode is the same
             // (`IsFinished` 0x006DC3A0).
             GameMode::Cutscene | GameMode::Movie => true,
+            // The party picker (`GameModePartyPicker`: slot 10 and slot 12 the false stub, slot 11 `IsFinished` 0x0076AAB0 reads the
+            // byte +0x98) takes no request until the closing step has set it: a conversation or a cut a script asks for meanwhile
+            // waits on the stack ([`crate::interface::Interface::finish_party_picker`]).
+            GameMode::PartyPicker => !self.interface.picker_finished,
             // The loading mode (vftable: slot 10, base mode, the inherited false stub; slot 11, `IsFinished` 0x006C51E0, the state's
             // active byte clear; slot 12, `IsInterruptible` 0x006C58C0, +0xC4) takes a request only once the load is finished, or
             // while interruptible with a request on the stack (`GameModeController::TakeRequest` 0x00640C60: the three slot calls
@@ -2557,6 +2561,10 @@ impl World {
         // not from the stack: the controller keeps no such word here (`Interface::base_mode` is the slot's mode), so nothing is held to clear.
         if mode == GameMode::Pregame || (mode == GameMode::Loading && self.interface.loading_kind != 3) {
             self.interface.mode_requests.clear();
+        }
+        // The party picker's constructor clears its finished byte (+0x98).
+        if mode == GameMode::PartyPicker {
+            self.interface.picker_finished = false;
         }
         // `GameModeLoading::Enter` clears the mode's LOD gate (0x006C5953).
         if mode == GameMode::Loading {

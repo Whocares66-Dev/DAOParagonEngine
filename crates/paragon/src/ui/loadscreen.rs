@@ -28,7 +28,7 @@ use crate::world::level::{LevelRoot, ModuleLoaded};
 use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::{Render, RenderApp, RenderSystems};
-use paragon_core::GameMode;
+use paragon_core::{GameMode, LoadKind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -146,6 +146,8 @@ fn show_backdrop(screen: Res<LoadScreen>, mut backdrop: Query<&mut Visibility, W
     }
 }
 
+/// The load screen's frame. The load's kind chooses the world map as its screen where `SetLoadKind` (0x006C63F0) calls
+/// `UseWorldMapAsScreen`: CALLs 0x006C647A, 0x006C64AC and 0x006C64CF.
 #[allow(clippy::too_many_arguments)]
 fn run(
     mut screen: ResMut<LoadScreen>,
@@ -186,8 +188,12 @@ fn run(
         }
         // Only the Loading scene shows the hint; a hint a "?" is in is a missing string, which the movie ignores.
         screen.kind = std::mem::take(&mut screen.next);
-        // 0x006C6060: the world map's scene up (GUIWorldMap +0xBC) and a travel under way (WorldMap +0xA8 non-zero).
-        if screen.world_map && script.0.interface.world_map.travel.state != 0 {
+        // 0x006C6060: the world map's scene up (GUIWorldMap +0xBC) and a travel under way (WorldMap +0xA8 non-zero), called by
+        // `SetLoadKind` for the kinds 4, 5 and 7 alone (CALLs 0x006C647A, 0x006C64AC, 0x006C64CF).
+        if LoadKind::uses_world_map_as_screen(script.0.interface.loading_kind)
+            && screen.world_map
+            && script.0.interface.world_map.travel.state != 0
+        {
             screen.kind = Kind::WorldMap;
         }
         screen.text = if screen.kind == Kind::Town && !screen.hint.contains('?') {

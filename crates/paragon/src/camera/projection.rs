@@ -27,6 +27,40 @@ use bevy::prelude::*;
 pub const AREA_NEAR: f32 = 0.15;
 pub const AREA_FAR: f32 = 4000.0;
 
+/// The scene camera's near and far planes now: the area's ([`AREA_NEAR`], [`AREA_FAR`]) until the fly camera mode is entered, its own
+/// while it lasts, and 0.25 and 4000 after it (`GameModeFlyCam::Enter` 0x0076D4A0, `Leave` 0x0076D560). The camera's projection and
+/// the cursor's pick both read it ([`apply_clip`], [`cursor_segment`]).
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct SceneClip {
+    pub near: f32,
+    pub far: f32,
+}
+
+impl Default for SceneClip {
+    fn default() -> Self {
+        Self {
+            near: AREA_NEAR,
+            far: AREA_FAR,
+        }
+    }
+}
+
+/// The scene camera's projection takes the clip planes the mode switches set (0x0076D560's call through the camera's slot 0x18).
+pub fn apply_clip(
+    clip: Res<SceneClip>,
+    mut cameras: Query<&mut Projection, With<crate::render::render_path::PathCamera>>,
+) {
+    if !clip.is_changed() {
+        return;
+    }
+    for mut projection in &mut cameras {
+        if let Projection::Perspective(p) = projection.as_mut() {
+            p.near = clip.near;
+            p.far = clip.far;
+        }
+    }
+}
+
 /// The pixel-aspect factor of the area's camera (`D3DGraphicsDriver` +0x7368): 1.0 unless a stretched fullscreen mode sets it
 /// ([`pixel_aspect`]).
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
@@ -95,10 +129,16 @@ fn camera_space(fov: f32, aspect: f32, factor: f32, near: f32, far: f32, ndc: Ve
 }
 
 /// The segment the game casts for the cursor at `at` (the window's logical pixels): `UnprojectScreenPoint` (0x00A262D0)
-/// on the camera as it stands, from its near plane to the area's far one. The angle and the aspect are the projection's
+/// on the camera as it stands, from its near plane to its far one ([`SceneClip`]). The angle and the aspect are the projection's
 /// own (Bevy's matrix, the angle and the aspect it was built from), so the camera's viewport (a pillarbox's) is the
 /// aspect's.
-pub fn cursor_segment(camera: &Camera, eye: &GlobalTransform, at: Vec2, factor: f32) -> Option<Segment> {
+pub fn cursor_segment(
+    camera: &Camera,
+    eye: &GlobalTransform,
+    at: Vec2,
+    factor: f32,
+    planes: SceneClip,
+) -> Option<Segment> {
     let ndc = camera.viewport_to_ndc(at).ok()?;
     let clip = camera.clip_from_view();
     // m11 = cot(fov / 2), m00 = cot / aspect.
@@ -107,7 +147,7 @@ pub fn cursor_segment(camera: &Camera, eye: &GlobalTransform, at: Vec2, factor: 
         return None;
     }
     let fov = 2.0 * (1.0 / cot).atan();
-    let (near, far) = camera_space(fov, cot / wide, factor, AREA_NEAR, AREA_FAR, ndc);
+    let (near, far) = camera_space(fov, cot / wide, factor, planes.near, planes.far, ndc);
     let world = eye.affine();
     Some(Segment {
         from: world.transform_point3(near),

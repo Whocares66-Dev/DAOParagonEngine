@@ -152,7 +152,8 @@ pub struct ModeContext {
     training: i32,
 }
 
-/// The game mode's group, on the mode's change; the conversation's on its first line; the post-cutscene filter.
+/// The game mode's group, on the mode's change (`GameModeController::SwitchMode` 0x00641D30 calls the old mode's Leave at 0x00641DB0 and
+/// the new one's Enter at 0x00641E8B); the conversation's on its first line; the post-cutscene filter.
 pub fn game_mode(
     world: Res<ScriptWorld>,
     lines: Res<crate::conversation::dialogue::Dialogue>,
@@ -160,11 +161,16 @@ pub fn game_mode(
     mut context: ResMut<ModeContext>,
     mut modes: ResMut<InputModes>,
     mut camera: MessageWriter<crate::camera::CameraTarget>,
+    mut clip: ResMut<crate::camera::projection::SceneClip>,
 ) {
     let w = &world.0;
     let mode = w.interface.game_mode;
     if context.mode != Some(mode) {
         let previous = context.mode;
+        // The fly camera's Enter (0x0076D4A0) and Leave (0x0076D560) set the scene camera's clip planes.
+        if let Some((near, far)) = paragon_core::mode_effects::fly_cam_clip_change(previous, mode) {
+            *clip = crate::camera::projection::SceneClip { near, far };
+        }
         // `GameModeMovie::Leave` 0x006DBE20 calls `GameModeController::RequestCameraReset` (0x006DBE46) before the mode's own
         // leave, and the cutscene's leave does too: the explore camera is reset behind its creature as an entered one is.
         if previous.is_some_and(paragon_core::mode_effects::leave_resets_camera) {

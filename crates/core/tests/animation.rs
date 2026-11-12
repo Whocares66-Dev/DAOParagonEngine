@@ -442,7 +442,13 @@ mod paired_animation {
         );
         let model = ([0.0; 3], Quat::IDENTITY);
         let step = w.sync_root_pose(attacker, SECOND, model, [0.0; 3], 0.0).unwrap();
-        assert!(near(step.goal[0], RATE), "{:?}", step.goal);
+        // `StepToGoal` (0x007C1880) moves by the step times the direction over the length of (x, y, z, 1) (CALL 0x007C1984).
+        let hook = VICTIM_AT[0];
+        assert!(
+            near(step.goal[0], RATE * SECOND * hook / (hook * hook + 1.0).sqrt()),
+            "{:?}",
+            step.goal
+        );
 
         // The command's end, however it ends: the placement given back and the rate turned to a reverse.
         w.get_mut(attacker).unwrap().current = Some(CommandData {

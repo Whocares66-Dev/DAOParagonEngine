@@ -239,7 +239,8 @@ pub fn update_cursor(
             break 'pick UnderCursor::Nothing;
         };
         let cursor = pointer.logical(x, y);
-        let Some(cast) = crate::camera::projection::cursor_segment(camera, eye, cursor, scene.aspect.0) else {
+        let Some(cast) = crate::camera::projection::cursor_segment(camera, eye, cursor, scene.aspect.0, *scene.clip)
+        else {
             break 'pick UnderCursor::Nothing;
         };
         let controlled = paragon_core::controlled(w);
@@ -422,6 +423,7 @@ pub fn pick_at(world: &mut World, from: PickFrom) -> Result<(&'static str, Optio
         .map_err(|e| e.to_string())?
 }
 
+/// The pick's cast, from the cursor as `CastCursorRay` (0x0070B590) makes it.
 #[cfg(feature = "remote")]
 #[allow(clippy::type_complexity)]
 fn pick_system(
@@ -434,12 +436,14 @@ fn pick_system(
 ) -> Result<(&'static str, Option<u32>, bool, Vec<String>), String> {
     let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active).ok_or("no camera")?;
     let cast = match from {
-        PickFrom::Cursor(cursor) => crate::camera::projection::cursor_segment(camera, eye, cursor, scene.aspect.0)
-            .ok_or("the cursor is off the camera's viewport")?,
+        PickFrom::Cursor(cursor) => {
+            crate::camera::projection::cursor_segment(camera, eye, cursor, scene.aspect.0, *scene.clip)
+                .ok_or("the cursor is off the camera's viewport")?
+        }
         // A ray from the eye: the cast goes from the near plane to the far one along it.
         PickFrom::Ray(ray) => Segment {
-            from: ray.origin + *ray.direction * crate::camera::projection::AREA_NEAR,
-            to: ray.origin + *ray.direction * crate::camera::projection::AREA_FAR,
+            from: ray.origin + *ray.direction * scene.clip.near,
+            to: ray.origin + *ray.direction * scene.clip.far,
         },
     };
     let w = &world.0;
@@ -473,6 +477,7 @@ pub struct PickScene<'w, 's> {
     camera: Option<Res<'w, crate::camera::GameCamera>>,
     near_fade: Option<Res<'w, crate::camera::near_fade::NearFade>>,
     pub(crate) aspect: Res<'w, crate::camera::projection::PixelAspect>,
+    pub(crate) clip: Res<'w, crate::camera::projection::SceneClip>,
     figures: Query<'w, 's, &'static crate::creature::figure::HasFigure>,
     shapes: Query<'w, 's, &'static crate::creature::body_shapes::BodyShapes>,
     globals: Query<'w, 's, &'static GlobalTransform>,

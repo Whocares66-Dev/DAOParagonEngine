@@ -47,6 +47,15 @@ impl LoadKind {
         })
     }
 
+    /// Whether `SetLoadKind` (0x006C63F0) calls `UseWorldMapAsScreen` (0x006C6060) for the kind: 4 (CALL 0x006C647A), 5 (0x006C64AC)
+    /// and 7 (0x006C64CF) do, no other kind.
+    pub fn uses_world_map_as_screen(kind: i32) -> bool {
+        matches!(
+            Self::from_i32(kind),
+            Some(Self::AreaListSwap | Self::LightLoading | Self::AreaTransition)
+        )
+    }
+
     /// The routine `GameModeLoading::Update` runs for the kind.
     pub fn routine(self) -> LoadRoutine {
         match self {
@@ -259,20 +268,47 @@ pub enum LoadRequest {
     Save { save_kind: i32 },
     /// Kind 4, 5 or 7: an area change, taken always.
     Area,
+    /// Kind 6, or a kind outside 2 to 8: the jump table's entry for 6 and the range test (JA at 0x006C6E09) both return false,
+    /// so the mode is not entered.
+    Refused,
 }
 
+impl LoadRequest {
+    /// The request of the loading kind `kind` (the request's word +4); `save_kind` is its +0xD4, read only for a save.
+    pub fn for_kind(kind: i32, save_kind: i32) -> Self {
+        // The jump table 0x006C6EC0 (JMP at 0x006C6E0B) indexed by kind - 2: its entries for 2 and 8, 3, and 4, 5 and 7; the entry for
+        // 6, and a kind outside 2 to 8 (JA at 0x006C6E09), return false.
+        match kind {
+            GAME_LOAD | NEW_GAME => Self::Game,
+            SAVE => Self::Save { save_kind },
+            AREA_LIST_SWAP | LIGHT_LOADING | AREA_TRANSITION => Self::Area,
+            _ => Self::Refused,
+        }
+    }
+}
+
+/// The kinds of `AcceptData`'s jump table (0x006C6EC0, indexed by kind - 2), as [`LoadKind`] numbers them.
+const GAME_LOAD: i32 = LoadKind::GameLoad as i32;
+const NEW_GAME: i32 = LoadKind::NewGame as i32;
+const SAVE: i32 = LoadKind::Save as i32;
+const AREA_LIST_SWAP: i32 = LoadKind::AreaListSwap as i32;
+const LIGHT_LOADING: i32 = LoadKind::LightLoading as i32;
+const AREA_TRANSITION: i32 = LoadKind::AreaTransition as i32;
+
 /// Whether the loading mode takes a request. A save is refused while other requests wait on the controller's stack (unless
-/// it is the post-campaign save, kind 3) and while the standing base mode does not allow saving (the mode's +0x69, set only
-/// by explore's constructor: `screens::mode_saving`); everything else is taken.
-pub fn accepts_load_request(request: LoadRequest, base_mode: GameMode, requests_waiting: bool) -> bool {
+/// it is the post-campaign save, kind 3: the CMP/JNZ at 0x006C6DEC) and while the mode standing now does not allow saving
+/// (the mode's +0x69, set only by explore's constructor: `screens::mode_saving`; 0x006C6DFE); a kind 6 or out of range is
+/// refused (0x006C6E09); everything else is taken. `current_mode` is the controller's current mode (+0x8C), not the base slot's.
+pub fn accepts_load_request(request: LoadRequest, current_mode: GameMode, requests_waiting: bool) -> bool {
     match request {
         LoadRequest::Save { save_kind } => {
             if requests_waiting && save_kind != 3 {
                 return false;
             }
-            base_mode == GameMode::Explore
+            current_mode == GameMode::Explore
         }
         LoadRequest::Game | LoadRequest::Area => true,
+        LoadRequest::Refused => false,
     }
 }
 
@@ -310,7 +346,8 @@ pub struct CharGenMode {
     pub level_up: bool,
     /// Whether the game was paused as the mode was entered (+1): its leave unpauses only if it was not.
     pub was_paused: bool,
-    /// The screens' end has marked the mode finished (+2): `IsFinished` (0x00719250); the enter clears it.
+    /// The mode's finished byte (+2, GameModeCharGen +0x86): `IsFinished` (0x00719250) answers it, `IsInterruptible` (0x00719260) its
+    /// negation. The constructor (0x00719222) and the enter (0x0071956A) clear it and no function sets it, so it stays clear.
     pub finished: bool,
 }
 
@@ -492,6 +529,17 @@ pub const fn fly_cam_clip(entering: bool) -> (f32, f32) {
     if entering { (0.01, 4000.0) } else { (0.25, 4000.0) }
 }
 
+/// The clip planes the scene camera is given by the switch from `previous` to `mode`: the fly camera's on entering it
+/// (`GameModeFlyCam::Enter` 0x0076D4A0) and, on leaving it, 0.25 and 4000 (`GameModeFlyCam::Leave` 0x0076D560: the CALL through the
+/// camera's vtable slot 0x18 at 0x0076D5F6), which is not the area camera's own near of 0.15; none for any other switch.
+pub fn fly_cam_clip_change(previous: Option<GameMode>, mode: GameMode) -> Option<(f32, f32)> {
+    match (previous == Some(GameMode::FlyCam), mode == GameMode::FlyCam) {
+        (false, true) => Some(fly_cam_clip(true)),
+        (true, false) => Some(fly_cam_clip(false)),
+        _ => None,
+    }
+}
+
 /// The distance in the plane from a position to the camera rig's focus point (`GameModes::DistanceToFocus2D` 0x007C4A10): 0
 /// where there is no controller or rig. `focus` is the rig's focus (its vtable +0x30), none for no rig.
 pub fn distance_to_focus_2d(position: [f32; 3], focus: Option<[f32; 3]>) -> f32 {
@@ -651,6 +699,62 @@ mod tests {
         assert!(accepts_load_request(LoadRequest::Area, GameMode::Gui, true));
     }
 
+    /// Fixture: a kind no `LoadKind` has, below the table.
+    const KIND_NEGATIVE: i32 = -1;
+    /// Fixture: no kind.
+    const KIND_NONE: i32 = 0;
+    /// Fixture: the kind `UpdateAreaTransition` sets when the arrival point is read, which no request carries.
+    const KIND_ARRIVED: i32 = 1;
+    /// Fixture: a kind past the table's last (8).
+    const KIND_PAST_TABLE: i32 = 9;
+    /// Fixture: a save's kind that is not the post-campaign one.
+    const SAVE_KIND_AUTO: i32 = 1;
+
+    #[test]
+    fn use_world_map_as_screen_is_called_for_the_area_kinds_alone() {
+        for kind in [LoadKind::AreaListSwap, LoadKind::LightLoading, LoadKind::AreaTransition] {
+            assert!(LoadKind::uses_world_map_as_screen(kind as i32), "{kind:?}");
+        }
+        for kind in [
+            LoadKind::GameLoad,
+            LoadKind::Save,
+            LoadKind::AreaLoadSteps,
+            LoadKind::NewGame,
+        ] {
+            assert!(!LoadKind::uses_world_map_as_screen(kind as i32), "{kind:?}");
+        }
+        for kind in [KIND_NEGATIVE, KIND_NONE, KIND_ARRIVED, KIND_PAST_TABLE] {
+            assert!(!LoadKind::uses_world_map_as_screen(kind), "kind {kind}");
+        }
+    }
+
+    #[test]
+    fn accept_data_refuses_kind_six_and_kinds_out_of_range() {
+        for kind in [
+            LoadKind::AreaLoadSteps as i32,
+            KIND_NONE,
+            KIND_ARRIVED,
+            KIND_PAST_TABLE,
+            KIND_NEGATIVE,
+        ] {
+            let request = LoadRequest::for_kind(kind, 0);
+            assert_eq!(request, LoadRequest::Refused);
+            assert!(!accepts_load_request(request, GameMode::Explore, false));
+        }
+        for kind in [LoadKind::GameLoad, LoadKind::NewGame] {
+            assert_eq!(LoadRequest::for_kind(kind as i32, 0), LoadRequest::Game);
+        }
+        assert_eq!(
+            LoadRequest::for_kind(LoadKind::Save as i32, SAVE_KIND_AUTO),
+            LoadRequest::Save {
+                save_kind: SAVE_KIND_AUTO
+            }
+        );
+        for kind in [LoadKind::AreaListSwap, LoadKind::LightLoading, LoadKind::AreaTransition] {
+            assert_eq!(LoadRequest::for_kind(kind as i32, 0), LoadRequest::Area);
+        }
+    }
+
     #[test]
     fn an_area_transition_fails_without_an_area_and_waits_for_the_arrival() {
         assert_eq!(area_transition_step(true, false, true), TransitionStep::Nothing);
@@ -749,6 +853,18 @@ mod tests {
     fn small_mode_rules() {
         assert_eq!(fly_cam_clip(true), (0.01, 4000.0));
         assert_eq!(fly_cam_clip(false), (0.25, 4000.0));
+        // 0x0076D560: leaving the fly camera sets the planes; a switch between other modes, or a stay in it, sets none.
+        assert_eq!(
+            fly_cam_clip_change(Some(GameMode::Explore), GameMode::FlyCam),
+            Some(fly_cam_clip(true))
+        );
+        assert_eq!(
+            fly_cam_clip_change(Some(GameMode::FlyCam), GameMode::Explore),
+            Some(fly_cam_clip(false))
+        );
+        assert_eq!(fly_cam_clip_change(Some(GameMode::FlyCam), GameMode::FlyCam), None);
+        assert_eq!(fly_cam_clip_change(Some(GameMode::Explore), GameMode::Combat), None);
+        assert_eq!(fly_cam_clip_change(None, GameMode::Explore), None);
         assert_eq!(gui_screen_to_show(GameMode::Gui, 5), Some(5));
         assert_eq!(gui_screen_to_show(GameMode::Explore, 5), None);
         assert!(leave_resets_camera(GameMode::Movie) && !leave_resets_camera(GameMode::Explore));

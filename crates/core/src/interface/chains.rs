@@ -43,6 +43,23 @@ struct Row {
     show: i32,
 }
 
+/// `HandleMessage_FindAbilityChainsMessage` of `GameModeGUI` (0x00718090) and `GameModeCharGen` (0x00719450): the message's list, or
+/// none when the id is not a creature (`GetCreatureById` 0x005D58C0, called at 0x007180A0 and 0x0071945F, answers null for an id with no object or an object whose type
+/// is not 6; the handlers return false at 0x007180A9 and 0x00719466 before `FindAbilityChains`), in which case the lists
+/// served so far stay as they are and nothing is made.
+pub fn handle_message_find_ability_chains_message(
+    f: &mut Functions<'_>,
+    creature: u32,
+    kind: i32,
+    mode: i32,
+) -> Option<Vec<ChainEntry>> {
+    let is_creature = f
+        .world
+        .get(creature)
+        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+    is_creature.then(|| ability_chains(f, creature, kind, mode))
+}
+
 /// The creature's list of a type for a mode, in the engine's order.
 pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32) -> Vec<ChainEntry> {
     if !(1..=3).contains(&kind) {

@@ -258,7 +258,8 @@ pub fn quickbar(
     slots
 }
 
-/// A left click on a creature selects it (the creature the ray meets, as the right button's action finds its target).
+/// A left click on a creature selects it (the creature the ray meets, as the right button's action finds its target; the ray is
+/// `CastCursorRay`'s, 0x0070B590).
 #[allow(clippy::too_many_arguments)]
 pub fn pick(
     gui: Res<GuiTaken>,
@@ -297,7 +298,7 @@ pub fn pick(
     };
     let Some(cast) = pointer
         .position()
-        .and_then(|c| crate::camera::projection::cursor_segment(camera, eye, c, scene.aspect.0))
+        .and_then(|c| crate::camera::projection::cursor_segment(camera, eye, c, scene.aspect.0, *scene.clip))
     else {
         return;
     };
@@ -383,7 +384,7 @@ fn double_click(
     };
     let Some(cast) = pointer
         .position()
-        .and_then(|c| crate::camera::projection::cursor_segment(camera, eye, c, scene.aspect.0))
+        .and_then(|c| crate::camera::projection::cursor_segment(camera, eye, c, scene.aspect.0, *scene.clip))
     else {
         return;
     };

@@ -432,6 +432,7 @@ fn update_look_at(updating: bool, dead: bool, far: bool, automatic_aimed: bool, 
     }
 }
 
+/// The look-at of each creature, a frame at a time: `LookAt::Update` (0x006CAD80), whose CALL of `LookAt::Apply` is at 0x006CB30A.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn look_at(
     time: Res<Time>,
@@ -741,9 +742,10 @@ pub(crate) fn look_at(
             }
             look.aim.set_target_position(target);
             let rotation = look.aim.recompute_target_rotation();
-            look.parts.apply(rotation, dt);
-            // Returning ends in off once the aim is neutral (`Apply`'s tail 0x006CAA59): it stays off until resumed.
-            look.aim.finish_apply();
+            let rest = look.parts.apply(rotation, dt);
+            // Returning ends in off once what the parts left of the aim is neutral (`Apply`'s tail 0x006CAA59): it stays off until
+            // resumed.
+            look.aim.finish_apply(rest);
             if look.aim.mode == Mode::Off {
                 look.on = false;
             }

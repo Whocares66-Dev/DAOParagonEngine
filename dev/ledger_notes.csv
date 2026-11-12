@@ -8217,6 +8217,7 @@ gog,decision,note
 0x006c9ef0,replaced,StartPartClips: creature/lookat.rs binds the look clips to the creature's graph when its tree set changes
 0x006ca690,replaced,"The LookAt constructors: a creature's Parts, Glance and Aim components"
 0x006ca800,replaced,"The LookAt constructors: a creature's Parts, Glance and Aim components"
+0x006cabbb,left,"LookAt::ResetToNeutral: the global enable `Apply` tests (the byte 0x00C03944, read at 0x006CA9A3) is initialised to 1 in the image and has no other reference, so it is never 0 and `Apply` is stopped by the mode alone."
 0x006cb380,not-needed,"SaveLoadProxy::SaveEntry::SaveEntry: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x006cb3d0,not-needed,"SaveLoadProxy::SaveEntry::~SaveEntry: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x006cb430,not-needed,RefreshHeroesMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -9111,6 +9112,7 @@ gog,decision,note
 0x00718fc0,replaced,"Messages::RegisterText<AreaTransitionMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00719080,not-needed,constructor: the mode is a plain struct or Bevy state
 0x00719200,not-needed,GameModeCharGen::GameModeCharGen: Constructor.
+0x00719250,left,"GameModeCharGen::IsFinished: the byte it reads (+0x86) is stored by the constructor (0x00719222) and the enter (0x0071956A), both 0, and by no other function in the facts store (the copy constructor 0x00719381 copies it), so it answers false for the mode's whole life; Paragon holds no finished state for the mode, which is the same answer. The mode itself is not entered by the app (#459)."
 0x00719270,not-needed,destructor: Rust drops the mode
 0x007192e0,not-needed,scalar deleting destructor: Rust drops the mode
 0x007192f0,not-needed,scalar deleting destructor: Rust drops the mode

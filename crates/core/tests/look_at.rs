@@ -240,6 +240,15 @@ fn look_at_disable_0x006c9e60_sends_an_active_look_at_back_to_neutral() {
     assert_eq!(off.mode, Mode::Off);
 }
 
+/// Fixture: a turn the parts do not make in a short frame.
+const BIG_TURN_DEGREES: f32 = 80.0;
+/// Fixture: a short frame, in seconds.
+const SHORT_FRAME: f32 = 0.01;
+/// Fixture: the clips' length in seconds.
+const CLIP_SECONDS: f32 = 6.0;
+/// Fixture: a frame long enough for every part to reach its target, in seconds.
+const LONG_FRAME: f32 = 10.0;
+
 /// LookAt::Apply 0x006CA990, tail 0x006CAA59: a returning look-at whose aim is neutral is off, and stays off.
 #[test]
 fn look_at_apply_0x006ca990_ends_returning_in_off() {
@@ -247,12 +256,27 @@ fn look_at_apply_0x006ca990_ends_returning_in_off() {
     aim.mode = Mode::Automatic;
     aim.disable();
     aim.recompute_target_rotation();
-    aim.finish_apply();
+    aim.finish_apply(Quat::IDENTITY);
     assert_eq!(aim.mode, Mode::Off);
     let mut automatic = Aim::default();
     automatic.mode = Mode::Automatic;
-    automatic.finish_apply();
+    automatic.finish_apply(Quat::IDENTITY);
     assert_eq!(automatic.mode, Mode::Automatic);
+    // The tail tests what the parts left (x under 0.0001, w within 0.9999 and 1.0001, 0x006CAA75 and 0x006CAA8D), not the aim:
+    // a returning look-at whose parts are still turned goes on.
+    let mut returning = Aim::default();
+    returning.mode = Mode::Returning;
+    // A turn of 80 degrees, which the parts do not make in 0.01 s, so a rest is left.
+    let turned = Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 0.0, 0.0);
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+    let rest = parts.apply(turned, SHORT_FRAME);
+    returning.finish_apply(rest);
+    assert_eq!(returning.mode, Mode::Returning, "the parts have not reached the aim");
+    returning.finish_apply(Quat {
+        x: f32::NAN,
+        ..Quat::IDENTITY
+    });
+    assert_eq!(returning.mode, Mode::Returning, "a NaN fails the compares");
 }
 
 /// PartLookAtController::Update 0x007F53E0, the clips' write (0x007F58AC to 0x007F593C): StartClips' forced write puts the clips at
@@ -325,6 +349,27 @@ fn look_at_enable_0x006cab00_turns_a_look_at_on_and_reset_to_neutral_ends_in_it(
     returning.mode = Mode::Returning;
     returning.reset_to_neutral(&mut parts);
     assert_eq!(returning.mode, Mode::Off);
+}
+
+/// LookAt::ResetToNeutral 0x006CAB90: its Apply (0x006CABBB) does nothing in mode 0 (0x006CA990's first test), so a look-at that is off
+/// leaves the parts as they are and only forgets their turns; from any other mode the Apply snaps them to neutral.
+#[test]
+fn reset_to_neutral_0x006cab90_snaps_the_parts_only_when_the_look_at_was_on() {
+    let turned = Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 0.0, 0.0);
+    let turn = |mode| {
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+        parts.apply(turned, LONG_FRAME);
+        let held = parts.head.angles();
+        assert_ne!(held, (0.0, 0.0), "the head has turned");
+        let mut aim = Aim::default();
+        aim.mode = mode;
+        aim.reset_to_neutral(&mut parts);
+        (held, parts.head.angles())
+    };
+    let (held, after) = turn(Mode::Off);
+    assert_eq!(after, held, "mode 0: Apply returns at once");
+    let (_, after) = turn(Mode::Returning);
+    assert_eq!(after, (0.0, 0.0), "any other mode: snapped to neutral");
 }
 
 /// GameModeExplore::UpdateCursorShape 0x0070F600, the hover countdown (0x0070FE4F to 0x0070FE9E): the frame the countdown reaches 0

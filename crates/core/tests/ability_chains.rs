@@ -3,7 +3,7 @@
 mod common;
 
 use common::world;
-use paragon_core::{Data, Functions, ability_chains};
+use paragon_core::{Data, Functions, ability_chains, handle_message_find_ability_chains_message};
 
 /// abi_base rows 10 to 13, talents the creature can learn: 11 and 13 hang from 10, 12 from 11.
 struct Tree;
@@ -51,4 +51,33 @@ fn walk_0x0062dcd0_files_the_counter_as_row_and_the_depth_as_column() {
         .map(|e| (e.id, e.row, e.column))
         .collect();
     assert_eq!(at, [(10, 0, 0), (11, 0, 1), (12, 0, 2), (13, 1, 1)]);
+}
+
+/// `GameModeGUI::HandleMessage_FindAbilityChainsMessage` 0x00718090 (the null test at 0x007180A9) and the character-generation
+/// mode's 0x00719450 (0x00719466): `GetCreatureById` (0x005D58C0) answers null for an id that is no creature, and the handler
+/// returns false without making a list, so the lists served stay.
+/// Fixture: the talents' type.
+const TALENTS: i32 = 1;
+/// Fixture: the level-up screen's mode.
+const LEVEL_UP: i32 = 2;
+/// Fixture: an id no object has.
+const NO_SUCH_OBJECT: u32 = 0x7FFF_FFF0;
+
+#[test]
+fn find_ability_chains_0x00718090_makes_no_list_for_an_id_that_is_no_creature() {
+    let (mut w, _) = world();
+    let hero = w.hero();
+    let module = w.module();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Tree);
+    let listed = handle_message_find_ability_chains_message(&mut f, hero, TALENTS, LEVEL_UP);
+    assert_eq!(listed.map(|l| l.len()), Some(ROWS.len()));
+    assert!(
+        handle_message_find_ability_chains_message(&mut f, module, TALENTS, LEVEL_UP).is_none(),
+        "an object of another type"
+    );
+    assert!(
+        handle_message_find_ability_chains_message(&mut f, NO_SUCH_OBJECT, TALENTS, LEVEL_UP).is_none(),
+        "no object"
+    );
 }

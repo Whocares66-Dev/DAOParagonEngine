@@ -187,7 +187,7 @@ pub use effects::{
     set_effects_active, should_start_effect_visual, start_held_visual_effect,
 };
 pub use end_shared::{CommandEnd, LOADED_LOOK_PARTS, LoadedShots, RootHold};
-pub use interface::chains::{ChainEntry, ability_chains};
+pub use interface::chains::{ChainEntry, ability_chains, handle_message_find_ability_chains_message};
 pub use interface::gui::{GUI_OPENED, gui_closed, gui_opened};
 pub use interface::levelup::{
     ATTRIBUTE_POINTS, ATTRIBUTES, CHARGEN_ASSIGN_ABILITIES, CHARGEN_ASSIGN_ATTRIBUTES, CHARGEN_END, Points,
@@ -201,6 +201,7 @@ pub use party::is_pickable;
 pub use party::restore_state;
 pub use party::take_input_group_refreshes;
 // The game modes' tables and the fly-cam, fixed and movie modes (GameModes triage): the app's wiring calls them.
+pub use interface::mode_effects::{LoadKind, LoadRequest, accepts_load_request};
 pub use interface::{FlyCam, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};
 // CCArea's X-sorted object list, nearest objects, teams, door pairs and id pool (World triage): the app's wiring
 // calls them.

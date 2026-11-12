@@ -67,6 +67,23 @@ pub fn root_step_ms(ms: i32, rate: f32) -> i32 {
     (ms as f32 * rate) as i32
 }
 
+/// What one `RootMotion::Update` (0x00A65ED0) takes of its integer `ms`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RootUpdate {
+    /// The clip's time goes on by this: `ftol(ms x rate)` ([`root_step_ms`], 0x00A65F0F).
+    pub step_ms: i32,
+    /// The numerator of the lerps' share (`FIDIV` at 0x00A65F4C): the `ms` as given, which the x87 stack still holds after the
+    /// `ftol` took the scaled step off its top (0x00A65EF0 `FLD ST0`, 0x00A65EF8 `FMULP`, 0x00A65F0D `FXCH`, 0x00A65F0F), not the
+    /// step: a rate under or over 1 does not change how fast a placement is eased to its target.
+    pub lerp_ms: i32,
+}
+
+/// The update's step and the lerps' ms, or none for a step under 1, which returns at once (0x00A65F16).
+pub fn root_motion_update(ms: i32, rate: f32) -> Option<RootUpdate> {
+    let step_ms = root_step_ms(ms, rate);
+    (step_ms >= 1).then_some(RootUpdate { step_ms, lerp_ms: ms })
+}
+
 /// `MovementController::UpdateSpeed` (0x00A635D0): the speed after a frame of `ms`, toward the speed wanted (`target`,
 /// `GetSpeed` 0x00A63120). While the anim controller plays a start clip (its mode 4) it is the target at once. A target
 /// at or below the speed is taken at once where `alignment` (the dot of the move direction, +0x80, with the desired facing,
@@ -868,6 +885,40 @@ mod tests {
     #[test]
     fn a_dead_creatures_root_motion_is_a_plain_placement_at_the_ground() {
         assert_eq!(plain_placement([-1.5, -3.3, 0.83], 0.0), [-1.5, -3.3, 0.0]);
+    }
+
+    /// Fixture: a frame's whole milliseconds.
+    const FRAME_MS: i32 = 16;
+    /// Fixture: a play rate of one half.
+    const HALF_RATE: f32 = 0.5;
+    /// Fixture: the milliseconds a frame of [`FRAME_MS`] makes at [`HALF_RATE`].
+    const HALF_RATE_STEP_MS: i32 = 8;
+    /// Fixture: the plain play rate.
+    const PLAIN_RATE: f32 = 1.0;
+    /// Fixture: a frame too short to step at a rate under 1 (a millisecond at nine tenths is under 1).
+    const SHORT_FRAME_MS: i32 = 1;
+    /// Fixture: nine tenths.
+    const SLOW_RATE: f32 = 0.9;
+
+    #[test]
+    fn root_motion_update_0x00a65ed0_eases_by_the_ms_not_the_scaled_step() {
+        // At a rate of one half a frame advances the clip half its ms, and the lerps' share is the whole ms over what is left (0x00A65F4C).
+        assert_eq!(
+            root_motion_update(FRAME_MS, HALF_RATE),
+            Some(RootUpdate {
+                step_ms: HALF_RATE_STEP_MS,
+                lerp_ms: FRAME_MS
+            })
+        );
+        assert_eq!(
+            root_motion_update(FRAME_MS, PLAIN_RATE),
+            Some(RootUpdate {
+                step_ms: FRAME_MS,
+                lerp_ms: FRAME_MS
+            })
+        );
+        // A step under 1 returns before anything is eased (0x00A65F16).
+        assert_eq!(root_motion_update(SHORT_FRAME_MS, SLOW_RATE), None);
     }
 
     #[test]

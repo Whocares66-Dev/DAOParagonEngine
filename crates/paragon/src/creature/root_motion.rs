@@ -22,7 +22,7 @@
 use bevy::prelude::*;
 use daolib_sys::{Gad, Index};
 use paragon_core::animation::sync_align::SyncRequest;
-use paragon_core::movement::{controller_ms, lerp_yaw, plain_placement, root_step_ms};
+use paragon_core::movement::{controller_ms, lerp_yaw, plain_placement, root_motion_update};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// A clip's root motion as the controller needs it before the clip plays.
@@ -365,18 +365,17 @@ fn apply(
         // `ApplyRootMotion` (0x006A3150) gives `RootMotion::Update` (0x00A65ED0) `ftol(dt x 1000)` whole milliseconds, which it
         // takes `ftol(ms x rate)` of: a step under 1 does nothing at all, and the time (+0x3C) is an integer.
         let ms = controller_ms(dt);
-        let step = root_step_ms(ms, motion.rate);
-        if step < 1 {
+        let Some(update) = root_motion_update(ms, motion.rate) else {
             continue;
-        }
-        motion.time_ms += step;
+        };
+        motion.time_ms += update.step_ms;
         if let Some(mut lerp) = motion.lerp {
             lerp.time_ms = motion.time_ms;
             if let Some(target) = lerp.target {
-                motion.from = lerp_toward(motion.from, target, step, lerp.time_ms, lerp.end_ms);
+                motion.from = lerp_toward(motion.from, target, update.lerp_ms, lerp.time_ms, lerp.end_ms);
             }
             if let Some(yaw) = lerp.yaw {
-                motion.facing = lerp_yaw(motion.facing, yaw, step, lerp.time_ms, lerp.end_ms);
+                motion.facing = lerp_yaw(motion.facing, yaw, update.lerp_ms, lerp.time_ms, lerp.end_ms); // 0x00A65F63
             }
             motion.lerp = Some(lerp);
         }

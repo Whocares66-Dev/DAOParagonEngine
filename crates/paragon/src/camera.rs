@@ -179,6 +179,8 @@ impl Plugin for GameCameraPlugin {
             .init_resource::<CameraPose>()
             .init_resource::<CameraShake>()
             .init_resource::<projection::PixelAspect>()
+            .init_resource::<projection::SceneClip>()
+            .add_systems(PostUpdate, projection::apply_clip.before(TransformSystems::Propagate))
             .add_message::<CameraTarget>()
             .add_message::<CameraReset>()
             .configure_sets(

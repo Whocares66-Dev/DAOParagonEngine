@@ -399,6 +399,10 @@ pub struct Interface {
     /// after it files the mode (0x006DC713), clear from the constructor (0x006DC602) and cleared by `Finish` (0x006DC0F9,
     /// [`MovieMode::finish`]); `IsFinished` (0x006DC3A0, slot 11) reads it clear as finished.
     pub movie: MovieMode,
+    /// The party picker mode's finished byte (`GameModePartyPicker` +0x98): clear as the mode is entered, set when its closing step
+    /// ends (`PartyPickerPhase::update`), which `IsFinished` (0x0076AAB0, slot 11) answers by; the picker is no base mode and not
+    /// interruptible, so the controller's take waits for it ([`Self::takes_request_now`]).
+    pub picker_finished: bool,
     /// The controller's stack of requests (+0x9C), first in first out (0x00641220 inserts at the front, the take reads the
     /// back, 0x00640AB0/0x00640D0F): a stack mode's request and its force, waiting while the current mode takes none (a
     /// script's cutscene: `World::switch_mode`). Taken before the base slot when the mode is left.
@@ -497,6 +501,16 @@ impl Interface {
         });
     }
 
+    /// The party picker's closing step has ended (`GameModePartyPicker::Update` 0x0076C720 sets +0x98, so `IsFinished` 0x0076AAB0
+    /// answers true): the controller's update takes the stack first, then falls back to the standing base slot, as at a cut's end
+    /// (`TakeRequest` 0x00640C60; DAOLib dev/CUTSCENES.md "Who takes it"). A no-op in any other mode.
+    pub fn finish_party_picker(&mut self) {
+        if self.game_mode == GameMode::PartyPicker {
+            self.picker_finished = true;
+            self.base_pending = true;
+        }
+    }
+
     /// `ForScript_PlayMovie`'s request (0x006DC680): mode 10 filed unforced (the CALL at 0x006DC6D0), then the not-finished byte set
     /// (0x006DC713).
     pub fn play_movie(&mut self) {
@@ -515,10 +529,15 @@ impl Interface {
     /// when its +0x84 is clear ([`MovieMode::active`], `IsFinished` 0x006DC3A0); a
     /// screen closes at `World::leave_gui_mode`, so none is finished here; a screen (`GameModeGUI::IsInterruptible`
     /// 0x00718740, while open) and the start menu are interruptible. The loading mode's and character creation's slots are
-    /// the host's (their flags are not held here), so a request waits under them until the host takes it.
+    /// the host's (their flags are not held here), so a request waits under them until the host takes it. The party picker is
+    /// finished when its +0x98 is set ([`Self::picker_finished`]).
     pub fn takes_request_now(&self) -> bool {
         let interruptible = matches!(self.game_mode, GameMode::Gui | GameMode::Pregame);
-        let finished = self.game_mode == GameMode::Movie && !self.movie.active;
+        let finished = match self.game_mode {
+            GameMode::Movie => !self.movie.active,
+            GameMode::PartyPicker => self.picker_finished, // `IsFinished` 0x0076AAB0: MOV AL, [ECX + 0x98]
+            _ => false,
+        };
         self.game_mode
             .take_request(finished, interruptible, !self.mode_requests.is_empty())
     }
@@ -617,6 +636,7 @@ impl Default for Interface {
             base_force: false,
             base_pending: false,
             movie: Default::default(),
+            picker_finished: false,
             mode_requests: Default::default(),
             gui_was_paused: false,
             autosave_asked: false,

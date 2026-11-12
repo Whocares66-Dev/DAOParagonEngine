@@ -4614,7 +4614,8 @@ fn adjacent_member(
 }
 
 /// The level-up's list of a type for a creature, made by paragon-core's `ability_chains` (the one rule of what it has and can
-/// learn) and served under `CharGenCreature.Stats`.
+/// learn) and served under `CharGenCreature.Stats`. The handlers' `GetCreatureById` (0x005D58C0) is called at 0x007180A0
+/// (`GameModeGUI::HandleMessage_FindAbilityChainsMessage` 0x00718090) and at 0x0071945F (`GameModeCharGen`'s 0x00719450).
 #[allow(clippy::too_many_arguments)]
 fn make_chains(
     tree: &SharedTree,
@@ -4626,9 +4627,12 @@ fn make_chains(
     kind: i32,
     mode: i32,
 ) {
-    let entries = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-        paragon_core::ability_chains(f, creature, kind, mode)
-    });
+    // 0x007180A9 / 0x00719466: an id that is no creature makes no list and leaves the served ones.
+    let Some(entries) = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+        paragon_core::handle_message_find_ability_chains_message(f, creature, kind, mode)
+    }) else {
+        return;
+    };
     let views = entries
         .into_iter()
         .map(|entry| {
@@ -5042,7 +5046,8 @@ fn screen_pause(
             // GameModeGUI::Leave (0x007188C0) unpauses what entering paused in every case; a world map's load (loading
             // kinds 4, 5, 7) only keeps its screens up for the load's own steps.
             let mut t = tree.0.lock().unwrap();
-            let map_loading = interface.game_mode == GameMode::Loading && matches!(interface.loading_kind, 4 | 5 | 7);
+            let map_loading = interface.game_mode == GameMode::Loading
+                && paragon_core::LoadKind::uses_world_map_as_screen(interface.loading_kind);
             let map_loading = keeps_world_map_up(
                 map_loading,
                 t.screen == Screen::WorldMap,

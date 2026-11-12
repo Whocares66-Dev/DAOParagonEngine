@@ -37,7 +37,7 @@
 
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
-use paragon_core::GameMode;
+use paragon_core::{GameMode, LoadKind, LoadRequest, accepts_load_request};
 use std::sync::{Arc, Mutex};
 
 /// The loading request's kind for a save (`GameModeLoadingData`'s first word, 0x005D7FC0).
@@ -141,7 +141,8 @@ fn raise_module_presave(world: &mut World) {
     });
 }
 
-/// The loading mode's save, a frame at a time.
+/// The loading mode's save, a frame at a time. The controller's take (`TakeRequest` 0x00640C60) asks the mode's `AcceptData` through
+/// slot 0x14 (CALL 0x00640DC4).
 pub fn run(world: &mut World) {
     let dt = world.resource::<Time<Real>>().delta_secs();
     if world.resource::<Saving>().run.is_none() {
@@ -149,6 +150,21 @@ pub fn run(world: &mut World) {
             return;
         };
         if world.resource::<ScriptWorld>().0.mode_request_waits(GameMode::Loading) {
+            return;
+        }
+        // `GameModeLoading::AcceptData` (0x006C6D90) refuses the save while other requests wait on the controller's stack (unless
+        // the post-campaign save, 0x006C6DEC) or the current mode does not allow saving (0x006C6DFE): the request is dropped.
+        let accepted = {
+            let w = &world.resource::<ScriptWorld>().0;
+            accepts_load_request(
+                LoadRequest::for_kind(LoadKind::Save as i32, what.kind),
+                w.interface.game_mode,
+                !w.interface.mode_requests.is_empty(),
+            )
+        };
+        if !accepted {
+            warn!("save: {} refused by the loading mode", what.file);
+            world.resource_mut::<Saving>().asked = None;
             return;
         }
         // The mode entered (state 1): paused, the scene shown from the next frame, the picture of this one.

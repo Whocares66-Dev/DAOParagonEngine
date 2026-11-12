@@ -431,8 +431,9 @@ impl Parts {
     /// `LookAt::Apply` (0x006CA990) with the target rotation: the body, the head and the eyes in turn. A part that is on is
     /// updated to the target it is handed; one that is off is sent to neutral (updated to the identity, unless it is there
     /// already, 0x006CA1AA, when it hands nothing on); either way the next part's target is this one's times the conjugate of
-    /// where this one is.
-    pub fn apply(&mut self, target: Quat, dt: f32) {
+    /// where this one is. Answers what is left of the target after the three (the exe's local quaternion that `ApplyPart` updates
+    /// in place, 0x006CAA41 `LEA EAX, [ESP + 0x10]`), which `Aim::finish_apply` tests.
+    pub fn apply(&mut self, target: Quat, dt: f32) -> Quat {
         let on = self.switches.in_use();
         let mut rest = target;
         for (c, on) in [
@@ -449,6 +450,7 @@ impl Parts {
             }
             rest = rest * c.current.conjugate();
         }
+        rest
     }
 }
 
@@ -730,6 +732,15 @@ pub enum Mode {
     Returning,
 }
 
+/// The seconds `ResetToNeutral` hands its `Apply`: the float 0x461C3C00 (9999.0) it pushes at 0x006CABBB, long enough to snap every part.
+const RESET_TO_NEUTRAL_DT: f32 = 9999.0;
+/// The `LookAt::Apply` tail's bound on the leftover rotation's x (the double 0x00B10B98: 0.0001, as [`WRITE_THRESHOLD`]).
+const RETURN_DONE_ABOVE: f32 = 0.0001;
+/// The lower bound on the leftover rotation's w (the double 0x00AFF3D0: 0.9999).
+const RETURN_DONE_W_MIN: f32 = 0.9999;
+/// The upper bound on the leftover rotation's w (the double 0x00B10B90: 1.0001).
+const RETURN_DONE_W_MAX: f32 = 1.0001;
+
 /// The limit of the aim's yaw and pitch in degrees (the floats at 0x00B10B8C and 0x00B00618: -90 and 90).
 pub const AIM_LIMIT_DEGREES: f32 = 90.0;
 
@@ -921,12 +932,18 @@ impl Aim {
         }
     }
 
-    /// The tail of `LookAt::Apply` (0x006CA990, 0x006CAA59 to 0x006CAAA7): in returning mode (2), once the aim is at the identity
-    /// (its tests of the quaternion against the doubles 0.0001, 0.9999 and 1.0001 at 0x00B10B98, 0x00AFF3D0 and 0x00B10B90, which the
-    /// identity a returning aim always is passes) the mode is 0, off: the parts stay where that `Apply` left them until the look-at
-    /// is resumed.
-    pub fn finish_apply(&mut self) {
-        if self.mode == Mode::Returning && self.rotation == Quat::IDENTITY {
+    /// The tail of `LookAt::Apply` (0x006CA990, 0x006CAA59 to 0x006CAAA7): in returning mode (2), once what the three parts left of
+    /// the aim (`rest`, [`Parts::apply`]'s answer) is near neutral, its x under 0.0001 (the compare at 0x006CAA75, a signed
+    /// one, not an absolute value, and the only component of the three xyz that is tested) and its w over 0.9999 and under 1.0001
+    /// (0x006CAA9A, 0x006CAA8D; the doubles at 0x00AFF3D0, 0x00B10B90, 0x00B10B98), the mode is 0, off: the parts stay where that
+    /// `Apply` left them until the look-at is resumed. A NaN in either leaves the mode as it is (the unordered compare exits,
+    /// 0x006CAA8D's JP, and 0x006CAA75's JNZ on C3).
+    pub fn finish_apply(&mut self, rest: Quat) {
+        if self.mode == Mode::Returning
+            && rest.x < RETURN_DONE_ABOVE
+            && RETURN_DONE_W_MIN < rest.w
+            && rest.w < RETURN_DONE_W_MAX
+        {
             self.mode = Mode::Off;
         }
     }
@@ -943,17 +960,21 @@ impl Aim {
         }
     }
 
-    /// `ResetToNeutral` (0x006CAB90): when the look-at is on, the mode is Returning and the aim dirty; one Apply with the aim
-    /// as that gives and a dt of 9999 s snaps every part to neutral; the mode goes off and the parts' turns are forgotten; and an
-    /// automatic look-at is enabled again (`Enable`, 0x006CAB00: `CMP EDI, 1` at 0x006CABC6 and the tail jump at 0x006CABE5, the state being 0 by then).
+    /// `ResetToNeutral` (0x006CAB90): when the look-at is on, the mode is Returning and the aim dirty (0x006CAB9C's test, skipped
+    /// for mode 0); then one `Apply` (0x006CABBB) with a dt of 9999 s, which does nothing in mode 0 (the first test of
+    /// `LookAt::Apply`, 0x006CA990: the parts stay as they are, so a part left turned is not snapped) and otherwise snaps every part to neutral
+    /// with the aim a returning look-at has. The global enable `Apply` also tests (the byte 0x00C03944) is set in the data (1)
+    /// and written by nothing, so it never stops it. The parts' turns are forgotten, the mode goes off, and an automatic
+    /// look-at is enabled again (`Enable`, 0x006CAB00: `CMP EDI, 1` at 0x006CABC6 and the tail jump at 0x006CABE5, the state
+    /// being 0 by then).
     pub fn reset_to_neutral(&mut self, parts: &mut Parts) {
         let was = self.mode;
         if was != Mode::Off {
             self.mode = Mode::Returning;
             self.dirty = true;
+            parts.apply(self.recompute_target_rotation(), RESET_TO_NEUTRAL_DT);
         }
-        parts.apply(self.recompute_target_rotation(), 9999.0);
-        parts.reset();
+        parts.forget_turns();
         self.mode = Mode::Off;
         if was == Mode::Automatic {
             self.enable(parts);

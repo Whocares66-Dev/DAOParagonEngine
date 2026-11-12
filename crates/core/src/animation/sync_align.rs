@@ -22,7 +22,7 @@
 //! `FSTP [ESP+0x14]`, the preset 0x007C1647, the pointer pushed at 0x007C164F); the value is reloaded at 0x007C1668, compared with 1e-6
 //! and pushed at 0x007C167A. The decompiler showed that out-argument as a return-address alias.
 
-use super::quat::{Quat, Vec3, normalize_or_zero};
+use super::quat::{Quat, Vec3};
 
 /// `1e-6`: the exe's "not zero" for a rate (the constant at 0x00B21F4C).
 const EPS: f32 = 1e-6;
@@ -261,7 +261,11 @@ impl SyncAlign {
             out_rot = rot.slerp(goal_rot, (step / distance).min(1.0));
             reached = false;
         }
-        let n = normalize_or_zero(d);
+        // The step's direction is `NormalizedXYZ` (0x00462060, CALL 0x007C1984) of the difference `SubHomogeneous` (0x004D4750) makes of the
+        // two points: its w is 1 (`NormalizeW` 0x004D4650 on each, then the larger), and `Dot4` (0x004D4950) takes it in, so the
+        // length divided by is that of (x, y, z, 1) and a step is shorter than it says (the exe's `Dot4` of w is no 3-D unit
+        // vector; `AddHomogeneous` 0x004D46C0 then adds the xyz).
+        let n = normalized_xyz(d);
         (
             [pos[0] + n[0] * step, pos[1] + n[1] * step, pos[2] + n[2] * step],
             out_rot,
@@ -269,6 +273,18 @@ impl SyncAlign {
         )
     }
 }
+
+/// `Math::Vector4f::NormalizedXYZ` (0x00462060) of a difference of two points (w 1): its xyz divided by the length of (x, y, z, 1),
+/// `Dot4` (0x004D4950) with the w that `SubHomogeneous` (0x004D4750) gives it. The unit vector it falls back to under a squared
+/// length of 1e-6 (the float at 0x00AE7BD4) cannot be reached, the squared length being 1 or more.
+fn normalized_xyz(d: [f32; 3]) -> [f32; 3] {
+    let [x, y, z] = d;
+    let length = (x * x + y * y + z * z + HOMOGENEOUS_W * HOMOGENEOUS_W).sqrt();
+    [x / length, y / length, z / length]
+}
+
+/// The w of a difference of two points (`NormalizeW` 0x004D4650 makes each 1, `SubHomogeneous` 0x004D4750 keeps the larger).
+const HOMOGENEOUS_W: f32 = 1.0;
 
 /// The hook point `UpdateRecord` (0x007C17C0) asks the bound creature's model for: slot 0x7C of its animation object, asked with 3
 /// (`push 3` at 0x007C180A).
@@ -660,8 +676,18 @@ mod tests {
     const STEP: f32 = 0.5;
     /// Fixture: one second.
     const SECOND: f32 = 1.0;
+    /// Fixture: how far the step tests' goal is along +x, and the step that goes all the way.
+    const GOAL_DISTANCE: f32 = 2.0;
+    /// Fixture: a step shorter than the goal's distance.
+    const SHORT_STEP: f32 = 0.5;
     /// Fixture: how close two floats of a test must be to be the same.
     const TOLERANCE: f32 = 1e-5;
+
+    /// How far a step of `step` along a straight line to a goal `distance` away moves the pose: `StepToGoal` (0x007C1880) multiplies
+    /// the step by the direction divided by the length of (x, y, z, 1) (0x007C1984, `NormalizedXYZ` 0x00462060), not by a unit vector.
+    fn walked(step: f32, distance: f32) -> f32 {
+        step * distance / (distance * distance + 1.0).sqrt()
+    }
 
     fn near(a: f32, b: f32) -> bool {
         (a - b).abs() <= TOLERANCE
@@ -749,7 +775,8 @@ mod tests {
         s.set_rate(50.0);
         let turned = Quat::from_rotation_z(1.0);
         let (p, _, reached) = s.step_to_goal(1.0, ([0.0; 3], Quat::IDENTITY), ([2.0, 0.0, 0.0], turned), 1.0);
-        assert_eq!(p, [2.0, 0.0, 0.0]);
+        // 0x007C19E4: the direction is divided by the length of (x, y, z, 1), so a step of 2 over a distance of 2 goes 4 / sqrt(5).
+        assert!(near(p[0], walked(GOAL_DISTANCE, GOAL_DISTANCE)), "{p:?}");
         assert!(!reached);
         let (p, r, reached) = s.step_to_goal(0.01, ([1.95, 0.0, 0.0], Quat::IDENTITY), ([2.0, 0.0, 0.0], turned), 1.0);
         assert_eq!(p, [1.95, 0.0, 0.0]);
@@ -815,9 +842,9 @@ mod tests {
         s.set_rate(1.0);
         let start = ([0.0; 3], Quat::IDENTITY);
         let (p, _) = s.adjust_root_motion(0.5, start, node(2.0, 0.0), node(0.0, 0.0), [0.0, 1.0, 0.0]);
-        assert!((p[0] - 0.5).abs() < 1e-5 && !s.record().unwrap().reached);
+        assert!(near(p[0], walked(SHORT_STEP, GOAL_DISTANCE)) && !s.record().unwrap().reached);
         let (p, r) = s.adjust_root_motion(10.0, start, node(2.0, 0.0), node(0.0, 0.0), [0.0, 1.0, 0.0]);
-        assert!((p[0] - 2.0).abs() < 1e-5);
+        assert!(near(p[0], walked(GOAL_DISTANCE, GOAL_DISTANCE)));
         let _ = r;
         s.record_mut().reached = true;
         let (p, _) = s.adjust_root_motion(0.1, start, node(5.0, 0.0), node(0.0, 0.0), [0.0, 1.0, 0.0]);
@@ -933,7 +960,11 @@ mod tests {
         on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
         let model = ([0.0; 3], Quat::IDENTITY);
         let step = w.sync_root_pose(owner, SECOND, model, [0.0; 3], 0.0).unwrap();
-        assert!(near(step.goal[0], SLOW_RATE), "{:?}", step.goal);
+        assert!(
+            near(step.goal[0], walked(SLOW_RATE * SECOND, HOOK_X)),
+            "{:?}",
+            step.goal
+        );
         // A rate over the flag's bound is at the goal at once.
         set_rate(&mut w, owner, AT_ONCE + 1.0);
         let step = w.sync_root_pose(owner, f32::EPSILON, model, [0.0; 3], 0.0).unwrap();
@@ -954,7 +985,7 @@ mod tests {
         let (away, dt) = (AWAY, STEP / REVERSE_RATE.abs());
         let model = ([away, 0.0, 0.0], Quat::IDENTITY);
         let step = w.sync_root_pose(owner, dt, model, [0.0; 3], 0.0).unwrap();
-        assert!(near(step.goal[0], away - STEP), "{:?}", step.goal);
+        assert!(near(step.goal[0], away - walked(STEP, away)), "{:?}", step.goal);
         w.sync_reverse_step(owner, dt, model, [0.0; 3], 0.0, 0.0);
         assert!(w.sync_align(owner).unwrap().is_rate_negative());
         // Within the goal's radius of home the step arrives and the rate is 0.
