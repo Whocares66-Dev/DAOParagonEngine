@@ -1,8 +1,6 @@
 //! The party picker's screen (#147): what it shows (`PartyPicker.*`) and when the mode controller takes its request. Moved from the
 //! app's ui/party.rs (#392); the open and close rules are [`crate::screens`].
 
-use crate::GameMode;
-
 /// What the picker's screen shows: the chosen in order (the hero first), the locked, the follower under the pointer.
 #[derive(Clone, Debug, Default)]
 pub struct PickerView {

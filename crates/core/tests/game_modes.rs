@@ -262,7 +262,9 @@ fn handle_message_show_credits_message_takes_entry_n_or_nothing() {
 
 /// `ShowPartyPickerMessage`'s handler 0x007183A0 files `SetGameMode(12, 0, 0)` (CALL 0x007183B1): filed, nothing switched; the
 /// controller's update takes it (CALL 0x00641F9A) from a base mode and from a screen, the screen's mode left first, and under a
-/// conversation it waits until the conversation ends (0x00640CAE).
+/// conversation it waits until the conversation ends (0x00640CAE). The take is `TakeRequest` 0x00640C60, whose gate (0x00640C84,
+/// 0x00640CC1) asks the current mode: a base mode takes it; a cutscene (`IsFinished` 0x006922D0), a movie (0x006DC3A0) and the
+/// loading mode (0x006C51E0, 0x006C58C0) answer from their state; a screen is finished (0x00718730) once closed.
 #[test]
 fn set_game_mode_0x006414a0_files_the_picker_and_the_update_takes_it() {
     let mut world = World::default();
