@@ -3135,35 +3135,90 @@ mod tests {
         assert_eq!(crate::combat::perception::group(&w, alistair), 2);
     }
 
-    /// `AIMaster::SetAILevel` (0x0064B400): the level an object already holds is set again (no test of it: cleared at
-    /// 0x0064B420 and appended), so it goes to the end of its list; a level above 4 or -1 changes nothing (0x0064B40C).
-    /// `ClearAILevel` (0x0064B240) takes it off its list and stores -1.
+    /// Creatures with no level stored (+0x2B0 -1, the constructor's), in the hero's area.
+    fn unlevelled(w: &mut World, n: usize) -> Vec<u32> {
+        let here = w.get(w.hero()).unwrap().area;
+        (0..n)
+            .map(|i| w.add(ObjectType::Creature, &format!("u{i}"), "", here, [0.0; 3]))
+            .collect()
+    }
+
+    /// `AIMaster::SetAILevel` (0x0064B400): `CMP EDI, 4; JA` at 0x0064B40C is unsigned, so a level above 4 and -1 alike
+    /// return 0 before anything is touched: the object keeps its level and its place, no list changes.
     #[test]
-    fn set_ai_level_0x0064b400_appends_again_and_takes_0_to_4_only() {
+    fn set_ai_level_0x0064b400_a_level_past_4_or_minus_1_changes_nothing() {
         let mut w = World::default();
-        let hero = w.hero();
-        let here = w.get(hero).unwrap().area;
-        let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
-        let b = w.add(ObjectType::Creature, "b", "", here, [0.0; 3]);
-        /// Fixture: the level the two are put at.
-        const LEVEL: i32 = 2;
-        store_ai_level(&mut w, a, LEVEL);
-        store_ai_level(&mut w, b, LEVEL);
-        assert_eq!(w.slice.list(LEVEL as usize), &[a, b]);
-        store_ai_level(&mut w, a, LEVEL);
-        assert_eq!(
-            w.slice.list(LEVEL as usize),
-            &[b, a],
-            "set again: to the end of its list"
-        );
-        /// Fixture: a level past the five lists.
-        const PAST_THE_LISTS: i32 = 5;
-        store_ai_level(&mut w, a, PAST_THE_LISTS);
-        store_ai_level(&mut w, a, -1);
-        assert_eq!(ai_level(&w, a), LEVEL, "above 4 or -1: nothing");
-        clear_ai_level(&mut w, a);
-        assert_eq!(ai_level(&w, a), -1);
-        assert_eq!(w.slice.list(LEVEL as usize), &[b]);
+        let ids = unlevelled(&mut w, 2);
+        let (a, b) = (ids[0], ids[1]);
+        store_ai_level(&mut w, a, 2);
+        store_ai_level(&mut w, b, 2);
+        for level in [MAX_AI_LEVEL + 1, -1] {
+            store_ai_level(&mut w, a, level);
+            assert_eq!(ai_level(&w, a), 2);
+            assert_eq!(w.slice.list(2), &[a, b]);
+            for other in [0, 1, 3, 4] {
+                assert!(w.slice.list(other).is_empty());
+            }
+        }
+    }
+
+    /// A null object (`TEST ESI, ESI; JZ` at 0x0064B414) returns 0: no list changes.
+    #[test]
+    fn set_ai_level_0x0064b400_no_object_changes_nothing() {
+        let mut w = World::default();
+        let ids = unlevelled(&mut w, 1);
+        store_ai_level(&mut w, ids[0], 1);
+        store_ai_level(&mut w, crate::vm::value::OBJECT_INVALID, 1);
+        assert_eq!(w.slice.list(1), &[ids[0]]);
+        for other in [0, 2, 3, 4] {
+            assert!(w.slice.list(other).is_empty());
+        }
+    }
+
+    /// An object holding a level of 0..=4 is cleared from it first (`ClearAILevel`, CALL at 0x0064B420): it is listed at
+    /// the new level only, the rest of the old list keeping their order.
+    #[test]
+    fn set_ai_level_0x0064b400_takes_the_object_off_its_old_list() {
+        let mut w = World::default();
+        let ids = unlevelled(&mut w, 3);
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+        for id in [a, b, c] {
+            store_ai_level(&mut w, id, 1);
+        }
+        store_ai_level(&mut w, b, 3);
+        assert_eq!(w.slice.list(1), &[a, c]);
+        assert_eq!(w.slice.list(3), &[b]);
+        assert_eq!(ai_level(&w, b), 3);
+    }
+
+    /// The object is appended to the end of the new level's list (`AddUnique` 0x0064B451, a `push_back`), after those
+    /// there in their order, and the level is stored on it (slot 0x150, CALL at 0x0064B467).
+    #[test]
+    fn set_ai_level_0x0064b400_appends_to_the_new_list_and_stores_the_level() {
+        let mut w = World::default();
+        let ids = unlevelled(&mut w, 3);
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+        store_ai_level(&mut w, a, 0);
+        store_ai_level(&mut w, b, 0);
+        assert_eq!(ai_level(&w, c), -1);
+        store_ai_level(&mut w, c, 0);
+        assert_eq!(w.slice.list(0), &[a, b, c]);
+        assert_eq!(ai_level(&w, c), 0);
+    }
+
+    /// The only test of +0x2B0 is against -1 (0x0064B416): set to the level it holds, the object is cleared (0x0064B420)
+    /// and appended again (0x0064B451), so it goes to the end of its own list.
+    #[test]
+    fn set_ai_level_0x0064b400_the_level_held_set_again_goes_to_the_end() {
+        let mut w = World::default();
+        let ids = unlevelled(&mut w, 3);
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+        for id in [a, b, c] {
+            store_ai_level(&mut w, id, 2);
+        }
+        store_ai_level(&mut w, a, 2);
+        assert_eq!(w.slice.list(2), &[b, c, a]);
+        assert_eq!(ai_level(&w, a), 2);
     }
 
     /// `CCParty::Deselect` (0x00639DB0): a creature not selected changes nothing, even where one other is selected (its own
