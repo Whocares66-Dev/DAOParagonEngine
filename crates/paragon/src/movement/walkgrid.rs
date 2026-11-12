@@ -492,8 +492,8 @@ impl WalkGrid {
     /// a cell of kind 7 (0x00A47323) or 8 and up (0x00A4731F), among those the triangle's box touches (both corners as
     /// [`WalkGrid::is_free_with`]'s, by `RowOfPoint` and `ColumnOfPoint`, a negative index taken as 0; 0x00A47306), has its
     /// middle (0x00A49B70) in the triangle `t` by `Geometry::PointInTriangle` (0x004EB070: three cross products, each at least 0,
-    /// the winding of a ring's places, centre then two vertices clockwise from +Y; 0x00A4735D). Creature stamps (kind 6) and the
-    /// counters are not looked at. A grid of no columns or rows is not clear (0x00A47222, 0x00A4722C), and a box whose x is
+    /// the winding of a ring's places, centre then two vertices clockwise from +Y; 0x00A4735D). The cell's one test is
+    /// `CellKind` (0x00A47318), so a creature stamp (kind 6) is open whatever the counters' bits. A grid of no columns or rows is not clear (0x00A47222, 0x00A4722C), and a box whose x is
     /// unbounded or not a number is (0x00A47297, 0x00A472AC). The box is `MINPS` and `MAXPS` of a with b, then with c
     /// (0x00A47257-0x00A47286), which answer their second operand when either is not a number: a not-a-number x in a or b
     /// drops out of the box, one in c makes it unbounded.
@@ -3123,7 +3123,8 @@ pub(crate) mod tests {
     }
 
     /// `CircleClear` (0x00A46FC0): with the counter flag (param_5) a placeable count over 0 (`CellCounter` 0x00A49160, bits 4
-    /// and 5; 0x00A47108) is a wall whatever the kind; the crowding counter, bits 6 and 7, is not read.
+    /// and 5; 0x00A47108) is a wall whatever the kind; the counter flag asks `CellCounter` (0x00A47101) alone, so a cell
+    /// whose bits 4 and 5 are 0 is open with only its crowding bits, 6 and 7, set.
     #[test]
     fn circle_clear_0x00a46fc0_a_placeable_count_is_a_wall_with_the_counter_flag() {
         let mut g = make(vec![0u8; 100], 10);
@@ -3285,8 +3286,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// `TriangleClear` (0x00A471E0): kinds 7 (0x00A47323) and 8 and up (0x00A4731F) alone are walls; kinds 0 to 6 and either
-    /// counter are not looked at.
+    /// `TriangleClear` (0x00A471E0): kinds 7 (0x00A47323) and 8 and up (0x00A4731F) alone are walls; the cell's one test is
+    /// `CellKind` (0x00A47318), so kinds 0 to 6 are open whatever the counters' bits.
     #[test]
     fn triangle_clear_0x00a471e0_kinds_7_and_up_alone_are_walls() {
         let mut g = make(vec![0u8; 100], 10);
