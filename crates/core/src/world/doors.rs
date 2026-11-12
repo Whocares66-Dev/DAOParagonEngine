@@ -252,10 +252,12 @@ mod tests {
         assert!(!door_open(true, false, true));
         assert!(!door_open(false, false, false));
         // The door's write replaces what an alpha effect left (one field, 0x00699F60), and its draw is the scene's fade times it.
+        /// Fixture: a fade an alpha effect left on the door before its write.
+        const ALPHA_EFFECT_LEFT: f32 = 0.25;
         let mut world = crate::World::default();
         let id = world.add(ObjectType::Placeable, "d", "d", 0, [0.0; 3]);
         let o = world.get_mut(id).unwrap();
-        o.fade_scale = 0.25;
+        o.fade_scale = ALPHA_EFFECT_LEFT;
         set_door_fade_scale(o, true);
         assert_eq!(world.get(id).unwrap().fade_scale, OPEN_DOOR_ALPHA);
         set_door_fade_scale(world.get_mut(id).unwrap(), false);

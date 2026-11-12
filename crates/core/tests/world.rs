@@ -466,8 +466,10 @@ fn create_pool_creatures_walks_the_pools_in_the_string_maps_order() {
 fn a_placeable_without_a_model_is_saved_without_the_files_roll() {
     let (mut w, area) = world();
     let p = w.add(ObjectType::Placeable, "bag", "bag", area, [0.0; 3]);
-    // A quarter-turn roll about the model's forward axis: the vector is the file's quaternion's Y axis.
-    let roll = [0.0, 0.2588, 0.0, 0.9659];
+    /// Fixture: a 30 degree roll about the model's forward axis (sin and cos of 15 degrees); the vector is the file's
+    /// quaternion's Y axis.
+    const ROLL_30_DEGREES: [f32; 4] = [0.0, 0.2588, 0.0, 0.9659];
+    let roll = ROLL_30_DEGREES;
     w.get_mut(p).unwrap().load_rotation(roll);
     assert_eq!(
         w.get(p).unwrap().saved_rotation(),
@@ -476,7 +478,9 @@ fn a_placeable_without_a_model_is_saved_without_the_files_roll() {
     );
     w.get_mut(p).unwrap().state.insert(paragon_core::NO_MODEL, 1);
     let saved = w.get(p).unwrap().saved_rotation();
-    assert!(saved[1].abs() < 1e-3, "no model: no roll, {saved:?}");
+    /// Fixture: the largest Y component taken as no roll.
+    const NO_ROLL: f32 = 1e-3;
+    assert!(saved[1].abs() < NO_ROLL, "no model: no roll, {saved:?}");
 }
 
 /// The same map past its first growth (`FUN_004C6A50` 0x004C6A5B: `maxidx <= size / 4`, so the fifth key grows it): `maxidx` 2 with the

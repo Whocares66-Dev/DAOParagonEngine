@@ -265,8 +265,10 @@ mod tests {
         f.data = Some(&crate::commands::queue::CommandsGda);
         use_order(&mut f, crate::vm::value::OBJECT_INVALID, user, 0);
         assert!(f.world.get(user).unwrap().commands.is_empty());
-        use_order(&mut f, 0x7F00_0000, user, 0);
+        /// Fixture: an object id other than -1 (any is ordered, a high one as much as another).
+        const ANY_OTHER: u32 = 0x7F00_0000;
+        use_order(&mut f, ANY_OTHER, user, 0);
         let commands = &world.get(user).unwrap().commands;
-        assert_eq!(commands.back().map(|c| c.objects.clone()), Some(vec![0x7F00_0000]));
+        assert_eq!(commands.back().map(|c| c.objects.clone()), Some(vec![ANY_OTHER]));
     }
 }

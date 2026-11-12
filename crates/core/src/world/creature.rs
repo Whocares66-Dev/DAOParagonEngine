@@ -1242,13 +1242,29 @@ pub fn set_is_statue(world: &mut crate::world::World, o: u32, statue: bool) {
 /// ([`crate::combat::perception::cache_hostility`]; party+0x1E4 is the party's group, [`crate::party::PARTY_GROUP`]), not the hostility to
 /// the controlled creature. `0` for a creature that is not there.
 pub fn get_minimap_flags(world: &crate::world::World, creature: u32, controlled: u32) -> i32 {
-    let Some(o) = world.get(creature) else { return 0 };
+    let Some(o) = world.get(creature) else {
+        return MINIMAP_NONE;
+    };
     let ally = o.state.get("show_as_ally_on_map").is_some_and(|v| *v != 0);
-    i32::from(crate::interface::explore_actions::is_hostile(world, creature))
-        | (i32::from(crate::party::in_party(world, creature)) << 1)
-        | (i32::from(ally) << 2)
-        | (i32::from(creature == controlled) << 3)
+    let flag = |set: bool, bit: i32| if set { bit } else { MINIMAP_NONE };
+    flag(
+        crate::interface::explore_actions::is_hostile(world, creature),
+        MINIMAP_HOSTILE,
+    ) | flag(crate::party::in_party(world, creature), MINIMAP_PARTY)
+        | flag(ally, MINIMAP_ALLY)
+        | flag(creature == controlled, MINIMAP_CONTROLLED)
 }
+
+/// [`get_minimap_flags`]' answer for no flag, and for a creature that is not there (0x006A4270).
+pub const MINIMAP_NONE: i32 = 0;
+/// [`get_minimap_flags`]' bit for a hostile creature (the cached IsHostile, +0x4E8; 0x006A4270).
+pub const MINIMAP_HOSTILE: i32 = 1;
+/// [`get_minimap_flags`]' bit for a party member (+0x4F8; 0x006A4270).
+pub const MINIMAP_PARTY: i32 = 2;
+/// [`get_minimap_flags`]' bit for a creature shown as an ally on the map (0x006A4270).
+pub const MINIMAP_ALLY: i32 = 4;
+/// [`get_minimap_flags`]' bit for the controlled creature (0x006A4270).
+pub const MINIMAP_CONTROLLED: i32 = 8;
 
 /// Whether a holder's adding or removing an item tells the holder INVENTORY_ADDED or INVENTORY_REMOVED (the add's slot 7,
 /// `CCCreature::OnItemAdded` 0x006A2EE0, does the same as the removal's). `CCCreature::OnItemRemoved` (0x006A2FA0, the
@@ -1734,25 +1750,31 @@ mod tests {
         );
     }
 
+    /// Fixture: an id no object in a test world has.
+    const NO_SUCH_OBJECT: u32 = 99_999;
+
     /// `GetMinimapFlags` (0x006A4270): hostile 1, party 2, shown as an ally 4, the controlled creature 8.
     #[test]
     fn the_minimap_flags_say_what_the_dot_is() {
         let mut w = World::default();
         let hero = w.hero();
         let other = w.add(ObjectType::Creature, "o", "o", w.module(), [0.0; 3]);
-        assert_eq!(super::get_minimap_flags(&w, hero, hero), 2 | 8);
+        assert_eq!(
+            super::get_minimap_flags(&w, hero, hero),
+            super::MINIMAP_PARTY | super::MINIMAP_CONTROLLED
+        );
         w.get_mut(other)
             .unwrap()
             .state
             .insert(crate::combat::perception::IS_HOSTILE, 1);
-        assert_eq!(super::get_minimap_flags(&w, other, hero), 1);
+        assert_eq!(super::get_minimap_flags(&w, other, hero), super::MINIMAP_HOSTILE);
         w.get_mut(other).unwrap().state.insert("show_as_ally_on_map", 1);
         w.get_mut(other)
             .unwrap()
             .state
             .insert(crate::combat::perception::IS_HOSTILE, 0);
-        assert_eq!(super::get_minimap_flags(&w, other, hero), 4);
-        assert_eq!(super::get_minimap_flags(&w, 99_999, hero), 0);
+        assert_eq!(super::get_minimap_flags(&w, other, hero), super::MINIMAP_ALLY);
+        assert_eq!(super::get_minimap_flags(&w, NO_SUCH_OBJECT, hero), super::MINIMAP_NONE);
     }
 
     /// `CCCreature::OnItemRemoved` (0x006A2FA0): only the active party's members, and holders that are no creature, are told of

@@ -34,11 +34,19 @@ fn ids(w: &paragon_core::World, o: u32) -> Vec<i32> {
 fn remove_effects_by_parameters_0x00673940_skips_the_creator_filter_only_for_minus_one() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, [0.0; 3]);
-    w.get_mut(c).unwrap().effects = vec![effect(1, c), effect(2, OBJECT_INVALID)];
+    /// Fixture: the id of the effect the creature made.
+    const BY_C: i32 = 1;
+    /// Fixture: the id of the effect with no creator.
+    const BY_NONE: i32 = 2;
+    w.get_mut(c).unwrap().effects = vec![effect(BY_C, c), effect(BY_NONE, OBJECT_INVALID)];
     call(&mut w, c, REMOVE_EFFECTS_BY_PARAMETERS, &[O(c), I(0), I(0), O(c)]);
-    assert_eq!(ids(&w, c), [2], "only the effect whose creator is the one given goes");
+    assert_eq!(
+        ids(&w, c),
+        [BY_NONE],
+        "only the effect whose creator is the one given goes"
+    );
     assert_eq!(OBJECT_INVALID, NO_CREATOR);
-    w.get_mut(c).unwrap().effects = vec![effect(1, c), effect(2, OBJECT_INVALID)];
+    w.get_mut(c).unwrap().effects = vec![effect(BY_C, c), effect(BY_NONE, OBJECT_INVALID)];
     call(
         &mut w,
         c,

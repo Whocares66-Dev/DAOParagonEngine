@@ -170,8 +170,9 @@ fn the_combat_state_is_tested_as_each_exe_function_tests_it() {
     let (mut w, area) = common::world();
     let c = common::creature(&mut w, area, 1, [0.0; 3]);
     assert!(!fighting(&w, c) && !is_in_combat(&w, c) && !quick_stall(&w, c));
-    // A state other than 1 (a combat state of 2) is set for the run and the limit, and no `IsInCombat`.
-    w.get_mut(c).unwrap().state.insert("combat_state", 2);
+    /// Fixture: a combat state other than 1, set for the run and the limit, and no `IsInCombat`.
+    const OTHER_COMBAT_STATE: i32 = 2;
+    w.get_mut(c).unwrap().state.insert("combat_state", OTHER_COMBAT_STATE);
     assert!(fighting(&w, c));
     assert!(!is_in_combat(&w, c));
     assert!(
@@ -195,14 +196,24 @@ fn a_use_arrives_by_in_melee_reach_unless_the_placeable_is_a_door() {
     use paragon_core::approach::{reach_asked, use_arrived};
     let (mut w, area) = common::world();
     let chest = w.add(ObjectType::Placeable, "chest", "chest", area, [0.0, 0.0, 0.0]);
-    assert!(use_arrived(&w, chest, [0.5, 0.0, 0.0], [3.0, 0.0, 0.0]));
-    assert!(!use_arrived(&w, chest, [2.0, 0.0, 0.0], [1.5, 0.0, 0.0]));
-    assert!(use_arrived(&w, chest, [1.5, 0.0, 0.0], [2.0, 0.0, 0.0]));
+    /// Fixture: a place on the chest's x axis inside the 1.0 reach.
+    const INSIDE: [f32; 3] = [0.5, 0.0, 0.0];
+    /// Fixture: a place on the chest's x axis beyond the reach.
+    const BEYOND: [f32; 3] = [2.0, 0.0, 0.0];
+    /// Fixture: a spot on the chest's x axis nearer than BEYOND.
+    const NEARER_SPOT: [f32; 3] = [1.5, 0.0, 0.0];
+    /// Fixture: a spot on the chest's x axis farther than any walker here.
+    const FAR_SPOT: [f32; 3] = [3.0, 0.0, 0.0];
+    assert!(use_arrived(&w, chest, INSIDE, FAR_SPOT));
+    assert!(!use_arrived(&w, chest, BEYOND, NEARER_SPOT));
+    assert!(use_arrived(&w, chest, NEARER_SPOT, BEYOND));
     // In 3-D: a walker 2 m above is no nearer than the spot on the ground at 1.5.
-    assert!(!use_arrived(&w, chest, [0.0, 0.0, 2.0], [1.5, 0.0, 0.0]));
+    /// Fixture: a walker 2 m above the chest.
+    const ABOVE: [f32; 3] = [0.0, 0.0, 2.0];
+    assert!(!use_arrived(&w, chest, ABOVE, NEARER_SPOT));
     assert!(reach_asked(&w, true, chest));
     w.get_mut(chest).unwrap().state.insert("base_type", 1);
-    assert!(!use_arrived(&w, chest, [0.5, 0.0, 0.0], [3.0, 0.0, 0.0]));
+    assert!(!use_arrived(&w, chest, INSIDE, FAR_SPOT));
     assert!(!reach_asked(&w, true, chest));
     assert!(reach_asked(&w, false, chest), "the first run always asks");
 }
@@ -212,9 +223,11 @@ fn a_use_arrives_by_in_melee_reach_unless_the_placeable_is_a_door() {
 #[test]
 fn creatures_in_the_way_come_in_the_trees_walk_order() {
     let (mut w, area) = common::world();
-    let west = common::creature(&mut w, area, 1, [-0.9, 0.0, 0.0]);
+    /// Fixture: how far either side of the mover the neighbours stand on x.
+    const APART: f32 = 0.9;
+    let west = common::creature(&mut w, area, 1, [-APART, 0.0, 0.0]);
     let me = common::creature(&mut w, area, 1, [0.0, 0.0, 0.0]);
-    let east = common::creature(&mut w, area, 1, [0.9, 0.0, 0.0]);
+    let east = common::creature(&mut w, area, 1, [APART, 0.0, 0.0]);
     for c in [west, me, east] {
         w.get_mut(c).unwrap().active = true;
     }
