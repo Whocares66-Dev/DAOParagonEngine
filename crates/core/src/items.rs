@@ -10,7 +10,7 @@
 //! backpack, plot items and purse are the party object's (`World::pack_of`), held once; equipment stays on
 //! each creature. A creature outside the pool, a placeable and a store keep their own.
 //!
-//! Read and not ported: `CItem::GetInventorySize` 0x00A66570 reads bitm_base's InvSlotWidth and InvSlotHeight (-1
+//! `CItem::GetInventorySize` 0x00A66570 is [`inventory_size`] (bitm_base's InvSlotWidth and InvSlotHeight, -1
 //! where none; the table has 1x1, 2x1, 2x2 and 2x3 rows) for the item's data tree (`CCItem::RegisterDataTree` 0x007546F0, the
 //! call at 0x0075473A), which `ItemView` has no field for. Whether the inventory movie reads them is the movie's (INFERRED: 0x0075473A, it
 //! does not, observed by Eluvian's `gui` tool on the item's data tree). `ListItemLocation::ReAddItem` 0x007CA770 (a backpack's slot) takes an item out and
@@ -36,6 +36,14 @@ use crate::vm::value::OBJECT_INVALID;
 use crate::world::game::Data;
 use crate::world::properties::MODIFIER;
 use crate::world::{Locals, World};
+
+/// `CItem::GetInventorySize` (0x00A66570): the item's base item row's InvSlotWidth (0xABC4B477) and InvSlotHeight (0xDC0F6A8A) in
+/// bitm_base (table 6), each -1 where the row or the column is missing (both start at -1, 0x00A66579).
+pub fn inventory_size(data: &dyn Data, base_item: i32) -> [i32; 2] {
+    /// 0x00A66579: the value a missing row or column leaves.
+    const MISSING: i32 = -1;
+    ["InvSlotWidth", "InvSlotHeight"].map(|column| data.m2da_int(BITM_BASE, column, base_item, "").unwrap_or(MISSING))
+}
 
 /// script.ldf's `INVENTORY_SLOT_*` the engine treats apart.
 pub const SLOT_MAIN: i32 = 0;

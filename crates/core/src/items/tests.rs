@@ -3083,3 +3083,23 @@ fn a_saved_items_heraldry_byte_is_restored_where_the_save_has_it() {
     let id = restore_item(&mut f, c, &saved(None), Holding::Pack).unwrap();
     assert_eq!(f.world.get(id).unwrap().item.as_ref().unwrap().heraldry, 3);
 }
+
+/// `CItem::GetInventorySize` (0x00A66570): bitm_base's InvSlotWidth and InvSlotHeight, -1 for what the row lacks.
+#[test]
+fn get_inventory_size_reads_the_base_items_width_and_height_with_minus_one_defaults() {
+    /// Fixture: a base item with a size, one with a width only, and one the table lacks.
+    const SIZED: i32 = 301;
+    const WIDTH_ONLY: i32 = 302;
+    const ABSENT: i32 = 303;
+    let mut data = Tables::new();
+    for (row, column, value) in [
+        (SIZED, "invslotwidth", 2),
+        (SIZED, "invslotheight", 3),
+        (WIDTH_ONLY, "invslotwidth", 1),
+    ] {
+        data.ints.insert((BITM_BASE, column.into(), row), value);
+    }
+    assert_eq!(inventory_size(&data, SIZED), [2, 3]);
+    assert_eq!(inventory_size(&data, WIDTH_ONLY), [1, -1]);
+    assert_eq!(inventory_size(&data, ABSENT), [-1, -1]);
+}
