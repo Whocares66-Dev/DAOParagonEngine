@@ -251,6 +251,13 @@ pub struct CreatureData {
     /// its own crossings (0x006AE100) and by an area of effect's scan (0x007E5950) (aoe.rs); what `IsInAOE` (0x006AE2B0)
     /// and `GetCreaturesInAOE` (0x007E5E60) read.
     pub regions: Vec<u32>,
+    /// The ability headers collapsed in its skills' list (`MinimizedAbilityHeaderList` +0x70C, the save's
+    /// SavegameCreatureMinimizedSkillHeaderList 16471, read at 0x006BF309 and written at 0x006B2C72), each header a
+    /// `short` cell: `HandleMessage_HideAbilityHeaderMessage` (0x006B75B0) adds one, and
+    /// [`handle_message_show_ability_header_message`](crate::handle_message_show_ability_header_message) takes it out.
+    pub minimized_skill_headers: Vec<i16>,
+    /// The same for every other ability type (`MinimizedAbilityHeaderList` +0x728, the save's 16472).
+    pub minimized_talent_headers: Vec<i16>,
 }
 
 /// The state key of a creature whose current command is conjuring an ability (the first sub-action of type 7, which

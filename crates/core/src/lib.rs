@@ -189,7 +189,10 @@ pub use effects::{
     restore_effect_counter, set_effects_active, should_start_effect_visual, start_held_visual_effect,
 };
 pub use end_shared::{CommandEnd, LOADED_LOOK_PARTS, LoadedShots, RootHold};
-pub use interface::chains::{ChainEntry, ability_chains, handle_message_find_ability_chains_message};
+pub use interface::chains::{
+    ChainEntry, SHOW_HEADER_SKILL_TYPE, ability_chains, handle_message_find_ability_chains_message,
+    handle_message_show_ability_header_message,
+};
 pub use interface::gui::{GUI_OPENED, gui_closed, gui_opened};
 pub use interface::levelup::{
     ATTRIBUTE_POINTS, ATTRIBUTES, CHARGEN_ASSIGN_ABILITIES, CHARGEN_ASSIGN_ATTRIBUTES, CHARGEN_END, Points,

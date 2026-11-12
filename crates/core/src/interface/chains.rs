@@ -60,6 +60,37 @@ pub fn handle_message_find_ability_chains_message(
     is_creature.then(|| ability_chains(f, creature, kind, mode))
 }
 
+/// The ability type whose headers a creature keeps in its skills' list (+0x70C) and not its other one (+0x728): the
+/// message's type byte (+6) compared with 3 at 0x006B09AA.
+pub const SHOW_HEADER_SKILL_TYPE: u8 = 3;
+
+/// `CCCreature::HandleMessage_ShowAbilityHeaderMessage` (0x006B0980): the header (the message's `short` at +4) shown
+/// expanded again, every cell equal to it taken out (`MinimizedAbilityHeaderList::Remove` 0x006AFF00: `std::remove`
+/// 0x006AF310 over the whole vector, then `erase` 0x006AF840 of the tail) of the creature's skills' collapsed list
+/// (+0x70C) when the message's type (+6) is 3, else of its other one (+0x728). The headers kept stay in their order,
+/// and a header that is not in the list changes nothing. The handler is the creature's own
+/// (`RegisterHandler_ShowAbilityHeaderMessage` 0x006B0E90), so an id that is not a creature is left as it is.
+///
+/// Left: the handler's `true` (0x006B0A1F) is the message registry's "handled", which nothing reads when the rule is
+/// called directly; the header's temporary `SmartData::Attribute<short>` (0x00498680, 0x00498550) is the exe's
+/// wrapper of the value, here the `i16`.
+pub fn handle_message_show_ability_header_message(f: &mut Functions<'_>, creature: u32, kind: u8, header: i16) {
+    let Some(c) = f
+        .world
+        .get_mut(creature)
+        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        .map(|o| &mut o.creature)
+    else {
+        return;
+    };
+    let list = if kind == SHOW_HEADER_SKILL_TYPE {
+        &mut c.minimized_skill_headers
+    } else {
+        &mut c.minimized_talent_headers
+    };
+    list.retain(|&h| h != header);
+}
+
 /// The creature's list of a type for a mode, in the engine's order.
 pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32) -> Vec<ChainEntry> {
     if !(1..=3).contains(&kind) {
@@ -183,4 +214,101 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
         };
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{ObjectType, World};
+
+    /// A world with a creature whose skills' list (+0x70C) and other list (+0x728) hold the headers given.
+    fn creature(skills: &[i16], talents: &[i16]) -> (World, u32) {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", 0, [0.0; 3]);
+        let o = w.get_mut(c).unwrap();
+        o.creature.minimized_skill_headers = skills.to_vec();
+        o.creature.minimized_talent_headers = talents.to_vec();
+        (w, c)
+    }
+
+    fn lists(w: &World, c: u32) -> (Vec<i16>, Vec<i16>) {
+        let o = w.get(c).unwrap();
+        (
+            o.creature.minimized_skill_headers.clone(),
+            o.creature.minimized_talent_headers.clone(),
+        )
+    }
+
+    fn show(w: &mut World, c: u32, kind: u8, header: i16) {
+        let mut f = Functions::new(w);
+        handle_message_show_ability_header_message(&mut f, c, kind, header);
+    }
+
+    /// 0x006B09AA: type 3 takes the header out of the skills' list (+0x70C, 0x006B09C2); the other list keeps its own.
+    #[test]
+    fn show_ability_header_0x006b0980_type_3_expands_in_the_skills_list_only() {
+        let (mut w, c) = creature(&[5, 6], &[5, 6]);
+        show(&mut w, c, SHOW_HEADER_SKILL_TYPE, 5);
+        assert_eq!(lists(&w, c), (vec![6], vec![5, 6]));
+    }
+
+    /// 0x006B09AE: any type but 3 takes it out of the other list (+0x728, 0x006B09F4); the skills' list keeps its own.
+    #[test]
+    fn show_ability_header_0x006b0980_any_other_type_expands_in_the_other_list_only() {
+        for kind in [1u8, 2, 0, 4, 255] {
+            let (mut w, c) = creature(&[5, 6], &[5, 6]);
+            show(&mut w, c, kind, 5);
+            assert_eq!(lists(&w, c), (vec![5, 6], vec![6]), "type {kind}");
+        }
+    }
+
+    /// `MinimizedAbilityHeaderList::Remove` 0x006AFF00: `std::remove` (0x006AF310) then `erase` of the tail (0x006AF840)
+    /// takes out every cell equal to the header, not the first alone.
+    #[test]
+    fn show_ability_header_0x006b0980_takes_out_every_equal_header() {
+        let (mut w, c) = creature(&[7, 5, 7, 7], &[7, 7]);
+        show(&mut w, c, SHOW_HEADER_SKILL_TYPE, 7);
+        show(&mut w, c, 1, 7);
+        assert_eq!(lists(&w, c), (vec![5], vec![]));
+    }
+
+    /// `std::remove` keeps the order of the headers it keeps.
+    #[test]
+    fn show_ability_header_0x006b0980_keeps_the_others_in_their_order() {
+        let (mut w, c) = creature(&[9, 3, 8, 3, 1, 4], &[]);
+        show(&mut w, c, SHOW_HEADER_SKILL_TYPE, 3);
+        assert_eq!(lists(&w, c).0, vec![9, 8, 1, 4]);
+    }
+
+    /// A header not in the selected list (though it is in the other one), and an empty list: nothing changes.
+    #[test]
+    fn show_ability_header_0x006b0980_a_header_not_listed_changes_nothing() {
+        let (mut w, c) = creature(&[1, 2], &[3, 4]);
+        show(&mut w, c, SHOW_HEADER_SKILL_TYPE, 3);
+        show(&mut w, c, 1, 1);
+        assert_eq!(lists(&w, c), (vec![1, 2], vec![3, 4]));
+        let (mut w, c) = creature(&[], &[]);
+        show(&mut w, c, SHOW_HEADER_SKILL_TYPE, 1);
+        show(&mut w, c, 1, 1);
+        assert_eq!(lists(&w, c), (vec![], vec![]));
+    }
+
+    /// The header is the message's `short` (+4) compared whole: one with the same low byte is another header.
+    #[test]
+    fn show_ability_header_0x006b0980_compares_the_whole_short() {
+        let (mut w, c) = creature(&[0x105, 5, -1], &[]);
+        show(&mut w, c, SHOW_HEADER_SKILL_TYPE, 5);
+        assert_eq!(lists(&w, c).0, vec![0x105, -1]);
+    }
+
+    /// The handler is the creature's own (0x006B0E90): an object that is not a creature, or no object, is left alone.
+    #[test]
+    fn show_ability_header_0x006b0980_reaches_only_a_creature() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", 0, [0.0; 3]);
+        w.get_mut(p).unwrap().creature.minimized_skill_headers = vec![5];
+        show(&mut w, p, SHOW_HEADER_SKILL_TYPE, 5);
+        show(&mut w, p + 1000, SHOW_HEADER_SKILL_TYPE, 5);
+        assert_eq!(lists(&w, p).0, vec![5]);
+    }
 }
