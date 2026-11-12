@@ -1102,9 +1102,11 @@ fn slot_of_inventory_slot_and_mask_to_slot_pick_the_appearance_slot_that_equip_a
     const BASE_ITEM: u16 = 123;
     /// Fixture: a chest item's variation.
     const VARIATION: u8 = 4;
-    /// Fixture: the chest's inventory slot, a heraldry byte and a material.
+    /// Fixture: the chest's inventory slot.
     const CHEST: i32 = 4;
+    /// Fixture: a heraldry byte.
     const HERALDRY: u8 = 9;
+    /// Fixture: a material.
     const MATERIAL: i32 = 33;
     looks.set_slot_from_item(CHEST, BASE_ITEM, VARIATION, HERALDRY, MATERIAL);
     assert_eq!((looks.heraldry[0], looks.material[0]), (Some(HERALDRY), MATERIAL));

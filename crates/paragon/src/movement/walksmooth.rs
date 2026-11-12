@@ -580,22 +580,31 @@ mod tests {
         s.points[1].z = CORNER_HEIGHT;
         assert!(!s.walks(&g, Vec3::new(4.0, 1.0, 0.0), Vec3::new(7.0, 4.0, 0.0)));
         // Only the added count is set (0x00A4CD6E): the changed flag stays 0.
-        /// Fixture: the window's three points.
+        /// Fixture: the window's previous point.
         const PREVIOUS: i64 = 0;
+        /// Fixture: the window's corner.
         const CORNER_AT: i64 = 1;
+        /// Fixture: the window's next point.
         const NEXT: i64 = 2;
         assert_eq!(s.corner_pass(&g, PREVIOUS, CORNER_AT, NEXT, CORNER), (1, false));
         assert_eq!(s.points.len(), 4);
         // The first 0.5 m short of the corner on the way from the previous midpoint (4, 1), the second on the way from the
         // corner toward the next midpoint (7, 4), 0.5 m short of it (0x00A4CCB1).
-        /// Fixture: where the setback points fall, by the rule above.
+        /// Fixture: where the first setback point falls, by the rule above.
         const FIRST: Vec3 = Vec3::new(6.5, 1.0, 0.0);
+        /// Fixture: where the second does.
         const SECOND: Vec3 = Vec3::new(7.0, 3.5, 0.0);
         /// Fixture: how close the points must be.
         const CLOSE: f32 = 1e-3;
-        assert!(euclid(s.points[1], FIRST) < CLOSE, "{:?}", s.points);
-        assert!(euclid(s.points[2], SECOND) < CLOSE, "{:?}", s.points);
-        assert_eq!((s.points[1].z, s.points[2].z), (CORNER_HEIGHT, CORNER_HEIGHT));
+        /// Fixture: the setback points' places in the path.
+        const FIRST_AT: usize = 1;
+        const SECOND_AT: usize = FIRST_AT + 1;
+        assert!(euclid(s.points[FIRST_AT], FIRST) < CLOSE, "{:?}", s.points);
+        assert!(euclid(s.points[SECOND_AT], SECOND) < CLOSE, "{:?}", s.points);
+        assert_eq!(
+            (s.points[FIRST_AT].z, s.points[SECOND_AT].z),
+            (CORNER_HEIGHT, CORNER_HEIGHT)
+        );
     }
 
     #[test]

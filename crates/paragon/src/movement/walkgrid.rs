@@ -3674,20 +3674,25 @@ pub(crate) mod tests {
         );
         // Wide is 0.6 x PersonalSpace over the cell (MovementController::Step 0x00A62640): the cell's own size is not.
         assert!(!narrow.is_wide(g.cell) && wide.is_wide(g.cell));
-        /// Fixture: the penalty's side, and no penalty.
+        /// Fixture: the penalty's side.
         const SIDE: f32 = 20.0;
+        /// Fixture: no penalty.
         const NONE: f32 = 0.0;
-        assert_eq!(g.coarse_penalty((12, 12), SIDE, narrow, true), NONE);
-        assert_eq!(g.coarse_penalty((12, 12), SIDE, wide, true), SIDE);
+        /// Fixture: the entrance cell, a cell beside it, and a cell far from any blocked one.
+        const ENTRANCE: (i32, i32) = (12, 12);
+        const NEXT_TO: (i32, i32) = (12, 13);
+        const FAR: (i32, i32) = (5, 5);
+        assert_eq!(g.coarse_penalty(ENTRANCE, SIDE, narrow, true), NONE);
+        assert_eq!(g.coarse_penalty(ENTRANCE, SIDE, wide, true), SIDE);
         // The entrance cell itself kind 8 costs both; a cell with no blocked neighbour costs neither.
-        assert_eq!(g.coarse_penalty((12, 13), SIDE, narrow, true), SIDE);
-        assert_eq!(g.coarse_penalty((5, 5), SIDE, wide, true), NONE);
+        assert_eq!(g.coarse_penalty(NEXT_TO, SIDE, narrow, true), SIDE);
+        assert_eq!(g.coarse_penalty(FAR, SIDE, wide, true), NONE);
         // The neighbour term and the cell's own are one charge, not two.
         g.set_kind(12, 12, 8);
-        assert_eq!(g.coarse_penalty((12, 12), SIDE, wide, true), SIDE);
+        assert_eq!(g.coarse_penalty(ENTRANCE, SIDE, wide, true), SIDE);
         // The second level's cost (0x00A45670) has no neighbour scan: a wide mover beside a kind 8 cell pays nothing for it.
         g.set_kind(12, 12, 0);
-        assert_eq!(g.coarse_penalty((12, 12), SIDE, wide, false), NONE);
+        assert_eq!(g.coarse_penalty(ENTRANCE, SIDE, wide, false), NONE);
     }
 
     #[test]
