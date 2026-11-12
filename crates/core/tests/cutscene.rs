@@ -2,6 +2,23 @@
 
 use paragon_core::cutscene::{Clock, actor_dependencies, bind_order, speak_line_starts, step_order};
 
+/// Fixture: a frame's seconds fed to the clock.
+const FRAME: f32 = 0.5;
+/// Fixture: no seconds.
+const NONE: f32 = 0.0;
+/// Fixture: the frames a second of the seek test's cut.
+const SEEK_FPS: f32 = 30.0;
+/// Fixture: the run time of the seek test's cut.
+const SEEK_RUN_TIME: f32 = 10.0;
+/// Fixture: the seek test's first skip marker.
+const FIRST_MARKER: f32 = 2.0;
+/// Fixture: the seek test's second skip marker.
+const SECOND_MARKER: f32 = 5.0;
+/// Fixture: the seek test's markers.
+const MARKERS: [f32; 2] = [FIRST_MARKER, SECOND_MARKER];
+/// Fixture: a short update's seconds.
+const SHORT: f32 = 0.1;
+
 /// CutscenePlayer::Update 0x007E3D30, state 3 (0x007E42A8 not taken): the warm-up count's switch (0x007E42C4, 0x007E42CD,
 /// 0x007E42D2): the first update steps by none (0x007E43CC), the second by none too (0x007E42D9), then the seconds add up
 /// (0x007E42EB) and the time shown is the nearest frame (0x007E438C). The clock ends at the last frame, the frames a second
@@ -11,10 +28,10 @@ use paragon_core::cutscene::{Clock, actor_dependencies, bind_order, speak_line_s
 #[test]
 fn cutscene_player_update_runs_the_clock_past_the_end_once_ended() {
     let mut clock = Clock::new(30.0, 1.0);
-    assert_eq!(clock.update(0.5).dt, 0.0, "the first update steps by none");
-    assert_eq!(clock.update(0.5).dt, 0.0, "and the second");
+    assert_eq!(clock.update(FRAME).dt, NONE, "the first update steps by none");
+    assert_eq!(clock.update(FRAME).dt, NONE, "and the second");
     assert_eq!(clock.t, 0.0);
-    let step = clock.update(0.5).dt;
+    let step = clock.update(FRAME).dt;
     assert!((clock.t - 0.5).abs() < 1e-6 && (step - 0.5).abs() < 1e-6);
     assert!(!clock.ended);
     clock.update(0.7);
@@ -30,28 +47,28 @@ fn cutscene_player_update_runs_the_clock_past_the_end_once_ended() {
 /// The first update never seeks (0x007E43CC), and a seek with no marker left answers false.
 #[test]
 fn cutscene_player_update_seeks_to_the_next_skip_marker() {
-    let mut clock = Clock::new(30.0, 10.0);
-    assert!(clock.seek_to_next_marker(&[2.0, 5.0]));
-    let first = clock.update(0.1);
+    let mut clock = Clock::new(SEEK_FPS, SEEK_RUN_TIME);
+    assert!(clock.seek_to_next_skip_marker(&MARKERS));
+    let first = clock.update(SHORT);
     assert!(
         !first.reset && !first.play_all,
         "the first update steps by none, playAll false"
     );
-    let seek = clock.update(0.1);
+    let seek = clock.update(SHORT);
     assert!(
         seek.reset && !seek.play_all,
         "the second update goes to the marker, resetting"
     );
-    assert!((clock.t - 2.0).abs() < 1e-6 && (seek.dt - 2.0).abs() < 1e-6);
-    let after = clock.update(0.5);
+    assert!((clock.t - FIRST_MARKER).abs() < f32::EPSILON && (seek.dt - FIRST_MARKER).abs() < f32::EPSILON);
+    let after = clock.update(FRAME);
     assert!(!after.reset && after.play_all, "the target is cleared");
     assert!(
-        clock.seek_to_next_marker(&[2.0, 5.0]),
-        "the marker past the seconds is 5"
+        clock.seek_to_next_skip_marker(&MARKERS),
+        "the marker past the seconds is the second"
     );
-    clock.update(0.1);
-    assert!((clock.t - 5.0).abs() < 1e-6);
-    assert!(!clock.seek_to_next_marker(&[2.0, 5.0]), "none left past 5");
+    clock.update(SHORT);
+    assert!((clock.t - SECOND_MARKER).abs() < f32::EPSILON);
+    assert!(!clock.seek_to_next_skip_marker(&MARKERS), "none left past the second");
 }
 
 /// CutscenePlayer::Load 0x007E1910 (0x007E1B27: `_ftol2_sse` of fps * run time): the last frame is truncated, not rounded, so a

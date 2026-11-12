@@ -456,7 +456,7 @@ impl Clock {
     /// `CutscenePlayer::SeekToNextSkipMarker` (0x007CF2E0): the first marker (the skip markers' starts, in order) the seconds
     /// have not reached (`acc < marker`, 0x007CF31A) becomes the seek target (+0x1B0, stored at 0x007CF340), and the next
     /// update goes there; false when there is none.
-    pub fn seek_to_next_marker(&mut self, markers: &[f32]) -> bool {
+    pub fn seek_to_next_skip_marker(&mut self, markers: &[f32]) -> bool {
         match markers.iter().copied().find(|&m| self.acc < m) {
             Some(m) => {
                 self.seek_target = m;

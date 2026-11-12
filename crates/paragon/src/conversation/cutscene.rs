@@ -1468,7 +1468,9 @@ impl Playing {
         if go.reset {
             self.seeked = true;
         }
-        self.step_to(self.clock.t, go.play_all); // state 3's call of Step, 0x007E4406
+        // State 3's call of Step, 0x007E4406; a seek's is the same call with `playAll` false (state 5's, 0x007E44C6, is the
+        // scrub's, not modelled: the player never enters it).
+        self.step_to(self.clock.t, go.play_all);
         self.start_actions(if go.reset { self.clock.t } else { before });
         go.reset
     }
@@ -1476,7 +1478,7 @@ impl Playing {
     /// `CutscenePlayer::SeekToNextSkipMarker` (0x007CF2E0): the clock's seek target becomes the next skip marker the seconds
     /// have not reached; the next update goes there (state 3, 0x007E4306); false where there is none.
     fn seek_marker(&mut self) -> bool {
-        self.clock.seek_to_next_marker(&self.markers)
+        self.clock.seek_to_next_skip_marker(&self.markers)
     }
 
     /// The step (`0x007DD4C0`): every action's start and stop in (the time before, t] and t itself, each time in turn, each
@@ -3135,8 +3137,7 @@ fn update(
     let was_ended = playing.clock.ended;
     if playing.step(time.delta_secs()) {
         // The clock went forward to a skip marker: `ResetActions` runs on every actor and the voice state (+0xE8) is cleared
-        // (0x007E4306 not taken, 0x007E4337, 0x007E4377), cutting short a voice (its face with it: ActionSpeakLine::Stop
-        // 0x007CE660), a sound (ActionSound::Stop 0x007CD2D0) and a movie (DAOLib dev/CUTSCENES.md "When Stop and Reset run").
+        // (0x007E4306 not taken, 0x007E4337, 0x007E4377), cutting short a voice (its face with it: ActionSpeakLine::Stop 0x007CE660), a sound (ActionSound::Stop 0x007CD2D0) and a movie (DAOLib dev/CUTSCENES.md "When Stop and Reset run").
         hush.write(crate::audio::Hush(if playing.line.is_some() {
             crate::audio::VoiceSlot::Conversation
         } else {
