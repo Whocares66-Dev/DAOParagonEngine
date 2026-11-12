@@ -462,12 +462,12 @@ impl Functions<'_> {
                 // effect a valid death-duration one (`HasTopDeathEffect` 0x0079F4A0, called at 0x00668B90 on the holder,
                 // `ADD ECX,0x70`), and with the first int above 0 (`SETG`, 0x00668B89) its flag 3 set too; dead by health alone,
                 // or anything not a creature, FALSE.
-                let object = m.pop_object()?;
-                let require_flag3 = m.pop_int()? > 0;
+                let object = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00668A2E
+                let require_flag3 = m.pop_int()? > 0; // CALL 0x00A2F3C0 at 0x00668A5F
                 let dying = self
                     .world
                     .get(object)
-                    .is_some_and(|o| o.kind == ObjectType::Creature && has_top_death_effect(o, require_flag3));
+                    .is_some_and(|o| o.kind == ObjectType::Creature && has_top_death_effect(o, require_flag3)); // CALL 0x0079F4A0 at 0x00668B90
                 m.push(Value::Int(dying.into()));
             }
             GET_EFFECTS_FLAGS => {

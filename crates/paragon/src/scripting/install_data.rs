@@ -339,6 +339,7 @@ impl paragon_core::Data for InstallData<'_> {
     }
 
     fn free_formation_spot(&self, spot: [f32; 3], toward: [f32; 3]) -> Option<[f32; 3]> {
+        // `NearestFree` (CALL 0x0073E7F0 at 0x00760703) after `IsFree` (`CircleClear`, CALL 0x00A46FC0 at 0x00A62AD4), as the follow's.
         crate::movement::walk::current().and_then(|grid| crate::movement::follow::free_toward(&grid, spot, toward))
     }
 

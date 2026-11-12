@@ -12,8 +12,8 @@ use paragon_core::script_commands::{
 };
 use paragon_core::{
     CommandData, DEATHBLOW, EffectData, FLAG_DISABLE_INPUT, FLAG_PLAYER, FLAG_REGOAL, Functions, MOVE_DELAY,
-    MOVE_TO_LOCATION, Motion, follow_update, group_move, party_bar, restore_follower_state, select_all, selection,
-    should_move, slot_of, would_be_location,
+    MOVE_TO_LOCATION, Motion, follow_update, get_follower_would_be_location, group_move, party_bar,
+    restore_follower_state, select_all, selection, should_move, slot_of,
 };
 
 /// script.ldf's `EFFECT_FLAG_DISABLE_MOVEMENT`.
@@ -115,7 +115,10 @@ fn get_follower_slot_0x00631d90_gives_a_stranger_no_slot() {
     let stranger = creature(&mut w, area, 0, [5.0, 5.0, 0.0]);
     let leader_at = w.get(hero).unwrap().position;
     assert_eq!(slot_of(&w, stranger, hero), None);
-    assert_eq!(would_be_location(&w, stranger, hero, None), Some(leader_at));
+    assert_eq!(
+        get_follower_would_be_location(&w, stranger, hero, None),
+        Some(leader_at)
+    );
     assert_eq!(
         slot_of(&w, member, hero),
         Some(0),

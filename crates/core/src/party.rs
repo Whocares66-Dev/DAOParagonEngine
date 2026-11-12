@@ -2040,13 +2040,15 @@ impl Functions<'_> {
             GET_FOLLOWER_WOULD_BE_LOCATION => {
                 // #34: GetFollowerWouldBeLocation (0x00632640 to 0x00760810(..., arrival 0), DAOLib
                 // dev/PARTY.md): its slot of the walking formation about the controlled creature
-                // (follow.rs's `would_be_location`), on free ground by the host's walk grid
+                // (follow.rs's `get_follower_would_be_location`), on free ground by the host's walk grid
                 // (`Data::free_formation_spot`: the cleanup the exe's `SlotLocation` makes, CALL 0x00632BB0 at 0x006666D5).
-                let o = m.pop_object()?;
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066668E
                 let leader = controlled(self.world);
                 let data = self.data;
+                // `CCParty::GetFollowerWouldBeLocation` (CALL 0x00632640 at 0x00632BCD) over `PartyFollow::WouldBeLocation` (CALL 0x00760810
+                // at 0x00632691); its free-cell cleanup is `NearestFree` (CALL 0x0073E7F0 at 0x00760703).
                 let ground = |spot: [f32; 3], toward: [f32; 3]| data?.free_formation_spot(spot, toward);
-                let spot = crate::party::follow::would_be_location(self.world, o, leader, Some(&ground));
+                let spot = crate::party::follow::get_follower_would_be_location(self.world, o, leader, Some(&ground));
                 // The location is the controlled creature's area and orientation vector (+0x254, +0x130: `MOVAPS` at 0x00666725,
                 // 0x0066672C) at the spot; where the exe answered false, the default `CScriptLocation` (0x007ABD00, 0x006666F6).
                 let l = match (self.world.get(leader), spot) {
@@ -2056,7 +2058,7 @@ impl Functions<'_> {
                         ..Location::default()
                     }
                     .with_vector(l.orientation),
-                    _ => Location::empty(),
+                    _ => Location::empty(), // CALL 0x007ABD00 at 0x006666F6
                 };
                 let v = self.keep_location(l);
                 m.push(v);
@@ -3166,21 +3168,24 @@ mod tests {
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
         // The hero at the origin facing +y: a in slot 0, b in slot 1, behind and to each side.
         let near = |p: [f32; 3], q: [f32; 3]| (0..3).all(|i| (p[i] - q[i]).abs() < 1e-4);
-        let spot = crate::party::follow::would_be_location(&w, a, hero, None).unwrap();
+        let spot = crate::party::follow::get_follower_would_be_location(&w, a, hero, None).unwrap();
         assert!(near(spot, [-1.5, -1.0, 0.0]), "{spot:?}");
-        let spot = crate::party::follow::would_be_location(&w, b, hero, None).unwrap();
+        let spot = crate::party::follow::get_follower_would_be_location(&w, b, hero, None).unwrap();
         assert!(near(spot, [1.5, -1.0, 0.0]), "{spot:?}");
         // One in neither list: -1 (0x00631DE4), past the table, the leader's own place.
         let stranger = w.add(ObjectType::Creature, "s", "", area, [0.0; 3]);
-        let spot = crate::party::follow::would_be_location(&w, stranger, hero, None).unwrap();
+        let spot = crate::party::follow::get_follower_would_be_location(&w, stranger, hero, None).unwrap();
         assert!(near(spot, [0.0, 0.0, 0.0]), "{spot:?}");
         // The controlled creature itself: the exe answers false (0x00632640 `param_1 != param_2`).
         w.get_mut(hero).unwrap().position = [3.0, 4.0, 0.0];
-        assert_eq!(crate::party::follow::would_be_location(&w, hero, hero, None), None);
+        assert_eq!(
+            crate::party::follow::get_follower_would_be_location(&w, hero, hero, None),
+            None
+        );
         // The host's free ground replaces the slot's spot (the cleanup of `SlotLocation`).
         let ground = |_: [f32; 3], _: [f32; 3]| Some(FREE_SPOT);
         assert_eq!(
-            crate::party::follow::would_be_location(&w, a, hero, Some(&ground)),
+            crate::party::follow::get_follower_would_be_location(&w, a, hero, Some(&ground)),
             Some(FREE_SPOT)
         );
     }
@@ -3198,7 +3203,7 @@ mod tests {
         let a = w.add(ObjectType::Creature, "a", "", area, [0.0; 3]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
-        let at = crate::party::follow::would_be_location(&w, a, hero, None).unwrap();
+        let at = crate::party::follow::get_follower_would_be_location(&w, a, hero, None).unwrap();
         let Value::Engine(crate::vm::value::Engine { id, .. }) = got[0] else {
             panic!("{got:?}")
         };

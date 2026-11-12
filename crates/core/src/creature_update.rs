@@ -74,9 +74,9 @@ pub(crate) fn mark_effects_dirty(world: &mut World, holder: u32) {
 /// The state key of the creature's `CanChangeEquipment` attribute (+0x5F4, `SetCanChangeEquipment`'s), which the refresh keeps from the
 /// effects' flag 9.
 const CAN_CHANGE_EQUIPMENT: &str = "can_change_equipment";
-/// The effects' flags `RefreshPoolMemberState` reads: bit 8 the quickbar lock (`SHR EAX, 0x8` at 0x006BBD6D), bit 9 the equipment lock
-/// (`SHR EAX, 0x9` at 0x006BBD84).
+/// The effects' flag bit `RefreshPoolMemberState` reads for the quickbar lock (`SHR EAX, 0x8` at 0x006BBD6D).
 const FLAG_QUICKBAR_LOCK_SHIFT: u32 = 8;
+/// The effects' flag bit it reads for the equipment lock (`SHR EAX, 0x9` at 0x006BBD84).
 const FLAG_EQUIPMENT_LOCK_SHIFT: u32 = 9;
 /// The state keys of the summon-link pair: `IsSummonedCreature` (+0x604) and `SummonedCreatureID` (+0x614).
 pub const IS_SUMMONED_CREATURE: &str = "is_summoned_creature";

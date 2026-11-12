@@ -440,7 +440,7 @@ pub fn credits_file_name(name: &str, language: &str) -> String {
 pub const BASE_CREDITS_ENTRY: &str = "dao";
 
 /// `HandleMessage_ShowCreditsMessage` (0x0064D050): the entry `n` of the entries' list names the credits and `+0x95` is set to
-/// `n != 0` (the entry's name copied into the scene at +0xF8, `CALL 0x004560F0` at 0x0064D0A2, the flag set at 0x0064D0C5);
+/// `n != 0` (the entry's name copied into the scene at +0xF8 at 0x0064D0A2, the flag set at 0x0064D0C5);
 /// `n` at or past the list's size (compared unsigned, `JAE` at 0x0064D09F, so a negative `n` too) does nothing.
 /// Returns the entry's name and the music object's chargen flag, none where the message does nothing.
 pub fn handle_message_show_credits_message<'a>(entries: &[&'a str], n: i32) -> Option<(&'a str, bool)> {

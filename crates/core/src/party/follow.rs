@@ -34,7 +34,7 @@
 //! grid (`Ground`, the spot stepped back toward the leader to walkable ground with a straight
 //! line to it), not the follower's own MovementController's IsFree and its search within 2 m;
 //! the arrival's GetSafeLocation is not made; a slot past 10 (GetSafeLocation within 4 m) is the
-//! leader's own place (`would_be_location`, only GetFollowerWouldBeLocation asks it, as the
+//! leader's own place (`get_follower_would_be_location`, only GetFollowerWouldBeLocation asks it, as the
 //! update skips such a slot).
 
 use crate::combat::attack::per_space;
@@ -192,8 +192,8 @@ pub fn slot_of(world: &World, follower: u32, leader: u32) -> Option<usize> {
 /// slot about `leader` of the slot the exe counts for `o`, whoever it is (`slot_raw`), on free ground where the host has it
 /// (`ground`: the cleanup `SlotLocation` makes); a slot past 10 is a safe place within 4 m of the leader (GetSafeLocation
 /// 0x0073E370), here the leader's own. None for the leader itself: the exe answers false for `param_1 == param_2` (0x00632640's
-/// `param_1 != param_2` test, `CCParty::GetFollowerFormationPositionForControlled` 0x006325A0 passing the controlled creature).
-pub fn would_be_location(world: &World, o: u32, leader: u32, ground: Option<Ground>) -> Option<[f32; 3]> {
+/// `param_1 != param_2` test, `CCParty::GetFollowerFormationPositionForControlled` 0x00632BB0 passing the controlled creature).
+pub fn get_follower_would_be_location(world: &World, o: u32, leader: u32, ground: Option<Ground>) -> Option<[f32; 3]> {
     if o == leader {
         return None;
     }
