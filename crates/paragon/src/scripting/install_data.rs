@@ -123,6 +123,27 @@ pub(crate) fn placeable_blocks(install: &daolib_sys::Index, appearance: i32, sta
 }
 
 impl<'a> InstallData<'a> {
+    /// The length and the width of a prj_base row's model (`CProjectile::LoadModel` 0x007E7390).
+    fn projectile_box(&self, projectile: i32) -> Option<(f32, f32)> {
+        let name = self
+            .cell(paragon_core::PROJECTILES_TABLE, "ModelName", projectile, "")?
+            .text()?
+            .trim()
+            .to_ascii_lowercase();
+        let model = daolib_sys::Model::parse(&self.install.read(&format!("{name}.mmh")).ok()?).ok()?;
+        let mut file = model.mesh_file().trim().to_ascii_lowercase();
+        if !file.ends_with(".msh") {
+            file.push_str(".msh");
+        }
+        let mesh = daolib_sys::Mesh::parse(&self.install.read(&file).ok()?).ok()?;
+        let nodes = model.nodes();
+        let bounds = |chunk: &str| {
+            let c = (0..mesh.chunk_count()).find(|&c| mesh.chunk_name(c).eq_ignore_ascii_case(chunk))?;
+            mesh.bounds(c)
+        };
+        Some((model_length(&nodes, bounds), model_width(&nodes, bounds)))
+    }
+
     pub(crate) fn new(install: &'a daolib_sys::Index, talks: Option<&'a crate::conversation::dialogue::Talks>) -> Self {
         Self {
             install,
@@ -410,21 +431,12 @@ impl paragon_core::Data for InstallData<'_> {
     /// projectile a script fires as for an arrow: both are `CProjectile`s of a prj_base row, and `UpdateFlying`
     /// (0x007E9170) stops either by `ComputeStuckPosition` (0x007E6A80). See [`model_length`] for the box.
     fn projectile_length(&self, projectile: i32) -> Option<f32> {
-        let name = self
-            .cell(1006, "ModelName", projectile, "")?
-            .text()?
-            .trim()
-            .to_ascii_lowercase();
-        let model = daolib_sys::Model::parse(&self.install.read(&format!("{name}.mmh")).ok()?).ok()?;
-        let mut file = model.mesh_file().trim().to_ascii_lowercase();
-        if !file.ends_with(".msh") {
-            file.push_str(".msh");
-        }
-        let mesh = daolib_sys::Mesh::parse(&self.install.read(&file).ok()?).ok()?;
-        Some(model_length(&model.nodes(), |chunk| {
-            let c = (0..mesh.chunk_count()).find(|&c| mesh.chunk_name(c).eq_ignore_ascii_case(chunk))?;
-            mesh.bounds(c)
-        }))
+        self.projectile_box(projectile).map(|(length, _)| length)
+    }
+
+    /// The model's width (+0x470, 0x007E7633), see [`model_width`].
+    fn projectile_width(&self, projectile: i32) -> Option<f32> {
+        self.projectile_box(projectile).map(|(_, width)| width)
     }
 
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
@@ -642,6 +654,25 @@ impl paragon_core::Data for InstallData<'_> {
 /// measured would carry its box) and the object's orientation at
 /// that moment is the identity (a projectile is placed before it turns).
 fn model_length(nodes: &[daolib_sys::Node], bounds_of: impl Fn(&str) -> Option<([f32; 3], [f32; 3])>) -> f32 {
+    model_extent(nodes, bounds_of, LENGTH_AXIS)
+}
+
+/// A projectile model's width, what `CProjectile::LoadModel` keeps at +0x470 (0x007E7633): the distance between corner 1 and
+/// corner 2 of the same box (`GetWorldBoundingBoxCorners` 0x00543010: corner 1 the box's x most, y least, z most, corner 2 its
+/// x least, y least, z most), the box's extent along X, across the flight. See [`model_length`] for the box.
+fn model_width(nodes: &[daolib_sys::Node], bounds_of: impl Fn(&str) -> Option<([f32; 3], [f32; 3])>) -> f32 {
+    model_extent(nodes, bounds_of, WIDTH_AXIS)
+}
+
+/// The axes of `LoadModel`'s two box differences: the length's corners (0 and 1) differ in y, the width's (1 and 2) in x.
+const LENGTH_AXIS: usize = 1;
+const WIDTH_AXIS: usize = 0;
+
+fn model_extent(
+    nodes: &[daolib_sys::Node],
+    bounds_of: impl Fn(&str) -> Option<([f32; 3], [f32; 3])>,
+    axis: usize,
+) -> f32 {
     let mut places: Vec<Mat4> = Vec::with_capacity(nodes.len());
     let mut extent: Option<(f32, f32)> = None;
     for node in nodes {
@@ -660,11 +691,11 @@ fn model_length(nodes: &[daolib_sys::Node], bounds_of: impl Fn(&str) -> Option<(
             .mesh
             .as_ref()
             .and_then(|m| bounds_of(&m.chunk))
-            .map(|(low, high)| (low[1], high[1]))
+            .map(|(low, high)| (low[axis], high[axis]))
         else {
             continue;
         };
-        let at = place.w_axis.y;
+        let at = place.w_axis[axis];
         extent = Some(extent.map_or((low + at, high + at), |(lo, hi)| (lo.min(low + at), hi.max(high + at))));
     }
     extent.map_or(0.0, |(low, high)| high - low)
@@ -692,7 +723,7 @@ fn template_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_core::
 
 #[cfg(test)]
 mod model_length_tests {
-    use super::model_length;
+    use super::{model_length, model_width};
 
     fn node(parent: Option<usize>, at: [f32; 3], chunk: Option<&str>) -> daolib_sys::Node {
         daolib_sys::Node {
@@ -739,6 +770,37 @@ mod model_length_tests {
         assert!((model_length(&two, boxes) - 1.2).abs() < 1e-6);
         assert_eq!(model_length(&[node(None, [0.0; 3], Some("unknown"))], boxes), 0.0);
         assert_eq!(model_length(&[], boxes), 0.0);
+    }
+
+    /// Fixture: a shaft chunk's stored box, low and high corners.
+    const SHAFT: ([f32; 3], [f32; 3]) = ([-0.02, -0.5, -0.02], [0.02, 0.4, 0.02]);
+    /// Fixture: a fin chunk's stored box.
+    const FIN: ([f32; 3], [f32; 3]) = ([-0.3, -0.1, -0.05], [0.3, 0.1, 0.05]);
+    /// Fixture: how far out along x the fin's node sits, m.
+    const FIN_OUT: f32 = 0.5;
+    /// Fixture: the tolerance of the sums compared, m.
+    const EPSILON: f32 = 1e-6;
+
+    /// `LoadModel` (0x007E7390) keeps the distance of corners 1 and 2 of the same box at +0x470 (0x007E7633): corner 1 the
+    /// box's x most, corner 2 its x least, both y least and z most (`GetWorldBoundingBoxCorners` 0x00543010), so its extent
+    /// along X, moved by a node's place as the length is.
+    #[test]
+    fn a_projectiles_width_is_its_boxs_extent_along_x() {
+        let (shaft, fin) = (SHAFT, FIN);
+        let boxes = |c: &str| match c {
+            "shaft" => Some(shaft),
+            "fin" => Some(fin),
+            _ => None,
+        };
+        let one = [node(None, [0.0; 3], Some("shaft"))];
+        assert!((model_width(&one, boxes) - (SHAFT.1[0] - SHAFT.0[0])).abs() < EPSILON);
+        // A fin out along x from the shaft's node: the union, from the shaft's low edge to the fin's high edge moved out.
+        let two = [
+            node(None, [0.0; 3], Some("shaft")),
+            node(Some(0), [FIN_OUT, 0.0, 0.0], Some("fin")),
+        ];
+        assert!((model_width(&two, boxes) - (FIN.1[0] + FIN_OUT - SHAFT.0[0])).abs() < EPSILON);
+        assert_eq!(model_width(&[], boxes), 0.0);
     }
 }
 

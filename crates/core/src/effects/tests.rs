@@ -1777,6 +1777,8 @@ fn creatures_placed_dead_or_playing_dead() {
 /// prj_base's row 3: 10 m/s, no acceleration.
 struct Projectiles;
 
+use crate::combat::ability::PROJECTILES_TABLE;
+
 impl crate::world::game::Data for Projectiles {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
         // Row 5 is ballistic, swept; row 3 straight.
@@ -1785,11 +1787,14 @@ impl crate::world::game::Data for Projectiles {
             (1006, "Simulation" | "StaticCollisions", 5 | 6) | (1006, "DynamicCollisions", 7)
         )
         .then_some(1)
+        .or_else(|| (table == PROJECTILES_TABLE && column == "DynamicCollisions" && row == WIDE_ROW).then_some(1))
     }
     fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
         match (table, column, row) {
             (1006, "InitialSpeed" | "TopSpeed", 3 | 7) => Some(10.0),
             (1006, "Acceleration" | "Mass", 3 | 7) => Some(0.0),
+            (PROJECTILES_TABLE, "InitialSpeed" | "TopSpeed", WIDE_ROW) => Some(WIDE_SPEED),
+            (PROJECTILES_TABLE, "Acceleration" | "Mass", WIDE_ROW) => Some(0.0),
             (1006, "Mass", 5) => Some(1.0),
             (1006, "InitialSpeed", 5) => Some(40.0),
             (1006, "InitialSpeed", 6) => Some(10.0),
@@ -1799,6 +1804,53 @@ impl crate::world::game::Data for Projectiles {
     }
     fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
         None
+    }
+    fn projectile_width(&self, projectile: i32) -> Option<f32> {
+        (projectile == WIDE_ROW).then_some(WIDE)
+    }
+}
+
+/// Fixture: the prj_base row of a model wider than the side rays' limit.
+const WIDE_ROW: i32 = 8;
+/// Fixture: that model's width, m.
+const WIDE: f32 = 2.0;
+/// Fixture: that row's speed, m/s.
+const WIDE_SPEED: f32 = 10.0;
+/// Fixture: the least squared length a segment's step is divided by, so a point has no direction.
+const MIN_SPAN: f32 = 1e-9;
+/// Fixture: how near a segment passes the test scene's shape of a creature for the scene to report it, m.
+const SHAPE_RADIUS: f32 = 0.5;
+
+/// The host's `RaycastObjectIds` over a test scene of one round shape for each creature of `world` (alive or not): the ids of
+/// those a segment passes within [`SHAPE_RADIUS`] of in the plane, nearest the start first, and the masks and segments asked.
+fn creature_shapes(
+    asked: &std::cell::RefCell<Vec<([f32; 3], [f32; 3], u32)>>,
+) -> impl FnMut(&World, [f32; 3], [f32; 3], u32) -> Vec<u32> {
+    move |world, from, to, mask| {
+        let shapes: Vec<(u32, [f32; 3])> = world
+            .ids()
+            .into_iter()
+            .filter_map(|id| {
+                world
+                    .get(id)
+                    .filter(|o| o.kind == ObjectType::Creature)
+                    .map(|o| (id, o.position))
+            })
+            .collect();
+        asked.borrow_mut().push((from, to, mask));
+        let mut met: Vec<(f32, u32)> = shapes
+            .iter()
+            .filter_map(|&(id, at)| {
+                let d = [to[0] - from[0], to[1] - from[1]];
+                let along = (((at[0] - from[0]) * d[0] + (at[1] - from[1]) * d[1])
+                    / (d[0] * d[0] + d[1] * d[1]).max(MIN_SPAN))
+                .clamp(0.0, 1.0);
+                let nearest = [from[0] + d[0] * along, from[1] + d[1] * along];
+                ((nearest[0] - at[0]).hypot(nearest[1] - at[1]) <= SHAPE_RADIUS).then_some((along, id))
+            })
+            .collect();
+        met.sort_by(|a, b| a.0.total_cmp(&b.0));
+        met.into_iter().map(|(_, id)| id).collect()
     }
 }
 
@@ -1846,10 +1898,10 @@ fn projectiles_fired_land_on_their_event_target() {
     let frames = |w: &mut World, to: f64| {
         while w.now + 0.05 < to {
             w.now += 0.05;
-            crate::effects::projectiles::fly_projectiles(w, Some(&Projectiles), &mut |_, _, _| None);
+            crate::effects::projectiles::fly_projectiles(w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
         }
         w.now = to;
-        crate::effects::projectiles::fly_projectiles(w, Some(&Projectiles), &mut |_, _, _| None);
+        crate::effects::projectiles::fly_projectiles(w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
     };
     assert_eq!(fire(&mut world, 0, me), OBJECT_INVALID);
     // 20 m at 10 m/s: two seconds, after the frame of the launch (0x007E80E0 moves nothing).
@@ -2261,9 +2313,11 @@ fn a_trap_bolt_hurts_a_creature_it_passes_through_without_a_static_hit() {
     let mut f = Functions::new(&mut world);
     f.data = Some(&Projectiles);
     f.fire_projectile(7, [0.0; 3], [0.0, 20.0, 0.0], OBJECT_INVALID, 0, false, trap);
+    let asked = std::cell::RefCell::new(Vec::new());
     while world.now < 3.0 {
         world.now += 0.05;
-        crate::effects::projectiles::fly_projectiles(&mut world, Some(&Projectiles), &mut |_, _, _| None);
+        let mut objects = creature_shapes(&asked);
+        crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut objects);
     }
     let mut struck = Vec::new();
     while let Some(q) = world.next_due() {
@@ -2287,11 +2341,14 @@ fn sweep_collision_drops_the_projectiles_own_target_from_the_creatures_it_passes
     let mut f = Functions::new(&mut world);
     f.data = Some(&Projectiles);
     f.fire_projectile(7, [0.0; 3], [0.0, 20.0, 0.0], target, 0, false, trap);
+    let asked = std::cell::RefCell::new(Vec::new());
     world.now += 0.05;
-    crate::effects::projectiles::fly_projectiles(&mut world, Some(&Projectiles), &mut |_, _, _| None);
+    let mut objects = creature_shapes(&asked);
+    crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut objects);
     while world.now < 1.5 {
         world.now += 0.05;
-        crate::effects::projectiles::fly_projectiles(&mut world, Some(&Projectiles), &mut |_, _, _| None);
+        let mut objects = creature_shapes(&asked);
+        crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut objects);
     }
     while let Some(q) = world.next_due() {
         assert!(!q.event.objects.iter().skip(1).any(|&o| o == target), "{:?}", q.event);
@@ -3211,5 +3268,62 @@ fn start_effect_visual_clears_engine_int_2_where_it_refuses() {
     ] {
         assert_eq!(e.start_effect_visual(refused), None);
         assert_eq!(e.engine.ints[START_VISUAL_INT], 0);
+    }
+}
+
+/// Fixture: where the wide-model test's creature stands along the path, the path's end, the frame and the time flown, in m, m, s, s.
+const HALFWAY: f32 = 10.0;
+/// Fixture: where the path ends, m.
+const PATH_END: f32 = 20.0;
+/// Fixture: one frame, s.
+const FRAME: f64 = 0.05;
+/// Fixture: how long the flight is run, s.
+const FLOWN: f64 = 3.0;
+/// Fixture: where the hero stands, clear of the path.
+const APART: [f32; 3] = [100.0, 100.0, 0.0];
+/// Fixture: the prj_base row of a model as narrow as a script's.
+const NARROW_ROW: i32 = 7;
+/// Fixture: the rays a step casts for a narrow model and for a wide one (the step's own and a pair across it).
+const NARROW_RAYS: usize = 1;
+/// Fixture: the same for a wide model.
+const WIDE_RAYS: usize = 3;
+
+/// The dynamic part's `RaycastObjectIds` (0x00648FC0) under mask 0x20002 along the step (0x007E8D71), and, for a model wider
+/// than 0.1 (0x007E8D87), two more shifted across it by the width (0x007E8DA5, 0x007E8DFB): a creature only the shifted rays
+/// reach is struck, and a narrow model casts the one ray.
+#[test]
+fn sweep_collision_casts_two_side_rays_for_a_wide_model() {
+    for (row, rays, expect_struck) in [(NARROW_ROW, NARROW_RAYS, false), (WIDE_ROW, WIDE_RAYS, true)] {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        world.get_mut(hero).unwrap().position = APART;
+        let trap = world.add(ObjectType::Placeable, "trap", "t", area, [0.0; 3]);
+        // Beside the path by the width: the step's own ray misses it, a side ray meets it.
+        let beside = world.add(ObjectType::Creature, "b", "b", area, [WIDE, HALFWAY, 0.0]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Projectiles);
+        f.fire_projectile(row, [0.0; 3], [0.0, PATH_END, 0.0], OBJECT_INVALID, 0, false, trap);
+        let asked = std::cell::RefCell::new(Vec::new());
+        world.now += FRAME;
+        crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+        while world.now < FLOWN {
+            world.now += FRAME;
+            let mut objects = creature_shapes(&asked);
+            crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut objects);
+        }
+        assert_eq!(asked.borrow().len() % rays, 0);
+        assert!(
+            asked
+                .borrow()
+                .iter()
+                .all(|r| r.2 == crate::effects::projectiles::DYNAMIC_MASK)
+        );
+        let mut got = Vec::new();
+        while let Some(q) = world.next_due() {
+            got.extend(q.event.objects.iter().skip(1).copied());
+        }
+        assert_eq!(got, if expect_struck { vec![beside] } else { vec![] });
     }
 }

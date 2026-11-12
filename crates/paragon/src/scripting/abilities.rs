@@ -1615,6 +1615,7 @@ pub(super) fn abilities_frame(
         Without<ScriptObject>,
     >,
     mut projectile_sounds: MessageWriter<crate::audio::creature_sound::ProjectileSound>,
+    shapes: crate::input::controls::CreatureShapes,
 ) {
     let now = creature_clock(&world);
     let mut abilities = Abilities {
@@ -1635,10 +1636,19 @@ pub(super) fn abilities_frame(
     paragon_core::sweep_melee_rings(&mut abilities.world.0);
     // The projectiles the scripts fired fly as the others do, swept by the level's ray (0x007E9170).
     let ground = abilities.ground;
-    let data = super::install_data::InstallData::new(abilities.install, abilities.talks);
-    paragon_core::fly_projectiles(&mut abilities.world.0, Some(&data), &mut |a, b, m| {
-        ground.and_then(|g| g.arrow_ray(a, b, m))
-    });
+    let index = abilities.install;
+    paragon_core::fly_projectiles(
+        &mut abilities.world.0,
+        &mut |a, b, m| ground.and_then(|g| g.arrow_ray(a, b, m)),
+        // `World::RaycastObjectIds` (0x00648FC0): the objects whose shapes the scene meets, the level's placeables' and the
+        // creatures', in the order along the segment.
+        &mut |world, a, b, m| {
+            let mut met = ground.map_or_else(Vec::new, |g| g.object_ids(a, b, m));
+            met.extend(shapes.object_ids(world, index, a, b, m));
+            met.sort_by(|x, y| x.0.total_cmp(&y.0));
+            met.into_iter().map(|(_, id)| id).collect()
+        },
+    );
     // The projectiles: each flies on, strikes on arriving, and says what it did the frame after.
     for (entity, mut p, mut at, drawn_as_model) in &mut projectiles {
         if let Some(health) = p.struck {

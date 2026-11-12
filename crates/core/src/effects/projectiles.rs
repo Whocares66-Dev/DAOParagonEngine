@@ -91,11 +91,13 @@ pub struct Projectile {
 /// so no space of one to skip: `CProjectile::New` 0x00679670 takes none, the constructor stores -1 at +0x4BC, 0x007E8574, and
 /// `FireProjectile` 0x00661C70 writes none), and its flight ended on a stop or an arrival, the projectile left where it is to
 /// land ([`land_projectiles`]). One flown past 1000 m is removed with no impact (0x007E9630). The host runs this each frame
-/// before the world's events are taken; a frame of no time moves nothing.
+/// before the world's events are taken; a frame of no time moves nothing. `objects` is the host's `World::RaycastObjectIds`
+/// (0x00648FC0) for the dynamic part: the ids of the objects whose shapes the mask meets along a segment, given the world as it
+/// stands.
 pub fn fly_projectiles(
     world: &mut World,
-    data: Option<&dyn crate::world::game::Data>,
     ray: &mut dyn FnMut([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>,
+    objects: &mut dyn FnMut(&World, [f32; 3], [f32; 3], u32) -> Vec<u32>,
 ) {
     let now = world.now;
     for id in world.ids() {
@@ -136,10 +138,10 @@ pub fn fly_projectiles(
             continue;
         }
         // The second part of the sweep (0x007E8C10), for a row with DynamicCollisions and where no static shape stopped it:
-        // the creatures its step passes through, each struck once, which the impact event names.
+        // the objects its step passes through, each struck once, which the impact event names.
         let passed = match (&p.flight, stop.is_none()) {
             (Some(flight), true) if flight.dynamic_collisions => {
-                creatures_crossed(world, data, from, flying.at, &p.hits, p.target)
+                raycast_object_ids(&mut *objects, world, from, flying.at, flight.width, &p.hits, p.target)
             }
             _ => Vec::new(),
         };
@@ -158,57 +160,60 @@ pub fn fly_projectiles(
     }
 }
 
-/// The creatures (alive, in the area shown) a step from `from` to `to` passes through, but those in `skip` (the hit list; a
-/// script projectile has no caster and its item is none) and its target (+0x4C0): `World::RaycastObjectIds` under mask 0x20002 (0x007E8C10 part 2, the scene raycast `World::RaycastObjectIds` called at 0x007E8D5F). INFERRED (#169): the
-/// ray meets a creature's physics shape, which the script world does not keep; here it is a vertical cylinder of the
-/// creature's personal space and [`CREATURE_HEIGHT`], and the sideways rays of a width +0x470 (0 on a script projectile) do
-/// not exist.
-fn creatures_crossed(
+/// The objects a step from `from` to `to` passes through that the hit list does not hold yet (`CProjectile::SweepCollision`
+/// 0x007E8C10, part 2): `World::RaycastObjectIds` (0x00648FC0, called with the mask pushed at 0x007E8D5A and the
+/// segment at 0x007E8D5F) under [`DYNAMIC_MASK`] along the step (0x007E8D71), and, for a
+/// model wider than [`SIDE_RAYS_OVER`] (0x007E8D87), along two more, each shifted `width` to either side of the step
+/// across its direction (`normalize(cross(direction, UnitZ))`, 0x007E8DA5 and 0x007E8DFB), the ids merged without repeats
+/// (0x00648FC0 appends one only where `VectorIndexOf` does not find it). Then the ids in the hit list (`skip`), the object
+/// at +0x4C0 (`target`) and the caster at +0x4BC are taken out (`VectorRemoveValue`, 0x007E8FE4 and 0x007E8FF4); a script
+/// projectile has no caster (-1, which no object is). `objects` is the host's `RaycastObjectIds`: the ids of the objects whose
+/// shapes the mask meets along the segment, in the order the scene reports them.
+fn raycast_object_ids(
+    objects: &mut dyn FnMut(&World, [f32; 3], [f32; 3], u32) -> Vec<u32>,
     world: &World,
-    data: Option<&dyn crate::world::game::Data>,
     from: [f32; 3],
     to: [f32; 3],
+    width: f32,
     skip: &[u32],
     target: u32,
 ) -> Vec<u32> {
-    // The area shown: the script projectile has none of its own (objects.md), so the hero's.
-    let area = world.get(world.hero()).map_or(OBJECT_INVALID, |h| h.area);
-    let mut found: Vec<u32> = world
-        .ids()
-        .into_iter()
-        .filter(|id| !skip.contains(id))
-        // The ids removed before the impact are the hit list, then the object at +0x4C0 (the target) and the caster at +0x4BC
-        // (VectorRemoveValue, 0x007E8FE4 and 0x007E8FF4); a script projectile has no caster (-1), which no creature is.
-        .filter(|&id| id != target)
-        .filter(|&id| {
-            let Some(c) = world
-                .get(id)
-                .filter(|c| c.kind == ObjectType::Creature && c.area == area)
-            else {
-                return false;
-            };
-            let radius = crate::combat::attack::per_space_of(data, c.appearance);
-            !world.creature_dead(id) && segment_meets_cylinder(from, to, c.position, radius, CREATURE_HEIGHT)
-        })
-        .collect();
-    found.sort_unstable();
+    let mut found: Vec<u32> = Vec::new();
+    let mut cast = |a: [f32; 3], b: [f32; 3], found: &mut Vec<u32>| {
+        for id in objects(world, a, b, DYNAMIC_MASK) {
+            if !found.contains(&id) {
+                found.push(id);
+            }
+        }
+    };
+    cast(from, to, &mut found);
+    if width > SIDE_RAYS_OVER {
+        // cross(direction, UnitZ) = (y, -x, 0), normalized: across the step, level.
+        let step: [f32; 3] = std::array::from_fn(|i| to[i] - from[i]);
+        let length = step[0].hypot(step[1]);
+        let side = if length > 0.0 {
+            [step[1] / length * width, -step[0] / length * width, 0.0]
+        } else {
+            [0.0; 3]
+        };
+        for sign in [1.0, -1.0] {
+            let shift: [f32; 3] = side.map(|c| c * sign);
+            cast(
+                std::array::from_fn(|i| from[i] + shift[i]),
+                std::array::from_fn(|i| to[i] + shift[i]),
+                &mut found,
+            );
+        }
+    }
+    found.retain(|id| !skip.contains(id) && *id != target && *id != OBJECT_INVALID);
     found
 }
 
-/// A creature's height for the sweep above, metres.
-const CREATURE_HEIGHT: f32 = 2.0;
+/// The mask of the dynamic sweep's `RaycastObjectIds` (the push at 0x007E8D5A and 0x007E8E14).
+pub const DYNAMIC_MASK: u32 = 0x20002;
 
-/// Whether the segment meets the upright cylinder of `radius` and `height` standing on `base`.
-fn segment_meets_cylinder(from: [f32; 3], to: [f32; 3], base: [f32; 3], radius: f32, height: f32) -> bool {
-    // Sampled finely along the segment: a bolt's step is metres long and a creature's cylinder tens of centimetres across.
-    let length = (0..3).map(|i| (to[i] - from[i]).powi(2)).sum::<f32>().sqrt();
-    let n = ((length / (radius * 0.5).max(0.05)).ceil() as usize).max(1);
-    (0..=n).any(|k| {
-        let t = k as f32 / n as f32;
-        let at: [f32; 3] = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t);
-        (at[0] - base[0]).hypot(at[1] - base[1]) <= radius && (base[2]..=base[2] + height).contains(&at[2])
-    })
-}
+/// A model's width at most this casts no side rays (the double at 0x00AE7D70, compared at 0x007E8D7C).
+const SIDE_RAYS_OVER: f32 = 0.1;
 
 /// `CProjectile::RaiseImpact` with a hit list (0x007E87C0): `EVENT_TYPE_ATTACK_IMPACT` to the projectile's event target, object 0
 /// the target and objects 1 and up the ids struck, due now. A script projectile has no attack record (result 0), and a result of

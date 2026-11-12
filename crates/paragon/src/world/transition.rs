@@ -230,6 +230,10 @@ fn change_area(world: &mut World) {
         played = paragon_core::transition::place_party(&mut script.0, arrival, |script, member, spot| {
             let spot = Vec3::from_array(spot);
             let grid = grid.as_ref()?;
+            // The reachable flag's ray (0x0067CFA0, creatures excluded) from the spot.
+            // GetSafeLocation's reachable ray (CALL 0x0073E5A8).
+            let scene = crate::movement::ground::sight(); // the area's scene, 0x0073E5A8
+            let reach = grid.reach_ray(scene.as_ref(), spot.truncate()); // 0x0073E5A8
             let found = grid.get_safe_location(
                 spot.truncate(),
                 0.0,
@@ -240,7 +244,7 @@ fn change_area(world: &mut World) {
                     .map_or_else(crate::movement::walkgrid::Mover::default, |install| {
                         crate::scripting::route::mover_of(install, script, member)
                     }),
-                true,
+                Some(&reach),
             )?;
             // The found point is put on the ground (0x0073E75B): the collision's, else the grid's.
             let (row, column) = grid.cell_of(found);

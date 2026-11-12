@@ -476,10 +476,15 @@ pub fn use_spot(
                 },
             ));
             (!retry && grid.is_free(spot, mover.stamp_radius()) && (!door || sees(spot)))
-                .then(|| grid.get_safe_location(spot, 0.0, no_patch_spot_reach(door), mover, true))
+                .then(|| {
+                    // The reachable flag's ray (0x0067CFA0, creatures excluded) from the spot.
+                    let ground = crate::movement::ground::sight();
+                    let reach = grid.reach_ray(ground.as_ref(), spot);
+                    grid.get_safe_location(spot, 0.0, no_patch_spot_reach(door), mover, Some(&reach))
+                })
                 .flatten()
                 .or_else(|| {
-                    grid.get_safe_location(at, 0.0, no_patch_centre_reach(personal_space, interact), mover, false)
+                    grid.get_safe_location(at, 0.0, no_patch_centre_reach(personal_space, interact), mover, None)
                 })
         }
     }

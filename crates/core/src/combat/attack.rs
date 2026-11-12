@@ -77,7 +77,8 @@ pub struct ArrowStop {
     pub surface: Option<i32>,
 }
 
-/// The seam for shields: whether a thing the ray met stops the arrow. The engine's rule (0x007E8CF9, 0x007E8D01): a wall
+/// The seam for shields: whether a thing the ray met stops the arrow. The engine's rule (0x007E8CF9 compares with the id at +0x4C0, the target's,
+/// and its JZ 0x007E8CFF skips the stop; 0x007E8D01 the same with the caster's at +0x4BC): a wall
 /// does; an object does when its id is neither the target's nor the shooter's. What makes a vanilla shield hittable is
 /// UNREAD: every shield's `.phy` is a lone GOB with no shapes and a body's capsules are outside the mask (COMBAT.md). The
 /// leads: whether a held item's `CrustHook1` enters the wearer's crust map (0x00562E00, 0x00544CB0), moving the arrow's aim
@@ -1881,6 +1882,7 @@ mod tests {
         static_collisions: true,
         dynamic_collisions: false,
         length: 0.0,
+        width: 0.0,
     };
 
     /// A projectile launched by its first update (nothing moves on it) at `aim`.

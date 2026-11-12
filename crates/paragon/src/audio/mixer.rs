@@ -608,7 +608,7 @@ impl Mixer {
         for e in self.voices.values_mut() {
             if let (State::Live(l), Some(s)) = (&e.state, &e.spec.spatial) {
                 let category = volumes.of(e.spec.music, &e.spec.category)
-                    * self.ducks.get(&e.spec.category).copied().unwrap_or(1.0);
+                    * paragon_core::audio::duck_gain(&e.spec.category, &self.ducks); // the gain SetCategory stores, 0x005B6224
                 f(s, &mut e.occlusion, e.spec.gain * l.fade * category);
             }
         }
@@ -1029,7 +1029,9 @@ fn drive(
             };
         }
         let spec = &entry.spec;
-        let category = volumes.of(spec.music, &spec.category) * ducks.get(&spec.category).copied().unwrap_or(1.0);
+        // The duck's gain per category as the backend's SetCategory holds it (0x005B6224).
+        let duck = paragon_core::audio::duck_gain(&spec.category, &ducks); // 0x005B6224
+        let category = volumes.of(spec.music, &spec.category) * duck;
         let (mut left, mut right) = (spec.gain * live.fade * category, spec.gain * live.fade * category);
         let (mut wet_left, mut wet_right) = (left, right);
         if let Some(s) = &spec.spatial {

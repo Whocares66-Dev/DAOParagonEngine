@@ -63,6 +63,11 @@ pub trait Data {
     fn projectile_length(&self, _projectile: i32) -> Option<f32> {
         None
     }
+    /// The width of a prj_base row's model (+0x470, `CProjectile::LoadModel` 0x007E7633: the bounding box's extent across the
+    /// flight, along X); none where the host has no models.
+    fn projectile_width(&self, _projectile: i32) -> Option<f32> {
+        None
+    }
     /// A creature template's name as the game shows it (its .utc LocName's text); none where the host has no templates or
     /// the template has no name.
     fn creature_name(&self, _resref: &str) -> Option<String> {

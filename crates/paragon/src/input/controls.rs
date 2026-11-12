@@ -526,6 +526,82 @@ pub type Creatures<'w, 's> = Query<
     ),
 >;
 
+/// The creatures' shapes in the physics scene, the half of `World::RaycastObjectIds` (0x00648FC0) the level's scene
+/// ([`crate::movement::ground::Ground::object_ids`]) does not hold: each creature's selection capsule ([`selection_capsule`],
+/// group 0x20000, the living's) and its model's body capsules (group 0x2, the living's and the dead's), active and drawn
+/// creatures only, as the cursor's pick takes them ([`creature_bodies`]).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct CreatureShapes<'w, 's> {
+    creatures: Creatures<'w, 's>,
+    figures: Query<'w, 's, &'static crate::creature::figure::HasFigure>,
+    shapes: Query<'w, 's, &'static crate::creature::body_shapes::BodyShapes>,
+    globals: Query<'w, 's, &'static GlobalTransform>,
+}
+
+/// The group of a creature's model's body shapes: the Creatures bit of the Items and Creatures pair `World::ClassifyHit` tests
+/// in a hit's groups (`TEST AL, 0x3` at 0x00648B77; DAOLib dev/COLLISION.md's table: the `.phy` flag "Creatures").
+const BODY_GROUP: u32 = 0x2;
+
+impl CreatureShapes<'_, '_> {
+    /// The creatures whose shapes the segment from `from` to `to` (the game's coordinates) meets under `mask`, each with how
+    /// far along the segment its nearest shape is met, nearest first;
+    pub fn object_ids(
+        &self,
+        w: &paragon_core::World,
+        install: &daolib_sys::Index,
+        from: [f32; 3],
+        to: [f32; 3],
+        mask: u32,
+    ) -> Vec<(f32, u32)> {
+        let bevy = |[x, y, z]: [f32; 3]| Vec3::new(x, z, -y);
+        let (origin, end) = (bevy(from), bevy(to));
+        let reach = origin.distance(end);
+        if reach <= 0.0 {
+            return Vec::new();
+        }
+        let direction = (end - origin) / reach;
+        let meets = |(a, b, r): (Vec3, Vec3, f32)| {
+            daolib_sys::Geometry::Capsule {
+                a: a.to_array(),
+                b: b.to_array(),
+                radius: r,
+            }
+            .raycast(origin.to_array(), direction.to_array(), reach)
+        };
+        let mut found: Vec<(f32, u32)> = self
+            .creatures
+            .iter()
+            .filter(|(_, _, _, v)| **v != Visibility::Hidden)
+            .filter_map(|(entity, o, at, _)| {
+                let c = w
+                    .get(o.0)
+                    .filter(|c| c.kind == paragon_core::ObjectType::Creature && c.active)?;
+                let (ps, height) = body_size(install, c);
+                // The creature's selection actor, posed by `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE).
+                let selection = (mask & crate::movement::ground::SELECTION != 0 && !w.creature_dead(o.0))
+                    .then(|| selection_capsule(at.translation(), ps, height)); // posed by 0x006A6FF0 at 0x006AA8CE
+                let bodies = if mask & BODY_GROUP != 0 {
+                    self.figures
+                        .get(entity)
+                        .ok()
+                        .and_then(|f| self.shapes.get(f.entity()).ok())
+                        .map_or_else(Vec::new, |s| s.capsules(&self.globals))
+                } else {
+                    Vec::new()
+                };
+                selection
+                    .into_iter()
+                    .chain(bodies)
+                    .filter_map(meets)
+                    .min_by(f32::total_cmp)
+                    .map(|t| (t, o.0))
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found
+    }
+}
+
 impl PickScene<'_, '_> {
     /// `CameraRig::IsFadedObject` (0x006C37A0): the camera is fading the creature (no rig, none faded).
     fn is_faded_object(&self, creature: Entity) -> bool {
@@ -578,7 +654,7 @@ pub fn creature_under_ray(
 }
 
 /// A creature's PerSpace and Height (Height_F for a woman), the appearance's: what its selection capsule is made of.
-fn body_size(install: &daolib_sys::Index, c: &paragon_core::Object) -> (f32, f32) {
+pub(crate) fn body_size(install: &daolib_sys::Index, c: &paragon_core::Object) -> (f32, f32) {
     let number = |column: &str| {
         install
             .worksheet_cell(2, c.appearance, column)
@@ -600,7 +676,7 @@ fn body_size(install: &daolib_sys::Index, c: &paragon_core::Object) -> (f32, f32
 /// does not count, the selection hit being for the living only. As the segment between the hemispheres' centres
 /// (Bevy is Y up). INFERRED (#169): that 0x006A6FF0 runs every frame (the pose is taken as current) and that the
 /// capsule's matrix is a translation alone.
-fn selection_capsule(feet: Vec3, ps: f32, h: f32) -> (Vec3, Vec3, f32) {
+pub(crate) fn selection_capsule(feet: Vec3, ps: f32, h: f32) -> (Vec3, Vec3, f32) {
     let bottom = feet.y - if 2.0 * ps > h { 1.8 } else { 1.6 } * ps;
     (
         Vec3::new(feet.x, bottom + ps, feet.z),

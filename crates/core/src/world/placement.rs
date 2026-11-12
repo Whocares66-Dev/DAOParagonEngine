@@ -189,6 +189,10 @@ pub struct SafeProbe {
     /// s: the ray runs from (-s, -s, 0) to (+s, +s, 2 s) about the spot.
     pub half: f32,
     pub others: Vec<Placed>,
+    /// The mover's own controller where it stands: the one hit the ray's test lets pass when it is the closest (a hit with the
+    /// controller flag 0x10 and the mover's id, `IsSegmentClearExceptMover` 0x0067D0C9..0x0067D0D7). None for a caller with
+    /// no mover.
+    pub mover: Option<Placed>,
     /// creatureCheck's discs (0x0073D780): other creatures' xy and radius, empty when the check is off.
     pub discs: Vec<Disc>,
     /// The contact test's view of the mover; IsLocationSafe passes neither flag (the call at 0x0073DF42 pushes 0 for limitToStartRadii, testPushAside, outBlockerId and testWalkTarget, 0x0073DF19-0x0073DF21).
@@ -356,9 +360,14 @@ impl Functions<'_> {
         } else {
             Vec::new()
         };
+        let mover = self.has_controller(object).then(|| Placed {
+            controller: self.controller_of(object),
+            feet: self.world.get(object).map_or([0.0; 3], |o| o.position),
+        });
         SafeProbe {
             half,
             others,
+            mover,
             discs,
             contact: Contact::default(),
         }
@@ -539,6 +548,7 @@ mod tests {
         let near = SafeProbe {
             half: 0.3,
             others: vec![],
+            mover: None,
             discs: vec![Disc {
                 id: 9,
                 centre: [0.5, 0.0],

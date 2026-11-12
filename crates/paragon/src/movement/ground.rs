@@ -58,6 +58,8 @@ pub const SIGHT_MASK: u32 = 0x24;
 pub const CURSOR_MASK: u32 = 0x2607 | SELECTION;
 /// The groups of a creature's coarse selection actor (0x006A1730: "CoarseSelectionActor", groups 0x20000).
 pub const SELECTION: u32 = 0x2_0000;
+/// The most shapes `RaycastObjectIds`' ray keeps (the engine's vector is unbounded; a bolt's step through a level meets few).
+const OBJECT_IDS_HITS: usize = SOUND_RAY_HITS;
 /// The most hits the cursor's ray keeps (CastCursorRay's 0x20).
 const CURSOR_HITS: usize = 32;
 /// The most shapes a sound's ray keeps (the engine's vector is unbounded; a ray through a level meets few).
@@ -65,7 +67,8 @@ const SOUND_RAY_HITS: usize = 64;
 /// The groups mask SetCollisionBlocking (0x0074D350) writes over a door's shapes while its state does not block:
 /// Items alone.
 const DOOR_OPEN_MASK: u32 = 0x1;
-/// The mask 0x0067CFA0 casts under for any flag but 0 (0x0067CFF0..0x0067D03A, DAOLib dev/PATHFINDING.md :636).
+/// The mask 0x0067CFA0 casts under for any flag but 0 (0x0067CFF0..0x0067D03A, DAOLib dev/PATHFINDING.md :636; 0x0067D038
+/// leaves ECX at it for a nonzero flag: 0x2011134 less the creature controllers' 0x10).
 const SAFE_FLAG_MASK: u32 = 0x0201_1124;
 const WALKABLE: u32 = 0x0200_0000;
 pub const NONWALKABLE: u32 = 0x0100_0000;
@@ -539,19 +542,20 @@ impl Ground {
         self.first_cast(from, to, WALK_MASK).is_some()
     }
 
-    /// The segment ray FanSearch (0x0073DF70) casts from the start to a candidate (`IsSegmentClearExceptMover` 0x0067CFA0 with
-    /// its flag set, called at 0x0073E1DC and 0x0073E2C9; both ends lifted [`paragon_core::RAY_LIFT`], DAOLib
-    /// dev/PATHFINDING.md :654): the closest hit of the level's shapes and the placeables' (a shut door's) under mask
-    /// 0x02011124, the walkers' without the creatures' bit. The creatures' controllers are the caller's, and a flagged ray
-    /// has none to test. True where nothing is hit.
-    pub fn segment_clear_of_shapes(&self, from: Vec3, to: Vec3) -> bool {
-        const LIFT: f32 = paragon_core::RAY_LIFT;
-        self.first_cast(
-            [from.x, from.y, from.z + LIFT],
-            [to.x, to.y, to.z + LIFT],
-            SAFE_FLAG_MASK,
-        )
-        .is_none()
+    /// How far along the segment the closest hit of the level's and the placeables' shapes under the walkers' mask
+    /// ([`WALK_MASK`], 0x2011134 for IsSegmentClearExceptMover's flag 0, 0x0067D03A) is met; none where it meets nothing (the
+    /// scene's closest-hit ray, slot 0x10 at 0x0067D0A9). The creatures' controllers are the caller's.
+    pub fn segment_hit_distance(&self, from: [f32; 3], to: [f32; 3]) -> Option<f32> {
+        self.first_cast(from, to, WALK_MASK).map(|h| h.distance)
+    }
+
+    /// Part of `CCArea::IsSegmentClearExceptMover` (0x0067CFA0): its creatures-excluded flag set, the ray of GetSafeLocation's
+    /// reachable flag (0x0073E59D) and of the fan search (0x0073E1CD): both ends lifted by [`paragon_core::RAY_LIFT`]
+    /// (0x0067D030), the closest hit of the level's and the placeables' shapes under [`SAFE_FLAG_MASK`] (0x0067D038) blocks it.
+    /// The mover's own controller, the one hit that passes (0x0067D0C9), is in no mask that leaves creatures out.
+    pub fn segment_clear_except_creatures(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        let lift = |[x, y, z]: [f32; 3]| [x, y, z + paragon_core::RAY_LIFT];
+        self.first_cast(lift(from), lift(to), SAFE_FLAG_MASK).is_none()
     }
 
     /// `CCArea::LineOfSight` (0x0067C3F0) as the script commands CheckLineOfSightObject/Vector use it (DAOLib
@@ -661,6 +665,28 @@ impl Ground {
             out.push((hit, owner));
             if out.len() == CURSOR_HITS {
                 break;
+            }
+        }
+        out
+    }
+
+    /// The scene's half of `World::RaycastObjectIds` (0x00648FC0 over `RaycastAllSegment`, slot 0x18): each object whose shape
+    /// the segment meets under `mask`, with how far along it (`Hit::distance`) and the object's id, one for each object (the
+    /// id appended only where `VectorIndexOf` does not find it, 0x00648FC0); level shapes carry no id and give none. The
+    /// scene's own order is PhysX's; the nearest comes first here. The creatures' shapes are the host's other half
+    /// (input/controls.rs `CreatureShapes`).
+    pub fn object_ids(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Vec<(f32, u32)> {
+        let Ok(c) = self.0.collision.read() else {
+            return Vec::new();
+        };
+        let owners = self.0.owners.lock().ok();
+        let mut out: Vec<(f32, u32)> = Vec::new();
+        for hit in c.cast_all(from, to, mask, OBJECT_IDS_HITS) {
+            let owner = hit
+                .prop
+                .and_then(|p| owners.as_ref().and_then(|o| o.get(&p).map(|(owner, _)| *owner)));
+            if let Some(owner) = owner.filter(|owner| !out.iter().any(|(_, id)| id == owner)) {
+                out.push((hit.distance, owner));
             }
         }
         out
@@ -1262,6 +1288,35 @@ mod tests {
         let a = w.add(ObjectType::Creature, "a", "a", area, [0.0; 3]);
         let b = w.add(ObjectType::Creature, "b", "b", area, [5.0, 0.0, 0.0]);
         (w, a, b)
+    }
+
+    /// Fixture: the ray's height before the lift.
+    const RAY_HEIGHT: f32 = 1.2;
+    /// Fixture: how far the ray runs.
+    const REACHED: f32 = 20.0;
+    /// Fixture: where the test's box stands.
+    const BOX_AT: f32 = 10.0;
+    /// Fixture: how far beside the box a clear ray runs.
+    const ASIDE: f32 = 30.0;
+    /// Fixture: the prop's object id.
+    const PROP: u32 = 7;
+
+    /// `CCArea::IsSegmentClearExceptMover` 0x0067CFA0 with the creatures-excluded flag: a placeable's shape (group 0x4 is in
+    /// mask 0x2011124) blocks the ray, with both ends lifted by 0.500001 (0x0067D030), and nothing blocks an empty scene.
+    #[test]
+    fn is_segment_clear_except_mover_with_creatures_excluded_stops_at_a_shape() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let g = scene(&[]);
+        let (eye, beyond) = ([0.0, 0.0, RAY_HEIGHT], [REACHED, 0.0, RAY_HEIGHT]);
+        assert!(g.segment_clear_except_creatures(eye, beyond));
+        let (phy, mmh) = model_shapes(&install, "plc_invisowide_01_0").expect("the exit's shapes");
+        g.add_placeable(PROP, &phy, &mmh, [BOX_AT, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], true, true)
+            .expect("a prop");
+        assert!(!g.segment_clear_except_creatures(eye, beyond));
+        // Beside the box: clear.
+        assert!(g.segment_clear_except_creatures([0.0, ASIDE, RAY_HEIGHT], [REACHED, ASIDE, RAY_HEIGHT]));
     }
 
     /// #242: an inactive placeable never blocks; a door blocks by its state, any other placeable in every state.

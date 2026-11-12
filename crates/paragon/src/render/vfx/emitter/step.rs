@@ -12,6 +12,10 @@ use daolib_sys::Emitter;
 use paragon_core::particle_pull::target_pull_direction;
 
 /// A sprite emitter's most particles: its index buffer's 256 quads (0x00552AFE).
+/// The fall a physics particle is given: the magnitude `SpriteParticle::Update` (0x0057BF30) applies to its particles
+/// (-9.8 m/s^2). The physics scene's own gravity is the PhysX scene's, whose value the exe's reads
+/// do not show; the particle's is taken as this one.
+const PARTICLE_GRAVITY: f32 = 9.8;
 const MOST_PARTICLES: usize = 256;
 
 /// A ribbon holds at most 255 particles: a ring of 256 whose spawn is dropped when full.
@@ -73,8 +77,8 @@ pub(crate) fn step_emitter(
     let mut moving = |p: &mut Particle, random: &mut Lcg| {
         // A physics particle is a PhysX sphere of its own (the emitter's Update 0x005534C0; CreatePhysicsActor 0x00554080, from
         // 0x005525B0): each frame the
-        // emitter's world axis acceleration is added as an acceleration (0x00554220; the mode, and that the gravity
-        // multiplier scales the world's -9.8, are inferred), and its place taken from the pose; radius max(scale A, B)
+        // emitter's world axis acceleration is added as an acceleration (0x00554220; whether as a force or an acceleration is open on #169, and the gravity
+        // value is a switch: below), and its place taken from the pose; radius max(scale A, B)
         // times the object's scale, once (0x00551908). Its material is the emitter's (0x00550370): at a touch the velocity's
         // normal part is reversed by the restitution and its tangent part lessened by the friction, as a swept sphere
         // (`Ground::particle_sweep`, over the level's statics alone: group 5, never a creature, placeable or
@@ -85,7 +89,12 @@ pub(crate) fn step_emitter(
         // spin and angle below run for it too.
         if emitter.is_physics_emitter {
             'body: {
-                let world = live.world_acceleration + Vec3::new(0.0, 0.0, -9.8 * live.gravity);
+                // The blueprint's gravity value (+0x358) is only a switch: the actor's creation (the call after 0x005541A9) tests it
+                // against 0 and, at 0 or less, raises body flag 1 (NX_BF_DISABLE_GRAVITY, actor slot 0x164 at 0x005541A9's
+                // argument; PhysX 5's `PxActorFlag::eDISABLE_GRAVITY` set on the actor); otherwise the actor falls under
+                // the scene's gravity, whatever the value.
+                let gravity = if live.gravity <= 0.0 { 0.0 } else { 1.0 };
+                let world = live.world_acceleration + Vec3::new(0.0, 0.0, -PARTICLE_GRAVITY * gravity);
                 let v = p.body + world * h;
                 let to = p.position + v * h;
                 let (_, sa, sb) = evaluate_age_map(&emitter.age_map, life_share(p));
@@ -478,5 +487,44 @@ mod tests {
         // One second fallen: 0.5 * 9.8 * 1^2.
         assert!((p.position.z + 4.9).abs() < 1e-3, "{}", p.position.z);
         assert_eq!(p.velocity, Vec3::ZERO);
+    }
+
+    /// Fixture: a blueprint's gravity value, the exe's own test being only whether the value is above 0.
+    const GRAVITY_LOW: f32 = 0.5;
+    /// Fixture: another, higher.
+    const GRAVITY_HIGH: f32 = 3.0;
+    /// Fixture: the steps a fall is run for.
+    const STEPS: usize = 10;
+    /// Fixture: each step's length, s.
+    const STEP: f32 = 0.1;
+    /// Fixture: how long a test particle lives, s.
+    const LIFE: f32 = 10.0;
+
+    /// `PhysicsSpriteParticle::CreatePhysicsActor` 0x00554080 (the call after 0x005541A9 makes the actor): a physics
+    /// particle's blueprint gravity above 0 leaves the scene's gravity to act whatever the value, and 0 or less disables it.
+    #[test]
+    fn create_physics_actor_takes_the_gravity_value_as_a_switch() {
+        let fallen = |gravity_multiplier: f32| {
+            let emitter = Emitter {
+                kind: 1,
+                birth_rate: 1.0,
+                life: LIFE,
+                is_physics_emitter: true,
+                gravity_multiplier,
+                ..Emitter::default()
+            };
+            let mut sim = EmitterSim::bare(&emitter);
+            sim.armed = true;
+            let mut random = Lcg::default();
+            let a = Affine3A::IDENTITY;
+            for _ in 0..=STEPS {
+                step_emitter(&mut sim, &emitter, STEP, a, a, a, a, None, true, None, 1.0, &mut random);
+            }
+            sim.particles[0].position.z
+        };
+        assert!(fallen(GRAVITY_LOW) < 0.0);
+        assert_eq!(fallen(GRAVITY_LOW), fallen(GRAVITY_HIGH));
+        assert_eq!(fallen(0.0), 0.0);
+        assert_eq!(fallen(-GRAVITY_LOW), 0.0);
     }
 }

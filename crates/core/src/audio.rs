@@ -674,6 +674,21 @@ pub fn parent_category(category: &str) -> Option<&'static str> {
     }
 }
 
+/// The gain a category's voices take from the ducks standing, by lower-case category name (`CContentRenderer_FMOD::SetCategory`
+/// 0x005C3A80): a duck on a named category is stored on it and, the same update, on each of its direct children and no
+/// deeper (the child set at +0x2C, 0x005C3BF7; [`parent_category`] has the tree), the lesser gain standing (0x005C3BB3); a duck
+/// with no category name is stored on every category (the empty-name walk, 0x005C3A90, under [`ALL_CATEGORIES`]).
+pub fn duck_gain(category: &str, ducks: &std::collections::HashMap<String, f32>) -> f32 {
+    let held = |name: &str| ducks.get(name).copied().unwrap_or(1.0);
+    held(category)
+        .min(parent_category(category).map_or(1.0, held))
+        .min(held(ALL_CATEGORIES))
+}
+
+/// The name a duck gives for every category at once: the empty name `SetCategory` takes (the name's length at +0x14 zero,
+/// 0x005C3A8C).
+pub const ALL_CATEGORIES: &str = "";
+
 /// Whether a category is paused given the categories paused by name (lower case): by its own pause or its parent's.
 pub fn category_is_paused(category: &str, paused: impl Fn(&str) -> bool) -> bool {
     let lower = category.to_ascii_lowercase();
@@ -704,6 +719,31 @@ pub fn party_picker_categories(from: GameMode, to: GameMode) -> Option<(&'static
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fixture: the gains a test's ducks hold.
+    const NEAR_SILENT: f32 = 0.1;
+    /// Fixture: a gain between the two.
+    const HALF: f32 = 0.5;
+
+    // CContentRenderer_FMOD::SetCategory 0x005C3A80: a named duck reaches the category and its direct children (0x005C3BF7),
+    // not its parent or other categories; an empty name reaches every category (0x005C3A90).
+    #[test]
+    fn set_category_ducks_the_category_and_its_children_and_an_empty_name_all() {
+        let ducks = |entries: &[(&str, f32)]| -> std::collections::HashMap<String, f32> {
+            entries.iter().map(|&(n, g)| (n.to_owned(), g)).collect()
+        };
+        let parent = ducks(&[("vfxambient", NEAR_SILENT)]);
+        assert_eq!(duck_gain("vfxambient", &parent), NEAR_SILENT);
+        assert_eq!(duck_gain("vfxamb_combat", &parent), NEAR_SILENT);
+        assert_eq!(duck_gain("music", &parent), 1.0);
+        // A child's own duck does not reach its parent.
+        let child = ducks(&[("vfxamb_combat", NEAR_SILENT)]);
+        assert_eq!(duck_gain("vfxambient", &child), 1.0);
+        // The lesser gain stands.
+        let both = ducks(&[("vfxambient", HALF), ("vfxamb_combat", NEAR_SILENT)]);
+        assert_eq!(duck_gain("vfxamb_combat", &both), NEAR_SILENT);
+        assert_eq!(duck_gain("music", &ducks(&[(ALL_CATEGORIES, HALF)])), HALF);
+    }
 
     // SoundEventInstance::Start 0x005BAD48..0x005BADF9.
     #[test]

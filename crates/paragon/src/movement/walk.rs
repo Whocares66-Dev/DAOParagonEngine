@@ -212,7 +212,16 @@ pub fn get_safe_location(
     if grid.cell * 0.5 <= 0.0 {
         return SafeSearch::Stopped(point);
     }
-    match grid.get_safe_location_with(centre, 0.0, max_radius, stamp_radius, reachable, &ray) {
+    // The reachable flag's line from the point as given (GetSafeLocation's `at`, 0x0073E5A0..0x0073E5A8) to each candidate on the
+    // ground (0x0073E575), `IsSegmentClearExceptMover` 0x0067CFA0 with its creatures-excluded flag (the push at 0x0073E59D).
+    let scene = crate::movement::ground::sight();
+    let reach = |p: Vec2| {
+        scene
+            .as_ref()
+            .is_none_or(|g| g.segment_clear_except_creatures([x, y, given_z], [p.x, p.y, grid.ground(p)]))
+    };
+    let reach: Option<&dyn Fn(Vec2) -> bool> = reachable.then_some(&reach);
+    match grid.get_safe_location_with(centre, 0.0, max_radius, stamp_radius, reach, &ray) {
         Some(found) => {
             let seed = grid.ground(found);
             let z = ground.map_or(seed, |g| g.height([found.x, found.y, seed]));
@@ -223,9 +232,10 @@ pub fn get_safe_location(
 }
 
 /// IsLocationSafe's ray at a candidate (DAOLib dev/PATHFINDING.md :61, :409, :415, 266466d, 0x0073DEA1..0x0073DF06 and 0x0067CFA0, mask 0x02011134): from
-/// (x - s, y - s, z) to (x + s, y + s, z + 2 s), both ends lifted 0.500001 (0xB0DAA0), s the probe's half. It passes when
-/// nothing is hit; a hit on the mover's own controller passes too, and the creatures' controllers are tested here as
-/// capsules (INFERRED: a creature shape's flags byte is 0x10 and its id is the creature's) with the mover's left out.
+/// (x - s, y - s, z) to (x + s, y + s, z + 2 s), both ends lifted 0.500001 (0xB0DAA0), s the probe's half. The closest hit
+/// alone decides: it passes when nothing is hit, or the closest is the mover's own controller (flag 0x10 and the mover's id,
+/// 0x0067D0C9); the creatures' controllers, the mover's own among them, are tested here as capsules in the scene's order
+/// (INFERRED: a creature shape's flags byte is 0x10 and its id is the creature's).
 fn ray_clear(ground: Option<&crate::movement::ground::Ground>, probe: &paragon_core::SafeProbe, at: [f32; 3]) -> bool {
     const LIFT: f32 = paragon_core::RAY_LIFT;
     let s = probe.half;
@@ -233,13 +243,21 @@ fn ray_clear(ground: Option<&crate::movement::ground::Ground>, probe: &paragon_c
     let to = [at[0] + s, at[1] + s, at[2] + 2.0 * s + LIFT];
     let direction = Vec3::from_array(to) - Vec3::from_array(from);
     let reach = direction.length();
-    !(ground.is_some_and(|g| g.segment_blocked(from, to))
-        || probe.others.iter().any(|&c| {
-            crate::movement::ground::controller_geometry(c)
-                .raycast(from, direction.to_array(), reach)
-                .is_some()
-        })
-        || !probe.creatures_clear([at[0], at[1]]))
+    let along = |c: paragon_core::Placed| {
+        crate::movement::ground::controller_geometry(c).raycast(from, direction.to_array(), reach)
+    };
+    // The closest hit alone decides (0x0067D0A9: the scene's closest-hit ray): the segment passes where nothing is hit, or
+    // the hit has the controller flag 0x10 and the mover's id (0x0067D0C9, 0x0067D0D7), the mover's own controller.
+    let level = ground.and_then(|g| g.segment_hit_distance(from, to));
+    let others = probe.others.iter().filter_map(|&c| along(c)).min_by(f32::total_cmp);
+    let mover = probe.mover.and_then(along);
+    let blocked_by = [level, others].into_iter().flatten().min_by(f32::total_cmp);
+    let passes = match (blocked_by, mover) {
+        (None, _) => true,
+        (Some(blocker), Some(own)) => own <= blocker,
+        (Some(_), None) => false,
+    };
+    passes && probe.creatures_clear([at[0], at[1]])
 }
 
 /// Part of `ScriptCommand::ISLOCATIONSAFE`: `ISLOCATIONSAFE`'s test (0x0065AF40 over `CCArea::IsLocationSafe` 0x0073DE70, creatureCheck 0): the grid's IsFree at the
@@ -1624,6 +1642,7 @@ mod physics_tests {
                 controller,
                 feet: [0.0; 3],
             }],
+            mover: None,
             discs: vec![],
             contact: Default::default(),
         };
@@ -1632,6 +1651,54 @@ mod physics_tests {
         assert!(ray_clear(None, &probe, [0.0, 0.0, 3.0]));
         let point_probe = paragon_core::SafeProbe { half: 0.0, ..probe };
         assert!(!ray_clear(None, &point_probe, [0.0; 3]));
+    }
+
+    /// Fixture: a test controller's cylinder height.
+    const BODY_HEIGHT: f32 = 1.0;
+    /// Fixture: its radius.
+    const BODY_RADIUS: f32 = 0.1;
+    /// Fixture: its centre's height over the feet.
+    const BODY_ABOVE: f32 = 0.9;
+    /// Fixture: the feet of the nearer of two controllers along the ray's diagonal.
+    const NEAR_FEET: [f32; 3] = [-0.1, -0.1, 0.0];
+    /// Fixture: the feet of the farther.
+    const FAR_FEET: [f32; 3] = [0.25, 0.25, 0.0];
+    /// Fixture: the probe's half size.
+    const PROBE_HALF: f32 = 0.35;
+
+    /// `IsSegmentClearExceptMover` 0x0067CFA0: the closest hit alone decides, and the mover's own controller is the one hit
+    /// that passes (the flag test 0x0067D0C9 and the id test 0x0067D0D7), wherever the others stand behind it.
+    #[test]
+    fn is_segment_clear_except_mover_lets_only_the_closest_hit_decide() {
+        let body = |feet| paragon_core::Placed {
+            controller: paragon_core::Controller {
+                radius: BODY_RADIUS,
+                height: BODY_HEIGHT,
+                above: BODY_ABOVE,
+            },
+            feet,
+        };
+        let probe = |mover: Option<[f32; 3]>, other: Option<[f32; 3]>| paragon_core::SafeProbe {
+            half: PROBE_HALF,
+            others: other.map(body).into_iter().collect(),
+            mover: mover.map(body),
+            ..Default::default()
+        };
+        let at = [0.0; 3];
+        assert!(ray_clear(None, &probe(None, None), at), "nothing is hit");
+        assert!(
+            ray_clear(None, &probe(Some(NEAR_FEET), Some(FAR_FEET)), at),
+            "the mover first"
+        );
+        assert!(
+            !ray_clear(None, &probe(Some(FAR_FEET), Some(NEAR_FEET)), at),
+            "another first"
+        );
+        assert!(
+            !ray_clear(None, &probe(None, Some(NEAR_FEET)), at),
+            "another, and no mover"
+        );
+        assert!(ray_clear(None, &probe(Some(NEAR_FEET), None), at), "the mover alone");
     }
 }
 

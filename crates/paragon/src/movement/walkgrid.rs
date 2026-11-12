@@ -67,6 +67,12 @@ const OFF_GRID: u8 = 9;
 /// (RequestPath 0x0073EA80, the constant at 0x00AE1998).
 pub const GOAL_REACH: f32 = 2.0;
 
+/// How far a melee ring's spot is searched for safe ground about it (`MeleeRingSpot` 0x0074F240 pushes the radius at its
+/// `GetSafeLocation` call, 0x0074F591): for a door the float at 0x00AE7538 (0x0074F54A takes it).
+const DOOR_SPOT_REACH: f32 = 1.5;
+/// How far any other melee ring's spot is searched (the float at 0x00AE7130, 0x0074F54C).
+const SPOT_REACH: f32 = 3.0;
+
 /// How far a start that is not free is looked for free ground, toward the goal, in metres
 /// (RequestPath, the constant at 0x00AE7308).
 pub const START_REACH: f32 = 5.0;
@@ -555,17 +561,18 @@ impl WalkGrid {
         true
     }
 
-    /// A design stand-in for the rays GetSafeLocation's "reachable" and the fan search use (0x0067CFA0): the segment sampled every half cell with no cell of kind 7 or
-    /// 8 under a sample (a shut door's or a placeable's shape). The level's walls are not read,
-    /// nor the radius: kinds 9 and up are no wall here, for the Wilds' pit (kind 10 about (930, 975), a void the
-    /// grid has no ground in) is open to a physics line, and the walker stops at the edge of the ground.
-    /// So this is more permissive than the engine's test, which a real wall stops.
-    pub fn sight(&self, from: Vec2, to: Vec2) -> bool {
-        let n = ((to - from).length() / (self.cell * 0.5)).ceil().max(1.0) as i32;
-        (1..=n).all(|i| {
-            let (r, c) = self.cell_of(from.lerp(to, i as f32 / n as f32));
-            !matches!(self.kind(r, c), 7 | 8)
-        })
+    /// The ray GetSafeLocation's reachable flag and the fan search cast from `from` to each candidate, as a test of the
+    /// candidate alone (`CCArea::IsSegmentClearExceptMover` 0x0067CFA0 with its creatures-excluded flag, [`Ground`]'s
+    /// `segment_clear_except_creatures`): `from` and the candidate each on the ground (`GroundHeight` of the grid's
+    /// height, as [`WalkGrid::walk_line`] puts its ends). With no `scene` of the host's (the grid alone, a reference), nothing
+    /// is cast and every candidate is reachable.
+    pub fn reach_ray<'a>(&'a self, scene: Option<&'a Ground>, from: Vec2) -> impl Fn(Vec2) -> bool + 'a {
+        let z = move |p: Vec2| scene.map_or(self.ground(p), |g| g.height([p.x, p.y, self.ground(p)]));
+        move |p| {
+            scene.is_none_or(|g| {
+                g.segment_clear_except_creatures(from.extend(z(from)).to_array(), p.extend(z(p)).to_array())
+            })
+        }
     }
 
     /// RequestPath's last fallback (0x0073EE88 to 0x0073EF5E, DAOLib dev/PATHFINDING.md section 1), taken when the search
@@ -626,7 +633,7 @@ impl WalkGrid {
                 d += step;
             }
         }
-        self.get_safe_location_with(at, 0.0, reach, m.stamp_radius(), false, ray)
+        self.get_safe_location_with(at, 0.0, reach, m.stamp_radius(), None, ray)
     }
 
     /// The engine's FanSearch (0x0073DF70) without its rays: [`WalkGrid::fan_search_with`] where every ray passes.
@@ -808,11 +815,11 @@ impl WalkGrid {
             .find(|p| self.is_free(*p, m.stamp_radius()) && (!ring.door || sees(*p)));
         let centre = to_world(centre);
         accepted
-            .and_then(|p| self.get_safe_location(p, 0.0, if ring.door { 1.5 } else { 3.0 }, m, false))
+            .and_then(|p| self.get_safe_location(p, 0.0, if ring.door { DOOR_SPOT_REACH } else { SPOT_REACH }, m, None))
             .or_else(|| {
                 let half_diagonal = (long * long * 0.25 + short * short * 0.25).sqrt();
                 let reach = half_diagonal.max(1.0) + MARGIN + ring.personal_space + ring.interact;
-                self.get_safe_location(centre, 0.0, reach, m, false)
+                self.get_safe_location(centre, 0.0, reach, m, None)
             })
     }
 
@@ -820,7 +827,7 @@ impl WalkGrid {
     /// of 0), then square rings about it from `min_radius` (a step, half a cell, if 0) to
     /// `max_radius`, a step more each, each point tested in [`WalkGrid::ring`]'s order; the first safe
     /// one wins. `reachable` asks a line from `at` to the candidate too (the engine's physics ray,
-    /// 0x0067CFA0 with mask 0x2011124: [`WalkGrid::sight`] here). Safe is IsLocationSafe
+    /// 0x0067CFA0 with mask 0x2011124: `reach`, from [`WalkGrid::reach_ray`]). Safe is IsLocationSafe
     /// (0x0073DE70): [`WalkGrid::is_free`] here, and the ray of [`WalkGrid::get_safe_location_with`] where the caller
     /// gives one; the creature check (0x0073D780) is not run (the snap, GETSAFELOCATION and the spawn pass 0). None where
     /// nothing is found; the
@@ -831,9 +838,9 @@ impl WalkGrid {
         min_radius: f32,
         max_radius: f32,
         m: Mover,
-        reachable: bool,
+        reach: Option<&dyn Fn(Vec2) -> bool>,
     ) -> Option<Vec2> {
-        self.get_safe_location_with(at, min_radius, max_radius, m.stamp_radius(), reachable, &|_| true)
+        self.get_safe_location_with(at, min_radius, max_radius, m.stamp_radius(), reach, &|_| true)
     }
 
     /// [`WalkGrid::get_safe_location`] with IsLocationSafe's ray (0x0073DE70 step 2, DAOLib dev/PATHFINDING.md :406): a
@@ -847,7 +854,7 @@ impl WalkGrid {
         min_radius: f32,
         max_radius: f32,
         stamp_radius: f32,
-        reachable: bool,
+        reach: Option<&dyn Fn(Vec2) -> bool>,
         ray: &dyn Fn(Vec2) -> bool,
     ) -> Option<Vec2> {
         if min_radius == 0.0 && self.is_free(at, stamp_radius) && ray(at) {
@@ -860,7 +867,7 @@ impl WalkGrid {
         let mut r = if min_radius > 0.0 { min_radius } else { step };
         while r <= max_radius {
             for p in Self::ring(at, r, step) {
-                if self.is_free(p, stamp_radius) && ray(p) && (!reachable || self.sight(at, p)) {
+                if self.is_free(p, stamp_radius) && ray(p) && reach.is_none_or(|reach| reach(p)) {
                     return Some(p);
                 }
             }
@@ -3486,10 +3493,10 @@ pub(crate) mod tests {
         assert_eq!(ring[7], Vec2::new(0.5, 0.0));
         assert_eq!(ring.len(), 8);
         // The centre first; the nearest ring next, ties to the low-y row; none past the radius.
-        let mut g = make(vec![0u8; 400], 20);
+        let mut g = make(vec![0u8; GRID_CELLS], GRID_SIDE);
         let at = g.centre(10, 10).truncate();
         let m = Mover::default();
-        assert_eq!(g.get_safe_location(at, 0.0, 5.0, m, false), Some(at));
+        assert_eq!(g.get_safe_location(at, 0.0, SEARCH_REACH, m, None), Some(at));
         for r in 8..=12 {
             for c in 8..=12 {
                 g.set_kind(r, c, 8);
@@ -3498,16 +3505,57 @@ pub(crate) mod tests {
         // The blocked box reaches 1.25 m and a cell of 0.5 m more by IsFree's reach: the first free
         // ring point is on a ring over 1 m out, on the low-y side.
         let found = g
-            .get_safe_location(at, 0.0, 5.0, m, false)
+            .get_safe_location(at, 0.0, SEARCH_REACH, m, None)
             .expect("free ground past the box");
         assert!(g.is_free(found, m.stamp_radius()));
         assert!(found.y <= at.y, "ties go to the low-y row");
         assert!((found - at).abs().max_element() > 1.0);
-        assert_eq!(g.get_safe_location(at, 0.0, 1.0, m, false), None);
+        assert_eq!(g.get_safe_location(at, 0.0, SHORT_REACH, m, None), None);
         // A min radius skips the centre and the rings under it.
-        let free = make(vec![0u8; 400], 20);
-        let p = free.get_safe_location(at, 1.0, 5.0, m, false).unwrap();
+        let free = make(vec![0u8; GRID_CELLS], GRID_SIDE);
+        let p = free.get_safe_location(at, SHORT_REACH, SEARCH_REACH, m, None).unwrap();
         assert_eq!((p - at).abs().max_element(), 1.0);
+    }
+
+    /// Fixture: a test grid's side in cells.
+    const GRID_SIDE: i32 = 20;
+    /// Fixture: the cell a test searches about, in row and column.
+    const CENTRE_CELL: i32 = 10;
+    /// Fixture: its cells.
+    const GRID_CELLS: usize = (GRID_SIDE * GRID_SIDE) as usize;
+    /// Fixture: how far a test's search goes, m.
+    const SEARCH_REACH: f32 = 5.0;
+    /// Fixture: a short reach, and the least radius of a search that skips the centre, m.
+    const SHORT_REACH: f32 = 1.0;
+    /// Fixture: how far out along x a test's reach ray starts to pass candidates.
+    const REACH_FROM_X: f32 = 0.9;
+    /// Fixture: the least radius the ring search starts at.
+    const RINGS_FROM: f32 = SHORT_REACH;
+    /// Fixture: the furthest it goes.
+    const RINGS_TO: f32 = SEARCH_REACH;
+    /// Fixture: the fan search's reach.
+    const FAN_REACH: f32 = SHORT_REACH;
+
+    /// `CCArea::IsSegmentClearExceptMover` 0x0067CFA0 with its creatures-excluded flag, from GetSafeLocation's reachable flag
+    /// (0x0073E59D) and the fan search (0x0073E1CD): a candidate whose ray from the point is blocked is passed over, the first
+    /// one reachable wins; the fan search's candidates are asked the same.
+    #[test]
+    fn the_reach_ray_decides_which_candidate_the_searches_take() {
+        let g = make(vec![0u8; GRID_CELLS], GRID_SIDE);
+        let at = g.centre(CENTRE_CELL, CENTRE_CELL).truncate();
+        let m = Mover::default();
+        let beyond = |p: Vec2| p.x - at.x > REACH_FROM_X;
+        let found = g
+            .get_safe_location(at, RINGS_FROM, RINGS_TO, m, Some(&beyond))
+            .expect("reachable ground");
+        assert!(beyond(found));
+        assert_eq!(g.get_safe_location(at, RINGS_FROM, RINGS_TO, m, Some(&|_| false)), None);
+        let mut rng = Randoms::default();
+        assert!(
+            g.fan_search_with(at, Vec2::X, FAN_REACH, m, &mut rng, &|_| true)
+                .is_some()
+        );
+        assert_eq!(g.fan_search_with(at, Vec2::X, FAN_REACH, m, &mut rng, &|_| false), None);
     }
 
     /// A strip of `n` second-level blocks, each 2 by 2 first-level blocks of 4 cells (8 by 8 cells), a grid of 8n by 8

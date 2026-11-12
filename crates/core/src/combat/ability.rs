@@ -52,6 +52,8 @@ const TABLE_RANGES: i32 = 134;
 const TABLE_CONJURING_SPEEDS: i32 = 135;
 const TABLE_ANIMATIONS: i32 = 0;
 const TABLE_PROJECTILES: i32 = 1006;
+/// prj_base's table number, for the hosts that read its rows themselves.
+pub const PROJECTILES_TABLE: i32 = TABLE_PROJECTILES;
 
 /// The columns of an ability's abi_* row the engine reads to carry it out.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -309,6 +311,9 @@ pub struct Flight {
     /// The row's model's length (+0x46C, `LoadModel` 0x007E7390): a stopped projectile sits that far, in part, into what it
     /// hit ([`crate::combat::attack::stuck_depth`]). 0 where the host has not read the model.
     pub length: f32,
+    /// The row's model's width (+0x470, `LoadModel` 0x007E7633): above 0.1 (the double at 0x00AE7D70) the dynamic sweep casts two more rays
+    /// that far to either side (0x007E8D87). 0 when the host reads no models.
+    pub width: f32,
 }
 
 impl Flight {
@@ -344,6 +349,7 @@ impl Flight {
             static_collisions,
             dynamic_collisions,
             length: data.projectile_length(projectile).unwrap_or(0.0),
+            width: data.projectile_width(projectile).unwrap_or(0.0),
         })
     }
 

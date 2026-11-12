@@ -17,8 +17,10 @@
 //! - the events played through [`DuckingVoices`] while their voice sounds: the music's stingers, the cutscenes' sound
 //!   actions (`arl100cs_sunset`'s own score ducks the music by 60 dB and the ambience by 45), the scripts' PlaySound.
 //!
-//! Not done: a category's children taking its duck (the category tree is not read through the shim: a duck reaches
-//! the voices of exactly its category), the duck's pitch (the sixth field), the
+//! A duck reaches its category's direct children too, and one with no category name every category
+//! (`paragon_core::audio::duck_gain`, 0x005C3A80).
+//!
+//! Not done: the duck's pitch (the sixth field, `SetCategory`'s +0x24 and +0x28), the
 //! `CategoryDucking` events by their counts, and the ducks of the other events (effects', creatures', ambience's).
 
 use crate::audio::mixer::{Mixer, VoiceId};
@@ -57,7 +59,7 @@ fn parse(name: &str) -> Option<Order> {
         g
     };
     Some(Order {
-        category: fields.first()?.to_ascii_lowercase(),
+        category: fields.first()?.to_ascii_lowercase(), // empty: every category (0x005C3A90)
         attack: number(1)? * 0.001,
         hold: number(2)? * 0.001,
         release: number(3)? * 0.001,
