@@ -2386,17 +2386,11 @@ impl World {
         }
     }
 
-    /// `GameModeMovie::Finish` (0x006DC040) with its queue empty clears the not-finished byte (+0x84, 0x006DC0F9): `IsFinished`
-    /// (0x006DC3A0) answers true, and the controller's update (`Self::tick`, CALL 0x00641F9A) takes the request waiting.
-    pub fn finish_movie(&mut self) {
-        self.interface.movie_playing = false;
-    }
-
     /// The movie mode finished (`GameModeMovie::Finish` 0x006DC040 with its queue empty clears +0x84, so `IsFinished` 0x006DC3A0
     /// answers true): the controller's take, the stack first, then the base slot, as at a cut's end. A no-op in any other mode.
     pub fn leave_movie(&mut self) {
         if self.interface.game_mode == GameMode::Movie {
-            self.finish_movie();
+            self.interface.finish_movie();
             self.take_mode_request();
         }
     }

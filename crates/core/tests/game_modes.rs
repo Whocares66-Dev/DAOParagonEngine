@@ -298,7 +298,7 @@ fn movie_finish_clears_the_byte_then_the_update_takes_the_start_menu() {
         GameMode::Movie,
         "+0x84 still set: IsFinished 0x006DC3A0 false"
     );
-    world.finish_movie();
+    world.interface.finish_movie();
     world.return_to_start_menu(false);
     world.tick(3.0);
     assert_eq!(world.interface.game_mode, GameMode::Pregame);

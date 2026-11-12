@@ -398,7 +398,7 @@ pub struct Interface {
     /// cleared and always equals the current base mode once taken; this marks the one the per-frame take has yet to act on.
     pub base_pending: bool,
     /// The movie mode's not-finished byte (`GameModeMovie` +0x84): set by `ForScript_PlayMovie` after it files the mode
-    /// (0x006DC713), clear from the constructor (0x006DC602) and cleared by `Finish` (0x006DC0F9, [`crate::World::finish_movie`]);
+    /// (0x006DC713), clear from the constructor (0x006DC602) and cleared by `Finish` (0x006DC0F9, [`Interface::finish_movie`]);
     /// `IsFinished` (0x006DC3A0, slot 11) reads it clear as finished.
     pub movie_playing: bool,
     /// The controller's stack of requests (+0x9C), first in first out (0x00641220 inserts at the front, the take reads the
@@ -504,6 +504,12 @@ impl Interface {
     pub fn play_movie(&mut self) {
         self.set_game_mode(GameMode::Movie, false); // CALL 0x006DC6D0
         self.movie_playing = true; // MOV byte ptr [ESI + 0x84], 1 at 0x006DC713
+    }
+
+    /// `GameModeMovie::Finish` (0x006DC040) with its queue empty clears the not-finished byte (+0x84, 0x006DC0F9): `IsFinished`
+    /// (0x006DC3A0) answers true, and the controller's update (`World::tick`, CALL 0x00641F9A) takes the request waiting.
+    pub fn finish_movie(&mut self) {
+        self.movie_playing = false;
     }
 
     /// Whether a request waits for the controller's take: the stack's, or the base slot's.

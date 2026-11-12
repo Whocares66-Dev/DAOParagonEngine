@@ -9,7 +9,7 @@
 //!   hold of the world clocks either: its Enter 0x006DBDA0 calls no `SetWorldClocksStopped`, so delayed events and effects'
 //!   ends fall due through it; not interruptible); the queue is played one movie at a time while the mode is 10 (its Update
 //!   0x006DC200), and when it is empty `Finish` (0x006DC040) ends the mode: the controller's take, the stack first, then the
-//!   base slot (`World::finish_movie` clears +0x84, the controller's update takes). A name that resolves to no file is skipped silently;
+//!   base slot (`Interface::finish_movie` clears +0x84, the controller's update takes). A name that resolves to no file is skipped silently;
 //! - a cut's APBM (type 42, field 5740) appends ".bik" to a name with no "." (0x007DCF20) and plays through the same
 //!   player, the cut's clock and voices going on under it. It has no stop time (1e10 never ends it): the movie ends with
 //!   itself or with the cut (0x007CE880);
@@ -563,10 +563,10 @@ fn play(
         if std::mem::take(&mut movies.to_start_menu) {
             // `Finish` (0x006DC040), queue empty: +0x84 cleared first (0x006DC0F9), then +0x98 cleared and ReturnToStartMenu(0) called
             // (0x006DC100 not taken); the request is taken by the controller's update (CALL 0x00641F9A, `World::tick`).
-            world.0.finish_movie();
+            world.0.interface.finish_movie();
             world.0.return_to_start_menu(false);
         } else {
-            world.0.finish_movie(); // 0x006DC0F9: the take is the controller's update (CALL 0x00641F9A)
+            world.0.interface.finish_movie(); // 0x006DC0F9: the take is the controller's update (CALL 0x00641F9A)
         }
     }
 }
