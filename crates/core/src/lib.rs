@@ -118,8 +118,8 @@ pub use combat::deathblow::deathblow_bind;
 pub use combat::decay::{CorpseDecay, Decays, corpse_fade, decay_corpse_hidden, decay_corpses_shown};
 pub use combat::melee_ring::{
     RingAnchor, RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place,
-    place_covered_by_circle, refresh_melee_ring as refresh_melee_rings, ring_facing, sweep as sweep_melee_rings,
-    update_melee_ring_centre, width_in_places, within_band,
+    place_covered_by_circle, point_in_triangle, refresh_melee_ring as refresh_melee_rings, ring_facing,
+    sweep as sweep_melee_rings, update_melee_ring_centre, width_in_places, within_band,
 };
 pub use combat::modal::{
     AbilityGuiAttribute, BlendTreeChange, TYPE_SHAPECHANGE, order_modal_off, queue_player_command_now,

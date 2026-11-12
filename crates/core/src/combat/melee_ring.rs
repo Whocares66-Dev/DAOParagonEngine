@@ -723,9 +723,14 @@ fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
 /// `Geometry::PointInTriangle` (0x004EB070), in x and y: `cross(u, v) = u.x v.y - u.y v.x` and the point is in when `cross(p - a,
 /// b - a)`, `cross(p - b, c - b)` and `cross(p - c, a - c)` are all at least 0 (the edges count as inside; only one winding
 /// can hold a point). The ring's places run clockwise from +Y, so centre, vertex, next vertex is the winding that does.
-fn point_in_triangle(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool {
-    let cross = |o: [f32; 2], u: [f32; 2], v: [f32; 2]| (p[0] - o[0]) * (v[1] - u[1]) - (v[0] - u[0]) * (p[1] - o[1]);
-    cross(a, a, b) >= 0.0 && cross(b, b, c) >= 0.0 && cross(c, c, a) >= 0.0
+/// Only a product below 0 is outside: a product that is not a number passes each test (0x004EB0A3 `TEST AH, 0x41` and
+/// 0x004EB0D1, 0x004EB0F4 `JNP` all take unordered as at least 0). The products stay on the x87 stack unrounded: f64 here.
+/// Also `WalkGrid::triangle_clear`'s test (`Pathfinding::Grid::TriangleClear` 0x00A471E0, 0x00A47353).
+pub fn point_in_triangle(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool {
+    let d = |x: f32, y: f32| f64::from(x) - f64::from(y);
+    let cross = |o: [f32; 2], u: [f32; 2], v: [f32; 2]| d(p[0], o[0]) * d(v[1], u[1]) - d(v[0], u[0]) * d(p[1], o[1]);
+    let holds = |x: f64| x >= 0.0 || x.is_nan();
+    holds(cross(a, a, b)) && holds(cross(b, b, c)) && holds(cross(c, c, a))
 }
 
 /// The place under a point's bearing from a centre (`MeleeRing::PlaceOfPoint` `0x007CAF60`: `Vector3::Normalized` of the point
