@@ -208,27 +208,36 @@ impl Functions<'_> {
     /// One entry of a template's item list made and added (the list loader 0x00761EC0 and its entry reader
     /// `CCItem::LoadFromListEntry` 0x00753800 / `ReadEntryFields` 0x00753710, which a creature's backpack
     /// and a placeable's inventory share): the item as made from its `.uti`, with the entry's StackSize, Droppable and
-    /// Stealable over it and, for a store's stock, its infinite flag set before the add; added through
+    /// Stealable over it and, for a store's stock, its Infinite, before the add ([`Self::read_entry_fields`]); added through
     /// `Backpack::Add` (0x00762240), which merges it onto a stack that takes it (a template's three poultices are one
     /// stack of three). No INVENTORY_ADDED is raised: the loads run under the flag 0x2 (DAOLib dev/ITEMS.md, "A
     /// store's load"). The item made, or none where there is no such template; the item is gone where it merged.
-    pub(crate) fn add_listed(&mut self, to: u32, entry: &TemplateItem, infinite: bool) -> Option<u32> {
+    pub(crate) fn add_listed(&mut self, to: u32, entry: &TemplateItem) -> Option<u32> {
         let Some(item) = self.make_item(&entry.resref) else {
             self.log.push(format!("no item {}", entry.resref));
             return None;
         };
-        if let Some(i) = self.item_mut(item) {
-            i.stack = entry.stack.max(1);
-            i.droppable = entry.droppable;
-            i.stealable = entry.stealable;
-            i.props.infinite = infinite;
-        }
+        self.read_entry_fields(item, entry);
         if self.merge_onto_stacks(to, item) {
             self.world.destroy(item);
         } else {
             self.put_in(to, item);
         }
         Some(item)
+    }
+
+    /// `CCItem::ReadEntryFields` (0x00753710): a list entry's fields read over the item just made from its `.uti`, each
+    /// with the item's own value as the default, so an entry without the field leaves the item as it is. StackSize (an
+    /// INT, `ReadFieldINT` 0x00A37050) set as read, neither clamped nor raised to 1 (`SetStackSize` 0x00752BA0, the item's
+    /// slot 0x1CC); Droppable (+0x4B0), Stealable (+0x4B1) and Infinite (+0x650, its setter the slot 0x54) BYTEs
+    /// (`ReadFieldBYTE` 0x00A36E90), set where not 0. The item's slot 0x64 it calls last is the empty 0x005BDCF0.
+    pub(crate) fn read_entry_fields(&mut self, item: u32, entry: &TemplateItem) {
+        if let Some(i) = self.item_mut(item) {
+            i.stack = entry.stack.unwrap_or(i.stack);
+            i.droppable = entry.droppable.unwrap_or(i.droppable);
+            i.stealable = entry.stealable.unwrap_or(i.stealable);
+            i.props.infinite = entry.infinite.unwrap_or(i.props.infinite);
+        }
     }
 
     /// A placeable's template `ItemList` made into its inventory (`add_listed`). Nothing is cleared first (the
@@ -244,7 +253,7 @@ impl Functions<'_> {
             return;
         }
         for entry in self.data.map_or_else(Vec::new, |d| d.placeable_items(template)) {
-            self.add_listed(placeable, &entry, false);
+            self.add_listed(placeable, &entry);
         }
     }
 
@@ -286,11 +295,7 @@ impl Functions<'_> {
             // refusal reasons 0 and 2, the only others it gives, the item goes into the backpack (`Backpack::AddItem`),
             // merged onto a stack that takes it; nothing is dropped.
             if let Some(item) = self.make_item(&entry.resref) {
-                if let Some(i) = self.item_mut(item) {
-                    i.stack = entry.stack.max(1);
-                    i.droppable = entry.droppable;
-                    i.stealable = entry.stealable;
-                }
+                self.read_entry_fields(item, entry);
                 if self.can_equip_item_in_slot(creature, item, entry.slot) != EQUIP_OK // `LoadEquipItemList`'s CALL, 0x006BCD5B
                     || !self.with_flags(NO_WRAPPER_CHECK, |f| f.equip(creature, item, entry.slot, entry.set))
                 {
@@ -306,7 +311,7 @@ impl Functions<'_> {
         }
         if replace {
             for entry in &items.backpack {
-                self.add_listed(creature, entry, false);
+                self.add_listed(creature, entry);
             }
         }
     }

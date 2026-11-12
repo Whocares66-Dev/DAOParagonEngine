@@ -179,16 +179,19 @@ pub struct ItemTemplate {
 
 /// One of a creature template's items: its `.uti`, its slot (the entry's GFF3 struct ID, an
 /// `INVENTORY_SLOT_*`; 255 in the backpack's list), its weapon set (SetNumber, -1 where absent),
-/// the entry's StackSize and its Droppable and Stealable, which go over the template's.
+/// the entry's StackSize, Droppable, Stealable and Infinite, each over the item's own where the entry has it (none where
+/// it has not: `CCItem::ReadEntryFields` 0x00753710 reads each with the item's own value as the default).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TemplateItem {
     pub resref: String,
-    /// The entry's StackSize (1 where it has none).
-    pub stack: i32,
+    /// The entry's StackSize.
+    pub stack: Option<i32>,
     pub slot: i32,
     pub set: i32,
-    pub droppable: bool,
-    pub stealable: bool,
+    pub droppable: Option<bool>,
+    pub stealable: Option<bool>,
+    /// The entry's Infinite (a store's stock; the item's +0x650).
+    pub infinite: Option<bool>,
 }
 
 /// A creature template's items: its Equip_ItemList and its ItemList (the backpack).

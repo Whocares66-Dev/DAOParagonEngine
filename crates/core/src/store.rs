@@ -67,7 +67,8 @@ impl Default for StoreData {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoreStock {
     pub resref: String,
-    pub stack: i32,
+    /// The entry's StackSize, none where it has none (the item keeps its own: `CCItem::ReadEntryFields` 0x00753710).
+    pub stack: Option<i32>,
     pub infinite: bool,
 }
 
@@ -181,13 +182,15 @@ pub fn stock(f: &mut Functions<'_>, store: u32, template: &StoreTemplate) {
     for it in &template.items {
         // A store's entry has no Droppable or Stealable: `CCItem::ReadEntryFields` (0x00753710) reads them with the item's
         // own as the default, which is 0 (the template load 0x007572D0 reads Droppable and Stealable with 0, and no `.uti`
-        // of the install has either), so a stocked item is neither.
+        // of the install has either), so a stocked item is neither. Its Infinite is read there too, the item's own (0) the
+        // default, so an entry without it is not infinite.
         let entry = crate::items::TemplateItem {
             resref: it.resref.clone(),
             stack: it.stack,
+            infinite: Some(it.infinite),
             ..crate::items::TemplateItem::default()
         };
-        f.add_listed(store, &entry, it.infinite);
+        f.add_listed(store, &entry);
     }
 }
 
@@ -595,7 +598,7 @@ mod tests {
                 .iter()
                 .map(|(r, s, i)| StoreStock {
                     resref: (*r).into(),
-                    stack: *s,
+                    stack: Some(*s),
                     infinite: *i,
                 })
                 .collect(),

@@ -549,7 +549,8 @@ pub fn store_template(install: &Index, template: &str) -> Option<paragon_core::S
         .filter_map(|e| {
             Some(paragon_core::StoreStock {
                 resref: e.inventory_res.filter(|r| !r.is_empty())?,
-                stack: e.stack_size.unwrap_or(1).max(1) as i32,
+                // Read over the item's own, as read (`CCItem::ReadEntryFields` 0x00753710).
+                stack: e.stack_size.map(|v| v as i32),
                 infinite: e.infinite.unwrap_or(0) != 0,
             })
         })

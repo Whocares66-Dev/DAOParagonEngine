@@ -724,14 +724,15 @@ fn template_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_core::
             let resref = e.template.filter(|r| !r.is_empty())?;
             Some(paragon_core::TemplateItem {
                 resref: resref.to_ascii_lowercase(),
-                stack: e.stack_size.map_or(1, |v| v as i32),
+                stack: e.stack_size.map(|v| v as i32),
                 slot: e.id as i32,
                 set: e.set_number.map_or(-1, |v| v as i32),
-                // An entry without the field leaves the item as its template made it, and the template's own Droppable is
-                // read with the default 0 (`CCItem::ReadEntryFields` 0x00753710 over `ReadFields` 0x007572D0; no `.uti`
-                // of the install has the field): not droppable.
-                droppable: e.droppable.is_some_and(|v| v != 0),
-                stealable: e.stealable.is_some_and(|v| v != 0),
+                // An entry without the field leaves the item as its template made it (`CCItem::ReadEntryFields`
+                // 0x00753710 reads each with the item's own as the default).
+                droppable: e.droppable.map(|v| v as u8 != 0),
+                stealable: e.stealable.map(|v| v as u8 != 0),
+                // The schema's entry has no Infinite.
+                infinite: None,
             })
         })
         .collect()

@@ -240,11 +240,12 @@ impl Tables {
         t.items.insert("bow".into(), item(19, 0, "bow"));
         let entry = |resref: &str, slot| TemplateItem {
             resref: resref.into(),
-            stack: 1,
+            stack: Some(1),
             slot,
             set: -1,
-            droppable: false,
-            stealable: false,
+            droppable: Some(false),
+            stealable: Some(false),
+            infinite: None,
         };
         t.creatures.insert(
             "mage".into(),
@@ -257,8 +258,8 @@ impl Tables {
             "chest".into(),
             vec![
                 TemplateItem {
-                    stack: 3,
-                    droppable: true,
+                    stack: Some(3),
+                    droppable: Some(true),
                     ..entry("sword", 255)
                 },
                 entry("robe", 255),
@@ -1119,11 +1120,12 @@ fn a_template_item_its_creature_cannot_use_is_not_worn() {
     data.items.insert("cracked".into(), cracked);
     let entry = |resref: &str, slot| TemplateItem {
         resref: resref.into(),
-        stack: 1,
+        stack: Some(1),
         slot,
         set: -1,
-        droppable: false,
-        stealable: false,
+        droppable: Some(false),
+        stealable: Some(false),
+        infinite: None,
     };
     data.creatures.insert(
         "brute".into(),
@@ -1174,11 +1176,12 @@ fn a_pool_members_template_armour_asking_too_much_is_worn_only_if_it_ignores_req
     );
     let entry = |resref: &str| TemplateItem {
         resref: resref.into(),
-        stack: 1,
+        stack: Some(1),
         slot: 4,
         set: -1,
-        droppable: false,
-        stealable: false,
+        droppable: Some(false),
+        stealable: Some(false),
+        infinite: None,
     };
     for (resref, worn) in [("plate", false), ("plate_free", true)] {
         data.creatures.insert(
@@ -1235,8 +1238,8 @@ fn a_saved_games_worn_item_is_restored_unchecked_and_adds_nothing() {
 #[test]
 fn a_created_creature_has_its_templates_appearance_and_items() {
     let mut data = Tables::new();
-    data.creatures.get_mut("mage").unwrap().backpack[0].stack = 4;
-    data.creatures.get_mut("mage").unwrap().backpack[0].droppable = true;
+    data.creatures.get_mut("mage").unwrap().backpack[0].stack = Some(4);
+    data.creatures.get_mut("mage").unwrap().backpack[0].droppable = Some(true);
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "area", "area", w.module(), [0.0; 3]);
     let hero = w.add(ObjectType::Creature, "hero", "hero", area, [500.0, 500.0, 0.0]);
@@ -3237,4 +3240,233 @@ fn an_add_that_fills_the_partys_pack_marks_it_full_until_the_partys_update() {
     // The update's clock past its half second.
     crate::party::follow::party_follow(&mut Functions::new(&mut w), 1.0, None);
     assert!(!w.party_state.inventory_full);
+}
+
+// `CCItem::ReadEntryFields` (0x00753710): a list entry's StackSize, Droppable, Stealable and Infinite read over the item
+// just made from its `.uti`, each with the item's own value as the default.
+
+/// A backpack-list entry naming only its `.uti`: no field of its own.
+fn listed_entry(resref: &str) -> TemplateItem {
+    TemplateItem {
+        resref: resref.into(),
+        slot: 255,
+        set: -1,
+        ..TemplateItem::default()
+    }
+}
+
+/// The tables, with "quiver": arrows whose own `.uti` stack is 5.
+fn entry_tables() -> Tables {
+    let mut data = Tables::new();
+    let quiver = ItemTemplate {
+        stack: 5,
+        ..data.items["arrows"].clone()
+    };
+    data.items.insert("quiver".into(), quiver);
+    data
+}
+
+/// The items a placeable holds after its template's list of `entries` is loaded, in its inventory's order.
+fn loaded_from_list(entries: &[TemplateItem]) -> Vec<ItemData> {
+    let mut data = entry_tables();
+    data.placeables.insert("box".into(), entries.to_vec());
+    let mut w = World::default();
+    let chest = w.add(ObjectType::Placeable, "box", "box", OBJECT_INVALID, [0.0; 3]);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    give_placeable_items(&mut f, chest, "box");
+    w.get(chest)
+        .unwrap()
+        .inventory
+        .iter()
+        .map(|i| w.get(*i).unwrap().item.clone().unwrap())
+        .collect()
+}
+
+/// StackSize, when the entry has it, is set as read through `SetStackSize` (0x00752BA0): neither raised to 1 nor clamped to
+/// the base item's StackSize (99 for arrows).
+#[test]
+fn read_entry_fields_0x00753710_sets_the_entrys_stack_size_as_read() {
+    let over = loaded_from_list(&[TemplateItem {
+        stack: Some(150),
+        ..listed_entry("arrows")
+    }]);
+    assert_eq!(over.len(), 1);
+    assert_eq!(over[0].stack, 150);
+    let zero = loaded_from_list(&[TemplateItem {
+        stack: Some(0),
+        ..listed_entry("sword")
+    }]);
+    assert_eq!(zero.len(), 1);
+    assert_eq!(zero[0].stack, 0);
+}
+
+/// An entry without StackSize leaves the stack the item was made with (the default is the item's own, 0x00753725).
+#[test]
+fn read_entry_fields_0x00753710_without_stack_size_keeps_the_items_own_stack() {
+    let items = loaded_from_list(&[listed_entry("quiver")]);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].stack, 5);
+}
+
+/// Droppable, when the entry has it, sets the flag where the byte is not 0 and clears it where it is (+0x4B0, 0x0075378D).
+#[test]
+fn read_entry_fields_0x00753710_sets_droppable_from_the_entry() {
+    let items = loaded_from_list(&[
+        TemplateItem {
+            droppable: Some(true),
+            ..listed_entry("sword")
+        },
+        TemplateItem {
+            droppable: Some(false),
+            ..listed_entry("robe")
+        },
+    ]);
+    assert_eq!(items.iter().map(|i| i.droppable).collect::<Vec<_>>(), [true, false]);
+}
+
+/// An entry without Droppable leaves the item's own flag: a made item's is 0 (the template load's default).
+#[test]
+fn read_entry_fields_0x00753710_without_droppable_keeps_the_items_own() {
+    let items = loaded_from_list(&[listed_entry("sword")]);
+    assert_eq!(items.len(), 1);
+    assert!(!items[0].droppable);
+}
+
+/// Stealable, when the entry has it, sets the flag where the byte is not 0 (+0x4B1, 0x007537A5), apart from Droppable.
+#[test]
+fn read_entry_fields_0x00753710_sets_stealable_from_the_entry_apart_from_droppable() {
+    let items = loaded_from_list(&[
+        TemplateItem {
+            stealable: Some(true),
+            droppable: Some(false),
+            ..listed_entry("sword")
+        },
+        TemplateItem {
+            stealable: Some(false),
+            droppable: Some(true),
+            ..listed_entry("robe")
+        },
+    ]);
+    assert_eq!(
+        items.iter().map(|i| (i.stealable, i.droppable)).collect::<Vec<_>>(),
+        [(true, false), (false, true)]
+    );
+}
+
+/// An entry without Stealable leaves the item's own flag, 0 for a made item.
+#[test]
+fn read_entry_fields_0x00753710_without_stealable_keeps_the_items_own() {
+    let items = loaded_from_list(&[listed_entry("sword")]);
+    assert_eq!(items.len(), 1);
+    assert!(!items[0].stealable);
+}
+
+/// Infinite, when the entry has it, sets the item's infinite flag where the byte is not 0 (+0x650's setter, 0x007537E1).
+#[test]
+fn read_entry_fields_0x00753710_sets_infinite_from_the_entry() {
+    let items = loaded_from_list(&[
+        TemplateItem {
+            infinite: Some(true),
+            ..listed_entry("sword")
+        },
+        TemplateItem {
+            infinite: Some(false),
+            ..listed_entry("robe")
+        },
+    ]);
+    assert_eq!(
+        items.iter().map(|i| i.props.infinite).collect::<Vec<_>>(),
+        [true, false]
+    );
+}
+
+/// An entry without Infinite leaves the item's own flag, not infinite for a made item.
+#[test]
+fn read_entry_fields_0x00753710_without_infinite_keeps_the_items_own() {
+    let items = loaded_from_list(&[listed_entry("sword")]);
+    assert_eq!(items.len(), 1);
+    assert!(!items[0].props.infinite);
+}
+
+/// Each field is read on its own: an entry with Stealable alone changes that and leaves the stack, Droppable and Infinite
+/// as the item was made.
+#[test]
+fn read_entry_fields_0x00753710_reads_each_field_on_its_own() {
+    let items = loaded_from_list(&[TemplateItem {
+        stealable: Some(true),
+        ..listed_entry("quiver")
+    }]);
+    assert_eq!(items.len(), 1);
+    let i = &items[0];
+    assert_eq!(
+        (i.stack, i.droppable, i.stealable, i.props.infinite),
+        (5, false, true, false)
+    );
+}
+
+/// A creature's Equip_ItemList goes through the same entry reader (`LoadEquipItemList` 0x006BCC30): a worn item takes its
+/// entry's Droppable and Stealable, and keeps its own stack where the entry has none.
+#[test]
+fn read_entry_fields_0x00753710_serves_the_equipped_list_too() {
+    let mut data = entry_tables();
+    data.creatures.get_mut("mage").unwrap().equipped[0] = TemplateItem {
+        slot: 4,
+        droppable: Some(true),
+        stealable: Some(true),
+        ..listed_entry("robe")
+    };
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    give_template_items(&mut f, c, "mage.utc");
+    let robe = w.get(c).unwrap().equipped[&4];
+    let i = w.get(robe).unwrap().item.as_ref().unwrap();
+    assert_eq!((i.stack, i.droppable, i.stealable), (1, true, true));
+}
+
+/// The entry's StackSize is set before the add (0x00753800 before `Backpack::Add` 0x00762240), so two entries of one
+/// stackable item merge into one stack of both sizes.
+#[test]
+fn read_entry_fields_0x00753710_sets_the_stack_before_the_add_merges() {
+    let items = loaded_from_list(&[
+        TemplateItem {
+            stack: Some(3),
+            ..listed_entry("arrows")
+        },
+        TemplateItem {
+            stack: Some(4),
+            ..listed_entry("arrows")
+        },
+    ]);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].stack, 7);
+}
+
+/// A store's stock is read by the same entry reader (`Store::ReadFields` 0x007EBDD0 -> 0x00761EC0): an entry's Infinite
+/// makes the stocked item infinite, and one without StackSize keeps the item's own stack.
+#[test]
+fn read_entry_fields_0x00753710_serves_a_stores_stock() {
+    let data = entry_tables();
+    let mut w = World::default();
+    let store = w.add(ObjectType::Store, "store", "store", w.module(), [0.0; 3]);
+    let template = crate::store::StoreTemplate {
+        items: vec![crate::store::StoreStock {
+            resref: "quiver".into(),
+            stack: None,
+            infinite: true,
+        }],
+        ..Default::default()
+    };
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    crate::store::stock(&mut f, store, &template);
+    let held = w.get(store).unwrap().inventory.clone();
+    assert_eq!(held.len(), 1);
+    let i = w.get(held[0]).unwrap().item.as_ref().unwrap();
+    assert_eq!(
+        (i.stack, i.props.infinite, i.droppable, i.stealable),
+        (5, true, false, false)
+    );
 }
