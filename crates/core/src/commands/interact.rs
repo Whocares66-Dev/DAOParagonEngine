@@ -496,14 +496,16 @@ mod tests {
         const ENTER_SYNC: i32 = 701;
         /// Fixture: the Sync family's Exit row of the test's table.
         const EXIT_SYNC: i32 = 703;
+        /// Fixture: the interaction's row in the test's table.
+        const ROW: i32 = 5;
         struct Rows;
         impl Data for Rows {
             fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
                 match (table, column, row) {
                     (124, "Enter", 5) => Some(700),
-                    (124, "EnterSync", 5) => Some(ENTER_SYNC),
+                    (TABLE_SYNC_CREATURE, "EnterSync", ROW) => Some(ENTER_SYNC),
                     (124, "Exit", 5) => Some(702),
-                    (124, "ExitSync", 5) => Some(EXIT_SYNC),
+                    (TABLE_SYNC_CREATURE, "ExitSync", ROW) => Some(EXIT_SYNC),
                     _ => None,
                 }
             }
