@@ -28,19 +28,16 @@ fn ids(w: &paragon_core::World, o: u32) -> Vec<i32> {
     w.get(o).unwrap().effects.iter().map(|e| e.id).collect()
 }
 
-/// 0x00673A5C: a creator of -1 matches any effect, but OBJECT_INVALID (0x7F000000) is a `CreatorIs` of its own.
+/// 0x00673A5C: a creator of -1 matches any effect, and OBJECT_INVALID is -1 (0x00A301B0 case 4: CONST 1 pushes -1), which the
+/// game's scripts pass 38 times to mean any creator; another creator is a `CreatorIs`.
 #[test]
 fn remove_effects_by_parameters_0x00673940_skips_the_creator_filter_only_for_minus_one() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, [0.0; 3]);
     w.get_mut(c).unwrap().effects = vec![effect(1, c), effect(2, OBJECT_INVALID)];
-    call(
-        &mut w,
-        c,
-        REMOVE_EFFECTS_BY_PARAMETERS,
-        &[O(c), I(0), I(0), O(OBJECT_INVALID)],
-    );
-    assert_eq!(ids(&w, c), [1], "only the effect whose creator is invalid goes");
+    call(&mut w, c, REMOVE_EFFECTS_BY_PARAMETERS, &[O(c), I(0), I(0), O(c)]);
+    assert_eq!(ids(&w, c), [2], "only the effect whose creator is the one given goes");
+    assert_eq!(OBJECT_INVALID, NO_CREATOR);
     w.get_mut(c).unwrap().effects = vec![effect(1, c), effect(2, OBJECT_INVALID)];
     call(
         &mut w,

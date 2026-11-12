@@ -324,7 +324,7 @@ impl Functions<'_> {
                 let kind = m.pop_int()?;
                 let ability = m.pop_int()?;
                 let creator = m.pop_object()?;
-                // CMP EAX,-1 / JZ at 0x00673A5C: only -1 omits CreatorIs; OBJECT_INVALID (0x7F000000) is matched.
+                // CMP EAX,-1 / JZ at 0x00673A5C: only -1 omits CreatorIs, and OBJECT_INVALID is -1.
                 self.remove_effects_where(target, |e| {
                     (kind == 0 || e.kind == kind)
                         && (ability <= 0 || e.ability == ability)

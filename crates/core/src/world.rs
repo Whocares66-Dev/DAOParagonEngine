@@ -566,13 +566,16 @@ impl Object {
     /// (`OnModelReady` 0x00751FB0 at 0x00752015), so it writes the file's quaternion until it is turned, then that pitch and roll under the
     /// new yaw. The model is not kept here: a placeable whose vector is still its loaded quaternion's Y axis has not been
     /// turned since, which is what the save can see (a turn to the very same vector gives back the same quaternion to a
-    /// rounding). INFERRED (#169): every creature and placeable the save writes has its model (those of the area shown do; the orientation enters only at 0x00752015, when `OnModelReady`'s callback says the model loaded).
+    /// rounding). Whether the holder answers an object (the `CALL EAX` of slot 0x60 at 0x00697F4A, `CCObject::GetAnimation` 0x0069A000, the pointer the model's load stores) is the model's being made: a placeable whose appearance has no model (an empty ModelName, a body bag) never has one, which the host marks with [`NO_MODEL`] and which is saved as any object without a model; one that has is saved after its area's load, in the explore mode, with its model (the orientation enters at 0x00752015, when `OnModelReady`'s callback says it loaded).
     pub fn saved_rotation(&self) -> [f32; 4] {
         use crate::animation::quat::Quat;
         let v = self.orientation;
         let yaw = crate::angle::to_angle(v);
         match self.kind {
             ObjectType::Creature => Quat::from_yaw_pitch_roll(yaw, 0.0, 0.0).to_array(),
+            ObjectType::Placeable if self.state.contains_key(NO_MODEL) => {
+                Quat::from_yaw_pitch_roll(yaw, crate::angle::elevation(v), 0.0).to_array()
+            }
             ObjectType::Placeable if crate::angle::y_axis(self.rotation) == v => self.rotation,
             ObjectType::Placeable => {
                 let [x, y, z, w] = self.rotation;
@@ -611,6 +614,9 @@ pub enum EngineData {
     Command(CommandData),
     Effect(EffectData),
 }
+
+/// The state key of a placeable that has no model (its appearance's ModelName is empty), set by the host that draws it.
+pub const NO_MODEL: &str = "no_model";
 
 /// Every object, by id; the engine structures the scripts hold, by handle; the events waiting.
 /// A day of the world timer in milliseconds: 5 x 1,440,000, set only by the constructor (`WorldTimer` +0x4C; DAOLib
@@ -1091,13 +1097,10 @@ impl Default for World {
     fn default() -> Self {
         let mut world = Self {
             objects: HashMap::new(),
-            // The script compiler's constants OBJECT_SELF and OBJECT_INVALID are 0 and 1 (NWN's; the VM's `Value`s), so an object
-            // is never given 1 (the exe's pool begins at 1; what Dragon Age's own constants are is not read: INFERRED).
-            ids: {
-                let mut ids = area_index::WorldIds::default();
-                ids.reserve(1);
-                ids
-            },
+            // The first pool begins at 1 (`WorldDatabase::CreateIdPools` 0x004D59A0). The compiler's constants 0 and 1 are the
+            // bytecode's alone: the VM's CONST of an object translates them (`RunScriptChunk` 0x00A301B0, case 4), so no id is
+            // kept back for them; OBJECT_INVALID is -1, in no pool.
+            ids: area_index::WorldIds::default(),
             module: OBJECT_INVALID,
             now: 0.0,
             timer_offset_ms: NEW_GAME_TIMER_MS,
@@ -2817,11 +2820,12 @@ impl World {
     /// dropped. A creator is never resolved, only passed through. The perception lists keep the dead ids until the
     /// perceiver's next update drops them by lookup (perception.rs). What the host keeps by object id (the
     /// not-yet-delivered CREATURE_SPAWN_DEAD, path blockers, the additive animations, the walkers' motion) is
-    /// dropped here, and the melee rings: released when the attacker's command ends (0x006A3610, 0x007CC060), here
-    /// at once (INFERRED, #169: `CCCreature::~CCCreature` 0x006BAFE0 touches no other creature's rings and
-    /// `ForScript_DestroyObject` 0x00696A60 only queues handler 0xB, so the exe may leave a destroyed attacker's claims until
-    /// the target's own ring logic drops them; whether handler 0xB's `ClearAllCommands` ends the command first, and whether
-    /// a claim by a missing id blocks a place (`MarkPerceivedBody` 0x007CC870), are unread).
+    /// dropped here, and the melee rings: released as the attacker's command ends (0x006A3610, 0x007CC060). A destroyed creature's
+    /// command ends before it goes: `CCCreature::~CCCreature` (0x006BAFE0) and event 0xB's handler (`CCObject::EventHandler`
+    /// 0x00698A50, slot 0xFC) both run `CCCreature::RemoveFromArea` (0x006B6E60), which calls `ClearAllCommands(1, 0)`
+    /// (0x0073C930), whose `ClearCurrentCommand` (0x0073C730) ends the current command through `Commands::End`: `EndShared`
+    /// (0x00746900, at 0x00746A65) releases the claim on the target's rings. So the claims go with the attacker, here at once (a claim by
+    /// a missing id would otherwise mark a place taken, `MeleeRing::MarkPerceivedBody` 0x007CC870).
     pub fn unload(&mut self, ids: &[u32]) {
         let gone: std::collections::HashSet<u32> = ids.iter().copied().collect();
         for id in ids {

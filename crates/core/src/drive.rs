@@ -166,7 +166,7 @@ pub fn drive(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
                 .unwrap_or(0)
                 != 0
         });
-        movement_mode(crate::approach::fighting(f.world, object), template)
+        movement_mode(crate::approach::is_in_combat(f.world, object), template)
     });
     if !started {
         f.cancel_auto_modals(object);

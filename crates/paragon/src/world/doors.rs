@@ -19,7 +19,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::doors::{
     TrapStep, door_open, facing_direction, no_patch_centre_reach, no_patch_radius, no_patch_spot, no_patch_spot_reach,
-    patch_index, patch_lost_dead, placeable_alpha, stamps_with, trap_step,
+    patch_index, patch_lost_dead, set_door_fade_scale, stamps_with, trap_step,
 };
 use std::sync::Arc;
 
@@ -221,9 +221,9 @@ fn patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<Vec<da
 /// that `placeable_patches` reaches by not stamping an inactive one). A non-door's is changed no more (only a door's
 /// state rewrites its shapes' masks, 0x0074D350). So a model one of whose `.phy` shapes has `MMHShapeCollisionMaskItems`
 /// (a corpse, a bone pile, a coin bag) never has its `.pwk` stamped, in any state, and a door always may. A tripwire's
-/// posts and an oil barrel are Placeables and Nonwalkable (0x81000004) and stamp (#281). A model with no `.phy` has no
-/// physics object, so +0x6D8 stays -1 and it never stamps (no appearance with a `.pwk` lacks a `.phy` in the install).
-/// INFERRED: that a `.phy` whose shapes' masks are all 0 makes a physics object, and so stamps.
+/// posts and an oil barrel are Placeables and Nonwalkable (0x81000004) and stamp (#281). A model with a `.phy` whose shapes' masks are all 0 has a physics object too: `Object::AttachToPhysicsScene` (0x0054E880) makes it
+/// unconditionally (the scene's slot 1, stored at +0x1BC) before the nodes' actors, so the mask is the OR of no bits, 0, and it stamps. A model with
+/// no `.phy` has the same empty object, so it stamps. Only a placeable with no model at all (an empty ModelName) is never stamped (`AddToScene` 0x0074F7A0 tests the holder's answer for null).
 fn stamps(install: &daolib_sys::Index, appearance: i32) -> bool {
     if crate::movement::ground::is_door(install, appearance) {
         return true;
@@ -238,7 +238,7 @@ fn stamps(install: &daolib_sys::Index, appearance: i32) -> bool {
     install
         .read(&format!("{model}.phy"))
         .ok()
-        .is_some_and(|phy| stamps_with(daolib_sys::physics_shapes(&phy).iter().map(|s| s.mask)))
+        .is_none_or(|phy| stamps_with(daolib_sys::physics_shapes(&phy).iter().map(|s| s.mask)))
 }
 
 /// A placeable's patches as the grid gets them: [`patches_of`] where the appearance [`stamps`], none where it never does.
@@ -250,8 +250,8 @@ fn grid_patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<V
 /// (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 -> 0x0074E5E0 / 0x0074E640 -> `StampPlaceablePatch` 0x00A46E60;
 /// SETTRAPDETECTED 0x0065A740 calls it with force 0;). The count follows the "trap_detected"
 /// state: made when it is set and the grid has none, lifted when it is clear. A grid read again has none, so a detected
-/// trap is counted anew: slot 87 (0x007500D0) re-applies the flag with force 1, taken as run when the area's placeables
-/// are put in (INFERRED, #169: its caller is unread). A sprung trap (`WalkGrid::spring_trap`) stays off until undetected.
+/// trap is counted anew: `RestoreState` (0x007500D0) re-applies the flag with force 1 as the areas are restored
+/// (`CCArea::RestoreStateOnObjects` 0x0067C0D0) and for each object made from a template (0x0068631A). A sprung trap (`WalkGrid::spring_trap`) stays off until undetected.
 /// The patch is the state's (+0x658); area-of-effect objects' counts (0x007E6375) are not made (one reading only).
 fn trap_counts(
     install: Res<crate::world::level::Install>,
@@ -485,32 +485,56 @@ pub fn use_spot(
     }
 }
 
+/// `CCPlaceable::UpdateDoorCollision` (0x0074E850), the door's open alpha through slot 0x5C (`SetFadeScale`, the object's one fade
+/// scale): stored where its inputs change (a state change 0x0074FB3D, activation 0x0074F8F0, a conversation or cutscene beginning or
+/// ending 0x006403F0), so an alpha effect applied since is kept until the next of them.
+#[allow(clippy::type_complexity)]
+pub(crate) fn update_door_collision(
+    install: Res<crate::world::level::Install>,
+    mut world: ResMut<ScriptWorld>,
+    dialogue: Res<crate::conversation::dialogue::Dialogue>,
+    cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
+    placeables: Query<&ScriptObject, With<PlaceableRest>>,
+    mut doors: Local<HashMap<i32, bool>>,
+    mut given: Local<HashMap<u32, bool>>,
+) {
+    let on = cutscenes.playing.is_some() || dialogue.speaker(&world).is_some();
+    for object in &placeables {
+        let Some(o) = world.0.get(object.0) else { continue };
+        let door = *doors
+            .entry(o.appearance)
+            .or_insert_with(|| crate::movement::ground::is_door(&install.0, o.appearance));
+        if !door {
+            continue;
+        }
+        let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
+        let blocks =
+            o.active && crate::scripting::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true);
+        let open = door_open(door, blocks, on);
+        if given.get(&object.0) != Some(&open) {
+            given.insert(object.0, open);
+            if let Some(o) = world.0.get_mut(object.0) {
+                set_door_fade_scale(o, open);
+            }
+        }
+    }
+}
+
 #[allow(clippy::type_complexity)]
 pub(crate) fn fade_placeables(
     mut commands: Commands,
-    install: Res<crate::world::level::Install>,
     scene: crate::camera::Scene,
     placeables: Query<(Entity, &crate::scripting::ScriptObject), With<PlaceableRest>>,
     children: Query<&Children>,
     mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,
     mut assets: FadeAssets,
-    mut doors: Local<HashMap<i32, bool>>,
     mut given: Local<HashMap<Entity, f32>>,
 ) {
-    let on = scene.on();
     for (entity, object) in &placeables {
-        let Some(o) = scene.world.0.get(object.0) else { continue };
-        let door = *doors
-            .entry(o.appearance)
-            .or_insert_with(|| crate::movement::ground::is_door(&install.0, o.appearance));
-        let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
-        let blocks = door
-            && o.active
-            && crate::scripting::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true);
-        let alpha = placeable_alpha(
-            paragon_core::draw_alpha(&scene.world.0, object.0),
-            door_open(door, blocks, on),
-        );
+        // The scene's fade times the object's one fade scale, which the door's open alpha and the alpha effects both write.
+        // The model's alpha, `UpdateFade` 0x00695A90 times the fade scale `SetFadeScale` (0x00699F60) keeps, which `UpdateDoorCollision`
+        // (0x0074E850) writes through slot 0x5C.
+        let alpha = paragon_core::draw_alpha(&scene.world.0, object.0); // slot 0x5C CALL at 0x0074E8A9
         if given.get(&entity).copied().unwrap_or(1.0) == alpha {
             continue;
         }

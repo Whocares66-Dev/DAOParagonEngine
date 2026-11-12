@@ -44,6 +44,8 @@ pub enum Op {
         size: u16,
     },
     Const(Value),
+    /// The script's OBJECT_SELF constant: the run's own object (-1 with none).
+    SelfObject,
     /// Calls the engine's command `command` with `args` arguments on the stack.
     Action {
         command: u16,
@@ -554,9 +556,9 @@ impl Machine {
                     .to_vec();
                 self.stack.extend(copied);
             }
-            // The compiler's object constants: 0 is OBJECT_SELF, 1 OBJECT_INVALID (NWN's).
-            Op::Const(Value::Object(0)) => self.stack.push(Value::Object(self.caller)),
-            Op::Const(Value::Object(1)) => self.stack.push(Value::Object(OBJECT_INVALID)),
+            // The compiler's OBJECT_SELF (CONST of type 6, operand 0, 0x00A301B0 case 4): the run's own object, -1 with none. The
+            // decoder makes it; a constant is otherwise an object as it stands (the pool begins at 1, so an id may be 0 or 1's).
+            Op::SelfObject => self.stack.push(Value::Object(self.caller)),
             Op::Const(value) => self.stack.push(value.clone()),
             Op::Action { command, args } => host.call(self, *command, *args)?,
             Op::LogAnd => self.ints(|a, b| i32::from(a != 0 && b != 0))?,

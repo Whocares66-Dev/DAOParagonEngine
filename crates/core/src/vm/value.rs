@@ -2,8 +2,10 @@
 
 use std::sync::Arc;
 
-/// The object no object is (NWN's `OBJECT_INVALID`, 0x7F000000; Dragon Age's not yet read).
-pub const OBJECT_INVALID: u32 = 0x7F00_0000;
+/// The object no object is: -1. The script VM's CONST of an object (`CVirtualMachine::RunScriptChunk` 0x00A301B0, case 4 with
+/// type 6) pushes 0xFFFFFFFF for the operand 1 (`StackPushObject(-1)`) and for the operand 0 (`OBJECT_SELF`) when the run
+/// has no self; `GetArea` and the engine's lookups mean "none" by it too (DAOLib `src/dao/ObjectId.h`).
+pub const OBJECT_INVALID: u32 = 0xFFFF_FFFF;
 
 /// A handle to one of the engine's structures (an effect, an event, a location, a command, ...),
 /// which the host keeps: its type byte as the instructions give it, and the host's own id.

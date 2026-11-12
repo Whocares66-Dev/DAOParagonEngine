@@ -355,7 +355,7 @@ fn applied_on_the_party() {
         vec![
             Op::Const(Value::Int(0)),
             Op::Const(Value::Int(0)),
-            Op::Const(Value::Object(0)),
+            Op::SelfObject,
             Op::Const(Value::Float(0.0)),
             Op::Const(Value::Int(1013)),
             Op::Action {
@@ -663,7 +663,7 @@ fn handler(reject: bool) -> Arc<Script> {
     ops.extend(print(vec![
         int(0),
         int(0),
-        Op::Const(Value::Object(0)),
+        Op::SelfObject,
         Op::Action {
             command: GET_HAS_EFFECTS,
             args: 3,
@@ -708,7 +708,7 @@ fn apply_with_data(
 ) -> Vec<String> {
     let ops = vec![
         Op::Const(Value::Int(0)),
-        Op::Const(Value::Object(0)),
+        Op::SelfObject,
         Op::Const(Value::Float(duration)),
         Op::Const(Value::Object(target)),
         Op::Const(Value::Int(42)),

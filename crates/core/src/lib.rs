@@ -278,6 +278,7 @@ pub use vm::list_scripts::list_scripts_of;
 pub use vm::machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
 pub use vm::strings::wcstol;
 pub use vm::value::{Engine, Kind, OBJECT_INVALID, Value};
+pub use world::NO_MODEL;
 pub use world::area as area_rules;
 pub use world::area_index;
 // The game modes' enter, leave and load rules (GameModes triage, second pass): the app's mode hosts call them.
@@ -292,9 +293,9 @@ pub use world::creature::{
     set_sound_set, set_weapons_drawn, sound_set, state_key, update_weapon_trees, weapon_style, weapons_drawn,
 };
 pub use world::creature::{
-    appearance_has_turn_attacks, can_bleed, creature_should_show_interactive_effect, has_paralyze_effect,
-    has_poison_effect, minimap_flags, refresh_shown_in_room, resume_after_cutscene, set_is_statue, set_shown_in_room,
-    shown_in_room, suspend_for_cutscene, within_camera_range,
+    appearance_has_turn_attacks, can_bleed, creature_should_show_interactive_effect, get_minimap_flags,
+    has_paralyze_effect, has_poison_effect, refresh_shown_in_room, resume_after_cutscene, set_is_statue,
+    set_shown_in_room, shown_in_room, suspend_for_cutscene, within_camera_range,
 };
 pub use world::doors;
 pub use world::game::{Data, ObjectTemplate, PlaceableTransition};

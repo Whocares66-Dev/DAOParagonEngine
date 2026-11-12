@@ -343,7 +343,7 @@ mod tests {
             },
             int(0),
             Op::Const(Value::String(Arc::from("sword"))),
-            Op::Const(Value::Object(0)),
+            Op::SelfObject,
             Op::Action {
                 command: COUNT_ITEMS_BY_TAG,
                 args: 2,

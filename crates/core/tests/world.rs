@@ -441,3 +441,60 @@ fn random_wait_ms_0x00a62ae0_has_its_own_stream_and_bounds() {
     assert_eq!(r.random_below(100), shared);
     assert!((0..1000).all(|_| (200..400).contains(&r.random_wait_ms())));
 }
+
+/// `CCArea::CreatePoolCreatures` (0x00687570) walks the area's `StringMap` (`stdext::hash_map`, MSVC 8: its constructor 0x00849EA0 starts
+/// with one bucket, so a map of fewer than four keys is one bucket kept in key order, 0x004C6E40), not the order the pools were opened
+/// in: the creatures of the pools made first get the lower ids.
+#[test]
+fn create_pool_creatures_walks_the_pools_in_the_string_maps_order() {
+    let (mut w, area) = world();
+    w.interface.game_mode = paragon_core::GameMode::Loading;
+    for name in ["charlie", "alpha", "bravo"] {
+        assert!(w.create_pool(area, name, 1));
+    }
+    Functions::new(&mut w).create_pool_creatures(area);
+    let id = |name: &str| w.pool(area, name).unwrap()[0];
+    assert!(
+        id("alpha") < id("bravo") && id("bravo") < id("charlie"),
+        "alpha, bravo, charlie"
+    );
+}
+
+/// `CCObject::SaveToStruct` (0x00697EE0): a model's orientation (`AnimBase::GetOrientation` 0x00A5CD00, called at 0x00697F57) where the
+/// holder answers one, else yaw and elevation of +0x130 with no roll (0x00697F5E..0x00697F81). A placeable with no model keeps no roll.
+#[test]
+fn a_placeable_without_a_model_is_saved_without_the_files_roll() {
+    let (mut w, area) = world();
+    let p = w.add(ObjectType::Placeable, "bag", "bag", area, [0.0; 3]);
+    // A quarter-turn roll about the model's forward axis: the vector is the file's quaternion's Y axis.
+    let roll = [0.0, 0.2588, 0.0, 0.9659];
+    w.get_mut(p).unwrap().load_rotation(roll);
+    assert_eq!(
+        w.get(p).unwrap().saved_rotation(),
+        roll,
+        "a model keeps the file's quaternion"
+    );
+    w.get_mut(p).unwrap().state.insert(paragon_core::NO_MODEL, 1);
+    let saved = w.get(p).unwrap().saved_rotation();
+    assert!(saved[1].abs() < 1e-3, "no model: no roll, {saved:?}");
+}
+
+/// The same map past its first growth (`FUN_004C6A50` 0x004C6A5B: `maxidx <= size / 4`, so the fifth key grows it): `maxidx` 2 with the
+/// mask still 1, a key in the bucket of its CRC-32 (over the UTF-16 bytes) low bit, each bucket in key order, the bucket 0 first. The
+/// CRC-32 low bits of these names (zlib's, over UTF-16LE) are alpha 1, bravo 1, charlie 0, delta 1, echo 0.
+#[test]
+fn create_pool_creatures_walks_a_grown_string_map_by_bucket_then_key() {
+    let (mut w, area) = world();
+    w.interface.game_mode = paragon_core::GameMode::Loading;
+    for name in ["delta", "alpha", "echo", "bravo", "charlie"] {
+        assert!(w.create_pool(area, name, 1));
+    }
+    Functions::new(&mut w).create_pool_creatures(area);
+    let mut by_id: Vec<(u32, &str)> = ["alpha", "bravo", "charlie", "delta", "echo"]
+        .into_iter()
+        .map(|n| (w.pool(area, n).unwrap()[0], n))
+        .collect();
+    by_id.sort();
+    let order: Vec<&str> = by_id.into_iter().map(|(_, n)| n).collect();
+    assert_eq!(order, ["charlie", "echo", "alpha", "bravo", "delta"]);
+}

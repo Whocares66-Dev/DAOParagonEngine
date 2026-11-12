@@ -68,7 +68,7 @@ impl Functions<'_> {
     /// text of its row of placeable_interactions (table 100): the `StrRef` (the `DisabledStrRef` for the first when
     /// `enabled` is clear) when that is set, else "?" and the row's `Label` (`DisabledLabel` likewise); an action of 0
     /// leaves its label empty. The second always reads the enabled columns. Nothing happens without the rules.
-    pub(crate) fn refresh_action_labels(&mut self, o: u32, enabled: bool) {
+    pub fn refresh_action_labels(&mut self, o: u32, enabled: bool) {
         let Some(data) = self.data else { return };
         let label = |id: i32, strref: &str, name: &str| -> String {
             if id == 0 {
@@ -164,9 +164,9 @@ fn placeable_action_enabled(world: &crate::world::World, creature: u32, placeabl
         .any(|i| world.get(*i).is_some_and(|i| i.tag.eq_ignore_ascii_case(key)))
 }
 
-/// Read and not ported (INFERRED, #169): `CCPlaceable::RefreshActionLabels` 0x0074C760 fills the placeable's two action label texts
-/// (+0x488, +0x4BC) from placeable_interactions' (table 100) StrRef, or DisabledStrRef and Label where the cursor's rule disables the
-/// action; Paragon draws no action text, the cursor being the table's CursorID (input/cursor.rs). `CCPlaceable::
+/// `CCPlaceable::RefreshActionLabels` 0x0074C760 is [`Functions::refresh_action_labels`], run at the state change (0x0074FBAA), at
+/// the load's end (`FinishLoad` 0x0075298B, which the host's placeable load calls) and by the cursor's rule
+/// ([`can_perform_placeable_action`], 0x006A88E2). `CCPlaceable::
 /// OnAnimEventProjectileLoad` 0x00751410, the animation event of a placeable that shoots (it finds the item in its inventory whose
 /// bitm_base row has a projectile and makes the arrow with the placeable as its source), has no content here: no placeable of
 /// the main game is known to fire.

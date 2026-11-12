@@ -8,8 +8,6 @@ gog,file,statement,read
 0x007C17C0,crates/core/src/animation/sync_align.rs,that the float `SetDwarfOffsetFromTable` reads is the value it hands `SetDwarfOffset` (the decompiler lost it,seed
 0x006A7AE0,crates/core/src/animation/tilt.rs,"not in the engine's reading: the idle rate 0.1 while a root-motion clip plays (`IsRootMotionClipHeld`, 0x006A7AE0)",seed
 0x00A61B7F,crates/core/src/animation/trees.rs,"the name compared without case, as `index_of` does; the exe's `StringList::Contains` was not read for it.",seed
-0x006A5200,crates/core/src/approach.rs,"`fighting` also answers the run speed's and the steering's tests, which do not read the byte).",seed
-0x0074D0A0,crates/core/src/approach.rs,host gives one (INFERRED).,seed
 0x005C1BC0,crates/core/src/audio.rs,DAOLib dev/AUDIO.md).,external: fmodex.dll!FMOD::ChannelGroup::setPaused
 0x0076EBE0,crates/core/src/camera.rs,"a member's radius (its vslot 0x9C) taken as half a metre, as objects.rs takes apr_base's PERSPACE.",seed
 0x0076F0B0,crates/core/src/camera.rs,"the first touch along the sweep is the hit nearest its start, a capsule that overlaps at the",seed
@@ -56,7 +54,6 @@ unknown,crates/core/src/combat/aoe.rs,""" marks what is inferred (#169); the eig
 0x007E8C10,crates/core/src/effects/projectiles.rs,the,seed
 0x00759190,crates/core/src/effects/property_vfx.rs,"to need nothing here, where the host reads the effect list afresh.",seed
 0x007A13EC,crates/core/src/effects/tests.rs,A placeable queues none (only a creature is taken to have the list at +0xE8) inferred.,seed
-0x0073F0E0,crates/core/src/in_way.rs,"the query's object kinds and flag bits taken as the area's active creatures, the dead left out, and",seed
 0x007FCF60,crates/core/src/interface/explore_targeting.rs,the string goes in string 0 of the event where it is not empty (the decompile hides the call's arguments); the,seed
 0x007183A0,crates/core/src/interface/functions.rs,"combat or GUI, and under a conversation or a cutscene (not interruptible) it waits until they end inferred.",seed
 0x00666B40,crates/core/src/interface/functions.rs,"debt: the exe truncates the clock and adds the whole-second change, Paragon truncates the difference, which can be a second off.",seed
@@ -95,16 +92,6 @@ unknown,crates/core/src/interface/game_mode.rs,from which modes,seed
 0x005D6C40,crates/core/src/screens.rs,the script's name for type 62.,seed
 0x005B8970,crates/core/src/sound_set.rs,"0x005B89AF, which projects the manager holds is not told us by the host, so a set's bags here are never let go, and every",runtime-state: which sound projects the manager holds; eluvian state.sound_manager_projects (SoundManager +0x94)
 0x00819420,crates/core/src/traps.rs,the physics scene's trigger reports stand for a per-frame overlap test between the creature's capsule,external: PhysXLoader.dll!NxCreatePhysicsSDK
-0x006BAFE0,crates/core/src/world.rs,`CCCreature::~CCCreature` 0x006BAFE0 touches no other creature's rings and,seed
-0x00751FB0,crates/core/src/world.rs,every creature and placeable the save writes has its model (those of the area shown do).,seed
-0x0079F300,crates/core/src/world.rs,is never given 1 (the exe's pool begins at 1; what Dragon Age's own constants are is not read: INFERRED).,seed
-0x006BD4D0,crates/core/src/world/creature.rs,"its writer is not read, the app takes it as hostility to the controlled",seed
-0x0074DBA0,crates/core/src/world/doors.rs,`Placeable_HandleSpawned`'s raising of the maximum is read only as the area.rs comment has it).,seed
-0x007500D0,crates/core/src/world/doors.rs,its caller,seed
-0x0074D350,crates/core/src/world/doors.rs,"that a `.phy` whose shapes' masks are all 0 makes a physics object, and so stamps.",seed
-0x0074C760,crates/core/src/world/objects/placeables.rs,`CCPlaceable::RefreshActionLabels` 0x0074C760 fills the placeable's two action label texts,seed
-0x00A630E0,crates/core/src/world/placement.rs,"here: NearestFree's direction (the way from where it was to where it is put, else its facing); the level's statics are asked through the host ([`crate::world::game::Data::capsule_overlaps`]); the other",seed
-0x00687830,crates/core/src/world/pool.rs,with its empty slots' indices.,seed
 0x0081C4F0,crates/daolib-sys/src/collision.rs,0 with none).,seed
 unknown,crates/daolib-sys/src/collision.rs,"hit from outside only, so a ray starting inside a volume meets none of its faces (the cursor's ray; inferred,",seed
 0x005CFAF0,crates/daolib-sys/src/collision.rs,nearest first.,seed
@@ -296,7 +283,6 @@ unknown,crates/paragon/src/ui/upgrade.rs,as the store's).,seed
 0x006C0A41,crates/paragon/src/world/area.rs,the .utp's field names are the loader's).,seed
 0x007500D0,crates/paragon/src/world/doors.rs,its caller is unread). A sprung trap (`WalkGrid::spring_trap`) stays off until undetected.,seed
 0x00A3BA80,crates/paragon/src/world/doors.rs,only the change sounds; inferred).,seed
-0x0074D350,crates/paragon/src/world/doors.rs,"that a `.phy` whose shapes' masks are all 0 makes a physics object, and so stamps.",seed
 0x0074D200,crates/paragon/src/world/doors.rs,the exe reaches the done handler through the state's,seed
 0x0074DAA0,crates/paragon/src/world/interact.rs,and the rule on the overlaps is `paragon_core::traps::PlaceableCollisions`'.,seed
 0x0074DAA0,crates/paragon/src/world/interact.rs,for the cutscene: no creature is,seed

@@ -1032,7 +1032,7 @@ mod tests {
         ops.extend(print(
             PRINT_INTEGER,
             vec![
-                Op::Const(Value::Object(0)),
+                Op::SelfObject,
                 ev(),
                 Op::Action {
                     command: GET_EVENT_TARGET,
@@ -1116,7 +1116,7 @@ mod tests {
             caller,
             vec![
                 Op::Const(I(0)),
-                Op::Const(O(0)),
+                Op::SelfObject,
                 Op::Const(Value::Float(duration)),
                 Op::Const(O(target)),
                 Op::Const(I(0)),

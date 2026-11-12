@@ -37,13 +37,32 @@ const REPATH_EPSILON: f32 = 1e-6;
 /// flag word has bit 0x20, or the `CAppearance` (`+0x7B0`) has apr_base row 14 (Wisp), or the selection ring's effect has that
 /// bit ([`crate::creature_throttle::flagged`]). The byte also lets the creature skip the update throttle (`0x006A5200`,
 /// [`crate::creature_throttle`]). The throttle takes the byte as the host makes it (the model drawn this frame, creature/update_gate.rs)
-/// ([`crate::ai_slice::SliceState::set_flagged`]); this rule still takes every creature as flagged, the combat state deciding
-/// (INFERRED, #169: `fighting` also answers the run speed's and the steering's tests, which do not read the byte).
+/// ([`crate::ai_slice::SliceState::set_flagged`]).
+///
+/// This is the combat state's test alone: `CMP dword ptr [EAX],0` at 0x007A9397, the run speed's test (`MoveUpdate`'s `SetMoving`
+/// argument, [`crate::performing::runs`]); the standing limit adds the byte ([`quick_stall`]), and the steering tests of
+/// `GetMovementMode` and the creatures in the way are `IsInCombat` ([`is_in_combat`], the state equal to 1).
 pub fn fighting(world: &World, object: u32) -> bool {
     world
         .get(object)
         .and_then(|o| o.state.get("combat_state"))
         .is_some_and(|s| *s != 0)
+}
+
+/// The approach's standing limit's `quick` (`MoveUpdate` 0x007A9812-0x007A9830): the combat state non-zero ([`fighting`]) and
+/// the creature's byte +0xCFC set (`CMP byte ptr [EDI+0xCFC],0` at 0x007A9822), which the host's gate makes
+/// ([`crate::ai_slice::SliceState::is_flagged`]).
+pub fn quick_stall(world: &World, object: u32) -> bool {
+    fighting(world, object) && world.slice.is_flagged(object)
+}
+
+/// `CCCreature::IsInCombat` (0x006A2580, `[[creature+0xC60]] == 1`): the combat state equal to 1, not merely set. What
+/// `GetMovementMode` (0x00745250) and the creatures-in-the-way tests (0x007A9130's walk part, `IsInCombat` at 0x006A2580) ask.
+pub fn is_in_combat(world: &World, object: u32) -> bool {
+    world
+        .get(object)
+        .and_then(|o| o.state.get("combat_state"))
+        .is_some_and(|s| *s == 1)
 }
 
 /// `CSSubActionHandler::ApproachGoalMoved` (0x007A50F0, read whole), the re-goal test of `ApproachRanged` (0x007AA200, each
@@ -141,8 +160,8 @@ pub fn in_melee_reach(centre: [f32; 3], walker: [f32; 3], spot: [f32; 3]) -> boo
 /// Slot 33's arrival of a use (0x0074D0A0, the later runs of ApproachMelee 0x007AA893): within 1.0 of the placeable's centre,
 /// or no farther from it than the spot is, or on the spot ([`in_melee_reach`]). Only a placeable that is no door asks it on a
 /// later run (the object's byte
-/// +0x638 is not 1); a door's walk ends by the band alone. The door is taken from the object's `base_type` state where the
-/// host gives one (INFERRED).
+/// +0x638 is not 1); a door's walk ends by the band alone. The door is the object's `base_type` state, the byte +0x638 the
+/// host sets at the placeable's template load (`GetPlaceableBaseType` 0x0065EFC0, `placeable_types.BaseType`).
 pub fn use_arrived(world: &World, target: u32, here: [f32; 3], spot: [f32; 3]) -> bool {
     let Some(o) = world.get(target) else { return false };
     if o.state.get("base_type").copied() == Some(1) {
@@ -153,7 +172,7 @@ pub fn use_arrived(world: &World, target: u32, here: [f32; 3], spot: [f32; 3]) -
 
 /// Whether ApproachMelee asks slot 33 (InMeleeReach, 0x006A3D00) of the walker on this run (0x007AA200..0x007AA8A0): at the first
 /// run for any target; on a later run only for a target that is no creature and whose +0x24 object's byte +0x638 is not 1
-/// (the placeable that is no door, as [`use_arrived`]); a creature's later runs end by the band of its ring place alone.
+/// (the placeable that is no door, as [`in_melee_reach`]); a creature's later runs end by the band of its ring place alone.
 pub fn reach_asked(world: &World, begun: bool, target: u32) -> bool {
     !begun
         || world

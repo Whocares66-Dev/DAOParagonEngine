@@ -949,7 +949,7 @@ mod tests {
     use super::*;
     use crate::combat::tests::call;
     use crate::vm::machine::{Op, Script};
-    use crate::vm::value::Value::{self, Int as I, Object as O};
+    use crate::vm::value::Value::{Int as I, Object as O};
 
     const SEE: &dyn Fn(&World, u32, u32) -> bool = &|_, _, _| true;
     const BLIND: &dyn Fn(&World, u32, u32) -> bool = &|_, _, _| false;
@@ -1460,7 +1460,7 @@ mod tests {
                     command: GET_EVENT_OBJECT,
                     args: 2,
                 },
-                Op::Const(Value::Object(0)),
+                Op::SelfObject,
                 Op::Action {
                     command: IS_PERCEIVING,
                     args: 2,

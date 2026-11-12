@@ -32,9 +32,9 @@ pub fn aim_point(position: [f32; 3], node: Option<[f32; 4]>) -> [f32; 3] {
 /// inactive placeable is stamped then and `SetActive` 0x0074F200 takes it off). A non-door's is changed no more (only a door's
 /// state rewrites its shapes' masks, 0x0074D350). So a model one of whose `.phy` shapes has `MMHShapeCollisionMaskItems` (a
 /// corpse, a bone pile, a coin bag) never has its `.pwk` stamped, in any state, and a door always may. A tripwire's posts and an
-/// oil barrel are Placeables and Nonwalkable (0x81000004) and stamp (#281). A model with no `.phy` has no physics object, so
-/// +0x6D8 stays -1 and it never stamps (no appearance with a `.pwk` lacks a `.phy` in the install).
-/// INFERRED: that a `.phy` whose shapes' masks are all 0 makes a physics object, and so stamps.
+/// oil barrel are Placeables and Nonwalkable (0x81000004) and stamp (#281). A model with a `.phy` whose shapes' masks are all 0 has a physics object too: `Object::AttachToPhysicsScene` (0x0054E880) makes it
+/// unconditionally (the scene's slot 1, stored at +0x1BC) before the nodes' actors, so the mask is the OR of no bits, 0, and it stamps. A model with
+/// no `.phy` has the same empty object, so it stamps. Only a placeable with no model at all (an empty ModelName) is never stamped (`AddToScene` 0x0074F7A0 tests the holder's answer for null).
 pub fn stamps_with(masks: impl Iterator<Item = u32>) -> bool {
     masks.fold(0, |m, s| m | s) & 1 == 0
 }
@@ -53,9 +53,11 @@ pub fn facing_direction(degrees: f32) -> [f32; 2] {
 /// What a detected-trap check of a placeable does to the walk grid's count: made when the trap is detected and the grid has none
 /// (and it has not sprung), lifted when it is undetected and the grid has a count or a spring on record
 /// (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 -> 0x0074E5E0 / 0x0074E640 -> `StampPlaceablePatch` 0x00A46E60;
-/// SETTRAPDETECTED 0x0065A740 calls it with force 0). A grid read again has none, so a detected trap is counted anew: slot 87
-/// (0x007500D0) re-applies the flag with force 1, taken as run when the area's placeables are put in (INFERRED, #169: its caller
-/// is unread). A sprung trap stays off until undetected. Only a placeable with an appearance (above 0) is counted.
+/// SETTRAPDETECTED 0x0065A740 calls it with force 0). A grid read again has none, so a detected trap is counted anew: slot 86
+/// (`CCPlaceable::RestoreState` 0x007500D0, `ForScript_SetTrapDetected(+0x5EC, 1)`) re-applies the flag with force 1: it runs on each
+/// object made from a template (`CreateObjectFromTemplate` 0x0068631A, `LoadCreatureFromTemplate` 0x0069D87B) and on every object of
+/// each area as the areas are restored (`CCArea::RestoreStateOnObjects` 0x0067C0D0, slot 0x158 at 0x0067C120, from
+/// `CSAreaList::RestoreStateOnAreas` 0x006FA660 by `CCModule::OnGameLoaded` and the load's area swap 0x006C8DBB). A sprung trap stays off until undetected. Only a placeable with an appearance (above 0) is counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrapStep {
     Count,
@@ -78,13 +80,12 @@ pub fn trap_step(detected: bool, counted: bool, sprung: bool, appearance: i32) -
 /// health at or below 0 and a type that IS removed when dead (`IsRemovedWhenDead` 0x0074D1B0, `RemoveWhenDead`) takes the
 /// state's patch out (`ApplyWalkPatch` 0x0074DBA0, flag 1) and its collision off; a type that stays keeps its patch. A dead
 /// one of the removed kind is not stamped again either: ApplyWalkPatch returns at once for health below 1 and that type.
-/// The engine acts on the call; here the state's health stands for it, and only a placeable with a maximum health
-/// (the template's, `max_health`) can be dead, so that one whose template gives it none is not unstamped at spawn
-/// (INFERRED, #169: `Placeable_HandleSpawned`'s raising of the maximum is read only as the area.rs comment has it).
+/// The engine acts on the call; here the state's health stands for it, as the exe tests it: the health (+0x66C), which the
+/// constructor sets to 0 (`InitFields` 0x0074EEC4, DAOLib dev/PLACEABLES.md) and the template's or the instance's Health
+/// replaces, below 1. `Placeable_HandleSpawned` (placeable_h.nss) raises only the maximum (`SetMaxHealth` leaves the health), so
+/// a placeable of a removed-when-dead type whose health is 0 is never stamped.
 pub fn patch_lost_dead(o: &Object, removed_when_dead: impl FnOnce() -> bool) -> bool {
-    o.state.get("max_health").is_some_and(|&m| m >= 1)
-        && o.state.get("health").copied().unwrap_or(0) < 1
-        && removed_when_dead()
+    o.state.get("health").copied().unwrap_or(0) < 1 && removed_when_dead()
 }
 
 /// The radius of the circle a placeable with no patch for its state has for the rectangle, 4 times the user's PersonalSpace (read at
@@ -148,16 +149,17 @@ pub fn no_patch_centre_reach(personal_space: f32, interact: f32) -> f32 {
 /// when it does not, unless the game mode is 4 or 5 (a conversation or a cutscene: 0x006403F0 hands it the mode's own
 /// test as the argument and applies it to every placeable as one begins or ends), when it is 1.0. The slot called
 /// (+0x5C of the object's +0x70 vtable, 0x00B1BF5C) is `SEffectsHolder::SetFadeScale` (0x00699F60), the object's own fade scale
-/// that an alpha effect also sets ([`crate::world::Object::fade_scale`]); the host keeps the door's multiplier apart, so an alpha
-/// effect on a door does not overwrite it as it does in the exe. The game's own draw of Redcliffe's open gate (state 2) is a
+/// that an alpha effect also sets ([`crate::world::Object::fade_scale`]): one field, so each write replaces the other's, as in the
+/// exe ([`set_door_fade_scale`]). The game's own draw of Redcliffe's open gate (state 2) is a
 /// blended Prop1 with mml_fOpacityMultiplier 0.6, and 1.0 opaque with the gate shut (Eluvian's frame_capture, 2026-10-24).
 pub const OPEN_DOOR_ALPHA: f32 = 0.6;
 
-/// A placeable's model alpha: its scene's fade (`CCObject::UpdateFade` 0x00695A90, the object's own alpha) times an open
-/// door's. One writer for both, as the model has one opacity (`ApplyFade` 0x00695060 takes the object's alpha and the
-/// door's slot 0x5C call the model's multiplier).
-pub fn placeable_alpha(scene: f32, door_open: bool) -> f32 {
-    scene * if door_open { OPEN_DOOR_ALPHA } else { 1.0 }
+/// What `CCPlaceable::UpdateDoorCollision` (0x0074E850) stores through slot 0x5C into the door's fade scale: [`OPEN_DOOR_ALPHA`] while
+/// it is drawn open ([`door_open`]), else 1.0. It runs on a state change, on activation and as a conversation or cutscene begins or ends;
+/// the host calls it then, and an alpha effect applied or removed since is overwritten (the effects manager writes the same field).
+/// The model's opacity is the object's fade (`CCObject::UpdateFade` 0x00695A90, applied by `ApplyFade` 0x00695060) times this one scale.
+pub fn set_door_fade_scale(o: &mut Object, open: bool) {
+    o.fade_scale = if open { OPEN_DOOR_ALPHA } else { 1.0 };
 }
 
 /// Whether a door is drawn open (translucent): a door that does not block, outside a conversation or cutscene (`scene_on`).
@@ -172,22 +174,20 @@ mod tests {
     use crate::world::ObjectType;
 
     /// A placeable at 0 health whose type is removed when dead loses its patch (SetCurrentHealth 0x0074E8E0 over
-    /// IsRemovedWhenDead); one whose type stays, one alive, and one with no maximum health (never a damageable) keep it.
+    /// IsRemovedWhenDead); one whose type stays, one alive, and one alive keep it.
     #[test]
     fn a_dead_placeable_removed_when_dead_loses_its_patch() {
         let mut world = crate::World::default();
         let id = world.add(ObjectType::Placeable, "p", "p", 0, [0.0; 3]);
         let o = world.get_mut(id).unwrap();
-        o.state.insert("max_health", 10);
         o.state.insert("health", 0);
         assert!(patch_lost_dead(world.get(id).unwrap(), || true));
         assert!(!patch_lost_dead(world.get(id).unwrap(), || false));
         world.get_mut(id).unwrap().state.insert("health", 4);
         assert!(!patch_lost_dead(world.get(id).unwrap(), || true));
-        let o = world.get_mut(id).unwrap();
-        o.state.insert("health", 0);
-        o.state.remove("max_health");
-        assert!(!patch_lost_dead(world.get(id).unwrap(), || true));
+        // A health the template did not give is the constructor's 0 (0x0074EEC4): the patch of such a type is never stamped.
+        world.get_mut(id).unwrap().state.remove("health");
+        assert!(patch_lost_dead(world.get(id).unwrap(), || true));
     }
 
     #[test]
@@ -251,7 +251,18 @@ mod tests {
         assert!(!door_open(true, true, false));
         assert!(!door_open(true, false, true));
         assert!(!door_open(false, false, false));
-        assert_eq!(placeable_alpha(0.5, true), 0.3);
-        assert_eq!(placeable_alpha(0.5, false), 0.5);
+        // The door's write replaces what an alpha effect left (one field, 0x00699F60), and its draw is the scene's fade times it.
+        let mut world = crate::World::default();
+        let id = world.add(ObjectType::Placeable, "d", "d", 0, [0.0; 3]);
+        let o = world.get_mut(id).unwrap();
+        o.fade_scale = 0.25;
+        set_door_fade_scale(o, true);
+        assert_eq!(world.get(id).unwrap().fade_scale, OPEN_DOOR_ALPHA);
+        set_door_fade_scale(world.get_mut(id).unwrap(), false);
+        assert_eq!(
+            crate::party::draw_alpha(&world, id),
+            crate::party::scene_alpha(&world, id)
+        );
+        assert_eq!(world.get(id).unwrap().fade_scale, 1.0);
     }
 }

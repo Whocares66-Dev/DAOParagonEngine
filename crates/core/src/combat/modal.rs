@@ -467,7 +467,7 @@ mod tests {
                     args: 2,
                 },
                 Op::Const(Value::String(format!("i{i}").into())),
-                Op::Const(Value::Object(0)),
+                Op::SelfObject,
                 Op::Action {
                     command: SET_LOCAL_INT,
                     args: 3,
@@ -482,7 +482,7 @@ mod tests {
                     args: 2,
                 },
                 Op::Const(Value::String(format!("o{i}").into())),
-                Op::Const(Value::Object(0)),
+                Op::SelfObject,
                 Op::Action {
                     command: SET_LOCAL_OBJECT,
                     args: 3,
@@ -499,7 +499,7 @@ mod tests {
                 args: 1,
             },
             Op::Const(Value::String("creator".into())),
-            Op::Const(Value::Object(0)),
+            Op::SelfObject,
             Op::Action {
                 command: SET_LOCAL_OBJECT,
                 args: 3,
@@ -515,7 +515,7 @@ mod tests {
                 command: GET_EVENT_INTEGER,
                 args: 2,
             },
-            Op::Const(Value::Object(0)),
+            Op::SelfObject,
             Op::Action {
                 command: ENGINE_SET_MODAL_ABILITY_GUI,
                 args: 3,
@@ -606,7 +606,7 @@ mod tests {
                 vec![
                     Op::Const(Value::Int(0)),
                     Op::Const(Value::Int(row)),
-                    Op::Const(Value::Object(0)),
+                    Op::SelfObject,
                     Op::Action {
                         command: SET_APPEARANCE_TYPE,
                         args: 3,
@@ -860,7 +860,7 @@ mod tests {
                 vec![
                     Op::Const(Value::Int(0)),
                     Op::Const(Value::Int(row)),
-                    Op::Const(Value::Object(0)),
+                    Op::SelfObject,
                     Op::Action {
                         command: SET_APPEARANCE_TYPE,
                         args: 3,
@@ -892,7 +892,7 @@ mod tests {
             vec![
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Int(BEAR)),
-                Op::Const(Value::Object(0)),
+                Op::SelfObject,
                 Op::Action {
                     command: SET_APPEARANCE_TYPE,
                     args: 3,
@@ -919,7 +919,7 @@ mod tests {
                 "trail",
                 vec![
                     Op::Const(Value::Int(1)),
-                    Op::Const(Value::Object(0)),
+                    Op::SelfObject,
                     Op::Action {
                         command: ENABLE_WEAPON_TRAIL,
                         args: 2,
@@ -943,7 +943,7 @@ mod tests {
             vec![
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Int(UNFIT_ROW)),
-                Op::Const(Value::Object(0)),
+                Op::SelfObject,
                 Op::Action {
                     command: SET_APPEARANCE_TYPE,
                     args: 3,

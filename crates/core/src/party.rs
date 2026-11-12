@@ -2312,7 +2312,7 @@ mod tests {
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         let near = w.add(ObjectType::Creature, "n", "", here, [0.0; 3]);
-        let far = w.add(ObjectType::Creature, "f", "", here + 1000, [0.0; 3]);
+        let far = w.add(ObjectType::Creature, "f", "", 1000, [0.0; 3]);
         let member = w.add(ObjectType::Creature, "m", "", here, [0.0; 3]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(member), I(ACTIVE)]);
         assert_eq!(ai_level(&w, hero), 4);
@@ -2355,7 +2355,7 @@ mod tests {
         let here = w.get(hero).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, [0.0; 3]);
         assert_eq!(ai_level(&w, c), 1);
-        w.get_mut(c).unwrap().area = here + 1;
+        w.get_mut(c).unwrap().area = 1000;
         assert_eq!(ai_level(&w, c), 1);
         update_ai_level(&mut w, c);
         assert_eq!(ai_level(&w, c), -1);
@@ -2373,7 +2373,8 @@ mod tests {
         w.get_mut(plate).unwrap().state.insert("health", 1);
         crate::world::objects::placeables::update_ai_level(&mut w, plate);
         assert_eq!(w.get(plate).unwrap().state.get("ai_level"), Some(&1));
-        w.get_mut(plate).unwrap().area = here + 1;
+        // The default world's area is OBJECT_INVALID (0xFFFFFFFF), so another area is a fixed id, not here + 1.
+        w.get_mut(plate).unwrap().area = 1000;
         crate::world::objects::placeables::update_ai_level(&mut w, plate);
         assert_eq!(w.get(plate).unwrap().state.get("ai_level"), Some(&0));
         w.get_mut(plate).unwrap().state.insert(AI_LOCK, 1);

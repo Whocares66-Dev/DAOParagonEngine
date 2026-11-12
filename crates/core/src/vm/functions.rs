@@ -1100,7 +1100,7 @@ mod tests {
                 },
                 Op::Const(Value::Int(0)),
                 s("AMBIENT_SYSTEM_STATE"),
-                Op::Const(Value::Object(0)),
+                Op::SelfObject,
                 Op::Action {
                     command: GET_LOCAL_INT,
                     args: 2,
@@ -1114,7 +1114,7 @@ mod tests {
                     args: 2,
                 },
                 Op::Const(Value::Int(0)),
-                Op::Const(Value::Object(0)),
+                Op::SelfObject,
                 Op::Action {
                     command: GET_TAG,
                     args: 1,
@@ -1241,7 +1241,7 @@ mod tests {
                     command: EVENT_COMMAND,
                     args: 1,
                 },
-                Op::Const(Value::Object(0)),
+                Op::SelfObject,
                 Op::Const(Value::Float(2.0)),
                 Op::Action {
                     command: DELAY_EVENT,
@@ -1389,7 +1389,7 @@ mod tests {
                     command: COMMAND_PLAY_ANIMATION,
                     args: 4,
                 },
-                Op::Const(Value::Object(0)),
+                Op::SelfObject,
                 Op::Action {
                     command: ADD_COMMAND,
                     args: 5,
@@ -1403,14 +1403,14 @@ mod tests {
                     command: COMMAND_WAIT,
                     args: 1,
                 },
-                Op::Const(Value::Object(0)),
+                Op::SelfObject,
                 Op::Action {
                     command: ADD_COMMAND,
                     args: 5,
                 },
                 Op::MovSp(-4),
                 Op::Const(Value::Int(0)),
-                Op::Const(Value::Object(0)),
+                Op::SelfObject,
                 Op::Action {
                     command: GET_COMMAND_QUEUE_SIZE,
                     args: 1,
@@ -1808,7 +1808,7 @@ mod tests {
                     command: COMMAND_WAIT,
                     args: 1,
                 },
-                Op::Const(Value::Object(0)),
+                Op::SelfObject,
                 Op::Action {
                     command: ADD_COMMAND,
                     args: 5,
@@ -1844,7 +1844,7 @@ mod tests {
             "bark",
             vec![
                 Op::Const(Value::Int(0)),
-                Op::Const(Value::Object(0)),
+                Op::SelfObject,
                 Op::Action {
                     command: GET_TAG,
                     args: 1,
@@ -1854,7 +1854,7 @@ mod tests {
                     args: 2,
                 },
                 Op::Const(Value::Int(0)),
-                Op::Const(Value::Object(0)),
+                Op::SelfObject,
                 Op::Action {
                     command: PRINT_OBJECT,
                     args: 2,
@@ -2141,9 +2141,9 @@ mod tests {
         signal(&mut world, target, 5);
         let done = dispatch(&mut world, &mut scripts, None);
         let t = format!("{target:x}");
-        assert_eq!(done.log, ["5t_core", "7f000000", "21l_core", &t, "21l_core", &t]);
+        assert_eq!(done.log, ["5t_core", "ffffffff", "21l_core", &t, "21l_core", &t]);
         signal(&mut world, target, 1001);
-        assert_eq!(dispatch(&mut world, &mut scripts, None).log, ["1001t_core", "7f000000"]);
+        assert_eq!(dispatch(&mut world, &mut scripts, None).log, ["1001t_core", "ffffffff"]);
         // Unregistered: every registration taken off.
         crate::combat::tests::call(
             &mut world,
@@ -2152,7 +2152,7 @@ mod tests {
             &[Value::Object(target), Value::Object(listener), Value::Int(5)],
         );
         signal(&mut world, target, 5);
-        assert_eq!(dispatch(&mut world, &mut scripts, None).log, ["5t_core", "7f000000"]);
+        assert_eq!(dispatch(&mut world, &mut scripts, None).log, ["5t_core", "ffffffff"]);
         // Switched off at the target: neither it nor its listener runs.
         register(&mut world, 5);
         world.get_mut(target).unwrap().disabled_events.insert(5);
@@ -2175,13 +2175,13 @@ mod tests {
         signal(&mut world, c, 33);
         signal(&mut world, c, 3);
         let done = dispatch(&mut world, &mut scripts, Some(&EngineEvents));
-        assert_eq!(done.log, ["33rules_core", "7f000000", "3creature_core", "7f000000"]);
+        assert_eq!(done.log, ["33rules_core", "ffffffff", "3creature_core", "ffffffff"]);
         // At once too (run_on_object).
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
         f.data = Some(&EngineEvents);
         f.run_on_object(c, EventData::new(33)).unwrap();
-        assert_eq!(f.log, ["33rules_core", "7f000000"]);
+        assert_eq!(f.log, ["33rules_core", "ffffffff"]);
     }
 
     /// Deprecated_ExecuteScript runs the script with OBJECT_SELF invalid for a target that is
@@ -2207,7 +2207,7 @@ mod tests {
         let mut functions = Functions::new(&mut world);
         functions.scripts = Some(&mut scripts);
         Machine::default().run(&script("bark"), &mut functions).unwrap();
-        assert_eq!(functions.log, ["0bark", "7f000000"]);
+        assert_eq!(functions.log, ["0bark", "ffffffff"]);
         functions.log.clear();
         Machine::default().run(&script("nothing"), &mut functions).unwrap();
         assert!(functions.log.is_empty());

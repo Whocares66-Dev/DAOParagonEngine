@@ -575,7 +575,7 @@ fn core() -> Core {
             args: 2,
         },
         Op::Const(Value::String("o0".into())),
-        Op::Const(Value::Object(0)),
+        Op::SelfObject,
         Op::Action {
             command: SET_LOCAL_OBJECT,
             args: 3,

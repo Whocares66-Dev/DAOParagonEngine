@@ -6649,6 +6649,9 @@ pub fn spawn_area(
             // The rooms it stands between (RoomIDs): a door's registration for the room visibility (rooms.rs).
             o.state.insert(crate::world::rooms::ROOM_1, placed.rooms.0);
             o.state.insert(crate::world::rooms::ROOM_2, placed.rooms.1);
+            if bare {
+                o.state.insert(paragon_core::NO_MODEL, 1);
+            }
         }
         // Its SPAWN (3), once, on the area's first visit (lib-agent-2: placed objects are added
         // from the area's waiting list before the party is placed; one restored gets none). Its template's
@@ -6678,6 +6681,11 @@ pub fn spawn_area(
             o.strings.extend(t.strings);
             // Its Appearance, for its state controller (paragon-core's objects.rs).
             o.appearance = t.appearance.unwrap_or(0);
+            // Its BaseType, read at the template's load into the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0): the door test of
+            // slot 33's arrival (0x0074D0A0's caller 0x007AA893) and of `HasLosMask` (0x0074D28E) read it.
+            if let Some(base) = crate::movement::ground::base_type(&install.0, o.appearance) {
+                o.state.insert("base_type", base);
+            }
             placed.set_vars(&mut o.locals);
         }
         // Its own fields over its template's, as the engine's load sets them: 0x0074EFE0 reads the template
@@ -6699,6 +6707,11 @@ pub fn spawn_area(
                 o.interaction_radius = r;
             }
         }
+        // `CCPlaceable::FinishLoad` (0x007528D0) ends with `RefreshActionLabels(true)` (0x0075298B).
+        // CALL 0x0075298B in 0x007528D0.
+        crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+            f.refresh_action_labels(object, true) // CALL 0x0075298B in 0x007528D0
+        });
         if let Some(saved) = &placed.saved {
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
                 crate::save::savegame::apply_saved(f, object, saved)

@@ -28,8 +28,8 @@ use paragon_core::{SUCCESSFUL, USE_ABILITY, World};
 use std::time::Duration;
 
 // The rules and the state are paragon-core's (`approach`, `swing`); these names stay for the app's other files.
-pub(crate) use paragon_core::approach::fighting;
 pub(super) use paragon_core::approach::{TIMEOUT, approach_timeout};
+pub(crate) use paragon_core::approach::{fighting, is_in_combat, quick_stall};
 pub use paragon_core::swing::SwingEvents;
 pub(super) use paragon_core::swing::{ATTACK_SWING, AttackState, CombatAnimTable};
 

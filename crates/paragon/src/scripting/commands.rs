@@ -860,7 +860,7 @@ pub(crate) fn carry_out(
                     .get(object.0)
                     .and_then(|o| o.current.as_ref())
                     .is_some_and(|c| c.flag(paragon_core::in_way::FLAG_FOLLOW));
-                let in_combat = fighting(&world.0, object.0);
+                let in_combat = paragon_core::approach::is_in_combat(&world.0, object.0);
                 let data = InstallData::new(&install.0, None);
                 let mut f = paragon_core::Functions::new(&mut world.0);
                 f.data = Some(&data);
@@ -872,7 +872,7 @@ pub(crate) fn carry_out(
                     follow,
                     in_combat,
                     &mut performer.blocked,
-                    &|w, o| fighting(w, o),
+                    &|w, o| paragon_core::approach::is_in_combat(w, o),
                     // The rooms' visibility (the candidates' room mask, as perception's; every room without a ground).
                     &|w, a, b| ground.as_deref().is_none_or(|g| g.views(w, a, b)),
                 );
@@ -986,7 +986,7 @@ pub(crate) fn carry_out(
                     && performer.stall.stood(
                         at.translation.truncate().to_array(),
                         update_ms,
-                        fighting(&world.0, object.0),
+                        paragon_core::approach::quick_stall(&world.0, object.0),
                         paragon_core::ai_level(&world.0, object.0),
                     )
                 {

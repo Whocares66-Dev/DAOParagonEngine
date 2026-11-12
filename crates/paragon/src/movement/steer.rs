@@ -394,7 +394,8 @@ pub(crate) fn drive_leader(
     let data = install
         .as_deref()
         .map(|install| crate::scripting::install_data::InstallData::new(&install.0, None));
-    let in_combat = |w: &paragon_core::World, o: u32| crate::scripting::attack::fighting(w, o);
+    // `IsInCombat` (0x006A2580) as the move update asks it of the creatures in the way, CALL 0x007A959B in 0x007A9130.
+    let in_combat = |w: &paragon_core::World, o: u32| paragon_core::approach::is_in_combat(w, o); // CALL 0x007A959B
     let now = crate::scripting::creature_clock(&world);
     let mut f = paragon_core::Functions::new(&mut world.0);
     if let Some(data) = data.as_ref() {

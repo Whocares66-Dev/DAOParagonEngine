@@ -218,7 +218,7 @@ impl Host<'_, '_> {
             return 1;
         }
         // The standing count (0x007A9785-0x007A9851): stood too long, stopped, -4.
-        let fighting = fighting(&self.world.0, self.object);
+        let fighting = crate::scripting::attack::quick_stall(&self.world.0, self.object);
         let level = paragon_core::ai_level(&self.world.0, self.object);
         if self
             .body

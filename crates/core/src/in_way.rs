@@ -15,7 +15,7 @@
 
 use crate::commands::{CommandData, FLAG_RUN, Location, MOVE_TO_LOCATION, PLAY_ANIMATION, WAIT};
 use crate::vm::functions::Functions;
-use crate::world::{ObjectType, World};
+use crate::world::World;
 
 /// The farthest the probe goes toward the next waypoint (the float 0x00C0F69C, 0x007A3869).
 pub const PROBE_REACH: f32 = 0.25;
@@ -229,38 +229,34 @@ pub fn in_the_way(at: [f32; 3], r: f32, probe: [f32; 3], near: &[Near]) -> Vec<u
 /// are the creatures `CCArea::RebuildCreatureTree` (0x00686C10, each world update) keeps: those of the area's list with a
 /// room (+0x41C), flagged by `KDCreatureNode::SetCreature` (0x0067A2F0) dead (`CCCreature::IsDead` 0x006A3660, left out by
 /// 0x00685B50), party byte and active (`CCObject::IsActive`, required).
-/// INFERRED: the query's object kinds and flag bits taken as the area's active creatures, the dead left out, and the order as
-/// the ids' (the first three are the reading above; the order is not the k-d tree's walk, 0x00685D20, unported).
-pub fn near(f: &Functions<'_>, mover: u32, at: [f32; 3], view: &dyn Fn(&World, u32, u32) -> bool) -> Vec<Near> {
-    let Some(area) = f.world.get(mover).map(|o| o.area) else {
+/// The entries and their order are the tree walk's ([`crate::combat::perception::creatures_near`], `SpatialQueryNode`
+/// 0x00685B50 over the tree `BuildCreatureTreeNode` 0x00685D20 made): the creatures alive and active, in their places, as the
+/// frame's rebuild saw them, the nearer side of each branch first; the sphere is centred on the mover's own position (+0x120,
+/// `MOVSS` of `param_1 + 0x120` into the sphere, 0x0073F0E0) and has the radius the caller gives (`param_2`); the party filter (0x0073F0E0's third argument) is 0.
+pub fn near(f: &Functions<'_>, mover: u32, view: &dyn Fn(&World, u32, u32) -> bool) -> Vec<Near> {
+    let Some((area, centre)) = f.world.get(mover).map(|o| (o.area, o.position)) else {
         return Vec::new();
     };
     if !view(f.world, mover, mover) {
         return Vec::new();
     }
     let reach = crate::combat::attack::per_space(f, mover) + NEAR_PAD;
-    f.world
-        .ids()
+    crate::combat::perception::creatures_near(f.world, area, centre, reach)
         .into_iter()
         .filter(|&id| id != mover)
         .filter_map(|id| {
             let o = f.world.get(id)?;
-            if o.kind != ObjectType::Creature
-                || o.area != area
-                || !o.active
-                || f.world.creature_dead(id)
-                || o.locals
-                    .ints
-                    .get(crate::effects::death::SPAWN_DEAD)
-                    .is_some_and(|d| *d >= 1)
+            if o.locals
+                .ints
+                .get(crate::effects::death::SPAWN_DEAD)
+                .is_some_and(|d| *d >= 1)
                 || !view(f.world, mover, id)
             {
                 return None;
             }
-            let at_b = o.position;
-            (dot(sub(at_b, at), sub(at_b, at)).sqrt() <= reach).then(|| Near {
+            Some(Near {
                 id,
-                at: at_b,
+                at: o.position,
                 radius: radius(f, id),
             })
         })
@@ -456,7 +452,7 @@ pub fn step(
         return Verdict::Clear;
     }
     let probe = probe(at, delta);
-    let near = near(f, mover, at, view);
+    let near = near(f, mover, view);
     let list = in_the_way(at, radius(f, mover), probe, &near);
     if fighting {
         react(f.world, blocked, mover, &list);
@@ -490,7 +486,7 @@ pub fn drive(
         return;
     }
     let probe = probe(at, direction);
-    let near = near(f, mover, at, view);
+    let near = near(f, mover, view);
     let list = in_the_way(at, radius(f, mover), probe, &near);
     judge(f, mover, at, probe, &list, false, in_combat);
 }
@@ -498,6 +494,7 @@ pub fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::ObjectType;
 
     fn disc(id: u32, at: [f32; 3], radius: f32) -> Near {
         Near { id, at, radius }
@@ -821,17 +818,15 @@ mod tests {
             .ints
             .insert(crate::effects::death::SPAWN_DEAD.into(), 1);
         let hidden = creature(&mut world, [-0.5, 0.0, 0.0]);
+        crate::combat::perception::rebuild_creature_trees(&mut world, &|_, _, o| o != hidden);
         let f = Functions::new(&mut world);
         // Within PerSpace (0.35 without data) + 1.0, inclusive of 1.0 here; not the far one, the placed-dead one or one
         // in a room not seen.
-        let ids: Vec<u32> = near(&f, a, [0.0; 3], &|_, _, o| o != hidden)
-            .iter()
-            .map(|n| n.id)
-            .collect();
+        let ids: Vec<u32> = near(&f, a, &|_, _, o| o != hidden).iter().map(|n| n.id).collect();
         assert_eq!(ids, vec![b]);
         let _ = far;
         // A walker in no room has none.
-        assert!(near(&f, a, [0.0; 3], &|_, w, o| w != o).is_empty());
+        assert!(near(&f, a, &|_, w, o| w != o).is_empty());
     }
 
     #[test]

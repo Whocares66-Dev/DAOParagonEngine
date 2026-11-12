@@ -1239,7 +1239,7 @@ mod tests {
                 args: 2,
             });
             ops.push(Op::Const(Value::String(format!("i{i}").into())));
-            ops.push(Op::Const(Value::Object(0)));
+            ops.push(Op::SelfObject);
             ops.push(Op::Action {
                 command: SET_LOCAL_INT,
                 args: 3,
@@ -1254,7 +1254,7 @@ mod tests {
                 args: 2,
             });
             ops.push(Op::Const(Value::String(format!("o{i}").into())));
-            ops.push(Op::Const(Value::Object(0)));
+            ops.push(Op::SelfObject);
             ops.push(Op::Action {
                 command: SET_LOCAL_OBJECT,
                 args: 3,
@@ -1269,7 +1269,7 @@ mod tests {
     fn answer(result: i32) -> Vec<Op> {
         vec![
             Op::Const(Value::Int(result)),
-            Op::Const(Value::Object(0)),
+            Op::SelfObject,
             Op::Action {
                 command: SET_COMMAND_RESULT,
                 args: 2,
@@ -2106,7 +2106,7 @@ mod item_tests {
                 args: 2,
             });
             ops.push(Op::Const(Value::String(format!("o{i}").into())));
-            ops.push(Op::Const(Value::Object(0)));
+            ops.push(Op::SelfObject);
             ops.push(Op::Action {
                 command: SET_LOCAL_OBJECT,
                 args: 3,

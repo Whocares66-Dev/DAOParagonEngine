@@ -1237,13 +1237,14 @@ pub fn set_is_statue(world: &mut crate::world::World, o: u32, statue: bool) {
 
 /// `CCCreature::GetMinimapFlags` (0x006A4270), the word the map movies draw a creature's dot by: 1 the hostile byte (+0x4E8), 2 in
 /// the party (+0x4F8, which the creature's update sets from `CCParty::IsInParty`, 0x006BD4D0), 4 shown as an ally on the map
-/// (+0xCB4, ShowAsAllyOnMap), 8 the controlled creature itself (`CClientExoApp::GetControlledCreatureId`). `hostile` is the
-/// byte +0x4E8 as the caller reads it (INFERRED: its writer is not read, the app takes it as hostility to the controlled
-/// creature, as the cursor's does). `0` for a creature that is not there.
-pub fn minimap_flags(world: &crate::world::World, creature: u32, controlled: u32, hostile: bool) -> i32 {
+/// (+0xCB4, ShowAsAllyOnMap), 8 the controlled creature itself (`CClientExoApp::GetControlledCreatureId`). The hostile byte
+/// +0x4E8 is the cached IsHostile, which `CCCreature::OnGroupChanged` (0x006B8250) writes as `GetGroupHostility(party+0x1E4, group+0x3C0) == 1`
+/// ([`crate::combat::perception::cache_hostility`]; party+0x1E4 is the party's group, [`crate::party::PARTY_GROUP`]), not the hostility to
+/// the controlled creature. `0` for a creature that is not there.
+pub fn get_minimap_flags(world: &crate::world::World, creature: u32, controlled: u32) -> i32 {
     let Some(o) = world.get(creature) else { return 0 };
     let ally = o.state.get("show_as_ally_on_map").is_some_and(|v| *v != 0);
-    i32::from(hostile)
+    i32::from(crate::interface::explore_actions::is_hostile(world, creature))
         | (i32::from(crate::party::in_party(world, creature)) << 1)
         | (i32::from(ally) << 2)
         | (i32::from(creature == controlled) << 3)
@@ -1739,11 +1740,19 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let other = w.add(ObjectType::Creature, "o", "o", w.module(), [0.0; 3]);
-        assert_eq!(super::minimap_flags(&w, hero, hero, false), 2 | 8);
-        assert_eq!(super::minimap_flags(&w, other, hero, true), 1);
+        assert_eq!(super::get_minimap_flags(&w, hero, hero), 2 | 8);
+        w.get_mut(other)
+            .unwrap()
+            .state
+            .insert(crate::combat::perception::IS_HOSTILE, 1);
+        assert_eq!(super::get_minimap_flags(&w, other, hero), 1);
         w.get_mut(other).unwrap().state.insert("show_as_ally_on_map", 1);
-        assert_eq!(super::minimap_flags(&w, other, hero, false), 4);
-        assert_eq!(super::minimap_flags(&w, 99_999, hero, true), 0);
+        w.get_mut(other)
+            .unwrap()
+            .state
+            .insert(crate::combat::perception::IS_HOSTILE, 0);
+        assert_eq!(super::get_minimap_flags(&w, other, hero), 4);
+        assert_eq!(super::get_minimap_flags(&w, 99_999, hero), 0);
     }
 
     /// `CCCreature::OnItemRemoved` (0x006A2FA0): only the active party's members, and holders that are no creature, are told of

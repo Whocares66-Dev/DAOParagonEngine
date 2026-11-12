@@ -209,9 +209,6 @@ fn update_shared_map_creatures(
         if o.kind != paragon_core::ObjectType::Creature || Some(o.area) != area {
             continue;
         }
-        let in_party = members.contains(&id);
-        // +0x4E8 of the creature, its hostility to the controlled creature (as glow.rs and the cursor take it).
-        let hostile = !in_party && paragon_core::hostile_to(w, id, controlled);
         let at = update_map_icon_position(
             shown.entry(id).or_default(),
             (o.position[0], o.position[1]),
@@ -220,7 +217,8 @@ fn update_shared_map_creatures(
         );
         let (x, y) = map.world_to_map_position(at.0, at.1);
         // `GetMinimapFlags` (0x006A4270): hostile, in the party, shown as an ally (ShowAsAllyOnMap), the controlled one.
-        let base = paragon_core::minimap_flags(w, id, controlled, hostile);
+        // CALL 0x00611201 in 0x00610D50 (`UpdateSharedMapCreatures`).
+        let base = paragon_core::get_minimap_flags(w, id, controlled);
         // The full map has no rim (radius 0): everything is inside.
         let ((fx, fy, fh), _) = clamp_to_map_radius((x, y), (px, py), scale, 0.0);
         b.ids.push(id as i32);

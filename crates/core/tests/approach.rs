@@ -3,6 +3,8 @@
 //! the walk: arrival in the band with a sight, the sight given up at both personal spaces, the standing counter, the timeout.
 //! The walker here is moved by the test along a straight line, as the movement controller would along its path.
 
+mod common;
+
 use paragon_core::Stall;
 use paragon_core::approach::{Approach, Ranged};
 use paragon_core::movement::{advance_along_path, grown_path_next};
@@ -158,4 +160,69 @@ fn get_transition_clip_id_names_the_playing_stop_clip_for_the_travel_queries() {
     // Switched off.
     assert_eq!(get_transition_clip_id(false, false, false, ANIM_MODE_STOP, 7, 4), 0);
     assert_eq!(get_transition_clip_id(true, true, false, ANIM_MODE_STOP, 7, 4), 0);
+}
+
+/// The tests of the combat state (`MoveUpdate` 0x007A9130's run, 0x007A9397: the first dword non-zero; its standing limit,
+/// 0x007A9818-0x007A9829: that and the byte +0xCFC; `IsInCombat` 0x006A2580, `GetMovementMode` 0x00745250: the dword equal to 1).
+#[test]
+fn the_combat_state_is_tested_as_each_exe_function_tests_it() {
+    use paragon_core::approach::{fighting, is_in_combat, quick_stall};
+    let (mut w, area) = common::world();
+    let c = common::creature(&mut w, area, 1, [0.0; 3]);
+    assert!(!fighting(&w, c) && !is_in_combat(&w, c) && !quick_stall(&w, c));
+    // A state other than 1 (a combat state of 2) is set for the run and the limit, and no `IsInCombat`.
+    w.get_mut(c).unwrap().state.insert("combat_state", 2);
+    assert!(fighting(&w, c));
+    assert!(!is_in_combat(&w, c));
+    assert!(
+        quick_stall(&w, c),
+        "before the host has said, every creature is flagged"
+    );
+    w.get_mut(c).unwrap().state.insert("combat_state", 1);
+    assert!(is_in_combat(&w, c));
+    // The limit needs the byte +0xCFC as well: a creature the host did not flag has the doubled limit.
+    w.slice.set_flagged([]);
+    assert!(fighting(&w, c) && !quick_stall(&w, c));
+    w.slice.set_flagged([c]);
+    assert!(quick_stall(&w, c));
+}
+
+/// `CCPlaceable::InMeleeReach` (0x0074D0A0) as slot 33's arrival of a use: not for a door (+0x638 is 1, 0x007AA893), whose walk
+/// ends by the band alone; for any other placeable the walker within 1.0 of its centre, or no farther than the spot, has arrived.
+#[test]
+fn a_use_arrives_by_in_melee_reach_unless_the_placeable_is_a_door() {
+    use paragon_core::ObjectType;
+    use paragon_core::approach::{reach_asked, use_arrived};
+    let (mut w, area) = common::world();
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", area, [0.0, 0.0, 0.0]);
+    assert!(use_arrived(&w, chest, [0.5, 0.0, 0.0], [3.0, 0.0, 0.0]));
+    assert!(!use_arrived(&w, chest, [2.0, 0.0, 0.0], [1.5, 0.0, 0.0]));
+    assert!(use_arrived(&w, chest, [1.5, 0.0, 0.0], [2.0, 0.0, 0.0]));
+    // In 3-D: a walker 2 m above is no nearer than the spot on the ground at 1.5.
+    assert!(!use_arrived(&w, chest, [0.0, 0.0, 2.0], [1.5, 0.0, 0.0]));
+    assert!(reach_asked(&w, true, chest));
+    w.get_mut(chest).unwrap().state.insert("base_type", 1);
+    assert!(!use_arrived(&w, chest, [0.5, 0.0, 0.0], [3.0, 0.0, 0.0]));
+    assert!(!reach_asked(&w, true, chest));
+    assert!(reach_asked(&w, false, chest), "the first run always asks");
+}
+
+/// `CCArea::ObjectsNearCreature` (0x0073F0E0): the creatures come in the area's k-d tree's walk order (`SpatialQueryNode`
+/// 0x00685B50 over `BuildCreatureTreeNode` 0x00685D20's tree), nearer side of each branch first, not by id.
+#[test]
+fn creatures_in_the_way_come_in_the_trees_walk_order() {
+    let (mut w, area) = common::world();
+    let west = common::creature(&mut w, area, 1, [-0.9, 0.0, 0.0]);
+    let me = common::creature(&mut w, area, 1, [0.0, 0.0, 0.0]);
+    let east = common::creature(&mut w, area, 1, [0.9, 0.0, 0.0]);
+    for c in [west, me, east] {
+        w.get_mut(c).unwrap().active = true;
+    }
+    let see = |_: &paragon_core::World, _: u32, _: u32| true;
+    paragon_core::rebuild_creature_trees(&mut w, &see);
+    let f = paragon_core::Functions::new(&mut w);
+    // The root splits x at -0.9 (the left tail), the query centre is past it: the right side first, whose y split puts the
+    // centre's own leaf, then the east one; the west leaf last. By id it would be west, east.
+    let order: Vec<u32> = paragon_core::in_way::near(&f, me, &see).iter().map(|n| n.id).collect();
+    assert_eq!(order, vec![east, west]);
 }

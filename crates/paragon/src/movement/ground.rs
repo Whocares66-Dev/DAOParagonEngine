@@ -1112,11 +1112,11 @@ pub(crate) fn model_shapes(install: &Index, model: &str) -> Option<(Vec<u8>, Vec
 }
 
 /// A placeable's `placeable_types.BaseType`, the byte the exe keeps at +0x638.
-fn base_type(install: &Index, appearance: i32) -> Option<i32> {
+pub(crate) fn base_type(install: &Index, appearance: i32) -> Option<i32> {
     install
         .table_number("placeable_types.gda", appearance, "BaseType")
         .ok()
-        .map(|b| b as i32)
+        .map(|b| i32::from(b as u8)) // the byte +0x638 keeps (`GetPlaceableBaseType` 0x0065EFC0)
 }
 
 /// `CCPlaceable::BlocksSight` (a test of the byte at +0x638, `placeable_types.BaseType`): base type 1 (door) or 8.

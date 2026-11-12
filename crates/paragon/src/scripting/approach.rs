@@ -7,7 +7,7 @@
 //!
 //! The state and its rules are paragon-core's (`paragon_core::approach`); this is the step over the walker and the walk grid.
 
-use super::attack::fighting;
+use super::attack::{fighting, is_in_combat, quick_stall};
 use super::move_update::clamp_range;
 use super::performer::runs;
 use super::route::{PathAnswer, mover_of, request_path};
@@ -342,7 +342,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
     if let Some(next) = cx.walker.path.get(cx.walker.next).copied() {
         let data = crate::scripting::install_data::InstallData::new(cx.install, None);
         let at = [cx.here.x, cx.here.y, cx.z];
-        let fight = fighting(cx.world, cx.object);
+        let fight = is_in_combat(cx.world, cx.object);
         let mut f = paragon_core::Functions::new(cx.world);
         f.data = Some(&data);
         let verdict = paragon_core::in_way::step(
@@ -353,7 +353,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
             false,
             fight,
             cx.blocked,
-            &|w, o| fighting(w, o),
+            &|w, o| is_in_combat(w, o),
             cx.view,
         );
         if verdict == paragon_core::in_way::Verdict::Blocked {
@@ -364,7 +364,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
     if approach.stall.stood(
         cx.here.to_array(),
         cx.ms,
-        fighting(cx.world, cx.object),
+        quick_stall(cx.world, cx.object),
         paragon_core::ai_level(cx.world, cx.object),
     ) {
         return Walk::Ended(-4);

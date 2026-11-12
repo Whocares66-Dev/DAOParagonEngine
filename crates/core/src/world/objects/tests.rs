@@ -42,7 +42,12 @@ fn float(f: f32) -> Op {
 }
 
 fn object(o: u32) -> Op {
-    Op::Const(Value::Object(o))
+    // 0 is the script's OBJECT_SELF (the decoder makes it `Op::SelfObject`).
+    if o == 0 {
+        Op::SelfObject
+    } else {
+        Op::Const(Value::Object(o))
+    }
 }
 
 /// Runs the instructions for `caller` and gives what they left on the stack.

@@ -520,6 +520,10 @@ impl paragon_core::Data for InstallData<'_> {
         };
         let appearance = appearance.map_or(0, |v| v as i32);
         let mut state = t.state;
+        // A placeable's BaseType, kept at its template's load in the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0).
+        if !creature && let Some(base) = crate::movement::ground::base_type(self.install, appearance) {
+            state.push(("base_type", base));
+        }
         if creature && appearance > 0 {
             state.extend(body_states(self.install, appearance));
         }

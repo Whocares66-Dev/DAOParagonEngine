@@ -48,13 +48,13 @@ fn inventory_size_kept_and_items_none() {
                 args: 1,
             },
             Op::Const(Value::String(Arc::from("x"))),
-            Op::Const(Value::Object(0)),
+            Op::SelfObject,
             Op::Action {
                 command: COUNT_ITEMS_BY_TAG,
                 args: 2,
             },
             Op::Const(Value::String(Arc::from("x"))),
-            Op::Const(Value::Object(0)),
+            Op::SelfObject,
             Op::Action {
                 command: GET_ITEM_POSSESSED_BY,
                 args: 2,

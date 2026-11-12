@@ -111,8 +111,8 @@ pub fn interactive(o: &Object) -> bool {
 /// the use itself, once sub-action 21 has checked it against the state's: `carry_out::use_object`) is the one the placeable's
 /// state controller offers for its state (the app reads it from the install). The caller has checked [`interactive`].
 pub fn use_order(f: &mut Functions<'_>, object: u32, user: u32, action: i32) {
-    // Only -1 skips the order (`007f6578 CMP EBP,-0x1 / JZ 0x007f666e`; the message handler, 0x0070BC83, tests nothing before it): the
-    // script world's OBJECT_INVALID (0x7F000000) is an id like any other here, and goes on to the attack or the use.
+    // Only -1 skips the order (`007f6578 CMP EBP,-0x1 / JZ 0x007f666e`; the message handler, 0x0070BC83, tests nothing before it):
+    // OBJECT_INVALID is -1, so it is skipped.
     if object == u32::MAX {
         return;
     }
@@ -255,7 +255,8 @@ mod tests {
         assert!(world.get(door).unwrap().commands.is_empty());
     }
 
-    /// `Orders::UseObject` 0x007F6550 (0x007F6578 `CMP EBP,-0x1`): only -1 is no object; 0x7F000000 is queued as any id.
+    /// `Orders::UseObject` 0x007F6550 (0x007F6578 `CMP EBP,-0x1`): only -1 is no object, which OBJECT_INVALID is; any other id is
+    /// queued.
     #[test]
     fn use_order_0x007f6550_skips_only_minus_one() {
         let mut world = World::default();
@@ -263,10 +264,9 @@ mod tests {
         let mut f = Functions::new(&mut world);
         f.data = Some(&crate::commands::queue::CommandsGda);
         use_order(&mut f, crate::vm::value::OBJECT_INVALID, user, 0);
+        assert!(f.world.get(user).unwrap().commands.is_empty());
+        use_order(&mut f, 0x7F00_0000, user, 0);
         let commands = &world.get(user).unwrap().commands;
-        assert_eq!(
-            commands.back().map(|c| c.objects.clone()),
-            Some(vec![crate::vm::value::OBJECT_INVALID])
-        );
+        assert_eq!(commands.back().map(|c| c.objects.clone()), Some(vec![0x7F00_0000]));
     }
 }
