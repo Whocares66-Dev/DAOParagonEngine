@@ -1061,7 +1061,8 @@ fn a_request_made_in_a_cutscene_waits_for_its_end() {
 }
 
 /// `GameModeLoadingState::Begin` (0x006C50B0) returns at once where the active byte is set (0x006C50B9): a begin during a load
-/// keeps the flags the load has set.
+/// keeps the flags the load has set. The interruptible byte is the mode's, not Begin's: the forced request the begin files takes
+/// the mode through `SwitchMode` (0x00641D30) again, and the loading mode's enter clears it (0x006C5966).
 #[test]
 fn game_mode_loading_state_begin_keeps_the_fields_of_a_load_under_way() {
     /// Fixture: a load's request kind.
@@ -1071,9 +1072,8 @@ fn game_mode_loading_state_begin_keeps_the_fields_of_a_load_under_way() {
     world.interface.loading.interruptible = true;
     world.interface.loading.update_lod = true;
     world.begin_loading(FIXTURE_KIND);
-    assert!(
-        world.interface.loading.active && world.interface.loading.interruptible && world.interface.loading.update_lod
-    );
+    assert!(world.interface.loading.active && world.interface.loading.update_lod);
+    assert!(!world.interface.loading.interruptible);
 }
 
 /// `GameModeController::TakeRequest` (0x00640C60) with the loading mode current: it takes a request only when slot 11 (`IsFinished`
