@@ -941,7 +941,8 @@ impl Functions<'_> {
                 // The wrapper asks the module first (`CCModule::GetModule` null at 0x0065F6F9: the call skipped, the
                 // answer 0); a world always has one, so only a module object gone answers so.
                 let known = self.world.get(self.world.module()).is_some() && self.world.module_has_area(&area); // ForScript_DoAreaTransition called at 0x0065F70D
-                let ok = !area.is_empty() && known;
+                // The tag is looked up as given, an empty one too (0x00600AA3): no test of it before.
+                let ok = known;
                 if ok {
                     self.world.area_transition = Some((area.to_string(), waypoint.to_string()));
                     // ArrivalPoint+0x7C from the command's +0x8 (0x0065F6A7).

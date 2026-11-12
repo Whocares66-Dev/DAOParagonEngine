@@ -57,23 +57,36 @@ impl Candidate {
     }
 }
 
-/// `AreaObjectsIterator::CollectCandidates` (0x007C5430): the objects the rules may offer are the ones of the controlled
-/// creature's area (its object-id vector, area+0x690), none where nobody is controlled (0x007C5440) or the creature is in no
-/// area (0x007C544F). An id that resolves to no object is skipped (0x007C54B3). The vector's order is the order the objects
-/// joined the area; here ids ascending, which the sort by screen x shows only for objects at one x, as a tie.
-pub fn collect_candidates(world: &crate::World) -> Vec<u32> {
-    let Some(area) = world
-        .get(crate::party::controlled(world))
-        .map(|c| c.area)
-        .filter(|&a| world.get(a).is_some_and(|o| o.kind == crate::world::ObjectType::Area))
-    else {
-        return Vec::new();
-    };
-    world
-        .ids()
-        .into_iter()
-        .filter(|&id| world.get(id).is_some_and(|o| o.area == area && id != area))
-        .collect()
+/// `AreaObjectsIterator` (0x007C5430): the objects of the controlled creature's area, which the rules may offer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AreaObjectsIterator {
+    /// The area of the controlled creature (`CClientExoApp::GetControlledCreatureArea` 0x005D6B30); none where nobody is
+    /// controlled (0x007C5440) or the creature is in no area (0x007C544F).
+    area: Option<u32>,
+}
+
+impl AreaObjectsIterator {
+    /// The iterator over the controlled creature's area.
+    pub fn new(world: &crate::World) -> Self {
+        let area = world
+            .get(crate::party::controlled(world)) // GetControlledCreature called at 0x007C5439
+            .map(|c| c.area)
+            .filter(|&a| world.get(a).is_some_and(|o| o.kind == crate::world::ObjectType::Area));
+        Self { area }
+    }
+
+    /// `AreaObjectsIterator::CollectCandidates` (0x007C5430): the ids of the objects of that area (its object-id vector,
+    /// area+0x690); none where there is no area. An id that resolves to no object is skipped (0x007C54B3). The vector's
+    /// order is the order the objects joined the area; here ids ascending, which the sort by screen x shows only for
+    /// objects at one x, as a tie.
+    pub fn collect_candidates(&self, world: &crate::World) -> Vec<u32> {
+        let Some(area) = self.area else { return Vec::new() };
+        world
+            .ids()
+            .into_iter()
+            .filter(|&id| world.get(id).is_some_and(|o| o.area == area && id != area))
+            .collect()
+    }
 }
 
 /// `TargetIterator::StepSortedTarget` over the candidates the rule accepts: the id `step` (+1 next, -1 previous) from
@@ -121,9 +134,12 @@ mod tests {
         let hero = w.hero();
         let here = w.add(ObjectType::Creature, "h", "h", a, [0.0; 3]);
         let there = w.add(ObjectType::Creature, "t", "t", b, [0.0; 3]);
-        assert!(collect_candidates(&w).is_empty(), "the hero is in no area");
+        assert!(
+            AreaObjectsIterator::new(&w).collect_candidates(&w).is_empty(),
+            "the hero is in no area"
+        );
         w.get_mut(hero).unwrap().area = a;
-        let ids = collect_candidates(&w);
+        let ids = AreaObjectsIterator::new(&w).collect_candidates(&w);
         assert!(ids.contains(&here) && ids.contains(&hero) && !ids.contains(&there));
     }
 

@@ -66,3 +66,19 @@ fn perform_use_object_0x0070bc60_forwards_an_object_that_is_not_in_the_world() {
     perform_use_object(&mut Functions::new(&mut w), user, u32::MAX, 2);
     assert_eq!(w.get(user).unwrap().commands.len(), before);
 }
+
+/// AreaObjectsIterator::CollectCandidates 0x007C5430 (0x007C5440, 0x007C5456): with no controlled creature in an area nothing
+/// is collected; with one, only the objects of its area.
+#[test]
+fn area_objects_iterator_collect_candidates_0x007c5430_takes_only_the_controlled_creatures_area() {
+    use paragon_core::{AreaObjectsIterator, ObjectType, World, set_selection};
+    let mut w = World::default();
+    let here = w.add(ObjectType::Area, "here", "here", w.module(), [0.0; 3]);
+    let there = w.add(ObjectType::Area, "there", "there", w.module(), [0.0; 3]);
+    let near = w.add(ObjectType::Creature, "near", "near", here, [0.0; 3]);
+    let far = w.add(ObjectType::Creature, "far", "far", there, [0.0; 3]);
+    assert!(AreaObjectsIterator::new(&w).collect_candidates(&w).is_empty());
+    set_selection(&mut w, near, false);
+    let got = AreaObjectsIterator::new(&w).collect_candidates(&w);
+    assert!(got.contains(&near) && !got.contains(&far));
+}
