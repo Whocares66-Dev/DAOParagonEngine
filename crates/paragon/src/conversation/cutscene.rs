@@ -4356,10 +4356,12 @@ mod tests {
             ..default()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        /// Fixture: the stage place `irving1`'s position.
+        const IRVING_PLACE: [f32; 3] = [5.0, 0.0, 0.0];
         playing.stage_file = Some(daolib_sys::Stage {
             places: vec![daolib_sys::StagePlace {
                 tag: "irving1".into(),
-                position: [5.0, 0.0, 0.0],
+                position: IRVING_PLACE,
                 orientation: [0.0, 0.0, 0.0, 1.0],
                 default_camera: String::new(),
             }],
@@ -5412,10 +5414,12 @@ mod tests {
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         // The jump's place is the stage file's (`ActionJumpToPlace::Update` 0x007DC720: without a file the constructor's
         // origin stands, 0x007DC580).
+        /// Fixture: the stage place `spot`'s position.
+        const SPOT: [f32; 3] = [7.0, 8.0, 9.0];
         playing.stage_file = Some(daolib_sys::Stage {
             places: vec![daolib_sys::StagePlace {
                 tag: "spot".into(),
-                position: [7.0, 8.0, 9.0],
+                position: SPOT,
                 orientation: [0.0, 0.0, 0.0, 1.0],
                 default_camera: String::new(),
             }],
