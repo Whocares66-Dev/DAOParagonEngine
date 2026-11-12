@@ -331,14 +331,25 @@ fn apply(
     // re-based to the creature's place.
     let requests = std::mem::take(&mut script.bypass_change_detection().0.sync_requests);
     for (entity, mut motion, mut transform, walker, object, gate) in &mut moved {
+        let mut reset = false;
         if let Some(o) = object {
             for request in requests.iter() {
                 match request {
                     SyncRequest::ClearRootMotionFlags(id) if *id == o.0 => motion.clear_flags(),
                     SyncRequest::RebaseRootMotion(id) if *id == o.0 => motion.rebase(transform.translation),
+                    // `ResetRootMotion` (0x006A2150 -> `RootMotion::Reset` 0x00A65CF0): a clip held is let go with the clock,
+                    // the end time and the flags, and a root motion with none runs nothing (`RootHold::runs`), so the
+                    // component goes; with no clip held (a lunge) the reset does nothing.
+                    SyncRequest::ResetRootMotion(id) if *id == o.0 && motion.is_root_motion_clip_held() => {
+                        commands.entity(entity).remove::<RootMotion>();
+                        reset = true;
+                    }
                     _ => {}
                 }
             }
+        }
+        if reset {
+            continue;
         }
         // `ApplyRootMotion` (0x006A3150) steps by the dt its caller `CCCreature::UpdateMovement` (0x006BB890, slot 0x110 of
         // `RefreshIsInParty` 0x006BD4D0) was given: the creature's own, after `ThrottleUpdate` (0x006A5200). A throttled frame

@@ -445,6 +445,8 @@ pub(crate) fn look_at(
             continue;
         }
         // The current animation's row, followed every frame; ResumeLookAt reads it (0x006A0040).
+        // A creature with no performer has no animation object (`GetAnimation`, slot 0x60, null at 0x006A0050).
+        let animated = performers.get(entity).is_ok();
         let (row, combat) = performers.get_mut(entity).ok().map_or((None, false), |(mut p, t)| {
             (p.current_row(t.main()), p.clips.combat_trees())
         });
@@ -543,6 +545,8 @@ pub(crate) fn look_at(
             look.on = true;
             resume = true;
         }
+        // No animation object: `ResumeLookAt` returns with the look-at as it is (the jump at 0x006A0050).
+        resume &= animated;
         if resume && let (Some(install), Some(row)) = (install.as_deref(), row) {
             if crate::scripting::performer::disables_look_at(&install.0, row) {
                 look.on = false;

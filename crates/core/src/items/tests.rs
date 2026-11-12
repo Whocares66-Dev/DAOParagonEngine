@@ -283,6 +283,15 @@ impl Data for Tables {
     fn m2da_string(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<String> {
         self.strings.get(&(table, column.to_ascii_lowercase(), row)).cloned()
     }
+    /// A variation worksheet exists where one of its cells was given; the equipment layout is read as absent.
+    fn m2da_rows(&self, table: i32, _file: &str) -> Option<i32> {
+        let count = self
+            .ints
+            .keys()
+            .filter(|k| k.0 == table && k.1 == "defaultammovariation")
+            .count();
+        (count > 0).then_some(count as i32)
+    }
     fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
         self.items.get(resref).cloned()
     }
@@ -1584,6 +1593,62 @@ fn made_ammunition_takes_its_variation_from_the_launchers_row() {
         let ammo = *w.get(c).unwrap().equipped.get(&SLOT_RANGEDAMMO).unwrap();
         assert_eq!(w.get(ammo).unwrap().item.as_ref().unwrap().variation, want);
     }
+}
+
+/// MakeAmmunition (0x006A0750): a worksheet that names no table leaves the made item's variation as it was made (the jump at
+/// 0x006A088D), not 1.
+#[test]
+fn made_ammunition_keeps_its_variation_where_the_worksheet_names_no_table() {
+    let mut data = Tables::new();
+    /// Fixture: a worksheet id no table has.
+    const MISSING_TABLE: i32 = 4242;
+    /// Fixture: the shortbow's base item row.
+    const SHORTBOW: i32 = 19;
+    /// Fixture: the arrows' base item row, the shortbow's `Ammo`.
+    const ARROWS: i32 = 27;
+    data.ints
+        .insert((BITM_BASE, "variation_worksheet".to_owned(), SHORTBOW), MISSING_TABLE);
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+    let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let bow = w.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, [0.0; 3]);
+    w.get_mut(bow).unwrap().item = Some(ItemData::of(&ItemTemplate {
+        base_item: SHORTBOW,
+        stack: 1,
+        ..ItemTemplate::default()
+    }));
+    assert!(equip_in_set(&mut w, &data, c, bow, 0));
+    let ammo = *w.get(c).unwrap().equipped.get(&SLOT_RANGEDAMMO).unwrap();
+    let made = w.get(ammo).unwrap().item.as_ref().unwrap().variation;
+    let fresh = ItemData::of(&ItemTemplate {
+        base_item: ARROWS,
+        stack: 1,
+        ..ItemTemplate::default()
+    });
+    assert_eq!(made, fresh.variation);
+}
+
+/// `MoveItemTo` (0x00762990): a destination that is no object refuses the move before the flags' bypass of `CanAdd` (the jump
+/// at 0x00762A20): the item stays where it is.
+#[test]
+fn move_item_to_0x00762990_refuses_a_missing_destination_under_the_no_limit_flags() {
+    /// Fixture: the longsword's base item row.
+    const LONGSWORD: i32 = 2;
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let sword = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, [0.0; 3]);
+    w.get_mut(sword).unwrap().item = Some(ItemData::of(&ItemTemplate {
+        base_item: LONGSWORD,
+        stack: 1,
+        ..ItemTemplate::default()
+    }));
+    assert!(equip_in_set(&mut w, &data, c, sword, 0));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(!f.with_flags(NO_CAN_ADD, |f| f.move_into(sword, OBJECT_INVALID)));
+    assert!(!f.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(sword, OBJECT_INVALID)));
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&sword));
 }
 
 /// MakeAmmunition (0x006A0750) makes nothing under the global flag 0x200 (0x006A0795), the flag a weapon-set switch holds:

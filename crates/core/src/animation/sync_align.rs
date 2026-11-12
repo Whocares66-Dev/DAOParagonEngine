@@ -289,6 +289,10 @@ pub enum SyncRequest {
     /// `RootMotion::Rebase` (0x00A661E0) with the creature's place and orientation (0x007C1690, a negative rate): the clip held
     /// is re-based so its place now is the creature's.
     RebaseRootMotion(u32),
+    /// `CCCreature::ResetRootMotion` (0x006A2150, `RootMotion::Reset` 0x00A65CF0): the creature's root motion let go if it holds a
+    /// clip, with its clock, end time and flags; the host does nothing for a creature that holds none. Asked by `RemoveFromArea`
+    /// (CALL 0x006B6F52).
+    ResetRootMotion(u32),
 }
 
 /// `ScriptBackend::ForScript_StringToFloat` (0x004C09D0): the CRT's wide string to double (0x008E84B5, called at 0x004C09FA) of the

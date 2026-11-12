@@ -32,8 +32,10 @@
 //! - The abilities offered: the creature's talents, spells and skills, each in the order given
 //!   (`paragon_core::Abilities::talents_spells_skills`, as 0x007AED50 walks 0x007199D0's vectors).
 //!
-//! Not done (each an issue): the items (`ListTacticItems` answers none: the items' abilities are not offered, and so no
-//! Use Item action), the save-preset dialog's custom names, the tutorial highlight.
+//! The items (`ListTacticItems` over `ListItems` 0x007AF6C0) are listed from the party's inventory
+//! (`Lists::items`), so a Use Item action is offered where one qualifies (0x007AFFC4).
+//!
+//! Not done (each an issue): the save-preset dialog's custom names, the tutorial highlight.
 
 use crate::ui::tree::Tree;
 use paragon_core::panels::tactics::{
@@ -242,7 +244,11 @@ fn shown_items(
             .read(&format!("{}.uti", e.item_resref))
             .ok()
             .and_then(|b| daolib_sys::Item::parse(&b).ok());
-        let base_item = live.and_then(|o| o.item.as_ref()).map(|i| i.base_item);
+        // The template's own BaseItem (0x00753402), the live item's only where no template is read.
+        let base_item = file
+            .as_ref()
+            .map(super::crafting::template_base_item)
+            .or_else(|| live.and_then(|o| o.item.as_ref()).map(|i| i.base_item));
         let base = |column: &str| base_item.and_then(|b| install.worksheet_cell(6, b, column).ok());
         let name = file
             .as_ref()
@@ -255,10 +261,7 @@ fn shown_items(
             .unwrap_or_else(|| e.item_tag.clone());
         let icon = file
             .as_ref()
-            .and_then(|g| g.text(daolib_sys::ItemText::Icon))
-            .map(|i| i.trim_end_matches(".dds").to_owned())
-            .filter(|i| !i.is_empty())
-            .or_else(|| base("DefaultIcon").and_then(|c| c.text().map(str::to_owned)))
+            .map(|g| super::crafting::template_icon(install, g))
             .unwrap_or_default();
         shown.insert(e.item_resref.to_ascii_lowercase(), (name, icon));
     }

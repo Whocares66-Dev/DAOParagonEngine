@@ -410,6 +410,11 @@ mod aoe {
         Functions::new(&mut w).set_location(owner, elsewhere, [0.0; 3], None);
         assert!(w.bark_clears.contains(&BarkClear::of(owner, true)));
         assert_eq!(w.path_clears, [owner]);
+        // CALL 0x006B6F52: `ResetRootMotion` (0x006A2150), the host's to carry out for the creature.
+        assert_eq!(
+            w.sync_requests,
+            [paragon_core::animation::sync_align::SyncRequest::ResetRootMotion(owner)]
+        );
         assert!(
             !w.get(inside).unwrap().creature.regions.contains(&aoe),
             "the creature inside the area of effect is taken off its list, with EXIT"

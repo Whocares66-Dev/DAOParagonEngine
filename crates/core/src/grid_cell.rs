@@ -8,5 +8,37 @@
 /// high corner of a box too (0x00A470C2: a box that ends just below the base still tests the first cells).
 pub fn cell_index(v: f32, base: f32, padding: f32, cell: f32) -> i32 {
     // The 0.5 is the double at 0x00AE70F8.
-    (((v - padding - base) / cell + 0.5).trunc() as i32).max(0)
+    let index = ((v - padding - base) / cell + 0.5).trunc();
+    // `_ftol2_sse` answers 0x80000000 for a value past the 32-bit range or NaN (the call at 0x00A49454), which the negative
+    // clamp (0x00A4945D-0x00A49463) turns into 0: a huge coordinate reads cell 0, not the last cell.
+    // The range is 0 up to 2^31 (`-(i32::MIN as f32)`), the first value `_ftol2_sse` (0x008E34F0) cannot truncate.
+    if (0.0..-(i32::MIN as f32)).contains(&index) {
+        index as i32
+    } else {
+        0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fixture: the side of a grid's cells, 0.5 m.
+    const CELL: f32 = 0.5;
+    /// Fixture: the grid's padding, half a cell.
+    const PADDING: f32 = 0.25;
+    /// Fixture: a coordinate far past the 32-bit range of cells.
+    const HUGE: f32 = 1.0e12;
+    /// Fixture: a coordinate 10 m from the base, which is cell 20 of 0.5 m.
+    const TEN_METRES: f32 = 10.0;
+    /// Fixture: the cell of [`TEN_METRES`].
+    const TEN_METRES_CELL: i32 = 20;
+
+    #[test]
+    fn column_of_point_0x00a49440_a_value_past_the_integer_range_reads_cell_0() {
+        assert_eq!(cell_index(HUGE, 0.0, PADDING, CELL), 0);
+        assert_eq!(cell_index(f32::INFINITY, 0.0, PADDING, CELL), 0);
+        assert_eq!(cell_index(f32::NAN, 0.0, PADDING, CELL), 0);
+        assert_eq!(cell_index(TEN_METRES, 0.0, PADDING, CELL), TEN_METRES_CELL);
+    }
 }

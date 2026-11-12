@@ -39,6 +39,52 @@ fn party_tactics_list_items_offers_the_items_whose_ability_fits_the_target() {
     );
 }
 
+/// `PartyTactics::ListCommands` (0x007AFE80): a command type of UseType 4 with UseItem is offered when the party holds an item
+/// that fits the target (the jump at 0x007AFFC4 into `ListItems`), not otherwise.
+#[test]
+fn party_tactics_list_commands_offers_use_item_where_the_party_has_one() {
+    /// Fixture: the Use Item command type's row id.
+    const USE_ITEM_COMMAND: i32 = 7;
+    /// Fixture: a target type row whose mask is the Self bit.
+    const SELF_TARGET: i32 = 1;
+    /// Fixture: the Self bit of a target mask and of an item ability's TargetType.
+    const SELF_BIT: i32 = 1;
+    /// Fixture: UseType 4, a command that uses an ability or an item.
+    const USE_TYPE_ABILITY: i32 = 4;
+    /// Fixture: an item whose ability shows in tactics for Self (`columns`).
+    const FITTING_ITEM: (u32, i32) = (10, 5);
+    /// Fixture: an item whose ability does not show in tactics (`columns`).
+    const HIDDEN_ITEM: (u32, i32) = (11, 6);
+    let mut tables = Tables::default();
+    tables.targets.push(paragon_core::panels::tactics::Row {
+        id: SELF_TARGET,
+        mask: SELF_BIT,
+        ..Default::default()
+    });
+    tables.commands.push(paragon_core::panels::tactics::Row {
+        id: USE_ITEM_COMMAND,
+        follower_ai: 1,
+        mask: SELF_BIT,
+        use_type: USE_TYPE_ABILITY,
+        use_item: true,
+        ..Default::default()
+    });
+    let ability = |a| columns(a);
+    let with = |items: &[(u32, i32)]| {
+        let lists = Lists {
+            ability: &ability,
+            tables: &tables,
+            members: &[],
+            pool: &[],
+            hero: 0,
+            party_items: items,
+        };
+        lists.actions(0, SELF_TARGET, 0)
+    };
+    assert_eq!(with(&[FITTING_ITEM]), [USE_ITEM_COMMAND]);
+    assert!(with(&[HIDDEN_ITEM]).is_empty());
+}
+
 /// `PartyTactics::IsCommandValid` (0x007B0040): a Use Item row (7) given an item (0x007B00FE) is valid when its param, not the
 /// item, is among the listed items' ids (0x007B012B); with item -1 it is not.
 #[test]

@@ -975,8 +975,9 @@ const ADD_COMMAND_FRONT: i32 = 1;
 /// (`CAmbientDialogManager::Clear(id, 0, 1)`, CALL 0x006B6E81), its movement path cleared (`MovementPath::Clear`, CALL
 /// 0x006B6E93), the hard `ClearAllCommands(1, 0)` (CALL 0x006B6EB6) where it has an area (slot 0xA0, 0x006B6EA6; the area's
 /// creature tree, rebuilt each frame by combat/perception.rs, is not kept), then its areas of effect
-/// ([`crate::combat::aoe::leave_areas_of_effect`]). The physics controller's destruction (0x0069EDC0) and the root motion's reset
-/// (0x006A2150) are the host's own (ledger). Whether a command was cleared.
+/// ([`crate::combat::aoe::leave_areas_of_effect`]), and its root motion reset (`ResetRootMotion` 0x006A2150, CALL 0x006B6F52: the
+/// host lets go the clip it holds). The physics controller's destruction (0x0069EDC0) is the host's own (ledger). Whether a command
+/// was cleared.
 pub(crate) fn remove_from_area(f: &mut Functions<'_>, creature: u32) -> bool {
     // CALL 0x006B6E81; `Clear` is idempotent, so a request already waiting for the same creature (its destructor's) is the same one.
     let clear = crate::conversation::BarkClear::of(creature, true);
@@ -990,5 +991,9 @@ pub(crate) fn remove_from_area(f: &mut Functions<'_>, creature: u32) -> bool {
         .is_some_and(|c| f.world.get(c.area).is_some_and(|a| a.kind == ObjectType::Area));
     let cleared = in_area && f.world.clear_all_commands_hard(creature); // CALL 0x006B6EB6
     crate::combat::aoe::leave_areas_of_effect(f, creature); // CALL 0x006B6ED2, the loop at 0x006B6EE0
+    // CALL 0x006B6F52: GetAnimation (0x006A2159) non-null, then `RootMotion::Reset`, which is a no-op with no clip held.
+    f.world
+        .sync_requests
+        .push(crate::animation::sync_align::SyncRequest::ResetRootMotion(creature));
     cleared
 }

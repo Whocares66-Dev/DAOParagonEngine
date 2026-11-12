@@ -433,11 +433,30 @@ fn disabled_places(data: &RingData, face: f32) -> Option<[bool; PLACES]> {
         return None;
     }
     let mut closed = [false; PLACES];
-    let first = ((data.start + face).rem_euclid(360.0) / STEP) as usize;
+    let first = (wrap_angle(data.start + face) / STEP) as usize;
     for k in 0..(span / STEP).ceil() as usize {
         closed[(first + k) % PLACES] = true;
     }
     Some(closed)
+}
+
+/// A full turn in degrees, the `MeleeRing::WrapAngle` range's top (the 360 passed to `Angle::Wrap`, CALL 0x007CAD3D).
+const FULL_TURN: f32 = 360.0;
+
+/// `MeleeRing::WrapAngle` (0x007CAD20) over `Angle::Wrap(v, 0, 360)` (CALL 0x007CAD3D): 360 is added while the angle is below 0 and
+/// taken off while it is above 360, so the range is closed, [0, 360]: an angle of 360, or a positive multiple of it, stays 360
+/// (not 0), which makes a full arc of 360 degrees a span of 360.
+pub(crate) fn wrap_angle(angle: f32) -> f32 {
+    if angle < 0.0 {
+        angle.rem_euclid(FULL_TURN)
+    } else if angle > FULL_TURN {
+        match angle % FULL_TURN {
+            0.0 => FULL_TURN,
+            rest => rest,
+        }
+    } else {
+        angle
+    }
 }
 
 /// The bearing of a creature's facing (clockwise from +Y, like the places), here from 0 to 360: `SignedAngleBetween`
@@ -1010,7 +1029,7 @@ pub fn sweep(world: &mut World) {
 /// `GetCreaturesInMeleeRing` (0x006712f0): the bodies standing on `owner`'s ring `ring` from `start` to `end` degrees **from the
 /// owner's facing** (the handler adds the signed angle between the owner's forward vector and +Y to both ends, then asks
 /// `MeleeRings::GetBodiesInArc` 0x007CC6E0, which answers nothing for a ring that does not exist). `MeleeRing::GetBodiesInArc`
-/// (0x007CC4F0) wraps both ends to [0, 360) (`WrapAngle` 0x007CAD20), takes `ceil(ArcLength / 9)` places (`ArcLength` 0x007CAD50: the
+/// (0x007CC4F0) wraps both ends to [0, 360] (`WrapAngle` 0x007CAD20, closed at 360), takes `ceil(ArcLength / 9)` places (`ArcLength` 0x007CAD50: the
 /// end less the start, 360 more where the end is below it, so equal ends are no place) from `floor(start / 9)` (`FloorToPlace`
 /// 0x007CAE30, `CeilToPlace` 0x007CAE80, `WrapPlaceIndex` 0x007CAFF0), and lists each place's perceived body (+0x0C, which
 /// [`refresh_bodies`] marks), each once. These are the creatures its owner perceives standing there, not those holding a place
@@ -1027,7 +1046,7 @@ pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostil
         return Vec::new();
     };
     let face = ring_facing(o);
-    let (start, end) = ((start + face).rem_euclid(360.0), (end + face).rem_euclid(360.0));
+    let (start, end) = (wrap_angle(start + face), wrap_angle(end + face));
     let span = if end < start { 360.0 - start + end } else { end - start };
     let first = (start / STEP).floor() as usize;
     let count = (span / STEP).ceil() as usize;
@@ -1049,6 +1068,21 @@ mod tests {
     use super::*;
     use crate::commands::CommandData;
     use crate::world::ObjectType;
+
+    /// Fixture: two full turns in degrees.
+    const TWO_TURNS: f32 = 720.0;
+    /// Fixture: a quarter turn in degrees.
+    const QUARTER: f32 = 90.0;
+
+    /// `WrapAngle` (0x007CAD20): the range is closed at 360, so 360 and its multiples stay 360 and 0 stays 0.
+    #[test]
+    fn wrap_angle_0x007cad20_keeps_360() {
+        assert_eq!(wrap_angle(FULL_TURN), FULL_TURN);
+        assert_eq!(wrap_angle(TWO_TURNS), FULL_TURN);
+        assert_eq!(wrap_angle(0.0), 0.0);
+        assert_eq!(wrap_angle(-QUARTER), FULL_TURN - QUARTER);
+        assert_eq!(wrap_angle(FULL_TURN + QUARTER), QUARTER);
+    }
 
     /// A creature in the hero's area, so at an AI level and updated (a ring's refresh is its owner's update's).
     fn creature(world: &mut World, at: [f32; 3]) -> u32 {

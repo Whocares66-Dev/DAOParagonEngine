@@ -251,6 +251,7 @@ impl Lists<'_> {
             .filter(|r| r.follower_ai != 0 && r.mask & mask != 0)
             .filter(|r| match r.use_type {
                 0 => true,
+                // UseItem set (the jump at 0x007AFFC4): ListItems (0x007AF6C0) over the party's items decides.
                 4 if r.use_item => !self.items(target).is_empty(),
                 4 => !self.abilities(creature, target, base).is_empty(),
                 2 => !self.modal_abilities(creature).is_empty(),

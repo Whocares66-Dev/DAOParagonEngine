@@ -207,10 +207,15 @@ impl Functions<'_> {
             id
         });
         let launcher_row = self.item(launcher).map_or(0, |i| i.variation);
-        let variation = self.base_column(launcher, "Variation_Worksheet").map(|sheet| {
-            self.data
-                .and_then(|d| d.m2da_int(sheet, "DefaultAmmoVariation", launcher_row, ""))
-                .unwrap_or(1)
+        // A worksheet that names no table leaves the item's variation as it was made (`FindTable` null, the jump at
+        // 0x006A088D); a table without the cell gives 1 (the default set at 0x006A08AA).
+        let variation = self.base_column(launcher, "Variation_Worksheet").and_then(|sheet| {
+            let data = self.data?;
+            data.m2da_rows(sheet, "")?;
+            Some(
+                data.m2da_int(sheet, "DefaultAmmoVariation", launcher_row, "")
+                    .unwrap_or(1),
+            )
         });
         if let Some(i) = self.item_mut(id) {
             i.made = true;

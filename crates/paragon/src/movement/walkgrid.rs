@@ -236,6 +236,8 @@ pub struct WalkGrid {
     pub columns: i32,
     pub rows: i32,
     pub cell: f32,
+    /// The grid's padding (Grid +0x38, subtracted by `RowOfPoint` and `ColumnOfPoint`, 0x00A49446).
+    padding: f32,
     /// The corner of cell (row 0, column 0), in the level's space (x, y).
     pub base: Vec2,
     bytes: Vec<u8>,
@@ -281,6 +283,7 @@ impl WalkGrid {
             columns: grid.columns,
             rows: grid.rows,
             cell: grid.cell_size,
+            padding: grid.padding,
             base: Vec2::new(grid.base[0], grid.base[1]),
             bytes: grid.cells,
             sounds: Arc::new(grid.sounds),
@@ -363,6 +366,15 @@ impl WalkGrid {
             .map_or(0.0, |&h| f32::from(h) * self.height_unit)
     }
 
+    /// The height difference of two cells in metres (`Grid::CellHeightDifference` 0x00A49320), infinity where the grid has
+    /// no heights, so that `CanStep`'s compare with 0.5 fails (0x00A45608, the NaN-or-greater branch of the x87 test).
+    fn height_difference(&self, from: (i32, i32), to: (i32, i32)) -> f32 {
+        if self.heights.is_empty() {
+            return f32::INFINITY;
+        }
+        (self.height(to.0, to.1) - self.height(from.0, from.1)).abs()
+    }
+
     /// The height of the cell a point is in (`CCArea::GetGridHeightAt` 0x0073DE20 -> `Pathfinding::World::GetCellHeight`).
     pub fn grid_height_at(&self, p: Vec2) -> f32 {
         let (row, column) = self.cell_of(p);
@@ -379,8 +391,8 @@ impl WalkGrid {
     /// ([`paragon_core::grid_cell::cell_index`], the padding half a cell): a point below the grid's base reads its first
     /// row or column.
     pub fn point_cell(&self, p: Vec2) -> (i32, i32) {
-        // The padding half a cell, as before (the 0.5 the index adds is the double at 0x00AE70F8).
-        let padding = self.cell * 0.5;
+        // The grid's own padding, subtracted at 0x00A49446 (the 0.5 the index adds is the double at 0x00AE70F8).
+        let padding = self.padding;
         let to_cell = |v: f32, base: f32| paragon_core::grid_cell::cell_index(v, base, padding, self.cell);
         (to_cell(p.y, self.base.y), to_cell(p.x, self.base.x))
     }
@@ -1055,7 +1067,7 @@ impl WalkGrid {
         let (dr, dc) = (to.0 - from.0, to.1 - from.1);
         self.kind(from.0, from.1) < 9
             && self.kind(to.0, to.1) < 8
-            && (self.height(to.0, to.1) - self.height(from.0, from.1)).abs() <= STEP_HEIGHT
+            && self.height_difference(from, to) <= STEP_HEIGHT
             && !(wide && m.is_wide(self.cell) && self.crowd_counter(to.0, to.1) != 0)
             && !(dr != 0
                 && dc != 0
@@ -2623,12 +2635,26 @@ pub(crate) mod tests {
         }
     }
 
+    /// Fixture: the test grids' padding, half their 0.5 m cell.
+    const TEST_PADDING: f32 = 0.25;
+    /// Fixture: the cells on a side of the step tests' grid.
+    const STEP_SIDE: i32 = 10;
+    /// Fixture: a cell inside it.
+    const FROM_CELL: (i32, i32) = (5, 5);
+    /// Fixture: the cell east of [`FROM_CELL`].
+    const EAST_CELL: (i32, i32) = (5, 6);
+    /// Fixture: an x that is cell 1 at the test padding and cell 0 at [`WIDE_PADDING`].
+    const EDGE_X: f32 = 0.6;
+    /// Fixture: a padding of a whole cell.
+    const WIDE_PADDING: f32 = 0.5;
+
     fn make(bytes: Vec<u8>, side: i32) -> WalkGrid {
         let count = (side * side) as usize;
         WalkGrid {
             columns: side,
             rows: side,
             cell: 0.5,
+            padding: TEST_PADDING,
             base: Vec2::ZERO,
             bytes,
             sounds: Arc::new(Vec::new()),
@@ -2827,6 +2853,27 @@ pub(crate) mod tests {
         assert!(!g.ends_need_rays(&None, a, b, m), "both free");
         g.set_kind(MIDDLE, EAST, BLOCKED_KIND);
         assert!(g.ends_need_rays(&None, a, b, m), "the goal is blocked");
+    }
+
+    /// `CanStep` (0x00A455C0): a grid with no heights has an infinite height difference (0x00A45608), so no step is taken.
+    #[test]
+    fn can_step_0x00a455c0_a_grid_without_heights_allows_no_step() {
+        let mut g = make(vec![0u8; (STEP_SIDE * STEP_SIDE) as usize], STEP_SIDE);
+        let m = Mover::default();
+        assert!(g.step_ok(FROM_CELL, EAST_CELL, m, true));
+        g.heights = Arc::new(Vec::new());
+        assert!(!g.step_ok(FROM_CELL, EAST_CELL, m, true));
+    }
+
+    /// `ColumnOfPoint` (0x00A49440) subtracts the grid's own padding (0x00A49446), not half a cell.
+    #[test]
+    fn column_of_point_0x00a49440_uses_the_grids_padding() {
+        let mut g = make(vec![0u8; (STEP_SIDE * STEP_SIDE) as usize], STEP_SIDE);
+        // (0.6 - 0.25) / 0.5 + 0.5 = 1.2: cell 1; with padding 0.5 it is 0.7: cell 0.
+        let p = Vec2::new(EDGE_X, 0.0);
+        assert_eq!(g.point_cell(p).1, 1);
+        g.padding = WIDE_PADDING;
+        assert_eq!(g.point_cell(p).1, 0);
     }
 
     #[test]

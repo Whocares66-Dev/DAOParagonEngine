@@ -288,6 +288,7 @@ impl Functions<'_> {
         };
         match int(141, "UseType", command) {
             0 => true,
+            // UseItem set: the item list decides (the jump at 0x007AFFC4).
             4 if int(141, "UseItem", command) != 0 => {
                 // 0x007AF6C0 (`PartyTactics::ListItems`): the party inventory's items (the party's ItemLocation at +0x20C, `ItemLocation::AppendItemsTo`:
                 // the backpack; a worn item is in its creature's own location, Party.md) whose ability (item +0x660) shows in tactics and has the target type's

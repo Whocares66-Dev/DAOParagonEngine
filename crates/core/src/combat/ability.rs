@@ -111,7 +111,9 @@ impl AbilityRow {
         (self.range != 0).then(|| {
             data.m2da_float(TABLE_RANGES, "PrimaryRange", self.range, "")
                 .unwrap_or(0.0)
-                .clamp(0.0, MAX_RANGE)
+                // `ClampReach60` (0x0069F330) caps the top only: x below 60 passes whatever its sign, 60 for x >= 60 or NaN
+                // (0x0069F33F, the x87 flag test).
+                .min(MAX_RANGE)
         })
     }
 
@@ -1552,6 +1554,28 @@ mod tests {
             (2, 4, 137, 246)
         );
         assert_eq!(row.reach(&Rows), Some(35.0));
+        // `ClampReach60` (0x0069F330, jump at 0x0069F33F): a range of 60 and over, or NaN, is 60; none is raised from below.
+        /// Fixture: a range past the cap.
+        const FAR: f32 = 80.0;
+        /// Fixture: a negative range.
+        const BELOW: f32 = -3.0;
+        /// Fixture: the Range row Arcane Bolt's `Range` names.
+        const RANGE_ROW: i32 = 4;
+        for (read, want) in [(FAR, MAX_RANGE), (f32::NAN, MAX_RANGE), (BELOW, BELOW)] {
+            struct One(f32);
+            impl Data for One {
+                fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                    None
+                }
+                fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                    None
+                }
+                fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+                    (table == TABLE_RANGES && column == "PrimaryRange" && row == RANGE_ROW).then_some(self.0)
+                }
+            }
+            assert_eq!(row.reach(&One(read)), Some(want));
+        }
         assert_eq!(row.conjure_loops(&Rows), 0);
         assert_eq!(row.conjure_loop_anim(&Rows), Some(264));
         assert!(AbilityRow::read(&Rows, 1).is_none());

@@ -963,6 +963,10 @@ impl Functions<'_> {
         if self.item(item).is_none() {
             return false;
         }
+        // A destination that is not an object ends the move at the default ItemMove, nothing removed (the jump at 0x00762A20).
+        if to == OBJECT_INVALID || self.world.get(to).is_none() {
+            return false;
+        }
         // Already in the inventory it goes to (the party's, for any pool member): a move done with nothing moved
         // (0x00762A62). The test is the location, not the holder: an item `to` wears is in its equipment, another location
         // than its backpack (0x00762A2C), and moves.

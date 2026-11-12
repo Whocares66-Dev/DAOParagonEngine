@@ -28,6 +28,36 @@ use paragon_core::crafting;
 
 pub use paragon_core::panels::crafting::{CraftingView, IngredientView, RecipeView, count, get};
 
+/// The worksheet table of bitm_base, whose `DefaultIcon` `ReadDisplay` reads (the table id pushed at 0x00753402's lookup, 0x00A2CC40).
+const BITM_BASE_TABLE: i32 = 6;
+
+/// An item template's icon as `ItemTemplate::ReadDisplay` (0x007532E0) shows it: its Icon cut at the last '.' (0x00753409, 0x00753411),
+/// whatever follows it; only an absent or empty one gives bitm_base's DefaultIcon of the template's own `BaseItem` (0x00753402),
+/// a live item or not. Shared by the crafting and tactics screens.
+pub(crate) fn template_icon(install: &daolib_sys::Index, g: &Item) -> String {
+    let base = template_base_item(g);
+    g.text(ItemText::Icon)
+        .filter(|i| !i.is_empty())
+        .map(|i| icon_name(&i).to_owned())
+        .or_else(|| {
+            install
+                .worksheet_cell(BITM_BASE_TABLE, base, "DefaultIcon")
+                .ok()
+                .and_then(|c| c.text().map(str::to_owned))
+        })
+        .unwrap_or_default()
+}
+
+/// A template's `BaseItem` (0x00A37050 read at 0x00753402), 0 where it has none.
+pub(crate) fn template_base_item(g: &Item) -> i32 {
+    g.int(ItemInt::BaseItem).unwrap_or(0) as i32
+}
+
+/// An icon's name: the text before its last '.', all of it where there is none.
+fn icon_name(icon: &str) -> &str {
+    icon.rsplit_once('.').map_or(icon, |(name, _)| name)
+}
+
 /// A template's name, icon (its Icon, else bitm_base's DefaultIcon), description and AbilityID, as 0x007532E0 reads them.
 fn template(
     install: &daolib_sys::Index,
@@ -44,20 +74,7 @@ fn template(
         return Default::default();
     };
     let text = |field: ItemLoc| talks.text_of(|strings| g.loc_text(field, strings)).unwrap_or_default();
-    let base = g.int(ItemInt::BaseItem).unwrap_or(0) as i32;
-    // An Icon that is not empty is cut at its last '.' (0x00753411), whatever follows it; only an absent or empty one gives
-    // bitm_base's DefaultIcon.
-    let icon = g
-        .text(ItemText::Icon)
-        .filter(|i| !i.is_empty())
-        .map(|i| i.rsplit_once('.').map_or(i.as_str(), |(name, _)| name).to_owned())
-        .or_else(|| {
-            install
-                .worksheet_cell(6, base, "DefaultIcon")
-                .ok()
-                .and_then(|c| c.text().map(str::to_owned))
-        })
-        .unwrap_or_default();
+    let icon = template_icon(install, &g);
     (
         text(ItemLoc::LocalizedName),
         icon,
@@ -206,4 +223,18 @@ pub(crate) fn message(
         });
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::icon_name;
+
+    /// `ItemTemplate::ReadDisplay` (0x007532E0) cuts an Icon at its last '.' (0x00753409), whatever the extension is.
+    #[test]
+    fn read_display_0x007532e0_cuts_an_icon_at_its_last_dot() {
+        assert_eq!(icon_name("it_sword.dds"), "it_sword");
+        assert_eq!(icon_name("it_sword.tga"), "it_sword");
+        assert_eq!(icon_name("it.sword.dds"), "it.sword");
+        assert_eq!(icon_name("it_sword"), "it_sword");
+    }
 }
