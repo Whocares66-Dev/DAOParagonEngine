@@ -2264,7 +2264,7 @@ fn release(
             let Some(play) = e.get::<crate::creature::face::FacePlay>().filter(|f| f.is_cut()) else {
                 return;
             };
-            let fade = (!cancel_fade).then(|| play.stopped()).flatten();
+            let fade = (!cancel_fade).then(|| play.stop_animation()).flatten(); // CALL EDX at 0x007D9932
             e.remove::<crate::creature::face::FacePlay>();
             if let Some(fade) = fade {
                 e.insert(fade);

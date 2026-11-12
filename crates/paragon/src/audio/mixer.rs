@@ -642,13 +642,13 @@ impl Mixer {
         self.voices.contains_key(&id)
     }
 
-    /// `SoundEventInstance::SetPlaybackPositionMs` (0x005B6600): the event set `secs` into its own timeline (its content's
-    /// slot 0x28, FMOD's position; the caller's milliseconds kept here as seconds). It is asked of a voice the call before has
-    /// just started, still loading: it starts there, the silence before its wave used up first, then into the wave. A voice
-    /// already sounding is not moved.
-    pub fn set_playback_position(&mut self, id: VoiceId, secs: f32) {
+    /// `SoundEventInstance::SetPlaybackPositionMs` (0x005B6600): the event set `ms` into its own timeline (its content's
+    /// slot 0x28, FMOD's position). It is asked of a voice the call before has just started, still loading: it starts there,
+    /// the silence before its wave used up first, then into the wave. A voice already sounding is not moved.
+    pub fn set_playback_position_ms(&mut self, id: VoiceId, ms: u64) {
         let Some(e) = self.voices.get_mut(&id) else { return };
         if let State::Loading(_) = e.state {
+            let secs = Duration::from_millis(ms).as_secs_f32();
             let into_lead = secs.min(e.spec.lead);
             e.spec.lead -= into_lead;
             e.spec.start += secs - into_lead;

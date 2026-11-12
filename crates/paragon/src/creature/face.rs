@@ -135,7 +135,7 @@ impl FacePlay {
     /// `FacialAnimationPlayer::StopAnimation` (0x0084EC40): the face stopped, its last pose snapshotted to ease to rest from
     /// the frame it was last updated (one already fading goes on from its start, not back to full weight). None where it
     /// had no pose.
-    pub fn stopped(&self) -> Option<FaceFade> {
+    pub fn stop_animation(&self) -> Option<FaceFade> {
         self.face.clone().map(|face| FaceFade {
             face,
             since: self.fade.unwrap_or(self.last),
@@ -354,7 +354,8 @@ fn begin(
         if p.slot.is_some_and(|slot| cancelled.contains(&slot)) {
             return;
         }
-        if let Some(fade) = p.stopped() {
+        let fade = p.stop_animation(); // StopVO's slot 0x1C, CALL EAX at 0x00A5D396
+        if let Some(fade) = fade {
             entity.insert(fade);
         }
     };

@@ -37,6 +37,12 @@ pub use stamps::CreatureStamp;
 
 /// The coarse levels' A* weighs its estimate: f = g + 1.2 h (`AbstractSearch::PushOpenNode` 0x00A53340, the double
 /// 0xAFEBC0), a constant of the function both levels run.
+/// The double 0.5 at 0x00AE70F8 NearestFree halves the cell size by (0x0073E851).
+const HALF: f32 = 0.5;
+/// What NearestFree adds to the distance before it counts a row's points (the double at 0x00B1B7D8, 0x0073E90A), so a
+/// distance a hair under a whole number of steps still counts it.
+const ROW_WIDENING: f32 = 0.01;
+
 const ESTIMATE_WEIGHT: f32 = 1.2;
 
 /// A second-level route of more than this many nodes confines the first level to its corridor (0x00A464D0).
@@ -604,6 +610,11 @@ impl WalkGrid {
         (a.z - b.z).abs() <= HEIGHTS && scene.is_none_or(|g| g.walk_line(a, b, m.stamp_radius(), self.clearance))
     }
 
+    /// NearestFree's step, half a cell: `GetGridCellSize` times the double 0.5 at 0x00AE70F8 (0x0073E851).
+    pub fn step(&self) -> f32 {
+        self.cell * HALF
+    }
+
     /// The engine's NearestFree (0x0073E7F0, DAOLib dev/PATHFINDING.md): the first probe is one step (half a cell) along
     /// `dir` (flattened, a unit); then for d = step, 2 step, ... while d <= `reach` (d a float sum), n = trunc((d + 0.01) /
     /// step) (0xB1B7D8) and k from -n to +n the point `at + dir d + k (dir.y, -dir.x)`, k in METRES (0x0073E961 to
@@ -629,7 +640,7 @@ impl WalkGrid {
         // squared length 1e-6 or less is (1, 0, 0), so a zero direction still probes and scans along +x.
         let [x, y, _] = paragon_core::angle::normalized([dir.x, dir.y, 0.0]);
         let dir = Vec2::new(x, y);
-        let step = self.cell * 0.5;
+        let step = self.step();
         let first = at + dir * step;
         if self.is_free(first, m.stamp_radius()) && ray(first) {
             return Some(first); // 0x0073E8B1
@@ -642,7 +653,7 @@ impl WalkGrid {
         let across = Vec2::new(dir.y, -dir.x);
         let mut d = step;
         while d <= reach {
-            let n = ((d + 0.01) / step) as i32;
+            let n = ((d + ROW_WIDENING) / step) as i32;
             for k in -n..=n {
                 let p = at + dir * d + across * k as f32;
                 if self.is_free(p, m.stamp_radius()) && ray(p) {
@@ -2799,14 +2810,24 @@ pub(crate) mod tests {
     fn nearest_free_0x0073e7f0_takes_a_zero_direction_as_plus_x() {
         // Vector3::Normalized (0x00451A30) gives (1, 0, 0) for a zero direction, so the first probe is a step along +x.
         // The probe a step along +x from `at` lands on the one free cell's centre.
-        let mut g = make(vec![8u8; 40 * 40], 40);
-        g.set_kind(20, 20, 0);
-        let probe = g.centre(20, 20).truncate();
-        let at = probe - Vec2::X * (g.cell * 0.5);
+        /// Fixture: the test grid's side in cells, all blocked but one.
+        const SIDE: i32 = 40;
+        /// Fixture: the row and column of its one free cell, mid-grid.
+        const FREE: i32 = SIDE / 2;
+        /// Fixture: a blocked cell's byte.
+        const BLOCKED: u8 = 8;
+        /// Fixture: how far the search may look.
+        const REACH: f32 = 3.0;
+        /// Fixture: how near the found point must be to the probe.
+        const NEAR: f32 = 1e-4;
+        let mut g = make(vec![BLOCKED; (SIDE * SIDE) as usize], SIDE);
+        g.set_kind(FREE, FREE, 0);
+        let probe = g.centre(FREE, FREE).truncate();
+        let at = probe - Vec2::X * g.step();
         let found = g
-            .nearest_free(at, Vec2::ZERO, 3.0, Mover::default())
+            .nearest_free(at, Vec2::ZERO, REACH, Mover::default())
             .expect("the probe");
-        assert!(found.distance(probe) < 1e-4, "{found:?} against {probe:?}");
+        assert!(found.distance(probe) < NEAR, "{found:?} against {probe:?}");
     }
 
     #[test]

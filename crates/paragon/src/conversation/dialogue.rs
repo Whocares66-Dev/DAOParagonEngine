@@ -1837,7 +1837,7 @@ fn begin_bark(
                 speaker: if armed { speaker } else { paragon_core::OBJECT_INVALID },
                 conversation: b.file,
                 line_text: opening.text,
-                timer: if armed { bark_seconds(voice.is_some()) } else { 0.0 },
+                timer: if armed { bark_seconds(voice.is_some()) } else { 0.0 }, // CALL 0x006FFAE7
                 pending: false,
                 revert_animation: armed && opening.revert_animation,
                 started,
@@ -2518,7 +2518,7 @@ fn bark_on(
         let voice = armed
             .then(|| voice_of(&voices, run.world, &bark.conversation, &l))
             .flatten();
-        bark.entry.timer = if armed { bark_seconds(voice.is_some()) } else { 0.0 };
+        bark.entry.timer = if armed { bark_seconds(voice.is_some()) } else { 0.0 }; // CALL 0x006FF6C7
         bark.voiced = voice.is_some();
         if let Some(clip) = voice {
             speak.write(Speak {

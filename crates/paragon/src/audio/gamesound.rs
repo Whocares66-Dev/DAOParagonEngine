@@ -362,8 +362,9 @@ fn cutscene_sounds(
                 }
                 // Started late, the event is put where the cut is (0x007D32A5: only for an offset above 0).
                 if *offset > 0.0 {
+                    let ms = std::time::Duration::from_secs_f32(*offset).as_millis() as u64;
                     for &v in &voices {
-                        mixer.set_playback_position(v, *offset); // CALL 0x007D32B7
+                        mixer.set_playback_position_ms(v, ms); // CALL 0x007D32B7
                     }
                 }
                 kept.0.extend(voices.into_iter().map(|v| (v, looping, *actor)));
