@@ -566,6 +566,8 @@ fn pins(
     let Some(area) = area else {
         return (givers, destinations, notes);
     };
+    // The plot lists' own area and gate: the controlled creature's area (-1 with none), and none without a player.
+    let plot_area = paragon_core::panels::map::plot_pin_area(w);
     let object = |id: u32, names: &mut HashMap<String, String>| {
         let o = w.get(id)?;
         Some(MapObject {
@@ -577,11 +579,11 @@ fn pins(
     };
     let mut ids = w.ids();
     ids.sort_unstable();
-    if plot_assist {
+    if let Some(plot_area) = plot_area.filter(|_| plot_assist) {
         for &id in &ids {
             let Some(o) = w.get(id) else { continue };
             if matches!(o.kind, ObjectType::Creature | ObjectType::Placeable)
-                && o.area == area
+                && o.area == plot_area
                 && o.is_active()
                 && o.state.get("plot_giver").copied().unwrap_or(0) != 0
             {
@@ -596,7 +598,7 @@ fn pins(
                 &|name| talks.string(name).unwrap_or_default(),
             );
             for id in w.tagged(tag) {
-                if w.get(id).is_some_and(|o| o.area == area && o.is_active())
+                if w.get(id).is_some_and(|o| o.area == plot_area && o.is_active())
                     && let Some(mut object) = object(id, names)
                 {
                     object.visible |= plot_assist_level > 1;

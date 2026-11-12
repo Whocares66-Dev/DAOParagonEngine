@@ -2935,6 +2935,59 @@ fn an_innate_visual_is_not_made_again_under_a_death() {
     assert!(world.applied_visuals.is_empty());
 }
 
+/// Fixture: the row of the visual effects table the visual tests' effects show.
+const VISUAL_ROW: i32 = 77;
+/// Fixture: a model level above the instant visual's limit (`INSTANT_VISUAL_LAST_LEVEL`).
+const FAR_LEVEL: i32 = INSTANT_VISUAL_LAST_LEVEL + 1;
+/// Fixture: the id of the first effect a visual test holds.
+const FIRST_ID: i32 = 1;
+/// Fixture: the id of the second effect a visual test holds.
+const SECOND_ID: i32 = 2;
+
+/// `ApplyVisualEffect` (0x007A00A0) answers 1 at 0x007A00E4 when `ShouldStartEffectVisual` refuses, 3 at 0x007A00B4 for a visual made,
+/// and makes the visual otherwise.
+#[test]
+fn apply_visual_effect_answers_by_its_branches() {
+    use super::apply::{VisualApplied, apply_visual_effect};
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    world.model_levels.insert(c, FAR_LEVEL);
+    let mut instant = held(TYPE_VISUAL_EFFECT, DURATION_INSTANT, 0, c, FIRST_ID);
+    instant.ints = vec![VISUAL_ROW];
+    assert_eq!(apply_visual_effect(&world, c, &mut instant), VisualApplied::Refused);
+    assert_eq!(instant.visual_row(), None);
+    let mut permanent = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, SECOND_ID);
+    permanent.ints = vec![VISUAL_ROW];
+    assert_eq!(
+        apply_visual_effect(&world, c, &mut permanent),
+        VisualApplied::Answered(true)
+    );
+    assert_eq!(permanent.visual_row(), Some(VISUAL_ROW));
+    assert_eq!(apply_visual_effect(&world, c, &mut permanent), VisualApplied::Kept);
+}
+
+/// `CCObject::SetActive` (0x00698CD0): a change to inactive runs slot 0x8C (`StopAllEffectVisuals` 0x007A0750, 0x00698E35), so a
+/// visual effect's visual is stopped and the effect stays listed; the object is handed the far band (slot 0x144, 0x00698DE9); the
+/// activation's `ResumeEffects` (0x00698E22) starts the visual again.
+#[test]
+fn set_active_stops_the_visuals_of_a_deactivated_holder_and_resumes_them() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, FIRST_ID);
+    vfx.ints = vec![VISUAL_ROW];
+    Functions::new(&mut world).hold_effect(c, vfx);
+    let started = [(c, FIRST_ID, VISUAL_ROW)];
+    assert_eq!(world.applied_visuals, started);
+    world.applied_visuals.clear();
+    world.set_active(c, false);
+    let e = world.get(c).unwrap().effects[0].clone();
+    assert!(e.visual_stopped && !e.invalid);
+    assert_eq!(crate::party::band(&world, c), Some(crate::party::DEACTIVATED_BAND));
+    world.set_active(c, true);
+    super::apply_requested_effects(&mut Functions::new(&mut world));
+    assert_eq!(world.applied_visuals, started);
+}
+
 /// `ApplyEffect` is not the effect's add: a timed effect's end is not set again (the age counts its time), and the death
 /// handler's dying (sub-action 51's DEATH) is not queued again, while its crust is stopped again (0x007A12E0's walk).
 #[test]

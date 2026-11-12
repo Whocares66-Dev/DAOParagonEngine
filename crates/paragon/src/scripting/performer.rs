@@ -1726,10 +1726,7 @@ pub(super) fn lod_bands(
     game_camera: Option<Res<crate::camera::GameCamera>>,
     cut: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     dialogue: Option<Res<crate::conversation::dialogue::Dialogue>>,
-    (lod_origin, mut layout): (
-        Option<Res<crate::conversation::line_camera::LodOrigin>>,
-        ResMut<super::LayoutOrigin>,
-    ),
+    lod_origin: Option<Res<crate::conversation::line_camera::LodOrigin>>,
     cameras: Query<&Transform, With<crate::render::render_path::PathCamera>>,
     figures: Query<(&ScriptObject, Option<&crate::world::level::ClipTree>, &Transform)>,
     mut timing: Local<(
@@ -1876,7 +1873,10 @@ pub(super) fn lod_bands(
             (None, Some(origin)) if !cutscene => origin,
             _ => crate::audio::mixer::to_game(camera.translation),
         };
-        layout.0 = Some(eye);
+        // The layout's +0x550 (`LodManager::UpdateOrigin` 0x006170B0 reads it): a conversation camera's place (0x0068D4B0) or a
+        // cutscene's LOD position (0x007D3A10), else the focus the module's update copied (`ChunkManager::Update` 0x005CA1B0).
+        // `IsObjectNearCameraFocus` (0x007C4AE0) reads it from `World::layout_origin`.
+        world.0.layout_origin = Some(eye.to_array());
         // The frame's own call, then the cut's and the line's with a thousand seconds (always due).
         manager.update(&mut world.0, game_dt, cx, |w| gather(w, eye), 0, &mut clock);
         if began || line_began {
@@ -1891,7 +1891,7 @@ pub(super) fn lod_bands(
         && let Some(f) = focus
         && {
             let jumped = chunk_origin.copy_focus(f.to_array(), mode == GameMode::Explore);
-            layout.0 = chunk_origin.point().map(Vec3::from_array);
+            world.0.layout_origin = chunk_origin.point();
             jumped
         }
     {

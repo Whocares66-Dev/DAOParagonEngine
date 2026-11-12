@@ -568,6 +568,7 @@ impl Functions<'_> {
         let Some((a, centre)) = self.world.get(aoe).and_then(|o| o.aoe.clone().map(|a| (a, o.position))) else {
             return;
         };
+        // 0x007E5594: the walk of the area's own list by index, in the order the creatures joined it (not by id).
         for creature in creatures_in(self.world, aoe) {
             let inside = self.world.get(creature).is_some_and(|c| a.contains(centre, c.position));
             if !inside {

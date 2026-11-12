@@ -776,6 +776,7 @@ fn clip_sounds(
                 .and_then(|o| cell_text(install, "placeable_types.gda", o.appearance, ev.text.trim()));
             match path {
                 Some(path) => {
+                    // 0x0074C64C: the sound is at the centre of the model's bounds, else at the object's own place (+0x120).
                     let at = centres
                         .get(ev.entity)
                         .map_or_else(|_| game_at(g), |c| to_game(g.transform_point(c.0)));

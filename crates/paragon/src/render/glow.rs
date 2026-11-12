@@ -33,7 +33,7 @@
 //!
 //! Here: the vanilla path's Static and Character materials of the object's meshes, the tint's rgb set and its alpha (the
 //! room's darkness or the fade) kept. INFERRED (#169): +0x238/+0x428 and the slot 28 taken as the object active and
-//! interactive, 0x006A7D30 and +0x4F8 as clear, +0x4E8 as hostile to the controlled creature, the combat word as the
+//! interactive, +0x4F8 as clear, +0x4E8 as hostile to the controlled creature, the combat word as the
 //! creature's `combat_state`, a bag's +0x600 as its being lootable, +0x23C as the object not hidden. The aimed ability's area (+0x42E) is
 //! aim.rs's (#340). Not ported: the families with no tint here (trees, water).
 
@@ -158,8 +158,8 @@ pub(crate) fn creature_can_glow(w: &paragon_core::World, install: &daolib_sys::I
         && if w.creature_dead(id) {
             crate::scripting::install_data::lootable_body_bag(w, install, id).is_some()
         } else {
-            // `CCCreature::IsControlled` (0x006A7D30, whose body compares the id with the controlled creature's): the creature
-            // is the controlled one (-1 when none, never a creature's).
+            // `CCCreature::IsControlled` (CALL 0x006A7D30 in `CanGlow`, after the lootable body bag's branch): the creature's id is the
+            // controlled creature's (-1 when none, never a creature's), which glows it whatever its combat state.
             id == paragon_core::controlled(w)
                 || paragon_core::hostile_to(w, paragon_core::controlled(w), id)
                 // Combat is 0x005D5E70's 1.

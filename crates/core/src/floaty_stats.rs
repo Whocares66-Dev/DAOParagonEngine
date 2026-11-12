@@ -2,6 +2,8 @@
 //! (0x006A52C0) makes each explore frame, with the slots it asks of the creature (0x006A52EA, 0x006A5309, 0x006A5319,
 //! 0x006A5329, 0x006A5351). The app gathers what it reads; the rule is here.
 
+use crate::world::{ObjectType, World};
+
 /// What `CCCreature::UpdateInteractionMarker` reads of a creature.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StatsInputs {
@@ -32,6 +34,31 @@ pub struct StatsInputs {
     pub near_focus: bool,
 }
 
+/// Squared, the 2-D distance under which `IsObjectNearCameraFocus` (0x007C4AE0) is true: the float 2500.0 at 0x00B22B0C (50 m).
+const NEAR_FOCUS_SQUARED: f32 = 2500.0;
+
+/// `IsObjectNearCameraFocus` (0x007C4AE0), for `DisplayFloatyMessage` (0x00662180) and `UpdateInteractionMarker`: false for an
+/// object whose visible byte (+0x1AC, [`crate::party::Scene::shown`]) is clear (0x007C4AF6), for a creature whose byte +0xCFC is
+/// clear (0x007C4B14, [`crate::ai_slice::SliceState::is_flagged`]), and with no area for the controlled creature (0x007C4B23) or no
+/// layout (0x007C4B2D, [`World::layout_origin`]); else whether the 2-D squared distance from the layout's point to the object is
+/// under 2500 (`DistanceSquaredXY`, CALL at 0x007C4B52; a NaN is not, 0x007C4B5A).
+pub fn is_object_near_camera_focus(world: &World, object: u32) -> bool {
+    let Some(o) = world.get(object).filter(|o| o.scene.shown()) else {
+        return false;
+    };
+    if o.kind == ObjectType::Creature && !world.slice.is_flagged(object) {
+        return false;
+    }
+    if world.get(crate::controlled_area(world)).is_none() {
+        return false;
+    }
+    let Some(origin) = world.layout_origin else {
+        return false;
+    };
+    let (dx, dy) = (origin[0] - o.position[0], origin[1] - o.position[1]);
+    dx * dx + dy * dy < NEAR_FOCUS_SQUARED
+}
+
 /// `CCCreature::IsPickable` (0x006BA810): interactive and not stealthed, or in the party (0x006BA82F).
 pub fn is_pickable(interactive: bool, stealthed: bool, in_party: bool) -> bool {
     (interactive && !stealthed) || in_party
@@ -49,4 +76,35 @@ pub fn creature_stats_floaty(i: StatsInputs) -> bool {
         && i.party_present
         && i.seen_by_party // 0x006A5355
         && i.near_focus // 0x006A5362
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fixture: where the hero stands, 50 m from the layout's point at the origin in 2-D (a 3-4-5 triangle times ten).
+    const FAR_AT: [f32; 3] = [30.0, 40.0, 100.0];
+    /// Fixture: a place just under 50 m from it in 2-D.
+    const NEAR_AT: [f32; 3] = [30.0, 39.9, 100.0];
+
+    /// `IsObjectNearCameraFocus` (0x007C4AE0): measured from the layout's point, refused with no layout (0x007C4B2D) or for a creature
+    /// whose byte +0xCFC is clear (0x007C4B14), true under 50 m in 2-D (0x00B22B0C) and not at it.
+    #[test]
+    fn is_object_near_camera_focus_measures_from_the_layouts_point() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let area = world.add(ObjectType::Area, "area", "", crate::vm::value::OBJECT_INVALID, [0.0; 3]);
+        world.get_mut(hero).unwrap().area = area;
+        world.get_mut(hero).unwrap().position = FAR_AT;
+        assert!(!is_object_near_camera_focus(&world, hero), "no layout");
+        world.layout_origin = Some([0.0, 0.0, 0.0]);
+        assert!(
+            !is_object_near_camera_focus(&world, hero),
+            "50 m in 2-D is not under 2500"
+        );
+        world.get_mut(hero).unwrap().position = NEAR_AT;
+        assert!(is_object_near_camera_focus(&world, hero));
+        world.slice.set_flagged([]);
+        assert!(!is_object_near_camera_focus(&world, hero), "+0xCFC clear");
+    }
 }

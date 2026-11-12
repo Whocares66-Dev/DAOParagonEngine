@@ -1139,6 +1139,15 @@ pub struct World {
     /// sends it to its cessation (a conjure's effect of 0 s, an Instant ability's, plays its impact and cessation as the
     /// cast begins; issue #137). The host takes them.
     pub applied_visuals: Vec<(u32, i32, i32)>,
+    /// The point in the controlled creature's area layout (`[area +0x658] + 0x550`) that the band pass measures from
+    /// (`LodManager::UpdateOrigin` 0x006170B0) and `IsObjectNearCameraFocus` (0x007C4AE0) measures a floaty's range from: the
+    /// explore camera's focus, a conversation camera's or a cutscene's LOD position, whichever wrote it last. None: no layout
+    /// (the exe's null at 0x007C4B2D). The host writes it.
+    pub layout_origin: Option<[f32; 3]>,
+    /// The model level of detail each object with a model is drawn at, as `CCObject::GetModelLodLevel` (0x00695DE0) answers it (the
+    /// dword at model +0x150, which the band the object was handed chooses): the host writes it from its figures. An object not
+    /// here has no model, and the exe's answer is -1.
+    pub model_levels: HashMap<u32, i32>,
 }
 
 impl Default for World {
@@ -1268,6 +1277,8 @@ impl Default for World {
             camera_shakes: Vec::new(),
             appear_clips: Vec::new(),
             applied_visuals: Vec::new(),
+            layout_origin: None,
+            model_levels: HashMap::new(),
         };
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, [0.0; 3]);
         // The hero (the player's creature, tag "player") and the party, which exist from the

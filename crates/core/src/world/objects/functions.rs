@@ -1306,6 +1306,10 @@ impl World {
         // way ended as cleared whatever it is ([`World::clear_all_commands_with`], 0x0073C730 with a4 and a5 1), its
         // COMMAND_COMPLETE queued.
         if !active && changed {
+            // The tail's slot 0x8C (`RemoveVisualEffects`, CALL at 0x00698E35; the creature's 0x006A9460 also sets its selection
+            // ring row 0, which the host's ring follows from the object's activity: render/vfx/rings.rs), whose holder part is
+            // `StopAllEffectVisuals` (0x007A0750); it comes before `ClearAllCommands`.
+            crate::effects::stop_all_effect_visuals(self, o);
             self.clear_all_commands_with(o, true, true);
         }
         if !kept && self.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
@@ -1326,7 +1330,8 @@ impl World {
             }
         }
         if active && changed {
-            // The end of `SetActive` (0x00698E22: `CALL 0x006978F0` for an activation that changed the byte, after the scene).
+            // The activating tail of `SetActive`: `ResumeEffects` (CALL 0x006978F0 at 0x00698E22) for an activation that changed the byte,
+            // after the scene.
             crate::effects::request_resume_effects(self, o);
         }
         if !active && !kept {

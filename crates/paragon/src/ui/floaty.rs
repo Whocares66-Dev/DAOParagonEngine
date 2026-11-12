@@ -30,7 +30,7 @@
 //! the removal of its floaties (`~CCObject` 0x0069A1C3); a placeable's +0x638 is its BaseType, 1 for a door, which has no
 //! marker (0x0074CABA); a placeable's height (+0x6C8, `GetHeight` 0x00750F80) is written by `InitFields`, `OnModelReady`,
 //! `FinishLoad` and the copy (`paragon_core::get_height` says how, and where the model's box is not at hand); the area's
-//! floaty point (layout +0x550) is the ChunkManager's origin ([`crate::scripting::LayoutOrigin`]); `IsInCombat` is
+//! floaty point (layout +0x550) is the ChunkManager's origin (`World::layout_origin`, `paragon_core::floaty_stats::is_object_near_camera_focus`); `IsInCombat` is
 //! `[[+0xC60]] == 1`, the combat word `GetCombatState` (0x0065DDD0) returns, the creature's `combat_state`; the arrow's
 //! start is the explore controller's focus plus its pivot offset (0x006960C0: slots 0x30 and 0x34). Not
 //! ported: the icons' and action bars' line of sight (`World::IsRayClear`, mask 0x3024) and room test, a placeable's room
@@ -84,8 +84,6 @@ const AMBIENT_DURATION: f32 = 2_147_483_648.0;
 const SIGNAL_SECONDS: f32 = 2.0;
 /// `Floaty::Update`: above the owner's height (0x00AE7D70).
 const ABOVE: f32 = 0.1;
-/// `IsObjectInFloatyRange` (0x007C4AE0): 2-D, squared below 2500 (0x00B22B0C).
-const FLOATY_RANGE: f32 = 50.0;
 /// `CCObject::IsWithinCameraRange` (0x00694DF0, 0x00B03BF8), and a placeable's own camera distance (0x0074CA20, 0x00C0CBC0).
 const CAMERA_RANGE: f32 = 60.0;
 const PLACEABLE_RANGE: f32 = 50.0;
@@ -760,12 +758,6 @@ fn highlighted_object(under: crate::input::controls::UnderCursor) -> Option<u32>
     }
 }
 
-/// `IsObjectNearCameraFocus` (0x007C4AE0): the squared distance in x and y from the layout's point (0x007C4B52,
-/// `DistanceSquaredXY`) is under 2500 (0x007C4B5A).
-fn is_object_near_camera_focus(point: Vec3, at: [f32; 3]) -> bool {
-    Vec2::new(at[0] - point.x, at[1] - point.y).length_squared() < FLOATY_RANGE * FLOATY_RANGE
-}
-
 /// The point the arrow's line starts from (0x006960C0): the explore controller's pivot (`GetFocus` + `GetPivotOffset`), or
 /// without a controller the point a metre ahead of the eye.
 fn indicator_from(pivot: Option<Vec3>, ahead: Vec3) -> Vec3 {
@@ -855,8 +847,6 @@ struct Frame<'a> {
     room_level: bool,
     /// Where the rooms of the objects are cast ([`crate::movement::ground::Ground::room_of`]).
     ground: Option<&'a crate::movement::ground::Ground>,
-    /// The area layout's +0x550 ([`crate::scripting::LayoutOrigin`]), which `IsObjectNearCameraFocus` measures from.
-    layout_origin: Option<Vec3>,
 }
 
 /// A creature's height as slot 0x1B0 gives it (`CCCreature::GetHeight` 0x006A1A30 returns the appearance's +0x64 while it has an
@@ -930,12 +920,6 @@ impl Frame<'_> {
     /// group, party+0x1E4, and the creature's; `QueuePerceivedOfGroup` 0x006B8470's tail from `IsCreatureHostileToGroup`).
     fn hostile(&self, id: u32) -> bool {
         !self.members.contains(&id) && paragon_core::hostile_to_group(self.w, paragon_core::PARTY_GROUP, id)
-    }
-
-    /// The point `IsObjectNearCameraFocus` (0x007C4AE0) measures from: the layout's +0x550 ([`crate::scripting::LayoutOrigin`]);
-    /// the camera's eye until the band pass has written one.
-    fn floaty_point(&self) -> Vec3 {
-        self.layout_origin.unwrap_or_else(|| self.eye())
     }
 
     fn eye(&self) -> Vec3 {
@@ -1048,10 +1032,7 @@ fn update(
     install: Res<Install>,
     talks: Res<Talks>,
     glow: Res<ObjectGlow>,
-    (under, layout): (
-        Res<crate::input::controls::UnderCursor>,
-        Res<crate::scripting::LayoutOrigin>,
-    ),
+    under: Res<crate::input::controls::UnderCursor>,
     game_camera: Res<crate::camera::GameCamera>,
     cameras: Query<(&Camera, &GlobalTransform), With<PathCamera>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
@@ -1132,7 +1113,6 @@ fn update(
         heights: &names.heights,
         room_level: cutoff.rooms(),
         ground: ground.as_deref(),
-        layout_origin: layout.0,
     };
     requests_taken(&mut layer, &frame, &options, requests);
     // +0x42D: `UpdateHighlightedObject` (0x0070D6E0, from the explore update at 0x00713071) gives `SetHighlighted` (slot 0x1AC) 1 on
@@ -1177,10 +1157,9 @@ fn requests_taken(layer: &mut FloatyLayer, f: &Frame, options: &Choices, request
                 duration,
             } => {
                 let Some(o) = f.w.get(object) else { continue };
-                // `IsObjectNearCameraFocus` (0x007C4AE0) refuses a creature whose byte +0xCFC is 0 (0x007C4B14) before the range.
-                let near = (o.kind != ObjectType::Creature || f.w.slice.is_flagged(object))
-                    && is_object_near_camera_focus(f.floaty_point(), o.position);
-                if !f.in_world(o) || !near {
+                // `DisplayFloatyMessage` (0x00662180) asks `IsObjectNearCameraFocus` (0x007C4AE0): the object's visible byte (+0x1AC), a
+                // creature's +0xCFC (0x007C4B14) and its 2-D range from the area layout's point (0x007C4B2F), which core holds.
+                if !paragon_core::floaty_stats::is_object_near_camera_focus(f.w, object) {
                     continue;
                 }
                 let style = match o.kind {
@@ -1276,8 +1255,8 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, highlighted: O
                         camera_range: to_camera <= CAMERA_RANGE, // `CCObject::IsWithinCameraRange` 0x00694DF0, in slot 0x1A0
                         party_present: !f.members.is_empty(),    // `CCCreature::GetParty` 0x006A2CC0
                         seen_by_party: o.creature.seen_by_party, // +0xB80, 0x006A3E9B
-                        // `IsObjectNearCameraFocus` (0x007C4AE0): refuses a creature whose byte +0xCFC is 0 (0x007C4B14).
-                        near_focus: w.slice.is_flagged(id) && is_object_near_camera_focus(f.floaty_point(), o.position),
+                        // CALL `IsObjectNearCameraFocus` (0x007C4AE0) at 0x006A5362.
+                        near_focus: paragon_core::floaty_stats::is_object_near_camera_focus(w, id),
                     })
                 }
                 _ => {
@@ -1609,17 +1588,6 @@ mod tests {
         assert!(is_door(Some(1)));
         assert!(!is_door(Some(0)));
         assert!(!is_door(None));
-    }
-
-    /// `IsObjectNearCameraFocus` 0x007C4AE0: 2-D, under 50 m (2500 squared) of the point; height is not counted.
-    #[test]
-    fn the_floaty_range_is_flat_and_strict() {
-        let point = Vec3::ZERO;
-        assert!(is_object_near_camera_focus(
-            point,
-            [FLOATY_RANGE - 1.0, 0.0, FLOATY_RANGE]
-        ));
-        assert!(!is_object_near_camera_focus(point, [FLOATY_RANGE, 0.0, 0.0]));
     }
 
     /// `UpdateHighlightedObject` 0x0070D6E0: `SetHighlighted` goes to the cursor object (explore +0xCC) and to no other.

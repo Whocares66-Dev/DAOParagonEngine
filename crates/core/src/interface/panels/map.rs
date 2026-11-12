@@ -32,6 +32,7 @@ pub fn destination_tip(
 ) -> (String, bool) {
     let mut tooltip = String::new();
     for (i, guid) in guids.iter().enumerate() {
+        // 0x006F22A7: the CALL to `GetRootPlotResRef`, the root plot's resref, not the GUID's own plot's.
         let (name, resref) = root(guid);
         if i == 0 {
             tooltip = text(name);
@@ -41,6 +42,19 @@ pub fn destination_tip(
         }
     }
     (tooltip, false)
+}
+
+/// The area `Journal::RebuildPlotDestinations` (0x006F20E0) and `RebuildPlotGivers` (0x006F1FE0) compare the objects' areas with:
+/// the player's controlled creature's (`CCPlayer::GetControlledCreatureAreaId` 0x0069D320, -1 with none controlled, so an object
+/// whose area is -1 passes, 0x006F2038), and none at all, the lists left empty, where there is no player (`CClientExoApp` +0xD0
+/// null, 0x006F219E; the same word `GetParty` 0x005D57C0 reads the party from, whose +0x210 is the `PlotManager`, null at 0x006F21A6
+/// only without a party: the player has its party from the start, so the player is the whole gate here).
+pub fn plot_pin_area(world: &crate::World) -> Option<u32> {
+    // The hero is the player's creature: no such creature is no player.
+    world
+        .get(world.hero())
+        .filter(|h| h.kind == crate::ObjectType::Creature)?;
+    Some(crate::controlled_area(world))
 }
 
 /// The minimap's rim radius (the float 0x00B03724, passed for the Minimap scene by 0x00610D50; the full map passes 0).
@@ -452,5 +466,26 @@ mod framing_tests {
             update_map_icon_position(&mut shown, (3.0, 0.0), -1.0, false),
             (3.0, 0.0)
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plot_pin_area;
+    use crate::World;
+    use crate::vm::value::OBJECT_INVALID;
+
+    /// Fixture: the controlled creature's area id.
+    const AREA: u32 = 77;
+
+    /// `Journal::RebuildPlotDestinations` (0x006F20E0) and `RebuildPlotGivers` (0x006F2038) compare areas with the controlled creature's
+    /// (`GetControlledCreatureAreaId` 0x0069D320): the player's creature is the one a new world controls.
+    #[test]
+    fn plot_pin_area_is_the_controlled_creatures() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = AREA;
+        assert_eq!(plot_pin_area(&world), Some(AREA));
+        assert_ne!(plot_pin_area(&world), Some(OBJECT_INVALID));
     }
 }

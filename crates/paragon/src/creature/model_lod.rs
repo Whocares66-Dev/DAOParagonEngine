@@ -108,7 +108,7 @@ pub fn lod_of_band(band: Option<i32>) -> usize {
 
 /// Shows each creature's meshes of the level its band draws and hides the rest, where the level changed.
 fn show_lod(
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut ModelLods)>,
     objects: Query<&ScriptObject>,
     mut visibility: Query<&mut Visibility>,
@@ -116,6 +116,12 @@ fn show_lod(
     for (of, mut lods) in &mut figures {
         let object = objects.get(of.0).ok();
         let lod = lod_of_band(object.and_then(|o| paragon_core::band(&world.0, o.0)));
+        // `GetModelLodLevel` (0x00695DE0) as the world's effects ask it (`World::model_levels`, `ShouldStartEffectVisual` 0x007C4A60).
+        if let Some(o) = object
+            && world.0.model_levels.get(&o.0) != Some(&(lod as i32))
+        {
+            world.0.model_levels.insert(o.0, lod as i32);
+        }
         if lod == lods.lod {
             continue;
         }

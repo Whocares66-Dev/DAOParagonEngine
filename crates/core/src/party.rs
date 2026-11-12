@@ -919,6 +919,10 @@ pub fn set_visibility_immediate(world: &mut World, o: u32, shown: bool) {
     world.track_visible(o);
 }
 
+/// The band a deactivated scene-controlled object is handed: the `3` pushed to slot 0x144 at 0x00698DE9, the last band the
+/// pass gives (the last: [`band_of`]'s fall-through).
+pub(crate) const DEACTIVATED_BAND: i32 = 3;
+
 /// What `CCObject::SetActive` (0x00698CD0) does with the scene, after the flag and the journal's rebuilds: a deactivation is
 /// `SetVisible(0)`, so the object fades out as the pass's hides do; an activation is `SetVisible(1)` only for an object
 /// that is not scene-controlled, or is bound to the dialogue or cutscene running (`IsObjectInDialogOrCutscene`): any other
@@ -932,6 +936,12 @@ pub fn active_changed(world: &mut World, o: u32, active: bool) {
         .is_some_and(|c| matches!(c.kind, ObjectType::Creature | ObjectType::Placeable));
     if !active {
         set_visible(world, o, false, 0.0, 0.0);
+        if controlled {
+            // The scene-controlled object's slot 0x144 with 3 (CALL at 0x00698DE9, `SetModelLodLevel` 0x0069F180 for a creature,
+            // 0x00695E00 for a placeable): the model drops to the last band, as the pass hands it one ([`set_band`]); a placeable
+            // keeps no band here (its level is not stored).
+            set_band(world, o, Some(DEACTIVATED_BAND));
+        }
     } else {
         if !controlled || world.object_in_dialog_or_cutscene(o) {
             set_visible(world, o, true, 0.0, 0.0);
