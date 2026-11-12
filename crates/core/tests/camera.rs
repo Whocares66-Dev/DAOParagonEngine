@@ -307,22 +307,32 @@ fn camera_rig_pull_in_0x006c3710_sweeps_0x1024_and_no_hit_leaves_the_orbit_place
 #[test]
 fn camera_controller_explore_party_in_view_0x00770230_pushes_each_by_its_own_personal_space() {
     use paragon_core::camera::{FAR_RADIUS, FOV_TACTICAL, TACTICAL_HEIGHT, TACTICAL_PITCH, View};
+    /// Fixture: a place far off the screen, for the controlled creature.
+    const OFF_SCREEN: [f32; 3] = [0.0, -500.0, 0.0];
+    /// Fixture: the window's size.
+    const WINDOW: [f32; 2] = [1600.0, 900.0];
+    /// Fixture: a narrow creature's PerSpace.
+    const NARROW: f32 = 0.35;
+    /// Fixture: a creature wide enough to be pushed off any screen.
+    const WIDE: f32 = 1000.0;
+    /// Fixture: the last focus, one metre from the trial.
+    const LAST: [f32; 2] = [0.0, 1.0];
     let view = |space: f32| View {
         // The controlled creature far off the screen, so that only the member can be seen.
-        at: [0.0, -500.0, 0.0],
+        at: OFF_SCREEN,
         height: TACTICAL_HEIGHT,
         radius: FAR_RADIUS,
         pitch: TACTICAL_PITCH.to_radians(),
         yaw: 0.0,
         fov: FOV_TACTICAL.to_radians(),
-        size: [1600.0, 900.0],
+        size: WINDOW,
         focus_z: 0.0,
         space,
     };
     let member = [([0.0; 3], false)];
-    let seen = |space: f32| view(0.35).party_in_view([0.0, 1.0], Some([0.0, 0.0]), &member, &[space]);
-    assert!(seen(0.35));
-    assert!(!seen(1000.0));
+    let seen = |space: f32| view(NARROW).party_in_view(LAST, Some([0.0; 2]), &member, &[space]);
+    assert!(seen(NARROW));
+    assert!(!seen(WIDE));
 }
 
 /// CameraControllerExplore::ResetBehind 0x00770FF0 (with `OnTargetChanged` 0x007709B0 for a first creature): neither writes the
@@ -330,12 +340,18 @@ fn camera_controller_explore_party_in_view_0x00770230_pushes_each_by_its_own_per
 #[test]
 fn camera_controller_explore_reset_behind_0x00770ff0_leaves_a_running_ease() {
     use paragon_core::camera::Camera;
+    /// Fixture: a focus ease under way (from, time done, length).
+    const EASE: ([f32; 3], f32, f32) = ([1.0, 2.0, 3.0], 0.1, 0.5);
+    /// Fixture: a height ramp under way (from, time done, length).
+    const RAMP: (f32, f32, f32) = (1.8, 0.1, 0.5);
+    /// Fixture: the creature's height.
+    const TALL: f32 = 1.75;
     let mut camera = Camera {
-        easing: Some(([1.0, 2.0, 3.0], 0.1, 0.5)),
-        height_ramp: Some((1.8, 0.1, 0.5)),
+        easing: Some(EASE),
+        height_ramp: Some(RAMP),
         ..Camera::default()
     };
-    camera.target_entered(0.0, 1.75);
-    assert_eq!(camera.easing, Some(([1.0, 2.0, 3.0], 0.1, 0.5)));
-    assert_eq!(camera.height_ramp, Some((1.8, 0.1, 0.5)));
+    camera.target_entered(0.0, TALL);
+    assert_eq!(camera.easing, Some(EASE));
+    assert_eq!(camera.height_ramp, Some(RAMP));
 }

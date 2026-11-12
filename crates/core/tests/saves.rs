@@ -258,10 +258,18 @@ fn appearance_save_to_struct_0x00748e90_writes_the_slots_heraldry_and_the_gore_t
 /// loaded at 120.4 s, 121.2 s is 1 whole second on (121 - 120), where the difference of 0.8 s would have given none.
 #[test]
 fn get_play_time_0x0069d340_counts_the_clocks_whole_seconds_from_the_load() {
+    /// Fixture: the world's clock when the save is loaded.
+    const LOADED_AT: f64 = 120.4;
+    /// Fixture: a second later, in the next whole second.
+    const LATER: f64 = 121.2;
+    /// Fixture: the save's time played, seconds.
+    const PLAYED: f64 = 100.0;
+    /// Fixture: the save's world day and time of day.
+    const DAY_AND_TIME: (i32, i32) = (450_280, 5_610_030);
     let mut w = paragon_core::World::default();
-    w.now = 120.4;
-    w.set_clocks(450_280, 5_610_030, 100.0);
-    assert_eq!(w.play_time() as i32, 100);
-    w.now = 121.2;
-    assert_eq!(w.play_time() as i32, 101);
+    w.now = LOADED_AT;
+    w.set_clocks(DAY_AND_TIME.0, DAY_AND_TIME.1, PLAYED);
+    assert_eq!(w.play_time(), PLAYED);
+    w.now = LATER;
+    assert_eq!(w.play_time().floor(), PLAYED + 1.0);
 }

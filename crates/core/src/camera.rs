@@ -1327,8 +1327,10 @@ impl CameraShake {
 
 #[cfg(test)]
 mod tests {
-    /// A party member's PerSpace in the tests (`CCCreature::PersonalSpace` 0x006A21A0).
+    /// Fixture: a party member's PerSpace.
     const MEMBER_SPACE: f32 = 0.35;
+    /// Fixture: a focus 60 m off the screen.
+    const OFF_SCREEN: [f32; 2] = [0.0, 60.0];
     use super::*;
 
     /// `CameraRig::UpdateOrbit`'s trail (0x006C2F2E): armed by a click's walk, 0.5 s on it turns on, and while it is on the camera
@@ -1561,7 +1563,7 @@ mod tests {
         let view = tactical_view([0.0; 3]);
         let party = [([0.0; 3], true)];
         assert!(view.party_in_view([0.0; 2], None, &party, &[MEMBER_SPACE]));
-        assert!(!view.party_in_view([0.0, 60.0], None, &party, &[MEMBER_SPACE]));
+        assert!(!view.party_in_view(OFF_SCREEN, None, &party, &[MEMBER_SPACE]));
         let watched = Watched {
             members: party.to_vec(),
             spaces: vec![MEMBER_SPACE],

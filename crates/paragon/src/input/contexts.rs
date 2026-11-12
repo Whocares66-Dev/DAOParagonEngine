@@ -363,17 +363,20 @@ pub fn cursor(
 mod tests {
     use super::*;
 
+    /// Fixture: a tutorial session's number.
+    const SESSION: i32 = 3;
+
     /// The tutorial's input group follows `SetTrainingMode`: pushed when a session begins in explore or combat and when explore or
     /// combat is entered while it is set, never in another mode, popped when the session ends.
     #[test]
     fn training_tutorial_mode_is_pushed_by_a_session_in_explore_or_combat_and_popped_when_it_ends() {
-        assert_eq!(training_group(false, GameMode::Explore, 3, 0), Some(true));
-        assert_eq!(training_group(false, GameMode::Combat, 3, 0), Some(true));
-        assert_eq!(training_group(false, GameMode::Dialog, 3, 0), None);
-        assert_eq!(training_group(true, GameMode::Dialog, 3, 3), None);
-        assert_eq!(training_group(true, GameMode::Explore, 3, 3), Some(true));
-        assert_eq!(training_group(false, GameMode::Explore, 3, 3), None);
-        assert_eq!(training_group(false, GameMode::Explore, 0, 3), Some(false));
+        assert_eq!(training_group(false, GameMode::Explore, SESSION, 0), Some(true));
+        assert_eq!(training_group(false, GameMode::Combat, SESSION, 0), Some(true));
+        assert_eq!(training_group(false, GameMode::Dialog, SESSION, 0), None);
+        assert_eq!(training_group(true, GameMode::Dialog, SESSION, SESSION), None);
+        assert_eq!(training_group(true, GameMode::Explore, SESSION, SESSION), Some(true));
+        assert_eq!(training_group(false, GameMode::Explore, SESSION, SESSION), None);
+        assert_eq!(training_group(false, GameMode::Explore, 0, SESSION), Some(false));
         assert_eq!(training_group(false, GameMode::Explore, 0, 0), None);
     }
 }

@@ -496,8 +496,11 @@ pub fn set(alerts: &mut Alerts, path: &str, value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Fixture: a creature's id.
     const CREATURE: u32 = 3;
+    /// Fixture: an ability's id.
     const ABILITY: i32 = 101;
+    /// Fixture: that ability's AbilityType.
     const ABILITY_TYPE: i32 = 2;
     use super::*;
 
