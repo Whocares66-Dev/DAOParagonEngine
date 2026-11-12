@@ -3486,6 +3486,8 @@ pub(crate) mod tests {
         assert_eq!(g.placeable_counter(4, 4), 0);
     }
 
+    /// Fixture: the counter of a cell two traps counted.
+    const BOTH_COUNTED: u8 = 2;
     /// Fixture: a trap placeable's id.
     const TRAP: u32 = 7;
     /// Fixture: a second trap's id.
@@ -3515,7 +3517,7 @@ pub(crate) mod tests {
         assert_eq!(g.placeable_counter(r, c), 1, "the counted cell keeps its count");
         // Counted, sprung, then undetected: two removals; another trap's count on the cell goes with the second.
         g.count_trap(OTHER_TRAP, Some(&patch), TRAP_AT, Vec2::Y);
-        assert_eq!(g.placeable_counter(r, c), 2);
+        assert_eq!(g.placeable_counter(r, c), BOTH_COUNTED);
         g.spring_trap(Some(&patch), TRAP_AT, Vec2::Y);
         assert_eq!(g.placeable_counter(r, c), 1);
         assert!(g.trap_detected(OTHER_TRAP), "a spring leaves the flag");
@@ -3807,13 +3809,24 @@ pub(crate) mod tests {
     /// wraps round it, no clamp to the edge.
     #[test]
     fn override_super_entrance_place_masks_the_sixteenths() {
-        let g = strip(4);
-        // Block 1 of the second level spans columns 8..16 and rows 0..8, a sixteenth half a cell.
-        assert_eq!(g.super_place(1, (3, 12)), (3, 12));
-        // Column 16 is 16 sixteenths in: the nibble wraps to 0, the block's left edge.
-        assert_eq!(g.super_place(1, (3, 16)), (3, 8));
-        // Column 7 is two sixteenths left of it: -2 & 0xF = 14.
-        assert_eq!(g.super_place(1, (3, 7)), (3, 15));
+        /// Fixture: the strip's second-level blocks.
+        const BLOCKS: i32 = 4;
+        /// Fixture: the second level's block 1, spanning columns 8..16 and rows 0..8: a sixteenth is half a cell.
+        const BLOCK: u32 = 1;
+        /// Fixture: a cell inside it, kept where it is.
+        const INSIDE: (i32, i32) = (3, 12);
+        /// Fixture: column 16, 16 sixteenths in: the nibble wraps to 0, the block's left edge (column 8).
+        const PAST: (i32, i32) = (3, 16);
+        /// Fixture: where [`PAST`] is placed.
+        const PAST_PLACE: (i32, i32) = (3, 8);
+        /// Fixture: column 7, two sixteenths left of it: -2 & 0xF = 14, column 15.
+        const BEFORE: (i32, i32) = (3, 7);
+        /// Fixture: where [`BEFORE`] is placed.
+        const BEFORE_PLACE: (i32, i32) = (3, 15);
+        let g = strip(BLOCKS);
+        assert_eq!(g.super_place(BLOCK, INSIDE), INSIDE);
+        assert_eq!(g.super_place(BLOCK, PAST), PAST_PLACE);
+        assert_eq!(g.super_place(BLOCK, BEFORE), BEFORE_PLACE);
     }
 
     /// FindChildEntrance 0x00A4A080: the right two candidates are dropped when the first level's columns are odd and the

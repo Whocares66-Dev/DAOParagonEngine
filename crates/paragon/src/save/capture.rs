@@ -2522,6 +2522,8 @@ mod tests {
     /// what names the model it is drawn and met by once loaded.
     #[test]
     fn a_decayed_bag_keeps_its_corpse_appearance() {
+        /// Fixture: the appearance the decayed bag keeps.
+        const KEPT: i32 = 3;
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
         let bag = world.add(
@@ -2535,7 +2537,7 @@ mod tests {
             .get_mut(bag)
             .unwrap()
             .state
-            .insert(paragon_core::doors::BODY_BAG_APPEARANCE, 3);
+            .insert(paragon_core::doors::BODY_BAG_APPEARANCE, KEPT);
         let placeable = placeable_of(&world, bag, world.get(bag).unwrap(), &|_, _| None);
         assert_eq!(placeable.lootable_appearance, Some(3));
 
@@ -2559,7 +2561,7 @@ mod tests {
                 .unwrap()
                 .state
                 .get(paragon_core::doors::BODY_BAG_APPEARANCE),
-            Some(&3)
+            Some(&KEPT)
         );
     }
 
