@@ -38,5 +38,16 @@ class Blame(unittest.TestCase):
         self.assertIsNone(train_pick.blame(both, self.rows, files))
 
 
+class Output(unittest.TestCase):
+    def test_the_lines_printed_end_in_a_newline_alone(self):
+        import subprocess
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
+            f.write("1 urgent-a c1\n2 port-b c3\n")
+        out = subprocess.run([sys.executable, train_pick.__file__, "lane", f.name], capture_output=True).stdout
+        os.unlink(f.name)
+        self.assertEqual(out, b"1 urgent-a c1\n")
+
+
 if __name__ == "__main__":
     unittest.main()

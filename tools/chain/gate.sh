@@ -127,14 +127,21 @@ builds_needed() {  # <base>: the changed files that can alter a build, one a lin
 
 gate_one() {  # <commit>...: one gate over these commits
     cd "$GATE_WORKTREE" || exit 1
+    mkdir -p scratch
     fetch
     # The base is a hash, read once: a porter's fetch moves the shared origin/master while a gate runs.
     B=$(git rev-parse origin/master)
     git checkout -q -f -B integrate "$B"
     for c in "$@"; do
         # diff3: every conflict carries its base, so a resolution can tell an append from an edit.
-        if ! git -c merge.conflictStyle=diff3 cherry-pick "$c" >/dev/null 2>&1; then
+        if ! git -c merge.conflictStyle=diff3 cherry-pick "$c" > scratch/pick.log 2>&1; then
             unmerged=$(git diff --name-only --diff-filter=U)
+            # A pick that never began (no CHERRY_PICK_HEAD: a commit git cannot resolve, a dirty tree) is a failure, not an
+            # empty pick: it was read as already on master, and its batch blamed for the commit that was then missing.
+            if ! git rev-parse -q --verify CHERRY_PICK_HEAD >/dev/null; then
+                echo "SKIPPED $c (the pick failed: $(tail -1 scratch/pick.log | cut -c1-120))"
+                continue
+            fi
             # A pick that changes nothing is a commit already on master, landed in another form (fmt folded in, a ledger
             # merge, a resolved append: its patch id differs, so judge the result, not the id).
             if [ -z "$unmerged" ] && git diff --cached --quiet; then

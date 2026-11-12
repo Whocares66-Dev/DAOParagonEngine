@@ -45,6 +45,9 @@ def blame(log_text, rows, files=files_of):
 
 
 if __name__ == "__main__":
+    # The runner cuts these lines with `cut`: a Windows line ending would stay on each line's last commit, which git then
+    # cannot resolve (trains 121301 to 124800 lost the last commit of every line that way).
+    sys.stdout.reconfigure(newline="\n")
     if sys.argv[1] == "lane":
         print("\n".join(" ".join(r) for r in lane(lines(sys.argv[2]))))
     elif sys.argv[1] == "blame":
