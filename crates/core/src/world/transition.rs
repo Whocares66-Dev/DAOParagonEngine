@@ -195,8 +195,8 @@ mod tests {
 
     #[test]
     fn a_waypoint_is_found_by_tag_and_an_empty_or_unknown_one_is_none() {
-        let points = [("wp_a", 1), ("wp_b", 2)];
-        assert_eq!(find_waypoint(points, "WP_B"), Some(2));
+        let points = [("wp_a", FIRST), ("wp_b", SECOND)];
+        assert_eq!(find_waypoint(points, "WP_B"), Some(SECOND));
         assert_eq!(find_waypoint(points, "wp_c"), None);
         assert_eq!(find_waypoint(points, ""), None);
     }
@@ -218,7 +218,7 @@ mod tests {
         assert_eq!(find_waypoint([("AB", FIRST)], "ab"), None);
         assert_eq!(find_waypoint([("ab", FIRST)], "AB"), Some(FIRST));
         let long = "x".repeat(TAG_INDEX_UNITS + PAST_CUT);
-        assert_eq!(find_waypoint([(&long[..TAG_INDEX_UNITS], 1)], &long), Some(1));
+        assert_eq!(find_waypoint([(&long[..TAG_INDEX_UNITS], FIRST)], &long), Some(FIRST));
     }
 
     #[test]
