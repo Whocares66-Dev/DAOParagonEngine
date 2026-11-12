@@ -1113,7 +1113,7 @@ fn update(
         // The controller's focus and pivot offset, slots 0x30 and 0x34, called at 0x006961F0 and 0x006961E0.
         pivot: game_camera
             .eye_and_focus()
-            .map(|(_, focus)| focus + Vec3::Z * game_camera.get_pivot_offset()),
+            .map(|(_, focus)| focus + Vec3::Z * game_camera.get_pivot_offset()), // 0x006961E0
     };
     let names = &mut *names;
     let w = &world.0;
@@ -1139,7 +1139,7 @@ fn update(
     // the cursor object (+0xCC), 0 on the one before.
     let highlighted = highlighted_object(*under); // called at 0x00713071
     // The explore update gives every object's marker its call, `UpdateInteractionMarkers` 0x0070D340 at 0x007130EC.
-    markers(&mut layer, &frame, &glow, highlighted, &options);
+    markers(&mut layer, &frame, &glow, highlighted, &options); // 0x0070D340 at 0x007130EC
     bark_lines(&mut layer, &frame, &options, &barks);
     if !ready {
         return;
