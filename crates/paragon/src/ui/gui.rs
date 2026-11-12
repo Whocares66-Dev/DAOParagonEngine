@@ -344,6 +344,7 @@ impl Plugin for GuiPlugin {
                         .chain(),
                     (
                         crate::ui::party::open,
+                        crate::ui::party::open_step,
                         crate::ui::party::keys,
                         crate::ui::party::hold,
                         crate::ui::party::close_step,

@@ -40,16 +40,9 @@ pub use paragon_core::panels::party::{PickerView, mode_takes_picker};
 /// `SetGameMode(12, 0, 0)`; nothing else is tested), taken as the controller takes the mode ([`mode_takes_picker`]). From
 /// GameModeGUI the switch is that mode's leave first (0x007188C0): every full-screen screen popped
 /// ([`crate::ui::gui::pop_full_screens`]) and the game unpaused unless it was paused when the screens came
-/// (+0x94); then the picker's enter (0x0076CF40), which pauses nothing. The module's PARTYPICKER_INIT is run first, then
-/// the screen up over the party as it stands, in game mode 12.
-pub(crate) fn open(
-    tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<Install>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Res<crate::conversation::dialogue::Talks>,
-    mut time: ResMut<Time<Virtual>>,
-) {
+/// (+0x94); then the picker's enter (0x0076CF40), which pauses nothing: game mode 12 with the cover scene up. The module's
+/// PARTYPICKER_INIT is run and the screen put up over the party as it stands by [`open_step`].
+pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut time: ResMut<Time<Virtual>>) {
     if !world.0.interface.party_picker_asked
         || tree.0.lock().unwrap().front_end != 2
         || !mode_takes_picker(world.0.interface.game_mode)
@@ -63,6 +56,40 @@ pub(crate) fn open(
             time.unpause();
         }
     }
+    // `GameModePartyPicker::Enter` (0x0076CF40): the cover scene 0x22 shown (`ShowScene`, slot 0x34, CALL at 0x0076D156) and the
+    // mode opening (+0xA0 set); the entries are built when the update's wait for the cover ends ([`open_step`]).
+    world.0.set_game_mode(GameMode::PartyPicker, false);
+    let mut t = tree.0.lock().unwrap();
+    if !t.up(Screen::FadeToBlackLoading) {
+        t.pushed.push(Screen::FadeToBlackLoading);
+    }
+    t.fade_complete = false;
+    t.picker_phase = paragon_core::mode_effects::PartyPickerPhase::entered();
+}
+
+/// The update's opening step (`GameModePartyPicker::Update` 0x0076C720, [`paragon_core::mode_effects::PartyPickerPhase::update`]):
+/// once the cover is ready or 2 s have passed, the module's PARTYPICKER_INIT is run, the entries are built, scene 0x1B is shown
+/// and the cover 0x22 hidden.
+pub(crate) fn open_step(
+    tree: Res<SharedTree>,
+    mut world: ResMut<ScriptWorld>,
+    install: Res<Install>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
+    talks: Res<crate::conversation::dialogue::Talks>,
+    time: Res<Time<Real>>,
+) {
+    let mut t = tree.0.lock().unwrap();
+    if world.0.interface.game_mode != GameMode::PartyPicker || !t.picker_phase.opening {
+        return;
+    }
+    let ready = t.fade_complete;
+    if t.picker_phase.update(time.delta_secs(), ready) != paragon_core::mode_effects::PickerStep::Open {
+        return;
+    }
+    t.picker_phase = Default::default();
+    t.fade_complete = false;
+    t.pushed.retain(|s| *s != Screen::FadeToBlackLoading);
+    drop(t);
     let module = world.0.module();
     let mut e = paragon_core::EventData::new(PARTYPICKER_INIT);
     e.creator = module;
@@ -78,7 +105,6 @@ pub(crate) fn open(
         w.interface.party_picker,
         paragon_core::screens::picker_offered(w, &order)
     );
-    world.0.set_game_mode(GameMode::PartyPicker, false);
     let mut t = tree.0.lock().unwrap();
     t.show_screen(Screen::PartyPicker);
     t.picker = Some(PickerView {
