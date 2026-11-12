@@ -305,7 +305,7 @@ pub enum StanceStep {
 
 /// Sub-action 48's change of stance (`DrawOrSheathe` 0x007A26E0): `drawn` the state asked (the draw, row 100, or the sheathe,
 /// 101), `combat_state` the creature's (`[[+0xC60]]`, whatever it is but 0 makes the quick rows: 0x007A2815), `has_row`
-/// `CCCreature::HasAnimation` (0x00694E70). The unarmed row is only for rows 100 and 101 (0x007A28F4: `EBX` is 0 for 177 and 178; a
+/// `CCCreature::HasAnimation` (0x00694E70). The unarmed row is only for rows 100 and 101 (0x007A28F2, 0x007A28F4: `EBX` is 0 for 177 and 178; a
 /// row 0 is not an animation the trees have, so the creature has none).
 pub fn draw_or_sheathe_step(drawn: bool, combat_state: i32, has_row: impl Fn(i32) -> bool) -> StanceStep {
     let base = if drawn { DRAW_ANIMATION } else { SHEATHE_ANIMATION };
