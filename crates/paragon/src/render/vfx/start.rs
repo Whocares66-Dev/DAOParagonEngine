@@ -395,14 +395,13 @@ pub(crate) fn start_effects(
             }
         }
     }
-    let instants: Vec<(u32, i64, Option<([f32; 3], f32)>)> = world
-        .0
-        .instant_visuals
-        .drain(..)
+    let asked: Vec<_> = std::mem::take(&mut world.0.instant_visuals);
+    let instants: Vec<(u32, i64, Option<([f32; 3], f32)>)> = asked
+        .into_iter()
         .filter_map(|(target, e)| {
             // `ShouldStartEffectVisual` (0x007C4A60, CALL 0x007A00DA): an instant effect's visual is refused for a holder whose
             // model level of detail (`GetModelLodLevel`, as `lod_of_band` draws it) is above 2.
-            let level = crate::creature::model_lod::lod_of_band(paragon_core::band(&world.0, target)) as i32; // 0x007A00DA
+            let level = crate::creature::model_lod::lod_of_band(paragon_core::band(&world.0, target)) as i32;
             let refused = !paragon_core::should_start_effect_visual(e.duration_type, level); // CALL 0x007A00DA
             if refused {
                 return None;
