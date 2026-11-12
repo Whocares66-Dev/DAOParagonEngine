@@ -693,6 +693,11 @@ mod tests {
         world.get_mut(other).unwrap().state.insert("ai_level", STALE_LEVEL);
         assert!(queue_exit_of_removed(&mut world, hero, area));
         assert_eq!(crate::party::ai_level(&world, other), fresh);
+        // EXIT switched off on the area: none is queued, but the area is still made not current (both ways reach 0x006880E0).
+        world.get_mut(area).unwrap().disabled_events.insert(EXIT);
+        world.get_mut(other).unwrap().state.insert("ai_level", STALE_LEVEL);
+        assert!(!queue_exit_of_removed(&mut world, hero, area));
+        assert_eq!(crate::party::ai_level(&world, other), fresh);
     }
 
     /// The controlled creature leaving its area (0x0068B050) is the one removal that tells the area: EXIT (9) run on the
