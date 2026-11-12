@@ -7383,6 +7383,7 @@ gog,decision,note
 0x00668910,left,"LogTrace: left: only a log line differs (channel prefix, ECLog channel 0x14 gating); no script, save or player reads it."
 0x006689c7,left,"LogTrace: left: only a log line differs (channel prefix, ECLog channel 0x14 gating); no script, save or player reads it."
 0x0066902c,left,"ToString: left: Paragon's world holds no object that is not CCObject-derived with a tag, so the OBJECT_INVALID branch cannot be reached."
+0x00669100,left,"ScriptCommand::FLOATTOSTRING: only a non-finite float or one of 1e17 and up reaches text the MSVC runtime formats differently from Rust's formatter (0x00669228's ECString::Format); a script float never holds either, as for ForScript_FloatToString (0x004c2b80), and the runtime's own text for them was not read."
 0x00669de0,not-needed,ClusterEntry::ClusterEntry: constructor of a render clustering record (fixed arrays and a byte buffer); the renderer is Bevy's.
 0x00669e60,not-needed,ClusterEntry::~ClusterEntry: destructor of a render clustering record; Rust's Drop.
 0x0066ac20,left,"GetPartyLeader: #1: the exe's no-party -1 and an unchecked stored leader are met by no player, script or save: the party exists from the world's first frame in Paragon and the engine never destroys a party member while it leads (SetPartyLeader 0x00636180 is the only writer, and it takes a living member)."
@@ -12136,6 +12137,7 @@ gog,decision,note
 0x007e4680,not-needed,"CCAreaOfEffectObject::SetStateAnimation sets a state's anim_NN visual; the area's visual is the effect's crust row, drawn by the host"
 0x007e4780,not-needed,CCAreaOfEffectObject::AIUpdate only moves the state-animation flags (state 1 to 2) and a visual-ready flag; no rule
 0x007e4da0,left,"CCAreaOfEffectObject::SetAreaEffectId: left: every label of the persistent table (96) is alphanumeric and underscore and under 64 characters, so the sanitising changes no tag."
+0x007e5670,left,"CCAreaOfEffectObject::RemoveFromArea: the area id (+0x254) it sets to -1 at 0x007E5742, 0x007E5751 and 0x007E575F is rewritten at once by the caller that goes on to add the object (CCObject::SetLocation 0x00696F90: slot 64, then `areaId = new area` at 0x00696FE8) or the object is destroyed (~CCAreaOfEffectObject 0x007E5770), so nothing reads -1."
 0x007e5742,left,"RemoveFromArea's +0x254 = -1 is CCObject's area id (CCObject::GetArea 0x00695CD0 reads it, SetLocation 0x00696FE8 writes it, RemoveFromArea 0x00697079 clears it), not a separate field: destroy_area_of_effect removes the object at once and join_area sets its area in the same call, so nothing reads the -1 between."
 0x007e5770,not-needed,CCAreaOfEffectObject destructor: memory and the state buffers
 0x007e58e0,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 112): memory
@@ -12144,6 +12146,7 @@ gog,decision,note
 0x007e5910,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 56): memory
 0x007e5920,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 32): memory
 0x007e5930,not-needed,CCAreaOfEffectObject scalar deleting destructor: memory
+0x007e5d80,left,"CCAreaOfEffectObject::ReattachToOwner: the removal at 0x007E5DDA is made when the id is listed, the creature is not active (slot 0x6C) or it is dead (slot 0x1D0); `Core::VectorRemoveValue` (0x004E9640) of an id the list does not hold removes nothing, so the three-way test never changes the creature's list."
 0x007e64ba,left,"OnPositionChanged's gate +0x254 != -1 is CCObject's area id (the sweep read it as the effect id): the only move path, carry_attached, scans after join_area has put the area of effect in the creature's area (the o.area == area test), so the area is never -1 there."
 0x007e6630,replaced,"SaveSchema::MakeAOE1Template: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x007e6860,not-needed,"Stops the effect attached to a projectile at its arrival; Paragon attaches none (a spell's projectile has none, render/arrows.rs), the ITEM_CRUST effect of an attack's arrow being unread."
@@ -15120,11 +15123,13 @@ gog,decision,note
 0x00a62ff0,replaced,MovementController::GetNextWaypoint: Forwards to the movement path's waypoint list: the walker's path and next (walk.rs Walker).
 0x00a63020,not-needed,MovementController::~MovementController: Destructor: Rust drops it.
 0x00a630c0,replaced,MovementController::ReleaseAnimController: the animation controller freed and its gate cleared when the creature's animation state is released; the Walker's tree nodes go with the figure's entity.
+0x00a63120,left,"MovementController::GetSpeed: the multiplier (+0xD4, GetSpeed 0x00A631A4) is set to 1.0 by the constructor (FLD1 0x00A63374, FST 0x00A6339C) and no other function in the facts store stores to a MovementController +0xD4 (every other +0xD4 store belongs to another class), so the product is the speed unchanged."
 0x00a632d0,not-needed,MovementController::MovementController: Constructor: fields start as the Rust type's defaults.
 0x00a63430,not-needed,MovementController::`scalar deleting destructor': Destructor: Rust drops it.
 0x00a63520,replaced,"MovementController::PushAnimInput and UpdateAnimController: the controller hands its place, direction, facings, ground normal and speeds to the animation controller, and runs it; the walk and transition systems read the Walker's fields and blend the movement tree themselves."
 0x00a639f0,replaced,"MovementController::CreateAnimController: the animation controller made lazily at the model's build and given the appearance's trees, the controller's state and the combat flag; the Walker made with the figure carries them (level.rs, and keep_through_redress for a figure drawn again)."
 0x00a63ce0,replaced,"MovementController::PushAnimInput and UpdateAnimController: the controller hands its place, direction, facings, ground normal and speeds to the animation controller, and runs it; the walk and transition systems read the Walker's fields and blend the movement tree themselves."
+0x00a63e10,left,"MovementController::AdvanceWaypoint: the path's first word written 1 to 2 (0x00A63E6A, 0x00A63E6E) is read by no MovementPath:: or MovementController:: function whose decompile is stored (MovementPath::Step 0x00A62640 passes the word behind +0x10 of the path, a different object, and Pathfinding::World::Step 0x00A473F0 / StepPath 0x00A467A0 never use their params argument), so no result changes."
 0x00a64620,not-needed,ILodRecycler::ILodRecycler: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x00a64630,not-needed,EffectsHolder::HasEffectListField (second copy): the reader is DAOLib's
 0x00a64840,replaced,EffectList::RemoveEffect: Removes an effect from the list and recomputes the top animation effect: Functions::remove_effect (effects/apply.rs) takes it out of the holder's Vec and top_animation_effect is computed on demand.

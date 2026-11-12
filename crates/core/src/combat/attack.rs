@@ -128,24 +128,45 @@ pub struct Flying {
     unreachable: bool,
 }
 
-/// The two launch angles of a ballistic shot, in degrees (`CProjectile::ComputeLaunchAngle`, 0x007E7CF0; DAOLib dev/EFFECTS.md,
+/// Gravity as the double `ComputeLaunchAngle` multiplies the mass by (0xC0239EB860000000 at 0x00B23A80, -9.81 as a float
+/// widened).
+const LAUNCH_GRAVITY: f64 = -9.810_000_419_616_7;
+/// The factor to degrees `ComputeLaunchAngle` ends with (the double 0x404CA5DDA0000000 at 0x00AF0E50: the float 57.295826,
+/// not exactly 180/pi).
+const LAUNCH_DEGREES: f64 = 57.29582595825195;
+/// The horizontal distance at or under which `ComputeLaunchAngle` gives up on an arc (the float 0x358637BD at 0x00B23A64).
+const LAUNCH_MIN_HORIZONTAL: f32 = 1e-6;
+
+/// The launch angle of a ballistic shot, in degrees (`CProjectile::ComputeLaunchAngle`, 0x007E7CF0; DAOLib dev/EFFECTS.md,
 /// "Flight integration"): `speed` is `InitialSpeed`, `mass` the row's, `x` the horizontal distance to the aim and `y` its height
-/// above the projectile. disc = v^4 - g (g x^2 + 2 y v^2) with g = 9.81 `mass`; the angle is |atan((v^2 -/+ sqrt(disc)) / (g x))|,
-/// the lower with the minus, the higher (`wide`) with the plus. None where disc <= 0: the aim is out of range. An aim straight
-/// above or below (x <= 1e-6) gives 0, as does a row of no mass [I: the divide by 0 was not read].
+/// above the projectile. A horizontal distance of 1e-6 or less is tested first (`JNZ` 0x007E7D9A) and answers x x 57.295826
+/// with no removal. Then disc = v^4 - g (g x^2 - 2 y v^2) with g = -9.81 `mass`; None where disc <= 0 (`JNZ` 0x007E7E0C: the
+/// aim is out of range, the projectile marked for removal). The two angles are |atan((v^2 + sqrt(disc)) / (g x))| and
+/// |atan((v^2 - sqrt(disc)) / (g x))|, the divide by 0 of a row of no mass left to the float unit (0x007E7E31), the smaller
+/// answered unless `wide` (+0x4B9), the larger then; the compare's unordered answer is the minus root's for the smaller and
+/// the plus root's for the larger (0x007E7E9A, 0x007E7EBE).
 pub fn launch_angle(speed: f32, mass: f32, x: f32, y: f32, wide: bool) -> Option<f32> {
-    let g = 9.81 * mass;
+    if x <= LAUNCH_MIN_HORIZONTAL {
+        return Some((f64::from(x) * LAUNCH_DEGREES) as f32);
+    }
+    let g = (f64::from(mass) * LAUNCH_GRAVITY) as f32;
     let v2 = speed * speed;
-    let disc = v2 * v2 - g * (g * x * x + 2.0 * y * v2);
+    // The rise is doubled by `FADD ST0, ST0` (0x007E7DE5).
+    let disc = v2 * v2 - g * (g * x * x - (y + y) * v2);
     if disc <= 0.0 {
         return None;
     }
-    if x <= 1e-6 || g == 0.0 {
-        return Some(0.0);
-    }
     let root = disc.sqrt();
-    let top = if wide { v2 + root } else { v2 - root };
-    Some((top / (g * x)).atan().abs().to_degrees())
+    let plus = ((v2 + root) / (g * x)).atan().abs();
+    let minus = ((v2 - root) / (g * x)).atan().abs();
+    let chosen = if wide {
+        if minus > plus { minus } else { plus }
+    } else if minus <= plus || plus.is_nan() || minus.is_nan() {
+        minus
+    } else {
+        plus
+    };
+    Some((f64::from(chosen) * LAUNCH_DEGREES) as f32)
 }
 
 type Ray<'a> = &'a mut dyn FnMut([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>;
@@ -2060,6 +2081,16 @@ mod tests {
         assert_eq!(launch_angle(30.0, 2.0, 10.0, 60.0, true), None);
         // Straight above: 0, no removal.
         assert_eq!(launch_angle(30.0, 2.0, 0.0, 5.0, false), Some(0.0));
+    }
+
+    /// `ComputeLaunchAngle` (0x007E7CF0) tests the horizontal distance first (0x007E7D9A): an aim straight above and out of
+    /// reach is no removal, and a row of no mass divides by 0 (0x007E7E31) to the float unit's answer.
+    #[test]
+    fn compute_launch_angle_tests_the_horizontal_distance_first() {
+        assert_eq!(launch_angle(30.0, 2.0, 0.0, 500.0, true), Some(0.0));
+        assert!((launch_angle(30.0, 0.0, 10.0, 0.0, true).unwrap() - 90.0).abs() < 1e-3);
+        let angle = launch_angle(30.0, 2.0, 30.0, 0.0, false).unwrap();
+        assert!((angle - 20.43).abs() < 0.05);
     }
 
     #[test]

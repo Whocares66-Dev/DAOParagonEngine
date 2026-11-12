@@ -414,13 +414,6 @@ pub fn remove_temporary_trees(
     })
 }
 
-/// Arrival at a use's spot is any of: within 1.0 of the placeable's centre, no farther from it than the spot is, or on the spot
-/// (0x0074D0A0).
-pub fn use_in_place(here: [f32; 2], there: [f32; 2], spot: [f32; 2]) -> bool {
-    let from_centre = distance(here, there);
-    from_centre <= 1.0 || from_centre <= distance(spot, there) || distance(here, spot) < 0.05
-}
-
 /// `COMMAND_FAILED_INVALID_DATA`: the use's target gone or dead (0x007A78F0: `007a7be4 MOV EAX,0xfffffffd`).
 pub const USE_INVALID_DATA: i32 = -3;
 

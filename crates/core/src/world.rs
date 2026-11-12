@@ -490,9 +490,6 @@ pub struct Object {
     /// modifier), as `SetCreatureProperty` sets them; 0 where never set, a total or a current
     /// never set derived from the others (combat.rs's `property`).
     pub properties: HashMap<(i32, i32), f32>,
-    /// Its heroic stat list as a save keeps it (level, experience and the like: row, base, modifier), kept as saved,
-    /// not yet interpreted (issue #20).
-    pub heroic: Vec<(i32, f32, f32)>,
     /// Its text fields by name: its name as `SetName` gave it, a placeable's key tag and popup
     /// text (objects.rs), the template's where the host gives them.
     pub strings: HashMap<&'static str, String>,
@@ -1290,7 +1287,6 @@ impl World {
                 disabled_events: Default::default(),
                 current_event: None,
                 properties: HashMap::new(),
-                heroic: Vec::new(),
                 strings: HashMap::new(),
                 destroy_at: None,
                 creature: Default::default(),
@@ -1578,6 +1574,7 @@ impl World {
         }
         // CCObject::SetLocation (0x00696F90) runs UpdateAILevel.
         crate::party::update_ai_level(self, object);
+        crate::world::objects::placeables::update_ai_level(self, object); // slot 0x154, 0x00697042
     }
 
     /// An object added to its area (the class's add-to-area, vtable +0xF8: a creature's 0x006B6BC0, a placeable's

@@ -92,7 +92,7 @@ pub(super) struct Follow {
 }
 
 /// Slot 33's arrival of a use (`paragon_core::approach::use_arrived`).
-pub(super) fn use_arrived(world: &ScriptWorld, target: u32, here: Vec2, spot: Vec2) -> bool {
+pub(super) fn use_arrived(world: &ScriptWorld, target: u32, here: Vec3, spot: Vec3) -> bool {
     paragon_core::approach::use_arrived(&world.0, target, here.to_array(), spot.to_array())
 }
 

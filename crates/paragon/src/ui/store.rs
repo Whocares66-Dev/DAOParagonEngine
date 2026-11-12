@@ -66,7 +66,9 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut up
     info!("gui: store {store} opened");
 }
 
-/// The store screen's messages: a purchase, a sale, a tab, the item split's box. True where it was one.
+/// The store screen's messages: a purchase, a sale (`Store::HandleMessage_SellItemMessage` 0x007EC740, the handler of the screen's
+/// SellItemMessage), a tab, the item split's box. True where
+/// it was one.
 pub(crate) fn message(
     message: &str,
     tree: &SharedTree,
@@ -93,7 +95,7 @@ pub(crate) fn message(
                 if name == "Store.BuyItem" {
                     paragon_core::store::handle_message_buy_item_message(f, store, who, item, count)
                 } else {
-                    paragon_core::store::handle_message_sell_item_message(f, store, item, count)
+                    paragon_core::store::handle_message_sell_item_message(f, store, who, item, count)
                 }
             });
             match done {

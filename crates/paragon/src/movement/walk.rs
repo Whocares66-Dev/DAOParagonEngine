@@ -1455,8 +1455,12 @@ fn walk(
         }
 
         // Passed where [`follow`] says, whatever the controller made of the step (a clip's root motion too).
+        // `AdvanceWaypoint` (0x00A63E10) moves the index on and at the last waypoint refuses (0x00A63E4A); the refusal is the
+        // path's end (`AdvanceAlongPath` answers `done` at the last waypoint), which this walker marks by its index
+        // past the path.
         if reaches && walker.next < walker.path.len() {
-            walker.next += 1;
+            walker.next =
+                paragon_core::movement::advance_waypoint(walker.next, walker.path.len()).unwrap_or(walker.path.len());
         }
         // A clip holds the creature: its root motion places it, not the controller.
         if !controlled || held_now {

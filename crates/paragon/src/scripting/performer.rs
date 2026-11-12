@@ -53,7 +53,7 @@ pub struct Performer {
     /// Its attack command under way (S5, `Attacking::carry_out`).
     pub(super) attack: Option<AttackState>,
     /// The placeable a use-object command walks to, used when the walk ends.
-    pub(super) using: Option<(u32, Vec2)>,
+    pub(super) using: Option<(u32, Vec3)>,
     /// A move to an object's timeout: when it fails as COMMAND_FAILED_TIMEOUT (-10), from the command's float 5.
     pub(super) deadline: Option<f32>,
     /// The one a start-conversation command walks to, and the dialog named, spoken to when the

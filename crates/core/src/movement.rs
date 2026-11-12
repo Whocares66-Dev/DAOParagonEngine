@@ -121,6 +121,13 @@ pub fn grown_path_next(next: usize, len: usize) -> usize {
     next.clamp(1, len.saturating_sub(1).max(1))
 }
 
+/// `MovementController::AdvanceWaypoint` (0x00A63E10): the index the path's next waypoint moves to when the path has `len`
+/// points, none when it is refused. It advances only while the index is under the count less one (`JGE` at 0x00A63E4A), so
+/// the index never passes the last waypoint, and a path with no points (0x00A63E3E `JLE`) refuses.
+pub fn advance_waypoint(next: usize, len: usize) -> Option<usize> {
+    (len > 0 && next + 1 < len).then_some(next + 1)
+}
+
 fn unit(v: [f32; 2]) -> [f32; 2] {
     let l = v[0].hypot(v[1]);
     if l > 0.0 { [v[0] / l, v[1] / l] } else { [0.0, 0.0] }
@@ -872,5 +879,15 @@ mod tests {
         p.set_from_text("21");
         p.clear();
         assert_eq!(p.restart(false, 0.0, 0.0), Some(0.0));
+    }
+
+    /// `AdvanceWaypoint` (0x00A63E10) refuses at the last waypoint (0x00A63E4A) and with no points (0x00A63E3E).
+    #[test]
+    fn advance_waypoint_never_passes_the_last_waypoint() {
+        assert_eq!(advance_waypoint(1, 4), Some(2));
+        assert_eq!(advance_waypoint(2, 4), Some(3));
+        assert_eq!(advance_waypoint(3, 4), None);
+        assert_eq!(advance_waypoint(0, 0), None);
+        assert_eq!(advance_waypoint(0, 1), None);
     }
 }

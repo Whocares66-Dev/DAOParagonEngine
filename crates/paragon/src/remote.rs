@@ -1119,7 +1119,8 @@ fn give(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 /// A store (`tag`, as `store_camp_bodahn`) as the trade sees it, after what is asked of it, in this order: `markup` and
 /// `markdown` set (SetStoreMarkUp, SetStoreMarkDown), `sell` (an item id the party holds) sold to it, `buy` (an item id
-/// of its stock) bought from it, `count` of each (1), as the store screen's SellItemMessage and BuyItemMessage (store.rs).
+/// of its stock) bought from it, `count` of each (1), as the store screen's SellItemMessage and BuyItemMessage (store.rs): a sale
+/// is `Store::SellItem` as `HandleMessage_SellItemMessage` calls it (CALL 0x007EC839).
 /// The answer: the store's values, its stock (id, template, stack, infinite), the party's purse and each trade's price
 /// or why it was refused.
 fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -1142,7 +1143,7 @@ fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                     d.markdown = markdown.unwrap_or(d.markdown);
                 }
                 let buyer = paragon_core::controlled(f.world);
-                let sold = sell.map(|i| format!("{:?}", paragon_core::store::sell(f, store, i, count)));
+                let sold = sell.map(|i| format!("{:?}", paragon_core::store::sell(f, store, buyer, i, count)));
                 let bought = buy.map(|i| format!("{:?}", paragon_core::store::buy(f, store, buyer, i, count)));
                 (sold, bought)
             })

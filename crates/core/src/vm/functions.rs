@@ -377,7 +377,7 @@ impl Host for Functions<'_> {
             // HighlightGuiElement (0x00663D30): the argument is popped only for more than 1 argument, else it is 0
             // (`00663d5e JLE 0x00663d73` after `CMP argc,1` at 0x00663d52, the local zeroed at 0x00663d57).
             HIGHLIGHT_GUI_ELEMENT if args <= 1 => Some(Value::Int(0)),
-            // GETITEMINEQUIPSLOT 0x00669C70: the set is popped for 3 or more arguments alone (`00669CB2 CMP argc,0x3`, `00669CBB JL`), else -1.
+            // GETITEMINEQUIPSLOT 0x00669C70: the set is popped for 3 or more arguments alone (`0x00669CB2 CMP argc,0x3`, `0x00669CBB JL`), else -1.
             GET_ITEM_IN_EQUIP_SLOT if args < 3 => Some(Value::Int(-1)),
             // CHARGEN_CLEARABILITYLIST 0x0066A0D0: the kind is popped for more than 1 argument alone (`CMP argc,1 / JLE`
             // at 0x0066A106), else 0.
@@ -397,7 +397,7 @@ impl Host for Functions<'_> {
             // GetTeam 808 (0x0066E570): the type is popped for more than 1 argument alone (`0066E5D6 CMP argc,1 / JLE`), else it
             // stays 6, the creature's number, OBJECT_TYPE_CREATURE (32) as a script's mask.
             COMMAND_GETTEAM if args <= 1 => Some(Value::Int(1 << (GET_TEAM_DEFAULT_TYPE - 1))),
-            // GetCreaturesInMeleeRing 205 (0x006712F0): the ring is popped for more than 4 arguments alone (`006713A1`), else 0.
+            // GetCreaturesInMeleeRing 205 (0x006712F0): the ring is popped for more than 4 arguments alone (`0x006713A1`), else 0.
             COMMAND_GETCREATURESINMELEERING if args <= 4 => Some(Value::Int(0)),
             // GetItemsInInventory 180 (0x00672410): bIgnorePlotItems is popped for more than 4 arguments alone (`006724F7`), else 0.
             COMMAND_GETITEMSININVENTORY if args <= 4 => Some(Value::Int(0)),

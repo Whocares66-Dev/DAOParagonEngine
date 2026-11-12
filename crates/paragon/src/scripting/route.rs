@@ -344,7 +344,12 @@ pub(super) fn step_search(
             performer.moving = true;
             // ApproachMelee sets float 2 to 0 (0x007AA7B0): the band is the spot's alone.
             performer.band = Some(Band::ranged(spot, 0.0, 0.0));
-            performer.using = Some((target, spot));
+            // The spot is a 3D point for slot 33 (0x0074D0A0): its floor the grid cell's height, as `MeleeRingSpot` gives a free spot
+            // (`CCArea::GetGridHeightAt` 0x0073DE20, 0x0074F240).
+            performer.using = Some((
+                target,
+                spot.extend(grid.as_deref().map_or(0.0, |g| g.0.grid_height_at(spot))),
+            ));
             performer.begin_move(walker, body.player, body.transitions);
         }
         Then::Talk { target, file } => {

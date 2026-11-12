@@ -150,6 +150,49 @@ pub fn restore_property(world: &mut World, o: u32, property: i32, base: f32, mod
     }
 }
 
+/// A creature's heroic property (the creature's own second vector, ids 1000 and up, `CreatureProperties` +0x14) as a save keeps it:
+/// `CreatureProperties::Load` (0x00795E30) reads each element of the list 0x3FDF at the index its 0x3FE1 gives and calls that
+/// property's `ReadFromSave` (slot 0x48, the CALL at 0x00795F85), an index past the vector's size skipped (0x00795F35). The
+/// property is restored as [`restore_property`] restores the creature's own.
+pub fn restore_heroic_property(world: &mut World, o: u32, index: i32, base: f32, modifier: f32, current: Option<f32>) {
+    let property = HEROIC_FIRST + index;
+    if index < 0
+        || world
+            .property_rows
+            .as_ref()
+            .is_some_and(|rows| !rows.contains_key(&property))
+    {
+        return;
+    }
+    restore_property(world, o, property, base, modifier, current);
+}
+
+/// Whether a property id is in the creature's own first vector (below 1000), as a save's list 0x3FDE keeps it; the heroic ones
+/// (1000 and up) are the list 0x3FDF's.
+pub fn is_own_property(property: i32) -> bool {
+    property < HEROIC_FIRST
+}
+
+/// A creature's heroic properties as a save writes them: the index (the id less 1000), base and modifier of each it holds, in
+/// index order.
+pub fn heroic_properties_saved(o: &Object) -> Vec<(i32, f32, f32)> {
+    let mut found: Vec<i32> = o
+        .properties
+        .keys()
+        .map(|(property, _)| *property)
+        .filter(|p| (HEROIC_FIRST..PARTY_FIRST).contains(p))
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    found
+        .into_iter()
+        .map(|property| {
+            let stored = |kind| o.properties.get(&(property, kind)).copied().unwrap_or(0.0);
+            (property - HEROIC_FIRST, stored(BASE), stored(MODIFIER))
+        })
+        .collect()
+}
+
 /// A depletable's regeneration properties a save kept (16304, 16303), set as they were: the load stores them without
 /// clamping, as the property classes' ReadFromSave (vftable slot 18) does.
 pub fn restore_regeneration(world: &mut World, o: u32, property: i32, regen: Option<i32>, combat_regen: Option<i32>) {
@@ -1578,6 +1621,32 @@ mod tests {
         // Under 1 truncates to 0: dead.
         set(&rows, w.get_mut(c).unwrap(), 7, CURRENT, 0.4);
         assert!(w.is_dead(c));
+    }
+
+    /// `CreatureProperties::Load` (0x00795E30) restores a heroic element into the creature's second vector by its index
+    /// (0x00795F85) and skips an index past it (0x00795F35); a save writes them back from there.
+    #[test]
+    fn heroic_properties_are_restored_by_index_and_skipped_past_the_vector() {
+        let mut rows = rows();
+        rows.insert(
+            1001,
+            Row {
+                kind: Kind::Simple,
+                min: 0.0,
+                max: 99999.0,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        let mut w = World::default();
+        let a = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows));
+        restore_heroic_property(&mut w, a, 1, 7.0, 0.0, None);
+        restore_heroic_property(&mut w, a, 5, 9.0, 0.0, None);
+        let mut f = Functions::new(&mut w);
+        assert_eq!(f.property(a, 1001, BASE), Some(7.0));
+        assert_eq!(heroic_properties_saved(w.get(a).unwrap()), [(1, 7.0, 0.0)]);
     }
 
     /// An id of 2000 or more is the party's one set (0x00643746-0x0064377D), the same whichever creature asks.

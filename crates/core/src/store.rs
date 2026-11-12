@@ -187,15 +187,18 @@ pub fn stock(f: &mut Functions<'_>, store: u32, template: &StoreTemplate) {
     }
 }
 
-/// The party sells `n` of an item to the store (SellItemMessage): the price paid.
-pub fn sell(f: &mut Functions<'_>, store: u32, item: u32, n: i32) -> Result<i32, Refused> {
+/// The creature `seller` sells `n` of an item to the store (SellItemMessage's creature, `Store::SellItem` 0x007EC2C0): the
+/// price paid to its purse.
+pub fn sell(f: &mut Functions<'_>, store: u32, seller: u32, item: u32, n: i32) -> Result<i32, Refused> {
     if f.world.get(store).is_none_or(|s| s.kind != ObjectType::Store) {
         return Err(Refused::NotAStore);
     }
-    let holder = f.world.get(item).and_then(|o| o.item.as_ref()).map(|i| i.owner);
-    let Some(holder) = holder.filter(|h| *h != store && *h != OBJECT_INVALID) else {
+    let owner = f.world.get(item).and_then(|o| o.item.as_ref()).map(|i| i.owner);
+    if owner.is_none_or(|h| h == store || h == OBJECT_INVALID) {
         return Err(Refused::NotHeld);
-    };
+    }
+    // The money is the message's creature's, not the item's owner's (`SellItem` reads the creature's purse, 0x007EC2C0).
+    let holder = seller;
     let have = stack(f.world, item);
     let n = n.clamp(1, have);
     let price = pays(f.world, store, item, n);
@@ -240,8 +243,11 @@ pub fn buy(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> 
     }
     let infinite = f.item(item).is_some_and(|i| i.props.infinite);
     let have = stack(f.world, item);
-    let n = if infinite { n.max(1) } else { n.clamp(1, have) };
-    let price = charges(f.world, store, item, n);
+    // `GetBuyPrice(item, count)` is called with the count as it came, not cut to the stack (0x007ECF64); a count under 1 counts
+    // as one. The cut to the stack is the removal's alone (below).
+    let wanted = n.max(1);
+    let price = charges(f.world, store, item, wanted); // GetBuyPrice's CALL, 0x007ECF64
+    let n = if infinite { wanted } else { wanted.min(have) };
     if price > f.world.money(buyer) {
         return Err(Refused::TooDear);
     }
@@ -268,6 +274,10 @@ pub fn buy(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> 
                 set_trade(f.world, bought, was);
                 crate::items::loot::container_acquire_item(f, store, bought);
             }
+        } else if !infinite {
+            // A whole stack taken is restored the same way (the branch at 0x007ED0DC is not guarded by it): its trade state back to
+            // the one read (0x007ED0EC) and moved to the store's location (0x007ED107), where it already is.
+            set_trade(f.world, bought, was);
         }
         return Err(Refused::NoRoom);
     }
@@ -288,19 +298,30 @@ fn same_group(f: &Functions<'_>, holder: u32, item: u32) -> Vec<u32> {
         .collect()
 }
 
-/// `Store::HandleMessage_SellItemMessage` (0x007EC740): the party sells `n` of an item. A count of one, or an item that
-/// stacks, is one `SellItem` of `n`; a count of two or more of an item that does not stack walks the holder's list (from its
-/// start) and sells one of each item of the item's stacking group until `n` are sold, the walk ending with true even if the
-/// group held fewer; a refusal ends it at once (the exe's false; here the refusal, for the host's interface), the items sold
-/// before it staying sold. An item that is not there is `NotHeld`.
-pub fn handle_message_sell_item_message(f: &mut Functions<'_>, store: u32, item: u32, n: i32) -> Result<(), Refused> {
+/// `Store::HandleMessage_SellItemMessage` (0x007EC740): the message's creature sells `n` of an item. A creature or an item
+/// that is not there is refused (`GetCreatureById` and `GetItemById` null, 0x007EC883 false: `NotHeld`). A count of one, or an
+/// item that stacks, is one `SellItem` of `n`; a count of two or more of an item that does not stack walks the item's
+/// holder's list (from its start) and sells one of each item of the item's stacking group until `n` are sold, the walk ending
+/// with true even if the group held fewer; a refusal ends it at once (the exe's false; here the refusal, for the host's
+/// interface), the items sold before it staying sold.
+pub fn handle_message_sell_item_message(
+    f: &mut Functions<'_>,
+    store: u32,
+    seller: u32,
+    item: u32,
+    n: i32,
+) -> Result<(), Refused> {
+    // The message's creature is looked up first and a missing one refused (`GetCreatureById` null, 0x007EC795).
+    if f.world.get(seller).is_none_or(|c| c.kind != ObjectType::Creature) {
+        return Err(Refused::NotHeld);
+    }
     let holder = f.item(item).map(|i| i.owner).ok_or(Refused::NotHeld)?;
     if n < 2 || f.stacks(item) {
-        return sell(f, store, item, n).map(drop);
+        return sell(f, store, seller, item, n).map(drop);
     }
     let mut sold = 0;
     for one in same_group(f, holder, item) {
-        sell(f, store, one, 1)?;
+        sell(f, store, seller, one, 1)?;
         sold += 1;
         if sold >= n {
             break;
@@ -568,7 +589,7 @@ mod tests {
             s.with(|f| f.create_items("sword", store, 1, "", true));
         }
         let sword = s.with(|f| f.create_items("sword", hero, 1, "", true));
-        assert!(s.with(|f| sell(f, store, sword, 1)).is_ok());
+        assert!(s.with(|f| sell(f, store, hero, sword, 1)).is_ok());
         assert_eq!(s.held(store).len(), crate::items::loot::BACKPACK_MAX + 1);
     }
 
@@ -600,14 +621,14 @@ mod tests {
         assert_eq!(s.held(hero), [("sword".to_owned(), 1)]);
         assert_eq!(trade_of(&s.world, sword), 1);
         // It goes back at what was paid (the mark-up), as its state says.
-        assert_eq!(s.with(|f| sell(f, store, sword, 1)), Ok(10));
+        assert_eq!(s.with(|f| sell(f, store, hero, sword, 1)), Ok(10));
         assert_eq!((s.purse(), s.gold()), (1000, 500));
         assert_eq!(trade_of(&s.world, sword), 0);
         // Sold again it is the store's to sell at the mark-down's price: state 2 buys back cheaply.
         assert_eq!(s.with(|f| buy(f, store, hero, sword, 1)), Ok(10));
-        assert_eq!(s.with(|f| sell(f, store, sword, 1)), Ok(10));
+        assert_eq!(s.with(|f| sell(f, store, hero, sword, 1)), Ok(10));
         set_trade(&mut s.world, sword, 0);
-        assert_eq!(s.with(|f| sell(f, store, sword, 1)), Err(Refused::NotHeld));
+        assert_eq!(s.with(|f| sell(f, store, hero, sword, 1)), Err(Refused::NotHeld));
     }
 
     #[test]
@@ -615,7 +636,7 @@ mod tests {
         let mut s = scene(stock_of(&[("potion", 1, false)], |d| d.gold = 500));
         let (store, hero) = (s.store, s.hero);
         let potion = s.with(|f| f.create_items("potion", hero, 1, "", true));
-        assert!(s.with(|f| sell(f, store, potion, 1)).is_ok());
+        assert!(s.with(|f| sell(f, store, hero, potion, 1)).is_ok());
         assert_eq!(trade_of(&s.world, potion), 2);
         let (events, flags) = (s.world.pending_events().len(), s.world.inventory_flags);
         s.with(|f| close(f, store));
@@ -650,7 +671,7 @@ mod tests {
         // Sold back 3: they were bought from a store, so they go back at the mark-up; the copy of 3 has its state set to 0
         // before the move (0x007EC2C0), which `CanStack` (0x00755A70) compares, so it merges into the store's 12; the
         // buyer's stack is 5.
-        assert_eq!(s.with(|f| sell(f, store, bought, 3)), Ok(3 * 16));
+        assert_eq!(s.with(|f| sell(f, store, hero, bought, 3)), Ok(3 * 16));
         assert_eq!(s.world.get(bought).unwrap().item.as_ref().unwrap().stack, 5);
         assert_eq!(s.held(store), [("arrows".to_owned(), 15)]);
     }
@@ -706,7 +727,10 @@ mod tests {
         for i in s.world.backpack(hero).to_vec() {
             s.world.get_mut(i).unwrap().item.as_mut().unwrap().props.stacking_group = 9.0;
         }
-        assert!(s.with(|f| handle_message_sell_item_message(f, store, mine, 2)).is_ok());
+        assert!(
+            s.with(|f| handle_message_sell_item_message(f, store, hero, mine, 2))
+                .is_ok()
+        );
         assert_eq!((s.held(hero).len(), s.held(store).len()), (1, 2));
     }
 
@@ -749,6 +773,51 @@ mod tests {
         assert_eq!(s.purse(), 8);
     }
 
+    /// `Store::BuyItem` (0x007ECF00) prices the count as it came (0x007ECF64), not cut to the stack: 5 of a stack of 3 at 16
+    /// each costs 80, which a purse of 60 does not cover.
+    #[test]
+    fn buy_item_prices_the_uncut_count() {
+        let mut s = scene(stock_of(&[("arrows", 3, false)], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        let arrows = s.world.get(store).unwrap().inventory[0];
+        s.world.get_mut(hero).unwrap().state.insert("money", 60);
+        assert_eq!(s.with(|f| buy(f, store, hero, arrows, 5)), Err(Refused::TooDear));
+        s.world.get_mut(hero).unwrap().state.insert("money", 100);
+        assert_eq!(s.with(|f| buy(f, store, hero, arrows, 5)), Ok(80));
+        assert!(s.held(store).is_empty());
+    }
+
+    /// `Store::BuyItem` (0x007ECF00) puts a whole stack that did not fit back at the trade state it had (0x007ED0EC).
+    #[test]
+    fn buy_item_restores_a_whole_stack_the_backpack_refused() {
+        let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        for _ in 0..crate::items::loot::BACKPACK_MAX {
+            s.with(|f| f.create_items("sword", hero, 1, "", true));
+        }
+        let sword = s.world.get(store).unwrap().inventory[0];
+        let was = trade_of(&s.world, sword);
+        assert_eq!(s.with(|f| buy(f, store, hero, sword, 1)), Err(Refused::NoRoom));
+        assert_eq!(trade_of(&s.world, sword), was);
+        assert_eq!(s.held(store).len(), 1);
+    }
+
+    /// `Store::HandleMessage_SellItemMessage` (0x007EC740) refuses a message whose creature is missing (0x007EC883).
+    #[test]
+    fn sell_item_message_needs_its_creature() {
+        let mut s = scene(stock_of(&[], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        let sword = s.with(|f| f.create_items("sword", hero, 1, "", true));
+        assert_eq!(
+            s.with(|f| handle_message_sell_item_message(f, store, 0x7fff_0001, sword, 1)),
+            Err(Refused::NotHeld)
+        );
+        assert!(
+            s.with(|f| handle_message_sell_item_message(f, store, hero, sword, 1))
+                .is_ok()
+        );
+    }
+
     #[test]
     fn what_a_store_will_buy_follows_its_lists_money_and_limit() {
         let mut s = scene(stock_of(&[], |d| {
@@ -760,8 +829,8 @@ mod tests {
         let sword = s.with(|f| f.create_items("sword", hero, 1, "", true));
         let potion = s.with(|f| f.create_items("potion", hero, 1, "", true));
         // WillNotBuy: the sword's base item 2 is refused (the potion's 100 copper is too much anyway).
-        assert_eq!(s.with(|f| sell(f, store, sword, 1)), Err(Refused::WillNotBuy));
-        assert_eq!(s.with(|f| sell(f, store, potion, 1)), Err(Refused::WillNotBuy));
+        assert_eq!(s.with(|f| sell(f, store, hero, sword, 1)), Err(Refused::WillNotBuy));
+        assert_eq!(s.with(|f| sell(f, store, hero, potion, 1)), Err(Refused::WillNotBuy));
         // WillNotBuy empty: WillOnlyBuy lets only its rows through; MaxBuyPrice is for the whole lot.
         s.world.get_mut(store).unwrap().store = Some(StoreData {
             will_only_buy: vec![27],
@@ -769,7 +838,7 @@ mod tests {
             gold: -1,
             ..Default::default()
         });
-        assert_eq!(s.with(|f| sell(f, store, sword, 1)), Err(Refused::WillNotBuy));
+        assert_eq!(s.with(|f| sell(f, store, hero, sword, 1)), Err(Refused::WillNotBuy));
         // WillNotBuy non-empty and WillOnlyBuy too: WillOnlyBuy is ignored.
         let both = StoreData {
             will_not_buy: vec![30],
@@ -785,12 +854,12 @@ mod tests {
             ..Default::default()
         });
         // 7 copper is over the most it pays.
-        assert_eq!(s.with(|f| sell(f, store, lot, 1)), Err(Refused::WillNotBuy));
+        assert_eq!(s.with(|f| sell(f, store, hero, lot, 1)), Err(Refused::WillNotBuy));
         s.world.get_mut(store).unwrap().store.as_mut().unwrap().max_buy_price = 7;
-        assert_eq!(s.with(|f| sell(f, store, lot, 1)), Ok(7));
+        assert_eq!(s.with(|f| sell(f, store, hero, lot, 1)), Ok(7));
         // A store's money falls with what it pays, and a sale over what is left is refused.
         s.world.get_mut(store).unwrap().store.as_mut().unwrap().gold = 5;
-        assert_eq!(s.with(|f| sell(f, store, sword, 1)), Err(Refused::WillNotBuy));
+        assert_eq!(s.with(|f| sell(f, store, hero, sword, 1)), Err(Refused::WillNotBuy));
     }
 
     #[test]

@@ -273,6 +273,8 @@ fn decapitates(
             headless.push(event.entity);
         }
     }
+    // A creature drawn with the byte already set has its head parts hidden as it is built: `SetupHeadParts` calls
+    // `UpdateHeadPartVisibility` (0x006A6B90) after `ApplyModelScale` for the model kinds s, w, h and p (the CALL at 0x006C0424).
     for (entity, _) in &fresh {
         let decapitated = objects
             .get(entity)

@@ -136,6 +136,7 @@ pub fn can_perform_placeable_action(
     action: i32,
 ) -> bool {
     let enabled = placeable_action_enabled(world, creature, placeable, action);
+    // Every path ends in `RefreshActionLabels(placeable, enabled)` (0x006A88E2).
     let mut f = Functions::new(world);
     f.data = data;
     f.refresh_action_labels(placeable, enabled);
@@ -143,6 +144,8 @@ pub fn can_perform_placeable_action(
 }
 
 fn placeable_action_enabled(world: &crate::world::World, creature: u32, placeable: u32, action: i32) -> bool {
+    // The primary action is asked of slot 0x100 with 0 (0x006A8875), whatever key is held: the caller (0x0070CDA0) asks this only
+    // when the secondary key is up.
     if action != ACTION_UNLOCK {
         return true;
     }
@@ -153,6 +156,7 @@ fn placeable_action_enabled(world: &crate::world::World, creature: u32, placeabl
     if state("key_required") == 0 && state("pick_lock_level") < PICK_LOCK_LIMIT && c.abilities.contains(&HIDDEN_ROGUE) {
         return true;
     }
+    // `FindByTag` is given the tag as it stands, an empty one too (0x006A88CD): no emptiness filter.
     let key = p.strings.get("key_tag").map_or("", |k| k.as_str());
     world
         .backpack(creature)
@@ -409,11 +413,31 @@ pub fn jump_point_of_placeable(
     Some((spot, face))
 }
 
-/// `CCPlaceable::UpdateAILevel` (0x0074D840): a placeable that exists (`GetPlaceableById` of its own id gives itself) and is active
+/// `CCPlaceable::UpdateAILevel` (slot 0x154, 0x0074D840) run for a placeable, from `CCObject::SetLocation` (0x00697042): the level
+/// [`chosen_ai_level`] gives (the placeable active, alive and in the controlled creature's area: the player must exist,
+/// 0x0074D87E) goes to `ForScript_SetAILevel` (the CALL at 0x0074D8AE), which honours the lock (+0x2B4). A placeable holds level 0
+/// from its making (`CCPlaceable::InitFields`, `SetAILevel(this, 0)` at 0x0074EF7A). Not a placeable: nothing.
+pub fn update_ai_level(world: &mut crate::world::World, o: u32) {
+    let Some(p) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
+        return;
+    };
+    let controlled = crate::party::controlled(world);
+    let in_controlled_area = world.get(controlled).is_some_and(|c| c.area == p.area);
+    let level = chosen_ai_level(p.active, world.is_dead(o), in_controlled_area);
+    if let Some(p) = world.get_mut(o) {
+        p.state.entry("ai_level").or_insert(INITIAL_AI_LEVEL);
+    }
+    crate::party::for_script_set_ai_level(world, o, level);
+}
+
+/// The level a placeable is made at (`CCPlaceable::InitFields`, `SetAILevel(this, 0)`, the push of 0 at 0x0074EF7A).
+const INITIAL_AI_LEVEL: i32 = 0;
+
+/// The level [`update_ai_level`] chooses: a placeable that exists (`GetPlaceableById` of its own id gives itself) and is active
 /// (`active`: the +0x70 subobject's slot 0x6C, `CCObject::IsActive` 0x00699FA0, vtable 0x00B1BF5C) is at level 0, or 1 if it is alive
 /// (`ForScript_IsDead` 0) and in the area the controlled creature is in (+0x254 against `GetControlledCreatureAreaId`); any
 /// other is -1 (`ForScript_SetAILevel` takes it).
-pub fn update_ai_level(active: bool, dead: bool, in_controlled_area: bool) -> i32 {
+pub fn chosen_ai_level(active: bool, dead: bool, in_controlled_area: bool) -> i32 {
     match (active, !dead && in_controlled_area) {
         (false, _) => -1,
         (true, false) => 0,
@@ -584,9 +608,9 @@ mod rules {
 
     #[test]
     fn a_placeable_with_no_model_has_no_ai_level_and_a_live_one_in_the_controlled_area_has_one() {
-        assert_eq!(update_ai_level(false, false, true), -1);
-        assert_eq!(update_ai_level(true, false, true), 1);
-        assert_eq!(update_ai_level(true, true, true), 0);
+        assert_eq!(chosen_ai_level(false, false, true), -1);
+        assert_eq!(chosen_ai_level(true, false, true), 1);
+        assert_eq!(chosen_ai_level(true, true, true), 0);
     }
 
     /// A container's panel plays its type's open sound, when the type names one (0x0074C2B0).

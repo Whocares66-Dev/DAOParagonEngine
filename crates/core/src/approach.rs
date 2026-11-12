@@ -119,17 +119,36 @@ pub fn target_gone(dead: bool, allow_dead: bool, other_area: bool, itself: bool,
     (dead && !allow_dead) || other_area || (itself && away == 0.0)
 }
 
+/// The reach of `CCPlaceable::InMeleeReach` (slot 33, 0x0074D0A0): within this of the placeable's centre (the float 1.0 at
+/// 0x00B0F268, compared at 0x0074D109).
+const MELEE_REACH: f32 = 1.0;
+/// The distance under which the walker is on the spot (the float at 0x00B1BC9C, 1e-6, compared at 0x0074D183).
+const ON_SPOT: f32 = 1e-6;
+
+fn distance3(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a.iter().zip(b).map(|(p, q)| (p - q) * (p - q)).sum::<f32>().sqrt()
+}
+
+/// `CCPlaceable::InMeleeReach` (slot 33, 0x0074D0A0): the walker's 3D distance to the placeable's centre (x, y and z of
+/// +0x120) within 1.0 (0x0074D109), or the spot no nearer to the centre than the walker is (0x0074D163: d2 not below d1), or
+/// the walker on the spot (`Vector4f::Distance` 0x004519D0 under 1e-6, 0x0074D183).
+pub fn in_melee_reach(centre: [f32; 3], walker: [f32; 3], spot: [f32; 3]) -> bool {
+    let d1 = distance3(walker, centre);
+    let d2 = distance3(spot, centre);
+    d1 <= MELEE_REACH || d2 >= d1 || distance3(spot, walker) < ON_SPOT
+}
+
 /// Slot 33's arrival of a use (0x0074D0A0, the later runs of ApproachMelee 0x007AA893): within 1.0 of the placeable's centre,
-/// or no farther from it than the spot is. Only a placeable that is no door asks it on a later run (the object's byte
+/// or no farther from it than the spot is, or on the spot ([`in_melee_reach`]). Only a placeable that is no door asks it on a
+/// later run (the object's byte
 /// +0x638 is not 1); a door's walk ends by the band alone. The door is taken from the object's `base_type` state where the
 /// host gives one (INFERRED).
-pub fn use_arrived(world: &World, target: u32, here: [f32; 2], spot: [f32; 2]) -> bool {
+pub fn use_arrived(world: &World, target: u32, here: [f32; 3], spot: [f32; 3]) -> bool {
     let Some(o) = world.get(target) else { return false };
     if o.state.get("base_type").copied() == Some(1) {
         return false;
     }
-    let centre = [o.position[0], o.position[1]];
-    flat(here, centre) <= 1.0 || flat(here, centre) <= flat(spot, centre)
+    in_melee_reach(o.position, here, spot)
 }
 
 /// Whether ApproachMelee asks slot 33 (InMeleeReach, 0x006A3D00) of the walker on this run (0x007AA200..0x007AA8A0): at the first
@@ -583,5 +602,18 @@ mod tests {
         assert!(!goal_far_from_camera_focus(3, near, Some([0.0; 3])));
         assert!(!goal_far_from_camera_focus(2, far, Some([0.0; 3])));
         assert!(!goal_far_from_camera_focus(3, far, None));
+    }
+
+    /// `CCPlaceable::InMeleeReach` (0x0074D0A0) measures in 3D and is on the spot only within 1e-6 (0x0074D183).
+    #[test]
+    fn in_melee_reach_is_three_dimensional_and_on_the_spot_within_a_micron() {
+        let centre = [0.0, 0.0, 0.0];
+        // Flat 0.9 away, but 3 m above the spot's floor level: the 3D distance to the centre is 1.0 + more.
+        assert!(!in_melee_reach(centre, [0.9, 0.0, 2.0], [0.9, 0.0, 0.0]));
+        assert!(!in_melee_reach(centre, [3.0, 0.0, 0.0], [2.0, 0.0, 0.0]));
+        assert!(in_melee_reach(centre, [3.0, 0.0, 0.0], [4.0, 0.0, 0.0]));
+        assert!(in_melee_reach(centre, [0.0, 0.0, 0.9], [0.0, 0.0, 0.0]));
+        assert!(!in_melee_reach(centre, [3.0, 0.0, 0.0], [2.96, 0.0, 0.0]));
+        assert!(in_melee_reach(centre, [3.0, 0.0, 0.0], [3.0, 0.0, 0.0]));
     }
 }

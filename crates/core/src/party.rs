@@ -2331,6 +2331,27 @@ mod tests {
         assert_eq!(ai_level(&w, c), -1);
     }
 
+    /// `CCPlaceable::UpdateAILevel` (0x0074D840), run from `SetLocation` (0x00697042): a placeable in the controlled creature's area
+    /// is at level 1 (the answer the CALL at 0x0074D8AE hands `ForScript_SetAILevel`), one in another area at 0, one a script pinned
+    /// stays.
+    #[test]
+    fn a_placeable_takes_the_level_update_ai_level_chooses() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let plate = w.add(ObjectType::Placeable, "plate", "", here, [0.0; 3]);
+        w.get_mut(plate).unwrap().state.insert("health", 1);
+        crate::world::objects::placeables::update_ai_level(&mut w, plate);
+        assert_eq!(w.get(plate).unwrap().state.get("ai_level"), Some(&1));
+        w.get_mut(plate).unwrap().area = here + 1;
+        crate::world::objects::placeables::update_ai_level(&mut w, plate);
+        assert_eq!(w.get(plate).unwrap().state.get("ai_level"), Some(&0));
+        w.get_mut(plate).unwrap().state.insert(AI_LOCK, 1);
+        w.get_mut(plate).unwrap().area = here;
+        crate::world::objects::placeables::update_ai_level(&mut w, plate);
+        assert_eq!(w.get(plate).unwrap().state.get("ai_level"), Some(&0));
+    }
+
     /// A script's pin (`SetAILevel`, 0x00659E40) holds the first level set until a -1: a second pin is ignored, a level
     /// outside 0..=4 stores nothing but still locks, and the engine's own updates keep out (0x0064B480).
     #[test]

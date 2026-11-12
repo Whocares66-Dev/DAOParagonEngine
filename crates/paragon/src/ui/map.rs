@@ -747,7 +747,8 @@ pub fn travel(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut leg: Lo
         if t.map_leg == Leg::Loading && !loading {
             t.map_leg = Leg::None;
             info!("world map: the leg's load is over: the screen closes");
-            // The loading mode's end hides its screen.
+            // The loading mode's end hides its screen: `GameModeLoading::Leave` (0x006C5A00) closes the scene it kept (+0x14C) through
+            // the GUI system's `CloseScene` (0x00606650, the call at 0x006C5A3E).
             if matches!(t.screen, Screen::WorldMap | Screen::FadeMap) && !t.closing {
                 t.closing = true;
             }

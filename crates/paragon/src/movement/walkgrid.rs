@@ -357,6 +357,12 @@ impl WalkGrid {
             .map_or(0.0, |&h| f32::from(h) * self.height_unit)
     }
 
+    /// The height of the cell a point is in (`CCArea::GetGridHeightAt` 0x0073DE20 -> `Pathfinding::World::GetCellHeight`).
+    pub fn grid_height_at(&self, p: Vec2) -> f32 {
+        let (row, column) = self.cell_of(p);
+        self.height(row, column)
+    }
+
     /// The cell a point of the level (x, y) is in, as (row, column).
     pub fn cell_of(&self, p: Vec2) -> (i32, i32) {
         let local = (p - self.base) / self.cell;

@@ -349,7 +349,8 @@ pub(crate) fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
 /// A creature's saved state put on its object in the script world: where it is, its states, its
 /// variables, abilities, properties, effects and what it wears and carries. No event is raised
 /// (the engine's restore of a saved object sends none: the events queued meanwhile are dropped).
-/// A pool member's backpack is the party's, restored with the party.
+/// A pool member's backpack is the party's, restored with the party. The stats' load is `CCCreatureStats::LoadFromStruct`'s call of
+/// `CreatureProperties::Load` (CALL 0x0071EDE2), which is handed the flag `+0x7D4 == 1` (`CMP` and `SETZ` at 0x0071EDD0).
 pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // Every field of the record is named here, so one added to it cannot be forgotten: it will not compile until it is
     // restored below or listed with its reason.
@@ -476,16 +477,18 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         o.creature.decay.dead_ms = f64::from(c.time_since_death.max(0));
         // ItemsScaled (+0xCC4), as the creature's load 0x006BEDE5 restores it (DAOLib dev/ITEMS.md).
         o.creature.items_scaled = c.items_scaled;
+        // `CAppearance::SetGender` (0x0074A890 calls it at 0x0074A99A): 1 to 3 are kept, any other gender is 1.
         if let Some(gender) = c.appearance.gender {
-            o.state.insert("gender", gender);
+            o.state.insert("gender", set_gender(gender)); // CALL 0x0074A99A
         }
         if let Some(kind) = c.appearance.kind {
             o.appearance = kind;
         }
         // SavegameAppearanceOriginalType (16327), the appearance's +0x5A (the writer 0x00748E90, DAOLib
         // dev/SAVE_WRITER.md section H; read back by 0x0074A890 with the type): what SetAppearanceType(-1) goes back
-        // to, so a creature saved shapechanged turns back into itself when the shape's effect is removed after a load.
-        if let Some(original) = c.appearance.original {
+        // to, so a creature saved shapechanged turns back into itself when the shape's effect is removed after a load. A saved 0
+        // is not stored (`JZ` at 0x0074A965).
+        if let Some(original) = c.appearance.original.filter(|&t| t != 0) {
             o.creature.original_appearance = Some(original);
         }
         if let Some(name) = &c.name {
@@ -495,7 +498,12 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         // The loader's order: talents, spells, then skills (0x0071EDC0).
         o.abilities.extend(c.talents.iter().chain(&c.spells).chain(&c.skills));
         o.abilities.extend(c.modal_abilities.iter());
-        o.gore = c.appearance.gore;
+        // `CAppearance::SetGore` keeps the gore between 0 and 1 (called at 0x0074A9D1); not a number is 0.
+        o.gore = if c.appearance.gore >= 0.0 {
+            c.appearance.gore.min(1.0)
+        } else {
+            0.0
+        };
         // `CAppearance::LoadFromStruct` (0x0074A890): the decapitated byte (0x3FC5).
         o.creature.decapitated = c.appearance.decapitated;
         o.roam_radius = c.roam_radius;
@@ -528,17 +536,15 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     if !c.sound_set.is_empty() {
         paragon_core::set_sound_set(f.world, id, &c.sound_set, false);
     }
-    // The heroic list (level, experience and the like), kept as saved: its rows are not interpreted yet.
-    if let Some(o) = f.world.get_mut(id) {
-        o.heroic = c
-            .heroic_stats
-            .iter()
-            .map(|s| (s.property, s.base, s.modifier))
-            .collect();
+    // The heroic list (0x3FDF): each element restored into the creature's heroic property of its index (`CreatureProperties::Load`
+    // 0x00795E30, ReadFromSave at 0x00795F85), an index past the vector skipped.
+    for s in &c.heroic_stats {
+        paragon_core::restore_heroic_property(f.world, id, s.property, s.base, s.modifier, s.current);
     }
     // The party-wide properties: read for the player character only (the hero), after its follower state has built the set,
     // an index past the table's array skipped (DAOLib dev/PROPERTIES.md, dev/SAVES.md).
-    if id == f.world.hero() {
+    // The gate is the creature's flag (+0x7D4 is 1: `IsHero` 0x00660A20, `CMP byte [EBP+0xC], 1` at 0x0079605C), not the party's hero.
+    if f.world.is_hero(id) {
         for s in &c.heroic_party_stats {
             paragon_core::restore_party_property(f.world, s.property, s.base);
         }
@@ -1189,6 +1195,22 @@ pub(crate) fn restore_party_settings(world: &mut World, p: &daolib_sys::save::Sa
 
 /// The world timer's day in milliseconds (`WorldTimer` +0x4C: DAOLib dev/SAVES.md :58).
 const DAY_MS: i64 = paragon_core::DAY_MS;
+/// What `CAppearance::SetGender` takes off the gender byte before its range test (`SUB DL, 1`, 0x00747B56).
+const GENDER_BASE: u8 = 1;
+/// The highest the byte less [`GENDER_BASE`] may be for the gender to be kept (`CMP DL, 2; JA`, 0x00747B59).
+const GENDER_SPAN: u8 = 2;
+/// The gender any other byte becomes (`MOV byte ptr [ECX + 0x50], 1`, 0x00747B64).
+const GENDER_DEFAULT: i32 = 1;
+
+/// `CAppearance::SetGender` (0x00747B50): the byte kept where it is 1 to 3, else 1.
+fn set_gender(gender: i32) -> i32 {
+    let byte = gender as u8;
+    if byte.wrapping_sub(GENDER_BASE) <= GENDER_SPAN {
+        i32::from(byte)
+    } else {
+        GENDER_DEFAULT
+    }
+}
 
 /// The engine's destroy event (NWN's EVENT_DESTROY_OBJECT), the id `DestroyObject` queues (0x00696A60) and a save keeps
 /// as a plain `EBAS` entry.

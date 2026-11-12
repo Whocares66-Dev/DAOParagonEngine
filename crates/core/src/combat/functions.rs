@@ -19,7 +19,7 @@ const TALENTS: i32 = 1;
 /// The last single type of GetAbilityList's case 1 to 3: skills (the loop ends at 3, `CMP EDI,3` at 0x0071D9A3).
 const SKILLS: i32 = 3;
 
-/// The hostile flag of GetCreaturesInMeleeRing that filters: exactly 1 (`0067143E CMP [ESP+0x20],1`).
+/// The hostile flag of GetCreaturesInMeleeRing that filters: exactly 1 (`0x0067143E CMP [ESP+0x20],1`).
 const HOSTILE_ONLY_FLAG: i32 = 1;
 
 /// The default float answer of the weapon getters' shared handler (0x0066A3B0): -0.1, the
@@ -304,7 +304,7 @@ impl Functions<'_> {
                 let owner = m.pop_object()?;
                 let start = m.pop_float()?;
                 let end = m.pop_float()?;
-                // The filter runs for exactly 1 (`0067143E CMP [ESP+0x20],1 / JNZ`), not any nonzero flag.
+                // The filter runs for exactly 1 (`0x0067143E CMP [ESP+0x20],1 / JNZ`), not any nonzero flag.
                 let hostile_only = m.pop_int()? == HOSTILE_ONLY_FLAG; // StackPopInteger called at 0x0067138F
                 let ring = m.pop_int()?; // StackPopInteger called at 0x006713AE
                 let found =

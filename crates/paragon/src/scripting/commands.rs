@@ -970,7 +970,7 @@ pub(crate) fn carry_out(
             let in_band = performer.band.is_some_and(|b| b.holds(here))
                 || performer
                     .using
-                    .is_some_and(|(target, spot)| move_update::use_arrived(&world, target, here, spot));
+                    .is_some_and(|(target, spot)| move_update::use_arrived(&world, target, at.translation, spot));
             if in_band {
                 walker.stop_movement(true);
             }
@@ -1622,7 +1622,12 @@ pub(crate) fn carry_out(
                 world.0.complete(object.0, -5);
                 continue;
             };
-            if carry_out::use_in_place(here.truncate().to_array(), there.truncate().to_array(), spot.to_array()) {
+            let spot_floor = grid.as_ref().map_or(0.0, |g| g.0.grid_height_at(spot));
+            if paragon_core::approach::in_melee_reach(
+                there.to_array(),
+                here.to_array(),
+                spot.extend(spot_floor).to_array(),
+            ) {
                 use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
                 world.0.complete(object.0, SUCCESSFUL);
                 continue;
@@ -1823,6 +1828,26 @@ pub(crate) fn carry_out(
             // aims at `jump_spot` (0x006AA440): a follower sent to the controlled creature takes its
             // slot of the arrival formation, another creature target a spot at both personal spaces.
             if matches!(command.kind, JUMP_TO_LOCATION | JUMP_TO_OBJECT) {
+                // JumpToLocation's own refusals (`CSSubActionHandler::JumpToLocation` 0x007A4100): the creature dead (slot 0x1D0
+                // answering 1, 0x007A41A5) or the location's area none (`GetAreaById` null, 0x007A41AD) fails the command; a
+                // creature in no area that is a hero (+0x7D4 is 1) answers 0, the sub-action left as it is (0x007A41CA).
+                let jump_area = (command.kind == JUMP_TO_LOCATION)
+                    .then(|| command.location.map_or(paragon_core::OBJECT_INVALID, |l| l.area));
+                if let Some(area) = jump_area {
+                    if world.0.creature_dead(object.0)
+                        || world
+                            .0
+                            .get(area)
+                            .is_none_or(|a| a.kind != paragon_core::ObjectType::Area)
+                    {
+                        world.0.complete(object.0, FAILED);
+                        continue;
+                    }
+                    let in_area = world.0.get(object.0).and_then(|o| world.0.get(o.area)).is_some();
+                    if !in_area && world.0.is_hero(object.0) {
+                        continue;
+                    }
+                }
                 // A placeable's branch of JumpToObject (0x007A3DC0): its use point nearest its place, the creature turned to
                 // face it (`jump_point_of_placeable`).
                 let mut face = None;
@@ -1858,7 +1883,11 @@ pub(crate) fn carry_out(
                 let probe = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
                     f.safe_probe(object.0, true)
                 });
-                let target = match grid.as_ref() {
+                // The walk grid held is the creature's area's: a location in another area has none here to ask.
+                let jump_grid = grid
+                    .as_ref()
+                    .filter(|_| jump_area.is_none_or(|a| world.0.get(object.0).is_some_and(|o| o.area == a)));
+                let target = match jump_grid {
                     Some(g) => {
                         // Reachable: a jump to a location asks its command's flag 0 (0x007A4166, kept 0x007A4178, pushed
                         // 0x007A4272..0x007A427D), which CommandJumpToLocation sets (0x00670010); a jump to an object asks 0
@@ -1881,6 +1910,20 @@ pub(crate) fn carry_out(
                 with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
                     f.remove_sync_effects(object.0);
                 });
+                // A location in another area (the creature's current area differing, 0x007A42F3): the creature is added to it through
+                // slot 0xF8 (`SetLocation`, which carries the areas of effect it holds there), the orientation stored as it is
+                // (0x007A4359).
+                if let Some(area) = jump_area
+                    && world.0.get(object.0).is_some_and(|o| o.area != area)
+                {
+                    let orientation = command.location.map(|l| l.vector());
+                    with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                        f.set_location(object.0, area, target.to_array(), orientation);
+                    });
+                    walker.stop_movement(true);
+                    world.0.complete(object.0, SUCCESSFUL);
+                    continue;
+                }
                 // The jump ends in SetPosition, whose snap (0x006B1790, placement.rs) moves the creature off a shape or
                 // another creature's controller its capsule would overlap there.
                 let target = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {

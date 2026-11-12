@@ -585,6 +585,8 @@ impl Functions<'_> {
 /// `CCAreaOfEffectObject::RemoveFromArea` (slot 64, 0x007E5670) does anything only where `CCObject::Area` (0x00695180) finds an
 /// area (`JZ` at 0x007E567E: with none no EXIT is raised); else `ExitListedCreatures(1)` (0x007E5689).
 fn remove_from_area(f: &mut Functions<'_>, aoe: u32) {
+    // `JZ` 0x007E567E: no area, no exits (and the area id (+0x254) reset to -1 at every exit, 0x007E5742, 0x007E5751, 0x007E575F: the object is destroyed or added to an area, which
+    // writes it, right after).
     let in_area = f
         .world
         .get(aoe)
@@ -890,9 +892,12 @@ impl Functions<'_> {
         attached.sort_unstable();
         for aoe in attached {
             self.join_area(aoe, area, at);
+            // `ReattachToOwner` goes on only where the area of effect's area (slot 0xA0) is the area argument (`JNZ` 0x007E5DB0).
             if self.world.get(aoe).is_none_or(|o| o.area != area) {
                 continue;
             }
+            // The id is taken off the creature's list under a test (listed, or the creature not active, or dead: 0x007E5DDA); an id
+            // not listed is taken off a list that does not hold it, so the test changes no list and the removal is made whole.
             list_in(self.world, creature, aoe, false);
             self.exit_listed_inside(aoe);
             set_position(self.world, aoe, at);

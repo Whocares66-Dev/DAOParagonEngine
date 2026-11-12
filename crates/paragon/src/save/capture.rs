@@ -239,7 +239,12 @@ fn items_of(world: &World, ids: &[u32]) -> Vec<SavedItem> {
 }
 
 fn stats_of(world: &World, o: &Object) -> Vec<Stat> {
-    let mut properties: Vec<i32> = o.properties.keys().map(|(p, _)| *p).collect();
+    let mut properties: Vec<i32> = o
+        .properties
+        .keys()
+        .map(|(p, _)| *p)
+        .filter(|p| paragon_core::is_own_property(*p))
+        .collect();
     properties.sort_unstable();
     properties.dedup();
     properties
@@ -365,13 +370,12 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
         skills: Vec::new(),
         modal_abilities: modal,
         stats: stats_of(world, o),
-        heroic_stats: o
-            .heroic
-            .iter()
+        heroic_stats: paragon_core::heroic_properties_saved(o)
+            .into_iter()
             .map(|(property, base, modifier)| Stat {
-                property: *property,
-                base: *base,
-                modifier: *modifier,
+                property,
+                base,
+                modifier,
                 current: None,
                 regen: None,
                 combat_regen: None,
