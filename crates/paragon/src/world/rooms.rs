@@ -142,6 +142,10 @@ pub struct RoomVisibility {
     /// The first run is instant (game mode Loading).
     first: bool,
     doors_signature: u64,
+    /// Area +0x3FC cleared: the cut has suspended the area (`SuspendForCutscene` 0x0067C980 writes 0 at 0x0067C9F9;
+    /// `ResumeAfterCutscene` 0x0067CAD0 writes 1 at 0x0067CADE; `CCArea::CCArea` 1 at 0x006891B9). While it is, the area's
+    /// update skips the rooms (the test at 0x0068AF68).
+    suspended: bool,
     /// The objects not drawn: those in a never-seen room.
     pub hidden: HashSet<u32>,
 }
@@ -229,6 +233,30 @@ fn suspend_rooms_for_cutscene(vis: &mut RoomVisibility) {
     vis.hidden.clear();
 }
 
+/// The area's +0x3FC as the cut moves it: cleared once as a cut starts (`SuspendForCutscene` 0x0067C980, at 0x0067C9F9), its
+/// rooms then all in view ([`suspend_rooms_for_cutscene`]), and set again as it is let go (`ResumeAfterCutscene` 0x0067CAD0, at
+/// 0x0067CADE). Whether the area is suspended now, so its update skips the rooms (0x0068AF68).
+fn suspended_for_cut(vis: &mut RoomVisibility, cut: bool) -> bool {
+    if cut != vis.suspended {
+        vis.suspended = cut;
+        if cut {
+            suspend_rooms_for_cutscene(vis);
+        }
+    }
+    vis.suspended
+}
+
+/// `CCParty::GatherMemberRooms` (0x00635FD0): each member's room (+0x150) in the party's order, once, a member in no room (-1,
+/// `None` here) adding none. Every member counts, a dead or inactive one too: the function tests nothing else.
+fn gather_member_rooms(members: &[u32], room_of: impl Fn(u32) -> Option<i32>) -> Vec<i32> {
+    members.iter().filter_map(|&m| room_of(m)).fold(Vec::new(), |mut v, r| {
+        if !v.contains(&r) {
+            v.push(r);
+        }
+        v
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_rooms(
     time: Res<Time>,
@@ -276,28 +304,20 @@ pub(crate) fn update_rooms(
         vis.hidden.clear();
         return;
     }
-    // A cut suspends the area (the module's head says how): nothing here runs until it is let go.
-    if cutscenes.is_some_and(|c| c.playing.is_some()) {
-        suspend_rooms_for_cutscene(&mut vis);
-        return;
+    // A cut suspends the area (the module's head says how), once as it starts (`SuspendForCutscene`, +0x3FC cleared), and the
+    // area's update then skips the rooms until the cut lets it go (`ResumeAfterCutscene`, +0x3FC set; +0x608 was set by the
+    // suspend, so the next update works them out again).
+    if suspended_for_cut(&mut vis, cutscenes.is_some_and(|c| c.playing.is_some())) {
+        return; // the test of +0x3FC at 0x0068AF68
     }
-    // The party's rooms in its order, each once; a dead member contributes nothing.
-    let party: Vec<i32> = paragon_core::members_in_order(&script.0)
-        .into_iter()
-        .filter(|&m| script.0.get(m).is_some_and(|o| o.active) && !script.0.creature_dead(m))
-        .filter_map(|m| ground.room_of(&script.0, m))
-        .fold(Vec::new(), |mut v, r| {
-            if !v.contains(&r) {
-                v.push(r);
-            }
-            v
-        });
-    if party.is_empty() {
-        // No party in a room (a level shown alone, or a load not finished): everything is shown.
+    let members = paragon_core::members_in_order(&script.0);
+    if members.is_empty() {
+        // A level shown alone, with no party (a Paragon view the game has no state for): everything is shown.
         vis.engaged = false;
         vis.hidden.clear();
         return;
     }
+    let party = gather_member_rooms(&members, |m| ground.room_of(&script.0, m)); // CALL 0x00635FD0 at 0x0068AF81
     // The flag +0x608: a door registered or its state set.
     let doors = doors_of(&script, &install, &objects, &mut kinds);
     let signature = {
@@ -557,6 +577,37 @@ mod tests {
         assert_eq!(vis.darkness_of_room(Some(super::LAYOUT_CHUNK)), Some(0.0));
         assert_eq!(vis.darkness_of_room(Some(5)), Some(0.75));
         assert_eq!(vis.darkness_of_room(None), None);
+    }
+
+    /// `CCArea::Update` (0x0068AF30): the cut clears +0x3FC once (`SuspendForCutscene` 0x0067C980) and the update then skips the
+    /// rooms (0x0068AF68) rather than suspending them again each frame; the cut's end sets it again (`ResumeAfterCutscene`).
+    #[test]
+    fn update_0x0068af30_suspends_once_for_a_cut_and_skips_the_rooms_until_it_ends() {
+        /// Fixture: a room of the area.
+        const ROOM: i32 = 1;
+        let mut vis = super::RoomVisibility::default();
+        vis.sees.insert(ROOM, vec![]);
+        assert!(super::suspended_for_cut(&mut vis, true));
+        assert_eq!(vis.state.get(&ROOM), Some(&super::IN_VIEW));
+        // A state set while suspended is not put back each frame: the suspend ran once.
+        vis.state.insert(ROOM, super::NEVER_SEEN);
+        assert!(super::suspended_for_cut(&mut vis, true));
+        assert_eq!(vis.state.get(&ROOM), Some(&super::NEVER_SEEN));
+        assert!(!super::suspended_for_cut(&mut vis, false));
+        assert!(vis.dirty, "the resume works the rooms out again");
+    }
+
+    /// `CCParty::GatherMemberRooms` (0x00635FD0): every member's room, once each in the party's order, a dead or inactive member's
+    /// too; a member in no room adds none.
+    #[test]
+    fn gather_member_rooms_0x00635fd0_takes_every_members_room_once() {
+        /// Fixture: three members, the second (dead, say) in the first's room and the third in none.
+        const MEMBERS: [u32; 3] = [10, 11, 12];
+        /// Fixture: the room the first two stand in.
+        const ROOM: i32 = 4;
+        let room_of = |m: u32| (m != MEMBERS[2]).then_some(ROOM);
+        assert_eq!(super::gather_member_rooms(&MEMBERS, room_of), vec![ROOM]);
+        assert!(super::gather_member_rooms(&MEMBERS[2..], room_of).is_empty());
     }
 
     #[test]

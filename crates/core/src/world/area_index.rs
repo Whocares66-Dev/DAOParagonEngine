@@ -254,29 +254,6 @@ impl TeamMaps {
     }
 }
 
-/// The placeables that are doors between rooms, by the pair (`CCArea::GetDoorsBetweenRooms` 0x00685100: the key is the lower room
-/// then the higher, so the order asked in does not matter; ids that name no placeable now are left out).
-#[derive(Default, Debug)]
-pub struct DoorPairs {
-    pairs: HashMap<(u32, u32), Vec<u32>>,
-}
-
-impl DoorPairs {
-    fn key(a: u32, b: u32) -> (u32, u32) {
-        (a.min(b), a.max(b))
-    }
-
-    pub fn add(&mut self, a: u32, b: u32, door: u32) {
-        self.pairs.entry(Self::key(a, b)).or_default().push(door);
-    }
-
-    pub fn doors_between(&self, a: u32, b: u32, exists: impl Fn(u32) -> bool) -> Vec<u32> {
-        self.pairs
-            .get(&Self::key(a, b))
-            .map_or_else(Vec::new, |v| v.iter().copied().filter(|&d| exists(d)).collect())
-    }
-}
-
 /// One of a world database's id pools (`WorldDatabase::TakeNextId` 0x004D5DC0; the pool is `IdPool`, saved by 0x004D5A20 (its fields declared by 0x004D64C0) and
 /// loaded by 0x004D5CD0): ids run from `base` up to `limit`; after the limit the pool has wrapped, and from then on each id is
 /// looked up and the next free one taken, none (-1) after a full circle.
@@ -486,16 +463,6 @@ mod tests {
         assert_eq!(t.members(5, 2), &[2]);
         t.remove(5, 2, 2);
         assert!(t.teams.is_empty());
-    }
-
-    #[test]
-    fn doors_are_found_whichever_room_is_asked_first() {
-        let mut d = DoorPairs::default();
-        d.add(7, 3, 100);
-        d.add(3, 7, 101);
-        assert_eq!(d.doors_between(3, 7, |_| true), vec![100, 101]);
-        assert_eq!(d.doors_between(7, 3, |id| id != 100), vec![101]);
-        assert!(d.doors_between(1, 2, |_| true).is_empty());
     }
 
     // An id is never handed out twice while the pool has a free one, and a full pool says so.

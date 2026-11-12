@@ -182,7 +182,9 @@ pub fn door_of(o: &Object, mut blocks_in: impl FnMut(i32, i32) -> Option<bool>) 
 }
 
 /// Whether the doors registered between rooms `a` and `b` all block (0x00686A70's step: taken when no door is
-/// registered for the pair, or when any registered door does not block).
+/// registered for the pair, or when any registered door does not block). The doors between the pair are
+/// `CCArea::GetDoorsBetweenRooms` (0x00685100, called at 0x00686B48): keyed on the lower room then the higher, so either order
+/// asks the same, and an id that names no placeable now is left out, here by `doors` holding the placeables there are.
 pub fn pair_blocked(doors: &[Door], a: i32, b: i32) -> bool {
     let pair = (a.min(b), a.max(b));
     let mut between = doors.iter().filter(|d| d.pair == pair).peekable();

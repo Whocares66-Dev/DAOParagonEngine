@@ -391,10 +391,21 @@ pub struct ModuleLoaded {
     pub held: bool,
 }
 
-/// The module's load, as the engine raises it (lib-agent-2, 0x00605430): MODULE_LOAD (20) and, for a new game,
-/// MODULE_START (19), queued to the module; a saved game's load sends MODULE_LOAD alone (DAOLib dev/LOAD_EVENTS.md).
-pub fn send_module_events(world: &mut paragon_core::World, from_save: bool) {
-    paragon_core::area_rules::send_module_events(world, from_save);
+/// The module's load, as `CCModule::Load` (0x00605430) raises it: MODULE_LOAD (20) and, for a new game, MODULE_START (19),
+/// queued to the module ([`paragon_core::area_rules::send_module_events`]), then MODULE_GETCHARSTAGE (63) run at once on the
+/// module's script, as `RunEventScripts` (0x005FEB00) does it.
+pub fn send_module_events(
+    world: &mut paragon_core::World,
+    from_save: bool,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+) {
+    let stage = paragon_core::area_rules::send_module_events(world, from_save);
+    let module = world.module();
+    crate::scripting::with_world_functions(world, install, cache, talks, |f| {
+        f.run_event_script(module, stage); // CALL 0x005FEB00 at 0x0060576E
+    });
 }
 
 /// The box of every placed model's origin, in Bevy's space, for the camera.
@@ -6533,7 +6544,13 @@ pub fn spawn_area(
     }
     if paragon_core::area_rules::module_events_due(module_loaded.sent, module_loaded.held) {
         module_loaded.sent = true;
-        send_module_events(&mut world.0, module_loaded.from_save);
+        send_module_events(
+            &mut world.0,
+            module_loaded.from_save,
+            &install.0,
+            &mut script_cache,
+            None,
+        );
     }
     // The waypoints, objects the scripts find by tag (a transition's destination, a patrol's).
     for wp in &area.waypoints {

@@ -414,19 +414,25 @@ fn queue_exit_of(world: &mut World, controlled: u32, area: u32) -> bool {
     if world.creature_dead(controlled)
         || !world
             .get(area)
-            .is_some_and(|o| o.kind == crate::world::ObjectType::Area && !o.disabled_events.contains(&EXIT))
+            .is_some_and(|o| o.kind == crate::world::ObjectType::Area)
     {
         return false;
     }
-    let mut event = EventData::new(EXIT);
-    (event.creator, event.target) = (controlled, area);
-    let at = world.now;
-    world.queue_delayed(Queued {
-        at,
-        event,
-        script: None,
-    });
-    true
+    let queued = !world.get(area).is_some_and(|o| o.disabled_events.contains(&EXIT));
+    if queued {
+        let mut event = EventData::new(EXIT);
+        (event.creator, event.target) = (controlled, area);
+        let at = world.now;
+        world.queue_delayed(Queued {
+            at,
+            event,
+            script: None,
+        });
+    }
+    // Then the area is no longer the current one: `CCArea::SetCurrent(false)` (CALL 0x006880E0 after 0x0068B123), on the same
+    // branch as the EXIT, the controlled creature alive, whether EXIT was queued or not; its objects are asked their AI level.
+    crate::party::set_current(world, area);
+    queued
 }
 
 /// An event run at once on `target`'s script, outside the queue (`CCObject::RunEventScript` 0x00698960, as
@@ -669,6 +675,24 @@ mod tests {
             [(area, KIND)],
             "the area's script, though the type is switched off on it, and no listener"
         );
+    }
+
+    /// `CCArea::RemoveObject` (0x0068B050): the controlled creature's removal also makes the area not current (`SetCurrent(false)`,
+    /// CALL 0x006880E0), which asks each of its objects its AI level again: a stale level of one is put right.
+    #[test]
+    fn remove_object_0x0068b050_asks_the_areas_objects_their_ai_level() {
+        /// Fixture: a level the update would never leave on a creature of the area (the controlled creature's level).
+        const STALE_LEVEL: i32 = 4;
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        let other = world.add(ObjectType::Creature, "o", "o", area, [0.0; 3]);
+        crate::party::update_ai_level(&mut world, other);
+        let fresh = crate::party::ai_level(&world, other);
+        world.get_mut(other).unwrap().state.insert("ai_level", STALE_LEVEL);
+        assert!(queue_exit_of_removed(&mut world, hero, area));
+        assert_eq!(crate::party::ai_level(&world, other), fresh);
     }
 
     /// The controlled creature leaving its area (0x0068B050) is the one removal that tells the area: EXIT (9) run on the

@@ -291,12 +291,31 @@ pub fn enter_area(world: &mut World, area_object: u32) {
     world.enter(area_object);
 }
 
-/// The module's load, as the engine raises it (lib-agent-2, 0x00605430): MODULE_LOAD (20) and, for a new game, MODULE_START (19),
-/// queued to the module; a saved game's load sends MODULE_LOAD alone (DAOLib dev/LOAD_EVENTS.md).
-pub fn send_module_events(world: &mut World, from_save: bool) {
+/// script.ldf's `EVENT_TYPE_MODULE_LOAD`: `CCModule::Load` builds it with 0x14 (0x006055FE's block).
+pub const MODULE_LOAD: i32 = 20;
+/// script.ldf's `EVENT_TYPE_MODULE_START`: `CCModule::Load` builds it with 0x13 (0x006056F8's block).
+pub const MODULE_START: i32 = 19;
+/// script.ldf's `EVENT_TYPE_MODULE_GETCHARSTAGE`: `CCModule::Load` builds it with 0x3F (0x0060576A's block).
+pub const MODULE_GETCHARSTAGE: i32 = 63;
+
+/// The module's load, as `CCModule::Load` (0x00605430) raises it (DAOLib dev/LOAD_EVENTS.md): MODULE_LOAD (20) and, for a new game
+/// (`ReadFromSave` false), MODULE_START (19), each queued to the module (`AddEventDeltaTime`) only where the module's switched-off
+/// set holds no entry for it (the `equal_range` count on +0x178 at 0x006055FE and 0x006056F8 must be 0; `EnablevEvent`'s set, the
+/// module object's `disabled_events`). Then MODULE_GETCHARSTAGE (63), not queued but run at once on the module's script
+/// (`RunEventScripts` 0x005FEB00, called at 0x0060576E), the module its creator and target: the event is answered for the caller
+/// to run at once, after the two are queued.
+pub fn send_module_events(world: &mut World, from_save: bool) -> EventData {
     let module = world.module();
-    let kinds: &[i32] = if from_save { &[20] } else { &[20, 19] };
+    let kinds: &[i32] = if from_save {
+        &[MODULE_LOAD]
+    } else {
+        &[MODULE_LOAD, MODULE_START]
+    };
+    let off = |world: &World, kind: i32| world.get(module).is_some_and(|m| m.disabled_events.contains(&kind));
     for &kind in kinds {
+        if off(world, kind) {
+            continue;
+        }
         let mut e = EventData::new(kind);
         e.target = module;
         e.creator = module;
@@ -307,6 +326,9 @@ pub fn send_module_events(world: &mut World, from_save: bool) {
             script: None,
         });
     }
+    let mut stage = EventData::new(MODULE_GETCHARSTAGE);
+    (stage.creator, stage.target) = (module, module);
+    stage
 }
 
 /// Whether the module's own load events are due as an area is shown: once, with the first area, and not while the start menu holds
@@ -493,11 +515,31 @@ mod tests {
     fn a_new_games_module_load_queues_load_and_start_and_a_saves_load_alone() {
         let mut world = World::default();
         send_module_events(&mut world, false);
-        let both = (world.has_queued(20), world.has_queued(19));
+        let both = (world.has_queued(MODULE_LOAD), world.has_queued(MODULE_START));
         let mut world = World::default();
         send_module_events(&mut world, true);
         assert_eq!(both, (true, true));
-        assert_eq!((world.has_queued(20), world.has_queued(19)), (true, false));
+        assert_eq!(
+            (world.has_queued(MODULE_LOAD), world.has_queued(MODULE_START)),
+            (true, false)
+        );
+    }
+
+    /// `CCModule::Load` (0x00605430): an event the module has switched off is not queued (the `equal_range` count at 0x006055FE),
+    /// and GETCHARSTAGE is answered to run at once on the module, never queued (0x0060576E).
+    #[test]
+    fn module_load_0x00605430_skips_a_switched_off_event_and_runs_getcharstage_at_once() {
+        let mut world = World::default();
+        let module = world.module();
+        world.get_mut(module).unwrap().disabled_events.insert(MODULE_START);
+        let stage = send_module_events(&mut world, false);
+        assert!(world.has_queued(MODULE_LOAD));
+        assert!(!world.has_queued(MODULE_START));
+        assert!(!world.has_queued(MODULE_GETCHARSTAGE));
+        assert_eq!(
+            (stage.kind, stage.creator, stage.target),
+            (MODULE_GETCHARSTAGE, module, module)
+        );
     }
 
     #[test]
