@@ -999,7 +999,8 @@ impl View {
             .chain(members.iter().zip(spaces).map(|(m, &space)| (m.0, space)))
             .any(|(m, space)| {
                 let push = push(space);
-                self.on_screen(&view, [m[0] + push[0], m[1] + push[1], m[2]], NO_MARGIN)
+                let [x, y, z] = m;
+                self.on_screen(&view, [x + push[0], y + push[1], z], NO_MARGIN)
             })
     }
 
