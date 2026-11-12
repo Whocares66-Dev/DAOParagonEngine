@@ -901,6 +901,9 @@ mod tests {
     #[test]
     fn lists_keep_the_order_the_creatures_joined() {
         let mut w = crate::world::World::default();
+        // The slice's clock is a test's (`Clock::Microseconds` 0x004BFFF0 stood in for): left still, every update costs
+        // nothing, so each creature is reached as the rule says whatever the machine's load.
+        fake_clock(&mut w);
         let a = creatures(&mut w, 1, 2);
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
         assert_eq!(w.slice.list(1), a.as_slice());
@@ -918,6 +921,9 @@ mod tests {
     #[test]
     fn time_off_the_pass_is_handed_back_but_inactive_time_is_not() {
         let mut w = crate::world::World::default();
+        // The slice's clock is a test's (`Clock::Microseconds` 0x004BFFF0 stood in for): left still, every update costs
+        // nothing, so each creature is reached as the rule says whatever the machine's load.
+        fake_clock(&mut w);
         let ids = creatures(&mut w, 1, 2);
         let (away, asleep) = (ids[0], ids[1]);
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
@@ -947,6 +953,9 @@ mod tests {
     fn the_update_is_given_whole_milliseconds_and_keeps_the_fraction() {
         assert_eq!(ms_of(0.0169), 16.0);
         let mut w = crate::world::World::default();
+        // The slice's clock is a test's (`Clock::Microseconds` 0x004BFFF0 stood in for): left still, every update costs
+        // nothing, so each creature is reached as the rule says whatever the machine's load.
+        fake_clock(&mut w);
         let ids = creatures(&mut w, 1, 1);
         // Frames of 16.5 ms (exact in binary): the clock reads 16.5, 33, 49.5, ...; the update is given 17, 16, 17, ...
         run_pass(&mut w, 16.5, false, &mut |_, _| {});
@@ -965,6 +974,9 @@ mod tests {
     #[test]
     fn a_held_world_updates_no_creature_and_keeps_the_time() {
         let mut w = crate::world::World::default();
+        // The slice's clock is a test's (`Clock::Microseconds` 0x004BFFF0 stood in for): left still, every update costs
+        // nothing, so each creature is reached as the rule says whatever the machine's load.
+        fake_clock(&mut w);
         let ids = creatures(&mut w, 1, 2);
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
