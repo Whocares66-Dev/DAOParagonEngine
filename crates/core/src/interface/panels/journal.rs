@@ -177,6 +177,7 @@ mod tests {
             text: None,
             updated: false,
             area: String::new(),
+            offer_id: String::new(),
         }
     }
 
