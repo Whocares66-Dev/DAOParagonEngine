@@ -2103,6 +2103,30 @@ fn a_weapon_set_switch_equips_each_new_item_before_the_set_turns() {
 }
 
 #[test]
+fn a_weapon_set_switch_moves_an_item_the_creature_cannot_equip_to_the_backpack() {
+    // 0x007977D0 phase 2: `CCCreature::Equip` answering 0 (CALL 0x007979C5, the zero test) sends the item to the backpack
+    // under the flags |= 0x10 (0x007979EB).
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let sword = made(&mut w, 2);
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.equip(c, sword, SLOT_MAIN, 1));
+    }
+    // The sword's base item now fits no slot.
+    let mut refusing = Tables::new();
+    refusing.ints.insert((BITM_BASE, "equippableslots".into(), 2), 0);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&refusing);
+    f.switch_weapon_set(c, 1);
+    let o = f.world.get(c).unwrap();
+    assert!(o.equipped.is_empty() && o.weapon_sets.is_empty());
+    assert_eq!(active_set(f.world, c), 1);
+    assert!(f.world.get(f.world.pack_of(c)).unwrap().inventory.contains(&sword));
+}
+
+#[test]
 fn a_corpse_with_loot_in_its_bag_keeps_its_weapon_style_through_an_unequip() {
     // 0x006AB100: dead and a body bag (+0x790) with loot or items skips the recompute (0x006C1A6F).
     let data = Tables::new();

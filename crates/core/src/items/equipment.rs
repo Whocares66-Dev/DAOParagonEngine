@@ -926,6 +926,7 @@ impl Functions<'_> {
 
     fn switch_sets(&mut self, creature: u32, next: i32) {
         let now = active_set(self.world, creature);
+        // A set not below `GetSetCount` (0x0079780C) or the active one (the compare at 0x0079781B) is no switch.
         if !(0..WEAPON_SET_COUNT).contains(&next) || now == next || self.world.get(creature).is_none() {
             return;
         }
@@ -942,16 +943,17 @@ impl Functions<'_> {
         for slot in WEAPON_SLOTS {
             let Some(item) = self
                 .world
-                .get_mut(creature)
-                .and_then(|o| o.weapon_sets.remove(&(next, slot)))
+                .get(creature)
+                .and_then(|o| o.weapon_sets.get(&(next, slot)).copied())
             else {
                 continue;
             };
-            if let Some(o) = self.world.get_mut(creature) {
-                o.equipped.insert(slot, item);
+            // `CCCreature::Equip` (CALL 0x007979C5) with the set -1 the storage's iterator gives (0x007F4E70). Where it answers 0 (the
+            // creature cannot use the item in the slot) the item goes to the creature's backpack under the flags |= 0x10
+            // (`MoveItemToSlot` 0x00762C40 at 0x007979EB, the flags put back after).
+            if !self.equip(creature, item, slot, -1) {
+                self.with_flags(NO_CAN_ADD, |f| f.move_into(item, creature));
             }
-            self.add_stats(creature, item);
-            self.equip_event(EVENT_EQUIP, creature, item, slot);
         }
         if let Some(o) = self.world.get_mut(creature) {
             o.state.insert(crate::world::WEAPON_SET, next);
