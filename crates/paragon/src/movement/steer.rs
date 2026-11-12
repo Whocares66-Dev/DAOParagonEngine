@@ -659,6 +659,9 @@ mod tests {
         assert!(kept.apply_steering(Some(20.0), true).is_some());
     }
 
+    /// Fixture: the heading of a straight-ahead direction under a camera yaw of -90, wrapped into 0 to 360.
+    const WRAPPED_HEADING: f32 = 270.0;
+
     /// `ApplySteering` (0x007636A0, the CALL at 0x0076373B): the camera's yaw and the heading are both kept from 0 to 360 degrees.
     #[test]
     fn apply_steering_wraps_the_yaw_and_the_heading_into_0_360() {
@@ -666,7 +669,7 @@ mod tests {
         kept.keep_direction(Vec2::Y, 1.0);
         let steer = kept.apply_steering(Some(-90.0), false).unwrap();
         assert_eq!(kept.yaw, 270.0);
-        assert!((steer.heading - 270.0).abs() < 1e-3, "{}", steer.heading);
+        assert!((steer.heading - WRAPPED_HEADING).abs() < 1e-3, "{}", steer.heading);
         assert_eq!(steer.facing, steer.heading);
     }
 
