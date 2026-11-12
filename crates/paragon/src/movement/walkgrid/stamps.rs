@@ -23,17 +23,18 @@ const SOFT_BAND: f32 = 0.5;
 /// The ring counter's top (the writer 0x00A491A0 saturates at 3).
 const RING_MAX: u8 = 3;
 
-/// The cell kinds the stamper (`Pathfinding::World::StampCreature` 0x00A469C0) writes and reads: a standing creature's core
-/// (6), a ghost's (5, `!ghost + 5`), what Lift gives back (1, `SetCellKind(.., 1)`), and the first kind it never stamps (7: it
-/// stamps a cell `< 7` and not 6).
+/// A standing creature's core cell kind, which the stamper (`Pathfinding::World::StampCreature` 0x00A469C0) writes and skips.
 const KIND_STANDING: u8 = 6;
+/// A ghost's core cell kind: the stamper writes `!ghost + 5` (0x00A469C0).
 const KIND_GHOST: u8 = 5;
+/// The kind Lift gives a core cell back (`SetCellKind(.., 1)` in 0x00A469C0).
 const KIND_LIFTED: u8 = 1;
+/// The first kind the stamper never stamps: it stamps a cell whose kind is under 7 and not 6 (0x00A469C0).
 const KIND_UNSTAMPED_FROM: u8 = 7;
-
-/// A cell byte's kind (its low four bits) and the shift of its ring counter (bits 6 and 7), as the grid's cell readers keep
-/// them (`Grid::CellKind`, `Grid::CellRingCounter`, called from 0x00A469C0).
+/// A cell byte's kind bits (`Pathfinding::Grid::CellKind` 0x00A49070: `AND AL, 0xf` at 0x00A4909F).
 const KIND_MASK: u8 = 0x0F;
+/// The shift of a cell byte's ring counter, its top two bits (`Pathfinding::Grid::CellRingCounter` 0x00A49240: `SHR EAX, 0x6` at
+/// 0x00A49286).
 const RING_SHIFT: u8 = 6;
 
 /// The core's reach past the radius, in cells squared: a cell is core when its middle is within r^2 + cell^2 x 0.5 of the point
@@ -284,7 +285,9 @@ mod tests {
         for grows in [false, true] {
             let mut g = open(SIDE);
             // Creature 2 stands first; creature 1's core is the same cells, already 6, so its stamp does not record them.
-            g.place_creature(2, at(CORNER, CORNER, HUMAN));
+            /// Fixture: the creature that stands first.
+            const FIRST: u32 = 2;
+            g.place_creature(FIRST, at(CORNER, CORNER, HUMAN));
             g.set_radius(1, HUMAN);
             g.place_creature(1, at(CORNER, CORNER, HUMAN));
             assert_eq!(standing(&g), CORE);
