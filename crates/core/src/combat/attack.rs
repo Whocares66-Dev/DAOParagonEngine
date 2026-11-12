@@ -198,11 +198,14 @@ pub type Roll<'a> = &'a mut dyn FnMut() -> u32;
 /// subtraction (0x007E6AE3).
 pub fn stuck_depth(length: f32, roll: u32) -> f32 {
     let length64 = f64::from(length);
-    let fraction = f64::from(roll % 100) / STUCK_ROLL_SCALE;
+    let fraction = f64::from(roll % STUCK_ROLL_RANGE) / STUCK_ROLL_SCALE;
     let held_back = (STUCK_SHARE * fraction * length64 + STUCK_SHARE * length64) as f32;
     (length64 - f64::from(held_back)) as f32
 }
 
+/// What `rand()` is taken modulo in [`stuck_depth`] (the immediate 0x64 moved into ECX at 0x007E6A96 for the `IDIV` at
+/// 0x007E6A9B).
+const STUCK_ROLL_RANGE: u32 = 100;
 /// What `rand() % 100` is divided by in [`stuck_depth`] (the double 100.0 at 0x00AED110, `FDIV` at 0x007E6AB3).
 const STUCK_ROLL_SCALE: f64 = 100.0;
 /// The share of the length both terms of [`stuck_depth`]'s held-back part take (the double 0.25 at 0x00AE7FE8, loaded at
