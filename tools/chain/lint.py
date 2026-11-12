@@ -478,8 +478,14 @@ def lint(patch, all_lines=False, tree=None, ghidra=True):
     added_rows, removed_rows = register_rows(patch)
     path = os.path.join(tree, inferences.PATH) if tree else os.path.join(inferences.REPO, inferences.PATH)
     registered = inferences.keys(inferences.load(path)) | inferences.keys([r for _, r in added_rows])
+    moved = inferences.keys(removed_rows)  # a row taken out and put back (a sort, a reworded file) moves
     for n, r in added_rows:
         if r["read"].lower() == "seed":
+            # `seed` is the register's first rows, made from master's marks: a patch never makes a new one (a porter that
+            # did slipped two guesses past INFERENCE-READ). A seed row is only ever moved, never added.
+            if not inferences.keys([r]) <= moved:
+                flags.append((inferences.PATH, n, "INFERENCE-SEED", "%s   <- a new row is never `seed`: read it, or give "
+                              "it `runtime-state:` or `external:` as a new guess needs" % r["statement"][:100]))
             continue
         why = new_row_problem(r)
         if why:

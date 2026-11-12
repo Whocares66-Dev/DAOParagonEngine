@@ -157,8 +157,13 @@ class Lint(unittest.TestCase):
                           "read from the install, a script's behaviour from the script, a wrong decompile is a database "
                           "fix for addr-lib-agent", flags[0][1])
 
-    def test_a_seed_row_is_not_checked_for_a_reading(self):
+    def test_a_new_seed_row_is_refused(self):
         patch = CSV + "@@ -0,0 +1 @@\n+" + row("unknown", "that x", "seed") + "\n"
+        self.register(row("unknown", "that x", "seed"))
+        self.assertEqual([k for _, _, k, _ in self.run_lint(patch)], ["INFERENCE-SEED"])
+
+    def test_a_seed_row_moved_is_not_checked(self):
+        patch = CSV + "@@ -1 +1 @@\n-" + row("unknown", "that x", "seed") + "\n+" + row("unknown", "that x", "seed") + "\n"
         self.register(row("unknown", "that x", "seed"))
         self.assertEqual(self.run_lint(patch), [])
 
