@@ -1433,6 +1433,80 @@ mod tests {
         }
     }
 
+    fn worded(text: u32) -> L {
+        L { text, ..L::default() }
+    }
+
+    /// `Conversation::GetLine` (0x0068D840) answers the struct at `base + index*8` of the lines list: the line at that
+    /// position, in list order.
+    #[test]
+    fn get_line_0x0068d840_answers_the_line_at_its_list_position() {
+        let lines = vec![Some(worded(10)), Some(worded(20)), Some(worded(30))];
+        assert_eq!(line_at(&lines, 0).map(Line::text), Some(10));
+        assert_eq!(line_at(&lines, 1).map(Line::text), Some(20));
+        assert_eq!(line_at(&lines, 2).map(Line::text), Some(30));
+    }
+
+    /// A null reference (offset -1, `GenericRef::GetStructReader` 0x004D53EB) gives the empty reader: no line, whatever its
+    /// neighbours hold.
+    #[test]
+    fn get_line_0x0068d840_answers_no_line_for_a_null_reference() {
+        let lines = vec![Some(worded(10)), None, Some(worded(30))];
+        assert!(line_at(&lines, 1).is_none());
+        assert_eq!(line_at(&lines, 0).map(Line::text), Some(10));
+        assert_eq!(line_at(&lines, 2).map(Line::text), Some(30));
+    }
+
+    /// A reference pointing outside the file's data (0x004D5405-0x004D5411) also gives the empty reader. The loader
+    /// stores None for it, and that slot answers no line just as a null reference does, here as the list's last element.
+    #[test]
+    fn get_line_0x0068d840_answers_no_line_for_a_reference_outside_the_file() {
+        let lines = vec![Some(worded(10)), Some(worded(20)), None];
+        assert!(line_at(&lines, 2).is_none());
+        assert_eq!(line_at(&lines, 1).map(Line::text), Some(20));
+    }
+
+    /// GetLine only reads: the list is left as it was, and the same index answers the same line again.
+    #[test]
+    fn get_line_0x0068d840_only_reads() {
+        let lines = vec![Some(worded(10)), None, Some(worded(30))];
+        let first = line_at(&lines, 2).unwrap();
+        let again = line_at(&lines, 2).unwrap();
+        assert!(std::ptr::eq(first, again));
+        assert_eq!(lines.len(), 3);
+        assert!(lines[1].is_none());
+        assert_eq!(
+            lines.iter().map(|l| l.as_ref().map(Line::text)).collect::<Vec<_>>(),
+            [Some(10), None, Some(30)]
+        );
+    }
+
+    /// `FirstAvailable` (0x007F1100) reads each candidate with GetLine. A candidate that is no line (an empty reader) is
+    /// never offered, and the search goes on to the next one.
+    #[test]
+    fn first_available_passes_over_an_index_get_line_answers_none_for() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let lines = vec![Some(npc(&[1, 2])), None, Some(npc(&[]))];
+        let once = HashSet::new();
+        let found = first_available(&mut world, &mut scripts, 0, &lines, &[1, 2], false, &once, 0);
+        assert_eq!(found, Some(2));
+    }
+
+    /// `Advance` (0x007F1910) reads the reply taken with GetLine. A reply that is no line ends the conversation, with
+    /// no action run and nothing recorded as spoken.
+    #[test]
+    fn advance_ends_on_a_reply_get_line_answers_none_for() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let lines = vec![Some(npc(&[1])), None, Some(npc(&[]))];
+        let mut once = HashSet::new();
+        let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, Some(1), false);
+        assert_eq!(next, None);
+        assert!(scripts.ran.is_empty());
+        assert!(once.is_empty());
+    }
+
     /// Taking a reply runs its action, then plays the first available NPC line below it; a reply whose script cannot run ends
     /// the conversation. The first NPC child whose condition fails is passed to the next (`Advance` 0x007F1910).
     #[test]
