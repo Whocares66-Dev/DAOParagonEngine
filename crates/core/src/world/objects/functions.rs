@@ -416,7 +416,7 @@ impl Functions<'_> {
                 // DestroyObject (0x006599E0, DAOLib dev/script_commands/objects.md): never inside
                 // the calling script. Its slot +0x198 (0x00696A60) sets the destroy pending
                 // (+0x2BD) and queues the engine event 0xB nDelay milliseconds on, which the
-                // world's next events deliver (World::destroy_due: destroyable objects only, never
+                // world's next events deliver (world::destroy::deliver: destroyable objects only, never
                 // the hero); with one already pending it does nothing, so the first delay wins.
                 // An item with no delay first leaves its holder at once, destroyable or not
                 // (CCItem's slot, 0x00752C90). Not for an area, the module or the party. Plot and
@@ -429,16 +429,14 @@ impl Functions<'_> {
                 let Some(x) = self.world.object(o) else {
                     return Ok(());
                 };
-                if x.destroy_at.is_some() {
+                if x.destroy_pending {
                     return Ok(());
                 }
                 if delay == 0 && x.kind == ObjectType::Item {
                     self.take_item(o);
                 }
                 let at = self.world.now + f64::from(delay.max(0)) / 1000.0;
-                if let Some(x) = self.world.get_mut(o) {
-                    x.destroy_at = Some(at);
-                }
+                crate::world::destroy::queue(self.world, o, at);
             }
             IS_DESTROYABLE => {
                 // IsDestroyable (0x00659A50): the flag +0x2BC, as SetDestroyable or the template

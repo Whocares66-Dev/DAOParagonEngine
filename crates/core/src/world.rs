@@ -6,6 +6,7 @@
 pub mod area;
 pub mod area_index;
 pub mod codex;
+pub mod destroy;
 pub(crate) mod creature;
 pub mod doors;
 pub(crate) mod game;
@@ -536,8 +537,8 @@ pub struct Object {
     /// Its text fields by name: its name as `SetName` gave it, a placeable's key tag and popup
     /// text (objects.rs), the template's where the host gives them.
     pub strings: HashMap<&'static str, String>,
-    /// When `DestroyObject` is to remove it, in the world's seconds.
-    pub destroy_at: Option<f64>,
+    /// The destroy-pending flag (+0x2BD), set by `DestroyObject` (0x00696A60) with its event 0xB in the queue ([`destroy`]).
+    pub destroy_pending: bool,
     /// Its threat table, cooldowns, perception list, tactics and heartbeat (combat.rs, party.rs).
     pub creature: crate::combat::CreatureData,
     /// An item's own values (items.rs); none for any other object.
@@ -1047,11 +1048,6 @@ pub struct World {
     /// The objects whose visual effects the host stops gracefully, the cessation played (`VfxManager::RemoveEffectsOfObject(id,
     /// true)` 0x0079EC20, called by `~CCObject` 0x0069A140 at 0x0069A440), taken by the host that draws them.
     pub vfx_removals: Vec<u32>,
-    /// A save's destroy events (handler 0xB, `DestroyObject`'s) whose object is not in the world as the save is read (an
-    /// area's object, placed later under its saved id), by object id, each with when it is due: put on the object as its
-    /// `destroy_at` when one of that id is added, and dropped once due without one, as `AIMaster::ProcessEvent` (0x0064A8C0)
-    /// drops an event no object answers.
-    pub restored_destroys: HashMap<u32, f64>,
 
     /// How many tag registrations there have been (`Object::registered`).
     registrations: u64,
@@ -1249,7 +1245,6 @@ impl Default for World {
             release_shown: Vec::new(),
             bark_clears: Vec::new(),
             vfx_removals: Vec::new(),
-            restored_destroys: HashMap::new(),
 
             registrations: 0,
             area_joins: 0,
@@ -1374,7 +1369,7 @@ impl World {
                 current_event: None,
                 properties: HashMap::new(),
                 strings: HashMap::new(),
-                destroy_at: None,
+                destroy_pending: false,
                 creature: Default::default(),
                 item: None,
                 equipped: Default::default(),
@@ -1398,31 +1393,13 @@ impl World {
         if kind == ObjectType::Creature {
             crate::party::update_ai_level(self, id);
         }
-        if let Some(at) = self.restored_destroys.remove(&id)
-            && let Some(o) = self.objects.get_mut(&id)
-        {
-            o.destroy_at = Some(at);
-        }
         id
-    }
-
-    /// A save's destroy event (`EBAS` id 0xB) read back: due `at`, on its object if that is in the world, else kept for the
-    /// object of that id when it is added (`restored_destroys`). An object whose destroy is already pending keeps it.
-    pub fn restore_destroy(&mut self, id: u32, at: f64) {
-        match self.objects.get_mut(&id) {
-            Some(o) => {
-                o.destroy_at.get_or_insert(at);
-            }
-            None => {
-                self.restored_destroys.entry(id).or_insert(at);
-            }
-        }
     }
 
     /// A save's plain engine event read back (`EBAS`: ids 6, 7, 11, 12, 13, 16 and 27, read by 0x0079BF60 from its five
     /// fields), due `at`, for `target`, as `AIMaster::ProcessEvent` (0x0064A8C0) would deliver it to the target's
     /// `EventHandler` (slot 0xC8). `CCObject::EventHandler` (0x00698A50) acts on 11 alone, the destroy `DestroyObject` queues
-    /// (0x00696A60), which comes back as the target's pending destroy ([`World::restore_destroy`]). 6, 7, 12 and 13 reach no
+    /// (0x00696A60), which comes back as it was: queued for the target ([`destroy`]). 6, 7, 12 and 13 reach no
     /// handler that does anything. 27 reaches the creature's (`CCCreature::EventHandler` 0x006A25C0, `CMP EAX, 0x1b` at
     /// 0x006A25CC, taken at 0x006A25D4), which calls the net layer's slot 0x40 with it (`CNetLayer::RemovePlayer`, which
     /// returns at once with no session; the call at 0x006A25D6) and runs no script, so it changes nothing a single-player
@@ -1445,13 +1422,11 @@ impl World {
     /// them out for a plain event, which nothing seen queues without data.
     ///
     /// `caller` is the event's caller (`CAIEvent` +0x14, the save's `caller`), which the next save writes again. Every id but
-    /// the destroy (0xB, the object's own `destroy_at`) goes into the queue, as the list read
+    /// the destroy (0xB) included, goes into the queue, as the list read
     /// back is ([`World::queue_restored`], which `GameModeLoading::UpdateGameLoad` calls at 0x006C820E), marked [`EventData::plain`]: it is never handed to a script, and is freed when due
     /// ([`World::stack_uses_due`]).
     pub fn restore_plain_event(&mut self, id: i32, caller: u32, target: u32, at: f64) -> bool {
-        if id == 0xB {
-            self.restore_destroy(target, at);
-        } else {
+        {
             let mut event = crate::vm::events::EventData::new(id);
             event.creator = caller;
             event.target = target;
@@ -1479,7 +1454,9 @@ impl World {
         let now = self.now;
         let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue)
             .into_iter()
-            .partition(|(_, q, _)| q.event.plain.is_some_and(|id| id != LOCATION_EVENT) && q.at <= now);
+            .partition(|(_, q, _)| {
+                q.event.plain.is_some_and(|id| id != LOCATION_EVENT && id != destroy::DESTROY_EVENT) && q.at <= now
+            });
         self.queue = kept;
         for (target, q, _) in due {
             if q.event.kind == 0x10 && self.get(target).is_some_and(|o| o.kind == ObjectType::Item) {
@@ -3017,34 +2994,13 @@ impl World {
     }
 
     /// The destroy events due (`DestroyObject`'s engine event 0xB, DAOLib
-    /// dev/script_commands/objects.md): each object whose `destroy_at` has come is destroyed if it
+    /// dev/script_commands/objects.md): each object whose event 0xB has come ([`destroy`]) is destroyed if it
     /// is destroyable (`CCObject`'s handler, 0x00698A50, tests +0x2BC as the event arrives), but
     /// never the hero (`CCCreature`'s handler, 0x006A25C0, drops the event for CharType 1). One
     /// not destroyed keeps its destroy pending (+0x2BD), so no later `DestroyObject` takes it:
-    /// its `destroy_at` is never.
+    /// its flag stays set and no event is left.
     pub fn destroy_due(&mut self) {
-        let now = self.now;
-        self.restored_destroys.retain(|_, at| *at > now);
-        let mut due: Vec<u32> = self
-            .objects
-            .values()
-            .filter(|o| o.destroy_at.is_some_and(|at| at <= self.now))
-            // An area of effect's destroy event has its own handler, which runs scripts (`aoe::update_areas_of_effect`).
-            .filter(|o| o.kind != ObjectType::AreaOfEffect)
-            .map(|o| o.id)
-            .collect();
-        due.sort_unstable();
-        for id in due {
-            let hero = self.is_hero(id);
-            match self.objects.get_mut(&id) {
-                Some(o) if hero || !o.destroyable() => o.destroy_at = Some(f64::INFINITY),
-                Some(_) => {
-                    crate::items::remove_before_destroy(self, id);
-                    _ = self.destroy(id);
-                }
-                None => {}
-            }
-        }
+        destroy::deliver(self);
     }
 
     /// Takes the next event due by now: the front of the time-ordered queue, the first that is due (see `insert_later`
@@ -3061,7 +3017,11 @@ impl World {
         self.stack_uses_due();
         loop {
             let at = self.queue.iter().position(|(_, q, delayed)| {
-                q.at <= self.now && !(self.held && *delayed) && !self.world_map_holds(q.event.kind) // load step 7, 0x006C91F2
+                // An area of effect's event 0xB waits there for its own update ([`destroy::take_due`]), handed to no script.
+                q.event.plain != Some(destroy::DESTROY_EVENT)
+                    && q.at <= self.now
+                    && !(self.held && *delayed)
+                    && !self.world_map_holds(q.event.kind) // load step 7, 0x006C91F2
             });
             let Some(at) = at else {
                 self.load_step_pause(None); // GameModeLoading::Update's AreaLoadSteps, CALL 0x006C9705
@@ -3291,7 +3251,7 @@ mod clock_tests {
         assert_eq!(is_hero(&mut w, OBJECT_INVALID), [I(0)]);
         // A destroy event spares a CharType 1 creature, not the other.
         for o in [star, other] {
-            w.get_mut(o).unwrap().destroy_at = Some(0.0);
+            destroy::queue(&mut w, o, 0.0);
         }
         w.destroy_due();
         assert!(w.get(star).is_some() && w.get(other).is_none());

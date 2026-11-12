@@ -919,7 +919,7 @@ fn the_pool_join_merges_stacks_keeps_the_limit_and_events_go_to_the_party_and_th
     call(&mut w, &data, hero, SET_FOLLOWER_STATE, &[O(f), I(2)]);
     assert_eq!(w.get(party).unwrap().inventory, [quiver, a]);
     assert_eq!(w.get(quiver).unwrap().item.as_ref().unwrap().stack, 8);
-    assert!(w.get(theirs).is_none_or(|o| o.destroy_at.is_some()));
+    assert!(w.get(theirs).is_none_or(|o| o.destroy_pending));
     assert_eq!(w.get(f).unwrap().inventory, [b]);
     // The shared pack's events: the party object, then the controlled creature (the hero).
     assert_eq!(w.inventory_recipients(f), [party, hero]);
@@ -2682,7 +2682,7 @@ fn a_destroyed_held_item_is_removed_first_and_consume_takes_one_then_the_item() 
         assert!(f.world.get(item).is_none(), "the last one destroys the item");
     }
     w.take_due_events_for_test();
-    w.get_mut(second).unwrap().destroy_at = Some(0.0);
+    crate::world::destroy::queue(&mut w, second, 0.0);
     w.destroy_due();
     assert!(w.get(second).is_none());
     let removed = w

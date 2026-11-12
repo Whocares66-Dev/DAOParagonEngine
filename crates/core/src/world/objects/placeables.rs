@@ -224,7 +224,7 @@ pub(crate) fn open_container_sound(data: Option<&dyn crate::world::game::Data>, 
 /// (slot +0x198, `CCObject::ForScript_DestroyObject` 0x00696A60). So the 3 s run from the end of the state's transition
 /// animation (a door's closing, a chest's opening), not from `SetPlaceableState` (0x0074F9D0), whose only own destroy is its
 /// instant flag's (0x0074FAB2), which no script command passes. The host calls this where the placeable's animation
-/// ends; the destroy then comes due as any other (`destroy_at`).
+/// ends; the destroy then comes due as any other ([`crate::world::destroy`]).
 pub fn placeable_animation_done(world: &mut crate::world::World, data: Option<&dyn crate::world::game::Data>, o: u32) {
     let Some(p) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return;
@@ -240,9 +240,7 @@ pub fn placeable_animation_done(world: &mut crate::world::World, data: Option<&d
         // Slot 0x198 with 3000 (`CCObject::ForScript_DestroyObject` 0x00696A60): with a destroy already pending it does nothing,
         // so the first delay wins (as the script command's, `functions.rs`), and the fade alone is done again.
         let at = world.now + 3.0;
-        if let Some(p) = world.get_mut(o).filter(|p| p.destroy_at.is_none()) {
-            p.destroy_at = Some(at);
-        }
+        crate::world::destroy::queue(world, o, at);
     }
 }
 

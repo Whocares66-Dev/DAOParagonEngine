@@ -587,7 +587,7 @@ impl Functions<'_> {
     /// effect from its owner (0x007A1740, the removal by id 0x007A0C90; an area or an object) and goes no further: the
     /// effect's remove asks for the destroy again ([`Self::area_of_effect_effect_removed`]), whose event ends it; where
     /// the owner holds no such effect it stays. Else `CCObject`'s handler: destroyed where destroyable
-    /// ([`Self::destroy_area_of_effect`]), its destroy otherwise pending for ever, as `World::destroy_due` keeps it.
+    /// ([`Self::destroy_area_of_effect`]), its destroy otherwise pending for ever, as `world::destroy::deliver` keeps it.
     fn area_of_effect_destroy_event(&mut self, aoe: u32) {
         let Some((owner, effect, destroyable)) = self
             .world
@@ -599,7 +599,7 @@ impl Functions<'_> {
         if effect >= 0 {
             // The pending flag (+0x2BD) is cleared before the owner is looked up (0x007E4A5C..0x007E4AA3).
             if let Some(o) = self.world.get_mut(aoe) {
-                o.destroy_at = None;
+                o.destroy_pending = false;
             }
             if self.world.get(owner).is_some() {
                 self.remove_effect(owner, effect);
@@ -610,7 +610,7 @@ impl Functions<'_> {
         if destroyable {
             self.destroy_area_of_effect(aoe);
         } else if let Some(o) = self.world.get_mut(aoe) {
-            o.destroy_at = Some(f64::INFINITY);
+            o.destroy_pending = true;
         }
     }
 }
@@ -638,10 +638,8 @@ pub(crate) fn area_of_effect_effect_ended(world: &mut World, aoe: u32) {
         && let Some(a) = o.aoe.as_mut()
     {
         a.effect = -1;
-        if o.destroy_at.is_none() {
-            o.destroy_at = Some(now);
-        }
     }
+    crate::world::destroy::queue(world, aoe, now);
 }
 
 /// The enter and exit scan (0x007E5950), run when an area of effect joins its area (0x007E63F9), moves (slot 31, +0x7C,
@@ -736,7 +734,7 @@ fn area_of_effect_membership(
 /// `World_Update` 0x0064B010 in AI level 0, where its constructor puts it: `AIMaster::SetAILevel(this, 0)` at 0x007E6085), not
 /// held (`World::update_held`):
 /// - its destroy event when due (DestroyObject's, its effect's end's, or its own end's below), as the destroy events of
-///   other objects come in `World::destroy_due` ([`Functions::area_of_effect_destroy_event`]);
+///   other objects come in `world::destroy::deliver` ([`Functions::area_of_effect_destroy_event`]);
 /// - one still without an owner (+0x118 -1, as a load leaves it) held by an effect of an object or area is attached to
 ///   it (the apply handler's second branch, 0x007A0230 at 0x007A0360, run again when the holder's effects are applied
 ///   after a load: `Functions::attach_loaded`);
@@ -761,11 +759,7 @@ pub fn update_area_of_effect(functions: &mut Functions<'_>, aoe: u32, frame_ms: 
     let now = functions.world.now;
     // The update's `ObjectTimer` +8 (whole milliseconds: `ObjectTimer::Update` 0x006FA1D0).
     let elapsed_ms = functions.world.update_ms(aoe, frame_ms) as u32;
-    if functions
-        .world
-        .get(aoe)
-        .is_some_and(|o| o.destroy_at.is_some_and(|t| t <= now))
-    {
+    if crate::world::destroy::take_due(functions.world, aoe) {
         functions.area_of_effect_destroy_event(aoe);
     }
     functions.attach_loaded(aoe);
@@ -793,9 +787,7 @@ pub fn update_area_of_effect(functions: &mut Functions<'_>, aoe: u32, frame_ms: 
     // else slot 0x198 (`DestroyObject(0)`) and `RET`.
     if a.duration_type == crate::effects::DURATION_TEMPORARY {
         if a.duration_ms <= elapsed_ms {
-            if o.destroy_at.is_none() {
-                o.destroy_at = Some(now);
-            }
+            crate::world::destroy::queue(functions.world, aoe, now);
             return false;
         }
         a.duration_ms -= elapsed_ms;
@@ -1271,8 +1263,8 @@ mod tests {
             let a = o.aoe.as_mut().unwrap();
             a.owner = gone;
             a.effect = 5;
-            o.destroy_at = Some(0.0);
-        }
+            }
+        crate::world::destroy::queue(&mut w, aoe, 0.0);
         frame(&mut w, 16);
         assert!(w.get(aoe).is_none());
     }

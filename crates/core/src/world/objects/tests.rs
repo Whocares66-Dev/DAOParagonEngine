@@ -1103,7 +1103,7 @@ fn destroy_by_its_event() {
         ],
     );
     assert_eq!(got, [I(1)]);
-    assert_eq!(world.get(a).map(|o| o.destroy_at), Some(Some(0.0)));
+    assert_eq!(crate::world::destroy::due_at(&world, a), Some(0.0));
     run(
         &mut world,
         b,
@@ -1165,7 +1165,7 @@ fn destroy_by_its_event() {
         assert_eq!(call(&mut world, c, 215, &[O(o)]), [I(0)]);
         call(&mut world, c, 214, &[O(o), I(0)]);
         world.next_due();
-        assert!(world.get(o).is_some_and(|x| x.destroy_at.is_none()));
+        assert!(world.get(o).is_some_and(|x| !x.destroy_pending));
     }
 }
 
@@ -2011,21 +2011,21 @@ fn a_dead_placeable_of_a_type_removed_when_dead_goes() {
     };
     world.get_mut(gate).unwrap().state.insert("health", 150);
     set(&mut world, gate, 1);
-    assert_eq!(world.get(gate).unwrap().destroy_at, None, "alive");
+    assert!(!world.get(gate).unwrap().destroy_pending, "alive");
     world.get_mut(gate).unwrap().state.insert("health", 0);
     world.get_mut(kept).unwrap().state.insert("health", 0);
     set(&mut world, gate, 1);
     set(&mut world, kept, 1);
-    assert_eq!(world.get(gate).unwrap().destroy_at, None, "not from the state's set");
+    assert!(!world.get(gate).unwrap().destroy_pending, "not from the state's set");
     world.now = 12.5;
     crate::placeable_animation_done(&mut world, Some(&Gate), gate);
     crate::placeable_animation_done(&mut world, Some(&Gate), kept);
-    assert_eq!(world.get(gate).unwrap().destroy_at, Some(15.5));
-    assert_eq!(world.get(kept).unwrap().destroy_at, None, "a type kept when dead");
-    world.get_mut(gate).unwrap().destroy_at = None;
+    assert_eq!(crate::world::destroy::due_at(&world, gate), Some(15.5));
+    assert!(!world.get(kept).unwrap().destroy_pending, "a type kept when dead");
+    world.get_mut(gate).unwrap().destroy_pending = false;
     world.get_mut(gate).unwrap().state.insert("health", 150);
     crate::placeable_animation_done(&mut world, Some(&Gate), gate);
-    assert_eq!(world.get(gate).unwrap().destroy_at, None, "alive");
+    assert!(!world.get(gate).unwrap().destroy_pending, "alive");
 }
 
 /// A placeable whose template gives no Health has health 0 and so is dead (`InitFields` 0x0074EA90 stores 0 at +0x66C; `IsDead`

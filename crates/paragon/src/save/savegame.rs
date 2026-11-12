@@ -1234,10 +1234,6 @@ fn set_gender(gender: i32) -> i32 {
     }
 }
 
-/// The engine's destroy event (NWN's EVENT_DESTROY_OBJECT), the id `DestroyObject` queues (0x00696A60) and a save keeps
-/// as a plain `EBAS` entry.
-pub(crate) const DESTROY_EVENT: i32 = 0xB;
-
 /// The engine's script event, the id `SignalEvent` and `DelayEvent` queue a script's event with (type 10: `SignalEvent`
 /// 0x00657E40 passes it to `AddEventDeltaTime`) and a save keeps it as (`CAIEvent::GetSaveStructType` 0x0079BDF0 answers ESCR
 /// for it alone).

@@ -136,10 +136,8 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
     let at = f.world.now + delay;
     if let Some(o) = f.world.get_mut(creature) {
         o.creature.decay.stepped = true;
-        if o.destroy_at.is_none() {
-            o.destroy_at = Some(at);
-        }
     }
+    crate::world::destroy::queue(f.world, creature, at);
     if let Some(bag) = bag {
         crate::items::loot::fill_body_bag(f, bag);
         dress_body_bag(f, bag, creature);
@@ -151,7 +149,7 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
 /// is 0; from the creature +0x7B0 → +0x58), then `0x0074CB80` names the model, apr_base's `CorpseModel` of that row
 /// (column hash 0xCE39BFCD) or `PLC_BonePile_01_0` where empty, and `0x00752600` sets it. Kept as the bag's
 /// "corpse_appearance" for the host to draw (gen_ip_bodybag's own Appearance, 16, has no model, so the bag is drawn and
-/// picked only from here on). All of it is skipped for a bag whose own destroy is pending (+0x2BD, `destroy_at`). After
+/// picked only from here on). All of it is skipped for a bag whose own destroy is pending (+0x2BD, `destroy_pending`). After
 /// the model the bag takes the corpse model's orientation (the creature's facing) and its z is snapped to
 /// `GroundHeight` (0x00685430) at its position, where the host answers one (`Data::ground_height`).
 fn dress_body_bag(f: &mut Functions<'_>, bag: u32, creature: u32) {
@@ -161,7 +159,7 @@ fn dress_body_bag(f: &mut Functions<'_>, bag: u32, creature: u32) {
     let Some(b) = f
         .world
         .get(bag)
-        .filter(|b| b.state.contains_key("body_bag_of") && b.destroy_at.is_none())
+        .filter(|b| b.state.contains_key("body_bag_of") && !b.destroy_pending)
     else {
         return;
     };
@@ -353,7 +351,7 @@ mod tests {
         let d = &w.get(c).unwrap().creature.decay;
         assert_eq!((d.fade, d.stepped), (Some(0.5), true));
         // The step ran at 59 s and queued the destroy 1.5 s ahead.
-        assert_eq!(w.get(c).unwrap().destroy_at, Some(60.5));
+        assert_eq!(crate::world::destroy::due_at(&w, c), Some(60.5));
         run(&mut w, 1.0, 2);
         assert!(w.get(c).is_none());
         assert!(w.destroyed.contains(&c));
@@ -507,7 +505,7 @@ mod tests {
             w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
             bags.push(bag);
         }
-        w.get_mut(bags[1]).unwrap().destroy_at = Some(1.0);
+        crate::world::destroy::queue(&mut w, bags[1], 1.0);
         w.get_mut(c).unwrap().set_facing(1.25);
         let data = Behaviours;
         let mut f = Functions::new(&mut w);

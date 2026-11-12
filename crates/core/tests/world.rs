@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use common::world;
 use paragon_core::{
-    Data, Functions, Machine, ObjectType, Op, PLACEABLE_STATE, PLACEABLE_TRANSITION, PlaceableTransition, Script,
+    destroy, Data, Functions, Machine, ObjectType, Op, PLACEABLE_STATE, PLACEABLE_TRANSITION, PlaceableTransition, Script,
     Value, World, can_perform_placeable_action, is_usable_now, placeable_animation_done,
 };
 
@@ -99,19 +99,19 @@ fn on_anim_event_animation_done_0x0074d200_clears_the_byte_and_keeps_the_first_d
     w.now = 10.0;
     placeable_animation_done(&mut w, Some(&Rows), p);
     assert!(!w.get(p).unwrap().state.contains_key(PLACEABLE_TRANSITION));
-    assert_eq!(w.get(p).unwrap().destroy_at, Some(13.0));
+    assert_eq!(destroy::due_at(&w, p), Some(13.0));
     w.now = 11.0;
     placeable_animation_done(&mut w, Some(&Rows), p);
-    assert_eq!(w.get(p).unwrap().destroy_at, Some(13.0));
+    assert_eq!(destroy::due_at(&w, p), Some(13.0));
     // Alive, or of a type that stays: no destroy.
     let alive = placeable(&mut w, area, 5);
     w.get_mut(alive).unwrap().state.insert("health", 4);
     placeable_animation_done(&mut w, Some(&Rows), alive);
-    assert_eq!(w.get(alive).unwrap().destroy_at, None);
+    assert!(!w.get(alive).unwrap().destroy_pending);
     let stays = placeable(&mut w, area, 6);
     w.get_mut(stays).unwrap().state.insert("health", 0);
     placeable_animation_done(&mut w, Some(&Rows), stays);
-    assert_eq!(w.get(stays).unwrap().destroy_at, None);
+    assert!(!w.get(stays).unwrap().destroy_pending);
 }
 
 /// `ForScript_SetPlaceableState` (0x0074F9D0): with no state controller (+0x654 null) it does nothing; a state at or past the
@@ -519,4 +519,58 @@ fn objects_are_passed_in_ascending_id_order() {
     let ids = w.ids();
     assert!(ids.is_sorted());
     assert!(ids.len() > TAGS.len());
+}
+
+/// Fixture: when the destroy is due (a world time in seconds).
+const DESTROY_DUE: f64 = 30.0;
+/// Fixture: how long after the world's time a second destroy is due (seconds).
+const DESTROY_DELAY: f64 = 5.0;
+/// Fixture: a placeable appearance (any: a destroy is not tied to one).
+const APPEARANCE: i32 = 5;
+
+/// `DestroyObject` (0x00696A60) sets the flag (+0x2BD) and queues an event 11 in AIMaster's queue, which an area's unload does not
+/// purge (0x00683C80 writes no events); `AIMaster::ProcessEvent` (0x0064A8C0) delivers it by the object's id, so the object rebuilt
+/// under that id when the area comes back is destroyed when it falls due, and an event that falls due while no object answers is
+/// freed (0x0064A9B5).
+#[test]
+fn unload_leaves_a_pending_destroy_queued_for_its_id_until_the_object_comes_back_or_it_falls_due() {
+    let (mut w, area) = world();
+    let p = placeable(&mut w, area, APPEARANCE);
+    destroy::queue(&mut w, p, DESTROY_DUE);
+    assert!(w.get(p).unwrap().destroy_pending);
+    w.unload(&[p]);
+    assert!(w.get(p).is_none());
+    assert_eq!(destroy::due_at(&w, p), Some(DESTROY_DUE), "the event stays queued");
+    // The area comes back before it falls due: the object of that id is destroyed when it is due.
+    let back = w.add_as(Some(p), ObjectType::Placeable, "p", "", area, [0.0; 3]);
+    assert_eq!(back, p);
+    w.now = DESTROY_DUE;
+    w.destroy_due();
+    assert!(w.get(p).is_none(), "destroyed as it falls due");
+    assert_eq!(destroy::due_at(&w, p), None, "delivered");
+    // Falling due while the object is absent: freed with no effect, and nothing is left for a later object of that id.
+    let q = placeable(&mut w, area, APPEARANCE);
+    let due = w.now + DESTROY_DELAY;
+    destroy::queue(&mut w, q, due);
+    w.unload(&[q]);
+    w.now += DESTROY_DELAY;
+    w.destroy_due();
+    assert_eq!(destroy::due_at(&w, q), None);
+    let later = w.add_as(Some(q), ObjectType::Placeable, "q", "", area, [0.0; 3]);
+    w.destroy_due();
+    assert!(w.get(later).is_some());
+}
+
+/// A save's event 11 (`CAIEvent::ReadBaseFromSave` 0x0079BF60) is queued as read, whether or not its object is in the world yet,
+/// and is what the next save writes (`WriteEventQueue` 0x0064A9D0): the flag is no saved field (`CCObject`'s load 0x00698ED0).
+#[test]
+fn restored_destroy_event_is_queued_for_its_target_and_leaves_the_flag_clear() {
+    let (mut w, area) = world();
+    let p = placeable(&mut w, area, APPEARANCE);
+    assert!(w.restore_plain_event(destroy::DESTROY_EVENT, p, p, DESTROY_DUE));
+    assert_eq!(destroy::due_at(&w, p), Some(DESTROY_DUE));
+    assert!(!w.get(p).unwrap().destroy_pending);
+    w.now = DESTROY_DUE;
+    w.destroy_due();
+    assert!(w.get(p).is_none());
 }

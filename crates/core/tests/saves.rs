@@ -106,7 +106,7 @@ fn write_event_queue_0x0064a9d0_keeps_plain_events_of_every_type() {
     }
     assert!(
         w.restore_plain_event(0xB, 9, 10, 9.0),
-        "a destroy is the object's own, not kept here"
+        "a destroy is an event of the queue like the rest"
     );
     let queued = |w: &paragon_core::World| {
         w.pending_events()
@@ -116,13 +116,13 @@ fn write_event_queue_0x0064a9d0_keeps_plain_events_of_every_type() {
     };
     assert_eq!(
         queued(&w),
-        [(6, 1, 2, 5.0), (17, 3, 4, 6.0), (0x10, 5, 6, 7.0), (99, 7, 8, 8.0)],
+        [(6, 1, 2, 5.0), (17, 3, 4, 6.0), (0x10, 5, 6, 7.0), (99, 7, 8, 8.0), (0xB, 9, 10, 9.0)],
         "in the order read"
     );
     w.now = 6.5;
     w.stack_uses_due();
     let ids: Vec<_> = queued(&w).iter().map(|e| e.0).collect();
-    assert_eq!(ids, [0x10, 99], "due ones are delivered and freed");
+    assert_eq!(ids, [0x10, 99, 0xB], "due ones are delivered and freed");
     assert!(w.next_due().is_none(), "a plain event is handed to no script");
 }
 

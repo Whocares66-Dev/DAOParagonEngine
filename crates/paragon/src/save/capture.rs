@@ -1334,31 +1334,11 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
 const SCRIPT_EVENT: i32 = 10;
 
 /// The events waiting in the world's queue as the save keeps them (`AIMaster::Save`, 0x0064A9D0), in its order: each a
-/// script event (handler id 10) or a plain event of a loaded save (any id, no data), due at a day and milliseconds of the
-/// world timer, as far on from it as it is from now, with each pending destroy merged in by its due moment (`DestroyObject`'s plain event 0xB, from the object to itself: 0x00696A60), the objects' by id and then those
-/// of objects not in the world (`World::restored_destroys`). A destroy the handler refused (`destroy_at` never) has no
-/// event left. `WriteEventQueue` writes every event of the queue, whatever its type.
+/// script event (handler id 10) or a plain engine event (any id, no data: a pending destroy, `DestroyObject`'s event 0xB from
+/// the object to itself, 0x00696A60, among them), due at a day and milliseconds of the world timer, as far on from it as it is
+/// from now. `WriteEventQueue` writes every event of the queue, whatever its type; a destroy the handler refused has no event
+/// left.
 pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
-    let mut destroys: Vec<(u32, f64)> = world
-        .ids()
-        .into_iter()
-        .filter_map(|id| Some((id, world.get(id)?.destroy_at.filter(|at| at.is_finite())?)))
-        .collect();
-    destroys.sort_unstable_by_key(|d| d.0);
-    let mut absent: Vec<(u32, f64)> = world.restored_destroys.iter().map(|(&id, &at)| (id, at)).collect();
-    absent.sort_unstable_by_key(|d| d.0);
-    let destroy = |(id, at): (u32, f64)| {
-        let (day, time) = world.timer_after((at - world.now).max(0.0));
-        SavedEvent {
-            kind: "EBAS".into(),
-            day,
-            time,
-            caller: id,
-            target: id,
-            id: savegame::DESTROY_EVENT,
-            script: None,
-        }
-    };
     let script = world.pending_events().into_iter().map(|(to, q)| {
         let e = &q.event;
         let (day, time) = world.timer_after((q.at - world.now).max(0.0));
@@ -1400,23 +1380,7 @@ pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
             }),
         }
     });
-    // The engine's list is time-ordered (`AIMaster::AddEventDeltaTime` 0x0064ACE0 inserts by due time, `AddEventNow` behind those
-    // due with it): the queue's own order is kept, and the destroys, which are the objects' `destroy_at` and carry no
-    // sequence, are merged in by their due moment, behind the queue's events due with them. Among the destroys due together
-    // the order is not recoverable (by id here), and a destroy's place among the others shows only in the saved bytes.
-    let moment = |e: &SavedEvent| (e.day, e.time);
-    let mut others: Vec<SavedEvent> = destroys.into_iter().chain(absent).map(destroy).collect();
-    others.sort_by_key(moment);
-    let mut others = others.into_iter().peekable();
-    let mut out = Vec::new();
-    for s in script {
-        while others.peek().is_some_and(|o| moment(o) < moment(&s)) {
-            out.extend(others.next());
-        }
-        out.push(s);
-    }
-    out.extend(others);
-    out
+    script.collect()
 }
 
 /// Writes a save as JSON.
@@ -2639,7 +2603,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
         savegame::adopt_party(&mut world, area);
         let door = world.add(ObjectType::Placeable, "door", "door", area, [1.0, 2.0, 0.0]);
-        world.get_mut(door).unwrap().destroy_at = Some(51.5);
+        paragon_core::destroy::queue(&mut world, door, 51.5);
         let tree = savegame::SaveTree::default();
         let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         let destroy = first
@@ -2647,7 +2611,7 @@ mod tests {
             .iter()
             .find(|e| e.target == door)
             .expect("the door's destroy");
-        assert_eq!((destroy.id, destroy.script.is_none()), (savegame::DESTROY_EVENT, true));
+        assert_eq!((destroy.id, destroy.script.is_none()), (paragon_core::destroy::DESTROY_EVENT, true));
 
         // A world without the door yet, as a load is before its area's objects are placed.
         let mut again = World::default();
@@ -2660,11 +2624,11 @@ mod tests {
         assert!(
             kept.events
                 .iter()
-                .any(|e| e.target == door && e.id == savegame::DESTROY_EVENT)
+                .any(|e| e.target == door && e.id == paragon_core::destroy::DESTROY_EVENT)
         );
         let placed = again.add_as(Some(door), ObjectType::Placeable, "door", "door", area, [1.0, 2.0, 0.0]);
         assert_eq!(
-            again.get(placed).unwrap().destroy_at,
+            paragon_core::destroy::due_at(&again, placed),
             Some(901.5),
             "due as far on as it was"
         );
