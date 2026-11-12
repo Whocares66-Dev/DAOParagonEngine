@@ -392,12 +392,14 @@ mod controller {
         // A creature made in the area is in its scene at once, before any rebuild.
         creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
         assert!(met(&mut w).contains(&[1.0, 0.0, 0.0]));
-        // A placeable at the same spot is no creature of the scene.
-        w.add(paragon_core::ObjectType::Placeable, "p", "p", area, [1.5, 0.0, 0.0]);
+        // A placeable beside it is no creature of the scene.
+        /// Fixture: where the placeable stands, within the walker's reach.
+        const PLACEABLE_AT: [f32; 3] = [1.5, 0.0, 0.0];
+        w.add(paragon_core::ObjectType::Placeable, "p", "p", area, PLACEABLE_AT);
         paragon_core::rebuild_creature_trees(&mut w, &|_, _, _| true);
         let after = met(&mut w);
         assert!(after.contains(&[1.0, 0.0, 0.0]));
-        assert!(!after.contains(&[1.5, 0.0, 0.0]));
+        assert!(!after.contains(&PLACEABLE_AT));
     }
 
     /// The death clip's event 0x23 (and `Fly`) set the interaction count to 0 (0x0069EBB0: the controller is EXCLUDEd) and the
