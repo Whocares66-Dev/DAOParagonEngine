@@ -121,7 +121,7 @@ const VALUE_MODIFIER: i32 = 4;
 
 /// script.ldf's `EFFECT_DURATION_TYPE_PERMANENT`, `_EQUIPPED`, `_INNATE`: what the exe's Prepare
 /// makes an unknown duration type, and the kinds (with DEATH) the removals leave be.
-pub(crate) const DURATION_PERMANENT: i32 = 3;
+const DURATION_PERMANENT: i32 = 3;
 pub(crate) const DURATION_EQUIPPED: i32 = 4;
 /// The `itemprps` id an item holds as its shown property visual when it has none (`CCItem::InitDefaults` 0x00752E90).
 pub(crate) const NO_PROPERTY_VFX: i32 = 200_000;

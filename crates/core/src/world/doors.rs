@@ -98,9 +98,6 @@ pub fn no_patch_radius(personal_space: f32) -> f32 {
 /// `CacheBodyBagAppearanceType` 0x0074CB30).
 pub const BODY_BAG_APPEARANCE: &str = "body_bag_appearance";
 
-/// The appearance row's word the cache keeps (`MOV AX, word ptr [ECX + 0x58]` then the 16-bit store at 0x0074CB5B).
-const APPEARANCE_WORD: i32 = 0xFFFF;
-
 /// `CCPlaceable::CacheBodyBagAppearanceType` (0x0074CB30): the first time it is asked (the cache, +0x668, at 0), the appearance row of
 /// a creature is kept, its word (+0x58 of its +0x7B0 record, 0x0074CB5B): the one the asker passes (the decay step's
 /// `GetBodyBagModelName(bag, creature)`, 0x00752764), else the one the bag holds (+0x664, `GetCreatureById`, 0x0074CB43); none
@@ -115,7 +112,8 @@ pub fn cache_body_bag_appearance_type(world: &mut crate::World, bag: u32, creatu
         .or_else(|| b.state.get("body_bag_of").map(|&id| id as u32))
         .and_then(|id| world.get(id))
         .filter(|c| c.kind == crate::ObjectType::Creature)
-        .map_or(0, |c| c.appearance & APPEARANCE_WORD);
+        // The appearance record's word (+0x58) stored as a word (`MOV DX, word ptr [ECX + 0x58]` at 0x0074CB61).
+        .map_or(0, |c| i32::from(c.appearance as u16));
     if let Some(b) = world.get_mut(bag) {
         b.state.insert(BODY_BAG_APPEARANCE, appearance);
     }
@@ -264,11 +262,15 @@ mod tests {
 
     #[test]
     fn a_detected_trap_is_counted_once_and_lifted_when_undetected() {
-        assert_eq!(trap_step(true, false, 90), TrapStep::Count);
-        assert_eq!(trap_step(true, true, 90), TrapStep::Nothing);
-        assert_eq!(trap_step(true, false, 0), TrapStep::Nothing);
-        assert_eq!(trap_step(false, true, 90), TrapStep::Lift);
-        assert_eq!(trap_step(false, false, 90), TrapStep::Nothing);
+        /// Fixture: a placeable's appearance, any above 0.
+        const APPEARANCE: i32 = 90;
+        /// Fixture: no appearance.
+        const NONE: i32 = 0;
+        assert_eq!(trap_step(true, false, APPEARANCE), TrapStep::Count);
+        assert_eq!(trap_step(true, true, APPEARANCE), TrapStep::Nothing);
+        assert_eq!(trap_step(true, false, NONE), TrapStep::Nothing);
+        assert_eq!(trap_step(false, true, APPEARANCE), TrapStep::Lift);
+        assert_eq!(trap_step(false, false, APPEARANCE), TrapStep::Nothing);
     }
 
     #[test]

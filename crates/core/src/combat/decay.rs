@@ -458,7 +458,7 @@ mod tests {
         // The step dressed the bag in its corpse's model (0x007526F0): the creature's appearance kept on it.
         assert_eq!(
             w.get(bag).unwrap().state.get(crate::doors::BODY_BAG_APPEARANCE),
-            Some(&3)
+            Some(&DECAYING_APPEARANCE)
         );
         assert_eq!(
             w.get(bag).unwrap().state.get(crate::IS_BODY_BAG),

@@ -310,7 +310,7 @@ pub(crate) fn end_finished_commands(
     done
 }
 
-/// script.ldf's `EVENT_TYPE_EXIT`.
+/// script.ldf's `EVENT_TYPE_EXIT`: the type `CCArea::RemoveObject` writes at +0x20 of its event (0x0068B14C).
 pub(crate) const EXIT: i32 = 9;
 /// script.ldf's `EVENT_TYPE_ENTER`: the type `CCArea::AddObject` writes at +0x20 of its event (0x0068C0A4).
 pub(crate) const ENTER: i32 = 8;

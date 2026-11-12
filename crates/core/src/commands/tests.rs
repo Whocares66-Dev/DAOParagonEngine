@@ -617,11 +617,15 @@ fn class_set_location_0x00696f90_applies_effects_whenever_an_area_is_given() {
     const SLOT: i32 = 3;
     /// Fixture: the creature's and the item's effect ids.
     const IDS: [i32; 2] = [1, 2];
+    /// Fixture: the effects' duration type, a permanent one as the area test above has.
+    const FIXTURE_DURATION_TYPE: i32 = 3;
     /// Fixture: the visual effects row both effects show.
     const ROW: i32 = 77;
-    /// Fixture: where the moves put it.
+    /// Fixture: where the first move puts it.
     const HERE: [f32; 3] = [1.0, 1.0, 0.0];
+    /// Fixture: where the mode-1 move puts it.
     const THERE: [f32; 3] = [2.0, 2.0, 0.0];
+    /// Fixture: where the move with no area would put it.
     const NOWHERE: [f32; 3] = [9.0, 9.0, 0.0];
     let mut w = World::default();
     let c = w.hero();
@@ -633,7 +637,7 @@ fn class_set_location_0x00696f90_applies_effects_whenever_an_area_is_given() {
         let mut vfx = crate::effects::EffectData {
             id,
             kind: TYPE_VISUAL_EFFECT,
-            duration_type: crate::effects::DURATION_PERMANENT,
+            duration_type: FIXTURE_DURATION_TYPE,
             creator: holder,
             ints: vec![ROW],
             ..Default::default()
