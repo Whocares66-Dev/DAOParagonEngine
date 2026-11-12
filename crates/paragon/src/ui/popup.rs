@@ -35,7 +35,7 @@
 //!   box's close ends the mode (`HandleMessage_DialogBoxClosedMessage` 0x0060FB50).
 //!
 //! The text's test (`ShowPopup` 0x00606BD0 at 0x00606BEB, `LocString::EnsureResolved` 0x004D1E90) answers the byte +0x25, which
-//! `LocString::Resolve` (0x004D1D50) sets when the talk table has the id: an id with no entry fails it, an entry whose text is
+//! `LocString::Resolve` sets when the talk table has the id: an id with no entry fails it, an entry whose text is
 //! empty does not ([`resolves`]). `GameModeCombat::Update` (0x0076E6C0) is the explore update, so combat runs the same call.
 //! The engine sets `Filter` to 1 for every box (0x00606C2B); what the movie makes of it is the movie's. `world.interface.popups` is the script side's queue: the gate is applied here, as it's taken, which
 //! keeps the first asked and drops the rest as 0x00606BD0 would have.
@@ -53,7 +53,7 @@ const BUTTON_COLUMNS: [&str; 4] = ["Button1", "Button2", "Button3", "Button4"];
 const POPUPS: i32 = 207;
 
 pub(crate) use paragon_core::panels::popup::{gate, needs_gui_mode, reset_popup, shows_pending, unset};
-/// Whether the box's text resolves: the talk table has its string id (`LocString::Resolve` 0x004D1D50 sets +0x25 only then), an
+/// Whether the box's text resolves: the talk table has its string id (`LocString::Resolve` sets +0x25 only then), an
 /// empty text included.
 fn resolves(id: i32, talks: &Talks) -> bool {
     u32::try_from(id).is_ok_and(|id| talks.string(id).is_some())
@@ -184,7 +184,7 @@ pub(crate) fn message(
 mod tests {
     use super::*;
 
-    /// `ShowPopup` 0x00606BD0 shows a box only when `LocString::EnsureResolved` (0x004D1E90) answers: an id the talk table does not have
+    /// `ShowPopup` 0x00606BD0 shows a box only when `LocString::EnsureResolved` answers: an id the talk table does not have
     /// (-1, or any with no tables) fails.
     #[test]
     fn a_string_id_with_no_entry_fails_the_text_test() {

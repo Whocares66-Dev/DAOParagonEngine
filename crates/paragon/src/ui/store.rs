@@ -105,7 +105,7 @@ pub(crate) fn message(
                 Err(why) => {
                     info!("gui: {name} {item} x{count} refused: {why:?}");
                     // A purchase the backpack refused flashes the store's full overlay (`Store.FlashFullOverlay`,
-                    // 0x007ECF00, which gives the callback the refusal's text, `LocString::GetText` 0x004D1EB0 of the move's string at
+                    // 0x007ECF00, which gives the callback the refusal's text, `LocString::GetText` of the move's string at
                     // 0x007ED14C). The movie's `FlashFullOverlay` shows the overlay and hides it on an interval
                     // (a sound and a fade), so none is sent: inferred.
                     if why == paragon_core::store::Refused::NoRoom && name == "Store.BuyItem" {
