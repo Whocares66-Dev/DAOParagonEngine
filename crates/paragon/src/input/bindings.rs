@@ -609,7 +609,7 @@ pub fn read(
                     .filter_map(|b| engine_mouse_code(*b, swapped).map(InputWord::mouse)),
             )
             .collect::<Vec<_>>();
-        events.extend(modifier_change_events(&held, old, modifiers));
+        events.extend(modifier_change_events(&held, old, modifiers)); // the releases then the presses, 0x0087F242
         registered.modifiers = modifiers;
     }
     for (pressed, trigger) in [(true, Trigger::Press), (false, Trigger::Release)] {
@@ -890,6 +890,10 @@ ToggleMap_0=
         assert_eq!(keys.get(Action::ToggleJournal, 0), InputWord::NONE);
     }
 
+    /// Fixture: a scancode.
+    const FIRST_KEY: u16 = 0x1E;
+    /// Fixture: another scancode.
+    const SECOND_KEY: u16 = 0x30;
     /// Fixture: a scancode in no key-name table.
     const UNBOUND_CODE: u16 = 0xFFFF;
 
@@ -916,7 +920,7 @@ ToggleMap_0=
     /// before any press under the new: R(k1) R(k2) P(k1) P(k2).
     #[test]
     fn emit_key_releases_0x0087f210_queues_all_releases_before_the_presses() {
-        let (k1, k2) = (InputWord::key(0x1E), InputWord::key(0x30));
+        let (k1, k2) = (InputWord::key(FIRST_KEY), InputWord::key(SECOND_KEY));
         let events = modifier_change_events(&[k1, k2], Modifiers::NONE, Modifiers::SHIFT);
         let at = |word: InputWord, trigger| Event { word, trigger };
         assert_eq!(
