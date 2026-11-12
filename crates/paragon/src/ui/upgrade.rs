@@ -10,8 +10,8 @@
 //!   `.InactiveWeaponSetOwners`, two object id arrays. `OnShow` (0x00730280) fills them: for each creature of the party pool
 //!   (CCParty +0x244, in its order) the creature's `Equipment::GetStoredItemIds` (0x00798190: the item in every slot of every
 //!   `EquipmentSet`) appended to the items, and the creature's id appended to the owners until they are as long. Here core's
-//!   `weapon_sets` (the sets not active) stand for the stored items, the active set's being the `Equipment` entries the movie lists
-//!   first (inferred: whether `GetStoredItemIds`' sets include the active one was not decoded).
+//!   `weapon_sets` (the sets not active) stand for the stored items. Left: the walk takes every set of the creature's vector, so
+//!   the engine's lists hold the active set's weapons as well.
 //! - The movie (itemupgrade.gfx's ActionScript, FFDec export of the install's movie): `UpgradeableItemList` lists, for
 //!   each of `Party.Members` (or `Party.PoolMembers` where `Party.InCamp` is not 0) every `Equipment.<n>` with rune slots,
 //!   then its inactive set's items, then every `Party.Backpack.<n>` with rune slots or `Damaged`; `RuneList` lists the

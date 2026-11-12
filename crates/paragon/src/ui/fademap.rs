@@ -117,7 +117,7 @@ pub(crate) fn open(
         return;
     }
     // What the movie wrote: each pin's LastState, kept on the pin (+0x98).
-    let ids: Vec<u32> = map_for_fading(&world.0.interface.world_map)
+    let ids: Vec<u32> = map_for_fading(&world.0.interface.world_map) // 0x00701B3B
         .map(|m| m.pins.clone())
         .unwrap_or_default();
     for (n, id) in ids.iter().enumerate() {
@@ -134,7 +134,7 @@ pub(crate) fn open(
         .and_then(|c| w.get(c.area))
         .map(|a| a.tag.to_ascii_lowercase())
         .unwrap_or_default();
-    let pins = map_for_fading(wm)
+    let pins = map_for_fading(wm) // 0x00701B3B
         .map(|m| {
             m.pins
                 .iter()
@@ -152,7 +152,7 @@ pub(crate) fn open(
                 .collect()
         })
         .unwrap_or_default();
-    let last_states = map_for_fading(wm)
+    let last_states = map_for_fading(wm) // 0x00701B3B
         .map(|m| {
             m.pins
                 .iter()

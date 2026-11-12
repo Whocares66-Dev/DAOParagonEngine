@@ -164,7 +164,6 @@ unknown,crates/paragon/src/render/vfx/emitter.rs,The splat's colour multiplier (
 0x005205A0,crates/paragon/src/ui/gui.rs,"until the interface pushes its own contexts (`PushContext` 0x005205A0): a popup, a pushed screen, the","runtime-state: controls context (the input contexts a movie pushes with PushContext, and the messages each lets through)"
 0x004597B0,crates/paragon/src/ui/paperdoll.rs,"not read: the framing (mode 0's camera constants were not read: the figure's whole height with a margin, from a",seed
 unknown,crates/paragon/src/ui/paperdoll.rs,the,seed
-0x00847330,crates/paragon/src/ui/portrait.rs,"the target's format (the 3 given 0x00846460 is not decoded) and its sampling (Bevy's multisampling), and the record of a hero whose appearance changed since the record (PlaceCamera then takes the appearance's row) or of a save without the fields.",seed
 0x00729820,crates/paragon/src/ui/scenes.rs,"that the credits, the party picker, the tactics, the fade map, the item upgrade and the other scenes have no",seed
 0x005489A0,crates/paragon/src/ui/stage.rs,always set for a drawn figure).,seed
 0x007B22A0,crates/paragon/src/ui/stage.rs,"its sign, and that the movie sends one).",seed
@@ -173,7 +172,6 @@ unknown,crates/paragon/src/ui/paperdoll.rs,the,seed
 0x00701F70,crates/paragon/src/ui/tree.rs,"`: the pointer attribute's text (slot 11 of vftable 0x00B15494,",runtime-state: worldmap SecondaryMap (the token's own value once the map is set; WorldMap+0x78)
 0x00719A90,crates/paragon/src/ui/tree.rs,"made again, as the pages ask after each pick (AbilityScene.SendSelectionMessage's FindAbilityChains 0x00719A90). INFERRED:",runtime-state: gui SkillChains (the notice the movie's SkillChains.<n> observers get after FindAbilityChains)
 0x00620680,crates/paragon/src/ui/tree.rs,that the minus of a result rounded to zero stays).,external: KERNEL32.DLL!GetNumberFormatW
-0x00798190,crates/paragon/src/ui/upgrade.rs,whether `GetStoredItemIds`' sets include the active one was not decoded).,seed
 0x006C0A41,crates/paragon/src/world/area.rs,the .utp's field names are the loader's).,seed
 0x007500D0,crates/paragon/src/world/doors.rs,its caller is unread). A sprung trap (`WalkGrid::spring_trap`) stays off until undetected.,seed
 0x00A3BA80,crates/paragon/src/world/doors.rs,only the change sounds; inferred).,seed
