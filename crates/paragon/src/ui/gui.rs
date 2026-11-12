@@ -5137,7 +5137,7 @@ fn front_end(
             // `ResetPlayTime` at 0x006C7892, the total put to 0 at 0x0069D2B3), so the menus and the start-up movies
             // before New Game are not played time.
             world.0.reset_play_time();
-            crate::world::level::send_module_events(&mut world.0, false, &install.0, &mut cache, Some(&talks));
+            crate::world::level::send_module_events(&mut world.0, false, &install.0, &mut cache, Some(&talks)); // CALL 0x00605430 at 0x006C7B83
         }
         match request {
             Some((_, 0)) if t.front_end == 3 => {

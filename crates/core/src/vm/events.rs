@@ -422,16 +422,16 @@ fn queue_exit_of(world: &mut World, controlled: u32, area: u32) -> bool {
     if queued {
         let mut event = EventData::new(EXIT);
         (event.creator, event.target) = (controlled, area);
-        let at = world.now;
-        world.queue_delayed(Queued {
-            at,
+        let exit = Queued {
+            at: world.now,
             event,
             script: None,
-        });
+        };
+        world.queue_delayed(exit); // CALL 0x0064ACE0 at 0x0068B187
     }
     // Then the area is no longer the current one: `CCArea::SetCurrent(false)` (CALL 0x006880E0 after 0x0068B123), on the same
     // branch as the EXIT, the controlled creature alive, whether EXIT was queued or not; its objects are asked their AI level.
-    crate::party::set_current(world, area);
+    crate::party::set_current(world, area); // CALL 0x006880E0 at 0x0068B190
     queued
 }
 

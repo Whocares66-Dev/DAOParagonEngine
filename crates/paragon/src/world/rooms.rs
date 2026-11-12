@@ -307,17 +307,19 @@ pub(crate) fn update_rooms(
     // A cut suspends the area (the module's head says how), once as it starts (`SuspendForCutscene`, +0x3FC cleared), and the
     // area's update then skips the rooms until the cut lets it go (`ResumeAfterCutscene`, +0x3FC set; +0x608 was set by the
     // suspend, so the next update works them out again).
-    if suspended_for_cut(&mut vis, cutscenes.is_some_and(|c| c.playing.is_some())) {
+    let cut = cutscenes.is_some_and(|c| c.playing.is_some());
+    let suspended = suspended_for_cut(&mut vis, cut); // CALL 0x0067C980 at 0x007E3F76, 0x0067CAD0 at 0x007E1784
+    if suspended {
         return; // the test of +0x3FC at 0x0068AF68
     }
-    let members = paragon_core::members_in_order(&script.0);
+    let members = paragon_core::members_in_order(&script.0); // CALL 0x005D57C0 at 0x0068AF78
     if members.is_empty() {
         // A level shown alone, with no party (a Paragon view the game has no state for): everything is shown.
         vis.engaged = false;
         vis.hidden.clear();
         return;
     }
-    let party = gather_member_rooms(&members, |m| ground.room_of(&script.0, m)); // CALL 0x00635FD0 at 0x0068AF81
+    let party = gather_member_rooms(&members, |m| ground.room_of(&script.0, m)); // CALL 0x00635FD0 at 0x0068AF97
     // The flag +0x608: a door registered or its state set.
     let doors = doors_of(&script, &install, &objects, &mut kinds);
     let signature = {

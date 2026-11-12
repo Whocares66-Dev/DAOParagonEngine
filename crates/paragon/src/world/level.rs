@@ -6544,13 +6544,8 @@ pub fn spawn_area(
     }
     if paragon_core::area_rules::module_events_due(module_loaded.sent, module_loaded.held) {
         module_loaded.sent = true;
-        send_module_events(
-            &mut world.0,
-            module_loaded.from_save,
-            &install.0,
-            &mut script_cache,
-            None,
-        );
+        let (from_save, cache) = (module_loaded.from_save, &mut *script_cache);
+        send_module_events(&mut world.0, from_save, &install.0, cache, None); // CALL 0x00605430 at 0x006C7B83
     }
     // The waypoints, objects the scripts find by tag (a transition's destination, a patrol's).
     for wp in &area.waypoints {
