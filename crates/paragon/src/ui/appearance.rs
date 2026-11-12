@@ -194,7 +194,9 @@ pub fn sliders(
     add(0x35, 374754, 8, -0.036, 0.036, false);
     add(0x36, 374755, 8, -0.02, 0.1, false);
     add(0x38, 374756, 8, 1.0, 20.0, true);
-    add(0x39, 374757, 8, 0.0, EXPRESSION_MAX, false);
+    add(0x39, 374757, 8, 0.0, 0.133_333, false);
+    // `GetPortraitExpressionMax` (0x007FDC90) returns the constant [`EXPRESSION_MAX`], which the slider's top is.
+    out.last_mut().expect("added above").max = EXPRESSION_MAX;
     let read = read_back(rg, models);
     let beard = preset.and_then(|m| m.parts.get(3)).is_some_and(|b| !b.is_empty());
     for s in &mut out {

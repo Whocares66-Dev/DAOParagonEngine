@@ -160,8 +160,7 @@ pub(crate) struct Pose {
     pub(crate) z: f32,
     pub(crate) x: f32,
     /// LightXAdjust, LightYAdjust, LightZAdjust: where the lights' rig and the probe stand in the scene's frame (`PlaceCamera`
-    /// 0x007F3130 gives both nodes, +0x10 and +0x14, the position (param 7, 8, 9), the columns 0x8327EA19, 0x1E280B6F and
-    /// 0x62492EB4, whatever the camera does).
+    /// gives both nodes, +0x10 and +0x14, the position of its last three parameters whatever the camera does).
     pub(crate) light: Vec3,
     /// The Expression column: the time, in seconds, the portrait expression clip is held at.
     pub(crate) expression: f32,

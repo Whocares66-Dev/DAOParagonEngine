@@ -4978,13 +4978,9 @@ pub(crate) fn pop_full_screens(t: &mut Tree) {
 /// 0x006C647A, 0x006C64AC and 0x006C64CF) calls `UseWorldMapAsScreen` (0x006C6060), which clears it only with the world map's
 /// scene shown (+0xBC, 0x006C607C) and a travel state (`WorldMap::GetTravelState`) that is not 0 (0x006C608E): then the leave
 /// pops nothing. Any other load's pops every screen.
-fn keeps_world_map_up(loading_kind: i32, map_shown: bool, travel_state: u8) -> bool {
-    WORLD_MAP_LOAD_KINDS.contains(&loading_kind) && map_shown && travel_state != 0
+fn keeps_world_map_up(world_map_kind: bool, map_shown: bool, travel_state: u8) -> bool {
+    world_map_kind && map_shown && travel_state != 0
 }
-
-/// The loading kinds whose `SetLoadKind` (0x006C63F0) calls `UseWorldMapAsScreen` (0x006C6060): at 0x006C647A, 0x006C64AC and
-/// 0x006C64CF.
-const WORLD_MAP_LOAD_KINDS: [i32; 3] = [4, 5, 7];
 
 /// A full-screen screen up runs GameModeGUI (3, #202): its coming enters the mode (`World::enter_gui_mode`, 0x007187D0,
 /// which pauses, recording whether the game was paused already) and its going leaves it for the standing base mode
@@ -5015,12 +5011,8 @@ fn screen_pause(
             // GameModeGUI::Leave (0x007188C0) unpauses what entering paused in every case; a world map's load (loading
             // kinds 4, 5, 7) only keeps its screens up for the load's own steps.
             let mut t = tree.0.lock().unwrap();
-            let map_loading = interface.game_mode == GameMode::Loading
-                && keeps_world_map_up(
-                    interface.loading_kind,
-                    t.screen == Screen::WorldMap,
-                    interface.world_map.travel.state,
-                );
+            let kind = interface.game_mode == GameMode::Loading && matches!(interface.loading_kind, 4 | 5 | 7);
+            let map_loading = keeps_world_map_up(kind, t.screen == Screen::WorldMap, interface.world_map.travel.state);
             if !map_loading {
                 pop_full_screens(&mut t);
             }
@@ -5668,10 +5660,10 @@ mod tests {
     /// a load of any other kind, or with no travel, is popped by the leave.
     #[test]
     fn a_load_keeps_the_world_map_up_only_with_a_travel() {
-        assert!(keeps_world_map_up(5, true, 2));
-        assert!(!keeps_world_map_up(5, true, 0), "no travel: popped");
-        assert!(!keeps_world_map_up(5, false, 2), "map not shown");
-        assert!(!keeps_world_map_up(1, true, 2), "another kind");
+        assert!(keeps_world_map_up(true, true, 2));
+        assert!(!keeps_world_map_up(true, true, 0), "no travel: popped");
+        assert!(!keeps_world_map_up(true, false, 2), "map not shown");
+        assert!(!keeps_world_map_up(false, true, 2), "another kind");
     }
 
     type Cell = (Option<f64>, Option<&'static str>);
