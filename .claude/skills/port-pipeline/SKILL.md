@@ -64,3 +64,5 @@ A train that fails is bisected: its first half is gated, then the rest, down to 
 Reading mustn't run ahead of porting. Each tick, run `chain.py open` over the sweeps:
 - no new sweep starts while the open differences exceed twice the last day's confirmed plus left;
 - sweep workers drop to 1 when they exceed three times that.
+
+A porter that meets a person-only node (a failed reading no two agree on) reports it and releases the function (`chain.py release <tag> --fn <addr> --reason <why>`); only the keepers run `chain.py settle`, for a branch the disassembly cannot decide.

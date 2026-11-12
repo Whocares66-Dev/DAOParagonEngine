@@ -442,7 +442,7 @@ def write_port_files(run, take, cites, read):
         facts = json.load(open(p, encoding="utf-8"))["value"] if os.path.exists(p) else None
         loc = portfiles.locate(int(fn, 16), cites, read)
         text = portfiles.render(fn, node.get("name"), node.get("answer"), loc, facts, REPO, FACTS, cites, read,
-                                os.path.join(run, "spec", "%s.md" % fn), os.path.basename(run.rstrip("\\/")))
+                                os.path.join(run, "spec", "%s.md" % fn), os.path.basename(run.rstrip("\\/")), hand=node.get("hand_settled"))
         with open(os.path.join(out, "%s.md" % fn), "w", encoding="utf-8") as f:
             f.write(text)
 

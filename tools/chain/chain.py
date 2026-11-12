@@ -50,6 +50,7 @@ from ghidra_mcp import CACHE, Exe, _cached  # noqa: E402
 import rules  # noqa: E402
 import extras  # noqa: E402
 import pipeline  # noqa: E402
+import portfiles  # noqa: E402
 
 # The repository is two folders up (tools/chain/); the siblings sit beside it, as CLAUDE.md lays them out.
 REPO = os.environ.get("PARAGON_REPO") or os.path.dirname(os.path.dirname(HERE))
@@ -1483,6 +1484,9 @@ def cmd_status(a):
     c["cost_usd"] = round(sum(v.get("cost_total", 0.0) for v in state["nodes"].values()), 2)
     c["double_read"] = sum(1 for v in state["nodes"].values() if v["status"] == "done" and len(v.get("readings") or []) >= 2)
     print(json.dumps(c))
+    for k, v in sorted(state["nodes"].items()):
+        for h in v.get("hand_settled") or []:
+            print("settled by hand: %s %s branch %s reading %s by %s: %s" % (k, v.get("name"), h["branch"], h["reading"], h["by"], h["class"]))
 
 
 # ---------------------------------------------------------------- new and rerun
@@ -1850,6 +1854,95 @@ def point_key(label):
     return m.group(1).upper().replace("0X", "0x") if m else label
 
 
+HAND_READINGS = "ABC"
+
+
+def apply_hand_settlements(readings, hand):
+    """Copies of the readings with each hand-settled branch (`chain.py settle`) set, in every reading that cites it, to the
+    operator, operands and literals of the reading the keeper chose. The branch text is never new: it is one reading's."""
+    rs = copy.deepcopy(readings)
+    for h in hand or []:
+        chosen = rs[HAND_READINGS.index(h["reading"])]
+        pick = next((b for b in chosen["branches"] if hexaddr(b["address"]) == h["branch"]), None)
+        if pick is None:
+            continue
+        for r in rs:
+            for b in r["branches"] if r else []:
+                if hexaddr(b["address"]) == h["branch"]:
+                    b["operator"], b["operands"], b["literals"] = pick["operator"], list(pick["operands"]), list(pick.get("literals") or [])
+    return rs
+
+
+def settle_check(node, facts, branch, reading, evidence):
+    """(error, record fields). The checks of `settle`: the node is failed and read three times, the reading is one of the
+    three, the branch is in the function and cited by the chosen reading, the evidence are instruction addresses of the
+    function that include the branch; the evidence lines are taken from the facts."""
+    if node["status"] != "failed" or len(node.get("readings") or []) != 3 or None in node["readings"]:
+        return "the node is not a failed node with three readings", None
+    if reading not in HAND_READINGS:
+        return "--reading is A, B or C: one of the existing readings, never new text", None
+    dis = rules.parse_dis(facts.get("disassembly"))
+    lines = {a: t for a, t in dis}
+    try:
+        br = int(branch, 16)
+        ev = [int(x, 16) for x in evidence]
+    except ValueError:
+        return "--branch and --evidence are instruction addresses", None
+    if br not in lines or not rules.split_ins(lines[br])[0].startswith("J"):
+        return "the branch %s is not a jump in this function" % branch, None
+    outside = [hexaddr(x) for x in ev if x not in lines]
+    if outside:
+        return "evidence outside the function: " + ", ".join(outside), None
+    if br not in ev:
+        return "the evidence must include the branch itself (0x%08X)" % br, None
+    chosen = node["readings"][HAND_READINGS.index(reading)]
+    if not any(hexaddr(b["address"]) == "0x%08X" % br for b in chosen["branches"]):
+        return "reading %s has no branch at 0x%08X" % (reading, br), None
+    return None, {"branch": "0x%08X" % br, "reading": reading, "lines": ["%08X: %s" % (x, lines[x]) for x in sorted(set(ev))]}
+
+
+def cmd_settle(a):
+    """Settle by hand one branch the disassembly cannot decide, by choosing one of the node's three readings: the stored
+    reading is reconciled as `reconcile` does, and the branch is marked hand-settled (class, who, the evidence lines) in the
+    spec, the port file and `status`. Refused, nothing written, when the choice leaves any other disagreement."""
+    state = load(a.run)
+    k = hexaddr(a.addr)
+    node = state["nodes"].get(k)
+    if node is None:
+        print("%s: not in the run" % k)
+        sys.exit(1)
+    facts = _cached("facts", k)
+    if not facts:
+        print("%s: no cached facts" % k)
+        sys.exit(1)
+    err, rec = settle_check(node, facts, a.branch, a.reading.upper(), [x for x in a.evidence.split(",") if x.strip()])
+    if err:
+        print("settle refused: " + err)
+        sys.exit(1)
+    rec.update(by=a.by, **{"class": a.klass})
+    hand = [h for h in node.get("hand_settled") or [] if h["branch"] != rec["branch"]] + [rec]
+    rs = apply_hand_settlements(node["readings"], hand)
+    pair = lambda x, y: compare_readings((x, {"targets": {}}), (y, {"targets": {}}), facts, line_source(state["snapshot"]))  # noqa: E731
+    tries = [pair(rs[0], rs[2]), pair(rs[1], rs[2]), pair(rs[0], rs[1])]
+    dis, sa, sb, notes = next((t for t in tries if not t[0]), tries[-1])
+    if dis:
+        print("settle refused: the choice leaves other disagreements: " + "; ".join("%s: %s / %s" % tuple(d) for d in dis))
+        sys.exit(1)
+    answer = merge(sa, sb, facts)
+    node.update(status="done", answer=answer, hand_settled=hand, settled=notes)
+    for f in ("error", "reconcile_now", "person_only"):
+        node.pop(f, None)
+    src = "settled by hand (%s) at %s" % (a.by, state["commit"][:10])
+    put_exe(k, answer, 3, node.get("targets") or {}, node.get("unresolved") or [], ["hand-settled branch " + rec["branch"]], src)
+    put_cmp(k, state["snapshot"], answer, candidates(state["snapshot"], k, facts["name"]), src)
+    when = {hexaddr(c["address"]): c["reached_when"] for c in answer["callees"] if is_addr(c["address"])}
+    for c in facts["callees"]:
+        if disposition(c) == "audit":
+            add_child(state, c["address"], k, when.get(c["address"], "?"), name=c.get("name"))
+    save(a.run, state)
+    print("%s %s: branch %s settled to reading %s by %s (%s)" % (k, node.get("name"), rec["branch"], rec["reading"], a.by, a.klass))
+
+
 def cmd_reconcile(a):
     """The mechanical comparison again on every node's two saved readings (rules.py), with no agent call and no Ghidra: the
     exe's facts come from the cache. Verdicts and failures are updated; a failed node that now agrees is done and queues the
@@ -1880,7 +1973,7 @@ def cmd_reconcile(a):
                     st["old_points"][o.split()[0]] = st["old_points"].get(o.split()[0], 0) + 1
                     st["dissolved"][sc[1]] = st["dissolved"].get(sc[1], 0) + 1
                 continue
-        rs = v.get("readings") or []
+        rs = apply_hand_settlements(v.get("readings") or [], v.get("hand_settled"))
         pair = lambda x, y: compare_readings((x, {"targets": {}}), (y, {"targets": {}}), facts, line_source(state["snapshot"]))  # noqa: E731
         if len(rs) == 3 and None not in rs and was == "failed":  # 2 of 3, as the third reading is taken
             tries = [pair(rs[0], rs[2]), pair(rs[1], rs[2]), pair(rs[0], rs[1])]
@@ -2021,8 +2114,13 @@ def cmd_spec(a):
              "", "Called from: " + (", ".join("%s %s" % (c["address"], c["name"]) for c in facts["callers"]) or "nothing in Ghidra"), "",
              "## What it does", "", ans["summary"], "", "## Branches (each one a test)", "", "| at | taken when | operands | condition | effect |",
              "|---|---|---|---|---|"]
-        o += ["| %s | %s | %s | %s | %s |" % (b["address"], b["operator"], ", ".join(b["operands"]), b["condition"], b["effect"])
-              for b in ans["branches"]]
+        hs = {h["branch"] for h in v.get("hand_settled") or []}
+        o += ["| %s%s | %s | %s | %s | %s |" % (b["address"], " (HAND-SETTLED)" if hexaddr(b["address"]) in hs else "", b["operator"],
+                                               ", ".join(b["operands"]), b["condition"], b["effect"]) for b in ans["branches"]]
+        if v.get("hand_settled"):
+            o += ["", "## Hand-settled branches", "",
+                  "The disassembly could not decide these; a keeper chose one reading (`chain.py settle`). Build on it knowing that:", ""]
+            o += portfiles.hand_settled_text(v["hand_settled"])
         o += ["", "## Fields", "", "| object | offset | name | access |", "|---|---|---|---|"]
         o += ["| %s | %s | %s | %s |" % (f["object"], f["offset"], f["name"], f["access"]) for f in ans["fields"]]
         held = [f for f in ans["fields"] if CONTAINER.search(f["name"])]
@@ -2484,6 +2582,14 @@ def main():
     pl.add_argument("--record", help="store the count and estimate in this run's state (shown in RUNS.md)")
     rs = sp.add_parser("readings-stats")
     rs.add_argument("--out")
+    se = sp.add_parser("settle")
+    se.add_argument("run")
+    se.add_argument("addr")
+    se.add_argument("--branch", required=True, help="the jump's instruction address")
+    se.add_argument("--reading", required=True, help="A, B or C: one of the node's existing readings")
+    se.add_argument("--evidence", required=True, help="instruction addresses of the function, comma-separated, including the branch")
+    se.add_argument("--by", required=True, help="who settled it")
+    se.add_argument("--class", dest="klass", required=True, help="the driver gap it shows, e.g. 'flag setter not adjacent'")
     ru = sp.add_parser("runs")
     ru.add_argument("--out", help="default tools/chain/RUNS.md")
     sp.add_parser("migrate").add_argument("--run", help="a run folder: its settled answers, else every per-commit cache")
@@ -2515,7 +2621,7 @@ def main():
     {"new": cmd_new, "run": cmd_run, "rerun": cmd_rerun, "status": cmd_status, "report": cmd_report, "spec": cmd_spec,
      "fields": cmd_fields, "reconcile": cmd_reconcile, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit, "usage": cmd_usage, "porter": cmd_porter, "prefetch": cmd_prefetch, "migrate": cmd_migrate,
      "plan": lambda a: extras.cmd_plan(sys.modules[__name__], a), "readings-stats": lambda a: extras.cmd_readings_stats(sys.modules[__name__], a),
-     "sweep": cmd_sweep, "uncited": lambda a: extras.cmd_uncited(sys.modules[__name__], a), "runs": lambda a: extras.cmd_runs(sys.modules[__name__], a)}[a.cmd](a)
+     "sweep": cmd_sweep, "settle": cmd_settle, "uncited": lambda a: extras.cmd_uncited(sys.modules[__name__], a), "runs": lambda a: extras.cmd_runs(sys.modules[__name__], a)}[a.cmd](a)
 
 
 if __name__ == "__main__":

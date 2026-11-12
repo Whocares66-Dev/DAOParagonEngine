@@ -222,8 +222,18 @@ def calls_text(callee, facts_dir):
     return out
 
 
-def render(addr, name, answer, loc, facts_val, repo, facts_dir, citations, read, spec_path, run_name):
-    """The port file's text for the exe function addr (a hex string)."""
+def hand_settled_text(hand):
+    """Markdown lines for the branches a keeper settled by hand (`chain.py settle`): the disassembly alone could not decide
+    them, so the chosen reading stands on the evidence lines listed."""
+    o = []
+    for h in hand or []:
+        o += ["- **HAND-SETTLED** branch %s: reading %s chosen by %s (%s). Evidence:" % (h["branch"], h["reading"], h["by"], h["class"])]
+        o += ["  - `%s`" % ln for ln in h["lines"]]
+    return o
+
+
+def render(addr, name, answer, loc, facts_val, repo, facts_dir, citations, read, spec_path, run_name, hand=None):
+    """The port file's text for the exe function addr (a hex string); hand: the node's hand-settled branches."""
     a = int(addr, 16)
     o = ["# Port file: %s %s" % (addr, name or ""), "", "Run %s. Spec: %s (the reconciled reading)." % (run_name, spec_path), ""]
     loc = loc or from_reading(answer)
@@ -249,6 +259,9 @@ def render(addr, name, answer, loc, facts_val, repo, facts_dir, citations, read,
         o += [""]
     else:
         o += ["(no fn cites this address: read the file the location names)", ""]
+    if hand:
+        o += ["## 2b. Hand-settled branches", "", "A keeper chose between the readings of these branches (the disassembly could not):", ""]
+        o += hand_settled_text(hand) + [""]
     diffs = (answer or {}).get("differences") or []
     behavioural = [(n, d) for n, d in enumerate(diffs, 1) if d.get("kind") != "structural"]
     o += ["## 3. What to fetch", "", "### Differences and their disassembly", ""]
