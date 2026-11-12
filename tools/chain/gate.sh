@@ -173,6 +173,11 @@ gate_one() {  # <commit>...: one gate over these commits
     # what it changes in them applies from the next train on.
     changed_checks=$(git diff --name-only "$B" -- tools/chain | tr '\n' ' ')
     [ -n "$changed_checks" ] && echo "NOTICE: this train changes the checks: $changed_checks"
+    # A test's own chosen values (consts whose doc begins "Fixture:", which the lint passes in tests) are shown as the
+    # left rows are (the overseer's review): a word that makes a flag go away is seen, not slipped past.
+    fixtures=$(git diff "$B" -- crates | grep -c '^+[[:space:]]*///[[:space:]]*Fixture:')
+    echo "fixture consts added: $fixtures"
+    [ "$fixtures" -gt 0 ] && git diff "$B" -- crates | grep -A1 '^+[[:space:]]*///[[:space:]]*Fixture:' | grep -v '^--$' | sed 's/^+[[:space:]]*/  /' | head -40
     fail=0
     export PARAGON_NO_SCCACHE=1
     checks "$B" scratch/gate
