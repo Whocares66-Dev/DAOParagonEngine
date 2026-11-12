@@ -2039,10 +2039,10 @@ mod tests {
         const QUARTER_TURN: f32 = 90.0;
         /// Fixture: how near 0 a component the turn leaves out comes, after the 1000 m stretch.
         const NEAR_ZERO: f32 = 1e-2;
-        let level = miss_destination(P, A, NO_TURN, FULL);
-        assert!(level[1] > 0.0 && level[2].abs() < NEAR_ZERO, "{level:?}");
-        let lifted = miss_destination(P, A, QUARTER_TURN, FULL);
-        assert!(lifted[2] > 0.0 && lifted[1].abs() < NEAR_ZERO, "{lifted:?}");
+        let [_, y, z] = miss_destination(P, A, NO_TURN, FULL);
+        assert!(y > 0.0 && z.abs() < NEAR_ZERO, "{y} {z}");
+        let [_, y, z] = miss_destination(P, A, QUARTER_TURN, FULL);
+        assert!(z > 0.0 && y.abs() < NEAR_ZERO, "{y} {z}");
         let above = miss_destination(P, ABOVE, NO_TURN, FULL);
         assert!(above[0] > 0.0 && above[1].abs() < NEAR_ZERO, "{above:?}");
     }

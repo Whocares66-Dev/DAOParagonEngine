@@ -430,6 +430,7 @@ impl Journal {
             .iter()
             .position(|g| g.resref.eq_ignore_ascii_case(resref))
             .unwrap_or_else(|| {
+                // The constructor's call at 0x006F1E4A.
                 self.groups.push(PlotGroup::plot_group(resref));
                 self.groups.len() - 1
             });

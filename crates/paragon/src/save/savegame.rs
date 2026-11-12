@@ -927,7 +927,7 @@ pub fn world_from_save(
     };
     // The GROU list (0x408D) first: each group added (`AddPlotGroup` 0x006F1DF0, a name already there kept) and given its Priority,
     // open-in-current and open-in-completed values, `g_plotGroupLastId` raised as it goes (`Journal::ReadFromSave` 0x006F73B0 on; the
-    // new journal above starts it unset, as the load's reset at 0x006F7326 does).
+    // new journal above starts it unset, as the load's reset at 0x006F7326 does; `CCModule::ReadFromSave` calls it at 0x005FFAD4).
     for g in &save.campaign.journal_groups {
         world
             .journal
@@ -982,7 +982,7 @@ pub fn world_from_save(
     // `AddPlotDestination` built it (sorted by tag, each tag's GUIDs in the order pushed), so replaying it gives the same list.
     world.interface.plot_destinations = save.campaign.plot_destinations.clone();
     // The conversation records (0x4084) replayed from the oldest, the empty ones skipped (0x006F803D; the records restored at
-    // 0x006F8045 on).
+    // 0x006F8045 on), within `Journal::ReadFromSave`, which `CCModule::ReadFromSave` calls at 0x005FFAD4.
     world
         .journal
         .read_conversations_from_save(&save.campaign.journal_conversations);
