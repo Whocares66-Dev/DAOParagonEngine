@@ -193,10 +193,21 @@ pub type Roll<'a> = &'a mut dyn FnMut() -> u32;
 
 /// How far into what it hit a stopped projectile sits, along its forward axis (`CProjectile::ComputeStuckPosition`,
 /// 0x007E6A80): `length` (+0x46C, the model's length, `LoadModel` 0x007E7390) x (0.75 - 0.25 x `roll` / 100), `roll` being
-/// `rand() % 100`: half to three quarters of the model, a little different each time.
+/// `rand() % 100`: half to three quarters of the model, a little different each time. The x87 works the part held back in
+/// extended precision, `roll` / 100 x 0.25 x `length` + 0.25 x `length`, rounding it to a float once (0x007E6AD5) before the
+/// subtraction (0x007E6AE3).
 pub fn stuck_depth(length: f32, roll: u32) -> f32 {
-    length - (length * 0.25 + length * (roll % 100) as f32 / 100.0 * 0.25)
+    let length64 = f64::from(length);
+    let fraction = f64::from(roll % 100) / STUCK_ROLL_SCALE;
+    let held_back = (STUCK_SHARE * fraction * length64 + STUCK_SHARE * length64) as f32;
+    (length64 - f64::from(held_back)) as f32
 }
+
+/// What `rand() % 100` is divided by in [`stuck_depth`] (the double 100.0 at 0x00AED110, `FDIV` at 0x007E6AB3).
+const STUCK_ROLL_SCALE: f64 = 100.0;
+/// The share of the length both terms of [`stuck_depth`]'s held-back part take (the double 0.25 at 0x00AE7FE8, loaded at
+/// 0x007E6ABD).
+const STUCK_SHARE: f64 = 0.25;
 
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     (0..3).map(|i| (b[i] - a[i]).powi(2)).sum::<f32>().sqrt()
@@ -2110,31 +2121,103 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_stopped_arrow_sits_part_of_its_length_into_what_it_hit() {
-        // 0.5 to 0.75 of the model's length (0x007E6A80): the arrow's 0.9126 m.
-        assert!((stuck_depth(0.9126, 0) - 0.6845).abs() < 1e-3);
-        assert!((stuck_depth(0.9126, 99) - 0.4584).abs() < 1e-3);
-        let flight = Flight {
-            length: 0.9126,
-            ..ARROW
-        };
-        let mut arrow = launched([0.0; 3], &flight, [10.0, 0.0, 0.0]);
+    /// An arrow of model length `length` launched from the origin toward `aim`, stopped by a wall at `point` on its next update
+    /// with each `rand() % 100` answering `roll`. Answers the stop, the arrow and how many rolls were drawn.
+    fn stopped_at(length: f32, aim: [f32; 3], point: [f32; 3], roll: u32) -> (ArrowStop, Flying, u32) {
+        let flight = Flight { length, ..ARROW };
+        let mut arrow = launched([0.0; 3], &flight, aim);
         arrow.flown = 2.0;
+        let mut drawn = 0;
         let (stop, _) = arrow.update(
             &flight,
             5.0 / 60.0,
-            [10.0, 0.0, 0.0],
+            aim,
             1.6,
             1,
             2,
-            &mut || 0,
-            &mut |_, _, _| Some(([3.0, 0.0, 0.0], Struck::Wall { surface: None })),
+            &mut || {
+                drawn += 1;
+                roll
+            },
+            &mut |_, _, _| Some((point, Struck::Wall { surface: None })),
         );
-        let stop = stop.unwrap();
-        assert_eq!(stop.point, [3.0, 0.0, 0.0]);
-        assert!((stop.stuck[0] - 3.6845).abs() < 1e-3 && stop.stuck[1] == 0.0);
+        (stop.expect("stopped"), arrow, drawn)
+    }
+
+    /// `CProjectile::ComputeStuckPosition` (0x007E6A80): the hit point plus the forward axis times the depth, on x, y and z.
+    #[test]
+    fn compute_stuck_position_is_the_hit_point_moved_along_the_forward_axis_by_the_depth() {
+        let (stop, arrow, _) = stopped_at(2.0, [0.0, 10.0, 0.0], [0.5, 3.0, -0.25], 0);
+        assert_eq!(arrow.heading(), [0.0, 1.0, 0.0]);
+        // Depth 1.5 (0.75 of 2 m) along +y.
+        assert_eq!(stop.point, [0.5, 3.0, -0.25]);
+        assert_eq!(stop.stuck, [0.5, 4.5, -0.25]);
         assert_eq!(arrow.at, stop.stuck);
+        // Along a slanted axis each component moves by its share.
+        let (stop, arrow, _) = stopped_at(2.0, [3.0, 4.0, 0.0], [1.0, 1.0, 1.0], 0);
+        let h = arrow.heading();
+        for i in 0..3 {
+            assert!(
+                (stop.stuck[i] - (stop.point[i] + h[i] * 1.5)).abs() < 1e-6,
+                "{:?}",
+                stop.stuck
+            );
+        }
+    }
+
+    /// The axis is the model's orientation's Y (GetOrientation 0x00A5CD00, GetYAxis 0x004CBD30), not the way to the hit point.
+    #[test]
+    fn compute_stuck_position_follows_the_models_facing_not_the_hit_points_direction() {
+        // Flying along +x, the hit point off to the side at +y: the arrow moves on along +x only.
+        let (stop, arrow, _) = stopped_at(2.0, [10.0, 0.0, 0.0], [3.0, 1.0, 0.0], 0);
+        assert_eq!(arrow.heading(), [1.0, 0.0, 0.0]);
+        assert_eq!(stop.stuck, [4.5, 1.0, 0.0]);
+    }
+
+    /// At a roll of 0 the depth is 0.75 of the model's length (+0x46C): len - (0.25 x len + 0).
+    #[test]
+    fn compute_stuck_position_at_roll_0_sits_three_quarters_of_the_length_in() {
+        assert_eq!(stuck_depth(2.0, 0), 1.5);
+        assert_eq!(stuck_depth(0.9126, 0), 0.9126 - 0.9126 * 0.25);
+        let (stop, _, _) = stopped_at(0.8, [10.0, 0.0, 0.0], [3.0, 0.0, 0.0], 0);
+        assert_eq!(stop.stuck, [3.0 + stuck_depth(0.8, 0), 0.0, 0.0]);
+        assert!((stop.stuck[0] - 3.6).abs() < 1e-6);
+    }
+
+    /// depth = len - (0.25 x len + 0.25 x len x roll / 100): 0.0025 x len less per roll unit, 0.5025 x len at roll 99.
+    #[test]
+    fn compute_stuck_position_depth_falls_a_quarter_of_the_length_over_the_roll() {
+        for roll in [1, 25, 50, 99] {
+            let want = 2.0 - (0.5 + 0.5 * roll as f32 / 100.0);
+            assert!((stuck_depth(2.0, roll) - want).abs() < 1e-6, "{roll}");
+        }
+        assert!((stuck_depth(2.0, 99) - 1.005).abs() < 1e-6);
+        assert!((stuck_depth(0.9126, 99) - 0.9126 * 0.5025).abs() < 1e-6);
+        for roll in 0..100 {
+            assert!(stuck_depth(2.0, roll) >= 1.0, "{roll}");
+        }
+    }
+
+    /// The roll is rand() % 100 (0x007E6A90-0x007E6A9B), drawn once per stop: 150 acts as 50.
+    #[test]
+    fn compute_stuck_position_draws_one_roll_and_takes_it_modulo_100() {
+        assert_eq!(stuck_depth(2.0, 150), stuck_depth(2.0, 50));
+        assert_eq!(stuck_depth(2.0, 100), stuck_depth(2.0, 0));
+        assert_eq!(stuck_depth(2.0, 32767), stuck_depth(2.0, 67));
+        let (stop, _, drawn) = stopped_at(2.0, [10.0, 0.0, 0.0], [3.0, 0.0, 0.0], 150);
+        assert_eq!(drawn, 1);
+        assert!((stop.stuck[0] - (3.0 + 1.25)).abs() < 1e-6);
+    }
+
+    /// A model of length 0 sits at the hit point itself, whatever the roll.
+    #[test]
+    fn compute_stuck_position_with_no_length_stays_at_the_hit_point() {
+        for roll in [0, 37, 99] {
+            assert_eq!(stuck_depth(0.0, roll), 0.0);
+            let (stop, arrow, _) = stopped_at(0.0, [10.0, 0.0, 0.0], [3.0, 0.5, 0.0], roll);
+            assert_eq!(stop.stuck, stop.point);
+            assert_eq!(arrow.at, [3.0, 0.5, 0.0]);
+        }
     }
 
     #[test]
