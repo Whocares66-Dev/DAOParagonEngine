@@ -15,7 +15,8 @@ function Import-VcVars {
     }
 }
 
-Import-VcVars
+# A build of only the crates with no native part needs none of this (build.ps1 says which, in $ParagonNoNative).
+if (-not $ParagonNoNative) { Import-VcVars }
 $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
 if (-not ($env:Path -split ';' -contains $cargoBin)) { $env:Path = "$cargoBin;$env:Path" }
 # vcvarsall points VCPKG_ROOT at Visual Studio's own vcpkg, but the native tree is configured with a
@@ -64,7 +65,7 @@ if ($env:RUSTC_WRAPPER -eq 'sccache' -and $env:CARGO_TARGET_DIR) {
 # link.exe uses, the shim's /Zi objects included; link starts one itself if none runs, and that one would be in the job).
 if (-not $env:PARAGON_NO_JOB -and -not $global:ParagonBuildJob) {
     if ($env:RUSTC_WRAPPER -eq 'sccache') { & sccache --start-server *> $null }   # errors harmlessly if already running
-    if (-not (Get-Process mspdbsrv -ErrorAction SilentlyContinue)) {
+    if (-not $ParagonNoNative -and -not (Get-Process mspdbsrv -ErrorAction SilentlyContinue)) {
         Start-Process mspdbsrv.exe -ArgumentList '-start', '-spawn', '-shutdowntime', '-1' -WindowStyle Hidden
     }
     try {

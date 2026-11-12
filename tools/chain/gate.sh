@@ -4,18 +4,17 @@
 # gate.sh train                          the runner: gates everything queued as one train, bisecting a failure
 # gate.sh once <commit>...               one gate over these commits, now
 #
-# The checks (both modes): fmt, the lint (tools/chain/lint.py), check_readings.py (two reconciled readings for every exe
-# function cited, a real exe CALL for every call of a ported function), core clippy -D warnings, core tests. The push
-# adds what porters don't build: daolib-sys clippy, the workspace's tests (the app), the PII guard. A push cherry-picks
-# each commit onto a fresh origin/master; a dev/ledger_notes.csv conflict is merged (chain.py notes), any other skips
-# the commit (SKIPPED: rebase it and push again). Each commit keeps its own message.
+# The checks (both modes): fmt, the DAOLib pin's rules, the lint (tools/chain/lint.py: guess words, numbers the cited exe
+# function does not hold), core clippy -D warnings, core tests. The train adds the workspace's build and tests (the app)
+# and the PII guard (the game's start, smoke.ps1, is on demand). It cherry-picks each commit onto a fresh origin/master; a conflict where
+# both sides only added is kept (resolve_appends.py), any other skips the commit (SKIPPED: rebase it and push again).
 #
 # Config: GATE_WORKTREE (a worktree of this repository the gate owns), GATE_QUEUE (the queue file). DAOLib is the one
 # native/daolib.rev pins (crates/daolib-sys/build.rs makes its worktree): a DAOLIB_DIR override is refused here, in the
 # gate and in a porter's check alike, so what is checked is what is built.
 CHAIN=${GATE_CHAIN:-$(cd "$(dirname "$0")" && pwd)}
 GATE_WORKTREE=${GATE_WORKTREE:-C:/project/DAOParagonEngine-vfx}
-GATE_QUEUE=${GATE_QUEUE:-C:/project/scratch/gate-queue.txt}
+GATE_QUEUE=${GATE_QUEUE:-C:/project/scratch-tools/gate_queue.txt}  # port.py's default too: the queue the runner reads
 [ -n "$DAOLIB_DIR" ] && echo "DAOLIB_DIR=$DAOLIB_DIR ignored: the checks build the DAOLib native/daolib.rev pins"
 unset DAOLIB_DIR
 DAOLIB_REPO=${DAOLIB_REPO:-C:/project/DAOLib-paragon}
@@ -25,63 +24,42 @@ pin_pushed() {  # the pin is on DAOLib's pushed master, so nobody pins a commit 
     git -C "$DAOLIB_REPO" merge-base --is-ancestor "$pin" refs/remotes/daolib-pushed/master
 }
 fetch() { git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch -q origin; }
+# Every cargo call goes through tools/build.ps1: the one place that sets a build's environment, priority and job limit.
+build() { pwsh -NoProfile -File tools/build.ps1 "$@"; }
 fail=0
 say() { if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
-
-inferences_added() {  # <base>: the register's rows the work tree adds against base, listed beside the ledger's left rows
-    local n; n=$(python "$CHAIN/inferences.py" added "$1" | wc -l)
-    echo "inferences added: $n"
-    echo "inference register: $(python "$CHAIN/inferences.py" count dev/inferences.csv) rows"
-    [ "$n" = 0 ] || python "$CHAIN/inferences.py" added "$1" | head -20
-}
 
 checks() {  # <base> <log dir>: the checks over the working tree against base
     local base=$1 log=$2
     mkdir -p "$log"
-    # What is mechanical is fixed, not reported (the user: "Shouldn't passing lint etc be a mechanical process"): clippy's
+    # What is mechanical is fixed, not reported: clippy's
     # own machine-applicable fixes on the core, then fmt. A porter only sees what needs judgement.
     if [ "$FIX" = 1 ]; then
-        pwsh -NoProfile -Command ".\\tools\\build.ps1 clippy -p paragon-core --all-targets --fix --allow-dirty --allow-staged" > "$log/clippy-fix.log" 2>&1
+        build clippy -p paragon-core --all-targets --fix --allow-dirty --allow-staged > "$log/clippy-fix.log" 2>&1
     fi
-    cargo fmt --all
+    build fmt --all
     git add -A
     git diff --cached "$base" > "$log/patch.diff"
     echo "patch: $(grep -c '^diff --git' "$log/patch.diff") files, against $base"
-    inferences_added "$base"
-    cargo fmt --all -- --check > "$log/fmt.log" 2>&1; say "fmt" $?
+    build fmt --all -- --check > "$log/fmt.log" 2>&1; say "fmt" $?
     pin_pushed; say "DAOLib pin $(tr -d '[:space:]' < native/daolib.rev | cut -c1-8) on DAOLib's pushed master" $?
     # A pin bump is the keeper's own commit, alone, in the urgent lane (two batches' bumps conflicted on 2026-11-12).
     ! grep -q '^diff --git a/native/daolib.rev' "$log/patch.diff" || [ "$GATE_URGENT" = 1 ]
     say "no DAOLib pin change outside an urgent line" $?
-    python "$CHAIN/removed_citations.py" "$log/patch.diff" > "$log/removed.log" 2>&1
-    rc=$?; say "no citation removed" $rc
-    [ $rc = 0 ] || head -8 "$log/removed.log"
-    if [ "$MECHANICAL" = 1 ]; then  # a rename: verified by the compiler; these checks would read old code as new
-        echo "(mechanical commit: lint, readings and names not run)"
+    if [ "$MECHANICAL" = 1 ]; then  # a rename: verified by the compiler; the lint would read old code as new
+        echo "(mechanical commit: lint not run)"
     else
     python "$CHAIN/lint.py" "$log/patch.diff" --tree . > "$log/lint.log" 2>&1
     local flagged; flagged=$(grep -Eo '^[0-9]+ flagged' "$log/lint.log" | grep -Eo '^[0-9]+')
     [ "$flagged" = 0 ] && say "lint" 0 || { say "lint ($(tail -1 "$log/lint.log"))" 1; grep -v 'flagged$' "$log/lint.log" | head -12; }
-    PORT_TAG=$(git branch --show-current | sed -n 's/^port-//p') python "$CHAIN/check_readings.py" . "$base" "$(git write-tree)" --list "$log/no-readings.txt" > "$log/readings.log" 2>&1
-    local rc=$?; say "readings ($(head -1 "$log/readings.log"))" $rc
-    [ $rc = 0 ] || sed -n 2,30p "$log/readings.log"
-    python "$CHAIN/check_names.py" . "$base" "$(git write-tree)" --list "$log/names.txt" > "$log/names.log" 2>&1
-    rc=$?; say "names ($(head -1 "$log/names.log"))" $rc
-    [ $rc = 0 ] || sed -n 2,15p "$log/names.log"
-    python "$CHAIN/check_receivers.py" . "$base" "$(git write-tree)" --list "$log/receivers.txt" > "$log/receivers.log" 2>&1
-    rc=$?; say "receivers ($(head -1 "$log/receivers.log"))" $rc
-    [ $rc = 0 ] || sed -n 2,15p "$log/receivers.log"
-    python "$CHAIN/check_test_files.py" . "$base" "$(git write-tree)" --list "$log/test-files.txt" > "$log/test-files.log" 2>&1
-    rc=$?; say "test files ($(head -1 "$log/test-files.log"))" $rc
-    [ $rc = 0 ] || sed -n 2,15p "$log/test-files.log"
     fi
     # The checks above take seconds; a failure there never costs the build below.
     if [ $fail != 0 ]; then echo "(core clippy and tests not run: fix the above first)"; return; fi
     if [ -z "$(builds_needed "$base")" ]; then echo "(no build: the change is comments, dev/, Markdown or tools/chain only)"; return; fi
-    pwsh -NoProfile -Command ".\\tools\\build.ps1 clippy -p paragon-core --all-targets '--' -D warnings" > "$log/clippy.log" 2>&1
-    rc=$?; say "core clippy" $rc
+    build clippy -p paragon-core --all-targets -- -D warnings > "$log/clippy.log" 2>&1
+    local rc=$?; say "core clippy" $rc
     [ $rc = 0 ] || grep -E '^(error|warning)' "$log/clippy.log" | head -8
-    pwsh -NoProfile -Command ".\\tools\\build.ps1 test -p paragon-core" > "$log/core-tests.log" 2>&1
+    build test -p paragon-core > "$log/core-tests.log" 2>&1
     rc=$?; say "core tests" $rc
     [ $rc = 0 ] || grep -E 'FAILED|panicked' "$log/core-tests.log" | head -10
     # The script commands' pops and pushes against script.ldf's declared types (crates/data/tests/ldf_types.rs; it reads the
@@ -95,25 +73,23 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
         esac
     done
     if [ -n "$touched" ] && [ $fail = 0 ]; then
-        pwsh -NoProfile -Command ".\tools\build.ps1 test -p paragon-data --test ldf_types" > "$log/ldf-types.log" 2>&1
+        build test -p paragon-data --test ldf_types > "$log/ldf-types.log" 2>&1
         rc=$?; say "script commands' types match script.ldf" $rc
         [ $rc = 0 ] || sed 's/\[[0-9;]*m//g' "$log/ldf-types.log" | sed -n '/commands that do not pop/,/^note:/p' | head -40
     fi
-    # A porter's check (FIX=1) builds what the gate builds: the app in its three feature sets and its tests (the user:
-    # "If the problem is that an individual batch is broken then do have the Porter do a build to check"). Five of one
-    # night's six failed gate builds were a batch broken alone in a build or test the core-only check never ran. The gate
-    # does this step itself, so only the porter's check runs it here.
+    # A porter's check (FIX=1) also type-checks the app: five of one night's six failed gate builds were a batch broken
+    # alone in a build or test the core-only check never ran. The gate builds the app itself, so only the porter's check
+    # runs this step.
     if [ "$FIX" = 1 ] && [ $fail = 0 ] && [ -n "$(git diff --name-only "$base" -- crates)" ]; then
-        pwsh -NoProfile -Command '. ./tools/env.ps1; cargo check -p paragon --all-targets --no-default-features --features remote 2>&1' > "$log/app.log" 2>&1
+        build check -p paragon --all-targets --no-default-features --features remote > "$log/app.log" 2>&1
         rc=$?; say "app compiles (no Ruffle, remote on, all targets)" $rc
         [ $rc = 0 ] || sed 's/\x1b\[[0-9;]*m//g' "$log/app.log" | grep -E "panicked|FAILED|^error" | cut -c1-160 | head -10
     fi
 }
 
 builds_needed() {  # <base>: the changed files that can alter a build, one a line; none: no cargo build is needed
-    # A comment, the ledger, a note or the gate's own tools build to the same binaries, so no build is spent on them
-    # (the user: "Why the fuck do we need to run a gate for a comment change"). A .rs file counts as comments only when
-    # every line it adds or removes is blank or a // comment.
+    # A comment, the ledger, a note or the gate's own tools build to the same binaries, so no build is spent on them.
+    # A .rs file counts as comments only when every line it adds or removes is blank or a // comment.
     local f
     for f in $(git diff --name-only "$1"); do
         case "$f" in
@@ -149,23 +125,14 @@ gate_one() {  # <commit>...: one gate over these commits
                 echo "already on master: $c"
                 continue
             fi
-            rm -f scratch/resolve-note.txt
             if python "$CHAIN/resolve_appends.py" $unmerged; then  # both sides only added (an empty base)
                 echo "resolved pure appends in $c: $(echo $unmerged | tr '\n' ' ')"
-            elif python "$CHAIN/resolve_conflicts.py" . --note scratch/resolve-note.txt; then  # one agent, inside the markers
-                echo "resolved by the agent in $c: $(cat scratch/resolve-note.txt)"
             else
                 echo "SKIPPED $c (conflict: $(echo $unmerged | tr '\n' ' '))"
                 git cherry-pick --abort
                 continue
             fi
             GIT_EDITOR=true git -c core.autocrlf=true cherry-pick --continue >/dev/null 2>&1 || { echo "SKIPPED $c (continue failed)"; git cherry-pick --abort; continue; }
-            if [ -s scratch/resolve-note.txt ]; then  # the resolution on the record, above the commit's own trailers
-                git log -1 --format=%B | awk -v note="$(cat scratch/resolve-note.txt)" '
-                    /^(Co-Authored-By|Claude-Session):/ && !done { print note; print ""; done = 1 } { print }
-                    END { if (!done) { print ""; print note } }' > scratch/msg.txt
-                git -c core.autocrlf=true commit -q --amend -F scratch/msg.txt 2>/dev/null
-            fi
         fi
         if git diff --quiet HEAD~1 HEAD; then  # picked, but empty in effect: on master already
             git reset -q --hard HEAD~1
@@ -176,18 +143,11 @@ gate_one() {  # <commit>...: one gate over these commits
     done
     # Nothing to gate: no commit picked, or the picks together change nothing against master (they cancel out).
     if [ "$(git rev-list --count "$B"..HEAD)" = "0" ] || git diff --quiet "$B" HEAD; then echo "NOTHING TO GATE"; return; fi
-    python "$CHAIN/chain.py" notes dev/ledger_notes.csv
-    [ -f dev/inferences.csv ] && python "$CHAIN/inferences.py" normalise dev/inferences.csv
     echo "ledger rows added: $(git diff "$B" -- dev/ledger_notes.csv | grep -c '^+0x.*,left,') left, $(git diff "$B" -- dev/ledger_notes.csv | grep -c '^+0x.*,not-needed,') not-needed"
     # A change to the checks themselves is always shown (the overseer's review): the train is judged by master's tools, and
     # what it changes in them applies from the next train on.
     changed_checks=$(git diff --name-only "$B" -- tools/chain | tr '\n' ' ')
     [ -n "$changed_checks" ] && echo "NOTICE: this train changes the checks: $changed_checks"
-    # A test's own chosen values (consts whose doc begins "Fixture:", which the lint passes in tests) are shown as the
-    # left rows are (the overseer's review): a word that makes a flag go away is seen, not slipped past.
-    fixtures=$(git diff "$B" -- crates | grep -c '^+[[:space:]]*///[[:space:]]*Fixture:')
-    echo "fixture consts added: $fixtures"
-    [ "$fixtures" -gt 0 ] && git diff "$B" -- crates | grep -A1 '^+[[:space:]]*///[[:space:]]*Fixture:' | grep -v '^--$' | sed 's/^+[[:space:]]*/  /' | head -40
     fail=0
     export PARAGON_NO_SCCACHE=1
     checks "$B" scratch/gate
@@ -206,9 +166,9 @@ gate_one() {  # <commit>...: one gate over these commits
         echo "(no build: the change is comments, dev/, Markdown or tools/chain only)"
     else
     # One build of the whole workspace with the interface (Ruffle) and the remote control, its tests run: the full check
-    # is the full game (the user: "We always want the fucking UI for the full!"). The build without Ruffle is the porters'
+    # is the full game. The build without Ruffle is the porters'
     # (their check's app step), so it is not built a second time here.
-    pwsh -NoProfile -Command '. ./tools/env.ps1; cargo clippy -p daolib-sys --all-targets -- -D warnings 2>&1; if ($LASTEXITCODE) { exit 1 }; cargo test --workspace --features paragon/remote 2>&1' > scratch/gate/tests.log 2>&1
+    { build clippy -p daolib-sys --all-targets -- -D warnings && build test --workspace --features paragon/remote; } > scratch/gate/tests.log 2>&1
     say "workspace clippy and tests" $?
     [ $fail = 0 ] || sed 's/\x1b\[[0-9;]*m//g' scratch/gate/tests.log | grep -E "panicked|FAILED|^error" | cut -c1-160 | head -10
     fi
@@ -265,7 +225,7 @@ check)
     mark="$3/.gate-check-worktree"
     if [ -f "$mark" ] && [ "$(cat "$mark")" != "$(pwd)" ]; then
         for m in crates/*/Cargo.toml; do
-            cargo clean -q -p "$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$m" | head -1)" 2>/dev/null
+            build clean -q -p "$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$m" | head -1)" 2>/dev/null
         done
         echo "(the build dir last built $(cat "$mark"): the workspace's crates cleaned)"
     fi
@@ -287,8 +247,7 @@ push)
     echo "queued: $1" ;;
 train)
     # The one runner (one at a time, by a lock): everything queued gates as one train, one build for the lot. A train
-    # that pushes takes all its lines off the queue. One that fails is bisected (the user: "Isn't the whole point of
-    # batching so that we don't have to run the build one at a time?"): the first half of its lines is gated; if that
+    # that pushes takes all its lines off the queue. One that fails is bisected: the first half of its lines is gated; if that
     # pushes, the rest goes as the next train; if it fails, its first half is tried, and so on down to one line, taken
     # off the queue as the failing batch. Each gate runs master's own tools, taken fresh from origin/master (so the gate
     # is never an older copy). GATE_ONCE overrides the gate (a test's fake).

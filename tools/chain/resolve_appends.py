@@ -4,7 +4,7 @@ The cherry-pick must run under `-c merge.conflictStyle=diff3`, so each conflict 
 A conflict is a pure append when that base section is empty: neither side changed or deleted a line that was there.
 Then both sides are kept, ours first (a Rust side that opens more braces than it closes gets its block closed before the
 other side). A base with any text is an edit on one side or both, and exits 1 for a person: keeping both would quietly
-restore the old line beside the new one (paragon-agent-2; the user: "Are we actually resolving conflicts properly").
+restore the old line beside the new one.
 
 Only test files (crates/*/tests/*.rs, a tests.rs) and dev/ledger_notes.csv and dev/inferences.csv are resolved at all; any other file exits 2
 and nothing is touched. The ledger is re-sorted, and an address with two different rows exits 1; the inference register

@@ -1,0 +1,676 @@
+"""port.py list | run <addr>... | train: the port pipeline's driver. The steps and how they are used are the port-pipeline
+skill's (.claude/skills/port-pipeline/SKILL.md); here is only where things are kept.
+
+State: $PORT_RECORDS (else $CHAIN_CACHE/port)/pair-<k>.json, written as each step of a batch ends.
+Records: <addr>/record.json there (outcome, the answers, cost), beside every agent call's prompt and log, and
+<batch>.batch.json; a batch's commits are branch port/<batch>.
+Slots: $PORT_SLOTS (else C:\\project\\port-slots)/a<k>, b<k> (worktrees), ta<k>, tb<k> (build folders) and ha<k>, hb<k>
+(cargo homes sharing the downloaded crates, so that agents' cargo calls do not queue on one lock), made once and kept.
+The agents' effort is $PORT_EFFORT; the queue `train` writes is $GATE_QUEUE."""
+import argparse
+import concurrent.futures
+import csv
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+
+import packet as pk
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.environ.get("PARAGON_REPO") or os.path.dirname(os.path.dirname(HERE))
+SLOTS = os.environ.get("PORT_SLOTS", r"C:\project\port-slots")
+RECORDS = os.environ.get("PORT_RECORDS") or os.path.join(pk.CACHE, "port")
+# Opus at medium effort, Fable to compare: on ten functions (2026-11-12) it had the better outcome on three and Sonnet at
+# high effort on one, for a third more money; half of Sonnet's pairs disagreed and went to the stronger agent anyway.
+EFFORT = os.environ.get("PORT_EFFORT", "medium")  # the agents' effort level (claude --effort); empty is the CLI's default
+LIMIT_MINUTES = 40  # one agent call
+USAGE_LIMIT = re.compile(r"hit your (?:5-hour |weekly |usage |daily )?limit|rate_limit|HTTP 429|usage limit reached", re.I)
+STOP = []  # why no more functions start: a usage limit, or the budget spent
+NOT_READ = re.compile(r"(did not|didn.t|could not|couldn.t|have not|haven.t) (read|check|trace|resolve|verify|confirm)|unverified|not (checked|verified|traced|resolved)", re.I)
+GATE_QUEUE = os.environ.get("GATE_QUEUE", r"C:\project\scratch-tools\gate_queue.txt")  # gate.sh's default too
+CHECK = "pwsh -NoProfile -File tools/build.ps1 check -p paragon-core --tests"  # the agents' one build command
+CODE = "python %s" % os.path.join(HERE, "packet.py").replace("\\", "/")  # any exe function's code, by address
+# What agents were refused in the first runs and had a use for: reading a callee's code out of the facts store (they
+# wrote Python against its JSON), and piping a command's output through tail, head or grep. Editing stays with Edit.
+TOOLS = ["Read", "Edit", "Write", "Grep", "Glob", "Bash(%s:*)" % CHECK, "Bash(%s:*)" % CODE,
+         "Bash(git diff:*)", "Bash(git status:*)", "Bash(git log:*)", "Bash(tail:*)", "Bash(head:*)", "Bash(grep:*)", "Bash(sed -n:*)"]
+SCHEMA = json.dumps({"type": "object", "additionalProperties": False, "required": ["verdict", "summary", "contract", "left", "needs"],
+                     "properties": {"verdict": {"type": "string", "enum": ["same", "changed", "cannot"]},
+                                    "summary": {"type": "string"},
+                                    "contract": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["behaviour", "test"],
+                                                 "properties": {"behaviour": {"type": "string"}, "test": {"type": "string"}}}},
+                                    "left": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["address", "reason"],
+                                             "properties": {"address": {"type": "string"}, "reason": {"type": "string"}}}},
+                                    "needs": {"type": "array", "items": {"type": "string"}}}})
+BRIEF = """You port ONE function of Dragon Age: Origins' exe into Paragon, its Rust and Bevy reimplementation. The packet
+below is your reference: the function's whole decompile and disassembly (the disassembly is the authority where they
+disagree, except on a line the packet marks) and Paragon's Rust citing it. What it calls is listed by reference:
+`{code} <0xADDRESS>...` prints any exe functions' decompile and disassembly, and Paragon's Rust for a callee is at the
+path and line given. Open a reference whenever your answer depends on it. You have the whole codebase: know what the
+code does by reading it before you touch it.
+
+The script takes you through stages, one message each: port, contract, tests, and pass if a test fails. Do only the
+stage you are given, then answer. To type-check use exactly `{check}`. Every command is run from the worktree's root,
+alone: no cd, no `&&`, no other build command, not cargo itself. You cannot run tests, the app or the game: the script
+runs the tests and tells you what fails. Do not commit.
+
+"""
+STAGES = {
+    "port": """STAGE: PORT. Port the function, from its code. Read Paragon's Rust for it and what that Rust calls, and make
+Paragon do what the function does: the whole rule, in idiomatic Rust inside the module that already does this work. No
+second copy of state, no parallel path. crates/core is plain Rust without Bevy. A new port is named for its exe function
+in snake case, its doc gives the function's name and address, and every number you add is a const whose doc gives the
+exe address holding it. Rust that already does what the function does stays exactly as it is. Write no tests in this
+stage. Answer `changed` if you changed code, `same` if Paragon already did all of it, or `cannot` with the addresses you
+need in `needs` when the functions' code does not settle something. Leave `contract` and `left` empty.""",
+    "contract": """STAGE: CONTRACT. From the exe function's code, extract its contract: what it promises its callers, one
+behaviour an item, in `contract` (leave each item's `test` empty for now). What is only an accident of how the exe is
+built is incidental: list each in `left`, with its instruction's address and the reason, which cites code (an exe
+address or a Rust path). "I did not check" is not a reason. The exe's own undefined behaviour (a read of uninitialised
+or out-of-range memory, x87 width) is not listed at all. Change no file in this stage.""",
+    "tests": """STAGE: TESTS. Turn the contract into tests, in the `#[cfg(test)] mod tests` of the Rust file that does the
+work, calling public functions only: one test for each item, and a test for each interaction with the functions it
+calls or is called by that is easy to get wrong. A test already there that is wrong is corrected to what the exe does;
+one that pins nothing the function promises is deleted. Each test says what the exe does, whatever your port does.
+Where the source names a value, a test uses that constant; a test's own values are plain. Answer with the same
+`contract`, each item now naming its test fn.""",
+    "pass": """STAGE: PASS. The script ran the lint and the tests over the batch your function is in, and this fails:
+
+{why}
+
+Put right what is yours. For a failing test, work out from the exe's code which is wrong, the port or the test, and fix
+that one. Never bend either to make the other pass. Answer with the contract as it now stands.""",
+}
+JUDGE = """Two agents were given this function independently and their outcomes differ. Their changes are below (an
+empty diff means that agent judged Paragon already the same); agent A's is in the worktree now. Decide from the
+function's own code, not from either agent: go through the same stages yourself, with their work and your reading of
+the differences to draw on, and leave the worktree right. Where they disagree on what may be left, you rule: port it,
+or leave it with the reason in the fn's doc and the item in `left`. Do not port a case the game cannot reach.
+
+## Agent A's change
+```diff
+{a}
+```
+
+## Agent B's change
+```diff
+{b}
+```
+
+## What each left
+A: {ua}
+B: {ub}
+
+## Why the script called them different
+{why}
+
+"""
+
+
+def cargo(*args, cwd, env):
+    """Cargo through the worktree's tools/build.ps1, which gives every build its priority, job limit and job object."""
+    return sh("pwsh", "-NoProfile", "-File", os.path.join("tools", "build.ps1"), *args, cwd=cwd, env=env)
+
+
+def sh(*cmd, cwd=None, env=None, timeout=3600):
+    p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    return p.returncode, (p.stdout or "") + (p.stderr or "")
+
+
+BASE = []
+
+
+def base():
+    """The commit a run works on: origin/master as it stood when the run began. The ref itself moves under a run (every
+    worktree shares it, and any fetch moves it), so slots and diffs use this hash."""
+    if not BASE:
+        BASE.append(sh("git", "-C", REPO, "rev-parse", "origin/master")[1].strip())
+    return BASE[0]
+
+
+def slot(name, at=None):
+    """The slot's worktree clean at a commit (the run's base, or where a stopped batch had got to), with its build folder
+    and cargo home: (worktree, env)."""
+    wt, target, home = (os.path.join(SLOTS, p + name) for p in ("", "t", "h"))
+    if not os.path.isdir(wt):
+        os.makedirs(SLOTS, exist_ok=True)
+        sh("git", "-C", REPO, "worktree", "add", "--detach", wt, base())
+    if not os.path.isdir(home):  # the crates are the machine's own, by junction; only the lock file is the slot's
+        os.makedirs(home)
+        real = os.environ.get("CARGO_HOME") or os.path.join(os.path.expanduser("~"), ".cargo")
+        for d in ("registry", "git"):
+            sh("cmd", "/c", "mklink", "/J", os.path.join(home, d), os.path.join(real, d))
+    sh("git", "checkout", "--detach", "-f", at or base(), cwd=wt)
+    sh("git", "clean", "-fdq", cwd=wt)
+    # Incremental and without sccache (the two exclude each other): the one crate is checked again after each small edit,
+    # and it has no dependencies to cache. build.ps1's defaults are for whole builds.
+    return wt, dict(os.environ, CARGO_TARGET_DIR=target, CARGO_HOME=home, CARGO_NET_OFFLINE="true", CARGO_INCREMENTAL="1",
+                    PARAGON_NO_SCCACHE="1")
+
+
+def ask(prompt, wt, env, model, log, session=None, schema=SCHEMA):
+    """One message to an agent on a worktree, in a new session or the one given: (answer, cost, turns, minutes, session).
+    The message and every event of the run go to `log` (stream-json); with no answer, a port's is `cannot`."""
+    t0 = time.time()
+    with open(log[:-6] + ".prompt.md", "w", encoding="utf-8") as f:
+        f.write(prompt)
+    cmd = ["claude", "-p", "--model", model, "--max-turns", "80", "--output-format", "stream-json", "--verbose",
+           "--json-schema", schema, "--strict-mcp-config", *(["--effort", EFFORT] if EFFORT else []),
+           # Nothing of the project's own setup is loaded (its instructions, skills, plugins and hooks), and only the tools
+           # a porter uses: the brief and the packet are the whole of what it is told (42k tokens of context a call became 8k).
+           "--safe-mode", "--tools", "Read,Edit,Write,Grep,Glob,Bash",
+           *(["--resume", session] if session else []),
+           "--allowedTools", *TOOLS, "--add-dir", os.path.join(pk.CACHE, "facts")]
+    with open(log, "w", encoding="utf-8") as out:
+        try:
+            rc = subprocess.run(cmd, input=prompt, stdout=out, stderr=subprocess.STDOUT, text=True, encoding="utf-8", cwd=wt,
+                                env=env, timeout=LIMIT_MINUTES * 60).returncode
+        except subprocess.TimeoutExpired:  # a stall: the agent is killed and its function goes to the stronger one
+            rc = "timeout after %d min" % LIMIT_MINUTES
+    last = {}
+    for line in open(log, encoding="utf-8", errors="replace"):
+        if line.startswith("{") and '"type":"result"' in line.replace(" ", ""):
+            last = json.loads(line)
+    if not last.get("structured_output") and USAGE_LIMIT.search(open(log, encoding="utf-8", errors="replace").read()[-4000:]):
+        STOP.append("a usage limit was hit")
+    answer = last.get("structured_output") or {"verdict": "cannot", "summary": "no answer (exit %s)" % rc,
+                                                "contract": [], "left": [], "needs": [], "equivalent": False, "keep": "neither",
+                                                "differences": ["the comparison gave no answer (exit %s)" % rc]}
+    return answer, last.get("total_cost_usd") or 0.0, last.get("num_turns") or 0, (time.time() - t0) / 60, last.get("session_id") or session
+
+
+def files_of(diff):
+    return re.findall(r"^diff --git a/(\S+)", diff, re.M)
+
+
+def split_tests(text):
+    """(code, tests) of a Rust file: the tests are its last top-level `#[cfg(test)]` item, to the end."""
+    i = text.rfind("\n#[cfg(test)]\n")
+    return (text, "") if i < 0 else (text[:i + 1], text[i + 1:])
+
+
+def head(wt):
+    return sh("git", "rev-parse", "HEAD", cwd=wt)[1].strip()
+
+
+def dirty(wt):
+    return bool(sh("git", "status", "--porcelain", cwd=wt)[1].strip())
+
+
+def typechecks(wt, env):
+    """None when the core crate and its tests type-check, else the errors."""
+    rc, out = cargo("check", "-p", "paragon-core", "--tests", cwd=wt, env=env)
+    return None if rc == 0 else "cargo check -p paragon-core --tests fails:\n" + "\n".join(
+        l for l in out.splitlines() if re.search(r"^error|^\s+-->", l))[-3000:]
+
+
+def no_contract(a):
+    """Why an answer's contract is not one: empty, or it says a thing was not read."""
+    said = NOT_READ.search(a["summary"] + " " + " ".join(x["reason"] for x in a["left"]))
+    if not a["contract"]:
+        return "there is no contract in your answer: list what the function promises its callers, one behaviour an item"
+    if said:
+        return "your answer says \"%s\": read it (`%s <0xADDRESS>` prints any function) and answer from the code" % (said.group(0), CODE)
+    return None
+
+
+def test_names(a):
+    return [item["test"].split("::")[-1].strip("`() ") for item in a["contract"]]
+
+
+def untested(a, wt, env):
+    """Why an answer's tests are not its contract's: an item naming no test fn in the worktree, or tests that do not
+    type-check."""
+    missing = [n for n in test_names(a) if not re.fullmatch(r"\w+", n) or sh("git", "grep", "--untracked", "-q", "-E", r"fn %s\b" % n, "--", "crates", cwd=wt)[0] != 0]
+    if missing or not a["contract"]:
+        return "these items of your contract name no test fn that exists in the worktree: %s" % (", ".join(missing) or "(no contract)")
+    return typechecks(wt, env)
+
+
+def commit(wt, env, message):
+    """What the worktree holds under crates and dev, formatted and committed; the commit's hash, or None when nothing
+    changed. Anything an agent left elsewhere (a scratch file at the root was once committed) is thrown away."""
+    cargo("fmt", "--all", cwd=wt, env=env)
+    sh("git", "add", "-A", "--", "crates", "dev", cwd=wt)
+    sh("git", "checkout", "-q", "--", ".", cwd=wt)
+    sh("git", "clean", "-fdq", cwd=wt)
+    if sh("git", "diff", "--cached", "--quiet", cwd=wt)[0] == 0:
+        return None
+    sh("git", "commit", "-q", "-m", message, cwd=wt)
+    return head(wt)
+
+
+def stages(addr, wt, env, model, intro, folder, name, session=None, before=0.0):
+    """One agent through port, contract and tests for one function, on the worktree as it stands, each stage's answer
+    checked by the script and sent back once when refused. Its change is one commit; a function it cannot do, or a
+    stage still refused, leaves the worktree as it was. `session` goes on in a session that already knows the code (the
+    comparison of this function, or the agent's last function in the same Rust file), which had cost `before`."""
+    r = {"slot": name, "folder": folder, "session": session, "before": before, "total": before, "cost": 0.0, "turns": 0, "minutes": 0.0,
+         "sent_back": [], "commits": [], "failed": None}
+
+    def say(stage, text, again=""):
+        a, c, t, m, r["session"] = ask(text, wt, env, model, os.path.join(folder, "%s.%s%s.jsonl" % (name, stage, again)), r["session"])
+        # A session's cost is its running total: this function's is what was added since it began in the session.
+        r.update(total=max(r["total"], c), cost=max(r["cost"], c - before), turns=r["turns"] + t, minutes=round(r["minutes"] + m, 1))
+        return a
+
+    def stage(stage, text, problem):
+        a = say(stage, text)
+        why = None if a["verdict"] == "cannot" else problem(a)
+        if why:
+            r["sent_back"].append("%s: %s" % (stage, why.splitlines()[0][:160]))
+            a = say(stage, "The script does not take that. Put this right, then answer again:\n" + why, ".again")
+            why = None if a["verdict"] == "cannot" else problem(a)
+        return a, why
+
+    a, why = stage("port", intro + STAGES["port"], lambda a: typechecks(wt, env) if dirty(wt) else None)
+    for name_, problem in (("contract", no_contract), ("tests", lambda a: untested(a, wt, env))):
+        if a["verdict"] != "cannot" and not why:
+            a, why = stage(name_, STAGES[name_], problem)
+    if a["verdict"] == "cannot" or why:
+        sh("git", "reset", "-q", "--hard", cwd=wt)
+        sh("git", "clean", "-fdq", cwd=wt)
+    else:
+        c = commit(wt, env, "%s %s: %s" % (pk.facts(addr)["name"], addr, a["summary"].strip()[:400]))
+        r["commits"] += [c] if c else []
+    r.update(answer=a, failed=why)
+    return r
+
+
+def diff_of(wt, r):
+    return "".join(sh("git", "show", "--format=", c, cwd=wt)[1] for c in r["commits"])
+
+
+def code_changed(wt, r):
+    """Whether a function's commits touch anything but tests: some file's code, above its test module, differs."""
+    for c in r["commits"]:
+        for f in files_of(sh("git", "show", "--format=", c, cwd=wt)[1]):
+            old, new = (sh("git", "show", "%s:%s" % (rev, f), cwd=wt) for rev in (c + "~1", c))
+            if not f.endswith(".rs") or split_tests(old[1] if old[0] == 0 else "")[0] != split_tests(new[1] if new[0] == 0 else "")[0]:
+                return True
+    return False
+
+
+def names(wt, r, why):
+    """Whether a failure's text names a function's work: one of its contract's tests, or a file its commits touch."""
+    return any(n and re.search(r"\b%s\b" % re.escape(n), why) for n in test_names(r["answer"])) or any(f in why for f in files_of(diff_of(wt, r)))
+
+
+def run_tests(wt, env, tests):
+    """The named tests run, and only those (the whole suite is the train's): None, or what fails. A test in the core
+    crate is run here and must be seen to pass; a test anywhere else cannot be run without building the app, so the
+    app is type-checked with its tests (once for the batch) and the test runs in the train."""
+    tests = sorted({t for t in tests if re.fullmatch(r"\w+", t)})
+    core = [t for t in tests if sh("git", "grep", "-q", "-E", r"fn %s\b" % t, "--", "crates/core", cwd=wt)[0] == 0]
+    if core:
+        rc, out = cargo("test", "-p", "paragon-core", "--lib", "--", *core, cwd=wt, env=env)
+        unseen = [t for t in core if not re.search(r"\b%s \.\.\. ok" % re.escape(t), out)]
+        if rc or unseen:
+            return "the batch's tests fail (cargo test -p paragon-core --lib -- <them>):\n" + "\n".join(
+                [l for l in out.splitlines() if re.search(r"^error|panicked|assertion|^\s+(left|right):|FAILED|^\s+-->|test result", l)]
+                + ["did not run: " + t for t in unseen if not rc])[-4000:]
+    if len(core) < len(tests):
+        rc, out = cargo("check", "-p", "paragon", "--tests", cwd=wt, env=env)
+        if rc:
+            return "the app's tests do not type-check (cargo check -p paragon --tests):\n" + "\n".join(
+                l for l in out.splitlines() if re.search(r"^error|^\s+-->", l))[-4000:]
+    return None
+
+
+def batch_check(wt, env, log, tests):
+    """The batch's one check, on the worktree as committed: the lint over everything it adds, and the tests it added.
+    None, or what fails."""
+    diff = sh("git", "diff", base(), "HEAD", cwd=wt)[1]
+    with open(log + ".diff", "w", encoding="utf-8") as f:
+        f.write(diff)
+    rc, out = sh(sys.executable, os.path.join(HERE, "lint.py"), log + ".diff", "--tree", wt, cwd=wt)
+    if rc:
+        return "the lint flags:\n" + out[-4000:]
+    return run_tests(wt, env, tests)
+
+
+def settle(wt, env, results, model, log):
+    """The batch checked once, and what fails given to the functions it names (to all that changed something, when it
+    names none), each agent fixing its own in its own session; twice, then what still fails marks those functions."""
+    for attempt in range(3):
+        why = batch_check(wt, env, log, [t for r in results.values() for t in test_names(r["answer"])])
+        if not why:
+            return
+        done = [r for r in results.values() if r["commits"]]
+        hit = [r for r in done if names(wt, r, why)] or done
+        for r in hit:
+            if attempt == 2 or not r["session"]:
+                r["failed"] = why
+                continue
+            r["sent_back"].append("pass: %s" % why.splitlines()[min(1, len(why.splitlines()) - 1)][:160])
+            a, c, t, m, _ = ask(STAGES["pass"].format(why=why), wt, env, model, os.path.join(r["folder"], "%s.pass.%d.jsonl" % (r["slot"], attempt)), r["session"])
+            r.update(answer=a if a["contract"] else r["answer"], cost=r["cost"] + max(0.0, c - r["total"]), total=max(r["total"], c),
+                     turns=r["turns"] + t, minutes=round(r["minutes"] + m, 1))
+            c = commit(wt, env, "%s %s: the batch's check" % (pk.facts(r["address"])["name"], r["address"]))
+            r["commits"] += [c] if c else []
+
+
+STATE_LOCK = threading.Lock()
+
+
+def save(st):
+    """A pair's state written down, whole, each time a step of its batch finishes: what a stopped run goes on from."""
+    with STATE_LOCK:
+        with open(st["path"] + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({k: v for k, v in st.items() if k != "path"}, f, indent=1)
+        os.replace(st["path"] + ".tmp", st["path"])
+
+
+NEXT = """Your next function is in the same Rust file as the last: you know this code. The same stages, the same rules.
+
+"""
+
+
+def home_file(addr, repo):
+    """The Rust file that stands for an exe function: the first that cites it, or None when it is not ported."""
+    fns, loose = pk.rust(addr, repo)
+    return (fns or loose or [(None,)])[0][0]
+
+
+def agent_batch(addrs, name, model, st):
+    """One agent's slot taken through a batch: each function's stages in turn, then the batch settled. Each finished
+    function and the settling are saved, and a slot that had begun goes on from its last commit."""
+    with STATE_LOCK:
+        mine = st["slots"].setdefault(name, {"head": None, "results": {}, "settled": False})
+    wt, env = slot(name, mine["head"])
+    last = None  # the function before, when it was in the same Rust file: its session is kept, with what it has read
+    for addr in addrs:
+        if STOP:
+            return wt, env, mine["results"]
+        if addr in mine["results"]:
+            continue
+        folder = os.path.join(RECORDS, addr)
+        os.makedirs(folder, exist_ok=True)
+        same = last if last and last["file"] and last["file"] == home_file(addr, wt) else None
+        intro = (NEXT if same else BRIEF.format(code=CODE, check=CHECK)) + pk.packet(addr, wt) + "\n"
+        r = dict(stages(addr, wt, env, model, intro, folder, name, same and same["session"], same["total"] if same else 0.0),
+                 address=addr, file=home_file(addr, wt))
+        last = r
+        if STOP:  # the limit cut this function short: it is done again
+            sh("git", "reset", "-q", "--hard", mine["head"] or base(), cwd=wt)
+            return wt, env, mine["results"]
+        with STATE_LOCK:
+            mine["results"][addr] = r
+            mine["head"] = head(wt)
+        save(st)
+    if not mine["settled"]:
+        settle(wt, env, mine["results"], model, os.path.join(RECORDS, name))
+        if not STOP:
+            mine.update(head=head(wt), settled=True)
+            save(st)
+    return wt, env, mine["results"]
+
+
+EQUIVALENT = json.dumps({"type": "object", "additionalProperties": False, "required": ["equivalent", "differences", "keep"],
+                         "properties": {"equivalent": {"type": "boolean"},
+                                        "differences": {"type": "array", "items": {
+                                            "type": "object", "additionalProperties": False, "required": ["what", "exe", "right"],
+                                            "properties": {"what": {"type": "string"}, "exe": {"type": "string"},
+                                                           "right": {"type": "string", "enum": ["A", "B", "neither"]}}}},
+                                        "keep": {"type": "string", "enum": ["A", "B", "neither"]}}})
+COMPARE = """Two agents ported the exe function below into Paragon (Rust), independently, each from the function's code.
+Decide whether their two outcomes are equivalent: the same behaviour of Paragon for everything the function promises its
+callers, whatever the names and the shape of the code. A difference in what they left as incidental counts when it
+changes behaviour.
+
+Where they differ in behaviour, do the third reading yourself: read the exe function's own code below, which is the
+reference, and settle each difference from it. For each, say what differs (`what`), what the exe does there with the
+instruction's address (`exe`), and which agent has it right (`right`: A, B or neither). Then `keep`: the agent whose
+whole outcome stands as it is by your reading, or `neither` when both need changing. When they are equivalent, `keep`
+is A. Change no file. `{code} <0xADDRESS>` prints the code of any other exe function you need.
+
+## Agent A
+Contract: {ca}
+Left as incidental: {la}
+```diff
+{a}
+```
+
+## Agent B
+Contract: {cb}
+Left as incidental: {lb}
+```diff
+{b}
+```
+
+"""
+
+
+def compare(addrs, k, judge, st, until):
+    """The functions of a batch whose two outcomes differ, by address, with why, in st["why"]. A function is compared as
+    soon as both agents have finished it, while they work on the next (this runs beside them until `until` is set, then
+    once more for what is left). Nothing to ask where an agent failed or could not (they differ); otherwise the stronger
+    agent reads both changes and both contracts against the function's code and says, also where neither changed code.
+    A function whose commits changed after its comparison (the batch's check sent it back) is compared again.
+    The comparing agent only reads: it runs in A's worktree with its own environment."""
+    wa, wb = os.path.join(SLOTS, "a%d" % k), os.path.join(SLOTS, "b%d" % k)
+    env = dict(os.environ)
+    while not STOP:
+        last = until.is_set()
+        ra, rb = (st["slots"].get(n + str(k), {}).get("results", {}) for n in "ab")
+        for addr in addrs:
+            x, y = ra.get(addr), rb.get(addr)
+            seen = st["why"].get(addr)
+            if STOP or not ((x and y) or last) or (seen and seen["commits"] == [(r or {}).get("commits") for r in (x, y)]):
+                continue
+            w = {"commits": [list((r or {}).get("commits") or []) if r else None for r in (x, y)]}
+            if not x or not y or x["failed"] or y["failed"] or "cannot" in (x["answer"]["verdict"], y["answer"]["verdict"]):
+                w.update(differs=True, why="an agent's work fails the check, or an agent answered cannot:\nA: %s\nB: %s" % tuple(
+                    "%s %s" % (r["answer"]["verdict"], r["failed"] or r["answer"]["summary"]) if r else "nothing" for r in (x, y)))
+            else:  # always asked, also where neither changed code: one agent's contract can hold what the other missed
+                folder = os.path.join(RECORDS, addr, "judge")
+                os.makedirs(folder, exist_ok=True)
+                ans, cost, _, _, session = ask(
+                    COMPARE.format(code=CODE, a=diff_of(wa, x)[:40000] or "(no change)", b=diff_of(wb, y)[:40000] or "(no change)",
+                                   ca=json.dumps(x["answer"]["contract"]), cb=json.dumps(y["answer"]["contract"]),
+                                   la=json.dumps(x["answer"]["left"]), lb=json.dumps(y["answer"]["left"])) + pk.packet(addr, wa),
+                    wa, env, judge, os.path.join(folder, "compare.jsonl"), schema=EQUIVALENT)
+                if STOP:
+                    continue
+                diffs = ans.get("differences") or []
+                # The comparator's own reading decides. Where A's outcome stands by it, nothing is redone.
+                w.update(equivalent=bool(ans.get("equivalent")), keep=ans.get("keep") or "neither", session=session, cost=cost,
+                         differs=not ans.get("equivalent") and ans.get("keep") != "A",
+                         why="\n".join(d if isinstance(d, str) else "%s | the exe: %s | right: %s" % (d["what"], d["exe"], d["right"]) for d in diffs))
+            with STATE_LOCK:
+                st["why"][addr] = w
+            save(st)
+        if last:
+            return
+        until.wait(5)
+
+
+def pair_path(k):
+    return os.path.join(RECORDS, "pair-%d.json" % k)
+
+
+def write_record(st, addr, wa, ra, rb, final):
+    """A function's record, written as soon as its outcome is known."""
+    judged = st["judged"].get(addr)
+    w = st["why"][addr]
+    outcome = ("failed" if final["failed"] else "cannot" if final["answer"]["verdict"] == "cannot" else
+               "changed" if final["commits"] or ra[addr]["commits"] else "same")
+    agents = [r for r in (ra.get(addr), rb.get(addr), judged) if r]
+    rec = {"address": addr, "batch": st["batch"], "outcome": outcome, "code_changed": any(code_changed(wa, r) for r in (ra[addr], judged) if r),
+           "agreed": w.get("equivalent", not w["differs"]), "kept": w.get("keep", None if w["differs"] else "A"), "why": w["why"],
+           "cost": round(sum(r["cost"] for r in agents) + (w.get("cost", 0) if not judged else 0), 2),  # the judge's session holds the comparison's
+           "minutes": round(sum(r["minutes"] for r in agents), 1),
+           "agents": [{x: r[x] for x in ("slot", "answer", "failed", "cost", "turns", "minutes", "sent_back", "commits")} for r in agents]}
+    with open(os.path.join(RECORDS, addr, "record.json"), "w", encoding="utf-8") as f:
+        json.dump(rec, f, indent=1)
+    print("%s %-8s agreed=%s %.1f agent-min $%.2f" % (addr, outcome, rec["agreed"], rec["minutes"], rec["cost"]), flush=True)
+    return outcome
+
+
+def run_batch(addrs, k, model, judge):
+    """A pair's batch, each step saved as it finishes (pair-<k>.json), so that a run stopped by a limit, a crash or a
+    reboot goes on from the last finished function, comparison or judgement."""
+    path = pair_path(k)
+    st = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {
+        # The process id too: two runs begun in the same second took each other's branch.
+        "batch": "b%d-%s-%d" % (k, time.strftime("%m%d-%H%M%S"), os.getpid()), "base": base(), "functions": addrs, "slots": {}, "why": {}, "judged": {},
+        "judged_settled": False, "began": time.time()}
+    st["path"] = path
+    save(st)
+    ported = threading.Event()
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        comparing = pool.submit(compare, addrs, k, judge, st, ported)  # each function as soon as both agents have done it
+        a, b = [f.result() for f in [pool.submit(agent_batch, addrs, n + str(k), model, st) for n in "ab"]]
+        ported.set()
+        comparing.result()
+    (wa, ea, ra), (wb, _, rb) = a, b
+    for addr in addrs:  # what the two agree on is done now
+        if not STOP and not st["why"][addr]["differs"] and not os.path.exists(os.path.join(RECORDS, addr, "record.json")):
+            write_record(st, addr, wa, ra, rb, ra[addr])
+    for addr in addrs:  # the stronger agent redoes what differs, on A's worktree as the batch left it, in its comparison's session
+        w = st["why"].get(addr)
+        if STOP or not w or not w["differs"] or addr in st["judged"]:
+            continue
+        folder = os.path.join(RECORDS, addr, "judge")
+        os.makedirs(folder, exist_ok=True)
+        x, y = ra.get(addr), rb.get(addr)
+        # The brief always: the comparison's session has the function's code, but was never told how to type-check.
+        intro = BRIEF.format(code=CODE, check=CHECK) + JUDGE.format(
+            a=diff_of(wa, x)[:40000] if x else "", b=diff_of(wb, y)[:40000] if y else "", why=w["why"],
+            ua=(x["answer"]["left"] if x else "") or "nothing", ub=(y["answer"]["left"] if y else "") or "nothing")
+        intro += ("" if w.get("session") else pk.packet(addr, wa)) + "\n"
+        r = dict(stages(addr, wa, ea, judge, intro, folder, "a%d" % k, w.get("session")), address=addr)
+        if STOP:
+            sh("git", "reset", "-q", "--hard", st["slots"]["a%d" % k]["head"], cwd=wa)
+            break
+        with STATE_LOCK:
+            st["judged"][addr] = r
+            st["slots"]["a%d" % k]["head"] = head(wa)
+        save(st)
+    if not STOP and st["judged"] and not st["judged_settled"]:
+        settle(wa, ea, st["judged"], judge, os.path.join(RECORDS, st["batch"]))
+        if not STOP:
+            st["slots"]["a%d" % k]["head"] = head(wa)
+            st["judged_settled"] = True
+            save(st)
+    if STOP:
+        return  # the state is saved: the same command goes on from here
+    held = None
+    for addr in st["judged"]:
+        outcome = write_record(st, addr, wa, ra, rb, st["judged"][addr])
+        if outcome in ("failed", "cannot"):  # what was committed for it leaves the batch
+            for c in reversed(st["judged"][addr]["commits"] + (ra[addr]["commits"] if addr in ra else [])):
+                if sh("git", "revert", "--no-edit", c, cwd=wa)[0] != 0:
+                    sh("git", "revert", "--abort", cwd=wa)
+                    held = "the commits of %s, which %s, do not revert cleanly" % (addr, outcome)
+    commits = sh("git", "rev-list", "--reverse", st["base"] + "..HEAD", cwd=wa)[1].split()
+    if commits:
+        sh("git", "branch", "-f", "port/" + st["batch"], "HEAD", cwd=wa)
+    minutes = round((time.time() - st["began"]) / 60, 1)
+    with open(os.path.join(RECORDS, st["batch"] + ".batch.json"), "w", encoding="utf-8") as f:
+        json.dump({"batch": st["batch"], "functions": addrs, "commits": commits, "held": held, "minutes": minutes}, f, indent=1)
+    os.remove(path)
+    print("batch %s: %d functions, %d commits, %.1f min%s" % (st["batch"], len(addrs), len(commits), minutes, ", HELD: " + held if held else ""), flush=True)
+
+
+def record(addr):
+    p = os.path.join(RECORDS, "0x%08X" % int(addr, 16), "record.json")
+    return json.load(open(p, encoding="utf-8")) if os.path.exists(p) else None
+
+
+def cmd_list(a):
+    subs = set(a.subsystem.split(",")) if a.subsystem else None
+    rows = []
+    for r in csv.DictReader(open(os.path.join(REPO, "dev", "exe_ledger.csv"), encoding="utf-8")):
+        if r["state"] in ("ported", "read", "unread") and (not subs or r["subsystem"] in subs) and not record(r["gog"]):
+            f = pk.facts(r["gog"])
+            if f:
+                rows.append((len(f.get("callers") or []), "0x%08X" % int(r["gog"], 16), r["subsystem"], r["state"], f.get("instructions"), r["name"]))
+    rows.sort(reverse=True)
+    for row in rows[:a.limit]:
+        print("%4d callers  %s %-12s %-7s %4s ins  %s" % row)
+    print("%d functions to port or audit" % len(rows))
+
+
+def cmd_run(a):
+    sh("git", "-C", REPO, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "fetch", "-q", "origin", "master")
+    # A pair with a saved state goes on with its own batch, at the base that batch began on; the rest of the functions
+    # (those with no record and in no saved batch) are batched afresh.
+    os.makedirs(RECORDS, exist_ok=True)
+    begun = {k: json.load(open(pair_path(k), encoding="utf-8")) for k in range(1, a.pairs + 1) if os.path.exists(pair_path(k))}
+    if begun:
+        BASE.append(next(iter(begun.values()))["base"])
+    base()
+    held = {f for st in begun.values() for f in st["functions"]}
+    todo = [x for x in ("0x%08X" % int(x, 16) for x in a.addr) if not record(x) and x not in held]
+    todo.sort(key=lambda x: (home_file(x, REPO) or "", x))  # functions of one Rust file together: an agent keeps what it read
+    batches = [todo[i:i + a.batch] for i in range(0, len(todo), a.batch)]
+    with concurrent.futures.ThreadPoolExecutor(a.pairs) as pool:
+        free = list(range(1, a.pairs + 1))
+        running, broke = {}, []
+        while batches or begun or running:
+            spent = sum((record(x) or {}).get("cost", 0) for x in a.addr)
+            if a.budget and spent >= a.budget and not STOP:
+                STOP.append("the budget of $%.0f is spent ($%.2f)" % (a.budget, spent))
+            if STOP:
+                batches, begun = [], {}
+            for k in sorted(free):
+                if k in begun:
+                    free.remove(k)
+                    running[pool.submit(run_batch, begun.pop(k)["functions"], k, a.model, a.judge)] = k
+                elif batches and not any(j in begun for j in free):
+                    free.remove(k)
+                    running[pool.submit(run_batch, batches.pop(0), k, a.model, a.judge)] = k
+            if not running:
+                break
+            done, _ = concurrent.futures.wait(running, return_when=concurrent.futures.FIRST_COMPLETED)
+            for f in done:
+                free.append(running.pop(f))
+                if f.exception():  # a batch that broke: said, and the run's exit code is 1 (its saved state stands)
+                    import traceback
+                    print("FAILED: " + "".join(traceback.format_exception(f.exception()))[-1500:], flush=True)
+                    broke.append(f.exception())
+    if STOP:
+        print("STOPPED: %s; run the same command again to go on" % STOP[0])
+    if broke:
+        sys.exit(1)
+
+
+def cmd_train(a):
+    """Each finished batch not yet queued becomes one line of the gate's queue: its name and its commits."""
+    n = 0
+    for name in sorted(os.listdir(RECORDS)) if os.path.isdir(RECORDS) else []:
+        p = os.path.join(RECORDS, name)
+        if not name.endswith(".batch.json"):
+            continue
+        b = json.load(open(p, encoding="utf-8"))
+        if b.get("queued") or b.get("held") or not b["commits"]:
+            continue
+        with open(GATE_QUEUE, "a", encoding="utf-8") as f:
+            f.write("%s %s\n" % (b["batch"], " ".join(b["commits"])))
+        b["queued"] = True
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(b, f, indent=1)
+        n += 1
+    print("queued %d batches; `bash tools/chain/gate.sh train` gates them" % n)
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    p = sp.add_parser("list"); p.add_argument("--subsystem"); p.add_argument("--limit", type=int, default=30)
+    p = sp.add_parser("run"); p.add_argument("addr", nargs="+"); p.add_argument("--pairs", type=int, default=2)
+    p.add_argument("--batch", type=int, default=5); p.add_argument("--model", default="opus"); p.add_argument("--judge", default="fable")
+    p.add_argument("--budget", type=float)
+    sp.add_parser("train")
+    a = ap.parse_args()
+    {"list": cmd_list, "run": cmd_run, "train": cmd_train}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()

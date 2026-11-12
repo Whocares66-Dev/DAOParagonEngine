@@ -11,6 +11,12 @@ native part of the build needs. Arguments go to cargo as they are.
 # $args, not a param block: cargo's own flags (-p, --release) pass through untouched.
 $CargoArgs = if ($args.Count) { $args } else { @('build') }
 $ErrorActionPreference = 'Stop'
+# A build of only the crates with no native part (paragon-core is plain Rust with no build script), or a format, needs no
+# Visual Studio environment: env.ps1 skips it, and the call still gets the priority, the job limit and the job object.
+$NoNativeCrates = @('paragon-core')
+$packages = @(for ($i = 0; $i -lt $CargoArgs.Count - 1; $i++) { if ($CargoArgs[$i] -in '-p', '--package') { $CargoArgs[$i + 1] } })
+$ParagonNoNative = $CargoArgs[0] -eq 'fmt' -or ($packages.Count -gt 0 -and '--workspace' -notin $CargoArgs -and
+    -not ($packages | Where-Object { $_ -notin $NoNativeCrates }))
 . (Join-Path $PSScriptRoot 'env.ps1')
 
 Push-Location (Split-Path $PSScriptRoot -Parent)

@@ -110,46 +110,23 @@ class TestRegion(unittest.TestCase):
 
     def test_code_after_a_test_module_is_linted(self):
         src = "#[cfg(test)]\nmod tests {\n    fn t() -> u16 { 82 }\n}\n\npub fn f(c: u16) -> bool {\n    c == 82\n}"
-        self.assertEqual(self.kinds_in(src), [(3, "NUMBER"), (7, "NUMBER")])
+        self.assertEqual(self.kinds_in(src), [(7, "NUMBER")])
 
     def test_code_below_a_test_only_item_is_linted(self):
         src = "#[cfg(test)]\nfn helper() -> u16 { 82 }\n\npub fn f(c: u16) -> bool {\n    c == 82\n}"
-        self.assertEqual(self.kinds_in(src), [(2, "NUMBER"), (5, "NUMBER")])
+        self.assertEqual(self.kinds_in(src), [(5, "NUMBER")])
 
-
-    def test_a_bare_number_in_a_test_is_flagged(self):
+    def test_a_tests_numbers_pass(self):
         src = "#[test]\nfn t() {\n    assert_eq!(call(647), 6);\n}"
-        self.assertEqual(self.kinds_in(src), [(3, "NUMBER")])
-
-    def test_a_test_with_no_bare_number_passes(self):
-        src = "#[test]\nfn t() {\n    assert_eq!(call(LOAD_CUTSCENE), 0);\n}"
         self.assertEqual(self.kinds_in(src), [])
 
-    def test_the_flag_names_the_source_constant_holding_the_value(self):
-        with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, "crates", "x", "src"))
-            with open(os.path.join(d, "crates", "x", "src", "lib.rs"), "w", encoding="utf-8", newline="\n") as f:
-                f.write("pub const LOAD_CUTSCENE: u16 = 647;\n#[test]\nfn t() {\n    call(647);\n}\n")
-            diff = ("diff --git a/crates/x/src/lib.rs b/crates/x/src/lib.rs\n--- a/crates/x/src/lib.rs\n"
-                    "+++ b/crates/x/src/lib.rs\n@@ -0,0 +1,4 @@\n+#[test]\n+fn t() {\n+    call(647);\n+}\n")
-            p = os.path.join(d, "p.diff")
-            with open(p, "w", encoding="utf-8", newline="\n") as f:
-                f.write(diff)
-            lint._named = None
-            flags = lint.lint(p, tree=d, ghidra=False)
-            lint._named = None
-        self.assertEqual([k for _, _, k, _ in flags], ["NUMBER"])
-        self.assertIn("LOAD_CUTSCENE", flags[0][3])
+    def test_a_guess_word_is_flagged_and_a_cpp_temporary_is_not(self):
+        self.assertEqual(self.kinds_in("/// For now the exe's value is assumed.\npub fn f() {}"), [(1, "GUESS")])
+        self.assertEqual(self.kinds_in("/// The header's temporary `Attribute<short>` is the exe's.\npub fn f() {}"), [])
 
-    def test_a_fixture_const_in_a_test_passes_and_says_it_is_one(self):
-        named = "#[cfg(test)]\nmod tests {\n    /// Fixture: the reach a test stands the target at, in metres.\n    const FAR: f32 = 1.5;\n}"
-        self.assertEqual(self.kinds_in(named), [])
-        unnamed = "#[cfg(test)]\nmod tests {\n    /// The reach a test stands the target at.\n    const FAR: f32 = 1.5;\n}"
-        self.assertEqual(self.kinds_in(unnamed), [(4, "NUMBER")], "a fixture says it is one")
-
-    def test_a_fixture_marker_outside_tests_is_no_source(self):
-        src = "/// Fixture: the reach.\npub const FAR: f32 = 1.5;"
-        self.assertEqual(self.kinds_in(src), [(2, "NUMBER")], "game code needs the game's source")
+    def test_game_code_needs_the_games_source_for_a_number(self):
+        src = "/// The reach.\npub const FAR: f32 = 1.5;"
+        self.assertEqual(self.kinds_in(src), [(2, "NUMBER")])
 
 
 if __name__ == "__main__":

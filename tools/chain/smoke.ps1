@@ -8,7 +8,8 @@
 #
 # What it does not prove: schedules entered only in conversation, combat, saving or a transition are never built here.
 param([Parameter(Mandatory)][string]$Log)
-. ./tools/env.ps1  # run from the worktree under test (the gate runs a copy of tools/chain elsewhere)
+# Run from the worktree under test (the gate runs a copy of tools/chain elsewhere). Cargo goes through that worktree's
+# tools/build.ps1, as every build does.
 # The run's three values: the game's own screenshot delay (seconds the game runs before it saves a frame and quits;
 # Bevy compiles pipelines in the background, CLAUDE.md says 8 by default, a new game's opening needs longer), the window
 # (width,height: the size the game is played at, PARAGON_SIZE) and the timeout (seconds before a game that has not quit
@@ -19,9 +20,10 @@ $TimeoutSeconds = 300
 $ErrorActionPreference = 'Continue'
 New-Item -ItemType Directory -Force $Log | Out-Null
 $start = Get-Date
-cargo build -p paragon --features remote *> "$Log\smoke-build.log"
+# Where the build goes, read before the build: build.ps1 turns a CARGO_TARGET_DIR into an argument and unsets it.
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path (Get-Location) 'target' }
+& ./tools/build.ps1 build -p paragon --features remote *> "$Log\smoke-build.log"
 if ($LASTEXITCODE) { "smoke: the build failed (smoke-build.log)"; exit 1 }
-$target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
 $exe = Join-Path $target 'debug\paragon.exe'
 # Cargo relinked it if the game compiled, so it must be newer than this step's start; if nothing compiled, it is fresh.
 $compiled = Select-String -Path "$Log\smoke-build.log" -Pattern 'Compiling paragon v' -Quiet

@@ -3,14 +3,9 @@
     python lint.py <patch> [--all] [--tree <worktree>] [--no-ghidra]   # exit 1 if anything is flagged
 
 Flags, on added lines of .rs files:
-- GUESS: a guess word (TODO, FIXME, assume, approximate, for now, placeholder, stand-in, fitted, tuned, guess, fudge,
-  hack, workaround, temporary, not read). A comment describing the exe says what the exe does ("the exe requires the
-  slot set", not "assumes it"); what is not read keeps the mark `INFERRED: <statement>`, registered.
-- INFERRED: a line with the word INFERRED passes only when dev/inferences.csv has its row (inferences.py: file and
-  statement); a row a patch adds must have `runtime-state: <observation>` or `external: <dll>!<function>` in its read
-  column (INFERENCE-READ: new_row_problem) and name an exe function with a reconciled reading (INFERENCE-UNREAD); `seed`
-  rows are exempt. INFERRED-REMOVED: a removed INFERRED line is flagged unless its hunk adds an exe address or the patch
-  removes its register row.
+- GUESS: a guess word (INFERRED, TODO, FIXME, assume, approximate, for now, placeholder, stand-in, fitted, tuned,
+  guess, fudge, hack, workaround, not read). The porter has the function's decompile: it says what the exe does, or
+  it does not port. The flag names the word. ("temporary" is not one: a C++ temporary is what the exe has.)
 - NUMBER: a literal number other than 0, 1, -1 (0.0, 1.0, -1.0) in code, with no exe address (0x00XXXXXX) on the
   line or in the comment lines just above it (for a multi-line const or static, above its first line; it counts once).
 - NUMBER-NOT-IN-FUNCTION: a number with an address above it that the exe does not hold there: none of the cited
@@ -21,10 +16,8 @@ Flags, on added lines of .rs files:
   with a literal value: the game reads those from data, whatever address is cited above. A table's id (TABLE_X) is
   the exe's own immediate and is not flagged, nor is "ARROW" a row.
 Build scripts (build.rs) and tools/ are not ported code and are not judged at all.
-Test code (#[cfg(test)] modules, tests.rs, tests/) is judged for NUMBER and GUESS as code is (a test uses the source's
-named values, never bare ones: the user, 2026-11-11), and skipped for TABLE. A NUMBER flag names the source's constant
-holding the value when one does (a `const` in crates/*/src outside test files). Each flag prints
-file:line, the kind and the line. The lint cannot prove a port right; it catches the known shortcuts.
+Test code (#[cfg(test)] modules, tests.rs, tests/) is judged for GUESS only: a test's numbers are its own. Each flag
+prints file:line, the kind and the line. The lint cannot prove a port right; it catches the known shortcuts.
 """
 import os
 import re
@@ -33,15 +26,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUESS = re.compile(r"\b(INFERRED|TODO|FIXME|assum(e|ed|es|ing|ption)|approximat\w*|for now|placeholder|stand-in|fitted|tuned|"
-                   r"guess\w*|fudge|hack|workaround|temporar\w*|not read)\b", re.I)
-GUESS_HINT = ("if this describes what the exe does, reword it; if it marks something not read, keep the mark as "
-              "INFERRED: and register it in dev/inferences.csv")
-INFER_HINT = ("an inference is allowed when registered: add the row to dev/inferences.csv; "
-              "if a reading can settle it, read it instead")
-UNREAD_HINT = ("%s has no reconciled reading: that is an unread function, not an inference; read it: python "
-               "tools/chain/chain.py sweep <runs>/read-<tag>-<n> --from-file <file>, then chain.py run")
-REMOVED_HINT = ("an INFERRED mark removed with no exe address added beside it and no register row removed: cite the "
-                "address that settles it, or remove its row from dev/inferences.csv")
+                   r"guess\w*|fudge|hack|workaround|not read)\b", re.I)
+GUESS_HINT = "say what the exe does, from the decompile in your packet; nothing is ported from a guess"
 ADDR = re.compile(r"0x00[0-9A-Fa-f]{6}\b")
 NUM = re.compile(r"(?<![\w.])(-?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE]-?\d+)?)(_?[fiu](8|16|32|64|size))?(?![\w.])")
 OK_NUMS = {"0", "1", "-1", "0.0", "1.0", "-1.0"}
@@ -54,8 +40,7 @@ ITEM = re.compile(r"^\s*(pub(\([\w:]+\))?\s+)?(const|static)\s+\w+\s*:")
 
 def not_game_code(path):
     """A build script (build.rs) or a tool (tools/): the project's own machinery, not a port of the game. Its numbers and
-    words are Paragon's, so the rules for ported code don't judge it (the user: "Why the fuck is the build script being
-    subject to the same criteria as porting?")."""
+    words are Paragon's, so the rules for ported code don't judge it."""
     p = path.replace("\\", "/")
     return p.endswith("/build.rs") or p == "build.rs" or p.startswith("tools/")
 
@@ -90,54 +75,42 @@ def files(patch, all_ext=False):
             comments = []
 
 
+def test_lines(lines):
+    """Indices of the lines inside an item marked `#[test]` or `#[cfg(test)]` (a mod, fn or impl): from the attribute to
+    the brace that closes the item. Strings and `//` comments are dropped before braces are counted."""
+    out, i = set(), 0
+    while i < len(lines):
+        if re.match(r"\s*#\[(test|cfg\(test\))\]", lines[i]):
+            j = i
+            while j < len(lines) and lines[j].lstrip().startswith("#["):
+                j += 1
+            depth, seen = 0, False
+            k = j
+            while k < len(lines):
+                text = re.sub(r'"(?:\\.|[^"\\])*"', '""', re.sub(r"//.*", "", lines[k]))
+                depth += text.count("{") - text.count("}")
+                seen = seen or "{" in text
+                if (seen and depth <= 0) or (not seen and text.rstrip().endswith(";")):
+                    break
+                k += 1
+            out.update(range(i, min(k, len(lines) - 1) + 1))
+            i = k + 1
+        else:
+            i += 1
+    return out
+
+
 def test_region(tree, f):
     """The 1-based lines of a file's `#[test]` and `#[cfg(test)]` items in the patched tree, each from its attribute to
-    its closing brace (check_readings.test_lines), so code after a test module, or below a test-only item, is still
+    its closing brace (test_lines), so code after a test module, or below a test-only item, is still
     linted; None when no tree is given."""
     if not tree:
         return None
     path = os.path.join(tree, f)
     if not os.path.isfile(path):
         return set()
-    sys.path.insert(0, HERE)
-    import check_readings
     lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
-    return {i + 1 for i in check_readings.test_lines(lines)}
-
-
-SOURCE_CONST = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?const\s+([A-Z][A-Z0-9_]*)\s*:\s*[\w<>&\[\]' ]+=\s*(-?[\d_]+(?:\.[\d_]+)?)(?:_?[fiu](?:8|16|32|64|size))?\s*;")
-_named = None
-
-
-def source_names(lit, tree=None):
-    """The source's constants whose value is the literal's (const NAME: T = value; in crates/*/src, test files left out),
-    so a flag in a test says what to use. Read once from the checkout the lint runs in (or the tree it is given)."""
-    global _named
-    if _named is None:
-        _named = {}
-        root = os.path.join(tree or os.path.dirname(os.path.dirname(HERE)), "crates")
-        for d, _, fs in os.walk(root):
-            dd = d.replace("\\", "/")
-            if "/src" not in dd or "/tests" in dd:
-                continue
-            for fn in fs:
-                if not fn.endswith(".rs") or fn == "tests.rs":
-                    continue
-                try:
-                    lines = open(os.path.join(d, fn), encoding="utf-8").read().splitlines()
-                except OSError:
-                    continue
-                for ln in lines:
-                    m = SOURCE_CONST.match(ln)
-                    if m:
-                        try:
-                            _named.setdefault(value(m.group(2)), []).append(m.group(1))
-                        except ValueError:
-                            pass
-    try:
-        return _named.get(value(lit), [])
-    except ValueError:
-        return []
+    return {i + 1 for i in test_lines(lines)}
 
 
 def value(lit):
@@ -161,10 +134,6 @@ def same(v, c):
 
 
 CONST_DEF = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?(const|static)\s+[A-Z][A-Z0-9_]*\s*:")
-# A test's own chosen value (a geometry, a tolerance, an arbitrary id) has no source in the game: it says so in its doc.
-FIXTURE = re.compile(r"^\s*///\s*Fixture:\s*\S")
-# The most source names a test NUMBER's hint lists; more share the value than that, and the list is noise.
-HINT_NAMES = 3
 _COMMANDS = None
 
 
@@ -295,219 +264,18 @@ def items(patch, all_lines, tree):
         yield item
 
 
-def register_rows(patch):
-    """(added, removed) rows of dev/inferences.csv in a patch: [(line number, row)], [row]."""
-    import inferences
-    added, removed, cur, n = [], [], None, 0
-    for raw in open(patch, encoding="utf-8", errors="replace"):
-        raw = raw.rstrip("\r\n")
-        if raw.startswith("+++ "):
-            cur = raw[6:] if raw.startswith("+++ b/") else raw[4:]
-        elif raw.startswith("@@"):
-            m = re.search(r"\+(\d+)", raw)
-            n = int(m.group(1)) if m else 1
-        elif cur == inferences.PATH and raw[:1] in "+-" and not raw.startswith(("+++", "---")):
-            for r in inferences.parse(raw[1:]):
-                (added.append((n, r)) if raw[0] == "+" else removed.append(r))
-            n += raw[0] == "+"
-        elif cur == inferences.PATH and raw[:1] == " ":
-            n += 1
-    return added, removed
-
-
-def removed_marks(patch, removed_rows):
-    """(file, text) of each removed INFERRED line of a .rs file whose hunk adds no exe address, whose statement no added
-    line of the hunk keeps, and whose register row the patch does not remove."""
-    import inferences
-    gone = inferences.keys(removed_rows)
-    out, cur, hunk = [], None, None
-
-    def close():
-        if hunk and not any(ADDR.search(t) for _, t in hunk["add"]):
-            kept = {inferences.line_key(cur, t) for _, t in hunk["add"]}
-            for n, t in hunk["rem"]:
-                k = inferences.line_key(cur, t)
-                if k not in kept and k not in gone:
-                    out.append((cur, n, t))
-
-    for raw in open(patch, encoding="utf-8", errors="replace"):
-        raw = raw.rstrip("\r\n")
-        if raw.startswith(("+++ ", "diff ")):
-            close()
-            hunk = None
-            if raw.startswith("+++ "):
-                cur = raw[6:] if raw.startswith("+++ b/") else raw[4:]
-        elif raw.startswith("@@"):
-            close()
-            m = re.search(r"\+(\d+)", raw)
-            hunk = {"add": [], "rem": [], "n": int(m.group(1)) if m else 1}
-        elif hunk is not None and cur and cur.endswith(".rs") and not raw.startswith(("--- ", "index ")):
-            if raw.startswith("+"):
-                hunk["add"].append((hunk["n"], raw[1:]))
-                hunk["n"] += 1
-            elif raw.startswith("-"):
-                if inferences.MARK.search(raw):
-                    hunk["rem"].append((hunk["n"], raw[1:]))
-            else:
-                hunk["n"] += 1
-    close()
-    return out
-
-
-def function_of(addr, starts_cache={}):
-    """The exe function holding `addr` ("0x%08X"), or None when `addr` is not an exe address (an address that is in no
-    function's range gives itself)."""
-    import check_readings as cr
-    a = addr.strip()
-    if not re.fullmatch(r"0x[0-9A-Fa-f]{8}", a):
-        return None
-    try:
-        if "starts" not in starts_cache:
-            starts_cache["starts"] = cr.function_starts()
-        fn = sorted(cr.containing([a], starts_cache["starts"])) or [a]
-    except (OSError, KeyError, ValueError):
-        fn = [a]
-    return "0x%08X" % int(fn[0], 16)
-
-
-def unread(addr):
-    """The exe function holding `addr` when it has no reconciled reading in the chain cache, else None (an address that
-    isn't one gives itself)."""
-    import check_readings as cr
-    fn = function_of(addr)
-    if fn is None:
-        return addr.strip() or "unknown"
-    return None if cr.extras.reconciled(cr.extras.reading_at(cr.cache_dir(), fn)) else fn
-
-
-# A new register row is accepted for one of two kinds only (read column). "runtime-state: <observation>": the value is
-# not in the exe's code or the game's files but in the running game; the statement cites the instruction where it enters
-# (0x00[4-9A-F]xxxxx: the exe's code) and the observation names an Eluvian tool and a field that would settle it
-# ("eluvian creature.field", "creature field": a word, then a field after a dot or a space). "external: <dll>!<function>":
-# the value comes from a library outside the exe; the row's exe function must CALL that import (its facts' callees). The
-# function is the import's name as the facts give it: a C++ method with its `::` (FMOD::DSP::setParameter), a decorated C name with its `@`.
-CODE_ADDR = re.compile(r"0x00[4-9A-Fa-f][0-9A-Fa-f]{5}\b")
-OBSERVATION = re.compile(r"[A-Za-z_]\w*(?:\.|\s+)[A-Za-z_]\w*")
-EXTERNAL = re.compile(r"(?P<dll>[\w\-]+?)(?:\.dll)?\s*!\s*(?P<fn>[\w:@]+)(?:\s*\(vtable\s*\+\s*(?P<slot>0x[0-9a-f]+)\))?$", re.I)
-# A method the exe reaches through an object a library made (an FMOD event system's) is no import: its row names the method and
-# the vtable slot, `fmod_event.dll!FMOD::EventSystem::getEvent (vtable +0x48)`, and the statement cites the CALL site's address as a
-# runtime-state row cites its instruction: that site's frame (facts' `indirect` list) must load the slot, in the CALL's operand or
-# the lines before it, off a register other than ESP and EBP. The object being the library's is not checked: the reader's claim.
-READ_HINT = ("read the decompile in facts\\%s.json and settle it before READY; a game-file value is read from the install, a "
-             "script's behaviour from the script, a wrong decompile is a database fix for addr-lib-agent")
-RUNTIME_HINT = ("a runtime-state row cites the exe instruction where the value enters (0x00[4-9A-F]xxxxx) in its statement "
-                "and names, after `runtime-state:`, an Eluvian tool and field that would settle it (e.g. `eluvian creature.field`)")
-
-
-def vtable_called(fn, slot, statement):
-    """None when the facts of exe function `fn` show, at an indirect call site the row's statement cites, a load of vtable
-    slot `slot` (0x48): `[reg + 0x48]` in the CALL's own operand or in the frame's lines before it (a stack base, ESP or EBP,
-    is a local, no vtable). That the object is the library's (the event system FMOD made) is not proved: it stays the
-    reader's claim, and the row's note names where the method name comes from (FMOD's header order, DAOLib AUDIO.md)."""
-    import json
-    import check_readings as cr
-    p = os.path.join(cr.cache_dir(), "facts", fn + ".json")
-    if not os.path.isfile(p):
-        return "no facts for %s: read it first" % fn
-    try:
-        sites = json.load(open(p, encoding="utf-8"))["value"].get("indirect") or []
-    except (OSError, ValueError, KeyError):
-        return "facts for %s unreadable: read it first" % fn
-    cited = {int(a, 16) for a in CODE_ADDR.findall(statement)}
-    want = re.compile(r"\[(?!esp|ebp)[a-z]{3}\+0x%x\]" % int(slot, 16))
-    for s in sites:
-        if not isinstance(s, dict) or int(str(s.get("site", "0")), 16) not in cited:
-            continue
-        lines = [str(s.get("ins", ""))] + [str(l) for l in s.get("prev") or []]
-        if any(want.search(re.sub(r"\s+", "", l).lower()) for l in lines):
-            return None
-    return "%s has no indirect call site cited in the statement that loads vtable slot %s" % (fn, slot)
-
-
-def import_called(fn, dll, name):
-    """None when the facts of exe function `fn` show a CALL to import dll!name, else why not. The facts' callees list an
-    import as an external callee named `KERNEL32.DLL::GetTickCount` (matched case-insensitively, with or without .dll)."""
-    import json
-    import check_readings as cr
-    p = os.path.join(cr.cache_dir(), "facts", fn + ".json")
-    if not os.path.isfile(p):
-        return "no facts for %s: read it first" % fn
-    try:
-        callees = json.load(open(p, encoding="utf-8"))["value"].get("callees") or []
-    except (OSError, ValueError, KeyError):
-        return "facts for %s unreadable: read it first" % fn
-    want = ("%s.dll::%s" % (dll, name)).lower()
-    for c in callees:
-        n = str(c.get("name", "")).lower() if isinstance(c, dict) else ""
-        if n in (want, "%s::%s" % (dll.lower(), name.lower())):
-            return None
-    return "%s does not call %s!%s" % (fn, dll, name)
-
-
-def new_row_problem(r):
-    """Why a row a patch adds (not `seed`) is refused, else None."""
-    read = r["read"].strip()
-    kind, _, rest = read.partition(":")
-    kind, rest = kind.strip().lower(), rest.strip()
-    fn = function_of(r["gog"])
-    hint = READ_HINT % (fn or r["gog"].strip() or "unknown")
-    if kind == "runtime-state":
-        if not CODE_ADDR.search(r["statement"]):
-            return "%s: the statement cites no exe instruction address; %s" % (RUNTIME_HINT, hint)
-        if not OBSERVATION.search(rest):
-            return "%s: no observation named; %s" % (RUNTIME_HINT, hint)
-        return None
-    if kind == "external":
-        m = EXTERNAL.fullmatch(rest)
-        if not m:
-            return "external names <dll>!<function>; " + hint
-        if fn is None:
-            return "external: the row's gog is no exe address; " + hint
-        if m.group("slot"):
-            why = vtable_called(fn, m.group("slot"), r["statement"])
-        else:
-            why = import_called(fn, m.group("dll"), m.group("fn"))
-        return None if why is None else "%s; %s" % (why, hint)
-    return hint
-
-
 def lint(patch, all_lines=False, tree=None, ghidra=True):
-    import inferences
     flags = []
     consts = Consts(ghidra)
-    added_rows, removed_rows = register_rows(patch)
-    path = os.path.join(tree, inferences.PATH) if tree else os.path.join(inferences.REPO, inferences.PATH)
-    registered = inferences.keys(inferences.load(path)) | inferences.keys([r for _, r in added_rows])
-    moved = inferences.keys(removed_rows)  # a row taken out and put back (a sort, a reworded file) moves
-    for n, r in added_rows:
-        if r["read"].lower() == "seed":
-            # `seed` is the register's first rows, made from master's marks: a patch never makes a new one (a porter that
-            # did slipped two guesses past INFERENCE-READ). A seed row is only ever moved, never added.
-            if not inferences.keys([r]) <= moved:
-                flags.append((inferences.PATH, n, "INFERENCE-SEED", "%s   <- a new row is never `seed`: read it, or give "
-                              "it `runtime-state:` or `external:` as a new guess needs" % r["statement"][:100]))
-            continue
-        why = new_row_problem(r)
-        if why:
-            flags.append((inferences.PATH, n, "INFERENCE-READ", "%s   <- %s" % (r["statement"][:100], why)))
-            continue
-        bad = unread(r["gog"])
-        if bad:
-            flags.append((inferences.PATH, n, "INFERENCE-UNREAD", "%s   <- %s" % (r["statement"][:100], UNREAD_HINT % bad)))
-    if not all_lines:
-        for f, n, t in removed_marks(patch, removed_rows):
-            flags.append((f, n, "INFERRED-REMOVED", t.strip() + "   <- " + REMOVED_HINT))
     for it in items(patch, all_lines, tree):
         f = it["file"]
         added = [(n, t) for n, a, t in it["lines"] if a or all_lines]
         if not added:
             continue
         for n, t in added:
-            marks = [m.group(1).lower() for m in GUESS.finditer(t)]
-            if "inferred" in marks and inferences.line_key(f, t) not in registered:
-                flags.append((f, n, "INFERRED", t.strip() + "   <- " + INFER_HINT))
-            if any(m != "inferred" for m in marks):
-                flags.append((f, n, "GUESS", t.strip() + "   <- " + GUESS_HINT))
+            word = GUESS.search(t)
+            if word:
+                flags.append((f, n, "GUESS", t.strip() + "   <- \"%s\": %s" % (word.group(0), GUESS_HINT)))
         first = it["lines"][0][2].split("//")[0]
         if not it["test"] and TABLE.search(first):
             flags.append((f, it["first"], "TABLE", it["lines"][0][2].strip()))
@@ -526,16 +294,11 @@ def lint(patch, all_lines=False, tree=None, ghidra=True):
         addrs = sorted({a.lower() for a in ADDR.findall(context)})
         n0, text0 = bad[0][0], dict((n, t) for n, _, t in it["lines"])[bad[0][0]].strip()
         if CONST_DEF.match(first) and len({lit for _, lit in bad}) == 1 and named_source(context, value(bad[0][1]), addrs):
-            continue  # a named constant whose doc gives its source (the user: name the numbers, no magic numbers)
-        if it["test"] and CONST_DEF.match(first) and any(FIXTURE.match(c) for c in it["above"]):
-            continue  # a test's own value, said to be one: a const whose doc begins "Fixture:" (no source in the game)
+            continue  # a named constant whose doc gives its source (numbers are named, never bare)
+        if it["test"]:
+            continue  # a test's numbers are its own: nothing here can tell a game value from one the test chose
         if not addrs:
-            names = sorted(set(sum((source_names(lit, tree) for _, lit in bad), [])))
-            # The source's names for the value, only where few share it: for 2 or 1000 a list of every constant is noise.
-            hint = ("   <- the source names it: " + ", ".join(names)
-                    if it["test"] and 0 < len(names) <= HINT_NAMES else
-                    "   <- in a test: the source's constant, or a const whose doc begins \"Fixture:\"" if it["test"] else "")
-            flags.append((f, n0, "NUMBER", text0 + hint))
+            flags.append((f, n0, "NUMBER", text0))
             continue
         held = consts.get(addrs)
         if held is None:

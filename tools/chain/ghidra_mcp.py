@@ -1,11 +1,11 @@
 """A minimal client for the ghidra-dao MCP server (streamable HTTP at 127.0.0.1:8090/mcp), and the exe's facts read
 through it, cached by address.
 
-Used by chain.py and lint.py to get facts deterministically (a function's code, callees, callers, branches, indirect
+Used by packet.py and lint.py to get facts deterministically (a function's code, callees, callers, branches, indirect
 sites, constants), so no agent decides what exists. Read-only: eval_python here only reads the program.
 
 The cache is the exe's, not a run's: $CHAIN_CACHE, else %LOCALAPPDATA%/paragon-chain (facts/, funcs/, consts/,
-slots/; answers/ is chain.py's). Delete it, or bump FACTS_VERSION, when the Ghidra database is rebuilt in a way that
+slots/; port/ is port.py's records). Delete it, or bump FACTS_VERSION, when the Ghidra database is rebuilt in a way that
 changes what is read (names are re-read with the facts)."""
 import json
 import os

@@ -11,13 +11,11 @@ machine's install and skip where there is none (PARAGON_GAME names another).
 #>
 param([switch] $Check, [switch] $Lint)
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'env.ps1')
 
 function Invoke-Step([string] $Name, [string[]] $CargoArgs) {
     Write-Host "== $Name" -ForegroundColor Cyan
-    # --target-dir after the subcommand (env.ps1 says why); cargo fmt has no target.
-    if ($TargetDirArgs.Count -and $CargoArgs[0] -ne 'fmt') { & cargo $CargoArgs[0] @TargetDirArgs @($CargoArgs | Select-Object -Skip 1) }
-    else { & cargo @CargoArgs }
+    # Cargo through build.ps1, as every build goes (a child process: its `exit` is the step's result).
+    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build.ps1') @CargoArgs
     if ($LASTEXITCODE -ne 0) { throw "$Name failed" }
 }
 
