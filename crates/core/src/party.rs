@@ -2048,7 +2048,7 @@ impl Functions<'_> {
                 // The free-cell cleanup is `SlotLocation`'s `NearestFree` (CALL 0x0073E7F0 at 0x00760703, in `WouldBeLocation`).
                 let ground = |spot: [f32; 3], toward: [f32; 3]| data?.free_formation_spot(spot, toward); // CALL 0x0073E7F0 at 0x00760703
                 // CALL 0x00632640 at 0x00632BCD, which calls `PartyFollow::WouldBeLocation` (CALL 0x00760810 at 0x00632691).
-                let spot = crate::party::follow::get_follower_would_be_location(self.world, o, leader, Some(&ground));
+                let spot = crate::party::follow::get_follower_would_be_location(self.world, o, leader, Some(&ground)); // CALL 0x00632BB0 at 0x006666D5, 0x00632640 at 0x00632BCD, 0x00760810 at 0x00632691, 0x0073E370 at 0x0076092B
                 // The location is the controlled creature's area and orientation vector (+0x254, +0x130: `MOVAPS` at 0x00666725,
                 // 0x0066672C) at the spot; where the exe answered false, the default `CScriptLocation` (0x007ABD00, 0x006666F6).
                 let l = match (self.world.get(leader), spot) {
