@@ -4,8 +4,8 @@ use super::queue::queue_index;
 use super::{
     ATTACK, CLEARED, COMMAND, CommandData, DEATHBLOW, EQUIP_ITEM, FLAG_DEACTIVATE, FLAG_RUN, FLY, INTERACT,
     JUMP_TO_LOCATION, JUMP_TO_OBJECT, LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS,
-    PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SWITCH_WEAPON_SETS, TURN, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT,
-    WAIT, facing_from, mirror_facing, put,
+    PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SWITCH_WEAPON_SETS, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT, WAIT,
+    facing_from, mirror_facing, put,
 };
 use crate::vm::commands::{
     ADD_COMMAND, CLEAR_ALL_COMMANDS, CLEAR_CURRENT_COMMAND, COMMAND_ATTACK, COMMAND_DEATH_BLOW, COMMAND_EQUIP_ITEM,
@@ -497,11 +497,7 @@ impl Functions<'_> {
             }
             COMMAND_TURN => {
                 let facing = m.pop_float()?;
-                let v = self.keep_command(CommandData {
-                    kind: TURN,
-                    floats: vec![facing],
-                    ..CommandData::default()
-                });
+                let v = self.keep_command(super::command_turn(facing));
                 m.push(v);
             }
             // CommandUseAbility 0x006701B0: handler (DAOLib dev/script_commands)

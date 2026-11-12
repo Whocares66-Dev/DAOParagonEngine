@@ -76,12 +76,7 @@ pub fn command_from_saved(c: &SavedCommand, area: u32, facing: f32) -> CommandDa
             out.floats.clear();
         }
         // Vector 0 the direction (0x0066E9D0).
-        TURN => {
-            out.floats = d
-                .vectors
-                .first()
-                .map_or_else(Vec::new, |v| vec![facing_of_direction(*v)]);
-        }
+        TURN => out.vectors = d.vectors.clone(),
         // Int 2 the forced result, object 0 the target (0x0066E710).
         ATTACK => out.ints = vec![int(2)],
         // Int 0 the ability, object 0 the target, vector 0 the point, float 0 the conjure time, string 0 the item.
@@ -164,10 +159,7 @@ pub fn saved_from_command(c: &CommandData) -> SavedCommand {
             d.bools = vec![0, 0, 0, 0, i32::from(int(2) != 0)];
             d.floats.clear();
         }
-        TURN => {
-            d.vectors = c.floats.first().map(|f| direction(*f)).into_iter().collect();
-            d.floats.clear();
-        }
+        TURN => d.vectors = c.vectors.clone(),
         ATTACK => d.ints = vec![0, 0, int(0)],
         USE_ABILITY => {
             d.ints = vec![int(0)];
@@ -562,11 +554,7 @@ mod tests {
     #[test]
     fn the_other_constructors_come_back_as_they_went() {
         for c in [
-            CommandData {
-                kind: TURN,
-                floats: vec![120.0],
-                ..CommandData::default()
-            },
+            paragon_core::command_turn(120.0),
             CommandData {
                 kind: ATTACK,
                 ints: vec![2],

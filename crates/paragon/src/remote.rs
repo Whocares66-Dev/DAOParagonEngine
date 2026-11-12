@@ -793,11 +793,7 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             ],
             ..CommandData::default()
         },
-        "turn" => CommandData {
-            kind: paragon_core::TURN,
-            floats: vec![num("facing").unwrap_or(0.0) as f32],
-            ..CommandData::default()
-        },
+        "turn" => paragon_core::command_turn(num("facing").unwrap_or(0.0) as f32),
         "play" => CommandData {
             kind: paragon_core::PLAY_ANIMATION,
             ints: vec![

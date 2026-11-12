@@ -354,11 +354,7 @@ pub(crate) fn drive_leader(
                     .get(object.0)
                     .is_some_and(|o| o.current.is_none() && o.commands.is_empty());
                 if idle {
-                    let command = paragon_core::CommandData {
-                        kind: paragon_core::TURN,
-                        floats: vec![paragon_core::mirror_facing(camera)],
-                        ..paragon_core::CommandData::default()
-                    };
+                    let command = paragon_core::command_turn(paragon_core::mirror_facing(camera));
                     // Override -1: commands.gda's row 41 (Turn), read through the install's data (QueueCommand 0x0073CD10).
                     let data = install
                         .as_ref()

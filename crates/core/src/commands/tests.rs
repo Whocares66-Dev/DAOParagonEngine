@@ -1638,3 +1638,116 @@ fn move_to_location_end_0x00746d60_only_clears_a_party_members_mark() {
     assert!(o.active && !o.deactivating);
     assert_eq!(o.commands.len(), 1);
 }
+
+/// Whether two vectors agree within a float's rounding of sin and cos.
+fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+    a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6)
+}
+
+/// `ScriptCommand::COMMANDTURN` (0x0066E9D0) pops one float and pushes one command handle (0x0066EA10, 0x0066EADA).
+#[test]
+fn command_turn_0x0066e9d0_pops_a_float_and_pushes_a_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let out = call(&mut w, c, crate::vm::commands::COMMAND_TURN, &[F(30.0)]);
+    assert_eq!(out.len(), 1);
+    assert!(matches!(out[0], Value::Engine(Engine { kind: COMMAND, .. })));
+}
+
+/// Its type is 41 (`Command::SetType(0x29)` at 0x0066EAC5), as GetCommandType reads it.
+#[test]
+fn command_turn_0x0066e9d0_is_of_type_turn() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let turn = call(&mut w, c, crate::vm::commands::COMMAND_TURN, &[F(30.0)]).remove(0);
+    assert_eq!(command(&w, &turn).kind, TURN);
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_TYPE, &[turn]),
+        [I(TURN)]
+    );
+}
+
+/// +0xC zeroed (0x0066EACA): not static.
+#[test]
+fn command_turn_0x0066e9d0_is_not_static() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let turn = call(&mut w, c, crate::vm::commands::COMMAND_TURN, &[F(30.0)]).remove(0);
+    assert!(!command(&w, &turn).is_static);
+    assert!(!command_turn(30.0).is_static);
+}
+
+/// Vector 0 is FromAngle(a) (0x004EAE30, (-sin a, cos a, 0)) with its y times -1 (0x0066EAA3): (-sin a, -cos a, 0), so 0
+/// points along -y and 90 along -x.
+#[test]
+fn command_turn_0x0066e9d0_keeps_the_script_facings_direction_in_vector_0() {
+    assert_eq!(command_turn(0.0).vectors.len(), 1);
+    assert!(near(command_turn(0.0).vectors[0], [0.0, -1.0, 0.0]));
+    assert!(near(command_turn(90.0).vectors[0], [-1.0, 0.0, 0.0]));
+    assert!(near(command_turn(-90.0).vectors[0], [1.0, 0.0, 0.0]));
+    assert!(near(command_turn(180.0).vectors[0], [0.0, 1.0, 0.0]));
+    let v = command_turn(30.0).vectors[0];
+    assert!(near(v, [-0.5, -(0.75f32).sqrt(), 0.0]));
+    // The y is FromAngle's times the scale at 0x00AF0E48.
+    let [fx, fy] = crate::drive::from_angle(30.0);
+    assert_eq!([v[0], v[1]], [fx, fy * COMMAND_TURN_Y_SCALE]);
+    // The script command's is the same.
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let turn = call(&mut w, c, crate::vm::commands::COMMAND_TURN, &[F(30.0)]).remove(0);
+    assert_eq!(command(&w, &turn).vectors, [v]);
+}
+
+/// Nothing but vector 0 is set on the fresh data (0x00A59E10 zeroes every array), so GetCommandFloat(turn, 0) is 0.0
+/// (`CDataArrays::GetFloat` 0x00A5A250 answers FLDZ past the list).
+#[test]
+fn command_turn_0x0066e9d0_keeps_no_other_datum() {
+    let t = command_turn(30.0);
+    assert!(t.floats.is_empty() && t.ints.is_empty() && t.objects.is_empty() && t.strings.is_empty());
+    assert!(t.flags.is_empty() && t.location.is_none() && t.locations.is_empty());
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let turn = call(&mut w, c, crate::vm::commands::COMMAND_TURN, &[F(30.0)]).remove(0);
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_FLOAT, &[turn, I(0)]),
+        [F(0.0)]
+    );
+}
+
+/// The turn carried out goes to vector 0's engine angle, atan2(-x, y) (`Vector::ToAngle` 0x004EE570): 180 minus the script
+/// facing, wrapped into -180..180.
+#[test]
+fn command_turn_0x0066e9d0_turns_to_180_minus_the_script_facing() {
+    for (script, engine) in [
+        (0.0f32, 180.0f32),
+        (30.0, 150.0),
+        (90.0, 90.0),
+        (-90.0, -90.0),
+        (180.0, 0.0),
+    ] {
+        let got = crate::carry_out::turn_to(&command_turn(script)).to_degrees();
+        let off = (got - engine).rem_euclid(360.0);
+        assert!(off < 1e-3 || off > 360.0 - 1e-3, "{script}: {got} for {engine}");
+        assert!((-180.0..=180.0).contains(&got), "{script}: {got}");
+    }
+}
+
+/// The facing goes through sin and cos as given (0x004EAE57 FSINCOS): an angle past a full circle points the same way.
+#[test]
+fn command_turn_0x0066e9d0_takes_any_angle_by_its_direction() {
+    assert!(near(command_turn(390.0).vectors[0], command_turn(30.0).vectors[0]));
+    assert!(near(command_turn(-330.0).vectors[0], command_turn(30.0).vectors[0]));
+}
+
+/// The command added to a queue keeps its vector: AddCommand copies the command, and the carried-out turn reads it there.
+#[test]
+fn command_turn_0x0066e9d0_keeps_its_direction_through_add_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let turn = call(&mut w, c, crate::vm::commands::COMMAND_TURN, &[F(30.0)]).remove(0);
+    add(&mut w, c, &turn);
+    let o = w.get(c).unwrap();
+    let queued = o.current.as_ref().or(o.commands.front()).unwrap();
+    assert_eq!(queued.kind, TURN);
+    assert_eq!(queued.vectors, command_turn(30.0).vectors);
+}

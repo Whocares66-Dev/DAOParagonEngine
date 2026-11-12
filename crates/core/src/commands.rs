@@ -229,6 +229,26 @@ pub struct CommandData {
     /// PLAYER_COMMAND_ADDED, `GetCommandIsPlayerIssued` reads it, the hold position spares it, and a save keeps it (field
     /// 0x4156, read at 0x00744E6C). Not a move's data flag 6 ([`FLAG_PLAYER`]), which the click sets from its own argument.
     pub player_issued: bool,
+    /// The data's vectors (`CDataArrays::SetVector` 0x00A5A9B0), where a constructor keeps one apart from its location: a
+    /// turn's direction ([`command_turn`]).
+    pub vectors: Vec<[f32; 3]>,
+}
+
+/// What `ScriptCommand::COMMANDTURN` (0x0066E9D0) multiplies the direction's y by (`FMUL double ptr [0x00AF0E48]` at
+/// 0x0066EAA3): the script facing's mirror of the engine's `Vector3::FromAngle`.
+pub const COMMAND_TURN_Y_SCALE: f32 = -1.0;
+
+/// `ScriptCommand::COMMANDTURN` (0x0066E9D0): CommandTurn(fFacing)'s command, type 41 (`Command::SetType(0x29)` at
+/// 0x0066EAC5), not static (+0xC zeroed at 0x0066EACA), its one datum vector 0, the script facing's direction:
+/// `Vector3::FromAngle(fFacing)` (0x004EAE30, (-sin a, cos a, 0)) with its y times -1 (0x0066EAA3), so (-sin a, -cos a, 0).
+/// No float is kept: GetCommandFloat of it answers 0.
+pub fn command_turn(facing: f32) -> CommandData {
+    let [x, y] = crate::drive::from_angle(facing);
+    CommandData {
+        kind: TURN,
+        vectors: vec![[x, y * COMMAND_TURN_Y_SCALE, 0.0]],
+        ..CommandData::default()
+    }
 }
 
 /// A facing as the exe reads one back from a location's orientation (`GetFacingFromLocation`,

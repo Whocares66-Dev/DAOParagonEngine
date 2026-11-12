@@ -538,10 +538,11 @@ pub fn move_start_at(command: &CommandData, now: f32) -> Option<f32> {
     (command.kind == MOVE_TO_LOCATION && delay > 0).then(|| now + delay as f32 / 1000.0)
 }
 
-/// A turn to a facing: CommandTurn's angle is a script facing (0x0066E9D0 builds (-sin a, -cos a)), the walker's the engine's, in
-/// radians.
+/// A turn to a facing: the engine angle, in radians, of CommandTurn's vector 0 (0x0066E9D0 builds (-sin a, -cos a) of the
+/// script facing, [`crate::commands::command_turn`]), as `Vector::ToAngle` (0x004EE570) reads it, atan2(-x, y).
 pub fn turn_to(command: &CommandData) -> f32 {
-    crate::mirror_facing(command.floats.first().copied().unwrap_or(0.0)).to_radians()
+    let [x, y, _] = command.vectors.first().copied().unwrap_or_default();
+    (-x).atan2(y)
 }
 
 /// When a Wait ends, or None for a command not carried out here.
