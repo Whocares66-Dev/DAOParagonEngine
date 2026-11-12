@@ -96,17 +96,30 @@ DATA_TABLES = {
 }
 
 
-def stubs():
-    """The entry points that count as read with no reading of their own:
-    - those the address library names `Stub::` (a constant and RET: `ReturnFalse`, `ReturnZeroFloat`, ...). chain.py
-      stops these names as library plumbing and never reads them; their whole body is the stored facts' few instructions;
-    - the file-format readers DAOLib core does (`rules.daolib_owned`, chain.py's `daolib-prefix` stop): DAOLib's reading
-      stands in for them. Other stops (library plumbing, stop names) are not citable this way."""
+def named_functions(keep):
+    """address -> name of the address library's functions whose name `keep` accepts."""
     path = os.environ.get("ADDRLIB_CSV", r"C:\project\DAOAddressLibrary\data\addresses.csv")
     with open(path, encoding="utf-8") as f:
-        return {int(r["gog-1.05"], 16) for r in csv.DictReader(f)
-                if r["kind"] == "function" and r.get("gog-1.05")
-                and ((r.get("name") or "").startswith("Stub::") or rules.daolib_owned(r.get("name")))}
+        return {int(r["gog-1.05"], 16): r.get("name") or "" for r in csv.DictReader(f)
+                if r["kind"] == "function" and r.get("gog-1.05") and keep(r.get("name") or "")}
+
+
+def stubs():
+    """The entry points the address library names `Stub::` (a constant and RET: `ReturnFalse`, `ReturnZeroFloat`, ...).
+    chain.py stops these names as library plumbing and never reads them; their whole body is the stored facts' few
+    instructions, so they count as read."""
+    return set(named_functions(lambda n: n.startswith("Stub::")))
+
+
+def daolib_mentions(repo, head, addr):
+    """Whether DAOLib's dev/ notes or core source at the commit native/daolib.rev pins name the address: the reading
+    that stands in for a DAOLib-owned reader (chain.py stops those unread, `daolib-prefix`). DAOLIB_REPO is the clone."""
+    pin = git(repo, "show", "%s:native/daolib.rev" % head).strip()
+    daolib = os.environ.get("DAOLIB_REPO", r"C:\project\DAOLib")
+    pattern = r"0x0*%x\b" % addr
+    r = subprocess.run(["git", "-C", daolib, "grep", "-q", "-i", "-E", pattern, pin, "--", "dev", "src"],
+                       capture_output=True, text=True)
+    return r.returncode == 0
 
 
 _STUBS = None
@@ -301,6 +314,10 @@ def main():
         cited |= addrs_in(text)
     new = sorted(containing(cited, starts))  # every function a commit writes about, new to the code or not
     missing = [a for a in new if not ok_at(a)]
+    # A file-format reader DAOLib does counts as read where DAOLib names it; else the ownership rule's way: ask lib-agent.
+    owned = named_functions(rules.daolib_owned)
+    no_daolib = [a for a in missing if int(a, 16) in owned and not daolib_mentions(repo, head, int(a, 16))]
+    missing = [a for a in missing if int(a, 16) not in owned or a in no_daolib]
     try:
         sites = call_site_misses(repo, base, head, starts)
     except RaFailure as e:
@@ -312,7 +329,11 @@ def main():
         with open(out, "w", encoding="utf-8") as f:
             f.write("\n".join(missing + sites) + ("\n" if missing or sites else ""))
     for a in missing[:40]:
-        print("  NO RECONCILED READING", a)
+        if a in no_daolib:
+            print("  NO DAOLIB READING %s %s: DAOLib's dev/ and core source at the pinned commit don't name it; ask lib-agent "
+                  "for its reading with a dev/ note" % (a, owned[int(a, 16)]))
+        else:
+            print("  NO RECONCILED READING", a)
     for s in sites[:40]:
         print(" ", s)
     sys.exit(1 if missing or sites else 0)

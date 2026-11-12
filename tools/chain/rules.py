@@ -11,16 +11,20 @@ import re
 
 # ---------------------------------------------------------------- scope by name (configurable lists, all here)
 
-# Names DAOLib core does (file-format readers): the node is done at once with verdict `daolib`, no agent.
-DAOLIB_PREFIXES = ("Gff4::", "LocString::", "ECString::", "Resource", "ERF", "GFF", "TalkTable::", "TwoDA::")
+# The classes of the file-format readers DAOLib core does: the node is done at once with verdict `daolib`, no agent, and a
+# citation of one counts as read where DAOLib names it (check_readings.py). Whole class names: a bare `Resource` matched
+# any name with those letters first. `Resources::` is the resource manager, whose search order DAOLib's core reads.
+DAOLIB_PREFIXES = ("Gff4::", "LocString::", "Resource::", "Resources::", "ResourceArray::", "ResourceHandle::",
+                   "TalkTable::", "TwoDA::")
 
 
 def daolib_owned(name):
     """Whether the function is a file-format reader DAOLib core does: chain.py stops it unread (`daolib-prefix`), and
-    check_readings.py lets it be cited without a reading, DAOLib's reading standing in for it. The one rule for both."""
+    check_readings.py lets it be cited without a reading of its own where DAOLib's dev/ notes or core source name its
+    address at the pinned commit. The one name rule for both."""
     return bool(name) and name.startswith(DAOLIB_PREFIXES)
 # Names the chain does not descend into, like the stop-list's subsystems (regexes on the function's name).
-STOP_NAMES = (r"^Online", r"(?i)telemetry", r"^Multithreading::")
+STOP_NAMES = (r"^Online", r"(?i)telemetry", r"^Multithreading::", r"^ECString::")  # ECString: the engine's string class
 # Maths routines: stopped as library, with the note naming glam's stand-in, unless one reads game data or a tuning
 # constant (an absolute memory address in a non-flow instruction) or calls outside the library and maths.
 MATHS_NAME = r"^(Quaternion|Matrix|Vector)\d*::"

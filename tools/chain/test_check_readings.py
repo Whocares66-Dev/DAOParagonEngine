@@ -98,17 +98,43 @@ class CheckReadings(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(lines, ["0x00600000"])
 
-    def test_a_function_daolib_reads_is_citable_without_readings(self):
-        # LocString::EnsureResolved is a reader chain.py stops as daolib-prefix (rules.daolib_owned): it counts as read.
-        # A library-plumbing name chain.py also stops unread does not.
+    def daolib(self, note):
+        """A DAOLib clone whose one commit has dev/NOTE.md, pinned by the repo's native/daolib.rev."""
+        d = os.path.join(self.tmp.name, "daolib")
+        write(os.path.join(d, "dev", "NOTE.md"), note)
+        run = lambda *a: subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                                        capture_output=True, text=True, check=True).stdout.strip()
+        run("init", "-q")
+        run("add", "-A")
+        run("commit", "-q", "-m", "note")
+        write(os.path.join(self.repo, "native", "daolib.rev"), run("rev-parse", "HEAD") + "\n")
+        os.environ["DAOLIB_REPO"] = d
+        self.addCleanup(os.environ.pop, "DAOLIB_REPO", None)
+
+    def test_a_reader_daolib_reads_is_citable_without_a_reading_of_its_own(self):
+        # LocString::EnsureResolved is a reader chain.py stops as daolib-prefix (rules.daolib_owned): it counts as read
+        # where DAOLib names it at the pinned commit. A daolib-prefixed reader DAOLib doesn't name is refused, and so is
+        # a library-plumbing name chain.py also stops unread.
         write(self.csv, "kind,gog-1.05,name\nfunction,0x00500000,AddItem\nfunction,0x004D1E90,LocString::EnsureResolved\n"
-                        "function,0x004D2000,Other\nfunction,0x00600000,MemoryAllocator::Alloc\nfunction,0x00700000,End\n")
+                        "function,0x004D2000,LocString::GetText\nfunction,0x004D3000,Other\n"
+                        "function,0x00600000,MemoryAllocator::Alloc\nfunction,0x00700000,End\n")
+        self.daolib("LocString::EnsureResolved (0x004D1E90) resolves the string from the talk table.\n")
         write(self.lib, PORTED + "/// Resolved by LocString::EnsureResolved (0x004D1E90).\npub const TEXT: bool = false;\n")
         rc, lines, _ = self.run_check()
         self.assertEqual((rc, lines), (0, []))
+        write(self.lib, PORTED + "/// LocString::GetText (0x004D2010).\npub const GOT: bool = false;\n")
+        rc, lines, out = self.run_check()
+        self.assertEqual((rc, lines), (1, ["0x004D2000"]))
+        self.assertIn("NO DAOLIB READING 0x004D2000 LocString::GetText", out)
         write(self.lib, PORTED + "/// MemoryAllocator::Alloc (0x00600010).\npub const ALLOC: bool = false;\n")
         rc, lines, _ = self.run_check()
         self.assertEqual((rc, lines), (1, ["0x00600000"]))
+
+    def test_the_daolib_prefixes_are_whole_class_names(self):
+        import rules
+        self.assertTrue(rules.daolib_owned("Resource::GetBuffer"))
+        self.assertFalse(rules.daolib_owned("ResourcePriority::Order"))
+        self.assertFalse(rules.daolib_owned("ECString::Assign"))
 
     def test_new_call_without_an_exe_call_site_fails(self):
         write(self.lib, PORTED + "fn user() {\n    add_item();\n}\n")
