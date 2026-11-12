@@ -1,8 +1,8 @@
 //! An object's command queue: commands added by their behaviour, started, stepped, completed, cleared and restored.
 
 use super::{
-    ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, DRIVE, EQUIP_ITEM, EXECUTE_EFFECT, FLAG_DEACTIVATE, FLAG_PLAYER,
-    FLY, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAY_ANIMATION, PLAYER_COMMAND_ADDED,
+    ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, DRIVE, EQUIP_ITEM, EXECUTE_EFFECT, FLAG_DEACTIVATE, FLY,
+    MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAY_ANIMATION, PLAYER_COMMAND_ADDED,
     SHEATHING, SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, TURN, UNEQUIP_ITEM, USE_ABILITY, WAIT,
 };
 use crate::vm::events::{EventData, Queued};
@@ -101,7 +101,7 @@ pub fn move_blocked_by_hold_position(world: &World, data: Option<&dyn crate::wor
     let Some(command) = world.get(object).and_then(|o| o.current.as_ref()) else {
         return false;
     };
-    !command.flag(FLAG_PLAYER)
+    !command.player_issued
         && crate::party::in_party(world, object)
         && world.party_state.hold
         && respects_hold_position(data, command.kind)
@@ -261,10 +261,10 @@ impl World {
     pub fn add_command(&mut self, object: u32, mut command: CommandData) -> bool {
         command.id = self.next_command_id();
         // CCObject::QueueCommand (0x0073CD10, 0x0073CD57..0x0073CDD1) raises EVENT_TYPE_PLAYER_COMMAND_ADDED (94) when the
-        // command is the player's (its +0x10, which QueuePlayerCommand 0x0073D060 sets: FLAG_PLAYER here): to the ordered
+        // command is the player's (its +0x10, which QueuePlayerCommand 0x0073D060 sets: `player_issued`): to the ordered
         // creature, int 0 the command's type, before the add behaviour is applied (DAOLib dev/PARTY.md under
         // ON_ORDER_RECEIVED). player_core:879-883 plays the ORDER_RECEIVED soundset line for it.
-        if command.flag(FLAG_PLAYER) && self.get(object).is_some() {
+        if command.player_issued && self.get(object).is_some() {
             self.player_command_added(object, command.kind);
         }
         match self.get_mut(object) {
@@ -690,6 +690,10 @@ impl World {
     }
 }
 
+/// QueueCommand's override that reads commands.gda instead of being the behaviour itself (`CMP` -1 before the `JNZ` at
+/// 0x0073CDF4): AddCommand's default nOverrideAddBehavior.
+pub(crate) const OVERRIDE_FROM_TABLE: i32 = -1;
+
 impl Functions<'_> {
     /// `ClearAllCommands(hard, 0)` (0x0073C930; DAOLib dev/TURN_BASED.md, "A soft
     /// ClearAllCommands mid-swing"): the queued commands not static freed, with no
@@ -704,13 +708,14 @@ impl Functions<'_> {
     }
 
     /// The add behaviour of a command of `kind` given to an object (QueueCommand, 0x0073CD10):
-    /// AddCommand's nOverrideAddBehavior where it is 0 or more (WR_AddCommand passes -1, its
-    /// default, so the table's); else commands.gda's (table 94) row of the kind, its
-    /// `AddBehaviorSelf` where the command under way is of the same kind, else `AddBehavior`;
-    /// a table with no such row, 0 (`param_4 = 0` before the read, 0x0073CDF5).
+    /// AddCommand's nOverrideAddBehavior unless it is exactly -1 (WR_AddCommand passes -1, its
+    /// default, so the table's; any other value, a negative one too, is the behaviour, and one
+    /// other than 1, 2 or 3 clears nothing: `JNZ` at 0x0073CDF4); for -1, commands.gda's (table 94)
+    /// row of the kind, its `AddBehaviorSelf` where the command under way is of the same kind, else
+    /// `AddBehavior`; a table with no such row, 0 (`param_4 = 0` before the read, 0x0073CDF5).
     pub(super) fn add_behaviour(&self, object: u32, kind: i32, overridden: i32) -> i32 {
-        if overridden >= 0 {
-            return overridden;
+        if overridden != OVERRIDE_FROM_TABLE {
+            return overridden; // 0x0073CDF4
         }
         let same = self
             .world
@@ -781,7 +786,7 @@ pub fn queue_command_back(world: &mut World, object: u32, command: CommandData, 
 
 /// The player's order of `kind`, as `CCObject::QueuePlayerCommand` (0x0073D060) queues it: `QueueNewCommand(type, params,
 /// front, static 0, player issued 1, override -1)` (`0073d068 PUSH 0x1 / PUSH -0x1 / PUSH 0x1 / PUSH 0x0 / PUSH EAX`) marks it
-/// the player's (+0x10, `FLAG_PLAYER` here) and hands it to `QueueCommand` (0x0073CD10) with the override -1, so commands.gda's
+/// the player's (+0x10, `player_issued`) and hands it to `QueueCommand` (0x0073CD10) with the override -1, so commands.gda's
 /// add behaviour of its type, read through `f.data`, is applied before it goes in the queue ([`queue_new_command`]). An ability
 /// order (`Orders::UseAbility` 0x007F6690; row 25, Use Ability) so hard-clears what the creature was doing, the Wait the party's
 /// AI gives an idle controlled creature among it (`AI_SetPartyAllowedToAttack`, ai_main_h_2.nss:3357-3378), and behind an
@@ -789,7 +794,7 @@ pub fn queue_command_back(world: &mut World, object: u32, command: CommandData, 
 /// doing"); `Orders::Attack` (0x007F6410) passes front 1, its row 1 soft-clearing. PLAYER_COMMAND_ADDED (94) is raised ahead of
 /// the clear. False where there is no such object.
 pub fn queue_player_command(f: &mut Functions<'_>, object: u32, mut command: CommandData, front: bool) -> bool {
-    command.set_flag(FLAG_PLAYER, true);
+    command.player_issued = true;
     queue_new_command(f, object, command, -1, front)
 }
 
@@ -826,7 +831,7 @@ impl crate::world::game::Data for CommandsGda {
 }
 
 /// `CCObject::QueueNewCommand` (0x0073D000) and `QueueCommand` (0x0073CD10): the command filed with a new id; a player's
-/// (`FLAG_PLAYER`, QueueNewCommand's fifth argument) raises PLAYER_COMMAND_ADDED first (0x0073CD57..0x0073CDD1, at once on the
+/// (`player_issued`, QueueNewCommand's fifth argument) raises PLAYER_COMMAND_ADDED first (0x0073CD57..0x0073CDD1, at once on the
 /// object's script: [`Functions::player_command_added`]); then the add behaviour's clear (`behaviour` -1: commands.gda's row
 /// through `f.data`, [`Functions::apply_add_behaviour`]); then the command in front (`0073ce90 CMP [ESP+0x2c],0x1 / JNZ`, the
 /// push front 0x0073CCD0) or at the back. False where there is no such object.
@@ -841,7 +846,7 @@ pub fn queue_new_command(
         return false;
     }
     command.id = f.world.next_command_id();
-    if command.flag(FLAG_PLAYER) {
+    if command.player_issued {
         f.player_command_added(object, command.kind);
     }
     f.apply_add_behaviour(object, &command, behaviour);

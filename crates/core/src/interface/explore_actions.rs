@@ -555,7 +555,7 @@ mod tests {
         let o = w.get(hero).unwrap();
         let kinds: Vec<i32> = o.commands.iter().map(|c| c.kind).collect();
         assert_eq!(kinds, [ATTACK, crate::commands::WAIT]);
-        assert!(o.commands[0].flag(crate::commands::FLAG_PLAYER));
+        assert!(o.commands[0].player_issued);
         let raised: Vec<i32> = w.take_due_for_test().into_iter().map(|(_, e)| e.kind).collect();
         assert!(raised.contains(&crate::commands::PLAYER_COMMAND_ADDED) && raised.contains(&ORDER_RECEIVED));
     }
@@ -571,7 +571,7 @@ mod tests {
         assert_eq!(w.get(npc).unwrap().state.get("ai_level"), Some(&1));
         let order = w.get(hero).unwrap().commands.back().cloned().unwrap();
         assert_eq!(order.kind, START_CONVERSATION);
-        assert!(!order.flag(crate::commands::FLAG_PLAYER));
+        assert!(!order.player_issued);
         let raised: Vec<i32> = w.take_due_for_test().into_iter().map(|(_, e)| e.kind).collect();
         assert!(!raised.contains(&crate::commands::PLAYER_COMMAND_ADDED));
         // A pinned level stays.

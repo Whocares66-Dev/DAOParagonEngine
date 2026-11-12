@@ -98,7 +98,11 @@ pub struct PlayingAnimation {
 pub const COMMAND_INTS: usize = 6;
 
 /// A PlayAnimation command's ints for the row, blending in, with the tree `kind` after them (a mode's `ApplyAnimationTree` kind,
-/// the exe's data int 1 of `QueuePlayAnimation` 0x0073D150): no loops, no play next, no explicit next, no lead.
+/// the exe's data int 1 of `QueuePlayAnimation` 0x0073D150, stored at 0x0073D1A1): no loops, no play next, no explicit next, no
+/// lead. In the exe that int 1 is the kind only, not a loop count: `PlayAnimationStart` (0x00744870) copies ints 0, 2, 4, 5, 7 and
+/// float 3 to the play's sub-action 37 and reads int 1 for the tree's sub-action 5 alone, so here the kind has its own slot and
+/// the play's loops stay 0. The block's float 3 (1.0 from the mode and the evade, 0x0073D1C1) is the play's speed, which
+/// `CSSubActionHandler::PlayAnimation` (0x007A4390) applies only above 0 and which at 1.0 leaves the length and rate as they are.
 pub fn command_ints(row: i32, kind: i32) -> Vec<i32> {
     vec![row, 0, 0, 1, 0, 0, kind]
 }

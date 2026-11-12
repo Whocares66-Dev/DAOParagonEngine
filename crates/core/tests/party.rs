@@ -648,6 +648,32 @@ fn issue_move_retargets_a_move_under_way_with_the_new_delay_0x006ae030() {
     assert_eq!(current.location.as_ref().map(|l| l.position), Some([5.0, 0.0, 0.0]));
 }
 
+/// `QueueMoveToLocation` (0x0069EF30)'s player argument: the click's move is the player's (CALL 0x006AE08B, player 1), the
+/// party's follow is not (PUSH 0x0 at 0x007610BB, CALL 0x007610D0), so only the click's raises PLAYER_COMMAND_ADDED and reads
+/// as player-issued; both also set the move's data flag 6 from their own argument (1 the click, 0 the follow).
+#[test]
+fn queue_move_to_location_0x0069ef30_is_the_players_from_a_click_not_from_the_follow() {
+    let (mut w, area) = world();
+    let clicked = creature(&mut w, area, 1, [0.0; 3]);
+    let follower = creature(&mut w, area, 1, [1.0, 0.0, 0.0]);
+    let spot = paragon_core::Location {
+        area,
+        position: [5.0, 0.0, 0.0],
+        facing: 0.0,
+        orientation: None,
+    };
+    paragon_core::issue_move(&mut Functions::new(&mut w), clicked, spot.clone(), true, true, 0);
+    paragon_core::issue_move(&mut Functions::new(&mut w), follower, spot, true, false, 0);
+    let move_of = |w: &paragon_core::World, o: u32| w.get(o).unwrap().commands.front().cloned().unwrap();
+    assert!(move_of(&w, clicked).player_issued && move_of(&w, clicked).flag(FLAG_PLAYER));
+    assert!(!move_of(&w, follower).player_issued && !move_of(&w, follower).flag(FLAG_PLAYER));
+    let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_due())
+        .map(|q| (q.event.target, q.event.kind))
+        .collect();
+    assert!(raised.contains(&(clicked, paragon_core::PLAYER_COMMAND_ADDED)));
+    assert!(!raised.iter().any(|&(o, _)| o == follower));
+}
+
 /// `CCParty::RebuildBar` 0x00635B60: the bar holds the first four of the active party (the walk stops once four slots are
 /// filled, 0x00635CBC); `Party.SelectableMemberCount` counts the living of those walked (0x00635D1D, set at 0x00635F70) and
 /// `Party.SelectedCount` the bar's slots that are selected (0x00635EDF), so a selected creature off the bar, or a dead

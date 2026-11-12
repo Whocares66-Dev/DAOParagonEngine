@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(command.ints, vec![3]);
         assert_eq!(command.objects, vec![door]);
         // The player's order raises PLAYER_COMMAND_ADDED and the use goes on to ORDER_RECEIVED after its click (0x007F6370).
-        assert!(command.flag(crate::commands::FLAG_PLAYER));
+        assert!(command.player_issued);
     }
 
     /// `Orders::UseObject` 0x007F6550 gives nothing to a missing object or a user that is no creature.

@@ -11,14 +11,14 @@
 //! - `QueueDriveCommand` makes command 0x21 (commands.gda row 33, "Drive": AddBehavior and AddBehaviorSelf both 2, a hard clear)
 //!   with the creature's position as vector 0, floats (heading, facing, yaw), flag 0 clear ("set up") and flag 1 the run (the
 //!   decompile names it `playerIssued`; `Drive` reads it into `SetMoving`), the record's +0x10 set (a player's command: the
-//!   engine raises PLAYER_COMMAND_ADDED, `FLAG_PLAYER` here), and `QueueCommand` 0x0073CD10 at the back, override -1.
+//!   engine raises PLAYER_COMMAND_ADDED, `player_issued` here), and `QueueCommand` 0x0073CD10 at the back, override -1.
 //! - Its start is `Commands::DriveStart` 0x00745870: for a creature, sub-action 16 with a copy of the command's data (and the
 //!   weapon-state argument `CSCommandHandler::GetMovementMode` 0x00745250 as integer 2: [`movement_mode`], which [`step`] asks at the
 //!   first run). The host keeps no list of
 //!   sub-actions, so the command's own data stands for its sub-action's (`CommandData::floats` and `flags`).
 //! - `CSSubActionHandler::Drive` 0x007A8C20, each frame: [`step`].
 
-use crate::commands::{CommandData, FLAG_PLAYER, FLAG_RUN, SUCCESSFUL};
+use crate::commands::{CommandData, FLAG_RUN, SUCCESSFUL};
 use crate::vm::functions::Functions;
 use crate::world::World;
 
@@ -92,7 +92,7 @@ pub fn steer_drive(world: &mut World, object: u32, creature_facing: f32, steer: 
     };
     command.set_flag(FLAG_STARTED, false);
     command.set_flag(FLAG_RUN, steer.run);
-    command.set_flag(FLAG_PLAYER, true);
+    command.player_issued = true;
     crate::commands::queue::queue_command_back(world, object, command, ADD_BEHAVIOUR);
 }
 
@@ -246,10 +246,7 @@ mod tests {
         steer_drive(&mut world, a, 0.0, steer(20.0, true));
         // Still queued, not current: the second hard-cleared the first and took its place.
         assert_eq!(world.get(a).unwrap().commands.len(), 1);
-        assert!(
-            world.get(a).unwrap().commands[0].flag(FLAG_PLAYER),
-            "a player's command"
-        );
+        assert!(world.get(a).unwrap().commands[0].player_issued, "a player's command");
         started(&mut world, a);
         steer_drive(&mut world, a, 0.0, steer(30.0, false));
         steer_drive(&mut world, a, 0.0, steer(40.0, true));

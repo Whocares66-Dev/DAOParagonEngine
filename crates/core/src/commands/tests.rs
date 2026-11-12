@@ -74,7 +74,7 @@ fn a_players_order_raises_player_command_added() {
         kind: ATTACK,
         ..CommandData::default()
     };
-    order.set_flag(FLAG_PLAYER, true);
+    order.player_issued = true;
     w.add_command(c, order);
     let raised = w.take_due_for_test();
     assert_eq!(raised.len(), 1);
@@ -914,7 +914,7 @@ fn the_players_order_clears_the_ais_wait() {
     let o = w.get(c).unwrap();
     assert!(o.current.is_none());
     let order = o.commands.front().unwrap();
-    assert!(order.kind == USE_ABILITY && order.flag(FLAG_PLAYER));
+    assert!(order.kind == USE_ABILITY && order.player_issued);
     assert_eq!(w.start_next(c).map(|c| c.ints[0]), Some(10000));
     // Behind one of its own kind: the ability under way goes on, the second queued.
     assert!(queue_player_command(&mut gda(&mut w), c, ability(10001), false));
@@ -1177,7 +1177,7 @@ fn hold_positions_holds_back_the_ai_moves_of_a_party_member_only() {
             kind,
             ..CommandData::default()
         };
-        command.set_flag(FLAG_PLAYER, player);
+        command.player_issued = player;
         Some(command)
     };
     let blocked = |w: &World| move_blocked_by_hold_position(w, Some(&Tables), c);
@@ -1239,12 +1239,7 @@ fn a_held_party_members_ai_move_fails_but_the_players_order_does_not() {
     assert_eq!(filter(&w, member, 1), 1);
     assert_eq!(filter(&w, stranger, 0), 0);
     // The player's order is not held.
-    w.get_mut(member)
-        .unwrap()
-        .current
-        .as_mut()
-        .unwrap()
-        .set_flag(FLAG_PLAYER, true);
+    w.get_mut(member).unwrap().current.as_mut().unwrap().player_issued = true;
     assert_eq!(filter(&w, member, 0), 0);
 }
 
@@ -1299,4 +1294,24 @@ fn losing_an_ability_drops_its_queued_uses_and_nothing_else() {
     assert_eq!(dropped.len(), 2);
     let left: Vec<(i32, i32)> = w.get(c).unwrap().commands.iter().map(|q| (q.kind, q.ints[0])).collect();
     assert_eq!(left, [(USE_ABILITY, 9), (WAIT, 7)]);
+}
+
+/// `QueueCommand` (0x0073CD10) reads commands.gda's add behaviour only for an override of exactly -1 (`JNZ` at 0x0073CDF4):
+/// any other value, a negative one too, is the behaviour itself, and one other than 1, 2 or 3 clears nothing.
+#[test]
+fn queue_command_0x0073cd10_reads_the_table_only_for_an_override_of_minus_one() {
+    /// Fixture: a negative override other than -1, which AddCommand passes through.
+    const NEGATIVE_OVERRIDE: i32 = -2;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let order = || CommandData {
+        kind: USE_ABILITY,
+        ..CommandData::default()
+    };
+    w.add_command(c, order());
+    super::queue::queue_new_command(&mut gda(&mut w), c, order(), NEGATIVE_OVERRIDE, false);
+    assert_eq!(w.get(c).unwrap().commands.len(), 2, "-2 is the behaviour: no clear");
+    // -1 reads the table: row 25 (Use Ability) hard-clears the queue before the add.
+    super::queue::queue_new_command(&mut gda(&mut w), c, order(), super::queue::OVERRIDE_FROM_TABLE, false);
+    assert_eq!(w.get(c).unwrap().commands.len(), 1);
 }

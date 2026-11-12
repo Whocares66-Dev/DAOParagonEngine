@@ -192,6 +192,9 @@ impl Functions<'_> {
         }
         let tree = self.blend_tree(ability);
         let hands_allow = self.held_items_allow_tree(creature);
+        // SetAbilityGuiAttribute's gates (0x00719A48, 0x00719A58): the stats' CreatureAbilities and the ability's instance.
+        let has_party_data = crate::interface::quickbar::has_party_data(self.world, creature);
+        let found = crate::combat::ability::find_instance(self.world, self.data, creature, ability);
         let Some(o) = self.world.get_mut(creature) else { return };
         let listed = o.creature.modal.contains(&ability);
         let changed = on != listed;
@@ -206,20 +209,14 @@ impl Functions<'_> {
         // the state it is in leaves INT_MIN there.
         let value = if changed { i32::from(on) } else { i32::MIN };
         if !changed {
-            match o.creature.ability_gui.iter_mut().find(|g| g.ability == ability) {
-                Some(g) => g.value = value,
-                None => o.creature.ability_gui.push(AbilityGuiAttribute { ability, value }),
-            }
+            o.set_ability_gui_attribute(has_party_data, found, ability, value); // CALL 0x0071DCA8
             return;
         }
         if let Some(tree) = tree.filter(|_| hands_allow) {
             queue_blend_tree(self, creature, tree, on, quiet);
         }
         let Some(o) = self.world.get_mut(creature) else { return };
-        match o.creature.ability_gui.iter_mut().find(|g| g.ability == ability) {
-            Some(g) => g.value = value,
-            None => o.creature.ability_gui.push(AbilityGuiAttribute { ability, value }),
-        }
+        o.set_ability_gui_attribute(has_party_data, found, ability, value); // CALL 0x0071DCA8
     }
 
     /// Whether the hands let a mode's blend tree play (0x0071DA90's `ok`): each hand counts as 1, an empty one too, and a
@@ -417,6 +414,7 @@ mod tests {
                 (TABLE_ABILITIES, "Condition_Group", PLAIN | OTHER) => Some(0),
                 (TABLE_ABILITIES, "AutoCancel", PLAIN) => Some(1),
                 (TABLE_ABILITIES, "AutoCancel", _) => Some(0),
+                (TABLE_ABILITIES, "AbilityType", _) => Some(TALENT_KIND),
                 _ => None,
             }
         }
@@ -777,6 +775,9 @@ mod tests {
         assert_eq!(modes(&world, c), [OTHER, BEAR]);
     }
 
+    /// Fixture: an ability kind that is neither none (0) nor an item's, so `FindInstance` looks in the creature's own list.
+    const TALENT_KIND: i32 = 1;
+
     #[test]
     fn the_interface_is_told_of_every_call_and_a_repeat_leaves_int_min() {
         // 0x0071DA90's last call, SetAbilityGuiAttribute 0x00719A40 (stores its value): 1 on, 0 off, INT_MIN for a call that
@@ -784,6 +785,9 @@ mod tests {
         let (mut world, _, c) = scene(&[]);
         let gui = |w: &World| w.get(c).unwrap().creature.ability_gui.clone();
         let told = |value| [AbilityGuiAttribute { ability: OTHER, value }];
+        // The stats' CreatureAbilities and the ability's instance, which SetAbilityGuiAttribute needs (0x00719A48, 0x00719A58).
+        world.interface.quickbars.insert(c, Default::default());
+        world.get_mut(c).unwrap().abilities.add_ability(OTHER);
         let mut f = Functions::new(&mut world);
         f.data = Some(&Rows);
         f.set_modal_ability(c, OTHER, false, false);
@@ -798,6 +802,32 @@ mod tests {
         f.data = Some(&Rows);
         f.set_modal_ability(c, OTHER, false, false);
         assert_eq!(gui(&world), told(0));
+    }
+
+    /// `SetAbilityGuiAttribute` (0x00719A40) writes nothing for a creature whose stats have no `CreatureAbilities`
+    /// (0x00719A48) or no instance of the ability (0x00719A58), so a mode switched for it tells the interface nothing.
+    #[test]
+    fn set_ability_gui_attribute_0x00719a40_tells_nothing_without_the_abilities_or_the_instance() {
+        let (mut world, _, c) = scene(&[]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        f.set_modal_ability(c, OTHER, true, false);
+        assert!(
+            world.get(c).unwrap().creature.ability_gui.is_empty(),
+            "no CreatureAbilities"
+        );
+        world.interface.quickbars.insert(c, Default::default());
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        f.set_modal_ability(c, OTHER, false, false);
+        assert!(
+            world.get(c).unwrap().creature.ability_gui.is_empty(),
+            "no instance of the ability"
+        );
+        assert!(
+            world.get(c).unwrap().creature.modal.is_empty(),
+            "the mode itself still switched"
+        );
     }
 
     #[test]

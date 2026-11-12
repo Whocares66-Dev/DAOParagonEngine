@@ -59,6 +59,8 @@ pub fn command_from_saved(c: &SavedCommand, area: u32, facing: f32) -> CommandDa
         strings: d.strings.clone(),
         flags: d.bools.iter().map(|b| *b != 0).collect(),
         is_static: c.is_static,
+        // The record's player-issued word, field 0x4156 where the save has it (ReadFromSave 0x00744DF0, read at 0x00744E6C).
+        player_issued: c.player_issued,
         ..CommandData::default()
     };
     match out.kind {
@@ -189,7 +191,7 @@ pub fn saved_from_command(c: &CommandData) -> SavedCommand {
     SavedCommand {
         kind: c.kind as u8,
         is_static: c.is_static,
-        player_issued: c.flag(paragon_core::FLAG_PLAYER),
+        player_issued: c.player_issued,
         data: d,
     }
 }
@@ -400,6 +402,23 @@ mod tests {
             facing,
             orientation: None,
         }
+    }
+
+    /// `Command::ReadFromSave` (0x00744DF0) reads the player-issued word (field 0x4156, at 0x00744E6C) back into the
+    /// command's +0x10, so a player's order saved is the player's after the load (`GetCommandIsPlayerIssued` 1); it is no
+    /// data flag.
+    #[test]
+    fn read_from_save_0x00744df0_keeps_the_player_issued_word() {
+        let order = CommandData {
+            kind: WAIT,
+            floats: vec![1.0],
+            player_issued: true,
+            ..CommandData::default()
+        };
+        let saved = saved_from_command(&order);
+        assert!(saved.player_issued);
+        assert!(saved.data.bools.is_empty(), "no data flag carries it");
+        assert!(round_trip(order).player_issued);
     }
 
     #[test]

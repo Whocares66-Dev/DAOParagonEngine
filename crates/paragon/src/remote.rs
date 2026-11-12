@@ -747,7 +747,9 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             };
             if kind == "move" {
                 c.set_flag(paragon_core::FLAG_RUN, run);
+                // A click's move: flag 6 its argument and the command the player's (MoveToLocation, CALL 0x006AE08B).
                 c.set_flag(paragon_core::FLAG_PLAYER, player);
+                c.player_issued = player;
             }
             c
         }
@@ -868,7 +870,7 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 strings: vec![String::new()],
                 ..CommandData::default()
             };
-            c.set_flag(paragon_core::FLAG_PLAYER, player);
+            c.player_issued = player;
             c
         }
         other => {
@@ -880,7 +882,7 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if param(&params, "clear").and_then(Value::as_bool).unwrap_or(false) {
         script.clear_all_commands(object);
     }
-    if c.kind == paragon_core::USE_ABILITY && c.flag(paragon_core::FLAG_PLAYER) {
+    if c.kind == paragon_core::USE_ABILITY && c.player_issued {
         // The player's order, QueueCommand's modal check at once inside it (`queue_player_order`).
         let install = world.resource::<crate::world::level::Install>().0.clone();
         world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
@@ -1003,7 +1005,7 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 "position": o.position,
                 "facing": script_facing(o.facing()),
                 "command": o.current.as_ref().map(|c| json!({ "kind": c.kind, "ints": c.ints,
-                    "to": c.location.map(|l| l.position), "player": c.flag(paragon_core::FLAG_PLAYER) })),
+                    "to": c.location.map(|l| l.position), "player": c.player_issued })),
                 "queued": o.commands.len(),
                 "perceived": perceived.contains(&m),
                 "follow": o.state.get("follow_party_leader"),

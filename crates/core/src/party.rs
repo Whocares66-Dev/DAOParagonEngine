@@ -876,7 +876,8 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
     if fades {
         step_fade(scene, dt, game_dt, target);
     } else {
-        scene.alpha = if shown { 1.0 } else { 0.0 };
+        // `SetVisibilityImmediate` (0x00695C20): the alpha `GetFadeTargetAlpha`'s (CALL 0x00695C53).
+        scene.alpha = target;
         scene.settled = !shown;
     }
     world.track_visible(o);
@@ -919,11 +920,13 @@ pub fn set_visibility_target(world: &mut World, o: u32, shown: bool) {
     world.track_visible(o);
 }
 
-/// `CCObject::SetVisibilityImmediate` (0x00695C20): the state to the target at once, no fade (the alpha whole or none, as
-/// [`set_visible`] has it in a mode that does not fade).
+/// `CCObject::SetVisibilityImmediate` (0x00695C20): the state to the target at once, no fade, the alpha
+/// `GetFadeTargetAlpha`'s (CALL 0x00695C53): whole or none, but whole for a creature hidden while nobody is controlled, as
+/// [`set_visible`] has it in a mode that does not fade.
 pub fn set_visibility_immediate(world: &mut World, o: u32, shown: bool) {
+    let alpha = fade_target_of(world, o, shown); // CALL 0x00695C53
     let Some(c) = world.get_mut(o) else { return };
-    c.scene.alpha = if shown { 1.0 } else { 0.0 };
+    c.scene.alpha = alpha;
     c.scene.settled = !shown;
     world.track_visible(o);
 }
@@ -974,12 +977,11 @@ const FADE_SECONDS: f32 = 0.5;
 /// One `UpdateFade` (0x00695A90) of a scene: the alpha moves by the frame's whole milliseconds over 500 (the render timer's
 /// `GetDeltaMilliseconds` 0x004CB240: `EclipseGame` +0xB8, a plain `ITimer` on the wall clock, updated once a frame by
 /// `UpdateRenderTimer` 0x00402690), toward 1 shown and toward 0 hidden. The part of the frame past the fade's end is
-/// spent out of the scene, and `game_dt` of it is counted for [`Scene::away`].
+/// spent out of the scene, and `game_dt` of it is counted for [`Scene::away`]. A frame of no whole millisecond still steps:
+/// past the state test the exe runs the branches whatever the delta (0x00695B45), so a fade whose target is reached settles
+/// on it, the alpha moving by nothing.
 fn step_fade(scene: &mut Scene, dt: f32, game_dt: f32, target: f32) {
     let dt = (dt * 1000.0).trunc() / 1000.0;
-    if dt <= 0.0 {
-        return;
-    }
     if scene.settled {
         // Out of the scene: the object's clock does not run there (Paragon's own count, [`Scene::away`]).
         if scene.alpha <= 0.0 {
@@ -997,7 +999,10 @@ fn step_fade(scene: &mut Scene, dt: f32, game_dt: f32, target: f32) {
     } else if target < scene.alpha {
         let fading = (scene.alpha - target) * FADE_SECONDS;
         scene.alpha = (scene.alpha - dt / FADE_SECONDS).max(target);
-        scene.away += f64::from(game_dt * (dt - fading).max(0.0) / dt);
+        if dt > 0.0 {
+            // The part of the frame past the fade's end, in the frame's game time (none in a frame of no millisecond).
+            scene.away += f64::from(game_dt * (dt - fading).max(0.0) / dt);
+        }
     } else {
         // The hidden branch's end: the alpha is the target, and the object is unregistered and out of the scene
         // (0x00695A90, `UnregisterObject` and slot 67). Only a target above the alpha reaches it before the alpha is 0.
@@ -1100,7 +1105,9 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     if o != crate::vm::value::OBJECT_INVALID && o != leader(world) {
         crate::tutorials::queue_training_event(world, SELECTED_ANOTHER);
     }
-    if new != old {
+    // `CCPlayer::SetControlled` (0x0069D540) does nothing for a null creature (0x0069D554): no AI level is refreshed and no
+    // area is made current when the selection is left with no creature.
+    if new != old && is_creature(world, new) {
         let area_of = |world: &World, o: u32| {
             world
                 .get(o)
@@ -1113,7 +1120,7 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
         update_ai_level(world, new);
         // `CCPlayer::SetControlled` (0x0069D540) for a creature that is found: where the two areas differ (0x0069D5D2), the
         // new area is made the current one (CALL 0x006880E0 at 0x0069D5DC) and the old one not (0x0069D5E3).
-        if is_creature(world, new) && was_in != now_in {
+        if was_in != now_in {
             if let Some(area) = now_in {
                 set_current(world, area);
             }
@@ -2586,6 +2593,56 @@ mod tests {
         set_visible(&mut w, b, shown, 0.0, 0.0);
         tick_scene(&mut w, 0.6, 0.6);
         assert!(!in_scene(&w, b) && away(&w, b) > 0.0);
+    }
+
+    /// `UpdateFade` (0x00695A90) runs its branches past the state test whatever the frame's whole milliseconds
+    /// (0x00695B45): a hidden object whose alpha has reached its target settles (the state set, slot 0x108 called) on a
+    /// frame of no millisecond, the alpha moving by nothing.
+    #[test]
+    fn update_fade_0x00695a90_settles_on_a_frame_of_no_millisecond() {
+        let mut w = World::default();
+        w.interface.game_mode = crate::interface::GameMode::Explore;
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "", here, [0.0; 3]);
+        set_visibility_immediate(&mut w, p, true);
+        set_visible(&mut w, p, true, 0.0, 0.0);
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        // A frame past the fade: the alpha is at its target, the settle (UnregisterObject) still to come.
+        tick_scene(&mut w, 0.6, 0.6);
+        let scene = |w: &World| w.get(p).unwrap().scene.clone();
+        assert!(scene(&w).alpha == 0.0 && !scene(&w).settled);
+        tick_scene(&mut w, 0.0, 0.0);
+        assert!(scene(&w).settled, "a zero-ms frame settles it");
+    }
+
+    /// `SetVisibilityImmediate` (0x00695C20) takes its alpha from `GetFadeTargetAlpha` (CALL 0x00695C53): a creature hidden
+    /// at once while nobody is controlled keeps the alpha 1; any other object hidden at once has 0.
+    #[test]
+    fn set_visibility_immediate_0x00695c20_takes_the_fade_targets_alpha() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "", here, [0.0; 3]);
+        w.party_state.selection.clear();
+        set_visibility_immediate(&mut w, a, false);
+        set_visibility_immediate(&mut w, p, false);
+        assert_eq!(w.get(a).unwrap().scene.alpha, 1.0, "a creature, nobody controlled");
+        assert_eq!(w.get(p).unwrap().scene.alpha, 0.0);
+    }
+
+    /// `CCPlayer::SetControlled` (0x0069D540) returns at once for a null creature (0x0069D554): a selection left with no
+    /// creature refreshes no AI level, so the creature that was controlled keeps the level it had.
+    #[test]
+    fn set_controlled_0x0069d540_does_nothing_for_no_creature() {
+        let mut w = World::default();
+        let hero = w.hero();
+        update_ai_level(&mut w, hero);
+        let before = ai_level(&w, hero);
+        set_selection(&mut w, OBJECT_INVALID, false);
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+        assert_eq!(ai_level(&w, hero), before);
     }
 
     /// An object hidden fades down to nothing, except a creature hidden while nobody is controlled, which `UpdateFade`'s target

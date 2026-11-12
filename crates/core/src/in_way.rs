@@ -332,10 +332,10 @@ fn push(
     };
     let mut flags = vec![false; FLAG_FOLLOW + 1];
     (flags[FLAG_RUN], flags[FLAG_PUSHED]) = (true, true);
-    // Player-issued without flag 6: the event raised here, as `queue_command_front` raises it for FLAG_PLAYER alone.
-    f.world.player_command_added(b, MOVE_TO_LOCATION);
-    crate::commands::queue::queue_command_front(
-        f.world,
+    // QueueMoveToLocation (CALL 0x006AC20B) with front 1 and player issued 1 but flag 6 clear: QueueNewCommand raises
+    // PLAYER_COMMAND_ADDED on the pushed creature's script ahead of the clear, as for any player's command.
+    crate::commands::queue::queue_new_command(
+        f,
         b,
         CommandData {
             kind: MOVE_TO_LOCATION,
@@ -351,9 +351,11 @@ fn push(
                 .unoriented(),
             ),
             flags,
+            player_issued: true,
             ..CommandData::default()
         },
         HARD_CLEAR,
+        true,
     )
 }
 

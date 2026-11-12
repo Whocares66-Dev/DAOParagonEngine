@@ -702,11 +702,11 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            // GetCommandIsPlayerIssued (0x00651090): the command's +0x10 (read at 0x006510C0), which QueuePlayerCommand sets (FLAG_PLAYER here),
-            // 0 for a script's own and for the null command.
+            // GetCommandIsPlayerIssued (0x00651090): the command's +0x10 (read at 0x006510C0), which QueuePlayerCommand sets
+            // (`player_issued`), 0 for a script's own and for the null command.
             GET_COMMAND_IS_PLAYER_ISSUED => {
                 let c = self.pop_command(m)?;
-                m.push(Value::Int(c.flag(super::FLAG_PLAYER).into()));
+                m.push(Value::Int(c.player_issued.into()));
             }
             // GetCommandPriority (0x0066EC10): always 0, nothing read.
             GET_COMMAND_PRIORITY => {

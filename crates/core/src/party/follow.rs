@@ -421,6 +421,10 @@ pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, play
         c.ints[MOVE_DELAY] = delay_ms;
         c.set_flag(FLAG_RUN, run);
         c.set_flag(FLAG_PLAYER, player);
+        if player {
+            // The click's retarget makes the command the player's (+0x10 = 1, 0x006ADF95); the follow's leaves it.
+            c.player_issued = true;
+        }
         // Both retargets set the sub-action's flag 3 (0x006ADF70, 0x00761042): the move update searches afresh.
         c.set_flag(FLAG_REGOAL, true);
         return;
@@ -448,6 +452,9 @@ pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, play
             ints: vec![run.into(), 0, delay_ms],
             location: Some(spot),
             flags,
+            // QueueMoveToLocation's player argument (0x0069EF30's `e`): 1 from the click (CALL 0x006AE08B), 0 from the
+            // follow (PUSH 0x0 at 0x007610BB, CALL 0x007610D0), so the follow's move raises no PLAYER_COMMAND_ADDED.
+            player_issued: player,
             ..CommandData::default()
         },
         -1,

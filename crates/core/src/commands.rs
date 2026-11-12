@@ -223,6 +223,12 @@ pub struct CommandData {
     /// A static command (the record's +0xC), which `RemoveCommand` does not clear while it is
     /// under way: `CommandFly`'s alone of the constructors (commands.md).
     pub is_static: bool,
+    /// The player's command (the record's +0x10): `QueueNewCommand`'s player argument (0x0073D000), 1 from
+    /// `QueuePlayerCommand` (0x0073D060), a click's move (`MoveToLocation`, CALL 0x006AE08B, and its retarget's store at
+    /// 0x006ADF95) and a push aside (CALL 0x006AC20B); 0 from the party's follow (CALL 0x007610D0) and a script's. It raises
+    /// PLAYER_COMMAND_ADDED, `GetCommandIsPlayerIssued` reads it, the hold position spares it, and a save keeps it (field
+    /// 0x4156, read at 0x00744E6C). Not a move's data flag 6 ([`FLAG_PLAYER`]), which the click sets from its own argument.
+    pub player_issued: bool,
 }
 
 /// A facing as the exe reads one back from a location's orientation (`GetFacingFromLocation`,
