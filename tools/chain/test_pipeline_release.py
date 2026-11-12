@@ -92,6 +92,10 @@ class Release(unittest.TestCase):
             self.release(reason="needs %s" % read)
         self.assertIn("already have a reconciled reading", str(e.exception))
 
+    def test_release_fn_takes_a_feature_handed_to_its_issue(self):
+        self.release(reason="a live detail change, #386")
+        self.assertIsNone(pipeline.queue_load()[FN]["tag"])
+
     def test_release_fn_takes_a_callee_with_no_stored_decompile(self):
         self.release(reason="rests on 0x00b00000, which facts has not")
         self.assertIsNone(pipeline.queue_load()[FN]["tag"])

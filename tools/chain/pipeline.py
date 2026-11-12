@@ -28,6 +28,9 @@ FACTS = os.path.join(CACHE, "facts")
 # is true once the porter has tried.
 READ_FAILED = os.path.join(CACHE, "read_failed.json")
 ADDRESS = re.compile(r"0x[0-9A-Fa-f]{6,8}")
+# A filed issue of the repository: the other exit, for a difference that is a feature of its own (a live detail change,
+# a dependency graph), not a porter's batch.
+ISSUE = re.compile(r"(?<![0-9A-Za-z])#[0-9]{2,5}\b")
 
 
 def git(*a):
@@ -493,11 +496,14 @@ def unread_refusal(reason, fn, tag):
     failed. A named function with a reconciled reading is ported from it; one never tried is read first. (Porters handed
     back whole batches as "the callee is unread" while every decompile was stored and the read was one command.)"""
     import extras
+    if ISSUE.search(reason):
+        return None
     named = sorted({hexa(int(x, 16)) for x in ADDRESS.findall(reason)} - {fn})
     if not named:
         return ("release --fn: the reason names no function. Name the unread functions this one rests on by address; a "
                 "function that rests on nothing unread is ported, or left with a row in dev/ledger_notes.csv naming the "
-                "exe fact that no player can meet it")
+                "exe fact that no player can meet it, or, when it is a feature of its own, handed to the issue filed for it "
+                "(name it as #NNN)")
     failed = read_failed()
     settled = [x for x in named if extras.reconciled(extras.reading_at(CACHE, x))]
     untried = [x for x in named if x not in settled and x not in failed
