@@ -2341,6 +2341,179 @@ mod tests {
         assert_eq!(pool(&w), [hero, first, second]);
     }
 
+    /// A world whose active party is the hero and one follower `f`, made ACTIVE by `SetFollowerState` (0x0063B9A0).
+    fn hero_and_follower() -> (World, u32, u32) {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        set_follower_state(&mut w, f, ACTIVE);
+        (w, hero, f)
+    }
+
+    /// A world whose active party is `f` alone: the hero made UNAVAILABLE (0x0063B9A0, Remove 0x006377E0 going through as
+    /// `f` is a second member), kept in the pool.
+    fn sole_follower() -> (World, u32, u32) {
+        let (mut w, hero, f) = hero_and_follower();
+        set_follower_state(&mut w, hero, UNAVAILABLE);
+        assert_eq!(members(&w), [f]);
+        (w, hero, f)
+    }
+
+    /// 0x0063B9A0 state 0: `Remove` (0x0063B9BB) goes through for a member that is not the sole one, then
+    /// `RemoveFromPartyPool` (0x0063B9C9): out of the active party and the pool, its state gone.
+    #[test]
+    fn set_follower_state_0x0063b9a0_invalid_takes_a_member_out_of_party_and_pool() {
+        let (mut w, hero, f) = hero_and_follower();
+        set_follower_state(&mut w, f, 0);
+        assert_eq!(members(&w), [hero]);
+        assert!(!in_party(&w, f));
+        assert!(!in_pool(&w, f));
+        assert_eq!(pool(&w), [hero]);
+        assert_eq!(follower_state(&w, f), 0);
+    }
+
+    /// 0x0063B9A0 state 0 on the active party's sole member: `Remove` refuses it (0x00637814), the JZ at 0x0063B9C2 skips
+    /// `RemoveFromPartyPool`, and it stays in the party and the pool, ACTIVE.
+    #[test]
+    fn set_follower_state_0x0063b9a0_invalid_leaves_the_sole_member_as_it_was() {
+        let (mut w, hero, f) = sole_follower();
+        set_follower_state(&mut w, f, 0);
+        assert_eq!(members(&w), [f]);
+        assert_eq!(follower_state(&w, f), ACTIVE);
+        assert_eq!(pool(&w), [hero, f]);
+    }
+
+    /// 0x0063B9A0 state 0 on a creature outside the pool: `RemoveFromPartyPool` (0x0063B8B0) refuses it; nothing changes.
+    #[test]
+    fn set_follower_state_0x0063b9a0_invalid_on_a_creature_outside_the_pool_changes_nothing() {
+        let (mut w, hero, f) = hero_and_follower();
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), [0.0; 3]);
+        set_follower_state(&mut w, g, 0);
+        assert!(!in_pool(&w, g));
+        assert_eq!(follower_state(&w, g), 0);
+        assert_eq!(members(&w), [hero, f]);
+        assert_eq!(pool(&w), [hero, f]);
+    }
+
+    /// 0x0063B9A0 state 1 on a pooled follower out of the active party: `AddToPool` (0x0063B9D9) gives it state 1, `Add`
+    /// (0x0063B9E1) puts it in the active party, which gives it the party's group (SetGroupId with party+0x1E4).
+    #[test]
+    fn set_follower_state_0x0063b9a0_active_brings_a_pooled_follower_into_the_party() {
+        let (mut w, hero, f) = hero_and_follower();
+        set_follower_state(&mut w, f, AVAILABLE);
+        assert_eq!(members(&w), [hero]);
+        w.get_mut(f).unwrap().state.insert("group", 3);
+        set_follower_state(&mut w, f, ACTIVE);
+        assert_eq!(follower_state(&w, f), ACTIVE);
+        assert_eq!(members(&w), [hero, f]);
+        assert_eq!(pool(&w), [hero, f]);
+        assert_eq!(crate::combat::perception::group(&w, f), PARTY_GROUP);
+    }
+
+    /// 0x0063B9A0 state 7 shares state 1's case (the jump table's entries 1 and 7 both reach 0x0063B9D3): into the pool with
+    /// state 7 and into the active party.
+    #[test]
+    fn set_follower_state_0x0063b9a0_locked_active_joins_pool_and_party_like_active() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        set_follower_state(&mut w, f, LOCKED_ACTIVE);
+        assert_eq!(follower_state(&w, f), LOCKED_ACTIVE);
+        assert!(in_pool(&w, f));
+        assert!(in_party(&w, f));
+        assert_eq!(members(&w), [hero, f]);
+        assert_eq!(crate::combat::perception::group(&w, f), PARTY_GROUP);
+    }
+
+    /// 0x0063B9A0 state 1 on a creature new to the pool: `AddToPool` (0x0063A020) puts it in the pool and makes its party
+    /// data (`EnsurePartyData`, 0x0063A11C), then `Add` puts it in the active party.
+    #[test]
+    fn set_follower_state_0x0063b9a0_active_on_a_newcomer_joins_the_pool_then_the_party() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        assert!(!w.interface.quickbars.contains_key(&f));
+        set_follower_state(&mut w, f, ACTIVE);
+        assert_eq!(pool(&w), [hero, f]);
+        assert_eq!(members(&w), [hero, f]);
+        assert!(
+            w.interface.quickbars.contains_key(&f),
+            "the pool's join makes the party data"
+        );
+    }
+
+    /// 0x0063B9A0 states 1 and 7 on a member already: `AddToPool` sets the state, and `Add` (0x00637560) refuses one in the
+    /// active list already (0x00637590), so it is in the party once, in its place.
+    #[test]
+    fn set_follower_state_0x0063b9a0_active_on_a_member_is_not_added_twice() {
+        let (mut w, hero, f) = hero_and_follower();
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), [0.0; 3]);
+        set_follower_state(&mut w, g, ACTIVE);
+        set_follower_state(&mut w, f, ACTIVE);
+        assert_eq!(members(&w), [hero, f, g]);
+        set_follower_state(&mut w, f, LOCKED_ACTIVE);
+        assert_eq!(follower_state(&w, f), LOCKED_ACTIVE);
+        assert_eq!(members(&w), [hero, f, g]);
+        assert_eq!(pool(&w), [hero, f, g]);
+    }
+
+    /// 0x0063B9A0 states 2, 3 and 5 on a member that is not the sole one: `Remove` (0x0063B9F3) takes it out of the active
+    /// party, `AddToPool` (0x0063BA00) keeps it in the pool with the state given.
+    #[test]
+    fn set_follower_state_0x0063b9a0_parking_a_member_keeps_it_in_the_pool() {
+        for state in [AVAILABLE, UNAVAILABLE, SUSPENDED] {
+            let (mut w, hero, f) = hero_and_follower();
+            set_follower_state(&mut w, f, state);
+            assert_eq!(members(&w), [hero], "state {state}");
+            assert!(!in_party(&w, f), "state {state}");
+            assert_eq!(follower_state(&w, f), state);
+            assert_eq!(pool(&w), [hero, f], "state {state}");
+        }
+    }
+
+    /// 0x0063B9A0 states 2, 3 and 5 on the active party's sole member: `Remove` refuses it, the JZ at 0x0063B9FA skips
+    /// `AddToPool`, and it keeps its state and its place.
+    #[test]
+    fn set_follower_state_0x0063b9a0_parking_the_sole_member_changes_nothing() {
+        for state in [AVAILABLE, UNAVAILABLE, SUSPENDED] {
+            let (mut w, hero, f) = sole_follower();
+            set_follower_state(&mut w, f, state);
+            assert_eq!(members(&w), [f], "state {state}");
+            assert_eq!(follower_state(&w, f), ACTIVE, "state {state}");
+            assert_eq!(pool(&w), [hero, f], "state {state}");
+        }
+    }
+
+    /// 0x0063B9A0 states 2, 3 and 5 on a creature out of the active party: `Remove` answers true for one not in the active
+    /// list (0x006377F6), so `AddToPool` puts it in the pool with the state, not in the party.
+    #[test]
+    fn set_follower_state_0x0063b9a0_parking_an_outsider_puts_it_in_the_pool() {
+        for state in [AVAILABLE, UNAVAILABLE, SUSPENDED] {
+            let (mut w, hero, f) = hero_and_follower();
+            let g = w.add(ObjectType::Creature, "g", "", w.module(), [0.0; 3]);
+            set_follower_state(&mut w, g, state);
+            assert_eq!(follower_state(&w, g), state);
+            assert_eq!(pool(&w), [hero, f, g], "state {state}");
+            assert_eq!(members(&w), [hero, f], "state {state}");
+        }
+    }
+
+    /// 0x0063B9A0 states 4 and 6 (the jump table's entries to 0x0063BA06) and any past 7 (JA 0x0063BA06 at 0x0063B9AB): nothing,
+    /// for a member and for a creature outside the pool alike.
+    #[test]
+    fn set_follower_state_0x0063b9a0_states_4_6_and_past_7_do_nothing() {
+        for state in [4, 6, 8, 100] {
+            let (mut w, hero, f) = hero_and_follower();
+            let g = w.add(ObjectType::Creature, "g", "", w.module(), [0.0; 3]);
+            set_follower_state(&mut w, f, state);
+            set_follower_state(&mut w, g, state);
+            assert_eq!(follower_state(&w, f), ACTIVE, "state {state}");
+            assert_eq!(follower_state(&w, g), 0, "state {state}");
+            assert_eq!(members(&w), [hero, f], "state {state}");
+            assert_eq!(pool(&w), [hero, f], "state {state}");
+        }
+    }
+
     /// The journal's conversations: lines go to the newest record, none without one, the player's with speaker 0, and the
     /// 26th record lets the oldest go (Journal+0x19C = 25, 0x006F4A40).
     #[test]
