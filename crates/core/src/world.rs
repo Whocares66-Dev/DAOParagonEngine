@@ -351,16 +351,14 @@ pub struct PlotGroup {
 /// resets it to (0x006F7326).
 pub const PLOT_GROUP_UNSET: u16 = 0xFFFF;
 
-impl PlotGroup {
-    /// `PlotGroup::PlotGroup` (0x006EC420): the group of that resref, open in both lists (+0xB4 and +0xC4 made with 1,
-    /// 0x006EC4A8 and 0x006EC4BD), the Priority unset (0x006EC4D2).
-    pub fn plot_group(resref: &str) -> Self {
-        Self {
-            resref: resref.to_owned(),
-            priority: PLOT_GROUP_UNSET,
-            open_in_current: true,
-            open_in_completed: true,
-        }
+/// `PlotGroup::PlotGroup` (0x006EC420): the group of that resref, open in both lists (+0xB4 and +0xC4 made with 1, 0x006EC4A8 and
+/// 0x006EC4BD), the Priority unset (0x006EC4D2).
+pub fn plot_group(resref: &str) -> PlotGroup {
+    PlotGroup {
+        resref: resref.to_owned(),
+        priority: PLOT_GROUP_UNSET,
+        open_in_current: true,
+        open_in_completed: true,
     }
 }
 
@@ -424,7 +422,7 @@ impl Journal {
             .position(|g| g.resref.eq_ignore_ascii_case(resref))
             .unwrap_or_else(|| {
                 // The constructor's call at 0x006F1E4A.
-                self.groups.push(PlotGroup::plot_group(resref));
+                self.groups.push(plot_group(resref));
                 self.groups.len() - 1
             });
         &mut self.groups[at]
