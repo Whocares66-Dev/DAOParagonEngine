@@ -11,10 +11,10 @@ use paragon_core::cutscene::{Clock, actor_dependencies, bind_order, speak_line_s
 #[test]
 fn cutscene_player_update_runs_the_clock_past_the_end_once_ended() {
     let mut clock = Clock::new(30.0, 1.0);
-    assert_eq!(clock.update(0.5), 0.0, "the first update steps by none");
-    assert_eq!(clock.update(0.5), 0.0, "and the second");
+    assert_eq!(clock.update(0.5).dt, 0.0, "the first update steps by none");
+    assert_eq!(clock.update(0.5).dt, 0.0, "and the second");
     assert_eq!(clock.t, 0.0);
-    let step = clock.update(0.5);
+    let step = clock.update(0.5).dt;
     assert!((clock.t - 0.5).abs() < 1e-6 && (step - 0.5).abs() < 1e-6);
     assert!(!clock.ended);
     clock.update(0.7);
@@ -22,6 +22,36 @@ fn cutscene_player_update_runs_the_clock_past_the_end_once_ended() {
     assert!((clock.t - 1.0).abs() < 1e-6, "clamped to it the first time");
     clock.update(0.5);
     assert!(clock.t > 1.5, "once ended the time shown goes on past the last frame");
+}
+
+/// CutscenePlayer::Update 0x007E3D30, state 3: a seek target (+0x1B0, set by `SeekToNextSkipMarker` 0x007CF2E0 to the first marker
+/// the seconds have not reached, 0x007CF31A) above the seconds once the frame's are added (0x007E4306 not taken) becomes them,
+/// the actors are reset and `Step` runs with `playAll` false; the target is cleared (0x007E4377), so the next update plays on.
+/// The first update never seeks (0x007E43CC), and a seek with no marker left answers false.
+#[test]
+fn cutscene_player_update_seeks_to_the_next_skip_marker() {
+    let mut clock = Clock::new(30.0, 10.0);
+    assert!(clock.seek_to_next_marker(&[2.0, 5.0]));
+    let first = clock.update(0.1);
+    assert!(
+        !first.reset && !first.play_all,
+        "the first update steps by none, playAll false"
+    );
+    let seek = clock.update(0.1);
+    assert!(
+        seek.reset && !seek.play_all,
+        "the second update goes to the marker, resetting"
+    );
+    assert!((clock.t - 2.0).abs() < 1e-6 && (seek.dt - 2.0).abs() < 1e-6);
+    let after = clock.update(0.5);
+    assert!(!after.reset && after.play_all, "the target is cleared");
+    assert!(
+        clock.seek_to_next_marker(&[2.0, 5.0]),
+        "the marker past the seconds is 5"
+    );
+    clock.update(0.1);
+    assert!((clock.t - 5.0).abs() < 1e-6);
+    assert!(!clock.seek_to_next_marker(&[2.0, 5.0]), "none left past 5");
 }
 
 /// CutscenePlayer::Load 0x007E1910 (0x007E1B27: `_ftol2_sse` of fps * run time): the last frame is truncated, not rounded, so a

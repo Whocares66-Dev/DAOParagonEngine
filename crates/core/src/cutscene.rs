@@ -366,7 +366,7 @@ pub fn step_order(bind: &[usize], deps: &[Vec<usize>], master: &[bool]) -> Vec<u
 
 /// A cut player's clock (`CutscenePlayer::Update` 0x007E3D30, state 3 while the area's chunk queue is empty): the seconds
 /// accumulated (+0x10), the time shown on the cut's frames (+0xC), whether it has reached its last frame (+0x18), the warm-up
-/// count (+0x114), the frames a second (+0x4) and the last frame (+0x14).
+/// count (+0x114), the frames a second (+0x4), the last frame (+0x14) and the seek target (+0x1B0, 0 for none).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Clock {
     pub acc: f32,
@@ -375,6 +375,16 @@ pub struct Clock {
     warm_up: u32,
     pub fps: f32,
     last_frame: i32,
+    seek_target: f32,
+}
+
+/// What one update of the clock answers: the seconds `Step` goes through, its `playAll` flag (0x007E43F8: `local_64`), and
+/// whether the update ran a seek (every actor's `ResetActions` and the voice state +0xE8 cleared, 0x007E4306 not taken).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClockStep {
+    pub dt: f32,
+    pub play_all: bool,
+    pub reset: bool,
 }
 
 impl Clock {
@@ -388,20 +398,27 @@ impl Clock {
             warm_up: 0,
             fps,
             last_frame: (f64::from(fps) * f64::from(run_time)) as i32,
+            seek_target: 0.0,
         }
     }
 
-    /// One update's seconds: the first update steps by none and leaves the time (0x007E43CC: the count to 1), the second
-    /// steps by none and takes the time from the seconds so far (0x007E42D9: the count to 2), and every later one adds the
-    /// frame's seconds (0x007E42EB). The frame shown is the nearest to the seconds (`_ftol2_sse` of `acc * fps + 0.5`,
-    /// 0x007E438C, the half at 0x00AE70F8); until the clock has ended a frame at or past the last is the last, and the clock
-    /// ends there (0x007E439F, 0x007E43A6). Once it has ended nothing clamps it: a cut held at its end (+0x110, a line's cut)
-    /// runs on past its last frame. The answer is the step's seconds, the time shown less the time before (0x007E43C1).
-    pub fn update(&mut self, dt: f32) -> f32 {
+    /// One update (state 3, 0x007E42BB): the first steps by none with `playAll` false (0x007E43CC: the count to 1), the second
+    /// by none and takes the seconds so far (0x007E42D9: the count to 2), and every later one adds the frame's seconds
+    /// (0x007E42EB). From the second on, a seek target above the seconds (0x007E4306 not taken) makes them the target, resets
+    /// the actors and steps with `playAll` false; the target is then cleared (0x007E4377). The frame shown is the nearest to the
+    /// seconds (`_ftol2_sse` of `acc * fps + 0.5`, 0x007E438C, the half at 0x00AE70F8); until the clock has ended a frame at or
+    /// past the last is the last, and the clock ends there (0x007E439F, 0x007E43A6). Once it has ended nothing clamps it: a cut
+    /// held at its end (+0x110, a line's cut) runs on past its last frame. The step's seconds are the time shown less the time
+    /// before (0x007E43C1).
+    pub fn update(&mut self, dt: f32) -> ClockStep {
         let dt = match self.warm_up {
             0 => {
                 self.warm_up = 1;
-                return 0.0;
+                return ClockStep {
+                    dt: 0.0,
+                    play_all: false,
+                    reset: false,
+                };
             }
             1 => {
                 // `mov [esi+0x114], 2` in `CutscenePlayer::Update` 0x007E3D30.
@@ -411,6 +428,15 @@ impl Clock {
             _ => dt,
         };
         self.acc += dt;
+        let mut play_all = true;
+        let mut reset = false;
+        // `fcompp` of the seconds against +0x1B0 at 0x007E42FF, `jnz` at 0x007E4306.
+        if self.acc < self.seek_target {
+            self.acc = self.seek_target;
+            play_all = false;
+            reset = true;
+        }
+        self.seek_target = 0.0;
         // `fadd qword [0x00AE70F8]` (0.5) at 0x007E438C, then `_ftol2_sse`.
         let mut frame = (f64::from(self.acc) * f64::from(self.fps) + 0.5) as i32;
         if !self.ended && frame >= self.last_frame {
@@ -420,13 +446,24 @@ impl Clock {
         let t = frame as f32 / self.fps;
         let step = t - self.t;
         self.t = t;
-        step
+        ClockStep {
+            dt: step,
+            play_all,
+            reset,
+        }
     }
 
-    /// A seek to a time (the skip's marker): the seconds and the time shown both there.
-    pub fn seek(&mut self, to: f32) {
-        self.acc = to;
-        self.t = frame_time(to, self.fps);
+    /// `CutscenePlayer::SeekToNextSkipMarker` (0x007CF2E0): the first marker (the skip markers' starts, in order) the seconds
+    /// have not reached (`acc < marker`, 0x007CF31A) becomes the seek target (+0x1B0, stored at 0x007CF340), and the next
+    /// update goes there; false when there is none.
+    pub fn seek_to_next_marker(&mut self, markers: &[f32]) -> bool {
+        match markers.iter().copied().find(|&m| self.acc < m) {
+            Some(m) => {
+                self.seek_target = m;
+                true
+            }
+            None => false,
+        }
     }
 }
 
