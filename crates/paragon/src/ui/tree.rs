@@ -987,6 +987,16 @@ impl Tree {
             // The start menu's buttons are shown at once (the movie waits on this; nothing else is loading under it), and its
             // module list (Other Campaigns) is empty: the add-ins' campaigns are not played.
             "GameMode" if rest == ["ShowStartMenuContents"] => Some("1".into()),
+            // The titles of the credits' entries (`GameModePregame`'s CreditEntryNames, the list of string attributes at +0x9C
+            // registered at 0x0064D6ED), which the start menu's module list shows.
+            "GameModePregame" => match rest {
+                ["CreditEntryNames", n] => n
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| self.credit_entries.get(n))
+                    .map(|e| e.title.clone()),
+                _ => None,
+            },
             "GUICredits" => match rest {
                 ["CreditsText"] => self.credits_text.as_ref().map(|c| c.0.clone()),
                 ["CreditsNewlines"] => self.credits_text.as_ref().map(|c| c.1.to_string()),
@@ -1260,6 +1270,9 @@ impl Tree {
             "WorldMap.PrimaryMap.TravelPathBeforeRandomEncounter" => return self.worldmap.before.len(),
             "WorldMap.PrimaryMap.TravelPathAfterRandomEncounter" => return self.worldmap.after.len(),
             _ => {}
+        }
+        if path == "GameModePregame.CreditEntryNames" {
+            return self.credit_entries.len();
         }
         match path {
             "Journal.PlotGivers" => return self.mapview.givers.len(),
@@ -1570,6 +1583,27 @@ impl Tree {
 
 #[cfg(test)]
 mod tests {
+    /// Fixture: the title of a credits entry.
+    const FIXTURE_CREDIT_TITLE: &str = "An add-in";
+
+    /// The start menu counts `GameModePregame.CreditEntryNames` (GetNumMembers) and reads each entry's title (the list at
+    /// +0x9C, 0x0064D6ED); an index past the list reads nothing.
+    #[test]
+    fn the_credit_entry_names_are_the_entries_titles() {
+        let mut tree = Tree::default();
+        assert_eq!(tree.count("GameModePregame.CreditEntryNames"), 0);
+        tree.credit_entries = vec![paragon_core::mode_effects::CreditEntry {
+            title: FIXTURE_CREDIT_TITLE.into(),
+            file_name: String::new(),
+        }];
+        assert_eq!(tree.count("GameModePregame.CreditEntryNames"), 1);
+        assert_eq!(
+            tree.get("GameModePregame.CreditEntryNames.0").as_deref(),
+            Some(FIXTURE_CREDIT_TITLE)
+        );
+        assert_eq!(tree.get("GameModePregame.CreditEntryNames.1"), None);
+    }
+
     /// The interface key hides the main interface on its first press (the constructor leaves +0x1F8 at 1) and shows it on the next;
     /// every press alternates, whatever the screens do.
     #[test]
