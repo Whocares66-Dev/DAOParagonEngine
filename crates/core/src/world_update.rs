@@ -292,6 +292,7 @@ pub fn update_creatures(
         {
             // `CCCreature::Update` returns at its head (0x006BE4D9-0x006BE51C): none of it runs, its step included.
             let Some(turn) = ambient_part(f, &frame, id, &mut done) else {
+                // CALL 0x0064B169
                 continue;
             };
             statue_block(f, &frame, turn, host);
@@ -543,7 +544,9 @@ mod tests {
         // The controlled creature's statue block runs the party's update.
         let hero = w.hero();
         w.get_mut(hero).unwrap().active = true;
-        w.get_mut(hero).unwrap().state.insert("ai_level", 4);
+        /// Fixture: the controlled creature's AI level (`CSERVERAIMASTER_AI_LEVEL_VERY_HIGH`).
+        const CONTROLLED_LEVEL: i32 = 4;
+        w.get_mut(hero).unwrap().state.insert("ai_level", CONTROLLED_LEVEL);
         assert!(turn_of(&w, hero).is_some_and(|t| t.controlled && t.party_update()));
         // Inactive: the update returns at its head, and nothing of it runs.
         w.get_mut(c).unwrap().active = false;
@@ -559,9 +562,11 @@ mod tests {
         let a = creature(&mut w, "a", 1);
         let b = creature(&mut w, "b", 1);
         w.get_mut(b).unwrap().active = false;
+        /// Fixture: one frame's milliseconds.
+        const FRAME_MS: f32 = 16.0;
         let mut stepped = Vec::new();
         let mut f = Functions::new(&mut w);
-        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, id| stepped.push(id));
+        update_creatures(&mut f, FRAME_MS, false, &OpenHost, &mut |_, id| stepped.push(id));
         assert!(stepped.contains(&a) && !stepped.contains(&b), "{stepped:?}");
     }
 }

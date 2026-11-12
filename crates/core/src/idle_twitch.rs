@@ -150,6 +150,13 @@ pub struct Party {
     pub mode: GameMode,
 }
 
+/// The AI level from which a creature twitches with no party member near (`CMP EAX, 0x2` at 0x006AB744, `JGE` past the search).
+const TWITCH_ALWAYS_LEVEL: i32 = 2;
+
+/// The squared range the twitch asks `CCParty::FindMemberWithinRange2D` for: the float 2500.0 at 0x00B0FC58 (loaded at
+/// 0x006AB758), 50 m.
+const TWITCH_RANGE_SQUARED: f32 = 2500.0;
+
 /// The engine's idle twitch (lib-agent-2, animidle 1.2: `CCCreature::UpdateIdleTwitch`, 0x006AB6E0): a creature out of
 /// combat, in its pause (base animation row 1) with no current command, plays one of the twitches when its countdown has
 /// run out.
@@ -212,14 +219,11 @@ pub fn update(
     if !idle {
         return;
     }
-    // Below AI level 2, a party member within 50 m on the ground (0x006AB749: `CCParty::FindMemberWithinRange2D` 0x00630120,
-    // squared 2500): the party's list is read here, the one place the twitch needs it.
+    // Below AI level 2, a party member within 50 m on the ground (`CCParty::FindMemberWithinRange2D` 0x00630120, CALL at
+    // 0x006AB777): the party's list is read here, the one place the twitch needs it.
     let at = o.position;
-    let near = crate::party::ai_level(world, object) >= 2
-        || crate::party::members(world)
-            .into_iter()
-            .filter_map(|m| world.get(m))
-            .any(|m| (at[0] - m.position[0]).powi(2) + (at[1] - m.position[1]).powi(2) < 2500.0);
+    let near = crate::party::ai_level(world, object) >= TWITCH_ALWAYS_LEVEL
+        || crate::creature_update::member_within_range_2d(world, at, TWITCH_RANGE_SQUARED).is_some(); // CALL 0x006AB777
     if !near {
         return;
     }

@@ -785,12 +785,14 @@ mod tests {
     fn the_ambient_clock_counts_only_while_enabled_and_its_event_runs_at_once() {
         let (mut w, c) = setup();
         w.get_mut(c).unwrap().script = "amb".into();
+        /// Fixture: one update's milliseconds.
+        const TICK_MS: f32 = 1000.0;
         // The turn runs the branch only where its ambient flag is set (`Turn::ambient`).
         let tick = |w: &mut World| {
             let mut asked = Asked::default();
             let mut done = crate::vm::events::Dispatched::default();
             if ambient_branch(w, c) {
-                ambient(w, &mut asked, None, c, 1000.0, &mut done);
+                ambient(w, &mut asked, None, c, TICK_MS, &mut done);
             }
             asked.0
         };

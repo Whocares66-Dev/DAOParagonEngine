@@ -248,7 +248,7 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
         // V8b: the turn decided at the update's head, the ambient branch, then the twitch's first place. With no turn the
         // update returns at its head (0x006BE4D9-0x006BE51C): none of it runs, the host's parts and the step included.
         let mut turn = None;
-        c.turn(|f, done| turn = paragon_core::world_update::ambient_part(f, &frame, id, done));
+        c.turn(|f, done| turn = paragon_core::world_update::ambient_part(f, &frame, id, done)); // CALL 0x0064B169
         core.apply(world);
         let Some(turn) = turn else {
             continue;
@@ -264,7 +264,8 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
             bodies: entities.clone(),
         });
         if turn.twitch_in_ambient() {
-            run_timed(world, id, "twitch", CreatureTwitch); // CALL 0x006BE6D2
+            // CALL 0x006BE6D2
+            run_timed(world, id, "twitch", CreatureTwitch);
         }
         // V8c to V8f: the effects, the decay, perception and the statue block to its rings.
         {
@@ -303,7 +304,8 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
             run_timed(world, id, "statue", CreatureStatue);
         }
         if turn.twitch_in_statue_block() {
-            run_timed(world, id, "twitch", CreatureTwitch); // CALL 0x006BE884
+            // CALL 0x006BE884
+            run_timed(world, id, "twitch", CreatureTwitch);
         }
         core.get_mut(world)
             .expect("the world pass's resources")

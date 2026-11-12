@@ -766,7 +766,8 @@ fn update(
     // null), nor for one in no room (+0x41C null, 0x006B8A11): the three exits all jump to the function's end
     // (0x006B8D08) before the countdown (+0xC38), the hostility pass, the lost and the newcomers, so a perceiver in no
     // room keeps its list as it is. Its room is the host's `view` of itself (true for any creature in a room, its own
-    // room being in view). Whether it is called at all is its turn's (`Turn::combatant_block`).
+    // room being in view). Whether it is called at all is its turn's (`Turn::combatant_block`; the head's return on the
+    // active byte is 0x006BE4D9-0x006BE4E0).
     if world.creature_dead(perceiver) || world.get(me.area).is_none() || !view(world, perceiver, perceiver) {
         return;
     }

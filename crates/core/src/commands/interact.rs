@@ -492,14 +492,18 @@ mod tests {
     #[test]
     fn a_creature_partner_is_given_the_rows_of_the_other_side() {
         use crate::world::{ObjectType, World};
+        /// Fixture: the Sync family's Enter row of the test's table.
+        const ENTER_SYNC: i32 = 701;
+        /// Fixture: the Sync family's Exit row of the test's table.
+        const EXIT_SYNC: i32 = 703;
         struct Rows;
         impl Data for Rows {
             fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
                 match (table, column, row) {
                     (124, "Enter", 5) => Some(700),
-                    (124, "EnterSync", 5) => Some(701),
+                    (124, "EnterSync", 5) => Some(ENTER_SYNC),
                     (124, "Exit", 5) => Some(702),
-                    (124, "ExitSync", 5) => Some(703),
+                    (124, "ExitSync", 5) => Some(EXIT_SYNC),
                     _ => None,
                 }
             }
@@ -535,7 +539,10 @@ mod tests {
         c.flags = vec![false, false, true];
         w.get_mut(actor).unwrap().commands.push_back(c);
         // The initiator takes the plain family (Enter, Exit); its partner is owed the Sync family.
-        assert_eq!(partner_rows(&w, actor, &Rows), Some((partner, vec![701, 703])));
+        assert_eq!(
+            partner_rows(&w, actor, &Rows),
+            Some((partner, vec![ENTER_SYNC, EXIT_SYNC]))
+        );
         // The partner's own step readies nothing: the rows are the actor's step's.
         assert_eq!(partner_rows(&w, partner, &Rows), None);
         // A partner that is no creature, or the actor itself, is owed none.

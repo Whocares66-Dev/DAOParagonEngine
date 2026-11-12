@@ -884,7 +884,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "area", "", w.module(), [0.0; 3]);
         w.get_mut(hero).unwrap().area = area;
         let camp = w.add(ObjectType::Creature, "camp", "", area, [50.0, 0.0, 0.0]);
-        crate::party::restore_follower_state(&mut w, camp, 2);
+        crate::party::restore_follower_state(&mut w, camp, crate::party::AVAILABLE);
         let a = w.add(ObjectType::Creature, "a", "", area, [0.0, -20.0, 0.0]);
         let b = w.add(ObjectType::Creature, "b", "", area, [0.0, -20.0, 0.0]);
         for f in [a, b] {

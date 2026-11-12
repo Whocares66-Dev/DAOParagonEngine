@@ -2164,7 +2164,7 @@ pub(super) fn fetch_clips(
     // the frame's bodies.
     let rows = InstallData::new(&install.0, None);
     if let Some((partner, owed)) = paragon_core::interact::partner_rows(&world.0, pass.id, &rows) {
-        // 0x007A7206
+        // CALL 0x007A7206
         for &entity in pass.bodies.get(&partner).into_iter().flatten() {
             let Ok((_, mut performer, graph, rest, tree)) = creatures.get_mut(entity) else {
                 continue;
