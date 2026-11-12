@@ -790,20 +790,26 @@ struct View {
     pivot: Option<Vec3>,
 }
 
+/// The camera's projection (`ICameraInternal::ProjectToScreen` 0x00465BB0): the picture's pixel of a point in Bevy's space,
+/// y down, the viewport's offset not added, and whether it is in front (clip z past the near plane; Bevy's reversed depth
+/// puts that at z <= 1). It does not say whether the pixel is inside the picture. `size` is the picture's size in pixels.
+/// None only where the point has no projection at all (Bevy's NaN), not for a point behind the camera.
+pub(crate) fn project_to_screen(camera: &Camera, eye: &GlobalTransform, size: Vec2, at: Vec3) -> Option<(Vec2, bool)> {
+    let ndc = camera.world_to_ndc(eye, at)?;
+    let px = Vec2::new((ndc.x + 1.0) / 2.0 * size.x, (1.0 - ndc.y) / 2.0 * size.y);
+    // 0x0063C0A0: onScreen is z >= 0 in the game's depth (0 at the near plane, no upper bound: a point past
+    // the far plane counts). Bevy's depth is reversed and infinite, 1 at the near plane, so that is z <= 1.
+    Some((px, ndc.z <= 1.0))
+}
+
 impl View {
     fn bevy(&self, game: Vec3) -> Vec3 {
         self.level.transform_point3(game)
     }
 
-    /// The camera's projection (`ICameraInternal::ProjectToScreen` 0x00465BB0): the picture's pixel of a point
-    /// in Bevy's space, y down, the viewport's offset not added, and whether it is in front (clip z past the near plane;
-    /// Bevy's reversed depth puts that at z <= 1). It does not say whether the pixel is inside the picture.
+    /// The camera's projection ([`project_to_screen`]) of a point in Bevy's space.
     fn pixel(&self, at: Vec3) -> Option<(Vec2, bool)> {
-        let ndc = self.camera.world_to_ndc(&self.eye, at)?;
-        let px = Vec2::new((ndc.x + 1.0) / 2.0 * self.size.x, (1.0 - ndc.y) / 2.0 * self.size.y);
-        // 0x0063C0A0: onScreen is z >= 0 in the game's depth (0 at the near plane, no upper bound: a point past
-        // the far plane counts). Bevy's depth is reversed and infinite, 1 at the near plane, so that is z <= 1.
-        Some((px, ndc.z <= 1.0))
+        project_to_screen(&self.camera, &self.eye, self.size, at)
     }
 
     /// `IsObjectOnScreen` (0x007C4D20) of a game place, no offset or margins: in front, and its whole pixel (the integer

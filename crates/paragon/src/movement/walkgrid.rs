@@ -381,10 +381,11 @@ impl WalkGrid {
         (self.height(to.0, to.1) - self.height(from.0, from.1)).abs()
     }
 
-    /// The height of the cell a point is in (`CCArea::GetGridHeightAt` 0x0073DE20 -> `Pathfinding::World::GetCellHeight`).
+    /// The height of the cell a point is in (`CCArea::GetGridHeightAt` 0x0073DE20): its one tail call is
+    /// `Pathfinding::World::GetCellHeight` ([`Self::cell_height`], by `RowOfPoint` and `ColumnOfPoint`), so a point below the
+    /// grid's base reads its first row or column's height, not 0.
     pub fn grid_height_at(&self, p: Vec2) -> f32 {
-        let (row, column) = self.cell_of(p);
-        self.height(row, column)
+        self.cell_height(p) // CALL 0x0073DE3C
     }
 
     /// The cell a point of the level (x, y) is in, as (row, column).
@@ -1763,7 +1764,9 @@ impl WalkGrid {
         let (mut start, mut goal) = (from, to);
         let dir = (goal - start).normalize_or_zero();
         // IsLocationSafe's ray at a candidate, at the grid's height there (NearestFree's candidates' z is GetGridHeightAt).
-        let safe = |p: Vec2| crate::movement::walk::is_location_safe_in(scene, self, [p.x, p.y, self.ground(p)], probe);
+        let safe = |p: Vec2| {
+            crate::movement::walk::is_location_safe_in(scene, self, [p.x, p.y, self.grid_height_at(p)], probe)
+        }; // CALL 0x0073E9C5
         if !self.is_free(goal, m.stamp_radius()) {
             // The result of NearestFree is ignored by RequestPath when it finds nothing.
             if let Some(g) = self.nearest_free_with(goal, -dir, GOAL_REACH, m, &safe) {
@@ -1776,14 +1779,19 @@ impl WalkGrid {
             let line = |p: Vec2| {
                 scene.is_none_or(|g| {
                     g.segment_clear_except_creatures(
-                        from_start.extend(self.ground(from_start)).to_array(),
-                        p.extend(self.ground(p)).to_array(),
+                        from_start.extend(self.grid_height_at(from_start)).to_array(), // CALL 0x0073E1C4
+                        p.extend(self.grid_height_at(p)).to_array(),                   // CALL 0x0073E2B1
                     )
                 })
             };
             // FanSearch tests IsLocationSafe with the candidate at the start's own grid height (0x0073E022).
             let fan_safe = |p: Vec2| {
-                crate::movement::walk::is_location_safe_in(scene, self, [p.x, p.y, self.ground(from_start)], probe)
+                crate::movement::walk::is_location_safe_in(
+                    scene,
+                    self,
+                    [p.x, p.y, self.grid_height_at(from_start)],
+                    probe,
+                ) // CALL 0x0073E022
             };
             if let Some(s) = self.fan_search_with(start, dir, START_REACH, m, rng, &fan_safe, &line) {
                 start = s;
@@ -2743,6 +2751,26 @@ pub(crate) mod tests {
         assert_eq!(g.cell_height(Vec2::new(5.0, 0.25)), 0.0);
         g.heights = Arc::new(Vec::new());
         assert_eq!(g.cell_height(Vec2::new(0.25, 0.25)), 0.0);
+    }
+
+    /// `CCArea::GetGridHeightAt` (0x0073DE20) is `GetCellHeight` (its tail call at 0x0073DE3C): a point below the grid's base
+    /// reads the first row and column's height, where the plain floor of the cell would fall off the grid and read 0.
+    #[test]
+    fn get_grid_height_at_0x0073de20_reads_the_first_cell_below_the_base() {
+        /// Fixture: the grid's side in cells (a 2 by 2 grid).
+        const SIDE: i32 = 2;
+        /// Fixture: the first cell's stored height.
+        const FIRST_HEIGHT: i16 = 4;
+        /// Fixture: metres a stored height unit stands for.
+        const UNIT: f32 = 0.5;
+        /// Fixture: a point below the grid's base in x and y.
+        const BELOW: f32 = -3.0;
+        let mut g = make(vec![0u8; (SIDE * SIDE) as usize], SIDE);
+        g.heights = Arc::new(vec![FIRST_HEIGHT, 0, 0, 0]);
+        g.height_unit = UNIT;
+        let first = f32::from(FIRST_HEIGHT) * UNIT;
+        assert_eq!(g.grid_height_at(Vec2::splat(BELOW)), first);
+        assert_eq!(g.ground(Vec2::splat(BELOW)), 0.0, "the plain floor falls off the grid");
     }
 
     /// A 10 by 10 grid of 0.5 m cells, all kind 0 but a wall of kind 7 across column 5 from row 2 up,

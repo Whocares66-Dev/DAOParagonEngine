@@ -174,7 +174,12 @@ pub fn cycle(
             matches!((viewport, size), (Some(p), Some(s)) if p.x >= 0.0 && p.y >= 0.0 && p.x < s.x && p.y < s.y);
         candidates.push(Candidate {
             id,
-            screen_x: viewport.map_or(0, |p| p.x as i32),
+            // `World::ObjectScreenX` (0x007C4EB0): the camera's integer projection of the place (slot 0x48, CALL 0x007C4F1D),
+            // its x truncated as `_ftol2` does, in front or not (the flag is never read); only x's initial 0 where
+            // nothing projects (0x007C4F1F).
+            screen_x: size
+                .and_then(|s| crate::ui::floaty::project_to_screen(camera, eye, s, position))
+                .map_or(0, |(p, _)| p.x as i32),
             is_creature,
             has_primary_action,
             flag_23c: *visibility != Visibility::Hidden,
@@ -260,6 +265,28 @@ pub fn perform_actions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `World::ObjectScreenX` (0x007C4EB0) keeps the projection's own x for a place behind the camera (the in-front flag
+    /// is never read, 0x007C4F1F): the shared projection answers it, where Bevy's viewport projection refused it.
+    #[test]
+    fn object_screen_x_0x007c4eb0_projects_a_place_behind_the_camera() {
+        /// Fixture: the picture's size in pixels.
+        const SIZE: Vec2 = Vec2::new(800.0, 600.0);
+        /// Fixture: the camera's vertical field of view in radians.
+        const FOV: f32 = 1.0;
+        /// Fixture: a place behind the camera (Bevy's camera looks along -z), off to its right.
+        const BEHIND: Vec3 = Vec3::new(2.0, 0.0, 5.0);
+        /// Fixture: the camera's near plane in metres.
+        const NEAR: f32 = 0.1;
+        let mut camera = Camera::default();
+        #[allow(deprecated)] // Bevy's own camera projection: reversed, infinite.
+        let clip_from_view = Mat4::perspective_infinite_reverse_rh(FOV, SIZE.x / SIZE.y, NEAR);
+        camera.computed.clip_from_view = clip_from_view;
+        let eye = GlobalTransform::IDENTITY;
+        // The key is the projection's x whatever the in-front flag says (it isn't read), not the 0 a refused projection gave.
+        let (pixel, _) = crate::ui::floaty::project_to_screen(&camera, &eye, SIZE, BEHIND).expect("it projects");
+        assert!(pixel.x.is_finite() && pixel.x as i32 != 0);
+    }
 
     /// The six messages map to a rule and a direction; others are not these handlers'.
     #[test]

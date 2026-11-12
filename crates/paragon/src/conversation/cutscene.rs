@@ -745,6 +745,39 @@ struct Extended {
     future: bool,
 }
 
+/// Where `ActionJumpToPlace::Update` (0x007DC720) puts its actor, the stage at `s` turned by `q`. The constructor leaves the
+/// place at the origin and the orientation the identity (0x007DC580). With the stage's file (its buffer checked at
+/// 0x007DC74B..0x007DC76E): the `tag` place's pose where it's found (`GetPlacePose`), and where a `look_at` place is named and
+/// found, the orientation is replaced by the yaw of the stage-local offset from the place to it (`SUBPS` at 0x007DC7E6,
+/// `ToAngle`, `FromAxisAngle` about z), even for no offset; then, place found or not (the jump at 0x007DC78A), the place is
+/// turned by the stage, moved to it and snapped (`RotateVector`, `SnapToWalkmesh`). Without the file the stored pose stands
+/// untransformed. The orientation is stage-local either way, turned by the stage as it's set (`SetStageLocalOrientation`
+/// 0x007CF6B0: `q * orientation`).
+fn jump_to_place_pose(
+    file: Option<&daolib_sys::Stage>,
+    tag: &str,
+    look_at: &str,
+    s: Vec3,
+    q: Quat,
+    snap: impl Fn(Vec3) -> Vec3,
+) -> (Vec3, Quat) {
+    let Some(file) = file else {
+        return (Vec3::ZERO, q);
+    };
+    let (place, mut turn) = file.place(tag).map_or((Vec3::ZERO, Quat::IDENTITY), |p| {
+        (Vec3::from_array(p.position), quat(p.orientation))
+    });
+    if file.place(tag).is_some()
+        && !look_at.is_empty()
+        && let Some(look) = file.place(look_at)
+    {
+        let offset = Vec3::from_array(look.position) - place;
+        let yaw = paragon_core::angle::degrees_to_radians(paragon_core::angle::to_angle(offset.to_array()));
+        turn = Quat::from_rotation_z(yaw);
+    }
+    (snap(s + q * place), q * turn)
+}
+
 /// A stage jump's pose, found by its first update (`+0x46`, `+0x60`) and applied again by every one after.
 #[derive(Clone, Copy)]
 struct JumpPose {
@@ -1025,41 +1058,19 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
             acted.position = Some(standing + Vec3::Z * ctx.auto_lift);
             set_model_place(ctx, acted); // AutoAdjustHeight's SetStagePlace CALL 0x007D12B2
         }
-        // A stage place (category 10, after the tracks; 0x007DC720): the .stg's place
-        // of the action's tag, at S.p + R(S.q)·place.pos snapped to the ground
-        // (0x007DA4F0; GroundHeight here, inferred the same), facing S.q ⊗ place.ori,
-        // or the look-at place where the action names one (5580). Where the cut has
-        // no stage file, or the place isn't in it, the actor's FinalPos and FinalOri
-        // stand for it (the stage-local place in a staged cut, lib-agent-2). Found once (the done byte +0x60), and
-        // every update puts the actor there again.
+        // `ActionJumpToPlace::Update` (0x007DC720), once (the done byte +0x48), every update putting the actor there again
+        // (`SetModelPlace` and `SetStageLocalOrientation` at the end). [`jump_to_place_pose`] has the rule.
         JUMP_TO_PLACE => {
             let pose = *acted.jumps.entry(n).or_insert_with(|| {
-                let file = ctx.stage_file;
-                if let Some(place) = file.and_then(|f| f.place(&x.tag)) {
-                    let mut at = s + q * Vec3::from_array(place.position);
-                    if let Some(snapped) = crate::movement::ground::current()
+                let (position, orientation) = jump_to_place_pose(ctx.stage_file, &x.tag, &x.look_at, s, q, |at| {
+                    crate::movement::ground::current()
                         .and_then(|ground| snap_to_walkmesh(at, |p, range| ground.trace_ground_height(p, range)))
-                    {
-                        at = snapped;
-                    }
-                    let mut turn = q * quat(place.orientation);
-                    if let Some(look) = file.and_then(|f| f.place(&x.look_at)) {
-                        let way = (s + q * Vec3::from_array(look.position) - at).truncate();
-                        if way != Vec2::ZERO {
-                            turn = Quat::from_rotation_z((-way.x).atan2(way.y));
-                        }
-                    }
-                    JumpPose {
-                        position: at,
-                        orientation: turn,
-                        fov: None,
-                    }
-                } else {
-                    JumpPose {
-                        position: s + q * Vec3::from_array(actor.final_position),
-                        orientation: q * quat(actor.final_orientation),
-                        fov: None,
-                    }
+                        .unwrap_or(at)
+                });
+                JumpPose {
+                    position,
+                    orientation,
+                    fov: None,
                 }
             });
             acted.position = Some(pose.position);
@@ -2632,24 +2643,6 @@ fn follow_dialogue(
     }
     let new_line = key.is_some() && *shown_line != key;
     *shown_line = key.clone();
-    // MakeLineCutscene (0x007F0960): a cut staged at the current location lets go of every participant but the line's
-    // speaker and the conversation's player, before it binds its own.
-    if new_line
-        && let Some((_, _, line, owner)) = &current
-        && line.cutscene
-        && !line.skip
-        && line.stage_at_speaker
-        && let Some(participants) = dialogue.participants_mut()
-    {
-        let speaker = crate::conversation::dialogue::speaker_of(&world, *owner, line);
-        let released = participants.release_others(speaker, paragon_core::leader(&world.0));
-        let mut scripts = crate::conversation::dialogue::Installed {
-            install: &install.0,
-            cache: &mut cache,
-            talks: talks.as_deref(),
-        };
-        release_effects(&mut world.0, &mut scripts, &released);
-    }
     // A Skip line's cut never plays (PlayLine passes it over first, 0x007F20E5).
     if let Some((ref file, at, ref line, owner)) = current
         && line.cutscene
@@ -2709,6 +2702,21 @@ fn follow_dialogue(
                         .and_then(|b| daolib_sys::Stage::parse(&b))
                         .inspect_err(|e| warn!("line cut: stage {file}.stg: {e}"))
                         .ok();
+                }
+                // MakeLineCutscene (0x007F0960): only a cut that was built (the null test at 0x007F0AFE returns before it)
+                // and is staged at the current location (0x007F0B5C) lets go of every participant but the line's speaker and
+                // the conversation's player, before its own are bound; a cut that won't load releases no one.
+                if line.stage_at_speaker
+                    && let Some(participants) = dialogue.participants_mut()
+                {
+                    let speaker = crate::conversation::dialogue::speaker_of(&world, owner, line);
+                    let released = participants.release_others(speaker, paragon_core::leader(&world.0)); // CALL 0x007F0C29
+                    let mut scripts = crate::conversation::dialogue::Installed {
+                        install: &install.0,
+                        cache: &mut cache,
+                        talks: talks.as_deref(),
+                    };
+                    release_effects(&mut world.0, &mut scripts, &released);
                 }
                 let owner_tag = [("OWNER".to_owned(), owner)];
                 let mut scripts = crate::conversation::dialogue::Installed {
@@ -4133,6 +4141,45 @@ mod tests {
         }
     }
 
+    /// `ActionJumpToPlace::Update` (0x007DC720): a look-at place's yaw comes from the stage-local offset (0x007DC7E6) and is
+    /// turned by the stage like the place's own orientation; a missing place stands at the stage's origin, snapped (the jump
+    /// at 0x007DC78A); with no stage file the constructor's origin and identity stand, the orientation still turned.
+    #[test]
+    fn action_jump_to_place_0x007dc720_poses_from_the_stage() {
+        /// Fixture: the place's stage-local position.
+        const PLACE: [f32; 3] = [1.0, 0.0, 0.0];
+        /// Fixture: the look-at place, straight ahead of the place along stage +y.
+        const LOOK: [f32; 3] = [1.0, 2.0, 0.0];
+        /// Fixture: the stage's position.
+        const STAGE_AT: Vec3 = Vec3::new(10.0, 20.0, 0.0);
+        /// Fixture: the stage's heading about z, in radians.
+        const STAGE_YAW: f32 = 0.5;
+        /// Fixture: the float error allowed in a comparison.
+        const SLACK: f32 = 1e-5;
+        let place = |tag: &str, position: [f32; 3]| daolib_sys::StagePlace {
+            tag: tag.into(),
+            position,
+            orientation: [0.0, 0.0, 0.0, 1.0],
+            default_camera: String::new(),
+        };
+        let file = daolib_sys::Stage {
+            places: vec![place("spot", PLACE), place("look", LOOK)],
+            cameras: vec![],
+        };
+        let q = Quat::from_rotation_z(STAGE_YAW);
+        let no_snap = |p: Vec3| p;
+        let (at, turn) = jump_to_place_pose(Some(&file), "spot", "look", STAGE_AT, q, no_snap);
+        assert!(at.abs_diff_eq(STAGE_AT + q * Vec3::from_array(PLACE), SLACK));
+        // Ahead along stage +y is a yaw of 0 (ToAngle's atan2(-x, y)), so the actor faces the stage's own heading.
+        assert!(turn.abs_diff_eq(q, SLACK));
+        let (missing, missing_turn) = jump_to_place_pose(Some(&file), "nowhere", "", STAGE_AT, q, no_snap);
+        assert_eq!((missing, missing_turn), (STAGE_AT, q));
+        assert_eq!(
+            jump_to_place_pose(None, "spot", "look", STAGE_AT, q, no_snap),
+            (Vec3::ZERO, q)
+        );
+    }
+
     #[test]
     fn a_jump_to_camera_finds_its_camera_by_the_henchmans_place_then_a_place_then_its_tag() {
         let place = |tag: &str, camera: &str| daolib_sys::StagePlace {
@@ -4290,7 +4337,7 @@ mod tests {
     #[test]
     fn a_stage_place_jump_that_has_stopped_leaves_the_actor_to_its_tracks() {
         // 122059's Irving: a JumpToPlace until 3.15 s, then his MoveSpline walks him (here the
-        // track's base, the origin; the place, with no stage file, the actor's FinalPos).
+        // track's base, the origin; the place the stage file's `irving1`, as `ActionJumpToPlace::Update` 0x007DC720 finds it).
         let action = |kind: u8, start: f32, stop: f32| CutsceneAction {
             kind_type: kind,
             start,
@@ -4309,6 +4356,15 @@ mod tests {
             ..default()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.stage_file = Some(daolib_sys::Stage {
+            places: vec![daolib_sys::StagePlace {
+                tag: "irving1".into(),
+                position: [5.0, 0.0, 0.0],
+                orientation: [0.0, 0.0, 0.0, 1.0],
+                default_camera: String::new(),
+            }],
+            cameras: vec![],
+        });
         playing.clock.t = 0.5;
         playing.pose_all();
         assert_eq!(playing.actors[0].position, Some(Vec3::new(5.0, 0.0, 0.0)));
@@ -5331,6 +5387,7 @@ mod tests {
             start: JUMP_STARTS,
             stop: JUMP_STOPS,
             category: 10,
+            tag: "spot".into(),
             ..Default::default()
         };
         let cut = Cutscene {
@@ -5353,6 +5410,17 @@ mod tests {
             [TRACK_STOPS, JUMP_STOPS]
         );
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        // The jump's place is the stage file's (`ActionJumpToPlace::Update` 0x007DC720: without a file the constructor's
+        // origin stands, 0x007DC580).
+        playing.stage_file = Some(daolib_sys::Stage {
+            places: vec![daolib_sys::StagePlace {
+                tag: "spot".into(),
+                position: [7.0, 8.0, 9.0],
+                orientation: [0.0, 0.0, 0.0, 1.0],
+                default_camera: String::new(),
+            }],
+            cameras: vec![],
+        });
         // At 0.5 only the track is live; at 1.5 both, the jump (category 10) last; at 3.0 the track has stopped.
         playing.run_to(0.5);
         assert_eq!(playing.actors[0].position, Some(Vec3::new(1.0, 0.0, 0.0)));

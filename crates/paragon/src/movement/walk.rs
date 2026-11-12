@@ -152,11 +152,15 @@ pub fn safe_spot_of(
             let ground = crate::movement::ground::current();
             let [_, _, given_z] = at;
             let ray = |p: Vec2| {
-                let z = if p == centre { given_z } else { grid.ground(p) };
+                let z = if p == centre { given_z } else { grid.grid_height_at(p) }; // CALL 0x0073E9C5
                 ray_clear(ground.as_ref(), probe, [p.x, p.y, z])
             };
             let found = grid.nearest_free_with(centre, dir, max_radius, mover, &ray)?;
-            let seed = if found == centre { given_z } else { grid.ground(found) };
+            let seed = if found == centre {
+                given_z
+            } else {
+                grid.grid_height_at(found)
+            }; // CALL 0x0073E9C5
             let z = ground.map_or(seed, |g| g.height([found.x, found.y, seed]));
             Some([found.x, found.y, z])
         }
@@ -193,7 +197,7 @@ pub fn get_safe_location(
     let [x, y, given_z] = at;
     let snapped = ground.as_ref().map_or(given_z, |g| g.height(at));
     let ray = |p: Vec2| {
-        let z = if p == centre { snapped } else { grid.ground(p) };
+        let z = if p == centre { snapped } else { grid.grid_height_at(p) }; // CALL 0x0073E5CC
         ray_clear(ground.as_ref(), probe, [p.x, p.y, z])
     };
     let point = [x, y, snapped];
@@ -218,12 +222,12 @@ pub fn get_safe_location(
     let reach = |p: Vec2| {
         scene
             .as_ref()
-            .is_none_or(|g| g.segment_clear_except_creatures([x, y, given_z], [p.x, p.y, grid.ground(p)]))
+            .is_none_or(|g| g.segment_clear_except_creatures([x, y, given_z], [p.x, p.y, grid.grid_height_at(p)])) // CALL 0x0073E575
     };
     let reach: Option<&dyn Fn(Vec2) -> bool> = reachable.then_some(&reach);
     match grid.get_safe_location_with(centre, 0.0, max_radius, stamp_radius, reach, &ray) {
         Some(found) => {
-            let seed = grid.ground(found);
+            let seed = grid.grid_height_at(found); // CALL 0x0073E675
             let z = ground.map_or(seed, |g| g.height([found.x, found.y, seed]));
             SafeSearch::Found([found.x, found.y, z])
         }
