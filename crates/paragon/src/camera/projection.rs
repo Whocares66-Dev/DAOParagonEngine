@@ -155,6 +155,25 @@ pub fn cursor_segment(
     })
 }
 
+/// The half `ICameraInternal::ProjectToScreen` (0x00465BB0) scales and shifts the projected x and y by into the viewport.
+const NDC_HALF: f32 = 0.5;
+
+/// The camera's projection (`ICameraInternal::ProjectToScreen` 0x00465BB0): the picture's pixel of a point in Bevy's space,
+/// y down, the viewport's offset not added, and whether it is in front (clip z past the near plane; Bevy's reversed depth
+/// puts that at z <= 1). It does not say whether the pixel is inside the picture. `size` is the picture's size in pixels.
+/// None only where the point has no projection at all (Bevy's NaN), not for a point behind the camera.
+pub(crate) fn project_to_screen(camera: &Camera, eye: &GlobalTransform, size: Vec2, at: Vec3) -> Option<(Vec2, bool)> {
+    let ndc = camera.world_to_ndc(eye, at)?;
+    // x = (ndc.x * 0.5 + 0.5) * width, y = (0.5 - ndc.y * 0.5) * height (the viewport's slots 0x14 and 0x18).
+    let px = Vec2::new(
+        (ndc.x * NDC_HALF + NDC_HALF) * size.x,
+        (NDC_HALF - ndc.y * NDC_HALF) * size.y,
+    );
+    // 0x0063C0A0: onScreen is z >= 0 in the game's depth (0 at the near plane, no upper bound: a point past
+    // the far plane counts). Bevy's depth is reversed and infinite, 1 at the near plane, so that is z <= 1.
+    Some((px, ndc.z <= 1.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

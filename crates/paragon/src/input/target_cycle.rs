@@ -178,7 +178,7 @@ pub fn cycle(
             // its x truncated as `_ftol2` does, in front or not (the flag is never read); only x's initial 0 where
             // nothing projects (0x007C4F1F).
             screen_x: size
-                .and_then(|s| crate::ui::floaty::project_to_screen(camera, eye, s, position))
+                .and_then(|s| crate::camera::projection::project_to_screen(camera, eye, s, position))
                 .map_or(0, |(p, _)| p.x as i32),
             is_creature,
             has_primary_action,
@@ -284,7 +284,8 @@ mod tests {
         camera.computed.clip_from_view = clip_from_view;
         let eye = GlobalTransform::IDENTITY;
         // The key is the projection's x whatever the in-front flag says (it isn't read), not the 0 a refused projection gave.
-        let (pixel, _) = crate::ui::floaty::project_to_screen(&camera, &eye, SIZE, BEHIND).expect("it projects");
+        let (pixel, _) =
+            crate::camera::projection::project_to_screen(&camera, &eye, SIZE, BEHIND).expect("it projects");
         assert!(pixel.x.is_finite() && pixel.x as i32 != 0);
     }
 
