@@ -30,7 +30,7 @@
 //! sync-align's rate reversed. `animation::sync_align` has the pair's rate and the root's walk.
 //! `SetPosition`'s own handler (vtable +0x7C, `CCCreature::OnPositionChanged` 0x006B5EF0) leaves the found place as it is (it writes
 //! the physics controller's place, the room, the obstacle and the light subset from it, and with the flag 0 refreshes the
-//! creature's triggers, 0x006B610A): the end runs `set_position_run_time`, the snap and that refresh.
+//! creature's triggers, 0x006B610A): the end runs `set_position`, the snap and that refresh.
 
 use crate::commands::{CommandData, DEATHBLOW};
 use crate::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
@@ -42,9 +42,6 @@ pub const FLAG_FOLLOWED: usize = 1;
 
 /// The reach of the end's safe place (the float at 0x00AE7308).
 pub const END_SAFE_REACH: f32 = 5.0;
-
-/// A move of the end's safe place smaller than this is the creature's own place (SetPosition returns on an equal place).
-const SAME_PLACE: f32 = 1e-4;
 
 /// `CCCreature::AdjustControllerInteractionCount` (0x006A0E30): the count (absent is 1, 0x006BA3A4) up or down by one.
 pub fn adjust_controller_interaction_count(world: &mut World, object: u32, up: bool) {
@@ -178,10 +175,8 @@ impl Functions<'_> {
             else {
                 continue;
             };
-            if (found[0] - at[0]).hypot(found[1] - at[1]) <= SAME_PLACE {
-                continue;
-            }
-            self.set_position_run_time(attacker, found);
+            // SetPosition(found, 0): a place equal to its own changes nothing (0x0069555E).
+            self.set_position(attacker, found, false);
         }
     }
 }

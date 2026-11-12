@@ -738,7 +738,7 @@ impl crate::vm::functions::Functions<'_> {
                 Some([x, y, self.data.and_then(|d| d.ground_height(place)).unwrap_or(z)])
             };
             if let Some(to) = to {
-                self.set_position_run_time(creature, to);
+                self.set_position(creature, to, false);
             }
         }
         let ambient = state & AMBIENT_ENABLED != 0 && !pooled;

@@ -96,6 +96,21 @@ fn set_position_refreshes_the_trigger_set_inside_the_call_0x006b610a() {
     assert_eq!(kinds(&mut w, trigger), [EXIT]);
 }
 
+/// The script's SetPosition (0x006554B0) calls `CCObject::SetPosition(p, 0)` (CALL 0x0065567F): a place equal to the creature's
+/// own returns at 0x0069555E before OnPositionChanged, so a stale trigger set is not refreshed and nothing is queued.
+#[test]
+fn script_set_position_to_its_own_place_refreshes_nothing_0x0069555e() {
+    let (mut w, trigger, c) = plate([5.0, 0.0, 0.0]);
+    w.get_mut(c).unwrap().creature.regions.push(trigger);
+    set_position(&mut w, c, 5.0);
+    assert_eq!(w.get(c).unwrap().creature.regions, [trigger], "the set left as it was");
+    assert!(kinds(&mut w, trigger).is_empty());
+    // A place other than its own: the handler runs, the stale set emptied, its EXIT queued.
+    set_position(&mut w, c, 6.0);
+    assert!(w.get(c).unwrap().creature.regions.is_empty());
+    assert_eq!(kinds(&mut w, trigger), [EXIT]);
+}
+
 /// A creature whose health reaches 0 is dead (`CCCreature::IsDead` 0x006A3660), so the query is skipped (0x006B3002) and the
 /// old set, not empty (0x006B2FCF, 0x006B301B), is left: `OnDeath` (slot 0x78, `RefreshTriggerMembership` at 0x006B367D)
 /// queues its EXIT inside the health write; the revive (0x006BC5E4) finds the set again, its ENTER queued, in the call.
@@ -197,4 +212,19 @@ fn deathblow_end_0x00747403_refreshes_the_triggers_as_set_position_does() {
         [Value::Int(1)]
     );
     assert!(events(&mut w).iter().any(|e| e.0 == trigger && e.1 == ENTER));
+}
+
+/// `Commands::DeathblowEnd`'s `SetPosition(found, 0)` (0x00695540) with the found place equal to the creature's own: nothing
+/// (0x0069555E), its stale set kept and nothing queued. Exact equality, not a tolerance.
+#[test]
+fn deathblow_end_at_its_own_place_refreshes_nothing_0x0069555e() {
+    let (mut w, trigger, c) = plate(SAFE);
+    w.get_mut(c).unwrap().creature.regions.clear();
+    w.deathblow_ends.push(c);
+    let mut f = paragon_core::Functions::new(&mut w);
+    f.data = Some(&SafePlace);
+    f.deathblow_safe_places();
+    assert_eq!(w.get(c).unwrap().position, SAFE);
+    assert!(w.get(c).unwrap().creature.regions.is_empty(), "no refresh");
+    assert!(!events(&mut w).iter().any(|e| e.0 == trigger));
 }

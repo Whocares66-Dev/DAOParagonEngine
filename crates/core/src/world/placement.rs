@@ -418,13 +418,21 @@ impl Functions<'_> {
         landed
     }
 
-    /// `CCObject::SetPosition(p, 0)` (0x00695540) of a creature at run time, as the engine's own callers make it (a release,
-    /// 0x007F2948): the snap (0x006B1790, [`Self::snap_placement`]) for a move over 0.05 m (0xAF70B0) outside the loading mode
-    /// (0x006B5F76), else the place as given; kept for the host to move.
-    pub(crate) fn set_position_run_time(&mut self, object: u32, p: [f32; 3]) {
+    /// `CCObject::SetPosition(p, force)` (0x00695540) of an object at run time, as the engine's own callers make it (the
+    /// script's SetPosition 0x006554B0, a release 0x007F2948, a deathblow's end 0x00747360): without `force` nothing where
+    /// `p` equals the object's place already (`Vector3::NotEquals` 0x004D4EF0 at 0x0069555E: exact float equality of x, y
+    /// and z, a NaN unequal); else the place stored and OnPositionChanged (vtable +0x7C, 0x006955A7) run with the place it
+    /// left and the flag 0: for a creature the snap (0x006B1790, [`Self::snap_placement`]) for a move over 0.05 m (0xAF70B0)
+    /// outside the loading mode (0x006B5F76), else the place as given, and its regions refreshed; kept for
+    /// the host to move. The ground cache the store clears (+0x1C4, 0x006955A0) is not kept: the ground is asked afresh.
+    pub(crate) fn set_position(&mut self, object: u32, p: [f32; 3], force: bool) {
         let Some(was) = self.world.get(object).map(|o| o.position) else {
             return;
         };
+        if !force && p == was {
+            return; // JZ 0x006955A9 at 0x00695568
+        }
+        // OnPositionChanged's flag is 0 whatever `force` is (PUSH 0x0 at 0x00695577).
         let snaps = on_position_changed(self, object, was, p, false);
         let p = if snaps && self.world.interface.game_mode != crate::GameMode::Loading {
             self.snap_placement(object, p)
@@ -832,5 +840,177 @@ mod tests {
         f.data = Some(&Void);
         assert_eq!(f.snap_placement(hero, [9.0, 9.0, 0.0]), [9.0, 9.0, 0.0]);
         assert_eq!(f.snap_placement_forced(hero, [9.0, 9.0, 0.0]), [1.0, 2.0, 0.0]);
+    }
+
+    /// Fixture: a place inside the plate trigger of [`plate`].
+    const INSIDE: [f32; 3] = [0.5, 0.0, 0.0];
+    /// Fixture: a place outside it.
+    const OUTSIDE: [f32; 3] = [5.0, 0.0, 0.0];
+
+    /// A world with a plate trigger over (-1..1, -1..1) and a living, active creature at `at`, its trigger set as `regions`
+    /// says (not refreshed from its place): what a SetPosition's handler would change is seen against it.
+    fn plate(at: [f32; 3], regions: bool) -> (crate::World, u32, u32) {
+        let mut w = crate::World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = area;
+        w.get_mut(hero).unwrap().active = false;
+        let trigger = w.add(ObjectType::Trigger, "t", "t", area, [0.0; 3]);
+        w.get_mut(trigger).unwrap().script = "plate".into();
+        w.triggers = vec![(trigger, vec![[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]])];
+        let c = w.add(ObjectType::Creature, "c", "c", area, at);
+        let o = w.get_mut(c).unwrap();
+        o.active = true;
+        o.properties
+            .insert((crate::combat::HEALTH, crate::world::properties::CURRENT), 10.0);
+        if regions {
+            o.creature.regions.push(trigger);
+        }
+        (w, trigger, c)
+    }
+
+    /// The trigger events queued for `trigger`, by kind, drained.
+    fn kinds(w: &mut crate::World, trigger: u32) -> Vec<i32> {
+        std::iter::from_fn(|| w.next_due_to())
+            .filter(|(to, _)| *to == trigger)
+            .map(|(_, q)| q.event.kind)
+            .collect()
+    }
+
+    fn regions(w: &crate::World, c: u32) -> Vec<u32> {
+        w.get(c).unwrap().creature.regions.clone()
+    }
+
+    /// 0x0069555E: without force, a place equal to the object's own (Vector3::Equals 0x004D4EB0) returns at once (JZ
+    /// 0x006955A9): OnPositionChanged is not called, so a creature's trigger set is not refreshed and nothing is queued.
+    #[test]
+    fn set_position_to_its_own_place_without_force_does_nothing_0x0069555e() {
+        // Standing outside with a stale set: a refresh would empty it and queue an EXIT.
+        let (mut w, trigger, c) = plate(OUTSIDE, true);
+        Functions::new(&mut w).set_position(c, OUTSIDE, false);
+        assert_eq!(w.get(c).unwrap().position, OUTSIDE);
+        assert_eq!(regions(&w, c), [trigger], "the set left as it was");
+        assert!(kinds(&mut w, trigger).is_empty());
+        // Standing inside with an empty set: a refresh would find the trigger and queue an ENTER.
+        let (mut w, trigger, c) = plate(INSIDE, false);
+        Functions::new(&mut w).set_position(c, INSIDE, false);
+        assert!(regions(&w, c).is_empty());
+        assert!(kinds(&mut w, trigger).is_empty());
+    }
+
+    /// 0x004D4EB0 compares x, y and z each exactly: a place one float step off in any one of them is unequal, so it is
+    /// stored as given (MOVAPS at 0x0069558E) and the handler runs (0x006955A7), refreshing the creature's set.
+    #[test]
+    fn set_position_stores_a_place_off_in_any_one_axis_by_one_float_step_and_runs_the_handler() {
+        let step = |v: f32| f32::from_bits(v.to_bits() + 1);
+        for axis in 0..3 {
+            let (mut w, trigger, c) = plate(INSIDE, false);
+            let mut to = INSIDE;
+            to[axis] = step(to[axis]);
+            assert_ne!(to, INSIDE);
+            Functions::new(&mut w).set_position(c, to, false);
+            assert_eq!(w.get(c).unwrap().position, to, "axis {axis}: stored as given");
+            assert_eq!(regions(&w, c), [trigger], "axis {axis}: the handler refreshed the set");
+            assert_eq!(kinds(&mut w, trigger), [crate::combat::aoe::ENTER], "axis {axis}");
+        }
+    }
+
+    /// 0x004D4EB0's FUCOMPP with JP: an unordered compare (a NaN) is unequal, so a creature standing at a NaN place set to that
+    /// same NaN place is still stored and its handler run: its stale set emptied, the EXIT queued.
+    #[test]
+    fn a_nan_place_is_never_equal_so_set_position_always_runs_the_handler() {
+        let nan = [f32::NAN, 0.0, 0.0];
+        let (mut w, trigger, c) = plate(nan, true);
+        Functions::new(&mut w).set_position(c, nan, false);
+        assert!(w.get(c).unwrap().position[0].is_nan());
+        assert!(regions(&w, c).is_empty(), "the handler ran");
+        assert_eq!(kinds(&mut w, trigger), [crate::combat::aoe::EXIT]);
+        // A NaN asked of a creature at a plain place: stored too.
+        let (mut w, trigger, c) = plate(INSIDE, true);
+        Functions::new(&mut w).set_position(c, nan, false);
+        assert!(w.get(c).unwrap().position[0].is_nan());
+        assert!(regions(&w, c).is_empty());
+        assert_eq!(kinds(&mut w, trigger), [crate::combat::aoe::EXIT]);
+    }
+
+    /// 0x00695549-0x00695554: with force the compare is skipped (JNZ 0x0069556A): a place equal to its own is stored and the
+    /// handler runs, refreshing a stale set.
+    #[test]
+    fn set_position_with_force_runs_the_handler_at_its_own_place_0x00695554() {
+        let (mut w, trigger, c) = plate(OUTSIDE, true);
+        Functions::new(&mut w).set_position(c, OUTSIDE, true);
+        assert_eq!(w.get(c).unwrap().position, OUTSIDE);
+        assert!(regions(&w, c).is_empty());
+        assert_eq!(kinds(&mut w, trigger), [crate::combat::aoe::EXIT]);
+        let (mut w, trigger, c) = plate(INSIDE, false);
+        Functions::new(&mut w).set_position(c, INSIDE, true);
+        assert_eq!(regions(&w, c), [trigger]);
+        assert_eq!(kinds(&mut w, trigger), [crate::combat::aoe::ENTER]);
+    }
+
+    /// A host whose ground is at z 2 everywhere and where nothing overlaps: the snap (0x006B1790) puts a creature on it.
+    struct Ground;
+    /// Fixture: the ground's height under every place.
+    const GROUND_Z: f32 = 2.0;
+    impl crate::world::game::Data for Ground {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn ground_height(&self, _: [f32; 3]) -> Option<f32> {
+            Some(GROUND_Z)
+        }
+        fn capsule_overlaps(&self, _: [f32; 3], _: f32, _: f32, _: f32) -> Option<bool> {
+            Some(false)
+        }
+        fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {
+            Some(false)
+        }
+    }
+
+    /// PUSH 0x0 at 0x00695577: OnPositionChanged's flag is 0 whatever force is, and the old place it gets is the one left
+    /// (read before the store, 0x0069556A-0x00695597). So a forced set at the creature's own place, or within 0.05 squared of
+    /// it, is not snapped (CCCreature::OnPositionChanged 0x006B5EF0's gate), while a move past it is put on the ground.
+    #[test]
+    fn force_does_not_force_the_snap_the_handler_gets_flag_0_at_0x00695577() {
+        let (mut w, _, c) = plate([0.0; 3], false);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Ground);
+        f.set_position(c, [0.0; 3], true);
+        assert_eq!(
+            f.world.get(c).unwrap().position,
+            [0.0; 3],
+            "its own place, forced: not snapped"
+        );
+        f.set_position(c, [0.1, 0.0, 0.0], true);
+        assert_eq!(
+            f.world.get(c).unwrap().position,
+            [0.1, 0.0, 0.0],
+            "a short move, forced: not snapped"
+        );
+        f.set_position(c, [3.0, 0.0, 0.0], false);
+        assert_eq!(
+            f.world.get(c).unwrap().position,
+            [3.0, 0.0, GROUND_Z],
+            "a long move: on the ground"
+        );
+    }
+
+    /// The handler runs after the store (MOVAPS at 0x0069558E, CALL at 0x006955A7): the creature's set is refreshed against
+    /// the new place inside the call, its ENTER or EXIT queued by its return.
+    #[test]
+    fn set_position_refreshes_the_trigger_set_against_the_new_place_inside_the_call() {
+        let (mut w, trigger, c) = plate(OUTSIDE, false);
+        Functions::new(&mut w).set_position(c, INSIDE, false);
+        assert_eq!(regions(&w, c), [trigger]);
+        assert_eq!(kinds(&mut w, trigger), [crate::combat::aoe::ENTER]);
+        Functions::new(&mut w).set_position(c, OUTSIDE, false);
+        assert!(regions(&w, c).is_empty());
+        assert_eq!(kinds(&mut w, trigger), [crate::combat::aoe::EXIT]);
     }
 }

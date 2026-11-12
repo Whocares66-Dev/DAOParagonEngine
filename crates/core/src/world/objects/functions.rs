@@ -4,7 +4,6 @@ use super::shapes::{apply_facing, facing_along};
 use super::{MAX_HEALTH, PLACEABLE_ACTION, PLACEABLE_STATE};
 use crate::commands::{CommandData, JUMP_TO_LOCATION, Location};
 use crate::effects::EFFECT;
-use crate::interface::GameMode;
 use crate::vm::commands::{
     BEGIN_CONVERSATION, CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR, CLEAR_AMBIENT_DIALOGS, CREATE_OBJECT,
     DEPRECATED_GET_MAX_HEALTH, DESTROY_OBJECT, DIALOG_IS_AMBIENT, DO_AREA_TRANSITION, FILTER_OBJECTS_IN_SHAPE,
@@ -571,7 +570,7 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let mut p = m.pop_vector()?;
                 let safe = m.pop_int()? != 0;
-                let Some((kind, was)) = self.world.get(o).map(|x| (x.kind, x.position)) else {
+                let Some(kind) = self.world.get(o).map(|x| x.kind) else {
                     return Ok(());
                 };
                 if kind == ObjectType::Creature {
@@ -600,22 +599,12 @@ impl Functions<'_> {
                         Some(None) => return Ok(()),
                         None => {}
                     }
-                    // The snap (0x006B1790, placement.rs): the ground's z, and the nearest safe place where the
-                    // capsule would overlap a shape or a creature's controller there, by OnPositionChanged's gate; both
-                    // SetPosition calls pass flag 0 (PUSH 0x0 at 0x00655676 and 0x0065568F). In the loading mode a move
-                    // keeps its z (0x006B5F76).
-                    if crate::world::placement::on_position_changed(self, o, was, p, false) // CALL 0x0065567F
-                        && self.world.interface.game_mode != GameMode::Loading
-                    {
-                        p = self.snap_placement(o, p);
-                    }
                 }
-                if let Some(o) = self.world.get_mut(o) {
-                    o.position = p;
-                }
-                self.world.place(o);
-                // OnPositionChanged refreshes the creature's regions inside SetPosition(p, 0).
-                crate::combat::aoe::position_set(self.world, o);
+                // Both SetPosition calls pass force 0 (PUSH 0x0 at 0x00655676 and 0x0065568F; CALL 0x0065567F and
+                // 0x00655698): nothing for the place it holds; else for a creature the snap (0x006B1790, placement.rs)
+                // by OnPositionChanged's gate, the ground's z and the nearest safe place where the capsule would
+                // overlap a shape or a creature's controller there, but in the loading mode (0x006B5F76).
+                self.set_position(o, p, false);
             }
             // GetOrientation 0x00655290: handler (DAOLib dev/script_commands)
             GET_ORIENTATION => {
