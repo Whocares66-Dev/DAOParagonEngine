@@ -260,28 +260,6 @@ fn handle_message_show_credits_message_takes_entry_n_or_nothing() {
     assert_eq!(handle_message_show_credits_message(&[], 0), None);
 }
 
-/// GameModeController::TakeRequest 0x00640C60 for the party picker's request (a stack request): taken by a base mode, by the
-/// screens and character creation (interruptible while open, 0x00718740 and 0x00719260, finished once closed, 0x00718730 and
-/// 0x00719250), and left waiting under a conversation, a cutscene and the start menu, which override neither slot.
-#[test]
-fn take_request_0x00640c60_gives_the_picker_to_the_modes_that_yield() {
-    use paragon_core::panels::party::mode_takes_picker;
-    for mode in [
-        GameMode::Explore,
-        GameMode::Combat,
-        GameMode::Dead,
-        GameMode::Fixed,
-        GameMode::FlyCam,
-        GameMode::Gui,
-        GameMode::CharGen,
-    ] {
-        assert!(mode_takes_picker(mode), "{mode:?}");
-    }
-    for mode in [GameMode::Dialog, GameMode::Cutscene, GameMode::Pregame] {
-        assert!(!mode_takes_picker(mode), "{mode:?}");
-    }
-}
-
 /// `ShowPartyPickerMessage`'s handler 0x007183A0 files `SetGameMode(12, 0, 0)` (CALL 0x007183B1): filed, nothing switched; the
 /// controller's update takes it (CALL 0x00641F9A) from a base mode and from a screen, the screen's mode left first, and under a
 /// conversation it waits until the conversation ends (0x00640CAE).
@@ -310,6 +288,13 @@ fn set_game_mode_0x006414a0_files_the_picker_and_the_update_takes_it() {
         GameMode::Dialog,
         "a conversation takes no request"
     );
+
+    // The start menu is interruptible (GameModePregame vftable 0x00B06CE4, slot 12 +0x30 = 0x004137C0, `MOV AL,1; RET`).
+    let mut world = World::default();
+    world.switch_mode(GameMode::Pregame, true);
+    world.interface.set_game_mode(GameMode::PartyPicker, false);
+    world.tick(1.0);
+    assert_eq!(world.interface.game_mode, GameMode::PartyPicker);
 }
 
 /// `GameModeMovie::Finish` 0x006DC040 clears +0x84 (0x006DC0F9) before `ReturnToStartMenu(0)` files GM_PREGAME (0x005DD51F): a

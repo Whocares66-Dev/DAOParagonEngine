@@ -43,14 +43,3 @@ impl PickerView {
         }
     }
 }
-
-/// Whether the mode controller takes a request for the picker's mode now (0x00640C60, DAOLib dev/CUTSCENES.md "Who takes
-/// it"): the picker's request is on the stack, so the current mode takes it where it is a base mode (slot 10: explore, combat,
-/// dead, fixed, fly-cam), or finished (slot 11), or interruptible (slot 12) (0x00640C84-0x00640CC1). GameModeGUI is interruptible
-/// while a full-screen screen is up (0x00718740) and finished once it is closed (0x00718730), and GameModeCharGen the same by its
-/// byte +2 (0x00719260 and 0x00719250): either way they take it. A conversation, the start menu and a cutscene (until it has
-/// ended: `IsFinished` 0x006922D0) override neither slot, so their stubs answer false and the request waits; a movie
-/// (`IsFinished` 0x006DC3A0) and loading (0x006C51E0, 0x006C58C0) answer from state the host holds, which this takes as not yet.
-pub fn mode_takes_picker(mode: GameMode) -> bool {
-    mode.is_base() || matches!(mode, GameMode::Gui | GameMode::CharGen)
-}
