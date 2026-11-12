@@ -21,10 +21,40 @@ pub fn find_waypoint<'a, T: Copy>(waypoints: impl IntoIterator<Item = (&'a str, 
     if waypoint.is_empty() {
         return None;
     }
-    waypoints
-        .into_iter()
-        .find(|(tag, _)| tag.eq_ignore_ascii_case(waypoint))
-        .map(|(_, at)| at)
+    // The module's tag index (`CCModule::SetNamedSlot` 0x00602650): each tag cut to its first units, kept sorted by an ordinal
+    // case-sensitive compare, a new entry put in at the lower bound, so before the equal ones already there.
+    let mut index: Vec<(Vec<u16>, T)> = Vec::new();
+    for (tag, at) in waypoints {
+        let key = tag_units(tag);
+        let lower = index.partition_point(|(k, _)| *k < key);
+        index.insert(lower, (key, at));
+    }
+    // `CCModule::GetObjectIdByTag` (0x005FF580): the key is cut the same way (`ECString::Left` at 0x005FF5BF), the walk starts at
+    // its case-sensitive lower bound (`FindTagIndex`, 0x005FF5DC) and goes on while the tags equal it without case (0x005FF662):
+    // an entry that differs by case and sorts before the key is not reached, and of equal tags the newest comes first.
+    let key = tag_units(waypoint);
+    let lower = index.partition_point(|(k, _)| *k < key);
+    index[lower..]
+        .iter()
+        .take_while(|(k, _)| units_equal_no_case(k, &key))
+        .map(|&(_, at)| at)
+        .next()
+}
+
+/// The tag index keeps the first 0x40 UTF-16 units of a tag (`ECString::Left` with 0x40 at 0x005FF5B2, 0x005FF5BF in
+/// `GetObjectIdByTag`; `SetNamedSlot` 0x00602650 stores its entry's tag the same way).
+const TAG_INDEX_UNITS: usize = 0x40;
+
+fn tag_units(tag: &str) -> Vec<u16> {
+    tag.encode_utf16().take(TAG_INDEX_UNITS).collect()
+}
+
+fn units_equal_no_case(a: &[u16], b: &[u16]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(&x, &y)| {
+            let fold = |u: u16| if (b'A' as u16..=b'Z' as u16).contains(&u) { u + 32 } else { u };
+            fold(x) == fold(y)
+        })
 }
 
 /// The screen the engine shows: LightLoading when the area is in the list in memory (state 5), Loading when another list is
@@ -169,6 +199,19 @@ mod tests {
         assert_eq!(find_waypoint(points, "wp_b"), Some(2));
         assert_eq!(find_waypoint(points, "wp_c"), None);
         assert_eq!(find_waypoint(points, ""), None);
+    }
+
+    /// `GetObjectIdByTag` 0x005FF580 over the tag index `SetNamedSlot` 0x00602650 builds: of equal tags the newest is found
+    /// (0x005FF5DC), a tag sorting before the key by case is missed (the walk starts at the case-sensitive lower bound), and
+    /// a tag is cut to 0x40 units (0x005FF5BF).
+    #[test]
+    fn get_object_id_by_tag_walks_from_the_case_sensitive_lower_bound() {
+        assert_eq!(find_waypoint([("wp", 1), ("wp", 2)], "WP"), Some(2));
+        // 'AB' sorts before 'ab', so the lower bound of 'ab' is past it.
+        assert_eq!(find_waypoint([("AB", 1)], "ab"), None);
+        assert_eq!(find_waypoint([("ab", 1)], "AB"), Some(1));
+        let long = "x".repeat(TAG_INDEX_UNITS + 10);
+        assert_eq!(find_waypoint([(&long[..TAG_INDEX_UNITS], 1)], &long), Some(1));
     }
 
     #[test]

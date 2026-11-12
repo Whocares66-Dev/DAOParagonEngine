@@ -59,8 +59,8 @@ pub struct AreaLook {
 }
 
 /// A fog the atmosphere is given over the area's own: the record `Graphics::SetFogOverride` (0x005389B0) copies into its
-/// globals (colour at 0x00C318B0, intensity 0x00C318C0, cap 0x00C318C4, zenith 0x00C318C8), a cutscene's SetFog action's
-/// (`ActionSetFog::Update` passes it, `Reset` passes none).
+/// globals (0x005389BE sets the flag 0x00C31882, then colour at 0x00C318B0, intensity 0x00C318C0, cap 0x00C318C4, zenith
+/// 0x00C318C8), a cutscene's SetFog action's (`ActionSetFog::Update` passes it, `Reset` passes none).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FogRecord {
     pub colour: Vec3,
@@ -266,5 +266,21 @@ fn set_up_cameras(mut commands: Commands, added: Query<Entity, Added<PathCamera>
             // The game's frame effects, the grade among them (frame.rs).
             crate::render::frame::GameFrameEffects,
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Graphics::SetFogOverride` 0x005389B0: a record sets the override flag (0x005389BE) and the atmosphere shows it over the
+    /// area's own fog; none clears the flag and the area's fog shows again.
+    #[test]
+    fn set_fog_override_puts_its_record_over_the_areas_fog() {
+        let area = Some((Vec3::X, 0.5, 0.25));
+        let look = AreaLook { fog: area, ..Default::default() };
+        let record = FogRecord { colour: Vec3::Y, intensity: 2.0, cap: 0.75, zenith: 30.0 };
+        assert_eq!(look.fog_now(&FogOverride(Some(record))), Some((Vec3::Y, 2.0, 0.75)));
+        assert_eq!(look.fog_now(&FogOverride(None)), area);
     }
 }
