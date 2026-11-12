@@ -217,11 +217,8 @@ pub(crate) fn gate(
             }
             // The pool member's state (`RefreshPoolMemberState`, CALL 0x006BD6DC), then the hand items' stealth refresh, later in the
             // same update (the CALL at 0x006BD6E3).
-            paragon_core::refresh_pool_member_state(
-                &mut world.0,
-                data.as_ref().map(|d| d as &dyn paragon_core::Data),
-                object.0,
-            ); // CALL 0x006BD6DC
+            let data = data.as_ref().map(|d| d as &dyn paragon_core::Data);
+            paragon_core::refresh_pool_member_state(&mut world.0, data, object.0); // CALL 0x006BD6DC
             paragon_core::refresh_hand_item_stealth(&mut world.0, object.0); // CALL 0x006BD6E3
         }
     }

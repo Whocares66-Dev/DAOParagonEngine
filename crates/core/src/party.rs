@@ -1912,9 +1912,8 @@ impl Functions<'_> {
                 }
                 self.set_state(o, "controllable", controllable.into());
                 if !controllable {
-                    // CCParty::Deselect (0x00639DB0) with the id whenever the party exists, called at 0x006A5F6A: it tests
-                    // the selection itself.
-                    deselect(self.world, o);
+                    // CCParty::Deselect with the id whenever the party exists: it tests the selection itself.
+                    deselect(self.world, o); // CALL 0x006A5F6A
                     if controlled(self.world) == OBJECT_INVALID {
                         // SelectFirstControllable 0x00636C00: with none found the loop ends and returns at 0x00636C2B; the
                         // SetSelection(-1) tail (0x00636CAE) cannot be reached, so nothing is selected or reset.

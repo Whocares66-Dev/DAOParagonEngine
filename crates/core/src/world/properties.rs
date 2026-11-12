@@ -295,11 +295,10 @@ pub(crate) fn get(rows: &Rows, o: &Object, property: i32, kind: i32) -> f32 {
     }
 }
 
-/// Whether the set holds no property for the id: every row of the table read is in the creature's own array
-/// (0x00795C10), the heroic ones in its sub-set and the party's in `s_partyProperties` (table 270), so an id with no row is
-/// past the array or a null slot. The getters answer 0.0 for it and `CreatureProperties::SetBase` (0x0066C870) writes
-/// nothing (0x0066C893, 0x0066C89E, 0x0066C8E6, 0x0066C8F3; party ids 0x0066C925, 0x0066C941). Without the table read
-/// (tests, a host with no data) a made-up row stands in for every id, as `row` says.
+/// Whether the set holds no property for the id: every row of the table read is in the creature's own array, the heroic
+/// ones in its sub-set and the party's in `s_partyProperties` (table 270), so an id with no row is past the array or a
+/// null slot, the miss each getter and setter tests (cited where each tests it). Without the table read (tests, a host
+/// with no data) a made-up row stands in for every id, as `row` says.
 fn holds_no_property(rows: &Rows, property: i32) -> bool {
     !rows.is_empty() && !rows.contains_key(&property)
 }

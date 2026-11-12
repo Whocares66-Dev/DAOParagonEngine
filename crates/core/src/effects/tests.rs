@@ -2175,7 +2175,7 @@ fn remove_effect_by_id_0x007a1740_spares_the_protected_durations() {
     ];
     let mut f = Functions::new(&mut world);
     for id in [TIMED_ID, EQUIPPED_ID, INNATE_ID, DEATH_ID] {
-        f.remove_effect_by_id(c, id);
+        super::apply::remove_effect_by_id(&mut f, c, id);
     }
     let left: Vec<_> = world
         .get(c)

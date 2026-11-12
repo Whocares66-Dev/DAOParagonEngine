@@ -14,7 +14,7 @@
 //! its holder's next age; one of duration type 2 ends at its duration; both when the host calls [`expire_effects`].
 
 pub(crate) mod animation;
-mod apply;
+pub(crate) mod apply;
 pub(crate) use apply::{
     apply_all_effects, has_top_death_effect, request_equipped_items_effects_active, request_resume_effects,
     set_equipped_items_effects_active, stop_all_effect_visuals,
