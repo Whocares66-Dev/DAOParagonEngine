@@ -216,8 +216,9 @@ pub(crate) fn subaction_from_saved(s: &SavedSubaction) -> Subaction {
 }
 
 /// An object's saved commands put back (a saved game's load): the queue in order, and the command under way as the
-/// current one with its saved sub-actions (`subactions` none for a save that keeps none: it then begins again at the
-/// queue's front). The restore itself is the engine's (0x00744DF0, 0x00747100; DAOLib dev/SAVES.md :92).
+/// current one with its saved sub-actions (`subactions` none where the save has no list: it stays current with an empty
+/// list, which its first step ends, as 0x00747199 reads the two apart). The restore itself is the engine's (0x00744DF0,
+/// 0x00747100; DAOLib dev/SAVES.md :92).
 pub fn restore_commands(
     world: &mut World,
     object: u32,
@@ -627,7 +628,9 @@ mod tests {
         }
     }
 
-    /// The command under way is put first in the queue, and the saved ids are not kept.
+    /// The command under way stays under way and the queue behind it, and the saved ids are not kept. A save with no
+    /// sub-action list for it (this one) gives it the empty list the object starts with (0x00747199 reads the command and its
+    /// list apart, `CommandQueue::Restore` 0x00747100), so its first step ends it.
     #[test]
     fn a_load_restores_the_command_under_way_and_the_queue() {
         let mut world = World::default();
@@ -640,20 +643,25 @@ mod tests {
             },
             ..SavedCommand::default()
         };
-        restore_commands(&mut world, hero, Some(&wait(500)), &[wait(1000), wait(2000)], None);
+        /// Fixture: the current command's wait, in the save's milliseconds.
+        const CURRENT_MS: i32 = 500;
+        /// Fixture: the queue's waits.
+        const QUEUED_MS: [i32; 2] = [1000, 2000];
+        let seconds = |ms: i32| ms as f32 / paragon_core::ai_slice::MS_PER_SECOND;
+        restore_commands(&mut world, hero, Some(&wait(CURRENT_MS)), &QUEUED_MS.map(wait), None);
         let o = world.get(hero).unwrap();
-        assert!(o.current.is_none(), "begun by the host, from the queue's front");
+        assert_eq!(o.current.as_ref().map(|c| c.floats[0]), Some(seconds(CURRENT_MS)));
         assert_eq!(
             o.commands.iter().map(|c| c.floats[0]).collect::<Vec<_>>(),
-            [0.5, 1.0, 2.0]
+            QUEUED_MS.map(seconds)
         );
-        let ids: Vec<u64> = o.commands.iter().map(|c| c.id).collect();
+        let ids: Vec<u64> = o.current.iter().chain(&o.commands).map(|c| c.id).collect();
         assert!(ids.iter().all(|i| *i != 0) && ids[0] != ids[1] && ids[1] != ids[2]);
-        // And back out: the queue is written, the current command is not (none under way yet).
-        let (queued, current, _) = commands_of(&world, hero, &|_, _| None);
-        assert_eq!(queued.len(), 3);
-        assert!(current.is_none());
-        assert_eq!(queued[0].data.ints, [500]);
+        // And back out: the command under way with its empty list (done), the queue behind it.
+        let (queued, current, subs) = commands_of(&world, hero, &|_, _| None);
+        assert_eq!(queued.len(), QUEUED_MS.len());
+        assert_eq!(current.map(|c| c.data.ints), Some(vec![CURRENT_MS]));
+        assert_eq!(subs.map(|l| l.len()), Some(0));
     }
 
     /// A row with no object is saved with 0, as the original's rows are; an older Paragon save's 0xFFFFFFFF reads as none.
@@ -825,10 +833,11 @@ mod tests {
             (resumed[0].kind, resumed[0].elapsed_ms, resumed[0].length_ms),
             (37, 1500, 4000)
         );
-        // Of a save with none (Paragon's own) it is queued to begin.
+        // Of a save with no list (0x00747199 reads it apart): it stays current with an empty list, which the first step
+        // ends. Paragon's writer never writes this; it queues a command it cannot say at the front (`commands_of`).
         restore_commands(&mut world, hero, Some(&animation), &[], None);
         let o = world.get(hero).unwrap();
-        assert!(o.current.is_none() && o.resumed.is_none());
-        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.current.as_ref().map(|c| c.kind as u8), Some(animation.kind));
+        assert!(o.commands.is_empty() && o.finished.is_some() && o.resumed.is_none());
     }
 }

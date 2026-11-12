@@ -67,7 +67,7 @@ const PROJECTILES: i32 = 1006;
 /// its statue block ([`super::world_pass::CreatureStatue`]): its one caller is the statue block of `CCCreature::Update` (0x006BE7F5, after
 /// the threat table), so it ticks by the update's own milliseconds every turn the block is reached, whatever the command is doing, and
 /// an approach armed in the turn's command step first ticks in the next turn's. The countdown is the creature's (+0xCEC); here it is
-/// kept in the state of the command that armed it, an attack's or an ability's.
+/// kept in the state of the command that armed it, an attack's, an ability's or a move to an object's.
 pub(super) fn tick_approach(
     time: Res<Time>,
     world: Res<ScriptWorld>,
@@ -82,10 +82,18 @@ pub(super) fn tick_approach(
         if let Some(mut casting) = casting {
             casting.approach.tick_in_update(update_ms);
         }
-        if let Some(mut performer) = performer
-            && let Some(attack) = performer.attack.as_mut()
-        {
-            attack.approach.tick_in_update(update_ms);
+        if let Some(mut performer) = performer {
+            if let Some(attack) = performer.attack.as_mut() {
+                attack.approach.tick_in_update(update_ms);
+            }
+            let p = &mut *performer;
+            let searched = p.searching.as_mut().and_then(|s| match &mut s.then {
+                super::route::Then::Object { timer } => timer.as_mut(),
+                _ => None,
+            });
+            if let Some(timer) = searched.or(p.approach_timer.as_mut()) {
+                timer.tick_in_update(update_ms);
+            }
         }
     }
 }
@@ -2220,5 +2228,83 @@ mod destination_tests {
         assert_eq!(impacts.due(1.4), 0);
         assert_eq!(impacts.due(2.6), 2);
         assert_eq!(until, 3.0);
+    }
+}
+
+#[cfg(test)]
+mod approach_timer_tests {
+    use super::super::route::{Searching, Then};
+    use super::*;
+    use bevy::animation::graph::AnimationNodeIndex;
+    use paragon_core::approach::Approach;
+
+    /// A move to an object's countdown (+0xCEC) runs by the creature's update in its statue block (`TickApproachTimer`
+    /// 0x006A2D10), its search's while the path is searched and the walk's after, and `ApproachTimedOut` (0x007A2210) reads it
+    /// out only once the update's milliseconds have used its float 5 up, not by the clock.
+    #[test]
+    fn a_move_to_an_objects_countdown_runs_by_the_creatures_update() {
+        /// Fixture: the command's float 5, one second.
+        const TIMEOUT_S: f32 = 1.0;
+        /// Fixture: the update given, 600 ms.
+        const UPDATE: std::time::Duration = std::time::Duration::from_millis(600);
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(UPDATE);
+        app.insert_resource(time)
+            .insert_resource(ScriptWorld(paragon_core::World::default()))
+            .add_systems(Update, tick_approach);
+        let timer = Some(Approach::new(0.0, Some(TIMEOUT_S)));
+        let mut searching = Performer::new(AnimationNodeIndex::new(0), Default::default());
+        searching.searching = Some(Searching {
+            command: 1,
+            goal: Vec3::ZERO,
+            range: (0.0, 0.0),
+            calls: 0,
+            then: Then::Object { timer },
+        });
+        let mut walking = Performer::new(AnimationNodeIndex::new(0), Default::default());
+        walking.approach_timer = timer;
+        /// Fixture: the searching creature's id.
+        const SEARCHING: u32 = 1;
+        /// Fixture: the walking creature's id.
+        const WALKING: u32 = 2;
+        /// Fixture: the id of a creature whose turn it is not.
+        const OFF_TURN: u32 = 3;
+        let a = app.world_mut().spawn((ScriptObject(SEARCHING), searching)).id();
+        let b = app.world_mut().spawn((ScriptObject(WALKING), walking)).id();
+        let off_turn = app
+            .world_mut()
+            .spawn((
+                ScriptObject(OFF_TURN),
+                Performer::new(AnimationNodeIndex::new(0), Default::default()),
+            ))
+            .id();
+        app.world_mut().get_mut::<Performer>(off_turn).unwrap().approach_timer = timer;
+        app.insert_resource(super::super::world_pass::PassCreature {
+            entities: vec![a, b],
+            ..Default::default()
+        });
+        let timer_of = |app: &mut App, e: Entity| {
+            let mut p = app.world_mut().get_mut::<Performer>(e).unwrap();
+            let p = &mut *p;
+            let searched = p.searching.as_mut().and_then(|s| match &mut s.then {
+                Then::Object { timer } => *timer,
+                _ => None,
+            });
+            searched.or(p.approach_timer).unwrap()
+        };
+        app.update();
+        for e in [a, b] {
+            assert!(!timer_of(&mut app, e).timed_out());
+        }
+        app.update();
+        for e in [a, b] {
+            assert!(timer_of(&mut app, e).timed_out());
+        }
+        // Not this creature's turn: its countdown waits.
+        assert_eq!(
+            timer_of(&mut app, off_turn).countdown_ms,
+            (TIMEOUT_S * paragon_core::ai_slice::MS_PER_SECOND) as i32
+        );
     }
 }

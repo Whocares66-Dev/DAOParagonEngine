@@ -253,6 +253,9 @@ fn grid_patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<V
 /// trap is counted anew: `RestoreState` (0x007500D0) re-applies the flag with force 1 as the areas are restored
 /// (`CCArea::RestoreStateOnObjects` 0x0067C0D0) and for each object made from a template (0x0068631A). A sprung trap (`WalkGrid::spring_trap`) stays off until undetected.
 /// The patch is the state's (+0x658); area-of-effect objects' counts (0x007E6375) are not made (one reading only).
+/// The patch comes from the placeable's own list unfiltered: `StampTrapPatch` tests only the state against the list's count
+/// and the two pointers (0x0074E5ED, 0x0074E5FC, 0x0074E602), not whether the appearance stamps (that is `ApplyWalkPatch`'s
+/// +0x6D8 test, 0x0074DBA0), so a trap on a model that never stamps is counted too.
 fn trap_counts(
     install: Res<crate::world::level::Install>,
     world: Res<ScriptWorld>,
@@ -264,7 +267,7 @@ fn trap_counts(
     let mut patch_of = |appearance: i32, state: i32| {
         files
             .entry(appearance)
-            .or_insert_with(|| grid_patches_of(&install.0, appearance))
+            .or_insert_with(|| patches_of(&install.0, appearance)) // 0x0074E602: no stamps test
             .as_ref()
             .and_then(|p| patch_index(state).and_then(|i| p.get(i).cloned()))
     };
@@ -605,6 +608,18 @@ mod tests {
         set(&mut app, "max_health", 10);
         set(&mut app, "health", 0);
         assert_eq!(grid(&app).placeable_stamp(id).is_none(), removed);
+        // `StampTrapPatch` (0x0074E5E0) counts the state's patch with no stamps test (0x0074E602): on an appearance that
+        // never stamps, a dwarf's corpse with a `.pwk`, the trap is counted all the same.
+        /// Fixture: a dwarf's corpse (#281), whose shapes carry the Items flag.
+        const CORPSE: i32 = 183;
+        app.world_mut()
+            .resource_mut::<ScriptWorld>()
+            .0
+            .get_mut(id)
+            .unwrap()
+            .appearance = CORPSE;
+        set(&mut app, "trap_detected", 1);
+        assert!(grid(&app).trap_count(id).is_some());
     }
 
     /// Issue #80: Ishal's first floor with every placeable stamped as at the area's load. The doors on the way (ambush_door_02 at

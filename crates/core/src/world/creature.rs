@@ -931,8 +931,12 @@ impl Functions<'_> {
             if command == SET_CREATURE_IS_STATUE {
                 set_is_statue(self.world, o, v != 0);
             }
-            // SetCombatState (0x006AE0A0) runs UpdateAILevel.
+            // SetCombatState (0x006AE0A0) runs the enter or leave for every change of the value (0x006AE0B7), its draw, sheathe
+            // and trees the host's, then UpdateAILevel, which reads nothing the enter or leave writes.
             if command == SET_COMBAT_STATE {
+                if self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+                    self.world.combat_changes.push((o, v)); // CALL 0x006AE0B9 / 0x006AE0C0
+                }
                 crate::party::update_ai_level(self.world, o);
             }
             if appearance {

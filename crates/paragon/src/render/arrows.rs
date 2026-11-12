@@ -15,10 +15,9 @@ use bevy::prelude::*;
 /// m2da_base's Projectiles, prj_base.
 const PROJECTILES: i32 = 1006;
 
-/// How long an arrow drawn in flight or in the hand waits for its shot's next frame before it is taken as cut off (the
-/// attack cleared under it: Paragon's shot lives in the attack, the engine's projectile on its own). One in flight then
-/// lands where it is; one in the hand goes. Inferred: what the engine does with a held projectile whose attack is cleared
-/// is not read.
+/// How long an arrow drawn in flight waits for its shot's next frame before it is taken as cut off (the attack cleared
+/// under it: Paragon's shot lives in the attack, the engine's projectile on its own); it then lands where it is. One held
+/// in the hand goes at its command's end instead ([`remove_projectiles`]).
 const CUT_OFF: f32 = 0.5;
 
 /// One frame of an arrow, from the shot that flies it (scripting/attack.rs's `Attacking::carry_out`). `key` tells the shooter's
@@ -73,6 +72,7 @@ impl Plugin for ArrowsPlugin {
             (
                 draw_arrows.after(crate::scripting::world_pass::update_creatures),
                 unstick_arrows.after(draw_arrows),
+                remove_projectiles.after(draw_arrows),
                 crate::world::level::draw_models.after(draw_arrows),
                 fade_arrows,
                 arrow_trails.after(crate::world::level::draw_models),
@@ -303,17 +303,33 @@ fn draw_arrows(
             }
         }
     }
-    // A shot cut off under its arrow: one in flight lands where it is, one in the hand goes.
+    // A shot cut off under its arrow in flight lands where it is.
     for (entity, mut d, _) in &mut drawn {
-        if d.landed || now - d.seen < CUT_OFF {
+        if d.landed || !d.flying || now - d.seen < CUT_OFF {
             continue;
         }
         d.landed = true;
-        if d.flying {
-            commands
-                .entity(entity)
-                .insert(crate::render::vfx::Landed::of_row(&install.0, d.row));
-        } else {
+        commands
+            .entity(entity)
+            .insert(crate::render::vfx::Landed::of_row(&install.0, d.row));
+    }
+}
+
+/// The arrows a command's end lets go: `Commands::ReleaseLookAtAndProjectiles` (0x00745D70, from `EndShared`) pops the shooter's
+/// loaded and unlaunched projectiles and hands each to the manager's slot 0 (0x00745DB0), `RemoveProjectile` (0x00679B90), which
+/// destroys it with no impact and no fade. Core files them in `World::removed_projectiles` (shooter, the shot's key); this takes
+/// the list and removes each such arrow still in the shooter's hand.
+fn remove_projectiles(
+    mut commands: Commands,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
+    arrows: Query<(Entity, &Drawn)>,
+) {
+    if world.0.removed_projectiles.is_empty() {
+        return;
+    }
+    let removed = std::mem::take(&mut world.0.removed_projectiles);
+    for (entity, d) in &arrows {
+        if !d.flying && removed.contains(&(d.shooter, d.key)) {
             commands.entity(entity).despawn();
         }
     }
@@ -388,6 +404,55 @@ mod tests {
             landed: true,
             stuck_in,
         }
+    }
+
+    /// `ReleaseLookAtAndProjectiles` (0x00745D70): a command's end destroys the shooter's arrow held in the hand
+    /// (`RemoveProjectile` 0x00679B90 at 0x00745DB0), not another shooter's, not another of its own, and not one in flight.
+    #[test]
+    fn release_look_at_and_projectiles_removes_the_held_arrow_it_names() {
+        let held = |shooter: u32, key: u32| Drawn {
+            shooter,
+            key,
+            row: 1,
+            seen: 0.0,
+            flying: false,
+            landed: false,
+            stuck_in: None,
+        };
+        /// Fixture: the shooter whose command ends.
+        const SHOOTER: u32 = 1;
+        /// Fixture: another creature.
+        const OTHER_SHOOTER: u32 = 2;
+        /// Fixture: the shot the end lets go.
+        const SHOT: u32 = 5;
+        /// Fixture: another shot of the same shooter.
+        const OTHER_SHOT: u32 = 6;
+        let mut app = App::new();
+        let mut world = crate::scripting::ScriptWorld(paragon_core::World::default());
+        world.0.removed_projectiles.push((SHOOTER, SHOT));
+        app.insert_resource(world).add_systems(Update, remove_projectiles);
+        let named = app.world_mut().spawn(held(SHOOTER, SHOT)).id();
+        let other_key = app.world_mut().spawn(held(SHOOTER, OTHER_SHOT)).id();
+        let other_shooter = app.world_mut().spawn(held(OTHER_SHOOTER, SHOT)).id();
+        let flying = app
+            .world_mut()
+            .spawn(Drawn {
+                flying: true,
+                ..held(SHOOTER, SHOT)
+            })
+            .id();
+        app.update();
+        assert!(app.world().get_entity(named).is_err());
+        for kept in [other_key, other_shooter, flying] {
+            assert!(app.world().get_entity(kept).is_ok());
+        }
+        assert!(
+            app.world()
+                .resource::<crate::scripting::ScriptWorld>()
+                .0
+                .removed_projectiles
+                .is_empty()
+        );
     }
 
     #[test]

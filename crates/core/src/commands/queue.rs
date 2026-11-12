@@ -285,9 +285,12 @@ impl World {
     /// game's load: DAOLib dev/SAVES.md :92). The queue is appended in order, each command with a new id (the saved id
     /// is never read: 0x00744DF0), none started. The command that was under way (the action queue's, never in the
     /// queue: :98) goes back as `current` with its sub-actions where they were (0x00747100: raw, the start handler not
-    /// called), for the host to resume from them (`Object::resumed`). With `resumed` none (a save of Paragon's own,
-    /// which keeps no sub-actions) it begins again at the front of the queue instead. The object's own commands are
-    /// replaced; false for no such object.
+    /// called), for the host to resume from them (`Object::resumed`). The two are read apart (0x00747199: the 0x415A list
+    /// is read whether or not a current command was): a current command with no list stays current with an empty list,
+    /// which the object's first step ends (0x0073D360), and a list with no current command is kept on the object, where
+    /// nothing takes it up. Paragon's own save writer never writes a current command without its list (it queues one it
+    /// cannot say at the front instead, `savecommand::commands_of`). The object's own commands are replaced; false for no
+    /// such object.
     pub fn restore_commands(
         &mut self,
         object: u32,
@@ -295,11 +298,11 @@ impl World {
         queue: Vec<CommandData>,
         resumed: Option<Vec<Subaction>>,
     ) -> bool {
-        let resume = current.is_some().then_some(resumed).flatten();
-        let (current, queue) = match (current, &resume) {
-            (Some(c), Some(_)) => (Some(c), queue),
-            (Some(c), None) => (None, std::iter::once(c).chain(queue).collect()),
-            (None, _) => (None, queue),
+        // 0x00747199: a current command read with no list has the empty list the object starts with.
+        let resume = if current.is_some() {
+            Some(resumed.unwrap_or_default())
+        } else {
+            resumed
         };
         let mut ids: Vec<u64> = queue.iter().chain(&current).map(|_| self.next_command_id()).collect();
         let step = self.step;
@@ -597,13 +600,15 @@ impl World {
             o.creature.lunging = false;
         }
         crate::combat::ability::reset_cast_record(self, object);
-        // The loaded shot let go (0x00745D70): the look-at's byte cleared and what was queued destroyed by the host.
+        // The loaded shot let go (0x00745D70): the look-at's byte cleared and what was queued handed to the projectile
+        // manager to destroy (0x00745DB0), which is the host's.
         let destroyed = self
             .get_mut(object)
             .map(|o| o.creature.loaded.release_look_at_and_projectiles())
             .unwrap_or_default();
-        self.command_ends
-            .push(crate::end_shared::CommandEnd { object, destroyed });
+        self.removed_projectiles
+            .extend(destroyed.into_iter().map(|id| (object, id)));
+        self.command_ends.push(crate::end_shared::CommandEnd { object });
     }
 
     /// A command ended (the exe's shared end, 0x00746900, which every end handler chains to):

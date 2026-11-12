@@ -106,23 +106,28 @@ impl WalkGrid {
     }
 
     /// The cells the stamper visits for a stamp (0x00A469C0), each with what it writes there: the cells of the box about the
-    /// point to the radius plus the ring's width. A cell whose middle is within r^2 + cell^2/2 of the point is the core, given
-    /// the kind for a hard stamp and a counter step for a soft one; one past it and within r + band is the ring, for a
-    /// creature that is not a ghost. Placing and lifting walk the same cells.
+    /// point to the radius plus the ring's width, its corners and the point's own cell by `RowOfPoint` and `ColumnOfPoint`
+    /// ([`Self::point_cell`]). The point's own cell is the core whatever its distance (0x00A46B15); another is the core where its
+    /// middle is within r of the point or less than cell^2/2 past r^2 (0x00A46B7B, strict), given the kind for a hard stamp and
+    /// a counter step for a soft one; one past it and within r + band is the ring, for a creature that is not a ghost. Placing
+    /// and lifting walk the same cells. The box's cells off the grid are skipped: they hold nothing to write or lift.
     fn visited_cells(&self, stamp: CreatureStamp) -> Vec<(usize, Write)> {
         let r = stamp.radius();
         let band = if stamp.soft { SOFT_BAND } else { HARD_BAND };
         let reach = r + band;
-        let core2 = r * r + self.cell * self.cell * CORE_CELL_SQUARED;
+        let r2 = r * r;
+        let core_past = self.cell * self.cell * CORE_CELL_SQUARED;
         let reach2 = reach * reach;
         let mut cells = Vec::new();
-        let (low_row, low_column) = self.cell_of(stamp.position - Vec2::splat(reach));
-        let (high_row, high_column) = self.cell_of(stamp.position + Vec2::splat(reach));
+        let (low_row, low_column) = self.point_cell(stamp.position - Vec2::splat(reach));
+        let (high_row, high_column) = self.point_cell(stamp.position + Vec2::splat(reach));
+        let own = self.point_cell(stamp.position);
         for row in low_row.max(0)..=high_row.min(self.rows - 1) {
             for column in low_column.max(0)..=high_column.min(self.columns - 1) {
                 let Some(i) = self.index(row, column) else { continue };
                 let d2 = self.centre_of(row, column).distance_squared(stamp.position);
-                let core = d2 <= core2;
+                // 0x00A46B15: the own cell; 0x00A46B7B: d2 - r^2 < cell^2 x 0.5.
+                let core = (row, column) == own || d2 <= r2 || d2 - r2 < core_past;
                 if !core && (stamp.ghost || d2 > reach2) {
                     continue;
                 }

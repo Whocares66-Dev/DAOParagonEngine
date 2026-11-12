@@ -1486,6 +1486,26 @@ fn the_combat_state_is_stored_raw_and_only_one_enters() {
     assert_eq!(call(&mut w, c, GET_COMBAT_STATE, &[O(c)]), [I(2)]);
 }
 
+/// `SetCombatState` (0x006AE0A0) runs `EnterCombat` for a 1 and `LeaveCombat` for any other value at every change of the stored
+/// value (0x006AE0B7), a change between two values neither of them 1 included, and both of a 1 and a 0 set in one step, in
+/// order; a value held runs neither.
+#[test]
+fn set_combat_state_0x006ae0a0_runs_the_enter_or_leave_at_every_change() {
+    /// Fixture: a combat state other than 0 and 1.
+    const OTHER: i32 = 2;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
+    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(0)]);
+    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(0)]);
+    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(OTHER)]);
+    /// Fixture: the enter's value.
+    const ENTER: i32 = 1;
+    /// Fixture: the leave's value set after it.
+    const LEAVE: i32 = 0;
+    assert_eq!(w.combat_changes, [(c, ENTER), (c, LEAVE), (c, OTHER)]);
+}
+
 /// The party's alerts for tactics slots and abilities come from the script commands that give them, as the exe's callers of
 /// the alert functions do: `SetNumTactics` (0x0066D6B9) tells of the slots gained when asked to; `AddAbility` (0x00669AB0)
 /// raises the ability banner only for an ability given with its third argument set to a creature in the pool, and refuses

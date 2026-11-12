@@ -72,8 +72,11 @@ pub(super) enum Then {
     /// A conversation's walk (sub-action 15, or 14 to a placeable), then sub-action 12's EVENT_TYPE_DIALOGUE; the band
     /// ([`Searching::range`]) ends a walk to a creature within its reach.
     Talk { target: u32, file: String },
-    /// A move to an object (sub-action 4 to a placeable, 15 to anything else), with its approach's `deadline`.
-    Object { deadline: Option<f32> },
+    /// A move to an object (sub-action 4 to a placeable, 15 to anything else), with its approach's countdown while the
+    /// search runs (the performer's once the walk begins, `Performer::approach_timer`).
+    Object {
+        timer: Option<paragon_core::approach::Approach>,
+    },
     /// An interaction's reposition (sub-action 14 to the spot, 15 to the partner, each with range 0.1): the command goes on
     /// to the turn and the animation once the walk is done (`super::interact`), not ending with it.
     Interact,
@@ -118,7 +121,6 @@ pub(super) fn step_search(
     mut grid: Option<&mut crate::movement::walk::Grid>,
     object: u32,
     body: &mut Body<'_>,
-    now: f32,
 ) {
     let Some(mut search) = body.performer.searching.take() else {
         return;
@@ -145,14 +147,11 @@ pub(super) fn step_search(
         search.goal = to;
         search.calls = 0;
     }
-    // ApproachMelee's and ApproachRanged's later runs give -10 for a timeout run out before the move update
-    // (0x007A2210); the first run does not test it.
-    if let Then::Object {
-        deadline: Some(deadline),
-        ..
-    } = search.then
+    // ApproachMelee's and ApproachRanged's later runs give -10 for a countdown run out before the move update
+    // (ApproachTimedOut 0x007A2210, its float 5 test at 0x007A2226); the first run does not test it.
+    if let Then::Object { timer: Some(timer) } = &mut search.then
         && search.calls > 0
-        && now >= deadline
+        && timer.timed_out()
     {
         world.0.complete(object, TIMEOUT);
         return;
@@ -367,7 +366,7 @@ pub(super) fn step_search(
             performer.talking = Some((target, file));
             performer.begin_move(walker, body.player, body.transitions);
         }
-        Then::Object { deadline } => {
+        Then::Object { timer } => {
             // #277: decided on the path to the goal; the band stops the walk.
             walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
             if points.len() < 2 {
@@ -379,7 +378,7 @@ pub(super) fn step_search(
             performer.moving = true;
             // Sub-action 4 (a placeable) sets float 2 to 0, 15 to float 0 - float 1.
             performer.band = Some(Band::ranged(search.goal.truncate(), search.range.0, search.range.1));
-            performer.deadline = deadline;
+            performer.approach_timer = timer;
             performer.begin_move(walker, body.player, body.transitions);
         }
         Then::Interact => {

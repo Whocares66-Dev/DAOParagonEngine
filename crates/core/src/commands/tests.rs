@@ -1148,9 +1148,17 @@ fn restored_commands_are_a_queue_with_new_ids() {
         ..CommandData::default()
     };
     w.add_command(c, wait(9.0));
-    // Of a save with no sub-actions (Paragon's own): the one under way begins again at the front.
-    assert!(w.restore_commands(c, Some(wait(0.5)), vec![wait(1.0), wait(2.0)], None));
-    assert_eq!(w.get(c).unwrap().commands.len(), 3);
+    // A current command read with no sub-action list stays current with an empty list (`RestoreCommands` 0x00747100 reads
+    // the list apart at 0x00747199), which the first step ends: it is not queued again.
+    /// Fixture: the current command's wait.
+    const CURRENT: f32 = 0.5;
+    /// Fixture: the queue's waits.
+    const QUEUED: [f32; 2] = [1.0, 2.0];
+    assert!(w.restore_commands(c, Some(wait(CURRENT)), QUEUED.map(wait).to_vec(), None));
+    let o = w.get(c).unwrap();
+    assert_eq!(o.current.as_ref().map(|q| q.floats[0]), Some(CURRENT));
+    assert_eq!(o.commands.iter().map(|q| q.floats[0]).collect::<Vec<_>>(), QUEUED);
+    assert!(o.finished.is_some() && o.resumed.is_none());
     assert!(w.restore_commands(c, None, vec![wait(1.0), wait(2.0)], None));
     let o = w.get(c).unwrap();
     assert!(o.current.is_none());
@@ -1189,9 +1197,11 @@ fn a_restored_command_under_way_resumes_with_its_sub_actions() {
     // The host's step takes the current command as it is, not the queue's front.
     assert_eq!(w.start_next(c).map(|q| q.floats[0]), Some(1.0));
     assert_eq!(w.get(c).unwrap().commands.len(), 1);
-    // No command under way: nothing to resume.
+    // No command under way: the list is still kept on the object (0x00747199 reads it apart), where nothing takes it up.
     assert!(w.restore_commands(c, None, Vec::new(), Some(vec![Subaction::default()])));
-    assert!(w.get(c).unwrap().resumed.is_none());
+    let o = w.get(c).unwrap();
+    assert!(o.current.is_none());
+    assert_eq!(o.resumed, Some(vec![Subaction::default()]));
 }
 
 /// A party member's AI-given move is held back while the party's HoldPositions is set, but not the player's own order, not a

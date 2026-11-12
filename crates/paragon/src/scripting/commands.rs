@@ -81,8 +81,6 @@ pub(super) fn stance(
         if world.0.creature_dead(object.0) {
             continue;
         }
-        // The draw is SetCombatState's enter, run for the value 1 alone (0x006AE0A0), as IsInCombat (0x006A2580) reads it.
-        let fighting = o.state.get("combat_state").copied().unwrap_or(0) == 1;
         let unsheathed = paragon_core::weapons_drawn(o);
         let template_drawn = o.state.get(paragon_core::TEMPLATE_DRAWN).copied().unwrap_or(0) != 0;
         if !performer.stance_known {
@@ -99,14 +97,24 @@ pub(super) fn stance(
         let humanoid = o.state.get("humanoid").copied().unwrap_or(0) != 0 || weapons.is_some();
         // The mover's state (+0xB20) is not 0 (`Walker::sound_state`), the flag both functions test (0x006ABC4E, 0x006ABB30).
         let mover_moving = walker.sound_state() != 0; // `CMP [ESI+0xB20]` at 0x006ABC4E
-        let edge = fighting != performer.combat_seen;
-        performer.combat_seen = fighting;
-        // What the change of state does (`CCCreature::SetCombatState` 0x006AE0A0 calls `EnterCombat` 0x006ABA40 or `LeaveCombat`
-        // 0x006ABBF0, which queue the enter, exit, draw or sheathe or play the overlay, and ask the trees).
-        if edge {
+        // What each change of state does, in the order made (`CCCreature::SetCombatState` 0x006AE0A0 calls `EnterCombat`
+        // 0x006ABA40 for a 1 or `LeaveCombat` 0x006ABBF0 for any other value at every change of the stored int, 0x006AE0B7,
+        // which queue the enter, exit, draw or sheathe or play the overlay, and ask the trees): core files each change
+        // (`World::combat_changes`), taken here at the creature's turn.
+        let mut changes = Vec::new();
+        world.0.combat_changes.retain(|&(c, v)| {
+            if c == object.0 {
+                changes.push(v);
+            }
+            c != object.0
+        });
+        for value in changes {
+            // The draw is the enter's, run for the value 1 alone, as IsInCombat (0x006A2580) reads it.
+            let fighting = value == 1;
+            let Some(o) = world.0.get(object.0) else { break };
             let seen = carry_out::CombatSeen {
                 humanoid,
-                weapons_drawn: unsheathed,
+                weapons_drawn: paragon_core::weapons_drawn(o), // CALL 0x006ABA79, 0x006ABC41
                 has_current: o.current.is_some(),
                 moving: mover_moving,
                 kept: template_drawn,
@@ -592,7 +600,7 @@ pub(crate) fn carry_out(
                     0.0,
                 );
             if gone {
-                performer.deadline = None;
+                performer.approach_timer = None;
                 performer.moving = false;
                 performer.goal = None;
                 performer.band = None;
@@ -626,13 +634,15 @@ pub(crate) fn carry_out(
                     stop_left,
                 )
             {
-                // The timeout is tested on the re-goal's run too: a target that keeps moving re-goals every update.
-                let searched = performer.searching.as_ref().and_then(|s| match s.then {
-                    Then::Object { deadline } => deadline,
+                // The timeout is tested on the re-goal's run too: a target that keeps moving re-goals every update
+                // (ApproachTimedOut 0x007A2210).
+                let p = &mut *performer;
+                let searched = p.searching.as_mut().and_then(|s| match &mut s.then {
+                    Then::Object { timer } => timer.as_mut(),
                     _ => None,
                 });
-                if performer.deadline.or(searched).is_some_and(|t| now >= t) {
-                    performer.deadline = None;
+                if searched.or(p.approach_timer.as_mut()).is_some_and(|a| a.timed_out()) {
+                    performer.approach_timer = None;
                     performer.moving = false;
                     performer.goal = None;
                     performer.searching = None;
@@ -684,7 +694,6 @@ pub(crate) fn carry_out(
                 grid.as_deref_mut(),
                 object.0,
                 &mut body,
-                now,
             );
             continue;
         }
@@ -709,7 +718,7 @@ pub(crate) fn carry_out(
                 c.set_flag(paragon_core::FLAG_REGOAL, false);
             }
             performer.goal = Some(to);
-            performer.deadline = None;
+            performer.approach_timer = None;
             // Run or walk is decided again on the new path (`step_search`'s Move, #277).
             let id = world.0.get(object.0).and_then(|o| o.current.as_ref()).map(|c| c.id);
             // The follow writes the move's vectors 0 and 1 and its flags 3, 1 and 6 itself (DAOLib dev/PARTY.md:226, "What
@@ -747,7 +756,6 @@ pub(crate) fn carry_out(
                 grid.as_deref_mut(),
                 object.0,
                 &mut body,
-                now,
             );
             continue;
         }
@@ -758,8 +766,8 @@ pub(crate) fn carry_out(
         }
         // A move is done when its path is walked and the creature has stopped.
         if performer.moving {
-            if performer.deadline.is_some_and(|t| now >= t) {
-                performer.deadline = None;
+            if performer.approach_timer.as_mut().is_some_and(|a| a.timed_out()) {
+                performer.approach_timer = None;
                 performer.moving = false;
                 performer.goal = None;
                 walker.drop_walk(); // the move's end drops the walk (MoveToLocationEnd 0x00746D60)
@@ -784,7 +792,7 @@ pub(crate) fn carry_out(
                         0,
                     ) == paragon_core::DISABLED
                     {
-                        performer.deadline = None;
+                        performer.approach_timer = None;
                         performer.moving = false;
                         performer.goal = None;
                         performer.band = None;
@@ -840,7 +848,6 @@ pub(crate) fn carry_out(
                     grid.as_deref_mut(),
                     object.0,
                     &mut body,
-                    now,
                 );
                 continue;
             }
@@ -997,7 +1004,7 @@ pub(crate) fn carry_out(
                         paragon_core::ai_level(&world.0, object.0),
                     )
                 {
-                    performer.deadline = None;
+                    performer.approach_timer = None;
                     performer.moving = false;
                     performer.goal = None;
                     // Slot 33's arrival is tested above, each update, so a use held short of its spot (the Fade's jump portals)
@@ -1057,7 +1064,7 @@ pub(crate) fn carry_out(
                     continue;
                 }
             }
-            performer.deadline = None;
+            performer.approach_timer = None;
             performer.moving = false;
             performer.goal = None;
             performer.band = None;
@@ -1417,7 +1424,6 @@ pub(crate) fn carry_out(
                 grid.as_deref_mut(),
                 object.0,
                 &mut body,
-                now,
             );
             continue;
         }
@@ -1452,7 +1458,6 @@ pub(crate) fn carry_out(
                             grid.as_deref_mut(),
                             object.0,
                             &mut body,
-                            now,
                         );
                     } else if playing {
                         interact::switch_off(&mut world, object.0);
@@ -1671,7 +1676,6 @@ pub(crate) fn carry_out(
                 grid.as_deref_mut(),
                 object.0,
                 &mut body,
-                now,
             );
             continue;
         }
@@ -1716,7 +1720,9 @@ pub(crate) fn carry_out(
             // The approach (sub-action 4 to a placeable, 15 to anything else: 0x00746F00) runs the move update 0x007A9130
             // from its first run (0x007AA7BA, 0x007AA200): a search, as a move's ([`step_search`]), unless the creature
             // is in range already or flees (0x007A5450's straight walk: the goal's RequestPath answers 1 at once).
-            let deadline = carry_out::approach_deadline(&command, now);
+            // The countdown, armed at the approach's first run where float 5 is above 0 (0x007AA6A8, 0x007AA312).
+            let timer = paragon_core::approach::approach_timeout(&command)
+                .map(|t| paragon_core::approach::Approach::new(now, Some(t)));
             if carry_out::approach_searches(
                 placeable,
                 flee.is_some(),
@@ -1737,7 +1743,7 @@ pub(crate) fn carry_out(
                     goal: there.extend(0.0),
                     range: if placeable { (0.0, 0.0) } else { (range, least) },
                     calls: 0,
-                    then: Then::Object { deadline },
+                    then: Then::Object { timer },
                 });
                 let mut body = Body {
                     performer: &mut performer,
@@ -1754,7 +1760,6 @@ pub(crate) fn carry_out(
                     grid.as_deref_mut(),
                     object.0,
                     &mut body,
-                    now,
                 );
                 continue;
             }
@@ -1797,9 +1802,7 @@ pub(crate) fn carry_out(
                     walker.path = path;
                     walker.next = 1;
                     performer.moving = true;
-                    // The approach's timeout, only where the command carries one in its float 5 (DAOLib dev/TURN_BASED.md,
-                    // "What ends an approach otherwise": from the approach's first run, -10 when it runs out).
-                    performer.deadline = deadline;
+                    performer.approach_timer = timer;
                     performer.begin_move(&mut walker, &mut player, &mut transitions);
                 }
                 Some(_) => world.0.complete(object.0, SUCCESSFUL),
@@ -2018,7 +2021,6 @@ pub(crate) fn carry_out(
                 grid.as_deref_mut(),
                 object.0,
                 &mut body,
-                now,
             );
             continue;
         }

@@ -54,8 +54,10 @@ pub struct Performer {
     pub(super) attack: Option<AttackState>,
     /// The placeable a use-object command walks to, used when the walk ends.
     pub(super) using: Option<(u32, Vec3)>,
-    /// A move to an object's timeout: when it fails as COMMAND_FAILED_TIMEOUT (-10), from the command's float 5.
-    pub(super) deadline: Option<f32>,
+    /// A move to an object's approach countdown (+0xCEC), only where the command's float 5 is above 0: armed at the
+    /// approach's first run (`ApproachMelee` 0x007AA6A8, `ApproachRanged` 0x007AA312), ticked by the creature's own update
+    /// ([`super::abilities::tick_approach`]) and read by `ApproachTimedOut` (0x007A2210) for COMMAND_FAILED_TIMEOUT (-10).
+    pub(super) approach_timer: Option<paragon_core::approach::Approach>,
     /// The one a start-conversation command walks to, and the dialog named, spoken to when the
     /// walk ends.
     pub(super) talking: Option<(u32, String)>,
@@ -113,8 +115,6 @@ pub struct Performer {
     /// Whether `stance_wanted` has been given its first value (the creature's load, 0x006BDC70 calling 0x006A7F30 with
     /// the combat state, or 0x006A8580(1, 0) with WeaponsDrawn).
     pub(super) stance_known: bool,
-    /// The combat state as `stance` last saw it, for the engine's enter and leave (0x006ABA40, 0x006ABBF0).
-    pub(super) combat_seen: bool,
     /// Its idle twitch: the countdown (`CCCreature` +0x7E0, milliseconds; none before the load's roll) (`idle_twitch`).
     twitch_ms: Option<i32>,
     /// The state of its small generator (`random`).
@@ -1553,7 +1553,7 @@ impl Performer {
             moving: false,
             attack: None,
             using: None,
-            deadline: None,
+            approach_timer: None,
             talking: None,
             talk_due: None,
             follow: None,
@@ -1575,7 +1575,6 @@ impl Performer {
             fighting: None,
             stance_wanted: false,
             stance_known: false,
-            combat_seen: false,
             twitch_ms: None,
             rng: 0x9E37_79B9,
             events: HashMap::default(),
@@ -2639,13 +2638,13 @@ mod figure_tests {
     }
 
     fn set(app: &mut App, id: u32, key: &'static str, value: i32) {
-        app.world_mut()
-            .resource_mut::<ScriptWorld>()
-            .0
-            .get_mut(id)
-            .unwrap()
-            .state
-            .insert(key, value);
+        let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+        let before = w.get(id).unwrap().state.get(key).copied().unwrap_or(0);
+        w.get_mut(id).unwrap().state.insert(key, value);
+        // A script's SetCombatState (0x006AE0A0) files the change for the enter or leave (0x006AE0B7).
+        if key == "combat_state" && before != value {
+            w.combat_changes.push((id, value));
+        }
     }
 
     /// Both hands' drawn bytes, as a clip's two events leave them.

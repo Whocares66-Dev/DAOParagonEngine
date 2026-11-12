@@ -215,8 +215,6 @@ pub fn release_count(size: usize) -> usize {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandEnd {
     pub object: u32,
-    /// The projectiles made at Load and not launched, to be destroyed.
-    pub destroyed: Vec<u32>,
 }
 
 #[cfg(test)]
@@ -370,6 +368,8 @@ mod tests {
     /// A command's end (any kind) asks the host to destroy the shooter's loaded projectile and clears the look-at's byte.
     #[test]
     fn a_creatures_command_end_reaches_the_host_with_its_unlaunched_projectiles() {
+        /// Fixture: the loaded projectile's id.
+        const SHOT: u32 = 42;
         let mut world = crate::World::default();
         let hero = world.hero();
         world
@@ -377,15 +377,11 @@ mod tests {
             .unwrap()
             .creature
             .loaded
-            .on_anim_event_projectile_load(42);
+            .on_anim_event_projectile_load(SHOT);
         world.end_shared_creature(hero, &crate::commands::CommandData::default());
-        assert_eq!(
-            world.command_ends,
-            [CommandEnd {
-                object: hero,
-                destroyed: vec![42]
-            }]
-        );
+        assert_eq!(world.command_ends, [CommandEnd { object: hero }]);
+        // `ReleaseLookAtAndProjectiles` (0x00745D70) hands the popped id to `RemoveProjectile` (0x00745DB0).
+        assert_eq!(world.removed_projectiles, [(hero, SHOT)]);
         assert!(!world.get(hero).unwrap().creature.loaded.look_loaded);
     }
 }

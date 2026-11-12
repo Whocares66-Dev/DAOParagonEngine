@@ -113,7 +113,6 @@ unknown,crates/paragon/src/input/tables.rs,which argument lands in which byte (A
 0x0073EF10,crates/paragon/src/movement/walkgrid.rs,RequestPath's ends carry the creature's z and the,seed
 0x00A4BB00,crates/paragon/src/movement/walksmooth.rs,"the reading marks them): 0x00A4BB00 is the obtuse test, and the point written",seed
 0x007E9170,crates/paragon/src/render/arrows.rs,the turn 0x007E9170 makes (its roll) is not read; the shortest arc from +y is taken.,seed
-0x007E79D0,crates/paragon/src/render/arrows.rs,what the engine does with a held projectile whose attack is cleared,seed
 0x00586770,crates/paragon/src/render/cloth.rs,"0x00586770), never seeded in the game; the seed is inferred.",seed
 0x0058E4B5,crates/paragon/src/render/cloth.rs,see the module).,seed
 0x008304F0,crates/paragon/src/render/cloth.rs,"which vertices the attachments hold (the game attaches to the physics shapes of the object,",seed
