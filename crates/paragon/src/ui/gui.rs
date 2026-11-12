@@ -2226,7 +2226,7 @@ impl Host for Hook {
             "GetObjectNameByID" => {
                 let id = args.trim().parse::<f64>().map_or(-1, |v| v as i64);
                 // The name lookup of 0x007160B0: `GetObjectById`, then the +0xD4 text (0x007160B0 reads it at 0x00716194)
-                let name = crate::ui::tactics::name_of(&self.tree.lock().unwrap().object_names, id);
+                let name = crate::ui::tactics::name_of(&self.tree.lock().unwrap().object_names, id); // 0x00716194
                 Some(ExternalValue::String(name).into())
             }
             // `GuiFSCommand::GetNumMembers` 0x0051BE40: the attribute's child count (for a path the tree lacks the exe sets no answer and the movie keeps its preset; here 0).
