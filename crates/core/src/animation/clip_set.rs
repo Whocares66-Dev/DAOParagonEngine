@@ -23,7 +23,8 @@ pub struct WeightTween {
 enum Shape {
     #[default]
     Linear,
-    /// Mode 2, `SetEased` 0x00815190: from `start` to the target by `u * (2 - u)` of the way, u the share of the time gone.
+    /// Mode 2, `SetEased` 0x00815190: from `start` to the target by the smoothstep `(3 - 2u) u u` of the way (`Update` 0x00815451, the
+    /// 3.0 at 0x00AF0C38), u the share of the time gone.
     Eased { start: f32, elapsed: f32 },
     /// Mode 3, `SetCurve` 0x00815110: the weight follows a .tbi blend curve, a cubic Bezier of (time, weight) points, and the
     /// incoming clip's is one minus it.
@@ -33,6 +34,9 @@ enum Shape {
         elapsed: f32,
     },
 }
+
+/// The 3.0 of mode 2's smoothstep, the double at 0x00AF0C38 (`Update` 0x00815451).
+const SMOOTHSTEP_THREE: f32 = 3.0;
 
 impl WeightTween {
     /// The weight a node has at its entry's making.
@@ -64,7 +68,8 @@ impl WeightTween {
         self.shape = Shape::Linear;
     }
 
-    /// `SetEased` (0x00815190, through `ModelAnimationTree::SetWeightEased` 0x008137E0): as `SetLinear`, but along `u * (2 - u)`, and a target the weight already has changes nothing.
+    /// `SetEased` (0x00815190, through `ModelAnimationTree::SetWeightEased` 0x008137E0): as `SetLinear`, but along the smoothstep
+    /// `(3 - 2u) u u` (`Update` 0x00815451), and a target the weight already has changes nothing.
     pub fn set_eased(&mut self, target: f32, blend: Duration) {
         if self.weight == target {
             return;
@@ -98,7 +103,9 @@ impl WeightTween {
                 if u >= 1.0 {
                     self.set_immediate(self.target);
                 } else if u > 0.0 {
-                    self.weight = *start + (self.target - *start) * u * (2.0 - u);
+                    // 0x00815451: mode 2 replaces u by (3 - 2u) u u before the weight is (1 - u) start + u end.
+                    let shaped = (SMOOTHSTEP_THREE - 2.0 * u) * u * u;
+                    self.weight = *start + (self.target - *start) * shaped;
                 }
                 return self.weight;
             }
@@ -208,6 +215,14 @@ pub fn override_weight(weight: f32, total: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// Fixture: a quarter of a one-second fade's time.
+    const QUARTER: f32 = 0.25;
+    /// Fixture: the smoothstep (3 - 2u) u u at a quarter, (3 - 0.5) / 16.
+    const QUARTER_SHAPED: f32 = 0.15625;
+    /// Fixture: half of it, where the smoothstep is at one half.
+    const HALF: f32 = 0.5;
+    /// Fixture: the tolerance of a float compare.
+    const EPSILON: f32 = 1e-6;
     use super::*;
 
     /// A blend is a straight line both ways over its time, and a weight reached is held.
@@ -224,13 +239,16 @@ mod tests {
         assert!(t.is_out());
     }
 
-    /// An eased fade covers the same time as a straight one and leaves the same weight, but leads it; a curve ends where its
-    /// last point says, the incoming clip's at one minus it (`SetEased` 0x00815190, `SetCurve` 0x00815110).
+    /// An eased fade covers the same time as a straight one and leaves the same weight, but along the smoothstep, which
+    /// starts slowly (`Update` 0x00815451: (3 - 2u) u u); a curve ends where its last point says, the incoming clip's at
+    /// one minus it (`SetEased` 0x00815190, `SetCurve` 0x00815110).
     #[test]
     fn eased_and_curved_fades_end_where_the_straight_one_does() {
         let mut e = WeightTween::at(0.0);
         e.set_eased(1.0, Duration::from_secs(1));
-        assert!(e.update(0.5) > 0.5);
+        // A quarter of the way in time, the smoothstep has covered (3 - 0.5) / 16 of the distance.
+        assert!((e.update(QUARTER) - QUARTER_SHAPED).abs() < EPSILON);
+        assert!((e.update(QUARTER) - HALF).abs() < EPSILON);
         assert_eq!(e.update(0.6), 1.0);
         e.set_eased(1.0, Duration::from_secs(1));
         assert_eq!(e.weight(), 1.0);

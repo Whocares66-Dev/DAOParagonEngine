@@ -85,6 +85,11 @@ const SELECTED_MARGIN: f32 = 0.25;
 const BACK_FAR: f32 = 60.0;
 /// `PullToParty`'s acceleration (0x00C0E038), m/s².
 const PARTY_PULL: f32 = 30.0;
+/// `PullToParty`'s least squared pan for a pull (the `1e-06` at 0x00B1D930, tested at 0x0076FE0D): under it the speed is zero.
+const PAN_MIN_SQ: f32 = 1e-6;
+/// The squared distance a member must be nearer than for `PullToParty` to choose it over member 0 (the float 65505 at
+/// 0x00B07ECC, stored at 0x0076FE4E).
+const NEAREST_START: f32 = 65505.0;
 /// The time the party's height ease closes the gap over (0x00C0E03C).
 pub const PARTY_EASE: f32 = 0.33;
 
@@ -515,11 +520,15 @@ impl Camera {
         (1.0 - self.scene() / CLOSE_FROM).clamp(0.0, 1.0)
     }
 
-    /// `ClearPan` (0x0076EC00): no pan.
+    /// `ClearPan` (0x0076EC00): no pan. It writes the drag offset (+0xF0..+0xF8) and the pan (+0x100..+0x108) and nothing
+    /// else (0x0076EC02..0x0076EC20): the frame's asked pan is an argument of `TacticalStep`, not state it could drop
+    /// ([`Camera::pan_wanted`]), and a grab keeps the pixel it began at (+0xE0, +0xE4), its pan of then being the zero it
+    /// is now.
     pub fn clear_pan(&mut self) {
         self.pan = [0.0; 2];
-        self.pan_wanted = None;
-        self.grab = None;
+        if let Some(grab) = &mut self.grab {
+            grab.1 = [0.0; 2];
+        }
     }
 
     /// After a conversation the zoom is snapped to the setting (CAMERA.md "After a conversation", `GameModeDialog::Leave`):
@@ -1095,10 +1104,14 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
     let last = game.focus.map_or([at[0] + game.pan[0], at[1] + game.pan[1]], truncate);
     if game.setting > -1.0 {
         if len2_sq(game.pan) > 0.0 {
-            let d = len2(game.pan);
-            if d <= BACK_FAR
-                && let Some(focus) = game.focus
-            {
+            // The distance from the focus (+0x70) to the creature (+0x120), in 3D (0x0076F4B9: the squared lengths of all three
+            // lanes, `_CIsqrt` 0x008E6240); the ease starts whenever it is within 60 m (0x0076F4E3), with or without the
+            // focus having been kept: before it was, the focus is where the pan puts it.
+            let focus = game
+                .focus
+                .unwrap_or_else(|| extend([at[0] + game.pan[0], at[1] + game.pan[1]], view.focus_z));
+            let d = length(sub(focus, view.at));
+            if d <= BACK_FAR {
                 game.easing = Some((focus, 0.0, (0.6 * (1.0 - d / BACK_FAR)).max(0.3)));
             }
             game.clear_pan();
@@ -1106,27 +1119,35 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
         return;
     }
     let visible = view.party_in_view(last, None, &watched.members, &watched.spaces);
-    if len2_sq(game.pan) < 1e-6 {
+    if len2_sq(game.pan) < PAN_MIN_SQ {
         game.pull_party = 0.0;
-    } else {
+    } else if !watched.members.is_empty() {
+        // `PullToParty` (0x0076FDD0): with no member to pull toward it returns before the speed is touched (0x0076FE32,
+        // 0x0076FE40).
         game.pull_party = if visible {
             (game.pull_party - PARTY_PULL * PARTY_PULL * dt).max(0.0)
         } else {
             game.pull_party + PARTY_PULL * dt
         };
-        // Measured from last frame's focus (+0x70) and normalised in 3D (0x0076FDD0); the pan takes x and y.
+        // Measured from last frame's focus (+0x70); the pan takes x and y.
         let focus = game
             .focus
             .unwrap_or_else(|| extend([at[0] + game.pan[0], at[1] + game.pan[1]], view.focus_z));
-        let dist2 = |m: &([f32; 3], bool)| {
+        // The nearest member by x and y alone (0x0076FEAB: the z term is the 0 stored at 0x0076FE67), starting from member 0 at
+        // 65505 (0x0076FE46) and replaced only by a strictly nearer one (0x0076FECA).
+        let mut best = NEAREST_START;
+        let mut nearest = &watched.members[0];
+        for m in &watched.members {
             let d = sub(m.0, focus);
-            dot(d, d)
-        };
-        let nearest = watched.members.iter().min_by(|a, b| dist2(a).total_cmp(&dist2(b)));
-        if game.pull_party > 0.0
-            && let Some(m) = nearest
-        {
-            let way = normalize_or(sub(m.0, focus), [0.0; 3]);
+            let squared = d[0] * d[0] + d[1] * d[1];
+            if squared < best {
+                best = squared;
+                nearest = m;
+            }
+        }
+        if game.pull_party > 0.0 {
+            // The way is normalised in 3D (`Vector3::Normalized`, the CALL at 0x0076FFB0): (1, 0, 0) for one too short.
+            let way = crate::angle::normalized(sub(nearest.0, focus));
             game.pan[0] += way[0] * game.pull_party * dt;
             game.pan[1] += way[1] * game.pull_party * dt;
         }
@@ -1331,6 +1352,39 @@ mod tests {
     const MEMBER_SPACE: f32 = 0.35;
     /// Fixture: a focus 60 m off the screen.
     const OFF_SCREEN: [f32; 2] = [0.0, 60.0];
+    /// Fixture: a pan that a focus ease starts from, within the 60 m cut.
+    const NEAR_FOCUS: f32 = 30.0;
+    /// Fixture: a pan, and a height of the focus, past the 60 m cut.
+    const PAST_CUT: f32 = 70.0;
+    /// Fixture: a height of the focus within the cut, over a pan of one metre.
+    const FOCUS_UP: f32 = 10.0;
+    /// Fixture: a setting toward the close view (past the tactical one).
+    const SETTING_CLOSER: f32 = 0.5;
+    /// Fixture: the least length of an ease, seconds (`EaseFocusBackToTarget`'s floor, 0x00C0E048).
+    const EASE_LEAST: f32 = 0.3;
+    /// Fixture: the length of an ease of a focus `FOCUS_UP` away: 0.6 (1 - 10 / 60).
+    const EASE_FROM_UP: f32 = 0.5;
+    /// Fixture: a pan the camera holds.
+    const PAN_HELD: [f32; 2] = [3.0, 4.0];
+    /// Fixture: a pan the player asked for.
+    const PAN_ASKED: [f32; 2] = [5.0, 6.0];
+    /// Fixture: the pixel a grab began at.
+    const GRAB_PIXEL: [f32; 2] = [10.0, 20.0];
+    /// Fixture: a member for the pull (the focus is `OFF_SCREEN`, the creature at the origin): 3 m off the focus's x, 55 m
+    /// from it in y and 90 m below it.
+    const MEMBER_BELOW: ([f32; 3], bool) = ([3.0, 5.0, -90.0], true);
+    /// Fixture: a member 65 m from the focus and 5 m up.
+    const MEMBER_UP: ([f32; 3], bool) = ([0.0, -5.0, 5.0], true);
+    /// Fixture: a member 400 m off in x.
+    const MEMBER_FAR_X: ([f32; 3], bool) = ([400.0, 0.0, 0.0], true);
+    /// Fixture: a member 300 m off in -y.
+    const MEMBER_FAR_Y: ([f32; 3], bool) = ([0.0, -300.0, 0.0], true);
+    /// Fixture: a pull speed given to the step.
+    const SPEED_HELD: f32 = 7.0;
+    /// Fixture: a frame of 30 Hz.
+    const FRAME: f32 = 1.0 / 30.0;
+    /// Fixture: the tolerance of an ease's length.
+    const EPSILON: f32 = 1e-5;
     use super::*;
 
     /// `CameraRig::UpdateOrbit`'s trail (0x006C2F2E): armed by a click's walk, 0.5 s on it turns on, and while it is on the camera
@@ -1704,18 +1758,90 @@ mod tests {
         let watched = Watched::default();
         let mut game = tactical_camera();
         game.setting = 0.5;
-        game.pan = [30.0, 0.0];
-        game.focus = Some([30.0, 0.0, 0.0]);
-        tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
+        game.pan = [NEAR_FOCUS, 0.0];
+        game.focus = Some([NEAR_FOCUS, 0.0, 0.0]);
+        tactical_step(&mut game, &view, &watched, None, FRAME);
         assert_eq!(game.pan, [0.0; 2]);
         let (from, _, length) = game.easing.unwrap();
-        assert_eq!(from, [30.0, 0.0, 0.0]);
-        assert!((length - 0.3).abs() < 1e-5);
+        assert_eq!(from, [NEAR_FOCUS, 0.0, 0.0]);
+        assert!((length - EASE_LEAST).abs() < EPSILON);
         game.easing = None;
-        game.pan = [70.0, 0.0];
-        tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
+        game.pan = [PAST_CUT, 0.0];
+        game.focus = Some([PAST_CUT, 0.0, 0.0]);
+        tactical_step(&mut game, &view, &watched, None, FRAME);
         assert_eq!(game.pan, [0.0; 2]);
         assert!(game.easing.is_none());
+    }
+
+    /// `EaseFocusBackToTarget` (0x0076F470): the distance is in 3D, the focus to the creature including the height
+    /// (0x0076F4B9), and the ease starts whenever it is within 60 m, a focus kept or not (0x0076F4E3).
+    #[test]
+    fn ease_focus_back_to_target_measures_in_3d_and_always_eases_within_60() {
+        let view = tactical_view([0.0; 3]);
+        let watched = Watched::default();
+        let mut game = tactical_camera();
+        game.setting = SETTING_CLOSER;
+        game.pan = [1.0, 0.0];
+        // 10 m up: 10 m away though the pan is 1 m.
+        game.focus = Some([0.0, 0.0, FOCUS_UP]);
+        tactical_step(&mut game, &view, &watched, None, FRAME);
+        let (from, _, length) = game.easing.unwrap();
+        assert_eq!(from, [0.0, 0.0, FOCUS_UP]);
+        assert!((length - EASE_FROM_UP).abs() < EPSILON);
+        // Past the cut up, with a 1 m pan: cut.
+        game.easing = None;
+        game.pan = [1.0, 0.0];
+        game.focus = Some([0.0, 0.0, PAST_CUT]);
+        tactical_step(&mut game, &view, &watched, None, FRAME);
+        assert!(game.easing.is_none());
+        // No focus kept yet: the ease still starts, from where the pan puts the focus.
+        game.pan = [NEAR_FOCUS, 0.0];
+        game.focus = None;
+        tactical_step(&mut game, &view, &watched, None, FRAME);
+        assert_eq!(game.easing.unwrap().0, [NEAR_FOCUS, 0.0, 0.0]);
+    }
+
+    /// `ClearPan` (0x0076EC00) zeroes the pan and the drag offset only: the pan asked this frame is not its to drop, and a
+    /// grab keeps its pixel.
+    #[test]
+    fn clear_pan_zeroes_the_pan_and_keeps_the_asked_pan_and_the_grab_pixel() {
+        let mut game = tactical_camera();
+        game.pan = PAN_HELD;
+        game.pan_wanted = Some(PAN_ASKED);
+        game.grab = Some((GRAB_PIXEL, PAN_HELD));
+        game.clear_pan();
+        assert_eq!(game.pan, [0.0; 2]);
+        assert_eq!(game.pan_wanted, Some(PAN_ASKED));
+        assert_eq!(game.grab, Some((GRAB_PIXEL, [0.0; 2])));
+    }
+
+    /// `PullToParty` (0x0076FDD0): the nearest member is by x and y alone (0x0076FEAB), one 256 m or more off is never
+    /// chosen over member 0 (0x0076FE46), and with no member the speed is left as it was (0x0076FE32).
+    #[test]
+    fn pull_to_party_picks_by_xy_from_member_zero_and_leaves_the_speed_without_members() {
+        let view = tactical_view([0.0; 3]);
+        let pulled = |members: Vec<([f32; 3], bool)>, speed: f32| {
+            let watched = Watched {
+                spaces: vec![MEMBER_SPACE; members.len()],
+                members,
+                hostile_targets: vec![],
+            };
+            let mut game = tactical_camera();
+            game.pan = OFF_SCREEN;
+            game.focus = Some(extend(OFF_SCREEN, 0.0));
+            game.pull_party = speed;
+            tactical_step(&mut game, &view, &watched, None, FRAME);
+            game
+        };
+        // The members stand near the creature, 60 m from the focus, so none is on the screen and the pull grows. By x and y
+        // alone `MEMBER_BELOW` is nearer the focus (the pan goes along x); in 3D `MEMBER_UP` would be.
+        let a = pulled(vec![MEMBER_UP, MEMBER_BELOW], 1.0);
+        assert!(a.pan[0] > 0.0, "{:?}", a.pan);
+        // Every member 256 m or more off in x and y: member 0 (along x), not the nearer second (along -y only).
+        let b = pulled(vec![MEMBER_FAR_X, MEMBER_FAR_Y], 1.0);
+        assert!(b.pan[0] > 0.0, "{:?}", b.pan);
+        // No member: the speed stays.
+        assert_eq!(pulled(vec![], SPEED_HELD).pull_party, SPEED_HELD);
     }
 
     /// ReadInput's edge (0x007EE515): within a pixel of the left or the top edge, -1 x and +1 y; of the right or the bottom,
