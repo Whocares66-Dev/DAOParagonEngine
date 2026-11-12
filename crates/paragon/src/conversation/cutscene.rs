@@ -3341,8 +3341,8 @@ fn skip(
     // A line's Skip with no marker left offers the replies and takes a first empty one (`Dialogue::cut_skipped`, above).
     if !line {
         // A seek leaves a cut's movie playing: Stop and Reset do nothing in the seeking state (0x007CE8B6, 0x007CE930); only a
-        // skip to the end stops it.
-        movies.skip_cut();
+        // skip to the end, the cut let go at once, stops it.
+        movies.skip_cut(); // SeekToNextSkipMarker with none left, CALL 0x00691E23
         // Ended, the cut is let go as at its last frame: its sounds stop or play out by the destructor's rule (`release`).
         playing.clock.ended = true;
         info!("cutscene {} skipped to its end", playing.name);
