@@ -63,6 +63,56 @@ pub fn same_list(current: Option<&str>, target: Option<&str>) -> bool {
     current.is_some() && current == target
 }
 
+/// The areas of the current list its load builds that are not built yet, by tag, in the list's order: `CSAreaList::LoadAreas`
+/// (0x006FABB0), one entry a call from the list's cursor (+0xC8), makes and loads (`CCArea::Load` 0x0068B1B0) every area of the
+/// list, the one arrived in and the others alike; an area already made is not made again (`GetAreaById` answering one, the
+/// "already loaded" message at 0x006FAD9C). The swap's step 9 runs it until the list is done (`UpdateAreaListSwap` 0x006C8D5F),
+/// and step 0xB then adds the waiting objects of every area of the list (`IsAnyObjectLoading` 0x006C6EE0 calling
+/// `CCArea::AddWaitingObjects` 0x0067F420 for each), so each one's placed objects get their SPAWN at the list's load.
+pub fn areas_to_build(world: &World) -> Vec<String> {
+    let Some(list) = world.current_list() else {
+        return Vec::new();
+    };
+    world
+        .list_areas(list)
+        .into_iter()
+        .filter(|tag| world.area_named(tag).is_none())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The areas a transition to `target` writes into the save tree and lets go, in id order. Within the list in memory, none: the
+/// light loading (state 5, 0x006C7080 finding the target in the list at 0x006FA910) keeps every area of it, the one left too.
+/// Another list's swap writes every area of the current list (`WriteNextAreaToSave`, state 4 step 4, 0x006C8C0D) and then drops
+/// the list (`CCModule::DropAreaList`, step 5), whose destructor destroys each of its areas (`CSAreaList::~CSAreaList`
+/// 0x006FBEE0: `CCArea::DestroyContents` and the area's delete for every entry). With no list known (a level shown alone), the
+/// area the hero is in.
+pub fn areas_to_let_go(world: &World, target: &str) -> Vec<u32> {
+    let target_list = world.list_of(target);
+    if same_list(world.current_list(), target_list.as_deref()) {
+        return Vec::new();
+    }
+    let mut areas: Vec<u32> = match world.current_list() {
+        Some(list) => world
+            .ids()
+            .into_iter()
+            .filter(|id| {
+                world
+                    .get(*id)
+                    .is_some_and(|o| o.kind == crate::ObjectType::Area && o.list == list)
+            })
+            .collect(),
+        None => world
+            .get(world.hero())
+            .map(|h| h.area)
+            .filter(|a| world.get(*a).is_some_and(|o| o.kind == crate::ObjectType::Area))
+            .into_iter()
+            .collect(),
+    };
+    areas.sort_unstable();
+    areas
+}
+
 /// Where the party arrives: the waypoint's point, and its right and ahead directions (the waypoint's turn applied to x and y)
 /// and facing in the game's degrees.
 #[derive(Clone, Copy, Debug)]

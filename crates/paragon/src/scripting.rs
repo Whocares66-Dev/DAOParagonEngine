@@ -122,6 +122,11 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
             // pre04al_kings_camp_night: the night camp and charge_betrayal_ostagar).
             let lists = campaign.areas.len();
             world.set_packages(campaign.packages.clone());
+            // The tree's order, which a list's load builds its areas in (`CSAreaList::ReadAreas` 0x006FBFF0).
+            world.set_list_order(campaign.areas.iter().map(|a| {
+                let name = if a.tag.is_empty() { &a.resref } else { &a.tag };
+                (name.clone(), a.list.clone())
+            }));
             world.set_area_lists(campaign.areas.into_iter().flat_map(|a| {
                 [(a.resref, a.list.clone()), (a.tag, a.list)]
                     .into_iter()

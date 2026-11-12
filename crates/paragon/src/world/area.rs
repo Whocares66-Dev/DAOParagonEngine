@@ -154,14 +154,31 @@ pub struct Trigger {
     pub saved_music: Option<daolib_sys::save::SavedMusic>,
 }
 
-/// What the area shown places that its triggers' objects in the script world do not hold, as its load made it, for a save to
-/// keep (capture.rs `area_of`): each trigger's class and points, by the trigger's id. Nothing changes them after the load. The
-/// audio of its regions and its sound objects are the audio host's (capture.rs `AudioNow`). `area` is the area object they are
-/// of (0 for none).
+/// What the areas of the list in memory place that their triggers' objects in the script world do not hold, as their loads
+/// made it, for a save to keep (capture.rs `area_of`): each trigger's class and points, by the trigger's id. Nothing changes
+/// them after the load. The audio of the regions and the sound objects are the audio host's for the area shown and the area's
+/// load's for the others (capture.rs `AudioNow`). `areas` are the area objects they are of.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Fixtures {
-    pub area: u32,
+    pub areas: std::collections::HashSet<u32>,
     pub triggers: std::collections::HashMap<u32, TriggerShape>,
+}
+
+/// The areas of the list in memory (`CSAreaList`, module +0x2CC), by area object: each as its load read it (its file, with
+/// what the save tree kept laid over), the outlines of its script triggers by their objects, and the rooms seen in it when it
+/// was last shown. Every area of the list is built at the list's load (`CSAreaList::LoadAreas` 0x006FABB0) and kept until
+/// the list is dropped (`CSAreaList::~CSAreaList` 0x006FBEE0), so an area entered again within the list is shown from its
+/// objects as they are, not built again.
+#[derive(Resource, Default)]
+pub struct KeptAreas(pub std::collections::HashMap<u32, KeptArea>);
+
+/// One area of the list in memory ([`KeptAreas`]).
+pub struct KeptArea {
+    pub area: Area,
+    /// Its script triggers' outlines, by their objects: the regions a creature is sought in (`World::triggers`) while it is shown.
+    pub outlines: Vec<(u32, Vec<[f32; 2]>)>,
+    /// The rooms seen in it, as its struct writes them (16018, `CCArea` +0x464), kept while it is not shown.
+    pub rooms_viewed: Vec<u32>,
 }
 
 /// A trigger's class (16112: 0 one made from a template, 3 to 5 the regions) and its points less its place (x, y, z).

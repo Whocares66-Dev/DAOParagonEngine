@@ -574,7 +574,7 @@ pub(crate) fn area_of(
 ) -> Option<SavedArea> {
     let a = world.get(area)?;
     let travelling = travelling(world);
-    let whole = fixtures.area == area;
+    let whole = fixtures.areas.contains(&area);
     let mut out = SavedArea {
         whole,
         tag: a.tag.clone(),
@@ -726,12 +726,27 @@ impl AudioNow {
     /// The audio of the area shown, if one is.
     pub(crate) fn of(world: &bevy::ecs::world::World) -> Option<Self> {
         let shown = world.get_resource::<crate::world::level::AreaToShow>()?.0.as_ref()?;
-        let ambience = world.get_resource::<crate::audio::ambience::Ambience>();
-        let made = ambience.and_then(|a| a.saved(&shown.tag));
         let music = world
             .get_resource::<crate::audio::music::Music>()
             .map(|m| m.saved_regions())
             .unwrap_or_default();
+        Some(Self::of_area(world, shown, &music))
+    }
+
+    /// The audio of an area of the list in memory that is not shown: its load's, the audio host holding only the area shown's
+    /// (an area of the list is built whole at the list's load, `CSAreaList::LoadAreas` 0x006FABB0, its sound objects too).
+    pub(crate) fn of_kept(world: &bevy::ecs::world::World, area: &crate::world::area::Area) -> Self {
+        Self::of_area(world, area, &[])
+    }
+
+    /// An area's audio, with what the ambience and the music host hold of it (`music`, the music regions' states).
+    fn of_area(
+        world: &bevy::ecs::world::World,
+        shown: &crate::world::area::Area,
+        music: &[(usize, paragon_core::audio::MusicVolumeTrigger)],
+    ) -> Self {
+        let ambience = world.get_resource::<crate::audio::ambience::Ambience>();
+        let made = ambience.and_then(|a| a.saved(&shown.tag));
         let triggers = shown
             .triggers
             .iter()
@@ -788,13 +803,13 @@ impl AudioNow {
                 }
             })
             .collect();
-        Some(Self {
+        Self {
             tag: shown.tag.clone(),
             unsaved: shown.saved_id.is_none(),
             sounds: made.map(|(own, _)| own.iter().map(sound_of).collect()),
             own_sounds: shown.sounds.iter().map(sound_of).collect(),
             triggers,
-        })
+        }
     }
 
     /// Lays it over the area's saved struct, if it is the area shown.
@@ -1440,9 +1455,23 @@ pub fn capture_any(world: &bevy::ecs::world::World) -> Result<(Save, Option<std:
     let tree = world.get_resource::<savegame::SaveTree>().cloned().unwrap_or_default();
     let live = crate::scripting::commands::live_of(world);
     let mut save = capture(&script.0, base.as_deref(), &tree, &fixtures, &live)?;
-    // The sound objects and audio regions, which the audio host holds (the shown area's; the others are the tree's).
+    // The sound objects and audio regions, which the audio host holds (the shown area's; the others of the list in memory are
+    // their loads', and those of other lists the tree's).
     if let Some(audio) = AudioNow::of(world) {
         save.areas.iter_mut().for_each(|a| audio.apply(a));
+    }
+    if let Some(kept) = world.get_resource::<crate::world::area::KeptAreas>() {
+        let shown = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
+        for (id, k) in kept.0.iter().filter(|(id, _)| Some(**id) != shown) {
+            let audio = AudioNow::of_kept(world, &k.area);
+            for a in save.areas.iter_mut().filter(|a| a.id == *id) {
+                audio.apply(a);
+                // The rooms seen in it when it was last shown.
+                if !k.rooms_viewed.is_empty() {
+                    a.rooms_viewed.clone_from(&k.rooms_viewed);
+                }
+            }
+        }
     }
     // The ambient dialogue manager's barks (list 16530), which live with the dialogue's entities.
     save.campaign.ambient_dialogs = crate::conversation::dialogue::saved_barks(world);

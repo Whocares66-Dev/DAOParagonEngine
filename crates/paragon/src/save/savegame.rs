@@ -1773,6 +1773,9 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, name: &str, save: Arc<Sa
     let tag = area.tag.clone();
     world.insert_resource(AreaToShow(Some(area)));
     world.insert_resource(SaveTree::of(save.clone()));
+    // The list in memory goes with the game it was built for.
+    world.insert_resource(crate::world::area::KeptAreas::default());
+    world.insert_resource(crate::world::area::Fixtures::default());
     world.insert_resource(crate::save::savewrite::HeroFolder::default()); // the save's own folder is the game's (0x006460E0)
     world.insert_resource(LoadedGame {
         name: name.to_owned(),
@@ -1857,6 +1860,9 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
     world.remove_resource::<LoadedGame>();
     world.insert_resource(crate::save::savewrite::HeroFolder::default()); // a new game has no hero folder (0x006460E0)
     world.insert_resource(SaveTree::default());
+    // The list in memory goes with the game it was built for.
+    world.insert_resource(crate::world::area::KeptAreas::default());
+    world.insert_resource(crate::world::area::Fixtures::default());
     let grade = area
         .area_id
         .and_then(|id| crate::render::grade::of_area(&install, id).ok());
@@ -1908,73 +1914,120 @@ pub fn end_loading(mut world: ResMut<crate::scripting::ScriptWorld>) {
     }
 }
 
-/// The party leaves the area it is in (the engine's 0x00683C80): the area's struct, as its objects are,
-/// is written into the tree, and the objects of the area let go (a creature or placeable, trigger or
-/// waypoint, the items they hold with them, then the area's own object). The party, the hero and
-/// the followers that travel with them are not the area's. Returns the tag of the area written.
+/// The area the hero is in written into the save tree and let go (the engine's 0x00683C80 for one area): its tag, or none
+/// where the hero is in no area (a new game's first transition).
 pub fn leave_area(world: &mut bevy::ecs::world::World) -> Option<String> {
-    let fixtures = world
-        .get_resource::<crate::world::area::Fixtures>()
-        .cloned()
+    let area = {
+        let w = &world.resource::<crate::scripting::ScriptWorld>().0;
+        w.get(w.hero()).map(|h| h.area)?
+    };
+    leave_areas(world, &[area]).into_iter().next()
+}
+
+/// Areas written into the save tree and let go, as a swap to another list does to every area of the list it leaves
+/// (`UpdateAreaListSwap` 0x006C8800: step 3 `CSAreaList::PrepareSaveStructs`, step 4 `WriteNextAreaToSave` one area a frame,
+/// each `CCArea::WriteToSave` 0x00683C80; step 5 `CCModule::DropAreaList`, whose `CSAreaList::~CSAreaList` 0x006FBEE0 destroys
+/// each area with its contents). The area shown gives its audio and rooms seen from the hosts, another area of the list its
+/// load's audio and the rooms seen when it was last shown. Answers the tags written.
+pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<String> {
+    let mut fixtures = world
+        .remove_resource::<crate::world::area::Fixtures>()
         .unwrap_or_default();
-    let audio = crate::save::capture::AudioNow::of(world);
+    let mut kept = world
+        .remove_resource::<crate::world::area::KeptAreas>()
+        .unwrap_or_default();
+    let shown = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
+    let shown_audio = crate::save::capture::AudioNow::of(world);
+    let kept_audio: HashMap<u32, crate::save::capture::AudioNow> = kept
+        .0
+        .iter()
+        .filter(|(id, _)| Some(**id) != shown && areas.contains(id))
+        .map(|(id, k)| (*id, crate::save::capture::AudioNow::of_kept(world, &k.area)))
+        .collect();
     let mut tree = world.remove_resource::<SaveTree>().unwrap_or_default();
-    // The tree goes back whatever the outcome: a new game's first transition leaves no area (the hero is in none).
-    let tag = (|| {
+    let mut left = Vec::new();
+    {
         let mut script = world.resource_mut::<crate::scripting::ScriptWorld>();
         let w = &mut script.0;
-        let area = w.get(w.hero()).map(|h| h.area)?;
-        let tag = w
-            .get(area)
-            .filter(|a| a.kind == ObjectType::Area)
-            .map(|a| a.tag.clone())?;
-        let mut saved = crate::save::capture::area_of(w, area, &fixtures, &|_, _| None)?;
-        if !saved.whole
-            && let Some(before) = tree.area(&tag)
-        {
-            crate::save::capture::keep_audio(&mut saved, &before);
-        }
-        if let Some(audio) = &audio {
-            audio.apply(&mut saved);
-        }
-        // The rooms seen: the area shown keeps them (rooms.rs), else the tree's.
-        let before = tree.area(&tag).map(|b| b.rooms_viewed).unwrap_or_default();
-        saved.rooms_viewed = crate::world::rooms::viewed_now(before);
-        let (created, placeables) = (saved.creatures.len(), saved.placeables.len());
-        tree.write(saved);
-        // Let go: everything the area holds that is not the party's.
-        let travelling = crate::save::capture::travelling(w);
-        let mut gone: Vec<u32> = w
-            .ids()
-            .into_iter()
-            .filter(|id| {
-                w.get(*id).is_some_and(|o| {
-                    o.area == area
-                        && matches!(
-                            o.kind,
-                            ObjectType::Creature
-                                | ObjectType::Placeable
-                                | ObjectType::Trigger
-                                | ObjectType::Store
-                                | ObjectType::Waypoint
-                                | ObjectType::AreaOfEffect
-                        )
-                        && !travelling.contains(id)
+        for &area in areas {
+            let Some(tag) = w
+                .get(area)
+                .filter(|a| a.kind == ObjectType::Area)
+                .map(|a| a.tag.clone())
+            else {
+                continue;
+            };
+            let Some(mut saved) = crate::save::capture::area_of(w, area, &fixtures, &|_, _| None) else {
+                continue;
+            };
+            if !saved.whole
+                && let Some(before) = tree.area(&tag)
+            {
+                crate::save::capture::keep_audio(&mut saved, &before);
+            }
+            let audio = if Some(area) == shown {
+                shown_audio.as_ref()
+            } else {
+                kept_audio.get(&area)
+            };
+            if let Some(audio) = audio {
+                audio.apply(&mut saved);
+            }
+            // The rooms seen: the area shown keeps them (rooms.rs), another of the list those of its last showing, else the
+            // tree's.
+            let before = tree.area(&tag).map(|b| b.rooms_viewed).unwrap_or_default();
+            let kept_rooms = kept.0.get(&area).map(|k| k.rooms_viewed.clone()).unwrap_or_default();
+            saved.rooms_viewed = if Some(area) == shown {
+                crate::world::rooms::viewed_now(before)
+            } else if !kept_rooms.is_empty() {
+                kept_rooms
+            } else {
+                before
+            };
+            let (created, placeables) = (saved.creatures.len(), saved.placeables.len());
+            tree.write(saved);
+            // Let go: everything the area holds that is not the party's.
+            let travelling = crate::save::capture::travelling(w);
+            let mut gone: Vec<u32> = w
+                .ids()
+                .into_iter()
+                .filter(|id| {
+                    w.get(*id).is_some_and(|o| {
+                        o.area == area
+                            && matches!(
+                                o.kind,
+                                ObjectType::Creature
+                                    | ObjectType::Placeable
+                                    | ObjectType::Trigger
+                                    | ObjectType::Store
+                                    | ObjectType::Waypoint
+                                    | ObjectType::AreaOfEffect
+                            )
+                            && !travelling.contains(id)
+                    })
                 })
-            })
-            .collect();
-        gone.sort_unstable();
-        let count = gone.len();
-        gone.push(area);
-        w.unload(&gone);
-        info!(
-            "area {tag} left: {created} creatures and {placeables} placeables written to the save tree, {} objects let go",
-            count
-        );
-        Some(tag)
-    })();
+                .collect();
+            gone.sort_unstable();
+            let count = gone.len();
+            // Its triggers' shapes go with them.
+            for id in &gone {
+                fixtures.triggers.remove(id);
+            }
+            fixtures.areas.remove(&area);
+            kept.0.remove(&area);
+            gone.push(area);
+            w.unload(&gone);
+            info!(
+                "area {tag} left: {created} creatures and {placeables} placeables written to the save tree, {} objects let go",
+                count
+            );
+            left.push(tag);
+        }
+    }
     world.insert_resource(tree);
-    tag
+    world.insert_resource(fixtures);
+    world.insert_resource(kept);
+    left
 }
 
 /// An area of effect as the save keeps it (0x007E4C70, DAOLib dev/script_commands/aoe.md): its object's place, facing
@@ -2783,7 +2836,7 @@ mod tests {
             geometry: vec![[-1.0, -1.0, 0.5], [1.0, -1.0, 0.5], [0.0, 1.0, 0.5]],
         };
         let fixtures = crate::world::area::Fixtures {
-            area,
+            areas: [area].into(),
             triggers: [(id, shape.clone())].into(),
         };
         let saved = crate::save::capture::area_of(&world, area, &fixtures, &|_, _| None).expect("area");
