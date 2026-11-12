@@ -4050,6 +4050,16 @@ mod tests {
     const POSE_START: f32 = 1.5;
     /// Fixture: the length of the actor's pose clip.
     const POSE_LENGTH: f32 = 2.0;
+    /// Fixture: an actor with no transition delay written.
+    const NO_DELAY: f32 = 0.0;
+    /// Fixture: the pose test's action start.
+    const ACTION_START: f32 = 0.0;
+    /// Fixture: the pose test's action stop.
+    const ACTION_STOP: f32 = 0.5;
+    /// Fixture: the pose test's cut length.
+    const CUT_RUN_TIME: f32 = 10.0;
+    /// Fixture: the end of the pose test's step.
+    const STEP_END: f32 = 4.0;
 
     /// `Actor::CollectStepTimes` (0x007D8B00, 0x007D8D0B): a follower pose's end, its start plus its length, is a step time; an
     /// actor whose delay is 0 gives its length alone.
@@ -4067,25 +4077,25 @@ mod tests {
             pose: Some(1),
             transition_delay,
             actions: vec![CutsceneAction {
-                start: 0.0,
-                stop: 0.5,
+                start: ACTION_START,
+                stop: ACTION_STOP,
                 ..Default::default()
             }],
             ..Default::default()
         };
         let cut = |delay: f32| Cutscene {
-            run_time: 10.0,
+            run_time: CUT_RUN_TIME,
             actors: vec![actor(delay)],
             ..Default::default()
         };
         let end = POSE_START + POSE_LENGTH;
         assert_eq!(
-            step_times(&cut(POSE_START), &acted, false, f32::NEG_INFINITY, 4.0),
-            [0.0, 0.5, end, 4.0]
+            step_times(&cut(POSE_START), &acted, false, f32::NEG_INFINITY, STEP_END),
+            [ACTION_START, ACTION_STOP, end, STEP_END]
         );
         assert_eq!(
-            step_times(&cut(0.0), &acted, false, f32::NEG_INFINITY, 4.0),
-            [0.0, 0.5, POSE_LENGTH, 4.0]
+            step_times(&cut(NO_DELAY), &acted, false, f32::NEG_INFINITY, STEP_END),
+            [ACTION_START, ACTION_STOP, POSE_LENGTH, STEP_END]
         );
     }
 
@@ -4760,10 +4770,20 @@ mod tests {
     /// track's.
     #[test]
     fn a_step_runs_the_live_actions_through_each_start_and_stop_by_category() {
+        /// Fixture: the track's start.
+        const TRACK_STARTS: f32 = 0.0;
+        /// Fixture: the track's stop.
+        const TRACK_STOPS: f32 = 2.0;
+        /// Fixture: the jump's start, inside the track.
+        const JUMP_STARTS: f32 = 1.0;
+        /// Fixture: the jump's stop, after the track's.
+        const JUMP_STOPS: f32 = 5.0;
+        /// Fixture: a step's end after the track's stop and before the jump's.
+        const TRACK_STOPS_AFTER: f32 = 3.0;
         let track = CutsceneAction {
             kind_type: POSITION,
-            start: 0.0,
-            stop: 2.0,
+            start: TRACK_STARTS,
+            stop: TRACK_STOPS,
             curves: vec![
                 CutsceneCurve {
                     base: 1.0,
@@ -4776,8 +4796,8 @@ mod tests {
         };
         let jump = CutsceneAction {
             kind_type: JUMP_TO_PLACE,
-            start: 1.0,
-            stop: 5.0,
+            start: JUMP_STARTS,
+            stop: JUMP_STOPS,
             category: 10,
             ..Default::default()
         };
@@ -4793,10 +4813,13 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            step_times(&cut, &[], false, f32::NEG_INFINITY, 3.0),
-            [0.0, 1.0, 2.0, 3.0]
+            step_times(&cut, &[], false, f32::NEG_INFINITY, TRACK_STOPS_AFTER),
+            [TRACK_STARTS, JUMP_STARTS, TRACK_STOPS, TRACK_STOPS_AFTER]
         );
-        assert_eq!(step_times(&cut, &[], false, 1.0, 5.0), [2.0, 5.0]);
+        assert_eq!(
+            step_times(&cut, &[], false, JUMP_STARTS, JUMP_STOPS),
+            [TRACK_STOPS, JUMP_STOPS]
+        );
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         // At 0.5 only the track is live; at 1.5 both, the jump (category 10) last; at 3.0 the track has stopped.
         playing.run_to(0.5);
