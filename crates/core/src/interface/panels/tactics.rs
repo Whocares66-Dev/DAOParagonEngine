@@ -628,4 +628,192 @@ mod tests {
         refuse_row(&mut row);
         assert_eq!((row.command, row.param, row.command_item), (0, 0, OBJECT_INVALID));
     }
+
+    use crate::combat::abilities::{ITEM, SKILL, SPELL, TALENT};
+
+    /// The creature whose abilities `PartyTactics::ListAbilities` (0x007AED50) walks.
+    const CREATURE: u32 = 20;
+    /// A base condition (139) with FilterAOE set, and one with it 0.
+    const FILTERING_BASE: i32 = 10;
+    const PLAIN_BASE: i32 = 11;
+
+    /// abi_base's (UseType, TargetType, AOE_Type, ShowInTactics, AbilityType) of the fixture's abilities; any other has no
+    /// row, every column read 0.
+    fn ability_columns(a: i32) -> AbilityColumns {
+        match a {
+            1 => (4, 1, 0, 1, TALENT),
+            2 => (4, 4, 1, 1, SPELL),
+            3 => (4, 2, 0, 1, SKILL),
+            4 => (4, 7, 1, 1, ITEM),
+            5 => (2, 7, 1, 1, TALENT),
+            6 => (4, 7, 1, 0, TALENT),
+            7 => (3, 7, 1, 1, TALENT),
+            8 => (4, 0, 1, 1, TALENT),
+            _ => (0, 0, 0, 0, 0),
+        }
+    }
+
+    fn tables() -> Tables {
+        let mut t = Tables::default();
+        t.bases = vec![
+            Row {
+                id: FILTERING_BASE,
+                filter_aoe: 1,
+                ..Row::default()
+            },
+            Row {
+                id: PLAIN_BASE,
+                filter_aoe: 0,
+                ..Row::default()
+            },
+        ];
+        t
+    }
+
+    fn member(given: &[i32]) -> Member {
+        let mut m = Member {
+            id: CREATURE,
+            ..Member::default()
+        };
+        m.abilities.extend(given);
+        m
+    }
+
+    fn list(members: &[Member], target: i32, base: i32) -> Vec<i32> {
+        let tables = tables();
+        let ability = |a| ability_columns(a);
+        let lists = Lists {
+            ability: &ability,
+            tables: &tables,
+            members,
+            pool: &[],
+            hero: 0,
+            party_items: &[],
+        };
+        lists.abilities(CREATURE, target, base)
+    }
+
+    /// 0x007AED6E: no creature for the id, nothing listed (the false of 0x007AED62).
+    #[test]
+    fn list_abilities_without_the_creature_lists_none() {
+        assert!(list(&[], 1, 0).is_empty());
+        let other = Member {
+            id: CREATURE + 1,
+            ..member(&[1, 2, 3])
+        };
+        assert!(list(&[other], 1, 0).is_empty());
+    }
+
+    /// 0x007AEEAF: only UseType 4.
+    #[test]
+    fn list_abilities_needs_use_type_4() {
+        assert_eq!(list(&[member(&[5, 7, 1])], 1, 0), [1]);
+        assert!(list(&[member(&[5, 7])], 1, 0).is_empty());
+    }
+
+    /// 0x007AEEB6: only ShowInTactics non-zero.
+    #[test]
+    fn list_abilities_needs_show_in_tactics() {
+        assert_eq!(list(&[member(&[6, 1])], 1, 0), [1]);
+        assert!(list(&[member(&[6])], 1, 0).is_empty());
+    }
+
+    /// 0x007AEEAB: an ability without an abi_base row fails the reads and is never offered.
+    #[test]
+    fn list_abilities_skips_an_ability_with_no_row() {
+        assert_eq!(list(&[member(&[99, 1])], 1, 0), [1]);
+        assert!(list(&[member(&[99])], 1, FILTERING_BASE).is_empty());
+    }
+
+    /// 0x007AEECE: with no base condition, or one whose FilterAOE is 0 or that has no row, every UseType 4 shown ability,
+    /// whatever its AOE_Type or TargetType.
+    #[test]
+    fn list_abilities_without_the_filter_takes_any_aoe_and_target_type() {
+        let m = [member(&[1, 2, 3, 8])];
+        for base in [0, PLAIN_BASE, 99] {
+            assert_eq!(list(&m, 1, base), [1, 8, 2, 3], "base {base}");
+        }
+    }
+
+    /// 0x007AEED9 to 0x007AEEE2: a base whose FilterAOE is set keeps only those with an AOE_Type.
+    #[test]
+    fn list_abilities_with_the_filter_needs_an_aoe_type() {
+        assert_eq!(list(&[member(&[1, 2, 3, 8])], 1, FILTERING_BASE), [8, 2]);
+    }
+
+    /// 0x007AEEBD: the target type's bit (0x007AC000: 1, 2 or 4) always passes its test against 7, so the target type does
+    /// not change the list and an ability's TargetType is never compared.
+    #[test]
+    fn list_abilities_is_the_same_for_every_target_type() {
+        let m = [member(&[1, 2, 3, 8])];
+        for target in [1, 2, 3, 4, 5, 0] {
+            assert_eq!(list(&m, target, 0), [1, 8, 2, 3], "target {target}");
+            assert_eq!(list(&m, target, FILTERING_BASE), [8, 2], "target {target}, filtered");
+        }
+    }
+
+    /// 0x007AEF20 over 0x007199D0: talents, then spells, then skills, each in the order given; item abilities (type 4)
+    /// never.
+    #[test]
+    fn list_abilities_walks_talents_spells_skills_in_order_and_never_items() {
+        assert_eq!(list(&[member(&[3, 2, 8, 4, 1])], 1, 0), [8, 1, 2, 3]);
+        assert!(list(&[member(&[4])], 1, 0).is_empty());
+    }
+
+    /// 0x007AEEEF and its callers: the answer "any qualifies" is what offers a Use Ability command (ListCommands 0x007AFE80)
+    /// and makes a row's ability param valid (IsCommandValid 0x007B0040).
+    #[test]
+    fn list_abilities_decides_the_use_ability_command() {
+        /// Fixture: a target type row and a UseType 4 command type without UseItem.
+        const TARGET: i32 = 1;
+        const COMMAND: i32 = 4;
+        let mut tables = tables();
+        tables.targets.push(Row {
+            id: TARGET,
+            mask: 1,
+            ..Row::default()
+        });
+        tables.commands.push(Row {
+            id: COMMAND,
+            follower_ai: 1,
+            mask: 1,
+            use_type: 4,
+            ..Row::default()
+        });
+        let ability = |a| ability_columns(a);
+        let actions = |given: &[i32], base| {
+            let members = [member(given)];
+            let lists = Lists {
+                ability: &ability,
+                tables: &tables,
+                members: &members,
+                pool: &[],
+                hero: 0,
+                party_items: &[],
+            };
+            lists.actions(CREATURE, TARGET, base)
+        };
+        assert_eq!(actions(&[1], 0), [COMMAND]);
+        assert!(actions(&[5, 6, 4, 99], 0).is_empty(), "none qualifies");
+        assert!(actions(&[1, 3], FILTERING_BASE).is_empty(), "none has an AOE_Type");
+        // With no command type offered, IsCommandValid's Use Ability (4) tests its param against the list.
+        let members = [member(&[1, 6])];
+        let bare = Tables::default();
+        let lists = Lists {
+            ability: &ability,
+            tables: &bare,
+            members: &members,
+            pool: &[],
+            hero: 0,
+            party_items: &[],
+        };
+        let row = |param| Tactic {
+            command: COMMAND,
+            target_type: TARGET,
+            param,
+            ..Tactic::default()
+        };
+        assert!(lists.valid(CREATURE, &row(1), -1));
+        assert!(!lists.valid(CREATURE, &row(6), -1), "6 does not show");
+    }
 }
