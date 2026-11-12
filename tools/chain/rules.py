@@ -240,6 +240,67 @@ def zero_compared(dis, addr):
     return None
 
 
+# Instructions that leave the flags alone: the ones a jump's flag setter may be separated from it by.
+FLAG_NEUTRAL = {"MOV", "MOVZX", "MOVSX", "LEA", "PUSH", "POP", "NOP", "XCHG", "CDQ", "CWD", "CBW", "CWDE"}
+LOADS = {"MOV", "MOVZX", "MOVSX"}
+
+
+def flag_writer_before(dis, addr):
+    """The index of the instruction that sets the flags the conditional jump at addr reads, found by walking back over
+    FLAG_NEUTRAL instructions only; None when anything else comes first, when a branch from inside the function lands
+    between the setter and the jump (the flags then have two sources), or when the setter is further than 10 back."""
+    idx = {a: i for i, (a, _) in enumerate(dis)}
+    i = idx.get(addr)
+    if i is None or not split_ins(dis[i][1])[0].startswith("J"):
+        return None
+    targets = set()
+    for _, t in dis:
+        m, o = split_ins(t)
+        if m.startswith("J") and o and imm_of(o[0]) is not None:
+            targets.add(imm_of(o[0]))
+    for j in range(i - 1, max(-1, i - 11), -1):
+        if dis[j + 1][0] in targets:
+            return None
+        m = split_ins(dis[j][1])[0]
+        if m in FLAG_SETTERS or m in DIFF_SETTERS:
+            return j
+        if m not in FLAG_NEUTRAL:
+            return None
+    return None
+
+
+def compares_no_zero(dis, addr):
+    """True when the jump at addr tests a CMP (found by flag_writer_before) of two operands none of which is zero: no
+    immediate 0, and each register operand was loaded (MOV / MOVZX / MOVSX) from a non-zero source within the 10
+    instructions before the CMP, with nothing between that is a call, a jump or an implicit writer. A reader's const:0
+    over '==' or '!=' is then not an operand of this CMP. False when unsure."""
+    j = flag_writer_before(dis, addr)
+    if j is None:
+        return False
+    mn, ops = split_ins(dis[j][1])
+    if mn != "CMP" or len(ops) != 2 or any(imm_of(o) == 0 for o in ops):
+        return False
+    for op in ops:
+        reg = op.lower()
+        fam = next((f for f in REGISTER_FAMILY.values() if reg in f), None)
+        if fam is None:
+            if "[" in reg:
+                continue
+            return False
+        for k in range(j - 1, max(-1, j - 11), -1):
+            m2, o2 = split_ins(dis[k][1])
+            if m2 in ("CALL", "RET", "JMP") or m2 in IMPLICIT_WRITERS or m2.startswith("J"):
+                return False
+            if not o2 or o2[0].lower() not in fam:
+                continue
+            if m2 in LOADS and len(o2) == 2 and imm_of(o2[1]) != 0 and o2[1].lower() not in fam:
+                break
+            return False
+        else:
+            return False
+    return True
+
+
 # ---------------------------------------------------------------- float compares
 # A float compare leaves one of four outcomes of `a ? b` in the status word (x87: C3 C2 C0 in AH after FNSTSW AX) or in
 # the flags (FCOMI, COMISS, UCOMISS, or FNSTSW AX / SAHF): greater G, less L, equal E, unordered U (a NaN). The jump (or
@@ -724,6 +785,14 @@ def compare(a, b, facts, source=None, values=None):
                                       % (k, r["operator"].strip(), "/".join(r["operands"]), "0" if zero == "0" else
                                          "%s, zeroed just before" % zero)))
                         r["operands"] = kept
+        elif x["operator"] != "switch" and compares_no_zero(dl, int(k, 16)):
+            # Neither operand of the CMP is zero (loaded from memory, no immediate 0): a const:0 beside '==' or '!=' is not
+            # one of its operands, and would turn the comparison into a test against zero.
+            for r in (x, y):
+                if r["operator"].strip() in ("!=", "==") and "const:0" in {canon_op(o) for o in r["operands"]}:
+                    notes.append(("operator", "%s: const:0 under '%s' dropped: the CMP's operands %s are not zero"
+                                  % (k, r["operator"].strip(), "/".join(x.get("literals") or []))))
+                    r["operands"] = [o for o in r["operands"] if canon_op(o) != "const:0"]
         ca, cb = canon_branch(x), canon_branch(y)
         info = branch_info(dl, int(k, 16)) if x["operator"] != "switch" else None
         for r in (x, y):

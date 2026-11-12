@@ -156,5 +156,51 @@ class NamedOverOther(unittest.TestCase):
                                       answer([branch("0x00000113", "other", ["c", "d"])]), AIMWAIT)[0])
 
 
+# 0x00674C80 (SETAPPEARANCETYPE) 0x00674D53..0x00674D5C: the row's low word compared with the loaded appearance type.
+SETAPP = facts([(0x674d3d, "CMP dword ptr [ESP + 0x1c], ESI"), (0x674d41, "JZ 0x00674d53"), (0x674d43, "MOV EAX, dword ptr [ESP + 0x14]"),
+                (0x674d4e, "CALL 0x00747b40"), (0x674d53, "MOVZX EAX, word ptr [EDI + 0x58]"),
+                (0x674d57, "CMP word ptr [ESP + 0x14], AX"), (0x674d5c, "JZ 0x00674e76")])
+FLAGS_AFTER_MOVS = facts([(0x100, "CMP EAX, dword ptr [ESI + 0x20]"), (0x103, "MOV EBX, ECX"), (0x105, "LEA EDX, [ESI + 4]"),
+                          (0x108, "PUSH EAX"), (0x109, "JZ 0x00000200")])
+TEST_SELF = facts([(0x100, "TEST EAX, EAX"), (0x102, "MOV EBX, ECX"), (0x104, "JZ 0x00000200")])
+OTHER_WRITER = facts([(0x100, "CMP EAX, ECX"), (0x102, "ADD EBX, 1"), (0x105, "JZ 0x00000200")])
+TARGET_BETWEEN = facts([(0x100, "CMP EAX, ECX"), (0x102, "JG 0x00000106"), (0x104, "MOV EBX, ECX"),
+                        (0x106, "MOV EDX, EBX"), (0x108, "JZ 0x00000200")])
+
+
+class FlagWriterWalk(unittest.TestCase):
+    def test_walks_back_over_moves_to_the_cmp(self):
+        d = rules.parse_dis(FLAGS_AFTER_MOVS["disassembly"])
+        self.assertEqual(d[rules.flag_writer_before(d, 0x109)][0], 0x100)
+
+    def test_a_test_of_a_register_with_itself_is_found(self):
+        d = rules.parse_dis(TEST_SELF["disassembly"])
+        self.assertEqual(split(d[rules.flag_writer_before(d, 0x104)][1]), ("TEST", ["EAX", "EAX"]))
+
+    def test_another_writer_or_a_branch_target_between_settles_nothing(self):
+        d = rules.parse_dis(OTHER_WRITER["disassembly"])
+        self.assertEqual(split(d[rules.flag_writer_before(d, 0x105)][1])[0], "ADD")  # the ADD is itself the flag writer
+        d = rules.parse_dis(TARGET_BETWEEN["disassembly"])
+        self.assertIsNone(rules.flag_writer_before(d, 0x108))
+
+    def test_setappearancetype_compare_is_an_equality_not_a_zero_test(self):
+        # one reader '==' over +0x58 and a const:0, the other '==' over +0x58: the CMP has no zero operand, one fact.
+        d = rules.parse_dis(SETAPP["disassembly"])
+        self.assertTrue(rules.compares_no_zero(d, 0x674d5c))
+        a = answer([branch("0x00674D5C", "==", ["const:0", "+0x58"])])
+        b = answer([branch("0x00674D5C", "==", ["+0x58"])])
+        dis, A, B, notes = rules.compare(a, b, SETAPP)
+        self.assertEqual(dis, [])
+        self.assertTrue(notes)
+
+    def test_a_real_zero_compare_keeps_its_zero(self):
+        self.assertFalse(rules.compares_no_zero(rules.parse_dis(IMMZERO["disassembly"]), 0x107))
+        self.assertFalse(rules.compares_no_zero(rules.parse_dis(ZEROREG["disassembly"]), 0x107))
+
+
+def split(t):
+    return rules.split_ins(t)
+
+
 if __name__ == "__main__":
     unittest.main()
