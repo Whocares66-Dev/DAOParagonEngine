@@ -583,9 +583,21 @@ fn set_location_0x00696f90_joins_the_team_again_at_the_back() {
         FIXTURE_JOINS[0],
         "the script's move within the area"
     );
-    Functions::new(&mut w).class_set_location(first, here, [1.0, 1.0, 0.0], SET_LOCATION_MODE_MOVE);
+    crate::commands::functions::set_location(
+        &mut Functions::new(&mut w),
+        first,
+        here,
+        [1.0, 1.0, 0.0],
+        SET_LOCATION_MODE_MOVE,
+    );
     assert!(w.get(first).unwrap().state["team_seq"] > w.get(second).unwrap().state["team_seq"]);
-    Functions::new(&mut w).class_set_location(loner, here, [1.0, 1.0, 0.0], SET_LOCATION_MODE_MOVE);
+    crate::commands::functions::set_location(
+        &mut Functions::new(&mut w),
+        loner,
+        here,
+        [1.0, 1.0, 0.0],
+        SET_LOCATION_MODE_MOVE,
+    );
     assert!(
         !w.get(loner).unwrap().state.contains_key("team_seq"),
         "team -1 is no team"
@@ -601,33 +613,49 @@ fn set_location_0x00696f90_joins_the_team_again_at_the_back() {
 fn class_set_location_0x00696f90_applies_effects_whenever_an_area_is_given() {
     use crate::effects::TYPE_VISUAL_EFFECT;
     use crate::vm::events::{ENTER, EXIT};
+    /// Fixture: the equipment slot the item is worn in.
+    const SLOT: i32 = 3;
+    /// Fixture: the creature's and the item's effect ids.
+    const IDS: [i32; 2] = [1, 2];
+    /// Fixture: the visual effects row both effects show.
+    const ROW: i32 = 77;
+    /// Fixture: where the moves put it.
+    const HERE: [f32; 3] = [1.0, 1.0, 0.0];
+    const THERE: [f32; 3] = [2.0, 2.0, 0.0];
+    const NOWHERE: [f32; 3] = [9.0, 9.0, 0.0];
     let mut w = World::default();
     let c = w.hero();
     let here = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
     crate::world::add_to_object_lists(&mut w, c, here);
     let item = w.add(ObjectType::Item, "i", "i", here, [0.0; 3]);
-    w.get_mut(c).unwrap().equipped.insert(3, item);
-    for (holder, id) in [(c, 1), (item, 2)] {
+    w.get_mut(c).unwrap().equipped.insert(SLOT, item);
+    for (holder, id) in [(c, IDS[0]), (item, IDS[1])] {
         let mut vfx = crate::effects::EffectData {
             id,
             kind: TYPE_VISUAL_EFFECT,
-            duration_type: 3,
+            duration_type: crate::effects::DURATION_PERMANENT,
             creator: holder,
-            ints: vec![77],
+            ints: vec![ROW],
             ..Default::default()
         };
         vfx.visual_stopped = true;
         w.get_mut(holder).unwrap().effects.push(vfx);
     }
-    Functions::new(&mut w).class_set_location(c, here, [1.0, 1.0, 0.0], SET_LOCATION_MODE_MOVE);
-    assert_eq!(w.applied_visuals, [(c, 1, 77), (item, 2, 77)]);
+    crate::commands::functions::set_location(&mut Functions::new(&mut w), c, here, HERE, SET_LOCATION_MODE_MOVE);
+    assert_eq!(w.applied_visuals, [(c, IDS[0], ROW), (item, IDS[1], ROW)]);
     assert_eq!(w.located, [c]);
     assert!(!w.has_queued(EXIT), "not taken out");
-    Functions::new(&mut w).class_set_location(c, here, [2.0, 2.0, 0.0], SET_LOCATION_MODE_READD);
+    crate::commands::functions::set_location(&mut Functions::new(&mut w), c, here, THERE, SET_LOCATION_MODE_READD);
     assert!(w.has_queued(EXIT) && !w.has_queued(ENTER));
     assert_eq!(w.get(c).unwrap().area, here);
-    Functions::new(&mut w).class_set_location(c, OBJECT_INVALID, [9.0, 9.0, 0.0], SET_LOCATION_MODE_MOVE);
-    assert_eq!(w.get(c).unwrap().position, [2.0, 2.0, 0.0]);
+    crate::commands::functions::set_location(
+        &mut Functions::new(&mut w),
+        c,
+        OBJECT_INVALID,
+        NOWHERE,
+        SET_LOCATION_MODE_MOVE,
+    );
+    assert_eq!(w.get(c).unwrap().position, THERE);
 }
 
 /// The orientation as a vector (locations.md): a default location's is empty (invalid at the origin, a facing of -90), a

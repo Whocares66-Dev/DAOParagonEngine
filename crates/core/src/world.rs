@@ -1822,7 +1822,8 @@ impl World {
             return;
         }
         let place = std::array::from_fn(float);
-        crate::vm::functions::Functions::new(self).class_set_location(
+        crate::commands::functions::set_location(
+            &mut crate::vm::functions::Functions::new(self),
             mover,
             area,
             place,

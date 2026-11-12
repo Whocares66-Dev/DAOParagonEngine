@@ -259,6 +259,9 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+
+    /// Fixture: the appearance whose CorpseModel the test data makes a coin bag.
+    const COIN_BAG_APPEARANCE: i32 = 77;
     use crate::items::ItemTemplate;
     use crate::vm::events::Scripts;
     use crate::vm::machine::{Op, Script};
@@ -282,7 +285,7 @@ mod tests {
         }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             // apr_base row 77's CorpseModel is a coin bag.
-            (table == 2 && column == "CorpseModel" && row == 77).then(|| COIN_BAG_MODEL.to_owned())
+            (table == 2 && column == "CorpseModel" && row == COIN_BAG_APPEARANCE).then(|| COIN_BAG_MODEL.to_owned())
         }
         /// A body bag's controller: state 0 offers Action0 (a use), state 1 none.
         fn placeable_state(&self, _: i32, state: i32) -> Option<[i32; 7]> {
@@ -737,7 +740,7 @@ mod tests {
         c.state.insert("body_bag_of", corpse as i32);
         // The name tested is the bag's corpse model (`GetBodyBagModelName` 0x0074CB80, CALL 0x0074E7A5), the test data's
         // coin bag for this appearance, not a model of its own.
-        c.state.insert(crate::doors::BODY_BAG_APPEARANCE, 77);
+        c.state.insert(crate::doors::BODY_BAG_APPEARANCE, COIN_BAG_APPEARANCE);
         s.give(linked, "arrows", 3);
         s.with(|f| acquire_all_items(f, hero, linked));
         assert!(s.world.get(linked).is_none());
@@ -757,7 +760,7 @@ mod tests {
         let bag = s.world.add(ObjectType::Placeable, "bag", "bag", module, [0.0; 3]);
         let o = s.world.get_mut(bag).unwrap();
         o.state.insert("body_bag_of", corpse as i32);
-        o.state.insert(crate::doors::BODY_BAG_APPEARANCE, 77);
+        o.state.insert(crate::doors::BODY_BAG_APPEARANCE, COIN_BAG_APPEARANCE);
         o.state.insert(CANNOT_ADD, 1);
         s.give(bag, "arrows", 3);
         s.with(|f| acquire_all_items(f, hero, bag));

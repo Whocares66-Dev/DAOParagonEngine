@@ -148,7 +148,7 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
 /// test at 0x00752733). The emptied-container check runs first (`HandleEmptiedContainer` 0x0074E710, CALL 0x00752739), which
 /// destroys a coin bag or one to be destroyed when empty; the rest is skipped for a bag whose destroy is pending (+0x2BD,
 /// 0x0075273E). The bag's model is named with the creature passed (`GetBodyBagModelName` 0x0074CB80, CALL 0x00752764, which
-/// caches its appearance at +0x668) and the bag stops being a body bag (`SetIsBodyBag(0)`, CALL 0x0075276D: shown at once) and the
+/// caches its appearance at +0x668), the bag stops being a body bag (`SetIsBodyBag(0)`, CALL 0x0075276D: shown at once) and the
 /// model is set (`CCPlaceable::LoadModel` 0x00752600, CALL 0x0075277B), which the host draws by that name
 /// (`level::corpse_model_of`). It takes the corpse's facing and its z is snapped to
 /// `GroundHeight` (0x00685430) at its position, where the host answers one (`Data::ground_height`).
@@ -448,7 +448,7 @@ mod tests {
         w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
         crate::set_is_body_bag(&mut w, bag, 1);
         // The test's data reads an appearance as its DecayBehaviour: 3 decays.
-        w.get_mut(c).unwrap().appearance = 3;
+        w.get_mut(c).unwrap().appearance = DECAYING_APPEARANCE;
         run(&mut w, 1.0, 62);
         // The decay cleared the bag's flag (CALL 0x0075276D), so the creature's destructor left the bag (0x006BB17F) and
         // its link to the creature as it was.
@@ -517,12 +517,15 @@ mod tests {
         assert!(!w.get(other).unwrap().creature.decay.delay_set);
     }
 
+    /// Fixture: an appearance the test's data gives the DecayBehaviour that decays (3).
+    const DECAYING_APPEARANCE: i32 = 3;
+
     /// `InitBodyBagFromCreature` (0x007526F0) runs the emptied-container check first (CALL 0x00752739): an empty bag that is
     /// destroyed when empty goes, and is not dressed; a placeable that is not a body bag (+0x600, 0x00752733) is left alone.
     #[test]
     fn init_body_bag_from_creature_destroys_an_emptied_bag_first() {
         let mut w = World::default();
-        let c = corpse(&mut w, 3);
+        let c = corpse(&mut w, DECAYING_APPEARANCE);
         let area = w.get(c).unwrap().area;
         let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [0.0; 3]);
         let plain = w.add(ObjectType::Placeable, "box", "box", area, [0.0; 3]);

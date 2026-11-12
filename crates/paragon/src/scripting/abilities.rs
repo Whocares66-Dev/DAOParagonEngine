@@ -1643,7 +1643,7 @@ pub(super) fn abilities_frame(
         trace: &mut trace_lines,
         log: super::script_trace(),
     };
-    abilities.take_failed_uses();
+    abilities.take_failed_uses(); // 0x007421C1
     // The melee rings: places whose holders have stopped attacking their owner are let go, and the
     // creatures their owners perceive are recorded on the places they stand on.
     paragon_core::sweep_melee_rings(&mut abilities.world.0);
@@ -1919,8 +1919,9 @@ pub(super) fn use_abilities(
             }
         }
     }
-    // The pass's uses that ended other than in success lose their conjure visuals now, in the frame they ended.
-    abilities.take_failed_uses();
+    // The pass's uses that ended other than in success lose their conjure visuals now, in the frame they ended (the type's end
+    // handler run by `CSCommandHandler::End`, CALL EAX at 0x007421C1).
+    abilities.take_failed_uses(); // 0x007421C1
 }
 
 #[cfg(test)]

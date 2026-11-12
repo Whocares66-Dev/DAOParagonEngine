@@ -1015,7 +1015,7 @@ impl WalkGrid {
         if !self.trap_detected.remove(&owner) {
             return;
         }
-        self.take_off_trap(patch, at, facing);
+        self.unstamp_trap_patch(patch, at, facing);
     }
 
     /// A trap sprung (`RaiseTrapTriggeredEvent` 0x0074F900, whose first act is `UnstampTrapPatch`, CALL 0x0074F925): the
@@ -1023,11 +1023,11 @@ impl WalkGrid {
     /// event's port to call; nothing sends that event yet.
     #[allow(dead_code)]
     pub fn spring_trap(&mut self, patch: Option<&daolib_sys::WalkPatch>, at: Vec2, facing: Vec2) {
-        self.take_off_trap(patch, at, facing);
+        self.unstamp_trap_patch(patch, at, facing);
     }
 
     /// `UnstampTrapPatch` (0x0074E640) itself: mode 1 over the patch, unconditionally where there is one (0x0074E664).
-    fn take_off_trap(&mut self, patch: Option<&daolib_sys::WalkPatch>, at: Vec2, facing: Vec2) {
+    fn unstamp_trap_patch(&mut self, patch: Option<&daolib_sys::WalkPatch>, at: Vec2, facing: Vec2) {
         let Some(patch) = patch else { return };
         for (row, column, _) in self.footprint(patch, at, facing) {
             self.remove_counter(row, column);
