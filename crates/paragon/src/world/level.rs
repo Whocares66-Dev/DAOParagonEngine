@@ -8181,23 +8181,111 @@ mod set_state_tests {
     use super::Walker;
     use crate::movement::transition::Motion;
 
-    /// `MovementController::SetState` (0x00A63800): a state equal to the current one changes nothing (the return at
-    /// 0x00A6380D), so an idle controller given idle keeps its move target and drive; a change to 0 clears both and zeroes
-    /// the speed (0x00A6383F).
-    #[test]
-    fn set_state_0x00a63800_changes_nothing_for_the_same_state() {
-        /// Fixture: an object id a move target names.
-        const TARGET: u32 = 7;
-        /// Fixture: a walking speed in metres a second.
-        const SPEED: f32 = 1.5;
+    /// Fixture: an object id a move target names.
+    const TARGET: u32 = 7;
+    /// Fixture: a walking speed in metres a second.
+    const SPEED: f32 = 1.5;
+
+    /// A walker in `from` with a move target, the drive set and a speed.
+    fn walker_in(from: Motion) -> Walker {
         let mut w = Walker::default();
+        w.motion = from;
         w.move_target = Some(TARGET);
         w.driven = true;
-        assert!(!w.set_state(Motion::Idle));
-        assert_eq!((w.move_target, w.driven), (Some(TARGET), true));
-        assert!(w.set_state(Motion::Moving));
         w.speed = SPEED;
-        assert!(w.set_state(Motion::Idle));
-        assert_eq!((w.move_target, w.driven, w.speed), (None, false, 0.0));
+        w
+    }
+
+    fn kept(w: &Walker) -> (Option<u32>, bool, f32) {
+        (w.move_target, w.driven, w.speed)
+    }
+
+    /// `MovementController::SetState` (0x00A63800): a state equal to the current one changes nothing (CMP and JZ at
+    /// 0x00A6380D), even state 0 given to an idle controller: its move target, drive and speed stay.
+    #[test]
+    fn set_state_0x00a63800_changes_nothing_for_the_same_state() {
+        for s in [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning] {
+            let mut w = walker_in(s);
+            w.set_state(s);
+            assert_eq!(w.motion, s);
+            assert_eq!(kept(&w), (Some(TARGET), true, SPEED), "{s:?} given {s:?}");
+        }
+    }
+
+    /// 0x00A63817: a different state is stored (+0xF0), from and to each of the four.
+    #[test]
+    fn set_state_0x00a63800_stores_a_new_state() {
+        let all = [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning];
+        for from in all {
+            for to in all.into_iter().filter(|&t| t != from) {
+                let mut w = walker_in(from);
+                w.set_state(to);
+                assert_eq!(w.motion, to, "{from:?} to {to:?}");
+            }
+        }
+    }
+
+    /// 0x00A6382D: the not-idle flag (+0x76, `IsMoving` 0x00A630E0) is the new state != 0: set for 1/2, 3 and 4, clear
+    /// for 0.
+    #[test]
+    fn set_state_0x00a63800_not_idle_follows_the_state() {
+        for to in [Motion::Moving, Motion::Stopping, Motion::Turning] {
+            let mut w = walker_in(Motion::Idle);
+            w.set_state(to);
+            assert_ne!(w.motion, Motion::Idle, "{to:?}");
+            w.set_state(Motion::Idle);
+            assert_eq!(w.motion, Motion::Idle, "{to:?} back to 0");
+        }
+    }
+
+    /// The case for state 0 (0x00A6383F): `ClearMoveTarget` (0x00742D30) drops the move target, +0xF4 (the drive) is cleared
+    /// and the speed +0xE0 zeroed, from each of the other states.
+    #[test]
+    fn set_state_0x00a63800_to_idle_clears_target_drive_and_speed() {
+        for from in [Motion::Moving, Motion::Stopping, Motion::Turning] {
+            let mut w = walker_in(from);
+            w.set_state(Motion::Idle);
+            assert_eq!(kept(&w), (None, false, 0.0), "{from:?} to 0");
+        }
+    }
+
+    /// The case for state 3 (0x00A63865) writes only +0xF6 and the target speed: the move target, the drive and the speed
+    /// +0xE0 stay, from walking or turning.
+    #[test]
+    fn set_state_0x00a63800_to_stopping_keeps_target_drive_and_speed() {
+        for from in [Motion::Moving, Motion::Turning] {
+            let mut w = walker_in(from);
+            w.set_state(Motion::Stopping);
+            assert_eq!(kept(&w), (Some(TARGET), true, SPEED), "{from:?} to 3");
+        }
+    }
+
+    /// The cases for states 1 and 4 (0x00A63878) and 2 (0x00A63883) write only +0xF6: the move target, the drive and the
+    /// speed stay.
+    #[test]
+    fn set_state_0x00a63800_to_moving_or_turning_keeps_target_drive_and_speed() {
+        for (from, to) in [
+            (Motion::Idle, Motion::Moving),
+            (Motion::Stopping, Motion::Moving),
+            (Motion::Turning, Motion::Moving),
+            (Motion::Idle, Motion::Turning),
+            (Motion::Moving, Motion::Turning),
+            (Motion::Stopping, Motion::Turning),
+        ] {
+            let mut w = walker_in(from);
+            w.set_state(to);
+            assert_eq!(kept(&w), (Some(TARGET), true, SPEED), "{from:?} to {to:?}");
+        }
+    }
+
+    /// A stop that runs its course (walk.rs: state 3, then 0 when the stop clip ends): the stop keeps the move target and
+    /// drive, the idle that follows clears them, as `SetState(3)` then `SetState(0)` do.
+    #[test]
+    fn set_state_0x00a63800_stop_then_idle_clears_only_at_the_idle() {
+        let mut w = walker_in(Motion::Moving);
+        w.set_state(Motion::Stopping);
+        assert_eq!(kept(&w), (Some(TARGET), true, SPEED));
+        w.set_state(Motion::Idle);
+        assert_eq!(kept(&w), (None, false, 0.0));
     }
 }
