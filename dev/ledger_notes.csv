@@ -9002,6 +9002,9 @@ gog,decision,note
 0x00712030,not-needed,"GameModeExplore::RegisterHandler_PerformAbilityOnTargetUnderCursorMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x007120c0,not-needed,"GameModeExplore::RegisterHandler_PerformAbilityOnSelectedTargetMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00712150,not-needed,"GameModeExplore::RegisterHandler_CancelAbilityTargetingMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00712ab6,left,"GameModeExplore::PerformActionOnTarget: the online telemetry send of a talk calls ForScript_SendOnlineTelemetry 0x0047D4D0, which returns unless the online client option and a signed-in session are set (the tests at 0x0047D4D0's head on g_ClientOptions +0x260 and the session bytes); nothing leaves a GOG install, so no player, script or save can meet it."
+0x00712b42,left,"GameModeExplore::PerformActionOnTarget: the explore camera controller's slot 0x28 called after a talk is Stub::NoOp_8 0x00738C90, whose body is the single instruction RET 0x8; it does nothing."
+0x00712d0f,left,"GameModeExplore::PerformActionOnTarget: the explore camera controller's slot 0x28 called after a use is Stub::NoOp_8 0x00738C90, whose body is the single instruction RET 0x8; it does nothing."
 0x00712f00,not-needed,"GameModeExplore::RegisterHandler_SelectHostileUnderCursorMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x007133d0,replaced,"Messages::RegisterText<SetQuickslotMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00713490,not-needed,"GameModeExplore::RegisterHandler_PerformPrimaryActionOnTargetUnderCursorMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
@@ -11699,6 +11702,7 @@ gog,decision,note
 0x007af0a0,replaced,"ECBase::ECDynArray<SmartData::Attribute<int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::Resize: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007af0e0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PartyTacticEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x007af190,replaced,"Save serialization: DAOLib reads, JSON writes."
+0x007af3a0,left,"PartyTactics::ResizeEntries: the resize to n (std::vector<unsigned>::resize 0x0063D330 -> vector<?>::resize(n, 0)) of a count past the vector's maximum size throws in vanilla (a C++ exception, a crash); no shipped script passes such a count to SetNumTactics and a save holds the count it was given."
 0x007af420,replaced,"Save serialization: DAOLib reads, JSON writes."
 0x007af850,replaced,"Save serialization: DAOLib reads, JSON writes."
 0x007afbf0,left,"PartyTactics::Load: custom rows now fill the three slots (0x007AFDE0); absent 0x41C0/0x41C3/0x41C4 left, since the engine's own writer always writes the whole PTT1 block."
@@ -14317,6 +14321,7 @@ gog,decision,note
 0x00a2c510,not-needed,Math::BoxVolume: volume helpers for the physics/budget estimates; not used by anything Paragon draws
 0x00a2c530,not-needed,Math::CapsuleVolume: volume helpers for the physics/budget estimates; not used by anything Paragon draws
 0x00a2c5a0,not-needed,"SoundOcclusionCache::SoundOcclusionCache: Container, registry or hash helper; Rust's std collections replace it."
+0x00a2c7a4,left,"SoundOcclusionCache::Query: the eight-ray cache is emptied by SoundManager::Update each pass (SoundOcclusionCache::Invalidate 0x00A2C560, whose only caller is 0x005BD880) and answers only a segment with the same two endpoints already cast in the same pass, so its value is what a fresh cast of that segment gives; no output differs."
 0x00a2cb60,not-needed,CRules::PurgeUnused: frees unused placeable state tables from the cache; the host's tables are kept by Arc.
 0x00a2cb70,not-needed,CRules::~CRules: destructor; Rust's Drop.
 0x00a2cbc0,not-needed,CRules::Load: creates the GdaStore and loads the environment tables; the install's tables are read on demand by InstallData.
@@ -15389,8 +15394,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x007af3a0,left,"PartyTactics::ResizeEntries: the resize to n (std::vector<unsigned>::resize 0x0063D330 -> vector<?>::resize(n, 0)) of a count past the vector's maximum size throws in vanilla (a C++ exception, a crash); no shipped script passes such a count to SetNumTactics and a save holds the count it was given."
-0x00712ab6,left,"GameModeExplore::PerformActionOnTarget: the online telemetry send of a talk calls ForScript_SendOnlineTelemetry 0x0047D4D0, which returns unless the online client option and a signed-in session are set (the tests at 0x0047D4D0's head on g_ClientOptions +0x260 and the session bytes); nothing leaves a GOG install, so no player, script or save can meet it."
-0x00712b42,left,"GameModeExplore::PerformActionOnTarget: the explore camera controller's slot 0x28 called after a talk is Stub::NoOp_8 0x00738C90, whose body is the single instruction RET 0x8; it does nothing."
-0x00712d0f,left,"GameModeExplore::PerformActionOnTarget: the explore camera controller's slot 0x28 called after a use is Stub::NoOp_8 0x00738C90, whose body is the single instruction RET 0x8; it does nothing."
-0x00a2c7a4,left,"SoundOcclusionCache::Query: the eight-ray cache is emptied by SoundManager::Update each pass (SoundOcclusionCache::Invalidate 0x00A2C560, whose only caller is 0x005BD880) and answers only a segment with the same two endpoints already cast in the same pass, so its value is what a fresh cast of that segment gives; no output differs."

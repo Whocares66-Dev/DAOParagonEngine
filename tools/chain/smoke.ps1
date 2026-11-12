@@ -43,6 +43,11 @@ if (-not $p.WaitForExit($timeout * 1000)) {
 $panic = Select-String -Path "$Log\smoke-out.log", "$Log\smoke-err.log" -Pattern 'panicked at' | Select-Object -First 3
 if ($panic) { "smoke: the game panicked:"; $panic | ForEach-Object { $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length)) }; exit 1 }
 if ($p.ExitCode -ne 0) { "smoke: the game exited with $($p.ExitCode)"; exit 1 }
+# A script that aborts is no panic, exit or hang, but it stalls the game: the Harrowing's area script failing on a wrong
+# pop stopped every new mage game before its intro (the overseer's review). Scripting logs each abort as
+# "script <name> on event <n> of <object>: ... at 0x...".
+$abort = Select-String -Path "$Log\smoke-out.log", "$Log\smoke-err.log" -Pattern 'paragon::scripting: script \S+ on event' | Select-Object -First 3
+if ($abort) { "smoke: a script aborted:"; $abort | ForEach-Object { $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length)) }; exit 1 }
 if (-not (Test-Path $png)) { "smoke: no screenshot ($png)"; exit 1 }
 "smoke: the game started and ran a new game for $env:PARAGON_SCREENSHOT_DELAY s ($png)"
 exit 0
