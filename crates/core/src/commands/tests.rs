@@ -1437,3 +1437,203 @@ fn queue_command_0x0073cd10_reads_the_table_only_for_an_override_of_minus_one() 
     super::queue::queue_new_command(&mut gda(&mut w), c, order(), super::queue::OVERRIDE_FROM_TABLE, false);
     assert_eq!(w.get(c).unwrap().commands.len(), 1);
 }
+
+/// A move of `kind` given to `o` and ended as `status` says: an arrival at the next step, a failure at once, a clear by
+/// ClearAllCommands; each through `Commands::MoveToLocationEnd` (0x00746D60).
+fn end_move(w: &mut World, o: u32, kind: i32, status: i32) {
+    w.add_command(
+        o,
+        CommandData {
+            kind,
+            ..CommandData::default()
+        },
+    );
+    w.start_next(o);
+    if status == CLEARED {
+        call(w, o, CLEAR_ALL_COMMANDS, &[O(o)]);
+    } else {
+        w.complete(o, status);
+        w.advance_step();
+    }
+}
+
+/// A command waiting behind the move, static or not.
+fn waiting(is_static: bool) -> CommandData {
+    CommandData {
+        kind: WAIT,
+        is_static,
+        ..CommandData::default()
+    }
+}
+
+/// A creature's move to a location, started, with a plain and a static command waiting behind it.
+fn moving_with_a_queue(w: &mut World) -> u32 {
+    let c = creature(w);
+    w.add_command(
+        c,
+        CommandData {
+            kind: MOVE_TO_LOCATION,
+            ..CommandData::default()
+        },
+    );
+    w.start_next(c);
+    let o = w.get_mut(c).unwrap();
+    o.commands.push_back(waiting(false));
+    o.commands.push_back(waiting(true));
+    c
+}
+
+/// `Commands::MoveToLocationEnd` (0x00746D60): a creature whose move ends in anything but success (the command's +0x50 not
+/// 1, 0x00746D75) has its walk dropped (`CCCreature::DropWalk` 0x006A2A20 at 0x00746D7D), a failure and a clear alike.
+#[test]
+fn move_to_location_end_0x00746d60_drops_a_creatures_walk_unless_it_succeeded() {
+    for status in [-4, -3, CLEARED] {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        end_move(&mut w, c, MOVE_TO_LOCATION, status);
+        assert_eq!(w.walk_drops, [c], "status {status}");
+    }
+}
+
+/// `Commands::MoveToLocationEnd` (0x00746D60): a move that ended in success (status 1, the jump at 0x00746D79) does not
+/// drop the walk.
+#[test]
+fn move_to_location_end_0x00746d60_keeps_the_walk_of_an_arrival() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    end_move(&mut w, c, MOVE_TO_LOCATION, SUCCESSFUL);
+    assert!(w.walk_drops.is_empty());
+}
+
+/// `Commands::MoveToLocationEnd` (0x00746D60): an object whose creature cast (slot +0x10, 0x00746D6F) is null drops no
+/// walk, whatever the status (the jump at 0x00746D73).
+#[test]
+fn move_to_location_end_0x00746d60_drops_no_walk_of_an_object_not_a_creature() {
+    for status in [SUCCESSFUL, -4, CLEARED] {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let done = CommandData {
+            kind: MOVE_TO_LOCATION,
+            ..CommandData::default()
+        };
+        w.command_ended(p, &done, status, status != CLEARED);
+        assert!(w.walk_drops.is_empty(), "status {status}");
+    }
+}
+
+/// `Commands::MoveToLocationEnd` (0x00746D60): the shared end (`Commands::EndShared` 0x00746900, at 0x00746D91) runs at
+/// every end, for every object and status: the move kept as the previous command and COMMAND_COMPLETE sent with its type
+/// and status.
+#[test]
+fn move_to_location_end_0x00746d60_runs_the_shared_end_whatever_the_status() {
+    for status in [SUCCESSFUL, -4, CLEARED] {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        end_move(&mut w, c, MOVE_TO_LOCATION, status);
+        let previous = w.get(c).unwrap().previous.as_ref().map(|p| p.kind);
+        assert_eq!(previous, Some(MOVE_TO_LOCATION), "status {status}");
+        assert_eq!(completions(&mut w), [(MOVE_TO_LOCATION, status)]);
+        let area = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let done = CommandData {
+            kind: MOVE_TO_LOCATION,
+            ..CommandData::default()
+        };
+        w.command_ended(p, &done, status, false);
+        let previous = w.get(p).unwrap().previous.as_ref().map(|p| p.kind);
+        assert_eq!(previous, Some(MOVE_TO_LOCATION), "status {status}");
+        assert_eq!(completions(&mut w), [(MOVE_TO_LOCATION, status)]);
+    }
+}
+
+/// `Commands::MoveToLocationEnd` (0x00746D60): a deactivation pending (+0x421, read at 0x00746D87) is carried out after the
+/// shared end by SetActive(false) (slot +0x140 with 0, 0x00746DA9): the mark cleared, the object inactive, and what waits
+/// not static dropped by its ClearAllCommands(1, 1) (0x0073C930), a static command kept.
+#[test]
+fn move_to_location_end_0x00746d60_deactivates_an_object_marked_to() {
+    for status in [SUCCESSFUL, -4, CLEARED] {
+        let mut w = World::default();
+        let c = moving_with_a_queue(&mut w);
+        w.get_mut(c).unwrap().deactivating = true;
+        if status == CLEARED {
+            let done = w.get_mut(c).unwrap().current.take().unwrap();
+            w.command_ended(c, &done, CLEARED, false);
+        } else {
+            w.complete(c, status);
+            w.advance_step();
+        }
+        let o = w.get(c).unwrap();
+        assert!(!o.active && !o.deactivating, "status {status}");
+        assert_eq!(o.commands.len(), 1, "status {status}");
+        assert!(o.commands[0].is_static, "status {status}");
+    }
+}
+
+/// `Commands::MoveToLocationEnd` (0x00746D60): with no deactivation pending (+0x421 clear, the jump at 0x00746D9B) the
+/// object stays active and what waits behind the move is untouched.
+#[test]
+fn move_to_location_end_0x00746d60_leaves_an_unmarked_object_active() {
+    for status in [SUCCESSFUL, -4, CLEARED] {
+        let mut w = World::default();
+        let c = moving_with_a_queue(&mut w);
+        let done = w.get_mut(c).unwrap().current.take().unwrap();
+        w.command_ended(c, &done, status, status != CLEARED);
+        let o = w.get(c).unwrap();
+        assert!(o.active && !o.deactivating, "status {status}");
+        assert_eq!(o.commands.len(), 2, "status {status}");
+    }
+}
+
+/// `Commands::MoveToLocationEnd` (0x00746D60): the mark is read before the shared end (0x00746D87, before the call at
+/// 0x00746D91) and not again: a mark set only once the end has run (as a COMPLETE handler's animated SetObjectActive(FALSE)
+/// would) is not carried out by this end.
+#[test]
+fn move_to_location_end_0x00746d60_reads_the_mark_before_the_shared_end() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    end_move(&mut w, c, MOVE_TO_LOCATION, -4);
+    w.get_mut(c).unwrap().deactivating = true;
+    w.finish_ends(c);
+    let o = w.get(c).unwrap();
+    assert!(o.active && o.deactivating);
+}
+
+/// `Commands::MoveToPointsEnd` (0x00746DC0) is a jump to 0x00746D60: a move through places drops the walk unless it
+/// succeeded and carries out a pending deactivation, as a move to a location does.
+#[test]
+fn move_to_points_end_0x00746dc0_ends_as_a_move_to_a_location() {
+    for (status, drops) in [(SUCCESSFUL, false), (-4, true), (CLEARED, true)] {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let done = CommandData {
+            kind: MOVE_TO_POINTS,
+            ..CommandData::default()
+        };
+        w.get_mut(c).unwrap().deactivating = true;
+        w.command_ended(c, &done, status, status != CLEARED);
+        assert_eq!(w.walk_drops == [c], drops, "status {status}");
+        let o = w.get(c).unwrap();
+        assert!(!o.active && !o.deactivating, "status {status}");
+    }
+}
+
+/// The SetActive(false) at the end (slot +0x140, 0x00746DA9) is the creature's own (`CCCreature` 0x006B5D90): a member of
+/// the active party only has its mark cleared, and stays active with its queue.
+#[test]
+fn move_to_location_end_0x00746d60_only_clears_a_party_members_mark() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let o = w.get_mut(c).unwrap();
+    o.state.insert("follower_state", crate::party::ACTIVE);
+    o.deactivating = true;
+    o.commands.push_back(waiting(false));
+    let done = CommandData {
+        kind: MOVE_TO_LOCATION,
+        ..CommandData::default()
+    };
+    w.command_ended(c, &done, SUCCESSFUL, true);
+    let o = w.get(c).unwrap();
+    assert!(o.active && !o.deactivating);
+    assert_eq!(o.commands.len(), 1);
+}
