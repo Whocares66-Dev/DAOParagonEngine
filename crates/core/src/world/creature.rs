@@ -1453,6 +1453,7 @@ mod tests {
         ENGINE_SET_MODAL_ABILITY_GUI,
         GET_CLASS_RANK,
         GET_CREATURE_CAN_BE_TRACKED,
+        GET_CREATURE_RACIAL_TYPE,
         GET_CREATURE_RANK,
         GET_GROUP_ID,
         GET_NEAREST_OBJECT,
@@ -1468,6 +1469,7 @@ mod tests {
         SET_CREATURE_CAN_BE_TRACKED,
         SET_CREATURE_IS_STATUE,
         SET_CREATURE_PROPERTY,
+        SET_CREATURE_RACIAL_TYPE,
         SET_CREATURE_RANK,
         SET_GROUP_ID,
         SET_OBJECT_ALWAYS_VISIBLE,
@@ -1562,6 +1564,55 @@ mod tests {
         w.get_mut(c).unwrap().appearance = ORIGINAL_ROW;
         super::rebuild_sound_set(&mut w, Some(&Sets), c, ORIGINAL_ROW);
         assert_eq!(super::sound_set(&w, c), "ss_own");
+    }
+
+    /// A creature with a stats object (a property set on it: +0x7C4 not null).
+    fn creature_with_stats(w: &mut World) -> u32 {
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        call(
+            w,
+            c,
+            SET_CREATURE_PROPERTY,
+            &[O(c), I(crate::combat::HEALTH), Value::Float(10.0), I(1)],
+        );
+        assert!(!w.get(c).unwrap().properties.is_empty());
+        c
+    }
+
+    /// `CCCreature::GetRacialType` (0x006A7D90): a creature with a stats object (+0x7C4) answers the stats' racial type
+    /// (`CCCreatureStats::GetRacialType` 0x00719EA0), the one `SetRacialType` (0x006A7D50 -> 0x00719EB0) wrote.
+    #[test]
+    fn get_racial_type_answers_the_stats_race() {
+        let mut w = World::default();
+        let c = creature_with_stats(&mut w);
+        call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(c)]), [I(3)]);
+    }
+
+    /// `CCCreature::GetRacialType` (0x006A7D90): a creature without a stats object answers its appearance record's racial
+    /// type (+0x7B0, dword +0x54 at 0x006A7DBF), which `SetRacialType` writes too (0x006A7D84), not -1.
+    #[test]
+    fn get_racial_type_without_stats_answers_the_appearance_race() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        assert!(w.get(c).unwrap().properties.is_empty());
+        call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(2)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(c)]), [I(2)]);
+    }
+
+    /// `SetRacialType` (0x006A7D50) writes both places `GetRacialType` (0x006A7D90) reads, so each value set is the value
+    /// read back, with or without stats, a change back to an earlier race included.
+    #[test]
+    fn get_racial_type_reads_back_each_race_set() {
+        let mut w = World::default();
+        let with = creature_with_stats(&mut w);
+        let without = w.add(ObjectType::Creature, "d", "d", w.module(), [0.0; 3]);
+        for c in [with, without] {
+            for race in [1, 4, 0, 1] {
+                call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(race)]);
+                assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(c)]), [I(race)]);
+            }
+        }
     }
 
     #[test]
