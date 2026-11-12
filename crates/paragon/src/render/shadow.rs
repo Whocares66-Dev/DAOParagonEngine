@@ -191,15 +191,12 @@ pub enum CasterSource {
     Model,
 }
 
-/// Whether a mesh is drawn into the sun's maps. The sun's light camera reports to `IPartitionUmbraCommander::command` (0x004552A0)
-/// the Umbra instances it sees; a node is marked (`MarkNodeInPartition` 0x00454D70, `MarkObjectInPartition` 0x00454BD0) only
-/// when its instance's object carries flag 0x100 or 0x10000, and then only if the mesh's own casts-shadow slot (+0x20,
-/// MMHMeshCastRuntimeShadow, 0x0055B450) is true. The level's geometry is no such object: its shadows are its lightmaps
-/// (DAOElgaraShaders: drawing the level by the sun's matrix wrote 1375 of 262144 samples; Terrain1, Terrain3, Static2 and the
-/// props have no shadow variant). Drawn in, the ground shades itself by its own unbiased depth and flickers (#452).
-/// Inferred: the stores of those flags on an object (its vfunction 0xA4's word) are in no stored decompile; 0x100 is
-/// tested at `PlaceModelObject` 0x0053A510 (`ObjectLacksFlag0x100` 0x00537F90, with the placement's animation), 0x10000 marks the
-/// objects lit as dynamic ones (`ChooseLightsOf` 0x004654E0); the objects' own models are taken to carry them.
+/// Whether a mesh is drawn into the sun's maps. The sun's light camera reports the objects it sees and the exe marks a node only
+/// when its instance's object carries one of two flags, and then only if the mesh's own casts-shadow slot is true (the
+/// module's note on who casts). The level's geometry is no such object: its shadows are its lightmaps (DAOElgaraShaders:
+/// drawing the level by the sun's matrix wrote 1375 of 262144 samples; Terrain1, Terrain3, Static2 and the props have no
+/// shadow variant). Drawn in, the ground shaded itself by its own unbiased depth and flickered (#452).
+/// Inferred: the stores of those two flags on an object are in no stored decompile; the objects' own models are taken to carry them.
 pub fn casts_into_sun_maps(source: CasterSource, mesh_flag: bool) -> bool {
     mesh_flag && source == CasterSource::Model
 }
