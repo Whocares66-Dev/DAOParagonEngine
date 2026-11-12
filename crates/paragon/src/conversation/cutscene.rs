@@ -607,7 +607,7 @@ fn snap_to_walkmesh(place: Vec3, trace: impl Fn([f32; 3], f32) -> Option<f32>) -
 /// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0, `paragon_core::cutscene::step_times`):
 /// every action's start and stop in (before, t], ascending, once each, and t where none is within 1e-4 below it. The cut's first
 /// step has no time before it. Each follower pose's end is among them (`Actor::CollectStepTimes` 0x007D8B00 adds +0x4D8 + +0x4D0
-/// at 0x007D8D0B, once per action the actor has, so only an actor with one): the actor's transition delay plus its pose clip's
+/// at 0x007D8D0B, once per action the actor has, so only an actor with one): the actor's transition delay (the pose's start, read by the constructor 0x007DFC60) plus its pose clip's
 /// length, `acted` being the actors as played, in the cut's order.
 fn step_times(cut: &Cutscene, acted: &[Acted], seeking: bool, before: f32, t: f32) -> Vec<f32> {
     let intervals = cut.actors.iter().flat_map(|a| &a.actions).map(|x| (x.start, x.stop));
