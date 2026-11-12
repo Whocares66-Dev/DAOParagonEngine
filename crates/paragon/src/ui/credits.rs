@@ -164,8 +164,9 @@ fn credit_message(
     // The entries' list (RefreshCreditEntries 0x0064D7A0, made by the movie's message before it); an `n` outside it does nothing
     // (0x0064D09F, the name copied into the scene at 0x0064D0A2). The scene lookup (screen 0x3E, slot 0x60, `JZ` at 0x0064D06C) finds
     // Paragon's credits screen always, so that skip never occurs.
-    let Some((name, chargen)) = paragon_core::mode_effects::handle_message_show_credits_message(&t.credit_entries, n)
-    else {
+    use paragon_core::mode_effects::handle_message_show_credits_message as show_credits;
+    let shown = show_credits(&t.credit_entries, n); // the message the registry hands the handler, 0x004D20C0
+    let Some((name, chargen)) = shown else {
         return true;
     };
     let name = name.to_string();
@@ -182,6 +183,8 @@ mod tests {
     use super::*;
     use paragon_core::mode_effects::CreditEntry;
 
+    /// Fixture: how many entries the fixture list holds (the base entry and one add-in).
+    const FIXTURE_ENTRY_COUNT: usize = 2;
     /// Fixture: the base entry's title.
     const FIXTURE_BASE_TITLE: &str = "Dragon Age: Origins";
     /// Fixture: an add-in's title.
@@ -217,7 +220,7 @@ mod tests {
         ));
         {
             let t = tree.0.lock().unwrap();
-            assert_eq!(t.count("GameModePregame.CreditEntryNames"), 2);
+            assert_eq!(t.count("GameModePregame.CreditEntryNames"), FIXTURE_ENTRY_COUNT);
             assert_eq!(
                 t.get("GameModePregame.CreditEntryNames.1").as_deref(),
                 Some(FIXTURE_ADDIN_TITLE)
