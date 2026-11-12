@@ -559,17 +559,21 @@ mod tests {
     /// top removed (`RemoveEffect` 0x00A64840) is found again over every effect, the skipped one included.
     #[test]
     fn effect_list_add_effect_0x00a64900_does_not_make_an_invalid_effect_the_top() {
-        /// Fixture: ids and priorities (the skipped effect's is the higher, equal to the top's).
+        /// Fixture: the id of the effect listed valid.
         const LISTED: i32 = 1;
-        const REFUSED: i32 = 2;
+        /// Fixture: the id of the effect listed invalid.
+        const REFUSED: i32 = LISTED + 1;
+        /// Fixture: the kind of both, a row whose priority is above 0.
         const KIND: i32 = 1041;
+        /// Fixture: the animation of both.
+        const ANIMATION: i32 = 250;
         let mut world = World::default();
         let holder = world.add(crate::ObjectType::Creature, "h", "", 0, [0.0; 3]);
-        let listed = effect(LISTED, KIND, 250);
+        let listed = effect(LISTED, KIND, ANIMATION);
         let refused = EffectData {
             invalid: true,
             top_skipped: true,
-            ..effect(REFUSED, KIND, 250)
+            ..effect(REFUSED, KIND, ANIMATION)
         };
         assert!(animation_priority(&listed) > 0);
         let o = world.get_mut(holder).unwrap();
