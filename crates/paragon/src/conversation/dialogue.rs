@@ -1837,11 +1837,7 @@ fn begin_bark(
                 speaker: if armed { speaker } else { paragon_core::OBJECT_INVALID },
                 conversation: b.file,
                 line_text: opening.text,
-                timer: if armed {
-                    bark_seconds(voice.as_ref().map(|v| v.seconds))
-                } else {
-                    0.0
-                },
+                timer: if armed { bark_seconds(voice.is_some()) } else { 0.0 },
                 pending: false,
                 revert_animation: armed && opening.revert_animation,
                 started,
@@ -2399,6 +2395,7 @@ fn bark_on(
     mut bark_voice: BarkVoice,
     mut tags: Local<Vec<(String, String)>>,
     mut manager: Local<rules::AmbientManager>,
+    speaking: Query<&crate::audio::Speaking>,
 ) {
     if tags.is_empty() {
         *tags = dialog_tags(&install.0);
@@ -2428,9 +2425,11 @@ fn bark_on(
             continue;
         }
         // The entry's frame (`paragon_core::conversation::bark_tick`; `Update` 0x006FF570 with +0x2C clear, not waiting),
-        // the timer less dt, and at 0 or below the speaker's voice asked (HasVoice and IsVoiceFinished): the timer is at
-        // least the voice's length (`bark_seconds`), so the voice has ended by then, and an unarmed entry has no speaker.
-        let voice_done = bark.voiced.then_some(true);
+        // the timer less dt, and at 0 or below the speaker's voice asked: a voiced line waits while its voice still sounds
+        // (HasVoice at 0x006FF736, IsVoiceFinished at 0x006FF741), its voice being the bark slot's while one is playing.
+        let voice_done = bark
+            .voiced
+            .then(|| !speaking.iter().any(|s| s.0 == VoiceSlot::Bark(entity)));
         let revert = match rules::bark_tick(&mut bark.entry, dt, true, voice_done) {
             rules::BarkTick::Advance { revert } => revert,
             rules::BarkTick::Wait | rules::BarkTick::PlayLine => continue,
@@ -2519,11 +2518,7 @@ fn bark_on(
         let voice = armed
             .then(|| voice_of(&voices, run.world, &bark.conversation, &l))
             .flatten();
-        bark.entry.timer = if armed {
-            bark_seconds(voice.as_ref().map(|v| v.seconds))
-        } else {
-            0.0
-        };
+        bark.entry.timer = if armed { bark_seconds(voice.is_some()) } else { 0.0 };
         bark.voiced = voice.is_some();
         if let Some(clip) = voice {
             speak.write(Speak {

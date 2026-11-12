@@ -43,7 +43,6 @@ unknown,crates/paragon/src/audio.rs,every installed add-in's,seed
 0x004EE570,crates/paragon/src/conversation/cutscene.rs,in the,seed
 0x00691EE0,crates/paragon/src/conversation/cutscene.rs,in the reading).,seed
 0x007E36B0,crates/paragon/src/conversation/cutscene.rs,"inferred, #169).",seed
-0x007D91A0,crates/paragon/src/conversation/cutscene.rs,"Its curves set the event's parameters ((value + 100) / 100, clamped to the range): not done.",seed
 0x007D3C80,crates/paragon/src/conversation/cutscene.rs,only that the actor the player holds at +0x22C is the one the cut's,seed
 0x007DA0F0,crates/paragon/src/conversation/cutscene.rs,step has no time before it. The look-at blends' ends the exe adds are not here (no actor of Paragon's has the blend: INFERRED,seed
 0x007E3618,crates/paragon/src/conversation/cutscene.rs,that an empty one means those).,seed

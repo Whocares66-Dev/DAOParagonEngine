@@ -226,16 +226,24 @@ fn set_fog_override(
     }
 }
 
-/// A cutscene's sound action (ACSP) started, or the cut's sounds stopped by a skip to its end (gamesound.rs plays them).
+/// A cutscene's sound action (ACSP) started, the cut's sounds stopped by a seek's reset, or the cut let go (gamesound.rs plays
+/// them).
 #[derive(Message, Clone, Debug)]
 pub enum CutsceneSound {
     /// The event's path and the index of its actor, whose emitter (`Playing::emitter_position`) the instance is attached to
-    /// (`ActionSound::ActionSound` 0x007DA670 calls `AttachInstance` at 0x007DA7C1).
+    /// (`ActionSound::ActionSound` 0x007DA670 calls `AttachInstance` at 0x007DA7C1), and how far into the event it starts.
     Play {
         path: String,
         actor: usize,
+        /// Seconds the cut is past the action's start when the sound starts: the event is set that far in
+        /// (`SetPlaybackPositionMs((t - start) * 1000)`, 0x007D32A5).
+        offset: f32,
     },
+    /// A seek's `ResetActions` (each `ActionSound::Stop` 0x007CD2D0): every sound of the cut cut short.
     StopAll,
+    /// The cut let go: each sound action's destructor (0x007D91A0) stops its instance where the player's +0x1B4 byte is set
+    /// (0x007D9209 taken: `~SoundEventInstance` 0x005BA350), and otherwise pins its project so it plays out (0x005BAF30).
+    Release { stop: bool },
 }
 
 /// The cutscene playing, if one is; and a skip asked for from outside (the remote control).
@@ -331,7 +339,7 @@ pub struct Playing {
     voice_ended: Option<u32>,
     /// The sound actions (ACSP) started since the host took them: the event's path and its actor's index, whose sound
     /// emitter the instance is attached to.
-    sound_requests: Vec<(String, usize)>,
+    sound_requests: Vec<(String, usize, f32)>,
     /// The party leader's height less 1.75 (slot 0x1B0 with 0, read at 0x007DD14B), for AutoAdjustHeight; 0 with no leader.
     auto_lift: Option<f32>,
 }
@@ -1364,8 +1372,11 @@ impl Playing {
     /// A sound (ACSP) is started by its action's update (0x007D3100) once while the action is live and not yet
     /// started, and again only when the cut's clock goes back to its start; it is not stopped at the action's stop but
     /// lives with the action, to the cut's end, where the destructor (0x007D91A0) lets it play out (0x005BAF30, the
-    /// project pinned until it ends) unless the cut's +0x1B4 byte is set, which stops it (taken to be the skip:
-    /// inferred). Its curves set the event's parameters ((value + 100) / 100, clamped to the range): not done.
+    /// project pinned until it ends) unless the player's +0x1B4 byte is set (0x007D9209), the "(Continue.)" flag
+    /// [`Playing::shows_continue`] reads, which stops it ([`CutsceneSound::Release`]). A skip to the end is no stop of its own:
+    /// the cut ends and is let go so. Started past the action's start, it begins where the cut is (0x007D32A5). Its curves on
+    /// the event's parameters ((value + 100) / 100, clamped to the range, 0x007D31E8) are not ported: the mixer sets an
+    /// event's parameters only as it starts.
     ///
     /// A spoken line sounds only by `ActionSpeakLine::Update`'s gate ([`rules::speak_line_starts`]) at one of the step's times
     /// (`before`, t]: a line whose start the steps passed over, as a seek (`seek_marker`) does, never sounds.
@@ -1399,7 +1410,9 @@ impl Playing {
                 }
                 if x.kind_type == SOUND {
                     if !x.sound.is_empty() {
-                        self.sound_requests.push((x.sound.clone(), a));
+                        // Started past the action's start (a seek, a late start), the event is set to where the cut is
+                        // (0x007D32A5: `SetPlaybackPositionMs((t - start) * 1000)` only where that is above 0).
+                        self.sound_requests.push((x.sound.clone(), a, (t - x.start).max(0.0)));
                     }
                 } else if x.kind_type == PLAY_MOVIE {
                     if !x.movie.is_empty() {
@@ -1980,7 +1993,8 @@ fn bound_object(
                 None => break nearest_by_tag(world, tag, replacements),
             }
         }
-    } else if tag.eq_ignore_ascii_case("PLAYER") {
+    } else if tag == paragon_core::conversation::PLAYER_TAG {
+        // An exact compare (`operator==` against the string at 0xB24698, 0x007F2DDF): "Player" is an ordinary tag.
         Some(paragon_core::leader(&world.0))
     } else {
         match party_member_of(world, tag, replacements, 0) {
@@ -2213,6 +2227,14 @@ fn release(
     participants: Option<&mut Participants>,
 ) {
     let leader = paragon_core::leader(&world.0);
+    // Each sound action's destructor (0x007D91A0): stopped where the player's +0x1B4 byte is set (0x007D9209), else
+    // pinned to play out.
+    let stop = playing.shows_continue();
+    commands.queue(move |w: &mut World| {
+        if let Some(mut sounds) = w.get_resource_mut::<bevy::ecs::message::Messages<CutsceneSound>>() {
+            sounds.write(CutsceneSound::Release { stop });
+        }
+    });
     // Each ChangeVisibility action's destructor (0x007DBAE0) runs `Reset` (0x007D44D0): `Actor::SetVisible` with the mapped
     // creature's own active byte (`IsActive`, slot 0x6C of the holder at +0x70), true with no creature mapped.
     for i in 0..playing.actors.len() {
@@ -2234,10 +2256,18 @@ fn release(
             commands.entity(entity).try_despawn();
             continue;
         }
-        // Its face from the cut stopped (~ActionAnimateFace 0x007D98D0); a voice's face plays on.
-        commands.entity(entity).queue_silenced(|mut e: EntityWorldMut| {
-            if e.get::<crate::creature::face::FacePlay>().is_some_and(|f| f.is_cut()) {
-                e.remove::<crate::creature::face::FacePlay>();
+        // Its face from the cut stopped (~ActionAnimateFace 0x007D98D0): `StopAnimation` (slot 0x1C), which eases its last
+        // pose to rest, then `CancelFadeOut` (slot 0x20) where the player's +0x1B4 byte is set (0x007D9944), which leaves it at
+        // rest at once. A voice's face plays on.
+        let cancel_fade = playing.shows_continue();
+        commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
+            let Some(play) = e.get::<crate::creature::face::FacePlay>().filter(|f| f.is_cut()) else {
+                return;
+            };
+            let fade = (!cancel_fade).then(|| play.stopped()).flatten();
+            e.remove::<crate::creature::face::FacePlay>();
+            if let Some(fade) = fade {
+                e.insert(fade);
             }
         });
         // Where a script has put it since binding, if it has: places_to_world keeps an acting creature's own
@@ -3142,7 +3172,6 @@ fn skip(
     mut keys: MessageReader<crate::input::KeyMessage>,
     mut input: ResMut<crate::conversation::dialogue::DialogueInput>,
     mut cutscenes: ResMut<Cutscenes>,
-    mut sounds: MessageWriter<CutsceneSound>,
     mut music: MessageWriter<crate::audio::music::MusicCommand>,
     mut movies: ResMut<crate::ui::video::Movies>,
     mut hush: MessageWriter<crate::audio::Hush>,
@@ -3190,8 +3219,8 @@ fn skip(
     music.write(crate::audio::music::MusicCommand::ReturnToMain);
     // A line's Skip with no marker left offers the replies and takes a first empty one (`Dialogue::cut_skipped`, above).
     if !line {
+        // Ended, the cut is let go as at its last frame: its sounds stop or play out by the destructor's rule (`release`).
         playing.clock.ended = true;
-        sounds.write(CutsceneSound::StopAll);
         info!("cutscene {} skipped to its end", playing.name);
     }
 }
@@ -3243,9 +3272,9 @@ fn update(
         );
         movies.push(request);
     }
-    for (path, actor) in playing.sound_requests.drain(..) {
+    for (path, actor, offset) in playing.sound_requests.drain(..) {
         info!("cutscene {}: sound {path} at {:.2} s", playing.name, playing.clock.t);
-        sounds.write(CutsceneSound::Play { path, actor });
+        sounds.write(CutsceneSound::Play { path, actor, offset });
     }
     // ActionSpeakLine's CALL to BuildVoiceOverName, 0x007DC329.
     let female = crate::conversation::dialogue::voice_female(&world);
@@ -3900,6 +3929,16 @@ mod tests {
             bound_object(&world, &actor("HENCHMAN 1"), &owned, &mut Henchmen::default()),
             None
         );
+        // PLAYER is the leader only in capitals (ResolveObjectTag's exact compare, 0x007F2DDF); "Player" is an ordinary tag,
+        // and no object here has it.
+        assert_eq!(
+            bound_object(&world, &actor("PLAYER"), &owner, &mut Henchmen::default()),
+            Some(paragon_core::leader(&world.0))
+        );
+        assert_eq!(
+            bound_object(&world, &actor("Player"), &owner, &mut Henchmen::default()),
+            None
+        );
         // A tag of another case is no party tag.
         assert_eq!(
             party_member_of(&world, "henchman 1", &owner, 0),
@@ -4106,6 +4145,41 @@ mod tests {
         playing.clock.t = 2.0;
         playing.pose_all();
         assert_eq!(playing.actors[0].position, Some(Vec3::ZERO));
+    }
+
+    /// `ActionSound::Update` (0x007D3100): a sound started past its action's start is set where the cut is (0x007D32A5,
+    /// `SetPlaybackPositionMs` at 0x007D32B7); one started at its start, from its beginning.
+    #[test]
+    fn action_sound_update_0x007d3100_starts_a_late_sound_where_the_cut_is() {
+        /// Fixture: the sound action's start in the cut, in seconds.
+        const SOUND_START: f32 = 1.0;
+        /// Fixture: how far past it the cut is when the sound starts.
+        const LATE: f32 = 0.75;
+        /// Fixture: the action's stop, well after both starts.
+        const SOUND_STOP: f32 = 10.0;
+        let actor = CutsceneActor {
+            id: 1,
+            actions: vec![CutsceneAction {
+                kind_type: SOUND,
+                start: SOUND_START,
+                stop: SOUND_STOP,
+                sound: "fx/door".into(),
+                ..default()
+            }],
+            ..default()
+        };
+        let cut = Cutscene {
+            actors: vec![actor],
+            ..default()
+        };
+        let mut playing = Playing::new("t".into(), cut.clone(), (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.clock.t = SOUND_START + LATE;
+        playing.start_actions(SOUND_START + LATE);
+        assert_eq!(playing.sound_requests, [("fx/door".to_string(), 0, LATE)]);
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.clock.t = SOUND_START;
+        playing.start_actions(SOUND_START);
+        assert_eq!(playing.sound_requests, [("fx/door".to_string(), 0, 0.0)]);
     }
 
     #[test]
@@ -5439,7 +5513,8 @@ mod tests {
             "the second update goes to the marker and resets"
         );
         assert!(playing.clock.t >= SEEK_MARKER && !playing.clock.ended);
-        // No marker left: the cut ends, its sounds stopped.
+        // No marker left: the cut ends, and no stop of its own: its sounds are stopped or left to play out as it is let go
+        // (each ActionSound's destructor, 0x007D91A0, by the player's +0x1B4).
         app.world_mut().resource_mut::<Cutscenes>().skip = true;
         app.update();
         assert!(
@@ -5449,6 +5524,6 @@ mod tests {
                 .as_ref()
                 .is_some_and(|p| p.clock.ended)
         );
-        assert_eq!(stops(&mut app).1, 1);
+        assert_eq!(stops(&mut app).1, 0);
     }
 }

@@ -263,6 +263,9 @@ pub fn find_nearest_by_tag(world: &World, reference: u32, tag: &str, include_ina
     best.map(|(_, id)| id)
 }
 
+/// The tag that names the party's leader, compared exactly (`operator==` against the string at 0xB24698, 0x007F2DDF).
+pub const PLAYER_TAG: &str = "PLAYER";
+
 /// `Conversation::ResolveObjectTag` (0x007F2D80), the one resolver of a line's speaker (0x007F0210, includeInactive 0), its
 /// listener (0x007F02F0) and its switches (0x007F0620, includeInactive 1), every comparison exact:
 /// - `OWNER`: the conversation's owner; `PLAYER`: the party's leader (party +0x1E8, so the city gates' reserve answers for the
@@ -279,7 +282,7 @@ pub fn resolve_object_tag(world: &World, tag: &str, owner: u32, include_inactive
     if tag == "OWNER" {
         return Some(owner);
     }
-    if tag == "PLAYER" {
+    if tag == PLAYER_TAG {
         return Some(crate::leader(world));
     }
     let units: Vec<u16> = tag.encode_utf16().collect();

@@ -273,13 +273,16 @@ impl Voices {
     }
 }
 
-/// How long a bark's line stays (lib-agent-2's reading of the ambient dialogue manager, DAOLib
-/// dev/PLOTS.md, 0x006FE4A0): 7 s without its voice; with it, its voice's length but at least 2 s.
-pub fn bark_seconds(voice: Option<f32>) -> f32 {
-    match voice {
-        Some(s) => s.max(2.0),
-        None => 7.0,
-    }
+/// A bark line's timer with no voice: `CAmbientDialogManager::PlayLine` (0x006FE4A0) stores 7.0 at 0x006FE501.
+const BARK_SECONDS: f32 = 7.0;
+/// A bark line's timer once its voice has started: `PlayVoice` succeeded, 2.0 is stored at 0x006FE72E. The line then
+/// stays as long as the voice sounds (`Update` 0x006FF570: HasVoice, IsVoiceFinished), not by the timer.
+const VOICED_BARK_SECONDS: f32 = 2.0;
+
+/// How long a bark's line stays before the manager asks its speaker's voice (`PlayLine` 0x006FE4A0): 2 s where its voice
+/// started, 7 s where none did.
+pub fn bark_seconds(voiced: bool) -> f32 {
+    if voiced { VOICED_BARK_SECONDS } else { BARK_SECONDS }
 }
 
 /// Who a voice belongs to: the conversation playing, or a bark (its entity). A slot holds one
@@ -586,11 +589,12 @@ mod tests {
         assert_eq!(emitter_at(Vec3::new(1.0, 2.0, 3.0)), Vec3::new(1.0, 2.0, 4.8));
     }
 
+    /// `CAmbientDialogManager::PlayLine` (0x006FE4A0): 7.0 at the line's start (0x006FE501), 2.0 once its voice started
+    /// (0x006FE72E); the voice's own length is waited on by the update, not put in the timer.
     #[test]
-    fn a_bark_lasts_its_voice_but_two_seconds_at_least_and_seven_without() {
-        assert_eq!(bark_seconds(None), 7.0);
-        assert_eq!(bark_seconds(Some(0.8)), 2.0);
-        assert_eq!(bark_seconds(Some(4.5)), 4.5);
+    fn play_line_0x006fe4a0_times_a_bark_two_seconds_voiced_and_seven_without() {
+        assert_eq!(bark_seconds(false), BARK_SECONDS);
+        assert_eq!(bark_seconds(true), VOICED_BARK_SECONDS);
     }
 
     #[test]

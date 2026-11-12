@@ -291,8 +291,8 @@ fn voice_music(mut speaks: MessageReader<Speak>, mixer: Res<Mixer>, mut music: M
     }
 }
 
-/// The voices of the cutscenes' sound actions still sounding, whether each loops, and the actor whose emitter holds it: a skip to
-/// a cut's end stops them all, the cut's end the loops. Each follows its actor's emitter (`SoundEmitter::FlushTransformToInstances`
+/// The voices of the cutscenes' sound actions still sounding, whether each loops, and the actor whose emitter holds it: a seek
+/// stops them all, the cut's release stops them where its +0x1B4 is set, and the cut's end the loops. Each follows its actor's emitter (`SoundEmitter::FlushTransformToInstances`
 /// 0x005B7710).
 #[derive(Resource, Default)]
 struct CutsceneVoices(Vec<(VoiceId, bool, usize)>);
@@ -302,7 +302,8 @@ struct CutsceneVoices(Vec<(VoiceId, bool, usize)>);
 /// switch events, `music/cutscene/arl220_connor_intro_swt`, have no sound of their own), played out to its end; a loop
 /// is let go with its cut (what 0x005BAF30's pin does to a looping event is unread). The start's cutscene
 /// block is the event's (`start_event`: the `cutscene` parameter at 1 and `sound_settings` row 14's widening of the custom
-/// rolloff, 0x005BAC80). Not done: the action's curves on the event's parameters, and pausing with the cut (0x007CD2F0).
+/// rolloff, 0x005BAC80); a late start begins where the cut is (`SetPlaybackPositionMs`, 0x007D32B7). Not done: the action's
+/// curves on the event's parameters, and pausing with the cut (0x007CD2F0).
 fn cutscene_sounds(
     mut asked: MessageReader<crate::conversation::cutscene::CutsceneSound>,
     mut mixer: ResMut<Mixer>,
@@ -329,7 +330,7 @@ fn cutscene_sounds(
     }
     for a in asked.read() {
         match a {
-            crate::conversation::cutscene::CutsceneSound::Play { path, actor } => {
+            crate::conversation::cutscene::CutsceneSound::Play { path, actor, offset } => {
                 let mut looping = false;
                 let event = mixer.bank.event(path);
                 if let Some(event) = &event {
@@ -359,11 +360,27 @@ fn cutscene_sounds(
                 if let Some(event) = &event {
                     ducking.push(&voices, event);
                 }
+                // Started late, the event is put where the cut is (0x007D32A5: only for an offset above 0).
+                if *offset > 0.0 {
+                    for &v in &voices {
+                        mixer.set_playback_position(v, *offset); // CALL 0x007D32B7
+                    }
+                }
                 kept.0.extend(voices.into_iter().map(|v| (v, looping, *actor)));
             }
             crate::conversation::cutscene::CutsceneSound::StopAll => {
                 for (v, _, _) in kept.0.drain(..) {
                     mixer.stop_event(v);
+                }
+            }
+            // The cut let go (each `ActionSound`'s destructor, 0x007D91A0): stopped where the player's +0x1B4 is set, else
+            // left to play out.
+            crate::conversation::cutscene::CutsceneSound::Release { stop } => {
+                if *stop {
+                    for (v, _, _) in kept.0.drain(..) {
+                        // `~SoundEventInstance` (CALL 0x007D9220) stops it by `Stop(this, 0)`: the event's own fade (0x005BA350).
+                        mixer.stop_event(v);
+                    }
                 }
             }
         }

@@ -625,26 +625,36 @@ impl WalkGrid {
         m: Mover,
         ray: &dyn Fn(Vec2) -> bool,
     ) -> Option<Vec2> {
-        let dir = dir.normalize_or_zero();
+        // The direction is flattened and made a unit by `Vector3::Normalized` (0x00451A30, called from 0x0073E7F0): one of
+        // squared length 1e-6 or less is (1, 0, 0), so a zero direction still probes and scans along +x.
+        let [x, y, _] = paragon_core::angle::normalized([dir.x, dir.y, 0.0]);
+        let dir = Vec2::new(x, y);
         let step = self.cell * 0.5;
-        if dir != Vec2::ZERO && step > 0.0 {
-            let first = at + dir * step;
-            if self.is_free(first, m.stamp_radius()) && ray(first) {
-                return Some(first);
-            }
-            let across = Vec2::new(dir.y, -dir.x);
-            let mut d = step;
-            while d <= reach {
-                let n = ((d + 0.01) / step) as i32;
-                for k in -n..=n {
-                    let p = at + dir * d + across * k as f32;
-                    if self.is_free(p, m.stamp_radius()) && ray(p) {
-                        return Some(p);
-                    }
-                }
-                d += step;
-            }
+        let first = at + dir * step;
+        if self.is_free(first, m.stamp_radius()) && ray(first) {
+            return Some(first); // 0x0073E8B1
         }
+        // A step not above 0 ends the search with nothing found (0x0073E8C6: the probe point is written out and 0
+        // returned), before the rows and GetSafeLocation.
+        if step <= 0.0 {
+            return None;
+        }
+        let across = Vec2::new(dir.y, -dir.x);
+        let mut d = step;
+        while d <= reach {
+            let n = ((d + 0.01) / step) as i32;
+            for k in -n..=n {
+                let p = at + dir * d + across * k as f32;
+                if self.is_free(p, m.stamp_radius()) && ray(p) {
+                    return Some(p);
+                }
+            }
+            d += step;
+        }
+        // The rows exhausted (0x0073EA10 not taken), GetSafeLocation. Its reachable flag is NearestFree's own sixth argument (pushed from [EBP + 0x18] at 0x0073EA35),
+        // which every caller passes as 0 (SnapToGround at 0x006B187B, RequestPath at 0x0073EC6E and 0x0073ED0F, PartyFollow::SlotLocation at 0x007606D9,
+        // PlainApproachGoal at 0x007A32E2 and 0x007A3323); the 1 pushed at 0x0073EA32 is its snap-to-ground argument, which
+        // the grid's 2-D search has no use for. So no reach test here.
         self.get_safe_location_with(at, 0.0, reach, m.stamp_radius(), None, ray)
     }
 
@@ -2783,6 +2793,20 @@ pub(crate) mod tests {
             None,
             "beyond the reach"
         );
+    }
+
+    #[test]
+    fn nearest_free_0x0073e7f0_takes_a_zero_direction_as_plus_x() {
+        // Vector3::Normalized (0x00451A30) gives (1, 0, 0) for a zero direction, so the first probe is a step along +x.
+        // The probe a step along +x from `at` lands on the one free cell's centre.
+        let mut g = make(vec![8u8; 40 * 40], 40);
+        g.set_kind(20, 20, 0);
+        let probe = g.centre(20, 20).truncate();
+        let at = probe - Vec2::X * (g.cell * 0.5);
+        let found = g
+            .nearest_free(at, Vec2::ZERO, 3.0, Mover::default())
+            .expect("the probe");
+        assert!(found.distance(probe) < 1e-4, "{found:?} against {probe:?}");
     }
 
     #[test]

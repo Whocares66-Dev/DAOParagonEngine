@@ -132,6 +132,17 @@ impl FacePlay {
         self.slot.is_none()
     }
 
+    /// `FacialAnimationPlayer::StopAnimation` (0x0084EC40): the face stopped, its last pose snapshotted to ease to rest from
+    /// the frame it was last updated (one already fading goes on from its start, not back to full weight). None where it
+    /// had no pose.
+    pub fn stopped(&self) -> Option<FaceFade> {
+        self.face.clone().map(|face| FaceFade {
+            face,
+            since: self.fade.unwrap_or(self.last),
+            level: self.level,
+        })
+    }
+
     /// `SeekAnimation` (0x00850BB0) for the cut's action: the player stopped, the voice cleared (+0x10, so neither a voice's
     /// clock nor its start follows), the loop byte cleared (+0x7C), and the animation, its group and the level chosen again
     /// from the arguments (the names are the `.fxe`'s, as `PlayAnimation` has them); then the animation plays again with its clock
@@ -343,13 +354,8 @@ fn begin(
         if p.slot.is_some_and(|slot| cancelled.contains(&slot)) {
             return;
         }
-        if let Some(face) = p.face.clone() {
-            entity.insert(FaceFade {
-                face,
-                // One already fading goes on from its start, not back to full weight.
-                since: p.fade.unwrap_or(p.last),
-                level: p.level,
-            });
+        if let Some(fade) = p.stopped() {
+            entity.insert(fade);
         }
     };
     for Hush(slot) in hushes.read() {
