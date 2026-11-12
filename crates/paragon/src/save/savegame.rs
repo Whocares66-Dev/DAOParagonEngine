@@ -655,7 +655,7 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     // `ListItemLocation::LoadItemList` (0x007CA990) reads MaxItems with the current limit as its default and sets whatever it
     // reads, 0 and below (unlimited) included: no test before the setter (slot 0x54, at 0x007CA9C6).
     if let Some(slots) = *max_items {
-        f.world.set_max_slots(id, slots);
+        f.world.set_max_slots(id, slots); // CALL 0x007CA9C6
     }
     let now = f.world.now;
     if let Some(o) = f.world.get_mut(id) {

@@ -94,7 +94,7 @@ pub fn sync(
             // The death handler lifts (0x006B3620) unless the appearance's DecayBehaviour is 2; a later move lifts anyway
             // and the IsDead gate refuses the new stamp. SetActive off lifts.
             // The hook's DecayBehaviour test (0x006B364A) is all it asks: a creature playing dead keeps its stamp as a dead one.
-            let kept = (dead || paragon_core::has_simulate_death(o))
+            let kept = (dead || paragon_core::has_simulate_death(o)) // CALL 0x007A1284
                 && row.decay == 2
                 && placed.is_some_and(|p| p.position == position);
             if placed.is_some() && !kept {

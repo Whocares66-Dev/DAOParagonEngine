@@ -474,7 +474,7 @@ fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -> SavedPlac
         max_health: state("max_health").unwrap_or(0) as f32,
         event_script: o.script.clone(),
         items: items_of(world, &o.inventory),
-        max_items: Some(world.max_slots(id)),
+        max_items: Some(world.max_slots(id)), // CALL 0x007CA82B
         treasure_group: state("treasure_category").unwrap_or(0),
         rank: state("rank").unwrap_or(0),
         team: state("team").unwrap_or(-1),
@@ -1067,7 +1067,7 @@ pub fn capture(
             .and_then(|p| p.state.get("money"))
             .copied()
             .unwrap_or(0),
-        max_items: Some(world.max_slots(hero)),
+        max_items: Some(world.max_slots(hero)), // CALL 0x007CA82B
         recipes: world.recipes.clone(),
         selected: paragon_core::selection(world).first().copied().unwrap_or(hero),
         leader: paragon_core::leader(world),

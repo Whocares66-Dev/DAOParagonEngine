@@ -604,7 +604,7 @@ impl Functions<'_> {
                     // capsule would overlap a shape or a creature's controller there, by OnPositionChanged's gate; both
                     // SetPosition calls pass flag 0 (PUSH 0x0 at 0x00655676 and 0x0065568F). In the loading mode a move
                     // keeps its z (0x006B5F76).
-                    if crate::world::placement::snaps_on_position_change(self, o, was, p, false)
+                    if crate::world::placement::on_position_changed(self, o, was, p, false) // CALL 0x0065567F
                         && self.world.interface.game_mode != GameMode::Loading
                     {
                         p = self.snap_placement(o, p);

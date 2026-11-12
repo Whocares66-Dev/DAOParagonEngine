@@ -792,6 +792,8 @@ impl Functions<'_> {
         if let Some(s) = was {
             self.equip_event(EVENT_UNEQUIP, from, item, s);
         }
+        // Out of the party's pack: its OnItemRemoved takes the item's ability from the members.
+        super::inventory::forget_party_item_ability(self.world, from, item); // CALL 0x006314C4
         if let Some(old) = in_slot(self.world, creature, slot, set) {
             self.displace(old);
         }

@@ -71,13 +71,21 @@ fn quaternion_normalize_0x0068cb00_gives_the_identity_below_1e_6() {
     assert!((q.dot(q) - 1.0).abs() < 1e-6);
 }
 
-/// `Vector3::AngleBetween` (0x004D4C90 over `AngleBetweenRadians` 0x004D4C20): both vectors on the ground (z 0) and normalised,
+/// `Vector3::AngleBetween` (0x004D4C90, through `AngleBetweenRadians`): both vectors on the ground (z 0) and normalised,
 /// a vector too short for that being (1, 0, 0); the answer in degrees.
 #[test]
 fn vector3_angle_between_0x004d4c90_takes_both_on_the_ground() {
     use paragon_core::angle::angle_between;
-    assert!((angle_between([0.0, 1.0, 0.0], [1.0, 0.0, 5.0]) - 90.0).abs() < 1e-3);
-    assert_eq!(angle_between([0.0, 1.0, 0.0], [0.0, 1.0, -7.0]), 0.0);
+    /// Fixture: east, tilted well up.
+    const EAST_UP: [f32; 3] = [1.0, 0.0, 5.0];
+    /// Fixture: north, tilted well down.
+    const NORTH_DOWN: [f32; 3] = [0.0, 1.0, -7.0];
+    /// Fixture: a right angle in degrees, and the tolerance it is met to.
+    const RIGHT: f32 = 90.0;
+    /// Fixture: the tolerance.
+    const NEAR: f32 = 1e-3;
+    assert!((angle_between([0.0, 1.0, 0.0], EAST_UP) - RIGHT).abs() < NEAR);
+    assert_eq!(angle_between([0.0, 1.0, 0.0], NORTH_DOWN), 0.0);
     assert_eq!(
         angle_between([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
         0.0,

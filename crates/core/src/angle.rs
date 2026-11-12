@@ -62,25 +62,24 @@ pub fn signed_angle_between_radians(a: [f32; 3], b: [f32; 3]) -> f32 {
 /// `AngleBetweenUnit` (0x004D4B80) of two unit vectors: the dot (y, then x, then z), 0 or pi where its magnitude reaches 1
 /// (the compare at 0x004D4BB0), else the x87 `acos` (0x008E5ED0) rounded to a float.
 fn angle_between_unit(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let dot = a[1] * b[1] + a[0] * b[0] + a[2] * b[2];
+    let ([ax, ay, az], [bx, by, bz]) = (a, b);
+    let dot = ay * by + ax * bx + az * bz;
     if dot.abs() >= 1.0 {
         return if dot < 0.0 { std::f32::consts::PI } else { 0.0 };
     }
     f64::from(dot).acos() as f32
 }
 
-/// `Vector3::AngleBetweenRadians` (0x004D4C20): the unsigned angle between two vectors on the ground: both taken with z 0
-/// (the FLDZ at 0x004D4C40) and normalised ([`normalized`], so one too short is (1, 0, 0)), then [`angle_between_unit`].
-pub fn angle_between_radians(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let a = normalized([a[0], a[1], 0.0]); // CALL 0x004D4C5B
-    let b = normalized([b[0], b[1], 0.0]); // CALL 0x004D4C6E
-    angle_between_unit(a, b) // CALL 0x004D4C77
-}
-
-/// `Vector3::AngleBetween` (0x004D4C90): [`angle_between_radians`] in degrees, times the double at 0x00AF0E50
-/// ([`DEGREES_PER_RADIAN`], 0x004D4CA0) rounded to a float.
+/// `Vector3::AngleBetween` (0x004D4C90): the unsigned angle between two vectors on the ground, in degrees. Its radians
+/// (`Vector3::AngleBetweenRadians`, CALL 0x004D4C9B, a vector-maths routine kept whole here) take both vectors with z 0,
+/// normalise each ([`normalized`], so one too short is (1, 0, 0)) and answer [`angle_between_unit`]; they are multiplied by
+/// the double at 0x00AF0E50 ([`DEGREES_PER_RADIAN`], 0x004D4CA0) and rounded to a float.
 pub fn angle_between(a: [f32; 3], b: [f32; 3]) -> f32 {
-    (f64::from(angle_between_radians(a, b)) * DEGREES_PER_RADIAN) as f32
+    let ([ax, ay, _], [bx, by, _]) = (a, b);
+    let a = normalized([ax, ay, 0.0]); // CALL 0x004D4C9B
+    let b = normalized([bx, by, 0.0]); // CALL 0x004D4C9B
+    let radians = angle_between_unit(a, b); // CALL 0x004D4C9B
+    (f64::from(radians) * DEGREES_PER_RADIAN) as f32
 }
 
 /// `Vector3::SignedAngleBetween` (0x004D4D10): the same in degrees (the radians times 57.295826).

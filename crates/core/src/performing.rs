@@ -521,11 +521,8 @@ pub fn waiting_commands(world: &World, object: u32) -> usize {
 /// refuses (0x006AAFB4); a NaN does not.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn evade_faces(target: [f32; 3], attacker: [f32; 3], orientation: [f32; 3]) -> bool {
-    let to = crate::angle::normalized([
-        attacker[0] - target[0],
-        attacker[1] - target[1],
-        attacker[2] - target[2],
-    ]);
+    let ([ax, ay, az], [tx, ty, tz]) = (attacker, target);
+    let to = crate::angle::normalized([ax - tx, ay - ty, az - tz]); // CALL 0x006AAF88
     !(crate::angle::angle_between(orientation, to) > EVADE_FACING)
 }
 

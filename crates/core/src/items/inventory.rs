@@ -172,26 +172,6 @@ impl Functions<'_> {
     /// its inventory. Answers the holder and the slot it was equipped in (of the active set),
     /// for the caller to raise UNEQUIP once the item is where it goes.
     pub(crate) fn detach(&mut self, item: u32) -> (u32, Option<i32>) {
-        let (owner, slot) = self.unhook(item);
-        self.forget_party_item_ability(owner, item);
-        (owner, slot)
-    }
-
-    /// The party's OnItemRemoved (0x00631470), last of it: the item's ability taken from the pool's members
-    /// (`RemoveItemAbilityFromMembers` 0x0062FB40, CALL 0x006314C4), after the INVENTORY_REMOVED events it raises; not for an
-    /// item with no ability (the compare with 200000 at 0x006314B9).
-    fn forget_party_item_ability(&mut self, owner: u32, item: u32) {
-        if owner == self.world.party()
-            && let Some(o) = self.world.get(item)
-            && let Some(ability) = o.item.as_ref().map(|i| i.ability)
-        {
-            let tag = o.tag.clone();
-            crate::party::item_abilities::remove_item_ability_from_members(self.world, item, ability, &tag); // CALL 0x006314C4
-        }
-    }
-
-    /// [`Self::detach`] without the party's ability removal, for a caller that raises INVENTORY_REMOVED before it.
-    fn unhook(&mut self, item: u32) -> (u32, Option<i32>) {
         let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
         let set = self.set_of(owner, item);
         let mut slot = None;
@@ -943,14 +923,14 @@ impl Functions<'_> {
         if self.item(item).is_none_or(|i| i.owner == OBJECT_INVALID) {
             return OBJECT_INVALID;
         }
-        let (from, slot) = self.unhook(item);
+        let (from, slot) = self.detach(item);
         if let Some(slot) = slot {
             self.equip_event(EVENT_UNEQUIP, from, item, slot);
         }
         self.inventory_event(EVENT_INVENTORY_REMOVED, from, item);
         // The party's OnItemRemoved (0x00631470) raises the events first (CALL 0x006314A9) and only then takes the ability
         // from the members, so a REMOVED handler run at once still sees it.
-        self.forget_party_item_ability(from, item);
+        forget_party_item_ability(self.world, from, item); // CALL 0x006314C4
         if self.world.get(from).is_some_and(|o| o.kind == ObjectType::Placeable) {
             crate::party::selection::forget_stored_item(self.world, item);
         }
@@ -1175,5 +1155,18 @@ mod merge_tests {
         let short = props(&[PROP_A], &[]);
         let zero = props(&[PROP_A], &[super::DEFAULT_POWER]);
         assert!(same_properties(&short, &zero));
+    }
+}
+
+/// The party's OnItemRemoved (0x00631470), last of it: the item's ability taken from the pool's members
+/// (`RemoveItemAbilityFromMembers` 0x0062FB40), after the INVENTORY_REMOVED events it raises; not for an item with no ability
+/// (the compare with 200000 at 0x006314B9). Nothing for an item that was not the party's.
+pub(crate) fn forget_party_item_ability(world: &mut crate::world::World, owner: u32, item: u32) {
+    if owner == world.party()
+        && let Some(o) = world.get(item)
+        && let Some(ability) = o.item.as_ref().map(|i| i.ability)
+    {
+        let tag = o.tag.clone();
+        crate::party::item_abilities::remove_item_ability_from_members(world, item, ability, &tag); // CALL 0x006314C4
     }
 }

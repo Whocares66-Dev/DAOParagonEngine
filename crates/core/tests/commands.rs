@@ -375,12 +375,17 @@ fn play_miss_evade_reaction_0x006aae20_draws_the_row_by_parity_and_faces_on_the_
     const EVEN: u32 = 4;
     /// Fixture: an odd rand() draw.
     const ODD: u32 = 7;
-    assert_eq!((evade_row(EVEN), evade_row(ODD)), (176, 181));
+    /// Fixture: an attacker straight ahead of a target facing north, and well above it.
+    const AHEAD_ABOVE: [f32; 3] = [0.0, 2.0, 3.0];
+    /// Fixture: an attacker 45 degrees off to the side.
+    const AT_45: [f32; 3] = [2.0, 2.0, 0.0];
+    use paragon_core::performing::{EVADE_V1, EVADE_V2};
+    assert_eq!((evade_row(EVEN), evade_row(ODD)), (EVADE_V2, EVADE_V1));
     let north = [0.0, 1.0, 0.0];
     // Straight ahead and well above: the angle on the ground is 0.
-    assert!(evade_faces([0.0; 3], [0.0, 2.0, 3.0], north));
+    assert!(evade_faces([0.0; 3], AHEAD_ABOVE, north));
     // 45 degrees off to the side refuses.
-    assert!(!evade_faces([0.0; 3], [2.0, 2.0, 0.0], north));
+    assert!(!evade_faces([0.0; 3], AT_45, north));
     // On the target's spot the way is (1, 0, 0): 90 degrees from north, so refused; from east, faced.
     assert!(!evade_faces([0.0; 3], [0.0; 3], north));
     assert!(evade_faces([0.0; 3], [0.0; 3], [1.0, 0.0, 0.0]));

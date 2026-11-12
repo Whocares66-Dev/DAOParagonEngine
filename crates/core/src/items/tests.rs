@@ -3218,7 +3218,9 @@ fn an_add_that_fills_the_partys_pack_marks_it_full_until_the_partys_update() {
     let mut w = World::default();
     let hero = w.hero();
     let party = w.party();
-    w.set_max_slots(party, 2);
+    /// Fixture: a pack two entries big.
+    const PACK: i32 = 2;
+    w.set_max_slots(party, PACK);
     let make = |w: &mut World| {
         call(
             w,
