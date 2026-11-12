@@ -2920,13 +2920,13 @@ impl World {
     /// the items an object holds go with it.
     pub fn destroy(&mut self, id: u32) -> Option<Object> {
         // A creature destroyed in an area is taken out of it first (`~CCCreature` 0x006BAFE0 calls `RemoveFromArea` 0x006B6E60 where
-        // `CCObject::GetArea` 0x00695CD0 finds one, CALL 0x006BB143): its regions left with EXIT to each (0x006AE100 with an empty
+        // `CCObject::GetArea` 0x00695CD0 finds one): its regions left with EXIT to each (0x006AE100 with an empty
         // set, aoe.rs), its areas of effect removed from the area, its commands cleared.
         let in_area = self.objects.get(&id).is_some_and(|o| {
             o.kind == ObjectType::Creature && self.objects.get(&o.area).is_some_and(|a| a.kind == ObjectType::Area)
         });
         if in_area {
-            crate::vm::functions::Functions::new(self).creature_removed_from_area(id);
+            crate::commands::functions::remove_from_area(&mut crate::vm::functions::Functions::new(self), id); // CALL 0x006BB143
         }
         // An object's destructor ends all its effects with the script events off (the effects holder's 0x007A16F0, called
         // from the object destructors at 0x0069A297 and 0x0068AADF: each valid effect through EndEffect 0x007A0A90): no

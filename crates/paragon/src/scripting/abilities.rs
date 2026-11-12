@@ -730,10 +730,11 @@ impl Abilities<'_> {
         // The clip's "Projectile Load" (0x006B6F60) before the launch: the cast record handed to the projectile, the caster's reset.
         if state.load.is_some_and(|at| now >= at) {
             state.load = None;
-            state.loaded = Some(paragon_core::launch_record(&mut self.world.0, object).resistance);
+            // The record copied to the projectile and the caster's reset.
+            state.loaded = Some(paragon_core::launch_record(&mut self.world.0, object).resistance); // CALL 0x006B72A2, CALL 0x006B72B0
             // The look-at's loaded set from 0x006B72DD, until the launch clears it (`RaiseProjectileLaunched` 0x006AFA40).
             if let Some(o) = self.world.0.get_mut(object) {
-                o.creature.loaded.load_look_at();
+                o.creature.loaded.load_look_at(); // the stores at 0x006B72DD of 0x006B6F60
             }
         }
         match state.phase {
@@ -1277,7 +1278,8 @@ impl Abilities<'_> {
             .as_ref()
             .map_or_else(|| body.cast_events(state.row.cast_anim), |own| own.events);
         // The projectile of a use that flies one is made at the clip's event 9 (`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60).
-        state.load = state.flight.and(events[1]).map(|load| now + load);
+        // A clip with no event 9 makes it at its launch (Paragon's own shape for a clip the exe would give no projectile).
+        state.load = state.flight.and(events[1].or(events[2])).map(|load| now + load);
         // A clip of the creature's own trees with no projectile raises each of its event 7s (#304: Assault's four).
         let impacts = cast_impacts(
             own.as_ref().map(|own| own.impacts.as_slice()),
@@ -1489,7 +1491,8 @@ impl Abilities<'_> {
         };
         state.load = load_of(AIM)
             .map(|at| now + at)
-            .or_else(|| load_of(FIRE).zip(plan.fire_at).map(|(at, fire)| fire + at));
+            .or_else(|| load_of(FIRE).zip(plan.fire_at).map(|(at, fire)| fire + at))
+            .or(Some(plan.impact_at));
         body.play(aim, false);
         self.say(format!(
             "{now:.2} s: object {object} aims ability {}: aim {aim_length:.2} s, wait {wait:.2} s, fire {:.2} s",
@@ -1522,11 +1525,8 @@ impl Abilities<'_> {
                 }
                 paragon_core::projectile_launched(f, object, ability, target, point) // slot 55's call, 0x00694F3A
             });
-            // The record was handed on at the load (0x006B6F60, `Casting::load`); a clip with no load event hands it on here.
-            let result = match state.loaded {
-                Some(result) => result,
-                None => paragon_core::launch_record(&mut self.world.0, object).resistance,
-            };
+            // The record was handed on at the load (0x006B6F60, `Casting::load`, always due by the launch).
+            let result = state.loaded.unwrap_or(paragon_core::CastRecord::RESET.resistance);
             let from = body.at.translation;
             let distance = from.truncate().distance(to.truncate());
             let seconds = flight.seconds_to(distance);
@@ -2067,7 +2067,10 @@ mod cast_end_tests {
         state.load = Some(0.0);
         let state = frame(&mut world, &install, caster, state).expect("the use waits for its next step");
         assert_eq!((state.load, state.loaded), (None, Some(RESISTANCE)));
-        assert!(world.0.get(caster).unwrap().creature.loaded.look_loaded, "the look-at's loaded set");
+        assert!(
+            world.0.get(caster).unwrap().creature.loaded.look_loaded,
+            "the look-at's loaded set"
+        );
     }
 
     /// Sub-action 8 fails a `Range` 0 use with -1, before CAST_START, where its creature target is out of striking reach

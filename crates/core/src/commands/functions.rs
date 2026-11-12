@@ -53,7 +53,7 @@ impl Functions<'_> {
             // `CCCreature::RemoveFromArea` (slot 0xFC, `CCObject::SetLocation` 0x00696FB4): its steps before the equipped items' effects
             // (`creature_removed_from_area`), then those taken off (`SetEquippedItemsEffectsActive(false)`, CALL at 0x006B6F44) before
             // `CCObject::RemoveFromArea` queues the EXIT.
-            self.creature_removed_from_area(object);
+            remove_from_area(self, object); // slot 0xFC, CALL EDX at 0x00696FB4
             crate::effects::set_equipped_items_effects_active(self, object, false);
         }
         if changed && let Some(left) = self.world.get(object).map(|o| o.area) {
@@ -86,30 +86,6 @@ impl Functions<'_> {
                 crate::effects::set_equipped_items_effects_active(self, object, true);
             }
         }
-    }
-
-    /// `CCCreature::RemoveFromArea` (slot 0xFC, 0x006B6E60) up to the equipped items' effects, which its two callers take off in
-    /// their own way (the script's `SetLocation` at once, the party's leaving by the host's request): the creature's barks ended
-    /// (`CAmbientDialogManager::Clear(id, 0, 1)`, CALL 0x006B6E81), its movement path cleared (`MovementPath::Clear`, CALL
-    /// 0x006B6E93), the hard `ClearAllCommands(1, 0)` (CALL 0x006B6EB6) where it has an area (slot 0xA0, 0x006B6EA6; the area's
-    /// creature tree, 0x0067D0F0, is rebuilt each frame by combat/perception.rs), then its areas of effect
-    /// ([`Self::leave_areas_of_effect`]). The physics controller's destruction (0x0069EDC0) and the root motion's reset
-    /// (0x006A2150) are the host's own (ledger). Whether a command was cleared.
-    pub(crate) fn creature_removed_from_area(&mut self, creature: u32) -> bool {
-        // CALL 0x006B6E81; `Clear` is idempotent, so a request already waiting for the same creature (its destructor's) is the same one.
-        let clear = crate::conversation::BarkClear::of(creature, true);
-        if !self.world.bark_clears.contains(&clear) {
-            self.world.bark_clears.push(clear);
-        }
-        self.world.path_clears.push(creature); // CALL 0x006B6E93
-        let in_area = self.world.get(creature).is_some_and(|c| {
-            self.world
-                .get(c.area)
-                .is_some_and(|a| a.kind == ObjectType::Area)
-        });
-        let cleared = in_area && self.world.clear_all_commands_hard(creature); // CALL 0x006B6EB6
-        self.leave_areas_of_effect(creature); // CALL 0x006B6ED2, the loop at 0x006B6EE0
-        cleared
     }
 
     pub(crate) fn keep_location(&mut self, l: Location) -> Value {
@@ -993,3 +969,26 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 
 /// AddCommand's bFront value that queues at the front: QueueCommand's `param_3 == 1` (0x0073CE93).
 const ADD_COMMAND_FRONT: i32 = 1;
+
+/// `CCCreature::RemoveFromArea` (slot 0xFC, 0x006B6E60) up to the equipped items' effects, which its callers take off in their
+/// own way (the script's `SetLocation` at once, the party's leaving by the host's request): the creature's barks ended
+/// (`CAmbientDialogManager::Clear(id, 0, 1)`, CALL 0x006B6E81), its movement path cleared (`MovementPath::Clear`, CALL
+/// 0x006B6E93), the hard `ClearAllCommands(1, 0)` (CALL 0x006B6EB6) where it has an area (slot 0xA0, 0x006B6EA6; the area's
+/// creature tree, rebuilt each frame by combat/perception.rs, is not kept), then its areas of effect
+/// ([`crate::combat::aoe::leave_areas_of_effect`]). The physics controller's destruction (0x0069EDC0) and the root motion's reset
+/// (0x006A2150) are the host's own (ledger). Whether a command was cleared.
+pub(crate) fn remove_from_area(f: &mut Functions<'_>, creature: u32) -> bool {
+    // CALL 0x006B6E81; `Clear` is idempotent, so a request already waiting for the same creature (its destructor's) is the same one.
+    let clear = crate::conversation::BarkClear::of(creature, true);
+    if !f.world.bark_clears.contains(&clear) {
+        f.world.bark_clears.push(clear);
+    }
+    f.world.path_clears.push(creature); // CALL 0x006B6E93
+    let in_area = f
+        .world
+        .get(creature)
+        .is_some_and(|c| f.world.get(c.area).is_some_and(|a| a.kind == ObjectType::Area));
+    let cleared = in_area && f.world.clear_all_commands_hard(creature); // CALL 0x006B6EB6
+    crate::combat::aoe::leave_areas_of_effect(f, creature); // CALL 0x006B6ED2, the loop at 0x006B6EE0
+    cleared
+}

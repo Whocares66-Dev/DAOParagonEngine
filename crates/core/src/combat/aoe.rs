@@ -353,6 +353,21 @@ pub(crate) fn owned_areas_of_effect(world: &World, creature: u32) -> Vec<u32> {
     owned
 }
 
+/// The areas-of-effect steps of `CCCreature::RemoveFromArea` (slot 0xFC, 0x006B6E60): `ReattachAreasOfEffect` (0x006B3070) with a
+/// zero vector and the area id -1 (CALL 0x006B6ED2), which finds no area (`GetAreaById` none), so carries nothing and only
+/// diffs the creature's regions against an empty set when it held any (0x006B31AB; [`enter_regions`]: EXIT to each), then slot
+/// 0xFC of each area of effect it holds (+0xB9C; the loop at 0x006B6EE0, CALL EAX at 0x006B6F32, slot 0xFC of
+/// `CCAreaOfEffectObject`'s vftable 0x00B23854 being [`remove_from_area`], 0x007E5670: EXIT now to those listed and inside), in
+/// id order as [`Functions::carry_attached`] takes them.
+pub(crate) fn leave_areas_of_effect(f: &mut Functions<'_>, creature: u32) {
+    if f.world.get(creature).is_some_and(|c| !c.creature.regions.is_empty()) {
+        enter_regions(f.world, creature, Vec::new());
+    }
+    for aoe in owned_areas_of_effect(f.world, creature) {
+        remove_from_area(f, aoe);
+    }
+}
+
 /// A creature's regions set to `set` (0x006AE100, from 0x006B2F70 and 0x006B3070): each id of its +0xBA8 not in the
 /// set sent EXIT, then each of the set not in it sent ENTER (an area of effect's withheld in a conversation:
 /// [`enter_withheld`]), both queued. One no longer there is dropped silently (GetObjectById answers none). +0xBA8 becomes
@@ -864,21 +879,6 @@ impl Functions<'_> {
             }
         }
         scan_area_of_effect(self.world, aoe, None, None);
-    }
-
-    /// The areas-of-effect steps of `CCCreature::RemoveFromArea` (slot 0xFC, 0x006B6E60): `ReattachAreasOfEffect` (0x006B3070) with a
-    /// zero vector and the area id -1 (CALL 0x006B6ED2), which finds no area (`GetAreaById` none), so carries nothing and only
-    /// diffs the creature's regions against an empty set when it held any (0x006B31AB; [`enter_regions`]: EXIT to each), then slot
-    /// 0xFC of each area of effect it holds (+0xB9C; the loop at 0x006B6EE0, slot 0xFC of `CCAreaOfEffectObject`'s vftable
-    /// 0x00B23854 being [`remove_from_area`], 0x007E5670: EXIT now to those listed and inside), in id order as
-    /// [`Self::carry_attached`] takes them.
-    pub(crate) fn leave_areas_of_effect(&mut self, creature: u32) {
-        if self.world.get(creature).is_some_and(|c| !c.creature.regions.is_empty()) {
-            enter_regions(self.world, creature, Vec::new());
-        }
-        for aoe in owned_areas_of_effect(self.world, creature) {
-            remove_from_area(self, aoe);
-        }
     }
 
     /// What a creature's location set does to the areas of effect attached to it (read): the loop at the end of the

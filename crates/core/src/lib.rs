@@ -84,6 +84,7 @@ pub mod world_update;
 
 pub use ai_slice::MS_PER_SECOND;
 pub use chanters::{ChanterBoard, ChanterEntry};
+pub use combat::CastRecord;
 pub use combat::abilities::{Abilities, SKILL as SKILL_ABILITY, SPELL as SPELL_ABILITY, TALENT as TALENT_ABILITY};
 pub use combat::ability::{
     ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, ANIMATION_EVENT_ABILITY_IMPACT, AbilityRow, CURRENT_CLASS,

@@ -398,10 +398,12 @@ mod aoe {
     #[test]
     fn remove_from_area_0x006b6e60_ends_barks_clears_the_path_and_removes_its_areas_of_effect() {
         use paragon_core::conversation::BarkClear;
+        /// Fixture: the health of the creature inside the area of effect, any above 0.
+        const HEALTH: f32 = 10.0;
         let (mut w, owner, aoe) = owner_with_area_of_effect();
         let area = w.get(aoe).unwrap().area;
         let inside = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
-        set_health(&mut w, inside, 10.0);
+        set_health(&mut w, inside, HEALTH);
         paragon_core::enter_regions(&mut w, inside, vec![aoe]);
         assert!(w.get(inside).unwrap().creature.regions.contains(&aoe));
         let elsewhere = w.add(ObjectType::Area, "", "", paragon_core::OBJECT_INVALID, [0.0; 3]);
