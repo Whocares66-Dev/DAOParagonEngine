@@ -5011,8 +5011,12 @@ fn screen_pause(
             // GameModeGUI::Leave (0x007188C0) unpauses what entering paused in every case; a world map's load (loading
             // kinds 4, 5, 7) only keeps its screens up for the load's own steps.
             let mut t = tree.0.lock().unwrap();
-            let kind = interface.game_mode == GameMode::Loading && matches!(interface.loading_kind, 4 | 5 | 7);
-            let map_loading = keeps_world_map_up(kind, t.screen == Screen::WorldMap, interface.world_map.travel.state);
+            let map_loading = interface.game_mode == GameMode::Loading && matches!(interface.loading_kind, 4 | 5 | 7);
+            let map_loading = keeps_world_map_up(
+                map_loading,
+                t.screen == Screen::WorldMap,
+                interface.world_map.travel.state,
+            );
             if !map_loading {
                 pop_full_screens(&mut t);
             }
