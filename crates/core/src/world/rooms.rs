@@ -304,6 +304,51 @@ mod tests {
         assert!(room_test(&g, &|a, b| pair_blocked(&[], a, b), 1291, 1278));
     }
 
+    /// `CCArea::GetRoomById` (0x0067B430): an area with no room list (+0x658 null, 0x0067B43B) finds no room for any id.
+    #[test]
+    fn an_area_without_rooms_finds_no_room_for_any_id() {
+        let g = graph(&[], &[]);
+        assert!(g.sees(1).is_none());
+        assert!(g.sees(0).is_none());
+        assert!(!room_test(&g, &|_, _| false, 1, 2));
+        assert!(rooms_in_view(&g, &|_, _| false, &[1]).is_empty());
+    }
+
+    /// 0x0067B48E-0x0067B491: the room whose id (+0x14) is the one asked for is found, and its callers take it as there.
+    #[test]
+    fn a_room_with_the_id_asked_for_is_found() {
+        let g = graph(&[(1, &[2]), (2, &[])], &[]);
+        assert_eq!(g.sees(1), Some(&[2][..]));
+        assert_eq!(g.sees(2), Some(&[][..]));
+        assert!(room_test(&g, &|_, _| false, 1, 2));
+        assert_eq!(rooms_in_view(&g, &|_, _| false, &[1]), vec![1, 2]);
+    }
+
+    /// 0x0067B4A3: an id no room has finds none. A party room with no entry adds nothing to the view, and the walk
+    /// (0x00686A70) does not go into a connected room that has no entry, though the target lies past it.
+    #[test]
+    fn an_id_no_room_has_finds_none() {
+        let mut g = graph(&[(1, &[3, 4]), (3, &[1])], &[(1, &[4]), (4, &[3]), (3, &[4])]);
+        assert!(g.sees(4).is_none());
+        assert!(g.sees(5).is_none());
+        assert!(rooms_in_view(&g, &|_, _| false, &[5]).is_empty());
+        assert!(!room_test(&g, &|_, _| false, 1, 3));
+        // Room 4 there: the walk goes through it to 3.
+        g.sees.insert(4, vec![]);
+        assert!(room_test(&g, &|_, _| false, 1, 3));
+    }
+
+    /// CMP [EAX+0x14],EBX: the id is compared exactly, so -1 (no room) finds a room only where one has that id.
+    #[test]
+    fn the_id_is_compared_exactly_and_minus_one_finds_no_numbered_room() {
+        let g = graph(&[(0, &[1]), (1, &[0])], &[(0, &[1])]);
+        assert!(g.sees(-1).is_none());
+        assert!(rooms_in_view(&g, &|_, _| false, &[-1]).is_empty());
+        assert!(!room_test(&g, &|_, _| false, 0, -1));
+        let g = graph(&[(-1, &[0]), (0, &[])], &[]);
+        assert_eq!(rooms_in_view(&g, &|_, _| false, &[-1]), vec![-1, 0]);
+    }
+
     #[test]
     fn a_placeable_between_two_rooms_is_a_door_when_one_of_its_states_blocks_sight() {
         let mut world = crate::World::default();
