@@ -6505,9 +6505,257 @@ pub struct DrawAssets<'w> {
     images: ResMut<'w, Assets<Image>>,
 }
 
-/// The loading request's kind for a saved game's load (`GameModeLoadingData`: 2 a saved game, 7 an area transition, 8 a new
-/// game; DAOLib dev/LOAD_EVENTS.md "A request's kind").
-const SAVED_GAME_LOAD: i32 = 2;
+/// What the area places, on its level: its placeables by their models and its active creatures
+/// assembled from their templates, each where the area puts it and turned as it says, in the
+/// level's (the game's) space. A humanoid stands in the humanoid blend tree's "pause", the rest
+/// every animation returns to (mh_m.p.ani, from a random phase), and one whose template enables
+/// the ambient system plays its pattern's batches (ambient.rs). The overlay tree's head and eyes
+/// (mh_o.headmid) are not layered on yet.
+///
+/// The area is one of an area list (`CSAreaList`, module +0x2CC): a list's load builds every area of it (the swap's step 9,
+/// `CSAreaList::LoadAreas` called at 0x006C8D5F; each area made at 0x006FAD72 and loaded at 0x006FAD84, its struct in the save
+/// tree found at 0x006FACBB and an area already made found at 0x006FACDF), the one shown drawn and the others made alone.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_area(
+    mut commands: Commands,
+    install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
+    defaults: Res<DefaultTextures>,
+    light: Res<AreaLight>,
+    look: Res<AreaLook>,
+    shown: Res<AreaToShow>,
+    level_lights: Option<Res<LevelLights>>,
+    roots: Query<Entity, With<LevelRoot>>,
+    mut assets: DrawAssets,
+    mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    mut clips: crate::audio::creature_sound::NamedClips,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
+    (mut module_loaded, mut shown_area, warm, mut script_cache, mut fixtures, mut kept, tree): (
+        ResMut<ModuleLoaded>,
+        ResMut<ShownArea>,
+        Option<Res<WarmUp>>,
+        ResMut<crate::scripting::ScriptCache>,
+        ResMut<crate::world::area::Fixtures>,
+        ResMut<crate::world::area::KeptAreas>,
+        Res<crate::save::savegame::SaveTree>,
+    ),
+) {
+    let (Some(area), Ok(root)) = (&shown.0, roots.single()) else {
+        return;
+    };
+    if let Some(handle) = warm.and_then(|w| w.0.lock().ok()?.take()) {
+        let _phase = daolib_sys::profile::phase("waiting for the warm-up");
+        let _ = handle.join();
+    }
+    let _phase = daolib_sys::profile::phase("spawn_area (self)");
+    // An area of the list in memory is entered as it is: every area of a list is built at the list's load
+    // (`CSAreaList::LoadAreas` 0x006FABB0) and kept until the list is dropped (0x006FBEE0), so a transition within the list
+    // finds its objects made (`draw_made` draws them). Another list's area is built from the save tree's struct
+    // (transition.rs), as a first visit is from its file, under the ids the tree kept.
+    let kept_area = paragon_core::transition::area_named(&world.0, &area.tag).filter(|id| kept.0.contains_key(id));
+    let area_object = match kept_area {
+        Some(id) => id,
+        None => make_area_object(&mut world.0, area), // CALL 0x006FAD72
+    };
+    shown_area.0 = Some(area_object);
+    // The module's load, as the engine raises it (lib-agent-2, 0x00605430): MODULE_LOAD (20) and,
+    // for a new game, MODULE_START (19), to the module (area_rules::send_module_events queues them with the module as the
+    // target and no script of their own, so the queue's drain runs the target's event script). That script is the campaign's
+    // (singleplayer.cif through core's CampaignOf, scripting::world_of_campaign: sp_module), so they reach it.
+    // The hero's event script is default_player.utc's, given when the world is made
+    // (scripting::world_of_campaign).
+    let hero = world.0.hero();
+    // The hero in it, and its area list the current one, which GetObjectByTag searches (World::by_tag).
+    paragon_core::area_rules::enter_area(&mut world.0, area_object);
+    if module_loaded.from_save {
+        crate::save::savegame::adopt_party(&mut world.0, area_object);
+        // The load runs in mode 9 (Loading), state 2 (a saved game's load), until the area's last load event has run
+        // (savegame::end_loading).
+        world.0.begin_loading(2);
+        // The save's load worker ends by setting the loading mode's LOD gate (`GameModeLoading::Worker` 0x006C65C6).
+        world.0.set_loading_lod();
+    }
+    if paragon_core::area_rules::module_events_due(module_loaded.sent, module_loaded.held) {
+        module_loaded.sent = true;
+        let (from_save, cache) = (module_loaded.from_save, &mut *script_cache);
+        send_module_events(&mut world.0, from_save, &install.0, cache, None); // CALL 0x00605430 at 0x006C7B83
+    }
+    if let Some(kept_area) = kept_area.and_then(|id| kept.0.get(&id)) {
+        // Its script triggers' outlines, the regions a creature is sought in while it is shown (aoe.rs `regions_at`).
+        world.0.triggers = kept_area.outlines.clone();
+        info!("area {}: entered as the list in memory keeps it", area.tag);
+    } else {
+        let (lamps, fills_from) = level_lights
+            .as_ref()
+            .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
+        let mut loader = Loader {
+            install: &install.0,
+            shared: install.0.clone(),
+            definitions: &definitions.0,
+            meshes: &mut assets.meshes,
+            standard: &mut assets.standard,
+            statics: &mut assets.statics,
+            terrains: &mut assets.terrains,
+            skies: &mut assets.skies,
+            clouds: &mut assets.clouds,
+            vistas: &mut assets.vistas,
+            distortions: &mut assets.distortions,
+            waters: &mut assets.waters,
+            flows: &mut assets.flows,
+            lavas: &mut assets.lavas,
+            characters: &mut assets.characters,
+            images: &mut assets.images,
+            defaults: &defaults,
+            lamps,
+            probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
+            look: *look,
+            cache: Cache::default(),
+            pending: Vec::new(),
+        };
+        // Each creature's looks, a save's where a save keeps it (`character::saved_look`), and its files made ready on the
+        // pool while the placeables are drawn.
+        let creature_looks = creature_looks_of(&install.0, area);
+        loader.prepare_creatures(
+            area.creatures
+                .iter()
+                .zip(&creature_looks)
+                .map(|(placed, look)| (placed.template.clone(), look.clone())),
+        );
+        // Each idle clip as Bevy's, by the clip and the creature whose rest it is made against.
+        let mut idles: HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>> = HashMap::default();
+        let mut d = Drawing {
+            loader: &mut loader,
+            commands: &mut commands,
+            bindposes: &mut bindposes,
+            clips: &mut clips.assets,
+            names: &mut clips.names,
+            graphs: &mut graphs,
+            idles: &mut idles,
+            lights: level_lights.as_deref(),
+            ambient: light.ambient,
+            fills_from,
+            root,
+            made_clips: Vec::new(),
+        };
+
+        let made = make_area_contents(
+            &mut world,
+            &install,
+            &mut script_cache,
+            area,
+            area_object,
+            &creature_looks,
+            Some(&mut d),
+        );
+        info!(
+            "area {}: {} placeables and {} creatures placed, {} meshes",
+            area.tag, made.placeables, made.creatures, made.drawn
+        );
+        // The area's script triggers and their outlines, which a creature's regions are sought among (aoe.rs `regions_at`).
+        world.0.triggers = made.outlines.clone();
+        keep_area(&mut fixtures, &mut kept, area_object, area.clone(), made, Vec::new());
+        // The rest of the list: every area of it not built yet, its objects made and none drawn (`CSAreaList::LoadAreas`
+        // 0x006FABB0, the swap's step 9), their waiting objects added with their SPAWNs before the area's load events
+        // (step 0xB, `IsAnyObjectLoading` 0x006C6EE0 for every area of the list).
+        let detail = world.0.interface.graphics_detail_level;
+        let to_build = paragon_core::transition::areas_to_build(&world.0); // CALL 0x006C8D5F
+        for tag in to_build {
+            let mut other = match crate::world::area::Area::read(&install.0, &tag) {
+                Ok(other) => other,
+                Err(e) => {
+                    warn!("area list: {tag}: {e}");
+                    continue;
+                }
+            };
+            let rooms = match tree.area(&other.tag) {
+                Some(saved) => {
+                    crate::save::savegame::overlay_area(&mut other, &saved, detail); // CALL 0x0068B383
+                    saved.rooms_viewed.clone()
+                }
+                None => {
+                    other.select_creatures(detail); // CALL 0x00688691
+                    Vec::new()
+                }
+            };
+            let other_object = make_area_object(&mut world.0, &other); // CALL 0x006FAD72
+            let looks = creature_looks_of(&install.0, &other);
+            let made = make_area_contents(
+                &mut world,
+                &install,
+                &mut script_cache,
+                &other,
+                other_object,
+                &looks,
+                None,
+            );
+            info!(
+                "area list: {} built with {} placeables and {} creatures, not shown",
+                other.tag, made.placeables, made.creatures
+            );
+            keep_area(&mut fixtures, &mut kept, other_object, other, made, rooms);
+        }
+    }
+    // After the creatures' SPAWNs: the hero ENTERs the module and the area, then the area's load
+    // (lib-agent-2, 0x006C8EF0): AREALOAD_PRELOADEXIT (38) under the load screen, then
+    // AREALOAD_POSTLOADEXIT (39) when the rooms are in. Paragon has its rooms in at once.
+    // AREALOAD_SPECIAL (40) comes a step before PRELOADEXIT, on every load of an area, with no
+    // test of a first visit (lib-agent-2: the client's area load step 3, 0x006C9030, straight to the
+    // area's handler; `CCArea::RaiseAreaLoadSpecialEvent` 0x0067F1C0 makes it of type 0x28 + saved, 40 or 41); 41, 42 and 43
+    // only after loading a save.
+    // A saved game's load sends AREALOADSAVE_SPECIAL (41), PRELOADEXIT (42) and POSTLOADEXIT (43) instead.
+    let loads = if module_loaded.from_save {
+        [41, 42, 43]
+    } else {
+        [40, 38, 39]
+    };
+    // The module's ENTER (and DEATH to a dead entrant) is `CCPlayer::RaiseEntryEvents` (0x0069DA70): skipped where the module
+    // has ENTER disabled.
+    let entrant = paragon_core::controlled(&world.0);
+    paragon_core::raise_entry_events(&mut world.0, entrant);
+    for (target, kind) in [
+        (area_object, 8),
+        (area_object, loads[0]),
+        (area_object, loads[1]),
+        (area_object, loads[2]),
+    ] {
+        // Step 2 of the area-load machine (0x007008D0 from 0x006C8EF0), before step 3's SPECIAL: on every load of a travel,
+        // the encounter's area and the destination's, EVENT_TYPE_WORLDMAP_POSTTRANSITION (103) to the module (arrays.md,
+        // "A journey as the engine runs it"). A load of a save has another loading screen, not the world map.
+        if kind == loads[0] && !module_loaded.from_save {
+            world.0.world_map_area_load();
+        }
+        // CCArea::AddObject (0x0068BF90) queues the area's ENTER only where the area has it enabled (`IsEventTypeEnabled`
+        // 0x006800F0, tested at 0x0068C06F, the jump to SetCurrent past the queueing).
+        if kind == 8
+            && world
+                .0
+                .get(area_object)
+                .is_some_and(|a| a.disabled_events.contains(&kind))
+        {
+            continue;
+        }
+        let mut e = paragon_core::EventData::new(kind);
+        e.target = target;
+        // The hero: the area scripts read the load events' creator as the player
+        // (bhm000ar_generic_area's `oPC = GetEventCreator(ev)`), though the probe's logs showed 0. ENTER's is the
+        // controlled creature, as CCArea::AddObject 0x0068BF90 queues it for that one alone (CCPlayer::GetControlledCreature 0x0069D2E0, the field
+        // GetControlledCreatureId 0x005D5CA0 does; paragon-agent-2's reading with #292); at a first load it is the hero.
+        e.creator = if kind == 8 {
+            paragon_core::controlled(&world.0)
+        } else {
+            hero
+        };
+        let at = world.0.now;
+        world.0.queue(paragon_core::Queued {
+            at,
+            event: e,
+            script: None,
+        });
+    }
+    // The load is over for the areas that follow (a transition sends 38 and 39).
+    module_loaded.from_save = false;
+}
 
 /// What an area's load made of its objects ([`make_area_contents`]).
 struct MadeObjects {
@@ -6550,7 +6798,7 @@ fn creature_looks_of(install: &Index, area: &crate::world::area::Area) -> Vec<Op
         .iter()
         .map(|placed| match &placed.saved {
             Some(crate::save::savegame::SavedObject::Creature(saved)) => {
-                crate::creature::character::saved_look(install, &placed.template, saved) // the equipment's looks, CALL 0x006C1D1D
+                crate::creature::character::saved_look(install, &placed.template, saved) // CALL 0x006C1D1D
             }
             _ => None,
         })
@@ -7022,257 +7270,6 @@ fn make_area_contents(
         crate::save::savegame::restore_aoe(&mut world.0, area_object, saved);
     }
     made
-}
-
-/// What the area places, on its level: its placeables by their models and its active creatures
-/// assembled from their templates, each where the area puts it and turned as it says, in the
-/// level's (the game's) space. A humanoid stands in the humanoid blend tree's "pause", the rest
-/// every animation returns to (mh_m.p.ani, from a random phase), and one whose template enables
-/// the ambient system plays its pattern's batches (ambient.rs). The overlay tree's head and eyes
-/// (mh_o.headmid) are not layered on yet.
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_area(
-    mut commands: Commands,
-    install: Res<Install>,
-    definitions: Res<MaterialDefinitions>,
-    defaults: Res<DefaultTextures>,
-    light: Res<AreaLight>,
-    look: Res<AreaLook>,
-    shown: Res<AreaToShow>,
-    level_lights: Option<Res<LevelLights>>,
-    roots: Query<Entity, With<LevelRoot>>,
-    mut assets: DrawAssets,
-    mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
-    mut clips: crate::audio::creature_sound::NamedClips,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut world: ResMut<crate::scripting::ScriptWorld>,
-    (mut module_loaded, mut shown_area, warm, mut script_cache, mut fixtures, mut kept, tree): (
-        ResMut<ModuleLoaded>,
-        ResMut<ShownArea>,
-        Option<Res<WarmUp>>,
-        ResMut<crate::scripting::ScriptCache>,
-        ResMut<crate::world::area::Fixtures>,
-        ResMut<crate::world::area::KeptAreas>,
-        Res<crate::save::savegame::SaveTree>,
-    ),
-) {
-    let (Some(area), Ok(root)) = (&shown.0, roots.single()) else {
-        return;
-    };
-    if let Some(handle) = warm.and_then(|w| w.0.lock().ok()?.take()) {
-        let _phase = daolib_sys::profile::phase("waiting for the warm-up");
-        let _ = handle.join();
-    }
-    let _phase = daolib_sys::profile::phase("spawn_area (self)");
-    // An area of the list in memory is entered as it is: every area of a list is built at the list's load
-    // (`CSAreaList::LoadAreas` 0x006FABB0) and kept until the list is dropped (0x006FBEE0), so a transition within the list
-    // finds its objects made (`draw_made` draws them). Another list's area is built from the save tree's struct
-    // (transition.rs), as a first visit is from its file, under the ids the tree kept.
-    let kept_area = paragon_core::transition::area_named(&world.0, &area.tag).filter(|id| kept.0.contains_key(id));
-    let area_object = match kept_area {
-        Some(id) => id,
-        None => make_area_object(&mut world.0, area), // CALL 0x006FAD72
-    };
-    shown_area.0 = Some(area_object);
-    // The module's load, as the engine raises it (lib-agent-2, 0x00605430): MODULE_LOAD (20) and,
-    // for a new game, MODULE_START (19), to the module (area_rules::send_module_events queues them with the module as the
-    // target and no script of their own, so the queue's drain runs the target's event script). That script is the campaign's
-    // (singleplayer.cif through core's CampaignOf, scripting::world_of_campaign: sp_module), so they reach it.
-    // The hero's event script is default_player.utc's, given when the world is made
-    // (scripting::world_of_campaign).
-    let hero = world.0.hero();
-    // The hero in it, and its area list the current one, which GetObjectByTag searches (World::by_tag).
-    paragon_core::area_rules::enter_area(&mut world.0, area_object);
-    if module_loaded.from_save {
-        crate::save::savegame::adopt_party(&mut world.0, area_object);
-        // The load runs in mode 9 (Loading), state 2 (a saved game's load), until the area's last load event has run
-        // (savegame::end_loading).
-        world.0.begin_loading(SAVED_GAME_LOAD); // CALL 0x00641F9A
-        // The save's load worker ends by setting the loading mode's LOD gate (`GameModeLoading::Worker` 0x006C65C6).
-        world.0.set_loading_lod(); // 0x006C65C6
-    }
-    if paragon_core::area_rules::module_events_due(module_loaded.sent, module_loaded.held) {
-        module_loaded.sent = true;
-        let (from_save, cache) = (module_loaded.from_save, &mut *script_cache);
-        send_module_events(&mut world.0, from_save, &install.0, cache, None); // CALL 0x00605430 at 0x006C7B83
-    }
-    if let Some(kept_area) = kept_area.and_then(|id| kept.0.get(&id)) {
-        // Its script triggers' outlines, the regions a creature is sought in while it is shown (aoe.rs `regions_at`).
-        world.0.triggers = kept_area.outlines.clone();
-        info!("area {}: entered as the list in memory keeps it", area.tag);
-    } else {
-        let (lamps, fills_from) = level_lights
-            .as_ref()
-            .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
-        let mut loader = Loader {
-            install: &install.0,
-            shared: install.0.clone(),
-            definitions: &definitions.0,
-            meshes: &mut assets.meshes,
-            standard: &mut assets.standard,
-            statics: &mut assets.statics,
-            terrains: &mut assets.terrains,
-            skies: &mut assets.skies,
-            clouds: &mut assets.clouds,
-            vistas: &mut assets.vistas,
-            distortions: &mut assets.distortions,
-            waters: &mut assets.waters,
-            flows: &mut assets.flows,
-            lavas: &mut assets.lavas,
-            characters: &mut assets.characters,
-            images: &mut assets.images,
-            defaults: &defaults,
-            lamps,
-            probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
-            look: *look,
-            cache: Cache::default(),
-            pending: Vec::new(),
-        };
-        // Each creature's looks, a save's where a save keeps it (`character::saved_look`), and its files made ready on the
-        // pool while the placeables are drawn.
-        let creature_looks = creature_looks_of(&install.0, area);
-        loader.prepare_creatures(
-            area.creatures
-                .iter()
-                .zip(&creature_looks)
-                .map(|(placed, look)| (placed.template.clone(), look.clone())),
-        );
-        // Each idle clip as Bevy's, by the clip and the creature whose rest it is made against.
-        let mut idles: HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>> = HashMap::default();
-        let mut d = Drawing {
-            loader: &mut loader,
-            commands: &mut commands,
-            bindposes: &mut bindposes,
-            clips: &mut clips.assets,
-            names: &mut clips.names,
-            graphs: &mut graphs,
-            idles: &mut idles,
-            lights: level_lights.as_deref(),
-            ambient: light.ambient,
-            fills_from,
-            root,
-            made_clips: Vec::new(),
-        };
-
-        let made = make_area_contents(
-            // CALL 0x006FAD84
-            &mut world,
-            &install,
-            &mut script_cache,
-            area,
-            area_object,
-            &creature_looks,
-            Some(&mut d),
-        );
-        info!(
-            "area {}: {} placeables and {} creatures placed, {} meshes",
-            area.tag, made.placeables, made.creatures, made.drawn
-        );
-        // The area's script triggers and their outlines, which a creature's regions are sought among (aoe.rs `regions_at`).
-        world.0.triggers = made.outlines.clone();
-        keep_area(&mut fixtures, &mut kept, area_object, area.clone(), made, Vec::new());
-        // The rest of the list: every area of it not built yet, its objects made and none drawn (`CSAreaList::LoadAreas`
-        // 0x006FABB0, the swap's step 9), their waiting objects added with their SPAWNs before the area's load events
-        // (step 0xB, `IsAnyObjectLoading` 0x006C6EE0 for every area of the list).
-        let detail = world.0.interface.graphics_detail_level;
-        for tag in paragon_core::transition::areas_to_build(&world.0) {
-            // CALL 0x006C8D5F
-            let mut other = match crate::world::area::Area::read(&install.0, &tag) {
-                Ok(other) => other,
-                Err(e) => {
-                    warn!("area list: {tag}: {e}");
-                    continue;
-                }
-            };
-            let rooms = match tree.area(&other.tag) {
-                // CALL 0x006FACBB
-                Some(saved) => {
-                    crate::save::savegame::overlay_area(&mut other, &saved, detail); // CALL 0x0068B383
-                    saved.rooms_viewed.clone()
-                }
-                None => {
-                    other.select_creatures(detail); // CALL 0x00688691
-                    Vec::new()
-                }
-            };
-            let other_object = make_area_object(&mut world.0, &other); // CALL 0x006FAD72
-            let looks = creature_looks_of(&install.0, &other);
-            let made = make_area_contents(
-                // CALL 0x006FAD84
-                &mut world,
-                &install,
-                &mut script_cache,
-                &other,
-                other_object,
-                &looks,
-                None,
-            );
-            info!(
-                "area list: {} built with {} placeables and {} creatures, not shown",
-                other.tag, made.placeables, made.creatures
-            );
-            keep_area(&mut fixtures, &mut kept, other_object, other, made, rooms);
-        }
-    }
-    // After the creatures' SPAWNs: the hero ENTERs the module and the area, then the area's load
-    // (lib-agent-2, 0x006C8EF0): AREALOAD_PRELOADEXIT (38) under the load screen, then
-    // AREALOAD_POSTLOADEXIT (39) when the rooms are in. Paragon has its rooms in at once.
-    // AREALOAD_SPECIAL (40) comes a step before PRELOADEXIT, on every load of an area, with no
-    // test of a first visit (lib-agent-2: the client's area load step 3, 0x006C9030, straight to the
-    // area's handler; `CCArea::RaiseAreaLoadSpecialEvent` 0x0067F1C0 makes it of type 0x28 + saved, 40 or 41); 41, 42 and 43
-    // only after loading a save.
-    // A saved game's load sends AREALOADSAVE_SPECIAL (41), PRELOADEXIT (42) and POSTLOADEXIT (43) instead.
-    let loads = if module_loaded.from_save {
-        [41, 42, 43]
-    } else {
-        [40, 38, 39]
-    };
-    // The module's ENTER (and DEATH to a dead entrant) is `CCPlayer::RaiseEntryEvents` (0x0069DA70): skipped where the module
-    // has ENTER disabled.
-    let entrant = paragon_core::controlled(&world.0);
-    paragon_core::raise_entry_events(&mut world.0, entrant);
-    for (target, kind) in [
-        (area_object, 8),
-        (area_object, loads[0]),
-        (area_object, loads[1]),
-        (area_object, loads[2]),
-    ] {
-        // Step 2 of the area-load machine (0x007008D0 from 0x006C8EF0), before step 3's SPECIAL: on every load of a travel,
-        // the encounter's area and the destination's, EVENT_TYPE_WORLDMAP_POSTTRANSITION (103) to the module (arrays.md,
-        // "A journey as the engine runs it"). A load of a save has another loading screen, not the world map.
-        if kind == loads[0] && !module_loaded.from_save {
-            world.0.world_map_area_load();
-        }
-        // CCArea::AddObject (0x0068BF90) queues the area's ENTER only where the area has it enabled (`IsEventTypeEnabled`
-        // 0x006800F0, tested at 0x0068C06F, the jump to SetCurrent past the queueing).
-        if kind == 8
-            && world
-                .0
-                .get(area_object)
-                .is_some_and(|a| a.disabled_events.contains(&kind))
-        {
-            continue;
-        }
-        let mut e = paragon_core::EventData::new(kind);
-        e.target = target;
-        // The hero: the area scripts read the load events' creator as the player
-        // (bhm000ar_generic_area's `oPC = GetEventCreator(ev)`), though the probe's logs showed 0. ENTER's is the
-        // controlled creature, as CCArea::AddObject 0x0068BF90 queues it for that one alone (CCPlayer::GetControlledCreature 0x0069D2E0, the field
-        // GetControlledCreatureId 0x005D5CA0 does; paragon-agent-2's reading with #292); at a first load it is the hero.
-        e.creator = if kind == 8 {
-            paragon_core::controlled(&world.0)
-        } else {
-            hero
-        };
-        let at = world.0.now;
-        world.0.queue(paragon_core::Queued {
-            at,
-            event: e,
-            script: None,
-        });
-    }
-    // The load is over for the areas that follow (a transition sends 38 and 39).
-    module_loaded.from_save = false;
 }
 
 /// A clip hung on its layer of the graph (creature::anim::Layers), its node kept where the clip is additive.

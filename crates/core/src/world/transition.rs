@@ -80,7 +80,7 @@ impl ListOrder {
 }
 
 /// The area object of a tag, compared without case as the module's area map is keyed (`CClientExoApp::GetAreaById` on the id
-/// the list's entry holds, CALL 0x005D5960 at 0x006FACDF): none where it is not built.
+/// the list's entry holds, called at 0x006FACDF): none where it is not built.
 pub fn area_named(world: &World, tag: &str) -> Option<u32> {
     let mut found: Vec<u32> = world
         .ids()

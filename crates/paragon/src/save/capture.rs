@@ -796,7 +796,8 @@ impl AudioNow {
         }
     }
 
-    /// The audio of the area shown, if one is.
+    /// The audio of the area shown, if one is: what the area's writer (`CCArea::WriteToSave` 0x00683C80) asks of each sound
+    /// object and audio region through its slot 21.
     pub(crate) fn of(world: &bevy::ecs::world::World) -> Option<Self> {
         let shown = world.get_resource::<crate::world::level::AreaToShow>()?.0.as_ref()?;
         let music = world
