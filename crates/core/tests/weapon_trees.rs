@@ -9,6 +9,7 @@ use paragon_core::animation::trees::{
     add_weapon_animation_trees, apply_wield_model_trees, built_trees, choose_weapon_set_record,
     refresh_weapon_style_trees, weapon_set_trees,
 };
+use paragon_core::script_commands::{EQUIP_ITEM, UNEQUIP_ITEM};
 use paragon_core::{Data, DrawnHand, ObjectType, World};
 use std::collections::HashMap;
 
@@ -312,7 +313,10 @@ fn equip(w: &mut World, d: &Cells, creature: u32, item: u32, slot: i32) -> bool 
         Value::Int(-1),
     ];
     let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action { command: 392, args: 4 });
+    ops.push(Op::Action {
+        command: EQUIP_ITEM,
+        args: 4,
+    });
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
@@ -367,7 +371,10 @@ fn on_item_equipped_applies_the_wield_trees_0x006c1812() {
     let ops = vec![
         Op::Const(Value::Object(staff)),
         Op::Const(Value::Object(c)),
-        Op::Action { command: 393, args: 2 },
+        Op::Action {
+            command: UNEQUIP_ITEM,
+            args: 2,
+        },
         Op::Retn,
     ];
     let script = std::sync::Arc::new(Script::assemble("test", ops));

@@ -5,6 +5,12 @@ mod common;
 
 use common::{call, creature, events, world};
 use paragon_core::Value::{Float as F, Int as I, Object as O, String as S};
+use paragon_core::script_commands::{
+    ADD_NON_PARTY_FOLLOWER, DELAY_EVENT, EFFECT as EFFECT_COMMAND, EVENT as EVENT_COMMAND, GET_AI_LEVEL,
+    GET_ARRAY_SIZE, GET_COMMAND_BY_INDEX, GET_COMMAND_IS_PLAYER_ISSUED, GET_EFFECT_CREATOR, GET_EVENT_LOCATION,
+    GET_FACING_FROM_LOCATION, GET_M2DA_FLOAT, GET_M2DA_INT, GET_M2DA_STRING, GET_OBJECT_TYPE, GET_RES_REF,
+    REMOVE_NON_PARTY_FOLLOWER, SET_CREATURE_GENDER, SET_GAME_COMPLETION_PERCENTAGE, SPAWN_BODY_BAG, SWITCH_WEAPON_SET,
+};
 use paragon_core::{
     CommandData, Data, Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, WAIT, World, queue_player_command,
 };
@@ -56,12 +62,12 @@ fn remove_non_party_follower_0x00631e00_acts_only_on_a_listed_id() {
     let hero = w.hero();
     let listed = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
     let other = creature(&mut w, area, 0, [4.0, 0.0, 0.0]);
-    assert_eq!(call(&mut w, hero, 351, &[O(listed)]), [I(1)]);
+    assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(listed)]), [I(1)]);
     let before = w.get(other).unwrap().state.clone();
-    call(&mut w, hero, 352, &[O(other)]);
+    call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(other)]);
     assert_eq!(w.get(other).unwrap().state, before, "not in the list: no effect");
     assert_eq!(w.party_state.non_party, [listed]);
-    call(&mut w, hero, 352, &[O(listed)]);
+    call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(listed)]);
     assert!(w.party_state.non_party.is_empty());
 }
 
@@ -70,10 +76,15 @@ fn remove_non_party_follower_0x00631e00_acts_only_on_a_listed_id() {
 fn delay_event_0x00657f30_drops_an_event_for_no_object() {
     let (mut w, _) = world();
     let hero = w.hero();
-    let event = call(&mut w, hero, 106, &[I(5)])[0].clone();
-    call(&mut w, hero, 128, &[F(0.0), O(OBJECT_INVALID), event.clone(), s("")]);
+    let event = call(&mut w, hero, EVENT_COMMAND, &[I(5)])[0].clone();
+    call(
+        &mut w,
+        hero,
+        DELAY_EVENT,
+        &[F(0.0), O(OBJECT_INVALID), event.clone(), s("")],
+    );
     assert!(events(&mut w).is_empty());
-    call(&mut w, hero, 128, &[F(0.0), O(hero), event, s("")]);
+    call(&mut w, hero, DELAY_EVENT, &[F(0.0), O(hero), event, s("")]);
     assert_eq!(events(&mut w).len(), 1);
 }
 
@@ -83,10 +94,10 @@ fn delay_event_0x00657f30_drops_an_event_for_no_object() {
 fn effect_0x0065c460_takes_its_creator_from_a_caller_that_exists() {
     let (mut w, _) = world();
     let hero = w.hero();
-    let e = call(&mut w, hero, 19, &[I(1)])[0].clone();
-    assert_eq!(call(&mut w, hero, 612, &[e]), [O(hero)]);
-    let e = call(&mut w, 0x12345, 19, &[I(1)])[0].clone();
-    assert_eq!(call(&mut w, hero, 612, &[e]), [O(OBJECT_INVALID)]);
+    let e = call(&mut w, hero, EFFECT_COMMAND, &[I(1)])[0].clone();
+    assert_eq!(call(&mut w, hero, GET_EFFECT_CREATOR, &[e]), [O(hero)]);
+    let e = call(&mut w, 0x12345, EFFECT_COMMAND, &[I(1)])[0].clone();
+    assert_eq!(call(&mut w, hero, GET_EFFECT_CREATOR, &[e]), [O(OBJECT_INVALID)]);
 }
 
 /// `GetObjectType` (0x00659470, command 207) and `GetResRef` (0x006594E0, command 208): the party is not found by the object
@@ -96,9 +107,9 @@ fn get_object_type_0x00659470_does_not_find_the_party() {
     let (mut w, _) = world();
     let hero = w.hero();
     let party = w.party();
-    assert_eq!(call(&mut w, hero, 207, &[O(party)]), [I(0)]);
-    assert_eq!(call(&mut w, hero, 208, &[O(party)]), [s("")]);
-    assert_ne!(call(&mut w, hero, 207, &[O(hero)]), [I(0)]);
+    assert_eq!(call(&mut w, hero, GET_OBJECT_TYPE, &[O(party)]), [I(0)]);
+    assert_eq!(call(&mut w, hero, GET_RES_REF, &[O(party)]), [s("")]);
+    assert_ne!(call(&mut w, hero, GET_OBJECT_TYPE, &[O(hero)]), [I(0)]);
 }
 
 /// `SwitchWeaponSet` (0x0065CCC0, command 273): a set below the count is switched to, -1 is the other of the two, any other
@@ -109,13 +120,13 @@ fn switch_weapon_set_0x0065ccc0_ignores_a_set_out_of_range() {
     let hero = w.hero();
     let c = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
     let set = |w: &World| w.get(c).unwrap().state.get("weapon_set").copied().unwrap_or(0);
-    call(&mut w, hero, 273, &[O(c), I(2)]);
+    call(&mut w, hero, SWITCH_WEAPON_SET, &[O(c), I(2)]);
     assert_eq!(set(&w), 0);
-    call(&mut w, hero, 273, &[O(c), I(-5)]);
+    call(&mut w, hero, SWITCH_WEAPON_SET, &[O(c), I(-5)]);
     assert_eq!(set(&w), 0);
-    call(&mut w, hero, 273, &[O(c), I(-1)]);
+    call(&mut w, hero, SWITCH_WEAPON_SET, &[O(c), I(-1)]);
     assert_eq!(set(&w), 1);
-    call(&mut w, hero, 273, &[O(c), I(0)]);
+    call(&mut w, hero, SWITCH_WEAPON_SET, &[O(c), I(0)]);
     assert_eq!(set(&w), 0);
 }
 
@@ -124,7 +135,7 @@ fn switch_weapon_set_0x0065ccc0_ignores_a_set_out_of_range() {
 fn get_array_size_0x006608f0_answers_0_for_a_non_array() {
     let (mut w, _) = world();
     let hero = w.hero();
-    assert_eq!(call(&mut w, hero, 708, &[I(3)]), [I(0)]);
+    assert_eq!(call(&mut w, hero, GET_ARRAY_SIZE, &[I(3)]), [I(0)]);
 }
 
 /// `SetCreatureGender` (0x0065A470, command 264): the stored gender is 1 where the number is not 1 to 3 (0x0065A554).
@@ -133,11 +144,11 @@ fn set_creature_gender_0x0065a470_stores_1_for_a_number_out_of_range() {
     let (mut w, area) = world();
     let hero = w.hero();
     let c = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
-    call(&mut w, hero, 264, &[O(c), I(9)]);
+    call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(9)]);
     assert_eq!(w.get(c).unwrap().state.get("gender"), Some(&1));
-    call(&mut w, hero, 264, &[O(c), I(2)]);
+    call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(2)]);
     assert_eq!(w.get(c).unwrap().state.get("gender"), Some(&2));
-    call(&mut w, hero, 264, &[O(c), I(0)]);
+    call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(0)]);
     assert_eq!(w.get(c).unwrap().state.get("gender"), Some(&1));
 }
 
@@ -146,9 +157,9 @@ fn set_creature_gender_0x0065a470_stores_1_for_a_number_out_of_range() {
 fn set_game_completion_percentage_0x0073bf80_takes_nan_as_0() {
     let (mut w, _) = world();
     let hero = w.hero();
-    call(&mut w, hero, 844, &[F(f32::NAN)]);
+    call(&mut w, hero, SET_GAME_COMPLETION_PERCENTAGE, &[F(f32::NAN)]);
     assert_eq!(w.interface.completion, 0.0);
-    call(&mut w, hero, 844, &[F(150.0)]);
+    call(&mut w, hero, SET_GAME_COMPLETION_PERCENTAGE, &[F(150.0)]);
     assert_eq!(w.interface.completion, 100.0);
 }
 
@@ -163,8 +174,8 @@ fn get_command_is_player_issued_0x00651090_reads_the_commands_flag() {
         ..CommandData::default()
     };
     assert!(queue_player_command(&mut Functions::new(&mut w), c, order, false));
-    let current = call(&mut w, hero, 536, &[O(c), I(0)])[0].clone();
-    assert_eq!(call(&mut w, hero, 628, &[current]), [I(1)]);
+    let current = call(&mut w, hero, GET_COMMAND_BY_INDEX, &[O(c), I(0)])[0].clone();
+    assert_eq!(call(&mut w, hero, GET_COMMAND_IS_PLAYER_ISSUED, &[current]), [I(1)]);
 }
 
 /// `GetAILevel` (0x00659DE0, command 221): -1 where no object is found (0x00659E08).
@@ -172,7 +183,7 @@ fn get_command_is_player_issued_0x00651090_reads_the_commands_flag() {
 fn get_ai_level_0x00659de0_answers_minus_1_for_no_object() {
     let (mut w, _) = world();
     let hero = w.hero();
-    assert_eq!(call(&mut w, hero, 221, &[O(0x12345)]), [I(-1)]);
+    assert_eq!(call(&mut w, hero, GET_AI_LEVEL, &[O(0x12345)]), [I(-1)]);
 }
 
 /// `GetEventLocation` (0x00658470, command 131): the event's orientation is the empty one, which `GetFacingFromLocation`
@@ -181,9 +192,9 @@ fn get_ai_level_0x00659de0_answers_minus_1_for_no_object() {
 fn get_event_location_0x00658470_gives_the_empty_orientation() {
     let (mut w, _) = world();
     let hero = w.hero();
-    let event = call(&mut w, hero, 106, &[I(5)])[0].clone();
-    let location = call(&mut w, hero, 131, &[event, I(0)])[0].clone();
-    assert_eq!(call(&mut w, hero, 463, &[location]), [F(-90.0)]);
+    let event = call(&mut w, hero, EVENT_COMMAND, &[I(5)])[0].clone();
+    let location = call(&mut w, hero, GET_EVENT_LOCATION, &[event, I(0)])[0].clone();
+    assert_eq!(call(&mut w, hero, GET_FACING_FROM_LOCATION, &[location]), [F(-90.0)]);
 }
 
 /// `GetM2DAInt`, `GetM2DAFloat`, `GetM2DAString` (0x006544F0, 0x006547C0, 0x00653EF0): the file name is popped only for more
@@ -192,11 +203,14 @@ fn get_event_location_0x00658470_gives_the_empty_orientation() {
 #[test]
 fn get_m2da_0x006544f0_takes_an_empty_file_name_from_a_short_call() {
     let (mut w, area) = world();
-    assert_eq!(call_with_data(&mut w, 667, &[I(1), s("A"), I(2)]), [I(7)]);
-    assert_eq!(call_with_data(&mut w, 138, &[I(1), s("A"), I(2)]), [F(2.5)]);
-    assert_eq!(call_with_data(&mut w, 9, &[I(1), s("A"), I(2)]), [s("x")]);
-    assert_eq!(call_with_data(&mut w, 667, &[I(1), s("A"), I(2), s("named")]), [I(0)]);
+    assert_eq!(call_with_data(&mut w, GET_M2DA_INT, &[I(1), s("A"), I(2)]), [I(7)]);
+    assert_eq!(call_with_data(&mut w, GET_M2DA_FLOAT, &[I(1), s("A"), I(2)]), [F(2.5)]);
+    assert_eq!(call_with_data(&mut w, GET_M2DA_STRING, &[I(1), s("A"), I(2)]), [s("x")]);
+    assert_eq!(
+        call_with_data(&mut w, GET_M2DA_INT, &[I(1), s("A"), I(2), s("named")]),
+        [I(0)]
+    );
     let c = w.add(ObjectType::Creature, "c", "c", area, [1.0, 0.0, 0.0]);
     let hero = w.hero();
-    assert!(call(&mut w, hero, 672, &[O(c)]).is_empty());
+    assert!(call(&mut w, hero, SPAWN_BODY_BAG, &[O(c)]).is_empty());
 }

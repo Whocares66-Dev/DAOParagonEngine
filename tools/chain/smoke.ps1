@@ -9,6 +9,13 @@
 # What it does not prove: schedules entered only in conversation, combat, saving or a transition are never built here.
 param([Parameter(Mandatory)][string]$Log)
 . ./tools/env.ps1  # run from the worktree under test (the gate runs a copy of tools/chain elsewhere)
+# The run's three values: the game's own screenshot delay (seconds the game runs before it saves a frame and quits;
+# Bevy compiles pipelines in the background, CLAUDE.md says 8 by default, a new game's opening needs longer), the window
+# (width,height: the size the game is played at, PARAGON_SIZE) and the timeout (seconds before a game that has not quit
+# is a hang and is killed).
+$ScreenshotDelaySeconds = 20
+$WindowSize = '1280,720'
+$TimeoutSeconds = 300
 $ErrorActionPreference = 'Continue'
 New-Item -ItemType Directory -Force $Log | Out-Null
 $start = Get-Date
@@ -28,17 +35,16 @@ New-Item -ItemType Directory -Force $saves | Out-Null
 # The game's own switches (CLAUDE.md): the new game, the frame saved after the delay, then the game quits.
 $env:PARAGON_NEW_GAME = '3,1,2,4,Smoke'
 $env:PARAGON_SCREENSHOT = $png
-$env:PARAGON_SCREENSHOT_DELAY = '20'
+$env:PARAGON_SCREENSHOT_DELAY = "$ScreenshotDelaySeconds"
 $env:PARAGON_SAVES = $saves
-$env:PARAGON_SIZE = '1280,720'
-$timeout = 300
+$env:PARAGON_SIZE = $WindowSize
 $p = Start-Process -FilePath $exe -PassThru -NoNewWindow -RedirectStandardOutput "$Log\smoke-out.log" -RedirectStandardError "$Log\smoke-err.log"
 try { $p.PriorityClass = 'AboveNormal' } catch {}
-if (-not $p.WaitForExit($timeout * 1000)) {
+if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
     taskkill /PID $p.Id /T /F | Out-Null
     Start-Sleep -Seconds 2
     $gone = -not (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)
-    "smoke: no exit after $timeout s (a hang); killed: $gone"; exit 1
+    "smoke: no exit after $TimeoutSeconds s (a hang); killed: $gone"; exit 1
 }
 $panic = Select-String -Path "$Log\smoke-out.log", "$Log\smoke-err.log" -Pattern 'panicked at' | Select-Object -First 3
 if ($panic) { "smoke: the game panicked:"; $panic | ForEach-Object { $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length)) }; exit 1 }

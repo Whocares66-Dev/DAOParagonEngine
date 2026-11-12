@@ -7,6 +7,12 @@
 
 mod common;
 
+use paragon_core::script_commands::{
+    CREATE_ITEM_ON_OBJECT, EQUIP_ITEM, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_TARGET,
+    GET_EVENT_TYPE, GET_ITEMS_IN_INVENTORY, REMOVE_ITEMS_BY_TAG, SET_APPEARANCE_TYPE, SET_ITEM_ABILITY_ID,
+    SET_ITEM_INDESTRUCTIBLE, SET_ITEM_IRREMOVABLE, SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE, SET_LOCAL_INT,
+    SET_LOCAL_OBJECT, SET_MAX_INVENTORY_SIZE, SET_QUICKSLOT_BAR, UNEQUIP_ITEM,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -148,11 +154,20 @@ fn resource(t: &str) -> Value {
 /// `SetLocalInt(on, name, GetEventType(GetCurrentEvent()))` (64, 111, 108).
 fn keep_kind(on: u32, name: &str) -> Vec<Op> {
     vec![
-        Op::Action { command: 108, args: 0 },
-        Op::Action { command: 111, args: 1 },
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
+        Op::Action {
+            command: GET_EVENT_TYPE,
+            args: 1,
+        },
         Op::Const(text(name)),
         Op::Const(O(on)),
-        Op::Action { command: 64, args: 3 },
+        Op::Action {
+            command: SET_LOCAL_INT,
+            args: 3,
+        },
     ]
 }
 
@@ -162,21 +177,48 @@ fn genev_tutorial(module: u32) -> Vec<Op> {
     let mut ops = keep_kind(module, "kind");
     ops.extend([
         Op::Const(I(0)),
-        Op::Action { command: 108, args: 0 },
-        Op::Action { command: 113, args: 2 },
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
+        Op::Action {
+            command: GET_EVENT_INTEGER,
+            args: 2,
+        },
         Op::Const(text("int0")),
         Op::Const(O(module)),
-        Op::Action { command: 64, args: 3 },
-        Op::Action { command: 108, args: 0 },
-        Op::Action { command: 126, args: 1 },
+        Op::Action {
+            command: SET_LOCAL_INT,
+            args: 3,
+        },
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
+        Op::Action {
+            command: GET_EVENT_TARGET,
+            args: 1,
+        },
         Op::Const(text("target")),
         Op::Const(O(module)),
-        Op::Action { command: 73, args: 3 },
-        Op::Action { command: 108, args: 0 },
-        Op::Action { command: 109, args: 1 },
+        Op::Action {
+            command: SET_LOCAL_OBJECT,
+            args: 3,
+        },
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
+        Op::Action {
+            command: GET_EVENT_CREATOR,
+            args: 1,
+        },
         Op::Const(text("creator")),
         Op::Const(O(module)),
-        Op::Action { command: 73, args: 3 },
+        Op::Action {
+            command: SET_LOCAL_OBJECT,
+            args: 3,
+        },
     ]);
     ops
 }
@@ -238,12 +280,12 @@ impl Rig {
 
     /// EquipItem (392) into `slot` of the active set: its answer.
     fn equip(&mut self, creature: u32, item: u32, slot: i32) -> bool {
-        self.call(creature, 392, &[O(creature), O(item), I(slot), I(-1)]) == [I(1)]
+        self.call(creature, EQUIP_ITEM, &[O(creature), O(item), I(slot), I(-1)]) == [I(1)]
     }
 
     /// UnequipItem (393): its answer.
     fn unequip(&mut self, creature: u32, item: u32) -> bool {
-        self.call(creature, 393, &[O(creature), O(item)]) == [I(1)]
+        self.call(creature, UNEQUIP_ITEM, &[O(creature), O(item)]) == [I(1)]
     }
 
     fn slot(&self, creature: u32, slot: i32) -> Option<u32> {
@@ -523,7 +565,7 @@ fn unequip_0x006b7690_refused_by_a_full_backpack_leaves_the_item_worn() {
     let sword = r.item(SWORD);
     assert!(r.equip(c, sword, 0));
     // SetMaxInventorySize(1) (405) and one item in the pack.
-    r.call(c, 405, &[I(1), O(c)]);
+    r.call(c, SET_MAX_INVENTORY_SIZE, &[I(1), O(c)]);
     let other = r.item(BOLTS);
     r.w.get_mut(other).unwrap().item.as_mut().unwrap().owner = c;
     r.w.get_mut(c).unwrap().inventory.push(other);
@@ -607,7 +649,10 @@ fn destroy_made_ammo_0x006a5cd0_keeps_made_ammunition_under_a_switch() {
     let ops = vec![
         Op::Const(O(made)),
         Op::Const(O(c)),
-        Op::Action { command: 393, args: 2 },
+        Op::Action {
+            command: UNEQUIP_ITEM,
+            args: 2,
+        },
     ];
     r.scripts = std::mem::take(&mut r.scripts).with("on_equip", ops);
     r.with(|f| paragon_core::switch_weapon_set(f, c, 1));
@@ -639,7 +684,11 @@ fn create_items_from_template_0x007595a0_keeps_the_templates_stack_for_one() {
     );
     let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
     let stack = |w: &World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().stack;
-    let one = r.call(c, 212, &[resource("quiver"), O(c), I(1), text(""), I(0), I(1)]);
+    let one = r.call(
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[resource("quiver"), O(c), I(1), text(""), I(0), I(1)],
+    );
     let [O(one)] = one[..] else { panic!("{one:?}") };
     assert_eq!(stack(&r.w, one), 20);
 
@@ -654,7 +703,11 @@ fn create_items_from_template_0x007595a0_keeps_the_templates_stack_for_one() {
         },
     );
     let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
-    r.call(c, 212, &[resource("quiver"), O(c), I(150), text(""), I(0), I(1)]);
+    r.call(
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[resource("quiver"), O(c), I(150), text(""), I(0), I(1)],
+    );
     let mut stacks: Vec<i32> = r.w.backpack(c).iter().map(|&i| stack(&r.w, i)).collect();
     stacks.sort_unstable();
     assert_eq!(stacks, [51, 99]);
@@ -669,9 +722,17 @@ fn create_items_from_template_0x007595a0_keeps_the_templates_stack_for_one() {
         },
     );
     let d = creature(&mut r.w, r.area, 0, [0.0; 3]);
-    r.call(d, 212, &[resource("blade"), O(d), I(3), text(""), I(0), I(1)]);
+    r.call(
+        d,
+        CREATE_ITEM_ON_OBJECT,
+        &[resource("blade"), O(d), I(3), text(""), I(0), I(1)],
+    );
     assert_eq!(r.w.backpack(d).len(), 3);
-    let none = r.call(d, 212, &[resource("nothing"), O(d), I(3), text(""), I(0), I(1)]);
+    let none = r.call(
+        d,
+        CREATE_ITEM_ON_OBJECT,
+        &[resource("nothing"), O(d), I(3), text(""), I(0), I(1)],
+    );
     assert_eq!(none, [O(OBJECT_INVALID)]);
 }
 
@@ -784,8 +845,8 @@ fn rebuild_movie_quick_slots_0x0062e680_makes_an_item_instance_only_for_a_slot_w
         .template = "potion0_resref".into();
     assert_eq!(cycle(&mut r)[0], -1, "a clean bar is not rebuilt");
     // SetQuickslotBar (328) marks it dirty, and the rebuild makes the instance.
-    r.call(hero, 328, &[O(hero), I(1)]);
-    r.call(hero, 328, &[O(hero), I(0)]);
+    r.call(hero, SET_QUICKSLOT_BAR, &[O(hero), I(1)]);
+    r.call(hero, SET_QUICKSLOT_BAR, &[O(hero), I(0)]);
     assert_eq!(cycle(&mut r)[0], paragon_core::REASON_NO_ITEM);
 }
 
@@ -797,9 +858,9 @@ fn set_appearance_0x006c1400_lets_the_stuck_projectiles_go_on_a_change() {
     let mut r = Rig::new();
     let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
     r.w.get_mut(c).unwrap().appearance = 5;
-    r.call(c, 178, &[O(c), I(5), I(0)]);
+    r.call(c, SET_APPEARANCE_TYPE, &[O(c), I(5), I(0)]);
     assert!(!r.w.unstuck.contains(&c), "the same row is no change");
-    r.call(c, 178, &[O(c), I(6), I(0)]);
+    r.call(c, SET_APPEARANCE_TYPE, &[O(c), I(6), I(0)]);
     assert!(r.w.unstuck.contains(&c));
 }
 
@@ -850,10 +911,18 @@ fn can_stack_0x00755cb0_merges_alike_items_and_never_an_item_onto_itself() {
     );
     let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
     let stack = |w: &World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().stack;
-    let first = r.call(c, 212, &[resource("quiver"), O(c), I(1), text(""), I(0), I(1)]);
+    let first = r.call(
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[resource("quiver"), O(c), I(1), text(""), I(0), I(1)],
+    );
     let [O(first)] = first[..] else { panic!("{first:?}") };
     let pack_before = r.w.backpack(c).len();
-    r.call(c, 212, &[resource("quiver"), O(c), I(1), text(""), I(0), I(1)]);
+    r.call(
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[resource("quiver"), O(c), I(1), text(""), I(0), I(1)],
+    );
     assert_eq!(
         r.w.backpack(c).len(),
         pack_before,
@@ -933,7 +1002,6 @@ fn load_equipment_layout_0x006a3eb0_reads_layout_and_weapon_sets() {
 /// that nothing merges with stays at the end, and an item whose holder is a wearer's slot is left where it is.
 #[test]
 fn set_item_material_type_0x00756540_re_adds_the_item_to_its_list_location() {
-    const SET_ITEM_MATERIAL_TYPE: u16 = 137;
     let mut r = Rig::new();
     let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, [0.0; 3]);
     let [a, b, c] = [(SWORD, 1), (SWORD, 2), (SWORD, 1)].map(|(base, material)| {
@@ -961,9 +1029,6 @@ fn set_item_material_type_0x00756540_re_adds_the_item_to_its_list_location() {
 /// attribute now equals an entry's goes beside it (`CanMergeWith` 0x00755A70 compares all three).
 #[test]
 fn item_attribute_setters_0x00752bf0_0x00752c30_0x00752d80_re_add_the_item_to_its_list_location() {
-    const SET_ITEM_IRREMOVABLE: u16 = 375;
-    const SET_ITEM_INDESTRUCTIBLE: u16 = 377;
-    const SET_ITEM_ABILITY_ID: u16 = 191;
     for (command, set) in [
         (SET_ITEM_IRREMOVABLE, 0),
         (SET_ITEM_INDESTRUCTIBLE, 0),
@@ -1060,7 +1125,7 @@ fn set_item_stack_size_0x0066a8a0_does_nothing_for_the_same_size() {
 
     let empty = r.item(ARROWS);
     r.w.get_mut(empty).unwrap().item.as_mut().unwrap().stack = 0;
-    r.call(c, 301, &[O(empty), I(0)]);
+    r.call(c, SET_ITEM_STACK_SIZE, &[O(empty), I(0)]);
     assert_eq!(
         stack(&r.w, empty),
         Some(0),
@@ -1068,9 +1133,9 @@ fn set_item_stack_size_0x0066a8a0_does_nothing_for_the_same_size() {
     );
 
     let arrows = r.item(ARROWS);
-    r.call(c, 301, &[O(arrows), I(500)]);
+    r.call(c, SET_ITEM_STACK_SIZE, &[O(arrows), I(500)]);
     assert_eq!(stack(&r.w, arrows), Some(99), "0066a90c: at most StackSize");
-    r.call(c, 301, &[O(arrows), I(-4)]);
+    r.call(c, SET_ITEM_STACK_SIZE, &[O(arrows), I(-4)]);
     assert!(r.w.get(arrows).is_none(), "0066a95a: a clamped size of 0 destroys it");
 }
 
@@ -1094,7 +1159,11 @@ fn on_item_added_0x006a2ee0_tells_only_a_party_member() {
     );
     // CreateItemOnObject (212) into the backpack.
     let told = |r: &mut Rig, to: u32| {
-        r.call(to, 212, &[resource("sword"), O(to), I(1), text(""), I(0), I(1)]);
+        r.call(
+            to,
+            CREATE_ITEM_ON_OBJECT,
+            &[resource("sword"), O(to), I(1), text(""), I(0), I(1)],
+        );
         events(&mut r.w).into_iter().filter(|e| e.1 == INVENTORY_ADDED).count()
     };
     assert!(told(&mut r, hero) > 0, "a party member is told");
@@ -1180,12 +1249,12 @@ fn remove_items_by_tag_0x006b3410_returns_only_the_equipment_move_when_the_backp
     let packed = r.item(SWORD);
     assert!(r.unequip(c, packed), "into the backpack");
     assert_eq!(r.slot(c, 0), Some(worn));
-    assert_eq!(r.call(c, 379, &[O(c), S("i".into()), I(1)]), []);
+    assert_eq!(r.call(c, REMOVE_ITEMS_BY_TAG, &[O(c), S("i".into()), I(1)]), []);
     assert!(r.w.get(packed).is_none(), "enough in the backpack: destroyed");
     assert!(r.w.get(worn).is_some());
     let packed = r.item(SWORD);
     assert!(r.unequip(c, packed));
-    assert_eq!(r.call(c, 379, &[O(c), S("i".into()), I(2)]), []);
+    assert_eq!(r.call(c, REMOVE_ITEMS_BY_TAG, &[O(c), S("i".into()), I(2)]), []);
     assert!(r.w.backpack(c).is_empty(), "taken out of the backpack");
     assert!(r.w.get(packed).is_some(), "and destroyed by no one");
     assert!(r.w.get(worn).is_none(), "the equipment's move is destroyed");
@@ -1214,7 +1283,6 @@ fn position_to_location_0x00797420_truncates_toward_zero() {
 /// bIgnorePlotItems or without, while a plot item is listed unless the flag is set.
 #[test]
 fn get_items_in_inventory_0x00672410_never_lists_copper() {
-    const GET_ITEMS_IN_INVENTORY: u16 = 180;
     const COPPER: i32 = 17;
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, [0.0; 3]);

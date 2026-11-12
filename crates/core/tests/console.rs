@@ -3,12 +3,18 @@
 mod common;
 
 use paragon_core::Value;
+use paragon_core::script_commands::DEBUG_CONSOLE_COMMAND;
 use std::sync::Arc;
 
 fn run(line: &str) -> (String, Vec<u32>) {
     let (mut world, _) = common::world();
     let hero = world.hero();
-    let stack = common::call(&mut world, hero, 704, &[Value::String(Arc::from(line))]);
+    let stack = common::call(
+        &mut world,
+        hero,
+        DEBUG_CONSOLE_COMMAND,
+        &[Value::String(Arc::from(line))],
+    );
     let Some(Value::String(answer)) = stack.first() else {
         panic!("no answer: {stack:?}");
     };

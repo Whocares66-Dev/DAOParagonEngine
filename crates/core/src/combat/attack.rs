@@ -10,6 +10,9 @@
 
 use crate::combat::ability::Flight;
 use crate::effects::{EFFECT, EffectData};
+use crate::vm::commands::{
+    GET_ATTACK_IMPACT_DAMAGE_EFFECT, SET_AIM_LOOP_DURATION, SET_ATTACK_DURATION, SET_ATTACK_RESULT,
+};
 use crate::vm::events::{EventData, Queued};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
@@ -1664,7 +1667,7 @@ impl Functions<'_> {
     /// An attack function by its number (one `arity` lists).
     pub(crate) fn attack_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         match command {
-            691 => {
+            SET_ATTACK_RESULT => {
                 // SetAttackResult (`ScriptCommand::SETATTACKRESULT` 0x0065DE40, read 2026-11-06): only for a creature with a
                 // current command whose object 0 is not -1 (any command, finished or not); per hand the result and that
                 // target; for a result other than a miss with an effect of a type (+0x24) not 0, the hand's effect is the
@@ -1703,19 +1706,19 @@ impl Functions<'_> {
                     }
                 }
             }
-            353 | 394 => {
+            SET_ATTACK_DURATION | SET_AIM_LOOP_DURATION => {
                 // SetAttackDuration, SetAimLoopDuration: seconds for the swing the host plays.
                 let object = m.pop_object()?;
                 let seconds = m.pop_float()?;
                 if let Some(o) = self.world.get_mut(object) {
-                    if command == 353 {
+                    if command == SET_ATTACK_DURATION {
                         o.creature.attack.duration = Some(seconds);
                     } else {
                         o.creature.attack.aim_loop = Some(seconds);
                     }
                 }
             }
-            695 => {
+            GET_ATTACK_IMPACT_DAMAGE_EFFECT => {
                 // GetAttackImpactDamageEffect (0x0065E180): the kept effect of that id, else an
                 // empty one. It is taken, not copied: the store's getter (0x007C3770, finding it by `CCCombatData::FindImpactEffect` 0x007C36E0 on the effect's id) removes the effect
                 // from its list (std::remove and erase, 0x004E9640) and the command deletes it after the
@@ -1744,14 +1747,15 @@ impl Functions<'_> {
 /// The arguments the attack functions take (script.ldf).
 pub(crate) fn arity(command: u16) -> Option<u8> {
     Some(match command {
-        691 => 5,             // SetAttackResult
-        353 | 394 | 695 => 2, // SetAttackDuration, SetAimLoopDuration, GetAttackImpactDamageEffect
+        SET_ATTACK_RESULT => 5, // SetAttackResult
+        SET_ATTACK_DURATION | SET_AIM_LOOP_DURATION | GET_ATTACK_IMPACT_DAMAGE_EFFECT => 2, // SetAttackDuration, SetAimLoopDuration, GetAttackImpactDamageEffect
         _ => return None,
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::vm::commands::{EFFECT_IMPACT, GET_ATTACK_IMPACT_DAMAGE_EFFECT, SET_ATTACK_DURATION, SET_ATTACK_RESULT};
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -1793,7 +1797,10 @@ mod tests {
             Op::Const(Value::Int(0)),
             Op::Const(Value::Object(OBJECT_INVALID)),
             Op::Const(Value::Float(damage)),
-            Op::Action { command: 834, args: 5 },
+            Op::Action {
+                command: EFFECT_IMPACT,
+                args: 5,
+            },
         ]
     }
 
@@ -1822,10 +1829,16 @@ mod tests {
         ops.extend(impact(5.0));
         ops.push(Op::Const(Value::Int(result1)));
         ops.push(Op::Const(Value::Object(attacker)));
-        ops.push(Op::Action { command: 691, args: 5 });
+        ops.push(Op::Action {
+            command: SET_ATTACK_RESULT,
+            args: 5,
+        });
         ops.push(Op::Const(Value::Float(1.25)));
         ops.push(Op::Const(Value::Object(attacker)));
-        ops.push(Op::Action { command: 353, args: 2 });
+        ops.push(Op::Action {
+            command: SET_ATTACK_DURATION,
+            args: 2,
+        });
         ops.push(Op::Retn);
         let scripts = Table(HashMap::from([(
             "attacker_core".to_owned(),
@@ -2185,7 +2198,7 @@ mod tests {
         let stack = crate::combat::tests::call(
             &mut world,
             attacker,
-            695,
+            GET_ATTACK_IMPACT_DAMAGE_EFFECT,
             &[Value::Object(attacker), Value::Int(kept_id)],
         );
         let Value::Engine(Engine { kind: EFFECT, id }) = stack[0] else {
@@ -2199,7 +2212,7 @@ mod tests {
         let again = crate::combat::tests::call(
             &mut world,
             attacker,
-            695,
+            GET_ATTACK_IMPACT_DAMAGE_EFFECT,
             &[Value::Object(attacker), Value::Int(kept_id)],
         );
         let Value::Engine(Engine { id, .. }) = again[0] else {
@@ -2210,7 +2223,7 @@ mod tests {
         let stack = crate::combat::tests::call(
             &mut world,
             attacker,
-            695,
+            GET_ATTACK_IMPACT_DAMAGE_EFFECT,
             &[Value::Object(attacker), Value::Int(kept_id + 100)],
         );
         let Value::Engine(Engine { id, .. }) = stack[0] else {

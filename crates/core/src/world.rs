@@ -3185,6 +3185,7 @@ impl Object {
 #[cfg(test)]
 mod clock_tests {
     use super::*;
+    use crate::vm::commands::IS_HERO;
     use crate::vm::events::Queued;
 
     /// #52: IsHero (500) answers the creature's CharType == 1 (0x00660A20): the world's hero has it from its make, a
@@ -3204,7 +3205,7 @@ mod clock_tests {
         w.get_mut(star).unwrap().state.insert(CHAR_TYPE, 1);
         w.get_mut(odd).unwrap().state.insert(CHAR_TYPE, 2);
         w.get_mut(chest).unwrap().state.insert(CHAR_TYPE, 1);
-        let is_hero = |w: &mut World, o: u32| call(w, hero, 500, &[O(o)]);
+        let is_hero = |w: &mut World, o: u32| call(w, hero, IS_HERO, &[O(o)]);
         assert_eq!(is_hero(&mut w, hero), [I(1)]);
         assert_eq!(is_hero(&mut w, star), [I(1)]);
         assert_eq!(is_hero(&mut w, other), [I(0)]);

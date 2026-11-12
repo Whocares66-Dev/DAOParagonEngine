@@ -1,5 +1,9 @@
 //! Sound and music: the sounds the scripts ask the host for, kept on their objects, and the music's volume.
 
+use crate::vm::commands::{
+    ACTIVATE_SOUND_BY_TAG, PLAY_SOUND, PLAY_SOUND_OBJECT, PLAY_SOUND_SET, SET_MUSIC_INTENSITY,
+    SET_MUSIC_VOLUME_STATE_BY_TAG, STOP_SOUND, STOP_SOUND_OBJECT,
+};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::world::ObjectType;
@@ -61,7 +65,16 @@ pub const MUSIC_VOLUME_TRIGGER: &str = "music_volume_trigger";
 pub const MUSIC_VOLUME_STATE: &str = "music_volume_state";
 
 /// The sound functions `sound_function` answers.
-pub(super) const SOUNDS: &[u16] = &[477, 478, 480, 481, 486, 487, 488, 479];
+pub(super) const SOUNDS: &[u16] = &[
+    PLAY_SOUND,
+    STOP_SOUND,
+    PLAY_SOUND_OBJECT,
+    STOP_SOUND_OBJECT,
+    SET_MUSIC_INTENSITY,
+    ACTIVATE_SOUND_BY_TAG,
+    SET_MUSIC_VOLUME_STATE_BY_TAG,
+    PLAY_SOUND_SET,
+];
 
 impl Functions<'_> {
     /// A sound function (DAOLib dev/script_commands/sounds.md): what it changes kept on the
@@ -70,7 +83,7 @@ impl Functions<'_> {
     pub(super) fn sound_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let mut queue = Vec::new();
         match command {
-            477 => {
+            PLAY_SOUND => {
                 // PlaySound: at the object's position now; nothing for no object, an area, the
                 // module or the party (not CCObjects), or an empty name.
                 let o = m.pop_object()?;
@@ -88,16 +101,16 @@ impl Functions<'_> {
                     });
                 }
             }
-            478 => {
+            STOP_SOUND => {
                 let event = m.pop_string()?.to_string();
                 queue.push(SoundRequest::Stop { event });
             }
-            480 | 481 => {
+            PLAY_SOUND_OBJECT | STOP_SOUND_OBJECT => {
                 // PlaySoundObject (0x0065BD40, ForScript_PlaySoundObject 0x007C20F0), StopSoundObject (0x0065BD90, ForScript_StopSoundObject 0x007C1FF0; both act on the object's event instance only where it has one, the host's): a sound object's
                 // playing flag, its Active left as it is (so not saved as on; and an Active sound
                 // stopped this way the sound object's tick may start again: the host's).
                 let o = m.pop_object()?;
-                let play = command == 480;
+                let play = command == PLAY_SOUND_OBJECT;
                 if let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Sound) {
                     x.state.insert(SOUND_PLAYING, play.into());
                     queue.push(if play {
@@ -107,11 +120,11 @@ impl Functions<'_> {
                     });
                 }
             }
-            486 => {
+            SET_MUSIC_INTENSITY => {
                 let intensity = m.pop_int()?;
                 queue.push(SoundRequest::MusicIntensity(intensity as f32));
             }
-            487 => {
+            ACTIVATE_SOUND_BY_TAG => {
                 // ActivateSoundByTag (0x0065D0C0 over 0x007C2190): each sound object of the tag in
                 // the controlled creature's area given Active, any non-zero as 1, and played or
                 // stopped where that changes it; the same value again restarts nothing. Sound
@@ -128,7 +141,7 @@ impl Functions<'_> {
                     queue.push(SoundRequest::ActivateObject { object: id, active });
                 }
             }
-            488 => {
+            SET_MUSIC_VOLUME_STATE_BY_TAG => {
                 // SetMusicVolumeStateByTag (0x0065D1B0 over 0x00799350): each music-volume
                 // trigger of the tag in the controlled creature's area given the state, unchecked.
                 let tag = m.pop_string()?;

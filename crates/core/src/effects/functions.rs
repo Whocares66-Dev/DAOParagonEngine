@@ -5,6 +5,20 @@ use super::{
     TYPE_IMPACT, TYPE_MODIFY_PROPERTY, TYPE_VISUAL_EFFECT, creator_of, effects_flags, put,
 };
 use super::{DURATION_PERMANENT, DURATION_TEMPORARY};
+use crate::vm::commands::{
+    APPLY_EFFECT_MODIFY_PROPERTY, APPLY_EFFECT_VISUAL_EFFECT, EFFECT as EFFECT_COMMAND, EFFECT_AREA_OF_EFFECT,
+    EFFECT_DAMAGE, EFFECT_IMPACT, EFFECT_MODIFY_PROPERTY, EFFECT_MODIFY_PROPERTY_HOSTILE,
+    ENGINE_APPLY_EFFECT_AT_LOCATION, ENGINE_APPLY_EFFECT_ON_OBJECT, ENGINE_APPLY_EFFECT_ON_PARTY,
+    FIRE_HOMING_PROJECTILE, FIRE_PROJECTILE, GET_CURRENT_EFFECT, GET_EFFECT_ABILITY_ID, GET_EFFECT_ANIMATION,
+    GET_EFFECT_CREATOR, GET_EFFECT_DURATION_TYPE, GET_EFFECT_FLAGS, GET_EFFECT_FLOAT, GET_EFFECT_ID,
+    GET_EFFECT_INTEGER, GET_EFFECT_OBJECT, GET_EFFECT_STRING, GET_EFFECT_TYPE, GET_EFFECTS, GET_EFFECTS_BY_CREATOR,
+    GET_EFFECTS_FLAGS, GET_HAS_EFFECTS, GET_LOCAL_EFFECT, HAS_DEATH_EFFECT, IS_EFFECT_VALID, REMOVE_ALL_EFFECTS,
+    REMOVE_EFFECT, REMOVE_EFFECT_MODIFY_PROPERTY, REMOVE_EFFECTS_BY_CREATOR, REMOVE_EFFECTS_BY_PARAMETERS,
+    SET_EFFECT_ABILITY_ID, SET_EFFECT_ANIMATION, SET_EFFECT_CREATOR, SET_EFFECT_ENGINE_FLOAT,
+    SET_EFFECT_ENGINE_INTEGER, SET_EFFECT_ENGINE_OBJECT, SET_EFFECT_ENGINE_VECTOR, SET_EFFECT_FLAGS, SET_EFFECT_FLOAT,
+    SET_EFFECT_INTEGER, SET_EFFECT_OBJECT, SET_EFFECT_STRING, SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+    SET_IS_CURRENT_EFFECT_VALID, SET_LOCAL_EFFECT, SET_PROJECTILE_IMPACT_EVENT, SIGNAL_DAMAGE,
+};
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
@@ -85,7 +99,7 @@ impl Functions<'_> {
     pub(crate) fn effect_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         match command {
             // Effect 0x0065C460: handler (DAOLib dev/script_commands)
-            19 => {
+            EFFECT_COMMAND => {
                 let kind = m.pop_int()?;
                 // The creator is the caller's id only where it is a game object, an area of effect's replaced by its own
                 // creator (SetCreatorFromObjectId 0x0079F410, reached at 0x0065C510, the caller's lookup at 0x0065C519); else it stays -1.
@@ -97,7 +111,14 @@ impl Functions<'_> {
                 let v = self.keep_effect(e);
                 m.push(v);
             }
-            595 | 604 | 612 | 608 | 620 | 605 | 607 | 614 => {
+            IS_EFFECT_VALID
+            | GET_EFFECT_TYPE
+            | GET_EFFECT_CREATOR
+            | GET_EFFECT_DURATION_TYPE
+            | GET_EFFECT_ABILITY_ID
+            | GET_EFFECT_FLAGS
+            | GET_EFFECT_ANIMATION
+            | GET_EFFECT_ID => {
                 // IsEffectValid (0x0065D290): a type and not marked invalid. The getters read the
                 // copy's fields (effect_access.md). An empty effect variable is the null handle (RSADD
                 // pushes null, effect_access.md "The factory returns null"): IsEffectValid answers 0 and the
@@ -105,28 +126,28 @@ impl Functions<'_> {
                 // effect from Effect() answers 0.
                 let Some(e) = self.pop_effect_or_null(m)? else {
                     m.push(match command {
-                        595 => Value::Int(0),
-                        612 => Value::Object(OBJECT_INVALID),
+                        IS_EFFECT_VALID => Value::Int(0),
+                        GET_EFFECT_CREATOR => Value::Object(OBJECT_INVALID),
                         _ => Value::Int(-1),
                     });
                     return Ok(());
                 };
                 m.push(match command {
-                    595 => Value::Int((e.kind != 0 && !e.invalid).into()),
-                    604 => Value::Int(e.kind),
-                    612 => Value::Object(e.creator),
-                    608 => Value::Int(e.duration_type),
-                    620 => Value::Int(e.ability),
-                    605 => Value::Int(e.flags),
-                    607 => Value::Int(e.animation),
+                    IS_EFFECT_VALID => Value::Int((e.kind != 0 && !e.invalid).into()),
+                    GET_EFFECT_TYPE => Value::Int(e.kind),
+                    GET_EFFECT_CREATOR => Value::Object(e.creator),
+                    GET_EFFECT_DURATION_TYPE => Value::Int(e.duration_type),
+                    GET_EFFECT_ABILITY_ID => Value::Int(e.ability),
+                    GET_EFFECT_FLAGS => Value::Int(e.flags),
+                    GET_EFFECT_ANIMATION => Value::Int(e.animation),
                     _ => Value::Int(e.id),
                 });
             }
-            613 | 621 | 609 | 611 => {
+            SET_EFFECT_CREATOR | SET_EFFECT_ABILITY_ID | SET_EFFECT_FLAGS | SET_EFFECT_ANIMATION => {
                 // The setters (0x0065C360): on a null effect the value is popped, nothing written and the null pushed
                 // back (effect_access.md, SetEffectCreator).
                 let e = self.pop_effect_or_null(m)?;
-                let value = if command == 613 {
+                let value = if command == SET_EFFECT_CREATOR {
                     Value::Object(m.pop_object()?)
                 } else {
                     Value::Int(m.pop_int()?)
@@ -146,29 +167,35 @@ impl Functions<'_> {
                 m.push(v);
             }
             // GetEffectInteger 0x00651270: handler (DAOLib dev/script_commands)
-            683 | 685 | 687 | 689 => {
+            GET_EFFECT_INTEGER | GET_EFFECT_FLOAT | GET_EFFECT_OBJECT | GET_EFFECT_STRING => {
                 // GetEffectInteger, Float, Object, String: a null effect gives -1, -1.0, OBJECT_INVALID and the empty
                 // string (effect_access.md).
                 let e = self.pop_effect_or_null(m)?;
                 let i = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
                 let Some(e) = e else {
                     m.push(match command {
-                        683 => Value::Int(-1),
-                        685 => Value::Float(-1.0),
-                        687 => Value::Object(OBJECT_INVALID),
+                        GET_EFFECT_INTEGER => Value::Int(-1),
+                        GET_EFFECT_FLOAT => Value::Float(-1.0),
+                        GET_EFFECT_OBJECT => Value::Object(OBJECT_INVALID),
                         _ => Value::String("".into()),
                     });
                     return Ok(());
                 };
                 m.push(match command {
-                    683 => Value::Int(e.ints.get(i).copied().unwrap_or(0)),
-                    685 => Value::Float(e.floats.get(i).copied().unwrap_or(0.0)),
-                    687 => Value::Object(e.objects.get(i).copied().unwrap_or(OBJECT_INVALID)),
+                    GET_EFFECT_INTEGER => Value::Int(e.ints.get(i).copied().unwrap_or(0)),
+                    GET_EFFECT_FLOAT => Value::Float(e.floats.get(i).copied().unwrap_or(0.0)),
+                    GET_EFFECT_OBJECT => Value::Object(e.objects.get(i).copied().unwrap_or(OBJECT_INVALID)),
                     _ => Value::String(e.strings.get(i).cloned().unwrap_or_default().into()),
                 });
             }
             // SetEffectInteger 0x00651430, SetEffectEngineInteger 0x00660650: handler (DAOLib dev/script_commands)
-            684 | 686 | 688 | 690 | 655 | 761 | 762 => {
+            SET_EFFECT_INTEGER
+            | SET_EFFECT_FLOAT
+            | SET_EFFECT_OBJECT
+            | SET_EFFECT_STRING
+            | SET_EFFECT_ENGINE_INTEGER
+            | SET_EFFECT_ENGINE_FLOAT
+            | SET_EFFECT_ENGINE_OBJECT => {
                 // SetEffectInteger, Float, Object, String on the script's arguments;
                 // SetEffectEngineInteger, Float, Object on the engine's, apart (effect+0x54,
                 // effect_access.md). The list grows to the index; -1 empties it ([`put_at`]).
@@ -194,7 +221,7 @@ impl Functions<'_> {
                 let v = self.keep_effect(e);
                 m.push(v);
             }
-            727 => {
+            SET_EFFECT_ENGINE_VECTOR => {
                 // SetEffectEngineVector: the engine's vector list (effect_access.md).
                 let e = self.pop_effect_or_null(m)?;
                 let i = m.pop_int()?;
@@ -207,7 +234,7 @@ impl Functions<'_> {
                 let v = self.keep_effect(e);
                 m.push(v);
             }
-            597 => {
+            ENGINE_APPLY_EFFECT_ON_OBJECT => {
                 let duration_type = m.pop_int()?;
                 let e = self.pop_effect_or_null(m)?;
                 let target = m.pop_object()?;
@@ -240,7 +267,7 @@ impl Functions<'_> {
                 prepare(&mut e, duration_type, duration, creator, ability);
                 self.apply_effect_on_object(target, e); // CALL 0x007A1A20 at 0x0065CB5C
             }
-            596 => {
+            ENGINE_APPLY_EFFECT_AT_LOCATION => {
                 // Engine_ApplyEffectAtLocation (0x0065C830, effect_access.md): on the location's
                 // area, the effect prepared, its vector 0 the position and 1 the orientation. The
                 // creator none makes the area the creator; any other must be the area or an object
@@ -273,7 +300,7 @@ impl Functions<'_> {
                 e.vectors = vec![l.position, l.vector()];
                 self.hold_effect(l.area, e);
             }
-            598 => {
+            REMOVE_EFFECT => {
                 // RemoveEffect (ScriptCommand::REMOVEEFFECT 0x00674590): a null effect does nothing, and one whose own
                 // duration type (+0x28) is 5 or 6, innate or death, is never removed (both skip to the free); else
                 // what matches its id (+0x20) goes, through the holder's 0x007A0C90 with its flag 0 (pushed at
@@ -290,7 +317,7 @@ impl Functions<'_> {
                     self.remove_effects_where(target, |held| held.id == id);
                 }
             }
-            593 => {
+            REMOVE_EFFECTS_BY_PARAMETERS => {
                 // RemoveEffectsByParameters (0x00673940, effect_access.md): by type unless 0, by
                 // ability where above 0, by creator unless none; on any holder, an area too.
                 let target = m.pop_object()?;
@@ -304,7 +331,7 @@ impl Functions<'_> {
                         && (creator == CREATOR_ANY || e.creator == creator)
                 });
             }
-            594 => {
+            REMOVE_ALL_EFFECTS => {
                 // RemoveAllEffects (0x00673AB0, effect_access.md; `EffectMatcher::AbilityIsInjury` 0x00651850 is an ability above 500000 and below 0x7A184, `IgnoreDeathIs` 0x00651830 the effect's IgnoreDeath against the asked value): bIgnoreInjuries leaves the
                 // injuries (abilities 500001 to 500099, `EffectMatcher::AbilityIsInjury` 0x00651850: above 500000 and below
                 // 0x7A184); bDeath takes only the types whose
@@ -321,7 +348,7 @@ impl Functions<'_> {
                     !(ignore_injuries && (500_001..=500_099).contains(&e.ability)) && !(death && ignores_death(e.kind))
                 });
             }
-            139 => {
+            REMOVE_EFFECTS_BY_CREATOR => {
                 // RemoveEffectsByCreator (0x00674690, effect_access.md): the creator's effects, of
                 // the ability unless 0 (a negative one is a filter too), on the objects of the
                 // creator's area alone: not the area's own, nor any elsewhere. A creator in no area
@@ -351,7 +378,7 @@ impl Functions<'_> {
                     self.remove_effects_where(id, |e| e.creator == creator && (ability == 0 || e.ability == ability));
                 }
             }
-            712 => {
+            GET_EFFECTS => {
                 let object = m.pop_object()?;
                 let kind = m.pop_int()?;
                 let ability = m.pop_int()?;
@@ -382,7 +409,7 @@ impl Functions<'_> {
                 let handles = found.into_iter().map(|e| self.keep_effect(e)).collect();
                 m.push(Value::Array(0x53, handles));
             }
-            177 => {
+            GET_HAS_EFFECTS => {
                 // GetHasEffects (0x00673D70, effect_access.md): valid effects alone; type 0 any;
                 // ability -1 or 0 any (so an effect of ability 0 cannot be asked for alone).
                 let object = m.pop_object()?;
@@ -397,7 +424,7 @@ impl Functions<'_> {
                 });
                 m.push(Value::Int(any.into()));
             }
-            713 => {
+            GET_EFFECTS_BY_CREATOR => {
                 // GetEffectsByCreator (COMMAND_GETEFFECTSBYCREATOR 0x00673FB0): pops the creator, nAbilityID and, with
                 // three arguments, nType (0 any). The effects of every object in the creator's area (an area as
                 // creator: itself) and then the area's own, each holder's list in order, collected by
@@ -430,7 +457,7 @@ impl Functions<'_> {
                 let handles = found.into_iter().map(|e| self.keep_effect(e)).collect();
                 m.push(Value::Array(0x53, handles));
             }
-            326 => {
+            HAS_DEATH_EFFECT => {
                 // HasDeathEffect (0x00668A20, case 0x00668B85; DAOLib
                 // dev/script_commands/stats.md): a creature holding a death effect (duration type
                 // 6) still valid; dead by health alone, or anything not a creature, FALSE.
@@ -446,14 +473,14 @@ impl Functions<'_> {
                 });
                 m.push(Value::Int(dying.into()));
             }
-            192 => {
+            GET_EFFECTS_FLAGS => {
                 // GetEffectsFlags (0x00668A20, effect_access.md): the flags of its valid effects
                 // together with a creature's base flags (0x006A9000, apr_base's DefaultEffectFlags, 0x00748434); 0 for an
                 // area or the module.
                 let object = m.pop_object()?;
                 m.push(Value::Int(effects_flags(self.world, self.data, object)));
             }
-            635 => {
+            APPLY_EFFECT_VISUAL_EFFECT => {
                 // ApplyEffectVisualEffect (0x0065D300, effect_access.md): a visual effect (type
                 // 4) made and put on any object (not an area or the module): the row in int 0,
                 // the duration type as its low byte, no Prepare. Its native start: the row also in
@@ -484,7 +511,7 @@ impl Functions<'_> {
                 self.hold_effect(target, e);
             }
             // GetLocalEffect 0x00657670: handler (DAOLib dev/script_commands)
-            90 => {
+            GET_LOCAL_EFFECT => {
                 // GetLocalEffect (`ScriptBackend::ForScript_GetLocalEffect` 0x00703210).
                 let object = m.pop_object()?;
                 let name = m.pop_string()?;
@@ -498,7 +525,7 @@ impl Functions<'_> {
                 m.push(v);
             }
             // SetLocalEffect 0x00657800: handler (DAOLib dev/script_commands)
-            91 => {
+            SET_LOCAL_EFFECT => {
                 // SetLocalEffect (`ScriptBackend::ForScript_SetLocalEffect` 0x007040C0).
                 let object = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
@@ -510,7 +537,7 @@ impl Functions<'_> {
                 }
             }
             // GetCurrentEffect 0x006604D0: handler (DAOLib dev/script_commands)
-            681 => {
+            GET_CURRENT_EFFECT => {
                 // GetCurrentEffect: the running APPLY_EFFECT or REMOVE_EFFECT event's effect 0;
                 // with no event, or in any other, the null effect (the `edi = 0` default pushed through structure 3;
                 // effect_access.md), which GetEffectType reads as -1 and IsEffectValid as 0.
@@ -521,7 +548,7 @@ impl Functions<'_> {
                 m.push(v);
             }
             // SetIsCurrentEffectValid 0x00660580: handler (DAOLib dev/script_commands)
-            682 => {
+            SET_IS_CURRENT_EFFECT_VALID => {
                 // SetIsCurrentEffectValid: in an APPLY_EFFECT or REMOVE_EFFECT event alone, read
                 // by the code that raised it once the event is done (`Running`). The exe writes
                 // the effect's own invalid word, so GetCurrentEffect's copy reads it after.
@@ -535,7 +562,7 @@ impl Functions<'_> {
                 }
             }
             // EffectDamage 0x00662870: handler (DAOLib dev/script_commands)
-            833 => {
+            EFFECT_DAMAGE => {
                 // EffectDamage: the amount in float 0, the damage type, flags and impact effect in
                 // ints 0 to 2 (effect_damage_h reads them so; the exe sets them so).
                 let amount = m.pop_float()?;
@@ -548,7 +575,7 @@ impl Functions<'_> {
                 let v = self.keep_effect(e);
                 m.push(v);
             }
-            834 => {
+            EFFECT_IMPACT => {
                 // EffectImpact (0x00662A00, effect_access.md): the damage in float 0, the weapon
                 // (unchecked) in object 0, the impact effect, ability and damage type in ints 0 to
                 // 2 (combat_h reads them so); its creator OBJECT_SELF where that is an object.
@@ -565,12 +592,12 @@ impl Functions<'_> {
                 let v = self.keep_effect(e);
                 m.push(v);
             }
-            835 | 847 => {
+            EFFECT_MODIFY_PROPERTY | EFFECT_MODIFY_PROPERTY_HOSTILE => {
                 // EffectModifyProperty, and its hostile twin (EFFECT_TYPE_DECREASE_PROPERTY):
                 // property i in int i, its change in float i; the second and third pairs only
                 // while their property is above 0 (0x00662BB0, effect_access.md); its creator
                 // OBJECT_SELF where that is an object.
-                let kind = if command == 847 {
+                let kind = if command == EFFECT_MODIFY_PROPERTY_HOSTILE {
                     TYPE_DECREASE_PROPERTY
                 } else {
                     TYPE_MODIFY_PROPERTY
@@ -591,7 +618,7 @@ impl Functions<'_> {
                 m.push(v);
             }
             // EffectAreaOfEffect 0x00662610: handler (DAOLib dev/script_commands)
-            634 => {
+            EFFECT_AREA_OF_EFFECT => {
                 // EffectAreaOfEffect (effect_access.md): its id in int 0, its script in string 0 with the
                 // first ".ncs" REMOVED (0x00662765 calls the replace 0x004C2FC0 on the script with the pattern
                 // 0x00B00A38 ".ncs" first, its length taken for the cut, and 0x00ADEF14, "", second), its visual
@@ -612,18 +639,22 @@ impl Functions<'_> {
                 let v = self.keep_effect(e);
                 m.push(v);
             }
-            854 | 855 => {
+            APPLY_EFFECT_MODIFY_PROPERTY | REMOVE_EFFECT_MODIFY_PROPERTY => {
                 // On OBJECT_SELF, the creature whose effect script runs, not the effect's target;
                 // any other effect, or an OBJECT_SELF not a creature, is ignored (0x0066B3C0,
                 // effect_access.md). Validity is not checked; twice applied is twice added.
                 let e = self.pop_effect(m)?;
                 let creature = self.world.get(m.caller).is_some_and(|o| o.kind == ObjectType::Creature);
                 if creature && (e.kind == TYPE_MODIFY_PROPERTY || e.kind == TYPE_DECREASE_PROPERTY) {
-                    let sign = if command == 855 { -1.0 } else { 1.0 };
+                    let sign = if command == REMOVE_EFFECT_MODIFY_PROPERTY {
+                        -1.0
+                    } else {
+                        1.0
+                    };
                     self.modify_properties(m.caller, &e, sign);
                 }
             }
-            148 => {
+            ENGINE_APPLY_EFFECT_ON_PARTY => {
                 // Engine_ApplyEffectOnParty (0x00672200, effect_access.md): prepared once, then a
                 // copy (one id for all) to each member of the active party, the creator left out
                 // if asked; the pool outside the party gets none. No dead or area test.
@@ -640,7 +671,7 @@ impl Functions<'_> {
                     }
                 }
             }
-            359 => {
+            SIGNAL_DAMAGE => {
                 // SignalDamage (oDamager, oTarget), 0x00662310: popped in that order, both creatures (`GetCreatureById`,
                 // 0x0066235B-0x0066236D) or nothing; the rest of its gates (the target in the party, the damager hostile,
                 // the one on screen and the other not) and the off-screen arrow are the host's floaty layer's
@@ -659,7 +690,7 @@ impl Functions<'_> {
                         .push(crate::interface::FloatyRequest::Damage { damager, target });
                 }
             }
-            371 => {
+            SET_PROJECTILE_IMPACT_EVENT => {
                 // SetProjectileImpactEvent (0x00661E50, DAOLib dev/script_commands/objects.md): a
                 // copy of the event kept on the projectile for its impact (land_projectiles), a
                 // second call's in the first's place; nothing for anything not a projectile.
@@ -669,7 +700,7 @@ impl Functions<'_> {
                     p.impact = Some(e);
                 }
             }
-            370 => {
+            FIRE_HOMING_PROJECTILE => {
                 // FireHomingProjectile (0x00661C70's case 0x172): no wide angle, the target point
                 // (0, 0, 0) and the target object as given, not checked.
                 let kind = m.pop_int()?;
@@ -680,7 +711,7 @@ impl Functions<'_> {
                 let id = self.fire_projectile(kind, source, [0.0; 3], target, crust, false, event_target);
                 m.push(Value::Object(id));
             }
-            193 => {
+            FIRE_PROJECTILE => {
                 // FireProjectile (0x00661C70's case 0xC1): the target object none.
                 let kind = m.pop_int()?;
                 let source = m.pop_vector()?;
@@ -691,7 +722,7 @@ impl Functions<'_> {
                 let id = self.fire_projectile(kind, source, point, OBJECT_INVALID, crust, wide_angle, event_target);
                 m.push(Value::Object(id));
             }
-            845 => {
+            SET_INDIVIDUAL_IMPACT_AOE_EVENT => {
                 // SetIndividualImpactAOEEvent (0x0065C580, DAOLib dev/script_commands/aoe.md):
                 // EVENT_TYPE_SPELLSCRIPT_INDIVIDUAL_IMPACT (1066), creator OBJECT_SELF, int 0 the
                 // ability, objects 0 and 1 the caster and target and 2 the location's area,
@@ -741,24 +772,54 @@ impl Functions<'_> {
 
 pub(crate) fn arity(command: u16) -> Option<u8> {
     Some(match command {
-        19 | 595 | 604 | 612 | 608 | 620 | 605 | 607 | 614 | 682 => 1,
-        613 | 621 | 609 | 611 | 683 | 685 | 687 | 689 | 598 | 139 | 90 => 2,
-        192 => 1, // GetEffectsFlags
-        684 | 686 | 688 | 690 | 655 | 761 | 762 | 727 | 177 | 713 | 91 | 594 => 3,
-        593 => 4,
-        597 | 596 | 635 | 712 => 6,
-        326 => 2,
-        681 => 0,
-        833 => 4,       // EffectDamage
-        634 => 3,       // EffectAreaOfEffect
-        835 | 847 => 6, // EffectModifyProperty, EffectModifyPropertyHostile
-        834 => 5,       // EffectImpact
-        854 | 855 => 1, // ApplyEffectModifyProperty, RemoveEffectModifyProperty
-        148 => 6,       // Engine_ApplyEffectOnParty
-        359 | 371 => 2, // SignalDamage, SetProjectileImpactEvent
-        370 => 5,       // FireHomingProjectile
-        193 => 6,       // FireProjectile
-        845 => 5,       // SetIndividualImpactAOEEvent
+        EFFECT_COMMAND
+        | IS_EFFECT_VALID
+        | GET_EFFECT_TYPE
+        | GET_EFFECT_CREATOR
+        | GET_EFFECT_DURATION_TYPE
+        | GET_EFFECT_ABILITY_ID
+        | GET_EFFECT_FLAGS
+        | GET_EFFECT_ANIMATION
+        | GET_EFFECT_ID
+        | SET_IS_CURRENT_EFFECT_VALID => 1,
+        SET_EFFECT_CREATOR
+        | SET_EFFECT_ABILITY_ID
+        | SET_EFFECT_FLAGS
+        | SET_EFFECT_ANIMATION
+        | GET_EFFECT_INTEGER
+        | GET_EFFECT_FLOAT
+        | GET_EFFECT_OBJECT
+        | GET_EFFECT_STRING
+        | REMOVE_EFFECT
+        | REMOVE_EFFECTS_BY_CREATOR
+        | GET_LOCAL_EFFECT => 2,
+        GET_EFFECTS_FLAGS => 1, // GetEffectsFlags
+        SET_EFFECT_INTEGER
+        | SET_EFFECT_FLOAT
+        | SET_EFFECT_OBJECT
+        | SET_EFFECT_STRING
+        | SET_EFFECT_ENGINE_INTEGER
+        | SET_EFFECT_ENGINE_FLOAT
+        | SET_EFFECT_ENGINE_OBJECT
+        | SET_EFFECT_ENGINE_VECTOR
+        | GET_HAS_EFFECTS
+        | GET_EFFECTS_BY_CREATOR
+        | SET_LOCAL_EFFECT
+        | REMOVE_ALL_EFFECTS => 3,
+        REMOVE_EFFECTS_BY_PARAMETERS => 4,
+        ENGINE_APPLY_EFFECT_ON_OBJECT | ENGINE_APPLY_EFFECT_AT_LOCATION | APPLY_EFFECT_VISUAL_EFFECT | GET_EFFECTS => 6,
+        HAS_DEATH_EFFECT => 2,
+        GET_CURRENT_EFFECT => 0,
+        EFFECT_DAMAGE => 4,                                                // EffectDamage
+        EFFECT_AREA_OF_EFFECT => 3,                                        // EffectAreaOfEffect
+        EFFECT_MODIFY_PROPERTY | EFFECT_MODIFY_PROPERTY_HOSTILE => 6, // EffectModifyProperty, EffectModifyPropertyHostile
+        EFFECT_IMPACT => 5,                                           // EffectImpact
+        APPLY_EFFECT_MODIFY_PROPERTY | REMOVE_EFFECT_MODIFY_PROPERTY => 1, // ApplyEffectModifyProperty, RemoveEffectModifyProperty
+        ENGINE_APPLY_EFFECT_ON_PARTY => 6,                                 // Engine_ApplyEffectOnParty
+        SIGNAL_DAMAGE | SET_PROJECTILE_IMPACT_EVENT => 2,                  // SignalDamage, SetProjectileImpactEvent
+        FIRE_HOMING_PROJECTILE => 5,                                       // FireHomingProjectile
+        FIRE_PROJECTILE => 6,                                              // FireProjectile
+        SET_INDIVIDUAL_IMPACT_AOE_EVENT => 5,                              // SetIndividualImpactAOEEvent
         _ => return None,
     })
 }

@@ -777,6 +777,11 @@ impl crate::world::Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vm::commands::{
+        GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_STRING, GET_EVENT_TYPE, GET_PARTY_PLOT_FLAG,
+        GET_PLOT_ENTRY_NAME, GET_PLOT_FLAG_NAME, GET_PLOT_FLAG_REWARD_ID, GET_PLOT_GUID, GET_PLOT_RES_REF,
+        INT_TO_STRING, PRINT_STRING, SET_PARTY_PLOT_FLAG,
+    };
     use crate::vm::events::Scripts;
     use crate::vm::machine::{Op, Pair, Script};
     use crate::vm::value::OBJECT_INVALID;
@@ -1125,18 +1130,42 @@ mod tests {
             vec![
                 int(0),
                 int(index),
-                Op::Action { command: 108, args: 0 },
-                Op::Action { command: 113, args: 2 },
-                Op::Action { command: 50, args: 1 },
-                Op::Action { command: 2, args: 2 },
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_INTEGER,
+                    args: 2,
+                },
+                Op::Action {
+                    command: INT_TO_STRING,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
             ]
         };
         let mut ops = vec![
             int(0),
-            Op::Action { command: 108, args: 0 },
-            Op::Action { command: 111, args: 1 },
-            Op::Action { command: 50, args: 1 },
-            Op::Action { command: 2, args: 2 },
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_TYPE,
+                args: 1,
+            },
+            Op::Action {
+                command: INT_TO_STRING,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 2,
+            },
         ];
         ops.extend(print(1));
         ops.extend(print(2));
@@ -1144,14 +1173,29 @@ mod tests {
         ops.extend([
             int(0),
             int(0),
-            Op::Action { command: 108, args: 0 },
-            Op::Action { command: 119, args: 2 },
-            Op::Action { command: 2, args: 2 },
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_STRING,
+                args: 2,
+            },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 2,
+            },
         ]);
         ops.extend([
             int(1),
-            Op::Action { command: 108, args: 0 },
-            Op::Action { command: 113, args: 2 },
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_INTEGER,
+                args: 2,
+            },
             int(256),
             Op::Equal(Pair::IntInt),
             Op::Retn,
@@ -1385,7 +1429,10 @@ mod tests {
             Op::Const(Value::Int(6)),
             s("nope"),
             Op::Const(Value::Object(OBJECT_INVALID)),
-            Op::Action { command: 661, args: 5 },
+            Op::Action {
+                command: SET_PARTY_PLOT_FLAG,
+                args: 5,
+            },
             Op::Retn,
         ];
         let script = Arc::new(Script::assemble("test", ops));
@@ -1413,7 +1460,10 @@ mod tests {
             Op::Const(Value::Int(6)),
             s(GUID),
             Op::Const(Value::Object(party)),
-            Op::Action { command: 661, args: 5 },
+            Op::Action {
+                command: SET_PARTY_PLOT_FLAG,
+                args: 5,
+            },
         ];
         for (flag, call) in [(6, 0), (256, 1)] {
             ops.extend([
@@ -1422,36 +1472,81 @@ mod tests {
                 Op::Const(Value::Int(flag)),
                 s(GUID),
                 Op::Const(Value::Object(party)),
-                Op::Action { command: 660, args: 4 },
-                Op::Action { command: 50, args: 1 },
-                Op::Action { command: 2, args: 2 },
+                Op::Action {
+                    command: GET_PARTY_PLOT_FLAG,
+                    args: 4,
+                },
+                Op::Action {
+                    command: INT_TO_STRING,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
             ]);
         }
         ops.extend([
             Op::Const(Value::Int(0)),
             Op::Const(Value::Int(256)),
             s(GUID),
-            Op::Action { command: 743, args: 2 },
-            Op::Action { command: 2, args: 2 },
+            Op::Action {
+                command: GET_PLOT_FLAG_NAME,
+                args: 2,
+            },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 2,
+            },
             Op::Const(Value::Int(0)),
             s(GUID),
-            Op::Action { command: 665, args: 1 },
-            Op::Action { command: 50, args: 1 },
-            Op::Action { command: 2, args: 2 },
+            Op::Action {
+                command: GET_PLOT_ENTRY_NAME,
+                args: 1,
+            },
+            Op::Action {
+                command: INT_TO_STRING,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 2,
+            },
             Op::Const(Value::Int(0)),
             s(GUID),
-            Op::Action { command: 742, args: 1 },
-            Op::Action { command: 2, args: 2 },
+            Op::Action {
+                command: GET_PLOT_RES_REF,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 2,
+            },
             Op::Const(Value::Int(0)),
             s("test"),
-            Op::Action { command: 853, args: 1 },
-            Op::Action { command: 2, args: 2 },
+            Op::Action {
+                command: GET_PLOT_GUID,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 2,
+            },
             Op::Const(Value::Int(0)),
             Op::Const(Value::Int(256)),
             s(GUID),
-            Op::Action { command: 181, args: 2 },
-            Op::Action { command: 50, args: 1 },
-            Op::Action { command: 2, args: 2 },
+            Op::Action {
+                command: GET_PLOT_FLAG_REWARD_ID,
+                args: 2,
+            },
+            Op::Action {
+                command: INT_TO_STRING,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 2,
+            },
             Op::Retn,
         ]);
         let script = Arc::new(Script::assemble("test", ops));

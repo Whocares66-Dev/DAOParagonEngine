@@ -7,6 +7,21 @@ use super::{
     PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SWITCH_WEAPON_SETS, TURN, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT,
     WAIT, facing_from, mirror_facing, put,
 };
+use crate::vm::commands::{
+    ADD_COMMAND, CLEAR_ALL_COMMANDS, CLEAR_CURRENT_COMMAND, COMMAND_ATTACK, COMMAND_DEATH_BLOW, COMMAND_EQUIP_ITEM,
+    COMMAND_FLY, COMMAND_JUMP_TO_LOCATION, COMMAND_JUMP_TO_OBJECT, COMMAND_MOVE_AWAY_FROM_OBJECT,
+    COMMAND_MOVE_TO_LOCATION, COMMAND_MOVE_TO_MULTI_LOCATIONS, COMMAND_MOVE_TO_OBJECT, COMMAND_PLAY_ANIMATION,
+    COMMAND_SHEATHE_WEAPONS, COMMAND_START_CONVERSATION, COMMAND_SWITCH_WEAPON_SET, COMMAND_TURN, COMMAND_UNEQUIP_ITEM,
+    COMMAND_UNSHEATHE_WEAPONS, COMMAND_USE_ABILITY, COMMAND_USE_OBJECT, COMMAND_WAIT, ENABLEV_EVENT,
+    GET_AREA_FROM_LOCATION, GET_COMMAND_BY_INDEX, GET_COMMAND_FLOAT, GET_COMMAND_INT, GET_COMMAND_IS_PLAYER_ISSUED,
+    GET_COMMAND_OBJECT, GET_COMMAND_PRIORITY, GET_COMMAND_QUEUE_SIZE, GET_COMMAND_TYPE, GET_CURRENT_COMMAND,
+    GET_CURRENT_SCRIPT_NAME, GET_CURRENT_SCRIPT_RESOURCE, GET_EVENT_LOCATION, GET_EVENT_RESOURCE, GET_FACING,
+    GET_FACING_FROM_LOCATION, GET_LOCAL_COMMAND, GET_LOCATION, GET_POSITION, GET_POSITION_FROM_LOCATION,
+    GET_PREVIOUS_COMMAND, HANDLE_EVENT_STRING, INTERACT_WITH_OBJECT, IS_LOCATION_VALID, LOCATION as LOCATION_COMMAND,
+    REGISTER_EVENT_LISTENER, REMOVE_COMMAND, REMOVE_COMMAND_BY_INDEX, SET_COMMAND_FLOAT, SET_COMMAND_INT,
+    SET_COMMAND_OBJECT, SET_COMMAND_RESULT, SET_EVENT_LOCATION, SET_EVENT_RESOURCE, SET_EVENT_SCRIPT, SET_FACING,
+    SET_LOCAL_COMMAND, SET_LOCATION, UNREGISTER_EVENT_LISTENER, VECTOR,
+};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{Engine, OBJECT_INVALID, Value};
@@ -112,7 +127,7 @@ impl Functions<'_> {
     pub(crate) fn command_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         match command {
             // Locations and places.
-            17 => {
+            GET_FACING => {
                 // GetFacing (0x00655090, DAOLib dev/script_commands/posorient.md): with bMirrorYAxis EXACTLY 1 (the
                 // default) the orientation's y is mirrored before ToAngle, so the script facing is 180 minus the
                 // engine angle, from -180 to 180; any other value gives the engine angle itself. An id not found
@@ -127,7 +142,7 @@ impl Functions<'_> {
                     }
                 })));
             }
-            18 => {
+            SET_FACING => {
                 // SetFacing (0x006551D0, posorient.md): bMirrorYAxis EXACTLY 1 takes a script facing (FromAngle, y
                 // mirrored), else the engine angle. An active creature turns over time (the facing apply 0x00655170
                 // through SetDesiredFacing 0x00A638B0, state 4); here it is at once, [I]: the host's walker takes the
@@ -152,19 +167,19 @@ impl Functions<'_> {
                 self.world.place(object);
             }
             // GetPosition 0x00655400: handler (DAOLib dev/script_commands)
-            21 => {
+            GET_POSITION => {
                 let object = m.pop_object()?;
                 m.push_vector(self.world.get(object).map_or([0.0; 3], |o| o.position));
             }
             // Vector 0x0064F0A0: pops x, y, z and pushes them as they are.
-            41 => {
+            VECTOR => {
                 let x = m.pop_float()?;
                 let y = m.pop_float()?;
                 let z = m.pop_float()?;
                 m.push_vector([x, y, z]);
             }
             // Location 0x0065ACE0: handler (DAOLib dev/script_commands)
-            454 => {
+            LOCATION_COMMAND => {
                 let area = m.pop_object()?;
                 let position = m.pop_vector()?;
                 let facing = m.pop_float()?;
@@ -178,7 +193,7 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            455 => {
+            IS_LOCATION_VALID => {
                 // IsLocationValid (0x0065AE20, DAOLib dev/script_commands/locations.md): its area
                 // must be an area (GetAreaById), and a location at (0, 0, 0) with an empty
                 // orientation (magnitude exactly 0) is not valid either: only a location whose orientation is held empty
@@ -190,7 +205,7 @@ impl Functions<'_> {
                 m.push(Value::Int(valid.into()));
             }
             // GetLocation 0x0065B2A0: handler (DAOLib dev/script_commands)
-            457 => {
+            GET_LOCATION => {
                 let object = m.pop_object()?;
                 // The default location (0x007ABD00: zero vectors, area -1) for an id not found; else the object's
                 // position, orientation vector (+0x130, raw) and area.
@@ -198,7 +213,7 @@ impl Functions<'_> {
                 let v = self.keep_location(l);
                 m.push(v);
             }
-            458 => {
+            SET_LOCATION => {
                 // SetLocation (0x0065B3B0, locations.md): at once, not a command; none is queued or
                 // cleared, the place not checked for walkable ground. The area changes only to an
                 // area: a location whose area is not one (OBJECT_INVALID, a creature's id) still
@@ -212,16 +227,16 @@ impl Functions<'_> {
                 self.set_location(object, l.area, l.position, Some(l.vector()));
             }
             // GetPositionFromLocation 0x0065B4D0: handler (DAOLib dev/script_commands)
-            459 => {
+            GET_POSITION_FROM_LOCATION => {
                 let l = self.pop_location(m)?;
                 m.push_vector(l.position);
             }
             // GetAreaFromLocation 0x00650F90: handler (DAOLib dev/script_commands)
-            461 => {
+            GET_AREA_FROM_LOCATION => {
                 let l = self.pop_location(m)?;
                 m.push(Value::Object(l.area));
             }
-            463 => {
+            GET_FACING_FROM_LOCATION => {
                 // GetFacingFromLocation (0x0065B630, locations.md): the facing read back from the
                 // orientation, so from -180 to 180 (a 270 given reads back as -90), not as given.
                 let l = self.pop_location(m)?;
@@ -229,7 +244,7 @@ impl Functions<'_> {
             }
             // The queue.
             // AddCommand 0x0066E0E0: handler (DAOLib dev/script_commands)
-            533 => {
+            ADD_COMMAND => {
                 let object = m.pop_object()?;
                 let mut c = self.pop_command(m)?;
                 // QueueCommand, called at 0x0066E1AF with the raw int, tests it against 1 (`0073ce93`), so 2 queues at the back.
@@ -261,7 +276,7 @@ impl Functions<'_> {
                 }
                 m.push(Value::Int(added.into()));
             }
-            535 => {
+            REMOVE_COMMAND => {
                 // RemoveCommand (0x0066EB20, commands.md): by the command's sequence number. The
                 // command under way with it is cleared (COMMAND_COMPLETE with -2) unless static;
                 // else the first queued with it is taken out silently. The exe faults on a null
@@ -287,7 +302,7 @@ impl Functions<'_> {
             // ClearAllCommands 0x0065BDE0: handler (DAOLib dev/script_commands). Hard is the int being exactly 1
             // (0x0065BE3E `CMP [ESP+0x8], 0x1; SETZ`); the result is 1 whenever the object exists (0x0065BE3C, 0x0065BE50
             // `MOV ESI, 0x1`), whatever the clear did, else 0.
-            538 => {
+            CLEAR_ALL_COMMANDS => {
                 let object = m.pop_object()?;
                 let hard = m.pop_int()? == 1;
                 let exists = self.world.get(object).is_some();
@@ -297,19 +312,23 @@ impl Functions<'_> {
                 m.push(Value::Int(exists.into()));
             }
             // GetCommandQueueSize 0x0066D1C0: handler (DAOLib dev/script_commands)
-            724 => {
+            GET_COMMAND_QUEUE_SIZE => {
                 let object = m.pop_object()?;
                 m.push(Value::Int(
                     self.world.get(object).map_or(0, |o| o.commands.len() as i32),
                 ));
             }
             // GetCurrentCommand 0x0065BEF0: handler (DAOLib dev/script_commands)
-            539 | 536 => {
+            GET_CURRENT_COMMAND | GET_COMMAND_BY_INDEX => {
                 // GetCurrentCommand; GetCommandByIndex (0x0065BFA0, commands.md): the queue alone,
                 // index 0 the next waiting, read as its low 16 bits unsigned; a null command past
                 // the end, for a negative index or an invalid object.
                 let object = m.pop_object()?;
-                let index = if command == 536 { Some(m.pop_int()?) } else { None };
+                let index = if command == GET_COMMAND_BY_INDEX {
+                    Some(m.pop_int()?)
+                } else {
+                    None
+                };
                 let c = self.world.get(object).and_then(|o| match index {
                     None => o.current.clone(),
                     Some(i) => o.commands.get(queue_index(i)).cloned(),
@@ -318,24 +337,24 @@ impl Functions<'_> {
                 m.push(v);
             }
             // GetCommandType 0x0066EBA0: handler (DAOLib dev/script_commands)
-            541 => {
+            GET_COMMAND_TYPE => {
                 let c = self.pop_command(m)?;
                 m.push(Value::Int(c.kind));
             }
             // GetCommandInt 0x0066EC70, GetCommandFloat 0x0066EDB0, GetCommandObject 0x0066EF20 (a null command or an index
             // past the list answers OBJECT_INVALID): handler (DAOLib dev/script_commands)
-            544 | 546 | 550 => {
+            GET_COMMAND_INT | GET_COMMAND_FLOAT | GET_COMMAND_OBJECT => {
                 // GetCommandObject is 550 (0x0066EF20: -1 for a null command)
                 let c = self.pop_command(m)?;
                 let index = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
                 m.push(match command {
-                    544 => Value::Int(c.ints.get(index).copied().unwrap_or(0)),
-                    546 => Value::Float(c.floats.get(index).copied().unwrap_or(0.0)),
+                    GET_COMMAND_INT => Value::Int(c.ints.get(index).copied().unwrap_or(0)),
+                    GET_COMMAND_FLOAT => Value::Float(c.floats.get(index).copied().unwrap_or(0.0)),
                     _ => Value::Object(c.objects.get(index).copied().unwrap_or(OBJECT_INVALID)),
                 });
             }
             // SetCommandResult 0x0065C0B0: handler (DAOLib dev/script_commands)
-            716 => {
+            SET_COMMAND_RESULT => {
                 let object = m.pop_object()?;
                 let result = m.pop_int()?;
                 if let Some(o) = self.world.get_mut(object) {
@@ -343,7 +362,7 @@ impl Functions<'_> {
                 }
             }
             // The constructors.
-            569 => {
+            COMMAND_PLAY_ANIMATION => {
                 let ints = (0..4).map(|_| m.pop_int()).collect::<Result<Vec<_>, _>>()?;
                 let v = self.keep_command(CommandData {
                     kind: PLAY_ANIMATION,
@@ -352,7 +371,7 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            578 => {
+            COMMAND_WAIT => {
                 let seconds = m.pop_float()?;
                 let v = self.keep_command(CommandData {
                     kind: WAIT,
@@ -361,12 +380,12 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            559 | 581 => {
+            COMMAND_MOVE_TO_LOCATION | COMMAND_JUMP_TO_LOCATION => {
                 // CommandMoveToLocation (0x0066F080, lib-agent-2's reading): flag 1 bRunToLocation,
                 // flag 10 bDeactivateAtEnd, no ints in the exe; int 0 holds the run too, where the
                 // host reads it (Paragon's own).
                 let l = self.pop_location(m)?;
-                let (ints, flags) = if command == 559 {
+                let (ints, flags) = if command == COMMAND_MOVE_TO_LOCATION {
                     let run = m.pop_int()? != 0;
                     let deactivate = m.pop_int()? != 0;
                     let mut flags = vec![false; FLAG_DEACTIVATE + 1];
@@ -378,7 +397,7 @@ impl Functions<'_> {
                     (Vec::new(), vec![true])
                 };
                 let v = self.keep_command(CommandData {
-                    kind: if command == 559 {
+                    kind: if command == COMMAND_MOVE_TO_LOCATION {
                         MOVE_TO_LOCATION
                     } else {
                         JUMP_TO_LOCATION
@@ -390,7 +409,7 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            560 => {
+            COMMAND_MOVE_TO_OBJECT => {
                 // CommandMoveToObject (0x0066F260, commands.md): object 0 the target, flag 1 run,
                 // flag 5 bUseOriginalPosition, float 0 the larger of the two ranges, float 1 the
                 // minimum. The target is not checked here.
@@ -411,7 +430,7 @@ impl Functions<'_> {
                 m.push(v);
             }
             // CommandJumpToObject 0x0066FEF0: handler (DAOLib dev/script_commands)
-            580 => {
+            COMMAND_JUMP_TO_OBJECT => {
                 let target = m.pop_object()?;
                 let v = self.keep_command(CommandData {
                     kind: JUMP_TO_OBJECT,
@@ -420,7 +439,7 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            545 => {
+            SET_COMMAND_INT => {
                 // SetCommandInt (0x0066ED10, commands.md): set on the handler's own copy, which it
                 // then frees, returning nothing: it changes no command at all.
                 self.pop_command(m)?;
@@ -432,7 +451,7 @@ impl Functions<'_> {
             // clears the floats and the value is lost (CDataArrays::SetFloat 0x00A5B7D0 compares the index
             // unsigned with the size and resizes to index + 1, 0x00534B10 → the vector resize 0x00533920, a size
             // of 0 for -1: commands.md).
-            547 | 551 => {
+            SET_COMMAND_FLOAT | SET_COMMAND_OBJECT => {
                 let mut c = self.pop_command(m)?;
                 let value = m.pop()?;
                 let index = m.pop_int()?;
@@ -449,7 +468,7 @@ impl Functions<'_> {
                 let v = self.keep_command(c);
                 m.push(v);
             }
-            644 => {
+            COMMAND_MOVE_TO_MULTI_LOCATIONS => {
                 let places = match m.pop()? {
                     Value::Array(_, elements) => elements,
                     v => return Err(format!("a location[] wanted, {v:?} found")),
@@ -480,7 +499,7 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            566 => {
+            COMMAND_ATTACK => {
                 let target = m.pop_object()?;
                 let forced = m.pop_int()?;
                 let v = self.keep_command(CommandData {
@@ -491,7 +510,7 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            327 => {
+            COMMAND_TURN => {
                 let facing = m.pop_float()?;
                 let v = self.keep_command(CommandData {
                     kind: TURN,
@@ -501,7 +520,7 @@ impl Functions<'_> {
                 m.push(v);
             }
             // CommandUseAbility 0x006701B0: handler (DAOLib dev/script_commands)
-            582 => {
+            COMMAND_USE_ABILITY => {
                 let ability = m.pop_int()?;
                 let target = m.pop_object()?;
                 let point = m.pop_vector()?;
@@ -523,7 +542,7 @@ impl Functions<'_> {
                 m.push(v);
             }
             // CommandUseObject 0x0066F770: handler (DAOLib dev/script_commands)
-            586 => {
+            COMMAND_USE_OBJECT => {
                 let target = m.pop_object()?;
                 let action = m.pop_int()?;
                 let v = self.keep_command(CommandData {
@@ -534,7 +553,7 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            561 => {
+            COMMAND_MOVE_AWAY_FROM_OBJECT => {
                 // CommandMoveAwayFromObject (0x0066F430, commands.md): a MoveToObject (type 21), its
                 // range 0.5 and 0, float 4 the distance away, flag 1 run, flag 5 set.
                 let target = m.pop_object()?;
@@ -551,7 +570,7 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            811 => {
+            COMMAND_FLY => {
                 // CommandFly (ScriptCommand::COMMANDFLY 0x0066F5C0, commands.md): the place to fly to, and
                 // the one static command; flag 0 is a second int script.ldf does not declare, popped after
                 // the location only when the call gives more than one argument (`if (1 < paramCount)`). The
@@ -568,7 +587,7 @@ impl Functions<'_> {
                 m.push(v);
             }
             // CommandSwitchWeaponSet 0x0066FA20: handler (DAOLib dev/script_commands)
-            162 => {
+            COMMAND_SWITCH_WEAPON_SET => {
                 let set = m.pop_int()?;
                 let v = self.keep_command(CommandData {
                     kind: SWITCH_WEAPON_SETS,
@@ -577,17 +596,17 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            158 | 159 => {
+            COMMAND_SHEATHE_WEAPONS | COMMAND_UNSHEATHE_WEAPONS => {
                 // Sheathing (0x0066FB30, commands.md), int 0 whether it sheathes (0) or draws (1).
                 let v = self.keep_command(CommandData {
                     kind: SHEATHING,
-                    ints: vec![i32::from(command == 159)],
+                    ints: vec![i32::from(command == COMMAND_UNSHEATHE_WEAPONS)],
                     ..CommandData::default()
                 });
                 m.push(v);
             }
             // CommandDeathBlow 0x0066E860: handler (DAOLib dev/script_commands)
-            246 => {
+            COMMAND_DEATH_BLOW => {
                 let mut target = m.pop_object()?;
                 let death = m.pop_int()?;
                 // A third argument is an object that replaces the target (`0066E8DF CMP argc,2 / JLE`).
@@ -602,7 +621,7 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            579 => {
+            COMMAND_START_CONVERSATION => {
                 // CommandStartConversation (0x0066E1F0, commands.md): filled only when the script
                 // runs for a valid OBJECT_SELF; else a command of no type and no arguments. The
                 // exe faults when one is started with an invalid target; here the host fails it.
@@ -621,7 +640,7 @@ impl Functions<'_> {
                 let v = self.keep_command(c);
                 m.push(v);
             }
-            587 => {
+            INTERACT_WITH_OBJECT => {
                 // InteractWithObject (0x0065C110, commands.md): for a creature only, then for the
                 // target too if it is a creature (its other party the creature, not the initiator).
                 let creature = m.pop_object()?;
@@ -637,7 +656,7 @@ impl Functions<'_> {
                 }
             }
             // GetPreviousCommand 0x0065BE80: handler (DAOLib dev/script_commands)
-            20 => {
+            GET_PREVIOUS_COMMAND => {
                 let object = m.pop_object()?;
                 let c = self
                     .world
@@ -647,7 +666,7 @@ impl Functions<'_> {
                 let v = self.keep_command(c);
                 m.push(v);
             }
-            534 => {
+            REMOVE_COMMAND_BY_INDEX => {
                 // RemoveCommandByIndex (0x0065C040, commands.md): the queue alone (index 0 the next
                 // waiting), its low 16 bits unsigned; taken out silently, with no end.
                 let object = m.pop_object()?;
@@ -659,16 +678,16 @@ impl Functions<'_> {
                 }
             }
             // ClearCurrentCommand 0x0065BF50: handler (DAOLib dev/script_commands)
-            540 => {
+            CLEAR_CURRENT_COMMAND => {
                 // `ClearCurrentCommand(-2, 0, 1, 0)` (0x0065BF8A): the command under way ends as cleared
                 // (COMMAND_FAILED_COMMAND_CLEARED) unless static (0x0073C759), whatever its step.
                 let object = m.pop_object()?;
                 self.world.clear_current_command(object, true, false);
             }
             // CommandEquipItem 0x00651150, CommandEquipItem 0x0066F8B0: handler (DAOLib dev/script_commands)
-            562 | 563 => {
+            COMMAND_EQUIP_ITEM | COMMAND_UNEQUIP_ITEM => {
                 let item = m.pop_object()?;
-                let (kind, ints) = if command == 562 {
+                let (kind, ints) = if command == COMMAND_EQUIP_ITEM {
                     (EQUIP_ITEM, vec![m.pop_int()?, m.pop_int()?])
                 } else {
                     (UNEQUIP_ITEM, Vec::new())
@@ -683,17 +702,17 @@ impl Functions<'_> {
             }
             // GetCommandIsPlayerIssued (0x00651090): the command's +0x10 (read at 0x006510C0), which QueuePlayerCommand sets (FLAG_PLAYER here),
             // 0 for a script's own and for the null command.
-            628 => {
+            GET_COMMAND_IS_PLAYER_ISSUED => {
                 let c = self.pop_command(m)?;
                 m.push(Value::Int(c.flag(super::FLAG_PLAYER).into()));
             }
             // GetCommandPriority (0x0066EC10): always 0, nothing read.
-            730 => {
+            GET_COMMAND_PRIORITY => {
                 self.pop_command(m)?;
                 m.push(Value::Int(0));
             }
             // GetLocalCommand 0x00657500: handler (DAOLib dev/script_commands)
-            87 => {
+            GET_LOCAL_COMMAND => {
                 // GetLocalCommand (`ScriptBackend::ForScript_GetLocalCommand` 0x00703170).
                 let object = m.pop_object()?;
                 let name = m.pop_string()?;
@@ -710,7 +729,7 @@ impl Functions<'_> {
                 m.push(v);
             }
             // SetLocalCommand 0x0066E3F0: handler (DAOLib dev/script_commands)
-            88 => {
+            SET_LOCAL_COMMAND => {
                 // SetLocalCommand (`ScriptBackend::ForScript_SetLocalCommand` 0x00704020).
                 let object = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
@@ -722,7 +741,7 @@ impl Functions<'_> {
                 }
             }
             // EnablevEvent 0x00658CC0: handler (DAOLib dev/script_commands)
-            123 => {
+            ENABLEV_EVENT => {
                 // EnablevEvent: the object's set (0x00698C00), the module's (`CCModule::SetEventEnabled` 0x00601610, tested by
                 // `IsEventEnabled` 0x005FFE90) insert the type when bEnable is 0 and erase it otherwise (the area's, 0x00681750, not read: the same).
                 let object = m.pop_object()?;
@@ -730,7 +749,7 @@ impl Functions<'_> {
                 let kind = m.pop_int()?;
                 self.world.set_event_enabled(object, kind, enable);
             }
-            124 | 125 => {
+            REGISTER_EVENT_LISTENER | UNREGISTER_EVENT_LISTENER => {
                 // RegisterEventListener (0x00658DB0, DAOLib dev/script_commands/events.md; the area's 0x00682930 and the module's
                 // 0x00601D00 find or make the record of the type in a list kept sorted by type, FindEventListener 0x005FE8A0, and append
                 // the listener; the area's UnregisterEventListener 0x0067FAF0 removes it) ignores
@@ -741,13 +760,13 @@ impl Functions<'_> {
                 let target = m.pop_object()?;
                 let listener = m.pop_object()?;
                 let kind = m.pop_int()?;
-                if command == 125 {
+                if command == UNREGISTER_EVENT_LISTENER {
                     self.world.unlisten(target, listener, kind);
                 } else if kind != crate::vm::events::LISTENER && kind < 105 {
                     self.world.listen(target, listener, kind);
                 }
             }
-            133 => {
+            HANDLE_EVENT_STRING => {
                 // HandleEvent_String (0x006588E0, events.md): the event handed to OBJECT_SELF at
                 // once with sName as the script, or its own script where sName is empty; not
                 // through engineevents.gda. By OBJECT_SELF's kind (Functions::hand_on): an area's or
@@ -772,16 +791,16 @@ impl Functions<'_> {
             }
             // The running script: its name, and as a resource with its extension.
             // GetCurrentScriptName 0x00654D40: handler (DAOLib dev/script_commands)
-            145 => m.push(Value::String(m.script.clone().into())),
+            GET_CURRENT_SCRIPT_NAME => m.push(Value::String(m.script.clone().into())),
             // GetCurrentScriptResource 0x00654D70: handler (DAOLib dev/script_commands)
-            308 => m.push(Value::Resource(format!("{}.ncs", m.script).into())),
+            GET_CURRENT_SCRIPT_RESOURCE => m.push(Value::Resource(format!("{}.ncs", m.script).into())),
             // Events' locations and resources.
-            131 | 735 => {
+            GET_EVENT_LOCATION | GET_EVENT_RESOURCE => {
                 let e = self.pop_event(m)?;
                 // A negative index passes the exe's signed `count > index` test (JLE at 0x00658500) and reads outside the vector;
                 // that read is undefined, so it answers the past-the-end (0, 0, 0) here.
                 let i = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
-                if command == 131 {
+                if command == GET_EVENT_LOCATION {
                     // GetEventLocation (0x00658470, events.md): the event keeps a position alone
                     // (its vector), (0, 0, 0) past the end; the area is its creator's where the
                     // creator is now, 0 (not OBJECT_INVALID) for a creator that is not there; the
@@ -803,7 +822,7 @@ impl Functions<'_> {
                     m.push(Value::Resource(r.unwrap_or_default().into()));
                 }
             }
-            132 | 734 => {
+            SET_EVENT_LOCATION | SET_EVENT_RESOURCE => {
                 // SetEventLocation (0x006585F0) keeps the location's position alone, its area and
                 // orientation dropped; SetEventResource (0x006591D0, `ScriptBackend::ForScript_SetEventResource` 0x0069CF90)
                 // the name as given, unchecked.
@@ -812,7 +831,7 @@ impl Functions<'_> {
                 // arithmetic); Paragon keeps "nothing changes".
                 let mut e = self.pop_event(m)?;
                 let i = usize::try_from(m.pop_int()?).ok();
-                if command == 132 {
+                if command == SET_EVENT_LOCATION {
                     let l = self.pop_location(m)?;
                     let kept = Location {
                         area: OBJECT_INVALID,
@@ -840,7 +859,7 @@ impl Functions<'_> {
                 let v = self.event_value(e);
                 m.push(v);
             }
-            122 => {
+            SET_EVENT_SCRIPT => {
                 // SetEventScript (0x00658AA0, events.md): the name cut at its first `.`
                 // (R"x.ncs" is x); empty clears the script, so its events then run nothing. Not
                 // checked to exist; events already queued run the new one.
@@ -885,10 +904,6 @@ impl Functions<'_> {
     }
 }
 
-/// script command 246, CommandDeathBlow (0x0066E860).
-const COMMAND_DEATH_BLOW: u16 = 246;
-/// script command 551, SetCommandObject (0x0066EFC0).
-const SET_COMMAND_OBJECT: u16 = 551;
 /// The arguments script.ldf declares for CommandDeathBlow (0x0066E860): the target and the death flag.
 const DEATHBLOW_DECLARED_ARGUMENTS: u8 = 2;
 
@@ -897,7 +912,7 @@ const DEATHBLOW_DECLARED_ARGUMENTS: u8 = 2;
 /// scripts were compiled with (rules_core, ai_main_h_2's creature scripts: 82 calls; script census).
 pub(crate) fn undeclared_arguments(command: u16) -> u8 {
     match command {
-        811 => 1,
+        COMMAND_FLY => 1,
         // CommandDeathBlow's optional replacing target object (0x0066E8DF).
         COMMAND_DEATH_BLOW => 1,
         _ => 0,
@@ -907,39 +922,45 @@ pub(crate) fn undeclared_arguments(command: u16) -> u8 {
 /// The arguments the command and location functions take (script.ldf).
 pub(crate) fn arity(command: u16) -> Option<u8> {
     Some(match command {
-        17 => 2,                          // GetFacing (oTarget, bMirrorYAxis)
-        18 => 3,                          // SetFacing (oTarget, fFacing, bMirrorYAxis)
-        21 => 1,                          // GetPosition
-        41 => 3,                          // Vector
-        454 => 3,                         // Location (oArea, vPosition, fAngle)
-        455 | 457 | 459 | 461 | 463 => 1, // IsLocationValid, GetLocation, GetPosition/Area/FacingFromLocation
-        458 => 2,                         // SetLocation
-        533 => 5,                         // AddCommand
-        535 | 538 | 536 | 716 => 2,       // RemoveCommand, ClearAllCommands, GetCommandByIndex, SetCommandResult
-        724 | 539 | 541 => 1,             // GetCommandQueueSize, GetCurrentCommand, GetCommandType
-        544 | 546 | 550 => 2,             // GetCommandInt, Float, Object
-        569 => 4,                         // CommandPlayAnimation
-        578 => 1,                         // CommandWait
-        559 => 3,                         // CommandMoveToLocation
-        581 => 1,                         // CommandJumpToLocation
-        560 => 5,                         // CommandMoveToObject
-        580 => 1,                         // CommandJumpToObject
-        545 | 547 | 551 => 3,             // SetCommandInt, Float, Object
-        644 => 4,                         // CommandMoveToMultiLocations
-        566 | 586 | 246 | 579 => 2,       // CommandAttack, UseObject, DeathBlow, StartConversation
-        327 | 811 | 162 | 20 => 1,        // CommandTurn, Fly, SwitchWeaponSet, GetPreviousCommand
-        582 => 5,                         // CommandUseAbility
-        561 => 3,                         // CommandMoveAwayFromObject
-        158 | 159 | 145 | 308 => 0,       // Sheathe, Unsheathe, GetCurrentScriptName, Resource
-        587 => 7,                         // InteractWithObject
-        131 | 735 => 2,                   // GetEventLocation, GetEventResource
-        132 | 734 => 3,                   // SetEventLocation, SetEventResource
-        122 => 2,                         // SetEventScript
-        534 | 87 => 2,
-        540 | 563 | 628 | 730 => 1,
-        562 | 88 => 3,
-        123..=125 => 3,
-        133 => 2,
+        GET_FACING => 2,       // GetFacing (oTarget, bMirrorYAxis)
+        SET_FACING => 3,       // SetFacing (oTarget, fFacing, bMirrorYAxis)
+        GET_POSITION => 1,     // GetPosition
+        VECTOR => 3,           // Vector
+        LOCATION_COMMAND => 3, // Location (oArea, vPosition, fAngle)
+        IS_LOCATION_VALID
+        | GET_LOCATION
+        | GET_POSITION_FROM_LOCATION
+        | GET_AREA_FROM_LOCATION
+        | GET_FACING_FROM_LOCATION => 1, // IsLocationValid, GetLocation, GetPosition/Area/FacingFromLocation
+        SET_LOCATION => 2,     // SetLocation
+        ADD_COMMAND => 5,      // AddCommand
+        REMOVE_COMMAND | CLEAR_ALL_COMMANDS | GET_COMMAND_BY_INDEX | SET_COMMAND_RESULT => 2, // RemoveCommand, ClearAllCommands, GetCommandByIndex, SetCommandResult
+        GET_COMMAND_QUEUE_SIZE | GET_CURRENT_COMMAND | GET_COMMAND_TYPE => 1, // GetCommandQueueSize, GetCurrentCommand, GetCommandType
+        GET_COMMAND_INT | GET_COMMAND_FLOAT | GET_COMMAND_OBJECT => 2,        // GetCommandInt, Float, Object
+        COMMAND_PLAY_ANIMATION => 4,                                          // CommandPlayAnimation
+        COMMAND_WAIT => 1,                                                    // CommandWait
+        COMMAND_MOVE_TO_LOCATION => 3,                                        // CommandMoveToLocation
+        COMMAND_JUMP_TO_LOCATION => 1,                                        // CommandJumpToLocation
+        COMMAND_MOVE_TO_OBJECT => 5,                                          // CommandMoveToObject
+        COMMAND_JUMP_TO_OBJECT => 1,                                          // CommandJumpToObject
+        SET_COMMAND_INT | SET_COMMAND_FLOAT | SET_COMMAND_OBJECT => 3,        // SetCommandInt, Float, Object
+        COMMAND_MOVE_TO_MULTI_LOCATIONS => 4,                                 // CommandMoveToMultiLocations
+        COMMAND_ATTACK | COMMAND_USE_OBJECT | COMMAND_DEATH_BLOW | COMMAND_START_CONVERSATION => 2, // CommandAttack, UseObject, DeathBlow, StartConversation
+        COMMAND_TURN | COMMAND_FLY | COMMAND_SWITCH_WEAPON_SET | GET_PREVIOUS_COMMAND => 1, // CommandTurn, Fly, SwitchWeaponSet, GetPreviousCommand
+        COMMAND_USE_ABILITY => 5,                                                           // CommandUseAbility
+        COMMAND_MOVE_AWAY_FROM_OBJECT => 3,                                                 // CommandMoveAwayFromObject
+        COMMAND_SHEATHE_WEAPONS | COMMAND_UNSHEATHE_WEAPONS | GET_CURRENT_SCRIPT_NAME | GET_CURRENT_SCRIPT_RESOURCE => {
+            0
+        } // Sheathe, Unsheathe, GetCurrentScriptName, Resource
+        INTERACT_WITH_OBJECT => 7,                                                          // InteractWithObject
+        GET_EVENT_LOCATION | GET_EVENT_RESOURCE => 2, // GetEventLocation, GetEventResource
+        SET_EVENT_LOCATION | SET_EVENT_RESOURCE => 3, // SetEventLocation, SetEventResource
+        SET_EVENT_SCRIPT => 2,                        // SetEventScript
+        REMOVE_COMMAND_BY_INDEX | GET_LOCAL_COMMAND => 2,
+        CLEAR_CURRENT_COMMAND | COMMAND_UNEQUIP_ITEM | GET_COMMAND_IS_PLAYER_ISSUED | GET_COMMAND_PRIORITY => 1,
+        COMMAND_EQUIP_ITEM | SET_LOCAL_COMMAND => 3,
+        123..=UNREGISTER_EVENT_LISTENER => 3,
+        HANDLE_EVENT_STRING => 2,
         _ => return None,
     })
 }

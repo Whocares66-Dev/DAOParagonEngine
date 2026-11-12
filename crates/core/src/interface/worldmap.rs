@@ -64,6 +64,11 @@
 //! shortest way along the map file's trails from the party's pin to the destination and splits it at the random encounter
 //! (`build_route`, `route`); the movie reads the two halves under `WorldMap.PrimaryMap.TravelPath*RandomEncounter`.
 
+use crate::vm::commands::{
+    CLOSE_PRIMARY_WORLD_MAP, OPEN_PRIMARY_WORLD_MAP, SET_WORLD_MAP_GUI_STATUS, SET_WORLD_MAP_LOCATION_LOC_NAME,
+    SET_WORLD_MAP_LOCATION_STATUS, SET_WORLD_MAP_PLAYER_LOCATION, SET_WORLD_MAP_PRIMARY, SET_WORLD_MAP_SECONDARY,
+    WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER, WORLD_MAP_START_TRAVELLING,
+};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -801,14 +806,14 @@ impl Functions<'_> {
     pub(crate) fn world_map_command(&mut self, command: u16, m: &mut Machine) -> Result<bool, String> {
         match command {
             // SetWorldMapLocationStatus 0x0066DC90 (over 0x0066DA00): the status, and the flash only the first time a pin becomes active.
-            753 => {
+            SET_WORLD_MAP_LOCATION_STATUS => {
                 let pin = m.pop_object()?;
                 let status = m.pop_int()?;
                 let suppress = m.pop_int()? != 0;
                 self.world.set_world_map_location_status(pin, status, suppress);
             }
             // SetWorldMapPlayerLocation 0x00664EF0: only a pin in that map's own pin list becomes its player pin.
-            754 => {
+            SET_WORLD_MAP_PLAYER_LOCATION => {
                 let map = m.pop_object()?;
                 let pin = m.pop_object()?;
                 let wm = &mut self.world.interface.world_map;
@@ -817,7 +822,7 @@ impl Functions<'_> {
                 }
             }
             // SetWorldMapPrimary 0x00664F50 (ForScript_SetWorldMapPrimary 0x00700D80) and SetWorldMapSecondary 0x00664F90 (ForScript_SetWorldMapSecondary 0x00700DB0, which takes -1 as none): the map by id (null when it is not a map), then the pins' refresh (0x00700A90).
-            755 | 756 => {
+            SET_WORLD_MAP_PRIMARY | SET_WORLD_MAP_SECONDARY => {
                 let map = m.pop_object()?;
                 let wm = &mut self.world.interface.world_map;
                 let map = if wm.maps.contains_key(&map) {
@@ -825,7 +830,7 @@ impl Functions<'_> {
                 } else {
                     OBJECT_INVALID
                 };
-                if command == 755 {
+                if command == SET_WORLD_MAP_PRIMARY {
                     wm.primary = map;
                 } else {
                     wm.secondary = map;
@@ -833,20 +838,20 @@ impl Functions<'_> {
                 self.world.refresh_player_pins();
             }
             // SetWorldMapGuiStatus 0x00664EB0 (ForScript_SetWorldMapGuiStatus 0x006FFB00, the attribute's setter): WorldMap +0x98 stored as given, no range check.
-            752 => self.world.interface.world_map.gui_status = m.pop_int()?,
+            SET_WORLD_MAP_GUI_STATUS => self.world.interface.world_map.gui_status = m.pop_int()?,
             // OpenPrimaryWorldMap 0x00664FD0 (over 0x006FFF40): the full-screen GUI message for the WorldMap scene; no check of a primary map.
-            757 => self.world.interface.world_map.open = true,
+            OPEN_PRIMARY_WORLD_MAP => self.world.interface.world_map.open = true,
             // ClosePrimaryWorldMap 0x00664FF0 (ForScript_ClosePrimaryWorldMap 0x006FFFF0): HideGUIScreenMessage("WorldMap").
-            387 => self.world.interface.world_map.open = false,
+            CLOSE_PRIMARY_WORLD_MAP => self.world.interface.world_map.open = false,
             // SetWorldMapLocationLocName 0x006651C0: the pin's name attribute set to the string id, unchecked against the talk table.
-            600 => {
+            SET_WORLD_MAP_LOCATION_LOC_NAME => {
                 let pin = m.pop_object()?;
                 let id = m.pop_int()?;
                 if let Some(p) = self.world.interface.world_map.pins.get_mut(&pin) {
                     p.name = u32::try_from(id).unwrap_or(NO_STRING);
                 }
             }
-            696 => {
+            WORLD_MAP_START_TRAVELLING => {
                 let area: Arc<str> = m.pop_string()?;
                 let waypoint: Arc<str> = m.pop_string()?;
                 let source_override = m.pop_object()?;
@@ -861,7 +866,7 @@ impl Functions<'_> {
                 self.world.build_route(encounter, source_override);
             }
             // WorldMapCompleteRandomEncounter 0x006651A0 (handler; the travel state 2 and OpenPrimaryWorldMap).
-            697 => {
+            WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER => {
                 let wm = &mut self.world.interface.world_map;
                 wm.travel.state = 2;
                 wm.travel.started = false;
@@ -876,6 +881,10 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vm::commands::{
+        OPEN_PRIMARY_WORLD_MAP, SET_WORLD_MAP_LOCATION_STATUS, SET_WORLD_MAP_PLAYER_LOCATION, SET_WORLD_MAP_PRIMARY,
+        WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER, WORLD_MAP_START_TRAVELLING,
+    };
     /// `WM_GUI_STATUS_USE`: the world map's GUI status 2, travel by clicking a pin.
     const WM_GUI_STATUS_USE: i32 = 2;
     use crate::vm::machine::{Op, Script};
@@ -1081,18 +1090,33 @@ mod tests {
             &mut w,
             vec![
                 Op::Const(Value::Object(map)),
-                Op::Action { command: 755, args: 1 },
+                Op::Action {
+                    command: SET_WORLD_MAP_PRIMARY,
+                    args: 1,
+                },
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Int(2)),
                 Op::Const(Value::Object(lothering)),
-                Op::Action { command: 753, args: 3 },
+                Op::Action {
+                    command: SET_WORLD_MAP_LOCATION_STATUS,
+                    args: 3,
+                },
                 Op::Const(Value::Object(camp)),
                 Op::Const(Value::Object(map)),
-                Op::Action { command: 754, args: 2 },
+                Op::Action {
+                    command: SET_WORLD_MAP_PLAYER_LOCATION,
+                    args: 2,
+                },
                 Op::Const(Value::Object(lothering)),
                 Op::Const(Value::Object(OBJECT_INVALID)),
-                Op::Action { command: 754, args: 2 },
-                Op::Action { command: 757, args: 0 },
+                Op::Action {
+                    command: SET_WORLD_MAP_PLAYER_LOCATION,
+                    args: 2,
+                },
+                Op::Action {
+                    command: OPEN_PRIMARY_WORLD_MAP,
+                    args: 0,
+                },
                 Op::Retn,
             ],
         );
@@ -1183,7 +1207,10 @@ mod tests {
             Op::Const(Value::Object(OBJECT_INVALID)),
             Op::Const(Value::String("start".into())),
             Op::Const(Value::String("ran270ar".into())),
-            Op::Action { command: 696, args: 3 },
+            Op::Action {
+                command: WORLD_MAP_START_TRAVELLING,
+                args: 3,
+            },
             Op::Retn,
         ];
         run(&mut w, script);
@@ -1193,7 +1220,16 @@ mod tests {
         w.take_due_events_for_test();
         assert!(!w.interface.world_map.open && w.interface.world_map.travel.state == 0);
         // The exit (sp_module_travel's answer to "rand"): state 2 and the map opened, the pre-transition then raises 92.
-        run(&mut w, vec![Op::Action { command: 697, args: 0 }, Op::Retn]);
+        run(
+            &mut w,
+            vec![
+                Op::Action {
+                    command: WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER,
+                    args: 0,
+                },
+                Op::Retn,
+            ],
+        );
         assert_eq!(w.interface.world_map.travel.state, 2);
         assert!(w.interface.world_map.open);
         assert!(w.world_map_pre_transition());
@@ -1209,7 +1245,10 @@ mod tests {
             Op::Const(Value::Object(OBJECT_INVALID)),
             Op::Const(Value::String("".into())),
             Op::Const(Value::String("".into())),
-            Op::Action { command: 696, args: 3 },
+            Op::Action {
+                command: WORLD_MAP_START_TRAVELLING,
+                args: 3,
+            },
             Op::Retn,
         ];
         run(&mut w, script);
@@ -1231,7 +1270,10 @@ mod tests {
             Op::Const(Value::Object(OBJECT_INVALID)),
             Op::Const(Value::String("start".into())),
             Op::Const(Value::String("ran100ar".into())),
-            Op::Action { command: 696, args: 3 },
+            Op::Action {
+                command: WORLD_MAP_START_TRAVELLING,
+                args: 3,
+            },
             Op::Retn,
         ];
         run(&mut w, script);
@@ -1239,7 +1281,16 @@ mod tests {
         add_area(&mut w, "ran100ar");
         assert!(w.world_map_pre_transition());
         assert_eq!(w.area_transition, Some(("ran100ar".into(), "start".into())));
-        run(&mut w, vec![Op::Action { command: 697, args: 0 }, Op::Retn]);
+        run(
+            &mut w,
+            vec![
+                Op::Action {
+                    command: WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER,
+                    args: 0,
+                },
+                Op::Retn,
+            ],
+        );
         assert_eq!(w.interface.world_map.travel.state, 2);
         assert!(w.world_map_pre_transition());
         w.world_map_closed(1);
@@ -1257,7 +1308,10 @@ mod tests {
             Op::Const(Value::Object(OBJECT_INVALID)),
             Op::Const(Value::String("start".into())),
             Op::Const(Value::String("nowhere".into())),
-            Op::Action { command: 696, args: 3 },
+            Op::Action {
+                command: WORLD_MAP_START_TRAVELLING,
+                args: 3,
+            },
             Op::Retn,
         ];
         run(&mut w, script);
@@ -1282,7 +1336,10 @@ mod tests {
             Op::Const(Value::Object(OBJECT_INVALID)),
             Op::Const(Value::String(waypoint.into())),
             Op::Const(Value::String(area.into())),
-            Op::Action { command: 696, args: 3 },
+            Op::Action {
+                command: WORLD_MAP_START_TRAVELLING,
+                args: 3,
+            },
             Op::Retn,
         ];
         run(w, script);

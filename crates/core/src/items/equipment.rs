@@ -7,6 +7,7 @@ use super::{
     TABLE_AREA_DATA, TS_MATERIAL, WEAPON_SLOTS, active_set, hands_of, in_slot, resolve_set, stat_of, stats_of,
 };
 use crate::combat::attack::RANGED_CAP;
+use crate::vm::commands::{GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE};
 
 /// `CanEquipItemInSlot`'s answers (its reason byte).
 pub(crate) const EQUIP_NO: u8 = 0;
@@ -306,8 +307,8 @@ impl Functions<'_> {
             return 0.0;
         };
         match command {
-            693 => self.base_float(weapon, "CombatRating").unwrap_or(0.0),
-            699 => self.base_column(weapon, "BaseDamage").unwrap_or(0) as f32,
+            GET_WEAPON_ATTACK_RATING => self.base_float(weapon, "CombatRating").unwrap_or(0.0),
+            GET_WEAPON_BASE_DAMAGE => self.base_column(weapon, "BaseDamage").unwrap_or(0) as f32,
             _ => self.base_float(weapon, "ArmourPenetration").unwrap_or(0.0),
         }
     }

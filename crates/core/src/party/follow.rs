@@ -749,6 +749,7 @@ mod tests {
     use crate::commands::JUMP_TO_LOCATION;
     use crate::interface::GameMode;
     use crate::party::set_selection;
+    use crate::vm::commands::SET_LOCAL_INT;
 
     const ACTIVE: i32 = 1;
 
@@ -1211,7 +1212,10 @@ mod tests {
                 Op::Const(Value::Int(1)),
                 Op::Const(Value::String("moved".into())),
                 Op::Const(Value::Object(hero)),
-                Op::Action { command: 64, args: 3 },
+                Op::Action {
+                    command: SET_LOCAL_INT,
+                    args: 3,
+                },
                 Op::Retn,
             ],
         )));

@@ -382,6 +382,10 @@ pub fn order_modal_off(
 
 #[cfg(test)]
 mod tests {
+    use crate::vm::commands::{
+        ENABLE_WEAPON_TRAIL, ENGINE_SET_MODAL_ABILITY_GUI, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER,
+        GET_EVENT_OBJECT, SET_APPEARANCE_TYPE, SET_LOCAL_INT, SET_LOCAL_OBJECT,
+    };
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -454,32 +458,68 @@ mod tests {
         for i in 0..2 {
             ops.extend([
                 Op::Const(Value::Int(i)),
-                Op::Action { command: 108, args: 0 },
-                Op::Action { command: 113, args: 2 },
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_INTEGER,
+                    args: 2,
+                },
                 Op::Const(Value::String(format!("i{i}").into())),
                 Op::Const(Value::Object(0)),
-                Op::Action { command: 64, args: 3 },
+                Op::Action {
+                    command: SET_LOCAL_INT,
+                    args: 3,
+                },
                 Op::Const(Value::Int(i)),
-                Op::Action { command: 108, args: 0 },
-                Op::Action { command: 117, args: 2 },
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_OBJECT,
+                    args: 2,
+                },
                 Op::Const(Value::String(format!("o{i}").into())),
                 Op::Const(Value::Object(0)),
-                Op::Action { command: 73, args: 3 },
+                Op::Action {
+                    command: SET_LOCAL_OBJECT,
+                    args: 3,
+                },
             ]);
         }
         ops.extend([
-            Op::Action { command: 108, args: 0 },
-            Op::Action { command: 109, args: 1 },
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_CREATOR,
+                args: 1,
+            },
             Op::Const(Value::String("creator".into())),
             Op::Const(Value::Object(0)),
-            Op::Action { command: 73, args: 3 },
+            Op::Action {
+                command: SET_LOCAL_OBJECT,
+                args: 3,
+            },
             // Engine_SetModalAbilityGUI(OBJECT_SELF, GetEventInteger(GetCurrentEvent(), 1), FALSE).
             Op::Const(Value::Int(0)),
             Op::Const(Value::Int(1)),
-            Op::Action { command: 108, args: 0 },
-            Op::Action { command: 113, args: 2 },
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_INTEGER,
+                args: 2,
+            },
             Op::Const(Value::Object(0)),
-            Op::Action { command: 725, args: 3 },
+            Op::Action {
+                command: ENGINE_SET_MODAL_ABILITY_GUI,
+                args: 3,
+            },
             Op::Retn,
         ]);
         Arc::new(Script::assemble("form_core", ops))
@@ -567,7 +607,10 @@ mod tests {
                     Op::Const(Value::Int(0)),
                     Op::Const(Value::Int(row)),
                     Op::Const(Value::Object(0)),
-                    Op::Action { command: 178, args: 3 },
+                    Op::Action {
+                        command: SET_APPEARANCE_TYPE,
+                        args: 3,
+                    },
                     Op::Retn,
                 ],
             ))
@@ -818,7 +861,10 @@ mod tests {
                     Op::Const(Value::Int(0)),
                     Op::Const(Value::Int(row)),
                     Op::Const(Value::Object(0)),
-                    Op::Action { command: 178, args: 3 },
+                    Op::Action {
+                        command: SET_APPEARANCE_TYPE,
+                        args: 3,
+                    },
                     Op::Retn,
                 ],
             ));
@@ -847,7 +893,10 @@ mod tests {
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Int(BEAR)),
                 Op::Const(Value::Object(0)),
-                Op::Action { command: 178, args: 3 },
+                Op::Action {
+                    command: SET_APPEARANCE_TYPE,
+                    args: 3,
+                },
                 Op::Retn,
             ],
         ));
@@ -871,7 +920,10 @@ mod tests {
                 vec![
                     Op::Const(Value::Int(1)),
                     Op::Const(Value::Object(0)),
-                    Op::Action { command: 185, args: 2 },
+                    Op::Action {
+                        command: ENABLE_WEAPON_TRAIL,
+                        args: 2,
+                    },
                     Op::Retn,
                 ],
             ));
@@ -892,7 +944,10 @@ mod tests {
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Int(UNFIT_ROW)),
                 Op::Const(Value::Object(0)),
-                Op::Action { command: 178, args: 3 },
+                Op::Action {
+                    command: SET_APPEARANCE_TYPE,
+                    args: 3,
+                },
                 Op::Retn,
             ],
         ));

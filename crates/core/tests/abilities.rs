@@ -6,6 +6,9 @@
 
 mod common;
 
+use paragon_core::script_commands::{
+    GET_CURRENT_EVENT, GET_EVENT_OBJECT, HAS_ABILITY, REMOVE_ABILITY, SET_LOCAL_OBJECT, UNEQUIP_ITEM,
+};
 use std::sync::Arc;
 
 use common::world;
@@ -563,11 +566,20 @@ impl Scripts for Core {
 fn core() -> Core {
     let ops = vec![
         Op::Const(Value::Int(0)),
-        Op::Action { command: 108, args: 0 },
-        Op::Action { command: 117, args: 2 },
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
+        Op::Action {
+            command: GET_EVENT_OBJECT,
+            args: 2,
+        },
         Op::Const(Value::String("o0".into())),
         Op::Const(Value::Object(0)),
-        Op::Action { command: 73, args: 3 },
+        Op::Action {
+            command: SET_LOCAL_OBJECT,
+            args: 3,
+        },
         Op::Retn,
     ];
     Core(Arc::new(Script::assemble(paragon_core::ABILITY_CORE, ops)))
@@ -820,7 +832,7 @@ fn into_pack(w: &mut World, tag: &str) -> u32 {
     let hero = w.hero();
     let i = item(w, OBJECT_INVALID, 1, ITEM, tag, None);
     assert_eq!(
-        common::call(w, hero, 393, &[Value::Object(hero), Value::Object(i)]),
+        common::call(w, hero, UNEQUIP_ITEM, &[Value::Object(hero), Value::Object(i)]),
         [Value::Int(1)]
     );
     i
@@ -828,7 +840,7 @@ fn into_pack(w: &mut World, tag: &str) -> u32 {
 
 /// HasAbility (252) as a script asks it.
 fn has_ability(w: &mut World, c: u32, ability: i32) -> bool {
-    common::call(w, c, 252, &[Value::Object(c), Value::Int(ability)]) == [Value::Int(1)]
+    common::call(w, c, HAS_ABILITY, &[Value::Object(c), Value::Int(ability)]) == [Value::Int(1)]
 }
 
 /// The ABILITY_ACQUIRED events due, (to whom, ints).
@@ -1154,7 +1166,6 @@ fn set_ability_gui_attribute_writes_only_for_an_instance_of_a_creature_with_part
 /// that does not hold the ability, leaves the stored tracking as it is.
 #[test]
 fn remove_ability_0x0071eff6_works_out_the_tracking_only_for_a_held_ability_of_a_party_member() {
-    const REMOVE_ABILITY: u16 = 254;
     const SURVIVAL_RANK_ONE: i32 = 100_051;
     let (mut w, area) = world();
     let member = common::creature(&mut w, area, 0, [0.0; 3]);

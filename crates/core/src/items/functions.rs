@@ -4,6 +4,19 @@ use super::{
     BITM_BASE, NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED, SLOT_INVALID, active_set,
 };
 use crate::party::selection::StoredItem;
+use crate::vm::commands::{
+    ADD_ITEM_PROPERTY, ADD_ITEM_SUB_ITEM, ADD_ITEM_VISUAL_EFFECT, CAN_USE_ITEM, COUNT_ITEMS_BY_TAG,
+    CREATE_ITEM_ON_OBJECT, EQUIP_ITEM, GET_BASE_ITEM_TYPE, GET_ITEM_ABILITY_ID, GET_ITEM_ATTACK_RATING,
+    GET_ITEM_DAMAGED, GET_ITEM_EQUIP_SLOT, GET_ITEM_HERALDRY, GET_ITEM_MATERIAL_PROGRESSION, GET_ITEM_MATERIAL_TYPE,
+    GET_ITEM_POSSESSED_BY, GET_ITEM_PROPERTIES, GET_ITEM_PROPERTY_POWER, GET_ITEM_STACK_SIZE, GET_ITEM_STAT,
+    GET_ITEM_SUB_ITEMS, GET_ITEM_UNIQUE, GET_ITEM_VALUE, GET_ITEM_VISUAL_EFFECTS_IDS, GET_ITEMS_IN_INVENTORY,
+    GET_MAX_INVENTORY_SIZE, GET_MAX_ITEM_STACK_SIZE, IS_ITEM_DROPPABLE, IS_ITEM_INDESTRUCTIBLE, IS_ITEM_IRREMOVABLE,
+    IS_ITEM_STEALABLE, LOAD_ITEMS_FROM_TEMPLATE, MOVE_ALL_ITEMS, MOVE_ITEM, REMOVE_ALL_ITEM_VISUAL_EFFECTS,
+    REMOVE_ITEM, REMOVE_ITEM_PROPERTY, REMOVE_ITEM_SUB_ITEM, REMOVE_ITEM_VISUAL_EFFECT, REMOVE_ITEMS_BY_TAG,
+    RESTORE_FOLLOWER_INVENTORY, RESTORE_PARTY_INVENTORY, SCALE_EQUIPPED_ITEMS, SET_ITEM_ABILITY_ID, SET_ITEM_DAMAGED,
+    SET_ITEM_DROPPABLE, SET_ITEM_HERALDRY, SET_ITEM_INDESTRUCTIBLE, SET_ITEM_IRREMOVABLE, SET_ITEM_MATERIAL_TYPE,
+    SET_ITEM_STACK_SIZE, SET_MAX_INVENTORY_SIZE, STORE_FOLLOWER_INVENTORY, STORE_PARTY_INVENTORY, UNEQUIP_ITEM,
+};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{OBJECT_INVALID, Value};
@@ -13,22 +26,37 @@ use crate::world::ObjectType;
 /// slot, indestructible, material, value, unique, stealable, ability, material progression,
 /// droppable; heraldry, irremovable, damaged, and the maximum stack size. 0 for no item.
 const GETTERS: &[u16] = &[
-    135, 300, 358, 378, 136, 291, 368, 641, 190, 369, 295, 171, 376, 646, 299,
+    GET_BASE_ITEM_TYPE,
+    GET_ITEM_STACK_SIZE,
+    GET_ITEM_EQUIP_SLOT,
+    IS_ITEM_INDESTRUCTIBLE,
+    GET_ITEM_MATERIAL_TYPE,
+    GET_ITEM_VALUE,
+    GET_ITEM_UNIQUE,
+    IS_ITEM_STEALABLE,
+    GET_ITEM_ABILITY_ID,
+    GET_ITEM_MATERIAL_PROGRESSION,
+    IS_ITEM_DROPPABLE,
+    GET_ITEM_HERALDRY,
+    IS_ITEM_IRREMOVABLE,
+    GET_ITEM_DAMAGED,
+    GET_MAX_ITEM_STACK_SIZE,
 ];
 
 /// The setters of an item's own values (an object and an int): material type, stack size,
 /// droppable, irremovable, indestructible, damaged.
-const SETTERS: &[u16] = &[137, 301, 296, 375, 377, 645, 172];
+const SETTERS: &[u16] = &[
+    SET_ITEM_MATERIAL_TYPE,
+    SET_ITEM_STACK_SIZE,
+    SET_ITEM_DROPPABLE,
+    SET_ITEM_IRREMOVABLE,
+    SET_ITEM_INDESTRUCTIBLE,
+    SET_ITEM_DAMAGED,
+    SET_ITEM_HERALDRY,
+];
 
 /// SetMaxInventorySize's bounds (0x007CA4F0).
 const MAX_INVENTORY: i32 = 125;
-/// SetItemIrremovable's command id: script command 375, handler 0x006654B0 (`ForScript_SetItemIrremovable` 0x00752BF0).
-const SET_ITEM_IRREMOVABLE: u16 = 375;
-/// SetItemIndestructible's command id: script command 377, handler 0x00665510 (`ForScript_SetItemIndestructible` 0x00752C30).
-const SET_ITEM_INDESTRUCTIBLE: u16 = 377;
-
-/// GetItemsInInventory's number (script.ldf).
-pub(super) const ITEMS_IN_INVENTORY: u16 = 180;
 
 impl Functions<'_> {
     pub(crate) fn item_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
@@ -36,16 +64,16 @@ impl Functions<'_> {
             // ADDITEMSUBITEM (822) and REMOVEITEMSUBITEM (823), not in script.ldf (0x00654E40, 0x00654F30): the item, then the rune (822
             // alone) and the slot; each sends the item the message its rune screen sends (AttachRuneToItem 0x00759B00, DetachRuneFromItem
             // 0x00759C60), nothing for an item that is none.
-            822 | 823 => {
+            ADD_ITEM_SUB_ITEM | REMOVE_ITEM_SUB_ITEM => {
                 let item = m.pop_object()?;
-                let rune = if command == 822 {
+                let rune = if command == ADD_ITEM_SUB_ITEM {
                     m.pop_object()?
                 } else {
                     OBJECT_INVALID
                 };
                 let slot = usize::try_from(m.pop_int()?).ok();
                 if let (Some(slot), true) = (slot, self.item(item).is_some()) {
-                    if command == 822 {
+                    if command == ADD_ITEM_SUB_ITEM {
                         super::runes::attach_rune(self, item, rune, slot);
                     } else {
                         super::runes::detach_rune(self, item, slot);
@@ -53,7 +81,7 @@ impl Functions<'_> {
                 }
                 return Ok(());
             }
-            821 => {
+            GET_ITEM_SUB_ITEMS => {
                 // GetItemSubItems (0x00670BE0, DAOLib dev/script_commands/items.md): the item's rune vector as it is,
                 // an empty slot included; an empty object[] for no item.
                 let item = m.pop_object()?;
@@ -63,36 +91,40 @@ impl Functions<'_> {
                 m.push(Value::Array(0x43, runes));
                 return Ok(());
             }
-            780 => {
+            ADD_ITEM_VISUAL_EFFECT => {
                 let item = m.pop_object()?;
                 let vfx = m.pop_int()?;
                 self.add_item_visual_effect(item, vfx);
                 return Ok(());
             }
             // GetItemPropertyPower 0x00665570: handler (DAOLib dev/script_commands)
-            303 | 304 | 784 | 316 => {
+            ADD_ITEM_PROPERTY | REMOVE_ITEM_PROPERTY | GET_ITEM_PROPERTY_POWER | GET_ITEM_PROPERTIES => {
                 return self.item_property_function(m, command);
             }
-            782 | 783 => {
+            REMOVE_ITEM_VISUAL_EFFECT | REMOVE_ALL_ITEM_VISUAL_EFFECTS => {
                 let item = m.pop_object()?;
-                let id = if command == 782 { Some(m.pop_int()?) } else { None };
+                let id = if command == REMOVE_ITEM_VISUAL_EFFECT {
+                    Some(m.pop_int()?)
+                } else {
+                    None
+                };
                 self.remove_item_visual_effects(item, id);
                 return Ok(());
             }
             c if GETTERS.contains(&c) => {
                 let item = m.pop_object()?;
-                let v = if command == 299 || command == 300 {
+                let v = if command == GET_MAX_ITEM_STACK_SIZE || command == GET_ITEM_STACK_SIZE {
                     // GetMaxItemStackSize, GetItemStackSize (0x0066A810, DAOLib
                     // dev/script_commands/items.md): for an item that stacks its StackSize or its
                     // stack, else 1 (runes, made ammunition); 0 for no item.
                     match self.item(item) {
                         None => 0,
                         Some(_) if !self.stacks(item) => 1,
-                        Some(i) if command == 300 => i.stack,
+                        Some(i) if command == GET_ITEM_STACK_SIZE => i.stack,
                         Some(_) => self.max_stack(item),
                     }
                 // GetItemEquipSlot 0x00665410 (the wearer's Equipment, active slots then every weapon set; 255 when not worn).
-                } else if command == 358 {
+                } else if command == GET_ITEM_EQUIP_SLOT {
                     let o = self.item(item).map(|i| i.owner);
                     o.and_then(|o| self.world.get(o))
                         .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s))
@@ -100,24 +132,24 @@ impl Functions<'_> {
                 } else {
                     self.item(item).map_or(0, |i| match command {
                         // GetBaseItemType 0x0065E2C0: handler (DAOLib dev/script_commands)
-                        135 => i.base_item,
+                        GET_BASE_ITEM_TYPE => i.base_item,
                         // IsItemIndestructible 0x0066BDE0: handler (DAOLib dev/script_commands)
-                        378 => i.indestructible.into(),
+                        IS_ITEM_INDESTRUCTIBLE => i.indestructible.into(),
                         // GetItemMaterialType 0x00669F20: handler (DAOLib dev/script_commands)
-                        136 => i.material,
+                        GET_ITEM_MATERIAL_TYPE => i.material,
                         // GetItemValue: the item's Cost (+0x5A8), counted by `recalculate_cost`.
                         // GetItemValue 0x0066BD00: handler (DAOLib dev/script_commands)
-                        291 => i.value,
-                        368 => i.unique.into(),
-                        641 => i.stealable.into(),
-                        190 => i.ability,
+                        GET_ITEM_VALUE => i.value,
+                        GET_ITEM_UNIQUE => i.unique.into(),
+                        IS_ITEM_STEALABLE => i.stealable.into(),
+                        GET_ITEM_ABILITY_ID => i.ability,
                         // GetItemMaterialProgression 0x0066A060: handler (DAOLib dev/script_commands)
-                        369 => i.material_progress,
-                        295 => i.droppable.into(),
+                        GET_ITEM_MATERIAL_PROGRESSION => i.material_progress,
+                        IS_ITEM_DROPPABLE => i.droppable.into(),
                         // GetItemHeraldry 0x0065D770: handler (DAOLib dev/script_commands)
-                        171 => i.heraldry,
+                        GET_ITEM_HERALDRY => i.heraldry,
                         // IsItemIrremovable 0x0066BD70: handler (DAOLib dev/script_commands)
-                        376 => i.irremovable.into(),
+                        IS_ITEM_IRREMOVABLE => i.irremovable.into(),
                         _ => i.damaged.into(),
                     })
                 };
@@ -127,7 +159,7 @@ impl Functions<'_> {
                 let item = m.pop_object()?;
                 let v = m.pop_int()?;
                 // SetItemMaterialType 0x00669F90.
-                if command == 137 {
+                if command == SET_ITEM_MATERIAL_TYPE {
                     // SetItemMaterialType's handler does nothing while any rune slot is filled (0x0066A013-0x0066A048,
                     // DAOLib dev/script_commands/items.md).
                     if self
@@ -136,7 +168,7 @@ impl Functions<'_> {
                     {
                         self.set_material(item, v);
                     }
-                } else if command == 301 {
+                } else if command == SET_ITEM_STACK_SIZE {
                     // SetItemStackSize (0x0066A8A0, items.md): an item that stacks alone; the size
                     // at most its StackSize and at least 0 (not 1, as script.ldf says); asked 0 or less,
                     // the item is then destroyed, out of its holder.
@@ -156,7 +188,7 @@ impl Functions<'_> {
                         }
                     }
                 // SetItemHeraldry 0x0065D7D0.
-                } else if command == 172 {
+                } else if command == SET_ITEM_HERALDRY {
                     // SetItemHeraldry (DAOLib dev/script_commands/bio_appearance.md): the low byte stored (item +0x46C),
                     // then, for a wearer with an appearance, the slot of the item's own equippable-slots mask
                     // (`GetEquippableSlots` 0x00A66440, `MaskToSlot` 0x00A66490, `SlotOfInventorySlot` 0x007480D0) given the
@@ -179,11 +211,11 @@ impl Functions<'_> {
                     let worn = self.wearer(item).is_some();
                     if let Some(i) = self.item_mut(item) {
                         match command {
-                            296 => i.droppable = v != 0,
+                            SET_ITEM_DROPPABLE => i.droppable = v != 0,
                             // SetItemIrremovable 0x006654B0 (ForScript_SetItemIrremovable 0x00752BF0: the attribute set, the holder told)
-                            375 => i.irremovable = v != 0,
+                            SET_ITEM_IRREMOVABLE => i.irremovable = v != 0,
                             // SetItemIndestructible 0x00665510 (ForScript_SetItemIndestructible 0x00752C30: the attribute set, the holder told, then one more virtual call of the item's, slot 25 (0x64), which for CCItem is Stub::NoOp 0x005BDCF0)
-                            377 => i.indestructible = v != 0,
+                            SET_ITEM_INDESTRUCTIBLE => i.indestructible = v != 0,
                             _ if worn => {}
                             _ => i.damaged = v != 0,
                         }
@@ -196,7 +228,7 @@ impl Functions<'_> {
                 }
             }
             c if crate::store::is_store_command(c) => return self.store_function(m, command),
-            404 => {
+            GET_MAX_INVENTORY_SIZE => {
                 // GetMaxInventorySize (0x0066C2A0, inventory.md): the backpack's size, the party's for a
                 // pool member, for OBJECT_INVALID (the player) or a creature; -1 for anything else.
                 let o = m.pop_object()?;
@@ -205,7 +237,7 @@ impl Functions<'_> {
                 m.push(Value::Int(if creature { self.world.max_slots(o) } else { -1 }));
             }
             // SetMaxInventorySize 0x0066C340: handler (DAOLib dev/script_commands)
-            405 => {
+            SET_MAX_INVENTORY_SIZE => {
                 // SetMaxInventorySize (0x007CA4F0): 1 to 125; OBJECT_INVALID the player, anything
                 // not a creature nothing. Nothing is dropped when the size falls below the count.
                 let size = m.pop_int()?;
@@ -218,7 +250,7 @@ impl Functions<'_> {
                     }
                 }
             }
-            ITEMS_IN_INVENTORY => {
+            GET_ITEMS_IN_INVENTORY => {
                 // GetItemsInInventory (COMMAND_GETITEMSININVENTORY 0x00672410): pops the object, nGetItemsOptions, the base
                 // type (0 any, else the item's +0x464), the tag ("" any; compared exactly, case and all) and, when the call
                 // has five arguments, bIgnorePlotItems. By the object's type: a creature lists its equipment when the
@@ -277,7 +309,7 @@ impl Functions<'_> {
                 m.push(Value::Array(0x43, found.into_iter().map(Value::Object).collect()));
             }
             // EquipItem 0x0065CDA0: handler (DAOLib dev/script_commands)
-            392 => {
+            EQUIP_ITEM => {
                 let creature = m.pop_object()?;
                 let item = m.pop_object()?;
                 let slot = m.pop_int()?;
@@ -285,14 +317,14 @@ impl Functions<'_> {
                 let done = self.equip(creature, item, slot, set);
                 m.push(Value::Int(done.into()));
             }
-            393 => {
+            UNEQUIP_ITEM => {
                 let creature = m.pop_object()?;
                 let item = m.pop_object()?;
                 // UnequipItem 0x0065CDA0: `CCCreature::Unequip(item)` on the creature, whatever holds the item (0x006B7690).
                 let done = self.unequip(creature, item);
                 m.push(Value::Int(done.into()));
             }
-            212 => {
+            CREATE_ITEM_ON_OBJECT => {
                 let resref = m.stack_pop_resource()?; // StackPopResource, 0x00673690
                 let target = m.pop_object()?;
                 let count = m.pop_int()?;
@@ -305,18 +337,18 @@ impl Functions<'_> {
                 let first = self.with_flags(bits, |f| f.create_items(&resref, target, count, &tag, droppable));
                 m.push(Value::Object(first));
             }
-            340 => {
+            LOAD_ITEMS_FROM_TEMPLATE => {
                 let creature = m.pop_object()?;
                 let template = m.pop_string()?;
                 let replace = m.pop_int()? != 0;
                 self.load_items_from_template(creature, &template, replace);
             }
-            403 => {
+            REMOVE_ITEM => {
                 let item = m.pop_object()?;
                 let n = m.pop_int()?;
                 self.remove_item(item, n);
             }
-            379 => {
+            REMOVE_ITEMS_BY_TAG => {
                 // RemoveItemsByTag (0x006660C0, inventory.md; `ForScript_RemoveItemsByTag` 0x007621E0 drops the collected
                 // list: each item's slot +0x198 with 0, then the list is cleared; the matches are gathered into an `ItemMove` and destroyed by 0x007621E0 at 0x006661AF, which `remove_item` does one by one; each location's loop is `ItemLocation::RemoveByTag`
                 // 0x00761B30: the items whose tag matches, each `Remove`d for what is left of the count, stopping when it is
@@ -374,7 +406,7 @@ impl Functions<'_> {
                     }
                 }
             }
-            380 => {
+            COUNT_ITEMS_BY_TAG => {
                 // CountItemsByTag (0x00666210, inventory.md): a stack counts its size where the
                 // item stacks, else 1; a creature's backpack and equipment. A placeable's, a store's and the party's
                 // (`ItemPossessor::CountItemsByTag` 0x007630D0, `TakeItemsByTag` 0x00763070) go to its one inventory, a possessor
@@ -384,7 +416,7 @@ impl Functions<'_> {
                 let count = self.held_by_tag(o, &tag).into_iter().map(|i| self.count_of(i)).sum();
                 m.push(Value::Int(count));
             }
-            675 => {
+            GET_ITEM_POSSESSED_BY => {
                 // GetItemPossessedBy (0x0065CBA0, inventory.md): the first in the backpack, else in
                 // the equipment.
                 let o = m.pop_object()?;
@@ -399,7 +431,7 @@ impl Functions<'_> {
                 m.push(Value::Object(first.unwrap_or(OBJECT_INVALID)));
             }
             // MoveItem 0x00665EF0: handler (DAOLib dev/script_commands)
-            349 => {
+            MOVE_ITEM => {
                 // MoveItem (0x007633F0, inventory.md): the source and target must be possessors and
                 // the item an item; the whole stack is taken from wherever it is, the source only
                 // checked to exist.
@@ -412,7 +444,7 @@ impl Functions<'_> {
                 }
             }
             // SetItemAbilityId 0x0065E330: handler (DAOLib dev/script_commands)
-            191 => {
+            SET_ITEM_ABILITY_ID => {
                 // SetItemAbilityId (0x00752D80, items.md): the item's ability. The exe pops only the
                 // item and nAbilityId, leaving nPower on the stack, as here (no shipped script calls it).
                 // An equipped item's ability is not given again: the tail call, the item's vtable +0x64
@@ -426,7 +458,7 @@ impl Functions<'_> {
                 }
             }
             // StorePartyInventory 0x00665CF0: handler (DAOLib dev/script_commands)
-            345 => {
+            STORE_PARTY_INVENTORY => {
                 // StorePartyInventory (0x00638D10, inventory.md): the party's backpack into a
                 // placeable, each item noted in the party's map (+0x434) as the party's, {party, 0, 0}; plot items,
                 // money and what is worn stay. The party's backpack is the one inventory. The placeable is made
@@ -455,7 +487,7 @@ impl Functions<'_> {
                 self.set_interactive(chest);
             }
             // StoreFollowerInventory 0x00665D50: handler (DAOLib dev/script_commands)
-            346 => {
+            STORE_FOLLOWER_INVENTORY => {
                 // StoreFollowerInventory (0x00638EB0, inventory.md): a follower's equipment, every
                 // set's, into a placeable, each item noted with the follower, its slot and set; its
                 // backpack (the party's) is left. UNEQUIP for the active set's items as they go, by the
@@ -490,7 +522,7 @@ impl Functions<'_> {
                 self.set_interactive(chest);
             }
             // RestorePartyInventory 0x00665DF0: handler (DAOLib dev/script_commands)
-            347 => {
+            RESTORE_PARTY_INVENTORY => {
                 // RestorePartyInventory (0x00639070, inventory.md): the placeable's items noted
                 // as the party's back into its backpack; what the player added,
                 // or a member's stored equipment, stays.
@@ -504,7 +536,7 @@ impl Functions<'_> {
                 }
             }
             // RestoreFollowerInventory 0x00665E50: handler (DAOLib dev/script_commands)
-            348 => {
+            RESTORE_FOLLOWER_INVENTORY => {
                 // RestoreFollowerInventory (0x00639290, inventory.md): the placeable's items noted
                 // with the follower back to their slot and set, the slot's refusal not asked (g_inventoryFlags |= 0x100 at 0x00639467).
                 let follower = m.pop_object()?;
@@ -529,7 +561,7 @@ impl Functions<'_> {
                 }
             }
             // MoveAllItems 0x00666020: handler (DAOLib dev/script_commands)
-            350 => {
+            MOVE_ALL_ITEMS => {
                 // MoveAllItems (0x00763570): the source's backpack only, the list at +0xBF0 (+0x678 for a
                 // placeable); what is equipped is a separate location (+0xBE0) and stays.
                 let from = m.pop_object()?;
@@ -541,12 +573,12 @@ impl Functions<'_> {
                 }
             }
             // GetItemStat 0x00665670 (over `ForScript_GetItemStat` 0x00753CE0, see `stat_of`).
-            305 => {
+            GET_ITEM_STAT => {
                 let item = m.pop_object()?;
                 let stat = m.pop_int()?;
                 m.push(Value::Float(self.item_stat(item, stat)));
             }
-            134 => {
+            GET_ITEM_ATTACK_RATING => {
                 // GetItemAttackRating (0x0065E230, items.md): bitm_base's CombatRating at the base
                 // item's row, no material or properties; 0.0 for no item.
                 let item = m.pop_object()?;
@@ -554,12 +586,12 @@ impl Functions<'_> {
                 let v = base.and_then(|b| self.data?.m2da_float(BITM_BASE, "CombatRating", b, ""));
                 m.push(Value::Float(v.unwrap_or(0.0)));
             }
-            386 => {
+            SCALE_EQUIPPED_ITEMS => {
                 let creature = m.pop_object()?;
                 let level = m.pop_int()?;
                 self.scale_equipped_items(creature, level);
             }
-            781 => {
+            GET_ITEM_VISUAL_EFFECTS_IDS => {
                 // GetItemVisualEffectsIDs(oTarget) (0x00673BE0, DAOLib dev/script_commands/effect_access.md): for an item
                 // (0x005D5870), the ids (+0x20) of the type-4 effects in its effect record (+0x158, the list at +4), as
                 // an int[]: the ids RemoveItemVisualEffect (782) takes. Not an item: empty. Read-only. The record is the
@@ -582,7 +614,7 @@ impl Functions<'_> {
                 m.push(Value::Array(0x40, ids));
             }
             // CanUseItem (0x00665710): pops the creature, then the item (items/can_use.rs).
-            812 => {
+            CAN_USE_ITEM => {
                 let creature = m.pop_object()?;
                 let item = m.pop_object()?;
                 let can = self.can_use_item(creature, item);
@@ -605,32 +637,32 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         return Some(args);
     }
     Some(match command {
-        ITEMS_IN_INVENTORY => 5,
-        392 => 4,
-        393 => 2,
-        212 => 6,
-        340 => 3,       // LoadItemsFromTemplate
-        403 => 2,       // RemoveItem
-        191 => 3,       // SetItemAbilityId (the script's three; the handler pops two)
-        345 | 347 => 1, // StorePartyInventory, RestorePartyInventory
-        346 | 348 => 2, // StoreFollowerInventory, RestoreFollowerInventory
-        379 => 3,       // RemoveItemsByTag
-        349 => 3,       // MoveItem
-        350 => 2,       // MoveAllItems
-        784 => 3,
-        303 => 3, // AddItemProperty
-        304 => 2, // RemoveItemProperty
-        386 => 2,
-        675 | 380 => 2,       // GetItemPossessedBy, CountItemsByTag
-        305 | 316 => 2,       // GetItemStat, GetItemProperties
-        404 => 1,             // GetMaxInventorySize
-        405 => 2,             // SetMaxInventorySize
-        780 | 782 => 2,       // AddItemVisualEffect, RemoveItemVisualEffect
-        783 => 1,             // RemoveAllItemVisualEffects
-        134 | 781 | 821 => 1, // GetItemAttackRating, GetItemVisualEffectsIDs, GetItemSubItems
-        822 => 3,             // ADDITEMSUBITEM
-        823 => 2,             // REMOVEITEMSUBITEM
-        812 => 2,             // CanUseItem
+        GET_ITEMS_IN_INVENTORY => 5,
+        EQUIP_ITEM => 4,
+        UNEQUIP_ITEM => 2,
+        CREATE_ITEM_ON_OBJECT => 6,
+        LOAD_ITEMS_FROM_TEMPLATE => 3,                        // LoadItemsFromTemplate
+        REMOVE_ITEM => 2,                                     // RemoveItem
+        SET_ITEM_ABILITY_ID => 3, // SetItemAbilityId (the script's three; the handler pops two)
+        STORE_PARTY_INVENTORY | RESTORE_PARTY_INVENTORY => 1, // StorePartyInventory, RestorePartyInventory
+        STORE_FOLLOWER_INVENTORY | RESTORE_FOLLOWER_INVENTORY => 2, // StoreFollowerInventory, RestoreFollowerInventory
+        REMOVE_ITEMS_BY_TAG => 3, // RemoveItemsByTag
+        MOVE_ITEM => 3,           // MoveItem
+        MOVE_ALL_ITEMS => 2,      // MoveAllItems
+        GET_ITEM_PROPERTY_POWER => 3,
+        ADD_ITEM_PROPERTY => 3,    // AddItemProperty
+        REMOVE_ITEM_PROPERTY => 2, // RemoveItemProperty
+        SCALE_EQUIPPED_ITEMS => 2,
+        GET_ITEM_POSSESSED_BY | COUNT_ITEMS_BY_TAG => 2, // GetItemPossessedBy, CountItemsByTag
+        GET_ITEM_STAT | GET_ITEM_PROPERTIES => 2,        // GetItemStat, GetItemProperties
+        GET_MAX_INVENTORY_SIZE => 1,                     // GetMaxInventorySize
+        SET_MAX_INVENTORY_SIZE => 2,                     // SetMaxInventorySize
+        ADD_ITEM_VISUAL_EFFECT | REMOVE_ITEM_VISUAL_EFFECT => 2, // AddItemVisualEffect, RemoveItemVisualEffect
+        REMOVE_ALL_ITEM_VISUAL_EFFECTS => 1,             // RemoveAllItemVisualEffects
+        GET_ITEM_ATTACK_RATING | GET_ITEM_VISUAL_EFFECTS_IDS | GET_ITEM_SUB_ITEMS => 1, // GetItemAttackRating, GetItemVisualEffectsIDs, GetItemSubItems
+        ADD_ITEM_SUB_ITEM => 3,                                                         // ADDITEMSUBITEM
+        REMOVE_ITEM_SUB_ITEM => 2,                                                      // REMOVEITEMSUBITEM
+        CAN_USE_ITEM => 2,                                                              // CanUseItem
         _ => return None,
     })
 }

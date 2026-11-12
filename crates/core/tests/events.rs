@@ -4,6 +4,11 @@
 
 mod common;
 
+use paragon_core::script_commands::{
+    ADD_TACTIC_PRESET_ID, DELAY_EVENT, DEPRECATED_EXECUTE_SCRIPT, ENABLEV_EVENT, EVENT as EVENT_COMMAND,
+    GET_CURRENT_EVENT, GET_EVENT_TARGET, IS_EVENT_VALID, SET_LOCAL_INT, SET_LOCAL_OBJECT, SET_TACTIC_PRESET_ID,
+    SIGNAL_EVENT,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -42,18 +47,30 @@ fn set_int(object: u32, name: &str, value: i32) -> Vec<Op> {
         Op::Const(I(value)),
         Op::Const(text(name)),
         Op::Const(O(object)),
-        Op::Action { command: 64, args: 3 },
+        Op::Action {
+            command: SET_LOCAL_INT,
+            args: 3,
+        },
     ]
 }
 
 /// `SetLocalObject(object, name, GetEventTarget(GetCurrentEvent()))` (108, 126, 73).
 fn keep_target(object: u32, name: &str) -> Vec<Op> {
     vec![
-        Op::Action { command: 108, args: 0 },
-        Op::Action { command: 126, args: 1 },
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
+        Op::Action {
+            command: GET_EVENT_TARGET,
+            args: 1,
+        },
         Op::Const(text(name)),
         Op::Const(O(object)),
-        Op::Action { command: 73, args: 3 },
+        Op::Action {
+            command: SET_LOCAL_OBJECT,
+            args: 3,
+        },
     ]
 }
 
@@ -63,7 +80,10 @@ fn switch_off(object: u32, kind: i32) -> Vec<Op> {
         Op::Const(I(kind)),
         Op::Const(I(0)),
         Op::Const(O(object)),
-        Op::Action { command: 123, args: 3 },
+        Op::Action {
+            command: ENABLEV_EVENT,
+            args: 3,
+        },
     ]
 }
 
@@ -112,10 +132,16 @@ fn delay_event_0x00657f30_splits_its_seconds_as_the_timer_does() {
         let ops = vec![
             Op::Const(text("")),
             Op::Const(I(kind)),
-            Op::Action { command: 106, args: 1 },
+            Op::Action {
+                command: EVENT_COMMAND,
+                args: 1,
+            },
             Op::Const(O(me)),
             Op::Const(Value::Float(seconds)),
-            Op::Action { command: 128, args: 4 },
+            Op::Action {
+                command: DELAY_EVENT,
+                args: 4,
+            },
         ];
         run(w, &mut Table::default(), me, ops);
     };
@@ -143,9 +169,15 @@ fn deliver_now_0x0064ad80_runs_a_signalled_event_inside_the_call() {
         let ops = vec![
             Op::Const(I(immediate)),
             Op::Const(I(1001)),
-            Op::Action { command: 106, args: 1 },
+            Op::Action {
+                command: EVENT_COMMAND,
+                args: 1,
+            },
             Op::Const(O(target)),
-            Op::Action { command: 105, args: 3 },
+            Op::Action {
+                command: SIGNAL_EVENT,
+                args: 3,
+            },
         ];
         run(&mut w, &mut scripts, caller, ops);
         assert_eq!(local(&w, target, "heard"), immediate, "bProcessImmediate {immediate}");
@@ -269,11 +301,20 @@ fn get_current_event_0x00658210_reads_the_running_objects_own_event() {
     // IsEventValid(GetCurrentEvent()) kept on `me` as `name`.
     let keep_valid = |name: &str| {
         vec![
-            Op::Action { command: 108, args: 0 },
-            Op::Action { command: 107, args: 1 },
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: IS_EVENT_VALID,
+                args: 1,
+            },
             Op::Const(text(name)),
             Op::Const(O(me)),
-            Op::Action { command: 64, args: 3 },
+            Op::Action {
+                command: SET_LOCAL_INT,
+                args: 3,
+            },
         ]
     };
     // ExecuteScript(script, target) (8): the target is pushed first, the name on top.
@@ -281,7 +322,10 @@ fn get_current_event_0x00658210_reads_the_running_objects_own_event() {
         vec![
             Op::Const(O(target)),
             Op::Const(text(script)),
-            Op::Action { command: 8, args: 2 },
+            Op::Action {
+                command: DEPRECATED_EXECUTE_SCRIPT,
+                args: 2,
+            },
         ]
     };
     let mut handler = execute("on_me", me);
@@ -293,9 +337,15 @@ fn get_current_event_0x00658210_reads_the_running_objects_own_event() {
     let ops = vec![
         Op::Const(I(1)),
         Op::Const(I(1001)),
-        Op::Action { command: 106, args: 1 },
+        Op::Action {
+            command: EVENT_COMMAND,
+            args: 1,
+        },
         Op::Const(O(me)),
-        Op::Action { command: 105, args: 3 },
+        Op::Action {
+            command: SIGNAL_EVENT,
+            args: 3,
+        },
     ];
     run(&mut w, &mut scripts, other, ops);
     assert_eq!(local(&w, me, "own"), 1, "the object handling the event reads it");
@@ -319,10 +369,16 @@ fn set_tactic_preset_id_0x006516b0_load_event_names_the_creature_its_target() {
     let ops = vec![
         Op::Const(I(7)),
         Op::Const(O(c)),
-        Op::Action { command: 367, args: 2 },
+        Op::Action {
+            command: ADD_TACTIC_PRESET_ID,
+            args: 2,
+        },
         Op::Const(I(7)),
         Op::Const(O(c)),
-        Op::Action { command: 366, args: 2 },
+        Op::Action {
+            command: SET_TACTIC_PRESET_ID,
+            args: 2,
+        },
     ];
     run(&mut w, &mut scripts, c, ops);
     assert_eq!(w.get(c).unwrap().locals.objects.get("target"), Some(&c));

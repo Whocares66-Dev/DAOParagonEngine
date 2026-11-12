@@ -2,6 +2,7 @@
 
 mod common;
 
+use paragon_core::script_commands::ADD_ABILITY;
 use std::sync::Arc;
 
 use common::{creature, world};
@@ -44,7 +45,10 @@ fn apply_passive_0x0071b600_gives_nothing_past_an_empty_prop() {
         Op::Const(Value::Int(0)),
         Op::Const(Value::Int(90_300)),
         Op::Const(Value::Object(c)),
-        Op::Action { command: 253, args: 3 },
+        Op::Action {
+            command: ADD_ABILITY,
+            args: 3,
+        },
         Op::Retn,
     ];
     let script = Arc::new(Script::assemble("test", ops));

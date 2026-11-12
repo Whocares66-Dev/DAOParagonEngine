@@ -10,6 +10,14 @@ pub mod names;
 pub mod selection;
 
 use crate::commands::Location;
+use crate::vm::commands::{
+    ADD_CREATURE_MONEY, ADD_NON_PARTY_FOLLOWER, ADD_TO_PARTY, ADJUST_FOLLOWER_APPROVAL, END_HEARTBEAT,
+    GET_AUTO_LEVEL_FOLLOWERS, GET_CREATURE_MONEY, GET_FOLLOW_PARTY_LEADER, GET_FOLLOWER_APPROVAL,
+    GET_FOLLOWER_SUB_STATE, GET_FOLLOWER_WOULD_BE_LOCATION, GET_MAIN_CONTROLLED, INIT_HEARTBEAT, IS_FOLLOWER_LOCKED,
+    IS_PARTY_AI_ENABLED, REMOVE_FROM_PARTY, REMOVE_NON_PARTY_FOLLOWER, SET_CONTROLLABLE, SET_CREATURE_MONEY,
+    SET_FOLLOW_PARTY_LEADER, SET_FOLLOWER_APPROVAL_DESCRIPTION, SET_FOLLOWER_APPROVAL_ENABLED, SET_FOLLOWER_LOCKED,
+    SET_FOLLOWER_STATE, SET_FOLLOWER_SUB_STATE, SET_PARTY_LEADER, SET_PRIMARY_CONTROLLED,
+};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{OBJECT_INVALID, Value};
@@ -1755,7 +1763,7 @@ impl Functions<'_> {
             // money moved in: DAOLib dev/script_commands/inventory.md), kept on the party object;
             // SetFollowerState moves a joining creature's own money in. The notice (bNotify) is
             // the interface's.
-            408 => {
+            GET_CREATURE_MONEY => {
                 // GetCreatureMoney (0x0066A980): 0 for anything not a creature.
                 let o = m.pop_object()?;
                 let v = if self.purse(o).is_some() {
@@ -1765,7 +1773,7 @@ impl Functions<'_> {
                 };
                 m.push(Value::Int(v));
             }
-            409 => {
+            SET_CREATURE_MONEY => {
                 // SetCreatureMoney (0x0066AA00 = SETGOLD): the total as given, no clamp (a negative one is
                 // kept); nothing for anything not a creature. A member of the active party, bNotify set and the total
                 // changed: `Notifications::AddMoney(new - old)` (0x0066AB16).
@@ -1785,7 +1793,7 @@ impl Functions<'_> {
                 }
             }
             // AddCreatureMoney 0x0066AB30: handler (DAOLib dev/script_commands)
-            406 => {
+            ADD_CREATURE_MONEY => {
                 // AddCreatureMoney (0x0066AB30 = ADDGOLD): `Money::Add` (0x007C9FE0) adds the amount to the total with no
                 // clamp (a debit may take the purse below 0). A member of the active party, bNotify set and the amount
                 // not 0: `Notifications::AddMoney(amount)` (0x0066AC04).
@@ -1805,8 +1813,8 @@ impl Functions<'_> {
 
             // Control and leadership.
             // GetMainControlled 0x00660AE0: handler (DAOLib dev/script_commands)
-            168 => m.push(Value::Object(controlled(self.world))),
-            815 => {
+            GET_MAIN_CONTROLLED => m.push(Value::Object(controlled(self.world))),
+            SET_PRIMARY_CONTROLLED => {
                 // SetPrimaryControlled (0x00661050, DAOLib dev/script_commands/spells_combat.md):
                 // SetControllable(TRUE) on it, then, if it is alive, CCParty::SetSelection(id, 0, 1)
                 // (0x006368F0): the selection made it, so it is controlled (#34, party.rs's
@@ -1823,7 +1831,7 @@ impl Functions<'_> {
                 }
             }
             // SetPartyLeader 0x00661320: handler (DAOLib dev/script_commands)
-            625 => {
+            SET_PARTY_LEADER => {
                 // SetPartyLeader (0x00636180, Party.md): the leader is any creature found, in the
                 // active party or not; who the player controls does not change. Its move to the
                 // front of the active party's stored list is done here, once (`move_to_front`, 0x00636216). The talk
@@ -1837,7 +1845,7 @@ impl Functions<'_> {
                 }
             }
             // SetControllable 0x00660FF0: handler (DAOLib dev/script_commands)
-            814 => {
+            SET_CONTROLLABLE => {
                 // SetControllable (0x006A5F40, spells_combat.md): the flag on a creature alone. Made
                 // uncontrollable, it is deselected (Deselect 0x00639DB0, as a death's: a sole
                 // selected one gives way to the next character, or stays); only if nobody is then
@@ -1866,24 +1874,24 @@ impl Functions<'_> {
                 }
             }
             // GetAutoLevelFollowers 0x00666300: handler (DAOLib dev/script_commands)
-            341 => {
+            GET_AUTO_LEVEL_FOLLOWERS => {
                 // GetAutoLevelFollowers (0x00666300): the party's AutoLevelDefault (+0x84, getter 0x00838210), 0 or 1.
                 m.push(Value::Int(i32::from(self.world.party_state.auto_level_default)));
             }
 
             // Followers.
-            706 => {
+            SET_FOLLOWER_STATE => {
                 let o = m.pop_object()?;
                 let state = m.pop_int()?;
                 self.set_follower_state(o, state);
             }
             // GetFollowerSubState 0x0065E9E0, IsFollowerLocked 0x0065EAD0: handler (DAOLib dev/script_commands)
-            400 | 146 => {
+            GET_FOLLOWER_SUB_STATE | IS_FOLLOWER_LOCKED => {
                 // GetFollowerSubState, IsFollowerLocked (0x006328E0, 0x006329B0, Party.md): the
                 // follower map's entry +4 and +8; 0 for a creature with no entry (not in the pool,
                 // or not a creature at all).
                 let o = m.pop_object()?;
-                let key = if command == 400 {
+                let key = if command == GET_FOLLOWER_SUB_STATE {
                     "follower_substate"
                 } else {
                     "follower_locked"
@@ -1896,7 +1904,7 @@ impl Functions<'_> {
                 m.push(Value::Int(v));
             }
             // SetFollowerSubState 0x0065EA50, SetFollowerLocked 0x0065EB40: handler (DAOLib dev/script_commands)
-            144 | 147 => {
+            SET_FOLLOWER_SUB_STATE | SET_FOLLOWER_LOCKED => {
                 // SetFollowerSubState (any int, as given), SetFollowerLocked (non-zero is 1)
                 // (0x00632880, 0x00632950, Party.md): written to the follower map's entry, with no
                 // event; a creature with no entry is given none. A locked follower's state is not
@@ -1905,7 +1913,7 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let v = m.pop_int()?;
                 if has_follower_entry(self.world, o) {
-                    if command == 144 {
+                    if command == SET_FOLLOWER_SUB_STATE {
                         self.set_state(o, "follower_substate", v);
                     } else {
                         self.set_state(o, "follower_locked", (v != 0).into());
@@ -1913,7 +1921,7 @@ impl Functions<'_> {
                 }
             }
             // GetFollowPartyLeader 0x0065EBC0: handler (DAOLib dev/script_commands)
-            768 => {
+            GET_FOLLOW_PARTY_LEADER => {
                 // GetFollowPartyLeader (0x00632A80, Party.md): the follower map's entry +9; TRUE
                 // for a creature with no entry (the backend's default). #34: a new entry is made
                 // with it 1 (0x0063A0D5, DAOLib dev/PARTY.md), whoever the creature is.
@@ -1926,7 +1934,7 @@ impl Functions<'_> {
                 m.push(Value::Int(v));
             }
             // SetFollowPartyLeader 0x0065EC30: handler (DAOLib dev/script_commands)
-            769 => {
+            SET_FOLLOW_PARTY_LEADER => {
                 // SetFollowPartyLeader (0x00632A20, Party.md): non-zero is 1, written to the
                 // follower map's entry, none given to a creature without one. Following itself is
                 // the host's to play.
@@ -1937,12 +1945,12 @@ impl Functions<'_> {
                 }
             }
             // GetFollowerApproval 0x00661190 (ForScript_GetFollowerApproval 0x006341C0: the approval record of that follower id in the party's list, its approval attribute; 0 for none)
-            622 => {
+            GET_FOLLOWER_APPROVAL => {
                 let o = m.pop_object()?;
                 m.push(Value::Int(self.state(o, "approval", 0)));
             }
             // AdjustFollowerApproval 0x006610D0: handler (DAOLib dev/script_commands)
-            324 => {
+            ADJUST_FOLLOWER_APPROVAL => {
                 // Only where approval is enabled (SetFollowerApprovalEnabled made its record),
                 // within -100..100 (0x006311A0, Party.md). bNotify queues the floating approval
                 // notice for a pool member, record or not: the interface's, none here.
@@ -1958,7 +1966,7 @@ impl Functions<'_> {
                 }
             }
             // SetFollowerApprovalEnabled 0x006611F0: handler (DAOLib dev/script_commands)
-            382 => {
+            SET_FOLLOWER_APPROVAL_ENABLED => {
                 // Enabled with no record makes one, approval 0 and no description; disabled with
                 // one deletes it, its approval and description lost (0x00635960, Party.md).
                 let o = m.pop_object()?;
@@ -1975,7 +1983,7 @@ impl Functions<'_> {
                 }
             }
             // SetFollowerApprovalDescription 0x00661250 (ForScript_SetFollowerApprovalDescription 0x00631290: the record of that follower id gets the description; none, nothing)
-            829 => {
+            SET_FOLLOWER_APPROVAL_DESCRIPTION => {
                 // Does nothing while approval is disabled (its doc comment).
                 let o = m.pop_object()?;
                 let strref = m.pop_int()?;
@@ -1984,7 +1992,7 @@ impl Functions<'_> {
                 }
             }
             // AddNonPartyFollower 0x00661370: handler (DAOLib dev/script_commands)
-            351 => {
+            ADD_NON_PARTY_FOLLOWER => {
                 // AddNonPartyFollower (0x006342E0, called at 0x006613B0 after the party is found, 0x006613A7; Paragon's party always
                 // exists, so the null-party answer 0 is not met), Party.md): a creature in neither the list nor
                 // the party pool is added, UpdateAILevel run on it (0x00634347), its LOD class +0x240 made 0 (the party's,
@@ -1997,7 +2005,7 @@ impl Functions<'_> {
                 m.push(Value::Int(added.into()));
             }
             // RemoveNonPartyFollower 0x006613E0: handler (DAOLib dev/script_commands)
-            352 => {
+            REMOVE_NON_PARTY_FOLLOWER => {
                 // RemoveNonPartyFollower (0x00631E00): only an id in the list does anything (0x00631E19): it leaves the list and
                 // the creature, where there is one, has UpdateAILevel run on it (0x00631E60: slot 0x154), so its level is
                 // chosen without the list's membership. It is not made inactive. Its LOD class +0x240 returning to 1 is the
@@ -2014,7 +2022,7 @@ impl Functions<'_> {
                     update_ai_level(self.world, o); // slot 0x154, 0x00631E60
                 }
             }
-            396 => {
+            ADD_TO_PARTY => {
                 // AddToParty (oCreatureToAdd, oPlayer), registered by the exe and commented out of
                 // script.ldf; its second object is popped and never used. SetFollowerState(o,
                 // ACTIVE) (0x0065E560, DAOLib dev/PARTY.md).
@@ -2022,14 +2030,14 @@ impl Functions<'_> {
                 m.pop_object()?;
                 self.set_follower_state(o, ACTIVE);
             }
-            397 => {
+            REMOVE_FROM_PARTY => {
                 // RemoveFromParty (oCreature): SetFollowerState(oCreature, INVALID) (0x0065E5C0 to
                 // 0x0063B9A0, 0x0065E5FF checked by lib-agent-2).
                 let o = m.pop_object()?;
                 self.set_follower_state(o, 0);
             }
             // GetFollowerWouldBeLocation 0x00666650: handler (DAOLib dev/script_commands)
-            728 => {
+            GET_FOLLOWER_WOULD_BE_LOCATION => {
                 // #34: GetFollowerWouldBeLocation (0x00632640 to 0x00760810(..., arrival 0), DAOLib
                 // dev/PARTY.md): its slot of the walking formation about the controlled creature
                 // (follow.rs's `would_be_location`), facing as the controlled creature faces. Not
@@ -2053,7 +2061,7 @@ impl Functions<'_> {
                 let v = self.keep_location(l);
                 m.push(v);
             }
-            787 => {
+            IS_PARTY_AI_ENABLED => {
                 // #34: IsPartyAIEnabled (0x0066AC60): the follower's tactics' Enabled, on unless
                 // switched off (party_ai); false for a creature with no tactics (not a follower).
                 let o = m.pop_object()?;
@@ -2062,7 +2070,7 @@ impl Functions<'_> {
 
             // The heartbeat: kept on the creature; the host raises its events.
             // InitHeartbeat 0x00666380: handler (DAOLib dev/script_commands)
-            342 => {
+            INIT_HEARTBEAT => {
                 let o = m.pop_object()?;
                 let interval = m.pop_float()?;
                 if let Some(o) = self.world.get_mut(o) {
@@ -2072,7 +2080,7 @@ impl Functions<'_> {
                 }
             }
             // EndHeartbeat 0x00666400: handler (DAOLib dev/script_commands)
-            343 => {
+            END_HEARTBEAT => {
                 let o = m.pop_object()?;
                 if let Some(o) = self.world.get_mut(o) {
                     o.creature.heartbeat = None;
@@ -2088,20 +2096,29 @@ impl Functions<'_> {
 /// The arguments the party functions take (script.ldf).
 pub(crate) fn arity(command: u16) -> Option<u8> {
     Some(match command {
-        168 | 341 => 0, // GetMainControlled, GetAutoLevelFollowers
-        146 | 768 => 1, // IsFollowerLocked, GetFollowPartyLeader
+        GET_MAIN_CONTROLLED | GET_AUTO_LEVEL_FOLLOWERS => 0, // GetMainControlled, GetAutoLevelFollowers
+        IS_FOLLOWER_LOCKED | GET_FOLLOW_PARTY_LEADER => 1,   // IsFollowerLocked, GetFollowPartyLeader
         // SetFollowerSubState, SetFollowerLocked, SetFollowPartyLeader, SetControllable
-        144 | 147 | 769 | 814 => 2,
+        SET_FOLLOWER_SUB_STATE | SET_FOLLOWER_LOCKED | SET_FOLLOW_PARTY_LEADER | SET_CONTROLLABLE => 2,
         // GetCreatureMoney, SetPrimaryControlled, SetPartyLeader, GetFollowerSubState,
         // GetFollowerApproval, AddNonPartyFollower, RemoveNonPartyFollower,
         // GetFollowerWouldBeLocation, IsPartyAIEnabled, EndHeartbeat
-        408 | 815 | 625 | 400 | 622 | 351 | 352 | 728 | 787 | 343 => 1,
-        397 => 1, // RemoveFromParty, not in script.ldf (the exe's registration)
-        396 => 2, // AddToParty, not in script.ldf (the exe's registration)
+        GET_CREATURE_MONEY
+        | SET_PRIMARY_CONTROLLED
+        | SET_PARTY_LEADER
+        | GET_FOLLOWER_SUB_STATE
+        | GET_FOLLOWER_APPROVAL
+        | ADD_NON_PARTY_FOLLOWER
+        | REMOVE_NON_PARTY_FOLLOWER
+        | GET_FOLLOWER_WOULD_BE_LOCATION
+        | IS_PARTY_AI_ENABLED
+        | END_HEARTBEAT => 1,
+        REMOVE_FROM_PARTY => 1, // RemoveFromParty, not in script.ldf (the exe's registration)
+        ADD_TO_PARTY => 2,      // AddToParty, not in script.ldf (the exe's registration)
         // SetFollowerState, SetFollowerApprovalEnabled, SetFollowerApprovalDescription,
         // InitHeartbeat
-        706 | 382 | 829 | 342 => 2,
-        406 | 409 | 324 => 3, // AddCreatureMoney, SetCreatureMoney, AdjustFollowerApproval
+        SET_FOLLOWER_STATE | SET_FOLLOWER_APPROVAL_ENABLED | SET_FOLLOWER_APPROVAL_DESCRIPTION | INIT_HEARTBEAT => 2,
+        ADD_CREATURE_MONEY | SET_CREATURE_MONEY | ADJUST_FOLLOWER_APPROVAL => 3, // AddCreatureMoney, SetCreatureMoney, AdjustFollowerApproval
         _ => return None,
     })
 }
@@ -2110,6 +2127,17 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 mod tests {
     use super::*;
     use crate::combat::tests::call;
+    use crate::vm::commands::{
+        ADD_CREATURE_MONEY, ADD_NON_PARTY_FOLLOWER, ADD_TACTIC_PRESET_ID, ADD_TO_PARTY, ADJUST_FOLLOWER_APPROVAL,
+        END_HEARTBEAT, GET_AI_LEVEL, GET_AUTO_LEVEL_FOLLOWERS, GET_CREATURE_MONEY, GET_FOLLOW_PARTY_LEADER,
+        GET_FOLLOWER_APPROVAL, GET_FOLLOWER_STATE, GET_FOLLOWER_SUB_STATE, GET_MAIN_CONTROLLED, GET_NUM_TACTICS,
+        GET_PARTY_LEADER, GET_PARTY_LIST, GET_PARTY_POOL_LIST, GET_PARTY_SIZE, GET_TACTIC_COMMAND, INIT_HEARTBEAT,
+        IS_CONTROLLED, IS_FOLLOWER, IS_FOLLOWER_LOCKED, IS_PARTY_AI_ENABLED, IS_TACTIC_ENABLED, REMOVE_FROM_PARTY,
+        REMOVE_NON_PARTY_FOLLOWER, SET_AI_LEVEL, SET_COMBAT_STATE, SET_CONTROLLABLE, SET_CREATURE_MONEY,
+        SET_FOLLOW_PARTY_LEADER, SET_FOLLOWER_APPROVAL_DESCRIPTION, SET_FOLLOWER_APPROVAL_ENABLED, SET_FOLLOWER_LOCKED,
+        SET_FOLLOWER_STATE, SET_FOLLOWER_SUB_STATE, SET_GROUP_ID, SET_NUM_TACTICS, SET_PARTY_LEADER,
+        SET_PRIMARY_CONTROLLED, SET_TACTIC_ENTRY,
+    };
     use Value::{Int as I, Object as O};
 
     /// ForScript_SetAILevel (0x0064B480): -1 clears a held level of 0..=4 (0x0064B4A1 -> ClearAILevel 0x0064B240, its
@@ -2140,16 +2168,16 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 706, &[O(f), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(ACTIVE)]);
         assert_eq!(members(&w), [hero, f]);
-        call(&mut w, hero, 706, &[O(hero), I(UNAVAILABLE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(hero), I(UNAVAILABLE)]);
         assert_eq!(members(&w), [f]);
         assert!(!in_party(&w, hero));
         assert_eq!(pool(&w), [hero, f]);
         // INVALID is refused for the hero (0x0063B8B0).
-        call(&mut w, hero, 706, &[O(hero), I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(hero), I(0)]);
         assert_eq!(pool(&w), [hero, f]);
-        call(&mut w, hero, 706, &[O(hero), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(hero), I(ACTIVE)]);
         // It joins again at the head of the active list: its CharType is 1 (0x006375E9).
         assert_eq!(members(&w), [hero, f]);
     }
@@ -2162,16 +2190,16 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 706, &[O(f), I(ACTIVE)]);
-        call(&mut w, hero, 706, &[O(hero), I(UNAVAILABLE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(hero), I(UNAVAILABLE)]);
         w.interface.level_up_notices.clear();
         for state in [AVAILABLE, UNAVAILABLE, SUSPENDED, 0] {
-            call(&mut w, hero, 706, &[O(f), I(state)]);
+            call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(state)]);
             assert_eq!(members(&w), [f], "state {state}");
             assert_eq!(follower_state(&w, f), ACTIVE);
         }
-        call(&mut w, hero, 706, &[O(hero), I(ACTIVE)]);
-        call(&mut w, hero, 706, &[O(f), I(AVAILABLE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(hero), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(AVAILABLE)]);
         assert_eq!(members(&w), [hero]);
         assert!(w.interface.level_up_notices.contains(&(f, false)));
     }
@@ -2183,8 +2211,8 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let dog = w.add(ObjectType::Creature, "dog", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 351, &[O(dog)]);
-        call(&mut w, hero, 706, &[O(dog), I(ACTIVE)]);
+        call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(dog), I(ACTIVE)]);
         assert!(in_pool(&w, dog));
         assert!(!in_party(&w, dog));
         assert_eq!(members(&w), [hero]);
@@ -2197,12 +2225,12 @@ mod tests {
         let hero = w.hero();
         let first = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
         let second = w.add(ObjectType::Creature, "b", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 706, &[O(second), I(ACTIVE)]);
-        call(&mut w, hero, 706, &[O(first), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(second), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(first), I(ACTIVE)]);
         assert_eq!(members(&w), [hero, second, first]);
         // Leaving and coming back goes to the end (CharType alike); a load joins by the same rank rule.
-        call(&mut w, hero, 706, &[O(second), I(2)]);
-        call(&mut w, hero, 706, &[O(second), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(second), I(2)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(second), I(ACTIVE)]);
         assert_eq!(members(&w), [hero, first, second]);
         let mut loaded = World::default();
         let a = loaded.add(ObjectType::Creature, "a", "", loaded.module(), [0.0; 3]);
@@ -2220,13 +2248,13 @@ mod tests {
         let hero = w.hero();
         let first = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
         let second = w.add(ObjectType::Creature, "b", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 706, &[O(second), I(AVAILABLE)]);
-        call(&mut w, hero, 706, &[O(first), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(second), I(AVAILABLE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(first), I(ACTIVE)]);
         assert_eq!(pool(&w), [hero, second, first]);
-        call(&mut w, hero, 706, &[O(second), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(second), I(ACTIVE)]);
         assert_eq!(pool(&w), [hero, second, first]);
-        call(&mut w, hero, 706, &[O(second), I(0)]);
-        call(&mut w, hero, 706, &[O(second), I(AVAILABLE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(second), I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(second), I(AVAILABLE)]);
         assert_eq!(pool(&w), [hero, first, second]);
     }
 
@@ -2256,22 +2284,22 @@ mod tests {
         let hero = w.hero();
         let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
         let stranger = w.add(ObjectType::Creature, "s", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 706, &[O(f), I(2)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(2)]);
         // No record: nothing changes, the notice is queued all the same. No notify, no zero amount: none.
-        call(&mut w, hero, 324, &[O(f), I(5), I(1)]);
-        call(&mut w, hero, 324, &[O(f), I(7), I(0)]);
-        call(&mut w, hero, 324, &[O(f), I(0), I(1)]);
-        call(&mut w, hero, 324, &[O(stranger), I(9), I(1)]);
-        assert_eq!(call(&mut w, hero, 622, &[O(f)]), [I(0)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(5), I(1)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(7), I(0)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(0), I(1)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(stranger), I(9), I(1)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(0)]);
         assert_eq!(w.interface.approval_notices, [(f, 5)]);
         // Merged with the pending one, the raw amount past the clamp; removed when the sum is 0.
-        call(&mut w, hero, 382, &[O(f), I(1)]);
-        call(&mut w, hero, 324, &[O(f), I(200), I(1)]);
-        assert_eq!(call(&mut w, hero, 622, &[O(f)]), [I(APPROVAL)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(200), I(1)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(APPROVAL)]);
         assert_eq!(w.interface.approval_notices, [(f, 205)]);
-        call(&mut w, hero, 324, &[O(f), I(-205), I(1)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(-205), I(1)]);
         assert!(w.interface.approval_notices.is_empty());
-        call(&mut w, hero, 324, &[O(f), I(-3), I(1)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(-3), I(1)]);
         assert_eq!(take_approval_notices(&mut w), [(f, -3)]);
         assert!(take_approval_notices(&mut w).is_empty());
     }
@@ -2286,7 +2314,7 @@ mod tests {
         let near = w.add(ObjectType::Creature, "n", "", here, [0.0; 3]);
         let far = w.add(ObjectType::Creature, "f", "", here + 1000, [0.0; 3]);
         let member = w.add(ObjectType::Creature, "m", "", here, [0.0; 3]);
-        call(&mut w, hero, 706, &[O(member), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(member), I(ACTIVE)]);
         assert_eq!(ai_level(&w, hero), 4);
         assert_eq!(ai_level(&w, near), 1);
         assert_eq!(ai_level(&w, far), -1);
@@ -2300,21 +2328,21 @@ mod tests {
         set_band(&mut w, near, Some(3));
         assert_eq!(ai_level(&w, near), 1);
         // Combat comes before the party and the area tests: a member 2..4, a creature of another area not -1.
-        call(&mut w, hero, 525, &[O(member), I(1)]);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(member), I(1)]);
         assert_eq!(ai_level(&w, member), 2);
         set_band(&mut w, member, Some(0));
         assert_eq!(ai_level(&w, member), 4);
-        call(&mut w, hero, 525, &[O(far), I(1)]);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(far), I(1)]);
         assert_eq!(ai_level(&w, far), 2);
         // Out of combat again, band 0: 1 + 2.
-        call(&mut w, hero, 525, &[O(near), I(0)]);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(near), I(0)]);
         set_band(&mut w, near, Some(0));
-        assert_eq!(call(&mut w, hero, 221, &[O(near)]), [I(3)]);
+        assert_eq!(call(&mut w, hero, GET_AI_LEVEL, &[O(near)]), [I(3)]);
         // A pin holds against the events, -1 chooses again.
-        call(&mut w, hero, 222, &[O(near), I(0)]);
+        call(&mut w, hero, SET_AI_LEVEL, &[O(near), I(0)]);
         set_band(&mut w, near, Some(2));
         assert_eq!(ai_level(&w, near), 0);
-        call(&mut w, hero, 222, &[O(near), I(-1)]);
+        call(&mut w, hero, SET_AI_LEVEL, &[O(near), I(-1)]);
         assert_eq!(ai_level(&w, near), 2);
     }
 
@@ -2624,10 +2652,10 @@ mod tests {
         let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
         let g = w.add(ObjectType::Creature, "g", "", w.module(), [0.0; 3]);
         assert!(approval_records(&w).is_empty());
-        call(&mut w, hero, 382, &[O(f), I(1)]);
-        call(&mut w, hero, 324, &[O(f), I(-40), I(0)]);
-        call(&mut w, hero, 829, &[O(f), I(1234)]);
-        call(&mut w, hero, 382, &[O(g), I(1)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(-40), I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(1234)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(g), I(1)]);
         assert_eq!(approval_records(&w), [(f as i32, -40, Some(1234)), (g as i32, 0, None)]);
         let saved = approval_records(&w);
         let mut fresh = World::default();
@@ -2635,11 +2663,11 @@ mod tests {
         assert_eq!(f2, f);
         restore_approval(&mut fresh, &saved);
         let hero2 = fresh.hero();
-        assert_eq!(call(&mut fresh, hero2, 622, &[O(f2)]), [I(-40)]);
+        assert_eq!(call(&mut fresh, hero2, GET_FOLLOWER_APPROVAL, &[O(f2)]), [I(-40)]);
         // The record exists again, so the approval moves; the one with no creature yet is kept as saved, to be written again
         // (a follower of an area not entered).
-        call(&mut fresh, hero2, 324, &[O(f2), I(10), I(0)]);
-        assert_eq!(call(&mut fresh, hero2, 622, &[O(f2)]), [I(-30)]);
+        call(&mut fresh, hero2, ADJUST_FOLLOWER_APPROVAL, &[O(f2), I(10), I(0)]);
+        assert_eq!(call(&mut fresh, hero2, GET_FOLLOWER_APPROVAL, &[O(f2)]), [I(-30)]);
         assert_eq!(
             approval_records(&fresh),
             [(f2 as i32, -30, Some(1234)), (g as i32, 0, None)]
@@ -2669,14 +2697,14 @@ mod tests {
         use crate::AlertRequest::Money;
         let mut w = World::default();
         let hero = w.hero();
-        call(&mut w, hero, 406, &[I(150), O(hero), I(1)]);
-        call(&mut w, hero, 406, &[I(0), O(hero), I(1)]);
-        call(&mut w, hero, 409, &[I(100), O(hero), I(1)]);
-        call(&mut w, hero, 409, &[I(100), O(hero), I(1)]);
-        call(&mut w, hero, 409, &[I(130), O(hero), I(0)]);
+        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(150), O(hero), I(1)]);
+        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(0), O(hero), I(1)]);
+        call(&mut w, hero, SET_CREATURE_MONEY, &[I(100), O(hero), I(1)]);
+        call(&mut w, hero, SET_CREATURE_MONEY, &[I(100), O(hero), I(1)]);
+        call(&mut w, hero, SET_CREATURE_MONEY, &[I(130), O(hero), I(0)]);
         assert_eq!(take_alert_requests(&mut w), [Money(150), Money(-50)]);
         let stranger = w.add(ObjectType::Creature, "s", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 406, &[I(5), O(stranger), I(1)]);
+        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(5), O(stranger), I(1)]);
         assert!(take_alert_requests(&mut w).is_empty());
     }
 
@@ -2684,37 +2712,37 @@ mod tests {
     fn money() {
         let mut w = World::default();
         let hero = w.hero();
-        call(&mut w, hero, 406, &[I(150), O(hero), I(1)]);
-        call(&mut w, hero, 406, &[I(-50), O(hero), I(1)]);
-        assert_eq!(call(&mut w, hero, 408, &[O(hero)]), [I(100)]);
+        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(150), O(hero), I(1)]);
+        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(-50), O(hero), I(1)]);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(100)]);
         // Money::Add (0x007C9FE0) does not clamp: a debit may take the purse below 0. No notice with bNotify 0.
         let _ = take_alert_requests(&mut w);
-        call(&mut w, hero, 406, &[I(-500), O(hero), I(0)]);
-        assert_eq!(call(&mut w, hero, 408, &[O(hero)]), [I(-400)]);
+        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(-500), O(hero), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(-400)]);
         assert!(take_alert_requests(&mut w).is_empty());
-        call(&mut w, hero, 409, &[I(7), O(hero), I(0)]);
-        assert_eq!(call(&mut w, hero, 408, &[O(hero)]), [I(7)]);
+        call(&mut w, hero, SET_CREATURE_MONEY, &[I(7), O(hero), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(7)]);
         // SetCreatureMoney does not clamp (inventory.md, 0x0066AA00).
-        call(&mut w, hero, 409, &[I(-5), O(hero), I(0)]);
-        assert_eq!(call(&mut w, hero, 408, &[O(hero)]), [I(-5)]);
+        call(&mut w, hero, SET_CREATURE_MONEY, &[I(-5), O(hero), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(-5)]);
         // The party pool's purse is one; a creature outside it has its own; a placeable none.
         let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
         let stranger = w.add(ObjectType::Creature, "s", "", w.module(), [0.0; 3]);
         let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 706, &[O(f), I(AVAILABLE)]);
-        call(&mut w, hero, 409, &[I(40), O(f), I(0)]);
-        assert_eq!(call(&mut w, hero, 408, &[O(hero)]), [I(40)]);
-        call(&mut w, hero, 409, &[I(3), O(stranger), I(0)]);
-        assert_eq!(call(&mut w, hero, 408, &[O(stranger)]), [I(3)]);
-        assert_eq!(call(&mut w, hero, 408, &[O(f)]), [I(40)]);
-        call(&mut w, hero, 409, &[I(9), O(chest), I(0)]);
-        assert_eq!(call(&mut w, hero, 408, &[O(chest)]), [I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(AVAILABLE)]);
+        call(&mut w, hero, SET_CREATURE_MONEY, &[I(40), O(f), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(40)]);
+        call(&mut w, hero, SET_CREATURE_MONEY, &[I(3), O(stranger), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(stranger)]), [I(3)]);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(f)]), [I(40)]);
+        call(&mut w, hero, SET_CREATURE_MONEY, &[I(9), O(chest), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(chest)]), [I(0)]);
         // Joining the pool, a creature's own money goes into the party's purse.
-        call(&mut w, hero, 706, &[O(stranger), I(ACTIVE)]);
-        assert_eq!(call(&mut w, hero, 408, &[O(hero)]), [I(43)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(stranger), I(ACTIVE)]);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(43)]);
         // Changing state within the pool moves nothing more.
-        call(&mut w, hero, 706, &[O(stranger), I(AVAILABLE)]);
-        assert_eq!(call(&mut w, hero, 408, &[O(stranger)]), [I(43)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(stranger), I(AVAILABLE)]);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(stranger)]), [I(43)]);
     }
 
     #[test]
@@ -2722,68 +2750,71 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let f = w.add(ObjectType::Creature, "follower", "", w.module(), [0.0; 3]);
-        let party = |w: &mut World| call(w, hero, 504, &[O(hero)]);
+        let party = |w: &mut World| call(w, hero, GET_PARTY_LIST, &[O(hero)]);
         assert_eq!(party(&mut w), [Value::Array(0x43, vec![O(hero)])]);
         // GETPARTYSIZE counts the same list.
-        assert_eq!(call(&mut w, hero, 398, &[O(hero)]), [I(1)]);
-        assert_eq!(call(&mut w, hero, 129, &[O(hero)]), [I(1)]);
-        assert_eq!(call(&mut w, hero, 129, &[O(f)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, GET_PARTY_SIZE, &[O(hero)]), [I(1)]);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER, &[O(hero)]), [I(1)]);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER, &[O(f)]), [I(0)]);
         // Not a member, still controlled (#34: SetSelection takes any creature); then back.
-        call(&mut w, hero, 815, &[O(f)]);
-        assert_eq!(call(&mut w, hero, 168, &[]), [O(f)]);
-        assert_eq!(call(&mut w, hero, 624, &[]), [O(hero)]);
-        call(&mut w, hero, 815, &[O(hero)]);
-        assert_eq!(call(&mut w, hero, 168, &[]), [O(hero)]);
+        call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(f)]);
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(f)]);
+        assert_eq!(call(&mut w, hero, GET_PARTY_LEADER, &[]), [O(hero)]);
+        call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(hero)]);
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(hero)]);
         // The hero is ACTIVE from the start (RewardXP's "is party member"); a follower INVALID
         // until set.
-        assert_eq!(call(&mut w, hero, 399, &[O(hero)]), [I(ACTIVE)]);
-        assert_eq!(call(&mut w, hero, 399, &[O(f)]), [I(0)]);
-        call(&mut w, hero, 706, &[O(f), I(ACTIVE)]);
-        assert_eq!(call(&mut w, hero, 399, &[O(f)]), [I(ACTIVE)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(hero)]), [I(ACTIVE)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(f)]), [I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(ACTIVE)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(f)]), [I(ACTIVE)]);
         assert_eq!(party(&mut w), [Value::Array(0x43, vec![O(hero), O(f)])]);
-        call(&mut w, hero, 815, &[O(f)]);
-        assert_eq!(call(&mut w, hero, 168, &[]), [O(f)]);
-        assert_eq!(call(&mut w, hero, 714, &[O(f)]), [I(1)]);
+        call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(f)]);
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(f)]);
+        assert_eq!(call(&mut w, hero, IS_CONTROLLED, &[O(f)]), [I(1)]);
         // Control doesn't move the leader (#34).
-        assert_eq!(call(&mut w, hero, 624, &[]), [O(hero)]);
+        assert_eq!(call(&mut w, hero, GET_PARTY_LEADER, &[]), [O(hero)]);
         // Leaving the party gives control back; it stays in the pool.
-        call(&mut w, hero, 706, &[O(f), I(AVAILABLE)]);
-        assert_eq!(call(&mut w, hero, 168, &[]), [O(hero)]);
-        assert_eq!(call(&mut w, hero, 395, &[]), [Value::Array(0x43, vec![O(hero), O(f)])]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(AVAILABLE)]);
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(hero)]);
+        assert_eq!(
+            call(&mut w, hero, GET_PARTY_POOL_LIST, &[]),
+            [Value::Array(0x43, vec![O(hero), O(f)])]
+        );
         // Approval moves only once enabled, within -100..100, and is lost when disabled.
-        call(&mut w, hero, 324, &[O(f), I(10), I(0)]);
-        assert_eq!(call(&mut w, hero, 622, &[O(f)]), [I(0)]);
-        call(&mut w, hero, 382, &[O(f), I(1)]);
-        call(&mut w, hero, 324, &[O(f), I(150), I(0)]);
-        assert_eq!(call(&mut w, hero, 622, &[O(f)]), [I(APPROVAL)]);
-        call(&mut w, hero, 382, &[O(f), I(0)]);
-        assert_eq!(call(&mut w, hero, 622, &[O(f)]), [I(0)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(10), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(150), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(APPROVAL)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(0)]);
         // Disabling then enabling again: approval 0 and no description.
-        call(&mut w, hero, 382, &[O(f), I(1)]);
-        call(&mut w, hero, 829, &[O(f), I(1234)]);
-        call(&mut w, hero, 324, &[O(f), I(-30), I(1)]);
-        assert_eq!(call(&mut w, hero, 622, &[O(f)]), [I(-30)]);
-        call(&mut w, hero, 382, &[O(f), I(1)]);
-        assert_eq!(call(&mut w, hero, 622, &[O(f)]), [I(-30)]);
-        call(&mut w, hero, 382, &[O(f), I(0)]);
-        call(&mut w, hero, 382, &[O(f), I(1)]);
-        assert_eq!(call(&mut w, hero, 622, &[O(f)]), [I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(1234)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(-30), I(1)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(-30)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(-30)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(0)]);
         assert!(!w.get(f).unwrap().state.contains_key("approval_description"));
         // Following outside the party: not for one in the pool; out of it, added and made
         // active. Removed, it stays active.
-        assert_eq!(call(&mut w, hero, 351, &[O(f)]), [I(0)]);
-        call(&mut w, hero, 706, &[O(f), I(0)]);
+        assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(f)]), [I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(0)]);
         w.get_mut(f).unwrap().active = false;
-        assert_eq!(call(&mut w, hero, 351, &[O(f)]), [I(1)]);
+        assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(f)]), [I(1)]);
         assert!(w.get(f).unwrap().active);
-        assert_eq!(call(&mut w, hero, 351, &[O(f)]), [I(0)]);
-        call(&mut w, hero, 352, &[O(f)]);
+        assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(f)]), [I(0)]);
+        call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(f)]);
         assert!(w.party_state.non_party.is_empty());
         assert!(w.get(f).unwrap().active);
         // The heartbeat is kept until ended.
-        call(&mut w, hero, 342, &[O(f), Value::Float(2.0)]);
+        call(&mut w, hero, INIT_HEARTBEAT, &[O(f), Value::Float(2.0)]);
         assert_eq!(w.get(f).unwrap().creature.heartbeat, Some(2.0));
-        call(&mut w, hero, 343, &[O(f)]);
+        call(&mut w, hero, END_HEARTBEAT, &[O(f)]);
         assert_eq!(w.get(f).unwrap().creature.heartbeat, None);
     }
 
@@ -2795,37 +2826,37 @@ mod tests {
         let b = w.add(ObjectType::Creature, "b", "", w.module(), [0.0; 3]);
         // Out of the pool, it has no follower entry: nothing is kept, the getters answer 0, and
         // GetFollowPartyLeader TRUE (Party.md).
-        call(&mut w, hero, 144, &[O(a), I(4)]);
-        call(&mut w, hero, 147, &[O(a), I(1)]);
-        call(&mut w, hero, 769, &[O(a), I(0)]);
-        assert_eq!(call(&mut w, hero, 400, &[O(a)]), [I(0)]);
-        assert_eq!(call(&mut w, hero, 146, &[O(a)]), [I(0)]);
-        assert_eq!(call(&mut w, hero, 768, &[O(a)]), [I(1)]);
+        call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(a), I(4)]);
+        call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(a), I(1)]);
+        call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(a), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(a)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(a)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(a)]), [I(1)]);
         // In the pool, the sub-state and the lock round-trip.
-        call(&mut w, hero, 706, &[O(a), I(AVAILABLE)]);
-        call(&mut w, hero, 144, &[O(a), I(AVAILABLE)]);
-        assert_eq!(call(&mut w, hero, 400, &[O(a)]), [I(AVAILABLE)]);
-        assert_eq!(call(&mut w, hero, 146, &[O(a)]), [I(0)]);
-        call(&mut w, hero, 147, &[O(a), I(1)]);
-        assert_eq!(call(&mut w, hero, 146, &[O(a)]), [I(1)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(AVAILABLE)]);
+        call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(a), I(AVAILABLE)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(a)]), [I(AVAILABLE)]);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(a)]), [I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(a), I(1)]);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(a)]), [I(1)]);
         // A new follower-map entry follows (#34: made with 1, 0x0063A0D5), in the party or not,
         // until told not to.
-        assert_eq!(call(&mut w, hero, 768, &[O(a)]), [I(1)]);
-        call(&mut w, hero, 706, &[O(a), I(ACTIVE)]);
-        call(&mut w, hero, 706, &[O(b), I(ACTIVE)]);
-        assert_eq!(call(&mut w, hero, 768, &[O(a)]), [I(1)]);
-        call(&mut w, hero, 769, &[O(a), I(0)]);
-        assert_eq!(call(&mut w, hero, 768, &[O(a)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(a)]), [I(1)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(a)]), [I(1)]);
+        call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(a), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(a)]), [I(0)]);
         // The primary controlled made uncontrollable gives control to the next controllable.
-        call(&mut w, hero, 815, &[O(a)]);
-        call(&mut w, hero, 814, &[O(b), I(0)]);
-        call(&mut w, hero, 814, &[O(a), I(0)]);
-        assert_eq!(call(&mut w, hero, 168, &[]), [O(hero)]);
+        call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(a)]);
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(b), I(0)]);
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(a), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(hero)]);
         // SetPrimaryControlled makes it controllable again.
-        call(&mut w, hero, 815, &[O(b)]);
-        call(&mut w, hero, 814, &[O(hero), I(0)]);
-        assert_eq!(call(&mut w, hero, 168, &[]), [O(b)]);
-        assert_eq!(call(&mut w, hero, 341, &[]), [I(0)]);
+        call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(b)]);
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(hero), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(b)]);
+        assert_eq!(call(&mut w, hero, GET_AUTO_LEVEL_FOLLOWERS, &[]), [I(0)]);
     }
 
     #[test]
@@ -2835,38 +2866,38 @@ mod tests {
         let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
         let b = w.add(ObjectType::Creature, "b", "", w.module(), [0.0; 3]);
         let door = w.add(ObjectType::Placeable, "door", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 706, &[O(a), I(ACTIVE)]);
-        call(&mut w, hero, 706, &[O(b), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
         // SetPartyLeader: any creature leads, control unchanged; a placeable does not.
         let stranger = w.add(ObjectType::Creature, "s", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 625, &[O(stranger)]);
-        assert_eq!(call(&mut w, hero, 624, &[]), [O(stranger)]);
-        assert_eq!(call(&mut w, hero, 168, &[]), [O(hero)]);
-        call(&mut w, hero, 625, &[O(door)]);
-        assert_eq!(call(&mut w, hero, 624, &[]), [O(stranger)]);
+        call(&mut w, hero, SET_PARTY_LEADER, &[O(stranger)]);
+        assert_eq!(call(&mut w, hero, GET_PARTY_LEADER, &[]), [O(stranger)]);
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(hero)]);
+        call(&mut w, hero, SET_PARTY_LEADER, &[O(door)]);
+        assert_eq!(call(&mut w, hero, GET_PARTY_LEADER, &[]), [O(stranger)]);
         // SetPrimaryControlled: control, the lead left (#34: the switch only compares it); a
         // placeable changes nothing (the exe crashes); a dead member is made controllable, not
         // controlled.
-        call(&mut w, hero, 815, &[O(a)]);
-        assert_eq!(call(&mut w, hero, 168, &[]), [O(a)]);
-        assert_eq!(call(&mut w, hero, 624, &[]), [O(stranger)]);
-        call(&mut w, hero, 815, &[O(door)]);
-        assert_eq!(call(&mut w, hero, 168, &[]), [O(a)]);
+        call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(a)]);
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(a)]);
+        assert_eq!(call(&mut w, hero, GET_PARTY_LEADER, &[]), [O(stranger)]);
+        call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(door)]);
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(a)]);
         w.set_dead_for_test(b, true);
-        call(&mut w, hero, 814, &[O(b), I(0)]);
-        call(&mut w, hero, 815, &[O(b)]);
-        assert_eq!(call(&mut w, hero, 168, &[]), [O(a)]);
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(b), I(0)]);
+        call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(b)]);
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(a)]);
         assert_eq!(w.get(b).unwrap().state["controllable"], 1);
         // The controlled made uncontrollable: the first of the party controllable and alive
         // (the hero), not the dead.
-        call(&mut w, hero, 814, &[O(a), I(0)]);
-        assert_eq!(call(&mut w, hero, 168, &[]), [O(hero)]);
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(a), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(hero)]);
         // SetControllable on a placeable keeps nothing.
-        call(&mut w, hero, 814, &[O(door), I(0)]);
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(door), I(0)]);
         assert!(!w.get(door).unwrap().state.contains_key("controllable"));
         // IsPartyAIEnabled: a creature's; FALSE for anything else.
-        assert_eq!(call(&mut w, hero, 787, &[O(a)]), [I(1)]);
-        assert_eq!(call(&mut w, hero, 787, &[O(door)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(a)]), [I(1)]);
+        assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(door)]), [I(0)]);
     }
 
     #[test]
@@ -2882,13 +2913,13 @@ mod tests {
         );
         // AddToParty, its second object unused; then RemoveFromParty: out of the party and the
         // pool, its state INVALID (0); the hero is left be.
-        call(&mut w, hero, 396, &[O(alistair), O(hero)]);
+        call(&mut w, hero, ADD_TO_PARTY, &[O(alistair), O(hero)]);
         assert_eq!(members(&w), [hero, alistair]);
-        call(&mut w, hero, 397, &[O(alistair)]);
-        call(&mut w, hero, 397, &[O(hero)]);
+        call(&mut w, hero, REMOVE_FROM_PARTY, &[O(alistair)]);
+        call(&mut w, hero, REMOVE_FROM_PARTY, &[O(hero)]);
         assert_eq!(members(&w), [hero]);
         assert_eq!(pool(&w), [hero]);
-        assert_eq!(call(&mut w, hero, 399, &[O(alistair)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(alistair)]), [I(0)]);
     }
 
     #[test]
@@ -2897,20 +2928,20 @@ mod tests {
         let hero = w.hero();
         let jowan = w.add(ObjectType::Creature, "bhm100cr_jowan", "", w.module(), [0.0; 3]);
         let lily = w.add(ObjectType::Creature, "bhm200cr_lily", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 706, &[O(jowan), I(ACTIVE)]);
-        call(&mut w, hero, 706, &[O(lily), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(jowan), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(lily), I(ACTIVE)]);
         // JOWAN_BETRAYED: both UNAVAILABLE, out of the party, in its pool still; one SUSPENDED
         // alike. LOADING (6) changes nothing; INVALID takes it out of the pool.
-        call(&mut w, hero, 706, &[O(jowan), I(UNAVAILABLE)]);
-        call(&mut w, hero, 706, &[O(lily), I(SUSPENDED)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(jowan), I(UNAVAILABLE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(lily), I(SUSPENDED)]);
         assert_eq!(members(&w), [hero]);
         assert_eq!(
-            call(&mut w, hero, 395, &[]),
+            call(&mut w, hero, GET_PARTY_POOL_LIST, &[]),
             [Value::Array(0x43, vec![O(hero), O(jowan), O(lily)])]
         );
-        call(&mut w, hero, 706, &[O(lily), I(6)]);
-        assert_eq!(call(&mut w, hero, 399, &[O(lily)]), [I(SUSPENDED)]);
-        call(&mut w, hero, 706, &[O(jowan), I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(lily), I(6)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(lily)]), [I(SUSPENDED)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(jowan), I(0)]);
         assert_eq!(pool(&w), [hero, lily]);
     }
 
@@ -2924,20 +2955,20 @@ mod tests {
         let hero = w.hero();
         let alistair = w.add(ObjectType::Creature, "gen00fl_alistair", "", w.module(), [0.0; 3]);
         w.set_hostile(0, 4, true);
-        call(&mut w, hero, 706, &[O(alistair), I(AVAILABLE)]);
-        call(&mut w, hero, 470, &[O(alistair), I(2)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(alistair), I(AVAILABLE)]);
+        call(&mut w, hero, SET_GROUP_ID, &[O(alistair), I(2)]);
         assert!(!w.hostile(crate::combat::perception::group(&w, alistair), 4));
-        call(&mut w, hero, 706, &[O(alistair), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(alistair), I(ACTIVE)]);
         assert_eq!(crate::combat::perception::group(&w, alistair), 0);
         assert!(w.hostile(crate::combat::perception::group(&w, alistair), 4));
         // Already a member: a script's SetGroupId stands through ACTIVE again (the join skips a
         // creature already in the party's lists).
-        call(&mut w, hero, 470, &[O(alistair), I(5)]);
-        call(&mut w, hero, 706, &[O(alistair), I(ACTIVE)]);
+        call(&mut w, hero, SET_GROUP_ID, &[O(alistair), I(5)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(alistair), I(ACTIVE)]);
         assert_eq!(crate::combat::perception::group(&w, alistair), 5);
         // Out of the party again, the scripts' own group (FRIENDLY) is theirs to set.
-        call(&mut w, hero, 470, &[O(alistair), I(2)]);
-        call(&mut w, hero, 706, &[O(alistair), I(UNAVAILABLE)]);
+        call(&mut w, hero, SET_GROUP_ID, &[O(alistair), I(2)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(alistair), I(UNAVAILABLE)]);
         assert_eq!(crate::combat::perception::group(&w, alistair), 2);
     }
 
@@ -2948,8 +2979,8 @@ mod tests {
         let here = w.get(hero).unwrap().area;
         let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
         let b = w.add(ObjectType::Creature, "b", "", here, [0.0; 3]);
-        call(&mut w, hero, 706, &[O(a), I(ACTIVE)]);
-        call(&mut w, hero, 706, &[O(b), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
         assert_eq!(selection(&w), [hero]);
         // A click's select: control to it, AI levels 4 and 3, ON_SELECT to it; queues kept.
         w.add_command(hero, crate::commands::CommandData::default());
@@ -2961,14 +2992,14 @@ mod tests {
         let (to, q) = w.next_due_to().unwrap();
         assert_eq!((to, q.event.kind, q.event.objects.clone()), (a, ON_SELECT, vec![a, a]));
         // SetPrimaryControlled: no ON_SELECT.
-        call(&mut w, hero, 815, &[O(b)]);
+        call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(b)]);
         assert_eq!(controlled(&w), b);
         assert!(w.next_due_to().is_none());
         // Shift adds without moving control; IsControlled answers for every one selected.
         select(&mut crate::vm::functions::Functions::new(&mut w), hero, true);
         assert_eq!(selection(&w), [b, hero]);
-        assert_eq!(call(&mut w, hero, 714, &[O(hero)]), [I(1)]);
-        assert_eq!(call(&mut w, hero, 714, &[O(a)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, IS_CONTROLLED, &[O(hero)]), [I(1)]);
+        assert_eq!(call(&mut w, hero, IS_CONTROLLED, &[O(a)]), [I(0)]);
         select(&mut crate::vm::functions::Functions::new(&mut w), hero, true);
         assert_eq!(selection(&w), [b]);
         // Select all, and back to the first selected.
@@ -2977,14 +3008,14 @@ mod tests {
         select_all(&mut w);
         assert_eq!(selection(&w), [b]);
         // The next character, past the uncontrollable; the only one deselected gives way.
-        call(&mut w, hero, 814, &[O(hero), I(0)]);
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(hero), I(0)]);
         select_next(&mut w, 1);
         assert_eq!(controlled(&w), a);
         deselect(&mut w, a);
         assert_eq!(controlled(&w), b);
         // SetPartyLeader leads without control, and heads the party's order.
-        call(&mut w, hero, 625, &[O(a)]);
-        assert_eq!(call(&mut w, hero, 624, &[]), [O(a)]);
+        call(&mut w, hero, SET_PARTY_LEADER, &[O(a)]);
+        assert_eq!(call(&mut w, hero, GET_PARTY_LEADER, &[]), [O(a)]);
         assert_eq!(controlled(&w), b);
         assert_eq!(members_in_order(&w), [a, hero, b]);
     }
@@ -3002,7 +3033,7 @@ mod tests {
         w.party_state.leader = OBJECT_INVALID;
         assert_eq!(selection(&w), Vec::<u32>::new());
         assert_eq!(controlled(&w), OBJECT_INVALID);
-        assert_eq!(call(&mut w, hero, 168, &[]), [O(OBJECT_INVALID)]);
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(OBJECT_INVALID)]);
         join_new_game(&mut w);
         assert_eq!(selection(&w), [hero]);
         assert_eq!(controlled(&w), hero);
@@ -3025,7 +3056,7 @@ mod tests {
         w.party_state.selection.clear();
         join_new_game(&mut w);
         let jory = w.add(ObjectType::Creature, "pre100cr_jory", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 706, &[O(jory), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(jory), I(ACTIVE)]);
         assert_eq!(selection(&w), [hero]);
         w.set_dead_for_test(hero, true);
         on_death(&mut w, hero);
@@ -3039,15 +3070,15 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let jory = w.add(ObjectType::Creature, "pre100cr_jory", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 706, &[O(jory), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(jory), I(ACTIVE)]);
         // A member that is uncontrollable is passed over, so no one qualifies.
-        call(&mut w, hero, 814, &[O(jory), I(0)]);
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(jory), I(0)]);
         w.set_dead_for_test(hero, true);
         on_death(&mut w, hero);
         assert_eq!(selection(&w), [hero]);
         assert_eq!(controlled(&w), hero);
         // Both dead, the last selected one stays selected.
-        call(&mut w, hero, 814, &[O(jory), I(1)]);
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(jory), I(1)]);
         w.set_dead_for_test(jory, true);
         on_death(&mut w, hero);
         assert_eq!(controlled(&w), hero);
@@ -3062,10 +3093,10 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 706, &[O(a), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
         // Both uncontrollable: the sole selected hero is kept by Deselect (it is the only one left).
-        call(&mut w, hero, 814, &[O(a), I(0)]);
-        call(&mut w, hero, 814, &[O(hero), I(0)]);
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(a), I(0)]);
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(hero), I(0)]);
         assert_eq!(controlled(&w), hero);
         // A selection set empty (a load's saved none with no joiner): nobody, and no cycling.
         w.party_state.selection.clear();
@@ -3073,14 +3104,14 @@ mod tests {
         assert!(selection(&w).is_empty());
         select_next(&mut w, 1);
         select_all(&mut w);
-        assert_eq!(call(&mut w, hero, 714, &[O(hero)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, IS_CONTROLLED, &[O(hero)]), [I(0)]);
         // SetControllable(FALSE) on the sole selected: Deselect passes control to the next living controllable.
         let mut w = World::default();
         let hero = w.hero();
         w.party_state.selection = vec![hero];
         let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 706, &[O(a), I(ACTIVE)]);
-        call(&mut w, hero, 814, &[O(hero), I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(hero), I(0)]);
         // a is controllable and alive: it is the controlled.
         assert_eq!(controlled(&w), a);
     }
@@ -3091,11 +3122,11 @@ mod tests {
         let hero = w.hero();
         let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
         let b = w.add(ObjectType::Creature, "b", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 706, &[O(a), I(ACTIVE)]);
-        call(&mut w, hero, 706, &[O(b), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
         // The controlled creature leaving the active party: the active party's first is selected.
-        call(&mut w, hero, 815, &[O(a)]);
-        call(&mut w, hero, 706, &[O(a), I(AVAILABLE)]);
+        call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(a)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(AVAILABLE)]);
         assert_eq!(selection(&w), [hero]);
         // A selected one dying is deselected; the only one selected gives way to the next.
         select(&mut crate::vm::functions::Functions::new(&mut w), b, false);
@@ -3108,9 +3139,9 @@ mod tests {
         assert_eq!(controlled(&w), hero);
         // Joining the active party activates; the sole member can't be made INVALID.
         w.get_mut(a).unwrap().active = false;
-        call(&mut w, hero, 706, &[O(a), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
         assert!(w.get(a).unwrap().active);
-        call(&mut w, hero, 706, &[O(hero), I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(hero), I(0)]);
         assert!(in_pool(&w, hero));
     }
 
@@ -3122,8 +3153,8 @@ mod tests {
         w.get_mut(hero).unwrap().area = area;
         let a = w.add(ObjectType::Creature, "a", "", area, [0.0; 3]);
         let b = w.add(ObjectType::Creature, "b", "", area, [0.0; 3]);
-        call(&mut w, hero, 706, &[O(a), I(ACTIVE)]);
-        call(&mut w, hero, 706, &[O(b), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
         // The hero at the origin facing +y: a in slot 0, b in slot 1, behind and to each side.
         let near = |p: [f32; 3], q: [f32; 3]| (0..3).all(|i| (p[i] - q[i]).abs() < 1e-4);
         let spot = crate::party::follow::would_be_location(&w, a, hero).unwrap();
@@ -3148,37 +3179,47 @@ mod tests {
         let hero = w.hero();
         let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
         let stranger = w.add(ObjectType::Creature, "s", "", w.module(), [0.0; 3]);
-        call(&mut w, hero, 706, &[O(f), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(ACTIVE)]);
         // Party AI: on for a follower, false for one with no tactics.
-        assert_eq!(call(&mut w, hero, 787, &[O(f)]), [I(1)]);
-        assert_eq!(call(&mut w, hero, 787, &[O(stranger)]), [I(0)]);
-        call(&mut w, hero, 773, &[O(f), I(3), I(0)]);
+        assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(1)]);
+        assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(stranger)]), [I(0)]);
+        call(&mut w, hero, SET_NUM_TACTICS, &[O(f), I(3), I(0)]);
         // A row is enabled only with a target, a condition and a command.
-        call(&mut w, hero, 319, &[O(f), I(1), I(1), I(1), I(2), I(3), I(0)]);
-        call(&mut w, hero, 319, &[O(f), I(2), I(1), I(1), I(0), I(3), I(0)]);
-        assert_eq!(call(&mut w, hero, 774, &[O(f), I(1)]), [I(1)]);
-        assert_eq!(call(&mut w, hero, 774, &[O(f), I(2)]), [I(0)]);
+        call(
+            &mut w,
+            hero,
+            SET_TACTIC_ENTRY,
+            &[O(f), I(1), I(1), I(1), I(2), I(3), I(0)],
+        );
+        call(
+            &mut w,
+            hero,
+            SET_TACTIC_ENTRY,
+            &[O(f), I(2), I(1), I(1), I(0), I(3), I(0)],
+        );
+        assert_eq!(call(&mut w, hero, IS_TACTIC_ENABLED, &[O(f), I(1)]), [I(1)]);
+        assert_eq!(call(&mut w, hero, IS_TACTIC_ENABLED, &[O(f), I(2)]), [I(0)]);
         // Off: no tactics counted, the rows kept.
         set_party_ai(&mut w, f, false);
-        assert_eq!(call(&mut w, hero, 787, &[O(f)]), [I(0)]);
-        assert_eq!(call(&mut w, hero, 772, &[O(f)]), [I(0)]);
-        assert_eq!(call(&mut w, hero, 774, &[O(f), I(1)]), [I(1)]);
+        assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, GET_NUM_TACTICS, &[O(f)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, IS_TACTIC_ENABLED, &[O(f), I(1)]), [I(1)]);
         set_party_ai(&mut w, f, true);
-        assert_eq!(call(&mut w, hero, 772, &[O(f)]), [I(3)]);
+        assert_eq!(call(&mut w, hero, GET_NUM_TACTICS, &[O(f)]), [I(3)]);
         // #34: one outside the pool has no tactics: 0 rows, nothing kept.
-        call(&mut w, hero, 773, &[O(stranger), I(5), I(0)]);
-        call(&mut w, hero, 367, &[O(stranger), I(1)]);
-        assert_eq!(call(&mut w, hero, 772, &[O(stranger)]), [I(0)]);
-        assert_eq!(call(&mut w, hero, 777, &[O(stranger), I(1)]), [I(0)]);
+        call(&mut w, hero, SET_NUM_TACTICS, &[O(stranger), I(5), I(0)]);
+        call(&mut w, hero, ADD_TACTIC_PRESET_ID, &[O(stranger), I(1)]);
+        assert_eq!(call(&mut w, hero, GET_NUM_TACTICS, &[O(stranger)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, GET_TACTIC_COMMAND, &[O(stranger), I(1)]), [I(0)]);
         // Joining the pool, a new object: 4 rows, on; leaving it (INVALID), dropped; back, anew.
-        call(&mut w, hero, 706, &[O(stranger), I(AVAILABLE)]);
-        assert_eq!(call(&mut w, hero, 772, &[O(stranger)]), [I(4)]);
-        assert_eq!(call(&mut w, hero, 772, &[O(hero)]), [I(4)]);
-        call(&mut w, hero, 706, &[O(f), I(0)]);
-        assert_eq!(call(&mut w, hero, 772, &[O(f)]), [I(0)]);
-        assert_eq!(call(&mut w, hero, 774, &[O(f), I(1)]), [I(0)]);
-        call(&mut w, hero, 706, &[O(f), I(ACTIVE)]);
-        assert_eq!(call(&mut w, hero, 772, &[O(f)]), [I(4)]);
-        assert_eq!(call(&mut w, hero, 777, &[O(f), I(1)]), [I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(stranger), I(AVAILABLE)]);
+        assert_eq!(call(&mut w, hero, GET_NUM_TACTICS, &[O(stranger)]), [I(4)]);
+        assert_eq!(call(&mut w, hero, GET_NUM_TACTICS, &[O(hero)]), [I(4)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_NUM_TACTICS, &[O(f)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, IS_TACTIC_ENABLED, &[O(f), I(1)]), [I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(ACTIVE)]);
+        assert_eq!(call(&mut w, hero, GET_NUM_TACTICS, &[O(f)]), [I(4)]);
+        assert_eq!(call(&mut w, hero, GET_TACTIC_COMMAND, &[O(f), I(1)]), [I(0)]);
     }
 }

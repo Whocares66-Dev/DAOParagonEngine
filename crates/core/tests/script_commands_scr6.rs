@@ -3,6 +3,10 @@
 
 mod common;
 
+use paragon_core::script_commands::{
+    ADD_TO_PARTY, DISPLAY_PORTRAIT_MESSAGE, DO_AREA_TRANSITION, EFFECT_AREA_OF_EFFECT, GET_PLOT_GUID,
+    SAVE_GAME_POST_CAMPAIGN, SET_DEATH_HINT, SET_LOAD_HINT, SET_OBJECT_ACTIVE, SET_PARTY_LEADER,
+};
 use paragon_core::{Data, EngineData, Functions, Machine, Op, PlotData, Script, Value, World};
 use std::sync::Arc;
 
@@ -64,10 +68,10 @@ fn call_with_host(w: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
 fn do_area_transition_0x0065f5f0_asks_the_module_and_keeps_the_caller() {
     let (mut w, _) = common::world();
     let hero = w.hero();
-    let stack = common::call(&mut w, hero, 745, &[string("nowhere"), string("start")]);
+    let stack = common::call(&mut w, hero, DO_AREA_TRANSITION, &[string("nowhere"), string("start")]);
     assert_eq!(stack, [Value::Int(0)]);
     assert!(w.area_transition.is_none());
-    let stack = common::call(&mut w, hero, 745, &[string("A"), string("start")]);
+    let stack = common::call(&mut w, hero, DO_AREA_TRANSITION, &[string("A"), string("start")]);
     assert_eq!(stack, [Value::Int(1)]);
     assert_eq!(w.area_transition, Some(("A".into(), "start".into())));
     assert_eq!(w.area_transition_caller, hero);
@@ -79,9 +83,15 @@ fn do_area_transition_0x0065f5f0_asks_the_module_and_keeps_the_caller() {
 fn get_plot_guid_0x0065fe60_matches_the_resref_exactly() {
     let (mut w, _) = common::world();
     let guid = "0123456789ABCDEF0123456789ABCDEF";
-    assert_eq!(call_with_host(&mut w, 853, &[string("plt_test")]), [string(guid)]);
-    assert_eq!(call_with_host(&mut w, 853, &[string("PLT_TEST")]), [string("")]);
-    assert_eq!(call_with_host(&mut w, 853, &[string(guid)]), [string("")]);
+    assert_eq!(
+        call_with_host(&mut w, GET_PLOT_GUID, &[string("plt_test")]),
+        [string(guid)]
+    );
+    assert_eq!(
+        call_with_host(&mut w, GET_PLOT_GUID, &[string("PLT_TEST")]),
+        [string("")]
+    );
+    assert_eq!(call_with_host(&mut w, GET_PLOT_GUID, &[string(guid)]), [string("")]);
 }
 
 /// ScriptCommand::SETDEATHHINT 0x00660DC0: the row is looked up at the call, the table 205 where one argument is given
@@ -89,11 +99,11 @@ fn get_plot_guid_0x0065fe60_matches_the_resref_exactly() {
 #[test]
 fn set_death_hint_0x00660dc0_resolves_at_the_call_and_keeps_the_last_found() {
     let (mut w, _) = common::world();
-    call_with_host(&mut w, 321, &[Value::Int(7)]);
+    call_with_host(&mut w, SET_DEATH_HINT, &[Value::Int(7)]);
     assert_eq!(w.interface.death_hint, Some(1007));
-    call_with_host(&mut w, 321, &[Value::Int(2), Value::Int(272)]);
+    call_with_host(&mut w, SET_DEATH_HINT, &[Value::Int(2), Value::Int(272)]);
     assert_eq!(w.interface.death_hint, Some(1002));
-    call_with_host(&mut w, 321, &[Value::Int(99), Value::Int(272)]);
+    call_with_host(&mut w, SET_DEATH_HINT, &[Value::Int(99), Value::Int(272)]);
     assert_eq!(w.interface.death_hint, Some(1002));
 }
 
@@ -102,9 +112,9 @@ fn set_death_hint_0x00660dc0_resolves_at_the_call_and_keeps_the_last_found() {
 #[test]
 fn set_load_hint_0x00660ee0_keeps_the_hint_a_failed_lookup_would_replace() {
     let (mut w, _) = common::world();
-    call_with_host(&mut w, 322, &[Value::Int(3), Value::Int(206)]);
+    call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(3), Value::Int(206)]);
     assert_eq!(w.interface.load_hint, Some(1003));
-    call_with_host(&mut w, 322, &[Value::Int(4), Value::Int(206)]);
+    call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(4), Value::Int(206)]);
     assert_eq!(w.interface.load_hint, Some(1003));
 }
 
@@ -114,7 +124,7 @@ fn set_load_hint_0x00660ee0_keeps_the_hint_a_failed_lookup_would_replace() {
 fn save_game_post_campaign_0x00660be0_asks_the_host_for_the_kind_3_save_once() {
     let (mut w, _) = common::world();
     let hero = w.hero();
-    assert!(common::call(&mut w, hero, 832, &[]).is_empty());
+    assert!(common::call(&mut w, hero, SAVE_GAME_POST_CAMPAIGN, &[]).is_empty());
     assert!(paragon_core::take_post_campaign_save(&mut w));
     assert!(!paragon_core::take_post_campaign_save(&mut w));
 }
@@ -128,7 +138,7 @@ fn display_portrait_message_0x00661f40_calls_the_portraits_movie() {
     common::call(
         &mut w,
         hero,
-        770,
+        DISPLAY_PORTRAIT_MESSAGE,
         &[Value::Object(hero), string("Hello"), Value::Int(5)],
     );
     let call = &w.interface.movie_calls[0];
@@ -151,7 +161,7 @@ fn set_active_0x006618b0_queues_the_animated_deactivation() {
     common::call(
         &mut w,
         hero,
-        140,
+        SET_OBJECT_ACTIVE,
         &[Value::Object(c), Value::Int(0), Value::Int(5), Value::Int(0)],
     );
     let o = w.get(c).unwrap();
@@ -164,7 +174,7 @@ fn set_active_0x006618b0_queues_the_animated_deactivation() {
     common::call(
         &mut w,
         hero,
-        140,
+        SET_OBJECT_ACTIVE,
         &[Value::Object(d), Value::Int(0), Value::Int(0), Value::Int(0)],
     );
     assert!(!w.get(d).unwrap().active);
@@ -180,7 +190,7 @@ fn effect_area_of_effect_0x00662610_lowercases_the_script_and_takes_two_argument
     let stack = common::call(
         &mut w,
         hero,
-        634,
+        EFFECT_AREA_OF_EFFECT,
         &[Value::Int(3), Value::Resource("My_Script.NCS".into())],
     );
     let Some(Value::Engine(e)) = stack.first() else {
@@ -203,11 +213,11 @@ fn set_party_leader_0x00661320_reorders_the_active_party_once() {
     let a = common::creature(&mut w, area, 1, [0.0; 3]);
     let b = common::creature(&mut w, area, 1, [0.0; 3]);
     for c in [a, b] {
-        common::call(&mut w, hero, 396, &[Value::Object(c), Value::Object(hero)]);
+        common::call(&mut w, hero, ADD_TO_PARTY, &[Value::Object(c), Value::Object(hero)]);
     }
     assert_eq!(paragon_core::members_in_order(&w), [hero, a, b]);
-    common::call(&mut w, hero, 625, &[Value::Object(a)]);
-    common::call(&mut w, hero, 625, &[Value::Object(b)]);
+    common::call(&mut w, hero, SET_PARTY_LEADER, &[Value::Object(a)]);
+    common::call(&mut w, hero, SET_PARTY_LEADER, &[Value::Object(b)]);
     // A stays where B's move left it, second: the order is stored, not rebuilt from the leader.
     assert_eq!(paragon_core::members_in_order(&w), [b, a, hero]);
 }

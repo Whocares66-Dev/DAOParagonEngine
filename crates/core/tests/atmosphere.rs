@@ -3,6 +3,7 @@
 
 mod common;
 
+use paragon_core::script_commands::{RESET_ATMOSPHERE, SET_ATMOSPHERE, SET_ATMOSPHERE_RGB};
 use std::sync::Arc;
 
 use common::world;
@@ -29,17 +30,20 @@ fn run(w: &mut World, command: u16, args: &[Value]) -> Result<(), String> {
 fn set_atmosphere_0x00664a10_tests_the_area_before_the_parameter() {
     let (mut w, _area) = world();
     w.party_state.selection.clear(); // nobody controlled: no area
-    assert!(run(&mut w, 800, &[I(8), F(1.0)]).is_ok(), "no area: a bad id returns");
     assert!(
-        run(&mut w, 801, &[I(5), F(1.0), F(1.0), F(1.0)]).is_ok(),
+        run(&mut w, SET_ATMOSPHERE, &[I(8), F(1.0)]).is_ok(),
+        "no area: a bad id returns"
+    );
+    assert!(
+        run(&mut w, SET_ATMOSPHERE_RGB, &[I(5), F(1.0), F(1.0), F(1.0)]).is_ok(),
         "no area: a bad id returns"
     );
     assert!(w.interface.atmosphere.is_empty());
     let hero = w.hero();
     w.party_state.selection = vec![hero];
-    assert!(run(&mut w, 800, &[I(8), F(1.0)]).is_err());
-    assert!(run(&mut w, 801, &[I(5), F(1.0), F(1.0), F(1.0)]).is_err());
-    assert!(run(&mut w, 800, &[I(3), F(1.0)]).is_ok());
+    assert!(run(&mut w, SET_ATMOSPHERE, &[I(8), F(1.0)]).is_err());
+    assert!(run(&mut w, SET_ATMOSPHERE_RGB, &[I(5), F(1.0), F(1.0), F(1.0)]).is_err());
+    assert!(run(&mut w, SET_ATMOSPHERE, &[I(3), F(1.0)]).is_ok());
     assert_eq!(w.interface.atmosphere.len(), 1);
 }
 
@@ -48,11 +52,11 @@ fn set_atmosphere_0x00664a10_tests_the_area_before_the_parameter() {
 fn reset_atmosphere_0x00664e80_needs_an_area() {
     let (mut w, _area) = world();
     let hero = w.hero();
-    run(&mut w, 800, &[I(3), F(1.0)]).unwrap();
+    run(&mut w, SET_ATMOSPHERE, &[I(3), F(1.0)]).unwrap();
     w.party_state.selection.clear(); // nobody controlled: no area
-    run(&mut w, 802, &[]).unwrap();
+    run(&mut w, RESET_ATMOSPHERE, &[]).unwrap();
     assert_eq!(w.interface.atmosphere.len(), 1, "kept: no area, nothing reset");
     w.party_state.selection = vec![hero];
-    run(&mut w, 802, &[]).unwrap();
+    run(&mut w, RESET_ATMOSPHERE, &[]).unwrap();
     assert!(w.interface.atmosphere.is_empty());
 }

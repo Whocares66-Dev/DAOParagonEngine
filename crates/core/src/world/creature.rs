@@ -14,6 +14,71 @@
 //! `ForScript_GetClassRank` 0x006B1560 and `ForScript_SetClassRank` 0x006B6120 are the arms 623 and 325 below.
 
 use crate::interface::GameMode;
+use crate::vm::commands::{
+    ADD_ABILITY,
+    ENGINE_SET_IMMORTAL,
+    ENGINE_SET_MODAL_ABILITY_GUI,
+    GET_ACTIVE_WEAPON_SET,
+    GET_AI_LEVEL,
+    // GetCombatState's command id: the PUSH at 0x006780EB, immediate at 0x006780EC, registers handler 0x0065DDD0.
+    GET_BACKGROUND_DEFAULTS_INDEX,
+    GET_CLASS_RANK,
+    GET_COMBAT_STATE,
+    GET_COMBATANT_TYPE,
+    GET_CREATURE_CAN_BE_TRACKED,
+    // GetCreatureTreasureCategory's command id: the PUSH at 0x006765CC, immediate at 0x006765CD, registers handler 0x0065F430.
+    GET_CREATURE_GENDER,
+    GET_CREATURE_RACIAL_TYPE,
+    GET_CREATURE_RANK,
+    GET_CREATURE_TREASURE_CATEGORY,
+    GET_DISTANCE_BETWEEN,
+    GET_GROUP_HOSTILITY,
+    GET_GROUP_ID,
+    GET_ITEM_IN_EQUIP_SLOT,
+    GET_NEAREST_OBJECT,
+    GET_NEAREST_OBJECT_BY_GROUP,
+    GET_NEAREST_OBJECT_BY_HOSTILITY,
+    GET_NEAREST_OBJECT_BY_TAG,
+    GET_NEAREST_OBJECT_TO_LOCATION,
+    GET_OBJECT_INTERACTIVE,
+    GET_PACKAGE,
+    GET_PACKAGE_AI,
+    GET_ROAM_LOCATION,
+    // GetTeamId's command id: the PUSH at 0x00677B2B registers handler 0x0065BCD0, immediate at 0x00677B30.
+    GET_STEALTH_ENABLED,
+    GET_TEAM_ID,
+    GET_WEAPONS_UNSHEATHED_STATUS,
+    HAS_ABILITY,
+    IS_CONTROLLED,
+    IS_HUMANOID,
+    IS_IMMORTAL,
+    IS_MODAL_ABILITY_ACTIVE,
+    IS_PLOT,
+    PRINT_INTEGER,
+    RANDOM_FLOAT,
+    REMOVE_ABILITY,
+    RESET_REACTION,
+    // SetCombatState's command id: InitializeCommands registers its handler 0x0065DD60 with the PUSH at 0x006780D5, immediate
+    // at 0x006780D6.
+    SET_AI_LEVEL,
+    SET_CAN_CHANGE_EQUIPMENT,
+    SET_CLASS_RANK,
+    SET_COMBAT_STATE,
+    SET_CREATURE_CAN_BE_TRACKED,
+    SET_CREATURE_GENDER,
+    SET_CREATURE_IS_GHOST,
+    SET_CREATURE_IS_STATUE,
+    SET_CREATURE_RACIAL_TYPE,
+    SET_CREATURE_RANK,
+    SET_GROUP_HOSTILITY,
+    SET_GROUP_ID,
+    SET_OBJECT_ALWAYS_VISIBLE,
+    SET_PLOT,
+    SET_ROAM_LOCATION,
+    SET_ROAM_RADIUS,
+    // SetStealthEnabled's command: script command 758 (`ClientScriptCommand::SETSTEALTHENABLED` 0x006D7840).
+    SET_STEALTH_ENABLED,
+};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::Value;
@@ -23,66 +88,66 @@ use crate::world::ObjectType;
 /// object's state and its default.
 const STATES: &[(u16, u16, &str, i32)] = &[
     // GetActiveWeaponSet 0x0065CD20 (ForScript_GetActiveWeaponSet 0x00797410: the equipment's attribute at +0x10).
-    (167, 0, "weapon_set", 0),
+    (GET_ACTIVE_WEAPON_SET, 0, "weapon_set", 0),
     // GetGroupId 0x0065BAA0 answers -1 for no object. The constructor's -1 (0x00699670: +0x3C0); ReadFields 0x0069AAD0 reads GroupId over it, so an object with no group
     // field (an item, a trigger, the one template without) keeps it.
-    (469, 470, "group", -1),
+    (GET_GROUP_ID, 470, "group", -1),
     // GetGroupId 0x0065BAA0 (any object, -1 for none), SetGroupId 0x0065BB00 above.
     // GetTeamId 0x0065BCD0 (SetTeamID 0x0065BC30 is the setter).
-    (807, 806, "team", -1),
+    (GET_TEAM_ID, 806, "team", -1),
     // GetCombatState 0x0065DDD0, SetCombatState 0x0065DD60.
-    (526, 525, "combat_state", 0),
-    (677, 676, "interactive", 1),
+    (GET_COMBAT_STATE, 525, "combat_state", 0),
+    (GET_OBJECT_INTERACTIVE, 676, "interactive", 1),
     // GetCreatureRank 0x0066BB30, SetCreatureRank 0x00664520.
-    (183, 766, "rank", 0),
-    (221, 222, "ai_level", 0),
+    (GET_CREATURE_RANK, 766, "rank", 0),
+    (GET_AI_LEVEL, 222, "ai_level", 0),
     // IsPlot 0x00659B10 (byte +0x2C4).
-    (217, 218, "plot", 0),
-    (263, 264, "gender", 1),
+    (IS_PLOT, 218, "plot", 0),
+    (GET_CREATURE_GENDER, 264, "gender", 1),
     // The racial type (`CCCreature::GetRacialType` 0x006A7D90, `SetRacialType` 0x006A7D50): the stats' value, which the setter also
     // writes into the appearance record; a creature with neither answers -1 in the exe, the template's race here.
-    (269, 270, "race", 0),
+    (GET_CREATURE_RACIAL_TYPE, 270, "race", 0),
     // GetPackage 0x00661430 (creature +0x7E8), GetPackageAI 0x00661490 (+0x7EC).
-    (317, 0, "package", 0),
-    (318, 0, "package_ai", 0),
+    (GET_PACKAGE, 0, "package", 0),
+    (GET_PACKAGE_AI, 0, "package_ai", 0),
     // GetCombatantType 0x00664640.
-    (763, 0, "combatant", 0), // CREATURE_TYPE_COMBATANT unless the template says otherwise
+    (GET_COMBATANT_TYPE, 0, "combatant", 0), // CREATURE_TYPE_COMBATANT unless the template says otherwise
     // Immortal: read and set by is_immortal and set_immortal; a creature's health kept from
     // falling below 1 (properties.rs).
     // IsImmortal 0x00659BE0, Engine_SetImmortal 0x00659C50 (is_immortal / set_immortal below).
-    (219, 220, "immortal", 0),
+    (IS_IMMORTAL, 220, "immortal", 0),
     // IsHumanoid (0x00666450): apr_base's CombatModelTree contains "combat_humanoid"; the host says.
-    (363, 0, "humanoid", 0),
+    (IS_HUMANOID, 0, "humanoid", 0),
     // In stealth.
-    (759, 758, "stealth", 0),
+    (GET_STEALTH_ENABLED, 758, "stealth", 0),
     // GetWeaponsUnsheathedStatus (0x00668A20 case 0): answered from the hands' drawn bytes by `weapons_drawn`
     // (0x007C34C0), below; no state of its own, the row only lists the getter.
-    (160, 0, DRAWN_MAIN, 0),
+    (GET_WEAPONS_UNSHEATHED_STATUS, 0, DRAWN_MAIN, 0),
     // The template's TreasureCategory, where the host gives it.
     // GetCreatureTreasureCategory 0x0065F430 (creature +0xBD0).
-    (315, 0, "treasure_category", 0),
+    (GET_CREATURE_TREASURE_CATEGORY, 0, "treasure_category", 0),
     // Frozen as a statue (+0xC94: the update's statue block, creature_update.rs, is skipped); a ghost; what an item's
     // usability test answered: kept, nothing reads the last two yet.
     // SetCreatureIsStatue (`CCCreature::SetIsStatue` 0x0069F4A0, `InPartyByte` 0x0069F140's neighbour +0xC94): the byte is `value != 0`,
     // and on it ends everything the creature is doing ([`set_statue`]).
-    (0, 642, "statue", 0),
-    (0, 643, "ghost", 0),
-    (0, 813, "can_use_item", 0),
+    (PRINT_INTEGER, 642, "statue", 0),
+    (PRINT_INTEGER, 643, "ghost", 0),
+    (PRINT_INTEGER, 813, "can_use_item", 0),
     // Hostile (1) or not (0) whatever its group (combat.rs's hostile_to); ResetReaction (669)
     // removes it.
     // SetReactionOverride 0x0065BB70 (+0x3B8 = 1, +0x3BC = bHostile; no notification).
-    (0, 471, "reaction_override", 0),
+    (PRINT_INTEGER, 471, "reaction_override", 0),
     // Whether the Survival skill can track it: a creature can until a script says otherwise.
-    (765, 764, "can_be_tracked", 1),
+    (GET_CREATURE_CAN_BE_TRACKED, 764, "can_be_tracked", 1),
     // Drawn however far or hidden: kept, but nothing in the exe reads the byte (+0x2C6) it writes,
     // and it is not saved (DAOLib dev/script_commands/objects.md), so the host culls nothing by it.
-    (0, 187, "always_visible", 0),
+    (PRINT_INTEGER, 187, "always_visible", 0),
     // Whether the player may change its equipment: kept for the interface, which has none yet.
-    (0, 391, "can_change_equipment", 1),
+    (PRINT_INTEGER, 391, "can_change_equipment", 1),
     // GetBackgroundDefaultsIndex (637) is computed in creature_function; its row here gives the arity.
-    (637, 0, "background_defaults_index", 0),
+    (GET_BACKGROUND_DEFAULTS_INDEX, 0, "background_defaults_index", 0),
     // ShowAsAllyOnMap (0x006665C0): the creature's +0xCB4, which the map lists a perceived creature by (map.rs).
-    (0, 364, "show_as_ally_on_map", 0),
+    (PRINT_INTEGER, 364, "show_as_ally_on_map", 0),
 ];
 
 /// The combat block's drawn byte of the main hand (`CCCombatData` +0x08, set by EquipR and UnequipR) and of the off hand
@@ -258,30 +323,29 @@ pub fn state_key(name: &str) -> Option<&'static str> {
 /// SetCanChangeEquipment too, which keeps the int as a flag (inventory.md, 0x00665C80).
 /// SetCreatureRacialType (0x0065A600, bio_appearance.md): any int, on a creature; the model rebuilt
 /// from its own appearance is the host's, the scripts doing the rest (Chargen_SelectRace).
-const CREATURE_ONLY: &[u16] = &[759, 758, 765, 764, 766, 391, 270];
-/// SetStealthEnabled's command: script command 758 (`ClientScriptCommand::SETSTEALTHENABLED` 0x006D7840).
-const SET_STEALTH_ENABLED: u16 = 758;
-/// SetCreatureGender's command: script command 264 (`ScriptCommand::SETCREATUREGENDER` 0x0065A470).
-const SET_CREATURE_GENDER: u16 = 264;
-/// SetCombatState's command id: InitializeCommands registers its handler 0x0065DD60 with the PUSH at 0x006780D5, immediate
-/// at 0x006780D6.
-const COMMAND_SET_COMBAT_STATE: u16 = 0x20D;
-/// GetCombatState's command id: the PUSH at 0x006780EB, immediate at 0x006780EC, registers handler 0x0065DDD0.
-const COMMAND_GET_COMBAT_STATE: u16 = 0x20E;
-/// GetCreatureTreasureCategory's command id: the PUSH at 0x006765CC, immediate at 0x006765CD, registers handler 0x0065F430.
-const COMMAND_GET_CREATURE_TREASURE_CATEGORY: u16 = 0x13B;
+const CREATURE_ONLY: &[u16] = &[
+    GET_STEALTH_ENABLED,
+    SET_STEALTH_ENABLED,
+    GET_CREATURE_CAN_BE_TRACKED,
+    SET_CREATURE_CAN_BE_TRACKED,
+    SET_CREATURE_RANK,
+    SET_CAN_CHANGE_EQUIPMENT,
+    SET_CREATURE_RACIAL_TYPE,
+];
 /// The three find the object with GetCreatureById, which answers null for any other kind: 0, and nothing stored (the `JZ`
 /// at 0x0065DDB6 SetCombatState, 0x0065DE0C GetCombatState and 0x0065F464 GetCreatureTreasureCategory).
-const CREATURE_BY_ID_ONLY: &[u16] = &[
-    COMMAND_SET_COMBAT_STATE,
-    COMMAND_GET_COMBAT_STATE,
-    COMMAND_GET_CREATURE_TREASURE_CATEGORY,
-];
+const CREATURE_BY_ID_ONLY: &[u16] = &[SET_COMBAT_STATE, GET_COMBAT_STATE, GET_CREATURE_TREASURE_CATEGORY];
 
 /// The flags of a `CCObject` (DAOLib dev/script_commands/objects.md): SetObjectAlwaysVisible,
 /// IsPlot, SetPlot, IsImmortal, Engine_SetImmortal. Their handlers find the object with
 /// `GetObjectById`, so an area, the module or the party answers 0 and is not set.
-const OBJECT_ONLY: &[u16] = &[187, 217, 218, 219, 220];
+const OBJECT_ONLY: &[u16] = &[
+    SET_OBJECT_ALWAYS_VISIBLE,
+    IS_PLOT,
+    SET_PLOT,
+    IS_IMMORTAL,
+    ENGINE_SET_IMMORTAL,
+];
 
 /// A creature's Health "don't regenerate" flag (the property's +0x74), which `SetPlot` sets: the
 /// key in its state, read by properties.rs's regeneration.
@@ -639,21 +703,27 @@ impl Functions<'_> {
         let fits = |o: &crate::world::Object| {
             (!only_creatures || o.kind == ObjectType::Creature) && (!only_objects || o.kind.is_object())
         };
-        if matches!(command, 263 | 269) {
+        if matches!(command, GET_CREATURE_GENDER | GET_CREATURE_RACIAL_TYPE) {
             // GetCreatureGender (0x0065A400), GetCreatureRacialType (0x0065A590): a creature's,
             // -1 for anything else and no object (DAOLib dev/script_commands/bio_appearance.md).
-            let key = if command == 263 { "gender" } else { "race" };
+            let key = if command == GET_CREATURE_GENDER {
+                "gender"
+            } else {
+                "race"
+            };
             let o = m.pop_object()?;
             let v = match self.world.get(o) {
-                Some(o) if o.kind == ObjectType::Creature => {
-                    o.state.get(key).copied().unwrap_or(if command == 263 { 1 } else { 0 })
-                }
+                Some(o) if o.kind == ObjectType::Creature => o
+                    .state
+                    .get(key)
+                    .copied()
+                    .unwrap_or(if command == GET_CREATURE_GENDER { 1 } else { 0 }),
                 _ => -1,
             };
             m.push(Value::Int(v));
             return Ok(());
         }
-        if command == 637 {
+        if command == GET_BACKGROUND_DEFAULTS_INDEX {
             // GetBackgroundDefaultsIndex (0x0066C500 over 0x0071BE90): race * 1000 + class * 100 + background, as the
             // party's hero set-up computes it (party/names.rs); -1 for anything not a creature.
             let o = m.pop_object()?;
@@ -671,12 +741,12 @@ impl Functions<'_> {
             m.push(Value::Int(v));
             return Ok(());
         }
-        if command == 219 {
+        if command == IS_IMMORTAL {
             let o = m.pop_object()?;
             m.push(Value::Int(is_immortal(self.world, o)));
             return Ok(());
         }
-        if command == 220 {
+        if command == ENGINE_SET_IMMORTAL {
             let o = m.pop_object()?;
             let v = m.pop_int()?;
             set_immortal(self.world, o, v);
@@ -684,7 +754,7 @@ impl Functions<'_> {
         }
         // IsHumanoid is read from the creature's appearance as it stands (`ForScript_IsHumanoid`, 0x006A25A0), so a hero
         // whose race creation has just changed is answered for the new look; the state is the host's where there is no data.
-        if command == 363 && self.data.is_some() {
+        if command == IS_HUMANOID && self.data.is_some() {
             let o = m.pop_object()?;
             let v = i32::from(self.world.get(o).is_some() && crate::combat::attack::combat_humanoid(self, o));
             m.push(Value::Int(v));
@@ -692,7 +762,7 @@ impl Functions<'_> {
         }
         // GetWeaponsUnsheathedStatus (0x00668A20 case 0): `CCCombatData::WeaponsDrawn` on a creature's combat block, 0 for
         // anything else.
-        if command == 160 {
+        if command == GET_WEAPONS_UNSHEATHED_STATUS {
             let o = m.pop_object()?;
             let v = self
                 .world
@@ -704,7 +774,7 @@ impl Functions<'_> {
         }
         // GetAILevel (0x00659DE0) and SetAILevel (0x00659E40), DAOLib dev/PARTY.md:519, :525: the level as
         // the engine chooses it (or the one a script pinned), -1 unlocking.
-        if command == 221 {
+        if command == GET_AI_LEVEL {
             let o = m.pop_object()?;
             // -1 where no object is found (0x00659E08, the branch at 0x00659E12: the answer starts at -1 and is written by a found object).
             // A found object that is no creature has the exe read its +0x2b0, which another class holds a different field at: 0 here.
@@ -716,7 +786,7 @@ impl Functions<'_> {
             m.push(Value::Int(v));
             return Ok(());
         }
-        if command == 222 {
+        if command == SET_AI_LEVEL {
             let o = m.pop_object()?;
             let v = m.pop_int()?;
             if self.world.get(o).is_some_and(fits) {
@@ -734,7 +804,7 @@ impl Functions<'_> {
             m.push(Value::Int(v));
             return Ok(());
         }
-        if command == 470 {
+        if command == SET_GROUP_ID {
             // SetGroupId (0x0065BB00, reaction.md): a creature's change of group tells perception
             // who now differs in hostility (perception.rs); any other object's is a plain write.
             let o = m.pop_object()?;
@@ -760,23 +830,34 @@ impl Functions<'_> {
             let v = m.pop_int()?;
             // SetCanChangeEquipment, SetObjectAlwaysVisible (0x00661C00) and SetPlot (0x00659B70)
             // keep the int as a flag.
-            let v = if matches!(command, 391 | 187 | 218 | 642) {
+            let v = if matches!(
+                command,
+                SET_CAN_CHANGE_EQUIPMENT | SET_OBJECT_ALWAYS_VISIBLE | SET_PLOT | SET_CREATURE_IS_STATUE
+            ) {
                 i32::from(v != 0)
             } else {
                 v
             };
             // SetCreatureGender (0x0065A470) and SetCreatureRacialType (0x0065A600) act only for a different value,
             // and then rebuild the model through SetAppearance (0x006C1400), which recomputes the weapon style.
-            let appearance = matches!(command, 264 | 270)
+            let appearance = matches!(command, SET_CREATURE_GENDER | SET_CREATURE_RACIAL_TYPE)
                 && self.world.get(o).is_some_and(|x| {
                     x.kind == ObjectType::Creature
-                        && x.state.get(key).copied().unwrap_or(i32::from(command == 264)) != v
+                        && x.state
+                            .get(key)
+                            .copied()
+                            .unwrap_or(i32::from(command == SET_CREATURE_GENDER))
+                            != v
                 });
             // The gender stored is 1 where the number is not 1 to 3 (CAppearance::SetGender, 0x0065A554, called at 0x0065A52F), the change test above
             // having compared the number as given (0x0065A50B).
-            let v = if command == 264 && !(1..=3).contains(&v) { 1 } else { v };
+            let v = if command == SET_CREATURE_GENDER && !(1..=3).contains(&v) {
+                1
+            } else {
+                v
+            };
             // SetCombatState (0x006AE0A0) returns at once for the value it holds, and stores the script's int raw.
-            if command == 525
+            if command == SET_COMBAT_STATE
                 && self
                     .world
                     .get(o)
@@ -787,8 +868,8 @@ impl Functions<'_> {
             // SetStealthEnabled (0x006A2400) and SetGhost (0x006BBFC0) act on a change of the stored int alone, and their
             // hand items' effects follow (effects/hand_items.rs).
             // SetStealthEnabled also takes an unchanged value through while the game mode is 9, loading (0x006A244C).
-            let loading = command == 758 && self.world.interface.game_mode == GameMode::Loading;
-            let changed = matches!(command, 758 | 643)
+            let loading = command == SET_STEALTH_ENABLED && self.world.interface.game_mode == GameMode::Loading;
+            let changed = matches!(command, SET_STEALTH_ENABLED | SET_CREATURE_IS_GHOST)
                 && self.world.get(o).is_some_and(|x| {
                     x.kind == ObjectType::Creature
                         && fits(x)
@@ -818,13 +899,13 @@ impl Functions<'_> {
                 x.state.insert(key, v);
                 // Only 1 enters combat; any other value runs the leave, which puts the attack target back to none
                 // (0x006ABBF0, DAOLib dev/ANIMATION.md).
-                if command == 525 && v != 1 && x.kind == ObjectType::Creature {
+                if command == SET_COMBAT_STATE && v != 1 && x.kind == ObjectType::Creature {
                     x.creature.attack_target = None;
                 }
                 // SetPlot on a creature (0x006AD1A0) also sets its Health's "don't regenerate"
                 // flag (+0x74), so a creature made plot by script stops regenerating health
                 // (properties.rs); a template's Plot does not (objects.md).
-                if command == 218 && x.kind == ObjectType::Creature {
+                if command == SET_PLOT && x.kind == ObjectType::Creature {
                     x.state.insert(HEALTH_NO_REGEN, v);
                 }
             }
@@ -835,18 +916,18 @@ impl Functions<'_> {
                     _ => self.ghost_changed(o, v != 0),
                 }
             }
-            if command == 642 {
+            if command == SET_CREATURE_IS_STATUE {
                 set_is_statue(self.world, o, v != 0);
             }
             // SetCombatState (0x006AE0A0) runs UpdateAILevel.
-            if command == 525 {
+            if command == SET_COMBAT_STATE {
                 crate::party::update_ai_level(self.world, o);
             }
             if appearance {
                 self.appearance_changed(o);
                 // A new gender is a changed appearance to SetAppearance (0x006C1400 compares the row and the gender),
                 // so the stats' modal check follows (0x006C1591, modal.rs); a new race keeps both and is not one.
-                if command == 264 {
+                if command == SET_CREATURE_GENDER {
                     self.check_modal_abilities(o, false, 0, true);
                     self.remove_projectiles_stuck_in(o);
                 }
@@ -858,13 +939,13 @@ impl Functions<'_> {
         }
         match command {
             // IsControlled 0x00660C90: handler (DAOLib dev/script_commands)
-            714 => {
+            IS_CONTROLLED => {
                 // #34: IsControlled (0x006316D0): in the party's selection, the controlled
                 // creature or any other the player has selected with it (party.rs).
                 let o = m.pop_object()?;
                 m.push(Value::Int(crate::party::selection(self.world).contains(&o).into()));
             }
-            37 => {
+            GET_DISTANCE_BETWEEN => {
                 let a = m.pop_object()?;
                 let b = m.pop_object()?;
                 let d = match (self.world.get(a), self.world.get(b)) {
@@ -879,7 +960,7 @@ impl Functions<'_> {
                 m.push(Value::Float(d));
             }
             // GetGroupHostility 0x0065B920: handler (DAOLib dev/script_commands)
-            466 => {
+            GET_GROUP_HOSTILITY => {
                 // GetGroupHostility (0x0064B9A0, reaction.md): the matrix alone, overrides not
                 // read; a group is never hostile to itself.
                 let a = m.pop_int()?;
@@ -887,7 +968,7 @@ impl Functions<'_> {
                 m.push(Value::Int(self.world.hostile(a, b).into()));
             }
             // SetGroupHostility 0x0065B9A0: handler (DAOLib dev/script_commands)
-            467 => {
+            SET_GROUP_HOSTILITY => {
                 // SetGroupHostility (0x0064C060, reaction.md): nothing for a group with itself or where the value
                 // is the hostility held (0 or 1, compared as the raw int); else 1 makes them hostile and any
                 // other value (2 included, which no hostility equals) not, and perception is refreshed, in the
@@ -900,7 +981,7 @@ impl Functions<'_> {
                     crate::combat::perception::group_hostility_changed(self.world, a, b);
                 }
             }
-            252 => {
+            HAS_ABILITY => {
                 // The abilities a creature has as scripts gave them (its template's and its
                 // package's are not given it yet).
                 let o = m.pop_object()?;
@@ -909,7 +990,7 @@ impl Functions<'_> {
                 m.push(Value::Int(has.into()));
             }
             // Engine_SetModalAbilityGUI 0x00669E80: handler (DAOLib dev/script_commands)
-            725 => {
+            ENGINE_SET_MODAL_ABILITY_GUI => {
                 // Engine_SetModalAbilityGUI: the modal ability switched on or off, as the upkeep
                 // effect's apply and removal (effect_upkeep_h) say (0x0071DA90, modal.rs).
                 let o = m.pop_object()?;
@@ -920,7 +1001,7 @@ impl Functions<'_> {
                 self.set_modal_ability(o, ability, on, false); // call at 0x00669F0A
             }
             // IsModalAbilityActive 0x0066DD80: handler (DAOLib dev/script_commands)
-            726 => {
+            IS_MODAL_ABILITY_ACTIVE => {
                 // IsModalAbilityActive: as Engine_SetModalAbilityGUI set it. Without it the AI
                 // switches a modal ability on again each time it may (the Rage demon's
                 // MONSTER_AURA_FIRE, 90151, every frame).
@@ -929,7 +1010,7 @@ impl Functions<'_> {
                 let on = self.world.get(o).is_some_and(|o| o.creature.modal.contains(&ability));
                 m.push(Value::Int(on.into()));
             }
-            253 => {
+            ADD_ABILITY => {
                 // AddAbility (0x00669AB0, case 253; ClientScriptCommand::ADDABILITY, the same body, call 0x006D91BD): a creature, an
                 // ability above 0 with an abi_base row (`CRules::GetInt(1, ability, AbilityType)`), and not type 4, an item's
                 // ability (refused silently); with no tables at hand the row is not asked for (as RemoveAbility).
@@ -956,7 +1037,7 @@ impl Functions<'_> {
                     self.refresh_survival();
                 }
             }
-            254 => {
+            REMOVE_ABILITY => {
                 // RemoveAbility (0x00669AB0, case 254; DAOLib dev/script_commands/stats.md): on a
                 // creature, an ability above 0 with an abi_base row whose AbilityType is not 4: an
                 // item ability is silently kept, as AddAbility refuses one. No event. With no
@@ -972,20 +1053,23 @@ impl Functions<'_> {
                 }
             }
             // GetItemInEquipSlot 0x00669C70: handler (DAOLib dev/script_commands)
-            401 => {
+            GET_ITEM_IN_EQUIP_SLOT => {
                 // GetItemInEquipSlot (items.rs): the set -1, the active one.
                 let slot = m.pop_int()?;
                 let creature = m.pop_object()?;
                 let set = m.pop_int()?;
                 m.push(Value::Object(self.item_in_equip_slot(creature, slot, set)));
             }
-            433 | 435 | 436 | 127 => {
+            GET_NEAREST_OBJECT
+            | GET_NEAREST_OBJECT_BY_TAG
+            | GET_NEAREST_OBJECT_BY_GROUP
+            | GET_NEAREST_OBJECT_BY_HOSTILITY => {
                 let from = m.pop_object()?;
                 let mut what = Nearest::any();
                 match command {
-                    435 => what.tag = m.pop_string()?.to_string(),
-                    436 => what.group = m.pop_int()?,
-                    127 => what.hostile = m.pop_int()? != 0,
+                    GET_NEAREST_OBJECT_BY_TAG => what.tag = m.pop_string()?.to_string(),
+                    GET_NEAREST_OBJECT_BY_GROUP => what.group = m.pop_int()?,
+                    GET_NEAREST_OBJECT_BY_HOSTILITY => what.hostile = m.pop_int()? != 0,
                     _ => {}
                 }
                 let kind = m.pop_int()?;
@@ -998,7 +1082,7 @@ impl Functions<'_> {
                     self.get_nearest_objects(area, at, from, kind, count, living, perceived, include_self, &what); // 0x00671800
                 m.push(Value::Array(0x43, found));
             }
-            434 => {
+            GET_NEAREST_OBJECT_TO_LOCATION => {
                 // GetNearestObjectToLocation (0x00684DD0, DAOLib dev/script_commands/get_nearest.md): the area's X-sorted list walked
                 // outward from the location, only the id and type-bit tests (inactive objects count), by 3-D squared distance.
                 let l = self.pop_location(m)?;
@@ -1023,7 +1107,7 @@ impl Functions<'_> {
                 let found: Vec<Value> = found.into_iter().take(count).map(Value::Object).collect();
                 m.push(Value::Array(crate::combat::OBJECTS, found)); // StackPushArray called at 0x00671900
             }
-            669 => {
+            RESET_REACTION => {
                 // ResetReaction (0x0065BBE0, reaction.md): SetReactionOverride's (471, any object,
                 // the raw int) undone on any object, its groups' hostility again. Neither tells
                 // perception.
@@ -1032,7 +1116,7 @@ impl Functions<'_> {
                     o.state.remove("reaction_override");
                 }
             }
-            325 => {
+            SET_CLASS_RANK => {
                 // SetClassRank (0x0065F490 into `CCCreature::ForScript_SetClassRank` 0x006B6120, DAOLib dev/script_commands/placeables.md): a creature's
                 // class list (combat.rs's CreatureData), by class: a rank of 0 takes the class off
                 // (and does nothing for one not there), any other is set or added, unchecked.
@@ -1048,7 +1132,7 @@ impl Functions<'_> {
                     }
                 }
             }
-            623 => {
+            GET_CLASS_RANK => {
                 // GetClassRank (0x0065F510 into `CCCreature::ForScript_GetClassRank` 0x006B1560): the class's rank in a creature's list, else 0; as set
                 // (the template's class list, SavegameCreatureClassRankList's, is not given it).
                 let o = m.pop_object()?;
@@ -1062,12 +1146,12 @@ impl Functions<'_> {
                 m.push(Value::Int(rank));
             }
             // RandomFloat 0x0064EB20 (random.rs unit: MSVC rand on its own state, 0 to 1 inclusive).
-            767 => {
+            RANDOM_FLOAT => {
                 let n = self.random_unit();
                 m.push(Value::Float(n));
             }
             // SetRoamRadius 0x00666AB0: handler (DAOLib dev/script_commands)
-            825 => {
+            SET_ROAM_RADIUS => {
                 let o = m.pop_object()?;
                 let r = m.pop_float()?;
                 if let Some(o) = self.world.get_mut(o) {
@@ -1075,7 +1159,7 @@ impl Functions<'_> {
                 }
             }
             // SetRoamLocation 0x00666A10: handler (DAOLib dev/script_commands)
-            824 => {
+            SET_ROAM_LOCATION => {
                 let o = m.pop_object()?;
                 let l = self.pop_location(m)?;
                 if let Some(o) = self.world.get_mut(o) {
@@ -1083,7 +1167,7 @@ impl Functions<'_> {
                 }
             }
             // GetRoamLocation 0x006668D0: handler (DAOLib dev/script_commands)
-            826 => {
+            GET_ROAM_LOCATION => {
                 let o = m.pop_object()?;
                 // 0x0066696F: a creature found gives its roam position (+0xCD0, zero until set: the creature's
                 // memory is zeroed when it is made), its own area (+0x254) and the zero orientation; none found keeps the
@@ -1108,7 +1192,7 @@ impl Functions<'_> {
 /// The arguments the object-state functions take (script.ldf).
 pub(crate) fn arity(command: u16) -> Option<u8> {
     // 0 is STATES' "none" (and PrintInteger, which is not here).
-    if command == 0 {
+    if command == PRINT_INTEGER {
         return None;
     }
     if STATES.iter().any(|s| s.0 == command) {
@@ -1118,23 +1202,23 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         return Some(2);
     }
     Some(match command {
-        714 | 826 => 1,       // IsControlled, GetRoamLocation
-        37 | 466 => 2,        // GetDistanceBetween, GetGroupHostility
-        252 => 2,             // HasAbility
-        253 => 3,             // AddAbility
-        725 => 3,             // Engine_SetModalAbilityGUI
-        726 => 2,             // IsModalAbilityActive
-        433 => 6,             // GetNearestObject
-        434 => 3,             // GetNearestObjectToLocation
-        435 | 436 | 127 => 7, // GetNearestObjectByTag, ByGroup, ByHostility
-        254 => 2,
-        825 | 824 => 2, // SetRoamRadius, SetRoamLocation
-        467 => 3,       // SetGroupHostility
-        401 => 3,       // GetItemInEquipSlot
-        767 => 0,       // RandomFloat
-        669 => 1,       // ResetReaction
-        623 => 2,       // GetClassRank
-        325 => 3,       // SetClassRank
+        IS_CONTROLLED | GET_ROAM_LOCATION => 1,          // IsControlled, GetRoamLocation
+        GET_DISTANCE_BETWEEN | GET_GROUP_HOSTILITY => 2, // GetDistanceBetween, GetGroupHostility
+        HAS_ABILITY => 2,                                // HasAbility
+        ADD_ABILITY => 3,                                // AddAbility
+        ENGINE_SET_MODAL_ABILITY_GUI => 3,               // Engine_SetModalAbilityGUI
+        IS_MODAL_ABILITY_ACTIVE => 2,                    // IsModalAbilityActive
+        GET_NEAREST_OBJECT => 6,                         // GetNearestObject
+        GET_NEAREST_OBJECT_TO_LOCATION => 3,             // GetNearestObjectToLocation
+        GET_NEAREST_OBJECT_BY_TAG | GET_NEAREST_OBJECT_BY_GROUP | GET_NEAREST_OBJECT_BY_HOSTILITY => 7, // GetNearestObjectByTag, ByGroup, ByHostility
+        REMOVE_ABILITY => 2,
+        SET_ROAM_RADIUS | SET_ROAM_LOCATION => 2, // SetRoamRadius, SetRoamLocation
+        SET_GROUP_HOSTILITY => 3,                 // SetGroupHostility
+        GET_ITEM_IN_EQUIP_SLOT => 3,              // GetItemInEquipSlot
+        RANDOM_FLOAT => 0,                        // RandomFloat
+        RESET_REACTION => 1,                      // ResetReaction
+        GET_CLASS_RANK => 2,                      // GetClassRank
+        SET_CLASS_RANK => 3,                      // SetClassRank
         _ => return None,
     })
 }
@@ -1311,6 +1395,34 @@ pub fn appearance_has_turn_attacks(data: &dyn crate::world::game::Data, appearan
 #[cfg(test)]
 mod tests {
     use crate::combat::tests::call;
+    use crate::vm::commands::{
+        ENGINE_SET_IMMORTAL,
+        ENGINE_SET_MODAL_ABILITY_GUI,
+        GET_CLASS_RANK,
+        GET_CREATURE_CAN_BE_TRACKED,
+        GET_CREATURE_RANK,
+        GET_GROUP_ID,
+        GET_NEAREST_OBJECT,
+        GET_NEAREST_OBJECT_BY_GROUP,
+        GET_NEAREST_OBJECT_BY_HOSTILITY,
+        GET_NEAREST_OBJECT_BY_TAG,
+        GET_TEAM_ID,
+        IS_IMMORTAL,
+        IS_MODAL_ABILITY_ACTIVE,
+        IS_PLOT,
+        RESET_REACTION,
+        SET_CLASS_RANK,
+        SET_CREATURE_CAN_BE_TRACKED,
+        SET_CREATURE_IS_STATUE,
+        SET_CREATURE_PROPERTY,
+        SET_CREATURE_RANK,
+        SET_GROUP_ID,
+        SET_OBJECT_ALWAYS_VISIBLE,
+        SET_PLOT,
+        // SetTeamID's command id: `InitializeCommands` (0x00675210) registers its handler 0x0065BC30 with the PUSH at 0x00677B15, immediate at 0x00677B1A.
+        SET_REACTION_OVERRIDE,
+        SET_TEAM_ID,
+    };
     use crate::vm::value::Value;
     use crate::vm::value::Value::{Int as I, Object as O};
     use crate::world::{ObjectType, World};
@@ -1337,10 +1449,6 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
         let inside = w.add(ObjectType::Creature, "in", "in", area, [0.0; 3]);
         let outside = w.add(ObjectType::Creature, "out", "out", w.module(), [0.0; 3]);
-        /// SetTeamID's command id: `InitializeCommands` (0x00675210) registers its handler 0x0065BC30 with the PUSH at 0x00677B15, immediate at 0x00677B1A.
-        const SET_TEAM_ID: u16 = 0x326;
-        /// GetTeamId's command id: the PUSH at 0x00677B2B registers handler 0x0065BCD0, immediate at 0x00677B30.
-        const GET_TEAM_ID: u16 = 0x327;
         /// A team: any int, which SetTeamID stores raw at +0x3C4 (0x0065BCB6).
         const TEAM: i32 = 0x3C4;
         call(&mut w, inside, SET_TEAM_ID, &[O(inside), I(TEAM)]);
@@ -1391,12 +1499,12 @@ mod tests {
         // removal call it; IsModalAbilityActive reads it (the Rage demon's MONSTER_AURA_FIRE).
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
-        assert_eq!(call(&mut w, c, 726, &[O(c), I(90151)]), [I(0)]);
-        call(&mut w, c, 725, &[O(c), I(90151), I(1)]);
-        assert_eq!(call(&mut w, c, 726, &[O(c), I(90151)]), [I(1)]);
-        assert_eq!(call(&mut w, c, 726, &[O(c), I(90152)]), [I(0)]);
-        call(&mut w, c, 725, &[O(c), I(90151), I(0)]);
-        assert_eq!(call(&mut w, c, 726, &[O(c), I(90151)]), [I(0)]);
+        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(90151)]), [I(0)]);
+        call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(90151), I(1)]);
+        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(90151)]), [I(1)]);
+        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(90152)]), [I(0)]);
+        call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(90151), I(0)]);
+        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(90151)]), [I(0)]);
     }
 
     /// IsImmortal, Engine_SetImmortal, IsPlot, SetPlot and SetObjectAlwaysVisible (DAOLib
@@ -1408,28 +1516,28 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
         let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
         let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
-        call(&mut w, c, 220, &[O(p), I(5)]);
-        assert_eq!(call(&mut w, c, 219, &[O(p)]), [I(5)]);
-        call(&mut w, c, 220, &[O(c), I(5)]);
-        assert_eq!(call(&mut w, c, 219, &[O(c)]), [I(1)]);
-        call(&mut w, c, 220, &[O(c), I(0)]);
-        assert_eq!(call(&mut w, c, 219, &[O(c)]), [I(0)]);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(p), I(5)]);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(p)]), [I(5)]);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(5)]);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(0)]);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
         w.get_mut(c).unwrap().current = Some(crate::commands::CommandData {
             kind: crate::commands::DEATHBLOW,
             ..Default::default()
         });
-        assert_eq!(call(&mut w, c, 219, &[O(c)]), [I(1)]);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
         for o in [area, w.module()] {
-            call(&mut w, c, 220, &[O(o), I(1)]);
-            call(&mut w, c, 218, &[O(o), I(1)]);
-            call(&mut w, c, 187, &[O(o), I(1)]);
-            assert_eq!(call(&mut w, c, 219, &[O(o)]), [I(0)]);
-            assert_eq!(call(&mut w, c, 217, &[O(o)]), [I(0)]);
+            call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(o), I(1)]);
+            call(&mut w, c, SET_PLOT, &[O(o), I(1)]);
+            call(&mut w, c, SET_OBJECT_ALWAYS_VISIBLE, &[O(o), I(1)]);
+            assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(o)]), [I(0)]);
+            assert_eq!(call(&mut w, c, IS_PLOT, &[O(o)]), [I(0)]);
             assert!(w.get(o).unwrap().state.is_empty());
         }
-        call(&mut w, c, 218, &[O(p), I(9)]);
-        assert_eq!(call(&mut w, c, 217, &[O(p)]), [I(1)]);
-        call(&mut w, c, 187, &[O(p), I(9)]);
+        call(&mut w, c, SET_PLOT, &[O(p), I(9)]);
+        assert_eq!(call(&mut w, c, IS_PLOT, &[O(p)]), [I(1)]);
+        call(&mut w, c, SET_OBJECT_ALWAYS_VISIBLE, &[O(p), I(9)]);
         assert_eq!(w.get(p).unwrap().state["always_visible"], 1);
     }
 
@@ -1441,19 +1549,19 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
         let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
         super::restore_immortal(&mut w, c, 1);
-        assert_eq!(call(&mut w, c, 219, &[O(c)]), [I(1)]);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
         call(
             &mut w,
             c,
-            740,
+            SET_CREATURE_PROPERTY,
             &[O(c), I(crate::combat::HEALTH), Value::Float(0.0), I(3)],
         );
         assert_eq!(crate::world::properties::health_of(&w, c), 0);
-        call(&mut w, c, 220, &[O(c), I(1)]);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(1)]);
         call(
             &mut w,
             c,
-            740,
+            SET_CREATURE_PROPERTY,
             &[O(c), I(crate::combat::HEALTH), Value::Float(0.0), I(3)],
         );
         assert_eq!(crate::world::properties::health_of(&w, c), 1);
@@ -1471,10 +1579,10 @@ mod tests {
         w.get_mut(case).unwrap().active = false;
         let by_tag = |w: &mut World| {
             let args = [O(me), Value::String("bookcase_2".into()), I(-1), I(1), I(0), I(0), I(0)];
-            call(w, me, 435, &args)
+            call(w, me, GET_NEAREST_OBJECT_BY_TAG, &args)
         };
         assert_eq!(by_tag(&mut w), [Value::Array(0x43, vec![O(case)])]);
-        let any = call(&mut w, me, 433, &[O(me), I(-1), I(5), I(0), I(0), I(0)]);
+        let any = call(&mut w, me, GET_NEAREST_OBJECT, &[O(me), I(-1), I(5), I(0), I(0), I(0)]);
         assert_eq!(any, [Value::Array(0x43, vec![])]);
     }
 
@@ -1484,29 +1592,29 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
         let hero = w.hero();
         // Ranks by class.
-        call(&mut w, c, 325, &[O(c), I(2), I(5)]);
-        assert_eq!(call(&mut w, c, 623, &[O(c), I(2)]), [I(5)]);
-        assert_eq!(call(&mut w, c, 623, &[O(c), I(1)]), [I(0)]);
+        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(5)]);
+        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(2)]), [I(5)]);
+        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(1)]), [I(0)]);
         // A rank of 0 takes the class off; a placeable keeps no classes.
-        call(&mut w, c, 325, &[O(c), I(2), I(0)]);
+        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(0)]);
         assert!(w.get(c).unwrap().creature.class_ranks.is_empty());
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
-        call(&mut w, c, 325, &[O(p), I(2), I(5)]);
-        assert_eq!(call(&mut w, c, 623, &[O(p), I(2)]), [I(0)]);
+        call(&mut w, c, SET_CLASS_RANK, &[O(p), I(2), I(5)]);
+        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(p), I(2)]), [I(0)]);
         // Of another group (2, friendly: not hostile to the player's), overridden hostile, then
         // reset to its group's. Within the hero's own group an override counts for nothing.
-        call(&mut w, c, 470, &[O(c), I(2)]);
-        call(&mut w, c, 471, &[O(c), I(1)]);
+        call(&mut w, c, SET_GROUP_ID, &[O(c), I(2)]);
+        call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(1)]);
         assert!(crate::combat::hostile_to(&w, hero, c));
-        call(&mut w, c, 669, &[O(c)]);
+        call(&mut w, c, RESET_REACTION, &[O(c)]);
         assert!(!crate::combat::hostile_to(&w, hero, c));
-        call(&mut w, c, 470, &[O(c), I(0)]);
-        call(&mut w, c, 471, &[O(c), I(1)]);
+        call(&mut w, c, SET_GROUP_ID, &[O(c), I(0)]);
+        call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(1)]);
         assert!(!crate::combat::hostile_to(&w, hero, c));
         // Trackable until a script says not.
-        assert_eq!(call(&mut w, c, 765, &[O(c)]), [I(1)]);
-        call(&mut w, c, 764, &[O(c), I(0)]);
-        assert_eq!(call(&mut w, c, 765, &[O(c)]), [I(0)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_CAN_BE_TRACKED, &[O(c)]), [I(1)]);
+        call(&mut w, c, SET_CREATURE_CAN_BE_TRACKED, &[O(c), I(0)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_CAN_BE_TRACKED, &[O(c)]), [I(0)]);
     }
 
     #[test]
@@ -1516,20 +1624,20 @@ mod tests {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
-        assert_eq!(call(&mut w, c, 765, &[O(p)]), [I(0)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_CAN_BE_TRACKED, &[O(p)]), [I(0)]);
         for (set, get) in [(758, 759), (764, 765)] {
             call(&mut w, c, set, &[O(p), I(3)]);
             assert_eq!(call(&mut w, c, get, &[O(p)]), [I(0)]);
             call(&mut w, c, set, &[O(c), I(3)]);
             assert_eq!(call(&mut w, c, get, &[O(c)]), [I(3)]);
         }
-        call(&mut w, c, 766, &[O(p), I(4)]);
+        call(&mut w, c, SET_CREATURE_RANK, &[O(p), I(4)]);
         assert!(!w.get(p).unwrap().state.contains_key("rank"));
-        call(&mut w, c, 766, &[O(c), I(4)]);
-        assert_eq!(call(&mut w, c, 183, &[O(c)]), [I(4)]);
+        call(&mut w, c, SET_CREATURE_RANK, &[O(c), I(4)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(c)]), [I(4)]);
         // SetGroupId writes any object's group.
-        call(&mut w, c, 470, &[O(p), I(5)]);
-        assert_eq!(call(&mut w, c, 469, &[O(p)]), [I(5)]);
+        call(&mut w, c, SET_GROUP_ID, &[O(p), I(5)]);
+        assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(p)]), [I(5)]);
     }
 
     /// The GetNearestObject* filters as the exe's 0x0067FEC0 applies them (lib-agent-2-nearest.md):
@@ -1560,7 +1668,7 @@ mod tests {
             ids(call(
                 w,
                 me,
-                127,
+                GET_NEAREST_OBJECT_BY_HOSTILITY,
                 &[O(me), I(hostile), I(CREATURE), I(count), I(0), I(perceived), I(0)],
             ))
         };
@@ -1573,14 +1681,21 @@ mod tests {
         assert_eq!(by_hostility(&mut w, 0, 5, 0), [O(friend), O(foe), O(far_foe)]);
         assert_eq!(by_hostility(&mut w, 1, 0, 0), [O(foe)]);
         // GetNearestObject, living: the item (health -1) is never living.
-        let nearest = |w: &mut World, living: i32| ids(call(w, me, 433, &[O(me), I(ALL), I(1), I(living), I(0), I(0)]));
+        let nearest = |w: &mut World, living: i32| {
+            ids(call(
+                w,
+                me,
+                GET_NEAREST_OBJECT,
+                &[O(me), I(ALL), I(1), I(living), I(0), I(0)],
+            ))
+        };
         assert_eq!(nearest(&mut w, 0), [O(item)]);
         assert_eq!(nearest(&mut w, 1), [O(friend)]);
         // ByTag compares without case (EqualsNoCase, 0x0067FEC0): "Wolf" is "wolf"; the item is not a creature.
         let by_tag = ids(call(
             &mut w,
             me,
-            435,
+            GET_NEAREST_OBJECT_BY_TAG,
             &[O(me), Value::String("wolf".into()), I(CREATURE), I(5), I(0), I(0), I(0)],
         ));
         assert_eq!(by_tag, [O(friend), O(foe), O(far_foe)]);
@@ -1588,7 +1703,7 @@ mod tests {
         let by_group = ids(call(
             &mut w,
             me,
-            436,
+            GET_NEAREST_OBJECT_BY_GROUP,
             &[O(me), I(-1), I(CREATURE), I(5), I(0), I(0), I(0)],
         ));
         assert_eq!(by_group.len(), 3);
@@ -1603,7 +1718,7 @@ mod tests {
             kind: crate::commands::PLAY_ANIMATION,
             ..Default::default()
         });
-        call(&mut w, c, 642, &[O(c), I(7)]);
+        call(&mut w, c, SET_CREATURE_IS_STATUE, &[O(c), I(7)]);
         assert!(w.get(c).unwrap().current.is_none(), "the command under way is ended");
         assert_eq!(
             w.get(c).unwrap().state.get("statue"),
@@ -1611,7 +1726,7 @@ mod tests {
             "the byte is value != 0"
         );
         w.get_mut(c).unwrap().current = Some(crate::commands::CommandData::default());
-        call(&mut w, c, 642, &[O(c), I(0)]);
+        call(&mut w, c, SET_CREATURE_IS_STATUE, &[O(c), I(0)]);
         assert!(
             w.get(c).unwrap().current.is_some(),
             "being made a creature again clears nothing"
@@ -1684,6 +1799,7 @@ mod tests {
 mod hands {
     use super::*;
     use crate::combat::tests::call;
+    use crate::vm::commands::GET_WEAPONS_UNSHEATHED_STATUS;
     use crate::vm::value::Value::{Int as I, Object as O};
     use crate::world::World;
 
@@ -1702,13 +1818,17 @@ mod hands {
         let (mut w, c) = creature(1);
         for (event, answer) in [(4, 0), (3, 1)] {
             equip_animation_event(w.get_mut(c).unwrap(), event);
-            assert_eq!(call(&mut w, c, 160, &[O(c)]), [I(answer)], "after event {event}");
+            assert_eq!(
+                call(&mut w, c, GET_WEAPONS_UNSHEATHED_STATUS, &[O(c)]),
+                [I(answer)],
+                "after event {event}"
+            );
         }
         let (mut w, c) = creature(0);
         equip_animation_event(w.get_mut(c).unwrap(), 4);
-        assert_eq!(call(&mut w, c, 160, &[O(c)]), [I(0)]);
+        assert_eq!(call(&mut w, c, GET_WEAPONS_UNSHEATHED_STATUS, &[O(c)]), [I(0)]);
         equip_animation_event(w.get_mut(c).unwrap(), 3);
-        assert_eq!(call(&mut w, c, 160, &[O(c)]), [I(1)]);
+        assert_eq!(call(&mut w, c, GET_WEAPONS_UNSHEATHED_STATUS, &[O(c)]), [I(1)]);
     }
 
     /// The sheathe's first event (UnequipR) leaves the shield hand drawn, though the creature no longer counts as drawn; the

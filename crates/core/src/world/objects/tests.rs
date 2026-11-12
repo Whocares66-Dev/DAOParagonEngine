@@ -9,6 +9,18 @@ use crate::combat::perception::rebuild_creature_trees;
 use crate::commands::Location;
 use crate::effects::EFFECT;
 use crate::interface::GameMode;
+use crate::vm::commands::{
+    APPLY_EFFECT_VISUAL_EFFECT, BEGIN_CONVERSATION, CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR,
+    CREATE_OBJECT, DESTROY_OBJECT, FILTER_OBJECTS_IN_SHAPE, GET_ANGLE_BETWEEN_OBJECTS, GET_LOCAL_ITEM_PROPERTY,
+    GET_LOCAL_LOCATION, GET_LOCAL_PLAYER, GET_LOCAL_RESOURCE, GET_LOCATION, GET_MELEE_RING_POSITION, GET_NAME,
+    GET_OBJECTS_IN_AREA, GET_OBJECTS_IN_SHAPE, GET_ORIENTATION, GET_PC_SPEAKER, GET_PLACEABLE_BASE_TYPE,
+    GET_PLACEABLE_STATE, GET_PLOT_ACTION_STATE, GET_TEAM, GET_TRAP_DETECTION_DIFFICULTY, GET_VISUAL_EFFECT_LOCATION,
+    IS_IN_TRIGGER, IS_LOCATION_SAFE, IS_OBJECT_HOSTILE, IS_OBJECT_VALID, LOCATION as LOCATION_COMMAND,
+    SET_FACING_OBJECT, SET_FACING_POSITION, SET_LOCAL_ITEM_PROPERTY, SET_LOCAL_LOCATION, SET_LOCAL_PLAYER,
+    SET_LOCAL_RESOURCE, SET_LOCATION_AREA, SET_LOCATION_FACING, SET_LOCATION_ORIENTATION, SET_NAME, SET_OBJECT_ACTIVE,
+    SET_ORIENTATION, SET_PLACEABLE_ACTION_RESULT, SET_PLACEABLE_STATE, SET_PLOT_ACTION_STATE, SET_POSITION, SET_TAG,
+    SET_TEAM_ID, SET_TRAP_DETECTED, UT_GET_NEAREST_OBJECT_BY_TAG,
+};
 use crate::vm::functions::{Functions, NO_PERM_DEATH_CLEAR};
 use crate::vm::machine::Machine;
 use crate::vm::machine::{Op, Script};
@@ -89,7 +101,10 @@ fn deactivating_ends_a_death_under_way() {
         int(0),
         int(0),
         object(ghost),
-        Op::Action { command: 140, args: 4 },
+        Op::Action {
+            command: SET_OBJECT_ACTIVE,
+            args: 4,
+        },
         Op::Retn,
     ];
     run(&mut world, ghost, ops);
@@ -106,7 +121,10 @@ fn deactivating_ends_a_death_under_way() {
         int(0),
         int(0),
         object(other),
-        Op::Action { command: 140, args: 4 },
+        Op::Action {
+            command: SET_OBJECT_ACTIVE,
+            args: 4,
+        },
         Op::Retn,
     ];
     run(&mut world, other, ops);
@@ -136,7 +154,10 @@ fn activating_with_an_animation_queues_a_static_wait() {
             int(animation),
             int(1),
             object(o),
-            Op::Action { command: 140, args: 4 },
+            Op::Action {
+                command: SET_OBJECT_ACTIVE,
+                args: 4,
+            },
             Op::Retn,
         ];
         let script = Arc::new(Script::assemble("test", ops));
@@ -211,7 +232,10 @@ fn set_position(world: &mut World, data: &Terrain, o: u32, to: [f32; 3], safe: b
         float(to[1]),
         float(to[2]),
         object(o),
-        Op::Action { command: 22, args: 3 },
+        Op::Action {
+            command: SET_POSITION,
+            args: 3,
+        },
         Op::Retn,
     ];
     let script = Arc::new(Script::assemble("test", ops));
@@ -259,7 +283,17 @@ fn line_of_sight_commands_cast_from_eye_to_eye() {
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     };
-    let los = |x: u32, y: u32| vec![object(y), object(x), Op::Action { command: 46, args: 2 }, Op::Retn];
+    let los = |x: u32, y: u32| {
+        vec![
+            object(y),
+            object(x),
+            Op::Action {
+                command: CHECK_LINE_OF_SIGHT_OBJECT,
+                args: 2,
+            },
+            Op::Retn,
+        ]
+    };
     assert_eq!(run(&mut w, a, los(a, b)), [Value::Int(1)]);
     assert_eq!(
         rays.0.borrow().last().copied(),
@@ -275,7 +309,10 @@ fn line_of_sight_commands_cast_from_eye_to_eye() {
         for v in [to, from] {
             ops.extend(v.map(float));
         }
-        ops.push(Op::Action { command: 47, args: 2 });
+        ops.push(Op::Action {
+            command: CHECK_LINE_OF_SIGHT_VECTOR,
+            args: 2,
+        });
         ops.push(Op::Retn);
         ops
     };
@@ -393,7 +430,10 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
             float(to[1]),
             float(to[2]),
             object(c),
-            Op::Action { command: 22, args: 3 },
+            Op::Action {
+                command: SET_POSITION,
+                args: 3,
+            },
             Op::Retn,
         ];
         let script = Arc::new(Script::assemble("test", ops));
@@ -760,7 +800,10 @@ fn nearest_by_tag() {
             int(include),
             s("guard"),
             object(0),
-            Op::Action { command: 360, args: 3 },
+            Op::Action {
+                command: UT_GET_NEAREST_OBJECT_BY_TAG,
+                args: 3,
+            },
         ]
     };
     assert_eq!(run(&mut world, me, ops(0)), [Value::Object(near)]);
@@ -782,7 +825,15 @@ fn facing_orientation_and_angles() {
     run(
         &mut world,
         a,
-        vec![int(1), object(b), object(a), Op::Action { command: 24, args: 3 }],
+        vec![
+            int(1),
+            object(b),
+            object(a),
+            Op::Action {
+                command: SET_FACING_OBJECT,
+                args: 3,
+            },
+        ],
     );
     assert!(world.get(a).unwrap().facing().abs() < 1e-3);
     // GetAngleBetweenObjects: ahead. Then b moved west, to a's left when facing north.
@@ -790,7 +841,14 @@ fn facing_orientation_and_angles() {
         run(
             world,
             a,
-            vec![object(b), object(a), Op::Action { command: 161, args: 2 }],
+            vec![
+                object(b),
+                object(a),
+                Op::Action {
+                    command: GET_ANGLE_BETWEEN_OBJECTS,
+                    args: 2,
+                },
+            ],
         )
     };
     assert!(matches!(angle(&mut world)[..], [Value::Float(f)] if f.abs() < 1e-3 || (f - 360.0).abs() < 1e-3));
@@ -805,11 +863,24 @@ fn facing_orientation_and_angles() {
             float(0.0),
             float(0.0),
             object(a),
-            Op::Action { command: 23, args: 2 },
+            Op::Action {
+                command: SET_FACING_POSITION,
+                args: 2,
+            },
         ],
     );
     assert!((world.get(a).unwrap().facing() + 90.0).abs() < 1e-3);
-    let o = run(&mut world, a, vec![object(a), Op::Action { command: 656, args: 1 }]);
+    let o = run(
+        &mut world,
+        a,
+        vec![
+            object(a),
+            Op::Action {
+                command: GET_ORIENTATION,
+                args: 1,
+            },
+        ],
+    );
     assert!(matches!(o[..], [Value::Float(x), Value::Float(y), _] if (x - 1.0).abs() < 1e-5 && y.abs() < 1e-5));
     // SetOrientation to the south: the engine angle 180 (the script's 0).
     run(
@@ -820,7 +891,10 @@ fn facing_orientation_and_angles() {
             float(-1.0),
             float(0.0),
             object(a),
-            Op::Action { command: 657, args: 2 },
+            Op::Action {
+                command: SET_ORIENTATION,
+                args: 2,
+            },
         ],
     );
     assert!((world.get(a).unwrap().facing().abs() - 180.0).abs() < 1e-3);
@@ -835,7 +909,10 @@ fn facing_orientation_and_angles() {
             float(2.0),
             float(3.0),
             object(b),
-            Op::Action { command: 22, args: 3 },
+            Op::Action {
+                command: SET_POSITION,
+                args: 3,
+            },
         ],
     );
     assert_eq!(world.get(b).unwrap().position, [1.0, 2.0, 3.0]);
@@ -900,10 +977,16 @@ fn shapes() {
             float(a),
             // GetLocation(OBJECT_SELF), facing 0: the south.
             object(0),
-            Op::Action { command: 457, args: 1 },
+            Op::Action {
+                command: GET_LOCATION,
+                args: 1,
+            },
             int(shape),
             int(32),
-            Op::Action { command: 673, args: 7 },
+            Op::Action {
+                command: GET_OBJECTS_IN_SHAPE,
+                args: 7,
+            },
         ]
     };
     let ids = |v: Vec<Value>| match &v[..] {
@@ -927,13 +1010,22 @@ fn shapes() {
         float(0.0),
         float(2.0),
         object(0),
-        Op::Action { command: 457, args: 1 },
+        Op::Action {
+            command: GET_LOCATION,
+            args: 1,
+        },
         int(SHAPE_SPHERE),
         int(512),
         s(""),
         object(area),
-        Op::Action { command: 707, args: 2 },
-        Op::Action { command: 197, args: 8 },
+        Op::Action {
+            command: GET_OBJECTS_IN_AREA,
+            args: 2,
+        },
+        Op::Action {
+            command: FILTER_OBJECTS_IN_SHAPE,
+            args: 8,
+        },
     ];
     assert_eq!(ids(run(&mut world, at, filter)), [thing]);
 }
@@ -962,7 +1054,7 @@ fn get_objects_in_area_by_the_exes_lists() {
         }
         ops.push(object(area));
         ops.push(Op::Action {
-            command: 707,
+            command: GET_OBJECTS_IN_AREA,
             args: 1 + u8::from(tag.is_some()),
         });
         ids(run(world, a, ops))
@@ -993,10 +1085,16 @@ fn destroy_by_its_event() {
         a,
         vec![
             object(a),
-            Op::Action { command: 206, args: 1 },
+            Op::Action {
+                command: IS_OBJECT_VALID,
+                args: 1,
+            },
             int(0),
             object(a),
-            Op::Action { command: 214, args: 2 },
+            Op::Action {
+                command: DESTROY_OBJECT,
+                args: 2,
+            },
         ],
     );
     assert_eq!(got, [I(1)]);
@@ -1004,7 +1102,14 @@ fn destroy_by_its_event() {
     run(
         &mut world,
         b,
-        vec![int(1500), object(b), Op::Action { command: 214, args: 2 }],
+        vec![
+            int(1500),
+            object(b),
+            Op::Action {
+                command: DESTROY_OBJECT,
+                args: 2,
+            },
+        ],
     );
     world.next_due();
     assert!(world.get(a).is_none());
@@ -1139,7 +1244,20 @@ fn melee_ring_centres() {
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, [1.0, 2.0, 3.0]);
     let p = world.add(ObjectType::Placeable, "p", "p", area, [4.0, 5.0, 6.0]);
-    let ring = |w: &mut World, o: u32, i: i32| run(w, c, vec![int(i), object(o), Op::Action { command: 606, args: 2 }]);
+    let ring = |w: &mut World, o: u32, i: i32| {
+        run(
+            w,
+            c,
+            vec![
+                int(i),
+                object(o),
+                Op::Action {
+                    command: GET_MELEE_RING_POSITION,
+                    args: 2,
+                },
+            ],
+        )
+    };
     let v = |x: f32, y: f32, z: f32| vec![Value::Float(x), Value::Float(y), Value::Float(z)];
     assert_eq!(ring(&mut world, c, 0), v(1.0, 2.0, 3.0));
     assert_eq!(ring(&mut world, c, 1), v(0.0, 0.0, 0.0));
@@ -1152,7 +1270,14 @@ fn melee_ring_centres() {
 fn the_pc_speaker_is_the_controlled_creature() {
     let mut world = World::default();
     let hero = world.hero();
-    let got = run(&mut world, hero, vec![Op::Action { command: 438, args: 0 }]);
+    let got = run(
+        &mut world,
+        hero,
+        vec![Op::Action {
+            command: GET_PC_SPEAKER,
+            args: 0,
+        }],
+    );
     assert_eq!(got, [Value::Object(hero)]);
 }
 
@@ -1198,10 +1323,16 @@ fn create(world: &mut World, area: u32, template: &str, script: &str, active: i3
         float(2.0),
         float(0.0),
         object(area),
-        Op::Action { command: 454, args: 3 },
+        Op::Action {
+            command: LOCATION_COMMAND,
+            args: 3,
+        },
         Op::Const(Value::Resource(Arc::from(template))),
         int(32),
-        Op::Action { command: 306, args: 6 },
+        Op::Action {
+            command: CREATE_OBJECT,
+            args: 6,
+        },
         Op::Retn,
     ];
     let script = Arc::new(Script::assemble("test", ops));
@@ -1299,10 +1430,16 @@ fn create_name_tag_and_resources() {
         float(2.0),
         float(0.0),
         object(area),
-        Op::Action { command: 454, args: 3 },
+        Op::Action {
+            command: LOCATION_COMMAND,
+            args: 3,
+        },
         Op::Const(Value::Resource(Arc::from("gen00fl_dog.utc"))),
         int(32),
-        Op::Action { command: 306, args: 6 },
+        Op::Action {
+            command: CREATE_OBJECT,
+            args: 6,
+        },
     ];
     let made = run(&mut world, area, ops);
     let [Value::Object(dog)] = made[..] else {
@@ -1316,26 +1453,65 @@ fn create_name_tag_and_resources() {
     run(
         &mut world,
         dog,
-        vec![s("Hound"), object(0), Op::Action { command: 276, args: 2 }],
+        vec![
+            s("Hound"),
+            object(0),
+            Op::Action {
+                command: SET_NAME,
+                args: 2,
+            },
+        ],
     );
     run(
         &mut world,
         dog,
-        vec![s("dog"), object(0), Op::Action { command: 210, args: 2 }],
+        vec![
+            s("dog"),
+            object(0),
+            Op::Action {
+                command: SET_TAG,
+                args: 2,
+            },
+        ],
     );
-    let got = run(&mut world, dog, vec![object(0), Op::Action { command: 275, args: 1 }]);
+    let got = run(
+        &mut world,
+        dog,
+        vec![
+            object(0),
+            Op::Action {
+                command: GET_NAME,
+                args: 1,
+            },
+        ],
+    );
     assert_eq!(got, [Value::String(Arc::from("Hound"))]);
     assert_eq!(world.get(dog).unwrap().tag, "dog");
     let r = Op::Const(Value::Resource(Arc::from("bark.ncs")));
     run(
         &mut world,
         dog,
-        vec![r, s("SCRIPT"), object(0), Op::Action { command: 737, args: 3 }],
+        vec![
+            r,
+            s("SCRIPT"),
+            object(0),
+            Op::Action {
+                command: SET_LOCAL_RESOURCE,
+                args: 3,
+            },
+        ],
     );
     let got = run(
         &mut world,
         dog,
-        vec![s("SCRIPT"), object(0), Op::Action { command: 736, args: 2 }],
+        vec![
+            s("SCRIPT"),
+            object(0),
+            Op::Action {
+                command: GET_LOCAL_RESOURCE,
+                args: 2,
+            },
+        ],
     );
     assert_eq!(got, [Value::Resource(Arc::from("bark.ncs"))]);
 }
@@ -1389,14 +1565,38 @@ fn placeables_teams_and_plot_actions() {
     run(
         &mut world,
         door,
-        vec![int(2), object(0), Op::Action { command: 287, args: 2 }],
+        vec![
+            int(2),
+            object(0),
+            Op::Action {
+                command: SET_PLACEABLE_STATE,
+                args: 2,
+            },
+        ],
     );
-    let got = run(&mut world, door, vec![object(0), Op::Action { command: 286, args: 1 }]);
+    let got = run(
+        &mut world,
+        door,
+        vec![
+            object(0),
+            Op::Action {
+                command: GET_PLACEABLE_STATE,
+                args: 1,
+            },
+        ],
+    );
     assert_eq!(got, [Value::Int(2)]);
     let got = run(
         &mut world,
         door,
-        vec![int(32), int(7), Op::Action { command: 808, args: 2 }],
+        vec![
+            int(32),
+            int(7),
+            Op::Action {
+                command: GET_TEAM,
+                args: 2,
+            },
+        ],
     );
     assert_eq!(got, [Value::Array(OBJECTS, vec![Value::Object(c)])]);
     // An action the list has takes a state; one it lacks takes none and answers 0 (FindArmyInfoById 0x006FCA50 finds none).
@@ -1405,9 +1605,26 @@ fn placeables_teams_and_plot_actions() {
         run(
             &mut world,
             door,
-            vec![int(3), int(id), Op::Action { command: 796, args: 2 }],
+            vec![
+                int(3),
+                int(id),
+                Op::Action {
+                    command: SET_PLOT_ACTION_STATE,
+                    args: 2,
+                },
+            ],
         );
-        let got = run(&mut world, door, vec![int(id), Op::Action { command: 797, args: 1 }]);
+        let got = run(
+            &mut world,
+            door,
+            vec![
+                int(id),
+                Op::Action {
+                    command: GET_PLOT_ACTION_STATE,
+                    args: 1,
+                },
+            ],
+        );
         assert_eq!(got, [Value::Int(want)]);
     }
     // Hostile by groups: group 1 against the player's, 0.
@@ -1416,7 +1633,14 @@ fn placeables_teams_and_plot_actions() {
     let got = run(
         &mut world,
         c,
-        vec![object(hero), object(c), Op::Action { command: 468, args: 2 }],
+        vec![
+            object(hero),
+            object(c),
+            Op::Action {
+                command: IS_OBJECT_HOSTILE,
+                args: 2,
+            },
+        ],
     );
     assert_eq!(got, [Value::Int(1)]);
 }
@@ -1434,7 +1658,18 @@ fn a_team_is_listed_in_the_order_of_its_joins() {
         world.get_mut(id).unwrap().state.insert("team", 7);
     }
     let team = |world: &mut World, kind: i32, id: i32| {
-        run(world, a, vec![int(kind), int(id), Op::Action { command: 808, args: 2 }])
+        run(
+            world,
+            a,
+            vec![
+                int(kind),
+                int(id),
+                Op::Action {
+                    command: GET_TEAM,
+                    args: 2,
+                },
+            ],
+        )
     };
     let creatures = |ids: &[u32]| [Value::Array(OBJECTS, ids.iter().map(|&i| Value::Object(i)).collect())];
     assert_eq!(team(&mut world, 32, 7), creatures(&[a, b, c]));
@@ -1447,7 +1682,14 @@ fn a_team_is_listed_in_the_order_of_its_joins() {
         run(
             &mut world,
             a,
-            vec![int(t), object(a), Op::Action { command: 806, args: 2 }],
+            vec![
+                int(t),
+                object(a),
+                Op::Action {
+                    command: SET_TEAM_ID,
+                    args: 2,
+                },
+            ],
         );
     }
     assert_eq!(team(&mut world, 32, 7), creatures(&[b, c, a]));
@@ -1473,7 +1715,10 @@ fn location(area: u32, x: f32, y: f32, facing: f32) -> Vec<Op> {
         float(y),
         float(0.0),
         object(area),
-        Op::Action { command: 454, args: 3 },
+        Op::Action {
+            command: LOCATION_COMMAND,
+            args: 3,
+        },
     ]
 }
 
@@ -1485,7 +1730,14 @@ fn locations_kept_in_locals_and_changed() {
     let c = world.add(ObjectType::Creature, "c", "c", area, [5.0, 5.0, 0.0]);
     // SetLocalLocation(c, "L", Location(area, [1, 2, 0], 90)).
     let mut ops = location(area, 1.0, 2.0, 90.0);
-    ops.extend([s("L"), object(c), Op::Action { command: 76, args: 3 }]);
+    ops.extend([
+        s("L"),
+        object(c),
+        Op::Action {
+            command: SET_LOCAL_LOCATION,
+            args: 3,
+        },
+    ]);
     run(&mut world, c, ops);
     assert_eq!(world.get(c).unwrap().locals.locations["L"].position, [1.0, 2.0, 0.0]);
     // SetLocationOrientation(SetLocationArea(GetLocalLocation(c, "L"), other), east), and a
@@ -1500,12 +1752,24 @@ fn locations_kept_in_locals_and_changed() {
             object(other),
             s("L"),
             object(c),
-            Op::Action { command: 75, args: 2 },
-            Op::Action { command: 462, args: 2 },
-            Op::Action { command: 465, args: 2 },
+            Op::Action {
+                command: GET_LOCAL_LOCATION,
+                args: 2,
+            },
+            Op::Action {
+                command: SET_LOCATION_AREA,
+                args: 2,
+            },
+            Op::Action {
+                command: SET_LOCATION_ORIENTATION,
+                args: 2,
+            },
             s("NONE"),
             object(c),
-            Op::Action { command: 75, args: 2 },
+            Op::Action {
+                command: GET_LOCAL_LOCATION,
+                args: 2,
+            },
         ],
     );
     let l = location_of(&world, &got[0]);
@@ -1552,7 +1816,10 @@ fn a_location_is_unsafe_when_a_creature_stands_across_its_ray_not_merely_near_it
         (OBJECT_INVALID, 1.0, 2.0), // not an area
     ] {
         ops.extend(location(a, x, y, 0.0));
-        ops.push(Op::Action { command: 456, args: 1 });
+        ops.push(Op::Action {
+            command: IS_LOCATION_SAFE,
+            args: 1,
+        });
     }
     let want = [0, 1, 1, 1, 0].map(Value::Int);
     assert_eq!(run(&mut world, c, ops.clone()), want);
@@ -1565,9 +1832,15 @@ fn a_location_is_unsafe_when_a_creature_stands_across_its_ray_not_merely_near_it
     let mut f = Functions::new(&mut world);
     f.data = Some(&Walled);
     let mut ops = location(area, 12.0, 0.0, 0.0);
-    ops.push(Op::Action { command: 456, args: 1 });
+    ops.push(Op::Action {
+        command: IS_LOCATION_SAFE,
+        args: 1,
+    });
     ops.extend(location(area, 2.0, 0.0, 0.0));
-    ops.push(Op::Action { command: 456, args: 1 });
+    ops.push(Op::Action {
+        command: IS_LOCATION_SAFE,
+        args: 1,
+    });
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
@@ -1593,20 +1866,35 @@ fn players_and_item_properties_kept_in_locals() {
             Op::Const(player.clone()),
             s("P"),
             object(c),
-            Op::Action { command: 79, args: 3 },
+            Op::Action {
+                command: SET_LOCAL_PLAYER,
+                args: 3,
+            },
             Op::Const(property.clone()),
             s("I"),
             object(c),
-            Op::Action { command: 94, args: 3 },
+            Op::Action {
+                command: SET_LOCAL_ITEM_PROPERTY,
+                args: 3,
+            },
             s("P"),
             object(c),
-            Op::Action { command: 78, args: 2 },
+            Op::Action {
+                command: GET_LOCAL_PLAYER,
+                args: 2,
+            },
             s("I"),
             object(c),
-            Op::Action { command: 93, args: 2 },
+            Op::Action {
+                command: GET_LOCAL_ITEM_PROPERTY,
+                args: 2,
+            },
             s("X"),
             object(c),
-            Op::Action { command: 78, args: 2 },
+            Op::Action {
+                command: GET_LOCAL_PLAYER,
+                args: 2,
+            },
         ],
     );
     assert_eq!(got, [player, property, Value::Engine(Engine { kind: PLAYER, id: 0 })]);
@@ -1776,7 +2064,14 @@ fn is_in_trigger_reads_the_creatures_region_list() {
         run(
             world,
             c,
-            vec![object(trigger), object(who), Op::Action { command: 39, args: 2 }],
+            vec![
+                object(trigger),
+                object(who),
+                Op::Action {
+                    command: IS_IN_TRIGGER,
+                    args: 2,
+                },
+            ],
         )
     };
     assert_eq!(asked(&mut world, c), [Value::Int(0)]);
@@ -1802,7 +2097,10 @@ fn a_door_opens_and_closes_by_its_state_controller() {
                 Op::Const(Value::Int(success)),
                 Op::Const(Value::Int(action)),
                 Op::Const(Value::Object(door)),
-                Op::Action { command: 151, args: 4 },
+                Op::Action {
+                    command: SET_PLACEABLE_ACTION_RESULT,
+                    args: 4,
+                },
                 Op::Retn,
             ],
         ));
@@ -1990,7 +2288,10 @@ fn a_visual_effects_location_and_the_traps() {
             int(77),
             object(me),
             object(me),
-            Op::Action { command: 635, args: 6 },
+            Op::Action {
+                command: APPLY_EFFECT_VISUAL_EFFECT,
+                args: 6,
+            },
         ],
     );
     let e = world.get(me).unwrap().effects[0].clone();
@@ -2001,7 +2302,13 @@ fn a_visual_effects_location_and_the_traps() {
     let at = run(
         &mut world,
         me,
-        vec![Op::Const(handle), Op::Action { command: 186, args: 1 }],
+        vec![
+            Op::Const(handle),
+            Op::Action {
+                command: GET_VISUAL_EFFECT_LOCATION,
+                args: 1,
+            },
+        ],
     );
     let l = location_of(&world, &at[0]);
     assert_eq!((l.area, l.position), (area, [1.0, 2.0, 0.0]));
@@ -2019,7 +2326,13 @@ fn a_visual_effects_location_and_the_traps() {
     let at = run(
         &mut world,
         me,
-        vec![Op::Const(placed), Op::Action { command: 186, args: 1 }],
+        vec![
+            Op::Const(placed),
+            Op::Action {
+                command: GET_VISUAL_EFFECT_LOCATION,
+                args: 1,
+            },
+        ],
     );
     let l = location_of(&world, &at[0]);
     assert_eq!(
@@ -2034,7 +2347,13 @@ fn a_visual_effects_location_and_the_traps() {
     let at = run(
         &mut world,
         me,
-        vec![Op::Const(other), Op::Action { command: 186, args: 1 }],
+        vec![
+            Op::Const(other),
+            Op::Action {
+                command: GET_VISUAL_EFFECT_LOCATION,
+                args: 1,
+            },
+        ],
     );
     assert_eq!(
         location_of(&world, &at[0]),
@@ -2049,10 +2368,29 @@ fn a_visual_effects_location_and_the_traps() {
         run(
             &mut world,
             me,
-            vec![int(3), object(o), Op::Action { command: 416, args: 2 }],
+            vec![
+                int(3),
+                object(o),
+                Op::Action {
+                    command: SET_TRAP_DETECTED,
+                    args: 2,
+                },
+            ],
         );
     }
-    let get = |w: &mut World, o: u32| run(w, me, vec![object(o), Op::Action { command: 411, args: 1 }]);
+    let get = |w: &mut World, o: u32| {
+        run(
+            w,
+            me,
+            vec![
+                object(o),
+                Op::Action {
+                    command: GET_TRAP_DETECTION_DIFFICULTY,
+                    args: 1,
+                },
+            ],
+        )
+    };
     assert_eq!(get(&mut world, trap), [Value::Int(12)]);
     assert_eq!(get(&mut world, trigger), [Value::Int(0)]);
     assert_eq!(world.get(trap).unwrap().state["trap_detected"], 3);
@@ -2099,7 +2437,14 @@ fn placeable_and_aoe_fields_by_the_objects_kind() {
     assert_eq!(call(&mut world, c, 156, &[O(c)]), [Value::String("".into())]);
     // The base type is placeable_types', not the appearance; 0 with no tables.
     assert_eq!(call(&mut world, c, 153, &[O(chest)]), [I(0)]);
-    let ops = vec![object(chest), Op::Action { command: 153, args: 1 }, Op::Retn];
+    let ops = vec![
+        object(chest),
+        Op::Action {
+            command: GET_PLACEABLE_BASE_TYPE,
+            args: 1,
+        },
+        Op::Retn,
+    ];
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     let mut functions = Functions::new(&mut world);
@@ -2118,12 +2463,18 @@ fn an_empty_orientation_faces_minus_90() {
     let area = area_with(&mut world);
     let mut ops = vec![float(0.0), float(0.0), float(0.0)];
     ops.extend(location(area, 1.0, 1.0, 45.0));
-    ops.push(Op::Action { command: 465, args: 2 });
+    ops.push(Op::Action {
+        command: SET_LOCATION_ORIENTATION,
+        args: 2,
+    });
     let got = run(&mut world, area, ops);
     assert_eq!(location_of(&world, &got[0]).facing, -90.0);
     let mut ops = vec![float(0.0), float(0.0), float(1.0)];
     ops.extend(location(area, 1.0, 1.0, 45.0));
-    ops.push(Op::Action { command: 465, args: 2 });
+    ops.push(Op::Action {
+        command: SET_LOCATION_ORIENTATION,
+        args: 2,
+    });
     let got = run(&mut world, area, ops);
     // The exe reads (0, 0, 1) back as -180 through the sign of a zero; here it is 180.
     assert_eq!(location_of(&world, &got[0]).facing, 0.0);
@@ -2142,7 +2493,10 @@ fn a_location_keeps_the_engine_angle_of_a_script_facing() {
     assert_eq!(location_of(&world, &got[0]).facing, 180.0);
     let mut ops = vec![float(90.0)];
     ops.extend(location(area, 1.0, 1.0, 0.0));
-    ops.push(Op::Action { command: 658, args: 2 });
+    ops.push(Op::Action {
+        command: SET_LOCATION_FACING,
+        args: 2,
+    });
     let got = run(&mut world, area, ops);
     assert_eq!(location_of(&world, &got[0]).facing, 90.0);
 }
@@ -2432,7 +2786,10 @@ fn begin_conversation_answers_whether_the_file_opens() {
             Op::Const(Value::Resource(Arc::from(named))), // StackPopResource, 0x0065DA3E
             object(talker),
             object(hero),
-            Op::Action { command: 440, args: 3 },
+            Op::Action {
+                command: BEGIN_CONVERSATION,
+                args: 3,
+            },
             Op::Retn,
         ];
         let script = Arc::new(Script::assemble("test", ops));

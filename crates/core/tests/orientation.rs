@@ -5,19 +5,14 @@
 
 mod common;
 
+use paragon_core::script_commands::{
+    GET_ANGLE_BETWEEN_OBJECTS, GET_FACING, GET_LOCATION, GET_ORIENTATION, SET_FACING, SET_FACING_POSITION,
+    SET_LOCATION, SET_OBJECT_ACTIVE, SET_ORIENTATION,
+};
 use std::sync::Arc;
 
 use common::{call, creature, world};
 use paragon_core::{Data, Functions, Machine, ObjectType, Op, Script, Value, placeable_update_turn, ring_facing};
-
-const GET_FACING: u16 = 17;
-const SET_FACING_POSITION: u16 = 23;
-const SET_OBJECT_ACTIVE: u16 = 140;
-const GET_ANGLE_BETWEEN_OBJECTS: u16 = 161;
-const GET_LOCATION: u16 = 457;
-const SET_LOCATION: u16 = 458;
-const GET_ORIENTATION: u16 = 656;
-const SET_ORIENTATION: u16 = 657;
 
 /// A command of (object, vector) run by `o`, as a script's ACTION runs it: the vector one argument of three floats, x pushed
 /// first, then the object on top.
@@ -276,7 +271,10 @@ fn set_facing_turns_a_placeable_over_time_at_its_turn_rate() {
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Float(90.0)),
                 Op::Const(Value::Object(p)),
-                Op::Action { command: 18, args: 3 },
+                Op::Action {
+                    command: SET_FACING,
+                    args: 3,
+                },
                 Op::Retn,
             ],
         ));

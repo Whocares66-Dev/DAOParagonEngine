@@ -5,6 +5,7 @@
 
 mod common;
 
+use paragon_core::script_commands::SET_PLACEABLE_STATE;
 use std::sync::Arc;
 
 use common::world;
@@ -118,7 +119,6 @@ fn on_anim_event_animation_done_0x0074d200_clears_the_byte_and_keeps_the_first_d
 /// keeps the pick off the placeable (`IsUsableNow`, 0x00750F90), and one that loops clears it.
 #[test]
 fn set_placeable_state_0x0074f9d0_needs_a_controller_clamps_the_state_and_marks_the_transition() {
-    const SET_PLACEABLE_STATE: u16 = 287;
     let (mut w, area) = world();
     let bare = placeable(&mut w, area, 9);
     call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(bare), Value::Int(1)]);

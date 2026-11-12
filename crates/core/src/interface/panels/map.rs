@@ -318,6 +318,7 @@ mod rim_tests {
 #[cfg(test)]
 mod creature_list_tests {
     use super::*;
+    use crate::vm::commands::SHOW_AS_ALLY_ON_MAP;
     use crate::{ObjectType, World};
 
     /// The maps list what the party perceives, not what is merely hostile and near: a hostile no member has perceived
@@ -349,7 +350,12 @@ mod creature_list_tests {
         w.get_mut(foe).unwrap().state.insert("group", 1);
         w.get_mut(hero).unwrap().creature.perceived = vec![foe, friend];
         assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, b]);
-        crate::combat::tests::call(&mut w, hero, 364, &[Value::Object(friend), Value::Int(1)]);
+        crate::combat::tests::call(
+            &mut w,
+            hero,
+            SHOW_AS_ALLY_ON_MAP,
+            &[Value::Object(friend), Value::Int(1)],
+        );
         assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, friend, b]);
     }
 

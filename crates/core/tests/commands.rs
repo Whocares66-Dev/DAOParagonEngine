@@ -5,6 +5,10 @@ mod common;
 
 use common::{call, creature, events, world};
 use paragon_core::Value::{Int as I, Object as O};
+use paragon_core::script_commands::{
+    ADD_COMMAND, CLEAR_ALL_COMMANDS, CLEAR_CURRENT_COMMAND, COMMAND_WAIT, ENGINE_APPLY_EFFECT_ON_OBJECT,
+    GET_REMAINING_COOLDOWN, LINK_AREA_MINI_MAPS, SET_COOLDOWN, SET_OBJECT_ACTIVE,
+};
 use paragon_core::{ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, EXECUTE_EFFECT, WAIT, World, current_command_type};
 
 /// `GetCurrentCommandType` (0x0073C600) reads the type of the command at the head of the object's list (+0x2DC), which holds
@@ -66,7 +70,7 @@ fn completions(w: &mut World, c: u32) -> Vec<(i32, i32)> {
 #[test]
 fn clear_current_command_leaves_a_static_command_running() {
     let (mut w, c) = busy(EXECUTE_EFFECT, true);
-    call(&mut w, c, 540, &[O(c)]);
+    call(&mut w, c, CLEAR_CURRENT_COMMAND, &[O(c)]);
     assert!(
         w.get(c)
             .unwrap()
@@ -76,7 +80,7 @@ fn clear_current_command_leaves_a_static_command_running() {
     );
     assert!(completions(&mut w, c).is_empty());
     let (mut w, c) = busy(EXECUTE_EFFECT, false);
-    call(&mut w, c, 540, &[O(c)]);
+    call(&mut w, c, CLEAR_CURRENT_COMMAND, &[O(c)]);
     assert!(w.get(c).unwrap().current.is_none());
     assert_eq!(completions(&mut w, c), [(EXECUTE_EFFECT, CLEARED)]);
 }
@@ -87,7 +91,7 @@ fn clear_current_command_leaves_a_static_command_running() {
 #[test]
 fn clear_current_command_ends_a_static_command_on_deactivation() {
     let (mut w, c) = busy(EXECUTE_EFFECT, true);
-    call(&mut w, c, 140, &[O(c), I(0), I(0), I(0)]);
+    call(&mut w, c, SET_OBJECT_ACTIVE, &[O(c), I(0), I(0), I(0)]);
     let o = w.get(c).unwrap();
     assert!(!o.active);
     assert!(o.current.is_none());
@@ -103,11 +107,11 @@ fn clear_current_command_ends_a_static_command_on_deactivation() {
 fn clear_current_command_a_soft_clear_ends_only_a_step_that_gives_way() {
     let (mut w, area) = world();
     let idle = creature(&mut w, area, 0, [0.0; 3]);
-    call(&mut w, idle, 540, &[O(idle)]);
+    call(&mut w, idle, CLEAR_CURRENT_COMMAND, &[O(idle)]);
     assert!(completions(&mut w, idle).is_empty());
     for (kind, ends) in [(WAIT, true), (EXECUTE_EFFECT, false)] {
         let (mut w, c) = busy(kind, false);
-        call(&mut w, c, 538, &[O(c), I(0)]);
+        call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(0)]);
         assert_eq!(w.get(c).unwrap().current.is_none(), ends, "{kind}");
         assert_eq!(completions(&mut w, c).len(), usize::from(ends), "{kind}");
     }
@@ -119,13 +123,20 @@ fn clear_current_command_a_soft_clear_ends_only_a_step_that_gives_way() {
 #[test]
 fn clear_all_commands_is_hard_only_for_1_and_answers_whether_the_object_exists() {
     let (mut w, c) = busy(EXECUTE_EFFECT, false);
-    assert_eq!(call(&mut w, c, 538, &[O(c), I(2)]), [I(1)]);
+    assert_eq!(call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(2)]), [I(1)]);
     assert!(w.get(c).unwrap().current.is_some());
-    assert_eq!(call(&mut w, c, 538, &[O(c), I(1)]), [I(1)]);
+    assert_eq!(call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(1)]), [I(1)]);
     assert!(w.get(c).unwrap().current.is_none());
     assert_eq!(completions(&mut w, c), [(EXECUTE_EFFECT, CLEARED)]);
-    assert_eq!(call(&mut w, c, 538, &[O(c), I(1)]), [I(1)], "nothing left to clear");
-    assert_eq!(call(&mut w, c, 538, &[O(paragon_core::OBJECT_INVALID), I(1)]), [I(0)]);
+    assert_eq!(
+        call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(1)]),
+        [I(1)],
+        "nothing left to clear"
+    );
+    assert_eq!(
+        call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(paragon_core::OBJECT_INVALID), I(1)]),
+        [I(0)]
+    );
 }
 
 /// `CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0: the script gets TRUE (0x00602B4E), and each call keeps the pair as
@@ -135,8 +146,8 @@ fn link_area_mini_maps_0x00602af0_answers_true_and_appends_the_pair_as_given() {
     use paragon_core::Value::String as S;
     let (mut w, _) = world();
     let args = [S("Lot100AR".into()), S("lot101ar".into())];
-    assert_eq!(call(&mut w, 0, 357, &args), [I(1)]);
-    assert_eq!(call(&mut w, 0, 357, &args), [I(1)]);
+    assert_eq!(call(&mut w, 0, LINK_AREA_MINI_MAPS, &args), [I(1)]);
+    assert_eq!(call(&mut w, 0, LINK_AREA_MINI_MAPS, &args), [I(1)]);
     let pair = ("Lot100AR".to_owned(), "lot101ar".to_owned());
     assert_eq!(w.interface.minimap_links, [pair.clone(), pair]);
 }
@@ -148,8 +159,8 @@ fn set_cooldown_0x0066a150_and_get_remaining_cooldown_0x0066a280_take_an_empty_t
     use paragon_core::Value::{Float as F, Int as I, Object as O};
     let (mut w, _) = world();
     let hero = w.hero();
-    assert_eq!(call(&mut w, hero, 194, &[O(hero), I(1), F(5.0)]), []);
-    assert_eq!(call(&mut w, hero, 195, &[O(hero), I(1)]), [F(0.0)]);
+    assert_eq!(call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(1), F(5.0)]), []);
+    assert_eq!(call(&mut w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(1)]), [F(0.0)]);
 }
 
 /// `AddCommand` (0x0066E0E0, command 533): only a front of exactly 1 queues at the front (`0073ce93`, QueueCommand's
@@ -166,9 +177,15 @@ fn add_command_0x0066e0e0_fronts_only_for_one_and_takes_a_default_behaviour() {
             Op::Const(I(0)),
             Op::Const(I(front)),
             Op::Const(F(seconds)),
-            Op::Action { command: 578, args: 1 },
+            Op::Action {
+                command: COMMAND_WAIT,
+                args: 1,
+            },
             Op::Const(O(hero)),
-            Op::Action { command: 533, args: 4 },
+            Op::Action {
+                command: ADD_COMMAND,
+                args: 4,
+            },
             Op::Retn,
         ];
         let script = Arc::new(Script::assemble("test", ops));
@@ -203,8 +220,8 @@ fn set_cooldown_0x0066a150_writes_only_an_existing_entry() {
         }],
     );
     let set = |w: &mut paragon_core::World, ability: i32, tag: &str| {
-        call(w, hero, 194, &[O(hero), I(ability), F(5.0), S(tag.into())]);
-        call(w, hero, 195, &[O(hero), I(ability), S(tag.into())])
+        call(w, hero, SET_COOLDOWN, &[O(hero), I(ability), F(5.0), S(tag.into())]);
+        call(w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(ability), S(tag.into())])
     };
     assert_eq!(set(&mut w, 10, ""), [F(5.0)], "the creature's own ability");
     assert_eq!(set(&mut w, 11, ""), [F(0.0)], "an ability it does not have");
@@ -241,7 +258,7 @@ fn apply_effect_type_2_0x007a01a0_starts_its_visual_only_with_loot_shimmer_on() 
         call(
             w,
             hero,
-            597,
+            ENGINE_APPLY_EFFECT_ON_OBJECT,
             &[Int(1), effect, Object(c), Float(0.0), Object(hero), Int(0)],
         );
         let e = w
@@ -279,10 +296,16 @@ fn set_cooldown_0x0071d630_stores_a_negative_time_as_0() {
     let (mut w, _) = world();
     let hero = w.hero();
     w.get_mut(hero).unwrap().abilities.add_ability(7);
-    call(&mut w, hero, 194, &[O(hero), I(7), F(5.0), S("".into())]);
-    assert_eq!(call(&mut w, hero, 195, &[O(hero), I(7), S("".into())]), [F(5.0)]);
-    call(&mut w, hero, 194, &[O(hero), I(7), F(-3.0), S("".into())]);
-    assert_eq!(call(&mut w, hero, 195, &[O(hero), I(7), S("".into())]), [F(0.0)]);
+    call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(7), F(5.0), S("".into())]);
+    assert_eq!(
+        call(&mut w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(7), S("".into())]),
+        [F(5.0)]
+    );
+    call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(7), F(-3.0), S("".into())]);
+    assert_eq!(
+        call(&mut w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(7), S("".into())]),
+        [F(0.0)]
+    );
 }
 
 /// `CCCreature::PlayMissEvadeReaction` (0x006AAE20) counts the attacker's waiting commands (the list at +0x2CC, size +0x2D4,

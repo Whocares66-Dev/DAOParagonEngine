@@ -918,6 +918,7 @@ fn text_of(v: &Value) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vm::commands::{PRINT_FLOAT, PRINT_OBJECT, PRINT_STRING, PRINT_VECTOR};
 
     /// StackPopString (0x00A2F4C0) takes a string cell (tag 5, 0x00A2F4E7) and StackPopResource (0x00A2F5F0) a resource's (tag 0x60,
     /// 0x00A2F61B): each refuses the other's, and a refused pop leaves the stack as it was.
@@ -992,7 +993,13 @@ mod tests {
     fn the_eleventh_script_running_is_refused() {
         let script = Arc::new(Script::assemble(
             "again",
-            vec![Op::Action { command: 4, args: 0 }, Op::Retn],
+            vec![
+                Op::Action {
+                    command: PRINT_VECTOR,
+                    args: 0,
+                },
+                Op::Retn,
+            ],
         ));
         let mut host = Recursive {
             script: script.clone(),
@@ -1020,15 +1027,24 @@ mod tests {
             Op::Const(Value::Int(2)),
             Op::Const(Value::Int(3)),
             Op::Add(Pair::IntInt),
-            Op::Action { command: 1, args: 1 },
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
             Op::Const(Value::Float(1.5)),
             Op::Const(Value::Int(2)),
             Op::Mul(Pair::FloatInt),
-            Op::Action { command: 1, args: 1 },
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
             Op::Const(Value::String(Arc::from("Lyna"))),
             Op::Const(Value::String(Arc::from(" of Highever"))),
             Op::Add(Pair::StringString),
-            Op::Action { command: 1, args: 1 },
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
             Op::Retn,
         ]);
         result.unwrap();
@@ -1042,11 +1058,17 @@ mod tests {
             Op::Const(Value::Resource(Arc::from("NONE"))),
             Op::Const(Value::String(Arc::from("NONE"))),
             Op::NotEqual(Pair::StringString),
-            Op::Action { command: 1, args: 1 },
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
             Op::Const(Value::Resource(Arc::from("bhm700_firstdoor.dlg"))),
             Op::Const(Value::String(Arc::from("NONE"))),
             Op::Equal(Pair::StringString),
-            Op::Action { command: 1, args: 1 },
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
             Op::Retn,
         ]);
         result.unwrap();
@@ -1060,9 +1082,15 @@ mod tests {
         let (host, result) = run(vec![
             Op::RsAdd(Kind::Int),
             Op::Jsr(13),
-            Op::Action { command: 1, args: 1 },
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
             Op::Retn,
-            Op::Action { command: 2, args: 0 },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 0,
+            },
             Op::CpDownSp { offset: -8, size: 4 },
             Op::MovSp(-4),
             Op::Retn,
@@ -1079,7 +1107,10 @@ mod tests {
             Op::CpTopSp { offset: -4, size: 4 },
             Op::Jz(31),
             Op::CpTopSp { offset: -4, size: 4 },
-            Op::Action { command: 1, args: 1 },
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
             Op::DecISp(-4),
             Op::Jmp(-33),
             Op::MovSp(-4),
@@ -1098,10 +1129,16 @@ mod tests {
             Op::Const(Value::Int(7)),
             Op::SaveBp,
             Op::CpTopBp { offset: -4, size: 4 },
-            Op::Action { command: 1, args: 1 },
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
             Op::IncIBp(-4),
             Op::CpTopBp { offset: -4, size: 4 },
-            Op::Action { command: 1, args: 1 },
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
             Op::RestoreBp,
             Op::MovSp(-4),
             Op::Retn,
@@ -1125,9 +1162,15 @@ mod tests {
                 },
                 Op::Jmp(21),
                 Op::CpTopSp { offset: -4, size: 4 },
-                Op::Action { command: 1, args: 1 },
+                Op::Action {
+                    command: PRINT_FLOAT,
+                    args: 1,
+                },
                 Op::Retn,
-                Op::Action { command: 3, args: 0 },
+                Op::Action {
+                    command: PRINT_OBJECT,
+                    args: 0,
+                },
                 Op::MovSp(-4),
                 Op::Retn,
             ],
@@ -1158,9 +1201,15 @@ mod tests {
                 },
                 Op::Jmp(21),
                 Op::CpTopBp { offset: -4, size: 4 },
-                Op::Action { command: 1, args: 1 },
+                Op::Action {
+                    command: PRINT_FLOAT,
+                    args: 1,
+                },
                 Op::Retn,
-                Op::Action { command: 3, args: 0 },
+                Op::Action {
+                    command: PRINT_OBJECT,
+                    args: 0,
+                },
                 Op::RestoreBp,
                 Op::MovSp(-4),
                 Op::Retn,
@@ -1183,7 +1232,10 @@ mod tests {
             Op::RsAdd(Kind::Int),
             Op::Jsr(12),
             Op::Nop,
-            Op::Action { command: 2, args: 0 },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 0,
+            },
             Op::Retn,
         ]);
         let error = result.unwrap_err();
@@ -1202,10 +1254,16 @@ mod tests {
             Op::Const(Value::Int(2)),
             // The offset counts from the top with the index still pushed.
             Op::CpAlToPSp { offset: -8, size: 4 },
-            Op::Action { command: 1, args: 1 },
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
             Op::Const(Value::Int(0)),
             Op::CpAlToPSp { offset: -8, size: 4 },
-            Op::Action { command: 1, args: 1 },
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
             Op::Retn,
         ]);
         result.unwrap();
@@ -1229,7 +1287,10 @@ mod tests {
             Op::MovSp(-4),
             Op::Const(Value::Int(0)),
             Op::CpAlToPSp { offset: -8, size: 4 },
-            Op::Action { command: 1, args: 1 },
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
             Op::Retn,
         ]);
         result.unwrap();
@@ -1245,7 +1306,10 @@ mod tests {
                 Op::RsAdd(Kind::Array(0x40)),
                 Op::Const(Value::Int(index)),
                 Op::CpAlToPSp { offset: -8, size: 4 },
-                Op::Action { command: 1, args: 1 },
+                Op::Action {
+                    command: PRINT_FLOAT,
+                    args: 1,
+                },
                 Op::Retn,
             ]);
             assert_eq!(result.is_err(), fails, "index {index}");
@@ -1260,7 +1324,10 @@ mod tests {
             Op::RsAdd(Kind::Array(0x40)),
             Op::Const(Value::Int(0)),
             Op::CpAlToPSp { offset: -8, size: 4 },
-            Op::Action { command: 1, args: 1 },
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
             Op::Retn,
         ]);
         result.unwrap();
@@ -1294,7 +1361,10 @@ mod tests {
             Op::Const(Value::Float(4.0)),
             Op::Const(Value::Float(6.0)),
             Op::Equal(Pair::VectorVector),
-            Op::Action { command: 1, args: 1 },
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
             Op::Retn,
         ]);
         result.unwrap();

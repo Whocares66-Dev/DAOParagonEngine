@@ -1,6 +1,7 @@
 //! The quickbars: a party member's slots, what a slot holds and whether it can be used, and the scripts' commands on
 //! them.
 
+use crate::vm::commands::{GET_QUICKSLOT, SET_QUICKSLOT, SET_QUICKSLOT_BAR};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{OBJECT_INVALID, Value};
@@ -467,7 +468,7 @@ impl Functions<'_> {
     /// dev/script_commands/inventory.md reads them; a creature that never joined the pool (no party data) is ignored.
     pub(super) fn quickslot_command(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         match command {
-            748 => {
+            SET_QUICKSLOT => {
                 // SetQuickslot (0x0066B690 to CCCreatureStats 0x0071F230): object, slot, ability, the item's tag.
                 let o = m.pop_object()?;
                 let slot = m.pop_int()?;
@@ -475,7 +476,7 @@ impl Functions<'_> {
                 let tag = m.pop_string()?;
                 set_quickslot(self, o, slot, ability, &tag, "");
             }
-            330 => {
+            GET_QUICKSLOT => {
                 // GetQuickslot (0x0066B800, ForScript_GetQuickslot 0x0071C620): the current bar's ability, 0 if none.
                 let o = m.pop_object()?;
                 let slot = m.pop_int()?;
@@ -485,7 +486,7 @@ impl Functions<'_> {
                     .unwrap_or(0);
                 m.push(Value::Int(ability));
             }
-            328 => {
+            SET_QUICKSLOT_BAR => {
                 // SetQuickslotBar (0x0066BE50 case 0x148, 0x00719AE0): the current bar, when it differs and is below 5
                 // (a signed test: a negative bar is stored).
                 let o = m.pop_object()?;

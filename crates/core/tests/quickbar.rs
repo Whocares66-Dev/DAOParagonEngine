@@ -3,6 +3,7 @@
 
 mod common;
 
+use paragon_core::script_commands::{GET_CURRENT_EVENT, GET_EVENT_TYPE, SET_LOCAL_INT};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -65,11 +66,20 @@ impl Rig {
         let module = w.module();
         let ops = vec![
             // SetLocalInt(module, "kind", GetEventType(GetCurrentEvent()))
-            Op::Action { command: 108, args: 0 },
-            Op::Action { command: 111, args: 1 },
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_TYPE,
+                args: 1,
+            },
             Op::Const(S(Arc::from("kind"))),
             Op::Const(O(module)),
-            Op::Action { command: 64, args: 3 },
+            Op::Action {
+                command: SET_LOCAL_INT,
+                args: 3,
+            },
             Op::Retn,
         ];
         let mut scripts = Table::default();

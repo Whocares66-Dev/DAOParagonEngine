@@ -5,6 +5,11 @@ mod common;
 use common::{call, creature, world};
 use paragon_core::ObjectType;
 use paragon_core::Value::{Engine as E, Float as F, Int as I, Object as O};
+use paragon_core::script_commands::{
+    ENGINE_APPLY_EFFECT_ON_OBJECT, EVENT as EVENT_COMMAND, GET_COMBAT_STATE, GET_CREATURE_TREASURE_CATEGORY,
+    GET_EVENT_OBJECT, GET_PLACEABLE_POPUP_TEXT, PLAY_ADDITIVE_ANIMATION, SET_ABILITY_RESULT, SET_COMBAT_STATE,
+    SET_PARTY_LEADER,
+};
 
 /// `SetCombatState` (0x0065DD60, command 525) and `GetCombatState` (0x0065DDD0, 526): GetCreatureById answers null for a
 /// placeable (0x0065DDB6, 0x0065DE0C), so nothing is stored and the getter answers 0.
@@ -13,13 +18,13 @@ fn set_get_combat_state_0x0065dd60_leave_a_non_creature_alone() {
     let (mut w, area) = world();
     let hero = w.hero();
     let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
-    call(&mut w, hero, 525, &[O(p), I(1)]);
+    call(&mut w, hero, SET_COMBAT_STATE, &[O(p), I(1)]);
     assert!(!w.get(p).unwrap().state.contains_key("combat_state"));
     w.get_mut(p).unwrap().state.insert("combat_state", 1);
-    assert_eq!(call(&mut w, hero, 526, &[O(p)]), [I(0)]);
+    assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(p)]), [I(0)]);
     let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
-    call(&mut w, hero, 525, &[O(c), I(1)]);
-    assert_eq!(call(&mut w, hero, 526, &[O(c)]), [I(1)]);
+    call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(1)]);
+    assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(1)]);
 }
 
 /// `GetCreatureTreasureCategory` (0x0065F430, command 315): a non-creature answers 0 (0x0065F464).
@@ -29,10 +34,10 @@ fn get_creature_treasure_category_0x0065f430_answers_0_for_a_non_creature() {
     let hero = w.hero();
     let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
     w.get_mut(p).unwrap().state.insert("treasure_category", 7);
-    assert_eq!(call(&mut w, hero, 315, &[O(p)]), [I(0)]);
+    assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(p)]), [I(0)]);
     let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
     w.get_mut(c).unwrap().state.insert("treasure_category", 7);
-    assert_eq!(call(&mut w, hero, 315, &[O(c)]), [I(7)]);
+    assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(c)]), [I(7)]);
 }
 
 /// `GetEventObject` (0x00650990, command 117): an index past the list gives what CDataArrays::GetObject answers for it,
@@ -45,8 +50,14 @@ fn get_event_object_0x00650990_past_the_list_gives_minus_one() {
     let ops = vec![
         Op::Const(I(0)),
         Op::Const(I(1)),
-        Op::Action { command: 106, args: 1 },
-        Op::Action { command: 117, args: 2 },
+        Op::Action {
+            command: EVENT_COMMAND,
+            args: 1,
+        },
+        Op::Action {
+            command: GET_EVENT_OBJECT,
+            args: 2,
+        },
         Op::Retn,
     ];
     let script = std::sync::Arc::new(Script::assemble("test", ops));
@@ -69,7 +80,12 @@ fn apply_effect_on_object_0x0065ca20_pops_the_ability_only_for_six_arguments() {
     }));
     let effect = E(paragon_core::Engine { kind: 0x13, id });
     // The duration type, the effect, the target, the duration, the creator; a value under them is the caller's.
-    let left = call(&mut w, hero, 597, &[I(1), effect, O(c), F(0.0), O(hero)]);
+    let left = call(
+        &mut w,
+        hero,
+        ENGINE_APPLY_EFFECT_ON_OBJECT,
+        &[I(1), effect, O(c), F(0.0), O(hero)],
+    );
     assert!(left.is_empty());
     let e = w
         .get(c)
@@ -89,7 +105,7 @@ fn set_ability_result_0x0065e050_pops_the_projectile_target_only_for_three_argum
     let (mut w, area) = world();
     let hero = w.hero();
     let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
-    assert!(call(&mut w, hero, 715, &[O(c), I(4)]).is_empty());
+    assert!(call(&mut w, hero, SET_ABILITY_RESULT, &[O(c), I(4)]).is_empty());
 }
 
 /// `SetPartyLeader` (0x00636180, command 625): the leader found is taken out of the active list and put at index 0 once
@@ -108,12 +124,12 @@ fn set_party_leader_0x00636180_reorders_the_stored_active_list_once() {
         })
         .collect();
     assert_eq!(members_in_order(&w), [hero, m[0], m[1], m[2]]);
-    call(&mut w, hero, 625, &[O(m[0])]);
+    call(&mut w, hero, SET_PARTY_LEADER, &[O(m[0])]);
     assert_eq!(members_in_order(&w), [m[0], hero, m[1], m[2]]);
-    call(&mut w, hero, 625, &[O(m[2])]);
+    call(&mut w, hero, SET_PARTY_LEADER, &[O(m[2])]);
     assert_eq!(members_in_order(&w), [m[2], m[0], hero, m[1]]);
     // Already first: the list is left alone.
-    call(&mut w, hero, 625, &[O(m[2])]);
+    call(&mut w, hero, SET_PARTY_LEADER, &[O(m[2])]);
     assert_eq!(members_in_order(&w), [m[2], m[0], hero, m[1]]);
     let late = creature(&mut w, area, 0, [9.0, 0.0, 0.0]);
     restore_follower_state(&mut w, late, 1);
@@ -133,7 +149,12 @@ fn apply_effect_on_object_0x0065ca20_a_death_effect_clears_a_placeables_immortal
         ..Default::default()
     }));
     let effect = E(paragon_core::Engine { kind: 0x13, id });
-    call(&mut w, hero, 597, &[I(1), effect, O(p), F(0.0), O(hero), I(0)]);
+    call(
+        &mut w,
+        hero,
+        ENGINE_APPLY_EFFECT_ON_OBJECT,
+        &[I(1), effect, O(p), F(0.0), O(hero), I(0)],
+    );
     assert_eq!(w.get(p).unwrap().state.get("immortal").copied(), Some(0));
 }
 
@@ -144,8 +165,8 @@ fn play_overlay_animation_0x00659300_asks_the_host_with_the_force_flag() {
     let (mut w, area) = world();
     let hero = w.hero();
     let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
-    call(&mut w, hero, 196, &[O(c), I(103), I(1)]);
-    call(&mut w, hero, 196, &[O(0x7F00_0001), I(103), I(1)]);
+    call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(c), I(103), I(1)]);
+    call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(0x7F00_0001), I(103), I(1)]);
     assert_eq!(w.additive_animations, [(c, 103, true)]);
 }
 
@@ -179,7 +200,14 @@ fn get_placeable_popup_text_0x0065f2e0_resolves_the_loc_string() {
     let hero = w.hero();
     let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
     w.get_mut(p).unwrap().state.insert("popup_strref", 77);
-    let ops = vec![Op::Const(O(p)), Op::Action { command: 356, args: 1 }, Op::Retn];
+    let ops = vec![
+        Op::Const(O(p)),
+        Op::Action {
+            command: GET_PLACEABLE_POPUP_TEXT,
+            args: 1,
+        },
+        Op::Retn,
+    ];
     let script = std::sync::Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = hero;

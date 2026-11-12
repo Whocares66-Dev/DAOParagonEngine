@@ -6,6 +6,10 @@ mod common;
 
 use common::{call, creature, world};
 use paragon_core::Value::{Int as I, Object as O};
+use paragon_core::script_commands::{
+    ADD_NON_PARTY_FOLLOWER, REMOVE_FROM_PARTY, REMOVE_NON_PARTY_FOLLOWER, SET_CONTROLLABLE, SET_LOCAL_INT,
+    SET_PARTY_LEADER,
+};
 use paragon_core::{
     CommandData, DEATHBLOW, EffectData, FLAG_DISABLE_INPUT, FLAG_PLAYER, FLAG_REGOAL, Functions, MOVE_DELAY,
     MOVE_TO_LOCATION, Motion, follow_update, group_move, party_bar, restore_follower_state, select_all, selection,
@@ -352,14 +356,14 @@ fn add_non_party_follower_0x006342e0_activates_the_creature_and_refuses_a_second
     let hero = w.hero();
     let dog = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
     w.get_mut(dog).unwrap().active = false;
-    assert_eq!(call(&mut w, hero, 351, &[O(dog)]), [I(1)]);
+    assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]), [I(1)]);
     assert!(w.get(dog).unwrap().is_active(), "SetActive(1) at 0x0063436E");
     assert!(w.party_state.non_party.contains(&dog));
     assert!(
         w.get(dog).unwrap().state.contains_key("ai_level"),
         "UpdateAILevel ran (0x00634347)"
     );
-    assert_eq!(call(&mut w, hero, 351, &[O(dog)]), [I(0)]);
+    assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]), [I(0)]);
 }
 
 /// `AddNonPartyFollower` (0x006342E0): an id `GetObjectById` does not find answers FALSE (0x006342F8) and joins nothing; a member
@@ -369,13 +373,21 @@ fn add_non_party_follower_0x006342e0_activates_the_creature_and_refuses_a_second
 fn add_non_party_follower_0x006342e0_refuses_a_stranger_and_a_pool_member_and_gives_class_0() {
     let (mut w, members) = party_of(1, [1.0, 0.0, 0.0]);
     let hero = w.hero();
-    assert_eq!(call(&mut w, hero, 351, &[O(9999)]), [I(0)], "0x006342F8");
-    assert_eq!(call(&mut w, hero, 351, &[O(members[0])]), [I(0)], "0x0063432F");
+    assert_eq!(
+        call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(9999)]),
+        [I(0)],
+        "0x006342F8"
+    );
+    assert_eq!(
+        call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(members[0])]),
+        [I(0)],
+        "0x0063432F"
+    );
     assert!(w.party_state.non_party.is_empty());
     let area = w.get(hero).unwrap().area;
     let dog = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
     assert!(w.get(dog).unwrap().is_active());
-    assert_eq!(call(&mut w, hero, 351, &[O(dog)]), [I(1)]);
+    assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]), [I(1)]);
     assert_eq!(
         w.party_state.non_party,
         [dog],
@@ -394,10 +406,10 @@ fn set_party_leader_0x00636180_sets_the_talk_tables_gender_from_the_leader() {
     let man = creature(&mut w, area, 0, [2.0, 0.0, 0.0]);
     w.get_mut(man).unwrap().state.insert("gender", 1);
     assert_eq!(w.party_state.talk_female, None);
-    call(&mut w, hero, 625, &[O(woman)]);
+    call(&mut w, hero, SET_PARTY_LEADER, &[O(woman)]);
     assert_eq!(w.party_state.talk_female, Some(true));
     assert_eq!(w.party_state.leader, woman);
-    call(&mut w, hero, 625, &[O(man)]);
+    call(&mut w, hero, SET_PARTY_LEADER, &[O(man)]);
     assert_eq!(w.party_state.talk_female, Some(false));
 }
 
@@ -699,7 +711,7 @@ fn remove_party_from_area_0x006c8720_leaves_a_non_party_follower_with_its_area()
     let (mut w, area) = world();
     let hero = w.hero();
     let dog = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
-    assert_eq!(call(&mut w, hero, 351, &[O(dog)]), [I(1)]);
+    assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]), [I(1)]);
     assert!(!paragon_core::party_pool(&w).contains(&dog), "never in the pool");
     w.unload(&[dog]);
     assert!(w.party_state.non_party.is_empty(), "unloaded with its area");
@@ -734,7 +746,7 @@ fn select_first_controllable_0x00636c00_selects_nothing_when_no_member_can_be() 
     w.party_state.selection.clear();
     w.party_state.selection_changed = false;
     w.party_state.catch_up.insert(hero, 1.0);
-    call(&mut w, hero, 814, &[O(hero), I(0)]);
+    call(&mut w, hero, SET_CONTROLLABLE, &[O(hero), I(0)]);
     assert!(!w.party_state.selection_changed);
     assert!(w.party_state.catch_up.contains_key(&hero));
 }
@@ -780,7 +792,10 @@ fn select_0x00639e50_runs_on_select_inside_the_call() {
         paragon_core::Op::Const(I(1)),
         paragon_core::Op::Const(paragon_core::Value::String("picked".into())),
         paragon_core::Op::Const(O(member)),
-        paragon_core::Op::Action { command: 64, args: 3 },
+        paragon_core::Op::Action {
+            command: SET_LOCAL_INT,
+            args: 3,
+        },
         paragon_core::Op::Retn,
     ];
     let mut table = Table(std::sync::Arc::new(paragon_core::Script::assemble("sel", ops)));
@@ -911,12 +926,12 @@ fn lod_class_0x00618a90_follows_the_party_and_follower_lists() {
     let area = w.get(hero).unwrap().area;
     let class = |w: &paragon_core::World, o: u32| w.get(o).unwrap().lod_class;
     assert_eq!(class(&w, members[0]), LOD_CLASS_PARTY, "CCParty::Add");
-    call(&mut w, hero, 397, &[O(members[0])]);
+    call(&mut w, hero, REMOVE_FROM_PARTY, &[O(members[0])]);
     assert_eq!(class(&w, members[0]), LOD_CLASS_LEFT, "CCParty::Remove");
     let dog = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
     assert_eq!(class(&w, dog), LOD_CLASS_CONSTRUCTED);
-    call(&mut w, hero, 351, &[O(dog)]);
+    call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]);
     assert_eq!(class(&w, dog), LOD_CLASS_PARTY, "AddNonPartyFollower");
-    call(&mut w, hero, 352, &[O(dog)]);
+    call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dog)]);
     assert_eq!(class(&w, dog), LOD_CLASS_LEFT, "RemoveNonPartyFollower");
 }

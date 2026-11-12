@@ -924,6 +924,11 @@ impl Functions<'_> {
 mod tests {
     use super::*;
     use crate::combat::tests::call;
+    use crate::vm::commands::{
+        DESTROY_OBJECT, EFFECT_AREA_OF_EFFECT, ENGINE_APPLY_EFFECT_AT_LOCATION, ENGINE_APPLY_EFFECT_ON_OBJECT,
+        GET_AOE_FLAGS, GET_CREATURES_IN_AOE, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT,
+        GET_EVENT_TARGET, GET_EVENT_TYPE, IS_IN_AOE, PRINT_INTEGER, PRINT_OBJECT, SET_AOE_FLAGS,
+    };
     use crate::vm::events::Scripts;
     use crate::vm::machine::{Machine, Op, Script};
     use crate::vm::value::Value;
@@ -961,7 +966,10 @@ mod tests {
     /// target is listed in OBJECT_SELF (IsInAOE).
     fn plate_script() -> Arc<Script> {
         let int = |i| Op::Const(Value::Int(i));
-        let ev = || Op::Action { command: 108, args: 0 };
+        let ev = || Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        };
         let print = |command: u16, mut get: Vec<Op>| {
             let mut ops = vec![int(0)];
             ops.append(&mut get);
@@ -969,18 +977,71 @@ mod tests {
             ops
         };
         let mut ops = Vec::new();
-        ops.extend(print(0, vec![ev(), Op::Action { command: 111, args: 1 }]));
-        ops.extend(print(3, vec![ev(), Op::Action { command: 109, args: 1 }]));
-        ops.extend(print(3, vec![ev(), Op::Action { command: 126, args: 1 }]));
-        ops.extend(print(0, vec![int(0), ev(), Op::Action { command: 113, args: 2 }]));
-        ops.extend(print(3, vec![int(0), ev(), Op::Action { command: 117, args: 2 }]));
         ops.extend(print(
-            0,
+            PRINT_INTEGER,
+            vec![
+                ev(),
+                Op::Action {
+                    command: GET_EVENT_TYPE,
+                    args: 1,
+                },
+            ],
+        ));
+        ops.extend(print(
+            PRINT_OBJECT,
+            vec![
+                ev(),
+                Op::Action {
+                    command: GET_EVENT_CREATOR,
+                    args: 1,
+                },
+            ],
+        ));
+        ops.extend(print(
+            PRINT_OBJECT,
+            vec![
+                ev(),
+                Op::Action {
+                    command: GET_EVENT_TARGET,
+                    args: 1,
+                },
+            ],
+        ));
+        ops.extend(print(
+            PRINT_INTEGER,
+            vec![
+                int(0),
+                ev(),
+                Op::Action {
+                    command: GET_EVENT_INTEGER,
+                    args: 2,
+                },
+            ],
+        ));
+        ops.extend(print(
+            PRINT_OBJECT,
+            vec![
+                int(0),
+                ev(),
+                Op::Action {
+                    command: GET_EVENT_OBJECT,
+                    args: 2,
+                },
+            ],
+        ));
+        ops.extend(print(
+            PRINT_INTEGER,
             vec![
                 Op::Const(Value::Object(0)),
                 ev(),
-                Op::Action { command: 126, args: 1 },
-                Op::Action { command: 336, args: 2 },
+                Op::Action {
+                    command: GET_EVENT_TARGET,
+                    args: 1,
+                },
+                Op::Action {
+                    command: IS_IN_AOE,
+                    args: 2,
+                },
             ],
         ));
         ops.push(Op::Retn);
@@ -1061,9 +1122,15 @@ mod tests {
                 Op::Const(I(0)),
                 Op::Const(Value::Resource(Arc::from("plate.ncs"))),
                 Op::Const(I(row)),
-                Op::Action { command: 634, args: 3 },
+                Op::Action {
+                    command: EFFECT_AREA_OF_EFFECT,
+                    args: 3,
+                },
                 Op::Const(I(duration_type)),
-                Op::Action { command: 597, args: 6 },
+                Op::Action {
+                    command: ENGINE_APPLY_EFFECT_ON_OBJECT,
+                    args: 6,
+                },
                 Op::Retn,
             ],
         )
@@ -1109,7 +1176,10 @@ mod tests {
         assert!(!a.stationary);
         let held = &w.get(plate).unwrap().effects[0];
         assert_eq!((held.objects.first(), a.effect), (Some(&aoe), held.id));
-        assert_eq!(call(&mut w, c, 337, &[O(aoe)]), [Value::Array(OBJECTS, Vec::new())]);
+        assert_eq!(
+            call(&mut w, c, GET_CREATURES_IN_AOE, &[O(aoe)]),
+            [Value::Array(OBJECTS, Vec::new())]
+        );
 
         // The first update: the heartbeat at once; nobody on the plate.
         assert_eq!(frame(&mut w, 16), printed(HEARTBEAT, plate, aoe, 0, aoe, false));
@@ -1118,15 +1188,18 @@ mod tests {
         // Onto the plate: listed, then ENTER.
         walk(&mut w, c, [10.5, 10.6, 0.1]);
         assert_eq!(frame(&mut w, 16), printed(ENTER, plate, c, 0, aoe, true));
-        assert_eq!(call(&mut w, c, 336, &[O(c), O(aoe)]), [I(1)]);
-        assert_eq!(call(&mut w, c, 337, &[O(aoe)]), [Value::Array(OBJECTS, vec![O(c)])]);
+        assert_eq!(call(&mut w, c, IS_IN_AOE, &[O(c), O(aoe)]), [I(1)]);
+        assert_eq!(
+            call(&mut w, c, GET_CREATURES_IN_AOE, &[O(aoe)]),
+            [Value::Array(OBJECTS, vec![O(c)])]
+        );
         // Standing on it: nothing more.
         assert!(frame(&mut w, 16).is_empty());
 
         // Off it, past its edge though within its radius: EXIT.
         walk(&mut w, c, [10.8, 10.0, 0.0]);
         assert_eq!(frame(&mut w, 16), printed(EXIT, plate, c, 0, aoe, false));
-        assert_eq!(call(&mut w, c, 336, &[O(c), O(aoe)]), [I(0)]);
+        assert_eq!(call(&mut w, c, IS_IN_AOE, &[O(c), O(aoe)]), [I(0)]);
 
         // Back on, then the effect runs out: the effect goes first, then the destroy's EXIT at once, the area of
         // effect gone.
@@ -1194,7 +1267,7 @@ mod tests {
         assert!(apply_on(&mut w, plate, plate, 10, 2, 30.0).is_empty());
         let aoe = the_aoe(&w).expect("an area of effect made");
         frame(&mut w, 16);
-        assert_eq!(call(&mut w, c, 336, &[O(c), O(aoe)]), [I(1)]);
+        assert_eq!(call(&mut w, c, IS_IN_AOE, &[O(c), O(aoe)]), [I(1)]);
         w.get_mut(aoe).unwrap().area = 0x7fff_0001;
         w.now = 31.0;
         assert!(expire(&mut w).is_empty());
@@ -1235,9 +1308,15 @@ mod tests {
                 Op::Const(I(0)),
                 Op::Const(Value::Resource(Arc::from("plate"))),
                 Op::Const(I(1)),
-                Op::Action { command: 634, args: 3 },
+                Op::Action {
+                    command: EFFECT_AREA_OF_EFFECT,
+                    args: 3,
+                },
                 Op::Const(I(3)),
-                Op::Action { command: 596, args: 6 },
+                Op::Action {
+                    command: ENGINE_APPLY_EFFECT_AT_LOCATION,
+                    args: 6,
+                },
                 Op::Retn,
             ],
         );
@@ -1255,9 +1334,9 @@ mod tests {
         let entered = crate::vm::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
         assert_eq!(entered, printed(ENTER, OBJECT_INVALID, inside, 7, aoe, true));
 
-        assert_eq!(call(&mut w, inside, 334, &[O(aoe)]), [I(0)]);
-        call(&mut w, inside, 335, &[O(aoe), I(1)]);
-        assert_eq!(call(&mut w, inside, 334, &[O(aoe)]), [I(1)]);
+        assert_eq!(call(&mut w, inside, GET_AOE_FLAGS, &[O(aoe)]), [I(0)]);
+        call(&mut w, inside, SET_AOE_FLAGS, &[O(aoe), I(1)]);
+        assert_eq!(call(&mut w, inside, GET_AOE_FLAGS, &[O(aoe)]), [I(1)]);
 
         assert_eq!(
             frame(&mut w, 16),
@@ -1265,7 +1344,7 @@ mod tests {
         );
         // DestroyObject: its destroy event removes its effect from the area, whose removal asks for the destroy again,
         // whose event sends the EXIT at once.
-        call(&mut w, inside, 214, &[O(aoe), I(0)]);
+        call(&mut w, inside, DESTROY_OBJECT, &[O(aoe), I(0)]);
         assert!(frame(&mut w, 16).is_empty());
         assert!(w.get(area).unwrap().effects.is_empty() && w.get(aoe).is_some());
         let log = frame(&mut w, 16);

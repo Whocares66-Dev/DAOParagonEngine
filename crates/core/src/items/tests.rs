@@ -1,9 +1,21 @@
 //! Tests of items: their script functions, equipping, the inventory, the weapon style and ammunition.
 
+use crate::vm::commands::{
+    ADD_ITEM_PROPERTY, ADD_ITEM_SUB_ITEM, ADD_ITEM_VISUAL_EFFECT, COUNT_ITEMS_BY_TAG, CREATE_ITEM_ON_OBJECT,
+    DESTROY_OBJECT, EQUIP_ITEM, GET_CREATURE_MONEY, GET_ITEM_ABILITY_ID, GET_ITEM_ATTACK_RATING, GET_ITEM_EQUIP_SLOT,
+    GET_ITEM_IN_EQUIP_SLOT, GET_ITEM_MATERIAL_TYPE, GET_ITEM_POSSESSED_BY, GET_ITEM_PROPERTIES,
+    GET_ITEM_PROPERTY_POWER, GET_ITEM_STACK_SIZE, GET_ITEM_STAT, GET_ITEM_VISUAL_EFFECTS_IDS, GET_ITEMS_IN_INVENTORY,
+    GET_MAX_INVENTORY_SIZE, GET_MAX_ITEM_STACK_SIZE, GET_WEAPON_ARMOR_PENETRATION, GET_WEAPON_ATTACK_RATING,
+    GET_WEAPON_BASE_DAMAGE, GET_WEAPON_STYLE, IS_ITEM_DROPPABLE, LOAD_ITEMS_FROM_TEMPLATE, MOVE_ALL_ITEMS, MOVE_ITEM,
+    REMOVE_ALL_ITEM_VISUAL_EFFECTS, REMOVE_ITEM, REMOVE_ITEM_PROPERTY, REMOVE_ITEM_SUB_ITEM, REMOVE_ITEM_VISUAL_EFFECT,
+    REMOVE_ITEMS_BY_TAG, RESTORE_FOLLOWER_INVENTORY, RESTORE_PARTY_INVENTORY, SCALE_EQUIPPED_ITEMS,
+    SET_APPEARANCE_TYPE, SET_CREATURE_GENDER, SET_CREATURE_MONEY, SET_CREATURE_RACIAL_TYPE, SET_FOLLOWER_STATE,
+    SET_ITEM_ABILITY_ID, SET_ITEM_HERALDRY, SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE, SET_MAX_INVENTORY_SIZE,
+    STORE_FOLLOWER_INVENTORY, STORE_PARTY_INVENTORY, SWITCH_WEAPON_SET, UNEQUIP_ITEM,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::functions::ITEMS_IN_INVENTORY;
 use super::saved::{Holding, SavedItem, restore_item};
 use super::*;
 use crate::interface::GameMode;
@@ -26,15 +38,27 @@ fn inventory_size_kept_and_items_none() {
         vec![
             Op::Const(Value::Object(OBJECT_INVALID)),
             Op::Const(Value::Int(80)),
-            Op::Action { command: 405, args: 2 },
+            Op::Action {
+                command: SET_MAX_INVENTORY_SIZE,
+                args: 2,
+            },
             Op::Const(Value::Object(OBJECT_INVALID)),
-            Op::Action { command: 404, args: 1 },
+            Op::Action {
+                command: GET_MAX_INVENTORY_SIZE,
+                args: 1,
+            },
             Op::Const(Value::String(Arc::from("x"))),
             Op::Const(Value::Object(0)),
-            Op::Action { command: 380, args: 2 },
+            Op::Action {
+                command: COUNT_ITEMS_BY_TAG,
+                args: 2,
+            },
             Op::Const(Value::String(Arc::from("x"))),
             Op::Const(Value::Object(0)),
-            Op::Action { command: 675, args: 2 },
+            Op::Action {
+                command: GET_ITEM_POSSESSED_BY,
+                args: 2,
+            },
             Op::Retn,
         ],
     ));
@@ -326,7 +350,13 @@ fn created_equipped_and_unequipped() {
     let mut w = World::default();
     let c = creature(&mut w);
     // CreateItemOnObject("boots.uti", c): into the backpack.
-    let boots = call(&mut w, &data, c, 212, &[r("boots.uti"), O(c), I(1), s(""), I(0), I(1)]);
+    let boots = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("boots.uti"), O(c), I(1), s(""), I(0), I(1)],
+    );
     let [O(boots)] = boots[..] else { panic!("{boots:?}") };
     assert_eq!(w.get(c).unwrap().inventory, [boots]);
     assert_eq!(w.get(boots).unwrap().kind, ObjectType::Item);
@@ -334,23 +364,35 @@ fn created_equipped_and_unequipped() {
     // A creature outside the party is told nothing of it (`CCCreature::OnItemAdded` 0x006A2EE0).
     assert_eq!(w.waiting(), 0);
     // Not a chest: refused. In its slot (255 lets it choose): 0.75 × leather's 1.2 armour.
-    assert_eq!(call(&mut w, &data, c, 392, &[O(c), O(boots), I(4), I(-1)]), [I(0)]);
-    assert_eq!(call(&mut w, &data, c, 392, &[O(c), O(boots), I(255), I(-1)]), [I(1)]);
+    assert_eq!(
+        call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(4), I(-1)]),
+        [I(0)]
+    );
+    assert_eq!(
+        call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(255), I(-1)]),
+        [I(1)]
+    );
     assert_eq!(w.get(c).unwrap().equipped.get(&6), Some(&boots));
     assert!(w.get(c).unwrap().inventory.is_empty());
     assert!((armour(&w, c) - 0.9).abs() < 1e-6);
-    assert_eq!(call(&mut w, &data, c, 401, &[I(6), O(c), I(-1)]), [O(boots)]);
-    assert_eq!(call(&mut w, &data, c, 358, &[O(boots)]), [I(6)]);
-    assert_eq!(call(&mut w, &data, c, 305, &[O(boots), I(1)]), [F(0.75 * 1.2)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_IN_EQUIP_SLOT, &[I(6), O(c), I(-1)]),
+        [O(boots)]
+    );
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_EQUIP_SLOT, &[O(boots)]), [I(6)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_STAT, &[O(boots), I(1)]),
+        [F(0.75 * 1.2)]
+    );
     // Unequipped: back to the backpack, its armour off.
-    assert_eq!(call(&mut w, &data, c, 393, &[O(c), O(boots)]), [I(1)]);
+    assert_eq!(call(&mut w, &data, c, UNEQUIP_ITEM, &[O(c), O(boots)]), [I(1)]);
     assert!(w.get(c).unwrap().equipped.is_empty());
     assert_eq!(w.get(c).unwrap().inventory, [boots]);
     assert_eq!(armour(&w, c), 0.0);
-    assert_eq!(call(&mut w, &data, c, 358, &[O(boots)]), [I(255)]);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_EQUIP_SLOT, &[O(boots)]), [I(255)]);
     // Equipped again and destroyed: out of its slot, its armour off.
-    call(&mut w, &data, c, 392, &[O(c), O(boots), I(6), I(-1)]);
-    call(&mut w, &data, c, 214, &[O(boots), I(0)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]);
+    call(&mut w, &data, c, DESTROY_OBJECT, &[O(boots), I(0)]);
     assert!(w.get(c).unwrap().equipped.is_empty());
     assert_eq!(armour(&w, c), 0.0);
 }
@@ -368,7 +410,7 @@ fn items_made_for_the_party_raise_the_items_received_alert_unless_suppressed_or_
             w,
             &data,
             to,
-            212,
+            CREATE_ITEM_ON_OBJECT,
             &[r("boots.uti"), O(to), I(1), s(""), I(suppress), I(1)],
         );
         crate::party::take_items_alert(w)
@@ -415,10 +457,16 @@ fn item_visual_effects_stored_replayed_on_equip_and_removed_by_id() {
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    let boots = call(&mut w, &data, c, 212, &[r("boots.uti"), O(c), I(1), s(""), I(0), I(1)]);
+    let boots = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("boots.uti"), O(c), I(1), s(""), I(0), I(1)],
+    );
     let [O(boots)] = boots[..] else { panic!("{boots:?}") };
     // Not equipped: stored in the record, not started.
-    call(&mut w, &data, c, 780, &[O(boots), I(77)]);
+    call(&mut w, &data, c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(77)]);
     let e = w.get(boots).unwrap().effects[0].clone();
     assert_eq!(
         (e.kind, e.duration_type, e.creator, e.ints.clone()),
@@ -427,42 +475,45 @@ fn item_visual_effects_stored_replayed_on_equip_and_removed_by_id() {
     assert!(e.objects.is_empty() && w.applied_visuals.is_empty());
     // GetItemVisualEffectsIDs: the record's type-4 ids (0x00673BE0); a creature's, none.
     assert_eq!(
-        call(&mut w, &data, c, 781, &[O(boots)]),
+        call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(boots)]),
         [Value::Array(0x40, vec![I(e.id)])]
     );
-    assert_eq!(call(&mut w, &data, c, 781, &[O(c)]), [Value::Array(0x40, vec![])]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(c)]),
+        [Value::Array(0x40, vec![])]
+    );
     // Equipped in a slot other than the weapons': the record replayed, the item the effect's holder.
-    call(&mut w, &data, c, 392, &[O(c), O(boots), I(255), I(-1)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(255), I(-1)]);
     assert_eq!(w.get(boots).unwrap().effects.len(), 1);
     assert_eq!(w.get(boots).unwrap().effects[0].objects, [boots]);
     assert_eq!(w.applied_visuals, [(boots, e.id, 77)]);
     // Unequipped: kept; equipped again: played again.
     w.applied_visuals.clear();
-    call(&mut w, &data, c, 393, &[O(c), O(boots)]);
+    call(&mut w, &data, c, UNEQUIP_ITEM, &[O(c), O(boots)]);
     assert_eq!(w.get(boots).unwrap().effects.len(), 1);
-    call(&mut w, &data, c, 392, &[O(c), O(boots), I(255), I(-1)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(255), I(-1)]);
     assert_eq!(w.applied_visuals, [(boots, e.id, 77)]);
     // Equipped: a new one on it at once, permanent, the item its creator and holder; listed with the first.
-    call(&mut w, &data, c, 780, &[O(boots), I(78)]);
+    call(&mut w, &data, c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(78)]);
     let e2 = w.get(boots).unwrap().effects[1].clone();
     assert_eq!(
         (e2.kind, e2.duration_type, e2.creator, e2.objects[0]),
         (4, 3, boots, boots)
     );
     assert_eq!(
-        call(&mut w, &data, c, 781, &[O(boots)]),
+        call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(boots)]),
         [Value::Array(0x40, vec![I(e.id), I(e2.id)])]
     );
     // Removed by its id, not by its row.
-    call(&mut w, &data, c, 782, &[O(boots), I(78)]);
+    call(&mut w, &data, c, REMOVE_ITEM_VISUAL_EFFECT, &[O(boots), I(78)]);
     assert_eq!(w.get(boots).unwrap().effects.len(), 2);
-    call(&mut w, &data, c, 782, &[O(boots), I(e2.id)]);
+    call(&mut w, &data, c, REMOVE_ITEM_VISUAL_EFFECT, &[O(boots), I(e2.id)]);
     assert_eq!(w.get(boots).unwrap().effects.len(), 1);
     // RemoveAllItemVisualEffects: the stored one goes too (the one record).
-    call(&mut w, &data, c, 783, &[O(boots)]);
+    call(&mut w, &data, c, REMOVE_ALL_ITEM_VISUAL_EFFECTS, &[O(boots)]);
     assert!(w.get(boots).unwrap().effects.is_empty());
     // Not an item: nothing.
-    call(&mut w, &data, c, 780, &[O(c), I(77)]);
+    call(&mut w, &data, c, ADD_ITEM_VISUAL_EFFECT, &[O(c), I(77)]);
     assert!(w.get(c).unwrap().effects.is_empty());
 }
 
@@ -476,58 +527,103 @@ fn stacks_hands_and_material() {
         &mut w,
         &data,
         c,
-        212,
+        CREATE_ITEM_ON_OBJECT,
         &[r("arrows"), O(c), I(250), s("quiver"), I(0), I(1)],
     );
     let [O(arrows)] = arrows[..] else { panic!() };
-    assert_eq!(call(&mut w, &data, c, 300, &[O(arrows)]), [I(99)]);
-    assert_eq!(call(&mut w, &data, c, 380, &[O(c), s("quiver")]), [I(250)]);
-    call(&mut w, &data, c, 212, &[r("sword"), O(c), I(2), s(""), I(0), I(0)]);
-    assert_eq!(call(&mut w, &data, c, 380, &[O(c), s("sword")]), [I(2)]);
-    let sword = call(&mut w, &data, c, 675, &[O(c), s("sword")]);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_STACK_SIZE, &[O(arrows)]), [I(99)]);
+    assert_eq!(
+        call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("quiver")]),
+        [I(250)]
+    );
+    call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("sword"), O(c), I(2), s(""), I(0), I(0)],
+    );
+    assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("sword")]), [I(2)]);
+    let sword = call(&mut w, &data, c, GET_ITEM_POSSESSED_BY, &[O(c), s("sword")]);
     let [O(sword)] = sword[..] else { panic!() };
-    assert_eq!(call(&mut w, &data, c, 295, &[O(sword)]), [I(0)]);
+    assert_eq!(call(&mut w, &data, c, IS_ITEM_DROPPABLE, &[O(sword)]), [I(0)]);
     // Sword and shield; a greatsword clears the shield into the backpack.
-    let shield = call(&mut w, &data, c, 212, &[r("shield"), O(c), I(1), s(""), I(0), I(1)]);
+    let shield = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("shield"), O(c), I(1), s(""), I(0), I(1)],
+    );
     let [O(shield)] = shield[..] else { panic!() };
-    call(&mut w, &data, c, 392, &[O(c), O(sword), I(0), I(-1)]);
-    call(&mut w, &data, c, 392, &[O(c), O(shield), I(1), I(-1)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(sword), I(0), I(-1)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(shield), I(1), I(-1)]);
     assert_eq!(w.get(c).unwrap().equipped.len(), 2);
-    let great = call(&mut w, &data, c, 212, &[r("greatsword"), O(c), I(1), s(""), I(0), I(1)]);
+    let great = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("greatsword"), O(c), I(1), s(""), I(0), I(1)],
+    );
     let [O(great)] = great[..] else { panic!() };
-    call(&mut w, &data, c, 392, &[O(c), O(great), I(0), I(-1)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(great), I(0), I(-1)]);
     let o = w.get(c).unwrap();
     assert_eq!(o.equipped.values().copied().collect::<Vec<_>>(), [great]);
     assert!(o.inventory.contains(&sword) && o.inventory.contains(&shield));
     // The shield's defense: 5 × leather's (0, counted as 1); a second set holds the sword.
-    call(&mut w, &data, c, 392, &[O(c), O(shield), I(1), I(-1)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(shield), I(1), I(-1)]);
     assert_eq!(w.get(c).unwrap().equipped.get(&0), None);
     let defense = |w: &World| crate::combat::property(w.get(c).unwrap(), 10, crate::world::properties::MODIFIER);
     assert_eq!(defense(&w), 5.0);
-    call(&mut w, &data, c, 392, &[O(c), O(sword), I(0), I(1)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(sword), I(0), I(1)]);
     assert_eq!(w.get(c).unwrap().weapon_sets.get(&(1, 0)), Some(&sword));
-    assert_eq!(call(&mut w, &data, c, 401, &[I(0), O(c), I(1)]), [O(sword)]);
-    assert_eq!(call(&mut w, &data, c, 401, &[I(0), O(c), I(-1)]), [O(OBJECT_INVALID)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_IN_EQUIP_SLOT, &[I(0), O(c), I(1)]),
+        [O(sword)]
+    );
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_IN_EQUIP_SLOT, &[I(0), O(c), I(-1)]),
+        [O(OBJECT_INVALID)]
+    );
     // Switched to set 1: the sword in hand, the shield waiting in set 0, its defense off.
-    call(&mut w, &data, c, 273, &[O(c), I(1)]);
-    assert_eq!(call(&mut w, &data, c, 401, &[I(0), O(c), I(-1)]), [O(sword)]);
+    call(&mut w, &data, c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_IN_EQUIP_SLOT, &[I(0), O(c), I(-1)]),
+        [O(sword)]
+    );
     assert_eq!(w.get(c).unwrap().weapon_sets.get(&(0, 1)), Some(&shield));
     assert_eq!(defense(&w), 0.0);
     // The boots' material changed while worn: leather's armour off, iron-less's on.
-    let boots = call(&mut w, &data, c, 212, &[r("boots"), O(c), I(1), s(""), I(0), I(1)]);
+    let boots = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("boots"), O(c), I(1), s(""), I(0), I(1)],
+    );
     let [O(boots)] = boots[..] else { panic!() };
-    call(&mut w, &data, c, 392, &[O(c), O(boots), I(255), I(-1)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(255), I(-1)]);
     assert!((armour(&w, c) - 0.9).abs() < 1e-6);
-    call(&mut w, &data, c, 137, &[O(boots), I(82)]);
+    call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(boots), I(82)]);
     assert!((armour(&w, c) - 0.75).abs() < 1e-6);
     // RemoveItemsByTag: 100 arrows, one stack and one from the next.
-    call(&mut w, &data, c, 379, &[O(c), s("quiver"), I(100)]);
-    assert_eq!(call(&mut w, &data, c, 380, &[O(c), s("quiver")]), [I(150)]);
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("quiver"), I(100)]);
+    assert_eq!(
+        call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("quiver")]),
+        [I(150)]
+    );
     // Moved to a chest, all of the backpack.
     let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
-    call(&mut w, &data, c, 350, &[O(c), O(chest)]);
+    call(&mut w, &data, c, MOVE_ALL_ITEMS, &[O(c), O(chest)]);
     assert!(w.get(c).unwrap().inventory.is_empty());
-    let in_chest = call(&mut w, &data, c, 180, &[O(chest), I(1), I(0), s(""), I(0)]);
+    let in_chest = call(
+        &mut w,
+        &data,
+        c,
+        GET_ITEMS_IN_INVENTORY,
+        &[O(chest), I(1), I(0), s(""), I(0)],
+    );
     let [Value::Array(_, in_chest)] = &in_chest[..] else {
         panic!()
     };
@@ -541,27 +637,42 @@ fn stack_sizes_ratings_and_abilities() {
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    let sword = call(&mut w, &data, c, 212, &[r("sword"), O(c), I(1), s(""), I(0), I(1)]);
+    let sword = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("sword"), O(c), I(1), s(""), I(0), I(1)],
+    );
     let [O(sword)] = sword[..] else { panic!() };
-    let arrows = call(&mut w, &data, c, 212, &[r("arrows"), O(c), I(40), s(""), I(0), I(1)]);
+    let arrows = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("arrows"), O(c), I(40), s(""), I(0), I(1)],
+    );
     let [O(arrows)] = arrows[..] else { panic!() };
-    assert_eq!(call(&mut w, &data, c, 299, &[O(sword)]), [I(1)]);
-    assert_eq!(call(&mut w, &data, c, 299, &[O(arrows)]), [I(99)]);
-    call(&mut w, &data, c, 301, &[O(sword), I(5)]);
-    assert_eq!(call(&mut w, &data, c, 300, &[O(sword)]), [I(1)]);
-    call(&mut w, &data, c, 301, &[O(arrows), I(500)]);
-    assert_eq!(call(&mut w, &data, c, 300, &[O(arrows)]), [I(99)]);
+    assert_eq!(call(&mut w, &data, c, GET_MAX_ITEM_STACK_SIZE, &[O(sword)]), [I(1)]);
+    assert_eq!(call(&mut w, &data, c, GET_MAX_ITEM_STACK_SIZE, &[O(arrows)]), [I(99)]);
+    call(&mut w, &data, c, SET_ITEM_STACK_SIZE, &[O(sword), I(5)]);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_STACK_SIZE, &[O(sword)]), [I(1)]);
+    call(&mut w, &data, c, SET_ITEM_STACK_SIZE, &[O(arrows), I(500)]);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_STACK_SIZE, &[O(arrows)]), [I(99)]);
     // A creature is no item: 0.
-    assert_eq!(call(&mut w, &data, c, 300, &[O(c)]), [I(0)]);
-    call(&mut w, &data, c, 301, &[O(arrows), I(-3)]);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_STACK_SIZE, &[O(c)]), [I(0)]);
+    call(&mut w, &data, c, SET_ITEM_STACK_SIZE, &[O(arrows), I(-3)]);
     assert!(w.get(arrows).is_none());
     assert!(!w.get(c).unwrap().inventory.contains(&arrows));
     // GetItemAttackRating: bitm_base's CombatRating.
-    assert_eq!(call(&mut w, &data, c, 134, &[O(sword)]), [F(2.0)]);
-    assert_eq!(call(&mut w, &data, c, 134, &[O(c)]), [F(0.0)]);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_ATTACK_RATING, &[O(sword)]), [F(2.0)]);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_ATTACK_RATING, &[O(c)]), [F(0.0)]);
     // SetItemAbilityId: the ability set, two of its three arguments taken (the exe leaves nPower).
-    assert_eq!(call(&mut w, &data, c, 191, &[O(sword), I(300), I(1)]), [I(1)]);
-    assert_eq!(call(&mut w, &data, c, 190, &[O(sword)]), [I(300)]);
+    assert_eq!(
+        call(&mut w, &data, c, SET_ITEM_ABILITY_ID, &[O(sword), I(300), I(1)]),
+        [I(1)]
+    );
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_ABILITY_ID, &[O(sword)]), [I(300)]);
 }
 
 #[test]
@@ -569,11 +680,17 @@ fn removed_counted_found_and_moved() {
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    let arrows = call(&mut w, &data, c, 212, &[r("arrows"), O(c), I(30), s("x"), I(0), I(1)]);
+    let arrows = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("arrows"), O(c), I(30), s("x"), I(0), I(1)],
+    );
     let [O(arrows)] = arrows[..] else { panic!() };
     // RemoveItem with 0 takes the whole stack, with 10 of 30 splits.
-    call(&mut w, &data, c, 403, &[O(arrows), I(10)]);
-    assert_eq!(call(&mut w, &data, c, 300, &[O(arrows)]), [I(20)]);
+    call(&mut w, &data, c, REMOVE_ITEM, &[O(arrows), I(10)]);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_STACK_SIZE, &[O(arrows)]), [I(20)]);
     // The split's copy is taken, and its holder, outside the party, is told nothing (`CCCreature::OnItemRemoved` 0x006A2FA0).
     let removed: Vec<u32> = w
         .pending_events()
@@ -582,48 +699,75 @@ fn removed_counted_found_and_moved() {
         .map(|(_, q)| q.event.objects[0])
         .collect();
     assert!(removed.is_empty());
-    call(&mut w, &data, c, 403, &[O(arrows), I(0)]);
+    call(&mut w, &data, c, REMOVE_ITEM, &[O(arrows), I(0)]);
     assert!(w.get(arrows).is_none());
     // Two swords tagged "x", one worn: counted 1 each; GetItemPossessedBy finds the
     // backpack's first.
-    let worn = call(&mut w, &data, c, 212, &[r("sword"), O(c), I(1), s("x"), I(0), I(1)]);
+    let worn = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("sword"), O(c), I(1), s("x"), I(0), I(1)],
+    );
     let [O(worn)] = worn[..] else { panic!() };
-    call(&mut w, &data, c, 392, &[O(c), O(worn), I(0), I(-1)]);
-    let carried = call(&mut w, &data, c, 212, &[r("sword"), O(c), I(1), s("x"), I(0), I(1)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(worn), I(0), I(-1)]);
+    let carried = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("sword"), O(c), I(1), s("x"), I(0), I(1)],
+    );
     let [O(carried)] = carried[..] else { panic!() };
-    assert_eq!(call(&mut w, &data, c, 380, &[O(c), s("x")]), [I(2)]);
-    assert_eq!(call(&mut w, &data, c, 675, &[O(c), s("x")]), [O(carried)]);
+    assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("x")]), [I(2)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_POSSESSED_BY, &[O(c), s("x")]),
+        [O(carried)]
+    );
     // RemoveItemsByTag with no count leaves the worn one; with a count it takes it.
-    call(&mut w, &data, c, 379, &[O(c), s("x"), I(-1)]);
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(-1)]);
     assert!(w.get(carried).is_none());
     assert!(w.get(worn).is_some());
-    call(&mut w, &data, c, 379, &[O(c), s("x"), I(1)]);
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(1)]);
     assert!(w.get(worn).is_none());
     // MoveItem takes the item from wherever it is, the source only a possessor; not from
     // an item or to one.
     let other = w.add(ObjectType::Creature, "o", "o", w.module(), [0.0; 3]);
     let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
-    let sword = call(&mut w, &data, c, 212, &[r("sword"), O(c), I(1), s(""), I(0), I(1)]);
+    let sword = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("sword"), O(c), I(1), s(""), I(0), I(1)],
+    );
     let [O(sword)] = sword[..] else { panic!() };
-    call(&mut w, &data, c, 349, &[O(sword), O(chest), O(sword)]);
+    call(&mut w, &data, c, MOVE_ITEM, &[O(sword), O(chest), O(sword)]);
     assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().owner, c);
-    call(&mut w, &data, c, 349, &[O(other), O(chest), O(sword)]);
+    call(&mut w, &data, c, MOVE_ITEM, &[O(other), O(chest), O(sword)]);
     assert!(w.get(chest).unwrap().inventory.contains(&sword));
     assert!(w.get(c).unwrap().inventory.is_empty());
     // SetMaxInventorySize: 1 to 125; a creature outside the pool sets its own backpack's, OBJECT_INVALID
     // the party's (the hero's); not for a placeable.
     let hero = w.hero();
-    call(&mut w, &data, c, 405, &[I(500), O(c)]);
+    call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(500), O(c)]);
     assert_eq!((w.max_slots(c), w.max_slots(hero)), (125, 96));
-    call(&mut w, &data, c, 405, &[I(-4), O(OBJECT_INVALID)]);
+    call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(-4), O(OBJECT_INVALID)]);
     assert_eq!((w.max_slots(c), w.max_slots(hero)), (125, 1));
-    call(&mut w, &data, c, 405, &[I(60), O(chest)]);
+    call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(60), O(chest)]);
     assert_eq!(w.max_slots(chest), 96);
 }
 
 /// A pool member's items listed (GetItemsInInventory, option 0 the backpack, 2 the equipment).
 fn listed(w: &mut World, data: &Tables, of: u32, option: i32) -> Vec<Value> {
-    let v = call(w, data, of, ITEMS_IN_INVENTORY, &[O(of), I(option), I(0), s(""), I(0)]);
+    let v = call(
+        w,
+        data,
+        of,
+        GET_ITEMS_IN_INVENTORY,
+        &[O(of), I(option), I(0), s(""), I(0)],
+    );
     let [Value::Array(_, items)] = &v[..] else {
         panic!("{v:?}")
     };
@@ -640,7 +784,13 @@ fn items_in_inventory_filters_as_the_exe_does() {
     let c = creature(&mut w);
     let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
     let make = |w: &mut World, who: u32, what: &str, tag: &str| {
-        let v = call(w, &data, c, 212, &[r(what), O(who), I(1), s(tag), I(0), I(1)]);
+        let v = call(
+            w,
+            &data,
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[r(what), O(who), I(1), s(tag), I(0), I(1)],
+        );
         let [O(i)] = v[..] else { panic!() };
         i
     };
@@ -655,7 +805,7 @@ fn items_in_inventory_filters_as_the_exe_does() {
             w,
             &data,
             c,
-            ITEMS_IN_INVENTORY,
+            GET_ITEMS_IN_INVENTORY,
             &[O(of), I(option), I(base), s(tag), I(plot)],
         );
         let [Value::Array(_, items)] = &v[..] else {
@@ -678,22 +828,28 @@ fn a_follower_joining_the_pool_moves_its_pack_and_money_into_the_partys() {
     let mut w = World::default();
     let (hero, f) = (w.hero(), creature(&mut w));
     let make = |w: &mut World, who: u32, what: &str| {
-        let v = call(w, &data, hero, 212, &[r(what), O(who), I(1), s(""), I(0), I(1)]);
+        let v = call(
+            w,
+            &data,
+            hero,
+            CREATE_ITEM_ON_OBJECT,
+            &[r(what), O(who), I(1), s(""), I(0), I(1)],
+        );
         let [O(i)] = v[..] else { panic!() };
         i
     };
     let (mine, spare) = (make(&mut w, hero, "robe"), make(&mut w, f, "shield"));
     let plot = make(&mut w, f, "sword");
     w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
-    call(&mut w, &data, hero, 409, &[I(7500), O(hero), I(0)]);
-    call(&mut w, &data, hero, 409, &[I(40), O(f), I(0)]);
+    call(&mut w, &data, hero, SET_CREATURE_MONEY, &[I(7500), O(hero), I(0)]);
+    call(&mut w, &data, hero, SET_CREATURE_MONEY, &[I(40), O(f), I(0)]);
     // Outside the pool, its own pack and purse: the hero does not see them.
     assert_eq!(
         (w.get(f).unwrap().inventory.clone(), w.backpack(hero)),
         (vec![spare, plot], &[mine][..])
     );
-    assert_eq!(call(&mut w, &data, hero, 408, &[O(hero)]), [I(7500)]);
-    call(&mut w, &data, hero, 706, &[O(f), I(2)]);
+    assert_eq!(call(&mut w, &data, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(7500)]);
+    call(&mut w, &data, hero, SET_FOLLOWER_STATE, &[O(f), I(2)]);
     // Joined: its pack in the party's, its money in the purse, its own Inventory empty.
     let party = w.party();
     assert!(w.get(f).unwrap().inventory.is_empty() && w.get(hero).unwrap().inventory.is_empty());
@@ -701,12 +857,12 @@ fn a_follower_joining_the_pool_moves_its_pack_and_money_into_the_partys() {
     assert_eq!(w.get(spare).unwrap().item.as_ref().unwrap().owner, party);
     assert_eq!(w.get(party).unwrap().state["money"], 7540);
     assert!(!w.get(f).unwrap().state.contains_key("money"));
-    assert_eq!(call(&mut w, &data, hero, 408, &[O(f)]), [I(7540)]);
+    assert_eq!(call(&mut w, &data, hero, GET_CREATURE_MONEY, &[O(f)]), [I(7540)]);
     // Leaving the pool leaves everything with the party (0x006A29A0: a new empty Inventory).
-    call(&mut w, &data, hero, 706, &[O(f), I(0)]);
+    call(&mut w, &data, hero, SET_FOLLOWER_STATE, &[O(f), I(0)]);
     assert_eq!(w.backpack(hero), [mine, spare, plot]);
     assert!(w.backpack(f).is_empty());
-    assert_eq!(call(&mut w, &data, hero, 408, &[O(f)]), [I(0)]);
+    assert_eq!(call(&mut w, &data, hero, GET_CREATURE_MONEY, &[O(f)]), [I(0)]);
 }
 
 #[test]
@@ -717,7 +873,13 @@ fn an_inventory_lists_its_backpack_before_its_plot_items() {
     let mut w = World::default();
     let hero = w.hero();
     let make = |w: &mut World, what: &str| {
-        let v = call(w, &data, hero, 212, &[r(what), O(hero), I(1), s(""), I(0), I(1)]);
+        let v = call(
+            w,
+            &data,
+            hero,
+            CREATE_ITEM_ON_OBJECT,
+            &[r(what), O(hero), I(1), s(""), I(0), I(1)],
+        );
         let [O(i)] = v[..] else { panic!() };
         i
     };
@@ -736,7 +898,13 @@ fn the_pool_join_merges_stacks_keeps_the_limit_and_events_go_to_the_party_and_th
     let mut w = World::default();
     let (hero, f, party) = (w.hero(), creature(&mut w), w.party());
     let make = |w: &mut World, who: u32, what: &str, n: i32| {
-        let v = call(w, &data, hero, 212, &[r(what), O(who), I(n), s(""), I(0), I(1)]);
+        let v = call(
+            w,
+            &data,
+            hero,
+            CREATE_ITEM_ON_OBJECT,
+            &[r(what), O(who), I(n), s(""), I(0), I(1)],
+        );
         let [O(i)] = v[..] else { panic!() };
         i
     };
@@ -748,7 +916,7 @@ fn the_pool_join_merges_stacks_keeps_the_limit_and_events_go_to_the_party_and_th
     );
     // Room for one more entry: the arrows merge, the sword fits, the shield does not.
     w.get_mut(party).unwrap().state.insert(crate::world::MAX_SLOTS, 2);
-    call(&mut w, &data, hero, 706, &[O(f), I(2)]);
+    call(&mut w, &data, hero, SET_FOLLOWER_STATE, &[O(f), I(2)]);
     assert_eq!(w.get(party).unwrap().inventory, [quiver, a]);
     assert_eq!(w.get(quiver).unwrap().item.as_ref().unwrap().stack, 8);
     assert!(w.get(theirs).is_none_or(|o| o.destroy_at.is_some()));
@@ -765,9 +933,15 @@ fn two_members_see_one_backpack_and_keep_their_own_equipment() {
     let data = Tables::new();
     let mut w = World::default();
     let (hero, f) = (w.hero(), creature(&mut w));
-    call(&mut w, &data, hero, 706, &[O(f), I(1)]);
+    call(&mut w, &data, hero, SET_FOLLOWER_STATE, &[O(f), I(1)]);
     let give = |w: &mut World, who: u32, what: &str| {
-        let v = call(w, &data, hero, 212, &[r(what), O(who), I(1), s(""), I(0), I(1)]);
+        let v = call(
+            w,
+            &data,
+            hero,
+            CREATE_ITEM_ON_OBJECT,
+            &[r(what), O(who), I(1), s(""), I(0), I(1)],
+        );
         let [O(i)] = v[..] else { panic!() };
         i
     };
@@ -775,28 +949,52 @@ fn two_members_see_one_backpack_and_keep_their_own_equipment() {
     let (robe, boots) = (give(&mut w, hero, "robe"), give(&mut w, f, "boots"));
     assert_eq!(listed(&mut w, &data, hero, 0), [O(robe), O(boots)]);
     assert_eq!(listed(&mut w, &data, f, 0), [O(robe), O(boots)]);
-    assert_eq!(call(&mut w, &data, hero, 380, &[O(f), s("robe")]), [I(1)]);
-    assert_eq!(call(&mut w, &data, hero, 675, &[O(f), s("robe")]), [O(robe)]);
-    assert_eq!(call(&mut w, &data, hero, 675, &[O(hero), s("boots")]), [O(boots)]);
+    assert_eq!(
+        call(&mut w, &data, hero, COUNT_ITEMS_BY_TAG, &[O(f), s("robe")]),
+        [I(1)]
+    );
+    assert_eq!(
+        call(&mut w, &data, hero, GET_ITEM_POSSESSED_BY, &[O(f), s("robe")]),
+        [O(robe)]
+    );
+    assert_eq!(
+        call(&mut w, &data, hero, GET_ITEM_POSSESSED_BY, &[O(hero), s("boots")]),
+        [O(boots)]
+    );
     let party = w.party();
-    assert_eq!(call(&mut w, &data, hero, 675, &[O(party), s("boots")]), [O(boots)]);
+    assert_eq!(
+        call(&mut w, &data, hero, GET_ITEM_POSSESSED_BY, &[O(party), s("boots")]),
+        [O(boots)]
+    );
     // The follower wears the boots: off the shared backpack, in its own equipment only.
-    assert_eq!(call(&mut w, &data, hero, 392, &[O(f), O(boots), I(6), I(-1)]), [I(1)]);
+    assert_eq!(
+        call(&mut w, &data, hero, EQUIP_ITEM, &[O(f), O(boots), I(6), I(-1)]),
+        [I(1)]
+    );
     assert_eq!(listed(&mut w, &data, hero, 0), [O(robe)]);
     assert_eq!(listed(&mut w, &data, f, 0), [O(robe)]);
     assert_eq!(listed(&mut w, &data, f, 2), [O(boots)]);
     assert!(listed(&mut w, &data, hero, 2).is_empty());
     // CountItemsByTag adds the creature's own equipment to the party's backpack.
-    assert_eq!(call(&mut w, &data, hero, 380, &[O(f), s("boots")]), [I(1)]);
-    assert_eq!(call(&mut w, &data, hero, 380, &[O(hero), s("boots")]), [I(0)]);
+    assert_eq!(
+        call(&mut w, &data, hero, COUNT_ITEMS_BY_TAG, &[O(f), s("boots")]),
+        [I(1)]
+    );
+    assert_eq!(
+        call(&mut w, &data, hero, COUNT_ITEMS_BY_TAG, &[O(hero), s("boots")]),
+        [I(0)]
+    );
     // Unequipped, it goes back to the shared one; the size is shared too.
-    call(&mut w, &data, hero, 393, &[O(f), O(boots)]);
+    call(&mut w, &data, hero, UNEQUIP_ITEM, &[O(f), O(boots)]);
     assert_eq!(listed(&mut w, &data, hero, 0), [O(robe), O(boots)]);
-    call(&mut w, &data, hero, 405, &[I(40), O(f)]);
-    assert_eq!(call(&mut w, &data, hero, 404, &[O(hero)]), [I(40)]);
-    assert_eq!(call(&mut w, &data, hero, 404, &[O(OBJECT_INVALID)]), [I(40)]);
+    call(&mut w, &data, hero, SET_MAX_INVENTORY_SIZE, &[I(40), O(f)]);
+    assert_eq!(call(&mut w, &data, hero, GET_MAX_INVENTORY_SIZE, &[O(hero)]), [I(40)]);
+    assert_eq!(
+        call(&mut w, &data, hero, GET_MAX_INVENTORY_SIZE, &[O(OBJECT_INVALID)]),
+        [I(40)]
+    );
     // MoveItem to the other member: already in the one inventory, nothing moves.
-    call(&mut w, &data, hero, 349, &[O(hero), O(f), O(robe)]);
+    call(&mut w, &data, hero, MOVE_ITEM, &[O(hero), O(f), O(robe)]);
     assert_eq!(listed(&mut w, &data, f, 0), [O(robe), O(boots)]);
 }
 
@@ -808,10 +1006,16 @@ fn stored_in_a_chest_and_restored() {
     let mut w = World::default();
     let hero = w.hero();
     let follower = creature(&mut w);
-    call(&mut w, &data, hero, 706, &[O(follower), I(1)]);
+    call(&mut w, &data, hero, SET_FOLLOWER_STATE, &[O(follower), I(1)]);
     let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
     let make = |w: &mut World, who: u32, what: &str| {
-        let v = call(w, &data, hero, 212, &[r(what), O(who), I(1), s(""), I(0), I(1)]);
+        let v = call(
+            w,
+            &data,
+            hero,
+            CREATE_ITEM_ON_OBJECT,
+            &[r(what), O(who), I(1), s(""), I(0), I(1)],
+        );
         let [O(i)] = v[..] else { panic!() };
         i
     };
@@ -819,10 +1023,10 @@ fn stored_in_a_chest_and_restored() {
     let plot = make(&mut w, hero, "robe");
     w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
     let worn = make(&mut w, follower, "greatsword");
-    call(&mut w, &data, hero, 392, &[O(follower), O(worn), I(0), I(-1)]);
+    call(&mut w, &data, hero, EQUIP_ITEM, &[O(follower), O(worn), I(0), I(-1)]);
     let spare = make(&mut w, follower, "shield");
-    call(&mut w, &data, hero, 392, &[O(follower), O(spare), I(1), I(1)]);
-    call(&mut w, &data, hero, 345, &[O(chest)]);
+    call(&mut w, &data, hero, EQUIP_ITEM, &[O(follower), O(spare), I(1), I(1)]);
+    call(&mut w, &data, hero, STORE_PARTY_INVENTORY, &[O(chest)]);
     // One party backpack: the hero's, the follower's and the party's are the same list.
     let held = |w: &World, o: u32| w.backpack(o).to_vec();
     assert_eq!(held(&w, chest), [carried]);
@@ -830,14 +1034,20 @@ fn stored_in_a_chest_and_restored() {
     assert_eq!(held(&w, follower), [plot]);
     assert_eq!(held(&w, w.party()), [plot]);
     assert_eq!(w.get(chest).unwrap().state["interactive"], 1);
-    call(&mut w, &data, hero, 346, &[O(follower), O(chest)]);
+    call(&mut w, &data, hero, STORE_FOLLOWER_INVENTORY, &[O(follower), O(chest)]);
     assert_eq!(held(&w, chest).len(), 3);
     assert!(w.get(follower).unwrap().equipped.is_empty() && w.get(follower).unwrap().weapon_sets.is_empty());
     // The party's back into the hero's backpack (the party's); the follower's back to its
     // slots, each set's.
-    call(&mut w, &data, hero, 347, &[O(chest)]);
+    call(&mut w, &data, hero, RESTORE_PARTY_INVENTORY, &[O(chest)]);
     assert!(held(&w, hero).contains(&carried));
-    call(&mut w, &data, hero, 348, &[O(follower), O(chest)]);
+    call(
+        &mut w,
+        &data,
+        hero,
+        RESTORE_FOLLOWER_INVENTORY,
+        &[O(follower), O(chest)],
+    );
     assert_eq!(w.get(follower).unwrap().equipped.get(&0), Some(&worn));
     assert_eq!(w.get(follower).unwrap().weapon_sets.get(&(1, 1)), Some(&spare));
     assert!(held(&w, chest).is_empty());
@@ -848,19 +1058,25 @@ fn loaded_from_a_template() {
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    let old = call(&mut w, &data, c, 212, &[r("sword"), O(c), I(1), s(""), I(0), I(1)]);
+    let old = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("sword"), O(c), I(1), s(""), I(0), I(1)],
+    );
     let [O(old)] = old[..] else { panic!() };
-    call(&mut w, &data, c, 392, &[O(c), O(old), I(0), I(-1)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(old), I(0), I(-1)]);
     // Without bReplaceInventory: the equipped sword destroyed, robe and boots worn, the
     // backpack left.
-    call(&mut w, &data, c, 340, &[O(c), s("mage"), I(0)]);
+    call(&mut w, &data, c, LOAD_ITEMS_FROM_TEMPLATE, &[O(c), s("mage"), I(0)]);
     let o = w.get(c).unwrap();
     assert!(w.get(old).is_none());
     assert_eq!(o.equipped.keys().copied().collect::<Vec<_>>(), [4, 6]);
     assert!(o.inventory.is_empty());
     let robe = o.equipped[&4];
     assert_eq!(w.get(robe).unwrap().resref, "robe");
-    assert_eq!(call(&mut w, &data, c, 295, &[O(robe)]), [I(0)]);
+    assert_eq!(call(&mut w, &data, c, IS_ITEM_DROPPABLE, &[O(robe)]), [I(0)]);
     assert!((armour(&w, c) - 0.9).abs() < 1e-6);
     // Again, replacing: the old ones gone, the armour not counted twice, the sword carried.
     let mut f = Functions::new(&mut w);
@@ -1060,12 +1276,18 @@ fn the_weapon_style_and_the_weapons_columns() {
     let mut w = World::default();
     let c = creature(&mut w);
     let make = |w: &mut World, resref| {
-        let made = call(w, &data, c, 212, &[r(resref), O(c), I(1), s(""), I(0), I(1)]);
+        let made = call(
+            w,
+            &data,
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[r(resref), O(c), I(1), s(""), I(0), I(1)],
+        );
         let [O(item)] = made[..] else { panic!("{made:?}") };
         item
     };
-    let equip = |w: &mut World, item, slot| call(w, &data, c, 392, &[O(c), O(item), I(slot), I(-1)]);
-    let style = |w: &mut World| call(w, &data, c, 354, &[O(c)]);
+    let equip = |w: &mut World, item, slot| call(w, &data, c, EQUIP_ITEM, &[O(c), O(item), I(slot), I(-1)]);
+    let style = |w: &mut World| call(w, &data, c, GET_WEAPON_STYLE, &[O(c)]);
     // GetWeaponStyle: none unarmed; a longsword alone or with a shield single; two dual; a
     // greatsword two-handed; a bow none; an off-hand sword alone none.
     assert_eq!(style(&mut w), [I(0)]);
@@ -1081,10 +1303,16 @@ fn the_weapon_style_and_the_weapons_columns() {
     assert_eq!(record(&w), Some(1));
     // GetWeaponAttackRating, GetWeaponBaseDamage, GetWeaponArmorPenetration: the main hand's
     // CombatRating 2 and BaseDamage 7, no ArmourPenetration; the shield's nothing.
-    assert_eq!(call(&mut w, &data, c, 693, &[O(c), I(1)]), [F(2.0)]);
-    assert_eq!(call(&mut w, &data, c, 699, &[O(c), I(1)]), [I(7)]);
-    assert_eq!(call(&mut w, &data, c, 703, &[O(c), O(c), I(1)]), [F(0.0)]);
-    assert_eq!(call(&mut w, &data, c, 699, &[O(c), I(0)]), [I(0)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_WEAPON_ATTACK_RATING, &[O(c), I(1)]),
+        [F(2.0)]
+    );
+    assert_eq!(call(&mut w, &data, c, GET_WEAPON_BASE_DAMAGE, &[O(c), I(1)]), [I(7)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_WEAPON_ARMOR_PENETRATION, &[O(c), O(c), I(1)]),
+        [F(0.0)]
+    );
+    assert_eq!(call(&mut w, &data, c, GET_WEAPON_BASE_DAMAGE, &[O(c), I(0)]), [I(0)]);
     let second = make(&mut w, "sword");
     equip(&mut w, second, 1);
     assert_eq!(style(&mut w), [I(2)]);
@@ -1092,7 +1320,7 @@ fn the_weapon_style_and_the_weapons_columns() {
     // The swing's hand mask follows that live style (`GetSwingResults`): an off-hand-only blow asks for the off hand's rows.
     let live = w.get(c).unwrap().state.get("weapon_style").copied().unwrap_or(0);
     assert_eq!(crate::performing::swing_hand_mask(live, [false, true]), 2);
-    call(&mut w, &data, c, 393, &[O(c), O(sword)]);
+    call(&mut w, &data, c, UNEQUIP_ITEM, &[O(c), O(sword)]);
     assert_eq!(style(&mut w), [I(0)]);
     let great = make(&mut w, "greatsword");
     equip(&mut w, great, 0);
@@ -1128,7 +1356,7 @@ fn the_weapon_style_and_the_weapons_columns() {
     // A creature never given a style by the gate has 0 (construction).
     let dragon = creature(&mut w);
     w.get_mut(dragon).unwrap().appearance = 4;
-    assert_eq!(call(&mut w, &data, dragon, 354, &[O(dragon)]), [I(0)]);
+    assert_eq!(call(&mut w, &data, dragon, GET_WEAPON_STYLE, &[O(dragon)]), [I(0)]);
 }
 
 #[test]
@@ -1394,54 +1622,54 @@ fn equipped_items_scaled_to_a_level() {
             w,
             &data,
             who,
-            212,
+            CREATE_ITEM_ON_OBJECT,
             &[r("scaling_boots"), O(who), I(1), s(""), I(0), I(1)],
         );
         let [O(boots)] = made[..] else { panic!() };
         boots
     };
     let boots = boots_on(&mut w, c);
-    let material = |w: &mut World| call(w, &data, c, 136, &[O(boots)]);
+    let material = |w: &mut World| call(w, &data, c, GET_ITEM_MATERIAL_TYPE, &[O(boots)]);
     // Not worn: not scaled (but ItemsScaled set).
-    call(&mut w, &data, c, 386, &[O(c), I(1)]);
+    call(&mut w, &data, c, SCALE_EQUIPPED_ITEMS, &[O(c), I(1)]);
     assert_eq!(material(&mut w), [I(60)]);
-    call(&mut w, &data, c, 392, &[O(c), O(boots), I(6), I(-1)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]);
     assert!((armour(&w, c) - 0.9).abs() < 1e-6);
     // Level 2: column 0, Material1, material type 82, its armour 0.75; 3 to 5 Material2, 60
     // again; 22 Material8.
-    call(&mut w, &data, c, 386, &[O(c), I(2)]);
+    call(&mut w, &data, c, SCALE_EQUIPPED_ITEMS, &[O(c), I(2)]);
     assert_eq!(material(&mut w), [I(82)]);
     assert!((armour(&w, c) - 0.75).abs() < 1e-6);
-    call(&mut w, &data, c, 386, &[O(c), I(5)]);
+    call(&mut w, &data, c, SCALE_EQUIPPED_ITEMS, &[O(c), I(5)]);
     assert_eq!(material(&mut w), [I(60)]);
     assert!((armour(&w, c) - 0.9).abs() < 1e-6);
-    call(&mut w, &data, c, 386, &[O(c), I(1)]);
-    call(&mut w, &data, c, 386, &[O(c), I(22)]);
+    call(&mut w, &data, c, SCALE_EQUIPPED_ITEMS, &[O(c), I(1)]);
+    call(&mut w, &data, c, SCALE_EQUIPPED_ITEMS, &[O(c), I(22)]);
     assert_eq!(material(&mut w), [I(60)]);
     // Level 24 or more: the column past 7, nothing. Level 0 once scaled: nothing.
-    call(&mut w, &data, c, 386, &[O(c), I(1)]);
+    call(&mut w, &data, c, SCALE_EQUIPPED_ITEMS, &[O(c), I(1)]);
     for level in [0, 24, 40] {
-        call(&mut w, &data, c, 386, &[O(c), I(level)]);
+        call(&mut w, &data, c, SCALE_EQUIPPED_ITEMS, &[O(c), I(level)]);
         assert_eq!(material(&mut w), [I(82)]);
     }
     // Level -1: none with no AREA_ID; else the area's TargetLevel, 7 (Material3, 60 here).
-    call(&mut w, &data, c, 386, &[O(c), I(-1)]);
+    call(&mut w, &data, c, SCALE_EQUIPPED_ITEMS, &[O(c), I(-1)]);
     assert_eq!(material(&mut w), [I(82)]);
     let area = w.get(c).unwrap().area;
     w.get_mut(area).unwrap().locals.ints.insert("AREA_ID".into(), 54);
-    call(&mut w, &data, c, 386, &[O(c), I(-1)]);
+    call(&mut w, &data, c, SCALE_EQUIPPED_ITEMS, &[O(c), I(-1)]);
     assert_eq!(material(&mut w), [I(60)]);
     assert!((armour(&w, c) - 0.9).abs() < 1e-6);
     // A non-combatant is not scaled, nor a party member (the hero).
-    call(&mut w, &data, c, 386, &[O(c), I(1)]);
+    call(&mut w, &data, c, SCALE_EQUIPPED_ITEMS, &[O(c), I(1)]);
     w.get_mut(c).unwrap().state.insert("combatant", 1);
-    call(&mut w, &data, c, 386, &[O(c), I(5)]);
+    call(&mut w, &data, c, SCALE_EQUIPPED_ITEMS, &[O(c), I(5)]);
     assert_eq!(material(&mut w), [I(82)]);
     let hero = w.hero();
     let theirs = boots_on(&mut w, hero);
-    call(&mut w, &data, hero, 392, &[O(hero), O(theirs), I(6), I(-1)]);
-    call(&mut w, &data, hero, 386, &[O(hero), I(1)]);
-    assert_eq!(call(&mut w, &data, hero, 136, &[O(theirs)]), [I(60)]);
+    call(&mut w, &data, hero, EQUIP_ITEM, &[O(hero), O(theirs), I(6), I(-1)]);
+    call(&mut w, &data, hero, SCALE_EQUIPPED_ITEMS, &[O(hero), I(1)]);
+    assert_eq!(call(&mut w, &data, hero, GET_ITEM_MATERIAL_TYPE, &[O(theirs)]), [I(60)]);
     // An item whose base item does not show its material is not scaled.
     let mut plain = data;
     plain.ints.insert((BITM_BASE, "showmaterial".into(), 1), 0);
@@ -1451,13 +1679,13 @@ fn equipped_items_scaled_to_a_level() {
         &mut w2,
         &plain,
         c2,
-        212,
+        CREATE_ITEM_ON_OBJECT,
         &[r("scaling_boots"), O(c2), I(1), s(""), I(0), I(1)],
     );
     let [O(b2)] = made[..] else { panic!() };
-    call(&mut w2, &plain, c2, 392, &[O(c2), O(b2), I(6), I(-1)]);
-    call(&mut w2, &plain, c2, 386, &[O(c2), I(1)]);
-    assert_eq!(call(&mut w2, &plain, c2, 136, &[O(b2)]), [I(60)]);
+    call(&mut w2, &plain, c2, EQUIP_ITEM, &[O(c2), O(b2), I(6), I(-1)]);
+    call(&mut w2, &plain, c2, SCALE_EQUIPPED_ITEMS, &[O(c2), I(1)]);
+    assert_eq!(call(&mut w2, &plain, c2, GET_ITEM_MATERIAL_TYPE, &[O(b2)]), [I(60)]);
 }
 fn willpower_effects(w: &World, c: u32) -> Vec<(i32, Vec<i32>, Vec<f32>)> {
     w.get(c)
@@ -1478,13 +1706,16 @@ fn an_items_properties_come_from_its_template_and_are_applied_while_it_is_worn()
         &mut w,
         &data,
         c,
-        212,
+        CREATE_ITEM_ON_OBJECT,
         &[r("wise_robe.uti"), O(c), I(1), s(""), I(0), I(1)],
     );
     let [O(robe)] = robe[..] else { panic!("{robe:?}") };
     // Kept as the template lists them: only the second 1002 is dropped; the power-0 1003 stays, as the origins' armour's 10000 does.
-    assert_eq!(call(&mut w, &data, c, 784, &[O(robe), I(1002), I(0)]), [I(2)]);
-    let Value::Array(_, ids) = call(&mut w, &data, c, 316, &[O(robe), I(0)]).remove(0) else {
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_PROPERTY_POWER, &[O(robe), I(1002), I(0)]),
+        [I(2)]
+    );
+    let Value::Array(_, ids) = call(&mut w, &data, c, GET_ITEM_PROPERTIES, &[O(robe), I(0)]).remove(0) else {
         panic!()
     };
     assert_eq!(ids, [I(1002), I(4001), I(1003)]);
@@ -1492,7 +1723,10 @@ fn an_items_properties_come_from_its_template_and_are_applied_while_it_is_worn()
     assert!(willpower_effects(&w, c).is_empty());
     // Worn: the passive row's effect (an EQUIPPED modify property: 2 power of 1 per power on property 3), not
     // the on-hit row's; its id kept on the item.
-    assert_eq!(call(&mut w, &data, c, 392, &[O(c), O(robe), I(255), I(-1)]), [I(1)]);
+    assert_eq!(
+        call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(robe), I(255), I(-1)]),
+        [I(1)]
+    );
     assert_eq!(willpower_effects(&w, c), [(4, vec![3, 0], vec![2.0, 0.0])]);
     let kept = w
         .get(robe)
@@ -1507,23 +1741,35 @@ fn an_items_properties_come_from_its_template_and_are_applied_while_it_is_worn()
     assert!(kept[0] > 0 && kept[1] == -1 && kept[2] == -1);
     assert_eq!(w.get(c).unwrap().effects[0].id, kept[0]);
     // Taken off: the effect off, the property still the item's.
-    assert_eq!(call(&mut w, &data, c, 393, &[O(c), O(robe)]), [I(1)]);
+    assert_eq!(call(&mut w, &data, c, UNEQUIP_ITEM, &[O(c), O(robe)]), [I(1)]);
     assert!(willpower_effects(&w, c).is_empty());
-    assert_eq!(call(&mut w, &data, c, 784, &[O(robe), I(1002), I(0)]), [I(2)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_PROPERTY_POWER, &[O(robe), I(1002), I(0)]),
+        [I(2)]
+    );
     // AddItemProperty on a worn item applies it at once; an existing one keeps its power; RemoveItemProperty
     // takes it off again.
-    call(&mut w, &data, c, 392, &[O(c), O(robe), I(255), I(-1)]);
-    call(&mut w, &data, c, 303, &[O(robe), I(1002), I(9)]);
-    assert_eq!(call(&mut w, &data, c, 784, &[O(robe), I(1002), I(0)]), [I(2)]);
-    call(&mut w, &data, c, 304, &[O(robe), I(1002)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(robe), I(255), I(-1)]);
+    call(&mut w, &data, c, ADD_ITEM_PROPERTY, &[O(robe), I(1002), I(9)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_PROPERTY_POWER, &[O(robe), I(1002), I(0)]),
+        [I(2)]
+    );
+    call(&mut w, &data, c, REMOVE_ITEM_PROPERTY, &[O(robe), I(1002)]);
     assert!(willpower_effects(&w, c).is_empty());
-    assert_eq!(call(&mut w, &data, c, 784, &[O(robe), I(1002), I(0)]), [I(0)]);
-    call(&mut w, &data, c, 303, &[O(robe), I(1002), I(3)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_PROPERTY_POWER, &[O(robe), I(1002), I(0)]),
+        [I(0)]
+    );
+    call(&mut w, &data, c, ADD_ITEM_PROPERTY, &[O(robe), I(1002), I(3)]);
     assert_eq!(willpower_effects(&w, c), [(4, vec![3, 0], vec![3.0, 0.0])]);
     // A power or id not above 0 adds nothing.
-    call(&mut w, &data, c, 303, &[O(robe), I(0), I(1)]);
-    call(&mut w, &data, c, 303, &[O(robe), I(1003), I(0)]);
-    assert_eq!(call(&mut w, &data, c, 784, &[O(robe), I(1003), I(0)]), [I(0)]);
+    call(&mut w, &data, c, ADD_ITEM_PROPERTY, &[O(robe), I(0), I(1)]);
+    call(&mut w, &data, c, ADD_ITEM_PROPERTY, &[O(robe), I(1003), I(0)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_PROPERTY_POWER, &[O(robe), I(1003), I(0)]),
+        [I(0)]
+    );
 }
 /// `CCItem::QueueOnHitEvents` 0x00758180: the item's own on-hit events are posted (0x007581D0 loop) before its runes' (0x0075824B loop).
 #[test]
@@ -1532,9 +1778,15 @@ fn queue_on_hit_events_0x00758180_posts_the_items_own_before_its_runes() {
     let mut w = World::default();
     let (c, d) = (creature(&mut w), creature(&mut w));
     let make = |w: &mut World, power: i32| {
-        let item = call(w, &data, c, 212, &[r("sword.uti"), O(c), I(1), s(""), I(0), I(1)]);
+        let item = call(
+            w,
+            &data,
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[r("sword.uti"), O(c), I(1), s(""), I(0), I(1)],
+        );
         let [O(item)] = item[..] else { panic!("{item:?}") };
-        call(w, &data, c, 303, &[O(item), I(4001), I(power)]);
+        call(w, &data, c, ADD_ITEM_PROPERTY, &[O(item), I(4001), I(power)]);
         item
     };
     let sword = make(&mut w, 1);
@@ -1554,16 +1806,22 @@ fn a_landed_blow_raises_the_on_hit_event_of_the_weapon_and_the_targets_chest() {
     let mut w = World::default();
     let (c, d) = (creature(&mut w), creature(&mut w));
     let wear = |w: &mut World, who, resref: &str, slot| {
-        let item = call(w, &data, who, 212, &[r(resref), O(who), I(1), s(""), I(0), I(1)]);
+        let item = call(
+            w,
+            &data,
+            who,
+            CREATE_ITEM_ON_OBJECT,
+            &[r(resref), O(who), I(1), s(""), I(0), I(1)],
+        );
         let [O(item)] = item[..] else { panic!("{item:?}") };
-        call(w, &data, who, 392, &[O(who), O(item), I(slot), I(-1)]);
+        call(w, &data, who, EQUIP_ITEM, &[O(who), O(item), I(slot), I(-1)]);
         item
     };
     let sword = wear(&mut w, c, "sword.uti", 0);
     let robe = wear(&mut w, d, "wise_robe.uti", 4);
     // The sword has no on-hit property yet: AddItemProperty(sword, 4001, 3) gives it one (a worn item's passives
     // are not touched).
-    call(&mut w, &data, c, 303, &[O(sword), I(4001), I(3)]);
+    call(&mut w, &data, c, ADD_ITEM_PROPERTY, &[O(sword), I(4001), I(3)]);
     let hand = |result| crate::combat::attack::Hand {
         result,
         target: d,
@@ -1599,7 +1857,7 @@ fn a_landed_blow_raises_the_on_hit_event_of_the_weapon_and_the_targets_chest() {
     assert_eq!(events, expected);
     // A swing whose animation name has "|Left" strikes with the off hand's weapon, not the main hand's.
     let dagger = wear(f.world, c, "sword.uti", crate::items::SLOT_OFFHAND);
-    call(f.world, &data, c, 303, &[O(dagger), I(4001), I(2)]);
+    call(f.world, &data, c, ADD_ITEM_PROPERTY, &[O(dagger), I(4001), I(2)]);
     f.world.take_due_events_for_test();
     let mut left = swing([hand(1), hand(0)]);
     left.left = true;
@@ -2016,33 +2274,33 @@ fn every_appearance_change_works_the_style_out_again() {
     }
     let style = |w: &mut World| w.get(c).unwrap().state.get("weapon_style").copied().unwrap_or(0);
     // SetAppearanceType (178) to a humanoid row.
-    call(&mut w, &data, c, 178, &[O(c), I(1), I(0)]);
+    call(&mut w, &data, c, SET_APPEARANCE_TYPE, &[O(c), I(1), I(0)]);
     assert_eq!(style(&mut w), 1);
     // Gender (264) and race (270): nothing for the value it has, the recompute for another.
     w.get_mut(c).unwrap().appearance = 4;
-    call(&mut w, &data, c, 264, &[O(c), I(1)]);
+    call(&mut w, &data, c, SET_CREATURE_GENDER, &[O(c), I(1)]);
     assert_eq!(style(&mut w), 1);
     w.get_mut(c).unwrap().appearance = 0;
     w.get_mut(c).unwrap().state.insert("weapon_style", 0);
-    call(&mut w, &data, c, 264, &[O(c), I(2)]);
+    call(&mut w, &data, c, SET_CREATURE_GENDER, &[O(c), I(2)]);
     assert_eq!(style(&mut w), 1);
     w.get_mut(c).unwrap().state.insert("weapon_style", 0);
-    call(&mut w, &data, c, 270, &[O(c), I(3)]);
+    call(&mut w, &data, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
     assert_eq!(style(&mut w), 1);
     // SetItemMaterialType (137) and SetItemHeraldry (172) of a worn item.
     w.get_mut(c).unwrap().state.insert("weapon_style", 0);
-    call(&mut w, &data, c, 172, &[O(sword), I(0x1_05)]);
+    call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(sword), I(0x1_05)]);
     assert_eq!(style(&mut w), 1);
     assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().heraldry, 5);
     w.get_mut(c).unwrap().state.insert("weapon_style", 0);
-    call(&mut w, &data, c, 137, &[O(sword), I(2)]);
+    call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(2)]);
     assert_eq!(style(&mut w), 1);
     // `CAppearance::SetSlotMaterialType` (0x00747DD0): the main hand's appearance slot (3) holds the new material.
     assert_eq!(w.get(c).unwrap().creature.slot_looks.material[3], 2);
     // An unworn item's does not.
     let spare = made(&mut w, 2);
     w.get_mut(c).unwrap().state.insert("weapon_style", 0);
-    call(&mut w, &data, c, 172, &[O(spare), I(3)]);
+    call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(spare), I(3)]);
     assert_eq!(style(&mut w), 0);
 }
 
@@ -2109,7 +2367,10 @@ fn a_rune_goes_into_an_empty_slot_and_back_to_the_party() {
             Op::Const(Value::Int(1)),
             Op::Const(Value::Object(rune)),
             Op::Const(Value::Object(sword)),
-            Op::Action { command: 822, args: 3 },
+            Op::Action {
+                command: ADD_ITEM_SUB_ITEM,
+                args: 3,
+            },
             Op::Retn,
         ],
     ));
@@ -2120,7 +2381,10 @@ fn a_rune_goes_into_an_empty_slot_and_back_to_the_party() {
         vec![
             Op::Const(Value::Int(1)),
             Op::Const(Value::Object(sword)),
-            Op::Action { command: 823, args: 2 },
+            Op::Action {
+                command: REMOVE_ITEM_SUB_ITEM,
+                args: 2,
+            },
             Op::Retn,
         ],
     ));
@@ -2413,10 +2677,22 @@ fn a_followers_stored_equipment_goes_back_to_its_slot_and_is_then_forgotten() {
         f.data = Some(&data);
         assert!(f.equip(c, sword, SLOT_MAIN, -1));
     }
-    call(&mut w, &data, c, 346, &[Value::Object(c), Value::Object(chest)]);
+    call(
+        &mut w,
+        &data,
+        c,
+        STORE_FOLLOWER_INVENTORY,
+        &[Value::Object(c), Value::Object(chest)],
+    );
     assert!(w.get(chest).unwrap().inventory.contains(&sword));
     assert_eq!(w.party_state.stored_items.get(&sword).map(|s| s.owner), Some(c));
-    call(&mut w, &data, c, 348, &[Value::Object(c), Value::Object(chest)]);
+    call(
+        &mut w,
+        &data,
+        c,
+        RESTORE_FOLLOWER_INVENTORY,
+        &[Value::Object(c), Value::Object(chest)],
+    );
     assert_eq!(w.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&sword));
     assert!(w.party_state.stored_items.is_empty());
 }
@@ -2434,7 +2710,7 @@ fn a_runes_effects_belong_to_the_item_it_is_in() {
             w,
             &data,
             who,
-            212,
+            CREATE_ITEM_ON_OBJECT,
             &[r("wise_robe.uti"), O(who), I(1), s(""), I(0), I(1)],
         );
         let [O(item)] = item[..] else { panic!("{item:?}") };
@@ -2443,7 +2719,7 @@ fn a_runes_effects_belong_to_the_item_it_is_in() {
     let robe = make(&mut w, c);
     let rune = make(&mut w, c);
     w.get_mut(robe).unwrap().item.as_mut().unwrap().runes = vec![OBJECT_INVALID];
-    call(&mut w, &data, c, 392, &[O(c), O(robe), I(4), I(-1)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(robe), I(4), I(-1)]);
     assert_eq!(willpower_effects(&w, c).len(), 1, "the robe's own");
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
@@ -2463,7 +2739,7 @@ fn a_runes_effects_belong_to_the_item_it_is_in() {
     assert_eq!(willpower_effects(f.world, c).len(), 1);
     // The wearer's effects of the outer item all come off with it, a rune's included.
     assert!(crate::runes::attach_rune(&mut f, robe, rune, 0));
-    call(f.world, &data, c, 393, &[O(c), O(robe)]);
+    call(f.world, &data, c, UNEQUIP_ITEM, &[O(c), O(robe)]);
     assert!(willpower_effects(f.world, c).is_empty());
 }
 
@@ -2478,15 +2754,18 @@ fn a_property_added_to_an_unworn_item_is_stored_and_applied_when_worn() {
         &mut w,
         &data,
         c,
-        212,
+        CREATE_ITEM_ON_OBJECT,
         &[r("wise_robe.uti"), O(c), I(1), s(""), I(0), I(1)],
     );
     let [O(robe)] = robe[..] else { panic!("{robe:?}") };
-    call(&mut w, &data, c, 304, &[O(robe), I(1002)]);
-    call(&mut w, &data, c, 303, &[O(robe), I(1002), I(5)]);
-    assert_eq!(call(&mut w, &data, c, 784, &[O(robe), I(1002), I(0)]), [I(5)]);
+    call(&mut w, &data, c, REMOVE_ITEM_PROPERTY, &[O(robe), I(1002)]);
+    call(&mut w, &data, c, ADD_ITEM_PROPERTY, &[O(robe), I(1002), I(5)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_PROPERTY_POWER, &[O(robe), I(1002), I(0)]),
+        [I(5)]
+    );
     assert!(willpower_effects(&w, c).is_empty());
-    call(&mut w, &data, c, 392, &[O(c), O(robe), I(255), I(-1)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(robe), I(255), I(-1)]);
     assert_eq!(willpower_effects(&w, c), [(4, vec![3, 0], vec![5.0, 0.0])]);
 }
 
@@ -2621,17 +2900,23 @@ fn script_command_removeitemsbytag_0x006660c0_defaults_the_count_and_matches_the
     let mut w = World::default();
     let c = creature(&mut w);
     let make = |w: &mut World| {
-        let v = call(w, &data, c, 212, &[r("sword"), O(c), I(1), s("Foo"), I(0), I(1)]);
+        let v = call(
+            w,
+            &data,
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[r("sword"), O(c), I(1), s("Foo"), I(0), I(1)],
+        );
         let [O(item)] = v[..] else { panic!() };
         item
     };
     let (a, b) = (make(&mut w), make(&mut w));
-    call(&mut w, &data, c, 379, &[O(c), s("foo")]);
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("foo")]);
     assert!(
         w.get(a).is_some() && w.get(b).is_some(),
         "a tag of another case matches nothing"
     );
-    call(&mut w, &data, c, 379, &[O(c), s("Foo")]);
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("Foo")]);
     assert!(w.get(a).is_none() && w.get(b).is_none(), "no count removes all");
 }
 
@@ -2643,24 +2928,30 @@ fn script_command_removeitemsbytag_0x00761b30_takes_nothing_for_a_negative_count
     let mut w = World::default();
     let c = creature(&mut w);
     let make = |w: &mut World| {
-        let v = call(w, &data, c, 212, &[r("sword"), O(c), I(1), s("Foo"), I(0), I(1)]);
+        let v = call(
+            w,
+            &data,
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[r("sword"), O(c), I(1), s("Foo"), I(0), I(1)],
+        );
         let [O(item)] = v[..] else { panic!() };
         item
     };
     let (plot, plain) = (make(&mut w), make(&mut w));
     w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
-    call(&mut w, &data, c, 379, &[O(c), s("Foo"), I(-2)]);
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("Foo"), I(-2)]);
     assert!(
         w.get(plot).is_some() && w.get(plain).is_some(),
         "a count of -2 takes nothing"
     );
-    call(&mut w, &data, c, 379, &[O(c), s("Foo"), I(1)]);
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("Foo"), I(1)]);
     assert!(w.get(plain).is_none(), "the Backpack's match first");
     assert!(
         w.get(plot).is_some(),
         "the PlotItems' only for what the Backpack did not fill"
     );
-    call(&mut w, &data, c, 379, &[O(c), s("Foo"), I(-1)]);
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("Foo"), I(-1)]);
     assert!(w.get(plot).is_none(), "-1 takes the PlotItems' too");
 }
 
@@ -2672,15 +2963,21 @@ fn script_command_moveitem_0x00665ef0_ignores_the_targets_room() {
     let mut w = World::default();
     let c = creature(&mut w);
     let other = w.add(ObjectType::Creature, "o", "o", w.module(), [0.0; 3]);
-    call(&mut w, &data, c, 405, &[I(1), O(other)]);
+    call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(1), O(other)]);
     let mut made = Vec::new();
     for _ in 0..2 {
-        let v = call(&mut w, &data, c, 212, &[r("sword"), O(c), I(1), s(""), I(0), I(1)]);
+        let v = call(
+            &mut w,
+            &data,
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[r("sword"), O(c), I(1), s(""), I(0), I(1)],
+        );
         let [O(item)] = v[..] else { panic!() };
         made.push(item);
     }
     for item in &made {
-        call(&mut w, &data, c, 349, &[O(c), O(other), O(*item)]);
+        call(&mut w, &data, c, MOVE_ITEM, &[O(c), O(other), O(*item)]);
     }
     assert_eq!(w.get(other).unwrap().inventory.len(), 2, "past its one slot");
 }
@@ -2693,7 +2990,13 @@ fn an_add_with_the_merge_flag_places_the_item_as_its_own_entry() {
     let mut w = World::default();
     let (hero, party) = (w.hero(), w.party());
     let make = |w: &mut World| {
-        call(w, &data, hero, 212, &[r("arrows"), O(hero), I(5), s(""), I(0), I(1)]);
+        call(
+            w,
+            &data,
+            hero,
+            CREATE_ITEM_ON_OBJECT,
+            &[r("arrows"), O(hero), I(5), s(""), I(0), I(1)],
+        );
     };
     make(&mut w);
     make(&mut w);

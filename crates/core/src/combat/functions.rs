@@ -4,6 +4,23 @@ use super::body_bag::{body_bag, spawn_body_bag};
 use super::tactics::{LOAD_TACTICS_PRESET, Tactic};
 use super::threat::{threat_total, update_threat};
 use super::{CONJURING, HEALTH, INTS, MANA_STAMINA, OBJECTS, hostile_to};
+use crate::vm::commands::{
+    ADD_TACTIC_PRESET_ID, CAN_USE_CONDITIONED_ABILITY, CLEAR_CREATURE_PROPERTIES, CLEAR_ENEMY_THREAT,
+    CLEAR_PERCEPTION_LIST, CLEAR_THREAT_TABLE, DEPRECATED_GET_CREATURE_STRENGTH_MODIFIER, GET_ABILITIES_DUE_TO_AOES,
+    GET_ABILITY_COUNT, GET_ABILITY_LIST, GET_ATTACK_TARGET, GET_CAN_DIE_PERMANENTLY, GET_CONDITIONED_ABILITIES,
+    GET_CREATURE_ATTRIBUTE, GET_CREATURE_BODY_BAG, GET_CREATURE_MANA, GET_CREATURE_MAX_MANA, GET_CREATURE_MAX_STAMINA,
+    GET_CREATURE_STAMINA, GET_CREATURES_IN_MELEE_RING, GET_HEALTH, GET_NUM_TACTICS, GET_PERCEIVED_CREATURE_LIST,
+    GET_REMAINING_COOLDOWN, GET_TACTIC_COMMAND, GET_TACTIC_COMMAND_ITEM_TAG, GET_TACTIC_COMMAND_PARAM,
+    GET_TACTIC_CONDITION, GET_TACTIC_CONDITION_OBJECT, GET_TACTIC_PRESET_ID, GET_TACTIC_TARGET_OBJECT,
+    GET_TACTIC_TARGET_TYPE, GET_THREAT_ENEMY, GET_THREAT_TABLE_SIZE, GET_THREAT_VALUE_BY_INDEX,
+    GET_THREAT_VALUE_BY_OBJECT_ID, GET_WEAPON_ARMOR_PENETRATION, GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE,
+    GET_WEAPON_STRENGTH_MODIFIER, GET_WEAPON_STYLE, IS_ABILITY_AVAILABLE, IS_CONJURING, IS_MOVING,
+    IS_PARTY_PERCEIVING_HOSTILES, IS_PERCEIVING, IS_PERCEIVING_HOSTILES, IS_TACTIC_ENABLED, PLAY_ADDITIVE_ANIMATION,
+    SET_ABILITY_RESULT, SET_APPEARANCE_TYPE, SET_BODYBAG_DECAY_DELAY, SET_COOLDOWN, SET_CREATURE_MANA,
+    SET_CREATURE_MAX_MANA, SET_CREATURE_MAX_STAMINA, SET_CREATURE_STAMINA, SET_DEAD, SET_MAX_HEALTH, SET_NUM_TACTICS,
+    SET_TACTIC_ENTRY, SET_TACTIC_PRESET_ID, SPAWN_BODY_BAG, SWITCH_WEAPON_SET, TRIGGER_PERCEPTION,
+    UPDATE_CREATURE_PROPERTY, UPDATE_THREAT_TABLE,
+};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{OBJECT_INVALID, Value};
@@ -31,7 +48,7 @@ impl Functions<'_> {
     pub(crate) fn combat_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         match command {
             // Properties.
-            233 => {
+            GET_HEALTH => {
                 // GetHealth (0x0065A1E0, the object's slot +0x120; DAOLib
                 // dev/script_commands/stats.md): a creature's health's current, truncated; a
                 // placeable's health (+0x66C, as SetPlaceableHealth keeps it); a waypoint's slot
@@ -41,7 +58,7 @@ impl Functions<'_> {
                 self.property_rows();
                 m.push(Value::Int(self.world.health_of(o)));
             }
-            236 => {
+            SET_MAX_HEALTH => {
                 // SetMaxHealth (0x0065A330, stats.md): the value sign-extended from its low 16
                 // bits. A creature's slot (0x006AB5B0) sets its health's CURRENT, not its maximum
                 // (script.ldf's "maximum health" is not what the exe does): within its minimum and
@@ -59,7 +76,7 @@ impl Functions<'_> {
                     _ => {}
                 }
             }
-            241 | 245 => {
+            SET_CREATURE_MAX_STAMINA | SET_CREATURE_MAX_MANA => {
                 // SetCreatureMaxStamina, SetCreatureMaxMana (one handler, 0x0066CE90, stats.md):
                 // property 8's SetBase, so the maximum is the value plus WIL's share and the
                 // modifier; the current is pulled down to a lower total, not filled to a higher.
@@ -70,12 +87,12 @@ impl Functions<'_> {
                     self.set_property(o, MANA_STAMINA, BASE, n);
                 }
             }
-            242 | 244 | 238 | 240 => {
+            GET_CREATURE_MANA | GET_CREATURE_MAX_MANA | GET_CREATURE_STAMINA | GET_CREATURE_MAX_STAMINA => {
                 // GetCreatureMana, GetCreatureMaxMana, GetCreatureStamina, GetCreatureMaxStamina
                 // (0x0066CC30 and 0x0066CDC0, each pair one handler, stats.md): property 8's
                 // current or total, truncated, whatever the class; -1 for anything not a creature.
                 let o = m.pop_object()?;
-                let kind = if command == 242 || command == 238 {
+                let kind = if command == GET_CREATURE_MANA || command == GET_CREATURE_STAMINA {
                     CURRENT
                 } else {
                     TOTAL
@@ -87,7 +104,7 @@ impl Functions<'_> {
                 };
                 m.push(Value::Int(v));
             }
-            243 | 239 => {
+            SET_CREATURE_MANA | SET_CREATURE_STAMINA => {
                 // SetCreatureMana, SetCreatureStamina (one handler, 0x0066CD00, stats.md): property
                 // 8's current, within its minimum and its total; a creature alone.
                 let o = m.pop_object()?;
@@ -96,7 +113,7 @@ impl Functions<'_> {
                     self.set_property(o, MANA_STAMINA, CURRENT, n as f32);
                 }
             }
-            741 => {
+            UPDATE_CREATURE_PROPERTY => {
                 // UpdateCreatureProperty: adds to a current or a modifier; the others are not
                 // updated (its doc comment).
                 let o = m.pop_object()?;
@@ -106,7 +123,7 @@ impl Functions<'_> {
                 self.update_property_flagged(o, p, kind, delta, true);
             }
             // GetCreatureAttribute 0x0066D0E0: handler (DAOLib dev/script_commands)
-            248 => {
+            GET_CREATURE_ATTRIBUTE => {
                 // GetCreatureAttribute (0x0066D0A0 over GetCreatureProperty's helper 0x0066CF60,
                 // stats.md): the value truncated; -1 for anything not a creature or a value type
                 // outside 1 to 4 (the helper's -1.0).
@@ -120,7 +137,7 @@ impl Functions<'_> {
                 };
                 m.push(Value::Int(v));
             }
-            333 => {
+            CLEAR_CREATURE_PROPERTIES => {
                 // ClearCreatureProperties (0x00795C10 by 0x0066BE50, stats.md): each property of
                 // the main list (ids below 1000) given max(Min, 0) within Max as its base and, a
                 // depletable, its current, as the template load resets them (so health 1,
@@ -136,13 +153,13 @@ impl Functions<'_> {
 
             // The threat table.
             // GetThreatTableSize 0x0066CBA0: handler (DAOLib dev/script_commands)
-            201 => {
+            GET_THREAT_TABLE_SIZE => {
                 let o = m.pop_object()?;
                 let n = self.creature_data(o).map_or(0, |c| c.threat.len());
                 m.push(Value::Int(n as i32));
             }
             // GetThreatEnemy 0x0065A000 (ForScript_GetThreatEnemy 0x00740CC0: entry `index` of the table, 0xC bytes each, its object; -1 out of range)
-            200 | 199 => {
+            GET_THREAT_ENEMY | GET_THREAT_VALUE_BY_INDEX => {
                 // GetThreatEnemy (200) and GetThreatValueByIndex (199, 0x0065A0A0 -> 0x00740D10): an index out of range
                 // (unsigned, so a negative one too) reads the shared default entry 0x00C0CA74, {-1, 0.0, 0.0} in the
                 // exe's data: no object, 0.0 (DAOLib dev/script_commands/threatsystem.md).
@@ -150,12 +167,12 @@ impl Functions<'_> {
                 let i = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
                 let entry = self.creature_data(o).and_then(|c| c.threat.get(i)).copied();
                 m.push(match command {
-                    200 => Value::Object(entry.map_or(OBJECT_INVALID, |e| e.0)),
+                    GET_THREAT_ENEMY => Value::Object(entry.map_or(OBJECT_INVALID, |e| e.0)),
                     _ => Value::Float(entry.map_or(0.0, |e| threat_total(&e))),
                 });
             }
             // GetThreatValueByObjectID 0x0065A140 (ForScript_GetThreatValueByObjectID 0x00740FA0: `ThreatTable::FindEntryIndex`, then the entry's two floats added; 0.0 for none)
-            198 => {
+            GET_THREAT_VALUE_BY_OBJECT_ID => {
                 let o = m.pop_object()?;
                 let enemy = m.pop_object()?;
                 let v = self
@@ -165,7 +182,7 @@ impl Functions<'_> {
                 m.push(Value::Float(v));
             }
             // UpdateThreatTable 0x00659EE0: handler (DAOLib dev/script_commands)
-            204 => {
+            UPDATE_THREAT_TABLE => {
                 // UpdateThreatTable (0x00741D80, DAOLib dev/script_commands/threatsystem.md), on a
                 // creature alone; the enemy is not checked (an invalid one is an entry too).
                 let o = m.pop_object()?;
@@ -175,7 +192,7 @@ impl Functions<'_> {
                     update_threat(&mut c.threat, enemy, change);
                 }
             }
-            202 => {
+            CLEAR_THREAT_TABLE => {
                 // ClearThreatTable (0x00673030): emptied (`ThreatTable::Resize` 0x00670BA0 to 0), no event.
                 let o = m.pop_object()?;
                 if let Some(c) = self.creature_only_mut(o) {
@@ -183,7 +200,7 @@ impl Functions<'_> {
                 }
             }
             // ClearEnemyThreat 0x00659F80: handler (DAOLib dev/script_commands)
-            203 => {
+            CLEAR_ENEMY_THREAT => {
                 // ClearEnemyThreat (0x00741900): the enemy's entry erased; the rest not sorted again.
                 let o = m.pop_object()?;
                 let enemy = m.pop_object()?;
@@ -195,14 +212,14 @@ impl Functions<'_> {
             // Perception: the list is kept by perception.rs's update (the host calls it) and
             // TriggerPerception. GetNearestObject*'s nCheckPerceived reads the same set: membership
             // in the source creature's perceived list (+0xC18), creature.rs's `nearest`.
-            170 => {
+            IS_PERCEIVING => {
                 let a = m.pop_object()?;
                 let b = m.pop_object()?;
                 let creature = |id| self.world.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
                 let yes = creature(a) && creature(b) && self.creature_data(a).is_some_and(|c| c.perceived.contains(&b));
                 m.push(Value::Int(yes.into()));
             }
-            164 => {
+            IS_PERCEIVING_HOSTILES => {
                 // IsPerceivingHostiles (0x006AC230, DAOLib dev/script_commands/get_nearest.md):
                 // any hostile in the creature's perception list; FALSE for anything not a
                 // creature.
@@ -211,7 +228,7 @@ impl Functions<'_> {
                 let yes = creature && self.perceives_hostiles(o);
                 m.push(Value::Int(yes.into()));
             }
-            165 => {
+            IS_PARTY_PERCEIVING_HOSTILES => {
                 // IsPartyPerceivingHostiles (0x0062F9F0, get_nearest.md): the creature is only a
                 // gate (FALSE unless it is a creature); the answer is the active party's, whoever
                 // asks: any member perceiving a hostile. The pool outside the party is not asked.
@@ -223,7 +240,7 @@ impl Functions<'_> {
                         .any(|p| self.perceives_hostiles(p));
                 m.push(Value::Int(yes.into()));
             }
-            166 => {
+            TRIGGER_PERCEPTION => {
                 // `ScriptCommand::TRIGGERPERCEPTION` (0x0065A7B0): the perceiver (the first argument) a creature with an
                 // area and a room (its room id +0x150 found by 0x0067B430), else 0. Then 0x006B32A0 on the perceiver:
                 // 0 for itself or one already in its set (0x008704D0), and no event; else `CCCreature::CanPerceive`
@@ -264,7 +281,7 @@ impl Functions<'_> {
                 m.push(Value::Int(seen.into()));
             }
             // GetPerceivedCreatureList (GETPERCEIVEDCREATURELIST 0x00670D40 over ForScript_GetPerceivedCreatureList; an object that is no creature answers an empty array)
-            169 => {
+            GET_PERCEIVED_CREATURE_LIST => {
                 // GetPerceivedCreatureList (COMMAND_GETPERCEIVEDCREATURELIST 0x00670D40): pops the object, then bHostile.
                 let o = m.pop_object()?;
                 // The filter is 0 (all) or 1 (the hostile); any other value answers an empty array (the test at 0x006B33C4).
@@ -287,19 +304,19 @@ impl Functions<'_> {
                 m.push(Value::Array(OBJECTS, found));
             }
             // ClearPerceptionList 0x0065A870: handler (DAOLib dev/script_commands)
-            446 => {
+            CLEAR_PERCEPTION_LIST => {
                 let o = m.pop_object()?;
                 self.clear_perception_list(o);
             }
 
             // GetAttackTarget (0x00655000): the combat data's +4; none for a non-creature or a creature that has
             // none (OBJECT_INVALID).
-            522 => {
+            GET_ATTACK_TARGET => {
                 let o = m.pop_object()?;
                 let target = self.creature_only_mut(o).and_then(|c| c.attack_target);
                 m.push(Value::Object(target.unwrap_or(OBJECT_INVALID)));
             }
-            205 => {
+            GET_CREATURES_IN_MELEE_RING => {
                 // GetCreaturesInMeleeRing: the perceived bodies standing on the owner's ring (melee_ring.rs).
                 let owner = m.pop_object()?;
                 let start = m.pop_float()?;
@@ -317,7 +334,7 @@ impl Functions<'_> {
 
             // Cooldowns, against the world's clock.
             // GetRemainingCooldown 0x0066A280: handler (DAOLib dev/script_commands)
-            195 => {
+            GET_REMAINING_COOLDOWN => {
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
                 let tag = m.pop_string()?.to_ascii_lowercase();
@@ -329,7 +346,7 @@ impl Functions<'_> {
                 m.push(Value::Float(left as f32));
             }
             // SetCooldown 0x0066A150: handler (DAOLib dev/script_commands)
-            194 => {
+            SET_COOLDOWN => {
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
                 let seconds = m.pop_float()?;
@@ -356,7 +373,7 @@ impl Functions<'_> {
             }
 
             // Abilities.
-            859 => {
+            GET_ABILITY_LIST => {
                 // GetAbilityList (oCreature, nAbilityType, bOnCooldownOnly; ScriptCommand::GETABILITYLIST
                 // 0x00673080 over 0x0071D920, not declared in script.ldf): a creature's (GetStats) type vectors
                 // (abilities.rs), for type 0 talents, spells and skills appended in turn (0x0071D410 for 0x007199D0's
@@ -398,7 +415,7 @@ impl Functions<'_> {
                     });
                 m.push(Value::Array(INTS, found.into_iter().map(Value::Int).collect()));
             }
-            610 => {
+            IS_ABILITY_AVAILABLE => {
                 // IsAbilityAvailable (0x0065A690 over 0x0071BEF0, stats.md): 0 for a creature without the party's
                 // per-member data (stats+0x1B4, made by 0x0071CCD0 as it joins the pool; the getter 0x0069FE20).
                 let o = m.pop_object()?;
@@ -408,7 +425,7 @@ impl Functions<'_> {
                     && self.ability_available(o, ability);
                 m.push(Value::Int(yes.into()));
             }
-            615 => {
+            GET_ABILITY_COUNT => {
                 // GetAbilityCount (0x0071A2F0, stats.md): the stats keep an ability in its
                 // AbilityType's list (1 talents, 2 spells, 3 skills, 4 item abilities); nType 0
                 // counts the four, 1 to 4 one, any other the talents (0x007199D0's fallback).
@@ -436,7 +453,7 @@ impl Functions<'_> {
                     .count();
                 m.push(Value::Int(n as i32));
             }
-            389 => {
+            GET_ABILITIES_DUE_TO_AOES => {
                 // GetAbilitiesDueToAOEs (0x006734B0, DAOLib dev/script_commands.csv): the creature's +0xBA8 list walked in
                 // order, the triggers skipped, each area of effect's ability (+0x4D4) pushed when it is not 0; an
                 // array. Empty for anything not a creature.
@@ -452,7 +469,7 @@ impl Functions<'_> {
                     .collect();
                 m.push(Value::Array(INTS, abilities));
             }
-            816 => {
+            GET_CONDITIONED_ABILITIES => {
                 // GetConditionedAbilities (0x006743A0 over `ScriptBackend::ForScript_GetConditionedAbilities`
                 // 0x0071DD10): the creature's modal abilities switched on (the stats' +0xF8 list) whose asked
                 // conditions fail now (`ForScript_CanUseConditionedAbility` 0x0071C310 not 1); empty for an invalid
@@ -468,7 +485,7 @@ impl Functions<'_> {
                 modes.retain(|&a| !self.conditions_met(o, a, conditions));
                 m.push(Value::Array(INTS, modes.into_iter().map(Value::Int).collect()));
             }
-            731 => {
+            IS_CONJURING => {
                 // IsConjuring (ScriptCommand 0x00659CC0): 1 when ForScript_IsConjuring (0x0073C7B0) gives sub-action type 7,
                 // the current command's first, which is the conjure of an ability's use. The host files it on the creature
                 // (`CONJURING`) as its cast enters and leaves the conjure phase; rules_core's damage test of a caster asks it.
@@ -480,7 +497,7 @@ impl Functions<'_> {
                         .is_some_and(|c| c.state.get(CONJURING).is_some_and(|v| *v != 0));
                 m.push(Value::Int(yes.into()));
             }
-            819 => {
+            CAN_USE_CONDITIONED_ABILITY => {
                 // CanUseConditionedAbility (0x0066C1F0 over 0x0071C310, DAOLib
                 // dev/script_commands/abilities.md); no shipped script calls it.
                 let o = m.pop_object()?;
@@ -493,23 +510,23 @@ impl Functions<'_> {
             // Tactics: kept as scripts set them; the engine evaluates none (the scripts' ai_main_h_2
             // does: DAOLib dev/PARTY.md, "Does the engine evaluate tactics? No"). #34: only a
             // creature in the party's pool has them (`has_tactics`); the rest answer the defaults.
-            772 | 365 => {
+            GET_NUM_TACTICS | GET_TACTIC_PRESET_ID => {
                 // #34: GetNumTactics (0x0066D580) answers 0 while the party AI is off, or with no
                 // tactics. GetTacticPresetID (0x00651650, `ForScript_GetTacticPresetID` 0x007ADAB0) answers the preset SetTacticPresetID made
                 // the creature's (PresetType 2), else 0, and 0 while Dirty (the screen's change of a
                 // row, `DirtyPreset`: a save may carry it).
                 let o = m.pop_object()?;
                 let v = self.creature_data(o).filter(|_| self.has_tactics(o)).map_or(0, |c| {
-                    if command == 772 {
+                    if command == GET_NUM_TACTICS {
                         c.num_tactics
                     } else {
                         c.tactic_preset()
                     }
                 });
-                let off = command == 772 && self.creature_data(o).is_some_and(|c| c.party_ai_off);
+                let off = command == GET_NUM_TACTICS && self.creature_data(o).is_some_and(|c| c.party_ai_off);
                 m.push(Value::Int(if off { 0 } else { v }));
             }
-            773 => {
+            SET_NUM_TACTICS => {
                 // SetNumTactics (0x0066D600, Party.md; `PartyTactics::SetNumTactics` 0x007AFB70 through
                 // `PartyTactics::ResizeEntries` 0x007AF2E0): a creature's tactics resized to n, those past it deleted, no clamp; bSendNotification's notice of new slots is the interface's.
                 // A negative n changes nothing: the exe's compare is unsigned (0x007AF31F). A count past the
@@ -539,7 +556,7 @@ impl Functions<'_> {
                 }
             }
             // AddTacticPresetID 0x00651710: handler (DAOLib dev/script_commands)
-            367 => {
+            ADD_TACTIC_PRESET_ID => {
                 // AddTacticPresetID (0x007AF4E0): any id, once, on a creature.
                 let o = m.pop_object()?;
                 let preset = m.pop_int()?;
@@ -550,7 +567,7 @@ impl Functions<'_> {
                 }
             }
             // SetTacticPresetID 0x006516B0: handler (DAOLib dev/script_commands)
-            366 => {
+            SET_TACTIC_PRESET_ID => {
                 // SetTacticPresetID (0x007ADB40, Party.md): only a preset AddTacticPresetID added.
                 // Every tactic is reset (enabled, the rest 0), EVENT_TYPE_LOAD_TACTICS_PRESET (83)
                 // delivered at once to the creature (object 0 the creature, int 0 the preset) for
@@ -581,25 +598,25 @@ impl Functions<'_> {
                 }
             }
             // GetTacticTargetType..GetTacticCommandParam: GetTacticCommandParam 0x0066B050 (entry +0xB8).
-            774..=778 => {
+            774..=GET_TACTIC_COMMAND_PARAM => {
                 let o = m.pop_object()?;
                 let index = m.pop_int()?;
                 let t = self.tactic(o, index);
                 m.push(Value::Int(match command {
                     // #34: IsTacticEnabled (0x0066ACC0): on, and a target, a condition and a
                     // command all set; the party AI switch not read.
-                    774 => (t.enabled && t.target_type != 0 && t.condition != 0 && t.command != 0).into(),
+                    IS_TACTIC_ENABLED => (t.enabled && t.target_type != 0 && t.condition != 0 && t.command != 0).into(),
                     // GetTacticTargetType 0x0066AD80: handler (DAOLib dev/script_commands)
-                    775 => t.target_type,
+                    GET_TACTIC_TARGET_TYPE => t.target_type,
                     // GetTacticCondition 0x0066AEA0: handler (DAOLib dev/script_commands)
-                    776 => t.condition,
+                    GET_TACTIC_CONDITION => t.condition,
                     // GetTacticCommand 0x0066AFC0: handler (DAOLib dev/script_commands)
-                    777 => t.command,
+                    GET_TACTIC_COMMAND => t.command,
                     _ => t.param,
                 }));
             }
             // GetTacticTargetObject 0x0066AE10, GetTacticConditionObject 0x0066AF30: handler (DAOLib dev/script_commands)
-            372 | 373 => {
+            GET_TACTIC_TARGET_OBJECT | GET_TACTIC_CONDITION_OBJECT => {
                 // GetTacticTargetObject, GetTacticConditionObject (Party.md): the objects a
                 // per-follower tactic names, which SetTacticEntry sets none of: a row none was given
                 // answers its constructor's 0 (0x007AD310 makes TargetID and ConditionID 0). Out of
@@ -607,14 +624,14 @@ impl Functions<'_> {
                 // the condition's OBJECT_INVALID.
                 let o = m.pop_object()?;
                 let index = m.pop_int()?;
-                let none = if command == 373 && !self.has_tactic(o, index) {
+                let none = if command == GET_TACTIC_CONDITION_OBJECT && !self.has_tactic(o, index) {
                     OBJECT_INVALID
                 } else {
                     0
                 };
                 let t = self.tactic(o, index);
                 m.push(Value::Object(
-                    if command == 372 {
+                    if command == GET_TACTIC_TARGET_OBJECT {
                         t.target_object
                     } else {
                         t.condition_object
@@ -622,14 +639,14 @@ impl Functions<'_> {
                     .unwrap_or(none),
                 ));
             }
-            374 => {
+            GET_TACTIC_COMMAND_ITEM_TAG => {
                 // GetTacticCommandItemTag (0x006614F0): +0x128, the item's tag, which SetTacticEntry does not
                 // set (a save's load and the item refresh, refresh_tactic_items, do).
                 let o = m.pop_object()?;
                 let index = m.pop_int()?;
                 m.push(Value::String(self.tactic(o, index).item_tag.as_str().into()));
             }
-            319 => {
+            SET_TACTIC_ENTRY => {
                 // SetTacticEntry (0x006615F0, Party.md): the index counted from 1, within the
                 // creature's number of tactics; a tactic its tables or the validity test refuse
                 // (tactic_allowed) is silently not set, and nothing is pushed either way. The preset is not marked changed. Only +0x58, +0x68, +0x88, +0xA8
@@ -655,20 +672,20 @@ impl Functions<'_> {
             }
 
             // Weapons and appearance.
-            354 => {
+            GET_WEAPON_STYLE => {
                 // GetWeaponStyle (0x00668A20 to 0x006A3C30, DAOLib dev/script_commands/
                 // spells_combat.md): the style of its combat animation set, 0 for anything not a
                 // creature. The set is not kept: it is taken from the weapons in hand (items.rs).
                 let o = m.pop_object()?;
                 m.push(Value::Int(self.weapon_style(o)));
             }
-            700 => {
+            DEPRECATED_GET_CREATURE_STRENGTH_MODIFIER => {
                 // DEPRECATED_GetCreatureStrengthModifier (0x0066A490, spells_combat.md): computes
                 // nothing; 0 for a creature (which has its stats), -1 for anything else.
                 let o = m.pop_object()?;
                 m.push(Value::Int(if self.is_creature(o) { 0 } else { -1 }));
             }
-            693 | 699 | 703 => {
+            GET_WEAPON_ATTACK_RATING | GET_WEAPON_BASE_DAMAGE | GET_WEAPON_ARMOR_PENETRATION => {
                 // GetWeaponAttackRating, GetWeaponBaseDamage, GetWeaponArmorPenetration: a
                 // bitm_base column of the hand's weapon (items.rs). Their shared handler,
                 // 0x0066A3B0, starts its float answer at -0.1 (0x00B0839C) and its int at -1, and
@@ -676,7 +693,11 @@ impl Functions<'_> {
                 // with 703 a target that is none (read by lib-agent-2, 2026-10-18,
                 // lib-agent-2-wstyle.md); 703's target is otherwise unused.
                 let o = m.pop_object()?;
-                let target = if command == 703 { Some(m.pop_object()?) } else { None };
+                let target = if command == GET_WEAPON_ARMOR_PENETRATION {
+                    Some(m.pop_object()?)
+                } else {
+                    None
+                };
                 let main_hand = m.pop_int()? == 1;
                 let valid = self.is_creature(o) && target.is_none_or(|t| self.is_creature(t));
                 m.push(match (command, valid) {
@@ -686,7 +707,7 @@ impl Functions<'_> {
                     _ => Value::Float(self.weapon_column(o, main_hand, command)),
                 });
             }
-            701 => {
+            GET_WEAPON_STRENGTH_MODIFIER => {
                 // GetWeaponStrengthModifier: always -0.1. Its case in 0x0066A3B0 (0x0066A4B6)
                 // pops the hand, then looks up a target it never popped (handle -1, always none)
                 // and so answers the handler's default float, -0.1 (0x00B0839C); the backend
@@ -699,7 +720,7 @@ impl Functions<'_> {
                 m.push(Value::Float(WEAPON_DEFAULT));
             }
             // SwitchWeaponSet 0x0065CCC0: handler (DAOLib dev/script_commands)
-            273 => {
+            SWITCH_WEAPON_SET => {
                 // To the set asked, or the other of the two for INVALID_WEAPON_SET (-1); the
                 // weapons change hands (items.rs).
                 let o = m.pop_object()?;
@@ -718,7 +739,7 @@ impl Functions<'_> {
                     }
                 }
             }
-            178 => {
+            SET_APPEARANCE_TYPE => {
                 // SetAppearanceType (0x00674C80, DAOLib dev/script_commands/bio_appearance.md), on
                 // a creature alone: only -1 (back to the original row) or a row above 0, taken as
                 // its low 16 bits. bSetAsOriginal with a row makes it the original first; the same
@@ -791,7 +812,7 @@ impl Functions<'_> {
                 }
             }
             // IsMoving 0x00666550: handler (DAOLib dev/script_commands)
-            388 => {
+            IS_MOVING => {
                 // IsMoving (0x00666550): a creature (`GetCreatureById`, 0x00666582) whose mover's state (+0xB20, the movement
                 // controller's +0xF0) is not 0 (`CMP [EAX+0xB20], EDX` at 0x0066658D, `SETNZ`): walking, running, stopping or
                 // turning in place, whatever drives it, not only a move command. The host keeps those creatures in
@@ -805,7 +826,7 @@ impl Functions<'_> {
             }
 
             // Death and bodies.
-            184 => {
+            GET_CAN_DIE_PERMANENTLY => {
                 // GetCanDiePermanently (0x006645A0, spells_combat.md): a creature not in the party
                 // pool whose template's NoPermDeath (+0xBD8, where the host gives it:
                 // "no_perm_death") is 0; anything not a creature FALSE. Death is not consulted.
@@ -819,18 +840,18 @@ impl Functions<'_> {
                 m.push(Value::Int(can.into()));
             }
             // GetCreatureBodyBag 0x0065F3D0: handler (DAOLib dev/script_commands)
-            827 => {
+            GET_CREATURE_BODY_BAG => {
                 // The body bag SpawnBodyBag left it (the exe's CCCreature +0x790), else none.
                 let o = m.pop_object()?;
                 m.push(Value::Object(body_bag(self.world, o)));
             }
             // SpawnBodyBag 0x0065E3A0: handler (DAOLib dev/script_commands)
-            672 => {
+            SPAWN_BODY_BAG => {
                 let o = m.pop_object()?;
                 let force = m.pop_int()? != 0;
                 spawn_body_bag(self, o, force);
             }
-            729 => {
+            SET_DEAD => {
                 // SetDead: the exe registers no handler for 729 (the coverage example's handler
                 // column is empty; no shipped script calls it), so ExecuteCommand (0x0064DD60)
                 // answers -642 before popping anything and the calling script aborts, as for 649
@@ -840,7 +861,7 @@ impl Functions<'_> {
                 ));
             }
 
-            715 => {
+            SET_ABILITY_RESULT => {
                 // SetAbilityResult (0x0065E050, spells_combat.md): the creature's cast record
                 // takes its current command's ability and the two results, which the impact's
                 // ABILITY_CAST_IMPACT gives back (ability.rs's cast_impact). Nothing for anything
@@ -871,7 +892,7 @@ impl Functions<'_> {
             // layer: lib-agent-2, anim2-hits).
             // The first argument is on top, as for every command (rules_core 0x678e pushes 0, 103,
             // then the target).
-            196 => {
+            PLAY_ADDITIVE_ANIMATION => {
                 // PLAYOVERLAYANIMATION (0x00659300): GetObjectById must find the object (0x006593A6); the row's state tests
                 // (the playing animation's State 1 declines, the row's State 1 or 2, a weight not 0 unless forced:
                 // 0x00696B50) are the host's, which holds the animations.
@@ -884,7 +905,7 @@ impl Functions<'_> {
             }
             // SetBodybagDecayDelay (0x0066BE50): the corpse's decay delay (0x0069F360) on the bag's creature
             // (a creature given is taken as it is; decay.rs).
-            698 => {
+            SET_BODYBAG_DECAY_DELAY => {
                 let o = m.pop_object()?;
                 let ms = m.pop_int()?;
                 let creature = self
@@ -907,48 +928,78 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         // IsPerceivingHostiles, IsPartyPerceivingHostiles, ClearPerceptionList, GetAttackTarget,
         // GetAbilitiesDueToAOEs, IsConjuring, GetNumTactics, GetTacticPresetID, GetWeaponStyle,
         // IsMoving, GetCanDiePermanently, GetCreatureBodyBag
-        233 | 242 | 244 | 201 | 202 | 164 | 165 | 446 | 522 | 389 | 731 | 772 | 365 | 354 | 388 | 184 | 827 => 1,
+        GET_HEALTH
+        | GET_CREATURE_MANA
+        | GET_CREATURE_MAX_MANA
+        | GET_THREAT_TABLE_SIZE
+        | CLEAR_THREAT_TABLE
+        | IS_PERCEIVING_HOSTILES
+        | IS_PARTY_PERCEIVING_HOSTILES
+        | CLEAR_PERCEPTION_LIST
+        | GET_ATTACK_TARGET
+        | GET_ABILITIES_DUE_TO_AOES
+        | IS_CONJURING
+        | GET_NUM_TACTICS
+        | GET_TACTIC_PRESET_ID
+        | GET_WEAPON_STYLE
+        | IS_MOVING
+        | GET_CAN_DIE_PERMANENTLY
+        | GET_CREATURE_BODY_BAG => 1,
         // GetCreatureStamina, GetCreatureMaxStamina, ClearCreatureProperties,
         // DEPRECATED_GetCreatureStrengthModifier
-        238 | 240 | 333 | 700 => 1,
+        GET_CREATURE_STAMINA
+        | GET_CREATURE_MAX_STAMINA
+        | CLEAR_CREATURE_PROPERTIES
+        | DEPRECATED_GET_CREATURE_STRENGTH_MODIFIER => 1,
         // SetCreatureMaxStamina, SetCreatureMaxMana, GetWeaponAttackRating, GetWeaponBaseDamage,
         // GetWeaponStrengthModifier, SetDead
-        241 | 245 | 693 | 699 | 701 | 729 => 2,
+        SET_CREATURE_MAX_STAMINA
+        | SET_CREATURE_MAX_MANA
+        | GET_WEAPON_ATTACK_RATING
+        | GET_WEAPON_BASE_DAMAGE
+        | GET_WEAPON_STRENGTH_MODIFIER
+        | SET_DEAD => 2,
         // GetWeaponArmorPenetration, SetAbilityResult, CanUseConditionedAbility
-        703 | 715 | 819 => 3,
+        GET_WEAPON_ARMOR_PENETRATION | SET_ABILITY_RESULT | CAN_USE_CONDITIONED_ABILITY => 3,
         // SetMaxHealth, SetCreatureMana, SetCreatureStamina, GetThreatEnemy, GetThreatValueBy*,
         // ClearEnemyThreat, IsPerceiving, TriggerPerception, GetPerceivedCreatureList,
         // IsAbilityAvailable, GetConditionedAbilities, Set/AddTacticPresetID, the tactic getters,
         // SwitchWeaponSet, SetBodybagDecayDelay, SpawnBodyBag (SetAttackDuration and
         // SetAimLoopDuration are attack.rs's)
-        236
-        | 243
-        | 239
-        | 200
-        | 199
-        | 198
-        | 203
-        | 170
-        | 166
-        | 169
-        | 610
-        | 816
-        | 366
-        | 367
-        | 774..=778
-        | 372
-        | 373
-        | 374
-        | 273
-        | 698
-        | 672 => 2,
+        SET_MAX_HEALTH
+        | SET_CREATURE_MANA
+        | SET_CREATURE_STAMINA
+        | GET_THREAT_ENEMY
+        | GET_THREAT_VALUE_BY_INDEX
+        | GET_THREAT_VALUE_BY_OBJECT_ID
+        | CLEAR_ENEMY_THREAT
+        | IS_PERCEIVING
+        | TRIGGER_PERCEPTION
+        | GET_PERCEIVED_CREATURE_LIST
+        | IS_ABILITY_AVAILABLE
+        | GET_CONDITIONED_ABILITIES
+        | SET_TACTIC_PRESET_ID
+        | ADD_TACTIC_PRESET_ID
+        | 774..=GET_TACTIC_COMMAND_PARAM
+        | GET_TACTIC_TARGET_OBJECT
+        | GET_TACTIC_CONDITION_OBJECT
+        | GET_TACTIC_COMMAND_ITEM_TAG
+        | SWITCH_WEAPON_SET
+        | SET_BODYBAG_DECAY_DELAY
+        | SPAWN_BODY_BAG => 2,
         // GetCreatureAttribute, UpdateThreatTable, GetRemainingCooldown, GetAbilityCount,
         // SetNumTactics, SetAppearanceType, PlayAdditiveAnimation
-        248 | 204 | 195 | 615 | 773 | 178 | 196 => 3,
-        859 => 3,       // GetAbilityList, not in script.ldf (the exe's registration)
-        741 | 194 => 4, // UpdateCreatureProperty, SetCooldown
-        205 => 5,       // GetCreaturesInMeleeRing (SetAttackResult is attack.rs's)
-        319 => 7,       // SetTacticEntry
+        GET_CREATURE_ATTRIBUTE
+        | UPDATE_THREAT_TABLE
+        | GET_REMAINING_COOLDOWN
+        | GET_ABILITY_COUNT
+        | SET_NUM_TACTICS
+        | SET_APPEARANCE_TYPE
+        | PLAY_ADDITIVE_ANIMATION => 3,
+        GET_ABILITY_LIST => 3, // GetAbilityList, not in script.ldf (the exe's registration)
+        UPDATE_CREATURE_PROPERTY | SET_COOLDOWN => 4, // UpdateCreatureProperty, SetCooldown
+        GET_CREATURES_IN_MELEE_RING => 5, // GetCreaturesInMeleeRing (SetAttackResult is attack.rs's)
+        SET_TACTIC_ENTRY => 7, // SetTacticEntry
         _ => return None,
     })
 }

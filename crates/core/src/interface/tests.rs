@@ -4,6 +4,24 @@ use super::gui::{gui_closed, gui_opened, gui_opened_int, training_event};
 use super::quickbar::{QuickSlot, quickslot_usable, set_quickslot};
 use super::sound::{MUSIC_VOLUME_STATE, MUSIC_VOLUME_TRIGGER, SOUND_ACTIVE, SOUND_PLAYING, SoundRequest};
 use super::*;
+use crate::vm::commands::{
+    ACTIVATE_SOUND_BY_TAG, BEGIN_SLIDESHOW, BEGIN_TRAINING_STEP, CHAR_GEN_CLEAR_ABILITY_LIST, DEBUG_CONSOLE_COMMAND,
+    DISPLAY_FLOATY_MESSAGE, DISPLAY_STATUS_MESSAGE, DO_AUTO_SAVE, GET_ACHIEVEMENT_COUNT_BY_ID, GET_AUTO_LEVEL_UP,
+    GET_CAN_LEVEL_UP, GET_GAME_MODE, GET_GAME_PLOT_ASSIST, GET_HAS_ACHIEVEMENT, GET_HAS_ACHIEVEMENT_BY_ID,
+    GET_M2DA_COLUMNS, GET_MAP_PIN_STATE, GET_MAX_LEVEL, GET_PARTY_PICKER_GUI_STATUS, GET_PLATFORM, GET_PLAY_TIME,
+    GET_PLAYER_MAP_PATCH, GET_PRC_ENABLED, GET_QUICKSLOT, GET_STRING_BY_STRING_ID, GET_TIME, GET_TLK_TABLE_STRING,
+    HIGHLIGHT_GUI_ELEMENT, INCREMENT_ACHIEVEMENT_COUNT_BY_ID, IS_PACKAGE_LOADED, IS_PRC_AVAILABLE, LOAD_CUTSCENE,
+    LOCK_QUICKSLOT_BAR, OPEN_FADE_MAP, OPEN_INVENTORY, OPEN_ITEM_UPGRADE_GUI, OPEN_STORE, PLAY_MOVIE, PLAY_MUSIC,
+    PLAY_SOUND, PLAY_SOUND_OBJECT, PLAY_SOUND_SET, PRINT_STRING, READ_INI_ENTRY, REQUEST_TARGET, RESET_ATMOSPHERE,
+    SET_ATMOSPHERE, SET_ATMOSPHERE_RGB, SET_AUTO_LEVEL_UP, SET_CAN_LEVEL_UP, SET_CHAMPIONSHIP_SCOREBOARD_ENTRY,
+    SET_DEATH_HINT, SET_GAME_COMPLETION_PERCENTAGE, SET_GAME_MODE, SET_LOC_NAME, SET_MAP_PATCH_STATE,
+    SET_MAP_PIN_STATE, SET_MUSIC_INTENSITY, SET_MUSIC_VOLUME_STATE_BY_TAG, SET_PARTY_PICKER_GUI_STATUS,
+    SET_PARTY_PICKER_STAGE, SET_PHYSICS_CONTROLLER, SET_PLOT_GIVER, SET_QUICKSLOT, SET_QUICKSLOT_BAR, SET_SOUND_SET,
+    SET_STORY_PLOT, SET_TOURNAMENT_SCOREBOARD_ENTRY, SET_TRAINING_MODE, SET_ZOOM_LEVEL,
+    SHOW_AREA_UNLOCKED_NOTIFICATION, SHOW_DEATH_SCREEN, SHOW_FLOATY_ICON, SHOW_PARTY_PICKER_GUI, SHOW_POPUP,
+    SHOW_SPEC_UNLOCKED_NOTIFICATION, SHOW_START_MENU, SHOW_TUTORIAL, SIGNAL_DAMAGE, START_CHAR_GEN, STOP_SOUND,
+    UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID,
+};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::machine::{Op, Script};
@@ -63,7 +81,15 @@ impl crate::vm::events::Scripts for Bark {
         (name == "bark").then(|| {
             Arc::new(Script::assemble(
                 "bark",
-                vec![int(0), s("barked"), Op::Action { command: 2, args: 2 }, Op::Retn],
+                vec![
+                    int(0),
+                    s("barked"),
+                    Op::Action {
+                        command: PRINT_STRING,
+                        args: 2,
+                    },
+                    Op::Retn,
+                ],
             ))
         })
     }
@@ -76,7 +102,14 @@ fn console_commands_answer_as_the_exe_registers_them() {
     let mut world = World::default();
     let (_, stack) = run(
         &mut world,
-        vec![s("textfield 1 2 hello"), Op::Action { command: 704, args: 1 }, Op::Retn],
+        vec![
+            s("textfield 1 2 hello"),
+            Op::Action {
+                command: DEBUG_CONSOLE_COMMAND,
+                args: 1,
+            },
+            Op::Retn,
+        ],
     );
     assert_eq!(
         stack,
@@ -84,7 +117,17 @@ fn console_commands_answer_as_the_exe_registers_them() {
             "ERROR: Cannot execute function \"textfield 1 2 hello\""
         ))]
     );
-    let (_, stack) = run(&mut world, vec![s(""), Op::Action { command: 704, args: 1 }, Op::Retn]);
+    let (_, stack) = run(
+        &mut world,
+        vec![
+            s(""),
+            Op::Action {
+                command: DEBUG_CONSOLE_COMMAND,
+                args: 1,
+            },
+            Op::Retn,
+        ],
+    );
     assert_eq!(stack, [Value::String(Arc::from(""))]);
     let mut f = Functions::new(&mut world);
     assert_eq!(
@@ -121,7 +164,10 @@ fn set_sound_set_gives_a_creature_its_set_and_default_and_a_save_only_its_set() 
         vec![
             s(name),
             Op::Const(Value::Object(o)),
-            Op::Action { command: 182, args: 2 },
+            Op::Action {
+                command: SET_SOUND_SET,
+                args: 2,
+            },
             Op::Retn,
         ]
     };
@@ -212,7 +258,14 @@ fn read_ini_entries(data: &dyn crate::world::game::Data, entries: &[(&str, &str)
     let mut world = World::default();
     let mut ops = Vec::new();
     for (heading, label) in entries {
-        ops.extend([s(label), s(heading), Op::Action { command: 809, args: 2 }]);
+        ops.extend([
+            s(label),
+            s(heading),
+            Op::Action {
+                command: READ_INI_ENTRY,
+                args: 2,
+            },
+        ]);
     }
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
@@ -263,7 +316,13 @@ fn is_prc_available_0x0066d930_is_true_where_an_add_in_is_listed() {
         let mut world = World::default();
         let script = Arc::new(Script::assemble(
             "test",
-            vec![Op::Action { command: 836, args: 0 }, Op::Retn],
+            vec![
+                Op::Action {
+                    command: IS_PRC_AVAILABLE,
+                    args: 0,
+                },
+                Op::Retn,
+            ],
         ));
         let mut machine = Machine::default();
         let mut functions = Functions::new(&mut world);
@@ -281,15 +340,30 @@ fn get_prc_enabled_asks_the_install_and_is_package_loaded_the_campaigns_packages
     world.set_packages(["Core_EP1".to_owned()]);
     let ops = vec![
         s("DAO_PRC_CP_1"),
-        Op::Action { command: 828, args: 1 },
+        Op::Action {
+            command: GET_PRC_ENABLED,
+            args: 1,
+        },
         s("DAO_PRC_CP_2"),
-        Op::Action { command: 828, args: 1 },
+        Op::Action {
+            command: GET_PRC_ENABLED,
+            args: 1,
+        },
         s(""),
-        Op::Action { command: 828, args: 1 },
+        Op::Action {
+            command: GET_PRC_ENABLED,
+            args: 1,
+        },
         s("dao_prc_cp_1"),
-        Op::Action { command: 862, args: 1 },
+        Op::Action {
+            command: IS_PACKAGE_LOADED,
+            args: 1,
+        },
         s("CORE_ep1"),
-        Op::Action { command: 862, args: 1 },
+        Op::Action {
+            command: IS_PACKAGE_LOADED,
+            args: 1,
+        },
         Op::Retn,
     ];
     let script = Arc::new(Script::assemble("test", ops));
@@ -316,21 +390,47 @@ fn flycam_hidden_and_the_start_menu() {
     let mut world = World::default();
     world.set_game_mode(GameMode::Combat, false);
     world.set_game_mode(GameMode::FlyCam, false);
-    let mode = vec![Op::Action { command: 529, args: 0 }, Op::Retn];
+    let mode = vec![
+        Op::Action {
+            command: GET_GAME_MODE,
+            args: 0,
+        },
+        Op::Retn,
+    ];
     let (_, stack) = run(&mut world, mode.clone());
     assert_eq!(stack, [Value::Int(1)]);
     world.set_game_mode(GameMode::FlyCam, true);
     let (_, stack) = run(&mut world, mode);
     assert_eq!(stack, [Value::Int(6)]);
     world.interface.paused = true;
-    let (log, _) = run(&mut world, vec![int(1), Op::Action { command: 362, args: 1 }, Op::Retn]);
+    let (log, _) = run(
+        &mut world,
+        vec![
+            int(1),
+            Op::Action {
+                command: SHOW_START_MENU,
+                args: 1,
+            },
+            Op::Retn,
+        ],
+    );
     assert_eq!(log, ["gui: start menu, credits first"]);
     assert!(!world.interface.paused);
     assert_eq!(world.interface.game_mode, GameMode::Pregame);
     // The music object's +0x94 (end-of-game credits) and the pregame data's scene: 62 with credits, -1 without.
     assert!(world.interface.end_credits_music);
     assert_eq!(world.interface.pregame_scene, 62);
-    let _ = run(&mut world, vec![int(0), Op::Action { command: 362, args: 1 }, Op::Retn]);
+    let _ = run(
+        &mut world,
+        vec![
+            int(0),
+            Op::Action {
+                command: SHOW_START_MENU,
+                args: 1,
+            },
+            Op::Retn,
+        ],
+    );
     assert!(!world.interface.end_credits_music);
     assert_eq!(world.interface.pregame_scene, -1);
 }
@@ -440,10 +540,22 @@ fn quickbars_are_the_party_datas() {
             int(ability),
             int(slot),
             o(c),
-            Op::Action { command: 748, args: 4 },
+            Op::Action {
+                command: SET_QUICKSLOT,
+                args: 4,
+            },
         ]
     };
-    let get = |c: u32, slot: i32| vec![int(slot), o(c), Op::Action { command: 330, args: 2 }];
+    let get = |c: u32, slot: i32| {
+        vec![
+            int(slot),
+            o(c),
+            Op::Action {
+                command: GET_QUICKSLOT,
+                args: 2,
+            },
+        ]
+    };
     let two = |command: u16, c: u32, n: i32| vec![int(n), o(c), Op::Action { command, args: 2 }];
     let ops: Vec<Op> = [
         set(hero, -1, 200),
@@ -453,19 +565,19 @@ fn quickbars_are_the_party_datas() {
         get(hero, 0),
         get(hero, 1),
         get(hero, 2),
-        two(328, hero, 5),
+        two(SET_QUICKSLOT_BAR, hero, 5),
         get(hero, 0),
-        two(328, hero, 2),
+        two(SET_QUICKSLOT_BAR, hero, 2),
         get(hero, 0),
-        two(328, hero, 0),
+        two(SET_QUICKSLOT_BAR, hero, 0),
         set(hero, 0, 0),
         get(hero, 0),
         get(hero, 1),
         set(stranger, 0, 7),
         get(stranger, 0),
-        two(329, hero, 1),
-        two(839, hero, 0),
-        two(839, stranger, 0),
+        two(LOCK_QUICKSLOT_BAR, hero, 1),
+        two(SET_PHYSICS_CONTROLLER, hero, 0),
+        two(SET_PHYSICS_CONTROLLER, stranger, 0),
         vec![Op::Retn],
     ]
     .concat();
@@ -488,7 +600,7 @@ fn quickbars_are_the_party_datas() {
     assert!(!world.interface.quickbars.contains_key(&stranger));
     assert_eq!(world.get(hero).unwrap().locals.ints.get(PHYSICS_DISABLED), Some(&1));
     assert_eq!(world.get(stranger).unwrap().locals.ints.get(PHYSICS_DISABLED), None);
-    let _ = run(&mut world, [two(329, hero, -1), vec![Op::Retn]].concat());
+    let _ = run(&mut world, [two(LOCK_QUICKSLOT_BAR, hero, -1), vec![Op::Retn]].concat());
     assert!(!world.interface.quickbars[&hero].locked);
 }
 
@@ -506,7 +618,16 @@ fn the_party_picker_is_asked_in_any_mode() {
     ] {
         world.set_game_mode(mode, true);
         world.interface.party_picker_asked = false;
-        let _ = run(&mut world, vec![Op::Action { command: 794, args: 0 }, Op::Retn]);
+        let _ = run(
+            &mut world,
+            vec![
+                Op::Action {
+                    command: SHOW_PARTY_PICKER_GUI,
+                    args: 0,
+                },
+                Op::Retn,
+            ],
+        );
         assert!(world.interface.party_picker_asked, "mode {mode:?}");
     }
 }
@@ -517,7 +638,13 @@ fn the_party_picker_is_asked_in_any_mode() {
 #[test]
 fn do_auto_save_asks_the_host_once_and_only_away_from_a_load() {
     let mut world = World::default();
-    let save = vec![Op::Action { command: 513, args: 0 }, Op::Retn];
+    let save = vec![
+        Op::Action {
+            command: DO_AUTO_SAVE,
+            args: 0,
+        },
+        Op::Retn,
+    ];
     let (_, stack) = run(&mut world, save.clone());
     assert!(stack.is_empty());
     assert!(crate::take_autosave(&mut world));
@@ -554,20 +681,35 @@ fn popups_pickers_and_death_are_asked_of_the_host() {
             Op::Const(Value::Object(owner)),
             int(1),
             int(321167),
-            Op::Action { command: 323, args: 5 },
+            Op::Action {
+                command: SHOW_POPUP,
+                args: 5,
+            },
             int(0),
             int(0),
             Op::Const(Value::Object(owner)),
             int(0),
             int(5),
-            Op::Action { command: 323, args: 5 },
+            Op::Action {
+                command: SHOW_POPUP,
+                args: 5,
+            },
             // ShowPartyPickerGUI(); SetDeathHint(3, 272); ShowDeathScreen(TRUE).
-            Op::Action { command: 794, args: 0 },
+            Op::Action {
+                command: SHOW_PARTY_PICKER_GUI,
+                args: 0,
+            },
             int(272),
             int(3),
-            Op::Action { command: 321, args: 2 },
+            Op::Action {
+                command: SET_DEATH_HINT,
+                args: 2,
+            },
             int(1),
-            Op::Action { command: 771, args: 1 },
+            Op::Action {
+                command: SHOW_DEATH_SCREEN,
+                args: 1,
+            },
             Op::Retn,
         ],
     );
@@ -600,7 +742,10 @@ fn set_zoom_level_asks_the_camera() {
             &mut world,
             vec![
                 Op::Const(Value::Float(z)),
-                Op::Action { command: 849, args: 1 },
+                Op::Action {
+                    command: SET_ZOOM_LEVEL,
+                    args: 1,
+                },
                 Op::Retn,
             ],
         );
@@ -630,44 +775,92 @@ fn setters_and_their_getters_agree() {
         vec![
             // SetGameMode(GM_COMBAT); GetGameMode().
             int(1),
-            Op::Action { command: 530, args: 1 },
-            Op::Action { command: 529, args: 0 },
+            Op::Action {
+                command: SET_GAME_MODE,
+                args: 1,
+            },
+            Op::Action {
+                command: GET_GAME_MODE,
+                args: 0,
+            },
             // SetCanLevelUp(hero, TRUE); GetCanLevelUp(hero).
             int(1),
             Op::Const(Value::Object(hero)),
-            Op::Action { command: 760, args: 2 },
+            Op::Action {
+                command: SET_CAN_LEVEL_UP,
+                args: 2,
+            },
             Op::Const(Value::Object(hero)),
-            Op::Action { command: 633, args: 1 },
+            Op::Action {
+                command: GET_CAN_LEVEL_UP,
+                args: 1,
+            },
             // SetAutoLevelUp(hero, 2); GetAutoLevelUp(hero).
             int(2),
             Op::Const(Value::Object(hero)),
-            Op::Action { command: 385, args: 2 },
+            Op::Action {
+                command: SET_AUTO_LEVEL_UP,
+                args: 2,
+            },
             Op::Const(Value::Object(hero)),
-            Op::Action { command: 384, args: 1 },
+            Op::Action {
+                command: GET_AUTO_LEVEL_UP,
+                args: 1,
+            },
             // GetMapPinState(pin) before and after SetMapPinState(pin, TRUE).
             Op::Const(Value::Object(pin)),
-            Op::Action { command: 653, args: 1 },
+            Op::Action {
+                command: GET_MAP_PIN_STATE,
+                args: 1,
+            },
             int(1),
             Op::Const(Value::Object(pin)),
-            Op::Action { command: 652, args: 2 },
+            Op::Action {
+                command: SET_MAP_PIN_STATE,
+                args: 2,
+            },
             Op::Const(Value::Object(pin)),
-            Op::Action { command: 653, args: 1 },
+            Op::Action {
+                command: GET_MAP_PIN_STATE,
+                args: 1,
+            },
             // SetPartyPickerGUIStatus(2); GetPartyPickerGUIStatus().
             int(2),
-            Op::Action { command: 311, args: 1 },
-            Op::Action { command: 312, args: 0 },
+            Op::Action {
+                command: SET_PARTY_PICKER_GUI_STATUS,
+                args: 1,
+            },
+            Op::Action {
+                command: GET_PARTY_PICKER_GUI_STATUS,
+                args: 0,
+            },
             // UnlockAchievementByID(7); GetHasAchievementByID(7), (8).
             int(7),
-            Op::Action { command: 616, args: 1 },
+            Op::Action {
+                command: UNLOCK_ACHIEVEMENT_BY_ID,
+                args: 1,
+            },
             int(7),
-            Op::Action { command: 603, args: 1 },
+            Op::Action {
+                command: GET_HAS_ACHIEVEMENT_BY_ID,
+                args: 1,
+            },
             int(8),
-            Op::Action { command: 603, args: 1 },
+            Op::Action {
+                command: GET_HAS_ACHIEVEMENT_BY_ID,
+                args: 1,
+            },
             // UnlockAchievement("ACH_X"); GetHasAchievement("ACH_X").
             s("ACH_X"),
-            Op::Action { command: 638, args: 1 },
+            Op::Action {
+                command: UNLOCK_ACHIEVEMENT,
+                args: 1,
+            },
             s("ACH_X"),
-            Op::Action { command: 629, args: 1 },
+            Op::Action {
+                command: GET_HAS_ACHIEVEMENT,
+                args: 1,
+            },
             Op::Retn,
         ],
     );
@@ -689,7 +882,10 @@ fn a_game_mode_change_is_told_to_the_module() {
         let mut ops = Vec::new();
         for m in modes {
             ops.push(int(*m));
-            ops.push(Op::Action { command: 530, args: 1 });
+            ops.push(Op::Action {
+                command: SET_GAME_MODE,
+                args: 1,
+            });
         }
         ops.push(Op::Retn);
         run(world, ops);
@@ -717,7 +913,14 @@ fn set_game_mode_drops_a_number_with_no_mode() {
     let mut world = World::default();
     let (log, _) = run(
         &mut world,
-        vec![int(13), Op::Action { command: 530, args: 1 }, Op::Retn],
+        vec![
+            int(13),
+            Op::Action {
+                command: SET_GAME_MODE,
+                args: 1,
+            },
+            Op::Retn,
+        ],
     );
     assert_eq!(log, ["SetGameMode: no game mode 13, dropped"]);
     assert_eq!(world.interface.game_mode, GameMode::Explore);
@@ -755,7 +958,13 @@ fn a_full_screen_screen_is_the_gui_mode() {
     world.set_game_mode(GameMode::Combat, false);
     told(&mut world);
     world.enter_gui_mode(false);
-    let ask = vec![Op::Action { command: 529, args: 0 }, Op::Retn];
+    let ask = vec![
+        Op::Action {
+            command: GET_GAME_MODE,
+            args: 0,
+        },
+        Op::Retn,
+    ];
     assert_eq!(run(&mut world, ask.clone()).1, [Value::Int(3)]);
     world.enter_gui_mode(false);
     assert_eq!(told(&mut world), [(change, GameMode::Gui, vec![GameMode::Combat])]);
@@ -920,7 +1129,7 @@ fn load_cutscene_0x0066d230_takes_the_cut_as_a_resource() {
     call(
         &mut w,
         c,
-        647,
+        LOAD_CUTSCENE,
         &[R(Arc::from("bhmcs_intro.cut")), O(c), I(1), I(0), I(0), I(0)],
     );
     assert_eq!(w.cutscenes_asked.len(), 1, "the cut is asked for");
@@ -960,7 +1169,17 @@ fn a_request_made_in_a_conversation_waits_for_its_end() {
             && world.mode_request_waits(GameMode::Movie)
             && world.mode_request_waits(GameMode::Loading)
     );
-    let (log, _) = run(&mut world, vec![int(1), Op::Action { command: 362, args: 1 }, Op::Retn]);
+    let (log, _) = run(
+        &mut world,
+        vec![
+            int(1),
+            Op::Action {
+                command: SHOW_START_MENU,
+                args: 1,
+            },
+            Op::Retn,
+        ],
+    );
     assert_eq!(log, ["gui: start menu, credits first"]);
     world.set_game_mode(GameMode::Combat, false);
     assert_eq!(
@@ -1042,7 +1261,14 @@ fn the_story_plot_is_kept() {
     let mut world = World::default();
     run(
         &mut world,
-        vec![s("plt_main"), Op::Action { command: 750, args: 1 }, Op::Retn],
+        vec![
+            s("plt_main"),
+            Op::Action {
+                command: SET_STORY_PLOT,
+                args: 1,
+            },
+            Op::Retn,
+        ],
     );
     // No plots at hand: a plot not known clears the story plot.
     assert_eq!(world.interface.story_plot, "");
@@ -1066,37 +1292,67 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
             // PlaySound(fire, "amb/fire"); PlaySound(fire, ""); StopSound("amb/fire").
             s("amb/fire"),
             Op::Const(Value::Object(fire)),
-            Op::Action { command: 477, args: 2 },
+            Op::Action {
+                command: PLAY_SOUND,
+                args: 2,
+            },
             s(""),
             Op::Const(Value::Object(fire)),
-            Op::Action { command: 477, args: 2 },
+            Op::Action {
+                command: PLAY_SOUND,
+                args: 2,
+            },
             s("amb/fire"),
-            Op::Action { command: 478, args: 1 },
+            Op::Action {
+                command: STOP_SOUND,
+                args: 1,
+            },
             // ActivateSoundByTag("fire", FALSE) twice: the player's area alone, once.
             int(0),
             s("fire"),
-            Op::Action { command: 487, args: 2 },
+            Op::Action {
+                command: ACTIVATE_SOUND_BY_TAG,
+                args: 2,
+            },
             int(0),
             s("fire"),
-            Op::Action { command: 487, args: 2 },
+            Op::Action {
+                command: ACTIVATE_SOUND_BY_TAG,
+                args: 2,
+            },
             // PlaySoundObject(fire): playing, Active left off.
             Op::Const(Value::Object(fire)),
-            Op::Action { command: 480, args: 1 },
+            Op::Action {
+                command: PLAY_SOUND_OBJECT,
+                args: 1,
+            },
             // SetMusicIntensity(3); SetMusicVolumeStateByTag("mus", 2).
             int(3),
-            Op::Action { command: 486, args: 1 },
+            Op::Action {
+                command: SET_MUSIC_INTENSITY,
+                args: 1,
+            },
             int(2),
             s("mus"),
-            Op::Action { command: 488, args: 2 },
+            Op::Action {
+                command: SET_MUSIC_VOLUME_STATE_BY_TAG,
+                args: 2,
+            },
             // PlaySoundSet(hero, 18, 0.0); on a sound object, nothing.
             Op::Const(Value::Float(0.0)),
             int(18),
             Op::Const(Value::Object(hero)),
-            Op::Action { command: 479, args: 3 },
+            Op::Action {
+                command: PLAY_SOUND_SET,
+                args: 3,
+            },
             Op::Const(Value::Float(0.0)),
             int(18),
             Op::Const(Value::Object(fire)),
-            Op::Action { command: 479, args: 3 },
+            Op::Action {
+                command: PLAY_SOUND_SET,
+                args: 3,
+            },
             Op::Retn,
         ],
     );
@@ -1155,23 +1411,41 @@ fn plot_givers_names_stores_and_the_party_picker() {
             // SetPlotGiver(hero, 2); SetPlotGiver(wp, 1): a creature's, as 1; a waypoint's not.
             int(2),
             Op::Const(Value::Object(hero)),
-            Op::Action { command: 751, args: 2 },
+            Op::Action {
+                command: SET_PLOT_GIVER,
+                args: 2,
+            },
             int(1),
             Op::Const(Value::Object(wp)),
-            Op::Action { command: 751, args: 2 },
+            Op::Action {
+                command: SET_PLOT_GIVER,
+                args: 2,
+            },
             // SetLocName(hero, 1234): SetName's name gone.
             int(1234),
             Op::Const(Value::Object(hero)),
-            Op::Action { command: 307, args: 2 },
+            Op::Action {
+                command: SET_LOC_NAME,
+                args: 2,
+            },
             // OpenStore(hero): nothing; OpenStore(store).
             Op::Const(Value::Object(hero)),
-            Op::Action { command: 447, args: 1 },
+            Op::Action {
+                command: OPEN_STORE,
+                args: 1,
+            },
             Op::Const(Value::Object(store)),
-            Op::Action { command: 447, args: 1 },
+            Op::Action {
+                command: OPEN_STORE,
+                args: 1,
+            },
             // SetPartyPickerStage("stage", "picker").
             s("picker"),
             s("stage"),
-            Op::Action { command: 858, args: 2 },
+            Op::Action {
+                command: SET_PARTY_PICKER_STAGE,
+                args: 2,
+            },
             Op::Retn,
         ],
     );
@@ -1203,28 +1477,58 @@ fn messages_go_to_the_log_and_defaults_answer_nothing() {
             int(0),
             s("Hello"),
             Op::Const(Value::Object(hero)),
-            Op::Action { command: 744, args: 5 },
+            Op::Action {
+                command: DISPLAY_FLOATY_MESSAGE,
+                args: 5,
+            },
             // OpenStore(hero): not a store, nothing.
             Op::Const(Value::Object(hero)),
-            Op::Action { command: 447, args: 1 },
+            Op::Action {
+                command: OPEN_STORE,
+                args: 1,
+            },
             // PlayMusic("x"): nothing.
             s("x"),
-            Op::Action { command: 484, args: 1 },
+            Op::Action {
+                command: PLAY_MUSIC,
+                args: 1,
+            },
             // GetStringByStringId(100) with no talk table, ReadIniEntry, GetTime,
             // GetPlayTime, GetMaxLevel, IncrementAchievementCountByID(3, 1), GetPRCEnabled.
             int(100),
-            Op::Action { command: 179, args: 1 },
+            Op::Action {
+                command: GET_STRING_BY_STRING_ID,
+                args: 1,
+            },
             s("SkipCharGen"),
             s("DebugOptions"),
-            Op::Action { command: 809, args: 2 },
-            Op::Action { command: 705, args: 0 },
-            Op::Action { command: 830, args: 0 },
-            Op::Action { command: 840, args: 0 },
+            Op::Action {
+                command: READ_INI_ENTRY,
+                args: 2,
+            },
+            Op::Action {
+                command: GET_TIME,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_PLAY_TIME,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_MAX_LEVEL,
+                args: 0,
+            },
             int(1),
             int(3),
-            Op::Action { command: 617, args: 2 },
+            Op::Action {
+                command: INCREMENT_ACHIEVEMENT_COUNT_BY_ID,
+                args: 2,
+            },
             s(""),
-            Op::Action { command: 828, args: 1 },
+            Op::Action {
+                command: GET_PRC_ENABLED,
+                args: 1,
+            },
             Op::Retn,
         ],
     );
@@ -1283,16 +1587,28 @@ fn the_talk_table_answers_a_string_id() {
         "test",
         vec![
             int(42),
-            Op::Action { command: 179, args: 1 },
+            Op::Action {
+                command: GET_STRING_BY_STRING_ID,
+                args: 1,
+            },
             // GetTlkTableString(42, 1), (42, 0): the exe's table takes a gender of 0 or 1 alone (0x00654BFA); GetM2DAColumns(98).
             int(1),
             int(42),
-            Op::Action { command: 14, args: 2 },
+            Op::Action {
+                command: GET_TLK_TABLE_STRING,
+                args: 2,
+            },
             int(0),
             int(42),
-            Op::Action { command: 14, args: 2 },
+            Op::Action {
+                command: GET_TLK_TABLE_STRING,
+                args: 2,
+            },
             int(98),
-            Op::Action { command: 12, args: 1 },
+            Op::Action {
+                command: GET_M2DA_COLUMNS,
+                args: 1,
+            },
             Op::Retn,
         ],
     ));
@@ -1324,36 +1640,69 @@ fn quickslots_map_patches_and_counts_are_kept() {
             int(10100),
             int(2),
             Op::Const(Value::Object(hero)),
-            Op::Action { command: 748, args: 4 },
+            Op::Action {
+                command: SET_QUICKSLOT,
+                args: 4,
+            },
             int(2),
             Op::Const(Value::Object(hero)),
-            Op::Action { command: 330, args: 2 },
+            Op::Action {
+                command: GET_QUICKSLOT,
+                args: 2,
+            },
             int(3),
             Op::Const(Value::Object(hero)),
-            Op::Action { command: 330, args: 2 },
+            Op::Action {
+                command: GET_QUICKSLOT,
+                args: 2,
+            },
             // GetPlayerMapPatch(hero, "mp_patch", 0).
             int(0),
             s("mp_patch"),
             Op::Const(Value::Object(hero)),
-            Op::Action { command: 651, args: 3 },
+            Op::Action {
+                command: GET_PLAYER_MAP_PATCH,
+                args: 3,
+            },
             // IncrementAchievementCountByID(5, 3) twice; GetAchievementCountByID(5).
             int(3),
             int(5),
-            Op::Action { command: 617, args: 2 },
+            Op::Action {
+                command: INCREMENT_ACHIEVEMENT_COUNT_BY_ID,
+                args: 2,
+            },
             Op::MovSp(-4),
             int(3),
             int(5),
-            Op::Action { command: 617, args: 2 },
+            Op::Action {
+                command: INCREMENT_ACHIEVEMENT_COUNT_BY_ID,
+                args: 2,
+            },
             Op::MovSp(-4),
             int(5),
-            Op::Action { command: 618, args: 1 },
+            Op::Action {
+                command: GET_ACHIEVEMENT_COUNT_BY_ID,
+                args: 1,
+            },
             // GetPlatform, GetGamePlotAssist; ShowTutorial(12), ShowDeathScreen(FALSE).
-            Op::Action { command: 694, args: 0 },
-            Op::Action { command: 602, args: 0 },
+            Op::Action {
+                command: GET_PLATFORM,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_GAME_PLOT_ASSIST,
+                args: 0,
+            },
             int(12),
-            Op::Action { command: 310, args: 1 },
+            Op::Action {
+                command: SHOW_TUTORIAL,
+                args: 1,
+            },
             int(0),
-            Op::Action { command: 771, args: 1 },
+            Op::Action {
+                command: SHOW_DEATH_SCREEN,
+                args: 1,
+            },
             Op::Retn,
         ],
     );
@@ -1378,29 +1727,35 @@ fn atmosphere_colours_clear_abilities_completion() {
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
     // SetAtmosphereRGB: the sun's colour taken; any other parameter fails the script.
-    call(&mut w, c, 801, &[I(20), F(1.0), F(0.5), F(0.0)]);
+    call(&mut w, c, SET_ATMOSPHERE_RGB, &[I(20), F(1.0), F(0.5), F(0.0)]);
     let ops = [I(22), F(1.0), F(0.5), F(0.0)].into_iter().rev().map(Op::Const);
     let mut ops: Vec<Op> = ops.collect();
-    ops.extend([Op::Action { command: 801, args: 4 }, Op::Retn]);
+    ops.extend([
+        Op::Action {
+            command: SET_ATMOSPHERE_RGB,
+            args: 4,
+        },
+        Op::Retn,
+    ]);
     let error = Machine::default()
         .run(&Arc::new(Script::assemble("t", ops)), &mut Functions::new(&mut w))
         .unwrap_err();
     assert!(error.what.contains("parameter 22"), "{error}");
     // SetGameCompletionPercentage clamped.
-    call(&mut w, c, 844, &[F(250.0)]);
+    call(&mut w, c, SET_GAME_COMPLETION_PERCENTAGE, &[F(250.0)]);
     assert_eq!(w.interface.completion, 100.0);
-    call(&mut w, c, 844, &[F(-3.0)]);
+    call(&mut w, c, SET_GAME_COMPLETION_PERCENTAGE, &[F(-3.0)]);
     assert_eq!(w.interface.completion, 0.0);
     // SetAutoLevelUp (0x00719B17): a creature with party data alone (the hero here).
     w.interface.quickbars.insert(w.hero(), Default::default());
-    call(&mut w, c, 385, &[O(c), I(1)]);
-    assert_eq!(call(&mut w, c, 384, &[O(c)]), [I(0)]);
+    call(&mut w, c, SET_AUTO_LEVEL_UP, &[O(c), I(1)]);
+    assert_eq!(call(&mut w, c, GET_AUTO_LEVEL_UP, &[O(c)]), [I(0)]);
     let hero = w.hero();
-    call(&mut w, c, 385, &[O(hero), I(1)]);
-    assert_eq!(call(&mut w, c, 384, &[O(hero)]), [I(1)]);
+    call(&mut w, c, SET_AUTO_LEVEL_UP, &[O(hero), I(1)]);
+    assert_eq!(call(&mut w, c, GET_AUTO_LEVEL_UP, &[O(hero)]), [I(1)]);
     // CharGen_ClearAbilityList with no tables: no ability's type known, all kept.
     w.get_mut(c).unwrap().abilities.add_ability(10500);
-    call(&mut w, c, 320, &[O(c), I(0)]);
+    call(&mut w, c, CHAR_GEN_CLEAR_ABILITY_LIST, &[O(c), I(0)]);
     assert!(w.get(c).unwrap().abilities.contains(&10500));
 }
 
@@ -1413,15 +1768,15 @@ fn start_chargen_import_flag_belongs_to_creation() {
     let mut w = World::default();
     let hero = w.hero();
     assert!(!w.interface.chargen_import_enabled, "off until a script asks");
-    call(&mut w, hero, 746, &[O(hero), I(0), I(1)]);
+    call(&mut w, hero, START_CHAR_GEN, &[O(hero), I(0), I(1)]);
     assert!(w.interface.chargen_import_enabled);
     assert_eq!(w.interface.start_chargen, Some((hero, 0)));
-    call(&mut w, hero, 746, &[O(hero), I(1), I(0)]);
+    call(&mut w, hero, START_CHAR_GEN, &[O(hero), I(1), I(0)]);
     assert!(
         w.interface.chargen_import_enabled,
         "a level-up does not touch the creation screen's button"
     );
-    call(&mut w, hero, 746, &[O(hero), I(0), I(0)]);
+    call(&mut w, hero, START_CHAR_GEN, &[O(hero), I(0), I(0)]);
     assert!(!w.interface.chargen_import_enabled);
 }
 
@@ -1434,16 +1789,19 @@ fn map_pins_are_waypoints_and_patches_abort() {
     let mut world = World::default();
     let pin = world.add(ObjectType::Waypoint, "wp", "wp", world.module(), [0.0; 3]);
     let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
-    assert_eq!(call(&mut world, c, 653, &[O(pin)]), [I(0)]);
-    call(&mut world, c, 652, &[O(pin), I(5)]);
-    assert_eq!(call(&mut world, c, 653, &[O(pin)]), [I(1)]);
-    call(&mut world, c, 652, &[O(c), I(1)]);
-    assert_eq!(call(&mut world, c, 653, &[O(c)]), [I(-1)]);
+    assert_eq!(call(&mut world, c, GET_MAP_PIN_STATE, &[O(pin)]), [I(0)]);
+    call(&mut world, c, SET_MAP_PIN_STATE, &[O(pin), I(5)]);
+    assert_eq!(call(&mut world, c, GET_MAP_PIN_STATE, &[O(pin)]), [I(1)]);
+    call(&mut world, c, SET_MAP_PIN_STATE, &[O(c), I(1)]);
+    assert_eq!(call(&mut world, c, GET_MAP_PIN_STATE, &[O(c)]), [I(-1)]);
     assert!(!world.get(c).unwrap().state.contains_key("map_note_enabled"));
     let ops = vec![
         int(1),
         Op::Const(Value::Object(pin)),
-        Op::Action { command: 649, args: 2 },
+        Op::Action {
+            command: SET_MAP_PATCH_STATE,
+            args: 2,
+        },
         Op::Retn,
     ];
     let script = Arc::new(Script::assemble("test", ops));
@@ -1462,7 +1820,10 @@ fn open_inventory(world: &mut World, object: u32, player: u32, can_add: i32) {
             int(can_add),
             o(player),
             o(object),
-            Op::Action { command: 410, args: 3 },
+            Op::Action {
+                command: OPEN_INVENTORY,
+                args: 3,
+            },
             Op::Retn,
         ],
     );
@@ -1517,8 +1878,14 @@ fn item_upgrade_and_fade_map_are_asked_of_the_host() {
     let (log, stack) = run(
         &mut world,
         vec![
-            Op::Action { command: 636, args: 0 },
-            Op::Action { command: 309, args: 0 },
+            Op::Action {
+                command: OPEN_ITEM_UPGRADE_GUI,
+                args: 0,
+            },
+            Op::Action {
+                command: OPEN_FADE_MAP,
+                args: 0,
+            },
             Op::Retn,
         ],
     );
@@ -1534,13 +1901,27 @@ fn begin_slideshow_keeps_the_conversation_cut_at_the_first_dot() {
     let r = |n: &str| Op::Const(Value::Resource(Arc::from(n)));
     let (_, stack) = run(
         &mut world,
-        vec![r("epi_slides.dlg.bak"), Op::Action { command: 632, args: 1 }, Op::Retn],
+        vec![
+            r("epi_slides.dlg.bak"),
+            Op::Action {
+                command: BEGIN_SLIDESHOW,
+                args: 1,
+            },
+            Op::Retn,
+        ],
     );
     assert!(stack.is_empty());
     assert_eq!(world.interface.slideshow.as_deref(), Some("epi_slides"));
     run(
         &mut world,
-        vec![r("cir_slides"), Op::Action { command: 632, args: 1 }, Op::Retn],
+        vec![
+            r("cir_slides"),
+            Op::Action {
+                command: BEGIN_SLIDESHOW,
+                args: 1,
+            },
+            Op::Retn,
+        ],
     );
     assert_eq!(world.interface.slideshow.as_deref(), Some("cir_slides"));
 }
@@ -1559,19 +1940,34 @@ fn floaty_requests_queue_for_the_layer() {
         vec![
             s("PlotGiver"),
             Op::Const(Value::Object(hero)),
-            Op::Action { command: 749, args: 2 },
+            Op::Action {
+                command: SHOW_FLOATY_ICON,
+                args: 2,
+            },
             s("PlotGiver"),
             Op::Const(Value::Object(chest)),
-            Op::Action { command: 749, args: 2 },
+            Op::Action {
+                command: SHOW_FLOATY_ICON,
+                args: 2,
+            },
             int(255),
             s("Paused"),
-            Op::Action { command: 747, args: 2 },
+            Op::Action {
+                command: DISPLAY_STATUS_MESSAGE,
+                args: 2,
+            },
             Op::Const(Value::Object(hero)),
             Op::Const(Value::Object(foe)),
-            Op::Action { command: 359, args: 2 },
+            Op::Action {
+                command: SIGNAL_DAMAGE,
+                args: 2,
+            },
             Op::Const(Value::Object(hero)),
             Op::Const(Value::Object(chest)),
-            Op::Action { command: 359, args: 2 },
+            Op::Action {
+                command: SIGNAL_DAMAGE,
+                args: 2,
+            },
             Op::Retn,
         ],
     );
@@ -1599,7 +1995,17 @@ fn floaty_requests_queue_for_the_layer() {
 #[test]
 fn a_training_session_begins_pauses_and_is_completed_on_leaving() {
     let set = |world: &mut World, mode| {
-        run(world, vec![int(mode), Op::Action { command: 842, args: 1 }, Op::Retn]);
+        run(
+            world,
+            vec![
+                int(mode),
+                Op::Action {
+                    command: SET_TRAINING_MODE,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        );
     };
     let mut world = World::default();
     world.interface.tutorials.show = false;
@@ -1634,7 +2040,17 @@ fn a_training_session_begins_pauses_and_is_completed_on_leaving() {
 #[test]
 fn set_training_mode_0x00692e90_clears_highlights_and_unpauses_only_on_the_ending() {
     let set = |world: &mut World, mode| {
-        run(world, vec![int(mode), Op::Action { command: 842, args: 1 }, Op::Retn]);
+        run(
+            world,
+            vec![
+                int(mode),
+                Op::Action {
+                    command: SET_TRAINING_MODE,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        );
     };
     let mut world = World::default();
     world.interface.tutorials.show = true;
@@ -1665,9 +2081,9 @@ fn bracket_ids_are_bounded_and_a_training_step_clears_the_highlights() {
             Op::Retn,
         ]
     };
-    run(&mut w, bracket(30, "Champ", 792));
-    run(&mut w, bracket(31, "Out", 792));
-    run(&mut w, bracket(-1, "Neg", 793));
+    run(&mut w, bracket(30, "Champ", SET_CHAMPIONSHIP_SCOREBOARD_ENTRY));
+    run(&mut w, bracket(31, "Out", SET_CHAMPIONSHIP_SCOREBOARD_ENTRY));
+    run(&mut w, bracket(-1, "Neg", SET_TOURNAMENT_SCOREBOARD_ENTRY));
     assert_eq!(w.interface.championship_scoreboard[30].name, "Champ");
     assert_eq!(
         w.interface
@@ -1680,11 +2096,27 @@ fn bracket_ids_are_bounded_and_a_training_step_clears_the_highlights() {
     assert!(w.interface.tournament_scoreboard.iter().all(|e| e.name.is_empty()));
     run(
         &mut w,
-        vec![int(7), int(3), Op::Action { command: 848, args: 2 }, Op::Retn],
+        vec![
+            int(7),
+            int(3),
+            Op::Action {
+                command: HIGHLIGHT_GUI_ELEMENT,
+                args: 2,
+            },
+            Op::Retn,
+        ],
     );
     run(
         &mut w,
-        vec![int(1), int(8), Op::Action { command: 848, args: 2 }, Op::Retn],
+        vec![
+            int(1),
+            int(8),
+            Op::Action {
+                command: HIGHLIGHT_GUI_ELEMENT,
+                args: 2,
+            },
+            Op::Retn,
+        ],
     );
     assert_eq!(w.interface.gui_highlights[3], Some(7));
     run(
@@ -1693,7 +2125,10 @@ fn bracket_ids_are_bounded_and_a_training_step_clears_the_highlights() {
             int(0),
             int(1050),
             int(2),
-            Op::Action { command: 843, args: 3 },
+            Op::Action {
+                command: BEGIN_TRAINING_STEP,
+                args: 3,
+            },
             Op::Retn,
         ],
     );
@@ -1712,7 +2147,10 @@ fn the_sky_takes_float_parameters_only_and_a_reset_restores_it() {
         vec![
             Op::Const(Value::Float(0.5)),
             int(param),
-            Op::Action { command: 800, args: 2 },
+            Op::Action {
+                command: SET_ATMOSPHERE,
+                args: 2,
+            },
             Op::Retn,
         ]
     };
@@ -1726,7 +2164,16 @@ fn the_sky_takes_float_parameters_only_and_a_reset_restores_it() {
     }
     run(&mut w, set(3));
     assert_eq!(w.interface.atmosphere.len(), 1);
-    run(&mut w, vec![Op::Action { command: 802, args: 0 }, Op::Retn]);
+    run(
+        &mut w,
+        vec![
+            Op::Action {
+                command: RESET_ATMOSPHERE,
+                args: 0,
+            },
+            Op::Retn,
+        ],
+    );
     assert!(w.interface.atmosphere.is_empty());
 }
 
@@ -1745,7 +2192,10 @@ fn request_target_asks_for_the_script_aim_in_explore_only() {
             Op::Const(Value::Float(0.0)),
             Op::Const(Value::Float(6.0)),
             int(4),
-            Op::Action { command: 860, args: 6 },
+            Op::Action {
+                command: REQUEST_TARGET,
+                args: 6,
+            },
             Op::Retn,
         ]
     };
@@ -1791,7 +2241,15 @@ fn an_achievement_counter_unlocks_at_its_threshold_once() {
     for (id, by) in [(7, 3), (7, 3), (7, 3), (8, 1), (9, 1)] {
         let script = Arc::new(Script::assemble(
             "test",
-            vec![int(by), int(id), Op::Action { command: 617, args: 2 }, Op::Retn],
+            vec![
+                int(by),
+                int(id),
+                Op::Action {
+                    command: INCREMENT_ACHIEVEMENT_COUNT_BY_ID,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
         ));
         let mut machine = Machine::default();
         machine.run(&script, &mut functions).unwrap();
@@ -1847,14 +2305,60 @@ fn an_achievement_unlocked_by_id_is_had_by_name_and_the_other_way() {
         machine.run(&script, &mut functions).unwrap();
         machine.stack().to_vec()
     };
-    ask(vec![int(7), Op::Action { command: 616, args: 1 }, Op::Retn]);
-    ask(vec![s("ACH_B"), Op::Action { command: 638, args: 1 }, Op::Retn]);
-    ask(vec![s("NOT_A_RECORD"), Op::Action { command: 638, args: 1 }, Op::Retn]);
-    ask(vec![int(9), Op::Action { command: 616, args: 1 }, Op::Retn]);
-    let mut by_name = |n: &str| ask(vec![s(n), Op::Action { command: 629, args: 1 }, Op::Retn]);
+    ask(vec![
+        int(7),
+        Op::Action {
+            command: UNLOCK_ACHIEVEMENT_BY_ID,
+            args: 1,
+        },
+        Op::Retn,
+    ]);
+    ask(vec![
+        s("ACH_B"),
+        Op::Action {
+            command: UNLOCK_ACHIEVEMENT,
+            args: 1,
+        },
+        Op::Retn,
+    ]);
+    ask(vec![
+        s("NOT_A_RECORD"),
+        Op::Action {
+            command: UNLOCK_ACHIEVEMENT,
+            args: 1,
+        },
+        Op::Retn,
+    ]);
+    ask(vec![
+        int(9),
+        Op::Action {
+            command: UNLOCK_ACHIEVEMENT_BY_ID,
+            args: 1,
+        },
+        Op::Retn,
+    ]);
+    let mut by_name = |n: &str| {
+        ask(vec![
+            s(n),
+            Op::Action {
+                command: GET_HAS_ACHIEVEMENT,
+                args: 1,
+            },
+            Op::Retn,
+        ])
+    };
     assert_eq!(by_name("ACH_A"), [Value::Int(1)], "unlocked by id, had by name");
     assert_eq!(by_name("NOT_A_RECORD"), [Value::Int(0)]);
-    let mut by_id = |id| ask(vec![int(id), Op::Action { command: 603, args: 1 }, Op::Retn]);
+    let mut by_id = |id| {
+        ask(vec![
+            int(id),
+            Op::Action {
+                command: GET_HAS_ACHIEVEMENT_BY_ID,
+                args: 1,
+            },
+            Op::Retn,
+        ])
+    };
     assert_eq!(by_id(8), [Value::Int(1)], "unlocked by name, had by id");
     assert_eq!(by_id(9), [Value::Int(0)], "a row with no name has no record");
 }
@@ -1888,12 +2392,21 @@ fn unlock_notifications_reach_the_hosts_alerts() {
         "test",
         vec![
             int(5),
-            Op::Action { command: 722, args: 1 },
+            Op::Action {
+                command: SHOW_SPEC_UNLOCKED_NOTIFICATION,
+                args: 1,
+            },
             int(99),
-            Op::Action { command: 722, args: 1 },
+            Op::Action {
+                command: SHOW_SPEC_UNLOCKED_NOTIFICATION,
+                args: 1,
+            },
             s("img"),
             s("Orzammar"),
-            Op::Action { command: 723, args: 2 },
+            Op::Action {
+                command: SHOW_AREA_UNLOCKED_NOTIFICATION,
+                args: 2,
+            },
             Op::Retn,
         ],
     ));
@@ -1977,7 +2490,10 @@ fn play_movie_0x0065ecb0_fails_for_a_cell_that_is_no_resource() {
     let mut functions = Functions::new(&mut world);
     let ops = vec![
         Op::Const(Value::String("intro".into())),
-        Op::Action { command: 173, args: 1 },
+        Op::Action {
+            command: PLAY_MOVIE,
+            args: 1,
+        },
         Op::Retn,
     ];
     assert!(
@@ -2002,7 +2518,10 @@ fn a_movie_holds_no_clock_waits_out_requests_and_ends_into_the_stack_then_the_ba
     let play = |name: &str| {
         vec![
             Op::Const(Value::Resource(name.into())),
-            Op::Action { command: 173, args: 1 },
+            Op::Action {
+                command: PLAY_MOVIE,
+                args: 1,
+            },
             Op::Retn,
         ]
     };

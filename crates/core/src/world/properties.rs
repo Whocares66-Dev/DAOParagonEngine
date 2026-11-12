@@ -930,6 +930,10 @@ pub(crate) fn regenerate(f: &mut Functions<'_>, seconds: f32) {
 mod tests {
     use super::*;
     use crate::interface::GameMode;
+    use crate::vm::commands::{
+        ADD_ABILITY, CLEAR_CREATURE_PROPERTIES, CREATE_ITEM_ON_OBJECT, ENGINE_SET_IMMORTAL, EQUIP_ITEM, IS_IMMORTAL,
+        IS_PLOT, REMOVE_ABILITY, SET_CREATURE_PROPERTY, SET_PLOT, UPDATE_CREATURE_PROPERTY,
+    };
 
     fn rows() -> Rows {
         let attribute = |link| Row {
@@ -1116,21 +1120,31 @@ mod tests {
             set(&rows, o, 7, CURRENT, 10.0);
             set(&rows, o, 14, BASE, 4.0);
         }
-        call(&mut w, c, 218, &[O(c), I(3)]);
-        assert_eq!(call(&mut w, c, 217, &[O(c)]), [I(1)]);
+        call(&mut w, c, SET_PLOT, &[O(c), I(3)]);
+        assert_eq!(call(&mut w, c, IS_PLOT, &[O(c)]), [I(1)]);
         super::regenerate(&mut Functions::new(&mut w), 3.0);
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 10.0);
-        call(&mut w, c, 218, &[O(c), I(0)]);
+        call(&mut w, c, SET_PLOT, &[O(c), I(0)]);
         super::regenerate(&mut Functions::new(&mut w), 3.0);
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 14.0);
 
-        call(&mut w, c, 220, &[O(c), I(5)]);
-        assert_eq!(call(&mut w, c, 219, &[O(c)]), [I(1)]);
-        call(&mut w, c, 741, &[O(c), I(7), F(-100.0), I(CURRENT)]);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(5)]);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
+        call(
+            &mut w,
+            c,
+            UPDATE_CREATURE_PROPERTY,
+            &[O(c), I(7), F(-100.0), I(CURRENT)],
+        );
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 1.0);
-        call(&mut w, c, 220, &[O(c), I(0)]);
-        assert_eq!(call(&mut w, c, 219, &[O(c)]), [I(0)]);
-        call(&mut w, c, 741, &[O(c), I(7), F(-100.0), I(CURRENT)]);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(0)]);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
+        call(
+            &mut w,
+            c,
+            UPDATE_CREATURE_PROPERTY,
+            &[O(c), I(7), F(-100.0), I(CURRENT)],
+        );
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 0.0);
     }
 
@@ -1349,12 +1363,12 @@ mod tests {
         let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
         // Dual-Weapon Finesse's passive (5200, Conditional 8: attack +5) with nothing in hand:
         // none.
-        run(&mut w, 253, vec![O(c), I(7000), I(0)]);
+        run(&mut w, ADD_ABILITY, vec![O(c), I(7000), I(0)]);
         assert_eq!(modifier(&w, 9), 0.0);
         let make = |w: &mut World, resref: &str| {
             let made = run(
                 w,
-                212,
+                CREATE_ITEM_ON_OBJECT,
                 vec![
                     crate::vm::value::Value::Resource(Arc::from(resref)),
                     O(c),
@@ -1368,24 +1382,24 @@ mod tests {
             item
         };
         let (sword, second, shield) = (make(&mut w, "sword"), make(&mut w, "sword"), make(&mut w, "shield"));
-        run(&mut w, 392, vec![O(c), O(sword), I(0), I(-1)]);
+        run(&mut w, EQUIP_ITEM, vec![O(c), O(sword), I(0), I(-1)]);
         assert_eq!(w.get(c).unwrap().creature.passive_condition, Some(1));
         assert_eq!(modifier(&w, 9), 0.0);
         // A second sword in the off hand: dual weapons (8), on.
-        run(&mut w, 392, vec![O(c), O(second), I(1), I(-1)]);
+        run(&mut w, EQUIP_ITEM, vec![O(c), O(second), I(1), I(-1)]);
         assert_eq!(w.get(c).unwrap().creature.passive_condition, Some(8));
         assert_eq!(modifier(&w, 9), 5.0);
         // A shield instead: weapon and shield (2), off.
-        run(&mut w, 392, vec![O(c), O(shield), I(1), I(-1)]);
+        run(&mut w, EQUIP_ITEM, vec![O(c), O(shield), I(1), I(-1)]);
         assert_eq!(w.get(c).unwrap().creature.passive_condition, Some(2));
         assert_eq!(modifier(&w, 9), 0.0);
         // The swords again, then the talent removed while dual-wielding: off.
-        run(&mut w, 392, vec![O(c), O(second), I(1), I(-1)]);
+        run(&mut w, EQUIP_ITEM, vec![O(c), O(second), I(1), I(-1)]);
         assert_eq!(modifier(&w, 9), 5.0);
-        run(&mut w, 254, vec![O(c), I(7000)]);
+        run(&mut w, REMOVE_ABILITY, vec![O(c), I(7000)]);
         assert_eq!(modifier(&w, 9), 0.0);
         // Gained while dual-wielding: on at once.
-        run(&mut w, 253, vec![O(c), I(7000), I(0)]);
+        run(&mut w, ADD_ABILITY, vec![O(c), I(7000), I(0)]);
         assert_eq!(modifier(&w, 9), 5.0);
     }
 
@@ -1424,7 +1438,7 @@ mod tests {
         assert_eq!(modifier(&w, 11), 10.0);
         assert_eq!(modifier(&w, 10), -10.0);
         // An ability added afterwards gives its own passive only: the restored ones are not applied again.
-        run(&mut w, 253, vec![O(c), I(90200), I(0)]);
+        run(&mut w, ADD_ABILITY, vec![O(c), I(90200), I(0)]);
         assert_eq!(modifier(&w, 11), 10.0);
         assert_eq!(modifier(&w, 9), 11.0);
     }
@@ -1448,12 +1462,12 @@ mod tests {
                 })
                 .collect()
         };
-        run(&mut w, 253, vec![O(c), I(90103), I(0)]);
-        run(&mut w, 253, vec![O(c), I(90200), I(0)]);
+        run(&mut w, ADD_ABILITY, vec![O(c), I(90103), I(0)]);
+        run(&mut w, ADD_ABILITY, vec![O(c), I(90200), I(0)]);
         assert_eq!(orders(&w), [(0, "tree_a".to_owned())], "applied once for two abilities");
-        run(&mut w, 254, vec![O(c), I(90103)]);
+        run(&mut w, REMOVE_ABILITY, vec![O(c), I(90103)]);
         assert_eq!(orders(&w).len(), 1, "still wanted by the other");
-        run(&mut w, 254, vec![O(c), I(90200)]);
+        run(&mut w, REMOVE_ABILITY, vec![O(c), I(90200)]);
         assert_eq!(orders(&w), [(0, "tree_a".to_owned()), (2, "tree_a".to_owned())]);
     }
 
@@ -1464,7 +1478,7 @@ mod tests {
         let c = creature(&mut w);
         let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
         // An item's ability is given by the equipment, not by AddAbility (the command refuses AbilityType 4, 0x00669AB0).
-        run(&mut w, 253, vec![O(c), I(90104), I(0)]);
+        run(&mut w, ADD_ABILITY, vec![O(c), I(90104), I(0)]);
         assert!(!w.get(c).unwrap().abilities.contains(&90104));
         w.get_mut(c).unwrap().abilities.add_ability(90104);
         {
@@ -1474,37 +1488,37 @@ mod tests {
         }
         assert_eq!(modifier(&w, 11), 10.0);
         // RemoveAbility of an item's ability: refused, the passive kept.
-        run(&mut w, 254, vec![O(c), I(90104)]);
+        run(&mut w, REMOVE_ABILITY, vec![O(c), I(90104)]);
         assert!(w.get(c).unwrap().abilities.contains(&90104));
         assert_eq!(modifier(&w, 11), 10.0);
         // ClearCreatureProperties: the bases back to their defaults, the modifiers kept.
         run(
             &mut w,
-            740,
+            SET_CREATURE_PROPERTY,
             vec![O(c), I(11), crate::vm::value::Value::Float(4.0), I(BASE)],
         );
         assert_eq!(get(&Rows::new(), w.get(c).unwrap(), 11, BASE), 4.0);
-        run(&mut w, 333, vec![O(c)]);
+        run(&mut w, CLEAR_CREATURE_PROPERTIES, vec![O(c)]);
         assert_eq!(get(&Rows::new(), w.get(c).unwrap(), 11, BASE), 0.0);
         assert_eq!(modifier(&w, 11), 10.0);
         assert_eq!(modifier(&w, 33), 50.0);
         // A health passive put on at full health raises the current with the maximum; at less
         // than full, not.
         let health = |w: &World, kind| get(&Rows::new(), w.get(c).unwrap(), 7, kind);
-        run(&mut w, 253, vec![O(c), I(90200), I(0)]);
+        run(&mut w, ADD_ABILITY, vec![O(c), I(90200), I(0)]);
         assert_eq!((health(&w, CURRENT), health(&w, TOTAL)), (21.0, 21.0));
-        run(&mut w, 254, vec![O(c), I(90200)]);
+        run(&mut w, REMOVE_ABILITY, vec![O(c), I(90200)]);
         run(
             &mut w,
-            740,
+            SET_CREATURE_PROPERTY,
             vec![O(c), I(7), crate::vm::value::Value::Float(10.0), I(BASE)],
         );
         run(
             &mut w,
-            740,
+            SET_CREATURE_PROPERTY,
             vec![O(c), I(7), crate::vm::value::Value::Float(5.0), I(CURRENT)],
         );
-        run(&mut w, 253, vec![O(c), I(90200), I(0)]);
+        run(&mut w, ADD_ABILITY, vec![O(c), I(90200), I(0)]);
         assert_eq!((health(&w, CURRENT), health(&w, TOTAL)), (5.0, 30.0));
     }
 
@@ -1541,16 +1555,28 @@ mod tests {
             f.data = Some(&Passives);
             Machine::default().run(&script, &mut f).unwrap();
         };
-        run(&mut w, 253, vec![Value::Object(c), Value::Int(200254), Value::Int(0)]);
-        run(&mut w, 253, vec![Value::Object(c), Value::Int(7000), Value::Int(0)]);
+        run(
+            &mut w,
+            ADD_ABILITY,
+            vec![Value::Object(c), Value::Int(200254), Value::Int(0)],
+        );
+        run(
+            &mut w,
+            ADD_ABILITY,
+            vec![Value::Object(c), Value::Int(7000), Value::Int(0)],
+        );
         assert_eq!(modifier(&w, 11), 23.0);
         assert_eq!(modifier(&w, 9), 0.0);
-        run(&mut w, 254, vec![Value::Object(c), Value::Int(90103)]);
+        run(&mut w, REMOVE_ABILITY, vec![Value::Object(c), Value::Int(90103)]);
         assert_eq!(modifier(&w, 11), 13.0);
         assert_eq!(modifier(&w, 10), 4.0);
         assert_eq!(modifier(&w, 33), 0.0);
         // Added again: on again, once.
-        run(&mut w, 253, vec![Value::Object(c), Value::Int(90103), Value::Int(0)]);
+        run(
+            &mut w,
+            ADD_ABILITY,
+            vec![Value::Object(c), Value::Int(90103), Value::Int(0)],
+        );
         assert_eq!(modifier(&w, 11), 23.0);
     }
 

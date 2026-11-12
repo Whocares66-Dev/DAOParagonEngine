@@ -3,6 +3,7 @@
 
 mod common;
 
+use paragon_core::script_commands::SET_WORLD_MAP_LOCATION_STATUS;
 use paragon_core::{GameMode, MapDef, OBJECT_INVALID, PinDef, SavedPinDetails, World};
 
 fn pin(tag: &str, area: &str) -> PinDef {
@@ -175,5 +176,8 @@ fn set_world_map_location_status_0x0066dc90_pops_the_flag_only_for_three_argumen
     use paragon_core::Value::{Int as I, Object as O};
     let (mut w, _) = world();
     let hero = w.hero();
-    assert_eq!(call(&mut w, hero, 753, &[O(OBJECT_INVALID), I(1)]), []);
+    assert_eq!(
+        call(&mut w, hero, SET_WORLD_MAP_LOCATION_STATUS, &[O(OBJECT_INVALID), I(1)]),
+        []
+    );
 }

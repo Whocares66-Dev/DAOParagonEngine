@@ -6,6 +6,9 @@ mod common;
 
 use common::{call, creature, events, world};
 use paragon_core::Value::{Int as I, Object as O};
+use paragon_core::script_commands::{
+    GET_PERCEIVED_CREATURE_LIST, SET_GROUP_HOSTILITY, SET_GROUP_ID, TRIGGER_PERCEPTION,
+};
 use paragon_core::{APPEAR, DISAPPEAR, Survival, World, begin_perception, perceive_one};
 
 /// Every room in view, every sight clear.
@@ -41,8 +44,8 @@ fn update_perception_announces_a_pending_creature_before_it_is_lost() {
     perceive(&mut w);
     events(&mut w);
     // SetGroupHostility(0, 2, TRUE), then `other` into group 2 (SetGroupId): it goes on `me`'s pending list.
-    call(&mut w, me, 467, &[I(0), I(2), I(1)]);
-    call(&mut w, me, 470, &[O(other), I(2)]);
+    call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);
+    call(&mut w, me, SET_GROUP_ID, &[O(other), I(2)]);
     // And it walks off past the 60 m kept range (0x006A8E65) before `me`'s next update.
     w.get_mut(other).unwrap().position = [70.0, 0.0, 0.0];
     perceive(&mut w);
@@ -137,7 +140,7 @@ fn add_perceived_0x006b3240_marks_a_stealthed_hostile_seen_by_the_party() {
     w.get_mut(foe).unwrap().state.insert("stealth", 1);
     common::set_health(&mut w, me, 10.0);
     common::set_health(&mut w, foe, 10.0);
-    assert_eq!(call(&mut w, me, 166, &[O(me), O(foe)]), [I(1)]);
+    assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(1)]);
     assert!(!w.get(me).unwrap().creature.perceived.contains(&foe));
     assert!(w.get(foe).unwrap().creature.seen_by_party);
 }
@@ -181,7 +184,9 @@ fn get_perceived_creature_list_0x006b3330_answers_nothing_for_a_filter_other_tha
     let hero = w.hero();
     let other = creature(&mut w, area, 5, [2.0, 0.0, 0.0]);
     w.get_mut(hero).unwrap().creature.perceived.push(other);
-    let count = |w: &mut World, filter: i32| match call(w, hero, 169, &[O(hero), I(filter)]).as_slice() {
+    let count = |w: &mut World, filter: i32| match call(w, hero, GET_PERCEIVED_CREATURE_LIST, &[O(hero), I(filter)])
+        .as_slice()
+    {
         [paragon_core::Value::Array(_, items)] => items.len(),
         other => panic!("{other:?}"),
     };
@@ -197,8 +202,8 @@ fn queue_perceived_of_group_pushes_without_a_contains_check() {
     let (mut w, me, foe) = member_and_foe([5.0, 0.0, 0.0]);
     perceive(&mut w);
     events(&mut w);
-    call(&mut w, me, 467, &[I(0), I(1), I(0)]);
-    call(&mut w, me, 467, &[I(0), I(1), I(1)]);
+    call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(1), I(0)]);
+    call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(1), I(1)]);
     perceive(&mut w);
     let appears = events(&mut w)
         .into_iter()

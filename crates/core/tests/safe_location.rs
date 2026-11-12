@@ -9,6 +9,9 @@
 mod common;
 
 use common::world;
+use paragon_core::script_commands::{
+    GET_POSITION_FROM_LOCATION, GET_SAFE_LOCATION, IS_LOCATION_SAFE, LOCATION as LOCATION_COMMAND,
+};
 use paragon_core::{Data, Functions, Machine, Op, SafeProbe, SafeSearch, Script, Value, World};
 use std::sync::Arc;
 
@@ -38,9 +41,18 @@ impl Data for Search {
 fn get_safe_location(w: &mut World, area: u32, at: [f32; 3], host: &dyn Data) -> [f32; 3] {
     let mut ops: Vec<Op> = [0.0, at[0], at[1], at[2]].map(|f| Op::Const(Value::Float(f))).into();
     ops.push(Op::Const(Value::Object(area)));
-    ops.push(Op::Action { command: 454, args: 3 });
-    ops.push(Op::Action { command: 659, args: 1 });
-    ops.push(Op::Action { command: 459, args: 1 });
+    ops.push(Op::Action {
+        command: LOCATION_COMMAND,
+        args: 3,
+    });
+    ops.push(Op::Action {
+        command: GET_SAFE_LOCATION,
+        args: 1,
+    });
+    ops.push(Op::Action {
+        command: GET_POSITION_FROM_LOCATION,
+        args: 1,
+    });
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
@@ -105,8 +117,14 @@ fn is_location_safe_0x0065af40_takes_no_grid_as_clear_through_is_free() {
         let mut ops: Vec<Op> = [0.0, at[0], at[1], at[2]].map(|f| Op::Const(Value::Float(f))).into();
         ops.push(Op::Const(Value::Object(area)));
         ops.extend([
-            Op::Action { command: 454, args: 3 },
-            Op::Action { command: 456, args: 1 },
+            Op::Action {
+                command: LOCATION_COMMAND,
+                args: 3,
+            },
+            Op::Action {
+                command: IS_LOCATION_SAFE,
+                args: 1,
+            },
             Op::Retn,
         ]);
         let script = Arc::new(Script::assemble("test", ops));

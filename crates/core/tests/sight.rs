@@ -6,6 +6,7 @@ mod common;
 
 use common::{call, creature, world};
 use paragon_core::Value::{Int as I, Object as O};
+use paragon_core::script_commands::CHECK_LINE_OF_SIGHT_OBJECT;
 use paragon_core::{
     CREATURE_SIGHT_MASK, DEFAULT_HEAD, Functions, OBJECT_INVALID, ObjectType, PLACEABLE_SIGHT_MASK,
     PLC_AT_DEST_AREA_TAG, World, attack_sight_ray, doors, has_los_mask, head_height, line_of_sight_passes, sight_ray,
@@ -37,7 +38,7 @@ fn line_of_sight_0x0067c3f0_is_clear_with_no_scene() {
     let (mut w, area) = world();
     let a = creature(&mut w, area, 0, [0.0; 3]);
     let b = creature(&mut w, area, 0, [5.0, 0.0, 0.0]);
-    assert_eq!(call(&mut w, a, 46, &[O(a), O(b)]), [I(1)]);
+    assert_eq!(call(&mut w, a, CHECK_LINE_OF_SIGHT_OBJECT, &[O(a), O(b)]), [I(1)]);
 }
 
 fn close(a: [f32; 3], b: [f32; 3]) -> bool {

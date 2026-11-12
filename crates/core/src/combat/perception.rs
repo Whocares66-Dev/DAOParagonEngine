@@ -939,6 +939,11 @@ fn update(
 #[cfg(test)]
 mod tests {
     use crate::interface::GameMode;
+    use crate::vm::commands::{
+        ADD_ABILITY, GET_CURRENT_EVENT, GET_EVENT_OBJECT, GET_EVENT_TYPE, GET_GROUP_HOSTILITY, INT_TO_STRING,
+        IS_PARTY_PERCEIVING_HOSTILES, IS_PERCEIVING, PRINT_STRING, SET_GROUP_HOSTILITY, SET_GROUP_ID,
+        SET_REACTION_OVERRIDE, TRIGGER_PERCEPTION,
+    };
     use std::sync::Arc;
 
     use super::*;
@@ -1178,7 +1183,7 @@ mod tests {
             w.get_mut(hero).unwrap().area = area;
             w.get_mut(hero).unwrap().active = true;
             w.interface.game_mode = GameMode::Combat;
-            let held = |w: &mut World| call(w, hero, 165, &[O(hero)]) == [I(1)];
+            let held = |w: &mut World| call(w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]) == [I(1)];
             perceive(&mut w, SEE);
             assert!(held(&mut w));
             w.get_mut(foe).unwrap().position = [48.0, 0.0, 0.0];
@@ -1224,7 +1229,7 @@ mod tests {
         frame(&mut w, None);
         assert!(perceives(&w, b, a) && perceives(&w, a, b));
         // SetGroupHostility(0, 2, TRUE): nobody is in group 2 yet.
-        call(&mut w, b, 467, &[I(0), I(2), I(1)]);
+        call(&mut w, b, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);
         events(&mut w);
         // A's WAIT finished at an earlier step; its handler: SetGroupId(A, 2) (470).
         w.get_mut(a).unwrap().commands.push_back(crate::CommandData {
@@ -1237,7 +1242,10 @@ mod tests {
         let ops = vec![
             Op::Const(I(2)),
             Op::Const(O(a)),
-            Op::Action { command: 470, args: 2 },
+            Op::Action {
+                command: SET_GROUP_ID,
+                args: 2,
+            },
             Op::Retn,
         ];
         let mut handler = Handler(Arc::new(Script::assemble("a_handler", ops)));
@@ -1254,8 +1262,8 @@ mod tests {
         perceive(&mut w, SEE);
         events(&mut w);
         // SetGroupHostility(0, 2, TRUE) and other to group 2.
-        call(&mut w, me, 467, &[I(0), I(2), I(1)]);
-        call(&mut w, me, 470, &[O(other), I(2)]);
+        call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);
+        call(&mut w, me, SET_GROUP_ID, &[O(other), I(2)]);
         perceive(&mut w, SEE);
         assert_eq!(
             events(&mut w),
@@ -1267,15 +1275,15 @@ mod tests {
         perceive(&mut w, SEE);
         assert!(events(&mut w).is_empty());
         // A reaction override tells no one (reaction.md: no notification, no APPEAR).
-        call(&mut w, me, 471, &[O(other), I(0)]);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(0)]);
         perceive(&mut w, SEE);
         assert!(events(&mut w).is_empty());
         // Setting a hostility it already has, or a group's with itself, changes nothing.
-        call(&mut w, me, 467, &[I(0), I(2), I(1)]);
-        call(&mut w, me, 467, &[I(2), I(2), I(1)]);
+        call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);
+        call(&mut w, me, SET_GROUP_HOSTILITY, &[I(2), I(2), I(1)]);
         perceive(&mut w, SEE);
         assert!(events(&mut w).is_empty());
-        assert_eq!(call(&mut w, me, 466, &[I(2), I(2)]), [I(0)]);
+        assert_eq!(call(&mut w, me, GET_GROUP_HOSTILITY, &[I(2), I(2)]), [I(0)]);
     }
 
     /// A creature's hostility to a group (`IsCreatureHostileToGroup` 0x0064B9E0): never its own group's; the matrix, and a
@@ -1288,19 +1296,19 @@ mod tests {
         assert!(!crate::combat::hostile_to_group(&w, 0, other));
         w.set_hostile(0, 2, true);
         assert!(crate::combat::hostile_to_group(&w, 0, other));
-        call(&mut w, me, 471, &[O(other), I(0)]);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(0)]);
         assert!(
             !crate::combat::hostile_to_group(&w, 0, other),
             "an override of 0 beats the matrix"
         );
-        call(&mut w, me, 471, &[O(other), I(1)]);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
         w.set_hostile(0, 2, false);
         assert!(
             crate::combat::hostile_to_group(&w, 0, other),
             "an override of 1 beats the matrix"
         );
         // The refresh of a change rewrites the cache, the override counted.
-        call(&mut w, me, 467, &[I(0), I(2), I(1)]);
+        call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);
         assert_eq!(w.get(other).unwrap().state.get(IS_HOSTILE), Some(&1));
     }
 
@@ -1316,15 +1324,15 @@ mod tests {
         perceive(&mut w, SEE);
         events(&mut w);
         // bHostile 2 is not 1: not hostile, and no change from not hostile.
-        call(&mut w, me, 467, &[I(0), I(2), I(2)]);
-        assert_eq!(call(&mut w, me, 466, &[I(0), I(2)]), [I(0)]);
+        call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(2)]);
+        assert_eq!(call(&mut w, me, GET_GROUP_HOSTILITY, &[I(0), I(2)]), [I(0)]);
         // Hostile now, but no one in the controlled creature's area is told.
-        call(&mut w, me, 467, &[I(0), I(2), I(1)]);
+        call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);
         perceive(&mut w, SEE);
         assert!(events(&mut w).is_empty());
         // In the controlled creature's area, both are told.
         w.get_mut(hero).unwrap().area = area;
-        call(&mut w, me, 467, &[I(0), I(2), I(0)]);
+        call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(0)]);
         perceive(&mut w, SEE);
         assert_eq!(
             events(&mut w),
@@ -1341,16 +1349,16 @@ mod tests {
         let hostile = |w: &World| (hostile_to(w, me, other), hostile_to(w, other, me));
         assert_eq!(hostile(&w), (true, true));
         // Either side's override, of 0, beats the matrix; both ways.
-        call(&mut w, me, 471, &[O(me), I(0)]);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(me), I(0)]);
         assert_eq!(hostile(&w), (false, false));
         // An override of 1 on either side makes them hostile, of 2 does not.
-        call(&mut w, me, 471, &[O(other), I(1)]);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
         assert_eq!(hostile(&w), (true, true));
-        call(&mut w, me, 471, &[O(other), I(2)]);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(2)]);
         assert_eq!(hostile(&w), (false, false));
         // Within one group the matrix (never hostile) whatever the overrides.
-        call(&mut w, me, 470, &[O(other), I(0)]);
-        call(&mut w, me, 471, &[O(other), I(1)]);
+        call(&mut w, me, SET_GROUP_ID, &[O(other), I(0)]);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
         assert_eq!(hostile(&w), (false, false));
         // A placeable is hostile to no one.
         let door = w.add(ObjectType::Placeable, "d", "d", w.module(), [0.0; 3]);
@@ -1362,10 +1370,10 @@ mod tests {
     fn trigger_perception_announces() {
         let (mut w, _, me, foe) = setup(1, [40.0, 0.0, 0.0]);
         // Out of the 20 m range, within TriggerPerception's 60.
-        assert_eq!(call(&mut w, me, 166, &[O(me), O(foe)]), [I(1)]);
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(1)]);
         assert_eq!(events(&mut w), [(me, APPEAR, foe, vec![1, 0, 0, 0])]);
         // Already in the set: 0x006B32A0 answers 0 (0x008704D0), with no event.
-        assert_eq!(call(&mut w, me, 166, &[O(me), O(foe)]), [I(0)]);
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(0)]);
         assert!(events(&mut w).is_empty());
         // Kept to 60 m by the update.
         perceive(&mut w, SEE);
@@ -1380,13 +1388,13 @@ mod tests {
     fn trigger_perception_refuses_a_dead_perceiver() {
         let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
         w.set_dead_for_test(me, true);
-        assert_eq!(call(&mut w, me, 166, &[O(me), O(foe)]), [I(0)]);
-        assert_eq!(call(&mut w, foe, 166, &[O(foe), O(me)]), [I(0)]);
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(0)]);
+        assert_eq!(call(&mut w, foe, TRIGGER_PERCEPTION, &[O(foe), O(me)]), [I(0)]);
         assert!(events(&mut w).is_empty());
         assert!(!perceives(&w, me, foe) && !perceives(&w, foe, me));
         // Alive again: perceived.
         w.set_dead_for_test(me, false);
-        assert_eq!(call(&mut w, me, 166, &[O(me), O(foe)]), [I(1)]);
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(1)]);
         assert!(perceives(&w, me, foe));
     }
 
@@ -1395,16 +1403,16 @@ mod tests {
     fn trigger_perception_raises_appear_but_keeps_a_stealthed_hostile_out_of_the_set() {
         let (mut w, _, me, foe) = setup(1, [40.0, 0.0, 0.0]);
         w.get_mut(foe).unwrap().state.insert("stealth", 1);
-        assert_eq!(call(&mut w, me, 166, &[O(me), O(foe)]), [I(1)]);
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(1)]);
         assert_eq!(events(&mut w), [(me, APPEAR, foe, vec![1, 1, 0, 0])]);
         assert!(!perceives(&w, me, foe));
         // Again: not in the set, so raised again.
-        assert_eq!(call(&mut w, me, 166, &[O(me), O(foe)]), [I(1)]);
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(1)]);
         assert_eq!(events(&mut w).len(), 1);
         // A stealthed friend is put in the set.
         let (mut w, _, me, friend) = setup(0, [40.0, 0.0, 0.0]);
         w.get_mut(friend).unwrap().state.insert("stealth", 1);
-        call(&mut w, me, 166, &[O(me), O(friend)]);
+        call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(friend)]);
         assert!(perceives(&w, me, friend));
     }
 
@@ -1426,18 +1434,45 @@ mod tests {
             "seen",
             vec![
                 Op::Const(I(0)),
-                Op::Action { command: 108, args: 0 },
-                Op::Action { command: 111, args: 1 },
-                Op::Action { command: 50, args: 1 },
-                Op::Action { command: 2, args: 2 },
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_TYPE,
+                    args: 1,
+                },
+                Op::Action {
+                    command: INT_TO_STRING,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
                 Op::Const(I(0)),
                 Op::Const(I(0)),
-                Op::Action { command: 108, args: 0 },
-                Op::Action { command: 117, args: 2 },
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_OBJECT,
+                    args: 2,
+                },
                 Op::Const(Value::Object(0)),
-                Op::Action { command: 170, args: 2 },
-                Op::Action { command: 50, args: 1 },
-                Op::Action { command: 2, args: 2 },
+                Op::Action {
+                    command: IS_PERCEIVING,
+                    args: 2,
+                },
+                Op::Action {
+                    command: INT_TO_STRING,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
                 Op::Retn,
             ],
         );
@@ -1799,7 +1834,10 @@ mod tests {
                 Op::Const(I(0)),
                 Op::Const(I(100_052)),
                 Op::Const(O(hero)),
-                Op::Action { command: 253, args: 3 },
+                Op::Action {
+                    command: ADD_ABILITY,
+                    args: 3,
+                },
                 Op::Retn,
             ];
             let script = Arc::new(Script::assemble("t", ops));

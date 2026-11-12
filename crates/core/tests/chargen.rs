@@ -7,6 +7,7 @@
 mod common;
 
 use paragon_core::chargen::{IMPORT_HERO, SavedHero, create_hero_from_chargen, reset_for_char_gen};
+use paragon_core::script_commands::{GET_BACKGROUND_DEFAULTS_INDEX, START_CHAR_GEN};
 use paragon_core::views::{HeroEntry, SaveEntry, SaveView};
 use paragon_core::{ObjectType, World, party_members, restore_follower_state};
 
@@ -246,9 +247,9 @@ fn start_char_gen_0x0066b0e0_does_nothing_for_no_creature() {
     use paragon_core::Value::{Int as I, Object as O};
     let (mut w, _) = world();
     let hero = w.hero();
-    call(&mut w, hero, 746, &[O(OBJECT_INVALID), I(0), I(1)]);
+    call(&mut w, hero, START_CHAR_GEN, &[O(OBJECT_INVALID), I(0), I(1)]);
     assert_eq!(w.interface.start_chargen, None);
-    call(&mut w, hero, 746, &[O(hero), I(0), I(1)]);
+    call(&mut w, hero, START_CHAR_GEN, &[O(hero), I(0), I(1)]);
     assert_eq!(w.interface.start_chargen, Some((hero, 0)));
 }
 
@@ -260,5 +261,5 @@ fn background_defaults_index_0x0066c500_is_minus_one_without_stats() {
     let (mut w, area) = world();
     let hero = w.hero();
     let c = creature(&mut w, area, 0, [0.0; 3]);
-    assert_eq!(call(&mut w, hero, 637, &[O(c)]), [I(-1)]);
+    assert_eq!(call(&mut w, hero, GET_BACKGROUND_DEFAULTS_INDEX, &[O(c)]), [I(-1)]);
 }

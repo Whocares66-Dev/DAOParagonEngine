@@ -4,6 +4,27 @@
 use super::body_bag::BODY_BAG;
 use super::tactics::{TACTIC_USE_ITEM, Tactic, TacticsData, refresh_tactic_items, restore_tactics, tactics_of};
 use super::threat::{decay_threat, update_threat};
+use crate::vm::commands::{
+    ADD_ABILITY, ADD_TACTIC_PRESET_ID, CAN_USE_CONDITIONED_ABILITY, CHAR_GEN_CLEAR_ABILITY_LIST,
+    CLEAR_CREATURE_PROPERTIES, CLEAR_ENEMY_THREAT, CLEAR_PERCEPTION_LIST, CLEAR_THREAT_TABLE,
+    DEPRECATED_GET_CREATURE_STRENGTH_MODIFIER, DEPRECATED_GET_MAX_HEALTH, GET_ABILITIES_DUE_TO_AOES, GET_ABILITY_COUNT,
+    GET_ABILITY_LIST, GET_ACTIVE_WEAPON_SET, GET_APPEARANCE_TYPE, GET_CAN_DIE_PERMANENTLY, GET_COMBAT_STATE,
+    GET_CONDITIONED_ABILITIES, GET_CREATURE_ATTRIBUTE, GET_CREATURE_BODY_BAG, GET_CREATURE_GENDER,
+    GET_CREATURE_GORE_LEVEL, GET_CREATURE_MANA, GET_CREATURE_MAX_MANA, GET_CREATURE_MAX_STAMINA, GET_CREATURE_PROPERTY,
+    GET_CREATURE_PROPERTY_TYPE, GET_CREATURE_RACIAL_TYPE, GET_CREATURE_STAMINA, GET_HEALTH, GET_NUM_TACTICS,
+    GET_PERCEIVED_CREATURE_LIST, GET_REMAINING_COOLDOWN, GET_TACTIC_COMMAND, GET_TACTIC_COMMAND_ITEM_TAG,
+    GET_TACTIC_COMMAND_PARAM, GET_TACTIC_CONDITION, GET_TACTIC_CONDITION_OBJECT, GET_TACTIC_PRESET_ID,
+    GET_TACTIC_TARGET_OBJECT, GET_THREAT_ENEMY, GET_THREAT_TABLE_SIZE, GET_THREAT_VALUE_BY_INDEX,
+    GET_THREAT_VALUE_BY_OBJECT_ID, GET_WEAPON_ARMOR_PENETRATION, GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE,
+    GET_WEAPON_STRENGTH_MODIFIER, GET_WEAPON_STYLE, HAS_ABILITY, HAS_DEATH_EFFECT, IS_ABILITY_AVAILABLE, IS_CONJURING,
+    IS_DEAD, IS_MOVING, IS_PARTY_PERCEIVING_HOSTILES, IS_PERCEIVING, IS_PERCEIVING_HOSTILES, IS_PLOT,
+    IS_TACTIC_ENABLED, PLAY_ADDITIVE_ANIMATION, PRINT_INTEGER, REMOVE_ABILITY, SET_ABILITY_RESULT, SET_APPEARANCE_TYPE,
+    SET_COMBAT_STATE, SET_COOLDOWN, SET_CREATURE_GENDER, SET_CREATURE_GORE_LEVEL, SET_CREATURE_MANA,
+    SET_CREATURE_MAX_MANA, SET_CREATURE_MAX_STAMINA, SET_CREATURE_PROPERTY, SET_CREATURE_RACIAL_TYPE,
+    SET_CREATURE_STAMINA, SET_DEAD, SET_FOLLOWER_STATE, SET_MAX_HEALTH, SET_NUM_TACTICS, SET_REACTION_OVERRIDE,
+    SET_TACTIC_ENTRY, SET_TACTIC_PRESET_ID, SPAWN_BODY_BAG, SWITCH_WEAPON_SET, TRIGGER_PERCEPTION,
+    UPDATE_CREATURE_PROPERTY, UPDATE_THREAT_TABLE,
+};
 use std::sync::Arc;
 
 use super::*;
@@ -148,10 +169,10 @@ fn class_condition_refuses_each_class_by_its_own_bit() {
 fn is_moving_reads_the_movers_state_not_the_command() {
     let mut w = World::default();
     let c = creature(&mut w);
-    assert_eq!(call(&mut w, c, 388, &[O(c)]), [I(0)]);
+    assert_eq!(call(&mut w, c, IS_MOVING, &[O(c)]), [I(0)]);
     w.moving.insert(c);
     assert_eq!(
-        call(&mut w, c, 388, &[O(c)]),
+        call(&mut w, c, IS_MOVING, &[O(c)]),
         [I(1)],
         "following, fleeing or turning in place"
     );
@@ -161,7 +182,7 @@ fn is_moving_reads_the_movers_state_not_the_command() {
         ..Default::default()
     });
     assert_eq!(
-        call(&mut w, c, 388, &[O(c)]),
+        call(&mut w, c, IS_MOVING, &[O(c)]),
         [I(0)],
         "a move command alone is not the state"
     );
@@ -181,14 +202,14 @@ fn chargen_clear_ability_list_removes_each_ability_of_the_vectors() {
     };
     let left = |w: &World| -> Vec<i32> { w.get(c).unwrap().abilities.iter().copied().collect() };
     give(&mut w);
-    call_abi(&mut w, 320, &[O(c), I(4)]);
+    call_abi(&mut w, CHAR_GEN_CLEAR_ABILITY_LIST, &[O(c), I(4)]);
     assert_eq!(left(&w), [100, 101, 102], "a kind past 3 has no vector");
-    call_abi(&mut w, 320, &[O(c), I(2)]);
+    call_abi(&mut w, CHAR_GEN_CLEAR_ABILITY_LIST, &[O(c), I(2)]);
     assert_eq!(left(&w), [100, 102]);
-    call_abi(&mut w, 320, &[O(c), I(1)]);
+    call_abi(&mut w, CHAR_GEN_CLEAR_ABILITY_LIST, &[O(c), I(1)]);
     assert_eq!(left(&w), [102]);
     give(&mut w);
-    call_abi(&mut w, 320, &[O(c)]);
+    call_abi(&mut w, CHAR_GEN_CLEAR_ABILITY_LIST, &[O(c)]);
     assert_eq!(
         left(&w),
         [102],
@@ -203,48 +224,54 @@ fn abilities_available_counted_removed_and_conditioned() {
     // The party's per-member data, which a pool member has and IsAbilityAvailable asks for.
     w.interface.quickbars.insert(c, Default::default());
     // IsAbilityAvailable: level 3 and STR 12 for 100; 100 had for 101; a row needed.
-    assert_eq!(call_abi(&mut w, 610, &[O(c), I(100)]), [I(0)]);
-    call(&mut w, c, 740, &[O(c), I(15), F(3.0), I(BASE)]);
-    assert_eq!(call_abi(&mut w, 610, &[O(c), I(100)]), [I(0)]);
-    call(&mut w, c, 740, &[O(c), I(1), F(12.0), I(BASE)]);
-    assert_eq!(call_abi(&mut w, 610, &[O(c), I(100)]), [I(1)]);
+    assert_eq!(call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(100)]), [I(0)]);
+    call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(15), F(3.0), I(BASE)]);
+    assert_eq!(call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(100)]), [I(0)]);
+    call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(1), F(12.0), I(BASE)]);
+    assert_eq!(call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(100)]), [I(1)]);
     let kept = w.interface.quickbars.remove(&c).unwrap();
     assert_eq!(
-        call_abi(&mut w, 610, &[O(c), I(100)]),
+        call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(100)]),
         [I(0)],
         "no party data (0x0069FE20)"
     );
     w.interface.quickbars.insert(c, kept);
-    assert_eq!(call_abi(&mut w, 610, &[O(c), I(101)]), [I(0)]);
+    assert_eq!(call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(101)]), [I(0)]);
     w.get_mut(c).unwrap().abilities.extend([100, 101, 102, 103]);
-    assert_eq!(call_abi(&mut w, 610, &[O(c), I(101)]), [I(1)]);
-    assert_eq!(call_abi(&mut w, 610, &[O(c), I(103)]), [I(0)]);
-    assert_eq!(call_abi(&mut w, 610, &[O(OBJECT_INVALID), I(100)]), [I(0)]);
+    assert_eq!(call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(101)]), [I(1)]);
+    assert_eq!(call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(103)]), [I(0)]);
+    assert_eq!(
+        call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(OBJECT_INVALID), I(100)]),
+        [I(0)]
+    );
     // GetAbilityCount: no row, no list; another type counts the talents.
-    let count = |w: &mut World, kind, gui| call_abi(w, 615, &[O(c), I(kind), I(gui)]);
+    let count = |w: &mut World, kind, gui| call_abi(w, GET_ABILITY_COUNT, &[O(c), I(kind), I(gui)]);
     assert_eq!(count(&mut w, 0, 0), [I(3)]);
     assert_eq!(count(&mut w, 1, 0), [I(1)]);
     assert_eq!(count(&mut w, 4, 0), [I(1)]);
     assert_eq!(count(&mut w, 9, 0), [I(1)]);
     assert_eq!(count(&mut w, 0, 6), [I(1)]);
     // CanUseConditionedAbility: melee and shield come to shield's answer, none held.
-    let can = |w: &mut World, ability, asked| call_abi(w, 819, &[O(c), I(ability), I(asked)]);
+    let can = |w: &mut World, ability, asked| call_abi(w, CAN_USE_CONDITIONED_ABILITY, &[O(c), I(ability), I(asked)]);
     assert_eq!(can(&mut w, 100, -1), [I(0)]);
     assert_eq!(can(&mut w, 100, 0x1), [I(1)]);
     assert_eq!(can(&mut w, 100, 0x4), [I(1)]);
     // A rogue may not use the warrior's or mage's; a mage may.
-    call(&mut w, c, 740, &[O(c), I(27), F(3.0), I(BASE)]);
+    call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(27), F(3.0), I(BASE)]);
     assert_eq!(can(&mut w, 101, -1), [I(0)]);
-    call(&mut w, c, 740, &[O(c), I(27), F(2.0), I(BASE)]);
+    call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(27), F(2.0), I(BASE)]);
     assert_eq!(can(&mut w, 101, -1), [I(1)]);
     // The mode's modal ability on.
     assert_eq!(can(&mut w, 102, -1), [I(0)]);
     w.get_mut(c).unwrap().creature.modal.push(200);
     assert_eq!(can(&mut w, 102, -1), [I(1)]);
-    assert_eq!(call_abi(&mut w, 819, &[O(OBJECT_INVALID), I(103), I(-1)]), [I(0)]);
+    assert_eq!(
+        call_abi(&mut w, CAN_USE_CONDITIONED_ABILITY, &[O(OBJECT_INVALID), I(103), I(-1)]),
+        [I(0)]
+    );
     // GetConditionedAbilities: the modes on whose asked conditions fail now; 200 has no row, so none.
     w.get_mut(c).unwrap().creature.modal.push(115);
-    let off = |w: &mut World, o, asked| call_abi(w, 816, &[O(o), I(asked)]);
+    let off = |w: &mut World, o, asked| call_abi(w, GET_CONDITIONED_ABILITIES, &[O(o), I(asked)]);
     assert_eq!(
         off(&mut w, c, 0xC7),
         [Value::Array(INTS, vec![I(115)])],
@@ -261,7 +288,7 @@ fn abilities_available_counted_removed_and_conditioned() {
     let mut w2 = World::default();
     let t = creature(&mut w2);
     w2.interface.quickbars.insert(t, Default::default());
-    let avail = |w: &mut World, ability| call_abi(w, 610, &[O(t), I(ability)]);
+    let avail = |w: &mut World, ability| call_abi(w, IS_ABILITY_AVAILABLE, &[O(t), I(ability)]);
     assert_eq!(avail(&mut w2, 110), [I(0)], "a root is depth 1: rank 0 is too low");
     assert_eq!(avail(&mut w2, 113), [I(0)], "its prerequisite 110 is not had");
     w2.get_mut(t).unwrap().abilities.extend([110, 111]);
@@ -275,13 +302,13 @@ fn abilities_available_counted_removed_and_conditioned() {
     w2.get_mut(t).unwrap().abilities.add_ability(100_102);
     assert_eq!(avail(&mut w2, 112), [I(1)], "rank 3");
     // The appearance group (0x100): Condition_AppGroup & the appearance row's group, non-zero.
-    let group = |w: &mut World| call_abi(w, 819, &[O(t), I(114), I(0x100)]);
+    let group = |w: &mut World| call_abi(w, CAN_USE_CONDITIONED_ABILITY, &[O(t), I(114), I(0x100)]);
     assert_eq!(group(&mut w2), [I(0)], "row 0: group 0");
     w2.get_mut(t).unwrap().appearance = 5;
     assert_eq!(group(&mut w2), [I(1)], "row 5: group 2");
     // RemoveAbility: an item ability and one with no row are kept.
     for a in [102, 103, 101] {
-        call_abi(&mut w, 254, &[O(c), I(a)]);
+        call_abi(&mut w, REMOVE_ABILITY, &[O(c), I(a)]);
     }
     let mut left: Vec<i32> = w.get(c).unwrap().abilities.iter().copied().collect();
     left.sort_unstable();
@@ -289,7 +316,7 @@ fn abilities_available_counted_removed_and_conditioned() {
     // GetCreaturePropertyType: the store's class; 0 for a property it has not, or no creature.
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
-    let kind = |w: &mut World, o, property| call_abi(w, 739, &[O(o), I(property)]);
+    let kind = |w: &mut World, o, property| call_abi(w, GET_CREATURE_PROPERTY_TYPE, &[O(o), I(property)]);
     assert_eq!(kind(&mut w, c, 1), [I(1)]);
     assert_eq!(kind(&mut w, c, 15), [I(2)]);
     assert_eq!(kind(&mut w, c, 7), [I(3)]);
@@ -302,65 +329,65 @@ fn appearance_gender_race_gore_and_death_effect() {
     let mut w = World::default();
     let c = creature(&mut w);
     // PlayAdditiveAnimation(oTarget, 103, FALSE), as effect_damage_h calls it on a hit.
-    assert!(call(&mut w, c, 196, &[O(c), I(103), I(0)]).is_empty());
+    assert!(call(&mut w, c, PLAY_ADDITIVE_ANIMATION, &[O(c), I(103), I(0)]).is_empty());
     assert_eq!(w.additive_animations, [(c, 103, false)]);
     w.additive_animations.clear();
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
     let wp = w.add(ObjectType::Waypoint, "w", "w", area, [0.0; 3]);
     // SetAppearanceType: -1 or a row above 0, its low 16 bits.
-    call(&mut w, c, 178, &[O(c), I(42), I(0)]);
-    assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(42)]);
-    call(&mut w, c, 178, &[O(c), I(0), I(0)]);
-    call(&mut w, c, 178, &[O(c), I(-2), I(0)]);
-    assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(42)]);
-    call(&mut w, c, 178, &[O(c), I(-1), I(0)]);
-    assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(0)]);
-    call(&mut w, c, 178, &[O(c), I(7), I(1)]);
-    call(&mut w, c, 178, &[O(c), I(65536 + 9), I(0)]);
-    assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(9)]);
-    call(&mut w, c, 178, &[O(c), I(-1), I(0)]);
-    assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(7)]);
+    call(&mut w, c, SET_APPEARANCE_TYPE, &[O(c), I(42), I(0)]);
+    assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(c)]), [I(42)]);
+    call(&mut w, c, SET_APPEARANCE_TYPE, &[O(c), I(0), I(0)]);
+    call(&mut w, c, SET_APPEARANCE_TYPE, &[O(c), I(-2), I(0)]);
+    assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(c)]), [I(42)]);
+    call(&mut w, c, SET_APPEARANCE_TYPE, &[O(c), I(-1), I(0)]);
+    assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(c)]), [I(0)]);
+    call(&mut w, c, SET_APPEARANCE_TYPE, &[O(c), I(7), I(1)]);
+    call(&mut w, c, SET_APPEARANCE_TYPE, &[O(c), I(65536 + 9), I(0)]);
+    assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(c)]), [I(9)]);
+    call(&mut w, c, SET_APPEARANCE_TYPE, &[O(c), I(-1), I(0)]);
+    assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(c)]), [I(7)]);
     // A placeable's row; -1 for a waypoint or nothing; no change but a creature's.
     w.get_mut(p).unwrap().appearance = 3;
-    call(&mut w, c, 178, &[O(p), I(5), I(0)]);
-    assert_eq!(call(&mut w, c, 150, &[O(p)]), [I(3)]);
-    assert_eq!(call(&mut w, c, 150, &[O(wp)]), [I(-1)]);
-    assert_eq!(call(&mut w, c, 150, &[O(OBJECT_INVALID)]), [I(-1)]);
+    call(&mut w, c, SET_APPEARANCE_TYPE, &[O(p), I(5), I(0)]);
+    assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(p)]), [I(3)]);
+    assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(wp)]), [I(-1)]);
+    assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(OBJECT_INVALID)]), [I(-1)]);
     // Gender and race: -1 but for a creature; the race set on a creature alone.
-    assert_eq!(call(&mut w, c, 263, &[O(c)]), [I(1)]);
-    assert_eq!(call(&mut w, c, 263, &[O(p)]), [I(-1)]);
-    assert_eq!(call(&mut w, c, 269, &[O(OBJECT_INVALID)]), [I(-1)]);
-    call(&mut w, c, 270, &[O(p), I(2)]);
-    call(&mut w, c, 270, &[O(c), I(2)]);
-    assert_eq!(call(&mut w, c, 269, &[O(p)]), [I(-1)]);
-    assert_eq!(call(&mut w, c, 269, &[O(c)]), [I(2)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_GENDER, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_GENDER, &[O(p)]), [I(-1)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(OBJECT_INVALID)]), [I(-1)]);
+    call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(p), I(2)]);
+    call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(2)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(p)]), [I(-1)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(c)]), [I(2)]);
     // Gore: within 0 and 1, a creature's.
-    call(&mut w, c, 720, &[O(c), F(2.5)]);
-    call(&mut w, c, 720, &[O(p), F(0.5)]);
-    assert_eq!(call(&mut w, c, 719, &[O(c)]), [F(1.0)]);
-    assert_eq!(call(&mut w, c, 719, &[O(p)]), [F(0.0)]);
+    call(&mut w, c, SET_CREATURE_GORE_LEVEL, &[O(c), F(2.5)]);
+    call(&mut w, c, SET_CREATURE_GORE_LEVEL, &[O(p), F(0.5)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(c)]), [F(1.0)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(p)]), [F(0.0)]);
     // HasDeathEffect: a valid death effect held, not death by health alone.
     w.set_dead_for_test(c, true);
-    assert_eq!(call(&mut w, c, 326, &[O(c), I(0)]), [I(0)]);
+    assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(0)]), [I(0)]);
     let death = crate::effects::EffectData {
         duration_type: 6,
         ..Default::default()
     };
     w.get_mut(c).unwrap().effects.push(death.clone());
     w.get_mut(p).unwrap().effects.push(death);
-    assert_eq!(call(&mut w, c, 326, &[O(c), I(0)]), [I(1)]);
-    assert_eq!(call(&mut w, c, 326, &[O(p), I(0)]), [I(0)]);
+    assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(0)]), [I(1)]);
+    assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(p), I(0)]), [I(0)]);
     w.get_mut(c).unwrap().effects[0].invalid = true;
-    assert_eq!(call(&mut w, c, 326, &[O(c), I(1)]), [I(0)]);
+    assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(0)]);
     // Revived (health from 0 to above 0, as the scripts' resurrection sets it): the death effect
     // goes (0x006BC4B0's revive branch, the holder's slot 0x54), so it is no longer dying.
     w.get_mut(c).unwrap().effects[0].invalid = false;
     w.set_dead_for_test(c, true);
-    assert_eq!(call(&mut w, c, 326, &[O(c), I(1)]), [I(1)]);
-    call(&mut w, c, 236, &[O(c), I(25)]);
+    assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(1)]);
+    call(&mut w, c, SET_MAX_HEALTH, &[O(c), I(25)]);
     assert!(!w.creature_dead(c));
-    assert_eq!(call(&mut w, c, 326, &[O(c), I(1)]), [I(0)]);
+    assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(0)]);
     assert!(w.get(c).unwrap().effects.is_empty());
 }
 
@@ -369,35 +396,59 @@ fn health_and_mana() {
     let mut w = World::default();
     let c = creature(&mut w);
     // GetHealth of nothing is -1; a creature's health 1 before anything sets it (its Min).
-    assert_eq!(call(&mut w, c, 233, &[O(OBJECT_INVALID)]), [I(-1)]);
-    assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(OBJECT_INVALID)]), [I(-1)]);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c)]), [I(1)]);
     // SetMaxHealth sets the current, not the maximum (0x006AB5B0): within the total.
-    call(&mut w, c, 740, &[O(c), I(HEALTH), F(50.0), I(BASE)]);
-    call(&mut w, c, 236, &[O(c), I(30)]);
-    assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(30)]);
-    assert_eq!(call(&mut w, c, 235, &[O(c)]), [I(50)]);
-    assert_eq!(call(&mut w, c, 248, &[O(c), I(HEALTH), I(TOTAL)]), [I(50)]);
-    call(&mut w, c, 236, &[O(c), I(80)]);
-    assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(50)]);
+    call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(HEALTH), F(50.0), I(BASE)]);
+    call(&mut w, c, SET_MAX_HEALTH, &[O(c), I(30)]);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c)]), [I(30)]);
+    assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(c)]), [I(50)]);
+    assert_eq!(
+        call(&mut w, c, GET_CREATURE_ATTRIBUTE, &[O(c), I(HEALTH), I(TOTAL)]),
+        [I(50)]
+    );
+    call(&mut w, c, SET_MAX_HEALTH, &[O(c), I(80)]);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c)]), [I(50)]);
     // The value's low 16 bits, sign-extended.
-    call(&mut w, c, 236, &[O(c), I(65536 + 20)]);
-    assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(20)]);
-    call(&mut w, c, 741, &[O(c), I(HEALTH), F(10.0), I(CURRENT)]);
-    assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(30)]);
+    call(&mut w, c, SET_MAX_HEALTH, &[O(c), I(65536 + 20)]);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c)]), [I(20)]);
+    call(
+        &mut w,
+        c,
+        UPDATE_CREATURE_PROPERTY,
+        &[O(c), I(HEALTH), F(10.0), I(CURRENT)],
+    );
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c)]), [I(30)]);
     // GetCreatureProperty (game.rs) reads the same.
-    assert_eq!(call(&mut w, c, 738, &[O(c), I(HEALTH), I(CURRENT)]), [F(30.0)]);
+    assert_eq!(
+        call(&mut w, c, GET_CREATURE_PROPERTY, &[O(c), I(HEALTH), I(CURRENT)]),
+        [F(30.0)]
+    );
     // GetCreatureAttribute: -1 for a value type outside 1 to 4.
-    assert_eq!(call(&mut w, c, 248, &[O(c), I(HEALTH), I(5)]), [I(-1)]);
+    assert_eq!(
+        call(&mut w, c, GET_CREATURE_ATTRIBUTE, &[O(c), I(HEALTH), I(5)]),
+        [I(-1)]
+    );
     // No current below 0.
-    call(&mut w, c, 741, &[O(c), I(HEALTH), F(-100.0), I(CURRENT)]);
-    assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(0)]);
+    call(
+        &mut w,
+        c,
+        UPDATE_CREATURE_PROPERTY,
+        &[O(c), I(HEALTH), F(-100.0), I(CURRENT)],
+    );
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c)]), [I(0)]);
     // Mana is held to its total: 0 before a maximum is given; stamina is the same property.
-    call(&mut w, c, 243, &[O(c), I(15)]);
-    assert_eq!(call(&mut w, c, 242, &[O(c)]), [I(0)]);
-    call(&mut w, c, 740, &[O(c), I(MANA_STAMINA), F(10.0), I(BASE)]);
-    call(&mut w, c, 239, &[O(c), I(15)]);
-    assert_eq!(call(&mut w, c, 242, &[O(c)]), [I(10)]);
-    assert_eq!(call(&mut w, c, 244, &[O(c)]), [I(10)]);
+    call(&mut w, c, SET_CREATURE_MANA, &[O(c), I(15)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(0)]);
+    call(
+        &mut w,
+        c,
+        SET_CREATURE_PROPERTY,
+        &[O(c), I(MANA_STAMINA), F(10.0), I(BASE)],
+    );
+    call(&mut w, c, SET_CREATURE_STAMINA, &[O(c), I(15)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(10)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]), [I(10)]);
 }
 
 #[test]
@@ -409,24 +460,27 @@ fn health_of_placeables_waypoints_and_the_rest() {
     let wp = w.add(ObjectType::Waypoint, "w", "w", area, [0.0; 3]);
     let item = w.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
     // A placeable's maximum is SetMaxHealth's, its health left as it is.
-    assert_eq!(call(&mut w, c, 233, &[O(p)]), [I(0)]);
-    call(&mut w, c, 236, &[O(p), I(70)]);
-    assert_eq!(call(&mut w, c, 235, &[O(p)]), [I(70)]);
-    assert_eq!(call(&mut w, c, 233, &[O(p)]), [I(0)]);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(0)]);
+    call(&mut w, c, SET_MAX_HEALTH, &[O(p), I(70)]);
+    assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(p)]), [I(70)]);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(0)]);
     // A waypoint's health is 1, its maximum -1; an item's both -1.
-    assert_eq!(call(&mut w, c, 233, &[O(wp)]), [I(1)]);
-    assert_eq!(call(&mut w, c, 235, &[O(wp)]), [I(-1)]);
-    assert_eq!(call(&mut w, c, 233, &[O(item)]), [I(-1)]);
-    call(&mut w, c, 236, &[O(item), I(5)]);
-    assert_eq!(call(&mut w, c, 235, &[O(item)]), [I(-1)]);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(wp)]), [I(1)]);
+    assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(wp)]), [I(-1)]);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(item)]), [I(-1)]);
+    call(&mut w, c, SET_MAX_HEALTH, &[O(item), I(5)]);
+    assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(item)]), [I(-1)]);
     // Mana, stamina and the attributes are a creature's: -1 for anything else.
     for command in [238, 240, 242, 244] {
         assert_eq!(call(&mut w, c, command, &[O(p)]), [I(-1)]);
         assert_eq!(call(&mut w, c, command, &[O(OBJECT_INVALID)]), [I(-1)]);
     }
-    assert_eq!(call(&mut w, c, 248, &[O(p), I(HEALTH), I(TOTAL)]), [I(-1)]);
-    call(&mut w, c, 241, &[O(p), I(40)]);
-    call(&mut w, c, 239, &[O(p), I(40)]);
+    assert_eq!(
+        call(&mut w, c, GET_CREATURE_ATTRIBUTE, &[O(p), I(HEALTH), I(TOTAL)]),
+        [I(-1)]
+    );
+    call(&mut w, c, SET_CREATURE_MAX_STAMINA, &[O(p), I(40)]);
+    call(&mut w, c, SET_CREATURE_STAMINA, &[O(p), I(40)]);
     assert!(w.get(p).unwrap().properties.is_empty());
 }
 
@@ -441,9 +495,13 @@ fn is_dead_and_get_health_agree() {
     let wp = w.add(ObjectType::Waypoint, "w", "w", area, [0.0; 3]);
     let item = w.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
     let check = |w: &mut World, o: u32| {
-        let health = call(w, c, 233, &[O(o)]);
+        let health = call(w, c, GET_HEALTH, &[O(o)]);
         let Value::Int(h) = health[0] else { panic!() };
-        assert_eq!(call(w, c, 237, &[O(o)]), [I((h <= 0).into())], "object {o}, health {h}");
+        assert_eq!(
+            call(w, c, IS_DEAD, &[O(o)]),
+            [I((h <= 0).into())],
+            "object {o}, health {h}"
+        );
         h
     };
     // A creature before anything sets its health (1): alive; 0.4 truncates to 0: dead.
@@ -451,7 +509,7 @@ fn is_dead_and_get_health_agree() {
     w.get_mut(c).unwrap().properties.insert((HEALTH, CURRENT), 0.4);
     w.get_mut(c).unwrap().properties.insert((HEALTH, BASE), 50.0);
     assert_eq!(check(&mut w, c), 0);
-    assert_eq!(call(&mut w, c, 237, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, IS_DEAD, &[O(c)]), [I(1)]);
     w.get_mut(c).unwrap().properties.insert((HEALTH, CURRENT), 12.0);
     assert_eq!(check(&mut w, c), 12);
     // A placeable: its health (none set, 0); a waypoint 1; an item -1; no object -1, not dead.
@@ -460,7 +518,7 @@ fn is_dead_and_get_health_agree() {
     assert_eq!(check(&mut w, p), 30);
     assert_eq!(check(&mut w, wp), 1);
     assert_eq!(check(&mut w, item), -1);
-    assert_eq!(call(&mut w, c, 237, &[O(OBJECT_INVALID)]), [I(0)]);
+    assert_eq!(call(&mut w, c, IS_DEAD, &[O(OBJECT_INVALID)]), [I(0)]);
     assert!(!w.creature_dead(c) && !w.creature_dead(item) && w.is_dead(item));
 }
 
@@ -472,7 +530,10 @@ fn set_dead_aborts_the_script() {
     let ops = vec![
         Op::Const(I(1)),
         Op::Const(O(c)),
-        Op::Action { command: 729, args: 2 },
+        Op::Action {
+            command: SET_DEAD,
+            args: 2,
+        },
         Op::Retn,
     ];
     let script = Arc::new(Script::assemble("test", ops));
@@ -487,40 +548,43 @@ fn stamina_cleared_and_dead() {
     let mut w = World::default();
     let c = creature(&mut w);
     // A maximum of stamina; the current set above it is held to it, and is the mana too.
-    call(&mut w, c, 241, &[O(c), I(40)]);
-    assert_eq!(call(&mut w, c, 240, &[O(c)]), [I(40)]);
-    call(&mut w, c, 239, &[O(c), I(55)]);
-    assert_eq!(call(&mut w, c, 238, &[O(c)]), [I(40)]);
-    assert_eq!(call(&mut w, c, 242, &[O(c)]), [I(40)]);
+    call(&mut w, c, SET_CREATURE_MAX_STAMINA, &[O(c), I(40)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MAX_STAMINA, &[O(c)]), [I(40)]);
+    call(&mut w, c, SET_CREATURE_STAMINA, &[O(c), I(55)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_STAMINA, &[O(c)]), [I(40)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(40)]);
     // A lower maximum of mana takes the current down with it.
-    call(&mut w, c, 245, &[O(c), I(25)]);
-    assert_eq!(call(&mut w, c, 244, &[O(c)]), [I(25)]);
-    assert_eq!(call(&mut w, c, 238, &[O(c)]), [I(25)]);
+    call(&mut w, c, SET_CREATURE_MAX_MANA, &[O(c), I(25)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]), [I(25)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_STAMINA, &[O(c)]), [I(25)]);
     // SetCreatureMaxMana sets the base: the modifier adds to it.
     call(
         &mut w,
         c,
-        740,
+        SET_CREATURE_PROPERTY,
         &[O(c), I(MANA_STAMINA), F(5.0), I(crate::world::properties::MODIFIER)],
     );
-    call(&mut w, c, 245, &[O(c), I(25)]);
-    assert_eq!(call(&mut w, c, 244, &[O(c)]), [I(30)]);
+    call(&mut w, c, SET_CREATURE_MAX_MANA, &[O(c), I(25)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]), [I(30)]);
     // ClearCreatureProperties: health 1, the bases and currents to their defaults, the
     // modifiers kept.
-    call(&mut w, c, 740, &[O(c), I(HEALTH), F(50.0), I(BASE)]);
-    call(&mut w, c, 333, &[O(c)]);
-    assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(1)]);
-    assert_eq!(call(&mut w, c, 235, &[O(c)]), [I(1)]);
-    assert_eq!(call(&mut w, c, 240, &[O(c)]), [I(5)]);
-    assert_eq!(call(&mut w, c, 238, &[O(c)]), [I(0)]);
+    call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(HEALTH), F(50.0), I(BASE)]);
+    call(&mut w, c, CLEAR_CREATURE_PROPERTIES, &[O(c)]);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MAX_STAMINA, &[O(c)]), [I(5)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_STAMINA, &[O(c)]), [I(0)]);
     // IsDead is health at or below 0.
-    assert_eq!(call(&mut w, c, 237, &[O(c)]), [I(0)]);
+    assert_eq!(call(&mut w, c, IS_DEAD, &[O(c)]), [I(0)]);
     w.get_mut(c).unwrap().properties.insert((HEALTH, CURRENT), 0.0);
-    assert_eq!(call(&mut w, c, 237, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, IS_DEAD, &[O(c)]), [I(1)]);
     // No attack under way: the weapons' values are 0.
-    assert_eq!(call(&mut w, c, 693, &[O(c), I(1)]), [F(0.0)]);
-    assert_eq!(call(&mut w, c, 699, &[O(c), I(1)]), [I(0)]);
-    assert_eq!(call(&mut w, c, 819, &[O(c), I(10), I(-1)]), [I(1)]);
+    assert_eq!(call(&mut w, c, GET_WEAPON_ATTACK_RATING, &[O(c), I(1)]), [F(0.0)]);
+    assert_eq!(call(&mut w, c, GET_WEAPON_BASE_DAMAGE, &[O(c), I(1)]), [I(0)]);
+    assert_eq!(
+        call(&mut w, c, CAN_USE_CONDITIONED_ABILITY, &[O(c), I(10), I(-1)]),
+        [I(1)]
+    );
 }
 
 #[test]
@@ -529,25 +593,25 @@ fn threat_table() {
     let c = creature(&mut w);
     let a = w.add(ObjectType::Creature, "a", "a", w.module(), [0.0; 3]);
     let b = w.add(ObjectType::Creature, "b", "b", w.module(), [0.0; 3]);
-    call(&mut w, c, 204, &[O(c), O(a), F(5.0)]);
-    call(&mut w, c, 204, &[O(c), O(b), F(3.0)]);
-    call(&mut w, c, 204, &[O(c), O(b), F(4.0)]);
-    assert_eq!(call(&mut w, c, 201, &[O(c)]), [I(2)]);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(5.0)]);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(b), F(3.0)]);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(b), F(4.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(c)]), [I(2)]);
     // The most hated first.
-    assert_eq!(call(&mut w, c, 200, &[O(c), I(0)]), [O(b)]);
-    assert_eq!(call(&mut w, c, 199, &[O(c), I(1)]), [F(5.0)]);
-    assert_eq!(call(&mut w, c, 198, &[O(c), O(b)]), [F(7.0)]);
-    assert_eq!(call(&mut w, c, 200, &[O(c), I(5)]), [O(OBJECT_INVALID)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(0)]), [O(b)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(1)]), [F(5.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(b)]), [F(7.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(5)]), [O(OBJECT_INVALID)]);
     // An index at or past the end, or negative (an unsigned compare), reads the shared default entry 0x00C0CA74, the
     // bytes {0xFFFFFFFF, 0.0, 0.0} (read in the exe's data): no object, a threat of 0.
     for i in [2, 5, -1, i32::MIN] {
-        assert_eq!(call(&mut w, c, 200, &[O(c), I(i)]), [O(OBJECT_INVALID)]);
-        assert_eq!(call(&mut w, c, 199, &[O(c), I(i)]), [F(0.0)]);
+        assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(i)]), [O(OBJECT_INVALID)]);
+        assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(i)]), [F(0.0)]);
     }
-    call(&mut w, c, 203, &[O(c), O(b)]);
-    assert_eq!(call(&mut w, c, 200, &[O(c), I(0)]), [O(a)]);
-    call(&mut w, c, 202, &[O(c)]);
-    assert_eq!(call(&mut w, c, 201, &[O(c)]), [I(0)]);
+    call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(c), O(b)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(0)]), [O(a)]);
+    call(&mut w, c, CLEAR_THREAT_TABLE, &[O(c)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(c)]), [I(0)]);
 }
 
 /// A cooldown is kept only for an ability the creature has: `CooldownManager::SetCooldown` (0x0071D630) acts on the entry
@@ -558,11 +622,11 @@ fn a_cooldown_is_kept_only_for_an_ability_the_creature_has() {
     let mut w = World::default();
     let c = creature(&mut w);
     let s = |t: &str| Value::String(Arc::from(t));
-    call(&mut w, c, 194, &[O(c), I(10), F(6.0), s("")]);
-    assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("")]), [F(0.0)]);
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
     w.get_mut(c).unwrap().abilities.add_ability(10);
-    call(&mut w, c, 194, &[O(c), I(10), F(6.0), s("")]);
-    assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("")]), [F(6.0)]);
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
 }
 
 #[test]
@@ -571,14 +635,17 @@ fn cooldowns_expire() {
     let c = creature(&mut w);
     let s = |t: &str| Value::String(Arc::from(t));
     w.get_mut(c).unwrap().abilities.add_ability(10);
-    call(&mut w, c, 194, &[O(c), I(10), F(6.0), s("")]);
-    assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("")]), [F(6.0)]);
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
     // Another item's is its own.
-    assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("ring")]), [F(0.0)]);
+    assert_eq!(
+        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("ring")]),
+        [F(0.0)]
+    );
     w.now = 4.0;
-    assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("")]), [F(2.0)]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(2.0)]);
     w.now = 7.0;
-    assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("")]), [F(0.0)]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
 }
 
 /// IsPerceivingHostiles counts a dead hostile still in the list; IsPartyPerceivingHostiles
@@ -595,11 +662,14 @@ fn perceiving_hostiles_alone_and_as_a_party() {
     w.get_mut(foe).unwrap().state.insert("group", 1);
     w.set_dead_for_test(foe, true);
     w.get_mut(hero).unwrap().creature.perceived.push(foe);
-    assert_eq!(call(&mut w, c, 164, &[O(hero)]), [I(1)]);
-    assert_eq!(call(&mut w, c, 164, &[O(c)]), [I(0)]);
-    assert_eq!(call(&mut w, c, 165, &[O(c)]), [I(1)]);
-    assert_eq!(call(&mut w, c, 165, &[O(thing)]), [I(0)]);
-    assert_eq!(call(&mut w, c, 165, &[O(OBJECT_INVALID)]), [I(0)]);
+    assert_eq!(call(&mut w, c, IS_PERCEIVING_HOSTILES, &[O(hero)]), [I(1)]);
+    assert_eq!(call(&mut w, c, IS_PERCEIVING_HOSTILES, &[O(c)]), [I(0)]);
+    assert_eq!(call(&mut w, c, IS_PARTY_PERCEIVING_HOSTILES, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, IS_PARTY_PERCEIVING_HOSTILES, &[O(thing)]), [I(0)]);
+    assert_eq!(
+        call(&mut w, c, IS_PARTY_PERCEIVING_HOSTILES, &[O(OBJECT_INVALID)]),
+        [I(0)]
+    );
 }
 
 #[test]
@@ -612,39 +682,42 @@ fn perception_tactics_and_appearance() {
     let near = w.add(ObjectType::Creature, "n", "n", area, [10.0, 0.0, 0.0]);
     let far = w.add(ObjectType::Creature, "f", "f", area, [100.0, 0.0, 0.0]);
     w.get_mut(near).unwrap().state.insert("group", 1);
-    assert_eq!(call(&mut w, c, 166, &[O(c), O(far)]), [I(0)]);
+    assert_eq!(call(&mut w, c, TRIGGER_PERCEPTION, &[O(c), O(far)]), [I(0)]);
     // Flat distance: 59 m away and 100 m up is still seen; 61 m is not; one inactive is not.
     let high = w.add(ObjectType::Creature, "h", "h", area, [59.0, 0.0, 100.0]);
     let edge = w.add(ObjectType::Creature, "e", "e", area, [61.0, 0.0, 0.0]);
-    assert_eq!(call(&mut w, c, 166, &[O(c), O(edge)]), [I(0)]);
-    assert_eq!(call(&mut w, c, 166, &[O(c), O(high)]), [I(1)]);
+    assert_eq!(call(&mut w, c, TRIGGER_PERCEPTION, &[O(c), O(edge)]), [I(0)]);
+    assert_eq!(call(&mut w, c, TRIGGER_PERCEPTION, &[O(c), O(high)]), [I(1)]);
     w.get_mut(high).unwrap().active = false;
-    call(&mut w, c, 446, &[O(c)]);
-    assert_eq!(call(&mut w, c, 166, &[O(c), O(high)]), [I(0)]);
-    assert_eq!(call(&mut w, c, 166, &[O(c), O(near)]), [I(1)]);
-    assert_eq!(call(&mut w, c, 170, &[O(c), O(near)]), [I(1)]);
-    assert_eq!(call(&mut w, c, 164, &[O(c)]), [I(1)]);
+    call(&mut w, c, CLEAR_PERCEPTION_LIST, &[O(c)]);
+    assert_eq!(call(&mut w, c, TRIGGER_PERCEPTION, &[O(c), O(high)]), [I(0)]);
+    assert_eq!(call(&mut w, c, TRIGGER_PERCEPTION, &[O(c), O(near)]), [I(1)]);
+    assert_eq!(call(&mut w, c, IS_PERCEIVING, &[O(c), O(near)]), [I(1)]);
+    assert_eq!(call(&mut w, c, IS_PERCEIVING_HOSTILES, &[O(c)]), [I(1)]);
     // Not hostile once overridden.
-    call(&mut w, c, 471, &[O(near), I(0)]);
-    assert_eq!(call(&mut w, c, 169, &[O(c), I(1)]), [Value::Array(OBJECTS, vec![])]);
-    call(&mut w, c, 446, &[O(c)]);
-    assert_eq!(call(&mut w, c, 170, &[O(c), O(near)]), [I(0)]);
+    call(&mut w, c, SET_REACTION_OVERRIDE, &[O(near), I(0)]);
+    assert_eq!(
+        call(&mut w, c, GET_PERCEIVED_CREATURE_LIST, &[O(c), I(1)]),
+        [Value::Array(OBJECTS, vec![])]
+    );
+    call(&mut w, c, CLEAR_PERCEPTION_LIST, &[O(c)]);
+    assert_eq!(call(&mut w, c, IS_PERCEIVING, &[O(c), O(near)]), [I(0)]);
     // Tactics.
-    call(&mut w, c, 773, &[O(c), I(6), I(0)]);
-    call(&mut w, c, 319, &[O(c), I(1), I(1), I(2), I(3), I(4), I(5)]);
-    assert_eq!(call(&mut w, c, 772, &[O(c)]), [I(6)]);
-    assert_eq!(call(&mut w, c, 774, &[O(c), I(1)]), [I(1)]);
-    assert_eq!(call(&mut w, c, 778, &[O(c), I(1)]), [I(5)]);
-    assert_eq!(call(&mut w, c, 776, &[O(c), I(2)]), [I(0)]);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(6), I(0)]);
+    call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(1), I(1), I(2), I(3), I(4), I(5)]);
+    assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(6)]);
+    assert_eq!(call(&mut w, c, IS_TACTIC_ENABLED, &[O(c), I(1)]), [I(1)]);
+    assert_eq!(call(&mut w, c, GET_TACTIC_COMMAND_PARAM, &[O(c), I(1)]), [I(5)]);
+    assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(2)]), [I(0)]);
     // The weapon set flips; the appearance goes back to the original.
-    call(&mut w, c, 273, &[O(c), I(-1)]);
-    assert_eq!(call(&mut w, c, 167, &[O(c)]), [I(1)]);
-    call(&mut w, c, 178, &[O(c), I(42), I(0)]);
-    assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(42)]);
-    call(&mut w, c, 178, &[O(c), I(-1), I(0)]);
-    assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(0)]);
-    call(&mut w, c, 264, &[O(c), I(2)]);
-    assert_eq!(call(&mut w, c, 263, &[O(c)]), [I(2)]);
+    call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(-1)]);
+    assert_eq!(call(&mut w, c, GET_ACTIVE_WEAPON_SET, &[O(c)]), [I(1)]);
+    call(&mut w, c, SET_APPEARANCE_TYPE, &[O(c), I(42), I(0)]);
+    assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(c)]), [I(42)]);
+    call(&mut w, c, SET_APPEARANCE_TYPE, &[O(c), I(-1), I(0)]);
+    assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(c)]), [I(0)]);
+    call(&mut w, c, SET_CREATURE_GENDER, &[O(c), I(2)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_GENDER, &[O(c)]), [I(2)]);
 }
 
 #[test]
@@ -652,7 +725,7 @@ fn print_integer_is_not_a_state() {
     // STATES' 0 ("no getter") once took PrintInteger (0) for a setter.
     let mut w = World::default();
     let c = creature(&mut w);
-    call(&mut w, c, 0, &[I(7), I(0)]);
+    call(&mut w, c, PRINT_INTEGER, &[I(7), I(0)]);
 }
 
 #[test]
@@ -703,7 +776,10 @@ fn ability_lists_by_type_and_cooldown() {
                 Op::Const(I(cooling)),
                 Op::Const(I(kind)),
                 Op::Const(O(c)),
-                Op::Action { command: 859, args: 3 },
+                Op::Action {
+                    command: GET_ABILITY_LIST,
+                    args: 3,
+                },
                 Op::Retn,
             ],
         ));
@@ -717,7 +793,12 @@ fn ability_lists_by_type_and_cooldown() {
     assert_eq!(list(&mut w, 2, 0), [Value::Array(INTS, vec![I(20)])]);
     assert_eq!(list(&mut w, 4, 0), [Value::Array(INTS, vec![])]);
     // SetCooldown on the talent for 5 s: it alone is cooling down, until the 5 s are up.
-    call(&mut w, c, 194, &[O(c), I(10), F(5.0), Value::String("".into())]);
+    call(
+        &mut w,
+        c,
+        SET_COOLDOWN,
+        &[O(c), I(10), F(5.0), Value::String("".into())],
+    );
     assert_eq!(list(&mut w, 0, 1), [Value::Array(INTS, vec![I(10)])]);
     w.now = 5.0;
     assert_eq!(list(&mut w, 0, 1), [Value::Array(INTS, vec![])]);
@@ -738,7 +819,10 @@ fn ability_list_keeps_each_types_order() {
                 Op::Const(I(cooling)),
                 Op::Const(I(kind)),
                 Op::Const(O(c)),
-                Op::Action { command: 859, args: 3 },
+                Op::Action {
+                    command: GET_ABILITY_LIST,
+                    args: 3,
+                },
                 Op::Retn,
             ],
         ));
@@ -752,17 +836,22 @@ fn ability_list_keeps_each_types_order() {
     assert_eq!(list(&mut w, 0, 0), ints(&[12, 10, 11, 21, 20]));
     assert_eq!(list(&mut w, 1, 0), ints(&[12, 10, 11]));
     // RemoveAbility keeps the rest in order; given again, it is last.
-    call(&mut w, c, 254, &[O(c), I(12)]);
-    call(&mut w, c, 253, &[O(c), I(12), I(0)]);
+    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(12)]);
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(12), I(0)]);
     assert_eq!(list(&mut w, 1, 0), ints(&[10, 11, 12]));
     // 10 and 21 cooling: from [10, 11, 12, 21, 20] the walk from the end takes 20 off, keeps 21, puts 21 in 12's
     // place, then in 11's, keeps 10.
     for a in [10, 21] {
-        call(&mut w, c, 194, &[O(c), I(a), F(5.0), Value::String("".into())]);
+        call(&mut w, c, SET_COOLDOWN, &[O(c), I(a), F(5.0), Value::String("".into())]);
     }
     assert_eq!(list(&mut w, 0, 1), ints(&[10, 21]));
     // A cooldown under an item's tag is not the empty tag's the exe asks for.
-    call(&mut w, c, 194, &[O(c), I(11), F(5.0), Value::String("potion".into())]);
+    call(
+        &mut w,
+        c,
+        SET_COOLDOWN,
+        &[O(c), I(11), F(5.0), Value::String("potion".into())],
+    );
     assert_eq!(list(&mut w, 1, 1), ints(&[10]));
 }
 
@@ -774,7 +863,7 @@ fn a_tactics_item_is_kept_by_id() {
     let mut w = World::default();
     let c = creature(&mut w);
     w.get_mut(c).unwrap().state.insert("follower_state", 2);
-    call(&mut w, c, 773, &[O(c), I(2), I(0)]);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(2), I(0)]);
     let potion = item(&mut w, c, true);
     {
         let o = w.get_mut(potion).unwrap();
@@ -789,7 +878,7 @@ fn a_tactics_item_is_kept_by_id() {
     call(
         &mut w,
         c,
-        319,
+        SET_TACTIC_ENTRY,
         &[O(c), I(1), I(1), I(1), I(1), I(TACTIC_USE_ITEM), I(-1)],
     );
     {
@@ -805,14 +894,14 @@ fn a_tactics_item_is_kept_by_id() {
         ("gen_im_potion_health", "gen_im_hlth_pot")
     );
     assert_eq!(
-        call(&mut w, c, 374, &[O(c), I(1)]),
+        call(&mut w, c, GET_TACTIC_COMMAND_ITEM_TAG, &[O(c), I(1)]),
         [Value::String("gen_im_potion_health".into())]
     );
     // SetTacticEntry writes its five alone.
     call(
         &mut w,
         c,
-        319,
+        SET_TACTIC_ENTRY,
         &[O(c), I(1), I(0), I(1), I(1), I(TACTIC_USE_ITEM), I(200_202)],
     );
     let row = &tactics_of(&w, c).unwrap().entries[0];
@@ -915,13 +1004,16 @@ fn set_tactic_entry_validity() {
     let mut w = World::default();
     let c = creature(&mut w);
     w.get_mut(c).unwrap().state.insert("follower_state", 2);
-    call(&mut w, c, 773, &[O(c), I(1), I(0)]);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(1), I(0)]);
     // SetTacticEntry(c, 1, on, target, condition, command, param) with the tables; the row's command after.
     let set = |w: &mut World, target: i32, condition: i32, command: i32, param: i32| {
         w.get_mut(c).unwrap().creature.tactics.remove(&1);
         let args = [O(c), I(1), I(1), I(target), I(condition), I(command), I(param)];
         let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-        ops.push(Op::Action { command: 319, args: 7 });
+        ops.push(Op::Action {
+            command: SET_TACTIC_ENTRY,
+            args: 7,
+        });
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
@@ -1006,16 +1098,16 @@ fn body_bag_spawned_for_the_dead_with_loot() {
     let c = creature(&mut w);
     w.get_mut(c).unwrap().position = [3.0, 4.0, 5.0];
     // Alive, or dead with nothing to loot: no bag (unless forced).
-    call(&mut w, c, 672, &[O(c), I(0)]);
+    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     w.set_dead_for_test(c, true);
-    call(&mut w, c, 672, &[O(c), I(0)]);
-    assert_eq!(call(&mut w, c, 827, &[O(c)]), [O(OBJECT_INVALID)]);
+    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)]), [O(OBJECT_INVALID)]);
     // Dead with a droppable item: a bag at its place, empty: its items stay on the creature
     // until the bag is opened or the corpse decays.
     let kept = item(&mut w, c, false);
     let loot = item(&mut w, c, true);
-    call(&mut w, c, 672, &[O(c), I(0)]);
-    let [O(bag)] = call(&mut w, c, 827, &[O(c)])[..] else {
+    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    let [O(bag)] = call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)])[..] else {
         panic!()
     };
     let b = w.get(bag).unwrap();
@@ -1025,18 +1117,21 @@ fn body_bag_spawned_for_the_dead_with_loot() {
     );
     assert!(b.inventory.is_empty());
     // The bag is plot (its slot 0x164, `ForScript_SetPlot` 0x00699FD0, at 0x006A9343): IsPlot answers TRUE.
-    assert_eq!(call(&mut w, c, 217, &[O(bag)]), [I(1)]);
+    assert_eq!(call(&mut w, c, IS_PLOT, &[O(bag)]), [I(1)]);
     assert_eq!(w.get(loot).unwrap().item.as_ref().unwrap().owner, c);
     assert_eq!(w.get(c).unwrap().inventory, [kept, loot]);
     // Spawned again, the same bag; forced, a living creature gets one too.
-    call(&mut w, c, 672, &[O(c), I(0)]);
-    assert_eq!(call(&mut w, c, 827, &[O(c)]), [O(bag)]);
+    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)]), [O(bag)]);
     let living = creature(&mut w);
-    call(&mut w, living, 672, &[O(living), I(1)]);
-    assert_ne!(call(&mut w, living, 827, &[O(living)]), [O(OBJECT_INVALID)]);
+    call(&mut w, living, SPAWN_BODY_BAG, &[O(living), I(1)]);
+    assert_ne!(
+        call(&mut w, living, GET_CREATURE_BODY_BAG, &[O(living)]),
+        [O(OBJECT_INVALID)]
+    );
     // A bag destroyed is no longer its creature's.
     w.destroy(bag);
-    assert_eq!(call(&mut w, c, 827, &[O(c)]), [O(OBJECT_INVALID)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)]), [O(OBJECT_INVALID)]);
 }
 
 /// The loot panel of a corpse is titled with the dead creature's name, which the bag holds itself (so it outlives the corpse):
@@ -1048,8 +1143,8 @@ fn the_body_bag_carries_the_dead_creatures_name() {
     w.get_mut(c).unwrap().strings.insert("name", "Bandit Leader".into());
     item(&mut w, c, true);
     w.set_dead_for_test(c, true);
-    call(&mut w, c, 672, &[O(c), I(0)]);
-    let [O(bag)] = call(&mut w, c, 827, &[O(c)])[..] else {
+    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    let [O(bag)] = call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)])[..] else {
         panic!()
     };
     assert_eq!(
@@ -1106,8 +1201,8 @@ fn threat_decays_and_nears_each_frame() {
     let c = creature(&mut w);
     let far = w.add(ObjectType::Creature, "far", "far", w.module(), [90.0, 0.0, 0.0]);
     let near = w.add(ObjectType::Creature, "near", "near", w.module(), [30.0, 0.0, 5.0]);
-    call(&mut w, c, 204, &[O(c), O(far), F(20.0)]);
-    call(&mut w, c, 204, &[O(c), O(near), F(10.0)]);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(far), F(20.0)]);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(near), F(10.0)]);
     w.get_mut(c).unwrap().properties.insert((40, BASE), -0.5);
     let run = |w: &mut World, ms: f32| decay_threat(&mut Functions::new(w), ms);
     // Out of combat: nothing.
@@ -1118,8 +1213,11 @@ fn threat_decays_and_nears_each_frame() {
     // Decayed 1.0; the flat distance 30 gives 50; the near one now leads.
     let t = w.get(c).unwrap().creature.threat.clone();
     assert_eq!(t, [(near, 9.0, 50.0), (far, 19.0, 0.0)]);
-    assert_eq!(call(&mut w, c, 200, &[O(c), I(0)]), [O(near)]);
-    assert_eq!(call(&mut w, c, 198, &[O(c), O(near)]), [F(59.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(0)]), [O(near)]);
+    assert_eq!(
+        call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(near)]),
+        [F(59.0)]
+    );
     // A non-combatant is left alone.
     w.get_mut(c).unwrap().state.insert("combatant", 1);
     run(&mut w, 2000.0);
@@ -1136,12 +1234,15 @@ fn threat_on_a_creature_alone_the_enemy_unchecked() {
     let mut w = World::default();
     let c = creature(&mut w);
     let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
-    call(&mut w, c, 204, &[O(c), O(OBJECT_INVALID), F(2.0)]);
-    assert_eq!(call(&mut w, c, 201, &[O(c)]), [I(1)]);
-    assert_eq!(call(&mut w, c, 198, &[O(c), O(OBJECT_INVALID)]), [F(2.0)]);
-    call(&mut w, c, 204, &[O(p), O(c), F(2.0)]);
-    assert_eq!(call(&mut w, c, 201, &[O(p)]), [I(0)]);
-    assert_eq!(call(&mut w, c, 199, &[O(c), I(-1)]), [F(0.0)]);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(OBJECT_INVALID), F(2.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(c)]), [I(1)]);
+    assert_eq!(
+        call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(OBJECT_INVALID)]),
+        [F(2.0)]
+    );
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(p), O(c), F(2.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(p)]), [I(0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(-1)]), [F(0.0)]);
 }
 
 #[test]
@@ -1152,38 +1253,43 @@ fn tactics_counted_from_one_presets_loaded() {
     w.get_mut(c).unwrap().state.insert("follower_state", 2);
     let entry = |i: i32| [O(c), I(i), I(1), I(2), I(3), I(4), I(5)];
     // No tactics yet: out of range, not set; the target object 0 out of range.
-    call(&mut w, c, 319, &entry(1));
-    assert_eq!(call(&mut w, c, 776, &[O(c), I(1)]), [I(0)]);
-    assert_eq!(call(&mut w, c, 372, &[O(c), I(1)]), [O(0)]);
-    assert_eq!(call(&mut w, c, 373, &[O(c), I(1)]), [O(OBJECT_INVALID)]);
+    call(&mut w, c, SET_TACTIC_ENTRY, &entry(1));
+    assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(1)]), [I(0)]);
+    assert_eq!(call(&mut w, c, GET_TACTIC_TARGET_OBJECT, &[O(c), I(1)]), [O(0)]);
+    assert_eq!(
+        call(&mut w, c, GET_TACTIC_CONDITION_OBJECT, &[O(c), I(1)]),
+        [O(OBJECT_INVALID)]
+    );
     // Two tactics: 1 and 2 taken, 0 and 3 not.
-    call(&mut w, c, 773, &[O(c), I(2), I(1)]);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(2), I(1)]);
     for i in 0..=3 {
-        call(&mut w, c, 319, &entry(i));
+        call(&mut w, c, SET_TACTIC_ENTRY, &entry(i));
     }
-    let conditions: Vec<_> = (0..=3).map(|i| call(&mut w, c, 776, &[O(c), I(i)])).collect();
+    let conditions: Vec<_> = (0..=3)
+        .map(|i| call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(i)]))
+        .collect();
     assert_eq!(conditions, [[I(0)], [I(3)], [I(3)], [I(0)]]);
     // A row given no object answers its constructor's 0 (0x007AD310), both getters.
-    assert_eq!(call(&mut w, c, 372, &[O(c), I(1)]), [O(0)]);
-    assert_eq!(call(&mut w, c, 373, &[O(c), I(1)]), [O(0)]);
+    assert_eq!(call(&mut w, c, GET_TACTIC_TARGET_OBJECT, &[O(c), I(1)]), [O(0)]);
+    assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION_OBJECT, &[O(c), I(1)]), [O(0)]);
     // Shrunk, the second is gone; a negative count changes nothing.
-    call(&mut w, c, 773, &[O(c), I(1), I(0)]);
-    call(&mut w, c, 773, &[O(c), I(-1), I(0)]);
-    assert_eq!(call(&mut w, c, 772, &[O(c)]), [I(1)]);
-    assert_eq!(call(&mut w, c, 776, &[O(c), I(2)]), [I(0)]);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(1), I(0)]);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(-1), I(0)]);
+    assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(2)]), [I(0)]);
     // A preset not added: nothing. Added: the tactics reset, enabled.
-    call(&mut w, c, 366, &[O(c), I(8)]);
-    assert_eq!(call(&mut w, c, 365, &[O(c)]), [I(0)]);
-    call(&mut w, c, 367, &[O(c), I(8)]);
-    call(&mut w, c, 366, &[O(c), I(8)]);
-    assert_eq!(call(&mut w, c, 365, &[O(c)]), [I(8)]);
+    call(&mut w, c, SET_TACTIC_PRESET_ID, &[O(c), I(8)]);
+    assert_eq!(call(&mut w, c, GET_TACTIC_PRESET_ID, &[O(c)]), [I(0)]);
+    call(&mut w, c, ADD_TACTIC_PRESET_ID, &[O(c), I(8)]);
+    call(&mut w, c, SET_TACTIC_PRESET_ID, &[O(c), I(8)]);
+    assert_eq!(call(&mut w, c, GET_TACTIC_PRESET_ID, &[O(c)]), [I(8)]);
     // Reset enabled, but IsTacticEnabled wants a target, a condition and a command too (#34).
-    assert_eq!(call(&mut w, c, 774, &[O(c), I(1)]), [I(0)]);
-    assert_eq!(call(&mut w, c, 776, &[O(c), I(1)]), [I(0)]);
+    assert_eq!(call(&mut w, c, IS_TACTIC_ENABLED, &[O(c), I(1)]), [I(0)]);
+    assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(1)]), [I(0)]);
     // A placeable has none.
     let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
-    call(&mut w, c, 773, &[O(p), I(3), I(0)]);
-    assert_eq!(call(&mut w, c, 772, &[O(p)]), [I(0)]);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(p), I(3), I(0)]);
+    assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(p)]), [I(0)]);
 }
 
 #[test]
@@ -1191,31 +1297,43 @@ fn rank_strength_permanent_death_and_the_cast_record() {
     let mut w = World::default();
     let c = creature(&mut w);
     let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
-    assert_eq!(call(&mut w, c, 700, &[O(c)]), [I(0)]);
-    assert_eq!(call(&mut w, c, 700, &[O(p)]), [I(-1)]);
-    assert_eq!(call(&mut w, c, 354, &[O(p)]), [I(0)]);
+    assert_eq!(
+        call(&mut w, c, DEPRECATED_GET_CREATURE_STRENGTH_MODIFIER, &[O(c)]),
+        [I(0)]
+    );
+    assert_eq!(
+        call(&mut w, c, DEPRECATED_GET_CREATURE_STRENGTH_MODIFIER, &[O(p)]),
+        [I(-1)]
+    );
+    assert_eq!(call(&mut w, c, GET_WEAPON_STYLE, &[O(p)]), [I(0)]);
     // GetWeaponStrengthModifier: -0.1 always, the handler's default; 693 and 703 keep it for
     // an attacker or (703) a target that is no creature, 699 its -1.
-    assert_eq!(call(&mut w, c, 701, &[O(c), I(1)]), [F(-0.1)]);
-    assert_eq!(call(&mut w, c, 701, &[O(p), I(0)]), [F(-0.1)]);
-    assert_eq!(call(&mut w, c, 693, &[O(p), I(1)]), [F(-0.1)]);
-    assert_eq!(call(&mut w, c, 703, &[O(c), O(p), I(1)]), [F(-0.1)]);
-    assert_eq!(call(&mut w, c, 703, &[O(c), O(c), I(1)]), [F(0.0)]);
-    assert_eq!(call(&mut w, c, 699, &[O(p), I(1)]), [I(-1)]);
+    assert_eq!(call(&mut w, c, GET_WEAPON_STRENGTH_MODIFIER, &[O(c), I(1)]), [F(-0.1)]);
+    assert_eq!(call(&mut w, c, GET_WEAPON_STRENGTH_MODIFIER, &[O(p), I(0)]), [F(-0.1)]);
+    assert_eq!(call(&mut w, c, GET_WEAPON_ATTACK_RATING, &[O(p), I(1)]), [F(-0.1)]);
+    assert_eq!(
+        call(&mut w, c, GET_WEAPON_ARMOR_PENETRATION, &[O(c), O(p), I(1)]),
+        [F(-0.1)]
+    );
+    assert_eq!(
+        call(&mut w, c, GET_WEAPON_ARMOR_PENETRATION, &[O(c), O(c), I(1)]),
+        [F(0.0)]
+    );
+    assert_eq!(call(&mut w, c, GET_WEAPON_BASE_DAMAGE, &[O(p), I(1)]), [I(-1)]);
     // GetCanDiePermanently: not for a placeable, nor a member of the pool out of the party.
-    assert_eq!(call(&mut w, c, 184, &[O(c)]), [I(1)]);
-    assert_eq!(call(&mut w, c, 184, &[O(p)]), [I(0)]);
-    call(&mut w, c, 706, &[O(c), I(2)]);
-    assert_eq!(call(&mut w, c, 184, &[O(c)]), [I(0)]);
+    assert_eq!(call(&mut w, c, GET_CAN_DIE_PERMANENTLY, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, GET_CAN_DIE_PERMANENTLY, &[O(p)]), [I(0)]);
+    call(&mut w, c, SET_FOLLOWER_STATE, &[O(c), I(2)]);
+    assert_eq!(call(&mut w, c, GET_CAN_DIE_PERMANENTLY, &[O(c)]), [I(0)]);
     // SetAbilityResult: nothing with no command under way; else the record, which the impact
     // gives back in its int 1.
-    call(&mut w, c, 715, &[O(c), I(3), I(1)]);
+    call(&mut w, c, SET_ABILITY_RESULT, &[O(c), I(3), I(1)]);
     assert_eq!(w.get(c).unwrap().creature.cast, CastRecord::RESET);
     w.get_mut(c).unwrap().current = Some(crate::commands::CommandData {
         ints: vec![10500],
         ..Default::default()
     });
-    call(&mut w, c, 715, &[O(c), I(3), I(1)]);
+    call(&mut w, c, SET_ABILITY_RESULT, &[O(c), I(3), I(1)]);
     let record = w.get(c).unwrap().creature.cast;
     assert_eq!(
         record,
@@ -1265,12 +1383,19 @@ fn saved_tactics_are_restored_and_read_by_the_scripts() {
     };
     assert!(restore_tactics(&mut w, c, data.clone()));
     assert_eq!(tactics_of(&w, c), Some(data.clone()));
-    assert_eq!(call(&mut w, c, 772, &[O(c)]), [I(2)]);
-    assert_eq!(call(&mut w, c, 365, &[O(c)]), [I(9)], "PresetIdList[PresetIndex]");
-    assert_eq!(call(&mut w, c, 777, &[O(c), I(2)]), [I(8)]);
-    assert_eq!(call(&mut w, c, 372, &[O(c), I(1)]), [O(40)]);
-    assert_eq!(call(&mut w, c, 373, &[O(c), I(1)]), [O(0)]);
-    assert_eq!(call(&mut w, c, 374, &[O(c), I(1)]), [Value::String("potion".into())]);
+    assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(2)]);
+    assert_eq!(
+        call(&mut w, c, GET_TACTIC_PRESET_ID, &[O(c)]),
+        [I(9)],
+        "PresetIdList[PresetIndex]"
+    );
+    assert_eq!(call(&mut w, c, GET_TACTIC_COMMAND, &[O(c), I(2)]), [I(8)]);
+    assert_eq!(call(&mut w, c, GET_TACTIC_TARGET_OBJECT, &[O(c), I(1)]), [O(40)]);
+    assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION_OBJECT, &[O(c), I(1)]), [O(0)]);
+    assert_eq!(
+        call(&mut w, c, GET_TACTIC_COMMAND_ITEM_TAG, &[O(c), I(1)]),
+        [Value::String("potion".into())]
+    );
     // A dirty preset answers 0; Enabled off is the party AI off, and GetNumTactics 0 with it.
     let dirty = TacticsData {
         dirty: true,
@@ -1278,8 +1403,8 @@ fn saved_tactics_are_restored_and_read_by_the_scripts() {
         ..data
     };
     assert!(restore_tactics(&mut w, c, dirty));
-    assert_eq!(call(&mut w, c, 365, &[O(c)]), [I(0)]);
-    assert_eq!(call(&mut w, c, 772, &[O(c)]), [I(0)]);
+    assert_eq!(call(&mut w, c, GET_TACTIC_PRESET_ID, &[O(c)]), [I(0)]);
+    assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(0)]);
     assert!(w.get(c).unwrap().creature.party_ai_off);
 }
 
@@ -1301,8 +1426,14 @@ fn abilities_due_to_the_areas_of_effect_the_creature_stands_in() {
     let (first, none, last) = (aoe(&mut w, 11), aoe(&mut w, 0), aoe(&mut w, 22));
     let trigger = w.add(ObjectType::Trigger, "t", "t", area, [0.0; 3]);
     w.get_mut(c).unwrap().creature.regions = vec![first, trigger, none, last];
-    assert_eq!(call(&mut w, c, 389, &[O(c)]), [Value::Array(INTS, vec![I(11), I(22)])]);
-    assert_eq!(call(&mut w, c, 389, &[O(trigger)]), [Value::Array(INTS, vec![])]);
+    assert_eq!(
+        call(&mut w, c, GET_ABILITIES_DUE_TO_AOES, &[O(c)]),
+        [Value::Array(INTS, vec![I(11), I(22)])]
+    );
+    assert_eq!(
+        call(&mut w, c, GET_ABILITIES_DUE_TO_AOES, &[O(trigger)]),
+        [Value::Array(INTS, vec![])]
+    );
 }
 
 /// IsConjuring (731, 0x00659CC0): what the host filed as the creature's cast in its conjure.
@@ -1310,11 +1441,11 @@ fn abilities_due_to_the_areas_of_effect_the_creature_stands_in() {
 fn is_conjuring_follows_what_the_host_files() {
     let mut w = World::default();
     let c = creature(&mut w);
-    assert_eq!(call(&mut w, c, 731, &[O(c)]), [I(0)]);
+    assert_eq!(call(&mut w, c, IS_CONJURING, &[O(c)]), [I(0)]);
     set_conjuring(&mut w, c, Some(9));
-    assert_eq!(call(&mut w, c, 731, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, IS_CONJURING, &[O(c)]), [I(1)]);
     set_conjuring(&mut w, c, None);
-    assert_eq!(call(&mut w, c, 731, &[O(c)]), [I(0)]);
+    assert_eq!(call(&mut w, c, IS_CONJURING, &[O(c)]), [I(0)]);
 }
 
 /// SetCombatState (0x006AE0A0): a value held is a no-op; only 1 enters, any other value runs the leave (the attack target
@@ -1324,14 +1455,14 @@ fn the_combat_state_is_stored_raw_and_only_one_enters() {
     let mut w = World::default();
     let c = creature(&mut w);
     let state = |w: &World| w.get(c).unwrap().state.get("combat_state").copied().unwrap_or(0);
-    call(&mut w, c, 525, &[O(c), I(1)]);
+    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
     w.get_mut(c).unwrap().creature.attack_target = Some(7);
     // Held: nothing happens, the target stays.
-    call(&mut w, c, 525, &[O(c), I(1)]);
+    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
     assert_eq!((state(&w), w.get(c).unwrap().creature.attack_target), (1, Some(7)));
-    call(&mut w, c, 525, &[O(c), I(2)]);
+    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(2)]);
     assert_eq!((state(&w), w.get(c).unwrap().creature.attack_target), (2, None));
-    assert_eq!(call(&mut w, c, 526, &[O(c)]), [I(2)]);
+    assert_eq!(call(&mut w, c, GET_COMBAT_STATE, &[O(c)]), [I(2)]);
 }
 
 /// The party's alerts for tactics slots and abilities come from the script commands that give them, as the exe's callers of
@@ -1344,11 +1475,11 @@ fn tactics_slots_and_abilities_tell_the_party_when_asked() {
     let mut w = World::default();
     let c = creature(&mut w);
     w.get_mut(c).unwrap().state.insert("follower_state", 2);
-    call(&mut w, c, 773, &[O(c), I(2), I(1)]);
-    call(&mut w, c, 773, &[O(c), I(2), I(1)]);
-    call(&mut w, c, 773, &[O(c), I(5), I(0)]);
-    call(&mut w, c, 773, &[O(c), I(3), I(1)]);
-    call(&mut w, c, 773, &[O(c), I(8), I(1)]);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(2), I(1)]);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(2), I(1)]);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(5), I(0)]);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(3), I(1)]);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(8), I(1)]);
     assert_eq!(
         crate::take_alert_requests(&mut w),
         [
@@ -1358,29 +1489,33 @@ fn tactics_slots_and_abilities_tell_the_party_when_asked() {
         "only a rise, only when asked: not the same count, not a shrink"
     );
     let hero = w.hero();
-    call_abi(&mut w, 253, &[O(hero), I(100), I(0)]);
+    call_abi(&mut w, ADD_ABILITY, &[O(hero), I(100), I(0)]);
     assert!(
         crate::take_alert_requests(&mut w).is_empty(),
         "no banner without the flag"
     );
-    call_abi(&mut w, 253, &[O(hero), I(101), I(1)]);
-    call_abi(&mut w, 253, &[O(hero), I(102), I(1)]);
-    call_abi(&mut w, 253, &[O(hero), I(103), I(1)]);
+    call_abi(&mut w, ADD_ABILITY, &[O(hero), I(101), I(1)]);
+    call_abi(&mut w, ADD_ABILITY, &[O(hero), I(102), I(1)]);
+    call_abi(&mut w, ADD_ABILITY, &[O(hero), I(103), I(1)]);
     let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), [0.0; 3]);
-    call_abi(&mut w, 253, &[O(stranger), I(110), I(1)]);
+    call_abi(&mut w, ADD_ABILITY, &[O(stranger), I(110), I(1)]);
     let banners = crate::take_alert_requests(&mut w);
     assert!(
         matches!(banners[..], [UberAbility { creature, ability: 101, kind: 2, name: 777, .. }] if creature == hero),
         "{banners:?}"
     );
     assert_eq!(
-        call_abi(&mut w, 252, &[O(hero), I(102)]),
+        call_abi(&mut w, HAS_ABILITY, &[O(hero), I(102)]),
         [I(0)],
         "an item's ability is refused"
     );
-    assert_eq!(call_abi(&mut w, 252, &[O(hero), I(103)]), [I(0)], "no row, no ability");
     assert_eq!(
-        call_abi(&mut w, 252, &[O(stranger), I(110)]),
+        call_abi(&mut w, HAS_ABILITY, &[O(hero), I(103)]),
+        [I(0)],
+        "no row, no ability"
+    );
+    assert_eq!(
+        call_abi(&mut w, HAS_ABILITY, &[O(stranger), I(110)]),
         [I(1)],
         "given outside the pool, with no banner"
     );

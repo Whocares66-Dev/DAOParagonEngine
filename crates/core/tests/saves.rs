@@ -7,6 +7,7 @@ use paragon_core::panels::saves::{
     get_module_list_with_current, get_module_override_list_with_current, import_enabled_after_refresh,
     import_leaves_out, module_override_tag,
 };
+use paragon_core::script_commands::SET_LOCAL_INT;
 
 fn rows(rows: &[(&str, &str)]) -> Vec<(String, String)> {
     rows.iter().map(|(m, o)| ((*m).into(), (*o).into())).collect()
@@ -210,7 +211,7 @@ fn script_var_table_writer_0x00705a70_a_set_local_marks_the_variable_changed() {
     w.get_mut(hero).unwrap().locals.ints.declare("UNTOUCHED".into(), 1);
     let args = |name: &str, v: i32| [Value::Object(hero), Value::String(Arc::from(name)), Value::Int(v)];
     // SetLocalInt (64) to the declared value itself.
-    common::call(&mut w, hero, 64, &args("DECLARED", 5));
+    common::call(&mut w, hero, SET_LOCAL_INT, &args("DECLARED", 5));
     let locals = &w.get(hero).unwrap().locals;
     assert!(locals.is_changed(LocalKind::Int, "DECLARED"));
     assert!(!locals.is_changed(LocalKind::Int, "UNTOUCHED"));

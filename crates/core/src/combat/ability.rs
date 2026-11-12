@@ -1161,6 +1161,10 @@ pub fn animation_impact(world: &mut World, data: Option<&dyn Data>, creature: u3
 
 #[cfg(test)]
 mod tests {
+    use crate::vm::commands::{
+        GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, SET_ABILITY_RESULT, SET_COMMAND_RESULT, SET_LOCAL_INT,
+        SET_LOCAL_OBJECT,
+    };
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -1226,17 +1230,35 @@ mod tests {
             // SetLocalInt(OBJECT_SELF, "i<n>", GetEventInteger(GetCurrentEvent(), n)): pushed last
             // argument first.
             ops.push(Op::Const(Value::Int(i)));
-            ops.push(Op::Action { command: 108, args: 0 });
-            ops.push(Op::Action { command: 113, args: 2 });
+            ops.push(Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            });
+            ops.push(Op::Action {
+                command: GET_EVENT_INTEGER,
+                args: 2,
+            });
             ops.push(Op::Const(Value::String(format!("i{i}").into())));
             ops.push(Op::Const(Value::Object(0)));
-            ops.push(Op::Action { command: 64, args: 3 });
+            ops.push(Op::Action {
+                command: SET_LOCAL_INT,
+                args: 3,
+            });
             ops.push(Op::Const(Value::Int(i)));
-            ops.push(Op::Action { command: 108, args: 0 });
-            ops.push(Op::Action { command: 117, args: 2 });
+            ops.push(Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            });
+            ops.push(Op::Action {
+                command: GET_EVENT_OBJECT,
+                args: 2,
+            });
             ops.push(Op::Const(Value::String(format!("o{i}").into())));
             ops.push(Op::Const(Value::Object(0)));
-            ops.push(Op::Action { command: 73, args: 3 });
+            ops.push(Op::Action {
+                command: SET_LOCAL_OBJECT,
+                args: 3,
+            });
         }
         ops.extend(tail);
         ops.push(Op::Retn);
@@ -1248,7 +1270,10 @@ mod tests {
         vec![
             Op::Const(Value::Int(result)),
             Op::Const(Value::Object(0)),
-            Op::Action { command: 716, args: 2 },
+            Op::Action {
+                command: SET_COMMAND_RESULT,
+                args: 2,
+            },
         ]
     }
 
@@ -1678,7 +1703,10 @@ mod tests {
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Int(3)),
                 Op::Const(Value::Object(caster)),
-                Op::Action { command: 715, args: 3 },
+                Op::Action {
+                    command: SET_ABILITY_RESULT,
+                    args: 3,
+                },
                 Op::Retn,
             ],
         ));
@@ -1904,6 +1932,7 @@ mod target_tests {
 
 #[cfg(test)]
 mod item_tests {
+    use crate::vm::commands::{GET_CURRENT_EVENT, GET_EVENT_OBJECT, SET_LOCAL_OBJECT};
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -2068,11 +2097,20 @@ mod item_tests {
         let mut ops = Vec::new();
         for i in 0..3 {
             ops.push(Op::Const(Value::Int(i)));
-            ops.push(Op::Action { command: 108, args: 0 });
-            ops.push(Op::Action { command: 117, args: 2 });
+            ops.push(Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            });
+            ops.push(Op::Action {
+                command: GET_EVENT_OBJECT,
+                args: 2,
+            });
             ops.push(Op::Const(Value::String(format!("o{i}").into())));
             ops.push(Op::Const(Value::Object(0)));
-            ops.push(Op::Action { command: 73, args: 3 });
+            ops.push(Op::Action {
+                command: SET_LOCAL_OBJECT,
+                args: 3,
+            });
         }
         ops.push(Op::Retn);
         let mut scripts = Table(HashMap::from([(

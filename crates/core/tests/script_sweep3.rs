@@ -5,6 +5,7 @@ mod common;
 
 use common::{call, creature, world};
 use paragon_core::Value::{Float as F, Int as I, Object as O};
+use paragon_core::script_commands::PRINT_FLOAT;
 use paragon_core::{Host, Machine, OBJECT_INVALID, Op, SavedState, Script, Value, World};
 use std::sync::Arc;
 
@@ -125,7 +126,10 @@ fn run(ops: Vec<Op>) -> (Result<(), paragon_core::Error>, Vec<Value>) {
 fn run_loaded_script_0x00a31dfa_cuts_the_stack_of_a_failed_run() {
     let (result, stack) = run(vec![
         Op::Const(Value::Int(7)),
-        Op::Action { command: 1, args: 0 },
+        Op::Action {
+            command: PRINT_FLOAT,
+            args: 0,
+        },
         Op::Retn,
     ]);
     assert!(result.is_err());

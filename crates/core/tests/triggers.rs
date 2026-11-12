@@ -4,10 +4,9 @@
 mod common;
 
 use common::{call, call_counted, creature, events, world};
+use paragon_core::script_commands::{IS_IN_TRIGGER, SET_CREATURE_PROPERTY, SET_OBJECT_ACTIVE, SET_POSITION};
 use paragon_core::{ObjectType, Value};
 
-const IS_IN_TRIGGER: u16 = 39;
-const SET_OBJECT_ACTIVE: u16 = 140;
 /// script.ldf's `EVENT_TYPE_ENTER` and `EVENT_TYPE_EXIT`.
 const ENTER: i32 = 8;
 const EXIT: i32 = 9;
@@ -46,8 +45,6 @@ fn set_active_refreshes_the_trigger_set_inside_the_call() {
     assert_eq!(kinds(&mut w), [EXIT]);
 }
 
-const SET_POSITION: u16 = 22;
-const SET_CREATURE_PROPERTY: u16 = 740;
 /// A property's current value (`PROPERTY_VALUE_CURRENT`).
 const CURRENT: i32 = 3;
 

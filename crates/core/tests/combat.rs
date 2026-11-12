@@ -6,6 +6,9 @@
 mod common;
 
 use common::{call, creature, set_health, world};
+use paragon_core::script_commands::{
+    ADD_TACTIC_PRESET_ID, ENGINE_APPLY_EFFECT_ON_OBJECT, GET_CREATURE_PROPERTY, SET_TACTIC_PRESET_ID,
+};
 use paragon_core::{
     APPEARANCE_RADIUS, CommandData, Data, FAILED, Functions, ItemData, ItemTemplate, OBJECT_INVALID, ObjectType,
     SUCCESSFUL, TURN_DISABLED, TurnRun, World, attack_end, melee_ring_spot, per_space_of, ranged_range,
@@ -191,7 +194,14 @@ fn get_creature_property_0x0066cf60_answers_minus_one_unless_a_creature_and_a_ki
     let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
     set_health(&mut w, c, 25.0);
     let placeable = w.add(paragon_core::ObjectType::Placeable, "p", "p", area, [2.0, 0.0, 0.0]);
-    let ask = |w: &mut World, o: u32, kind: i32| call(w, hero, 738, &[Object(o), Int(paragon_core::HEALTH), Int(kind)]);
+    let ask = |w: &mut World, o: u32, kind: i32| {
+        call(
+            w,
+            hero,
+            GET_CREATURE_PROPERTY,
+            &[Object(o), Int(paragon_core::HEALTH), Int(kind)],
+        )
+    };
     assert_eq!(ask(&mut w, c, 3), [Float(25.0)], "CURRENT of a creature");
     assert_eq!(ask(&mut w, placeable, 3), [Float(-1.0)]);
     assert_eq!(ask(&mut w, paragon_core::OBJECT_INVALID, 3), [Float(-1.0)]);
@@ -218,7 +228,7 @@ fn apply_effect_on_object_0x0065ca20_drops_the_effect_for_a_target_of_another_ty
         call(
             w,
             hero,
-            597,
+            ENGINE_APPLY_EFFECT_ON_OBJECT,
             &[Int(1), effect, Object(target), Float(0.0), Object(hero), Int(0)],
         );
     };
@@ -240,9 +250,19 @@ fn set_tactic_preset_id_0x007adb40_leaves_the_dirty_flag_as_it_was() {
     let hero = w.hero();
     let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
     paragon_core::restore_follower_state(&mut w, c, 1);
-    call(&mut w, hero, 367, &[paragon_core::Value::Object(c), Int(7)]);
+    call(
+        &mut w,
+        hero,
+        ADD_TACTIC_PRESET_ID,
+        &[paragon_core::Value::Object(c), Int(7)],
+    );
     w.get_mut(c).unwrap().creature.tactic_dirty = true;
-    call(&mut w, hero, 366, &[paragon_core::Value::Object(c), Int(7)]);
+    call(
+        &mut w,
+        hero,
+        SET_TACTIC_PRESET_ID,
+        &[paragon_core::Value::Object(c), Int(7)],
+    );
     let data = &w.get(c).unwrap().creature;
     assert_eq!(data.tactic_preset_type, 2);
     assert!(data.tactic_dirty, "no write to +0xE4");
@@ -335,6 +355,7 @@ fn aim_wait_0x007a2410_tests_the_origin_where_no_point_is_kept() {
 // An area of effect and the creatures in it: what a creature's placing does to the areas of effect attached to it (`CCCreature::ReattachAreasOfEffect` 0x006B3070).
 mod aoe {
     use super::common::{creature, set_health, world};
+    use paragon_core::script_commands::GET_CREATURES_IN_AOE;
     use paragon_core::{AoeData, Functions, ObjectType, World};
 
     /// An owner at the origin with a spherical area of effect of its own attached at `[0, 0, 0]`, the owner then standing at 10.
@@ -390,7 +411,7 @@ mod aoe {
         for c in [first, second] {
             paragon_core::enter_regions(&mut w, c, vec![aoe]);
         }
-        let inside = super::common::call(&mut w, first, 337, &[Value::Object(aoe)]);
+        let inside = super::common::call(&mut w, first, GET_CREATURES_IN_AOE, &[Value::Object(aoe)]);
         assert_eq!(
             inside,
             [Value::Array(0x43, vec![Value::Object(second), Value::Object(first)])]
@@ -426,7 +447,7 @@ fn apply_area_of_effect_0x007a0230_keeps_a_creator_no_object_has() {
         call(
             w,
             hero,
-            597,
+            ENGINE_APPLY_EFFECT_ON_OBJECT,
             &[Int(1), effect, Object(c), Float(0.0), Object(creator), Int(0)],
         );
         let ids = w.ids();

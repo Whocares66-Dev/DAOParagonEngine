@@ -255,6 +255,7 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
+    use crate::vm::commands::{COUNT_ITEMS_BY_TAG, GET_CURRENT_EVENT, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING};
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -324,16 +325,37 @@ mod tests {
         let int = |i| Op::Const(Value::Int(i));
         let ops = vec![
             int(0),
-            Op::Action { command: 108, args: 0 },
-            Op::Action { command: 111, args: 1 },
-            Op::Action { command: 50, args: 1 },
-            Op::Action { command: 2, args: 2 },
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_TYPE,
+                args: 1,
+            },
+            Op::Action {
+                command: INT_TO_STRING,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 2,
+            },
             int(0),
             Op::Const(Value::String(Arc::from("sword"))),
             Op::Const(Value::Object(0)),
-            Op::Action { command: 380, args: 2 },
-            Op::Action { command: 50, args: 1 },
-            Op::Action { command: 2, args: 2 },
+            Op::Action {
+                command: COUNT_ITEMS_BY_TAG,
+                args: 2,
+            },
+            Op::Action {
+                command: INT_TO_STRING,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 2,
+            },
             Op::Retn,
         ];
         Table(

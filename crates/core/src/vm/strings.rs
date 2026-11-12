@@ -2,6 +2,47 @@
 //! of their arguments, by their script.ldf numbers. Angles are in degrees (NWN's; Dragon Age's
 //! not read).
 
+use crate::vm::commands::{
+    // The exe's pi/180 (double 0x00AF14C0, a little short of the true value) and 180/pi (0x00AF0E50).
+    // FeetToMeters's command id, from script.ldf (handler ScriptCommand::FEETTOMETERS 0x0064FD70; registered by the PUSH at 0x006758FE, its immediate at 0x006758FF).
+    ABS,
+    ACOS,
+    ANGLE_TO_VECTOR,
+    ASIN,
+    ATAN,
+    CHAR_TO_INT,
+    COS,
+    EC_SPLIT_STRING,
+    FABS,
+    FEET_TO_METERS,
+    FIND_SUB_STRING,
+    GET_DISTANCE_BETWEEN_LOCATIONS,
+    GET_VECTOR_MAGNITUDE,
+    GET_VECTOR_NORMALIZE,
+    HEX_STRING_TO_INT,
+    INSERT_STRING,
+    INT_TO_CHAR,
+    INT_TO_HEX_STRING,
+    IS_VECTOR_EMPTY,
+    LOG,
+    OBJECT_TO_STRING,
+    POW,
+    PRINT_RESOURCE,
+    RESOURCE_TO_STRING,
+    SIN,
+    SQRT,
+    STRING_LEFT,
+    STRING_LOWER_CASE,
+    STRING_RIGHT,
+    STRING_TO_FLOAT,
+    STRING_TO_VECTOR,
+    STRING_UPPER_CASE,
+    SUB_STRING,
+    TAN,
+    VECTOR_TO_ANGLE,
+    VECTOR_TO_STRING,
+    YARDS_TO_METERS,
+};
 use std::sync::Arc;
 
 use crate::vm::functions::Functions;
@@ -215,10 +256,6 @@ pub(crate) fn msvc_fixed(f: f32) -> String {
 /// The type byte of a string array.
 const STRINGS: u8 = 0x42;
 
-/// The exe's pi/180 (double 0x00AF14C0, a little short of the true value) and 180/pi (0x00AF0E50).
-/// FeetToMeters's command id, from script.ldf (handler ScriptCommand::FEETTOMETERS 0x0064FD70; registered by the PUSH at 0x006758FE, its immediate at 0x006758FF).
-const FEET_TO_METERS: u16 = 61;
-
 const DEGREE: u64 = 0x3F91_DF45_C000_0000;
 const RADIAN: u64 = 0x404C_A5DD_A000_0000;
 
@@ -228,11 +265,11 @@ impl Functions<'_> {
     pub(crate) fn string_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         match command {
             // abs 0x0064EB80: (x ^ x>>31) - x>>31, so abs(i32::MIN) wraps.
-            26 => {
+            ABS => {
                 let i = m.pop_int()?;
                 m.push(Value::Int(i.wrapping_abs()));
             }
-            27..=34 | 36 | 61 | 62 => {
+            27..=LOG | SQRT | FEET_TO_METERS | YARDS_TO_METERS => {
                 let f = m.pop_float()?;
                 // fabs 0x0064EBD0, cos 0x0064EC30, sin 0x0064EC90, tan 0x0064ECF0, acos 0x0064ED50 (radians, no
                 // conversion); asin 0x0064EDB0 and atan 0x0064EE20 take the argument times pi/180 (k, 0x00AF14C0, though
@@ -241,21 +278,21 @@ impl Functions<'_> {
                 let d = f64::from(f);
                 let (k, positive) = (f64::from_bits(DEGREE), f > 0.0);
                 m.push(Value::Float(match command {
-                    27 => f.abs(),
-                    28 => f.cos(),
-                    29 => f.sin(),
-                    30 => f.tan(),
-                    31 => f.acos(),
-                    32 => (f64::from((d * k) as f32)).asin() as f32,
-                    33 => (f64::from((d * k) as f32)).atan() as f32,
-                    34 => {
+                    FABS => f.abs(),
+                    COS => f.cos(),
+                    SIN => f.sin(),
+                    TAN => f.tan(),
+                    ACOS => f.acos(),
+                    ASIN => (f64::from((d * k) as f32)).asin() as f32,
+                    ATAN => (f64::from((d * k) as f32)).atan() as f32,
+                    LOG => {
                         if positive {
                             f.ln()
                         } else {
                             0.0
                         }
                     }
-                    36 => {
+                    SQRT => {
                         if positive {
                             f.sqrt()
                         } else {
@@ -271,7 +308,7 @@ impl Functions<'_> {
                     _ => (d * 0.9114) as f32,
                 }));
             }
-            35 => {
+            POW => {
                 let f = m.pop_float()?;
                 let e = m.pop_float()?;
                 // pow 0x0064EF00: a zero base to a negative exponent is 0.0, not infinity; the rest is the CRT's.
@@ -284,7 +321,7 @@ impl Functions<'_> {
                 }));
             }
             // GetDistanceBetweenLocations 0x00655B70: the 3D distance when both areas' ids are equal, else -1.0.
-            38 => {
+            GET_DISTANCE_BETWEEN_LOCATIONS => {
                 let a = self.pop_location(m)?;
                 let b = self.pop_location(m)?;
                 let d = (0..3)
@@ -294,29 +331,29 @@ impl Functions<'_> {
                 m.push(Value::Float(if a.area == b.area { d } else { -1.0 }));
             }
             // IsVectorEmpty 0x0064F010: each component exactly 0.0, no tolerance.
-            40 => {
+            IS_VECTOR_EMPTY => {
                 let v = m.pop_vector()?;
                 m.push(Value::Int((v == [0.0; 3]).into()));
             }
             // GetVectorMagnitude 0x0064F120.
-            42 => {
+            GET_VECTOR_MAGNITUDE => {
                 let v = m.pop_vector()?;
                 m.push(Value::Float(v.iter().map(|c| c * c).sum::<f32>().sqrt()));
             }
-            43 => {
+            GET_VECTOR_NORMALIZE => {
                 let v = m.pop_vector()?;
                 // GetVectorNormalize 0x0064F1B0 normalizes only when x, y and z are ALL non-zero (the exe's test is
                 // `!= 0` on each, so (3, 4, 0) answers the zero vector); the normalize is 0x00451A30.
                 m.push_vector(if v.contains(&0.0) { [0.0; 3] } else { normalize(v) });
             }
-            44 => {
+            ANGLE_TO_VECTOR => {
                 // AngleToVector 0x0064F260: a' = -angle * k (degrees), the vector (sin a', cos a', 0): 0 degrees is +Y
                 // and 90 is -X, counter-clockwise.
                 // The product is stored to a float before `FSINCOS` (`FSTP dword ptr` at 0x0064F2B4), so the angle is rounded to f32.
                 let a = f64::from((-f64::from(m.pop_float()?) * f64::from_bits(DEGREE)) as f32);
                 m.push_vector([a.sin() as f32, a.cos() as f32, 0.0]);
             }
-            45 => {
+            VECTOR_TO_ANGLE => {
                 let v = m.pop_vector()?;
                 // VectorToAngle 0x0064F310: the normalized vector's atan2(-x, y) in degrees (times 57.295826,
                 // 0x00AF0E50), 0 degrees being +Y; the range is (-180, 180], not 0..360.
@@ -325,29 +362,29 @@ impl Functions<'_> {
                 m.push(Value::Float((a * f64::from_bits(RADIAN)) as f32));
             }
             // StringToFloat 0x0064F7C0: handler (DAOLib dev/script_commands)
-            53 => {
+            STRING_TO_FLOAT => {
                 let s = m.pop_string()?;
                 m.push(Value::Float(wcstod_f32(&s)));
             }
-            54 => {
+            OBJECT_TO_STRING => {
                 // ObjectToString 0x0064F890: "%d" of the raw id, the object not looked up (OBJECT_INVALID is -1).
                 let o = m.pop_object()?;
                 m.push(text(if o == OBJECT_INVALID { -1 } else { o as i32 }.to_string()));
             }
-            55 => {
+            VECTOR_TO_STRING => {
                 // VectorToString 0x0064F9D0: "%f %f %f", six decimals each.
                 let v = m.pop_vector()?;
                 // "%f %f %f" of the three floats widened to double, the CRT's %f (`msvc_fixed`).
                 let [x, y, z] = v.map(msvc_fixed); // 0x0064FA6F
                 m.push(text(format!("{x} {y} {z}")));
             }
-            56 => {
+            STRING_TO_VECTOR => {
                 // StringToVector 0x0064FAD0 always pushes (0, 0, 0): the exe's handler formats into the popped string with
                 // printf where it meant scanf, and pushes its untouched zero vector (DAOLib conversions.md). Kept.
                 m.pop_string()?;
                 m.push_vector([0.0; 3]);
             }
-            383 => {
+            EC_SPLIT_STRING => {
                 // ECSplitString (COMMAND_SPLITSTRING 0x00672EA0): pops the string and splits it at ',' (the delimiter at
                 // 0x00AE8300) with ECString::Split 0x004C4C20, which keeps no empty piece, into a vector that is then never
                 // used: the array pushed is built from a fresh empty vector, so vanilla answers an empty string[] whatever
@@ -356,73 +393,73 @@ impl Functions<'_> {
                 m.push(Value::Array(STRINGS, Vec::new()));
             }
             // IntToHexString 0x0064FBC0: handler (DAOLib dev/script_commands)
-            57 => {
+            INT_TO_HEX_STRING => {
                 let i = m.pop_int()?;
                 m.push(text(format!("0x{:08x}", i as u32)));
             }
-            58 => {
+            HEX_STRING_TO_INT => {
                 // HexStringToInt shares StringToInt's handler (0x0064F510): wcstol with base 0, so a string
                 // without "0x" is read as decimal.
                 let s = m.pop_string()?;
                 m.push(Value::Int(wcstol(&s)));
             }
-            59 => {
+            CHAR_TO_INT => {
                 let s = m.pop_string()?;
                 // CharToInt 0x006692A0: the first UTF-16 unit, zero-extended (0 for the empty string).
                 m.push(Value::Int(s.encode_utf16().next().map_or(0, i32::from)));
             }
-            60 => {
+            INT_TO_CHAR => {
                 let i = m.pop_int()?;
                 // IntToChar 0x0064FCA0: the DECIMAL text of the int's low byte, sign-extended ("%ld" of a char), not a
                 // character: IntToChar(65) is "65", (200) is "-56".
                 m.push(text((i as i8).to_string()));
             }
             // StringUpperCase 0x0064FE30, StringLowerCase 0x0064FF30: handler (DAOLib dev/script_commands)
-            97 | 98 => {
+            STRING_UPPER_CASE | STRING_LOWER_CASE => {
                 // ForScript_StringUpperCase (0x004C38E0) and LowerCase (0x004C3A50): the ASCII letters only, unit by
                 // unit; no locale (strings.md).
                 let s = m.pop_string()?;
-                m.push(text(if command == 97 {
+                m.push(text(if command == STRING_UPPER_CASE {
                     s.to_ascii_uppercase()
                 } else {
                     s.to_ascii_lowercase()
                 }));
             }
-            99 | 100 => {
+            STRING_RIGHT | STRING_LEFT => {
                 let s = m.pop_string()?;
                 let n = m.pop_int()?;
-                m.push(text(if command == 100 {
+                m.push(text(if command == STRING_LEFT {
                     string_left(&s, n)
                 } else {
                     string_right(&s, n)
                 }));
             }
             // InsertString 0x006502B0: handler (DAOLib dev/script_commands)
-            101 => {
+            INSERT_STRING => {
                 let dest = m.pop_string()?;
                 let s = m.pop_string()?;
                 let at = m.pop_int()?;
                 m.push(text(insert_string(&dest, &s, at)));
             }
-            102 => {
+            SUB_STRING => {
                 let s = m.pop_string()?;
                 let start = m.pop_int()?;
                 let count = m.pop_int()?;
                 m.push(text(sub_string(&s, start, count)));
             }
-            103 => {
+            FIND_SUB_STRING => {
                 let s = m.pop_string()?;
                 let sub = m.pop_string()?;
                 let start = m.pop_int()?;
                 m.push(Value::Int(find_sub_string(&s, &sub, start)));
             }
             // ResourceToString 0x00655E90: handler (DAOLib dev/script_commands)
-            732 => {
+            RESOURCE_TO_STRING => {
                 let r = m.stack_pop_resource()?; // StackPopResource, 0x00655EE7
                 m.push(text(r));
             }
             // PrintResource 0x00653650: handler (DAOLib dev/script_commands)
-            733 => {
+            PRINT_RESOURCE => {
                 let r = m.stack_pop_resource()?; // StackPopResource, 0x0065369A
                 m.pop_int()?;
                 self.log.push(r.to_string());
@@ -435,11 +472,14 @@ impl Functions<'_> {
 
 pub(crate) fn arity(command: u16) -> Option<u8> {
     Some(match command {
-        26..=34 | 36 | 61 | 62 => 1,
-        35 | 38 => 2,
-        40 | 42 | 43 | 44 | 45 | 53 | 54 | 55 | 56 | 57 | 58 | 59 | 60 | 97 | 98 | 732 | 383 => 1,
-        99 | 100 | 733 => 2,
-        101..=103 => 3,
+        26..=LOG | SQRT | FEET_TO_METERS | YARDS_TO_METERS => 1,
+        POW | GET_DISTANCE_BETWEEN_LOCATIONS => 2,
+        IS_VECTOR_EMPTY | GET_VECTOR_MAGNITUDE | GET_VECTOR_NORMALIZE | ANGLE_TO_VECTOR | VECTOR_TO_ANGLE
+        | STRING_TO_FLOAT | OBJECT_TO_STRING | VECTOR_TO_STRING | STRING_TO_VECTOR | INT_TO_HEX_STRING
+        | HEX_STRING_TO_INT | CHAR_TO_INT | INT_TO_CHAR | STRING_UPPER_CASE | STRING_LOWER_CASE
+        | RESOURCE_TO_STRING | EC_SPLIT_STRING => 1,
+        STRING_RIGHT | STRING_LEFT | PRINT_RESOURCE => 2,
+        101..=FIND_SUB_STRING => 3,
         _ => return None,
     })
 }
@@ -447,6 +487,10 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vm::commands::{
+        ANGLE_TO_VECTOR, EC_SPLIT_STRING, HEX_STRING_TO_INT, STRING_LOWER_CASE, STRING_TO_VECTOR, STRING_UPPER_CASE,
+        VECTOR_TO_ANGLE, VECTOR_TO_STRING,
+    };
     use crate::vm::machine::{Op, Script};
     use crate::world::World;
 
@@ -483,7 +527,10 @@ mod tests {
         assert!((f(32, 1.0) - 0.017_454_2).abs() < 1e-6);
         let v = run(vec![
             Op::Const(Value::Float(90.0)),
-            Op::Action { command: 44, args: 1 },
+            Op::Action {
+                command: ANGLE_TO_VECTOR,
+                args: 1,
+            },
             Op::Retn,
         ]);
         let Value::Float(x) = v[0] else { panic!() };
@@ -493,7 +540,10 @@ mod tests {
                 Op::Const(Value::Float(x)),
                 Op::Const(Value::Float(y)),
                 Op::Const(Value::Float(0.0)),
-                Op::Action { command: 45, args: 1 },
+                Op::Action {
+                    command: VECTOR_TO_ANGLE,
+                    args: 1,
+                },
                 Op::Retn,
             ]);
             match stack.last() {
@@ -511,8 +561,14 @@ mod tests {
     fn string_to_vector_is_always_zero_and_vector_to_string_has_six_decimals() {
         let stack = run(vec![
             s("1 2.5 -3"),
-            Op::Action { command: 56, args: 1 },
-            Op::Action { command: 55, args: 1 },
+            Op::Action {
+                command: STRING_TO_VECTOR,
+                args: 1,
+            },
+            Op::Action {
+                command: VECTOR_TO_STRING,
+                args: 1,
+            },
             Op::Retn,
         ]);
         assert_eq!(stack, [text("0.000000 0.000000 0.000000")]);
@@ -558,9 +614,15 @@ mod tests {
     fn splitting_a_string_gives_the_empty_array_vanilla_gives() {
         let stack = run(vec![
             s("a,b,,c"),
-            Op::Action { command: 383, args: 1 },
+            Op::Action {
+                command: EC_SPLIT_STRING,
+                args: 1,
+            },
             s(""),
-            Op::Action { command: 383, args: 1 },
+            Op::Action {
+                command: EC_SPLIT_STRING,
+                args: 1,
+            },
             Op::Retn,
         ]);
         assert_eq!(
@@ -596,9 +658,15 @@ mod tests {
         // 0x004C38E0: 'a' to 'z' only, whatever the locale.
         let stack = run(vec![
             s("abc\u{e9}z"),
-            Op::Action { command: 97, args: 1 },
+            Op::Action {
+                command: STRING_UPPER_CASE,
+                args: 1,
+            },
             s("ABC\u{c9}Z"),
-            Op::Action { command: 98, args: 1 },
+            Op::Action {
+                command: STRING_LOWER_CASE,
+                args: 1,
+            },
             Op::Retn,
         ]);
         assert_eq!(stack, [text("ABC\u{e9}Z"), text("abc\u{c9}z")]);
@@ -619,7 +687,14 @@ mod tests {
         // wcstoul (0x004C0990): a minus negates modulo 2^32.
         assert_eq!(wcstoul("-1"), u32::MAX);
         assert_eq!(wcstoul("4294967296"), u32::MAX);
-        let stack = run(vec![s("10"), Op::Action { command: 58, args: 1 }, Op::Retn]);
+        let stack = run(vec![
+            s("10"),
+            Op::Action {
+                command: HEX_STRING_TO_INT,
+                args: 1,
+            },
+            Op::Retn,
+        ]);
         assert_eq!(stack, [Value::Int(10)]);
         // wcstod narrowed to a float (0x004C09D0).
         assert_eq!(wcstod_f32(" 1.5e2xyz"), 150.0);

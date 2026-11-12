@@ -6,6 +6,7 @@ mod common;
 
 use common::{call, creature, world};
 use paragon_core::Value::{Int as I, Object as O, String as S};
+use paragon_core::script_commands::{COUNT_ITEMS_BY_TAG, REMOVE_EFFECTS_BY_PARAMETERS};
 use paragon_core::{
     AoeData, EffectData, Functions, ItemData, ItemTemplate, OBJECT_INVALID, ObjectType, acquire_all_items,
 };
@@ -33,10 +34,20 @@ fn remove_effects_by_parameters_0x00673940_skips_the_creator_filter_only_for_min
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, [0.0; 3]);
     w.get_mut(c).unwrap().effects = vec![effect(1, c), effect(2, OBJECT_INVALID)];
-    call(&mut w, c, 593, &[O(c), I(0), I(0), O(OBJECT_INVALID)]);
+    call(
+        &mut w,
+        c,
+        REMOVE_EFFECTS_BY_PARAMETERS,
+        &[O(c), I(0), I(0), O(OBJECT_INVALID)],
+    );
     assert_eq!(ids(&w, c), [1], "only the effect whose creator is invalid goes");
     w.get_mut(c).unwrap().effects = vec![effect(1, c), effect(2, OBJECT_INVALID)];
-    call(&mut w, c, 593, &[O(c), I(0), I(0), O(NO_CREATOR)]);
+    call(
+        &mut w,
+        c,
+        REMOVE_EFFECTS_BY_PARAMETERS,
+        &[O(c), I(0), I(0), O(NO_CREATOR)],
+    );
     assert!(ids(&w, c).is_empty());
 }
 
@@ -81,6 +92,6 @@ fn count_items_by_tag_0x006a2ea0_matches_the_tag_exactly() {
     w.get_mut(item).unwrap().item = Some(data);
     let pack = w.pack_of(c);
     w.get_mut(pack).unwrap().inventory.push(item);
-    assert_eq!(call(&mut w, c, 380, &[O(c), S("Foo".into())]), [I(1)]);
-    assert_eq!(call(&mut w, c, 380, &[O(c), S("foo".into())]), [I(0)]);
+    assert_eq!(call(&mut w, c, COUNT_ITEMS_BY_TAG, &[O(c), S("Foo".into())]), [I(1)]);
+    assert_eq!(call(&mut w, c, COUNT_ITEMS_BY_TAG, &[O(c), S("foo".into())]), [I(0)]);
 }

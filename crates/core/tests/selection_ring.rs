@@ -1,5 +1,6 @@
 //! The selection rings' contracts, through core's public API (DAOLib dev/EFFECTS.md; the exe's address in each name).
 
+use paragon_core::script_commands::{GET_LOCATION, SET_LOCATION};
 use paragon_core::selection_ring::*;
 
 mod common;
@@ -152,8 +153,6 @@ fn set_location_places_the_held_row_again() {
 #[test]
 fn creature_set_location_files_the_creature_for_its_ring() {
     use paragon_core::Value;
-    const GET_LOCATION: u16 = 457;
-    const SET_LOCATION: u16 = 458;
     let (mut w, area) = common::world();
     let a = common::creature(&mut w, area, 0, [0.0; 3]);
     let b = common::creature(&mut w, area, 0, [1.0, 0.0, 0.0]);

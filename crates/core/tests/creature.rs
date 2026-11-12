@@ -3,6 +3,9 @@
 
 mod common;
 
+use paragon_core::script_commands::{
+    GET_NAME, SET_LOC_NAME, SET_NAME, SET_STEALTH_ENABLED, UT_GET_NEAREST_OBJECT_BY_TAG,
+};
 use paragon_core::{ObjectType, World, refresh_shown_in_room, set_shown_in_room, shown_in_room, within_camera_range};
 
 fn creature(w: &mut World) -> u32 {
@@ -66,12 +69,12 @@ fn set_name_0x0066ba00_names_the_party_dog() {
     let (mut w, area) = world();
     let hero = w.hero();
     let other = creature(&mut w, area, 0, [0.0; 3]);
-    call(&mut w, hero, 276, &[O(other), S(Arc::from("Rex"))]);
+    call(&mut w, hero, SET_NAME, &[O(other), S(Arc::from("Rex"))]);
     assert_ne!(w.party_state.names.dog, "Rex");
     let dog = w.add(ObjectType::Creature, "gen00fl_dog", "gen00fl_dog", area, [0.0; 3]);
-    call(&mut w, hero, 276, &[O(dog), S(Arc::from("Barkspawn"))]);
+    call(&mut w, hero, SET_NAME, &[O(dog), S(Arc::from("Barkspawn"))]);
     assert_eq!(w.party_state.names.dog, "Barkspawn");
-    assert_eq!(call(&mut w, hero, 275, &[O(dog)]), [S(Arc::from("Barkspawn"))]);
+    assert_eq!(call(&mut w, hero, GET_NAME, &[O(dog)]), [S(Arc::from("Barkspawn"))]);
 }
 
 /// `GetName` (0x0066BBA0, command 275): the talk-table text of the strref `SetLocName` gave (`0066bc33`, LocString::GetText).
@@ -94,8 +97,8 @@ fn get_name_0x0066bba0_reads_the_names_strref_text() {
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     };
-    run(&mut w, 307, 2, &[O(c), I(1234)]);
-    assert_eq!(run(&mut w, 275, 1, &[O(c)]), [S(Arc::from("Duncan"))]);
+    run(&mut w, SET_LOC_NAME, 2, &[O(c), I(1234)]);
+    assert_eq!(run(&mut w, GET_NAME, 1, &[O(c)]), [S(Arc::from("Duncan"))]);
 }
 
 /// `GetName` of an area (`GETNAME` 0x0066BBA0, 0x0066BC58): the text of the `.are`'s `Name` LocString (+0x158), not the tag; with
@@ -116,7 +119,14 @@ fn get_name_of_an_area_is_its_are_name_not_its_tag() {
     );
     let unnamed = area_rules::add_area_object(&mut w, None, "other", "", Locals::default(), None);
     let mut name = |o: u32| {
-        let ops = vec![Op::Const(O(o)), Op::Action { command: 275, args: 1 }, Op::Retn];
+        let ops = vec![
+            Op::Const(O(o)),
+            Op::Action {
+                command: GET_NAME,
+                args: 1,
+            },
+            Op::Retn,
+        ];
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         let mut f = Functions::new(&mut w);
@@ -161,7 +171,12 @@ fn ut_get_nearest_object_by_tag_0x0066db20_breaks_a_tie_by_the_x_sorted_walk() {
     let lower = w.add(ObjectType::Placeable, "t", "t", area, [-3.0, 0.0, 0.0]);
     let upper = w.add(ObjectType::Placeable, "t", "t", area, [3.0, 0.0, 0.0]);
     assert!(lower < upper);
-    let found = common::call(&mut w, hero, 360, &[O(hero), S(std::sync::Arc::from("t")), I(0)]);
+    let found = common::call(
+        &mut w,
+        hero,
+        UT_GET_NEAREST_OBJECT_BY_TAG,
+        &[O(hero), S(std::sync::Arc::from("t")), I(0)],
+    );
     assert_eq!(found, [O(upper)]);
 }
 
@@ -209,7 +224,7 @@ fn refresh_hand_item_stealth_runs_at_the_update_not_at_the_change() {
     common::call(
         &mut w,
         hero,
-        758,
+        SET_STEALTH_ENABLED,
         &[paragon_core::Value::Object(hero), paragon_core::Value::Int(1)],
     );
     assert!(

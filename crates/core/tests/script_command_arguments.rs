@@ -6,23 +6,17 @@ mod common;
 
 use common::{call, creature, world};
 use paragon_core::Value::{self, Float as F, Int as I, Object as O};
+use paragon_core::script_commands::{
+    COMMAND_DEATH_BLOW, GET_ABILITY_LIST, GET_COMMAND_OBJECT, GET_CREATURES_IN_MELEE_RING, GET_ITEMS_IN_INVENTORY,
+    GET_NEAREST_OBJECT_TO_LOCATION, GET_OBJECTS_IN_AREA, GET_TEAM, LOCATION as LOCATION_COMMAND, SET_COMMAND_OBJECT,
+    VECTOR,
+};
 use paragon_core::{Functions, Machine, Op, Script};
 use std::sync::Arc;
 
 const OBJECT_TYPE_CREATURE: i32 = 32;
 const OBJECT_INVALID_ID: u32 = paragon_core::OBJECT_INVALID;
 const TEAM: i32 = 7;
-const GET_TEAM: u16 = 808;
-const COMMAND_DEATH_BLOW: u16 = 246;
-const SET_COMMAND_OBJECT: u16 = 551;
-const GET_COMMAND_OBJECT: u16 = 550;
-const GET_CREATURES_IN_MELEE_RING: u16 = 205;
-const GET_ITEMS_IN_INVENTORY: u16 = 180;
-const GET_OBJECTS_IN_AREA: u16 = 707;
-const GET_ABILITY_LIST: u16 = 859;
-const VECTOR: u16 = 41;
-const LOCATION: u16 = 454;
-const GET_NEAREST_OBJECT_TO_LOCATION: u16 = 434;
 
 fn ids(v: &[Value]) -> Vec<u32> {
     match v {
@@ -137,7 +131,7 @@ fn get_nearest_object_to_location_0x00671510_count_is_at_least_one_and_cuts() {
             },
             Op::Const(O(area)),
             Op::Action {
-                command: LOCATION,
+                command: LOCATION_COMMAND,
                 args: 3,
             },
             Op::Action {

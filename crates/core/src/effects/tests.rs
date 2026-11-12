@@ -4,6 +4,15 @@ use super::animation::{TYPE_PARALYZE, animation_priority, effect_start_row, upda
 use super::apply::{ALL_ATTRIBUTES, EVENT_APPLY, EVENT_REMOVE};
 use super::death::{SPAWN_DEAD, SPAWNED_DEAD_MARK, TYPE_SIMULATE_DEATH, death_shown, play_death};
 use super::functions::null_effect;
+use crate::vm::commands::{
+    APPLY_EFFECT_MODIFY_PROPERTY, APPLY_EFFECT_VISUAL_EFFECT, EFFECT as EFFECT_COMMAND, EFFECT_AREA_OF_EFFECT,
+    EFFECT_DAMAGE, EFFECT_IMPACT, EFFECT_MODIFY_PROPERTY, EFFECT_MODIFY_PROPERTY_HOSTILE,
+    ENGINE_APPLY_EFFECT_ON_OBJECT, ENGINE_APPLY_EFFECT_ON_PARTY, FIRE_HOMING_PROJECTILE, FIRE_PROJECTILE,
+    GET_CURRENT_EFFECT, GET_CURRENT_EVENT, GET_EFFECT_CREATOR, GET_EFFECT_ID, GET_EFFECT_INTEGER, GET_EFFECT_TYPE,
+    GET_EFFECTS, GET_EVENT_CREATOR, GET_EVENT_TYPE, GET_GRAPHICS_DETAIL_LEVEL, GET_HAS_EFFECTS, IS_EFFECT_VALID,
+    PRINT_INTEGER, PRINT_OBJECT, REMOVE_EFFECT, REMOVE_EFFECT_MODIFY_PROPERTY, SET_EFFECT_ENGINE_VECTOR,
+    SET_EFFECT_FLAGS, SET_EFFECT_INTEGER, SET_EFFECT_OBJECT, SET_IS_CURRENT_EFFECT_VALID,
+};
 use std::sync::Arc;
 
 use super::*;
@@ -85,12 +94,32 @@ fn the_graphics_detail_level_is_the_options() {
     let mut world = World::default();
     let me = world.module();
     assert_eq!(
-        run(&mut world, me, vec![Op::Action { command: 851, args: 0 }, Op::Retn]),
+        run(
+            &mut world,
+            me,
+            vec![
+                Op::Action {
+                    command: GET_GRAPHICS_DETAIL_LEVEL,
+                    args: 0
+                },
+                Op::Retn
+            ]
+        ),
         [Value::Int(3)]
     );
     world.interface.graphics_detail_level = 0;
     assert_eq!(
-        run(&mut world, me, vec![Op::Action { command: 851, args: 0 }, Op::Retn]),
+        run(
+            &mut world,
+            me,
+            vec![
+                Op::Action {
+                    command: GET_GRAPHICS_DETAIL_LEVEL,
+                    args: 0
+                },
+                Op::Retn
+            ]
+        ),
         [Value::Int(0)]
     );
 }
@@ -109,7 +138,10 @@ fn visual_effects_kept_handed_over_and_taken_at_death() {
             Op::Const(Value::Int(vfx)),
             Op::Const(Value::Object(c)),
             Op::Const(Value::Object(c)),
-            Op::Action { command: 635, args: 6 },
+            Op::Action {
+                command: APPLY_EFFECT_VISUAL_EFFECT,
+                args: 6,
+            },
         ]
     };
     let mut ops = call(3006, DURATION_INNATE, 0);
@@ -157,24 +189,36 @@ fn engine_constructors_fill_the_scripts_fields() {
             Op::Const(Value::Int(4)),
             Op::Const(Value::Int(3)),
             Op::Const(Value::Float(12.5)),
-            Op::Action { command: 833, args: 4 },
+            Op::Action {
+                command: EFFECT_DAMAGE,
+                args: 4,
+            },
             Op::Const(Value::Int(2)),
             Op::Const(Value::Int(9)),
             Op::Const(Value::Int(8)),
             Op::Const(Value::Object(weapon)),
             Op::Const(Value::Float(7.0)),
-            Op::Action { command: 834, args: 5 },
+            Op::Action {
+                command: EFFECT_IMPACT,
+                args: 5,
+            },
             Op::Const(Value::Int(0)),
             Op::Const(Value::Resource(Arc::from("aoe_test"))),
             Op::Const(Value::Int(11)),
-            Op::Action { command: 634, args: 3 },
+            Op::Action {
+                command: EFFECT_AREA_OF_EFFECT,
+                args: 3,
+            },
             Op::Const(Value::Float(3.0)),
             Op::Const(Value::Int(6)),
             Op::Const(Value::Float(2.0)),
             Op::Const(Value::Int(0)),
             Op::Const(Value::Float(1.0)),
             Op::Const(Value::Int(5)),
-            Op::Action { command: 847, args: 6 },
+            Op::Action {
+                command: EFFECT_MODIFY_PROPERTY_HOSTILE,
+                args: 6,
+            },
             Op::Retn,
         ],
     );
@@ -222,9 +266,15 @@ fn modify_property_applied_and_removed() {
             Op::Const(Value::Int(-1000)),
             Op::Const(Value::Float(2.0)),
             Op::Const(Value::Int(5)),
-            Op::Action { command: 835, args: 6 },
+            Op::Action {
+                command: EFFECT_MODIFY_PROPERTY,
+                args: 6,
+            },
             Op::CpTopSp { offset: -4, size: 4 },
-            Op::Action { command: 854, args: 1 },
+            Op::Action {
+                command: APPLY_EFFECT_MODIFY_PROPERTY,
+                args: 1,
+            },
             Op::Retn,
         ],
     );
@@ -244,7 +294,14 @@ fn modify_property_applied_and_removed() {
     run(
         &mut world,
         c,
-        vec![Op::Const(all.clone()), Op::Action { command: 854, args: 1 }, Op::Retn],
+        vec![
+            Op::Const(all.clone()),
+            Op::Action {
+                command: APPLY_EFFECT_MODIFY_PROPERTY,
+                args: 1,
+            },
+            Op::Retn,
+        ],
     );
     let p = &world.get(c).unwrap().properties;
     assert_eq!(
@@ -261,9 +318,15 @@ fn modify_property_applied_and_removed() {
         c,
         vec![
             Op::Const(all),
-            Op::Action { command: 855, args: 1 },
+            Op::Action {
+                command: REMOVE_EFFECT_MODIFY_PROPERTY,
+                args: 1,
+            },
             Op::Const(stack[0].clone()),
-            Op::Action { command: 855, args: 1 },
+            Op::Action {
+                command: REMOVE_EFFECT_MODIFY_PROPERTY,
+                args: 1,
+            },
             Op::Retn,
         ],
     );
@@ -295,9 +358,15 @@ fn applied_on_the_party() {
             Op::Const(Value::Object(0)),
             Op::Const(Value::Float(0.0)),
             Op::Const(Value::Int(1013)),
-            Op::Action { command: 19, args: 1 },
+            Op::Action {
+                command: EFFECT_COMMAND,
+                args: 1,
+            },
             Op::Const(Value::Int(3)),
-            Op::Action { command: 148, args: 6 },
+            Op::Action {
+                command: ENGINE_APPLY_EFFECT_ON_PARTY,
+                args: 6,
+            },
             Op::Retn,
         ],
     );
@@ -361,7 +430,13 @@ fn ids_validity_and_the_engines_arguments() {
     assert!(effect(&w, &e).ints.is_empty());
     // A vector is three floats on the stack, one argument.
     let mut ops = [F(1.0), F(2.0), F(3.0), I(1), e].map(Op::Const).to_vec();
-    ops.extend([Op::Action { command: 727, args: 3 }, Op::Retn]);
+    ops.extend([
+        Op::Action {
+            command: SET_EFFECT_ENGINE_VECTOR,
+            args: 3,
+        },
+        Op::Retn,
+    ]);
     let e = run(&mut w, c, ops).remove(0);
     assert_eq!(effect(&w, &e).engine.vectors, [[0.0; 3], [1.0, 2.0, 3.0]]);
     // Marked invalid (as a removal marks it): not valid, not seen by GetHasEffects nor
@@ -542,30 +617,66 @@ fn handler(reject: bool) -> Arc<Script> {
     let print = |mut get: Vec<Op>| {
         let mut ops = vec![int(0)];
         ops.append(&mut get);
-        ops.push(Op::Action { command: 0, args: 2 });
+        ops.push(Op::Action {
+            command: PRINT_INTEGER,
+            args: 2,
+        });
         ops
     };
-    let current = Op::Action { command: 681, args: 0 };
+    let current = Op::Action {
+        command: GET_CURRENT_EFFECT,
+        args: 0,
+    };
     let mut ops = Vec::new();
     ops.extend(print(vec![
-        Op::Action { command: 108, args: 0 },
-        Op::Action { command: 111, args: 1 },
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
+        Op::Action {
+            command: GET_EVENT_TYPE,
+            args: 1,
+        },
     ]));
-    ops.extend(print(vec![current.clone(), Op::Action { command: 604, args: 1 }]));
+    ops.extend(print(vec![
+        current.clone(),
+        Op::Action {
+            command: GET_EFFECT_TYPE,
+            args: 1,
+        },
+    ]));
     ops.extend(print(vec![
         int(0),
         current.clone(),
-        Op::Action { command: 683, args: 2 },
+        Op::Action {
+            command: GET_EFFECT_INTEGER,
+            args: 2,
+        },
     ]));
-    ops.extend(print(vec![current, Op::Action { command: 614, args: 1 }]));
+    ops.extend(print(vec![
+        current,
+        Op::Action {
+            command: GET_EFFECT_ID,
+            args: 1,
+        },
+    ]));
     ops.extend(print(vec![
         int(0),
         int(0),
         Op::Const(Value::Object(0)),
-        Op::Action { command: 177, args: 3 },
+        Op::Action {
+            command: GET_HAS_EFFECTS,
+            args: 3,
+        },
     ]));
     if reject {
-        ops.extend([int(0), Op::Action { command: 682, args: 1 }]);
+        ops.extend([
+            int(0),
+            Op::Action {
+                command: SET_IS_CURRENT_EFFECT_VALID,
+                args: 1,
+            },
+        ]);
     }
     ops.push(Op::Retn);
     Arc::new(Script::assemble("handler", ops))
@@ -603,10 +714,19 @@ fn apply_with_data(
         Op::Const(Value::Int(42)),
         Op::Const(Value::Int(0)),
         Op::Const(Value::Int(kind)),
-        Op::Action { command: 19, args: 1 },
-        Op::Action { command: 684, args: 3 },
+        Op::Action {
+            command: EFFECT_COMMAND,
+            args: 1,
+        },
+        Op::Action {
+            command: SET_EFFECT_INTEGER,
+            args: 3,
+        },
         Op::Const(Value::Int(duration_type)),
-        Op::Action { command: 597, args: 6 },
+        Op::Action {
+            command: ENGINE_APPLY_EFFECT_ON_OBJECT,
+            args: 6,
+        },
         Op::Retn,
     ];
     run_with_data(world, caller, ops, data)
@@ -686,10 +806,19 @@ fn apply_sync(world: &mut World, caller: u32, target: u32, kind: i32, victim: u3
         Op::Const(Value::Object(victim)),
         Op::Const(Value::Int(1)),
         Op::Const(Value::Int(kind)),
-        Op::Action { command: 19, args: 1 },
-        Op::Action { command: 688, args: 3 },
+        Op::Action {
+            command: EFFECT_COMMAND,
+            args: 1,
+        },
+        Op::Action {
+            command: SET_EFFECT_OBJECT,
+            args: 3,
+        },
         Op::Const(Value::Int(duration_type)),
-        Op::Action { command: 597, args: 6 },
+        Op::Action {
+            command: ENGINE_APPLY_EFFECT_ON_OBJECT,
+            args: 6,
+        },
         Op::Retn,
     ];
     run_with_data(world, caller, ops, Some(&SyncRows))
@@ -1172,9 +1301,18 @@ fn applied_through_the_targets_script() {
         keeper,
         vec![
             Op::Const(Value::Int(0)),
-            Op::Action { command: 681, args: 0 },
-            Op::Action { command: 604, args: 1 },
-            Op::Action { command: 0, args: 2 },
+            Op::Action {
+                command: GET_CURRENT_EFFECT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EFFECT_TYPE,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_INTEGER,
+                args: 2,
+            },
             Op::Retn,
         ],
     );
@@ -1194,22 +1332,46 @@ fn an_empty_effect_variable_is_null() {
         c,
         vec![
             null.clone(),
-            Op::Action { command: 595, args: 1 },
+            Op::Action {
+                command: IS_EFFECT_VALID,
+                args: 1,
+            },
             null.clone(),
-            Op::Action { command: 604, args: 1 },
+            Op::Action {
+                command: GET_EFFECT_TYPE,
+                args: 1,
+            },
             null.clone(),
-            Op::Action { command: 614, args: 1 },
+            Op::Action {
+                command: GET_EFFECT_ID,
+                args: 1,
+            },
             null.clone(),
-            Op::Action { command: 612, args: 1 },
+            Op::Action {
+                command: GET_EFFECT_CREATOR,
+                args: 1,
+            },
             Op::Const(Value::Int(0)),
             null.clone(),
-            Op::Action { command: 683, args: 2 },
+            Op::Action {
+                command: GET_EFFECT_INTEGER,
+                args: 2,
+            },
             Op::Const(Value::Int(5)),
             null,
-            Op::Action { command: 609, args: 2 },
+            Op::Action {
+                command: SET_EFFECT_FLAGS,
+                args: 2,
+            },
             Op::Const(Value::Int(0)),
-            Op::Action { command: 19, args: 1 },
-            Op::Action { command: 604, args: 1 },
+            Op::Action {
+                command: EFFECT_COMMAND,
+                args: 1,
+            },
+            Op::Action {
+                command: GET_EFFECT_TYPE,
+                args: 1,
+            },
             Op::Retn,
         ],
     );
@@ -1247,7 +1409,10 @@ fn removed_and_expired_through_the_holders_script() {
         vec![
             Op::Const(handle),
             Op::Const(Value::Object(keeper)),
-            Op::Action { command: 598, args: 2 },
+            Op::Action {
+                command: REMOVE_EFFECT,
+                args: 2,
+            },
             Op::Retn,
         ],
     );
@@ -1285,7 +1450,10 @@ fn remove_effect_skips_innate_and_death_handles() {
             vec![
                 Op::Const(handle),
                 Op::Const(Value::Object(keeper)),
-                Op::Action { command: 598, args: 2 },
+                Op::Action {
+                    command: REMOVE_EFFECT,
+                    args: 2,
+                },
                 Op::Retn,
             ],
         );
@@ -1325,7 +1493,10 @@ fn remove_effect_leaves_an_equipped_items_effect() {
             vec![
                 Op::Const(handle),
                 Op::Const(Value::Object(keeper)),
-                Op::Action { command: 598, args: 2 },
+                Op::Action {
+                    command: REMOVE_EFFECT,
+                    args: 2,
+                },
                 Op::Retn,
             ],
         );
@@ -1623,7 +1794,10 @@ fn projectiles_fired_land_on_their_event_target() {
             Op::Const(v(0.0)),
             Op::Const(v(0.0)),
             Op::Const(Value::Int(kind)),
-            Op::Action { command: 193, args: 6 },
+            Op::Action {
+                command: FIRE_PROJECTILE,
+                args: 6,
+            },
             Op::Retn,
         ];
         let script = Arc::new(Script::assemble("test", ops));
@@ -1691,7 +1865,10 @@ fn projectiles_fired_land_on_their_event_target() {
         Op::Const(v(0.0)),
         Op::Const(v(0.0)),
         Op::Const(I(3)),
-        Op::Action { command: 370, args: 5 },
+        Op::Action {
+            command: FIRE_HOMING_PROJECTILE,
+            args: 5,
+        },
         Op::Retn,
     ];
     let got = run(&mut world, me, ops);
@@ -1789,9 +1966,18 @@ fn the_apply_and_remove_events_carry_no_creator() {
         "ev",
         vec![
             Op::Const(Value::Int(0)),
-            Op::Action { command: 108, args: 0 },
-            Op::Action { command: 109, args: 1 },
-            Op::Action { command: 3, args: 2 },
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_CREATOR,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_OBJECT,
+                args: 2,
+            },
             Op::Retn,
         ],
     );
@@ -2437,7 +2623,10 @@ fn get_effects(world: &mut World, o: u32) -> usize {
         int(0),
         int(0),
         Op::Const(Value::Object(o)),
-        Op::Action { command: 712, args: 6 },
+        Op::Action {
+            command: GET_EFFECTS,
+            args: 6,
+        },
         Op::Retn,
     ];
     match &run(world, o, ops)[..] {

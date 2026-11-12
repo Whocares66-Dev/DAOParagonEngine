@@ -27,6 +27,10 @@
 //!   copy of an infinite original is destroyed (vtable +0x198), any other has its state restored and goes back to the
 //!   store's location (+0x444). The buyer's purse is `+0xBF0` -> `+0x28` -> `+0x90`, the party's for a pool member.
 
+use crate::vm::commands::{
+    GET_STORE_MARK_DOWN, GET_STORE_MARK_UP, GET_STORE_MAX_BUY_PRICE, GET_STORE_MONEY, SET_STORE_MARK_DOWN,
+    SET_STORE_MARK_UP, SET_STORE_MAX_BUY_PRICE, SET_STORE_MONEY,
+};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{OBJECT_INVALID, Value};
@@ -369,8 +373,18 @@ pub fn handle_message_buy_item_message(
 /// GetStoreMarkDown 313 and SetStoreMoney 449, SetStoreMaxBuyPrice 451, SetStoreMarkUp 453, SetStoreMarkDown 314. A
 /// store's values are `StoreData`.
 // GetStoreMaxBuyPrice 0x0065A9F0, SetStoreMaxBuyPrice 0x0065AA60, SetStoreMarkUp 0x0065AAD0, SetStoreMarkDown 0x0065ABC0.
-const STORE_GETTERS: [u16; 4] = [448, 450, 452, 313];
-const STORE_SETTERS: [u16; 4] = [449, 451, 453, 314];
+const STORE_GETTERS: [u16; 4] = [
+    GET_STORE_MONEY,
+    GET_STORE_MAX_BUY_PRICE,
+    GET_STORE_MARK_UP,
+    GET_STORE_MARK_DOWN,
+];
+const STORE_SETTERS: [u16; 4] = [
+    SET_STORE_MONEY,
+    SET_STORE_MAX_BUY_PRICE,
+    SET_STORE_MARK_UP,
+    SET_STORE_MARK_DOWN,
+];
 
 /// Whether a script command is one of the stores' getters and setters.
 pub(crate) fn is_store_command(command: u16) -> bool {
@@ -394,10 +408,10 @@ impl Functions<'_> {
         // A store's values (DAOLib dev/script_commands/stores.md): kept on a store object alone
         // (the exe's cast slot 20); for anything else a getter answers its default and a setter
         // does nothing.
-        if matches!(command, 449 | 452 | 313) {
+        if matches!(command, SET_STORE_MONEY | GET_STORE_MARK_UP | GET_STORE_MARK_DOWN) {
             let store = m.pop_object()?;
             let d = self.world.get(store).and_then(|o| o.store.as_ref());
-            let v = if command == 449 {
+            let v = if command == SET_STORE_MONEY {
                 // SetStoreMoney is registered with GetStoreMoney's handler (0x0065A980): it pops
                 // the store, pushes its money and returns, nMoney never popped and nothing set.
                 // The script's stack is then two cells off what its compiler expected, as in the
@@ -412,23 +426,30 @@ impl Functions<'_> {
             m.push(Value::Int(v));
             return Ok(());
         }
-        if matches!(command, 448 | 450) {
+        if matches!(command, GET_STORE_MONEY | GET_STORE_MAX_BUY_PRICE) {
             let store = m.pop_object()?;
             let d = self.world.get(store).and_then(|o| o.store.as_ref());
-            m.push(Value::Int(
-                d.map_or(-1, |d| if command == 448 { d.gold } else { d.max_buy_price }),
-            ));
+            m.push(Value::Int(d.map_or(-1, |d| {
+                if command == GET_STORE_MONEY {
+                    d.gold
+                } else {
+                    d.max_buy_price
+                }
+            })));
             return Ok(());
         }
-        if matches!(command, 451 | 453 | 314) {
+        if matches!(
+            command,
+            SET_STORE_MAX_BUY_PRICE | SET_STORE_MARK_UP | SET_STORE_MARK_DOWN
+        ) {
             // SetStoreMaxBuyPrice, SetStoreMarkUp, SetStoreMarkDown: the int as given, no clamp;
             // the prices it enters are store.rs's.
             let store = m.pop_object()?;
             let v = m.pop_int()?;
             if let Some(d) = self.world.get_mut(store).and_then(|o| o.store.as_mut()) {
                 match command {
-                    451 => d.max_buy_price = v,
-                    453 => d.markup = v,
+                    SET_STORE_MAX_BUY_PRICE => d.max_buy_price = v,
+                    SET_STORE_MARK_UP => d.markup = v,
                     _ => d.markdown = v,
                 }
             }

@@ -34,6 +34,7 @@
 
 use super::{ITEM_PROPERTIES, SLOT_CHEST};
 use crate::effects::{DURATION_EQUIPPED, EffectData};
+use crate::vm::commands::{ADD_ITEM_PROPERTY, GET_ITEM_PROPERTY_POWER, REMOVE_ITEM_PROPERTY};
 use crate::vm::events::{EventData, Queued};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
@@ -329,15 +330,15 @@ impl Functions<'_> {
     pub(crate) fn item_property_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let item = m.pop_object()?;
         match command {
-            303 => {
+            ADD_ITEM_PROPERTY => {
                 let (id, power) = (m.pop_int()?, m.pop_int()?);
                 self.add_item_property(item, id, power);
             }
-            304 => {
+            REMOVE_ITEM_PROPERTY => {
                 let id = m.pop_int()?;
                 self.remove_item_property(item, id);
             }
-            784 => {
+            GET_ITEM_PROPERTY_POWER => {
                 let id = m.pop_int()?;
                 let sub_items = m.pop_int()? != 0;
                 let power = self.item_property_power(item, id, sub_items);

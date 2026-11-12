@@ -5,6 +5,10 @@
 
 use daolib_sys::{Index, ldf_functions};
 use paragon_core::arity_of;
+use paragon_core::script_commands::{
+    ADD_ITEM_SUB_ITEM, ADD_TO_PARTY, GET_ABILITY_LIST, GET_CONVERSATION_ENTRY_PARAMETER, GET_PARTY_SIZE,
+    IS_PACKAGE_LOADED, REMOVE_FROM_PARTY, REMOVE_ITEM_SUB_ITEM, SET_PLOT_ACTION_COOLDOWN,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -19,7 +23,17 @@ fn game() -> Option<PathBuf> {
 /// commented out): RemoveFromParty, AddToParty, GetAbilityList, IsPackageLoaded, and
 /// GetConversationEntryParameter (443, 0x0065DBD0; DAOLib dev/PLOTS.md), SetPlotActionCooldown (861, 0x00665B20),
 /// GETPARTYSIZE (398, 0x0065E610), ADDITEMSUBITEM (822, 0x00654E40) and REMOVEITEMSUBITEM (823, 0x00654F30).
-const UNDECLARED: &[u16] = &[396, 397, 398, 443, 822, 823, 859, 861, 862];
+const UNDECLARED: &[u16] = &[
+    ADD_TO_PARTY,
+    REMOVE_FROM_PARTY,
+    GET_PARTY_SIZE,
+    GET_CONVERSATION_ENTRY_PARAMETER,
+    ADD_ITEM_SUB_ITEM,
+    REMOVE_ITEM_SUB_ITEM,
+    GET_ABILITY_LIST,
+    SET_PLOT_ACTION_COOLDOWN,
+    IS_PACKAGE_LOADED,
+];
 
 #[test]
 fn every_arity_is_script_ldfs() {

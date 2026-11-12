@@ -2,6 +2,7 @@
 
 mod common;
 use paragon_core::World;
+use paragon_core::script_commands::CLEAR_AMBIENT_DIALOGS;
 use paragon_core::staging::{LINE_LEAD, LineTimer, cut_line_length, line_length};
 use paragon_core::{Functions, GameMode};
 
@@ -261,9 +262,14 @@ fn clear_ambient_dialogs_0x006510f0_asks_the_managers_clear() {
     use paragon_core::conversation::BarkClear;
     let (mut w, area) = common::world();
     let c = common::creature(&mut w, area, 0, [0.0; 3]);
-    assert_eq!(common::call(&mut w, c, 626, &[Object(c)]), [Int(1)]);
+    assert_eq!(common::call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(c)]), [Int(1)]);
     assert_eq!(
-        common::call(&mut w, c, 626, &[Object(paragon_core::OBJECT_INVALID)]),
+        common::call(
+            &mut w,
+            c,
+            CLEAR_AMBIENT_DIALOGS,
+            &[Object(paragon_core::OBJECT_INVALID)]
+        ),
         [Int(1)]
     );
     assert_eq!(

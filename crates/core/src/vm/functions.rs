@@ -5,6 +5,101 @@
 //! Here so far: printing, conversions, strings, local variables, objects by tag and their
 //! fields, `Random`, and events. Each family is added as the scripts in reach call it.
 
+use crate::vm::commands::{
+    ADD_COMMAND,
+    BEGIN_TRAINING_STEP,
+    CHAR_GEN_CLEAR_ABILITY_LIST,
+    DELAY_EVENT,
+    DEPRECATED_EXECUTE_SCRIPT,
+    // The arguments a command takes, by its declaration in script.ldf: None for one not here.
+    // ApplyEffectOnObject's command id: InitializeCommands registers its handler 0x0065CA20 with the PUSH at 0x00678962, whose
+    // immediate (0x00678963) is the id.
+    EFFECT_AREA_OF_EFFECT,
+    ENGINE_APPLY_EFFECT_ON_OBJECT,
+    EVENT as EVENT_COMMAND,
+    FLOAT_TO_INT,
+    FLOAT_TO_STRING,
+    // GetEventInteger's command id, from script.ldf (handler ScriptCommand::GETEVENTINTEGER 0x00650740; registered by the PUSH at 0x00675C4B, its immediate at 0x00675C4C).
+    GET_AREA,
+    GET_CREATURES_IN_MELEE_RING,
+    GET_CURRENT_EVENT,
+    GET_EVENT_CREATOR,
+    GET_EVENT_FLOAT,
+    GET_EVENT_INTEGER,
+    // GetEventObject's command id: the PUSH at 0x00675C97, immediate at 0x00675C98, registers handler 0x00650990.
+    GET_EVENT_OBJECT,
+    GET_EVENT_STRING,
+    GET_EVENT_TARGET,
+    GET_EVENT_TYPE,
+    GET_ITEM_IN_EQUIP_SLOT,
+    GET_ITEMS_IN_INVENTORY,
+    GET_LOCAL_EVENT,
+    GET_LOCAL_FLOAT,
+    GET_LOCAL_INT,
+    GET_LOCAL_OBJECT,
+    GET_LOCAL_STRING,
+    GET_M2DA_FLOAT,
+    GET_M2DA_INT,
+    GET_M2DA_RESOURCE,
+    GET_M2DA_ROWS,
+    GET_M2DA_STRING,
+    GET_MODULE,
+    GET_OBJECT_ACTIVE,
+    GET_OBJECT_BY_TAG,
+    GET_OBJECT_TYPE,
+    GET_OBJECTS_IN_AREA,
+    GET_PARTY_PLOT_FLAG,
+    GET_REMAINING_COOLDOWN,
+    GET_RES_REF,
+    GET_STRING_LENGTH,
+    GET_TAG,
+    GET_TEAM,
+    HANDLE_EVENT,
+    HIGHLIGHT_GUI_ELEMENT,
+    INT_TO_FLOAT,
+    INT_TO_STRING,
+    IS_EVENT_VALID,
+    IS_OBJECT_VALID,
+    IS_PACKAGE_LOADED,
+    PLAY_SOUND_SET,
+    PRINT_FLOAT,
+    PRINT_INTEGER,
+    PRINT_OBJECT,
+    // PrintToLogWindow's command id, from script.ldf (handler ScriptCommand::PRINTTOLOGWINDOW 0x0064E370; registered by the PUSH at 0x00675357, its immediate at 0x00675358).
+    PRINT_STRING,
+    PRINT_TO_LOG,
+    PRINT_TO_LOG_AND_FLUSH,
+    PRINT_TO_LOG_WINDOW,
+    PRINT_VECTOR,
+    PROBE,
+    RANDOM,
+    // SendGameEventRunDatabase's command id, from script.ldf (handler ScriptCommand::SENDGAMEEVENTTORUNDB 0x0064E4E0; registered by the PUSH at 0x00675396, its immediate at 0x00675397).
+    // SetAbilityResult's command id: the PUSH at 0x006781B1, immediate at 0x006781B2, registers handler 0x0065E050.
+    REMOVE_ITEMS_BY_TAG,
+    REQUEST_TARGET,
+    SEND_GAME_EVENT_RUN_DATABASE,
+    SET_ABILITY_RESULT,
+    SET_CAN_LEVEL_UP,
+    SET_COOLDOWN,
+    SET_DEATH_HINT,
+    SET_EVENT_CREATOR,
+    SET_EVENT_FLOAT,
+    SET_EVENT_INTEGER,
+    SET_EVENT_OBJECT,
+    SET_EVENT_STRING,
+    SET_EVENT_TYPE,
+    SET_LOCAL_EVENT,
+    SET_LOCAL_FLOAT,
+    SET_LOCAL_INT,
+    SET_LOCAL_OBJECT,
+    SET_LOCAL_STRING,
+    SET_PARTY_PLOT_FLAG,
+    SET_PLOT_ACTION_COOLDOWN,
+    SET_WORLD_MAP_LOCATION_STATUS,
+    SIGNAL_EVENT,
+    SPAWN_BODY_BAG,
+    STRING_TO_INT,
+};
 use std::sync::Arc;
 
 use crate::vm::events::{EventData, Queued, Scripts, run_event};
@@ -201,72 +296,42 @@ impl<'a> Functions<'a> {
     }
 }
 
-/// PrintToLogWindow's command id, from script.ldf (handler ScriptCommand::PRINTTOLOGWINDOW 0x0064E370; registered by the PUSH at 0x00675357, its immediate at 0x00675358).
-const PRINT_TO_LOG_WINDOW: u16 = 82;
-/// SendGameEventRunDatabase's command id, from script.ldf (handler ScriptCommand::SENDGAMEEVENTTORUNDB 0x0064E4E0; registered by the PUSH at 0x00675396, its immediate at 0x00675397).
-const SEND_GAME_EVENT_RUN_DATABASE: u16 = 175;
-/// GetEventInteger's command id, from script.ldf (handler ScriptCommand::GETEVENTINTEGER 0x00650740; registered by the PUSH at 0x00675C4B, its immediate at 0x00675C4C).
-const GET_EVENT_INTEGER: u16 = 113;
-
-/// The arguments a command takes, by its declaration in script.ldf: None for one not here.
-/// ApplyEffectOnObject's command id: InitializeCommands registers its handler 0x0065CA20 with the PUSH at 0x00678962, whose
-/// immediate (0x00678963) is the id.
-const COMMAND_APPLY_EFFECT_ON_OBJECT: u16 = 0x255;
-/// SetAbilityResult's command id: the PUSH at 0x006781B1, immediate at 0x006781B2, registers handler 0x0065E050.
-const COMMAND_SET_ABILITY_RESULT: u16 = 0x2CB;
-/// GetEventObject's command id: the PUSH at 0x00675C97, immediate at 0x00675C98, registers handler 0x00650990.
-const COMMAND_GET_EVENT_OBJECT: u16 = 0x75;
-
 fn arity(command: u16) -> Option<u8> {
     Some(match command {
-        0 | 2 => 2,                 // PrintInteger, PrintString (the value, bPrepend)
-        1 => 4,                     // PrintFloat (fFloat, nWidth, nDecimals, bPrepend)
-        5 => 1,                     // PrintToLog
-        3 | 4 => 2,                 // PrintObject, PrintVector (the value, bPrepend)
-        130 => 1,                   // PrintToLogAndFlush
-        680 => 2,                   // Probe (sOutput, fValue)
-        8 => 2,                     // Deprecated_ExecuteScript (rScript, oTarget)
-        25 => 1,                    // Random
-        48..=51 => 1,               // IntToFloat, FloatToInt, IntToString, StringToInt
-        52 => 3,                    // FloatToString (fFloat, nWidth, nDecimals)
-        63 | 66 | 69 | 72 => 2,     // GetLocalInt, GetLocalFloat, GetLocalString, GetLocalObject
-        64 | 67 | 70 | 73 => 3,     // SetLocalInt, SetLocalFloat, SetLocalString, SetLocalObject
-        82 => 2,                    // PrintToLogWindow
-        96 => 1,                    // GetStringLength
-        141 => 1,                   // GetObjectActive
-        206..=209 => 1,             // IsObjectValid, GetObjectType, GetResRef, GetTag
-        211 => 2,                   // GetObjectByTag
-        84 => 2,                    // GetLocalEvent
-        85 => 3,                    // SetLocalEvent
-        105 => 3,                   // SignalEvent (oObject, evEvent, bProcessImmediate)
-        106 | 107 => 1,             // Event, IsEventValid
-        108 => 0,                   // GetCurrentEvent
-        109 | 111 | 126 => 1,       // GetEventCreator, GetEventType, GetEventTarget
-        110 | 112 => 2,             // SetEventCreator, SetEventType
-        113 | 115 | 117 | 119 => 2, // GetEventInteger, Float, Object, String
-        114 | 116 | 118 | 120 => 3, // SetEventInteger, Float, Object, String
-        121 => 2,                   // HandleEvent (evEvent, rScriptName)
-        128 => 4,                   // DelayEvent (fSeconds, oObject, evEvent, scriptname)
-        223 => 1,                   // GetArea
-        224 => 0,                   // GetModule
+        PRINT_INTEGER | PRINT_STRING => 2, // PrintInteger, PrintString (the value, bPrepend)
+        PRINT_FLOAT => 4,                  // PrintFloat (fFloat, nWidth, nDecimals, bPrepend)
+        PRINT_TO_LOG => 1,                 // PrintToLog
+        PRINT_OBJECT | PRINT_VECTOR => 2,  // PrintObject, PrintVector (the value, bPrepend)
+        PRINT_TO_LOG_AND_FLUSH => 1,       // PrintToLogAndFlush
+        PROBE => 2,                        // Probe (sOutput, fValue)
+        DEPRECATED_EXECUTE_SCRIPT => 2,    // Deprecated_ExecuteScript (rScript, oTarget)
+        RANDOM => 1,                       // Random
+        48..=STRING_TO_INT => 1,           // IntToFloat, FloatToInt, IntToString, StringToInt
+        FLOAT_TO_STRING => 3,              // FloatToString (fFloat, nWidth, nDecimals)
+        GET_LOCAL_INT | GET_LOCAL_FLOAT | GET_LOCAL_STRING | GET_LOCAL_OBJECT => 2, // GetLocalInt, GetLocalFloat, GetLocalString, GetLocalObject
+        SET_LOCAL_INT | SET_LOCAL_FLOAT | SET_LOCAL_STRING | SET_LOCAL_OBJECT => 3, // SetLocalInt, SetLocalFloat, SetLocalString, SetLocalObject
+        PRINT_TO_LOG_WINDOW => 2,                                                   // PrintToLogWindow
+        GET_STRING_LENGTH => 1,                                                     // GetStringLength
+        GET_OBJECT_ACTIVE => 1,                                                     // GetObjectActive
+        206..=GET_TAG => 1,                  // IsObjectValid, GetObjectType, GetResRef, GetTag
+        GET_OBJECT_BY_TAG => 2,              // GetObjectByTag
+        GET_LOCAL_EVENT => 2,                // GetLocalEvent
+        SET_LOCAL_EVENT => 3,                // SetLocalEvent
+        SIGNAL_EVENT => 3,                   // SignalEvent (oObject, evEvent, bProcessImmediate)
+        EVENT_COMMAND | IS_EVENT_VALID => 1, // Event, IsEventValid
+        GET_CURRENT_EVENT => 0,              // GetCurrentEvent
+        GET_EVENT_CREATOR | GET_EVENT_TYPE | GET_EVENT_TARGET => 1, // GetEventCreator, GetEventType, GetEventTarget
+        SET_EVENT_CREATOR | SET_EVENT_TYPE => 2, // SetEventCreator, SetEventType
+        GET_EVENT_INTEGER | GET_EVENT_FLOAT | GET_EVENT_OBJECT | GET_EVENT_STRING => 2, // GetEventInteger, Float, Object, String
+        SET_EVENT_INTEGER | SET_EVENT_FLOAT | SET_EVENT_OBJECT | SET_EVENT_STRING => 3, // SetEventInteger, Float, Object, String
+        HANDLE_EVENT => 2, // HandleEvent (evEvent, rScriptName)
+        DELAY_EVENT => 4,  // DelayEvent (fSeconds, oObject, evEvent, scriptname)
+        GET_AREA => 1,     // GetArea
+        GET_MODULE => 0,   // GetModule
         _ => return None,
     })
 }
 
-/// PlaySoundSet, registered in InitializeCommands 0x00675210 (`PUSH 0x6624C0 / PUSH 0x1DF` at 0x677BE2).
-const COMMAND_PLAYSOUNDSET: u16 = 479;
-/// EffectAreaOfEffect, registered in InitializeCommands 0x00675210 (`PUSH 0x662610 / PUSH 0x27A` at 0x678C75).
-const COMMAND_EFFECTAREAOFEFFECT: u16 = 634;
-/// SetDeathHint, registered in InitializeCommands 0x00675210 (`PUSH 0x660DC0 / PUSH 0x141` at 0x676FF5).
-const COMMAND_SETDEATHHINT: u16 = 321;
-/// SetCooldown, `ScriptCommand::SETCOOLDOWN` 0x0066A150's command id.
-const COMMAND_SETCOOLDOWN: u16 = 194;
-/// GetRemainingCooldown, `ScriptCommand::GETREMAININGCOOLDOWN` 0x0066A280's command id.
-const COMMAND_GETREMAININGCOOLDOWN: u16 = 195;
-/// SetWorldMapLocationStatus, `ScriptCommand::SETWORLDMAPLOCATIONSTATUS` 0x0066DC90's command id.
-const COMMAND_SETWORLDMAPLOCATIONSTATUS: u16 = 753;
-/// AddCommand, `ScriptCommand::ADDCOMMAND` 0x0066E0E0's command id.
-const COMMAND_ADDCOMMAND: u16 = 533;
 /// AddCommand's behaviour when the call carries none: the handler's local starts at -1 (0x0066E165 path).
 const BEHAVIOUR_UNSET: i32 = -1;
 
@@ -303,29 +368,9 @@ pub fn arity_of(command: u16) -> Option<u8> {
         .or_else(|| crate::party::arity(command))
 }
 
-/// script command 379, RemoveItemsByTag (0x006660C0).
-const COMMAND_REMOVE_ITEMS_BY_TAG: u16 = 379;
-/// script command 808, GetTeam (0x0066E570).
-const COMMAND_GETTEAM: u16 = 808;
 /// GetTeam's default object type number, the creature's (0x0066E5D6 keeps 6): floor(log2(mask)) + 1 of OBJECT_TYPE_CREATURE.
 const GET_TEAM_DEFAULT_TYPE: i32 = 6;
-/// script command 205, GetCreaturesInMeleeRing (0x006712F0).
-const COMMAND_GETCREATURESINMELEERING: u16 = 205;
-/// script command 180, GetItemsInInventory (0x00672410).
-const COMMAND_GETITEMSININVENTORY: u16 = 180;
-/// script command 707 = 0x2C3, GetObjectsInArea (0x00672CC0).
-const COMMAND_GETOBJECTSINAREA: u16 = 707;
-/// script command 843, BeginTrainingStep (0x00663760).
-const BEGIN_TRAINING_STEP: u16 = 843;
-/// script command 848, HighlightGuiElement (0x00663D30).
-const HIGHLIGHT_GUI_ELEMENT: u16 = 848;
-/// script command 401, GetItemInEquipSlot (0x00669C70).
-const GET_ITEM_IN_EQUIP_SLOT: u16 = 401;
-/// script command 320, CharGen_ClearAbilityList (0x0066A0D0).
-const CHARGEN_CLEAR_ABILITY_LIST: u16 = 320;
 
-/// script command 861, SetPlotActionCooldown (0x00665B20, registered at `00679472 PUSH 0x35d`).
-const COMMAND_SETPLOTACTIONCOOLDOWN: u16 = 861;
 /// The argument count from which its handler 0x00665B20 pops the script name (`00665bbd CMP argc,5 / JL`, 5).
 const PLOT_ACTION_COOLDOWN_SCRIPT_ARGS: u8 = 5;
 
@@ -340,37 +385,39 @@ impl Host for Functions<'_> {
         // (0x00663D5E). A shorter call has the default put under its arguments here, so the handlers pop as for a full one.
         let default = match command {
             // GETPARTYPLOTFLAG 0x00660200: `006602c4 CMP dword ptr [ESP+0x50],0x3 / JLE 0x006602df` skips the pop.
-            0x294 if args <= 3 => Some(Value::Int(0)),
+            GET_PARTY_PLOT_FLAG if args <= 3 => Some(Value::Int(0)),
             // SETPARTYPLOTFLAG 0x0065FB90: `0065fc74 CMP dword ptr [ESP+0x54],0x5 / JL 0x0065fc8f`.
-            0x295 if args < 5 => Some(Value::Int(0)),
+            SET_PARTY_PLOT_FLAG if args < 5 => Some(Value::Int(0)),
             // SETCANLEVELUP 0x00662EA0 (registered as 0x2F8: `00679063 PUSH 0x662ea0 / PUSH 0x2f8 / CALL 0x0064dd40`, at
             // 0x00679068): `00662ec5 CMP dword ptr [ESP+0xc],0x2 / JL 0x00662ee0`.
-            0x2F8 if args < 2 => Some(Value::Int(0)),
+            SET_CAN_LEVEL_UP if args < 2 => Some(Value::Int(0)),
             // PLAYSOUNDSET 0x006624C0 (registered as COMMAND_PLAYSOUNDSET 479: `00677be2 PUSH 0x6624c0 / PUSH 0x1df`
             // in InitializeCommands 0x00675210): the probability float is popped for more than 2 arguments
             // alone, else it stays 0.0 (`00662557 CMP dword ptr [ESP+0x4C],0x2 / JLE`).
-            COMMAND_PLAYSOUNDSET if args <= 2 => Some(Value::Float(0.0)),
+            PLAY_SOUND_SET if args <= 2 => Some(Value::Float(0.0)),
             // EFFECTAREAOFEFFECT 0x00662610 (COMMAND_EFFECTAREAOFEFFECT 634: `00678c75 PUSH 0x662610 / PUSH 0x27a`): the
             // visual effect int is popped for more than 2 arguments alone (`006626cc CMP argc,2 / JLE`), else 0.
-            COMMAND_EFFECTAREAOFEFFECT if args <= 2 => Some(Value::Int(0)),
+            EFFECT_AREA_OF_EFFECT if args <= 2 => Some(Value::Int(0)),
             // SETDEATHHINT 0x00660DC0 (COMMAND_SETDEATHHINT 321: `00676ff5 PUSH 0x660dc0 / PUSH 0x141`): the 2DA reference
             // is popped for 2 or more arguments alone (`00660e25`), else it stays 205 (0xCD).
-            COMMAND_SETDEATHHINT if args < 2 => Some(Value::Int(205)),
+            SET_DEATH_HINT if args < 2 => Some(Value::Int(205)),
             // GetM2DAString 9, GetM2DAResource 13, GetM2DAFloat 138, GetM2DAInt 667: `CMP argc,3 / JLE` skips the file's pop.
-            9 | 13 | 138 | 667 if args <= 3 => Some(Value::String(Arc::from(""))),
+            GET_M2DA_STRING | GET_M2DA_RESOURCE | GET_M2DA_FLOAT | GET_M2DA_INT if args <= 3 => {
+                Some(Value::String(Arc::from("")))
+            }
             // RemoveItemsByTag 0x006660C0: the count is popped for 3 or more arguments alone, else it stays -1, all
             // (`CMP argc,3 / JL` at 0x00666161 skips the StackPopInteger).
-            COMMAND_REMOVE_ITEMS_BY_TAG if args < 3 => Some(Value::Int(-1)),
+            REMOVE_ITEMS_BY_TAG if args < 3 => Some(Value::Int(-1)),
             // GetM2DARows 11: the string is popped only for more than 1 argument (0x00654A46).
-            11 if args < 2 => Some(Value::String(Arc::from(""))),
+            GET_M2DA_ROWS if args < 2 => Some(Value::String(Arc::from(""))),
             // ApplyEffectOnObject (handler 0x0065CA20): `5 < argc` before the ability's pop (0x0065CAB5);
             // a call with fewer leaves the ability 0. (The creator is popped for every call.)
-            COMMAND_APPLY_EFFECT_ON_OBJECT if args < 6 => Some(Value::Int(0)),
+            ENGINE_APPLY_EFFECT_ON_OBJECT if args < 6 => Some(Value::Int(0)),
             // SetAbilityResult (handler 0x0065E050): the projectile target is popped only for more than
             // 2 arguments (`CMP [EBP+0xc],2 / JLE` at 0x0065E09D); a call with fewer leaves it 0 (0x0065E0A1).
-            COMMAND_SET_ABILITY_RESULT if args <= 2 => Some(Value::Int(0)),
+            SET_ABILITY_RESULT if args <= 2 => Some(Value::Int(0)),
             // SpawnBodyBag 672: bForce is popped only for more than 1 argument (0x0065E3D6).
-            672 if args < 2 => Some(Value::Int(0)),
+            SPAWN_BODY_BAG if args < 2 => Some(Value::Int(0)),
             // BeginTrainingStep (0x00663760): the event argument is popped only for more than 2 arguments, else it is 0
             // (`006637a2 JLE 0x006637b7` after `CMP argc,2` at 0x00663796, the local zeroed at 0x0066379b).
             BEGIN_TRAINING_STEP if args <= 2 => Some(Value::Int(0)),
@@ -381,33 +428,31 @@ impl Host for Functions<'_> {
             GET_ITEM_IN_EQUIP_SLOT if args < 3 => Some(Value::Int(-1)),
             // CHARGEN_CLEARABILITYLIST 0x0066A0D0: the kind is popped for more than 1 argument alone (`CMP argc,1 / JLE`
             // at 0x0066A106), else 0.
-            CHARGEN_CLEAR_ABILITY_LIST if args <= 1 => Some(Value::Int(0)),
+            CHAR_GEN_CLEAR_ABILITY_LIST if args <= 1 => Some(Value::Int(0)),
             // SETCOOLDOWN 0x0066A150 (COMMAND_SETCOOLDOWN 194): the tag is popped for 4 or more arguments alone, else it is
             // the empty string (`CMP argc,4 / JL` at 0x0066A1E6).
-            COMMAND_SETCOOLDOWN if args < 4 => Some(Value::String(Arc::from(""))),
+            SET_COOLDOWN if args < 4 => Some(Value::String(Arc::from(""))),
             // GETREMAININGCOOLDOWN 0x0066A280 (COMMAND_GETREMAININGCOOLDOWN 195): the tag for 3 or more arguments alone
             // (`CMP argc,3 / JL` at 0x0066A2FC).
-            COMMAND_GETREMAININGCOOLDOWN if args < 3 => Some(Value::String(Arc::from(""))),
+            GET_REMAINING_COOLDOWN if args < 3 => Some(Value::String(Arc::from(""))),
             // SETWORLDMAPLOCATIONSTATUS 0x0066DC90 (COMMAND_SETWORLDMAPLOCATIONSTATUS 753): the suppress-flash flag for more
             // than 2 arguments alone, else FALSE (`0066dcd2 CMP argc,2 / JLE`).
-            COMMAND_SETWORLDMAPLOCATIONSTATUS if args <= 2 => Some(Value::Int(0)),
+            SET_WORLD_MAP_LOCATION_STATUS if args <= 2 => Some(Value::Int(0)),
             // ADDCOMMAND 0x0066E0E0 (COMMAND_ADDCOMMAND 533): the behaviour for more than 4 arguments alone, else -1
             // (`0066e165 CMP argc,4 / JLE`).
-            COMMAND_ADDCOMMAND if args <= 4 => Some(Value::Int(BEHAVIOUR_UNSET)),
+            ADD_COMMAND if args <= 4 => Some(Value::Int(BEHAVIOUR_UNSET)),
             // GetTeam 808 (0x0066E570): the type is popped for more than 1 argument alone (`0066E5D6 CMP argc,1 / JLE`), else it
             // stays 6, the creature's number, OBJECT_TYPE_CREATURE (32) as a script's mask.
-            COMMAND_GETTEAM if args <= 1 => Some(Value::Int(1 << (GET_TEAM_DEFAULT_TYPE - 1))),
+            GET_TEAM if args <= 1 => Some(Value::Int(1 << (GET_TEAM_DEFAULT_TYPE - 1))),
             // GetCreaturesInMeleeRing 205 (0x006712F0): the ring is popped for more than 4 arguments alone (`0x006713A1`), else 0.
-            COMMAND_GETCREATURESINMELEERING if args <= 4 => Some(Value::Int(0)),
+            GET_CREATURES_IN_MELEE_RING if args <= 4 => Some(Value::Int(0)),
             // GetItemsInInventory 180 (0x00672410): bIgnorePlotItems is popped for more than 4 arguments alone (`006724F7`), else 0.
-            COMMAND_GETITEMSININVENTORY if args <= 4 => Some(Value::Int(0)),
+            GET_ITEMS_IN_INVENTORY if args <= 4 => Some(Value::Int(0)),
             // GetObjectsInArea 707 (0x00672CC0, command 0x2C3): the tag is popped for more than 1 argument alone (`00672D3A`), else empty.
-            COMMAND_GETOBJECTSINAREA if args <= 1 => Some(Value::String(Arc::from(""))),
+            GET_OBJECTS_IN_AREA if args <= 1 => Some(Value::String(Arc::from(""))),
             // SetPlotActionCooldown 861 (0x00665B20): the script name is popped for more than 4 arguments alone
             // (`CMP argc,5 / JL` at 0x00665BBD), else it stays empty.
-            COMMAND_SETPLOTACTIONCOOLDOWN if args < PLOT_ACTION_COOLDOWN_SCRIPT_ARGS => {
-                Some(Value::String(Arc::from("")))
-            }
+            SET_PLOT_ACTION_COOLDOWN if args < PLOT_ACTION_COOLDOWN_SCRIPT_ARGS => Some(Value::String(Arc::from(""))),
             _ => None,
         };
         let args = if let Some(default) = default {
@@ -426,7 +471,7 @@ impl Host for Functions<'_> {
         // CampaignCIFPackagesList (+0x84, filled by LoadModuleResources 0x005FCE80 at 0x005FD8E1; core's
         // Campaign::packages), NOT from the add-ins (GetPRCEnabled 828 is the add-in test). Single Player lists none,
         // so it answers 0 there.
-        if command == 862 {
+        if command == IS_PACKAGE_LOADED {
             let name = m.pop_string()?;
             for _ in 1..args {
                 m.pop()?;
@@ -440,7 +485,7 @@ impl Host for Functions<'_> {
         // (0) or combat (1) mode alone (0x00664933; not the conversation mode) it begins the script aim
         // (`GameModeExplore::BeginScriptTargeting` 0x0070BB70) with OBJECT_SELF as the caller; the host begins it from the
         // request. The command pushes nothing.
-        if command == 860 {
+        if command == REQUEST_TARGET {
             let target_type = m.pop_int()?;
             let radius = m.pop_float()?;
             let _unused = m.pop_float()?;
@@ -528,13 +573,13 @@ impl Host for Functions<'_> {
         }
         match command {
             // PrintInteger 0x0064DF50: pops the value, then bPrepend; the exe writes nothing (the log line here is Paragon's trace).
-            0 => {
+            PRINT_INTEGER => {
                 let n = m.pop_int()?;
                 m.pop_int()?;
                 self.log.push(n.to_string());
             }
             // PrintFloat 0x0064DFA0: four pops, the float never written by the exe (the log line here is Paragon's trace).
-            1 => {
+            PRINT_FLOAT => {
                 let f = m.pop_float()?;
                 let width = m.pop_int()?;
                 let decimals = m.pop_int()?;
@@ -542,36 +587,36 @@ impl Host for Functions<'_> {
                 self.log.push(float_text(f, width, decimals));
             }
             // PrintString 0x0064E0F0: two pops, nothing written by the exe (the log line here is Paragon's trace).
-            2 => {
+            PRINT_STRING => {
                 let s = m.pop_string()?;
                 m.pop_int()?;
                 self.log.push(s.to_string());
             }
             // PrintToLog 0x00668820 (writes to the Script channel, off in a stock install); PrintToLogAndFlush 0x0064E250 (pops, writes nothing).
-            5 | 130 => {
+            PRINT_TO_LOG | PRINT_TO_LOG_AND_FLUSH => {
                 let s = m.pop_string()?;
                 self.log.push(s.to_string());
             }
             // PrintObject 0x0064E1A0: pops the object and bPrepend, never looks it up.
-            3 => {
+            PRINT_OBJECT => {
                 // The object's id, as ObjectToString writes it.
                 let o = m.pop_object()?;
                 m.pop_int()?;
                 self.log.push(format!("{o:x}"));
             }
             // PrintVector 0x0064E1F0: pops the vector and bPrepend, nothing else.
-            4 => {
+            PRINT_VECTOR => {
                 // As VectorToString writes it.
                 let v = m.pop_vector()?;
                 m.pop_int()?;
                 self.log.push(format!("{:.3} {:.3} {:.3}", v[0], v[1], v[2]));
             }
             // Probe 0x0064E8B0: pops the string, then the float (0x0064E8F0), and uses neither: no log line, no state.
-            680 => {
+            PROBE => {
                 m.pop_string()?;
                 m.pop_float()?;
             }
-            8 => {
+            DEPRECATED_EXECUTE_SCRIPT => {
                 // Deprecated_ExecuteScript (0x00653DE0, DAOLib dev/script_commands/actionsys.md):
                 // the script run at once, nested, with no event, the caller going on when it ends.
                 // Its OBJECT_SELF is the target where that is an object; for one that is not, the
@@ -610,7 +655,7 @@ impl Host for Functions<'_> {
                 result.map_err(|e| format!("in {e}"))?;
             }
             // Random 0x0064EAB0 (random.rs: n = 0 answers 0 with no draw, else the next word modulo n).
-            25 => {
+            RANDOM => {
                 let below = m.pop_int()?;
                 let n = self.random(below);
                 m.push(Value::Int(n));
@@ -618,11 +663,11 @@ impl Host for Functions<'_> {
             // IntToFloat 0x0064F3A0, FloatToInt 0x0064F3F0 (truncates; NaN and out of range give i32::MIN, the x87's
             // integer indefinite, where Rust would saturate), IntToString 0x0064F440, StringToInt 0x0064F510,
             // FloatToString 0x00669100 (the width is the whole field's, padded with spaces).
-            48 => {
+            INT_TO_FLOAT => {
                 let i = m.pop_int()?;
                 m.push(Value::Float(i as f32));
             }
-            49 => {
+            FLOAT_TO_INT => {
                 let f = m.pop_float()?;
                 m.push(Value::Int(if f.is_nan() || f.abs() >= 2_147_483_648.0 {
                     i32::MIN
@@ -630,22 +675,22 @@ impl Host for Functions<'_> {
                     f as i32
                 }));
             }
-            50 => {
+            INT_TO_STRING => {
                 let i = m.pop_int()?;
                 m.push(text(i.to_string()));
             }
-            51 => {
+            STRING_TO_INT => {
                 let s = m.pop_string()?;
                 m.push(Value::Int(leading_int(&s)));
             }
-            52 => {
+            FLOAT_TO_STRING => {
                 let f = m.pop_float()?;
                 let width = m.pop_int()?;
                 let decimals = m.pop_int()?;
                 m.push(text(float_text(f, width, decimals)));
             }
             // GetLocalInt 0x00655FA0, GetLocalFloat 0x00656290, GetLocalString 0x00656590, GetLocalObject 0x006568D0: handler (DAOLib dev/script_commands)
-            63 | 66 | 69 | 72 => {
+            GET_LOCAL_INT | GET_LOCAL_FLOAT | GET_LOCAL_STRING | GET_LOCAL_OBJECT => {
                 // ForScript_GetLocalInt (0x00702E90), Float (0x00702EC0), String (0x00702EF0), Object (0x00702FB0): the
                 // type's own table, so one name can be an int and a float apart; the type's default on a miss, a
                 // destroyed object's stored id returned as it is.
@@ -653,9 +698,9 @@ impl Host for Functions<'_> {
                 let name = m.pop_string()?;
                 let locals = self.world.get(object).map(|o| &o.locals);
                 m.push(match command {
-                    63 => Value::Int(locals.and_then(|l| l.ints.get(&*name)).copied().unwrap_or(0)),
-                    66 => Value::Float(locals.and_then(|l| l.floats.get(&*name)).copied().unwrap_or(0.0)),
-                    69 => text(locals.and_then(|l| l.strings.get(&*name)).cloned().unwrap_or_default()),
+                    GET_LOCAL_INT => Value::Int(locals.and_then(|l| l.ints.get(&*name)).copied().unwrap_or(0)),
+                    GET_LOCAL_FLOAT => Value::Float(locals.and_then(|l| l.floats.get(&*name)).copied().unwrap_or(0.0)),
+                    GET_LOCAL_STRING => text(locals.and_then(|l| l.strings.get(&*name)).cloned().unwrap_or_default()),
                     _ => Value::Object(
                         locals
                             .and_then(|l| l.objects.get(&*name))
@@ -689,15 +734,15 @@ impl Host for Functions<'_> {
                     }
                 }
             }
-            96 => {
+            GET_STRING_LENGTH => {
                 let s = m.pop_string()?;
                 m.push(Value::Int(s.encode_utf16().count() as i32)); // in UTF-16 units (0x00657CC0)
             }
-            141 => {
+            GET_OBJECT_ACTIVE => {
                 let object = m.pop_object()?;
                 m.push(Value::Int(self.world.get(object).is_some_and(|o| o.is_active()).into()));
             }
-            206 => {
+            IS_OBJECT_VALID => {
                 // IsObjectValid (0x006593C0, DAOLib dev/script_commands/objects.md): any object
                 // there, an area and the module too, but not the party, which the exe's object
                 // array does not answer as one. An object whose destroy is pending stays valid
@@ -707,22 +752,22 @@ impl Host for Functions<'_> {
                 m.push(Value::Int(valid.into()));
             }
             // GetObjectType 0x00659470: handler (DAOLib dev/script_commands)
-            207 => {
+            GET_OBJECT_TYPE => {
                 let object = m.pop_object()?;
                 // The party is not answered by the object array's lookup (0x00659470, as IsObjectValid): type 0 (the null answer's branch, 0x006594A9).
                 let kind = self.world.get(object).filter(|o| o.kind != ObjectType::Party);
                 m.push(Value::Int(kind.map_or(0, |o| o.kind.bit())));
             }
             // GetTag 0x006596A0: handler (DAOLib dev/script_commands)
-            208 | 209 => {
+            GET_RES_REF | GET_TAG => {
                 let object = m.pop_object()?;
                 let o = self.world.get(object);
                 m.push(text(
                     o.map(|o| {
-                        if command == 208 && o.kind == ObjectType::Party {
+                        if command == GET_RES_REF && o.kind == ObjectType::Party {
                             // The party has no slot 0x18 and is neither an area nor the module: the empty resref (0x006595EA).
                             String::new()
-                        } else if command == 208 {
+                        } else if command == GET_RES_REF {
                             // GetResRef (0x006594E0): the wide string at +0x1CC, the resref the creature was loaded from
                             // (CCCreature::LoadTemplate 0x006A27B0: ResRef::ToCString). A pooled creature was made by
                             // CreatePoolCreatures from the pool's resource as given, extension and all.
@@ -738,7 +783,7 @@ impl Host for Functions<'_> {
                 ));
             }
             // GetObjectByTag 0x006597E0: handler (DAOLib dev/script_commands)
-            211 => {
+            GET_OBJECT_BY_TAG => {
                 // GetObjectByTag: the module's tag index (World::by_tag); a negative nNth
                 // finds nothing.
                 let tag = m.pop_string()?;
@@ -746,7 +791,7 @@ impl Host for Functions<'_> {
                 let found = usize::try_from(nth).ok().and_then(|n| self.world.by_tag(&tag, n));
                 m.push(Value::Object(found.unwrap_or(OBJECT_INVALID)));
             }
-            223 => {
+            GET_AREA => {
                 // GetArea (0x00655000, objects.md): the object's area by `GetObjectById`, so an
                 // area, the module or the party gives OBJECT_INVALID, not itself or the module; an item's is its own
                 // stored dword like any other's (`World::area_of`, `MOV ESI, [EAX+0x254]` at 0x00655048).
@@ -754,9 +799,9 @@ impl Host for Functions<'_> {
                 m.push(Value::Object(self.world.area_of(object)));
             }
             // GetModule 0x00669850: handler (DAOLib dev/script_commands)
-            224 => m.push(Value::Object(self.world.module())),
+            GET_MODULE => m.push(Value::Object(self.world.module())),
             // GetLocalEvent 0x006571F0: handler (DAOLib dev/script_commands)
-            84 => {
+            GET_LOCAL_EVENT => {
                 // GetLocalEvent: ForScript_GetLocalEvent (0x007030C0), a copy of the stored event or a default one.
                 let object = m.pop_object()?;
                 let name = m.pop_string()?;
@@ -770,7 +815,7 @@ impl Host for Functions<'_> {
                 m.push(v);
             }
             // SetLocalEvent 0x00657380: handler (DAOLib dev/script_commands)
-            85 => {
+            SET_LOCAL_EVENT => {
                 let object = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
                 let e = self.pop_event(m)?;
@@ -780,7 +825,7 @@ impl Host for Functions<'_> {
                     store(&mut o.locals.events, name, e, declared_first);
                 }
             }
-            105 => {
+            SIGNAL_EVENT => {
                 // With bProcessImmediate the engine delivers at once (`AIMaster::DeliverNow` 0x0064AD80, which calls
                 // `ProcessEvent` before it returns, 0x0064ADD0): the object's script runs inside the call, before the
                 // calling script goes on (`run_event_script`); without, through AddEventDeltaTime(0, 0) (0x00657EDE), which
@@ -805,7 +850,7 @@ impl Host for Functions<'_> {
                 }
             }
             // Event 0x006580D0: handler (DAOLib dev/script_commands)
-            106 => {
+            EVENT_COMMAND => {
                 let kind = m.pop_int()?;
                 let mut e = EventData::new(kind);
                 e.creator = m.caller;
@@ -813,12 +858,12 @@ impl Host for Functions<'_> {
                 m.push(v);
             }
             // IsEventValid 0x006581B0: handler (DAOLib dev/script_commands)
-            107 => {
+            IS_EVENT_VALID => {
                 let e = self.pop_event(m)?;
                 m.push(Value::Int((e.kind != 0).into()));
             }
             // GetCurrentEvent 0x00658210: handler (DAOLib dev/script_commands)
-            108 => {
+            GET_CURRENT_EVENT => {
                 // The running object's own current event (0x00658210: the object by command +8, its event at +0x2A8, an area's at
                 // +0x3C4 (0x0065825F), the module's at +0x390), the null event for an object with none or one with no
                 // variable table's class (the party, a map or a pin: slot 0x18 null and no area or module type).
@@ -832,16 +877,16 @@ impl Host for Functions<'_> {
                 m.push(v);
             }
             // GetEventCreator 0x006582A0, GetEventType 0x00658390, GetEventTarget 0x00659030: handler (DAOLib dev/script_commands)
-            109 | 111 | 126 => {
+            GET_EVENT_CREATOR | GET_EVENT_TYPE | GET_EVENT_TARGET => {
                 let e = self.pop_event(m)?;
                 m.push(match command {
-                    109 => Value::Object(e.creator),
-                    111 => Value::Int(e.kind),
+                    GET_EVENT_CREATOR => Value::Object(e.creator),
+                    GET_EVENT_TYPE => Value::Int(e.kind),
                     _ => Value::Object(e.target),
                 });
             }
             // SetEventCreator 0x00658310, SetEventType 0x006583F0: handler (DAOLib dev/script_commands)
-            110 | 112 => {
+            SET_EVENT_CREATOR | SET_EVENT_TYPE => {
                 let mut e = self.pop_event(m)?;
                 let v = m.pop()?;
                 match (command, v) {
@@ -853,7 +898,7 @@ impl Host for Functions<'_> {
                 m.push(v);
             }
             // GetEventInteger 0x00650740, GetEventFloat 0x00650860, GetEventObject 0x00650990, GetEventString 0x00650AB0: handler (DAOLib dev/script_commands)
-            113 | 115 | 117 | 119 => {
+            GET_EVENT_INTEGER | GET_EVENT_FLOAT | GET_EVENT_OBJECT | GET_EVENT_STRING => {
                 // GetEventInteger (handler 0x00650740) answers -1 for the null event, without reading its array (0x0065077F).
                 let integer = command == GET_EVENT_INTEGER;
                 let e = self.pop_event_or_null(m)?;
@@ -864,16 +909,16 @@ impl Host for Functions<'_> {
                 }
                 let e = e.unwrap_or_else(|| EventData::new(0));
                 m.push(match command {
-                    113 => Value::Int(e.ints.get(index).copied().unwrap_or(0)),
-                    115 => Value::Float(e.floats.get(index).copied().unwrap_or(0.0)),
+                    GET_EVENT_INTEGER => Value::Int(e.ints.get(index).copied().unwrap_or(0)),
+                    GET_EVENT_FLOAT => Value::Float(e.floats.get(index).copied().unwrap_or(0.0)),
                     // GetEventObject (handler 0x00650990, its CALL of CDataArrays::GetObject at 0x006509CF): GetObject answers -1, not
                     // OBJECT_INVALID, for an index outside the list, and the handler pushes it as it is (0x006509DB).
-                    COMMAND_GET_EVENT_OBJECT => Value::Object(e.objects.get(index).copied().unwrap_or(u32::MAX)),
+                    GET_EVENT_OBJECT => Value::Object(e.objects.get(index).copied().unwrap_or(u32::MAX)),
                     _ => text(e.strings.get(index).cloned().unwrap_or_default()),
                 });
             }
             // SetEventFloat 0x006508F0, SetEventObject 0x00650A10, SetEventString 0x00650BC0: handler (DAOLib dev/script_commands)
-            114 | 116 | 118 | 120 => {
+            SET_EVENT_INTEGER | SET_EVENT_FLOAT | SET_EVENT_OBJECT | SET_EVENT_STRING => {
                 // On a copy, pushed back (DAOLib dev/script_commands/events.md: 0x006507C0 and on):
                 // the list grown to the index, new slots zero; the object id stored as given. The
                 // exe takes the index unsigned: -1 resizes the list to 0, emptying it, and writes
@@ -905,7 +950,7 @@ impl Host for Functions<'_> {
                 let v = self.event_value(e);
                 m.push(v);
             }
-            121 => {
+            HANDLE_EVENT => {
                 // HandleEvent (0x006586D0, DAOLib dev/script_commands/events.md and NCS.md): the
                 // script is a resource (R"rules_core.ncs"), cut at its first '.'; an empty one takes
                 // OBJECT_SELF's own script. The event is handed at once as HandleEvent_String hands
@@ -924,7 +969,7 @@ impl Host for Functions<'_> {
                 };
                 self.hand_on(caller, e, &name)?;
             }
-            128 => {
+            DELAY_EVENT => {
                 // DelayEvent (0x00657F30, DAOLib dev/script_commands/events.md): a non-empty scriptname is the
                 // event's own script (+0x2C), as given, the one command that gives an event one; its delivery
                 // takes engineevents.gda's first, then that one, then the object's (events::event_script).
@@ -957,15 +1002,6 @@ impl Host for Functions<'_> {
 fn text(s: impl Into<Arc<str>>) -> Value {
     Value::String(s.into())
 }
-
-/// SetLocalInt, script command 64 (handler 0x00656120).
-const SET_LOCAL_INT: u16 = 64;
-/// SetLocalFloat, script command 67 (handler 0x00656420).
-const SET_LOCAL_FLOAT: u16 = 67;
-/// SetLocalString, script command 70 (handler 0x00656750).
-const SET_LOCAL_STRING: u16 = 70;
-/// SetLocalObject, script command 73 (handler 0x00656A50).
-const SET_LOCAL_OBJECT: u16 = 73;
 
 /// A local variable set as the backends' setters do (create 0, 0x00703BF0): the name's record must already be there when
 /// `declared_first`; otherwise the name is made. A variable of the five saved types goes in as a setter's store (the changed byte set, [`crate::world::Vars`]); an event,
@@ -1015,6 +1051,13 @@ pub(crate) fn leading_int(s: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vm::commands::{
+        ADD_COMMAND, COMMAND_MOVE_TO_LOCATION, COMMAND_PLAY_ANIMATION, COMMAND_WAIT, DELAY_EVENT,
+        DEPRECATED_EXECUTE_SCRIPT, EVENT as EVENT_COMMAND, GET_COMMAND_QUEUE_SIZE, GET_CURRENT_EVENT,
+        GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_TARGET, GET_EVENT_TYPE, GET_LOCAL_INT, GET_OBJECT_BY_TAG,
+        GET_TAG, HANDLE_EVENT, HANDLE_EVENT_STRING, INT_TO_STRING, PRINT_OBJECT, PRINT_STRING, SET_LOCAL_INT,
+        SIGNAL_EVENT,
+    };
     use crate::vm::events::dispatch;
     use crate::vm::machine::{Op, Script};
 
@@ -1047,18 +1090,39 @@ mod tests {
                 s("AMBIENT_SYSTEM_STATE"),
                 Op::Const(Value::Int(0)),
                 s("bhm100cr_templar"),
-                Op::Action { command: 211, args: 2 },
-                Op::Action { command: 64, args: 3 },
+                Op::Action {
+                    command: GET_OBJECT_BY_TAG,
+                    args: 2,
+                },
+                Op::Action {
+                    command: SET_LOCAL_INT,
+                    args: 3,
+                },
                 Op::Const(Value::Int(0)),
                 s("AMBIENT_SYSTEM_STATE"),
                 Op::Const(Value::Object(0)),
-                Op::Action { command: 63, args: 2 },
-                Op::Action { command: 50, args: 1 },
-                Op::Action { command: 2, args: 2 },
+                Op::Action {
+                    command: GET_LOCAL_INT,
+                    args: 2,
+                },
+                Op::Action {
+                    command: INT_TO_STRING,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Object(0)),
-                Op::Action { command: 209, args: 1 },
-                Op::Action { command: 2, args: 2 },
+                Op::Action {
+                    command: GET_TAG,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
                 Op::Retn,
             ],
         ));
@@ -1075,7 +1139,14 @@ mod tests {
         let mut world = World::default();
         let script = Arc::new(Script::assemble(
             "test",
-            vec![s("hello"), Op::Action { command: 2, args: 1 }, Op::Retn],
+            vec![
+                s("hello"),
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
         ));
         let error = Machine::default()
             .run(&script, &mut Functions::new(&mut world))
@@ -1102,13 +1173,31 @@ mod tests {
             "creature_core",
             vec![
                 Op::Const(Value::Int(0)),
-                Op::Action { command: 108, args: 0 },
-                Op::Action { command: 111, args: 1 },
-                Op::Action { command: 50, args: 1 },
-                Op::Action { command: 2, args: 2 },
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_TYPE,
+                    args: 1,
+                },
+                Op::Action {
+                    command: INT_TO_STRING,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
                 r("rules_core"),
-                Op::Action { command: 108, args: 0 },
-                Op::Action { command: 121, args: 2 },
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: HANDLE_EVENT,
+                    args: 2,
+                },
                 Op::Retn,
             ],
         );
@@ -1119,21 +1208,45 @@ mod tests {
             vec![
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Int(0)),
-                Op::Action { command: 108, args: 0 },
-                Op::Action { command: 113, args: 2 },
-                Op::Action { command: 50, args: 1 },
-                Op::Action { command: 2, args: 2 },
-                Op::Action { command: 108, args: 0 },
-                Op::Action { command: 111, args: 1 },
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_INTEGER,
+                    args: 2,
+                },
+                Op::Action {
+                    command: INT_TO_STRING,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_TYPE,
+                    args: 1,
+                },
                 Op::Const(Value::Int(3)),
                 Op::Equal(crate::vm::machine::Pair::IntInt),
                 Op::Jz(36),
                 s(""),
                 Op::Const(Value::Int(1001)),
-                Op::Action { command: 106, args: 1 },
+                Op::Action {
+                    command: EVENT_COMMAND,
+                    args: 1,
+                },
                 Op::Const(Value::Object(0)),
                 Op::Const(Value::Float(2.0)),
-                Op::Action { command: 128, args: 4 },
+                Op::Action {
+                    command: DELAY_EVENT,
+                    args: 4,
+                },
                 Op::Retn,
             ],
         );
@@ -1179,14 +1292,26 @@ mod tests {
             "first_core",
             vec![
                 Op::Const(Value::Int(0)),
-                Op::Action { command: 108, args: 0 },
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
                 Op::Const(Value::Object(second)),
-                Op::Action { command: 105, args: 3 },
+                Op::Action {
+                    command: SIGNAL_EVENT,
+                    args: 3,
+                },
                 s(""),
-                Op::Action { command: 108, args: 0 },
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
                 Op::Const(Value::Object(second)),
                 Op::Const(Value::Float(1.0)),
-                Op::Action { command: 128, args: 4 },
+                Op::Action {
+                    command: DELAY_EVENT,
+                    args: 4,
+                },
                 Op::Retn,
             ],
         );
@@ -1196,11 +1321,23 @@ mod tests {
             vec![
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Object(third)),
-                Op::Action { command: 108, args: 0 },
-                Op::Action { command: 126, args: 1 },
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_TARGET,
+                    args: 1,
+                },
                 Op::Equal(crate::vm::machine::Pair::ObjectObject),
-                Op::Action { command: 50, args: 1 },
-                Op::Action { command: 2, args: 2 },
+                Op::Action {
+                    command: INT_TO_STRING,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
                 Op::Retn,
             ],
         );
@@ -1248,30 +1385,63 @@ mod tests {
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Int(1)),
                 Op::Const(Value::Int(640)),
-                Op::Action { command: 569, args: 4 },
+                Op::Action {
+                    command: COMMAND_PLAY_ANIMATION,
+                    args: 4,
+                },
                 Op::Const(Value::Object(0)),
-                Op::Action { command: 533, args: 5 },
+                Op::Action {
+                    command: ADD_COMMAND,
+                    args: 5,
+                },
                 Op::MovSp(-4),
                 Op::Const(Value::Int(-1)),
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Float(2.5)),
-                Op::Action { command: 578, args: 1 },
+                Op::Action {
+                    command: COMMAND_WAIT,
+                    args: 1,
+                },
                 Op::Const(Value::Object(0)),
-                Op::Action { command: 533, args: 5 },
+                Op::Action {
+                    command: ADD_COMMAND,
+                    args: 5,
+                },
                 Op::MovSp(-4),
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Object(0)),
-                Op::Action { command: 724, args: 1 },
-                Op::Action { command: 50, args: 1 },
-                Op::Action { command: 2, args: 2 },
+                Op::Action {
+                    command: GET_COMMAND_QUEUE_SIZE,
+                    args: 1,
+                },
+                Op::Action {
+                    command: INT_TO_STRING,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
                 // The event's integer 0 and 1, as COMMAND_COMPLETE carries them.
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Int(0)),
-                Op::Action { command: 108, args: 0 },
-                Op::Action { command: 113, args: 2 },
-                Op::Action { command: 50, args: 1 },
-                Op::Action { command: 2, args: 2 },
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_INTEGER,
+                    args: 2,
+                },
+                Op::Action {
+                    command: INT_TO_STRING,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
                 Op::Retn,
             ],
         );
@@ -1513,7 +1683,10 @@ mod tests {
                     kind: crate::commands::LOCATION,
                     id: at,
                 })),
-                Op::Action { command: 559, args: 3 },
+                Op::Action {
+                    command: COMMAND_MOVE_TO_LOCATION,
+                    args: 3,
+                },
                 Op::Retn,
             ],
         ));
@@ -1631,9 +1804,15 @@ mod tests {
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Float(1.0)),
-                Op::Action { command: 578, args: 1 },
+                Op::Action {
+                    command: COMMAND_WAIT,
+                    args: 1,
+                },
                 Op::Const(Value::Object(0)),
-                Op::Action { command: 533, args: 5 },
+                Op::Action {
+                    command: ADD_COMMAND,
+                    args: 5,
+                },
                 Op::Retn,
             ],
         );
@@ -1666,11 +1845,20 @@ mod tests {
             vec![
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Object(0)),
-                Op::Action { command: 209, args: 1 },
-                Op::Action { command: 2, args: 2 },
+                Op::Action {
+                    command: GET_TAG,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Object(0)),
-                Op::Action { command: 3, args: 2 },
+                Op::Action {
+                    command: PRINT_OBJECT,
+                    args: 2,
+                },
                 Op::Retn,
             ],
         );
@@ -1681,10 +1869,16 @@ mod tests {
             vec![
                 Op::Const(Value::Object(dog)),
                 s("bark.ncs"),
-                Op::Action { command: 8, args: 2 },
+                Op::Action {
+                    command: DEPRECATED_EXECUTE_SCRIPT,
+                    args: 2,
+                },
                 Op::Const(Value::Int(0)),
                 s("after"),
-                Op::Action { command: 2, args: 2 },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
                 Op::Retn,
             ],
         ));
@@ -1716,17 +1910,38 @@ mod tests {
             name,
             vec![
                 Op::Const(Value::Int(0)),
-                Op::Action { command: 108, args: 0 },
-                Op::Action { command: 111, args: 1 },
-                Op::Action { command: 50, args: 1 },
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_TYPE,
+                    args: 1,
+                },
+                Op::Action {
+                    command: INT_TO_STRING,
+                    args: 1,
+                },
                 s(name),
                 Op::Add(crate::vm::machine::Pair::StringString),
-                Op::Action { command: 2, args: 2 },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
                 Op::Const(Value::Int(0)),
                 Op::Const(Value::Int(0)),
-                Op::Action { command: 108, args: 0 },
-                Op::Action { command: 109, args: 1 },
-                Op::Action { command: 3, args: 2 },
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_CREATOR,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_OBJECT,
+                    args: 2,
+                },
                 Op::Retn,
             ],
         )
@@ -1744,11 +1959,20 @@ mod tests {
             vec![
                 Op::Const(Value::Resource(Arc::from(name))),
                 Op::Const(Value::Int(1001)),
-                Op::Action { command: 106, args: 1 },
-                Op::Action { command: 121, args: 2 },
+                Op::Action {
+                    command: EVENT_COMMAND,
+                    args: 1,
+                },
+                Op::Action {
+                    command: HANDLE_EVENT,
+                    args: 2,
+                },
                 Op::Const(Value::Int(0)),
                 s("after"),
-                Op::Action { command: 2, args: 2 },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
                 Op::Retn,
             ],
         );
@@ -1834,8 +2058,14 @@ mod tests {
                 vec![
                     s(name),
                     Op::Const(Value::Int(1001)),
-                    Op::Action { command: 106, args: 1 },
-                    Op::Action { command: 133, args: 2 },
+                    Op::Action {
+                        command: EVENT_COMMAND,
+                        args: 1,
+                    },
+                    Op::Action {
+                        command: HANDLE_EVENT_STRING,
+                        args: 2,
+                    },
                     Op::Retn,
                 ],
             );
@@ -1966,7 +2196,10 @@ mod tests {
                 vec![
                     Op::Const(Value::Object(0x1234)),
                     s(name),
-                    Op::Action { command: 8, args: 2 },
+                    Op::Action {
+                        command: DEPRECATED_EXECUTE_SCRIPT,
+                        args: 2,
+                    },
                     Op::Retn,
                 ],
             ))
@@ -2041,7 +2274,10 @@ mod tests {
                     Op::Const(Value::Int(7)),
                     s(name),
                     Op::Const(Value::Object(c)),
-                    Op::Action { command: 64, args: 3 },
+                    Op::Action {
+                        command: SET_LOCAL_INT,
+                        args: 3,
+                    },
                     Op::Retn,
                 ],
             ));

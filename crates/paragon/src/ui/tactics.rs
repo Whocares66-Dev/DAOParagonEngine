@@ -40,6 +40,7 @@ use paragon_core::panels::tactics::{
     AbilityColumns, LOAD_PRESET_SCRIPT, LoadedPreset, TRAINING_PRESET_LOADED, load_preset, mark_dirty, refuse_row,
     save_preset,
 };
+use paragon_core::script_commands::{SET_CREATURE_PROPERTY, SET_TACTIC_PRESET_ID};
 use paragon_core::{TACTIC_USE_ITEM, Tactic, TacticsData};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -337,7 +338,7 @@ pub(crate) fn message(
                 let mut m = Machine::default();
                 m.push(Value::Int(preset));
                 m.push(Value::Object(who));
-                if let Err(e) = f.call(&mut m, 366, 2) {
+                if let Err(e) = f.call(&mut m, SET_TACTIC_PRESET_ID, 2) {
                     bevy::log::warn!("gui: tactics preset {preset}: {e}");
                 }
             });
@@ -353,7 +354,7 @@ pub(crate) fn message(
                 m.push(Value::Float(behaviour as f32));
                 m.push(Value::Int(18));
                 m.push(Value::Object(who));
-                if let Err(e) = f.call(&mut m, 740, 4) {
+                if let Err(e) = f.call(&mut m, SET_CREATURE_PROPERTY, 4) {
                     bevy::log::warn!("gui: tactics behaviour {behaviour}: {e}");
                 }
             });

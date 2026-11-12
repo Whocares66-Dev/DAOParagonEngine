@@ -267,6 +267,7 @@ pub use party::{
 };
 pub use store::{Refused, StoreData, StoreStock, StoreTemplate};
 pub use tables::{TABLE_GLOBAL, global_float};
+pub use vm::commands as script_commands;
 pub use vm::decode::{Fields, op_of};
 pub use vm::events::{
     Dispatched, EventData, Queued, Scripts, controlled_exits_area, dispatch, dispatch_budgeted, end_finished_command,
