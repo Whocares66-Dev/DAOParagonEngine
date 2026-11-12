@@ -62,6 +62,22 @@ class Locate(unittest.TestCase):
         self.assertIn(pf.FROM_READING, text)
         self.assertNotIn(pf.CITED, text)
 
+    def test_unread_callees_are_named_with_both_exits(self):
+        ans = {"differences": [], "callees": [{"address": "0x00500000"}, {"address": "0x00600000"}]}
+        text = pf.render("0x00123456", "X::Y", ans, None, None, ".", ".", {0x500000: [("a.rs", 1)], 0x600000: [("a.rs", 2)]},
+                         reader({}), "spec.md", "run", tag="t1", has_reading=lambda a: a == "0x00500000")
+        done = text[text.index("## 4."):]
+        self.assertIn("- 0x00600000", done)
+        self.assertNotIn("- 0x00500000", done)
+        self.assertIn("read them before you port (`chain.py read 0x00600000`)", done)
+        self.assertIn("`chain.py release t1 --fn 0x00600000 --reason ...`", done)
+
+    def test_no_unread_callee_no_warning(self):
+        ans = {"differences": [], "callees": [{"address": "0x00500000"}]}
+        text = pf.render("0x00123456", "X::Y", ans, None, None, ".", ".", {0x500000: [("a.rs", 1)]}, reader({}), "spec.md",
+                         "run", has_reading=lambda a: True)
+        self.assertNotIn("These are unread", text)
+
 
 class Grouping(unittest.TestCase):
     def locs(self, m):

@@ -835,3 +835,26 @@ def reading_at(cache, addr):
             return json.load(f)
     except (OSError, ValueError):
         return None
+
+
+# ---------------------------------------------------------------- the two exits from an unread function
+
+# The most functions one `chain.py read` takes: it pays two Sonnet readings for each, past the cost checkpoint, with no
+# budget to stop it, so the cap is the bound on what one call can spend. A handful is what one port cites that is unread;
+# more is a sweep's size (`chain.py plan`, `sweep`, `run --budget`), reviewed at its checkpoint.
+READ_CAP = 5
+
+
+def read_exits(missing, tag=None, cap=READ_CAP):
+    """The two ways out of a cited function with no reconciled reading, as exact commands for these addresses: read them
+    (the first `cap` in one call), or hand each back with `release --fn` and a reason. The lines the readings check prints."""
+    tag = tag or "<tag>"
+    out = []
+    if missing:
+        out.append("  read them now (two Sonnet readings each, up to %d a call): python tools/chain/chain.py read %s"
+                   % (cap, " ".join(missing[:cap])))
+        if len(missing) > cap:
+            out.append("    (%d more: run it again for %s)" % (len(missing) - cap, " ".join(missing[cap:])))
+        out.append("  or hand one back, with the reason it cannot be ported without a reading:")
+        out += ["    python tools/chain/chain.py release %s --fn %s --reason \"<why>\"" % (tag, a) for a in missing]
+    return out

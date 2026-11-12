@@ -86,6 +86,13 @@ class CheckReadings(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(lines, ["0x00600000"])
 
+    def test_the_failure_shows_both_exits_as_commands_for_the_failed_addresses(self):
+        write(self.lib, PORTED + "/// At 0x00600010.\npub const OTHER: u16 = 82;\n")
+        rc, _, out = self.run_check()
+        self.assertEqual(rc, 1)
+        self.assertIn("chain.py read 0x00600000", out)
+        self.assertIn('chain.py release <tag> --fn 0x00600000 --reason "<why>"', out)
+
     def test_a_stub_is_citable_without_readings(self):
         # Stub::ReturnFalse is a constant and RET: chain.py never reads it, so it counts as read; another unread fails.
         write(self.csv, "kind,gog-1.05,name\nfunction,0x00500000,AddItem\nfunction,0x00600000,Other\n"

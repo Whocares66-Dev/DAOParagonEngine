@@ -422,7 +422,7 @@ def cmd_take(a):
         queue_save(q)
     subprocess.run([sys.executable, os.path.join(HERE, "chain.py"), "spec", a.run], capture_output=True)  # every taken function has its spec
     path = os.path.join(a.run, "take-%s.txt" % a.tag)
-    write_port_files(a.run, take, cites, read)
+    write_port_files(a.run, take, cites, read, a.tag)
     with open(path, "w", encoding="utf-8") as f:
         for fn in take:
             f.write("".join("%s\n" % i for i in by_fn[fn]))
@@ -431,7 +431,7 @@ def cmd_take(a):
         a.tag, len(take), sum(len(by_fn[f]) for f in take), path, os.path.join(a.run, "port")))
 
 
-def write_port_files(run, take, cites, read):
+def write_port_files(run, take, cites, read, tag=None):
     """<run>/port/<addr>.md for each taken function (portfiles.render)."""
     state = load_state(run)
     out = os.path.join(run, "port")
@@ -442,7 +442,7 @@ def write_port_files(run, take, cites, read):
         facts = json.load(open(p, encoding="utf-8"))["value"] if os.path.exists(p) else None
         loc = portfiles.locate(int(fn, 16), cites, read)
         text = portfiles.render(fn, node.get("name"), node.get("answer"), loc, facts, REPO, FACTS, cites, read,
-                                os.path.join(run, "spec", "%s.md" % fn), os.path.basename(run.rstrip("\\/")), hand=node.get("hand_settled"))
+                                os.path.join(run, "spec", "%s.md" % fn), os.path.basename(run.rstrip("\\/")), hand=node.get("hand_settled"), tag=tag)
         with open(os.path.join(out, "%s.md" % fn), "w", encoding="utf-8") as f:
             f.write(text)
 

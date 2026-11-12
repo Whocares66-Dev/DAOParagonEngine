@@ -328,6 +328,9 @@ def main():
     if out:
         with open(out, "w", encoding="utf-8") as f:
             f.write("\n".join(missing + sites) + ("\n" if missing or sites else ""))
+    unread = [a for a in missing if a not in no_daolib]
+    for line in extras.read_exits(unread[:40], os.environ.get("PORT_TAG")):
+        print(line)
     for a in missing[:40]:
         if a in no_daolib:
             print("  NO DAOLIB READING %s %s: DAOLib's dev/ and core source at the pinned commit don't name it; ask lib-agent "

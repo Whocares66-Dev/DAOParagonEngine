@@ -232,8 +232,11 @@ def hand_settled_text(hand):
     return o
 
 
-def render(addr, name, answer, loc, facts_val, repo, facts_dir, citations, read, spec_path, run_name, hand=None):
-    """The port file's text for the exe function addr (a hex string); hand: the node's hand-settled branches."""
+def render(addr, name, answer, loc, facts_val, repo, facts_dir, citations, read, spec_path, run_name, hand=None, tag=None,
+           has_reading=None):
+    """The port file's text for the exe function addr (a hex string); hand: the node's hand-settled branches; tag: the
+    porter's, for the release command; has_reading: whether an exe address has a reconciled reading (default: the cache)."""
+    has_reading = has_reading or cr.ok_at
     a = int(addr, 16)
     o = ["# Port file: %s %s" % (addr, name or ""), "", "Run %s. Spec: %s (the reconciled reading)." % (run_name, spec_path), ""]
     loc = loc or from_reading(answer)
@@ -280,7 +283,7 @@ def render(addr, name, answer, loc, facts_val, repo, facts_dir, citations, read,
         o += ["(no behavioural differences)", ""]
     o += ["### Call sites of ported callees", "",
           "A callee the code already cites is ported; where the fix calls one, cite the exe's CALL below (`chain.py calls`).", ""]
-    shown = 0
+    shown, unread = 0, []
     for c in (answer or {}).get("callees") or []:
         try:
             ca = int(c["address"], 16)
@@ -291,6 +294,8 @@ def render(addr, name, answer, loc, facts_val, repo, facts_dir, citations, read,
         o += ["- %s%s:" % (c["address"], " (reached when %s)" % c["reached_when"] if c.get("reached_when") else "")]
         o += ["  - " + s for s in calls_text(c["address"], facts_dir)]
         shown += 1
+        if not has_reading(c["address"]):
+            unread.append(c["address"])
     if not shown:
         o += ["(no callee of this function is cited in crates/ yet)"]
     o += ["", "### Existing tests naming it", ""]
@@ -305,4 +310,8 @@ def render(addr, name, answer, loc, facts_val, repo, facts_dir, citations, read,
           "interface; a rule crossing subsystems also gets an integration test in the existing crates/core/tests/ "
           "file for that feature." %
           (loc["path"] if loc else "the source file you change"), ""]
+    if unread:
+        o += ["Functions the code will call or follow that have no reconciled reading:", ""] + ["- " + u for u in unread] + [""]
+        o += ["These are unread: read them before you port (`chain.py read %s`), or release (`chain.py release %s --fn %s "
+              "--reason ...`)." % (" ".join(unread), tag or "<tag>", unread[0]), ""]
     return "\n".join(o)

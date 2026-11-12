@@ -59,9 +59,9 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     python "$CHAIN/lint.py" "$log/patch.diff" --tree . > "$log/lint.log" 2>&1
     local flagged; flagged=$(grep -Eo '^[0-9]+ flagged' "$log/lint.log" | grep -Eo '^[0-9]+')
     [ "$flagged" = 0 ] && say "lint" 0 || { say "lint ($(tail -1 "$log/lint.log"))" 1; grep -v 'flagged$' "$log/lint.log" | head -12; }
-    python "$CHAIN/check_readings.py" . "$base" "$(git write-tree)" --list "$log/no-readings.txt" > "$log/readings.log" 2>&1
+    PORT_TAG=$(git branch --show-current | sed -n 's/^port-//p') python "$CHAIN/check_readings.py" . "$base" "$(git write-tree)" --list "$log/no-readings.txt" > "$log/readings.log" 2>&1
     local rc=$?; say "readings ($(head -1 "$log/readings.log"))" $rc
-    [ $rc = 0 ] || sed -n 2,15p "$log/readings.log"
+    [ $rc = 0 ] || sed -n 2,30p "$log/readings.log"
     python "$CHAIN/check_names.py" . "$base" "$(git write-tree)" --list "$log/names.txt" > "$log/names.log" 2>&1
     rc=$?; say "names ($(head -1 "$log/names.log"))" $rc
     [ $rc = 0 ] || sed -n 2,15p "$log/names.log"
@@ -262,7 +262,10 @@ check)
     mkdir -p "$3" && pwd > "$mark"
     FIX=1 checks "$B" "$TEMP/gate-check-$(basename "$3")"  # a porter's own tree: fix what is mechanical
     git reset -q
-    [ $fail = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
+    [ $fail = 0 ] && result="ALL PASS" || result="SOME FAILED"
+    # The record for whoever reads the READY: the citations an earlier check saw and this one does not. It never fails.
+    python "$CHAIN/gate_record.py" "$TEMP/gate-check-$(basename "$3")/patch.diff" . "$(git rev-parse HEAD)" "$result" > /dev/null 2>&1 && echo "record: $(pwd)/.gate-ready"
+    echo "$result"
     exit $fail ;;
 once)
     # One gate over these commits, now, with no queue: for a runner that keeps its own queue.

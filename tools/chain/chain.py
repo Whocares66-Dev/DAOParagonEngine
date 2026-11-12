@@ -1565,6 +1565,42 @@ def cmd_sweep(a):
         "with --budget")
 
 
+def cmd_read(a):
+    """The one step a porter takes to read what its port cites: two Sonnet readings of each given function through the
+    driver, past the cost checkpoint, into the shared cache (the sweep, the run and the checkpoint review in one). At most
+    extras.READ_CAP functions; more is refused before anything is paid, and the other exit is `release --fn`."""
+    wanted = sorted({extras.hexaddr(x) for x in a.addrs})
+    if len(wanted) > extras.READ_CAP:
+        sys.exit("read: %d functions, the cap is %d a call (each costs two readings and nothing else bounds the spend). Read "
+                 "the %d the port needs now, or hand each other one back with its reason:\n%s" % (
+                     len(wanted), extras.READ_CAP, extras.READ_CAP, "\n".join(extras.read_exits(wanted, a.tag, extras.READ_CAP))))
+    todo = [x for x in wanted if not extras.reconciled(extras.reading_at(CACHE, x))]
+    for x in sorted(set(wanted) - set(todo)):
+        print(x, "already has a reconciled reading")
+    if todo:
+        run = os.path.join(extras.runs_dir(), "chain-read-%s-%s" % (a.tag or "adhoc", time.strftime("%m%d-%H%M%S")))
+        os.makedirs(run, exist_ok=True)
+        listing = os.path.join(run, "addresses.txt")
+        with open(listing, "w", encoding="utf-8") as f:
+            f.write("\n".join(todo) + "\n")
+        cmd_sweep(argparse.Namespace(
+            run=run, state="ported", subsystem="", from_file=listing, stop="", paragon="origin/master", purpose="port",
+            readings=None, offline=False, issues_json=None, uncited_modules=""))
+        p = argparse.ArgumentParser()
+        run_args(p)
+        ra = p.parse_args([])
+        ra.run, ra.workers, ra.past_checkpoint = run, min(ra.workers, len(todo)), True  # no budget: the cap bounds the spend
+        cmd_run(ra)
+    failed = [x for x in todo if not extras.reconciled(extras.reading_at(CACHE, x))]
+    if failed:
+        print("read: no reconciled reading for %s (see the run's status above)" % " ".join(failed))
+        print("  or hand each back, with the reason it cannot be ported without a reading:")
+        for x in failed:
+            print("    python tools/chain/chain.py release %s --fn %s --reason \"<why>\"" % (a.tag or "<tag>", x))
+        sys.exit(1)
+    print("read: %d functions now have a reconciled reading" % len(wanted))
+
+
 def cmd_rerun(a):
     """The same functions asked again at another Paragon commit; the report then diffs it with the first run."""
     old = load(a.run)
@@ -2566,6 +2602,9 @@ def main():
     sw.add_argument("--issues-json", help="open issues as `gh issue list --json number,title,body` gives them (else gh is called)")
     sw.add_argument("--uncited-modules", default="crates/core/src,crates/paragon/src/scripting",
                     help="modules whose functions citing no exe address are listed in the report (empty: not)")
+    rd = sp.add_parser("read", help="read these functions now (two Sonnet readings each, at most %d a call) into the shared cache" % extras.READ_CAP)
+    rd.add_argument("addrs", nargs="+", help="exe addresses")
+    rd.add_argument("--tag", help="your port tag (names the run folder; the release command in a refusal)")
     un = sp.add_parser("uncited")
     un.add_argument("--modules", default="crates/core/src,crates/paragon/src/scripting", help="comma-separated paths under the tree")
     un.add_argument("--run", help="write <run>/uncited.md, which the run's report includes")
@@ -2621,7 +2660,7 @@ def main():
     {"new": cmd_new, "run": cmd_run, "rerun": cmd_rerun, "status": cmd_status, "report": cmd_report, "spec": cmd_spec,
      "fields": cmd_fields, "reconcile": cmd_reconcile, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit, "usage": cmd_usage, "porter": cmd_porter, "prefetch": cmd_prefetch, "migrate": cmd_migrate,
      "plan": lambda a: extras.cmd_plan(sys.modules[__name__], a), "readings-stats": lambda a: extras.cmd_readings_stats(sys.modules[__name__], a),
-     "sweep": cmd_sweep, "settle": cmd_settle, "uncited": lambda a: extras.cmd_uncited(sys.modules[__name__], a), "runs": lambda a: extras.cmd_runs(sys.modules[__name__], a)}[a.cmd](a)
+     "sweep": cmd_sweep, "read": cmd_read, "settle": cmd_settle, "uncited": lambda a: extras.cmd_uncited(sys.modules[__name__], a), "runs": lambda a: extras.cmd_runs(sys.modules[__name__], a)}[a.cmd](a)
 
 
 if __name__ == "__main__":
