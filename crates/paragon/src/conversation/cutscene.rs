@@ -3614,6 +3614,7 @@ fn drive_render_state(
     mut cutscenes: ResMut<Cutscenes>,
     mut reach: ResMut<crate::render::shadow::Reach>,
     effects: Option<ResMut<crate::render::frame::FrameEffects>>,
+    mut layout: ResMut<crate::render::figure_light::LightLayout>,
     mut kept: Local<Option<f32>>,
 ) {
     let mut effects = effects;
@@ -3625,6 +3626,8 @@ fn drive_render_state(
         if let Some(effects) = effects.as_mut() {
             effects.set_area_enabled(true);
         }
+        // The teardown's light layout change (`CutscenePlayer::Teardown`, CALL 0x00461F60 at 0x007E1759).
+        layout.0.mark_layout_changed();
     }
     if let Some(playing) = cutscenes.playing.as_mut().filter(|p| !p.render_loaded) {
         playing.render_loaded = true;
@@ -3632,6 +3635,8 @@ fn drive_render_state(
         if let Some(effects) = effects.as_mut() {
             effects.set_area_enabled(playing.cut.enable_level_fbes);
         }
+        // The cut's start of play changes the light layout (`CutscenePlayer::Update`, CALL 0x00461F60 at 0x007E429C).
+        layout.0.mark_layout_changed();
     }
 }
 
@@ -3684,7 +3689,7 @@ mod tests {
     use daolib_sys::{CurveVertex, CutsceneCurve};
 
     /// `CutscenePlayer::Load` (0x007E219C: the range squared into the override; 0x007E2117: the level frame effects' byte stored) and
-    /// and the teardown (the override back, the byte a 1) as a cut starts and ends.
+    /// the teardown (the override back, the byte a 1) as a cut starts and ends, each a light layout change (0x007E429C, 0x007E1759).
     #[test]
     fn a_cuts_load_and_teardown_set_the_shadow_range_and_the_level_effects() {
         /// Fixture: a cut's CutsceneShadowRadius.
@@ -3693,7 +3698,10 @@ mod tests {
         app.init_resource::<Cutscenes>()
             .init_resource::<crate::render::shadow::Reach>()
             .init_resource::<crate::render::frame::FrameEffects>()
+            .init_resource::<crate::render::figure_light::LightLayout>()
             .add_systems(Update, drive_render_state);
+        let layout = |app: &App| app.world().resource::<crate::render::figure_light::LightLayout>().0;
+        let mut stamp = paragon_core::light_group::LayoutStamp::default();
         let cut = Cutscene {
             shadow_radius: RANGE,
             enable_level_fbes: false,
@@ -3702,6 +3710,8 @@ mod tests {
         app.world_mut().resource_mut::<Cutscenes>().playing =
             Some(Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None));
         app.update();
+        stamp.mark_layout_changed();
+        assert_eq!(layout(&app), stamp, "the cut's start of play changes the light layout");
         let mut loaded = paragon_core::shadow_maps::ShadowReach::default();
         loaded.begin_cut(RANGE);
         assert_eq!(app.world().resource::<crate::render::shadow::Reach>().0, loaded);
@@ -3712,6 +3722,8 @@ mod tests {
         );
         app.world_mut().resource_mut::<Cutscenes>().playing = None;
         app.update();
+        stamp.mark_layout_changed();
+        assert_eq!(layout(&app), stamp, "the teardown changes it again");
         assert_eq!(
             app.world().resource::<crate::render::shadow::Reach>().0,
             paragon_core::shadow_maps::ShadowReach::default()

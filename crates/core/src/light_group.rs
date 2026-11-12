@@ -31,6 +31,50 @@ pub const FADE_SECONDS: f32 = 0.25;
 /// `s_fadeRate` (0x00BF29AC): a weight's rate a second.
 pub const FADE_RATE: f32 = 4.0;
 
+/// The light manager's layout stamp (`LightManagerDefault` +0xD4): `MarkLayoutChanged` (0x00461F60) raises it, and a light
+/// state whose last-seen stamp differs chooses its lights and its sun share at once, with no fade (the `atOnce` of
+/// `ChooseForMoving` 0x004645C8 and `ChooseForLevel` 0x0046434E). Only the cutscene player raises it: when a cut starts
+/// playing (`CutscenePlayer::Update`, CALL 0x00461F60 at 0x007E429C) and at its teardown (`CutscenePlayer::Teardown`, CALL
+/// 0x00461F60 at 0x007E1759).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayoutStamp(u32);
+
+/// The stamp the light manager starts with (its constructor: `MOV EBX, 0x1` at 0x00464C15, stored at 0x00464D20).
+pub const LAYOUT_STAMP_START: u32 = 1;
+/// The stamp `MarkLayoutChanged` never takes: -1 becomes 1 (`CMP EAX, -0x1` at 0x00461F69, `MOV EAX, 0x1` at 0x00461F6E).
+const LAYOUT_STAMP_SKIPPED: u32 = u32::MAX;
+
+impl Default for LayoutStamp {
+    fn default() -> Self {
+        Self(LAYOUT_STAMP_START)
+    }
+}
+
+impl LayoutStamp {
+    /// `MarkLayoutChanged` (0x00461F60): the stamp plus one (0x00461F66), past -1 to 1.
+    pub fn mark_layout_changed(&mut self) {
+        self.0 = self.0.wrapping_add(1);
+        if self.0 == LAYOUT_STAMP_SKIPPED {
+            self.0 = LAYOUT_STAMP_START;
+        }
+    }
+}
+
+/// A light state's last-seen layout stamp (`LightState` +0x214), 0 when the state is made (`LightState` constructor: `XOR
+/// EBX, EBX` at 0x0046C46E, stored at 0x0046C476), so a state's first choice is at once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SeenLayout(u32);
+
+impl SeenLayout {
+    /// Whether this choice is at once (the state's stamp against the manager's, 0x004645C8), the state then taking the
+    /// manager's stamp (0x004648DF).
+    pub fn at_once(&mut self, stamp: LayoutStamp) -> bool {
+        let at_once = self.0 != stamp.0;
+        self.0 = stamp.0;
+        at_once
+    }
+}
+
 /// A held light: what it is, its fade and the time that fade has run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Slot {
@@ -169,5 +213,34 @@ impl LightGroup {
         if marked || force {
             self.advance_fades(force, dt);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `MarkLayoutChanged` (0x00461F60) makes every light state's next choice at once, a new state's first included, and
+    /// only the one after it eases again.
+    #[test]
+    fn mark_layout_changed_0x00461f60_makes_the_next_choice_at_once() {
+        let mut stamp = LayoutStamp::default();
+        let mut seen = SeenLayout::default();
+        assert!(
+            seen.at_once(stamp),
+            "a new state's first choice is at once (0x0046C476)"
+        );
+        assert!(!seen.at_once(stamp));
+        stamp.mark_layout_changed();
+        assert!(seen.at_once(stamp));
+        assert!(!seen.at_once(stamp));
+    }
+
+    /// The stamp never takes -1 (0x00461F69): past it, it is 1 again.
+    #[test]
+    fn mark_layout_changed_0x00461f60_skips_minus_one() {
+        let mut stamp = LayoutStamp(LAYOUT_STAMP_SKIPPED - 1);
+        stamp.mark_layout_changed();
+        assert_eq!(stamp, LayoutStamp(LAYOUT_STAMP_START));
     }
 }

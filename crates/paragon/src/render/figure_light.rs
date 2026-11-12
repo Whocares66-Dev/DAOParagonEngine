@@ -62,6 +62,7 @@ pub struct FigureLightPlugin;
 
 impl Plugin for FigureLightPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<LightLayout>();
         // After the cameras' culling and before the lights' (which marks visible what only a shadow sees): the meshes
         // a camera draws this frame, as the engine's visible list.
         app.add_systems(
@@ -194,6 +195,8 @@ pub(crate) fn nearest_probe(
 #[derive(Component)]
 pub struct FigureLit {
     statics: LightGroup,
+    /// The state's last-seen layout stamp (+0x214).
+    seen: paragon_core::light_group::SeenLayout,
 }
 
 impl Default for FigureLit {
@@ -201,13 +204,19 @@ impl Default for FigureLit {
     fn default() -> Self {
         Self {
             statics: LightGroup::new(STATIC_LIGHTS),
+            seen: Default::default(),
         }
     }
 }
 
-/// A figure's share of the sun (the state's +0x200), eased each frame toward its cell's target.
+/// A figure's share of the sun (the state's +0x200), eased each frame toward its cell's target, and the layout stamp it last
+/// saw (+0x214): a changed layout sets it at once (`EaseSun` 0x0046A520's at-once, from `SetSunOf` 0x00462470).
 #[derive(Component)]
-pub struct SunShare(f32);
+pub struct SunShare(f32, paragon_core::light_group::SeenLayout);
+
+/// The light manager's layout stamp (+0xD4), raised by the cutscene player (core's `LayoutStamp`).
+#[derive(Resource, Default)]
+pub struct LightLayout(pub paragon_core::light_group::LayoutStamp);
 
 /// What a figure is lit by in its place: its room and the share of the sun its cell gives it.
 #[derive(Clone, Copy)]
@@ -242,7 +251,9 @@ fn light_figures(
     )>,
     mut materials: ResMut<Assets<DaoCharacter>>,
     flickers: Query<&LampFlicker>,
+    layout: Res<LightLayout>,
 ) {
+    let stamp = layout.0;
     let (Some(lights), Ok(root)) = (lights, roots.single()) else {
         return;
     };
@@ -280,12 +291,14 @@ fn light_figures(
                     .and_then(|g| g.0.light_subset(at.truncate()))
                     .is_some_and(|s| !lights.sun_subsets.get(s).copied().unwrap_or(false));
             let target = if shaded { SHADED_SUN } else { 1.0 };
+            let mut seen = share.map_or_else(Default::default, |s| s.1);
             let share = match share {
-                Some(SunShare(was)) if *was < target => (*was + step * FADE_RATE).min(target),
-                Some(SunShare(was)) => (*was - step * FADE_RATE).max(target),
+                _ if seen.at_once(stamp) => target, // 0x004645C8, given to SetSunOf at 0x004645FF
+                Some(SunShare(was, _)) if *was < target => (*was + step * FADE_RATE).min(target),
+                Some(SunShare(was, _)) => (*was - step * FADE_RATE).max(target),
                 None => target,
             };
-            commands.entity(figure).insert(SunShare(share));
+            commands.entity(figure).insert(SunShare(share, seen));
             Place { room, share }
         });
         // The mesh's bounding sphere in the level's space, as the effect lights take it (vfx.rs).
@@ -296,16 +309,18 @@ fn light_figures(
         let candidates = candidates(&lights.fills, &lights.light_vis, centre, size, place.room);
         let is_new = lit.is_none();
         let mut fresh = FigureLit::default();
-        // `atOnce` (state +0x214 against the manager's +0xD4, `MarkLayoutChanged` 0x00461F60) is raised by the cutscene
-        // player alone (0x007E1759, 0x007E429C), which Paragon's cutscenes do not raise on the light manager: the groups are never forced.
+        // `atOnce`: the state's +0x214 against the manager's +0xD4 (0x004645C8), raised by `MarkLayoutChanged` (0x00461F60)
+        // from the cutscene player (`drive_render_state`), and true on a new state's first choice.
         let state = match lit {
             Some(lit) => {
                 let lit = lit.into_inner();
-                lit.statics.choose_for(&candidates, false, step);
+                let at_once = lit.seen.at_once(stamp); // 0x004645C8
+                lit.statics.choose_for(&candidates, at_once, step); // the static group's CALL 0x00463E40 at 0x004646A8
                 &*lit
             }
             None => {
-                fresh.statics.choose_for(&candidates, false, step);
+                let at_once = fresh.seen.at_once(stamp); // 0x004645C8
+                fresh.statics.choose_for(&candidates, at_once, step); // CALL 0x00463E40 at 0x004646A8
                 &fresh
             }
         };
