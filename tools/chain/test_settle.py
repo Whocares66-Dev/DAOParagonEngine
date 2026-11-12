@@ -32,6 +32,38 @@ def node():
             "readings": [reading("zero", ["+0x58"]), reading("==", ["+0x58", "arg:1"]), reading("==", ["+0x58", "arg:1"])]}
 
 
+class SettleVerdict(unittest.TestCase):
+    """`settle --verdict`: the keeper's verdict where the readings agree on the exe and differ only on Paragon's side."""
+
+    def run_settle(self, readings, verdict):
+        n = {"status": "failed", "name": "F", "error": ["x"], "readings": readings}
+        state = {"nodes": {ADDR: n}, "commit": "c" * 40, "snapshot": "s"}
+        a = argparse.Namespace(run="r", addr=ADDR, verdict=verdict, by="keeper", klass="", branch=None, reading=None,
+                               evidence=None)
+        with mock.patch.object(chain, "load", lambda run: state), \
+                mock.patch.object(chain, "_cached", lambda kind, k: FACTS), \
+                mock.patch.object(chain, "line_source", lambda snap: None), \
+                mock.patch.object(chain, "put_exe", lambda *x: None), \
+                mock.patch.object(chain, "put_cmp", lambda *x: None), \
+                mock.patch.object(chain, "candidates", lambda *x: []), \
+                mock.patch.object(chain, "save", lambda run, s: None), \
+                contextlib.redirect_stdout(io.StringIO()):
+            chain.cmd_settle(a)
+        return n
+
+    def test_takes_the_keepers_verdict_where_only_the_verdict_differs(self):
+        rs = [dict(reading("==", ["+0x58", "arg:1"]), verdict=v) for v in ("not-needed", "different", "missing")]
+        n = self.run_settle(rs, "different")
+        self.assertEqual(n["status"], "done")
+        self.assertEqual(n["answer"]["verdict"], "different")
+
+    def test_refuses_where_the_readings_differ_on_the_exe(self):
+        rs = [dict(reading("==", ["+0x58", "arg:1"]), verdict="different"),
+              dict(reading("!=", ["+0x58", "arg:2"]), verdict="missing")]
+        with self.assertRaises(SystemExit):
+            self.run_settle(rs, "different")
+
+
 class Settle(unittest.TestCase):
     def check(self, branch=BR, reading_="B", evidence=(BR, "0x00000103")):
         return chain.settle_check(node(), FACTS, branch, reading_, list(evidence))

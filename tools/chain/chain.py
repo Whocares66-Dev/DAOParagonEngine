@@ -1965,6 +1965,12 @@ def cmd_settle(a):
     if not facts:
         print("%s: no cached facts" % k)
         sys.exit(1)
+    if getattr(a, "verdict", None):
+        settle_verdict(a, state, k, node, facts)
+        return
+    if not (a.branch and a.reading and a.evidence):
+        print("settle: --branch, --reading and --evidence settle a branch; --verdict settles a verdict")
+        sys.exit(1)
     err, rec = settle_check(node, facts, a.branch, a.reading.upper(), [x for x in a.evidence.split(",") if x.strip()])
     if err:
         print("settle refused: " + err)
@@ -1991,6 +1997,42 @@ def cmd_settle(a):
             add_child(state, c["address"], k, when.get(c["address"], "?"), name=c.get("name"))
     save(a.run, state)
     print("%s %s: branch %s settled to reading %s by %s (%s)" % (k, node.get("name"), rec["branch"], rec["reading"], a.by, a.klass))
+
+
+# The Paragon-side fields of a reading: what the readers judged of Paragon, not what they read of the exe.
+PARAGON_SIDE = ("verdict", "differences", "paragon", "prior")
+
+
+def settle_verdict(a, state, k, node, facts):
+    """The keeper's verdict on a node whose readings disagree only on the Paragon side: every pair is compared again
+    with those fields set alike, and if one pair then agrees on the exe, its merge is stored with the keeper's verdict
+    and the differences of the readings that gave it. Refused, nothing written, when the readings differ on the exe."""
+    readings = node.get("readings") or []
+    chosen = [r for r in readings if r.get("verdict") == a.verdict]
+    if not chosen:
+        print("settle refused: no reading gives the verdict %s" % a.verdict)
+        sys.exit(1)
+    alike = [dict(r, **{f: chosen[0].get(f) for f in PARAGON_SIDE}) for r in readings]
+    pair = lambda x, y: compare_readings((x, {"targets": {}}), (y, {"targets": {}}), facts, line_source(state["snapshot"]))  # noqa: E731
+    tries = [pair(alike[i], alike[j]) for i in range(len(alike)) for j in range(i + 1, len(alike))]
+    agreed = next((t for t in tries if not t[0]), None)
+    if agreed is None:
+        dis = tries[0][0] if tries else []
+        print("settle refused: the readings differ on the exe, not only on the verdict: "
+              + "; ".join("%s: %s / %s" % tuple(d) for d in dis))
+        sys.exit(1)
+    _, sa, sb, notes = agreed
+    answer = merge(sa, sb, facts)
+    for f in PARAGON_SIDE:
+        answer[f] = chosen[0].get(f)
+    node.update(status="done", answer=answer, settled=notes, verdict_settled={"verdict": a.verdict, "by": a.by})
+    for f in ("error", "reconcile_now", "person_only"):
+        node.pop(f, None)
+    src = "verdict settled by hand (%s) at %s" % (a.by, state["commit"][:10])
+    put_exe(k, answer, 3, node.get("targets") or {}, node.get("unresolved") or [], ["hand-settled verdict " + a.verdict], src)
+    put_cmp(k, state["snapshot"], answer, candidates(state["snapshot"], k, facts["name"]), src)
+    save(a.run, state)
+    print("%s %s: verdict settled to %s by %s" % (k, node.get("name"), a.verdict, a.by))
 
 
 def cmd_reconcile(a):
@@ -2638,11 +2680,12 @@ def main():
     se = sp.add_parser("settle")
     se.add_argument("run")
     se.add_argument("addr")
-    se.add_argument("--branch", required=True, help="the jump's instruction address")
-    se.add_argument("--reading", required=True, help="A, B or C: one of the node's existing readings")
-    se.add_argument("--evidence", required=True, help="instruction addresses of the function, comma-separated, including the branch")
+    se.add_argument("--branch", help="the jump's instruction address")
+    se.add_argument("--reading", help="A, B or C: one of the node's existing readings")
+    se.add_argument("--evidence", help="instruction addresses of the function, comma-separated, including the branch")
+    se.add_argument("--verdict", help="instead of a branch: the keeper's verdict, where the readings agree on the exe")
     se.add_argument("--by", required=True, help="who settled it")
-    se.add_argument("--class", dest="klass", required=True, help="the driver gap it shows, e.g. 'flag setter not adjacent'")
+    se.add_argument("--class", dest="klass", default="", help="the driver gap it shows, e.g. 'flag setter not adjacent'")
     ru = sp.add_parser("runs")
     ru.add_argument("--out", help="default tools/chain/RUNS.md")
     sp.add_parser("migrate").add_argument("--run", help="a run folder: its settled answers, else every per-commit cache")
