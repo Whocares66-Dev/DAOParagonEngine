@@ -39,6 +39,7 @@ def enclosing_fn(lines, i):
     j = i
     while j < len(lines) and lines[j].lstrip().startswith(("///", "#[", "//")):  # a citation in the doc: the fn is below
         j += 1
+    j = min(j, len(lines) - 1)  # comments to the file's end: there is no fn below, look above
     while j >= 0 and not FN.match(lines[j]):
         j -= 1
     if j < 0:

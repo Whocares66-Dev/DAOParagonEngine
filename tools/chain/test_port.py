@@ -36,6 +36,10 @@ class Rules(unittest.TestCase):
         self.assertEqual(packet.enclosing_fn(lines, 3), (0, 6))   # in the body
         self.assertIsNone(packet.enclosing_fn(lines, 8))          # the const after the fn
 
+    def test_a_citation_in_a_file_of_comments_only_is_in_no_fn(self):
+        self.assertIsNone(packet.enclosing_fn(["//! Cites 0x007FB570.", "//! And 0x007CAB80."], 0))
+        self.assertIsNone(packet.enclosing_fn(["fn a() {", "}", "// after 0x007FB570"], 2))
+
     def test_an_answer_that_says_it_did_not_read_is_caught(self):
         for said in ("I did not read the rest of the load path", "slot +0x1cc, which I did not resolve", "unverified",
                      "so I have not confirmed", "I did not check whether any shipped file has that"):
