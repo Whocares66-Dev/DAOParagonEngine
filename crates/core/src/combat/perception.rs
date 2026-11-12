@@ -1362,6 +1362,90 @@ mod tests {
         assert_eq!(w.get(other).unwrap().state.get(IS_HOSTILE), Some(&1));
     }
 
+    /// `setup`'s two creatures (`me` of group 0, `other` of `group`) each perceiving the other, and a third of group 5 in
+    /// the same area perceiving both and perceived by both.
+    fn perceiving(group: i32) -> (World, u32, u32, u32, u32) {
+        let (mut w, area, me, other) = setup(group, [5.0, 0.0, 0.0]);
+        let third = w.add(ObjectType::Creature, "t", "t", area, [0.0, 5.0, 0.0]);
+        w.get_mut(third).unwrap().state.insert("group", 5);
+        w.get_mut(me).unwrap().creature.perceived = vec![other, third];
+        w.get_mut(other).unwrap().creature.perceived = vec![me, third];
+        w.get_mut(third).unwrap().creature.perceived = vec![me, other];
+        (w, area, me, other, third)
+    }
+
+    fn pending(w: &World, id: u32) -> Vec<u32> {
+        w.get(id).unwrap().creature.pending.clone()
+    }
+
+    /// `RefreshPerceptionForGroupChange` (0x0064B750) does nothing when no creature is controlled (JZ at 0x0064B75D).
+    #[test]
+    fn refresh_perception_for_group_change_0x0064b750_nothing_without_a_controlled_creature() {
+        let (mut w, _, me, other, third) = perceiving(2);
+        w.party_state.selection.clear();
+        group_hostility_changed(&mut w, 0, 2);
+        for id in [me, other, third] {
+            assert!(pending(&w, id).is_empty());
+        }
+    }
+
+    /// A creature of group A queues those it perceives of group B (0x0064B7DC: PUSH groupB), and no others.
+    #[test]
+    fn refresh_perception_for_group_change_0x0064b750_group_a_queues_group_b() {
+        let (mut w, _, me, other, _) = perceiving(2);
+        group_hostility_changed(&mut w, 0, 2);
+        assert_eq!(pending(&w, me), [other]);
+    }
+
+    /// A creature of group B queues those it perceives of group A (0x0064B7E3: PUSH groupA), and no others.
+    #[test]
+    fn refresh_perception_for_group_change_0x0064b750_group_b_queues_group_a() {
+        let (mut w, _, me, other, _) = perceiving(2);
+        group_hostility_changed(&mut w, 0, 2);
+        assert_eq!(pending(&w, other), [me]);
+    }
+
+    /// With groupA equal to groupB, a creature of that group queues those it perceives of its own group (the groupA test
+    /// comes first, pushing groupB, 0x0064B7E0).
+    #[test]
+    fn refresh_perception_for_group_change_0x0064b750_one_group_queues_its_own() {
+        let (mut w, _, me, other, _) = perceiving(0);
+        group_hostility_changed(&mut w, 0, 0);
+        assert_eq!(pending(&w, me), [other]);
+        assert_eq!(pending(&w, other), [me]);
+    }
+
+    /// A creature of neither group is not visited (JNZ at 0x0064B7E5), though it perceives both groups.
+    #[test]
+    fn refresh_perception_for_group_change_0x0064b750_neither_group_queues_nothing() {
+        let (mut w, _, _, _, third) = perceiving(2);
+        group_hostility_changed(&mut w, 0, 2);
+        assert!(pending(&w, third).is_empty());
+    }
+
+    /// Only the controlled creature's area's creatures (its list at +0x680) are visited: one of group A elsewhere, though it
+    /// perceives one of group B, queues nothing.
+    #[test]
+    fn refresh_perception_for_group_change_0x0064b750_other_areas_are_not_visited() {
+        let (mut w, _, _, other, _) = perceiving(2);
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        let far = w.add(ObjectType::Creature, "f", "f", elsewhere, [0.0; 3]);
+        w.get_mut(far).unwrap().state.insert("group", 0);
+        w.get_mut(far).unwrap().creature.perceived = vec![other];
+        group_hostility_changed(&mut w, 0, 2);
+        assert!(pending(&w, far).is_empty());
+    }
+
+    /// Each refresh queues again (`QueuePerceivedOfGroup` 0x006B8470 pushes with no contains check, 0x006B84CF): two
+    /// refreshes leave the perceived one on the list twice.
+    #[test]
+    fn refresh_perception_for_group_change_0x0064b750_queues_again_each_time() {
+        let (mut w, _, me, other, _) = perceiving(2);
+        group_hostility_changed(&mut w, 0, 2);
+        group_hostility_changed(&mut w, 0, 2);
+        assert_eq!(pending(&w, me), [other, other]);
+    }
+
     #[test]
     fn group_hostility_tells_the_controlled_creatures_area_alone() {
         let (mut w, area, me, other) = setup(2, [5.0, 0.0, 0.0]);
