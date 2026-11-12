@@ -363,6 +363,23 @@ fn cutscene_sounds(
                 }
                 kept.0.extend(voices.into_iter().map(|v| (v, looping, *actor)));
             }
+            // `ForScript_PlaySound(path, 0, 0, 0)` (0x005BC7F0): no place, so 2-D at the listener, not the cut's to stop.
+            crate::conversation::cutscene::CutsceneSound::Engine { path } => {
+                let voices = crate::audio::creature_sound::start_event(
+                    &mut mixer,
+                    &listener,
+                    path,
+                    listener.at,
+                    false,
+                    false,
+                    false,
+                    &[],
+                    "cutscene",
+                );
+                if let Some(event) = mixer.bank.event(path) {
+                    ducking.push(&voices, &event);
+                }
+            }
             crate::conversation::cutscene::CutsceneSound::StopAll => {
                 for (v, _, _) in kept.0.drain(..) {
                     mixer.stop_event(v);

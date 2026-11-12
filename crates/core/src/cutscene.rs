@@ -482,11 +482,13 @@ pub fn has_headtracking_action(kinds: &[u8]) -> bool {
 }
 
 /// `Actor::HasRealignContAt` (0x007D0A50): whether any head-tracking action with RealignCont (+0x31) holds the time, from
-/// `start <= time + 1e-4` to `time - 1e-4 <= stop`. `tracks` are those actions' (realign, start, stop).
+/// `start <= time + 1e-4` to `time - 1e-4 <= stop`. `tracks` are those actions' (realign, start, stop). The sums are the x87's,
+/// in double with the double 1e-4 ([`SEEK_NEAR`]) and never rounded to a float (`FCOMPP` at 0x007D0AEF, the stop's at 0x007D0AFF).
 pub fn has_realign_cont_at(tracks: &[(bool, f32, f32)], time: f32) -> bool {
-    tracks
-        .iter()
-        .any(|&(realign, start, stop)| realign && start <= time + 0.0001 && time - 0.0001 <= stop)
+    let time = f64::from(time);
+    tracks.iter().any(|&(realign, start, stop)| {
+        realign && f64::from(start) <= time + SEEK_NEAR && time - SEEK_NEAR <= f64::from(stop) // 0x007D0AEF
+    })
 }
 
 /// The double 1e-4 at 0x00B10B98 a time is compared with for the cut's start (`UpdateBetweenCategories` 0x007D8687, 0x007D86D0).
@@ -1669,6 +1671,20 @@ mod tests {
         assert!(has_realign_cont_at(&[(true, 1.0, 2.0)], 2.00005) && !has_realign_cont_at(&[(false, 1.0, 2.0)], 1.5));
         assert_eq!(skip(0.0, 1.0).state, STATE_ENDING);
         assert!(!skip(2.0, 1.0).set_skipped);
+    }
+
+    /// `HasRealignContAt` (0x007D0A50) adds 1e-4 in double: a start a float's ulp past `time + 1e-4` is outside, where a float sum
+    /// rounds onto it.
+    #[test]
+    fn has_realign_cont_at_0x007d0a50_sums_in_double() {
+        /// Fixture: a time the action is tested at.
+        const TIME: f32 = 1.0;
+        /// Fixture: a start whose float is 1.0001's nearest, a hair above the double 1.0001.
+        const START: f32 = 1.0001;
+        /// Fixture: a stop well past the time.
+        const STOP: f32 = 2.0;
+        assert!(TIME + SEEK_NEAR as f32 >= START, "a float sum would hold it");
+        assert!(!has_realign_cont_at(&[(true, START, STOP)], TIME));
     }
 
     /// The exe's rules for what a cut does to its actors: a jump made at bind only from a start at or before 0; the active camera kept

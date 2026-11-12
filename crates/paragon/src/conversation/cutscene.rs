@@ -112,6 +112,8 @@ const JUMP_TO_PLACE: u8 = ActionKind::JumpToPlace as u8;
 const JUMP_TO_CAMERA: u8 = ActionKind::JumpToCamera as u8;
 const SKIP_MARKER: u8 = ActionKind::SkipMarker as u8;
 const PLAY_MOVIE: u8 = ActionKind::PlayMovie as u8;
+/// The ducking event a cut's movie plays as it starts: the string built at 0x007CE7D0 for `ForScript_PlaySound` (CALL 0x007CE7F3).
+const ON_MOVIE_DUCKING: &str = "audio_categories/ducking/OnMovie";
 /// ActionSound (`ACSP`, vtable 0x00B231F0; ctor 0x007DA670, update 0x007D3100, dtor 0x007D91A0): an FMOD event by its path.
 const SOUND: u8 = ActionKind::Sound as u8;
 const FRAME_BUFFER_EFFECT: u8 = ActionKind::FrameBufferEffect as u8;
@@ -244,6 +246,9 @@ pub enum CutsceneSound {
     /// The cut let go: each sound action's destructor (0x007D91A0) stops its instance where the player's +0x1B4 byte is set
     /// (0x007D9209 taken: `~SoundEventInstance` 0x005BA350), and otherwise pins its project so it plays out (0x005BAF30).
     Release { stop: bool },
+    /// An engine event an action plays as a script's sound is played (`ForScript_PlaySound(path, 0, 0, 0)` 0x005BC7F0): no
+    /// place, no owner, played to its end; its `#duck:` orders duck as it plays.
+    Engine { path: &'static str },
 }
 
 /// The cutscene playing, if one is; and a skip asked for from outside (the remote control).
@@ -325,6 +330,11 @@ pub struct Playing {
     /// host took them: a movie's request, a line's voice bank and string reference.
     started: std::collections::HashSet<(usize, usize)>,
     movie_requests: Vec<crate::ui::video::Request>,
+    /// A movie action reached its length since the host looked: its own Stop (`ActionPlayMovie::Update` 0x007CE740, slot 0xC
+    /// at 0x007CE85E), the cut's movie stopped.
+    movie_stopped: bool,
+    /// The engine's own sound events the actions played since the host looked (the movie's OnMovie ducking, 0x007CE7F3).
+    engine_sounds: Vec<&'static str>,
     voice_requests: Vec<(String, u32, Option<u32>)>,
     /// A line cut of a line with no voice in game: its spoken lines are not heard (the line's NoVOIngame; each action's own, read in 0x007DC0D0 at 0x007DC2A7,
     /// is `Action::no_vo_in_game`, honoured when the voice is asked for).
@@ -839,6 +849,10 @@ fn update_between_categories(
             && let Some(pose) = acted.pose
         {
             acted.pose_length = pose.length;
+            // A clip still of no length empties the pose's name, so the idle takes over (0x007D624C).
+            if pose.length == 0.0 {
+                acted.pose = None;
+            }
         }
         cross_twenty(ctx, acted);
         // The look-at's part of the crossing (0x007D865E to 0x007D871F): for an actor with a look-at (a creature or a figure), the
@@ -1123,7 +1137,14 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
             acted.orientation = Some(pose.orientation);
             acted.fov = pose.fov;
         }
-        ACTIVE_CAMERA => player.camera_id = u32::try_from(x.actor).ok(),
+        ACTIVE_CAMERA => {
+            // -1 keeps the active camera; another id takes that actor's, or none (0x007D11E8).
+            let ids: Vec<i32> = ctx.cut.actors.iter().map(|a| a.id.cast_signed()).collect();
+            let current = player
+                .camera_id
+                .and_then(|id| ctx.cut.actors.iter().position(|a| a.id == id));
+            player.camera_id = rules::make_active_camera(current, &ids, x.actor).map(|i| ctx.cut.actors[i].id);
+        }
         SPEAK_LINE => player.subtitle = (x.text != u32::MAX).then_some(x.text),
         // ActionChangeVisibility (0x007D44C0): every live update, nothing restoring it until the release.
         CHANGE_VISIBILITY => acted.hidden = !x.visible,
@@ -1184,7 +1205,8 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
             }
             let step = 1.0 / ctx.fps;
             let applied = acted.head_applied.entry(n).or_insert(0.0);
-            while *applied + step < t - x.start {
+            while *applied + step <= t - x.start {
+                // Inclusive, as the substep test is (0x007D0EBF).
                 *applied += step;
                 acted.realign.applied = true;
             }
@@ -1327,7 +1349,7 @@ impl Playing {
         let tags: Vec<String> = cut.actors.iter().map(|a| a.mapping_tag.clone()).collect();
         let crusts: Vec<bool> = cut.actors.iter().map(|a| a.crust_parent.is_some()).collect();
         let bind_order = rules::bind_order(&tags, &crusts);
-        let ids: Vec<i32> = cut.actors.iter().map(|a| a.id as i32).collect();
+        let ids: Vec<i32> = cut.actors.iter().map(|a| a.id.cast_signed()).collect();
         let camera_targets: Vec<Option<i32>> = cut.actors.iter().map(|a| a.camera_target.map(|t| t as i32)).collect();
         let links: Vec<Vec<i32>> = cut
             .actors
@@ -1370,6 +1392,8 @@ impl Playing {
             fog: None,
             started: Default::default(),
             movie_requests: Vec::new(),
+            movie_stopped: false,
+            engine_sounds: Vec::new(),
             voice_requests: Vec::new(),
             no_voice: false,
             voiced: None,
@@ -1449,12 +1473,49 @@ impl Playing {
                     self.face_requests.push((a, n));
                     continue;
                 }
-                let kinds: &[u8] = if line {
-                    &[SPEAK_LINE, SOUND]
-                } else {
-                    &[PLAY_MOVIE, SPEAK_LINE, SOUND]
-                };
-                if !kinds.contains(&x.kind_type) || x.start - NEAR > t || x.stop < t - NEAR {
+                // `ActionPlayMovie::Update` (0x007CE740) at each of the step's runs while the action is live ([`rules::movie_step`]):
+                // the first run in its window (`tLocal < 0.001` and `tLocal - dt <= 0`, 0x007CE795 and 0x007CE7AA) starts the movie
+                // and plays the OnMovie ducking event; started, a run at or past its length stops it (its own Stop, slot 0xC at
+                // 0x007CE85E), which clears the started flag. A movie whose window a seek passed over never starts.
+                if x.kind_type == PLAY_MOVIE {
+                    if line {
+                        continue;
+                    }
+                    let mut previous = before;
+                    for &s in &times {
+                        let dt = s - std::mem::replace(&mut previous, s);
+                        if !rules::live(x.start, x.stop, s) {
+                            continue;
+                        }
+                        let started = self.started.contains(&(a, n));
+                        match rules::movie_step(false, started, s - x.start, dt, x.stop - x.start) {
+                            rules::MovieStep::Start | rules::MovieStep::StartAndAdvance => {
+                                self.started.insert((a, n));
+                                if !x.movie.is_empty() {
+                                    // ".bik" appended to a name with no "." (0x007DCF20).
+                                    let name = if x.movie.contains('.') {
+                                        x.movie.clone()
+                                    } else {
+                                        format!("{}.bik", x.movie)
+                                    };
+                                    self.movie_requests.push(crate::ui::video::Request {
+                                        name,
+                                        origin: crate::ui::video::Origin::Cutscene,
+                                    });
+                                }
+                                // `ForScript_PlaySound("audio_categories/ducking/OnMovie", 0, 0, 0)` (CALL 0x007CE7F3).
+                                self.engine_sounds.push(ON_MOVIE_DUCKING);
+                            }
+                            rules::MovieStep::Stop => {
+                                self.started.remove(&(a, n));
+                                self.movie_stopped = true;
+                            }
+                            rules::MovieStep::Advance | rules::MovieStep::Nothing => {}
+                        }
+                    }
+                    continue;
+                }
+                if ![SPEAK_LINE, SOUND].contains(&x.kind_type) || x.start - NEAR > t || x.stop < t - NEAR {
                     continue;
                 }
                 if x.kind_type == SPEAK_LINE && !first_run(x, rules::speak_line_starts) {
@@ -1468,19 +1529,6 @@ impl Playing {
                         // Started past the action's start (a seek, a late start), the event is set to where the cut is
                         // (0x007D32A5: `SetPlaybackPositionMs((t - start) * 1000)` only where that is above 0).
                         self.sound_requests.push((x.sound.clone(), a, (t - x.start).max(0.0)));
-                    }
-                } else if x.kind_type == PLAY_MOVIE {
-                    if !x.movie.is_empty() {
-                        // ".bik" appended to a name with no "." (0x007DCF20).
-                        let name = if x.movie.contains('.') {
-                            x.movie.clone()
-                        } else {
-                            format!("{}.bik", x.movie)
-                        };
-                        self.movie_requests.push(crate::ui::video::Request {
-                            name,
-                            origin: crate::ui::video::Origin::Cutscene,
-                        });
                     }
                 } else if x.text != u32::MAX && !x.vo_bank.is_empty() && !x.no_vo_in_game {
                     // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7, its nonzero byte skipping the project load, the event and the face at 0x007DC2E3) plays no voice.
@@ -3277,9 +3325,6 @@ fn skip(
     if !(asked || pressed || given) {
         return;
     }
-    if !line {
-        movies.skip_cut();
-    }
     let sought = playing.seek_marker();
     if line && let Some(dialogue) = dialogue.as_mut() {
         // The conversation's cancel-fade flag is the Skip's too (0x0068DC67; kept by a seek, 0x0068DDA3 clears it otherwise).
@@ -3295,6 +3340,9 @@ fn skip(
     music.write(crate::audio::music::MusicCommand::ReturnToMain);
     // A line's Skip with no marker left offers the replies and takes a first empty one (`Dialogue::cut_skipped`, above).
     if !line {
+        // A seek leaves a cut's movie playing: Stop and Reset do nothing in the seeking state (0x007CE8B6, 0x007CE930); only a
+        // skip to the end stops it.
+        movies.skip_cut();
         // Ended, the cut is let go as at its last frame: its sounds stop or play out by the destructor's rule (`release`).
         playing.clock.ended = true;
         info!("cutscene {} skipped to its end", playing.name);
@@ -3331,7 +3379,7 @@ fn update(
     let was_ended = playing.clock.ended;
     if playing.step(time.delta_secs()) {
         // The clock went forward to a skip marker: `ResetActions` runs on every actor and the voice state (+0xE8) is cleared
-        // (0x007E4306 not taken, 0x007E4337, 0x007E4377), cutting short a voice (its face with it: ActionSpeakLine::Stop 0x007CE660), a sound (ActionSound::Stop 0x007CD2D0) and a movie (DAOLib dev/CUTSCENES.md "When Stop and Reset run").
+        // (0x007E4306 not taken, 0x007E4337, 0x007E4377), cutting short a voice (its face with it: ActionSpeakLine::Stop 0x007CE660), and a sound (ActionSound::Stop 0x007CD2D0); a movie plays on, its Stop and Reset doing nothing while seeking (0x007CE8B6, 0x007CE930).
         hush.write(crate::audio::Hush(if playing.line.is_some() {
             crate::audio::VoiceSlot::Conversation
         } else {
@@ -3340,6 +3388,10 @@ fn update(
         sounds.write(CutsceneSound::StopAll);
         info!("cutscene {} skipped to {:.2} s", playing.name, playing.clock.t);
     }
+    // A movie that ran its length is stopped (ActionPlayMovie::Update 0x007CE85E).
+    if std::mem::take(&mut playing.movie_stopped) {
+        movies.skip_cut();
+    }
     // Its movies (APBM) go to the player, its spoken lines (ASLN) to the voices.
     for request in playing.movie_requests.drain(..) {
         info!(
@@ -3347,6 +3399,9 @@ fn update(
             playing.name, request.name, playing.clock.t
         );
         movies.push(request);
+    }
+    for path in playing.engine_sounds.drain(..) {
+        sounds.write(CutsceneSound::Engine { path });
     }
     for (path, actor, offset) in playing.sound_requests.drain(..) {
         info!("cutscene {}: sound {path} at {:.2} s", playing.name, playing.clock.t);
@@ -4332,6 +4387,48 @@ mod tests {
         playing.clock.t = SOUND_START;
         playing.start_actions(SOUND_START);
         assert_eq!(playing.sound_requests, [("fx/door".to_string(), 0, 0.0)]);
+    }
+
+    /// `ActionPlayMovie::Update` (0x007CE740): the step at the action's start starts the movie and plays the OnMovie ducking
+    /// event (0x007CE7F3); a step at its length stops it (0x007CE85E).
+    #[test]
+    fn a_cut_movie_starts_with_its_ducking_and_stops_at_its_length() {
+        /// Fixture: the movie action's start.
+        const MOVIE_START: f32 = 1.0;
+        /// Fixture: its stop.
+        const MOVIE_STOP: f32 = 3.0;
+        /// Fixture: a time before the start.
+        const BEFORE: f32 = 0.5;
+        /// Fixture: a time between start and stop.
+        const MIDDLE: f32 = 2.0;
+        /// Fixture: a time past the stop.
+        const AFTER: f32 = 4.0;
+        let actor = CutsceneActor {
+            id: 1,
+            actions: vec![CutsceneAction {
+                kind_type: PLAY_MOVIE,
+                start: MOVIE_START,
+                stop: MOVIE_STOP,
+                movie: "cin_test".into(),
+                ..default()
+            }],
+            ..default()
+        };
+        let cut = Cutscene {
+            actors: vec![actor],
+            ..default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.clock.t = MIDDLE;
+        playing.start_actions(BEFORE);
+        assert_eq!(playing.movie_requests.len(), 1);
+        assert_eq!(playing.movie_requests[0].name, "cin_test.bik");
+        assert_eq!(playing.engine_sounds, [ON_MOVIE_DUCKING]);
+        assert!(!playing.movie_stopped);
+        playing.clock.t = AFTER;
+        playing.start_actions(MIDDLE);
+        assert!(playing.movie_stopped, "stopped at its length");
+        assert_eq!(playing.movie_requests.len(), 1, "not started again");
     }
 
     #[test]
