@@ -216,6 +216,13 @@ fn sound_set_line(
     Some((set, strref as u32))
 }
 
+/// The sound-set entry `ForScript_PlaySoundSet` forces: COMBAT DEATH, 18 (`CMP dword ptr [ESP + 0x8c], 0x12` at 0x006B5774, the force byte set at 0x006B578C).
+const SOUND_SET_COMBAT_DEATH: i32 = 18;
+
+/// The creature's gender 2, a woman: the value the exe compares a gender byte with (`CMP byte ptr [ESI + 0x50], 0x2` at
+/// 0x00748A7C). That the voice's `_f` event is chosen by it (`PlaySoundSetVoice` 0x0069FE50, called at 0x006B5AC4) is not read here.
+const SOUND_SET_FEMALE_GENDER: i32 = 2;
+
 /// The group of a sound set's project whose properties `SetSoundSet` reads, and the property (0x00B10670 is the name's
 /// string; DAOLib dev/AUDIO.md, "0x006BD0E0 in full").
 const VOICE_GROUP: &str = "VO";
@@ -455,12 +462,12 @@ fn script_requests(
                 // slot's voice, as a new one always does.
                 if let Some((entity, _, _)) = found {
                     let creature_voice = crate::audio::VoiceSlot::Bark(entity);
-                    if !(force || entry == 18) && barking.iter().any(|s| s.0 == creature_voice) {
+                    if !(force || entry == SOUND_SET_COMBAT_DEATH) && barking.iter().any(|s| s.0 == creature_voice) {
                         // 0x006B57A7
                         continue;
                     }
                 }
-                let female = world.0.get(creature).and_then(|o| o.state.get("gender")).copied() == Some(2);
+                let female = world.0.get(creature).and_then(|o| o.state.get("gender")).copied() == Some(SOUND_SET_FEMALE_GENDER);
                 // The draws come before the audibility gates (0x006B58C6 takes the bag's line whatever the listener's
                 // distance), so the shuffle bag and the shared generator advance as the exe's do.
                 let Some((set, strref)) = sound_set_line(
