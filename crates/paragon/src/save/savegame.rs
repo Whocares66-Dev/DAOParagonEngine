@@ -485,10 +485,10 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         if let Some(kind) = c.appearance.kind {
             o.appearance = kind;
             // 0x0074A8FC: with the type read, the original type is the Appearance column (0x052BEA01) of the races table (table 5)
-            // at the appearance's race (+0x54), else 0 means the type itself (`SetOriginalType`, CALL 0x0074A8F7..0x0074A931). A
-            // saved original type (below) replaces it.
+            // at the appearance's +0x54, else 0 means the type itself (`SetOriginalType`, CALL 0x0074A8F7..0x0074A931). A saved original
+            // type (below) replaces it. INFERRED: the row (+0x54) is the constructor's 0 (0x0074A440), the one write to it in the stored decompiles.
             let from_race = data
-                .and_then(|d| d.m2da_int(RACES_TABLE, "Appearance", c.race, ""))
+                .and_then(|d| d.m2da_int(RACES_TABLE, "Appearance", APPEARANCE_RACE_ROW, ""))
                 .filter(|&t| t != 0);
             o.creature.original_appearance = Some(from_race.unwrap_or(kind));
         }
@@ -1212,6 +1212,9 @@ const DAY_MS: i64 = paragon_core::DAY_MS;
 /// The races table (`CRules::GetInt(5, race, 0x052BEA01)`, 0x0074A910), whose Appearance column `LoadFromStruct` derives a loaded
 /// creature's original type from.
 const RACES_TABLE: i32 = 5;
+
+/// The appearance's +0x54, the races table's row `LoadFromStruct` reads (0x0074A8FC): the value the constructor gives it (0x0074A440).
+const APPEARANCE_RACE_ROW: i32 = 0;
 
 /// What `CAppearance::SetGender` takes off the gender byte before its range test (`SUB DL, 1`, 0x00747B56).
 const GENDER_BASE: u8 = 1;
@@ -2079,9 +2082,9 @@ mod tests {
     /// ignored (the `JZ` at 0x0074A965).
     #[test]
     fn the_original_appearance_is_derived_from_the_race_when_the_save_has_none() {
-        /// Fixture: a race.
+        /// Fixture: a race the save names, which the load does not use.
         const RACE: i32 = 3;
-        /// Fixture: the races table's appearance for it.
+        /// Fixture: the races table's appearance for row `APPEARANCE_RACE_ROW`.
         const RACE_APPEARANCE: i32 = 40;
         /// Fixture: the saved appearance type.
         const TYPE: i32 = 9;
@@ -2090,7 +2093,8 @@ mod tests {
         struct Races;
         impl paragon_core::Data for Races {
             fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-                (table == RACES_TABLE && column == "Appearance" && row == RACE).then_some(RACE_APPEARANCE)
+                (table == RACES_TABLE && column == "Appearance" && row == APPEARANCE_RACE_ROW)
+                    .then_some(RACE_APPEARANCE)
             }
             fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
                 None
@@ -2117,7 +2121,6 @@ mod tests {
             world.get(id).unwrap().creature.original_appearance
         };
         assert_eq!(load(RACE, None), Some(RACE_APPEARANCE));
-        assert_eq!(load(0, None), Some(TYPE));
         assert_eq!(load(RACE, Some(0)), Some(RACE_APPEARANCE));
         assert_eq!(load(RACE, Some(SAVED_ORIGINAL)), Some(SAVED_ORIGINAL));
     }
