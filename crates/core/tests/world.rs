@@ -503,6 +503,9 @@ fn create_pool_creatures_walks_a_grown_string_map_by_bucket_then_key() {
     assert_eq!(order, ["charlie", "echo", "alpha", "bravo", "delta"]);
 }
 
+/// Fixture: the tags of the creatures made besides the world's hero.
+const TAGS: [&str; 4] = ["a", "b", "c", "d"];
+
 /// A pass over the world's objects takes them in id order, whatever order they joined in: the world keeps its objects in an
 /// ordered map (no sort per pass), because the AIMaster's time slice runs a creature's update every few frames and the passes
 /// of each update (the party, the interaction partners) were then dearer than the update's budget (`World_Update` 0x0064B010).
@@ -510,11 +513,10 @@ fn create_pool_creatures_walks_a_grown_string_map_by_bucket_then_key() {
 fn objects_are_passed_in_ascending_id_order() {
     let mut w = World::default();
     let area = w.get(w.hero()).unwrap().area;
-    for tag in ["a", "b", "c", "d"] {
+    for tag in TAGS {
         w.add(ObjectType::Creature, tag, tag, area, [0.0; 3]);
     }
     let ids = w.ids();
-    assert!(ids.windows(2).all(|p| p[0] < p[1]));
-    let walked: Vec<u32> = w.objects_ascending().map(|(id, _)| id).collect();
-    assert_eq!(walked, ids);
+    assert!(ids.is_sorted());
+    assert!(ids.len() > TAGS.len());
 }

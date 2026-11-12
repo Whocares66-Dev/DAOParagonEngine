@@ -322,10 +322,11 @@ fn with_states(world: &World, states: &[i32]) -> Vec<u32> {
     // Only a creature has a follower state (`SetFollowerState` takes a creature), and the pass over the objects is made by each
     // creature's update through the idle twitch, so the others are not asked.
     let mut found: Vec<u32> = world
-        .objects_ascending()
-        .filter(|(o, x)| *o != hero && x.kind == crate::world::ObjectType::Creature)
-        .filter(|(o, _)| states.contains(&follower_state(world, *o)))
-        .map(|(o, _)| o)
+        .objects
+        .iter()
+        .filter(|(_, x)| x.kind == crate::world::ObjectType::Creature)
+        .map(|(&o, _)| o)
+        .filter(|&o| o != hero && states.contains(&follower_state(world, o)))
         .collect();
     let pooled = &world.party_state.pooled;
     found.sort_by_key(|o| (pooled.iter().position(|p| p == o).unwrap_or(usize::MAX), *o));

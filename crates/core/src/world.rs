@@ -770,8 +770,8 @@ pub const TAG_INDEX_UNITS: usize = 64;
 
 #[derive(Debug)]
 pub struct World {
-    /// Kept in id order, so a pass over every object needs no sort ([`World::ids`], [`World::objects_ascending`]).
-    objects: std::collections::BTreeMap<u32, Object>,
+    /// Kept in id order, so a pass over every object needs no sort ([`World::ids`], and a pass reads the map itself).
+    pub(crate) objects: std::collections::BTreeMap<u32, Object>,
     /// The world database's id pools (`WorldDatabase`, DAOLib dev/SAVES.md): every object's id comes from them.
     ids: area_index::WorldIds,
     module: u32,
@@ -1948,11 +1948,6 @@ impl World {
     /// same order each run.
     pub fn ids(&self) -> Vec<u32> {
         self.objects.keys().copied().collect()
-    }
-
-    /// Every object with its id, in ascending order, with no list made (what a pass that reads only some of them takes).
-    pub fn objects_ascending(&self) -> impl Iterator<Item = (u32, &Object)> {
-        self.objects.iter().map(|(id, o)| (*id, o))
     }
 
     /// Every object's id in the order the world's pass updates them (`World_Update` 0x0064B010): the creatures the AIMaster's
