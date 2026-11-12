@@ -132,6 +132,7 @@ impl Functions<'_> {
                 && let Some(p) = o.effects.iter().position(|e| e.id == id)
             {
                 o.effects.remove(p);
+                crate::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30)
             }
         }
     }

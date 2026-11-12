@@ -2040,23 +2040,23 @@ impl Functions<'_> {
             GET_FOLLOWER_WOULD_BE_LOCATION => {
                 // #34: GetFollowerWouldBeLocation (0x00632640 to 0x00760810(..., arrival 0), DAOLib
                 // dev/PARTY.md): its slot of the walking formation about the controlled creature
-                // (follow.rs's `would_be_location`), facing as the controlled creature faces. Not
-                // done here: the free-cell cleanup, which the host's walk grid gives the follow
-                // (the script machine has no grid).
+                // (follow.rs's `would_be_location`), on free ground by the host's walk grid
+                // (`Data::free_formation_spot`: the cleanup the exe's `SlotLocation` makes, CALL 0x00632BB0 at 0x006666D5).
                 let o = m.pop_object()?;
                 let leader = controlled(self.world);
-                let spot = crate::party::follow::would_be_location(self.world, o, leader);
+                let data = self.data;
+                let ground = |spot: [f32; 3], toward: [f32; 3]| data?.free_formation_spot(spot, toward);
+                let spot = crate::party::follow::would_be_location(self.world, o, leader, Some(&ground));
+                // The location is the controlled creature's area and orientation vector (+0x254, +0x130: `MOVAPS` at 0x00666725,
+                // 0x0066672C) at the spot; where the exe answered false, the default `CScriptLocation` (0x007ABD00, 0x006666F6).
                 let l = match (self.world.get(leader), spot) {
                     (Some(l), Some(spot)) => Location {
                         area: l.area,
                         position: spot,
-                        facing: l.facing(),
-                        orientation: None,
-                    },
-                    _ => Location {
-                        area: OBJECT_INVALID,
                         ..Location::default()
-                    },
+                    }
+                    .with_vector(l.orientation),
+                    _ => Location::empty(),
                 };
                 let v = self.keep_location(l);
                 m.push(v);
@@ -3149,6 +3149,11 @@ mod tests {
         assert!(in_pool(&w, hero));
     }
 
+    /// What the test's host answers as free ground.
+    const FREE_SPOT: [f32; 3] = [9.0, 9.0, 9.0];
+    /// The controlled creature's orientation vector in the test of 0x00666650.
+    const LEADER_ORIENTATION: [f32; 3] = [0.0, 0.6, 0.8];
+
     #[test]
     fn the_follower_would_be_location() {
         let mut w = World::default();
@@ -3161,20 +3166,57 @@ mod tests {
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
         // The hero at the origin facing +y: a in slot 0, b in slot 1, behind and to each side.
         let near = |p: [f32; 3], q: [f32; 3]| (0..3).all(|i| (p[i] - q[i]).abs() < 1e-4);
-        let spot = crate::party::follow::would_be_location(&w, a, hero).unwrap();
+        let spot = crate::party::follow::would_be_location(&w, a, hero, None).unwrap();
         assert!(near(spot, [-1.5, -1.0, 0.0]), "{spot:?}");
-        let spot = crate::party::follow::would_be_location(&w, b, hero).unwrap();
+        let spot = crate::party::follow::would_be_location(&w, b, hero, None).unwrap();
         assert!(near(spot, [1.5, -1.0, 0.0]), "{spot:?}");
         // One in neither list: -1 (0x00631DE4), past the table, the leader's own place.
         let stranger = w.add(ObjectType::Creature, "s", "", area, [0.0; 3]);
-        let spot = crate::party::follow::would_be_location(&w, stranger, hero).unwrap();
+        let spot = crate::party::follow::would_be_location(&w, stranger, hero, None).unwrap();
         assert!(near(spot, [0.0, 0.0, 0.0]), "{spot:?}");
-        // The controlled creature itself: past the table, the leader's own place.
+        // The controlled creature itself: the exe answers false (0x00632640 `param_1 != param_2`).
         w.get_mut(hero).unwrap().position = [3.0, 4.0, 0.0];
+        assert_eq!(crate::party::follow::would_be_location(&w, hero, hero, None), None);
+        // The host's free ground replaces the slot's spot (the cleanup of `SlotLocation`).
+        let ground = |_: [f32; 3], _: [f32; 3]| Some(FREE_SPOT);
         assert_eq!(
-            crate::party::follow::would_be_location(&w, hero, hero),
-            Some([3.0, 4.0, 0.0])
+            crate::party::follow::would_be_location(&w, a, hero, Some(&ground)),
+            Some(FREE_SPOT)
         );
+    }
+
+    /// GetFollowerWouldBeLocation (0x00666650): the location holds the controlled creature's area and orientation vector
+    /// (+0x254, +0x130, `MOVAPS` at 0x00666725) at the slot's spot; for the controlled creature itself, whom 0x00632640 answers
+    /// false, the default location (0x007ABD00).
+    #[test]
+    fn get_follower_would_be_location_0x00666650_copies_the_controlled_creatures_orientation() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.add(ObjectType::Area, "area", "", w.module(), [0.0; 3]);
+        w.get_mut(hero).unwrap().area = area;
+        w.get_mut(hero).unwrap().orientation = LEADER_ORIENTATION;
+        let a = w.add(ObjectType::Creature, "a", "", area, [0.0; 3]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
+        let at = crate::party::follow::would_be_location(&w, a, hero, None).unwrap();
+        let Value::Engine(crate::vm::value::Engine { id, .. }) = got[0] else {
+            panic!("{got:?}")
+        };
+        let Some(crate::world::EngineData::Location(l)) = w.engine(id) else {
+            panic!("no location")
+        };
+        assert_eq!(
+            (l.area, l.position, l.orientation),
+            (area, at, Some(LEADER_ORIENTATION))
+        );
+        let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(hero)]);
+        let Value::Engine(crate::vm::value::Engine { id, .. }) = got[0] else {
+            panic!("{got:?}")
+        };
+        let Some(crate::world::EngineData::Location(l)) = w.engine(id) else {
+            panic!("no location")
+        };
+        assert_eq!(*l, Location::empty());
     }
 
     #[test]

@@ -150,7 +150,8 @@ fn distance3(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 /// `CCPlaceable::InMeleeReach` (slot 33, 0x0074D0A0): the walker's 3D distance to the placeable's centre (x, y and z of
 /// +0x120) within 1.0 (0x0074D109), or the spot no nearer to the centre than the walker is (0x0074D163: d2 not below d1), or
-/// the walker on the spot (`Vector4f::Distance` 0x004519D0 under 1e-6, 0x0074D183).
+/// the walker on the spot (`Vector4f::Distance` 0x004519D0 under 1e-6, 0x0074D183, tested at 0x0074D191). d1 and d2 are 3D
+/// (the roots of x, y and z squared, 0x0074D0DC, the fourth lane not summed).
 pub fn in_melee_reach(centre: [f32; 3], walker: [f32; 3], spot: [f32; 3]) -> bool {
     let d1 = distance3(walker, centre);
     let d2 = distance3(spot, centre);

@@ -175,8 +175,8 @@ impl Functions<'_> {
                     if self.stacks(item) {
                         let most = self.max_stack(item);
                         let size = v.clamp(0, most);
-                        // `0066a94b CMP size,[+0x5F0] / JZ`: a size equal to the item's own sets and destroys nothing
-                        // (an item at 0 asked for 0 stays); `0066a95a` then tests the clamped size, not the asked one.
+                        // `CMP size,[+0x5F0] / JZ` at 0x0066A94B: a size equal to the item's own sets and destroys nothing
+                        // (an item at 0 asked for 0 stays); 0x0066A95A then tests the clamped size, not the asked one.
                         if self.item(item).is_some_and(|i| i.stack != size) {
                             if let Some(i) = self.item_mut(item) {
                                 i.stack = size;

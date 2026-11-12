@@ -115,7 +115,7 @@ fn get_follower_slot_0x00631d90_gives_a_stranger_no_slot() {
     let stranger = creature(&mut w, area, 0, [5.0, 5.0, 0.0]);
     let leader_at = w.get(hero).unwrap().position;
     assert_eq!(slot_of(&w, stranger, hero), None);
-    assert_eq!(would_be_location(&w, stranger, hero), Some(leader_at));
+    assert_eq!(would_be_location(&w, stranger, hero, None), Some(leader_at));
     assert_eq!(
         slot_of(&w, member, hero),
         Some(0),

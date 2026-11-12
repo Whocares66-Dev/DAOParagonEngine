@@ -378,6 +378,12 @@ fn appearance_gender_race_gore_and_death_effect() {
     w.get_mut(p).unwrap().effects.push(death);
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(0)]), [I(1)]);
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(p), I(0)]), [I(0)]);
+    // A first int above 0 also needs the top effect's flag 3 (`HasTopDeathEffect(requireFlag3)` 0x0079F4A0, 0x00668B89).
+    assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(0)]);
+    let mut marks = vec![0; crate::effects::death::DEATH_RAISED_MARK + 1];
+    marks[crate::effects::death::DEATH_RAISED_MARK] = 1;
+    w.get_mut(c).unwrap().effects[0].marks = marks;
+    assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(1)]);
     w.get_mut(c).unwrap().effects[0].invalid = true;
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(0)]);
     // Revived (health from 0 to above 0, as the scripts' resurrection sets it): the death effect

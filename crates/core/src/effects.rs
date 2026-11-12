@@ -443,13 +443,18 @@ fn age_listed(functions: &mut Functions<'_>, holder: u32) {
     let Some(o) = functions.world.get_mut(holder) else {
         return;
     };
+    let listed = o.effects.len();
     o.effects.retain(|e| !e.invalid && e.duration_type != DURATION_INSTANT);
+    let dropped = o.effects.len() != listed;
     let due: Vec<i32> = o
         .effects
         .iter()
         .filter(|e| e.ends.is_some_and(|t| t <= now))
         .map(|e| e.id)
         .collect();
+    if dropped {
+        crate::creature_update::mark_effects_dirty(functions.world, holder); // the holder's slot 0x34 (0x0069EB30)
+    }
     for id in due {
         functions.remove_effect(holder, id);
     }

@@ -351,6 +351,7 @@ impl Functions<'_> {
         let (id, kind) = (e.id, e.kind);
         let Some(o) = self.world.get_mut(target) else { return };
         o.effects.push(e);
+        crate::creature_update::mark_effects_dirty(self.world, target); // the holder's slot 0x34 (0x0069EB30)
         // What follows the add for an effect the apply kept: the host's visual and pose, and the upkeep sum.
         if kept {
             self.world.effect_poses.push((target, id, true));
@@ -577,6 +578,7 @@ impl Functions<'_> {
         if let Some(o) = self.world.get_mut(holder) {
             o.effects.retain(|x| x.id != id);
         }
+        crate::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30)
         self.world.effect_poses.push((holder, id, false));
         self.upkeep_sum(holder, e.kind, None);
         remove_effect_tail(self.world, holder, &e);

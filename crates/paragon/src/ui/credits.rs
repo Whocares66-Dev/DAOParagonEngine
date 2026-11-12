@@ -133,7 +133,8 @@ pub(crate) fn message(message: &str, tree: &SharedTree) -> bool {
     let n: i32 = args.trim().parse().unwrap_or(0);
     let mut t = tree.0.lock().unwrap();
     // The entries' list (RefreshCreditEntries 0x0064D7A0) holds the base game's `dao` alone here (the app keeps no add-in records),
-    // and an `n` outside it does nothing (0x0064D09F).
+    // and an `n` outside it does nothing (0x0064D09F). The scene lookup (screen 0x3E, slot 0x60, `JZ` at 0x0064D06C) finds
+    // Paragon's credits screen always, so that skip never occurs.
     let Some((name, chargen)) = paragon_core::mode_effects::handle_message_show_credits_message(
         &[paragon_core::mode_effects::BASE_CREDITS_ENTRY],
         n,

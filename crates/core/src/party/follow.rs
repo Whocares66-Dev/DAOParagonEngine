@@ -189,12 +189,17 @@ pub fn slot_of(world: &World, follower: u32, leader: u32) -> Option<usize> {
 }
 
 /// GetFollowerWouldBeLocation's answer (0x00632640 to 0x00760810(..., arrival 0)): the walking
-/// slot about `leader` of the slot the exe counts for `o`, whoever it is (`slot_raw`); a slot past
-/// 10 is a safe place within 4 m of the leader (GetSafeLocation 0x0073E370), here the leader's own.
-pub fn would_be_location(world: &World, o: u32, leader: u32) -> Option<[f32; 3]> {
+/// slot about `leader` of the slot the exe counts for `o`, whoever it is (`slot_raw`), on free ground where the host has it
+/// (`ground`: the cleanup `SlotLocation` makes); a slot past 10 is a safe place within 4 m of the leader (GetSafeLocation
+/// 0x0073E370), here the leader's own. None for the leader itself: the exe answers false for `param_1 == param_2` (0x00632640's
+/// `param_1 != param_2` test, `CCParty::GetFollowerFormationPositionForControlled` 0x006325A0 passing the controlled creature).
+pub fn would_be_location(world: &World, o: u32, leader: u32, ground: Option<Ground>) -> Option<[f32; 3]> {
+    if o == leader {
+        return None;
+    }
     let slot = slot_raw(world, o, leader);
     match usize::try_from(slot) {
-        Ok(slot) if slot < SLOTS => would_be(world, leader, slot, false, None),
+        Ok(slot) if slot < SLOTS => would_be(world, leader, slot, false, ground),
         _ => world.get(leader).map(|l| l.position),
     }
 }

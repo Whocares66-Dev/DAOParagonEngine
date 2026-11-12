@@ -4,7 +4,7 @@ use super::{
     DURATION_DEATH, DURATION_INNATE, EFFECT, EffectData, TYPE_AOE, TYPE_DAMAGE, TYPE_DEATH, TYPE_DECREASE_PROPERTY,
     TYPE_IMPACT, TYPE_MODIFY_PROPERTY, TYPE_VISUAL_EFFECT, creator_of, effects_flags, put,
 };
-use super::{DURATION_PERMANENT, DURATION_TEMPORARY};
+use super::{DURATION_PERMANENT, DURATION_TEMPORARY, has_top_death_effect};
 use crate::vm::commands::{
     APPLY_EFFECT_MODIFY_PROPERTY, APPLY_EFFECT_VISUAL_EFFECT, EFFECT as EFFECT_COMMAND, EFFECT_AREA_OF_EFFECT,
     EFFECT_DAMAGE, EFFECT_IMPACT, EFFECT_MODIFY_PROPERTY, EFFECT_MODIFY_PROPERTY_HOSTILE,
@@ -458,19 +458,16 @@ impl Functions<'_> {
                 m.push(Value::Array(0x53, handles));
             }
             HAS_DEATH_EFFECT => {
-                // HasDeathEffect (0x00668A20, case 0x00668B85; DAOLib
-                // dev/script_commands/stats.md): a creature holding a death effect (duration type
-                // 6) still valid; dead by health alone, or anything not a creature, FALSE.
-                // bCheckForDeathEvent's further test (an entry of the effect's second data array,
-                // which nothing read sets) is not made.
+                // HasDeathEffect (0x00668A20, case 0x00668B85; DAOLib dev/script_commands/stats.md): the creature's top
+                // effect a valid death-duration one (`HasTopDeathEffect` 0x0079F4A0, called at 0x00668B90 on the holder,
+                // `ADD ECX,0x70`), and with the first int above 0 (`SETG`, 0x00668B89) its flag 3 set too; dead by health alone,
+                // or anything not a creature, FALSE.
                 let object = m.pop_object()?;
-                m.pop_int()?;
-                let dying = self.world.get(object).is_some_and(|o| {
-                    o.kind == ObjectType::Creature
-                        && o.effects
-                            .iter()
-                            .any(|e| e.duration_type == DURATION_DEATH && !e.invalid)
-                });
+                let require_flag3 = m.pop_int()? > 0;
+                let dying = self
+                    .world
+                    .get(object)
+                    .is_some_and(|o| o.kind == ObjectType::Creature && has_top_death_effect(o, require_flag3));
                 m.push(Value::Int(dying.into()));
             }
             GET_EFFECTS_FLAGS => {

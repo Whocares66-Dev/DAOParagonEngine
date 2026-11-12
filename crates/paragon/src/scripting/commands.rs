@@ -1897,6 +1897,11 @@ pub(crate) fn carry_out(
                         {
                             Some(spot) => Vec3::from_array(spot),
                             None => {
+                                // GetSafeLocation answered other than 1 (`JNZ` 0x007A42A4 to 0x007A436C): the movement path is cleared
+                                // (`MovementPath::Clear` 0x00A62F30 on `Movement`, no stop requested) and the sub-action answers -1.
+                                if command.kind == JUMP_TO_LOCATION {
+                                    walker.stop_movement(false);
+                                }
                                 world.0.complete(object.0, FAILED);
                                 continue;
                             }
@@ -1906,7 +1911,9 @@ pub(crate) fn carry_out(
                 };
                 // The safe spot found (GetSafeLocation answered 1: 0x007A3F40 in JumpToObject 0x007A3C80, 0x007A42A1 in JumpToLocation
                 // 0x007A4100), the creature's sync effects end before it is placed (`EffectsHolder::RemoveSyncEffects` 0x007A0DC0, called at
-                // 0x007A3F48 and 0x007A42AD on its holder +0x70).
+                // 0x007A3F48 and 0x007A42AD on its holder +0x70). `SyncAlign::SetRate(0)` and `StopPartnerRate` follow (CALLs 0x007C1690 at
+                // 0x007A42C0 and 0x007C1EA0 at 0x007A42C7); no creature holds a sync-align record in the world (combat/decay.rs), so
+                // there is no rate to stop.
                 with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
                     f.remove_sync_effects(object.0);
                 });

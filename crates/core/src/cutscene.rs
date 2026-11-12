@@ -165,7 +165,7 @@ const SUBSTEP_RATE: f64 = 30.0;
 const SUBSTEP_ROUND: f64 = 0.5; // 0x00AE70F8
 
 /// `ActionHeadtracking::WantsSubsteps` (0x007CD310): false only where the player's byte +0x118 is set and +0x11E is clear
-/// (`CMP` at 0x007CD319 and 0x007CD322); the other actions' base answer (0x005C5E80) is false. Both bytes are written by the
+/// (`CMP` at 0x007CD319, the +0x11E test's `JNZ` at 0x007CD329); the other actions' base answer (0x005C5E80) is false. Both bytes are written by the
 /// player's constructors alone (0x007E2844, 0x007E285E; DAOLib dev/CUTSCENES.md), so a head tracking always wants them.
 pub fn wants_substeps(player_118: bool, player_11e: bool) -> bool {
     !(player_118 && !player_11e)

@@ -51,6 +51,27 @@ pub fn summon_effect_object(effects: &[EffectData]) -> u32 {
     }
 }
 
+/// The creature's `SummonedCreatureID` attribute (+0x614), as `CCCreature::RefreshPoolMemberState` 0x006BBCB0 sets it: with exactly
+/// one effect of type [`SUMMON_LINK`] whose first object is the creature itself (0x006BBE74, `JNZ` 0x006BBE7C not taken), that
+/// effect's second object (`GetObject(1)`, CALL 0x006BBEA2); else none, the attribute's -1 (`PUSH -1` at 0x006BBED1), whether the
+/// effect names another creature (0x006BBEAF) or there is not exactly one (0x006BBEB3).
+pub fn summoned_creature_id(effects: &[EffectData], creature: u32) -> Option<u32> {
+    let mut links = effects.iter().filter(|e| e.kind == SUMMON_LINK);
+    match (links.next(), links.next()) {
+        (Some(only), None)
+            if only
+                .objects
+                .first()
+                .copied()
+                .unwrap_or(crate::vm::value::OBJECT_INVALID)
+                == creature =>
+        {
+            Some(only.objects.get(1).copied().unwrap_or(crate::vm::value::OBJECT_INVALID))
+        }
+        _ => None,
+    }
+}
+
 /// The creature's `IsSummonedCreature` attribute (+0x604), as `CCCreature::RefreshPoolMemberState` 0x006BBCB0 sets it for a
 /// creature in the party pool: exactly one effect of type [`SUMMON_LINK`] (0x006BBDF8 pushes the matcher, 0x006BBE5B counts one)
 /// whose first object is not the creature itself (0x006BBE89); else 0.

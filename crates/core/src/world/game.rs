@@ -181,6 +181,12 @@ pub trait Data {
     fn ground_height(&self, _at: [f32; 3]) -> Option<f32> {
         None
     }
+    /// The free ground a formation spot is moved to (`SlotLocation`'s cleanup, which GetFollowerWouldBeLocation's
+    /// `GetFollowerWouldBeLocation` 0x00632640 reaches through `PartyFollow::WouldBeLocation` 0x00760810): the host's walk grid's
+    /// ([`crate::Ground`]); None where it has none or nothing is free, and the spot stays as it is.
+    fn free_formation_spot(&self, _spot: [f32; 3], _toward: [f32; 3]) -> Option<[f32; 3]> {
+        None
+    }
     /// Whether a creature's capsule at `feet` overlaps a shape of the area's collision under the snap's mask (0x006B1600,
     /// `OverlapCapsule` 0x0082EC20; see `placement.rs`): vertical, of `radius`, a cylinder `height` long, its centre `above`
     /// the feet. None where the host has no collision.

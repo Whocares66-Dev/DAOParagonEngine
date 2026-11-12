@@ -338,6 +338,10 @@ impl paragon_core::Data for InstallData<'_> {
         crate::movement::ground::current().map(|g| g.height(at))
     }
 
+    fn free_formation_spot(&self, spot: [f32; 3], toward: [f32; 3]) -> Option<[f32; 3]> {
+        crate::movement::walk::current().and_then(|grid| crate::movement::follow::free_toward(&grid, spot, toward))
+    }
+
     fn safe_location(
         &self,
         at: [f32; 3],

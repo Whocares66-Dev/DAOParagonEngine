@@ -134,10 +134,10 @@ pub struct Flying {
 /// Gravity as the double `ComputeLaunchAngle` multiplies the mass by (0xC0239EB860000000 at 0x00B23A80, -9.81 as a float
 /// widened).
 const LAUNCH_GRAVITY: f64 = -9.810_000_419_616_7;
-/// The factor to degrees `ComputeLaunchAngle` ends with (the double 0x404CA5DDA0000000 at 0x00AF0E50: the float 57.295826,
+/// The factor to degrees `ComputeLaunchAngle` ends with (the FMUL at 0x007E7EAB by the double 0x404CA5DDA0000000 at 0x00AF0E50: the float 57.295826,
 /// not exactly 180/pi).
 const LAUNCH_DEGREES: f64 = 57.29582595825195;
-/// The horizontal distance at or under which `ComputeLaunchAngle` gives up on an arc (the float 0x358637BD at 0x00B23A64).
+/// The horizontal distance at or under which `ComputeLaunchAngle` gives up on an arc, tested before the discriminant (0x007E7D9A; the float 0x358637BD at 0x00B23A64).
 const LAUNCH_MIN_HORIZONTAL: f32 = 1e-6;
 
 /// The launch angle of a ballistic shot, in degrees (`CProjectile::ComputeLaunchAngle`, 0x007E7CF0; DAOLib dev/EFFECTS.md,
@@ -152,6 +152,7 @@ pub fn launch_angle(speed: f32, mass: f32, x: f32, y: f32, wide: bool) -> Option
     if x <= LAUNCH_MIN_HORIZONTAL {
         return Some((f64::from(x) * LAUNCH_DEGREES) as f32);
     }
+    // No guard for a mass of 0: the divides by g x below are the float unit's (0x007E7E31).
     let g = (f64::from(mass) * LAUNCH_GRAVITY) as f32;
     let v2 = speed * speed;
     // The rise is doubled by `FADD ST0, ST0` (0x007E7DE5).

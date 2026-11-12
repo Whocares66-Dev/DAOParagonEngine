@@ -436,7 +436,7 @@ impl Host for Functions<'_> {
             // (`CMP argc,3 / JL` at 0x0066A2FC).
             GET_REMAINING_COOLDOWN if args < 3 => Some(Value::String(Arc::from(""))),
             // SETWORLDMAPLOCATIONSTATUS 0x0066DC90 (COMMAND_SETWORLDMAPLOCATIONSTATUS 753): the suppress-flash flag for more
-            // than 2 arguments alone, else FALSE (`0066dcd2 CMP argc,2 / JLE`).
+            // than 2 arguments alone, else FALSE (`CMP argc,2 / JLE` at 0x0066DCD2).
             SET_WORLD_MAP_LOCATION_STATUS if args <= 2 => Some(Value::Int(0)),
             // ADDCOMMAND 0x0066E0E0 (COMMAND_ADDCOMMAND 533): the behaviour for more than 4 arguments alone, else -1
             // (`0066e165 CMP argc,4 / JLE`).

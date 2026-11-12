@@ -415,7 +415,7 @@ pub fn jump_point_of_placeable(
 
 /// `CCPlaceable::UpdateAILevel` (slot 0x154, 0x0074D840) run for a placeable, from `CCObject::SetLocation` (0x00697042): the level
 /// [`chosen_ai_level`] gives (the placeable active, alive and in the controlled creature's area: the player must exist,
-/// 0x0074D87E) goes to `ForScript_SetAILevel` (the CALL at 0x0074D8AE), which honours the lock (+0x2B4). A placeable holds level 0
+/// 0x0074D87E) goes to `ForScript_SetAILevel` (0x0064B480, `CALL` at 0x0074D8AE), which honours the lock (+0x2B4). A placeable holds level 0
 /// from its making (`CCPlaceable::InitFields`, `SetAILevel(this, 0)` at 0x0074EF7A). Not a placeable: nothing.
 pub fn update_ai_level(world: &mut crate::world::World, o: u32) {
     let Some(p) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
@@ -434,7 +434,7 @@ pub fn update_ai_level(world: &mut crate::world::World, o: u32) {
 const INITIAL_AI_LEVEL: i32 = 0;
 
 /// The level [`update_ai_level`] chooses: a placeable that exists (`GetPlaceableById` of its own id gives itself) and is active
-/// (`active`: the +0x70 subobject's slot 0x6C, `CCObject::IsActive` 0x00699FA0, vtable 0x00B1BF5C) is at level 0, or 1 if it is alive
+/// (`active`: the +0x70 subobject's slot 0x6C, `CALL EDX` at 0x0074D868, `CCObject::IsActive` 0x00699FA0, vtable 0x00B1BF5C) is at level 0, or 1 if it is alive
 /// (`ForScript_IsDead` 0) and in the area the controlled creature is in (+0x254 against `GetControlledCreatureAreaId`); any
 /// other is -1 (`ForScript_SetAILevel` takes it).
 pub fn chosen_ai_level(active: bool, dead: bool, in_controlled_area: bool) -> i32 {
