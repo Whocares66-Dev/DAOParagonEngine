@@ -507,6 +507,27 @@ def cmd_claim(a):
             q[f] = {"tag": a.tag, "run": "claim", "at": q.get(f, {}).get("at", now)}
         queue_save(q)
     print("%s: claimed %d functions" % (a.tag, len(fns)))
+    # No run hands a claimed function out now, so its open differences in any sweep are the claimer's too until it
+    # releases: they're printed so they are seen, not left behind the claim (the overseer, 2026-11-11).
+    for run, ids in claimed_differences(fns):
+        print("  open in %s, now yours: %s" % (os.path.basename(run), " ".join(ids)))
+
+
+def claimed_differences(fns):
+    """(run, [difference id]) for each run with differences of these functions not yet ported (claimed or open)."""
+    out = []
+    for run in cr.extras.run_dirs():
+        try:
+            nodes = load_state(run)["nodes"]
+        except (OSError, ValueError, KeyError):
+            continue
+        if not any(f in nodes for f in fns):
+            continue
+        _, st = states(run)
+        ids = sorted(i for i, (s, _) in st.items() if i.split("#")[0] in fns and s in ("open", "claimed"))
+        if ids:
+            out.append((run, ids))
+    return out
 
 
 def add_commands(sp):

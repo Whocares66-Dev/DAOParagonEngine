@@ -104,14 +104,28 @@ class Claim(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.queue = os.path.join(self.tmp.name, "queue.json")
-        p = mock.patch.object(pipeline, "QUEUE", self.queue)
-        p.start()
-        self.addCleanup(p.stop)
+        self.run = os.path.join(self.tmp.name, "chain-1")
+        os.makedirs(self.run)
+        with open(os.path.join(self.run, "state.json"), "w", encoding="utf-8") as f:
+            json.dump({"nodes": {FN: {}}}, f)
+        diffs = {FN + "#1": ("open", ""), FN + "#2": ("ported", ""), OTHER + "#1": ("open", "")}
+        for p in (mock.patch.object(pipeline, "QUEUE", self.queue),
+                  mock.patch.object(pipeline.cr.extras, "run_dirs", lambda: [self.run]),
+                  mock.patch.object(pipeline, "states", lambda run: (None, diffs))):
+            p.start()
+            self.addCleanup(p.stop)
         pipeline.queue_save({OTHER: {"tag": "b", "run": "run-1", "at": 1}})
 
     def claim(self, tag, *fns):
-        with contextlib.redirect_stdout(io.StringIO()):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
             pipeline.cmd_claim(argparse.Namespace(tag=tag, fn=list(fns)))
+        return out.getvalue()
+
+    def test_a_claimed_functions_open_differences_are_printed_as_the_claimers(self):
+        out = self.claim("a", FN)
+        self.assertIn("open in chain-1, now yours: %s#1" % FN, out)
+        self.assertNotIn("#2", out)
 
     def test_free_functions_are_taken_for_the_tag(self):
         self.claim("a", "0x500000")
