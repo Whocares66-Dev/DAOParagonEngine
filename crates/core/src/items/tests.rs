@@ -2807,7 +2807,17 @@ fn for_script_remove_item_0x00762100_takes_a_held_item_from_its_backpack_and_tel
     assert_ne!(holder, OBJECT_INVALID);
     assert!(!w.get(w.pack_of(c)).unwrap().inventory.contains(&item));
     assert_eq!(w.get(item).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
-    assert_eq!(removed_events_of(&mut w, item), 1);
+    // The holder's Remove tells its owner: for the party's shared pack that is the party, then the controlled creature
+    // (`OnItemRemoved` 0x00631470 -> 0x00763390, 0x00763100), one event each.
+    let want = w.inventory_recipients(c);
+    let told: Vec<u32> = w
+        .take_due_for_test()
+        .into_iter()
+        .filter(|(_, e)| e.kind == EVENT_INVENTORY_REMOVED && e.objects.first() == Some(&item))
+        .map(|(to, _)| to)
+        .collect();
+    assert!(!told.is_empty());
+    assert_eq!(told, want);
 }
 
 /// `ForScript_RemoveItem` (0x00762100): a worn item's location is the equipment, whose Remove takes it out of its slot
