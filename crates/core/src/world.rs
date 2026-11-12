@@ -1384,6 +1384,11 @@ pub struct World {
     /// `CCCreature::RemoveFromArea` 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the host drops the walker's path
     /// and its search, as the exe's zeroed record is, the controller's state left to the path's end.
     pub path_clears: Vec<u32>,
+    /// The uses that ended other than in success since the host last looked (`Commands::UseAbilityEnd` 0x00746BA0, past its
+    /// status test at 0x00746BE6): the creature and the ability (the command's int 0). The host takes the ability's conjure
+    /// visual off the creature (`RemoveMatchingEffects` by the ability and its `ConjureVFX`, 0x00746C29), which the world
+    /// cannot name without the ability's row; a use that ends in success keeps it to the end of its own time.
+    pub failed_uses: Vec<(u32, i32)>,
     /// The ends whose COMMAND_COMPLETE the exe runs at once, inside the end, before the creature's records are reset
     /// (`World::end_command`): each waits here for the event's delivery (`World::finish_end`).
     pub(crate) held_ends: Vec<(u32, crate::commands::CommandData)>,
@@ -1569,6 +1574,7 @@ impl Default for World {
             commands_ended: Vec::new(),
             walk_drops: Vec::new(),
             path_clears: Vec::new(),
+            failed_uses: Vec::new(),
             held_ends: Vec::new(),
             twitch_resets: Vec::new(),
             look_at_asked: Vec::new(),
@@ -1816,7 +1822,12 @@ impl World {
             return;
         }
         let place = std::array::from_fn(float);
-        crate::vm::functions::Functions::new(self).set_location(mover, area, place, None);
+        crate::vm::functions::Functions::new(self).class_set_location(
+            mover,
+            area,
+            place,
+            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+        );
     }
 
     /// Keeps `ClientAIMaster`'s id list (app+0xC4) as the scene's state asks: an object shown, or hidden and not yet faded out,

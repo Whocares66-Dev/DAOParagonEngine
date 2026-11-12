@@ -50,14 +50,14 @@ pub fn facing_direction(degrees: f32) -> [f32; 2] {
     [-turn.sin(), turn.cos()]
 }
 
-/// What a detected-trap check of a placeable does to the walk grid's count: made when the trap is detected and the grid has none
-/// (and it has not sprung), lifted when it is undetected and the grid has a count or a spring on record
+/// What a detected-trap check of a placeable does to the walk grid's count: made when the trap is detected and the grid has not
+/// applied the flag, lifted when it is undetected and the grid has (`ForScript_SetTrapDetected` acts on a change alone, 0x0074FBDC)
 /// (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 -> 0x0074E5E0 / 0x0074E640 -> `StampPlaceablePatch` 0x00A46E60;
 /// SETTRAPDETECTED 0x0065A740 calls it with force 0). A grid read again has none, so a detected trap is counted anew: slot 86
 /// (`CCPlaceable::RestoreState` 0x007500D0, `ForScript_SetTrapDetected(+0x5EC, 1)`) re-applies the flag with force 1: it runs on each
 /// object made from a template (`CreateObjectFromTemplate` 0x0068631A, `LoadCreatureFromTemplate` 0x0069D87B) and on every object of
 /// each area as the areas are restored (`CCArea::RestoreStateOnObjects` 0x0067C0D0, slot 0x158 at 0x0067C120, from
-/// `CSAreaList::RestoreStateOnAreas` 0x006FA660 by `CCModule::OnGameLoaded` and the load's area swap 0x006C8DBB). A sprung trap stays off until undetected. Only a placeable with an appearance (above 0) is counted.
+/// `CSAreaList::RestoreStateOnAreas` 0x006FA660 by `CCModule::OnGameLoaded` and the load's area swap 0x006C8DBB). Only a placeable with an appearance (above 0) is counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrapStep {
     Count,
@@ -65,11 +65,11 @@ pub enum TrapStep {
     Nothing,
 }
 
-/// The step for a placeable: its `trap_detected` state, whether the grid counts it, whether it sprung, its appearance.
-pub fn trap_step(detected: bool, counted: bool, sprung: bool, appearance: i32) -> TrapStep {
-    if detected && !counted && !sprung && appearance > 0 {
+/// The step for a placeable: its `trap_detected` state, whether the grid has applied it, its appearance.
+pub fn trap_step(detected: bool, applied: bool, appearance: i32) -> TrapStep {
+    if detected && !applied && appearance > 0 {
         TrapStep::Count
-    } else if !detected && (counted || sprung) {
+    } else if !detected && applied {
         TrapStep::Lift
     } else {
         TrapStep::Nothing
@@ -98,25 +98,49 @@ pub fn no_patch_radius(personal_space: f32) -> f32 {
 /// `CacheBodyBagAppearanceType` 0x0074CB30).
 pub const BODY_BAG_APPEARANCE: &str = "body_bag_appearance";
 
+/// The appearance row's word the cache keeps (`MOV AX, word ptr [ECX + 0x58]` then the 16-bit store at 0x0074CB5B).
+const APPEARANCE_WORD: i32 = 0xFFFF;
+
 /// `CCPlaceable::CacheBodyBagAppearanceType` (0x0074CB30): the first time it is asked (the cache, +0x668, at 0), the appearance row of
-/// the creature the bag holds (the creature by the id at +0x664, `GetCreatureById`; its +0x7B0 appearance row's +0x58) is kept; a
-/// creature already gone from the world is 0, which is kept too (0x0074CB5E to 0x0074CB67). Asked again, it keeps what it has
-/// unless that is 0.
-pub fn cache_body_bag_appearance_type(world: &mut crate::World, bag: u32) {
+/// a creature is kept, its word (+0x58 of its +0x7B0 record, 0x0074CB5B): the one the asker passes (the decay step's
+/// `GetBodyBagModelName(bag, creature)`, 0x00752764), else the one the bag holds (+0x664, `GetCreatureById`, 0x0074CB43); none
+/// gives 0, which is kept too (0x0074CB5E to 0x0074CB67). Asked again, it keeps what it has unless that is 0. One cache for the
+/// model's name (`GetBodyBagModelName` 0x0074CB80) and the use radius (`GetBodyBagPersonalSpace` 0x0074CC30).
+pub fn cache_body_bag_appearance_type(world: &mut crate::World, bag: u32, creature: Option<u32>) {
     let Some(b) = world.get(bag) else { return };
     if b.state.get(BODY_BAG_APPEARANCE).copied().unwrap_or(0) != 0 {
         return;
     }
-    let appearance = b
-        .state
-        .get("body_bag_of")
-        .and_then(|&id| world.get(id as u32))
+    let appearance = creature
+        .or_else(|| b.state.get("body_bag_of").map(|&id| id as u32))
+        .and_then(|id| world.get(id))
         .filter(|c| c.kind == crate::ObjectType::Creature)
-        .map_or(0, |c| c.appearance);
+        .map_or(0, |c| c.appearance & APPEARANCE_WORD);
     if let Some(b) = world.get_mut(bag) {
         b.state.insert(BODY_BAG_APPEARANCE, appearance);
     }
 }
+
+/// `CCPlaceable::GetBodyBagModelName` (0x0074CB80): the cache asked with `creature` ([`cache_body_bag_appearance_type`]), then
+/// apr_base's `CorpseModel` of that row (column hash 0xCE39BFCD), or `PLC_BonePile_01_0` where it is empty or there is none.
+pub fn get_body_bag_model_name(
+    world: &mut crate::World,
+    data: Option<&dyn crate::world::game::Data>,
+    bag: u32,
+    creature: Option<u32>,
+) -> String {
+    cache_body_bag_appearance_type(world, bag, creature);
+    let appearance = world
+        .get(bag)
+        .and_then(|b| b.state.get(BODY_BAG_APPEARANCE).copied())
+        .unwrap_or(0);
+    data.and_then(|d| d.m2da_string(crate::tables::TABLE_APPEARANCE, "CorpseModel", appearance, ""))
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| BONE_PILE_MODEL.to_owned())
+}
+
+/// The model a body bag takes where its creature's appearance names none (`GetBodyBagModelName` 0x0074CB80).
+pub const BONE_PILE_MODEL: &str = "PLC_BonePile_01_0";
 
 /// The slack `MeleeRingSpot` (0x0074F240) adds to a body bag's circle (`s_useSpotExtraRadius`, 0x00C0CBC4, 5.0 in the image).
 const USE_SPOT_EXTRA_RADIUS: f32 = 5.0;
@@ -240,13 +264,11 @@ mod tests {
 
     #[test]
     fn a_detected_trap_is_counted_once_and_lifted_when_undetected() {
-        assert_eq!(trap_step(true, false, false, 90), TrapStep::Count);
-        assert_eq!(trap_step(true, true, false, 90), TrapStep::Nothing);
-        assert_eq!(trap_step(true, false, true, 90), TrapStep::Nothing);
-        assert_eq!(trap_step(true, false, false, 0), TrapStep::Nothing);
-        assert_eq!(trap_step(false, true, false, 90), TrapStep::Lift);
-        assert_eq!(trap_step(false, false, true, 90), TrapStep::Lift);
-        assert_eq!(trap_step(false, false, false, 90), TrapStep::Nothing);
+        assert_eq!(trap_step(true, false, 90), TrapStep::Count);
+        assert_eq!(trap_step(true, true, 90), TrapStep::Nothing);
+        assert_eq!(trap_step(true, false, 0), TrapStep::Nothing);
+        assert_eq!(trap_step(false, true, 90), TrapStep::Lift);
+        assert_eq!(trap_step(false, false, 90), TrapStep::Nothing);
     }
 
     #[test]

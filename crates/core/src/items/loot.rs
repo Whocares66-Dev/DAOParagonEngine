@@ -11,7 +11,7 @@
 //! INVENTORY_ADDED handler sends EVENT_TYPE_CAMPAIGN_ITEM_ACQUIRED to the module by itself, nothing here
 //! does). A body bag's fill (0x006B9620) is the same move without them, the events queued.
 
-use crate::items::{DELIVER_NOW, NO_ALERT, TABLE_APPEARANCE};
+use crate::items::{DELIVER_NOW, NO_ALERT};
 use crate::vm::functions::Functions;
 use crate::world::ObjectType;
 
@@ -34,7 +34,7 @@ const COPPER_ITEM: &str = "gen_im_copper";
 /// !bCanAddItems), what makes its emptying end its use (0x0074E710).
 pub(crate) const CANNOT_ADD: &str = "cannot_add_items";
 /// A placeable's state: destroyed when emptied (the exe's +0x614; who sets it was not found, so none does).
-const DESTROY_WHEN_EMPTY: &str = "destroy_when_empty";
+pub(crate) const DESTROY_WHEN_EMPTY: &str = "destroy_when_empty";
 /// The model of a coin bag, whose emptying destroys it (string 0x00B1BD68). The world keeps no placeable's
 /// model (`strings["model"]` is for the host to fill); a body bag's is its corpse model, read from the
 /// appearance the decay step kept on it.
@@ -204,7 +204,7 @@ impl Functions<'_> {
     /// interactive, for a coin bag its link to the bag (+0x790) set to -1, then, where 0x006A3AD0 allows its decay,
     /// `SetDecayDelay(0)`, 0x0069F360: COMBAT.md); a coin
     /// bag (by its model's name) and a placeable with +0x614 are destroyed. An ordinary body bag stays.
-    pub(super) fn emptied(&mut self, container: u32) {
+    pub(crate) fn emptied(&mut self, container: u32) {
         let Some(o) = self.world.get(container).filter(|o| o.kind == ObjectType::Placeable) else {
             return;
         };
@@ -217,16 +217,15 @@ impl Functions<'_> {
             crate::combat::remove_innate_type_2_effects(self, container);
             return;
         }
-        // The bag's model: one a host filled, else a body bag's corpse model (apr_base CorpseModel of the
-        // appearance kept on it by the decay step, 0x0074CB80), which is what the engine's SetModel (0x00752600) gave it.
-        let model = o.strings.get("model").cloned().or_else(|| {
-            let appearance = *o.state.get("corpse_appearance").filter(|&&a| a != 0)?;
-            self.data?.m2da_string(TABLE_APPEARANCE, "CorpseModel", appearance, "")
-        });
-        // The model's name is tested only inside the +0x664 != -1 branch (0x0074E77C): a placeable with no linked creature is never
-        // a coin bag here.
+        // The model's name is asked only inside the +0x664 != -1 branch (0x0074E77C), with the creature by that id
+        // (`GetBodyBagModelName` 0x0074CB80, CALL 0x0074E7A5, which caches its appearance): a placeable with no linked creature is never a coin
+        // bag here.
         let creature = o.state.get("body_bag_of").map(|&c| c as u32);
-        let coin_bag = creature.is_some() && model.is_some_and(|m| m.eq_ignore_ascii_case(COIN_BAG_MODEL));
+        let coin_bag = creature.is_some_and(|c| {
+            let model = crate::doors::get_body_bag_model_name(self.world, self.data, container, Some(c));
+            model.eq_ignore_ascii_case(COIN_BAG_MODEL)
+        });
+        let Some(o) = self.world.get(container) else { return };
         let destroy = coin_bag || o.state.get(DESTROY_WHEN_EMPTY).copied().unwrap_or(0) != 0;
         if let Some(o) = self.world.get_mut(container) {
             o.state.insert("interactive", 0);
@@ -736,7 +735,9 @@ mod tests {
         let c = s.world.get_mut(linked).unwrap();
         c.state.insert(CANNOT_ADD, 1);
         c.state.insert("body_bag_of", corpse as i32);
-        c.strings.insert("model", COIN_BAG_MODEL.to_owned());
+        // The name tested is the bag's corpse model (`GetBodyBagModelName` 0x0074CB80, CALL 0x0074E7A5), the test data's
+        // coin bag for this appearance, not a model of its own.
+        c.state.insert(crate::doors::BODY_BAG_APPEARANCE, 77);
         s.give(linked, "arrows", 3);
         s.with(|f| acquire_all_items(f, hero, linked));
         assert!(s.world.get(linked).is_none());
@@ -756,7 +757,7 @@ mod tests {
         let bag = s.world.add(ObjectType::Placeable, "bag", "bag", module, [0.0; 3]);
         let o = s.world.get_mut(bag).unwrap();
         o.state.insert("body_bag_of", corpse as i32);
-        o.state.insert("corpse_appearance", 77);
+        o.state.insert(crate::doors::BODY_BAG_APPEARANCE, 77);
         o.state.insert(CANNOT_ADD, 1);
         s.give(bag, "arrows", 3);
         s.with(|f| acquire_all_items(f, hero, bag));
@@ -765,7 +766,7 @@ mod tests {
         let other = s.world.add(ObjectType::Placeable, "bag2", "bag2", module, [0.0; 3]);
         let o = s.world.get_mut(other).unwrap();
         o.state.insert("body_bag_of", corpse as i32);
-        o.state.insert("corpse_appearance", 5);
+        o.state.insert(crate::doors::BODY_BAG_APPEARANCE, 5);
         o.state.insert(CANNOT_ADD, 1);
         s.give(other, "arrows", 3);
         s.with(|f| acquire_all_items(f, hero, other));

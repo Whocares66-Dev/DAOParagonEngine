@@ -1,6 +1,7 @@
 //! Tests of commands: their script functions, the queue, locations and facing, and PlayAnimation's steps.
 
 use super::animation::{AnimationStep, PlayingAnimation, TABLE_ANIMATIONS};
+use super::functions::{SET_LOCATION_MODE_MOVE, SET_LOCATION_MODE_READD};
 use super::queue::{TABLE_COMMANDS, move_blocked_by_hold_position, queue_player_command};
 use super::*;
 use crate::combat::tests::call;
@@ -557,7 +558,8 @@ fn set_location_0x00696f90_applies_the_creatures_and_its_items_effects_again_in_
 }
 
 /// `CCObject::SetLocation` (0x00696F90) puts the object back at the end of its team's list (`CCArea::AddObjectToTeam`, CALL
-/// 0x0069703B) for a team other than -1, in the area it is in as well as another.
+/// 0x0069703B) for a team other than -1, in the area it is in as well as another. The script's SetLocation within the area
+/// does not reach it (0x0065B41F).
 #[test]
 fn set_location_0x00696f90_joins_the_team_again_at_the_back() {
     /// Fixture: a team id.
@@ -576,12 +578,56 @@ fn set_location_0x00696f90_joins_the_team_again_at_the_back() {
     }
     w.get_mut(loner).unwrap().state.insert("team", -1);
     Functions::new(&mut w).set_location(first, here, [1.0, 1.0, 0.0], None);
+    assert_eq!(
+        w.get(first).unwrap().state["team_seq"],
+        FIXTURE_JOINS[0],
+        "the script's move within the area"
+    );
+    Functions::new(&mut w).class_set_location(first, here, [1.0, 1.0, 0.0], SET_LOCATION_MODE_MOVE);
     assert!(w.get(first).unwrap().state["team_seq"] > w.get(second).unwrap().state["team_seq"]);
-    Functions::new(&mut w).set_location(loner, here, [1.0, 1.0, 0.0], None);
+    Functions::new(&mut w).class_set_location(loner, here, [1.0, 1.0, 0.0], SET_LOCATION_MODE_MOVE);
     assert!(
         !w.get(loner).unwrap().state.contains_key("team_seq"),
         "team -1 is no team"
     );
+}
+
+/// `CCObject::SetLocation` (0x00696F90) and `CCCreature::SetLocation` (0x006B6BC0) reached in the area the creature is in:
+/// it is not taken out (0x00696FB0), but its effects are applied again (CALL 0x00697057) and its items' made active (CALL
+/// 0x006B6DEC), and its ring placed again (0x006B6DE3). Mode 1 takes it out and puts it back (0x00696FB0): the controlled
+/// creature leaves (EXIT) and is added with AddObject's flag 0, which queues no ENTER (0x0068C061). With no area given only
+/// the removal is done (0x00696FC3): the position is not set.
+#[test]
+fn class_set_location_0x00696f90_applies_effects_whenever_an_area_is_given() {
+    use crate::effects::TYPE_VISUAL_EFFECT;
+    use crate::vm::events::{ENTER, EXIT};
+    let mut w = World::default();
+    let c = w.hero();
+    let here = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+    crate::world::add_to_object_lists(&mut w, c, here);
+    let item = w.add(ObjectType::Item, "i", "i", here, [0.0; 3]);
+    w.get_mut(c).unwrap().equipped.insert(3, item);
+    for (holder, id) in [(c, 1), (item, 2)] {
+        let mut vfx = crate::effects::EffectData {
+            id,
+            kind: TYPE_VISUAL_EFFECT,
+            duration_type: 3,
+            creator: holder,
+            ints: vec![77],
+            ..Default::default()
+        };
+        vfx.visual_stopped = true;
+        w.get_mut(holder).unwrap().effects.push(vfx);
+    }
+    Functions::new(&mut w).class_set_location(c, here, [1.0, 1.0, 0.0], SET_LOCATION_MODE_MOVE);
+    assert_eq!(w.applied_visuals, [(c, 1, 77), (item, 2, 77)]);
+    assert_eq!(w.located, [c]);
+    assert!(!w.has_queued(EXIT), "not taken out");
+    Functions::new(&mut w).class_set_location(c, here, [2.0, 2.0, 0.0], SET_LOCATION_MODE_READD);
+    assert!(w.has_queued(EXIT) && !w.has_queued(ENTER));
+    assert_eq!(w.get(c).unwrap().area, here);
+    Functions::new(&mut w).class_set_location(c, OBJECT_INVALID, [9.0, 9.0, 0.0], SET_LOCATION_MODE_MOVE);
+    assert_eq!(w.get(c).unwrap().position, [2.0, 2.0, 0.0]);
 }
 
 /// The orientation as a vector (locations.md): a default location's is empty (invalid at the origin, a facing of -90), a

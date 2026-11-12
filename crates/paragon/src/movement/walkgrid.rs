@@ -43,7 +43,10 @@ const HALF: f32 = 0.5;
 /// distance a hair under a whole number of steps still counts it.
 const DISTANCE_SLACK: f32 = 0.01;
 
-const ESTIMATE_WEIGHT: f32 = 1.2;
+/// The A*'s weight on the estimate, the double 1.2 at 0xAFEBC0 (`AbstractSearch::PushOpenNode` 0x00A53394).
+const ESTIMATE_WEIGHT: f64 = 1.2;
+/// The four bits a place byte keeps of each sixteenth (`OverrideSuperEntrancePlace` 0x00A4A9D8, `AND BL, 0xf`).
+const NIBBLE_MASK: i32 = 0xF;
 
 /// A second-level route of more than this many nodes confines the first level to its corridor (0x00A464D0).
 const SUPER_MASK_OVER: usize = 5;
@@ -270,12 +273,10 @@ pub struct WalkGrid {
     /// kept beside the grid instead
     /// (issues #213, #248) took the new grid for stamped already and left the doors out of it.
     placeables: HashMap<u32, PlaceableStamp>,
-    /// Each detected trap's patch counted into the cells' placeable counter (bits 4-5), by its object, with what it was
-    /// counted at: the record the count is taken off by. Separate from the kind stamp above.
-    trap_counts: HashMap<u32, PlaceableStamp>,
-    /// Traps that sprang while detected: their count is off and stays off until the trap is undetected
-    /// (`RaiseTrapTriggeredEvent` 0x0074F900 takes it off without touching the detected flag).
-    trap_sprung: std::collections::HashSet<u32>,
+    /// The traps whose detected flag this grid has applied (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 acts on a
+    /// change of +0x5EC alone, 0x0074FBDC): the flag's last value as the grid saw it, so a set and a clear each count once.
+    /// What was counted is not kept: the removal reads the placeable as it is then (0x0074E640).
+    trap_detected: std::collections::HashSet<u32>,
     /// The creatures' stamps in the bytes (kinds 5 and 6, the crowding ring) and the record each is lifted by: see
     /// the `stamps` module, the one place they are written.
     creatures: stamps::Creatures,
@@ -300,8 +301,7 @@ impl WalkGrid {
             levels: Arc::new(grid.levels),
             stampers: HashMap::new(),
             placeables: HashMap::new(),
-            trap_counts: HashMap::new(),
-            trap_sprung: Default::default(),
+            trap_detected: Default::default(),
             creatures: stamps::Creatures::default(),
         })
     }
@@ -989,60 +989,54 @@ impl WalkGrid {
         }
     }
 
-    /// A trap's patch counted into the cells under it (`CCPlaceable::SetTrapDetected` detected, 0x0074E5E0 ->
-    /// `StampPlaceablePatch` 0x00A46E60, mode 0): one is added for every cell of the patch's rectangle, whatever the
-    /// patch holds there and whatever kind the level's cell is, the patch turned to the facing; cells falling into one
-    /// grid cell count each (to 3). The kind is not touched. Recorded by `owner` (a second count of the same trap is
-    /// not made: the engine's SetTrapDetected acts on a change only).
-    pub fn count_trap(&mut self, owner: u32, stamp: PlaceableStamp, patch: &daolib_sys::WalkPatch) {
-        if self.trap_counts.contains_key(&owner) {
+    /// A trap detected (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 with a new flag of 1 -> `StampTrapPatch`
+    /// 0x0074E5E0 -> `StampPlaceablePatch` 0x00A46E60, mode 0): one is added for every cell of the patch's rectangle,
+    /// whatever the patch holds there and whatever kind the level's cell is, the patch turned to the facing; cells falling
+    /// into one grid cell count each (to 3). The kind is not touched. `patch` is the placeable's current state's, at its
+    /// current place (+0x658, +0x120, +0x130): none where the state has none (0x0074E5E0's bounds and null tests), and
+    /// then the flag is applied with nothing counted. A flag already applied is not applied again (0x0074FBDC).
+    pub fn count_trap(&mut self, owner: u32, patch: Option<&daolib_sys::WalkPatch>, at: Vec2, facing: Vec2) {
+        if !self.trap_detected.insert(owner) {
             return;
         }
-        self.trap_sprung.remove(&owner);
-        for (row, column, _) in self.footprint(patch, stamp.at, stamp.facing) {
-            self.add_counter(row, column);
-        }
-        self.trap_counts.insert(owner, stamp);
-    }
-
-    /// A trap's count taken off (undetected, 0x0074E640 -> 0x00A46E60, mode 1): one off for every cell of the patch, at
-    /// the place it was counted at. Nothing if it is not counted. The sprung mark goes with the detection.
-    pub fn uncount_trap(&mut self, owner: u32, patch: &daolib_sys::WalkPatch) {
-        self.trap_sprung.remove(&owner);
-        self.take_off_trap(owner, patch);
-    }
-
-    /// A trap sprung (`RaiseTrapTriggeredEvent` 0x0074F900, whose first act is the same removal): its count is taken off
-    /// while the detected flag stays, and not made again until the trap is undetected and detected anew. For the
-    /// trap-triggered event's port to call; nothing sends that event yet.
-    #[allow(dead_code)]
-    pub fn spring_trap(&mut self, owner: u32, patch: &daolib_sys::WalkPatch) {
-        self.take_off_trap(owner, patch);
-        self.trap_sprung.insert(owner);
-    }
-
-    /// A trap's record dropped with no patch to lift (its file gone): nothing is counted for it.
-    pub fn forget_trap(&mut self, owner: u32) {
-        self.trap_sprung.remove(&owner);
-        self.trap_counts.remove(&owner);
-    }
-
-    fn take_off_trap(&mut self, owner: u32, patch: &daolib_sys::WalkPatch) {
-        if let Some(stamp) = self.trap_counts.remove(&owner) {
-            for (row, column, _) in self.footprint(patch, stamp.at, stamp.facing) {
-                self.remove_counter(row, column);
+        if let Some(patch) = patch {
+            for (row, column, _) in self.footprint(patch, at, facing) {
+                self.add_counter(row, column);
             }
         }
     }
 
-    /// What a trap was counted with on this grid, none when it is not counted.
-    pub fn trap_count(&self, owner: u32) -> Option<PlaceableStamp> {
-        self.trap_counts.get(&owner).copied()
+    /// A trap undetected (0x0074FBD0 with a new flag of 0 -> `CCPlaceable::UnstampTrapPatch` 0x0074E640 -> 0x00A46E60,
+    /// mode 1, the PUSH 1 at 0x0074E664): one off for every cell of the patch the placeable has now, at the place and
+    /// facing it has now (0x0074E65C: the patch from the current +0x658, the position +0x120 and orientation +0x130), not
+    /// what was counted; nothing where the state has none (0x0074E64D). No record says whether the count is still on: a
+    /// trap that sprang (0x0074F900, its own removal) takes it off a second time, to the floor of 0.
+    pub fn uncount_trap(&mut self, owner: u32, patch: Option<&daolib_sys::WalkPatch>, at: Vec2, facing: Vec2) {
+        if !self.trap_detected.remove(&owner) {
+            return;
+        }
+        self.take_off_trap(patch, at, facing);
     }
 
-    /// Whether a trap sprang and is not counted for it.
-    pub fn trap_sprung(&self, owner: u32) -> bool {
-        self.trap_sprung.contains(&owner)
+    /// A trap sprung (`RaiseTrapTriggeredEvent` 0x0074F900, whose first act is `UnstampTrapPatch`, CALL 0x0074F925): the
+    /// count taken off the placeable's current patch and place, the detected flag left as it is. For the trap-triggered
+    /// event's port to call; nothing sends that event yet.
+    #[allow(dead_code)]
+    pub fn spring_trap(&mut self, patch: Option<&daolib_sys::WalkPatch>, at: Vec2, facing: Vec2) {
+        self.take_off_trap(patch, at, facing);
+    }
+
+    /// `UnstampTrapPatch` (0x0074E640) itself: mode 1 over the patch, unconditionally where there is one (0x0074E664).
+    fn take_off_trap(&mut self, patch: Option<&daolib_sys::WalkPatch>, at: Vec2, facing: Vec2) {
+        let Some(patch) = patch else { return };
+        for (row, column, _) in self.footprint(patch, at, facing) {
+            self.remove_counter(row, column);
+        }
+    }
+
+    /// Whether this grid has applied a trap's detected flag.
+    pub fn trap_detected(&self, owner: u32) -> bool {
+        self.trap_detected.contains(&owner)
     }
 
     /// What a placeable's patch on this grid was stamped with, none when it has none here.
@@ -1394,7 +1388,9 @@ impl WalkGrid {
             (block as i32 % second.columns) * side,
             (block as i32 / second.columns) * side,
         );
-        let nibble = |v: i32| (16 * v / side).clamp(0, 15);
+        // 0x00A4A9D8 `AND BL, 0xf` and 0x00A4A9DB `SHL AL, 0x4`: each nibble is the truncated sixteenth's low four bits, so a
+        // cell off its block wraps round it (no clamp; the bounds test at 0x00A4A9CD is the byte's index alone).
+        let nibble = |v: i32| (16 * v / side) & NIBBLE_MASK;
         (
             top + side * nibble(cell.0 - top) / 16,
             left + side * nibble(cell.1 - left) / 16,
@@ -2484,7 +2480,9 @@ fn coarse_astar(
                 cost[key] = g_next;
                 parent[key] = Some(top.key);
                 let item = HeapItem {
-                    f: g_next + ESTIMATE_WEIGHT * guess(next),
+                    // 0x00A53394: the weight is the double 1.2 (0xAFEBC0) and the sum is made in the x87's precision,
+                    // rounded to the float once as it is stored.
+                    f: (f64::from(g_next) + ESTIMATE_WEIGHT * f64::from(guess(next))) as f32,
                     g: g_next,
                     key,
                 };
@@ -2703,8 +2701,7 @@ pub(crate) mod tests {
             levels: Arc::new(Vec::new()),
             stampers: HashMap::new(),
             placeables: HashMap::new(),
-            trap_counts: HashMap::new(),
-            trap_sprung: Default::default(),
+            trap_detected: Default::default(),
             creatures: stamps::Creatures::default(),
         }
     }
@@ -3445,15 +3442,6 @@ pub(crate) mod tests {
         }
     }
 
-    fn stamp_at(x: f32, y: f32) -> PlaceableStamp {
-        PlaceableStamp {
-            appearance: 1,
-            state: 0,
-            at: Vec2::new(x, y),
-            facing: Vec2::Y,
-        }
-    }
-
     /// A detected trap counts its patch's cells into bits 4-5 and undetecting clears them (0x00A490B0, 0x00A49110); the
     /// cap is 3, the floor 0, the kind is left alone, and the straight walk and the step cost then mind it.
     #[test]
@@ -3469,21 +3457,24 @@ pub(crate) mod tests {
         assert!(g.direct(a, b, class0));
         let before = g.step_cost((4, 4), false, class0, true, (9, 9));
         g.set_kind(4, 4, 6);
-        g.count_trap(7, stamp_at(2.0, 2.0), &patch);
+        let (at, facing) = (Vec2::new(2.0, 2.0), Vec2::Y);
+        g.count_trap(7, Some(&patch), at, facing);
         assert_eq!(g.placeable_counter(4, 4), 1);
         assert_eq!(g.kind(4, 4), 6);
-        // Counted twice is counted once.
-        g.count_trap(7, stamp_at(2.0, 2.0), &patch);
+        // Detected twice is counted once (0x0074FBDC: the flag unchanged).
+        g.count_trap(7, Some(&patch), at, facing);
         assert_eq!(g.placeable_counter(4, 4), 1);
         g.set_kind(4, 4, 0);
         assert!(!g.direct(a, b, class0));
         assert_eq!(g.step_cost((4, 4), false, class0, true, (9, 9)), before + 2.0);
-        g.uncount_trap(7, &patch);
+        g.uncount_trap(7, Some(&patch), at, facing);
         assert_eq!(g.placeable_counter(4, 4), 0);
         assert!(g.direct(a, b, class0));
-        // Uncounting what is not counted does nothing: the floor of 0.
-        g.uncount_trap(7, &patch);
-        assert_eq!(g.placeable_counter(4, 4), 0);
+        // Undetected twice is taken off once.
+        g.add_counter(4, 4);
+        g.uncount_trap(7, Some(&patch), at, facing);
+        assert_eq!(g.placeable_counter(4, 4), 1);
+        g.remove_counter(4, 4);
         // The cap of 3, and the floor.
         for _ in 0..5 {
             g.add_counter(4, 4);
@@ -3493,13 +3484,31 @@ pub(crate) mod tests {
             g.remove_counter(4, 4);
         }
         assert_eq!(g.placeable_counter(4, 4), 0);
-        // A trap sprung is off and stays off until undetected.
-        g.count_trap(8, stamp_at(2.0, 2.0), &patch);
-        g.spring_trap(8, &patch);
+    }
+
+    /// `UnstampTrapPatch` (0x0074E640) takes the count off where the placeable is now (0x0074E65C), not where it was
+    /// counted, and unconditionally (0x0074E664): a sprung trap undetected takes a second count off a shared cell.
+    #[test]
+    fn unstamp_trap_patch_lifts_at_the_current_place_and_unconditionally() {
+        let mut g = make(vec![0u8; 100], 10);
+        let patch = one_cell_patch();
+        let (here, there) = (Vec2::new(2.0, 2.0), Vec2::new(7.0, 7.0));
+        g.count_trap(7, Some(&patch), here, Vec2::Y);
+        g.uncount_trap(7, Some(&patch), there, Vec2::Y);
+        assert_eq!(g.placeable_counter(4, 4), 1, "the counted cell keeps its count");
+        // Counted, sprung, then undetected: two removals; another trap's count on the cell goes with the second.
+        g.count_trap(8, Some(&patch), here, Vec2::Y);
+        assert_eq!(g.placeable_counter(4, 4), 2);
+        g.spring_trap(Some(&patch), here, Vec2::Y);
+        assert_eq!(g.placeable_counter(4, 4), 1);
+        assert!(g.trap_detected(8), "a spring leaves the flag");
+        g.uncount_trap(8, Some(&patch), here, Vec2::Y);
         assert_eq!(g.placeable_counter(4, 4), 0);
-        assert!(g.trap_sprung(8) && g.trap_count(8).is_none());
-        g.uncount_trap(8, &patch);
-        assert!(!g.trap_sprung(8));
+        // A state with no patch: the flag is applied, nothing counted or lifted (0x0074E64D).
+        g.count_trap(9, None, here, Vec2::Y);
+        assert!(g.trap_detected(9));
+        g.uncount_trap(9, None, here, Vec2::Y);
+        assert!(!g.trap_detected(9));
     }
 
     #[test]
@@ -3775,6 +3784,19 @@ pub(crate) mod tests {
         assert_eq!(g.super_node((block_at(&g, 5, 1), 0)), Some((2, 1)));
         // A grid of one level has no parents.
         assert_eq!(make(vec![0u8; 100], 10).super_node((0, 0)), None);
+    }
+
+    /// `OverrideSuperEntrancePlace` (0x00A4A8E0) keeps each sixteenth's low four bits (0x00A4A9D8): a cell off its super block
+    /// wraps round it, no clamp to the edge.
+    #[test]
+    fn override_super_entrance_place_masks_the_sixteenths() {
+        let g = strip(4);
+        // Block 1 of the second level spans columns 8..16 and rows 0..8, a sixteenth half a cell.
+        assert_eq!(g.super_place(1, (3, 12)), (3, 12));
+        // Column 16 is 16 sixteenths in: the nibble wraps to 0, the block's left edge.
+        assert_eq!(g.super_place(1, (3, 16)), (3, 8));
+        // Column 7 is two sixteenths left of it: -2 & 0xF = 14.
+        assert_eq!(g.super_place(1, (3, 7)), (3, 15));
     }
 
     /// FindChildEntrance 0x00A4A080: the right two candidates are dropped when the first level's columns are odd and the

@@ -249,9 +249,9 @@ fn grid_patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<V
 /// A detected trap's patch counted into the walk grid's placeable counter (bits 4-5), and taken off when it is undetected
 /// (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 -> 0x0074E5E0 / 0x0074E640 -> `StampPlaceablePatch` 0x00A46E60;
 /// SETTRAPDETECTED 0x0065A740 calls it with force 0;). The count follows the "trap_detected"
-/// state: made when it is set and the grid has none, lifted when it is clear. A grid read again has none, so a detected
+/// state: counted when it is set and the grid has not applied it, lifted when it is clear and the grid has. A grid read again has none, so a detected
 /// trap is counted anew: `RestoreState` (0x007500D0) re-applies the flag with force 1 as the areas are restored
-/// (`CCArea::RestoreStateOnObjects` 0x0067C0D0) and for each object made from a template (0x0068631A). A sprung trap (`WalkGrid::spring_trap`) stays off until undetected.
+/// (`CCArea::RestoreStateOnObjects` 0x0067C0D0) and for each object made from a template (0x0068631A).
 /// The patch is the state's (+0x658); area-of-effect objects' counts (0x007E6375) are not made (one reading only).
 /// The patch comes from the placeable's own list unfiltered: `StampTrapPatch` tests only the state against the list's count
 /// and the two pointers (0x0074E5ED, 0x0074E5FC, 0x0074E602), not whether the appearance stamps (that is `ApplyWalkPatch`'s
@@ -274,27 +274,20 @@ fn trap_counts(
     for object in &placeables {
         let Some(o) = world.0.get(object.0) else { continue };
         let detected = o.state.get("trap_detected").copied().unwrap_or(0) != 0;
-        let counted = grid.0.trap_count(object.0);
-        let sprung = grid.0.trap_sprung(object.0);
-        let step = trap_step(detected, counted.is_some(), sprung, o.appearance);
+        let step = trap_step(detected, grid.0.trap_detected(object.0), o.appearance);
+        if step == TrapStep::Nothing {
+            continue;
+        }
+        // The placeable as it is now: its state's patch (+0x658), its position (+0x120) and facing (+0x130), read by
+        // `StampTrapPatch` (0x0074E5E0) and `UnstampTrapPatch` (0x0074E640, 0x0074E65C) alike.
+        let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
+        let patch = patch_of(o.appearance, state);
+        let at = Vec2::new(o.position[0], o.position[1]);
+        let facing = Vec2::from_array(facing_direction(o.facing()));
         if step == TrapStep::Count {
-            let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
-            let Some(patch) = patch_of(o.appearance, state) else {
-                continue;
-            };
-            let stamp = crate::movement::walkgrid::PlaceableStamp {
-                appearance: o.appearance,
-                state,
-                at: Vec2::new(o.position[0], o.position[1]),
-                facing: Vec2::from_array(facing_direction(o.facing())),
-            };
-            grid.0.count_trap(object.0, stamp, &patch);
-        } else if step == TrapStep::Lift {
-            let patch = counted.and_then(|c| patch_of(c.appearance, c.state));
-            match patch {
-                Some(patch) => grid.0.uncount_trap(object.0, &patch),
-                None => grid.0.forget_trap(object.0),
-            }
+            grid.0.count_trap(object.0, patch.as_ref(), at, facing);
+        } else {
+            grid.0.uncount_trap(object.0, patch.as_ref(), at, facing);
         }
     }
 }
@@ -594,9 +587,9 @@ mod tests {
             app.update();
         };
         set(&mut app, "trap_detected", 1);
-        assert!(grid(&app).trap_count(id).is_some());
+        assert!(grid(&app).trap_detected(id));
         set(&mut app, "trap_detected", 0);
-        assert!(grid(&app).trap_count(id).is_none());
+        assert!(!grid(&app).trap_detected(id));
         // Dead: the patch is out where the type is removed when dead (SetCurrentHealth 0x0074E8E0 over IsRemovedWhenDead),
         // kept where it stays.
         let appearance = app.world().resource::<ScriptWorld>().0.get(id).unwrap().appearance;

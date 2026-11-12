@@ -311,9 +311,9 @@ pub(crate) fn end_finished_commands(
 }
 
 /// script.ldf's `EVENT_TYPE_EXIT`.
-const EXIT: i32 = 9;
+pub(crate) const EXIT: i32 = 9;
 /// script.ldf's `EVENT_TYPE_ENTER`: the type `CCArea::AddObject` writes at +0x20 of its event (0x0068C0A4).
-const ENTER: i32 = 8;
+pub(crate) const ENTER: i32 = 8;
 
 /// The party leaves its area for another: `CCArea::RemoveObject` (0x0068B050) queues `EVENT_TYPE_EXIT` (9) to the area left,
 /// the creature its creator, for the controlled creature and it alone (its id against `[[app+0xD0]+0x5C]`'s, 0x0069D2E0 at

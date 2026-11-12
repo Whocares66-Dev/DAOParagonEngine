@@ -120,7 +120,7 @@ pub(crate) fn decayable(f: &Functions<'_>, creature: u32) -> bool {
 /// decay, nor a pooled one (+0xB60). It queues the creature's `DestroyObject` (`atEnd` 0 ms, else 1500 ms ahead, so
 /// the body goes as the fade ends; the world's destroy path takes it) and moves the loot into the body bag. The
 /// bag stays (the creature's destroy leaves it, `World::destroy`). Of the bag's placing at the corpse (0x007526F0) only
-/// its model is played (`dress_body_bag`): the bag was made at the corpse's place. The step's last call, `CCObject::AddInteractiveEffect`
+/// its model is played (`init_body_bag_from_creature`): the bag was made at the corpse's place. The step's last call, `CCObject::AddInteractiveEffect`
 /// (0x0069B900) on the bag, is the bag's interactive shimmer, which Paragon derives each frame rather than adds
 /// (`crate::world::creature` `shows_creature_interactive_effect`).
 fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
@@ -140,38 +140,40 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
     crate::world::destroy::queue(f.world, creature, at);
     if let Some(bag) = bag {
         crate::items::loot::fill_body_bag(f, bag);
-        dress_body_bag(f, bag, creature);
+        init_body_bag_from_creature(f, bag, creature);
     }
 }
 
-/// The bag's model taken from its corpse, as the decay step's `0x007526F0` (bag, creature) does for a body bag (+0x600,
-/// `IS_BODY_BAG`; read 2026-10-24): `0x0074CB30` keeps the creature's appearance at the bag's +0x668 (only where it
-/// is 0; from the creature +0x7B0 → +0x58), then `0x0074CB80` names the model, apr_base's `CorpseModel` of that row
-/// (column hash 0xCE39BFCD) or `PLC_BonePile_01_0` where empty, and `0x00752600` sets it. Kept as the bag's
-/// "corpse_appearance" for the host to draw (gen_ip_bodybag's own Appearance, 16, has no model, so the bag is drawn and
-/// picked only from here on). All of it is skipped for a bag whose own destroy is pending (+0x2BD, `destroy_pending`). After
-/// the model the bag takes the corpse model's orientation (the creature's facing) and its z is snapped to
+/// `CCPlaceable::InitBodyBagFromCreature` (0x007526F0), the decay step's last act on the bag: only for a body bag (+0x600, the
+/// test at 0x00752733). The emptied-container check runs first (`HandleEmptiedContainer` 0x0074E710, CALL 0x00752739), which
+/// destroys a coin bag or one to be destroyed when empty; the rest is skipped for a bag whose destroy is pending (+0x2BD,
+/// 0x0075273E). The bag's model is named with the creature passed (`GetBodyBagModelName` 0x0074CB80, CALL 0x00752764, which
+/// caches its appearance at +0x668) and the bag stops being a body bag (`SetIsBodyBag(0)`, CALL 0x0075276D: shown at once) and the
+/// model is set (`CCPlaceable::LoadModel` 0x00752600, CALL 0x0075277B), which the host draws by that name
+/// (`level::corpse_model_of`). It takes the corpse's facing and its z is snapped to
 /// `GroundHeight` (0x00685430) at its position, where the host answers one (`Data::ground_height`).
-fn dress_body_bag(f: &mut Functions<'_>, bag: u32, creature: u32) {
-    let Some((appearance, facing)) = f.world.get(creature).map(|o| (o.appearance & 0xFFFF, o.facing())) else {
+fn init_body_bag_from_creature(f: &mut Functions<'_>, bag: u32, creature: u32) {
+    let Some(facing) = f.world.get(creature).map(|o| o.facing()) else {
         return;
     };
-    // The body bag's flag (+0x600, 0x0075272B) and no destroy pending (+0x2BD).
-    let dressed =
-        |b: &crate::world::Object| b.state.get(crate::IS_BODY_BAG).is_some_and(|&flag| flag != 0) && !b.destroy_pending;
-    if !f.world.get(bag).is_some_and(dressed) {
+    // The body bag's flag (+0x600, 0x0075272B).
+    if f.world
+        .get(bag)
+        .is_none_or(|b| b.state.get(crate::IS_BODY_BAG).copied().unwrap_or(0) == 0)
+    {
         return;
     }
+    f.emptied(bag);
+    if f.world.get(bag).is_none_or(|b| b.destroy_pending) {
+        return;
+    }
+    crate::doors::cache_body_bag_appearance_type(f.world, bag, Some(creature));
     // The bag is no longer a body bag (`SetIsBodyBag(0)`, CALL 0x0075276D): it is drawn from here on, and the creature's
     // destructor (0x006BB17F) leaves it.
     crate::set_is_body_bag(f.world, bag, 0); // CALL 0x0075276D
     let Some(b) = f.world.get(bag) else { return };
     let ground = f.data.and_then(|d| d.ground_height(b.position));
     let Some(b) = f.world.get_mut(bag) else { return };
-    let kept = b.state.entry("corpse_appearance").or_insert(0);
-    if *kept == 0 {
-        *kept = appearance;
-    }
     b.set_facing(facing);
     if let Some(z) = ground {
         b.position[2] = z;
@@ -454,7 +456,15 @@ mod tests {
         assert_eq!(w.get(bag).unwrap().state.get(crate::IS_BODY_BAG), Some(&0));
         assert_eq!(w.get(bag).unwrap().state.get("body_bag_of"), Some(&(c as i32)));
         // The step dressed the bag in its corpse's model (0x007526F0): the creature's appearance kept on it.
-        assert_eq!(w.get(bag).unwrap().state.get("corpse_appearance"), Some(&3));
+        assert_eq!(
+            w.get(bag).unwrap().state.get(crate::doors::BODY_BAG_APPEARANCE),
+            Some(&3)
+        );
+        assert_eq!(
+            w.get(bag).unwrap().state.get(crate::IS_BODY_BAG),
+            Some(&0),
+            "no longer a body bag"
+        );
     }
 
     #[test]
@@ -507,6 +517,34 @@ mod tests {
         assert!(!w.get(other).unwrap().creature.decay.delay_set);
     }
 
+    /// `InitBodyBagFromCreature` (0x007526F0) runs the emptied-container check first (CALL 0x00752739): an empty bag that is
+    /// destroyed when empty goes, and is not dressed; a placeable that is not a body bag (+0x600, 0x00752733) is left alone.
+    #[test]
+    fn init_body_bag_from_creature_destroys_an_emptied_bag_first() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 3);
+        let area = w.get(c).unwrap().area;
+        let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [0.0; 3]);
+        let plain = w.add(ObjectType::Placeable, "box", "box", area, [0.0; 3]);
+        for p in [bag, plain] {
+            let o = w.get_mut(p).unwrap();
+            o.state.insert("body_bag_of", c as i32);
+            o.state.insert(crate::items::loot::CANNOT_ADD, 1);
+            o.state.insert(crate::items::loot::DESTROY_WHEN_EMPTY, 1);
+        }
+        crate::set_is_body_bag(&mut w, bag, 1);
+        let mut f = Functions::new(&mut w);
+        init_body_bag_from_creature(&mut f, bag, c);
+        init_body_bag_from_creature(&mut f, plain, c);
+        assert!(w.get(bag).is_none(), "emptied and destroyed");
+        assert!(
+            !w.get(plain)
+                .unwrap()
+                .state
+                .contains_key(crate::doors::BODY_BAG_APPEARANCE)
+        );
+    }
+
     #[test]
     fn a_decayed_corpses_bag_lies_on_the_ground_facing_as_it_did_and_a_dying_bag_is_left() {
         // InitBodyBagFromCreature 0x007526F0: the model, the corpse's orientation and the GroundHeight snap, none of it for
@@ -527,13 +565,13 @@ mod tests {
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         for &bag in &bags {
-            dress_body_bag(&mut f, bag, c);
+            init_body_bag_from_creature(&mut f, bag, c);
         }
         let (live, dying) = (w.get(bags[0]).unwrap(), w.get(bags[1]).unwrap());
         assert_eq!((live.position, live.facing()), ([4.0, 0.0, 0.0], 1.25));
-        assert!(live.state.contains_key("corpse_appearance"));
+        assert!(live.state.contains_key(crate::doors::BODY_BAG_APPEARANCE));
         assert_eq!(dying.position, [4.0, 0.0, 9.0]);
-        assert!(!dying.state.contains_key("corpse_appearance"));
+        assert!(!dying.state.contains_key(crate::doors::BODY_BAG_APPEARANCE));
     }
 
     /// The creature's destructor (0x006BAFE0) destroys its bag only while the bag is a body bag (+0x600, 0x006BB17F).

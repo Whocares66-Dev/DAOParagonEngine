@@ -1611,7 +1611,7 @@ pub(crate) fn carry_out(
             });
             // A body bag's use radius asks for the appearance it holds (`GetBodyBagPersonalSpace` 0x0074CC30, from
             // `MeleeRingSpot` 0x0074F305), which is cached at the first ask (`CacheBodyBagAppearanceType` 0x0074CB30).
-            paragon_core::doors::cache_body_bag_appearance_type(&mut world.0, target);
+            paragon_core::doors::cache_body_bag_appearance_type(&mut world.0, target, None);
             let ask = |world: &ScriptWorld, retry: bool| {
                 grid.as_ref().map_or(Some(there.truncate()), |g| {
                     let target = world.0.get(target)?;

@@ -628,8 +628,8 @@ impl Abilities<'_> {
         state.phase = CastPhase::Done { keep };
     }
 
-    /// The host's side of the use's end, however it ended: its melee place and conjure effect let go (the command's
-    /// end, 0x00746BA0), and its body handed on: to `after`, a command that has taken over and plays its own clips (an
+    /// The host's side of the use's end, however it ended: its melee place let go (the command's end, 0x00746BA0), and
+    /// its body handed on: to `after`, a command that has taken over and plays its own clips (an
     /// attack's walk or swing, an ExecuteEffect's pose), with only its walk dropped; else with `until` a clip still
     /// playing (the cast's end) handing back to the pause at that time (the clip set's Done); else the pause now.
     fn ended(
@@ -641,7 +641,6 @@ impl Abilities<'_> {
         after: Option<i32>,
     ) {
         self.world.0.melee.release(object, None);
-        self.end_conjure_effect(object, state);
         if after.is_some_and(|k| k == ATTACK || k == paragon_core::EXECUTE_EFFECT) {
             body.walker.path.clear();
             body.walker.next = 0;
@@ -659,7 +658,9 @@ impl Abilities<'_> {
                 }
             }
             _ => {
-                // A use that ended in success with no end clip (a talent with no end row) lets its cast clip play on to its
+                // A use that did not end in success has its pause played (the creature's slot 0xB0 with row 1, CALL at
+                // 0x00746D07), which `stand` is; its form package's release after it (0x00706EB0) is the resource manager's,
+                // replaced (ledger). A use that ended in success with no end clip (a talent with no end row) lets its cast clip play on to its
                 // own end, where Done hands to the pause (0x00696C50), rather than cutting it at four fifths.
                 let playing = matches!(state.phase, CastPhase::Done { .. })
                     && body.performer.is_some()
@@ -683,12 +684,21 @@ impl Abilities<'_> {
         }
     }
 
-    /// The use's conjure effect taken off its caster as the use ends, interrupted or not (the
-    /// command's end, 0x00746BA0): an interrupted conjure's goes to its cessation at once.
-    fn end_conjure_effect(&mut self, object: u32, state: &Casting) {
-        let (row, ability) = (state.row.conjure_vfx, state.ability);
-        if row > 0 {
-            self.with(|f| paragon_core::remove_visual_effects(f, object, row, ability));
+    /// The conjure effects of the uses that ended other than in success (`Commands::UseAbilityEnd` 0x00746BA0, past the
+    /// status test at 0x00746BE6; `World::failed_uses`): the ability's `ConjureVFX` (`CRules::GetInt` with the column hash
+    /// 0x2B6BDC9F) taken off the creature where it names one (0x00746C29), each going to its cessation at once. A use that
+    /// ends in success keeps its effect until the effect's own time is out (`add_conjure_effect`'s duration).
+    fn take_failed_uses(&mut self) {
+        for (object, ability) in std::mem::take(&mut self.world.0.failed_uses) {
+            self.with(|f| {
+                let row = f
+                    .data
+                    .and_then(|d| paragon_core::AbilityRow::read(d, ability))
+                    .map_or(0, |r| r.conjure_vfx);
+                if row != 0 {
+                    paragon_core::remove_visual_effects(f, object, row, ability);
+                }
+            });
         }
     }
 
@@ -1633,6 +1643,7 @@ pub(super) fn abilities_frame(
         trace: &mut trace_lines,
         log: super::script_trace(),
     };
+    abilities.take_failed_uses();
     // The melee rings: places whose holders have stopped attacking their owner are let go, and the
     // creatures their owners perceive are recorded on the places they stand on.
     paragon_core::sweep_melee_rings(&mut abilities.world.0);
@@ -1908,6 +1919,8 @@ pub(super) fn use_abilities(
             }
         }
     }
+    // The pass's uses that ended other than in success lose their conjure visuals now, in the frame they ended.
+    abilities.take_failed_uses();
 }
 
 #[cfg(test)]

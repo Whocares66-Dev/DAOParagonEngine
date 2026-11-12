@@ -148,18 +148,22 @@ fn set_location_places_the_held_row_again() {
     assert_eq!(set_location(None).place, None);
 }
 
-/// CCCreature::SetLocation 0x006B6BC0 (0x006B6DE3): the script's SetLocation reaches it, and the world files the creature for
-/// the host to place its ring again; a placeable is not a creature and has no ring.
+/// CCCreature::SetLocation 0x006B6BC0 (0x006B6DE3): the script's SetLocation reaches it for a move to another area (0x0065B41F),
+/// and the world files the creature for the host to place its ring again; a move within its area is its position alone.
 #[test]
 fn creature_set_location_files_the_creature_for_its_ring() {
     use paragon_core::Value;
     let (mut w, area) = common::world();
+    let elsewhere = w.add(paragon_core::ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
     let a = common::creature(&mut w, area, 0, [0.0; 3]);
     let b = common::creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    let c = common::creature(&mut w, elsewhere, 0, [1.0, 0.0, 0.0]);
     assert!(w.located.is_empty());
     let here = common::call(&mut w, a, GET_LOCATION, &[Value::Object(a)]).remove(0);
-    common::call(&mut w, b, SET_LOCATION, &[Value::Object(b), here]);
-    assert_eq!(w.located, [b]);
+    common::call(&mut w, b, SET_LOCATION, &[Value::Object(b), here.clone()]);
+    assert!(w.located.is_empty(), "within the area");
+    common::call(&mut w, c, SET_LOCATION, &[Value::Object(c), here]);
+    assert_eq!(w.located, [c]);
 }
 
 /// GameModeExplore::vfunction17 0x0070B540: the rings show in combat, in the tactical view, or while numbered input 0x3A

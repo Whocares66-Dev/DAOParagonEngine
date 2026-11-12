@@ -42,29 +42,25 @@ fn resource_name(name: &str) -> bool {
 /// The team id that is no team (`CCArea::AddObjectToTeam` 0x00687980 returns at 0x006879AE for -1).
 const NO_TEAM: i32 = -1;
 
+/// The class SetLocation's mode as the script's command and the LOCATION event pass it (0x0065B446, 0x006A26AF).
+pub(crate) const SET_LOCATION_MODE_MOVE: i32 = 0;
+/// The class SetLocation's mode that takes the object out and puts it back in the same area (`CCObject::SetLocation`
+/// 0x00696FB0 `CMP .., 0x1`; `AddObject`'s flag is `mode != 1`).
+pub(crate) const SET_LOCATION_MODE_READD: i32 = 1;
+
 impl Functions<'_> {
-    /// An object's location set (the script's SetLocation, and `CCCreature::SetLocation` 0x006B6BC0 through slot 0xF8): its
-    /// area changed only to an area (a location whose area is not one still places the object, in the area it is in), its
-    /// position set, and its orientation vector (+0x130) where one is given, stored as it is (`CCObject::SetLocation`
-    /// 0x00696F90 sets the position alone; the script's command sets the orientation too, 0x0065B4A3). A creature changing area is added to the new one (0x006B6BC0), which carries
-    /// the areas of effect attached to it; one set where it stands is not (aoe.rs `carry_attached`).
+    /// The script's SetLocation (`ScriptCommand::SETLOCATION` 0x0065B3B0): an object moved to an area other than its own,
+    /// where the location's area is one (the CMP at 0x0065B419, `GetAreaById` at 0x0065B428), goes through its class's
+    /// SetLocation, vtable +0xF8, with mode 0 (the PUSH 0 at 0x0065B446, CALL EDX at 0x0065B45B: [`Self::class_set_location`]).
+    /// Every object then has its position set (`CCObject::SetPosition` force 0, CALL 0x0065B47E) and its orientation vector
+    /// (+0x130) where one is given, stored as it is (`SetOrientation`, CALL 0x0065B4A3). A move within the area it is in, or
+    /// to a location whose area is not one (OBJECT_INVALID, a creature's id), is the position and the orientation alone.
     pub fn set_location(&mut self, object: u32, area: u32, position: [f32; 3], orientation: Option<[f32; 3]>) {
-        let to_area = self.world.get(area).is_some_and(|a| a.kind == ObjectType::Area);
-        let changed = to_area && self.world.get(object).is_some_and(|o| o.area != area);
-        let creature = self.world.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
-        if changed && creature {
-            // `CCCreature::RemoveFromArea` (slot 0xFC, `CCObject::SetLocation` 0x00696FB4): its steps before the equipped items' effects
-            // (`creature_removed_from_area`), then those taken off (`SetEquippedItemsEffectsActive(false)`, CALL at 0x006B6F44) before
-            // `CCObject::RemoveFromArea` queues the EXIT.
-            remove_from_area(self, object); // slot 0xFC, CALL EDX at 0x00696FB4
-            crate::effects::set_equipped_items_effects_active(self, object, false);
-        }
-        if changed && let Some(left) = self.world.get(object).map(|o| o.area) {
-            // 0x0068B050 (the id compared at 0x0068B115): the controlled creature taken out of the area it leaves queues EXIT.
-            crate::vm::events::queue_exit_of_removed(self.world, object, left);
-        }
-        if to_area {
-            crate::world::add_to_object_lists(self.world, object, area);
+        let Some(current) = self.world.get(object).map(|o| o.area) else {
+            return;
+        };
+        if current != area && self.world.get(area).is_some_and(|a| a.kind == ObjectType::Area) {
+            self.class_set_location(object, area, position, SET_LOCATION_MODE_MOVE);
         }
         if let Some(o) = self.world.get_mut(object) {
             o.position = position;
@@ -72,10 +68,67 @@ impl Functions<'_> {
                 o.orientation = orientation;
             }
         }
+        self.world.place(object);
+    }
+
+    /// The class's SetLocation (vtable +0xF8): `CCCreature::SetLocation` (0x006B6BC0) for a creature, around
+    /// `CCObject::SetLocation` (0x00696F90) as every class has it. `mode` is its third argument: 1 takes the object out of its
+    /// area and puts it back even where the area is the same ([`SET_LOCATION_MODE_READD`]); the script's command and the
+    /// LOCATION event pass 0 ([`SET_LOCATION_MODE_MOVE`]: 0x0065B446, 0x006A26AF).
+    pub(crate) fn class_set_location(&mut self, object: u32, area: u32, position: [f32; 3], mode: i32) {
+        let Some((kind, current)) = self.world.get(object).map(|o| (o.kind, o.area)) else {
+            return;
+        };
+        let to_area = self.world.get(area).is_some_and(|a| a.kind == ObjectType::Area);
+        let creature = kind == ObjectType::Creature;
+        // SPAWN on the first entry (`World::add_to_area`): a creature's when the area is given and is not the one it is in
+        // (0x006B6BE0, 0x006B6C0D; the event queued at 0x006B6C13), a placeable's (0x00750B10) and a trigger's (0x0079B6B0) whenever the area is given.
+        if to_area && (!creature || current != area) {
+            self.world.add_to_area(object);
+        }
+        // `CCObject::SetLocation` (0x00696F90): the object is taken out of its area (slot 0xFC, CALL at 0x00696FB4) where it
+        // has none, it is another, or the mode is 1 (0x00696FB0).
+        let in_area = self.world.get(current).is_some_and(|a| a.kind == ObjectType::Area);
+        let removed = !in_area || current != area || mode == SET_LOCATION_MODE_READD;
+        if removed {
+            if creature {
+                // `CCCreature::RemoveFromArea` (slot 0xFC): its steps before the equipped items' effects
+                // (`remove_from_area`), then those taken off (`SetEquippedItemsEffectsActive(false)`, CALL at 0x006B6F44)
+                // before `CCObject::RemoveFromArea` queues the EXIT.
+                remove_from_area(self, object);
+                crate::effects::set_equipped_items_effects_active(self, object, false);
+            }
+            // 0x0068B050 (the id compared at 0x0068B115): the controlled creature taken out of the area it leaves queues EXIT.
+            if in_area {
+                crate::vm::events::queue_exit_of_removed(self.world, object, current);
+            }
+        }
+        // With no area given nothing more of `CCObject::SetLocation` is done (0x00696FC3 `JZ` to the return).
         if to_area {
-            // `CCArea::AddObjectToTeam(area, this, +0x3C4)` (CALL 0x00687A1A in 0x00687980, from `CCObject::SetLocation` at
-            // 0x0069703B), whether or not the object changed area: a team other than -1 puts its id at the back of the team's
-            // list again, so GetTeam lists it after those that joined before.
+            // `SetPosition(position, 1)` (0x00696FD0), then for an object taken out its area and `CCArea::AddObject`
+            // (0x0068BF90, CALL at 0x00697001; its flag `mode != 1`, the controlled creature's ENTER).
+            if let Some(o) = self.world.get_mut(object) {
+                o.position = position;
+            }
+            if removed {
+                crate::world::add_to_object_lists(self.world, object, area);
+                if mode != SET_LOCATION_MODE_READD {
+                    crate::vm::events::queue_enter_of_added(self.world, object, area);
+                }
+                // An object active (slot 0x6C) and visible (+0x1AC) is put in the area's scene at once (slot 0x104 with the
+                // area's scene, +0x62C, CALL at 0x0069702F): a creature joins the scene's creatures now, not at the frame's
+                // rebuild.
+                let shown = self
+                    .world
+                    .get(object)
+                    .is_some_and(|o| o.active && o.scene.shown() && o.kind == ObjectType::Creature);
+                if shown {
+                    self.world.scene_creatures.join(area, object);
+                }
+            }
+            // `CCArea::AddObjectToTeam(area, this, +0x3C4)` (CALL 0x00687A1A in 0x00687980, from 0x0069703B), whether or not
+            // the object was taken out: a team other than -1 puts its id at the back of the team's list again, so GetTeam
+            // lists it after those that joined before.
             let team_seq = self
                 .world
                 .get(object)
@@ -84,23 +137,20 @@ impl Functions<'_> {
             if let (Some(seq), Some(o)) = (team_seq, self.world.get_mut(object)) {
                 o.state.insert("team_seq", seq);
             }
-        }
-        self.world.place(object);
-        if self.world.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
-            self.world.located.push(object);
-        }
-        if changed {
-            // CCArea::AddObject (0x0068BF90), called at 0x00697001: the controlled creature's ENTER of the area it is added to.
-            crate::vm::events::queue_enter_of_added(self.world, object, area);
-            // The object's effects applied again with the events off, the holder's slot 0x14 with 0 (`ApplyAllEffects`; CALL EAX at
-            // 0x00697057, the end of `CCObject::SetLocation` for an area found), before `CCCreature::SetLocation` reattaches the
-            // areas of effect (`ReattachAreasOfEffect`, `carry_attached`).
+            // UpdateAILevel (slot 0x154, 0x00697042).
+            self.world.place(object);
+            // The object's effects applied again with the events off, the holder's slot 0x14 with 0 (`ApplyAllEffects`;
+            // CALL EAX at 0x00697057), whenever the area is given, taken out or not.
             crate::effects::apply_all_effects(self, object, false);
+        }
+        if creature {
+            // The rest of `CCCreature::SetLocation`, whatever `CCObject::SetLocation` did: the attached areas of effect
+            // re-placed and re-attached (the loop over +0xB9C and `ReattachAreasOfEffect` 0x006B3070, at 0x006B6CAB), the
+            // selection ring placed again (`SetSelectionVfx(+0xA0C, 1)`, 0x006B6DE3) and the equipped items' effects made
+            // active (`SetEquippedItemsEffectsActive(true)`, CALL at 0x006B6DEC).
             self.carry_attached(object);
-            if creature {
-                // `SetEquippedItemsEffectsActive(true)`, CALL at 0x006B6DEC, after the reattach.
-                crate::effects::set_equipped_items_effects_active(self, object, true);
-            }
+            self.world.located.push(object);
+            crate::effects::set_equipped_items_effects_active(self, object, true);
         }
     }
 

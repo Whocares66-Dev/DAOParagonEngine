@@ -9,7 +9,10 @@ use paragon_core::script_commands::{
     ADD_COMMAND, CLEAR_ALL_COMMANDS, CLEAR_CURRENT_COMMAND, COMMAND_WAIT, ENGINE_APPLY_EFFECT_ON_OBJECT,
     GET_REMAINING_COOLDOWN, LINK_AREA_MINI_MAPS, SET_COOLDOWN, SET_OBJECT_ACTIVE,
 };
-use paragon_core::{ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, EXECUTE_EFFECT, WAIT, World, current_command_type};
+use paragon_core::{
+    ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, EXECUTE_EFFECT, FAILED, SUCCESSFUL, USE_ABILITY, WAIT, World,
+    current_command_type,
+};
 
 /// `GetCurrentCommandType` (0x0073C600) reads the type of the command at the head of the object's list (+0x2DC), which holds
 /// a command not yet begun as well as one under way: a creature with an attack queued and none begun answers ATTACK (so the
@@ -389,4 +392,32 @@ fn play_miss_evade_reaction_0x006aae20_draws_the_row_by_parity_and_faces_on_the_
     // On the target's spot the way is (1, 0, 0): 90 degrees from north, so refused; from east, faced.
     assert!(!evade_faces([0.0; 3], [0.0; 3], north));
     assert!(evade_faces([0.0; 3], [0.0; 3], [1.0, 0.0, 0.0]));
+}
+
+/// `Commands::UseAbilityEnd` (0x00746BA0): a use that ends other than in success (its status against 1 at 0x00746BE6) has its
+/// conjure visual taken off by the ability (0x00746C29), which the world hands the host with the ability, the command's int 0;
+/// one that ends in success does not.
+#[test]
+fn use_ability_end_0x00746ba0_lets_the_conjure_go_only_on_a_failure() {
+    /// Fixture: an ability id.
+    const ABILITY: i32 = 10_000;
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    let ends = |w: &mut World, status: i32| {
+        w.add_command(
+            c,
+            CommandData {
+                kind: USE_ABILITY,
+                ints: vec![ABILITY],
+                ..CommandData::default()
+            },
+        );
+        w.start_next(c);
+        w.complete(c, status);
+        events(w);
+    };
+    ends(&mut w, FAILED);
+    assert_eq!(std::mem::take(&mut w.failed_uses), [(c, ABILITY)]);
+    ends(&mut w, SUCCESSFUL);
+    assert!(w.failed_uses.is_empty());
 }

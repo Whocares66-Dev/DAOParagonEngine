@@ -740,3 +740,22 @@ fn appearance_set_gore_0x00747c40_clamps_a_creatures_gore() {
     w.get_mut(p).unwrap().set_gore(1.0);
     assert_eq!(w.get(p).unwrap().gore, 0.0, "a placeable has no appearance to take it");
 }
+
+/// `CCCreature::SetLocation` (0x006B6BC0): a creature put into another area whose first-entry flag (+0xC54) is still 0 queues
+/// SPAWN (0x006B6C0D) and has the flag set; a second move queues none. The script's SetLocation reaches it (0x0065B45B).
+#[test]
+fn creature_set_location_0x006b6bc0_spawns_on_the_first_entry() {
+    use paragon_core::Value::Object as O;
+    use paragon_core::script_commands::{GET_LOCATION, SET_LOCATION};
+    /// script.ldf's EVENT_TYPE_SPAWN.
+    const SPAWN: i32 = 3;
+    let (mut w, area) = common::world();
+    let elsewhere = w.add(paragon_core::ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+    let marker = common::creature(&mut w, area, 0, [0.0; 3]);
+    let c = common::creature(&mut w, elsewhere, 0, [1.0, 0.0, 0.0]);
+    let here = common::call(&mut w, marker, GET_LOCATION, &[O(marker)]).remove(0);
+    assert!(!w.has_queued(SPAWN));
+    common::call(&mut w, c, SET_LOCATION, &[O(c), here]);
+    assert!(w.has_queued(SPAWN));
+    assert_eq!(w.get(c).unwrap().area, area);
+}

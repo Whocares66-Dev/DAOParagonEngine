@@ -650,6 +650,9 @@ impl World {
             // (0x00746CDE), by the cast record's item (ability type 4, 0x00746CB1). The record's item is set only by an item
             // ability's use (its object 1), which is the type's test.
             if status != SUCCESSFUL {
+                // The conjure visual's removal by the ability's ConjureVFX (0x00746C29), the host's (`World::failed_uses`), past
+                // the status test's jump (0x00746BEC).
+                self.failed_uses.push((object, done.ints.first().copied().unwrap_or(0)));
                 let item = self.get(object).map_or(OBJECT_INVALID, |o| o.creature.cast.item);
                 crate::items::can_use::release_for_use(self, object, item);
             }

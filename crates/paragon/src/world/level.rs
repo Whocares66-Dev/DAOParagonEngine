@@ -5472,18 +5472,25 @@ pub fn creature_look(install: &Index, world: &paragon_core::World, id: u32) -> O
     })
 }
 
-/// A body bag's model once its corpse has decayed (paragon_core's decay step keeps the corpse's appearance on it,
-/// 0x007526F0 → 0x0074CB80): apr_base's CorpseModel of that appearance, or PLC_BonePile_01_0 where it is empty. The
-/// bag is drawn and met (ground.rs `placeable_shapes`: the model's `.phy`, plc_corpsehmn_01_0's Items box) by it.
+/// A body bag's model once its corpse has decayed (`InitBodyBagFromCreature` 0x007526F0 names it, 0x0074CB80, and loads it
+/// as the bag stops being a body bag, `SetIsBodyBag(0)` at 0x0075276D; a body bag still, +0x600, has none): apr_base's
+/// CorpseModel of the appearance cached on it (+0x668), or PLC_BonePile_01_0 where it is empty. The bag is drawn and met
+/// (ground.rs `placeable_shapes`: the model's `.phy`, plc_corpsehmn_01_0's Items box) by it.
 pub fn corpse_model_of(install: &daolib_sys::Index, o: &paragon_core::Object) -> Option<String> {
-    let appearance = *o.state.get("corpse_appearance").filter(|&&a| a != 0)?;
+    if o.state.get(paragon_core::IS_BODY_BAG).copied().unwrap_or(0) != 0 {
+        return None;
+    }
+    let appearance = *o
+        .state
+        .get(paragon_core::doors::BODY_BAG_APPEARANCE)
+        .filter(|&&a| a != 0)?;
     Some(
         install
             .worksheet_cell(2, appearance, "CorpseModel")
             .ok()
             .and_then(|c| c.text().map(str::to_owned))
             .filter(|m| !m.is_empty())
-            .unwrap_or_else(|| "PLC_BonePile_01_0".to_owned()),
+            .unwrap_or_else(|| paragon_core::doors::BONE_PILE_MODEL.to_owned()),
     )
 }
 

@@ -492,7 +492,7 @@ fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -> SavedPlac
         // (0x40DA, +0x664) is the corpse the bag holds the loot of, -1 with none.
         body_bag: state(paragon_core::IS_BODY_BAG).unwrap_or(0) != 0,
         lootable_object: state("body_bag_of").map(|c| c as u32),
-        lootable_appearance: state("corpse_appearance")
+        lootable_appearance: state(paragon_core::doors::BODY_BAG_APPEARANCE)
             .filter(|&a| a != 0)
             .and_then(|a| u16::try_from(a).ok()),
         effects: effects_of(&o.effects, world.now),
@@ -2531,7 +2531,11 @@ mod tests {
             area,
             [1.0, 2.0, 0.0],
         );
-        world.get_mut(bag).unwrap().state.insert("corpse_appearance", 3);
+        world
+            .get_mut(bag)
+            .unwrap()
+            .state
+            .insert(paragon_core::doors::BODY_BAG_APPEARANCE, 3);
         let placeable = placeable_of(&world, bag, world.get(bag).unwrap(), &|_, _| None);
         assert_eq!(placeable.lootable_appearance, Some(3));
 
@@ -2549,7 +2553,14 @@ mod tests {
             let mut f = paragon_core::Functions::new(&mut fresh);
             savegame::apply_placeable(&mut f, bag, &placeable);
         }
-        assert_eq!(fresh.get(bag).unwrap().state.get("corpse_appearance"), Some(&3));
+        assert_eq!(
+            fresh
+                .get(bag)
+                .unwrap()
+                .state
+                .get(paragon_core::doors::BODY_BAG_APPEARANCE),
+            Some(&3)
+        );
     }
 
     /// The party's settings a vanilla save keeps (`CCParty::Load` 0x00637D50 reads what `WriteToSave` 0x006343A0 writes) go

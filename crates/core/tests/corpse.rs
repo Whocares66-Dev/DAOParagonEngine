@@ -176,10 +176,10 @@ fn cache_body_bag_appearance_type_0x0074cb30_takes_the_creatures_appearance_at_t
         "nothing is cached before an ask"
     );
     w.get_mut(c).unwrap().appearance = AT_FIRST_ASK;
-    cache_body_bag_appearance_type(&mut w, bag);
+    cache_body_bag_appearance_type(&mut w, bag, None);
     assert_eq!(w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&AT_FIRST_ASK));
     w.get_mut(c).unwrap().appearance = LATER;
-    cache_body_bag_appearance_type(&mut w, bag);
+    cache_body_bag_appearance_type(&mut w, bag, None);
     assert_eq!(
         w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE),
         Some(&AT_FIRST_ASK),
@@ -187,6 +187,28 @@ fn cache_body_bag_appearance_type_0x0074cb30_takes_the_creatures_appearance_at_t
     );
     let orphan = w.add(paragon_core::ObjectType::Placeable, "bag2", "bag2", area, [0.0; 3]);
     w.get_mut(orphan).unwrap().state.insert("body_bag_of", GONE);
-    cache_body_bag_appearance_type(&mut w, orphan);
+    cache_body_bag_appearance_type(&mut w, orphan, None);
     assert_eq!(w.get(orphan).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&0));
+}
+
+/// `CCPlaceable::CacheBodyBagAppearanceType` (0x0074CB30): the creature the asker passes is taken before the bag's own (0x0074CB43),
+/// and only the appearance row's word is kept (the 16-bit store at 0x0074CB5B).
+#[test]
+fn cache_body_bag_appearance_type_0x0074cb30_takes_the_creature_passed_and_its_word() {
+    use paragon_core::doors::{BODY_BAG_APPEARANCE, cache_body_bag_appearance_type};
+    /// Fixture: an appearance past a word, whose low word is `WORD`.
+    const WIDE: i32 = 0x0001_0003;
+    /// Fixture: `WIDE`'s low word.
+    const WORD: i32 = 3;
+    /// Fixture: the held creature's appearance.
+    const HELD: i32 = 9;
+    let (mut w, area) = world();
+    let held = creature(&mut w, area, 0, [0.0; 3]);
+    let passed = creature(&mut w, area, 0, [0.0; 3]);
+    w.get_mut(held).unwrap().appearance = HELD;
+    w.get_mut(passed).unwrap().appearance = WIDE;
+    let bag = w.add(paragon_core::ObjectType::Placeable, "bag", "bag", area, [0.0; 3]);
+    w.get_mut(bag).unwrap().state.insert("body_bag_of", held as i32);
+    cache_body_bag_appearance_type(&mut w, bag, Some(passed));
+    assert_eq!(w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&WORD));
 }

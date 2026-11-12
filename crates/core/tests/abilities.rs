@@ -682,6 +682,8 @@ fn event_handler_0x006a25c0_engine_event_24_places_the_named_creature() {
     let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
     let receiver = creature(&mut w, area);
     let mover = creature(&mut w, elsewhere);
+    // Restored from the save with its first entry made, so the move to another area queues no SPAWN (0x006B6C0D).
+    w.mark_spawned(mover);
     w.get_mut(mover).unwrap().set_facing(90.0);
     let now = w.now;
     w.restore_location_event(receiver, location_event(now + 1.0, [1.0, 2.0, 3.0], mover));
