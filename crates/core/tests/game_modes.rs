@@ -282,6 +282,36 @@ fn take_request_0x00640c60_gives_the_picker_to_the_modes_that_yield() {
     }
 }
 
+/// `ShowPartyPickerMessage`'s handler 0x007183A0 files `SetGameMode(12, 0, 0)` (CALL 0x007183B1): filed, nothing switched; the
+/// controller's update takes it (CALL 0x00641F9A) from a base mode and from a screen, the screen's mode left first, and under a
+/// conversation it waits until the conversation ends (0x00640CAE).
+#[test]
+fn set_game_mode_0x006414a0_files_the_picker_and_the_update_takes_it() {
+    let mut world = World::default();
+    world.interface.set_game_mode(GameMode::PartyPicker, false);
+    assert_eq!(world.interface.game_mode, GameMode::Explore, "filed, not switched");
+    world.tick(1.0);
+    assert_eq!(world.interface.game_mode, GameMode::PartyPicker);
+
+    let mut world = World::default();
+    world.enter_gui_mode(false);
+    world.interface.set_game_mode(GameMode::PartyPicker, false);
+    assert_eq!(world.interface.game_mode, GameMode::Gui);
+    world.tick(1.0);
+    assert_eq!(world.interface.game_mode, GameMode::PartyPicker);
+    assert_eq!(world.interface.previous_game_mode, GameMode::Gui);
+
+    let mut world = World::default();
+    world.switch_mode(GameMode::Dialog, true);
+    world.interface.set_game_mode(GameMode::PartyPicker, false);
+    world.tick(1.0);
+    assert_eq!(
+        world.interface.game_mode,
+        GameMode::Dialog,
+        "a conversation takes no request"
+    );
+}
+
 /// `GameModeMovie::Finish` 0x006DC040 clears +0x84 (0x006DC0F9) before `ReturnToStartMenu(0)` files GM_PREGAME (0x005DD51F): a
 /// movie playing (+0x84 set by `ForScript_PlayMovie`, 0x006DC713) takes no request; once finished, the controller's update takes
 /// it straight, with no stop at the standing base mode between (one event 60, Movie to Pregame).

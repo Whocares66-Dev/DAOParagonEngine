@@ -358,8 +358,6 @@ pub struct Interface {
     /// The message boxes scripts asked for (ShowPopup), in order, until the host shows them: one at a time, a box asked for
     /// in a conversation held until it ends (DAOLib src/dao/Gui.cpp, seen in play).
     pub popups: Vec<Popup>,
-    /// ShowPartyPickerGUI asked for the party picker (GameModePartyPicker), until the host opens it.
-    pub party_picker_asked: bool,
     /// SetDeathHint's hint (205 `deathhints` unless given; player_core gives 272, `deathhintsrandom`): the row's StrRef,
     /// found at the call and stored in `GUIDeath.DeathHint` only when it is found (0x00660E6A, 0x00660E86: else the
     /// earlier hint stays; DAOLib dev/script_commands/spells_combat.md). The death screen shows its text.
@@ -605,7 +603,6 @@ impl Default for Interface {
             start_chargen: None,
             chargen_import_enabled: false,
             popups: Vec::new(),
-            party_picker_asked: false,
             death_hint: None,
             captured_on_death: false,
             approval_notices: Vec::new(),

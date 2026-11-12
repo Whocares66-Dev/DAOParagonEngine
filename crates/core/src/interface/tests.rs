@@ -610,8 +610,8 @@ fn quickbars_are_the_party_datas() {
     assert!(!world.interface.quickbars[&hero].locked);
 }
 
-/// ShowPartyPickerGUI is asked whatever the mode (inventory.md "Which modes take it"): no test of the mode; the host
-/// opens it when it may.
+/// ShowPartyPickerGUI is asked whatever the mode (inventory.md "Which modes take it"): no test of the mode; the request is
+/// filed on the controller's stack (0x007183B1) and taken by its update.
 #[test]
 fn the_party_picker_is_asked_in_any_mode() {
     let mut world = World::default();
@@ -623,7 +623,7 @@ fn the_party_picker_is_asked_in_any_mode() {
         GameMode::Cutscene,
     ] {
         world.switch_mode(mode, true);
-        world.interface.party_picker_asked = false;
+        world.interface.mode_requests.clear();
         let _ = run(
             &mut world,
             vec![
@@ -634,7 +634,11 @@ fn the_party_picker_is_asked_in_any_mode() {
                 Op::Retn,
             ],
         );
-        assert!(world.interface.party_picker_asked, "mode {mode:?}");
+        assert_eq!(
+            world.interface.mode_requests.iter().map(|r| r.mode).collect::<Vec<_>>(),
+            [GameMode::PartyPicker],
+            "mode {mode:?}"
+        );
     }
 }
 
@@ -731,13 +735,22 @@ fn popups_pickers_and_death_are_asked_of_the_host() {
             notice: None,
         }]
     );
-    assert!(ui.party_picker_asked);
+    assert_eq!(
+        ui.mode_requests.iter().map(|r| r.mode).collect::<Vec<_>>(),
+        [GameMode::PartyPicker],
+        "ShowPartyPickerMessage's handler files SetGameMode(12) (0x007183B1)"
+    );
     assert!(!ui.autosave_asked);
     assert_eq!(ui.death_hint, None); // no host: the row is not found (0x00660E6A), no hint set
     assert!(ui.captured_on_death);
     assert_eq!(ui.game_mode, GameMode::Explore, "filed, not switched (0x00660DB1)");
-    world.tick(world.now); // the controller's update takes it (0x00641F9A)
-    assert_eq!(world.interface.game_mode, GameMode::Dead);
+    world.tick(world.now); // the controller's update takes the stack first (0x00640AB0, 0x00641F9A)
+    assert_eq!(world.interface.game_mode, GameMode::PartyPicker);
+    assert_eq!(
+        world.interface.base_mode,
+        GameMode::Dead,
+        "the death screen's base request stands"
+    );
     assert!(log.contains(&"gui: party picker".to_owned()));
 }
 
