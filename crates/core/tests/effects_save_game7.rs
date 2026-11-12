@@ -57,3 +57,30 @@ fn cgame_effect_write_to_save_0x00a65490_writes_the_animation_priority() {
         999
     );
 }
+
+/// The hide and show of an object (`CCObject::SetVisible` 0x0069A950 with the effects holder's slot 0x18 on a hide of a cutscene actor,
+/// `CCCreature::SetEffectsActive` 0x006A0F10, and slot 0x14 with 0 on a show, 0x0069AA02): a visual stopped by the hide is made
+/// once on the show, through the public requests the host drains.
+#[test]
+fn set_visible_0x0069a950_applies_the_effects_again_once_the_host_drains_the_request() {
+    use paragon_core::{Functions, ObjectType, World, set_visible};
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+    let c = w.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+    let mut vfx = effect(1, TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, false);
+    vfx.ints = vec![77];
+    vfx.visual_stopped = true;
+    w.get_mut(c).unwrap().effects.push(vfx);
+    set_visible(&mut w, c, false, 0.0, 0.0);
+    set_visible(&mut w, c, true, 0.0, 0.0);
+    assert_eq!(w.effects_to_apply, [c]);
+    paragon_core::apply_requested_effects(&mut Functions::new(&mut w));
+    assert!(w.effects_to_apply.is_empty());
+    assert!(!w.get(c).unwrap().effects[0].visual_stopped);
+    assert_eq!(w.applied_visuals, [(c, 1, 77)]);
+    // Shown as it is: no second apply, no second visual.
+    w.applied_visuals.clear();
+    set_visible(&mut w, c, true, 0.0, 0.0);
+    paragon_core::apply_requested_effects(&mut Functions::new(&mut w));
+    assert!(w.applied_visuals.is_empty());
+}

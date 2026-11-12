@@ -174,8 +174,10 @@ impl Functions<'_> {
     /// script's is ignored), and is dropped as invalid when the target already holds an effect of its type. Returns false for
     /// the dropped. A TEMPORARY effect is lengthened by its clip too, unless the clip loops (the script's 0.5 s knockdown played
     /// its get-up at 1.85 s in Eluvian: 0.5 + the human's 1.37; the test is [`Self::animation_loops`], 0x00695390; DAOLib
-    /// ANIMATION.md, #132). Where the host gives no clip lengths the clip is 0.
-    pub(super) fn animate_effect(&mut self, target: u32, e: &mut EffectData) -> bool {
+    /// ANIMATION.md, #132). Where the host gives no clip lengths the clip is 0. A `listed` effect (applied again, on the
+    /// list already) is lengthened again on its time as it runs, not set to begin afresh: the manager adds the clip to the
+    /// duration (+0x2C, 0x007A1203) and the age (the elapsed time) is the effect's own, so its end moves by the clip.
+    pub(super) fn animate_effect(&mut self, target: u32, e: &mut EffectData, listed: bool) -> bool {
         let Some(o) = self.world.get(target) else { return true };
         if o.kind != ObjectType::Creature || e.animation <= 0 {
             return true;
@@ -203,7 +205,10 @@ impl Functions<'_> {
         } else {
             e.duration += clip;
         }
-        e.ends = Some(self.world.now + f64::from(e.duration));
+        e.ends = Some(match e.ends.filter(|_| listed) {
+            Some(ends) => ends + f64::from(clip),
+            None => self.world.now + f64::from(e.duration),
+        });
         true
     }
 }

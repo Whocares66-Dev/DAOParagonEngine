@@ -839,6 +839,15 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
     }
     c.scene.shown = shown;
     c.scene.settled = false;
+    let area = c.area;
+    if shown && world.get(area).is_some() && !world.object_in_dialog_or_cutscene(o) {
+        // A shown object, whose area is found (`GetAreaById`, CALL at 0x0069A9BF; the area's +0x62C goes to slot 0x104)
+        // and which is not bound to the conversation or cutscene running (`IsObjectInDialogOrCutscene` 0x005D5600, CALL at
+        // 0x0069A9EE), has its effects applied again with the events off: holder slot 0x14 with the argument 0
+        // (`SEffectsHolder::ApplyAllEffects` 0x007A17D0, `CALL EDX` at 0x0069AA02). Before the visibility is set (0x0069AA0F, 0x0069AA21).
+        world.effects_to_apply.push(o);
+    }
+    let Some(c) = world.get_mut(o) else { return };
     if shown {
         // `SetVisibilityImmediate` (0x00695C20) and `UpdateFade` (0x00695A90) both end in `SetFade` (0x00695060) with the
         // visibility's alpha, the one writer of the stored fade (+0x190) that a corpse's end leaves at 0: a creature shown
@@ -2366,6 +2375,30 @@ mod tests {
         assert_eq!(band_of(9.9, Some(2), false), 0);
         assert_eq!(band_of(28.9, Some(3), false), 2);
         assert_eq!(band_of(29.2, Some(0), false), 2);
+    }
+
+    /// `CCObject::SetVisible` (0x0069A950): an object shown whose area is found and which no conversation or cutscene holds has
+    /// its effects applied again (CALL at 0x0069AA02); a hide, a show of an object as it is, and one the dialogue holds ask nothing.
+    #[test]
+    fn showing_an_object_asks_for_its_effects_to_be_applied_again_unless_the_dialogue_holds_it() {
+        let mut w = World::default();
+        let here = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "", here, [0.0; 3]);
+        set_visible(&mut w, c, false, 0.0, 0.0);
+        assert!(w.effects_to_apply.is_empty(), "a hide applies nothing");
+        set_visible(&mut w, c, true, 0.0, 0.0);
+        assert_eq!(w.effects_to_apply, [c]);
+        set_visible(&mut w, c, true, 0.0, 0.0);
+        assert_eq!(w.effects_to_apply, [c], "already shown: the early return at 0x0069A95F");
+        w.effects_to_apply.clear();
+        set_visible(&mut w, c, false, 0.0, 0.0);
+        w.interface.game_mode = crate::interface::GameMode::Cutscene;
+        w.scene_bound.insert(c);
+        set_visible(&mut w, c, true, 0.0, 0.0);
+        assert!(
+            w.effects_to_apply.is_empty(),
+            "IsObjectInDialogOrCutscene (0x005D5600) skips the apply"
+        );
     }
 
     /// A creature far from the camera is out of the scene (so it plays no animation and raises no event) once its half-second

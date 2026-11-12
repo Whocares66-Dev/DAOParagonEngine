@@ -2601,3 +2601,159 @@ fn a_removed_effect_with_its_flag_3_takes_its_holder_off_the_camera_follow() {
     Functions::new(&mut world).remove_effects_where(keeper, |_| true);
     assert!(world.interface.camera_followed.is_empty());
 }
+
+/// `SEffectsHolder::ApplyAllEffects` (0x007A17D0) with 0 (every caller: 0x0069AA02, 0x006978FE, 0x006BE0AF) applies a scripted
+/// effect again without its APPLY_EFFECT (`RaiseApplyEffect` 0x0079FEB2 tests the events byte); with 1 the event is raised.
+#[test]
+fn applying_all_effects_again_raises_no_apply_effect_with_the_events_off() {
+    let mut world = World::default();
+    let keeper = creature(&mut world, "keeper");
+    assert!(
+        !apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0).is_empty(),
+        "the first apply raises it"
+    );
+    let mut scripts = table();
+    let mut f = Functions::new(&mut world);
+    f.scripts = Some(&mut scripts);
+    super::apply::apply_all_effects(&mut f, keeper, false);
+    assert!(f.log.is_empty(), "{:?}", f.log);
+    super::apply::apply_all_effects(&mut f, keeper, true);
+    assert!(!f.log.is_empty(), "the events on raise it again");
+    assert_eq!(
+        f.world.get(keeper).unwrap().effects.len(),
+        1,
+        "the list is the same one"
+    );
+}
+
+/// `ApplyEffect` (0x007A0E30 at 0x007A0E58): an effect already invalid is left alone, and a rejecting script is not asked.
+#[test]
+fn applying_all_effects_leaves_an_invalid_effect_as_it_is() {
+    let mut world = World::default();
+    let keeper = creature(&mut world, "keeper");
+    let mut stale = held(1014, DURATION_PERMANENT, 0, keeper, 1);
+    stale.invalid = true;
+    world.get_mut(keeper).unwrap().effects.push(stale.clone());
+    let mut scripts = table();
+    let mut f = Functions::new(&mut world);
+    f.scripts = Some(&mut scripts);
+    super::apply::apply_all_effects(&mut f, keeper, true);
+    assert!(f.log.is_empty());
+    assert_eq!(f.world.get(keeper).unwrap().effects, vec![stale]);
+}
+
+/// `ApplyVisualEffect` (0x007A00A0): a visual made (+0x74 not -1) is not made again, a stopped one is (`RemoveVisualEffect`
+/// 0x007A0150 put the handle back to -1), so the round trip of a hide (`SEffectsHolder::RemoveAllEffects` 0x007A1710) and a show
+/// (0x007A17D0) starts the visual once.
+#[test]
+fn a_visual_stopped_by_remove_all_effects_starts_again_at_the_next_apply_all_and_not_twice() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 1);
+    vfx.ints = vec![77];
+    Functions::new(&mut world).hold_effect(c, vfx);
+    assert_eq!(world.applied_visuals, [(c, 1, 77)]);
+    world.applied_visuals.clear();
+    // Made already: nothing.
+    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
+    assert!(world.applied_visuals.is_empty());
+    // Stopped, the effect stays listed and valid.
+    Functions::new(&mut world).remove_all_effects_keep(c);
+    let e = world.get(c).unwrap().effects[0].clone();
+    assert!(e.visual_stopped && !e.invalid);
+    assert_eq!(e.visual_row(), None, "the host draws nothing of it");
+    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
+    assert_eq!(world.applied_visuals, [(c, 1, 77)]);
+    assert!(!world.get(c).unwrap().effects[0].visual_stopped);
+    world.applied_visuals.clear();
+    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
+    assert!(world.applied_visuals.is_empty());
+}
+
+/// 0x007A00BC: an innate visual effect (duration type 5, type 4) is not made while the holder's top effect is a death.
+#[test]
+fn an_innate_visual_is_not_made_again_under_a_death() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1);
+    crust.visual_stopped = true;
+    crust.ints = vec![77];
+    let death = held(TYPE_DEATH, DURATION_DEATH, 0, c, 2);
+    world.get_mut(c).unwrap().effects = vec![crust, death];
+    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
+    assert!(world.get(c).unwrap().effects[0].visual_stopped);
+    assert!(world.applied_visuals.is_empty());
+}
+
+/// `ApplyEffect` is not the effect's add: a timed effect's end is not set again (the age counts its time), and the death
+/// handler's dying (sub-action 51's DEATH) is not queued again, while its crust is stopped again (0x007A12E0's walk).
+#[test]
+fn applying_again_keeps_the_end_time_and_queues_no_second_dying() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut timed = held(1014, DURATION_TEMPORARY, 0, c, 1);
+    timed.ends = Some(5.0);
+    let death = held(TYPE_DEATH, DURATION_DEATH, 0, c, 2);
+    let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 3);
+    crust.ints = vec![77];
+    world.get_mut(c).unwrap().effects = vec![timed, death, crust];
+    world.now = 3.0;
+    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
+    let o = world.get(c).unwrap();
+    assert_eq!(o.effects[0].ends, Some(5.0));
+    assert!(o.effects[2].visual_stopped);
+    assert!(world.dying.is_empty());
+}
+
+/// A timed effect (duration type 2) with an animation is lengthened by its clip at each apply (0x007A0E30, +0x2C added to at 0x007A1203): its
+/// end moves by the clip and is not set again from now.
+#[test]
+fn a_temporary_effect_with_a_clip_ends_later_by_the_clip_at_each_apply_again() {
+    struct Clips;
+    impl crate::world::game::Data for Clips {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn animation_length(&self, _: i32, _: i32, _: i32) -> Option<f32> {
+            Some(2.0)
+        }
+    }
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut knock = held(1014, DURATION_TEMPORARY, 0, c, 1);
+    knock.animation = 148;
+    knock.priority = 981;
+    knock.duration = 0.5;
+    knock.ends = Some(10.5);
+    world.get_mut(c).unwrap().effects = vec![knock];
+    world.now = 4.0;
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Clips);
+    super::apply::apply_all_effects(&mut f, c, false);
+    let e = &f.world.get(c).unwrap().effects[0];
+    assert_eq!((e.duration, e.ends), (2.5, Some(12.5)));
+}
+
+/// `CCObject::ResumeEffects` (0x006978F0, from `SetActive` 0x00698E22): an object activated has its effects asked to be applied
+/// again; one already active does not.
+#[test]
+fn an_activation_asks_for_the_effects_to_be_applied_again() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    world.set_active(c, false);
+    world.effects_to_apply.clear();
+    world.set_active(c, true);
+    assert!(world.effects_to_apply.contains(&c));
+    world.effects_to_apply.clear();
+    world.set_active(c, true);
+    assert!(
+        world.effects_to_apply.is_empty(),
+        "the byte did not change (0x00698E22 is behind bVar5)"
+    );
+}

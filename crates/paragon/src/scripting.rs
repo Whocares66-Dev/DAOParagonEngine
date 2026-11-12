@@ -193,6 +193,18 @@ fn seed_achievements(world: &mut World, install: &daolib_sys::Index) {
     );
 }
 
+/// The effects the script world asked to have applied again with the events off (`World::effects_to_apply`: an object shown,
+/// `CCObject::SetVisible` 0x0069A950, or activated, `CCObject::ResumeEffects` 0x006978F0), applied with the install's tables
+/// (`SEffectsHolder::ApplyAllEffects` 0x007A17D0). No script runs: the events are off.
+fn apply_requested_effects(mut world: ResMut<ScriptWorld>, install: Option<Res<crate::world::level::Install>>) {
+    if world.0.effects_to_apply.is_empty() {
+        return;
+    }
+    // No install, no tables: the asks wait.
+    let Some(install) = install else { return };
+    install_data::with_install_data(&mut world.0, &install.0, paragon_core::apply_requested_effects);
+}
+
 /// The client options the scripts read into the script world: the graphics detail (`GetGraphicsDetailLevel`, 0x00654CE0),
 /// AutoPauseCombat (+0xB8), ShowSpecialMoveFloaties (+0xF8) and PlotAssist (+0xA8) of `ClientOptions` (0x00C32938): the
 /// player's DragonAge.ini with Paragon's kept changes over it (options.rs), read once; set again whenever the world is a new
@@ -438,6 +450,7 @@ impl Plugin for ScriptPlugin {
                     abilities_frame,
                     // Each creature's update whole in turn (World_Update 0x0064B010, world_pass.rs).
                     world_pass::update_creatures,
+                    apply_requested_effects,
                     evade,
                     effect_poses,
                     appear_clips,

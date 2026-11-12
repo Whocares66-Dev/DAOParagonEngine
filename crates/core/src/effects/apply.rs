@@ -31,8 +31,31 @@ fn start_visual(e: &mut EffectData, holder: u32) {
     put(&mut e.objects, 0, OBJECT_INVALID, holder);
 }
 
+/// Whether an effect's visual is made, the exe's visual handle (+0x74) not -1: the visual's start writes the row into the effect's
+/// engine int 2 (`ApplyVisualEffect` 0x007A00A0, `CDataArrays::SetInteger(2, row)`), and its stop (`RemoveVisualEffect` 0x007A0150)
+/// puts the handle back to -1, which [`EffectData::visual_stopped`] is here. The handle itself is the host's.
+fn visual_started(e: &EffectData) -> bool {
+    !e.visual_stopped && e.engine.ints.get(ENGINE_INT_VFX).copied().unwrap_or(0) > 0
+}
+
+/// The engine int that holds the row of an effect's visual (`CDataArrays::SetInteger(2, row)`, `ApplyVisualEffect` 0x007A00A0;
+/// `EffectData::visual_row`).
+const ENGINE_INT_VFX: usize = 2;
+
+/// `CCObject::ResumeEffects` (0x006978F0), what of it is the effects' re-apply: the holder's slot 0x14 with the argument 0
+/// (`SEffectsHolder::ApplyAllEffects` 0x007A17D0; `CALL EDX` at 0x006978FE), asked of the host to run
+/// ([`World::effects_to_apply`], [`apply_requested_effects`]). Its callers: `CCObject::SetActive`'s
+/// activation (0x00698E22, `World::set_active`) and `GameModeDialog::AbortConversation` (0x0068F470, whose
+/// caller Paragon has not: `conversation::LeaveMode::Abort` is not used). Not here: the call that follows it,
+/// `ReplayEffectAnimation(0)` (0x00697904; the row a conversation's release plays is `Functions::replay_effect_animation`, which
+/// no activation hands to the host), and the top effect's `QueueExecuteEffect` (0x0069791F), which the creature's update
+/// queues for a standing top effect all the same ([`super::animation::update_execute_effect`]).
+pub(crate) fn resume_effects(world: &mut World, object: u32) {
+    world.effects_to_apply.push(object);
+}
+
 /// The manager's type 2, whose apply (`ApplyEffectType2` 0x007A01A0) writes this in the effect's engine int 0.
-const TYPE_2: i32 = 2;
+pub(super) const TYPE_2: i32 = 2;
 const TYPE_2_ENGINE_INT: i32 = 0x47B;
 
 /// `SEffectsHolder::HasTopDeathEffect(requireFlag3)` (0x0079F4A0): the holder's top effect (its slot 17's list, +0x158),
@@ -74,6 +97,94 @@ pub(super) fn remove_effect_tail(world: &mut World, holder: u32, e: &EffectData)
     if e.kind == TYPE_SIMULATE_DEATH && world.get(holder).is_some_and(|o| !holds_death_state(o)) {
         crate::party::update_ai_level(world, holder);
     }
+}
+
+/// `SEffectsHolder::ApplyAllEffects` (0x007A17D0, holder slot 0x14) on a holder, with the events byte (+4) set to the argument
+/// for the call (0x007A17DA) and 1 after (0x007A17E9): `EffectsManager::ApplyAllEffects` (0x007A1650) walks every effect
+/// the list holds (`ForEachMatchingEffect` with no matcher) with `EffectsManager::ApplyEffect` (0x007A0E30) as the callback
+/// ([`apply_listed_effect`]), then runs holder slot 0x34 (`MarkEffectsDirty` 0x0069EB30, which Paragon's reads of the list make
+/// unnecessary). Every caller in the exe passes 0, the events off: no APPLY_EFFECT is raised again (`RaiseApplyEffect`
+/// 0x0079FE90 tests the byte at 0x0079FEB2) and the sync animation's slot 0x70 is not called (0x007A129E).
+/// The callers' calls, as ported: an object shown (party.rs `set_visible`, CALL at 0x0069AA02) and activated ([`resume_effects`],
+/// 0x006978FE), through [`apply_requested_effects`]; an item equipped outside the weapon slots
+/// ([`Functions::replay_item_effects`], 0x006C1864); a model built (`build_model_effects`, CALLs at 0x006BE0AF and 0x006BE0F0) and a hand
+/// item's weapon model rebuilt (`reapply_hand_item_effects`, `CallVisualSlot5Null`, CALL at 0x006B1BA2), both from the equip and unequip
+/// handlers (items/equipment.rs `rebuild_model_effects`).
+pub(crate) fn apply_all_effects(f: &mut Functions<'_>, holder: u32, events: bool) {
+    f.for_each_matching_effect(
+        holder,
+        &EffectFilter::default(),
+        super::manager::Callback::Apply,
+        events,
+    );
+}
+
+/// The effects asked to be applied again since the host last drained them ([`World::effects_to_apply`]), each holder's with the
+/// events off ([`apply_all_effects`]), in the order asked; the exe makes the calls in `SetVisible` (CALL at 0x0069AA02) and
+/// `ResumeEffects` (CALL at 0x006978FE) as the object is shown or activated.
+pub fn apply_requested_effects(f: &mut Functions<'_>) {
+    for holder in std::mem::take(&mut f.world.effects_to_apply) {
+        apply_all_effects(f, holder, false);
+    }
+}
+
+/// The callback of [`apply_all_effects`]: `EffectsManager::ApplyEffect` (0x007A0E30) on an effect the holder's list already
+/// holds. An effect already invalid (+0x48, 0x007A0E58) is left as it is (the answer 3); any other is applied as it was
+/// (`Functions::apply_effect`: its handler for a native type, the sync rules, the APPLY_EFFECT while the events are on, the
+/// upkeep sum, the clip's length, the holder's slot 0x1C), what the apply has made of it written back where it is listed. The
+/// answer is never a drop (1 is a null effect's).
+///
+/// What the apply does once, for the effect added to the list, and so not here: the end time of a timed effect (duration type 2),
+/// the visual already made ([`start_unmade_visual`]), and the death handler's dying (sub-action 51's DEATH queue), while the
+/// stop of the crust, a death effect's slot 0x1C and a timed effect's added clip are done at each apply as the exe's apply does
+/// them. An area of effect made already is only attached ([`Functions::apply_area_of_effect`]).
+///
+/// Left: the holder's slot 0x6C (the exe calls the handler only where it answers true; the class overrides are the host's) and
+/// `TryStartEffectAnimation` 0x0079F180's sync animation start (the host's, from the list).
+pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, events: bool) {
+    let Some(mut e) = f
+        .world
+        .get(holder)
+        .and_then(|o| o.effects.iter().find(|e| e.id == id))
+        .cloned()
+    else {
+        return;
+    };
+    if e.invalid {
+        return;
+    }
+    f.apply_effect(holder, &mut e, events, true);
+    // The upkeep sum the apply makes for an effect still valid after its event (0x007A1114).
+    if !e.invalid && e.kind == TYPE_UPKEEP {
+        f.upkeep_sum(holder, e.kind, None);
+    }
+    if let Some(o) = f.world.get_mut(holder)
+        && let Some(listed) = o.effects.iter_mut().find(|x| x.id == id)
+    {
+        *listed = e;
+    }
+}
+
+/// The visual of an effect applied again, `EffectsManager::ApplyVisualEffect` (0x007A00A0, the table's entry 4), whose visual may be made already: with its
+/// handle not -1 ([`visual_started`]) it does nothing (the answer 3); without, it makes none for an innate visual effect
+/// (duration type 5, type 4) while the holder's top effect is a death (`HasTopDeathEffect` 0x0079F4A0, 0x007A00BC), else it makes
+/// one (the row into engine int 2 and the holder into object 0, [`start_visual`]; the host starts the picture from the new entry
+/// in `applied_visuals`, as for an effect applied the first time). Whether one was made. `ShouldStartEffectVisual` 0x007C4A60 (an
+/// instant effect's refusal for a holder above LOD 2) is not modelled, as for every visual here.
+pub(super) fn start_unmade_visual(f: &mut Functions<'_>, target: u32, e: &mut EffectData) -> bool {
+    if visual_started(e) {
+        return false;
+    }
+    if e.duration_type == DURATION_INNATE && f.world.get(target).is_some_and(|o| has_top_death_effect(o, false)) {
+        return false;
+    }
+    e.visual_stopped = false;
+    e.visual_fitted = false;
+    start_visual(e, target);
+    f.world
+        .applied_visuals
+        .push((target, e.id, e.ints.first().copied().unwrap_or(0)));
+    true
 }
 
 impl Functions<'_> {
@@ -157,7 +268,7 @@ impl Functions<'_> {
             e.invalid = true;
             false
         } else {
-            self.apply_effect(target, &mut e)
+            self.apply_effect(target, &mut e, true, false)
         };
         let (id, kind) = (e.id, e.kind);
         let Some(o) = self.world.get_mut(target) else { return };
@@ -175,7 +286,12 @@ impl Functions<'_> {
     /// applied in no part. Then a type whose row has effects.gda's `CameraFollow` (the column hash 0xB996F185, read with
     /// `CRules::GetBool(0x88, …)` at 0x007A0EA4) has the effect's flag 3 set (`CDataArrays::SetFlag(3, 1)`, 0x007A0ED7); the
     /// explore camera's follow of the holder (`SetObjectFollowed`) is the host's (camera/explore.rs).
-    fn apply_effect(&mut self, target: u32, e: &mut EffectData) -> bool {
+    ///
+    /// `events` is the holder's events byte (+4): off, the APPLY_EFFECT is not raised (`RaiseApplyEffect` 0x0079FE90 tests it at
+    /// 0x0079FEB2). `listed` is an effect already on the holder's list, applied again ([`apply_listed_effect`]): the manager
+    /// does not set its end time again (the apply never does: the age counts its time), its visual starts only if it has none
+    /// ([`start_unmade_visual`]), and its death's natives are the crust stopped alone (the dying is the first apply's).
+    fn apply_effect(&mut self, target: u32, e: &mut EffectData, events: bool, listed: bool) -> bool {
         let now = self.world.now;
         if e.kind == 0 {
             e.invalid = true;
@@ -210,12 +326,18 @@ impl Functions<'_> {
             }
         }
         if e.kind == TYPE_VISUAL_EFFECT {
+            if listed {
+                // `ApplyVisualEffect` (0x007A00A0, the table's entry 4) answers 3 for a visual already made (+0x74 not -1) and
+                // makes nothing else: the handler's answer is the apply's, so it ends here.
+                start_unmade_visual(self, target, e);
+                return false;
+            }
             start_visual(e, target);
         }
         // A temporary effect's age is the manager's update step added to its elapsed time (`EffectsManager::Update` 0x007A1500 runs
         // `AgeEffect` 0x007A0B10 over every effect, which here is the end time on the world's clock, so no pass is made; `CGameEffect::AddElapsed`
         // 0x0079F2A0 clamping it to the duration), and it ends when the two are equal: the same as an end time on the world's clock.
-        if e.duration_type == DURATION_TEMPORARY {
+        if e.duration_type == DURATION_TEMPORARY && !listed {
             e.ends = Some(now + f64::from(e.duration));
         }
         let scripted = !has_handler(e.kind) || e.kind == TYPE_DEATH;
@@ -224,17 +346,22 @@ impl Functions<'_> {
         // to the upkeep sum and the lengthening below and answers 3 at the invalid test (0x007A1260).
         if scripted && self.sync_refused(target, e) {
             e.invalid = true;
-        } else if scripted && !self.raise_effect_event(EVENT_APPLY, target, e) {
+        } else if scripted && events && !self.raise_effect_event(EVENT_APPLY, target, e) {
             e.invalid = true;
             // The sum still counts the refused effect (no test of the invalid word after the script, 0x007A1114).
             self.upkeep_sum(target, e.kind, Some(e));
         }
         if e.invalid {
-            self.animate_effect(target, e);
+            self.animate_effect(target, e, listed);
             return false;
         }
         if e.kind == TYPE_DEATH {
-            self.apply_death_natively(target, e.creator);
+            if listed {
+                // The handler (0x007A12E0) stops the crust again; the creature's dying (the sub-action 51's DEATH) is not its.
+                super::death::stop_innate_visuals(self.world, target);
+            } else {
+                self.apply_death_natively(target, e.creator);
+            }
         }
         // The handler's result for a type with a handler in the manager's table (0x007A0E30 returns it, and
         // `EffectsManager::AddEffect` 0x007A1920 marks the effect invalid on a 1 and lists it all the same): a screen shake
@@ -244,7 +371,7 @@ impl Functions<'_> {
         if e.kind == TYPE_2 {
             put(&mut e.engine.ints, 0, 0, TYPE_2_ENGINE_INT);
             // The LootShimmer option's byte, zero at 0x007A01CD: the handler answers 0 and starts no visual.
-            if self.world.interface.loot_shimmer {
+            if self.world.interface.loot_shimmer && !(listed && visual_started(e)) {
                 start_visual(e, target);
             }
         }
@@ -253,7 +380,7 @@ impl Functions<'_> {
             return false;
         }
         // An instant effect with an animation whose type the holder already holds is marked invalid (0x007A11F0..0x007A1203).
-        if !self.animate_effect(target, e) {
+        if !self.animate_effect(target, e, listed) {
             e.invalid = true;
             return false;
         }
@@ -403,21 +530,14 @@ impl Functions<'_> {
     }
 
     /// The death effect's removal putting a creature's crust back (0x007A1410): each valid innate visual effect applied
-    /// again, its stopped mark cleared and its visual started.
+    /// again, by its walk over the effects of duration type 5 and type 4 that are not invalid, with the apply 0x007A0E30 as the callback
+    /// ([`apply_listed_effect`]: a visual stopped by the death's apply is made again, 0x007A00A0).
     pub(super) fn restart_innate_visuals(&mut self, holder: u32) {
-        let Some(o) = self.world.get_mut(holder) else { return };
-        let mut started = Vec::new();
-        for e in o
-            .effects
-            .iter_mut()
-            .filter(|e| e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INNATE && !e.invalid)
-        {
-            e.visual_stopped = false;
-            e.visual_fitted = false;
-            start_visual(e, holder);
-            started.push((holder, e.id, e.ints.first().copied().unwrap_or(0)));
-        }
-        self.world.applied_visuals.extend(started);
+        let filter = EffectFilter::default()
+            .require(Test::DurationType(DURATION_INNATE))
+            .require(Test::Type(TYPE_VISUAL_EFFECT))
+            .require(Test::Invalid(false));
+        self.for_each_matching_effect(holder, &filter, super::manager::Callback::Apply, true);
     }
 
     /// The apply's sync rules (`crate::sync::refusal`, 0x007A0E30 at 0x007A0F21..0x007A10FA), before the APPLY_EFFECT:
@@ -489,13 +609,7 @@ impl Functions<'_> {
     /// its holder. The record is not added to. The on-unequip's slot 6 (0x007A1710) stops the visual effects and keeps
     /// them, which here is the host's: it draws an item's effects only while it is drawn on its wearer.
     pub(crate) fn replay_item_effects(&mut self, item: u32) {
-        let Some(o) = self.world.get_mut(item) else { return };
-        let mut started = Vec::new();
-        for e in o.effects.iter_mut().filter(|e| e.kind == TYPE_VISUAL_EFFECT) {
-            start_visual(e, item);
-            started.push((item, e.id, e.ints.first().copied().unwrap_or(0)));
-        }
-        self.world.applied_visuals.extend(started);
+        apply_all_effects(self, item, false);
     }
 
     /// RemoveItemVisualEffect (0x006747F0) by an effect's id (not a row: the ids

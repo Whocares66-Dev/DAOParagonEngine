@@ -1268,6 +1268,10 @@ impl World {
                 crate::combat::aoe::refresh_trigger_membership(self, o);
             }
         }
+        if active && changed {
+            // The end of `SetActive` (0x00698E22: `CALL 0x006978F0` for an activation that changed the byte, after the scene).
+            crate::effects::resume_effects(self, o);
+        }
         if !active && !kept {
             // The death's ExecuteEffect went with the clear: its DEATH waits for the command again, which only an update of
             // the creature active again queues (`crate::effects::death::death_command_ended`).

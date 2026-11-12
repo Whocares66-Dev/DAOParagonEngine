@@ -37,6 +37,25 @@ const TYPE_AMMO: i32 = 7;
 const TRAINING_UNEQUIP: i32 = 0x42E;
 const TRAINING_EQUIP: i32 = 0x42F;
 
+/// What the model's rebuild does for effects after an equip or an unequip: both handlers call `CCCreature::SetAppearance`
+/// (0x006C1400; `OnItemUnequipped` at 0x006C1A95), whose `BuildModel` (CALL 0x006C16B8, for the argument 0 it is given
+/// there) for a combat humanoid (`CAppearance::IsCombatHumanoid` 0x0069F030, 0x006BDCD0) runs `ReapplyGoreThreshold` (0x006B19B0:
+/// the hand items' effects removed and applied again, `reapply_hand_item_effects`) and then applies the creature's and its items'
+/// effects again (`build_model_effects`). Left: the rebuild's other conditions, which depend on the model the host holds
+/// (`SetAppearance` answers at once where the creature may not build its model, +0x7B4, or has no animation base, 0x006C1400), the
+/// arguments `OnItemEquipped` (0x006C16E0) gives `SetAppearance`, and the creature that is no combat humanoid, whose
+/// `BuildModel` applies them only for the argument 1 (0x006BDCD0 to 0x006BDD2B and the test at 0x006BDDEB).
+fn rebuild_model_effects(f: &mut Functions<'_>, creature: u32) {
+    let humanoid = f.data.zip(f.world.get(creature)).is_some_and(|(data, o)| {
+        o.kind == ObjectType::Creature
+            && crate::animation::trees::AppearanceTrees::of(data, o.appearance).is_combat_humanoid()
+    });
+    if humanoid {
+        crate::effects::reapply_hand_item_effects(f, creature);
+        crate::effects::build_model_effects(f, creature);
+    }
+}
+
 impl Functions<'_> {
     /// `CCCreature::HasRangedWeapon` (0x006A2AD0): a humanoid (`ForScript_IsHumanoid` 0x006A25A0, its apr_base
     /// `CombatModelTree` naming "combat_humanoid", 0x006A2ADE) whose main hand of the active set holds an item (0x006A2AF6) of
@@ -401,6 +420,12 @@ impl Functions<'_> {
         // The appearance's slot is written from the item on an equip (`SetSlotFromItem` 0x00748DA0, at 0x006C1790) and cleared
         // on an unequip (`ClearInventorySlot` 0x007489C0), the latter in the same skipped block as the rebuild.
         let (heraldry, material) = self.item(item).map_or((0, 0), |i| (i.heraldry as u8, i.material));
+        if kind == EVENT_UNEQUIP {
+            // The item's holder slot 0x18, `SEffectsHolder::RemoveAllEffects` 0x007A1710 (`CALL EDX` at 0x006C1A6B, after the
+            // item's stats come off): its effects' remove handlers run and they stay on its record, the visuals stopped, for the
+            // next equip's apply to make again ([`Self::replay_item_effects`]).
+            self.remove_all_effects_keep(item); // CALL EDX at 0x006C1A6B
+        }
         if kind == EVENT_EQUIP {
             if let Some(o) = self.world.get_mut(creature) {
                 o.creature.slot_looks.set_slot_from_item(slot, heraldry, material);
@@ -414,6 +439,7 @@ impl Functions<'_> {
             let stored = self.weapon_record(creature);
             self.recompute_weapon_style(creature);
             self.apply_equip_trees(kind, creature, item, stored);
+            rebuild_model_effects(self, creature); // SetAppearance's CALL 0x006C16B8 of BuildModel
             // `RefreshWieldedWeapons` (0x006A6640) follows the style in both handlers (0x006C1850, 0x006C1AC7), under the same gate.
             if let Some(o) = self.world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) {
                 crate::world::creature::refresh_wielded_weapons(o, slot);

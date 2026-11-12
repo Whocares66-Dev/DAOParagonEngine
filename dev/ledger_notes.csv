@@ -7827,8 +7827,8 @@ gog,decision,note
 0x0069ea50,replaced,"CCCreature::SetLookAtEnabled: the look-at's switch is the app's (world.rs look-at requests, creature/lookat.rs); on turning it off the look-at goes back to neutral (proposal)"
 0x0069eaf0,replaced,CCCreature::UpdateLookAt: the look-at's per-frame update is the app's (creature/lookat.rs)
 0x0069ebd0,not-needed,CCCreature::RefreshControllerInteraction: applies the controller interaction count to the PhysX controller; physics is the host's
-0x0069ec40,not-needed,"CCItem::CallVisualSlot6: Thunk to the item's visual object (slot 0x70 of its vtable); Paragon's item visuals are the host's (creature/character.rs worn items, effects/property_vfx.rs)."
-0x0069ec50,not-needed,"CCItem::CallVisualSlot5Null: Thunk to the item's visual object (slot 0x70 of its vtable); Paragon's item visuals are the host's (creature/character.rs worn items, effects/property_vfx.rs)."
+0x0069ec40,not-needed,"CCItem::CallVisualSlot6: a thunk to the item's effects holder (the SEffectsHolder sub-object at +0x70) slot 0x18, SEffectsHolder::RemoveAllEffects 0x007A1710, which ForEachHandSlotItem 0x006A0ED0 calls in CCCreature::ReapplyGoreThreshold 0x006B19B0 (Functions::reapply_hand_item_effects, effects/hand_items.rs)."
+0x0069ec50,not-needed,"CCItem::CallVisualSlot5Null: a thunk to the item's effects holder (+0x70) slot 0x14 with 0, SEffectsHolder::ApplyAllEffects 0x007A17D0, which ForEachHandSlotItem 0x006A0ED0 calls in CCCreature::ReapplyGoreThreshold 0x006B19B0 (Functions::reapply_hand_item_effects, effects/hand_items.rs)."
 0x0069ec70,not-needed,TintBlock::TintBlock(const TintBlock&): the copy constructor of a name and ten colour vectors; Rust's Clone.
 0x0069ed50,not-needed,CCCreature::RenderPortrait: renders the portrait; GUI host
 0x0069ed70,not-needed,HideAbilityHeaderMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -11603,7 +11603,6 @@ gog,decision,note
 0x007a07f0,replaced,"SEffectsHolder::StopEffectVisualsMatching: same as StopAllEffectVisuals, by a filter; EffectData::visual_stopped and the list (crates/core/src/effects.rs)"
 0x007a0d30,replaced,SEffectsHolder::RemoveDeathEffects: remove_death_effects in crates/core/src/combat.rs
 0x007a0dc0,left,"EffectsHolder::RemoveSyncEffects: Functions::remove_sync_effects in crates/core/src/effects/holder.rs, called where the exe calls it: SetPosition, SetActive, JumpToObject (0x007A3F48) and JumpToLocation (0x007A42AD). Left: the TeleportPlayerToCursor caller (0x0070D4EC), a debug-only message whose key binding (TeleportPlayer--DEBUG) Paragon skips, as the game's own keymap does not offer it."
-0x007a1650,left,"EffectsManager::ApplyAllEffects: ForEachMatchingEffect with an empty filter and ApplyEffect 0x007A0E30 as callback, then holder slot 0x34 (CCCreature::MarkEffectsDirty 0x0069EB30, a dirty byte read by RefreshPoolMemberState; Paragon reads the list afresh). The item holder's use of it (the on-equip) is replay_item_effects; a creature's (ResumeEffects 0x006978F0) is left, see its row."
 0x007a1800,replaced,"SEffectsHolder::UpdateEffects calls EffectsManager::Update: expire_effects in crates/core/src/effects.rs, each frame"
 0x007a1b00,not-needed,"CCObject::AddMoveToLocationSubAction: builds a sub-action 0xE for its one caller, StayNearLocation (0x007A4AF0), which the ledger has as not-needed (no creator found in the exe or scripts)."
 0x007a1bd0,not-needed,"CCObject::AddApproachRangedSubAction: builds a sub-action 0xF for ForceFollowObject (0x007A1F10) and StayNearObject (0x007A48B0, 0x007A49E0), all not-needed (no creator found in the exe or scripts)."

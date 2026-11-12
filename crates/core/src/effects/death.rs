@@ -270,6 +270,23 @@ pub fn has_simulate_death(o: &crate::world::Object) -> bool {
 /// "Read for DAOParagonEngine #169".
 pub(super) const SPAWNED_DEAD_MARK: usize = 4;
 
+/// The death effect's apply removes the creature's innate visual effects, its crust (`EffectsManager::ApplyDeathEffectHandler`
+/// 0x007A12E0): the effects that pass three ANDed matchers (0x007A137D-0x007A13D2, evaluator 0x00A64770), duration type 5, type 4
+/// and not invalid (invalid word 0); an already invalid one stays. The matchers' callback 0x007A0C50 runs the type's remove handler
+/// (type 4: 0x007A0150 kills the visual handle at +0x74) and returns 3, so the effect stays listed and valid (EFFECTS.md,
+/// 06c6d5b): here it is marked stopped (`EffectData::visual_stopped`), the host plays its cessation, and the death effect's
+/// removal starts it again.
+pub(super) fn stop_innate_visuals(world: &mut World, holder: u32) {
+    let Some(o) = world.get_mut(holder) else { return };
+    for e in o
+        .effects
+        .iter_mut()
+        .filter(|e| e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INNATE && !e.invalid)
+    {
+        e.visual_stopped = true;
+    }
+}
+
 impl Functions<'_> {
     /// A creature placed dead, as the engine reads CREATURE_SPAWN_DEAD (0x006BF710, after the
     /// creature's instance is read, and again at a conversation's or staged scene's release,
@@ -363,19 +380,8 @@ impl Functions<'_> {
                 .insert((crate::combat::HEALTH, crate::combat::CURRENT), 0.0);
             o.state.insert("health", 0);
         }
-        // The death effect's apply removes the creature's innate visual effects, its crust: the
-        // effects that pass three ANDed matchers (0x007A137D-0x007A13D2, evaluator 0x00A64770),
-        // duration type 5, type 4 and not invalid (invalid word 0); an already invalid one stays.
-        // The matchers' callback 0x007A0C50 runs the type's remove handler (type 4: 0x007A0150 kills the visual handle at
-        // +0x74) and returns 3, so the effect stays listed and valid (EFFECTS.md, 06c6d5b): here it is marked stopped
-        // (`EffectData::visual_stopped`), the host plays its cessation, and the death effect's removal starts it again.
-        for e in o
-            .effects
-            .iter_mut()
-            .filter(|e| e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INNATE && !e.invalid)
-        {
-            e.visual_stopped = true;
-        }
+        stop_innate_visuals(self.world, target);
+        let Some(o) = self.world.get_mut(target) else { return };
         // The handler's last step queues the death command (ExecuteEffect, static, at the front),
         // which clears the queue (commands.gda's override 2, lib-agent-2's reading): what was
         // queued is dropped with no COMMAND_COMPLETE, and the command under way ends as cleared,

@@ -865,6 +865,12 @@ pub struct World {
     /// The creatures a SimulateDeath (0x415) was applied to with no death effect on top and no simulated death held: the holder's
     /// death hook (`SEffectsHolder_OnDeath` 0x006B3620: look-at neutral, movement stopped, no longer an obstacle) is the host's.
     pub death_notices: Vec<u32>,
+    /// The holders whose effects the exe applies again with the events off (`SEffectsHolder::ApplyAllEffects` 0x007A17D0 with its
+    /// argument 0): an object shown (`CCObject::SetVisible` 0x0069A950, [`crate::party::set_visible`]) and one activated
+    /// (`CCObject::ResumeEffects` 0x006978F0, [`crate::effects::resume_effects`]). Drained by
+    /// [`crate::vm::functions::Functions::apply_requested_effects`], which needs the install's tables (an effect's sync rules, its
+    /// clip's length) that the world does not hold.
+    pub effects_to_apply: Vec<u32>,
     /// The creatures whose DEATH was raised and whose decay behaviour is not 2: their physics controller is destroyed
     /// (`CCCreature::DestroyPhysicsController`, in sub-action 51 after the event, 0x007AAC10), which the host takes as the
     /// removal of their collision body.
@@ -1106,6 +1112,7 @@ impl Default for World {
             placed: Vec::new(),
             shown_on: Vec::new(),
             visible_changed: Vec::new(),
+            effects_to_apply: Vec::new(),
             located: Vec::new(),
             cutscene: None,
             cutscene_replacements: Vec::new(),

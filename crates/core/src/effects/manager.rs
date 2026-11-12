@@ -91,6 +91,9 @@ pub(crate) enum Callback {
     RemoveAndDrop,
     /// `RemoveEffectKeep` (0x007A0C50): its remove handler runs and the effect stays listed and valid.
     RemoveKeep,
+    /// `ApplyEffect` (0x007A0E30) on an effect the list holds: applied again, and kept (its answers are 0 and 3 for a listed
+    /// effect; 1, a drop, is for a null one). [`super::apply::apply_all_effects`].
+    Apply,
 }
 
 impl Functions<'_> {
@@ -157,6 +160,11 @@ impl Functions<'_> {
                 }
                 Walked::Drop
             }
+            Callback::Apply => {
+                // The callback `ApplyAllEffects` pushes for the walk (PUSH 0x7A0E30 at 0x007A1699).
+                super::apply::apply_listed_effect(self, holder, id, events);
+                Walked::Keep
+            }
             Callback::RemoveKeep => {
                 // 0x007A0C50: the handler alone, not the invalid mark; a scripted type's REMOVE_EFFECT is raised still.
                 self.run_remove_handlers(holder, id, events);
@@ -180,6 +188,16 @@ impl Functions<'_> {
         };
         self.raise_remove_effect(holder, &e, events);
         self.world.remove_native_numbers(holder, &e);
+        // The remove handlers of types 2 and 4 (`RemoveVisualEffect` 0x007A0150, the table's entries 2 and 4 at 0x007A1820): the visual made is stopped and its handle
+        // (+0x74) put back to -1, while the effect stays listed and valid.
+        if matches!(e.kind, super::apply::TYPE_2 | super::TYPE_VISUAL_EFFECT)
+            && let Some(listed) = self
+                .world
+                .get_mut(holder)
+                .and_then(|o| o.effects.iter_mut().find(|x| x.id == id))
+        {
+            listed.visual_stopped = true;
+        }
         if e.kind == super::TYPE_UPKEEP {
             self.upkeep_sum_without(holder, id);
         }
@@ -221,6 +239,8 @@ impl Functions<'_> {
     /// `SEffectsHolder::RemoveAllEffects` (0x007A1710, through `RemoveAllEffectsKeep` 0x007A15E0): the holder's events off and
     /// its keep byte (+5) on, every effect's remove handler run and none taken off the list (the holder is being reset, as
     /// an area of effect's owner is: combat/aoe.rs). Not an end: no effect is marked invalid.
+    /// Its callers' calls: a creature's or item's effects hidden (`CCCreature::SetEffectsActive` 0x006A0F10, a cutscene actor's hide)
+    /// and a hand item's before its weapon model is rebuilt (`CallVisualSlot6`, `reapply_hand_item_effects`).
     #[allow(dead_code)] // The reset's (combat/aoe.rs does its own pass); the walk's keep callback is held here, tested.
     pub(crate) fn remove_all_effects_keep(&mut self, holder: u32) {
         self.for_each_matching_effect(holder, &EffectFilter::default(), Callback::RemoveKeep, false);

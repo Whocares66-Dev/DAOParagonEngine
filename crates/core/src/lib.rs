@@ -174,9 +174,10 @@ pub use effects::projectiles::{Projectile, fly_projectiles};
 pub use effects::{
     DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, EngineArguments,
     FLAG_DISABLE_COMBAT, FLAG_DISABLE_INPUT, FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS, FLAG_DISABLE_SPELLS,
-    FLAG_DISABLE_TALENTS, HELD, KeptArrays, TYPE_VISUAL_EFFECT, add_conjure_effect, age_effects, apply_visual_effect,
-    common_effect_flags, effect_counter, effects_flags, hold_inactive_effects, on_anim_event_deathblow_damage,
-    remove_visual_effects, restore_effect_counter, start_held_visual_effect,
+    FLAG_DISABLE_TALENTS, HELD, KeptArrays, TYPE_VISUAL_EFFECT, add_conjure_effect, age_effects,
+    apply_requested_effects, apply_visual_effect, common_effect_flags, effect_counter, effects_flags,
+    hold_inactive_effects, on_anim_event_deathblow_damage, remove_visual_effects, restore_effect_counter,
+    start_held_visual_effect,
 };
 pub use end_shared::{CommandEnd, LOADED_LOOK_PARTS, LoadedShots, RootHold};
 pub use interface::chains::{ChainEntry, ability_chains};

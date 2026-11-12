@@ -15,11 +15,14 @@
 
 pub(crate) mod animation;
 mod apply;
-pub(crate) use apply::has_top_death_effect;
+pub use apply::apply_requested_effects;
+pub(crate) use apply::{has_top_death_effect, resume_effects};
 pub(crate) mod death;
 pub(crate) mod functions;
 mod hand_items;
-pub(crate) use hand_items::{refresh_hand_item_stealth, set_stealth_enabled};
+pub(crate) use hand_items::{
+    build_model_effects, reapply_hand_item_effects, refresh_hand_item_stealth, set_stealth_enabled,
+};
 pub(crate) mod manager;
 pub(crate) mod paperdoll;
 mod property_vfx;

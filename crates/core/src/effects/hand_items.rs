@@ -17,6 +17,7 @@
 //! when it is cleared (`ApplyLastOnHitPropertyVfx` 0x00759880, `ClearHandItemStealth`): effects/property_vfx.rs.
 //!
 
+use super::apply::apply_all_effects;
 use super::manager::{EffectFilter, Test};
 use super::{DURATION_EQUIPPED, TYPE_VISUAL_EFFECT};
 use crate::vm::functions::Functions;
@@ -98,6 +99,42 @@ impl Functions<'_> {
                 self.remove_hand_item_effect(item, GHOST_ABILITY);
             }
         }
+    }
+}
+
+/// What `CCCreature::ReapplyGoreThreshold` (0x006B19B0) does to the hand items' effects around the weapon models' rebuild: before
+/// it, each hand item's holder slot 0x18 (`ForEachHandSlotItem` 0x006A0ED0, CALL at 0x006B1A07, with `CCItem::CallVisualSlot6`,
+/// `SEffectsHolder::RemoveAllEffects` 0x007A1710: the remove handlers run, the effects kept; the visuals stop); after it, and
+/// only for an active creature (its byte +0x2C5, tested at 0x006B1B92), slot 0x14 with 0 (`CallVisualSlot5Null`, the
+/// events off: [`apply_all_effects`]). The model's own part (its flag 2, the weapons' meshes) is the host's.
+pub(crate) fn reapply_hand_item_effects(f: &mut Functions<'_>, creature: u32) {
+    let items = f.hand_items(creature);
+    for &item in &items {
+        f.remove_all_effects_keep(item);
+    }
+    if f.world.get(creature).is_some_and(|o| o.active) {
+        for item in items {
+            apply_all_effects(f, item, false);
+        }
+    }
+}
+
+/// What `CCCreature::BuildModel` (0x006BDC70) does for effects once the model is built, in any game mode but loading (the
+/// mode's number 9 is the loading mode, `GM_LOADING`; 0x006BE09F compares it): the creature's own effects applied again
+/// (holder slot 0x14 with 0, the CALL at 0x006BE0AF) and those of each item in its equipment (the CALL at 0x006BE0F0), the events off. The equipment
+/// location's count (`Equipment::GetItemCount` 0x00797100, `ItemLocation::GetItemCount`) is that of the active
+/// set's slots, which `equipped` holds. A load reaches the effects when the object is shown ([`crate::party::set_visible`]).
+pub(crate) fn build_model_effects(f: &mut Functions<'_>, creature: u32) {
+    if f.world.interface.game_mode == crate::interface::GameMode::Loading {
+        return;
+    }
+    apply_all_effects(f, creature, false);
+    let items: Vec<u32> = f
+        .world
+        .get(creature)
+        .map_or_else(Vec::new, |o| o.equipped.values().copied().collect());
+    for item in items {
+        apply_all_effects(f, item, false);
     }
 }
 
@@ -189,5 +226,46 @@ mod tests {
         set_stealth_enabled(f.world, creature);
         refresh_hand_item_stealth(&mut f, creature);
         assert!(marks(f.world, item).is_empty());
+    }
+
+    fn visual(w: &World, item: u32) -> super::super::EffectData {
+        w.get(item).unwrap().effects[0].clone()
+    }
+
+    /// `ReapplyGoreThreshold` (0x006B19B0): each hand item's effects removed (`CallVisualSlot6`, slot 0x18) and, the creature
+    /// active (+0x2C5), applied again (`CallVisualSlot5Null`, slot 0x14 with 0): the item's visual is made once more.
+    #[test]
+    fn the_weapon_rebuild_removes_and_applies_the_hand_items_effects_for_an_active_creature() {
+        let (mut w, creature, item) = setup();
+        let mut f = Functions::new(&mut w);
+        f.apply_ghost_vfx_to_item(item);
+        f.world.applied_visuals.clear();
+        reapply_hand_item_effects(&mut f, creature);
+        assert!(!visual(f.world, item).visual_stopped);
+        assert_eq!(f.world.applied_visuals, [(item, visual(f.world, item).id, GHOST_VFX)]);
+        // An inactive creature's items are removed and not applied again.
+        f.world.applied_visuals.clear();
+        f.world.get_mut(creature).unwrap().active = false;
+        reapply_hand_item_effects(&mut f, creature);
+        assert!(visual(f.world, item).visual_stopped);
+        assert!(f.world.applied_visuals.is_empty());
+    }
+
+    /// `BuildModel` (0x006BDC70 at 0x006BE09F): the creature's and its items' effects are applied again in any mode but the
+    /// loading mode (9).
+    #[test]
+    fn the_model_build_applies_the_creatures_and_items_effects_again_except_while_loading() {
+        let (mut w, creature, item) = setup();
+        let mut f = Functions::new(&mut w);
+        f.apply_ghost_vfx_to_item(item);
+        f.remove_all_effects_keep(item);
+        f.world.applied_visuals.clear();
+        f.world.interface.game_mode = crate::interface::GameMode::Loading;
+        build_model_effects(&mut f, creature);
+        assert!(visual(f.world, item).visual_stopped);
+        f.world.interface.game_mode = crate::interface::GameMode::Explore;
+        build_model_effects(&mut f, creature);
+        assert!(!visual(f.world, item).visual_stopped);
+        assert_eq!(f.world.applied_visuals.len(), 1);
     }
 }
