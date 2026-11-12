@@ -348,13 +348,26 @@ impl DesiredFacing {
     }
 }
 
-/// `MovementController::SetDesiredFacing` (0x00A638B0): `direction`'s squared length (3-D, 0x00A638BF..0x00A638DF) at or
-/// under 1e-6 clears the desired facing; else it is `direction` on the ground normalised (`Vector3::Normalized` 0x00451A30 of
-/// (x, y, 0), 0x00A6390D). With the controller's `facing` (+0xA0) longer than that (or NaN: the `JNP` at 0x00A63952 takes
-/// only less or equal) and `Vector3::AngleBetween` (0x004D4C90) the two at or under [`TURN_ANGLE`], nothing more. Else the
-/// controller in state 0 (+0xF0) is set to state 4 (`SetState` 0x00A63800) unless its byte +0x74 (`drawn`, what
-/// `CCCreature::SetVisible` stores) is set and its animation set's +0xC0 holds a root-motion clip (`root_clip_held`,
-/// `CCObject::IsRootMotionClipHeld` 0x00695670's test).
+/// The desired facing `MovementController::SetDesiredFacing` (0x00A638B0) keeps for a direction: none where its squared
+/// length in 3-D (z*z + (x*x + y*y), 0x00A638BF..0x00A638DF) is 1e-6 (the float at 0x00B596B8) or less, or NaN (`TEST AH,
+/// 0x41` / `JNZ` at 0x00A638EA takes the unordered compare too); else the direction on the ground normalised
+/// (`Vector3::Normalized` 0x00451A30 of (x, y, 0), 0x00A6390D), so one straight up or down is (1, 0, 0).
+pub fn desired_facing_along(direction: [f32; 3]) -> Option<[f32; 3]> {
+    let [x, y, _] = direction;
+    let long = crate::angle::squared_length(direction) > crate::angle::NO_DIRECTION_SQUARED;
+    long.then(|| crate::angle::normalized([x, y, 0.0])) // CALL 0x00451A30
+}
+
+/// `MovementController::SetDesiredFacing` (0x00A638B0): a `direction` with no desired facing ([`desired_facing_along`])
+/// clears it (0x00A63999); else that is stored (+0x90, 0x00A6391B). With the controller's `facing` (+0xA0) not at or under
+/// the 1e-6 squared length (the `JNP` at 0x00A63952 takes only less or equal, so a NaN one is measured too) and
+/// `Vector3::AngleBetween` (0x004D4C90) of the two not over [`TURN_ANGLE`] (`JNZ` at 0x00A63969 on less, equal or unordered:
+/// a NaN angle also ends here), nothing more. Else the controller in state 0 (+0xF0) is set to state 4 (`SetState`
+/// 0x00A63800) unless its byte +0x74 (`drawn`, what `CCCreature::SetVisible` stores) is set and its animation set's +0xC0
+/// holds a root-motion clip (`root_clip_held`, `CCObject::IsRootMotionClipHeld` 0x00695670's test).
+///
+/// Left: the `MOVAPS` at 0x00A6391B also stores `Normalized`'s fourth lane at +0x9C, the vector's padding, which nothing
+/// reads.
 pub fn set_desired_facing(
     direction: [f32; 3],
     facing: [f32; 3],
@@ -362,15 +375,14 @@ pub fn set_desired_facing(
     drawn: bool,
     root_clip_held: bool,
 ) -> DesiredFacing {
-    let [x, y, _] = direction;
-    if crate::angle::squared_length(direction) <= crate::angle::NO_DIRECTION_SQUARED {
+    let Some(desired) = desired_facing_along(direction) else {
         return DesiredFacing::Cleared; // JNZ at 0x00A638EA
-    }
-    let desired = crate::angle::normalized([x, y, 0.0]); // CALL 0x00451A30
+    };
     let [fx, fy, fz] = facing;
     // Summed y, x, then z (0x00A63922..0x00A6393D).
     let facing_short = (fy * fy + fx * fx) + fz * fz <= crate::angle::NO_DIRECTION_SQUARED;
-    if !facing_short && crate::angle::angle_between(desired, facing) <= TURN_ANGLE {
+    // Not over, so a NaN angle is faced as the exe's unordered compare is.
+    if !facing_short && !(crate::angle::angle_between(desired, facing) > TURN_ANGLE) {
         return DesiredFacing::Faced(desired); // JNZ at 0x00A63969
     }
     if idle && (!drawn || !root_clip_held) {
@@ -811,9 +823,8 @@ mod tests {
         ));
     }
 
-    /// A facing of squared length 1e-6 or less, or NaN, skips the angle test (`JNP` at 0x00A63952 jumps to the state test only
-    /// on less or equal; a NaN compare falls through to `AngleBetween`, whose NaN is not at or under the threshold): the state
-    /// test alone decides.
+    /// A facing of squared length 1e-6 or less skips the angle test (`JNP` at 0x00A63952 jumps to the state test on less or
+    /// equal): the state test alone decides, even for a direction along `Normalized`'s (1, 0, 0) of that facing.
     #[test]
     fn set_desired_facing_with_no_facing_goes_to_the_state_test() {
         assert_eq!(
@@ -824,10 +835,43 @@ mod tests {
             set_desired_facing(EAST, [0.0; 3], false, false, false),
             DesiredFacing::Held(EAST)
         );
-        assert_eq!(
-            set_desired_facing(EAST, [f32::NAN; 3], true, false, false),
-            DesiredFacing::Turn(EAST)
-        );
+    }
+
+    /// A NaN facing is measured (the `JNP` at 0x00A63952 does not take the unordered compare) and its NaN angle leaves the
+    /// state (`JNZ` at 0x00A63969 takes the unordered compare): an idle, free controller does not turn, the desired facing
+    /// stored.
+    #[test]
+    fn set_desired_facing_with_a_nan_facing_sets_no_state() {
+        let r = set_desired_facing(EAST, [f32::NAN; 3], true, false, false);
+        assert_eq!(r, DesiredFacing::Faced(EAST));
+        assert_eq!(r.desired(), EAST);
+    }
+
+    /// A direction whose squared length is NaN clears the desired facing as a short one does (`TEST AH, 0x41` / `JNZ` at
+    /// 0x00A638EA takes the unordered compare), the state left; [`desired_facing_along`], the script apply's reading of the
+    /// same test, has none for it.
+    #[test]
+    fn set_desired_facing_clears_for_a_nan_direction() {
+        for d in [[f32::NAN, 0.0, 0.0], [0.0, 1.0, f32::NAN], [f32::NAN; 3]] {
+            assert_eq!(
+                set_desired_facing(d, NORTH, true, false, false),
+                DesiredFacing::Cleared,
+                "{d:?}"
+            );
+            assert_eq!(desired_facing_along(d), None, "{d:?}");
+        }
+    }
+
+    /// The desired facing of a direction alone is what the whole call stores: none for a short one, (x, y, 0) normalised for
+    /// a longer one, (1, 0, 0) for a vertical one past the 3-D length test.
+    #[test]
+    fn desired_facing_along_is_what_set_desired_facing_stores() {
+        assert_eq!(desired_facing_along([0.0005, 0.0005, 0.0005]), None);
+        assert_eq!(desired_facing_along([0.0, 0.0, 0.002]), Some(EAST));
+        for d in [[3.0, 4.0, 12.0], [-2.0, 0.5, 0.0], [0.0, 0.0, -7.0]] {
+            let whole = set_desired_facing(d, NORTH, false, true, true);
+            assert_eq!(desired_facing_along(d), Some(whole.desired()), "{d:?}");
+        }
     }
 
     /// Idle and not drawn (+0x74 clear, 0x00A63978): state 4, whether a root-motion clip is held or not.

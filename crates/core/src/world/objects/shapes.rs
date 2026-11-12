@@ -72,10 +72,9 @@ pub(crate) fn apply_facing(
     }
     match o.kind {
         ObjectType::Creature => {
-            if d[2] * d[2] + d[0] * d[0] + d[1] * d[1] <= 1e-6 {
+            let Some([x, y, _]) = crate::movement::desired_facing_along(d) else {
                 return;
-            }
-            let [x, y, _] = crate::angle::normalized([d[0], d[1], 0.0]);
+            };
             o.set_facing(facing_along(x, y));
         }
         ObjectType::Placeable => {
