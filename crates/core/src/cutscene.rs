@@ -993,24 +993,25 @@ pub fn jump_applies_at_bind(start: f32) -> bool {
     start <= 0.0
 }
 
-/// An animation action's applied travel (`ActionPlayAnimation` +0x68 applied, +0x69 and +0x6A two flags the file gives
-/// (the constructor 0x007DAD20 reads them as bytes): +0x69 keeps the stored weight where it is set (`AddExtendedGadAtEnd` 0x007D9450 stores -1 else,
-/// which is added directly), the clip is blended; +0x6A, once the clip's end is passed, adds one extended entry in its place
-/// (`Update` 0x007DB400), the clip is extended; +0x78 the position delta added, +0x88 the orientation multiplied in).
+/// An animation action's travel flags and the travel it last applied directly. The constructor (0x007DAD20) reads three bytes of
+/// the file: PlayGad into the action's +0x80, BlendGad into +0x81, ExtendGad into +0x82. `ApplyGadStep` (0x007D92E0) keeps a direct
+/// step's delta (+0x90) and orientation (+0xA0); each update starts by resetting them (`ResetAppliedGad` 0x007CD360: zero and the
+/// identity).
 #[derive(Clone, Copy, Debug)]
 pub struct AppliedGad {
-    pub applied: bool,
-    pub flag_a: bool,
-    pub flag_b: bool,
+    pub play_gad: bool,
+    pub blend_gad: bool,
+    pub extend_gad: bool,
     pub position: Vec3,
     pub orientation: Quat,
 }
 
-/// `ActionPlayAnimation::UndoAppliedGad` (0x007D10B0): a clip applied directly (neither flag) gives back its travel: the actor's
-/// stage-local place less the delta it added, its stage-local orientation times the conjugate of the one it multiplied in
-/// (`cur x conj(applied)`); then the record is reset (`ResetAppliedGad` 0x007CD360). None where there is nothing to undo.
+/// `ActionPlayAnimation::UndoAppliedGad` (0x007D10B0): a clip with PlayGad and neither BlendGad nor ExtendGad (0x007D10C3,
+/// 0x007D10CC, 0x007D10D5) gives back its last direct step: the actor's place less the delta, its orientation times the
+/// conjugate of the one it multiplied in (`cur x conj(applied)`); then the record is reset (`ResetAppliedGad` CALL 0x007D113E).
+/// None where there is nothing to undo.
 pub fn undo_applied_gad(g: &AppliedGad, local_position: Vec3, local_orientation: Quat) -> Option<(Vec3, Quat)> {
-    if !g.applied || g.flag_a || g.flag_b {
+    if !g.play_gad || g.blend_gad || g.extend_gad {
         return None;
     }
     let p = [
@@ -1706,9 +1707,9 @@ mod tests {
         assert_eq!((base, local), ([1.0, 1.0, 2.0], [0.0, 0.0, 2.0]));
         assert!(snap_to_walkmesh([0.0; 3], None, [0.0; 3], [0.0; 3]).is_none());
         let g = AppliedGad {
-            applied: true,
-            flag_a: false,
-            flag_b: false,
+            play_gad: true,
+            blend_gad: false,
+            extend_gad: false,
             position: [1.0, 0.0, 0.0],
             orientation: Quat::IDENTITY,
         };
@@ -1716,7 +1717,9 @@ mod tests {
             undo_applied_gad(&g, [3.0, 0.0, 0.0], Quat::IDENTITY).unwrap().0,
             [2.0, 0.0, 0.0]
         );
-        assert!(undo_applied_gad(&AppliedGad { flag_a: true, ..g }, [3.0; 3], Quat::IDENTITY).is_none());
+        /// Fixture: an actor's place.
+        const PLACE: Vec3 = [3.0; 3];
+        assert!(undo_applied_gad(&AppliedGad { blend_gad: true, ..g }, PLACE, Quat::IDENTITY).is_none());
         let local = get_stage_local_position([5.0, 0.0, 0.0], [1.0, 0.0, 0.0], Quat::IDENTITY);
         assert_eq!(local, [4.0, 0.0, 0.0]);
         // A link's offset: the place less the origin's, turned back by the origin's orientation; a link ends at its length.

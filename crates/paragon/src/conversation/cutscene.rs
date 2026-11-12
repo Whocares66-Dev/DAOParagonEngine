@@ -335,7 +335,8 @@ pub struct Playing {
     movie_stopped: bool,
     /// The engine's own sound events the actions played since the host looked (the movie's OnMovie ducking, 0x007CE7F3).
     engine_sounds: Vec<&'static str>,
-    voice_requests: Vec<(String, u32, Option<u32>)>,
+    /// Each line asked for: its bank, its text, its speaker and the actor that speaks it.
+    voice_requests: Vec<(String, u32, Option<u32>, usize)>,
     /// A line cut of a line with no voice in game: its spoken lines are not heard (the line's NoVOIngame; each action's own, read in 0x007DC0D0 at 0x007DC2A7,
     /// is `Action::no_vo_in_game`, honoured when the voice is asked for).
     no_voice: bool,
@@ -471,6 +472,13 @@ struct Acted {
     /// they ended, and which have (`+0x548`).
     extended: Vec<Extended>,
     extended_done: std::collections::HashSet<usize>,
+    /// Its clip records (+0x528): the animation actions whose update added their clip, in the order they were added, each
+    /// dropped once its window no longer covers the time (`RemoveAnimationsNotCovering` 0x007D6080).
+    recorded: Vec<usize>,
+    /// Each animation action's applied travel (the action's +0x90 the position, +0xA0 the orientation): reset at the start of each of its
+    /// updates (`ResetAppliedGad` CALL 0x007DB437), set by a direct step (`ApplyGadStep` 0x007D92E0), here with the position
+    /// turned by the stage as the actor's place is.
+    applied: HashMap<usize, (Vec3, Quat)>,
     /// The blend list (+0x538): weight, delta and orientation of the clips with BlendGad, resolved after category 20.
     blend: Vec<(f32, Vec3, Quat)>,
     /// Each shake's noise tables (x, y, z), made by its first update.
@@ -854,7 +862,15 @@ fn update_between_categories(
                 acted.pose = None;
             }
         }
+        // `UpdateFollowerAniHack` (0x007D6140) for an actor with a pose (+0x450, as [`rules::follower_pose_end`] reads it)
+        // drops the clips not covering the time (`RemoveAnimationsNotCovering` CALL 0x007D6279) before the gads are applied.
+        if ctx.cut.actors[a].pose.is_some() {
+            remove_animations_not_covering(ctx, a, acted, t);
+        }
         cross_twenty(ctx, acted);
+        // `ResetClipGads` (CALL 0x007D8650): every clip record's applied travel reset, so only an undo in the step that applied
+        // it takes anything back.
+        acted.applied.clear();
         // The look-at's part of the crossing (0x007D865E to 0x007D871F): for an actor with a look-at (a creature or a figure), the
         // neutral reset from a previous pose (0x007D866F to 0x007D86B7), then for a head tracking the flags at the cut's start and by `RealignCont`, then
         // `RealignOrientation`, whose placement is due.
@@ -927,6 +943,59 @@ fn get_extended_gad_orientation(extended: &[Extended]) -> Quat {
 /// rotated as above, with that weight if it has BlendGad and none (-1) if not. The engine's update runs only for `t <= stop + 1e-4`,
 /// so the entry is made if a step lands in (stop - 1e-5, stop + 1e-4]: every action's stop is a step time (0x007DD4C0), so this
 /// one does, exactly at the stop.
+/// `ActionPlayAnimation::Update` (0x007DB400) as it bears on the actor's place: the action's applied travel reset (CALL
+/// 0x007DB437); an action whose clip is no overlay (the action's +0x68 clear, 0x007DB488) drops the actor's clip records its window no
+/// longer covers (`RemoveAnimationsNotCovering` CALL 0x007DB4A7), each taking back the travel its action last applied
+/// directly (`UndoAppliedGad` 0x007D10B0, CALL 0x007D611E); its own clip recorded where it is not (`VectorIndexOf` CALL 0x007DB6E5, the push CALL 0x007DB6F2); then the travel step.
+fn animation_update(ctx: &Ctx, a: usize, n: usize, x: &CutsceneAction, t: f32, acted: &mut Acted) {
+    acted.applied.remove(&n);
+    if !acted.clips.get(&n).is_some_and(|c| c.overlay) {
+        remove_animations_not_covering(ctx, a, acted, t);
+    }
+    if !acted.recorded.contains(&n) {
+        acted.recorded.push(n);
+    }
+    gad_update(ctx, a, n, x, t, acted);
+}
+
+/// `Actor::RemoveAnimationsNotCovering` (0x007D6080): each clip record whose action's window does not cover `t` (`t < start ||
+/// stop <= t`) is dropped, in order, and its action's directly applied travel taken back (`UndoAppliedGad` 0x007D10B0: only
+/// for a clip with PlayGad and neither BlendGad nor ExtendGad, 0x007D10C3..0x007D10D5; the place less the delta, the turn
+/// times the conjugate, then `ResetAppliedGad` CALL 0x007D113E).
+fn remove_animations_not_covering(ctx: &Ctx, a: usize, acted: &mut Acted, t: f32) {
+    let actions = &ctx.cut.actors[a].actions;
+    let mut kept = Vec::with_capacity(acted.recorded.len());
+    for m in std::mem::take(&mut acted.recorded) {
+        let Some(y) = actions.get(m) else { continue };
+        if covers(y, t) {
+            kept.push(m);
+            continue;
+        }
+        let Some((delta, turn)) = acted.applied.remove(&m) else {
+            continue;
+        };
+        let g = rules::AppliedGad {
+            play_gad: y.play_gad,
+            blend_gad: y.blend_gad,
+            extend_gad: y.extend_gad,
+            position: delta.to_array(),
+            orientation: to_core(turn),
+        };
+        let place = acted.position.unwrap_or(Vec3::ZERO);
+        let orientation = acted.orientation.unwrap_or(Quat::IDENTITY);
+        if let Some((p, o)) = rules::undo_applied_gad(&g, place.to_array(), to_core(orientation)) {
+            if let Some(at) = acted.position.as_mut() {
+                *at = Vec3::from_array(p);
+                set_model_place(ctx, acted); // UndoAppliedGad's SetStagePlace
+            }
+            if let Some(at) = acted.orientation.as_mut() {
+                *at = from_core(o);
+            }
+        }
+    }
+    acted.recorded = kept;
+}
+
 fn gad_update(ctx: &Ctx, a: usize, n: usize, x: &CutsceneAction, t: f32, acted: &mut Acted) {
     if !x.play_gad {
         return;
@@ -960,6 +1029,8 @@ fn gad_update(ctx: &Ctx, a: usize, n: usize, x: &CutsceneAction, t: f32, acted: 
     if let Some(o) = acted.orientation.as_mut() {
         *o *= orientation;
     }
+    // The step's travel kept as the action's applied record (+0x90, +0xA0), which an undo takes back.
+    acted.applied.insert(n, (ctx.stage.1 * delta, orientation));
 }
 
 /// The crossing of category 20 (`UpdateBetweenCategories` 0x007D8610 -> `ApplyExtendedGads` 0x007D84A0 at 0x007D8642, then
@@ -1148,7 +1219,7 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
         SPEAK_LINE => player.subtitle = (x.text != u32::MAX).then_some(x.text),
         // ActionChangeVisibility (0x007D44C0): every live update, nothing restoring it until the release.
         CHANGE_VISIBILITY => acted.hidden = !x.visible,
-        ANIMATION => gad_update(ctx, a, n, x, t, acted),
+        ANIMATION => animation_update(ctx, a, n, x, t, acted),
         SHAKE => shake(ctx, a, acted, x, n, t, player),
         // ActionSnapToWalkmesh::Update (0x007DCD50): each live update, the place on the ground (the ground, where the area has one).
         // The trace's ranges 2.0 then 100000.0 and the place moved by the snapped delta, from the `JZ` at 0x007DCD78 on.
@@ -1534,7 +1605,7 @@ impl Playing {
                     // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7, its nonzero byte skipping the project load, the event and the face at 0x007DC2E3) plays no voice.
                     // Its speaker, whose face moves with the line (face.rs): the actor's bound creature.
                     self.voice_requests
-                        .push((x.vo_bank.clone(), x.text, self.actors[a].object));
+                        .push((x.vo_bank.clone(), x.text, self.actors[a].object, a));
                 }
             }
         }
@@ -2897,8 +2968,9 @@ const WEAPON_PARTS: i32 = 91;
 /// `AttachNode` names for the row (0x007D3D2F: table 0x5B, column 0x90028895). A target without the node attaches nothing. Unlink
 /// (also Reset and the end of the action) detaches it: the model goes back under the parent it had.
 ///
-/// Not ported: in the player's state 5 (the skip's fast state) the engine also writes the node's pose into the actor's own place and
-/// orientation (0x007D3EAA..0x007D3F90); here the actor keeps the offset's place, and the node is read again once the cut plays on.
+/// The engine's state-5 branch, which writes the node's pose into the actor's own place and orientation (0x007D3EAA..0x007D3F90,
+/// its test at 0x007D3EEF), never runs: the player enters state 5 only behind +0x99 bit 4 (0x007E3FA3), which none of its
+/// writers sets.
 #[allow(clippy::type_complexity)]
 fn drive_links(
     cutscenes: Res<Cutscenes>,
@@ -3021,7 +3093,7 @@ fn drive_weapons(
             (paragon_core::hand_drawn(o, true), paragon_core::hand_drawn(o, false))
         });
         for w in weapons.of(*entity).iter().flat_map(|w| &w.0) {
-            hang(&mut commands, w, if w.right { hands.0 } else { hands.1 });
+            hang(&mut commands, w, w.of_hands(hands));
         }
         false
     });
@@ -3037,8 +3109,9 @@ fn drive_weapons(
             continue;
         }
         for w in weapons.of(entity).iter().flat_map(|w| &w.0) {
-            // The main hand is the right (slot 3), the off hand the left (slot 4).
-            attach_slot(&mut commands, w, if w.right { ask.0 } else { ask.1 });
+            // The hand is the appearance slot's: slot 3 takes the first ask (+0x28, PUSH 0x3 at 0x007D1225), slot 4 the
+            // second (+0x29, PUSH 0x4 at 0x007D1239), whichever hand the drawn node is in (a bow in slot 3 is held left).
+            attach_slot(&mut commands, w, w.of_hands(ask));
         }
         driven.insert(object, (entity, ask));
     }
@@ -3409,7 +3482,21 @@ fn update(
     }
     // ActionSpeakLine's CALL to BuildVoiceOverName, 0x007DC329.
     let female = crate::conversation::dialogue::voice_female(&world);
-    for (bank, text, speaker) in playing.voice_requests.drain(..) {
+    let requests: Vec<_> = playing.voice_requests.drain(..).collect();
+    for (bank, text, speaker, actor) in requests {
+        // At the line's start, where the player has an area, the line's event takes the reverb preset of the actor's place
+        // (`CCArea::GetReverbPresetAtPoint` CALL 0x007CF906, `SetReverbPresetName` CALL 0x007CF913).
+        let at = playing.actors.get(actor).and_then(|a| a.position).unwrap_or(Vec3::ZERO);
+        let reverb = shown.0.as_ref().map_or_else(String::new, |area| {
+            crate::audio::ambience::reverb_preset_at(
+                &area.reverb_preset,
+                area.triggers
+                    .iter()
+                    .map(|t| (t.kind, t.outline.as_slice(), t.reverb.as_str())),
+                Vec2::new(at.x, at.y),
+            )
+            .to_owned()
+        });
         // A line cut's voice: in the conversation's slot, started in the call of its action's first run (0x007CF9E9, or by the speaker's face), and ending the line's
         // voice then (LineFinished once the voice has played out).
         if let Some(key) = playing.line.clone() {
@@ -3431,6 +3518,7 @@ fn update(
                 slot: crate::audio::VoiceSlot::Conversation,
                 clip,
                 speaker,
+                reverb,
             });
             continue;
         }
@@ -3445,6 +3533,7 @@ fn update(
                 slot: crate::audio::VoiceSlot::Cutscene,
                 clip,
                 speaker,
+                reverb,
             });
         }
     }
@@ -3831,6 +3920,28 @@ fn drive_frame_effects(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `ActionDrawWeapon::Update` (0x007D1210): the main-hand slot's weapon follows the first ask and the off hand's the second
+    /// (PUSH 0x3 at 0x007D1225, PUSH 0x4 at 0x007D1239), whatever hand its drawn node is in: a bow in slot 3 hangs from the
+    /// left hand's node and is drawn with the main hand.
+    #[test]
+    fn action_draw_weapon_update_0x007d1210_asks_by_appearance_slot() {
+        use crate::world::level::{MAIN_HAND_SLOT, Wielded};
+        /// Fixture: the off hand's appearance slot, the second AttachSlot's (PUSH 0x4).
+        const OFF_HAND_SLOT: i32 = 4;
+        /// Fixture: a cut that draws the main hand only.
+        const MAIN_ONLY: (bool, bool) = (true, false);
+        let mut world = World::new();
+        let node = world.spawn_empty().id();
+        let held = |slot| Wielded {
+            holder: node,
+            slot,
+            sheathed: (node, Transform::IDENTITY),
+            drawn: None,
+        };
+        assert!(held(MAIN_HAND_SLOT).of_hands(MAIN_ONLY));
+        assert!(!held(OFF_HAND_SLOT).of_hands(MAIN_ONLY));
+    }
 
     /// `ReapplyCurrentAnimation` (0x00A5FDA0) after the ambient choice (`test al, 1` at 0x007F298A): a release that made the
     /// pause current reapplies the pause; one that handed the creature to its ambient behaviour reapplies the row it had (the
@@ -4885,6 +4996,79 @@ mod tests {
         // The second clip's delta is turned by that extended turn: 1 s of its 2 s is 2 m along the turned +y (-x).
         playing.run_to(6.0);
         assert!((playing.actors[0].position.unwrap() - Vec3::new(1.0 - 2.0, 4.0, 0.0)).length() < 1e-4);
+    }
+
+    /// `RemoveAnimationsNotCovering` (0x007D6080) from a later clip's update (CALL 0x007DB4A7) takes back the last direct step of
+    /// a clip whose window it no longer covers (`UndoAppliedGad` 0x007D10B0): at the first clip's stop, the second clip's update
+    /// in the same step subtracts the travel the first just added.
+    #[test]
+    fn remove_animations_not_covering_0x007d6080_undoes_the_last_direct_step() {
+        /// Fixture: the clips' category, the usual one of an animation (the crossing of 20 follows them).
+        const CLIP_CATEGORY: u8 = 20;
+        /// Fixture: the first clip's start.
+        const START: f32 = 0.0;
+        /// Fixture: the first clip's stop, the second's start.
+        const STOP: f32 = 2.0;
+        /// Fixture: the second clip's stop.
+        const SECOND_STOP: f32 = 4.0;
+        /// Fixture: the clip's travel keys (time, x, y, z): 4 m along +y at its stop.
+        const KEYS: [f32; 8] = [0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 4.0, 0.0];
+        /// Fixture: the travel at the first clip's last key.
+        const LAST_KEY: Vec3 = Vec3::new(0.0, 4.0, 0.0);
+        /// Fixture: the track's x.
+        const TRACK_X: f32 = 1.0;
+        /// Fixture: how long the track and the cut run.
+        const RUN_TIME: f32 = 20.0;
+        /// Fixture: the identity turn, (x, y, z, w).
+        const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+        /// Fixture: how near two places must be.
+        const NEAR_PLACE: f32 = 1e-4;
+        let clip = |start: f32, stop: f32, play_gad: bool| CutsceneAction {
+            kind_type: ANIMATION,
+            start,
+            stop,
+            category: CLIP_CATEGORY,
+            play_gad,
+            gad_positions: KEYS.to_vec(),
+            ..Default::default()
+        };
+        // A track that sets the place afresh at each step, before the clips.
+        let track = CutsceneAction {
+            kind_type: POSITION,
+            stop: RUN_TIME,
+            curves: vec![
+                CutsceneCurve {
+                    base: TRACK_X,
+                    vertices: Vec::new(),
+                },
+                CutsceneCurve::default(),
+                CutsceneCurve::default(),
+            ],
+            ..Default::default()
+        };
+        let place = |clips: Vec<CutsceneAction>| {
+            let mut actions = vec![track.clone()];
+            actions.extend(clips);
+            let cut = Cutscene {
+                run_time: RUN_TIME,
+                actors: vec![CutsceneActor {
+                    actions,
+                    origin_orientation: IDENTITY,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+            playing.run_to(STOP);
+            playing.actors[0].position.expect("placed")
+        };
+        let alone = place(vec![clip(START, STOP, true)]);
+        let followed = place(vec![clip(START, STOP, true), clip(STOP, SECOND_STOP, false)]);
+        // The first clip's last key taken back.
+        assert!(
+            (alone - followed - LAST_KEY).length() < NEAR_PLACE,
+            "{alone:?} {followed:?}"
+        );
     }
 
     /// The three multiplication orders (0x007D93D1, 0x007D85B9, 0x007D8469): a live clip is `cur x gad`, an ended direct clip

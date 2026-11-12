@@ -533,6 +533,7 @@ fn script_requests(
                         slot: crate::audio::VoiceSlot::Bark(entity),
                         clip,
                         speaker: Some(creature),
+                        reverb: String::new(),
                     });
                     continue;
                 }

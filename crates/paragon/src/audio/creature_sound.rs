@@ -432,7 +432,7 @@ pub const VOICE_EMITTER_HEIGHT: f32 = 1.8;
 /// `at` when the event is 3-D (VOconversation and VOambient: mode 0x04080010; VOnarration, 0x00180008, is 2-D), with the
 /// event's own volume, category, fade-out and rolloff. The start passes no cutscene scale (0x00A5DCFB: 0), and nothing refuses
 /// a voice for its distance: the line is timed by its clip. None where there is no such event, or the mixer is off.
-pub fn start_voice(mixer: &mut Mixer, listener: &Listener, path: &str, at: Vec3) -> Option<Vec<VoiceId>> {
+pub fn start_voice(mixer: &mut Mixer, listener: &Listener, path: &str, at: Vec3, reverb: &str) -> Option<Vec<VoiceId>> {
     if mixer.off {
         return None;
     }
@@ -448,6 +448,8 @@ pub fn start_voice(mixer: &mut Mixer, listener: &Listener, path: &str, at: Vec3)
         let mut spec = VoiceSpec::new(format!("voice {path} [{file}]"), wave.clone(), part.gain);
         spec.pitch = part.pitch;
         spec.category = event.event().category.to_ascii_lowercase();
+        spec.reverb_path = path.to_owned();
+        spec.reverb_preset = reverb.to_owned();
         // The fade-out property is in ms (`Load` 0x005BAB36 raises it to at least 34).
         spec.fade_out = std::time::Duration::from_millis(u64::from(event.event().fade_out_ms))
             .as_secs_f32()

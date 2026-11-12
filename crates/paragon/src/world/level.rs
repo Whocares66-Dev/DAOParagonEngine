@@ -4525,9 +4525,18 @@ pub struct Wielded {
     pub slot: i32,
     pub sheathed: (Entity, Transform),
     pub drawn: Option<(Entity, Transform)>,
-    /// Whether it is held in the right hand (its drawn node Prop01), which the clips' events
-    /// EquipR and UnequipR move; any other node is the left's (EquipL, UnequipL).
-    pub right: bool,
+}
+
+/// The appearance slot of the main hand (`ActionDrawWeapon::Update`'s first `AttachSlot`, PUSH 0x3 at 0x007D1225).
+pub const MAIN_HAND_SLOT: i32 = 3;
+
+impl Wielded {
+    /// Of a (main hand, off hand) pair, this weapon's: by its appearance slot, slot 3 the main hand's and slot 4 the off
+    /// hand's (0x007D1225, 0x007D1239), whatever hand its drawn node is in (a bow in slot 3 is held in the left): `AttachSlot`
+    /// hands `AttachWeaponToNode` the slot (PUSH EDX at 0x007CFE5E, CALL 0x007CFE5F), not a hand.
+    pub fn of_hands(&self, (main, off): (bool, bool)) -> bool {
+        if self.slot == MAIN_HAND_SLOT { main } else { off }
+    }
 }
 
 /// The base item of the item in a slot of a creature's equipment (its `.uti`'s BaseItem).
@@ -6429,7 +6438,6 @@ fn spawn_creature(
             slot: weapon.slot,
             sheathed: (sheathed, at_sheathed),
             drawn: drawn_at,
-            right: weapon.drawn.eq_ignore_ascii_case("prop01"),
         });
     }
     let equipment = match look {

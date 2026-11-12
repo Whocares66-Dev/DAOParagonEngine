@@ -175,3 +175,42 @@ fn vegetation_rustle_renews_only_in_vegetation_0x006a55da() {
     let mut w = paragon_core::World::default();
     assert!(w.random.crt_rand() <= 0x7FFF);
 }
+
+/// CClientExoApp::UpdateSoundListener 0x005D6610 with the cut player's placing (CutscenePlayer::Update 0x007E3D30): in explore
+/// the listener is drawn from the controlled creature 1.8 m up toward the camera; the fly camera draws nothing; a conversation
+/// or a cutscene leaves it unless a cut places it (at the game camera where the cut has no camera actor, 0x007E3D8A); a load
+/// puts it at the origin.
+#[test]
+fn update_sound_listener_0x005d6610() {
+    use paragon_core::audio::{LISTENER_PLAYER_HEIGHT, ListenerPlace, update_sound_listener};
+    /// Fixture: a camera 10 m up over the origin.
+    const CAMERA: [f32; 3] = [0.0, 0.0, 10.0];
+    /// Fixture: the controlled creature on the ground at the origin.
+    const PLAYER: [f32; 3] = [0.0, 0.0, 0.0];
+    /// Fixture: a share of the way to the camera.
+    const BLEND: f32 = 0.5;
+    let [_, _, camera_z] = CAMERA;
+    let drawn = LISTENER_PLAYER_HEIGHT + (camera_z - LISTENER_PLAYER_HEIGHT) * BLEND;
+    assert_eq!(
+        update_sound_listener(GameMode::Explore, Some(CAMERA), Some(PLAYER), None, Some(BLEND)),
+        ListenerPlace::At([0.0, 0.0, drawn])
+    );
+    assert_eq!(
+        update_sound_listener(GameMode::FlyCam, Some(CAMERA), Some(PLAYER), None, Some(BLEND)),
+        ListenerPlace::At(CAMERA)
+    );
+    for mode in [GameMode::Dialog, GameMode::Cutscene] {
+        assert_eq!(
+            update_sound_listener(mode, Some(CAMERA), Some(PLAYER), None, Some(BLEND)),
+            ListenerPlace::Keep
+        );
+        assert_eq!(
+            update_sound_listener(mode, Some(CAMERA), Some(PLAYER), Some(CAMERA), Some(BLEND)),
+            ListenerPlace::At(CAMERA)
+        );
+    }
+    assert_eq!(
+        update_sound_listener(GameMode::Loading, Some(CAMERA), Some(PLAYER), None, Some(BLEND)),
+        ListenerPlace::At([0.0; 3])
+    );
+}

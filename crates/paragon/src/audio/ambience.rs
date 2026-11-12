@@ -24,7 +24,7 @@ use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, Part, Repeat, parts, rand};
 use bevy::prelude::*;
 use daolib_sys::AreaSound;
-use paragon_core::audio::{EventProperties, SoundObjectFields, SoundObjectState};
+use paragon_core::audio::{EventProperties, InWorldOrder, SoundObjectFields, SoundObjectState};
 
 struct Run {
     part: Part,
@@ -274,7 +274,14 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
         return;
     }
     let Some(area) = &shown.0 else { return };
+    // The load's reset takes the old area out of the world (`CCArea::SetSoundsAndMusicActive(false)` from
+    // `ResetWorldForLoad`, CALL 0x006C5E61): each of its sound objects' in-world setter (slot 0x140, CALL 0x0067C1D2) stops
+    // it and deletes its instance.
     for o in ambience.objects.drain(..) {
+        let order = o.state().set_in_world(false); // CALL 0x0067C1D2
+        if order != InWorldOrder::StopAndDelete {
+            continue;
+        }
         for r in o.runs {
             if let Some(v) = r.voice {
                 // The area's teardown stops an object and deletes its instance at once, which cuts the fade (INFERRED, #169).

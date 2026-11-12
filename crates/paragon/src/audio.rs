@@ -305,6 +305,9 @@ pub struct Speak {
     /// attached; one with none is heard at once (`PlayVoice` 0x00A5DA60 starts it in its own call, 0x00A5DCFB, as does a cut
     /// line's first run, 0x007CF9E9, with no face).
     pub speaker: Option<u32>,
+    /// The reverb preset its event is given (`SoundEventInstance::SetReverbPresetName` 0x005B69A0), empty for none: a cut's line
+    /// sets the one of its actor's place at its start (`ActionSpeakLine::Update`, CALL 0x007CF913).
+    pub reverb: String,
 }
 
 /// The face player starts the voice parked for a slot (`SoundEventInstance::Start` from `Update` 0x00850FB0, on the face's first
@@ -474,7 +477,9 @@ pub(crate) fn speak(
                     .and_then(|o| speakers.iter().find(|(so, _)| so.0 == o))
                     .map_or(Vec3::ZERO, |(_, g)| crate::audio::mixer::to_game(g.translation())),
             );
-            if let Some(ids) = crate::audio::creature_sound::start_voice(mixer, listener, &path, at) {
+            // `PlayVoice`, from a line, a sound set's voice (CALL 0x0069FF54) or an ambient line (CALL 0x006FE71B).
+            let started = crate::audio::creature_sound::start_voice(mixer, listener, &path, at, &s.reverb); // CALL 0x0068E916
+            if let Some(ids) = started {
                 let entity = commands.spawn((
                     Speaking(s.slot),
                     SpokenClip(s.clip.name.clone()),

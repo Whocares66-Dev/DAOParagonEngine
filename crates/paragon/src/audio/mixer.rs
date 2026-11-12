@@ -438,6 +438,9 @@ pub struct SoundSettings {
     /// Row 14, "Sound radius multiplier for conversations" (+0x2C): what a cutscene's sound's max distance is widened by
     /// (`SoundEventInstance::Start` 0x005BAC80, [`paragon_core::audio::cutscene_start`]).
     pub conversation_scale: Option<f32>,
+    /// Row 17 (+0x38): the share of the way from the controlled creature to the camera the listener stands
+    /// (`SoundManager::SetListenerPosition` 0x005B6390, DAOLib dev/AUDIO.md, "The sound manager's forwarders").
+    pub listener_blend: Option<f32>,
 }
 
 impl SoundSettings {
@@ -447,8 +450,10 @@ impl SoundSettings {
         vo_row: Option<f64>,
         virtual_channels_row: Option<f64>,
         conversation_row: Option<f64>,
+        listener_row: Option<f64>,
     ) -> Self {
         Self {
+            listener_blend: listener_row.map(|v| v as f32),
             conversation_scale: conversation_row.map(|v| v as f32),
             virtual_channels: virtual_channels_row.and_then(|v| usize::try_from(v as i64).ok()),
             stealth_db: stealth_row.map(|v| v as f32),
@@ -473,8 +478,8 @@ impl SoundSettings {
             .worksheet_cell(INTERNAL_TABLE, 1, "Value")
             .ok()
             .and_then(|c| c.number());
-        // Row 14 (0x005B5F20, into +0x2C).
-        Self::from_values(value(0), value(1), channels, value(14))
+        // Row 14 into +0x2C and row 17 into +0x38 (`SoundManager::LoadSoundSettings` 0x005B5F20).
+        Self::from_values(value(0), value(1), channels, value(14), value(17))
     }
 }
 
@@ -885,21 +890,23 @@ impl Volumes {
     }
 }
 
-/// FMOD's listener: 0.17 of the way from the controlled creature to the camera; while a cutscene has a camera, the camera
-/// actor's own place and orientation (`CutscenePlayer::Step` 0x007DD4C0: `SoundManager::SetListenerPosition(camera position,
-/// null)` at 0x007DD717, `SetListenerOrientationFromQuat` after it).
+/// FMOD's listener, placed as `CClientExoApp::UpdateSoundListener` (0x005D6610) and a playing cut place it
+/// ([`paragon_core::audio::update_sound_listener`]): outside a conversation or a cutscene 0.17 of the way (sound_settings row 17)
+/// from the controlled creature's place 1.8 m up to the camera; in one, where a cut plays, its camera actor's place and
+/// orientation (`CutscenePlayer::Step` 0x007DD4C0: `SoundManager::SetListenerPosition(camera position, null)` at 0x007DD717,
+/// `SetListenerOrientationFromQuat` after it), else the game camera's (`CutscenePlayer::Update`, 0x007E3DAC), and with no cut
+/// left where it was.
 fn place_listener(
     cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
+    world: Res<crate::scripting::ScriptWorld>,
+    mixer: Res<Mixer>,
     mut listener: ResMut<Listener>,
     cameras: Query<&GlobalTransform, With<Camera3d>>,
     player: Query<&GlobalTransform, With<crate::movement::follow::Controlled>>,
 ) {
     let _phase = daolib_sys::profile::phase("sys mixer::place_listener");
-    if let Some((eye, turn, _)) = cutscenes
-        .as_ref()
-        .and_then(|c| c.playing.as_ref())
-        .and_then(|p| p.camera)
-    {
+    let playing = cutscenes.as_ref().and_then(|c| c.playing.as_ref());
+    if let Some((eye, turn, _)) = playing.and_then(|p| p.camera) {
         listener.at = eye;
         listener.right = (turn * Vec3::X)
             .truncate()
@@ -908,17 +915,26 @@ fn place_listener(
         listener.placed = true;
         return;
     }
-    let Some(cam) = cameras.iter().next() else { return };
-    let cam_at = to_game(cam.translation());
-    let right = to_game(cam.right().as_vec3());
-    listener.right = Vec3::new(right.x, right.y, 0.0).try_normalize().unwrap_or(Vec3::X);
-    listener.at = match player.single() {
-        Ok(p) => {
-            let p = to_game(p.translation());
-            p + (cam_at - p) * 0.17
-        }
-        Err(_) => cam_at,
+    let cam = cameras.iter().next();
+    let cam_at = cam.map(|c| to_game(c.translation()));
+    let mode = world.0.interface.game_mode;
+    let place = paragon_core::audio::update_sound_listener(
+        mode,
+        cam_at.map(|v| v.to_array()),
+        player.single().ok().map(|p| to_game(p.translation()).to_array()),
+        playing.and(cam_at).map(|v| v.to_array()),
+        mixer.settings.listener_blend,
+    );
+    let paragon_core::audio::ListenerPlace::At(at) = place else {
+        return;
     };
+    // The orientation is the camera's where the position is (0x005D6701), not in a load, the start menu or no mode.
+    use paragon_core::GameMode;
+    if let Some(cam) = cam.filter(|_| !matches!(mode, GameMode::Loading | GameMode::Pregame | GameMode::Invalid)) {
+        let right = to_game(cam.right().as_vec3());
+        listener.right = Vec3::new(right.x, right.y, 0.0).try_normalize().unwrap_or(Vec3::X);
+    }
+    listener.at = Vec3::from_array(at);
     listener.placed = true;
 }
 
@@ -1150,21 +1166,42 @@ fn reverb_buses(
 mod tests {
     use super::*;
 
-    /// Settings::Load (0x005B5F20) rows 0 and 1: the stealth volume as read; the ambient VO limit as an int, applied only
-    /// from 0 up; no row, no setting (so no limit).
+    /// The settings loader's rows 0, 1, 14 and 17: the stealth volume, the conversation scale and the listener's share as
+    /// read; the ambient VO limit as an int, applied only from 0 up; no row, no setting (so no limit).
     #[test]
     fn the_sound_settings_are_the_tables_rows() {
-        let s = SoundSettings::from_values(Some(-12.0), Some(5.0), Some(384.0), Some(1.8));
-        assert_eq!(s.conversation_scale, Some(1.8));
-        assert_eq!((s.stealth_db, s.ambient_vo_limit), (Some(-12.0), Some(5)));
-        assert_eq!(s.virtual_channels, Some(384));
+        /// Fixture: row 0's stealth volume, dB.
+        const STEALTH_DB: f32 = -12.0;
+        /// Fixture: row 1's ambient VO limit.
+        const VO_LIMIT: usize = 5;
+        /// Fixture: internal row 1's virtual channels.
+        const CHANNELS: usize = 384;
+        /// Fixture: row 14's conversation scale.
+        const CONVERSATION: f32 = 1.8;
+        /// Fixture: row 17's listener share.
+        const LISTENER: f32 = 0.17;
+        /// Fixture: a negative ambient VO limit, which sets none.
+        const NO_LIMIT: f64 = -1.0;
+        /// Fixture: a fractional ambient VO limit, and the int it is cut to.
+        const FRACTIONAL: (f64, usize) = (4.9, 4);
+        let s = SoundSettings::from_values(
+            Some(f64::from(STEALTH_DB)),
+            Some(VO_LIMIT as f64),
+            Some(CHANNELS as f64),
+            Some(f64::from(CONVERSATION)),
+            Some(f64::from(LISTENER)),
+        );
+        assert_eq!(s.conversation_scale, Some(CONVERSATION));
+        assert_eq!(s.listener_blend, Some(LISTENER));
+        assert_eq!((s.stealth_db, s.ambient_vo_limit), (Some(STEALTH_DB), Some(VO_LIMIT)));
+        assert_eq!(s.virtual_channels, Some(CHANNELS));
         assert_eq!(
-            SoundSettings::from_values(None, Some(-1.0), None, None),
+            SoundSettings::from_values(None, Some(NO_LIMIT), None, None, None),
             SoundSettings::default()
         );
         assert_eq!(
-            SoundSettings::from_values(None, Some(4.9), None, None).ambient_vo_limit,
-            Some(4)
+            SoundSettings::from_values(None, Some(FRACTIONAL.0), None, None, None).ambient_vo_limit,
+            Some(FRACTIONAL.1)
         );
     }
 
@@ -1385,9 +1422,9 @@ mod tests {
     fn a_voice_event_that_does_not_exist_starts_nothing() {
         let mut m = test_mixer();
         let l = Listener::default();
-        assert!(crate::audio::creature_sound::start_voice(&mut m, &l, "none/VO/1_m", Vec3::ZERO).is_none());
+        assert!(crate::audio::creature_sound::start_voice(&mut m, &l, "none/VO/1_m", Vec3::ZERO, "").is_none());
         m.off = true;
-        assert!(crate::audio::creature_sound::start_voice(&mut m, &l, "none/VO/1_m", Vec3::ZERO).is_none());
+        assert!(crate::audio::creature_sound::start_voice(&mut m, &l, "none/VO/1_m", Vec3::ZERO, "").is_none());
     }
 
     // GetChannelGroupPositionMs 0x005BF2C0 for this mixer's one-channel group; none before the voice sounds (no channel).

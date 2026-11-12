@@ -144,7 +144,6 @@ pub mod fixture {
                 slot: 3,
                 sheathed: (hand, Transform::IDENTITY),
                 drawn: Some((head, Transform::from_xyz(0.0, 0.1, 0.0))),
-                right: true,
             }]));
         }
         Drawn {

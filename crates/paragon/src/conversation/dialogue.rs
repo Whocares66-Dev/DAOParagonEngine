@@ -1869,6 +1869,7 @@ fn begin_bark(
             slot: VoiceSlot::Bark(bark.id()),
             clip,
             speaker: Some(speaker),
+            reverb: String::new(),
         });
     }
 }
@@ -2294,6 +2295,7 @@ fn voice_line(
                 slot: VoiceSlot::Conversation,
                 clip,
                 speaker,
+                reverb: String::new(),
             });
         }
         None => {
@@ -2525,6 +2527,7 @@ fn bark_on(
                 slot: VoiceSlot::Bark(entity),
                 clip,
                 speaker: Some(bark.entry.speaker),
+                reverb: String::new(),
             });
         }
         text.0 = if armed {

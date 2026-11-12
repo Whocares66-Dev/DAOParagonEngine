@@ -454,7 +454,7 @@ pub(super) fn hang_weapons(
         }
         performer.hung = drawn;
         for w in weapons.of(entity).iter().flat_map(|w| &w.0).filter(|_| !acting) {
-            let (node, at) = if if w.right { drawn.0 } else { drawn.1 } {
+            let (node, at) = if w.of_hands(drawn) {
                 w.drawn.unwrap_or(w.sheathed)
             } else {
                 w.sheathed
@@ -2895,7 +2895,6 @@ mod figure_tests {
                 slot: 4,
                 sheathed: (drawn.bones[1], Transform::IDENTITY),
                 drawn: Some((drawn.bones[0], Transform::IDENTITY)),
-                right: false,
             });
         set(&mut app, id, paragon_core::WEAPON_RECORD, 1);
         {
