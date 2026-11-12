@@ -433,9 +433,8 @@ pub const LEVEL_1_UNAVAILABLE: u8 = 2;
 /// CutsceneActorLod (+0x4E8), `~(1 << (lod & 0x1F)) & 0xF`. The shift takes the low five bits of any value, so a lod of -1 or
 /// of 4 and up leaves no level free (0xF), and the band's choice then falls back to the band itself (0x00A5D5D0).
 pub fn forced_unavailable_levels(lod: i32) -> u8 {
-    // `lod & 0x1F` is the shift count CL's low five bits (0x007CD16E).
-    let shift = (lod as u32) & 0x1F;
-    (!(1u32 << shift) & u32::from(MODEL_LEVELS)) as u8
+    // The shift count is CL's low five bits, as the x86 SHL masks it (0x007CD16E): `wrapping_shl` masks the same way.
+    (!1u32.wrapping_shl(lod as u32) & u32::from(MODEL_LEVELS)) as u8
 }
 
 /// One of the game's objects.
