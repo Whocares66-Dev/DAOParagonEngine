@@ -234,7 +234,8 @@ impl Attacking<'_> {
         let ranged = with_functions(self.world, self.install, self.cache, self.talks, |f| {
             paragon_core::has_ranged_weapon(f, object)
         });
-        if paragon_core::attack_end(status, ranged) {
+        let pause = paragon_core::attack_end(status, ranged); // 0x00746B50
+        if pause {
             body.stand_blended(PAUSE_ROW);
         } else {
             body.stand();

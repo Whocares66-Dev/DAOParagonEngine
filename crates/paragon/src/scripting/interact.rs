@@ -217,19 +217,15 @@ pub(super) fn tick(
                 // which reads the sync row through `GetSyncPlacement` at 0x007A5B1C.)
                 let already = body.transitions.row() == Some(row);
                 let placed = (first && phase == interact::ENTER)
-                    .then(|| paragon_core::sync::clip_placement(&world.0, &data, object, st.partner, first, table, id))
+                    .then(|| paragon_core::sync::clip_placement(&world.0, &data, object, st.partner, first, table, id)) // 0x007A7206
                     .flatten();
                 // (`PlayClipTimed` 0x007A4D83: the share 0.01; `BlendLength` 0x00694FE0 over the clip's milliseconds.)
+                use paragon_core::performing::{BLEND_CODE_FIFTH, blend_length};
+                let fifth_ms = blend_length((length * 1000.0) as i32, BLEND_CODE_FIFTH); // 0x007A44C2
                 let blend = match placed {
                     Some(p) if p.percentage >= 0.01 => TRANSITION_BLEND, // 0x007A4D83
                     Some(_) => Duration::ZERO,
-                    None => Duration::from_millis(
-                        paragon_core::performing::blend_length(
-                            (length * 1000.0) as i32, // `BlendLength` 0x00694FE0, called by `PlayAnimation` at 0x007A44C2
-                            paragon_core::performing::BLEND_CODE_FIFTH,
-                        )
-                        .max(0) as u64,
-                    ),
+                    None => Duration::from_millis(fifth_ms.max(0) as u64),
                 };
                 if !already {
                     let played = body.transitions.play(body.player, node, blend);
@@ -246,7 +242,7 @@ pub(super) fn tick(
                     // (the same `PlayClipWithPlacement` call, 0x007A7206, for the partner: 0x007A7206 onward)
                     let placement = (!first && phase == interact::ENTER)
                         .then(|| {
-                            paragon_core::sync::clip_placement(&world.0, &data, st.partner, object, !first, table, id)
+                            paragon_core::sync::clip_placement(&world.0, &data, st.partner, object, !first, table, id) // 0x007A7206
                         })
                         .flatten();
                     if other != 0 {

@@ -258,12 +258,9 @@ pub fn clip_placement(
             let along = (p.facing() + turn).to_radians();
             let [x, y, _] = p.orientation;
             // The partner's height is kept for the spot (0x007A5A30's position keeps its own z).
+            let [px, py, pz] = p.position;
             Placement {
-                position: Some([
-                    p.position[0] - along.sin() * distance,
-                    p.position[1] + along.cos() * distance,
-                    p.position[2], // 0x007A5A30
-                ]),
+                position: Some([px - along.sin() * distance, py + along.cos() * distance, pz]),
                 facing: Some(crate::commands::facing_from(x.atan2(-y).to_degrees() + then)),
                 percentage,
             }

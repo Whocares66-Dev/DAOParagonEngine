@@ -257,7 +257,7 @@ pub(super) fn die(
                 // (`ExecuteEffect` calls `PlayEffectOneShotPlaced` at 0x007AB1C7, which calls `SyncEffectPlacement` at 0x007A72CE
                 // and `PlayClipTimed` at 0x007A72E8, which calls `ApplyAnimationPlacement` at 0x007A4D6D.)
                 let placed = (play == DeathPlay::Sync)
-                    .then(|| paragon_core::death_placement(&world.0, &data, object.0))
+                    .then(|| paragon_core::death_placement(&world.0, &data, object.0)) // 0x007AB1C7
                     .flatten();
                 // `PlayClipTimed` 0x007A4D50 blends a placed clip at -1.0 below the share 0.01 (0x007A4D83).
                 let blend = match play {
