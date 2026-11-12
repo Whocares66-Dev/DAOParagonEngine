@@ -188,19 +188,16 @@ pub fn game_mode(
             context.filter_left = 2.0;
             modes.push(Group::PostCutsceneInputFilter);
         }
-        // `SetTrainingMode` pushes `TrainingTutorialMode` (0x00692FBE, `InputModes::Push` 0x00890D40) when a session begins in explore or
-        // combat (0x00692F7B: the game mode 0 or 1), and Explore's Enter does while the mode is set (INPUT.md).
-        if mode.is_explore_or_combat() && w.interface.training_mode != 0 {
+        if training_group(true, mode, w.interface.training_mode, context.training) == Some(true) {
             modes.push(Group::TrainingTutorialMode); // Push 0x00890D40, called at 0x00692FBE
         }
         context.mode = Some(mode);
     }
-    // A session over pops it (0x006930A2, `InputModes::Pop` 0x0088F8B0); one begun in explore or combat pushes it.
     let training = w.interface.training_mode;
-    if training != 0 && context.training == 0 && mode.is_explore_or_combat() {
-        modes.push(Group::TrainingTutorialMode); // Push 0x00890D40, called at 0x00692FBE
-    } else if training == 0 && context.training != 0 {
-        modes.pop(Group::TrainingTutorialMode); // Pop 0x0088F8B0, called at 0x006930A2
+    match training_group(false, mode, training, context.training) {
+        Some(true) => modes.push(Group::TrainingTutorialMode), // Push 0x00890D40, called at 0x00692FBE
+        Some(false) => modes.pop(Group::TrainingTutorialMode), // Pop 0x0088F8B0, called at 0x006930A2
+        None => {}
     }
     context.training = training;
     // Paragon's conversation shows its first line as it starts playing.
@@ -213,6 +210,16 @@ pub fn game_mode(
             modes.pop(Group::PostCutsceneInputFilter);
         }
     }
+}
+
+/// What the tutorial's input group does this frame (`Some(true)` push, `Some(false)` pop): `SetTrainingMode` (0x00692E90) pushes
+/// `TrainingTutorialMode` when a session begins (`was` 0, `training` not) in explore or combat (the game mode 0 or 1, 0x00692F7B),
+/// Explore's Enter (`entered`) pushes it while the mode is set, and a session ending (`training` 0 after one) pops it.
+fn training_group(entered: bool, mode: GameMode, training: i32, was: i32) -> Option<bool> {
+    if training == 0 {
+        return (was != 0).then_some(false);
+    }
+    (mode.is_explore_or_combat() && (entered || was == 0)).then_some(true)
 }
 
 /// The controlled creature's effects' groups (`CCCreature::RefreshInputEffectGroups` 0x0069F200, run from
@@ -349,4 +356,23 @@ pub fn cursor(
         orbit.disarm();
     }
     modes.activate(Slot::Cursor, group);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tutorial's input group follows `SetTrainingMode`: pushed when a session begins in explore or combat and when explore or
+    /// combat is entered while it is set, never in another mode, popped when the session ends.
+    #[test]
+    fn training_tutorial_mode_is_pushed_by_a_session_in_explore_or_combat_and_popped_when_it_ends() {
+        assert_eq!(training_group(false, GameMode::Explore, 3, 0), Some(true));
+        assert_eq!(training_group(false, GameMode::Combat, 3, 0), Some(true));
+        assert_eq!(training_group(false, GameMode::Dialog, 3, 0), None);
+        assert_eq!(training_group(true, GameMode::Dialog, 3, 3), None);
+        assert_eq!(training_group(true, GameMode::Explore, 3, 3), Some(true));
+        assert_eq!(training_group(false, GameMode::Explore, 3, 3), None);
+        assert_eq!(training_group(false, GameMode::Explore, 0, 3), Some(false));
+        assert_eq!(training_group(false, GameMode::Explore, 0, 0), None);
+    }
 }
