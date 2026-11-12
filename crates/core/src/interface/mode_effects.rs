@@ -312,30 +312,31 @@ pub fn accepts_load_request(request: LoadRequest, current_mode: GameMode, reques
     }
 }
 
-/// What `UpdateAreaTransition` (0x006C7380) does in one update of an area transition's load kind.
+/// What `UpdateAreaTransition` (0x006C7380) does in one update of an area transition's load kind (7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransitionStep {
-    /// The load is finished or failed already: nothing.
+    /// The load failed already (the state's error code at 0x006C738C is nonzero): nothing.
     Nothing,
-    /// No area was asked for: the load fails with [`FAIL_LOAD_AREA`].
+    /// No area was asked for (the tag's length zero, 0x006C7395): the load fails with [`FAIL_LOAD_AREA`].
     Fail,
-    /// The arrival point read: the kind becomes 1.
-    Done,
-    /// The arrival point is not read yet: the next update tries again.
-    Wait,
+    /// `ReadArrivalPoint` (0x006C7080) answered true: it set the kind to 4 or 5 itself, and the update returns (0x006C73A7).
+    KindSet,
+    /// `ReadArrivalPoint` answered false: the update sets the kind to 1 (slot 0x38, 0x006C73B2).
+    KindOne,
 }
 
 /// One update of the area transition: `failed` is the load's state (nonzero), `area_asked` whether the request names an area,
-/// `arrival_pending` what `ReadArrivalPoint` answered (true while the point is still to be read).
-pub fn area_transition_step(failed: bool, area_asked: bool, arrival_pending: bool) -> TransitionStep {
+/// `arrival_set_kind` what `ReadArrivalPoint` answered (true: it has set kind 4 or 5), asked at 0x006C73A0. The app's transition
+/// (world/transition.rs) does the read and the kind's choice in one pass (`same_list`: 4 or 5), so it asks this at no step.
+pub fn area_transition_step(failed: bool, area_asked: bool, arrival_set_kind: bool) -> TransitionStep {
     if failed {
         TransitionStep::Nothing
     } else if !area_asked {
         TransitionStep::Fail
-    } else if arrival_pending {
-        TransitionStep::Wait
+    } else if arrival_set_kind {
+        TransitionStep::KindSet
     } else {
-        TransitionStep::Done
+        TransitionStep::KindOne
     }
 }
 
@@ -358,6 +359,10 @@ pub struct CharGenEnter {
     pub screen: i32,
     /// The input group's name the enter activates.
     pub input_group: &'static str,
+    /// The animation manager unpaused (`AnimationManager` slot 0x14, `SetPaused(0)` 0x00810300; 0x0071966D): creation's alone, the
+    /// level-up's screen (0x2E, 0x00719657) jumps past it. Paragon's pause is Bevy's virtual time (ledger: `replaced`), so the
+    /// host that runs creation over a paused game keeps its animations running on this.
+    pub unpause_animations: bool,
 }
 
 impl CharGenMode {
@@ -373,6 +378,7 @@ impl CharGenMode {
             } else {
                 "GameModeCharGen"
             },
+            unpause_animations: !self.level_up,
         }
     }
 
@@ -781,11 +787,11 @@ mod tests {
     }
 
     #[test]
-    fn an_area_transition_fails_without_an_area_and_waits_for_the_arrival() {
+    fn update_area_transition_fails_without_an_area_and_sets_kind_one_when_the_arrival_did_not_set_one() {
         assert_eq!(area_transition_step(true, false, true), TransitionStep::Nothing);
         assert_eq!(area_transition_step(false, false, true), TransitionStep::Fail);
-        assert_eq!(area_transition_step(false, true, true), TransitionStep::Wait);
-        assert_eq!(area_transition_step(false, true, false), TransitionStep::Done);
+        assert_eq!(area_transition_step(false, true, true), TransitionStep::KindSet);
+        assert_eq!(area_transition_step(false, true, false), TransitionStep::KindOne);
     }
 
     #[test]
@@ -793,6 +799,8 @@ mod tests {
         let mut creation = CharGenMode::default();
         let enter = creation.enter(false);
         assert_eq!((enter.screen, enter.input_group), (1, "GameModeCharGen"));
+        // 0x0071966D: creation unpauses the animation manager.
+        assert!(enter.unpause_animations);
         assert!(creation.leave(true));
         // Entered paused (a menu over the game): the leave leaves it paused. Paused no more: nothing to undo.
         let mut creation = CharGenMode::default();
@@ -807,6 +815,7 @@ mod tests {
         };
         let enter = level_up.enter(false);
         assert_eq!((enter.screen, enter.input_group), (0x2E, "GameModeCharGen_LevelUp"));
+        assert!(!enter.unpause_animations);
     }
 
     #[test]

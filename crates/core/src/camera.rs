@@ -533,9 +533,14 @@ impl Camera {
 
     /// After a conversation the zoom is snapped to the setting (CAMERA.md "After a conversation", `GameModeDialog::Leave`):
     /// `SyncZoomToScene` (0x007EE980, explore's 0x0076FD70), the scene's zoom set from [`Camera::normalized_setting`].
+    ///
+    /// The sync also writes the creature's position over the previous-target position (+0x80, `MOVAPS` 0x0076FD9F), so the
+    /// first update after it sees the target not having moved: `target_was` is cleared, which reads as no move (the focus
+    /// update writes it again, explore.rs); the creature's position at the sync and at that update differ by one frame's step.
     pub fn snap_zoom(&mut self) {
         self.zoom = self.setting;
         self.zoom_speed = 0.0;
+        self.target_was = None;
     }
 
     /// The explore update's order (0x007714B0): the view's switch (0x0076FBF0), then the base update's input and zoom. A
@@ -1775,6 +1780,15 @@ mod tests {
         game.focus = Some([was[0] + game.pan[0], was[1] + game.pan[1], 0.0]);
         tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
         assert_eq!(game.pan, [0.0, 3.0]);
+    }
+
+    /// `SyncZoomToScene` 0x0076FD70 #2 (0x0076FD9F): the sync leaves no previous-target position to measure a move against.
+    #[test]
+    fn sync_zoom_to_scene_forgets_the_previous_target_position() {
+        let mut game = tactical_camera();
+        game.target_was = Some([5.0, 5.0]);
+        game.snap_zoom();
+        assert_eq!(game.target_was, None);
     }
 
     /// `KeepInView`: a hostile target near the screen's middle and the selected members inside the margins hold the view still
