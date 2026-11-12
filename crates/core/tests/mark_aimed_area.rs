@@ -10,6 +10,8 @@ fn game_mode_explore_mark_aimed_area_0x00710b90_meets_only_the_creatures_the_roo
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
     let near = w.add(ObjectType::Creature, "near", "near", area, [3.0, 0.0, 0.0]);
+    // The aiming creature is the controlled one: its area's tree is the one World_Update rebuilds (0x00686C31).
+    w.party_state.selection = vec![near];
     let high = w.add(ObjectType::Creature, "high", "high", area, [0.0, 0.0, 9.0]);
     let homeless = w.add(ObjectType::Creature, "homeless", "homeless", area, [1.0, 0.0, 0.0]);
     assert!(creatures_near(&w, area, [0.0; 3], 6.0).is_empty(), "no tree built");
