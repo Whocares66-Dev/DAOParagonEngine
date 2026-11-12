@@ -899,6 +899,7 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
 fn creature_visible_changed(world: &mut World, o: u32, shown: bool) {
     world.visible_changed.push((o, shown));
     update_ai_level(world, o);
+    crate::movement::apply_controller_interaction(world, o); // RefreshControllerInteraction 0x0069EBD0, CALL at 0x006AA8DD
     crate::effects::request_equipped_items_effects_active(world, o, shown); // CALL at 0x006AA8D6
 }
 

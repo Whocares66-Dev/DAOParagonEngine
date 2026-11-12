@@ -608,9 +608,14 @@ fn cost_of(base_cost: i32, multiplier: f64, costs: Option<&[(i32, i32)]>, ammuni
     value
 }
 
-/// 0x00755A70's property-list test: lists of the same size, each id of one found in the other with the same power.
+/// The power read for an index past the end of an item's power list: the arrays' default element,
+/// `ECDynArray<Attribute<int>>::s_default` at 0x00C1D204 (read at 0x00755C0B, 0x00755C3F and 0x00755C5F), zero in the image.
+const DEFAULT_POWER: i32 = 0;
+
+/// 0x00755A70's property-list test: lists of the same size, each id of `this`'s (`a`, walked at 0x00755BF0) found in `other`'s
+/// (`b`, `IndexOf` CALL at 0x00755C15) with the same power; a power past the end of its list reads as the default element.
 fn same_properties(a: &crate::items::ItemProps, b: &crate::items::ItemProps) -> bool {
-    let power = |p: &crate::items::ItemProps, i: usize| p.powers.get(i).copied();
+    let power = |p: &crate::items::ItemProps, i: usize| p.powers.get(i).copied().unwrap_or(DEFAULT_POWER); // 0x00755C36
     a.properties.len() == b.properties.len()
         && a.properties.iter().enumerate().all(|(i, id)| {
             b.properties
@@ -730,7 +735,7 @@ impl ItemRecords<'_> {
             && b.damaged == a.damaged
             && b.indestructible == a.indestructible
             && b.irremovable == a.irremovable
-            && same_properties(&b.props, &a.props)
+            && same_properties(&a.props, &b.props) // this's ids looked up in other's (0x00755C1F)
     }
 }
 
@@ -1116,5 +1121,39 @@ mod cost_tests {
         assert_eq!(cost_of(0, 1.0, Some(&[]), true), 0);
         // Lists of different lengths: the cost and the material alone.
         assert_eq!(cost_of(10, 2.0, None, true), 20);
+    }
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::same_properties;
+    use crate::items::ItemProps;
+
+    /// Fixture: one property id.
+    const PROP_A: i32 = 4;
+    /// Fixture: another property id.
+    const PROP_B: i32 = 9;
+    /// Fixture: a property's power.
+    const POWER: i32 = 3;
+
+    fn props(properties: &[i32], powers: &[i32]) -> ItemProps {
+        ItemProps {
+            properties: properties.to_vec(),
+            powers: powers.to_vec(),
+            ..ItemProps::default()
+        }
+    }
+
+    /// `CCItem::CanMergeWith` (0x00755A70) walks `this`'s ids and looks each up in `other`'s (0x00755C1F): with a repeated id on
+    /// one side the answer is not symmetric. A power past the end of its list reads as the default element, 0 (0x00755C36).
+    #[test]
+    fn can_merge_with_0x00755a70_walks_this_and_reads_a_missing_power_as_the_default() {
+        let this = props(&[PROP_A, PROP_A], &[POWER, POWER]);
+        let other = props(&[PROP_A, PROP_B], &[POWER, POWER]);
+        assert!(same_properties(&this, &other));
+        assert!(!same_properties(&other, &this));
+        let short = props(&[PROP_A], &[]);
+        let zero = props(&[PROP_A], &[super::DEFAULT_POWER]);
+        assert!(same_properties(&short, &zero));
     }
 }

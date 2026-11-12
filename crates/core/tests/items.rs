@@ -9,9 +9,9 @@ mod common;
 
 use paragon_core::script_commands::{
     CREATE_ITEM_ON_OBJECT, EQUIP_ITEM, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_TARGET,
-    GET_EVENT_TYPE, GET_ITEMS_IN_INVENTORY, REMOVE_ITEMS_BY_TAG, SET_APPEARANCE_TYPE, SET_ITEM_ABILITY_ID,
-    SET_ITEM_INDESTRUCTIBLE, SET_ITEM_IRREMOVABLE, SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE, SET_LOCAL_INT,
-    SET_LOCAL_OBJECT, SET_MAX_INVENTORY_SIZE, SET_QUICKSLOT_BAR, UNEQUIP_ITEM,
+    GET_EVENT_TYPE, GET_ITEMS_IN_INVENTORY, REMOVE_ITEM_PROPERTY, REMOVE_ITEMS_BY_TAG, SET_APPEARANCE_TYPE,
+    SET_ITEM_ABILITY_ID, SET_ITEM_INDESTRUCTIBLE, SET_ITEM_IRREMOVABLE, SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE,
+    SET_LOCAL_INT, SET_LOCAL_OBJECT, SET_MAX_INVENTORY_SIZE, SET_QUICKSLOT_BAR, UNEQUIP_ITEM,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -1021,6 +1021,33 @@ fn set_item_material_type_0x00756540_re_adds_the_item_to_its_list_location() {
     // It is the same item still, in the same holder, and the re-add raised no event.
     assert_eq!(r.w.get(b).unwrap().item.as_ref().unwrap().owner, chest);
     assert!(events(&mut r.w).is_empty());
+}
+
+/// `CCItem::RemoveProperty` (0x007562E0) ends by telling the item's holder through its slot 0x28 (CALL at 0x007563AE), as
+/// AddProperty does: for a list location `ListItemLocation::ReAddItem` (0x007CA770) takes the item out and adds it again, so one
+/// whose property lists now equal an entry's goes beside it (`CanMergeWith` 0x00755A70 compares them).
+#[test]
+fn remove_property_0x007562e0_re_adds_the_item_to_its_list_location() {
+    /// Fixture: a property id the middle sword alone has.
+    const PROPERTY: i32 = 1003;
+    /// Fixture: its power.
+    const POWER: i32 = 2;
+    let mut r = Rig::new();
+    let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, [0.0; 3]);
+    let [a, b, c] = [SWORD; 3].map(|base| {
+        let item = r.item(base);
+        r.w.get_mut(item).unwrap().item.as_mut().unwrap().owner = chest;
+        r.w.get_mut(chest).unwrap().inventory.push(item);
+        item
+    });
+    {
+        let props = &mut r.w.get_mut(b).unwrap().item.as_mut().unwrap().props;
+        props.properties.push(PROPERTY);
+        props.powers.push(POWER);
+        props.property_effects.push(-1);
+    }
+    r.call(chest, REMOVE_ITEM_PROPERTY, &[O(b), I(PROPERTY)]);
+    assert_eq!(r.w.get(chest).unwrap().inventory, [b, a, c]);
 }
 
 /// SetItemIrremovable (`ForScript_SetItemIrremovable` 0x00752BF0), SetItemIndestructible (0x00752C30) and SetItemAbilityId

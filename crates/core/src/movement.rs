@@ -383,6 +383,57 @@ pub fn plain_placement(place: [f32; 3], ground_z: f32) -> [f32; 3] {
 /// 0 or less is EXCLUDE, so no other creature's sweep meets it (0x0069EB60: INCLUDE while the count is above 0).
 pub const INTERACTION_COUNT: &str = "interaction_count";
 
+/// The state key of the physics controller's interaction flag as last applied (`CCCreature::ApplyControllerInteraction` 0x0069EB60):
+/// 1 for INCLUDE, 0 for EXCLUDE. The exe writes it into the NxController only when the function runs (from
+/// `SetControllerInteractionCount` 0x0069EBB0, `AdjustControllerInteractionCount` 0x006A0E30 and `RefreshControllerInteraction`
+/// 0x0069EBD0, which `SetVisible` 0x006AA890 calls at 0x006AA8DD and the controller's creation at 0x006B21A4), so a later change
+/// of the visible byte does not move it until the next call. Absent until the first call: the controller's creation's, which
+/// reads the state as it stands ([`controller_included`]).
+pub const CONTROLLER_INCLUDED: &str = "controller_included";
+
+/// `CCCreature::ApplyControllerInteraction` (0x0069EB60): INCLUDE where the count's low byte (the byte argument
+/// `SetControllerInteractionCount` passes, 0x0069EB6E) is not 0 and the visible byte (+0x1AC, 0x0069EB77) is set, else EXCLUDE;
+/// stored as the controller's flag.
+pub fn apply_controller_interaction(world: &mut crate::world::World, creature: u32) {
+    if let Some(o) = world
+        .get_mut(creature)
+        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+    {
+        let include = controller_included_now(o);
+        o.state.insert(CONTROLLER_INCLUDED, i32::from(include));
+    }
+}
+
+/// `CCCreature::SetControllerInteractionCount` (0x0069EBB0): the count written (+0x778) and the flag applied.
+pub fn set_controller_interaction_count(world: &mut crate::world::World, creature: u32, count: i32) {
+    if let Some(o) = world.get_mut(creature) {
+        o.state.insert(INTERACTION_COUNT, count);
+    }
+    apply_controller_interaction(world, creature);
+}
+
+/// The interaction count's value before any is written: the constructor's 1 (0x006BA3A4).
+pub const INITIAL_INTERACTION_COUNT: i32 = 1;
+
+/// What `ApplyControllerInteraction` (0x0069EB60) would apply now: the count's low byte not 0 (0x0069EB6E) and the creature shown
+/// (+0x1AC, 0x0069EB77).
+fn controller_included_now(o: &crate::world::Object) -> bool {
+    let count = o
+        .state
+        .get(INTERACTION_COUNT)
+        .copied()
+        .unwrap_or(INITIAL_INTERACTION_COUNT);
+    count as u8 != 0 && o.scene.shown()
+}
+
+/// The controller's flag as last applied ([`CONTROLLER_INCLUDED`]), or, before any call, what the controller's creation applies
+/// (`RefreshControllerInteraction` at 0x006B21A4).
+pub fn controller_included(o: &crate::world::Object) -> bool {
+    o.state
+        .get(CONTROLLER_INCLUDED)
+        .map_or_else(|| controller_included_now(o), |v| *v != 0)
+}
+
 /// The state key of a creature's manual placement flag (`CCCreature` +0x420): while it is set `ApplyRootMotion` (0x006A3150) places
 /// the creature by a plain `CCObject::SetPosition` ([`plain_placement`]) instead of stepping its controller.
 pub const MANUAL_PLACEMENT: &str = "manual_placement";
@@ -392,13 +443,14 @@ pub const MANUAL_PLACEMENT: &str = "manual_placement";
 /// EXCLUDEd from every other's sweep, [`INTERACTION_COUNT`]) and the manual placement flag set (0x006A0E02, [`MANUAL_PLACEMENT`]).
 /// The animation base's byte +0xEA, also set to 1, is the host's model's. Nothing for an object that is no creature.
 pub fn disable_controller_collision(world: &mut crate::world::World, creature: u32) {
-    if let Some(o) = world
+    let Some(o) = world
         .get_mut(creature)
         .filter(|o| o.kind == crate::world::ObjectType::Creature)
-    {
-        o.state.insert(INTERACTION_COUNT, 0);
-        o.state.insert(MANUAL_PLACEMENT, 1);
-    }
+    else {
+        return;
+    };
+    o.state.insert(MANUAL_PLACEMENT, 1);
+    set_controller_interaction_count(world, creature, 0);
 }
 
 /// Whether a dead creature's root motion places it plainly, by `CCObject::SetPosition` ([`plain_placement`]), instead of stepping
@@ -467,13 +519,9 @@ pub fn obstacles(
         .filter(|&id| id != object)
         .filter_map(|id| {
             let o = f.world.get(id)?;
-            if o.kind != ObjectType::Creature
-                || o.area != area
-                || !o.scene.shown()
-                // An interaction's sub-action 53 sets the controller count to 0 (SetControllerInteractionCount 0x0069EBB0):
-                // EXCLUDE, so no sweep meets it (scripting/interact.rs).
-                || o.state.get(INTERACTION_COUNT).is_some_and(|c| *c <= 0)
-            {
+            // The controller's flag as last applied (ApplyControllerInteraction 0x0069EB60), not the creature's state now: an
+            // EXCLUDEd controller (a count with a low byte of 0, or hidden when applied) is met by no sweep.
+            if o.kind != ObjectType::Creature || o.area != area || !controller_included(o) {
                 return None;
             }
             let feet = positions.get(&id).copied().unwrap_or(o.position);

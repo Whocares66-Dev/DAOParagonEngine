@@ -3046,6 +3046,25 @@ fn apply_visual_effect_answers_by_its_branches() {
     assert_eq!(apply_visual_effect(&world, c, &mut permanent), VisualApplied::Kept);
 }
 
+/// `ApplyVisualEffect` (0x007A00A0): the death refusal (an innate effect while the holder's top effect is a death, 0x007A00D6) is for
+/// type 4 only (`+0x24 == 4` at 0x007A00C9): an innate type 2, the loot shimmer, goes on to make its visual.
+#[test]
+fn apply_visual_effect_0x007a00a0_refuses_under_a_death_only_a_type_4() {
+    use super::apply::{TYPE_2, VisualApplied, apply_visual_effect};
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    world.get_mut(c).unwrap().effects = vec![held(TYPE_DEATH, DURATION_DEATH, 0, c, FIRST_ID)];
+    let mut four = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, SECOND_ID);
+    four.ints = vec![VISUAL_ROW];
+    assert_eq!(
+        apply_visual_effect(&world, c, &mut four),
+        VisualApplied::Answered(false)
+    );
+    let mut two = held(TYPE_2, DURATION_INNATE, 0, c, SECOND_ID);
+    two.ints = vec![VISUAL_ROW];
+    assert_eq!(apply_visual_effect(&world, c, &mut two), VisualApplied::Answered(true));
+}
+
 /// `CCObject::SetActive` (0x00698CD0): a change to inactive runs slot 0x8C (`StopAllEffectVisuals` 0x007A0750, 0x00698E35), so a
 /// visual effect's visual is stopped and the effect stays listed; the object is handed the far band (slot 0x144, 0x00698DE9); the
 /// activation's `ResumeEffects` (0x00698E22) starts the visual again.

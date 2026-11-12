@@ -48,10 +48,17 @@ const SAME_PLACE: f32 = 1e-4;
 
 /// `CCCreature::AdjustControllerInteractionCount` (0x006A0E30): the count (absent is 1, 0x006BA3A4) up or down by one.
 pub fn adjust_controller_interaction_count(world: &mut World, object: u32, up: bool) {
-    if let Some(o) = world.get_mut(object) {
-        let count = o.state.get(INTERACTION_COUNT).copied().unwrap_or(1);
-        o.state.insert(INTERACTION_COUNT, count + if up { 1 } else { -1 });
-    }
+    let Some(count) = world.get(object).map(|o| {
+        o.state
+            .get(INTERACTION_COUNT)
+            .copied()
+            .unwrap_or(crate::movement::INITIAL_INTERACTION_COUNT)
+    }) else {
+        return;
+    };
+    // The count's new value applied as SetControllerInteractionCount applies it (0x006A0E30 ends in ApplyControllerInteraction
+    // 0x0069EB60).
+    crate::movement::set_controller_interaction_count(world, object, count + if up { 1 } else { -1 });
 }
 
 impl World {
@@ -89,8 +96,8 @@ impl World {
         }
         self.interface.time_scale.release(attacker);
         let mut manual = false;
+        crate::movement::set_controller_interaction_count(self, attacker, 1); // SetControllerInteractionCount 0x0069EBB0
         if let Some(o) = self.get_mut(attacker) {
-            o.state.insert(INTERACTION_COUNT, 1);
             // `CCCreature::EndManualPlacement` (0x006BA870, the creature's vtable call after `SetControllerInteractionCount` in
             // 0x00747360): where +0x420 was set it is cleared and the creature snapped to the ground (`SnapToGround(0)`).
             manual = o.state.remove(MANUAL_PLACEMENT).is_some_and(|v| v != 0);

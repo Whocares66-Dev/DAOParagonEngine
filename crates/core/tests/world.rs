@@ -325,6 +325,38 @@ mod controller {
         assert!(!w.get(door).unwrap().state.contains_key(MANUAL_PLACEMENT));
     }
 
+    /// `CCCreature::ApplyControllerInteraction` (0x0069EB60): INCLUDE where the count's low byte is not 0 (the byte
+    /// `SetControllerInteractionCount` 0x0069EBB0 passes, tested at 0x0069EB6E) and the creature is shown (+0x1AC, 0x0069EB77),
+    /// applied when the count is set and when `SetVisible` refreshes it (0x006AA8DD), not read live by each sweep.
+    #[test]
+    fn apply_controller_interaction_0x0069eb60_takes_the_counts_low_byte_and_the_shown_byte_when_applied() {
+        use paragon_core::movement::set_controller_interaction_count;
+        /// Fixture: a count whose low byte is 0.
+        const LOW_BYTE_ZERO: i32 = 0x100;
+        /// Fixture: a count below 0, whose low byte is 0xFF.
+        const NEGATIVE: i32 = -1;
+        let (mut w, area) = world();
+        let walker = creature(&mut w, area, 0, [0.0; 3]);
+        let other = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let meets_other = |w: &mut paragon_core::World| {
+            let f = Functions::new(w);
+            let at = f.world.get(other).unwrap().position;
+            obstacles(&f, walker, &HashMap::new(), [1.0, 0.0])
+                .iter()
+                .any(|(feet, _)| *feet == at)
+        };
+        assert!(meets_other(&mut w));
+        set_controller_interaction_count(&mut w, other, LOW_BYTE_ZERO);
+        assert!(!meets_other(&mut w));
+        set_controller_interaction_count(&mut w, other, NEGATIVE);
+        assert!(meets_other(&mut w));
+        // Hidden through SetVisible, the flag is applied again: EXCLUDE; shown again, INCLUDE.
+        paragon_core::set_visible(&mut w, other, false, 0.0, 0.0);
+        assert!(!meets_other(&mut w));
+        paragon_core::set_visible(&mut w, other, true, 0.0, 0.0);
+        assert!(meets_other(&mut w));
+    }
+
     /// apr_base rows for the decay behaviour of an appearance: 2 for appearance 2, else 0.
     struct Decay;
 

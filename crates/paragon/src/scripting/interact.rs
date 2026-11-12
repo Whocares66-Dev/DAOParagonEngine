@@ -110,9 +110,7 @@ pub(super) fn switch_off(world: &mut ScriptWorld, object: u32) {
 }
 
 fn controller(world: &mut ScriptWorld, object: u32, count: i32) {
-    if let Some(o) = world.0.get_mut(object) {
-        o.state.insert(INTERACTION_COUNT, count);
-    }
+    paragon_core::movement::set_controller_interaction_count(&mut world.0, object, count); // SetControllerInteractionCount 0x0069EBB0
 }
 
 /// The walk is done (or none was needed): the turn, then the animation.

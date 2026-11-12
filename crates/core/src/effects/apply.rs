@@ -142,7 +142,7 @@ pub fn set_effects_active(world: &mut World, creature: u32, run: bool) {
 }
 
 /// The manager's type 2, whose apply (`ApplyEffectType2` 0x007A01A0) writes this in the effect's engine int 0.
-const TYPE_2: i32 = 2;
+pub(super) const TYPE_2: i32 = 2;
 const TYPE_2_ENGINE_INT: i32 = 0x47B;
 
 /// `SEffectsHolder::HasTopDeathEffect(requireFlag3)` (0x0079F4A0): the holder's top effect (its slot 17's list, +0x158),
@@ -282,7 +282,10 @@ pub(super) fn apply_visual_effect(world: &World, target: u32, e: &mut EffectData
         // 0x007A00B4: the handle is not -1, the answer 3.
         return VisualApplied::Kept;
     }
-    if e.duration_type == DURATION_INNATE && world.get(target).is_some_and(|o| has_top_death_effect(o, false)) {
+    if e.kind == TYPE_VISUAL_EFFECT // 0x007A00C9: the death test is for type 4 only (+0x24), so a type 2 goes on
+        && e.duration_type == DURATION_INNATE
+        && world.get(target).is_some_and(|o| has_top_death_effect(o, false))
+    {
         // 0x007A00BC: duration type 5 and type 4; 0x007A00D6: HasTopDeathEffect (CALL at 0x007A00CF) answered true, the answer 0 and
         // nothing made.
         return VisualApplied::Answered(false);
@@ -483,10 +486,17 @@ impl Functions<'_> {
         // to the upkeep sum and the lengthening below and answers 3 at the invalid test (0x007A1260).
         if scripted && self.sync_refused(target, e) {
             e.invalid = true;
-        } else if scripted && events && !self.raise_effect_event(EVENT_APPLY, target, e) {
-            e.invalid = true;
-            // The sum still counts the refused effect (no test of the invalid word after the script, 0x007A1114).
-            self.upkeep_sum(target, e.kind, Some(e));
+        } else if scripted {
+            if events && !self.raise_effect_event(EVENT_APPLY, target, e) {
+                e.invalid = true;
+                // The sum still counts the refused effect (no test of the invalid word after the script, 0x007A1114).
+                self.upkeep_sum(target, e.kind, Some(e));
+            }
+            // `EffectsHolder::RaiseApplyEffect` (0x0079FE90, called at 0x007A110F) ends in `StartEffectVisual` (CALL at 0x007A0078)
+            // for every effect it is handed, straight after the event and whether or not the script left it invalid: an
+            // invalid one has its engine int 2 written 0 there (0x0079FC55). A sync refusal never reaches it (the call is gated
+            // on +0x48 at 0x007A1104).
+            e.start_effect_visual(false);
         }
         if e.invalid {
             self.animate_effect(target, e, listed);
@@ -563,8 +573,10 @@ impl Functions<'_> {
             e.ints.first().copied().filter(|_| visual_made)
         } else {
             // 0x0079FC10 clears engine int 2 where it makes no visual (0x0079FCD5); a held effect here is never an INSTANT one
-            // (returned above), the only kind 0x007C4A60 refuses (CALL 0x0079FC5D).
-            if e.reaches_start_effect_visual() {
+            // (returned above), the only kind 0x007C4A60 refuses (CALL 0x0079FC5D). A scripted type's was made right after its
+            // event (RaiseApplyEffect's CALL at 0x007A0078, above); the handlers that reach it (an area of effect's, a
+            // paralysis's) make theirs in the handler.
+            if !scripted && e.reaches_start_effect_visual() {
                 e.start_effect_visual(false);
             }
             e.visual_row()

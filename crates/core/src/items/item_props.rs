@@ -286,6 +286,10 @@ impl Functions<'_> {
         i.property_vfx.effects.remove(at);
         i.props.properties.remove(at);
         i.props.powers.remove(at);
+        // `CCItem::RemoveProperty` (0x007562E0) then tells the holder (+0x4E8) through its slot 0x28 (CALL at 0x007563AE), as
+        // AddProperty does: a backpack's or repository's ReAddItem places the item again. Its own slot 0x64 after (0x007563B7)
+        // is `Stub::NoOp` (0x005BDCF0, the vftable 0x00B1C61C).
+        self.notify_holder(item);
         if let (Some(wearer), true) = (wearer, effect > 0) {
             self.remove_effect(wearer, effect);
         }
