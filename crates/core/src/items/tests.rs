@@ -2732,6 +2732,155 @@ fn an_item_leaving_a_creature_outside_the_party_raises_no_removed_event() {
     assert_eq!(told, 0);
 }
 
+/// The INVENTORY_REMOVED events waiting that name `item`.
+fn removed_events_of(w: &mut World, item: u32) -> usize {
+    w.take_due_for_test()
+        .into_iter()
+        .filter(|(_, e)| e.kind == EVENT_INVENTORY_REMOVED && e.objects.first() == Some(&item))
+        .count()
+}
+
+/// `ForScript_RemoveItem` (0x00762100): an id that is no item (GetItemById null, the JZ at 0x00762161) leaves the default
+/// ItemMove, nothing taken from anyone and no event.
+#[test]
+fn for_script_remove_item_0x00762100_takes_nothing_for_no_item() {
+    let data = Tables::new();
+    let (mut w, _) = rigged(&data);
+    let c = w.hero();
+    let kept = made(&mut w, 2);
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.put_in(c, kept);
+    }
+    w.take_due_events_for_test();
+    let before = w.get(w.pack_of(c)).unwrap().inventory.clone();
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert_eq!(f.take_item(OBJECT_INVALID), OBJECT_INVALID);
+        assert_eq!(f.remove_item(OBJECT_INVALID, -1), 0);
+    }
+    assert_eq!(w.get(w.pack_of(c)).unwrap().inventory, before);
+    assert!(w.take_due_for_test().is_empty());
+}
+
+/// `ForScript_RemoveItem` (0x00762100): an item with no location (+0x4E8 null) is a success (the byte set at 0x007621B6)
+/// with nothing done: no Remove is called, so no event, and the item is left as it was, existing and held by no one.
+#[test]
+fn for_script_remove_item_0x00762100_an_item_with_no_holder_is_left_as_it_is() {
+    let data = Tables::new();
+    let (mut w, _) = rigged(&data);
+    let item = made(&mut w, 2);
+    w.take_due_events_for_test();
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert_eq!(f.take_item(item), OBJECT_INVALID);
+        assert_eq!(f.item(item).unwrap().owner, OBJECT_INVALID);
+    }
+    assert!(w.get(item).is_some());
+    assert_eq!(removed_events_of(&mut w, item), 0);
+}
+
+/// `ForScript_RemoveItem` (0x00762100): a held item goes through its location's Remove (the call at 0x0076218F, after
+/// `CanRemoveChecked` 0x007611E0 lets any item through): out of the backpack, INVENTORY_REMOVED to the party member that
+/// held it, the item left with no holder; the holder is answered.
+#[test]
+fn for_script_remove_item_0x00762100_takes_a_held_item_from_its_backpack_and_tells_the_holder() {
+    let data = Tables::new();
+    let (mut w, _) = rigged(&data);
+    // The hero, in the party: a creature outside it is told nothing (`CCCreature::OnItemRemoved` 0x006A2FA0).
+    let c = w.hero();
+    let item = made(&mut w, 2);
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.put_in(c, item);
+    }
+    w.take_due_events_for_test();
+    let holder = {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.take_item(item)
+    };
+    assert_ne!(holder, OBJECT_INVALID);
+    assert!(!w.get(w.pack_of(c)).unwrap().inventory.contains(&item));
+    assert_eq!(w.get(item).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
+    assert_eq!(removed_events_of(&mut w, item), 1);
+}
+
+/// `ForScript_RemoveItem` (0x00762100): a worn item's location is the equipment, whose Remove takes it out of its slot
+/// (the UNEQUIP), and the item is left with no holder.
+#[test]
+fn for_script_remove_item_0x00762100_takes_a_worn_item_out_of_its_slot() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let sword = made(&mut w, 2);
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.equip(c, sword, SLOT_MAIN, -1));
+    }
+    assert_eq!(w.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&sword));
+    let holder = {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.take_item(sword)
+    };
+    assert_eq!(holder, c);
+    assert_eq!(w.get(c).unwrap().equipped.get(&SLOT_MAIN), None);
+    assert!(!w.get(c).unwrap().inventory.contains(&sword));
+    assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
+}
+
+/// `ForScript_RemoveItem` (0x00762100): the count goes unchanged to the holder's Remove (0x00762186), which splits off a
+/// copy for 0 < n < the stack (`Backpack::Remove` 0x007619E0 -> 0x00759740): the original keeps the rest and stays held.
+/// Any other count (-1, 0, the stack, more) takes the whole item.
+#[test]
+fn for_script_remove_item_0x00762100_passes_the_count_to_the_holders_remove() {
+    let data = Tables::new();
+    for (n, left) in [(3, Some(7)), (-1, None), (0, None), (10, None), (11, None)] {
+        let (mut w, _) = rigged(&data);
+        let c = w.hero();
+        let item = made(&mut w, 2);
+        w.get_mut(item).unwrap().item.as_mut().unwrap().stack = 10;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.put_in(c, item);
+        let removed = f.remove_item(item, n);
+        match left {
+            Some(rest) => {
+                assert_eq!(removed, n, "count {n}");
+                assert_eq!(f.item(item).unwrap().stack, rest, "count {n}");
+                let pack = f.world.pack_of(c);
+                assert!(f.world.get(pack).unwrap().inventory.contains(&item), "count {n}");
+            }
+            None => {
+                assert_eq!(removed, 10, "count {n}");
+                assert!(f.world.get(item).is_none(), "count {n}");
+            }
+        }
+    }
+}
+
+/// `ForScript_RemoveItem` (0x00762100) destroys nothing (no destroy between 0x00762100 and 0x007621D1): a held item taken
+/// still exists, for its caller to place or destroy.
+#[test]
+fn for_script_remove_item_0x00762100_leaves_the_taken_item_existing() {
+    let data = Tables::new();
+    let (mut w, _) = rigged(&data);
+    let c = w.hero();
+    let item = made(&mut w, 2);
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.put_in(c, item);
+        f.take_item(item);
+    }
+    assert!(w.get(item).is_some_and(|o| o.item.is_some()));
+}
+
 /// `CCItem::EventHandler` (0x00753B10): a held item destroyed by the engine's destroy event leaves its holder with the events
 /// of a removal first (INVENTORY_REMOVED to the holder), and the event 0x10 uses up one of a stack, the last destroying it.
 #[test]
