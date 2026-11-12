@@ -2087,8 +2087,9 @@ fn bind(
 }
 
 /// `EC::Cutscene::Actor::SetVisible` (0x007D4220) for what of it reaches the creature's effects: an actor whose model is a
-/// crust parent (another actor's crust parent id, +0x508, is its id; the first branch, 0x007D4262 on) only has the model shown or
-/// hidden, and any other, with its model put into the scene or taken out of it (the model's membership of the scene's list not as
+/// crust parent (another actor's crust parent id, +0x508, is its id; the first branch, 0x007D4262 on) only has the model's own
+/// show or hide flag changed (slot 0xA4 asked at 0x007D42DC, then 0x9C or 0xA0 and 0x130, and the call ends): no scene
+/// membership, no effects. The flag is `CutHidden` and the figure's visibility (`update`), so here it does nothing. Any other, with its model put into the scene or taken out of it (the model's membership of the scene's list not as
 /// asked, [`Acted::out_of_scene`]) and a creature mapped with a model in the area, has the creature's effects run (`visible`,
 /// CALL at 0x007D43BA) or taken off (CALL at 0x007D43D6) through `CCCreature::SetEffectsActive` (0x006A0F10,
 /// [`paragon_core::set_effects_active`]). The model's own show and hide is `CutHidden` and the figure's visibility
@@ -4265,6 +4266,42 @@ mod tests {
         };
         let playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         assert_eq!(playing.bind_order, [0, 2, 1]);
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): an actor another has as its crust parent only has its model's flag changed (the branch at
+    /// 0x007D42DC), so a hide leaves its creature's effects running; any other actor's hide takes them off (CALL at 0x007D43D6)
+    /// and its show puts them back (0x007D43BA).
+    #[test]
+    fn set_visible_0x007d4220_a_crust_parent_keeps_its_effects() {
+        /// Fixture: the ids of the two actors the test chooses.
+        const PARENT: u32 = 1;
+        /// Fixture: the actor that has `PARENT` as its crust parent.
+        const CRUST: u32 = 2;
+        use paragon_core::{HolderEffects, ObjectType};
+        let actor = |id: u32, crust_parent: Option<i32>| CutsceneActor {
+            id,
+            crust_parent,
+            ..Default::default()
+        };
+        let hide = |actors: &[CutsceneActor]| {
+            let mut world = paragon_core::World::default();
+            let creature = world.add(ObjectType::Creature, "c", "c", 0, [0.0; 3]);
+            let mut acted = Acted {
+                object: Some(creature),
+                entity: Some(bevy::prelude::World::new().spawn_empty().id()),
+                ..Default::default()
+            };
+            set_visible(&mut world, actors, 0, &mut acted, false);
+            (world.effects_requests, creature, acted.out_of_scene)
+        };
+        let (requests, _, out) = hide(&[actor(PARENT, None), actor(CRUST, Some(PARENT as i32))]);
+        assert!(
+            requests.is_empty() && !out,
+            "a crust parent's creature keeps its effects"
+        );
+        let (requests, creature, out) = hide(&[actor(PARENT, None), actor(CRUST, None)]);
+        assert_eq!(requests, [(creature, HolderEffects::Remove)]);
+        assert!(out);
     }
 
     /// A creature a conversation still has bound between two line cuts keeps the weapons the last cut gave it.
