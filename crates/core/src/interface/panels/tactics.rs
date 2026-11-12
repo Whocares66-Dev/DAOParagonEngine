@@ -654,20 +654,21 @@ mod tests {
     }
 
     fn tables() -> Tables {
-        let mut t = Tables::default();
-        t.bases = vec![
-            Row {
-                id: FILTERING_BASE,
-                filter_aoe: 1,
-                ..Row::default()
-            },
-            Row {
-                id: PLAIN_BASE,
-                filter_aoe: 0,
-                ..Row::default()
-            },
-        ];
-        t
+        Tables {
+            bases: vec![
+                Row {
+                    id: FILTERING_BASE,
+                    filter_aoe: 1,
+                    ..Row::default()
+                },
+                Row {
+                    id: PLAIN_BASE,
+                    filter_aoe: 0,
+                    ..Row::default()
+                },
+            ],
+            ..Tables::default()
+        }
     }
 
     fn member(given: &[i32]) -> Member {

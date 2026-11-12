@@ -411,7 +411,7 @@ mod tests {
     /// The whole reset row: a new row's values with the old objects. Only the row is written: another row is not.
     #[test]
     fn reset_writes_only_its_own_row() {
-        let mut rows = vec![used_row(), used_row()];
+        let mut rows = [used_row(), used_row()];
         rows[0].reset();
         assert_eq!(
             rows[0],
