@@ -68,19 +68,21 @@ impl WeightTween {
         self.shape = Shape::Linear;
     }
 
-    /// `SetEased` (0x00815190, through `ModelAnimationTree::SetWeightEased` 0x008137E0): as `SetLinear`, but along the smoothstep
-    /// `(3 - 2u) u u` (`Update` 0x00815451), and a target the weight already has changes nothing.
-    pub fn set_eased(&mut self, target: f32, blend: Duration) {
+    /// `SetEased` (0x00815190, through `ModelAnimationTree::SetWeightEased` 0x008137E0, its CALL at 0x0081384B): a target the weight
+    /// already has changes nothing (0x008151A0); else mode 2 (0x008151A4) from the weight it has, along the smoothstep `(3 - 2u) u u` (`Update` 0x00815451). The
+    /// exe stores `blend / |target - weight|` (0x008151DC) and `Update` takes u as the elapsed time times that, so `blend` is a
+    /// rate in units a second (the fade lasts `|diff| / blend`), not a length of time as `set_linear`'s is; a `blend` of 0
+    /// stores 0 and the weight never moves: there is no zero-blend shortcut here.
+    pub fn set_eased(&mut self, target: f32, blend: f32) {
         if self.weight == target {
             return;
         }
-        self.set_linear(target, blend);
-        if self.rate > 0.0 {
-            self.shape = Shape::Eased {
-                start: self.weight,
-                elapsed: 0.0,
-            };
-        }
+        self.target = target;
+        self.rate = blend;
+        self.shape = Shape::Eased {
+            start: self.weight,
+            elapsed: 0.0,
+        };
     }
 
     /// `SetCurve` (0x00815110): the weight follows the blend curve's four (time, weight) points from now; the incoming clip's
@@ -245,12 +247,12 @@ mod tests {
     #[test]
     fn eased_and_curved_fades_end_where_the_straight_one_does() {
         let mut e = WeightTween::at(0.0);
-        e.set_eased(1.0, Duration::from_secs(1));
+        e.set_eased(1.0, 1.0);
         // A quarter of the way in time, the smoothstep has covered (3 - 0.5) / 16 of the distance.
         assert!((e.update(QUARTER) - QUARTER_SHAPED).abs() < EPSILON);
         assert!((e.update(QUARTER) - HALF).abs() < EPSILON);
         assert_eq!(e.update(0.6), 1.0);
-        e.set_eased(1.0, Duration::from_secs(1));
+        e.set_eased(1.0, 1.0);
         assert_eq!(e.weight(), 1.0);
         let pts = [(0.0, 1.0), (0.2, 1.0), (0.4, 0.0), (0.6, 0.0)];
         let (mut out, mut inc) = (WeightTween::at(1.0), WeightTween::at(0.0));
@@ -260,6 +262,24 @@ mod tests {
             assert!((out.update(0.1) + inc.update(0.1) - 1.0).abs() < 1e-5);
         }
         assert_eq!((out.update(1.0), inc.update(1.0)), (0.0, 1.0));
+    }
+
+    /// `SetEased` 0x00815190 stores `blend / |diff|` (0x008151DC): the blend is a rate, so a blend of 2 over a distance of 1 takes
+    /// half a second, and a blend of 0 never moves the weight.
+    #[test]
+    fn set_eased_takes_its_blend_as_a_rate() {
+        /// Fixture: a blend of two units a second over a distance of one, which lasts half a second.
+        const BLEND: f32 = 2.0;
+        /// Fixture: the half second that blend takes.
+        const HALF_SECOND: f32 = 0.5;
+        /// Fixture: a long wait.
+        const LONG_WAIT: f32 = 10.0;
+        let mut e = WeightTween::at(0.0);
+        e.set_eased(1.0, BLEND);
+        assert_eq!(e.update(HALF_SECOND), 1.0);
+        let mut still = WeightTween::at(0.0);
+        still.set_eased(1.0, 0.0);
+        assert_eq!(still.update(LONG_WAIT), 0.0);
     }
 
     /// A tween goes at its rate from where it is: set again from half way, it covers the rest at the new rate.

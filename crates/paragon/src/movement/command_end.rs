@@ -54,8 +54,36 @@ pub(crate) fn apply_command_ends(
             if let Some(mut motion) = motion {
                 motion.clear_flags();
             }
-        } else if resets.contains(&object.0) && motion.is_some() {
+        } else if resets.contains(&object.0) && motion.as_deref().is_some_and(RootMotion::is_root_motion_clip_held) {
+            // `RootMotion::Reset` (0x00A65CF5, the test of the held clip): a lunge, which holds none, is left running.
             commands.entity(entity).remove::<RootMotion>();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fixture: the creature's script object id.
+    const OBJECT: u32 = 7;
+
+    /// `RootMotion::Reset` (0x00A65CF0, the held-clip test at 0x00A65CF5): SETPOSITION's safe reset leaves a swing's lunge, which
+    /// holds no clip, running.
+    #[test]
+    fn root_motion_reset_leaves_a_lunge_that_holds_no_clip() {
+        let mut app = App::new();
+        app.add_systems(Update, apply_command_ends);
+        let mut script = ScriptWorld::default();
+        script.0.root_motion_resets.push(OBJECT);
+        app.insert_resource(script);
+        let lunge = RootMotion::lunge(Vec3::ZERO, 0.0, Vec3::X, paragon_core::LUNGE_MS, 1.0);
+        assert!(!lunge.is_root_motion_clip_held());
+        let creature = app
+            .world_mut()
+            .spawn((ScriptObject(OBJECT), Walker::default(), lunge))
+            .id();
+        app.update();
+        assert!(app.world().entity(creature).contains::<RootMotion>());
     }
 }

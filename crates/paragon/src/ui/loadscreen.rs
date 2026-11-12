@@ -188,7 +188,7 @@ fn run(
         }
         // Only the Loading scene shows the hint; a hint a "?" is in is a missing string, which the movie ignores.
         screen.kind = std::mem::take(&mut screen.next);
-        // 0x006C6060: the world map's scene up (GUIWorldMap +0xBC) and a travel under way (WorldMap +0xA8 non-zero), called by
+        // 0x006C6060: the world map's scene up (GUIWorldMap +0xBC, the test at 0x006C607E) and a travel under way (WorldMap +0xA8 non-zero), called by
         // `SetLoadKind` for the kinds 4, 5 and 7 alone (CALLs 0x006C647A, 0x006C64AC, 0x006C64CF).
         if LoadKind::uses_world_map_as_screen(script.0.interface.loading_kind)
             && screen.world_map
