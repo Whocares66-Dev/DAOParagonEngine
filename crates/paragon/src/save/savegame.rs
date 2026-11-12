@@ -893,21 +893,39 @@ pub fn world_from_save(
         crate::scripting::plots::plot(install, &q.resref).is_none_or(|p| p.flags.iter().any(|f| texted(f.journal)))
     };
     world.journal = paragon_core::Journal {
-        active: save.campaign.journal_active.iter().filter(filed).map(fresh).collect(),
-        completed: save
-            .campaign
-            .journal_completed
-            .iter()
-            .filter(filed)
-            .map(entry)
-            .collect(),
-        // The third list (16522, 0x408A; Journal::ReadFromSave 0x006F7290).
-        bare: save.campaign.journal_bare.iter().map(entry).collect(),
         // The plot manager's codex and groups, made with the world (`world_of_campaign`).
         groups: std::mem::take(&mut world.journal.groups),
         codex: std::mem::take(&mut world.journal.codex),
         ..Default::default()
     };
+    // The GROU list (0x408D) first: each group added (`AddPlotGroup` 0x006F1DF0, a name already there kept) and given its Priority,
+    // open-in-current and open-in-completed values (`Journal::ReadFromSave` 0x006F73B0 on). `g_plotGroupLastId` (0x00C04410), which
+    // the same loop sets to the highest priority saved, is read by `PlotGroup::PlotGroup`, not read here.
+    for g in &save.campaign.journal_groups {
+        let group = world.journal.add_plot_group(&g.resref);
+        group.priority = Some(g.priority);
+        group.open_in_current = g.open_in_current;
+        group.open_in_completed = g.open_in_completed;
+    }
+    // The three lists replayed through the journal's own rules, then the marked quest (`Journal::ReadFromSave` 0x006F7290: the
+    // active list through UpdateEntry, the completed one through UpdateEntry and CompletePlot, the third through AddEntry, and
+    // SetActivePlot of the saved resref last).
+    {
+        let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&data);
+        f.read_journal_lists(
+            save.campaign.journal_active.iter().filter(filed).map(fresh).collect(),
+            save.campaign
+                .journal_completed
+                .iter()
+                .filter(filed)
+                .map(entry)
+                .collect(),
+            save.campaign.journal_bare.iter().map(entry).collect(),
+            &save.campaign.journal_marked,
+        );
+    }
     // The plot manager's unread codex list (PLMR 0x4089): the codex plots' stored flags replayed, the entries it names Updated.
     crate::scripting::plots::load_codex(&mut world, install, &save.party.unread_codex);
     // The journal's PlotGroups (Journal+0xA0) also take each group of the save's GROU list (field 0x408D, name 0x408E;
@@ -936,19 +954,6 @@ pub fn world_from_save(
     // 0x407F, the records restored at 0x006F8045), as saved.
     world.interface.plot_destinations = save.campaign.plot_destinations.clone();
     world.journal.conversations = save.campaign.journal_conversations.clone();
-    // The active (marked) quest, made active after the quest lists as the engine's load does (the `SetActivePlot` call at 0x006F81F5) if it is still
-    // among the active ones, else none (lib-agent-2's reading; DAOLib dev/SAVES.md).
-    let marked = &save.campaign.journal_marked;
-    world.journal.marked = if world
-        .journal
-        .active
-        .iter()
-        .any(|q| q.resref.eq_ignore_ascii_case(marked))
-    {
-        marked.clone()
-    } else {
-        String::new()
-    };
     restore_decay(&mut world, save);
     // A Paragon save from before the bar (no set saved) kept that build's default, false, not a script's choice: it
     // takes ArmyControl's constructor default instead (enabled, 0x006FD5C2).

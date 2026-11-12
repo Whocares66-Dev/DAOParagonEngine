@@ -161,15 +161,13 @@ pub(crate) fn fill_journal(world: &mut paragon_core::World, install: &daolib_sys
     for p in all(install) {
         if types.contains(&p.entry_type) {
             codex.add_codex_entry(p.entry_type, &p.resref, p.name);
-        } else if p.entry_type == 14 && !journal.groups.iter().any(|g| g.eq_ignore_ascii_case(&p.resref)) {
-            journal.groups.push(p.resref.clone());
+        } else if p.entry_type == 14 {
+            journal.add_plot_group(&p.resref);
         }
     }
     // After the last resource, `AddPlotGroup("", LocString 0x557F7)` (0x0075E281): the group with no name, so that a
     // CompletePlotGroup of "" is a group too. (Its name text, not kept by the journal, is not stored.)
-    if !journal.groups.iter().any(String::is_empty) {
-        journal.groups.push(String::new());
-    }
+    journal.add_plot_group("");
     codex.sort_codex_entries();
     journal.codex = codex;
 }

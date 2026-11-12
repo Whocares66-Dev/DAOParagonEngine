@@ -1942,6 +1942,16 @@ extern "C"
         uint32_t guid_count;
     } dl_sv_destination;
 
+    // A group of the journal's PlotGroups (the GROU list, 16525: 0x408D; Journal::ReadFromSave 0x006F7290): its resref and the values
+    // the load sets on it, its Priority (+0xD4, 16529), and whether it is open in the current and the completed list (+0xB4 and +0xC4)
+    typedef struct dl_sv_journal_group
+    {
+        const char *resref;
+        uint16_t priority;
+        uint8_t open_in_current;
+        uint8_t open_in_completed;
+    } dl_sv_journal_group;
+
     typedef struct dl_sv_conv_line
     {
         uint32_t speaker; // the speaker's name strref, 0 for the player's line
@@ -1990,6 +2000,8 @@ extern "C"
         uint32_t destination_count;
         const dl_sv_conversation *conversations; // the journal's conversations (16516), the newest first
         uint32_t conversation_count;
+        const dl_sv_journal_group *journal_groups; // the journal's PlotGroups (16525)
+        uint32_t journal_group_count;
         const dl_sv_plot_action *plot_actions;
         uint32_t plot_action_count;
         uint8_t plot_actions_enabled;

@@ -915,6 +915,20 @@ pub fn capture(
         journal_active: world.journal.active.iter().map(quest_of).collect(),
         journal_completed: world.journal.completed.iter().map(quest_of).collect(),
         journal_bare: world.journal.bare.iter().map(quest_of).collect(),
+        // The groups a save set values on (the GROU list, 0x408D), kept so a game loaded and saved again holds them.
+        journal_groups: world
+            .journal
+            .groups
+            .iter()
+            .filter_map(|g| {
+                Some(daolib_sys::save::SavedJournalGroup {
+                    resref: g.resref.clone(),
+                    priority: g.priority?,
+                    open_in_current: g.open_in_current,
+                    open_in_completed: g.open_in_completed,
+                })
+            })
+            .collect(),
         plot_actions: {
             let mut ids: Vec<i32> = world
                 .plot_actions

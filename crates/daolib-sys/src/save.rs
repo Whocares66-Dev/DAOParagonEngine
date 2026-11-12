@@ -528,6 +528,14 @@ mod sys {
     }
 
     #[repr(C)]
+    pub struct dl_sv_journal_group {
+        pub resref: *const c_char,
+        pub priority: u16,
+        pub open_in_current: u8,
+        pub open_in_completed: u8,
+    }
+
+    #[repr(C)]
     pub struct dl_sv_conv_line {
         pub speaker: u32,
         pub text: u32,
@@ -572,6 +580,8 @@ mod sys {
         pub destination_count: u32,
         pub conversations: *const dl_sv_conversation,
         pub conversation_count: u32,
+        pub journal_groups: *const dl_sv_journal_group,
+        pub journal_group_count: u32,
         pub plot_actions: *const dl_sv_plot_action,
         pub plot_action_count: u32,
         pub plot_actions_enabled: u8,
@@ -1518,6 +1528,17 @@ pub struct SavedWorldMapMap {
     pub after: Vec<(f32, f32)>,
 }
 
+/// A group of the journal's PlotGroups as a save keeps it (16526 to 16529).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedJournalGroup {
+    pub resref: String,
+    /// The group's Priority (+0xD4, 0x4091).
+    pub priority: u16,
+    /// Whether it is open in the current list (+0xB4, 0x408F) and in the completed one (+0xC4, 0x4090).
+    pub open_in_current: bool,
+    pub open_in_completed: bool,
+}
+
 /// The module and its state (`MODU`).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedCampaign {
@@ -1585,6 +1606,10 @@ pub struct SavedCampaign {
     /// the GUIDs of the plots naming it (16514, 16515).
     #[serde(default)]
     pub plot_destinations: Vec<(String, Vec<String>)>,
+    /// The journal's PlotGroups (the GROU list, SavegameJournalGroupList 16525), each added on a load by `Journal::AddPlotGroup`
+    /// (0x006F7290, 0x006F73B0).
+    #[serde(default)]
+    pub journal_groups: Vec<SavedJournalGroup>,
     /// The journal's conversations, the newest first (SavegameJournalConversationList 16516): each its lines in the order
     /// said, as [speaker's name strref (0 for the player's), line strref, reply (1 for the player's)] (16518 to 16520;
     /// `Journal::AddConversationLine` 0x006F25E0, `AddPlayerConversationLine` 0x006F26B0). The "story so far" the
@@ -2082,6 +2107,15 @@ fn campaign(c: &sys::dl_sv_campaign) -> SavedCampaign {
         journal_completed: quests(list(c.completed, c.completed_count)),
         journal_bare: quests(list(c.bare, c.bare_count)),
         journal_marked: cs(c.journal_marked),
+        journal_groups: list(c.journal_groups, c.journal_group_count)
+            .iter()
+            .map(|g| SavedJournalGroup {
+                resref: cs(g.resref),
+                priority: g.priority,
+                open_in_current: g.open_in_current != 0,
+                open_in_completed: g.open_in_completed != 0,
+            })
+            .collect(),
         plot_destinations: list(c.destinations, c.destination_count)
             .iter()
             .map(|d| (cs(d.tag), strings(d.guids, d.guid_count)))

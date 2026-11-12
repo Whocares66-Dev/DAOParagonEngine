@@ -329,6 +329,18 @@ pub struct JournalEntry {
     pub area: String,
 }
 
+/// A group of the journal's PlotGroups (`PlotGroup`, 0xE4 bytes, made by `Journal::AddPlotGroup` 0x006F1DF0): its resref and the
+/// values a save's GROU list sets on it at the load (`Journal::ReadFromSave` 0x006F73B0 on): its Priority (+0xD4) and whether it is
+/// open in the current list (+0xB4) and the completed one (+0xC4).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlotGroup {
+    pub resref: String,
+    /// The Priority a save gave it, none for a group no save has set (the plot manager's own; its constructor's value is not read).
+    pub priority: Option<u16>,
+    pub open_in_current: bool,
+    pub open_in_completed: bool,
+}
+
 /// The journal: the quests active and completed, and the one marked active (the map points to its destination).
 #[derive(Clone, Debug, Default)]
 pub struct Journal {
@@ -341,7 +353,7 @@ pub struct Journal {
     /// name case-insensitively with each group's ResRef; `Journal::AddPlotGroup` 0x006F1DF0 is the only writer). The save's GROU
     /// list (0x408D) adds to it on load (0x006F7290): not read from the save yet; the plot manager's load (0x0075DB80) fills the
     /// rest from the plots of entry type 14 (the host's, at the plots' load), which `journal_flag` also consults directly.
-    pub groups: Vec<String>,
+    pub groups: Vec<PlotGroup>,
     /// The resref of the quest `SetActiveQuest` marked.
     pub marked: String,
     /// The conversations the journal remembers (the "story so far", Journal+0x13C), the newest first, each its lines as
@@ -355,6 +367,27 @@ pub struct Journal {
 const JOURNAL_CONVERSATIONS: usize = 25;
 
 impl Journal {
+    /// Whether a name is one of the groups (`Journal::IsInPlotGroups` 0x006EBAC0, ignoring case).
+    pub fn has_group(&self, name: &str) -> bool {
+        self.groups.iter().any(|g| g.resref.eq_ignore_ascii_case(name))
+    }
+
+    /// `Journal::AddPlotGroup` (0x006F1DF0): the group of that name (`FindGroup`, ignoring case) or a new one, pushed once.
+    pub fn add_plot_group(&mut self, resref: &str) -> &mut PlotGroup {
+        let at = self
+            .groups
+            .iter()
+            .position(|g| g.resref.eq_ignore_ascii_case(resref))
+            .unwrap_or_else(|| {
+                self.groups.push(PlotGroup {
+                    resref: resref.to_owned(),
+                    ..PlotGroup::default()
+                });
+                self.groups.len() - 1
+            });
+        &mut self.groups[at]
+    }
+
     /// A conversation begins (`Journal::BeginConversationRecord` 0x006F4A40, from `GameModeDialog::BeginConversation`
     /// 0x0069156F): a new record at the front, the oldest let go past 25.
     pub fn begin_conversation(&mut self) {

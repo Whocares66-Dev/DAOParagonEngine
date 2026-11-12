@@ -56,8 +56,8 @@ pub mod performing;
 pub mod physics_actor;
 pub mod random;
 pub mod reverb;
-pub use items::clear_newly_acquired;
 pub use items::runes;
+pub use items::{clear_newly_acquired, inventory_size};
 pub mod conversation;
 pub mod cutscene;
 pub mod floaty_stats;
@@ -332,5 +332,5 @@ pub use world::transition;
 pub use world::{
     CHAR_TYPE, ConversationGlobals, DAY_MS, DAY_SECONDS, EngineData, HolderEffects, Journal, JournalEntry,
     LOCATION_EVENT, LOD_CLASS_CONSTRUCTED, LOD_CLASS_LEFT, LOD_CLASS_PARTY, LocalKind, Locals, Object, ObjectType,
-    Vars, World, add_to_object_lists, seconds_to_day_milliseconds, seconds_to_days,
+    PlotGroup, Vars, World, add_to_object_lists, seconds_to_day_milliseconds, seconds_to_days,
 };

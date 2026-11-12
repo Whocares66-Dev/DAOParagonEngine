@@ -532,8 +532,7 @@ impl Functions<'_> {
             // RemoveQuest does nothing; any other name is one plot, which CloseQuestGroup completes (CompletePlot 0x006F5380,
             // no event) and RemoveQuest takes out of the journal's lists (RemovePlot 0x006EF5E0).
             let name = m.pop_string()?;
-            let group = self.world.journal.groups.iter().any(|g| g.eq_ignore_ascii_case(&name))
-                || self.plot(&name).is_some_and(|p| p.entry_type == 14);
+            let group = self.world.journal.has_group(&name) || self.plot(&name).is_some_and(|p| p.entry_type == 14);
             match (command, group) {
                 (846, true) => self.complete_plot_group(&name, false),
                 (846, false) => self.complete_plot(&name, false),

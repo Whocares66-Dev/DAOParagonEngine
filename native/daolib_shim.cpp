@@ -9249,6 +9249,10 @@ dl_sv_campaign CampaignView(Arena &a, const sv::Campaign &c)
         conversations.push_back(one);
     }
     a.Set(o.conversations, o.conversation_count, std::move(conversations));
+    std::vector<dl_sv_journal_group> journalGroups;
+    for (const auto &g : c.journal.groups)
+        journalGroups.push_back({a.Str(g.resRef), g.priority, g.openInCurrent, g.openInCompleted});
+    a.Set(o.journal_groups, o.journal_group_count, std::move(journalGroups));
     std::vector<dl_sv_ambient> ambient;
     for (const auto &d : c.ambientDialogs)
         ambient.push_back({d.owner, d.speaker, a.Str(d.resRef), d.line});

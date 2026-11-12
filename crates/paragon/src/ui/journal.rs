@@ -116,7 +116,13 @@ fn view_of(
                 .as_ref()
                 .and_then(|p| talks.string(p.name))
                 .unwrap_or_else(|| q.group.clone()),
-            priority: group_priority(&q.group),
+            // The Priority a save set on the group (0x006F73B0), else the one observed in a save of the original.
+            priority: j
+                .groups
+                .iter()
+                .find(|g| g.resref.eq_ignore_ascii_case(&q.group))
+                .and_then(|g| g.priority)
+                .map_or_else(|| group_priority(&q.group), i32::from),
         });
     }
     // (The screen's own list sorts them, the highest priority first.)

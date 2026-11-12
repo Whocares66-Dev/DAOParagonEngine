@@ -435,7 +435,7 @@ impl Functions<'_> {
     /// `Journal::IsInPlotGroups` (0x006EBAC0), a case-insensitive name test of the journal's PlotGroups: every plot of entry
     /// type 14 (filled by the plot manager's load, see `journal_flag`) and the groups a save restored.
     fn in_plot_groups(&self, name: &str) -> bool {
-        self.world.journal.groups.iter().any(|g| g.eq_ignore_ascii_case(name))
+        self.world.journal.has_group(name)
             // `Plots::IsPlotGroupType` 0x0075BCA0: `0075bca2 CMP dword ptr [ESP+0x4],0xe / SETZ AL`.
             || self.plot(name).is_some_and(|p| p.entry_type == 14)
     }
@@ -522,6 +522,31 @@ impl Functions<'_> {
             }
             None => self.file_entry(entry),
         }
+    }
+
+    /// `Journal::ReadFromSave` (0x006F7290) for the quest lists, each saved entry replayed through the journal's own rules rather than
+    /// copied: the active list's (0x4079) through `UpdateEntry` (a name already listed takes the text, else the entry is filed,
+    /// parts waiting in the third list following their quest), the completed list's (0x407A) the same with Updated forced to 1 and then
+    /// `CompletePlot(resref, false)` (so a completed quest's descendants go with it), the third list's (0x408A) through `AddEntry`;
+    /// last `SetActivePlot` of the saved marked resref (0x407E). The groups are the caller's, already in the journal.
+    pub fn read_journal_lists(
+        &mut self,
+        active: Vec<crate::world::JournalEntry>,
+        completed: Vec<crate::world::JournalEntry>,
+        bare: Vec<crate::world::JournalEntry>,
+        marked: &str,
+    ) {
+        for entry in active {
+            self.update_or_file(entry);
+        }
+        for mut entry in completed {
+            entry.updated = true;
+            let resref = entry.resref.clone();
+            self.update_or_file(entry);
+            self.complete_plot(&resref, false);
+        }
+        self.world.journal.bare.extend(bare);
+        self.world.journal.set_active_plot(marked);
     }
 
     /// The new-entry branch of `Journal::UpdateEntry` (0x006F5040): the entry pushed on PlotList; the quest marked active
