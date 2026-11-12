@@ -159,6 +159,7 @@ fn quest_of(e: &paragon_core::JournalEntry) -> SavedQuest {
         text: e.text,
         updated: Some(e.updated),
         area: Some(e.area.clone()).filter(|s| !s.is_empty()),
+        offer_id: Some(e.offer_id.clone()).filter(|s| !s.is_empty()),
     }
 }
 

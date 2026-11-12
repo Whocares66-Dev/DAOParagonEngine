@@ -1908,6 +1908,7 @@ extern "C"
         uint32_t text;
         uint8_t updated;       // changed since the player last looked
         const char *area_tag;  // the tag of the area the quest sends the player to ("" for none)
+        const char *offer_id;  // the quest's SavegameJournalOfferID ("" when the save has none)
     } dl_sv_quest;
 
     typedef struct dl_sv_group

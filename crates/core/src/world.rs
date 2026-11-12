@@ -328,6 +328,9 @@ pub struct JournalEntry {
     pub updated: bool,
     /// The tag of the area the quest sends the player to (QEST's area tag), "" for none.
     pub area: String,
+    /// The offer the entry keeps (`OfferId`, +0x180, `Journal::AddEntry` 0x006F1D7F): the save's `SavegameJournalOfferID` (16541),
+    /// "" when the save has none (0x006F7626).
+    pub offer_id: String,
 }
 
 /// A group of the journal's PlotGroups (`PlotGroup`, 0xE4 bytes, made by `Journal::AddPlotGroup` 0x006F1DF0): its resref and the

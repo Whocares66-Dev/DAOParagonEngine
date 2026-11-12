@@ -883,6 +883,7 @@ pub fn world_from_save(
         text: q.text,
         updated: q.updated.unwrap_or(false),
         area: q.area.clone().unwrap_or_default(),
+        offer_id: q.offer_id.clone().unwrap_or_default(),
     };
     // A save's journal does not say what the player has read: what was active is offered as new (as the game showed a save of
     // the original), what was finished is not.

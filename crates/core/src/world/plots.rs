@@ -1771,6 +1771,40 @@ mod journal_tests {
         assert_eq!(w.journal.marked, "quest");
     }
 
+    /// `Journal::ReadFromSave` (0x006F7290) passes each saved quest's area tag (16512) and offer (16541) to the entry: a new active
+    /// quest (`UpdateEntry` 0x006F77BA) and an orphan (`AddEntry` 0x006F7DB0, which keeps the offer at +0x180, 0x006F1D7F) keep both.
+    #[test]
+    fn read_from_save_keeps_a_quests_area_tag_and_offer_0x006f1d7f() {
+        /// Fixture: the tag and offer the saved quests carry.
+        const AREA: &str = "den200ar_alienage";
+        const OFFER: &str = "offer_a";
+        let saved = |resref: &str, parent: &str| {
+            let mut e = entry(resref, "");
+            e.parent = parent.into();
+            e.area = AREA.into();
+            e.offer_id = OFFER.into();
+            e
+        };
+        let mut w = World::default();
+        let mut f = Functions::new(&mut w);
+        read_from_save(
+            &mut f,
+            vec![saved("quest", "")],
+            vec![],
+            vec![saved("orphan", "missing")],
+            "",
+        );
+        let kept = |e: &crate::world::JournalEntry| (e.area.clone(), e.offer_id.clone());
+        assert_eq!(
+            w.journal.active.iter().map(kept).collect::<Vec<_>>(),
+            [(AREA.into(), OFFER.into())]
+        );
+        assert_eq!(
+            w.journal.bare.iter().map(kept).collect::<Vec<_>>(),
+            [(AREA.into(), OFFER.into())]
+        );
+    }
+
     /// The marked quest is always one in the active list or none (SetActivePlot 0x006F4080).
     #[test]
     fn the_active_plot_is_a_listed_one_or_none() {

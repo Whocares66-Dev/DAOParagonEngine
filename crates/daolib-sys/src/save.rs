@@ -478,6 +478,7 @@ mod sys {
         pub text: u32,
         pub updated: u8,
         pub area_tag: *const c_char,
+        pub offer_id: *const c_char,
     }
 
     #[repr(C)]
@@ -1521,6 +1522,9 @@ pub struct SavedQuest {
     /// The tag of the area the quest sends the player to; none when the save has none.
     #[serde(default)]
     pub area: Option<String>,
+    /// The quest's offer (`SavegameJournalOfferID` 16541, the entry's +0x180); none when the save has none.
+    #[serde(default)]
+    pub offer_id: Option<String>,
 }
 
 /// A world map's own saved state (`MAPO`, template 15): its tag, where the party is on it and the route being travelled.
@@ -2094,6 +2098,7 @@ fn quests(q: &[sys::dl_sv_quest]) -> Vec<SavedQuest> {
             text: (q.has_text != 0).then_some(q.text),
             updated: Some(q.updated != 0),
             area: Some(cs(q.area_tag)).filter(|s| !s.is_empty()),
+            offer_id: Some(cs(q.offer_id)).filter(|s| !s.is_empty()),
         })
         .collect()
 }

@@ -1306,6 +1306,8 @@ void PutQuests(std::vector<sv::Quest> &list, std::span<const dl_sv_quest> views,
             q.updated = v.updated;
         if (v.area_tag && *v.area_tag)
             q.areaTag = Wide(v.area_tag);
+        if (v.offer_id && *v.offer_id)
+            q.offerId = Wide(v.offer_id);
         out.push_back(std::move(q));
     }
     list = std::move(out);

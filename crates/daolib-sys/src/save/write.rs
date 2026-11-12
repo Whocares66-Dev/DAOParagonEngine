@@ -597,6 +597,7 @@ fn quests(a: &mut Arena, quests: &[SavedQuest]) -> (*const sys::dl_sv_quest, u32
             text: q.text.unwrap_or(u32::MAX),
             updated: u8::from(q.updated.unwrap_or(false)),
             area_tag: a.s(q.area.as_deref().unwrap_or("")),
+            offer_id: a.s(q.offer_id.as_deref().unwrap_or("")),
         })
         .collect();
     a.v(list)
