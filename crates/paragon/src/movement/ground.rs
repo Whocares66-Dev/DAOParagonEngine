@@ -550,7 +550,8 @@ impl Ground {
     }
 
     /// Part of `CCArea::IsSegmentClearExceptMover` (0x0067CFA0): its creatures-excluded flag set, the ray of GetSafeLocation's
-    /// reachable flag (0x0073E59D) and of the fan search (0x0073E1CD): both ends lifted by [`paragon_core::RAY_LIFT`]
+    /// reachable flag (0x0073E59D) and the segment `FanSearch` (0x0073DF70) casts from the start to a candidate (called at
+    /// 0x0073E1DC and 0x0073E2C9, DAOLib dev/PATHFINDING.md :654): both ends lifted by [`paragon_core::RAY_LIFT`]
     /// (0x0067D030), the closest hit of the level's and the placeables' shapes under [`SAFE_FLAG_MASK`] (0x0067D038) blocks it.
     /// The mover's own controller, the one hit that passes (0x0067D0C9), is in no mask that leaves creatures out.
     pub fn segment_clear_except_creatures(&self, from: [f32; 3], to: [f32; 3]) -> bool {
