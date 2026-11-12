@@ -292,15 +292,15 @@ fn movie_finish_clears_the_byte_then_the_update_takes_the_start_menu() {
     world.tick(1.0);
     assert_eq!(world.interface.game_mode, GameMode::Movie);
     world.return_to_start_menu(false);
-    world.tick(2.0);
+    world.tick(world.now);
     assert_eq!(
         world.interface.game_mode,
         GameMode::Movie,
         "+0x84 still set: IsFinished 0x006DC3A0 false"
     );
-    world.interface.finish_movie();
+    world.interface.movie.finish();
     world.return_to_start_menu(false);
-    world.tick(3.0);
+    world.tick(world.now);
     assert_eq!(world.interface.game_mode, GameMode::Pregame);
     let mut told = Vec::new();
     while let Some((_, q)) = world.next_due_to() {

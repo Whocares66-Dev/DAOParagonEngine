@@ -2390,7 +2390,7 @@ impl World {
     /// answers true): the controller's take, the stack first, then the base slot, as at a cut's end. A no-op in any other mode.
     pub fn leave_movie(&mut self) {
         if self.interface.game_mode == GameMode::Movie {
-            self.interface.finish_movie();
+            self.interface.movie.finish();
             self.take_mode_request();
         }
     }

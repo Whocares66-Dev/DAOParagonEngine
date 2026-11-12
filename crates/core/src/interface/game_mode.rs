@@ -272,6 +272,12 @@ pub enum MovieStep {
 }
 
 impl MovieMode {
+    /// `GameModeMovie::Finish` (0x006DC040) with its queue empty clears the not-finished byte (+0x84, 0x006DC0F9): `IsFinished`
+    /// (0x006DC3A0) answers true, and the controller's update (`World::tick`, CALL 0x00641F9A) takes the request waiting.
+    pub fn finish(&mut self) {
+        self.active = false;
+    }
+
     /// A movie queued behind the one playing.
     pub fn queue_movie(&mut self, name: String) {
         self.queue.push_back(name);
@@ -295,7 +301,7 @@ impl MovieMode {
         if !self.queue.is_empty() {
             return MovieStep::None;
         }
-        self.active = false;
+        self.finish();
         MovieStep::Finish {
             to_start_menu: std::mem::take(&mut self.return_to_start_menu),
         }

@@ -736,7 +736,7 @@ impl Functions<'_> {
             }
             // Filed (ForScript_PlayMovie's `SetGameMode(10, 0)`, the CALL at 0x006DC6D0) and the not-finished byte set (0x006DC713):
             // the controller takes it at its update.
-            self.world.interface.play_movie();
+            self.world.interface.play_movie(); // CALL 0x0065ED44, ForScript_PlayMovie 0x006DC680
             self.log.push(format!("gui: movie {name}"));
             return Ok(());
         }

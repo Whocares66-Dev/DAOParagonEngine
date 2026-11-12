@@ -397,10 +397,10 @@ pub struct Interface {
     /// A request waits in the base slot (filed by [`Interface::set_game_mode`], not yet taken). The exe's slot is never
     /// cleared and always equals the current base mode once taken; this marks the one the per-frame take has yet to act on.
     pub base_pending: bool,
-    /// The movie mode's not-finished byte (`GameModeMovie` +0x84): set by `ForScript_PlayMovie` after it files the mode
-    /// (0x006DC713), clear from the constructor (0x006DC602) and cleared by `Finish` (0x006DC0F9, [`Interface::finish_movie`]);
-    /// `IsFinished` (0x006DC3A0, slot 11) reads it clear as finished.
-    pub movie_playing: bool,
+    /// The movie mode's data (`GameModeMovie`): its not-finished byte (+0x84, [`MovieMode::active`]) is set by `ForScript_PlayMovie`
+    /// after it files the mode (0x006DC713), clear from the constructor (0x006DC602) and cleared by `Finish` (0x006DC0F9,
+    /// [`MovieMode::finish`]); `IsFinished` (0x006DC3A0, slot 11) reads it clear as finished.
+    pub movie: MovieMode,
     /// The controller's stack of requests (+0x9C), first in first out (0x00641220 inserts at the front, the take reads the
     /// back, 0x00640AB0/0x00640D0F): a stack mode's request and its force, waiting while the current mode takes none (a
     /// script's cutscene: `World::switch_mode`). Taken before the base slot when the mode is left.
@@ -503,13 +503,7 @@ impl Interface {
     /// (0x006DC713).
     pub fn play_movie(&mut self) {
         self.set_game_mode(GameMode::Movie, false); // CALL 0x006DC6D0
-        self.movie_playing = true; // MOV byte ptr [ESI + 0x84], 1 at 0x006DC713
-    }
-
-    /// `GameModeMovie::Finish` (0x006DC040) with its queue empty clears the not-finished byte (+0x84, 0x006DC0F9): `IsFinished`
-    /// (0x006DC3A0) answers true, and the controller's update (`World::tick`, CALL 0x00641F9A) takes the request waiting.
-    pub fn finish_movie(&mut self) {
-        self.movie_playing = false;
+        self.movie.active = true; // MOV byte ptr [ESI + 0x84], 1 at 0x006DC713
     }
 
     /// Whether a request waits for the controller's take: the stack's, or the base slot's.
@@ -520,13 +514,13 @@ impl Interface {
     /// The gate of the current mode's take (`GameModeController::TakeRequest` 0x00640C60): the request is taken or waits by
     /// [`GameMode::take_request`] with what the core holds of the mode's slots 11 and 12. A cutscene, a conversation and a
     /// conversation end at the host's word (`World::leave_cutscene`, `leave_dialogue`, which make the take); a movie is finished
-    /// when its +0x84 is clear ([`Interface::movie_playing`], `IsFinished` 0x006DC3A0); a
+    /// when its +0x84 is clear ([`MovieMode::active`], `IsFinished` 0x006DC3A0); a
     /// screen closes at `World::leave_gui_mode`, so none is finished here; a screen (`GameModeGUI::IsInterruptible`
     /// 0x00718740, while open) and the start menu are interruptible. The loading mode's and character creation's slots are
     /// the host's (their flags are not held here), so a request waits under them until the host takes it.
     pub fn takes_request_now(&self) -> bool {
         let interruptible = matches!(self.game_mode, GameMode::Gui | GameMode::Pregame);
-        let finished = self.game_mode == GameMode::Movie && !self.movie_playing;
+        let finished = self.game_mode == GameMode::Movie && !self.movie.active;
         self.game_mode
             .take_request(finished, interruptible, !self.mode_requests.is_empty())
     }
@@ -625,7 +619,7 @@ impl Default for Interface {
             base_mode: GameMode::Explore,
             base_force: false,
             base_pending: false,
-            movie_playing: false,
+            movie: Default::default(),
             mode_requests: Default::default(),
             gui_was_paused: false,
             autosave_asked: false,
