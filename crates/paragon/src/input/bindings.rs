@@ -28,7 +28,9 @@ use bevy::prelude::*;
 pub struct ActionKeys(HashMap<Action, [InputWord; 2]>);
 
 impl ActionKeys {
-    /// The keys as the game starts with them: `ResetKeys`, then `LoadKeyBindings`.
+    /// The keys as the game starts with them: `ResetKeys` (called at 0x006418B2 by `GameModeController::Initialize`, which
+    /// names each keymap row's action and slot and then calls `SetPerformActionKeys` at 0x006EAC6A), then `LoadKeyBindings`
+    /// (whose CALL of `LoadFromConfig` is 0x006EA947).
     pub fn load(install: &daolib_sys::Index) -> Self {
         let mut keys = Self::default();
         // The defaults (0x006E9510).
@@ -49,30 +51,49 @@ impl ActionKeys {
                 continue;
             }
             let text = cell("en-us").unwrap_or_default();
-            if let Some((action, slot)) = action_slot(&label) {
+            // `ResetKeys` (called at 0x006418B2) names each row's action and slot.
+            if let Some((action, slot)) = keymap_label(&label) {
                 keys.set_key(action, slot, parse(&text));
             }
         }
-        // KeyBindings.ini (0x00895580): each key present taken from any other action, then set; the hidden actions
-        // (given in code) not read.
+        // `SetPerformActionKeys` after the keymap's rows (the CALL at 0x006EAC6A).
+        keys.set_perform_action_keys();
+        // KeyBindings.ini (`LoadFromConfig` 0x00895580): the actions in table order (the loop over the actions vector,
+        // 0x008955E0), skipping the actions the game gives in code (the hidden byte +0x119), each action's slot 0 then slot 1 looked up as the ini
+        // names it, `<Action>_0` and `<Action>_1` in "Key Bindings"; each key present taken from any other action, then
+        // set.
         if let Some(ini) =
             crate::ui::options::settings_file("KeyBindings.ini").and_then(|p| std::fs::read_to_string(p).ok())
         {
-            for (label, value) in ini_section(&ini, "Key Bindings") {
-                if let Some((action, slot)) = action_slot(label)
-                    && !action.flags().1
-                {
-                    let key = if value == "(UNASSIGNED)" {
+            for action in Action::ALL.iter().filter(|a| !a.flags().1) {
+                for slot in 0..2 {
+                    let label = format!("{}_{slot}", action.name());
+                    // An empty value is no value (`ReadIniString` returns false for a zero length, 0x0089571F): the
+                    // key stays as the defaults and the keymap left it.
+                    // `LoadFromConfig`'s reads (CALL at 0x006EA947 from `LoadKeyBindings`).
+                    let Some(value) = ini_value(&ini, INI_SECTION, &label).filter(|v| !v.is_empty()) else {
+                        continue;
+                    };
+                    let key = if value == UNASSIGNED {
                         InputWord::NONE
                     } else {
                         parse(value)
                     };
                     keys.take_key(key);
-                    keys.set(action, slot, key);
+                    keys.set(*action, slot, key);
                 }
             }
         }
         keys
+    }
+
+    /// `SetPerformActionKeys` (0x006E2FD0, called after the keymap's rows, 0x006EAC6A): the right mouse button
+    /// (`PerformPrimaryAction`, no modifier) and Shift with it (`PerformSecondaryAction`) are those two actions' first keys,
+    /// each taken from whatever action the keymap gave it to (the actions are registered by then, `s_actionsRegistered`).
+    fn set_perform_action_keys(&mut self) {
+        let button = InputWord::mouse(mouse::RIGHT);
+        self.set_key(Action::PerformPrimaryAction, 0, button);
+        self.set_key(Action::PerformSecondaryAction, 0, button.with(Modifiers::SHIFT));
     }
 
     /// The action's key in a slot (0 the primary, 1 the secondary).
@@ -105,28 +126,34 @@ impl ActionKeys {
     }
 }
 
-/// `<Action>_<slot>` as keymap.gda and the ini name an action's key.
-fn action_slot(label: &str) -> Option<(Action, usize)> {
-    let (name, slot) = label.rsplit_once('_')?;
-    let slot = match slot {
-        "0" => 0,
-        "1" => 1,
-        _ => return None,
-    };
+/// The ini's section of the keys (`LoadFromConfig` 0x00895580, the literal at 0x008956E3).
+const INI_SECTION: &str = "Key Bindings";
+
+/// The ini's text for a slot with no key (the literal `ReadIniString` turns to an empty value, 0x00895580).
+const UNASSIGNED: &str = "(UNASSIGNED)";
+
+/// A keymap.gda row's action and slot (`ResetKeys` 0x006EA9F0, 0x006EABBD): the action is the label less its last two
+/// characters, the slot 0 when those are `_0` and 1 for anything else. None for a name no action of Paragon's has (the
+/// exe adds an action of that name; none is known to Paragon's code, and the stock keymap has no such row).
+fn keymap_label(label: &str) -> Option<(Action, usize)> {
+    let cut = label.char_indices().rev().nth(1).map_or(0, |(i, _)| i);
+    let (name, suffix) = label.split_at(cut);
+    let slot = usize::from(suffix != "_0");
     Action::ALL.iter().find(|a| a.name() == name).map(|a| (*a, slot))
 }
 
-/// An ini file's `key=value` lines in one section.
-fn ini_section<'a>(ini: &'a str, section: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> + 'a {
+/// The first value of a key in a section of an ini file, as `GetPrivateProfileStringW` finds it: section and key
+/// names compared without regard to case (0x008956E3), the value trimmed.
+fn ini_value<'a>(ini: &'a str, section: &str, key: &str) -> Option<&'a str> {
     let mut current = "";
-    ini.lines().filter_map(move |line| {
+    ini.lines().find_map(|line| {
         let line = line.trim();
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             current = name;
             return None;
         }
-        let (key, value) = line.split_once('=')?;
-        (current == section).then(|| (key.trim(), value.trim()))
+        let (k, value) = line.split_once('=')?;
+        (current.eq_ignore_ascii_case(section) && k.trim().eq_ignore_ascii_case(key)).then(|| value.trim())
     })
 }
 
@@ -781,16 +808,46 @@ mod tests {
     }
 
     #[test]
-    fn the_ini_section_is_read() {
-        let ini = "[Other]\nA_0=x\n[Key Bindings]\nToggleJournal_0 = Keyboard::Button_J\nToggleMap_1=(UNASSIGNED)\n";
-        let lines: Vec<_> = ini_section(ini, "Key Bindings").collect();
+    fn the_ini_value_is_found_without_regard_to_case() {
+        let ini = "[Other]
+A_0=x
+[key bindings]
+TOGGLEJOURNAL_0 = Keyboard::Button_J
+ToggleMap_1=(UNASSIGNED)
+ToggleMap_0=
+";
         assert_eq!(
-            lines,
-            [
-                ("ToggleJournal_0", "Keyboard::Button_J"),
-                ("ToggleMap_1", "(UNASSIGNED)")
-            ]
+            ini_value(ini, INI_SECTION, "ToggleJournal_0"),
+            Some("Keyboard::Button_J")
         );
-        assert_eq!(action_slot("ToggleMap_1"), Some((Action::ToggleMap, 1)));
+        assert_eq!(ini_value(ini, INI_SECTION, "ToggleMap_1"), Some(UNASSIGNED));
+        assert_eq!(ini_value(ini, INI_SECTION, "A_0"), None);
+        assert_eq!(ini_value(ini, INI_SECTION, "ToggleMap_0"), Some(""));
+    }
+
+    /// `ResetKeys` 0x006EABBD: the slot is 0 for a `_0` suffix and 1 for any other.
+    #[test]
+    fn reset_keys_slot_rule() {
+        assert_eq!(keymap_label("ToggleMap_1"), Some((Action::ToggleMap, 1)));
+        assert_eq!(keymap_label("ToggleMap_0"), Some((Action::ToggleMap, 0)));
+        assert_eq!(keymap_label("ToggleMap_x"), Some((Action::ToggleMap, 1)));
+        assert_eq!(keymap_label("NoSuchAction_0"), None);
+    }
+
+    /// `Input::SetPerformActionKeys` 0x006E2FD0: the two perform actions' keys are taken from any other action.
+    #[test]
+    fn set_perform_action_keys_takes_the_mouse_keys() {
+        let mut keys = ActionKeys::default();
+        let right = InputWord::mouse(mouse::RIGHT);
+        keys.set_key(Action::ToggleMap, 1, right.with(Modifiers::SHIFT));
+        keys.set_key(Action::ToggleJournal, 0, right);
+        keys.set_perform_action_keys();
+        assert_eq!(keys.get(Action::PerformPrimaryAction, 0), right);
+        assert_eq!(
+            keys.get(Action::PerformSecondaryAction, 0),
+            right.with(Modifiers::SHIFT)
+        );
+        assert_eq!(keys.get(Action::ToggleMap, 1), InputWord::NONE);
+        assert_eq!(keys.get(Action::ToggleJournal, 0), InputWord::NONE);
     }
 }

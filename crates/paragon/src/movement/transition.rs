@@ -104,6 +104,9 @@ pub fn stop_clip_travel_left(
     )
 }
 
+/// The least a stop's travel is scaled to, and the part of it the stop band counts from (double 0x00AE7FE8).
+const STOP_TRAVEL_FLOOR: f32 = 0.25;
+
 /// The tolerance of the controller's comparisons (double 0x00AE09B0).
 const EPSILON: f32 = 1e-6;
 
@@ -113,15 +116,27 @@ const EPSILON: f32 = 1e-6;
 /// quarter of it is under the remaining distance (`StopTriggerGuard` 0x00A6ACF0, 0.25 the double 0x00AE7FE8), else it
 /// is 0 and only arrival stops it. For a human's run stops (0.0958 m) the band is 0.024 to 0.096 m.
 pub fn in_stop_band(remaining: f32, travel: f32) -> bool {
-    let counted = if 0.25 * travel < remaining { travel } else { 0.0 };
+    let counted = if STOP_TRAVEL_FLOOR * travel < remaining {
+        travel
+    } else {
+        0.0
+    };
     remaining < counted + EPSILON
 }
 
-/// The stop clip's translation scale (`EnterStop` 0x00A6AD50): its travel made the distance left, a quarter of it at
-/// least (0x00AE7FE8), with no upper bound; 1 with nothing left or no travel.
+/// The stop clip's translation scale (`EnterStop` 0x00A6AD50): with nothing less than 0 left (`0 > remaining` or NaN
+/// jumps past it, 0x00A6AD90: exactly 0 left is scaled), its travel made the distance left (the division is unguarded,
+/// 0x00A6ADD3), a quarter of it at least (the double 0x00AE7FE8: a ratio under it is raised to it, 0x00A6ADE4; a NaN
+/// ratio is kept), with no upper bound; 1 with less than 0 left. A clip that moves nothing is never given (`transition_clip`
+/// in walk.rs: no stop clip), so the division by a travel of 0 is not met.
 pub fn stop_translation_scale(remaining: f32, travel: f32) -> f32 {
-    if remaining > 0.0 && travel > EPSILON {
-        (remaining / travel).max(0.25)
+    if remaining >= 0.0 {
+        let ratio = remaining / travel;
+        if ratio < STOP_TRAVEL_FLOOR {
+            STOP_TRAVEL_FLOOR
+        } else {
+            ratio
+        }
     } else {
         1.0
     }
@@ -333,6 +348,11 @@ impl ClipMotions {
 mod tests {
     use super::*;
 
+    /// Fixture: a run stop's travel, metres.
+    const FIXTURE_TRAVEL: f32 = 0.0958;
+    /// Fixture: a distance left before the stop that is behind the creature, metres.
+    const FIXTURE_BEHIND: f32 = -0.1;
+
     /// A human's run stop travels 0.0958 m: the band is a quarter of that to the whole.
     #[test]
     fn the_stop_band_is_a_quarter_to_the_whole_travel() {
@@ -364,6 +384,13 @@ mod tests {
         assert!((start_row(135.0, false, true).1 - 1.5).abs() < 1e-6);
     }
 
+    /// `EnterStop` 0x00A6AD50 at 0x00A6AD90: exactly nothing left is scaled too, to the floor; only less than nothing keeps 1.
+    #[test]
+    fn enter_stop_scales_with_nothing_left() {
+        assert_eq!(stop_translation_scale(0.0, FIXTURE_TRAVEL), STOP_TRAVEL_FLOOR);
+        assert_eq!(stop_translation_scale(FIXTURE_BEHIND, FIXTURE_TRAVEL), 1.0);
+    }
+
     #[test]
     fn the_scales() {
         // The start's travel shortened, never lengthened.
@@ -374,7 +401,6 @@ mod tests {
         assert!((stop_translation_scale(0.0479, 0.0958) - 0.5).abs() < 1e-6);
         assert_eq!(stop_translation_scale(0.01, 0.0958), 0.25);
         assert!((stop_translation_scale(0.1916, 0.0958) - 2.0).abs() < 1e-5);
-        assert_eq!(stop_translation_scale(0.0, 0.0958), 1.0);
         // The turn's yaw made the angle.
         assert!((turn_yaw_scale(45.0, -90.0) - 0.5).abs() < 1e-6);
         assert!((turn_yaw_scale(170.0, 90.0) - 170.0 / 90.0).abs() < 1e-6);

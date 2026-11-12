@@ -723,14 +723,16 @@ impl Camera {
     /// The pivot's height ramps with it over the same time (`FloatRamp::Begin` 0x0045E0C0 at +0x190): from the camera's
     /// height (+0x2C), or with an ease running from the ramp's value (+0x19C), toward the camera's height as it eases.
     /// With an ease running and the new creature beyond 15 m, the ease and its ramp stop; with none, nothing starts.
+    /// The tactical view leaves a running ease and its ramp going (0x007709CE).
     pub fn target_switched(&mut self, from: [f32; 3], live: [f32; 3]) {
-        if self.is_tactical_view()
-            && let Some(focus) = self.focus
-        {
-            let off = sub(focus, live);
-            self.pan = [off[0], off[1]];
-            self.easing = None;
-            self.height_ramp = None;
+        if self.is_tactical_view() {
+            // The tactical branch is the pan alone (0x007709CE not taken: 0x007709D0..0x007709E7) and never begins an
+            // ease; a running ease and its height ramp are not touched (+0x188, +0x190..+0x1AC). With no focus yet the
+            // pan is left as it is.
+            if let Some(focus) = self.focus {
+                let off = sub(focus, live);
+                self.pan = [off[0], off[1]];
+            }
         } else {
             let running = self.easing.is_some();
             // With an ease running it starts from the eased place (+0x160), not the old creature (0x007707D0).
@@ -747,6 +749,10 @@ impl Camera {
                 self.height_ramp = None;
             }
         }
+        // Both branches end at the store of the new creature's place into the controller's +0x80 (0x007709FA..0x00770A01),
+        // the place the first update's focus change is taken from; `SyncZoomToScene` stores it again from the controlled
+        // creature when the camera is retargeted (0x0076FD9F).
+        self.target_was = Some([live[0], live[1]]);
     }
 
     /// `SnapToTarget` (0x0076FCE0): the focus at the creature at once, the pan zeroed (0x0076EC00). A running ease and its
@@ -1463,6 +1469,49 @@ mod tests {
         cam.target_switched([0.0; 3], [5.0, 0.0, 0.0]);
         cam.step_ease([5.0, 0.0, 0.0], 0.05);
         cam.target_switched([5.0, 0.0, 0.0], [40.0, 0.0, 0.0]);
+        assert!(cam.easing.is_none() && cam.height_ramp.is_none());
+    }
+
+    /// Fixture: where the old creature stood.
+    const ORIGIN: [f32; 3] = [0.0; 3];
+    /// Fixture: the creatures' places in the switch test, the game's x and y.
+    const FIXTURE_NEAR: [f32; 3] = [5.0, 0.0, 0.0];
+    /// Fixture: see [`FIXTURE_NEAR`].
+    const FIXTURE_OTHER: [f32; 3] = [7.0, 3.0, 0.0];
+    /// Fixture: see [`FIXTURE_NEAR`].
+    const FIXTURE_THIRD: [f32; 3] = [4.0, 6.0, 0.0];
+    /// Fixture: the pan the camera held before the switch.
+    const FIXTURE_PAN: [f32; 2] = [1.0, 2.0];
+    /// Fixture: the focus of the second switch.
+    const FIXTURE_FOCUS: [f32; 3] = [10.0, 10.0, 0.0];
+
+    /// `OnTargetChanged` 0x007709B0 in the tactical view (0x007709CE): the pan alone, a running ease and its ramp go on and
+    /// none begins; with no focus the pan is left; the new creature's place is stored (0x007709FA).
+    #[test]
+    fn on_target_changed_tactical_view_leaves_the_ease_going() {
+        let mut cam = Camera::default();
+        cam.target_switched(ORIGIN, FIXTURE_NEAR);
+        assert!(cam.easing.is_some() && cam.height_ramp.is_some());
+        cam.tactical_view = true;
+        cam.pan = FIXTURE_PAN;
+        cam.focus = None;
+        cam.target_switched(FIXTURE_NEAR, FIXTURE_OTHER);
+        assert_eq!(cam.pan, FIXTURE_PAN);
+        assert!(cam.easing.is_some() && cam.height_ramp.is_some());
+        assert_eq!(cam.target_was, Some([FIXTURE_OTHER[0], FIXTURE_OTHER[1]]));
+        cam.focus = Some(FIXTURE_FOCUS);
+        cam.target_switched(FIXTURE_OTHER, FIXTURE_THIRD);
+        assert_eq!(
+            cam.pan,
+            [FIXTURE_FOCUS[0] - FIXTURE_THIRD[0], FIXTURE_FOCUS[1] - FIXTURE_THIRD[1]]
+        );
+        assert!(cam.easing.is_some() && cam.height_ramp.is_some());
+        // With none running, none begins.
+        let mut cam = Camera {
+            tactical_view: true,
+            ..Camera::default()
+        };
+        cam.target_switched(ORIGIN, FIXTURE_NEAR);
         assert!(cam.easing.is_none() && cam.height_ramp.is_none());
     }
 
