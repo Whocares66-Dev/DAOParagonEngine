@@ -166,7 +166,7 @@ struct FloatResource {
 }
 
 /// An effect's file made ready.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Program {
     pub id: String,
     layer: i32,
@@ -304,8 +304,29 @@ pub struct CutEffect {
     pub vectors: Vec<(String, usize, f32)>,
 }
 
+/// ScreenFade's state +0x10 for off (`SetBlurState` 0x0064C420 mode 2).
+const BLUR_OFF: u8 = 2;
+
 /// The area's list's place among the three lists, in the order they run (0x00456E70).
 const AREA_LIST: usize = 1;
+
+/// One of the three lists, in the order they run (0x00456E70).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum List {
+    First,
+    Area,
+    Last,
+}
+
+/// Where an instance sits: its list and its place in it.
+type Slot = (List, usize);
+
+/// `UpdateDependencies` 0x0045F870's flag bits (each tested on `BL` at 0x0045F87B, 0x0045F885 and 0x0045F891): 1 calls
+/// `EnableDependencies` 0x0045F310, 2 calls `ReleaseRequirements` 0x0045FAE0, 4 calls `DetachFromRequirements` 0x0045F680.
+/// `SetEnabled` 0x0045FA10 passes 1 on a rising edge (0x0045FA50) and 2 on a falling edge (0x0045FA34).
+const UPDATE_ENABLE: u8 = 1;
+/// See `UPDATE_ENABLE`: bit 2 (`0x02`).
+const UPDATE_RELEASE: u8 = 0b10;
 
 /// The game's frame effects: its three lists, the engine's values and the area's curve.
 #[derive(Resource)]
@@ -345,7 +366,7 @@ impl Default for FrameEffects {
             area_enabled: true,
             application_time: 0.0,
             near: 0.15,
-            book_state: 2,
+            book_state: BLUR_OFF,
             curve: Handle::default(),
             default_curve: Handle::default(),
         }
@@ -758,13 +779,106 @@ impl FrameEffects {
         (on || instance.program.available) && instance.enabled && instance.program.min_lod <= detail
     }
 
-    /// `FrameBufferEffect::SetEnabled` 0x0045FA10: the byte stored, and on a rising edge the Start event (slot 4 with 0, whose
-    /// Run puts `effect_time` to 0 where the effect runs). The Stop event and the requirements' release (UpdateDependencies,
-    /// 0x0045FA10's other calls) are left (ledger_notes.csv).
-    fn set_enabled(on: bool, detail: i32, instance: &mut Instance, enabled: bool) {
-        let was = std::mem::replace(&mut instance.enabled, enabled);
-        if enabled && !was && Self::runs(on, detail, instance) {
-            instance.time = 0.0;
+    fn list(&self, list: List) -> &Vec<Instance> {
+        match list {
+            List::First => &self.first,
+            List::Area => &self.area,
+            List::Last => &self.last,
+        }
+    }
+
+    fn instance(&self, (list, at): Slot) -> &Instance {
+        &self.list(list)[at]
+    }
+
+    fn instance_mut(&mut self, (list, at): Slot) -> &mut Instance {
+        match list {
+            List::First => &mut self.first[at],
+            List::Area => &mut self.area[at],
+            List::Last => &mut self.last[at],
+        }
+    }
+
+    /// The effects `at` requires: each its program's `requires` names, the one in the first list, where `load_requirements`
+    /// put it (the manager 0x00C1EAB0, 0x004574DF). This is the exe's requirements vector (+0x74); the graph is these names
+    /// and the lists, not a second copy of it.
+    fn requirements(&self, at: Slot) -> Vec<Slot> {
+        self.instance(at)
+            .program
+            .requires
+            .iter()
+            .filter_map(|name| {
+                let found = self.first.iter().position(|i| i.program.id.eq_ignore_ascii_case(name));
+                found.map(|k| (List::First, k))
+            })
+            .collect()
+    }
+
+    /// Whether an effect other than `except` that requires `required` is enabled, over the first, area and last lists: the scan
+    /// of the dependents vector (+0x64) that skips `this` (0x0045FB87) and ORs the enabled bytes (+4), stopping at the first
+    /// enabled (0x0045FB91). The dependents are the instances whose program requires it, so `DetachFromRequirements`
+    /// 0x0045F680 (flag 4, which removes an effect from each requirement's dependents when it is destroyed) is the effect's
+    /// removal from its list.
+    fn dependents_enabled(&self, required: &str, except: Slot) -> bool {
+        [List::First, List::Area, List::Last].into_iter().any(|list| {
+            self.list(list).iter().enumerate().any(|(k, i)| {
+                (list, k) != except && i.enabled && i.program.requires.iter().any(|n| n.eq_ignore_ascii_case(required))
+            })
+        })
+    }
+
+    /// `FrameBufferEffect::SetEnabled` 0x0045FA10: the byte stored; nothing more if it did not change. On a rising edge the Start
+    /// event (slot 4 with 0, Run 0x004600B0, whose BroadcastEvent puts `effect_time` to 0 where the effect runs) then
+    /// `UpdateDependencies(1)` (0x0045FA50). On a falling edge the Stop event (slot 4 with 1, 0x0045FA2E) then
+    /// `UpdateDependencies(2)` (0x0045FA34). Run tests the byte first (0x004600B3), already cleared for the Stop event, so
+    /// that event does nothing to port.
+    fn set_enabled(&mut self, at: Slot, enabled: bool) {
+        let (on, detail) = (self.on, self.detail);
+        let was = std::mem::replace(&mut self.instance_mut(at).enabled, enabled);
+        if enabled == was {
+            return;
+        }
+        if enabled {
+            let instance = self.instance_mut(at);
+            if Self::runs(on, detail, instance) {
+                instance.time = 0.0;
+            }
+            self.update_dependencies(at, UPDATE_ENABLE);
+        } else {
+            self.update_dependencies(at, UPDATE_RELEASE);
+        }
+    }
+
+    /// `UpdateDependencies` 0x0045F870: bit 1, then bit 2, each its own call (bit 4 is `dependents_enabled`'s note).
+    fn update_dependencies(&mut self, at: Slot, flags: u8) {
+        if flags & UPDATE_ENABLE != 0 {
+            self.enable_dependencies(at);
+        }
+        if flags & UPDATE_RELEASE != 0 {
+            self.release_requirements(at);
+        }
+    }
+
+    /// `EnableDependencies` 0x0045F310: each requirement not enabled (0x0045F355) is given `SetEnabled(true)` and
+    /// `UpdateDependencies(1)`, which recurses; nothing is switched off.
+    fn enable_dependencies(&mut self, at: Slot) {
+        for required in self.requirements(at) {
+            if !self.instance(required).enabled {
+                self.set_enabled(required, true);
+                self.update_dependencies(required, UPDATE_ENABLE);
+            }
+        }
+    }
+
+    /// `ReleaseRequirements` 0x0045FAE0: each requirement no other dependent has enabled (0x0045FB97) is given
+    /// `SetEnabled(false)` and `UpdateDependencies(2)`.
+    fn release_requirements(&mut self, at: Slot) {
+        for required in self.requirements(at) {
+            let id = self.instance(required).program.id.clone();
+            if !self.dependents_enabled(&id, at) {
+                self.set_enabled(required, false);
+                self.update_dependencies(required, UPDATE_RELEASE);
+            }
         }
     }
 
@@ -773,6 +887,15 @@ impl FrameEffects {
     /// whose name equals the given one without regard to case.
     fn find_area(&mut self, effect: &str) -> Option<&mut Instance> {
         self.area.iter_mut().find(|i| i.program.id.eq_ignore_ascii_case(effect))
+    }
+
+    /// `find_area`'s place.
+    fn area_slot(&self, effect: &str) -> Option<Slot> {
+        let at = self
+            .area
+            .iter()
+            .position(|i| i.program.id.eq_ignore_ascii_case(effect))?;
+        Some((List::Area, at))
     }
 
     /// `FB_SetEffectResource`: the effect found, its resource by `FindResource`, and only a float
@@ -789,10 +912,9 @@ impl FrameEffects {
 
     /// `FB_SetEffectEnabled`: the effect found is given `FrameBufferEffect::SetEnabled` 0x0045FA10.
     pub fn script_set_enabled(&mut self, effect: &str, enabled: bool) {
-        let (on, detail) = (self.on, self.detail);
         // An effect not found (Find returned 0, tested at 0x00651A45) is ignored.
-        if let Some(instance) = self.find_area(effect) {
-            Self::set_enabled(on, detail, instance, enabled); // CALL 0x0045FA10 at 0x00651A52
+        if let Some(at) = self.area_slot(effect) {
+            self.set_enabled(at, enabled); // CALL 0x0045FA10 at 0x00651A52
         }
     }
 
@@ -800,27 +922,38 @@ impl FrameEffects {
         self.last.iter_mut().find(|i| i.owner == Owner::Book)
     }
 
+    fn book_slot(&self) -> Option<Slot> {
+        let at = self.last.iter().position(|i| i.owner == Owner::Book)?;
+        Some((List::Last, at))
+    }
+
     /// ScreenFade::SetBlurState 0x0064C420, on the blur behind a full-screen screen: 0 fade in, unless already (enabled
     /// through SetEnabled 0x0045FA10, its Run(0) putting `effect_time` to 0), 1 fade out from the time now, over 1 s
     /// (HSLMatrixFade), 2 off.
     pub fn set_blur_state(&mut self, mode: u8) {
-        let (on, detail, state) = (self.on, self.detail, self.book_state);
-        if let Some(book) = self.book() {
+        let state = self.book_state;
+        if let Some(at) = self.book_slot() {
             match mode {
                 0 => {
                     if state != 0 {
-                        Self::set_enabled(on, detail, book, true);
-                        book.set_value("FadeDirection", 0.0);
+                        self.set_enabled(at, true);
+                        self.instance_mut(at).set_value("FadeDirection", 0.0);
                     }
                 }
                 // Mode 1 again while it is the state does nothing but store it (0x0064C48E).
                 1 if state != 1 => {
+                    let book = self.instance_mut(at);
                     let now = book.time;
                     book.set_value("FadeOutStart", now);
                     book.set_value("FadeDirection", 1.0);
                 }
                 1 => {}
-                _ => book.enabled = false,
+                // Mode 2: SetEnabled(false) when the state is not already 2 (`SetBlurState` 0x0064C420, the `mode == 2` test).
+                _ => {
+                    if state != BLUR_OFF {
+                        self.set_enabled(at, false);
+                    }
+                }
             }
         }
         self.book_state = mode;
@@ -850,7 +983,6 @@ impl FrameEffects {
     /// A cut's live AFBE actions (0x007D4500): each its own instance in the last list, added on its first live frame, every
     /// parameter set each frame, enabled by its actor, removed once no longer live (0x007D47DB).
     pub fn set_cut_effects(&mut self, effects: &[CutEffect]) {
-        let (on, detail) = (self.on, self.detail);
         self.last
             .retain(|i| !matches!(i.owner, Owner::Cut(a, x) if !effects.iter().any(|e| e.actor == a && e.action == x)));
         for effect in effects {
@@ -860,8 +992,9 @@ impl FrameEffects {
             {
                 self.add_last(Instance::new(program, owner));
             }
-            if let Some(instance) = self.last.iter_mut().find(|i| i.owner == owner) {
-                Self::set_enabled(on, detail, instance, effect.enabled);
+            if let Some(at) = self.last.iter().position(|i| i.owner == owner) {
+                self.set_enabled((List::Last, at), effect.enabled);
+                let instance = &mut self.last[at];
                 for (name, value) in &effect.floats {
                     instance.set_value(name, *value);
                 }
@@ -1238,14 +1371,83 @@ mod tests {
     /// SetEnabled 0x0045FA10: the Start event (effect_time to 0) on a rising edge only, and only where the effect runs.
     #[test]
     fn enabling_restarts_the_time_on_the_edge() {
+        let mut effects = FrameEffects::default();
         let mut i = Instance::new(named("da_fade", 10, 0, false), Owner::Cut(0, 0));
-        i.time = 3.0;
-        FrameEffects::set_enabled(true, 2, &mut i, true);
-        assert_eq!(i.time, 3.0, "already enabled: no edge");
-        FrameEffects::set_enabled(true, 2, &mut i, false);
-        assert_eq!(i.time, 3.0);
-        FrameEffects::set_enabled(true, 2, &mut i, true);
-        assert_eq!(i.time, 0.0);
+        i.time = FIXTURE_TIME;
+        effects.last.push(i);
+        let at = (List::Last, 0);
+        effects.set_enabled(at, true);
+        assert_eq!(effects.last[0].time, FIXTURE_TIME, "already enabled: no edge");
+        effects.set_enabled(at, false);
+        assert_eq!(effects.last[0].time, FIXTURE_TIME);
+        effects.set_enabled(at, true);
+        assert_eq!(effects.last[0].time, 0.0);
+    }
+
+    /// Fixture: an `effect_time` the edge test expects kept or reset.
+    const FIXTURE_TIME: f32 = 3.0;
+    /// Fixture: a layer for the graph's effects.
+    const FIXTURE_LAYER: i32 = 5;
+
+    /// An instance named `id` that requires `requires`.
+    fn needing(id: &str, requires: &[&str]) -> Instance {
+        let mut program = Program::clone(&named(id, FIXTURE_LAYER, 0, false));
+        program.requires = requires.iter().map(|r| (*r).to_owned()).collect();
+        Instance::new(Arc::new(program), Owner::Game)
+    }
+
+    /// The first list holds `base` and `mid` (which requires `base`); `a` in the area list and `b` in the last require `mid`.
+    fn graph() -> FrameEffects {
+        let mut effects = FrameEffects::default();
+        effects.first.push(needing("base", &[]));
+        effects.first.push(needing("mid", &["base"]));
+        effects.area.push(needing("a", &["mid"]));
+        effects.last.push(needing("b", &["mid"]));
+        effects
+    }
+
+    const BASE: Slot = (List::First, 0);
+    const MID: Slot = (List::First, 1);
+    const A: Slot = (List::Area, 0);
+    const B: Slot = (List::Last, 0);
+
+    /// EnableDependencies 0x0045F310: enabling an effect enables its requirements, recursively, in any list.
+    #[test]
+    fn a_requirement_is_enabled_with_its_dependent() {
+        let mut effects = graph();
+        for slot in [BASE, MID, A] {
+            effects.instance_mut(slot).enabled = false;
+        }
+        effects.set_enabled(A, true);
+        assert!(effects.instance(MID).enabled && effects.instance(BASE).enabled);
+    }
+
+    /// ReleaseRequirements 0x0045FAE0: a requirement stays on while another dependent is enabled.
+    #[test]
+    fn a_requirement_is_kept_while_another_dependent_is_enabled() {
+        let mut effects = graph();
+        effects.set_enabled(A, false);
+        assert!(
+            effects.instance(MID).enabled && effects.instance(BASE).enabled,
+            "b still uses mid"
+        );
+        effects.set_enabled(A, true);
+        effects.set_enabled(B, false);
+        assert!(
+            effects.instance(MID).enabled && effects.instance(BASE).enabled,
+            "a still uses mid"
+        );
+    }
+
+    /// ReleaseRequirements 0x0045FAE0: the last dependent to go releases the requirement and, in turn, its own.
+    #[test]
+    fn a_requirement_is_released_with_the_last_dependent() {
+        let mut effects = graph();
+        effects.set_enabled(A, false);
+        effects.set_enabled(B, false);
+        assert!(!effects.instance(MID).enabled && !effects.instance(BASE).enabled);
+        effects.set_enabled(B, true);
+        assert!(effects.instance(MID).enabled && effects.instance(BASE).enabled);
     }
 
     /// `minlod` above the detail is skipped (0x004600B9), and with the frame effects off only an available effect runs
