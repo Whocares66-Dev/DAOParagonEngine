@@ -329,29 +329,44 @@ fn hero_raw_name(world: &ScriptWorld) -> String {
         .unwrap_or_default()
 }
 
-/// The lists made again (`RefreshHeroesMessage`, 0x006D0890 → 0x006CFB60, and the saves of the character chosen, 0x006D1160).
-/// `choose`: the character chosen again first, as setting the mode does (0x006D1A50 → 0x006CBF10) and as the start menu
-/// coming up does (GameModePregame's start, 0x0064CB50 → 0x006D0720): the first of the hero list, newest first, or the
-/// one played where there is a game.
+/// Which character [`refresh`] chooses once the hero list is made again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choose {
+    /// The one chosen before stays (`RefreshHeroesMessage` 0x006D0890).
+    Keep,
+    /// `SaveLoadProxy::ChooseHero` (0x006CBF10), as setting the mode does (0x006D1A50): the list's first hero where there is
+    /// one, then the party's hero over it where there is a game.
+    Hero,
+    /// `SaveLoadProxy::ResetForPregame` (0x006D0720), as the start menu coming up does (`GameModePregame::Enter` 0x0064CB50):
+    /// the choice emptied, then the list's first hero where there is one ([`paragon_core::views::SaveView::reset_for_pregame`]).
+    ResetForPregame,
+}
+
+/// The lists made again (`RefreshHeroesMessage`, 0x006D0890 → 0x006CFB60, and the saves of the character chosen, 0x006D1160),
+/// the character chosen as `choose` says.
 pub fn refresh(
     tree: &crate::ui::gui::SharedTree,
     world: &ScriptWorld,
     install: &daolib_sys::Index,
     talks: &Talks,
-    choose: bool,
+    choose: Choose,
 ) {
     let mut t = tree.0.lock().unwrap();
-    t.saves.heroes = heroes(install, talks, None);
-    if choose {
-        // `SaveLoadProxy::ChooseHero` (0x006CBF10): the list's first hero where there is one (0x006CBF35; an empty list
-        // leaves the one chosen before), then the party's hero over it where the party and its hero object exist
-        // (0x006CBFD9, 0x006CBFF2).
-        let playing = t.front_end != 0 && world.0.get(world.0.hero()).is_some();
-        if playing {
-            t.saves.hero = hero_name(world);
-        } else if let Some(first) = t.saves.heroes.first().map(|h| h.name.clone()) {
-            t.saves.hero = first;
+    t.saves.heroes = heroes(install, talks, None); // RefreshHeroes(0), CALL 0x006D074B in ResetForPregame
+    match choose {
+        Choose::Keep => {}
+        Choose::Hero => {
+            // `SaveLoadProxy::ChooseHero` (0x006CBF10): the list's first hero where there is one (0x006CBF35; an empty list
+            // leaves the one chosen before), then the party's hero over it where the party and its hero object exist
+            // (0x006CBFD9, 0x006CBFF2).
+            let playing = t.front_end != 0 && world.0.get(world.0.hero()).is_some();
+            if playing {
+                t.saves.hero = hero_name(world);
+            } else if let Some(first) = t.saves.heroes.first().map(|h| h.name.clone()) {
+                t.saves.hero = first;
+            }
         }
+        Choose::ResetForPregame => t.saves.reset_for_pregame(), // 0x006D077C
     }
     let class_id = t
         .members
@@ -475,12 +490,12 @@ pub fn message(
             tree.0.lock().unwrap().saves.mode = mode;
             // SetMode: modes 1 and 2 choose the hero and list again, mode 0 empties the list, another does nothing.
             match paragon_core::panels::saves::mode_effect(mode) {
-                paragon_core::panels::saves::ModeEffect::Refresh => refresh(tree, world, install, talks, true),
+                paragon_core::panels::saves::ModeEffect::Refresh => refresh(tree, world, install, talks, Choose::Hero),
                 paragon_core::panels::saves::ModeEffect::Clear => clear_saves(&mut tree.0.lock().unwrap()),
                 paragon_core::panels::saves::ModeEffect::Nothing => {}
             }
         }
-        "SaveLoad.RefreshHeroes" => refresh(tree, world, install, talks, false),
+        "SaveLoad.RefreshHeroes" => refresh(tree, world, install, talks, Choose::Keep),
         "SaveLoad.RefreshHeroesForImport" => {
             handle_message_refresh_heroes_for_import_message(tree, world, install, talks)
         }
@@ -488,7 +503,7 @@ pub fn message(
         "SaveLoad.SaveKeyFrame" => tree.0.lock().unwrap().saving_key_frame = true,
         "SaveLoad.SelectHero" => {
             hero_selected(&mut tree.0.lock().unwrap(), message);
-            refresh(tree, world, install, talks, false);
+            refresh(tree, world, install, talks, Choose::Keep);
         }
         // `<slot> <kind>`: the save the entry stands for, as `HandleMessage_LoadGameMessage` (0x006D1E60) takes it: nothing
         // while the controller's gate is shut or outside the kind's slots, the click otherwise, the hero chosen again unless
@@ -502,7 +517,7 @@ pub fn message(
             let ask = paragon_core::screens::load_game_message(&world.0, mode, slot, kind);
             job.click |= ask.click;
             if ask.choose_hero {
-                refresh(tree, world, install, talks, true);
+                refresh(tree, world, install, talks, Choose::Hero);
             }
             match ask.ask {
                 paragon_core::screens::LoadGameAsk::Nothing => return true,
@@ -813,7 +828,7 @@ fn refresh_world(world: &mut World) {
     let tree = world.resource::<crate::ui::gui::SharedTree>().clone();
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let talks = world.resource::<Talks>().clone();
-    refresh(&tree, world.resource::<ScriptWorld>(), &install, &talks, false);
+    refresh(&tree, world.resource::<ScriptWorld>(), &install, &talks, Choose::Keep);
 }
 
 /// A game loaded, by the load screen, the death screen's Load last save or the remote control (#159): every screen let go

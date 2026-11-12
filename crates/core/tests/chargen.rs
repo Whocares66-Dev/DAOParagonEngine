@@ -167,6 +167,27 @@ fn create_hero_from_chargen_0x0069e015_joins_a_hero_the_record_leaves_out() {
     assert_eq!(w.get(hero).unwrap().script, "player_core");
 }
 
+/// `SaveLoadProxy::ResetForPregame` (0x006D0720): the start menu empties the chosen hero (0x006D077C, 0x006D07BA) and takes
+/// the list's first (0x006D086F); with no hero listed (0x006D07DB, 0x006D07E9 taken) the choice stays empty, where
+/// `ChooseHero` would leave the one chosen before.
+#[test]
+fn reset_for_pregame_0x006d0720_empties_the_choice_then_takes_the_first_hero() {
+    let hero = |name: &str| HeroEntry {
+        name: name.into(),
+        ..Default::default()
+    };
+    let mut v = SaveView {
+        hero: "Cousland".into(),
+        heroes: vec![hero("Aeducan"), hero("Surana")],
+        ..Default::default()
+    };
+    v.reset_for_pregame();
+    assert_eq!(v.hero, "Aeducan");
+    v.heroes.clear();
+    v.reset_for_pregame();
+    assert_eq!(v.hero, "", "an empty list leaves no hero chosen");
+}
+
 /// `SaveLoadProxy::ImportHeroFromSave` (0x006D1850; its import at 0x006D19E4): the hero chosen becomes the current one
 /// (0x006D1891 and 0x006D18DE not taken; an index past the list, taken, leaves it); its saves are listed again when asked
 /// (0x006D190A); an empty save list (0x006D1925, 0x006D192F) or an index past it (0x006D194E) loads nothing; a failed load

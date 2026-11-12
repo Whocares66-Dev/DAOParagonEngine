@@ -834,6 +834,15 @@ fn restore_decay(world: &mut World, save: &Save) {
     }
 }
 
+/// The module made under the save's campaign id: `CCModule::CCModule` (0x00604410), with a save game whose campaign struct
+/// is there (0x0060472D not taken), reads the struct's ObjectID (field 23, `GetRawDword`) and sets the module's id to it
+/// through the attribute's slot 0x54 (0x0060478C) before `AddObject` registers it (CALL 0x0060477E). The save's writer
+/// keeps the module's id there (`capture`), so a game saved and loaded keeps its module's id.
+pub(crate) fn restore_module_id(world: &mut World, campaign_id: u32) {
+    let module = world.module();
+    world.rekey(module, campaign_id); // 0x0060478C
+}
+
 /// The script world of a loaded game: the new game's world (the module's script and variables, the
 /// area lists) with the hero and the party under the save's ids and as it left them, the plots,
 /// the module's variables and the groups' hostilities set from the save.
@@ -849,8 +858,11 @@ pub fn world_from_save(
     now: f64,
 ) -> World {
     let _phase = daolib_sys::profile::phase("world_from_save");
+    // A load constructs the module as a new game does (`CCModule::CCModule` 0x00604410, the load request's module name into
+    // +0x230 at 0x006046DA), so the campaign world below carries the same name.
     let mut world = crate::scripting::world_of_campaign(game, install);
     world.now = now;
+    restore_module_id(&mut world, save.campaign.id);
     // The world timer and the time played go on from the save's (WorldTimer::Load, 0x00A36010, at the load's step 5).
     world.set_clocks(save.world_timer.0, save.world_timer.1, f64::from(save.seconds_played));
     crate::creature::character::embed_morph(save.hero.morph.clone());
@@ -2043,6 +2055,20 @@ mod tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
+    }
+
+    /// `CCModule::CCModule` (0x00604410): a loaded game's module takes the save's campaign ObjectID as its id (0x0060478C),
+    /// and the world's module handle and the object under it follow.
+    #[test]
+    fn module_constructor_0x00604410_takes_the_saves_campaign_id() {
+        /// Fixture: a campaign ObjectID a save kept, not one the new world has given out.
+        const SAVED_MODULE_ID: u32 = 4321;
+        let mut world = World::default();
+        let before = world.module();
+        super::restore_module_id(&mut world, SAVED_MODULE_ID);
+        assert_eq!(world.module(), SAVED_MODULE_ID);
+        assert!(world.get(SAVED_MODULE_ID).is_some_and(|o| o.kind == ObjectType::Module));
+        assert!(world.get(before).is_none());
     }
 
     /// The quick bars come back as the stats' load puts them (0x0062C3D0, #196): each list its bar, each slot at its

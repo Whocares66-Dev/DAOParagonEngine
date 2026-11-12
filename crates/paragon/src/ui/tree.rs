@@ -811,7 +811,10 @@ impl Tree {
             "SaveLoad" => match rest {
                 ["Mode"] => Some(self.saves.mode.to_string()),
                 ["OpenSlot"] => Some(self.saves.open_slot.to_string()),
-                ["CurrentHero"] => Some(self.saves.hero.clone()),
+                // CurrentHero (+0xBC) and CurrentHeroDir (+0xE4), the attributes `SaveLoadProxy::SaveLoadProxy` (0x006D2230)
+                // registers by those names: both read the chosen hero's folder, which the list here is keyed by, and both are
+                // set together (`ResetForPregame` 0x006D0720, `ImportHeroFromSave` 0x006D1850).
+                ["CurrentHero"] | ["CurrentHeroDir"] => Some(self.saves.hero.clone()),
                 ["SavingEnabled"] => Some(u8::from(self.saving_enabled).to_string()),
                 // The lists' notices: their string forms (the screens rebuild when they change).
                 ["SaveFileList"] => Some(
@@ -1871,6 +1874,18 @@ mod tests {
         assert_eq!(t.get("GUIPopupLayer.NoSuch"), None);
         assert_eq!(t.get("GUIJournal.LastSelectedCodexGroup").as_deref(), Some("0"));
         assert_eq!(t.get("GUIJournal.NoSuch"), None);
+    }
+
+    /// `SaveLoadProxy::SaveLoadProxy` (0x006D2230) registers CurrentHero (+0xBC) and CurrentHeroDir (+0xE4); both answer the
+    /// chosen hero's folder.
+    #[test]
+    fn save_load_proxy_0x006d2230_answers_the_current_hero_and_its_folder() {
+        /// Fixture: a character folder.
+        const FOLDER: &str = "Surana";
+        let mut t = tree();
+        t.saves.hero = FOLDER.into();
+        assert_eq!(t.get("SaveLoad.CurrentHero").as_deref(), Some(FOLDER));
+        assert_eq!(t.get("SaveLoad.CurrentHeroDir").as_deref(), Some(FOLDER));
     }
 
     #[test]

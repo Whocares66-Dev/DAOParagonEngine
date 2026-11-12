@@ -412,6 +412,18 @@ pub struct SaveView {
 }
 
 impl SaveView {
+    /// `SaveLoadProxy::ResetForPregame` (0x006D0720), the start menu's hero choice once the list is made again: CurrentHero
+    /// (+0xBC) and CurrentHeroDir (+0xE4) are both emptied first (`Attribute<ECString>::Set` through slot 0x54, 0x006D077C
+    /// and 0x006D07BA), then the list's first hero becomes the current one, its name and its folder (0x006D086F). An empty
+    /// list (0x006D07DB, 0x006D07E9 taken) leaves the choice empty, not the one chosen before as `ChooseHero` would.
+    /// `hero` holds the folder the list is keyed by, which both attributes read here.
+    pub fn reset_for_pregame(&mut self) {
+        self.hero.clear();
+        if let Some(first) = self.heroes.first() {
+            self.hero.clone_from(&first.name);
+        }
+    }
+
     /// `SaveLoadProxy::ImportHeroFromSave` (0x006D1850, `ret 0x10`: the hero's and the save's places in the lists, whether
     /// only the looks are taken, whether the saves are listed again): creation's ImportHero and UpdateHeroAppearance.
     /// - The hero list's entry becomes the current hero, its name and its folder (CurrentHero +0xC8, CurrentHeroDir +0xE4,
