@@ -251,6 +251,9 @@ impl Functions<'_> {
         i.props.properties.push(id);
         i.props.powers.push(power);
         i.props.property_effects.push(-1);
+        // AddProperty tells the holder (+0x4E8) through its slot 0x28 (CALL at 0x00756918): a backpack's or repository's
+        // ReAddItem takes the item out and adds it again.
+        self.notify_holder(item);
         if let Some(wearer) = self.wearer(item) {
             self.apply_item_property(wearer, item, item, n);
         }

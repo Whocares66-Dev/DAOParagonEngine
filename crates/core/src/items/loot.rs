@@ -561,6 +561,28 @@ mod tests {
         assert!(s.world.get(copper).is_none());
     }
 
+    /// `Inventory::Add` (0x00740950): a plot item (+0x2C4 set) goes to the PlotItems before the copper test (the branch at
+    /// 0x007409CA), so plot copper taken by a party member is kept as an item, not put in the purse.
+    #[test]
+    fn inventory_add_0x00740950_keeps_plot_copper_as_an_item() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        let copper = s.give(chest, "gen_im_copper", 250);
+        s.world.get_mut(copper).unwrap().item.as_mut().unwrap().plot = true;
+        s.with(|f| acquire_all_items(f, hero, chest));
+        assert!(s.world.get(copper).is_some());
+        assert!(s.world.backpack(s.world.pack_of(hero)).contains(&copper));
+        assert!(
+            s.world
+                .get(s.world.pack_of(hero))
+                .unwrap()
+                .state
+                .get("money")
+                .is_none_or(|&m| m == 0)
+        );
+    }
+
     #[test]
     fn created_copper_onto_a_party_member_is_money_with_no_item_and_no_added_event() {
         // CreateItemOnObject adds through `Inventory::Add` 0x00740950 (DAOLib dev/ITEMS.md "Copper made by it", #178).

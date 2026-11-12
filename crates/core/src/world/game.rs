@@ -68,6 +68,11 @@ pub trait Data {
     fn projectile_width(&self, _projectile: i32) -> Option<f32> {
         None
     }
+    /// Whether a prj_base row's model loads (`AnimBase::LoadModel` 0x00A5CEB0, which `CProjectile::LoadModel` 0x007E7390 calls
+    /// for a row other than 0); none where the host has no models.
+    fn projectile_model_loads(&self, _projectile: i32) -> Option<bool> {
+        None
+    }
     /// A creature template's name as the game shows it (its .utc LocName's text); none where the host has no templates or
     /// the template has no name.
     fn creature_name(&self, _resref: &str) -> Option<String> {

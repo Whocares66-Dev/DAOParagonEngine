@@ -27,6 +27,8 @@ pub struct Member {
     pub class_name: String,
     /// The race (`Stats.Race`) and the hero's background, the ranks of the record's icons.
     pub race: i32,
+    /// `Stats.RaceName`: the race's name as `CCCreatureStats::SetRacialType` (0x00719EB0) sets it when the race is set.
+    pub race_name: String,
     /// Its gender, as `GetGender` answers it (`CCCreature::GetGender` 0x006A3650: the appearance record's byte +0x50; 2 female).
     pub gender: i32,
     /// Whether the creature is in combat (`InCombat`), and its auto level-up switch (`Stats.AutoLevelUp`).

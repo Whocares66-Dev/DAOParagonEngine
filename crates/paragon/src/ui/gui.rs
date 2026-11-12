@@ -728,6 +728,24 @@ fn command_strings(
     )
 }
 
+/// The races' table (m2da_base 5), which `CCCreatureStats::SetRacialType` (0x00719EB0) looks the race's name up in
+/// (`GdaStore::FindTable(5)`).
+const RACES_TABLE: i32 = 5;
+
+/// What `CCCreatureStats::SetRacialType` (0x00719EB0, CALL from `CCCreature::SetRacialType` at 0x006A7D74) gives the stats'
+/// `RaceName`: the race's row's `Name` (column hash 0xB22D0123) as the string id of the LocString, shown as its text; where
+/// the row or cell is missing, the LocString is given the text "Failed race name lookup!".
+fn race_name(name: Option<f64>, string: impl Fn(u32) -> Option<String>) -> String {
+    match name {
+        Some(strref) => string(strref as u32).unwrap_or_default(),
+        None => FAILED_RACE_NAME.to_owned(),
+    }
+}
+
+/// The text `SetRacialType` (0x00719EB0) gives `RaceName` when the races table has no name for the race (the wstring it
+/// builds before `LocString::AssignText`).
+const FAILED_RACE_NAME: &str = "Failed race name lookup!";
+
 /// `GuiAbilityRecords::Find` (0x0062C730): an ability is there when its abi_base row (table 1) reads and its GUIType's row of
 /// guitypes (table 111) has CombatTraining. `has` says whether a cell reads, `number` gives it.
 fn find(has: &dyn Fn(i32, i32, &str) -> bool, number: &dyn Fn(i32, i32, &str) -> Option<f64>, id: i32) -> bool {
@@ -1144,9 +1162,10 @@ fn refresh_tree(
         std::collections::HashMap<String, Option<String>>,
         std::collections::HashMap<i32, String>,
         std::collections::HashMap<String, i32>,
+        std::collections::HashMap<i32, String>,
     )>,
 ) {
-    let (creature_names, class_names, tints) = &mut *names;
+    let (creature_names, class_names, tints, race_names) = &mut *names;
     let w = &world.0;
     let mut tree = tree.0.lock().unwrap();
     tree.hero = w.hero();
@@ -1466,6 +1485,19 @@ fn refresh_tree(
             action: shown(o.current.as_ref(), &mut item_names),
             pending: shown(o.commands.front(), &mut item_names),
             race: o.state.get("race").copied().unwrap_or(0),
+            race_name: race_names
+                .entry(o.state.get("race").copied().unwrap_or(0))
+                .or_insert_with_key(|race| {
+                    race_name(
+                        install
+                            .0
+                            .worksheet_cell(RACES_TABLE, *race, "Name")
+                            .ok()
+                            .and_then(|c| c.number()),
+                        |strref| talks.string(strref),
+                    )
+                })
+                .clone(),
             gender: o.state.get("gender").copied().unwrap_or(1),
             // `[[+0xC60]] == 1` (CCCombatData's state) as the floaty layer reads `IsInCombat` (floaty.rs): `combat_state` 1.
             // The token `InCombat` is the attribute at +0x624 (`CCCreature::InitMembers` 0x006B4DB4, named at 0x006B5297), which `SetCombatState`
@@ -5660,6 +5692,20 @@ fn specialisation_open(w: &paragon_core::World, data: &crate::scripting::install
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    /// `CCCreatureStats::SetRacialType` (0x00719EB0): the race's `Name` string id gives `RaceName` its text (empty where the
+    /// talk table has none); a race with no row or cell gives the text "Failed race name lookup!".
+    #[test]
+    fn set_racial_type_0x00719eb0_names_the_race_or_says_the_lookup_failed() {
+        /// Fixture: a string id the races table names.
+        const STRREF: f64 = 238_343.0;
+        /// Fixture: its text.
+        const DWARF: &str = "Dwarf";
+        let talk = |id: u32| (f64::from(id) == STRREF).then(|| DWARF.to_owned());
+        assert_eq!(race_name(Some(STRREF), talk), DWARF);
+        assert_eq!(race_name(Some(0.0), talk), "");
+        assert_eq!(race_name(None, talk), FAILED_RACE_NAME);
+    }
 
     /// `UseWorldMapAsScreen` 0x006C6060: only a map shown with a travel state clears GameModeGUI's +0x95 for a load of kind 4, 5 or 7;
     /// a load of any other kind, or with no travel, is popped by the leave.

@@ -33,6 +33,9 @@ impl Functions<'_> {
             return OBJECT_INVALID;
         }
         let flight = self.data.and_then(|d| Flight::read(d, kind));
+        // `CProjectile::LoadModel` (0x007E7390, CALL from AddProjectile at 0x00679F7E): a row whose model does not load marks
+        // the projectile for removal (the branch at 0x007E746D, MarkForRemoval at 0x007E7471).
+        let marked_for_removal = self.data.and_then(|d| d.projectile_model_loads(kind)) == Some(false);
         let last = self.world.now;
         let id = self.world.add(ObjectType::Projectile, "", "", OBJECT_INVALID, source);
         if let Some(o) = self.world.get_mut(id) {
@@ -50,6 +53,7 @@ impl Functions<'_> {
                 hits: Vec::new(),
                 last,
                 landed: false,
+                marked_for_removal,
             });
         }
         id
@@ -84,6 +88,9 @@ pub struct Projectile {
     /// The game time of its last update.
     pub last: f64,
     pub landed: bool,
+    /// Marked for removal (+0x444 = 2, `CProjectile::MarkForRemoval` 0x007E6850): its model did not load, so the manager
+    /// takes it away at its next update, with no flight and no impact.
+    pub marked_for_removal: bool,
 }
 
 /// Every projectile a script fired flown to the game time now (`CProjectile::UpdateFlying`, 0x007E9170): its destination
@@ -104,6 +111,10 @@ pub fn fly_projectiles(
         let Some(p) = world.get(id).and_then(|o| o.projectile.clone()) else {
             continue;
         };
+        if p.marked_for_removal {
+            world.destroy(id);
+            continue;
+        }
         if p.landed {
             continue;
         }

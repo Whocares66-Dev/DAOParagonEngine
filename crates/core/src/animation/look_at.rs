@@ -1623,6 +1623,7 @@ mod tests {
             hits: Vec::new(),
             last: 0.0,
             landed: false,
+            marked_for_removal: false,
         };
         world.get_mut(arrow).unwrap().projectile = Some(shot(crate::vm::value::OBJECT_INVALID));
         world

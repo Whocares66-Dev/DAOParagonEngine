@@ -3180,3 +3180,28 @@ fn get_inventory_size_reads_the_base_items_width_and_height_with_minus_one_defau
     assert_eq!(get_inventory_size(&data, WIDTH_ONLY), [WIDTH, -1]);
     assert_eq!(get_inventory_size(&data, ABSENT), [-1, -1]);
 }
+
+/// `CCItem::AddProperty` (0x00756800): after the property is stored, the item's holder is told through its slot 0x28 (the
+/// CALL at 0x00756918); a backpack's is `ListItemLocation::ReAddItem` (0x007CA770), which takes the item out whole and adds it
+/// again, so it goes to its place afresh: after an item of another kind that was behind it.
+#[test]
+fn add_property_0x00756800_re_adds_the_item_to_its_backpack() {
+    /// Fixture: an item property's id.
+    const PROPERTY: i32 = 1001;
+    /// Fixture: its power.
+    const POWER: i32 = 2;
+    /// Fixture: a base item row.
+    const FIRST: i32 = 2;
+    /// Fixture: another base item row, so the two items don't merge.
+    const SECOND: i32 = 3;
+    let data = Tables::new();
+    let (mut w, _) = rigged(&data);
+    let party = w.party();
+    let (a, b) = (made(&mut w, FIRST), made(&mut w, SECOND));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.move_into(a, party) && f.move_into(b, party));
+    let (first, second) = (f.world.backpack(party)[0], f.world.backpack(party)[1]);
+    assert!(f.add_item_property(first, PROPERTY, POWER));
+    assert_eq!(f.world.backpack(party), [second, first]);
+}

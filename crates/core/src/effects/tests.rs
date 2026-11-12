@@ -1808,6 +1808,29 @@ impl crate::world::game::Data for Projectiles {
     fn projectile_width(&self, projectile: i32) -> Option<f32> {
         (projectile == WIDE_ROW).then_some(WIDE)
     }
+    fn projectile_model_loads(&self, projectile: i32) -> Option<bool> {
+        Some(projectile != BROKEN_ROW)
+    }
+}
+
+/// Fixture: the prj_base row whose model does not load.
+const BROKEN_ROW: i32 = 9;
+
+/// `CProjectile::LoadModel` (0x007E7390): a row whose model does not load (`AnimBase::LoadModel` false, the branch at
+/// 0x007E746D) marks the projectile for removal (`MarkForRemoval` 0x007E6850, +0x444 = 2): it is made, and taken away at
+/// the manager's next update with no flight and no impact.
+#[test]
+fn load_model_0x007e7390_marks_a_projectile_whose_model_fails_for_removal() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let me = world.add(ObjectType::Placeable, "catapult", "c", area, [0.0; 3]);
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Projectiles);
+    let p = f.fire_projectile(BROKEN_ROW, [0.0; 3], [0.0, 1.0, 0.0], OBJECT_INVALID, 0, false, me);
+    assert!(world.get(p).unwrap().projectile.as_ref().unwrap().marked_for_removal);
+    crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+    assert!(world.get(p).is_none());
+    assert!(world.next_due().is_none(), "no impact");
 }
 
 /// Fixture: the prj_base row of a model wider than the side rays' limit.

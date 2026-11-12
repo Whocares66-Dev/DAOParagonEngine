@@ -254,14 +254,21 @@ pub struct StrafeClips {
 }
 
 impl Walker {
-    /// `MovementController::SetState` (0x00A63800): the state, and with it 0 (idle) the drive over (0x00A63854: +0xF4 cleared).
-    /// Every change of `motion` goes through here, so the flag never outlives the state it belongs to.
-    pub fn set_state(&mut self, to: crate::movement::transition::Motion) {
+    /// `MovementController::SetState` (0x00A63800): the state, and with it 0 (idle) the drive over (0x00A63854: +0xF4 cleared),
+    /// the move target cleared (`ClearMoveTarget`) and the speed zeroed (+0xE0, 0x00A6383F). A state equal to the current one
+    /// changes nothing at all (the compare and return at 0x00A6380D). Every change of `motion` goes through here, so the flag
+    /// never outlives the state it belongs to. Answers whether the state changed.
+    pub fn set_state(&mut self, to: crate::movement::transition::Motion) -> bool {
+        if to == self.motion {
+            return false; // CMP state,[+0xF0] / JZ at 0x00A6380D
+        }
         self.motion = to;
         if to == crate::movement::transition::Motion::Idle {
             self.driven = false;
             self.move_target = None;
+            self.speed = 0.0;
         }
+        true
     }
 
     /// The direction `MovementController::Update` (0x00A644E0) steps the creature along this frame: its desired direction while
@@ -335,9 +342,10 @@ impl Walker {
     /// handlers (0x00746D7D, 0x00746DED: a move that did not end in success; the turn's end, 0x00746E10; `World::walk_drops` says which).
     pub fn drop_walk(&mut self) {
         self.stop_movement(false);
+        // `SetState(0)` (CALL from 0x006A2A20) zeroes the speed and clears the move target only where the state changes
+        // (0x00A6380D): a move target set while idle is kept.
         self.set_state(crate::movement::transition::Motion::Idle);
         self.stop_pending = false;
-        self.speed = 0.0;
         self.turning = None;
         self.heading = None;
     }
@@ -7939,5 +7947,31 @@ mod size_from_apr_base_tests {
             "a found 0 is stored as it is"
         );
         assert!((size_from_apr_base(Some(0.5), None) - (1.0f32 + 1.8 * 1.8).sqrt()).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod set_state_tests {
+    use super::Walker;
+    use crate::movement::transition::Motion;
+
+    /// `MovementController::SetState` (0x00A63800): a state equal to the current one changes nothing (the return at
+    /// 0x00A6380D), so an idle controller given idle keeps its move target and drive; a change to 0 clears both and zeroes
+    /// the speed (0x00A6383F).
+    #[test]
+    fn set_state_0x00a63800_changes_nothing_for_the_same_state() {
+        /// Fixture: an object id a move target names.
+        const TARGET: u32 = 7;
+        /// Fixture: a walking speed in metres a second.
+        const SPEED: f32 = 1.5;
+        let mut w = Walker::default();
+        w.move_target = Some(TARGET);
+        w.driven = true;
+        assert!(!w.set_state(Motion::Idle));
+        assert_eq!((w.move_target, w.driven), (Some(TARGET), true));
+        assert!(w.set_state(Motion::Moving));
+        w.speed = SPEED;
+        assert!(w.set_state(Motion::Idle));
+        assert_eq!((w.move_target, w.driven, w.speed), (None, false, 0.0));
     }
 }

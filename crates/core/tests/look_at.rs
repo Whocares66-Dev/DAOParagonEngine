@@ -148,6 +148,7 @@ fn look_at_fill_attack_target_slot_0x006cacd0() {
         hits: Vec::new(),
         last: 0.0,
         landed: false,
+        marked_for_removal: false,
     };
     world.get_mut(arrow).unwrap().projectile = Some(shot(OBJECT_INVALID));
     world

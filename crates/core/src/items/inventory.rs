@@ -1004,7 +1004,9 @@ impl Functions<'_> {
             return false;
         }
         let stack = self.item(item).map_or(0, |i| i.stack);
-        let copper = self.item(item).is_some_and(|i| i.base_item == COPPER);
+        // A plot item (+0x2C4 set, the JZ at 0x007409CA not taken) is added through the PlotItems (Inventory +0x18, its slot 4
+        // as the Backpack's) before the copper test, so plot copper is kept as an item, not put in the purse.
+        let copper = self.item(item).is_some_and(|i| i.base_item == COPPER && !i.plot);
         let party = self.world.party();
         if copper && self.world.pack_of(to) == party {
             self.world.purse_add(party, stack);

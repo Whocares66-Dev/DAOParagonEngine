@@ -43,19 +43,31 @@ fn find<'a>(list: &'a [ItemInstance], ability: i32, tag: &str) -> Option<&'a Ite
         .find(|i| i.ability == ability && (tag.is_empty() || i.tag.eq_ignore_ascii_case(tag)))
 }
 
-/// `AddOrUpdateInstance`: one instance for the ability and tag, its item the latest.
-fn upsert(list: &mut Vec<ItemInstance>, ability: i32, tag: &str, item: u32) {
+/// `AddOrUpdateInstance` (0x0062D760): one instance for the ability and tag. The search tag is the item's tag, empty where the
+/// item id resolves to no item (0x0062D7F1). A new instance has the constructor's SourceItem -1 and empty tag
+/// (`AbilityInstance::AbilityInstance` 0x0075A230). Where the item exists, the found or new instance takes its id and its tag
+/// as the item has it (SourceItem +0xB8, SourceItemTag +0xC8, 0x0062D896 not taken); with no item, a found instance keeps
+/// both.
+fn upsert(list: &mut Vec<ItemInstance>, ability: i32, item: Option<(u32, &str)>) {
+    let tag = item.map_or("", |(_, t)| t);
     // The search is `FindInList` (0x0062D81D): an empty tag takes the ability's first instance, whatever its tag.
-    match list
-        .iter_mut()
-        .find(|i| i.ability == ability && (tag.is_empty() || i.tag.eq_ignore_ascii_case(tag)))
+    let at = match list
+        .iter()
+        .position(|i| i.ability == ability && (tag.is_empty() || i.tag.eq_ignore_ascii_case(tag)))
     {
-        Some(i) => i.item = item,
-        None => list.push(ItemInstance {
-            ability,
-            tag: tag.to_ascii_lowercase(),
-            item,
-        }),
+        Some(at) => at,
+        None => {
+            list.push(ItemInstance {
+                ability,
+                tag: String::new(),
+                item: crate::vm::value::OBJECT_INVALID,
+            });
+            list.len() - 1
+        }
+    };
+    if let Some((id, tag)) = item {
+        list[at].item = id;
+        list[at].tag = tag.to_owned();
     }
 }
 
@@ -128,9 +140,11 @@ fn queue_ability_acquired_event(world: &mut World, creature: u32, ability: i32, 
 /// `HasAbilitySource` (0x0071C0A0) and the quick bar read. The add's passive and animation tree are taken by the
 /// creature's next `sync_passives` (no type-4 row of abi_base has a `Passive_ID`).
 fn add_ability(world: &mut World, creature: u32, ability: i32, item: u32) {
-    let Some(tag) = world.get(item).map(|i| i.tag.clone()) else {
-        return;
-    };
+    // An item id that resolves to no item still makes or finds the instance, with an empty tag (0x0062D7F1).
+    let tag = world
+        .get(item)
+        .filter(|i| i.kind == crate::ObjectType::Item)
+        .map(|i| i.tag.clone());
     let Some(o) = world.get_mut(creature) else {
         return;
     };
@@ -139,11 +153,12 @@ fn add_ability(world: &mut World, creature: u32, ability: i32, item: u32) {
         crate::combat::perception::refresh_survival(world, None);
     }
     if crate::interface::quickbar::has_party_data(world, creature) {
+        // CALL 0x0071EC68 (AddAbility into AddOrUpdateInstance). Every shipped item's AbilityID has an abi_base row, so the
+        // record test (`GuiAbilityRecords::Find`, 0x0062D7AD) passes for each; it is a `left` row in dev/ledger_notes.csv.
         upsert(
             world.party_state.item_abilities.entry(creature).or_default(),
             ability,
-            &tag,
-            item,
+            tag.as_deref().map(|t| (item, t)),
         );
     }
     if new {
@@ -313,11 +328,35 @@ mod tests {
             tag: "tag_a".into(),
             item: 1,
         }];
-        upsert(&mut list, POULTICE, "", 2);
+        // An item with an empty tag: the first instance is found, and the item's id and its (empty) tag are written to it.
+        upsert(&mut list, POULTICE, Some((2, "")));
         assert_eq!(list.len(), 1);
-        assert_eq!(list[0].item, 2);
-        upsert(&mut list, POULTICE, "TAG_B", 3);
+        assert_eq!((list[0].item, list[0].tag.as_str()), (2, ""));
+        upsert(&mut list, POULTICE, Some((3, "TAG_B")));
         assert_eq!(list.len(), 2, "a tag that is asked for must match");
+        assert_eq!(
+            list[1].tag, "TAG_B",
+            "the item's tag is kept as the item has it (0x0062D896)"
+        );
+    }
+
+    /// `AddOrUpdateInstance` 0x0062D760 with an item id that resolves to no item (0x0062D7F1 taken): the search tag stays
+    /// empty, so the ability's first instance is found and keeps its item and tag (the item writes skipped, 0x0062D896); with
+    /// none, a new instance is made with the constructor's SourceItem -1 and empty tag.
+    #[test]
+    fn add_or_update_instance_0x0062d760_makes_or_keeps_an_instance_for_a_missing_item() {
+        let mut list = Vec::new();
+        upsert(&mut list, POULTICE, None);
+        assert_eq!(list.len(), 1);
+        assert_eq!(
+            (list[0].item, list[0].tag.as_str()),
+            (crate::vm::value::OBJECT_INVALID, "")
+        );
+        let mut list = Vec::new();
+        upsert(&mut list, POULTICE, Some((2, "tag_a")));
+        upsert(&mut list, POULTICE, None);
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].item, list[0].tag.as_str()), (2, "tag_a"));
     }
 
     fn item(world: &mut World, tag: &str, ability: i32) -> u32 {

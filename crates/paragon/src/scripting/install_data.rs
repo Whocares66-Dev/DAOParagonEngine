@@ -439,6 +439,22 @@ impl paragon_core::Data for InstallData<'_> {
         self.projectile_box(projectile).map(|(_, width)| width)
     }
 
+    /// Whether the row's model loads: `AnimBase::LoadModel` (0x00A5CEB0, the CALL in `CProjectile::LoadModel` before its branch
+    /// at 0x007E746D) reads the ModelName's .mmh, as [`Self::projectile_box`] does first.
+    fn projectile_model_loads(&self, projectile: i32) -> Option<bool> {
+        let name = self
+            .cell(paragon_core::PROJECTILES_TABLE, "ModelName", projectile, "")?
+            .text()?
+            .trim()
+            .to_ascii_lowercase();
+        Some(
+            self.install
+                .read(&format!("{name}.mmh"))
+                .ok()
+                .is_some_and(|bytes| daolib_sys::Model::parse(&bytes).is_ok()),
+        )
+    }
+
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
         self.cell(table, column, row, file)?.text().map(str::to_owned)
     }

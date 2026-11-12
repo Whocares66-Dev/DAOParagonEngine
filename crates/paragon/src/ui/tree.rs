@@ -735,7 +735,7 @@ impl Tree {
                         ["IsInParty"] => Some(u8::from(m.is_some()).to_string()),
                         ["Name"] => Some(m.map_or_else(String::new, |m| m.name.clone())),
                         ["Rank"] => Some("0".into()),
-                        ["Stats", "RaceName"] => Some(String::new()),
+                        ["Stats", "RaceName"] => Some(m.map_or_else(String::new, |m| m.race_name.clone())),
                         ["Attributes", _, _] => Some("0".into()),
                         _ => None,
                     }
@@ -1467,6 +1467,7 @@ impl Tree {
             ["AbilityUpkeepCost"] => Some(number(m.ability_upkeep_cost)),
             ["Stats", "AutoLevelUp"] => Some(u8::from(m.auto_level).to_string()),
             ["Stats", "Race"] => Some(m.race.to_string()),
+            ["Stats", "RaceName"] => Some(m.race_name.clone()),
             ["HeroicStats", _, "Total"] | ["HeroicPartyStats", _, "Total"] => Some("0".into()),
             ["Stats", "ClassHasMana"] => Some(u8::from(m.class_has_mana).to_string()),
             ["Stats", "ClassName"] => Some(m.class_name.clone()),
