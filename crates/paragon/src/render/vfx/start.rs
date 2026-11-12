@@ -407,8 +407,14 @@ pub(crate) fn start_effects(
     let mut want =
         |starts: &mut Vec<_>, have: &mut std::collections::HashSet<(u32, i32)>, object: u32, id: i32, row: i64| {
             let Some(o) = world.0.get(object) else { return };
-            // An inactive object draws none of its effects (issue #92; slot +0x8C above), and an owner with no area none
-            // (0x0069786C: `SEffectsHolder_CreateVisual`, slot 0xA0 null); its activation makes them (`Pictures::activity`).
+            // An inactive object draws none of its effects (issue #92). SetActive(false) (0x00698CD0) hides the object (slot
+            // +0x13C, 0x0069A950) and calls slot +0x8C, which through 0x0079EC20 takes every client effect whose owner (+0x450)
+            // or crust target (+0x454) it is off its owner at once (0x0079DF10: detached and pooled, no cessation); the hide's
+            // slot +0x108 (0x0069A950 out of explore and combat, 0x00695A90 at the fade's end) calls +0x8C again. The effect's
+            // placing (0x00697830) makes no picture unless the owner's graphics object (+0x154) is placed (0x00694FC0) or its
+            // slot +0x14 answers; its activation makes them (`Pictures::activity`). An owner with no area makes none
+            // (0x0069786C: `SEffectsHolder_CreateVisual`, slot 0xA0 null); 0x00697879 adds the area's +0x234 and the owner's
+            // graphics being placed, which `drawn` already is.
             let located = object == area;
             if !located && (!o.active || world.0.get(o.area).is_none()) {
                 return;
@@ -436,8 +442,8 @@ pub(crate) fn start_effects(
     let entered = area_entered.then_some(area);
     for object in placed.iter().copied().chain(resumed).chain(wielded_now).chain(entered) {
         // ResumeEffects as SetActive calls it.
-        for (id, row) in held_pictures(&world.0, object) {
-            // CALL 0x00698E22
+        let held = held_pictures(&world.0, object); // CALL 0x00698E22
+        for (id, row) in held {
             want(&mut starts, &mut have, object, id, row);
         }
     }
