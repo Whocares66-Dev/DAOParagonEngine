@@ -539,7 +539,8 @@ impl World {
         if member {
             return;
         }
-        o.active = false;
+        crate::world::set_object_active(self, object, false); // CCObject::SetActive 0x00698CD0
+        let Some(o) = self.get_mut(object) else { return };
         // ClearAllCommands(1, 1) (0x0073C930): nothing is under way now; what waits not static is dropped, silently
         // (0x0073C985), a static one kept.
         o.commands.retain(|c| c.is_static);

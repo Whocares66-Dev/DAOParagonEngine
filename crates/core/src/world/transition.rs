@@ -132,9 +132,7 @@ pub fn place_party(
         .collect();
     for m in rest {
         add_to_object_lists(world, m, area);
-        if let Some(o) = world.get_mut(m) {
-            o.active = false;
-        }
+        crate::world::set_object_active(world, m, false); // CCObject::SetActive 0x00698CD0
     }
     let swapped = world.party_state.follow.swapped;
     for member in members {

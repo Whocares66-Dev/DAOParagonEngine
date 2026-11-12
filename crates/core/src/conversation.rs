@@ -212,11 +212,12 @@ pub fn switch<L: Line>(world: &mut World, owner: u32, l: &L, at_start: bool) {
         // 0x007F06C3 `call ResolveObjectTag(tag, owner, 1, 0, 0)`; 0x007F06DB `cmp esi, -1; jz skip`; 0x007F06E7
         // `call GetCreatureById`, 0x007F06EE `test esi, esi; jz skip`: no creature, no switch.
         let found = resolve_object_tag(world, tag, owner, true);
-        if let Some(o) = found
-            .and_then(|id| world.get_mut(id))
-            .filter(|o| o.kind == crate::world::ObjectType::Creature)
-        {
-            o.active = activate;
+        if let Some(id) = found.filter(|&id| {
+            world
+                .get(id)
+                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+        }) {
+            crate::world::set_object_active(world, id, activate); // CCObject::SetActive 0x00698CD0
         }
     }
 }

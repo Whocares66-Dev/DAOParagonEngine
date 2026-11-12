@@ -1294,10 +1294,9 @@ impl World {
         let mut changed = false;
         if let Some(x) = self.get_mut(o) {
             x.deactivating = false;
-            if !kept {
-                changed = x.active != active;
-                x.active = active;
-            }
+        }
+        if !kept {
+            changed = crate::world::set_object_active(self, o, active); // CCObject::SetActive 0x00698CD0
         }
         // A change to inactive ends in `ForScript_ClearAllCommands(1, 1)` (`CCObject::SetActive` 0x00698CD0, after the
         // active byte is written): what waits not static is freed, a static queued command kept, and the command under

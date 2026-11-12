@@ -295,12 +295,19 @@ pub(super) const SPAWNED_DEAD_MARK: usize = 4;
 /// removal starts it again.
 pub(super) fn stop_innate_visuals(world: &mut World, holder: u32) {
     let Some(o) = world.get_mut(holder) else { return };
+    let mut stopped = Vec::new();
     for e in o
         .effects
         .iter_mut()
         .filter(|e| e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INNATE && !e.invalid)
     {
+        if !e.visual_stopped {
+            stopped.push(e.id);
+        }
         e.visual_stopped = true;
+    }
+    for id in stopped {
+        world.pictures.stop(holder, id); // the callback 0x007A0C50's type-4 handler, RemoveVisualEffect 0x007A0150 (CALL 0x007A0C5F)
     }
 }
 

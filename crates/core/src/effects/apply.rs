@@ -46,13 +46,25 @@ fn visual_started(e: &EffectData) -> bool {
 /// `ResumeEffects` (0x006978F0) starts them with the object's activation.
 pub(crate) fn stop_all_effect_visuals(world: &mut World, holder: u32) {
     let Some(o) = world.get_mut(holder) else { return };
+    let mut stopped = Vec::new();
     for e in o
         .effects
         .iter_mut()
         .filter(|e| !e.invalid && VISUAL_HANDLER_TYPES.contains(&e.kind) && visual_started(e))
     {
         e.visual_stopped = true;
+        stopped.push(e.id);
     }
+    for id in stopped {
+        world.pictures.stop(holder, id); // RemoveVisualEffect 0x007A0150, CALL 0x007A021A
+    }
+}
+
+/// Whether an effect taken off its holder had a picture made (its visual handle +0x74 not -1, [`visual_started`], for a valid
+/// or invalid one): `EffectsManager::RemoveEffect` (0x007A08E0) then stops it (0x007A0150 for types 2 and 4, the holder's
+/// release of the handle for the others).
+pub(crate) fn had_picture(e: &EffectData) -> bool {
+    visual_started(e)
 }
 
 /// The types whose remove handler is `RemoveVisualEffect` (0x007A0150), in the manager's table (`InitHandlerTables` 0x007A1820): 2
@@ -658,6 +670,9 @@ impl Functions<'_> {
             while let Some(at) = o.effects.iter().position(|x| x.id == id) {
                 super::animation::remove_effect(o, at); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
             }
+        }
+        if had_picture(&e) {
+            self.world.pictures.stop(holder, id); // the removal's stop of the picture (EndEffect's RemoveEffect, CALL 0x007A0AB4)
         }
         crate::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30)
         self.world.effect_poses.push((holder, id, false));

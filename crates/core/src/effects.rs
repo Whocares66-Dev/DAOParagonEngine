@@ -514,6 +514,14 @@ fn age_listed(functions: &mut Functions<'_>, holder: u32) {
         return;
     };
     let listed = o.effects.len();
+    // An invalid effect dropped here with a picture still made has it stopped (`AgeEffect` 0x007A0B10 drops it, the manager's
+    // removal releases the handle); a started instant one has none held (its picture is the host's to play once).
+    let pictured: Vec<i32> = o
+        .effects
+        .iter()
+        .filter(|e| e.invalid && apply::had_picture(e)) // AgeEffect's stop of its picture, CALL 0x007A0BF1
+        .map(|e| e.id)
+        .collect();
     let mut at = 0;
     while at < o.effects.len() {
         if o.effects[at].invalid || o.effects[at].duration_type == DURATION_INSTANT {
@@ -523,6 +531,12 @@ fn age_listed(functions: &mut Functions<'_>, holder: u32) {
         }
     }
     let dropped = o.effects.len() != listed;
+    for id in pictured {
+        functions.world.pictures.stop(holder, id); // CALL 0x007A0BF1
+    }
+    let Some(o) = functions.world.get(holder) else {
+        return;
+    };
     let due: Vec<i32> = o
         .effects
         .iter()

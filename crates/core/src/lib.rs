@@ -289,6 +289,7 @@ pub use vm::value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::NO_MODEL;
 pub use world::area as area_rules;
 pub use world::area_index;
+pub use world::{Pictures, set_object_active};
 // The game modes' enter, leave and load rules (GameModes triage, second pass): the app's mode hosts call them.
 pub use interface::mode_effects;
 

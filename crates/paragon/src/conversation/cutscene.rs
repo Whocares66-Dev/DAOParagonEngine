@@ -2088,8 +2088,8 @@ fn bind(
                 o.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
             }
             acted.bound_place = world.0.get(object).map(|o| (o.position, o.facing()));
+            paragon_core::set_object_active(&mut world.0, object, true); // CCObject::SetActive 0x00698CD0
             if let Some(o) = world.0.get_mut(object) {
-                o.active = true;
                 // What this actor keeps on of the look it was bound in (Actor::Bind, at 0x007E3C29; character::CUT_WORN).
                 o.state
                     .insert(crate::creature::character::CUT_WORN, i32::from(actor.inventory));

@@ -1136,6 +1136,8 @@ pub struct World {
     /// sends it to its cessation (a conjure's effect of 0 s, an Instant ability's, plays its impact and cessation as the
     /// cast begins; issue #137). The host takes them.
     pub applied_visuals: Vec<(u32, i32, i32)>,
+    /// What the host's effect pictures follow as it happens ([`Pictures`]).
+    pub pictures: Pictures,
     /// The point in the controlled creature's area layout (`[area +0x658] + 0x550`) that the band pass measures from
     /// (`LodManager::UpdateOrigin` 0x006170B0) and `IsObjectNearCameraFocus` (0x007C4AE0) measures a floaty's range from: the
     /// explore camera's focus, a conversation camera's or a cutscene's LOD position, whichever wrote it last. None: no layout
@@ -1273,6 +1275,7 @@ impl Default for World {
             camera_shakes: Vec::new(),
             appear_clips: Vec::new(),
             applied_visuals: Vec::new(),
+            pictures: Pictures::default(),
             layout_origin: None,
             model_levels: HashMap::new(),
         };
@@ -3549,4 +3552,40 @@ pub fn add_to_object_lists(world: &mut World, object: u32, area: u32) {
         o.area_joined = next;
         world.area_joins = next;
     }
+}
+
+/// The events the host's effect pictures follow, as the exe makes and stops them at the moment (no walk of the held effects each
+/// frame): each picture stopped and each object's activity changed. The host takes both lists.
+#[derive(Clone, Debug, Default)]
+pub struct Pictures {
+    /// Visual effects whose picture stops while the effect is taken off or kept (the holder and the effect's id): the remove
+    /// handler of types 2 and 4 (`RemoveVisualEffect` 0x007A0150, which kills the handle at +0x74), the death's stop of the
+    /// innate ones, the holder's `StopAllEffectVisuals` (0x007A0750), and an effect removed from its holder with its visual
+    /// made (`EffectsManager::RemoveEffect` 0x007A08E0). The host stops each picture, its cessation played.
+    pub stops: Vec<(u32, i32)>,
+    /// Objects whose activity changed while the game runs (`CCObject::SetActive` 0x00698CD0): an object made inactive has its
+    /// effects' pictures taken off at once (slot +0x8C, 0x0079EC20, no cessation), one made active has them made again
+    /// (`ResumeEffects` 0x006978F0).
+    pub activity: Vec<(u32, bool)>,
+}
+
+impl Pictures {
+    /// The stop of an effect's picture (`RemoveVisualEffect` 0x007A0150), for the host.
+    pub(crate) fn stop(&mut self, holder: u32, id: i32) {
+        self.stops.push((holder, id));
+    }
+}
+
+/// An object's activity set while the game runs (`CCObject::SetActive` 0x00698CD0): written, and a change handed to the host's
+/// pictures ([`Pictures::activity`]). Whether it changed.
+pub fn set_object_active(world: &mut World, id: u32, active: bool) -> bool {
+    let Some(o) = world.objects.get_mut(&id) else {
+        return false;
+    };
+    let changed = o.active != active;
+    o.active = active;
+    if changed {
+        world.pictures.activity.push((id, active));
+    }
+    changed
 }

@@ -131,7 +131,11 @@ impl Functions<'_> {
                 && let Some(o) = self.world.get_mut(holder)
                 && let Some(p) = o.effects.iter().position(|e| e.id == id)
             {
+                let pictured = super::apply::had_picture(&o.effects[p]);
                 super::animation::remove_effect(o, p); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
+                if pictured {
+                    self.world.pictures.stop(holder, id); // the walk's removal stops its picture (RemoveEffect, CALL 0x007A0C5F)
+                }
                 crate::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30)
             }
         }
@@ -197,7 +201,11 @@ impl Functions<'_> {
                 .get_mut(holder)
                 .and_then(|o| o.effects.iter_mut().find(|x| x.id == id))
         {
+            let was = !listed.visual_stopped;
             listed.visual_stopped = true;
+            if was {
+                self.world.pictures.stop(holder, id); // RemoveVisualEffect 0x007A0150 (CALL 0x007A021A)
+            }
         }
         if e.kind == super::TYPE_UPKEEP {
             self.upkeep_sum_without(holder, id);

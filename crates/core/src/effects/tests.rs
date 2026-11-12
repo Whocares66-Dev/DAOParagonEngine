@@ -3411,3 +3411,47 @@ fn get_visual_params_tint_is_vector_3_with_w_one_when_int_4_is_set() {
     assert_eq!(with(0).visual_tint(), None);
     assert_eq!(EffectData::default().visual_tint(), None);
 }
+
+/// `EffectsManager::RemoveEffect` (0x007A08E0) with the type-4 handler `RemoveVisualEffect` (0x007A0150): the picture of an effect
+/// taken off is stopped, and the host is handed that stop at the removal, not left to find it gone.
+#[test]
+fn remove_effect_0x007a08e0_hands_the_host_the_pictures_stop() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 1);
+    vfx.ints = vec![VISUAL_ROW];
+    Functions::new(&mut world).hold_effect(c, vfx);
+    assert_eq!(world.applied_visuals, [(c, 1, VISUAL_ROW)]);
+    assert!(world.pictures.stops.is_empty());
+    Functions::new(&mut world).remove_effect(c, 1);
+    assert_eq!(world.pictures.stops, [(c, 1)]);
+}
+
+/// `SEffectsHolder::StopAllEffectVisuals` (0x007A0750): a picture stopped while its effect stays listed is handed to the host
+/// once, and a second stop of the same stopped picture hands nothing.
+#[test]
+fn stop_all_effect_visuals_0x007a0750_hands_each_stop_once() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 1);
+    vfx.ints = vec![VISUAL_ROW];
+    Functions::new(&mut world).hold_effect(c, vfx);
+    super::apply::stop_all_effect_visuals(&mut world, c);
+    assert_eq!(world.pictures.stops, [(c, 1)]);
+    super::apply::stop_all_effect_visuals(&mut world, c);
+    assert_eq!(world.pictures.stops, [(c, 1)]);
+}
+
+/// `CCObject::SetActive` (0x00698CD0): a change of an object's activity is handed to the host (its pictures off, or made again
+/// by `ResumeEffects` 0x006978F0); setting it to what it is hands nothing.
+#[test]
+fn set_active_0x00698cd0_hands_the_host_each_change() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    world.get_mut(c).unwrap().active = true;
+    assert!(!crate::world::set_object_active(&mut world, c, true));
+    assert!(world.pictures.activity.is_empty());
+    assert!(crate::world::set_object_active(&mut world, c, false));
+    assert!(crate::world::set_object_active(&mut world, c, true));
+    assert_eq!(world.pictures.activity, [(c, false), (c, true)]);
+}
