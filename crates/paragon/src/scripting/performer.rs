@@ -2089,7 +2089,8 @@ pub(super) fn fetch_clips(
 ) {
     // A creature partner of an interaction is made to play its clip of the other side by the actor's step
     // (`InteractWithObject` 0x007A6EA0), whether or not it has a command of its own: its rows are made ready as the actor's are.
-    let owed = paragon_core::interact::partner_rows(&world.0, &InstallData::new(&install.0, None));
+    let rows = InstallData::new(&install.0, None);
+    let owed = paragon_core::interact::partner_rows(&world.0, &rows); // 0x007A7206
     let mut turn = creatures.iter_many_mut(&pass.entities);
     while let Some(item) = turn.fetch_next() {
         // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
