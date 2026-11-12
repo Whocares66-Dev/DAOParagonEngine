@@ -7215,6 +7215,7 @@ gog,decision,note
 0x0064c3c0,not-needed,GroupHostility::~GroupHostility: Constructor/destructor of an engine structure.
 0x0064c3f0,not-needed,ScreenFade::ScreenFade: Constructor/destructor of an engine structure.
 0x0064c540,not-needed,ScreenFade::Release: Constructor/destructor of an engine structure.
+0x0064c5a0,left,"FadeEffects::SetColorFade: left: the colour fade value (+0x1C) is written only by the constructors (0) and by this function, whose one caller (GameModeExplore::Update) runs it only while the value is above 0, so it is always 0 in the shipped game; the core keeps the explore mode's fade-out as the exe has it and the host draws nothing."
 0x0064c5ca,left,"FadeEffects::SetColorFade: left: its only caller in the exe is GameModeExplore::Update 0x00712F90, which calls it only while the value is already above 0 (to lower it, 0x0071318F..0x00713238), and nothing in the decompiled exe raises the value from 0, so the colour fade effect is never added to the list nor drawn in play; core keeps the value (ColorFade::set_color_fade) for that fade-out."
 0x0064ca30,replaced,GameModePregame::AcceptData: Keeps the data's popup and scene; Interface::pregame_scene and popups.
 0x0064ca70,not-needed,RefreshCreditEntriesMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -15399,4 +15400,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x0064c5a0,left,"FadeEffects::SetColorFade: left: the colour fade value (+0x1C) is written only by the constructors (0) and by this function, whose one caller (GameModeExplore::Update) runs it only while the value is above 0, so it is always 0 in the shipped game; the core keeps the explore mode's fade-out as the exe has it and the host draws nothing."

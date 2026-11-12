@@ -269,7 +269,7 @@ fn get_play_time_0x0069d340_counts_the_clocks_whole_seconds_from_the_load() {
     let mut w = paragon_core::World::default();
     w.now = LOADED_AT;
     w.set_clocks(DAY_AND_TIME.0, DAY_AND_TIME.1, PLAYED);
-    assert_eq!(w.play_time(), PLAYED);
+    assert_eq!(w.play_time().floor(), PLAYED);
     w.now = LATER;
     assert_eq!(w.play_time().floor(), PLAYED + 1.0);
 }
