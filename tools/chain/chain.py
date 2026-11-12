@@ -1565,6 +1565,19 @@ def cmd_sweep(a):
         "with --budget")
 
 
+def record_read_failed(failed):
+    """Keep the functions this read could not reconcile, so `release --fn` knows a reading was tried (pipeline.READ_FAILED)."""
+    if not failed:
+        return
+    import pipeline
+    known = pipeline.read_failed()
+    known.update({x: time.time() for x in failed})
+    tmp = pipeline.READ_FAILED + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(known, f)
+    os.replace(tmp, pipeline.READ_FAILED)
+
+
 def cmd_read(a):
     """The one step a porter takes to read what its port cites: two Sonnet readings of each given function through the
     driver, past the cost checkpoint, into the shared cache (the sweep, the run and the checkpoint review in one). At most
@@ -1592,6 +1605,7 @@ def cmd_read(a):
         ra.run, ra.workers, ra.past_checkpoint = run, min(ra.workers, len(todo)), True  # no budget: the cap bounds the spend
         cmd_run(ra)
     failed = [x for x in todo if not extras.reconciled(extras.reading_at(CACHE, x))]
+    record_read_failed(failed)
     if failed:
         print("read: no reconciled reading for %s (see the run's status above)" % " ".join(failed))
         print("  or hand each back, with the reason it cannot be ported without a reading:")

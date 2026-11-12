@@ -22,7 +22,12 @@ import portfiles
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.environ.get("PARAGON_REPO") or os.path.dirname(os.path.dirname(HERE))
 CLAIMS = os.environ.get("CHAIN_CLAIMS", r"C:\project\scratch-tools\sweep-claims.md")
-FACTS = os.path.join(os.environ.get("CHAIN_CACHE") or os.path.join(os.environ.get("LOCALAPPDATA", ""), "paragon-chain"), "facts")
+CACHE = os.environ.get("CHAIN_CACHE") or os.path.join(os.environ.get("LOCALAPPDATA", ""), "paragon-chain")
+FACTS = os.path.join(CACHE, "facts")
+# The functions a `chain.py read` tried and could not reconcile, with when: the one state in which "it needs a reading"
+# is true once the porter has tried.
+READ_FAILED = os.path.join(CACHE, "read_failed.json")
+ADDRESS = re.compile(r"0x[0-9A-Fa-f]{6,8}")
 
 
 def git(*a):
@@ -473,6 +478,39 @@ def cmd_release(a):
     print("%s: released %d functions" % (a.tag, len(gone)))
 
 
+def read_failed():
+    """The functions a `chain.py read` could not reconcile (READ_FAILED), by address."""
+    try:
+        with open(READ_FAILED, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def unread_refusal(reason, fn, tag):
+    """Why a hand-back is refused, or None. A function is handed back only when what it rests on cannot be read: the
+    reason names those functions by address, and each has no decompile in facts\\ or a `chain.py read` of it already
+    failed. A named function with a reconciled reading is ported from it; one never tried is read first. (Porters handed
+    back whole batches as "the callee is unread" while every decompile was stored and the read was one command.)"""
+    import extras
+    named = sorted({hexa(int(x, 16)) for x in ADDRESS.findall(reason)} - {fn})
+    if not named:
+        return ("release --fn: the reason names no function. Name the unread functions this one rests on by address; a "
+                "function that rests on nothing unread is ported, or left with a row in dev/ledger_notes.csv naming the "
+                "exe fact that no player can meet it")
+    failed = read_failed()
+    settled = [x for x in named if extras.reconciled(extras.reading_at(CACHE, x))]
+    untried = [x for x in named if x not in settled and x not in failed
+               and os.path.isfile(os.path.join(FACTS, x + ".json"))]
+    if settled:
+        return "release --fn: %s already have a reconciled reading: port from it (%s)" % (
+            " ".join(settled), os.path.join(CACHE, "exe"))
+    if untried:
+        return ("release --fn: %s have stored decompiles and no reading tried. Read them first, then port:\n"
+                "    python tools/chain/chain.py read %s --tag %s" % (" ".join(untried), " ".join(untried[:5]), tag))
+    return None
+
+
 def release_fn(a):
     """One function of the tag's takings handed back without failing the batch: it stays in the queue, taken by no one,
     marked needs-reading with the reason, until a reading is stored for it (`take` frees it then; `open` lists it)."""
@@ -480,6 +518,9 @@ def release_fn(a):
     if not a.reason or not a.reason.strip():
         sys.exit("release --fn needs --reason \"<why>\"")
     fn = hexa(int(a.fn, 16))
+    refused = unread_refusal(a.reason, fn, a.tag)
+    if refused:
+        sys.exit(refused)
     with Lock():
         q = queue_load()
         t = q.get(fn)

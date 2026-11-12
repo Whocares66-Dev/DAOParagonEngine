@@ -15,6 +15,8 @@ sys.path.insert(0, HERE)
 import pipeline  # noqa: E402
 
 FN, OTHER = "0x00500000", "0x00600000"
+CALLEE = "0x00800000"  # what FN rests on; its read was tried and failed in setUp
+WHY = "rests on %s, whose reading failed" % CALLEE
 
 
 class Release(unittest.TestCase):
@@ -26,14 +28,26 @@ class Release(unittest.TestCase):
         self.queue = os.path.join(self.tmp.name, "queue.json")
         self.run = os.path.join(self.tmp.name, "run-1")
         os.makedirs(self.run)
+        os.makedirs(os.path.join(self.cache, "facts"))
         for p in (mock.patch.object(pipeline, "QUEUE", self.queue),
                   mock.patch.dict(os.environ, {"CHAIN_CACHE": self.cache}),
+                  mock.patch.object(pipeline, "CACHE", self.cache),
+                  mock.patch.object(pipeline, "FACTS", os.path.join(self.cache, "facts")),
+                  mock.patch.object(pipeline, "READ_FAILED", os.path.join(self.cache, "read_failed.json")),
                   mock.patch.object(pipeline, "unmerged", lambda tag: 0)):
             p.start()
             self.addCleanup(p.stop)
         pipeline.queue_save({FN: {"tag": "a", "run": "run-1", "at": 1}, OTHER: {"tag": "a", "run": "run-1", "at": 1}})
+        self.stored(CALLEE)
+        with open(pipeline.READ_FAILED, "w", encoding="utf-8") as f:
+            json.dump({CALLEE: 1}, f)
 
-    def release(self, tag="a", fn=FN, reason="why not", force=False):
+    def stored(self, addr):
+        """A decompile in facts\\ for addr, as every function of the exe has."""
+        with open(os.path.join(self.cache, "facts", addr + ".json"), "w", encoding="utf-8") as f:
+            json.dump({"value": {}}, f)
+
+    def release(self, tag="a", fn=FN, reason=WHY, force=False):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             pipeline.cmd_release(argparse.Namespace(tag=tag, force=force, fn=fn, reason=reason))
@@ -44,7 +58,7 @@ class Release(unittest.TestCase):
         q = pipeline.queue_load()
         self.assertEqual(q[OTHER]["tag"], "a")  # the rest of the takings stay
         self.assertIsNone(q[FN]["tag"])
-        self.assertEqual(q[FN]["needs_reading"], "why not")
+        self.assertEqual(q[FN]["needs_reading"], WHY)
         self.assertEqual(list(pipeline.needs_reading("run-1")), [FN])
         self.assertEqual(pipeline.needs_reading("run-2"), {})
 
@@ -55,6 +69,32 @@ class Release(unittest.TestCase):
             self.release(tag="b")
         with self.assertRaises(SystemExit):
             self.release(fn="0x00700000")
+
+    def test_release_fn_refuses_a_reason_that_names_no_function(self):
+        with self.assertRaises(SystemExit) as e:
+            self.release(reason="the callee is unread")
+        self.assertIn("names no function", str(e.exception))
+        self.assertEqual(pipeline.queue_load()[FN]["tag"], "a")
+
+    def test_release_fn_refuses_a_callee_never_tried_and_names_the_read(self):
+        untried = "0x00900000"
+        self.stored(untried)
+        with self.assertRaises(SystemExit) as e:
+            self.release(reason="needs %s read" % untried)
+        self.assertIn("chain.py read %s --tag a" % untried, str(e.exception))
+
+    def test_release_fn_refuses_a_callee_already_read(self):
+        read = "0x00a00000"
+        self.stored(read)
+        with open(os.path.join(self.cache, "exe", read + ".json"), "w", encoding="utf-8") as f:
+            json.dump({"readings": 2}, f)
+        with self.assertRaises(SystemExit) as e:
+            self.release(reason="needs %s" % read)
+        self.assertIn("already have a reconciled reading", str(e.exception))
+
+    def test_release_fn_takes_a_callee_with_no_stored_decompile(self):
+        self.release(reason="rests on 0x00b00000, which facts has not")
+        self.assertIsNone(pipeline.queue_load()[FN]["tag"])
 
     def test_plain_release_still_gives_back_all_of_the_tags_takings(self):
         out = self.release(fn=None, reason=None)
@@ -68,7 +108,7 @@ class Release(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 pipeline.cmd_open(argparse.Namespace(run=self.run))
         self.assertIn("needs reading", out.getvalue())
-        self.assertIn("%s: why not" % FN, out.getvalue())
+        self.assertIn("%s: %s" % (FN, WHY), out.getvalue())
 
     def take(self, count=5):
         a = argparse.Namespace(run=self.run, count=count, tag="b", subsystem=None)
