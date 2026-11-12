@@ -41,7 +41,7 @@ pub use stamps::CreatureStamp;
 const HALF: f32 = 0.5;
 /// What NearestFree adds to the distance before it counts a row's points (the double at 0x00B1B7D8, 0x0073E90A), so a
 /// distance a hair under a whole number of steps still counts it.
-const ROW_WIDENING: f32 = 0.01;
+const DISTANCE_SLACK: f32 = 0.01;
 
 const ESTIMATE_WEIGHT: f32 = 1.2;
 
@@ -610,11 +610,6 @@ impl WalkGrid {
         (a.z - b.z).abs() <= HEIGHTS && scene.is_none_or(|g| g.walk_line(a, b, m.stamp_radius(), self.clearance))
     }
 
-    /// NearestFree's step, half a cell: `GetGridCellSize` times the double 0.5 at 0x00AE70F8 (0x0073E851).
-    pub fn step(&self) -> f32 {
-        self.cell * HALF
-    }
-
     /// The engine's NearestFree (0x0073E7F0, DAOLib dev/PATHFINDING.md): the first probe is one step (half a cell) along
     /// `dir` (flattened, a unit); then for d = step, 2 step, ... while d <= `reach` (d a float sum), n = trunc((d + 0.01) /
     /// step) (0xB1B7D8) and k from -n to +n the point `at + dir d + k (dir.y, -dir.x)`, k in METRES (0x0073E961 to
@@ -640,7 +635,7 @@ impl WalkGrid {
         // squared length 1e-6 or less is (1, 0, 0), so a zero direction still probes and scans along +x.
         let [x, y, _] = paragon_core::angle::normalized([dir.x, dir.y, 0.0]);
         let dir = Vec2::new(x, y);
-        let step = self.step();
+        let step = self.cell * HALF;
         let first = at + dir * step;
         if self.is_free(first, m.stamp_radius()) && ray(first) {
             return Some(first); // 0x0073E8B1
@@ -653,7 +648,7 @@ impl WalkGrid {
         let across = Vec2::new(dir.y, -dir.x);
         let mut d = step;
         while d <= reach {
-            let n = ((d + ROW_WIDENING) / step) as i32;
+            let n = ((d + DISTANCE_SLACK) / step) as i32;
             for k in -n..=n {
                 let p = at + dir * d + across * k as f32;
                 if self.is_free(p, m.stamp_radius()) && ray(p) {
@@ -2823,7 +2818,7 @@ pub(crate) mod tests {
         let mut g = make(vec![BLOCKED; (SIDE * SIDE) as usize], SIDE);
         g.set_kind(FREE, FREE, 0);
         let probe = g.centre(FREE, FREE).truncate();
-        let at = probe - Vec2::X * g.step();
+        let at = probe - Vec2::X * (g.cell * HALF);
         let found = g
             .nearest_free(at, Vec2::ZERO, REACH, Mover::default())
             .expect("the probe");
