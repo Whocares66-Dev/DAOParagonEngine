@@ -92,8 +92,8 @@ impl ActionKeys {
     /// each taken from whatever action the keymap gave it to (the actions are registered by then, `s_actionsRegistered`).
     fn set_perform_action_keys(&mut self) {
         let button = InputWord::mouse(mouse::RIGHT);
-        self.set_key(Action::PerformPrimaryAction, 0, button);
-        self.set_key(Action::PerformSecondaryAction, 0, button.with(Modifiers::SHIFT));
+        self.set_key(Action::PerformPrimaryAction, 0, button); // SetKey's CALL at 0x006E304D
+        self.set_key(Action::PerformSecondaryAction, 0, button.with(Modifiers::SHIFT)); // the second CALL, 0x006E30A8
     }
 
     /// The action's key in a slot (0 the primary, 1 the secondary).
@@ -834,7 +834,8 @@ ToggleMap_0=
         assert_eq!(keymap_label("NoSuchAction_0"), None);
     }
 
-    /// `Input::SetPerformActionKeys` 0x006E2FD0: the two perform actions' keys are taken from any other action.
+    /// `Input::SetPerformActionKeys` 0x006E2FD0: the two perform actions' keys are taken from any other action
+    /// (the binds at 0x006E304D and 0x006E30A8).
     #[test]
     fn set_perform_action_keys_takes_the_mouse_keys() {
         let mut keys = ActionKeys::default();
