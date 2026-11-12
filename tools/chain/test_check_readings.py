@@ -291,17 +291,6 @@ class Unsettled(unittest.TestCase):
         self.assertIn("0x00500000 F: not reconciled (failed): no spec", out.getvalue())
         self.assertIn("0x00600000 G: not reconciled (done): no spec", out.getvalue())
 
-    def test_porter_refuses_the_same_nodes(self):
-        hb = os.path.join(self.tmp.name, "hb.json")
-        with open(hb, "w") as f:
-            json.dump({"functions": [{"address": "0x00500000", "verdict": "equivalent", "branches": [], "fields": []}]}, f)
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as e:
-            chain.cmd_porter(argparse.Namespace(run=self.run_dir, handback=hb, patch=None))
-        self.assertNotEqual(e.exception.code, 0)
-        self.assertIn("0x00500000 F: not reconciled (failed): no spec", out.getvalue())
-
-
 
 class IsCall(unittest.TestCase):
     """A reference is a call only when the fn is called; a system registered by value calls nothing."""

@@ -50,6 +50,9 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     inferences_added "$base"
     cargo fmt --all -- --check > "$log/fmt.log" 2>&1; say "fmt" $?
     pin_pushed; say "DAOLib pin $(tr -d '[:space:]' < native/daolib.rev | cut -c1-8) on DAOLib's pushed master" $?
+    # A pin bump is the keeper's own commit, alone, in the urgent lane (two batches' bumps conflicted on 2026-11-12).
+    ! grep -q '^diff --git a/native/daolib.rev' "$log/patch.diff" || [ "$GATE_URGENT" = 1 ]
+    say "no DAOLib pin change outside an urgent line" $?
     python "$CHAIN/removed_citations.py" "$log/patch.diff" > "$log/removed.log" 2>&1
     rc=$?; say "no citation removed" $rc
     [ $rc = 0 ] || head -8 "$log/removed.log"
@@ -263,8 +266,6 @@ check)
     FIX=1 checks "$B" "$TEMP/gate-check-$(basename "$3")"  # a porter's own tree: fix what is mechanical
     git reset -q
     [ $fail = 0 ] && result="ALL PASS" || result="SOME FAILED"
-    # The record for whoever reads the READY: the citations an earlier check saw and this one does not. It never fails.
-    python "$CHAIN/gate_record.py" "$TEMP/gate-check-$(basename "$3")/patch.diff" . "$(git rev-parse HEAD)" "$result" > /dev/null 2>&1 && echo "record: $(pwd)/.gate-ready"
     echo "$result"
     exit $fail ;;
 once)
@@ -298,28 +299,46 @@ train)
     }
     # Nothing rewrites the queue (the overseer: a line appended while the runner rewrote it was lost): it is the record
     # of every batch queued, in order, and $GATE_QUEUE.done counts the lines gated. The pending lines are the rest.
-    done_file="$GATE_QUEUE.done"
+    done_file="$GATE_QUEUE.done"  # the lines gated from the top; lines gated out of order (a lane) are in .done-lines
     gated() { cat "$done_file" 2>/dev/null || echo 0; }
-    pending() { touch "$GATE_QUEUE"; tail -n +$(( $(gated) + 1 )) "$GATE_QUEUE"; }  # one batch a line, no blank lines
+    pending() { touch "$GATE_QUEUE" "$done_file-lines"; awk -v g="$(gated)" -v dl="$(tr '
+' ' ' < "$done_file-lines")" 'BEGIN {n = split(dl, a, " "); for (i = 1; i <= n; i++) d[a[i]]} NR > g && !(NR in d) {print NR, $0}' "$GATE_QUEUE"; }
+    mark() {  # <file of tried rows>: their lines gated; the top count moves past every gated line
+        cut -d' ' -f1 "$1" >> "$done_file-lines"
+        local g; g=$(gated)
+        while grep -qx "$((g + 1))" "$done_file-lines"; do g=$((g + 1)); done
+        echo "$g" > "$done_file.tmp" && mv "$done_file.tmp" "$done_file"  # only the runner writes it
+    }
     while [ -n "$(pending)" ]; do
         pending > "$logs/train.txt"
-        k=$(wc -l < "$logs/train.txt")
+        python "$CHAIN/train_pick.py" lane "$logs/train.txt" > "$logs/try.txt"
+        blamed=""
         while :; do
-            head -n "$k" "$logs/train.txt" > "$logs/try.txt"
-            names=$(cut -d' ' -f1 "$logs/try.txt" | tr '\n' ' ')
+            k=$(wc -l < "$logs/try.txt")
+            names=$(cut -d' ' -f2 "$logs/try.txt" | tr '\n' ' ')
             log="$logs/train-$(date +%H%M%S).log"
-            fresh_once "$log" $(cut -d' ' -f2- "$logs/try.txt" | tr '\n' ' ')
+            case "$names" in urgent-*) export GATE_URGENT=1 ;; *) unset GATE_URGENT ;; esac
+            fresh_once "$log" $(cut -d' ' -f3- "$logs/try.txt" | tr '\n' ' ')
             res=$(grep -a -E -o 'NOT PUSHED|PUSH FAILED|NOTHING TO GATE|PUSHED' "$log" | tail -1)
             echo "train [$names]: ${res:-no result} $(grep -a -o 'SKIPPED [0-9a-f]*' "$log" | tr '\n' ' ')($log)"
             # No result at all is the gate itself failing (a script or machine fault), not a batch: stop, drop nothing.
             [ -n "$res" ] || { echo "the gate gave no result: train stopped, queue kept"; exit 1; }
             if [ "$res" = PUSHED ] || [ "$res" = "NOTHING TO GATE" ] || [ "$k" = 1 ]; then
                 [ "$k" = 1 ] && [ "$res" != PUSHED ] && echo "  failing batch: $names(taken off the queue)"
+                mark "$logs/try.txt"
                 break
             fi
-            k=$(( (k + 1) / 2 ))
+            # The batch whose files the errors name is dropped and the rest gated once; else the first half is tried.
+            if [ -z "$blamed" ] && python "$CHAIN/train_pick.py" blame "$log" "$logs/try.txt" > "$logs/blamed.txt" && [ -s "$logs/blamed.txt" ]; then
+                blamed=1
+                echo "  failing batch: $(cut -d' ' -f2 "$logs/blamed.txt") (its files are in the errors; taken off the queue)"
+                mark "$logs/blamed.txt"
+                grep -v -x -F -f "$logs/blamed.txt" "$logs/try.txt" > "$logs/rest.txt"; mv "$logs/rest.txt" "$logs/try.txt"
+                continue
+            fi
+            blamed=1
+            head -n $(( (k + 1) / 2 )) "$logs/try.txt" > "$logs/half.txt"; mv "$logs/half.txt" "$logs/try.txt"
         done
-        echo $(( $(gated) + k )) > "$done_file.tmp" && mv "$done_file.tmp" "$done_file"  # only the runner writes it
     done
     echo "queue empty" ;;
 *)

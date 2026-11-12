@@ -7757,6 +7757,7 @@ gog,decision,note
 0x00698420,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 0x00698460,not-needed,`CCObject::ListPopFront<uint>`: std::list pop: container plumbing.
 0x006984f0,not-needed,"CCObject::GetProjectileQueue: not-needed by the sweep-game comparison (no Paragon counterpart a player, script or save meets): Lazy getter."
+0x00698ba4,left,"CCObject::EventHandler: the null-data cases 2 to 5 (0x00698BA4) are reached only by a plain record of those types, which only a save brings back here, and CAIEvent::ReadFromSave (0x0079C0C0, its switch at 0x0079C0F0) keeps a plain record only for types 6, 7, 0xB, 0xC, 0xD, 0x10 and 0x1B (SAVED_PLAIN_EVENTS) and deletes any other on load, so none of them falls due."
 0x00698e50,left,"CCObject::SetSceneControlled: #1 (an inactive object is off the band pass's list) is ported in the pass's gather; #2 (the scene-controlled flag set as the model loads) is left: a creature without a model yet is at distance 1000 in both, and the frames between spawn and model load are the only difference."
 0x00699560,replaced,"ECBase::ECDynArray<unk_ptr>::DeleteAll: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00699f20,not-needed,SEffectsHolder::CallAttributeVfunction15 is a tail jump into the attribute table's slot; no data of its own
@@ -15444,4 +15445,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00698ba4,left,"CCObject::EventHandler: the null-data cases 2 to 5 (0x00698BA4) are reached only by a plain record of those types, which only a save brings back here, and CAIEvent::ReadFromSave (0x0079C0C0, its switch at 0x0079C0F0) keeps a plain record only for types 6, 7, 0xB, 0xC, 0xD, 0x10 and 0x1B (SAVED_PLAIN_EVENTS) and deletes any other on load, so none of them falls due."

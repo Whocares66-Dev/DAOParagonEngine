@@ -97,15 +97,6 @@ class Release(unittest.TestCase):
             self.release(reason="a live detail change, #386")
         self.assertEqual(pipeline.queue_load()[FN]["tag"], "a")
 
-    def test_take_keeps_a_function_handed_to_an_issue(self):
-        # An entry handed to an issue before release stopped taking issue numbers stays held for the keeper.
-        q = pipeline.queue_load()
-        q[FN] = {"tag": None, "run": "run-1", "at": 1, "needs_reading": "a live detail change, #386", "from": "a"}
-        pipeline.queue_save(q)
-        with open(os.path.join(self.cache, "exe", FN + ".json"), "w", encoding="utf-8") as f:
-            json.dump({"readings": 2}, f)
-        self.assertNotIn(FN, self.take())
-        self.assertIsNone(pipeline.queue_load()[FN]["tag"])
 
     def test_release_fn_takes_a_callee_with_no_stored_decompile(self):
         self.release(reason="rests on 0x00b00000, which facts has not")

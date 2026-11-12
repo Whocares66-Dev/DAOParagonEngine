@@ -1,0 +1,42 @@
+"""train_pick.py: the lane and the blame (no git: files are given). Run: python -m unittest discover tools/chain"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import train_pick  # noqa: E402
+
+FILES = {"c1": ["crates/core/src/world.rs"], "c2": ["tools/chain/pipeline.py"], "c3": ["crates/paragon/src/ui/hud.rs"],
+         "c4": ["native/daolib.rev"]}
+files = FILES.get
+
+
+class Lane(unittest.TestCase):
+    def test_a_tool_only_line_goes_first_and_alone(self):
+        rows = [["1", "port-a", "c1"], ["2", "tool-fix", "c2"], ["3", "port-b", "c3"]]
+        self.assertEqual(train_pick.lane(rows, files), [["2", "tool-fix", "c2"]])
+
+    def test_an_urgent_line_goes_first_and_alone(self):
+        rows = [["1", "port-a", "c1"], ["2", "urgent-pin", "c4"]]
+        self.assertEqual(train_pick.lane(rows, files), [["2", "urgent-pin", "c4"]])
+
+    def test_code_lines_go_together(self):
+        rows = [["1", "port-a", "c1"], ["2", "port-b", "c3"]]
+        self.assertEqual(train_pick.lane(rows, files), rows)
+
+
+class Blame(unittest.TestCase):
+    rows = [["1", "port-a", "c1"], ["2", "port-b", "c3"]]
+
+    def test_names_the_one_batch_whose_file_the_errors_name(self):
+        log = "error[E0061]: ...\n --> crates\\paragon\\src\\ui\\hud.rs:12:5\n"
+        self.assertEqual(train_pick.blame(log, self.rows, files), ["2", "port-b", "c3"])
+
+    def test_names_none_when_no_batch_or_several_match(self):
+        self.assertIsNone(train_pick.blame("FAIL tools tests\n", self.rows, files))
+        both = "crates/core/src/world.rs:1\ncrates/paragon/src/ui/hud.rs:2\n"
+        self.assertIsNone(train_pick.blame(both, self.rows, files))
+
+
+if __name__ == "__main__":
+    unittest.main()

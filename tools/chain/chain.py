@@ -877,52 +877,6 @@ def recheck(addr, facts, ex, info, opts):
     return {"answer": answer, "errors": errors, "cost": cost, "attempts": attempt + 1, "exe_stale": stale}
 
 
-def cmd_migrate(a):
-    """Every answer read so far into the two halves: the per-commit answers caches (exe half by address, the most readers
-    winning; comparison with the file hashes at the commit it was read at, from git), so nothing read is paid again."""
-    if a.run:
-        state = load(a.run)
-        n = 0
-        for k, v in sorted(state["nodes"].items()):
-            rs = [r for r in v.get("readings") or [] if r]
-            if v["status"] == "done" and v.get("answer") and len(rs) >= 2:
-                put_exe(k, v["answer"], len(rs), v.get("targets") or {}, v.get("unresolved") or [], v.get("double_read") or [],
-                        "migrated from run " + os.path.basename(a.run.rstrip("\\/")))
-                facts = _cached("facts", k) or {}
-                put_cmp(k, state["snapshot"], v["answer"], candidates(state["snapshot"], k, facts.get("name") or v.get("name")),
-                        "migrated from run " + os.path.basename(a.run.rstrip("\\/")))
-                n += 1
-        return print("migrated %d settled answers of %s" % (n, a.run))
-    root = os.path.join(CACHE, "answers")
-    n_exe = n_cmp = 0
-    for d in sorted(os.listdir(root), key=lambda d: os.path.getmtime(os.path.join(root, d))):
-        commit, dl = d.split("-", 1)
-        for fn in sorted(os.listdir(os.path.join(root, d))):
-            if not fn.endswith(".json"):
-                continue
-            addr = fn[:-5]
-            hit = json.load(open(os.path.join(root, d, fn), encoding="utf-8"))
-            ans = hit["answer"]
-            put_exe(addr, ans, hit["readings"], hit.get("targets") or {}, hit.get("unresolved") or [], hit.get("double_read") or [],
-                    "migrated from answers/" + d)
-            n_exe += 1
-            files = {}
-            for path in rests_on(ans, []):
-                repo, rel, ref = (DAOLIB, path[len("daolib/"):], dl) if path.startswith("daolib/") else (REPO, path, commit)
-                try:
-                    blob = subprocess.run(["git", "-C", repo, "show", "%s:%s" % (ref, rel)], check=True, capture_output=True).stdout
-                    files[path] = hashlib.sha1(blob).hexdigest()
-                except (subprocess.CalledProcessError, OSError):
-                    files[path] = None
-            p = half_path("cmp", addr)
-            recs = json.load(open(p, encoding="utf-8")) if os.path.isfile(p) else []
-            if not any(r["files"] == files for r in recs):
-                recs.append({"files": files, "cmp": {k: ans.get(k) for k in CMP_KEYS}, "source": "migrated from answers/" + d})
-                write_json(p, recs[-20:])
-                n_cmp += 1
-    print("migrated: %d exe readings stored (most readers kept), %d comparisons" % (n_exe, n_cmp))
-
-
 def reading(addr, facts, info, opts, start_text=""):
     """One reader: asked, checked and sent back until the answer is complete or the retries are spent."""
     dumped, retry_text, answer, errors, derived, cost = set(), start_text, None, [], None, 0.0
@@ -2322,87 +2276,6 @@ def cmd_ledger(a):
     print(path, n, "functions")
 
 
-def cmd_porter(a):
-    """The porter's hand-back against the run. Its JSON: {"functions": [{"address", "verdict", "branches", "fields"}],
-    "disputes": [{"address", "site", "saw"}]}, branches and fields in the schema's forms. Each function the port changes
-    (verdict different or missing; with --patch, every such function an added line cites must be there) is reconciled
-    whole against the settled reading, as two readers are: agreement means the port rests on a reading seen three times,
-    a disagreement stops the port. A dispute drops its node to failed, so `run --third` reads it again and the paths
-    above it are blocked until it is settled."""
-    state = load(a.run)
-    nodes = state["nodes"]
-    with open(a.handback, encoding="utf-8") as f:
-        hb = json.load(f)
-    src = line_source(state["snapshot"])
-    given = {hexaddr(x["address"]): x for x in hb.get("functions") or []}
-    changed = {k for k, v in nodes.items() if v["status"] == "done" and (v.get("answer") or {}).get("verdict") in ("different", "missing")}
-    bad = 0
-    if a.patch:
-        added = "\n".join(line[1:] for line in open(a.patch, encoding="utf-8", errors="replace").read().splitlines()
-                          if line.startswith("+") and not line.startswith("+++"))
-        cited = {k for k in changed if re.search(r"0x0*%x\b" % int(k, 16), added, re.I)}
-        for k in sorted(cited - set(given)):
-            print("MISSING %s %s: the port changes it (an added line cites it) and the hand-back has no reading of it"
-                  % (k, nodes[k].get("name")))
-            bad += 1
-    for k, x in sorted(given.items()):
-        v = nodes.get(k)
-        if not v:
-            print("NOT-SETTLED %s: the run has no settled reading of it (%s)" % (k, v and v["status"]))
-            bad += 1
-            continue
-        if refuse_unsettled(k, v, None, "no spec"):
-            bad += 1
-            continue
-        facts = _cached("facts", k)
-        settled = v["answer"]
-        mine = copy.deepcopy(settled)
-        for field in ("verdict", "branches", "fields"):
-            if field in x:
-                mine[field] = x[field]
-        if "branches" not in x or "fields" not in x:
-            print("INCOMPLETE %s %s: a changed function's reading is reconciled whole (branches and fields)" % (k, v.get("name")))
-            bad += 1
-            continue
-        texts = {hexaddr(b["address"]): (b.get("condition"), b.get("effect")) for b in settled.get("branches") or []}
-        copied = [b for b in x["branches"] if is_addr(b.get("address", "")) and texts.get(hexaddr(b["address"])) == (
-            b.get("condition"), b.get("effect"))]
-        if x["branches"] and len(copied) * 2 > len(x["branches"]):
-            bad += 1
-            print("COPIED %s %s: %d of %d branches are the settled reading's words; the porter's reading must be its own"
-                  % (k, v.get("name"), len(copied), len(x["branches"])))
-            continue
-        dis = compare_readings((settled, {"targets": {}}), (mine, {"targets": {}}), facts, src)[0]
-        if dis:
-            bad += 1
-            print("DISAGREES %s %s: the port stops until the porter or the settled reading is shown wrong" % (k, v.get("name")))
-            for d in dis:
-                print("    %s: settled %s / porter %s" % tuple(d))
-        else:
-            print("AGREES %s %s: read three times" % (k, v.get("name")))
-    with LOCK:
-        state = load(a.run) if hb.get("disputes") else {"nodes": {}}
-        for d in hb.get("disputes") or []:
-            k = hexaddr(d["address"])
-            n = state["nodes"].get(k)
-            if not n:
-                print("DISPUTE %s: not in the run" % k)
-                bad += 1
-                continue
-            n["status"] = "failed"
-            n["person_only"] = False
-            n["error"] = ["disputed by the porter at %s: %s" % (d.get("site"), d.get("saw"))]
-            n["reconcile_now"] = [["porter dispute at %s" % d.get("site"), "settled reading", d.get("saw")]]
-            n["disputes"] = n.get("disputes", []) + [d]
-            print("DISPUTE %s %s at %s: the node is failed; run --third reads it again; the paths above wait" % (
-                k, n.get("name"), d.get("site")))
-            bad += 1
-        if hb.get("disputes"):
-            save(a.run, state)
-    print("porter check: %s" % ("FAILS (%d)" % bad if bad else "passes"))
-    sys.exit(1 if bad else 0)
-
-
 def test_bodies(text):
     """The text of every #[test] function in a Rust file: the doc comment and attributes just above it, and its body
     to the closing brace. Citations elsewhere (a module comment, a list of what is untested) are not tests."""
@@ -2688,16 +2561,11 @@ def main():
     se.add_argument("--class", dest="klass", default="", help="the driver gap it shows, e.g. 'flag setter not adjacent'")
     ru = sp.add_parser("runs")
     ru.add_argument("--out", help="default tools/chain/RUNS.md")
-    sp.add_parser("migrate").add_argument("--run", help="a run folder: its settled answers, else every per-commit cache")
     pf = sp.add_parser("prefetch")
     pf.add_argument("--rank", type=int, default=1, help="0: rule subsystems only; 1: and the engine's (default)")
     pf.add_argument("--limit", type=int)
     pf.add_argument("--share", type=float, default=1.0, help="sleep this many times each fetch's own time after it (1: half the server)")
     pf.add_argument("--backoff", type=float, default=30.0, help="seconds to wait when a fetch is 3x slower than the median")
-    po = sp.add_parser("porter")
-    po.add_argument("run")
-    po.add_argument("handback", help="the porter's JSON: functions (address, verdict, branches, fields) and disputes")
-    po.add_argument("--patch", help="the port's patch: every changed function an added line cites must be read")
     u = sp.add_parser("usage")
     u.add_argument("--hours", type=float, default=24)
     u.add_argument("--top", type=int, default=10)
@@ -2715,7 +2583,7 @@ def main():
     if a.cmd in piped:
         return piped[a.cmd](a)
     {"new": cmd_new, "run": cmd_run, "rerun": cmd_rerun, "status": cmd_status, "report": cmd_report, "spec": cmd_spec,
-     "fields": cmd_fields, "reconcile": cmd_reconcile, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit, "usage": cmd_usage, "porter": cmd_porter, "prefetch": cmd_prefetch, "migrate": cmd_migrate,
+     "fields": cmd_fields, "reconcile": cmd_reconcile, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit, "usage": cmd_usage, "prefetch": cmd_prefetch,
      "plan": lambda a: extras.cmd_plan(sys.modules[__name__], a), "readings-stats": lambda a: extras.cmd_readings_stats(sys.modules[__name__], a),
      "sweep": cmd_sweep, "read": cmd_read, "settle": cmd_settle, "uncited": lambda a: extras.cmd_uncited(sys.modules[__name__], a), "runs": lambda a: extras.cmd_runs(sys.modules[__name__], a)}[a.cmd](a)
 

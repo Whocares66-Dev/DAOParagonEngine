@@ -1,0 +1,53 @@
+"""What the gate runner gates next, and which batch a failed train's errors name (gate.sh train).
+
+  train_pick.py lane <pending>        the lines to gate now: a tool-only or urgent line alone, else all of them
+  train_pick.py blame <log> <tried>   the one line whose files the log's errors name, or nothing
+
+A pending file holds "<line number> <name> <commit>..." per line. A line is tool-only when every commit touches only
+tools/chain or .claude/skills: it needs no cargo build and cannot affect a code batch, so it goes first, alone (train
+102844: four proven port batches were rebuilt because one tool test failed). An `urgent-*` line (a master repair, a pin
+bump) goes first too. A failed train is put on the batch whose files the errors name; bisecting is for when no batch, or
+several, are named (2026-11-12: two trains bisected for 40 minutes each over one bad batch)."""
+import os
+import re
+import subprocess
+import sys
+
+TOOL_PATHS = ("tools/chain/", ".claude/skills/")
+ERROR_PATH = re.compile(r"(?:crates|native|tools|dev)[\\/][\w./\\-]+\.(?:rs|py|sh|cpp|h|csv|wesl)")
+
+
+def files_of(commit):
+    """The paths a commit touches, from the gate's worktree (empty when git doesn't know it)."""
+    r = subprocess.run(["git", "-C", os.environ.get("GATE_WORKTREE", "."), "show", "--name-only", "--format=", commit],
+                       capture_output=True, text=True)
+    return [p for p in r.stdout.split() if p] if r.returncode == 0 else []
+
+
+def lines(path):
+    return [ln.split() for ln in open(path, encoding="utf-8") if ln.strip()]
+
+
+def lane(rows, files=files_of):
+    """The rows to gate now: the first urgent or tool-only row alone, else every row."""
+    for row in rows:
+        paths = [p for c in row[2:] for p in files(c)]
+        if row[1].startswith("urgent-") or (paths and all(p.startswith(TOOL_PATHS) for p in paths)):
+            return [row]
+    return rows
+
+
+def blame(log_text, rows, files=files_of):
+    """The one row whose commits touch a file the errors name, or None when none or several do."""
+    named = {p.replace("\\", "/") for p in ERROR_PATH.findall(log_text)}
+    hit = [row for row in rows if named & {p for c in row[2:] for p in files(c)}]
+    return hit[0] if len(hit) == 1 else None
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "lane":
+        print("\n".join(" ".join(r) for r in lane(lines(sys.argv[2]))))
+    elif sys.argv[1] == "blame":
+        row = blame(open(sys.argv[2], encoding="utf-8", errors="replace").read(), lines(sys.argv[3]))
+        if row:
+            print(" ".join(row))
