@@ -62,7 +62,7 @@ pub fn try_start_effect_animation(
 /// unconditionally at 0x007A19FA for a non-null effect), an invalid one too, but one invalid as it is listed is not made the
 /// top (`JNZ` at 0x00A6492B: [`EffectData::top_skipped`], set by the listing, which this passes over).
 /// An effect made invalid later counts: it stays the top until the top is removed
-/// (`EffectList::RemoveEffect` 0x00A64840 scans again only then, [`remove_listed_at`], and that scan tests no validity), so the callers that need a valid top test it
+/// (`EffectList::RemoveEffect` 0x00A64840 scans again only then, [`remove_effect`], and that scan tests no validity), so the callers that need a valid top test it
 /// (`HasTopDeathEffect` 0x0079F4C0, `CCCreature::Update` 0x006BE70A).
 /// (`EffectsHolder::GetTopEffectAnimation` 0x0079F240 and `GetTopEffectAnimationPriority` 0x0079F270 read its +0x34 and
 /// `GetAnimationPriority`; the holder's slot 17 gives the list.)
@@ -84,7 +84,7 @@ fn top_animation_index(o: &crate::world::Object) -> Option<usize> {
 /// `EffectList::RemoveEffect` (0x00A64840): the effect at `index` taken off the list; when it was the top, the top is found
 /// again by `FindTopAnimationEffect` (0x00A64640), which passes over no invalid effect, so the ones the listing skipped count
 /// again.
-pub(crate) fn remove_listed_at(o: &mut crate::world::Object, index: usize) -> EffectData {
+pub(crate) fn remove_effect(o: &mut crate::world::Object, index: usize) -> EffectData {
     let was_top = top_animation_index(o) == Some(index);
     let removed = o.effects.remove(index);
     if was_top {
@@ -584,7 +584,7 @@ mod tests {
         o.effects[0].invalid = true;
         assert_eq!(top_animation_effect(o).map(|e| e.id), Some(LISTED));
         // Taking the top off scans again, over the skipped one too.
-        remove_listed_at(o, 0);
+        remove_effect(o, 0);
         assert_eq!(top_animation_effect(o).map(|e| e.id), Some(REFUSED));
     }
 

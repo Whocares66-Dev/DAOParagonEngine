@@ -194,7 +194,7 @@ pub struct EffectData {
     pub invalid: bool,
     /// The effect was invalid (+0x48 not 0) when `EffectList::AddEffect` (0x00A64900) listed it, so it did not become the list's
     /// top (`JNZ` at 0x00A6492B): [`animation::top_animation_effect`] passes over it until the top is found again
-    /// ([`animation::remove_listed_at`], `EffectList::RemoveEffect` 0x00A64840 of the top).
+    /// ([`animation::remove_effect`], `EffectList::RemoveEffect` 0x00A64840 of the top).
     pub top_skipped: bool,
     /// A visual effect's visual stopped while the effect stays listed and valid: +0x74's handle killed by the type-4
     /// remove handler (0x007A0150), which the death effect's apply runs on the innate ones through the walker's callback
@@ -487,7 +487,7 @@ fn age_listed(functions: &mut Functions<'_>, holder: u32) {
     let mut at = 0;
     while at < o.effects.len() {
         if o.effects[at].invalid || o.effects[at].duration_type == DURATION_INSTANT {
-            animation::remove_listed_at(o, at);
+            animation::remove_effect(o, at); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
         } else {
             at += 1;
         }

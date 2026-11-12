@@ -644,7 +644,7 @@ impl Functions<'_> {
         self.world.remove_native_numbers(holder, &e);
         if let Some(o) = self.world.get_mut(holder) {
             while let Some(at) = o.effects.iter().position(|x| x.id == id) {
-                super::animation::remove_listed_at(o, at);
+                super::animation::remove_effect(o, at); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
             }
         }
         crate::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30)
