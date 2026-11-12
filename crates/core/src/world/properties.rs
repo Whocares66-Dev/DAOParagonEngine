@@ -64,12 +64,27 @@ pub(crate) const PARTY_FIRST: i32 = 2000;
 const REGENERATE_EVERY: f32 = 3000.0;
 const REGENERATE_EVERY_IN_COMBAT: f32 = 2000.0;
 
-/// A property's kind, properties.gda's Type (the exe's four classes; no row is DERIVED).
+/// A property's kind, properties.gda's Type: the exe's four classes (`CreatureProperty::Create` 0x00796230 compares the upper-cased
+/// string with ATTRIBUTE, SIMPLE, DEPLETABLE and DERIVED; any other makes a simple one). No shipped row is DERIVED; its total is
+/// `CreaturePropertyDerived::GetTotal` 0x0079C970 over `DerivedFunctionality::Evaluate`, which is not read, so a derived property
+/// here is totalled as an attribute is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Attribute,
     Depletable,
     Simple,
+    Derived,
+}
+
+/// The type ids `GetCreaturePropertyType` answers, a class's vtable slot 0 (DAOLib dev/script_commands/stats.md: attribute 1,
+/// simple 2, depletable 3, derived 4: 0x0079B310, 0x004CCAE0, 0x004CE240, 0x00A11120).
+pub(crate) fn kind_id(kind: Kind) -> i32 {
+    match kind {
+        Kind::Attribute => 1,
+        Kind::Simple => 2,
+        Kind::Depletable => 3,
+        Kind::Derived => 4,
+    }
 }
 
 /// A row of properties.gda.
@@ -448,17 +463,11 @@ pub fn load_property_rows(f: &mut Functions<'_>) {
 /// A property's kind as GetCreaturePropertyType answers it (attribute 1, simple 2, depletable 3; 0 for a property the
 /// rows do not have, or before they are read), over the rows as read so far.
 pub fn property_kind(world: &World, property: i32) -> i32 {
-    match world
+    world
         .property_rows
         .as_ref()
         .and_then(|rows| rows.get(&property))
-        .map(|r| r.kind)
-    {
-        Some(Kind::Attribute) => 1,
-        Some(Kind::Simple) => 2,
-        Some(Kind::Depletable) => 3,
-        None => 0,
-    }
+        .map_or(0, |r| kind_id(r.kind))
 }
 
 /// The ids of properties.gda's rows as read so far, the creature-own ones: every creature has all of them (a template's load
@@ -482,15 +491,17 @@ pub enum TreeOrder {
 }
 
 /// One definition row of a properties table, as the creature table's loop and the heroic tables' read it: the row
-/// present (None where the table ends or has a gap), its `Type` string giving the class the property is made as (DEPLETABLE or
-/// SIMPLE, any other an attribute), its `EngineLink` the link, and the Min and Max `SetLimitsFromRow` sets. `regen` is the
+/// present (None where the table ends or has a gap), its `Type` string giving the class the property is made as (ATTRIBUTE, SIMPLE, DEPLETABLE or
+/// DERIVED, any other a simple one), its `EngineLink` the link, and the Min and Max `SetLimitsFromRow` sets. `regen` is the
 /// creature table's own: its two regeneration effect columns.
 fn definition_row(data: &dyn Data, table: i32, id: i32, regen: bool) -> Option<Row> {
     let kind = data.m2da_string(table, "Type", id, "")?;
     let kind = match kind.to_ascii_uppercase().as_str() {
         "DEPLETABLE" => Kind::Depletable,
-        "SIMPLE" => Kind::Simple,
-        _ => Kind::Attribute,
+        "ATTRIBUTE" => Kind::Attribute,
+        "DERIVED" => Kind::Derived,
+        // Any other string, "SIMPLE" among them, makes a simple property (0x00796230's last branch).
+        _ => Kind::Simple,
     };
     let int = |c| data.m2da_int(table, c, id, "").unwrap_or(0);
     Some(Row {
@@ -1765,5 +1776,37 @@ mod tests {
         assert!(!rows.contains_key(&PARTY_FIRST), "no hero set up: no party rows");
         f.world.get_mut(hero).unwrap().state.insert(crate::world::CHAR_TYPE, 1);
         assert!(f.property_rows().contains_key(&PARTY_FIRST));
+    }
+    /// `CreatureProperty::Create` (0x00796230): the class by the upper-cased Type string; DERIVED has its own, and a string it does
+    /// not know makes a simple property (its last branch, 0x00796230).
+    #[test]
+    fn create_0x00796230_makes_a_derived_class_and_a_simple_one_for_an_unknown_type() {
+        struct Types;
+        impl Data for Types {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, column: &str, row: i32, _: &str) -> Option<String> {
+                let types = ["attribute", "SIMPLE", "Depletable", "derived", "nonsense"];
+                (column == "Type").then(|| types.get(usize::try_from(row).ok()?).map(|t| (*t).to_string()))?
+            }
+        }
+        let kinds: Vec<Kind> = (0..5)
+            .map(|i| definition_row(&Types, TABLE, i, false).unwrap().kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                Kind::Attribute,
+                Kind::Simple,
+                Kind::Depletable,
+                Kind::Derived,
+                Kind::Simple
+            ]
+        );
+        assert_eq!(kinds.into_iter().map(kind_id).collect::<Vec<_>>(), [1, 2, 3, 4, 2]);
     }
 }

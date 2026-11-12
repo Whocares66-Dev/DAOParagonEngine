@@ -617,7 +617,7 @@ impl Functions<'_> {
             GET_CREATURE_PROPERTY_TYPE => {
                 // GetCreaturePropertyType (0x0066D120, over ForScript_GetCreaturePropertyType 0x0066C770: ids below 1000 the creature's own store, 1000 to 1999 a second one, 2000 and up the party's, the property object's class answering): the
                 // class of the property object the creature's store built from properties.gda's
-                // Type (PROPERTY_TYPE_*: attribute 1, simple 2, depletable 3; no row is derived);
+                // Type (PROPERTY_TYPE_*: attribute 1, simple 2, depletable 3, derived 4);
                 // 0 for anything not a creature or a property the store has not (properties.rs's
                 // rows; none with no tables at hand).
                 let o = m.pop_object()?;
@@ -626,9 +626,7 @@ impl Functions<'_> {
                 let rows = self.property_rows();
                 let v = match rows.get(&property).map(|r| r.kind) {
                     Some(_) if !creature => 0,
-                    Some(crate::world::properties::Kind::Attribute) => 1,
-                    Some(crate::world::properties::Kind::Simple) => 2,
-                    Some(crate::world::properties::Kind::Depletable) => 3,
+                    Some(kind) => crate::world::properties::kind_id(kind),
                     None => 0,
                 };
                 m.push(Value::Int(v));
