@@ -605,9 +605,10 @@ mod tests {
         const MEMBERS: [u32; 3] = [10, 11, 12];
         /// Fixture: the room the first two stand in.
         const ROOM: i32 = 4;
-        let room_of = |m: u32| (m != MEMBERS[2]).then_some(ROOM);
+        let roomless = *MEMBERS.last().unwrap();
+        let room_of = |m: u32| (m != roomless).then_some(ROOM);
         assert_eq!(super::gather_member_rooms(&MEMBERS, room_of), vec![ROOM]);
-        assert!(super::gather_member_rooms(&MEMBERS[2..], room_of).is_empty());
+        assert!(super::gather_member_rooms(std::slice::from_ref(&roomless), room_of).is_empty());
     }
 
     #[test]
