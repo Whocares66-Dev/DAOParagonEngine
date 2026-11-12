@@ -130,7 +130,7 @@ impl ClipSet {
     /// `AnimBase::SetWeight` (0x00A605E0) with weight 0 lets go the sounds a clip's events kept (`ReleaseClipAttachments` 0x00A603C0,
     /// the call at 0x00A60675), but only where the weight read back after the set (the tree's slot 0x54, 0x00A60658) is not 0
     /// (the jump at 0x00A60665): a clip already out of weight keeps its sounds, and so does one set to 0 at once (blend code -1.0,
-    /// `SetImmediate`, `ModelAnimationTree::SetWeight` 0x00813740), whose weight reads back 0. `read_back` is the clip's weight
+    /// `SetImmediate`, `ModelAnimationTree::SetWeight`), whose weight reads back 0. `read_back` is the clip's weight
     /// after its tween was set to 0.
     fn set_weight(&mut self, node: AnimationNodeIndex, read_back: f32) {
         if read_back != 0.0 {

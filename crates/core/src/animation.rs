@@ -38,7 +38,7 @@ pub struct StepRows<'a> {
 /// (`AnimClip::GetLengthMs` 0x00A38ED0); else, where the row has an AnimName (`GdaTables::GetAnimName` 0x005CB720's found
 /// flag, 0x00A5F7FB), [`crate::cast::MISSING_NODE_MS`], as `GetNodeLengthByName` (0x00A5EE50) answers it where no tree has the clip;
 /// else 0.
-pub fn node_length_ms(row: i32, own_seconds: Option<f32>, has_anim_name: bool) -> i32 {
+pub fn get_node_length_by_id(row: i32, own_seconds: Option<f32>, has_anim_name: bool) -> i32 {
     if row == 0 {
         return 0;
     }
@@ -163,15 +163,24 @@ pub fn skip_to_state_loop(rows: &StateRows, current: i32, effect: i32) -> i32 {
 mod tests {
     use super::*;
 
+    /// Fixture: row 0, which has no clip.
+    const NO_ROW: i32 = 0;
+    /// Fixture: an animation row.
+    const ROW: i32 = 5;
+    /// Fixture: a clip's length in seconds.
+    const CLIP_SECONDS: f32 = 2.2679;
+    /// Fixture: `CLIP_SECONDS` in whole milliseconds.
+    const CLIP_MS: i32 = 2267;
+
     /// `AnimBase::GetNodeLengthById` 0x00A5F7A0: 0 for row 0 (0x00A5F7AD); a node's own length in whole ms; no node and an
     /// AnimName is `MISSING_NODE_MS` (0x00A5F7FB not taken); no node and no AnimName is 0.
     #[test]
     fn get_node_length_by_id_0x00a5f7a0() {
         use crate::cast::MISSING_NODE_MS;
-        assert_eq!(node_length_ms(0, Some(2.0), true), 0);
-        assert_eq!(node_length_ms(5, Some(2.2679), true), 2267);
-        assert_eq!(node_length_ms(5, None, true), MISSING_NODE_MS);
-        assert_eq!(node_length_ms(5, None, false), 0);
+        assert_eq!(get_node_length_by_id(NO_ROW, Some(CLIP_SECONDS), true), 0);
+        assert_eq!(get_node_length_by_id(ROW, Some(CLIP_SECONDS), true), CLIP_MS);
+        assert_eq!(get_node_length_by_id(ROW, None, true), MISSING_NODE_MS);
+        assert_eq!(get_node_length_by_id(ROW, None, false), 0);
     }
 
     /// `AnimationStepLength`: a death row's length is its own when its TransitionTo loops; a chain sums to the first loop, at

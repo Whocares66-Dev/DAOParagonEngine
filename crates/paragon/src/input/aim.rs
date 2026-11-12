@@ -982,6 +982,19 @@ mod tests {
         assert!(in_cone(Vec2::new(5.0, 3.0), 1.5, apex, along, 35.0, 10.0));
     }
 
+    /// Fixture: where the test's placeable stands.
+    const PLACEABLE_AT: [f32; 3] = [2.0, 0.0, 0.0];
+    /// Fixture: an ability row.
+    const ABILITY: i32 = 7;
+    /// Fixture: how far the cursor is from the caster, in metres.
+    const DISTANCE: f32 = 5.0;
+    /// Fixture: an ability's reach short of `DISTANCE`.
+    const SHORT_REACH: f32 = DISTANCE - 1.0;
+    /// Fixture: a reach that `REACH_LIMIT` clamps.
+    const LONG_REACH: f32 = REACH_LIMIT * 2.0;
+    /// Fixture: an aim's size.
+    const SIZE: f32 = 10.0;
+
     /// 0x00711B50 at 0x00711D3A: a selected target is used on when valid and begins the aim when not, without asking AutoTarget;
     /// at 0x00711DAA a caster that is no creature does nothing when AutoTarget is set, and begins the aim when it is not.
     #[test]
@@ -990,7 +1003,7 @@ mod tests {
         let module = w.module();
         let caster = w.add(paragon_core::ObjectType::Creature, "c", "c", module, [0.0; 3]);
         let friend = w.add(paragon_core::ObjectType::Creature, "f", "f", module, [1.0, 0.0, 0.0]);
-        let placeable = w.add(paragon_core::ObjectType::Placeable, "p", "p", module, [2.0, 0.0, 0.0]);
+        let placeable = w.add(paragon_core::ObjectType::Placeable, "p", "p", module, PLACEABLE_AT);
         // The selection is taken: the placeable is valid for the placeable bit, and AutoTarget is not asked.
         assert!(matches!(
             order_off_caster(&w, caster, Some(placeable), true, TARGET_PLACEABLE),
@@ -1032,20 +1045,21 @@ mod tests {
             target_type: 0,
             caster: 0,
             shape: Shape::Circle,
-            size: 10.0,
+            size: SIZE,
             length: 0.0,
             scale: 1.0,
             reach: 0.0,
             generation: 0,
             script: None,
         };
-        let (me, far) = (Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0));
+        let (me, far) = (Vec3::ZERO, Vec3::new(DISTANCE, 0.0, 0.0));
         assert!(!out_of_reach(&aim, far, me));
-        aim.ability = 7;
+        aim.ability = ABILITY;
+        aim.reach = SHORT_REACH;
         assert!(out_of_reach(&aim, far, me));
-        aim.reach = 5.0;
+        aim.reach = DISTANCE;
         assert!(!out_of_reach(&aim, far, me));
-        aim.reach = 1000.0;
+        aim.reach = LONG_REACH;
         assert!(out_of_reach(&aim, Vec3::new(REACH_LIMIT + 1.0, 0.0, 0.0), me));
         aim.script = Some(paragon_core::ScriptTarget {
             target_type: 0,
@@ -1053,7 +1067,7 @@ mod tests {
             caller: OBJECT_INVALID,
             receiver: OBJECT_INVALID,
             text: String::new(),
-            size: 10.0,
+            size: SIZE,
         });
         assert!(!out_of_reach(&aim, Vec3::new(REACH_LIMIT + 1.0, 0.0, 0.0), me));
     }
