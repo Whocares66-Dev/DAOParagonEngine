@@ -400,15 +400,26 @@ impl ReverbPresets {
         }
     }
 
-    /// The event system's preset of that name (vtable +0x64), else "off" for a name it does not know (0x005C23E0), the
-    /// empty name included. Names compare without case (INFERRED: FMOD's own lookup is not read).
+    /// What `ReverbChannelGroup_SetPreset` (0x005C23E0) sends for a name: nothing asked for an empty one (0x005C2540), so
+    /// the properties stay the starting "off"; `force_generic`, compared exactly (0x005C24FD), is the generic preset's own;
+    /// any other name goes to the event system's `getReverbPreset` (vtable +0x64, whose result is not tested), which
+    /// leaves "off" in place for a name it does not know. Names compare without case (INFERRED: FMOD's own lookup, `EventSystem::getReverbPreset` (vtable slot 0x64 called at 0x005C26B2, the name from FMOD's header order and DAOLib AUDIO.md), is closed code).
     pub fn resolve(&self, name: &str) -> ReverbProps {
+        if name.is_empty() {
+            return ReverbProps::OFF;
+        }
+        if name == FORCE_GENERIC {
+            return ReverbProps::GENERIC;
+        }
         self.by_name
             .get(&name.to_ascii_lowercase())
             .copied()
             .unwrap_or(ReverbProps::OFF)
     }
 }
+
+/// The preset name `ReverbChannelGroup_SetPreset` (0x005C23E0) builds itself (the wide string it compares with at 0x005C24FD).
+const FORCE_GENERIC: &str = "force_generic";
 
 /// A file's preset as the fifteen parameters.
 pub fn props_of(r: &daolib_sys::FevReverb) -> ReverbProps {
@@ -561,6 +572,27 @@ mod tests {
         inst.write(&[(3, [1.0, 1.0])]);
         inst.take(&mut block);
         assert!(block.iter().all(|s| *s == [0.0; 2]));
+    }
+
+    // ReverbChannelGroup_SetPreset 0x005C23E0: an empty name asks for nothing (off stays), `force_generic` (exact) is built
+    // in, an unknown name leaves off, a known one is the event system's.
+    #[test]
+    fn reverb_channel_group_set_preset_resolves_empty_generic_unknown_and_known_names() {
+        let mut presets = ReverbPresets::default();
+        let hall = ReverbProps {
+            room: -500,
+            ..ReverbProps::OFF
+        };
+        presets.by_name.insert("hall".into(), hall);
+        assert_eq!(presets.resolve(""), ReverbProps::OFF);
+        assert_eq!(presets.resolve("force_generic"), ReverbProps::GENERIC);
+        assert_eq!(presets.resolve("Hall"), hall);
+        assert_eq!(presets.resolve("nowhere"), ReverbProps::OFF);
+        // The generic preset's values (0x005C2515..0x005C259F): room -1000, room HF -100, decay 1.49 s at 0.83.
+        assert_eq!((ReverbProps::GENERIC.room, ReverbProps::GENERIC.room_hf), (-1000, -100));
+        assert_eq!(ReverbProps::GENERIC.decay_time, 1.49);
+        // The starting properties' diffusion and density are 0 (the stack copy at 0x005C2440 sets neither).
+        assert_eq!((ReverbProps::OFF.diffusion, ReverbProps::OFF.density), (0.0, 0.0));
     }
 
     #[test]

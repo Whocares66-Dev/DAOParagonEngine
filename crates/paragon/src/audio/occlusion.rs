@@ -49,9 +49,8 @@ pub enum Occluder {
     Placeable(f32),
     /// A tree (mask bit 0x1000) with its hit's edge angle in degrees (record +0x30).
     Tree { angle: f32 },
-    /// The level's static geometry, with the length of the hit's position vector (INFERRED to be what the exe means by a
-    /// distance: `Query` takes the square root of the squared position at hit +0x08..0x10, not of the offset from the
-    /// ray's start, 0x00A2CA2E..).
+    /// The level's static geometry, with the length of the hit's position vector (`Query` takes the square root of the
+    /// squared position at hit +0x08..0x10, 0x00A2CA2E.., not of the offset from the ray's start: the exe's own distance).
     ///
     /// Its factor is the hit's edge angle over 45 (`RaycastReportAll::onHit` 0x00828400 writes it for a sphere, box and
     /// capsule; a box's is capped at 45), times the surface's `LowOcclusionFactor` x 0.01 (`sound_geometry_mat_types`

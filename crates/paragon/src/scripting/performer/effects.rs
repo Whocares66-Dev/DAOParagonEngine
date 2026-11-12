@@ -196,7 +196,7 @@ pub(in crate::scripting) fn effect_poses(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut clip_assets: ResMut<Assets<AnimationClip>>,
+    mut clip_assets: crate::audio::creature_sound::NamedClips,
     mut creatures: Query<(
         Entity,
         &ScriptObject,

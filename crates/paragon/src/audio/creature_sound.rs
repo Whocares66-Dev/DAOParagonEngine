@@ -19,10 +19,12 @@ use crate::audio::soundbank::parts;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::Install;
-use bevy::animation::graph::AnimationNodeIndex;
+use bevy::animation::graph::{AnimationGraph, AnimationNodeType};
+use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::Index;
+use std::sync::Arc;
 
 /// The animation event ids that make a sound (events.gda; AUDIO.md 8.2).
 const SOUND_IDS: [u32; 14] = [1, 3, 4, 5, 6, 7, 9, 10, 14, 17, 18, 19, 20, 28];
@@ -31,9 +33,57 @@ const SOUND_IDS: [u32; 14] = [1, 3, 4, 5, 6, 7, 9, 10, 14, 17, 18, 19, 20, 28];
 #[derive(Message, Clone, Debug)]
 pub struct ClipSound {
     pub entity: Entity,
+    /// The name of the clip that raised it (the event's +0x18, `PlayAnimationEventSound` 0x006B6290): what the sounds it
+    /// keeps are filed under (`KeepClipEventHandle` 0x00A60260).
+    pub clip: Arc<str>,
     pub id: u32,
     pub text: String,
     pub weight: f32,
+}
+
+/// The names of the clips `add_events` made, by asset, written where a clip is put into the assets ([`NamedClips::add`]): a clip let go is
+/// named by its node's clip (the name `SetWeight` 0x00A605E0 gives `ReleaseClipAttachments` 0x00A603C0).
+#[derive(Resource, Default)]
+pub struct ClipNames(std::collections::HashMap<AssetId<AnimationClip>, Arc<str>>);
+
+impl ClipNames {
+    /// Records the name of the clip `handle` holds, made by [`add_events`] for `file`.
+    pub fn insert(&mut self, handle: &Handle<AnimationClip>, file: &str) {
+        self.0.insert(handle.id(), clip_name(file));
+    }
+
+    fn name_of(&self, id: AssetId<AnimationClip>) -> Option<Arc<str>> {
+        self.0.get(&id).cloned()
+    }
+}
+
+/// The animation clip assets with the names of their clips, for a system that makes clips with [`add_events`].
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct NamedClips<'w> {
+    pub assets: ResMut<'w, Assets<AnimationClip>>,
+    pub names: ResMut<'w, ClipNames>,
+}
+
+impl NamedClips<'_> {
+    /// Puts the clip made for `file` into the assets and records its name.
+    pub fn add(&mut self, clip: AnimationClip, file: &str) -> Handle<AnimationClip> {
+        let handle = self.assets.add(clip);
+        self.names.insert(&handle, file);
+        handle
+    }
+}
+
+/// A clip's name: its file's, without the extension.
+pub fn clip_name(file: &str) -> Arc<str> {
+    Arc::from(file.strip_suffix(".ani").unwrap_or(file))
+}
+
+/// The sounds kept under `name` leave `attached`, in the order they were kept: `ReleaseClipAttachments` stops each handle of
+/// the key and erases it.
+fn release_named(attached: &mut Vec<(Arc<str>, VoiceId)>, name: &str) -> Vec<VoiceId> {
+    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(attached).into_iter().partition(|(n, _)| &**n == name);
+    *attached = kept;
+    gone.into_iter().map(|(_, v)| v).collect()
 }
 
 /// A projectile's sounds, a ranged attack's arrow or an ability's bolt (CProjectile, DAOLib dev/EFFECTS.md "prj_base"):
@@ -90,6 +140,7 @@ fn wall_impact(install: &Index, material: Option<i32>, surface: i32) -> Option<S
 /// A clip's sound events (`<stem>.evt`) put into the Bevy clip, and the movement controller's (event 25).
 pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
     let stem = file.strip_suffix(".ani").unwrap_or(file);
+    let clip_name = clip_name(file);
     let events = install
         .read(&format!("{stem}.evt"))
         .ok()
@@ -100,9 +151,11 @@ pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
     crate::creature::node_events::add_events(&events, clip);
     for e in events.into_iter().filter(|e| SOUND_IDS.contains(&e.id)) {
         let (id, text) = (e.id, e.text);
+        let clip_name = clip_name.clone();
         clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {
             commands.write_message(ClipSound {
                 entity,
+                clip: clip_name.clone(),
                 id,
                 text: text.clone(),
                 weight,
@@ -437,10 +490,8 @@ struct Voice {
     foley: [Vec<VoiceId>; 2],
     /// Which foley slot the next sound takes (+0x968, flipped after each one that played).
     foley_flip: bool,
-    /// The sounds kept by the clip that raised them, released with it (`AnimBase::KeepClipEventHandle` 0x00A60260): the
-    /// clip is the creature's main node at the event [inferred: the exe keys by the clip's name, and the event does not
-    /// carry the node].
-    attached: Vec<(AnimationNodeIndex, VoiceId)>,
+    /// The sounds kept by the clip that raised them, by its name, released with it (`AnimBase::KeepClipEventHandle` 0x00A60260).
+    attached: Vec<(Arc<str>, VoiceId)>,
     /// The sounds the creature's two emitters hold (CCCreature +0x870 and +0x8D0), which `StopAllSounds` ends: every clip sound but the
     /// footsteps and the foley, which play in slots of their own (`PlayAnimationEventSound` 0x006B6290: ids 14 and 17 go to
     /// `PlayMovementSoundInstance` 0x006AA940, whose instance no emitter holds; every other id goes to `PlayOnEmitter`).
@@ -493,6 +544,8 @@ pub struct CreatureSoundPlugin;
 impl Plugin for CreatureSoundPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Voices>()
+            .init_resource::<ClipNames>()
+            .add_systems(Update, cache_model_centres)
             .init_resource::<Flights>()
             .add_message::<ProjectileSound>()
             .add_message::<StopAllSounds>()
@@ -512,6 +565,61 @@ impl Plugin for CreatureSoundPlugin {
 fn movement_sound_allowed(w: &paragon_core::World, id: u32, m: &Materials) -> bool {
     let lod = crate::creature::model_lod::lod_of_band(paragon_core::band(w, id));
     paragon_core::should_play_movement_sound(&m.size, lod, w.interface.game_mode)
+}
+
+/// The centre of a model's bounding box in its owner's own space, kept the first time the model's boxes are known: the exe's
+/// box is the model's cached static one (`Object::GetWorldBoundingBoxCorners` 0x00543010 reads the box fields it holds), so a
+/// node an animation moves later does not move it.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct ModelCentre(Vec3);
+
+/// Keeps each animated model's [`ModelCentre`] once its meshes have boxes (the first frames after it is drawn, before a clip
+/// can have moved a node far: a placeable's sound is a clip's event).
+fn cache_model_centres(
+    mut commands: Commands,
+    roots: Query<(Entity, &GlobalTransform), (With<ScriptObject>, With<AnimationPlayer>, Without<ModelCentre>)>,
+    children: Query<&Children>,
+    boxes: Query<(&GlobalTransform, &Aabb)>,
+) {
+    for (entity, root) in &roots {
+        let places = children
+            .iter_descendants(entity)
+            .filter_map(|e| boxes.get(e).ok())
+            .map(|(gt, aabb)| (*gt, *aabb));
+        // `CCPlaceable::OnAnimationEvent` asks the model for its box corners at 0x0074C609 (slot 0xB0, 0x00543010).
+        let centre = model_centre(root, places); // 0x0074C609
+        if let Some(centre) = centre {
+            commands
+                .entity(entity)
+                .insert(ModelCentre(root.affine().inverse().transform_point3(centre)));
+        }
+    }
+}
+
+/// Where a placeable's sound is played: the centre of its model's bounding box, in the placeable's own space (the model's boxes
+/// joined) taken through the placeable's transform. `CCPlaceable::OnAnimationEvent` (0x0074C360) takes two of the corners
+/// `Object::GetWorldBoundingBoxCorners` (0x00543010) gives, the first and the seventh, which are opposite corners of the box, and
+/// puts the sound at half of the way from the one to the other (`ScaledXYZ` by 0.5, the `s = 0.5` of 0x0074C360). None where the
+/// model has no box, as the exe plays at the object's own position (+0x120) then.
+fn model_centre(root: &GlobalTransform, boxes: impl IntoIterator<Item = (GlobalTransform, Aabb)>) -> Option<Vec3> {
+    let into_root = root.affine().inverse();
+    let (mut least, mut most) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    let mut any = false;
+    for (gt, aabb) in boxes {
+        let (centre, half) = (Vec3::from(aabb.center), Vec3::from(aabb.half_extents));
+        for x in [-1.0, 1.0] {
+            for y in [-1.0, 1.0] {
+                for z in [-1.0, 1.0] {
+                    let corner = into_root.transform_point3(gt.transform_point(centre + half * Vec3::new(x, y, z)));
+                    least = least.min(corner);
+                    most = most.max(corner);
+                    any = true;
+                }
+            }
+        }
+    }
+    // 0x0074C360: the half way (`ScaledXYZ` by `s = 0.5`) from the one corner to the other.
+    any.then(|| root.transform_point((least + most) * 0.5))
 }
 
 /// The game's position of an entity, metres.
@@ -576,10 +684,11 @@ const PLACEABLE_SOUND: u32 = 27;
 
 /// A placeable's clip's sound events put into the Bevy clip: its PlaceableSound, whose text names a column of
 /// placeable_types that its row gives the event of (CCPlaceable's handler 0x0074C360: `ClosedToOpened` is
-/// `glo_fly_plc/da_doors/door_open/small_open`; DAOLib dev/AUDIO.md 8.8). Played at the placeable, attenuated (inferred:
-/// the play after the lookup is not followed).
+/// `glo_fly_plc/da_doors/door_open/small_open`; DAOLib dev/AUDIO.md 8.8). Played at the placeable, attenuated: `ForScript_PlaySound`
+/// (0x005BC7F0) gives the instance the position with `Set3DPosition`, and a 3-D event's rolloff is the event's own.
 pub fn add_placeable_events(install: &Index, file: &str, clip: &mut AnimationClip) {
     let stem = file.strip_suffix(".ani").unwrap_or(file);
+    let clip_name = clip_name(file);
     let events = install
         .read(&format!("{stem}.evt"))
         .ok()
@@ -587,9 +696,11 @@ pub fn add_placeable_events(install: &Index, file: &str, clip: &mut AnimationCli
         .unwrap_or_default();
     for e in events.into_iter().filter(|e| e.id == PLACEABLE_SOUND) {
         let text = e.text;
+        let clip_name = clip_name.clone();
         clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {
             commands.write_message(ClipSound {
                 entity,
+                clip: clip_name.clone(),
                 id: PLACEABLE_SOUND,
                 text: text.clone(),
                 weight,
@@ -600,8 +711,14 @@ pub fn add_placeable_events(install: &Index, file: &str, clip: &mut AnimationCli
 
 /// A clip let go lets go the sounds its events kept: each fades out over 0.4 s (`AnimBase::ReleaseClipAttachments`
 /// 0x00A603C0, called from `SetWeight` 0x00A605E0 with weight 0 and from `StopClipGroup` 0x00A60740).
-fn release_clip_sounds(mut mixer: ResMut<Mixer>, mut voices: ResMut<Voices>, mut sets: Query<(Entity, &mut ClipSet)>) {
-    for (entity, mut set) in &mut sets {
+fn release_clip_sounds(
+    mut mixer: ResMut<Mixer>,
+    mut voices: ResMut<Voices>,
+    graphs: Res<Assets<AnimationGraph>>,
+    names: Res<ClipNames>,
+    mut sets: Query<(Entity, &mut ClipSet, &AnimationGraphHandle)>,
+) {
+    for (entity, mut set, graph) in &mut sets {
         let released = set.take_released();
         if released.is_empty() {
             continue;
@@ -609,13 +726,20 @@ fn release_clip_sounds(mut mixer: ResMut<Mixer>, mut voices: ResMut<Voices>, mut
         let Some(voice) = voices.0.get_mut(&entity) else {
             continue;
         };
-        voice.attached.retain(|&(node, id)| {
-            let go = released.contains(&node);
-            if go {
-                mixer.fade_out(id, CLIP_RELEASE_FADE);
+        let Some(graph) = graphs.get(&graph.0) else {
+            continue;
+        };
+        for node in released {
+            let name = graph.get(node).and_then(|n| match &n.node_type {
+                AnimationNodeType::Clip(clip) => names.name_of(clip.id()),
+                _ => None,
+            });
+            if let Some(name) = name {
+                for id in release_named(&mut voice.attached, &name) {
+                    mixer.fade_out(id, CLIP_RELEASE_FADE);
+                }
             }
-            !go
-        });
+        }
     }
 }
 
@@ -630,8 +754,9 @@ fn clip_sounds(
     listener: Res<Listener>,
     mut mixer: ResMut<Mixer>,
     mut voices: ResMut<Voices>,
-    creatures: Query<(&GlobalTransform, &ScriptObject, Option<&ClipSet>)>,
+    creatures: Query<(&GlobalTransform, &ScriptObject)>,
     names: Query<&Name>,
+    centres: Query<&ModelCentre>,
 ) {
     let _phase = daolib_sys::profile::phase("sys creature_sound::clip_sounds");
     let now = real.elapsed().as_millis() as u32;
@@ -648,7 +773,7 @@ fn clip_sounds(
             names.get(ev.entity).ok(),
             ev.weight
         );
-        let Ok((g, so, clip_set)) = creatures.get(ev.entity) else {
+        let Ok((g, so)) = creatures.get(ev.entity) else {
             continue;
         };
         let w = &world.0;
@@ -657,7 +782,12 @@ fn clip_sounds(
                 .get(so.0)
                 .and_then(|o| cell_text(install, "placeable_types.gda", o.appearance, ev.text.trim()));
             match path {
-                Some(path) => play_event(&mut mixer, &listener, &path, game_at(g), true, &[], "placeable"),
+                Some(path) => {
+                    let at = centres
+                        .get(ev.entity)
+                        .map_or_else(|_| game_at(g), |c| to_game(g.transform_point(c.0)));
+                    play_event(&mut mixer, &listener, &path, at, true, &[], "placeable")
+                }
                 None => debug!("sound: placeable {} has no {:?}", so.0, ev.text),
             }
             continue;
@@ -693,7 +823,8 @@ fn clip_sounds(
                 let voices = start_event(&mut mixer, &listener, &p, at, !controlled, false, true, values, what);
                 // A stealthed creature's footsteps and foley are quieter (`SetStealthEnabled` 0x006A2400 sets the
                 // four movement emitters' volume to `sound_settings` row 0). Its sounds are the ones those emitters play
-                // (ids 14 and 17); that a sound started after the change keeps the volume is inferred.
+                // (ids 14 and 17). A sound started after the change keeps the volume: the slot instances persist, and the content's gain
+                // (+0x68) is written only by its constructor and `SetVolume` (0x005BF570), which `ApplyVolumeAndPitch` 0x005C3D10 applies.
                 if stealthed && matches!(ev.id, 14 | 17) {
                     for &v in &voices {
                         mixer.add_decibels(v, stealth_db);
@@ -707,7 +838,7 @@ fn clip_sounds(
         // A sound kept in a slot stops the one before it (always, as `PlayMovementSoundInstance` stops it first), and is attached to the clip that played it
         // (`PlayMovementSoundInstance` 0x006AA940, `KeepClipEventHandle` 0x00A60260; only ids 14 and 17 fill the handle).
         let mut to_stop = Vec::new();
-        let mut keep = |slot: &mut Vec<VoiceId>, attached: &mut Vec<(AnimationNodeIndex, VoiceId)>| {
+        let mut keep = |slot: &mut Vec<VoiceId>, attached: &mut Vec<(Arc<str>, VoiceId)>| {
             let new = std::mem::take(&mut *started.borrow_mut());
             // The slot's old sound is stopped before the new one is resolved and started (`Stop` at 0x006AA9A7 comes before
             // `Resolve` and `Start`; the play is called at 0x006B6612, 0x006B664F and 0x006B66AF of 0x006B6290), so it is gone even where nothing new plays.
@@ -717,9 +848,7 @@ fn clip_sounds(
             if new.is_empty() {
                 return false;
             }
-            if let Some(node) = clip_set.and_then(ClipSet::main) {
-                attached.extend(new.iter().map(|&v| (node, v)));
-            }
+            attached.extend(new.iter().map(|&v| (ev.clip.clone(), v)));
             *slot = new;
             true
         };
@@ -962,6 +1091,58 @@ fn projectile_sounds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // AnimBase::KeepClipEventHandle 0x00A60260 files a sound under its clip's name and ReleaseClipAttachments 0x00A603C0 stops
+    // those of the name it is given, so a sound kept by one clip is not let go with another's.
+    #[test]
+    fn a_clip_let_go_releases_only_the_sounds_kept_under_its_name() {
+        let walk: Arc<str> = clip_name("mh_walk.ani");
+        let idle: Arc<str> = clip_name("mh_idle");
+        assert_eq!(&*walk, "mh_walk");
+        let mut attached = vec![(walk.clone(), 1), (idle.clone(), 2), (walk.clone(), 3)];
+        assert_eq!(release_named(&mut attached, "mh_walk"), vec![1, 3]);
+        assert_eq!(attached, vec![(idle, 2)]);
+        assert!(release_named(&mut attached, "mh_walk").is_empty());
+    }
+
+    // Object::GetWorldBoundingBoxCorners 0x00543010 reads the model's cached box: a node moved after it was kept moves nothing.
+    #[test]
+    fn a_models_centre_is_kept_and_a_node_moved_later_does_not_shift_it() {
+        let mut app = App::new();
+        app.add_systems(Update, cache_model_centres);
+        let root = app
+            .world_mut()
+            .spawn((ScriptObject(0), AnimationPlayer::default(), GlobalTransform::default()))
+            .id();
+        let aabb = Aabb::from_min_max(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0));
+        let node = app
+            .world_mut()
+            .spawn((
+                ChildOf(root),
+                aabb,
+                GlobalTransform::from(Transform::from_translation(Vec3::new(2.0, 0.0, 0.0))),
+            ))
+            .id();
+        app.update();
+        let kept = *app.world().get::<ModelCentre>(root).expect("kept");
+        assert_eq!(kept, ModelCentre(Vec3::new(2.0, 0.0, 0.0)));
+        *app.world_mut().get_mut::<GlobalTransform>(node).unwrap() =
+            GlobalTransform::from(Transform::from_translation(Vec3::new(9.0, 3.0, 0.0)));
+        app.update();
+        assert_eq!(*app.world().get::<ModelCentre>(root).unwrap(), kept);
+    }
+
+    // CCPlaceable::OnAnimationEvent 0x0074C360: the sound is at the middle of the model's box, taken through the placeable.
+    #[test]
+    fn a_placeables_sound_is_at_the_centre_of_its_models_box_through_its_transform() {
+        let root = GlobalTransform::from(Transform::from_translation(Vec3::new(10.0, 0.0, 0.0)));
+        let part = GlobalTransform::from(Transform::from_translation(Vec3::new(11.0, 0.0, 2.0)));
+        let aabb = Aabb::from_min_max(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0));
+        let other = GlobalTransform::from(Transform::from_translation(Vec3::new(13.0, 0.0, 2.0)));
+        let centre = model_centre(&root, [(part, aabb), (other, aabb)]).expect("a box");
+        assert!((centre - Vec3::new(12.0, 0.0, 2.0)).length() < 1e-5, "{centre}");
+        assert_eq!(model_centre(&root, []), None);
+    }
 
     /// 0x006B6290: a step passes when the foot's last was before now - 560 ms (foley 260); a clock below the gap wraps and
     /// lets the first through; a step 560 ms after the last is not past it (the compare is strict).

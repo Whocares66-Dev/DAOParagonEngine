@@ -151,7 +151,7 @@ pub(super) fn die(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut clip_assets: ResMut<Assets<AnimationClip>>,
+    mut clip_assets: crate::audio::creature_sound::NamedClips,
     mut commands: Commands,
     mut creatures: Query<(
         Entity,

@@ -47,6 +47,7 @@ pub mod light_group;
 pub mod material_instance;
 pub mod move_marker;
 pub mod movement;
+pub mod msvc_sort;
 pub mod multi_move;
 pub mod object_node;
 pub mod particle_pull;

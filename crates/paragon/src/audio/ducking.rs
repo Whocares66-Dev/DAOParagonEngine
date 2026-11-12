@@ -11,7 +11,7 @@
 //! The events that duck, here:
 //! - the engine's own in `audio_categories/ducking`, by the game mode (0x005BD220): `OnCutscene` in a conversation or
 //!   a cutscene (one for both), `OnGamePause` while paused in explore, combat, death, conversation or cutscene,
-//!   `OnGameloading` while loading (the exe asks for `OnGameLoading`; FMOD's lookup taken to ignore case, inferred),
+//!   `OnGameloading` while loading (the exe asks for `OnGameLoading` through `EventSystem::getEvent`, vtable slot 0x48 called at 0x005C1C9D, the name from FMOD's header order and DAOLib AUDIO.md; FMOD's lookup taken to ignore case, inferred),
 //!   and by the music's track (0x005BCCD0) `OnExploreMusic` while `main` sounds, `OnCombatMusic` while `combat` does;
 //! - a voice line's own event (`bhm100_jowan/VO/36451_m`'s `#duck:music,500,0,2000,-6`), while its voice plays;
 //! - the events played through [`DuckingVoices`] while their voice sounds: the music's stingers, the cutscenes' sound

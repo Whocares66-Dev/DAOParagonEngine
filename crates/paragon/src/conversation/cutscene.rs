@@ -92,6 +92,10 @@ use paragon_core::cutscene::{self as rules, ActionKind, DEFAULT_FPS, HENCHMAN_TA
 const DEFAULT_FOV: f32 = 40.0;
 /// An actor's height with no appearance (0x00B0F44C), and what the lift counts from.
 const DEFAULT_HEIGHT: f32 = 1.75;
+/// The lift of a creature-driving actor's sound emitter when its creature has no appearance record (0x007CF53D loads 0.9 from 0x00AF91D0).
+const EMITTER_LIFT_NO_RECORD: f32 = 0.9;
+/// The share of its appearance record's height (record +0x64, `GetHeight` 0x007CE5E0) that lift is otherwise (the `* 0.5` at 0x007CF552, constant 0x00AE70F8).
+const EMITTER_LIFT_OF_HEIGHT: f32 = 0.5;
 /// The action types played here.
 const ANIMATION: u8 = ActionKind::PlayAnimation as u8;
 const ACTIVE_CAMERA: u8 = ActionKind::MakeActiveCamera as u8;
@@ -224,10 +228,11 @@ fn set_fog_override(
 /// A cutscene's sound action (ACSP) started, or the cut's sounds stopped by a skip to its end (gamesound.rs plays them).
 #[derive(Message, Clone, Debug)]
 pub enum CutsceneSound {
-    /// The event's path and its actor's place (the game's), if the actor has one.
+    /// The event's path and the index of its actor, whose emitter (`Playing::emitter_position`) the instance is attached to
+    /// (`ActionSound::ActionSound` 0x007DA670 calls `AttachInstance` at 0x007DA7C1).
     Play {
         path: String,
-        at: Option<Vec3>,
+        actor: usize,
     },
     StopAll,
 }
@@ -321,8 +326,9 @@ pub struct Playing {
     /// has ended.
     voice_heard: bool,
     voice_ended: Option<u32>,
-    /// The sound actions (ACSP) started since the host took them: the event's path and its actor's place (the game's).
-    sound_requests: Vec<(String, Option<Vec3>)>,
+    /// The sound actions (ACSP) started since the host took them: the event's path and its actor's index, whose sound
+    /// emitter the instance is attached to.
+    sound_requests: Vec<(String, usize)>,
     /// The party leader's height less 1.75 (slot 0x1B0 with 0, read at 0x007DD14B), for AutoAdjustHeight; 0 with no leader.
     auto_lift: Option<f32>,
 }
@@ -1127,6 +1133,25 @@ fn covers(action: &CutsceneAction, t: f32) -> bool {
 }
 
 impl Playing {
+    /// Where an actor's sound emitter is (the game's coordinates): `SoundEmitter::SoundEmitter` 0x005B8AA0 starts it at the
+    /// origin, and `Actor::SetModelPlace` (0x007CF450, at 0x007CF5D0) moves it to the actor's place, lifted for an actor that
+    /// drives a creature of the area by half the height of the creature's appearance record (0.9 where it has none). Every
+    /// instance attached to the emitter (`AttachInstance` 0x005B9520, `FlushTransformToInstances` 0x005B7710) is put there.
+    pub fn emitter_position(&self, actor: usize) -> Vec3 {
+        let Some(acted) = self.actors.get(actor) else {
+            return Vec3::ZERO;
+        };
+        let Some(place) = acted.position else {
+            return Vec3::ZERO;
+        };
+        let lift = match (acted.object, acted.height) {
+            (None, _) => 0.0,
+            (Some(_), None) => EMITTER_LIFT_NO_RECORD,
+            (Some(_), Some(height)) => height * EMITTER_LIFT_OF_HEIGHT,
+        };
+        place + Vec3::Z * lift
+    }
+
     /// Whether a speak-line action of this cut has a voice to ask for.
     fn has_voice_action(&self) -> bool {
         !self.no_voice
@@ -1290,7 +1315,7 @@ impl Playing {
                 }
                 if x.kind_type == SOUND {
                     if !x.sound.is_empty() {
-                        self.sound_requests.push((x.sound.clone(), self.actors[a].position));
+                        self.sound_requests.push((x.sound.clone(), a));
                     }
                 } else if x.kind_type == PLAY_MOVIE {
                     if !x.movie.is_empty() {
@@ -2792,7 +2817,7 @@ fn prepare(
     mut cutscenes: ResMut<Cutscenes>,
     mut commands: Commands,
     mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut clip_assets: ResMut<Assets<AnimationClip>>,
+    mut clip_assets: crate::audio::creature_sound::NamedClips,
     world: Res<ScriptWorld>,
     mut hacks: Local<Option<HashMap<String, AniHack>>>,
     figures: Query<(&ScriptObject, &crate::world::level::ClipTree)>,
@@ -2896,7 +2921,7 @@ fn prepare(
                 let clip = crate::creature::anim::read_clip(&install.0, &file);
                 match clip {
                     Ok(clip) => {
-                        let handle = clip_assets.add(crate::creature::anim::bevy_clip(&clip, &rest.0));
+                        let handle = clip_assets.assets.add(crate::creature::anim::bevy_clip(&clip, &rest.0));
                         let overlay = clip.additive || file.to_ascii_lowercase().contains("_o.");
                         // An overlay's keys are deltas (an eye's jitter is a few degrees about the rest, its
                         // first key the identity): they go on an additive node over what the rest plays, not
@@ -3071,9 +3096,9 @@ fn update(
         );
         movies.push(request);
     }
-    for (path, at) in playing.sound_requests.drain(..) {
+    for (path, actor) in playing.sound_requests.drain(..) {
         info!("cutscene {}: sound {path} at {:.2} s", playing.name, playing.clock.t);
-        sounds.write(CutsceneSound::Play { path, at });
+        sounds.write(CutsceneSound::Play { path, actor });
     }
     let female = crate::conversation::dialogue::hero_female(&world);
     for (bank, text, speaker) in playing.voice_requests.drain(..) {
@@ -3285,7 +3310,7 @@ pub(crate) fn settle(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut clip_assets: ResMut<Assets<AnimationClip>>,
+    mut clip_assets: crate::audio::creature_sound::NamedClips,
     mut released: Query<(
         Entity,
         &Transform,
@@ -4740,6 +4765,28 @@ mod tests {
                 assert_eq!((l.target, l.node, l.crust, l.offset), (7, 4, true, None));
             }
         }
+    }
+
+    // SoundEmitter::SoundEmitter 0x005B8AA0 and Actor::SetModelPlace 0x007CF450: an actor's sound emitter is at the origin until
+    // the actor is placed, then at its place, lifted by half its creature's height (0.9 with no record) when it drives one.
+    #[test]
+    fn an_actors_sound_emitter_is_at_the_origin_until_placed_then_at_its_place_lifted_for_a_creature() {
+        let cut = Cutscene {
+            actors: vec![Default::default(), Default::default(), Default::default()],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        assert_eq!(playing.emitter_position(0), Vec3::ZERO);
+        playing.actors[0].position = Some(Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(playing.emitter_position(0), Vec3::new(1.0, 2.0, 3.0));
+        playing.actors[1].position = Some(Vec3::new(1.0, 2.0, 3.0));
+        playing.actors[1].object = Some(7);
+        assert_eq!(playing.emitter_position(1), Vec3::new(1.0, 2.0, 3.9));
+        playing.actors[2].position = Some(Vec3::new(1.0, 2.0, 3.0));
+        playing.actors[2].object = Some(8);
+        playing.actors[2].height = Some(2.0);
+        assert_eq!(playing.emitter_position(2), Vec3::new(1.0, 2.0, 4.0));
+        assert_eq!(playing.emitter_position(9), Vec3::ZERO);
     }
 
     #[test]

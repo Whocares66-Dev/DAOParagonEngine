@@ -587,7 +587,8 @@ impl Mixer {
     /// Whether the event is refused at its start: a voice event (its path holds `/VO/`, `CContent_FMOD` slot +0xAC
     /// 0x005C32D0) of the ambient VO categories while `others` (barks outside the mixer) and the voices counted last frame
     /// have reached row 1's limit (the resolver, 0x005BA66C..0x005BA691; silently). The slot's global flag [0x00C32510]
-    /// is FMOD being up. INFERRED (#169): the count is of those categories alone, as the recount is said to be.
+    /// is FMOD being up. The count is of those three categories alone (the recount zeroes it at 0x005BD8EE and adds a voice of
+    /// exactly those names that is playing at 0x005BDBC1).
     pub fn refuses_ambient_vo(&self, path: &str, category: &str, others: usize) -> bool {
         path.contains("/VO/")
             && AMBIENT_VO.iter().any(|c| c.eq_ignore_ascii_case(category))
@@ -798,9 +799,11 @@ fn track_mode(world: Option<Res<crate::scripting::ScriptWorld>>, mut mixer: ResM
 pub struct DriveSet;
 
 /// The categories the options' voice volume sets (ApplyVolumeOptions 0x005BC2F0; the table at 0x00BF9820 and the two named
-/// after it), in lower case as a voice's is. Any other that is not the music takes the effects' (the function names footsteps,
-/// movement, gui, combat, vfx, placeables, ambient, vfxambient, unducked, cutscene, amb_oneshots, dog_main; the children
-/// of those aren't read through the shim, so anything else is taken as one: inferred).
+/// after it), in lower case as a voice's is. The function names every category of `audio_categories.fev` that sits directly
+/// under `master` (the effects' footsteps, movement, gui, combat, vfx, placeables, ambient, vfxambient, unducked, cutscene,
+/// amb_oneshots and dog_main, and the music's through the music controller; the file holds no other), and the three
+/// categories beneath those ([`paragon_core::audio::parent_category`]) take the volume of the one they sit under, as
+/// FMOD's category volumes multiply down the tree.
 const VOICE_CATEGORIES: [&str; 6] = [
     "voconversation",
     "voambient",
@@ -861,7 +864,7 @@ impl Volumes {
     fn of(&self, music: bool, category: &str) -> f32 {
         if music {
             self.music
-        } else if VOICE_CATEGORIES.contains(&category) {
+        } else if VOICE_CATEGORIES.contains(&paragon_core::audio::parent_category(category).unwrap_or(category)) {
             self.dialog
         } else {
             self.effects
@@ -1065,7 +1068,9 @@ fn drive(
 /// `SetEventReverbInstance` (0x005BE6A0): core's [`reverb_send`](paragon_core::audio::reverb_send). The dry flag (+0xCC) is
 /// set when the event's parent group is named `gui`, `music` or `master` (`Play`, compared as whole strings), and for a
 /// voice of the music (whose events are made with their reverb wet at -60 dB, DAOLib dev/AUDIO.md, "Music": the same silence).
-/// An event with `audio_cat` in its path keeps its authored sends, which are not read through the shim: none here (INFERRED).
+/// An event with `audio_cat` in its path keeps its authored sends (0x005C1B40 returns before `SetEventReverbInstance`): the
+/// events of that project, `audio_categories.fev`, are the ducks and pauses of the categories and hold no wave to send, so
+/// there is nothing to send here.
 fn send_of(path: &str, preset: &str, music: bool, groups: &paragon_core::audio::ReverbGroups) -> u32 {
     use paragon_core::audio::{ReverbSend, reverb_send};
     let parent = path.rsplit('/').nth(1).unwrap_or("");
@@ -1169,6 +1174,20 @@ mod tests {
         assert_eq!(v.of(false, "voambient"), 0.3);
         assert_eq!(v.of(false, "hespith_duck"), 0.3);
         assert_eq!(v.of(false, "footsteps"), 0.1);
+    }
+
+    // ApplyVolumeOptions sets the voice volume on `CRambient_ss`; `rat_ambient` sits under it, so its voices take
+    // that volume, while `vfxamb_combat` and `dog_ambient` take their parents' effects volume.
+    #[test]
+    fn apply_volume_options_reaches_the_categories_beneath_those_it_names() {
+        let v = Volumes {
+            effects: 1.0,
+            music: 0.0,
+            dialog: -1.0,
+        };
+        assert_eq!(v.of(false, "rat_ambient"), v.dialog);
+        assert_eq!(v.of(false, "vfxamb_combat"), v.effects);
+        assert_eq!(v.of(false, "dog_ambient"), v.effects);
     }
 
     fn clip(samples: Vec<i16>, channels: u16, start: usize, lead: usize, looping: bool) -> Clip {

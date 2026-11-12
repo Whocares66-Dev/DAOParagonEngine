@@ -4883,6 +4883,7 @@ struct Drawing<'l, 'a, 'w, 's> {
     commands: &'l mut Commands<'w, 's>,
     bindposes: &'l mut Assets<SkinnedMeshInverseBindposes>,
     clips: &'l mut Assets<AnimationClip>,
+    names: &'l mut crate::audio::creature_sound::ClipNames,
     graphs: &'l mut Assets<AnimationGraph>,
     idles: &'l mut HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>>,
     lights: Option<&'l LevelLights>,
@@ -5034,6 +5035,7 @@ impl Drawing<'_, '_, '_, '_> {
                 ))
                 .or_insert_with(|| {
                     let handle = self.clips.reserve_handle();
+                    self.names.insert(&handle, &name);
                     let (length, rest, install) = (clip.length, built.rest.clone(), shared.clone());
                     let waiting = crate::world::pool::spawn(move || {
                         daolib_sys::profile::on_pool(|| {
@@ -5445,7 +5447,7 @@ pub fn draw_made(
     mut assets: DrawAssets,
     (mut bindposes, mut clips, mut graphs): (
         ResMut<Assets<SkinnedMeshInverseBindposes>>,
-        ResMut<Assets<AnimationClip>>,
+        crate::audio::creature_sound::NamedClips,
         ResMut<Assets<AnimationGraph>>,
     ),
     world: Res<crate::scripting::ScriptWorld>,
@@ -5581,7 +5583,8 @@ pub fn draw_made(
         loader: &mut loader,
         commands: &mut commands,
         bindposes: &mut bindposes,
-        clips: &mut clips,
+        clips: &mut clips.assets,
+        names: &mut clips.names,
         graphs: &mut graphs,
         idles: &mut idles,
         lights: level_lights.as_deref(),
@@ -5715,7 +5718,7 @@ pub fn draw_figures(
     mut assets: DrawAssets,
     (mut bindposes, mut clips, mut graphs): (
         ResMut<Assets<SkinnedMeshInverseBindposes>>,
-        ResMut<Assets<AnimationClip>>,
+        crate::audio::creature_sound::NamedClips,
         ResMut<Assets<AnimationGraph>>,
     ),
     mut figures: Query<(Entity, &mut crate::conversation::cutscene::Figure)>,
@@ -5760,7 +5763,8 @@ pub fn draw_figures(
         loader: &mut loader,
         commands: &mut commands,
         bindposes: &mut bindposes,
-        clips: &mut clips,
+        clips: &mut clips.assets,
+        names: &mut clips.names,
         graphs: &mut graphs,
         idles: &mut idles,
         lights: level_lights.as_deref(),
@@ -6449,7 +6453,7 @@ pub fn spawn_area(
     roots: Query<Entity, With<LevelRoot>>,
     mut assets: DrawAssets,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
-    mut clips: ResMut<Assets<AnimationClip>>,
+    mut clips: crate::audio::creature_sound::NamedClips,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
     (mut module_loaded, mut shown_area, warm, mut script_cache): (
@@ -6584,7 +6588,8 @@ pub fn spawn_area(
         loader: &mut loader,
         commands: &mut commands,
         bindposes: &mut bindposes,
-        clips: &mut clips,
+        clips: &mut clips.assets,
+        names: &mut clips.names,
         graphs: &mut graphs,
         idles: &mut idles,
         lights: level_lights.as_deref(),
@@ -7081,7 +7086,7 @@ pub fn spawn_character(
     level_lights: Option<Res<LevelLights>>,
     (mut bindposes, mut clips, mut graphs): (
         ResMut<Assets<SkinnedMeshInverseBindposes>>,
-        ResMut<Assets<AnimationClip>>,
+        crate::audio::creature_sound::NamedClips,
         ResMut<Assets<AnimationGraph>>,
     ),
     script_world: Option<Res<crate::scripting::ScriptWorld>>,
@@ -7247,13 +7252,8 @@ pub fn spawn_character(
         Ok(clip) => {
             let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
             crate::audio::creature_sound::add_events(&install.0, &walk_file, &mut bevy_clip);
-            state.walk = Some(layered(
-                &mut graph,
-                layers,
-                &mut additive,
-                clips.add(bevy_clip),
-                clip.additive,
-            ));
+            let handle = clips.add(bevy_clip, &walk_file);
+            state.walk = Some(layered(&mut graph, layers, &mut additive, handle, clip.additive));
             animated = true;
             info!(
                 "walk cycle {walk_file}: {} s, {} channels",
@@ -7268,13 +7268,11 @@ pub fn spawn_character(
         if let Some(f) = &pause_file {
             crate::audio::creature_sound::add_events(&install.0, f, &mut bevy_clip);
         }
-        state.pause = Some(layered(
-            &mut graph,
-            layers,
-            &mut additive,
-            clips.add(bevy_clip),
-            clip.additive,
-        ));
+        let handle = match &pause_file {
+            Some(f) => clips.add(bevy_clip, f),
+            None => clips.assets.add(bevy_clip),
+        };
+        state.pause = Some(layered(&mut graph, layers, &mut additive, handle, clip.additive));
         animated = true;
     }
     // Its swings, casts and death from its trees, as any creature's, for the commands it is given
@@ -7316,11 +7314,12 @@ pub fn spawn_character(
                 {
                     let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
                     crate::audio::creature_sound::add_events(&install.0, off, &mut bevy_clip);
+                    let handle = clips.add(bevy_clip, off);
                     other_clips.push((
                         id,
                         set.stamp(),
                         (
-                            layered(&mut graph, layers, &mut additive, clips.add(bevy_clip), clip.additive),
+                            layered(&mut graph, layers, &mut additive, handle, clip.additive),
                             clip.length,
                         ),
                     ));
@@ -7347,7 +7346,13 @@ pub fn spawn_character(
                 own_clips.insert(
                     id,
                     (
-                        layered(&mut graph, layers, &mut additive, clips.add(bevy_clip), clip.additive),
+                        layered(
+                            &mut graph,
+                            layers,
+                            &mut additive,
+                            clips.assets.add(bevy_clip),
+                            clip.additive,
+                        ),
                         clip.length,
                     ),
                 );
@@ -7366,7 +7371,13 @@ pub fn spawn_character(
             own_clips.insert(
                 row,
                 (
-                    layered(&mut graph, layers, &mut additive, clips.add(bevy_clip), clip.additive),
+                    layered(
+                        &mut graph,
+                        layers,
+                        &mut additive,
+                        clips.assets.add(bevy_clip),
+                        clip.additive,
+                    ),
                     clip.length,
                 ),
             );
@@ -7384,7 +7395,13 @@ pub fn spawn_character(
             own_clips.insert(
                 row,
                 (
-                    layered(&mut graph, layers, &mut additive, clips.add(bevy_clip), clip.additive),
+                    layered(
+                        &mut graph,
+                        layers,
+                        &mut additive,
+                        clips.assets.add(bevy_clip),
+                        clip.additive,
+                    ),
                     clip.length,
                 ),
             );
@@ -7405,7 +7422,13 @@ pub fn spawn_character(
             own_clips.insert(
                 row,
                 (
-                    layered(&mut graph, layers, &mut additive, clips.add(bevy_clip), clip.additive),
+                    layered(
+                        &mut graph,
+                        layers,
+                        &mut additive,
+                        clips.assets.add(bevy_clip),
+                        clip.additive,
+                    ),
                     clip.length,
                 ),
             );
@@ -7426,7 +7449,7 @@ pub fn spawn_character(
             &mut graph,
             layers,
             &mut additive,
-            clips.add(bevy_clip),
+            clips.assets.add(bevy_clip),
             clip.additive,
         ))
     };
@@ -7446,7 +7469,7 @@ pub fn spawn_character(
             &mut graph,
             layers,
             &mut additive,
-            clips.add(bevy_clip),
+            clips.assets.add(bevy_clip),
             clip.additive,
         ));
     }
@@ -7461,7 +7484,7 @@ pub fn spawn_character(
             &mut graph,
             layers,
             &mut additive,
-            clips.add(bevy_clip),
+            clips.assets.add(bevy_clip),
             clip.additive,
         ))
     };
@@ -7490,7 +7513,7 @@ pub fn spawn_character(
                 &mut graph,
                 layers,
                 &mut additive,
-                clips.add(bevy_clip),
+                clips.assets.add(bevy_clip),
                 clip.additive,
             ))
         };

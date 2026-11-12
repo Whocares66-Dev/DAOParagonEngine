@@ -675,7 +675,7 @@ pub(super) fn deathblow(
     mut cache: ResMut<ScriptCache>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut clip_assets: ResMut<Assets<AnimationClip>>,
+    mut clip_assets: crate::audio::creature_sound::NamedClips,
     mut creatures: Query<(
         &ScriptObject,
         &mut Performer,
@@ -1041,7 +1041,7 @@ pub(super) fn appear_clips(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut clip_assets: ResMut<Assets<AnimationClip>>,
+    mut clip_assets: crate::audio::creature_sound::NamedClips,
     mut creatures: Query<(
         &ScriptObject,
         &mut Performer,
@@ -1148,7 +1148,7 @@ pub(super) fn play_rows(
     mut asked_now: MessageReader<PlayRowNow>,
     mut replayed: MessageReader<ReplayRow>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut clip_assets: ResMut<Assets<AnimationClip>>,
+    mut clip_assets: crate::audio::creature_sound::NamedClips,
     mut creatures: Query<(
         &ScriptObject,
         &mut Performer,
@@ -1323,7 +1323,7 @@ pub(super) fn animation_requests(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut clip_assets: ResMut<Assets<AnimationClip>>,
+    mut clip_assets: crate::audio::creature_sound::NamedClips,
     mut creatures: Query<(
         &ScriptObject,
         &mut Performer,
@@ -2077,7 +2077,7 @@ pub(super) fn fetch_clips(
     install: Res<crate::world::level::Install>,
     world: Res<ScriptWorld>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut clip_assets: ResMut<Assets<AnimationClip>>,
+    mut clip_assets: crate::audio::creature_sound::NamedClips,
     mut creatures: Query<(
         &ScriptObject,
         &mut Performer,
@@ -2231,7 +2231,7 @@ pub(crate) fn tree_clip(
 pub(crate) fn load_row(
     install: &daolib_sys::Index,
     graphs: &mut Assets<AnimationGraph>,
-    clip_assets: &mut Assets<AnimationClip>,
+    clip_assets: &mut crate::audio::creature_sound::NamedClips,
     graph: &AnimationGraphHandle,
     rest: &crate::world::level::ClipRest,
     tree: &crate::world::level::ClipTree,
@@ -2260,7 +2260,8 @@ pub(crate) fn load_row(
     let mut made = crate::creature::anim::bevy_clip(&clip, &rest.0);
     crate::audio::creature_sound::add_events(install, &file, &mut made);
     let parent = performer.layers.map_or(animations.root, |l| l.parent(clip.additive));
-    let node = animations.add_clip(clip_assets.add(made), 1.0, parent);
+    let handle = clip_assets.add(made, &file);
+    let node = animations.add_clip(handle, 1.0, parent);
     if clip.additive {
         performer.additive.insert(node);
     }

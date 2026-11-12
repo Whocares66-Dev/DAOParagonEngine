@@ -555,8 +555,9 @@ const LIMIT_START_SLACK: f64 = 2.0;
 /// square root never gives). With no maximum playbacks above 0 in the group the limit is 0: every instance is past it
 /// and the threshold distance 0.
 ///
-/// `group` is ordered as the engine's vector; the orders are for indices of it. `std::sort` is unstable, so which of
-/// two instances at exactly the same distance is nearer is INFERRED (this keeps the group's order).
+/// `group` is ordered as the engine's vector; the orders are for indices of it. The sort is the exe's own `std::sort`
+/// (`std::_Sort` 0x007C51D0, [`crate::msvc_sort`]), so which of two instances at exactly the same distance is
+/// nearer is the exe's: the group's order up to 32 instances, the introsort's beyond.
 pub fn update_playback_limits(group: &[LimitedVoice], listener: [f32; 3]) -> Vec<LimitOrder> {
     let mut limit = 0;
     let mut by_distance: Vec<(f32, usize)> = Vec::with_capacity(group.len());
@@ -567,15 +568,7 @@ pub fn update_playback_limits(group: &[LimitedVoice], listener: [f32; 3]) -> Vec
             limit = v.max_playbacks;
         }
     }
-    by_distance.sort_by(|a, b| {
-        if a.0 < b.0 {
-            std::cmp::Ordering::Less
-        } else if b.0 < a.0 {
-            std::cmp::Ordering::Greater
-        } else {
-            std::cmp::Ordering::Equal
-        }
-    });
+    crate::msvc_sort::sort(&mut by_distance, |a, b| a.0 < b.0);
     let nth = if limit > 0 && (limit as usize) <= by_distance.len() {
         by_distance[limit as usize - 1].0
     } else {

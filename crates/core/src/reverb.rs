@@ -60,8 +60,11 @@ pub struct ReverbProps {
 }
 
 impl ReverbProps {
-    /// FMOD's "off" preset (built by 0x005C23E0 for an empty or unknown name): Room and RoomHF -10000. The other fields
-    /// are FMOD's `FMOD_PRESET_OFF` as the exe's stack copy of it shows (INFERRED where it is not read).
+    /// The properties `ReverbChannelGroup_SetPreset` (0x005C23E0) starts from, kept for an empty or unknown name: Room
+    /// and RoomHF -10000 (0xFFFFD8F0 at 0x005C2457), and the other fields as the exe's stack copy of them holds
+    /// them, 0x005C2440 to 0x005C24F0: reflections -2602, reflection delay 0.007, reverb 200, reverb delay 0.011,
+    /// HF reference 5000, LF reference 250, and diffusion and density 0 (the copy sets neither; the generic preset's
+    /// 100 are written only by its own branch).
     pub const OFF: ReverbProps = ReverbProps {
         dry: 0,
         room: -10000,
@@ -69,6 +72,27 @@ impl ReverbProps {
         room_rolloff: 0.0,
         decay_time: 1.0,
         decay_hf_ratio: 1.0,
+        reflections: -2602,
+        reflect_delay: 0.007,
+        reverb: 200,
+        reverb_delay: 0.011,
+        diffusion: 0.0,
+        density: 0.0,
+        hf_reference: 5000.0,
+        room_lf: 0,
+        lf_reference: 250.0,
+    };
+
+    /// The preset of the name `force_generic`, which `ReverbChannelGroup_SetPreset` (0x005C23E0) builds itself instead of
+    /// asking the event system (the name compared exactly, 0x005C24FD): Room -1000, RoomHF -100, decay 1.49 s at 0.83,
+    /// reflections -2602 after 0.007 s, reverb 200 after 0.011 s, diffusion and density 100, references 5000 and 250 Hz.
+    pub const GENERIC: ReverbProps = ReverbProps {
+        dry: 0,
+        room: -1000,
+        room_hf: -100,
+        room_rolloff: 0.0,
+        decay_time: 1.49,
+        decay_hf_ratio: 0.83,
         reflections: -2602,
         reflect_delay: 0.007,
         reverb: 200,

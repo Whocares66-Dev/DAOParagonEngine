@@ -10,8 +10,7 @@ gog,file,statement,read
 0x00A61B7F,crates/core/src/animation/trees.rs,"the name compared without case, as `index_of` does; the exe's `StringList::Contains` was not read for it.",seed
 0x006A5200,crates/core/src/approach.rs,"`fighting` also answers the run speed's and the steering's tests, which do not read the byte).",seed
 0x0074D0A0,crates/core/src/approach.rs,host gives one (INFERRED).,seed
-0x0076C0B8,crates/core/src/audio.rs,DAOLib dev/AUDIO.md).,seed
-0x00AFEDB0,crates/core/src/audio.rs,this keeps the group's order).,seed
+0x005C1BC0,crates/core/src/audio.rs,DAOLib dev/AUDIO.md).,external: fmodex.dll!FMOD::ChannelGroup::setPaused
 0x0076EBE0,crates/core/src/camera.rs,"a member's radius (its vslot 0x9C) taken as half a metre, as objects.rs takes apr_base's PERSPACE.",seed
 0x0076F0B0,crates/core/src/camera.rs,"the first touch along the sweep is the hit nearest its start, a capsule that overlaps at the",seed
 0x006C2350,crates/core/src/camera.rs,the reset's,seed
@@ -87,10 +86,9 @@ unknown,crates/core/src/interface/game_mode.rs,from which modes,seed
 0x00A62E00,crates/core/src/performing.rs,"the engine's path holds its start as Paragon's does, `walker.next` being 1): 5 points or",seed
 0x00694E90,crates/core/src/performing.rs,the flinch's 5.0 is the,seed
 0x006B5B30,crates/core/src/performing.rs,the sub-action's,seed
-0x005BFC70,crates/core/src/reverb.rs,from the count and the order the file keeps). The same fifteen are [`ReverbProps`]: the file's,seed
-0x005BFC70,crates/core/src/reverb.rs,here and in [`ReverbDesign`]: how the fifteen,seed
-0x005C09A0,crates/core/src/reverb.rs,"throughout: FMOD's reverb is closed, the exe only hands it the values).",seed
-0x005C23E0,crates/core/src/reverb.rs,where it is not read).,seed
+0x005BFC70,crates/core/src/reverb.rs,from the count and the order the file keeps). The same fifteen are [`ReverbProps`]: the file's,external: fmodex.dll!FMOD::DSP::setParameter
+0x005BFC70,crates/core/src/reverb.rs,here and in [`ReverbDesign`]: how the fifteen,external: fmodex.dll!FMOD::DSP::setParameter
+0x005BFC70,crates/core/src/reverb.rs,"throughout: FMOD's reverb is closed, the exe only hands it the values).",external: fmodex.dll!FMOD::DSP::setParameter
 0x00768AE0,crates/core/src/screens.rs,"disassembly with DAOLib's `tools/daoexe.py` (addresses below), ""(checked)"" where the code was read and ""(INFERRED)""",seed
 0x006CB6F0,crates/core/src/screens.rs,from the same offset in,seed
 0x005D5CA0,crates/core/src/screens.rs,"the hero),",seed
@@ -117,22 +115,14 @@ unknown,crates/daolib-sys/src/collision.rs,the normal,seed
 0x00BF6154,crates/paragon-gui/src/player.rs,for a full,seed
 0x0051A109,crates/paragon-gui/src/player.rs,"that the re-resolve delivers). Else a new observer, its id counting down from",seed
 unknown,crates/paragon/src/audio.rs,every installed add-in's,seed
-unknown,crates/paragon/src/audio/ambience.rs,"The area's teardown stops an object and deletes its instance at once, which cuts the fade (INFERRED, #169).",seed
-0x0079B3D0,crates/paragon/src/audio/ambience.rs,the exe's caller of those slots for a,seed
-0x00AE076C,crates/paragon/src/audio/audio_device.rs,"from DirectSound's focus rule, #169). So a sink is muted, not paused: it goes on and is heard again at",seed
-0x006A2400,crates/paragon/src/audio/creature_sound.rs,(ids 14 and 17); that a sound started after the change keeps the volume is inferred.,seed
-0x0074C360,crates/paragon/src/audio/creature_sound.rs,"`glo_fly_plc/da_doors/door_open/small_open`; DAOLib dev/AUDIO.md 8.8). Played at the placeable, attenuated (inferred:",seed
-0x00A60260,crates/paragon/src/audio/creature_sound.rs,"the exe keys by the clip's name, and the event does not",seed
-0x005BCCD0,crates/paragon/src/audio/ducking.rs,"`OnGameloading` while loading (the exe asks for `OnGameLoading`; FMOD's lookup taken to ignore case, inferred),",seed
+0x005BF600,crates/paragon/src/audio/ambience.rs,"The area's teardown stops an object and deletes its instance at once, which cuts the fade (INFERRED, #169).",external: fmod_event.dll!FMOD::Event::stop
+0x005C54B0,crates/paragon/src/audio/audio_device.rs,"from DirectSound's focus rule, #169). So a sink is muted, not paused: it goes on and is heard again at",external: fmodex.dll!FMOD::System::setOutput
+0x005C1C20,crates/paragon/src/audio/ducking.rs,"`OnGameloading` while loading (the exe asks for `OnGameLoading` through `EventSystem::getEvent`, vtable slot 0x48 called at 0x005C1C9D, the name from FMOD's header order and DAOLib AUDIO.md; FMOD's lookup taken to ignore case, inferred),",external: fmod_event.dll!FMOD::EventSystem::getEvent (vtable +0x48)
 0x005BAC80,crates/paragon/src/audio/gamesound.rs,An actor with no place yet is heard at the listener (inferred).,seed
-0x005BE6A0,crates/paragon/src/audio/mixer.rs,"An event with `audio_cat` in its path keeps its authored sends, which are not read through the shim: none here (INFERRED).",seed
-unknown,crates/paragon/src/audio/mixer.rs,occlusion.rs); the reverb occlusion is always 0.,seed
-0x005BC2F0,crates/paragon/src/audio/mixer.rs,"of those aren't read through the shim, so anything else is taken as one: inferred).",seed
-0x005BA66C,crates/paragon/src/audio/mixer.rs,"the count is of those categories alone, as the recount is said to be.",seed
-0x005C54B0,crates/paragon/src/audio/occlusion.rs,so it is louder and brighter behind a wall than the game's.,seed
-0x00A2CA2E,crates/paragon/src/audio/occlusion.rs,to be what the exe means by a,seed
-0x005B6EB0,crates/paragon/src/audio/reverb.rs,core's [`ReverbDesign`] (INFERRED).,seed
-0x005C23E0,crates/paragon/src/audio/reverb.rs,FMOD's own lookup is not read).,seed
+0x005C08D0,crates/paragon/src/audio/mixer.rs,occlusion.rs); the reverb occlusion is always 0.,external: fmod_event.dll!FMOD::Event::set3DOcclusion
+0x005C08D0,crates/paragon/src/audio/occlusion.rs,so it is louder and brighter behind a wall than the game's.,external: fmod_event.dll!FMOD::Event::set3DOcclusion
+0x005BFC70,crates/paragon/src/audio/reverb.rs,core's [`ReverbDesign`] (INFERRED).,external: fmodex.dll!FMOD::DSP::setParameter
+0x005C23E0,crates/paragon/src/audio/reverb.rs,"FMOD's own lookup, `EventSystem::getReverbPreset` (vtable slot 0x64 called at 0x005C26B2, the name from FMOD's header order and DAOLib AUDIO.md), is closed code).",external: fmod_event.dll!FMOD::EventSystem::getReverbPreset (vtable +0x64)
 0x006C2390,crates/paragon/src/camera.rs,the script's); the rig refuses one while another runs. The frame's step is the render clock's,seed
 0x0053D790,crates/paragon/src/camera/cutoff.rs,"another, 0x16 the emitter group, which gives it to each of its emitters, 0x0053D790) of an object",seed
 0x0052CC60,crates/paragon/src/camera/cutoff.rs,"from the class's name, into the shadow map, which Paragon's trees",seed

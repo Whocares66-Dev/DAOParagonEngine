@@ -478,9 +478,12 @@ fn play_sounds(
 
 /// An area made current sets its reverb at once (0x006881C9, `CCArea` 0x0067A080 with time 0; the region stack is not
 /// consulted), and the regions the controlled creature crosses enter and leave its stack (`CCTriggerAudioReverb`'s
-/// slots 0x0079B3D0 and 0x0079AB70, cross-fading 0.33 s). INFERRED (#169): the exe's caller of those slots for a
-/// reverb region is unread (a crossing's set leaves the reverb and volume triggers off it, DAOLib dev/AUDIO.md Q7), so
-/// the creature's crossing of their outline stands in. The groups fade every frame (0x005C09A0).
+/// slots 0x0079B3D0 and 0x0079AB70, cross-fading 0.33 s). The slots are raised by `CCTrigger::RaiseEnterOrExitEvent`
+/// (0x00799850) from `CCCreature::UpdateTriggerSet` (0x006AE100), whose set `RefreshTriggerMembership` (0x006B2F70, from
+/// `OnPositionChanged` at 0x006B610A) takes from the area's objects that hold the creature's position by `ContainsPoint`
+/// (vtable slot 0x180, `CCTrigger::ContainsPoint` 0x00799130): the outline alone, in the plane, with no height and no
+/// physics shape (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0 reports placeables only). The creature's crossing of the
+/// outline is therefore the exe's own test. The groups fade every frame (0x005C09A0).
 fn listener_reverb(
     shown: Res<crate::world::level::AreaToShow>,
     time: Res<Time>,

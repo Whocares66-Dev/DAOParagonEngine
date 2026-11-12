@@ -287,10 +287,11 @@ fn voice_music(mut speaks: MessageReader<Speak>, mixer: Res<Mixer>, mut music: M
     }
 }
 
-/// The voices of the cutscenes' sound actions still sounding, and whether each loops: a skip to a cut's end stops
-/// them all, the cut's end the loops.
+/// The voices of the cutscenes' sound actions still sounding, whether each loops, and the actor whose emitter holds it: a skip to
+/// a cut's end stops them all, the cut's end the loops. Each follows its actor's emitter (`SoundEmitter::FlushTransformToInstances`
+/// 0x005B7710).
 #[derive(Resource, Default)]
-struct CutsceneVoices(Vec<(VoiceId, bool)>);
+struct CutsceneVoices(Vec<(VoiceId, bool, usize)>);
 
 /// A cutscene's sound actions (cutscene.rs, ACSP): the event played as the cut started it (0x005BAC80 with the
 /// cutscene's scale 1), 3-D at its actor where the event is 3-D, its `#music:` order given to the music (the cuts'
@@ -308,18 +309,23 @@ fn cutscene_sounds(
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
 ) {
     let _phase = daolib_sys::profile::phase("sys gamesound::cutscene_sounds");
-    kept.0.retain(|(v, _)| mixer.alive(*v));
+    kept.0.retain(|(v, _, _)| mixer.alive(*v));
     if cutscenes.playing.is_none() {
-        kept.0.retain(|&(v, looping)| {
+        kept.0.retain(|&(v, looping, _)| {
             if looping {
                 mixer.stop_event(v);
             }
             !looping
         });
     }
+    if let Some(playing) = &cutscenes.playing {
+        for &(v, _, actor) in &kept.0 {
+            mixer.set_at(v, playing.emitter_position(actor));
+        }
+    }
     for a in asked.read() {
         match a {
-            crate::conversation::cutscene::CutsceneSound::Play { path, at } => {
+            crate::conversation::cutscene::CutsceneSound::Play { path, actor } => {
                 let mut looping = false;
                 let event = mixer.bank.event(path);
                 if let Some(event) = &event {
@@ -329,14 +335,18 @@ fn cutscene_sounds(
                     }
                     looping = parts(event, &[]).iter().any(|p| p.repeat == Repeat::Loop);
                 }
-                // An actor with no place yet is heard at the listener (inferred).
-                let at = at.unwrap_or(listener.at);
+                // The instance is attached to the actor's emitter (`AttachInstance` at 0x007DA7C1), which is at the origin until the
+                // actor is placed.
+                let at = cutscenes
+                    .playing
+                    .as_ref()
+                    .map_or(Vec3::ZERO, |p| p.emitter_position(*actor));
                 let voices = crate::audio::creature_sound::start_event(
                     &mut mixer,
                     &listener,
                     path,
                     at,
-                    at != listener.at,
+                    true,
                     true,
                     true,
                     &[],
@@ -345,10 +355,10 @@ fn cutscene_sounds(
                 if let Some(event) = &event {
                     ducking.push(&voices, event);
                 }
-                kept.0.extend(voices.into_iter().map(|v| (v, looping)));
+                kept.0.extend(voices.into_iter().map(|v| (v, looping, *actor)));
             }
             crate::conversation::cutscene::CutsceneSound::StopAll => {
-                for (v, _) in kept.0.drain(..) {
+                for (v, _, _) in kept.0.drain(..) {
                     mixer.stop_event(v);
                 }
             }
