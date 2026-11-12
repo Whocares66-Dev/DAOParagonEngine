@@ -562,10 +562,10 @@ fn play(
         // The start-up list's `Finish` returns to the start menu, once (0x006DC040 calls `ReturnToStartMenu(0)`).
         if std::mem::take(&mut movies.to_start_menu) {
             world.0.return_to_start_menu(false);
-            // The movie is finished (`IsFinished` 0x006DC3A0): the controller's take makes the switch.
-            world.0.leave_movie();
+            // The movie is finished (`IsFinished` 0x006DC3A0): the controller's update takes the request (CALL 0x00641F9A).
+            world.0.leave_movie(); // CALL 0x00641F9A
         } else {
-            world.0.leave_movie();
+            world.0.leave_movie(); // CALL 0x00641F9A
         }
     }
 }
