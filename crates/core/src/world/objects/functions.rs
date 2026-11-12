@@ -436,8 +436,7 @@ impl Functions<'_> {
                     self.take_item(o);
                 }
                 let at = self.world.now + f64::from(delay.max(0)) / 1000.0;
-                // Slot 0x198 (`MOV EDX, [EDX+0x198]; CALL EDX` at 0x00659A37), 0x00696A60: the flag and event 0xB.
-                crate::world::destroy::queue(self.world, o, at);
+                crate::world::destroy::queue(self.world, o, at); // slot 0x198, CALL EDX at 0x00659A37
             }
             IS_DESTROYABLE => {
                 // IsDestroyable (0x00659A50): the flag +0x2BC, as SetDestroyable or the template

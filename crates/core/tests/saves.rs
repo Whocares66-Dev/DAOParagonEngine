@@ -112,7 +112,13 @@ const SAVED_DESTROY: (i32, u32, u32, f64) = (paragon_core::destroy::DESTROY_EVEN
 #[test]
 fn write_event_queue_0x0064a9d0_keeps_plain_events_of_every_type() {
     let mut w = paragon_core::World::default();
-    let read = [FIRST_EVENT, SECOND_EVENT, ITEM_USE_EVENT, UNMODELLED_EVENT, SAVED_DESTROY];
+    let read = [
+        FIRST_EVENT,
+        SECOND_EVENT,
+        ITEM_USE_EVENT,
+        UNMODELLED_EVENT,
+        SAVED_DESTROY,
+    ];
     for (id, caller, target, at) in read {
         assert!(w.restore_plain_event(id, caller, target, at));
     }

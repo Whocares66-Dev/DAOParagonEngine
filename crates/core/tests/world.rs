@@ -104,10 +104,16 @@ fn on_anim_event_animation_done_0x0074d200_clears_the_byte_and_keeps_the_first_d
     w.now = ANIMATION_DONE_AT;
     placeable_animation_done(&mut w, Some(&Rows), p);
     assert!(!w.get(p).unwrap().state.contains_key(PLACEABLE_TRANSITION));
-    assert_eq!(destroy::due_at(&w, p), Some(ANIMATION_DONE_AT + REMOVAL_DELAY_MS / f64::from(paragon_core::MS_PER_SECOND)));
+    assert_eq!(
+        destroy::due_at(&w, p),
+        Some(ANIMATION_DONE_AT + REMOVAL_DELAY_MS / f64::from(paragon_core::MS_PER_SECOND))
+    );
     w.now = ANIMATION_DONE_AT + 1.0;
     placeable_animation_done(&mut w, Some(&Rows), p);
-    assert_eq!(destroy::due_at(&w, p), Some(ANIMATION_DONE_AT + REMOVAL_DELAY_MS / f64::from(paragon_core::MS_PER_SECOND)));
+    assert_eq!(
+        destroy::due_at(&w, p),
+        Some(ANIMATION_DONE_AT + REMOVAL_DELAY_MS / f64::from(paragon_core::MS_PER_SECOND))
+    );
     // Alive, or of a type that stays: no destroy.
     let alive = placeable(&mut w, area, 5);
     w.get_mut(alive).unwrap().state.insert("health", 4);
