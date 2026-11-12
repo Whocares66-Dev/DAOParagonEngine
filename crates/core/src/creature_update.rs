@@ -150,11 +150,6 @@ pub(crate) fn updates_combatant(world: &World, id: u32) -> bool {
     updates(world, id) && state(world, id, "combatant") == 0
 }
 
-/// Whether it gets into the statue (+0xC94) = 0 block inside that one: the threat table, the roam check, regeneration.
-pub(crate) fn updates_free(world: &World, id: u32) -> bool {
-    updates_combatant(world, id) && state(world, id, "statue") == 0
-}
-
 fn state(world: &World, id: u32, key: &str) -> i32 {
     world.get(id).and_then(|o| o.state.get(key).copied()).unwrap_or(0)
 }
@@ -638,9 +633,10 @@ mod tests {
     fn a_statue_a_non_combatant_or_a_creature_in_no_level_list_runs_nothing() {
         let (mut w, c) = setup();
         let far = w.add(ObjectType::Creature, "f", "", 99_999, [0.0; 3]);
-        assert!(updates_free(&w, c) && !updates(&w, far));
+        let statue_block = |w: &World| crate::world_update::turn_of(w, c).is_some_and(|t| t.statue_block);
+        assert!(statue_block(&w) && !updates(&w, far));
         w.get_mut(c).unwrap().state.insert("statue", 1);
-        assert!(updates_combatant(&w, c) && !updates_free(&w, c));
+        assert!(updates_combatant(&w, c) && !statue_block(&w));
         w.get_mut(c).unwrap().state.insert("combatant", 1);
         assert!(updates(&w, c) && !updates_combatant(&w, c));
     }

@@ -1234,7 +1234,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 /// doing ended, `ClearAllCommands(1, 1)` (the hard clear: what is not static dropped, the command under way ended as cleared).
 /// Its animation is then paused and its speed set to 0, and back to 1 when it is made a creature again; that is the host's
 /// (the creature's `statue` state is what it reads). The update's statue block, which a statue skips, is
-/// [`crate::creature_update::updates_free`]. Nothing for a thing that is not a creature.
+/// the turn's [`crate::world_update::Turn::statue_block`]. Nothing for a thing that is not a creature.
 pub fn set_is_statue(world: &mut crate::world::World, o: u32, statue: bool) {
     if statue && world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
         // PUSH 1 / PUSH 1 / CALL 0x0073C930 at 0x0069F4B3: hard and and_static, a static command under way ended too.
