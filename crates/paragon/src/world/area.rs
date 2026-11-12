@@ -71,6 +71,14 @@ impl Placed {
             group_overridden: self.reactions.group_overridden,
             group_force_hostile: self.reactions.group_force_hostile,
             listeners: self.reactions.listeners.clone(),
+            event_script: self.reactions.event_script.clone(),
+            is_destroyable: self.reactions.is_destroyable,
+            plot: self.reactions.plot,
+            immortal: self.reactions.immortal,
+            enabled_events: self.reactions.enabled_events.clone(),
+            group_id: self.reactions.group_id,
+            ai_level: self.reactions.ai_level,
+            conversation: self.reactions.conversation.clone(),
         }
     }
 

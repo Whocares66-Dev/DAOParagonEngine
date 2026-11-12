@@ -72,16 +72,65 @@ pub struct InstanceReactions {
     pub group_force_hostile: Option<i32>,
     /// EventListeners (+0x298): each record's event type and the ids listening, in the file's order.
     pub listeners: Vec<(i32, Vec<u32>)>,
+    /// EventScript, where written and not empty.
+    pub event_script: Option<String>,
+    /// IsDestroyable (+0x2BC).
+    pub is_destroyable: Option<bool>,
+    /// Plot.
+    pub plot: Option<bool>,
+    /// Immortal.
+    pub immortal: Option<u8>,
+    /// The EventScripts' EnabledEvents' EventIds, in the file's order.
+    pub enabled_events: Vec<i32>,
+    /// GroupId.
+    pub group_id: Option<u32>,
+    /// AILevel.
+    pub ai_level: Option<i32>,
+    /// Conversation.
+    pub conversation: Option<String>,
 }
 
 impl crate::world::World {
-    /// The reaction block of `CCObject::ReadFields` (0x0069B0CB): LastHostileActor, GroupOverridden and GroupForceHsti each
-    /// read with the object's current value as the default, and the EventListeners appended to the object's list (0x0069B0B1
-    /// loops over the records, each pushed with its ids). The override pair is one state, `reaction_override`
-    /// (`SetReactionOverride`: +0x3B8 = 1, +0x3BC = bHostile; present while overridden, its value the hostility),
-    /// so an instance's overridden byte of 0 takes it off and a nonzero one puts it on with GroupForceHsti (the current
-    /// hostility where the instance lacks it).
+    /// The instance block of `CCObject::ReadFields` (0x0069AAD0), in its order, each field read with the object's current value
+    /// as the default (so one the instance lacks leaves the template's):
+    /// - EventScript, only where written and not empty (`CResRef::GetLength` at 0x0069ADD4): the object's script (+0x26C,
+    ///   0x0069AE13);
+    /// - IsDestroyable (+0x2BC, 0x0069AE67), Plot (+0x2C4, 0x0069AE8C) and Immortal (+0x2C0, read at 0x0069AE92);
+    /// - the EventScripts' EnabledEvents: each EventId inserted in the object's switched-off set (+0x28C, CALL 0x00600F00 at
+    ///   0x0069AF5F, the set `SetEventEnabled` 0x00698C00 puts a type in to switch it off), added to what the template has;
+    /// - the EventListeners appended to the object's list (0x0069B0B1 loops over the records, each pushed with its ids);
+    /// - LastHostileActor, GroupOverridden and GroupForceHsti (0x0069B0CB). The override pair is one state,
+    ///   `reaction_override` (`SetReactionOverride`: +0x3B8 = 1, +0x3BC = bHostile; present while overridden, its value the
+    ///   hostility), so an instance's overridden byte of 0 takes it off and a nonzero one puts it on with GroupForceHsti (the
+    ///   current hostility where the instance lacks it);
+    /// - GroupId (+0x3C0, 0x0069B13C);
+    /// - AILevel, only where written: the object's slot 0x150 (`CCObject::SetAILevel` 0x00699FC0, CALL at 0x0069B18B), then
+    ///   the lock (+0x2B4 = 1 at 0x0069B18D) against later changes;
+    /// - Conversation, lowered (`CResRef::CopyLowered`, CALL 0x00A2A090 at 0x0069B21F): the object's dialog.
+    ///
+    /// TeamId and InteractRadius, read between them, are `instance_state`'s.
     pub fn read_instance_reactions(&mut self, object: u32, r: &InstanceReactions) {
+        let Some(o) = self.get_mut(object) else {
+            return;
+        };
+        if let Some(script) = r.event_script.as_ref().filter(|s| !s.is_empty()) {
+            o.script = script.clone();
+        }
+        if let Some(destroyable) = r.is_destroyable {
+            o.state.insert("destroyable", i32::from(destroyable));
+        }
+        if let Some(plot) = r.plot {
+            o.state.insert("plot", i32::from(plot));
+        }
+        if let Some(immortal) = r.immortal {
+            o.state.insert("immortal", i32::from(immortal));
+        }
+        o.disabled_events.extend(r.enabled_events.iter().copied());
+        for (kind, ids) in &r.listeners {
+            for &listener in ids {
+                self.listen(object, listener, *kind);
+            }
+        }
         let Some(o) = self.get_mut(object) else {
             return;
         };
@@ -96,10 +145,21 @@ impl crate::world::World {
         } else {
             o.state.remove("reaction_override");
         }
-        for (kind, ids) in &r.listeners {
-            for &listener in ids {
-                self.listen(object, listener, *kind);
+        if let Some(group) = r.group_id {
+            o.state.insert("group", group as i32);
+        }
+        if let Some(level) = r.ai_level {
+            crate::party::store_ai_level(self, object, level); // CALL [EDX + 0x150] at 0x0069B18B
+            if let Some(o) = self.get_mut(object) {
+                o.state.insert(crate::party::AI_LOCK, 1);
             }
+        }
+        if let Some(dialog) = r.conversation.as_ref()
+            && let Some(o) = self.get_mut(object)
+        {
+            // HasConversation answers the resref's being set (the template load's `has_conversation`, level.rs).
+            o.state.insert("has_conversation", i32::from(!dialog.is_empty()));
+            o.strings.insert("dialog", dialog.to_lowercase());
         }
     }
 }

@@ -6649,9 +6649,6 @@ pub fn spawn_area(
             area_object,
             placed.at.to_array(),
         );
-        // The instance's reaction block, after the template's (`CCObject::ReadFields` 0x0069B0CB, called by the placeable's
-        // ReadFields at 0x007503C9).
-        world.0.read_instance_reactions(object, &placed.instance_reactions()); // call 0x007503C9
         if let Some(o) = world.0.get_mut(object) {
             o.active = placed.active;
             // Its facing from the area's orientation, as a waypoint's above, before anything reads it (#284). Its shapes
@@ -6727,6 +6724,10 @@ pub fn spawn_area(
                 o.interaction_radius = r;
             }
         }
+        // The rest of CCObject's part of the reader (0x0069AAD0, called by the placeable's ReadFields at 0x007503C9) over the
+        // template's values just set: EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the reaction
+        // block, GroupId, AILevel and Conversation, each only where the instance has it.
+        world.0.read_instance_reactions(object, &placed.instance_reactions()); // call 0x007503C9
         // `CCPlaceable::FinishLoad` (0x007528D0) ends with `RefreshActionLabels(true)` (0x0075298B).
         // CALL 0x0075298B in 0x007528D0.
         crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
@@ -6831,9 +6832,6 @@ pub fn spawn_area(
             area_object,
             placed.at.to_array(),
         );
-        // The instance's reaction block, after the template's (`CCObject::ReadFields` 0x0069B0CB, called by the creature's
-        // ReadFields at 0x006C0745).
-        world.0.read_instance_reactions(object, &placed.instance_reactions()); // call 0x006C0745
         // Its script and its template's variables, the instance's ints over them; then the
         // engine's EVENT_TYPE_SPAWN (3), which the creature's script (creature_core) handles.
         let template = {
@@ -6889,6 +6887,10 @@ pub fn spawn_area(
                 o.state.insert(paragon_core::TEMPLATE_DRAWN, 1);
             }
         }
+        // The rest of CCObject's part of the reader (0x0069AAD0, called by the creature's ReadFields at 0x006C0745) over the
+        // template's values just set: EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the reaction
+        // block, GroupId, AILevel and Conversation, each only where the instance has it.
+        world.0.read_instance_reactions(object, &placed.instance_reactions()); // call 0x006C0745
         // Its GroupId, read by `CCCreature::ReadFields` (0x006C0833) through `SetGroupId`: its IsHostile is cached then.
         paragon_core::cache_hostility(&mut world.0, object);
         if let Some(saved) = &placed.saved {

@@ -3995,7 +3995,45 @@ extern "C"
             out->group_force_hostile = *placed->groupForceHostile;
         }
         out->listener_count = static_cast<uint32_t>(placed->eventListeners.size());
+        if (placed->isDestroyable)
+        {
+            out->present |= DL_AREA_REACTION_IS_DESTROYABLE;
+            out->is_destroyable = *placed->isDestroyable ? 1 : 0;
+        }
+        if (placed->plot)
+        {
+            out->present |= DL_AREA_REACTION_PLOT;
+            out->plot = *placed->plot ? 1 : 0;
+        }
+        if (placed->immortal)
+        {
+            out->present |= DL_AREA_REACTION_IMMORTAL;
+            out->immortal = *placed->immortal;
+        }
+        if (placed->groupId)
+        {
+            out->present |= DL_AREA_REACTION_GROUP_ID;
+            out->group_id = *placed->groupId;
+        }
+        if (placed->aiLevel)
+        {
+            out->present |= DL_AREA_REACTION_AI_LEVEL;
+            out->ai_level = *placed->aiLevel;
+        }
+        out->enabled_event_count = static_cast<uint32_t>(placed->enabledEvents.size());
+        out->event_script = placed->eventScript ? placed->eventScript->c_str() : nullptr;
+        out->conversation = placed->conversation ? placed->conversation->c_str() : nullptr;
         return 1;
+    }
+
+    const int32_t *dl_area_object_enabled_events(const dl_area *area, uint32_t kind, uint32_t at, uint32_t *count)
+    {
+        *count = 0;
+        const auto *placed = area->Object(kind, at);
+        if (!placed || placed->enabledEvents.empty())
+            return nullptr;
+        *count = static_cast<uint32_t>(placed->enabledEvents.size());
+        return placed->enabledEvents.data();
     }
 
     const int32_t *dl_area_object_listener(const dl_area *area, uint32_t kind, uint32_t at, uint32_t index,

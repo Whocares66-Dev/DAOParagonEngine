@@ -363,15 +363,43 @@ pub mod ffi {
         pub importance: i32,
     }
 
-    /// `dl_area_object_reactions` (daolib_shim.h's DL_AREA_REACTION_*).
+    /// `dl_area_object_reactions` (daolib_shim.h's DL_AREA_REACTION_*); its strings are null where absent, so its
+    /// `Default` is written out.
     #[repr(C)]
-    #[derive(Default)]
     pub struct dl_area_object_reactions {
         pub present: u32,
         pub last_hostile_actor: u32,
         pub group_overridden: i32,
         pub group_force_hostile: i32,
         pub listener_count: u32,
+        pub is_destroyable: i32,
+        pub plot: i32,
+        pub immortal: i32,
+        pub group_id: u32,
+        pub ai_level: i32,
+        pub enabled_event_count: u32,
+        pub event_script: *const c_char,
+        pub conversation: *const c_char,
+    }
+
+    impl Default for dl_area_object_reactions {
+        fn default() -> Self {
+            Self {
+                present: 0,
+                last_hostile_actor: 0,
+                group_overridden: 0,
+                group_force_hostile: 0,
+                listener_count: 0,
+                is_destroyable: 0,
+                plot: 0,
+                immortal: 0,
+                group_id: 0,
+                ai_level: 0,
+                enabled_event_count: 0,
+                event_script: std::ptr::null(),
+                conversation: std::ptr::null(),
+            }
+        }
     }
 
     /// A creature's or placeable's own fields over its template's, with a bit of `present` for each the instance has
@@ -1120,6 +1148,7 @@ pub mod ffi {
             at: u32,
             out: *mut dl_area_object_reactions,
         ) -> i32;
+        pub fn dl_area_object_enabled_events(area: *const Area, kind: u32, at: u32, count: *mut u32) -> *const i32;
         pub fn dl_area_object_listener(
             area: *const Area,
             kind: u32,
@@ -5417,6 +5446,22 @@ pub struct ObjectReactions {
     pub group_force_hostile: Option<i32>,
     /// EventListeners (+0x298): each record's event type and the ids listening to it, in the file's order.
     pub listeners: Vec<(i32, Vec<u32>)>,
+    /// EventScript, where written and not empty (DAOLib 2b52bba).
+    pub event_script: Option<String>,
+    /// IsDestroyable (+0x2BC).
+    pub is_destroyable: Option<bool>,
+    /// Plot.
+    pub plot: Option<bool>,
+    /// Immortal.
+    pub immortal: Option<u8>,
+    /// The EventScripts' EnabledEvents' EventIds, in the file's order: added to the object's set (+0x28C).
+    pub enabled_events: Vec<i32>,
+    /// GroupId.
+    pub group_id: Option<u32>,
+    /// AILevel: one written is also locked against later changes.
+    pub ai_level: Option<i32>,
+    /// Conversation.
+    pub conversation: Option<String>,
 }
 
 impl ObjectReactions {
@@ -5428,6 +5473,23 @@ impl ObjectReactions {
         const LAST_HOSTILE_ACTOR: u32 = 1;
         const GROUP_OVERRIDDEN: u32 = LAST_HOSTILE_ACTOR << 1;
         const GROUP_FORCE_HOSTILE: u32 = GROUP_OVERRIDDEN << 1;
+        const IS_DESTROYABLE: u32 = GROUP_FORCE_HOSTILE << 1;
+        const PLOT: u32 = IS_DESTROYABLE << 1;
+        const IMMORTAL: u32 = PLOT << 1;
+        const GROUP_ID: u32 = IMMORTAL << 1;
+        const AI_LEVEL: u32 = GROUP_ID << 1;
+        let text = |p: *const c_char| {
+            (!p.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned())
+        };
+        let enabled_events = {
+            let mut count = 0u32;
+            let ids = unsafe { ffi::dl_area_object_enabled_events(raw, kind, at, &mut count) };
+            if ids.is_null() || count == 0 {
+                Vec::new()
+            } else {
+                unsafe { std::slice::from_raw_parts(ids, count as usize) }.to_vec()
+            }
+        };
         // Each index is below the count, so the call answers; an empty record's data pointer may be null.
         let listeners = (0..r.listener_count)
             .map(|index| {
@@ -5449,6 +5511,14 @@ impl ObjectReactions {
             group_overridden: (r.present & GROUP_OVERRIDDEN != 0).then_some(r.group_overridden),
             group_force_hostile: (r.present & GROUP_FORCE_HOSTILE != 0).then_some(r.group_force_hostile),
             listeners,
+            event_script: text(r.event_script),
+            is_destroyable: (r.present & IS_DESTROYABLE != 0).then_some(r.is_destroyable != 0),
+            plot: (r.present & PLOT != 0).then_some(r.plot != 0),
+            immortal: (r.present & IMMORTAL != 0).then_some(r.immortal as u8),
+            enabled_events,
+            group_id: (r.present & GROUP_ID != 0).then_some(r.group_id),
+            ai_level: (r.present & AI_LEVEL != 0).then_some(r.ai_level),
+            conversation: text(r.conversation),
         }
     }
 }

@@ -290,6 +290,83 @@ mod object_read_fields {
         assert_eq!(w.listeners_of(c, 3), [11, 12]);
         assert_eq!(w.listeners_of(c, 4), [13]);
     }
+
+    /// Fixture: the template's own event script, the value an instance may override.
+    const TEMPLATE_SCRIPT: &str = "template_core";
+    /// Fixture: the instance's event script.
+    const INSTANCE_SCRIPT: &str = "instance_core";
+    /// Fixture: the template's group.
+    const TEMPLATE_GROUP: i32 = 3;
+    /// Fixture: the instance's group.
+    const INSTANCE_GROUP: u32 = 5;
+    /// Fixture: an event type the template has switched off.
+    const TEMPLATE_OFF: i32 = 7;
+    /// Fixture: an event type the instance's EnabledEvents adds.
+    const INSTANCE_OFF: i32 = 9;
+    /// Fixture: the instance's AI level.
+    const INSTANCE_AI_LEVEL: i32 = 2;
+
+    /// `CCObject::ReadFields` 0x0069AAD0 over a loaded template: a field the instance lacks keeps the template's; one it has
+    /// replaces it (EventScript only where not empty, 0x0069ADD4; IsDestroyable, Plot, Immortal, GroupId); the EnabledEvents
+    /// are inserted in the object's switched-off set beside the template's (CALL 0x00600F00 at 0x0069AF5F); a written
+    /// AILevel is stored and locked (0x0069B18B, 0x0069B18D); the Conversation is lowered (0x0069B21F).
+    #[test]
+    fn read_fields_0x0069aad0_instance_values_override_the_templates() {
+        let (mut w, area) = super::common::world();
+        let c = super::common::creature(&mut w, area, 1, [0.0; 3]);
+        {
+            let o = w.get_mut(c).unwrap();
+            o.script = TEMPLATE_SCRIPT.into();
+            o.state.insert("plot", 1);
+            o.state.insert("group", TEMPLATE_GROUP);
+            o.disabled_events.insert(TEMPLATE_OFF);
+            o.strings.insert("dialog", "template_dlg".into());
+        }
+        // An instance with none of the fields leaves every one the template's.
+        w.read_instance_reactions(c, &InstanceReactions::default());
+        let o = w.get(c).unwrap();
+        assert_eq!(o.script, TEMPLATE_SCRIPT);
+        assert_eq!(o.state.get("plot"), Some(&1));
+        assert_eq!(o.state.get("group"), Some(&TEMPLATE_GROUP));
+        assert_eq!(o.strings.get("dialog").map(String::as_str), Some("template_dlg"));
+        assert!(!o.state.contains_key("ai_level_lock"));
+
+        // An empty EventScript is no override.
+        w.read_instance_reactions(
+            c,
+            &InstanceReactions {
+                event_script: Some(String::new()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(w.get(c).unwrap().script, TEMPLATE_SCRIPT);
+
+        w.read_instance_reactions(
+            c,
+            &InstanceReactions {
+                event_script: Some(INSTANCE_SCRIPT.into()),
+                is_destroyable: Some(false),
+                plot: Some(false),
+                immortal: Some(1),
+                enabled_events: vec![INSTANCE_OFF],
+                group_id: Some(INSTANCE_GROUP),
+                ai_level: Some(INSTANCE_AI_LEVEL),
+                conversation: Some("Instance_DLG".into()),
+                ..Default::default()
+            },
+        );
+        let o = w.get(c).unwrap();
+        assert_eq!(o.script, INSTANCE_SCRIPT);
+        assert!(!o.destroyable());
+        assert_eq!(o.state.get("plot"), Some(&0));
+        assert_eq!(o.state.get("immortal"), Some(&1));
+        assert!(o.disabled_events.contains(&TEMPLATE_OFF) && o.disabled_events.contains(&INSTANCE_OFF));
+        assert_eq!(o.state.get("group"), Some(&(INSTANCE_GROUP as i32)));
+        assert_eq!(paragon_core::ai_level(&w, c), INSTANCE_AI_LEVEL);
+        assert_eq!(o.state.get("ai_level_lock"), Some(&1));
+        assert_eq!(o.strings.get("dialog").map(String::as_str), Some("instance_dlg"));
+        assert_eq!(o.state.get("has_conversation"), Some(&1));
+    }
 }
 
 // A creature's controller turned off (`CCCreature::DisableControllerCollision` 0x006A0DF0).
