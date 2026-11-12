@@ -2231,8 +2231,8 @@ mod tests {
         world.get_mut(receiver).unwrap().script = "r_core".into();
         world.get_mut(other).unwrap().script = "o_core".into();
         let mut scripts = table(&["r_core", "o_core"]);
-        let log = deliver_now(&mut world, &mut scripts, receiver, EventData::new(1001));
-        assert_eq!(log, ["1001r_core".to_owned(), "ffffffff".to_owned()]);
+        let log = deliver_now(&mut world, &mut scripts, receiver, EventData::new(1003));
+        assert_eq!(log, ["1003r_core".to_owned(), "ffffffff".to_owned()]);
     }
 
     /// DeliverNow puts nothing on the AI master's queue (no AddEventDeltaTime, only ProcessEvent at 0x0064AE06), so the event
@@ -2244,8 +2244,8 @@ mod tests {
         world.get_mut(receiver).unwrap().script = "r_core".into();
         let mut scripts = table(&["r_core"]);
         world.set_held(true);
-        let log = deliver_now(&mut world, &mut scripts, receiver, EventData::new(1001));
-        assert_eq!(log, ["1001r_core".to_owned(), "ffffffff".to_owned()]);
+        let log = deliver_now(&mut world, &mut scripts, receiver, EventData::new(1003));
+        assert_eq!(log, ["1003r_core".to_owned(), "ffffffff".to_owned()]);
         assert_eq!(world.waiting(), 0);
         assert!(world.pending_events().is_empty());
     }
@@ -2259,8 +2259,8 @@ mod tests {
         world.get_mut(receiver).unwrap().script = "r_core".into();
         let mut scripts = table(&["r_core"]);
         signal(&mut world, receiver, 1002);
-        let log = deliver_now(&mut world, &mut scripts, receiver, EventData::new(1001));
-        assert_eq!(log, ["1001r_core".to_owned(), "ffffffff".to_owned()]);
+        let log = deliver_now(&mut world, &mut scripts, receiver, EventData::new(1003));
+        assert_eq!(log, ["1003r_core".to_owned(), "ffffffff".to_owned()]);
         assert_eq!(world.waiting(), 1);
         let done = dispatch(&mut world, &mut scripts, None);
         assert_eq!(done.log, ["1002r_core", "ffffffff"]);
@@ -2300,7 +2300,10 @@ mod tests {
         let creature = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
         world.get_mut(creature).unwrap().script = "c_core".into();
         let mut scripts = table(&["c_core"]);
-        let log = deliver_now(&mut world, &mut scripts, 9999, EventData::new(1001));
+        let gone = world.add(ObjectType::Creature, "g", "g", world.module(), [0.0; 3]);
+        world.get_mut(gone).unwrap().script = "c_core".into();
+        world.destroy(gone);
+        let log = deliver_now(&mut world, &mut scripts, gone, EventData::new(1003));
         assert!(log.is_empty(), "{log:?}");
         assert_eq!(world.waiting(), 0);
     }
@@ -2316,10 +2319,10 @@ mod tests {
         world.get_mut(area).unwrap().script = "a_core".into();
         world.get_mut(module).unwrap().script = "m_core".into();
         let mut scripts = table(&["a_core", "m_core"]);
-        let log = deliver_now(&mut world, &mut scripts, area, EventData::new(1001));
-        assert_eq!(log, ["1001a_core".to_owned(), "ffffffff".to_owned()]);
-        let log = deliver_now(&mut world, &mut scripts, module, EventData::new(1001));
-        assert_eq!(log, ["1001m_core".to_owned(), "ffffffff".to_owned()]);
+        let log = deliver_now(&mut world, &mut scripts, area, EventData::new(1003));
+        assert_eq!(log, ["1003a_core".to_owned(), "ffffffff".to_owned()]);
+        let log = deliver_now(&mut world, &mut scripts, module, EventData::new(1003));
+        assert_eq!(log, ["1003m_core".to_owned(), "ffffffff".to_owned()]);
         assert_eq!(world.waiting(), 0);
     }
 
