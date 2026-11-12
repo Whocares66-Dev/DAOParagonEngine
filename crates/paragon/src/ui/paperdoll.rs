@@ -21,9 +21,14 @@
 //! from the front, turned by the turn buttons and a drag (the messages `Paperdoll.RotatePaperdoll*`, gui_stage.rs's
 //! `Stage::yaw`). The copy is made again whenever the figure is (an item equipped changes its meshes).
 //!
-//! Inferred, not read: the framing (mode 0's camera constants were not read: the figure's whole height with a margin, from a
-//! 20 degree view); the black backdrop (as the running game shows it, in the inventory and the character record alike, #166;
-//! Setup gives the renderer 0, 0, 0, 1 through 0x004597B0, taken to be its clear colour); the texture of a movie made
+//! The framing is `UpdateCamera`'s (0x007B38A0, preset 0, outside creation): a 40 degree view (0x00C0FD78), pitched down 10
+//! degrees (0x00C0FD80), the subject the appearance's `Height` times 1.1 (Shale's 2.1, appearance type 0xE's 3.8), the camera back
+//! by half of it over the tangent of half the view, times 1.1 (0x00C0FD64), from the point half the subject up ([`Framing`]). The
+//! backdrop is the renderer's clear colour, black (0, 0, 0, 1 given `SetClearColor` 0x004597B0 by `Setup`; as the running game
+//! shows it, in the inventory and the character record alike, #166).
+//!
+//! Inferred: the model box term of the distance, `GetWorldBoundingBoxCorners` 0x00543010 giving a character no extent (the figure
+//! fills 85% of the window in the running game's inventory, which the distance without the box gives); the texture of a movie made
 //! before the figure is drawn into it, and a page with no figure, show the camera's clear or nothing (the engine's target
 //! with nothing in it was not read).
 
@@ -52,9 +57,52 @@ const LAYER: usize = 2;
 const SIZE: (u32, u32) = (270, 459);
 /// The movies' picture the target is given as (0x007BC600's name).
 pub(crate) const PICTURE: &str = "paperdoll";
-/// The camera's vertical view in degrees, and the margin round the figure's height.
-const FOV: f32 = 20.0;
-const MARGIN: f32 = 1.12;
+/// The camera's vertical view in degrees outside character creation (`s_fovOutsideChargen` 0x00C0FD78).
+const FOV: f32 = 40.0;
+/// The margin over the distance that fits the subject (`s_fitMargin` 0x00C0FD64).
+const FIT_MARGIN: f32 = 1.1;
+/// The camera's pitch in degrees (`s_pitchDegrees` 0x00C0FD80): it looks down.
+const PITCH_DEGREES: f32 = -10.0;
+/// The subject's height is the appearance's `Height` times this (`UpdateCamera` 0x007B38A0, `fStack_17c * 1.1`).
+const SUBJECT_SCALE: f32 = 1.1;
+/// Shale's subject height (`s_shaleSubjectHeight` 0x00B219C0) and the offset the look point takes for her (0x00B0839C, -0.1).
+const SHALE_SUBJECT_HEIGHT: f32 = 2.1;
+const SHALE_OFFSET: f32 = -0.1;
+/// The subject height of appearance type 0xE (0x00B219BC) and that type.
+const TYPE_E_SUBJECT_HEIGHT: f32 = 3.8;
+const TYPE_E: i32 = 0xE;
+/// The tag `UpdateCamera` compares the creature's with (`gen00fl_shale`).
+const SHALE_TAG: &str = "gen00fl_shale";
+/// The height `SizeFromAprBase` (0x00748A40) starts from where the apr_base row has none: 0x3FE66666.
+const DEFAULT_APPEARANCE_HEIGHT: f32 = 1.8;
+
+/// What `GUIPaperdoll::UpdateCamera` (0x007B38A0, preset 0, outside creation) works out of the subject: half its height (the look
+/// point's height over the feet), the look point's own offset, and the camera's distance from it: half the height over the
+/// tangent of half the field of view, times the fit margin. The model's bounding box (`GetWorldBoundingBoxCorners`
+/// 0x00543010, whose half width the engine adds to the distance) is not used: a character's gives none, as the running game's
+/// inventory shows (the figure fills 85% of the window, which the formula without the box gives).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Framing {
+    half: f32,
+    offset: f32,
+    distance: f32,
+}
+
+fn framing(appearance_height: f32, shale: bool, type_e: bool) -> Framing {
+    let (subject, offset) = if shale {
+        (SHALE_SUBJECT_HEIGHT, SHALE_OFFSET)
+    } else if type_e {
+        (TYPE_E_SUBJECT_HEIGHT, 0.0)
+    } else {
+        (appearance_height * SUBJECT_SCALE, 0.0)
+    };
+    let half = subject * 0.5;
+    Framing {
+        half,
+        offset,
+        distance: half / (FOV.to_radians() / 2.0).tan() * FIT_MARGIN,
+    }
+}
 
 pub struct PaperdollPlugin;
 
@@ -179,6 +227,8 @@ struct Figures<'w, 's> {
     locals: Query<'w, 's, &'static mut Transform, Without<Rig>>,
     rigs: Query<'w, 's, &'static mut Transform, With<Rig>>,
     rig: Option<Res<'w, crate::ui::portrait::PortraitRig>>,
+    world: Res<'w, crate::scripting::ScriptWorld>,
+    install: Res<'w, crate::world::level::Install>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -223,6 +273,8 @@ fn paperdoll(
         locals,
         mut rigs,
         rig,
+        world,
+        install,
     } = figures;
     // The camera and its light, made once; the camera's image is copied into the movies' texture (`copy_figure`).
     if view.made.is_none() {
@@ -374,18 +426,28 @@ fn paperdoll(
     let origin = transforms
         .get(copy.entity)
         .map_or(Vec3::ZERO, GlobalTransform::translation);
-    let height = ((a.target - origin).dot(a.up) + 0.2).max(0.5);
-    let centre = origin + a.up * height / 2.0;
-    let distance = height * MARGIN / 2.0 / (FOV.to_radians() / 2.0).tan();
+    let who = world.0.get(member);
+    let female = who.is_some_and(|o| o.state.get("gender").copied() == Some(2));
+    let appearance = who.map_or(0, |o| o.appearance);
+    let column = if female { "Height_F" } else { "Height" };
+    let apr_height = install
+        .0
+        .table_number("apr_base.gda", appearance, column)
+        .ok()
+        .map_or(DEFAULT_APPEARANCE_HEIGHT, |h| h as f32);
+    let shale = who.is_some_and(|o| o.tag.eq_ignore_ascii_case(SHALE_TAG));
+    let framing = framing(apr_height, shale, appearance == TYPE_E);
+    // The look point is half the subject up from the feet (`s_cameraHeightOffset` 0x00C38AF0 is 0 in the file); the camera is
+    // `distance` back from it along the look, which points down `PITCH_DEGREES` from the figure's front.
+    let centre = origin + a.up * (framing.half + framing.offset);
+    let back = a.direction * PITCH_DEGREES.to_radians().cos() - a.up * PITCH_DEGREES.to_radians().sin();
+    let place = centre + back * framing.distance;
     if !copy.aimed {
         copy.aimed = true;
-        info!(
-            "paperdoll: camera at {:?} on {centre:?}, figure {height} m",
-            centre + a.direction * distance
-        );
+        info!("paperdoll: camera at {place:?} on {centre:?}, {framing:?}");
     }
     if let Ok(mut t) = rigs.get_mut(made.camera) {
-        *t = Transform::from_translation(centre + a.direction * distance).looking_at(centre, a.up);
+        *t = Transform::from_translation(place).looking_at(centre, a.up);
     }
     if let Ok(mut t) = rigs.get_mut(made.light) {
         *t = Transform::from_translation(centre + a.direction * 2.0 + a.up).looking_at(centre, a.up);
@@ -394,5 +456,30 @@ fn paperdoll(
         if let Some(mut material) = characters.get_mut(handle) {
             light(&mut material.params, &a.lights);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `UpdateCamera` 0x007B38A0: the camera stands back by half the subject over the tangent of half the field of view, times the fit.
+    #[test]
+    fn the_distance_fits_half_the_subject_in_half_the_view() {
+        let f = framing(DEFAULT_APPEARANCE_HEIGHT, false, false);
+        assert!((f.half - DEFAULT_APPEARANCE_HEIGHT * SUBJECT_SCALE / 2.0).abs() < f32::EPSILON * 8.0);
+        // Half the view's angle seen from the distance spans half the subject over the fit.
+        assert!(((FOV.to_radians() / 2.0).tan() * f.distance - f.half * FIT_MARGIN).abs() < 1e-5);
+        assert_eq!(f.offset, 0.0);
+    }
+
+    /// Shale and appearance type 0xE have subject heights of their own, and Shale's look point is lowered.
+    #[test]
+    fn shale_and_the_tall_type_take_their_own_subjects() {
+        let shale = framing(DEFAULT_APPEARANCE_HEIGHT, true, false);
+        assert_eq!((shale.half, shale.offset), (SHALE_SUBJECT_HEIGHT / 2.0, SHALE_OFFSET));
+        let tall = framing(DEFAULT_APPEARANCE_HEIGHT, false, true);
+        assert_eq!((tall.half, tall.offset), (TYPE_E_SUBJECT_HEIGHT / 2.0, 0.0));
+        assert!(tall.distance > shale.distance);
     }
 }

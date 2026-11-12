@@ -27,10 +27,13 @@
 //! is its level 0 (`Setup` gives `CCObject::SetUnavailableLevels` 0x00695220 the mask 0xE: levels 1 to 3 released,
 //! `AnimBase::SetUnavailableLevels` 0x00A5CAE0).
 //!
-//! Left (#169): the target's format (the 3 given 0x00846460 is not decoded) and its sampling (Bevy's
-//! multisampling), and the record of a hero whose appearance changed since the record (PlaceCamera then takes the
-//! appearance's row) or of a save without the fields. Not done: the light's place for a creature with no head node (the
-//! engine aims at the scene's origin; here no picture is made).
+//! The target is a plain texture of one level in format index 3 of `s_formatToD3D` (0x00B2DD70: 0x15, A8R8G8B8), made by
+//! `CreateRenderTarget` (0x00847330, through `CreateTexture2D` 0x00868FB0), so it is not multisampled: the camera is `Msaa::Off`.
+//! A hero's record field a save lacks is the unset marker 65505.0 (`PlaceCamera`), which the row's value replaces.
+//!
+//! Inferred (#169): the record of a hero whose appearance type (+0x58) differs from its original (+0x5A; compared at 0x007F3193 and 0x007F3197) is used as it is, where PlaceCamera takes the appearance's row for the paperdoll creature then.
+//!
+//! Not done: the light's place for a creature with no head node (the engine aims at the scene's origin; here no picture is made).
 
 use crate::render::material::{DaoCharacter, DaoCharacterParams};
 use crate::scripting::ScriptObject;
@@ -42,7 +45,7 @@ use bevy::prelude::*;
 use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
-use bevy::render::view::Tonemapping;
+use bevy::render::view::{Msaa, Tonemapping};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use daolib_sys::Clip;
 use paragon_gui::gfx::Image as Picture;
@@ -750,6 +753,9 @@ fn make(
     let camera = commands
         .spawn((
             Camera3d::default(),
+            // A render target made by `CreateRenderTarget` (0x00847330) is a plain texture (`CreateTexture2D` 0x00868FB0, one level,
+            // the render-target usage 8, format index 3 = A8R8G8B8): not multisampled.
+            Msaa::Off,
             Camera {
                 order: -2,
                 clear_color: Color::NONE.into(),
@@ -980,10 +986,9 @@ pub(crate) fn read_rig(mut commands: Commands, install: Option<Res<Install>>, ri
     commands.insert_resource(PortraitRig { lights, cube });
 }
 
-/// Where the paperdoll's camera and its light go for a figure (gui_paperdoll.rs, which frames it from it): the target (its
-/// head, offset), the direction from the target to the camera, and up.
+/// Where the paperdoll's camera and its light go for a figure (paperdoll.rs, which frames it from it): the direction the figure
+/// faces, which the camera stands along, and up.
 pub(crate) struct Aim {
-    pub(crate) target: Vec3,
     pub(crate) direction: Vec3,
     pub(crate) up: Vec3,
     /// The portrait's lights: place (Bevy's space), radius, colour.
@@ -1038,10 +1043,7 @@ pub(crate) fn aim(
     let origin = transforms.get(root).map_or(Vec3::ZERO, GlobalTransform::translation);
     let turn = Quat::from_axis_angle(up, pose.rotation.to_radians());
     let direction = turn * Quat::from_axis_angle(right, pose.pitch.to_radians()) * face;
-    let camera_right = direction.cross(up).normalize_or_zero();
-    let camera_up = camera_right.cross(direction).normalize_or_zero();
     Some(Aim {
-        target: head.translation() + camera_up * pose.z - camera_right * pose.x,
         direction,
         up,
         // The scene's frame has +Y the way the clone faces and the camera sits, X to the clone's right, Z up, its origin

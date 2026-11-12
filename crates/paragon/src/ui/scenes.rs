@@ -17,10 +17,18 @@
 //!   - The journal: the close empties its notices and keeps the selection (0x00707CB0).
 //!   - The store: the close is `CloseStoreMessage` (0x00729820, 0x007EC8B0).
 //!   - The chanter's board: the close lets the board go.
+//!   - The party picker: the show keeps the application's pause and lifts it, the close puts it back (`GUIPartyPicker::OnShow`
+//!     0x0072B5B0, `Close` 0x0072B550); the list is built as the picker opens (party.rs).
+//!   - Done by systems that watch their screens: the credits' text and music (0x0071FBC0, 0x0071F620: credits.rs), the map's
+//!     creatures and notes (0x0072F410: map.rs), the item upgrade's lists, made while it is up and dropped with it (0x00730280,
+//!     0x00730440: gui.rs), the fade cover's clear (0x007281C0: party.rs). `GUITactics::OnShow` (0x0072DAE0) counts its shows in a
+//!     field nothing reads.
 //!
 //! Inferred (#169): that the credits, the party picker, the tactics, the fade map, the item upgrade and the other scenes have no
-//! hook here because none was read; that the hook runs a frame after the change at the earliest, where the engine runs it in the
-//! call that shows or closes.
+//! hook here beyond those: the exe's overrides of Crafting (0x007276E0, 0x00727BF0), Skills (0x0072FBB0), SpellsTalents (0x0072FF10),
+//! CharacterRecord (0x0073C1D0, 0x0073BF30), CharGen (0x007354D0, 0x007355D0), Inventory's show (0x00731280), Death, StartMenu,
+//! Login, Screenshots, ContentManager, PurchaseConfirm and the rest are listed for another batch; that the hook runs a frame
+//! after the change at the earliest, where the engine runs it in the call that shows or closes.
 
 use crate::ui::gui::{Cx, SharedTree};
 use crate::ui::tree::Screen;
@@ -119,15 +127,19 @@ pub(crate) static SCENES: [SceneDef; 22] = [
         on_close: Some(crate::ui::store::close),
         ..scene(Screen::Store, 32, "Store", "store", "Store", true, true)
     },
-    scene(
-        Screen::PartyPicker,
-        27,
-        "PartyPicker",
-        "partypicker",
-        "PartyPicker",
-        false,
-        false,
-    ),
+    SceneDef {
+        on_show: Some(crate::ui::party::scene_show),
+        on_close: Some(crate::ui::party::scene_close),
+        ..scene(
+            Screen::PartyPicker,
+            27,
+            "PartyPicker",
+            "partypicker",
+            "PartyPicker",
+            false,
+            false,
+        )
+    },
     SceneDef {
         on_close: Some(crate::ui::chanters::close),
         ..scene(Screen::Chanters, 22, "Chanters", "chanters", "Chanters", false, true)

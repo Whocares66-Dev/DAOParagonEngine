@@ -168,6 +168,9 @@ pub struct Tree {
     /// The picker's closing (`GameModePartyPicker` +0xA1, +0xD4: [`paragon_core::mode_effects::PartyPickerPhase`]) and the cover's byte
     /// (`GUIFadeToBlackLoading` +0xC0, which its `FadeCompleteMessage` sets and its OnShow clears).
     pub picker_phase: paragon_core::mode_effects::PartyPickerPhase,
+    /// Whether the game was paused as the picker's scene was shown (`GUIPartyPicker` +0xC0, its `OnShow` 0x0072B5B0 reads the
+    /// application's pause byte, +0xD8, into it), which its `Close` 0x0072B550 puts back.
+    pub picker_was_paused: bool,
     pub fade_complete: bool,
     /// The Chanter's board while its screen is up (`Journal.ChanterBoard`), the world's as ShowChantersGUI built it.
     pub chanters: Option<paragon_core::ChanterBoard>,

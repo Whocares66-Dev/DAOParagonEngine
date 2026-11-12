@@ -27,9 +27,12 @@
 //! - The intro cutscene `sp_module_start` plays before creation is not played here: creation opens at New Game and the cutscene
 //!   is ended as it opens (the game plays it first; the end of it is what opens the screen there).
 //!
-//! Inferred, not read: the sign of the camera's pitch (checked against the picture), the turn buttons' and drag's directions;
-//! that a waypoint's +0x130 is its turn applied to +y (#169; checked against the picture: vanilla's figure faces the camera
-//! at first, and `Paperdoll.RotatePaperdollCamera -60` turns it 60 degrees to face the screen's right).
+//! The directions are the exe's: the buttons' (0x007B2310, 0x007B23A0), the drag's yaw (negated first float) and the pitch (the second
+//! float added as it comes, about the camera's x axis; `Quaternion::FromAxisAngle` 0x004CBC40 is the usual half-angle form), and the
+//! movies send the mouse's change times -0.8 for both. A waypoint's +0x130 is its orientation quaternion's y axis
+//! (`CCObject::ReadFields` 0x0069AAD0 at 0x0069AC72: `Quaternion::GetYAxis` 0x004CBD30 into `SetOrientation`), its turn applied to +y
+//! (checked against the picture: vanilla's figure faces the camera at first, and `Paperdoll.RotatePaperdollCamera -60` turns it 60
+//! degrees to face the screen's right).
 
 use crate::creature::clipset::ClipSet;
 use crate::scripting::ScriptWorld;
@@ -283,10 +286,13 @@ impl Stage {
             }
             // The handlers 0x007B2310 and 0x007B23A0 turn the orientation by the frame's time x 25 x 0.001 about the vertical, the
             // right one's angle negated, and SetOrientation (0x007B22A0) gives it to the figure's node.
-            "RotatePaperdollLeft" => self.yaw -= TURN_SPEED * dt,
-            "RotatePaperdollRight" => self.yaw += TURN_SPEED * dt,
-            // The movie sends the mouse's change times -0.8; the engine turns by its negation about the vertical.
-            // Its second number is the camera's pitch in degrees (inferred: its sign, and that the movie sends one).
+            // `RotatePaperdollLeftMessage` (0x007B2310) turns by the speed (+0x11C, 25) x the frame's time x 0.001 about the
+            // vertical, `Right` (0x007B23A0) by the negation: the Left button is the positive turn.
+            "RotatePaperdollLeft" => self.yaw += TURN_SPEED * dt,
+            "RotatePaperdollRight" => self.yaw -= TURN_SPEED * dt,
+            // The movies (inventory, character record and creation: `onMouseDrag`, read from their ActionScript) send the mouse's
+            // change in x and then in y, each times -0.8; the engine turns by the negation of the first about the vertical, and
+            // the second is the camera's pitch change in degrees (0x007B2430 reads the message's floats at +4 and +8).
             "RotatePaperdollCamera" => {
                 self.yaw += -numbers.first().copied().unwrap_or(0.0) * (DRAG / 0.8);
                 let pitch = numbers.get(1).copied().unwrap_or(0.0);
@@ -481,7 +487,8 @@ fn keep_figure(
 /// the models wielded in appearance slots 3 and 4 (`GUIPaperdoll::SetModelParts3And4Flag(false)`, 0x007B2D80, called by
 /// `UpdateCamera` 0x007B38A0 and the command that makes the creature, 0x007C1390), and `Object::OnFlagsChanged`
 /// (0x005489A0) then sets every renderable node's hidden flag 0x200 (paragon-core's `scene_object`). The exe tests the
-/// creature's animation-base flag 2 first (not read: inferred, always set for a drawn figure).
+/// creature's animation-base flag 2 first (0x007B2D80: `AnimBaseWield`'s constructor 0x00A66880 sets it, as the head and parts kinds' do; the
+/// creation figure is a hero, a parts-kind model, so it is always set).
 fn hide_wielded(
     weapons: Query<
         (&crate::world::level::Weapons, &crate::creature::figure::FigureOf),
@@ -627,6 +634,16 @@ mod tests {
         let (yaw, _, _) = turn.to_euler(EulerRot::ZXY);
         assert!((yaw.to_degrees() + 0.5).abs() < 1e-3);
         assert!((turn * Vec3::Y).angle_between(Vec3::Y).to_degrees() < 1.1);
+    }
+
+    /// `HandleMessage_RotatePaperdollLeftMessage` 0x007B2310 turns by +angle, `Right` 0x007B23A0 by -angle, about the vertical.
+    #[test]
+    fn the_left_button_is_the_positive_turn() {
+        let mut stage = Stage::default();
+        assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1.0));
+        assert!(stage.yaw > 0.0);
+        assert!(stage.message("Paperdoll.RotatePaperdollRight", 2.0));
+        assert!(stage.yaw < 0.0);
     }
 
     fn mark() -> Vec3 {

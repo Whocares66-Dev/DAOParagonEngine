@@ -201,6 +201,26 @@ fn toggle(w: &paragon_core::World, picker: &mut PickerView, o: u32, status: i32)
     }
 }
 
+/// `GUIPartyPicker::OnShow` (0x0072B5B0), as the scene comes up: the list is built (`CCParty::BuildPartyPickerList`, [`open`]), the
+/// application's pause is kept and lifted (`SetPaused(0)`).
+pub(crate) fn scene_show(cx: &mut crate::ui::gui::Cx) {
+    let kept = picker_scene_show(&mut cx.world.0);
+    cx.tree.0.lock().unwrap().picker_was_paused = kept;
+}
+
+/// `GUIPartyPicker::Close` (0x0072B550), as the scene goes: the pause it kept is put back (`SetPaused`).
+pub(crate) fn scene_close(cx: &mut crate::ui::gui::Cx) {
+    let kept = cx.tree.0.lock().unwrap().picker_was_paused;
+    cx.world.0.set_paused(kept);
+}
+
+/// The pause the scene's show finds, which it lifts.
+fn picker_scene_show(world: &mut paragon_core::World) -> bool {
+    let kept = world.paused();
+    world.set_paused(false);
+    kept
+}
+
 /// The picker's messages, each its handler's (ClearPartyPickerMessage's 0x00767230 among them). True where it was one.
 pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
@@ -335,5 +355,22 @@ pub(crate) fn hold(tree: Res<SharedTree>, mut time: ResMut<Time<Virtual>>, mut o
 pub(crate) fn keys(keys: Res<ButtonInput<KeyCode>>, tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
     if keys.just_pressed(KeyCode::Escape) && tree.0.lock().unwrap().picker.is_some() {
         message("ExitPartyPickerMessage", &tree, &mut world);
+    }
+}
+
+#[cfg(test)]
+mod scene_tests {
+    use super::*;
+
+    /// `GUIPartyPicker::OnShow` 0x0072B5B0 keeps the pause and lifts it; `Close` 0x0072B550 puts it back.
+    #[test]
+    fn the_pickers_scene_lifts_the_pause_and_gives_it_back() {
+        let mut world = crate::scripting::ScriptWorld::default();
+        world.0.set_paused(true);
+        let kept = picker_scene_show(&mut world.0);
+        assert!(kept);
+        assert!(!world.0.paused());
+        world.0.set_paused(kept);
+        assert!(world.0.paused());
     }
 }

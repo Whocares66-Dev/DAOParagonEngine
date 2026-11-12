@@ -68,6 +68,15 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut up
     info!("gui: store {store} opened");
 }
 
+/// The callback `Store::BuyItem` (0x007ECF00 at 0x007ED14C) sends when the backpack refuses: `Store.FlashFullOverlay` with the text of
+/// the move's message, `LocString::GetText`. Nothing writes the message of an `ItemMove` (its constructor 0x007617F0 resets it and
+/// `MoveItemToSlot` 0x00762C40 never sets it), and an unset one resolves to no text, so the argument is the empty string.
+fn flash_full_overlay() -> crate::ui::tree::Invoke {
+    let mut invoke = crate::ui::tree::Invoke::new("store", "Store", "FlashFullOverlay");
+    invoke.argument = Some(String::new());
+    invoke
+}
+
 /// The store screen's messages: a purchase, a sale (`Store::HandleMessage_SellItemMessage` 0x007EC740, the handler of the screen's
 /// SellItemMessage), a tab, the item split's box. True where
 /// it was one.
@@ -104,16 +113,9 @@ pub(crate) fn message(
                 Ok(()) => info!("gui: {name} {item} x{count}"),
                 Err(why) => {
                     info!("gui: {name} {item} x{count} refused: {why:?}");
-                    // A purchase the backpack refused flashes the store's full overlay (`Store.FlashFullOverlay`,
-                    // 0x007ECF00, which gives the callback the refusal's text, `LocString::GetText` of the move's string at
-                    // 0x007ED14C). The movie's `FlashFullOverlay` shows the overlay and hides it on an interval
-                    // (a sound and a fade), so none is sent: inferred.
+                    // A purchase the backpack refused flashes the store's full overlay (`Store::BuyItem` 0x007ECF00).
                     if why == paragon_core::store::Refused::NoRoom && name == "Store.BuyItem" {
-                        tree.0.lock().unwrap().invokes.push(crate::ui::tree::Invoke::new(
-                            "store",
-                            "Store",
-                            "FlashFullOverlay",
-                        ));
+                        tree.0.lock().unwrap().invokes.push(flash_full_overlay());
                     }
                 }
             }
@@ -141,4 +143,17 @@ pub(crate) fn message(
         _ => return false,
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Store::BuyItem` 0x007ECF00: the refusal callback carries the (empty) text of the move's message.
+    #[test]
+    fn the_full_overlay_callback_carries_the_empty_move_text() {
+        let invoke = flash_full_overlay();
+        assert_eq!(invoke.method, "FlashFullOverlay");
+        assert_eq!(invoke.argument.as_deref(), Some(""));
+    }
 }
