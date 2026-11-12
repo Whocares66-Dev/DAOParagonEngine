@@ -948,6 +948,70 @@ mod tests {
         assert_eq!(w.slice.list(2), &[a[0]]);
     }
 
+    /// Creatures with no level stored, so their lists are what `set_ai_level` makes of them.
+    fn unlevelled(w: &mut crate::world::World, n: usize) -> Vec<u32> {
+        let area = w.get(w.hero()).unwrap().area;
+        (0..n)
+            .map(|i| w.add(crate::world::ObjectType::Creature, &format!("u{i}"), "", area, [0.0; 3]))
+            .collect()
+    }
+
+    /// `LevelList::Remove` (0x0064B210), reached through `AIMaster::ClearAILevel` (0x0064B240) as `SetAILevel` (0x0064B400)
+    /// moves an object to another level: the object listed is erased from its old level's list.
+    #[test]
+    fn level_list_remove_erases_a_listed_object() {
+        let mut w = crate::world::World::default();
+        let ids = unlevelled(&mut w, 1);
+        crate::party::set_ai_level(&mut w, ids[0], 1);
+        assert_eq!(w.slice.list(1), &[ids[0]]);
+        w.get_mut(ids[0]).unwrap().state.insert(crate::party::AI_LOCK, 0);
+        crate::party::set_ai_level(&mut w, ids[0], 2);
+        assert!(w.slice.list(1).is_empty());
+        assert_eq!(w.slice.list(2), &[ids[0]]);
+    }
+
+    /// `VectorRemoveValue` (0x004E9640) is `std::remove` then `erase`: the objects left keep the order they had.
+    #[test]
+    fn level_list_remove_keeps_the_order_of_the_rest() {
+        let mut w = crate::world::World::default();
+        let ids = unlevelled(&mut w, 4);
+        for id in &ids {
+            crate::party::set_ai_level(&mut w, *id, 1);
+        }
+        w.get_mut(ids[1]).unwrap().state.insert(crate::party::AI_LOCK, 0);
+        crate::party::set_ai_level(&mut w, ids[1], 2);
+        assert_eq!(w.slice.list(1), &[ids[0], ids[2], ids[3]]);
+    }
+
+    /// `std::remove` (0x0086B2A0) compacts out every element equal to the value: a list holding the object twice loses
+    /// both.
+    #[test]
+    fn level_list_remove_erases_every_copy() {
+        let mut w = crate::world::World::default();
+        let ids = unlevelled(&mut w, 3);
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+        w.slice.lists[1] = vec![a, b, a, c, a];
+        w.get_mut(a).unwrap().state.insert("ai_level", 1);
+        crate::party::set_ai_level(&mut w, a, 2);
+        assert_eq!(w.slice.list(1), &[b, c]);
+        assert_eq!(w.slice.list(2), &[a]);
+    }
+
+    /// `VectorContains` (0x008663A0) answering 0 skips the erase (`JNZ 0x0064B22D`): an object holding a level whose list
+    /// does not have it leaves that list as it was, and still stores its new level.
+    #[test]
+    fn level_list_remove_leaves_the_list_for_an_object_not_in_it() {
+        let mut w = crate::world::World::default();
+        let ids = unlevelled(&mut w, 3);
+        crate::party::set_ai_level(&mut w, ids[0], 1);
+        crate::party::set_ai_level(&mut w, ids[1], 1);
+        w.get_mut(ids[2]).unwrap().state.insert("ai_level", 1);
+        crate::party::set_ai_level(&mut w, ids[2], 2);
+        assert_eq!(w.slice.list(1), &[ids[0], ids[1]]);
+        assert_eq!(w.slice.list(2), &[ids[2]]);
+        assert_eq!(w.get(ids[2]).unwrap().state.get("ai_level"), Some(&2));
+    }
+
     /// The `ObjectTimer` is the world time since the creature's own last update (0x006FA1D0), whatever kept the update from
     /// running: a creature that left the AI levels for a while is handed all of it at its next update; an inactive one none
     /// of its inactive time (`SetActive` sets the timer again as it is reactivated), and is passed by (0x0064B12F).
