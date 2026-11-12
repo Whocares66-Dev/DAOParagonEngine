@@ -161,8 +161,8 @@ impl Functions<'_> {
                 Walked::Drop
             }
             Callback::Apply => {
-                // The callback `ApplyAllEffects` pushes for the walk (PUSH 0x7A0E30 at 0x007A1699).
-                super::apply::apply_listed_effect(self, holder, id, events);
+                // The callback `ApplyAllEffects` pushes for the walk.
+                super::apply::apply_listed_effect(self, holder, id, events); // PUSH 0x7A0E30 at 0x007A1699
                 Walked::Keep
             }
             Callback::RemoveKeep => {
@@ -190,7 +190,7 @@ impl Functions<'_> {
         self.world.remove_native_numbers(holder, &e);
         // The remove handlers of types 2 and 4 (`RemoveVisualEffect` 0x007A0150, the table's entries 2 and 4 at 0x007A1820): the visual made is stopped and its handle
         // (+0x74) put back to -1, while the effect stays listed and valid.
-        if matches!(e.kind, super::apply::TYPE_2 | super::TYPE_VISUAL_EFFECT)
+        if super::apply::VISUAL_HANDLER_TYPES.contains(&e.kind)
             && let Some(listed) = self
                 .world
                 .get_mut(holder)

@@ -122,7 +122,7 @@ pub(crate) fn reapply_hand_item_effects(f: &mut Functions<'_>, creature: u32) {
 /// What `CCCreature::BuildModel` (0x006BDC70) does for effects once the model is built, in any game mode but loading (the
 /// mode's number 9 is the loading mode, `GM_LOADING`; 0x006BE09F compares it): the creature's own effects applied again
 /// (holder slot 0x14 with 0, the CALL at 0x006BE0AF) and those of each item in its equipment (the CALL at 0x006BE0F0), the events off. The equipment
-/// location's count (`Equipment::GetItemCount` 0x00797100, `ItemLocation::GetItemCount`) is that of the active
+/// location's count (`Equipment::GetItemCount`, `ItemLocation::GetItemCount`) is that of the active
 /// set's slots, which `equipped` holds. A load reaches the effects when the object is shown ([`crate::party::set_visible`]).
 pub(crate) fn build_model_effects(f: &mut Functions<'_>, creature: u32) {
     if f.world.interface.game_mode == crate::interface::GameMode::Loading {

@@ -38,6 +38,10 @@ fn visual_started(e: &EffectData) -> bool {
     !e.visual_stopped && e.engine.ints.get(ENGINE_INT_VFX).copied().unwrap_or(0) > 0
 }
 
+/// The types whose remove handler is `RemoveVisualEffect` (0x007A0150), in the manager's table (`InitHandlerTables` 0x007A1820): 2
+/// and the visual effect, 4.
+pub(super) const VISUAL_HANDLER_TYPES: [i32; 2] = [TYPE_2, TYPE_VISUAL_EFFECT];
+
 /// The engine int that holds the row of an effect's visual (`CDataArrays::SetInteger(2, row)`, `ApplyVisualEffect` 0x007A00A0;
 /// `EffectData::visual_row`).
 const ENGINE_INT_VFX: usize = 2;
@@ -55,7 +59,7 @@ pub(crate) fn resume_effects(world: &mut World, object: u32) {
 }
 
 /// The manager's type 2, whose apply (`ApplyEffectType2` 0x007A01A0) writes this in the effect's engine int 0.
-pub(super) const TYPE_2: i32 = 2;
+const TYPE_2: i32 = 2;
 const TYPE_2_ENGINE_INT: i32 = 0x47B;
 
 /// `SEffectsHolder::HasTopDeathEffect(requireFlag3)` (0x0079F4A0): the holder's top effect (its slot 17's list, +0x158),
