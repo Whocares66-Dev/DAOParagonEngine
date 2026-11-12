@@ -1306,10 +1306,12 @@ impl WalkGrid {
         dr.min(dc) as f32 * diagonal + (dr.max(dc) - dr.min(dc)) as f32
     }
 
-    /// What a coarse step onto a node (not the goal, at a distance) adds to its octile cost (MapAbstractionSearchEnvironment's
-    /// slot 2, 0x00A457E0; the second level's 0x00A45670 the same): twice the block side for a placeable counter on its
-    /// cell, and again for a cell of kind over 7, of kind 6, or crowded.
-    fn coarse_penalty(&self, at: (i32, i32), side: f32, m: Mover) -> f32 {
+    /// What a coarse step onto a node (not the goal, at a distance) adds to its octile cost: `side` for a placeable counter on its
+    /// cell, and again for a cell of kind over 7, of kind 6, or crowded (the first level's slot 2, 0x00A457E0, with `side` twice
+    /// the block's cells; the second level's `MapSuperAbstractionSearchEnvironment::Cost` 0x00A45670, `side` twice
+    /// `SuperBlockCells`, 0x00A457C0 and 0x00A4575B). Only the first level also minds a wide mover's neighbours
+    /// (`neighbours`, 0x00A45A3E); the second level's has no neighbour scan (0x00A45670 to 0x00A457DD).
+    fn coarse_penalty(&self, at: (i32, i32), side: f32, m: Mover, neighbours: bool) -> f32 {
         let mut cost = 0.0;
         if self.placeable_counter(at.0, at.1) != 0 {
             cost += side;
@@ -1317,7 +1319,8 @@ impl WalkGrid {
         let kind = self.kind(at.0, at.1);
         // A wide mover (path +0x8D, [`Mover::is_wide`]) also minds any of the 8 neighbours being kind 8 or more
         // (0x00A45A3E, DAOLib's dev/PATHFINDING.md section 10), so a door leaf's cells beside an entrance turn it away.
-        let beside = m.is_wide(self.cell)
+        let beside = neighbours
+            && m.is_wide(self.cell)
             && (-1..=1).any(|dr| (-1..=1).any(|dc| (dr, dc) != (0, 0) && self.kind(at.0 + dr, at.1 + dc) >= 8));
         if kind > 7 || kind == 6 || self.crowd_counter(at.0, at.1) != 0 || beside {
             cost += side;
@@ -1348,7 +1351,7 @@ impl WalkGrid {
     /// The second level's route between two super nodes (0x00A4D8E0 over MapSuperAbstractionSearchEnvironment, vtable
     /// 0xB592CC, with the generic A* 0x00A53440): a step costs the octile distance in cells (the diagonal the
     /// square root of two, the double 0xB55040, not the fine level's 1.5) between the nodes' places with
-    /// [`Self::coarse_penalty`] (the side twice the first level's block, 0x00A49F70), and the A* weighs the estimate,
+    /// [`Self::coarse_penalty`] (the side twice `SuperBlockCells`, 0x00A49CB0, without the neighbour scan), and the A* weighs the estimate,
     /// the same distance to the goal: f = g + 1.2 h (0x00A53394, the double 0xAFEBC0). A second-level entrance's place
     /// is its own cell; the start's and goal's nodes are the entrances of their parent blocks with their places
     /// overwritten for the search (0x00A4A8E0, undone by 0x00A4A3B0, pf3 section 1): no node or edge is added, the place
@@ -1374,7 +1377,8 @@ impl WalkGrid {
                 (e.row, e.column)
             }
         };
-        let side = second.block_cells as f32;
+        // Twice `SuperBlockCells` (0x00A49CB0, the second level's block cells), added as 0x00A4575B doubles it.
+        let side = 2.0 * second.block_cells as f32;
         coarse_astar(
             from,
             to,
@@ -1382,7 +1386,7 @@ impl WalkGrid {
             |a, b| {
                 let cost = Self::octile(place(a), place(b), std::f32::consts::SQRT_2);
                 if b != to && cost != 0.0 {
-                    cost + self.coarse_penalty(place(b), side, m)
+                    cost + self.coarse_penalty(place(b), side, m, false)
                 } else {
                     cost
                 }
@@ -1470,7 +1474,7 @@ impl WalkGrid {
                     if level.blocks[b.0 as usize].len() != 1 {
                         cost += 1.0;
                     }
-                    cost += self.coarse_penalty(place(b), side, m);
+                    cost += self.coarse_penalty(place(b), side, m, true);
                 }
                 cost
             },
@@ -3670,14 +3674,17 @@ pub(crate) mod tests {
         );
         // Wide is 0.6 x PersonalSpace over the cell (MovementController::Step 0x00A62640): the cell's own size is not.
         assert!(!narrow.is_wide(g.cell) && wide.is_wide(g.cell));
-        assert_eq!(g.coarse_penalty((12, 12), 20.0, narrow), 0.0);
-        assert_eq!(g.coarse_penalty((12, 12), 20.0, wide), 20.0);
+        assert_eq!(g.coarse_penalty((12, 12), 20.0, narrow, true), 0.0);
+        assert_eq!(g.coarse_penalty((12, 12), 20.0, wide, true), 20.0);
         // The entrance cell itself kind 8 costs both; a cell with no blocked neighbour costs neither.
-        assert_eq!(g.coarse_penalty((12, 13), 20.0, narrow), 20.0);
-        assert_eq!(g.coarse_penalty((5, 5), 20.0, wide), 0.0);
+        assert_eq!(g.coarse_penalty((12, 13), 20.0, narrow, true), 20.0);
+        assert_eq!(g.coarse_penalty((5, 5), 20.0, wide, true), 0.0);
         // The neighbour term and the cell's own are one charge, not two.
         g.set_kind(12, 12, 8);
-        assert_eq!(g.coarse_penalty((12, 12), 20.0, wide), 20.0);
+        assert_eq!(g.coarse_penalty((12, 12), 20.0, wide, true), 20.0);
+        // The second level's cost (0x00A45670) has no neighbour scan: a wide mover beside a kind 8 cell pays nothing for it.
+        g.set_kind(12, 12, 0);
+        assert_eq!(g.coarse_penalty((12, 12), 20.0, wide, false), 0.0);
     }
 
     #[test]
