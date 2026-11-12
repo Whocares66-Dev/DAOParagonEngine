@@ -97,20 +97,21 @@ fn set_mode_0x006d1a50_refreshes_for_save_and_load_clears_for_zero_and_ignores_t
 
 /// Fixture: plain events as a save holds them, each (id, caller, target, due), in the order read.
 const FIRST_EVENT: (i32, u32, u32, f64) = (6, 1, 2, 5.0);
-/// Fixture: a second plain event, of an id nothing models.
+/// Fixture: a second plain event, of an id `ReadFromSave` has no case for.
 const SECOND_EVENT: (i32, u32, u32, f64) = (17, 3, 4, 6.0);
 /// Fixture: the item's use of its stack (id 0x10), due before the test's clock.
 const ITEM_USE_EVENT: (i32, u32, u32, f64) = (0x10, 5, 6, 7.0);
-/// Fixture: a plain event of an id nothing models, due before the test's clock.
+/// Fixture: a plain event of an id `ReadFromSave` has no case for.
 const UNMODELLED_EVENT: (i32, u32, u32, f64) = (99, 7, 8, 8.0);
 /// Fixture: a destroy a save holds, as the rows above are (id 0xB, `DestroyObject`'s).
 const SAVED_DESTROY: (i32, u32, u32, f64) = (paragon_core::destroy::DESTROY_EVENT, 9, 10, 9.0);
 
-/// `AIMaster::WriteEventQueue` (0x0064A9D0) writes each event of the queue whatever its type, and `CAIEvent::ReadFromSave`
-/// (0x0079BF60) reads the five fields without a case on the id: a plain event of an id the world does not run is kept, with its
-/// caller and target, in the order read, until it falls due.
+/// `AIMaster::WriteEventQueue` (0x0064A9D0) writes each event of the queue whatever its type, but `CAIEvent::ReadFromSave`
+/// (0x0079C0C0) keeps a plain record only for the types of its switch at 0x0079C0F0 (6, 7, 0xB, 0xC, 0xD, 0x10, 0x1B):
+/// another is deleted on load (0x0064ABBF). The kept ones stay with their caller and target, in the order read, until
+/// due.
 #[test]
-fn write_event_queue_0x0064a9d0_keeps_plain_events_of_every_type() {
+fn read_from_save_0x0079c0c0_keeps_the_switchs_types_in_the_order_read() {
     let mut w = paragon_core::World::default();
     let read = [
         FIRST_EVENT,
@@ -119,22 +120,30 @@ fn write_event_queue_0x0064a9d0_keeps_plain_events_of_every_type() {
         UNMODELLED_EVENT,
         SAVED_DESTROY,
     ];
-    for (id, caller, target, at) in read {
-        assert!(w.restore_plain_event(id, caller, target, at));
-    }
+    let kept: Vec<bool> = read
+        .iter()
+        .map(|&(id, caller, target, at)| w.restore_plain_event(id, caller, target, at))
+        .collect();
+    assert_eq!(kept, [true, false, true, false, true]);
     let queued = |w: &paragon_core::World| {
         w.pending_events()
             .into_iter()
             .map(|(to, q)| (q.event.kind, q.event.creator, to, q.at))
             .collect::<Vec<_>>()
     };
-    assert_eq!(queued(&w), read, "in the order read, a destroy like the rest");
-    w.now = 6.5;
+    assert_eq!(
+        queued(&w),
+        [FIRST_EVENT, ITEM_USE_EVENT, SAVED_DESTROY],
+        "in the order read, a destroy like the rest"
+    );
+    /// Fixture: a clock past the first event's due time and before the item's.
+    const CLOCK: f64 = 6.5;
+    w.now = CLOCK;
     w.stack_uses_due();
     let ids: Vec<_> = queued(&w).iter().map(|e| e.0).collect();
     assert_eq!(
         ids,
-        [ITEM_USE_EVENT.0, UNMODELLED_EVENT.0, SAVED_DESTROY.0],
+        [ITEM_USE_EVENT.0, SAVED_DESTROY.0],
         "due ones are delivered and freed"
     );
     assert!(w.next_due().is_none(), "a plain event is handed to no script");

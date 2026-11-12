@@ -901,8 +901,8 @@ fn an_inventory_lists_its_backpack_before_its_plot_items() {
 #[test]
 fn the_pool_join_merges_stacks_keeps_the_limit_and_events_go_to_the_party_and_the_controlled() {
     // The join's move (0x006A8C10, lib-agent-2-pinv-events.md): stacks merged, the slot limit kept,
-    // what fits nowhere left in the creature's own list. The shared pack's events go to the party
-    // object, then to the controlled creature (0x006313A0).
+    // what fits nowhere dropped with the old Inventory (deleted at 0x006A8CCF). The shared pack's events go
+    // to the party object, then to the controlled creature (0x006313A0).
     let data = Tables::new();
     let mut w = World::default();
     let (hero, f, party) = (w.hero(), creature(&mut w), w.party());
@@ -929,7 +929,11 @@ fn the_pool_join_merges_stacks_keeps_the_limit_and_events_go_to_the_party_and_th
     assert_eq!(w.get(party).unwrap().inventory, [quiver, a]);
     assert_eq!(w.get(quiver).unwrap().item.as_ref().unwrap().stack, 8);
     assert!(w.get(theirs).is_none_or(|o| o.destroy_pending));
-    assert_eq!(w.get(f).unwrap().inventory, [b]);
+    assert!(
+        w.get(f).unwrap().inventory.is_empty(),
+        "the refused shield is in no list"
+    );
+    assert!(!w.get(party).unwrap().inventory.contains(&b));
     // The shared pack's events: the party object, then the controlled creature (the hero).
     assert_eq!(w.inventory_recipients(f), [party, hero]);
     assert_eq!(w.inventory_recipients(hero), [party, hero]);

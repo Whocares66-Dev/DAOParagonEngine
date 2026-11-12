@@ -635,6 +635,27 @@ impl Functions<'_> {
         self.end_effect(holder, id, true);
     }
 
+    /// `SEffectsHolder::RemoveEffectById` (0x007A1740): `RemoveMatchingEffects` with `IdIs(id)` and includeProtected false
+    /// (the `PUSH 0x0` at 0x007A179C before the CALL at 0x007A17AD), so the matchers that spare the protected durations are
+    /// added (`EffectsHolder::RemoveMatchingEffects` 0x007A0C90): an effect of that id that is equipped, innate or the death's
+    /// (durations 4, 5 and 6) stays, and so does the holder; any other is taken off as [`Self::remove_effect`] takes it.
+    pub(crate) fn remove_effect_by_id(&mut self, holder: u32, id: i32) {
+        let protected = self.world.get(holder).is_some_and(|o| {
+            o.effects.iter().any(|e| {
+                e.id == id
+                    && matches!(
+                        e.duration_type,
+                        crate::effects::DURATION_EQUIPPED
+                            | crate::effects::DURATION_INNATE
+                            | crate::effects::DURATION_DEATH
+                    )
+            })
+        });
+        if !protected {
+            self.remove_effect(holder, id);
+        }
+    }
+
     /// `EffectsManager::EndEffect` (0x007A0A90) with the holder's events byte given: `events` off (a holder being destroyed,
     /// 0x007A16F0) raises no REMOVE_EFFECT, the native handler still running.
     pub(super) fn end_effect(&mut self, holder: u32, id: i32, events: bool) {

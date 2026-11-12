@@ -602,7 +602,7 @@ impl Functions<'_> {
                 o.destroy_pending = false;
             }
             if self.world.get(owner).is_some() {
-                self.remove_effect(owner, effect);
+                self.remove_effect_by_id(owner, effect); // CALL 0x007E4A91
                 return;
             }
             // Neither an area nor an object (JZ at 0x007E4AAA): on to CCObject::EventHandler (0x007E4AD8).

@@ -1284,6 +1284,11 @@ pub fn restore_events(world: &mut World, save: &Save) {
             }
             continue;
         };
+        // CAIEvent::ReadFromSave (0x0079C0C0): a record with data of any other type is deleted (slot 0 at 0x0064ABBF).
+        if !paragon_core::SAVED_DATA_EVENTS.contains(&e.id) {
+            skipped += 1;
+            continue;
+        }
         let at = world.now + due_ms.max(0) as f64 / f64::from(paragon_core::MS_PER_SECOND);
         let mut event = paragon_core::EventData::new(s.kind);
         event.creator = s.creator;

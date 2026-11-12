@@ -2,9 +2,10 @@
 
 use super::*;
 
-/// `AIMaster::WriteEventQueue` (0x0064A9D0) writes every plain event, whatever its type, in the list's time order: those of a
+/// `AIMaster::WriteEventQueue` (0x0064A9D0) writes every queued plain event, whatever its type, in the list's order: those of a
 /// loaded save that this world does not run are written again by the next save with their caller, target and due moment,
-/// among a script event and a destroy.
+/// among a script event. One of a type `CAIEvent::ReadFromSave` (0x0079C0C0) has no case for was deleted on load
+/// (0x0064ABBF), so the next save does not write it.
 #[test]
 fn plain_events_of_every_type_survive_a_save() {
     const TIMER: (i32, i32) = (450_280, 5_610_030);
@@ -13,7 +14,7 @@ fn plain_events_of_every_type_survive_a_save() {
     const SECOND_MS: i32 = 1000;
     const SCRIPT_KIND: i32 = 7;
     const SCRIPT_EVENT: i32 = 10;
-    // The ids a save of the original keeps (6, 7, 12, 13, 27), the item's use (0x10), and one no code of the engine queues.
+    // The ids a save of the original keeps (6, 7, 12, 13, 27), the item's use (0x10), and one ReadFromSave has no case for.
     const IDS: [i32; 4] = [6, 0x10, 27, 99];
     const UNUSED_ID: u32 = 70;
     let fixture = |now: f64| {
@@ -71,10 +72,16 @@ fn plain_events_of_every_type_survive_a_save() {
             .map(|e| (e.id, e.caller, e.target, e.day - timer.0, e.time - timer.1))
             .collect::<Vec<_>>()
     };
+    let read: Vec<SavedEvent> = loaded
+        .iter()
+        .filter(|e| e.script.is_some() || paragon_core::SAVED_PLAIN_EVENTS.contains(&e.id))
+        .cloned()
+        .collect();
+    assert_eq!(read.len(), loaded.len() - 1, "the type with no case is deleted on load");
     assert_eq!(
         ids(&kept.events, kept.world_timer),
-        ids(&loaded, save.world_timer),
-        "every type, in the list's order, due as far on as it was"
+        ids(&read, save.world_timer),
+        "every kept type, in the list's order, due as far on as it was"
     );
     // Once due they are delivered and freed.
     again.now = LATER + f64::from(loaded.len() as i32 + 1);

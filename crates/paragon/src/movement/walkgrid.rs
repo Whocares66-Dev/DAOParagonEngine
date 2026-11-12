@@ -2521,6 +2521,9 @@ enum HeapState {
 /// down takes the left child unless the right is strictly better, and swaps only when the child is strictly better.
 /// A popped key is closed; a relaxed one is sifted up from its place: the fine search's relaxation finds the index by a
 /// scan (0x00A55280) and sifts up with 0x00A54B80, the generic levels' is 0x00A533C0.
+/// The open list's tie tolerance: the double 0.001 at 0x00AE7118, loaded by `IsWorse` (0x00A52350) at 0x00A5235A.
+const HEAP_TOLERANCE: f64 = 0.001;
+
 struct EngineHeap {
     items: Vec<HeapItem>,
     /// By key: the index in `items`, or `UNSEEN` or `CLOSED`.
@@ -2547,8 +2550,19 @@ impl EngineHeap {
         }
     }
 
+    /// `Pathfinding::AStarSearch::IsWorse` (0x00A52350), on the x87 stack, so in double against the double at 0x00AE7118
+    /// ([`HEAP_TOLERANCE`]): x is worse where its f is above y's f + tolerance (`TEST AH, 0x41` at 0x00A52368); else not
+    /// where its f is at or below y's f - tolerance (0x00A52383) or at or above y's f + tolerance (0x00A52390), both bounds
+    /// strict; else where its g is below y's g - tolerance (0x00A523A1).
     fn worse(x: &HeapItem, y: &HeapItem) -> bool {
-        x.f > y.f + 0.001 || ((x.f - y.f).abs() <= 0.001 && x.g < y.g - 0.001)
+        let (xf, yf, xg, yg) = (f64::from(x.f), f64::from(y.f), f64::from(x.g), f64::from(y.g));
+        if xf > yf + HEAP_TOLERANCE {
+            return true;
+        }
+        if xf <= yf - HEAP_TOLERANCE || xf >= yf + HEAP_TOLERANCE {
+            return false;
+        }
+        xg < yg - HEAP_TOLERANCE
     }
 
     fn swap(&mut self, i: usize, j: usize) {
@@ -3943,6 +3957,23 @@ pub(crate) mod tests {
 
     fn item(f: f32, g: f32, key: usize) -> HeapItem {
         HeapItem { f, g, key }
+    }
+
+    /// `IsWorse` (0x00A52350) compares in double against the double 0.001: an f of the float 0.001 over another's 0 is
+    /// above it by more than the tolerance (the float is a little over 0.001), so it is worse whatever the g's, where a
+    /// comparison in float would call the two f's a tie and look at g.
+    #[test]
+    fn is_worse_0x00a52350_compares_in_double_with_strict_bounds() {
+        /// Fixture: the float nearest 0.001, a little above the double 0.001.
+        const JUST_OVER: f32 = 0.001;
+        /// Fixture: a g far above the other's.
+        const HIGH_G: f32 = 10.0;
+        assert!(EngineHeap::worse(&item(JUST_OVER, HIGH_G, 0), &item(0.0, 0.0, 1)));
+        // Within the tolerance both ways: g decides.
+        /// Fixture: an f within the tolerance of 0.
+        const NEAR: f32 = 0.0005;
+        assert!(!EngineHeap::worse(&item(NEAR, HIGH_G, 0), &item(0.0, 0.0, 1)));
+        assert!(EngineHeap::worse(&item(NEAR, 0.0, 0), &item(0.0, HIGH_G, 1)));
     }
 
     #[test]

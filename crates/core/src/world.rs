@@ -895,6 +895,14 @@ pub struct Dying {
 /// the creature handler's own, which places a creature.
 pub const LOCATION_EVENT: i32 = 0x18;
 
+/// The event types a save's queue keeps as plain records (`CAIEvent::ReadFromSave` 0x0079C0C0, its cases 6, 7, 0xB, 0xC, 0xD,
+/// 0x10 and 0x1B at the switch 0x0079C0F0, read by `ReadBaseFromSave` 0x0079BF60): any other plain record is deleted on load.
+pub const SAVED_PLAIN_EVENTS: [i32; 7] = [6, 7, 0xB, 0xC, 0xD, 0x10, 0x1B];
+
+/// The event types a save's queue keeps with their data (`CAIEvent::ReadFromSave` 0x0079C0C0, its cases 10 and 0x18 at the
+/// switch 0x0079C0F0, read by `ReadFromSaveWithData` 0x0079C000): any other record with data is deleted on load.
+pub const SAVED_DATA_EVENTS: [i32; 2] = [10, LOCATION_EVENT];
+
 /// The units of a tag the module's tag index holds (`CCModule::GetObjectsInAreaByTag` 0x00601860: `ECString::Left(tag, 0x40)` at
 /// 0x00601893; `ForScript_GetObjectByTag` 0x005FF450 cuts the same).
 pub const TAG_INDEX_UNITS: usize = 64;
@@ -1546,11 +1554,11 @@ impl World {
     /// taken) and `CCObject::EventHandler` ends without a case for it, so for any other target it comes to nothing. Those
     /// are put back as nothing.
     ///
-    /// Every id is kept: `AIMaster::WriteEventQueue` (0x0064A9D0) writes each event of the queue whatever its type, and
-    /// `CAIEvent::ReadBaseFromSave` (0x0079BF60) reads its five fields without looking at the id (the data pointer it clears,
-    /// so a plain event reaches its handler with no data). An id this world does not model (anything but 0xB and 0x10) is
-    /// queued as it was read, so that the next save writes it again until it falls due; it was dropped
-    /// on load before. Always answers true.
+    /// `CAIEvent::ReadFromSave` (0x0079C0C0) keeps a plain record only for the types [`SAVED_PLAIN_EVENTS`] lists (its switch at
+    /// 0x0079C0F0, `ReadBaseFromSave` 0x0079BF60 called at 0x0079C0FA, five fields and no data); any other type answers false
+    /// and `AIMaster::Load` (0x0064AAD0) deletes the event (slot 0 at 0x0064ABBF), so it is not queued and the next save
+    /// does not write it. A kept id this world does not carry out (anything but 0xB and 0x10) is queued as it was read, so
+    /// that the next save writes it again until it falls due. Answers whether it was kept.
     ///
     /// What those do when due, from the handlers' readings, with no data: `CCObject::EventHandler` (0x00698A50) returns at
     /// once for 1 and 0x1C (0x00698A63, 0x00698A8F), 8 and 0x13 (0x00698BBB) and 0xE (0x00698B8E), and for every id it has no
@@ -1564,6 +1572,9 @@ impl World {
     /// back is ([`World::queue_restored`], which `GameModeLoading::UpdateGameLoad` calls at 0x006C820E), marked [`EventData::plain`]: it is never handed to a script, and is freed when due
     /// ([`World::stack_uses_due`]).
     pub fn restore_plain_event(&mut self, id: i32, caller: u32, target: u32, at: f64) -> bool {
+        if !SAVED_PLAIN_EVENTS.contains(&id) {
+            return false; // CAIEvent::ReadFromSave, the switch at 0x0079C0F0: deleted at 0x0064ABBF
+        }
         {
             let mut event = crate::vm::events::EventData::new(id);
             event.creator = caller;
@@ -2981,10 +2992,14 @@ impl World {
     /// its time (the scan runs from the back and stops after the first strictly earlier, `CompareTimes` 0x00A35BE0
     /// answering -1), so events due together come out newest first. Times compare as the engine's do, day first and
     /// then the time of day, here the one count of seconds.
+    /// The scan is the exe's walk itself, not a search of a sorted queue: one read back from a save keeps the file's order
+    /// ([`World::queue_restored`]).
     fn insert_later(&mut self, to: u32, queued: Queued, delayed: bool) {
         let at = self
             .queue
-            .partition_point(|(_, q, _)| q.at.total_cmp(&queued.at).is_lt());
+            .iter()
+            .rposition(|(_, q, _)| q.at.total_cmp(&queued.at).is_lt())
+            .map_or(0, |earlier| earlier + 1);
         self.queue.insert(at, (to, queued, delayed));
     }
 
@@ -2994,16 +3009,18 @@ impl World {
     fn insert_now(&mut self, to: u32, queued: Queued, delayed: bool) {
         let at = self
             .queue
-            .partition_point(|(_, q, _)| q.at.total_cmp(&queued.at).is_le());
+            .iter()
+            .position(|(_, q, _)| q.at.total_cmp(&queued.at).is_gt())
+            .unwrap_or(self.queue.len());
         self.queue.insert(at, (to, queued, delayed));
     }
 
     /// An event read back from a save, appended in file order (`AIMaster::Load` 0x0064AAD0 reads the list 0x40F6 element by
-    /// element and `AIEventList::PushBack`s each, with no time comparison): put behind the queue's equal-time events
-    /// whatever its time, which is the same on the empty queue a load starts from.
+    /// element and `AIEventList::PushBack`s each, the CALL at 0x0064ABD9, with no time comparison): put at the queue's back
+    /// whatever its time, so a file not in time order stays as it is, and the later inserts walk it as the exe's do.
     pub fn queue_restored(&mut self, to: u32, queued: Queued) {
         let delayed = queued.at > self.now;
-        self.insert_now(to, queued, delayed);
+        self.queue.push((to, queued, delayed)); // AIEventList::PushBack, CALL 0x0064ABD9
     }
 
     /// An area's objects let go (the party left it; the host wrote them to the save tree first): destroyed with what they

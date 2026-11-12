@@ -534,33 +534,47 @@ pub fn updated(world: &World, o: u32) -> bool {
 
 /// `UpdateAILevel` run (CCCreature slot 85) for a creature, from where the engine runs it: SetLocation (0x00696F90:
 /// `World::place`), SetCombatState (0x006AE0A0), a change of control (0x0069D540) and the party code (0x006378F8), a
-/// band change (0x0069F180) [I: the callers are not exhaustive]. The chosen level is stored, but not over a script's pin
-/// (AIMaster::SetAILevel 0x0064B480 is blocked by +0x2B4). Not a creature: nothing.
+/// band change (0x0069F180) [I: the callers are not exhaustive]. The chosen level goes through
+/// `ForScript_SetAILevel` (CALL 0x006A5481), which keeps a script's pin, the level held and a -1's clear
+/// ([`for_script_set_ai_level`]). Not a creature: nothing.
 pub fn update_ai_level(world: &mut World, o: u32) {
-    if !is_creature(world, o)
-        || world
-            .get(o)
-            .is_some_and(|c| c.state.get(AI_LOCK).is_some_and(|l| *l != 0))
-    {
+    if !is_creature(world, o) {
         return;
     }
     let level = chosen_ai_level(world, o);
-    store_ai_level(world, o, level);
+    for_script_set_ai_level(world, o, level); // CALL 0x006A5481
 }
 
-/// The level stored (+0x2B0) and the AIMaster's lists changed at once, as `AIMaster::SetAILevel` (0x0064B400) changes them:
-/// `ClearAILevel` (0x0064B240) erases the object from the list of the level it held (`LevelList::Remove` 0x0064B210, the rest
-/// keeping their order and the list's cursor +0x10 where it is), and `LevelList::AddUnique` (0x0064B2B0) appends it to the new
-/// level's (`push_back`). So a turn that changes another object's level moves it in the pass under way: taken from a list
-/// the pass has yet to walk, or put at the end of one. -1 only erases. Nothing for the level already held.
+/// `AIMaster::SetAILevel` (0x0064B400): a level above 4, -1 included (an unsigned compare, 0x0064B40C), changes nothing.
+/// Else the object is cleared from the level it holds ([`clear_ai_level`], the CALL at 0x0064B420, made whenever +0x2B0 is
+/// not -1) and `LevelList::AddUnique` (0x0064B2B0) appends it to the new level's (`push_back`), +0x2B0 then holding it.
+/// There is no test of the level already held: set again, the object goes to the end of its list. So a turn that changes
+/// another object's level moves it in the pass under way: taken from a list the pass has yet to walk, or put at the end of
+/// one. The guards against the level held and the pin are `ForScript_SetAILevel`'s ([`for_script_set_ai_level`]).
 pub(crate) fn store_ai_level(world: &mut World, o: u32, level: i32) {
-    let Some(c) = world.get_mut(o) else { return };
-    let held = c.state.get("ai_level").copied().unwrap_or(-1);
-    if held == level {
+    if !(0..AI_LEVELS).contains(&level) {
         return;
     }
+    clear_ai_level(world, o); // CALL 0x0064B420
+    let Some(c) = world.get_mut(o) else { return };
     c.state.insert("ai_level", level);
-    world.slice.move_level(o, held, level);
+    world.slice.move_level(o, -1, level);
+}
+
+/// The AI levels a list exists for (`AIMaster::SetAILevel` 0x0064B400 takes 0..=4: `CMP EDI, 4; JA` at 0x0064B40C).
+const AI_LEVELS: i32 = 5;
+
+/// `AIMaster::ClearAILevel` (0x0064B240): an object at a level of 0..=4 (`CMP ESI, 4; JA` at 0x0064B24D) is erased from
+/// that level's list (`LevelList::Remove` 0x0064B210, the rest keeping their order and the list's cursor +0x10 where it is)
+/// and stores -1 (slot 0x150 with -1, 0x0064B277); any other held level changes nothing.
+pub(crate) fn clear_ai_level(world: &mut World, o: u32) {
+    let Some(c) = world.get_mut(o) else { return };
+    let held = c.state.get("ai_level").copied().unwrap_or(-1);
+    if !(0..AI_LEVELS).contains(&held) {
+        return;
+    }
+    c.state.insert("ai_level", -1);
+    world.slice.move_level(o, held, -1);
 }
 
 /// The objects of an area in the order of its object list (+0x694, kept in x order: `AddToObjectLists` 0x00682450 inserts
@@ -634,19 +648,13 @@ pub(crate) fn for_script_set_ai_level(world: &mut World, o: u32, level: i32) {
     if locked || held == level {
         return;
     }
-    // ForScript_SetAILevel 0x0064B480: 0x0064B4A1 `cmp edx, -1; jnz`, then ClearAILevel 0x0064B240: 0x0064B24D `cmp esi, 4;
-    // ja ret0` (a held level of 0..=4 alone is on a list), 0x0064B277 `push -1`, `call [edx+0x150]`.
+    // ForScript_SetAILevel 0x0064B480: 0x0064B4A1 `cmp edx, -1; jnz`, then ClearAILevel 0x0064B240 (CALL at 0x0064B4A7).
     if level == -1 {
-        // ClearAILevel 0x0064B240: 0x0064B24D `cmp esi, 4; ja` (the held level on one of the five lists).
-        if (0..=4).contains(&held) {
-            store_ai_level(world, o, -1);
-        }
+        clear_ai_level(world, o); // CALL 0x0064B4A7
         return;
     }
-    // ForScript_SetAILevel 0x0064B480: 0x0064B4AF `cmp edx, 4; ja ret0` (unsigned) -> SetAILevel.
-    if (0..=4).contains(&level) {
-        store_ai_level(world, o, level);
-    }
+    // ForScript_SetAILevel 0x0064B480: 0x0064B4AF `cmp edx, 4; ja ret0` (unsigned), then SetAILevel, which tests it again.
+    store_ai_level(world, o, level);
 }
 
 /// The band's thresholds for a game mode (slot 26 of each GameMode, 0x00616FF0): explore, combat, loading and the base
@@ -1175,7 +1183,7 @@ fn selectable(world: &World, o: u32) -> bool {
 /// `IsInParty` is only "the active party's list +0x234 holds the id" (0x00631835-0x0063183B), and SetFollowerState
 /// 0x0063B9A0 puts states 1 and 7 alike into that list, 0x00637560; DAOLib dev/PARTY.md, the follower states).
 pub fn on_death(world: &mut World, o: u32) {
-    if in_party(world, o) && selection(world).contains(&o) {
+    if in_party(world, o) {
         deselect(world, o);
     }
 }
@@ -1231,15 +1239,19 @@ pub fn select(f: &mut crate::vm::functions::Functions<'_>, o: u32, add: bool) ->
     true
 }
 
-/// A creature out of the selection (0x00639DB0): the only one selected gives way to the next
-/// character, else it is taken out.
+/// `CCParty::Deselect` (0x00639DB0): nothing for a creature not selected (its own `VectorContains` test, then the
+/// creature looked up); with more than one selected it is taken out, else the selection cycles to the next character
+/// (`CycleSelection(1)`). Its callers need not test the selection first.
 pub fn deselect(world: &mut World, o: u32) {
     let s = selection(world);
-    if s == [o] {
-        select_next(world, 1);
-    } else {
+    if !s.contains(&o) {
+        return;
+    }
+    if s.len() > 1 {
         world.party_state.selection = s.into_iter().filter(|&c| c != o).collect();
         world.party_state.selection_changed = true;
+    } else {
+        select_next(world, 1);
     }
 }
 
@@ -1750,9 +1762,10 @@ impl Functions<'_> {
     /// A creature's own backpack and money into the party's (see `set_follower_state`), as the pool
     /// join's move does (CCCreature 0x006A8C10, lib-agent-2-pinv-events.md): each item merged onto a
     /// stack of the party's where one takes it, else added while the backpack has room (the limit kept:
-    /// only the global flag 2 is set, so no INVENTORY events and no CanAdd bypass); an item that fits
-    /// nowhere stays in the creature's own list, which the exe deletes with its old Inventory (what
-    /// becomes of those items is not read: kept here, out of reach while it's in the pool).
+    /// only the global flag 2 is set, so no INVENTORY events and no CanAdd bypass). The old Inventory is
+    /// then deleted with its list (its scalar deleting destructor, slot 0 with 1, CALL at 0x006A8CCF), and
+    /// the Backpack's destructor moves and deletes no item: an item that fit nowhere is dropped from every
+    /// list, the creature's own included, and its object is left as it was.
     fn join_inventory(&mut self, o: u32) {
         let party = self.world.party();
         let (items, money) = match self.world.get_mut(o) {
@@ -1769,6 +1782,10 @@ impl Functions<'_> {
                 f.move_into(item, party);
             }
         });
+        // The old Inventory deleted (0x006A8CCF): what it still lists is listed nowhere after.
+        if let Some(c) = self.world.get_mut(o) {
+            c.inventory.clear();
+        }
         self.world.purse_add(party, money);
     }
 
@@ -1895,9 +1912,9 @@ impl Functions<'_> {
                 }
                 self.set_state(o, "controllable", controllable.into());
                 if !controllable {
-                    if selection(self.world).contains(&o) {
-                        deselect(self.world, o);
-                    }
+                    // CCParty::Deselect (0x00639DB0) with the id whenever the party exists, called at 0x006A5F6A: it tests
+                    // the selection itself.
+                    deselect(self.world, o);
                     if controlled(self.world) == OBJECT_INVALID {
                         // SelectFirstControllable 0x00636C00: with none found the loop ends and returns at 0x00636C2B; the
                         // SetSelection(-1) tail (0x00636CAE) cannot be reached, so nothing is selected or reset.
@@ -3073,6 +3090,56 @@ mod tests {
         call(&mut w, hero, SET_GROUP_ID, &[O(alistair), I(2)]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(alistair), I(UNAVAILABLE)]);
         assert_eq!(crate::combat::perception::group(&w, alistair), 2);
+    }
+
+    /// `AIMaster::SetAILevel` (0x0064B400): the level an object already holds is set again (no test of it: cleared at
+    /// 0x0064B420 and appended), so it goes to the end of its list; a level above 4 or -1 changes nothing (0x0064B40C).
+    /// `ClearAILevel` (0x0064B240) takes it off its list and stores -1.
+    #[test]
+    fn set_ai_level_0x0064b400_appends_again_and_takes_0_to_4_only() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
+        let b = w.add(ObjectType::Creature, "b", "", here, [0.0; 3]);
+        /// Fixture: the level the two are put at.
+        const LEVEL: i32 = 2;
+        store_ai_level(&mut w, a, LEVEL);
+        store_ai_level(&mut w, b, LEVEL);
+        assert_eq!(w.slice.list(LEVEL as usize), &[a, b]);
+        store_ai_level(&mut w, a, LEVEL);
+        assert_eq!(
+            w.slice.list(LEVEL as usize),
+            &[b, a],
+            "set again: to the end of its list"
+        );
+        /// Fixture: a level past the five lists.
+        const PAST_THE_LISTS: i32 = 5;
+        store_ai_level(&mut w, a, PAST_THE_LISTS);
+        store_ai_level(&mut w, a, -1);
+        assert_eq!(ai_level(&w, a), LEVEL, "above 4 or -1: nothing");
+        clear_ai_level(&mut w, a);
+        assert_eq!(ai_level(&w, a), -1);
+        assert_eq!(w.slice.list(LEVEL as usize), &[b]);
+    }
+
+    /// `CCParty::Deselect` (0x00639DB0): a creature not selected changes nothing, even where one other is selected (its own
+    /// `VectorContains` test); a selected one is taken out of several, and the only one selected cycles to the next.
+    #[test]
+    fn deselect_0x00639db0_tests_the_selection_itself() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        assert_eq!(selection(&w), [hero]);
+        w.party_state.selection_changed = false;
+        deselect(&mut w, a);
+        assert_eq!(selection(&w), [hero], "not selected: the selection stays");
+        assert!(!w.party_state.selection_changed);
+        // SetControllable(FALSE) on an unselected creature leaves the one selected (Deselect at 0x006A5F6A).
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(a), I(0)]);
+        assert_eq!(selection(&w), [hero]);
     }
 
     #[test]

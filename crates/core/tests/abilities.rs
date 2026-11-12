@@ -719,9 +719,29 @@ fn event_handler_0x006a25c0_event_27_changes_nothing_and_the_hero_is_not_destroy
     assert!(w.next_due().is_none());
     assert!(w.get(hero).is_some(), "the hero's destroy is dropped");
     assert!(w.get(c).is_none(), "another's is carried out");
-    // Any other id is kept as data (`WriteEventQueue` 0x0064A9D0 writes every type) and does nothing.
-    assert!(w.restore_plain_event(17, c, c, now));
-    assert!(w.next_due().is_none());
+    // A type `CAIEvent::ReadFromSave` (0x0079C0C0) has no case for is deleted on load, never queued.
+    /// Fixture: an event type outside the switch's plain cases.
+    const UNKEPT: i32 = 17;
+    let queued = w.queue_len();
+    assert!(!w.restore_plain_event(UNKEPT, hero, hero, now));
+    assert_eq!(w.queue_len(), queued);
+}
+
+/// `AIMaster::Load` (0x0064AAD0) appends each event in file order (`AIEventList::PushBack`, 0x0064ABD9), a file not in time
+/// order included; `AddEventLater` (0x0064A740) and `AddEventNow` (0x0064A630) then walk that list as it is, from the back
+/// and from the front, not a search of a sorted queue.
+#[test]
+fn load_0x0064aad0_keeps_the_files_order() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area);
+    let now = w.now;
+    /// Fixture: a later due time than `now`, in seconds.
+    const LATER: f64 = 5.0;
+    // The file holds the later event first.
+    assert!(w.restore_plain_event(0x1B, c, c, now + LATER));
+    assert!(w.restore_plain_event(0x1B, c, c, now));
+    let due: Vec<f64> = w.pending_events().iter().map(|(_, q)| q.at).collect();
+    assert_eq!(due, [now + LATER, now], "appended as read, not sorted");
 }
 
 /// The approach the builder queues (`Commands::UseAbilityStart` 0x00743F50): Range != 0 (0x0074427B) goes within reach of an
