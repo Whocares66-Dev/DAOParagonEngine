@@ -57,7 +57,7 @@ fn generic_vars(file: &Gff3) -> Vec<(String, TemplateVar)> {
             Some(1) => TemplateVar::Int(file.int(&value).unwrap_or(0) as i32),
             Some(2) => TemplateVar::Float(file.float(&value).unwrap_or(0.0) as f32),
             Some(3) => TemplateVar::String(file.text(&value).unwrap_or_default()),
-            Some(4) => TemplateVar::Object,
+            Some(daolib_sys::VAR_TYPE_OBJECT) => TemplateVar::Object,
             Some(12) => TemplateVar::Resource(file.text(&value).unwrap_or_default()),
             _ => continue,
         };

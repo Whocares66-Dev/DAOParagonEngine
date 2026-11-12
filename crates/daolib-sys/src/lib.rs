@@ -6001,8 +6001,9 @@ pub enum TemplateVar {
     Resource(String),
 }
 
-/// `VarTable`'s `Type` of an object variable (the variable table's type 4, DAOLib dev/script_commands/vars.md).
-const VAR_TYPE_OBJECT: i64 = 4;
+/// `VarTable`'s `Type` of an object variable: case 4 of the template loader's type switch (`JMP [EAX*4 + 0x704894]` at
+/// 0x00704416 in 0x00704240), whose case declares it through 0x00703E70 with -1 (0x00704520).
+pub const VAR_TYPE_OBJECT: i64 = 4;
 
 /// An entry of a creature's `ItemList` or `Equip_ItemList`; a field the entry lacks is none.
 #[derive(Clone, Debug, PartialEq, Eq)]
