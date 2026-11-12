@@ -329,3 +329,105 @@ impl Functions<'_> {
             .unwrap_or_default()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{TACTIC_USE_ITEM, Tactic};
+    use crate::vm::value::OBJECT_INVALID;
+
+    /// A row with every field PartyTacticEntry::Reset (0x007ABEC0) touches, and the two objects it does not, set.
+    fn used_row() -> Tactic {
+        Tactic {
+            enabled: false,
+            target_type: 3,
+            condition: 12,
+            command: TACTIC_USE_ITEM,
+            param: 200,
+            target_object: Some(5),
+            condition_object: Some(6),
+            command_item: 9,
+            item_tag: "potion_tag".into(),
+            item_resref: "potion_ref".into(),
+        }
+    }
+
+    /// 0x007ABEEF: Enabled (+0x58) is set to 1, so a row that was off is on again.
+    #[test]
+    fn reset_turns_the_row_on() {
+        let mut t = used_row();
+        t.reset();
+        assert!(t.enabled);
+    }
+
+    /// 0x007ABEFC, 0x007ABF0F, 0x007ABF22, 0x007ABF35: Target, Condition, Command and CommandParam are 0.
+    #[test]
+    fn reset_zeroes_target_condition_command_and_param() {
+        let mut t = used_row();
+        t.reset();
+        assert_eq!((t.target_type, t.condition, t.command, t.param), (0, 0, 0, 0));
+    }
+
+    /// 0x007ABF48: CommandItem (+0xC8) is -1, no item.
+    #[test]
+    fn reset_clears_the_command_item() {
+        let mut t = used_row();
+        t.reset();
+        assert_eq!(t.command_item, OBJECT_INVALID);
+    }
+
+    /// 0x007ABFD1, 0x007ABFE1: the item's tag (+0x128) and resref (+0x144) are emptied.
+    #[test]
+    fn reset_empties_the_items_tag_and_resref() {
+        let mut t = used_row();
+        t.reset();
+        assert_eq!((t.item_tag.as_str(), t.item_resref.as_str()), ("", ""));
+    }
+
+    /// 0x007ABF76, 0x007ABFB3: the item's name and icon are emptied. Paragon's screen works them out from the item and
+    /// its resref, so a reset row has neither an item nor a resref to show them by.
+    #[test]
+    fn reset_leaves_nothing_to_show_an_items_name_or_icon_by() {
+        let mut t = used_row();
+        t.reset();
+        assert_eq!(t.command_item, OBJECT_INVALID);
+        assert!(t.item_resref.is_empty() && t.item_tag.is_empty());
+    }
+
+    /// TargetID (+0x78) and ConditionID (+0x98) are not written: the row's per-follower objects stay.
+    #[test]
+    fn reset_keeps_the_rows_objects() {
+        let mut t = used_row();
+        t.reset();
+        assert_eq!((t.target_object, t.condition_object), (Some(5), Some(6)));
+    }
+
+    /// The whole reset row: a new row's values with the old objects. Only the row is written: another row is not.
+    #[test]
+    fn reset_writes_only_its_own_row() {
+        let mut rows = vec![used_row(), used_row()];
+        rows[0].reset();
+        assert_eq!(
+            rows[0],
+            Tactic {
+                target_object: Some(5),
+                condition_object: Some(6),
+                ..Tactic::default()
+            }
+        );
+        assert_eq!(rows[1], used_row());
+    }
+
+    /// A row with no objects comes back as a new row, and a second reset changes nothing.
+    #[test]
+    fn reset_of_a_row_without_objects_is_a_new_row() {
+        let mut t = Tactic {
+            target_object: None,
+            condition_object: None,
+            ..used_row()
+        };
+        t.reset();
+        assert_eq!(t, Tactic::default());
+        t.reset();
+        assert_eq!(t, Tactic::default());
+    }
+}
