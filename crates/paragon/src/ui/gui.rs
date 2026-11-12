@@ -1489,6 +1489,7 @@ fn refresh_tree(
                 .entry(o.state.get("race").copied().unwrap_or(0))
                 .or_insert_with_key(|race| {
                     race_name(
+                        // CALL 0x006A7D74 (CCCreature::SetRacialType)
                         install
                             .0
                             .worksheet_cell(RACES_TABLE, *race, "Name")

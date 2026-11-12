@@ -48,7 +48,7 @@ fn find<'a>(list: &'a [ItemInstance], ability: i32, tag: &str) -> Option<&'a Ite
 /// (`AbilityInstance::AbilityInstance` 0x0075A230). Where the item exists, the found or new instance takes its id and its tag
 /// as the item has it (SourceItem +0xB8, SourceItemTag +0xC8, 0x0062D896 not taken); with no item, a found instance keeps
 /// both.
-fn upsert(list: &mut Vec<ItemInstance>, ability: i32, item: Option<(u32, &str)>) {
+fn add_or_update_instance(list: &mut Vec<ItemInstance>, ability: i32, item: Option<(u32, &str)>) {
     let tag = item.map_or("", |(_, t)| t);
     // The search is `FindInList` (0x0062D81D): an empty tag takes the ability's first instance, whatever its tag.
     let at = match list
@@ -155,7 +155,7 @@ fn add_ability(world: &mut World, creature: u32, ability: i32, item: u32) {
     if crate::interface::quickbar::has_party_data(world, creature) {
         // CALL 0x0071EC68 (AddAbility into AddOrUpdateInstance). Every shipped item's AbilityID has an abi_base row, so the
         // record test (`GuiAbilityRecords::Find`, 0x0062D7AD) passes for each; it is a `left` row in dev/ledger_notes.csv.
-        upsert(
+        add_or_update_instance(
             world.party_state.item_abilities.entry(creature).or_default(),
             ability,
             tag.as_deref().map(|t| (item, t)),
@@ -318,6 +318,10 @@ mod tests {
     use crate::world::ObjectType;
 
     const POULTICE: i32 = 200_011;
+    /// Fixture: an item's object id.
+    const ITEM_A: u32 = 2;
+    /// Fixture: another item's object id.
+    const ITEM_B: u32 = 3;
 
     /// `AddOrUpdateInstance` 0x0062D760 searches with `FindInList` (0x0062D81D): an empty tag takes the ability's first
     /// instance, whatever its tag, so no second instance is made for the ability.
@@ -329,10 +333,10 @@ mod tests {
             item: 1,
         }];
         // An item with an empty tag: the first instance is found, and the item's id and its (empty) tag are written to it.
-        upsert(&mut list, POULTICE, Some((2, "")));
+        add_or_update_instance(&mut list, POULTICE, Some((ITEM_A, "")));
         assert_eq!(list.len(), 1);
-        assert_eq!((list[0].item, list[0].tag.as_str()), (2, ""));
-        upsert(&mut list, POULTICE, Some((3, "TAG_B")));
+        assert_eq!((list[0].item, list[0].tag.as_str()), (ITEM_A, ""));
+        add_or_update_instance(&mut list, POULTICE, Some((ITEM_B, "TAG_B")));
         assert_eq!(list.len(), 2, "a tag that is asked for must match");
         assert_eq!(
             list[1].tag, "TAG_B",
@@ -346,17 +350,17 @@ mod tests {
     #[test]
     fn add_or_update_instance_0x0062d760_makes_or_keeps_an_instance_for_a_missing_item() {
         let mut list = Vec::new();
-        upsert(&mut list, POULTICE, None);
+        add_or_update_instance(&mut list, POULTICE, None);
         assert_eq!(list.len(), 1);
         assert_eq!(
             (list[0].item, list[0].tag.as_str()),
             (crate::vm::value::OBJECT_INVALID, "")
         );
         let mut list = Vec::new();
-        upsert(&mut list, POULTICE, Some((2, "tag_a")));
-        upsert(&mut list, POULTICE, None);
+        add_or_update_instance(&mut list, POULTICE, Some((ITEM_A, "tag_a")));
+        add_or_update_instance(&mut list, POULTICE, None);
         assert_eq!(list.len(), 1);
-        assert_eq!((list[0].item, list[0].tag.as_str()), (2, "tag_a"));
+        assert_eq!((list[0].item, list[0].tag.as_str()), (ITEM_A, "tag_a"));
     }
 
     fn item(world: &mut World, tag: &str, ability: i32) -> u32 {

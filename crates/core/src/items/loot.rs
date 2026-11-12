@@ -568,7 +568,9 @@ mod tests {
         let mut s = scene();
         let (hero, chest) = (s.hero, s.chest);
         s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
-        let copper = s.give(chest, "gen_im_copper", 250);
+        /// Fixture: a stack of coppers.
+        const COPPERS: i32 = 250;
+        let copper = s.give(chest, "gen_im_copper", COPPERS);
         s.world.get_mut(copper).unwrap().item.as_mut().unwrap().plot = true;
         s.with(|f| acquire_all_items(f, hero, chest));
         assert!(s.world.get(copper).is_some());

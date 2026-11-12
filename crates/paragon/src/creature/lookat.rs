@@ -406,7 +406,7 @@ enum LookStep {
 /// `LookAt::Update` is called at 0x0069EB16). Then a dead owner returns at once (0x006CADD3). An owner whose model is above
 /// level of detail 2 is applied to neutral at once if it is automatic and aimed, else left (0x006CADE8). Returning (mode 2)
 /// makes no placement, decision or candidate (they are in the mode 1 block, 0x006CADFD), so it applies toward neutral.
-fn update_look_at_step(updating: bool, dead: bool, far: bool, automatic_aimed: bool, returning: bool) -> LookStep {
+fn update_look_at(updating: bool, dead: bool, far: bool, automatic_aimed: bool, returning: bool) -> LookStep {
     if !updating || dead {
         LookStep::Hold
     } else if far {
@@ -630,7 +630,9 @@ pub(crate) fn look_at(
                 look.aim.realign_placement(eye.to_array(), rotation, up, realign) // GetModelPlacement 0x007D091A, Dot4 0x007D093D, SetEyePlacement 0x007D09A7
             }
             Some((_, false)) => {}
-            None if look.aim.is_updating() && look.aim.mode == Mode::Automatic && !dead && !far => {
+            // UpdateLookAt (CALL from RefreshIsInParty at 0x006BD575) runs LookAt::Update only with the byte set.
+            None if look.aim.is_updating() /* CALL 0x006BD575 */ && look.aim.mode == Mode::Automatic && !dead && !far =>
+            {
                 forward = look.aim.place(eye.to_array(), rotation, up); // 0x006CAE8E 0x006CAECC 0x0069EB16
             }
             None => {}
@@ -644,8 +646,9 @@ pub(crate) fn look_at(
         // an owner whose model is above level of detail 2 (`Lod::IsModelLevelAtMost2OrNull` 0x007C4970) in automatic mode with a
         // target has the target cleared and is applied for 9999 s, to neutral (0x006CADE8), else nothing is done.
         let mut dt = dt;
-        let step = update_look_at_step(
-            look.aim.is_updating(),
+        let step = update_look_at(
+            // CALL 0x006BD575 (RefreshIsInParty)
+            look.aim.is_updating(), // CALL 0x006BD575
             dead,
             far,
             look.aim.mode == Mode::Automatic && look.aim.is_aimed(),
@@ -827,14 +830,14 @@ mod core_quat_tests {
     /// returning one eased to neutral.
     #[test]
     fn update_look_at_0x0069eaf0_tests_the_updating_byte_first() {
-        use super::{LookStep, update_look_at_step};
-        assert_eq!(update_look_at_step(false, false, true, true, false), LookStep::Hold);
-        assert_eq!(update_look_at_step(false, false, false, false, true), LookStep::Hold);
-        assert_eq!(update_look_at_step(true, false, true, true, false), LookStep::Snap);
-        assert_eq!(update_look_at_step(true, false, true, false, false), LookStep::Hold);
-        assert_eq!(update_look_at_step(true, true, false, false, true), LookStep::Hold);
-        assert_eq!(update_look_at_step(true, false, false, false, true), LookStep::Neutral);
-        assert_eq!(update_look_at_step(true, false, false, false, false), LookStep::Run);
+        use super::{LookStep, update_look_at};
+        assert_eq!(update_look_at(false, false, true, true, false), LookStep::Hold);
+        assert_eq!(update_look_at(false, false, false, false, true), LookStep::Hold);
+        assert_eq!(update_look_at(true, false, true, true, false), LookStep::Snap);
+        assert_eq!(update_look_at(true, false, true, false, false), LookStep::Hold);
+        assert_eq!(update_look_at(true, true, false, false, true), LookStep::Hold);
+        assert_eq!(update_look_at(true, false, false, false, true), LookStep::Neutral);
+        assert_eq!(update_look_at(true, false, false, false, false), LookStep::Run);
     }
 
     #[test]
