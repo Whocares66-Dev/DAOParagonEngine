@@ -188,8 +188,9 @@ pub fn game_mode(
             context.filter_left = 2.0;
             modes.push(Group::PostCutsceneInputFilter);
         }
+        // Explore's Enter pushes it while the mode is set (`Push` 0x00890D40 at 0x00692FBE).
         if training_group(true, mode, w.interface.training_mode, context.training) == Some(true) {
-            modes.push(Group::TrainingTutorialMode); // Push 0x00890D40, called at 0x00692FBE
+            modes.push(Group::TrainingTutorialMode); // 0x00890D40 at 0x00692FBE
         }
         context.mode = Some(mode);
     }

@@ -496,6 +496,9 @@ pub fn set(alerts: &mut Alerts, path: &str, value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    const CREATURE: u32 = 3;
+    const ABILITY: i32 = 101;
+    const ABILITY_TYPE: i32 = 2;
     use super::*;
 
     #[test]
@@ -684,12 +687,12 @@ mod tests {
     #[test]
     fn an_ability_banner_ends_in_the_small_ability_alert() {
         let mut alerts = Alerts::default();
-        alerts.add_uber_ability_alert(3, 101, 2, Some("p"), "Name", "icon");
+        alerts.add_uber_ability_alert(CREATURE, ABILITY, ABILITY_TYPE, Some("p"), "Name", "icon");
         alerts.hide_uber_alert(GameMode::Explore, |_| false);
         assert!(alerts.uber.is_empty());
         let a = alerts.list.iter().find(|a| a.kind == ALERT_ABILITY).unwrap();
         // The small alert is given the record's +0x68, the ability's AbilityType (0x00629E01), not its id.
-        assert_eq!((a.object, a.amount, a.was_uber), (3, 2, true));
+        assert_eq!((a.object, a.amount, a.was_uber), (CREATURE, ABILITY_TYPE, true));
     }
 
     /// One alert of a type at a time: a second tactics slot, offer or connection-lost notice makes none (0x00629870,
@@ -709,8 +712,8 @@ mod tests {
         assert_eq!((tactics.object, tactics.amount), (3, 2));
         let ability = alerts.list.iter().find(|a| a.kind == ALERT_ABILITY).unwrap();
         assert_eq!((ability.object, ability.amount, ability.was_uber), (4, 11, true));
-        alerts.add_uber_ability_alert(3, 1, 0, None, "A", "i");
-        alerts.add_uber_ability_alert(3, 2, 0, None, "B", "j");
+        alerts.add_uber_ability_alert(CREATURE, ABILITY, ABILITY_TYPE, None, "A", "i");
+        alerts.add_uber_ability_alert(CREATURE, ABILITY_TYPE, ABILITY_TYPE, None, "B", "j");
         assert_eq!(alerts.uber.len(), 2);
     }
 }

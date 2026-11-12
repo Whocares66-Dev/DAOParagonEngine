@@ -1327,6 +1327,8 @@ impl CameraShake {
 
 #[cfg(test)]
 mod tests {
+    /// A party member's PerSpace in the tests (`CCCreature::PersonalSpace` 0x006A21A0).
+    const MEMBER_SPACE: f32 = 0.35;
     use super::*;
 
     /// `CameraRig::UpdateOrbit`'s trail (0x006C2F2E): armed by a click's walk, 0.5 s on it turns on, and while it is on the camera
@@ -1540,7 +1542,7 @@ mod tests {
             fov: FOV_TACTICAL.to_radians(),
             size: [1600.0, 900.0],
             focus_z: at[2],
-            space: 0.35,
+            space: MEMBER_SPACE,
         }
     }
 
@@ -1558,11 +1560,11 @@ mod tests {
     fn the_tactical_pan_comes_back_to_the_party() {
         let view = tactical_view([0.0; 3]);
         let party = [([0.0; 3], true)];
-        assert!(view.party_in_view([0.0; 2], None, &party, &[0.35]));
-        assert!(!view.party_in_view([0.0, 60.0], None, &party, &[0.35]));
+        assert!(view.party_in_view([0.0; 2], None, &party, &[MEMBER_SPACE]));
+        assert!(!view.party_in_view([0.0, 60.0], None, &party, &[MEMBER_SPACE]));
         let watched = Watched {
             members: party.to_vec(),
-            spaces: vec![0.35],
+            spaces: vec![MEMBER_SPACE],
             hostile_targets: vec![],
         };
         let mut game = tactical_camera();
@@ -1607,7 +1609,7 @@ mod tests {
         let view = tactical_view([0.0; 3]);
         let watched = Watched {
             members: vec![([0.0; 3], true)],
-            spaces: vec![0.35],
+            spaces: vec![MEMBER_SPACE],
             hostile_targets: vec![],
         };
         let cliff = Cliff {
@@ -1637,7 +1639,7 @@ mod tests {
         let view = tactical_view(at);
         let watched = Watched {
             members: vec![(at, true)],
-            spaces: vec![0.35],
+            spaces: vec![MEMBER_SPACE],
             hostile_targets: vec![],
         };
         let mut game = tactical_camera();
@@ -1660,7 +1662,7 @@ mod tests {
             game.focus = Some(extend(was, 0.0));
             let watched = Watched {
                 members: vec![([0.0; 3], true)],
-                spaces: vec![0.35],
+                spaces: vec![MEMBER_SPACE],
                 hostile_targets: vec![target],
             };
             tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
@@ -1682,7 +1684,7 @@ mod tests {
         let view = tactical_view(at);
         let watched = Watched {
             members: vec![(at, true), ([0.0; 3], false)],
-            spaces: vec![0.35, 0.35],
+            spaces: vec![MEMBER_SPACE, MEMBER_SPACE],
             hostile_targets: vec![],
         };
         let mut game = tactical_camera();
