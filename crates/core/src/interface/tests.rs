@@ -2674,3 +2674,30 @@ fn a_later_leave_answers_the_walkers_of_an_earlier_conversation() {
         assert_eq!(world.take_released_walkers(), [9]);
     }
 }
+
+/// `GameModeCharGen::IsInterruptible` (0x00719260, the CMP at 0x00719262): character creation takes a request filed on the
+/// stack while its finished byte is clear, and not once it is finished, which `IsFinished` (0x00719250) takes instead.
+#[test]
+fn game_mode_chargen_is_interruptible_lets_the_controller_take_a_request() {
+    let mut world = World::default();
+    world.switch_mode(GameMode::CharGen, true);
+    assert_eq!(world.interface.game_mode, GameMode::CharGen);
+    assert!(!world.interface.chargen.finished, "the enter clears the finished byte");
+    world.interface.set_game_mode(GameMode::Movie, false);
+    assert!(
+        world.interface.takes_request_now(),
+        "interruptible with a request on the stack"
+    );
+    world.interface.mode_requests.clear();
+    assert!(!world.interface.takes_request_now(), "interruptible but nothing waits");
+}
+
+/// `GameModeLoading::Enter` (0x006C5950) clears the interruptible byte (+0x148, the store at 0x006C5966).
+#[test]
+fn game_mode_loading_enter_clears_the_interruptible_byte() {
+    let mut world = World::default();
+    world.interface.loading.interruptible = true;
+    world.switch_mode(GameMode::Loading, true);
+    assert_eq!(world.interface.game_mode, GameMode::Loading);
+    assert!(!world.interface.loading.interruptible);
+}

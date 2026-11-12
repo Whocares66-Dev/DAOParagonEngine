@@ -4508,7 +4508,9 @@ fn screen_message(
                 return true;
             };
             info!("gui: gift {item} to {follower}");
-            paragon_core::gift_item(&mut world.0, follower as u32, item as u32);
+            crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+                paragon_core::gift_item(f, follower as u32, item as u32)
+            });
         }
         // An alert faded out or clicked (notifications.gfx's `Alert.Hide`).
         "Party.HideAlert" => {

@@ -376,14 +376,14 @@ impl CharGenMode {
         }
     }
 
-    /// The leave (0x00719690): the screen 1 hidden and `GameMode::Leave`; the game unpaused when it is paused now and was not
-    /// as the mode was entered. Answers whether to unpause. The level-up's input group is not taken here (the leave names
-    /// `GameModeCharGen` only).
-    /// `IsInterruptible` (0x00719260): until it is finished.
+    /// `IsInterruptible` (0x00719260, slot 12): `CMP byte [ECX+0x86], AL` / `SETZ AL` at 0x00719262, true until the mode is finished.
     pub fn is_interruptible(&self) -> bool {
         !self.finished
     }
 
+    /// The leave (0x00719690): the screen 1 hidden and `GameMode::Leave`; the game unpaused when it is paused now and was not
+    /// as the mode was entered. Answers whether to unpause. The level-up's input group is not taken here (the leave names
+    /// `GameModeCharGen` only).
     pub fn leave(&self, paused_now: bool) -> bool {
         paused_now && !self.was_paused
     }

@@ -1085,15 +1085,23 @@ fn gift(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let item = param(&params, "item")
         .and_then(Value::as_u64)
         .ok_or_else(|| bad("gift wants an item id"))? as u32;
-    let script = &mut world.resource_mut::<ScriptWorld>().0;
-    if script.get(item).is_none() {
-        return Err(bad("no such item"));
-    }
-    let before = script
-        .get(follower)
-        .map_or(0, |o| o.state.get("approval").copied().unwrap_or(0));
-    paragon_core::gift_item(script, follower, item);
-    Ok(json!({ "follower": follower, "item": item, "approval_before": before }))
+    let install = world.resource::<crate::world::level::Install>().0.clone();
+    world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+        world.resource_scope(|world, talks: Mut<Talks>| {
+            let mut script = world.resource_mut::<ScriptWorld>();
+            if script.0.get(item).is_none() {
+                return Err(bad("no such item"));
+            }
+            let before = script
+                .0
+                .get(follower)
+                .map_or(0, |o| o.state.get("approval").copied().unwrap_or(0));
+            crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
+                paragon_core::gift_item(f, follower, item)
+            });
+            Ok(json!({ "follower": follower, "item": item, "approval_before": before }))
+        })
+    })
 }
 
 /// Makes `count` items of the template `item` in the inventory of `tag`, for a loot panel to show.

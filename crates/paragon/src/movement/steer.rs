@@ -29,6 +29,11 @@ pub const SNAP_ANGLE: f32 = 100.0;
 pub const IDLE_TURN: f32 = 90.0;
 /// A length above this runs (0x007636A0's test of +0x20).
 pub const RUN_LENGTH: f32 = 0.95;
+/// The top of the range `ApplySteering` wraps the camera's yaw and the heading into: `Angle::Wrap(x, 0, [0x00AF2670])`
+/// (0x007636A0: 0x00763712 pushes the float, 0x00763724 the zero).
+pub const STEERING_WRAP_MAX: f32 = 360.0;
+/// The bottom of that range, the `FLDZ` at 0x00763722.
+pub const STEERING_WRAP_MIN: f32 = 0.0;
 
 /// An angle wrapped into -180 to 180 degrees (`Angle::Wrap` 0x004EDD70, core's `wrap_degrees`: -180 stays -180).
 pub fn wrap(angle: f32) -> f32 {
@@ -136,13 +141,19 @@ impl SteeringKept {
     pub fn apply_steering(&mut self, camera_yaw: Option<f32>, driven: bool) -> Option<paragon_core::drive::Steer> {
         if let Some(yaw) = camera_yaw {
             // 0x007636A0: `Angle::Wrap(GetYawDegrees, 0, [0x00AF2670])` (360.0).
-            let yaw = paragon_core::wrap_degrees(yaw, 0.0, 360.0);
+            let yaw = paragon_core::wrap_degrees(yaw, STEERING_WRAP_MIN, STEERING_WRAP_MAX);
             if self.yaw != yaw {
                 self.yaw = yaw;
                 self.changed = true;
             }
         }
-        let heading = wrap(to_angle(self.direction) + self.yaw);
+        // The heading is wrapped into 0 to 360, not -180 to 180: `Angle::Wrap(ToAngle(+0x10) + yaw, 0, [0x00AF2670])`, the CALL at
+        // 0x0076373B (0x004EDD70); the facing is the same value.
+        let heading = paragon_core::wrap_degrees(
+            to_angle(self.direction) + self.yaw,
+            STEERING_WRAP_MIN,
+            STEERING_WRAP_MAX,
+        );
         if self.heading != heading {
             self.heading = heading;
             self.changed = true;
@@ -648,14 +659,14 @@ mod tests {
         assert!(kept.apply_steering(Some(20.0), true).is_some());
     }
 
-    /// The camera's yaw is kept from 0 to 360 degrees and the heading from -180 to 180.
+    /// `ApplySteering` (0x007636A0, the CALL at 0x0076373B): the camera's yaw and the heading are both kept from 0 to 360 degrees.
     #[test]
-    fn the_steering_wraps_the_yaw_and_the_heading() {
+    fn apply_steering_wraps_the_yaw_and_the_heading_into_0_360() {
         let mut kept = SteeringKept::default();
         kept.keep_direction(Vec2::Y, 1.0);
         let steer = kept.apply_steering(Some(-90.0), false).unwrap();
         assert_eq!(kept.yaw, 270.0);
-        assert!((steer.heading + 90.0).abs() < 1e-3, "{}", steer.heading);
+        assert!((steer.heading - 270.0).abs() < 1e-3, "{}", steer.heading);
         assert_eq!(steer.facing, steer.heading);
     }
 

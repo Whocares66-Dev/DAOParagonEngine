@@ -2577,9 +2577,16 @@ impl World {
         if mode == GameMode::PartyPicker {
             self.interface.picker_finished = false;
         }
-        // `GameModeLoading::Enter` clears the mode's LOD gate (0x006C5953).
+        // `GameModeLoading::Enter` clears the mode's LOD gate (0x006C5953) and its interruptible byte (+0x148, which `IsInterruptible` 0x006C58C0 reads; the store at 0x006C5966).
         if mode == GameMode::Loading {
             self.interface.loading_lod = false;
+            self.interface.loading.interruptible = false;
+        }
+        // `GameModeCharGen::Enter` (0x00719540) remembers whether the game was paused (before its own `SetPaused(1)`) and clears the
+        // finished byte, which `IsInterruptible` (0x00719260) reads.
+        if mode == GameMode::CharGen {
+            let paused = self.paused();
+            self.interface.chargen.enter(paused);
         }
         // `GameMode::Enter` (0x00694AE0) asks the band pass at once (0x00694B99).
         self.band_pass_due = true;
