@@ -113,6 +113,42 @@ class Lint(unittest.TestCase):
         self.assertEqual(self.new_row("a tick", "external: Kernel32.dll!gettickcount"), [])
         self.assertEqual(len(self.new_row("a tick", "external: user32!GetTickCount")), 1)  # another DLL's
 
+    def test_external_names_a_cplusplus_method_or_a_decorated_import_as_the_facts_do(self):
+        self.facts("0x00500000", "Foo::Bar", "FMODEX.DLL::FMOD::DSP::setParameter", "FMOD_EVENT.DLL::_FMOD_EventSystem_Create@4")
+        self.assertEqual(self.new_row("a mix", "external: fmodex.dll!FMOD::DSP::setParameter"), [])
+        self.assertEqual(self.new_row("a mix", "external: fmod_event.dll!_FMOD_EventSystem_Create@4"), [])
+        self.assertEqual(len(self.new_row("a mix", "external: fmodex.dll!FMOD::DSP::getParameter")), 1)
+
+    def vtable_facts(self, ins, prev):
+        import json
+        self.facts("0x00500000", "Foo::Bar")
+        path = os.path.join(self.cache, "facts", "0x00500000.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"value": {"callees": [], "indirect": [{"site": "0x00500010", "ins": ins, "prev": prev}]}}, f)
+
+    VTABLE = "external: fmod_event.dll!FMOD::EventSystem::getEvent (vtable +0x48)"
+
+    def test_external_through_a_vtable_passes_for_the_slot_in_the_cited_sites_frame(self):
+        self.vtable_facts("CALL EAX", ["MOV EAX,dword ptr [ECX + 0x48]"])
+        self.assertEqual(self.new_row("a lookup called at 0x00500010", self.VTABLE), [])
+        # a slot that is not the one named fails
+        self.assertEqual(len(self.new_row("a lookup called at 0x00500010", self.VTABLE.replace("0x48", "0x64"))), 1)
+
+    def test_external_through_a_vtable_passes_for_the_slot_in_the_calls_operand(self):
+        self.vtable_facts("CALL dword ptr [EDX + 0x48]", [])
+        self.assertEqual(self.new_row("a lookup called at 0x00500010", self.VTABLE), [])
+
+    def test_external_through_a_vtable_fails_for_a_stack_base(self):
+        self.vtable_facts("CALL EAX", ["MOV EAX,dword ptr [ESP + 0x48]"])
+        self.assertEqual(len(self.new_row("a lookup called at 0x00500010", self.VTABLE)), 1)
+        self.vtable_facts("CALL dword ptr [EBP + 0x48]", [])
+        self.assertEqual(len(self.new_row("a lookup called at 0x00500010", self.VTABLE)), 1)
+
+    def test_external_through_a_vtable_fails_when_the_slot_is_at_another_site_than_the_cited_one(self):
+        self.vtable_facts("CALL EAX", ["MOV EAX,dword ptr [ECX + 0x48]"])
+        self.assertEqual(len(self.new_row("a lookup called at 0x00500020", self.VTABLE)), 1)
+        self.assertEqual(len(self.new_row("a lookup with no site cited", self.VTABLE)), 1)
+
     def test_any_other_read_fails_with_the_message_naming_the_function(self):
         for read in ("fn read", "settled by 0x00500000", "", "seed-ish"):
             flags = self.new_row("that x", read)

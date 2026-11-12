@@ -343,14 +343,44 @@ def unread(addr):
 # not in the exe's code or the game's files but in the running game; the statement cites the instruction where it enters
 # (0x00[4-9A-F]xxxxx: the exe's code) and the observation names an Eluvian tool and a field that would settle it
 # ("eluvian creature.field", "creature field": a word, then a field after a dot or a space). "external: <dll>!<function>":
-# the value comes from a library outside the exe; the row's exe function must CALL that import (its facts' callees).
+# the value comes from a library outside the exe; the row's exe function must CALL that import (its facts' callees). The
+# function is the import's name as the facts give it: a C++ method with its `::` (FMOD::DSP::setParameter), a decorated C name with its `@`.
 CODE_ADDR = re.compile(r"0x00[4-9A-Fa-f][0-9A-Fa-f]{5}\b")
 OBSERVATION = re.compile(r"[A-Za-z_]\w*(?:\.|\s+)[A-Za-z_]\w*")
-EXTERNAL = re.compile(r"(?P<dll>[\w\-]+?)(?:\.dll)?\s*!\s*(?P<fn>\w+)$", re.I)
+EXTERNAL = re.compile(r"(?P<dll>[\w\-]+?)(?:\.dll)?\s*!\s*(?P<fn>[\w:@]+)(?:\s*\(vtable\s*\+\s*(?P<slot>0x[0-9a-f]+)\))?$", re.I)
+# A method the exe reaches through an object a library made (an FMOD event system's) is no import: its row names the method and
+# the vtable slot, `fmod_event.dll!FMOD::EventSystem::getEvent (vtable +0x48)`, and the statement cites the CALL site's address as a
+# runtime-state row cites its instruction: that site's frame (facts' `indirect` list) must load the slot, in the CALL's operand or
+# the lines before it, off a register other than ESP and EBP. The object being the library's is not checked: the reader's claim.
 READ_HINT = ("read the decompile in facts\\%s.json and settle it before READY; a game-file value is read from the install, a "
              "script's behaviour from the script, a wrong decompile is a database fix for addr-lib-agent")
 RUNTIME_HINT = ("a runtime-state row cites the exe instruction where the value enters (0x00[4-9A-F]xxxxx) in its statement "
                 "and names, after `runtime-state:`, an Eluvian tool and field that would settle it (e.g. `eluvian creature.field`)")
+
+
+def vtable_called(fn, slot, statement):
+    """None when the facts of exe function `fn` show, at an indirect call site the row's statement cites, a load of vtable
+    slot `slot` (0x48): `[reg + 0x48]` in the CALL's own operand or in the frame's lines before it (a stack base, ESP or EBP,
+    is a local, no vtable). That the object is the library's (the event system FMOD made) is not proved: it stays the
+    reader's claim, and the row's note names where the method name comes from (FMOD's header order, DAOLib AUDIO.md)."""
+    import json
+    import check_readings as cr
+    p = os.path.join(cr.cache_dir(), "facts", fn + ".json")
+    if not os.path.isfile(p):
+        return "no facts for %s: read it first" % fn
+    try:
+        sites = json.load(open(p, encoding="utf-8"))["value"].get("indirect") or []
+    except (OSError, ValueError, KeyError):
+        return "facts for %s unreadable: read it first" % fn
+    cited = {int(a, 16) for a in CODE_ADDR.findall(statement)}
+    want = re.compile(r"\[(?!esp|ebp)[a-z]{3}\+0x%x\]" % int(slot, 16))
+    for s in sites:
+        if not isinstance(s, dict) or int(str(s.get("site", "0")), 16) not in cited:
+            continue
+        lines = [str(s.get("ins", ""))] + [str(l) for l in s.get("prev") or []]
+        if any(want.search(re.sub(r"\s+", "", l).lower()) for l in lines):
+            return None
+    return "%s has no indirect call site cited in the statement that loads vtable slot %s" % (fn, slot)
 
 
 def import_called(fn, dll, name):
@@ -392,7 +422,10 @@ def new_row_problem(r):
             return "external names <dll>!<function>; " + hint
         if fn is None:
             return "external: the row's gog is no exe address; " + hint
-        why = import_called(fn, m.group("dll"), m.group("fn"))
+        if m.group("slot"):
+            why = vtable_called(fn, m.group("slot"), r["statement"])
+        else:
+            why = import_called(fn, m.group("dll"), m.group("fn"))
         return None if why is None else "%s; %s" % (why, hint)
     return hint
 
