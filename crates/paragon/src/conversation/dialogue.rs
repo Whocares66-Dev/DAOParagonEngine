@@ -797,6 +797,20 @@ impl Bark {
     }
 }
 
+/// The gender `Conversation::BuildVoiceOverName` compares the party leader's with (`CMP ..., 2` at 0x007F2C2A): 2, a woman.
+const VOICE_FEMALE_GENDER: i32 = 2;
+
+/// Whether a line's voice is looked for as `_f` first: `BuildVoiceOverName` (0x007F2B70) takes the party leader (the party's
+/// attribute +0x1E8, then `GetCreatureById`, whose null answer is `_m`, 0x007F2C1F) and asks for the female event when that
+/// creature's gender is 2 (0x007F2C2A); the voice is the `_f` event where it exists (0x007F2C5E), else `_m`. The speaker's own
+/// gender is never read, so a bark's voice follows the leader as a conversation's does.
+pub(crate) fn voice_female(world: &ScriptWorld) -> bool {
+    world
+        .0
+        .get(world.0.party_state.leader)
+        .is_some_and(|l| l.state.get("gender") == Some(&VOICE_FEMALE_GENDER))
+}
+
 /// Whether the hero is female (gender 2), who hears a line's female voice where there is one.
 pub(crate) fn hero_female(world: &ScriptWorld) -> bool {
     world
@@ -895,7 +909,7 @@ fn voice_of(voices: &Voices, world: &ScriptWorld, c: &Conversation, l: &Conversa
     if l.no_vo_in_game || l.player {
         return None;
     }
-    voices.voice(&c.voice_bank, l.text, hero_female(world))
+    voices.voice(&c.voice_bank, l.text, voice_female(world))
 }
 
 /// The object who speaks a line: its tag's, the owner for OWNER or none, the party's leader for PLAYER
@@ -2780,6 +2794,23 @@ mod tests {
         world.0.party_state.leader = sten;
         assert_eq!(speaker_of(&world, 7, &line("PLAYER")), sten);
         assert_eq!(speaker_of(&world, 7, &line("OWNER")), 7);
+    }
+
+    /// `Conversation::BuildVoiceOverName` 0x007F2B70: the `_f` voice is asked for when the party leader's gender is 2
+    /// (0x007F2C2A), whoever speaks; a leader that is not an object answers `_m` (0x007F2C1F).
+    #[test]
+    fn build_voice_over_name_0x007f2b70_follows_the_party_leaders_gender() {
+        let mut world = ScriptWorld(paragon_core::World::default());
+        let area = world
+            .0
+            .add(paragon_core::ObjectType::Area, "a", "a", world.0.module(), [0.0; 3]);
+        let leader = world.0.add(paragon_core::ObjectType::Creature, "l", "l", area, [0.0; 3]);
+        assert!(!voice_female(&world), "no leader object: _m");
+        world.0.party_state.leader = leader;
+        world.0.get_mut(leader).unwrap().state.insert("gender", VOICE_FEMALE_GENDER);
+        assert!(voice_female(&world));
+        world.0.get_mut(leader).unwrap().state.insert("gender", 1);
+        assert!(!voice_female(&world));
     }
 
     #[test]

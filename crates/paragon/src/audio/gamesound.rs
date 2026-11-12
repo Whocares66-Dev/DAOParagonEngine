@@ -219,10 +219,6 @@ fn sound_set_line(
 /// The sound-set entry `ForScript_PlaySoundSet` forces: COMBAT DEATH, 18 (`CMP dword ptr [ESP + 0x8c], 0x12` at 0x006B5774, the force byte set at 0x006B578C).
 const SOUND_SET_COMBAT_DEATH: i32 = 18;
 
-/// The creature's gender 2, a woman: the value the exe compares a gender byte with (`CMP byte ptr [ESI + 0x50], 0x2` at
-/// 0x00748A7C).
-const SOUND_SET_FEMALE_GENDER: i32 = 2;
-
 /// The group of a sound set's project whose properties `SetSoundSet` reads, and the property (0x00B10670 is the name's
 /// string; DAOLib dev/AUDIO.md, "0x006BD0E0 in full").
 const VOICE_GROUP: &str = "VO";
@@ -467,8 +463,8 @@ fn script_requests(
                         continue;
                     }
                 }
-                let female =
-                    world.0.get(creature).and_then(|o| o.state.get("gender")).copied() == Some(SOUND_SET_FEMALE_GENDER);
+                // `BuildVoiceOverName` (0x007F2B70, called by `PlaySoundSetVoice` 0x0069FE50) asks the party leader's gender.
+                let female = crate::conversation::dialogue::voice_female(&world);
                 // The draws come before the audibility gates (0x006B58C6 takes the bag's line whatever the listener's
                 // distance), so the shuffle bag and the shared generator advance as the exe's do.
                 let Some((set, strref)) = sound_set_line(
@@ -486,14 +482,13 @@ fn script_requests(
                 let Some((entity, _, at)) = found else {
                     continue;
                 };
-                // A bark is heard within the 35 m its text shows in (dialogue.rs), and no more than
-                // `sound_settings` row 1's 5 ambient voices play at once (AUDIO.md Q10).
-                // The party picker's clone is where the camera is (its stage is a place apart from the creature's).
+                // `PlaySoundSetVoice` (0x0069FE50) tests no distance: the voice is a 3D event, which the mixer attenuates by the
+                // creature's place. The party picker's clone is where the camera is (its stage is a place apart from the
+                // creature's).
                 #[cfg(feature = "gui")]
                 let at = stage.iter().find(|(c, _)| c.0 == creature).map_or(*at, |(_, g)| *g);
-                if listener.placed && crate::audio::mixer::to_game(at.translation()).distance(listener.at) > 35.0 {
-                    continue;
-                }
+                // A new event of the ambient voice categories is refused while `sound_settings` row 1's limit play (0x005BDBC1;
+                // DAOLib AUDIO.md Q10).
                 let live = barking
                     .iter()
                     .filter(|s| matches!(s.0, crate::audio::VoiceSlot::Bark(_)))
