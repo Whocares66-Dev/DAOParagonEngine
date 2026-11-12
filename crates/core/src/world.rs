@@ -878,6 +878,8 @@ pub struct World {
     /// The areas' creature trees as the frame's rebuild left them (perception.rs's `rebuild_creature_trees`), which the
     /// area's sphere query walks.
     pub(crate) creature_trees: crate::combat::perception::CreatureTrees,
+    /// Each area's creatures as the same rebuild found them (`SceneCreatures`): a walker's sweep meets its area's.
+    pub(crate) scene_creatures: crate::combat::perception::SceneCreatures,
     /// The frame's number, moved on by `tick`: the objects' steps (`CCObject::StepCommands` 0x0073D320, once an update)
     /// are told apart by it, so a command whose sub-actions are done ends at a later step than the one that finished
     /// them (`World::complete`, `Object::finished`).
@@ -1247,6 +1249,7 @@ impl Default for World {
             legend_visible: false,
             perceive_clock: 0.0,
             creature_trees: Default::default(),
+            scene_creatures: Default::default(),
             step: 0,
             random: Randoms::default(),
             queue: Vec::new(),
@@ -1473,8 +1476,10 @@ impl World {
         {
             crate::world::objects::placeables::init_fields(&mut p.state);
         }
-        // A creature entering an area is placed (SetLocation 0x00696F90 runs UpdateAILevel).
+        // A creature entering an area is placed (SetLocation 0x00696F90 runs UpdateAILevel), and is in its area's scene at once
+        // (a controller made with it joins the scene's list then, not at the next frame's rebuild).
         if kind == ObjectType::Creature {
+            self.scene_creatures.join(area, id);
             crate::party::update_ai_level(self, id);
         }
         id

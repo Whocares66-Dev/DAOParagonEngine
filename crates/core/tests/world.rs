@@ -376,6 +376,30 @@ mod controller {
     use paragon_core::{Functions, ObjectType};
     use std::collections::HashMap;
 
+    /// `Controller::move` (0x10005FC0) meets the controllers of the mover's own scene: the area's creatures (`SceneCreatures`,
+    /// kept by the frame's rebuild and joined by a creature made since), and no other object of the world.
+    #[test]
+    fn obstacles_are_the_scenes_creatures() {
+        let (mut w, area) = world();
+        let walker = creature(&mut w, area, 0, [0.0; 3]);
+        let met = |w: &mut paragon_core::World| {
+            let f = Functions::new(w);
+            obstacles(&f, walker, &HashMap::new(), [1.0, 0.0])
+                .iter()
+                .map(|(at, _)| *at)
+                .collect::<Vec<_>>()
+        };
+        // A creature made in the area is in its scene at once, before any rebuild.
+        creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        assert!(met(&mut w).contains(&[1.0, 0.0, 0.0]));
+        // A placeable at the same spot is no creature of the scene.
+        w.add(paragon_core::ObjectType::Placeable, "p", "p", area, [1.5, 0.0, 0.0]);
+        paragon_core::rebuild_creature_trees(&mut w, &|_, _, _| true);
+        let after = met(&mut w);
+        assert!(after.contains(&[1.0, 0.0, 0.0]));
+        assert!(!after.contains(&[1.5, 0.0, 0.0]));
+    }
+
     /// The death clip's event 0x23 (and `Fly`) set the interaction count to 0 (0x0069EBB0: the controller is EXCLUDEd) and the
     /// manual placement flag (0x006A0E02): the creature is no obstacle in another's sweep, and is placed plainly.
     #[test]
@@ -384,6 +408,7 @@ mod controller {
         let walker = creature(&mut w, area, 0, [0.0; 3]);
         let other = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
         let blocking = |w: &mut paragon_core::World| {
+            paragon_core::rebuild_creature_trees(w, &|_, _, _| true);
             let f = Functions::new(w);
             obstacles(&f, walker, &HashMap::new(), [1.0, 0.0]).len()
         };

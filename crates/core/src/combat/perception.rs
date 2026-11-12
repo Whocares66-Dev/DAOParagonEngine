@@ -170,6 +170,27 @@ impl KdTree {
 #[derive(Debug, Default)]
 pub struct CreatureTrees(std::collections::HashMap<u32, KdTree>);
 
+/// Each area's creatures as the frame's rebuild found them, in id order: the creatures of the area's physics scene, whose
+/// controllers `Controller::move` (0x10005FC0, nxcharacter.dll) walks for a mover's sweep ([`crate::movement::obstacles`]), so a
+/// mover's obstacles are its area's and no scan of the world. Whether each has a controller and blocks is asked live there.
+#[derive(Debug, Default)]
+pub struct SceneCreatures(std::collections::HashMap<u32, Vec<u32>>);
+
+impl SceneCreatures {
+    /// The area's creatures as the last rebuild found them (none before one).
+    pub fn of(&self, area: u32) -> &[u32] {
+        self.0.get(&area).map_or(&[], Vec::as_slice)
+    }
+
+    /// A creature made in the area since the rebuild, put in its id order.
+    pub(crate) fn join(&mut self, area: u32, id: u32) {
+        let list = self.0.entry(area).or_default();
+        if let Err(at) = list.binary_search(&id) {
+            list.insert(at, id);
+        }
+    }
+}
+
 /// The rebuild, from scratch, once a frame: `World_Update` (0x0064B010, at 0x0064B05F) before the creatures' updates, not
 /// while paused, in whatever game mode (its caller's gate is the controlled creature's area, 0x005D6B30, where every area's is
 /// built here: a creature elsewhere is the host's to keep out of its area). The members are the creatures in a room
@@ -178,16 +199,22 @@ pub struct CreatureTrees(std::collections::HashMap<u32, KdTree>);
 /// [`perceive_with`] does it at its head, and the host does it itself where it does not perceive (a conversation).
 pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32) -> bool) {
     let mut members: std::collections::HashMap<u32, Vec<(u32, [f32; 3], bool)>> = std::collections::HashMap::new();
+    let mut scenes: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
     for id in world.ids() {
-        if let Some(o) = world.get(id).filter(|o| o.kind == ObjectType::Creature)
-            && view(world, id, id)
-        {
+        let Some(o) = world.get(id).filter(|o| o.kind == ObjectType::Creature) else {
+            continue;
+        };
+        // Every creature of the area, room or none, in id order: the area's scene's creatures, whose controllers a walker's
+        // move meets (crate::movement::obstacles); the same pass as the tree's, once a frame.
+        scenes.entry(o.area).or_default().push(id);
+        if view(world, id, id) {
             members
                 .entry(o.area)
                 .or_default()
                 .push((id, o.position, o.active && !world.creature_dead(id)));
         }
     }
+    world.scene_creatures = SceneCreatures(scenes);
     world.creature_trees = CreatureTrees(
         members
             .into_iter()

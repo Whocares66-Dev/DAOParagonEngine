@@ -513,9 +513,13 @@ pub fn obstacles(
     let Some(area) = f.world.get(object).map(|o| o.area) else {
         return Vec::new();
     };
+    // The area's scene's creatures as the frame's rebuild found them (perception.rs's `SceneCreatures`), not a walk over the
+    // world: `Controller::move` meets the controllers of the mover's own scene.
     f.world
-        .ids()
-        .into_iter()
+        .scene_creatures
+        .of(area)
+        .iter()
+        .copied()
         .filter(|&id| id != object)
         .filter_map(|id| {
             let o = f.world.get(id)?;
