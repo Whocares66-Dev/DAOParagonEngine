@@ -399,7 +399,7 @@ pub struct Interface {
     pub base_pending: bool,
     /// The controller's stack of requests (+0x9C), first in first out (0x00641220 inserts at the front, the take reads the
     /// back, 0x00640AB0/0x00640D0F): a stack mode's request and its force, waiting while the current mode takes none (a
-    /// script's cutscene: `World::set_game_mode`). Taken before the base slot when the mode is left.
+    /// script's cutscene: `World::switch_mode`). Taken before the base slot when the mode is left.
     pub mode_requests: std::collections::VecDeque<ModeRequest>,
     /// Whether the game was already paused when `GameModeGUI` was entered (the mode's +0x94, 0x00718870): its leave unpauses
     /// only if it was not (0x007189A4).

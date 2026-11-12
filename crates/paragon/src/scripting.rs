@@ -913,11 +913,11 @@ mod clock_tests {
         world.0.tick(10.0);
         let until = creature_clock(&world) + 2.0;
         world.0.tick(11.0);
-        world.0.set_game_mode(GameMode::Cutscene, true);
+        world.0.switch_mode(GameMode::Cutscene, true);
         world.0.tick(13.0);
         world.0.tick(16.0);
         assert_eq!(creature_clock(&world), 11.0, "the clock stands in the cut");
-        world.0.set_game_mode(GameMode::Explore, true);
+        world.0.switch_mode(GameMode::Explore, true);
         world.0.tick(16.5);
         assert!(
             creature_clock(&world) < until,

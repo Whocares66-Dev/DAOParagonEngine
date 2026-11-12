@@ -2557,7 +2557,7 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     crate::combat::perception::group_hostility_changed(&mut world, 0, 3);
     world.set_dead_for_test(dead, true);
     world.get_mut(ally).unwrap().state.insert("follower_state", 1);
-    world.set_game_mode(GameMode::Dialog, true);
+    world.switch_mode(GameMode::Dialog, true);
     assert!(!world.get(hostile).unwrap().active);
     assert!(!world.get(dying).unwrap().active);
     assert!(world.get(dead).unwrap().active, "a dead one is left alone");
@@ -2572,7 +2572,7 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     );
     assert!(world.get(ally).unwrap().active, "a party member stays active");
     world.set_dead_for_test(dying, true);
-    world.set_game_mode(GameMode::Explore, true);
+    world.switch_mode(GameMode::Explore, true);
     assert!(world.get(hostile).unwrap().active);
     assert!(
         world.get(dying).unwrap().active,

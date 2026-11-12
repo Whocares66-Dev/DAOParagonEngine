@@ -363,7 +363,9 @@ fn start_with(world: &mut World, names: Vec<String>) {
     world
         .resource_mut::<ScriptWorld>()
         .0
-        .set_game_mode(GameMode::Movie, false);
+        .interface
+        // Filed as ForScript_PlayMovie files it for PlayStartupMovies (the CALL at 0x006DC835 to 0x006DC680).
+        .set_game_mode(GameMode::Movie, false); // CALL 0x006DC6D0
 }
 
 /// The script's queue (`GameModeMovie::QueueMovie` 0x006DC660 queues at once, whatever the mode; the mode's Update plays it).
@@ -560,6 +562,8 @@ fn play(
         // The start-up list's `Finish` returns to the start menu, once (0x006DC040 calls `ReturnToStartMenu(0)`).
         if std::mem::take(&mut movies.to_start_menu) {
             world.0.return_to_start_menu(false);
+            // The movie is finished (`IsFinished` 0x006DC3A0): the controller's take makes the switch.
+            world.0.leave_movie();
         } else {
             world.0.leave_movie();
         }
@@ -682,6 +686,8 @@ mod start_tests {
         let mut app = app();
         app.world_mut().resource_mut::<ScriptWorld>().0.set_paused(true);
         start_with(app.world_mut(), Vec::new());
+        // Filed (0x005DD51F); the controller's update takes it (0x00641F9A).
+        app.world_mut().resource_mut::<ScriptWorld>().0.tick(0.0);
         let world = &app.world().resource::<ScriptWorld>().0;
         assert_eq!(world.interface.game_mode, GameMode::Pregame);
         assert!(!world.paused());
@@ -693,6 +699,8 @@ mod start_tests {
     fn the_list_is_asked_in_mode_ten_and_marks_its_end_for_the_start_menu() {
         let mut app = app();
         start_with(app.world_mut(), vec!["a.bik".into(), "b.bik".into()]);
+        // Filed (0x006DC6D0); the controller's update takes it (0x00641F9A).
+        app.world_mut().resource_mut::<ScriptWorld>().0.tick(0.0);
         assert_eq!(
             app.world().resource::<ScriptWorld>().0.interface.game_mode,
             GameMode::Movie

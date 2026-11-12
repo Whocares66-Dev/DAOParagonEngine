@@ -5056,7 +5056,7 @@ fn screen_pause(
     } else {
         *entered = false;
         // A mode that took 3 away in the frame the screen went (Take All's acquire starting a conversation, the Shield of
-        // Aeducan's UT_Talk) has made the leave already (`World::set_game_mode`), and that leave unpauses as this one would
+        // Aeducan's UT_Talk) has made the leave already (`World::switch_mode`), and that leave unpauses as this one would
         // (0x007189A4): without this the pause outlived the screen and froze the conversation.
         let unpause = if world.0.interface.game_mode == GameMode::Gui {
             world.0.leave_gui_mode()

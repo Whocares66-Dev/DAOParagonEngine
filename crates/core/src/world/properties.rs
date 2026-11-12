@@ -1276,12 +1276,12 @@ mod tests {
                 ..Default::default()
             });
         }
-        w.set_game_mode(GameMode::Cutscene, true);
+        w.switch_mode(GameMode::Cutscene, true);
         super::regenerate(&mut Functions::new(&mut w), 6.0);
         let o = w.get(c).unwrap();
         assert_eq!(get(&rows, o, 7, CURRENT), 10.0);
         assert_eq!(o.effects[0].ends, Some(5.0));
-        w.set_game_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Explore, true);
         // Strictly past the period (0x0071B0E0: `period < accumulated`).
         super::regenerate(&mut Functions::new(&mut w), 3.1);
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 14.0);

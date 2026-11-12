@@ -644,7 +644,8 @@ impl Functions<'_> {
             self.world.interface.end_credits_music = credits;
             self.world.interface.pregame_scene = if credits { 62 } else { -1 };
             self.world.interface.paused = false;
-            self.world.set_game_mode(GameMode::Pregame, false);
+            // Filed, not switched: ReturnToStartMenu asks (`GameModeController::SetGameMode`, the CALL at 0x005DD51F).
+            self.world.interface.set_game_mode(GameMode::Pregame, false); // CALL 0x005DD51F
             self.log.push(if credits {
                 "gui: start menu, credits first".to_owned()
             } else {
@@ -733,7 +734,8 @@ impl Functions<'_> {
             if !name.is_empty() {
                 self.world.interface.movies.push(name.clone());
             }
-            self.world.set_game_mode(GameMode::Movie, false);
+            // Filed (ForScript_PlayMovie's `SetGameMode(10, 0)`, the CALL at 0x006DC6D0): the controller takes it at its update.
+            self.world.interface.set_game_mode(GameMode::Movie, false); // CALL 0x006DC6D0
             self.log.push(format!("gui: movie {name}"));
             return Ok(());
         }
@@ -819,7 +821,8 @@ impl Functions<'_> {
             // 1 alone, then the game mode dead (2) always; the screen is the host's (GameModeDead shows GUIDeath).
             let captured = m.pop_int()? == 1;
             self.world.interface.captured_on_death = captured;
-            self.world.set_game_mode(GameMode::Dead, false);
+            // Filed (SHOWDEATHSCREEN's `SetGameMode(2, 0)`, the CALL at 0x00660DB1).
+            self.world.interface.set_game_mode(GameMode::Dead, false); // CALL 0x00660DB1
             self.log
                 .push(format!("gui: death screen{}", if captured { ", captured" } else { "" }));
             return Ok(());

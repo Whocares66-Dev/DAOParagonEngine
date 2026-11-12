@@ -14,9 +14,9 @@ use paragon_core::{EffectData, GameMode, ObjectType, World};
 #[test]
 fn switch_mode_clears_the_stack_for_the_pregame_mode() {
     let mut world = World::default();
-    world.set_game_mode(GameMode::Cutscene, true);
-    world.set_game_mode(GameMode::Pregame, false);
-    world.set_game_mode(GameMode::Movie, false);
+    world.switch_mode(GameMode::Cutscene, true);
+    world.switch_mode(GameMode::Pregame, false);
+    world.switch_mode(GameMode::Movie, false);
     assert_eq!(world.interface.mode_requests.len(), 2);
     world.leave_cutscene();
     assert_eq!(world.interface.game_mode, GameMode::Pregame);
@@ -29,9 +29,9 @@ fn switch_mode_clears_the_stack_for_the_pregame_mode() {
 fn switch_mode_clears_the_stack_for_a_load_but_kind_3() {
     for (kind, kept) in [(3, 1), (7, 0)] {
         let mut world = World::default();
-        world.set_game_mode(GameMode::Cutscene, true);
-        world.set_game_mode(GameMode::Loading, false);
-        world.set_game_mode(GameMode::Movie, false);
+        world.switch_mode(GameMode::Cutscene, true);
+        world.switch_mode(GameMode::Loading, false);
+        world.switch_mode(GameMode::Movie, false);
         world.interface.loading_kind = kind;
         world.leave_cutscene();
         assert_eq!(world.interface.game_mode, GameMode::Loading);
@@ -44,10 +44,10 @@ fn switch_mode_clears_the_stack_for_a_load_but_kind_3() {
 #[test]
 fn switch_mode_takes_a_second_request_after_the_leave() {
     let mut world = World::default();
-    world.set_game_mode(GameMode::Dialog, true);
-    world.set_game_mode(GameMode::Explore, false);
+    world.switch_mode(GameMode::Dialog, true);
+    world.switch_mode(GameMode::Explore, false);
     assert!(world.interface.mode_requests.is_empty());
-    world.leave_dialogue_with(|w| w.set_game_mode(GameMode::Movie, false));
+    world.leave_dialogue_with(|w| w.switch_mode(GameMode::Movie, false));
     assert_eq!(world.interface.game_mode, GameMode::Movie);
 }
 
@@ -56,10 +56,10 @@ fn switch_mode_takes_a_second_request_after_the_leave() {
 #[test]
 fn set_game_mode_turns_saving_off_at_the_request_of_a_no_saving_base_mode() {
     let (mut w, _) = common::world();
-    w.set_game_mode(GameMode::Explore, true);
+    w.switch_mode(GameMode::Explore, true);
     w.enter_gui_mode(false);
     assert!(saving_enabled(&w), "the screen leaves the flag on");
-    w.set_game_mode(GameMode::Combat, false);
+    w.switch_mode(GameMode::Combat, false);
     assert_eq!(
         w.interface.game_mode,
         GameMode::Gui,
@@ -92,8 +92,8 @@ fn clear_type_2_effect_visuals_spares_a_live_creature_and_an_invalid_effect() {
     let prop = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
     w.get_mut(live).unwrap().effects.push(effect(false));
     w.get_mut(prop).unwrap().effects.extend([effect(false), effect(true)]);
-    w.set_game_mode(GameMode::Explore, true);
-    w.set_game_mode(GameMode::Dialog, true);
+    w.switch_mode(GameMode::Explore, true);
+    w.switch_mode(GameMode::Dialog, true);
     assert!(
         !w.get(live).unwrap().effects[0].visual_stopped,
         "a live creature keeps its visual"
@@ -172,7 +172,7 @@ fn set_game_mode_files_and_the_update_takes() {
 #[test]
 fn take_request_waits_under_a_mode_that_takes_none() {
     let mut world = World::default();
-    world.set_game_mode(GameMode::Cutscene, true);
+    world.switch_mode(GameMode::Cutscene, true);
     world.interface.set_game_mode(GameMode::Movie, false);
     world.tick(1.0);
     world.tick(2.0);

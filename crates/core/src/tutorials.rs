@@ -416,29 +416,29 @@ mod tests {
         let mut world = World::default();
         let enabled = |w: &World| w.interface.tutorials.enabled;
         assert!(!enabled(&world));
-        world.set_game_mode(GameMode::Combat, false);
+        world.switch_mode(GameMode::Combat, false);
         assert!(enabled(&world));
-        world.set_game_mode(GameMode::Explore, false);
+        world.switch_mode(GameMode::Explore, false);
         assert!(enabled(&world));
         // Into the GUI mode: kept; out of it into dialogue: off.
-        world.set_game_mode(GameMode::Gui, false);
+        world.switch_mode(GameMode::Gui, false);
         assert!(enabled(&world));
-        world.set_game_mode(GameMode::Dialog, false);
+        world.switch_mode(GameMode::Dialog, false);
         assert!(!enabled(&world));
         // The conversation's end (the host's forced request: a conversation takes no other) back to explore: on; leaving
         // it for a cutscene: off.
-        world.set_game_mode(GameMode::Explore, true);
+        world.switch_mode(GameMode::Explore, true);
         assert!(enabled(&world));
-        world.set_game_mode(GameMode::Cutscene, false);
+        world.switch_mode(GameMode::Cutscene, false);
         assert!(!enabled(&world));
         // The cut's end (the host's forced request: a cut takes no other), then the GUI mode, then back to explore: on
         // throughout.
-        world.set_game_mode(GameMode::Explore, true);
-        world.set_game_mode(GameMode::Gui, false);
-        world.set_game_mode(GameMode::Explore, false);
+        world.switch_mode(GameMode::Explore, true);
+        world.switch_mode(GameMode::Gui, false);
+        world.switch_mode(GameMode::Explore, false);
         assert!(enabled(&world));
         // The main menu.
-        world.set_game_mode(GameMode::Pregame, false);
+        world.switch_mode(GameMode::Pregame, false);
         assert!(!enabled(&world));
     }
 
@@ -448,17 +448,17 @@ mod tests {
     fn the_world_maps_travel_leaves_the_gui_mode() {
         let mut world = World::default();
         let enabled = |w: &World| w.interface.tutorials.enabled;
-        world.set_game_mode(GameMode::Combat, false);
-        world.set_game_mode(GameMode::Explore, false);
+        world.switch_mode(GameMode::Combat, false);
+        world.switch_mode(GameMode::Explore, false);
         world.enter_gui_mode(false);
         assert!(enabled(&world));
         // The travel's load, then the arrival's conversation, the map gone after the load, then explore.
-        world.set_game_mode(GameMode::Loading, true);
+        world.switch_mode(GameMode::Loading, true);
         assert!(!enabled(&world));
-        world.set_game_mode(GameMode::Dialog, true);
+        world.switch_mode(GameMode::Dialog, true);
         world.leave_gui_mode();
         assert!(!enabled(&world));
-        world.set_game_mode(GameMode::Explore, true);
+        world.switch_mode(GameMode::Explore, true);
         assert!(enabled(&world));
         // The map closed with no travel: the GUI mode left for explore.
         world.enter_gui_mode(false);

@@ -556,8 +556,8 @@ mod tests {
             GameMode::Dead,
             GameMode::Movie,
         ] {
-            w.set_game_mode(GameMode::Explore, true);
-            w.set_game_mode(mode, true);
+            w.switch_mode(GameMode::Explore, true);
+            w.switch_mode(mode, true);
             assert_eq!(w.interface.game_mode, mode);
             assert!(!save_allowed(&w, 0) && !save_allowed(&w, 2), "{mode:?}");
             assert!(save_allowed(&w, 1) && save_allowed(&w, 3), "{mode:?}");
@@ -569,16 +569,16 @@ mod tests {
     #[test]
     fn a_screen_keeps_the_saving_flag_of_the_mode_under_it_and_training_turns_it_off() {
         let mut w = World::default();
-        w.set_game_mode(GameMode::Gui, true);
+        w.switch_mode(GameMode::Gui, true);
         assert_eq!(w.interface.game_mode, GameMode::Gui);
         assert!(saving_enabled(&w));
         w.leave_gui_mode();
-        w.set_game_mode(GameMode::Combat, true);
-        w.set_game_mode(GameMode::Gui, true);
+        w.switch_mode(GameMode::Combat, true);
+        w.switch_mode(GameMode::Gui, true);
         assert_eq!(w.interface.game_mode, GameMode::Gui);
         assert!(!saving_enabled(&w));
         w.leave_gui_mode();
-        w.set_game_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Explore, true);
         assert!(saving_enabled(&w));
         w.interface.training_mode = 3;
         assert!(!saving_enabled(&w) && !save_allowed(&w, 0) && save_allowed(&w, 1));
@@ -604,7 +604,7 @@ mod tests {
         let mut w = World::default();
         assert!(resume_game_allowed(&w, 0) && resume_game_allowed(&w, 2));
         assert!(!resume_game_allowed(&w, 1));
-        w.set_game_mode(GameMode::Loading, true);
+        w.switch_mode(GameMode::Loading, true);
         w.interface.loading_kind = 3;
         assert!(!resume_game_allowed(&w, 2));
     }
@@ -624,7 +624,7 @@ mod tests {
         assert_eq!(m(&w, 2, -1, 0).ask, LoadGameAsk::Nothing);
         assert_eq!(m(&w, 2, 0, 9).ask, LoadGameAsk::Nothing);
         assert!(m(&w, 1, 3, 0).choose_hero && !m(&w, 2, 3, 0).choose_hero);
-        w.set_game_mode(GameMode::Loading, true);
+        w.switch_mode(GameMode::Loading, true);
         w.interface.loading_kind = 2;
         let shut = m(&w, 2, 3, 0);
         assert!(!shut.click && shut.ask == LoadGameAsk::Nothing);

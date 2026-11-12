@@ -88,12 +88,12 @@ fn game_mode_update_runs_the_module_only_where_the_mode_allows() {
     w.plot_actions.set_plot_action_cooldown(1, 10.0, 7, 0, 0, "");
     let left = |w: &World| w.plot_actions.cooldowns[&1].remaining;
     for mode in [GameMode::Loading, GameMode::Gui, GameMode::PartyPicker] {
-        w.set_game_mode(mode, true);
+        w.switch_mode(mode, true);
         Functions::new(&mut w).update_module(1.0);
         assert_eq!(left(&w), 10.0, "{mode:?} does not update the module");
     }
     for mode in [GameMode::Explore, GameMode::Dialog, GameMode::Cutscene] {
-        w.set_game_mode(mode, true);
+        w.switch_mode(mode, true);
         let before = left(&w);
         Functions::new(&mut w).update_module(1.0);
         assert_eq!(left(&w), before - 1.0, "{mode:?} updates the module");
@@ -105,8 +105,8 @@ fn game_mode_update_runs_the_module_only_where_the_mode_allows() {
 #[test]
 fn game_mode_dialog_leave_answers_every_walker_ever_kept() {
     let mut w = World::default();
-    w.set_game_mode(GameMode::Explore, true);
-    w.set_game_mode(GameMode::Dialog, true);
+    w.switch_mode(GameMode::Explore, true);
+    w.switch_mode(GameMode::Dialog, true);
     w.keep_out.around([0.0; 3], [4.0, 2.0, 0.0]);
     // A walker 3 m from the box's edge, walking in, is held and kept (KeepWalkerOutOfConversation 0x007A3B90); held again after its
     // state left 4 it is still one entry.
@@ -121,7 +121,7 @@ fn game_mode_dialog_leave_answers_every_walker_ever_kept() {
     w.leave_dialogue();
     assert_eq!(w.take_released_walkers(), [7]);
     // A later conversation keeps nobody, and its leave still answers the first one's walker.
-    w.set_game_mode(GameMode::Dialog, true);
+    w.switch_mode(GameMode::Dialog, true);
     w.keep_out.around([0.0; 3], [1.0; 3]);
     w.leave_dialogue();
     assert_eq!(w.take_released_walkers(), [7]);
@@ -178,7 +178,7 @@ fn game_mode_loading_should_update_lod_is_the_gate_a_load_step_sets() {
     );
     w.set_loading_lod();
     assert!(w.should_update_lod(false), "a load step has set it");
-    w.set_game_mode(GameMode::Explore, true);
+    w.switch_mode(GameMode::Explore, true);
     assert!(w.should_update_lod(false), "every other mode's slot is true");
     w.begin_loading(2);
     assert!(!w.should_update_lod(false), "the next enter clears it again");

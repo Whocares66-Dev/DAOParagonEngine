@@ -186,7 +186,7 @@ pub fn run(world: &mut World) {
     {
         let w = &mut world.resource_mut::<ScriptWorld>().0;
         let base = w.interface.base_mode;
-        w.set_game_mode(base, true);
+        w.switch_mode(base, true);
     }
     let mut saving = world.resource_mut::<Saving>();
     saving.outro = true;

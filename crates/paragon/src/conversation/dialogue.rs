@@ -2852,7 +2852,7 @@ mod tests {
             forced: false,
         };
         let mut script = world.resource_mut::<ScriptWorld>();
-        script.0.set_game_mode(paragon_core::GameMode::Cutscene, true);
+        script.0.switch_mode(paragon_core::GameMode::Cutscene, true);
         script.0.ask_conversation(paragon_core::ConversationRequest {
             owner: 221,
             tag: "bhm100cr_jowan".into(),

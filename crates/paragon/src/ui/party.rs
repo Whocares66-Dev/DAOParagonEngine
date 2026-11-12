@@ -58,7 +58,7 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut ti
     }
     // `GameModePartyPicker::Enter` (0x0076CF40): the cover scene 0x22 shown (`ShowScene`, slot 0x34, CALL at 0x0076D156) and the
     // mode opening (+0xA0 set); the entries are built when the update's wait for the cover ends ([`open_step`]).
-    world.0.set_game_mode(GameMode::PartyPicker, false);
+    world.0.switch_mode(GameMode::PartyPicker, false); // the request ShowPartyPickerMessage filed (0x007183A0, CALL 0x007183B1) as the controller takes it
     let mut t = tree.0.lock().unwrap();
     if !t.up(Screen::FadeToBlackLoading) {
         t.pushed.push(Screen::FadeToBlackLoading);
@@ -363,7 +363,7 @@ pub(crate) fn close_step(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, 
 fn close(world: &mut ScriptWorld) {
     let w = &mut world.0;
     let base = w.interface.base_mode;
-    w.set_game_mode(base, false);
+    w.switch_mode(base, false);
     info!("party picker: closed, the party {:?}", paragon_core::party_members(w));
 }
 
