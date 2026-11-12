@@ -22,7 +22,7 @@
 //! - Who casts is each mesh's own flag (#425): `MarkNodeInPartition` 0x00454D70 takes a node with a sphere, no flag 0x400
 //!   and its casts-shadow slot true (+0x20; for a mesh 0x0055B450, the model's MMHMeshCastRuntimeShadow read by
 //!   `ReadMeshBlueprint` 0x00594F5A, DAOLib #322), drawn by pssmmesh.vsh and pssmskinmesh.vsh. A figure's meshes
-//!   set it (hm_arm_medd's ArmorM1); a placeable's or a level model's that set it cast too; the pssmtree* shaders
+//!   set it (hm_arm_medd's ArmorM1); a placeable's that sets it casts too, a room's or a level model's never (`casts_into_sun_maps`); the pssmtree* shaders
 //!   exist and never draw, and a building's shadow is the lightmaps' alpha. The
 //!   level's shaders read them (static1 and its variants, prop1, terrain1 to 3, spt_branch and
 //!   spt_fronds: dao_shadow.wesl), the figures' own do not.
@@ -180,6 +180,28 @@ fn read_quality(mut commands: Commands) {
 #[derive(Component)]
 pub struct VanillaSun {
     going: Vec3,
+}
+
+/// Where a mesh comes from, for whether it can reach the sun's maps.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CasterSource {
+    /// A room's own model or a model placed in a room (the level's geometry, its ground included).
+    Level,
+    /// An object's model: a creature, the hero, a placeable.
+    Model,
+}
+
+/// Whether a mesh is drawn into the sun's maps. The sun's light camera reports to `IPartitionUmbraCommander::command` (0x004552A0)
+/// the Umbra instances it sees; a node is marked (`MarkNodeInPartition` 0x00454D70, `MarkObjectInPartition` 0x00454BD0) only
+/// when its instance's object carries flag 0x100 or 0x10000, and then only if the mesh's own casts-shadow slot (+0x20,
+/// MMHMeshCastRuntimeShadow, 0x0055B450) is true. The level's geometry is no such object: its shadows are its lightmaps
+/// (DAOElgaraShaders: drawing the level by the sun's matrix wrote 1375 of 262144 samples; Terrain1, Terrain3, Static2 and the
+/// props have no shadow variant). Drawn in, the ground shades itself by its own unbiased depth and flickers (#452).
+/// Inferred: the stores of those flags on an object (its vfunction 0xA4's word) are in no stored decompile; 0x100 is
+/// tested at `PlaceModelObject` 0x0053A510 (`ObjectLacksFlag0x100` 0x00537F90, with the placement's animation), 0x10000 marks the
+/// objects lit as dynamic ones (`ChooseLightsOf` 0x004654E0); the objects' own models are taken to carry them.
+pub fn casts_into_sun_maps(source: CasterSource, mesh_flag: bool) -> bool {
+    mesh_flag && source == CasterSource::Model
 }
 
 /// A mesh whose model node casts into the sun's maps (MMHMeshCastRuntimeShadow, the node's casts-shadow slot
@@ -582,6 +604,14 @@ fn fit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_levels_geometry_never_casts_into_the_sun_maps() {
+        assert!(!casts_into_sun_maps(CasterSource::Level, true));
+        assert!(!casts_into_sun_maps(CasterSource::Level, false));
+        assert!(casts_into_sun_maps(CasterSource::Model, true));
+        assert!(!casts_into_sun_maps(CasterSource::Model, false));
+    }
 
     #[test]
     fn a_low_sun_is_held_steeper() {

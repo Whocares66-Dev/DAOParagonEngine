@@ -3509,7 +3509,10 @@ pub fn spawn_level(
                     let distortion = loader.distortion_over(&mesh.material);
                     if spawned {
                         entity.insert((Mesh3d(handle.clone()), materials));
-                        if mesh.casts_shadow {
+                        if crate::render::shadow::casts_into_sun_maps(
+                            crate::render::shadow::CasterSource::Level,
+                            mesh.casts_shadow,
+                        ) {
                             entity.insert(crate::render::shadow::CastsShadow);
                         }
                     }
@@ -3918,7 +3921,10 @@ pub(crate) fn spawn_stage_set(
                     let materials = loader.materials(&mesh.material, part.as_ref(), &lighting);
                     if loader.is_drawn(&mesh.material) {
                         entity.insert((Mesh3d(handle), materials));
-                        if mesh.casts_shadow {
+                        if crate::render::shadow::casts_into_sun_maps(
+                            crate::render::shadow::CasterSource::Level,
+                            mesh.casts_shadow,
+                        ) {
                             entity.insert(crate::render::shadow::CastsShadow);
                         }
                     }
@@ -4319,7 +4325,9 @@ fn spawn_model_tree(
         let cut_away = node.mesh.as_ref().is_some_and(|m| m.cut_away);
         let mut entity = commands.entity(entities[i]);
         entity.insert((Mesh3d(handle.clone()), materials));
-        if node.mesh.as_ref().is_some_and(|m| m.casts_shadow) {
+        if node.mesh.as_ref().is_some_and(|m| {
+            crate::render::shadow::casts_into_sun_maps(crate::render::shadow::CasterSource::Model, m.casts_shadow)
+        }) {
             entity.insert(crate::render::shadow::CastsShadow);
         }
         if cut_away {
