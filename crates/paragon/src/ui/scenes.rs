@@ -127,8 +127,8 @@ pub(crate) static SCENES: [SceneDef; 22] = [
         ..scene(Screen::Store, 32, "Store", "store", "Store", true, true)
     },
     SceneDef {
-        on_show: Some(crate::ui::party::on_show),
-        on_close: Some(crate::ui::party::on_close),
+        on_show: Some(crate::ui::party::scene::on_show),
+        on_close: Some(crate::ui::party::scene::close),
         ..scene(
             Screen::PartyPicker,
             // GUI_PARTYPICKER, as the scene list of 0x00613B40 has it.
