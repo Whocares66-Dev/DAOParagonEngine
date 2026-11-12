@@ -185,7 +185,7 @@ pub fn cycle(
     }
     let mut name = |id: u32| Some(object_name(w.get(id)?));
     for (rule, step) in asks {
-        // `SelectTarget` is called with `StepSortedTarget`'s answer, -1 for no candidate (0x0070EE60, 0x0070F450, 0x0070F550).
+        // `SelectTarget` is called with `StepSortedTarget`'s answer, -1 for no candidate (0x0070EE60, 0x0070F450, 0x0070F4D0, 0x0070F550).
         let next = step_sorted_target(&candidates, rule, selected.0, step);
         select_target(&mut selected, next, &mut name);
     }
