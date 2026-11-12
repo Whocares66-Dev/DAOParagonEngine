@@ -1219,6 +1219,9 @@ mod tests {
         (w, hero, area)
     }
 
+    /// Fixture: the entity index of a creature the camera is fading.
+    const FADED_CREATURE: u32 = 99;
+
     /// #253: the pick's creature bodies are the capsules of the active, drawn creatures but the one excepted: a ray passing
     /// 0.7 m beside a follower picks nobody, one through it picks it, the controlled one and a hidden one never.
     #[test]
@@ -1228,7 +1231,7 @@ mod tests {
         let (object, place) = (ScriptObject(friend), GlobalTransform::from(Transform::IDENTITY));
         let size = |_: &paragon_core::Object| (0.4, 1.8);
         let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
-        let faded = Entity::from_raw_u32(99).unwrap();
+        let faded = Entity::from_raw_u32(FADED_CREATURE).unwrap();
         let pick = |ray: Ray3d, except: u32, visible: Visibility| {
             creature_bodies(
                 &w,

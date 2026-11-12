@@ -166,10 +166,13 @@ pub(super) fn fade_near(
 mod geometry_tests {
     use super::*;
 
+    /// Fixture: a creature's entity index.
+    const CREATURE: u32 = 7;
+
     #[test]
     fn an_object_is_faded_while_the_rig_holds_it() {
         let mut near = NearFade::default();
-        let creature = Entity::from_raw_u32(7).unwrap();
+        let creature = Entity::from_raw_u32(CREATURE).unwrap();
         assert!(!near.is_faded_object(creature));
         near.alphas.insert(creature, (1.0, NEAR_ALPHA));
         assert!(near.is_faded_object(creature));
