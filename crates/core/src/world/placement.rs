@@ -425,9 +425,8 @@ impl Functions<'_> {
         let Some(was) = self.world.get(object).map(|o| o.position) else {
             return;
         };
-        let moved = was.iter().zip(&p).map(|(a, b)| (b - a) * (b - a)).sum::<f32>().sqrt()
-            > crate::world::objects::functions::SNAP_MOVE;
-        let p = if moved && self.world.interface.game_mode != crate::GameMode::Loading {
+        let snaps = snaps_on_position_change(self, object, was, p, false);
+        let p = if snaps && self.world.interface.game_mode != crate::GameMode::Loading {
             self.snap_placement(object, p)
         } else {
             p
@@ -515,6 +514,32 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `CCCreature::OnPositionChanged` (0x006B5EF0): the snap is for a creature with a controller, not in manual placement, moved
+    /// more than 0.05 squared (0.2 m along one axis is 0.04, not enough; 0.3 m is 0.09), or with the flag.
+    #[test]
+    fn on_position_change_snaps_past_the_squared_move_with_a_controller_and_no_manual_placement() {
+        let mut w = crate::world::World::default();
+        let area = w.module();
+        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        w.get_mut(c).unwrap().active = true;
+        let f = Functions::new(&mut w);
+        assert!(!snaps_on_position_change(&f, c, [0.0; 3], [0.2, 0.0, 0.0], false));
+        assert!(snaps_on_position_change(&f, c, [0.0; 3], [0.3, 0.0, 0.0], false));
+        assert!(snaps_on_position_change(&f, c, [0.0; 3], [0.0; 3], true));
+        drop(f);
+        w.get_mut(c).unwrap().state.insert(crate::movement::MANUAL_PLACEMENT, 1);
+        let f = Functions::new(&mut w);
+        assert!(!snaps_on_position_change(&f, c, [0.0; 3], [5.0, 0.0, 0.0], true));
+        drop(f);
+        w.get_mut(c).unwrap().state.remove(crate::movement::MANUAL_PLACEMENT);
+        w.get_mut(c).unwrap().active = false;
+        let f = Functions::new(&mut w);
+        assert!(
+            !snaps_on_position_change(&f, c, [0.0; 3], [5.0, 0.0, 0.0], true),
+            "no controller"
+        );
+    }
 
     #[test]
     fn the_capsule_is_sized_as_the_engine_sizes_it() {
@@ -784,4 +809,30 @@ mod tests {
         assert_eq!(f.snap_placement(hero, [9.0, 9.0, 0.0]), [9.0, 9.0, 0.0]);
         assert_eq!(f.snap_placement_forced(hero, [9.0, 9.0, 0.0]), [1.0, 2.0, 0.0]);
     }
+}
+
+/// `CCCreature::OnPositionChanged` (0x006B5EF0)'s gate before the snap: the creature has a physics controller (+0x770, the JZ
+/// at 0x006B5F06; [`Functions::has_controller`]), is not in manual placement (+0x420, 0x006B5F13; [`crate::movement::MANUAL_PLACEMENT`])
+/// and not inside its own snap (+0x774, 0x006B5F20: `SnapToGround` sets it around its own SetPosition, 0x006B18F6 to
+/// 0x006B1914; [`Functions::snap_placement`] places through no SetPosition, so it is never set here); then the new place is
+/// more than [`crate::world::objects::functions::SNAP_MOVE_SQUARED`] squared from the controller's (its position less the +0x784 lift, 0x006B5F36: the
+/// creature's place before the move, as each OnPositionChanged leaves the controller), or `force` (the call's flag,
+/// 0x006B5F61). The squared distance is `DistanceSquared` (0x0045B080): x, y and z summed as a float; a NaN goes to the flag.
+pub(crate) fn snaps_on_position_change(
+    f: &Functions<'_>,
+    object: u32,
+    was: [f32; 3],
+    to: [f32; 3],
+    force: bool,
+) -> bool {
+    let manual = f
+        .world
+        .get(object)
+        .is_some_and(|o| o.state.get(crate::movement::MANUAL_PLACEMENT).is_some_and(|v| *v != 0));
+    if !f.has_controller(object) || manual {
+        return false;
+    }
+    let [dx, dy, dz] = [to[0] - was[0], to[1] - was[1], to[2] - was[2]];
+    let squared = dz * dz + (dy * dy + dx * dx);
+    f64::from(squared) > crate::world::objects::functions::SNAP_MOVE_SQUARED || force
 }

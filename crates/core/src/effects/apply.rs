@@ -551,15 +551,7 @@ impl Functions<'_> {
         // `SEffectsHolder_OnDeath` 0x006B3620 (the look-at neutral, the movement stopped, the corpse no obstacle: the host's, from
         // `World::death_notices`), before the effect is queued (0x007A1226).
         if e.kind == TYPE_SIMULATE_DEATH && self.world.get(target).is_some_and(|o| !holds_death_state(o)) {
-            self.world.death_notices.push(target);
-            // The holder's slot 0x78 ends in `RefreshTriggerMembership` (0x006B367D), inside the call.
-            if self
-                .world
-                .get(target)
-                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
-            {
-                crate::combat::aoe::refresh_trigger_membership(self.world, target);
-            }
+            super::death::on_death(self.world, target);
         }
         // The apply's last step for an effect still valid (0x007A0E30: +0x48 tested at 0x007A1260, the call at 0x007A129E), and
         // the death handler's (0x007A12E0, at 0x007A13EC): the holder's slot 0x1C, which may queue ExecuteEffect. It comes

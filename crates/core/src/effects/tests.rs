@@ -2491,6 +2491,17 @@ fn a_screen_shake_not_temporary_is_listed_invalid() {
     assert_eq!(held, [true, false]);
 }
 
+/// A real death runs the holder's death hook too (slot 0x78 from the health handler, `SEffectsHolder_OnDeath` 0x006B3620): its
+/// look-at back to neutral and its movement stopped are the host's, from the notice.
+#[test]
+fn a_real_death_notifies_the_holders_death_hook() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    Functions::new(&mut world).drop_dying_health(c);
+    assert!(world.creature_dead(c));
+    assert_eq!(world.death_notices, [c]);
+}
+
 /// A SimulateDeath tells the holder's death hook once, while no simulated death is held (0x007A0E30: `HasSimulateDeath` and
 /// `HasTopDeathEffect` both false), so a creature playing dead is not hard-stopped again by a second one.
 #[test]

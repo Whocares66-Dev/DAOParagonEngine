@@ -590,10 +590,11 @@ impl Functions<'_> {
                 self.apply_death_effect(o);
             }
             self.clear_perception_list(o);
-            // Unless a SimulateDeath effect is held, slot 0x78 (`SEffectsHolder_OnDeath` 0x006B3620), which ends in
-            // `RefreshTriggerMembership` (0x006B367D): the dead creature is in no region, its EXIT queued in the call.
+            // Unless a SimulateDeath effect is held, slot 0x78 (`SEffectsHolder_OnDeath` 0x006B3620): the look-at neutral and
+            // the movement stopped (the host's), then `RefreshTriggerMembership` (0x006B367D): the dead creature is in no
+            // region, its EXIT queued in the call.
             if creature && !self.holds_simulate_death(o) {
-                crate::combat::aoe::refresh_trigger_membership(self.world, o);
+                crate::effects::death::on_death(self.world, o);
             }
         } else {
             self.revive(o, creature, flag);

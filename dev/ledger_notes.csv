@@ -15444,3 +15444,4 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00698ba4,left,"CCObject::EventHandler: the null-data cases 2 to 5 (0x00698BA4) are reached only by a plain record of those types, which only a save brings back here, and CAIEvent::ReadFromSave (0x0079C0C0, its switch at 0x0079C0F0) keeps a plain record only for types 6, 7, 0xB, 0xC, 0xD, 0x10 and 0x1B (SAVED_PLAIN_EVENTS) and deletes any other on load, so none of them falls due."

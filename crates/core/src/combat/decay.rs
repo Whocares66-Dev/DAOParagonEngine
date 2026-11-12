@@ -145,7 +145,7 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
 }
 
 /// The bag's model taken from its corpse, as the decay step's `0x007526F0` (bag, creature) does for a body bag (+0x600,
-/// here "body_bag_of"; read 2026-10-24): `0x0074CB30` keeps the creature's appearance at the bag's +0x668 (only where it
+/// `IS_BODY_BAG`; read 2026-10-24): `0x0074CB30` keeps the creature's appearance at the bag's +0x668 (only where it
 /// is 0; from the creature +0x7B0 → +0x58), then `0x0074CB80` names the model, apr_base's `CorpseModel` of that row
 /// (column hash 0xCE39BFCD) or `PLC_BonePile_01_0` where empty, and `0x00752600` sets it. Kept as the bag's
 /// "corpse_appearance" for the host to draw (gen_ip_bodybag's own Appearance, 16, has no model, so the bag is drawn and
@@ -156,13 +156,16 @@ fn dress_body_bag(f: &mut Functions<'_>, bag: u32, creature: u32) {
     let Some((appearance, facing)) = f.world.get(creature).map(|o| (o.appearance & 0xFFFF, o.facing())) else {
         return;
     };
-    let Some(b) = f
-        .world
-        .get(bag)
-        .filter(|b| b.state.contains_key("body_bag_of") && !b.destroy_pending)
-    else {
+    // The body bag's flag (+0x600, 0x0075272B) and no destroy pending (+0x2BD).
+    let dressed =
+        |b: &crate::world::Object| b.state.get(crate::IS_BODY_BAG).is_some_and(|&flag| flag != 0) && !b.destroy_pending;
+    if !f.world.get(bag).is_some_and(dressed) {
         return;
-    };
+    }
+    // The bag is no longer a body bag (`SetIsBodyBag(0)`, CALL 0x0075276D): it is drawn from here on, and the creature's
+    // destructor (0x006BB17F) leaves it.
+    crate::set_is_body_bag(f.world, bag, 0); // CALL 0x0075276D
+    let Some(b) = f.world.get(bag) else { return };
     let ground = f.data.and_then(|d| d.ground_height(b.position));
     let Some(b) = f.world.get_mut(bag) else { return };
     let kept = b.state.entry("corpse_appearance").or_insert(0);
@@ -441,11 +444,15 @@ mod tests {
         let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [0.0; 3]);
         w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
         w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
+        crate::set_is_body_bag(&mut w, bag, 1);
         // The test's data reads an appearance as its DecayBehaviour: 3 decays.
         w.get_mut(c).unwrap().appearance = 3;
         run(&mut w, 1.0, 62);
+        // The decay cleared the bag's flag (CALL 0x0075276D), so the creature's destructor left the bag (0x006BB17F) and
+        // its link to the creature as it was.
         assert!(w.get(c).is_none() && w.get(bag).is_some());
-        assert!(!w.get(bag).unwrap().state.contains_key("body_bag_of"));
+        assert_eq!(w.get(bag).unwrap().state.get(crate::IS_BODY_BAG), Some(&0));
+        assert_eq!(w.get(bag).unwrap().state.get("body_bag_of"), Some(&(c as i32)));
         // The step dressed the bag in its corpse's model (0x007526F0): the creature's appearance kept on it.
         assert_eq!(w.get(bag).unwrap().state.get("corpse_appearance"), Some(&3));
     }
@@ -511,6 +518,7 @@ mod tests {
         for _ in 0..2 {
             let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [4.0, 0.0, 9.0]);
             w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
+            crate::set_is_body_bag(&mut w, bag, 1);
             bags.push(bag);
         }
         crate::world::destroy::queue(&mut w, bags[1], 1.0);
@@ -526,6 +534,24 @@ mod tests {
         assert!(live.state.contains_key("corpse_appearance"));
         assert_eq!(dying.position, [4.0, 0.0, 9.0]);
         assert!(!dying.state.contains_key("corpse_appearance"));
+    }
+
+    /// The creature's destructor (0x006BAFE0) destroys its bag only while the bag is a body bag (+0x600, 0x006BB17F).
+    #[test]
+    fn a_creatures_destructor_takes_its_bag_only_while_it_is_a_body_bag() {
+        let mut w = World::default();
+        let mut pairs = Vec::new();
+        for flag in [1, 0] {
+            let c = corpse(&mut w, 0);
+            let area = w.get(c).unwrap().area;
+            let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [0.0; 3]);
+            w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+            crate::set_is_body_bag(&mut w, bag, flag);
+            w.destroy(c);
+            pairs.push(bag);
+        }
+        assert!(w.get(pairs[0]).is_none());
+        assert!(w.get(pairs[1]).is_some());
     }
 
     /// `CCPlaceable::SetIsBodyBag` (0x0074BD70): the visibility target and state at once, 0 for a flag and 1 without.

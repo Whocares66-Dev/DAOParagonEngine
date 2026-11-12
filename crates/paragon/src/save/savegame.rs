@@ -513,12 +513,9 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         // The loader's order: talents, spells, then skills (0x0071EDC0).
         o.abilities.extend(c.talents.iter().chain(&c.spells).chain(&c.skills));
         o.abilities.extend(c.modal_abilities.iter());
-        // `CAppearance::SetGore` keeps the gore between 0 and 1 (called at 0x0074A9D1); not a number is 0.
-        o.gore = if c.appearance.gore >= 0.0 {
-            c.appearance.gore.min(1.0)
-        } else {
-            0.0
-        };
+        // `CAppearance::SetGore` (0x00747C40) keeps the gore between 0 and 1, and not a number is 1: the FCOM against 1.0 is
+        // unordered, so the JP at 0x00747C4D is taken.
+        o.set_gore(c.appearance.gore); // CALL 0x0074A9D1
         // `CAppearance::LoadFromStruct` (0x0074A890): the decapitated byte (0x3FC5).
         o.creature.decapitated = c.appearance.decapitated;
         o.roam_radius = c.roam_radius;
@@ -651,12 +648,14 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         id: _,          // the caller keys the object
         template: _,    // the caller makes the object from it
         tag: _,         // the caller names the object
-        max_items,      // MaxItems (16226), read before the list (0x007CA990); 0 where a save of Paragon's has none
+        max_items,      // MaxItems (16226), read before the list (0x007CA990); None where the record has none
         name_strref: _, // not restored: the name is the template's
     } = p;
     let queued = f.world.queue_len();
-    if *max_items > 0 {
-        f.world.set_max_slots(id, *max_items);
+    // `ListItemLocation::LoadItemList` (0x007CA990) reads MaxItems with the current limit as its default and sets whatever it
+    // reads, 0 and below (unlimited) included: no test before the setter (slot 0x54, at 0x007CA9C6).
+    if let Some(slots) = *max_items {
+        f.world.set_max_slots(id, slots);
     }
     let now = f.world.now;
     if let Some(o) = f.world.get_mut(id) {
@@ -1133,8 +1132,9 @@ fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &daolib_sys::save
     // `Money::Load` 0x007CA0C0, which reads Money 16212 and refreshes the denominations).
     if let Some(p) = f.world.get_mut(party) {
         p.state.insert("money", saved.money);
-        if saved.max_items > 0 {
-            p.state.insert("max_inventory", saved.max_items);
+        // As the placeable's: set whenever the record holds it, 0 and below included (0x007CA9C6).
+        if let Some(slots) = saved.max_items {
+            p.state.insert("max_inventory", slots);
         }
     }
     // The recipes the party knows (SavegameCraftingRecipeList 0x3F63, the Inventory's list, read by Inventory::Load

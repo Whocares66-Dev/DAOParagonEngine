@@ -1746,7 +1746,8 @@ extern "C"
         const char *event_script;
         const dl_sv_item *items;
         uint32_t item_count;
-        int32_t max_items, treasure_group, rank, team, pick_lock;
+        int32_t has_max_items, max_items; // MaxItems (16226); has: the record keeps it (ListItemLocation::LoadItemList 0x007CA990)
+        int32_t treasure_group, rank, team, pick_lock;
         uint8_t trap_detected;
         int32_t has_detect_check, detect_check; // SavegameObjectDCDetectCheck (16260, +0x644); has: the record keeps it
         int32_t has_disarm_check, disarm_check; // SavegameObjectDCDisarmCheck (16261, +0x648)
@@ -2074,7 +2075,8 @@ extern "C"
         uint32_t backpack_count;
         const dl_sv_item *plot_items;
         uint32_t plot_item_count;
-        int32_t money, max_items;
+        int32_t money;
+        int32_t has_max_items, max_items; // MaxItems (16226); has: the record keeps it (0x007CA990)
         const int32_t *recipes;
         uint32_t recipe_count;
         uint32_t selected, leader;

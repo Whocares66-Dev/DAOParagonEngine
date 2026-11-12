@@ -110,8 +110,8 @@ pub(super) fn controller_off(
     }
 }
 
-/// The death hooks the script world asked the host for. A SimulateDeath applied to a creature with no death on top
-/// (`World::death_notices`, 0x007A0E30) runs the holder's slot 0x78, `SEffectsHolder_OnDeath` 0x006B3620: its look-at back to
+/// The death hooks the script world asked the host for. A death with no SimulateDeath held (the health handler) or a
+/// SimulateDeath applied to a creature with no death on top (`World::death_notices`, 0x007A0E30) runs the holder's slot 0x78, `SEffectsHolder_OnDeath` 0x006B3620: its look-at back to
 /// neutral and its movement controller hard-stopped (`MovementController::HardStop` 0x00A63AF0, [`hard_stop`]); its
 /// `LiftObstacle` and `RefreshTriggerMembership` are not done here (the stamps and triggers follow a creature's life and
 /// position, not this event: a playing-dead creature keeps its stamp, which the exe's hook lifts: left to the movement

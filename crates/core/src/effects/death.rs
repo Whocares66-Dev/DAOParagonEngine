@@ -10,6 +10,20 @@ use crate::world::{ObjectType, World};
 /// events_h's `EVENT_TYPE_DEATH`.
 const EVENT_DEATH: i32 = 4;
 
+/// A creature's death hook, the holder's slot 0x78 (`SEffectsHolder_OnDeath` 0x006B3620), from both its callers (a death
+/// without a SimulateDeath held, and a SimulateDeath with no death on top): the look-at back to neutral (`GetLookAt` 0x0069E9D0,
+/// `ResetToNeutralNoRestart` 0x006CAB40), the movement controller hard-stopped (0x00A63AF0) and the obstacle lifted unless
+/// DecayBehaviour is 2 (0x006B364A) are the host's, from `World::death_notices`; then, where the creature has an area (slot
+/// 0xA0, the JZ at 0x006B3671), `RefreshTriggerMembership` (CALL 0x006B367D) inside the call.
+pub(crate) fn on_death(world: &mut World, creature: u32) {
+    if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+        return;
+    }
+    world.death_notices.push(creature);
+    // `refresh_trigger_membership` itself returns for a creature with no area (slot 0xA0).
+    crate::combat::aoe::refresh_trigger_membership(world, creature); // CALL 0x006B367D
+}
+
 /// A death's animation begun by the host, `seconds` long: the death is finished
 /// ([`finish_death`], by `expire_effects`) when it ends instead of [`DEATH_DELAY`] after it began.
 /// A creature not dying is left alone.

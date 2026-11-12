@@ -9072,6 +9072,7 @@ dl_sv_placeable Placeable(Arena &a, const sv::Placeable &p)
     o.max_health = static_cast<float>(p.maxHealth.value_or(0));
     o.event_script = a.Str(p.eventScript.value_or(L""));
     Items(a, p.items, o.items, o.item_count);
+    o.has_max_items = p.maxItems.has_value();
     o.max_items = p.maxItems.value_or(0);
     o.treasure_group = p.treasureGroup.value_or(0);
     o.rank = p.rank.value_or(0);
@@ -9382,6 +9383,7 @@ dl_sv_party PartyView(Arena &a, const sv::Party &p)
     Items(a, p.backpack ? *p.backpack : none, o.backpack, o.backpack_count);
     Items(a, p.plotItems ? *p.plotItems : none, o.plot_items, o.plot_item_count);
     o.money = p.money.value_or(0);
+    o.has_max_items = p.maxItems.has_value();
     o.max_items = p.maxItems.value_or(0);
     if (p.craftingRecipes)
         a.Set(o.recipes, o.recipe_count, std::vector<std::int32_t>(*p.craftingRecipes));

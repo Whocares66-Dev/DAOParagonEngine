@@ -485,7 +485,30 @@ pub fn party_follow(f: &mut Functions<'_>, seconds: f32, ground: Option<Ground>)
     if members_in_order(f.world).len() > 1 || !non_party(f.world).is_empty() {
         follow_update(f, ground);
     }
+    inventory_full(f);
 }
+
+/// The pack found full (+0x4A9, 0x00630FF8) is taken at the party update's half-second step, after the follow: the flag
+/// cleared (0x00631005) and EVENT_TYPE_INVENTORY_FULL delivered at once to the module (`GetModule` 0x005D4FC0, its id the
+/// event's sender and receiver; `DeliverNow` CALL 0x00631084).
+fn inventory_full(f: &mut Functions<'_>) {
+    if !std::mem::take(&mut f.world.party_state.inventory_full) {
+        return;
+    }
+    let module = f.world.module();
+    if f.world.get(module).is_none() {
+        return;
+    }
+    let mut e = crate::EventData::new(EVENT_INVENTORY_FULL);
+    e.creator = module;
+    e.target = module;
+    if let Err(error) = f.run_on_object(module, e) {
+        f.log.push(format!("INVENTORY_FULL: {error}"));
+    }
+}
+
+/// script.ldf's `EVENT_TYPE_INVENTORY_FULL` (the type stored at 0x00631065).
+const EVENT_INVENTORY_FULL: i32 = 85;
 
 /// One plan of the follow (0x00760DC0).
 pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {

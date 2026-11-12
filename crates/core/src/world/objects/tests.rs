@@ -1215,7 +1215,8 @@ fn destroy_by_its_event() {
     }
 }
 
-/// A creature destroyed takes its body bag with it.
+/// A creature destroyed takes its body bag with it while the bag is still a body bag (+0x600, the test at 0x006BB17F in the
+/// creature's destructor 0x006BAFE0).
 #[test]
 fn a_creature_destroyed_takes_its_body_bag() {
     let mut world = World::default();
@@ -1223,6 +1224,7 @@ fn a_creature_destroyed_takes_its_body_bag() {
     let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
     let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [0.0; 3]);
     world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+    crate::set_is_body_bag(&mut world, bag, 1);
     world.destroy(c);
     assert!(world.get(bag).is_none());
 }

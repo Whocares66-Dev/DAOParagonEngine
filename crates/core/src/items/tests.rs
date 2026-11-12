@@ -3209,3 +3209,30 @@ fn add_property_0x00756800_re_adds_the_item_to_its_backpack() {
     assert!(f.add_item_property(first, PROPERTY, POWER));
     assert_eq!(f.world.backpack(party), [second, first]);
 }
+
+/// `CCParty`'s OnItemAdded (0x006313DA) marks the pack full when an add leaves the backpack's entries at its limit, and the party's
+/// update takes the mark at its next half-second step (0x00630FF8, 0x00631005), raising INVENTORY_FULL to the module.
+#[test]
+fn an_add_that_fills_the_partys_pack_marks_it_full_until_the_partys_update() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let hero = w.hero();
+    let party = w.party();
+    w.set_max_slots(party, 2);
+    let make = |w: &mut World| {
+        call(
+            w,
+            &data,
+            hero,
+            CREATE_ITEM_ON_OBJECT,
+            &[r("boots.uti"), O(hero), I(1), s(""), I(0), I(1)],
+        );
+    };
+    make(&mut w);
+    assert!(!w.party_state.inventory_full);
+    make(&mut w);
+    assert!(w.party_state.inventory_full);
+    // The update's clock past its half second.
+    crate::party::follow::party_follow(&mut Functions::new(&mut w), 1.0, None);
+    assert!(!w.party_state.inventory_full);
+}

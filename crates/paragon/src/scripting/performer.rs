@@ -585,21 +585,18 @@ pub(super) fn additive_animations(
 /// The target must face the attacker within 30 degrees. Then Evade v1 (181) or v2 (176) by the parity of rand(): the engine adds a
 /// PlayAnimation command in front with override 2 (`0x0073D150`: flags 1, 0, 2 call `ClearAllCommands(1, 0)` first), so the target's
 /// whole queue is cleared (its own swing cancelled, -2) and the evade is its one command.
-pub(super) fn evade(
-    mut world: ResMut<ScriptWorld>,
-    mut creatures: Query<(&ScriptObject, &mut Performer, &crate::world::level::Walker)>,
-) {
+pub(super) fn evade(mut world: ResMut<ScriptWorld>, mut creatures: Query<(&ScriptObject, &mut Performer)>) {
     let now = creature_clock(&world);
     let asked: Vec<(u32, u32)> = creatures
         .iter_mut()
         .filter_map(|(object, mut performer, ..)| performer.evade_for.take().map(|t| (object.0, t)))
         .collect();
     for (attacker, target) in asked {
-        let Some(from) = world.0.get(attacker).map(|o| Vec2::new(o.position[0], o.position[1])) else {
+        let Some(from) = world.0.get(attacker).map(|o| o.position) else {
             continue;
         };
         let attacker_queue = paragon_core::performing::waiting_commands(&world.0, attacker);
-        for (object, mut performer, walker) in &mut creatures {
+        for (object, mut performer) in &mut creatures {
             if object.0 != target || world.0.creature_dead(target) || world.0.update_held(target) {
                 continue;
             }
@@ -617,7 +614,7 @@ pub(super) fn evade(
             if !allowed || !has_clip {
                 continue;
             }
-            if !paragon_core::performing::evade_faces([o.position[0], o.position[1]], from.to_array(), walker.facing) {
+            if !paragon_core::performing::evade_faces(o.position, from, o.orientation) {
                 continue;
             }
             // The attacker's striking reach to its record's target (`InStrikingReach` 0x006A3DC0, tested by
@@ -626,7 +623,7 @@ pub(super) fn evade(
                 continue;
             }
             let random = performer.random();
-            let row = paragon_core::performing::evade_row(random, |r| performer.clips.contains_key(&r));
+            let row = paragon_core::performing::evade_row(random);
             // QueueNewCommand's own path: add behaviour 2 clears hard, through the scripts' ClearAllCommands.
             paragon_core::queue_command_front(
                 &mut world.0,

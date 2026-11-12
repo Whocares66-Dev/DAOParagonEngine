@@ -78,6 +78,10 @@ pub struct PartyData {
     /// #34: the party's HoldPositions (+0xA4, ToggleHoldPartyMessage 0x0062F1F0): the follow and
     /// its jumps stop while it is set, and the conversation's end places no one.
     pub hold: bool,
+    /// The pack was found full at an add (+0x4A9): `CCParty`'s OnItemAdded sets it where the backpack's entries have reached
+    /// its limit (0x006313DA), and the party's update takes it at its next half-second step, raising INVENTORY_FULL
+    /// ([`follow::party_follow`]). Cleared by the party's construction (0x0063A8AD).
+    pub inventory_full: bool,
     /// #34: the party's run/walk toggle (+0x4A8, ToggleRunWalk 0x0062EC60): whether the player's
     /// move orders run. A new party runs: the CCParty constructor (0x0063A3C0) writes 1 at 0x0063A8A6. A save
     /// keeps it as field 16294 `SavegamePartyRunInDriveMode` (written at 0x006347EC-0x006347FB), read back at
@@ -133,6 +137,7 @@ impl Default for PartyData {
             pooled: Vec::new(),
             item_abilities: Default::default(),
             hold: false,
+            inventory_full: false,
             run: true,
             follow: Default::default(),
             motion: Default::default(),

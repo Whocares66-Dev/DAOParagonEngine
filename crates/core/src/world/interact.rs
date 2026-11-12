@@ -55,20 +55,7 @@ pub fn contains_point<P: Copy + Into<[f32; 2]>>(p: [f32; 2], outline: &[P]) -> b
 /// normalised, a vector too short to normalise (squared length below 1e-6, `Vector3::Normalized`) becoming (1, 0); then
 /// `AngleBetweenUnit` 0x004D4B80: acos of the dot, 0 or pi when its magnitude is 1 or more).
 fn angle_between(a: [f32; 2], b: [f32; 2]) -> f32 {
-    fn unit(v: [f32; 2]) -> [f32; 2] {
-        let l2 = v[0] * v[0] + v[1] * v[1];
-        if l2 < 1e-6 {
-            return [1.0, 0.0];
-        }
-        let k = 1.0 / l2.sqrt();
-        [k * v[0], k * v[1]]
-    }
-    let (a, b) = (unit(a), unit(b));
-    let dot = a[0] * b[0] + a[1] * b[1];
-    if dot.abs() >= 1.0 {
-        return if dot < 0.0 { std::f32::consts::PI } else { 0.0 };
-    }
-    dot.acos()
+    crate::angle::angle_between_radians([a[0], a[1], 0.0], [b[0], b[1], 0.0])
 }
 
 /// Whether a point is inside a polygon by the angles it subtends (`Geometry::PointInPolygon2D` 0x004EB100): the angles between

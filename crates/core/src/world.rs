@@ -1107,8 +1107,9 @@ pub struct World {
     /// pose of the object's top-priority effect (sub-action 51, `0x007AAC10`) over `effects`, which stays the one list. Filled by
     /// `hold_effect` and `remove_effect`.
     pub effect_poses: Vec<(u32, i32, bool)>,
-    /// The creatures a SimulateDeath (0x415) was applied to with no death effect on top and no simulated death held: the holder's
-    /// death hook (`SEffectsHolder_OnDeath` 0x006B3620: look-at neutral, movement stopped, no longer an obstacle) is the host's.
+    /// The creatures whose death hook ran (`SEffectsHolder_OnDeath` 0x006B3620, [`crate::effects::death::on_death`]): a death
+    /// with no SimulateDeath held, or a SimulateDeath (0x415) applied with no death effect on top and no simulated death held.
+    /// Its look-at neutral and movement stopped are the host's.
     pub death_notices: Vec<u32>,
     /// The holders whose effects the exe applies again (`SEffectsHolder::ApplyAllEffects` 0x007A17D0 with its argument 0, holder
     /// slot 0x14) or removes with their handlers run and kept (`SEffectsHolder::RemoveAllEffects` 0x007A1710, slot 0x18), in the
@@ -3235,19 +3236,14 @@ impl World {
         for item in held {
             self.destroy(item);
         }
-        // A creature's destructor (0x006BAFE0) destroys its body bag with it (DAOLib
-        // dev/script_commands/objects.md, DestroyObject).
-        // A decayed corpse leaves its bag (decay.rs): the bag is unlinked instead.
+        // A creature's destructor (0x006BAFE0) destroys its body bag (+0x790) with it only while the bag is still a body bag
+        // (+0x600 != 0, 0x006BB17F; JZ 0x006BB185 skips it): the decay's `InitBodyBagFromCreature` (0x007526F0) clears that
+        // flag, so a decayed corpse's bag stays, its link (+0x664) left as it was.
         if o.kind == ObjectType::Creature
-            && o.creature.decay.stepped
             && let Some(&bag) = o.state.get("body_bag")
-        {
-            if let Some(b) = self.get_mut(bag as u32) {
-                b.state.remove("body_bag_of");
-            }
-        } else if o.kind == ObjectType::Creature
-            && let Some(&bag) = o.state.get("body_bag")
-            && self.get(bag as u32).is_some_and(|b| b.kind == ObjectType::Placeable)
+            && self.get(bag as u32).is_some_and(|b| {
+                b.kind == ObjectType::Placeable && b.state.get(crate::IS_BODY_BAG).is_some_and(|&f| f != 0)
+            })
         {
             self.destroy(bag as u32);
         }

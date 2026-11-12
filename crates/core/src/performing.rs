@@ -5,7 +5,6 @@
 //!
 //! The rules were moved from the app as they were; each keeps the reading it was ported from.
 
-use crate::angle::acos_approx;
 use crate::animation::trees::TreeSet;
 use crate::commands::animation::TABLE_ANIMATIONS;
 use crate::commands::{
@@ -516,26 +515,24 @@ pub fn waiting_commands(world: &World, object: u32) -> usize {
     world.get(object).map_or(0, |o| o.commands.len())
 }
 
-/// The target must face the attacker within 30 degrees (0x006AAE20): the target's facing in the walker's radians, both places
-/// on the ground.
+/// The target must face the attacker within 30 degrees (0x006AAE20): the way from the target to the attacker, normalised in
+/// 3-D (`Vector3::Normalized`, CALL 0x006AAF88: (1, 0, 0) where they stand within a millimetre), against the target's
+/// orientation vector (+0x130) by `Vector3::AngleBetween` (CALL 0x006AAF99), which takes both on the ground. More than 30
+/// refuses (0x006AAFB4); a NaN does not.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
-pub fn evade_faces(target: [f32; 2], attacker: [f32; 2], facing: f32) -> bool {
-    let to = [attacker[0] - target[0], attacker[1] - target[1]];
-    let dot = |a: [f32; 2], b: [f32; 2]| a[0] * b[0] + a[1] * b[1];
-    if dot(to, to) < 1e-6 {
-        return false;
-    }
-    let face = [-facing.sin(), facing.cos()];
-    // As glam's `Vec2::angle_to` does it (glam 0.33, as Bevy 0.20 uses), step by step, so the angle is the same to the bit (the
-    // sign `angle_to` gives it is dropped, as the evade takes its absolute value; `acos_approx` is not negative).
-    let angle = acos_approx(dot(face, to) / (dot(face, face) * dot(to, to)).sqrt());
-    !(angle.to_degrees() > EVADE_FACING)
+pub fn evade_faces(target: [f32; 3], attacker: [f32; 3], orientation: [f32; 3]) -> bool {
+    let to = crate::angle::normalized([
+        attacker[0] - target[0],
+        attacker[1] - target[1],
+        attacker[2] - target[2],
+    ]);
+    !(crate::angle::angle_between(orientation, to) > EVADE_FACING)
 }
 
-/// Evade v1 (181) or v2 (176) by the parity of rand(); v1 where the creature has no clip for the one drawn.
-pub fn evade_row(random: u32, has_clip: impl Fn(i32) -> bool) -> i32 {
-    let row = if random & 1 == 0 { EVADE_V2 } else { EVADE_V1 };
-    if has_clip(row) { row } else { EVADE_V1 }
+/// Evade v1 (181) or v2 (176) by the parity of rand() (0x006AAFBA to 0x006AAFD2): 176 on an even draw whatever the
+/// creature's clips; only 181's clip was asked for, before (0x006AAEA5).
+pub fn evade_row(random: u32) -> i32 {
+    if random & 1 == 0 { EVADE_V2 } else { EVADE_V1 }
 }
 
 /// #34, #277: flag 1 (run) of the sub-action a command walks by, as each command's start sets it (read 2026-10-25):

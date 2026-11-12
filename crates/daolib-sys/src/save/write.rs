@@ -404,7 +404,7 @@ fn placeable(a: &mut Arena, p: &SavedPlaceable) -> sys::dl_sv_placeable {
     o.max_health = p.max_health;
     o.event_script = a.s(&p.event_script);
     (o.items, o.item_count) = items(a, &p.items);
-    o.max_items = p.max_items;
+    (o.has_max_items, o.max_items) = (i32::from(p.max_items.is_some()), p.max_items.unwrap_or(0));
     o.treasure_group = p.treasure_group;
     o.rank = p.rank;
     o.team = p.team;
@@ -735,7 +735,7 @@ fn party(a: &mut Arena, p: &super::SavedParty) -> sys::dl_sv_party {
     (o.backpack, o.backpack_count) = items(a, &p.backpack);
     (o.plot_items, o.plot_item_count) = items(a, &p.plot_items);
     o.money = p.money;
-    o.max_items = p.max_items;
+    (o.has_max_items, o.max_items) = (i32::from(p.max_items.is_some()), p.max_items.unwrap_or(0));
     (o.recipes, o.recipe_count) = a.v(p.recipes.clone());
     o.selected = p.selected;
     o.leader = p.leader;

@@ -172,6 +172,26 @@ impl Functions<'_> {
     /// its inventory. Answers the holder and the slot it was equipped in (of the active set),
     /// for the caller to raise UNEQUIP once the item is where it goes.
     pub(crate) fn detach(&mut self, item: u32) -> (u32, Option<i32>) {
+        let (owner, slot) = self.unhook(item);
+        self.forget_party_item_ability(owner, item);
+        (owner, slot)
+    }
+
+    /// The party's OnItemRemoved (0x00631470), last of it: the item's ability taken from the pool's members
+    /// (`RemoveItemAbilityFromMembers` 0x0062FB40, CALL 0x006314C4), after the INVENTORY_REMOVED events it raises; not for an
+    /// item with no ability (the compare with 200000 at 0x006314B9).
+    fn forget_party_item_ability(&mut self, owner: u32, item: u32) {
+        if owner == self.world.party()
+            && let Some(o) = self.world.get(item)
+            && let Some(ability) = o.item.as_ref().map(|i| i.ability)
+        {
+            let tag = o.tag.clone();
+            crate::party::item_abilities::remove_item_ability_from_members(self.world, item, ability, &tag); // CALL 0x006314C4
+        }
+    }
+
+    /// [`Self::detach`] without the party's ability removal, for a caller that raises INVENTORY_REMOVED before it.
+    fn unhook(&mut self, item: u32) -> (u32, Option<i32>) {
         let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
         let set = self.set_of(owner, item);
         let mut slot = None;
@@ -188,14 +208,6 @@ impl Functions<'_> {
         }
         if let Some(i) = self.item_mut(item) {
             i.owner = OBJECT_INVALID;
-        }
-        // The party's OnItemRemoved (0x00631470) takes the item's ability from the pool.
-        if owner == self.world.party()
-            && let Some(o) = self.world.get(item)
-            && let Some(ability) = o.item.as_ref().map(|i| i.ability)
-        {
-            let tag = o.tag.clone();
-            crate::party::item_abilities::remove_item_ability_from_members(self.world, item, ability, &tag);
         }
         // A launcher taken off destroys its set's made ammunition (`Equipment` slot 22, 0x00797E20).
         if let Some(set) = set
@@ -931,11 +943,14 @@ impl Functions<'_> {
         if self.item(item).is_none_or(|i| i.owner == OBJECT_INVALID) {
             return OBJECT_INVALID;
         }
-        let (from, slot) = self.detach(item);
+        let (from, slot) = self.unhook(item);
         if let Some(slot) = slot {
             self.equip_event(EVENT_UNEQUIP, from, item, slot);
         }
         self.inventory_event(EVENT_INVENTORY_REMOVED, from, item);
+        // The party's OnItemRemoved (0x00631470) raises the events first (CALL 0x006314A9) and only then takes the ability
+        // from the members, so a REMOVED handler run at once still sees it.
+        self.forget_party_item_ability(from, item);
         if self.world.get(from).is_some_and(|o| o.kind == ObjectType::Placeable) {
             crate::party::selection::forget_stored_item(self.world, item);
         }
@@ -1045,6 +1060,11 @@ impl Functions<'_> {
             }
         }
         self.inventory_event(EVENT_INVENTORY_ADDED, to, item);
+        // `CCParty`'s OnItemAdded, after the party's own raise (CALL 0x006313AA): the backpack's entries (0x00761220) not
+        // below its limit (+0x28, the JL at 0x006313D8) mark the pack full (0x006313DA), whatever the global flags.
+        if self.world.pack_of(to) == party && self.world.backpack_entries(party) as i32 >= self.world.max_slots(party) {
+            self.world.party_state.inventory_full = true;
+        }
         self.placeable_on_item_added(to);
         // The party's OnItemAdded marks the item newly acquired unless the flags hold 0x40 (0x006313A0; ITEMS.md). A
         // merged item is gone, so the mark is on the placed ones only [I].

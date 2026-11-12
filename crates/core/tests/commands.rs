@@ -363,3 +363,25 @@ fn deathblow_start_0x00745e10_refused_ends_as_a_finished_success() {
     assert!(w.get(c).unwrap().current.is_some());
     assert!(completions(&mut w, c).is_empty());
 }
+
+/// `CCCreature::PlayMissEvadeReaction` (0x006AAE20): 176 on an even rand() and 181 on an odd one, whatever the clips
+/// (0x006AAFBA to 0x006AAFD2); the facing test takes the 3-D way to the attacker normalised, then `Vector3::AngleBetween` on the
+/// ground against the orientation vector, so a height difference alone does not refuse, and an attacker on the target's own
+/// spot is at (1, 0, 0).
+#[test]
+fn play_miss_evade_reaction_0x006aae20_draws_the_row_by_parity_and_faces_on_the_ground() {
+    use paragon_core::performing::{evade_faces, evade_row};
+    /// Fixture: rand() draws, one even and one odd.
+    const EVEN: u32 = 4;
+    /// Fixture: an odd rand() draw.
+    const ODD: u32 = 7;
+    assert_eq!((evade_row(EVEN), evade_row(ODD)), (176, 181));
+    let north = [0.0, 1.0, 0.0];
+    // Straight ahead and well above: the angle on the ground is 0.
+    assert!(evade_faces([0.0; 3], [0.0, 2.0, 3.0], north));
+    // 45 degrees off to the side refuses.
+    assert!(!evade_faces([0.0; 3], [2.0, 2.0, 0.0], north));
+    // On the target's spot the way is (1, 0, 0): 90 degrees from north, so refused; from east, faced.
+    assert!(!evade_faces([0.0; 3], [0.0; 3], north));
+    assert!(evade_faces([0.0; 3], [0.0; 3], [1.0, 0.0, 0.0]));
+}

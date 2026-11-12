@@ -48,8 +48,9 @@ pub(crate) const GET_SAFE_LOCATION_RADIUS: f32 = 20.0;
 
 /// How far a safe SetPosition searches for a safe spot (0xAE7308).
 pub(super) const SAFE_POSITION_REACH: f32 = 5.0;
-/// The move a creature's body is put back on the ground after (the float at 0x00AF70B0).
-pub(crate) const SNAP_MOVE: f32 = 0.05;
+/// The squared move a creature's body is put back on the ground after: the double at 0x00AF70B0, which
+/// `CCCreature::OnPositionChanged` (0x006B5F51) compares `DistanceSquared` (0x0045B080) with.
+pub(crate) const SNAP_MOVE_SQUARED: f64 = 0.05;
 
 /// A placeable's or trap's int field by its getter's number (and setter's, 0 for none), its key
 /// in the object's state and its default: the template's where the host gives it, else as
@@ -600,11 +601,11 @@ impl Functions<'_> {
                         None => {}
                     }
                     // The snap (0x006B1790, placement.rs): the ground's z, and the nearest safe place where the
-                    // capsule would overlap a shape or a creature's controller there.
-                    // In the loading mode a move keeps its z (0x006B5F76).
-                    let moved = (0..3).map(|i| (p[i] - was[i]).powi(2)).sum::<f32>().sqrt() > SNAP_MOVE;
-                    if (safe || moved) && self.world.interface.game_mode != GameMode::Loading
-                        || (safe && found.is_none())
+                    // capsule would overlap a shape or a creature's controller there, by OnPositionChanged's gate; both
+                    // SetPosition calls pass flag 0 (PUSH 0x0 at 0x00655676 and 0x0065568F). In the loading mode a move
+                    // keeps its z (0x006B5F76).
+                    if crate::world::placement::snaps_on_position_change(self, o, was, p, false)
+                        && self.world.interface.game_mode != GameMode::Loading
                     {
                         p = self.snap_placement(o, p);
                     }
