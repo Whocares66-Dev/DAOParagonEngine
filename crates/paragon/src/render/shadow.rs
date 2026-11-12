@@ -75,7 +75,7 @@ use bevy::light::{
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::shader::{ShaderDefVal, ShaderSettings};
-use paragon_core::shadow_maps::ShadowMaps;
+use paragon_core::shadow_maps::{ShadowMaps, ShadowReach};
 
 /// The vanilla path's near and far maps reach, in metres (kShadowMaps_SetPartitions, 0x004555E6),
 /// at every detail the game starts with.
@@ -96,7 +96,8 @@ impl Plugin for SunShadowPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "shaders/dao_shadow.wesl");
         app.add_systems(Startup, (read_quality, load_library).chain())
-            .add_systems(PostUpdate, (classify, apply).chain())
+            .init_resource::<Reach>()
+            .add_systems(PostUpdate, (classify, apply, far_reach).chain())
             .add_systems(
                 PostUpdate,
                 fit.after(SimulationLightSystems::UpdateDirectionalLightCascades)
@@ -287,6 +288,34 @@ fn classify(
             commands.entity(mesh).insert((Sorted, Dome, NotShadowCaster));
         } else {
             commands.entity(mesh).insert(Sorted);
+        }
+    }
+}
+
+/// The far map's reach as the exe's globals hold it: the override a playing cut's shadow range puts there (0x007E21A0) and the far
+/// reach squared `UpdateSplits` reads (0x00453761), core's [`ShadowReach`].
+#[derive(Resource, Default)]
+pub struct Reach(pub ShadowReach);
+
+/// One `ShadowMaps::Update` (0x00453900) of the far reach: `UpdateSplits` (0x00453740) gives the far map its far from the far
+/// reach squared, then `ResetMatrices` (0x00452CB0) lets a cut's range override it. A level changed while the game runs stores its
+/// far first (`SetDetailLevel` 0x004556E0). The far is held to the camera's far in `fit`, where the maps are set to the figures.
+fn far_reach(
+    quality: Res<Quality>,
+    mut reach: ResMut<Reach>,
+    mut level_reaches: Local<Option<(f32, f32)>>,
+    mut suns: Query<(&DirectionalLight, &mut CascadeShadowConfig), With<VanillaSun>>,
+) {
+    let reaches = quality.0.reaches();
+    if *level_reaches.get_or_insert(paragon_core::shadow_maps::CREATED_REACHES) != reaches {
+        *level_reaches = Some(reaches);
+        reach.0.set_detail_far(reaches.1);
+    }
+    let (near, _) = reaches;
+    let far = reach.0.update(near);
+    for (sun, mut cascades) in &mut suns {
+        if sun.shadow_maps_enabled && near > 0.0 && cascades.bounds[..] != [near, far] {
+            cascades.bounds = vec![near, far];
         }
     }
 }

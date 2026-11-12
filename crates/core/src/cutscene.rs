@@ -960,30 +960,49 @@ pub fn speak_line_pause(has_face_player: bool, sound_playing: bool, paused: bool
     (!has_face_player && sound_playing).then_some(paused)
 }
 
-/// The target id that marks a head-tracking action as aimed at the cutscene's henchman (`ApplyHenchmanActions` 0x007DF120, -0x1194D800).
+/// The target id that marks a head-tracking action as aimed at the cutscene's henchman: the literal 0xEE6B2800 `ApplyHenchmanActions`
+/// compares each head-tracking action's target (+0x28) with (`CMP dword ptr [EAX + 0x28], 0xee6b2800` at 0x007DF2B1), as a signed
+/// word, -0x1194D800.
 pub const HENCHMAN_TARGET: i32 = -0x1194_d800;
 
-/// `CutscenePlayer::ApplyHenchmanActions` (0x007DF120), the henchman actor's own actions: each animation action (4) after the
-/// first in its list is removed (the loop runs from the last down to index 1), the template's actions are then added by the
-/// caller, and the actors' head-tracking (28) actions whose target is [`HENCHMAN_TARGET`] are taken off the henchman actor and
-/// aimed at the henchman's id on every other. `kinds` is the henchman actor's list of action kinds.
-pub fn strip_henchman_animations(kinds: &mut Vec<u8>) {
-    for i in (1..kinds.len()).rev() {
-        if kinds[i] == ActionKind::PlayAnimation as u8 {
-            kinds.remove(i);
+/// `CutscenePlayer::ApplyHenchmanActions` (0x007DF120), whole, over the actors' action lists (`actors[a]`, the player's +0x1CC
+/// vector) with the henchman actor's index and its id (`Actor+0x1C`, the value 0x007DF2C3 stores). `template` is the cut's own
+/// henchman list (CutsceneHenchmanActions, +0x230). `kind` reads an action's type byte (+0xC) and `target` its head-tracking
+/// target (+0x28). No henchman actor (+0x22C null, 0x007DF12E) does nothing. In order:
+/// 1. the henchman's animation actions (type 4, [`ActionKind::PlayAnimation`], the compare at 0x007DF193) are removed from the last
+///    down to index 1: the first action is never examined (the loop ends at 0x007DF1AC, and is skipped at 0x007DF155 with fewer
+///    than two), whatever its type;
+/// 2. each template action is added to the henchman's list (`Actor::AddAction`, after the loop at 0x007DF1BC), so it comes after the
+///    actions kept;
+/// 3. then every actor's actions, the henchman's own now included, from the last down: a head-tracking action (type 28, the compare
+///    at 0x007DF2A8) whose target is [`HENCHMAN_TARGET`] (0x007DF2B1) is removed from the henchman's own list (0x007DF2BB, taken
+///    through `VectorRemoveValue`) and on any other actor aimed at the henchman's id.
+pub fn apply_henchman_actions<A: Clone>(
+    actors: &mut [Vec<A>],
+    henchman: usize,
+    henchman_id: i32,
+    template: &[A],
+    kind: impl Fn(&A) -> u8,
+    target: impl Fn(&mut A) -> &mut i32,
+) {
+    let Some(own) = actors.get_mut(henchman) else {
+        return;
+    };
+    for i in (1..own.len()).rev() {
+        if kind(&own[i]) == ActionKind::PlayAnimation as u8 {
+            own.remove(i);
         }
     }
-}
-
-/// The head-tracking retarget of `ApplyHenchmanActions`: for each actor's head-tracking targets (`targets[a]`), a target of
-/// [`HENCHMAN_TARGET`] is removed from the henchman actor's list and set to `henchman_id` on the others.
-pub fn retarget_headtracking(targets: &mut [Vec<i32>], henchman: usize, henchman_id: i32) {
-    for (a, list) in targets.iter_mut().enumerate() {
-        if a == henchman {
-            list.retain(|&t| t != HENCHMAN_TARGET);
-        } else {
-            for t in list.iter_mut().filter(|t| **t == HENCHMAN_TARGET) {
-                *t = henchman_id;
+    own.extend_from_slice(template);
+    for (a, list) in actors.iter_mut().enumerate() {
+        for i in (0..list.len()).rev() {
+            if kind(&list[i]) != ActionKind::Headtracking as u8 || *target(&mut list[i]) != HENCHMAN_TARGET {
+                continue;
+            }
+            if a == henchman {
+                list.remove(i);
+            } else {
+                *target(&mut list[i]) = henchman_id;
             }
         }
     }
@@ -1389,12 +1408,7 @@ mod tests {
         assert_eq!(movie_step(false, true, 2.0, 0.1, 5.0), MovieStep::Advance);
         assert_eq!(speak_line_pause(false, true, true), Some(true));
         assert_eq!(speak_line_pause(true, true, true), None);
-        let mut kinds = vec![4, 23, 4, 4];
-        strip_henchman_animations(&mut kinds);
-        assert_eq!(kinds, [4, 23], "the first stays, later animations go");
-        let mut targets = vec![vec![HENCHMAN_TARGET, 3], vec![HENCHMAN_TARGET]];
-        retarget_headtracking(&mut targets, 0, 77);
-        assert_eq!(targets, [vec![3], vec![77]]);
+        // (the henchman actions' rule is tested in crates/core/tests/cutscene.rs)
         assert_eq!(set_blocking_load(0b11, true), 1);
         assert_eq!(set_blocking_load(0b11, false), 0b10);
     }

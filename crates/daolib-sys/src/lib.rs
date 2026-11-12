@@ -841,6 +841,9 @@ pub mod ffi {
         pub fn dl_cutscene_stage(cutscene: *const Cutscene) -> *const c_char;
         pub fn dl_cutscene_play_until_vo(cutscene: *const Cutscene) -> i32;
         pub fn dl_cutscene_henchman_tag(cutscene: *const Cutscene) -> *const c_char;
+        pub fn dl_cutscene_shadow_radius(cutscene: *const Cutscene) -> f32;
+        pub fn dl_cutscene_enable_level_fbes(cutscene: *const Cutscene) -> i32;
+        pub fn dl_cutscene_henchman_action_count(cutscene: *const Cutscene) -> u32;
         pub fn dl_cutscene_actor_at(cutscene: *const Cutscene, at: u32, out: *mut CutsceneActor) -> i32;
         pub fn dl_cutscene_action_at(cutscene: *const Cutscene, actor: u32, at: u32, out: *mut CutsceneAction) -> i32;
         pub fn dl_cutscene_action_gad_positions(
@@ -4173,6 +4176,13 @@ pub struct Cutscene {
     pub play_until_vo: bool,
     /// CutsceneHenchmanTag: the creature whose actor a stage camera's henchman lookup follows.
     pub henchman_tag: String,
+    /// CutsceneShadowRadius (5020): the shadows' range while the cut plays, 30.0 where unwritten.
+    pub shadow_radius: f32,
+    /// CutsceneEnableLevelFBEs (5013): the area's own frame-buffer effects stay on while the cut plays; true where
+    /// unwritten.
+    pub enable_level_fbes: bool,
+    /// CutsceneHenchmanActions (5051): actions added to the henchman's actor, read as an actor's are.
+    pub henchman_actions: Vec<CutsceneAction>,
     /// The player's LOD position by time (CutsceneLodCurves: x, y and z in the origin's frame; none, or not three, for a
     /// cut without), and that frame's place and turn (a quaternion, x, y, z, w).
     pub lod_curves: Vec<CutsceneCurve>,
@@ -4478,6 +4488,12 @@ impl Cutscene {
             stage: text(unsafe { ffi::dl_cutscene_stage(raw) }),
             play_until_vo: unsafe { ffi::dl_cutscene_play_until_vo(raw) } != 0,
             henchman_tag: text(unsafe { ffi::dl_cutscene_henchman_tag(raw) }),
+            shadow_radius: unsafe { ffi::dl_cutscene_shadow_radius(raw) },
+            enable_level_fbes: unsafe { ffi::dl_cutscene_enable_level_fbes(raw) } != 0,
+            // The shim keeps the list as the actor one past the last.
+            henchman_actions: (0..unsafe { ffi::dl_cutscene_henchman_action_count(raw) })
+                .filter_map(|n| cutscene_action(raw, unsafe { ffi::dl_cutscene_actor_count(raw) }, n))
+                .collect(),
             lod_curves: (0..unsafe { ffi::dl_cutscene_lod_curve_count(raw) })
                 .map(|c| {
                     let mut base = 0.0;

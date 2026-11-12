@@ -257,6 +257,16 @@ static dl_cutscene *CutsceneHandle(core::cutscene::Cutscene cutscene)
         }
         out->actors.push_back(std::move(text));
     }
+    // The henchman's actions (CutsceneHenchmanActions) are texted as one more actor's, at the index after the last.
+    dl_cutscene::ActorText henchman;
+    for (const auto &a : c.henchmanActions)
+    {
+        henchman.actions.push_back({a.kind, Utf8(a.animation), Utf8(a.voBank), Utf8(a.sound), Utf8(a.tag),
+                                    Utf8(a.lookAt), Utf8(a.effect), Utf8(a.movie), {}});
+        for (const auto &p : a.parameters)
+            henchman.actions.back().parameters.push_back(Utf8(p.name));
+    }
+    out->actors.push_back(std::move(henchman));
     return out.release();
 }
 
@@ -5166,6 +5176,21 @@ extern "C"
         return cutscene->henchmanTag.c_str();
     }
 
+    float dl_cutscene_shadow_radius(const dl_cutscene *cutscene)
+    {
+        return cutscene->cutscene.shadowRadius;
+    }
+
+    int dl_cutscene_enable_level_fbes(const dl_cutscene *cutscene)
+    {
+        return cutscene->cutscene.enableLevelFbes ? 1 : 0;
+    }
+
+    uint32_t dl_cutscene_henchman_action_count(const dl_cutscene *cutscene)
+    {
+        return static_cast<uint32_t>(cutscene->cutscene.henchmanActions.size());
+    }
+
     int dl_cutscene_actor_at(const dl_cutscene *cutscene, uint32_t at, dl_cutscene_actor *out)
     {
         if (at >= cutscene->cutscene.actors.size())
@@ -5198,9 +5223,14 @@ extern "C"
     // An actor's action; null where there is none.
     static const core::cutscene::Action *ActionOf(const dl_cutscene *cutscene, uint32_t actor, uint32_t at)
     {
-        if (actor >= cutscene->cutscene.actors.size() || at >= cutscene->cutscene.actors[actor].actions.size())
+        const auto &actors = cutscene->cutscene.actors;
+        if (actor > actors.size())
             return nullptr;
-        return &cutscene->cutscene.actors[actor].actions[at];
+        // The index after the last actor is the henchman's list (CutsceneHenchmanActions).
+        const auto &list = actor == actors.size() ? cutscene->cutscene.henchmanActions : actors[actor].actions;
+        if (at >= list.size())
+            return nullptr;
+        return &list[at];
     }
 
     int dl_cutscene_action_at(const dl_cutscene *cutscene, uint32_t actor, uint32_t at, dl_cutscene_action *out)

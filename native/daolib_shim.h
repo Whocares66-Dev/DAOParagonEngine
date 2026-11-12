@@ -905,6 +905,12 @@ extern "C"
     // CutsceneHenchmanTag (5050): the tag of the creature whose actor a stage camera's henchman
     // lookup follows ("" for none).
     const char *dl_cutscene_henchman_tag(const dl_cutscene *cutscene);
+    // CutsceneShadowRadius (5020, 30.0 where unwritten) and CutsceneEnableLevelFBEs (5013, true where unwritten).
+    float dl_cutscene_shadow_radius(const dl_cutscene *cutscene);
+    int dl_cutscene_enable_level_fbes(const dl_cutscene *cutscene);
+    // CutsceneHenchmanActions (5051): how many; each is read by the actor functions below (dl_cutscene_action_at, its
+    // curves, gads and parameters) with the actor index dl_cutscene_actor_count (the one past the last actor).
+    uint32_t dl_cutscene_henchman_action_count(const dl_cutscene *cutscene);
     // The player's LOD position (CutsceneLodCurves, CutsceneLodOriginPos, CutsceneLodOriginOri): the frame's place and
     // its turn (x, y, z, w), and the curves (x, y, z) by their base and vertices, as an action's curves are read.
     void dl_cutscene_lod_origin(const dl_cutscene *cutscene, float position[3], float orientation[4]);

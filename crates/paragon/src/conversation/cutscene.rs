@@ -161,6 +161,7 @@ impl Plugin for CutscenePlugin {
                 (
                     load,
                     follow_dialogue,
+                    drive_render_state,
                     prepare,
                     skip,
                     update,
@@ -297,6 +298,8 @@ pub struct Playing {
     /// The camera as of t: where, turned how (the game's frame), and its field of view in degrees
     /// as the cut gives it.
     pub(crate) camera: Option<(Vec3, Quat, f32)>,
+    /// The cut's load has been given to the renderer's state (its shadow range and level frame effects; [`drive_render_state`]).
+    render_loaded: bool,
     /// The AFBE actions live at t, their parameters sampled (0x007D4500): every one its own instance of its effect.
     frame_effects: Vec<crate::render::frame::CutEffect>,
     /// The line whose subtitle shows (a string reference).
@@ -1244,6 +1247,7 @@ impl Playing {
             henchman: None,
             henchmen: Henchmen::default(),
             camera: None,
+            render_loaded: false,
             frame_effects: Vec::new(),
             subtitle: None,
             incoming: Vec3::ZERO,
@@ -1943,29 +1947,23 @@ fn party_member_of(
     rules::party_member_of(&party, |m| world.0.get(m).map(|o| o.tag.clone()), tag, owner, index)
 }
 
-/// The head-tracking part of `CutscenePlayer::ApplyHenchmanActions` (0x007DF120, called from `BindObjectToActor` when
-/// the henchman's actor is first bound): in every actor, last action to first, a head-tracking action (type 0x1C, the
-/// compare at 0x007DF2A8) whose target id is [`HENCHMAN_TARGET`] (0x007DF2B1) is taken off the henchman's own
-/// list (0x007DF2BB, `VectorRemoveValue`) and, on every other actor, aimed at the henchman's id (`Actor+0x1C`).
-/// NOT PORTED: the removal of the henchman's animation actions after the first (0x007DF193) and the adding of the cut's own
-/// henchman template list (+0x230, read at 0x007E1910 from a field `daolib_sys::Cutscene` does not carry; DAOLib has no reader
-/// of it), which go together: one without the other would strip the henchman's animations and give none back.
-fn retarget_henchman_headtracking(cut: &mut Cutscene, henchman: usize) {
+/// `CutscenePlayer::ApplyHenchmanActions` (0x007DF120, called from `BindObjectToActor` at 0x007E31CF when the henchman's actor is first
+/// bound), whole, as core's [`rules::apply_henchman_actions`]: the henchman actor's animation actions after the first removed, the
+/// cut's own henchman list (CutsceneHenchmanActions, +0x230) added to it, and the head-tracking actions aimed at
+/// [`HENCHMAN_TARGET`] (0x007DF2B1) removed from the henchman's list and aimed at its id (`Actor+0x1C`) on every other actor.
+fn apply_henchman_actions(cut: &mut Cutscene, henchman: usize) {
     let id = i32::try_from(cut.actors[henchman].id).unwrap_or(-1);
-    for (a, actor) in cut.actors.iter_mut().enumerate() {
-        if a == henchman {
-            actor
-                .actions
-                .retain(|x| !(x.kind_type == HEADTRACKING && x.actor == HENCHMAN_TARGET));
-        } else {
-            for x in actor
-                .actions
-                .iter_mut()
-                .filter(|x| x.kind_type == HEADTRACKING && x.actor == HENCHMAN_TARGET)
-            {
-                x.actor = id;
-            }
-        }
+    let mut lists: Vec<Vec<CutsceneAction>> = cut.actors.iter_mut().map(|a| std::mem::take(&mut a.actions)).collect();
+    rules::apply_henchman_actions(
+        &mut lists,
+        henchman,
+        id,
+        &cut.henchman_actions,
+        |x| x.kind_type,
+        |x| &mut x.actor,
+    );
+    for (actor, list) in cut.actors.iter_mut().zip(lists) {
+        actor.actions = list;
     }
 }
 
@@ -2038,7 +2036,7 @@ fn bind(
             }
             commands.entity(entity).try_insert(Acting);
             if henchman_bound {
-                retarget_henchman_headtracking(&mut playing.cut, i);
+                apply_henchman_actions(&mut playing.cut, i);
             }
             continue;
         }
@@ -3531,6 +3529,36 @@ fn drive_camera(
     );
 }
 
+/// What a cut's load and teardown put in the renderer's globals. `CutscenePlayer::Load` (0x007E1910) keeps the shadow range override
+/// (0x00BF2094) for the player and, from `CutsceneShadowRadius` (field 5020, 0x139C), squares a range above 0 into it (0x007E21A0), and
+/// stores `CutsceneEnableLevelFBEs` (field 5013, 0x1395) in the area's frame effects' switch (0x007E214E); the cut player's teardown
+/// puts the override back and the switch to 1 (it has no reconciled reading, so these stores are given without an address). A cut replaced is torn down before the next one's load.
+/// `kept` holds the override the cut now loaded kept.
+fn drive_render_state(
+    mut cutscenes: ResMut<Cutscenes>,
+    mut reach: ResMut<crate::render::shadow::Reach>,
+    effects: Option<ResMut<crate::render::frame::FrameEffects>>,
+    mut kept: Local<Option<f32>>,
+) {
+    let mut effects = effects;
+    let new = cutscenes.playing.as_ref().is_some_and(|p| !p.render_loaded);
+    if (cutscenes.playing.is_none() || new)
+        && let Some(old) = kept.take()
+    {
+        reach.0.end_cut(old);
+        if let Some(effects) = effects.as_mut() {
+            effects.set_area_enabled(true);
+        }
+    }
+    if let Some(playing) = cutscenes.playing.as_mut().filter(|p| !p.render_loaded) {
+        playing.render_loaded = true;
+        *kept = Some(reach.0.begin_cut(playing.cut.shadow_radius));
+        if let Some(effects) = effects.as_mut() {
+            effects.set_area_enabled(playing.cut.enable_level_fbes);
+        }
+    }
+}
+
 /// The frame effects a cut or a conversation runs: a cut's AFBE actions while it plays, a line cut included; the dialogue's
 /// own da_dof on a conversation's line with no cut (put back in the effect manager only for such a line, 0x0068E6EB); none
 /// otherwise. Each change is at once: nothing eases (lib-agent-2's reading).
@@ -3579,13 +3607,71 @@ mod tests {
     }
     use daolib_sys::{CurveVertex, CutsceneCurve};
 
-    /// `CutscenePlayer::ApplyHenchmanActions` 0x007DF120: the target id [`HENCHMAN_TARGET`] is taken off the henchman actor's own
-    /// head-tracking and set to its id on every other actor's.
+    /// `CutscenePlayer::Load` (0x007E219C: the range squared into the override; 0x007E2117: the level frame effects' byte stored) and
+    /// and the teardown (the override back, the byte a 1) as a cut starts and ends.
     #[test]
-    fn apply_henchman_actions_retargets_head_tracking_aimed_at_the_henchman_id() {
+    fn a_cuts_load_and_teardown_set_the_shadow_range_and_the_level_effects() {
+        /// Fixture: a cut's CutsceneShadowRadius.
+        const RANGE: f32 = 12.0;
+        let mut app = App::new();
+        app.init_resource::<Cutscenes>()
+            .init_resource::<crate::render::shadow::Reach>()
+            .init_resource::<crate::render::frame::FrameEffects>()
+            .add_systems(Update, drive_render_state);
+        let cut = Cutscene {
+            shadow_radius: RANGE,
+            enable_level_fbes: false,
+            ..Default::default()
+        };
+        app.world_mut().resource_mut::<Cutscenes>().playing =
+            Some(Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None));
+        app.update();
+        let mut loaded = paragon_core::shadow_maps::ShadowReach::default();
+        loaded.begin_cut(RANGE);
+        assert_eq!(app.world().resource::<crate::render::shadow::Reach>().0, loaded);
+        assert!(
+            !app.world()
+                .resource::<crate::render::frame::FrameEffects>()
+                .area_enabled()
+        );
+        app.world_mut().resource_mut::<Cutscenes>().playing = None;
+        app.update();
+        assert_eq!(
+            app.world().resource::<crate::render::shadow::Reach>().0,
+            paragon_core::shadow_maps::ShadowReach::default()
+        );
+        assert!(
+            app.world()
+                .resource::<crate::render::frame::FrameEffects>()
+                .area_enabled()
+        );
+    }
+
+    /// `CutscenePlayer::ApplyHenchmanActions` 0x007DF120 on a cut's actors: the henchman's later animations go (0x007DF193), the
+    /// cut's own list is added (`Actor::AddAction`), and the head-tracking aimed at [`HENCHMAN_TARGET`] (0x007DF2B1) is dropped from
+    /// the henchman's list and aimed at its id on the others (0x007DF2BB).
+    #[test]
+    fn apply_henchman_actions_changes_the_henchman_and_the_head_tracking() {
+        /// Fixture: the henchman actor's id.
+        const HENCHMAN_ID: u32 = 5;
+        /// Fixture: another actor's id.
+        const BYSTANDER_ID: u32 = 6;
+        /// Fixture: a head-tracking target that is not the henchman target.
+        const OTHER_TARGET: i32 = 9;
+        /// Fixture: the start of the first animation.
+        const FIRST: f32 = 1.0;
+        /// Fixture: the start of the second animation.
+        const SECOND: f32 = 2.0;
+        /// Fixture: the start of the template's animation.
+        const TEMPLATE: f32 = 3.0;
         let look = |target: i32| CutsceneAction {
             kind_type: HEADTRACKING,
             actor: target,
+            ..Default::default()
+        };
+        let animation = |start: f32| CutsceneAction {
+            kind_type: ANIMATION,
+            start,
             ..Default::default()
         };
         let actor = |id: u32, actions: Vec<CutsceneAction>| CutsceneActor {
@@ -3595,16 +3681,32 @@ mod tests {
         };
         let mut cut = Cutscene {
             actors: vec![
-                actor(5, vec![look(HENCHMAN_TARGET), look(9)]),
-                actor(6, vec![look(HENCHMAN_TARGET), look(9)]),
+                actor(
+                    HENCHMAN_ID,
+                    vec![
+                        animation(FIRST),
+                        animation(SECOND),
+                        look(HENCHMAN_TARGET),
+                        look(OTHER_TARGET),
+                    ],
+                ),
+                actor(BYSTANDER_ID, vec![look(HENCHMAN_TARGET), look(OTHER_TARGET)]),
             ],
+            henchman_actions: vec![animation(TEMPLATE), look(HENCHMAN_TARGET)],
             ..Default::default()
         };
-        retarget_henchman_headtracking(&mut cut, 0);
-        assert_eq!(cut.actors[0].actions.iter().map(|x| x.actor).collect::<Vec<_>>(), [9]);
+        apply_henchman_actions(&mut cut, 0);
+        let own = &cut.actors[0].actions;
+        // The first animation stays, the second goes, the template's animation is added after them, and its head-tracking action aimed
+        // at the henchman target is removed with the other (the walk follows the adding).
+        assert_eq!(
+            own.iter().map(|x| (x.kind_type, x.start)).collect::<Vec<_>>(),
+            [(ANIMATION, FIRST), (HEADTRACKING, 0.0), (ANIMATION, TEMPLATE)]
+        );
+        assert_eq!(own[1].actor, OTHER_TARGET);
         assert_eq!(
             cut.actors[1].actions.iter().map(|x| x.actor).collect::<Vec<_>>(),
-            [5, 9]
+            [HENCHMAN_ID as i32, OTHER_TARGET]
         );
     }
 

@@ -127,3 +127,143 @@ impl ShadowMaps {
         self.detail
     }
 }
+
+/// The shadow range override global (`g_shadowRangeOverrideSq`, 0x00BF2094) as the exe's image has it before any cut: -1.0 (the dword
+/// 0xBF800000 there), so `ResetMatrices` (0x00452CD0, its `0.0 <` test) leaves the reaches alone.
+pub const RANGE_OVERRIDE_UNSET: f32 = -1.0;
+
+/// The far reach squared (`_s_farReachSquared`, 0x00BF20B4) as the exe's image has it: 900.0 (the dword 0x44610000 there), the square of
+/// the far reach [`CREATED_REACHES`] gives.
+pub const FAR_REACH_SQUARED_CREATED: f32 = CREATED_REACHES.1 * CREATED_REACHES.1;
+
+/// The two globals a cutscene's shadow range and the maps' far reach go through: the override (0x00BF2094) a cut's load sets and its
+/// teardown puts back, and the far reach squared (0x00BF20B4) `UpdateSplits` reads and `ResetMatrices` and `SetDetailLevel` write.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowReach {
+    range_override_squared: f32,
+    far_reach_squared: f32,
+}
+
+impl Default for ShadowReach {
+    fn default() -> Self {
+        Self {
+            range_override_squared: RANGE_OVERRIDE_UNSET,
+            far_reach_squared: FAR_REACH_SQUARED_CREATED,
+        }
+    }
+}
+
+impl ShadowReach {
+    /// Part of `CutscenePlayer::Load` (0x007E1910): the override as it stands is kept for the player (0x007E2151, stored to +0x24 at 0x007E215C,
+    /// returned here), and a file range (`CutsceneShadowRadius`, field 5020, 0x139C, read at 0x007E2184) above 0 (the compare at
+    /// 0x007E2193, jumping over the store at 0x007E219C when not) is squared into the override (0x007E219E, 0x007E21A0).
+    pub fn begin_cut(&mut self, file_range: f32) -> f32 {
+        let kept = self.range_override_squared;
+        if 0.0 < file_range {
+            self.range_override_squared = file_range * file_range;
+        }
+        kept
+    }
+
+    /// Part of the cut player's teardown: the override the player kept (+0x24) is stored back into the global (a store in the decompile;
+    /// the whole function has no reconciled reading, so no address is cited).
+    pub fn end_cut(&mut self, kept: f32) {
+        self.range_override_squared = kept;
+    }
+
+    /// `Renderer::ShadowMaps::ResetMatrices` (0x00452CB0), the far reach's part: an override above 0 (0x00452CE0, the compare at
+    /// 0x00452CEA) is stored as the far reach squared (0x00452D1A).
+    fn reset_matrices(&mut self) {
+        if 0.0 < self.range_override_squared {
+            self.far_reach_squared = self.range_override_squared;
+        }
+    }
+
+    /// Part of `Renderer::ShadowMaps::SetDetailLevel` (0x004556E0), for a level changed while the game runs: the level's far reach is stored
+    /// squared (0x00455792), then `ResetMatrices` (0x004556E0's call at its end).
+    pub fn set_detail_far(&mut self, far: f32) {
+        self.far_reach_squared = far * far;
+        self.reset_matrices();
+    }
+
+    /// One `ShadowMaps::Update` (0x00453900): `UpdateSplits` (0x00453740, the square root of the far reach squared at 0x00453761, held
+    /// to the near reach: a far no more than it is the near, the compare at its end) answers the far reach the frame's far map goes
+    /// to, then `ResetMatrices` (0x00453A45) takes the override into the far reach squared, so an override shows from the next frame.
+    pub fn update(&mut self, near: f32) -> f32 {
+        let far = self.far_reach_squared.sqrt();
+        self.reset_matrices();
+        if far <= near { near } else { far }
+    }
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::*;
+
+    /// Fixture: a cut's file range.
+    const RANGE: f32 = 12.0;
+    /// Fixture: how close two floats are taken to be equal.
+    const SLACK: f32 = 1e-4;
+    /// Fixture: a file range inside the near reach.
+    const INSIDE_NEAR: f32 = 5.0;
+    /// Fixture: the level a game's options are changed to.
+    const LEVEL: i32 = 2;
+
+    /// `CutscenePlayer::Load` 0x007E21A0 and the teardown's store of the kept override: the range is squared into the override, the old one kept, and
+    /// put back.
+    #[test]
+    fn a_cuts_range_is_squared_and_put_back() {
+        let mut reach = ShadowReach::default();
+        let kept = reach.begin_cut(RANGE);
+        assert_eq!(kept, RANGE_OVERRIDE_UNSET);
+        assert_eq!(reach.range_override_squared, RANGE * RANGE);
+        reach.end_cut(kept);
+        assert_eq!(reach, ShadowReach::default());
+    }
+
+    /// The compare at 0x007E2193: a range of 0 or less stores nothing, but the old override is still kept for the player.
+    #[test]
+    fn a_range_of_nothing_leaves_the_override() {
+        let mut reach = ShadowReach::default();
+        assert_eq!(reach.begin_cut(0.0), RANGE_OVERRIDE_UNSET);
+        assert_eq!(reach.range_override_squared, RANGE_OVERRIDE_UNSET);
+    }
+
+    /// 0x00453761 and 0x00452D1A: the frame's far is the square root of the far reach squared; the override joins it after the
+    /// splits, so shows the frame after; with none the created far stands.
+    #[test]
+    fn the_override_is_the_far_reach_from_the_next_frame() {
+        let near = CREATED_REACHES.0;
+        let mut reach = ShadowReach::default();
+        assert_eq!(reach.update(near), CREATED_REACHES.1);
+        reach.begin_cut(RANGE + near);
+        assert_eq!(
+            reach.update(near),
+            CREATED_REACHES.1,
+            "the first frame still has the old"
+        );
+        assert!((reach.update(near) - (RANGE + near)).abs() < SLACK);
+    }
+
+    /// The end of UpdateSplits: a far no more than the near is the near.
+    #[test]
+    fn a_far_inside_the_near_is_the_near() {
+        let near = CREATED_REACHES.0;
+        let mut reach = ShadowReach::default();
+        reach.begin_cut(INSIDE_NEAR);
+        reach.update(near);
+        assert_eq!(reach.update(near), near);
+    }
+
+    /// 0x004556E0's tail: a level's far is stored, and ResetMatrices lets an override stand over it.
+    #[test]
+    fn a_level_changed_in_play_gives_way_to_the_override() {
+        let near = CREATED_REACHES.0;
+        let mut reach = ShadowReach::default();
+        reach.set_detail_far(reaches_of_level(1).unwrap().1);
+        assert_eq!(reach.update(near), reaches_of_level(1).unwrap().1);
+        reach.begin_cut(RANGE + near);
+        reach.set_detail_far(reaches_of_level(LEVEL).unwrap().1);
+        assert!((reach.update(near) - (RANGE + near)).abs() < SLACK);
+    }
+}

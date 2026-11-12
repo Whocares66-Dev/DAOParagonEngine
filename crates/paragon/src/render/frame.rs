@@ -304,6 +304,9 @@ pub struct CutEffect {
     pub vectors: Vec<(String, usize, f32)>,
 }
 
+/// The area's list's place among the three lists, in the order they run (0x00456E70).
+const AREA_LIST: usize = 1;
+
 /// The game's frame effects: its three lists, the engine's values and the area's curve.
 #[derive(Resource)]
 pub struct FrameEffects {
@@ -316,6 +319,10 @@ pub struct FrameEffects {
     detail: i32,
     /// 0x00C1E8B5: the frame effects on, as the options say.
     on: bool,
+    /// The area's list's own switch (`FrameBufferEffects+0x10`, the byte `Draw` 0x00456C10 tests first at 0x00456C14, for the object
+    /// 0x00C1E8B0 points to: the area's, `SelectFrameBufferEffects` 0x0067E350). 1 from the constructor (0x0045730E), a cut's load
+    /// stores its CutsceneEnableLevelFBEs there and its teardown a 1 (0x007E2149).
+    area_enabled: bool,
     /// ApplicationTime (`g_graphics+0x40`): seconds from the start, held while paused.
     application_time: f64,
     pub(crate) near: f32,
@@ -335,6 +342,7 @@ impl Default for FrameEffects {
             last: Vec::new(),
             detail: 2,
             on: true,
+            area_enabled: true,
             application_time: 0.0,
             near: 0.15,
             book_state: 2,
@@ -698,6 +706,17 @@ impl FrameEffects {
         sort_by_layer(&mut self.last, |i| i.program.layer);
     }
 
+    /// Part of `CutscenePlayer::Load` (0x007E2117 to 0x007E214E) and the cut player's teardown: the byte put in the area's
+    /// list's switch.
+    pub fn set_area_enabled(&mut self, enabled: bool) {
+        self.area_enabled = enabled;
+    }
+
+    /// The area's list's switch now.
+    pub fn area_enabled(&self) -> bool {
+        self.area_enabled
+    }
+
     /// The area's list made anew (LoadFile 0x004582B0, ApplyAreaDataGrade 0x0067AFD0): the file's order, sorted once; the
     /// row's values over da_hsvmatrix's; then, once made current, its floats eased from the old list's (0x0067E392).
     fn set_area(&mut self, effects: &[FrameEffect], grade: Option<&AreaGrade>) {
@@ -865,7 +884,15 @@ impl FrameEffects {
             self.application_time += f64::from(real);
         }
         let (on, detail) = (self.on, self.detail);
-        for list in [&mut self.first, &mut self.area, &mut self.last] {
+        let area_enabled = self.area_enabled;
+        for (at, list) in [&mut self.first, &mut self.area, &mut self.last]
+            .into_iter()
+            .enumerate()
+        {
+            // `Draw` (0x00456C14) passes no event to a list whose switch is off, the frame's start included.
+            if at == AREA_LIST && !area_enabled {
+                continue;
+            }
             for instance in list.iter_mut().filter(|i| Self::runs(on, detail, i)) {
                 instance.time += real;
                 for float in &mut instance.floats {
@@ -926,10 +953,12 @@ impl FrameEffects {
             curve: self.curve.clone(),
             ..default()
         };
+        // The area's list is drawn only with its own switch on (`Draw` 0x00456C14).
+        let area: &[Instance] = if self.area_enabled { &self.area } else { &[] };
         for instance in self
             .first
             .iter()
-            .chain(&self.area)
+            .chain(area)
             .chain(&self.last)
             .filter(|i| Self::runs(self.on, self.detail, i))
         {
@@ -1404,6 +1433,34 @@ mod tests {
             order,
             ["da_copybackbuffer", "da_hsvmatrix", "da_dof"].map(|n| Surface::Target(n.into()))
         );
+    }
+
+    /// A cut's CutsceneEnableLevelFBEs off (`Load` 0x007E214E) leaves the area's list undrawn and its clocks still (`Draw` 0x00456C14);
+    /// the other two lists run on, and the teardown's 1 gives it back.
+    #[test]
+    fn the_area_list_has_its_own_switch() {
+        /// Fixture: the layers of the two effects, and a `minlod` any detail passes.
+        const AREA_LAYER: i32 = 20;
+        const MANAGER_LAYER: i32 = 1;
+        const ANY_DETAIL: i32 = 0;
+        let mut effects = FrameEffects::default();
+        effects.area.push(Instance::new(
+            named("da_hsvmatrix", AREA_LAYER, ANY_DETAIL, false),
+            Owner::Game,
+        ));
+        effects.first.push(Instance::new(
+            named("da_copybackbuffer", MANAGER_LAYER, ANY_DETAIL, false),
+            Owner::Game,
+        ));
+        effects.area[0].enabled = true;
+        effects.first[0].enabled = true;
+        effects.set_area_enabled(false);
+        effects.begin_frame(1.0, false);
+        assert_eq!((effects.area[0].time, effects.first[0].time), (0.0, 1.0));
+        assert!(!effects.area_enabled);
+        effects.set_area_enabled(true);
+        effects.begin_frame(1.0, false);
+        assert_eq!(effects.area[0].time, 1.0);
     }
 
     /// A cut's action lives while given, each its own instance, enabled by its actor.

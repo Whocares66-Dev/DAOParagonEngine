@@ -1,6 +1,10 @@
 //! Contracts of the cutscene player, through core's public API (the exe's address in each name).
 
-use paragon_core::cutscene::{Clock, actor_dependencies, bind_order, speak_line_starts, step_order};
+use paragon_core::cutscene::{
+    ActionKind, Clock, HENCHMAN_TARGET, actor_dependencies, apply_henchman_actions, bind_order, speak_line_starts,
+    step_order,
+};
+use paragon_core::shadow_maps::{CREATED_REACHES, ShadowReach};
 
 /// Fixture: a frame's seconds fed to the clock.
 const FRAME: f32 = 0.5;
@@ -266,4 +270,144 @@ fn apply_look_at_pitch_lifts_the_camera_and_tilts_it_toward_the_place() {
     };
     let (position, _) = apply_look_at_pitch([0.0, 0.0, 2.0], Quat::IDENTITY, &tall);
     assert!((position[2] - 4.0).abs() < 1e-5, "{position:?}");
+}
+
+/// Fixture: an action of the henchman tests, its type byte, its head-tracking target and a tag to tell it from the others.
+#[derive(Clone, Debug, PartialEq)]
+struct Act {
+    kind: u8,
+    target: i32,
+    tag: char,
+}
+
+/// Fixture: the type of an action that is neither an animation nor head-tracking.
+const OTHER_KIND: u8 = 23;
+/// Fixture: the henchman actor's id.
+const HENCHMAN_ID: i32 = 77;
+/// Fixture: a head-tracking target of any id but 0xEE6B2800.
+const OTHER_TARGET: i32 = 9;
+/// Fixture: the literal `ApplyHenchmanActions` compares a head-tracking target with.
+const COMPARED_LITERAL: u32 = 0xEE6B_2800;
+/// Fixture: the index of the henchman actor in the lists, and of another actor.
+const HENCHMAN: usize = 0;
+const BYSTANDER: usize = 1;
+/// Fixture: how close two floats are taken to be equal.
+const SLACK: f32 = 1e-4;
+
+fn act(kind: ActionKind, tag: char) -> Act {
+    Act {
+        kind: kind as u8,
+        target: 0,
+        tag,
+    }
+}
+
+fn look(target: i32, tag: char) -> Act {
+    Act {
+        kind: ActionKind::Headtracking as u8,
+        target,
+        tag,
+    }
+}
+
+fn apply(actors: &mut [Vec<Act>], henchman: usize, template: &[Act]) {
+    apply_henchman_actions(actors, henchman, HENCHMAN_ID, template, |a| a.kind, |a| &mut a.target);
+}
+
+/// CutscenePlayer::ApplyHenchmanActions 0x007DF120, the first loop: the henchman's animations from the last down to index 1 are
+/// removed (0x007DF193), the action at 0 is never examined (0x007DF1AC), and an action of another type stays.
+#[test]
+fn apply_henchman_actions_removes_later_animations_and_keeps_the_first() {
+    let other = Act {
+        kind: OTHER_KIND,
+        target: 0,
+        tag: 'b',
+    };
+    let mut actors = vec![
+        vec![
+            act(ActionKind::PlayAnimation, 'a'),
+            other.clone(),
+            act(ActionKind::PlayAnimation, 'c'),
+        ],
+        vec![act(ActionKind::PlayAnimation, 'd'), act(ActionKind::PlayAnimation, 'e')],
+    ];
+    let bystander = actors[BYSTANDER].clone();
+    apply(&mut actors, HENCHMAN, &[]);
+    assert_eq!(actors[HENCHMAN], [act(ActionKind::PlayAnimation, 'a'), other]);
+    assert_eq!(actors[BYSTANDER], bystander, "no other actor's animations are touched");
+    let mut alone = vec![vec![act(ActionKind::PlayAnimation, 'a')]];
+    apply(&mut alone, HENCHMAN, &[]);
+    assert_eq!(
+        alone[HENCHMAN],
+        [act(ActionKind::PlayAnimation, 'a')],
+        "0x007DF155: a list of one is skipped"
+    );
+}
+
+/// 0x007DF1BC: each of the template's actions is added to the henchman, after the actions kept.
+#[test]
+fn apply_henchman_actions_adds_the_template_after_the_kept_actions() {
+    let mut actors = vec![vec![act(ActionKind::PlayAnimation, 'a')], vec![]];
+    apply(
+        &mut actors,
+        HENCHMAN,
+        &[act(ActionKind::PlayAnimation, 'h'), act(ActionKind::SpeakLine, 'i')],
+    );
+    assert_eq!(
+        actors[HENCHMAN].iter().map(|a| a.tag).collect::<Vec<_>>(),
+        ['a', 'h', 'i'],
+        "the template's animation is added after the strip, so it stays"
+    );
+    assert!(actors[BYSTANDER].is_empty());
+}
+
+/// 0x007DF2A8, 0x007DF2B1, 0x007DF2BB: a head-tracking action aimed at 0xEE6B2800 is removed from the henchman and aimed at its id on
+/// every other actor; other targets and other types stay; the template's own head-tracking action aimed at it is removed too (the
+/// walk follows the adding).
+#[test]
+fn apply_henchman_actions_retargets_the_henchman_target_to_the_henchman() {
+    let mut other_kind = look(HENCHMAN_TARGET, 'd');
+    other_kind.kind = OTHER_KIND;
+    let mut actors = vec![
+        vec![look(HENCHMAN_TARGET, 'a'), look(OTHER_TARGET, 'b')],
+        vec![look(HENCHMAN_TARGET, 'c'), other_kind.clone(), look(OTHER_TARGET, 'e')],
+    ];
+    apply(&mut actors, HENCHMAN, &[look(HENCHMAN_TARGET, 'f')]);
+    assert_eq!(actors[HENCHMAN], [look(OTHER_TARGET, 'b')]);
+    assert_eq!(
+        actors[BYSTANDER],
+        [look(HENCHMAN_ID, 'c'), other_kind, look(OTHER_TARGET, 'e')]
+    );
+    assert_eq!(
+        HENCHMAN_TARGET as u32, COMPARED_LITERAL,
+        "the literal compared at 0x007DF2B1"
+    );
+}
+
+/// 0x007DF12E: no henchman actor, nothing is done.
+#[test]
+fn apply_henchman_actions_does_nothing_without_a_henchman_actor() {
+    let mut actors = vec![vec![look(HENCHMAN_TARGET, 'a')]];
+    apply(&mut actors, BYSTANDER, &[look(OTHER_TARGET, 'b')]);
+    assert_eq!(actors, [vec![look(HENCHMAN_TARGET, 'a')]]);
+}
+
+/// Fixture: a shadow range of a cut.
+const RANGE: f32 = 12.0;
+
+/// CutscenePlayer::Load 0x007E219C and ShadowMaps::ResetMatrices 0x00452D1A: the cut's range squared becomes the far reach squared, and
+/// the old override is kept for the teardown, which leaves the far reach alone.
+#[test]
+fn cutscene_player_load_squares_the_shadow_range_into_the_far_reach() {
+    let near = CREATED_REACHES.0;
+    let mut reach = ShadowReach::default();
+    let kept = reach.begin_cut(RANGE + near);
+    reach.update(near);
+    assert!((reach.update(near) - (RANGE + near)).abs() < SLACK);
+    // The teardown puts back the override only: the far reach squared stays what the range made it (nothing in
+    // ResetMatrices writes it back), until a level change stores another.
+    reach.end_cut(kept);
+    assert!((reach.update(near) - (RANGE + near)).abs() < SLACK);
+    reach.set_detail_far(CREATED_REACHES.1);
+    assert_eq!(reach.update(near), CREATED_REACHES.1);
 }
