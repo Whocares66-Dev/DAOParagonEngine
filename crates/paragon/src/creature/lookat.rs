@@ -570,6 +570,16 @@ pub(crate) fn look_at(
         // as its flags and the `Dot4` limit (CALL at 0x007D093D) say, to `SetEyePlacement` (CALL at 0x007D09A7). Any other is
         // placed from the model each update (`LookAt::Update` 0x006CAD80, CALL from `UpdateLookAt` at 0x0069EB16: its
         // `GetObjectEyePlacement` at 0x006CAE8E and the `Multiply` at 0x006CAECC).
+        let reset = cutscenes
+            .as_mut()
+            .and_then(|c| c.bypass_change_detection().playing.as_mut())
+            .filter(|_| look.bound && acting)
+            .is_some_and(|p| p.take_reset_to_neutral(entity)); // the crossing's reset, 0x007D8692 and 0x007D86A0
+        if reset {
+            let look = &mut *look;
+            look.aim.reset_to_neutral(&mut look.parts); // ResetToNeutral CALL 0x006CAB90 at 0x007D8692
+            look.aim.clear_eye_offset_rotation(); // ClearEyeOffsetRotation CALL 0x006CA130 at 0x007D86A0
+        }
         let realign = cutscenes
             .as_mut()
             .and_then(|c| c.bypass_change_detection().playing.as_mut())

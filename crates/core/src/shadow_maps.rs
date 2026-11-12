@@ -165,8 +165,8 @@ impl ShadowReach {
         kept
     }
 
-    /// Part of the cut player's teardown: the override the player kept (+0x24) is stored back into the global (a store in the decompile;
-    /// the whole function has no reconciled reading, so no address is cited).
+    /// Part of the cut player's teardown (`CutscenePlayer::Teardown` 0x007E10A0): the override the player kept (+0x24) is stored back
+    /// into the global (`FSTP float ptr [0x00bf2094]` at 0x007E17D1).
     pub fn end_cut(&mut self, kept: f32) {
         self.range_override_squared = kept;
     }

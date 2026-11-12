@@ -243,6 +243,7 @@ pub mod ffi {
         pub ambient_anim: i32,
         pub crust_parent: i32,
         pub transition_delay: f32,
+        pub previous_pose: i32,
     }
 
     #[repr(C)]
@@ -843,6 +844,7 @@ pub mod ffi {
         pub fn dl_cutscene_henchman_tag(cutscene: *const Cutscene) -> *const c_char;
         pub fn dl_cutscene_shadow_radius(cutscene: *const Cutscene) -> f32;
         pub fn dl_cutscene_enable_level_fbes(cutscene: *const Cutscene) -> i32;
+        pub fn dl_cutscene_light_occlusion(cutscene: *const Cutscene) -> i32;
         pub fn dl_cutscene_henchman_action_count(cutscene: *const Cutscene) -> u32;
         pub fn dl_cutscene_actor_at(cutscene: *const Cutscene, at: u32, out: *mut CutsceneActor) -> i32;
         pub fn dl_cutscene_action_at(cutscene: *const Cutscene, actor: u32, at: u32, out: *mut CutsceneAction) -> i32;
@@ -4181,6 +4183,9 @@ pub struct Cutscene {
     /// CutsceneEnableLevelFBEs (5013): the area's own frame-buffer effects stay on while the cut plays; true where
     /// unwritten.
     pub enable_level_fbes: bool,
+    /// CutsceneLightOcclusion (5021): the sun's shade under figures (the light manager's subset switch) while the cut
+    /// plays; false where unwritten.
+    pub light_occlusion: bool,
     /// CutsceneHenchmanActions (5051): actions added to the henchman's actor, read as an actor's are.
     pub henchman_actions: Vec<CutsceneAction>,
     /// The player's LOD position by time (CutsceneLodCurves: x, y and z in the origin's frame; none, or not three, for a
@@ -4228,6 +4233,9 @@ pub struct CutsceneActor {
     /// CutsceneActorTransitionDelay (5218, 0 where unwritten): the follower pose's start (`EC::Cutscene::Actor::Actor` stores it
     /// at +0x4D8, 0x007E02F7).
     pub transition_delay: f32,
+    /// CutsceneActorPreviousPose (5219, -1 where unwritten): the pose the creature stood in before the cut
+    /// (`EC::Cutscene::Actor::Actor` stores it at +0x458, 0x007E032A); None for -1.
+    pub previous_pose: Option<i32>,
     pub actions: Vec<CutsceneAction>,
 }
 
@@ -4466,6 +4474,7 @@ impl Cutscene {
                     ambient_anim: f.ambient_anim,
                     crust_parent: (f.crust_parent != -1).then_some(f.crust_parent),
                     transition_delay: f.transition_delay,
+                    previous_pose: (f.previous_pose != -1).then_some(f.previous_pose),
                     actions,
                 })
             })
@@ -4490,6 +4499,7 @@ impl Cutscene {
             henchman_tag: text(unsafe { ffi::dl_cutscene_henchman_tag(raw) }),
             shadow_radius: unsafe { ffi::dl_cutscene_shadow_radius(raw) },
             enable_level_fbes: unsafe { ffi::dl_cutscene_enable_level_fbes(raw) } != 0,
+            light_occlusion: unsafe { ffi::dl_cutscene_light_occlusion(raw) } != 0,
             // The shim keeps the list as the actor one past the last.
             henchman_actions: (0..unsafe { ffi::dl_cutscene_henchman_action_count(raw) })
                 .filter_map(|n| cutscene_action(raw, unsafe { ffi::dl_cutscene_actor_count(raw) }, n))

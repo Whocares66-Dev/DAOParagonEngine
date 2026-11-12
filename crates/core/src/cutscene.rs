@@ -504,6 +504,30 @@ pub fn realign_cos_limit() -> f32 {
 /// applied the look since the step began (+0x162). The counter +0x164 and the player byte +0x11E that gates it are not kept:
 /// +0x11E is written by the player's two constructors (0x007E26E0, 0x007E2A70) as 0 and by nothing else, so the counter's branch
 /// (0x007D088B, 0x007D0899) never realigns, and the counter is read only there.
+/// What the crossing of category 20 knows of an actor (`UpdateBetweenCategories` 0x007D8610).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CrossingActor {
+    /// It has a look-at (`GetLookAt` 0x007CF730 not null, 0x007D865E).
+    pub has_look_at: bool,
+    /// It has a head-tracking action (`HasHeadtrackingAction` 0x007D09C0).
+    pub has_headtracking: bool,
+    /// A `RealignCont` head tracking is live at the time (`HasRealignContAt` 0x007D0A50).
+    pub realign_cont_at: bool,
+    /// Its pose (+0x454, `CutsceneActorPose`); None for -1.
+    pub pose: Option<i32>,
+    /// The pose its creature stood in before the cut (+0x458, `CutsceneActorPreviousPose`); None for -1.
+    pub previous_pose: Option<i32>,
+}
+
+/// What the crossing asks of the actor's look-at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Crossed {
+    /// `ResetToNeutral` then `ClearEyeOffsetRotation` (0x007D8692, 0x007D86A0).
+    pub reset_to_neutral: bool,
+    /// `RealignOrientation` follows (0x007D871F).
+    pub realign: bool,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Realign {
     pub offset: bool,
@@ -527,21 +551,37 @@ impl Realign {
     }
 
     /// The look-at part of `UpdateBetweenCategories` (0x007D8610) in the crossing of category 20, for an actor that has a look-at
-    /// (`GetLookAt` null ends it, 0x007D865E) and a head-tracking action (`HasHeadtrackingAction` 0x007D09C0, the call at 0x007D86B9):
-    /// at a time under 1e-4 (0x007D86D0) with a look-at the offset and the realign are set (the stores at 0x007D86E3, 0x007D86E9),
-    /// and with the player seeking (state 5, 0x007D86F6) the test is skipped (0x007D86F8); a `RealignCont` action live at the time
-    /// (`HasRealignContAt` 0x007D0A50, 0x007D8707) sets the offset (0x007D8710). Answers whether `RealignOrientation` follows (the call at
-    /// 0x007D871F is made for any head-tracking actor with a look-at).
-    pub fn crossing(
-        &mut self,
-        time: f32,
-        seeking: bool,
-        has_look_at: bool,
-        has_headtracking: bool,
-        realign_cont_at: bool,
-    ) -> bool {
-        if !(has_look_at && has_headtracking) {
-            return false;
+    /// (`GetLookAt` null ends it, 0x007D865E). First the neutral reset: an actor with no pose (+0x454 -1, 0x007D8667) whose creature
+    /// stood in one before the cut (+0x458, `CutsceneActorPreviousPose`, not -1, 0x007D8671) at a time under 1e-4 (0x007D867C) has
+    /// its look-at reset to neutral and its eye offset cleared (`ResetToNeutral` CALL 0x006CAB90 at 0x007D8692, `ClearEyeOffsetRotation`
+    /// CALL 0x006CA130 at 0x007D86A0) and the offset, the skip and the realign set (0x007D86A5, 0x007D86AB, 0x007D86B1). Then, for a
+    /// head-tracking action (`HasHeadtrackingAction` 0x007D09C0, the call at 0x007D86B9): at a time under 1e-4 (0x007D86D0) the offset
+    /// and the realign are set (the stores at 0x007D86E3, 0x007D86E9), and with the player seeking (state 5, 0x007D86F6) the test is
+    /// skipped (0x007D86F8); a `RealignCont` action live at the time (`HasRealignContAt` 0x007D0A50, 0x007D8707) sets the offset
+    /// (0x007D8710). Answers whether the look-at is reset and whether `RealignOrientation` follows (the call at 0x007D871F is made for
+    /// any head-tracking actor with a look-at).
+    pub fn crossing(&mut self, time: f32, seeking: bool, actor: CrossingActor) -> Crossed {
+        let CrossingActor {
+            has_look_at,
+            has_headtracking,
+            realign_cont_at,
+            pose,
+            previous_pose,
+        } = actor;
+        if !has_look_at {
+            return Crossed::default();
+        }
+        let reset_to_neutral = pose.is_none() && previous_pose.is_some() && f64::from(time) < SEEK_NEAR;
+        if reset_to_neutral {
+            self.offset = true;
+            self.skip_test = true;
+            self.start = true;
+        }
+        if !has_headtracking {
+            return Crossed {
+                reset_to_neutral,
+                realign: false,
+            };
         }
         if f64::from(time) < SEEK_NEAR {
             self.offset = true;
@@ -553,7 +593,10 @@ impl Realign {
         if realign_cont_at {
             self.offset = true;
         }
-        true
+        Crossed {
+            reset_to_neutral,
+            realign: true,
+        }
     }
 
     /// `ActionHeadtracking::Update` (0x007D0D00) on its first update with RealignStart (+0x30, the action's field 5628): the three
@@ -1306,22 +1349,64 @@ mod tests {
     /// `UpdateBetweenCategories` (0x007D8610), the crossing of category 20 for a head tracking: the start sets the offset and the
     /// realign (0x007D86E3, 0x007D86E9), a seek also skips the test (0x007D86F8), a `RealignCont` action sets the offset at any
     /// time (0x007D8710), and an actor with no look-at or no head tracking does nothing; `Advance` clears the three first.
+    /// `UpdateBetweenCategories` (0x007D8610), the neutral reset (0x007D8664 to 0x007D86B1): an actor with a look-at, no pose and a
+    /// previous pose, at the cut's start, has its look-at reset and the three flags set, head tracking or not; a pose of its own, no
+    /// previous pose or a later time leave it.
+    #[test]
+    fn update_between_categories_0x007d8610_resets_to_neutral_from_a_previous_pose() {
+        /// Fixture: a pose row.
+        const POSE: i32 = 3;
+        let posed = |pose, previous_pose| CrossingActor {
+            has_look_at: true,
+            pose,
+            previous_pose,
+            ..Default::default()
+        };
+        let mut r = Realign::default();
+        let crossed = r.crossing(0.0, false, posed(None, Some(POSE)));
+        assert!(crossed.reset_to_neutral && !crossed.realign);
+        assert!(r.offset && r.skip_test && r.start);
+        for (pose, previous, time) in [
+            (Some(POSE), Some(POSE), 0.0),
+            (None, None, 0.0),
+            (None, Some(POSE), FIXTURE_LATER),
+        ] {
+            let mut r = Realign::default();
+            assert!(!r.crossing(time, false, posed(pose, previous)).reset_to_neutral);
+            assert_eq!(r, Realign::default());
+        }
+        let no_look_at = CrossingActor {
+            has_look_at: false,
+            ..posed(None, Some(POSE))
+        };
+        assert!(!Realign::default().crossing(0.0, false, no_look_at).reset_to_neutral);
+    }
+
     #[test]
     fn update_between_categories_0x007d8610_head_tracking_flags() {
+        let actor = |has_look_at, has_headtracking, realign_cont_at| CrossingActor {
+            has_look_at,
+            has_headtracking,
+            realign_cont_at,
+            ..Default::default()
+        };
         let mut r = Realign::default();
-        assert!(!r.crossing(0.0, false, false, true, true), "no look-at");
-        assert!(!r.crossing(0.0, false, true, false, true), "no head tracking");
+        assert!(!r.crossing(0.0, false, actor(false, true, true)).realign, "no look-at");
+        assert!(
+            !r.crossing(0.0, false, actor(true, false, true)).realign,
+            "no head tracking"
+        );
         assert_eq!(r, Realign::default());
-        assert!(r.crossing(0.0, false, true, true, false));
+        assert!(r.crossing(0.0, false, actor(true, true, false)).realign);
         assert!(r.offset && r.start && !r.skip_test);
         r.advance();
         assert!(!r.offset && !r.start);
-        assert!(r.crossing(0.0, true, true, true, false));
+        assert!(r.crossing(0.0, true, actor(true, true, false)).realign);
         assert!(r.skip_test);
         r.advance();
-        assert!(r.crossing(FIXTURE_LATER, false, true, true, false));
+        assert!(r.crossing(FIXTURE_LATER, false, actor(true, true, false)).realign);
         assert!(!r.offset && !r.start, "past the start nothing is set");
-        assert!(r.crossing(FIXTURE_LATER, false, true, true, true));
+        assert!(r.crossing(FIXTURE_LATER, false, actor(true, true, true)).realign);
         assert!(r.offset && !r.start, "RealignCont sets the offset alone");
         r.advance();
         r.update();

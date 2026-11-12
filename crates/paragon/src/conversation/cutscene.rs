@@ -481,6 +481,9 @@ struct Acted {
     /// `RealignOrientation` (0x007D0850) ran at a step and its placement of the look-at is due: the look-at's own system makes it
     /// (`take_realign`), as the model's eye placement is its to read.
     realign_due: bool,
+    /// The crossing reset its look-at to neutral (`ResetToNeutral` 0x006CAB90 and `ClearEyeOffsetRotation` 0x006CA130, called at
+    /// 0x007D8692 and 0x007D86A0): the look-at's own system makes it (`take_reset_to_neutral`).
+    reset_to_neutral_due: bool,
     /// The actions updated since the cut began (`Action` +0x14 cleared by `Advance`, 0x007DA4A5): a head tracking's first update is
     /// the first of these it is not in.
     updated: std::collections::HashSet<usize>,
@@ -775,26 +778,30 @@ fn update_between_categories(
             acted.pose_length = pose.length;
         }
         cross_twenty(ctx, acted);
-        // The look-at's part of the crossing (0x007D865E to 0x007D871F): for an actor with a look-at (a creature or a figure) and a
-        // head tracking, the flags at the cut's start and by `RealignCont`, then `RealignOrientation`, whose placement is due.
-        // The neutral reset for an actor whose pose field +0x458 is set with +0x454 clear (0x007D866F to 0x007D86B7) is NOT PORTED:
-        // +0x458 is the actor's field 5212, which DAOLib's `CutsceneActor` does not carry.
-        let actions = &ctx.cut.actors[a].actions;
+        // The look-at's part of the crossing (0x007D865E to 0x007D871F): for an actor with a look-at (a creature or a figure), the
+        // neutral reset from a previous pose (0x007D866F to 0x007D86B7), then for a head tracking the flags at the cut's start and by `RealignCont`, then
+        // `RealignOrientation`, whose placement is due.
+        let actor = &ctx.cut.actors[a];
+        let actions = &actor.actions;
         let kinds: Vec<u8> = actions.iter().map(|x| x.kind_type).collect();
         let tracks: Vec<(bool, f32, f32)> = actions
             .iter()
             .filter(|x| x.kind_type == HEADTRACKING)
             .map(|x| (x.realign_continue, x.start, x.stop))
             .collect();
-        if acted.realign.crossing(
+        let crossed = acted.realign.crossing(
             t,
             ctx.seeking,
-            acted.entity.is_some(),
-            rules::has_headtracking_action(&kinds),
-            rules::has_realign_cont_at(&tracks, t),
-        ) {
-            acted.realign_due = true;
-        }
+            rules::CrossingActor {
+                has_look_at: acted.entity.is_some(),
+                has_headtracking: rules::has_headtracking_action(&kinds),
+                realign_cont_at: rules::has_realign_cont_at(&tracks, t),
+                pose: actor.pose,
+                previous_pose: actor.previous_pose,
+            },
+        );
+        acted.reset_to_neutral_due |= crossed.reset_to_neutral;
+        acted.realign_due |= crossed.realign;
     }
     if offset {
         cross_fifty(ctx, a, t, positions, acted, player);
@@ -1460,6 +1467,14 @@ impl Playing {
                 Some((entity, track, target))
             })
             .collect()
+    }
+
+    /// Whether the crossing reset the look-at of the entity an actor binds to neutral since it was last asked (0x007D8692, 0x007D86A0).
+    pub fn take_reset_to_neutral(&mut self, entity: Entity) -> bool {
+        self.actors
+            .iter_mut()
+            .find(|a| a.entity == Some(entity))
+            .is_some_and(|a| std::mem::take(&mut a.reset_to_neutral_due))
     }
 
     /// What `RealignOrientation` (0x007D0850) asks of the look-at of the entity that is a head-tracking actor's (an actor with a
@@ -3608,7 +3623,7 @@ fn drive_camera(
 /// What a cut's load and teardown put in the renderer's globals. `CutscenePlayer::Load` (0x007E1910) keeps the shadow range override
 /// (0x00BF2094) for the player and, from `CutsceneShadowRadius` (field 5020, 0x139C), squares a range above 0 into it (0x007E21A0), and
 /// stores `CutsceneEnableLevelFBEs` (field 5013, 0x1395) in the area's frame effects' switch (0x007E214E); the cut player's teardown
-/// puts the override back and the switch to 1 (it has no reconciled reading, so these stores are given without an address). A cut replaced is torn down before the next one's load.
+/// (`CutscenePlayer::Teardown` 0x007E10A0) puts the override back (0x007E17D1) and the switch to 1 (0x007E17C4). A cut replaced is torn down before the next one's load.
 /// `kept` holds the override the cut now loaded kept.
 fn drive_render_state(
     mut cutscenes: ResMut<Cutscenes>,
@@ -3626,8 +3641,10 @@ fn drive_render_state(
         if let Some(effects) = effects.as_mut() {
             effects.set_area_enabled(true);
         }
-        // The teardown's light layout change (`CutscenePlayer::Teardown`, CALL 0x00461F60 at 0x007E1759).
-        layout.0.mark_layout_changed();
+        // The teardown sets the light-subset switch back on (0x007E1752) and changes the light layout (`CutscenePlayer::Teardown`,
+        // CALL 0x00461F60 at 0x007E1759).
+        layout.light_occlusion = true;
+        layout.stamp.mark_layout_changed();
     }
     if let Some(playing) = cutscenes.playing.as_mut().filter(|p| !p.render_loaded) {
         playing.render_loaded = true;
@@ -3635,8 +3652,11 @@ fn drive_render_state(
         if let Some(effects) = effects.as_mut() {
             effects.set_area_enabled(playing.cut.enable_level_fbes);
         }
-        // The cut's start of play changes the light layout (`CutscenePlayer::Update`, CALL 0x00461F60 at 0x007E429C).
-        layout.0.mark_layout_changed();
+        // The cut's start of play sets the light-subset switch to its CutsceneLightOcclusion (0x007E4294, the player's +0x28 from
+        // field 5021, `CutscenePlayer::Load` 0x007E21DC) and changes the light layout (`CutscenePlayer::Update`, CALL 0x00461F60 at
+        // 0x007E429C).
+        layout.light_occlusion = playing.cut.light_occlusion;
+        layout.stamp.mark_layout_changed();
     }
 }
 
@@ -3700,7 +3720,12 @@ mod tests {
             .init_resource::<crate::render::frame::FrameEffects>()
             .init_resource::<crate::render::figure_light::LightLayout>()
             .add_systems(Update, drive_render_state);
-        let layout = |app: &App| app.world().resource::<crate::render::figure_light::LightLayout>().0;
+        let layout = |app: &App| app.world().resource::<crate::render::figure_light::LightLayout>().stamp;
+        let occlusion = |app: &App| {
+            app.world()
+                .resource::<crate::render::figure_light::LightLayout>()
+                .light_occlusion
+        };
         let mut stamp = paragon_core::light_group::LayoutStamp::default();
         let cut = Cutscene {
             shadow_radius: RANGE,
@@ -3712,6 +3737,10 @@ mod tests {
         app.update();
         stamp.mark_layout_changed();
         assert_eq!(layout(&app), stamp, "the cut's start of play changes the light layout");
+        assert!(
+            !occlusion(&app),
+            "the cut's CutsceneLightOcclusion, false here, turns the subset switch off (0x007E4294)"
+        );
         let mut loaded = paragon_core::shadow_maps::ShadowReach::default();
         loaded.begin_cut(RANGE);
         assert_eq!(app.world().resource::<crate::render::shadow::Reach>().0, loaded);
@@ -3724,6 +3753,7 @@ mod tests {
         app.update();
         stamp.mark_layout_changed();
         assert_eq!(layout(&app), stamp, "the teardown changes it again");
+        assert!(occlusion(&app), "the teardown turns the switch back on (0x007E1752)");
         assert_eq!(
             app.world().resource::<crate::render::shadow::Reach>().0,
             paragon_core::shadow_maps::ShadowReach::default()

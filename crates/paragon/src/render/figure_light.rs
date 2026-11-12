@@ -214,9 +214,24 @@ impl Default for FigureLit {
 #[derive(Component)]
 pub struct SunShare(f32, paragon_core::light_group::SeenLayout);
 
-/// The light manager's layout stamp (+0xD4), raised by the cutscene player (core's `LayoutStamp`).
-#[derive(Resource, Default)]
-pub struct LightLayout(pub paragon_core::light_group::LayoutStamp);
+/// The light manager's layout stamp (+0xD4), raised by the cutscene player (core's `LayoutStamp`), and its light-subset switch
+/// (+0x121): `LightSubsetOf` (0x004622C0) gives a figure the walk grid's light subset, the sun's shade under it, only while it is
+/// on (`CMP byte ptr [ECX + 0x121], 0x0` at 0x004622C0). On from the manager's constructor (0x00464D88, EBX 1); a cut's start sets
+/// it to the cut's `CutsceneLightOcclusion` (0x007E4294) and its teardown back on (0x007E1752).
+#[derive(Resource)]
+pub struct LightLayout {
+    pub stamp: paragon_core::light_group::LayoutStamp,
+    pub light_occlusion: bool,
+}
+
+impl Default for LightLayout {
+    fn default() -> Self {
+        Self {
+            stamp: Default::default(),
+            light_occlusion: true,
+        }
+    }
+}
 
 /// What a figure is lit by in its place: its room and the share of the sun its cell gives it.
 #[derive(Clone, Copy)]
@@ -253,7 +268,7 @@ fn light_figures(
     flickers: Query<&LampFlicker>,
     layout: Res<LightLayout>,
 ) {
-    let stamp = layout.0;
+    let stamp = layout.stamp;
     let (Some(lights), Ok(root)) = (lights, roots.single()) else {
         return;
     };
@@ -286,6 +301,7 @@ fn light_figures(
                 _ => g.room_at(at.to_array()),
             });
             let shaded = lights.sun_occluded_char
+                && layout.light_occlusion // LightSubsetOf 0x004622C0
                 && grid
                     .as_ref()
                     .and_then(|g| g.0.light_subset(at.truncate()))

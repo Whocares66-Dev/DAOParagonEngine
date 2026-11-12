@@ -908,6 +908,8 @@ extern "C"
     // CutsceneShadowRadius (5020, 30.0 where unwritten) and CutsceneEnableLevelFBEs (5013, true where unwritten).
     float dl_cutscene_shadow_radius(const dl_cutscene *cutscene);
     int dl_cutscene_enable_level_fbes(const dl_cutscene *cutscene);
+    // CutsceneLightOcclusion (5021, false where unwritten): the sun's shade under figures while the cut plays.
+    int dl_cutscene_light_occlusion(const dl_cutscene *cutscene);
     // CutsceneHenchmanActions (5051): how many; each is read by the actor functions below (dl_cutscene_action_at, its
     // curves, gads and parameters) with the actor index dl_cutscene_actor_count (the one past the last actor).
     uint32_t dl_cutscene_henchman_action_count(const dl_cutscene *cutscene);
@@ -942,6 +944,7 @@ extern "C"
         int32_t ambient_anim;  // CutsceneActorAmbientAnim (5225): -1 for none
         int32_t crust_parent;  // CutsceneActionApplycrustTargetID (5640): the actor it is a crust of; -1 for none
         float transition_delay; // CutsceneActorTransitionDelay (5218): the follower pose's start (+0x4D8, 0x007E02F7); 0 unwritten
+        int32_t previous_pose;  // CutsceneActorPreviousPose (5219): the pose before the cut (+0x458); -1 for none
     } dl_cutscene_actor;
     int dl_cutscene_actor_at(const dl_cutscene *cutscene, uint32_t at, dl_cutscene_actor *out);
 

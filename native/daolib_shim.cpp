@@ -5186,6 +5186,11 @@ extern "C"
         return cutscene->cutscene.enableLevelFbes ? 1 : 0;
     }
 
+    int dl_cutscene_light_occlusion(const dl_cutscene *cutscene)
+    {
+        return cutscene->cutscene.lightOcclusion ? 1 : 0;
+    }
+
     uint32_t dl_cutscene_henchman_action_count(const dl_cutscene *cutscene)
     {
         return static_cast<uint32_t>(cutscene->cutscene.henchmanActions.size());
@@ -5217,6 +5222,7 @@ extern "C"
         out->ambient_anim = a.ambientAnim;
         out->crust_parent = a.crustParent;
         out->transition_delay = a.transitionDelay;
+        out->previous_pose = a.previousPose;
         return 1;
     }
 
