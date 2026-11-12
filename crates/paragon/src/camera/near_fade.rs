@@ -38,7 +38,7 @@ impl NearFade {
     /// `CameraRig::IsFadedObject` (0x006C37A0): whether the rig holds the object in its fade list (`this + 0xA8`, a map from
     /// object id; an entry leaves it when its alpha is back at 1, as `fade_near` removes it). The cursor's pick passes over
     /// such an object (`GameModeExplore::PickUnderCursor` 0x0070EAA0, the call at 0x0070EBF4).
-    pub fn is_faded(&self, entity: Entity) -> bool {
+    pub fn is_faded_object(&self, entity: Entity) -> bool {
         self.alphas.contains_key(&entity)
     }
 }
@@ -170,11 +170,11 @@ mod geometry_tests {
     fn an_object_is_faded_while_the_rig_holds_it() {
         let mut near = NearFade::default();
         let creature = Entity::from_raw_u32(7).unwrap();
-        assert!(!near.is_faded(creature));
+        assert!(!near.is_faded_object(creature));
         near.alphas.insert(creature, (1.0, NEAR_ALPHA));
-        assert!(near.is_faded(creature));
+        assert!(near.is_faded_object(creature));
         near.alphas.remove(&creature);
-        assert!(!near.is_faded(creature));
+        assert!(!near.is_faded_object(creature));
     }
     use crate::creature::body_shapes::BODY_MASK;
 

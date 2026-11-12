@@ -528,8 +528,8 @@ pub type Creatures<'w, 's> = Query<
 
 impl PickScene<'_, '_> {
     /// `CameraRig::IsFadedObject` (0x006C37A0): the camera is fading the creature (no rig, none faded).
-    fn is_faded(&self, creature: Entity) -> bool {
-        self.near_fade.as_ref().is_some_and(|n| n.is_faded(creature))
+    fn is_faded_object(&self, creature: Entity) -> bool {
+        self.near_fade.as_ref().is_some_and(|n| n.is_faded_object(creature))
     }
 
     /// A creature's body capsules in the world's space (creature/body_shapes.rs `BodyShapes`), none until its figure has them.
@@ -724,7 +724,7 @@ fn cursor_pick_traced(
             w,
             |c| body_size(install, c),
             |e| scene.body_capsules(e),
-            |e| scene.is_faded(e),
+            |e| scene.is_faded_object(e),
             ray,
             controlled,
             creatures.iter(),
