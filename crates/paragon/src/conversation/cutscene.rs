@@ -462,6 +462,9 @@ struct Acted {
     /// out.
     clips: HashMap<usize, Clip>,
     pose: Option<Clip>,
+    /// The pose clip's length as the actor holds it (+0x4D0): 0 until `UpdateFollowerAniHack` (0x007D6140) sets it from the clip,
+    /// at the actor's first crossing of category 20 (`UpdateBetweenCategories` 0x007D8610, 0x007D863B).
+    pose_length: f32,
     prepared: bool,
     /// Whether its clips were added to a graph (and the actor marked `CutPrepared`).
     on_graph: bool,
@@ -608,7 +611,7 @@ fn snap_to_walkmesh(place: Vec3, trace: impl Fn([f32; 3], f32) -> Option<f32>) -
 /// every action's start and stop in (before, t], ascending, once each, and t where none is within 1e-4 below it. The cut's first
 /// step has no time before it. Each follower pose's end is among them (`Actor::CollectStepTimes` 0x007D8B00 adds +0x4D8 + +0x4D0
 /// at 0x007D8D0B, once per action the actor has, so only an actor with one): the actor's transition delay (the pose's start, read by the constructor 0x007DFC60) plus its pose clip's
-/// length, `acted` being the actors as played, in the cut's order.
+/// length once the actor's update has set it (`Acted::pose_length`), `acted` being the actors as played, in the cut's order.
 fn step_times(cut: &Cutscene, acted: &[Acted], seeking: bool, before: f32, t: f32) -> Vec<f32> {
     let intervals = cut.actors.iter().flat_map(|a| &a.actions).map(|x| (x.start, x.stop));
     // In the seek's state (5) each action that wants substeps adds the 1/30 s grid (0x007D8D8D); only a head tracking does
@@ -626,7 +629,7 @@ fn step_times(cut: &Cutscene, acted: &[Acted], seeking: bool, before: f32, t: f3
         Vec::new()
     };
     let pose_ends = cut.actors.iter().zip(acted).filter_map(|(actor, acted)| {
-        let length = acted.pose.map_or(0.0, |pose| pose.length);
+        let length = acted.pose_length;
         let end = rules::follower_pose_end(actor.pose.is_some(), length, actor.transition_delay);
         end.filter(|_| !actor.actions.is_empty())
     });
@@ -743,6 +746,12 @@ fn update_between_categories(
 ) {
     let (gads, offset) = rules::crossings(from, to);
     if gads {
+        // `UpdateFollowerAniHack` (0x007D6140, 0x007D8610 at 0x007D863B): with a pose clip and no length yet it takes the clip's.
+        if acted.pose_length == 0.0
+            && let Some(pose) = acted.pose
+        {
+            acted.pose_length = pose.length;
+        }
         cross_twenty(ctx, acted);
     }
     if offset {
@@ -4071,6 +4080,7 @@ mod tests {
                 length: POSE_LENGTH,
                 overlay: false,
             }),
+            pose_length: POSE_LENGTH,
             ..Default::default()
         }];
         let actor = |transition_delay: f32| CutsceneActor {
@@ -4097,6 +4107,38 @@ mod tests {
             step_times(&cut(NO_DELAY), &acted, false, f32::NEG_INFINITY, STEP_END),
             [ACTION_START, ACTION_STOP, POSE_LENGTH, STEP_END]
         );
+    }
+
+    /// `Actor::UpdateFollowerAniHack` (0x007D6140, from `UpdateBetweenCategories` 0x007D8610 at 0x007D863B): the pose's length is 0
+    /// until the actor's first update, so its end is no step time before it and start + length after.
+    #[test]
+    fn update_follower_ani_hack_0x007d6140_sets_the_pose_length_the_step_times_use() {
+        let actor = CutsceneActor {
+            pose: Some(1),
+            transition_delay: POSE_START,
+            actions: vec![CutsceneAction {
+                start: ACTION_START,
+                stop: ACTION_STOP,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let cut = Cutscene {
+            run_time: CUT_RUN_TIME,
+            actors: vec![actor],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.actors[0].pose = Some(Clip {
+            node: AnimationNodeIndex::default(),
+            length: POSE_LENGTH,
+            overlay: false,
+        });
+        let before = step_times(&playing.cut, &playing.actors, false, f32::NEG_INFINITY, STEP_END);
+        assert_eq!(before, [ACTION_START, ACTION_STOP, STEP_END]);
+        playing.run_to(ACTION_STOP);
+        let after = step_times(&playing.cut, &playing.actors, false, f32::NEG_INFINITY, STEP_END);
+        assert_eq!(after, [ACTION_START, ACTION_STOP, POSE_START + POSE_LENGTH, STEP_END]);
     }
 
     /// `CutscenePlayer::Update` (0x007E3D30, state 0 at 0x007E3DDF, `MoveCrustActorsToEnd` 0x007D80A0): an actor that is a
