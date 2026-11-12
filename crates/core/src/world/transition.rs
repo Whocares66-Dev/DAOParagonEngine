@@ -206,6 +206,7 @@ mod tests {
     /// a tag is cut to 0x40 units (0x005FF5BF).
     /// Fixture: the ids the test's waypoints carry.
     const FIRST: i32 = 1;
+    /// Fixture: the second waypoint registered.
     const SECOND: i32 = 2;
     /// Fixture: tag units past the index's cut.
     const PAST_CUT: usize = 10;

@@ -277,10 +277,13 @@ mod tests {
     /// area's own fog; none clears the flag and the area's fog shows again.
     /// Fixture: the area's fog intensity and cap.
     const AREA_INTENSITY: f32 = 0.5;
+    /// Fixture: the area fog's cap.
     const AREA_CAP: f32 = 0.25;
     /// Fixture: the override record's intensity, cap and zenith.
     const RECORD_INTENSITY: f32 = 2.0;
+    /// Fixture: the record's cap.
     const RECORD_CAP: f32 = 0.75;
+    /// Fixture: the record's zenith in degrees.
     const RECORD_ZENITH: f32 = 30.0;
 
     #[test]
