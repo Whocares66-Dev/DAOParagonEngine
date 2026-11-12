@@ -2437,7 +2437,7 @@ fn coarse_astar(
     to: (u32, u8),
     edges: impl Fn((u32, u8)) -> Vec<(u32, u8)>,
     step: impl Fn((u32, u8), (u32, u8)) -> f32,
-    guess: impl Fn((u32, u8)) -> f32,
+    estimate: impl Fn((u32, u8)) -> f32,
     budget: Option<f32>,
 ) -> Option<Vec<(u32, u8)>> {
     // The call's stopwatch (0x00A53440): out of time, the level has no route (5).
@@ -2450,7 +2450,7 @@ fn coarse_astar(
     keys.insert(from, 0);
     let mut open = EngineHeap::with_keys(0);
     open.push(HeapItem {
-        f: guess(from),
+        f: estimate(from),
         g: 0.0,
         key: 0,
     });
@@ -2482,7 +2482,7 @@ fn coarse_astar(
                 let item = HeapItem {
                     // 0x00A53394: the weight is the double 1.2 (0xAFEBC0) and the sum is made in the x87's precision,
                     // rounded to the float once as it is stored.
-                    f: (f64::from(g_next) + ESTIMATE_WEIGHT * f64::from(guess(next))) as f32,
+                    f: (f64::from(g_next) + ESTIMATE_WEIGHT * f64::from(estimate(next))) as f32,
                     g: g_next,
                     key,
                 };
@@ -3457,24 +3457,24 @@ pub(crate) mod tests {
         assert!(g.direct(a, b, class0));
         let before = g.step_cost((4, 4), false, class0, true, (9, 9));
         g.set_kind(4, 4, 6);
-        let (at, facing) = (Vec2::new(2.0, 2.0), Vec2::Y);
-        g.count_trap(7, Some(&patch), at, facing);
-        assert_eq!(g.placeable_counter(4, 4), 1);
+        let (at, facing) = (TRAP_AT, Vec2::Y);
+        g.count_trap(TRAP, Some(&patch), at, facing);
+        assert_eq!(g.placeable_counter(TRAP_CELL.0, TRAP_CELL.1), 1);
         assert_eq!(g.kind(4, 4), 6);
         // Detected twice is counted once (0x0074FBDC: the flag unchanged).
-        g.count_trap(7, Some(&patch), at, facing);
-        assert_eq!(g.placeable_counter(4, 4), 1);
+        g.count_trap(TRAP, Some(&patch), at, facing);
+        assert_eq!(g.placeable_counter(TRAP_CELL.0, TRAP_CELL.1), 1);
         g.set_kind(4, 4, 0);
         assert!(!g.direct(a, b, class0));
         assert_eq!(g.step_cost((4, 4), false, class0, true, (9, 9)), before + 2.0);
-        g.uncount_trap(7, Some(&patch), at, facing);
-        assert_eq!(g.placeable_counter(4, 4), 0);
+        g.uncount_trap(TRAP, Some(&patch), at, facing);
+        assert_eq!(g.placeable_counter(TRAP_CELL.0, TRAP_CELL.1), 0);
         assert!(g.direct(a, b, class0));
         // Undetected twice is taken off once.
-        g.add_counter(4, 4);
-        g.uncount_trap(7, Some(&patch), at, facing);
-        assert_eq!(g.placeable_counter(4, 4), 1);
-        g.remove_counter(4, 4);
+        g.add_counter(TRAP_CELL.0, TRAP_CELL.1);
+        g.uncount_trap(TRAP, Some(&patch), at, facing);
+        assert_eq!(g.placeable_counter(TRAP_CELL.0, TRAP_CELL.1), 1);
+        g.remove_counter(TRAP_CELL.0, TRAP_CELL.1);
         // The cap of 3, and the floor.
         for _ in 0..5 {
             g.add_counter(4, 4);
@@ -3486,29 +3486,46 @@ pub(crate) mod tests {
         assert_eq!(g.placeable_counter(4, 4), 0);
     }
 
+    /// Fixture: a trap placeable's id.
+    const TRAP: u32 = 7;
+    /// Fixture: a second trap's id.
+    const OTHER_TRAP: u32 = 8;
+    /// Fixture: a trap whose state has no patch.
+    const PATCHLESS_TRAP: u32 = 9;
+    /// Fixture: where a trap stands, over [`TRAP_CELL`] of the ten by ten grid of half-metre cells.
+    const TRAP_AT: Vec2 = Vec2::new(2.0, 2.0);
+    /// Fixture: the grid cell (row, column) a one-cell patch at [`TRAP_AT`] covers.
+    const TRAP_CELL: (i32, i32) = (4, 4);
+    /// Fixture: a place away from [`TRAP_AT`], over another cell.
+    const AWAY: Vec2 = Vec2::new(7.0, 7.0);
+    /// Fixture: the test grid's bytes.
+    const TRAP_GRID_CELLS: usize = 100;
+    /// Fixture: the test grid's row length.
+    const TRAP_GRID_COLUMNS: i32 = 10;
+
     /// `UnstampTrapPatch` (0x0074E640) takes the count off where the placeable is now (0x0074E65C), not where it was
     /// counted, and unconditionally (0x0074E664): a sprung trap undetected takes a second count off a shared cell.
     #[test]
     fn unstamp_trap_patch_lifts_at_the_current_place_and_unconditionally() {
-        let mut g = make(vec![0u8; 100], 10);
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
         let patch = one_cell_patch();
-        let (here, there) = (Vec2::new(2.0, 2.0), Vec2::new(7.0, 7.0));
-        g.count_trap(7, Some(&patch), here, Vec2::Y);
-        g.uncount_trap(7, Some(&patch), there, Vec2::Y);
-        assert_eq!(g.placeable_counter(4, 4), 1, "the counted cell keeps its count");
+        let (r, c) = TRAP_CELL;
+        g.count_trap(TRAP, Some(&patch), TRAP_AT, Vec2::Y);
+        g.uncount_trap(TRAP, Some(&patch), AWAY, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 1, "the counted cell keeps its count");
         // Counted, sprung, then undetected: two removals; another trap's count on the cell goes with the second.
-        g.count_trap(8, Some(&patch), here, Vec2::Y);
-        assert_eq!(g.placeable_counter(4, 4), 2);
-        g.spring_trap(Some(&patch), here, Vec2::Y);
-        assert_eq!(g.placeable_counter(4, 4), 1);
-        assert!(g.trap_detected(8), "a spring leaves the flag");
-        g.uncount_trap(8, Some(&patch), here, Vec2::Y);
-        assert_eq!(g.placeable_counter(4, 4), 0);
+        g.count_trap(OTHER_TRAP, Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 2);
+        g.spring_trap(Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 1);
+        assert!(g.trap_detected(OTHER_TRAP), "a spring leaves the flag");
+        g.uncount_trap(OTHER_TRAP, Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 0);
         // A state with no patch: the flag is applied, nothing counted or lifted (0x0074E64D).
-        g.count_trap(9, None, here, Vec2::Y);
-        assert!(g.trap_detected(9));
-        g.uncount_trap(9, None, here, Vec2::Y);
-        assert!(!g.trap_detected(9));
+        g.count_trap(PATCHLESS_TRAP, None, TRAP_AT, Vec2::Y);
+        assert!(g.trap_detected(PATCHLESS_TRAP));
+        g.uncount_trap(PATCHLESS_TRAP, None, TRAP_AT, Vec2::Y);
+        assert!(!g.trap_detected(PATCHLESS_TRAP));
     }
 
     #[test]

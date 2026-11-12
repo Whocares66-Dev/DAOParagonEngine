@@ -747,7 +747,7 @@ fn appearance_set_gore_0x00747c40_clamps_a_creatures_gore() {
 fn creature_set_location_0x006b6bc0_spawns_on_the_first_entry() {
     use paragon_core::Value::Object as O;
     use paragon_core::script_commands::{GET_LOCATION, SET_LOCATION};
-    /// script.ldf's EVENT_TYPE_SPAWN.
+    /// Fixture: script.ldf's EVENT_TYPE_SPAWN, the type the world queues for the first entry.
     const SPAWN: i32 = 3;
     let (mut w, area) = common::world();
     let elsewhere = w.add(paragon_core::ObjectType::Area, "b", "b", w.module(), [0.0; 3]);

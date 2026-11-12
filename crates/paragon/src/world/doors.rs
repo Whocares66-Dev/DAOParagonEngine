@@ -612,7 +612,7 @@ mod tests {
             .unwrap()
             .appearance = CORPSE;
         set(&mut app, "trap_detected", 1);
-        assert!(grid(&app).trap_count(id).is_some());
+        assert!(grid(&app).trap_detected(id));
     }
 
     /// Issue #80: Ishal's first floor with every placeable stamped as at the area's load. The doors on the way (ambush_door_02 at
