@@ -1782,11 +1782,14 @@ mod tests {
         assert_eq!(game.pan, [0.0, 3.0]);
     }
 
+    /// Fixture: a previous-target position to be forgotten.
+    const FIXTURE_TARGET_WAS: [f32; 2] = [5.0, 5.0];
+
     /// `SyncZoomToScene` 0x0076FD70 #2 (0x0076FD9F): the sync leaves no previous-target position to measure a move against.
     #[test]
     fn sync_zoom_to_scene_forgets_the_previous_target_position() {
         let mut game = tactical_camera();
-        game.target_was = Some([5.0, 5.0]);
+        game.target_was = Some(FIXTURE_TARGET_WAS);
         game.snap_zoom();
         assert_eq!(game.target_was, None);
     }

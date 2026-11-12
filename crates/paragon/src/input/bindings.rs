@@ -520,7 +520,7 @@ pub fn register(keys: Res<ActionKeys>, mut registered: ResMut<Registered>) {
     }
 }
 
-/// What a modifier change queues for the keys and buttons held: every release under the old modifiers, then every press under the
+/// What a modifier change queues for the keys and buttons held (`PollKeyboard` 0x0087FCF0 calls EmitKeyReleases at 0x0087FEBA, then EmitKeyPresses at 0x0087FEC3): every release under the old modifiers, then every press under the
 /// new (`EmitKeyReleases` 0x0087F210 over the scancodes, its push at 0x0087F242, then `EmitKeyPresses` 0x0087F2A0, which
 /// `PollKeyboard` 0x0087FCF0 calls back to back), not each one's release followed by its press. The order is the messages'.
 /// The exe does it per modifier event in the buffer, against the key state the earlier events left; the frame's input gives no
@@ -770,10 +770,13 @@ mod tests {
         assert_eq!(inputs.axis_pair(NumberedInput::ControlCameraYaw), (0, 0));
     }
 
+    /// Fixture: two scancodes held (A and B on the keyboard).
+    const FIXTURE_HELD_SCANCODES: [u16; 2] = [0x1E, 0x30];
+
     /// `EmitKeyReleases` 0x0087F210 #1 (0x0087F242): the releases of all held keys are queued before any press.
     #[test]
     fn emit_key_releases_queues_every_release_before_any_press() {
-        let held = [InputWord::key(0x1E), InputWord::key(0x30)];
+        let held = FIXTURE_HELD_SCANCODES.map(InputWord::key);
         let events = modifier_change_events(&held, Modifiers::NONE, Modifiers::SHIFT);
         let order: Vec<_> = events.iter().map(|e| (e.trigger, e.word)).collect();
         assert_eq!(
