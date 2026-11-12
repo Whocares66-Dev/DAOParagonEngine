@@ -646,14 +646,10 @@ pub(crate) fn look_at(
         // an owner whose model is above level of detail 2 (`Lod::IsModelLevelAtMost2OrNull` 0x007C4970) in automatic mode with a
         // target has the target cleared and is applied for 9999 s, to neutral (0x006CADE8), else nothing is done.
         let mut dt = dt;
-        let step = update_look_at(
-            // CALL 0x006BD575 (RefreshIsInParty)
-            look.aim.is_updating(), // CALL 0x006BD575
-            dead,
-            far,
-            look.aim.mode == Mode::Automatic && look.aim.is_aimed(),
-            look.aim.mode == Mode::Returning,
-        );
+        let updating = look.aim.is_updating(); // CALL 0x006BD575
+        let aimed = look.aim.mode == Mode::Automatic && look.aim.is_aimed();
+        let returning = look.aim.mode == Mode::Returning;
+        let step = update_look_at(updating, dead, far, aimed, returning); // CALL 0x006BD575 (RefreshIsInParty)
         let target: Option<[f32; 3]> = if step == LookStep::Hold {
             hold = true;
             None

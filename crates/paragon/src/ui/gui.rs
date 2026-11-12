@@ -1488,15 +1488,12 @@ fn refresh_tree(
             race_name: race_names
                 .entry(o.state.get("race").copied().unwrap_or(0))
                 .or_insert_with_key(|race| {
-                    race_name(
-                        // CALL 0x006A7D74 (CCCreature::SetRacialType)
-                        install
-                            .0
-                            .worksheet_cell(RACES_TABLE, *race, "Name")
-                            .ok()
-                            .and_then(|c| c.number()),
-                        |strref| talks.string(strref),
-                    )
+                    let name = install
+                        .0
+                        .worksheet_cell(RACES_TABLE, *race, "Name")
+                        .ok()
+                        .and_then(|c| c.number());
+                    race_name(name, |strref| talks.string(strref)) // CALL 0x006A7D74 (CCCreature::SetRacialType)
                 })
                 .clone(),
             gender: o.state.get("gender").copied().unwrap_or(1),
