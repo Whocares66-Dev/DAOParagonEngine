@@ -5075,6 +5075,12 @@ mod tests {
     /// the sounds, the clock jumped; past the last marker the cut ends instead.
     #[test]
     fn a_skip_to_a_marker_stops_the_voice_and_sounds() {
+        /// Fixture: the skip marker's start.
+        const SEEK_MARKER: f32 = 5.0;
+        /// Fixture: the cut's run time.
+        const SEEK_RUN_TIME: f32 = 10.0;
+        /// Fixture: the seconds of one update.
+        const SEEK_FRAME: f32 = 0.1;
         use crate::audio::{Hush, VoiceSlot};
         let mut app = App::new();
         app.add_message::<crate::input::KeyMessage>()
@@ -5087,11 +5093,11 @@ mod tests {
             .add_systems(Update, skip);
         let marker = CutsceneAction {
             kind_type: SKIP_MARKER,
-            start: 5.0,
+            start: SEEK_MARKER,
             ..Default::default()
         };
         let cut = Cutscene {
-            run_time: 10.0,
+            run_time: SEEK_RUN_TIME,
             actors: vec![CutsceneActor {
                 actions: vec![marker],
                 ..Default::default()
@@ -5116,13 +5122,17 @@ mod tests {
         };
         app.world_mut().resource_mut::<Cutscenes>().skip = true;
         app.update();
-        let cuts = app.world().resource::<Cutscenes>();
+        // The skip only sets the clock's target (SeekToNextSkipMarker 0x007CF2E0); the stops are the update that goes there
+        // (0x007E4306): not the first, which steps by none (0x007E43CC).
+        assert_eq!(stops(&mut app), (vec![], 0));
+        let mut cuts = app.world_mut().resource_mut::<Cutscenes>();
+        let playing = cuts.playing.as_mut().unwrap();
+        assert!(!playing.step(SEEK_FRAME));
         assert!(
-            cuts.playing
-                .as_ref()
-                .is_some_and(|p| p.clock.t >= 5.0 && !p.clock.ended)
+            playing.step(SEEK_FRAME),
+            "the second update goes to the marker and resets"
         );
-        assert_eq!(stops(&mut app), (vec![VoiceSlot::Cutscene], 1));
+        assert!(playing.clock.t >= SEEK_MARKER && !playing.clock.ended);
         // No marker left: the cut ends, its sounds stopped.
         app.world_mut().resource_mut::<Cutscenes>().skip = true;
         app.update();
