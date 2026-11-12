@@ -229,15 +229,19 @@ impl Smoother {
         if d1 < SETBACK_MIN {
             return (0, false);
         }
-        let p1 = a2 + (b - a2) * ((d1 - SETBACK) / d1);
+        // Both setback points keep b's height: the exe copies b into each and writes only x and y (0x00A4CC4E, 0x00A4CCB1).
+        let p1 = a2.truncate() + (b - a2).truncate() * ((d1 - SETBACK) / d1);
+        let p1 = p1.extend(b.z);
         let d2 = euclid(b, c2);
         if d2 < SETBACK_MIN {
             return (0, false);
         }
-        let p2 = c2 + (b - c2) * ((d2 - SETBACK) / d2);
+        // From b toward c2, so 0.5 short of c2 (0x00A4CCB1: b + (c2 - b) * ((d2 - 0.5) / d2)).
+        let p2 = (b.truncate() + (c2 - b).truncate() * ((d2 - SETBACK) / d2)).extend(b.z);
         self.points[cur as usize] = p1;
         self.points.insert(cur as usize + 1, p2);
-        (1, true)
+        // Only the added count is set (0x00A4CD6E); the changed flag stays 0 as 0x00A4C9A4 zeroed it.
+        (1, false)
     }
 
     /// 0x00A4D030 and 0x00A4D110: the corner pass over the window near the follower, and the window's bookkeeping.
@@ -558,7 +562,7 @@ mod tests {
     }
 
     #[test]
-    fn a_corner_whose_cut_is_blocked_is_rounded_half_a_metre_from_the_corner() {
+    fn a_corner_whose_cut_is_blocked_is_rounded_by_setback_points_that_keep_the_corners_height() {
         // One kind 8 cell on the cut from (4, 1) to (7, 4), at x 5.5 to 6 and y 2.5 to 3.
         let mut g = open(40);
         g.set_kind(5, 11, 8);
@@ -571,11 +575,18 @@ mod tests {
             true,
         );
         s.points = pts(&[(1.0, 1.0), (7.0, 1.0), (7.0, 7.0)]);
+        /// Fixture: the corner's height, which both setback points keep (0x00A4CC4E, 0x00A4CCB1).
+        const CORNER_HEIGHT: f32 = 0.75;
+        s.points[1].z = CORNER_HEIGHT;
         assert!(!s.walks(&g, Vec3::new(4.0, 1.0, 0.0), Vec3::new(7.0, 4.0, 0.0)));
-        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (1, true));
+        // Only the added count is set (0x00A4CD6E): the changed flag stays 0.
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (1, false));
         assert_eq!(s.points.len(), 4);
+        // The first 0.5 m short of the corner on the way from the previous midpoint (4, 1), the second on the way from the
+        // corner toward the next midpoint (7, 4), 0.5 m short of it (0x00A4CCB1).
         assert!(euclid(s.points[1], Vec3::new(6.5, 1.0, 0.0)) < 1e-3, "{:?}", s.points);
-        assert!(euclid(s.points[2], Vec3::new(7.0, 1.5, 0.0)) < 1e-3, "{:?}", s.points);
+        assert!(euclid(s.points[2], Vec3::new(7.0, 3.5, 0.0)) < 1e-3, "{:?}", s.points);
+        assert_eq!((s.points[1].z, s.points[2].z), (CORNER_HEIGHT, CORNER_HEIGHT));
     }
 
     #[test]
