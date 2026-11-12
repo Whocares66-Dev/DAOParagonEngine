@@ -91,6 +91,10 @@ pub fn begin(
     perceives: bool,
     host: &dyn CreatureHost,
 ) -> Option<Frame> {
+    // The hold byte (app+0x100) returns the whole function before the trees are rebuilt (`JNZ` 0x0064B027).
+    if world.world_held() {
+        return None;
+    }
     let view = |w: &World, a: u32, b: u32| host.views(w, a, b);
     let perception = if perceives {
         crate::combat::perception::begin_perception(world, &view)

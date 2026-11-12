@@ -2086,10 +2086,14 @@ impl World {
         // `GameModeLoadingState::Begin` (0x006C50B0) sets the state's active byte, which `IsFinished` (0x006C51E0) answers by, and
         // clears its fields, the interruptible byte (+0xC4) among them; the host's loads are none of the new game's, whose
         // `NewSave` phase sets it ([`LoadPhase::NewSave`]).
-        self.interface.loading = crate::interface::mode_effects::LoadingFlags {
-            active: true,
-            ..Default::default()
-        };
+        // `Begin` returns at once, changing nothing, where the active byte is already set (0x006C50B9), so a second begin
+        // during a load keeps its fields.
+        if !self.interface.loading.active {
+            self.interface.loading = crate::interface::mode_effects::LoadingFlags {
+                active: true,
+                ..Default::default()
+            };
+        }
         // The host's load is made at once, whatever the mode, and what waited on a cut goes with it; the engine's request for
         // 9 would wait for a cut's end on the stack like any other (`Self::switch_mode`), which no host load here does.
         self.interface.mode_requests.clear();
@@ -3666,4 +3670,25 @@ pub fn set_object_active(world: &mut World, id: u32, active: bool) -> bool {
         world.pictures.activity.push((id, active));
     }
     changed
+}
+
+#[cfg(test)]
+mod id_pool_tests {
+    use super::*;
+
+    /// Fixture: the saved last ids of the three pools, each in its own range (0x004D5CD0 keeps one only within it).
+    const FIXTURE_CURSORS: [u32; 3] = [9_000, 0x4000_0100, 0x8000_0200];
+
+    /// `WorldDatabase::ReadFromSave` (0x004D5D00) puts each saved pool back into the pool its number picks, 0, 1 or 2
+    /// (0x004D5D88, 0x004D5D91, 0x004D5DA0), so the ids made after a load go on from all three cursors.
+    #[test]
+    fn world_database_read_from_save_loads_all_three_pools() {
+        let mut w = World::default();
+        for (pool, cursor) in FIXTURE_CURSORS.into_iter().enumerate() {
+            w.load_id_pool(pool as u32, cursor);
+        }
+        assert_eq!(w.id_cursors(), FIXTURE_CURSORS);
+        w.load_id_pool(3, 5);
+        assert_eq!(w.id_cursors(), FIXTURE_CURSORS, "another pool number is ignored");
+    }
 }

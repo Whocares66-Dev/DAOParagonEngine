@@ -556,6 +556,32 @@ fn set_location_0x00696f90_applies_the_creatures_and_its_items_effects_again_in_
     assert!(!w.get(item).unwrap().effects[0].visual_stopped);
 }
 
+/// `CCObject::SetLocation` (0x00696F90) puts the object back at the end of its team's list (`CCArea::AddObjectToTeam`, CALL
+/// 0x0069703B) for a team other than -1, in the area it is in as well as another.
+#[test]
+fn set_location_0x00696f90_joins_the_team_again_at_the_back() {
+    /// Fixture: a team id.
+    const TEAM: i32 = 7;
+    let mut w = World::default();
+    let first = creature(&mut w);
+    let here = w.get(first).unwrap().area;
+    let second = w.add(ObjectType::Creature, "d", "d", here, [0.0; 3]);
+    let loner = w.add(ObjectType::Creature, "e", "e", here, [0.0; 3]);
+    for (id, seq) in [(first, 1), (second, 2)] {
+        let o = w.get_mut(id).unwrap();
+        o.state.insert("team", TEAM);
+        o.state.insert("team_seq", seq);
+    }
+    w.get_mut(loner).unwrap().state.insert("team", -1);
+    Functions::new(&mut w).set_location(first, here, [1.0, 1.0, 0.0], None);
+    assert!(w.get(first).unwrap().state["team_seq"] > w.get(second).unwrap().state["team_seq"]);
+    Functions::new(&mut w).set_location(loner, here, [1.0, 1.0, 0.0], None);
+    assert!(
+        !w.get(loner).unwrap().state.contains_key("team_seq"),
+        "team -1 is no team"
+    );
+}
+
 /// The orientation as a vector (locations.md): a default location's is empty (invalid at the origin, a facing of -90), a
 /// set one is normalized with its z kept, SetLocationFacing drops the z.
 #[test]

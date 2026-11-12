@@ -1276,6 +1276,9 @@ void PutArea(WriteCtx &ctx, sv::Area &a, const dl_sv_area &v)
     // one takes the model's, which is made at that size from the same rectangle.
     if (v.explored_size && (a.map.bits.empty() || v.explored_size == a.map.bits.size()))
         Assign(a.map.bits, v.explored, v.explored_size);
+    // AreaMinImportance (16020) is the area's +0x23C, which CCArea::WriteToSave writes (0x00684092).
+    if (v.has_min_creature_importance)
+        a.minCreatureImportance = v.min_creature_importance;
 }
 
 // The journal's quests of one list, from the views: each the file's quest of that resref (in any list) or a new one.

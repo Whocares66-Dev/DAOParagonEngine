@@ -521,7 +521,7 @@ impl Nearest {
 /// `FCOMPP` at 0x0067CD7C and the `JP` at 0x0067CD83 take the right half for x above the element alone, so an equal one is
 /// gone left of), so a later one comes before an equal one. Core has no area type (an area is an id the world's objects
 /// carry), so the list is built from the world here, beside the commands that read it.
-pub(crate) fn area_by_x(world: &crate::World, area: u32) -> Vec<u32> {
+pub fn area_by_x(world: &crate::World, area: u32) -> Vec<u32> {
     let mut sorted: Vec<(f32, u64, u32)> = world
         .ids()
         .into_iter()

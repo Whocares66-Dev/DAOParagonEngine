@@ -79,15 +79,18 @@ pub struct AiSlice {
 }
 
 impl AiSlice {
-    /// `LevelList::NextObject` (0x0064AC10): the cursor steps on, wrapping to 0 at the list's length, and gives the creature
-    /// there.
-    fn next_object(&mut self, level: usize, list: &[u32]) -> Option<u32> {
+    /// `LevelList::NextObject` (0x0064AC10): the cursor steps on and is kept where it is below the list's length, else it goes
+    /// back to 0 (0x0064AC2C: a compare, not a remainder, so a cursor left past a list that has since shrunk restarts at the
+    /// first); gives the creature there, or none where `exists` finds no object for the id (`GetGameObjectById` null at
+    /// 0x0064AC5D: the function returns 0 and the level's pass ends).
+    fn next_object(&mut self, level: usize, list: &[u32], exists: &dyn Fn(u32) -> bool) -> Option<u32> {
         if list.is_empty() {
             return None;
         }
-        let c = (self.cursors[level] + 1) % list.len();
+        let stepped = self.cursors[level] + 1;
+        let c = if stepped < list.len() { stepped } else { 0 };
         self.cursors[level] = c;
-        Some(list[c])
+        Some(list[c]).filter(|id| exists(*id))
     }
 
     /// One frame's pass against a test's clock: the creatures it runs, in its order. `run` does a creature's update (and
@@ -101,7 +104,7 @@ impl AiSlice {
     ) -> Vec<u32> {
         let mut walk = Walk::new(loading);
         let mut ran = Vec::new();
-        while let Some(o) = walk.next(self, lists, clock, &mut |_, _| {}) {
+        while let Some(o) = walk.next(self, lists, clock, &|_| true, &mut |_, _| {}) {
             ran.push(o);
             run(o);
         }
@@ -156,6 +159,7 @@ impl Walk {
         slice: &mut AiSlice,
         lists: &[Vec<u32>; 5],
         clock: &mut dyn FnMut() -> i64,
+        exists: &dyn Fn(u32) -> bool,
         opened: &mut dyn FnMut(usize, i64),
     ) -> Option<u32> {
         if self.done {
@@ -169,7 +173,7 @@ impl Walk {
             let level = self.level;
             // 0x0064B0C0: the clock before the creature; the first, or the loading mode, runs whatever it reads.
             if self.first || self.loading || clock() - self.t0 <= self.budget {
-                let o = slice.next_object(level, &lists[level]);
+                let o = slice.next_object(level, &lists[level], exists);
                 let wrapped = o.is_some() && o == self.first_obj && !self.first;
                 if self.first {
                     self.first_obj = o;
@@ -555,11 +559,18 @@ pub fn next_creature(world: &mut crate::world::World) -> Option<u32> {
     let mut taken = None;
     if let Some(mut walk) = state.walk.take() {
         let report = &mut state.report;
-        while let Some(o) = walk.next(&mut state.slice, &state.lists, &mut clock, &mut |level, budget| {
-            if let Some(r) = report.as_mut() {
-                r.levels[level].budget_us = budget;
-            }
-        }) {
+        let exists = |id: u32| world.get(id).is_some();
+        while let Some(o) = walk.next(
+            &mut state.slice,
+            &state.lists,
+            &mut clock,
+            &exists,
+            &mut |level, budget| {
+                if let Some(r) = report.as_mut() {
+                    r.levels[level].budget_us = budget;
+                }
+            },
+        ) {
             if world.get(o).is_some_and(|x| x.active) {
                 taken = Some((o, walk.level));
                 break;
@@ -659,6 +670,26 @@ mod tests {
             &mut |o| f.now.set(f.now.get() + cost(o)),
             loading,
         )
+    }
+
+    /// Fixture: a cursor left past the end of a list that shrank.
+    const STALE_CURSOR: usize = 4;
+
+    #[test]
+    fn level_list_next_object_restarts_at_the_first_when_the_cursor_is_past_the_length() {
+        let mut s = AiSlice::default();
+        s.cursors[1] = STALE_CURSOR;
+        let list = [10, 11, 12];
+        assert_eq!(s.next_object(1, &list, &|_| true), Some(10));
+        assert_eq!(s.next_object(1, &list, &|_| true), Some(11));
+    }
+
+    #[test]
+    fn level_list_next_object_ends_the_pass_for_an_id_without_an_object() {
+        let mut s = AiSlice::default();
+        let list = [10, 11];
+        assert_eq!(s.next_object(1, &list, &|id| id != 11), None);
+        assert_eq!(s.cursors[1], 1, "the cursor has stepped on");
     }
 
     #[test]

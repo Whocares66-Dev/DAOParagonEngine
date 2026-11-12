@@ -236,6 +236,21 @@ fn update_shared_map_creatures(
     b
 }
 
+/// The world map's image for a table row's `Map` text: `<text>_<client language>.dds`, and `<text>_en-us.dds` only where the
+/// resource manager has no such resource (`MapObject::LoadFromResource` 0x007C8E40: the language string joined at 0x007C9019, the
+/// fall back to "en-us" where `HasResource` answers false, 0x007C914F).
+fn map_image_name(text: &str, language: &str, has: impl Fn(&str) -> bool) -> String {
+    let named = format!("{text}_{language}.dds");
+    if has(&named) {
+        named
+    } else {
+        format!("{text}_{FALLBACK_LANGUAGE}.dds")
+    }
+}
+
+/// The language a map image falls back to (0x007C914F, the string at the fall back's append).
+const FALLBACK_LANGUAGE: &str = "en-us";
+
 /// The map views, made each frame while a map movie is up (and the area's map when the level changes).
 #[allow(clippy::too_many_arguments)]
 pub fn map_view(
@@ -468,7 +483,7 @@ pub fn map_view(
         let row_of = |kind: i32| rows.iter().copied().find(|r| *r == kind);
         let resource = row_of(m.kind)
             .and_then(|r| install.0.worksheet_cell(171, r, "Map").ok()?.text().map(str::to_owned))
-            .map(|n| format!("{n}_en-us.dds"))
+            .map(|n| map_image_name(&n, &daolib_sys::language(), |file| install.0.has(file)))
             .unwrap_or_default();
         let view = WorldMapView {
             map_tag: m.tag.clone(),
@@ -824,5 +839,22 @@ pub fn script_open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Loc
         if t.front_end == 2 && t.screen == Screen::WorldMap && !t.closing {
             t.closing = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::map_image_name;
+
+    /// Fixture: a language the install may have a map image for.
+    const FIXTURE_LANGUAGE: &str = "fr-fr";
+
+    #[test]
+    fn map_object_load_from_resource_names_the_image_by_the_client_language() {
+        assert_eq!(map_image_name("map_a", FIXTURE_LANGUAGE, |_| true), "map_a_fr-fr.dds");
+        assert_eq!(
+            map_image_name("map_a", FIXTURE_LANGUAGE, |f| f == "map_a_en-us.dds"),
+            "map_a_en-us.dds"
+        );
     }
 }

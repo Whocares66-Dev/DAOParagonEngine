@@ -117,6 +117,9 @@ pub struct Area {
     pub saved_state: Option<(Vec<daolib_sys::save::Var>, Vec<daolib_sys::save::SavedEffect>)>,
     /// The areas of effect the save tree kept (savegame.rs `restore_aoe`).
     pub saved_aoes: Vec<daolib_sys::save::SavedAoe>,
+    /// The area's minimum creature importance (`CCArea` +0x23C) once its creatures are chosen (core's `CreatureSelection`): what
+    /// the save writes as `AreaMinImportance` (`CCArea::WriteToSave` 0x00683C80, 0x00684092). None before they are.
+    pub min_importance: Option<i32>,
     /// Its `Name` LocString's strref (the member at +0x158 of `CCArea`, DAOLib dev/GUI.md): what GetName answers.
     pub name_strref: Option<u32>,
 }
@@ -221,6 +224,7 @@ impl Area {
     pub fn select_creatures(&mut self, detail: i32) {
         let sel = paragon_core::area_index::CreatureSelection::of(detail, None);
         self.creatures.retain(|c| sel.makes_from_file(c.importance));
+        self.min_importance = Some(sel.area_min);
     }
 
     /// The area object's variables as the area is made with them, before a save's are laid over: the `.are`'s whole
@@ -285,6 +289,7 @@ impl Area {
             saved_id: None,
             saved_state: None,
             saved_aoes: Vec::new(),
+            min_importance: None,
             name_strref: area.name,
         })
     }

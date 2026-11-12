@@ -39,6 +39,9 @@ fn resource_name(name: &str) -> bool {
         && name.rfind('.').is_some_and(|dot| dot >= 1 && name.len() - dot - 1 <= 3)
 }
 
+/// The team id that is no team (`CCArea::AddObjectToTeam` 0x00687980 returns at 0x006879AE for -1).
+const NO_TEAM: i32 = -1;
+
 impl Functions<'_> {
     /// An object's location set (the script's SetLocation, and `CCCreature::SetLocation` 0x006B6BC0 through slot 0xF8): its
     /// area changed only to an area (a location whose area is not one still places the object, in the area it is in), its
@@ -67,6 +70,19 @@ impl Functions<'_> {
             o.position = position;
             if let Some(orientation) = orientation {
                 o.orientation = orientation;
+            }
+        }
+        if to_area {
+            // `CCArea::AddObjectToTeam(area, this, +0x3C4)` (CALL 0x00687A1A in 0x00687980, from `CCObject::SetLocation` at
+            // 0x0069703B), whether or not the object changed area: a team other than -1 puts its id at the back of the team's
+            // list again, so GetTeam lists it after those that joined before.
+            let team_seq = self
+                .world
+                .get(object)
+                .is_some_and(|o| o.state.get("team").is_some_and(|t| *t != NO_TEAM))
+                .then(|| self.world.next_team_seq());
+            if let (Some(seq), Some(o)) = (team_seq, self.world.get_mut(object)) {
+                o.state.insert("team_seq", seq);
             }
         }
         self.world.place(object);

@@ -1060,6 +1060,20 @@ fn a_request_made_in_a_cutscene_waits_for_its_end() {
     assert!(world.interface.mode_requests.is_empty() && !world.world_held());
 }
 
+/// `GameModeLoadingState::Begin` (0x006C50B0) returns at once where the active byte is set (0x006C50B9): a begin during a load
+/// keeps the flags the load has set.
+#[test]
+fn game_mode_loading_state_begin_keeps_the_fields_of_a_load_under_way() {
+    let mut world = World::default();
+    world.begin_loading(7);
+    world.interface.loading.interruptible = true;
+    world.interface.loading.update_lod = true;
+    world.begin_loading(7);
+    assert!(
+        world.interface.loading.active && world.interface.loading.interruptible && world.interface.loading.update_lod
+    );
+}
+
 /// `GameModeController::TakeRequest` (0x00640C60) with the loading mode current: it takes a request only when slot 11 (`IsFinished`
 /// 0x006C51E0) or slot 12 (`IsInterruptible` 0x006C58C0, with the stack not empty) answers true; a load under way answers false to
 /// both, so a stack mode's request waits on the stack and a base mode's in the base slot until the load ends, and the stack is

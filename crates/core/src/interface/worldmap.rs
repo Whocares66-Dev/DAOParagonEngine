@@ -765,7 +765,8 @@ impl World {
             return;
         }
         let mut event = EventData::new(POST_TRANSITION);
-        event.creator = self.module();
+        // Only the target is stored (0x00700936, `[ESI+0x28]`); the creator stays the constructor's invalid object, which the
+        // module's script reads as GetEventCreator.
         event.target = self.module();
         let at = self.now;
         self.queue(Queued {
@@ -1369,7 +1370,7 @@ mod tests {
             .iter()
             .find(|e| e.kind == POST_TRANSITION)
             .expect("the encounter's load");
-        assert_eq!((e.target, e.creator), (w.module(), w.module()));
+        assert_eq!((e.target, e.creator), (w.module(), OBJECT_INVALID));
         assert!(e.ints.is_empty() && e.strings.is_empty() && e.objects.is_empty());
         w.world_map_area_load();
         assert!(w.take_due_events_for_test().iter().any(|e| e.kind == POST_TRANSITION));

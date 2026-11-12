@@ -302,7 +302,7 @@ pub use world::creature::{
     set_sound_set, set_weapons_drawn, sound_set, state_key, update_weapon_trees, weapon_style, weapons_drawn,
 };
 pub use world::creature::{
-    appearance_has_turn_attacks, can_bleed, creature_should_show_interactive_effect, get_minimap_flags,
+    appearance_has_turn_attacks, area_by_x, can_bleed, creature_should_show_interactive_effect, get_minimap_flags,
     has_paralyze_effect, has_poison_effect, refresh_shown_in_room, resume_after_cutscene, set_is_statue,
     set_shown_in_room, shown_in_room, suspend_for_cutscene, within_camera_range,
 };

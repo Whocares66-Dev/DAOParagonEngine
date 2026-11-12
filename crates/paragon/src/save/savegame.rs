@@ -852,7 +852,15 @@ pub fn world_from_save(
     let (hero, party) = (world.hero(), world.party());
     world.rekey(hero, save.hero.id);
     world.rekey(party, save.party.id);
-    world.number_from(save.last_object_id + 1);
+    // Each pool the save holds is put back into the pool its number picks (`WorldDatabase::ReadFromSave` 0x004D5D00, the
+    // pool 0, 1 or 2 chosen at 0x004D5D88, 0x004D5D91 and 0x004D5DA0). A save without the list (a Paragon save from before
+    // it was kept) has only pool 0's last id.
+    if save.id_pools.is_empty() {
+        world.number_from(save.last_object_id + 1);
+    }
+    for &(group, last_id) in &save.id_pools {
+        world.load_id_pool(group, last_id);
+    }
     // The effect counter (SavegameEffectStartingID 16626, load step 5), so new effects number on from the restored ones.
     paragon_core::restore_effect_counter(&mut world, save.next_effect_id);
     restore_cheat(&mut world, save);
@@ -1349,6 +1357,7 @@ fn template_name(saved: &str) -> &str {
 pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail: i32) {
     let sel = paragon_core::area_index::CreatureSelection::of(detail, Some(saved.min_creature_importance));
     area.saved_id = Some(saved.id);
+    area.min_importance = Some(sel.area_min);
     // The rooms it had seen (SavegameAreaRoomsViewed), for rooms.rs when the level is read.
     crate::world::rooms::set_pending(&area.layout, &saved.rooms_viewed);
     area.saved_state = Some((saved.vars.clone(), saved.effects.clone()));

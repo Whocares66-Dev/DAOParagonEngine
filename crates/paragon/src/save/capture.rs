@@ -581,11 +581,13 @@ pub(crate) fn area_of(
             .get(&a.tag.to_ascii_lowercase())
             .cloned()
             .unwrap_or_default(),
+        // AreaMinImportance (0x3E94) from the area's +0x23C (0x00684092).
+        min_creature_importance: a.state.get(paragon_core::area_index::AREA_MIN_IMPORTANCE).copied(),
         ..SavedArea::default()
     };
-    let mut ids = world.ids();
-    ids.sort_unstable();
-    for id in ids {
+    // The area's object-id array in its own order (`CCArea` +0x694, the list kept sorted by x: `WriteToSave` 0x00683C80 walks it
+    // from the first, 0x00683EAD), so each saved list is in the order the area's load puts its objects back in.
+    for id in paragon_core::area_by_x(world, area) {
         let Some(o) = world.get(id).filter(|o| o.area == area && !travelling.contains(&id)) else {
             continue;
         };
@@ -2418,6 +2420,35 @@ mod tests {
         fields.insert("follower_state".into(), 7.into());
         let c: daolib_sys::save::SavedCreature = serde_json::from_value(json).expect("new");
         assert!(c.in_party());
+    }
+
+    /// `CCArea::WriteToSave` (0x00683C80) writes the area's +0x23C as AreaMinImportance (0x00684092), and its lists in the order of
+    /// the area's object-id array (0x00683EAD), which is kept sorted by x.
+    #[test]
+    fn ccarea_write_to_save_writes_the_minimum_importance_and_the_lists_in_the_areas_order() {
+        /// Fixture: a minimum importance, and x positions that put the later-made creature first.
+        const FIXTURE_MIN: i32 = 1;
+        const FIXTURE_XS: [f32; 2] = [5.0, 1.0];
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
+        let [first, second] = FIXTURE_XS.map(|x| world.add(ObjectType::Creature, "c", "tst_c", area, [x, 0.0, 0.0]));
+        let fixtures = crate::world::area::Fixtures::default();
+        let saved = area_of(&world, area, &fixtures, &|_, _| None).unwrap();
+        assert_eq!(
+            saved.min_creature_importance, None,
+            "an area whose creatures were not chosen has none"
+        );
+        assert_eq!(
+            saved.creatures.iter().map(|c| c.id).collect::<Vec<_>>(),
+            [second, first]
+        );
+        world
+            .get_mut(area)
+            .unwrap()
+            .state
+            .insert(paragon_core::area_index::AREA_MIN_IMPORTANCE, FIXTURE_MIN);
+        let saved = area_of(&world, area, &fixtures, &|_, _| None).unwrap();
+        assert_eq!(saved.min_creature_importance, Some(FIXTURE_MIN));
     }
 
     /// A corpse's clock and body bag, a bag's corpse and its loot, and the hostility of a group above 8 come back

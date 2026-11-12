@@ -6501,6 +6501,10 @@ pub fn spawn_area(
             area.declared_locals(),
             area.name_strref.map(|s| s as i32),
         );
+        // The area's minimum creature importance (+0x23C), which its save writes (`CCArea::WriteToSave` 0x00683C80).
+        if let (Some(min), Some(a)) = (area.min_importance, world.0.get_mut(id)) {
+            a.state.insert(paragon_core::area_index::AREA_MIN_IMPORTANCE, min);
+        }
         // What the save tree kept of the area object: its variables and effects, over the file's.
         if let Some((vars, effects)) = &area.saved_state
             && let Some(a) = world.0.get_mut(id)

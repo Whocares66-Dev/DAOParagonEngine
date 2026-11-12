@@ -182,6 +182,11 @@ pub fn dispatch_budgeted(
     scripts: &mut dyn Scripts,
     data: Option<&dyn crate::world::game::Data>,
 ) -> Dispatched {
+    // `World_Update` (0x0064B010) tests the app's hold byte (+0x100) first and returns at once (`JNZ` 0x0064B027) when it is set:
+    // the drain is never reached, the events stay queued until the hold ends.
+    if world.world_held() {
+        return Dispatched::default();
+    }
     // 0x0064AE33 `CMP byte [ESP+0x18], 0; JZ` (the mode-9 call is unbudgeted); 0x0064AE4A `CMP EAX, [0x00C0137C]; JBE`
     // (more than 500 queued: unbudgeted); 0x0064AE65-0x0064AE76 the budget `n / 10 * 100 + 1000`.
     let n = world.queue_len();
@@ -857,5 +862,20 @@ mod tests {
         world.switch_mode(crate::interface::GameMode::Loading, true);
         dispatch_budgeted(&mut world, &mut table(), None);
         assert_eq!(world.queue_len(), 0, "the loading mode drains them all");
+    }
+
+    /// `World_Update` (0x0064B010) returns at its first test when the app's hold byte is set (0x0064B027): the frame's drain
+    /// of the AI events is not reached, so the queued events wait for the hold's end.
+    #[test]
+    fn world_update_drains_no_events_while_the_world_is_held() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.queue(delayed(hero, 0.0));
+        world.set_held(true);
+        dispatch_budgeted(&mut world, &mut table(), None);
+        assert_eq!(world.queue_len(), 1);
+        world.set_held(false);
+        dispatch_budgeted(&mut world, &mut table(), None);
+        assert_eq!(world.queue_len(), 0);
     }
 }

@@ -9215,6 +9215,7 @@ dl_sv_area AreaView(Arena &a, const sv::Area &area)
     a.Set(o.aoes, o.aoe_count, std::move(aoes));
     a.Set(o.explored, o.explored_size, std::vector<std::uint8_t>(area.map.bits));
     o.min_creature_importance = area.minCreatureImportance;
+    o.has_min_creature_importance = 1;
     // The engine takes each of the save's lists whole (CCArea::ReadFromSave 0x006882C0).
     o.whole = 1;
     return o;
@@ -9447,12 +9448,14 @@ extern "C"
             t.world_day = s.state.worldDay;
             t.world_time = s.state.worldTimeMs;
             t.next_effect_id = s.state.effectStartingId;
+            std::vector<dl_sv_id_pool> idPools;
             for (const auto &pool : s.idPools)
-                if (pool.group == 0)
-                {
+            {
+                if (pool.group == 0 && idPools.empty())
                     t.last_object_id = pool.lastId;
-                    break;
-                }
+                idPools.push_back({pool.group, pool.lastId});
+            }
+            a.Set(t.id_pools, t.id_pool_count, std::move(idPools));
             std::vector<dl_sv_event> events;
             for (const auto &e : s.state.eventQueue)
             {

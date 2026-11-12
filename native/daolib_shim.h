@@ -1891,6 +1891,9 @@ extern "C"
         // Whether the model holds the area's every list (always in a read): a write then gives the triggers, waypoints and
         // areas of effect as the model has them, dropping the file's it lacks, and keeps them where not.
         int32_t whole;
+        // Whether min_creature_importance is the model's to write (a read always has it): the area's +0x23C written as
+        // AreaMinImportance by CCArea::WriteToSave (0x00683C80, 0x00684092); not set, the file's stays.
+        int32_t has_min_creature_importance;
     } dl_sv_area;
 
     typedef struct dl_sv_quest
@@ -2102,6 +2105,13 @@ extern "C"
         const char *names[10];
     } dl_sv_add_in;
 
+    // One of the world database's id pools as a save holds it (SavegameWorldDatabase 16500): the pool's number and its last id.
+    typedef struct dl_sv_id_pool
+    {
+        uint32_t group;
+        uint32_t last_id;
+    } dl_sv_id_pool;
+
     typedef struct dl_sv_top
     {
         dl_sv_campaign campaign;
@@ -2124,6 +2134,8 @@ extern "C"
         uint8_t map_legend;   // PLYR's SavegamePlayerMapLegend (16296)
         const dl_sv_add_in *add_ins; // SavegameAddIns (16006), read only: a write keeps the original's
         uint32_t add_in_count;
+        const dl_sv_id_pool *id_pools; // every pool the save holds, in file order, read only
+        uint32_t id_pool_count;
     } dl_sv_top;
 
     // The save in a .das's bytes (core's savegame::Read); null if they are not a save with a hero, with the

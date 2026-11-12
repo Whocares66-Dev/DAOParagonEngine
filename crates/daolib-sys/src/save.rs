@@ -438,6 +438,7 @@ mod sys {
         pub sounds: *const dl_sv_sound,
         pub aoes: *const dl_sv_aoe,
         pub whole: i32,
+        pub has_min_creature_importance: i32,
     }
 
     #[repr(C)]
@@ -677,6 +678,12 @@ mod sys {
     }
 
     #[repr(C)]
+    pub struct dl_sv_id_pool {
+        pub group: u32,
+        pub last_id: u32,
+    }
+
+    #[repr(C)]
     pub struct dl_sv_add_in {
         pub uid: *const c_char,
         pub names: [*const c_char; 10],
@@ -704,6 +711,8 @@ mod sys {
         pub map_legend: u8,
         pub add_ins: *const dl_sv_add_in,
         pub add_in_count: u32,
+        pub id_pools: *const dl_sv_id_pool,
+        pub id_pool_count: u32,
     }
 
     #[repr(C)]
@@ -2361,6 +2370,11 @@ pub struct Save {
     /// The last id of the world database's group 0 (SavegameWorldDBLastID): where the game numbered the
     /// objects it made, so the next is one more.
     pub last_object_id: u32,
+    /// Every id pool the save holds (SavegameWorldDatabase 16500, a WDBE each): the pool's number and its last id, in file
+    /// order. Read from an original's file; a Paragon save from before they were kept has none, and its `last_object_id`
+    /// stands for pool 0.
+    #[serde(default)]
+    pub id_pools: Vec<(u32, u32)>,
     /// The AI master's queue: the events still to come, by the world timer.
     #[serde(default)]
     pub events: Vec<SavedEvent>,
@@ -2413,6 +2427,7 @@ impl Save {
             events: Vec::new(),
             next_effect_id: 0,
             last_object_id,
+            id_pools: Vec::new(),
         }
     }
 
@@ -2455,6 +2470,10 @@ impl Save {
             world_timer: (top.world_day, top.world_time),
             next_effect_id: top.next_effect_id,
             last_object_id: top.last_object_id,
+            id_pools: list(top.id_pools, top.id_pool_count)
+                .iter()
+                .map(|p| (p.group, p.last_id))
+                .collect(),
             events: list(top.events, top.event_count).iter().map(event_of).collect(),
             areas: Vec::new(),
             campaign: campaign(&top.campaign),

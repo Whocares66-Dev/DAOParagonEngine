@@ -557,6 +557,10 @@ fn area(a: &mut Arena, s: &SavedArea) -> sys::dl_sv_area {
     let list = s.aoe_objects.iter().map(|e| aoe(a, e)).collect();
     (o.aoes, o.aoe_count) = a.v(list);
     o.whole = i32::from(s.whole);
+    if let Some(min) = s.min_creature_importance {
+        o.has_min_creature_importance = 1;
+        o.min_creature_importance = min;
+    }
     o
 }
 

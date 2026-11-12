@@ -45,7 +45,8 @@ pub fn map_files(install: &daolib_sys::Index) -> &'static [MapFile] {
                 let bytes = install.read(n).ok()?;
                 let file = Gff4::parse(&bytes).ok()?;
                 let root = file.root()?;
-                let tag = root.string(24000)?;
+                // `ReadWStringById` with an empty default (0x007C8EBF): a map with no tag is kept with an empty one.
+                let tag = root.string(24000).unwrap_or_default();
                 Some(MapFile {
                     name: n.clone(),
                     parent: root.string(24012).unwrap_or_default(),
