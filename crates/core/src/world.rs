@@ -335,7 +335,7 @@ pub struct JournalEntry {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlotGroup {
     pub resref: String,
-    /// The Priority a save gave it, none for a group no save has set (the plot manager's own; its constructor's value is not read).
+    /// The Priority a save gave it, none for a group no save has set (one the plot manager made).
     pub priority: Option<u16>,
     pub open_in_current: bool,
     pub open_in_completed: bool,

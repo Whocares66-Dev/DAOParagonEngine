@@ -546,9 +546,11 @@ mod tests {
         const ABILITY: i32 = 90036;
         /// Fixture: the new effect's priority, and the one above it.
         const PRIORITY: i32 = 2;
-        /// Fixture: the ids of the effects the holder lists, and the new effect's.
+        /// Fixture: the new effect's id.
         const NEW: i32 = 1;
+        /// Fixture: the id of a listed effect of the same priority.
         const TOP_SAME: i32 = 2;
+        /// Fixture: the id of a listed effect of a higher priority.
         const TOP_HIGHER: i32 = 3;
         struct Sync;
         impl crate::world::game::Data for Sync {

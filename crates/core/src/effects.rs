@@ -224,7 +224,7 @@ impl EffectData {
         let shows = self.reaches_start_effect_visual();
         self.engine
             .ints
-            .get(VISUAL_ROW_INT)
+            .get(START_VISUAL_INT)
             .copied()
             .filter(|&row| shows && row > 0 && !self.invalid && !self.visual_stopped && !self.held())
     }
@@ -243,11 +243,11 @@ impl EffectData {
     /// for an invalid effect and at 0x0079FC67 for `ShouldStartEffectVisual`'s refusal, `refused`), so a later read of the effect's
     /// engine int 2 answers 0. The host makes the picture from the row ([`Self::visual_row`]).
     pub fn start_effect_visual(&mut self, refused: bool) -> Option<i32> {
-        let row = self.engine.ints.get(VISUAL_ROW_INT).copied().unwrap_or(0);
+        let row = self.engine.ints.get(START_VISUAL_INT).copied().unwrap_or(0);
         if row > 0 && !self.invalid && !refused {
             return Some(row);
         }
-        put(&mut self.engine.ints, VISUAL_ROW_INT, 0, 0);
+        put(&mut self.engine.ints, START_VISUAL_INT, 0, 0);
         None
     }
 
@@ -261,7 +261,7 @@ impl EffectData {
 }
 
 /// The engine integer holding an effect's visual row: `PUSH 0x2` at 0x0079FCD7, the `SetInteger` of `StartEffectVisual`'s refusal.
-const VISUAL_ROW_INT: usize = 2;
+const START_VISUAL_INT: usize = 2;
 
 /// The model level of detail above which an instant effect's visual is refused (`EffectsHolder::ShouldStartEffectVisual` 0x007C4A60:
 /// `CMP EAX, 0x2` at 0x007C4A75, `JLE` at 0x007C4A78 keeps the visual for a level of 2 or less).

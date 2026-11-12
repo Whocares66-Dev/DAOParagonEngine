@@ -372,7 +372,7 @@ pub(crate) fn start_effects(
     });
     let mut have: std::collections::HashSet<(u32, i32)> = made.keys().copied().collect();
     // An object destroyed has its effects stopped, their cessation played (`RemoveEffectsOfObject(id, true)` 0x0079EC20, called by
-    // `~CCObject` 0x0069A440; each effect's stop is `VfxManager::Remove`'s, CALL 0x0079EAF5 of StopEffect 0x0079E3E0): those of the objects still drawn (an object whose entity is gone took them with it).
+    // `~CCObject` 0x0069A440: those of the objects still drawn (an object whose entity is gone took them with it).
     for id in std::mem::take(&mut world.0.vfx_removals) {
         let Some(&owner) = drawn.get(&id) else { continue };
         for (entity, mut effect) in &mut playing {
@@ -391,7 +391,7 @@ pub(crate) fn start_effects(
                 end(&mut commands, entity);
             } else if !effect.stopping {
                 effect.removed = true;
-                stop(&mut commands, entity, &mut effect);
+                stop(&mut commands, entity, &mut effect); // 0x0079EC20: the stop RemoveEffectsOfObject asks
             }
         }
     }
@@ -402,8 +402,9 @@ pub(crate) fn start_effects(
         .filter_map(|(target, e)| {
             // `ShouldStartEffectVisual` (0x007C4A60, CALL 0x007A00DA): an instant effect's visual is refused for a holder whose
             // model level of detail (`GetModelLodLevel`, as `lod_of_band` draws it) is above 2.
-            let level = crate::creature::model_lod::lod_of_band(paragon_core::band(&world.0, target)) as i32;
-            if !paragon_core::should_start_effect_visual(e.duration_type, level) {
+            let level = crate::creature::model_lod::lod_of_band(paragon_core::band(&world.0, target)) as i32; // 0x007A00DA
+            let refused = !paragon_core::should_start_effect_visual(e.duration_type, level); // CALL 0x007A00DA
+            if refused {
                 return None;
             }
             let place = e

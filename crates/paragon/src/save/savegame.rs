@@ -902,7 +902,7 @@ pub fn world_from_save(
     // open-in-current and open-in-completed values (`Journal::ReadFromSave` 0x006F73B0 on). `g_plotGroupLastId` (0x00C04410), which
     // the same loop sets to the highest priority saved, is read by `PlotGroup::PlotGroup`, not read here.
     for g in &save.campaign.journal_groups {
-        let group = world.journal.add_plot_group(&g.resref);
+        let group = world.journal.add_plot_group(&g.resref); // 0x006F73B0
         group.priority = Some(g.priority);
         group.open_in_current = g.open_in_current;
         group.open_in_completed = g.open_in_completed;

@@ -3522,8 +3522,7 @@ impl Grid {
             cells,
             heights,
             height_unit: unsafe { ffi::dl_grid_height_unit() },
-            // `CCArea::GetGridClearance` CALL 0x0067C96B of `Grid::GetClearance`.
-            clearance: get_clearance(columns, rows, unsafe { ffi::dl_grid_clearance(raw) }),
+            clearance: get_clearance(columns, rows, unsafe { ffi::dl_grid_clearance(raw) }), // CALL 0x0067C96B
             padding: unsafe { ffi::dl_grid_padding(raw) },
             sounds,
             light_subsets,

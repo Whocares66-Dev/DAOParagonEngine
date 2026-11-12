@@ -533,7 +533,7 @@ impl Functions<'_> {
             // no event) and RemoveQuest takes out of the journal's lists (RemovePlot 0x006EF5E0).
             let name = m.pop_string()?;
             // `Journal::IsInPlotGroups` CALL 0x00663F84 (CloseQuestGroup), 0x00664064 (RemoveQuest).
-            let group = self.world.journal.has_group(&name)
+            let group = self.world.journal.has_group(&name) /* CALL 0x00663F84 */
                 || self
                     .plot(&name)
                     .is_some_and(|p| p.entry_type == crate::world::plots::PLOT_GROUP_TYPE);

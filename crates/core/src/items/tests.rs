@@ -3095,17 +3095,23 @@ fn a_saved_items_heraldry_byte_is_restored_where_the_save_has_it() {
 fn get_inventory_size_reads_the_base_items_width_and_height_with_minus_one_defaults() {
     /// Fixture: a base item with a size, one with a width only, and one the table lacks.
     const SIZED: i32 = 301;
+    /// Fixture: a base item whose row has a width and no height.
     const WIDTH_ONLY: i32 = 302;
+    /// Fixture: a base item the table lacks.
     const ABSENT: i32 = 303;
+    /// Fixture: a width.
+    const WIDTH: i32 = 2;
+    /// Fixture: a height.
+    const HEIGHT: i32 = 3;
     let mut data = Tables::new();
     for (row, column, value) in [
-        (SIZED, "invslotwidth", 2),
-        (SIZED, "invslotheight", 3),
-        (WIDTH_ONLY, "invslotwidth", 1),
+        (SIZED, "invslotwidth", WIDTH),
+        (SIZED, "invslotheight", HEIGHT),
+        (WIDTH_ONLY, "invslotwidth", WIDTH),
     ] {
         data.ints.insert((BITM_BASE, column.into(), row), value);
     }
-    assert_eq!(get_inventory_size(&data, SIZED), [2, 3]);
-    assert_eq!(get_inventory_size(&data, WIDTH_ONLY), [1, -1]);
+    assert_eq!(get_inventory_size(&data, SIZED), [WIDTH, HEIGHT]);
+    assert_eq!(get_inventory_size(&data, WIDTH_ONLY), [WIDTH, -1]);
     assert_eq!(get_inventory_size(&data, ABSENT), [-1, -1]);
 }

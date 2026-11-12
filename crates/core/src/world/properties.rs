@@ -65,9 +65,9 @@ const REGENERATE_EVERY: f32 = 3000.0;
 const REGENERATE_EVERY_IN_COMBAT: f32 = 2000.0;
 
 /// A property's kind, properties.gda's Type: the exe's four classes (`CreatureProperty::Create` 0x00796230 compares the upper-cased
-/// string with ATTRIBUTE, SIMPLE, DEPLETABLE and DERIVED; any other makes a simple one). No shipped row is DERIVED; its total is
-/// `CreaturePropertyDerived::GetTotal` 0x0079C970 over `DerivedFunctionality::Evaluate`, which is not read, so a derived property
-/// here is totalled as an attribute is.
+/// string with ATTRIBUTE, SIMPLE, DEPLETABLE and DERIVED; any other makes a simple one). No shipped row is DERIVED. Its total is
+/// `CreaturePropertyDerived::GetTotal` (0x0079C970, `DerivedFunctionality::Evaluate` clamped); here a derived property is totalled
+/// as an attribute is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Attribute,
@@ -76,14 +76,23 @@ pub(crate) enum Kind {
     Derived,
 }
 
+/// `GetCreaturePropertyType`'s answer for an attribute (script constant PROPERTY_TYPE_ATTRIBUTE).
+const PROPERTY_TYPE_ATTRIBUTE: i32 = 1;
+/// `GetCreaturePropertyType`'s answer for a simple property (PROPERTY_TYPE_SIMPLE).
+const PROPERTY_TYPE_SIMPLE: i32 = 2;
+/// `GetCreaturePropertyType`'s answer for a depletable property (PROPERTY_TYPE_DEPLETABLE).
+const PROPERTY_TYPE_DEPLETABLE: i32 = 3;
+/// `GetCreaturePropertyType`'s answer for a derived property (PROPERTY_TYPE_DERIVED).
+const PROPERTY_TYPE_DERIVED: i32 = 4;
+
 /// The type ids `GetCreaturePropertyType` answers, a class's vtable slot 0 (DAOLib dev/script_commands/stats.md: attribute 1,
 /// simple 2, depletable 3, derived 4).
 pub(crate) fn kind_id(kind: Kind) -> i32 {
     match kind {
-        Kind::Attribute => 1,
-        Kind::Simple => 2,
-        Kind::Depletable => 3,
-        Kind::Derived => 4,
+        Kind::Attribute => PROPERTY_TYPE_ATTRIBUTE,
+        Kind::Simple => PROPERTY_TYPE_SIMPLE,
+        Kind::Depletable => PROPERTY_TYPE_DEPLETABLE,
+        Kind::Derived => PROPERTY_TYPE_DERIVED,
     }
 }
 

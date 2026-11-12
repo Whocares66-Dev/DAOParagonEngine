@@ -955,8 +955,9 @@ impl Functions<'_> {
             // `CCCreature::Equip` (CALL 0x007979E4) with the set -1 the storage's iterator gives (0x007F4E70). Where it answers 0 (the
             // creature cannot use the item in the slot) the item goes to the creature's backpack under the flags |= 0x10
             // (`MoveItemToSlot` 0x00762C40, CALL 0x00797A1F after the flags' OR at 0x007979EB, put back after).
-            if !self.equip(creature, item, slot, -1) {
-                self.with_flags(NO_CAN_ADD, |f| f.move_into(item, creature));
+            let equipped = self.equip(creature, item, slot, -1); // CALL 0x007979E4
+            if !equipped {
+                self.with_flags(NO_CAN_ADD, |f| f.move_into(item, creature)); // CALL 0x00797A1F
             }
         }
         if let Some(o) = self.world.get_mut(creature) {
