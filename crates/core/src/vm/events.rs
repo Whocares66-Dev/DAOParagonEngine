@@ -492,8 +492,10 @@ fn deliver_event(
 ) {
     let kind = queued.event.kind;
     // ProcessEvent (0x0064A8C0) resolves the target by id (0x005D5840) and, if no object answers, frees the event
-    // silently (0x0064A9B5): an event for a destroyed object, or for one of an area let go, is dropped here.
-    if world.get(target).is_none() {
+    // silently (0x0064A9B5): an event for a destroyed object, or for one of an area let go, is dropped here. So is one for
+    // an object with no handler, neither a `CCObject` (its slot 0x18 cast, 0x0064A91D, answers none) nor an area (type 4,
+    // 0x0064A95F) nor the module (type 3): the party, a world map or a pin falls through to the same free (0x0064A9BF).
+    if world.get(target).is_none_or(|o| !o.kind.has_script_state()) {
         return;
     }
     // A spawning creature's template abilities give their passives first, as the engine's

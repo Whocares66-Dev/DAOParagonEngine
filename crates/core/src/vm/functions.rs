@@ -192,6 +192,11 @@ impl<'a> Functions<'a> {
     /// object's script ([`Self::run_on_object`]), a failure logged. A world driven with no script runner (the core's tests) has
     /// the event delivered by the dispatcher, due now.
     pub fn run_event_script(&mut self, object: u32, e: EventData) {
+        // An object with no event handler (the party, a world map, a pin: `AIMaster::ProcessEvent` 0x0064A8C0 finds no
+        // `CCObject` behind it nor an area or module type, 0x0064A95C..0x0064A9BF) has the event freed, nothing run.
+        if self.world.get(object).is_some_and(|o| !o.kind.has_script_state()) {
+            return;
+        }
         if self.scripts.is_none() {
             let at = self.world.now;
             self.world.queue_to(
@@ -2305,6 +2310,24 @@ mod tests {
         world.destroy(gone);
         let log = deliver_now(&mut world, &mut scripts, gone, EventData::new(1003));
         assert!(log.is_empty(), "{log:?}");
+        assert_eq!(world.waiting(), 0);
+    }
+
+    /// A receiver with no handler, the party here, runs nothing: ProcessEvent's cast (slot 0x18, 0x0064A91D) answers none and
+    /// its type is neither an area's (0x0064A95F) nor the module's, so the event is only freed (0x0064A9BF). The same holds
+    /// when the queue delivers it.
+    #[test]
+    fn deliver_now_0x0064ad80_to_a_receiver_with_no_handler_runs_nothing() {
+        let mut world = World::default();
+        let party = world.party();
+        world.get_mut(party).unwrap().script = "p_core".into();
+        let mut scripts = table(&["p_core"]);
+        let log = deliver_now(&mut world, &mut scripts, party, EventData::new(1003));
+        assert!(log.is_empty(), "{log:?}");
+        assert_eq!(world.waiting(), 0);
+        signal(&mut world, party, 1003);
+        let done = dispatch(&mut world, &mut scripts, None);
+        assert!(done.log.is_empty(), "{:?}", done.log);
         assert_eq!(world.waiting(), 0);
     }
 
