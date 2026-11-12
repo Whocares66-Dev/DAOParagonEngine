@@ -794,6 +794,8 @@ mod date_tests {
     fn subtract_times_0x00a35ed0_borrows_a_day() {
         /// Fixture: a stamp the day before the save, later in its day.
         const DAY_BEFORE: (i32, i32) = (450_378, 5_000_000);
+        /// Fixture: the days between the save and [`TWO_DAYS_ON`].
+        const DAYS_ON: i32 = 2;
         /// Fixture: a stamp two days after the save at the same time of day.
         const TWO_DAYS_ON: (i32, i32) = (450_381, 2_047_577);
         /// Fixture: a stamp the day before the save, earlier than it.
@@ -802,7 +804,7 @@ mod date_tests {
             subtract_times(SAVED, DAY_BEFORE),
             Some((0, SAVED.1 + DAY_MS as i32 - DAY_BEFORE.1))
         );
-        assert_eq!(subtract_times(TWO_DAYS_ON, SAVED), Some((2, 0)));
+        assert_eq!(subtract_times(TWO_DAYS_ON, SAVED), Some((DAYS_ON, 0)));
         assert_eq!(subtract_times(EARLIER, SAVED), None);
     }
 
