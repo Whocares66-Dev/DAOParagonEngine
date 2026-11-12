@@ -130,7 +130,7 @@ pub fn fly_projectiles(
                 0.0,
                 OBJECT_INVALID,
                 p.target,
-                &mut || world.random_below(100) as u32,
+                &mut || world.random.crt_rand(),
                 &mut *ray,
             ),
             None => flying.finish(
@@ -139,7 +139,7 @@ pub fn fly_projectiles(
                 0.0,
                 OBJECT_INVALID,
                 p.target,
-                &mut || world.random_below(100) as u32,
+                &mut || world.random.crt_rand(),
                 &mut *ray,
             ),
         };

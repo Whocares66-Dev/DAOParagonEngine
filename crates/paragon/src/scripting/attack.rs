@@ -1056,8 +1056,8 @@ impl Attacking<'_> {
                 let ground = self.ground;
                 let mut ray = |p: [f32; 3], q: [f32; 3], m: u32| ground.and_then(|g| g.arrow_ray(p, q, m));
                 let world = &mut *self.world;
-                // `CProjectile::ComputeStuckPosition` 0x007E6A80: `rand() % 100`.
-                let mut roll = || world.0.random_below(100) as u32;
+                // `CProjectile::ComputeStuckPosition` 0x007E6A80: the C runtime's `rand()` (0x008E6A8E), taken modulo 100 there.
+                let mut roll = || world.0.random.crt_rand();
                 // With a miss's target id -1 the original target is not excluded from the sweep (0x007E8CF9).
                 let ignored = if shot.miss.is_some() {
                     paragon_core::OBJECT_INVALID

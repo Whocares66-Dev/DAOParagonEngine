@@ -1699,7 +1699,7 @@ pub(super) fn abilities_frame(
         let (flight, caster, target) = (p.flight, p.caster, p.target);
         // The caster's space as it is now, asked at each sweep (`IsInsideCasterSpace` 0x007E6A10).
         let skip = abilities.with(|f| paragon_core::arrow_sweep_skip(f, caster));
-        let mut roll = || abilities.world.0.random_below(100) as u32;
+        let mut roll = || abilities.world.0.random.crt_rand();
         let (stop, arrived) = p
             .flying
             .update(&flight, dt, aim.to_array(), skip, caster, target, &mut roll, &mut ray);

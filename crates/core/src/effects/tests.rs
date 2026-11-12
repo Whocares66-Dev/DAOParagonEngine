@@ -1833,6 +1833,43 @@ fn load_model_0x007e7390_marks_a_projectile_whose_model_fails_for_removal() {
     assert!(world.next_due().is_none(), "no impact");
 }
 
+/// `CProjectile::ComputeStuckPosition` (0x007E6A80) draws the C runtime's `rand` (0x008E6A8E, the call at 0x007E6A90), once a
+/// stop: the stop moves that stream one draw on and leaves the script's `Random` and every other stream where it stood. A
+/// step nothing stops draws nothing.
+#[test]
+fn compute_stuck_position_draws_the_c_runtimes_rand_and_no_other_stream() {
+    use crate::combat::attack::Struck;
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let me = world.add(ObjectType::Placeable, "catapult", "c", area, [0.0; 3]);
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Projectiles);
+    // Row 5 is swept (StaticCollisions).
+    let p = f.fire_projectile(5, [0.0; 3], [0.0, 20.0, 0.0], OBJECT_INVALID, 0, false, me);
+    let landed = |w: &World| w.get(p).unwrap().projectile.as_ref().unwrap().landed;
+    let before = world.random;
+    // The launch, then a step through clear air.
+    for _ in 0..2 {
+        crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+        world.now += 0.05;
+    }
+    assert!(!landed(&world));
+    assert_eq!(world.random, before, "no stop, no draw");
+    // A wall stops the next step.
+    crate::effects::projectiles::fly_projectiles(
+        &mut world,
+        &mut |_, to, _| Some((to, Struck::Wall { surface: None })),
+        &mut |_, _, _, _| Vec::new(),
+    );
+    assert!(landed(&world));
+    let mut after = before;
+    after.crt_rand();
+    assert_eq!(
+        world.random, after,
+        "one draw of the C runtime's rand, nothing else moved"
+    );
+}
+
 /// Fixture: the prj_base row of a model wider than the side rays' limit.
 const WIDE_ROW: i32 = 8;
 /// Fixture: that model's width, m.

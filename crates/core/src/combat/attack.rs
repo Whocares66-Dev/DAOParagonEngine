@@ -188,7 +188,8 @@ pub fn launch_angle(speed: f32, mass: f32, x: f32, y: f32, wide: bool) -> Option
 
 type Ray<'a> = &'a mut dyn FnMut([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>;
 
-/// The game's `rand() % 100`, which a stop draws once (0x007E6A80).
+/// The C runtime's `rand()` (0x008E6A8E, `Randoms::crt_rand`), which a stop draws once (0x007E6A90); [`stuck_depth`] takes
+/// it modulo 100, so the script's `Random` stream is left where it stood.
 pub type Roll<'a> = &'a mut dyn FnMut() -> u32;
 
 /// How far into what it hit a stopped projectile sits, along its forward axis (`CProjectile::ComputeStuckPosition`,
@@ -2125,7 +2126,7 @@ mod tests {
     }
 
     /// An arrow of model length `length` launched from the origin toward `aim`, stopped by a wall at `point` on its next update
-    /// with each `rand() % 100` answering `roll`. Answers the stop, the arrow and how many rolls were drawn.
+    /// with each `rand()` answering `roll`. Answers the stop, the arrow and how many rolls were drawn.
     fn stopped_at(length: f32, aim: [f32; 3], point: [f32; 3], roll: u32) -> (ArrowStop, Flying, u32) {
         let flight = Flight { length, ..ARROW };
         let mut arrow = launched([0.0; 3], &flight, aim);
@@ -2196,8 +2197,35 @@ mod tests {
         }
         assert!((stuck_depth(2.0, 99) - 1.005).abs() < 1e-6);
         assert!((stuck_depth(0.9126, 99) - 0.9126 * 0.5025).abs() < 1e-6);
+        assert_eq!(stuck_depth(2.0, 0), 1.5);
         for roll in 0..100 {
-            assert!(stuck_depth(2.0, roll) >= 1.0, "{roll}");
+            let depth = stuck_depth(2.0, roll);
+            assert!(depth > 1.0 && depth <= 1.5, "{roll}: {depth}");
+            if roll > 0 {
+                assert!(depth < stuck_depth(2.0, roll - 1), "deeper at the higher roll {roll}");
+            }
+        }
+    }
+
+    /// The part held back, 0.25 x (roll / 100) x length + 0.25 x length, is worked wide and rounded to a float once (`FSTP` at
+    /// 0x007E6AD5); the length less it is rounded once more (0x007E6AE3). No step before the sum is rounded to a float.
+    #[test]
+    fn compute_stuck_position_rounds_the_held_back_part_once_and_then_the_difference() {
+        // Length 1, roll 57: the part held back is 0.3925, which lies above the middle of two floats and goes to the upper.
+        // 1 less that is exactly between two floats and goes to the even one, the float below 0.6075. With 0.57 rounded to
+        // a float first, the sum is itself a tie that goes down, and the depth comes out 0.6075.
+        let depth = stuck_depth(1.0, 57);
+        assert_eq!(depth.to_bits(), 0.6075f32.to_bits() - 1);
+        let (length, roll) = (1.0f32, 57.0f32);
+        let each_step_rounded = length - (length * 0.25 + length * roll / 100.0 * 0.25);
+        assert_ne!(depth, each_step_rounded);
+        for length in [0.37f32, 0.9126, 1.0, 2.0] {
+            let wide = f64::from(length);
+            for roll in 0..100 {
+                let held_back = (STUCK_SHARE * (f64::from(roll) / STUCK_ROLL_SCALE) * wide + STUCK_SHARE * wide) as f32;
+                let want = (wide - f64::from(held_back)) as f32;
+                assert_eq!(stuck_depth(length, roll), want, "{length} {roll}");
+            }
         }
     }
 
