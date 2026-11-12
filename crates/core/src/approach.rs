@@ -611,6 +611,76 @@ mod tests {
         assert_eq!(path[4], target);
     }
 
+    fn five() -> Vec<[f32; 3]> {
+        vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 2.0, 3.0],
+            [4.0, 5.0, 6.0],
+            [7.0, 8.0, 9.0],
+            [10.0, 11.0, 12.0],
+        ]
+    }
+
+    /// `Path::SetWaypointAndTruncate` (0x00A483A0), reached through `LookAheadApproach`: an index inside the path has that
+    /// waypoint's three components all set to the value (0x00A483D9-0x00A483E6). Here waypoint 1 is blocked, so the run from
+    /// the end starts at 2 and the target is set at 3, the path's 4th of 5.
+    #[test]
+    fn set_waypoint_and_truncate_sets_all_three_components_of_the_waypoint_at_the_index() {
+        let mut path = five();
+        let blocked = five()[1];
+        let target = [-1.0, -2.0, -3.0];
+        assert!(look_ahead_approach(
+            &mut path,
+            1,
+            [0.0; 3],
+            target,
+            LOOK_AHEAD_BUDGET,
+            |a, _| a != blocked,
+            || 0.0
+        ));
+        assert_eq!(path[3], target);
+    }
+
+    /// `Path::SetWaypointAndTruncate` (0x00A483A0) drops every waypoint after the index (RemoveRange(index+1, size) at
+    /// 0x00A4841D) and keeps those before it as they were: the creature at its place sees the target, so the next waypoint
+    /// (1) becomes it, the three after it go and waypoint 0 stays.
+    #[test]
+    fn set_waypoint_and_truncate_drops_what_follows_the_index_and_keeps_what_precedes_it() {
+        let mut path = five();
+        let target = [-1.0, -2.0, -3.0];
+        assert!(look_ahead_approach(
+            &mut path,
+            1,
+            [0.0; 3],
+            target,
+            LOOK_AHEAD_BUDGET,
+            |_, _| true,
+            || 0.0
+        ));
+        assert_eq!(path, vec![five()[0], target]);
+    }
+
+    /// `Path::SetWaypointAndTruncate` (0x00A483A0) given an index at the path's end appends the value (push_back at
+    /// 0x00A4842F) and keeps every waypoint: the budget is spent after the last waypoint is tried, so the target goes after
+    /// it.
+    #[test]
+    fn set_waypoint_and_truncate_appends_at_the_end_and_keeps_the_path() {
+        let mut path = five();
+        let target = [-1.0, -2.0, -3.0];
+        assert!(look_ahead_approach(
+            &mut path,
+            1,
+            [0.0; 3],
+            target,
+            LOOK_AHEAD_BUDGET,
+            |_, _| true,
+            || 1.0
+        ));
+        let mut expected = five();
+        expected.push(target);
+        assert_eq!(path, expected);
+    }
+
     /// `IsGoalFarFromCameraFocus` (0x007C4B80) answers false for a parameter word of 2 or less, the -1 left by
     /// `MovementParameters`' constructor included (signed compare and JLE at 0x007C4B8F), however far the goal is.
     #[test]
