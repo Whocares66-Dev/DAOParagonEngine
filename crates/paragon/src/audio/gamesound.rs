@@ -220,7 +220,7 @@ fn sound_set_line(
 const SOUND_SET_COMBAT_DEATH: i32 = 18;
 
 /// The creature's gender 2, a woman: the value the exe compares a gender byte with (`CMP byte ptr [ESI + 0x50], 0x2` at
-/// 0x00748A7C). That the voice's `_f` event is chosen by it (`PlaySoundSetVoice` 0x0069FE50, called at 0x006B5AC4) is not read here.
+/// 0x00748A7C).
 const SOUND_SET_FEMALE_GENDER: i32 = 2;
 
 /// The group of a sound set's project whose properties `SetSoundSet` reads, and the property (0x00B10670 is the name's
@@ -467,7 +467,8 @@ fn script_requests(
                         continue;
                     }
                 }
-                let female = world.0.get(creature).and_then(|o| o.state.get("gender")).copied() == Some(SOUND_SET_FEMALE_GENDER);
+                let female =
+                    world.0.get(creature).and_then(|o| o.state.get("gender")).copied() == Some(SOUND_SET_FEMALE_GENDER);
                 // The draws come before the audibility gates (0x006B58C6 takes the bag's line whatever the listener's
                 // distance), so the shuffle bag and the shared generator advance as the exe's do.
                 let Some((set, strref)) = sound_set_line(
