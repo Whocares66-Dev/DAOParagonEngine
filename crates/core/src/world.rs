@@ -364,13 +364,6 @@ impl PlotGroup {
     }
 }
 
-impl Default for PlotGroup {
-    /// A group of no resref, as [`PlotGroup::plot_group`] makes one.
-    fn default() -> Self {
-        Self::plot_group("")
-    }
-}
-
 /// The journal: the quests active and completed, and the one marked active (the map points to its destination).
 #[derive(Clone, Debug)]
 pub struct Journal {

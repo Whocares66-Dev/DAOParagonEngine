@@ -931,7 +931,7 @@ pub fn world_from_save(
     for g in &save.campaign.journal_groups {
         world
             .journal
-            .read_plot_group_from_save(&g.resref, g.priority, g.open_in_current, g.open_in_completed);
+            .read_plot_group_from_save(&g.resref, g.priority, g.open_in_current, g.open_in_completed); // 0x005FFAD4
     }
     // The three lists replayed through the journal's own rules, then the marked quest (`Journal::ReadFromSave` 0x006F7290: the
     // active list through UpdateEntry, the completed one through UpdateEntry and CompletePlot, the third through AddEntry, and
@@ -985,7 +985,7 @@ pub fn world_from_save(
     // 0x006F8045 on), within `Journal::ReadFromSave`, which `CCModule::ReadFromSave` calls at 0x005FFAD4.
     world
         .journal
-        .read_conversations_from_save(&save.campaign.journal_conversations);
+        .read_conversations_from_save(&save.campaign.journal_conversations); // 0x005FFAD4
     restore_decay(&mut world, save);
     // A Paragon save from before the bar (no set saved) kept that build's default, false, not a script's choice: it
     // takes ArmyControl's constructor default instead (enabled, 0x006FD5C2).
