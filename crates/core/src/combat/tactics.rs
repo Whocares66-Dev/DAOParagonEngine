@@ -332,7 +332,7 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{TACTIC_USE_ITEM, Tactic, TacticsData, restore_tactics, tactics_of};
+    use super::{TACTIC_USE_ITEM, TACTICS_AT_FIRST, Tactic, TacticsData, restore_tactics, tactics_of};
     use crate::combat::tests::call;
     use crate::vm::commands::{
         GET_NUM_TACTICS, GET_TACTIC_COMMAND, GET_TACTIC_COMMAND_ITEM_TAG, GET_TACTIC_CONDITION_OBJECT,
@@ -438,11 +438,11 @@ mod tests {
         assert_eq!(t, Tactic::default());
     }
 
-    /// A creature in the party's pool (follower state 2), so it has tactics.
+    /// A creature in the party's pool (follower state 2), with the new tactics object joining gives it.
     fn follower(w: &mut World) -> u32 {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
         let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
-        w.get_mut(c).unwrap().state.insert("follower_state", 2);
+        crate::party::restore_follower_state(w, c, 2);
         c
     }
 
@@ -618,6 +618,91 @@ mod tests {
         resize(&mut w, c, 4);
         for preset in tactics_of(&w, c).unwrap().custom {
             assert_eq!(preset, vec![row(5), row(6), Tactic::default(), Tactic::default()]);
+        }
+    }
+
+    /// PartyTactics::SetNumTactics (0x007AFB70) resizes each preset on its own (0x007AFBC4): a preset shorter or longer
+    /// than the live rows keeps its own rows below n and gets new rows from its own length up.
+    #[test]
+    fn each_preset_is_resized_from_its_own_length() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        assert!(restore_tactics(
+            &mut w,
+            c,
+            TacticsData {
+                enabled: true,
+                entries: vec![row(5), row(6)],
+                custom: vec![vec![row(1)], vec![row(1), row(2), row(3), row(4), row(5)], vec![]],
+                ..TacticsData::default()
+            }
+        ));
+        resize(&mut w, c, 3);
+        let t = tactics_of(&w, c).unwrap();
+        assert_eq!(t.entries, vec![row(5), row(6), Tactic::default()]);
+        assert_eq!(
+            t.custom,
+            vec![
+                vec![row(1), Tactic::default(), Tactic::default()],
+                vec![row(1), row(2), row(3)],
+                vec![Tactic::default(); 3],
+            ]
+        );
+    }
+
+    /// The loop walks the presets there are (bounded at 0x007AFBA5): none is added or removed, whatever n is.
+    #[test]
+    fn the_number_of_presets_is_kept() {
+        let mut w = World::default();
+        let c = with_rows(&mut w, &[row(5)]);
+        let presets = tactics_of(&w, c).unwrap().custom.len();
+        for n in [0, 6, 2] {
+            resize(&mut w, c, n);
+            assert_eq!(tactics_of(&w, c).unwrap().custom.len(), presets);
+        }
+    }
+
+    /// SetNumTactics touches the rows alone: the preset ids, type, index, dirty flag and the party AI switch stay, and
+    /// without the handler's notification flag no alert is sent.
+    #[test]
+    fn only_the_rows_change() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        assert!(restore_tactics(
+            &mut w,
+            c,
+            TacticsData {
+                enabled: true,
+                dirty: true,
+                preset_type: 2,
+                preset_index: 1,
+                entries: vec![row(5)],
+                presets: vec![10, 20],
+                custom: vec![vec![row(5)]; 3],
+            }
+        ));
+        let alerts = w.interface.alert_requests.len();
+        call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(3), I(0)]);
+        let t = tactics_of(&w, c).unwrap();
+        assert_eq!(
+            (t.enabled, t.dirty, t.preset_type, t.preset_index, t.presets),
+            (true, true, 2, 1, vec![10, 20])
+        );
+        assert_eq!(w.interface.alert_requests.len(), alerts);
+    }
+
+    /// The PartyTactics constructor's SetNumTactics(TACTICS_AT_FIRST) (0x007B162E): a new member's live rows and each
+    /// custom preset hold that many fresh rows.
+    #[test]
+    fn a_new_members_rows_and_presets_are_resized_together() {
+        let w = World::default();
+        // The hero is in the pool from the start, with a new tactics object.
+        let t = tactics_of(&w, w.hero()).unwrap();
+        let fresh = vec![Tactic::default(); TACTICS_AT_FIRST as usize];
+        assert_eq!(t.entries, fresh);
+        assert!(!t.custom.is_empty());
+        for preset in t.custom {
+            assert_eq!(preset, fresh);
         }
     }
 
