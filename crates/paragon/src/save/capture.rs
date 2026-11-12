@@ -443,7 +443,9 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
         },
         // SavegamePlayerSoundSet (16951): the creature's set (+0x96C).
         sound_set: paragon_core::sound_set(world, id).to_owned(),
-        class_ranks: Vec::new(),
+        // SavegameCreatureClassRankList (16464): the class list (+0x544) in its order, class and rank (`SaveSchema::AddCreatureCommonFields`
+        // 0x006B7A30).
+        class_ranks: world.get(id).map_or_else(Vec::new, |o| o.creature.class_ranks.clone()),
         commands,
         current_command,
         current_subactions,

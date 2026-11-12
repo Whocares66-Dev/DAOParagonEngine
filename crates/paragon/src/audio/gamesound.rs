@@ -170,7 +170,6 @@ fn stop_started(mixer: &mut Mixer, started: &Started, event: &str) {
 /// string of line i; the voice is `<set>/VO/<strref>_m`. Answers the set and the line's string reference.
 fn sound_set_line(
     install: &daolib_sys::Index,
-    bank: &crate::audio::soundbank::SoundBank,
     world: &mut paragon_core::World,
     bags: &mut paragon_core::sound_set::SoundSetBags,
     creature: u32,
@@ -181,11 +180,6 @@ fn sound_set_line(
     let set = paragon_core::sound_set(world, creature).trim().to_ascii_lowercase();
     if set.is_empty() {
         return None;
-    }
-    // SetSoundSet (0x006BD0E0) raises the creature's flag (+0x969) when the set's project says so, at the load
-    // (0x006BD1EB), and never lowers it: raised here at the creature's first bark from a project that does.
-    if load_sound_set(bank, &set) {
-        paragon_core::set_ignores_2da_probabilities(world, creature);
     }
     let count = install.table_number(&format!("sst_{set}.gda"), entry, "Count").ok()? as i32;
     let strid = |row: i32| {
@@ -410,6 +404,13 @@ fn script_requests(
 ) {
     let _phase = daolib_sys::profile::phase("sys gamesound::script_requests");
     started.0.retain(|(_, v)| mixer.alive(*v));
+    // The sets `SetSoundSet` (0x006BD0E0) assigned: each project's `Disable2DAProbabilities` raises the creature's flag
+    // (+0x969) at the assignment (0x006BD1EB), never lowered, before any of this frame's barks.
+    for (creature, set) in std::mem::take(&mut world.0.sound_set_loads) {
+        if load_sound_set(&mixer.bank, &set.to_ascii_lowercase()) {
+            paragon_core::set_ignores_2da_probabilities(&mut world.0, creature); // 0x006BD1ED
+        }
+    }
     if world.0.interface.sounds.is_empty() {
         return;
     }
@@ -486,15 +487,9 @@ fn script_requests(
                 let female = crate::conversation::dialogue::voice_female(&world);
                 // The draws come before the audibility gates (0x006B58C6 takes the bag's line whatever the listener's
                 // distance), so the shuffle bag and the shared generator advance as the exe's do.
-                let Some((set, strref)) = sound_set_line(
-                    &install.0,
-                    &mixer.bank,
-                    &mut world.0,
-                    &mut bags,
-                    creature,
-                    entry,
-                    probability,
-                ) else {
+                let Some((set, strref)) =
+                    sound_set_line(&install.0, &mut world.0, &mut bags, creature, entry, probability)
+                else {
                     debug!("sound set: object {creature} entry {entry}: no line");
                     continue;
                 };

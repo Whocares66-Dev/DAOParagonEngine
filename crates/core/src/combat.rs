@@ -116,6 +116,10 @@ pub struct CreatureData {
     /// the host last placed them. The host writes them as it writes the creature's place; the melee rings 1 to 9
     /// are centred on them (melee_ring.rs, DAOLib dev/TURN_BASED.md).
     pub crust_nodes: Vec<(i32, [f32; 3])>,
+    /// What its rings' centres were last made from (`CCCreature::UpdateMeleeRingCentre` 0x006A3060 stores each ring's centre at
+    /// the ring's +0..+0xC): the place, orientation and crust nodes as they stood then. The rings are placed from this, not the
+    /// creature's place now ([`crate::combat::melee_ring`]); none until it is first made.
+    pub ring_anchor: Option<crate::combat::melee_ring::RingAnchor>,
     /// The world rotation of each of [`Self::crust_nodes`] (x, y, z, w; the node's slot 0xC, as `GetModelEyePlacement` 0x006CA450
     /// reads the hook's), in the same order; empty where the host gave none (each is then no turn).
     pub crust_turns: Vec<[f32; 4]>,
@@ -181,8 +185,10 @@ pub struct CreatureData {
     pub heartbeat: Option<f32>,
     /// The update's own timers: the heartbeat's and the roam check's.
     pub timers: crate::creature_update::UpdateTimers,
-    /// Its rank in each class, as `SetClassRank` set it (creature.rs), by class.
-    pub class_ranks: HashMap<i32, i32>,
+    /// Its class list (+0x544, `ClassRank`s: the class at +0x58, the rank at +0x68), in its order: a save's
+    /// (SavegameCreatureClassRankList) as loaded, then as `SetClassRank` changes it (creature.rs). The first entry of a class
+    /// answers for it.
+    pub class_ranks: Vec<(i32, i32)>,
     /// Its attack's record: the swing's results, times and damage effects (attack.rs).
     pub attack: crate::combat::attack::AttackRecord,
     /// Its weapons' trails as `EnableWeaponTrail` last set them (0x006A01B0 keeps the flag at +0xB6D and switches the

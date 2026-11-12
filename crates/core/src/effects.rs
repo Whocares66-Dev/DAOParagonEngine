@@ -438,6 +438,31 @@ pub fn on_anim_event_deathblow_damage(f: &mut Functions<'_>, object: u32, text: 
     f.apply_effect_on_object(object, e);
 }
 
+/// The visual effects row of a decapitation's blood (`OnAnimEventDecapitateVFX` 0x006A5C10: `MOV dword ptr [ESP + 0xc], 0x402` at
+/// 0x006A5C59, the request's row).
+pub const DECAPITATE_BLOOD_VFX: i32 = 0x402;
+
+/// `CCCreature::OnAnimEventDecapitateVFX` (0x006A5C10; the animation event 29, `OnAnimationEvent` 0x006C0BF0's case 0x1D, the call
+/// at 0x006C0C8D): a creature that can bleed (`CanBleed`, CALL 0x006A5C37, `JZ` at 0x006A5C3E) has the blood
+/// [`DECAPITATE_BLOOD_VFX`] placed on it (`VfxManager::Get`, CALL 0x006A5C79, then `Place`, CALL 0x006A5C80), no effect behind
+/// it; one that cannot bleed, nothing. Not for a thing that is not a creature.
+pub fn on_anim_event_decapitate_vfx(f: &mut Functions<'_>, object: u32) {
+    let Some(appearance) = f
+        .world
+        .get(object)
+        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        .map(|o| o.appearance)
+    else {
+        return;
+    };
+    if f.data
+        .is_some_and(|d| !crate::world::creature::can_bleed(d, appearance))
+    {
+        return;
+    }
+    f.world.vfx_places.push((object, DECAPITATE_BLOOD_VFX));
+}
+
 /// `SEffectsHolder::StartHeldVisualEffect(id)` (0x0079FD00), as the conjure's first run calls it with the use's int 3
 /// (`CSSubActionHandler::Conjure` 0x007A66A0, 0x007A671B: not for 0): the holder's effect of that id whose engine int 2
 /// (its visual's row) is set and whose int [`HELD`] is 1 has its visual started and the int cleared

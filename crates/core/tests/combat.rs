@@ -181,7 +181,7 @@ fn swing_retests_its_attacker_every_run() {
 fn melee_ring_spot_needs_its_attacker() {
     let (mut w, area) = world();
     let target = creature(&mut w, area, 1, [0.0; 3]);
-    assert!(melee_ring_spot(&mut Functions::new(&mut w), 9999, target, true, &|_| true).is_none());
+    assert!(melee_ring_spot(&mut Functions::new(&mut w), 9999, target, true, &|_| Some(0.0)).is_none());
 }
 
 /// `ForScript_GetCreatureProperty` (0x0066CF60 under script command 738): the answer starts at -1.0 and is written only for a

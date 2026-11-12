@@ -1318,6 +1318,13 @@ pub struct World {
     /// an impact): never kept on their target, so handed here for the host to play once: the
     /// target and the effect. The host takes them.
     pub instant_visuals: Vec<(u32, crate::effects::EffectData)>,
+    /// Visual effects the engine places on an object itself, with no effect behind them (`VfxManager::Get` 0x0079E820 then
+    /// `VfxManager::Place` 0x0079EDC0 on the object): the object and the visual effects row, played once. The host takes them.
+    pub vfx_places: Vec<(u32, i32)>,
+    /// Sound sets `ForScript_SetSoundSet` (0x006BD0E0) has assigned and now loads (0x005BA220 at 0x006BD182): the creature and
+    /// the set's name. The host's audio takes them, reads the project's `Disable2DAProbabilities` and raises the creature's
+    /// flag (+0x969, 0x006BD1EB) at once, before any bark.
+    pub sound_set_loads: Vec<(u32, String)>,
     /// Temporary camera shake effects applied (the holder and the effect: duration in its +0x2C, four floats of its script
     /// arguments, `ApplyCameraShake` 0x0079F300 through `CCObject::ApplyScreenFade` 0x00695FE0): the host starts the shake.
     pub camera_shakes: Vec<(u32, crate::effects::EffectData)>,
@@ -1466,6 +1473,8 @@ impl Default for World {
             animation_requests: std::collections::HashMap::new(),
             queued_abilities: Vec::new(),
             instant_visuals: Vec::new(),
+            vfx_places: Vec::new(),
+            sound_set_loads: Vec::new(),
             camera_shakes: Vec::new(),
             appear_clips: Vec::new(),
             applied_visuals: Vec::new(),

@@ -117,8 +117,9 @@ pub use combat::attack::{
 pub use combat::deathblow::deathblow_bind;
 pub use combat::decay::{CorpseDecay, Decays, corpse_fade, decay_corpse_hidden, decay_corpses_shown};
 pub use combat::melee_ring::{
-    RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place, place_covered_by_circle,
-    refresh_melee_ring as refresh_melee_rings, ring_facing, sweep as sweep_melee_rings, width_in_places, within_band,
+    RingAnchor, RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place,
+    place_covered_by_circle, refresh_melee_ring as refresh_melee_rings, ring_facing, sweep as sweep_melee_rings,
+    update_melee_ring_centres, width_in_places, within_band,
 };
 pub use combat::modal::{
     AbilityGuiAttribute, BlendTreeChange, TYPE_SHAPECHANGE, order_modal_off, queue_player_command_now,
@@ -183,8 +184,8 @@ pub use effects::{
     FLAG_DISABLE_COMBAT, FLAG_DISABLE_INPUT, FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS, FLAG_DISABLE_SPELLS,
     FLAG_DISABLE_TALENTS, HELD, KeptArrays, TYPE_VISUAL_EFFECT, add_conjure_effect, age_effects,
     apply_requested_effects, apply_visual_effect, common_effect_flags, effect_counter, effects_flags,
-    hold_inactive_effects, on_anim_event_deathblow_damage, remove_visual_effects, restore_effect_counter,
-    set_effects_active, should_start_effect_visual, start_held_visual_effect,
+    hold_inactive_effects, on_anim_event_deathblow_damage, on_anim_event_decapitate_vfx, remove_visual_effects,
+    restore_effect_counter, set_effects_active, should_start_effect_visual, start_held_visual_effect,
 };
 pub use end_shared::{CommandEnd, LOADED_LOOK_PARTS, LoadedShots, RootHold};
 pub use interface::chains::{ChainEntry, ability_chains, handle_message_find_ability_chains_message};
@@ -303,9 +304,9 @@ pub use world::creature::{
     set_sound_set, set_weapons_drawn, sound_set, state_key, update_weapon_trees, weapon_style, weapons_drawn,
 };
 pub use world::creature::{
-    appearance_has_turn_attacks, area_by_x, can_bleed, creature_should_show_interactive_effect, get_minimap_flags,
-    has_paralyze_effect, has_poison_effect, refresh_shown_in_room, resume_after_cutscene, set_is_statue,
-    set_shown_in_room, shown_in_room, suspend_for_cutscene, within_camera_range,
+    appearance_has_turn_attacks, area_by_x, can_bleed, creature_should_show_interactive_effect,
+    for_script_set_class_rank, get_minimap_flags, has_paralyze_effect, has_poison_effect, refresh_shown_in_room,
+    resume_after_cutscene, set_is_statue, set_shown_in_room, shown_in_room, suspend_for_cutscene, within_camera_range,
 };
 pub use world::destroy;
 pub use world::doors;

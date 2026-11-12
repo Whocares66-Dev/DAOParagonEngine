@@ -19,7 +19,7 @@ fn second_from_the_east(target_z: f32, cell_height: &dyn Fn([f32; 2]) -> f32) ->
     let (mut w, area) = world();
     let target = creature(&mut w, area, 0, [0.0, 0.0, target_z]);
     let first = creature(&mut w, area, 0, [5.0, 0.0, target_z]);
-    let fits = |_: [f32; 2]| true;
+    let fits = |_: [f32; 2]| Some(0.0);
     melee_ring_spot(&mut Functions::new(&mut w), first, target, true, &fits).unwrap();
     let ring_clear = |_: [f32; 2], _: f32| true;
     let wedge_clear = |_: [[f32; 2]; 3]| true;
@@ -74,7 +74,7 @@ fn target_with_bodies(bodies: &[[f32; 3]]) -> (World, u32, Vec<u32>) {
     let target = creature(&mut w, area, 0, [0.0; 3]);
     common::set_health(&mut w, target, 10.0);
     let first = creature(&mut w, area, 0, [0.0, -5.0, 0.0]);
-    melee_ring_spot(&mut Functions::new(&mut w), first, target, true, &|_| true).unwrap();
+    melee_ring_spot(&mut Functions::new(&mut w), first, target, true, &|_| Some(0.0)).unwrap();
     let ids: Vec<u32> = bodies
         .iter()
         .map(|&at| {
@@ -99,7 +99,7 @@ fn refresh_melee_ring_0x006ac510_marks_bodies_in_ascending_id() {
     let (low, high) = (ids[0], ids[1]);
     w.get_mut(target).unwrap().creature.perceived = vec![high, low];
     refresh(&mut w, target, &RingWalls::open());
-    let spot = melee_ring_spot(&mut Functions::new(&mut w), high, target, true, &|_| true).unwrap();
+    let spot = melee_ring_spot(&mut Functions::new(&mut w), high, target, true, &|_| Some(0.0)).unwrap();
     assert!(
         (bearing(spot) - 90.0).abs() > 9.0,
         "the lower id holds the places east: {spot:?}"
@@ -121,7 +121,7 @@ fn melee_ring_clear_body_0x007cbbf0_frees_a_body_only_when_perception_loses_it()
     refresh(&mut w, target, &RingWalls::open());
     let area = w.get(target).unwrap().area;
     let second = creature(&mut w, area, 0, [5.0, 0.0, 0.0]);
-    let fits = |_: [f32; 2]| true;
+    let fits = |_: [f32; 2]| Some(0.0);
     let spot = melee_ring_spot(&mut Functions::new(&mut w), second, target, true, &fits).unwrap();
     assert!(
         (bearing(spot) - 90.0).abs() > 9.0,
@@ -146,7 +146,7 @@ fn mark_perceived_body_0x007cc870_leaves_a_body_at_the_centre_unclamped() {
     refresh(&mut w, target, &RingWalls::open());
     let area = w.get(target).unwrap().area;
     let north = creature(&mut w, area, 0, [0.3, 5.0, 0.0]);
-    let spot = melee_ring_spot(&mut Functions::new(&mut w), north, target, true, &|_| true).unwrap();
+    let spot = melee_ring_spot(&mut Functions::new(&mut w), north, target, true, &|_| Some(0.0)).unwrap();
     assert!(spot[0] < 0.0, "the eastern half is covered: {spot:?}");
 }
 
@@ -168,7 +168,7 @@ fn refresh_melee_ring_without_a_walk_grid_leaves_no_place_from_afar() {
     let area = w.get(target).unwrap().area;
     let far = creature(&mut w, area, 0, [5.0, 0.0, 0.0]);
     assert_eq!(
-        melee_ring_spot(&mut Functions::new(&mut w), far, target, true, &|_| true),
+        melee_ring_spot(&mut Functions::new(&mut w), far, target, true, &|_| Some(0.0)),
         None
     );
 }
@@ -244,7 +244,7 @@ fn refresh_melee_ring_0x006ac510_refreshes_an_update_always_ring_before_any_clai
         let mut f = Functions::new(&mut w);
         f.data = Some(&Always);
         refresh_melee_rings(&mut f, target, &RingWalls::open());
-        melee_ring_spot(&mut f, attacker, target, true, &|_| true).unwrap()
+        melee_ring_spot(&mut f, attacker, target, true, &|_| Some(0.0)).unwrap()
     };
     assert!(
         (bearing(run(0)) - EAST).abs() < UNDER_THE_BODY,

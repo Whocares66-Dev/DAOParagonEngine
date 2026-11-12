@@ -406,8 +406,8 @@ pub const DEFAULT_SOUND_SET: &str = "default_sound_set";
 /// `CCCreature::ForScript_SetSoundSet` (0x006BD0E0, GOG; DAOLib dev/AUDIO.md "0x006BD0E0 in full", DAOLib 806d525):
 /// nothing when the name is the creature's set already (0x004C0DE0 at 0x006BD12D, exact and case-sensitive); else
 /// the name stored as given (+0x96C, 0x006BD155) and, with `default`, as the default too (+0x988, 0x006BD16B). Both
-/// stores come before the project load (0x005BA220 at 0x006BD182), so a failed load leaves them; what follows a load
-/// (the old project let go, `Disable2DAProbabilities`, the `sse_` faces) is the host's audio. Its callers: SetSoundSet
+/// stores come before the project load (0x005BA220 at 0x006BD182), so a failed load leaves them; the load is handed to the
+/// host's audio (`World::sound_set_loads`), which raises `Disable2DAProbabilities` (0x006BD1EB) then, not at a bark. Its callers: SetSoundSet
 /// (182, `ScriptCommand::SETSOUNDSET` 0x00664350) with `default`; the template load (`load_sound_set`); the save load
 /// (0x006BE980: SavegameDefaultSoundSet 16952 into +0x988, then SavegamePlayerSoundSet 16951 through this call without
 /// `default`); the GUI's SetSoundSetMessage (0x0060B9C0, directly) without it; the creature's message handler
@@ -423,6 +423,11 @@ pub fn set_sound_set(world: &mut crate::world::World, creature: u32, name: &str,
     x.strings.insert(SOUND_SET, name.to_owned());
     if default {
         x.strings.insert(DEFAULT_SOUND_SET, name.to_owned());
+    }
+    // An empty name loads nothing (0x006BD173); else the project's load and its `Disable2DAProbabilities` test, the host's
+    // audio, at the assignment.
+    if !name.is_empty() {
+        world.sound_set_loads.push((creature, name.to_owned())); // CALL 0x006BD182
     }
 }
 
@@ -1125,31 +1130,25 @@ impl Functions<'_> {
             }
             SET_CLASS_RANK => {
                 // SetClassRank (0x0065F490 into `CCCreature::ForScript_SetClassRank` 0x006B6120, DAOLib dev/script_commands/placeables.md): a creature's
-                // class list (combat.rs's CreatureData), by class: a rank of 0 takes the class off
-                // (and does nothing for one not there), any other is set or added, unchecked.
-                // Nothing is recomputed and no event sent. Anything not a creature: nothing.
+                // class list (combat.rs's CreatureData) walked in order for the first entry of the class: a rank of 0 takes it out
+                // where it stands (`RemoveAt`), any other sets its rank in place; with none found, a rank other than 0 is added at
+                // the end (`push_back`) and 0 does nothing. Nothing is recomputed and no event sent. Anything not a creature: nothing.
                 let o = m.pop_object()?;
                 let class = m.pop_int()?;
                 let rank = m.pop_int()?;
-                if let Some(o) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
-                    if rank == 0 {
-                        o.creature.class_ranks.remove(&class);
-                    } else {
-                        o.creature.class_ranks.insert(class, rank);
-                    }
-                }
+                for_script_set_class_rank(self.world, o, class, rank);
             }
             GET_CLASS_RANK => {
-                // GetClassRank (0x0065F510 into `CCCreature::ForScript_GetClassRank` 0x006B1560): the class's rank in a creature's list, else 0; as set
-                // (the template's class list, SavegameCreatureClassRankList's, is not given it).
+                // GetClassRank (0x0065F510 into `CCCreature::ForScript_GetClassRank` 0x006B1560): the rank of the first entry of the
+                // class in a creature's list (+0x544, walked in order), else 0. The list is a save's as loaded, then as SetClassRank
+                // changes it.
                 let o = m.pop_object()?;
                 let class = m.pop_int()?;
                 let rank = self
                     .world
                     .get(o)
-                    .and_then(|o| o.creature.class_ranks.get(&class))
-                    .copied()
-                    .unwrap_or(0);
+                    .and_then(|o| o.creature.class_ranks.iter().find(|&&(c, _)| c == class))
+                    .map_or(0, |&(_, rank)| rank);
                 m.push(Value::Int(rank));
             }
             // RandomFloat 0x0064EB20 (random.rs unit: MSVC rand on its own state, 0 to 1 inclusive).
@@ -1239,6 +1238,26 @@ pub fn set_is_statue(world: &mut crate::world::World, o: u32, statue: bool) {
     if statue && world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
         // PUSH 1 / PUSH 1 / CALL 0x0073C930 at 0x0069F4B3: hard and and_static, a static command under way ended too.
         world.clear_all_commands_with(o, true, true);
+    }
+}
+
+/// `CCCreature::ForScript_SetClassRank` (0x006B6120): the creature's class list (+0x544) walked in order for the first entry of
+/// `class`: a `rank` of 0 takes it out where it stands (`RemoveAt`), any other sets its rank in place; with none found, a rank
+/// other than 0 is added at the end (`push_back`) and 0 does nothing. Its callers: the script command `SetClassRank`
+/// (0x0065F490) and the creature's load, once for each entry of SavegameCreatureClassRankList (`CCCreature::LoadFromStruct`
+/// 0x006BE980, CALL 0x006BEF48). Anything not a creature: nothing.
+pub fn for_script_set_class_rank(world: &mut crate::world::World, creature: u32, class: i32, rank: i32) {
+    let Some(o) = world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) else {
+        return;
+    };
+    let ranks = &mut o.creature.class_ranks;
+    match ranks.iter().position(|&(c, _)| c == class) {
+        Some(at) if rank == 0 => {
+            ranks.remove(at);
+        }
+        Some(at) => ranks[at].1 = rank,
+        None if rank != 0 => ranks.push((class, rank)),
+        None => {}
     }
 }
 
@@ -1482,6 +1501,24 @@ mod tests {
         assert!(w.get(outside).is_some_and(|o| !o.state.contains_key("team_seq")));
     }
 
+    /// `ForScript_SetSoundSet` (0x006BD0E0): every assignment of a new, non-empty set hands its project's load to the host
+    /// (0x006BD182), each in turn, so a set given and replaced before any bark still has its `Disable2DAProbabilities` read
+    /// (0x006BD1EB); the same name again (0x006BD12D) and an empty one (0x006BD173) load nothing.
+    #[test]
+    fn for_script_set_sound_set_loads_each_set_at_assignment() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        super::set_sound_set(&mut w, c, "ss_first", false);
+        super::set_sound_set(&mut w, c, "ss_first", false);
+        super::set_sound_set(&mut w, c, "ss_second", true);
+        super::set_sound_set(&mut w, c, "", false);
+        assert_eq!(
+            std::mem::take(&mut w.sound_set_loads),
+            [(c, "ss_first".to_owned()), (c, "ss_second".to_owned())]
+        );
+        assert_eq!(super::sound_set(&w, c), "");
+    }
+
     /// `BuildModel`'s sound set after a changed appearance (0x006BE021, 0x006BE063): the appearance back at its original row
     /// gives the default sound set again; another row takes apr_base's `Default_Sound_Set`, where the table has one.
     #[test]
@@ -1639,6 +1676,34 @@ mod tests {
         assert_eq!(call(&mut w, c, GET_CREATURE_CAN_BE_TRACKED, &[O(c)]), [I(1)]);
         call(&mut w, c, SET_CREATURE_CAN_BE_TRACKED, &[O(c), I(0)]);
         assert_eq!(call(&mut w, c, GET_CREATURE_CAN_BE_TRACKED, &[O(c)]), [I(0)]);
+    }
+
+    /// `ForScript_SetClassRank` (0x006B6120) keeps the list's order: a rank set on a class there changes it in place, a 0 takes
+    /// the entry out where it stands, a new class goes at the end; `ForScript_GetClassRank` (0x006B1560) answers the first entry
+    /// of the class. A loaded list (a save's) is read the same way.
+    #[test]
+    fn for_script_set_class_rank_0x006b6120_keeps_the_lists_order() {
+        /// Fixture: class ids and ranks a script or a save gives.
+        const ROGUE: i32 = 4;
+        /// Fixture: a second class.
+        const WARRIOR: i32 = 5;
+        /// Fixture: a third class.
+        const MAGE: i32 = 6;
+        /// Fixture: a rank.
+        const RANK: i32 = 3;
+        /// Fixture: another rank.
+        const OTHER_RANK: i32 = 7;
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        w.get_mut(c).unwrap().creature.class_ranks = vec![(ROGUE, RANK), (WARRIOR, RANK), (MAGE, RANK)];
+        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(WARRIOR), I(OTHER_RANK)]);
+        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(ROGUE), I(0)]);
+        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(ROGUE), I(OTHER_RANK)]);
+        assert_eq!(
+            w.get(c).unwrap().creature.class_ranks,
+            [(WARRIOR, OTHER_RANK), (MAGE, RANK), (ROGUE, OTHER_RANK)]
+        );
+        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(MAGE)]), [I(RANK)]);
     }
 
     #[test]

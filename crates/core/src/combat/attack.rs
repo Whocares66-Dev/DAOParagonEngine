@@ -987,19 +987,20 @@ pub const LUNGE_MS: i32 = 500;
 /// The swing's lunge (`CSSubActionHandler::Swing` 0x007A87C0 after its clip is played, 0x007A8A8E-0x007A8BA7, read 2026-11-06):
 /// only at a creature target, and not where that target is itself lunging at this attacker (its attack target the attacker and
 /// its root motion's +0x6A set, `IsRootMotionLunging` 0x006A3CB0). The attacker's place on the target's ring is asked and claimed
-/// (`MeleeRingSpot`, slot 0x98, with the space 0.0: `fits` is the place's test at that space); none fails the swing −5, its clip
+/// (`MeleeRingSpot`, slot 0x98, with the space 0.0: `fits` is the host's half of the place's test at that space, as
+/// [`crate::combat::melee_ring::melee_ring_spot`] takes it); none fails the swing −5, its clip
 /// already playing. Farther than 0.25 m from it, and with the way from it to the target's strike point (slot 0x74 from the
 /// attacker's place) within 30 degrees of the attacker's facing, the lunge starts toward the place
 /// (`CCCreature::StartRootMotionLunge` 0x006A3C50, ECX the attacker): unless the attacker's effects' flags have bit 1
 /// (DISABLE_MOVEMENT), its root motion's target is the place, its ease-position byte +0x68 and run-without-a-clip byte +0x6A set
 /// and its end 500 ms ([`LUNGE_MS`]); the creature's `lunging` flag is that +0x6A, which `EndShared` clears. The place stands at
-/// its ring's centre height (`melee_ring_place`). The distance to it is three-dimensional (`Vector3::Magnitude` at
+/// on the ground under it (`melee_ring_place`: `PointFits` sets its z to the cell's height). The distance to it is three-dimensional (`Vector3::Magnitude` at
 /// 0x007A8B1F). Answers the place lunged to.
 pub fn swing_lunge(
     f: &mut Functions<'_>,
     attacker: u32,
     target: u32,
-    fits: &dyn Fn([f32; 2]) -> bool,
+    fits: &dyn Fn([f32; 2]) -> Option<f32>,
 ) -> Result<Option<[f32; 3]>, i32> {
     let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
         return Ok(None);
@@ -2443,7 +2444,7 @@ mod tests {
     /// lunge: the host's play.
     #[test]
     fn the_lunge_spares_a_target_lunging_back() {
-        let open = |_: [f32; 2]| true;
+        let open = |_: [f32; 2]| Some(0.0);
         let (mut world, _, attacker, target) = fight(1, 0);
         world.get_mut(attacker).unwrap().position = [-1.9, 0.0, 0.0];
         world.get_mut(attacker).unwrap().set_facing(-90.0);
@@ -2681,7 +2682,7 @@ mod tests {
     /// 0x007A8B41 (0.25 m), 0x007A8B9C (30 degrees), 0x006A3C66 (DISABLE_MOVEMENT), 0x007A8B0C (−5).
     #[test]
     fn a_swing_lunges_to_its_ring_place_only_when_off_it_and_facing_the_target() {
-        let open = |_: [f32; 2]| true;
+        let open = |_: [f32; 2]| Some(0.0);
         let (mut world, _, attacker, target) = fight(1, 0);
         // The target at (2, 0); the attacker 1.9 m off along -x, facing +x (the engine angle -90).
         world.get_mut(attacker).unwrap().position = [-1.9, 0.0, 0.0];
@@ -2740,7 +2741,7 @@ mod tests {
                 &mut crate::world::game::human_spaces(&mut world),
                 attacker,
                 target,
-                &|_| false
+                &|_| None
             ),
             Err(crate::swing::NO_SPACE)
         );

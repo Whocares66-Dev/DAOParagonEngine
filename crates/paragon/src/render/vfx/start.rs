@@ -319,6 +319,7 @@ pub(crate) fn start_effects(
     let actives: Vec<(u32, bool)> = std::mem::take(&mut world.0.pictures.activity);
     let removals: Vec<u32> = std::mem::take(&mut world.0.vfx_removals);
     let asked: Vec<_> = std::mem::take(&mut world.0.instant_visuals);
+    let engine_placed: Vec<(u32, i32)> = std::mem::take(&mut world.0.vfx_places);
     let placed: Vec<u32> = seen.placed.iter().map(|o| o.0).collect();
     let rewielded: Vec<Entity> = seen
         .rewielded
@@ -499,6 +500,13 @@ pub(crate) fn start_effects(
             instants
                 .into_iter()
                 .map(|(object, row, place, look)| (object, None, row, place, look)),
+        )
+        // The engine's own placements (`VfxManager::Place` on the object, no effect behind them and no `ShouldStartEffectVisual`
+        // test): the row alone, with no effect's look (`GetVisualParams` 0x0079F540 reads one from an effect).
+        .chain(
+            engine_placed
+                .into_iter()
+                .map(|(object, row)| (object, None, i64::from(row), None, VisualLook::default())),
         )
         .collect();
     for (object, id, row, place, look_of) in starts {

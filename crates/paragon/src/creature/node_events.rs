@@ -26,6 +26,10 @@ pub const DEATHBLOW_DAMAGE: u32 = 0x1E;
 /// `CCCreature::OnAnimationEvent` 0x006C0BF0). The head parts' visibility it then updates (`CAppearance::UpdateHeadPartVisibility`
 /// 0x006A6B90) is [`update_head_part_visibility`].
 pub const DECAPITATE: u32 = 0x1C;
+/// The decapitation's blood (events.gda 29): `CCCreature::OnAnimEventDecapitateVFX` 0x006A5C10, case 0x1D of
+/// `CCCreature::OnAnimationEvent` 0x006C0BF0 (the byte table at 0x006C0DB0 gives index 7, the jump to 0x006C0C8C, the call at
+/// 0x006C0C8D).
+pub const DECAPITATE_VFX: u32 = 0x1D;
 /// "GameSpeed" (events.gda 33): the game's time scale, the event's text (`CCObject::OnAnimEventGameSpeed` 0x00696D20).
 pub const GAME_SPEED: u32 = 0x21;
 
@@ -67,6 +71,12 @@ pub struct Decapitate {
     pub entity: Entity,
 }
 
+/// A clip's event 29 reached on `entity`.
+#[derive(Message, Clone, Debug)]
+pub struct DecapitateVfx {
+    pub entity: Entity,
+}
+
 /// A clip's event 38 reached on `entity`, with its text.
 #[derive(Message, Clone, Debug)]
 pub struct VfxInstant {
@@ -82,6 +92,7 @@ impl Plugin for NodeEventsPlugin {
             .add_message::<VfxInstant>()
             .add_message::<DeathblowDamage>()
             .add_message::<Decapitate>()
+            .add_message::<DecapitateVfx>()
             .add_message::<AttachPoint>()
             .add_message::<GameSpeed>()
             // `CCObject::DispatchAnimationEvents` (0x0069A600) is the client pass's (slot 0x160, before `UpdateMovement`), which
@@ -94,6 +105,7 @@ impl Plugin for NodeEventsPlugin {
                     vfx_instants,
                     deathblow_damages,
                     decapitates,
+                    decapitate_vfxs,
                     game_speeds,
                     attach_points,
                 )
@@ -152,6 +164,11 @@ pub fn add_events(events: &[ClipEvent], clip: &mut AnimationClip) {
             commands.write_message(Decapitate { entity });
         });
     }
+    for e in events.iter().filter(|e| e.id == DECAPITATE_VFX) {
+        clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
+            commands.write_message(DecapitateVfx { entity });
+        });
+    }
     for e in events.iter().filter(|e| e.id == VFX_INSTANT) {
         let text = e.text.clone();
         clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
@@ -205,6 +222,28 @@ fn deathblow_damages(
         };
         crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
             paragon_core::on_anim_event_deathblow_damage(f, object, &event.text)
+        });
+    }
+}
+
+/// Each event 29 handed to its creature (`CCCreature::OnAnimEventDecapitateVFX` 0x006A5C10, `paragon_core::on_anim_event_decapitate_vfx`):
+/// the blood of a decapitation placed on it, played once by render/vfx.
+fn decapitate_vfxs(
+    mut events: MessageReader<DecapitateVfx>,
+    install: Option<Res<crate::world::level::Install>>,
+    world: Option<ResMut<crate::scripting::ScriptWorld>>,
+    objects: Query<&crate::scripting::ScriptObject>,
+) {
+    let (Some(install), Some(mut world)) = (install, world) else {
+        events.clear();
+        return;
+    };
+    for event in events.read() {
+        let Ok(object) = objects.get(event.entity).map(|o| o.0) else {
+            continue;
+        };
+        crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+            paragon_core::on_anim_event_decapitate_vfx(f, object) // CALL 0x006C0C8D
         });
     }
 }

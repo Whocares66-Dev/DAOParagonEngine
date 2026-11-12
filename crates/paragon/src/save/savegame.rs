@@ -412,7 +412,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         pool_name,           // the area's pool it joins (SetLocation 0x006B6E0B, CCArea::AddPooledObject)
         pool_available,      // the pool reference's available byte (0x405F)
         money: _,            // the party's purse, restored with the party
-        class_ranks: _,      // not restored: no reader of it yet
+        class_ranks,         // each entry through SetClassRank (CALL 0x006BEF48 in 0x006BE980), below
         morph: _,            // the hero's head, embedded by the caller
         portrait: _,         // the hero's portrait camera, read by the portrait screen
         quickslots: _,       // restored with the quick bars (restore_quickbars), once the backpack is back
@@ -438,6 +438,11 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             f.world.set_pool_available(id, available);
         }
         f.world.add_pooled_object(area, id);
+    }
+    // SavegameCreatureClassRankList (16464): each class and rank (16465, 16466) handed to `ForScript_SetClassRank`
+    // (0x006B6120) in the list's order, over the template's list (`CCCreature::LoadFromStruct` 0x006BE980, 0x006BEEA6 to 0x006BEF54).
+    for &(class, rank) in class_ranks {
+        paragon_core::for_script_set_class_rank(f.world, id, class, rank); // CALL 0x006BEF48
     }
     // The saved non-party byte (0x3F97) goes through AddNonPartyFollower (0x006342E0, called from CCCreature::LoadFromStruct
     // 0x006BE980 at 0x006BEB09), after the follower state: a pool member is refused, as the exe refuses it.
