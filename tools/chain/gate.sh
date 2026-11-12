@@ -81,6 +81,21 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     pwsh -NoProfile -Command ".\\tools\\build.ps1 test -p paragon-core" > "$log/core-tests.log" 2>&1
     rc=$?; say "core tests" $rc
     [ $rc = 0 ] || grep -E 'FAILED|panicked' "$log/core-tests.log" | head -10
+    # The script commands' pops and pushes against script.ldf's declared types (crates/data/tests/ldf_types.rs; it reads the
+    # install): run when the patch touches the VM or a file that routes a command (`command ==`, `match command`), the
+    # files where a handler's pops are picked by hand (LoadCutscene popped a string where the exe pops a resource).
+    local f touched=""
+    for f in $(git diff --name-only "$base" -- crates/core/src); do
+        case "$f" in
+        crates/core/src/vm/*) touched=1 ;;
+        *.rs) grep -qE 'command ==|match command' "$f" 2>/dev/null && touched=1 ;;
+        esac
+    done
+    if [ -n "$touched" ] && [ $fail = 0 ]; then
+        pwsh -NoProfile -Command ".\tools\build.ps1 test -p paragon-data --test ldf_types" > "$log/ldf-types.log" 2>&1
+        rc=$?; say "script commands' types match script.ldf" $rc
+        [ $rc = 0 ] || sed 's/\[[0-9;]*m//g' "$log/ldf-types.log" | sed -n '/commands that do not pop/,/^note:/p' | head -40
+    fi
     # A porter's check (FIX=1) builds what the gate builds: the app in its three feature sets and its tests (the user:
     # "If the problem is that an individual batch is broken then do have the Porter do a build to check"). Five of one
     # night's six failed gate builds were a batch broken alone in a build or test the core-only check never ran. The gate
