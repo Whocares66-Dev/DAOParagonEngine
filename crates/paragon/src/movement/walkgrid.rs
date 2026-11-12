@@ -1705,14 +1705,15 @@ impl WalkGrid {
         cut
     }
 
-    /// RequestPath's ends (0x0073EA80, on a call with no search under way): a goal that is not free takes NearestFree within
+    /// RequestPath's ends, on a call with no search under way (the goal's IsFree at 0x0073EC56 and NearestFree at 0x0073ECB3, the
+    /// start's IsFree at 0x0073ECD2, FanSearch at 0x0073ECF5 and NearestFree at 0x0073ED20): a goal that is not free takes NearestFree within
     /// [`GOAL_REACH`] back toward the start (none found, it stays); a start that is not free takes the fan search within
     /// [`START_REACH`] toward the goal (the path's start alone changes), else NearestFree within the same (the creature is
     /// moved there: the third), else stays. The start, the goal and the creature's new place.
     ///
-    /// Each candidate of those searches is IsLocationSafe's (0x0073DE70): free, and the one diagonal ray over the footprint
-    /// clear of the level's shapes and the placeables' (a shut door's) and of the `probe`'s creatures (`scene` and `probe`,
-    /// [`crate::movement::walk::ray_clear`]); the fan search's candidate also needs the segment from the start to it clear
+    /// Each candidate of those searches is IsLocationSafe's (`scene` and `probe`, [`crate::movement::walk::is_location_safe_in`]): free,
+    /// and the one diagonal ray over the footprint clear of the level's shapes and the placeables' (a shut door's) and of the
+    /// `probe`'s creatures; the fan search's candidate also needs the segment from the start to it clear
     /// ([`Ground::segment_clear_of_shapes`], FanSearch 0x0073DF70), so a start against a shut door is not given a spot
     /// across it. With no scene the rays pass.
     fn request_ends(
@@ -1727,7 +1728,7 @@ impl WalkGrid {
         let (mut start, mut goal) = (from, to);
         let dir = (goal - start).normalize_or_zero();
         // IsLocationSafe's ray at a candidate, at the grid's height there (NearestFree's candidates' z is GetGridHeightAt).
-        let safe = |p: Vec2| crate::movement::walk::ray_clear(scene, probe, [p.x, p.y, self.ground(p)]);
+        let safe = |p: Vec2| crate::movement::walk::is_location_safe_in(scene, self, [p.x, p.y, self.ground(p)], probe);
         if !self.is_free(goal, m.stamp_radius()) {
             // The result of NearestFree is ignored by RequestPath when it finds nothing.
             if let Some(g) = self.nearest_free_with(goal, -dir, GOAL_REACH, m, &safe) {
@@ -1743,8 +1744,9 @@ impl WalkGrid {
                 })
             };
             // FanSearch tests IsLocationSafe with the candidate at the start's own grid height (0x0073E022).
-            let fan_safe =
-                |p: Vec2| crate::movement::walk::ray_clear(scene, probe, [p.x, p.y, self.ground(from_start)]);
+            let fan_safe = |p: Vec2| {
+                crate::movement::walk::is_location_safe_in(scene, self, [p.x, p.y, self.ground(from_start)], probe)
+            };
             if let Some(s) = self.fan_search_with(start, dir, START_REACH, m, rng, &fan_safe, &line) {
                 start = s;
             } else if let Some(s) = self.nearest_free_with(start, dir, START_REACH, m, &safe) {
@@ -1822,7 +1824,8 @@ impl WalkGrid {
         }
         let mut moved_start = None;
         if !search.as_ref().is_some_and(PathSearch::under_way) {
-            // The mover's own radius when the caller has no probe (no other creature's controller in the ray).
+            // The mover's own radius when the caller has no probe (no other creature's controller in the ray): IsLocationSafe's
+            // s is the controller's +4 (0x0073DEA1), the stamp radius.
             let own = paragon_core::SafeProbe {
                 half: m.stamp_radius(),
                 ..Default::default()

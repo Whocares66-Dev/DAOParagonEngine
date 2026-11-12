@@ -250,8 +250,17 @@ pub(crate) fn ray_clear(
 /// spot with the path's radius 0.5 halved ([`WalkGrid::is_free_with`], no stamps), and the one ray ([`ray_clear`]) over the
 /// level and the probe's controllers.
 pub fn is_location_safe(grid: &WalkGrid, at: [f32; 3], probe: &paragon_core::SafeProbe) -> bool {
-    grid.is_free_with(Vec2::new(at[0], at[1]), probe.half * 0.5, false, false)
-        && ray_clear(crate::movement::ground::current().as_ref(), probe, at)
+    is_location_safe_in(crate::movement::ground::current().as_ref(), grid, at, probe)
+}
+
+/// [`is_location_safe`] over the scene given, for RequestPath's end repairs, which are handed the scene they search in.
+pub(crate) fn is_location_safe_in(
+    ground: Option<&crate::movement::ground::Ground>,
+    grid: &WalkGrid,
+    at: [f32; 3],
+    probe: &paragon_core::SafeProbe,
+) -> bool {
+    grid.is_free_with(Vec2::new(at[0], at[1]), probe.half * 0.5, false, false) && ray_clear(ground, probe, at)
 }
 
 /// The overlay of walkable cells.
