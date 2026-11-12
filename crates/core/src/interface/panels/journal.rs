@@ -224,6 +224,51 @@ mod tests {
         assert_eq!(s.get(&["NoSuchMember"]), None);
     }
 
+    /// `OnShow` (0x00708280) writing the codex group through `ForScript_IntToString` (0x004C2B10): the scene's
+    /// `NotificationCodexGroup` after showing with the notified entry in a group of that number.
+    fn shown_codex_group(number: i32, before: &str) -> String {
+        let codex = [CodexGroupView {
+            group: number,
+            name: String::new(),
+            entries: vec![crate::views::CodexView {
+                resref: "c".into(),
+                ..Default::default()
+            }],
+        }];
+        let mut s = Scene::default();
+        s.go_to_codex("c".into());
+        s.notification_codex_group = before.into();
+        s.on_show(&crate::Journal::default(), &codex);
+        s.notification_codex_group
+    }
+
+    /// 0x004C2B10: a non-negative int is its plain decimal digits, no sign, padding or separators.
+    #[test]
+    fn int_to_string_writes_a_non_negative_int_as_plain_digits() {
+        assert_eq!(shown_codex_group(0, ""), "0");
+        assert_eq!(shown_codex_group(42, ""), "42");
+        assert_eq!(shown_codex_group(1000000, ""), "1000000");
+    }
+
+    /// 0x004C2B10: a negative int is '-' then its magnitude.
+    #[test]
+    fn int_to_string_writes_a_negative_int_with_a_minus() {
+        assert_eq!(shown_codex_group(-7, ""), "-7");
+    }
+
+    /// 0x004C2B10: the 31-character buffer (0x004C2B30) holds every int whole, the extremes included.
+    #[test]
+    fn int_to_string_writes_the_extremes_whole() {
+        assert_eq!(shown_codex_group(i32::MIN, ""), "-2147483648");
+        assert_eq!(shown_codex_group(i32::MAX, ""), "2147483647");
+    }
+
+    /// 0x004C2B10 assigns (0x004C1F20): the string's old text is replaced, not appended to.
+    #[test]
+    fn int_to_string_replaces_the_strings_text() {
+        assert_eq!(shown_codex_group(5, "old text 99"), "5");
+    }
+
     /// Each GoTo clears the others' notices (0x00707DB0, 0x00707E30, 0x00707EA0).
     #[test]
     fn each_notice_clears_the_others() {
