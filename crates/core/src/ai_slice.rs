@@ -948,11 +948,16 @@ mod tests {
         assert_eq!(w.slice.list(2), &[a[0]]);
     }
 
-    /// Creatures with no level stored, so their lists are what `set_ai_level` makes of them.
+    /// Creatures holding no level (+0x2B0 -1) and in no list, so their lists are what `set_ai_level` makes of them: placed,
+    /// they were given one (SetLocation 0x00696F90 runs `UpdateAILevel`), which `ClearAILevel` (0x0064B240) takes back.
     fn unlevelled(w: &mut crate::world::World, n: usize) -> Vec<u32> {
         let area = w.get(w.hero()).unwrap().area;
         (0..n)
-            .map(|i| w.add(crate::world::ObjectType::Creature, &format!("u{i}"), "", area, [0.0; 3]))
+            .map(|i| {
+                let id = w.add(crate::world::ObjectType::Creature, &format!("u{i}"), "", area, [0.0; 3]);
+                crate::party::clear_ai_level(w, id);
+                id
+            })
             .collect()
     }
 

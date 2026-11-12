@@ -3135,12 +3135,22 @@ mod tests {
         assert_eq!(crate::combat::perception::group(&w, alistair), 2);
     }
 
-    /// Creatures with no level stored (+0x2B0 -1, the constructor's), in the hero's area.
+    /// Creatures in the hero's area holding no level (+0x2B0 -1) and in no list: placed, they were given one
+    /// (SetLocation 0x00696F90 runs `UpdateAILevel`), which `ClearAILevel` (0x0064B240) takes back.
     fn unlevelled(w: &mut World, n: usize) -> Vec<u32> {
         let here = w.get(w.hero()).unwrap().area;
         (0..n)
-            .map(|i| w.add(ObjectType::Creature, &format!("u{i}"), "", here, [0.0; 3]))
+            .map(|i| {
+                let id = w.add(ObjectType::Creature, &format!("u{i}"), "", here, [0.0; 3]);
+                clear_ai_level(w, id);
+                id
+            })
             .collect()
+    }
+
+    /// The five level lists as they stand.
+    fn all_lists(w: &World) -> Vec<Vec<u32>> {
+        (0..5).map(|l| w.slice.list(l).to_vec()).collect()
     }
 
     /// `AIMaster::SetAILevel` (0x0064B400): `CMP EDI, 4; JA` at 0x0064B40C is unsigned, so a level above 4 and -1 alike
@@ -3152,13 +3162,11 @@ mod tests {
         let (a, b) = (ids[0], ids[1]);
         store_ai_level(&mut w, a, 2);
         store_ai_level(&mut w, b, 2);
+        let before = all_lists(&w);
         for level in [MAX_AI_LEVEL + 1, -1] {
             store_ai_level(&mut w, a, level);
             assert_eq!(ai_level(&w, a), 2);
-            assert_eq!(w.slice.list(2), &[a, b]);
-            for other in [0, 1, 3, 4] {
-                assert!(w.slice.list(other).is_empty());
-            }
+            assert_eq!(all_lists(&w), before);
         }
     }
 
@@ -3168,11 +3176,9 @@ mod tests {
         let mut w = World::default();
         let ids = unlevelled(&mut w, 1);
         store_ai_level(&mut w, ids[0], 1);
+        let before = all_lists(&w);
         store_ai_level(&mut w, crate::vm::value::OBJECT_INVALID, 1);
-        assert_eq!(w.slice.list(1), &[ids[0]]);
-        for other in [0, 2, 3, 4] {
-            assert!(w.slice.list(other).is_empty());
-        }
+        assert_eq!(all_lists(&w), before);
     }
 
     /// An object holding a level of 0..=4 is cleared from it first (`ClearAILevel`, CALL at 0x0064B420): it is listed at
