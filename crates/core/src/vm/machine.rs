@@ -945,6 +945,60 @@ mod tests {
         );
     }
 
+    /// StackPopString (0x00A2F4C0) on an empty stack: the count is not above 0 (`TEST ESI,ESI; JG` at 0x00A2F4D3), so it
+    /// answers 0 and the stack stays empty.
+    #[test]
+    fn stack_pop_string_fails_on_an_empty_stack() {
+        let mut m = Machine::default();
+        assert!(m.pop_string().is_err());
+        assert!(m.stack().is_empty());
+    }
+
+    /// StackPopString (0x00A2F4C0) refuses a top cell whose tag is not 5 (`CMP [type],5; JNZ` at 0x00A2F4E7): it answers 0
+    /// before Truncate, so the stack, the refused cell included, is as it was.
+    #[test]
+    fn stack_pop_string_refuses_a_cell_not_a_string_and_leaves_the_stack() {
+        let others = [
+            Value::Int(5),
+            Value::Float(1.5),
+            Value::Object(7),
+            Value::Resource(Arc::from("a")),
+            Value::Array(0x42, vec![Value::String(Arc::from("a"))]),
+        ];
+        for other in others {
+            let mut m = Machine::default();
+            m.push(Value::String(Arc::from("under")));
+            m.push(other.clone());
+            assert!(m.pop_string().is_err(), "{other:?} is not a string");
+            assert_eq!(m.stack(), [Value::String(Arc::from("under")), other], "untouched");
+        }
+    }
+
+    /// StackPopString (0x00A2F4C0) on a string cell copies the cell's string into the caller's (operator= at 0x00A2F4FB)
+    /// and answers 1 (0x00A2F509); the empty string is a string like any other.
+    #[test]
+    fn stack_pop_string_hands_over_the_top_cells_string() {
+        let mut m = Machine::default();
+        m.push(Value::String(Arc::from("hello")));
+        assert_eq!(&*m.pop_string().unwrap(), "hello");
+        m.push(Value::String(Arc::from("")));
+        assert_eq!(&*m.pop_string().unwrap(), "");
+    }
+
+    /// StackPopString (0x00A2F4C0) truncates the stack to count - 1 (Truncate 0x00A2F390 called at 0x00A2F503): only the
+    /// top cell goes, those under it, a string included, stay in order and the next pop takes the one beneath.
+    #[test]
+    fn stack_pop_string_removes_only_the_top_cell() {
+        let mut m = Machine::default();
+        m.push(Value::Int(1));
+        m.push(Value::String(Arc::from("b")));
+        m.push(Value::String(Arc::from("c")));
+        assert_eq!(&*m.pop_string().unwrap(), "c");
+        assert_eq!(m.stack(), [Value::Int(1), Value::String(Arc::from("b"))]);
+        assert_eq!(&*m.pop_string().unwrap(), "b");
+        assert_eq!(m.stack(), [Value::Int(1)]);
+    }
+
     /// A host that records what command 1 (`PrintString`'s place in these tests) is given, and
     /// answers command 2 with an int and command 3 by keeping the saved action.
     #[derive(Default)]
