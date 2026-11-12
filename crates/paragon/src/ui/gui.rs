@@ -1555,7 +1555,10 @@ fn refresh_tree(
     // for the objects a row's TargetID and ConditionID name, which a follower that left the pool may still be.
     tree.object_names = tree.pool.clone();
     for member in paragon_core::party_pool(w) {
-        for e in paragon_core::tactics_of(w, member).map_or_else(Vec::new, |t| t.entries) {
+        for e in w
+            .get(member)
+            .map_or_else(Vec::new, |o| o.creature.tactics.values().cloned().collect())
+        {
             for id in [e.target_object, e.condition_object].into_iter().flatten() {
                 if !tree.object_names.iter().any(|(n, _)| *n == id)
                     && let Some(o) = w.get(id)
@@ -2222,6 +2225,7 @@ impl Host for Hook {
             // `GuiFSCommand::GetObjectNameByID` 0x007160B0: the object's name, "" with none.
             "GetObjectNameByID" => {
                 let id = args.trim().parse::<f64>().map_or(-1, |v| v as i64);
+                // The name lookup of 0x007160B0: `GetObjectById`, then the +0xD4 text (0x007160B0 reads it at 0x00716194)
                 let name = crate::ui::tactics::name_of(&self.tree.lock().unwrap().object_names, id);
                 Some(ExternalValue::String(name).into())
             }

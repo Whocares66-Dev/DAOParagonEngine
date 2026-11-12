@@ -131,6 +131,7 @@ pub fn refresh(
                     .and_then(|n| talks.string(n))
                     .unwrap_or_default();
                 let portrait = portraits.0.get(&creature).map(String::as_str);
+                // `AddUberAbilityAlert` 0x006291C0, called at 0x00669C12 (`AddAbility`'s third argument set)
                 tree.alerts
                     .add_uber_ability_alert(creature, ability, ability_type, portrait, &text, &icon);
             }

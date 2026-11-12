@@ -200,7 +200,7 @@ pub fn game_mode(
     if training != 0 && context.training == 0 && mode.is_explore_or_combat() {
         modes.push(Group::TrainingTutorialMode); // Push 0x00890D40, called at 0x00692FBE
     } else if training == 0 && context.training != 0 {
-        modes.pop(Group::TrainingTutorialMode);
+        modes.pop(Group::TrainingTutorialMode); // Pop 0x0088F8B0, called at 0x006930A2
     }
     context.training = training;
     // Paragon's conversation shows its first line as it starts playing.

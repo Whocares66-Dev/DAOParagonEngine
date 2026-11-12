@@ -335,7 +335,7 @@ pub fn event_now(
     target: u32,
     event: paragon_core::EventData,
 ) -> Result<Vec<String>, String> {
-    event_now_with(world, install, cache, talks, target, event, None)
+    event_now_with(world, install, cache, talks, target, event, None) // `RunEventScript` 0x00698960 (DeliverNow, 0x0064AD80)
 }
 
 /// [`event_now`] for an event with its own script (the wstring at the event's +0x2C, which the engine runs in place of the
