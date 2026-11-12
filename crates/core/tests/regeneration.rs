@@ -77,3 +77,27 @@ fn update_regeneration_tells_a_creature_its_mana_ran_out() {
     step(&mut w, c);
     assert_eq!(depleted(&mut w, c), 0);
 }
+
+/// `CreaturePropertyDepletable::WriteToSave` (0x0079CA80): a depletable's current is written with no test (`PUSH 0x3fae` at
+/// 0x0079CA92), the default where nothing set it; an attribute's stored nothing to write.
+#[test]
+fn depletable_write_to_save_0x0079ca80_writes_the_current_always() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    w.get_mut(c).unwrap().properties.insert((MANA_STAMINA, 2), 30.0);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Properties);
+    paragon_core::load_property_rows(&mut f);
+    let o = w.get(c).unwrap();
+    assert!(
+        !o.properties.contains_key(&(MANA_STAMINA, 3)),
+        "nothing set the current"
+    );
+    assert_eq!(
+        paragon_core::saved_current(&w, o, MANA_STAMINA),
+        Some(paragon_core::property_current(&w, c, MANA_STAMINA))
+    );
+    /// Fixture: an attribute of the table (Type ATTRIBUTE).
+    const ATTRIBUTE: i32 = 15;
+    assert_eq!(paragon_core::saved_current(&w, o, ATTRIBUTE), None);
+}

@@ -39,9 +39,7 @@ use crate::world::{Object, ObjectType, World};
 /// script.ldf's `PROPERTY_VALUE_*`.
 pub(crate) const TOTAL: i32 = 1;
 pub(crate) const BASE: i32 = 2;
-/// script.ldf's `PROPERTY_VALUE_CURRENT`: a depletable's current (+0x5C, which
-/// `CreaturePropertyDepletable::WriteToSave` 0x0079CA80 writes as 0x3FAE).
-pub const CURRENT: i32 = 3;
+pub(crate) const CURRENT: i32 = 3;
 pub(crate) const MODIFIER: i32 = 4;
 /// A depletable's own regeneration properties, out of combat and in it, which a save restores (SavegameStatRegen 16304,
 /// +0x64; SavegameStatComRegen 16303, +0x6C; DAOLib dev/PROPERTIES.md): kept beside the value kinds, the id as a float.
@@ -240,6 +238,15 @@ pub fn restore_regeneration(world: &mut World, o: u32, property: i32, regen: Opt
     if let Some(r) = combat_regen {
         x.properties.insert((property, REGEN_COMBAT), r as f32);
     }
+}
+
+/// A property's current as a save writes it: a depletable's always (`CreaturePropertyDepletable::WriteToSave` 0x0079CA80 writes
+/// +0x5C as 0x3FAE with no test, `PUSH 0x3fae` at 0x0079CA92), the default where nothing set it; another kind's as stored.
+pub fn saved_current(world: &World, o: &Object, property: i32) -> Option<f32> {
+    if regeneration_of(world, o, property).is_some() {
+        return Some(self::property(world, o.id, property, CURRENT));
+    }
+    o.properties.get(&(property, CURRENT)).copied()
 }
 
 /// A depletable's regeneration properties as a save writes them, out of combat and in it (`regen`, `combat_regen`): its

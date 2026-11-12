@@ -330,13 +330,13 @@ pub use world::plots::read_from_save as read_journal_from_save;
 pub use world::plots::stored as plot_stored;
 pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT, root_plot_of};
 pub use world::properties::TreeOrder;
-pub use world::properties::{CURRENT as PROPERTY_VALUE_CURRENT, property_current, property_total};
 pub use world::properties::{
     health_of, heroic_properties_saved, is_own_property, load_property_rows, party_properties_saved, property,
     property_ids, property_kind, regenerate_one, regeneration_of, restore_dead, restore_heroic_property,
     restore_party_property, restore_passives, restore_property, restore_regeneration, saved_modifier, tick_cooldowns,
     update_can_level_up,
 };
+pub use world::properties::{property_current, property_total, saved_current};
 pub use world::rooms as room_rules;
 pub use world::rooms::RoomMask;
 pub use world::transition;
