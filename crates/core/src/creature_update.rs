@@ -536,9 +536,9 @@ mod tests {
         const NO: i32 = 0;
         const NO_ID: i32 = -1;
         const FIRST_EFFECT: i32 = 1;
-        const SECOND_EFFECT: i32 = 2;
+        const SECOND_EFFECT: i32 = FIRST_EFFECT + 1;
         const LINK: usize = 1;
-        const OTHER_EFFECT_KIND: i32 = 7;
+        const OTHER_EFFECT_KIND: i32 = crate::effects::TYPE_VISUAL_EFFECT;
         let (mut w, other) = setup();
         let hero = w.hero();
         w.interface.quickbars.insert(hero, Default::default());

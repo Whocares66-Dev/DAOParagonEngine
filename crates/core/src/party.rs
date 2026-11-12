@@ -2045,9 +2045,9 @@ impl Functions<'_> {
                 let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066668E
                 let leader = controlled(self.world);
                 let data = self.data;
-                // `CCParty::GetFollowerWouldBeLocation` (CALL 0x00632640 at 0x00632BCD) over `PartyFollow::WouldBeLocation` (CALL 0x00760810
-                // at 0x00632691); its free-cell cleanup is `NearestFree` (CALL 0x0073E7F0 at 0x00760703).
-                let ground = |spot: [f32; 3], toward: [f32; 3]| data?.free_formation_spot(spot, toward);
+                // The free-cell cleanup is `SlotLocation`'s `NearestFree` (CALL 0x0073E7F0 at 0x00760703, in `WouldBeLocation`).
+                let ground = |spot: [f32; 3], toward: [f32; 3]| data?.free_formation_spot(spot, toward); // CALL 0x0073E7F0 at 0x00760703
+                // CALL 0x00632640 at 0x00632BCD, which calls `PartyFollow::WouldBeLocation` (CALL 0x00760810 at 0x00632691).
                 let spot = crate::party::follow::get_follower_would_be_location(self.world, o, leader, Some(&ground));
                 // The location is the controlled creature's area and orientation vector (+0x254, +0x130: `MOVAPS` at 0x00666725,
                 // 0x0066672C) at the spot; where the exe answered false, the default `CScriptLocation` (0x007ABD00, 0x006666F6).
@@ -3151,10 +3151,8 @@ mod tests {
         assert!(in_pool(&w, hero));
     }
 
-    /// What the test's host answers as free ground.
-    const FREE_SPOT: [f32; 3] = [9.0, 9.0, 9.0];
     /// The controlled creature's orientation vector in the test of 0x00666650.
-    const LEADER_ORIENTATION: [f32; 3] = [0.0, 0.6, 0.8];
+    const LEADER_ORIENTATION: [f32; 3] = [0.0, 0.0, 1.0];
 
     #[test]
     fn the_follower_would_be_location() {
@@ -3183,10 +3181,11 @@ mod tests {
             None
         );
         // The host's free ground replaces the slot's spot (the cleanup of `SlotLocation`).
-        let ground = |_: [f32; 3], _: [f32; 3]| Some(FREE_SPOT);
+        let free = w.get(hero).unwrap().position;
+        let ground = |_: [f32; 3], _: [f32; 3]| Some(free);
         assert_eq!(
             crate::party::follow::get_follower_would_be_location(&w, a, hero, Some(&ground)),
-            Some(FREE_SPOT)
+            Some(free)
         );
     }
 
