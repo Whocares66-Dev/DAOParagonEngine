@@ -5664,10 +5664,11 @@ mod tests {
     /// a load of any other kind, or with no travel, is popped by the leave.
     #[test]
     fn a_load_keeps_the_world_map_up_only_with_a_travel() {
-        assert!(keeps_world_map_up(true, true, 2));
+        use paragon_core::TRAVEL_STATE_EVENT;
+        assert!(keeps_world_map_up(true, true, TRAVEL_STATE_EVENT));
         assert!(!keeps_world_map_up(true, true, 0), "no travel: popped");
-        assert!(!keeps_world_map_up(true, false, 2), "map not shown");
-        assert!(!keeps_world_map_up(false, true, 2), "another kind");
+        assert!(!keeps_world_map_up(true, false, TRAVEL_STATE_EVENT), "map not shown");
+        assert!(!keeps_world_map_up(false, true, TRAVEL_STATE_EVENT), "another kind");
     }
 
     type Cell = (Option<f64>, Option<&'static str>);

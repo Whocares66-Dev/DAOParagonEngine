@@ -715,7 +715,7 @@ mod tests {
         for rg in 0..6u8 {
             lists.push(("heads".to_owned(), Some(rg), names(9)));
             lists.push(("hairs".to_owned(), Some(rg), names(19)));
-            let beards = if rg == 0 || rg == 2 { 7 } else { 0 };
+            let beards = if rg == 0 || rg == 2 { 7 } else { 1 };
             // A race with no beards has no list (chargenmorphcfg.xml has none for women and elves): not one empty entry.
             lists.push(("beards".to_owned(), Some(rg), names(beards - usize::from(beards == 1))));
         }

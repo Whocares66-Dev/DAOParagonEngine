@@ -184,12 +184,12 @@ pub(crate) fn message(
 mod tests {
     use super::*;
 
-    /// `ShowPopup` 0x00606BD0 shows a box only when `LocString::EnsureResolved` answers: an id the talk table does not have
+    /// `ShowPopup` 0x00606BD0 shows a box only when `LocString::EnsureResolved` (0x004D1E90) answers: an id the talk table does not have
     /// (-1, or any with no tables) fails.
     #[test]
     fn a_string_id_with_no_entry_fails_the_text_test() {
         let talks = Talks::default();
         assert!(!resolves(-1, &talks));
-        assert!(!resolves(5, &talks));
+        assert!(!resolves(1, &talks));
     }
 }

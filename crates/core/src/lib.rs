@@ -217,7 +217,8 @@ pub use interface::target_cycle::{
 };
 pub use interface::views;
 pub use interface::worldmap::{
-    LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, Map, MapDef, PinDef, SavedPinDetails, TrailDef, WorldMap, merge_loaded_maps,
+    LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, Map, MapDef, PinDef, SavedPinDetails, TRAVEL_STATE_EVENT, TrailDef, WorldMap,
+    merge_loaded_maps,
 };
 pub use interface::{
     AlertRequest, ConversationRequest, FloatyRequest, GameMode, Interface, Popup, QuestBanner, QuestNotice,
