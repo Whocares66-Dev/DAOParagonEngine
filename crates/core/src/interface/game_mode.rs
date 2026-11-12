@@ -301,7 +301,7 @@ impl MovieMode {
         if !self.queue.is_empty() {
             return MovieStep::None;
         }
-        self.finish();
+        self.finish(); // CALL 0x006DC2F0 (GameModeMovie::Update)
         MovieStep::Finish {
             to_start_menu: std::mem::take(&mut self.return_to_start_menu),
         }
