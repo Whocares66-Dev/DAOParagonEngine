@@ -115,7 +115,7 @@ pub fn sync(
             ends.insert(id, (end, false));
         }
         // SetupMovementPath's SetRadius (CALL at 0x006A2A89): the record grows with a bigger PersonalSpace, the stamp not moved.
-        grid.set_radius(id, row.personal_space);
+        grid.set_radius(id, row.personal_space); // CALL 0x006A2A89
         let want = CreatureStamp {
             position,
             personal_space: row.personal_space,
