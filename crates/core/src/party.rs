@@ -2608,9 +2608,11 @@ mod tests {
         set_visibility_immediate(&mut w, p, true);
         set_visible(&mut w, p, true, 0.0, 0.0);
         set_visible(&mut w, p, false, 0.0, 0.0);
+        /// Fixture: a frame longer than the fade's half second.
+        const PAST_THE_FADE: f32 = 0.6;
         // A frame past the fade: the alpha is at its target, the settle (UnregisterObject) still to come.
-        tick_scene(&mut w, 0.6, 0.6);
-        let scene = |w: &World| w.get(p).unwrap().scene.clone();
+        tick_scene(&mut w, PAST_THE_FADE, PAST_THE_FADE);
+        let scene = |w: &World| w.get(p).unwrap().scene;
         assert!(scene(&w).alpha == 0.0 && !scene(&w).settled);
         tick_scene(&mut w, 0.0, 0.0);
         assert!(scene(&w).settled, "a zero-ms frame settles it");

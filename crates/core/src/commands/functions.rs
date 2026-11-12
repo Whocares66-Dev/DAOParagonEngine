@@ -706,7 +706,7 @@ impl Functions<'_> {
             // (`player_issued`), 0 for a script's own and for the null command.
             GET_COMMAND_IS_PLAYER_ISSUED => {
                 let c = self.pop_command(m)?;
-                m.push(Value::Int(c.player_issued.into()));
+                m.push(Value::Int(c.player_issued.into())); // CALL 0x006510CA
             }
             // GetCommandPriority (0x0066EC10): always 0, nothing read.
             GET_COMMAND_PRIORITY => {

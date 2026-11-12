@@ -1302,6 +1302,8 @@ fn losing_an_ability_drops_its_queued_uses_and_nothing_else() {
 fn queue_command_0x0073cd10_reads_the_table_only_for_an_override_of_minus_one() {
     /// Fixture: a negative override other than -1, which AddCommand passes through.
     const NEGATIVE_OVERRIDE: i32 = -2;
+    /// Fixture: the queue holding both orders, none cleared.
+    const BOTH_QUEUED: usize = 2;
     let mut w = World::default();
     let c = creature(&mut w);
     let order = || CommandData {
@@ -1310,7 +1312,11 @@ fn queue_command_0x0073cd10_reads_the_table_only_for_an_override_of_minus_one() 
     };
     w.add_command(c, order());
     super::queue::queue_new_command(&mut gda(&mut w), c, order(), NEGATIVE_OVERRIDE, false);
-    assert_eq!(w.get(c).unwrap().commands.len(), 2, "-2 is the behaviour: no clear");
+    assert_eq!(
+        w.get(c).unwrap().commands.len(),
+        BOTH_QUEUED,
+        "-2 is the behaviour: no clear"
+    );
     // -1 reads the table: row 25 (Use Ability) hard-clears the queue before the add.
     super::queue::queue_new_command(&mut gda(&mut w), c, order(), super::queue::OVERRIDE_FROM_TABLE, false);
     assert_eq!(w.get(c).unwrap().commands.len(), 1);

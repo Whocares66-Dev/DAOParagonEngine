@@ -656,13 +656,15 @@ fn queue_move_to_location_0x0069ef30_is_the_players_from_a_click_not_from_the_fo
     let (mut w, area) = world();
     let clicked = creature(&mut w, area, 1, [0.0; 3]);
     let follower = creature(&mut w, area, 1, [1.0, 0.0, 0.0]);
+    /// Fixture: where both are sent.
+    const SPOT: [f32; 3] = [5.0, 0.0, 0.0];
     let spot = paragon_core::Location {
         area,
-        position: [5.0, 0.0, 0.0],
+        position: SPOT,
         facing: 0.0,
         orientation: None,
     };
-    paragon_core::issue_move(&mut Functions::new(&mut w), clicked, spot.clone(), true, true, 0);
+    paragon_core::issue_move(&mut Functions::new(&mut w), clicked, spot, true, true, 0);
     paragon_core::issue_move(&mut Functions::new(&mut w), follower, spot, true, false, 0);
     let move_of = |w: &paragon_core::World, o: u32| w.get(o).unwrap().commands.front().cloned().unwrap();
     assert!(move_of(&w, clicked).player_issued && move_of(&w, clicked).flag(FLAG_PLAYER));
