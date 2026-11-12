@@ -590,7 +590,7 @@ mod tests {
         mark_effects_dirty(&mut w, other);
         refresh_pool_member_state(&mut w, other);
         assert_eq!(flags(&w, CAN_CHANGE_EQUIPMENT), Some(NO));
-        assert!(w.get(other).unwrap().state.get(IS_SUMMONED_CREATURE).is_none());
+        assert!(!w.get(other).unwrap().state.contains_key(IS_SUMMONED_CREATURE));
     }
 
     #[test]
