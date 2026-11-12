@@ -770,7 +770,8 @@ pub const TAG_INDEX_UNITS: usize = 64;
 
 #[derive(Debug)]
 pub struct World {
-    objects: HashMap<u32, Object>,
+    /// Kept in id order, so a pass over every object needs no sort ([`World::ids`], [`World::objects_ascending`]).
+    objects: std::collections::BTreeMap<u32, Object>,
     /// The world database's id pools (`WorldDatabase`, DAOLib dev/SAVES.md): every object's id comes from them.
     ids: area_index::WorldIds,
     module: u32,
@@ -1154,7 +1155,7 @@ impl Default for World {
     /// A world with its module and nothing else.
     fn default() -> Self {
         let mut world = Self {
-            objects: HashMap::new(),
+            objects: std::collections::BTreeMap::new(),
             // The first pool begins at 1 (`WorldDatabase::CreateIdPools` 0x004D59A0). The compiler's constants 0 and 1 are the
             // bytecode's alone: the VM's CONST of an object translates them (`RunScriptChunk` 0x00A301B0, case 4), so no id is
             // kept back for them; OBJECT_INVALID is -1, in no pool.
@@ -1943,12 +1944,15 @@ impl World {
         }
     }
 
-    /// Every object's id, in ascending order: the objects are kept in a hash map, whose order changes from run to run, so
-    /// every pass over them takes the same order each run.
+    /// Every object's id, in ascending order: the objects are kept in an ordered map, so every pass over them takes the
+    /// same order each run.
     pub fn ids(&self) -> Vec<u32> {
-        let mut ids: Vec<u32> = self.objects.keys().copied().collect();
-        ids.sort_unstable();
-        ids
+        self.objects.keys().copied().collect()
+    }
+
+    /// Every object with its id, in ascending order, with no list made (what a pass that reads only some of them takes).
+    pub fn objects_ascending(&self) -> impl Iterator<Item = (u32, &Object)> {
+        self.objects.iter().map(|(id, o)| (*id, o))
     }
 
     /// Every object's id in the order the world's pass updates them (`World_Update` 0x0064B010): the creatures the AIMaster's

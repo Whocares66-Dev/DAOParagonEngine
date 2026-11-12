@@ -245,8 +245,8 @@ pub fn asks(c: &CommandData) -> (i32, i32, i32, bool) {
 /// creature partner of an interact command under way or waiting, with those rows.
 pub fn partner_rows(world: &crate::world::World, data: &dyn Data) -> Vec<(u32, Vec<i32>)> {
     let mut out: Vec<(u32, Vec<i32>)> = Vec::new();
-    for id in world.ids() {
-        let Some(command) = world.get(id).and_then(|o| o.current.as_ref().or(o.commands.front())) else {
+    for (id, o) in world.objects_ascending() {
+        let Some(command) = o.current.as_ref().or(o.commands.front()) else {
             continue;
         };
         if command.kind != crate::commands::INTERACT {
