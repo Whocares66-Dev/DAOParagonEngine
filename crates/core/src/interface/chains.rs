@@ -72,8 +72,9 @@ pub const SHOW_HEADER_SKILL_TYPE: u8 = 3;
 /// (`RegisterHandler_ShowAbilityHeaderMessage` 0x006B0E90), so an id that is not a creature is left as it is.
 ///
 /// Left: the handler's `true` (0x006B0A1F) is the message registry's "handled", which nothing reads when the rule is
-/// called directly; the header's temporary `SmartData::Attribute<short>` (0x00498680, 0x00498550) is the exe's
-/// wrapper of the value, here the `i16`.
+/// called directly; the exe copies the header into a `SmartData::Attribute<short>` on its stack (built at 0x006B09B8
+/// or 0x006B09EA by 0x00498680, destroyed at 0x006B0A1A by 0x00498550) to pass it to `Remove`, where the Rust passes
+/// the `i16`.
 pub fn handle_message_show_ability_header_message(f: &mut Functions<'_>, creature: u32, kind: u8, header: i16) {
     let Some(c) = f
         .world
