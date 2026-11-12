@@ -2432,7 +2432,9 @@ fn bark_on(
         let voice_done = bark
             .voiced
             .then(|| !speaking.iter().any(|s| s.0 == VoiceSlot::Bark(entity)));
-        let revert = match rules::bark_tick(&mut bark.entry, dt, true, voice_done) {
+        // `IsReady` (0x006FE2F0): the install's reads are synchronous, so no load is outstanding.
+        let ready = rules::is_ready(&bark.entry, None, false, None);
+        let revert = match rules::bark_tick(&mut bark.entry, dt, ready, voice_done) {
             rules::BarkTick::Advance { revert } => revert,
             rules::BarkTick::Wait | rules::BarkTick::PlayLine => continue,
         };

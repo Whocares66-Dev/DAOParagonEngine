@@ -1068,6 +1068,22 @@ pub enum BarkTick {
     Advance { revert: bool },
 }
 
+/// The lowest load state at which a resource counts as loaded (`AmbientDialogEntry::IsReady`: `CMP EAX, 0x2` at 0x006FE30B and
+/// 0x006FE329).
+pub const RESOURCE_LOADED_MIN: i32 = 2;
+/// The highest load state at which a resource counts as loaded (`CMP EAX, 0x3` at 0x006FE310 and 0x006FE32E).
+pub const RESOURCE_LOADED_MAX: i32 = 3;
+
+/// `AmbientDialogEntry::IsReady` (0x006FE2F0): an entry's line can play once it is armed (+0x2C, `pending`) and the loads `Arm`
+/// asked without waiting (`FindNoWait`, 0x006FF456 and 0x006FF4D5) are in: the line's `_m.fxe` (+0x30; `voice` is its load
+/// state, `None` with no request) and, unless the entry holds its bank already (+0x2D, `bank_held`), the bank's `.fev` (+0x34,
+/// `bank`). A load counts as in with its state (`Resources::State` 0x004D5530) from [`RESOURCE_LOADED_MIN`] to
+/// [`RESOURCE_LOADED_MAX`]. Paragon reads both synchronously, so it has no request outstanding.
+pub fn is_ready(e: &BarkEntry, voice: Option<i32>, bank_held: bool, bank: Option<i32>) -> bool {
+    let loaded = |state: Option<i32>| state.is_none_or(|s| (RESOURCE_LOADED_MIN..=RESOURCE_LOADED_MAX).contains(&s));
+    e.pending && loaded(voice) && (bank_held || loaded(bank))
+}
+
 /// One frame of an entry (0x006FF570's loop). A waiting entry plays its line once `IsReady`. A playing one takes `dt` off its
 /// timer; at 0 or below, if the speaker has a voice (`speaker_voice` is `Some(finished)`) that is not finished, it waits on; else
 /// the line is over.
@@ -1967,5 +1983,114 @@ mod tests {
         let mut entered = true;
         assert_eq!(leave_dialogue_mode(&mut entered, false), LeaveMode::Abort);
         assert_eq!(leave_dialogue_mode(&mut entered, false), LeaveMode::Nothing);
+    }
+
+    /// An ambient entry, armed (+0x2C) or not, for `AmbientDialogEntry::IsReady` (0x006FE2F0).
+    fn ambient_entry(armed: bool) -> BarkEntry {
+        BarkEntry {
+            owner: 1,
+            speaker: 2,
+            conversation: "c".into(),
+            line_text: 3,
+            timer: 4.0,
+            pending: armed,
+            revert_animation: false,
+            started: 0.0,
+        }
+    }
+
+    /// `IsReady` (0x006FE2F0): an entry not armed (+0x2C clear) is not ready at 0x006FE2F3, whatever its loads.
+    #[test]
+    fn is_ready_0x006fe2f0_an_unarmed_entry_is_not_ready() {
+        let e = ambient_entry(false);
+        assert!(!is_ready(&e, None, false, None));
+        assert!(!is_ready(&e, Some(2), false, Some(3)));
+        assert!(!is_ready(&e, Some(0), false, Some(9)));
+    }
+
+    /// `IsReady` (0x006FE2F0): armed, with no voice request (+0x30 null) and no bank request (+0x34 null), it is ready
+    /// (0x006FE304, 0x006FE322 to 0x006FE333).
+    #[test]
+    fn is_ready_0x006fe2f0_armed_with_no_requests_is_ready() {
+        let e = ambient_entry(true);
+        assert!(is_ready(&e, None, false, None));
+        assert!(is_ready(&e, None, true, None));
+    }
+
+    /// `IsReady` (0x006FE2F0): a voice request whose load state is below 2 (not loaded yet) is not ready (0x006FE30E).
+    #[test]
+    fn is_ready_0x006fe2f0_a_voice_below_state_two_is_not_ready() {
+        let e = ambient_entry(true);
+        assert!(!is_ready(&e, Some(0), false, None));
+        assert!(!is_ready(&e, Some(1), false, None));
+        assert!(!is_ready(&e, Some(1), true, None));
+    }
+
+    /// `IsReady` (0x006FE2F0): a voice request whose load state is above 3 is not ready (0x006FE313).
+    #[test]
+    fn is_ready_0x006fe2f0_a_voice_above_state_three_is_not_ready() {
+        let e = ambient_entry(true);
+        assert!(!is_ready(&e, Some(4), false, None));
+        assert!(!is_ready(&e, Some(5), true, None));
+    }
+
+    /// `IsReady` (0x006FE2F0): a voice request in state 2 or 3 is loaded and the bank is asked next (0x006FE315): with no
+    /// bank request it is ready, with a bank not loaded it is not.
+    #[test]
+    fn is_ready_0x006fe2f0_a_voice_in_state_two_or_three_passes_to_the_bank() {
+        let e = ambient_entry(true);
+        for voice in [2, 3] {
+            assert!(is_ready(&e, Some(voice), false, None));
+            assert!(is_ready(&e, Some(voice), false, Some(2)));
+            assert!(!is_ready(&e, Some(voice), false, Some(1)));
+        }
+    }
+
+    /// `IsReady` (0x006FE2F0): with the bank flagged as had (+0x2D set), the bank request is not asked, whatever its state
+    /// (0x006FE319 to 0x006FE333).
+    #[test]
+    fn is_ready_0x006fe2f0_a_bank_flagged_as_had_is_not_asked() {
+        let e = ambient_entry(true);
+        for bank in [None, Some(0), Some(1), Some(2), Some(3), Some(4)] {
+            assert!(is_ready(&e, None, true, bank));
+            assert!(is_ready(&e, Some(3), true, bank));
+        }
+    }
+
+    /// `IsReady` (0x006FE2F0): with the flag clear and a bank request, ready only with its state 2 or 3 (0x006FE32C,
+    /// 0x006FE331).
+    #[test]
+    fn is_ready_0x006fe2f0_a_bank_request_must_be_in_state_two_or_three() {
+        let e = ambient_entry(true);
+        assert!(!is_ready(&e, None, false, Some(0)));
+        assert!(!is_ready(&e, None, false, Some(1)));
+        assert!(is_ready(&e, None, false, Some(2)));
+        assert!(is_ready(&e, None, false, Some(3)));
+        assert!(!is_ready(&e, None, false, Some(4)));
+        assert!(!is_ready(&e, Some(2), false, Some(4)));
+    }
+
+    /// `IsReady` (0x006FE2F0) only reads: the entry is as it was, and asked again it answers the same.
+    #[test]
+    fn is_ready_0x006fe2f0_changes_nothing() {
+        for armed in [false, true] {
+            let e = ambient_entry(armed);
+            let before = e.clone();
+            let first = is_ready(&e, Some(1), false, Some(2));
+            assert_eq!(e, before);
+            assert_eq!(is_ready(&e, Some(1), false, Some(2)), first);
+        }
+    }
+
+    /// `Update` (0x006FF570) with `IsReady` (0x006FE2F0): an armed entry waiting on its loads waits, its timer untouched;
+    /// once they are loaded the line is played.
+    #[test]
+    fn update_0x006ff570_plays_an_armed_entry_once_is_ready() {
+        let mut e = ambient_entry(true);
+        let ready = is_ready(&e, Some(1), false, None);
+        assert_eq!(bark_tick(&mut e, 1.0, ready, None), BarkTick::Wait);
+        assert_eq!(e.timer, 4.0, "a waiting entry does not run its timer");
+        let ready = is_ready(&e, Some(2), false, Some(3));
+        assert_eq!(bark_tick(&mut e, 1.0, ready, None), BarkTick::PlayLine);
     }
 }
