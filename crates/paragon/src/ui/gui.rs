@@ -4979,8 +4979,12 @@ pub(crate) fn pop_full_screens(t: &mut Tree) {
 /// scene shown (+0xBC, 0x006C607C) and a travel state (`WorldMap::GetTravelState`) that is not 0 (0x006C608E): then the leave
 /// pops nothing. Any other load's pops every screen.
 fn keeps_world_map_up(loading_kind: i32, map_shown: bool, travel_state: u8) -> bool {
-    matches!(loading_kind, 4 | 5 | 7) && map_shown && travel_state != 0
+    WORLD_MAP_LOAD_KINDS.contains(&loading_kind) && map_shown && travel_state != 0
 }
+
+/// The loading kinds whose `SetLoadKind` (0x006C63F0) calls `UseWorldMapAsScreen` (0x006C6060): at 0x006C647A, 0x006C64AC and
+/// 0x006C64CF.
+const WORLD_MAP_LOAD_KINDS: [i32; 3] = [4, 5, 7];
 
 /// A full-screen screen up runs GameModeGUI (3, #202): its coming enters the mode (`World::enter_gui_mode`, 0x007187D0,
 /// which pauses, recording whether the game was paused already) and its going leaves it for the standing base mode

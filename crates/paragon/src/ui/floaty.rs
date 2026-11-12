@@ -762,7 +762,7 @@ fn highlighted_object(under: crate::input::controls::UnderCursor) -> Option<u32>
 
 /// `IsObjectNearCameraFocus` (0x007C4AE0): the squared distance in x and y from the layout's point (0x007C4B52,
 /// `DistanceSquaredXY`) is under 2500 (0x007C4B5A).
-fn in_floaty_range(point: Vec3, at: [f32; 3]) -> bool {
+fn is_object_near_camera_focus(point: Vec3, at: [f32; 3]) -> bool {
     Vec2::new(at[0] - point.x, at[1] - point.y).length_squared() < FLOATY_RANGE * FLOATY_RANGE
 }
 
@@ -862,7 +862,8 @@ struct Frame<'a> {
 /// A creature's height as slot 0x1B0 gives it (`CCCreature::GetHeight` 0x006A1A30 returns the appearance's +0x64 while it has an
 /// appearance object): the apr_base cell `CAppearance::SizeFromAprBase` (0x00748A40) passed to `SetHeight` (0x007484E0), a found
 /// 0 too (`CRules::GetFloat` leaves the preset only for a missing cell), else the preset [`APPEARANCE_HEIGHT`]. The node `head`
-/// of that function is for a creature with no appearance object, which a creature in the world always has.
+/// of that function (its 1.75 default at 0x00B0F44C) is for a creature with no appearance object, which a creature in the world
+/// always has.
 fn creature_height(cell: Option<f32>) -> f32 {
     cell.unwrap_or(APPEARANCE_HEIGHT)
 }
@@ -1176,7 +1177,7 @@ fn requests_taken(layer: &mut FloatyLayer, f: &Frame, options: &Choices, request
                 let Some(o) = f.w.get(object) else { continue };
                 // `IsObjectNearCameraFocus` (0x007C4AE0) refuses a creature whose byte +0xCFC is 0 (0x007C4B14) before the range.
                 let near = (o.kind != ObjectType::Creature || f.w.slice.is_flagged(object))
-                    && in_floaty_range(f.floaty_point(), o.position);
+                    && is_object_near_camera_focus(f.floaty_point(), o.position);
                 if !f.in_world(o) || !near {
                     continue;
                 }
@@ -1274,7 +1275,7 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, highlighted: O
                         party_present: !f.members.is_empty(),    // `CCCreature::GetParty` 0x006A2CC0
                         seen_by_party: o.creature.seen_by_party, // +0xB80, 0x006A3E9B
                         // `IsObjectNearCameraFocus` (0x007C4AE0): refuses a creature whose byte +0xCFC is 0 (0x007C4B14).
-                        near_focus: w.slice.is_flagged(id) && in_floaty_range(f.floaty_point(), o.position),
+                        near_focus: w.slice.is_flagged(id) && is_object_near_camera_focus(f.floaty_point(), o.position),
                     })
                 }
                 _ => {
@@ -1612,8 +1613,8 @@ mod tests {
     #[test]
     fn the_floaty_range_is_flat_and_strict() {
         let point = Vec3::new(10.0, 10.0, 0.0);
-        assert!(in_floaty_range(point, [59.9, 10.0, 100.0]));
-        assert!(!in_floaty_range(point, [60.0, 10.0, 0.0]));
+        assert!(is_object_near_camera_focus(point, [59.9, 10.0, 100.0]));
+        assert!(!is_object_near_camera_focus(point, [60.0, 10.0, 0.0]));
     }
 
     /// `UpdateHighlightedObject` 0x0070D6E0: `SetHighlighted` goes to the cursor object (explore +0xCC) and to no other.

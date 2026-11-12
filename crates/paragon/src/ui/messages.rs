@@ -19,7 +19,7 @@
 //!
 //! A value of the wrong kind is read as the payload is found (`ReadBool` 0x005270F0, `ReadWString` 0x005270A0 test no type): a
 //! number's low byte for a bool field is reproduced; a string's pointer read as a bool and a number read as a string's pointer
-//! are addresses, which read here as false and empty. The fields of the messages marked `None` are not read.
+//! are addresses, which read here as false and empty. The messages marked `None` have no field list here: their values go as text.
 
 use paragon_core::panels::messages::Value;
 use paragon_gui::player::ExternalValue;

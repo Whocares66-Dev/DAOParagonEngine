@@ -27,7 +27,7 @@
 //! is its level 0 (`Setup` gives `CCObject::SetUnavailableLevels` 0x00695220 the mask 0xE: levels 1 to 3 released,
 //! `AnimBase::SetUnavailableLevels` 0x00A5CAE0).
 //!
-//! Inferred, not read (#169): the target's format (the 3 given 0x00846460 is not decoded) and its sampling (Bevy's
+//! Inferred (#169): the target's format (the 3 given 0x00846460 is not decoded) and its sampling (Bevy's
 //! multisampling), and the record of a hero whose appearance changed since the record (PlaceCamera then takes the
 //! appearance's row) or of a save without the fields. Not done: the light's place for a creature with no head node (the
 //! engine aims at the scene's origin; here no picture is made).

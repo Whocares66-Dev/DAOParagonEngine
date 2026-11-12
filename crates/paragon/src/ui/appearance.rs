@@ -40,13 +40,15 @@
 //! A pair slider's value read back is one target's weight less its pair's (0x00805F20 at 0x00805F69 on: the positive target's
 //! less the negative's); the slider setters 0x00809980 calls with a beard (0 into the mouth, cheek, chin and jaw sliders)
 //! only store the slider (SetMouthHeight 0x00803300: the weight into +0x1F8 and a queued update), the targets having been
-//! written by ApplySliderValues (0x00808510) before. Left: the tattoos (0x22 to 0x24: their list, the paperdoll's +0x2C4, is not read), the head swapped alone on the
+//! written by ApplySliderValues (0x00808510) before. Left: the tattoos (0x22 to 0x24: their list is the paperdoll's +0x2C4 vector, which 0x00805F20 walks), the head swapped alone on the
 //! figure (the engine's ApplyMorph keeps the figure and its animation; here the figure is made again).
 
 use daolib_sys::{HeadPreset, Index, Morph, MorphConfig};
 
 pub use paragon_core::panels::appearance::*;
 
+/// `GetPortraitExpressionMax` (0x007FDC90) returns this constant.
+const EXPRESSION_MAX: f32 = 0.133_333_34;
 const TATTOO_MASK: &str = "mml_tTattooMask";
 const TATTOO_PARAMETERS: &str = "mml_vTattooParameters";
 
@@ -192,7 +194,7 @@ pub fn sliders(
     add(0x35, 374754, 8, -0.036, 0.036, false);
     add(0x36, 374755, 8, -0.02, 0.1, false);
     add(0x38, 374756, 8, 1.0, 20.0, true);
-    add(0x39, 374757, 8, 0.0, 0.133_333_34, false);
+    add(0x39, 374757, 8, 0.0, EXPRESSION_MAX, false);
     let read = read_back(rg, models);
     let beard = preset.and_then(|m| m.parts.get(3)).is_some_and(|b| !b.is_empty());
     for s in &mut out {
