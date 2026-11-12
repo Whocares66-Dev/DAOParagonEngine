@@ -244,6 +244,7 @@ fn effect_of(e: &SavedEffect, now: f64) -> EffectData {
             vectors: vectors(&e.engine.vectors),
         },
         invalid: false,
+        top_skipped: false,
         visual_stopped: false,
         // A saved duration is already fitted (+0x2C as the game kept it).
         visual_fitted: true,

@@ -226,32 +226,31 @@ fn training_group(entered: bool, mode: GameMode, training: i32, was: i32) -> Opt
     (mode.is_explore_or_combat() && (entered || was == 0)).then_some(true)
 }
 
-/// The controlled creature's effects' groups (`CCCreature::RefreshInputEffectGroups` 0x0069F200, run from
-/// `RefreshPoolMemberState` 0x006BBCB0 whenever its effects change; here each frame): `Effect_DisableInput` on for the
-/// effects' flag 0x80, `Effect_DisableMovement` for 0x01 (`paragon_core::effect_input_groups`), both off otherwise.
+/// A creature's effects' groups, as `CCCreature::RefreshInputEffectGroups` (0x0069F200) sets them each time core asks
+/// ([`paragon_core::take_input_group_refreshes`]: `RefreshPoolMemberState` 0x006BBCB0 for the controlled creature whose effects
+/// changed, `SetSelection` 0x006368F0 for the creature selected): `Effect_DisableInput` and `Effect_DisableMovement` popped
+/// (0x0069F24A, 0x0069F281), then pushed for the effects' flag 0x80 and 0x01 (`paragon_core::effect_input_groups`, pushes at
+/// 0x0069F2C3, 0x0069F2FC). Between the asks the groups stay as they are.
 pub fn effect_groups(
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     install: Option<Res<crate::world::level::Install>>,
     mut modes: ResMut<InputModes>,
 ) {
+    let refreshes = paragon_core::take_input_group_refreshes(&mut world.0);
     let w = &world.0;
     let data = install
         .as_ref()
         .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
-    let flags = paragon_core::effects_flags(
-        w,
-        data.as_ref().map(|d| d as &dyn paragon_core::Data),
-        paragon_core::controlled(w),
-    );
-    let (input, movement) = paragon_core::effect_input_groups(flags);
-    for (group, on) in [
-        (Group::EffectDisableInput, input),
-        (Group::EffectDisableMovement, movement),
-    ] {
-        if on {
-            modes.push(group);
-        } else {
-            modes.pop(group);
+    for id in refreshes {
+        let flags = paragon_core::effects_flags(w, data.as_ref().map(|d| d as &dyn paragon_core::Data), id);
+        let (input, movement) = paragon_core::effect_input_groups(flags);
+        modes.pop(Group::EffectDisableInput);
+        modes.pop(Group::EffectDisableMovement);
+        if input {
+            modes.push(Group::EffectDisableInput);
+        }
+        if movement {
+            modes.push(Group::EffectDisableMovement);
         }
     }
 }

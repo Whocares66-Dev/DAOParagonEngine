@@ -399,6 +399,7 @@ impl Functions<'_> {
         };
         let (id, kind) = (e.id, e.kind);
         let Some(o) = self.world.get_mut(target) else { return };
+        e.top_skipped = e.invalid; // `EffectList::AddEffect` (0x00A64900): no top for an invalid effect (0x00A6492B)
         o.effects.push(e);
         crate::creature_update::mark_effects_dirty(self.world, target); // the holder's slot 0x34 (0x0069EB30)
         // What follows the add for an effect the apply kept: the host's visual and pose, and the upkeep sum.
@@ -642,7 +643,9 @@ impl Functions<'_> {
         self.raise_remove_effect(holder, &e, events);
         self.world.remove_native_numbers(holder, &e);
         if let Some(o) = self.world.get_mut(holder) {
-            o.effects.retain(|x| x.id != id);
+            while let Some(at) = o.effects.iter().position(|x| x.id == id) {
+                super::animation::remove_listed_at(o, at);
+            }
         }
         crate::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30)
         self.world.effect_poses.push((holder, id, false));

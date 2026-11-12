@@ -59,21 +59,38 @@ pub fn try_start_effect_animation(
 /// The creature's top effect as its `EffectList` keeps it (at creature +0x158, 0x004621C0): the effect of the highest
 /// animation priority above 0, the latest of equals (`EffectList::FindTopAnimationEffect` 0x00A64640 scans from the back and
 /// keeps the first it met; a new effect takes the top at a priority no lower). Every effect `EffectsManager::AddEffect` (0x007A1920) is given is on the list (`EffectList::AddEffect` 0x00A64900, called
-/// unconditionally at 0x007A19FA for a non-null effect), an invalid one too.
-/// Invalid ones (+0x48) count: the scan tests no validity, and an effect made invalid stays the top until its removal
-/// (`EffectList::RemoveEffect` 0x00A64840 scans again only then), so the callers that need a valid top test it
+/// unconditionally at 0x007A19FA for a non-null effect), an invalid one too, but one invalid as it is listed is not made the
+/// top (`JNZ` at 0x00A6492B: [`EffectData::top_skipped`], set by the listing, which this passes over).
+/// An effect made invalid later counts: it stays the top until the top is removed
+/// (`EffectList::RemoveEffect` 0x00A64840 scans again only then, [`remove_listed_at`], and that scan tests no validity), so the callers that need a valid top test it
 /// (`HasTopDeathEffect` 0x0079F4C0, `CCCreature::Update` 0x006BE70A).
 /// (`EffectsHolder::GetTopEffectAnimation` 0x0079F240 and `GetTopEffectAnimationPriority` 0x0079F270 read its +0x34 and
 /// `GetAnimationPriority`; the holder's slot 17 gives the list.)
 pub fn top_animation_effect(o: &crate::world::Object) -> Option<&EffectData> {
-    let mut top: Option<(&EffectData, i32)> = None;
-    for e in &o.effects {
+    top_animation_index(o).map(|at| &o.effects[at])
+}
+
+fn top_animation_index(o: &crate::world::Object) -> Option<usize> {
+    let mut top: Option<(usize, i32)> = None;
+    for (at, e) in o.effects.iter().enumerate() {
         let p = animation_priority(e);
-        if p > 0 && top.is_none_or(|(_, q)| p >= q) {
-            top = Some((e, p));
+        if p > 0 && !e.top_skipped && top.is_none_or(|(_, q)| p >= q) {
+            top = Some((at, p));
         }
     }
-    top.map(|(e, _)| e)
+    top.map(|(at, _)| at)
+}
+
+/// `EffectList::RemoveEffect` (0x00A64840): the effect at `index` taken off the list; when it was the top, the top is found
+/// again by `FindTopAnimationEffect` (0x00A64640), which passes over no invalid effect, so the ones the listing skipped count
+/// again.
+pub(crate) fn remove_listed_at(o: &mut crate::world::Object, index: usize) -> EffectData {
+    let was_top = top_animation_index(o) == Some(index);
+    let removed = o.effects.remove(index);
+    if was_top {
+        o.effects.iter_mut().for_each(|e| e.top_skipped = false);
+    }
+    removed
 }
 
 /// Whether the object has an ExecuteEffect current or queued (0x0073C650(0x20)).
@@ -536,6 +553,35 @@ mod tests {
             duration_type: DURATION_TEMPORARY,
             ..EffectData::default()
         }
+    }
+
+    /// `EffectList::AddEffect` (0x00A64900, `JNZ` at 0x00A6492B): an effect invalid as it is listed is not made the top, and the
+    /// top removed (`RemoveEffect` 0x00A64840) is found again over every effect, the skipped one included.
+    #[test]
+    fn effect_list_add_effect_0x00a64900_does_not_make_an_invalid_effect_the_top() {
+        /// Fixture: ids and priorities (the skipped effect's is the higher, equal to the top's).
+        const LISTED: i32 = 1;
+        const REFUSED: i32 = 2;
+        const KIND: i32 = 1041;
+        let mut world = World::default();
+        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, [0.0; 3]);
+        let listed = effect(LISTED, KIND, 250);
+        let refused = EffectData {
+            invalid: true,
+            top_skipped: true,
+            ..effect(REFUSED, KIND, 250)
+        };
+        assert!(animation_priority(&listed) > 0);
+        let o = world.get_mut(holder).unwrap();
+        o.effects.push(listed);
+        o.effects.push(refused);
+        assert_eq!(top_animation_effect(o).map(|e| e.id), Some(LISTED));
+        // An effect made invalid after it was listed stays the top.
+        o.effects[0].invalid = true;
+        assert_eq!(top_animation_effect(o).map(|e| e.id), Some(LISTED));
+        // Taking the top off scans again, over the skipped one too.
+        remove_listed_at(o, 0);
+        assert_eq!(top_animation_effect(o).map(|e| e.id), Some(REFUSED));
     }
 
     /// `EffectsHolder::TryStartEffectAnimation` (0x0079F180): a sync effect starts unless the holder's top effect outranks it or the

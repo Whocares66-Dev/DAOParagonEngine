@@ -192,6 +192,10 @@ pub struct EffectData {
     /// Its invalid word (+0x48): set by `SetIsCurrentEffectValid(FALSE)` and by its removal, as
     /// its REMOVE_EFFECT begins; `IsEffectValid` and `GetHasEffects` pass over an invalid one.
     pub invalid: bool,
+    /// The effect was invalid (+0x48 not 0) when `EffectList::AddEffect` (0x00A64900) listed it, so it did not become the list's
+    /// top (`JNZ` at 0x00A6492B): [`animation::top_animation_effect`] passes over it until the top is found again
+    /// ([`animation::remove_listed_at`], `EffectList::RemoveEffect` 0x00A64840 of the top).
+    pub top_skipped: bool,
     /// A visual effect's visual stopped while the effect stays listed and valid: +0x74's handle killed by the type-4
     /// remove handler (0x007A0150), which the death effect's apply runs on the innate ones through the walker's callback
     /// 0x007A0C50 (it returns 3: kept). The host draws nothing of a stopped effect ([`Self::visual_row`] is `None`); the
@@ -480,7 +484,14 @@ fn age_listed(functions: &mut Functions<'_>, holder: u32) {
         return;
     };
     let listed = o.effects.len();
-    o.effects.retain(|e| !e.invalid && e.duration_type != DURATION_INSTANT);
+    let mut at = 0;
+    while at < o.effects.len() {
+        if o.effects[at].invalid || o.effects[at].duration_type == DURATION_INSTANT {
+            animation::remove_listed_at(o, at);
+        } else {
+            at += 1;
+        }
+    }
     let dropped = o.effects.len() != listed;
     let due: Vec<i32> = o
         .effects

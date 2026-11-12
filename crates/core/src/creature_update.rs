@@ -91,7 +91,7 @@ pub const SUMMONED_CREATURE_ID: &str = "summoned_creature_id";
 /// `SummonedCreatureID` -1 where its object 0 is not the creature, else 0 and its object 1; with none or several, 0 and -1.
 /// The paralysis and poison marks (+0x5D4, +0x5E4, `HasParalyzeEffect`, `HasPoisonEffect`), the effect list's refresh and `RebuildBar`
 /// are read from the effects where they are used, not kept; the controlled creature's input groups
-/// (`RefreshInputEffectGroups`, [`effect_input_groups`]) are the host's per frame. The flags are those of the effects alone
+/// (`RefreshInputEffectGroups`, [`effect_input_groups`]) are asked of the host by [`crate::take_input_group_refreshes`]. The flags are those of the effects alone
 /// (`GetEffectsFlags` 0x00A64740 adds the appearance's default word, bits 0 and 1).
 pub fn refresh_pool_member_state(world: &mut World, id: u32) {
     if !updates_combatant(world, id) {
@@ -105,6 +105,10 @@ pub fn refresh_pool_member_state(world: &mut World, id: u32) {
         return;
     }
     let flags = crate::effects::effects_flags(world, None, id);
+    // `RefreshInputEffectGroups` (0x0069F200), called at 0x006BBDCB..0x006BBDD0 where the controlled creature (-1 with none) is this one.
+    if crate::party::controlled(world) == id {
+        world.party_state.input_group_refreshes.push(id);
+    }
     if let Some(bar) = world.interface.quickbars.get_mut(&id) {
         bar.locked = flags >> FLAG_QUICKBAR_LOCK_SHIFT & 1 != 0;
     }
@@ -362,12 +366,12 @@ pub fn ambient(
     crate::vm::events::run_event_now(world, scripts, data, done, id, event);
 }
 
-/// The input groups a creature's effects switch on while it is the controlled one (`CCCreature::RefreshInputEffectGroups`
-/// 0x0069F200, run from `RefreshPoolMemberState` 0x006BBCB0 whenever the creature's effects changed): it takes
-/// `Effect_DisableInput` and `Effect_DisableMovement` off the input modes, then puts back
-/// `Effect_DisableInput` for the effects' flag 0x80 and `Effect_DisableMovement` for flag 0x01 (`GetEffectsFlags`, 0x00A64740:
-/// [`crate::effects::effects_flags`]). Answers (disable input, disable movement); the host sets the two groups to these, and
-/// both off when another creature is controlled.
+/// The input groups a creature's effects switch on (`CCCreature::RefreshInputEffectGroups` 0x0069F200, run from
+/// `RefreshPoolMemberState` 0x006BBCB0 for the controlled creature whose effects changed, and from `CCParty::SetSelection`
+/// 0x006368F0 for the creature selected): it takes `Effect_DisableInput` and `Effect_DisableMovement` off the input modes,
+/// whoever is controlled, then puts back `Effect_DisableInput` for the effects' flag 0x80 and `Effect_DisableMovement` for
+/// flag 0x01 (`GetEffectsFlags`, 0x00A64740: [`crate::effects::effects_flags`]). Answers (disable input, disable movement);
+/// the host sets the two groups to these for each creature [`crate::take_input_group_refreshes`] gives.
 pub fn effect_input_groups(flags: i32) -> (bool, bool) {
     (flags & 0x80 != 0, flags & 0x01 != 0)
 }
@@ -667,6 +671,39 @@ mod tests {
         assert_eq!(effect_input_groups(0x80), (true, false));
         assert_eq!(effect_input_groups(0x01), (false, true));
         assert_eq!(effect_input_groups(0xFF), (true, true));
+    }
+
+    /// `CCCreature::RefreshInputEffectGroups` (0x0069F200) runs on events, not each frame: from `SetSelection` (0x006368F0) for the
+    /// creature it selected, and from `RefreshPoolMemberState` (0x006BBCB0, 0x006BBDCB) only for the controlled creature, while its
+    /// effects are dirty.
+    #[test]
+    fn refresh_input_effect_groups_0x0069f200_is_asked_on_a_selection_and_a_controlled_refresh() {
+        let (mut w, other) = setup();
+        let hero = w.hero();
+        w.party_state.input_group_refreshes.clear();
+        // Nobody controlled (-1): the pool member's refresh does not ask.
+        w.party_state.selection.clear();
+        mark_effects_dirty(&mut w, hero);
+        refresh_pool_member_state(&mut w, hero);
+        assert!(crate::take_input_group_refreshes(&mut w).is_empty());
+        // The selection of the hero asks for it, once; the same selection again does not.
+        assert!(crate::party::set_selection(&mut w, hero, false));
+        assert!(!crate::party::set_selection(&mut w, hero, false));
+        assert_eq!(crate::take_input_group_refreshes(&mut w), [hero]);
+        // The controlled creature's refresh asks (dirty only); another creature's does not.
+        refresh_pool_member_state(&mut w, hero);
+        assert!(
+            crate::take_input_group_refreshes(&mut w).is_empty(),
+            "not dirty: nothing"
+        );
+        mark_effects_dirty(&mut w, hero);
+        mark_effects_dirty(&mut w, other);
+        refresh_pool_member_state(&mut w, other);
+        refresh_pool_member_state(&mut w, hero);
+        assert_eq!(crate::take_input_group_refreshes(&mut w), [hero]);
+        // A selection of no creature (-1) asks nothing: the groups stay as they were.
+        crate::party::set_selection(&mut w, crate::vm::value::OBJECT_INVALID, false);
+        assert!(crate::take_input_group_refreshes(&mut w).is_empty());
     }
 
     /// `CCCreature::BuildFootDownSoundKey` (0x006AAAA0): no footstep key for the controlled creature of appearance 12 while its

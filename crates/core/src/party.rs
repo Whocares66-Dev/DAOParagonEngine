@@ -54,6 +54,10 @@ pub struct PartyData {
     /// enter again by it (the exe's loops over the old and the new first creature's triggers, 0x00636A1B and 0x00636B05),
     /// which a count of changes tells it without a flag it would have to take.
     pub selection_serial: u64,
+    /// The creatures `CCCreature::RefreshInputEffectGroups` (0x0069F200) is to be run on, in order, until the host takes them
+    /// ([`take_input_group_refreshes`]): `SetSelection`'s call for the creature it selected (CALL after 0x00636B05) and
+    /// `RefreshPoolMemberState`'s for a pool member that is the controlled one (0x006BBDCB).
+    pub input_group_refreshes: Vec<u32>,
     /// #34: the party's leader (+0x1E8), `SetPartyLeader`'s, apart from control (a switch of control
     /// leaves it); none for the hero, the first to join the party.
     pub leader: u32,
@@ -121,6 +125,7 @@ impl Default for PartyData {
             selection: Vec::new(),
             selection_changed: false,
             selection_serial: 0,
+            input_group_refreshes: Vec::new(),
             leader: OBJECT_INVALID,
             non_party: Vec::new(),
             talk_female: None,
@@ -1086,6 +1091,10 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     // no-ops, 0x00455850), and those the host keeps, so it is told by this count.
     world.party_state.selection_serial += 1;
     let new = controlled(world);
+    // `RefreshInputEffectGroups` (0x0069F200) on the creature selected: only where the id's creature was found.
+    if is_creature(world, o) {
+        world.party_state.input_group_refreshes.push(o);
+    }
     // The training session's step for taking another character (`TutorialControl::SendEvent(0x424, 0)`, CALL at 0x00636B73), when
     // the id is not -1 and not the leader (0x00636B4C-0x00636B6A).
     if o != crate::vm::value::OBJECT_INVALID && o != leader(world) {
@@ -1125,6 +1134,13 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
         });
     }
     found
+}
+
+/// The creatures whose input groups `RefreshInputEffectGroups` (0x0069F200) was run on since the host last asked, in order: the
+/// host pops `Effect_DisableInput` and `Effect_DisableMovement` and pushes them by [`crate::effect_input_groups`] of each one's
+/// effects' flags.
+pub fn take_input_group_refreshes(world: &mut World) -> Vec<u32> {
+    std::mem::take(&mut world.party_state.input_group_refreshes)
 }
 
 /// The interface sound row `SetSelection` (0x006368F0) plays: `PlayGUISound(0x2B, "Click")`.

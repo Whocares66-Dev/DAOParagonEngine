@@ -198,6 +198,7 @@ pub use interface::panels;
 pub use party::PARTY_GROUP;
 pub use party::is_pickable;
 pub use party::restore_state;
+pub use party::take_input_group_refreshes;
 // The game modes' tables and the fly-cam, fixed and movie modes (GameModes triage): the app's wiring calls them.
 pub use interface::{FlyCam, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};
 // CCArea's X-sorted object list, nearest objects, teams, door pairs and id pool (World triage): the app's wiring
