@@ -193,7 +193,7 @@ impl SceneCreatures {
 
 /// The rebuild, from scratch, once a frame: `World_Update` (0x0064B010, at 0x0064B05F) before the creatures' updates, not
 /// while paused, in whatever game mode, of the controlled creature's area alone (`GetControlledCreatureArea` gates it,
-/// 0x00686C31): every other area keeps the tree it was last built with. The members are the creatures in a room (`view` of
+/// 0x00686C31; World_Update's own caller is 0x005D6B30): every other area keeps the tree it was last built with. The members are the creatures in a room (`view` of
 /// itself, +0x41C): items and projectiles in the area's member vector are no creature (`GetCreatureById`), and the dead and
 /// inactive are built in, as they shape its splits; each leaf keeps whether it is alive and active as of now. They are taken
 /// in the member vector's order, the order they joined the area ([`crate::Object::area_joined`]), which the sorts' ties keep.
