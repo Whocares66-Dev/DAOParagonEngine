@@ -1380,6 +1380,10 @@ impl Tree {
                 Some(u8::from(self.selection.contains(&m.id)).to_string())
             }
             ["Money", "Total"] => Some(self.money.to_string()),
+            // The coins `Money::UpdateDenominations` (0x007C9F50) keeps of the total.
+            ["Money", "Gold"] => Some(paragon_core::update_denominations(self.money).gold.to_string()),
+            ["Money", "Silver"] => Some(paragon_core::update_denominations(self.money).silver.to_string()),
+            ["Money", "Copper"] => Some(paragon_core::update_denominations(self.money).copper.to_string()),
             ["BackpackSize"] => Some(self.backpack.0.to_string()),
             ["BackpackMaxSize"] => Some(self.backpack.1.to_string()),
             ["SelectableMemberCount"] => Some(self.selectable_members.to_string()),

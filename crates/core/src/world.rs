@@ -35,6 +35,35 @@ use crate::vm::value::OBJECT_INVALID;
 pub(crate) const MAX_SLOTS: &str = "max_inventory";
 /// The state key of a creature's or the party's purse, in copper (`World::money`).
 pub(crate) const MONEY: &str = "money";
+/// The coppers in a gold coin: `Money::UpdateDenominations`' divisor of the total (0x007C9F6B, the reciprocal 0x68DB8BAD
+/// shifted by 12; the IDIV's 0x2710 at 0x007C9F92).
+pub const COPPERS_PER_GOLD: i32 = 10_000;
+/// The coppers in a silver coin: `Money::UpdateDenominations`' divisor (0x007C9F99, the reciprocal 0x51EB851F shifted
+/// by 5; the IDIV's 0x64 at 0x007C9FC6).
+pub const COPPERS_PER_SILVER: i32 = 100;
+
+/// The three coins a purse's total is shown as (the `Money` object's `Gold`, `Silver` and `Copper` attributes, +0x60,
+/// +0x70 and +0x80, named by `Money::Money` 0x007CA240).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Denominations {
+    pub gold: i32,
+    pub silver: i32,
+    pub copper: i32,
+}
+
+/// `Money::UpdateDenominations` (0x007C9F50): the total (+0x90) split into gold `total / 10000`, silver
+/// `(total % 10000) / 100` and copper `total % 100`, each a signed division truncated toward zero (so a negative total
+/// gives coins of its sign). The exe sets the three attributes after every write of the total (its callers `Money::Add`
+/// 0x007C9FE0, `Money::Subtract` 0x007CA020 and `Money::Load` 0x007CA0C0, the only writers), so the coins are always
+/// this of the total and are derived from it here.
+pub fn update_denominations(total: i32) -> Denominations {
+    Denominations {
+        gold: total / COPPERS_PER_GOLD,
+        silver: (total % COPPERS_PER_GOLD) / COPPERS_PER_SILVER,
+        copper: total % COPPERS_PER_SILVER,
+    }
+}
+
 /// The state key of a creature's active weapon set (`SwitchWeaponSet`'s; the combat data's equipment set).
 pub(crate) const WEAPON_SET: &str = "weapon_set";
 
@@ -2049,8 +2078,8 @@ impl World {
     }
 
     /// The purse raised by `by` (lowered by a negative one): `Money::Add` (0x007C9FE0), a plain 32-bit sum with no clamp
-    /// (`Money::Subtract` 0x007CA020 the same lowered). The denominations the interface shows (`UpdateDenominations`
-    /// 0x007C9F50: gold total / 10000, silver (total % 10000) / 100, copper total % 100) are derived from the total.
+    /// (`Money::Subtract` 0x007CA020 the same lowered). The denominations the interface shows are derived from the total
+    /// ([`update_denominations`], 0x007C9F50).
     pub fn purse_add(&mut self, who: u32, by: i32) {
         self.set_money(who, self.money(who).wrapping_add(by));
     }
@@ -4147,5 +4176,147 @@ mod tests {
         let to = w.hero();
         assert!(w.add_event_delta_time(to, 0, 0, EventData::new(1), None));
         assert!(w.add_event_delta_time(to, 2, 10, EventData::new(2), None));
+    }
+
+    /// `Money::UpdateDenominations` (0x007C9F50): gold is the total / 10000 truncated (the reciprocal 0x68DB8BAD
+    /// shifted by 12 with the sign bit added, 0x007C9F6B..0x007C9F7A).
+    #[test]
+    fn update_denominations_0x007c9f50_gold_is_the_total_over_ten_thousand() {
+        assert_eq!(update_denominations(1_234_567).gold, 123);
+        assert_eq!(update_denominations(9_999).gold, 0);
+        assert_eq!(update_denominations(10_000).gold, 1);
+    }
+
+    /// Silver is (total % 10000) / 100: the IDIV by 0x2710 (0x007C9F97), then the reciprocal 0x51EB851F shifted by 5.
+    #[test]
+    fn update_denominations_0x007c9f50_silver_is_the_rest_over_a_hundred() {
+        assert_eq!(update_denominations(1_234_567).silver, 45);
+        assert_eq!(update_denominations(99).silver, 0);
+        assert_eq!(update_denominations(10_000).silver, 0);
+        assert_eq!(update_denominations(9_999).silver, 99);
+    }
+
+    /// Copper is total % 100, the IDIV by 0x64's remainder (0x007C9FCB, EDX pushed at 0x007C9FCF).
+    #[test]
+    fn update_denominations_0x007c9f50_copper_is_the_total_mod_a_hundred() {
+        assert_eq!(update_denominations(1_234_567).copper, 67);
+        assert_eq!(update_denominations(100).copper, 0);
+        assert_eq!(update_denominations(99).copper, 99);
+    }
+
+    /// CDQ/IDIV and the sign-bit correction truncate toward zero: a negative total's coins all take its sign, none
+    /// floored.
+    #[test]
+    fn update_denominations_0x007c9f50_negative_total_truncates_toward_zero() {
+        assert_eq!(
+            update_denominations(-12_345),
+            Denominations {
+                gold: -1,
+                silver: -23,
+                copper: -45
+            }
+        );
+        assert_eq!(
+            update_denominations(-1),
+            Denominations {
+                gold: 0,
+                silver: 0,
+                copper: -1
+            }
+        );
+    }
+
+    /// No divisor is -1, so the largest total splits without a trap.
+    #[test]
+    fn update_denominations_0x007c9f50_largest_total() {
+        assert_eq!(
+            update_denominations(i32::MAX),
+            Denominations {
+                gold: 214_748,
+                silver: 36,
+                copper: 47
+            }
+        );
+    }
+
+    /// The smallest total splits without a trap either (IDIV of 0x80000000 by 10000 and by 100 is in range).
+    #[test]
+    fn update_denominations_0x007c9f50_smallest_total() {
+        assert_eq!(
+            update_denominations(i32::MIN),
+            Denominations {
+                gold: -214_748,
+                silver: -36,
+                copper: -48
+            }
+        );
+    }
+
+    /// The three coins split the total exactly: gold * 10000 + silver * 100 + copper is the total, for any total.
+    #[test]
+    fn update_denominations_0x007c9f50_coins_add_back_to_the_total() {
+        for total in [
+            0,
+            1,
+            99,
+            100,
+            101,
+            9_999,
+            10_000,
+            1_234_567,
+            -1,
+            -100,
+            -10_001,
+            -1_234_567,
+            i32::MAX,
+            i32::MIN,
+        ] {
+            let d = update_denominations(total);
+            let sum = i64::from(d.gold) * i64::from(COPPERS_PER_GOLD)
+                + i64::from(d.silver) * i64::from(COPPERS_PER_SILVER)
+                + i64::from(d.copper);
+            assert_eq!(sum, i64::from(total), "total {total}");
+            assert!(d.silver.abs() < COPPERS_PER_GOLD / COPPERS_PER_SILVER && d.copper.abs() < COPPERS_PER_SILVER);
+        }
+    }
+
+    /// `Money::Add` (0x007C9FE0), `Money::Subtract` (0x007CA020) and `Money::Load` (0x007CA0C0) each call
+    /// UpdateDenominations after writing the total, and SETGOLD (0x0066AA00) goes through Subtract then Add: the coins
+    /// shown are always the split of the purse's current total, after a set, an add and a subtract (wrapping, no clamp).
+    #[test]
+    fn update_denominations_0x007c9f50_follows_every_write_of_the_purse() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        w.set_money(c, 10_203);
+        assert_eq!(
+            update_denominations(w.money(c)),
+            Denominations {
+                gold: 1,
+                silver: 2,
+                copper: 3
+            }
+        );
+        w.purse_add(c, 9_798);
+        assert_eq!(
+            update_denominations(w.money(c)),
+            Denominations {
+                gold: 2,
+                silver: 0,
+                copper: 1
+            }
+        );
+        w.purse_add(c, -20_002);
+        assert_eq!(
+            update_denominations(w.money(c)),
+            Denominations {
+                gold: 0,
+                silver: 0,
+                copper: -1
+            }
+        );
+        w.set_money(c, i32::MAX);
+        w.purse_add(c, 1);
+        assert_eq!(update_denominations(w.money(c)), update_denominations(i32::MIN));
     }
 }
