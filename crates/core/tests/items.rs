@@ -1102,17 +1102,23 @@ fn slot_of_inventory_slot_and_mask_to_slot_pick_the_appearance_slot_that_equip_a
     const BASE_ITEM: u16 = 123;
     /// Fixture: a chest item's variation.
     const VARIATION: u8 = 4;
-    looks.set_slot_from_item(4, BASE_ITEM, VARIATION, 9, 33);
-    assert_eq!((looks.heraldry[0], looks.material[0]), (Some(9), 33));
+    /// Fixture: the chest's inventory slot, a heraldry byte and a material.
+    const CHEST: i32 = 4;
+    const HERALDRY: u8 = 9;
+    const MATERIAL: i32 = 33;
+    looks.set_slot_from_item(CHEST, BASE_ITEM, VARIATION, HERALDRY, MATERIAL);
+    assert_eq!((looks.heraldry[0], looks.material[0]), (Some(HERALDRY), MATERIAL));
     // The base item and variation are kept too (0x00748DA0: SetSlotBaseItem, SetSlotVariation), read by 0x00747CF0, 0x00747D30.
     assert_eq!(
         (looks.get_slot_base_item(0), looks.get_slot_variation(0)),
         (BASE_ITEM, VARIATION)
     );
     // An inventory slot with no appearance slot writes nothing.
-    looks.set_slot_from_item(3, BASE_ITEM, VARIATION, 1, 1);
+    /// Fixture: an inventory slot with no appearance slot.
+    const NO_APPEARANCE_SLOT: i32 = 3;
+    looks.set_slot_from_item(NO_APPEARANCE_SLOT, BASE_ITEM, VARIATION, HERALDRY, MATERIAL);
     assert_eq!(looks.heraldry.iter().flatten().count(), 1);
-    looks.clear_inventory_slot(4);
+    looks.clear_inventory_slot(CHEST);
     assert_eq!((looks.heraldry[0], looks.material[0]), (Some(0xFF), -1));
     assert_eq!(
         (looks.get_slot_base_item(0), looks.get_slot_variation(0)),

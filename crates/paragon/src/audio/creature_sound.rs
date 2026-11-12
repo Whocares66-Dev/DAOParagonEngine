@@ -24,6 +24,7 @@ use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::Index;
+use paragon_core::animation::character::slot_of_inventory_slot;
 use std::sync::Arc;
 
 /// The animation event ids that make a sound (events.gda; AUDIO.md 8.2).
@@ -220,11 +221,6 @@ fn clamp_armour(v: i32) -> i32 {
     }
 }
 
-/// The appearance slots of the main hand and the off hand (`SlotOfInventorySlot` 0x007480D0: inventory slots 0 and 1 to 3 and 4),
-/// whose base items `SetSoundMaterials` 0x006A0910 reads.
-const MAIN_HAND_APPEARANCE_SLOT: u8 = 3;
-const OFF_HAND_APPEARANCE_SLOT: u8 = 4;
-
 /// A hand's sound material when none is read (`SetSoundMaterials` 0x006A0910 sets +0x938 and +0x93C to -1 at 0x006A0ABE).
 const NO_HAND_MATERIAL: i32 = -1;
 
@@ -277,8 +273,9 @@ pub fn materials(install: &Index, world: &paragon_core::World, id: u32) -> Optio
         footstep: cell_text(install, apr, a, "Sound_Footstep_Type").unwrap_or_else(|| "Humanoid_Large".into()),
         size: cell_text(install, apr, a, "Sound_Monster_Size").unwrap_or_else(|| "Medium".into()),
         armour: clamp_armour(armour),
-        right: hand(MAIN_HAND_APPEARANCE_SLOT),
-        left: hand(OFF_HAND_APPEARANCE_SLOT),
+        // The appearance slots of the hands (`SlotOfInventorySlot` 0x007480D0), whose base items `SetSoundMaterials` 0x006A0910 reads.
+        right: hand(slot_of_inventory_slot(paragon_core::SLOT_MAIN)),
+        left: hand(slot_of_inventory_slot(paragon_core::SLOT_OFFHAND)),
     })
 }
 
