@@ -32,6 +32,7 @@
 //! before the figure is drawn into it, and a page with no figure, show the camera's clear or nothing (the engine's target
 //! with nothing in it was not read).
 
+use crate::creature::model_lod::{CLONE_UNAVAILABLE_LEVELS, lod_of_band_unavailable};
 use crate::render::material::DaoCharacter;
 use crate::scripting::ScriptObject;
 use crate::ui::gui::SharedTree;
@@ -230,6 +231,7 @@ struct Figures<'w, 's> {
     materials: Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
     standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
     skins: Query<'w, 's, &'static SkinnedMesh>,
+    models: crate::creature::figure::Figured<'w, 's, &'static crate::creature::model_lod::ModelLods>,
     locals: Query<'w, 's, &'static mut Transform, Without<Rig>>,
     rigs: Query<'w, 's, &'static mut Transform, With<Rig>>,
     rig: Option<Res<'w, crate::ui::portrait::PortraitRig>>,
@@ -276,6 +278,7 @@ fn paperdoll(
         materials,
         standards,
         skins,
+        models,
         locals,
         mut rigs,
         rig,
@@ -393,6 +396,21 @@ fn paperdoll(
                     }
                 }
                 commands.entity(d).insert(skin);
+            }
+        }
+        // The copy draws level 0 whatever the figure's band: `RefreshPaperCreature` gives its clone `SetUnavailableLevels(0xE)`
+        // (0x007B86B3, CALL 0x00695220 at 0x007B86BE), where the figure in the world shows the meshes of its band's level.
+        let clone_level = lod_of_band_unavailable(None, CLONE_UNAVAILABLE_LEVELS); // CALL 0x00A5D5D5
+        if let Some(lods) = models.of(root) {
+            for (&own, &copied) in &of {
+                if meshes.get(copied).is_ok() {
+                    let shown = lods.shows_at(own, clone_level);
+                    commands.entity(copied).insert(if shown {
+                        Visibility::Inherited
+                    } else {
+                        Visibility::Hidden
+                    });
+                }
             }
         }
         for d in children.iter_descendants(copy.entity) {

@@ -388,7 +388,7 @@ impl WalkGrid {
     }
 
     /// The cell a point is in as `Grid::RowOfPoint` (0x00A49410) and `ColumnOfPoint` (0x00A49440) give it
-    /// ([`paragon_core::grid_cell::cell_index`], the padding half a cell): a point below the grid's base reads its first
+    /// ([`paragon_core::grid_cell::cell_index`], the grid's padding): a point below the grid's base reads its first
     /// row or column.
     pub fn point_cell(&self, p: Vec2) -> (i32, i32) {
         // The grid's own padding, subtracted at 0x00A49446 (the 0.5 the index adds is the double at 0x00AE70F8).
@@ -508,7 +508,7 @@ impl WalkGrid {
     /// The straight-walk test (0x00A4BB80 through 0x00A46710/0x00A46760, flags 0 and 0; DAOLib
     /// dev/PATHFINDING.md section 3). Samples at t = 0, step, ... while t <= 1, the step half a cell of the
     /// segment's length (the end itself is a sample only if t lands on it); a sample's cell is
-    /// trunc((v - padding - base) / cell + 0.5) (0x00A49410 for y, 0x00A49440 for x, padding half a cell).
+    /// trunc((v - padding - base) / cell + 0.5) (0x00A49410 for y, 0x00A49440 for x, the padding the grid's own AreaGridCellPadding, +0x38).
     /// At each sample: the cell's placeable counter non-zero fails; blocked are kind 8 and up, 7, kind 6 for
     /// a class 0 mover and kind 5 for any other. A wide mover (size over one cell) fails on any blocked cell
     /// of the 3 by 3; a narrow one fails if its own cell is blocked, else counts each blocked neighbour by

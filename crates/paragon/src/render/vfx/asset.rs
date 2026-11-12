@@ -151,7 +151,7 @@ pub struct EffectLibrary {
     /// The rows read, by ID.
     rows: HashMap<i64, Option<EffectRow>>,
     /// The rows' effects by the model each loads, by row and model in lower case.
-    sized: HashMap<(i64, String), Option<Arc<EffectAsset>>>,
+    sized: HashMap<(i64, String, Option<[u32; 4]>), Option<Arc<EffectAsset>>>,
     /// Each appearance's PerSpace (apr_base), by its row.
     spaces: HashMap<i32, f32>,
     pub(crate) blanks: Option<(Handle<Image>, Handle<Image>)>,
@@ -170,6 +170,24 @@ impl EffectLibrary {
         id: i64,
         size: f32,
     ) -> Option<(Arc<EffectAsset>, f32)> {
+        self.effect_tinted(install, definitions, assets, look, id, size, None) // LoadFromRow, CALL 0x0079DBF0
+    }
+
+    /// [`Self::effect`] for an effect that gives its visual a tint of its own (`CGameEffect::GetVisualParams` 0x0079F540: engine
+    /// vector 3 with w = 1, when engine int 4 is set): `LoadFromRow` (0x007EA550) hands the params' tint to `VfxObject::SetTint`
+    /// (CALL 0x007EAA6E) where it has one, else the row's own (CALL 0x007EAA84). The tint reaches the nodes with UseVariationTint
+    /// as the row's does, so it is the asset's tint; an asset is made for each tint.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn effect_tinted(
+        &mut self,
+        install: &daolib_sys::Index,
+        definitions: &daolib_sys::Materials,
+        assets: &mut VfxAssets,
+        look: &AreaLook,
+        id: i64,
+        size: f32,
+        tint: Option<Vec4>,
+    ) -> Option<(Arc<EffectAsset>, f32)> {
         let row = self
             .rows
             .entry(id)
@@ -181,11 +199,15 @@ impl EffectLibrary {
             })
             .clone()?;
         let (model, ratio) = model_for_size(&row.sizes, size)?;
-        let key = (id, model.to_ascii_lowercase());
+        let key = (
+            id,
+            model.to_ascii_lowercase(),
+            tint.map(|t| t.to_array().map(f32::to_bits)),
+        );
         if let Some(found) = self.sized.get(&key) {
             return found.clone().map(|a| (a, ratio));
         }
-        let made = self.build(install, definitions, assets, look, row, &model);
+        let made = self.build(install, definitions, assets, look, row, &model, tint); // CALL 0x007EA817, CALL 0x007EA986
         if let Err(e) = &made {
             warn!("visual effect {id}: {e}");
         }
@@ -225,7 +247,7 @@ impl EffectLibrary {
             },
             ..EffectRow::default()
         };
-        let made = self.build(install, definitions, assets, look, row, &key);
+        let made = self.build(install, definitions, assets, look, row, &key, None); // CALL 0x007EA817, CALL 0x007EA986
         if let Err(e) = &made {
             warn!("model effect {key}: {e}");
         }
@@ -244,6 +266,7 @@ impl EffectLibrary {
         look: &AreaLook,
         row: EffectRow,
         model: &str,
+        tint_override: Option<Vec4>,
     ) -> Result<EffectAsset, String> {
         let id = row.id;
         let model = model.trim().to_ascii_lowercase();
@@ -270,7 +293,7 @@ impl EffectLibrary {
                 .map_err(|e| warn!("visual effect {id}: {file}: {e}"))
                 .ok()
         });
-        let tint = tint_of(&row.tint);
+        let tint = tint_override.or_else(|| tint_of(&row.tint)); // 0x007EAA6E (the params' tint) before 0x007EAA84 (the row's)
         let materials = effect
             .items
             .iter()

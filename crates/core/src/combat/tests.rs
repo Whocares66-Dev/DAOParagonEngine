@@ -117,12 +117,13 @@ impl crate::world::game::Data for AbilityRows {
     fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
         None
     }
-    /// properties.gda's Type for STR, health and the level.
+    /// properties.gda's Type for STR, health, the level and the class.
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
         let kind = match (table, column, row) {
             (98, "Type", 1) => "ATTRIBUTE",
             (98, "Type", 7) => "DEPLETABLE",
             (98, "Type", 15) => "SIMPLE",
+            (crate::world::properties::PROPERTIES_TABLE, "Type", super::ability::CURRENT_CLASS) => "SIMPLE",
             _ => return None,
         };
         Some(kind.into())

@@ -3350,3 +3350,43 @@ fn sweep_collision_casts_two_side_rays_for_a_wide_model() {
         assert_eq!(got, if expect_struck { vec![beside] } else { vec![] });
     }
 }
+
+/// Fixture: a scale a script gave the visual (engine float 3).
+const FIXTURE_SCALE: f32 = 2.5;
+/// Fixture: a tint a script gave the visual (engine vector 3).
+const FIXTURE_TINT: [f32; 3] = [0.25, 0.5, 0.75];
+
+#[test]
+fn get_visual_params_scale_is_float_3_or_one_below_1e_6() {
+    // 0x0079F582 (GetFloat(3)), the FCOMP against 1e-6 at 0x0079F592.
+    let with = |floats: Vec<f32>| EffectData {
+        engine: EngineArguments {
+            floats,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert_eq!(with(vec![0.0, 0.0, 0.0, FIXTURE_SCALE]).visual_scale(), FIXTURE_SCALE);
+    assert_eq!(with(vec![0.0, 0.0, 0.0, 0.0]).visual_scale(), 1.0);
+    /// Fixture: a scale below 1e-6 that is not 0.
+    const NEGATIVE_SCALE: f32 = -2.0;
+    assert_eq!(with(vec![0.0, 0.0, 0.0, NEGATIVE_SCALE]).visual_scale(), 1.0);
+    assert_eq!(with(Vec::new()).visual_scale(), 1.0);
+}
+
+#[test]
+fn get_visual_params_tint_is_vector_3_with_w_one_when_int_4_is_set() {
+    // The branch at 0x0079F55B, SetFromVector3W (0x004D4E90).
+    let with = |tint_flag: i32| EffectData {
+        engine: EngineArguments {
+            ints: vec![0, 0, 0, 0, tint_flag],
+            vectors: vec![[0.0; 3], [0.0; 3], [0.0; 3], FIXTURE_TINT],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let [r, g, b] = FIXTURE_TINT;
+    assert_eq!(with(1).visual_tint(), Some([r, g, b, 1.0]));
+    assert_eq!(with(0).visual_tint(), None);
+    assert_eq!(EffectData::default().visual_tint(), None);
+}

@@ -233,6 +233,24 @@ impl EffectData {
             .filter(|&row| shows && row > 0 && !self.invalid && !self.visual_stopped && !self.held())
     }
 
+    /// The scale its visual is made at (`CGameEffect::GetVisualParams` 0x0079F540: engine float 3, CALL 0x00A5A250 at 0x0079F582,
+    /// stored at params+8): 1.0 where it is below 1e-6 (0x00B21160, the `FCOMP`/`JP` at 0x0079F592-0x0079F59D; an unset float
+    /// reads 0).
+    pub fn visual_scale(&self) -> f32 {
+        let scale = self.engine.floats.get(VISUAL_SCALE_FLOAT).copied().unwrap_or(0.0);
+        if scale < VISUAL_SCALE_MINIMUM { 1.0 } else { scale }
+    }
+
+    /// The tint its visual is made with (`GetVisualParams`, the branch at 0x0079F55B): engine vector 3 with w = 1.0
+    /// (`SetFromVector3W`, CALL 0x004D4E90 at 0x0079F571) when engine int 4 is not 0, else none.
+    pub fn visual_tint(&self) -> Option<[f32; 4]> {
+        if self.engine.ints.get(VISUAL_TINT_INT).copied().unwrap_or(0) == 0 {
+            return None;
+        }
+        let [r, g, b] = self.engine.vectors.get(VISUAL_TINT_VECTOR).copied().unwrap_or([0.0; 3]);
+        Some([r, g, b, 1.0])
+    }
+
     /// Whether the apply of its type reaches `StartEffectVisual` (0x0079FC10): a visual effect, types 5, 8 and the death, and
     /// the scripted types above the native ones (see [`Self::visual_row`]).
     pub fn reaches_start_effect_visual(&self) -> bool {
@@ -263,6 +281,18 @@ impl EffectData {
         self.engine.ints.get(HELD).copied() == Some(1)
     }
 }
+
+/// The engine float holding a visual's scale: `PUSH 0x3` at 0x0079F57E before `GetFloat` (0x0079F582).
+const VISUAL_SCALE_FLOAT: usize = 3;
+
+/// The scale below which `GetVisualParams` uses 1.0: the float at 0x00B21160 (1e-6), compared at 0x0079F592.
+const VISUAL_SCALE_MINIMUM: f32 = 1e-6;
+
+/// The engine integer that says a visual has a tint: `GetInteger(4)` tested at 0x0079F55B.
+const VISUAL_TINT_INT: usize = 4;
+
+/// The engine vector holding a visual's tint: `PUSH 0x3` at 0x0079F563 before `GetVector` (0x0079F567).
+const VISUAL_TINT_VECTOR: usize = 3;
 
 /// The engine integer holding an effect's visual row: `PUSH 0x2` at 0x0079FCD7, the `SetInteger` of `StartEffectVisual`'s refusal.
 const START_VISUAL_INT: usize = 2;

@@ -24,8 +24,12 @@
 //!   `spawn_creature`), so a head further off has its base model's shape. The eyes and lashes have no lower files
 //!   (hf_uem_basa, hf_ulm_basa) and are drawn at level 0 throughout, as `lod_file` falls back.
 //!
-//! Not read: who else sets holder +0x15C (the portrait's clone sets 14, levels 1 to 3 unavailable: DAOLib dev/GUI.md;
-//! a creature in the world is taken to have none, inferred).
+//! Who sets holder +0x15C (`CCObject::SetUnavailableLevels` 0x00695220's callers): the clones set 14 ([`CLONE_UNAVAILABLE_LEVELS`]:
+//! levels 1 to 3 unavailable), the paperdoll's (0x007B86BE, 0x007C1110), the portrait renderer's (0x007F4009, 0x007F454B), the
+//! party picker's stage (0x0076635C) and character creation's (0x007C0736); a creature leaving the party or the followers is set
+//! 0, none unavailable (`CCParty::Remove` 0x00637913, `ForScript_RemoveNonPartyFollower` 0x00631E79); `RestoreLodState`
+//! (0x006952CA) puts back +0x424. A cutscene's actor is pinned to one level by `EC::Cutscene::Actor::ForceModelLevel`
+//! (0x007CD160, from `Actor::Bind` 0x007E39C6), which this module doesn't apply.
 
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
@@ -68,10 +72,15 @@ impl ModelLods {
 
     /// Whether a node is drawn at the level now: a mesh by its levels, any other node always.
     pub fn shows(&self, node: Entity) -> bool {
+        self.shows_at(node, self.lod)
+    }
+
+    /// Whether a node is drawn at a level: a mesh by its levels, any other node always.
+    pub fn shows_at(&self, node: Entity, lod: usize) -> bool {
         self.meshes
             .iter()
             .find(|m| m.0 == node)
-            .is_none_or(|&(_, levels)| levels & level_bit(self.lod) != 0)
+            .is_none_or(|&(_, levels)| levels & level_bit(lod) != 0)
     }
 
     /// The level drawn now, as `GetModelLodLevel` (0x00695DE0) answers it.
@@ -94,15 +103,27 @@ impl ModelLods {
 /// The level of detail a band draws (AnimBase slot 0x44, 0x00A5D5D0): its row of g_modelLodOrder, the first level not
 /// unavailable, level 1 always unavailable (0x00A5CB10's `| 2`); no band is band 0's row (0x00617020).
 pub fn lod_of_band(band: Option<i32>) -> usize {
+    lod_of_band_unavailable(band, 0)
+}
+
+/// The levels `CCObject::SetUnavailableLevels` (0x00695220 -> `AnimBase::SetUnavailableLevels` 0x00A5CAE0) gives the clone the
+/// book's paperdoll draws (`GUIPaperdoll::RefreshPaperCreature` 0x007B8600: `PUSH 0xE` at 0x007B86B3, CALL 0x00695220 at
+/// 0x007B86BE) and the portrait renderer's (`PortraitRenderer::Setup` 0x007F3E20: `PUSH 0xE` at 0x007F4005, CALL at 0x007F4009):
+/// levels 1, 2 and 3 unavailable, so the clone draws level 0 whatever its band.
+pub const CLONE_UNAVAILABLE_LEVELS: u8 = 0xE;
+
+/// The level of detail a band draws with a holder's unavailable levels (`mask`, holder +0x15C, set by `SetUnavailableLevels`):
+/// the first level of the band's row not unavailable. Level 1 is always unavailable (0x00A5CB10's `| 2`).
+pub fn lod_of_band_unavailable(band: Option<i32>, mask: u8) -> usize {
     const ORDER: [[usize; 4]; 4] = [[0, 1, 2, 3], [1, 0, 2, 3], [2, 1, 0, 3], [3, 2, 1, 0]];
-    const UNAVAILABLE: u8 = level_bit(1);
+    let unavailable: u8 = level_bit(1) | mask;
     let row = band
         .and_then(|b| usize::try_from(b).ok())
         .filter(|&b| b < 4)
         .unwrap_or(0);
     ORDER[row]
         .into_iter()
-        .find(|&lod| UNAVAILABLE & level_bit(lod) == 0)
+        .find(|&lod| unavailable & level_bit(lod) == 0)
         .unwrap_or(row)
 }
 
@@ -150,6 +171,19 @@ mod tests {
         assert_eq!(lod_of_band(Some(2)), 2);
         assert_eq!(lod_of_band(Some(3)), 3);
         assert_eq!(lod_of_band(Some(-1)), 0);
+    }
+
+    /// `CCObject::SetUnavailableLevels(0xE)` (0x00695220, the JZ at 0x0069522D not taken): a clone draws level 0 in every band.
+    #[test]
+    fn set_unavailable_levels_of_a_clone_draw_level_0_in_every_band() {
+        /// Fixture: every band a figure can be in (none, then 0 to 3).
+        const BANDS: [Option<i32>; 5] = [None, Some(0), Some(1), Some(2), Some(3)];
+        for band in BANDS {
+            assert_eq!(lod_of_band_unavailable(band, CLONE_UNAVAILABLE_LEVELS), 0);
+        }
+        /// Fixture: a band whose own level is available when nothing is masked.
+        const MID_BAND: i32 = 2;
+        assert_eq!(lod_of_band_unavailable(Some(MID_BAND), 0), MID_BAND as usize);
     }
 }
 

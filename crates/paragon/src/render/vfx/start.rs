@@ -314,6 +314,8 @@ pub(crate) fn start_effects(
     }
     // (holder, effect id, row).
     let mut wanted: Vec<(u32, i32, i64)> = Vec::new();
+    // What each wanted effect gives its visual besides the row (`GetVisualParams` 0x0079F540), by (holder, effect id).
+    let mut looks: HashMap<(u32, i32), VisualLook> = HashMap::new();
     for (&object, _) in &drawn {
         let Some(o) = world.0.get(object) else { continue };
         // An inactive object draws none of its effects (issue #92: the Fade's inactive wisps' 3006, demons and
@@ -336,6 +338,7 @@ pub(crate) fn start_effects(
         for e in &o.effects {
             if let Some(row) = visual_of(e) {
                 wanted.push((object, e.id, row));
+                looks.insert((object, e.id), VisualLook::of(e));
             }
         }
     }
@@ -350,6 +353,7 @@ pub(crate) fn start_effects(
         for e in &a.effects {
             if let (Some(row), Some(&at)) = (visual_of(e), e.vectors.first()) {
                 wanted.push((area, e.id, row));
+                looks.insert((area, e.id), VisualLook::of(e));
                 places.insert(
                     (area, e.id),
                     (at, e.vectors.get(1).map_or(0.0, |&v| paragon_core::angle::to_angle(v))),
@@ -396,7 +400,7 @@ pub(crate) fn start_effects(
         }
     }
     let asked: Vec<_> = std::mem::take(&mut world.0.instant_visuals);
-    let instants: Vec<(u32, i64, Option<([f32; 3], f32)>)> = asked
+    let instants: Vec<(u32, i64, Option<([f32; 3], f32)>, VisualLook)> = asked
         .into_iter()
         .filter_map(|(target, e)| {
             // `ShouldStartEffectVisual` (0x007C4A60, CALL 0x007A00DA): an instant effect's visual is refused for a holder whose
@@ -410,7 +414,7 @@ pub(crate) fn start_effects(
                 .vectors
                 .first()
                 .map(|&at| (at, e.vectors.get(1).map_or(0.0, |&v| paragon_core::angle::to_angle(v))));
-            Some((target, i64::from(*e.ints.first()?), place))
+            Some((target, i64::from(*e.ints.first()?), place, VisualLook::of(&e)))
         })
         .collect();
     // A visual effect taken off before it was drawn (a conjure's of 0 s) is started all the same, with its key: not wanted
@@ -428,13 +432,16 @@ pub(crate) fn start_effects(
         .into_iter()
         .filter(|w| !have.contains(&(w.0, w.1)))
         .chain(gone)
-        .map(|(object, id, row)| (object, Some(id), row, places.get(&(object, id)).copied()))
+        .map(|(object, id, row)| {
+            let look = looks.get(&(object, id)).copied().unwrap_or_default();
+            (object, Some(id), row, places.get(&(object, id)).copied(), look)
+        })
         .chain(
             instants
                 .into_iter()
-                .map(|(object, row, place)| (object, None, row, place)),
+                .map(|(object, row, place, look)| (object, None, row, place, look)),
         );
-    for (object, id, row, place) in starts {
+    for (object, id, row, place, look_of) in starts {
         let at_location = object == area && place.is_some();
         if !at_location && !drawn.contains_key(&object) {
             continue;
@@ -450,9 +457,14 @@ pub(crate) fn start_effects(
         } else {
             0.0
         };
-        let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, &look, row, size) else {
+        // `VfxManager::LoadAndPlace` calls `LoadFromRow` here (CALL 0x0079DBF0).
+        let tinted = library.effect_tinted(&install.0, &definitions.0, &mut assets, &look, row, size, look_of.tint); // CALL 0x0079DBF0
+        let Some((asset, ratio)) = tinted else {
             continue;
         };
+        // `LoadFromRow` (0x007EA550) scales the visual by the params' scale times the owner's size ratio (FMUL at 0x007EAA4E, then
+        // `VfxObject::SetScale`, CALL 0x007EAA5F).
+        let scale = look_of.scale * ratio;
         // A crust row applied at a location draws nothing (DAOLib EFFECTS.md, "A crust row at a location draws
         // nothing", #225): the area's holder (0x0067C070) makes the area the owner with a crust target of 0, the maker
         // (0x0079E8A0) finds no owner (GetObjectById casts an area to null, CCArea's slot 6 0x004137B0), so never asks
@@ -541,6 +553,30 @@ pub(crate) fn start_effects(
         made.insert((object, id.unwrap_or(0)), (!at_location).then_some(owner));
         debug!("vfx {row} started on {object} (at a location: {at_location})");
         spawn_visual(&mut commands, Name::new(format!("vfx {row} on {object}")), effect);
+    }
+}
+
+/// What an effect gives its visual besides its row: the params `CGameEffect::GetVisualParams` (0x0079F540) reads from it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct VisualLook {
+    /// The scale ([`paragon_core::EffectData::visual_scale`]).
+    scale: f32,
+    /// The tint, where the effect has one ([`paragon_core::EffectData::visual_tint`]).
+    tint: Option<Vec4>,
+}
+
+impl Default for VisualLook {
+    fn default() -> Self {
+        Self { scale: 1.0, tint: None }
+    }
+}
+
+impl VisualLook {
+    fn of(e: &paragon_core::EffectData) -> Self {
+        Self {
+            scale: e.visual_scale(),                     // GetVisualParams, CALL 0x0079FC92
+            tint: e.visual_tint().map(Vec4::from_array), // GetVisualParams, CALL 0x0079FC92
+        }
     }
 }
 
@@ -920,6 +956,25 @@ mod tests {
             crust_hook: hook,
             ..Default::default()
         }
+    }
+
+    /// Fixture: a scale and a tint an effect gives its visual.
+    const FIXTURE_SCALE: f32 = 2.0;
+    /// Fixture: a tint an effect gives its visual.
+    const FIXTURE_TINT: [f32; 3] = [0.5, 0.25, 1.0];
+
+    /// `GetVisualParams` (0x0079F540) as the host takes it: the effect's scale and tint, the defaults for an effect with none.
+    #[test]
+    fn get_visual_params_reach_the_visual() {
+        let none = VisualLook::of(&paragon_core::EffectData::default());
+        assert_eq!(none, VisualLook::default());
+        let mut e = paragon_core::EffectData::default();
+        e.engine.floats = vec![0.0, 0.0, 0.0, FIXTURE_SCALE];
+        e.engine.ints = vec![0, 0, 0, 0, 1];
+        e.engine.vectors = vec![[0.0; 3], [0.0; 3], [0.0; 3], FIXTURE_TINT];
+        let look = VisualLook::of(&e);
+        assert_eq!(look.scale, FIXTURE_SCALE);
+        assert_eq!(look.tint, Some(Vec3::from_array(FIXTURE_TINT).extend(1.0)));
     }
 
     /// A crust hook's subtree is made once per hook of its id on the owner (0x005B3080), none where it has none; other

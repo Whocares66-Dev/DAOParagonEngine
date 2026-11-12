@@ -49,6 +49,9 @@ const REGEN_COMBAT: i32 = 6;
 
 /// properties.gda's number among the m2da tables.
 const TABLE: i32 = 98;
+/// [`TABLE`] for the crate's test fixtures that answer properties.gda's columns.
+#[cfg(test)]
+pub(crate) const PROPERTIES_TABLE: i32 = TABLE;
 
 /// HeroicStats (table 269), whose rows are the creature's own statistics, ids 1000 and up, and HeroicPartyStats (table 270), the
 /// party-wide ones, ids 2000 and up (`CreatureProperties::LoadHeroicDefinitions` 0x007966D0, 0x00796817-0x00796844).
@@ -58,6 +61,14 @@ const HEROIC_FIRST: i32 = 1000;
 /// An id of this or more goes to the one party-wide set, at index id - 2000 (`s_partyProperties` 0x00C3896C, in GetTotal,
 /// GetBase, GetCurrent, GetModifier and the setters: 0x00643746-0x0064377D).
 pub(crate) const PARTY_FIRST: i32 = 2000;
+
+/// What GetCurrent, GetTotal, GetBase and GetModifier answer for an id the set holds no property for: FLDZ at 0x00643881
+/// (GetCurrent, reached from the misses 0x0064381E and 0x00643849).
+const MISSING_PROPERTY: f32 = 0.0;
+
+/// `CreatureProperty::GetCurrent` (0x00795940) for a simple, attribute or derived property: the float at 0x00AE2E00. Only a
+/// depletable overrides it (0x0054F7B0, its stored current).
+const NON_DEPLETABLE_CURRENT: f32 = -1.0;
 
 /// The milliseconds between two regeneration steps, out of combat and in it (`UpdateRegeneration`,
 /// 0x0071B0E0).
@@ -256,6 +267,12 @@ pub fn restore_dead(world: &mut World, o: u32) {
 /// a simple one's) + the engine's share, within Min and Max; BASE and MODIFIER as kept; CURRENT a
 /// depletable's, -1 for any other kind.
 pub(crate) fn get(rows: &Rows, o: &Object, property: i32, kind: i32) -> f32 {
+    // An id the creature holds no property for (every row of properties.gda is in its array, 0x00795C10) answers 0.0, not a
+    // computed value: GetCurrent's miss ends at FLDZ (0x0064381E -> 0x00643881), as GetTotal, GetBase and GetModifier's do.
+    // Without the table read (tests, a host with no data) a made-up row stands in, as `row` says.
+    if !rows.is_empty() && !rows.contains_key(&property) {
+        return MISSING_PROPERTY;
+    }
     let r = row(rows, property);
     let stored = |k| o.properties.get(&(property, k)).copied();
     let base = stored(BASE).unwrap_or_else(|| default(&r));
@@ -272,7 +289,8 @@ pub(crate) fn get(rows: &Rows, o: &Object, property: i32, kind: i32) -> f32 {
         // the current again), keeps it within the total. A total that falls through the engine link (an attribute's
         // modifier removed: CCCreatureStats::SetModifier 0x0071B280 only notifies) leaves it above.
         CURRENT if r.kind == Kind::Depletable => stored(CURRENT).unwrap_or_else(|| default(&r)),
-        CURRENT => -1.0,
+        // CreatureProperty::GetCurrent (0x00795940, slot 0x24 called at 0x00643879): a simple, attribute or derived one.
+        CURRENT => NON_DEPLETABLE_CURRENT,
         _ => (base + modifier + engine_share(rows, o, r.link)).clamp(r.min, r.max),
     }
 }
@@ -280,12 +298,16 @@ pub(crate) fn get(rows: &Rows, o: &Object, property: i32, kind: i32) -> f32 {
 /// A party-wide property (`s_partyProperties`: one set for the whole party, not per creature) as `GetCreatureProperty` answers
 /// it. Its rows are table 270's, all SIMPLE, so the total is the base within Min and Max; a base never set holds the default.
 pub(crate) fn party_get(rows: &Rows, shared: &HashMap<(i32, i32), f32>, property: i32, kind: i32) -> f32 {
+    // An id past the party array (table 270's rows) answers 0.0 (JNC 0x00643881 at 0x00643849, a null slot at 0x00643865).
+    if !rows.is_empty() && !rows.contains_key(&property) {
+        return MISSING_PROPERTY;
+    }
     let r = row(rows, property);
     let base = shared.get(&(property, BASE)).copied().unwrap_or_else(|| default(&r));
     match kind {
         BASE => base,
         MODIFIER => 0.0,
-        CURRENT => -1.0,
+        CURRENT => NON_DEPLETABLE_CURRENT,
         _ => base.clamp(r.min, r.max),
     }
 }
@@ -434,6 +456,12 @@ pub fn property_total(world: &World, object: u32, property_id: i32) -> f32 {
 /// 0 for no object.
 pub fn property(world: &World, object: u32, property: i32, kind: i32) -> f32 {
     let rows = world.property_rows.clone().unwrap_or_default();
+    // An id of 2000 or more reads the party set (JNC 0x00643646 after CMP EDI,0x7d0 at 0x00643606/0x0064360C).
+    if property >= PARTY_FIRST {
+        return world
+            .get(object)
+            .map_or(0.0, |_| party_get(&rows, &world.party_properties, property, kind));
+    }
     world.get(object).map_or(0.0, |o| get(&rows, o, property, kind))
 }
 
@@ -998,6 +1026,58 @@ mod tests {
         let (hero, module) = (world.hero(), world.module());
         world.get_mut(hero).unwrap().area = module;
         world.add(ObjectType::Creature, "c", "c", module, [0.0; 3])
+    }
+
+    /// Fixture: a property id table 98 has no row for.
+    const NO_ROW: i32 = 99;
+    /// Fixture: a party id table 270 has no row for, in the party array's index space.
+    const NO_PARTY_ROW: i32 = PARTY_FIRST + 40;
+
+    #[test]
+    fn get_current_of_a_missing_property_is_zero() {
+        // GetCurrent 0x006437A0: a miss ends at FLDZ (0x0064381E -> 0x00643881).
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        assert_eq!(property_current(&w, c, NO_ROW), 0.0);
+        assert_eq!(property_total(&w, c, NO_ROW), 0.0);
+        // A simple or attribute property that exists answers CreatureProperty::GetCurrent's -1.0 (0x00795940).
+        /// Fixture: a property id rows() gives a simple or attribute row.
+        const PRESENT: i32 = 15;
+        assert_eq!(property_current(&w, c, PRESENT), -1.0);
+    }
+
+    #[test]
+    fn get_total_and_get_current_of_a_party_id_read_the_party_set() {
+        // GetTotal 0x006435C0 (JNC 0x00643646 at 0x0064360C) and GetCurrent: id 2000 and up reads s_partyProperties,
+        // past its array 0.0 (0x00643849).
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let mut r = rows();
+        /// Fixture: how far into the party set the test's id is.
+        const PARTY_OFFSET: i32 = 3;
+        /// Fixture: the test row's maximum.
+        const ROW_MAX: f32 = 100.0;
+        let party = PARTY_FIRST + PARTY_OFFSET;
+        r.insert(
+            party,
+            Row {
+                kind: Kind::Simple,
+                min: 0.0,
+                max: ROW_MAX,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        w.property_rows = Some(Arc::new(r));
+        /// Fixture: the party property's stored value.
+        const STORED: f32 = 42.0;
+        w.party_properties.insert((party, BASE), STORED);
+        assert_eq!(property_total(&w, c, party), STORED);
+        assert_eq!(property_current(&w, c, party), -1.0);
+        assert_eq!(property_total(&w, c, NO_PARTY_ROW), 0.0);
+        assert_eq!(property_current(&w, c, NO_PARTY_ROW), 0.0);
     }
 
     #[test]
