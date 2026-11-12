@@ -775,7 +775,8 @@ impl Scene {
         (std::mem::replace(&mut self.listed, on) != on).then_some(on)
     }
 
-    pub(crate) fn listed(&self) -> bool {
+    /// Whether its model is in the scene's object list now: registered by a show, taken out at the end of a hide's fade.
+    pub fn listed(&self) -> bool {
         self.listed
     }
 

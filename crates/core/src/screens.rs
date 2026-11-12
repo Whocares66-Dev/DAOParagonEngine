@@ -272,6 +272,30 @@ pub fn save_allowed(world: &World, kind: i32) -> bool {
     crate::may_autosave(world) && (kind == 1 || saving_enabled(world))
 }
 
+/// The `sound_gui` row of a manual save's click (`PlayGUISound(0x46, "Click")`, `HandleMessage_SaveGameMessage`'s case 0).
+pub const MANUAL_SAVE_CLICK: i32 = 0x46;
+/// The `sound_gui` row of a quick save's click (`PlayGUISound(0x47, "Click")`, its case 2).
+pub const QUICK_SAVE_CLICK: i32 = 0x47;
+
+/// `SaveLoadProxy::HandleMessage_SaveGameMessage` (0x006D1C60)'s click: once the controller's gate lets saves and loads
+/// ([`crate::may_autosave`], `CanSaveOrLoad` 0x006CB740), a manual save (0) or a quick save (2) plays `sound_gui`'s "Click"
+/// before any of its own tests, so the click is heard even where the save is then refused (saving turned off in combat or a
+/// conversation). An autosave (1) and the post-campaign save (3) play none.
+pub fn save_message_click(world: &mut World, kind: i32) {
+    if !crate::may_autosave(world) {
+        return;
+    }
+    let row = match kind {
+        0 => MANUAL_SAVE_CLICK,
+        2 => QUICK_SAVE_CLICK,
+        _ => return,
+    };
+    world
+        .interface
+        .sounds
+        .push(crate::interface::sound::SoundRequest::Gui { row, column: "Click" });
+}
+
 /// What dialogue mode does with the game's pause (`GameModeDialog::Enter` 0x0068FE40, `Leave` 0x006910D0): the enter keeps the
 /// pause byte (the mode's +0x235, the app's +0xD8) and unpauses (`CClientExoApp::SetPaused(0)`), the leave pauses again if the
 /// byte was set. The host's clock is the pause, so a host system asks [`DialogPause::step`] each frame with the mode and
@@ -561,6 +585,18 @@ mod tests {
             assert_eq!(w.interface.game_mode, mode);
             assert!(!save_allowed(&w, 0) && !save_allowed(&w, 2), "{mode:?}");
             assert!(save_allowed(&w, 1) && save_allowed(&w, 3), "{mode:?}");
+            // The click comes first, past the controller's gate alone: a manual save refused here is still heard.
+            w.interface.sounds.clear();
+            save_message_click(&mut w, 0);
+            save_message_click(&mut w, 1);
+            assert_eq!(
+                w.interface.sounds,
+                [crate::interface::sound::SoundRequest::Gui {
+                    row: MANUAL_SAVE_CLICK,
+                    column: "Click"
+                }],
+                "{mode:?}: the manual save clicks, the autosave does not"
+            );
         }
     }
 

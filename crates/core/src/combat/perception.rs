@@ -87,16 +87,16 @@ impl KdTree {
     /// (0x0067B6F0), those below the middle going left (the first always), and takes as its split the last of the left's
     /// coordinate (0x00685D20); its children split on the other axis (x, then y). The other list's partition ([`partition_at`], 0x0067B580)
     /// gives the same two sets except where members tie on the split coordinate. The sorts (0x00680C00, 0x00680CF0) are MSVC 8's
-    /// `std::sort` with a strict `<`: up to 32 members an insertion sort, so ties keep the order of the area's member
-    /// vector (+0x680, appended by `CCArea::AddToMobileObjectList` 0x00682420 as an object joins), the order objects joined it; ties are
-    /// taken by id here, as ids follow that order (inferred: after
-    /// a load objects join in the loader's order, not by id; over 32 the introsort's order of ties is not kept anyway).
+    /// `std::sort` with a strict `<` on the coordinate alone ([`crate::msvc_sort::sort`]): up to 32 members an insertion sort,
+    /// so ties keep the order of the area's member vector (+0x680, appended by `CCArea::AddToMobileObjectList` 0x00682420 as an
+    /// object joins), which `items` comes in ([`Object::area_joined`](crate::Object::area_joined)); over 32 the introsort's
+    /// own order of ties (0x00686D3D).
     /// DAOLib dev/script_commands/effect_access.md, "The area's creature tree" (fa36c8d).
     fn build(items: Vec<Member>, axis: usize) -> Option<KdTree> {
-        // The two lists the exe keeps, each in its own sort order (0x00686C10).
+        // The two lists the exe keeps, each in its own sort order (0x00686C10), sorted from the member vector's order.
         let sorted = |axis: usize| {
             let mut list = items.clone();
-            list.sort_by(|a, b| a.1[axis].total_cmp(&b.1[axis]).then(a.0.cmp(&b.0)));
+            crate::msvc_sort::sort(&mut list, |a: &Member, b: &Member| a.1[axis] < b.1[axis]); // CALL 0x00680C00, 0x00680CF0
             list
         };
         KdTree::build_creature_tree_node(sorted(1), sorted(0), axis)
@@ -192,35 +192,47 @@ impl SceneCreatures {
 }
 
 /// The rebuild, from scratch, once a frame: `World_Update` (0x0064B010, at 0x0064B05F) before the creatures' updates, not
-/// while paused, in whatever game mode (its caller's gate is the controlled creature's area, 0x005D6B30, where every area's is
-/// built here: a creature elsewhere is the host's to keep out of its area). The members are the creatures in a room
-/// (`view` of itself, +0x41C): items and projectiles in the area's member vector are no creature (`GetCreatureById`), and
-/// the dead and inactive are built in, as they shape its splits; each leaf keeps whether it is alive and active as of now.
+/// while paused, in whatever game mode, of the controlled creature's area alone (`GetControlledCreatureArea` gates it,
+/// 0x00686C31): every other area keeps the tree it was last built with. The members are the creatures in a room (`view` of
+/// itself, +0x41C): items and projectiles in the area's member vector are no creature (`GetCreatureById`), and the dead and
+/// inactive are built in, as they shape its splits; each leaf keeps whether it is alive and active as of now. They are taken
+/// in the member vector's order, the order they joined the area ([`crate::Object::area_joined`]), which the sorts' ties keep.
 /// [`perceive_with`] does it at its head, and the host does it itself where it does not perceive (a conversation).
 pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32) -> bool) {
-    let mut members: std::collections::HashMap<u32, Vec<(u32, [f32; 3], bool)>> = std::collections::HashMap::new();
+    // Every creature of every area, room or none, in id order: the area's scene's creatures, whose controllers a walker's
+    // move meets (crate::movement::obstacles); the same pass as the tree's, once a frame.
     let mut scenes: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
     for id in world.ids() {
-        let Some(o) = world.get(id).filter(|o| o.kind == ObjectType::Creature) else {
-            continue;
-        };
-        // Every creature of the area, room or none, in id order: the area's scene's creatures, whose controllers a walker's
-        // move meets (crate::movement::obstacles); the same pass as the tree's, once a frame.
-        scenes.entry(o.area).or_default().push(id);
-        if view(world, id, id) {
-            members
-                .entry(o.area)
-                .or_default()
-                .push((id, o.position, o.active && !world.creature_dead(id)));
+        if let Some(o) = world.get(id).filter(|o| o.kind == ObjectType::Creature) {
+            scenes.entry(o.area).or_default().push(id);
         }
     }
     world.scene_creatures = SceneCreatures(scenes);
-    world.creature_trees = CreatureTrees(
-        members
-            .into_iter()
-            .filter_map(|(area, items)| Some((area, KdTree::build(items, 0)?)))
-            .collect(),
-    );
+    let Some(area) = world.get(crate::party::controlled(world)).map(|o| o.area) else {
+        return; // no controlled creature's area: no rebuild (0x00686C31)
+    };
+    let mut joined: Vec<(u64, u32)> = world
+        .scene_creatures
+        .of(area)
+        .iter()
+        .filter_map(|&id| view(world, id, id).then_some((world.get(id)?.area_joined, id)))
+        .collect();
+    joined.sort_unstable(); // the member vector's order (+0x680)
+    let items: Vec<Member> = joined
+        .into_iter()
+        .filter_map(|(_, id)| {
+            let o = world.get(id)?;
+            Some((id, o.position, o.active && !world.creature_dead(id)))
+        })
+        .collect();
+    match KdTree::build(items, 0) {
+        Some(tree) => {
+            world.creature_trees.0.insert(area, tree);
+        }
+        None => {
+            world.creature_trees.0.remove(&area);
+        }
+    }
 }
 
 /// The creatures of an area's tree a sphere query about `centre` meets, in the walk's order (`CCArea::SpatialQuerySphere`
@@ -1368,15 +1380,16 @@ mod tests {
         call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);
         perceive(&mut w, SEE);
         assert!(events(&mut w).is_empty());
-        // In the controlled creature's area, both are told.
+        // In the controlled creature's area, both are told. While the hero stood elsewhere their area's tree was not rebuilt
+        // (0x00686C31), so they had not met: each is a newcomer to the other (APPEAR, int 2 = 0), not a re-announce.
         w.get_mut(hero).unwrap().area = area;
         call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(0)]);
         perceive(&mut w, SEE);
         assert_eq!(
             events(&mut w),
             [
-                (me, APPEAR, other, vec![0, 0, 1, 0]),
-                (other, APPEAR, me, vec![0, 0, 1, 0])
+                (me, APPEAR, other, vec![0, 0, 0, 0]),
+                (other, APPEAR, me, vec![0, 0, 0, 0])
             ]
         );
     }
@@ -1537,7 +1550,7 @@ mod tests {
     }
 
     /// The area tree's walk meets the creatures neither by id nor by distance: x splits at the middle of 0..10, the
-    /// centre past the split goes right first, then the left's y split (ties by id) left first.
+    /// centre past the split goes right first, then the left's y split (ties in the member vector's order) left first.
     #[test]
     fn newcomers_are_met_in_the_area_trees_walk_order() {
         let tree = KdTree::build(
@@ -1575,6 +1588,67 @@ mod tests {
         // the left child (one member) is 3 and the right child's members are 1 and 2.
         let KdTree::Branch { left, .. } = &tree else { panic!() };
         assert!(matches!(**left, KdTree::Leaf(3, _, _)));
+    }
+
+    /// `World_Update` (0x0064B010) rebuilds the controlled creature's area alone (`CCArea::RebuildCreatureTree` 0x00686C10, gated
+    /// at 0x00686C31): a creature in another area gets no tree, and that area keeps the tree it was last built with.
+    #[test]
+    fn rebuild_creature_tree_0x00686c10_builds_the_controlled_creatures_area_alone() {
+        /// Fixture: an area id other than the hero's.
+        const OTHER_AREA: u32 = 1000;
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let near = w.add(ObjectType::Creature, "n", "n", here, [1.0, 0.0, 0.0]);
+        let far = w.add(ObjectType::Creature, "f", "f", OTHER_AREA, [1.0, 0.0, 0.0]);
+        for c in [near, far] {
+            w.get_mut(c).unwrap().active = true;
+        }
+        rebuild_creature_trees(&mut w, &|_, _, _| true);
+        assert!(creatures_near(&w, here, [1.0, 0.0, 0.0], 5.0).contains(&near));
+        assert!(creatures_near(&w, OTHER_AREA, [1.0, 0.0, 0.0], 5.0).is_empty());
+        // The hero goes to the other area: its tree is built, and the first area's is kept as it was.
+        crate::world::add_to_object_lists(&mut w, hero, OTHER_AREA);
+        w.get_mut(near).unwrap().position = [40.0, 0.0, 0.0];
+        rebuild_creature_trees(&mut w, &|_, _, _| true);
+        assert!(creatures_near(&w, OTHER_AREA, [1.0, 0.0, 0.0], 5.0).contains(&far));
+        assert!(
+            creatures_near(&w, here, [1.0, 0.0, 0.0], 5.0).contains(&near),
+            "the old area's tree is stale"
+        );
+    }
+
+    /// `CCArea::RebuildCreatureTree` (0x00686C10): members are taken in the order they joined the area, and the sorts keep that
+    /// order for a tie (0x00686D3D): two creatures at one place go in their join order, not their ids'.
+    #[test]
+    fn rebuild_creature_tree_0x00686c10_keeps_the_join_order_for_ties() {
+        /// Fixture: an area id other than the hero's, where the first creature waits before it joins.
+        const ELSEWHERE: u32 = 1000;
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let first_id = w.add(ObjectType::Creature, "a", "a", ELSEWHERE, [1.0, 0.0, 0.0]);
+        let second_id = w.add(ObjectType::Creature, "b", "b", here, [1.0, 0.0, 0.0]);
+        crate::world::add_to_object_lists(&mut w, first_id, here);
+        /// Fixture: the hero's place, far from the two so the tree's split puts them alone on one side.
+        const HERO_AWAY: [f32; 3] = [100.0, 0.0, 0.0];
+        w.get_mut(hero).unwrap().position = HERO_AWAY;
+        for c in [first_id, second_id] {
+            w.get_mut(c).unwrap().active = true;
+        }
+        rebuild_creature_trees(&mut w, &|_, _, _| true);
+        let by_join = KdTree::build(
+            vec![(second_id, [1.0, 0.0, 0.0], true), (first_id, [1.0, 0.0, 0.0], true)],
+            0,
+        )
+        .unwrap();
+        let mut expected = Vec::new();
+        by_join.walk([1.0, 0.0, 0.0], 5.0, &mut expected);
+        let met: Vec<u32> = creatures_near(&w, here, [1.0, 0.0, 0.0], 5.0)
+            .into_iter()
+            .filter(|c| [first_id, second_id].contains(c))
+            .collect();
+        assert_eq!(met, expected);
     }
 
     #[test]

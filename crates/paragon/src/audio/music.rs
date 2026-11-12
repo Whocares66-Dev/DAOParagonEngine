@@ -129,7 +129,9 @@ fn normalise(preset: &str) -> Option<(String, String, String)> {
 }
 
 /// The area shown sets the theme (section 2) and the regions that set the state; leaving the old
-/// area sets the state to 0 (section 5).
+/// area sets the state to 0 (section 5) and leaves the theme playing: the load's reset turns the old area's sounds and music
+/// off with `CCArea::SetSoundsAndMusicActive(false)`, whose music part is `MusicController::SetIntensity(0, 0)` alone
+/// (0x0067C1F6), no stop of the theme.
 fn area_theme(shown: Res<crate::world::level::AreaToShow>, mut music: ResMut<Music>, mut mixer: ResMut<Mixer>) {
     if !shown.is_changed() {
         return;

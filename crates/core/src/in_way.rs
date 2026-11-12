@@ -810,6 +810,8 @@ mod tests {
     fn the_near_ones_are_within_reach_in_a_seen_room_and_not_placed_dead() {
         let mut world = World::default();
         let a = creature(&mut world, [0.0; 3]);
+        // The walker is the controlled creature: its area's tree is the one World_Update rebuilds (0x00686C31).
+        world.party_state.selection = vec![a];
         let b = creature(&mut world, [0.0, 1.0, 0.0]);
         let far = creature(&mut world, [0.0, 2.0, 0.0]);
         let dead = creature(&mut world, [0.5, 0.0, 0.0]);

@@ -2116,6 +2116,9 @@ fn bind(
             }
             acted.bound_place = world.0.get(object).map(|o| (o.position, o.facing()));
             paragon_core::set_object_active(&mut world.0, object, true); // CCObject::SetActive 0x00698CD0
+            // Whether its model is in the scene as bound: `Actor::SetVisible` tests the scene's list itself (Contains 0x00538ED0,
+            // 0x007D4363), so a creature still out of it is so here too.
+            acted.out_of_scene = !world.0.get(object).is_some_and(|o| o.scene.listed());
             if let Some(o) = world.0.get_mut(object) {
                 // What this actor keeps on of the look it was bound in (Actor::Bind, at 0x007E3C29; character::CUT_WORN).
                 o.state
@@ -2212,7 +2215,8 @@ fn bind(
 /// `EC::Cutscene::Actor::SetVisible` (0x007D4220) for what of it reaches the creature's effects: an actor whose model is a
 /// crust parent (another actor's crust parent id, +0x508, is its id; the first branch, 0x007D4262 on) only has the model's own
 /// show or hide flag changed (slot 0xA4 asked at 0x007D42DC, then 0x9C or 0xA0 and 0x130, and the call ends): no scene
-/// membership, no effects. The flag is `CutHidden` and the figure's visibility (`update`), so here it does nothing. Any other, with its model put into the scene or taken out of it (the model's membership of the scene's list not as
+/// membership, no effects. One with no model (holder slot 0x60 null) is only added to or taken from the scene's list
+/// (0x0053A260, 0x005395B0) with no effects run (0x007D43A1): `acted.entity`, the model, is that test here. The flag is `CutHidden` and the figure's visibility (`update`), so here it does nothing. Any other, with its model put into the scene or taken out of it (the model's membership of the scene's list not as
 /// asked, [`Acted::out_of_scene`]) and a creature mapped with a model in the area, has the creature's effects run (`visible`,
 /// CALL at 0x007D43BA) or taken off (CALL at 0x007D43D6) through `CCCreature::SetEffectsActive` (0x006A0F10,
 /// [`paragon_core::set_effects_active`]). The model's own show and hide is `CutHidden` and the figure's visibility

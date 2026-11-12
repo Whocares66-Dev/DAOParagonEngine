@@ -2215,6 +2215,8 @@ fn the_cluster_of_enemies_an_area_takes() {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
     let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
     world.get_mut(me).unwrap().state.insert("group", 0);
+    // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
+    world.party_state.selection = vec![me];
     let mut add = |at: [f32; 3], group: i32| {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
         world.get_mut(o).unwrap().state.insert("group", group);
@@ -2254,6 +2256,8 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
     let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
     world.get_mut(me).unwrap().state.insert("group", 0);
+    // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
+    world.party_state.selection = vec![me];
     for at in [[5.0, 0.0, 0.0], [5.0, 20.0, 0.0], [5.0, 21.0, 0.0], [6.0, 20.5, 0.0]] {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
         world.get_mut(o).unwrap().state.insert("group", 1);
@@ -2281,6 +2285,8 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
     let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
     world.get_mut(me).unwrap().state.insert("group", 0);
+    // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
+    world.party_state.selection = vec![me];
     let enemy = |world: &mut World, at: [f32; 3]| {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
         world.get_mut(o).unwrap().state.insert("group", 1);
@@ -2314,6 +2320,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
         let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
         world.get_mut(me).unwrap().state.insert("group", 0);
+        world.party_state.selection = vec![me];
         for at in [at, [at[0] + 0.5, at[1], at[2]]] {
             let o = world.add(ObjectType::Creature, "c", "c", area, at);
             let state = &mut world.get_mut(o).unwrap().state;

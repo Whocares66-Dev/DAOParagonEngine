@@ -1,7 +1,6 @@
 gog,file,statement,read
 0x005C1BC0,crates/core/src/audio.rs,DAOLib dev/AUDIO.md).,external: fmodex.dll!FMOD::ChannelGroup::setPaused
 0x007FECF0,crates/core/src/chargen.rs,"0x007FED37, a save made",runtime-state: which of the seven portrait fields a save's PlayerChar struct holds; eluvian saves.portrait on a game-made save
-0x00680C00,crates/core/src/combat/perception.rs,after,seed
 0x007E2D70,crates/core/src/cutscene.rs,"as the list's (0x007E2DFD: the map's key is the actor's address, a runtime value); a cycle takes the first remaining","runtime-state: eluvian state, the cut's actors' pointers (the map's key order)"
 0x007AAC10,crates/core/src/effects/animation.rs,"the partner (0x007AAF55, the object at index 2: a sync effect's) always none. None for a",runtime-state: eluvian saves.subaction (the sub-action 51 object 2 a sync effect saves)
 0x007AB313,crates/core/src/effects/death.rs,"that the update (0x007AB313) is each `expire_effects`'s, as the command reaches its first tick in the frame it was queued or the next.",runtime-state: eluvian creature.health (a dying creature's health frame by frame)

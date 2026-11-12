@@ -7488,6 +7488,7 @@ gog,decision,note
 0x0067cc00,replaced,CCArea::GetFirstObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
 0x0067cc80,replaced,CCArea::GetNextObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
 0x0067cd00,left,"CCArea::FindObjectIndexByX: the NaN direction and the inclusive-bound probing differ only for an x that is NaN or an object missing from the list; no shipped area has either, and a found object gives the same index."
+0x0067cfe2,left,"CCArea::IsSegmentClearExceptMover's answer for an area with no scene instance or physics scene (+0x62C null, 0x0067CFD4 and 0x0067CFE2) is never met in play: CCArea::CCArea creates every area's physics scene (CreateScene, CALL at 0x006892AE). Paragon's no-ground case is a level with no static physics, which the exe answers through its placeables-only scene, not through this branch."
 0x0067d0f0,replaced,CCArea::RemoveFromCreatureTree: combat/perception.rs rebuilds the creature trees every frame
 0x0067d110,replaced,CCArea::StopVfxByKey: hides a pooled visual by its owner key; the host stops the effect whose key (the slot's serial) is gone (render/vfx/start.rs).
 0x0067d3b0,not-needed,"CCArea::RegisterHandler_OnMinimapScaleChangedMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
@@ -10049,6 +10050,8 @@ gog,decision,note
 0x0073d230,not-needed,SubActionPool::AllocateSubAction: takes the next free slot of the pool under a lock; sub-actions are Rust values.
 0x0073d470,not-needed,SubActionPool::New: allocates and constructs a sub-action; a Rust value.
 0x0073d520,replaced,CCArea::GetGroundHeight: ground height is movement/walkgrid.rs
+0x0073d5ea,left,"CCArea::CreatureContactTest's start-radii length, 3D with the creature's z, is never measured: IsLocationSafe, the one caller of IsSegmentClearOfCreatures (CALL 0x0073DF42), passes limitToStartRadii 0 (PUSH 0 at 0x0073DF1F), so the test is skipped at 0x0073D586; Paragon's callers pass Contact::default() alike."
+0x0073d5f5,left,"CCArea::CreatureContactTest's store of the met id (0x0073D5F7) is never read: its one caller IsSegmentClearOfCreatures is called only from IsLocationSafe (CALL 0x0073DF42), which passes a null out id (PUSH 0 at 0x0073DF1B)."
 0x0073d710,not-needed,CCArea::VisitCreatures_NoOp: empty visitor
 0x0073de50,replaced,CCArea::GetGridCellSize: the grid's cell size is movement/walkgrid.rs
 0x0073f15e,left,"CCArea::ObjectsNearCreature: the tree's entry flags are set by KDCreatureNode::SetCreature (0x0067A2F0): bit 0 from creature slot 0x1D0 equal to 1 (the dead test), bit 2 from slot 0x6C of the object at +0x70 (active), bit 1 the party byte; creatures_near filters dead and inactive creatures, in tree order, and the party bit is the filter 0x0073F1DD, already left."
