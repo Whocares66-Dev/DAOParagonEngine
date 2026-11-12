@@ -798,8 +798,11 @@ impl Camera {
         // `BeginFocusEase` 0x007707D0 clears them, for a far target).
         self.clear_pull_in();
         self.placed = None;
-        // The explore reset passes a step of 65505 s to the party's height (0x00770FF0, 0x00B07ECC): it snaps.
-        self.party_z = None;
+        // The explore reset passes a step of 65505 s to the party's height (0x00770FF0, 0x00B07ECC): it snaps, and only in
+        // the tactical view: the view flag (+0x90) not 1 skips the call (JNZ 0x00771025), the height (+0xE8) staying as it was.
+        if self.tactical_view {
+            self.party_z = None;
+        }
     }
 
     /// `CameraRig::ClearPullIn` (0x006C2350): the pull (+0x34) and its release speed (+0x38) to 0. `SetCollisionMode` (0x006C2890) with
@@ -2176,6 +2179,23 @@ mod tests {
         };
         cam.target_entered(0.0, 1.75);
         assert!((cam.pitch.to_degrees() - TACTICAL_PITCH).abs() < 1e-3);
+    }
+
+    /// `ResetBehind` (0x00770FF0): the party's height snaps only in the tactical view (the flag test, 0x00771025); in
+    /// the close view it stays as it was.
+    #[test]
+    fn reset_behind_snaps_the_party_height_only_in_the_tactical_view() {
+        /// Fixture: a party height under way.
+        const FIXTURE_PARTY_Z: Option<f32> = Some(3.0);
+        let mut cam = Camera {
+            party_z: FIXTURE_PARTY_Z,
+            ..Camera::default()
+        };
+        cam.target_entered(0.0, 1.75);
+        assert_eq!(cam.party_z, FIXTURE_PARTY_Z);
+        cam.tactical_view = true;
+        cam.target_entered(0.0, 1.75);
+        assert_eq!(cam.party_z, None);
     }
 
     /// `AddWheelZoomIn/Out` (0x007EDB60, 0x007EDB90): the wheel does nothing while the zoom-in key is held.
