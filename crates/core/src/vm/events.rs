@@ -409,10 +409,12 @@ pub(crate) fn queue_enter_of_added(world: &mut World, object: u32, area: u32) ->
 fn queue_exit_of(world: &mut World, controlled: u32, area: u32) -> bool {
     // A dead controlled creature leaving the area sends no EXIT (0x0068B0DC: the jump over it when slot 0x1D0,
     // `CCCreature::IsDead` 0x006A3660, answers nonzero).
+    // The area's EXIT switched off sends none: the area handler (0x0067F180) asks no gate, so `RemoveObject` asks it here,
+    // `IsEventTypeEnabled(9)` at 0x0068B11B, before the event is made.
     if world.creature_dead(controlled)
         || !world
             .get(area)
-            .is_some_and(|o| o.kind == crate::world::ObjectType::Area)
+            .is_some_and(|o| o.kind == crate::world::ObjectType::Area && !o.disabled_events.contains(&EXIT))
     {
         return false;
     }
@@ -511,7 +513,12 @@ fn deliver_event(
             .unwrap_or_default()
     });
     let name = event_script(world, data, target, kind, queued.script.as_deref());
-    if gated(world, target, kind) || name.is_empty() {
+    // An area's handler (`CCArea::EventHandler` 0x0067F180) runs the area's script straight away (`RunAreaEventScript` 0x0067D6D0, the
+    // CALL at 0x0067F1B4): no switched-off test and, after it, no listeners told, which only `CCObject`'s delivery does.
+    let area = world
+        .get(target)
+        .is_some_and(|o| o.kind == crate::world::ObjectType::Area);
+    if (!area && gated(world, target, kind)) || name.is_empty() {
         return;
     }
     let mut event = queued.event;
@@ -524,7 +531,9 @@ fn deliver_event(
     {
         o.commands.retain(|c| kept.contains(&c.id));
     }
-    tell_listeners(world, scripts, data, done, target, kind);
+    if !area {
+        tell_listeners(world, scripts, data, done, target, kind);
+    }
 }
 
 /// The listeners' part of `CCObject::DeliverEventScript` (0x006985F0) once the object's own script has run: each listener
@@ -637,6 +646,28 @@ mod tests {
             event,
             script: None,
         }
+    }
+
+    /// `CCArea::EventHandler` (0x0067F180): an event delivered to an area runs the area's script (`RunAreaEventScript`, the CALL
+    /// at 0x0067F1B4) with no switched-off test and no listeners told after it, where an object's delivery has both.
+    #[test]
+    fn area_event_handler_0x0067f180_runs_the_areas_script_ungated_and_tells_no_listener() {
+        /// Fixture: an event type the scripts do not otherwise send.
+        const KIND: i32 = 100;
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        world.get_mut(area).unwrap().script = "rec".into();
+        world.get_mut(area).unwrap().disabled_events.insert(KIND);
+        let listener = world.add(ObjectType::Creature, "l", "l", area, [0.0; 3]);
+        world.get_mut(listener).unwrap().script = "rec".into();
+        world.listen(area, listener, KIND);
+        world.queue_delayed(delayed(area, world.now));
+        let done = dispatch(&mut world, &mut table(), None);
+        assert_eq!(
+            done.ran.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(),
+            [(area, KIND)],
+            "the area's script, though the type is switched off on it, and no listener"
+        );
     }
 
     /// The controlled creature leaving its area (0x0068B050) is the one removal that tells the area: EXIT (9) run on the

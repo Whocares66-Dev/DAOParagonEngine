@@ -277,8 +277,6 @@ pub struct Playing {
     cut: Cutscene,
     /// The player's clock: the time shown on the cut's frames, and whether it has reached its last.
     pub clock: paragon_core::cutscene::Clock,
-    /// The clock was seeked since the last frame (`SeekToNextSkipMarker`): the faces seek with it.
-    seeked: bool,
     /// The actors' indices in the order they are bound and the order they are stepped (core's `bind_order`, `step_order`).
     bind_order: Vec<usize>,
     step_order: Vec<usize>,
@@ -340,6 +338,9 @@ pub struct Playing {
     /// The sound actions (ACSP) started since the host took them: the event's path and its actor's index, whose sound
     /// emitter the instance is attached to.
     sound_requests: Vec<(String, usize, f32)>,
+    /// The face actions (actor, action) whose first run fell in this frame's runs and that have not yet begun
+    /// (`ActionAnimateFace::Update` 0x007CE9A0's first-run window); the drive begins the latest of each actor.
+    face_requests: Vec<(usize, usize)>,
     /// The party leader's height less 1.75 (slot 0x1B0 with 0, read at 0x007DD14B), for AutoAdjustHeight; 0 with no leader.
     auto_lift: Option<f32>,
 }
@@ -989,11 +990,15 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
         CAMERA_FOV => acted.fov = Some(sample(x, 0, t)),
         // The heading of the velocity a track stored, kept as the actor's turn (storeBase 1; 0x007CFD60).
         ORIENTATION_FOLLOWS_CURVE => acted.orientation = Some(heading_turn(acted.velocity, ctx.stage)),
-        // AutoAdjustHeight (0x007D1280): each live update the place goes up by the lift; one not yet placed is left be.
+        // AutoAdjustHeight (0x007D1280): each live update the place goes up by the lift, from wherever the actor stands
+        // (the place read by the CALL at 0x007D1294 and set back by the one at 0x007D12B2): one no track or place has set yet is lifted from its own place, a
+        // bound creature's where it was bound, a figure's where its origin drew it.
         AUTO_ADJUST_HEIGHT => {
-            if let Some(p) = acted.position.as_mut() {
-                p.z += ctx.auto_lift;
-            }
+            let standing = acted
+                .position
+                .or_else(|| acted.bound_at.map(|b| b.translation))
+                .unwrap_or(s + q * Vec3::from_array(actor.origin_position));
+            acted.position = Some(standing + Vec3::Z * ctx.auto_lift);
         }
         // A stage place (category 10, after the tracks; 0x007DC720): the .stg's place
         // of the action's tag, at S.p + R(S.q)·place.pos snapped to the ground
@@ -1303,7 +1308,6 @@ impl Playing {
             name,
             clock: paragon_core::cutscene::Clock::new(fps, cut.run_time),
             cut,
-            seeked: false,
             bind_order,
             step_order,
             stage,
@@ -1333,6 +1337,7 @@ impl Playing {
             voice_heard: false,
             voice_ended: None,
             sound_requests: Vec::new(),
+            face_requests: Vec::new(),
             auto_lift: None,
         }
     }
@@ -1384,8 +1389,27 @@ impl Playing {
         let t = self.clock.t;
         let times = step_times(&self.cut, &self.actors, false, before, t);
         let line = self.line.is_some();
+        // Each run's `dt` is the time since the run before it (the first has none before it).
+        let first_run = |x: &CutsceneAction, rule: fn(f32, f32, bool) -> bool| {
+            let mut previous = before;
+            times.iter().any(|&s| {
+                let dt = s - std::mem::replace(&mut previous, s);
+                rules::live(x.start, x.stop, s) && rule(s - x.start, dt, false)
+            })
+        };
+        self.face_requests.clear();
         for (a, actor) in self.cut.actors.iter().enumerate() {
             for (n, x) in actor.actions.iter().enumerate() {
+                // ActionAnimateFace::Update (0x007CE9A0): its face is asked for at a run in the first-run window; the drive marks
+                // it begun (+0x60, 0x007CEA3E) only once the face plays, so one that cannot play is asked again while the window holds.
+                if x.kind_type == ANIMATE_FACE
+                    && x.text != u32::MAX
+                    && !self.started.contains(&(a, n))
+                    && first_run(x, rules::animate_face_starts)
+                {
+                    self.face_requests.push((a, n));
+                    continue;
+                }
                 let kinds: &[u8] = if line {
                     &[SPEAK_LINE, SOUND]
                 } else {
@@ -1394,16 +1418,8 @@ impl Playing {
                 if !kinds.contains(&x.kind_type) || x.start - NEAR > t || x.stop < t - NEAR {
                     continue;
                 }
-                if x.kind_type == SPEAK_LINE {
-                    // Each run's `dt` is the time since the run before it (the first has none before it).
-                    let mut previous = before;
-                    let starts = times.iter().any(|&s| {
-                        let dt = s - std::mem::replace(&mut previous, s);
-                        rules::live(x.start, x.stop, s) && rules::speak_line_starts(s - x.start, dt, false)
-                    });
-                    if !starts {
-                        continue;
-                    }
+                if x.kind_type == SPEAK_LINE && !first_run(x, rules::speak_line_starts) {
+                    continue;
                 }
                 if !self.started.insert((a, n)) {
                     continue;
@@ -1566,11 +1582,8 @@ impl Playing {
     fn step(&mut self, dt: f32) -> bool {
         let before = self.stepped;
         let go = self.clock.update(dt);
-        if go.reset {
-            self.seeked = true;
-        }
         // State 3's call of Step, 0x007E4406; a seek's is the same call with `playAll` false (state 5's, 0x007E44C6, is the
-        // scrub's, not modelled: the player never enters it).
+        // scrub's: the player enters it only with the +0x99 bit 4 at 0x007E3D30, which none of its writers sets).
         self.step_to(self.clock.t, go.play_all);
         self.start_actions(if go.reset { self.clock.t } else { before });
         go.reset
@@ -2720,45 +2733,44 @@ fn follow_dialogue(
     }
 }
 
-/// SetGore (45; update 0x007CFCA0): the bound creature's gore level, through the appearance's setter (0x00747C40) and
-/// `CCCreature::ApplyGoreLevel` (0x006B73C0) where it has an appearance record, else `SetModelGoreThreshold` (0x006B1BC0) on
-/// its model; the creature's own level is what the model then draws (`creature/gore.rs`). Every live update, so here whenever
-/// the cut's value reaches the actor. Every actor is reset at the cut's end (`Actor::Reset` 0x007D8920 calls each action's slot
-/// 2; the SetGore action's, 0x007CFD00, sets 0.0 through the same two paths): the creature is clean after, whatever it had
-/// before the cut (DAOLib dev/CUTSCENES.md). A creature of the script world only (a figure the cut makes has no level).
+/// SetGore (45; update 0x007CFCA0): the bound creature's gore level through the appearance's setter (`Object::set_gore`,
+/// `CAppearance::SetGore` 0x00747C40, called at 0x007CFCC8: within 0 and 1) and `CCCreature::ApplyGoreLevel` (0x006B73C0); the
+/// creature's own level is what the model then draws (`creature/gore.rs`). Every live update, so here whenever the cut's value
+/// reaches the actor. At the cut's end `Actor::Reset` (0x007D8920) calls every action's slot 2, updated or not: the SetGore
+/// action's (0x007CFD00, at 0x007CFD10) sets 0.0 through the same setter, so every creature bound to an actor with a SetGore
+/// action is clean after, whatever it had before the cut and whether or not its action ran (DAOLib dev/CUTSCENES.md). A
+/// creature of the script world only (a figure the cut makes has no level).
 fn drive_gore(
     cutscenes: Res<Cutscenes>,
     mut world: ResMut<ScriptWorld>,
     mut driven: Local<std::collections::HashSet<u32>>,
 ) {
     let mut asked: HashMap<u32, f32> = HashMap::new();
+    let mut reset_due: std::collections::HashSet<u32> = std::collections::HashSet::new();
     if let Some(playing) = cutscenes.playing.as_ref() {
-        for acted in &playing.actors {
-            if let (Some(object), Some(gore)) = (acted.object, acted.gore) {
+        for (acted, actor) in playing.actors.iter().zip(&playing.cut.actors) {
+            let Some(object) = acted.object else { continue };
+            if !actor.actions.iter().any(|x| x.kind_type == SET_GORE) {
+                continue;
+            }
+            reset_due.insert(object);
+            if let Some(gore) = acted.gore {
                 asked.insert(object, gore);
             }
         }
     }
     for (&object, &gore) in &asked {
-        if let Some(o) = world.0.get_mut(object)
-            && o.kind == paragon_core::ObjectType::Creature
-            && o.gore != gore
-        {
-            o.gore = gore;
+        if let Some(o) = world.0.get_mut(object) {
+            o.set_gore(gore);
         }
-        driven.insert(object);
     }
-    driven.retain(|object| {
-        if asked.contains_key(object) {
-            return true;
+    // The cut ended (or the actor let its object go): each SetGore action's Reset (0x007CFD00).
+    for &object in driven.difference(&reset_due) {
+        if let Some(o) = world.0.get_mut(object) {
+            o.set_gore(0.0);
         }
-        if let Some(o) = world.0.get_mut(*object)
-            && o.gore != 0.0
-        {
-            o.gore = 0.0;
-        }
-        false
-    });
+    }
+    *driven = reset_due;
 }
 
 /// `weaponparts.gda` (table 91): its `AttachNode` column names the node of the target's skeleton an ActionLinkToActor row hangs on.
@@ -3326,26 +3338,18 @@ fn update(
         playing.voice_heard = false;
         playing.voice_ended = playing.voiced;
     }
-    // The face actions begun since the last frame, each once (its Update's +0x60), by actor: the latest of each.
-    let seeked = std::mem::take(&mut playing.seeked);
+    // The face actions whose first run fell in this frame's runs (`ActionAnimateFace::Update` 0x007CE9A0, asked for by
+    // `start_actions`), by actor: the latest of each. Each is marked begun (+0x60, 0x007CEA3E) only once its face plays below:
+    // one that cannot play (no player or no animation, 0x007CEA1E and 0x007CEA3C) is asked again while its window holds.
     let mut faces_begun: Vec<(usize, usize, u32, f32, bool)> = Vec::new();
-    for (i, actor) in playing.cut.actors.iter().enumerate() {
-        for (n, x) in actor.actions.iter().enumerate() {
-            if x.kind_type == ANIMATE_FACE
-                && x.text != u32::MAX
-                && x.start - NEAR <= playing.clock.t
-                && !playing.started.contains(&(i, n))
-            {
-                faces_begun.retain(|b| b.0 != i || b.3 > x.start);
-                if !faces_begun.iter().any(|b| b.0 == i) {
-                    faces_begun.push((i, n, x.text, x.start, x.fa_head_move));
-                }
-            }
+    for &(i, n) in &playing.face_requests {
+        let x = &playing.cut.actors[i].actions[n];
+        faces_begun.retain(|b| b.0 != i || b.3 > x.start);
+        if !faces_begun.iter().any(|b| b.0 == i) {
+            faces_begun.push((i, n, x.text, x.start, x.fa_head_move));
         }
     }
-    for &(i, n, ..) in &faces_begun {
-        playing.started.insert((i, n));
-    }
+    let mut faces_played: Vec<(usize, usize)> = Vec::new();
     // ActionChangeVisibility (0x007D44C0): `Actor::SetVisible` every live update, which runs or takes off the creature's effects
     // where its model changes sides of the scene.
     for i in 0..playing.actors.len() {
@@ -3399,31 +3403,15 @@ fn update(
             }
         }
         // A line's face the cut begins (ActionAnimateFace), in place of whatever face it had.
-        if let Some(&(.., text, _, head_move)) = faces_begun.iter().find(|b| b.0 == i)
+        if let Some(&(_, n, text, _, head_move)) = faces_begun.iter().find(|b| b.0 == i)
             && let Some(face) = crate::creature::face::named(&install.0, &format!("{text}_m"), i32::from(head_move))
         {
             commands.entity(entity).try_insert(face);
+            faces_played.push((i, n));
         }
-        // A seek moves a cut's face to the cut's time (`SeekAnimation` 0x00850BB0, the action's update while seeking).
-        if seeked
-            && let Some(start) = playing.cut.actors[i]
-                .actions
-                .iter()
-                .filter(|x| x.kind_type == ANIMATE_FACE && x.text != u32::MAX && x.start - NEAR <= playing.clock.t)
-                .map(|x| (x.start, x.text, x.fa_head_move))
-                .reduce(|a, b| if b.0 > a.0 { b } else { a })
-        {
-            let (start, text, head_move) = start;
-            let to = (playing.clock.t - start).max(0.0);
-            let (install, name) = (install.0.clone(), format!("{text}_m"));
-            commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
-                if let Some(mut face) = e.get_mut::<crate::creature::face::FacePlay>()
-                    && face.is_cut()
-                {
-                    face.seek_animation(&install, &name, i32::from(head_move), to);
-                }
-            });
-        }
+        // A seek leaves the face where it is: the action's seek path (`SeekAnimation` 0x00850BB0, called at 0x007CEAA9) acts only
+        // in the player's state 5 (0x007CEA56), which `CutscenePlayer::Update` (0x007E3D30) enters only with the +0x99 bit 4,
+        // set by none of the player's writers (the constructor, `Start`, `Skip`, `SetBlockingLoad`).
         let Some(mut player) = player else { continue };
         if acted.clips.is_empty() && acted.pose.is_none() {
             continue;
@@ -3469,6 +3457,7 @@ fn update(
             }
         }
     }
+    playing.started.extend(faces_played);
     if playing.clock.ended && !was_ended {
         info!("cutscene {} at its end ({:.2} s)", playing.name, playing.clock.t);
     }
@@ -5380,6 +5369,148 @@ mod tests {
         }
         assert!((playing.actors[0].position.unwrap().z - 1.85).abs() < 1e-5);
         assert!((playing.actors[1].position.unwrap().z - 0.7).abs() < 1e-5);
+    }
+
+    /// `ActionAutoAdjustHeight::Update` (0x007D1280): an actor no track or place has set yet is lifted from where it stands
+    /// (`GetStageLocalPosition`, the CALL at 0x007D1294): a bound creature from where it was bound, one with nothing bound from
+    /// its origin on the stage.
+    #[test]
+    fn action_auto_adjust_height_update_0x007d1280_lifts_an_unplaced_actor_from_where_it_stands() {
+        /// Fixture: the lift (the leader's height less 1.75).
+        const LIFT: f32 = 0.5;
+        /// Fixture: where the creature stood when bound.
+        const BOUND: Vec3 = Vec3::new(3.0, 4.0, 5.0);
+        /// Fixture: the second actor's origin on the stage.
+        const ORIGIN: [f32; 3] = [1.0, 2.0, 0.0];
+        let action = || CutsceneAction {
+            kind_type: AUTO_ADJUST_HEIGHT,
+            stop: 100.0,
+            ..Default::default()
+        };
+        let cut = Cutscene {
+            run_time: 100.0,
+            actors: vec![
+                CutsceneActor {
+                    actions: vec![action()],
+                    ..Default::default()
+                },
+                CutsceneActor {
+                    actions: vec![action()],
+                    origin_position: ORIGIN,
+                    origin_orientation: [0.0, 0.0, 0.0, 1.0],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.auto_lift = Some(LIFT);
+        playing.actors[0].bound_at = Some(Transform::from_translation(BOUND));
+        playing.pose_all();
+        assert_eq!(playing.actors[0].position, Some(BOUND + Vec3::Z * LIFT));
+        assert_eq!(
+            playing.actors[1].position,
+            Some(Vec3::from_array(ORIGIN) + Vec3::Z * LIFT)
+        );
+    }
+
+    /// `ActionSetGore::Update` (0x007CFCA0) gives the bound creature its gore through `CAppearance::SetGore` (the CALL at
+    /// 0x007CFCC8, within 0 and 1), and at the cut's end every SetGore action's `Reset` (0x007CFD00, at 0x007CFD10) sets it to 0,
+    /// the creature of an actor whose action never ran included.
+    #[test]
+    fn action_set_gore_0x007cfd00_resets_every_actor_with_the_action_at_the_cuts_end() {
+        /// Fixture: a gore past the top, which the setter takes as 1.
+        const PAST_THE_TOP: f32 = 2.0;
+        /// Fixture: the gore the second creature had before the cut.
+        const BEFORE: f32 = 0.4;
+        let mut world = paragon_core::World::default();
+        let area = world.module();
+        let ran = world.add(paragon_core::ObjectType::Creature, "a", "a", area, [0.0; 3]);
+        let waiting = world.add(paragon_core::ObjectType::Creature, "b", "b", area, [0.0; 3]);
+        world.get_mut(waiting).unwrap().gore = BEFORE;
+        let mut app = App::new();
+        app.insert_resource(crate::scripting::ScriptWorld(world))
+            .init_resource::<Cutscenes>()
+            .add_systems(Update, drive_gore);
+        let gore = || CutsceneAction {
+            kind_type: SET_GORE,
+            stop: 100.0,
+            ..Default::default()
+        };
+        let cut = Cutscene {
+            run_time: 100.0,
+            actors: vec![
+                CutsceneActor {
+                    actions: vec![gore()],
+                    ..Default::default()
+                },
+                CutsceneActor {
+                    actions: vec![gore()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.actors[0].object = Some(ran);
+        playing.actors[0].gore = Some(PAST_THE_TOP);
+        playing.actors[1].object = Some(waiting);
+        app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
+        app.update();
+        let gore_of = |app: &App, o: u32| {
+            app.world()
+                .resource::<crate::scripting::ScriptWorld>()
+                .0
+                .get(o)
+                .unwrap()
+                .gore
+        };
+        assert_eq!(gore_of(&app, ran), 1.0, "clamped by the setter");
+        assert_eq!(
+            gore_of(&app, waiting),
+            BEFORE,
+            "nothing until the action runs or the cut ends"
+        );
+        app.world_mut().resource_mut::<Cutscenes>().playing = None;
+        app.update();
+        assert_eq!(gore_of(&app, ran), 0.0);
+        assert_eq!(gore_of(&app, waiting), 0.0, "reset though its action never ran");
+    }
+
+    /// `ActionAnimateFace::Update` (0x007CE9A0): the face is asked for only at a run in its first-run window (0x007CE9B3 to
+    /// 0x007CE9DA) and is not marked begun (+0x60) by the asking: the drive marks it once the face plays (0x007CEA3E), so one
+    /// that cannot play is asked again while the window holds, and a face first run late is never asked for.
+    #[test]
+    fn action_animate_face_update_0x007ce9a0_asks_for_the_face_in_its_first_run_window() {
+        /// Fixture: the line the face is named for.
+        const LINE: u32 = 5;
+        /// Fixture: a time well past the action's start.
+        const LATE: f32 = 0.5;
+        let cut = Cutscene {
+            run_time: 10.0,
+            actors: vec![CutsceneActor {
+                actions: vec![CutsceneAction {
+                    kind_type: ANIMATE_FACE,
+                    text: LINE,
+                    stop: 10.0,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.start_actions(0.0);
+        assert_eq!(playing.face_requests, [(0, 0)]);
+        assert!(!playing.started.contains(&(0, 0)), "not begun by the asking");
+        playing.start_actions(0.0);
+        assert_eq!(playing.face_requests, [(0, 0)], "asked again while the window holds");
+        playing.clock.t = LATE;
+        playing.start_actions(LATE - 0.1);
+        assert!(
+            playing.face_requests.is_empty(),
+            "a run outside the window asks for nothing"
+        );
     }
 
     #[test]

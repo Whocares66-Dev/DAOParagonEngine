@@ -7502,6 +7502,7 @@ gog,decision,note
 0x0067e3f0,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067e420,replaced,"KDCreatureNode and KDCreatureBranch: the creature tree's node links, constructors and room masks (which only prune the walk); KdTree (combat/perception.rs) is built by recursion over a Vec and its room test is the creatures' view."
 0x0067f180,replaced,"CCArea::EventHandler: vm/events.rs dispatch (kind 1 runs the script situation, else the area's script)"
+0x0067f185,left,"CCArea::EventHandler's kind-1 branch (a saved script situation resumed by CVirtualMachine::RunScriptSituation at 0x0067F1A2): none of the 686 script commands of script.ldf (no DelayCommand or AssignCommand) makes a situation event, and a save restores its events with null data, so an area is never sent one."
 0x0067f290,replaced,"CCArea::LoadLayout: world/level.rs loads the level; the rim, the pathfind export and the physics are DAOLib's reads"
 0x0067f420,replaced,CCArea::AddWaitingObjects: world/area.rs places the placeables then the creatures of the area as it loads
 0x0067f5c0,not-needed,CCArea::SetFocusObject: sets the render scene's focus object

@@ -721,3 +721,22 @@ fn restored_destroy_event_is_queued_for_its_target_and_leaves_the_flag_clear() {
     w.destroy_due();
     assert!(w.get(p).is_none());
 }
+
+/// `CAppearance::SetGore` (0x00747C40): a creature's gore is kept within 0 and 1, a NaN taken as 1.0; anything but a creature
+/// takes none. The script's `SetCreatureGoreLevel` and a cut's SetGore action and its reset go through it.
+#[test]
+fn appearance_set_gore_0x00747c40_clamps_a_creatures_gore() {
+    /// Fixture: a gore past the top.
+    const PAST_THE_TOP: f32 = 2.0;
+    let (mut w, area) = world();
+    let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    w.get_mut(c).unwrap().set_gore(PAST_THE_TOP);
+    assert_eq!(w.get(c).unwrap().gore, 1.0);
+    w.get_mut(c).unwrap().set_gore(-1.0);
+    assert_eq!(w.get(c).unwrap().gore, 0.0);
+    w.get_mut(c).unwrap().set_gore(f32::NAN);
+    assert_eq!(w.get(c).unwrap().gore, 1.0);
+    w.get_mut(p).unwrap().set_gore(1.0);
+    assert_eq!(w.get(p).unwrap().gore, 0.0, "a placeable has no appearance to take it");
+}

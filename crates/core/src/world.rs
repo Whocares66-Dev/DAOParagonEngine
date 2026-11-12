@@ -567,6 +567,15 @@ pub struct Object {
 }
 
 impl Object {
+    /// `CAppearance::SetGore` (0x00747C40): a creature's gore, within 0 and 1, a NaN stored as 1.0 (its compare is unordered,
+    /// 0x0065D6AD). The script's `SetCreatureGoreLevel` and a cut's SetGore action and its reset go through it; anything but a
+    /// creature has no appearance to take it.
+    pub fn set_gore(&mut self, gore: f32) {
+        if self.kind == ObjectType::Creature {
+            self.gore = if gore.is_nan() { 1.0 } else { gore.clamp(0.0, 1.0) };
+        }
+    }
+
     /// Its facing, the engine angle in degrees (-180 to 180, 0 along +y, counter-clockwise): the orientation's yaw alone,
     /// `Vector::ToAngle` (0x004EE570) atan2(-x, y), which ignores z and length, as the model's turn takes it (slot +0x80,
     /// 0x00A5CBE0) and `GetFacing` (0x00655090) reads it.

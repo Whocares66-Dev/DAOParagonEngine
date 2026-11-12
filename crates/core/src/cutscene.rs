@@ -151,6 +151,15 @@ pub fn speak_line_starts(local: f32, dt: f32, seeking: bool) -> bool {
     f64::from(local) < 0.001 && local - dt <= 0.0 && !seeking
 }
 
+/// Whether `ActionAnimateFace::Update` (0x007CE9A0) begins its face at one run: the same first-run window as
+/// [`speak_line_starts`], tested by the same three branches (`local` against the double at 0x00B23130 at 0x007CE9B3, `local - dt`
+/// against zero at 0x007CE9C8, the player's seeking byte +0x118 at 0x007CE9DA). A run outside it takes the seek path, which acts
+/// only in the player's state 5 (0x007CEA56), the scrub the player never enters here: so a face first run late, or while
+/// seeking, never plays and is never moved.
+pub fn animate_face_starts(local: f32, dt: f32, seeking: bool) -> bool {
+    speak_line_starts(local, dt, seeking)
+}
+
 /// Whether an actor's recorded clip is live at a time: from its start up to, not including, its end. The actor drops each clip
 /// with `time < start || end <= time` (`RemoveAnimationsNotCovering` 0x007D6080).
 pub fn covers(start: f32, stop: f32, t: f32) -> bool {

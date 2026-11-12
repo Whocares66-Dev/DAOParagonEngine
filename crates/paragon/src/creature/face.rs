@@ -143,33 +143,9 @@ impl FacePlay {
         })
     }
 
-    /// `SeekAnimation` (0x00850BB0) for the cut's action: the player stopped, the voice cleared (+0x10, so neither a voice's
-    /// clock nor its start follows), the loop byte cleared (+0x7C), and the animation, its group and the level chosen again
-    /// from the arguments (the names are the `.fxe`'s, as `PlayAnimation` has them); then the animation plays again with its clock
-    /// unset ([`Instance::seek`]), so it goes on from its start, not from `to`. An empty name, or one with no animation, leaves
-    /// the instance stopped (0x00850BB0's early return, `PlayAnimAt` 0x00A0C56E). The pose at `to` plus the animation's start,
-    /// which `ApplyPose(0, 0, 0, 0)` puts on the bones, is over-written in the same frame by the face's own update (the cut's
-    /// update runs before the scene's tick, ANIMATION.md "Order in a frame"), so it is not drawn.
-    pub fn seek_animation(&mut self, install: &Index, name: &str, level: i32, to: f32) {
-        let name = name.strip_suffix(".fxe").unwrap_or(name);
-        let found = (!name.is_empty())
-            .then(|| set_of(install, name).and_then(|set| set.find(name).map(|anim| (set, anim))))
-            .flatten();
-        let times = found
-            .as_ref()
-            .map(|(set, anim)| (set.anim_start(*anim), set.anim_end(*anim)));
-        (self.instance, _) = Instance::seek_animation_instance(times, to);
-        if let Some((set, anim)) = found {
-            self.end = set.anim_end(anim);
-            self.set = set;
-            self.anim = anim;
-        }
-        self.slot = None;
-        self.voice_pending = false;
-        self.looping = false;
-        self.level = level;
-        self.fade = None;
-    }
+    // `SeekAnimation` (0x00850BB0) is reached only through `ActionAnimateFace`'s seek path (the call at 0x007CEAA9), which acts
+    // only in the cut player's state 5, never entered (conversation/cutscene.rs); core keeps the instance's half
+    // (`Instance::seek_animation_instance`).
 
     /// The face's emotion weights now (mml_fEmotionsMapWeight's slots).
     pub fn emotions(&self) -> [f32; 8] {

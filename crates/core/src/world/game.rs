@@ -542,8 +542,8 @@ impl Functions<'_> {
                 // blood is the host's to draw from it.
                 let o = m.pop_object()?;
                 let g = m.pop_float()?;
-                if let Some(o) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
-                    o.gore = if g.is_nan() { 1.0 } else { g.clamp(0.0, 1.0) };
+                if let Some(o) = self.world.get_mut(o) {
+                    o.set_gore(g); // CALL 0x00747C40 in 0x0065D650
                 }
             }
             // GetLowResTimer: the game's clock in milliseconds.

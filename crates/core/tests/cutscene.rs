@@ -1,8 +1,8 @@
 //! Contracts of the cutscene player, through core's public API (the exe's address in each name).
 
 use paragon_core::cutscene::{
-    ActionKind, Clock, HENCHMAN_TARGET, actor_dependencies, apply_henchman_actions, bind_order, speak_line_starts,
-    step_order,
+    ActionKind, Clock, HENCHMAN_TARGET, actor_dependencies, animate_face_starts, apply_henchman_actions, bind_order,
+    speak_line_starts, step_order,
 };
 use paragon_core::shadow_maps::{CREATED_REACHES, ShadowReach};
 
@@ -140,6 +140,23 @@ fn action_speak_line_update_starts_the_voice_only_at_its_first_moment() {
         "the run before was already inside the action"
     );
     assert!(!speak_line_starts(0.0, 0.033, true), "while seeking it does not sound");
+}
+
+/// ActionAnimateFace::Update 0x007CE9A0 (0x007CE9B3, 0x007CE9C8, 0x007CE9DA): the face begins only at its first run, within
+/// 0.001 s of the action's start after a run at or before it, and not while the cut seeks; any later run takes the seek path,
+/// which never acts (the player's state 5, 0x007CEA56), so a face first run late never plays.
+#[test]
+fn action_animate_face_update_begins_the_face_only_at_its_first_run() {
+    assert!(animate_face_starts(0.0, 0.033, false), "the run at the action's start");
+    assert!(
+        !animate_face_starts(0.2, 0.033, false),
+        "a face first run later never plays"
+    );
+    assert!(
+        !animate_face_starts(0.0005, 0.0001, false),
+        "the run before was already inside it"
+    );
+    assert!(!animate_face_starts(0.0, 0.033, true), "not while seeking");
 }
 
 /// Actor::Advance 0x007DA1E0 calls UpdateBetweenCategories (0x007D8610) before each action with the category of the action before it
