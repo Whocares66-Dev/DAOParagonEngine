@@ -1010,6 +1010,9 @@ pub struct World {
     /// object's destruction, a creature taken out of its area, a cut's first bind of a conversation's participant. The barks
     /// are the host's (its ambient manager), which ends each one a request takes, in order, and takes the list.
     pub bark_clears: Vec<crate::conversation::BarkClear>,
+    /// The objects whose visual effects the host stops gracefully, the cessation played (`VfxManager::RemoveEffectsOfObject(id,
+    /// true)` 0x0079EC20, called by `~CCObject` 0x0069A140 at 0x0069A440), taken by the host that draws them.
+    pub vfx_removals: Vec<u32>,
     /// A save's destroy events (handler 0xB, `DestroyObject`'s) whose object is not in the world as the save is read (an
     /// area's object, placed later under its saved id), by object id, each with when it is due: put on the object as its
     /// `destroy_at` when one of that id is added, and dropped once due without one, as `AIMaster::ProcessEvent` (0x0064A8C0)
@@ -1198,6 +1201,7 @@ impl Default for World {
             unstuck: Vec::new(),
             release_shown: Vec::new(),
             bark_clears: Vec::new(),
+            vfx_removals: Vec::new(),
             restored_destroys: HashMap::new(),
 
             registrations: 0,
@@ -2904,6 +2908,9 @@ impl World {
         self.destroyed.push(id);
         // ~CCObject (0x0069A140) ends every bark the object owns or takes part in, its voice's fade cut (`Clear(id, 0, 1)`).
         self.bark_clears.push(crate::conversation::BarkClear::of(id, true));
+        // Its floaties go with it (`RemoveFloatiesOfOwner` 0x0063DD70, the floaty layer's `markers` for an object gone), and its
+        // visual effects are stopped gracefully (`RemoveEffectsOfObject(id, true)` 0x0079EC20).
+        self.vfx_removals.push(id);
         self.visible_order.retain(|&v| v != id);
         // ~CCObject (0x0069A140): each object attached to it (the +0x108 list, an area of effect an effect of another made)
         // has its link to its owner (+0x118) set to -1; it is taken off its own owner's list, which is derived from the

@@ -371,6 +371,17 @@ pub(crate) fn start_effects(
         wanted.iter().any(|w| (w.0, w.1) == *key) && owner.is_none_or(|o| drawn.get(&key.0) == Some(&o))
     });
     let mut have: std::collections::HashSet<(u32, i32)> = made.keys().copied().collect();
+    // An object destroyed has its effects stopped, their cessation played (`RemoveEffectsOfObject(id, true)` 0x0079EC20, called by
+    // `~CCObject` 0x0069A440): those of the objects still drawn (an object whose entity is gone took them with it).
+    for id in std::mem::take(&mut world.0.vfx_removals) {
+        let Some(&owner) = drawn.get(&id) else { continue };
+        for (entity, mut effect) in &mut playing {
+            if effect.owner == owner && !effect.stopping {
+                effect.removed = true;
+                stop(&mut commands, entity, &mut effect);
+            }
+        }
+    }
     for (entity, mut effect) in &mut playing {
         let Some(key) = effect.key else { continue };
         have.insert(key);

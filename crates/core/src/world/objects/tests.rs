@@ -2818,3 +2818,15 @@ fn begin_conversation_answers_whether_the_file_opens() {
     );
     assert_eq!(world.conversations, [(hero, talker, "talker_own".to_string())]);
 }
+
+/// `~CCObject` (0x0069A140): a destroyed object has its visual effects removed gracefully (`RemoveEffectsOfObject(id, true)`
+/// 0x0079EC20, at 0x0069A440) and its floaties cleared by the host's layer.
+#[test]
+fn a_destroyed_object_asks_for_its_visual_effects_to_stop_gracefully() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    assert!(world.vfx_removals.is_empty());
+    world.destroy(c);
+    assert_eq!(world.vfx_removals, [c]);
+}
