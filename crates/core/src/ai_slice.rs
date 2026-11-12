@@ -901,7 +901,7 @@ mod tests {
     #[test]
     fn lists_keep_the_order_the_creatures_joined() {
         let mut w = crate::world::World::default();
-        // The slice's clock is a test's (`Clock::Microseconds` 0x004BFFF0 stood in for): left still, every update costs
+        // The slice's clock is a test's (the real one is the module doc's): left still, every update costs
         // nothing, so each creature is reached as the rule says whatever the machine's load.
         fake_clock(&mut w);
         let a = creatures(&mut w, 1, 2);
@@ -921,7 +921,7 @@ mod tests {
     #[test]
     fn time_off_the_pass_is_handed_back_but_inactive_time_is_not() {
         let mut w = crate::world::World::default();
-        // The slice's clock is a test's (`Clock::Microseconds` 0x004BFFF0 stood in for): left still, every update costs
+        // The slice's clock is a test's (the real one is the module doc's): left still, every update costs
         // nothing, so each creature is reached as the rule says whatever the machine's load.
         fake_clock(&mut w);
         let ids = creatures(&mut w, 1, 2);
@@ -953,7 +953,7 @@ mod tests {
     fn the_update_is_given_whole_milliseconds_and_keeps_the_fraction() {
         assert_eq!(ms_of(0.0169), 16.0);
         let mut w = crate::world::World::default();
-        // The slice's clock is a test's (`Clock::Microseconds` 0x004BFFF0 stood in for): left still, every update costs
+        // The slice's clock is a test's (the real one is the module doc's): left still, every update costs
         // nothing, so each creature is reached as the rule says whatever the machine's load.
         fake_clock(&mut w);
         let ids = creatures(&mut w, 1, 1);
@@ -974,7 +974,7 @@ mod tests {
     #[test]
     fn a_held_world_updates_no_creature_and_keeps_the_time() {
         let mut w = crate::world::World::default();
-        // The slice's clock is a test's (`Clock::Microseconds` 0x004BFFF0 stood in for): left still, every update costs
+        // The slice's clock is a test's (the real one is the module doc's): left still, every update costs
         // nothing, so each creature is reached as the rule says whatever the machine's load.
         fake_clock(&mut w);
         let ids = creatures(&mut w, 1, 2);
