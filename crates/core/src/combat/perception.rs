@@ -1741,6 +1741,68 @@ mod tests {
         assert_eq!(met, expected);
     }
 
+    /// Creatures at `places`, joining the hero's area in that order, the tree rebuilt without the hero (in no room), and the
+    /// walk from far below on x and y with a reach over all: every branch takes its left side first, so the walk meets the
+    /// leaves left to right. Returns the creatures in `places`' order and the walk's.
+    fn walked_from_below(places: &[[f32; 3]]) -> (Vec<u32>, Vec<u32>) {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let ids: Vec<u32> = places
+            .iter()
+            .map(|&at| {
+                let c = w.add(ObjectType::Creature, "c", "c", here, at);
+                w.get_mut(c).unwrap().active = true;
+                c
+            })
+            .collect();
+        rebuild_creature_trees(&mut w, &move |_, id, _| id != hero);
+        let met = creatures_near(&w, here, [-100.0, -100.0, 0.0], 1000.0);
+        (ids, met)
+    }
+
+    /// `KDCreatureNode::LinkSorted` (0x0067A270) with axis 0 links the nodes in x order (+0x10, 0x0067A290): the root splits on
+    /// that order, the lowest x left, whatever the join order and the y order (here the reverse of both).
+    #[test]
+    fn link_sorted_0x0067a270_axis_0_links_in_x_order() {
+        let (ids, met) = walked_from_below(&[[5.0, 0.0, 0.0], [1.0, 9.0, 0.0]]);
+        assert_eq!(met, [ids[1], ids[0]]);
+    }
+
+    /// `LinkSorted` (0x0067A270) with a nonzero axis links the nodes in y order (+0xC, 0x0067A2B0): under an x split, the
+    /// branch on y puts the lowest y left. A (0, 10) and B (1, 0) go left of C (100, 5) on x; on y, B before A.
+    #[test]
+    fn link_sorted_0x0067a270_axis_1_links_in_y_order() {
+        let (ids, met) = walked_from_below(&[[100.0, 5.0, 0.0], [0.0, 10.0, 0.0], [1.0, 0.0, 0.0]]);
+        let (c, a, b) = (ids[0], ids[1], ids[2]);
+        assert_eq!(met, [b, a, c]);
+    }
+
+    /// The chain ends at the array's last node (`LinkSorted` 0x0067A270 runs to count - 1, 0x0067A277): every node is in
+    /// the order once and the last in x is met last.
+    #[test]
+    fn link_sorted_0x0067a270_the_chain_ends_at_the_last_node() {
+        let (ids, met) = walked_from_below(&[[3.0, 3.0, 0.0], [2.0, 2.0, 0.0], [1.0, 1.0, 0.0]]);
+        assert_eq!(met, [ids[2], ids[1], ids[0]]);
+    }
+
+    /// One node gets no link (`LinkSorted` 0x0067A270, JBE at 0x0067A283): the tree is that one creature.
+    #[test]
+    fn link_sorted_0x0067a270_one_node_is_the_tree() {
+        let (ids, met) = walked_from_below(&[[1.0, 2.0, 0.0]]);
+        assert_eq!(met, ids);
+    }
+
+    /// Linking one axis leaves the other's link alone (`LinkSorted` 0x0067A270: axis 0 writes +0x10 alone, any other +0xC):
+    /// after an x split then a y split, the next x split still takes the x order. P (2, 0), Q (0, 1), R (1, 100) left of
+    /// S (100, 50) on x; on y P and Q below R; on x again Q before P, though P comes first on y.
+    #[test]
+    fn link_sorted_0x0067a270_each_axis_keeps_its_own_order() {
+        let (ids, met) = walked_from_below(&[[100.0, 50.0, 0.0], [1.0, 100.0, 0.0], [2.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        let (s, r, p, q) = (ids[0], ids[1], ids[2], ids[3]);
+        assert_eq!(met, [q, p, r, s]);
+    }
+
     #[test]
     fn a_perceiver_in_no_room_keeps_its_list() {
         let (mut w, _, me, friend) = setup(0, [10.0, 0.0, 0.0]);
