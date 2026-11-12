@@ -117,8 +117,8 @@ pub(crate) fn gate(
     rooms: Option<Res<crate::world::rooms::RoomVisibility>>,
 ) {
     let held = world.0.world_held();
-    // `ClientAIMaster::Update`'s timer (CALL 0x0064A2D9), its milliseconds as seconds (FMUL by 0.001 at 0x0064A2F1).
-    let dt = paragon_core::secs_of_ms(client.timer.update(world.0.world_timer()) as f32);
+    // `ClientAIMaster::Update`'s timer, its milliseconds as seconds (FMUL by 0.001 at 0x0064A2F1).
+    let dt = paragon_core::secs_of_ms(client.timer.update(world.0.world_timer()) as f32); // CALL 0x0064A2D9, CALL 0x006FA201, FMUL 0x0064A2F1
     // A cut's suspension or release turned these on (`CCCreature::SetShownInRoom` 0x006A0EA0 stores the wake-up value).
     let turned_on = std::mem::take(&mut world.0.shown_on);
     // `CCCreature::SetVisible` (0x006AA890) stores the throttle's accumulator on every change of the visible byte.
