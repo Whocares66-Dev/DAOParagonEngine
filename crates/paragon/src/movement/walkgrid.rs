@@ -2759,8 +2759,9 @@ pub(crate) mod tests {
     const OPEN_SIDE: i32 = 40;
     /// Fixture: the row the walkers stand in and the column the fan search starts from, the grid's middle.
     const MIDDLE: i32 = OPEN_SIDE / 2;
-    /// Fixture: the columns of a walk's start and its goal.
+    /// Fixture: the column of a walk's start.
     const WEST: i32 = 5;
+    /// Fixture: the column of a walk's goal.
     const EAST: i32 = 30;
     /// Fixture: a cell kind that blocks (a wall's, 9).
     const BLOCKED_KIND: u8 = 9;
