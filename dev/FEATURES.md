@@ -24,7 +24,7 @@ The large pieces between Paragon and the game, as of 2026-10-19, in the order th
 | The party: followers following, control switching, selection, tactics | #34 | following, group moves, the party attack, control, tactics objects (b7b00f1) | PARTY.md | paragon-agent-2 (from Ostagar) |
 | Doors, triggers, transitions, travel | #18 | the origin's played; Ostagar being played on | | paragon-agent-2 |
 
-## Deferred by the user ("UI we can deal with later"), the interface now begun
+## Deferred by the user (the UI later), the interface now begun
 
 | Feature | Issue | Where it stands |
 |---|---|---|

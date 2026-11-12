@@ -1,6 +1,6 @@
 # Areas: every campaign area loaded once (an outline sweep, 2026-10-23)
 
-The user's direction: "get the rough outline first before filling in the details". Each of the single-player campaign's 237 areas (every `.are` the campaign source has, by ghilana's `resources`, test and cutscene areas included; no add-in's or other campaign's) was loaded once in Paragon on its own, `paragon <area>` with the remote control, and looked at. This is Paragon's own state, not a comparison with the game. Branch areas-sweep, from master e4305e2.
+The user's direction: the rough outline first, before the details. Each of the single-player campaign's 237 areas (every `.are` the campaign source has, by ghilana's `resources`, test and cutscene areas included; no add-in's or other campaign's) was loaded once in Paragon on its own, `paragon <area>` with the remote control, and looked at. This is Paragon's own state, not a comparison with the game. Branch areas-sweep, from master e4305e2.
 
 ## How it was taken
 

@@ -1,6 +1,6 @@
 # The baseline: what the vanilla game does, read whole
 
-The user (2026-10-18): "I'm just concerned that trying to match only the visible aspects of the game will leave a lot of gaps. The goal as we mentioned is to understand the vanilla game and then improve upon it where possible. We're not slavishly bound to the vanilla game, but as with chesterton's fence, we need to understand why something exists before changing it."
+The user (2026-10-18): matching only the visible aspects of the game would leave many gaps. The goal is to understand the vanilla game and then improve upon it where possible; Paragon is not bound to the vanilla game, but, as with Chesterton's fence, why something exists is understood before it is changed.
 
 So far parity has been worked from the outside in: a side-by-side shows a gap, the gap is read in the exe, Paragon is fixed. That finds what is seen in the places looked at, and misses the rest: a rule that only shows in a later area, a timer, a fallback, an edge the scripts lean on. The baseline turns it around: the engine read whole, subsystem by subsystem, each function named and its behaviour written down with why it is there; Paragon then measured against the reading, not against the screen alone.
 

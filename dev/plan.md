@@ -1,6 +1,6 @@
 # The behaviour and scripting engine: the plan
 
-Begun 2026-10-17, when the user moved the work from the renderer's details to behaviour ("How about tackling another big issue, the behavior and scripting engine?"). This is the outline; each workstream below is broken into GitHub issues as it is reached, and this file says which. The tracking issue is #7. `dev/FEASIBILITY.md` stays the log.
+Begun 2026-10-17, when the user moved the work from the renderer's details to behaviour. This is the outline; each workstream below is broken into GitHub issues as it is reached, and this file says which. The tracking issue is #7. `dev/FEASIBILITY.md` stays the log.
 
 ## What is to be built
 
@@ -41,7 +41,7 @@ Each is a slice through several workstreams that can be seen to work and compare
 
 ## The goal (2026-10-18)
 
-The user: "Make it a goal to be able to play through the mage origin." From character creation (made as the game makes a character, then other origins and classes tested the same way), through the Harrowing in the Fade, the tower and the rest of the origin, played through the remote control (#16) and checked against the game. Tracking issue #22: character creation #17 (with lib-agent), doors, triggers and transitions #18, combat #21 (paragon-agent-2), the interface #19, saving #20.
+The user's goal: to be able to play through the mage origin. From character creation (made as the game makes a character, then other origins and classes tested the same way), through the Harrowing in the Fade, the tower and the rest of the origin, played through the remote control (#16) and checked against the game. Tracking issue #22: character creation #17 (with lib-agent), doors, triggers and transitions #18, combat #21 (paragon-agent-2), the interface #19, saving #20.
 
 ## Now
 

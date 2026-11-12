@@ -26,7 +26,7 @@ if ($env:PARAGON_VCPKG_ROOT) { $env:VCPKG_ROOT = $env:PARAGON_VCPKG_ROOT }
 elseif (Test-Path 'C:\vcpkg\vcpkg.exe') { $env:VCPKG_ROOT = 'C:\vcpkg' }
 elseif (-not $env:VCPKG_ROOT) { $env:VCPKG_ROOT = 'C:\vcpkg' }
 
-# Builds run at low priority (the user, 2026-10-18: "Cores are being overwhelmed by rustc"): this
+# Builds run at low priority (the user, 2026-10-18: rustc was overwhelming the cores): this
 # process's class is set to BelowNormal, which cargo, rustc, CMake and cl inherit, so the desktop,
 # the running game and other sessions (all Normal) stay responsive, while a build still runs at
 # full speed when nothing else wants the cores (Idle, Task Manager's "Low", would starve it while

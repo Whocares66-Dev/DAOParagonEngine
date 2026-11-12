@@ -1,6 +1,6 @@
 # Combat as one loop: the engine's contract to the game's AI scripts
 
-Written 2026-10-27 on the user's direction ("Solve this problem by understanding how vanilla does it instead of slapping on patches"), after the late-game runs needed immortal parties and re-ordered attacks in every fight (#294, #34, #240, #213). The engine readings are DAOLib's (`dev/COMBAT.md`, `dev/AI.md`, `dev/PARAGON_PERCEPTION.md`); the script lines are the toolset's sources (DAOLib `toolset/extract/scripts`, BioWare's, not in any repository). This note is the model Paragon's combat is checked against; a fault is a place where Paragon breaks one of the contracts below, and it is fixed there.
+Written 2026-10-27 on the user's direction: solve the problem by understanding how vanilla does it, not by patches, after the late-game runs needed immortal parties and re-ordered attacks in every fight (#294, #34, #240, #213). The engine readings are DAOLib's (`dev/COMBAT.md`, `dev/AI.md`, `dev/PARAGON_PERCEPTION.md`); the script lines are the toolset's sources (DAOLib `toolset/extract/scripts`, BioWare's, not in any repository). This note is the model Paragon's combat is checked against; a fault is a place where Paragon breaks one of the contracts below, and it is fixed there.
 
 ## The principle
 

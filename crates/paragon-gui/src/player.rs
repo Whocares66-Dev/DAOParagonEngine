@@ -1076,7 +1076,7 @@ impl Gui {
 /// The stage quality the movies are drawn at: 16x16 (as many samples as the adapter gives the texture, 8 here), PARAGON_GUI_QUALITY
 /// (low, medium, high, best, 8x8, 16x16) for comparing. Ruffle draws text as shapes, smoothed only by multisampling, where the
 /// game's Scaleform drew it from smoothed glyph textures; at Ruffle's default (high, 4 samples) the menus' text was visibly
-/// coarser than the game's at the same size, at 16x16 it is close (the user, 2026-10-21: "The font seems pixelated").
+/// coarser than the game's at the same size, at 16x16 it is close (the user, 2026-10-21: the font looked pixelated).
 fn quality() -> ruffle_render::quality::StageQuality {
     use ruffle_render::quality::StageQuality;
     match std::env::var("PARAGON_GUI_QUALITY").as_deref().map(str::trim) {
