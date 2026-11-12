@@ -638,6 +638,14 @@ pub(super) fn request_path(
         grid.0.lift_creature(*id);
     }
     drop(lift);
+    // The rays of RequestPath's end repairs (NearestFree, FanSearch: IsLocationSafe 0x0073DE70) count the other creatures'
+    // controllers: the probe is made only for a call that repairs an end.
+    let probe = grid.0.ends_need_rays(search, from, to, mover).then(|| {
+        let data = InstallData::new(install, None);
+        let mut functions = paragon_core::Functions::new(world);
+        functions.data = Some(&data);
+        functions.safe_probe(object, false)
+    });
     let request = grid.0.request(
         search,
         from,
@@ -652,6 +660,7 @@ pub(super) fn request_path(
             )
         },
         crate::movement::ground::current().as_ref(),
+        probe.as_ref(),
         &mut world.random,
     );
     let lift = world.slice.time_part(object, "lift");
@@ -712,6 +721,7 @@ mod search_tests {
                 Mover::default(),
                 Some(next),
                 &|_| false,
+                None,
                 None,
                 &mut Default::default(),
             )
@@ -883,6 +893,7 @@ mod search_tests {
                         Mover::default(),
                         Some(0),
                         &|_| far,
+                        None,
                         None,
                         &mut Default::default(),
                     )

@@ -65,6 +65,8 @@ const SOUND_RAY_HITS: usize = 64;
 /// The groups mask SetCollisionBlocking (0x0074D350) writes over a door's shapes while its state does not block:
 /// Items alone.
 const DOOR_OPEN_MASK: u32 = 0x1;
+/// The mask 0x0067CFA0 casts under for any flag but 0 (0x0067CFF0..0x0067D03A, DAOLib dev/PATHFINDING.md :636).
+const SAFE_FLAG_MASK: u32 = 0x0201_1124;
 const WALKABLE: u32 = 0x0200_0000;
 pub const NONWALKABLE: u32 = 0x0100_0000;
 /// GroundHeight's first ray starts this far above the input z, its second this far; both go down
@@ -535,6 +537,21 @@ impl Ground {
     /// the scene). The creatures' controllers are the caller's.
     pub fn segment_blocked(&self, from: [f32; 3], to: [f32; 3]) -> bool {
         self.first_cast(from, to, WALK_MASK).is_some()
+    }
+
+    /// The segment ray FanSearch (0x0073DF70) casts from the start to a candidate (`IsSegmentClearExceptMover` 0x0067CFA0 with
+    /// its flag set, called at 0x0073E1DC and 0x0073E2C9; both ends lifted [`paragon_core::RAY_LIFT`], DAOLib
+    /// dev/PATHFINDING.md :654): the closest hit of the level's shapes and the placeables' (a shut door's) under mask
+    /// 0x02011124, the walkers' without the creatures' bit. The creatures' controllers are the caller's, and a flagged ray
+    /// has none to test. True where nothing is hit.
+    pub fn segment_clear_of_shapes(&self, from: Vec3, to: Vec3) -> bool {
+        const LIFT: f32 = paragon_core::RAY_LIFT;
+        self.first_cast(
+            [from.x, from.y, from.z + LIFT],
+            [to.x, to.y, to.z + LIFT],
+            SAFE_FLAG_MASK,
+        )
+        .is_none()
     }
 
     /// `CCArea::LineOfSight` (0x0067C3F0) as the script commands CheckLineOfSightObject/Vector use it (DAOLib

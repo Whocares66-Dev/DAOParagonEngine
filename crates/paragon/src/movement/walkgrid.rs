@@ -629,14 +629,31 @@ impl WalkGrid {
         self.get_safe_location_with(at, 0.0, reach, m.stamp_radius(), false, ray)
     }
 
+    /// The engine's FanSearch (0x0073DF70) without its rays: [`WalkGrid::fan_search_with`] where every ray passes.
+    pub fn fan_search(&self, start: Vec2, dir: Vec2, reach: f32, m: Mover, rng: &mut Randoms) -> Option<Vec2> {
+        self.fan_search_with(start, dir, reach, m, rng, &|_| true, &|_| true)
+    }
+
     /// The engine's FanSearch (0x0073DF70, DAOLib dev/PATHFINDING.md), the start's first resort. For d from
     /// min(step, `reach`) growing by step (half a cell) while d <= `reach` (the search ends when d exceeds it): the angle
     /// increment is clamp(trunc(45 step / d), 5, 120) degrees (0x0073E05F to 0x0073E081); the jitter, drawn once per d,
     /// is `rand % 60 - 45` whole degrees (0x0073E0E1 to 0x0073E0EC); the candidate angles are a = 0, inc, 2 inc, ... below
     /// 180, each `at + d rotate(dir, a + jitter)`, then, for a > 5 only, the mirror `rotate(dir, jitter - a)`: the +
-    /// side first. The first free wins. The engine's test is IsLocationSafe and the ray 0x0067CFA0 from `start`;
-    /// IsFree alone here. The jitter is drawn from the engine's stream (`Randoms::symmetric`, seed 0x00C36C10), the one stream the jump's landing angle shares.
-    pub fn fan_search(&self, start: Vec2, dir: Vec2, reach: f32, m: Mover, rng: &mut Randoms) -> Option<Vec2> {
+    /// side first. A candidate wins when it is free ([`WalkGrid::is_free`]) and passes `safe`, IsLocationSafe's ray
+    /// (0x0073DE70 step 2, called at 0x0073E1B4 and 0x0073E2A1, with the candidate at the start's grid height, 0x0073E022), and then `line`, the segment ray from the start to it
+    /// (`IsSegmentClearExceptMover` with its flag set, called at 0x0073E1DC and 0x0073E2C9, both ends at their grid heights, 0x0073E1C4 and 0x0073E2B1: a wall or a shut door between
+    /// the start and the candidate refuses it). The jitter is drawn from the engine's stream (`Randoms::symmetric`, seed 0x00C36C10), the one stream the jump's landing angle shares.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fan_search_with(
+        &self,
+        start: Vec2,
+        dir: Vec2,
+        reach: f32,
+        m: Mover,
+        rng: &mut Randoms,
+        safe: &dyn Fn(Vec2) -> bool,
+        line: &dyn Fn(Vec2) -> bool,
+    ) -> Option<Vec2> {
         let dir = dir.normalize_or(Vec2::X);
         let step = self.cell * 0.5;
         if step <= 0.0 {
@@ -655,7 +672,7 @@ impl WalkGrid {
                     }
                     let (s, c) = (angle as f32).to_radians().sin_cos();
                     let p = start + Vec2::new(dir.x * c - dir.y * s, dir.x * s + dir.y * c) * d;
-                    if self.is_free(p, m.stamp_radius()) {
+                    if self.is_free(p, m.stamp_radius()) && safe(p) && line(p) {
                         return Some(p);
                     }
                 }
@@ -1692,25 +1709,57 @@ impl WalkGrid {
     /// [`GOAL_REACH`] back toward the start (none found, it stays); a start that is not free takes the fan search within
     /// [`START_REACH`] toward the goal (the path's start alone changes), else NearestFree within the same (the creature is
     /// moved there: the third), else stays. The start, the goal and the creature's new place.
-    fn request_ends(&self, from: Vec2, to: Vec2, m: Mover, rng: &mut Randoms) -> (Vec2, Vec2, Option<Vec2>) {
+    ///
+    /// Each candidate of those searches is IsLocationSafe's (0x0073DE70): free, and the one diagonal ray over the footprint
+    /// clear of the level's shapes and the placeables' (a shut door's) and of the `probe`'s creatures (`scene` and `probe`,
+    /// [`crate::movement::walk::ray_clear`]); the fan search's candidate also needs the segment from the start to it clear
+    /// ([`Ground::segment_clear_of_shapes`], FanSearch 0x0073DF70), so a start against a shut door is not given a spot
+    /// across it. With no scene the rays pass.
+    fn request_ends(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        m: Mover,
+        rng: &mut Randoms,
+        scene: Option<&Ground>,
+        probe: &paragon_core::SafeProbe,
+    ) -> (Vec2, Vec2, Option<Vec2>) {
         let (mut start, mut goal) = (from, to);
         let dir = (goal - start).normalize_or_zero();
+        // IsLocationSafe's ray at a candidate, at the grid's height there (NearestFree's candidates' z is GetGridHeightAt).
+        let safe = |p: Vec2| crate::movement::walk::ray_clear(scene, probe, [p.x, p.y, self.ground(p)]);
         if !self.is_free(goal, m.stamp_radius()) {
             // The result of NearestFree is ignored by RequestPath when it finds nothing.
-            if let Some(g) = self.nearest_free(goal, -dir, GOAL_REACH, m) {
+            if let Some(g) = self.nearest_free_with(goal, -dir, GOAL_REACH, m, &safe) {
                 goal = g;
             }
         }
         let mut moved_start = None;
         if !self.is_free(start, m.stamp_radius()) {
-            if let Some(s) = self.fan_search(start, dir, START_REACH, m, rng) {
+            let from_start = start;
+            let line = |p: Vec2| {
+                scene.is_none_or(|g| {
+                    g.segment_clear_of_shapes(from_start.extend(self.ground(from_start)), p.extend(self.ground(p)))
+                })
+            };
+            // FanSearch tests IsLocationSafe with the candidate at the start's own grid height (0x0073E022).
+            let fan_safe =
+                |p: Vec2| crate::movement::walk::ray_clear(scene, probe, [p.x, p.y, self.ground(from_start)]);
+            if let Some(s) = self.fan_search_with(start, dir, START_REACH, m, rng, &fan_safe, &line) {
                 start = s;
-            } else if let Some(s) = self.nearest_free(start, dir, START_REACH, m) {
+            } else if let Some(s) = self.nearest_free_with(start, dir, START_REACH, m, &safe) {
                 start = s;
                 moved_start = Some(s);
             }
         }
         (start, goal, moved_start)
+    }
+
+    /// Whether a RequestPath call settles an end with the rays ([`WalkGrid::request_ends`]): no search has answered or is under
+    /// way, and the start or the goal is not free (0x0073EC5D, 0x0073ECD9). The caller builds the probe only then.
+    pub fn ends_need_rays(&self, search: &Option<PathSearch>, from: Vec2, to: Vec2, m: Mover) -> bool {
+        !search.as_ref().is_some_and(|s| s.found() || s.under_way())
+            && !(self.is_free(to, m.stamp_radius()) && self.is_free(from, m.stamp_radius()))
     }
 
     /// One RequestPath call (CCObject::RequestPath 0x0073EA80) for a creature's walk, its search kept in `search` between
@@ -1743,9 +1792,10 @@ impl WalkGrid {
         follower: Option<usize>,
         far: &dyn Fn(Vec2) -> bool,
         scene: Option<&Ground>,
+        probe: Option<&paragon_core::SafeProbe>,
         rng: &mut Randoms,
     ) -> Request {
-        self.request_with(search, from, to, m, follower, far, true, scene, rng)
+        self.request_with(search, from, to, m, follower, far, true, scene, probe, rng)
     }
 
     /// [`WalkGrid::request`], with the engine's smoothing or, off, the search's cells as they are (the survey's raw
@@ -1761,6 +1811,7 @@ impl WalkGrid {
         far: &dyn Fn(Vec2) -> bool,
         smooth: bool,
         scene: Option<&Ground>,
+        probe: Option<&paragon_core::SafeProbe>,
         rng: &mut Randoms,
     ) -> Request {
         if search.as_ref().is_some_and(PathSearch::found) {
@@ -1771,7 +1822,12 @@ impl WalkGrid {
         }
         let mut moved_start = None;
         if !search.as_ref().is_some_and(PathSearch::under_way) {
-            let (start, goal, moved) = self.request_ends(from, to, m, rng);
+            // The mover's own radius when the caller has no probe (no other creature's controller in the ray).
+            let own = paragon_core::SafeProbe {
+                half: m.stamp_radius(),
+                ..Default::default()
+            };
+            let (start, goal, moved) = self.request_ends(from, to, m, rng, scene, probe.unwrap_or(&own));
             moved_start = moved;
             *search = Some(PathSearch::new(self, start, goal, m, smooth));
         }
@@ -1860,7 +1916,7 @@ impl WalkGrid {
         let (mut moved_start, mut first) = (None, None);
         let mut trace: Vec<(usize, Vec<Vec3>)> = Vec::new();
         for call in 1.. {
-            let request = self.request_with(&mut search, from, to, m, None, &|_| false, true, None, &mut rng);
+            let request = self.request_with(&mut search, from, to, m, None, &|_| false, true, None, None, &mut rng);
             moved_start = moved_start.or(request.moved_start);
             match request.answer {
                 Answer::Searching => {}
@@ -1908,7 +1964,7 @@ impl WalkGrid {
         let mut search = None;
         loop {
             match self
-                .request_with(&mut search, from, to, m, None, &|_| false, smooth, scene, rng)
+                .request_with(&mut search, from, to, m, None, &|_| false, smooth, scene, None, rng)
                 .answer
             {
                 Answer::Searching | Answer::Path { done: false, .. } => {}
@@ -2692,6 +2748,57 @@ pub(crate) mod tests {
         }
         assert!(seen.0 >= -45.0 && seen.1 <= 14.0, "{seen:?}");
         assert!(seen.0 < -30.0 && seen.1 > 0.0, "the range is used: {seen:?}");
+    }
+
+    /// FanSearch (0x0073DF70) takes a candidate only when IsLocationSafe's ray and the segment from the start both pass
+    /// (0x0073E1B4 then 0x0073E1DC): a start against a shut door or a wall, its goal beyond, is not given a spot across it.
+    #[test]
+    fn fan_search_0x0073df70_refuses_a_candidate_across_a_wall_from_the_start() {
+        let g = make(vec![0u8; 40 * 40], 40);
+        let m = Mover::default();
+        let start = g.centre(20, 20).truncate();
+        let mut rng = Randoms::default();
+        let open = g
+            .fan_search_with(start, Vec2::X, START_REACH, m, &mut rng, &|_| true, &|_| true)
+            .expect("free ground");
+        assert!(open.x > start.x, "toward the goal when nothing is in the way: {open:?}");
+        let wall = start.x + 0.01;
+        let behind = g
+            .fan_search_with(
+                start,
+                Vec2::X,
+                START_REACH,
+                m,
+                &mut Randoms::default(),
+                &|_| true,
+                &|p| p.x <= wall,
+            )
+            .expect("the near side");
+        assert!(behind.x <= wall, "{behind:?}");
+        let unsafe_ray = g
+            .fan_search_with(
+                start,
+                Vec2::X,
+                START_REACH,
+                m,
+                &mut Randoms::default(),
+                &|p| p.x <= wall,
+                &|_| true,
+            )
+            .expect("the near side");
+        assert!(unsafe_ray.x <= wall, "IsLocationSafe's ray refuses too: {unsafe_ray:?}");
+    }
+
+    /// RequestPath (0x0073EA80) repairs an end only on a call with no search answered or under way and an end not free
+    /// (0x0073EC5D, 0x0073ECD9): the probe for the repairs' rays is needed then alone.
+    #[test]
+    fn request_path_0x0073ea80_needs_the_repair_rays_only_for_a_call_that_repairs_an_end() {
+        let mut g = make(vec![0u8; 40 * 40], 40);
+        let m = Mover::default();
+        let (a, b) = (g.centre(20, 5).truncate(), g.centre(20, 30).truncate());
+        assert!(!g.ends_need_rays(&None, a, b, m), "both free");
+        g.set_kind(20, 30, 9);
+        assert!(g.ends_need_rays(&None, a, b, m), "the goal is blocked");
     }
 
     #[test]
@@ -3561,6 +3668,7 @@ pub(crate) mod tests {
                 Mover::default(),
                 Some(0),
                 &|_| false,
+                None,
                 None,
                 &mut Randoms::default(),
             )
