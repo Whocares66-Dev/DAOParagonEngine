@@ -4,8 +4,9 @@ skill's (.claude/skills/port-pipeline/SKILL.md); here is only where things are k
 State: $PORT_RECORDS (else $CHAIN_CACHE/port)/pair-<k>.json, written as each step of a batch ends.
 Records: <addr>/record.json there (outcome, the answers, cost), beside every agent call's prompt and log, and
 <batch>.batch.json; a batch's commits are branch port/<batch>.
-Slots: $PORT_SLOTS (else C:\\project\\port-slots)/a<k>, b<k> (worktrees), ta<k>, tb<k> (build folders) and ha<k>, hb<k>
-(cargo homes sharing the downloaded crates, so that agents' cargo calls do not queue on one lock), made once and kept.
+Slots: beside the repository, as every Paragon worktree is (crates/daolib-sys/build.rs finds DAOLib and its pins there):
+port-slot-a<k>, -b<k> (worktrees), -ta<k>, -tb<k> (build folders) and -ha<k>, -hb<k> (cargo homes sharing the
+downloaded crates, so that agents' cargo calls do not queue on one lock), made once and kept.
 The agents' effort is $PORT_EFFORT; the queue `train` writes is $GATE_QUEUE."""
 import argparse
 import concurrent.futures
@@ -22,7 +23,7 @@ import packet as pk
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.environ.get("PARAGON_REPO") or os.path.dirname(os.path.dirname(HERE))
-SLOTS = os.environ.get("PORT_SLOTS", r"C:\project\port-slots")
+SLOTS = os.path.join(os.path.dirname(REPO), "port-slot-")  # a slot's folders are this and t, h or nothing, then its name
 RECORDS = os.environ.get("PORT_RECORDS") or os.path.join(pk.CACHE, "port")
 # Opus at medium effort, Fable to compare: on ten functions (2026-11-12) it had the better outcome on three and Sonnet at
 # high effort on one, for a third more money; half of Sonnet's pairs disagreed and went to the stronger agent anyway.
@@ -32,11 +33,12 @@ USAGE_LIMIT = re.compile(r"hit your (?:5-hour |weekly |usage |daily )?limit|rate
 STOP = []  # why no more functions start: a usage limit, or the budget spent
 NOT_READ = re.compile(r"(did not|didn.t|could not|couldn.t|have not|haven.t) (read|check|trace|resolve|verify|confirm)|unverified|not (checked|verified|traced|resolved)", re.I)
 GATE_QUEUE = os.environ.get("GATE_QUEUE", r"C:\project\scratch-tools\gate_queue.txt")  # gate.sh's default too
-CHECK = "pwsh -NoProfile -File tools/build.ps1 check -p paragon-core --tests"  # the agents' one build command
+CHECK = "pwsh -NoProfile -File tools/build.ps1 check -p paragon-core --tests"  # the agents' type-check of the core crate
+CHECK_APP = "pwsh -NoProfile -File tools/build.ps1 check -p paragon --tests"  # and of the app, for a change outside it
 CODE = "python %s" % os.path.join(HERE, "packet.py").replace("\\", "/")  # any exe function's code, by address
 # What agents were refused in the first runs and had a use for: reading a callee's code out of the facts store (they
 # wrote Python against its JSON), and piping a command's output through tail, head or grep. Editing stays with Edit.
-TOOLS = ["Read", "Edit", "Write", "Grep", "Glob", "Bash(%s:*)" % CHECK, "Bash(%s:*)" % CODE,
+TOOLS = ["Read", "Edit", "Write", "Grep", "Glob", "Bash(%s:*)" % CHECK, "Bash(%s:*)" % CHECK_APP, "Bash(%s:*)" % CODE,
          "Bash(git diff:*)", "Bash(git status:*)", "Bash(git log:*)", "Bash(tail:*)", "Bash(head:*)", "Bash(grep:*)", "Bash(sed -n:*)"]
 SCHEMA = json.dumps({"type": "object", "additionalProperties": False, "required": ["verdict", "summary", "contract", "left", "needs"],
                      "properties": {"verdict": {"type": "string", "enum": ["same", "changed", "cannot"]},
@@ -54,9 +56,10 @@ path and line given. Open a reference whenever your answer depends on it. You ha
 code does by reading it before you touch it.
 
 The script takes you through stages, one message each: port, contract, tests, and pass if a test fails. Do only the
-stage you are given, then answer. To type-check use exactly `{check}`. Every command is run from the worktree's root,
-alone: no cd, no `&&`, no other build command, not cargo itself. You cannot run tests, the app or the game: the script
-runs the tests and tells you what fails. Do not commit.
+stage you are given, then answer. To type-check use exactly `{check}`, and `{check_app}` as well when you change a
+file outside crates/core (it is slower). Every command is run from the worktree's root, alone: no cd, no `&&`, no other
+build command, not cargo itself. You cannot run tests, the app or the game: the script runs the tests and tells you
+what fails. Do not commit.
 
 """
 STAGES = {
@@ -111,9 +114,18 @@ B: {ub}
 """
 
 
+ENVIRONMENT = re.compile(r"failed to run custom build command|linking with `[^`]+` failed")
+
+
 def cargo(*args, cwd, env):
-    """Cargo through the worktree's tools/build.ps1, which gives every build its priority, job limit and job object."""
-    return sh("pwsh", "-NoProfile", "-File", os.path.join("tools", "build.ps1"), *args, cwd=cwd, env=env)
+    """Cargo through the worktree's tools/build.ps1, which gives every build its priority, job limit and job object. A
+    build script or a link that fails is the machine's fault and no agent's: the run stops, with the build's own words
+    (two batches once spent every pass on one, and the linker's message was never kept)."""
+    rc, out = sh("pwsh", "-NoProfile", "-File", os.path.join("tools", "build.ps1"), *args, cwd=cwd, env=env)
+    if ENVIRONMENT.search(out) and not STOP:
+        STOP.append("the build fails by itself, not by the batch's code, in %s:\n%s" % (cwd, "\n".join(
+            l for l in out.splitlines() if re.search(r"^error|= note|rust-lld|panicked|LNK\d", l))[-2500:]))
+    return rc, out
 
 
 def sh(*cmd, cwd=None, env=None, timeout=3600):
@@ -135,9 +147,8 @@ def base():
 def slot(name, at=None):
     """The slot's worktree clean at a commit (the run's base, or where a stopped batch had got to), with its build folder
     and cargo home: (worktree, env)."""
-    wt, target, home = (os.path.join(SLOTS, p + name) for p in ("", "t", "h"))
+    wt, target, home = (SLOTS + p + name for p in ("", "t", "h"))
     if not os.path.isdir(wt):
-        os.makedirs(SLOTS, exist_ok=True)
         sh("git", "-C", REPO, "worktree", "add", "--detach", wt, base())
     if not os.path.isdir(home):  # the crates are the machine's own, by junction; only the lock file is the slot's
         os.makedirs(home)
@@ -202,10 +213,15 @@ def dirty(wt):
 
 
 def typechecks(wt, env):
-    """None when the core crate and its tests type-check, else the errors."""
-    rc, out = cargo("check", "-p", "paragon-core", "--tests", cwd=wt, env=env)
-    return None if rc == 0 else "cargo check -p paragon-core --tests fails:\n" + "\n".join(
-        l for l in out.splitlines() if re.search(r"^error|^\s+-->", l))[-3000:]
+    """None when what the worktree changes type-checks, tests included, else the errors: the core crate, and the app
+    too when a change is outside crates/core."""
+    changed = sh("git", "status", "--porcelain", cwd=wt)[1]
+    for package in ["paragon-core"] + (["paragon"] if re.search(r"crates/(?!core/)", changed) else []):
+        rc, out = cargo("check", "-p", package, "--tests", cwd=wt, env=env)
+        if rc:
+            return "cargo check -p %s --tests fails:\n" % package + "\n".join(
+                l for l in out.splitlines() if re.search(r"^error|^\s+-->", l))[-3000:]
+    return None
 
 
 def no_contract(a):
@@ -338,7 +354,7 @@ def settle(wt, env, results, model, log):
     names none), each agent fixing its own in its own session; twice, then what still fails marks those functions."""
     for attempt in range(3):
         why = batch_check(wt, env, log, [t for r in results.values() for t in test_names(r["answer"])])
-        if not why:
+        if not why or STOP:  # passed, or the run is stopping (a limit, a build that fails by itself): no agent is asked
             return
         done = [r for r in results.values() if r["commits"]]
         hit = [r for r in done if names(wt, r, why)] or done
@@ -391,7 +407,7 @@ def agent_batch(addrs, name, model, st):
         folder = os.path.join(RECORDS, addr)
         os.makedirs(folder, exist_ok=True)
         same = last if last and last["file"] and last["file"] == home_file(addr, wt) else None
-        intro = (NEXT if same else BRIEF.format(code=CODE, check=CHECK)) + pk.packet(addr, wt) + "\n"
+        intro = (NEXT if same else BRIEF.format(code=CODE, check=CHECK, check_app=CHECK_APP)) + pk.packet(addr, wt) + "\n"
         r = dict(stages(addr, wt, env, model, intro, folder, name, same and same["session"], same["total"] if same else 0.0),
                  address=addr, file=home_file(addr, wt))
         last = r
@@ -452,7 +468,7 @@ def compare(addrs, k, judge, st, until):
     agent reads both changes and both contracts against the function's code and says, also where neither changed code.
     A function whose commits changed after its comparison (the batch's check sent it back) is compared again.
     The comparing agent only reads: it runs in A's worktree with its own environment."""
-    wa, wb = os.path.join(SLOTS, "a%d" % k), os.path.join(SLOTS, "b%d" % k)
+    wa, wb = SLOTS + "a%d" % k, SLOTS + "b%d" % k
     env = dict(os.environ)
     while not STOP:
         last = until.is_set()
@@ -539,7 +555,7 @@ def run_batch(addrs, k, model, judge):
         os.makedirs(folder, exist_ok=True)
         x, y = ra.get(addr), rb.get(addr)
         # The brief always: the comparison's session has the function's code, but was never told how to type-check.
-        intro = BRIEF.format(code=CODE, check=CHECK) + JUDGE.format(
+        intro = BRIEF.format(code=CODE, check=CHECK, check_app=CHECK_APP) + JUDGE.format(
             a=diff_of(wa, x)[:40000] if x else "", b=diff_of(wb, y)[:40000] if y else "", why=w["why"],
             ua=(x["answer"]["left"] if x else "") or "nothing", ub=(y["answer"]["left"] if y else "") or "nothing")
         intro += ("" if w.get("session") else pk.packet(addr, wa)) + "\n"

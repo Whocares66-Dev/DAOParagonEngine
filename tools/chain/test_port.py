@@ -50,6 +50,11 @@ class Rules(unittest.TestCase):
         shown = packet.strip("007e6ac3: FMUL ST1\n007e6acd: FMUL float ptr [ESI + 0x46c]\n0081143f: FSUB ST0,ST1\n007e6ad3: FADDP")
         self.assertEqual([("not shown" in l) for l in shown.splitlines()], [True, False, False, False])
 
+    def test_a_failed_link_or_build_script_is_the_builds_own_fault_and_a_type_error_is_not(self):
+        self.assertTrue(port.ENVIRONMENT.search("error: linking with `rust-lld.exe` failed: exit code: 1"))
+        self.assertTrue(port.ENVIRONMENT.search("error: failed to run custom build command for `daolib-sys v0.1.0`"))
+        self.assertIsNone(port.ENVIRONMENT.search("error[E0308]: mismatched types\n  --> crates/core/src/x.rs:3:5"))
+
     def test_the_files_of_a_diff(self):
         self.assertEqual(port.files_of("diff --git a/crates/core/src/x.rs b/crates/core/src/x.rs\n+a\n"), ["crates/core/src/x.rs"])
 
