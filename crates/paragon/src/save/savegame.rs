@@ -981,7 +981,8 @@ pub fn world_from_save(
     // The destinations (field 0x4081, one `AddPlotDestination` per tag and GUID, 0x006F7F2D) as saved: a save holds the map as
     // `AddPlotDestination` built it (sorted by tag, each tag's GUIDs in the order pushed), so replaying it gives the same list.
     world.interface.plot_destinations = save.campaign.plot_destinations.clone();
-    // The conversation records (0x4084) replayed from the oldest, the empty ones skipped (0x006F803D).
+    // The conversation records (0x4084) replayed from the oldest, the empty ones skipped (0x006F803D; the records restored at
+    // 0x006F8045 on).
     world
         .journal
         .read_conversations_from_save(&save.campaign.journal_conversations);

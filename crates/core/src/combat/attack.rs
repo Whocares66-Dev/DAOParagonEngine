@@ -159,7 +159,8 @@ const LAUNCH_MIN_HORIZONTAL: f32 = 1e-6;
 /// aim is out of range, the projectile marked for removal). The two angles are |atan((v^2 + sqrt(disc)) / (g x))| and
 /// |atan((v^2 - sqrt(disc)) / (g x))|, the divide by 0 of a row of no mass left to the float unit (0x007E7E31), the smaller
 /// answered unless `wide` (+0x4B9), the larger then; the compare's unordered answer is the minus root's either way
-/// (0x007E7E9A; for `wide`, `TEST AH,0x5 / JNP` at 0x007E7EC1 takes the plus root only when the minus is strictly below it).
+/// (0x007E7E9A; for `wide`, 0x007E7EBE's `TEST AH,0x5 / JNP` at 0x007E7EC1 takes the plus root only when the minus is strictly
+/// below it).
 pub fn launch_angle(speed: f32, mass: f32, x: f32, y: f32, wide: bool) -> Option<f32> {
     if x <= LAUNCH_MIN_HORIZONTAL {
         return Some(0.0);
@@ -1918,6 +1919,9 @@ mod tests {
         flying
     }
 
+    /// Fixture: a caster's personal space (apr_base `PerSpace`).
+    const CASTER_SPACE: f32 = 0.4;
+
     #[test]
     fn an_arrow_is_blocked_by_a_wall_but_a_miss_stays() {
         let mut arrow = launched([0.0; 3], &ARROW, [10.0, 0.0, 0.0]);
@@ -1927,7 +1931,7 @@ mod tests {
             &ARROW,
             5.0 / 60.0,
             [10.0, 0.0, 0.0],
-            0.4 + ARROW_SWEEP_BEYOND_SPACE,
+            CASTER_SPACE + ARROW_SWEEP_BEYOND_SPACE,
             1,
             2,
             &mut || 0,
@@ -2021,16 +2025,26 @@ mod tests {
     /// starts it along +x (`Vector3::Normalized`'s (1, 0, 0) for a vertical dn, 0x007E773A).
     #[test]
     fn scatter_miss_aim_turns_its_offset_from_z_cross_the_aim() {
-        /// Fixture: a shot along +x, 10 m, and the rand() / 32767 that gives the full 1 m offset there.
+        /// Fixture: where the shot leaves from.
         const P: [f32; 3] = [0.0, 0.0, 0.0];
+        /// Fixture: an aim 10 m along +x, where the offset is full size.
         const A: [f32; 3] = [10.0, 0.0, 0.0];
+        /// Fixture: an aim 10 m straight above.
+        const ABOVE: [f32; 3] = [0.0, 0.0, 10.0];
+        /// Fixture: the rand() / 32767 that gives the full 1 m offset at 10 m.
         const FULL: f32 = 1.0;
-        let level = miss_destination(P, A, 0.0, FULL);
-        assert!(level[1] > 0.0 && level[2].abs() < 1e-3, "{level:?}");
-        let lifted = miss_destination(P, A, 90.0, FULL);
-        assert!(lifted[2] > 0.0 && lifted[1].abs() < 1e-2, "{lifted:?}");
-        let above = miss_destination(P, [0.0, 0.0, 10.0], 0.0, FULL);
-        assert!(above[0] > 0.0 && above[1].abs() < 1e-3, "{above:?}");
+        /// Fixture: rand() % 180 of no turn.
+        const NO_TURN: f32 = 0.0;
+        /// Fixture: rand() % 180 of a quarter turn.
+        const QUARTER_TURN: f32 = 90.0;
+        /// Fixture: how near 0 a component the turn leaves out comes, after the 1000 m stretch.
+        const NEAR_ZERO: f32 = 1e-2;
+        let level = miss_destination(P, A, NO_TURN, FULL);
+        assert!(level[1] > 0.0 && level[2].abs() < NEAR_ZERO, "{level:?}");
+        let lifted = miss_destination(P, A, QUARTER_TURN, FULL);
+        assert!(lifted[2] > 0.0 && lifted[1].abs() < NEAR_ZERO, "{lifted:?}");
+        let above = miss_destination(P, ABOVE, NO_TURN, FULL);
+        assert!(above[0] > 0.0 && above[1].abs() < NEAR_ZERO, "{above:?}");
     }
 
     #[test]
@@ -2148,9 +2162,19 @@ mod tests {
     fn compute_launch_angle_tests_the_horizontal_distance_first() {
         /// Fixture: a horizontal distance within the 1e-6 m the exe gives up under.
         const SLIVER: f32 = 5e-7;
+        /// Fixture: an arrow's InitialSpeed.
+        const SPEED: f32 = 30.0;
+        /// Fixture: an arrow's mass.
+        const MASS: f32 = 2.0;
+        /// Fixture: the aim's height above the arrow.
+        const RISE: f32 = 5.0;
+        /// Fixture: a row of no mass.
+        const NO_MASS: f32 = 0.0;
+        /// Fixture: a level aim 10 m off.
+        const ACROSS: f32 = 10.0;
         assert_eq!(launch_angle(30.0, 2.0, 0.0, 500.0, true), Some(0.0));
-        assert_eq!(launch_angle(30.0, 2.0, SLIVER, 5.0, false), Some(0.0));
-        assert!(launch_angle(30.0, 0.0, 10.0, 0.0, true).unwrap().is_nan());
+        assert_eq!(launch_angle(SPEED, MASS, SLIVER, RISE, false), Some(0.0));
+        assert!(launch_angle(SPEED, NO_MASS, ACROSS, 0.0, true).unwrap().is_nan());
         let angle = launch_angle(30.0, 2.0, 30.0, 0.0, false).unwrap();
         assert!((angle - 20.43).abs() < 0.05);
     }

@@ -338,8 +338,9 @@ fn plot_group_0x006ec420_starts_open_in_both_lists_and_unset() {
 /// one never does), so a group first filed after the load comes after every saved one.
 #[test]
 fn journal_read_from_save_0x006f7290_raises_the_group_id_to_the_highest_saved() {
-    /// Fixture: the priorities a save gave the two groups.
+    /// Fixture: the priority a save gave the first group.
     const SAVED_HIGH: u16 = 7;
+    /// Fixture: the priority a save gave the second group.
     const SAVED_LOW: u16 = 3;
     let mut w = paragon_core::World::default();
     w.journal.read_plot_group_from_save(GROUP, SAVED_HIGH, false, true);
@@ -358,9 +359,11 @@ fn journal_read_from_save_0x006f7290_raises_the_group_id_to_the_highest_saved() 
 /// a reply by `AddPlayerConversationLine` and any other line by `AddConversationLine` (0x006F80B7).
 #[test]
 fn journal_read_from_save_0x006f7290_replays_conversations_skipping_empty_ones() {
-    /// Fixture: a speaker's name strref and two line strrefs.
+    /// Fixture: a speaker's name strref.
     const SPEAKER: u32 = 100;
+    /// Fixture: a line's strref.
     const LINE: u32 = 200;
+    /// Fixture: a reply's strref.
     const REPLY: u32 = 300;
     let saved = vec![
         vec![[SPEAKER, LINE, 0], [0, REPLY, 1]],
