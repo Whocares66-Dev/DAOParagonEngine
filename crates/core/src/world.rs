@@ -985,6 +985,15 @@ pub struct World {
     /// Attackers whose deathblow ended (`Commands::DeathblowEnd` 0x00747360), waiting for their safe place
     /// (`Functions::deathblow_safe_places`).
     pub deathblow_ends: Vec<u32>,
+    /// Attackers whose manual placement ended with their deathblow (`CCCreature::EndManualPlacement` 0x006BA870, slot +0x178): each
+    /// is snapped to the ground before its safe place is looked for (`Functions::deathblow_safe_places`).
+    pub deathblow_snaps: Vec<u32>,
+    /// Each creature's sync-align (creature +0x744, `SyncAlign`, made by the constructor 0x006B9ED0): the partner it is bound to and
+    /// its record. A creature with none has none bound ([`World::sync_align`]).
+    pub sync_aligns: std::collections::BTreeMap<u32, crate::animation::sync_align::SyncAlign>,
+    /// What a sync-align's rate asked of the creature's animation base and root motion, for the host to carry out
+    /// ([`crate::animation::sync_align::SyncRequest`]).
+    pub sync_requests: Vec<crate::animation::sync_align::SyncRequest>,
     /// Creatures whose CREATURE_SPAWN_DEAD the engine reads next (`Functions::spawn_dead`): one placed (after its instance is
     /// read); the host runs them before the next dispatch, so before a placed creature's SPAWN. A creature a conversation or
     /// staged scene lets go has it read in its release (`Functions::release_look_at`).
@@ -1182,6 +1191,9 @@ impl Default for World {
             command_ends: Vec::new(),
             root_motion_resets: Vec::new(),
             deathblow_ends: Vec::new(),
+            deathblow_snaps: Vec::new(),
+            sync_aligns: std::collections::BTreeMap::new(),
+            sync_requests: Vec::new(),
             spawn_dead_pending: Vec::new(),
             unstuck: Vec::new(),
             release_shown: Vec::new(),

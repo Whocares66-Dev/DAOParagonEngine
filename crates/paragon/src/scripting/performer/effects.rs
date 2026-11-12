@@ -93,7 +93,7 @@ pub(in crate::scripting) fn start_motion(
 /// the clip and what its `TransitionTo`s lead on to up to the first loop (core's `animation_step_length`), the
 /// placement's end time (`ApplyAnimationPlacement` 0x007A3370) and the step's duration. `lengths` are the chain's clip lengths
 /// (`paragon_core::performing::death_chain_lengths`).
-fn clip_step_seconds(
+pub(in crate::scripting) fn clip_step_seconds(
     install: &daolib_sys::Index,
     data: &InstallData,
     tree: &crate::world::level::ClipTree,
@@ -439,6 +439,12 @@ pub(in crate::scripting) fn effect_poses(
                     // a gob track (field 4008, 0x00A38F20): the knockdown's fall has one, so the victim is pushed
                     // (a Glyph of Repulsion's 3 m, the clip's 2.65 m more) through the movement controller, as a creature
                     // is moved, where a wall stops it (#402; #298's "no knockdown clip has one" missed the entry clip).
+                    // Shown as sub-action 51 shows it: a sync effect binds its holder to its partner (0x007AB181-0x007AB186), and the
+                    // placement's record side (0x007A6DA0) is made.
+                    paragon_core::sync::sync_effect_shown(&mut world.0, &data, object.0, kind);
+                    if !repeat {
+                        paragon_core::sync::sync_effect_record(&mut world.0, &data, object.0, kind);
+                    }
                     let placed = if repeat {
                         None
                     } else {

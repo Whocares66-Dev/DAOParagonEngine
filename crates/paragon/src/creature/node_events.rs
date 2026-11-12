@@ -51,6 +51,16 @@ pub struct DeathblowDamage {
     pub text: String,
 }
 
+/// A clip's attach-point event (events.gda 34, the victim's end of a pair, and 37, the attacker's: `CCCreature::OnAttachPointEvent`
+/// 0x0069E5B0, reached from `OnAnimationEvent` 0x006C0BF0's jump table) reached on `entity`, its text the rate the sync-align walks
+/// the root at.
+#[derive(Message, Clone, Debug)]
+pub struct AttachPoint {
+    pub entity: Entity,
+    pub kind: i32,
+    pub text: String,
+}
+
 /// A clip's event 28 reached on `entity`.
 #[derive(Message, Clone, Debug)]
 pub struct Decapitate {
@@ -72,6 +82,7 @@ impl Plugin for NodeEventsPlugin {
             .add_message::<VfxInstant>()
             .add_message::<DeathblowDamage>()
             .add_message::<Decapitate>()
+            .add_message::<AttachPoint>()
             .add_message::<GameSpeed>()
             // `CCObject::DispatchAnimationEvents` (0x0069A600) is the client pass's (slot 0x160, before `UpdateMovement`), which
             // `GameModeController::Update` (0x00641F90) runs before `World_Update`: the events the animation raised since the
@@ -84,6 +95,7 @@ impl Plugin for NodeEventsPlugin {
                     deathblow_damages,
                     decapitates,
                     game_speeds,
+                    attach_points,
                 )
                     .before(crate::creature::update_gate::UpdateGateSet)
                     .before(crate::scripting::run_scripts)
@@ -118,6 +130,19 @@ pub fn add_events(events: &[ClipEvent], clip: &mut AnimationClip) {
         clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
             commands.write_message(DeathblowDamage {
                 entity,
+                text: text.clone(),
+            });
+        });
+    }
+    for e in events.iter().filter(|e| {
+        e.id == paragon_core::animation::sync_align::ATTACKER_ATTACH_EVENT as u32
+            || e.id == paragon_core::animation::sync_align::VICTIM_ATTACH_EVENT as u32
+    }) {
+        let (kind, text) = (e.id as i32, e.text.clone());
+        clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
+            commands.write_message(AttachPoint {
+                entity,
+                kind,
                 text: text.clone(),
             });
         });
@@ -297,6 +322,24 @@ fn decapitates(
             &names,
             &mut visibility,
         );
+    }
+}
+
+/// Each attach-point event handed to its creature's sync-align (`OnAttachPointEvent` 0x0069E5B0,
+/// `World::sync_on_attach_point_event`): a creature bound to a partner takes the event's rate, its record attached for a rate above 0.
+fn attach_points(
+    mut events: MessageReader<AttachPoint>,
+    world: Option<ResMut<crate::scripting::ScriptWorld>>,
+    objects: Query<&crate::scripting::ScriptObject>,
+) {
+    let Some(mut world) = world else {
+        events.clear();
+        return;
+    };
+    for event in events.read() {
+        if let Ok(object) = objects.get(event.entity) {
+            paragon_core::animation::sync_align::on_attach_point_event(&mut world.0, object.0, event.kind, &event.text);
+        }
     }
 }
 

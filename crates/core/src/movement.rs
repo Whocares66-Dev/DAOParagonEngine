@@ -414,14 +414,16 @@ pub fn plain_placed(
     data: Option<&dyn crate::world::game::Data>,
     creature: u32,
 ) -> bool {
-    if !world.creature_dead(creature) {
-        return false;
-    }
+    // `ApplyRootMotion` (0x006A3150) tests +0x420 alone (CMP byte ptr [ESI + 0x420], 0 at 0x006A3492, the JNZ at 0x006A349D to the
+    // plain `SetPosition`): a creature that is not dead too, a deathblow's attacker (`DeathblowStart` sets it, 0x007463D9) among them.
     if world
         .get(creature)
         .is_some_and(|o| o.state.get(MANUAL_PLACEMENT).is_some_and(|v| *v != 0))
     {
         return true;
+    }
+    if !world.creature_dead(creature) {
+        return false;
     }
     let mut f = crate::vm::functions::Functions::new(world);
     f.data = data;

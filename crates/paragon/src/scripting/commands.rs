@@ -1916,6 +1916,10 @@ pub(crate) fn carry_out(
                 // there is no rate to stop.
                 with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
                     f.remove_sync_effects(object.0);
+                    // Then the creature lets go of its pair: `SyncAlign::SetRate(0)` (0x007A3F5B, 0x007A42C0) and `StopPartnerRate`
+                    // (0x007A3F62, 0x007A42C7), on the safe spot found (JumpToLocation's 0x007A42A4).
+                    paragon_core::animation::sync_align::set_rate(f.world, object.0, 0.0); // CALL 0x007C1690 at 0x007A42C0, 0x007A3F5B
+                    paragon_core::animation::sync_align::stop_partner_rate(f.world, object.0); // CALL 0x007C1EA0 at 0x007A42C7, 0x007A3F62
                 });
                 // A location in another area (the creature's current area differing, 0x007A42F3): the creature is added to it through
                 // slot 0xF8 (`SetLocation`, which carries the areas of effect it holds there), the orientation stored as it is

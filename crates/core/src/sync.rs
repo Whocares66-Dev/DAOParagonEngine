@@ -104,6 +104,17 @@ pub struct Placement {
     pub percentage: f32,
 }
 
+/// The effect's engine ints, floats and vector the record (`SyncEffectPlacement` 0x007A6DA0) reads: `GetInteger(1)` (0x007A6E38 and 0x007A6E58,
+/// how to face), `GetFloat(2)` (0x007A6E2B, the knockback distance) and `GetVector(2)` (0x007A6E6B, the point).
+const RECORD_INT_FACING: usize = 1;
+/// `GetFloat(2)` at 0x007A6E2B.
+const RECORD_FLOAT_DISTANCE: usize = 2;
+/// `GetVector(2)` at 0x007A6E6B.
+const RECORD_VECTOR_POINT: usize = 2;
+/// The values of the effect's int 1 that ask to face float 0 (`CMP EAX, 0x1` at 0x007A6E3D) and the point (`CMP EAX, 0x2` at 0x007A6E5D).
+const FACE_FLOAT0: i32 = 1;
+/// `CMP EAX, 0x2` at 0x007A6E5D.
+const FACE_POINT: i32 = 2;
 /// The record's share when no sync row gives one (0x007A5A30, 0x00AFF3E8).
 const DEFAULT_PERCENTAGE: f32 = 0.25;
 /// The epsilon 0x007A5A30 compares the effect's float 2 with.
@@ -135,51 +146,102 @@ pub fn end_ms(percentage: f32, clip_ms: i32) -> i32 {
     ((percentage * clip_ms as f32) as i32).max(101)
 }
 
-/// The placement of an effect's holder as it begins to show the effect's one-shot clip ([`Placement`]); none where the
-/// effect has `EFFECT_INTEGER_DONT_INTERPOLATE` (its int 3) or nothing is placed. Each of a pair holds its own effect
-/// and is placed by its own int 3 and role; the shipped grab and overwhelm scripts happen to set int 3 on the attacker's
-/// effect only (monster_singletarget.nss, monster_talent_overwhelm.nss). The record (`0x007A6DA0`, from the effect's own +0x54 array): the partner ([`partner`]), whether the
-/// holder made the effect, table 101 and the effect's ability as its row, the effect's float 2
-/// (`EFFECT_FLOAT_KNOCKBACK_DISTANCE`), int 1 (1: face float 0; 2: vector 2 is the point), float 0 and vector 2.
-/// Then `0x007A5A30`:
-/// - With a partner other than the holder (int 1 not 2): where the ability has a sync row (`0x005CA7B0`: `Percentage`,
-///   `AngleATK`, `AngleTarg`, `Distance`), the holder is put at the partner's place plus Distance along the partner's
-///   orientation turned by −AngleTarg (the holder made the effect, the attacker) or AngleATK (the other, the victim),
-///   and faces the partner's orientation reversed plus AngleATK (the attacker) or AngleTarg (the victim), over
-///   Percentage of the clip; with no row it only turns to face the
-///   partner (a knockdown's victim turns to its knocker). A float 2 below 0 then puts it |float 2| from the partner on
-///   the line between them (the revenant's pull, −0.5).
-/// - Int 1 of 1 faces it to float 0; of 2 faces it to vector 2, or away from it and |float 2| from it with float 2
-///   below 0.
-/// - A float 2 above 0 then moves it that far back along its facing (a knockback, away from its knocker).
-///
-/// The angles are degrees, measured from the partner's facing (FromYawPitchRoll 0x004EE200 multiplies by 0.0174533;
-/// DAOLib dev/ANIMATION.md's pseudo-code, which this follows). [I: the yaw's sign, a yaw of +a taken to turn a facing by
-/// +a and (0, 1, 0) (0x00C30260) to the facing's orientation; and that the scripts' DONT_INTERPOLATE on the attacker's
-/// effect is the int 3 the engine reads there; slot 29's callers.]
-pub fn placement(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Option<Placement> {
-    if e.engine.ints.get(DONT_INTERPOLATE).copied().unwrap_or(0) != 0 {
-        return None;
+/// The request `ComputeClipPlacement` (0x007A5A30) is handed: the record of a clip's placement, which three callers fill. A sync
+/// effect's (`SyncEffectPlacement` 0x007A6DA0, [`placement`]), an interaction's (`PlayClipWithPlacement` 0x007A6C10, zeroed but for
+/// its partner, its role, its table and its row: [`clip_placement`]) and a deathblow's (`DeathblowParams`, the constructor
+/// 0x00742D60 zeroing all of it; its fields set by `Commands::DeathblowStart` 0x00745E10: [`deathblow_request`]). The offsets are
+/// the exe's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClipRequest {
+    /// +0: the partner's object id (-1, [`OBJECT_INVALID`], for none).
+    pub partner: u32,
+    /// +4: the actor is the initiator of the pair (the attacker, the holder that made the effect).
+    pub initiator: bool,
+    /// +8: the sync placement table (0 for none: its row then holds no `Percentage`, `GdaTables::GetSyncPlacement` 0x005CA7B0).
+    pub table: i32,
+    /// +0xC: its row.
+    pub row: i32,
+    /// +0x14: the effect's float 2 (`EFFECT_FLOAT_KNOCKBACK_DISTANCE`); below 0 pulls the actor to that distance from the partner,
+    /// above 0 moves it that far back along its facing.
+    pub float2: f32,
+    /// +0x18: the facing, in degrees, [`Self::face_float0`] asks for.
+    pub float0: f32,
+    /// +0x20: the point [`Self::face_point`] asks for.
+    pub point: [f32; 3],
+    /// +0x30: face float 0 (the effect's int 1 is 1).
+    pub face_float0: bool,
+    /// +0x31: face the point, and skip the partner's row (the effect's int 1 is 2).
+    pub face_point: bool,
+    /// +0x38: the share of the clip's length the lerp takes; 0 or less is [`DEFAULT_PERCENTAGE`]. The ground-height byte (+0x10)
+    /// is zero in all three callers' records, so no ground height is asked.
+    pub percentage: f32,
+}
+
+impl ClipRequest {
+    /// A request with everything but the partner, the role, the table and the row zero, as `PlayClipWithPlacement`'s (0x007A6C10) and
+    /// `DeathblowParams`' (0x00742D60) are.
+    pub fn new(partner: u32, initiator: bool, table: i32, row: i32) -> Self {
+        Self {
+            partner,
+            initiator,
+            table,
+            row,
+            float2: 0.0,
+            float0: 0.0,
+            point: [0.0; 3],
+            face_float0: false,
+            face_point: false,
+            percentage: 0.0,
+        }
     }
-    let me = world.get(holder)?;
-    let float2 = e.engine.floats.get(2).copied().unwrap_or(0.0);
-    let float0 = e.engine.floats.first().copied().unwrap_or(0.0);
-    let int1 = e.engine.ints.get(1).copied().unwrap_or(0);
-    let vector2 = e.engine.vectors.get(2).copied().unwrap_or([0.0; 3]);
-    let (mut position, mut facing, mut percentage) = (me.position, me.facing(), DEFAULT_PERCENTAGE);
+}
+
+/// `CSSubActionHandler::ComputeClipPlacement` (0x007A5A30): where the actor is put and which way it is turned as it plays a
+/// clip, by `req` (the rule is the pseudo-code of DAOLib dev/ANIMATION.md, "The placement", read again here against the
+/// disassembly), `None` where it is neither (the exe's two flags, bytes 0 and 1 of its output, both clear).
+/// - With a partner other than the actor (`GetObjectById` 0x005D5BE0, any object; the actor's own id compared, 0x007A5AC3, and the +0x31 byte, 0x007A5ACB) and
+///   no point to face (+0x31): where the table has a row (`GetSyncPlacement`: `Percentage` above 0) the actor goes to the partner's
+///   place plus `Distance` along the partner's orientation turned by -`AngleTarg` (the initiator) or `AngleATK`, and faces the
+///   partner's orientation reversed plus `AngleATK` (the initiator) or `AngleTarg`, over the row's `Percentage` (`GetSyncPlacement` is called at 0x007A5B1C);
+///   else it only turns to the partner. A float 2 below -1e-6 then puts it |float 2| from the partner on the line between them.
+/// - Facing float 0 (+0x30), or the point (+0x31: or away from it and |float 2| from it with a float 2 below -1e-6).
+/// - A float 2 above 1e-6 moves it that far back along its facing.
+///
+/// The partner's orientation vector (0, 1, 0) at rest is `Vector3::UnitY` (0x00C30260). The angles are in degrees
+/// (`FromYawPitchRoll` 0x004EE200).
+/// A yaw of +a turns a facing by +a: `FromYawPitchRoll` (0x004EE200) is `FromAxisAngle` (0x004CBC40, cos and sin of half the angle) about
+/// +z of the angle in degrees, and `RotateVector` (0x004CB6D0) of such a quaternion takes (x, y) to (x cos a - y sin a, x sin a + y cos a).
+pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &ClipRequest) -> Option<Placement> {
+    let me = world.get(actor)?;
+    let float2 = req.float2;
+    let (mut position, mut facing, mut percentage) = (
+        me.position,
+        me.facing(),
+        if req.percentage <= 0.0 {
+            DEFAULT_PERCENTAGE
+        } else {
+            req.percentage
+        },
+    );
     let (mut turned, mut moved) = (false, false);
-    let other = partner(holder, e);
-    if other != holder
-        && int1 != 2
-        && let Some(p) = world.get(other)
+    if let Some(p) = world.get(req.partner)
+        && p.id != actor
+        && !req.face_point
     {
-        let float = |column: &str| data.m2da_float(TABLE_SYNC_ABILITIES, column, e.ability, "");
-        let row = float("Percentage")
-            .filter(|&x| x > 0.0)
-            .and_then(|pct| Some((pct, float("AngleATK")?, float("AngleTarg")?, float("Distance")?)));
+        let float = |column: &str| data.m2da_float(req.table, column, req.row, "");
+        // `GetSyncPlacement` (0x005CA7B0) writes the share only where it answers true, and reads the three other columns into
+        // zeroes (the locals are set 0.0 before the call).
+        let row = float("Percentage").filter(|&x| x > 0.0).map(|pct| {
+            (
+                pct,
+                float("AngleATK").unwrap_or(0.0),
+                float("AngleTarg").unwrap_or(0.0),
+                float("Distance").unwrap_or(0.0),
+            )
+        });
         if let Some((pct, atk, targ, distance)) = row {
             percentage = pct;
-            let (turn, then) = if e.creator == holder { (-targ, atk) } else { (atk, targ) };
+            let (turn, then) = if req.initiator { (-targ, atk) } else { (atk, targ) };
             let along = (p.facing() + turn).to_radians();
             position = [
                 p.position[0] - along.sin() * distance,
@@ -199,15 +261,15 @@ pub fn placement(world: &World, data: &dyn Data, holder: u32, e: &EffectData) ->
             moved = true;
         }
     }
-    if int1 == 1 {
-        facing = float0;
+    if req.face_float0 {
+        facing = req.float0;
         turned = true;
-    } else if int1 == 2 {
+    } else if req.face_point {
         if float2 >= -EPSILON {
-            facing = to_angle(sub(vector2, position));
+            facing = to_angle(sub(req.point, position));
         } else {
-            facing = to_angle(sub(position, vector2));
-            position = along_from(vector2, position, float2);
+            facing = to_angle(sub(position, req.point));
+            position = along_from(req.point, position, float2);
             moved = true;
         }
         turned = true;
@@ -228,13 +290,35 @@ pub fn placement(world: &World, data: &dyn Data, holder: u32, e: &EffectData) ->
     })
 }
 
+/// The placement of an effect's holder as it begins to show the effect's one-shot clip ([`Placement`]); none where the
+/// effect has `EFFECT_INTEGER_DONT_INTERPOLATE` (its int 3) or nothing is placed. Each of a pair holds its own effect
+/// and is placed by its own int 3 and role; the shipped grab and overwhelm scripts happen to set int 3 on the attacker's
+/// effect only (monster_singletarget.nss, monster_talent_overwhelm.nss). The record (`SyncEffectPlacement` 0x007A6DA0, from the
+/// effect's own +0x54 array): the partner ([`partner`]), whether the holder made the effect, table 101 and the effect's ability as its
+/// row, the effect's float 2 (`EFFECT_FLOAT_KNOCKBACK_DISTANCE`), int 1 (1: face float 0; 2: vector 2 is the point), float 0 and
+/// vector 2 and a share of 0, then [`compute_clip_placement`].
+///
+/// [I: that the scripts' DONT_INTERPOLATE on the attacker's effect is the int 3 the engine reads there; slot 29's callers.]
+pub fn placement(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Option<Placement> {
+    if e.engine.ints.get(DONT_INTERPOLATE).copied().unwrap_or(0) != 0 {
+        return None;
+    }
+    let int1 = e.engine.ints.get(RECORD_INT_FACING).copied().unwrap_or(0);
+    let request = ClipRequest {
+        float2: e.engine.floats.get(RECORD_FLOAT_DISTANCE).copied().unwrap_or(0.0),
+        float0: e.engine.floats.first().copied().unwrap_or(0.0),
+        point: e.engine.vectors.get(RECORD_VECTOR_POINT).copied().unwrap_or([0.0; 3]),
+        face_float0: int1 == FACE_FLOAT0,
+        face_point: int1 == FACE_POINT,
+        ..ClipRequest::new(partner(holder, e), e.creator == holder, TABLE_SYNC_ABILITIES, e.ability)
+    };
+    compute_clip_placement(world, data, holder, &request)
+}
+
 /// The placement `ComputeClipPlacement` (0x007A5A30) gives an interaction's clip (sub-action 53, `InteractWithObject` 0x007A6EA0
 /// through `PlayClipWithPlacement` 0x007A6C10; its record is the one `DeathblowParams` zeroes, so no float 2, no point and no
-/// ground height): with a partner other than the actor, the sync row `row` of `table` (123 or 124, `GetSyncPlacement`
-/// 0x005CA7B0: `Percentage` above 0, `AngleATK`, `AngleTarg`, `Distance`) puts the actor at the partner's place plus Distance
-/// along the partner's orientation turned by -AngleTarg (the initiator, the record's byte +4) or AngleATK, facing the partner's
-/// orientation reversed plus AngleATK (the initiator) or AngleTarg, over Percentage of the clip; with no row it only turns to
-/// face the partner, over the record's 0.25. None where the actor is its own partner or the partner is gone.
+/// ground height): the sync row `row` of `table` (123 or 124) by [`compute_clip_placement`], the initiator being the record's byte
+/// +4. None where the actor is its own partner or the partner is gone, as the exe's two flags stay clear (0x007A5AC3).
 pub fn clip_placement(
     world: &World,
     data: &dyn Data,
@@ -244,38 +328,128 @@ pub fn clip_placement(
     table: i32,
     row: i32,
 ) -> Option<Placement> {
-    if actor == partner {
-        return None;
+    compute_clip_placement(world, data, actor, &ClipRequest::new(partner, initiator, table, row))
+}
+
+/// What `CSSubActionHandler::ExecuteEffect` (0x007AAC10) does as it shows the holder's top effect of `kind` (0x007AB171 `effect_shown`,
+/// then): for a sync effect ([`is_sync`], the `IsSync` flag the sub-action keeps in a local, tested at 0x007AB176) the holder is
+/// bound to the effect's partner (`SyncPartner` 0x0079F510, stored at creature +0x744: 0x007AB181-0x007AB186), so the pair's clips
+/// can align it ([`crate::animation::sync_align`]).
+pub fn sync_effect_shown(world: &mut World, data: &dyn Data, holder: u32, kind: i32) {
+    let Some(e) = world
+        .get(holder)
+        .and_then(|o| o.effects.iter().find(|e| e.kind == kind && !e.invalid))
+        .cloned()
+    else {
+        return;
+    };
+    if is_sync(data, &e) {
+        world.sync_bind(holder, partner(holder, &e));
     }
-    let (me, p) = (world.get(actor)?, world.get(partner)?);
-    let float = |column: &str| data.m2da_float(table, column, row, "");
-    let found = float("Percentage")
-        .filter(|&x| x > 0.0)
-        .and_then(|pct| Some((pct, float("AngleATK")?, float("AngleTarg")?, float("Distance")?)));
-    Some(match found {
-        Some((percentage, atk, targ, distance)) => {
-            let (turn, then) = if initiator { (-targ, atk) } else { (atk, targ) };
-            let along = (p.facing() + turn).to_radians();
-            let [x, y, _] = p.orientation;
-            // The partner's height is kept for the spot (0x007A5A30's position keeps its own z).
-            let [px, py, pz] = p.position;
-            Placement {
-                position: Some([px - along.sin() * distance, py + along.cos() * distance, pz]),
-                facing: Some(crate::commands::facing_from(x.atan2(-y).to_degrees() + then)),
-                percentage,
-            }
+}
+
+/// The record side of `SyncEffectPlacement` (0x007A6DA0, before `ComputeClipPlacement`), for the holder's effect of `kind` as the
+/// sub-action places it (its int 3 clear, [`placement`]'s gate): where the holder made the effect (`IsHolderCreator`) its record's
+/// dwarf offset is set back to 1.0 where it has one (0x007A6E12) and `SetDwarfOffsetFromTable` is asked of table 0x65, the effect's
+/// ability row and the partner's id (0x007A6E1F): the offset is set where the partner's appearance row is
+/// [`crate::combat::deathblow::DWARF_APPEARANCE`] and the row has a `DwarfOffset` above 1e-6.
+pub fn sync_effect_record(world: &mut World, data: &dyn Data, holder: u32, kind: i32) {
+    let Some(e) = world
+        .get(holder)
+        .and_then(|o| o.effects.iter().find(|e| e.kind == kind && !e.invalid))
+        .cloned()
+    else {
+        return;
+    };
+    if e.engine.ints.get(DONT_INTERPOLATE).copied().unwrap_or(0) != 0 || e.creator != holder {
+        return;
+    }
+    if let Some(r) = world.sync_aligns.get_mut(&holder).and_then(|s| s.record_mut_if_made()) {
+        r.dwarf_offset = 1.0;
+    }
+    let other = partner(holder, &e);
+    let kind_three = world
+        .get(other)
+        .is_some_and(|o| o.appearance == crate::combat::deathblow::DWARF_APPEARANCE);
+    let value = data
+        .m2da_float(
+            TABLE_SYNC_ABILITIES,
+            crate::combat::deathblow::COLUMN_DWARF_OFFSET,
+            e.ability,
+            "",
+        )
+        .unwrap_or(0.0);
+    world
+        .sync_align_mut(holder)
+        .set_dwarf_offset_from_table(kind_three, value);
+}
+
+/// A sync death shown by sub-action 51 (a deathblow's, `PlayEffectOneShotPlaced` 0x007A7290 at 0x007AB1C7): the holder bound to its
+/// partner ([`sync_effect_shown`]) and the record side of its placement ([`sync_effect_record`]).
+pub fn sync_death_shown(world: &mut World, data: &dyn Data, holder: u32) {
+    sync_effect_shown(world, data, holder, TYPE_DEATH);
+    sync_effect_record(world, data, holder, TYPE_DEATH);
+}
+
+/// The share of a deathblow's cast the attacker's slide takes: the float at 0x00ADEEA8 (0.15), which `DeathblowStart` stores at
+/// the request's +0x38 (0x0074639D) where the blow has no large creature's spot.
+pub const DEATHBLOW_SLIDE_SHARE: f32 = 0.15;
+/// The distance past both personal spaces a deathblow's attacker stands from its target: the double at 0x00AFEBC0 (1.2), which
+/// `DeathblowStart` adds to `PersonalSpaces` and negates into the request's float 2 (0x0074638F-0x00746398).
+pub const DEATHBLOW_STAND_OFF: f32 = 1.2;
+/// The first of the large creatures' sync tables (118 to 122, "Sync Large Creatures 1 to 5"): `DeathblowStart` makes a placement `p`
+/// the table `p + 0x75` (0x00746375).
+pub const TABLE_LARGE_CREATURES_BASE: i32 = 0x75;
+/// The table `DeathblowStart` reads the dwarf offset from when the request names none (0x007463AB).
+pub const TABLE_DEATHBLOW_DEFAULT: i32 = 0x76;
+
+/// `DeathblowParams` as `Commands::DeathblowStart` (0x00745E10) fills them (0x00746325-0x0074639D): the target as the partner, the
+/// attacker byte (+4) set; with a placement above 0 and a target that has an appearance, the table `placement + 0x75` and the
+/// target's apr_base id as its row (`appearance`, the creature's `+0x7B0` row id, +0x58); with none, the float 2 the negated sum of
+/// the two personal spaces (`PersonalSpaces` 0x00695320, `spaces`) and [`DEATHBLOW_STAND_OFF`], and the share
+/// [`DEATHBLOW_SLIDE_SHARE`].
+pub fn deathblow_request(target: u32, placement: i32, appearance: Option<i32>, spaces: f32) -> ClipRequest {
+    let mut request = ClipRequest::new(target, true, 0, 0);
+    if placement > 0 {
+        if let Some(row) = appearance {
+            request.table = placement + TABLE_LARGE_CREATURES_BASE;
+            request.row = row;
         }
-        None => Placement {
-            position: None,
-            facing: Some(to_angle(sub(p.position, me.position))),
-            percentage: DEFAULT_PERCENTAGE,
-        },
-    })
+    } else {
+        request.float2 = -(spaces + DEATHBLOW_STAND_OFF);
+        request.percentage = DEATHBLOW_SLIDE_SHARE;
+    }
+    request
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Fixture: how far along +x the target stands in the stand-off test.
+    const TARGET_X: f32 = 4.0;
+    /// Fixture: the two personal spaces' sum.
+    const SPACES: f32 = 1.0;
+    /// Fixture: how far in front of the target the table's spot is, and where a point lies.
+    const SPOT: f32 = 2.0;
+    /// Fixture: the share of the clip the table's row gives.
+    const ROW_SHARE: f32 = 0.5;
+    /// Fixture: where the attacker stands, on both axes, away from its target.
+    const FAR: f32 = 5.0;
+    /// Fixture: a point to face, along +x.
+    const POINT_X: f32 = 3.0;
+    /// Fixture: half a quarter turn, in quarter turns (a facing of 45 degrees).
+    const EIGHTH: f32 = 0.5;
+    /// Fixture: how close two floats of a test must be to be the same.
+    const TOLERANCE: f32 = 1e-5;
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() <= TOLERANCE
+    }
+
+    /// An angle in degrees, in quarter turns.
+    fn degrees(quarter_turns: f32) -> f32 {
+        (std::f32::consts::FRAC_PI_2 * quarter_turns).to_degrees()
+    }
     use crate::world::ObjectType;
 
     /// effects.gda (m2da 136).
@@ -480,5 +654,133 @@ mod tests {
         // Its own partner, or one that is gone: nothing.
         assert_eq!(clip_placement(&w, &Table123, hero, hero, true, 123, 7), None);
         assert_eq!(clip_placement(&w, &Table123, hero, 0x7ffe_0001, true, 123, 7), None);
+    }
+
+    /// A deathblow's record (`DeathblowParams`, filled by `DeathblowStart` 0x0074632F-0x0074639D): no table, so the attacker only turns to its
+    /// target, and the float 2 (the negated personal spaces and 1.2) pulls it to that distance from the target on the line between them,
+    /// over 0.15 of the clip.
+    #[test]
+    fn a_deathblows_attacker_stands_off_its_target_on_the_line_between_them() {
+        let mut w = World::default();
+        let attacker = creature(&mut w, [0.0; 3], 0.0);
+        let target = creature(&mut w, [TARGET_X, 0.0, 0.0], 0.0);
+        let spaces = SPACES;
+        let request = deathblow_request(target, 0, Some(1), spaces);
+        assert_eq!(request.float2, -(spaces + DEATHBLOW_STAND_OFF));
+        assert_eq!(request.percentage, DEATHBLOW_SLIDE_SHARE);
+        assert!(request.initiator && request.table == 0);
+        let p = compute_clip_placement(&w, &Rows, attacker, &request).unwrap();
+        let at = p.position.unwrap();
+        assert!(
+            near(at[0], TARGET_X - (spaces + DEATHBLOW_STAND_OFF)) && near(at[1], 0.0),
+            "{at:?}"
+        );
+        assert!(near(p.facing.unwrap(), -degrees(1.0)), "faces +x: {:?}", p.facing);
+        assert_eq!(p.percentage, DEATHBLOW_SLIDE_SHARE);
+    }
+
+    /// With a large creature's spot (a placement `p` above 0 and a target with an appearance) the record names table `p + 0x75` and the
+    /// target's appearance row, and no float 2 or share: the spot is the table row's, over its `Percentage`.
+    #[test]
+    fn a_placed_deathblow_takes_the_large_creatures_spot_from_its_table() {
+        const PLACEMENT: i32 = 1;
+        const ROW: i32 = 1;
+        struct Large;
+        impl Data for Large {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+                // The table the placement names, at the target's row: the spot `SPOT` in front of the target, no turn.
+                if table != TABLE_LARGE_CREATURES_BASE + PLACEMENT || row != ROW {
+                    return None;
+                }
+                Some(match column {
+                    "Percentage" => ROW_SHARE,
+                    "Distance" => SPOT,
+                    _ => 0.0,
+                })
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let mut w = World::default();
+        let attacker = creature(&mut w, [FAR, FAR, 0.0], 0.0);
+        let target = creature(&mut w, [0.0; 3], 0.0);
+        let request = deathblow_request(target, PLACEMENT, Some(ROW), SPACES);
+        assert_eq!(
+            (request.table, request.row, request.float2),
+            (TABLE_LARGE_CREATURES_BASE + PLACEMENT, ROW, 0.0)
+        );
+        let p = compute_clip_placement(&w, &Large, attacker, &request).unwrap();
+        let at = p.position.unwrap();
+        assert!(near(at[0], 0.0) && near(at[1], SPOT), "{at:?}");
+        assert_eq!(p.percentage, ROW_SHARE);
+        // A target with no appearance leaves the table and the row zero (0x00746371-0x00746373).
+        assert_eq!(deathblow_request(target, PLACEMENT, None, SPACES).table, 0);
+    }
+
+    /// The record's facing request (+0x30) turns the actor to float 0; its point (+0x31) skips the partner and turns it to the point, or
+    /// away and to |float 2| from it with a float 2 below 0.
+    #[test]
+    fn a_record_can_face_a_degree_or_a_point() {
+        let mut w = World::default();
+        let actor = creature(&mut w, [0.0; 3], 0.0);
+        let other = creature(&mut w, [FAR, FAR, 0.0], 0.0);
+        let mut r = ClipRequest::new(other, false, 0, 0);
+        r.face_float0 = true;
+        r.float0 = degrees(EIGHTH);
+        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        assert_eq!((p.facing, p.position), (Some(r.float0), None));
+        let mut r = ClipRequest::new(other, false, 0, 0);
+        r.face_point = true;
+        r.point = [POINT_X, 0.0, 0.0];
+        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        assert!(near(p.facing.unwrap(), -degrees(1.0)) && p.position.is_none());
+        r.float2 = -1.0;
+        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        let at = p.position.unwrap();
+        assert!(near(p.facing.unwrap(), degrees(1.0)), "away from the point");
+        assert!(
+            near(at[0], POINT_X - 1.0),
+            "1 m from the point, on the actor's side: {at:?}"
+        );
+        // No partner, no flags: no placement.
+        assert_eq!(
+            compute_clip_placement(&w, &Rows, actor, &ClipRequest::new(OBJECT_INVALID, false, 0, 0)),
+            None
+        );
+    }
+
+    /// `ExecuteEffect` (0x007AB171-0x007AB186): a sync effect shown binds its holder to the partner (its creator for a victim); a plain one binds none.
+    #[test]
+    fn a_sync_effect_shown_binds_its_holder_to_its_partner() {
+        /// Every ability has a sync row.
+        struct EveryRow;
+        impl Data for EveryRow {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+                Rows.m2da_int(table, column, row, file)
+            }
+            fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+                (table == TABLE_SYNC_ABILITIES && column == "Percentage").then_some(1.0)
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        const ABILITY: i32 = 1;
+        let mut w = World::default();
+        let ogre = creature(&mut w, [0.0; 3], 0.0);
+        let hero = creature(&mut w, [1.0, 0.0, 0.0], 0.0);
+        let grabbed = effect(TYPE_GRABBED, ogre, ABILITY, hero);
+        w.get_mut(hero).unwrap().effects.push(grabbed);
+        sync_effect_shown(&mut w, &EveryRow, hero, TYPE_GRABBED);
+        assert_eq!(w.sync_align(hero).unwrap().bound, Some(ogre));
+        // An effect of an ability with no row is no sync effect.
+        let plain = effect(TYPE_GRABBING, ogre, 0, hero);
+        w.get_mut(ogre).unwrap().effects.push(plain);
+        sync_effect_shown(&mut w, &Rows, ogre, TYPE_GRABBING);
+        assert!(w.sync_align(ogre).is_none());
     }
 }

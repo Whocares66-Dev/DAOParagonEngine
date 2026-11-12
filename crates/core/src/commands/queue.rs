@@ -161,6 +161,14 @@ impl World {
         let o = self.get_mut(object)?;
         if o.current.is_none() {
             let next = o.commands.pop_front()?;
+            // `CSCommandHandler::Start` (0x00742DA0) tells the creature the command's type (`CCCreature::OnCommandStarted` 0x006A00B0,
+            // the vtable +0xEC call at 0x00742DD5), whose answer for any but ExecuteEffect is a sync rate of 0.
+            if self
+                .get(object)
+                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+            {
+                crate::animation::sync_align::on_command_started(self, object, next.kind);
+            }
             if starts_empty(self, object, &next) {
                 let step = self.step;
                 let o = self.get_mut(object)?;
@@ -616,6 +624,15 @@ impl World {
         // DeathblowEnd's (0x00747360): the time scale, the camera's follow and the controller given back, the safe place asked.
         if done.kind == crate::commands::DEATHBLOW {
             self.deathblow_end(object, done);
+        }
+        // PlayAnimationEnd's (0x00746E80): a creature's sync rate still running is turned to a reverse (`SyncAlign::ReverseIfPositive`
+        // 0x007C1A30 at 0x00746EC7). Its controller count for a command with flag 5 (0x00746EBC) is the host's PlayAnimation.
+        if done.kind == PLAY_ANIMATION
+            && self
+                .get(object)
+                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+        {
+            crate::animation::sync_align::reverse_if_positive(self, object);
         }
         // A death's ExecuteEffect that ends before DEATH leaves the death waiting for the command again
         // (`crate::effects::death::death_command_ended`).

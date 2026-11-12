@@ -4,8 +4,6 @@ gog,file,statement,read
 0x006BA385,crates/core/src/animation/look_at.rs,that the creature's constructor (0x006BA385 writes the byte) starts it on.,seed
 0x00AFE6B8,crates/core/src/animation/look_at.rs,that the rig quaternion's yaw and pitch are those of the way it looks (Yaw's last multiply was not read).,seed
 0x006CAB00,crates/core/src/animation/look_at.rs,the mode 1 and a dirty aim).,seed
-0x00C021D4,crates/core/src/animation/sync_align.rs,"`atof`'s, so a bad string is 0), the record attached",seed
-0x007C17C0,crates/core/src/animation/sync_align.rs,that the float `SetDwarfOffsetFromTable` reads is the value it hands `SetDwarfOffset` (the decompiler lost it,seed
 0x006A7AE0,crates/core/src/animation/tilt.rs,"not in the engine's reading: the idle rate 0.1 while a root-motion clip plays (`IsRootMotionClipHeld`, 0x006A7AE0)",seed
 0x00A61B7F,crates/core/src/animation/trees.rs,"the name compared without case, as `index_of` does; the exe's `StringList::Contains` was not read for it.",seed
 0x005C1BC0,crates/core/src/audio.rs,DAOLib dev/AUDIO.md).,external: fmodex.dll!FMOD::ChannelGroup::setPaused

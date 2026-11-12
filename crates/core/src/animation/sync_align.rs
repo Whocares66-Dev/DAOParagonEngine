@@ -4,6 +4,12 @@
 //! record's state machine and the step toward the goal, with no engine in it: the host (the creature, its animation set, the
 //! partner's record) is passed in or told what to do through [`RateEffects`].
 //!
+//! The world's side is [`World`](crate::World)'s `sync_*` methods: who binds a creature to a partner (`DeathblowStart` 0x00745E10, the sync
+//! effect's `ExecuteEffect` 0x007AB186), who attaches the record and sets the rate (the clips' attach-point events, 0x0069E5B0), who lets
+//! it go (a command's start 0x006A00B0, a play 0x006AA7E0, `SetActive` 0x006B5D90, SETPOSITION 0x006554B0, the jumps 0x007A3C80 and
+//! 0x007A4100, the corpse's decay 0x006BC670), who reverses it (the deathblow's end 0x00747360, `PlayAnimationEnd` 0x00746E80) and how
+//! `ApplyRootMotion` (0x006A3150) walks the root by it ([`World::sync_root_pose`](crate::World::sync_root_pose)).
+//!
 //! Read: 0x007C1550, 0x007C1570, 0x007C15C0, 0x007C1600, 0x007C1690, 0x007C1880, 0x007C1A30, 0x007C1AA0, 0x007C1B20,
 //! 0x007C1EA0, 0x0069F810, 0x0069F840 (ghidra-dao, 2026-11-05), with `UpdateRecord` 0x007C17C0 and `RefreshWithPartner` 0x007C1A60
 //! (DAOLib's reconciled reading) left to the host, which owns the creatures they look up. `AdjustRootMotion` 0x007C1B70 is
@@ -11,8 +17,9 @@
 //! `UpdateRecord` 0x007C17C0 is [`SyncAlign::update_record`]: its two lookups (the bound creature's animation object's slot 0x7C and
 //! the owner's "root" node) are the animation set's and the model's, so they are passed
 //! in as closures, and the host hands in the two nodes' posed places.
-//! INFERRED: that the float `SetDwarfOffsetFromTable` reads is the value it hands `SetDwarfOffset` (the decompiler lost it
-//! in a return-address alias).
+//! `SetDwarfOffsetFromTable` 0x007C1600 hands `SetDwarfOffset` the table's column 0xE639A8C5 read into the out-argument it
+//! initialised to 1.0 (`FLD1` at 0x007C1642, `FSTP [ESP+0x14]`, the pointer pushed at 0x007C164F, the value reloaded at 0x007C1668 and
+//! compared with 1e-6, then stored at 0x007C167A): the decompiler's return-address alias is that out-argument.
 
 use super::quat::{Quat, Vec3, normalize_or_zero};
 
@@ -22,6 +29,8 @@ const EPS: f32 = 1e-6;
 const AT_ONCE: f32 = 99.0;
 /// The attach-point event kind that marks the attacker's end of a pair (`CCCreature::OnAttachPointEvent` 0x0069E5B0).
 pub const ATTACKER_ATTACH_EVENT: i32 = 0x25;
+/// The rate `ReverseIfPositive` (0x007C1A30) turns a running rate to: the float -10.0, `SetRate`'s argument (the immediate 0xC1200000 pushed there).
+pub const REVERSE_RATE: f32 = -10.0;
 /// The distance within which a pose is at its goal (`StepToGoal` 0x007C1880).
 pub const GOAL_RADIUS: f32 = 0.1;
 
@@ -63,8 +72,9 @@ impl Default for Record {
 pub struct RateEffects {
     /// The partner whose link (creature +0x748) is set to -1, the record having let go of it.
     pub unlink: Option<u32>,
-    /// The owner's look-at model's three flags (+0xE8, +0xE9, +0xEA) cleared.
-    pub clear_look_flags: bool,
+    /// The owner's animation base's three flags (+0xE8, +0xE9, +0xEA: the root motion's position ease, yaw ease and no-clip bytes,
+    /// +0x68 to +0x6A) cleared (`SetRate` 0x007C1690's byte stores to the animation base).
+    pub clear_root_motion_flags: bool,
     /// The owner's root motion is rebased (`RootMotion::Rebase`, 0x120 and 0x130 of the creature): a reverse starts from where
     /// the creature is.
     pub rebase_root_motion: bool,
@@ -102,6 +112,11 @@ impl SyncAlign {
         self.record.as_ref()
     }
 
+    /// The record where one was made (a store through `+0x750` that the exe guards with a null test, 0x0074618F).
+    pub fn record_mut_if_made(&mut self) -> Option<&mut Record> {
+        self.record.as_mut()
+    }
+
     /// `IsRatePositive` (0x0069F810).
     pub fn is_rate_positive(&self) -> bool {
         self.record.as_ref().is_some_and(|r| r.rate > EPS)
@@ -118,8 +133,9 @@ impl SyncAlign {
         self.record_mut().dwarf_offset = offset;
     }
 
-    /// `SetDwarfOffsetFromTable` (0x007C1600): for a creature whose appearance row's kind (+0x58) is 3, the table row's value
-    /// (the column 0xE639A8C5, 1.0 where the row has none) when it is above 1e-6. `value` is what the column gave.
+    /// `SetDwarfOffsetFromTable` (0x007C1600): for a creature whose appearance row id (+0x58 of its +0x7B0 record) is 3, the table
+    /// row's value (the column 0xE639A8C5) when the row has one and it is above 1e-6. `value` is what the column gave, 0 where the row or
+    /// the table has none (the exe returns there, 0x007C1660).
     pub fn set_dwarf_offset_from_table(&mut self, kind_is_three: bool, value: f32) {
         if kind_is_three && value > EPS {
             self.set_dwarf_offset(value);
@@ -140,7 +156,7 @@ impl SyncAlign {
             r.b = None;
             r.reached = false;
             r.rate = 0.0;
-            effects.clear_look_flags = true;
+            effects.clear_root_motion_flags = true;
             return effects;
         }
         let r = self.record_mut();
@@ -161,7 +177,7 @@ impl SyncAlign {
     /// `ReverseIfPositive` (0x007C1A30): a positive rate is turned to a reverse (-10).
     pub fn reverse_if_positive(&mut self) -> RateEffects {
         if self.is_rate_positive() {
-            self.set_rate(-10.0)
+            self.set_rate(REVERSE_RATE)
         } else {
             RateEffects::default()
         }
@@ -176,6 +192,12 @@ impl SyncAlign {
         !self.is_rate_positive() && !partner_running
     }
 
+    /// Whether this sync-align's record is bound to `creature` (the test `StopPartnerRate` 0x007C1EA0 and `RefreshWithPartner`
+    /// 0x007C1A60 make of the partner's: `record->creature == owner`, 0x007C1EC5-0x007C1EC7).
+    pub fn partner_bound_to(&self, creature: u32) -> bool {
+        self.record.as_ref().is_some_and(|r| r.creature == Some(creature))
+    }
+
     /// `StopPartnerRate` (0x007C1EA0): whether the partner is still bound to this creature, in which case the host calls
     /// `set_rate(0.0)` on the partner's sync-align.
     pub fn partner_still_bound(&self, partner: Option<&SyncAlign>) -> bool {
@@ -184,15 +206,21 @@ impl SyncAlign {
             .is_some_and(|r| r.creature == Some(self.owner))
     }
 
-    /// `AttachRecord` (0x007C1B20): the record bound to the creature named at `bound`, cleared, marked attacker or not. The
-    /// host stores its link at creature +0x748 and refreshes the record (`UpdateRecord`).
-    pub fn attach_record(&mut self, attacker: bool) {
-        let bound = self.bound;
+    /// `AttachRecord` (0x007C1B20): the record made if need be (`GetRecord`), bound to the creature named at `bound` where one is
+    /// (`GetCreatureById`, `bound_exists`; none otherwise), its node `a` cleared and its reached byte; where there is one, its attacker
+    /// byte takes `attacker` and the bound creature's link (+0x748) is set to this owner's id (the answer: the host stores it), and the
+    /// record is refreshed (`UpdateRecord`, 0x007C17C0, the host's).
+    pub fn attach_record(&mut self, attacker: bool, bound_exists: bool) -> Option<u32> {
+        let bound = self.bound.filter(|_| bound_exists);
+        let owner = self.owner;
         let r = self.record_mut();
         r.creature = bound;
         r.a = None;
         r.reached = false;
-        r.attacker = attacker;
+        bound.map(|_| {
+            r.attacker = attacker;
+            owner
+        })
     }
 
     /// `UpdateRecord` (0x007C17C0, called by `AttachRecord` and `RefreshWithPartner`): a record that has a
@@ -210,32 +238,6 @@ impl SyncAlign {
         let Some(bound) = r.creature else { return };
         r.a = slot_of_bound(bound);
         r.b = root_of_owner(owner);
-    }
-
-    /// `CCCreature::OnAttachPointEvent` (0x0069E5B0), the creature's handler of a synchronised clip's attach-point event (kind 0x25
-    /// the attacker's, the other the victim's; its string the rate the root is walked at): nothing for a creature bound to no
-    /// partner (+0x744 is -1) or with the handler's switch (a static, 1 in the shipped exe, 0x00C021D4) off. Else the rate is
-    /// the string read as a float (`ForScript_StringToFloat`; INFERRED: `atof`'s, so a bad string is 0), the record attached
-    /// for a rate above 0, and the rate set (`SetRate`).
-    pub fn on_attach_point_event(&mut self, event_kind: i32, rate_text: &str) -> RateEffects {
-        if self.bound.is_none() {
-            return RateEffects::default();
-        }
-        let rate = rate_text.trim().parse::<f32>().unwrap_or(0.0);
-        if rate > 0.0 {
-            self.attach_record(event_kind == ATTACKER_ATTACH_EVENT);
-        }
-        self.set_rate(rate)
-    }
-
-    /// `CCCreature::OnCommandStarted` (0x006A00B0): any command but ExecuteEffect (32) beginning lets go of the partner (a rate of
-    /// 0, `SetRate`).
-    pub fn on_command_started(&mut self, command: i32) -> RateEffects {
-        if command == crate::commands::EXECUTE_EFFECT {
-            RateEffects::default()
-        } else {
-            self.set_rate(0.0)
-        }
     }
 
     /// `StepToGoal` (0x007C1880): a pose moved toward its goal at the record's rate times `rate_scale` times `dt`, no further
@@ -265,6 +267,313 @@ impl SyncAlign {
         )
     }
 }
+
+/// The hook point `UpdateRecord` (0x007C17C0) asks the bound creature's model for: slot 0x7C of its animation object, asked with 3
+/// (`push 3` at 0x007C180A).
+pub const HOOK_ID: i32 = 3;
+/// The name of the node `UpdateRecord` finds in the owner's model (`FindRootNodeByName`, the string at 0x00B21F50).
+pub const ROOT_NODE: &str = "root";
+/// The handle the record keeps for the owner's [`ROOT_NODE`]: the host finds the node by its name again.
+const ROOT_HANDLE: u32 = 1;
+/// The attach-point event kind of the victim's end of a pair (events.gda 34: `CCCreature::OnAnimationEvent` 0x006C0BF0's case 0x22 of the
+/// switch at 0x006C0C3E, which with case 0x25 goes to the attach-point handler); [`ATTACKER_ATTACH_EVENT`] (37) is the attacker's.
+pub const VICTIM_ATTACH_EVENT: i32 = 0x22;
+
+/// What a sync-align's rate asks of the owner's animation base and root motion, carried out by the host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncRequest {
+    /// `SetRate(0)`'s stores of 0 to the animation base's +0xE8, +0xE9 and +0xEA (0x007C1690): the root motion's ease flags off.
+    ClearRootMotionFlags(u32),
+    /// `RootMotion::Rebase` (0x00A661E0) with the creature's place and orientation (0x007C1690, a negative rate): the clip held
+    /// is re-based so its place now is the creature's.
+    RebaseRootMotion(u32),
+}
+
+/// `ScriptBackend::ForScript_StringToFloat` (0x004C09D0): the CRT's wide string to double (0x008E84B5, called at 0x004C09FA) of the
+/// string, which reads the longest number a string starts with after its blanks and gives 0 for none.
+fn string_to_float(text: &str) -> f32 {
+    let text = text.trim_start();
+    (1..=text.len())
+        .rev()
+        .filter(|&n| text.is_char_boundary(n))
+        .find_map(|n| text[..n].parse::<f32>().ok())
+        .unwrap_or(0.0)
+}
+
+impl crate::World {
+    fn is_creature(&self, id: u32) -> bool {
+        self.get(id)
+            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+    }
+
+    /// A creature's sync-align (creature +0x744), none for a creature that has not been bound or given a record.
+    pub fn sync_align(&self, owner: u32) -> Option<&SyncAlign> {
+        self.sync_aligns.get(&owner)
+    }
+
+    /// The creature's sync-align, made with the creature (`CCCreature::CCCreature` 0x006B9ED0, 0x007C1550).
+    pub fn sync_align_mut(&mut self, owner: u32) -> &mut SyncAlign {
+        self.sync_aligns.entry(owner).or_insert_with(|| SyncAlign::new(owner))
+    }
+
+    /// The store of the creature id a creature is bound to (creature +0x744): `Commands::DeathblowStart` (0x0074635F) and the
+    /// sync effect's `ExecuteEffect` (0x007AB186) bind it to its partner.
+    pub fn sync_bind(&mut self, owner: u32, partner: u32) {
+        self.sync_align_mut(owner).bound = Some(partner);
+    }
+
+    /// What a `SetRate`'s answer asks of the world: the partner's link let go (+0x748 to -1), and the host told what to do with the
+    /// owner's root motion.
+    fn apply_rate_effects(&mut self, owner: u32, effects: RateEffects) {
+        if let Some(partner) = effects.unlink
+            && let Some(s) = self.sync_aligns.get_mut(&partner)
+        {
+            s.partner = None;
+        }
+        if effects.clear_root_motion_flags {
+            self.sync_requests.push(SyncRequest::ClearRootMotionFlags(owner));
+        }
+        if effects.rebase_root_motion {
+            self.sync_requests.push(SyncRequest::RebaseRootMotion(owner));
+        }
+    }
+}
+
+/// `SyncAlign::SetRate` (0x007C1690) of a creature's sync-align.
+pub fn set_rate(world: &mut crate::World, owner: u32, rate: f32) {
+    if rate.abs() <= EPS && !world.sync_aligns.contains_key(&owner) {
+        return;
+    }
+    let effects = world.sync_align_mut(owner).set_rate(rate);
+    world.apply_rate_effects(owner, effects);
+}
+
+/// `SyncAlign::StopPartnerRate` (0x007C1EA0): where the creature's link names a creature whose record is bound to this one, that
+/// creature's rate is set to 0.
+pub fn stop_partner_rate(world: &mut crate::World, owner: u32) {
+    let Some(link) = world.sync_aligns.get(&owner).and_then(|s| s.partner) else {
+        return;
+    };
+    if world.is_creature(link) && world.sync_aligns.get(&link).is_some_and(|s| s.partner_bound_to(owner)) {
+        set_rate(world, link, 0.0);
+    }
+}
+
+/// `SyncAlign::ReverseIfPositive` (0x007C1A30) of a creature's sync-align: the deathblow's and the animation command's ends
+/// (0x00747432, 0x00746EC7).
+pub fn reverse_if_positive(world: &mut crate::World, owner: u32) {
+    let effects = match world.sync_aligns.get_mut(&owner) {
+        Some(s) => s.reverse_if_positive(),
+        None => return,
+    };
+    world.apply_rate_effects(owner, effects);
+}
+
+/// `SyncAlign::UpdateRecord` (0x007C17C0) of a creature: a bound record takes the node of the bound creature's hook
+/// ([`HOOK_ID`]) and the owner's [`ROOT_NODE`] from the host.
+pub fn update_record(world: &mut crate::World, owner: u32) {
+    // The models' nodes are what the host last posed and gave the world (`CreatureData::crust_nodes`, `root_node`).
+    let hook = |w: &crate::World, creature: u32| {
+        w.get(creature)
+            .is_some_and(|o| o.creature.crust_nodes.iter().any(|(id, _)| *id == HOOK_ID))
+            .then_some(HOOK_ID as u32)
+    };
+    let root = |w: &crate::World, creature: u32| {
+        w.get(creature)
+            .is_some_and(|o| o.creature.root_node.is_some())
+            .then_some(ROOT_HANDLE)
+    };
+    let bound = world
+        .sync_aligns
+        .get(&owner)
+        .and_then(|s| s.record())
+        .and_then(|r| r.creature);
+    let (a, b) = (bound.and_then(|c| hook(world, c)), root(world, owner));
+    if let Some(s) = world.sync_aligns.get_mut(&owner) {
+        s.update_record(|_| a, |_| b);
+    }
+}
+
+/// `SyncAlign::RefreshWithPartner` (0x007C1A60, from the creature's model load): where the link names a creature whose
+/// record is bound to this one it is refreshed, then this creature's own.
+pub fn refresh_with_partner(world: &mut crate::World, owner: u32) {
+    if let Some(link) = world.sync_aligns.get(&owner).and_then(|s| s.partner)
+        && world.is_creature(link)
+        && world.sync_aligns.get(&link).is_some_and(|s| s.partner_bound_to(owner))
+    {
+        update_record(world, link);
+    }
+    update_record(world, owner);
+}
+
+/// `SyncAlign::AttachRecord` (0x007C1B20) of a creature: its record bound to the creature it names (if that is one), which is
+/// linked back to it, and refreshed.
+pub fn attach_record(world: &mut crate::World, owner: u32, attacker: bool) {
+    let exists = world
+        .sync_aligns
+        .get(&owner)
+        .and_then(|s| s.bound)
+        .is_some_and(|b| world.is_creature(b));
+    let link = world.sync_align_mut(owner).attach_record(attacker, exists);
+    if let (Some(link), Some(bound)) = (link, world.sync_aligns.get(&owner).and_then(|s| s.bound)) {
+        world.sync_align_mut(bound).partner = Some(link);
+        update_record(world, owner);
+    }
+}
+
+/// `CCCreature::OnAttachPointEvent` (0x0069E5B0), the handler of the clip events 34 and 37 (`kind`): nothing for a creature bound
+/// to none (+0x744 is -1) or with the switch `s_syncAlignAttachPointEnabled` off (a static, 1 in the shipped exe: 0x00C021D4, which
+/// nothing else in the exe writes). Else the event's text is the rate ([`string_to_float`]), the record attached where it is above 0 (the attacker's
+/// where the kind is [`ATTACKER_ATTACH_EVENT`]) and the rate set.
+pub fn on_attach_point_event(world: &mut crate::World, owner: u32, kind: i32, text: &str) {
+    if world.sync_aligns.get(&owner).is_none_or(|s| s.bound.is_none()) {
+        return;
+    }
+    let rate = string_to_float(text);
+    if rate > 0.0 {
+        attach_record(world, owner, kind == ATTACKER_ATTACH_EVENT);
+    }
+    set_rate(world, owner, rate);
+}
+
+/// `CCCreature::OnCommandStarted` (0x006A00B0), called by `CSCommandHandler::Start` (0x00742DA0, the call through the creature's
+/// vtable +0xEC at 0x00742DD5) with the command's type: any command but ExecuteEffect (32) beginning lets go of the partner (a
+/// rate of 0, `SetRate`).
+pub fn on_command_started(world: &mut crate::World, owner: u32, command: i32) {
+    if command != crate::commands::EXECUTE_EFFECT {
+        set_rate(world, owner, 0.0);
+    }
+}
+
+/// The part of `CCCreature::Play` (0x006AA7E0) that is the pair's: after the play, with its fourth argument set or the animation
+/// 1 (0x006AA820-0x006AA827) the creature lets go of its pair (`SetRate(0)` and `StopPartnerRate`, 0x006AA83B, 0x006AA842).
+pub fn after_play(world: &mut crate::World, owner: u32, animation: i32, fourth: bool) {
+    if fourth || animation == 1 {
+        set_rate(world, owner, 0.0); // SetRate(0) 0x006AA83B
+        stop_partner_rate(world, owner); // StopPartnerRate 0x006AA842
+    }
+}
+
+/// Where `ApplyRootMotion` (0x006A3150) has the creature's controller take it this frame when its sync-align has a rate
+/// ([`World::sync_root_pose`]), the exe's goal (`[ESP+0x40]`, 0x006A3485-0x006A34BD) and orientation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SyncMove {
+    /// The place the controller moves it to (`MoveTo`, vtable +0x11C), its z the ground cache's the host puts in (0x006A3492).
+    pub goal: Vec3,
+    /// The facing it is set to (`CCObject::SetOrientation` of `Vector3::FromAngle(Quaternion::Yaw(rotation))`, 0x006A34F9), radians
+    /// as [`Quat::to_euler_zxy`] gives it, 0 along +y.
+    pub facing: f32,
+}
+
+fn quat_of([x, y, z, w]: [f32; 4]) -> Quat {
+    Quat::from_xyzw(x, y, z, w)
+}
+
+impl crate::World {
+    /// The part of `CCCreature::ApplyRootMotion` (0x006A3150) that is the sync-align's, for a creature whose record's rate is not
+    /// within 1e-6 of 0 (0x006A32AE-0x006A32DA; the host asks first, [`Self::sync_rate_runs`]): `model` is its model's place and
+    /// rotation (slots 0x34 and 0x38 of the model object, 0x006A3191, 0x006A31A9), which Paragon takes to be the creature's own
+    /// drawn place (the exe sets the model apart from the creature with the slots 0x10 and 0x1C at 0x006A35CC-0x006A35E1; one drawn
+    /// place stands for both here), `start` the creature's place (+0x120) at the start of the frame and `facing` the facing of the
+    /// orientation the root motion left it (the orientation passed to `RootMotion::Update` 0x00A65ED0 at 0x006A3298, then `Vector3::ToAngle` at 0x006A33F7: radians, 0 along +y).
+    /// - A rate above 1e-6 (0x006A32F7-0x006A3324): `AdjustRootMotion` (0x007C1B70, [`SyncAlign::adjust_root_motion`], the call at
+    ///   0x006A3324), which puts the model's "root" node on the bound creature's hook 3, the place the creature is moved to.
+    /// - A rate below -1e-6 (`IsRateNegative` 0x0069F840, 0x006A3362): `StepToGoal` (0x007C1880, the call at 0x006A342E) from the model
+    ///   toward the creature's own place and facing at a scale of -1.0 (0x00AE2E00), which a negative rate makes a forward step: the
+    ///   pose the creature is moved to.
+    ///
+    /// None where the record is not bound to a creature whose hook and own "root" the host has given (the nodes' places).
+    pub fn sync_root_pose(
+        &mut self,
+        owner: u32,
+        dt: f32,
+        model: (Vec3, Quat),
+        start: Vec3,
+        facing: f32,
+    ) -> Option<SyncMove> {
+        let record = self.sync_aligns.get(&owner)?.record()?;
+        let (rate, bound) = (record.rate, record.creature?);
+        let place_of = |w: &crate::World, creature: u32| -> Option<NodePlace> {
+            let c = &w.get(creature)?.creature;
+            let at = c.crust_nodes.iter().position(|(id, _)| *id == HOOK_ID)?;
+            Some(NodePlace {
+                position: c.crust_nodes[at].1,
+                rotation: c.crust_turns.get(at).map_or(Quat::IDENTITY, |t| quat_of(*t)),
+            })
+        };
+        let root_of = |w: &crate::World, creature: u32| -> Option<NodePlace> {
+            let (position, rotation) = w.get(creature)?.creature.root_node?;
+            Some(NodePlace {
+                position,
+                rotation: quat_of(rotation),
+            })
+        };
+        if rate > EPS {
+            let (own, partner) = (place_of(self, bound)?, root_of(self, owner)?);
+            // The bound creature's orientation (+0x130 of the record's creature, 0x007C1BD6-0x007C1BDA).
+            let facing_vector = self.get(bound)?.orientation;
+            let (goal, rotation) =
+                self.sync_aligns
+                    .get_mut(&owner)?
+                    .adjust_root_motion(dt, model, own, partner, facing_vector);
+            Some(SyncMove {
+                goal,
+                facing: yaw_of(rotation),
+            })
+        } else if rate < -EPS {
+            let to = (start, Quat::from_yaw_pitch(facing, 0.0));
+            let (goal, rotation, _) = self.sync_aligns.get(&owner)?.step_to_goal(dt, model, to, REVERSE_SCALE);
+            Some(SyncMove {
+                goal,
+                facing: yaw_of(rotation),
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Whether a creature's sync-align holds a rate the root motion carries out (0x006A32BA-0x006A32DA: a record whose rate is more
+    /// than 1e-6 from 0, in either direction).
+    pub fn sync_rate_runs(&self, owner: u32) -> bool {
+        self.sync_aligns
+            .get(&owner)
+            .and_then(|s| s.record())
+            .is_some_and(|r| r.rate.abs() > EPS)
+    }
+
+    /// The end of the sync part of `ApplyRootMotion` for a negative rate (0x006A34FE-0x006A35B0, 0x006A35E3-0x006A35EF): after the
+    /// creature has been moved and turned, the model is stepped again (`StepToGoal`, the call at 0x006A35AB) from where it is toward
+    /// the creature's place at the start of the frame (`start`) with the ground's z `ground_z` (0x006A3524-0x006A352A) and the facing
+    /// `facing` of the orientation the root motion left (0x006A3574), at a scale of -1.0; where it has arrived the rate is set to 0
+    /// (`SyncAlign::SetRate(0)`, the call at 0x006A35EF), which ends the reverse. Nothing for a rate not negative.
+    pub fn sync_reverse_step(
+        &mut self,
+        owner: u32,
+        dt: f32,
+        model: (Vec3, Quat),
+        start: Vec3,
+        ground_z: f32,
+        facing: f32,
+    ) {
+        if !self.sync_aligns.get(&owner).is_some_and(|s| s.is_rate_negative()) {
+            return;
+        }
+        let to = ([start[0], start[1], ground_z], Quat::from_yaw_pitch(facing, 0.0));
+        let Some((_, _, reached)) = self
+            .sync_aligns
+            .get(&owner)
+            .map(|s| s.step_to_goal(dt, model, to, REVERSE_SCALE))
+        else {
+            return;
+        };
+        if reached {
+            set_rate(self, owner, 0.0);
+        }
+    }
+}
+
+/// The scale of the reverse's steps (`StepToGoal`'s float argument, -1.0, the float at 0x00AE2E00 pushed at 0x006A33E5 and 0x006A3560).
+const REVERSE_SCALE: f32 = -1.0;
 
 /// A node's place as the animation host poses it: the exe's slot +8 (position) and +0xC (rotation) of a node, each asked with the
 /// identity (0, 0, 0, 1).
@@ -331,11 +640,31 @@ impl SyncAlign {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Fixture: how far along +x the partner's hook is.
+    const HOOK_X: f32 = 5.0;
+    /// Fixture: the rate an attacker's clip event gives.
+    const RATE: f32 = 3.0;
+    /// Fixture: the rate a victim's clip event gives, and the distance a unit step of it walks.
+    const SLOW_RATE: f32 = 2.0;
+    /// Fixture: a rate with a fraction, as an event's text can give.
+    const FRACTION_RATE: f32 = 2.5;
+    /// Fixture: how far from home the model is in the reverse's test.
+    const AWAY: f32 = 4.0;
+    /// Fixture: a share of a distance a step covers.
+    const STEP: f32 = 0.5;
+    /// Fixture: one second.
+    const SECOND: f32 = 1.0;
+    /// Fixture: how close two floats of a test must be to be the same.
+    const TOLERANCE: f32 = 1e-5;
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() <= TOLERANCE
+    }
 
     fn bound(owner: u32, partner: u32) -> SyncAlign {
         let mut s = SyncAlign::new(owner);
         s.bound = Some(partner);
-        s.attach_record(true);
+        s.attach_record(true, true);
         let r = s.record_mut();
         r.a = Some(1);
         r.b = Some(1);
@@ -361,7 +690,7 @@ mod tests {
             "bound to none"
         );
         s.bound = Some(PARTNER);
-        s.attach_record(true);
+        s.attach_record(true, true);
         s.update_record(|b| (b == PARTNER).then_some(SLOT), |o| (o == OWNER).then_some(ROOT));
         assert!(s.record().is_some_and(|r| r.a == Some(SLOT) && r.b == Some(ROOT)));
     }
@@ -373,7 +702,7 @@ mod tests {
         assert!(s.is_rate_positive());
         let fx = s.set_rate(0.0);
         assert_eq!(fx.unlink, Some(2));
-        assert!(fx.clear_look_flags);
+        assert!(fx.clear_root_motion_flags);
         assert!(!s.is_rate_positive());
         // Unbound: a rate asked is no rate.
         s.set_rate(3.0);
@@ -443,7 +772,7 @@ mod tests {
             rotation: Quat::from_rotation_z(yaw),
         };
         let mut s = bound(1, 2);
-        s.attach_record(false);
+        s.attach_record(false, true);
         s.record_mut().a = Some(1);
         // The defender faces the negated facing vector.
         let (at, rot) = s.goal_pose(
@@ -465,7 +794,7 @@ mod tests {
         );
         assert_eq!(at, [-0.5, 0.0, 0.0]);
         // The attacker's yaw is its node's less the partner's plus the root's.
-        s.attach_record(true);
+        s.attach_record(true, true);
         s.record_mut().a = Some(1);
         let (_, rot) = s.goal_pose(
             ([0.0; 3], Quat::from_rotation_z(0.1)),
@@ -487,35 +816,168 @@ mod tests {
         assert_eq!(p, [5.0, 0.0, 0.0]);
     }
 
-    /// `OnAttachPointEvent` (0x0069E5B0) and `OnCommandStarted` (0x006A00B0): a rate in the event's string binds the record, a new
-    /// command (but the effect's) lets go.
+    /// Two creatures, the owner bound to the partner; the partner's hook 3 at `hook` and the owner's "root" node at the origin, as the host
+    /// gives them.
+    fn pair(hook: Vec3) -> (crate::World, u32, u32) {
+        let mut w = crate::World::default();
+        let owner = w.add(crate::ObjectType::Creature, "owner", "owner", 0, [0.0; 3]);
+        let partner = w.add(crate::ObjectType::Creature, "partner", "partner", 0, hook);
+        w.get_mut(partner).unwrap().creature.crust_nodes = vec![(HOOK_ID, hook)];
+        w.get_mut(owner).unwrap().creature.root_node = Some(([0.0; 3], Quat::IDENTITY.to_array()));
+        w.sync_bind(owner, partner);
+        (w, owner, partner)
+    }
+
+    /// The hook the pairs' partners hold, along +x.
+    const HOOK: Vec3 = [HOOK_X, 0.0, 0.0];
+
+    /// A rate as an event's text gives it.
+    fn text(rate: f32) -> String {
+        rate.to_string()
+    }
+
+    /// `StringToFloat` (0x004C09D0) is the CRT's: the number a string starts with, 0 for none.
     #[test]
-    fn an_attach_point_event_sets_the_rate_and_a_new_command_lets_go() {
-        let mut s = SyncAlign::new(1);
+    fn the_events_text_is_read_as_the_crt_reads_a_number() {
+        let fraction = FRACTION_RATE;
+        assert_eq!(string_to_float(&text(fraction)), fraction);
+        assert_eq!(string_to_float(&format!("  {RATE}abc")), RATE);
+        assert_eq!(string_to_float(&text(-AWAY)), -AWAY);
+        assert_eq!(string_to_float("abc"), 0.0);
+        assert_eq!(string_to_float(""), 0.0);
+    }
+
+    /// `OnAttachPointEvent` (0x0069E5B0): a creature bound to a partner takes the event's rate, its record attached to the partner for a rate
+    /// above 0 (the attacker's byte by the event's kind), the partner linked back (+0x748); one bound to none does nothing.
+    #[test]
+    fn an_attach_point_event_attaches_the_record_and_sets_the_rate() {
+        let (mut w, owner, partner) = pair(HOOK);
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
+        let record = w.sync_align(owner).unwrap().record().unwrap();
+        assert!(record.attacker && record.rate == RATE && record.creature == Some(partner));
         assert_eq!(
-            s.on_attach_point_event(ATTACKER_ATTACH_EVENT, "3.0"),
-            RateEffects::default()
+            w.sync_align(partner).unwrap().partner,
+            Some(owner),
+            "the partner's link points back"
         );
-        assert!(s.record().is_none(), "bound to no one: nothing");
-        s.bound = Some(2);
-        s.on_attach_point_event(ATTACKER_ATTACH_EVENT, "3.0");
-        assert!(
-            s.record().is_some_and(|r| r.attacker && r.rate == 0.0),
-            "attached, but the host has not set a and b"
-        );
-        // The attach empties the record's partner slots for the host to refresh; a rate set after that is taken.
-        s.on_attach_point_event(0x26, " 2.5 ");
-        assert!(s.record().is_some_and(|r| !r.attacker && r.a.is_none()));
-        s.record_mut().a = Some(1);
-        s.record_mut().b = Some(1);
-        s.set_rate(2.5);
-        assert!(s.is_rate_positive());
-        assert_eq!(
-            s.on_command_started(crate::commands::EXECUTE_EFFECT),
-            RateEffects::default()
-        );
-        assert!(s.is_rate_positive(), "an effect's command keeps the pair");
-        s.on_command_started(crate::commands::PLAY_ANIMATION);
-        assert!(!s.is_rate_positive());
+        on_attach_point_event(&mut w, owner, VICTIM_ATTACH_EVENT, &text(SLOW_RATE));
+        let record = w.sync_align(owner).unwrap().record().unwrap();
+        assert!(!record.attacker && record.rate == SLOW_RATE);
+        // Bound to none: nothing, not even a record.
+        let loose = w.add(crate::ObjectType::Creature, "loose", "loose", 0, [0.0; 3]);
+        on_attach_point_event(&mut w, loose, ATTACKER_ATTACH_EVENT, &text(RATE));
+        assert!(w.sync_align(loose).is_none());
+    }
+
+    /// `SetRate` (0x007C1690) takes no rate for a record that lacks the bound creature's hook or the owner's "root" node
+    /// (`UpdateRecord` found none).
+    #[test]
+    fn a_record_without_its_nodes_takes_no_rate() {
+        let (mut w, owner, partner) = pair(HOOK);
+        w.get_mut(partner).unwrap().creature.crust_nodes.clear();
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
+        assert!(!w.sync_rate_runs(owner));
+    }
+
+    /// `OnCommandStarted` (0x006A00B0): any command but ExecuteEffect lets go of the pair: the rate 0, the partner unlinked, the root motion's
+    /// flags cleared (asked of the host); ExecuteEffect keeps it.
+    #[test]
+    fn a_command_lets_go_of_the_pair_but_an_effects_does_not() {
+        let (mut w, owner, partner) = pair(HOOK);
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
+        on_command_started(&mut w, owner, crate::commands::EXECUTE_EFFECT);
+        assert!(w.sync_rate_runs(owner));
+        w.sync_requests.clear();
+        on_command_started(&mut w, owner, crate::commands::PLAY_ANIMATION);
+        assert!(!w.sync_rate_runs(owner));
+        assert_eq!(w.sync_align(partner).unwrap().partner, None);
+        assert_eq!(w.sync_requests, [SyncRequest::ClearRootMotionFlags(owner)]);
+    }
+
+    /// `StopPartnerRate` (0x007C1EA0): a creature whose link names a partner whose record is bound to it stops the partner's rate; a partner bound
+    /// to another creature is left running.
+    #[test]
+    fn stopping_a_creature_stops_its_partner_while_the_partner_is_bound_to_it() {
+        let (mut w, a, b) = pair(HOOK);
+        w.get_mut(a).unwrap().creature.crust_nodes = vec![(HOOK_ID, [0.0; 3])];
+        w.get_mut(b).unwrap().creature.root_node = Some(([0.0; 3], Quat::IDENTITY.to_array()));
+        w.sync_bind(b, a);
+        on_attach_point_event(&mut w, a, ATTACKER_ATTACH_EVENT, &text(RATE));
+        on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
+        assert!(w.sync_rate_runs(a) && w.sync_rate_runs(b));
+        // a's link is b (b attached last, so b's record named a: a's link is b); stopping a stops b.
+        stop_partner_rate(&mut w, a);
+        assert!(!w.sync_rate_runs(b) && w.sync_rate_runs(a));
+        // b bound to someone else: a's stop does not reach it.
+        on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
+        let other = w.add(crate::ObjectType::Creature, "other", "other", 0, [0.0; 3]);
+        w.sync_bind(b, other);
+        w.sync_align_mut(b).record_mut().creature = Some(other);
+        stop_partner_rate(&mut w, a);
+        assert!(w.sync_rate_runs(b));
+    }
+
+    /// `AdjustRootMotion` (0x007C1B70) through `ApplyRootMotion` (0x006A3324): a positive rate steps the model's root toward the bound creature's hook; at
+    /// the goal the pose is the goal.
+    #[test]
+    fn a_positive_rate_walks_the_creature_onto_its_partners_hook() {
+        let (mut w, owner, _) = pair(HOOK);
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
+        let model = ([0.0; 3], Quat::IDENTITY);
+        let step = w.sync_root_pose(owner, SECOND, model, [0.0; 3], 0.0).unwrap();
+        assert!(near(step.goal[0], SLOW_RATE), "{:?}", step.goal);
+        // A rate over the flag's bound is at the goal at once.
+        set_rate(&mut w, owner, AT_ONCE + 1.0);
+        let step = w.sync_root_pose(owner, f32::EPSILON, model, [0.0; 3], 0.0).unwrap();
+        assert!(near(step.goal[0], HOOK[0]));
+    }
+
+    /// A negative rate (`ReverseIfPositive`, 0x007C1A30): the root is stepped back toward the creature's own place (`StepToGoal` at a scale of
+    /// -1, 0x006A342E), and arriving there (the second step, 0x006A35AB) sets the rate to 0.
+    #[test]
+    fn a_reverse_walks_the_pose_home_and_ends_there() {
+        let (mut w, owner, _) = pair(HOOK);
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
+        w.sync_requests.clear();
+        reverse_if_positive(&mut w, owner);
+        assert!(w.sync_align(owner).unwrap().is_rate_negative());
+        assert_eq!(w.sync_requests, [SyncRequest::RebaseRootMotion(owner)]);
+        // The model is away from home; a step of `dt` seconds at the reverse's rate moves it that much nearer, and not yet home.
+        let (away, dt) = (AWAY, STEP / REVERSE_RATE.abs());
+        let model = ([away, 0.0, 0.0], Quat::IDENTITY);
+        let step = w.sync_root_pose(owner, dt, model, [0.0; 3], 0.0).unwrap();
+        assert!(near(step.goal[0], away - STEP), "{:?}", step.goal);
+        w.sync_reverse_step(owner, dt, model, [0.0; 3], 0.0, 0.0);
+        assert!(w.sync_align(owner).unwrap().is_rate_negative());
+        // Within the goal's radius of home the step arrives and the rate is 0.
+        let home = ([GOAL_RADIUS * STEP, 0.0, 0.0], Quat::IDENTITY);
+        w.sync_reverse_step(owner, dt, home, [0.0; 3], 0.0, 0.0);
+        assert!(!w.sync_rate_runs(owner));
+    }
+
+    /// `SetActive` (0x006B5D90) lets go of the pair: a creature made inactive stops its rate and its partner's.
+    #[test]
+    fn a_creature_made_inactive_lets_go_of_its_pair() {
+        let (mut w, owner, partner) = pair(HOOK);
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
+        set_rate(&mut w, owner, 0.0);
+        stop_partner_rate(&mut w, owner);
+        assert!(!w.sync_rate_runs(owner));
+        assert_eq!(w.sync_align(partner).unwrap().partner, None);
+    }
+
+    /// `CCCreature::Play` (0x006AA7E0): with its fourth argument set, or the animation 1, the creature lets go of its pair.
+    #[test]
+    fn a_play_with_its_flag_or_the_idle_lets_go() {
+        let other_row = crate::performing::DEATHBLOW_DEFAULT_CAST;
+        let (mut w, owner, _) = pair(HOOK);
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
+        after_play(&mut w, owner, other_row, false);
+        assert!(w.sync_rate_runs(owner));
+        after_play(&mut w, owner, 1, false);
+        assert!(!w.sync_rate_runs(owner));
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
+        after_play(&mut w, owner, other_row, true);
+        assert!(!w.sync_rate_runs(owner));
     }
 }

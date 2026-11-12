@@ -21,6 +21,7 @@
 
 use bevy::prelude::*;
 use daolib_sys::{Gad, Index};
+use paragon_core::animation::sync_align::SyncRequest;
 use paragon_core::movement::{controller_ms, lerp_yaw, plain_placement, root_step_ms};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -51,6 +52,14 @@ pub fn gad(install: &Index, clip_file: &str) -> Option<Arc<Gad>> {
         })
         .clone()
 }
+
+/// The clip's length in whole milliseconds: the length field (4009) times the double 1000.0 at 0x00AEBC00, `ftol`ed.
+fn gad_length_ms(gad: &Gad) -> i32 {
+    (gad.length() * MS_PER_SECOND) as i32
+}
+
+/// The double at 0x00AEBC00 that the clip's length is multiplied by (at 0x006A327D in `ApplyRootMotion`).
+const MS_PER_SECOND: f32 = 1000.0;
 
 /// A clip's totals (the summary DAOLib's `SummaryOf` gives), where it moves the creature at all.
 pub fn totals(install: &Index, clip_file: &str) -> Option<GadTotals> {
@@ -183,6 +192,25 @@ impl RootMotion {
         self
     }
 
+    /// `RootMotion::Rebase` (0x00A661E0) with the creature's place `at` (0x006A3150's call from `SyncAlign::SetRate` 0x007C1690 for a
+    /// negative rate): with a clip held, the root motion's place is moved so that the clip's translation at its time, turned by the
+    /// frame and scaled, ends at `at`; with none, nothing.
+    pub fn rebase(&mut self, at: Vec3) {
+        let Some(gad) = self.gad.as_ref() else { return };
+        let t = paragon_core::movement::ms_seconds(self.time_ms.min(gad_length_ms(gad)));
+        let gob = gad.position_at(t).map_or(Vec3::ZERO, Vec3::from_array);
+        self.from = at - Quat::from_rotation_z(self.frame(gad)) * (gob * self.translation_scale);
+    }
+
+    /// The turn the clip's translation is expressed in: a placement's target yaw, else the facing it started with turned by what the
+    /// yaw scale adds to the clip's end turn (RootMotion +0x10, 0x00A65D10).
+    fn frame(&self, gad: &Gad) -> f32 {
+        match self.lerp.as_ref().and_then(|l| l.yaw) {
+            Some(yaw) => yaw,
+            None => self.facing + gad.yaw_degrees().to_radians() * (self.yaw_scale - 1.0),
+        }
+    }
+
     /// The place and facing at `t` seconds into the clip. The translation's frame is the base turned by what the yaw
     /// scale adds to the clip's end turn, end_yaw x (scale - 1) (RootMotion +0x20, 0x00A65D10), so a start scaled to a
     /// wider angle sets off along the scaled way.
@@ -193,10 +221,7 @@ impl RootMotion {
         };
         let gob = gad.position_at(t).map_or(Vec3::ZERO, Vec3::from_array);
         // A placement's target yaw is the translation's frame (RootMotion::Update builds it from +0x60 when +0x69 is set).
-        let frame = match self.lerp.as_ref().and_then(|l| l.yaw) {
-            Some(yaw) => yaw,
-            None => self.facing + gad.yaw_degrees().to_radians() * (self.yaw_scale - 1.0),
-        };
+        let frame = self.frame(gad);
         let place = self.from + Quat::from_rotation_z(frame) * (gob * self.translation_scale);
         let yaw = gad.orientation_at(t).map_or(0.0, |q| {
             Quat::from_xyzw(q[0], q[1], q[2], q[3]).to_euler(EulerRot::ZYX).0
@@ -240,6 +265,14 @@ impl Plugin for RootMotionPlugin {
         app.add_systems(
             Update,
             apply
+                .in_set(RootMotionSet)
+                .in_set(crate::frame::WorldPassSet)
+                .before(crate::scripting::run_scripts),
+        )
+        .add_systems(
+            Update,
+            apply_sync
+                .after(apply)
                 .in_set(RootMotionSet)
                 .in_set(crate::frame::WorldPassSet)
                 .before(crate::scripting::run_scripts),
@@ -289,7 +322,19 @@ fn apply(
                 .filter_map(|(_, _, at, _, o, _)| o.map(|o| (o.0, at.translation.to_array()))),
         )
         .collect();
+    // What the sync-aligns' rates asked of the root motion (`SyncAlign::SetRate` 0x007C1690): the ease flags off, or the clip
+    // re-based to the creature's place.
+    let requests = std::mem::take(&mut script.bypass_change_detection().0.sync_requests);
     for (entity, mut motion, mut transform, walker, object, gate) in &mut moved {
+        if let Some(o) = object {
+            for request in requests.iter() {
+                match request {
+                    SyncRequest::ClearRootMotionFlags(id) if *id == o.0 => motion.clear_flags(),
+                    SyncRequest::RebaseRootMotion(id) if *id == o.0 => motion.rebase(transform.translation),
+                    _ => {}
+                }
+            }
+        }
         // `ApplyRootMotion` (0x006A3150) steps by the dt its caller `CCCreature::UpdateMovement` (0x006BB890, slot 0x110 of
         // `RefreshIsInParty` 0x006BD4D0) was given: the creature's own, after `ThrottleUpdate` (0x006A5200). A throttled frame
         // returns before the movement (0x006BD4D0 dispatches the clip events and ends), so the root motion does not step.
@@ -328,6 +373,11 @@ fn apply(
         let t = paragon_core::movement::ms_seconds(motion.time_ms.min(length_ms));
         if motion.time_ms > length_ms || (motion.gad.is_none() && motion.lerp.is_none()) {
             commands.entity(entity).remove::<RootMotion>();
+        }
+        // A creature whose sync-align has a rate is moved by it, not by the clip (`ApplyRootMotion` 0x006A3150 takes the sync pose for
+        // the goal when the record's rate is not 0, 0x006A32AE-0x006A32DA; [`apply_sync`]): the clip's time and lerp above run on.
+        if object.is_some_and(|o| script.0.sync_rate_runs(o.0)) {
+            continue;
         }
         let (place, facing) = motion.at(t);
         let plain = object.is_some_and(|o| {
@@ -394,6 +444,114 @@ fn apply(
         };
         transform.translation = place;
         transform.rotation = Quat::from_rotation_z(facing);
+    }
+}
+
+/// The sync-align's part of `ApplyRootMotion` (0x006A3150, [`paragon_core::World::sync_root_pose`]): each creature whose record has a rate
+/// is moved to the pose the pair's alignment gives (a rate above 0: the model's "root" node onto the bound creature's hook, `AdjustRootMotion`
+/// 0x007C1B70; below 0: back toward the creature's own place, `StepToGoal` 0x007C1880) by the controller (`MoveTo`, vtable +0x11C, 0x006A34BD),
+/// or plainly where its manual placement is set (`SetPosition`, 0x006A34CA: a deathblow's attacker), and turned (`SetOrientation`, 0x006A34F9);
+/// a reverse is then stepped again and ends at the place (0x006A35AB, 0x006A35EF). The model's own place stands for the creature's (one
+/// drawn place; the exe sets the model apart with the slots 0x10 and 0x1C at 0x006A35CC-0x006A35E1).
+#[allow(clippy::type_complexity)]
+fn apply_sync(
+    time: Res<Time>,
+    mut script: ResMut<crate::scripting::ScriptWorld>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
+    install: Option<Res<crate::world::level::Install>>,
+    mut creatures: Query<
+        (
+            &crate::scripting::ScriptObject,
+            &mut Transform,
+            Option<&mut crate::world::level::Walker>,
+            Option<&crate::creature::update_gate::UpdateGate>,
+        ),
+        Without<crate::conversation::cutscene::Acting>,
+    >,
+) {
+    if script.0.world_held() {
+        return;
+    }
+    let running: Vec<u32> = script
+        .0
+        .sync_aligns
+        .keys()
+        .copied()
+        .filter(|&id| script.0.sync_rate_runs(id))
+        .collect();
+    if running.is_empty() {
+        return;
+    }
+    let frame = time.delta_secs();
+    let data = install
+        .as_deref()
+        .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
+    let mut positions: std::collections::HashMap<u32, [f32; 3]> = creatures
+        .iter()
+        .map(|(o, at, ..)| (o.0, at.translation.to_array()))
+        .collect();
+    for (object, mut transform, walker, gate) in &mut creatures {
+        if !running.contains(&object.0) {
+            continue;
+        }
+        let Some(dt) = crate::creature::update_gate::UpdateGate::dt(gate, frame) else {
+            continue;
+        };
+        let start = transform.translation;
+        let facing = transform.rotation.to_euler(EulerRot::ZYX).0;
+        let model = (
+            start.to_array(),
+            paragon_core::animation::quat::Quat::from_xyzw(
+                transform.rotation.x,
+                transform.rotation.y,
+                transform.rotation.z,
+                transform.rotation.w,
+            ),
+        );
+        let Some(step) =
+            script
+                .bypass_change_detection()
+                .0
+                .sync_root_pose(object.0, dt, model, start.to_array(), facing)
+        else {
+            continue;
+        };
+        let goal = Vec3::from_array(step.goal);
+        let plain = paragon_core::movement::plain_placed(
+            &mut script.bypass_change_detection().0,
+            data.as_ref().map(|d| d as &dyn paragon_core::Data),
+            object.0,
+        );
+        let mut walker = walker;
+        let placed = match (ground.as_deref(), walker.as_deref_mut()) {
+            (g, _) if plain => {
+                let z = g.map_or(start.z, |g| g.walk_height(start.to_array(), [goal.x, goal.y]));
+                Vec3::from(plain_placement(goal.to_array(), z))
+            }
+            (Some(ground), Some(walker)) => crate::movement::walk::controller_move(
+                ground,
+                &mut script,
+                data.as_ref().map(|d| d as &dyn paragon_core::Data),
+                object.0,
+                &positions,
+                start,
+                goal.truncate(),
+                walker,
+                dt,
+            ),
+            _ => goal,
+        };
+        if let Some(walker) = walker.as_deref_mut() {
+            walker.facing = step.facing;
+        }
+        positions.insert(object.0, placed.to_array());
+        transform.translation = placed;
+        transform.rotation = Quat::from_rotation_z(step.facing);
+        let ground_z = ground.as_deref().map_or(placed.z, |g| g.height(placed.to_array()));
+        script
+            .bypass_change_detection()
+            .0
+            .sync_reverse_step(object.0, dt, model, start.to_array(), ground_z, facing);
     }
 }
 

@@ -666,10 +666,13 @@ use paragon_core::performing::{DEATHBLOW_DEFAULT_CAST, TABLE_SYNC_DEATH};
 /// row 1. Its cast begun, the attacker holds the time scale and, at a large creature's spot, the camera's follow, and is out of
 /// the other creatures' way until the clip runs out (`World::deathblow_begun`, core's combat/deathblow.rs); the command's end,
 /// however it ends, gives them back and puts the attacker on a safe place (`Commands::DeathblowEnd` 0x00747360, run by core
-/// at the end; the place here, `Functions::deathblow_safe_places`). Not done: the large creatures' own spots (tables 118 to
-/// 122) as a place to stand.
+/// at the end; the place here, `Functions::deathblow_safe_places`). The attacker is bound to its victim, its cast placed
+/// (`Functions::deathblow_bind`: the large creatures' own spots, tables 118 to 122, or the stand-off from the victim), and the
+/// cast's clip, where it has a gob track, slides it there (`start_motion`); the clips' attach-point events then walk its root
+/// (`creature/root_motion.rs`'s `apply_sync`).
 #[allow(clippy::type_complexity)]
 pub(super) fn deathblow(
+    mut commands: Commands,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
@@ -686,6 +689,7 @@ pub(super) fn deathblow(
         &crate::world::level::ClipRest,
         &crate::world::level::ClipTree,
         &mut Transform,
+        Entity,
     )>,
 ) {
     use paragon_core::Data;
@@ -789,6 +793,16 @@ pub(super) fn deathblow(
             });
             world.0.melee.release(victim, None);
         }
+        // The attacker's half of the pair (0x0074618F-0x007463D9): bound to its victim, its dwarf offset, its manual placement and the
+        // placement `AddPlayAnimationSubAction` (0x007A5FC0) computes for the cast from `DeathblowParams`.
+        let placed = victim.and_then(|v| {
+            let apr =
+                |id: u32, fallback: Option<i32>| world.0.get(id).map(|o| o.appearance).filter(|a| *a != 0).or(fallback);
+            let (attacker_apr, target_apr) = (apr(attacker, attacker_look), apr(v, look));
+            with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                paragon_core::deathblow_bind(f, attacker, v, placement, attacker_apr, target_apr)
+            })
+        });
         // The cast (0x007462FE-0x00746317): the row's CastAnim, else 107; with no victim it is played all the same.
         let cast = if row > 0 {
             data.m2da_int(TABLE_SYNC_DEATH, "CastAnim", row, "").unwrap_or(0)
@@ -825,6 +839,26 @@ pub(super) fn deathblow(
             c.4.speed = 0.0;
             c.4.running = false;
             c.3.play(&mut c.2, cast_node, BLEND);
+            // The cast's placement reaches the root motion (`ApplyAnimationPlacement` 0x007A3370 through `PlayAnimation` 0x007A4390, at
+            // its step length): a clip with a gob track slides the attacker to it over the share of the clip, by the controller (here
+            // plainly: its manual placement is set).
+            let lengths = paragon_core::performing::death_chain_lengths(&data, cast, |r| {
+                load_row(&install.0, &mut graphs, &mut clip_assets, c.5, c.6, c.7, &mut c.1, r).map(|x| x.1)
+            });
+            let step_seconds =
+                effects::clip_step_seconds(&install.0, &data, c.7, &c.1, &world.0, attacker, cast, &lengths);
+            effects::start_motion(
+                &mut commands,
+                c.9,
+                &install.0,
+                c.7,
+                &c.1,
+                cast,
+                step_seconds,
+                c.8.translation,
+                c.4.facing,
+                placed,
+            );
             // The cast clip hands back to the pause when it is done (0x00696C50, at 3.0), the command ending with it.
             let pause = c.1.pause;
             let (graph, rest, tree) = (c.5, c.6, c.7);
@@ -859,7 +893,7 @@ pub(super) fn deathblow(
         );
     }
     // The blows under way: their end.
-    for (object, mut performer, mut player, mut transitions, _, _, _, _, _) in &mut creatures {
+    for (object, mut performer, mut player, mut transitions, _, _, _, _, _, _) in &mut creatures {
         if let Some(blow) = performer.blow.as_ref()
             && now >= blow.until
         {
@@ -1960,9 +1994,18 @@ pub(super) fn places_to_world(
     for (node, name, global) in &named {
         if let Some(object) = owner(node) {
             let places = nodes.entry(object).or_default();
+            if matches!(name, NamedNode::Root) {
+                let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
+                places.root.get_or_insert((
+                    to_level.transform_point3(global.translation()).to_array(),
+                    turn.to_array(),
+                ));
+                continue;
+            }
             let slot = match name {
                 NamedNode::Head => &mut places.head,
                 NamedNode::Prop01 => &mut places.prop01,
+                NamedNode::Root => continue,
             };
             slot.get_or_insert(to_level.transform_point3(global.translation()));
         }
@@ -1988,7 +2031,9 @@ pub(super) fn places_to_world(
             mut crust,
             head,
             prop01,
+            root,
         } = nodes.remove(&entity).unwrap_or_default();
+        o.creature.root_node = root;
         // Its model's crust nodes, where the animation has them (the melee rings 1 to 9 are centred on them,
         // melee_ring.rs: the node's world place as the graphics last updated it, 0x0055DDF0), by id (each reader finds
         // a hook by its id).
@@ -2049,6 +2094,8 @@ struct ModelPlaces {
     crust: Vec<(i32, [f32; 3], [f32; 4])>,
     head: Option<Vec3>,
     prop01: Option<Vec3>,
+    /// The node named "root": its world place and rotation (x, y, z, w), for the sync-align (`UpdateRecord` 0x007C17C0).
+    root: Option<([f32; 3], [f32; 4])>,
 }
 
 /// A model node `places_to_world` reads by its name, marked as the node is made.
@@ -2056,6 +2103,10 @@ struct ModelPlaces {
 pub(crate) enum NamedNode {
     Head,
     Prop01,
+    /// The node `SyncAlign::UpdateRecord` (0x007C17C0) finds by the name "root" (`Object::FindRootNodeByName`, string 0x00B21F50).
+    /// The lookup is case-insensitive and goes down the children: `ObjectNode::FindNodeByName` (0x0055E280) compares with
+    /// `EqualsNoCase`, from `FindRootNodeByName` (0x005426E0).
+    Root,
 }
 
 /// The nodes named `head` and `Prop01` (in any case), marked once as they are named.
@@ -2065,6 +2116,11 @@ pub(super) fn mark_named_nodes(mut commands: Commands, named: Query<(Entity, &Na
             NamedNode::Head
         } else if name.as_str().eq_ignore_ascii_case("Prop01") {
             NamedNode::Prop01
+        } else if name
+            .as_str()
+            .eq_ignore_ascii_case(paragon_core::animation::sync_align::ROOT_NODE)
+        {
+            NamedNode::Root
         } else {
             continue;
         };

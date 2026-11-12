@@ -113,6 +113,7 @@ pub use combat::attack::{
     attack_pending_turn, forced_result, merge_attack_results, movement_disabled, swing_key, swing_lunge, swing_results,
     turn_attack_wanted, turn_goal,
 };
+pub use combat::deathblow::deathblow_bind;
 pub use combat::decay::{CorpseDecay, Decays, corpse_fade, decay_corpse_hidden, decay_corpses_shown};
 pub use combat::melee_ring::{
     RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place, place_covered_by_circle,

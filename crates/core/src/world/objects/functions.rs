@@ -593,6 +593,10 @@ impl Functions<'_> {
                             // The safe branch resets the root motion (0x00655671, after RemoveSyncEffects and
                             // SyncAlign::SetRate(0)); the unsafe branch and every other SetPosition do not.
                             self.world.root_motion_resets.push(o);
+                            // Then the creature lets go of its pair: `SyncAlign::SetRate(0)` at 0x00655656 and `StopPartnerRate`
+                            // at 0x0065565D, before `RootMotion::Reset`.
+                            crate::animation::sync_align::set_rate(self.world, o, 0.0); // CALL 0x007C1690 at 0x00655656
+                            crate::animation::sync_align::stop_partner_rate(self.world, o); // CALL 0x007C1EA0 at 0x0065565D
                         }
                         Some(None) => return Ok(()),
                         None => {}
@@ -1300,6 +1304,12 @@ impl World {
         // COMMAND_COMPLETE queued.
         if !active && changed {
             self.clear_all_commands_with(o, true, true);
+        }
+        if !kept && self.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+            // `CCCreature::SetActive` (0x006B5D90) lets go of the creature's pair right after `CCObject::SetActive`: `SetRate(0)`
+            // at 0x006B5E0B and `StopPartnerRate` at 0x006B5E12.
+            crate::animation::sync_align::set_rate(self, o, 0.0); // CALL 0x007C1690 at 0x006B5E0B
+            crate::animation::sync_align::stop_partner_rate(self, o); // CALL 0x007C1EA0 at 0x006B5E12
         }
         if !kept {
             // `CCObject::SetActive` goes on to `SetVisible` (0x00698D87): the scene follows the activity.

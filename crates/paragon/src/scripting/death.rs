@@ -256,6 +256,10 @@ pub(super) fn die(
                 // its blend (3.0 from 0.01, else -1.0, 0x007A4D83), as for any placed clip.
                 // (`ExecuteEffect` calls `PlayEffectOneShotPlaced` at 0x007AB1C7, which calls `SyncEffectPlacement` at 0x007A72CE
                 // and `PlayClipTimed` at 0x007A72E8, which calls `ApplyAnimationPlacement` at 0x007A4D6D.)
+                if play == DeathPlay::Sync {
+                    // The holder bound to its partner (0x007AB181-0x007AB186) and the record's side of the placement (0x007A6DA0).
+                    paragon_core::sync::sync_death_shown(&mut world.0, &data, object.0); // CALL 0x007A7290 at 0x007AB1C7
+                }
                 let placed = (play == DeathPlay::Sync)
                     .then(|| paragon_core::death_placement(&world.0, &data, object.0)) // 0x007AB1C7
                     .flatten();

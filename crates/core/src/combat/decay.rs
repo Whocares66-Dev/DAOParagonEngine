@@ -255,9 +255,8 @@ fn decay_by(f: &mut Functions<'_>, id: u32, seconds: f32) {
     {
         return;
     }
-    // `SyncAlign::SetRate(+0x744, 0.0)` comes next (0x006BC69F): it stops a sync-align record's rate where the corpse has
-    // one. No creature holds a record in the world (`animation::sync_align` is the record's rule; a paired animation's host
-    // binds none yet), so there is no rate to stop.
+    // `SyncAlign::SetRate(+0x744, 0.0)` comes next (the gate 0x006BC69F, the call 0x006BC6A3): it stops a sync-align record's rate where the corpse has one.
+    crate::animation::sync_align::set_rate(f.world, id, 0.0);
     if !decayable(f, id) {
         return;
     }

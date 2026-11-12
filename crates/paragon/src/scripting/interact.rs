@@ -239,7 +239,7 @@ pub(super) fn tick(
                     let other = interact::clip_of(&data, table, !first, phase, id, pose);
                     let other_looping =
                         paragon_core::Data::m2da_int(&data, TABLE_ANIMATIONS, "Type", other, "").unwrap_or(0) & 1 != 0;
-                    // (the same `PlayClipWithPlacement` call, 0x007A7206, for the partner: 0x007A7206 onward)
+                    // (the same `PlayClipWithPlacement` call, 0x007A7206, for the partner's side, played from the initiator's step: 0x007A7213)
                     let placement = (!first && phase == interact::ENTER)
                         .then(|| {
                             paragon_core::sync::clip_placement(&world.0, &data, st.partner, object, !first, table, id) // 0x007A7206

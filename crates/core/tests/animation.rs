@@ -346,3 +346,139 @@ fn clear_inventory_slot_body_tint_restore() {
     // Taken off: the items worn are none of them painted, so the own tint again.
     assert_eq!(body_tint_with_items(own, [(0, 0)]), own);
 }
+
+/// A paired animation (`SyncAlign`): `Commands::DeathblowStart` 0x00745E10 binds the attacker to its victim and places its cast
+/// (`ComputeClipPlacement` 0x007A5A30), the clips' attach-point events (`CCCreature::OnAttachPointEvent` 0x0069E5B0) set the sync-align's rate
+/// (`SyncAlign::SetRate` 0x007C1690), `ApplyRootMotion` (0x006A3150) walks the root by it (`AdjustRootMotion` 0x007C1B70, `StepToGoal`
+/// 0x007C1880), and the deathblow's end (`Commands::DeathblowEnd` 0x00747360) reverses it.
+mod paired_animation {
+    use super::common::{creature, world};
+    use paragon_core::animation::quat::Quat;
+    use paragon_core::animation::sync_align::{ATTACKER_ATTACH_EVENT, HOOK_ID, SyncRequest, VICTIM_ATTACH_EVENT};
+    use paragon_core::movement::MANUAL_PLACEMENT;
+    use paragon_core::{CommandData, DEATHBLOW, Data, Functions, World, ranged_spaces};
+
+    /// Fixture: how close two floats of a test must be to be the same.
+    const TOLERANCE: f32 = 1e-5;
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() <= TOLERANCE
+    }
+
+    /// No tables: every appearance has the default personal space, no sync row, no dwarf offset.
+    struct NoTables;
+
+    impl Data for NoTables {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// Fixture: where the victim stands, along +x.
+    const VICTIM_AT: [f32; 3] = [4.0, 0.0, 0.0];
+    /// Fixture: the victim's group.
+    const VICTIM_GROUP: i32 = 2;
+    /// Fixture: one second.
+    const SECOND: f32 = 1.0;
+    /// Fixture: the rate the clips' events give, as their text.
+    const RATE: f32 = 2.0;
+
+    /// An attacker at the origin and a victim along +x, each with the node the other's record asks for.
+    fn deathblow_pair() -> (World, u32, u32) {
+        let (mut w, area) = world();
+        let attacker = creature(&mut w, area, 1, [0.0; 3]);
+        let victim = creature(&mut w, area, VICTIM_GROUP, VICTIM_AT);
+        w.get_mut(victim).unwrap().creature.crust_nodes = vec![(HOOK_ID, VICTIM_AT)];
+        w.get_mut(attacker).unwrap().creature.root_node = Some(([0.0; 3], Quat::IDENTITY.to_array()));
+        (w, attacker, victim)
+    }
+
+    /// A paired deathblow's placement: the start binds the attacker to its victim, sets its manual placement and places its cast the stand-off
+    /// (both personal spaces and 1.2 m) from the victim, facing it, over 0.15 of the clip; its clips' events walk the root onto the victim's hook;
+    /// its end gives the placement back (snapped to the ground) and turns the rate to a reverse.
+    #[test]
+    fn a_paired_deathblow_places_its_attacker_walks_its_root_and_ends_in_a_reverse() {
+        let (mut w, attacker, victim) = deathblow_pair();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&NoTables);
+        let stand_off = ranged_spaces(&f, attacker, victim) + paragon_core::sync::DEATHBLOW_STAND_OFF;
+        let placed = paragon_core::deathblow_bind(&mut f, attacker, victim, 0, Some(1), Some(1)).unwrap();
+        let at = placed.position.unwrap();
+        assert!(
+            near(at[0], VICTIM_AT[0] - stand_off) && near(at[1], 0.0),
+            "{at:?} for a stand-off of {stand_off}"
+        );
+        assert!(
+            near(placed.facing.unwrap(), -std::f32::consts::FRAC_PI_2.to_degrees()),
+            "faces the victim"
+        );
+        assert_eq!(placed.percentage, paragon_core::sync::DEATHBLOW_SLIDE_SHARE);
+        // Bound to the victim, its controller off (+0x420).
+        assert_eq!(w.sync_align(attacker).unwrap().bound, Some(victim));
+        assert_eq!(w.get(attacker).unwrap().state[MANUAL_PLACEMENT], 1);
+
+        // The attacker's clip says where the pair's root goes, at 2 m a second; the root is walked toward the victim's hook.
+        paragon_core::animation::sync_align::on_attach_point_event(
+            &mut w,
+            attacker,
+            ATTACKER_ATTACH_EVENT,
+            &RATE.to_string(),
+        );
+        paragon_core::animation::sync_align::on_attach_point_event(
+            &mut w,
+            victim,
+            VICTIM_ATTACH_EVENT,
+            &RATE.to_string(),
+        );
+        assert!(
+            w.sync_rate_runs(attacker),
+            "the victim is bound only once its death is shown"
+        );
+        let model = ([0.0; 3], Quat::IDENTITY);
+        let step = w.sync_root_pose(attacker, SECOND, model, [0.0; 3], 0.0).unwrap();
+        assert!(near(step.goal[0], RATE), "{:?}", step.goal);
+
+        // The command's end, however it ends: the placement given back and the rate turned to a reverse.
+        w.get_mut(attacker).unwrap().current = Some(CommandData {
+            kind: DEATHBLOW,
+            ..CommandData::default()
+        });
+        w.sync_requests.clear();
+        assert!(w.clear_current_command(attacker, true, true));
+        assert!(!w.get(attacker).unwrap().state.contains_key(MANUAL_PLACEMENT));
+        assert_eq!(w.deathblow_snaps, [attacker]);
+        assert!(w.sync_align(attacker).unwrap().is_rate_negative());
+        assert!(w.sync_requests.contains(&SyncRequest::RebaseRootMotion(attacker)));
+    }
+
+    /// A creature that begins any other command lets go of the pair, its partner too (`OnCommandStarted` 0x006A00B0, `StopPartnerRate` 0x007C1EA0).
+    #[test]
+    fn a_creature_that_begins_another_command_ends_its_pairs_rate() {
+        let (mut w, attacker, victim) = deathblow_pair();
+        w.sync_bind(attacker, victim);
+        paragon_core::animation::sync_align::on_attach_point_event(
+            &mut w,
+            attacker,
+            ATTACKER_ATTACH_EVENT,
+            &RATE.to_string(),
+        );
+        assert!(w.sync_rate_runs(attacker));
+        paragon_core::animation::sync_align::on_command_started(&mut w, attacker, paragon_core::PLAY_ANIMATION);
+        assert!(!w.sync_rate_runs(attacker));
+    }
+
+    /// A deathblow's attacker is placed plainly by the root motion (`ApplyRootMotion` 0x006A3150 tests only +0x420, 0x006A3492), alive as it is.
+    #[test]
+    fn a_living_attacker_with_its_manual_placement_set_is_placed_plainly() {
+        let (mut w, attacker, victim) = deathblow_pair();
+        assert!(!paragon_core::movement::plain_placed(&mut w, Some(&NoTables), attacker));
+        paragon_core::deathblow_bind(&mut Functions::new(&mut w), attacker, victim, 0, Some(1), Some(1));
+        assert!(paragon_core::movement::plain_placed(&mut w, Some(&NoTables), attacker));
+    }
+}

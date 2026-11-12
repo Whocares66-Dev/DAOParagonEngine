@@ -128,6 +128,10 @@ pub struct CreatureData {
     /// How far its model's node `head` is above the model's own z, as the host last posed it (slot 0x1B0, 0x006A1A30 with 1;
     /// the attack's sight test raises each end by it, 0x0067C750); none with no model or no such node (then 1.75 m).
     pub head: Option<f32>,
+    /// Where its model's node named "root" is, in the game's space (the node's slots 8 and 0xC asked with the identity: its world
+    /// place and rotation (x, y, z, w) as the host last posed it), none with no model or no such node. The sync-align's record keeps
+    /// the node (`UpdateRecord` 0x007C17C0's `FindRootNodeByName`) and `AdjustRootMotion` (0x007C1B70) reads its place.
+    pub root_node: Option<([f32; 3], [f32; 4])>,
     /// The byte at creature +0xB80: seen by the party. Set when an active party member's `AddPerceived` (0x006B3240, the
     /// APPEAR path, 0x006B3291) takes this creature into its list; cleared when the controlled creature's update loses it
     /// (`UpdatePerception` 0x006B89B0, 0x006B8C2F), and at the creature's making (`InitMembers` 0x006B4070, 0x006B4163). The

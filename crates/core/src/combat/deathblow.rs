@@ -25,13 +25,14 @@
 //!   (pushes 0x00747403-0x0074743A), and where it finds one `CCObject::SetPosition(found, 0)` (0x00695540; a place equal to
 //!   the creature's own changes nothing, 0x0069555E). Last `Commands::EndShared` (0x00746900).
 //!
-//! Not here: the manual placement's snap and the sync-align (Paragon's deathblow neither lifts the attacker off the ground nor
-//! binds a sync-align record, so both are nothing; `animation::sync_align` has the rule for when a host does).
+//! The start's pair half is [`Functions::deathblow_bind`] (the attacker bound to its victim, its dwarf offset, its manual placement
+//! set and the cast's placement); the end's is here too: the manual placement given back (a ground snap, before the safe place) and the
+//! sync-align's rate reversed. `animation::sync_align` has the pair's rate and the root's walk.
 //! INFERRED (#169): that `SetPosition`'s own handler (vtable +0x7C) adds nothing to the found place but its ground height,
 //! which the search here already gives (snap_location answers a place on the ground where the exe passes snap 0).
 
 use crate::commands::{CommandData, DEATHBLOW};
-use crate::movement::INTERACTION_COUNT;
+use crate::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
 use crate::vm::functions::Functions;
 use crate::world::World;
 
@@ -86,13 +87,76 @@ impl World {
             self.interface.camera_followed.retain(|&c| c != attacker);
         }
         self.interface.time_scale.release(attacker);
+        let mut manual = false;
         if let Some(o) = self.get_mut(attacker) {
             o.state.insert(INTERACTION_COUNT, 1);
+            // `CCCreature::EndManualPlacement` (0x006BA870, the creature's vtable call after `SetControllerInteractionCount` in
+            // 0x00747360): where +0x420 was set it is cleared and the creature snapped to the ground (`SnapToGround(0)`).
+            manual = o.state.remove(MANUAL_PLACEMENT).is_some_and(|v| v != 0);
         }
+        if manual && !self.deathblow_snaps.contains(&attacker) {
+            self.deathblow_snaps.push(attacker);
+        }
+        // Then `SyncAlign::ReverseIfPositive` (0x007C1A30) on +0x744: a rate still running is turned to a reverse.
+        crate::animation::sync_align::reverse_if_positive(self, attacker);
         if !self.deathblow_ends.contains(&attacker) {
             self.deathblow_ends.push(attacker);
         }
     }
+}
+
+/// The column `SyncAlign::SetDwarfOffsetFromTable` (0x007C1600) reads, hash 0xE639A8C5: "DwarfOffset" of the sync tables.
+pub const COLUMN_DWARF_OFFSET: &str = "DwarfOffset";
+/// The appearance row id (`+0x58` of the creature's appearance record, `+0x7B0`) whose creature takes a dwarf offset
+/// (`CMP word ptr [ESI + 0x58], 0x3` at 0x007C1639).
+pub const DWARF_APPEARANCE: i32 = 3;
+
+/// What `Commands::DeathblowStart` (0x00745E10) does for a blow with a victim after its row is chosen (0x0074618F-0x007463D9), the
+/// attacker's half of the pair: the record's dwarf offset back to 1.0 where it has one (0x0074618F); the attacker bound to the
+/// target (its +0x744, 0x0074635F); the cast's placement request (`DeathblowParams`, [`crate::sync::deathblow_request`]) and its
+/// placement as `AddPlayAnimationSubAction` (0x007A5FC0) computes it for the cast (`ComputeClipPlacement` 0x007A5A30, at the
+/// positions now); the dwarf offset from the table (`SetDwarfOffsetFromTable` 0x007C1600 with the request's table, else 0x76, the
+/// target's appearance row and the attacker's id: set where the attacker's own appearance row is [`DWARF_APPEARANCE`] and the
+/// row has a `DwarfOffset` above 1e-6); and the attacker's manual placement set (+0x420, 0x007463D9). `attacker_appearance` and
+/// `target_appearance` are the two creatures' appearance row ids (`+0x7B0`, +0x58). Answers the cast's placement.
+pub fn deathblow_bind(
+    f: &mut Functions<'_>,
+    attacker: u32,
+    target: u32,
+    placement: i32,
+    attacker_appearance: Option<i32>,
+    target_appearance: Option<i32>,
+) -> Option<crate::sync::Placement> {
+    // The record's dwarf offset: 1.0 (0x0074618F, the store of the float 1.0 at the record's +0x14).
+    if let Some(r) = f
+        .world
+        .sync_aligns
+        .get_mut(&attacker)
+        .and_then(|s| s.record_mut_if_made())
+    {
+        r.dwarf_offset = 1.0;
+    }
+    f.world.sync_bind(attacker, target);
+    let spaces = crate::combat::attack::ranged_spaces(f, attacker, target);
+    let request = crate::sync::deathblow_request(target, placement, target_appearance, spaces);
+    let placed = f
+        .data
+        .and_then(|d| crate::sync::compute_clip_placement(f.world, d, attacker, &request));
+    let table = if request.table == 0 {
+        crate::sync::TABLE_DEATHBLOW_DEFAULT
+    } else {
+        request.table
+    };
+    let value = target_appearance
+        .and_then(|row| f.data.and_then(|d| d.m2da_float(table, COLUMN_DWARF_OFFSET, row, "")))
+        .unwrap_or(0.0);
+    f.world
+        .sync_align_mut(attacker)
+        .set_dwarf_offset_from_table(attacker_appearance == Some(DWARF_APPEARANCE), value);
+    if let Some(o) = f.world.get_mut(attacker) {
+        o.state.insert(MANUAL_PLACEMENT, 1);
+    }
+    placed
 }
 
 impl Functions<'_> {
@@ -100,10 +164,22 @@ impl Functions<'_> {
     /// creature check; a place found other than its own is where it is put. With no walk grid (the outer None) or nothing found
     /// it stays.
     pub fn deathblow_safe_places(&mut self) {
+        let snaps = std::mem::take(&mut self.world.deathblow_snaps);
         for attacker in std::mem::take(&mut self.world.deathblow_ends) {
-            let Some(at) = self.world.get(attacker).map(|o| o.position) else {
+            let Some(mut at) = self.world.get(attacker).map(|o| o.position) else {
                 continue;
             };
+            // `EndManualPlacement`'s `SnapToGround(0)` (0x006BA870) comes before the safe place is looked for.
+            if snaps.contains(&attacker) {
+                let snapped = self.snap_placement(attacker, at);
+                if snapped != at {
+                    at = snapped;
+                    if let Some(o) = self.world.get_mut(attacker) {
+                        o.position = at;
+                    }
+                    self.world.place(attacker);
+                }
+            }
             let probe = self.safe_probe(attacker, false);
             let Some(Some(found)) = self
                 .data
@@ -305,5 +381,64 @@ mod tests {
     fn a_blow_with_no_target_still_has_its_row_and_kills_nobody() {
         let c = choose(None, 0, None, true);
         assert_eq!((c.row, c.placement, c.victim), (1, 0, None));
+    }
+
+    /// `DeathblowStart` (0x00745E10, 0x0074618F-0x007463D9): the attacker is bound to its victim, its manual placement set (+0x420), and its
+    /// record's offset reset to 1.0; a dwarf (appearance row 3) takes the `DwarfOffset` of table 0x76 at the target's row
+    /// (`SetDwarfOffsetFromTable` 0x007C1600), another attacker does not.
+    #[test]
+    fn a_deathblow_binds_its_attacker_and_gives_a_dwarf_its_offset() {
+        /// The target's appearance row, and the offset its row in the default table gives.
+        const TARGET_ROW: i32 = DWARF_APPEARANCE + 1;
+        /// Fixture: the offset the target's row gives.
+        const OFFSET: f32 = 1.5;
+        /// Fixture: how far along +x the target stands.
+        const TARGET_X: f32 = 3.0;
+        /// Fixture: the offset the record held before the blow.
+        const HELD: f32 = 2.0;
+        /// Fixture: the offset a record has when no table gave one.
+        const UNSET: f32 = 1.0;
+        struct Dwarf;
+        impl crate::world::game::Data for Dwarf {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+                (table == crate::sync::TABLE_DEATHBLOW_DEFAULT && column == COLUMN_DWARF_OFFSET && row == TARGET_ROW)
+                    .then_some(OFFSET)
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        for (attacker_row, offset) in [(DWARF_APPEARANCE, OFFSET), (TARGET_ROW, UNSET)] {
+            let mut w = World::default();
+            let a = attacker(&mut w);
+            let t = w.add(ObjectType::Creature, "target", "target", 0, [TARGET_X, 0.0, 0.0]);
+            w.sync_align_mut(a).set_dwarf_offset(HELD);
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&Dwarf);
+            deathblow_bind(&mut f, a, t, 0, Some(attacker_row), Some(TARGET_ROW));
+            assert_eq!(w.sync_align(a).unwrap().bound, Some(t));
+            assert_eq!(w.get(a).unwrap().state[MANUAL_PLACEMENT], 1);
+            assert_eq!(
+                w.sync_align(a).unwrap().record().unwrap().dwarf_offset,
+                offset,
+                "attacker row {attacker_row}"
+            );
+        }
+    }
+
+    /// The end gives the manual placement back: it is cleared and the attacker snapped to the ground before its safe place is looked for
+    /// (`EndManualPlacement` 0x006BA870).
+    #[test]
+    fn the_end_clears_the_manual_placement_and_asks_for_the_snap() {
+        let mut w = World::default();
+        let a = attacker(&mut w);
+        w.get_mut(a).unwrap().state.insert(MANUAL_PLACEMENT, 1);
+        let done = w.get_mut(a).unwrap().current.take().unwrap();
+        w.command_ended(a, &done, CLEARED, false);
+        assert!(!w.get(a).unwrap().state.contains_key(MANUAL_PLACEMENT));
+        assert_eq!(w.deathblow_snaps, [a]);
     }
 }
