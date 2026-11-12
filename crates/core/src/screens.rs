@@ -272,22 +272,27 @@ pub fn save_allowed(world: &World, kind: i32) -> bool {
     crate::may_autosave(world) && (kind == 1 || saving_enabled(world))
 }
 
-/// The `sound_gui` row of a manual save's click (`PlayGUISound(0x46, "Click")`, `HandleMessage_SaveGameMessage`'s case 0).
+/// The `sound_gui` row of a manual save's click (`PlayGUISound(0x46, "Click")`, `HandleMessage_SaveGameMessage`'s case 0:
+/// the PUSH at 0x006D1CCD).
 pub const MANUAL_SAVE_CLICK: i32 = 0x46;
-/// The `sound_gui` row of a quick save's click (`PlayGUISound(0x47, "Click")`, its case 2).
+/// The `sound_gui` row of a quick save's click (`PlayGUISound(0x47, "Click")`, its case 2: the PUSH at 0x006D1D62).
 pub const QUICK_SAVE_CLICK: i32 = 0x47;
+/// A `SaveGameMessage`'s kind for a manual save: case 0 of the handler's switch (`JMP [EBX*4 + 0x6D1E4C]` at 0x006D1CB3).
+pub const SAVE_KIND_MANUAL: i32 = 0;
+/// A `SaveGameMessage`'s kind for a quick save: case 2 of the handler's switch (`JMP [EBX*4 + 0x6D1E4C]` at 0x006D1CB3).
+pub const SAVE_KIND_QUICK: i32 = 2;
 
 /// `SaveLoadProxy::HandleMessage_SaveGameMessage` (0x006D1C60)'s click: once the controller's gate lets saves and loads
 /// ([`crate::may_autosave`], `CanSaveOrLoad` 0x006CB740), a manual save (0) or a quick save (2) plays `sound_gui`'s "Click"
 /// before any of its own tests, so the click is heard even where the save is then refused (saving turned off in combat or a
 /// conversation). An autosave (1) and the post-campaign save (3) play none.
-pub fn save_message_click(world: &mut World, kind: i32) {
+pub fn handle_message_save_game_message(world: &mut World, kind: i32) {
     if !crate::may_autosave(world) {
         return;
     }
     let row = match kind {
-        0 => MANUAL_SAVE_CLICK,
-        2 => QUICK_SAVE_CLICK,
+        SAVE_KIND_MANUAL => MANUAL_SAVE_CLICK,
+        SAVE_KIND_QUICK => QUICK_SAVE_CLICK,
         _ => return,
     };
     world
@@ -587,8 +592,8 @@ mod tests {
             assert!(save_allowed(&w, 1) && save_allowed(&w, 3), "{mode:?}");
             // The click comes first, past the controller's gate alone: a manual save refused here is still heard.
             w.interface.sounds.clear();
-            save_message_click(&mut w, 0);
-            save_message_click(&mut w, 1);
+            handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL);
+            handle_message_save_game_message(&mut w, 1);
             assert_eq!(
                 w.interface.sounds,
                 [crate::interface::sound::SoundRequest::Gui {

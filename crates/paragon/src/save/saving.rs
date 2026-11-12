@@ -102,7 +102,7 @@ impl Plugin for SavingPlugin {
 /// the first three kinds while a switch to loading waits or a save is under way) and says nothing when it refuses (the
 /// player's cue is the greyed Save, `SaveLoad.SavingEnabled`). Whether it was asked for.
 pub fn ask(world: &mut World, what: SaveAsk) -> bool {
-    paragon_core::screens::save_message_click(&mut world.resource_mut::<ScriptWorld>().0, what.kind);
+    paragon_core::screens::handle_message_save_game_message(&mut world.resource_mut::<ScriptWorld>().0, what.kind);
     if !paragon_core::screens::save_allowed(&world.resource::<ScriptWorld>().0, what.kind) {
         info!(
             "save: {} refused (kind {}): the game does not allow it now",

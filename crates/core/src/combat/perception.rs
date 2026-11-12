@@ -1596,24 +1596,30 @@ mod tests {
     fn rebuild_creature_tree_0x00686c10_builds_the_controlled_creatures_area_alone() {
         /// Fixture: an area id other than the hero's.
         const OTHER_AREA: u32 = 1000;
+        /// Fixture: where the two creatures stand, each in its own area.
+        const SPOT: [f32; 3] = [1.0, 0.0, 0.0];
+        /// Fixture: a query radius that takes in the spot alone.
+        const REACH: f32 = 5.0;
+        /// Fixture: a place far from the spot, beyond the reach.
+        const AWAY: [f32; 3] = [40.0, 0.0, 0.0];
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let near = w.add(ObjectType::Creature, "n", "n", here, [1.0, 0.0, 0.0]);
-        let far = w.add(ObjectType::Creature, "f", "f", OTHER_AREA, [1.0, 0.0, 0.0]);
+        let near = w.add(ObjectType::Creature, "n", "n", here, SPOT);
+        let far = w.add(ObjectType::Creature, "f", "f", OTHER_AREA, SPOT);
         for c in [near, far] {
             w.get_mut(c).unwrap().active = true;
         }
         rebuild_creature_trees(&mut w, &|_, _, _| true);
-        assert!(creatures_near(&w, here, [1.0, 0.0, 0.0], 5.0).contains(&near));
-        assert!(creatures_near(&w, OTHER_AREA, [1.0, 0.0, 0.0], 5.0).is_empty());
+        assert!(creatures_near(&w, here, SPOT, REACH).contains(&near));
+        assert!(creatures_near(&w, OTHER_AREA, SPOT, REACH).is_empty());
         // The hero goes to the other area: its tree is built, and the first area's is kept as it was.
         crate::world::add_to_object_lists(&mut w, hero, OTHER_AREA);
-        w.get_mut(near).unwrap().position = [40.0, 0.0, 0.0];
+        w.get_mut(near).unwrap().position = AWAY;
         rebuild_creature_trees(&mut w, &|_, _, _| true);
-        assert!(creatures_near(&w, OTHER_AREA, [1.0, 0.0, 0.0], 5.0).contains(&far));
+        assert!(creatures_near(&w, OTHER_AREA, SPOT, REACH).contains(&far));
         assert!(
-            creatures_near(&w, here, [1.0, 0.0, 0.0], 5.0).contains(&near),
+            creatures_near(&w, here, SPOT, REACH).contains(&near),
             "the old area's tree is stale"
         );
     }
@@ -1624,11 +1630,15 @@ mod tests {
     fn rebuild_creature_tree_0x00686c10_keeps_the_join_order_for_ties() {
         /// Fixture: an area id other than the hero's, where the first creature waits before it joins.
         const ELSEWHERE: u32 = 1000;
+        /// Fixture: the one place both creatures stand at, a tie on every axis.
+        const SPOT: [f32; 3] = [1.0, 0.0, 0.0];
+        /// Fixture: a query radius that takes in the spot alone.
+        const REACH: f32 = 5.0;
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let first_id = w.add(ObjectType::Creature, "a", "a", ELSEWHERE, [1.0, 0.0, 0.0]);
-        let second_id = w.add(ObjectType::Creature, "b", "b", here, [1.0, 0.0, 0.0]);
+        let first_id = w.add(ObjectType::Creature, "a", "a", ELSEWHERE, SPOT);
+        let second_id = w.add(ObjectType::Creature, "b", "b", here, SPOT);
         crate::world::add_to_object_lists(&mut w, first_id, here);
         /// Fixture: the hero's place, far from the two so the tree's split puts them alone on one side.
         const HERO_AWAY: [f32; 3] = [100.0, 0.0, 0.0];
@@ -1637,14 +1647,10 @@ mod tests {
             w.get_mut(c).unwrap().active = true;
         }
         rebuild_creature_trees(&mut w, &|_, _, _| true);
-        let by_join = KdTree::build(
-            vec![(second_id, [1.0, 0.0, 0.0], true), (first_id, [1.0, 0.0, 0.0], true)],
-            0,
-        )
-        .unwrap();
+        let by_join = KdTree::build(vec![(second_id, SPOT, true), (first_id, SPOT, true)], 0).unwrap();
         let mut expected = Vec::new();
-        by_join.walk([1.0, 0.0, 0.0], 5.0, &mut expected);
-        let met: Vec<u32> = creatures_near(&w, here, [1.0, 0.0, 0.0], 5.0)
+        by_join.walk(SPOT, REACH, &mut expected);
+        let met: Vec<u32> = creatures_near(&w, here, SPOT, REACH)
             .into_iter()
             .filter(|c| [first_id, second_id].contains(c))
             .collect();
