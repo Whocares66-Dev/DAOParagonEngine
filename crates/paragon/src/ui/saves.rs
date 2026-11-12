@@ -828,7 +828,7 @@ fn refresh_world(world: &mut World) {
     let tree = world.resource::<crate::ui::gui::SharedTree>().clone();
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let talks = world.resource::<Talks>().clone();
-    refresh(&tree, world.resource::<ScriptWorld>(), &install, &talks, Choose::Keep);
+    refresh(&tree, world.resource::<ScriptWorld>(), &install, &talks, Choose::Keep); // DeleteSaveGame's CALL 0x006D174B
 }
 
 /// A game loaded, by the load screen, the death screen's Load last save or the remote control (#159): every screen let go

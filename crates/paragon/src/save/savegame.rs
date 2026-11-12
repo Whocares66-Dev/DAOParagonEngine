@@ -862,7 +862,7 @@ pub fn world_from_save(
     // +0x230 at 0x006046DA), so the campaign world below carries the same name.
     let mut world = crate::scripting::world_of_campaign(game, install);
     world.now = now;
-    restore_module_id(&mut world, save.campaign.id);
+    restore_module_id(&mut world, save.campaign.id); // CALL 0x006C7AB6 (UpdateGameLoad constructs the module)
     // The world timer and the time played go on from the save's (WorldTimer::Load, 0x00A36010, at the load's step 5).
     world.set_clocks(save.world_timer.0, save.world_timer.1, f64::from(save.seconds_played));
     crate::creature::character::embed_morph(save.hero.morph.clone());

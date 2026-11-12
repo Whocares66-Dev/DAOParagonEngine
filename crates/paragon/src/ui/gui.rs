@@ -5169,13 +5169,8 @@ fn front_end(
     // The hero list, and its first character chosen, as the start menu comes up (GameModePregame's start, 0x0064CB50 →
     // 0x006D0720).
     if front == 0 && !*listed {
-        crate::ui::saves::refresh(
-            &tree,
-            &world,
-            &install.0,
-            &talks,
-            crate::ui::saves::Choose::ResetForPregame,
-        );
+        let reset = crate::ui::saves::Choose::ResetForPregame;
+        crate::ui::saves::refresh(&tree, &world, &install.0, &talks, reset); // CALL 0x0064CC20
     }
     *listed = front == 0;
 }
