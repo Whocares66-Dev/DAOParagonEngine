@@ -1705,7 +1705,7 @@ impl WalkGrid {
         cut
     }
 
-    /// RequestPath's ends, on a call with no search under way (the goal's IsFree at 0x0073EC56 and NearestFree at 0x0073ECB3, the
+    /// The ends a RequestPath call settles when no search is under way (the goal's IsFree at 0x0073EC56 and NearestFree at 0x0073ECB3, the
     /// start's IsFree at 0x0073ECD2, FanSearch at 0x0073ECF5 and NearestFree at 0x0073ED20): a goal that is not free takes NearestFree within
     /// [`GOAL_REACH`] back toward the start (none found, it stays); a start that is not free takes the fan search within
     /// [`START_REACH`] toward the goal (the path's start alone changes), else NearestFree within the same (the creature is
@@ -1828,11 +1828,11 @@ impl WalkGrid {
             // s is the controller's +4 (0x0073DEA1), the stamp radius (0x00A62730).
             // The ends are settled where no search is under way (0x0073EB91); FanSearch is called at 0x0073ECF5.
             let own = paragon_core::SafeProbe {
-                half: m.stamp_radius(), // the controller's +4, 0x00A62730 (read at 0x0073DEA1)
+                half: m.stamp_radius(), // the controller's +4 (0x0073DEA1: [[+0x10]+4])
                 ..Default::default()
             };
-            // FanSearch 0x0073DF70 is called at 0x0073ECF5, in RequestPath 0x0073EA80.
-            let (start, goal, moved) = self.request_ends(from, to, m, rng, scene, probe.unwrap_or(&own));
+            let ends = self.request_ends(from, to, m, rng, scene, probe.unwrap_or(&own)); // 0x0073ECF5 FanSearch
+            let (start, goal, moved) = ends;
             moved_start = moved;
             *search = Some(PathSearch::new(self, start, goal, m, smooth));
         }
@@ -2755,19 +2755,31 @@ pub(crate) mod tests {
         assert!(seen.0 < -30.0 && seen.1 > 0.0, "the range is used: {seen:?}");
     }
 
+    /// Fixture: the side of an open grid, in cells.
+    const OPEN_SIDE: i32 = 40;
+    /// Fixture: the row the walkers stand in and the column the fan search starts from, the grid's middle.
+    const MIDDLE: i32 = OPEN_SIDE / 2;
+    /// Fixture: the columns of a walk's start and its goal.
+    const WEST: i32 = 5;
+    const EAST: i32 = 30;
+    /// Fixture: a cell kind that blocks (a wall's, 9).
+    const BLOCKED_KIND: u8 = 9;
+    /// Fixture: how far past the start a wall stands, in metres.
+    const WALL_AT: f32 = 0.01;
+
     /// FanSearch (0x0073DF70) takes a candidate only when IsLocationSafe's ray and the segment from the start both pass
     /// (0x0073E1B4 then 0x0073E1DC): a start against a shut door or a wall, its goal beyond, is not given a spot across it.
     #[test]
     fn fan_search_0x0073df70_refuses_a_candidate_across_a_wall_from_the_start() {
-        let g = make(vec![0u8; 40 * 40], 40);
+        let g = make(vec![0u8; (OPEN_SIDE * OPEN_SIDE) as usize], OPEN_SIDE);
         let m = Mover::default();
-        let start = g.centre(20, 20).truncate();
+        let start = g.centre(MIDDLE, MIDDLE).truncate();
         let mut rng = Randoms::default();
         let open = g
             .fan_search_with(start, Vec2::X, START_REACH, m, &mut rng, &|_| true, &|_| true)
             .expect("free ground");
         assert!(open.x > start.x, "toward the goal when nothing is in the way: {open:?}");
-        let wall = start.x + 0.01;
+        let wall = start.x + WALL_AT;
         let behind = g
             .fan_search_with(
                 start,
@@ -2798,11 +2810,11 @@ pub(crate) mod tests {
     /// (0x0073EC5D, 0x0073ECD9): the probe for the repairs' rays is needed then alone.
     #[test]
     fn request_path_0x0073ea80_needs_the_repair_rays_only_for_a_call_that_repairs_an_end() {
-        let mut g = make(vec![0u8; 40 * 40], 40);
+        let mut g = make(vec![0u8; (OPEN_SIDE * OPEN_SIDE) as usize], OPEN_SIDE);
         let m = Mover::default();
-        let (a, b) = (g.centre(20, 5).truncate(), g.centre(20, 30).truncate());
+        let (a, b) = (g.centre(MIDDLE, WEST).truncate(), g.centre(MIDDLE, EAST).truncate());
         assert!(!g.ends_need_rays(&None, a, b, m), "both free");
-        g.set_kind(20, 30, 9);
+        g.set_kind(MIDDLE, EAST, BLOCKED_KIND);
         assert!(g.ends_need_rays(&None, a, b, m), "the goal is blocked");
     }
 

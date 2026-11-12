@@ -256,8 +256,9 @@ pub(crate) fn is_location_safe_in(
     at: [f32; 3],
     probe: &paragon_core::SafeProbe,
 ) -> bool {
-    // IsFree at the half radius (0x0073DE94, 0x00A62A90), then the one ray (0x0073DF06, 0x0067CFA0).
-    grid.is_free_with(Vec2::new(at[0], at[1]), probe.half * 0.5, false, false) && ray_clear(ground, probe, at)
+    // IsFree at the half radius, then the one ray.
+    let free = grid.is_free_with(Vec2::new(at[0], at[1]), probe.half * 0.5, false, false); // 0x0073DE94 -> 0x00A62A90
+    free && ray_clear(ground, probe, at) // 0x0073DF06 -> 0x0067CFA0
 }
 
 /// The overlay of walkable cells.
