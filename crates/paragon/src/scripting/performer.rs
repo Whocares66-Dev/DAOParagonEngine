@@ -232,8 +232,9 @@ pub(super) fn sheathing(
         )
     });
     // 0x007A273A: flag 0 of its data and the combat state 1 end it at once.
-    if paragon_core::performing::stance_skipped(command.flags.first().copied().unwrap_or(false), combat_state) {
-        // `IsInCombat`, CALL 0x007A2733
+    let flag0 = command.flags.first().copied().unwrap_or(false);
+    let skipped = paragon_core::performing::stance_skipped(flag0, combat_state); // `IsInCombat`, CALL 0x007A2733
+    if skipped {
         world.complete(object, SUCCESSFUL); // RET 0x007A298A
         return;
     }
@@ -244,8 +245,8 @@ pub(super) fn sheathing(
         world.complete(object, SUCCESSFUL); // RET 0x007A298A
         return;
     }
-    match play_stance(world, performer, player, transitions, object, drawn, combat_state, now) {
-        // `AddSubAction`, CALL 0x007A2883
+    let step = play_stance(world, performer, player, transitions, object, drawn, combat_state, now); // CALL 0x007A2883
+    match step {
         Some(seconds) => performer.until = Some(now + seconds),
         None => world.complete(object, SUCCESSFUL),
     }

@@ -119,15 +119,8 @@ pub(super) fn stance(
                 }
                 carry_out::Draw::Overlay(row) => {
                     // `PlayOverlayAnimation(row, 0, 3.0)` alone (0x006ABB30's call, 0x006ABC85's): the trees are `change.trees`.
-                    play_overlay_animation(
-                        // CALL 0x006ABC89
-                        &world.0,
-                        &mut performer,
-                        &mut player,
-                        object.0,
-                        row == carry_out::OVERLAY_DRAW,
-                        now,
-                    );
+                    let draw = row == carry_out::OVERLAY_DRAW;
+                    play_overlay_animation(&world.0, &mut performer, &mut player, object.0, draw, now); // CALL 0x006ABC89
                 }
                 carry_out::Draw::Sheathing => {
                     let random = performer.random();
