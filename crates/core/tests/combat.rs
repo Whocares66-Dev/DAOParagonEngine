@@ -570,3 +570,38 @@ fn find_deathblow_sync_placement_0x006a3780_turns_the_orientation_by_minus_angle
     assert_eq!(deathblow_position(EAST, ATTACKER_RADIUS, [0.0; 3], NORTH, rows), 1);
     assert_eq!(deathblow_position(WEST, ATTACKER_RADIUS, [0.0; 3], NORTH, rows), 0);
 }
+
+/// A dual wielder's off-hand swing (its swing record's off hand alone attacking) lands at its clip's "|Left" impact with the
+/// off hand's result: `CCCreature::OnAnimEventAttackImpact` (0x006A6230) raises the off-hand record for an event whose
+/// string has "Left", the main hand's otherwise. The impacts are the events of the clip played (mh_c.dw_atk_v3.evt's event 1
+/// at 0.7 s says "|Left"), not those of another arrangement's clip for the same row, whose plain impact would raise the
+/// main hand's empty record and strike nothing (#429: Daveth's drawn off-hand swings).
+#[test]
+fn an_off_hand_swing_strikes_with_its_off_hand_at_its_clips_left_impact() {
+    use paragon_core::swing::{SwingEvents, swing_impacts};
+    /// Fixture: the result of the off hand's roll, a hit (COMBAT_RESULT_HIT).
+    const HIT: i32 = 1;
+    /// Fixture: the swing's target.
+    const TARGET: u32 = 7;
+    /// Fixture: the impact event of mh_c.dw_atk_v3.evt (id 1, 0.7 s, "|Left").
+    const DW_LEFT_IMPACT: (u32, f64, &str) = (1, 0.7, "|Left");
+    let swing = paragon_core::Swing {
+        hands: [
+            paragon_core::Hand::default(),
+            paragon_core::Hand {
+                result: HIT,
+                target: TARGET,
+                effect: 0,
+            },
+        ],
+        duration: None,
+        aim_loop: None,
+        left: true,
+    };
+    let events = SwingEvents::of([DW_LEFT_IMPACT]);
+    let impacts = swing_impacts(Some(&events), 0.0, 1.0, 1.0);
+    assert_eq!(impacts.len(), 1);
+    let blow = swing.of_hand(impacts[0].hand.expect("an impact of its clip names its hand"));
+    assert_eq!(blow.hands[1].result, HIT, "the off hand's record strikes");
+    assert_eq!(blow.hands[0].result, 0);
+}

@@ -887,7 +887,7 @@ impl Attacking<'_> {
                 percentage: paragon_core::PENDING_TURN_BLEND,
             },
         });
-        let events = body.performer.swing_events.get(&turn.clip);
+        let events = body.performer.swing_events.get(&node);
         let impacts = swing_impacts(events, now, 1.0, seconds);
         let reacts = reactions(events, now, 1.0);
         let results: Vec<i32> = swing.hands.iter().map(|h| h.result).collect();
@@ -987,7 +987,7 @@ impl Attacking<'_> {
         }
         // The blow lands at the clip's AttackImpact event, over the speed (the two-handed swings' too: event 1 at
         // 1.07 to 1.27 s); a clip whose events cannot be read at a fraction of the swing.
-        let events = body.performer.swing_events.get(&row);
+        let events = clip.and_then(|(node, _)| body.performer.swing_events.get(&node));
         let impacts = swing_impacts(events, now, speed, seconds);
         let reacts = reactions(events, now, speed);
         let results: Vec<i32> = swing.hands.iter().map(|h| h.result).collect();

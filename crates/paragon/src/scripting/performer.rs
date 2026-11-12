@@ -125,9 +125,12 @@ pub struct Performer {
     /// The clip of its draw or sheathing under way: when it began, its row, and how many of the row's
     /// events have fired (`move_weapons`).
     pub(super) drawing: Option<(f32, i32, usize)>,
-    /// Its swings' events by row (`swing_events`), whether it fights with two weapons (a DW style:
-    /// each hand's swing has its own rows), and the last swing it picked (its key and index).
-    pub swing_events: HashMap<i32, SwingEvents>,
+    /// Its swing clips' events by the clip (`swing_events`): the events are the played clip's own file's, so a row that is
+    /// another clip in another arrangement of the list (a dual wielder's off-hand swings drawn, whose impacts say "|Left") has
+    /// that clip's (`OnAnimEventAttackImpact` 0x006A6230 reads the string of the event the playing clip raised). Then whether
+    /// it fights with two weapons (a DW style: each hand's swing has its own rows), and the last swing it picked (its key and
+    /// index).
+    pub swing_events: HashMap<AnimationNodeIndex, SwingEvents>,
     /// Its cast clips' events by row (`cast_events`: 7, 9, 10).
     pub cast_events: HashMap<i32, [Option<f32>; 3]>,
     pub dual_wield: bool,
@@ -2372,6 +2375,11 @@ pub(crate) fn load_row(
         Tree::Own => {
             performer.clips.insert_file(&file, (node, clip.length));
             performer.clips.insert_loaded(row, (node, clip.length));
+            if super::attack::swings(install).contains(&row) {
+                performer
+                    .swing_events
+                    .insert(node, super::attack::swing_events(install, &file));
+            }
             performer
                 .cast_events
                 .entry(row)

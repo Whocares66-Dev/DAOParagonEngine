@@ -5142,7 +5142,7 @@ impl Drawing<'_, '_, '_, '_> {
         // v1; the rows the engine picks by the results (0x0069F530) are not read yet.
         // S5: the conjures and casts of its abilities (scripting/abilities.rs).
         // sf-creatures: and its death (scripting/death.rs, `die`).
-        let mut swing_events = HashMap::default();
+        let mut swing_events: HashMap<i32, crate::scripting::attack::SwingEvents> = HashMap::default();
         let mut other_files: Vec<(i32, u64, String)> = Vec::new();
         let mut cast_events = HashMap::default();
         for id in crate::scripting::attack::swings(install)
@@ -5260,10 +5260,18 @@ impl Drawing<'_, '_, '_, '_> {
         };
         // The rows the list's arrangement changes, after every row the figure keeps by its place.
         let mut other_rows: Vec<(i32, u64, usize)> = Vec::new();
+        // A swing row's other clip has its own file's events (a dual wielder's drawn off-hand swings: "|Left").
+        let mut other_swing_events: Vec<(usize, crate::scripting::attack::SwingEvents)> = Vec::new();
         for (id, stamp, file) in other_files {
+            let events = crate::scripting::attack::swings(install)
+                .contains(&id)
+                .then(|| crate::scripting::attack::swing_events(install, &file));
             if let Some(made) = make(file) {
                 chosen.push(made);
                 other_rows.push((id, stamp, chosen.len() - 1));
+                if let Some(events) = events {
+                    other_swing_events.push((chosen.len() - 1, events));
+                }
             }
         }
         let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
@@ -5321,7 +5329,12 @@ impl Drawing<'_, '_, '_, '_> {
             .filter_map(|(&node, &flagged)| flagged.then_some(node))
             .collect();
         performer.events = draw_events;
-        performer.swing_events = swing_events;
+        // Each swing clip's events by its node: the base arrangement's rows', then the other arrangements' clips'.
+        performer.swing_events = clips_by_id
+            .iter()
+            .filter_map(|(row, &(node, _))| swing_events.remove(row).map(|events| (node, events)))
+            .chain(other_swing_events.into_iter().map(|(at, events)| (nodes[at], events)))
+            .collect();
         performer.cast_events = cast_events;
         performer.dual_wield = built.record == 3;
         performer.wield = match built.record {
@@ -7378,20 +7391,13 @@ pub fn spawn_character(
                     let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
                     crate::audio::creature_sound::add_events(&install.0, off, &mut bevy_clip);
                     let handle = clips.add(bevy_clip, off);
-                    other_clips.push((
-                        id,
-                        set.stamp(),
-                        (
-                            layered(&mut graph, layers, &mut additive, handle, clip.additive),
-                            clip.length,
-                        ),
-                    ));
+                    let node = layered(&mut graph, layers, &mut additive, handle, clip.additive);
+                    // The other clip's own events (a dual wielder's drawn off-hand swings: "|Left").
+                    if crate::scripting::attack::swings(&install.0).contains(&id) {
+                        swing_events.insert(node, crate::scripting::attack::swing_events(&install.0, off));
+                    }
+                    other_clips.push((id, set.stamp(), (node, clip.length)));
                 }
-            }
-            if crate::scripting::attack::swings(&install.0).contains(&id)
-                && let Some(file) = &file
-            {
-                swing_events.insert(id, crate::scripting::attack::swing_events(&install.0, file));
             }
             if crate::scripting::abilities::CASTS.contains(&id)
                 && let Some(file) = &file
@@ -7406,19 +7412,19 @@ pub fn spawn_character(
                 if let Some(f) = &file {
                     crate::audio::creature_sound::add_events(&install.0, f, &mut bevy_clip);
                 }
-                own_clips.insert(
-                    id,
-                    (
-                        layered(
-                            &mut graph,
-                            layers,
-                            &mut additive,
-                            clips.assets.add(bevy_clip),
-                            clip.additive,
-                        ),
-                        clip.length,
-                    ),
+                let node = layered(
+                    &mut graph,
+                    layers,
+                    &mut additive,
+                    clips.assets.add(bevy_clip),
+                    clip.additive,
                 );
+                if crate::scripting::attack::swings(&install.0).contains(&id)
+                    && let Some(file) = &file
+                {
+                    swing_events.insert(node, crate::scripting::attack::swing_events(&install.0, file));
+                }
+                own_clips.insert(id, (node, clip.length));
             }
         }
     }
