@@ -427,7 +427,9 @@ impl Functions<'_> {
         // other way to the style, sit in the same skipped block of `0x006C19F0`, so nothing recomputes it there.
         // The appearance's slot is written from the item on an equip (`SetSlotFromItem` 0x00748DA0, at 0x006C1790) and cleared
         // on an unequip (`ClearInventorySlot` 0x007489C0), the latter in the same skipped block as the rebuild.
-        let (heraldry, material) = self.item(item).map_or((0, 0), |i| (i.heraldry as u8, i.material));
+        let (base_item, variation, heraldry, material) = self.item(item).map_or((0, 0, 0, 0), |i| {
+            (i.base_item as u16, i.variation as u8, i.heraldry as u8, i.material)
+        });
         if kind == EVENT_UNEQUIP {
             // The item's holder slot 0x18, `SEffectsHolder::RemoveAllEffects` 0x007A1710 (`CALL EDX` at 0x006C1A6B, after the
             // item's stats come off): its effects' remove handlers run and they stay on its record, the visuals stopped, for the
@@ -436,7 +438,9 @@ impl Functions<'_> {
         }
         if kind == EVENT_EQUIP {
             if let Some(o) = self.world.get_mut(creature) {
-                o.creature.slot_looks.set_slot_from_item(slot, heraldry, material);
+                o.creature
+                    .slot_looks
+                    .set_slot_from_item(slot, base_item, variation, heraldry, material);
             }
         } else if !self.keeps_style_on_unequip(creature)
             && let Some(o) = self.world.get_mut(creature)

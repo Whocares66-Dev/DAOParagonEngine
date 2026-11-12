@@ -1096,13 +1096,25 @@ fn slot_of_inventory_slot_and_mask_to_slot_pick_the_appearance_slot_that_equip_a
         [1, NO_SLOT, 19, NO_SLOT]
     );
     let mut looks = SlotLooks::default();
-    looks.set_slot_from_item(4, 9, 33);
+    /// Fixture: a chest item's base item and variation.
+    const BASE_ITEM: u16 = 123;
+    const VARIATION: u8 = 4;
+    looks.set_slot_from_item(4, BASE_ITEM, VARIATION, 9, 33);
     assert_eq!((looks.heraldry[0], looks.material[0]), (Some(9), 33));
+    // The base item and variation are kept too (0x00748DA0: SetSlotBaseItem, SetSlotVariation), read by 0x00747CF0, 0x00747D30.
+    assert_eq!(
+        (looks.get_slot_base_item(0), looks.get_slot_variation(0)),
+        (BASE_ITEM, VARIATION)
+    );
     // An inventory slot with no appearance slot writes nothing.
-    looks.set_slot_from_item(3, 1, 1);
+    looks.set_slot_from_item(3, 1, 1, 1, 1);
     assert_eq!(looks.heraldry.iter().flatten().count(), 1);
     looks.clear_inventory_slot(4);
     assert_eq!((looks.heraldry[0], looks.material[0]), (Some(0xFF), -1));
+    assert_eq!(
+        (looks.get_slot_base_item(0), looks.get_slot_variation(0)),
+        (0xFFFF, 0xFF)
+    );
     // A slot nothing has written holds the constructor's -1 and a slot of 7 or more answers 0xFF (0x00747DC5).
     let fresh = SlotLooks::default();
     assert_eq!(fresh.get_slot_material_type(3), -1);

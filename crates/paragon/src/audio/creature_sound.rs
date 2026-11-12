@@ -220,8 +220,10 @@ fn clamp_armour(v: i32) -> i32 {
     }
 }
 
-/// script.ldf's `INVENTORY_SLOT_CHEST`.
-const SLOT_CHEST: i32 = 4;
+/// The appearance slots of the main hand and the off hand (`SlotOfInventorySlot` 0x007480D0: inventory slots 0 and 1 to 3 and 4),
+/// whose base items `SetSoundMaterials` 0x006A0910 reads.
+const MAIN_HAND_APPEARANCE_SLOT: u8 = 3;
+const OFF_HAND_APPEARANCE_SLOT: u8 = 4;
 
 /// A hand's sound material when none is read (`SetSoundMaterials` 0x006A0910 sets +0x938 and +0x93C to -1 at 0x006A0ABE).
 const NO_HAND_MATERIAL: i32 = -1;
@@ -238,51 +240,45 @@ pub fn materials(install: &Index, world: &paragon_core::World, id: u32) -> Optio
     // where it succeeds, so an apr_base row without it leaves the hand at -1.
     let unarmed = cell_int(install, apr, a, "Sound_Unarmed");
     let mut armour = cell_int(install, apr, a, "Sound_Default_Armor").unwrap_or(16);
-    if !flag("Disabled_Armor_Sounds")
-        && let Some(item) = o
-            .equipped
-            .get(&SLOT_CHEST)
-            .and_then(|i| world.get(*i))
-            .and_then(|i| i.item.as_ref())
-        && item.material > 0
-    {
-        if let Some(m) = cell_int(install, "materialtypes.gda", item.material, "Sound_MatType")
+    // The chest's looks are the appearance's slot 0 as the equips wrote it (`GetSlotMaterialType` 0x00747DB0 and
+    // `GetSlotSoundMatType` 0x007485D0 over the slot's base item and variation), not the equipped item read again.
+    let looks = &o.creature.slot_looks;
+    let material = looks.get_slot_material_type(CHEST_APPEARANCE_SLOT);
+    if !flag("Disabled_Armor_Sounds") && material > 0 {
+        if let Some(m) = cell_int(install, "materialtypes.gda", material, "Sound_MatType")
             && m > 0
         {
             armour = m;
         }
-        // The chest item's variation row's SoundMatType, when above 0, replaces it
-        // (CAppearance::GetSlotSoundMatType 0x007485D0, in SetSoundMaterials 0x006A0910 inside the same test: armour sounds
-        // on and a material above 0). The row is in the table its base item's Variation_Worksheet names
-        // (EquipmentVariationTable 0x00748550); an item with no variation (0xFF) has none.
-        if let Some(m) = chest_variation_sound(install, item.base_item, item.variation)
-            && m > 0
+        // The slot's variation row's SoundMatType, when above 0, replaces it (CAppearance::GetSlotSoundMatType 0x007485D0, in
+        // SetSoundMaterials 0x006A0910 inside the same test: armour sounds on and a material above 0). The row is in the table
+        // its base item's Variation_Worksheet names (EquipmentVariationTable 0x00748550); a slot with no variation (0xFF) has none.
+        if let Some(m) = chest_variation_sound(
+            install,
+            i32::from(looks.get_slot_base_item(CHEST_APPEARANCE_SLOT)),
+            i32::from(looks.get_slot_variation(CHEST_APPEARANCE_SLOT)),
+        ) && m > 0
         {
             armour = m;
         }
     }
-    let hand = |slot: i32| {
-        // 0x006A0AFC and 0x006A0B03/0x006A0B3C: the flag set or the slot empty reads the unarmed material.
-        let item = o
-            .equipped
-            .get(&slot)
-            .and_then(|i| world.get(*i))
-            .and_then(|i| i.item.as_ref());
-        match item {
-            Some(item) if !flag("Disabled_Weapon_Sounds") => {
-                // 0x006A0BE0, 0x006A0BF3: a held item stores bitm_base's InvSoundType (0x7E0505A1), -1 where the cell is
-                // missing (the local is set to -1 before the read).
-                cell_int(install, "bitm_base.gda", item.base_item, "InvSoundType").unwrap_or(NO_HAND_MATERIAL)
-            }
-            _ => unarmed.unwrap_or(NO_HAND_MATERIAL),
+    let hand = |slot: u8| {
+        // 0x006A0AFC and 0x006A0B03/0x006A0B3C: the flag set or the appearance's slot empty (`GetSlotBaseItem` 0x00747CF0 answering
+        // 0xFFFF) reads the unarmed material.
+        let base_item = looks.get_slot_base_item(slot);
+        if flag("Disabled_Weapon_Sounds") || base_item == paragon_core::animation::character::NO_BASE_ITEM {
+            return unarmed.unwrap_or(NO_HAND_MATERIAL);
         }
+        // 0x006A0BE0, 0x006A0BF3: a held item stores bitm_base's InvSoundType (0x7E0505A1), -1 where the cell is
+        // missing (the local is set to -1 before the read).
+        cell_int(install, "bitm_base.gda", i32::from(base_item), "InvSoundType").unwrap_or(NO_HAND_MATERIAL)
     };
     Some(Materials {
         footstep: cell_text(install, apr, a, "Sound_Footstep_Type").unwrap_or_else(|| "Humanoid_Large".into()),
         size: cell_text(install, apr, a, "Sound_Monster_Size").unwrap_or_else(|| "Medium".into()),
         armour: clamp_armour(armour),
-        right: hand(0),
-        left: hand(1),
+        right: hand(MAIN_HAND_APPEARANCE_SLOT),
+        left: hand(OFF_HAND_APPEARANCE_SLOT),
     })
 }
 

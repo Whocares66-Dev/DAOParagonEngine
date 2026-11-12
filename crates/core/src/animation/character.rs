@@ -106,7 +106,20 @@ pub fn mask_to_slot(mask: u32) -> u8 {
 pub struct SlotLooks {
     pub heraldry: [Option<u8>; APPEARANCE_SLOTS],
     pub material: [i32; APPEARANCE_SLOTS],
+    /// Each slot's base item (`SetSlotBaseItem`, the word at +0x12A + 2 slot, read by `GetSlotBaseItem` 0x00747CF0):
+    /// [`NO_BASE_ITEM`] for none.
+    pub base_item: [u16; APPEARANCE_SLOTS],
+    /// Each slot's variation (the byte at +0x138 + slot, `GetSlotVariation` 0x00747D30): [`NO_VARIATION`] for none.
+    pub variation: [u8; APPEARANCE_SLOTS],
 }
+
+/// The base item `ClearInventorySlot` writes (0x007489C0, `SetSlotBaseItem(slot, 0xFFFF)`) and `GetSlotBaseItem` answers for a slot of
+/// 7 or more (0x00747CF0): none. A slot nothing has written holds it here (the constructor is not read).
+pub const NO_BASE_ITEM: u16 = 0xFFFF;
+
+/// The variation `ClearInventorySlot` writes (`SetSlotVariation(slot, 0xFF)`, 0x007489C0) and `GetSlotVariation` answers for a slot of
+/// 7 or more (0x00747D30). A slot nothing has written holds it here (the constructor is not read).
+pub const NO_VARIATION: u8 = 0xFF;
 
 /// The material every slot holds when `CAppearance::CAppearance` has made it: -1, written to +0x148 to +0x160
 /// (its stores to +0x148 to +0x160 follow `OR EAX,0xFFFFFFFF`; no reconciled reading of the constructor yet).
@@ -120,6 +133,8 @@ impl Default for SlotLooks {
         Self {
             heraldry: [None; APPEARANCE_SLOTS],
             material: [UNSET_MATERIAL; APPEARANCE_SLOTS],
+            base_item: [NO_BASE_ITEM; APPEARANCE_SLOTS],
+            variation: [NO_VARIATION; APPEARANCE_SLOTS],
         }
     }
 }
@@ -152,20 +167,42 @@ impl SlotLooks {
             .unwrap_or(NO_SLOT_MATERIAL)
     }
 
-    /// `CAppearance::SetSlotFromItem` (0x00748DA0) for the two values kept here: the item's heraldry byte (item +0x46C) and
-    /// material (+0x4FC) in the appearance slot its inventory slot maps to.
-    pub fn set_slot_from_item(&mut self, inventory_slot: i32, heraldry: u8, material: i32) {
+    /// `CAppearance::GetSlotBaseItem` (0x00747CF0): the base item kept for a slot below 7, else [`NO_BASE_ITEM`].
+    pub fn get_slot_base_item(&self, slot: u8) -> u16 {
+        self.base_item.get(usize::from(slot)).copied().unwrap_or(NO_BASE_ITEM)
+    }
+
+    /// `CAppearance::GetSlotVariation` (0x00747D30): the variation kept for a slot below 7, else [`NO_VARIATION`].
+    pub fn get_slot_variation(&self, slot: u8) -> u8 {
+        self.variation.get(usize::from(slot)).copied().unwrap_or(NO_VARIATION)
+    }
+
+    /// `CAppearance::SetSlotFromItem` (0x00748DA0) for the values kept here: the item's base item (item +0x464), variation
+    /// (+0x466), heraldry byte (+0x46C) and material (+0x4FC) in the appearance slot its inventory slot maps to.
+    pub fn set_slot_from_item(
+        &mut self,
+        inventory_slot: i32,
+        base_item: u16,
+        variation: u8,
+        heraldry: u8,
+        material: i32,
+    ) {
         let slot = slot_of_inventory_slot(inventory_slot);
         if slot != NO_SLOT {
+            self.base_item[usize::from(slot)] = base_item;
+            self.variation[usize::from(slot)] = variation;
             self.set_slot_heraldry(slot, heraldry);
             self.set_slot_material_type(slot, material);
         }
     }
 
-    /// `CAppearance::ClearInventorySlot` (0x007489C0) for the two values kept here: heraldry 0xFF and material -1.
+    /// `CAppearance::ClearInventorySlot` (0x007489C0) for the values kept here: base item 0xFFFF, variation 0xFF, heraldry 0xFF and
+    /// material -1.
     pub fn clear_inventory_slot(&mut self, inventory_slot: i32) {
         let slot = slot_of_inventory_slot(inventory_slot);
         if slot != NO_SLOT {
+            self.base_item[usize::from(slot)] = NO_BASE_ITEM;
+            self.variation[usize::from(slot)] = NO_VARIATION;
             self.set_slot_heraldry(slot, CLEARED_HERALDRY);
             self.set_slot_material_type(slot, CLEARED_MATERIAL);
         }
