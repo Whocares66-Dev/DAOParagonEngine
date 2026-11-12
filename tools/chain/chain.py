@@ -1222,7 +1222,7 @@ def name_prescope(name):
     so a file-format reader or a stopped name costs no facts and no agent. None, or (status, rule, note)."""
     if not name:
         return None
-    if any(name.startswith(p) for p in rules.DAOLIB_PREFIXES):
+    if rules.daolib_owned(name):
         return "stopped", "daolib-prefix", "name is a file-format reader DAOLib core does (verdict daolib, no agent)"
     for r in rules.STOP_NAMES:
         if re.search(r, name):

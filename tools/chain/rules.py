@@ -13,6 +13,12 @@ import re
 
 # Names DAOLib core does (file-format readers): the node is done at once with verdict `daolib`, no agent.
 DAOLIB_PREFIXES = ("Gff4::", "LocString::", "ECString::", "Resource", "ERF", "GFF", "TalkTable::", "TwoDA::")
+
+
+def daolib_owned(name):
+    """Whether the function is a file-format reader DAOLib core does: chain.py stops it unread (`daolib-prefix`), and
+    check_readings.py lets it be cited without a reading, DAOLib's reading standing in for it. The one rule for both."""
+    return bool(name) and name.startswith(DAOLIB_PREFIXES)
 # Names the chain does not descend into, like the stop-list's subsystems (regexes on the function's name).
 STOP_NAMES = (r"^Online", r"(?i)telemetry", r"^Multithreading::")
 # Maths routines: stopped as library, with the note naming glam's stand-in, unless one reads game data or a tuning
@@ -86,7 +92,7 @@ def glam_note(name):
 def scope(name, facts, subsystem, library_re):
     """None, or (kind, rule, note): kind is `stop`, `auto-daolib` or `auto-not-needed`; decided from the name alone,
     before an agent sees the function."""
-    if any(name.startswith(p) for p in DAOLIB_PREFIXES):
+    if daolib_owned(name):
         return "auto-daolib", "daolib-prefix", "name is a file-format reader DAOLib core does"
     for r in STOP_NAMES:
         if re.search(r, name):

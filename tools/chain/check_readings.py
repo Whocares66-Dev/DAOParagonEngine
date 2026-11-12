@@ -26,6 +26,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import extras  # noqa: E402
+import rules  # noqa: E402
 from ra_client import RustAnalyzer  # noqa: E402
 
 ADDR = re.compile(r"0x00([4-9A-Fa-f][0-9A-Fa-f]{5})\b")
@@ -96,13 +97,16 @@ DATA_TABLES = {
 
 
 def stubs():
-    """The entry points the address library names `Stub::` (a constant and RET: `ReturnFalse`, `ReturnZeroFloat`, ...).
-    chain.py stops these names as library plumbing and never reads them; their whole body is the stored facts' few
-    instructions, so they count as read."""
+    """The entry points that count as read with no reading of their own:
+    - those the address library names `Stub::` (a constant and RET: `ReturnFalse`, `ReturnZeroFloat`, ...). chain.py
+      stops these names as library plumbing and never reads them; their whole body is the stored facts' few instructions;
+    - the file-format readers DAOLib core does (`rules.daolib_owned`, chain.py's `daolib-prefix` stop): DAOLib's reading
+      stands in for them. Other stops (library plumbing, stop names) are not citable this way."""
     path = os.environ.get("ADDRLIB_CSV", r"C:\project\DAOAddressLibrary\data\addresses.csv")
     with open(path, encoding="utf-8") as f:
         return {int(r["gog-1.05"], 16) for r in csv.DictReader(f)
-                if r["kind"] == "function" and r.get("gog-1.05") and (r.get("name") or "").startswith("Stub::")}
+                if r["kind"] == "function" and r.get("gog-1.05")
+                and ((r.get("name") or "").startswith("Stub::") or rules.daolib_owned(r.get("name")))}
 
 
 _STUBS = None

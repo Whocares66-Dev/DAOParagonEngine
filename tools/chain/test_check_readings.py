@@ -98,6 +98,18 @@ class CheckReadings(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(lines, ["0x00600000"])
 
+    def test_a_function_daolib_reads_is_citable_without_readings(self):
+        # LocString::EnsureResolved is a reader chain.py stops as daolib-prefix (rules.daolib_owned): it counts as read.
+        # A library-plumbing name chain.py also stops unread does not.
+        write(self.csv, "kind,gog-1.05,name\nfunction,0x00500000,AddItem\nfunction,0x004D1E90,LocString::EnsureResolved\n"
+                        "function,0x004D2000,Other\nfunction,0x00600000,MemoryAllocator::Alloc\nfunction,0x00700000,End\n")
+        write(self.lib, PORTED + "/// Resolved by LocString::EnsureResolved (0x004D1E90).\npub const TEXT: bool = false;\n")
+        rc, lines, _ = self.run_check()
+        self.assertEqual((rc, lines), (0, []))
+        write(self.lib, PORTED + "/// MemoryAllocator::Alloc (0x00600010).\npub const ALLOC: bool = false;\n")
+        rc, lines, _ = self.run_check()
+        self.assertEqual((rc, lines), (1, ["0x00600000"]))
+
     def test_new_call_without_an_exe_call_site_fails(self):
         write(self.lib, PORTED + "fn user() {\n    add_item();\n}\n")
         code, lines, _ = self.run_check()
