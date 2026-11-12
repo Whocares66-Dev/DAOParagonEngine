@@ -63,6 +63,38 @@ pub fn same_list(current: Option<&str>, target: Option<&str>) -> bool {
     current.is_some() && current == target
 }
 
+/// The campaign's areas in its tree's order, each by its tag with its list: the order a list's entries are read in
+/// (`CSAreaList::ReadAreas` 0x006FBFF0 pushes each Area_List element at 0x006FC15C), which its load builds them in.
+#[derive(Clone, Debug, Default)]
+pub struct ListOrder(pub Vec<(String, String)>);
+
+impl ListOrder {
+    /// The areas of a list, by tag, in the order its entries are read.
+    pub fn areas(&self, list: &str) -> Vec<&str> {
+        self.0
+            .iter()
+            .filter(|(_, l)| l == list)
+            .map(|(tag, _)| tag.as_str())
+            .collect()
+    }
+}
+
+/// The area object of a tag, compared without case as the module's area map is keyed (`CClientExoApp::GetAreaById` on the id
+/// the list's entry holds, CALL 0x005D5960 at 0x006FACDF): none where it is not built.
+pub fn area_named(world: &World, tag: &str) -> Option<u32> {
+    let mut found: Vec<u32> = world
+        .ids()
+        .into_iter()
+        .filter(|id| {
+            world
+                .get(*id)
+                .is_some_and(|o| o.kind == crate::ObjectType::Area && o.tag.eq_ignore_ascii_case(tag))
+        })
+        .collect();
+    found.sort_unstable();
+    found.first().copied()
+}
+
 /// The areas of the current list its load builds that are not built yet, by tag, in the list's order: `CSAreaList::LoadAreas`
 /// (0x006FABB0), one entry a call from the list's cursor (+0xC8), makes and loads (`CCArea::Load` 0x0068B1B0) every area of the
 /// list, the one arrived in and the others alike; an area already made is not made again (`GetAreaById` answering one, the
@@ -74,9 +106,10 @@ pub fn areas_to_build(world: &World) -> Vec<String> {
         return Vec::new();
     };
     world
-        .list_areas(list)
+        .list_order
+        .areas(list)
         .into_iter()
-        .filter(|tag| world.area_named(tag).is_none())
+        .filter(|tag| area_named(world, tag).is_none())
         .map(str::to_owned)
         .collect()
 }

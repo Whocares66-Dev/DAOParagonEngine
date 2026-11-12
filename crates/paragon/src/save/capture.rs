@@ -723,22 +723,6 @@ pub(crate) struct AudioNow {
 }
 
 impl AudioNow {
-    /// The audio of the area shown, if one is.
-    pub(crate) fn of(world: &bevy::ecs::world::World) -> Option<Self> {
-        let shown = world.get_resource::<crate::world::level::AreaToShow>()?.0.as_ref()?;
-        let music = world
-            .get_resource::<crate::audio::music::Music>()
-            .map(|m| m.saved_regions())
-            .unwrap_or_default();
-        Some(Self::of_area(world, shown, &music))
-    }
-
-    /// The audio of an area of the list in memory that is not shown: its load's, the audio host holding only the area shown's
-    /// (an area of the list is built whole at the list's load, `CSAreaList::LoadAreas` 0x006FABB0, its sound objects too).
-    pub(crate) fn of_kept(world: &bevy::ecs::world::World, area: &crate::world::area::Area) -> Self {
-        Self::of_area(world, area, &[])
-    }
-
     /// An area's audio, with what the ambience and the music host hold of it (`music`, the music regions' states).
     fn of_area(
         world: &bevy::ecs::world::World,
@@ -810,6 +794,22 @@ impl AudioNow {
             own_sounds: shown.sounds.iter().map(sound_of).collect(),
             triggers,
         }
+    }
+
+    /// The audio of the area shown, if one is.
+    pub(crate) fn of(world: &bevy::ecs::world::World) -> Option<Self> {
+        let shown = world.get_resource::<crate::world::level::AreaToShow>()?.0.as_ref()?;
+        let music = world
+            .get_resource::<crate::audio::music::Music>()
+            .map(|m| m.saved_regions())
+            .unwrap_or_default();
+        Some(Self::of_area(world, shown, &music))
+    }
+
+    /// The audio of an area of the list in memory that is not shown: its load's, as the audio host holds only the area
+    /// shown's (every area of the list is built whole at the list's load, its sound objects too).
+    pub(crate) fn of_kept(world: &bevy::ecs::world::World, area: &crate::world::area::Area) -> Self {
+        Self::of_area(world, area, &[])
     }
 
     /// Lays it over the area's saved struct, if it is the area shown.

@@ -6505,6 +6505,10 @@ pub struct DrawAssets<'w> {
     images: ResMut<'w, Assets<Image>>,
 }
 
+/// The loading request's kind for a saved game's load (`GameModeLoadingData`: 2 a saved game, 7 an area transition, 8 a new
+/// game; DAOLib dev/LOAD_EVENTS.md "A request's kind").
+const SAVED_GAME_LOAD: i32 = 2;
+
 /// What an area's load made of its objects ([`make_area_contents`]).
 struct MadeObjects {
     triggers: std::collections::HashMap<u32, crate::world::area::TriggerShape>,
@@ -6546,7 +6550,7 @@ fn creature_looks_of(install: &Index, area: &crate::world::area::Area) -> Vec<Op
         .iter()
         .map(|placed| match &placed.saved {
             Some(crate::save::savegame::SavedObject::Creature(saved)) => {
-                crate::creature::character::saved_look(install, &placed.template, saved)
+                crate::creature::character::saved_look(install, &placed.template, saved) // the equipment's looks, CALL 0x006C1D1D
             }
             _ => None,
         })
@@ -7064,10 +7068,10 @@ pub fn spawn_area(
     // (`CSAreaList::LoadAreas` 0x006FABB0) and kept until the list is dropped (0x006FBEE0), so a transition within the list
     // finds its objects made (`draw_made` draws them). Another list's area is built from the save tree's struct
     // (transition.rs), as a first visit is from its file, under the ids the tree kept.
-    let kept_area = world.0.area_named(&area.tag).filter(|id| kept.0.contains_key(id));
+    let kept_area = paragon_core::transition::area_named(&world.0, &area.tag).filter(|id| kept.0.contains_key(id));
     let area_object = match kept_area {
         Some(id) => id,
-        None => make_area_object(&mut world.0, area),
+        None => make_area_object(&mut world.0, area), // CALL 0x006FAD72
     };
     shown_area.0 = Some(area_object);
     // The module's load, as the engine raises it (lib-agent-2, 0x00605430): MODULE_LOAD (20) and,
@@ -7083,9 +7087,9 @@ pub fn spawn_area(
         crate::save::savegame::adopt_party(&mut world.0, area_object);
         // The load runs in mode 9 (Loading), state 2 (a saved game's load), until the area's last load event has run
         // (savegame::end_loading).
-        world.0.begin_loading(2);
+        world.0.begin_loading(SAVED_GAME_LOAD); // CALL 0x00641F9A
         // The save's load worker ends by setting the loading mode's LOD gate (`GameModeLoading::Worker` 0x006C65C6).
-        world.0.set_loading_lod();
+        world.0.set_loading_lod(); // 0x006C65C6
     }
     if paragon_core::area_rules::module_events_due(module_loaded.sent, module_loaded.held) {
         module_loaded.sent = true;
@@ -7151,6 +7155,7 @@ pub fn spawn_area(
         };
 
         let made = make_area_contents(
+            // CALL 0x006FAD84
             &mut world,
             &install,
             &mut script_cache,
@@ -7171,6 +7176,7 @@ pub fn spawn_area(
         // (step 0xB, `IsAnyObjectLoading` 0x006C6EE0 for every area of the list).
         let detail = world.0.interface.graphics_detail_level;
         for tag in paragon_core::transition::areas_to_build(&world.0) {
+            // CALL 0x006C8D5F
             let mut other = match crate::world::area::Area::read(&install.0, &tag) {
                 Ok(other) => other,
                 Err(e) => {
@@ -7179,18 +7185,20 @@ pub fn spawn_area(
                 }
             };
             let rooms = match tree.area(&other.tag) {
+                // CALL 0x006FACBB
                 Some(saved) => {
-                    crate::save::savegame::overlay_area(&mut other, &saved, detail);
+                    crate::save::savegame::overlay_area(&mut other, &saved, detail); // CALL 0x0068B383
                     saved.rooms_viewed.clone()
                 }
                 None => {
-                    other.select_creatures(detail);
+                    other.select_creatures(detail); // CALL 0x00688691
                     Vec::new()
                 }
             };
-            let other_object = make_area_object(&mut world.0, &other);
+            let other_object = make_area_object(&mut world.0, &other); // CALL 0x006FAD72
             let looks = creature_looks_of(&install.0, &other);
             let made = make_area_contents(
+                // CALL 0x006FAD84
                 &mut world,
                 &install,
                 &mut script_cache,

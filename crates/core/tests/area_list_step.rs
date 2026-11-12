@@ -49,7 +49,8 @@ fn csarealist_update_step_with_no_list_steps_nothing() {
 fn campaign() -> (World, u32) {
     let mut w = World::default();
     let areas = [("a", "l"), ("b", "l"), ("c", "l"), ("d", "m")];
-    w.set_list_order(areas.iter().map(|(a, l)| (a.to_string(), l.to_string())));
+    w.list_order =
+        paragon_core::transition::ListOrder(areas.iter().map(|(a, l)| (a.to_string(), l.to_string())).collect());
     w.set_area_lists(areas.iter().map(|(a, l)| (a.to_string(), l.to_string())));
     let a = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
     paragon_core::area_rules::enter_area(&mut w, a);

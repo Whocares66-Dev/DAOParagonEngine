@@ -166,7 +166,7 @@ fn change_area(world: &mut World) {
     let detail = world.resource::<ScriptWorld>().0.interface.graphics_detail_level;
     let kept = {
         let w = &world.resource::<ScriptWorld>().0;
-        w.area_named(&area.tag).and_then(|id| {
+        paragon_core::transition::area_named(w, &area.tag).and_then(|id| {
             let k = world.resource::<crate::world::area::KeptAreas>().0.get(&id)?;
             Some((k.area.clone(), k.rooms_viewed.clone()))
         })

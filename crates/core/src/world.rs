@@ -1352,9 +1352,8 @@ pub struct World {
     pub(crate) pools_due: bool,
     /// Each area's list by its resref and its tag, lowercase: the campaign's tree (the host's).
     area_lists: HashMap<String, String>,
-    /// The campaign's areas in its tree's order, each by its tag with its list: the order a list's entries are read in
-    /// (`CSAreaList::ReadAreas` 0x006FBFF0 pushes each Area_List element at 0x006FC15C), which its load builds them in.
-    list_order: Vec<(String, String)>,
+    /// The campaign's areas in its tree's order, each by its tag with its list (the host's, from its .cif).
+    pub list_order: crate::world::transition::ListOrder,
     /// The running campaign's .cif package list, lower-cased (`IsPackageLoaded`).
     packages: Vec<String>,
     /// The area list the party is in: the list of the area last entered (`enter`); none where the
@@ -1568,7 +1567,7 @@ impl Default for World {
             pools: Vec::new(),
             pools_due: false,
             area_lists: HashMap::new(),
-            list_order: Vec::new(),
+            list_order: Default::default(),
             packages: Vec::new(),
             current_list: None,
             list_scripts: Default::default(),
@@ -3514,33 +3513,6 @@ impl World {
                 o.list = list;
             }
         }
-    }
-
-    /// The campaign's areas in its tree's order, each by its tag with the list it is in (the host's, from its .cif).
-    pub fn set_list_order(&mut self, areas: impl IntoIterator<Item = (String, String)>) {
-        self.list_order = areas.into_iter().collect();
-    }
-
-    /// The areas of a list, by tag, in the order its entries are read (`CSAreaList::ReadAreas` 0x006FBFF0).
-    pub fn list_areas(&self, list: &str) -> Vec<&str> {
-        self.list_order
-            .iter()
-            .filter(|(_, l)| l == list)
-            .map(|(tag, _)| tag.as_str())
-            .collect()
-    }
-
-    /// The area object of a tag, compared without case as the module's area map is keyed (`CClientExoApp::GetAreaById` on the
-    /// id the list's entry holds): none where it is not built.
-    pub fn area_named(&self, tag: &str) -> Option<u32> {
-        let mut found: Vec<u32> = self
-            .objects
-            .values()
-            .filter(|o| o.kind == ObjectType::Area && o.tag.eq_ignore_ascii_case(tag))
-            .map(|o| o.id)
-            .collect();
-        found.sort_unstable();
-        found.first().copied()
     }
 
     /// Whether the module has an area of this tag, as `CCModule::ForScript_DoAreaTransition` (0x00600A40) asks it: the
