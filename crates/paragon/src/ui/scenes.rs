@@ -24,10 +24,18 @@
 //!     0x00730440: gui.rs), the fade cover's clear (0x007281C0: party.rs). `GUITactics::OnShow` (0x0072DAE0) counts its shows in a
 //!     field nothing reads.
 //!
-//! Inferred (#169): that the credits, the party picker, the tactics, the fade map, the item upgrade and the other scenes have no
-//! hook here beyond those: the exe's overrides of Crafting, Skills, SpellsTalents, CharacterRecord, CharGen, Inventory's show,
-//! Death, StartMenu, Login, Screenshots, ContentManager and PurchaseConfirm are for another batch; that the hook runs a frame
-//! after the change at the earliest, where the engine runs it in the call that shows or closes.
+//! The scenes the list above leaves out, each settled from the exe's own hook (dev/exe_ledger.csv has each row):
+//! - Done by the screen's own system when it shows: Crafting's show (0x007276E0: core's crafting.rs, ui/crafting.rs), Skills and
+//!   SpellsTalents' show (0x0072FBB0, 0x0072FF10: ui/abilities.rs), the inventory's show (0x00731280) and the record's show and
+//!   close (0x0073C1D0, 0x0073BF30: ui/paperdoll.rs), Death's close besides the hint (0x0072E250: ui/death.rs), Bookback's show and
+//!   close (0x007169D0, 0x00717090: ui/gui.rs and core's views.rs).
+//! - Replaced or not needed (dev/ledger_notes.csv): Crafting's close (0x00727BF0, the view is derived while the screen is up),
+//!   StartMenu's close (0x0072E6C0, the movie's lifetime is the Ruffle host's), CharGen's show and close (0x007354D0, 0x007355D0:
+//!   ui/stage.rs), CustomLoading's close (0x007281D0, no movie in the install), and the online screens' hooks (Screenshots,
+//!   ContentManager, PurchaseConfirm, the scoreboard, AchievementUnlocked, CommunityFeatures, Login): no online side.
+//!
+//! The hooks run in [`hooks`], a frame after the change at the earliest, where the engine runs them in the call that shows or
+//! closes: the one difference of timing, which no scene's hook reads (each reads the state the change left).
 
 use crate::ui::gui::{Cx, SharedTree};
 use crate::ui::tree::Screen;
