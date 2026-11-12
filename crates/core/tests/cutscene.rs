@@ -147,16 +147,24 @@ fn action_speak_line_update_starts_the_voice_only_at_its_first_moment() {
 /// which never acts (the player's state 5, 0x007CEA56), so a face first run late never plays.
 #[test]
 fn action_animate_face_update_begins_the_face_only_at_its_first_run() {
-    assert!(animate_face_starts(0.0, 0.033, false), "the run at the action's start");
+    /// Fixture: a frame's seconds since the run before.
+    const FRAME: f32 = 0.033;
+    /// Fixture: a first run well into the action.
+    const LATE: f32 = 0.2;
+    /// Fixture: a run within the 0.001 s window.
+    const INSIDE: f32 = 0.0005;
+    /// Fixture: a step shorter than `INSIDE`, so the run before was inside the action too.
+    const SHORT: f32 = 0.0001;
+    assert!(animate_face_starts(0.0, FRAME, false), "the run at the action's start");
     assert!(
-        !animate_face_starts(0.2, 0.033, false),
+        !animate_face_starts(LATE, FRAME, false),
         "a face first run later never plays"
     );
     assert!(
-        !animate_face_starts(0.0005, 0.0001, false),
+        !animate_face_starts(INSIDE, SHORT, false),
         "the run before was already inside it"
     );
-    assert!(!animate_face_starts(0.0, 0.033, true), "not while seeking");
+    assert!(!animate_face_starts(0.0, FRAME, true), "not while seeking");
 }
 
 /// Actor::Advance 0x007DA1E0 calls UpdateBetweenCategories (0x007D8610) before each action with the category of the action before it

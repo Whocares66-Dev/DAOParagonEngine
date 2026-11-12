@@ -2734,7 +2734,8 @@ fn follow_dialogue(
 }
 
 /// SetGore (45; update 0x007CFCA0): the bound creature's gore level through the appearance's setter (`Object::set_gore`,
-/// `CAppearance::SetGore` 0x00747C40, called at 0x007CFCC8: within 0 and 1) and `CCCreature::ApplyGoreLevel` (0x006B73C0); the
+/// `CAppearance::SetGore` 0x00747C40, called at 0x007CFCC8: within 0 and 1) and `CCCreature::ApplyGoreLevel` (0x006B73C0) where
+/// it has an appearance record (else `SetModelGoreThreshold` 0x006B1BC0 on its model, which no script-world creature lacks); the
 /// creature's own level is what the model then draws (`creature/gore.rs`). Every live update, so here whenever the cut's value
 /// reaches the actor. At the cut's end `Actor::Reset` (0x007D8920) calls every action's slot 2, updated or not: the SetGore
 /// action's (0x007CFD00, at 0x007CFD10) sets 0.0 through the same setter, so every creature bound to an actor with a SetGore
@@ -5382,13 +5383,15 @@ mod tests {
         const BOUND: Vec3 = Vec3::new(3.0, 4.0, 5.0);
         /// Fixture: the second actor's origin on the stage.
         const ORIGIN: [f32; 3] = [1.0, 2.0, 0.0];
+        /// Fixture: the cut's run time, the actions' stop.
+        const RUN: f32 = 100.0;
         let action = || CutsceneAction {
             kind_type: AUTO_ADJUST_HEIGHT,
-            stop: 100.0,
+            stop: RUN,
             ..Default::default()
         };
         let cut = Cutscene {
-            run_time: 100.0,
+            run_time: RUN,
             actors: vec![
                 CutsceneActor {
                     actions: vec![action()],
@@ -5423,6 +5426,8 @@ mod tests {
         const PAST_THE_TOP: f32 = 2.0;
         /// Fixture: the gore the second creature had before the cut.
         const BEFORE: f32 = 0.4;
+        /// Fixture: the cut's run time, the actions' stop.
+        const RUN: f32 = 100.0;
         let mut world = paragon_core::World::default();
         let area = world.module();
         let ran = world.add(paragon_core::ObjectType::Creature, "a", "a", area, [0.0; 3]);
@@ -5434,11 +5439,11 @@ mod tests {
             .add_systems(Update, drive_gore);
         let gore = || CutsceneAction {
             kind_type: SET_GORE,
-            stop: 100.0,
+            stop: RUN,
             ..Default::default()
         };
         let cut = Cutscene {
-            run_time: 100.0,
+            run_time: RUN,
             actors: vec![
                 CutsceneActor {
                     actions: vec![gore()],
@@ -5486,13 +5491,17 @@ mod tests {
         const LINE: u32 = 5;
         /// Fixture: a time well past the action's start.
         const LATE: f32 = 0.5;
+        /// Fixture: the time of the run before `LATE`.
+        const BEFORE_LATE: f32 = 0.4;
+        /// Fixture: the cut's run time, the action's stop.
+        const RUN: f32 = 10.0;
         let cut = Cutscene {
-            run_time: 10.0,
+            run_time: RUN,
             actors: vec![CutsceneActor {
                 actions: vec![CutsceneAction {
                     kind_type: ANIMATE_FACE,
                     text: LINE,
-                    stop: 10.0,
+                    stop: RUN,
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -5506,7 +5515,7 @@ mod tests {
         playing.start_actions(0.0);
         assert_eq!(playing.face_requests, [(0, 0)], "asked again while the window holds");
         playing.clock.t = LATE;
-        playing.start_actions(LATE - 0.1);
+        playing.start_actions(BEFORE_LATE);
         assert!(
             playing.face_requests.is_empty(),
             "a run outside the window asks for nothing"

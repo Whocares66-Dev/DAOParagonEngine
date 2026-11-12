@@ -519,6 +519,7 @@ fn deliver_event(
         .get(target)
         .is_some_and(|o| o.kind == crate::world::ObjectType::Area);
     if (!area && gated(world, target, kind)) || name.is_empty() {
+        // CALL 0x00698633 in 0x006985F0
         return;
     }
     let mut event = queued.event;
@@ -532,7 +533,7 @@ fn deliver_event(
         o.commands.retain(|c| kept.contains(&c.id));
     }
     if !area {
-        tell_listeners(world, scripts, data, done, target, kind);
+        tell_listeners(world, scripts, data, done, target, kind); // CALL 0x006986B8 in 0x006985F0
     }
 }
 
