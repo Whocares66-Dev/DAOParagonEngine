@@ -207,7 +207,7 @@ impl From<&daolib_sys::AreaObject> for Placed {
 }
 
 /// An instance as the area places it, its tag over the template's: `CCObject::ReadFields` (0x0069AAD0) assigns the Tag read
-/// to +0xB8 only where it is not empty (0x0069AD0B; called from a creature's ReadFields at 0x006C0745, a placeable's at
+/// to +0xB8 only where it is not empty (`JZ` at 0x0069AD0B skips the assignment; called from a creature's ReadFields at 0x006C0745, a placeable's at
 /// 0x007503C9), so an instance with none keeps the tag its template's load gave. A
 /// template without a Tag is left to [`paragon_core::area_rules::names`] (the resref).
 fn placed_over_template(install: &Index, o: &daolib_sys::AreaObject, extension: &str) -> Placed {

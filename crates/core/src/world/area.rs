@@ -99,7 +99,7 @@ impl crate::world::World {
     /// - the EventScripts' EnabledEvents: each EventId inserted in the object's switched-off set (+0x28C, CALL 0x00600F00 at
     ///   0x0069AF5F, the set `SetEventEnabled` 0x00698C00 puts a type in to switch it off), added to what the template has;
     /// - the EventListeners appended to the object's list (0x0069B0B1 loops over the records, each pushed with its ids);
-    /// - LastHostileActor, GroupOverridden and GroupForceHsti (0x0069B0CB). The override pair is one state,
+    /// - LastHostileActor, GroupOverridden and GroupForceHsti (the reads from 0x0069B0CB on). The override pair is one state,
     ///   `reaction_override` (`SetReactionOverride`: +0x3B8 = 1, +0x3BC = bHostile; present while overridden, its value the
     ///   hostility), so an instance's overridden byte of 0 takes it off and a nonzero one puts it on with GroupForceHsti (the
     ///   current hostility where the instance lacks it);

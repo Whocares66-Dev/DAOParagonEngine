@@ -867,9 +867,10 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
     c.scene.settled = false;
     let area = c.area;
     if shown && world.get(area).is_some() && !world.object_in_dialog_or_cutscene(o) {
-        // A shown object, whose area is found (`GetAreaById`, CALL at 0x0069A9BF; the area's +0x62C goes to slot 0x104)
+        // A shown object, whose area is found (`GetAreaById`, CALL at 0x0069A9BF, `JZ` at 0x0069A9C6 skipping all of this when it is
+        // not; the area's +0x62C goes to slot 0x104)
         // and which is not bound to the conversation or cutscene running (`IsObjectInDialogOrCutscene` 0x005D5600, CALL at
-        // 0x0069A9EE), has its effects applied again with the events off: holder slot 0x14 with the argument 0
+        // 0x0069A9EE, `JNZ` at 0x0069A9F5 skipping the slot 0x14 call for one it holds), has its effects applied again with the events off: holder slot 0x14 with the argument 0
         // (`SEffectsHolder::ApplyAllEffects` 0x007A17D0, `CALL EDX` at 0x0069AA02). Before the visibility is set (0x0069AA0F, 0x0069AA21).
         world.effects_requests.push((o, HolderEffects::Apply));
     }
