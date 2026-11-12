@@ -4015,3 +4015,137 @@ mod id_pool_tests {
         assert_eq!(w.id_cursors(), FIXTURE_CURSORS, "another pool number is ignored");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The kinds of the events waiting, front first.
+    fn kinds(w: &World) -> Vec<i32> {
+        w.pending_events().iter().map(|(_, q)| q.event.kind).collect()
+    }
+
+    /// The due time of the waiting event of `kind`.
+    fn due(w: &World, kind: i32) -> f64 {
+        w.pending_events()
+            .iter()
+            .find(|(_, q)| q.event.kind == kind)
+            .map(|(_, q)| q.at)
+            .unwrap()
+    }
+
+    /// `WorldTimer::AddTime` (0x00A35B90) answers -2 for milliseconds not below the day (`CMP EAX,ECX / JGE` at 0x00A35BA2,
+    /// a signed compare with +0x4C), and `AddEventDeltaTime` then answers 0 with nothing queued (0x0064AD32). One below the
+    /// day, and a negative count, pass.
+    #[test]
+    fn add_event_delta_time_0x0064ace0_refuses_a_day_of_milliseconds() {
+        let mut w = World::default();
+        let to = w.hero();
+        assert!(!w.add_event_delta_time(to, 0, DAY_MS as i32, EventData::new(1), None));
+        assert!(!w.add_event_delta_time(to, 3, DAY_MS as i32 + 1, EventData::new(2), None));
+        assert_eq!(w.queue_len(), 0, "a refused event is not queued");
+        assert!(w.add_event_delta_time(to, 0, DAY_MS as i32 - 1, EventData::new(3), None));
+        assert!(w.add_event_delta_time(to, 0, -1, EventData::new(4), None));
+        assert_eq!(w.queue_len(), 2);
+    }
+
+    /// The event is due the days and milliseconds after the world's time (`WorldTime` 0x00A35AF0, then AddTime's sum,
+    /// 0x00A35BAD..0x00A35BB9, carrying a day where the milliseconds reach one).
+    #[test]
+    fn add_event_delta_time_0x0064ace0_is_due_the_delay_after_now() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.now = 10.0;
+        w.add_event_delta_time(to, 1, 500, EventData::new(1), None);
+        w.add_event_delta_time(to, 0, 0, EventData::new(2), None);
+        w.add_event_delta_time(to, 0, -500, EventData::new(3), None);
+        assert_eq!(due(&w, 1), 10.0 + f64::from(DAY_SECONDS) + 0.5);
+        assert_eq!(due(&w, 2), 10.0);
+        assert_eq!(due(&w, 3), 9.5);
+    }
+
+    /// A count of 0 (`TEST EDI,EDI / JBE` at 0x0064AD56) goes through `AddEventNow` (0x0064A630) whatever the days: behind
+    /// every event of its time, so events due together come out in the order queued.
+    #[test]
+    fn add_event_delta_time_0x0064ace0_puts_no_milliseconds_behind_its_time() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.add_event_delta_time(to, 1, 0, EventData::new(1), None);
+        w.add_event_delta_time(to, 1, 0, EventData::new(2), None);
+        w.add_event_delta_time(to, 1, 0, EventData::new(3), None);
+        w.add_event_delta_time(to, 0, 0, EventData::new(4), None);
+        w.add_event_delta_time(to, 0, 0, EventData::new(5), None);
+        assert_eq!(kinds(&w), [4, 5, 1, 2, 3]);
+    }
+
+    /// Any other count, a negative one included (JBE jumps on zero alone after TEST), goes through `AddEventLater`
+    /// (0x0064A740): in front of every event of its time, so events due together come out newest first.
+    #[test]
+    fn add_event_delta_time_0x0064ace0_puts_other_milliseconds_before_its_time() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.now = 1.0;
+        w.add_event_delta_time(to, 0, 500, EventData::new(1), None);
+        w.add_event_delta_time(to, 0, 500, EventData::new(2), None);
+        w.add_event_delta_time(to, 0, -100, EventData::new(3), None);
+        w.add_event_delta_time(to, 0, -100, EventData::new(4), None);
+        assert_eq!(kinds(&w), [4, 3, 2, 1]);
+    }
+
+    /// The two ends meet: an event queued with milliseconds goes in front of one queued with none for the same time, and
+    /// one queued with none goes behind both (0x0064AD58 AddEventLater, 0x0064AD65 AddEventNow).
+    #[test]
+    fn add_event_delta_time_0x0064ace0_orders_both_ends_of_one_time() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.now = 1.0;
+        w.add_event_delta_time(to, 0, 0, EventData::new(1), None);
+        w.now = 0.5;
+        w.add_event_delta_time(to, 0, 500, EventData::new(2), None);
+        w.now = 1.0;
+        w.add_event_delta_time(to, 0, 0, EventData::new(3), None);
+        assert_eq!(kinds(&w), [2, 1, 3]);
+    }
+
+    /// The event is queued as given (AddEventLater writes the addressee, creator, kind and data to node +0xC..+0x18) and is
+    /// delivered to the object it was queued to, whatever its target field, once due and not before.
+    #[test]
+    fn add_event_delta_time_0x0064ace0_delivers_the_event_as_given_to_its_object() {
+        let mut w = World::default();
+        let to = w.hero();
+        let mut e = EventData::new(1001);
+        e.creator = 7;
+        e.target = 8;
+        e.ints = vec![1, 2];
+        assert!(w.add_event_delta_time(to, 0, 2000, e, Some("s".into())));
+        assert!(w.next_due_to().is_none(), "not due yet");
+        w.now = 2.0;
+        let (at, q) = w.next_due_to().expect("due");
+        assert_eq!(at, to);
+        assert_eq!((q.event.kind, q.event.creator, q.event.target), (1001, 7, 8));
+        assert_eq!(q.event.ints, [1, 2]);
+        assert_eq!(q.script.as_deref(), Some("s"));
+    }
+
+    /// An event queued through AddEventDeltaTime, one due now included, is delivered only by `AIMaster::Update` (0x0064AF00),
+    /// so it waits while the world is held and comes once it is let go.
+    #[test]
+    fn add_event_delta_time_0x0064ace0_waits_while_the_world_is_held() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.set_held(true);
+        w.add_event_delta_time(to, 0, 0, EventData::new(1), None);
+        assert!(w.next_due_to().is_none());
+        w.set_held(false);
+        assert_eq!(w.next_due_to().map(|(_, q)| q.event.kind), Some(1));
+    }
+
+    /// An accepted event answers 1 (AddEventLater and AddEventNow return 1, passed back at 0x0064AD58/0x0064AD65).
+    #[test]
+    fn add_event_delta_time_0x0064ace0_answers_true_when_queued() {
+        let mut w = World::default();
+        let to = w.hero();
+        assert!(w.add_event_delta_time(to, 0, 0, EventData::new(1), None));
+        assert!(w.add_event_delta_time(to, 2, 10, EventData::new(2), None));
+    }
+}
