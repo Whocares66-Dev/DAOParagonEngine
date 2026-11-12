@@ -1825,11 +1825,13 @@ impl WalkGrid {
         let mut moved_start = None;
         if !search.as_ref().is_some_and(PathSearch::under_way) {
             // The mover's own radius when the caller has no probe (no other creature's controller in the ray): IsLocationSafe's
-            // s is the controller's +4 (0x0073DEA1), the stamp radius.
+            // s is the controller's +4 (0x0073DEA1), the stamp radius (0x00A62730).
+            // The ends are settled where no search is under way (0x0073EB91); FanSearch is called at 0x0073ECF5.
             let own = paragon_core::SafeProbe {
-                half: m.stamp_radius(),
+                half: m.stamp_radius(), // the controller's +4, 0x00A62730 (read at 0x0073DEA1)
                 ..Default::default()
             };
+            // FanSearch 0x0073DF70 is called at 0x0073ECF5, in RequestPath 0x0073EA80.
             let (start, goal, moved) = self.request_ends(from, to, m, rng, scene, probe.unwrap_or(&own));
             moved_start = moved;
             *search = Some(PathSearch::new(self, start, goal, m, smooth));

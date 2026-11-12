@@ -226,11 +226,7 @@ pub fn get_safe_location(
 /// (x - s, y - s, z) to (x + s, y + s, z + 2 s), both ends lifted 0.500001 (0xB0DAA0), s the probe's half. It passes when
 /// nothing is hit; a hit on the mover's own controller passes too, and the creatures' controllers are tested here as
 /// capsules (INFERRED: a creature shape's flags byte is 0x10 and its id is the creature's) with the mover's left out.
-pub(crate) fn ray_clear(
-    ground: Option<&crate::movement::ground::Ground>,
-    probe: &paragon_core::SafeProbe,
-    at: [f32; 3],
-) -> bool {
+fn ray_clear(ground: Option<&crate::movement::ground::Ground>, probe: &paragon_core::SafeProbe, at: [f32; 3]) -> bool {
     const LIFT: f32 = paragon_core::RAY_LIFT;
     let s = probe.half;
     let from = [at[0] - s, at[1] - s, at[2] + LIFT];
@@ -260,6 +256,7 @@ pub(crate) fn is_location_safe_in(
     at: [f32; 3],
     probe: &paragon_core::SafeProbe,
 ) -> bool {
+    // IsFree at the half radius (0x0073DE94, 0x00A62A90), then the one ray (0x0073DF06, 0x0067CFA0).
     grid.is_free_with(Vec2::new(at[0], at[1]), probe.half * 0.5, false, false) && ray_clear(ground, probe, at)
 }
 
