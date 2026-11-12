@@ -214,13 +214,13 @@ pub(crate) mod scene {
     /// `GUIPartyPicker::Close` (0x0072B550), as the scene goes: the pause it kept is put back (`SetPaused`).
     pub(crate) fn close(cx: &mut Cx) {
         let kept = cx.tree.0.lock().unwrap().picker_was_paused;
-        cx.world.0.set_paused(kept);
+        cx.world.0.set_paused(kept); // 0x0072B568
     }
 
     /// The pause the scene's show finds, which it lifts.
     pub(super) fn kept_pause_lifted(world: &mut paragon_core::World) -> bool {
         let kept = world.paused();
-        world.set_paused(false);
+        world.set_paused(false); // 0x0072B5E6
         kept
     }
 }

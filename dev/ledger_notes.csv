@@ -5377,6 +5377,7 @@ gog,decision,note
 0x005c5ca0,not-needed,"SmartData::SmartObject::SmartObject: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x005c5d60,not-needed,"SmartData::SmartObject::SmartObject: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x005c5e20,not-needed,"SmartData::NullAttribute::~NullAttribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x005c5e80,replaced,"Stub::ReturnFalse as GameModePartyPicker's slot 18, the world pass's gate (0x00641F90 asks it): core's GameMode::runs_world holds the AI pass; the app's other systems have no gate, so ui/party.rs hold stops the virtual clock while the picker is up."
 0x005c5e90,not-needed,"SmartData::NullAttribute::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x005c5eb0,replaced,SmartData::NullAttribute::GetText: NullAttribute::GetText (NULL (name)): an unresolved path answers None in Tree::get (ui/tree.rs); the movies' null test is on that.
 0x005c5f40,replaced,SmartData::NullAttribute::GetTextInto: NullAttribute::GetText (NULL (name)): an unresolved path answers None in Tree::get (ui/tree.rs); the movies' null test is on that.
@@ -15402,4 +15403,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x005C5E80,replaced,"Stub::ReturnFalse as GameModePartyPicker's slot 18, the world pass's gate (0x00641F90 asks it): core's GameMode::runs_world holds the AI pass; the app's other systems have no gate, so ui/party.rs hold stops the virtual clock while the picker is up."
