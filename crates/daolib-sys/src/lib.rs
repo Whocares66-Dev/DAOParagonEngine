@@ -3397,7 +3397,7 @@ pub struct Grid {
     pub height_unit: f32,
     /// AreaGridClearance (3089) as written, 0 where the file has none: the engine's grid +0x34 (the load 0x00A48900 at
     /// 0x00A48AC9), the climb WalkLine (0x00685920) allows a segment; 1.0 for a grid without positive columns and rows
-    /// ([`clearance_of`]).
+    /// ([`get_clearance`]).
     pub clearance: f32,
     /// AreaGridCellPadding (3120): a cell's point from its corner, across and up; half a cell where the file has none.
     pub padding: f32,
@@ -3419,7 +3419,7 @@ pub struct Grid {
 
 /// `Pathfinding::Grid::GetClearance` (0x00A46830): the grid entry's +0x34 only when its columns (+0x20) and rows (+0x24) are
 /// both above 0 (the compares at 0x00A46852 on), else the 1.0 the result starts as (`FLD1`, 0x00A46830).
-pub fn clearance_of(columns: i32, rows: i32, stored: f32) -> f32 {
+pub fn get_clearance(columns: i32, rows: i32, stored: f32) -> f32 {
     /// 0x00A46830: the result's initial value.
     const DEFAULT_CLEARANCE: f32 = 1.0;
     if columns > 0 && rows > 0 {
@@ -3522,7 +3522,8 @@ impl Grid {
             cells,
             heights,
             height_unit: unsafe { ffi::dl_grid_height_unit() },
-            clearance: clearance_of(columns, rows, unsafe { ffi::dl_grid_clearance(raw) }),
+            // `CCArea::GetGridClearance` CALL 0x0067C96B of `Grid::GetClearance`.
+            clearance: get_clearance(columns, rows, unsafe { ffi::dl_grid_clearance(raw) }),
             padding: unsafe { ffi::dl_grid_padding(raw) },
             sounds,
             light_subsets,
@@ -6610,17 +6611,17 @@ mod texture_quality_tests {
 
 #[cfg(test)]
 mod grid_clearance_tests {
-    use super::clearance_of;
+    use super::get_clearance;
 
     /// `Grid::GetClearance` (0x00A46830): the stored climb where the grid has columns and rows, 1.0 where it has none.
     #[test]
     fn the_clearance_is_one_for_a_grid_without_positive_dimensions() {
         /// Fixture: a stored AreaGridClearance.
         const STORED: f32 = 0.5;
-        assert_eq!(clearance_of(4, 4, STORED), STORED);
-        assert_eq!(clearance_of(4, 4, 0.0), 0.0);
-        assert_eq!(clearance_of(0, 4, STORED), 1.0);
-        assert_eq!(clearance_of(4, 0, STORED), 1.0);
-        assert_eq!(clearance_of(-1, 4, STORED), 1.0);
+        assert_eq!(get_clearance(4, 4, STORED), STORED);
+        assert_eq!(get_clearance(4, 4, 0.0), 0.0);
+        assert_eq!(get_clearance(0, 4, STORED), 1.0);
+        assert_eq!(get_clearance(4, 0, STORED), 1.0);
+        assert_eq!(get_clearance(-1, 4, STORED), 1.0);
     }
 }

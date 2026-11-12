@@ -114,11 +114,11 @@ pub struct SlotLooks {
 }
 
 /// The base item `ClearInventorySlot` writes (0x007489C0, `SetSlotBaseItem(slot, 0xFFFF)`) and `GetSlotBaseItem` answers for a slot of
-/// 7 or more (0x00747CF0): none. A slot nothing has written holds it here (the constructor is not read).
+/// 7 or more (0x00747CF0): none; also the value a slot holds until an equip writes it.
 pub const NO_BASE_ITEM: u16 = 0xFFFF;
 
 /// The variation `ClearInventorySlot` writes (`SetSlotVariation(slot, 0xFF)`, 0x007489C0) and `GetSlotVariation` answers for a slot of
-/// 7 or more (0x00747D30). A slot nothing has written holds it here (the constructor is not read).
+/// 7 or more (0x00747D30). Also the value a slot holds until an equip writes it.
 pub const NO_VARIATION: u8 = 0xFF;
 
 /// The material every slot holds when `CAppearance::CAppearance` has made it: -1, written to +0x148 to +0x160

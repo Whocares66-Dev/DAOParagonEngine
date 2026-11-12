@@ -77,7 +77,7 @@ pub(crate) enum Kind {
 }
 
 /// The type ids `GetCreaturePropertyType` answers, a class's vtable slot 0 (DAOLib dev/script_commands/stats.md: attribute 1,
-/// simple 2, depletable 3, derived 4: 0x0079B310, 0x004CCAE0, 0x004CE240, 0x00A11120).
+/// simple 2, depletable 3, derived 4).
 pub(crate) fn kind_id(kind: Kind) -> i32 {
     match kind {
         Kind::Attribute => 1,

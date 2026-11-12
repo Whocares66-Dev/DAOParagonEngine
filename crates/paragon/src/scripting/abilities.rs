@@ -392,7 +392,8 @@ impl Caster<'_> {
 
     /// `0x007A4F90` with its overlay clear, as the use's sub-action 8 calls it: weapons not as asked get sub-action 48, whose
     /// clip's length is answered; weapons as asked only have the combat trees set to match, where the combat flag +0xB29 is not already the wanted
-    /// state (0x007A509F) and the weapon set record is none (0x007A50CC, [`paragon_core::performing::as_asked_trees`]).
+    /// state (0x007A509F, once `WeaponsDrawn` agrees with the wanted state, 0x007A4FDD) and the weapon set record is none (0x007A5099,
+    /// 0x007A50CC, [`paragon_core::performing::as_asked_trees`]).
     fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool, now: f32) -> Option<f32> {
         let (was, combat_state, has_weapon_set) = world.get(object).map_or((drawn, 0, false), |o| {
             (

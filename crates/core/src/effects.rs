@@ -232,7 +232,10 @@ impl EffectData {
     /// Whether the apply of its type reaches `StartEffectVisual` (0x0079FC10): a visual effect, types 5, 8 and the death, and
     /// the scripted types above the native ones (see [`Self::visual_row`]).
     pub fn reaches_start_effect_visual(&self) -> bool {
-        matches!(self.kind, TYPE_VISUAL_EFFECT | 5 | 8 | TYPE_DEATH) || self.kind > LAST_NATIVE
+        matches!(
+            self.kind,
+            TYPE_VISUAL_EFFECT | TYPE_AOE | animation::TYPE_PARALYZE | TYPE_DEATH
+        ) || self.kind > LAST_NATIVE
     }
 
     /// `EffectsManager::StartEffectVisual` (0x0079FC10), the refusal half: the row an effect's visual is made of, else engine int 2
@@ -257,8 +260,7 @@ impl EffectData {
     }
 }
 
-/// The engine integer holding an effect's visual row: `PUSH 0x2` before `CDataArrays::GetInteger` (0x0079FC44) and before
-/// `SetInteger` (0x0079FCD7) in `StartEffectVisual`.
+/// The engine integer holding an effect's visual row: `PUSH 0x2` at 0x0079FCD7, the `SetInteger` of `StartEffectVisual`'s refusal.
 const VISUAL_ROW_INT: usize = 2;
 
 /// The model level of detail above which an instant effect's visual is refused (`EffectsHolder::ShouldStartEffectVisual` 0x007C4A60:

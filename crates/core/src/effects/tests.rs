@@ -3150,13 +3150,13 @@ fn start_effect_visual_clears_engine_int_2_where_it_refuses() {
     };
     let mut shown = with(ROW, false);
     assert_eq!(shown.start_effect_visual(false), Some(ROW));
-    assert_eq!(shown.engine.ints[2], ROW);
+    assert_eq!(shown.engine.ints[VISUAL_ROW_INT], ROW);
     for (mut e, refused) in [
         (with(-1, false), false),
         (with(ROW, true), false),
         (with(ROW, false), true),
     ] {
         assert_eq!(e.start_effect_visual(refused), None);
-        assert_eq!(e.engine.ints[2], 0);
+        assert_eq!(e.engine.ints[VISUAL_ROW_INT], 0);
     }
 }

@@ -909,12 +909,13 @@ pub fn world_from_save(
     }
     // The three lists replayed through the journal's own rules, then the marked quest (`Journal::ReadFromSave` 0x006F7290: the
     // active list through UpdateEntry, the completed one through UpdateEntry and CompletePlot, the third through AddEntry, and
-    // SetActivePlot of the saved resref last).
+    // SetActivePlot of the saved resref last, CALL 0x006F81F5; the lists' own fills at 0x006F77BA).
     {
         let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
         let mut f = Functions::new(&mut world);
         f.data = Some(&data);
-        f.read_journal_lists(
+        paragon_core::read_journal_from_save(
+            &mut f,
             save.campaign.journal_active.iter().filter(filed).map(fresh).collect(),
             save.campaign
                 .journal_completed

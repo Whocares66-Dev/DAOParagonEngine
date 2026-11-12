@@ -546,6 +546,10 @@ mod tests {
         const ABILITY: i32 = 90036;
         /// Fixture: the new effect's priority, and the one above it.
         const PRIORITY: i32 = 2;
+        /// Fixture: the ids of the effects the holder lists, and the new effect's.
+        const NEW: i32 = 1;
+        const TOP_SAME: i32 = 2;
+        const TOP_HIGHER: i32 = 3;
         struct Sync;
         impl crate::world::game::Data for Sync {
             fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
@@ -561,12 +565,12 @@ mod tests {
         let sync = |id: i32, priority: i32| EffectData {
             ability: ABILITY,
             priority,
-            ..effect(id, 1014, LOOP_ROW)
+            ..effect(id, EFFECT_KNOCKDOWN, LOOP_ROW)
         };
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
         let holder = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
-        let new = sync(1, PRIORITY);
+        let new = sync(NEW, PRIORITY);
         assert!(try_start_effect_animation(&world, &Sync, holder, &new));
         // Not sync: no ability.
         let plain = EffectData {
@@ -577,9 +581,13 @@ mod tests {
         // A holder that is not in the world has no owner.
         assert!(!try_start_effect_animation(&world, &Sync, u32::MAX - 1, &new));
         // A top effect of the same priority does not refuse (strictly above), a higher one does.
-        world.get_mut(holder).unwrap().effects.push(sync(2, PRIORITY));
+        world.get_mut(holder).unwrap().effects.push(sync(TOP_SAME, PRIORITY));
         assert!(try_start_effect_animation(&world, &Sync, holder, &new));
-        world.get_mut(holder).unwrap().effects.push(sync(3, PRIORITY + 1));
+        world
+            .get_mut(holder)
+            .unwrap()
+            .effects
+            .push(sync(TOP_HIGHER, PRIORITY + 1));
         assert!(!try_start_effect_animation(&world, &Sync, holder, &new));
         // The deathblow as the current command refuses.
         world.get_mut(holder).unwrap().effects.clear();

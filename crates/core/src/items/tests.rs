@@ -2106,17 +2106,23 @@ fn a_weapon_set_switch_equips_each_new_item_before_the_set_turns() {
 fn a_weapon_set_switch_moves_an_item_the_creature_cannot_equip_to_the_backpack() {
     // 0x007977D0 phase 2: `CCCreature::Equip` answering 0 (CALL 0x007979C5, the zero test) sends the item to the backpack
     // under the flags |= 0x10 (0x007979EB).
+    /// Fixture: the sword's base item (longsword, `Tables::new`).
+    const SWORD: i32 = 2;
     let data = Tables::new();
     let (mut w, c) = rigged(&data);
-    let sword = made(&mut w, 2);
+    let sword = made(&mut w, SWORD);
     {
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         assert!(f.equip(c, sword, SLOT_MAIN, 1));
     }
     // The sword's base item now fits no slot.
+    /// Fixture: an EquippableSlots mask with no bit set.
+    const NO_SLOTS: i32 = 0;
     let mut refusing = Tables::new();
-    refusing.ints.insert((BITM_BASE, "equippableslots".into(), 2), 0);
+    refusing
+        .ints
+        .insert((BITM_BASE, "equippableslots".into(), SWORD), NO_SLOTS);
     let mut f = Functions::new(&mut w);
     f.data = Some(&refusing);
     f.switch_weapon_set(c, 1);
@@ -3099,7 +3105,7 @@ fn get_inventory_size_reads_the_base_items_width_and_height_with_minus_one_defau
     ] {
         data.ints.insert((BITM_BASE, column.into(), row), value);
     }
-    assert_eq!(inventory_size(&data, SIZED), [2, 3]);
-    assert_eq!(inventory_size(&data, WIDTH_ONLY), [1, -1]);
-    assert_eq!(inventory_size(&data, ABSENT), [-1, -1]);
+    assert_eq!(get_inventory_size(&data, SIZED), [2, 3]);
+    assert_eq!(get_inventory_size(&data, WIDTH_ONLY), [1, -1]);
+    assert_eq!(get_inventory_size(&data, ABSENT), [-1, -1]);
 }
