@@ -1439,7 +1439,7 @@ fn queue_command_0x0073cd10_reads_the_table_only_for_an_override_of_minus_one() 
 }
 
 /// A move of `kind` given to `o` and ended as `status` says: an arrival at the next step, a failure at once, a clear by
-/// ClearAllCommands; each through `Commands::MoveToLocationEnd` (0x00746D60).
+/// a hard ClearAllCommands; each through `Commands::MoveToLocationEnd` (0x00746D60).
 fn end_move(w: &mut World, o: u32, kind: i32, status: i32) {
     w.add_command(
         o,
@@ -1450,7 +1450,8 @@ fn end_move(w: &mut World, o: u32, kind: i32, status: i32) {
     );
     w.start_next(o);
     if status == CLEARED {
-        call(w, o, CLEAR_ALL_COMMANDS, &[O(o)]);
+        // A hard clear (ClearAllCommands(o, TRUE)) ends the move under way as cleared.
+        call(w, o, CLEAR_ALL_COMMANDS, &[O(o), I(1)]);
     } else {
         w.complete(o, status);
         w.advance_step();
