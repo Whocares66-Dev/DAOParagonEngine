@@ -186,4 +186,4 @@ unknown,crates/paragon/src/world/level.rs,the game draws such a chunk at its res
 unknown,crates/paragon/src/world/rooms.rs,Castle,seed
 0x0067CAD0,crates/paragon/src/world/rooms.rs,"SetSeen's second argument is its ""at once"".",seed
 0x006C73C0,crates/paragon/src/world/transition.rs,bhm500cs_harrowing asks for the Fade at once; in the game the cutscene plays first. Inferred:,seed
-0x0074A8FC,crates/paragon/src/save/savegame.rs,the row (+0x54) is the constructor's 0 (0x0074A440),runtime-state: eluvian state: a loaded creature's appearance +0x54 after a game load
+0x0074A440,crates/paragon/src/save/savegame.rs,the row (+0x54) is the constructor's 0 (0x0074A440),runtime-state: eluvian state: a loaded creature's appearance +0x54 after a game load

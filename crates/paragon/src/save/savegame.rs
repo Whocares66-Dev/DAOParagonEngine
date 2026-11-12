@@ -486,7 +486,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             o.appearance = kind;
             // 0x0074A8FC: with the type read, the original type is the Appearance column (0x052BEA01) of the races table (table 5)
             // at the appearance's +0x54, else 0 means the type itself (`SetOriginalType`, CALL 0x0074A8F7..0x0074A931). A saved original
-            // type (below) replaces it. INFERRED: the row (+0x54) is the constructor's 0 (0x0074A440), the one write to it in the stored decompiles.
+            // type (below) replaces it.
+            // INFERRED: the row (+0x54) is the constructor's 0 (0x0074A440)
             let from_race = data
                 .and_then(|d| d.m2da_int(RACES_TABLE, "Appearance", APPEARANCE_RACE_INDEX, ""))
                 .filter(|&t| t != 0);
