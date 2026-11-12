@@ -611,15 +611,55 @@ mod tests {
         assert_eq!(path[4], target);
     }
 
-    /// A walk's goal is far from the camera's focus (0x007C4B80) only past 29 m and for a mover whose model was built at the
-    /// farthest level of detail (3), and never with no camera rig to measure from.
+    /// `IsGoalFarFromCameraFocus` (0x007C4B80) answers false for a parameter word of 2 or less, the -1 left by
+    /// `MovementParameters`' constructor included (signed compare and JLE at 0x007C4B8F), however far the goal is.
     #[test]
-    fn a_goal_is_far_from_the_focus_only_past_29_m_for_a_far_model_with_a_rig() {
-        let (far, near) = ([30.0, 0.0, 0.0], [28.0, 0.0, 0.0]);
+    fn is_goal_far_from_camera_focus_is_false_for_a_level_of_2_or_less() {
+        let far = [100.0, 0.0, 0.0];
+        for level in [2, 1, 0, -1] {
+            assert!(!goal_far_from_camera_focus(level, far, Some([0.0; 3])), "level {level}");
+        }
         assert!(goal_far_from_camera_focus(3, far, Some([0.0; 3])));
-        assert!(!goal_far_from_camera_focus(3, near, Some([0.0; 3])));
-        assert!(!goal_far_from_camera_focus(2, far, Some([0.0; 3])));
-        assert!(!goal_far_from_camera_focus(3, far, None));
+    }
+
+    /// At a level above 2 the goal is far only strictly past 29 m (the double at 0x00B22B10, FCOMP and TEST AH,0x41 at
+    /// 0x007C4BB2-0x007C4BC0): exactly 29 m is not far.
+    #[test]
+    fn is_goal_far_from_camera_focus_is_strictly_past_29_m() {
+        let focus = Some([0.0; 3]);
+        assert!(!goal_far_from_camera_focus(3, [FAR_FROM_FOCUS, 0.0, 0.0], focus));
+        assert!(!goal_far_from_camera_focus(3, [28.0, 0.0, 0.0], focus));
+        assert!(goal_far_from_camera_focus(3, [29.5, 0.0, 0.0], focus));
+        // Diagonal in the plane: (21, 21) is 29.7 m away, past the threshold though each axis is short of it.
+        assert!(goal_far_from_camera_focus(3, [21.0, 21.0, 0.0], focus));
+    }
+
+    /// The distance is taken in the plane (`GameModes::DistanceToFocus2D` 0x007C4A10): the goal's height and the focus's
+    /// height change nothing.
+    #[test]
+    fn is_goal_far_from_camera_focus_ignores_height() {
+        assert!(!goal_far_from_camera_focus(3, [10.0, 0.0, 100.0], Some([0.0; 3])));
+        assert!(!goal_far_from_camera_focus(
+            3,
+            [10.0, 0.0, 0.0],
+            Some([0.0, 0.0, -100.0])
+        ));
+        assert!(goal_far_from_camera_focus(
+            3,
+            [30.0, 0.0, 100.0],
+            Some([0.0, 0.0, 100.0])
+        ));
+        assert!(goal_far_from_camera_focus(
+            3,
+            [30.0, 0.0, -50.0],
+            Some([0.0, 0.0, 50.0])
+        ));
+    }
+
+    /// With no camera rig `DistanceToFocus2D` (0x007C4A10) gives 0, so even a far model's distant goal is not far.
+    #[test]
+    fn is_goal_far_from_camera_focus_is_false_with_no_rig() {
+        assert!(!goal_far_from_camera_focus(3, [1000.0, 1000.0, 0.0], None));
     }
 
     /// `CCPlaceable::InMeleeReach` (0x0074D0A0) measures in 3D and is on the spot only within 1e-6 (0x0074D183).
