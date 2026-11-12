@@ -73,7 +73,7 @@ pub struct LookAtPlugin;
 
 impl Plugin for LookAtPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.add_message::<crate::input::cursor::ResetCursor>().add_systems(
             PostUpdate,
             (controlled_look, look_at)
                 .chain()
@@ -101,12 +101,14 @@ pub(crate) fn controlled_look(
     mut hover: Local<CursorHover>,
     mut was_active: Local<bool>,
     mut last_selected: Local<Option<u32>>,
+    mut resets: MessageWriter<crate::input::cursor::ResetCursor>,
 ) {
     let dt = time.delta_secs().min(0.1);
     let lead = controlled.iter().next();
     let camera = camera.as_deref().filter(|c| c.is_on());
     let active = world.0.interface.game_mode.is_explore_or_combat() && lead.is_some() && camera.is_some();
     let mut writes: Vec<Slot2> = Vec::new();
+    let mut cursor_cleared = false;
     let mut offset = (0.0, 0.0);
     if let (true, Some((lead_entity, _, at)), Some(camera)) = (active, lead, camera) {
         let view = camera.eye_and_focus().map(|(eye, focus)| (focus - eye).to_array());
@@ -129,14 +131,22 @@ pub(crate) fn controlled_look(
                 .map(|o| (*id, o.state.get("stealth").is_some_and(|&v| v != 0))),
             _ => None,
         };
-        writes.extend(hover.update(dt, spot, &globals, &mut world.bypass_change_detection().0.random));
+        let hovered = hover.update(dt, spot, &globals, &mut world.bypass_change_detection().0.random);
+        cursor_cleared |= hovered == Some(Slot2::Clear);
+        writes.extend(hovered);
         let now = selected.as_deref().and_then(|s| s.0);
         if now != *last_selected {
             *last_selected = now;
             writes.push(now.map_or(Slot2::Clear, Slot2::Set));
         }
     } else if std::mem::take(&mut *was_active) {
-        writes.extend(hover.clear_cursor_look_target());
+        let cleared = hover.clear_cursor_look_target();
+        cursor_cleared |= cleared.is_some();
+        writes.extend(cleared);
+    }
+    // Clearing a remembered look target (0x0070BF00) also sets the GUI cursor to "standard", unlike the selected target's change.
+    if cursor_cleared {
+        resets.write(crate::input::cursor::ResetCursor);
     }
     *was_active = active;
     let lead_entity = lead.map(|l| l.0);

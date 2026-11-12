@@ -1923,35 +1923,55 @@ fn item_upgrade_and_fade_map_are_asked_of_the_host() {
     assert_eq!(log, ["gui: item upgrade", "gui: fade map"]);
 }
 
+/// A host whose install has two conversations that open.
+struct Slides;
+
+impl crate::world::game::Data for Slides {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn conversation_opens(&self, name: &str) -> bool {
+        matches!(name, "epi_slides" | "cir_slides")
+    }
+}
+
+/// BeginSlideshow (0x0065DC30): the conversation is cut at its first dot, and one that does not open (`GameModeDialogData::Create`
+/// 0x0068CEE0 answering null at 0x0068CF81) asks for no mode.
 #[test]
 fn begin_slideshow_keeps_the_conversation_cut_at_the_first_dot() {
     let mut world = World::default();
     let r = |n: &str| Op::Const(Value::Resource(Arc::from(n)));
-    let (_, stack) = run(
-        &mut world,
-        vec![
-            r("epi_slides.dlg.bak"),
-            Op::Action {
-                command: BEGIN_SLIDESHOW,
-                args: 1,
-            },
-            Op::Retn,
-        ],
-    );
-    assert!(stack.is_empty());
+    let slideshow = |world: &mut World, name: &str| {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                r(name),
+                Op::Action {
+                    command: BEGIN_SLIDESHOW,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(world);
+        functions.data = Some(&Slides);
+        machine.run(&script, &mut functions).unwrap();
+        assert!(machine.stack().is_empty());
+    };
+    slideshow(&mut world, "epi_slides.dlg.bak");
     assert_eq!(world.interface.slideshow.as_deref(), Some("epi_slides"));
-    run(
-        &mut world,
-        vec![
-            r("cir_slides"),
-            Op::Action {
-                command: BEGIN_SLIDESHOW,
-                args: 1,
-            },
-            Op::Retn,
-        ],
-    );
+    slideshow(&mut world, "cir_slides");
     assert_eq!(world.interface.slideshow.as_deref(), Some("cir_slides"));
+    world.interface.slideshow = None;
+    slideshow(&mut world, "nothing_here");
+    assert_eq!(world.interface.slideshow, None);
 }
 
 /// #356: ShowFloatyIcon (0x00662DB0) asks the layer for a creature's icon only; DisplayStatusMessage (0x006623E0) for the

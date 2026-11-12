@@ -711,12 +711,16 @@ impl Functions<'_> {
         if command == BEGIN_SLIDESHOW {
             // BeginSlideshow(rConversation) (0x0065DC30, DAOLib dev/script_commands/dialog.md, dev/PLOTS.md): the name cut
             // at the first '.', a conversation built from it with no participants and forced (0x0068CEE0(-1, -1, name,
-            // 1)) and game mode 4 asked for with it (0x006414A0); building it is the host's, which drops a conversation it
-            // cannot build (nothing happens, the script goes on).
+            // 1)) and game mode 4 asked for with it (0x006414A0). A conversation that does not open (`Conversation::Open`
+            // 0x007EF310: no name, no resource, no conversation header) makes `Create` answer null (0x0068CF81), so no data
+            // is made and no mode is asked for: nothing happens and the script goes on.
             let name = m.stack_pop_resource()?; // StackPopResource, 0x0065DC7A
             let stem = name.split('.').next().unwrap_or_default().to_owned();
             self.log.push(format!("gui: slideshow {stem}"));
-            self.world.interface.slideshow = Some(stem);
+            let opens = self.data.is_some_and(|d| d.conversation_opens(&stem)); // `Conversation::Open` CALL 0x0068CF49
+            if opens {
+                self.world.interface.slideshow = Some(stem);
+            }
             return Ok(());
         }
         if command == PLAY_MOVIE {

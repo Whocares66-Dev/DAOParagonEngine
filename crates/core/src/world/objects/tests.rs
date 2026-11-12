@@ -599,6 +599,52 @@ fn a_pooled_template_is_taken_from_its_pool() {
     assert_eq!(f.world.ids().len(), before, "nothing was made");
 }
 
+/// Fixture: `OBJECT_TYPE_PLACEABLE`, script constant 64 (the type argument of CreateObject).
+const PLACEABLE_TYPE: i32 = 64;
+
+/// Fixture: `OBJECT_TYPE_CREATURE`, script constant 32 (the type argument of CreateObject).
+const CREATURE_TYPE: i32 = 32;
+
+/// `CCArea::CreateObject` (0x00687830, 0x0068789F): the pool map is looked up whatever the type asked, so a placeable asked
+/// for by a pooled creature's name takes the pooled creature, and nothing new is made.
+#[test]
+fn create_object_0x0068789f_looks_the_pool_up_for_any_type() {
+    let mut w = World::default();
+    let (area, first, _) = pooled(&mut w);
+    let before = w.ids().len();
+    let mut f = Functions::new(&mut w);
+    assert_eq!(
+        f.create_object(PLACEABLE_TYPE, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
+        first
+    );
+    assert_eq!(f.world.ids().len(), before);
+}
+
+/// `CCArea::CreateObject` (0x00687830, 0x0068793B): the factory is called on the controlled creature's area, so a location
+/// in another area still makes the object in the controlled creature's.
+#[test]
+fn create_object_0x0068793b_makes_the_object_in_the_controlled_creatures_area() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let other = w.add(ObjectType::Area, "other", "other", w.module(), [0.0; 3]);
+    let mut f = Functions::new(&mut w);
+    let id = f.create_object(CREATURE_TYPE, "hurlock", here(other), "", true, NO_PERM_DEATH_CLEAR);
+    assert_ne!(id, OBJECT_INVALID);
+    assert_eq!(f.world.get(id).unwrap().area, area);
+}
+
+/// `CCArea::CreateObjectFromTemplate` (0x006861F0, 0x00686320): the new creature's slot 0x158 is `RestoreState`
+/// (0x006A8AC0), whose `UpdateAILevel` stores the creature's level.
+#[test]
+fn create_object_from_template_0x00686320_restores_the_state() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let mut f = Functions::new(&mut w);
+    let id = f.create_object(CREATURE_TYPE, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR);
+    assert_ne!(id, OBJECT_INVALID);
+    assert!(f.world.get(id).unwrap().state.contains_key("ai_level"));
+}
+
 /// `CreateObject` (0x00669550) keeps a non-zero `bNoPermDeath` as the pooled creature's +0xBD8, and a zero leaves it unset.
 #[test]
 fn a_pooled_creature_keeps_a_nonzero_no_perm_death() {

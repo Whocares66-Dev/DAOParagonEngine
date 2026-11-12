@@ -137,11 +137,17 @@ struct Cursors {
     current: String,
 }
 
+/// `GameModeExplore::ClearCursorLookTarget` (0x0070BF00), which on forgetting a remembered look target sets the GUI system's cursor to
+/// "standard" (`GUISystem::SetCursor` through the slot at 0x110, with the string L"standard" built at 0x0070BF64), before the mode's own ask.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ResetCursor;
+
 pub struct CursorPlugin;
 
 impl Plugin for CursorPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Cursors>()
+        app.add_message::<ResetCursor>()
+            .init_resource::<Cursors>()
             .add_systems(Startup, load_cursors)
             .add_systems(
                 PreUpdate,
@@ -370,6 +376,7 @@ fn choose(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     targeting: Res<crate::input::aim::AbilityTargeting>,
+    mut resets: MessageReader<ResetCursor>,
 ) {
     // `CanPerformPlaceableAction` (0x006A8860) rewrites the hovered placeable's label texts as the pointer asks, which nothing
     // else watches: it is not a change of the world.
@@ -445,7 +452,9 @@ fn choose(
             Request::Name(name)
         }
     });
-    for request in asked.chain(request) {
+    // The look target cleared before the mode's ask (`ClearCursorLookTarget` 0x0070BF00, from the explore mode's update, enter and leave).
+    let reset = resets.read().map(|_| Request::Name(STANDARD.to_owned()));
+    for request in reset.chain(asked).chain(request) {
         let name = match request {
             Request::Name(name) => name,
             Request::Interface if over.cursor.is_empty() => STANDARD.to_owned(),

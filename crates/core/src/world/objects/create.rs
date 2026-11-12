@@ -34,7 +34,10 @@ impl Functions<'_> {
         else {
             return OBJECT_INVALID;
         };
-        if kind_of(kind) == Some(ObjectType::Creature) && self.world.pool(area, &name).is_some() {
+        // The pool map (+0x1D0) is looked up whatever the type asked (0x0068789F tests only the map's answer; the type
+        // matters to the factory alone): a placeable asked for by a pooled creature's name takes a pooled creature, or
+        // nothing when none is available.
+        if self.world.pool(area, &name).is_some() {
             let id = self.take_pooled(area, &name, l, script, active);
             if id != OBJECT_INVALID {
                 self.reset_pooled_creature(id);
@@ -46,7 +49,9 @@ impl Functions<'_> {
             }
             return id;
         }
-        self.make_object(kind, template, l, script, active)
+        // The factory is called on `this`, the controlled creature's area, with the type, the template and the position
+        // (the CALL at 0x0068793B): the object is made in that area, whatever area the location names.
+        self.make_object(kind, template, Location { area, ..l }, script, active)
     }
 
     /// A new object from its template (`CCArea::CreateObjectFromTemplate` 0x006861F0).
@@ -124,6 +129,13 @@ impl Functions<'_> {
                 }
                 if k == ObjectType::Creature && self.data.is_some() {
                     self.load_items_from_template(id, &name, true);
+                }
+                // The loaded object's slot 0x158, `RestoreState`, runs before SetLocation (0x00686320): a creature's is
+                // 0x006A8AC0 (the AI level, the hero and follower handling, the hostility cache); a placeable's is 0x007500D0,
+                // `SetTrapDetected(+0x5EC, 1)`, whose whole effect is the state's `trap_detected` flag being applied anew,
+                // which the host does from that state for each placeable (`doors::trap_step`).
+                if k == ObjectType::Creature {
+                    crate::party::restore_state(self.world, id);
                 }
                 // AddToArea (SetLocation 0x006B6BC0) makes the physics controller (CreatePhysicsController 0x006B1ED0),
                 // which outside the loading mode calls SnapToGround(1) (0x006B1790): the overlap test skipped, the
