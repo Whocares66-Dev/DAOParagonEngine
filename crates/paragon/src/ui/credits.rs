@@ -22,7 +22,7 @@
 //!   list (`RefreshCreditEntries` 0x0064D7A0: `dao`, then each add-in of AddIns.xml with a credits resource) is the tree's
 //!   `credit_entries`, made when the movie's Credits button sends `GameModePregame.RefreshCreditEntries` (StartMenu.as,
 //!   `ExternalCommands.SendMessage`); the movie then counts `GameModePregame.CreditEntryNames` (the entries' titles, shown
-//!   by its module list when there are more than one) and calls `ShowCredits(0)` if there is one. An `n` outside the list
+//!   by its module list when there are more than one: StartMenu.ms_CreditsList is set, the list's rows are `GameModePregame.CreditEntryNames.<i>` read by `GetString`, and a row's action calls `ShowCredits(i)`) and calls `ShowCredits(0)` if there is one. An `n` outside the list
 //!   does nothing. The scene holds the entry's file name.
 //!
 //! The music object's two bytes outlive the module (the sound manager's): here they are the tree's `end_credits` and
@@ -143,8 +143,17 @@ pub(crate) fn show(
 /// The start menu's Credits: `GameModePregame.RefreshCreditEntries` makes the list (0x0064D7A0, built by the text factory
 /// 0x00788FA0), `GameModePregame.ShowCredits <n>` shows entry n (0x0064D050). True where it was one.
 pub(crate) fn message(message: &str, tree: &SharedTree, install: &daolib_sys::Index, talks: &Talks) -> bool {
+    credit_message(message, tree, || refresh_credit_entries(install, talks))
+}
+
+/// [`message`] with the list's making given (the install's, or a test's).
+fn credit_message(
+    message: &str,
+    tree: &SharedTree,
+    entries: impl FnOnce() -> Vec<paragon_core::mode_effects::CreditEntry>,
+) -> bool {
     if message == "GameModePregame.RefreshCreditEntries" {
-        tree.0.lock().unwrap().credit_entries = refresh_credit_entries(install, talks);
+        tree.0.lock().unwrap().credit_entries = entries();
         return true;
     }
     let Some(args) = message.strip_prefix("GameModePregame.ShowCredits") else {
@@ -166,4 +175,77 @@ pub(crate) fn message(message: &str, tree: &SharedTree, install: &daolib_sys::In
         t.pushed.push(Screen::Credits);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::mode_effects::CreditEntry;
+
+    /// Fixture: the base entry's title.
+    const FIXTURE_BASE_TITLE: &str = "Dragon Age: Origins";
+    /// Fixture: an add-in's title.
+    const FIXTURE_ADDIN_TITLE: &str = "An add-in";
+    /// Fixture: the base entry's credits file.
+    const FIXTURE_BASE_FILE: &str = "dao_en-us.cre";
+    /// Fixture: the add-in's credits file.
+    const FIXTURE_ADDIN_FILE: &str = "addin_en-us.cre";
+
+    fn fixture_entries() -> Vec<CreditEntry> {
+        vec![
+            CreditEntry {
+                title: FIXTURE_BASE_TITLE.into(),
+                file_name: FIXTURE_BASE_FILE.into(),
+            },
+            CreditEntry {
+                title: FIXTURE_ADDIN_TITLE.into(),
+                file_name: FIXTURE_ADDIN_FILE.into(),
+            },
+        ]
+    }
+
+    /// The start menu's Credits button (StartMenu.as): it sends RefreshCreditEntries, counts `CreditEntryNames` (more than
+    /// one: the module list is played, each row's text `CreditEntryNames.<i>`), and a pick of row i calls ShowCredits(i),
+    /// which names entry i's file for the scene and sets the chargen music flag for any row but the first.
+    #[test]
+    fn the_credits_list_is_filled_by_the_refresh_and_a_pick_shows_that_entry() {
+        let tree = SharedTree::default();
+        assert!(credit_message(
+            "GameModePregame.RefreshCreditEntries",
+            &tree,
+            fixture_entries
+        ));
+        {
+            let t = tree.0.lock().unwrap();
+            assert_eq!(t.count("GameModePregame.CreditEntryNames"), 2);
+            assert_eq!(
+                t.get("GameModePregame.CreditEntryNames.1").as_deref(),
+                Some(FIXTURE_ADDIN_TITLE)
+            );
+        }
+        assert!(credit_message("GameModePregame.ShowCredits 1", &tree, Vec::new));
+        let t = tree.0.lock().unwrap();
+        assert_eq!(t.credits_name, FIXTURE_ADDIN_FILE);
+        assert!(t.credits_chargen);
+        assert!(t.up(Screen::Credits));
+    }
+
+    /// With one entry the movie calls ShowCredits(0): the base file, no chargen music; before a refresh, or past the
+    /// list's end, nothing is shown (0x0064D09F).
+    #[test]
+    fn show_credits_zero_names_the_base_file_and_an_unlisted_entry_shows_nothing() {
+        let tree = SharedTree::default();
+        assert!(credit_message("GameModePregame.ShowCredits 0", &tree, Vec::new));
+        assert!(!tree.0.lock().unwrap().up(Screen::Credits), "no list yet");
+        credit_message("GameModePregame.RefreshCreditEntries", &tree, || {
+            fixture_entries().into_iter().take(1).collect()
+        });
+        credit_message("GameModePregame.ShowCredits 1", &tree, Vec::new);
+        assert!(!tree.0.lock().unwrap().up(Screen::Credits), "entry 1 is not listed");
+        credit_message("GameModePregame.ShowCredits 0", &tree, Vec::new);
+        let t = tree.0.lock().unwrap();
+        assert_eq!(t.credits_name, FIXTURE_BASE_FILE);
+        assert!(!t.credits_chargen);
+        assert!(t.up(Screen::Credits));
+    }
 }
