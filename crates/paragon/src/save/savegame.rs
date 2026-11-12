@@ -443,6 +443,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     if *non_party {
         paragon_core::add_non_party_follower(f.world, id); // CALL 0x006BEB09 in 0x006BE980
     }
+    let data = f.data;
     if let Some(o) = f.world.get_mut(id) {
         o.set_loaded_active(c.active);
         o.position = c.position;
@@ -483,6 +484,13 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         }
         if let Some(kind) = c.appearance.kind {
             o.appearance = kind;
+            // 0x0074A8FC: with the type read, the original type is the Appearance column (0x052BEA01) of the races table (table 5)
+            // at the appearance's race (+0x54), else 0 means the type itself (`SetOriginalType`, CALL 0x0074A8F7..0x0074A931). A
+            // saved original type (below) replaces it.
+            let from_race = data
+                .and_then(|d| d.m2da_int(RACES_TABLE, "Appearance", c.race, ""))
+                .filter(|&t| t != 0);
+            o.creature.original_appearance = Some(from_race.unwrap_or(kind));
         }
         // SavegameAppearanceOriginalType (16327), the appearance's +0x5A (the writer 0x00748E90, DAOLib
         // dev/SAVE_WRITER.md section H; read back by 0x0074A890 with the type): what SetAppearanceType(-1) goes back
@@ -1195,6 +1203,10 @@ pub(crate) fn restore_party_settings(world: &mut World, p: &daolib_sys::save::Sa
 
 /// The world timer's day in milliseconds (`WorldTimer` +0x4C: DAOLib dev/SAVES.md :58).
 const DAY_MS: i64 = paragon_core::DAY_MS;
+/// The races table (`CRules::GetInt(5, race, 0x052BEA01)`, 0x0074A910), whose Appearance column `LoadFromStruct` derives a loaded
+/// creature's original type from.
+const RACES_TABLE: i32 = 5;
+
 /// What `CAppearance::SetGender` takes off the gender byte before its range test (`SUB DL, 1`, 0x00747B56).
 const GENDER_BASE: u8 = 1;
 /// The highest the byte less [`GENDER_BASE`] may be for the gender to be kept (`CMP DL, 2; JA`, 0x00747B59).
@@ -2054,6 +2066,50 @@ mod tests {
         apply_creature(&mut Functions::new(&mut world), id, &saved);
         let o = world.get(id).unwrap();
         assert_eq!((o.appearance, o.creature.original_appearance), (9, Some(3)));
+    }
+
+    /// `CAppearance::LoadFromStruct` (0x0074A890): a save with the appearance type and no original type has the original derived from
+    /// the races table's Appearance column at the race (0x0074A910), the type itself where that is 0; a saved original of 0 is
+    /// ignored (the `JZ` at 0x0074A965).
+    #[test]
+    fn the_original_appearance_is_derived_from_the_race_when_the_save_has_none() {
+        /// Fixture: a race, its table's appearance, and a type.
+        const RACE: i32 = 3;
+        const RACE_APPEARANCE: i32 = 40;
+        const TYPE: i32 = 9;
+        struct Races;
+        impl paragon_core::Data for Races {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                (table == RACES_TABLE && column == "Appearance" && row == RACE).then_some(RACE_APPEARANCE)
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let load = |race: i32, original: Option<i32>| {
+            let mut world = World::default();
+            let id = world.add(ObjectType::Creature, "c", "c", paragon_core::OBJECT_INVALID, [0.0; 3]);
+            let saved = SavedCreature {
+                race,
+                appearance: daolib_sys::save::SavedAppearance {
+                    kind: Some(TYPE),
+                    original,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Races);
+            apply_creature(&mut f, id, &saved);
+            world.get(id).unwrap().creature.original_appearance
+        };
+        assert_eq!(load(RACE, None), Some(RACE_APPEARANCE));
+        assert_eq!(load(0, None), Some(TYPE));
+        assert_eq!(load(RACE, Some(0)), Some(RACE_APPEARANCE));
+        assert_eq!(load(RACE, Some(3)), Some(3));
     }
 
     #[test]
