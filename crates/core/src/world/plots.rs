@@ -117,12 +117,14 @@ pub const PLOT_GROUP_TYPE: i32 = 14;
 /// copied: the active list's (0x4079) through `UpdateEntry` (a name already listed takes the text, else the entry is filed,
 /// parts waiting in the third list following their quest), the completed list's (0x407A) the same with Updated forced to 1 and then
 /// `CompletePlot(resref, false)` (so a completed quest's descendants go with it), the third list's (0x408A) through `AddEntry`;
-/// last `SetActivePlot` of the saved marked resref (0x407E). The groups are the caller's, already in the journal.
+/// then the saved story text (0x407F, `story_text`: its string id, `u32::MAX` for none), and last `SetActivePlot` of the saved
+/// marked resref (0x407E). The groups are the caller's, already in the journal.
 pub fn read_from_save(
     f: &mut Functions<'_>,
     active: Vec<crate::world::JournalEntry>,
     completed: Vec<crate::world::JournalEntry>,
     bare: Vec<crate::world::JournalEntry>,
+    story_text: u32,
     marked: &str,
 ) {
     for entry in active {
@@ -135,6 +137,9 @@ pub fn read_from_save(
         f.complete_plot(&resref, false);
     }
     f.world.journal.bare.extend(bare);
+    // The story TlkString 0x407F copied into the journal's story text (+0x1A4), and from there into the story-so-far attribute of
+    // the interface's object 0xE where it is there (the test at 0x006F8211): Paragon's interface reads the one value.
+    f.world.interface.story_text = story_text;
     f.world.journal.set_active_plot(marked);
 }
 
@@ -350,7 +355,9 @@ impl Functions<'_> {
         let name = Some(self.text_of(data.name))
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| resref.clone());
-        let listed = |j: &crate::world::Journal, r: &str| j.active.iter().any(|e| e.resref.eq_ignore_ascii_case(r));
+        // `Journal::IsInPlotList` (0x006EBB70) compares each entry's resref with `std::operator==` (0x004C0DE0, the test at
+        // 0x006EBBD3): exact, case and all.
+        let listed = |j: &crate::world::Journal, r: &str| j.active.iter().any(|e| e.resref == r);
         // `top` (0x0075FEB1 to 0x0075FED8): no parent, or the parent in the journal's PlotGroups (Journal::IsInPlotGroups
         // 0x006EBAC0, a case-insensitive name test). PlotGroups is filled by the plot manager's load (0x0075DB80, from
         // CCParty::EnsurePlotManager 0x0062EBC0) with every plot of entry type 14 (Plots::IsPlotGroupType 0x0075BCA0) through
@@ -559,6 +566,11 @@ impl Functions<'_> {
     pub fn file_entry(&mut self, entry: crate::world::JournalEntry) {
         let resref = entry.resref.clone();
         let journal = &mut self.world.journal;
+        // An entry filed under a group (its +0x148) gives the group an id if it has none (`PlotGroup::AssignIdIfUnset`, the call at
+        // 0x006F5200), before the push.
+        if !entry.group.is_empty() {
+            journal.assign_id_if_unset(&entry.group);
+        }
         journal.active.push(entry);
         if journal.marked.is_empty() {
             journal.set_active_plot(&resref);
@@ -629,8 +641,9 @@ impl Functions<'_> {
         if journal.marked == resref {
             journal.marked.clear();
         }
+        // The move loop (0x006F5500-0x006F5517) clears only each entry's updated flag (+0x170, 0x006F552D): the completed flag
+        // (+0x138) is the named entry's alone, set above before the parent test (0x006F541B); a descendant keeps its own.
         journal.completed.extend(finished.into_iter().map(|(mut e, _)| {
-            e.completed = true;
             e.updated = false;
             e
         }));
@@ -690,11 +703,11 @@ impl Functions<'_> {
         }
     }
 
-    /// Runs a plot's script on its event at once (0x0075BEA0): run as the hero (OBJECT_SELF),
-    /// the event its current one, created by the hero and with no target (OBJECT_INVALID);
+    /// Runs a plot's script on its event at once (0x0075BEA0): run as the creature the player controls (OBJECT_SELF),
+    /// the event its current one, created by that creature and with no target (OBJECT_INVALID);
     /// string 0 the GUID and 1 the resref; int 1 the flag, 2 the new value, 3 the old, 4 whether
     /// it is defined, 5 the plot's entry type; object 0 the owner. Its answer: what it returns,
-    /// not 0, nothing returned counting as true. With no hero nothing runs and the answer is
+    /// not 0, nothing returned counting as true. With no party or no controlled creature nothing runs and the answer is
     /// true; its callers ask only a plot that has a script. Plot scripts asking one another are stopped at a depth the engine doesn't have (answering true, as not run).
     fn ask_plot(&mut self, plot: &PlotData, kind: i32, flag: i32, value: i32, old: bool, owner: u32) -> bool {
         if self.world.plot_depth >= DEPTH {
@@ -705,25 +718,22 @@ impl Functions<'_> {
             // keeps a plot file whose scripts ask one another from overflowing the stack.
             return true;
         }
-        let hero = self.world.hero();
-        if self.world.get(hero).is_none() {
+        // The caller is the controlled creature (`CClientExoApp::GetControlledCreatureId` 0x005D5CA0, the player's +0x5C, resolved
+        // at 0x0075BEEB): none, with no party (the player's +0x58 null, 0x0075BED9) or none controlled (0x0075BEF4), runs nothing.
+        let caller = crate::party::controlled(self.world);
+        if self.world.get(caller).is_none() {
             return true;
         }
         let defined = flag >= FIRST_DEFINED;
         let mut e = EventData::new(kind);
-        e.creator = hero;
+        e.creator = caller;
         e.strings = vec![plot.guid.clone(), plot.resref.clone()];
-        e.ints = vec![
-            0,
-            flag,
-            value,
-            i32::from(old && !defined),
-            defined.into(),
-            plot.entry_type,
-        ];
+        // Int 3 is the old value as given (`old & 0xff`, stored once the event is made, 0x0075BF27 on): the callers pass false for
+        // a defined flag.
+        e.ints = vec![0, flag, value, i32::from(old), defined.into(), plot.entry_type];
         e.objects = vec![owner];
         self.world.plot_depth += 1;
-        let answer = self.run_for_answer(&plot.script, hero, e);
+        let answer = self.run_for_answer(&plot.script, caller, e);
         self.world.plot_depth -= 1;
         match answer {
             Ok(answer) => answer != 0,
@@ -937,6 +947,16 @@ mod tests {
             set(&mut w, "bare", 0);
             assert_eq!(w.interface.quest_banners.len(), 2);
             assert_eq!(w.interface.quest_banners[1].priority, 1);
+        }
+
+        /// `Journal::IsInPlotList` (0x006EBB70) compares resrefs exactly (`std::operator==` 0x004C0DE0, 0x006EBBD3): an entry
+        /// listed under another case is not the plot, so its first flag still raises the banner.
+        #[test]
+        fn is_in_plot_list_compares_resrefs_exactly() {
+            let mut w = World::default();
+            listed(&mut w, "TOP1");
+            set(&mut w, "top1", 0);
+            assert_eq!(w.interface.quest_banners.len(), 1);
         }
 
         /// AddJournalAlert's loading-mode test (0x00629CAE) is made inside SetPlotFlag, so the notice keeps the mode it was raised in.
@@ -1732,6 +1752,12 @@ mod journal_tests {
         assert_eq!(left, ["other"]);
         let moved: Vec<_> = w.journal.completed.iter().map(|e| e.resref.as_str()).collect();
         assert_eq!(moved, ["q", "a", "b"]);
+        let done: Vec<_> = w.journal.completed.iter().map(|e| e.completed).collect();
+        assert_eq!(
+            done,
+            [true, false, false],
+            "0x006F5517: only the named entry is marked completed, its descendants keep their own flag"
+        );
         assert_eq!(
             w.journal.marked, "b",
             "the active plot was a descendant, not the plot itself"
@@ -1792,6 +1818,7 @@ mod journal_tests {
             vec![saved("quest", "")],
             vec![],
             vec![saved("orphan", "missing")],
+            u32::MAX,
             "",
         );
         let kept = |e: &crate::world::JournalEntry| (e.area.clone(), e.offer_id.clone());

@@ -91,10 +91,21 @@ pub fn arrow_stopped_by(struck: Struck, shooter: u32, target: u32) -> bool {
     }
 }
 
-/// The distance an arrow must have flown before its static test runs (0x007E6A10, DAOLib dev/COMBAT.md:154): the caster's
-/// apr_base `PerSpace` plus 1.2 m (the double at 0xAFEBC0), a distance along the path.
-pub fn arrow_sweep_skip(per_space: f32) -> f32 {
-    per_space + 1.2
+/// The 1.2 m past the caster's personal space an arrow flies before its static test runs (the double at 0xAFEBC0, added at
+/// 0x007E6A4D).
+pub const ARROW_SWEEP_BEYOND_SPACE: f32 = 1.2;
+
+/// The distance an arrow must have flown before its static test runs (`CProjectile::IsInsideCasterSpace` 0x007E6A10, DAOLib
+/// dev/COMBAT.md:154), asked at each sweep (0x007E8C10): the caster (+0x4BC) found as a creature (`GetCreatureById` at
+/// 0x007E6A38), its personal space now (slot 0x9C, apr_base `PerSpace`, read at each call: 0x007E6A45, compared at 0x007E6A68)
+/// plus 1.2 m; none (0) where
+/// the caster is gone or not a creature (`JZ` 0x007E6A3F: not inside, so the sweep runs from the first step). A `Simulation` row
+/// never skips ([`Flying::update`]).
+pub fn arrow_sweep_skip(f: &Functions<'_>, caster: u32) -> f32 {
+    match f.world.get(caster) {
+        Some(o) if o.kind == crate::world::ObjectType::Creature => per_space(f, caster) + ARROW_SWEEP_BEYOND_SPACE,
+        _ => 0.0,
+    }
 }
 
 /// The ground a ballistic flight falls on, the three floats at 0x00C11840 (0, 0, -9.81: read 2026-11-02), m/s². A `Simulation`
@@ -143,15 +154,15 @@ const LAUNCH_MIN_HORIZONTAL: f32 = 1e-6;
 
 /// The launch angle of a ballistic shot, in degrees (`CProjectile::ComputeLaunchAngle`, 0x007E7CF0; DAOLib dev/EFFECTS.md,
 /// "Flight integration"): `speed` is `InitialSpeed`, `mass` the row's, `x` the horizontal distance to the aim and `y` its height
-/// above the projectile. A horizontal distance of 1e-6 or less is tested first (`JNZ` 0x007E7D9A) and answers x x 57.295826
-/// with no removal. Then disc = v^4 - g (g x^2 - 2 y v^2) with g = -9.81 `mass`; None where disc <= 0 (`JNZ` 0x007E7E0C: the
+/// above the projectile. A horizontal distance of 1e-6 or less is tested first (`JNZ` 0x007E7D9A to 0x007E7F00) and answers the
+/// angle's starting 0 (`FLDZ / FSTP [ESP+0x14]` at 0x007E7CF9) with no removal. Then disc = v^4 - g (g x^2 - 2 y v^2) with g = -9.81 `mass`; None where disc <= 0 (`JNZ` 0x007E7E0C: the
 /// aim is out of range, the projectile marked for removal). The two angles are |atan((v^2 + sqrt(disc)) / (g x))| and
 /// |atan((v^2 - sqrt(disc)) / (g x))|, the divide by 0 of a row of no mass left to the float unit (0x007E7E31), the smaller
-/// answered unless `wide` (+0x4B9), the larger then; the compare's unordered answer is the minus root's for the smaller and
-/// the plus root's for the larger (0x007E7E9A, 0x007E7EBE).
+/// answered unless `wide` (+0x4B9), the larger then; the compare's unordered answer is the minus root's either way
+/// (0x007E7E9A; for `wide`, `TEST AH,0x5 / JNP` at 0x007E7EC1 takes the plus root only when the minus is strictly below it).
 pub fn launch_angle(speed: f32, mass: f32, x: f32, y: f32, wide: bool) -> Option<f32> {
     if x <= LAUNCH_MIN_HORIZONTAL {
-        return Some((f64::from(x) * LAUNCH_DEGREES) as f32);
+        return Some(0.0);
     }
     // No guard for a mass of 0: the divides by g x below are the float unit's (0x007E7E31).
     let g = (f64::from(mass) * LAUNCH_GRAVITY) as f32;
@@ -165,7 +176,7 @@ pub fn launch_angle(speed: f32, mass: f32, x: f32, y: f32, wide: bool) -> Option
     let plus = ((v2 + root) / (g * x)).atan().abs();
     let minus = ((v2 - root) / (g * x)).atan().abs();
     let chosen = if wide {
-        if minus > plus { minus } else { plus }
+        if minus < plus { plus } else { minus }
     } else if minus <= plus || plus.is_nan() || minus.is_nan() {
         minus
     } else {
@@ -243,11 +254,9 @@ impl Flying {
         roll: Roll<'_>,
         ray: Ray<'_>,
     ) -> (Option<ArrowStop>, bool) {
-        let toward = |from: [f32; 3]| {
-            let d: [f32; 3] = std::array::from_fn(|i| aim[i] - from[i]);
-            let length = distance([0.0; 3], d);
-            if length > 0.0 { d.map(|v| v / length) } else { [0.0; 3] }
-        };
+        // The unit direction to the aim, `Vector3::Normalized` (0x00451A30) as `GetLaunchRotation` (the call at 0x007E7F56) and
+        // `UpdateFlying` (0x007E92EF) take it: (1, 0, 0) within a millimetre of it.
+        let toward = |from: [f32; 3]| crate::angle::normalized(std::array::from_fn(|i| aim[i] - from[i]));
         if !self.launched {
             self.launched = true;
             if flight.simulation {
@@ -259,7 +268,15 @@ impl Flying {
                     return (None, true);
                 };
                 let (sin, cos) = pitch.to_radians().sin_cos();
-                let (hx, hy) = if x > 0.0 { (d[0] / x, d[1] / x) } else { (0.0, 1.0) };
+                // The yaw is `ToAngle` of the normalized direction (0x007E7F56): (1, 0, 0) within a millimetre of the aim, else
+                // its level part; one straight above or below has none, which `ToAngle` answers 0, along +y.
+                let n = crate::angle::normalized(d);
+                let level = n[0].hypot(n[1]);
+                let (hx, hy) = if level > 0.0 {
+                    (n[0] / level, n[1] / level)
+                } else {
+                    (0.0, 1.0)
+                };
                 self.velocity = [hx * cos, hy * cos, sin].map(|v| v * flight.initial);
             } else {
                 self.velocity = toward(self.at).map(|v| v * flight.initial);
@@ -362,11 +379,24 @@ impl Flying {
     }
 }
 
-/// Where a missed arrow flies (0x007E76D0, called once at the release for a result of 3 alone; DAOLib dev/COMBAT.md:177):
-/// `p` is the arrow's place, `a` the usual aim (the crust hook, else the feet). The offset is perpendicular to d = a - p, at the
-/// angle -`angle_degrees` (rand() % 180) about d [I: which half circle], its length max(`unit` x min(|d| / 10, 1), 0.2) m with
-/// `unit` the rand() / 32767. The destination is p + normalize(a + offset - p) x 1000: a fixed point, never re-aimed.
+/// The distance over which a miss's scatter grows to its full size (the double 10.0 at 0x00AE7D48, divided at 0x007E785D).
+const MISS_SCATTER_SPAN: f32 = 10.0;
+/// The least a miss's scatter is, in metres (compared with the double at 0x00AF7608 at 0x007E78DE, the float 0.2 at 0x00B23A44
+/// put in its place at 0x007E78ED).
+const MISS_SCATTER_LEAST: f32 = 0.2;
+/// How far out a miss's destination is put (the double 1000.0 at 0x00AEBC00, multiplied at 0x007E794A): the flight's own longest.
+const MISS_DISTANCE: f32 = LONGEST_FLIGHT;
+
+/// Where a missed arrow flies (`CProjectile::ScatterMissAim` 0x007E76D0, called once at the release for a result of 3 alone;
+/// DAOLib dev/COMBAT.md:177): `p` is the arrow's place, `a` the usual aim (the crust hook, else the feet), `angle_degrees` the
+/// rand() % 180 and `unit` the rand() / 32767 the exe draws. With dn the unit direction p to a (`Vector3::Normalized` 0x00451A30,
+/// (1, 0, 0) within a millimetre, the guard at 0x007E773A, again for the offset's start after 0x007E7774), the offset starts across it, level: normalize(-dn x Z), Z x dn, (1, 0,
+/// 0) for a vertical dn; it is turned about -dn by -angle (`FromAxisAngle` 0x004CBC40 at 0x007E77F1, the degrees by the double at
+/// 0x00AF14C0; `RotateVector` 0x004CB6D0, the standard rotation), the same as about dn by +angle; its length is `unit` x
+/// min(|d| / 10, 1), at least 0.2 m (0x007E78E9). The destination is p + normalize(a + offset - p) x 1000 (0x007E7941): a fixed
+/// point, never re-aimed.
 pub fn miss_destination(p: [f32; 3], a: [f32; 3], angle_degrees: f32, unit: f32) -> [f32; 3] {
+    use crate::angle::normalized;
     let cross = |u: [f32; 3], v: [f32; 3]| {
         [
             u[1] * v[2] - u[2] * v[1],
@@ -374,29 +404,18 @@ pub fn miss_destination(p: [f32; 3], a: [f32; 3], angle_degrees: f32, unit: f32)
             u[0] * v[1] - u[1] * v[0],
         ]
     };
-    let norm = |v: [f32; 3]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
-    let unit_of = |v: [f32; 3]| {
-        let n = norm(v);
-        if n > 0.0 {
-            [v[0] / n, v[1] / n, v[2] / n]
-        } else {
-            [0.0, 0.0, 1.0]
-        }
-    };
     let d: [f32; 3] = std::array::from_fn(|i| a[i] - p[i]);
-    let length = norm(d);
-    let dir = unit_of(d);
-    let mut across = cross(dir, [0.0, 0.0, 1.0]);
-    if norm(across) < 1e-6 {
-        across = cross(dir, [1.0, 0.0, 0.0]);
-    }
-    let u = unit_of(across);
-    let v = cross(dir, u);
-    let size = (unit * (length / 10.0).min(1.0)).max(0.2);
-    let angle = -angle_degrees.to_radians();
-    let aim: [f32; 3] = std::array::from_fn(|i| a[i] + size * (angle.cos() * u[i] + angle.sin() * v[i]));
-    let to = unit_of(std::array::from_fn(|i| aim[i] - p[i]));
-    std::array::from_fn(|i| p[i] + to[i] * 1000.0)
+    let dn = normalized(d);
+    let across = normalized(cross(dn.map(|v| -v), [0.0, 0.0, 1.0]));
+    // About dn by +angle: across stays at right angles to dn, so the turn is cos t across + sin t (dn x across).
+    let turned = cross(dn, across);
+    let angle = crate::angle::degrees_to_radians(angle_degrees);
+    let (sin, cos) = angle.sin_cos();
+    let length = d.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let size = (unit * (length / MISS_SCATTER_SPAN).min(1.0)).max(MISS_SCATTER_LEAST);
+    let aim: [f32; 3] = std::array::from_fn(|i| a[i] + size * (cos * across[i] + sin * turned[i]));
+    let to = normalized(std::array::from_fn(|i| aim[i] - p[i]));
+    std::array::from_fn(|i| p[i] + to[i] * MISS_DISTANCE)
 }
 
 /// A stop applied to the swing the arrow carries (0x007E94AB): each hand's result becomes BLOCKED unless it is a miss (3); a
@@ -1567,6 +1586,8 @@ fn sync_death_match(
         "Partsbased {partsbased} PiercingType {piercing} Position {position} Appearance {look} WeaponWield {wield}: {} rows",
         matches.len()
     );
+    // `CombatAnimTable::PickRandomAnimation` (0x00A3A510) packs the key and asks `PickRandomRow` (0x00A3A4A0): no list, 0; a list
+    // of one, its row with no draw (`CMP ESI,0x1 / JBE` at 0x00A3A4CC skips the rand() call); more, rand() % n.
     let row = match matches.len() {
         0 => 0,
         1 => matches[0],
@@ -1906,7 +1927,7 @@ mod tests {
             &ARROW,
             5.0 / 60.0,
             [10.0, 0.0, 0.0],
-            arrow_sweep_skip(0.4),
+            0.4 + ARROW_SWEEP_BEYOND_SPACE,
             1,
             2,
             &mut || 0,
@@ -1993,6 +2014,23 @@ mod tests {
             &mut |_, _, _| panic!("swept"),
         );
         assert_eq!(stop, None);
+    }
+
+    /// `CProjectile::ScatterMissAim` (0x007E76D0): the offset starts at Z x dn (normalize(-dn x Z)), level and to the left of the
+    /// shot, and turns about dn by +angle (about -dn by -angle, 0x007E77F1), so a quarter turn lifts it; an aim straight above
+    /// starts it along +x (`Vector3::Normalized`'s (1, 0, 0) for a vertical dn, 0x007E773A).
+    #[test]
+    fn scatter_miss_aim_turns_its_offset_from_z_cross_the_aim() {
+        /// Fixture: a shot along +x, 10 m, and the rand() / 32767 that gives the full 1 m offset there.
+        const P: [f32; 3] = [0.0, 0.0, 0.0];
+        const A: [f32; 3] = [10.0, 0.0, 0.0];
+        const FULL: f32 = 1.0;
+        let level = miss_destination(P, A, 0.0, FULL);
+        assert!(level[1] > 0.0 && level[2].abs() < 1e-3, "{level:?}");
+        let lifted = miss_destination(P, A, 90.0, FULL);
+        assert!(lifted[2] > 0.0 && lifted[1].abs() < 1e-2, "{lifted:?}");
+        let above = miss_destination(P, [0.0, 0.0, 10.0], 0.0, FULL);
+        assert!(above[0] > 0.0 && above[1].abs() < 1e-3, "{above:?}");
     }
 
     #[test]
@@ -2103,11 +2141,16 @@ mod tests {
     }
 
     /// `ComputeLaunchAngle` (0x007E7CF0) tests the horizontal distance first (0x007E7D9A): an aim straight above and out of
-    /// reach is no removal, and a row of no mass divides by 0 (0x007E7E31) to the float unit's answer.
+    /// reach is no removal, and one within 1e-6 m across is the angle's starting 0 (0x007E7F00), not a sliver of a degree.
+    /// A row of no mass divides by 0 (0x007E7E31): the minus root is 0/0, and the wide choice keeps it, unordered
+    /// (`JNP` at 0x007E7EC1 takes the plus root only when the minus is strictly below it).
     #[test]
     fn compute_launch_angle_tests_the_horizontal_distance_first() {
+        /// Fixture: a horizontal distance within the 1e-6 m the exe gives up under.
+        const SLIVER: f32 = 5e-7;
         assert_eq!(launch_angle(30.0, 2.0, 0.0, 500.0, true), Some(0.0));
-        assert!((launch_angle(30.0, 0.0, 10.0, 0.0, true).unwrap() - 90.0).abs() < 1e-3);
+        assert_eq!(launch_angle(30.0, 2.0, SLIVER, 5.0, false), Some(0.0));
+        assert!(launch_angle(30.0, 0.0, 10.0, 0.0, true).unwrap().is_nan());
         let angle = launch_angle(30.0, 2.0, 30.0, 0.0, false).unwrap();
         assert!((angle - 20.43).abs() < 0.05);
     }

@@ -579,6 +579,7 @@ mod sys {
         pub bare: *const dl_sv_quest,
         pub bare_count: u32,
         pub journal_marked: *const c_char,
+        pub journal_story_text: u32,
         pub destinations: *const dl_sv_destination,
         pub destination_count: u32,
         pub conversations: *const dl_sv_conversation,
@@ -1546,6 +1547,9 @@ pub struct SavedWorldMapMap {
     pub after: Vec<(f32, f32)>,
 }
 
+/// No string id: core's `kNoStrref` (Savegame.h), what a TlkString with none reads and writes as.
+pub(crate) const NO_STRREF: u32 = u32::MAX;
+
 /// A group of the journal's PlotGroups as a save keeps it (16526 to 16529).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedJournalGroup {
@@ -1638,6 +1642,11 @@ pub struct SavedCampaign {
     /// for none (DAOLib dev/SAVES.md).
     #[serde(default)]
     pub journal_marked: String,
+    /// The journal's story text (SavegameJournalStoryText 16511, 0x407F; Journal+0x1A4, `Journal::WriteToSave` 0x006ED770 and
+    /// `ReadFromSave` 0x006F7290): its string id, none where the save has none (core's kNoStrref) or is a Paragon save from before
+    /// it was kept.
+    #[serde(default)]
+    pub journal_story_text: Option<u32>,
     /// The barks the ambient dialogue manager had under way (`SavegameAmbientDialog*` 16530, 0x4093 to 0x4096;
     /// `CAmbientDialogManager::WriteToSave` 0x006FE900, `ReadFromSave` 0x006FED90): each its owner, its speaker, its
     /// conversation's resource and the strref of the line it is at. None in a Paragon save from before they were kept.
@@ -2126,6 +2135,7 @@ fn campaign(c: &sys::dl_sv_campaign) -> SavedCampaign {
         journal_completed: quests(list(c.completed, c.completed_count)),
         journal_bare: quests(list(c.bare, c.bare_count)),
         journal_marked: cs(c.journal_marked),
+        journal_story_text: (c.journal_story_text != NO_STRREF).then_some(c.journal_story_text),
         journal_groups: list(c.journal_groups, c.journal_group_count)
             .iter()
             .map(|g| SavedJournalGroup {

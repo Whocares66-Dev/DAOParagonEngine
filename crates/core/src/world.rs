@@ -336,17 +336,36 @@ pub struct JournalEntry {
 /// A group of the journal's PlotGroups (`PlotGroup`, 0xE4 bytes, made by `Journal::AddPlotGroup` 0x006F1DF0): its resref and the
 /// values a save's GROU list sets on it at the load (`Journal::ReadFromSave` 0x006F73B0 on): its Priority (+0xD4) and whether it is
 /// open in the current list (+0xB4) and the completed one (+0xC4).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlotGroup {
     pub resref: String,
-    /// The Priority a save gave it, none for a group no save has set (one the plot manager made).
-    pub priority: Option<u16>,
+    /// Its Priority (+0xD4): [`PLOT_GROUP_UNSET`] until a quest is first filed under it, which gives it the next id
+    /// (`PlotGroup::AssignIdIfUnset` 0x006EB5C0, [`Journal::assign_id_if_unset`]), or until a save's GROU list sets it.
+    pub priority: u16,
     pub open_in_current: bool,
     pub open_in_completed: bool,
 }
 
+/// A plot group's Priority before one is given: the constructor's (`PlotGroup::PlotGroup` 0x006EC420, `MOV dword ptr
+/// [ESP+0x48],0xffff` at 0x006EC4D2 for +0xD4), and the value of `g_plotGroupLastId` (0x00C04410) the exe starts with and a load
+/// resets it to (0x006F7326).
+pub const PLOT_GROUP_UNSET: u16 = 0xFFFF;
+
+impl Default for PlotGroup {
+    /// `PlotGroup::PlotGroup` (0x006EC420): open in both lists (+0xB4 and +0xC4 made with 1, 0x006EC4A8 and 0x006EC4BD), the
+    /// Priority unset (0x006EC4D2).
+    fn default() -> Self {
+        Self {
+            resref: String::new(),
+            priority: PLOT_GROUP_UNSET,
+            open_in_current: true,
+            open_in_completed: true,
+        }
+    }
+}
+
 /// The journal: the quests active and completed, and the one marked active (the map points to its destination).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Journal {
     pub active: Vec<JournalEntry>,
     pub completed: Vec<JournalEntry>,
@@ -365,6 +384,27 @@ pub struct Journal {
     pub conversations: Vec<Vec<[u32; 3]>>,
     /// The codex's groups and entries (world/codex.rs).
     pub codex: codex::Codex,
+    /// The last Priority given a plot group (`g_plotGroupLastId`, the global at 0x00C04410, read and written by
+    /// `PlotGroup::AssignIdIfUnset` 0x006EB5C0 and `Journal::ReadFromSave` 0x006F7290 alone). The exe keeps it for the process, so
+    /// a new game after a load goes on from the loaded one's; Paragon's journal is made anew with each game, so it starts from
+    /// [`PLOT_GROUP_UNSET`] there. The ids stay in the order groups are first filed under either way, which is what the journal
+    /// screen sorts by.
+    pub plot_group_last_id: u16,
+}
+
+impl Default for Journal {
+    fn default() -> Self {
+        Self {
+            active: Vec::new(),
+            completed: Vec::new(),
+            bare: Vec::new(),
+            groups: Vec::new(),
+            marked: String::new(),
+            conversations: Vec::new(),
+            codex: codex::Codex::default(),
+            plot_group_last_id: PLOT_GROUP_UNSET,
+        }
+    }
 }
 
 /// How many conversations the journal keeps (Journal's constructor 0x006F6350 stores 0x19 at +0x19C).
@@ -390,6 +430,58 @@ impl Journal {
                 self.groups.len() - 1
             });
         &mut self.groups[at]
+    }
+
+    /// `PlotGroup::AssignIdIfUnset` (0x006EB5C0) on the group of that name (`FindGroup`, ignoring case), from the new-entry branch
+    /// of `Journal::UpdateEntry` (the call at 0x006F5200): a group whose Priority is unset takes the next id, `g_plotGroupLastId`
+    /// plus 1 as a u16 (0x006EB5D4-0x006EB5DF), so the first group filed under is 0 and later ones count up.
+    pub fn assign_id_if_unset(&mut self, group: &str) {
+        let Some(g) = self.groups.iter_mut().find(|g| g.resref.eq_ignore_ascii_case(group)) else {
+            return;
+        };
+        if g.priority == PLOT_GROUP_UNSET {
+            self.plot_group_last_id = self.plot_group_last_id.wrapping_add(1);
+            g.priority = self.plot_group_last_id;
+        }
+    }
+
+    /// One group of a save's GROU list (0x408D) as `Journal::ReadFromSave` (0x006F7290) reads it: added (`AddPlotGroup`
+    /// 0x006F1DF0), its Priority (0x4091) and open flags (0x408F, 0x4090) set, and `g_plotGroupLastId` raised to the Priority when
+    /// the id is unset or below it (0x006F7461-0x006F748F: an unset id takes any value, an unset Priority never raises a set id,
+    /// and `JBE` at 0x006F7486 keeps a set id not below the Priority).
+    /// The caller resets the id first ([`Journal::default`], the load's `MOV word ptr [0x00c04410],0xffff` at 0x006F7326).
+    pub fn read_plot_group_from_save(
+        &mut self,
+        resref: &str,
+        priority: u16,
+        open_in_current: bool,
+        open_in_completed: bool,
+    ) {
+        let group = self.add_plot_group(resref);
+        group.priority = priority;
+        group.open_in_current = open_in_current;
+        group.open_in_completed = open_in_completed;
+        let last = self.plot_group_last_id;
+        if last == PLOT_GROUP_UNSET || (priority != PLOT_GROUP_UNSET && priority > last) {
+            self.plot_group_last_id = priority;
+        }
+    }
+
+    /// A save's conversation records (field 0x4084, the newest first) as `Journal::ReadFromSave` (0x006F7290) replays them: from the
+    /// last to the first (0x006F7FCF on), a record with no lines skipped with none begun (0x006F803D), else
+    /// `BeginConversationRecord` (0x006F4A40) and each line added, a reply (byte 0x4088) by `AddPlayerConversationLine` (0x006F26B0)
+    /// and any other by `AddConversationLine` (0x006F25E0, the branch at 0x006F80B7). So a load keeps at most 25 and none empty.
+    pub fn read_conversations_from_save(&mut self, records: &[Vec<[u32; 3]>]) {
+        for record in records.iter().rev().filter(|r| !r.is_empty()) {
+            self.begin_conversation();
+            for &[speaker, text, reply] in record {
+                if reply != 0 {
+                    self.add_player_line(text);
+                } else {
+                    self.add_conversation_line(speaker, text);
+                }
+            }
+        }
     }
 
     /// A conversation begins (`Journal::BeginConversationRecord` 0x006F4A40, from `GameModeDialog::BeginConversation`

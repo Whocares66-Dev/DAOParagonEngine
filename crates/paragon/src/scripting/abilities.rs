@@ -332,10 +332,9 @@ pub struct Projectile {
     /// and as the bound past which a flight that never moves is ended; the arrival itself is the per-frame flight's.
     arrives: f32,
     /// The flight (`paragon_core::Flying`, the one every projectile flies: `CProjectile::UpdateFlying`, 0x007E9170, stepping by
-    /// each frame's own dt), the game time of its last step, and the caster's space its sweep skips (`arrow_sweep_skip`).
+    /// each frame's own dt) and the game time of its last step.
     flying: paragon_core::Flying,
     last: f32,
-    skip: f32,
     /// When it has struck: its target's health then, so the next frame (after the dispatcher has
     /// run the impact) can say what it did.
     struck: Option<Option<f32>>,
@@ -1535,7 +1534,6 @@ impl Abilities<'_> {
             let from = body.at.translation;
             let distance = from.truncate().distance(to.truncate());
             let seconds = flight.seconds_to(distance);
-            let skip = paragon_core::arrow_sweep_skip(self.with(|f| paragon_core::per_space(f, object)));
             self.say(format!(
                 "{now:.2} s: object {object} launches projectile {} of ability {ability} at {target}: {distance:.1} m, {seconds:.2} s",
                 state.row.projectile
@@ -1556,7 +1554,6 @@ impl Abilities<'_> {
                 arrives: now + seconds,
                 flying: paragon_core::Flying::new((from + Vec3::Z * PROJECTILE_HEIGHT).to_array()),
                 last: now,
-                skip,
                 struck: None,
             });
         }
@@ -1688,7 +1685,9 @@ pub(super) fn abilities_frame(
             + Vec3::Z * PROJECTILE_HEIGHT;
         let ground = abilities.ground;
         let mut ray = |a: [f32; 3], b: [f32; 3], m: u32| ground.and_then(|g| g.arrow_ray(a, b, m));
-        let (flight, caster, target, skip) = (p.flight, p.caster, p.target, p.skip);
+        let (flight, caster, target) = (p.flight, p.caster, p.target);
+        // The caster's space as it is now, asked at each sweep (`IsInsideCasterSpace` 0x007E6A10).
+        let skip = abilities.with(|f| paragon_core::arrow_sweep_skip(f, caster));
         let mut roll = || abilities.world.0.random_below(100) as u32;
         let (stop, arrived) = p
             .flying

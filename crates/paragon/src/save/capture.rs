@@ -920,18 +920,17 @@ pub fn capture(
         journal_active: world.journal.active.iter().map(quest_of).collect(),
         journal_completed: world.journal.completed.iter().map(quest_of).collect(),
         journal_bare: world.journal.bare.iter().map(quest_of).collect(),
-        // The groups a save set values on (the GROU list, 0x408D), kept so a game loaded and saved again holds them.
+        // Every group of the journal's PlotGroups, in its order (the GROU list, 0x408D: `Journal::WriteToSave` 0x006ED770 writes
+        // each of +0xA0, the loop at 0x006EE182 to 0x006EE23B, an unset Priority as its 0xFFFF).
         journal_groups: world
             .journal
             .groups
             .iter()
-            .filter_map(|g| {
-                Some(daolib_sys::save::SavedJournalGroup {
-                    resref: g.resref.clone(),
-                    priority: g.priority?,
-                    open_in_current: g.open_in_current,
-                    open_in_completed: g.open_in_completed,
-                })
+            .map(|g| daolib_sys::save::SavedJournalGroup {
+                resref: g.resref.clone(),
+                priority: g.priority,
+                open_in_current: g.open_in_current,
+                open_in_completed: g.open_in_completed,
             })
             .collect(),
         plot_actions: {
@@ -968,6 +967,9 @@ pub fn capture(
         world_map_gui: world.interface.world_map.gui_status,
         plot_destinations: world.interface.plot_destinations.clone(),
         journal_marked: world.journal.marked.clone(),
+        // The journal's story text (+0x1A4), written as 0x407F by `Journal::WriteToSave` (0x006ED770: `LEA EAX,[ESI+0x1a4] / PUSH
+        // 0x407f / CALL 0x00630810` at 0x006EE249-0x006EE257), the current one, before the marked resref (0x407E, 0x006EE2B6).
+        journal_story_text: (world.interface.story_text != u32::MAX).then_some(world.interface.story_text),
         journal_conversations: world.journal.conversations.clone(),
         // The barks are the dialogue's (`capture_any` fills them).
         ambient_dialogs: Vec::new(),

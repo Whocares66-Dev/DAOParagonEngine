@@ -8709,6 +8709,8 @@ gog,decision,note
 0x006f6da0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PlotTip*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006f6e20,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ConversationRecord*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006f7070,not-needed,Journal::~Journal: destructor; Rust's Drop.
+0x006f7538,left,"Journal::ReadFromSave: Paragon's load leaves out a saved quest none of whose plot's flags has journal text (savegame.rs `filed`), where the exe files every saved element (0x006F7538). A save of the exe never holds one: a quest is filed only on a flag whose journal text is a string (LocString::HasText 0x004D1ED0 in SetPlotFlag); only Paragon's own saves from before #317 did, and the journal's movie froze on them."
+0x006f7f4b,left,"Journal::ReadFromSave: the plot destinations are taken as saved, not replayed through AddPlotDestination (0x006F6130, the loop at 0x006F7F4B). A save writes the map AddPlotDestination built (sorted by tag, each tag's GUIDs in the order pushed, Journal::WriteToSave 0x006ED770), so replaying it builds the same list."
 0x006f82b0,not-needed,PlotDestinationMap::PlotDestinationMap_copy: copy construction or clone of an engine object; Rust derives Clone where it is needed.
 0x006f8320,not-needed,Journal::Journal_copy: copy construction or clone of an engine object; Rust derives Clone where it is needed.
 0x006f8510,not-needed,Journal::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
@@ -12201,6 +12203,7 @@ gog,decision,note
 0x007e85e0,not-needed,Adjustor thunk to the scalar deleting destructor.
 0x007e85f0,not-needed,Adjustor thunk to the scalar deleting destructor.
 0x007e8600,not-needed,CProjectile destructor; its work is the entity's despawn.
+0x007e8829,left,"CProjectile::RaiseAttackImpact: Paragon raises a creature's arrow impact as the swing's (attack_impact: creator the shooter, objects [shooter, target], ints [result, effect]); the projectile's own (0x007E8829) has the projectile as creator, int 2 its +0x4B0 and two locations. Its event target -1 becomes the owner (0x007E89F0), so object 0 is the shooter and object 1 the record's target, as Paragon's. No shipped script reads the creator, int 2 or the locations of a creature's ATTACK_IMPACT (rules_core.nss's handler and den600cr_loghain_duel.nss read objects 0 and 1 and ints 0 and 1), and Paragon's arrow is not a world object that could be a creator."
 0x007e89d0,not-needed,Scalar deleting destructor.
 0x007e8ab0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ProjectileCache::ProjectileEntry::ProjectileEntry)
 0x007e8b30,not-needed,Allocates a projectile cache entry; the M2DA reads need none.
@@ -14664,6 +14667,7 @@ gog,decision,note
 0x00a39a80,not-needed,"ECFileAccess::PNGFileAccess::FindTextChunk: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
 0x00a39e20,not-needed,"ECFileAccess::PNGFileAccess::ReadTextChunk: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
 0x00a39f80,not-needed,"ECFileAccess::PNGFileAccess::WriteTextChunk: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
+0x00a3a510,left,"CombatAnimTable::PickRandomAnimation: not a difference. PickRandomRow (0x00A3A4A0) takes a one-row list's row with no rand() draw (`CMP ESI,0x1 / JBE` at 0x00A3A4CC), as sync_death_match does; more rows draw rand() % n."
 0x00a3b100,not-needed,"CombatAnimTable::CombatAnimTable: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00a3b1a0,not-needed,"CombatAnimTable::~CombatAnimTable: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00a3b9f0,not-needed,"PlaceableStateTable::Row::Row: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."

@@ -329,9 +329,8 @@ pub struct Shot {
     pub key: u32,
     pub seconds: f32,
     pub launched: bool,
-    /// The row's flight, and the distance the arrow must fly before its static test runs (`arrow_sweep_skip`).
+    /// The row's flight (the distance it must fly before its static test runs is asked at each sweep: `arrow_sweep_skip`).
     pub flight: Option<crate::Flight>,
-    pub skip: f32,
     /// The arrow in flight once launched, the time of its last step, whether it has reached its aim, and where it was
     /// stopped by a wall or an object (the host draws it stuck there: `ProjectilePhase::Arrived`).
     pub arrow: Option<crate::Flying>,

@@ -21,7 +21,7 @@ use crate::ui::gui::SharedTree;
 use crate::ui::tree::{CodexGroupView, CodexView, GroupView, QuestView, Screen};
 use crate::world::level::Install;
 use bevy::prelude::*;
-pub use paragon_core::panels::journal::{Scene, group_priority};
+pub use paragon_core::panels::journal::Scene;
 
 /// The scene shown (`SetFullScreenGUI Journal`, every path to it): what it reads is made now, before the movie's first frame, and
 /// its show runs on it (0x00708280, the journal being the world's).
@@ -116,13 +116,14 @@ fn view_of(
                 .as_ref()
                 .and_then(|p| talks.string(p.name))
                 .unwrap_or_else(|| q.group.clone()),
-            // The Priority a save set on the group (0x006F73B0), else the one observed in a save of the original.
-            priority: j
-                .groups
-                .iter()
-                .find(|g| g.resref.eq_ignore_ascii_case(&q.group))
-                .and_then(|g| g.priority)
-                .map_or_else(|| group_priority(&q.group), i32::from),
+            // The group's Priority (+0xD4): the id it was given when a quest was first filed under it
+            // (`PlotGroup::AssignIdIfUnset` 0x006EB5C0) or the one a save set (0x006F73B0); unset (0xFFFF) for none.
+            priority: i32::from(
+                j.groups
+                    .iter()
+                    .find(|g| g.resref.eq_ignore_ascii_case(&q.group))
+                    .map_or(paragon_core::PLOT_GROUP_UNSET, |g| g.priority),
+            ),
         });
     }
     // (The screen's own list sorts them, the highest priority first.)

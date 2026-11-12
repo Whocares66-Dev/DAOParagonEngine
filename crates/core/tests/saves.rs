@@ -296,3 +296,93 @@ fn get_play_time_0x0069d340_counts_the_clocks_whole_seconds_from_the_load() {
     w.now = LATER;
     assert_eq!(w.play_time().floor(), PLAYED + 1.0);
 }
+
+/// Fixture: a plot group's resref, and a second one.
+const GROUP: &str = "cir_plot_group";
+const OTHER_GROUP: &str = "arl_plot_group";
+
+fn grouped(resref: &str, group: &str) -> paragon_core::JournalEntry {
+    paragon_core::JournalEntry {
+        resref: resref.into(),
+        group: group.into(),
+        ..Default::default()
+    }
+}
+
+/// `PlotGroup::AssignIdIfUnset` (0x006EB5C0, from `Journal::UpdateEntry` at 0x006F5200): a group made unset (0xFFFF, 0x006EC4D2) takes
+/// the next id when a quest is first filed under it, from `g_plotGroupLastId` (0xFFFF to start, so the first is 0), and keeps it.
+#[test]
+fn assign_id_if_unset_0x006eb5c0_numbers_groups_in_the_order_first_filed() {
+    let mut w = paragon_core::World::default();
+    w.journal.add_plot_group(GROUP);
+    w.journal.add_plot_group(OTHER_GROUP);
+    assert_eq!(w.journal.groups[0].priority, paragon_core::PLOT_GROUP_UNSET);
+    let mut f = paragon_core::Functions::new(&mut w);
+    f.file_entry(grouped("second_quest", OTHER_GROUP));
+    f.file_entry(grouped("first_quest", GROUP));
+    f.file_entry(grouped("third_quest", OTHER_GROUP));
+    let ids: Vec<u16> = w.journal.groups.iter().map(|g| g.priority).collect();
+    assert_eq!(ids, [1, 0]);
+}
+
+/// `PlotGroup::PlotGroup` (0x006EC420): a group is made open in both lists (0x006EC4A8, 0x006EC4BD), which a save then writes.
+#[test]
+fn plot_group_0x006ec420_starts_open_in_both_lists_and_unset() {
+    let mut journal = paragon_core::Journal::default();
+    let g = journal.add_plot_group(GROUP);
+    assert!(g.open_in_current && g.open_in_completed);
+    assert_eq!(g.priority, paragon_core::PLOT_GROUP_UNSET);
+}
+
+/// `Journal::ReadFromSave` (0x006F7290): the GROU list's priorities raise `g_plotGroupLastId` to the highest (0x006F7486; an unset
+/// one never does), so a group first filed after the load comes after every saved one.
+#[test]
+fn journal_read_from_save_0x006f7290_raises_the_group_id_to_the_highest_saved() {
+    /// Fixture: the priorities a save gave the two groups.
+    const SAVED_HIGH: u16 = 7;
+    const SAVED_LOW: u16 = 3;
+    let mut w = paragon_core::World::default();
+    w.journal.read_plot_group_from_save(GROUP, SAVED_HIGH, false, true);
+    w.journal.read_plot_group_from_save(OTHER_GROUP, SAVED_LOW, true, false);
+    w.journal
+        .read_plot_group_from_save("unset_group", paragon_core::PLOT_GROUP_UNSET, true, true);
+    assert_eq!(w.journal.plot_group_last_id, SAVED_HIGH);
+    w.journal.add_plot_group("new_group");
+    let mut f = paragon_core::Functions::new(&mut w);
+    f.file_entry(grouped("new_quest", "new_group"));
+    let new = w.journal.groups.iter().find(|g| g.resref == "new_group").unwrap();
+    assert_eq!(new.priority, SAVED_HIGH + 1);
+}
+
+/// `Journal::ReadFromSave` (0x006F7290) replays the conversation records from the oldest, skipping one with no lines (0x006F803D),
+/// a reply by `AddPlayerConversationLine` and any other line by `AddConversationLine` (0x006F80B7).
+#[test]
+fn journal_read_from_save_0x006f7290_replays_conversations_skipping_empty_ones() {
+    /// Fixture: a speaker's name strref and two line strrefs.
+    const SPEAKER: u32 = 100;
+    const LINE: u32 = 200;
+    const REPLY: u32 = 300;
+    let saved = vec![
+        vec![[SPEAKER, LINE, 0], [0, REPLY, 1]],
+        Vec::new(),
+        vec![[SPEAKER, REPLY, 0]],
+    ];
+    let mut journal = paragon_core::Journal::default();
+    journal.read_conversations_from_save(&saved);
+    assert_eq!(
+        journal.conversations,
+        [vec![[SPEAKER, LINE, 0], [0, REPLY, 1]], vec![[SPEAKER, REPLY, 0]]]
+    );
+}
+
+/// `Journal::ReadFromSave` (0x006F7290) puts the saved story text (0x407F) back as the journal's (0x006F8211 on), where a save of it
+/// (`Journal::WriteToSave` 0x006ED770) takes the current one.
+#[test]
+fn journal_read_from_save_0x006f7290_restores_the_story_text() {
+    /// Fixture: the saved story text's string id.
+    const STORY: u32 = 345_678;
+    let mut w = paragon_core::World::default();
+    let mut f = paragon_core::Functions::new(&mut w);
+    paragon_core::read_journal_from_save(&mut f, Vec::new(), Vec::new(), Vec::new(), STORY, "");
+    assert_eq!(w.interface.story_text, STORY);
+}

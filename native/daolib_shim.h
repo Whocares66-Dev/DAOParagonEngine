@@ -2026,6 +2026,7 @@ extern "C"
         const dl_sv_quest *bare; // the journal's third list (+0x44, 16522): parts filed before their quest
         uint32_t bare_count;
         const char *journal_marked; // the quest marked active (16510), "" for none
+        uint32_t journal_story_text; // the journal's story text (16511, 0x407F; Journal+0x1A4), its strref, 0xFFFFFFFF for none
         const dl_sv_destination *destinations; // the journal's plot destinations (16513 to 16515)
         uint32_t destination_count;
         const dl_sv_conversation *conversations; // the journal's conversations (16516), the newest first

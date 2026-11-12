@@ -143,26 +143,6 @@ pub fn codex_group(codex: &[CodexGroupView], entry: &str) -> i32 {
         .map_or(0, |g| g.group)
 }
 
-/// A quest group's `Priority` as the engine's journal serves it, read from `Journal.PlotGroups.<n>.Priority` in a save of the
-/// original (Eluvian, 2026-10-19): the campaign's groups in the order of the story, the premium content's 0, the rest 65535. It
-/// is not the group plot's own PlotPriority (1 for every one); where it comes from is not read.
-pub fn group_priority(resref: &str) -> i32 {
-    match resref {
-        "gwb_plot_group" => 0,
-        "bed_plot_group" => 1,
-        "pre_plot_group" => 2,
-        "kor_plot_group" => 3,
-        "mnp_plot_group" => 4,
-        "lot_plot_group" => 5,
-        "cmp_plot_group" => 6,
-        "arl_plot_group" => 7,
-        "cir_plot_group" => 8,
-        "urn_plot_group" => 9,
-        "orz_plot_group" => 10,
-        _ => 65535,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

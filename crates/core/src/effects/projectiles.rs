@@ -238,8 +238,7 @@ fn raise_impact(world: &mut World, projectile: u32, struck: &[u32]) {
     if world.object(p.event_target).is_none() {
         return;
     }
-    let mut event = impact_event(projectile, &p, area, at);
-    event.objects.extend(struck);
+    let event = impact_event(projectile, &p, area, at, Some(struck));
     world.queue_to(
         p.event_target,
         crate::vm::events::Queued {
@@ -250,12 +249,18 @@ fn raise_impact(world: &mut World, projectile: u32, struck: &[u32]) {
     );
 }
 
-/// The default impact event of a script projectile at `at` (see [`land_projectiles`]).
-fn impact_event(id: u32, p: &Projectile, area: u32, at: [f32; 3]) -> EventData {
+/// The default impact event of a script projectile at `at` (see [`land_projectiles`]): objects 1 and up the ids `struck`, or with
+/// no hit list (a landing, not a sweep's hits) the attack record's target (`JNZ` at 0x007E88A8 on the list pointer; 0x007E88AA
+/// pushes record[1]), which a script projectile's record is born with as -1 (0x00697254-0x00697264).
+fn impact_event(id: u32, p: &Projectile, area: u32, at: [f32; 3], struck: Option<&[u32]>) -> EventData {
     let mut e = EventData::new(ATTACK_IMPACT);
     e.creator = id;
     e.target = p.event_target;
     e.objects = vec![p.event_target];
+    match struck {
+        Some(ids) => e.objects.extend(ids),
+        None => e.objects.push(OBJECT_INVALID),
+    }
     // A script projectile writes none of the attack record, which is born {0, -1, -1}
     // (0x00697254-0x00697264): int 0 its [0], int 1 its [8] (-1), int 2 the
     // projectile's +0x4B0, 0 (0x007E8838-0x007E886C). FireProjectile (0x00661C70) writes none of it, read.
@@ -318,7 +323,7 @@ pub(crate) fn land_projectiles(world: &mut World) {
                     e.creator = id;
                     e
                 }
-                None => impact_event(id, &p, area, at),
+                None => impact_event(id, &p, area, at, None),
             };
             world.queue_to(
                 p.event_target,

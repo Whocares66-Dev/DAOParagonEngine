@@ -1347,6 +1347,34 @@ void PutCampaign(sv::Campaign &c, const dl_sv_campaign &v)
     PutQuests(c.journal.completed, Span(v.completed, v.completed_count), all);
     PutQuests(c.journal.orphans, Span(v.bare, v.bare_count), all);
     c.journal.activeResRef = Wide(v.journal_marked);
+    // The story text (0x407F) as Journal::WriteToSave writes it (0x006EE250): the current one's string id. A changed id drops the
+    // text the file kept for the old one; the same id keeps it.
+    if (c.journal.storyTextStrref != v.journal_story_text)
+    {
+        c.journal.storyTextStrref = v.journal_story_text;
+        c.journal.storyText.clear();
+    }
+    // Every group of the journal's PlotGroups in the given order (the GROU list, 0x408D: the loop at 0x006EE182), each keeping where
+    // a read found the one of its name (for the writer's order).
+    {
+        std::vector<sv::JournalGroup> groups;
+        for (const auto &g : Span(v.journal_groups, v.journal_group_count))
+        {
+            const std::wstring resref = Wide(g.resref);
+            const auto old = std::find_if(c.journal.groups.begin(), c.journal.groups.end(),
+                                          [&](const sv::JournalGroup &x) { return SameText(x.resRef, resref); });
+            sv::JournalGroup made;
+            if (old != c.journal.groups.end())
+                made = *old;
+            else
+                made.resRef = resref;
+            made.priority = g.priority;
+            made.openInCurrent = g.open_in_current;
+            made.openInCompleted = g.open_in_completed;
+            groups.push_back(std::move(made));
+        }
+        c.journal.groups = std::move(groups);
+    }
     for (const auto &d : Span(v.destinations, v.destination_count))
     {
         const std::wstring tag = Wide(d.tag);

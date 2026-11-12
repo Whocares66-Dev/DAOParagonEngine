@@ -1046,6 +1046,13 @@ impl Attacking<'_> {
                 let due = shot.miss.is_none() && now >= a.impact.at;
                 let dt = (now - shot.last).max(0.0);
                 shot.last = now;
+                // The shooter's space as it is now, asked at each sweep (`IsInsideCasterSpace` 0x007E6A10).
+                let skip = {
+                    let data = InstallData::new(self.install, self.talks);
+                    let mut f = paragon_core::Functions::new(&mut self.world.0);
+                    f.data = Some(&data);
+                    paragon_core::arrow_sweep_skip(&f, object)
+                };
                 let ground = self.ground;
                 let mut ray = |p: [f32; 3], q: [f32; 3], m: u32| ground.and_then(|g| g.arrow_ray(p, q, m));
                 let world = &mut *self.world;
@@ -1059,11 +1066,11 @@ impl Attacking<'_> {
                 };
                 let before = Vec3::from_array(arrow.at);
                 let (stop, arrived) = match shot.flight.as_ref().filter(|_| !due) {
-                    Some(flight) => arrow.update(flight, dt, aim, shot.skip, object, ignored, &mut roll, &mut ray),
+                    Some(flight) => arrow.update(flight, dt, aim, skip, object, ignored, &mut roll, &mut ray),
                     // At the planned impact (or with no row read) the arrow finishes its path in one step.
                     None => arrow.finish(
                         aim,
-                        Some(shot.skip),
+                        Some(skip),
                         shot.flight.map_or(0.0, |f| f.length),
                         object,
                         ignored,
@@ -1217,15 +1224,13 @@ impl Attacking<'_> {
             TRANSITION_BLEND,
         );
         // The projectile's flight (prj_base's, the weapon's projectile) from the launch to the blow.
-        let (flight, row, arrow_flight, arrow_skip) =
-            with_functions(self.world, self.install, self.cache, self.talks, |f| {
-                (
-                    paragon_core::ranged_flight_seconds(f, object, target),
-                    paragon_core::ranged_projectile(f, object),
-                    paragon_core::ranged_flight(f, object),
-                    paragon_core::arrow_sweep_skip(paragon_core::per_space(f, object)),
-                )
-            });
+        let (flight, row, arrow_flight) = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+            (
+                paragon_core::ranged_flight_seconds(f, object, target),
+                paragon_core::ranged_projectile(f, object),
+                paragon_core::ranged_flight(f, object),
+            )
+        });
         let pause = body.performer.pause;
         match aim {
             Some((node, _)) => {
@@ -1269,7 +1274,6 @@ impl Attacking<'_> {
                     seconds: flight,
                     launched: false,
                     flight: arrow_flight,
-                    skip: arrow_skip,
                     arrow: None,
                     last: 0.0,
                     arrived: false,

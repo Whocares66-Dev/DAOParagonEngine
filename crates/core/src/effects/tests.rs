@@ -1941,9 +1941,10 @@ fn projectiles_fired_land_on_their_event_target() {
     frames(&mut world, 2.1);
     let impact = world.next_due().unwrap().event;
     assert_eq!((impact.kind, impact.creator, impact.target), (29, p, me));
+    // A landing has no hit list: object 1 is the record's target, born -1 (`CProjectile::RaiseAttackImpact` 0x007E88A8).
     assert_eq!(
         (impact.objects.as_slice(), impact.ints.as_slice()),
-        (&[me][..], &[0, -1, 0][..])
+        (&[me, OBJECT_INVALID][..], &[0, -1, 0][..])
     );
     assert_eq!(impact.locations[0].position, [0.0, 20.0, 0.0]);
     // Location 1 is the model's Y axis: it flew along +y (0x007E87C0, GetYAxis 0x004CBD30).
@@ -2379,7 +2380,8 @@ fn a_trap_bolt_hurts_a_creature_it_passes_through_without_a_static_hit() {
     }
     let mut struck = Vec::new();
     while let Some(q) = world.next_due() {
-        struck.extend(q.event.objects.iter().skip(1).copied());
+        // The landing's object 1 is the record's target, -1 (0x007E88A8), not one struck.
+        struck.extend(q.event.objects.iter().skip(1).copied().filter(|&o| o != OBJECT_INVALID));
     }
     assert_eq!(struck, [in_way], "{aside} stands beside the path");
 }
@@ -3412,7 +3414,8 @@ fn sweep_collision_casts_two_side_rays_for_a_wide_model() {
         );
         let mut got = Vec::new();
         while let Some(q) = world.next_due() {
-            got.extend(q.event.objects.iter().skip(1).copied());
+            // The landing's object 1 is the record's target, -1 (0x007E88A8), not one struck.
+            got.extend(q.event.objects.iter().skip(1).copied().filter(|&o| o != OBJECT_INVALID));
         }
         assert_eq!(got, if expect_struck { vec![beside] } else { vec![] });
     }

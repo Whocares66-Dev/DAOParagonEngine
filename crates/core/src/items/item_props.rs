@@ -369,7 +369,10 @@ impl Functions<'_> {
 /// result is not 0 or 3 (a miss), the attacker's weapon (the bite slot's item, else the main hand's, the off hand's for
 /// the swing's: the off hand's where its animation name contains "|Left", `0x0069E690` testing the name at swing+0x1C,
 /// not a hand index) and the struck creature's chest item (itself as the creator); for a shot, the ammunition in the
-/// ranged slot, and not for results 0, 3 and 5. C.
+/// ranged slot, and not for results 0, 3 and 5. C. A shot's are the events `OnAnimEventProjectileLoad` gathered from the
+/// ranged slot's item into the projectile's list (+0x4F8, 0x006B7280), which `CProjectile::RaiseAttackImpact` queues one by one
+/// after the impact unless the result is 0, 3 or 5 (0x007E8942, the walk from 0x007E8950, each queued at 0x007E895B on) and then
+/// clears: Paragon raises them here at the impact and keeps no list.
 pub fn landed_blow(
     f: &mut Functions<'_>,
     attacker: u32,

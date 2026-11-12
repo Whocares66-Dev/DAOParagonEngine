@@ -631,6 +631,18 @@ fn campaign(a: &mut Arena, c: &super::SavedCampaign) -> sys::dl_sv_campaign {
     (o.completed, o.completed_count) = quests(a, &c.journal_completed);
     (o.bare, o.bare_count) = quests(a, &c.journal_bare);
     o.journal_marked = a.s(&c.journal_marked);
+    o.journal_story_text = c.journal_story_text.unwrap_or(super::NO_STRREF);
+    let list = c
+        .journal_groups
+        .iter()
+        .map(|g| sys::dl_sv_journal_group {
+            resref: a.s(&g.resref),
+            priority: g.priority,
+            open_in_current: u8::from(g.open_in_current),
+            open_in_completed: u8::from(g.open_in_completed),
+        })
+        .collect();
+    (o.journal_groups, o.journal_group_count) = a.v(list);
     let list = c
         .plot_destinations
         .iter()
