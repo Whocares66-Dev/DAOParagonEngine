@@ -1,45 +1,12 @@
 gog,file,statement,read
-0x008151F0,crates/core/src/animation/clip_set.rs,"the exe's own search (stopping tolerance and step, with",seed
-0x0070D147,crates/core/src/animation/look_at.rs,"and at 0 gives the look, once; another object is remembered with a fresh delay, `RandomBelow(max - min)",seed
-0x006BA385,crates/core/src/animation/look_at.rs,that the creature's constructor (0x006BA385 writes the byte) starts it on.,seed
-0x00AFE6B8,crates/core/src/animation/look_at.rs,that the rig quaternion's yaw and pitch are those of the way it looks (Yaw's last multiply was not read).,seed
-0x006CAB00,crates/core/src/animation/look_at.rs,the mode 1 and a dirty aim).,seed
-0x006A7AE0,crates/core/src/animation/tilt.rs,"not in the engine's reading: the idle rate 0.1 while a root-motion clip plays (`IsRootMotionClipHeld`, 0x006A7AE0)",seed
-0x00A61B7F,crates/core/src/animation/trees.rs,"the name compared without case, as `index_of` does; the exe's `StringList::Contains` was not read for it.",seed
 0x005C1BC0,crates/core/src/audio.rs,DAOLib dev/AUDIO.md).,external: fmodex.dll!FMOD::ChannelGroup::setPaused
 0x007FECF0,crates/core/src/chargen.rs,"0x007FED37, a save made",runtime-state: which of the seven portrait fields a save's PlayerChar struct holds; eluvian saves.portrait on a game-made save
-0x006A3700,crates/core/src/combat.rs,the constructor is unread).,seed
-0x0073C930,crates/core/src/combat.rs,"the flag of `SetMaxHealth`'s write (taken as 1); the rest of 0x0073C930, 0x006B2F70 and 0x0069B830, unread.",seed
-0x006AFA50,crates/core/src/combat/ability.rs,the engine's vector 0 is the record's dwords from +0x10). `ability_core` sets a projectile ability's,seed
-unknown,crates/core/src/combat/aoe.rs,""" marks what is inferred (#169); the eight #322",seed
-0x006A37E1,crates/core/src/combat/attack.rs,the sign of the turn,seed
-0x0074CB30,crates/core/src/combat/body_bag.rs,taken as made here) for its use radius ([`crate::doors::body_bag_radius`]).,seed
-0x0069555E,crates/core/src/combat/deathblow.rs,"that `SetPosition`'s own handler (vtable +0x7C) adds nothing to the found place but its ground height,",seed
-0x0071D6D0,crates/core/src/combat/functions.rs,"abilities' (INFERRED, #169).",seed
-0x007AF31F,crates/core/src/combat/functions.rs,not ported.,seed
-0x007CC000,crates/core/src/combat/melee_ring.rs,goes free.,seed
-0x007CBDD0,crates/core/src/combat/melee_ring.rs,only claimed targets' rings are kept).,seed
 0x00680C00,crates/core/src/combat/perception.rs,after,seed
-0x006B89B0,crates/core/src/combat/perception.rs,"read in the exe by lib-agent-2 (DAOLib's `dev/COMBAT.md`, ""Perception""); what is inferred is",seed
-0x006B87A9,crates/core/src/combat/perception.rs,the Attributes vector is the interface's mirror and its refresh was not read.,seed
-0x007AF6C0,crates/core/src/combat/tactics.rs,that it walks the backpack without the,seed
 0x007E2D70,crates/core/src/cutscene.rs,"as the list's (0x007E2DFD: the map's key is the actor's address, a runtime value); a cycle takes the first remaining","runtime-state: eluvian state, the cut's actors' pointers (the map's key order)"
-0x00C2A8D4,crates/core/src/effects.rs,and here changes nothing.,seed
-0x0079FC10,crates/core/src/effects.rs,as EffectDeath() and a deathblow's death set only script,seed
-0x00A64640,crates/core/src/effects/animation.rs,keeps the first it met; a new effect takes the top at a priority no lower). Which effects that list holds is not read inferred.,seed
-0x004621C0,crates/core/src/effects/animation.rs,QueueExecuteEffect fills the,seed
-0x007AAC10,crates/core/src/effects/animation.rs,the flags that other,seed
-0x0079F4A0,crates/core/src/effects/apply.rs,"""applied again"" is `start_visual` and a new `applied_visuals` entry for the host.",seed
-0x006748E0,crates/core/src/effects/apply.rs,"effect_access.md, the filter walk not stepped",seed
-0x007A12E0,crates/core/src/effects/death.rs,its own death step is not read). What else the native side removes is not,seed
-0x007AB313,crates/core/src/effects/death.rs,that the update is,seed
-0x0064A850,crates/core/src/effects/functions.rs,none queued here.,seed
+0x007AAC10,crates/core/src/effects/animation.rs,"the partner (0x007AAF55, the object at index 2: a sync effect's) always none. None for a",runtime-state: eluvian saves.subaction (the sub-action 51 object 2 a sync effect saves)
+0x007AB313,crates/core/src/effects/death.rs,"that the update (0x007AB313) is each `expire_effects`'s, as the command reaches its first tick in the frame it was queued or the next.",runtime-state: eluvian creature.health (a dying creature's health frame by frame)
 0x006BC46C,crates/core/src/effects/hand_items.rs,"core clears the byte at once for a creature outside the party; the exe requires the creature's model, with its physics object (the test at 0x006BC48A), and till then keeps the byte set and runs ApplyShownInRoomFlag again each update.","runtime-state: eluvian creature, the model's physics object (graphics Object +0x1BC) of a non-party creature; chain read in facts 0x006BC420"
-0x00A5A250,crates/core/src/effects/manager.rs,the getter's default for an index past the end is unread).,seed
-0x007E8C10,crates/core/src/effects/projectiles.rs,"and its flight ended on a stop or an arrival, the projectile left where it is to",seed
 0x007E8C10,crates/core/src/effects/projectiles.rs,the,seed
-0x00759190,crates/core/src/effects/property_vfx.rs,"to need nothing here, where the host reads the effect list afresh.",seed
-0x007A13EC,crates/core/src/effects/tests.rs,A placeable queues none (only a creature is taken to have the list at +0xE8) inferred.,seed
 0x007AE4B0,crates/core/src/interface/panels/tactics.rs,"the movie's observer only rebuilds the list on the attribute's change notice (slot 0x24, 0x007AE4E7) and reads no part of the value.","runtime-state: eluvian gui, the value of GUI.SelectedChar.Tactics.TacticsList"
 0x00A66570,crates/core/src/items.rs,"0x0075473A, it",runtime-state: whether the inventory movie reads the item data tree's width and height; eluvian gui.item_data_tree
 0x00673280,crates/core/src/multi_move.rs,0x007A9CF3) with `most` and `least` the floats 0 and 1.,"runtime-state: the content of vector 4 (read by GetVector at 0x007A9CF3, an element SetCapacity 0x0053F150 constructs); eluvian creature.destination after CommandMoveToMultiLocations with nStartAt -1"

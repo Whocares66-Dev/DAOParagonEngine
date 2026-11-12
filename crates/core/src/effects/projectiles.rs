@@ -88,7 +88,8 @@ pub struct Projectile {
 
 /// Every projectile a script fired flown to the game time now (`CProjectile::UpdateFlying`, 0x007E9170): its destination
 /// re-read, its step swept by the host's `ray(from, to, mask)` (the level's, 0x007E8C10; a script projectile has no caster,
-/// so no space of one to skip: inferred), and its flight ended on a stop or an arrival, the projectile left where it is to
+/// so no space of one to skip: `CProjectile::New` 0x00679670 takes none, the constructor stores -1 at +0x4BC, 0x007E8574, and
+/// `FireProjectile` 0x00661C70 writes none), and its flight ended on a stop or an arrival, the projectile left where it is to
 /// land ([`land_projectiles`]). One flown past 1000 m is removed with no impact (0x007E9630). The host runs this each frame
 /// before the world's events are taken; a frame of no time moves nothing.
 pub fn fly_projectiles(
@@ -158,7 +159,7 @@ pub fn fly_projectiles(
 }
 
 /// The creatures (alive, in the area shown) a step from `from` to `to` passes through, but those in `skip` (the hit list; a
-/// script projectile has no caster and its item is none) and its target (+0x4C0): `World::RaycastObjectIds` under mask 0x20002 (0x007E8C10 part 2). INFERRED (#169): the
+/// script projectile has no caster and its item is none) and its target (+0x4C0): `World::RaycastObjectIds` under mask 0x20002 (0x007E8C10 part 2, the scene raycast `World::RaycastObjectIds` called at 0x007E8D5F). INFERRED (#169): the
 /// ray meets a creature's physics shape, which the script world does not keep; here it is a vertical cylinder of the
 /// creature's personal space and [`CREATURE_HEIGHT`], and the sideways rays of a width +0x470 (0 on a script projectile) do
 /// not exist.

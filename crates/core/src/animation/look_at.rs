@@ -234,6 +234,11 @@ impl Controller {
     /// Looking straight ahead and none turning (`ResetToNeutral` 0x006CAB90's reset of the controllers).
     pub fn reset(&mut self) {
         self.current = Quat::IDENTITY;
+        self.forget_turn();
+    }
+
+    /// The part's blend timer back to -1.0 (+0x24, +0x68, +0xAC of the look-at: `Enable` 0x006CAB00, `ResetToNeutral` 0x006CAB90).
+    pub fn forget_turn(&mut self) {
         self.speed = -1.0;
     }
 
@@ -398,6 +403,13 @@ impl Parts {
             head: Controller::new(config[1], clip_lengths[1]),
             body: Controller::new(config[2], clip_lengths[2]),
             switches: Switches::default(),
+        }
+    }
+
+    /// The three parts' turns forgotten, where they are kept (`Enable` 0x006CAB00's three timers at -1.0).
+    pub fn forget_turns(&mut self) {
+        for c in [&mut self.eyes, &mut self.head, &mut self.body] {
+            c.forget_turn();
         }
     }
 
@@ -777,7 +789,7 @@ impl Default for Aim {
             offset: Quat::IDENTITY,
             reference: Quat::IDENTITY,
             keep_offset: false,
-            // INFERRED: that the creature's constructor (0x006BA385 writes the byte) starts it on.
+            // `CCCreature::CCCreature` (0x006B9ED0) writes the byte 1 (`MOV byte ptr [ESI + 0x76C], 1`, 0x006BA383; the 0x006BA385 the register named lies inside that instruction): it starts on.
             updating: true,
         }
     }
@@ -907,9 +919,21 @@ impl Aim {
         }
     }
 
+    /// `Enable` (0x006CAB00, from `ResumeLookAt` 0x006A0040 and `ResetToNeutral`): a look-at not in mode 1 goes to mode 1 with the aim
+    /// dirty, one `Apply` with a dt of 0 follows (0x006CAB24), and the three parts' turns are forgotten (the timers at +0x24, +0x68,
+    /// +0xAC to -1.0: 0x006CAB29 to 0x006CAB3A). In mode 1 already it does nothing.
+    pub fn enable(&mut self, parts: &mut Parts) {
+        if self.mode != Mode::Automatic {
+            self.mode = Mode::Automatic;
+            self.dirty = true;
+            parts.apply(self.recompute_target_rotation(), 0.0);
+            parts.forget_turns();
+        }
+    }
+
     /// `ResetToNeutral` (0x006CAB90): when the look-at is on, the mode is Returning and the aim dirty; one Apply with the aim
     /// as that gives and a dt of 9999 s snaps every part to neutral; the mode goes off and the parts' turns are forgotten; and an
-    /// automatic look-at is made automatic again (`Enable` 0x006CAB00, INFERRED: the mode 1 and a dirty aim).
+    /// automatic look-at is enabled again (`Enable`, 0x006CAB00: `CMP EDI, 1` at 0x006CABC6 and the tail jump at 0x006CABE5, the state being 0 by then).
     pub fn reset_to_neutral(&mut self, parts: &mut Parts) {
         let was = self.mode;
         if was != Mode::Off {
@@ -920,8 +944,7 @@ impl Aim {
         parts.reset();
         self.mode = Mode::Off;
         if was == Mode::Automatic {
-            self.mode = Mode::Automatic;
-            self.dirty = true;
+            self.enable(parts);
         }
     }
 
@@ -947,7 +970,9 @@ impl Aim {
 /// +0x130: `Vector3::ToAngle` 0x004EE570 = atan2(-x, y) and `Elevation` 0x004EE5A0 = atan2(z, hypot(x, y))), each brought into
 /// -180..180 (`Angle::Wrap`). Both are 0 with no rig (`view` none), under `FreeLookMode` (input 25), and when the yaw is more than 120
 /// degrees off (double 0x00AFE6B8); the pitch alone is 0 in the tactical view (the controller's vtable +0x38, CAMERA.md:245).
-/// INFERRED: that the rig quaternion's yaw and pitch are those of the way it looks (Yaw's last multiply was not read).
+/// The rig quaternion's `Quaternion::Yaw` (0x004EE310) is atan2(-2(xy - wz), 1 - 2(x^2 + z^2)) times 180/pi (the doubles -2.0 at 0x00AF2660
+/// and 57.29578 at 0x00AF0E50), the y axis `GetYAxis` (0x004CBD30) gives, through `ToAngle`'s atan2(-x, y); `Pitch` (0x004EE370) is the
+/// same axis' `Elevation`: `view` is that axis.
 pub fn controlled_look_offset(view: Option<[f32; 3]>, facing: [f32; 3], free_look: bool, tactical: bool) -> (f32, f32) {
     let Some(view) = view.filter(|_| !free_look) else {
         return (0.0, 0.0);
@@ -983,8 +1008,8 @@ pub struct CursorHover {
 
 impl CursorHover {
     /// One frame with `under` the object under the cursor (+0xCC, with its stealth word +0x7F0 nonzero as the flag), none when the
-    /// cursor is on the ground or the interface. The same object counts the delay down by the frame's ms (truncated, as the glance's
-    /// countdown is: INFERRED) and at 0 gives the look, once; another object is remembered with a fresh delay, `RandomBelow(max - min)
+    /// cursor is on the ground or the interface. The same object counts the delay down by the frame's ms (truncated, 0x0070FE5E) and, a frame after it
+    /// is at 0, gives the look, once; another object is remembered with a fresh delay, `RandomBelow(max - min)
     /// + min` ms (globals rows 8 and 7), unless it is stealthed, which clears the look.
     pub fn update(
         &mut self,
@@ -997,10 +1022,12 @@ impl CursorHover {
             return self.clear_cursor_look_target();
         };
         if self.hovered == Some(id) {
+            // 0x0070FE4F: a countdown of 1 or more is counted down by the step's ms (`FMUL` by 1000.0, 0x00AEBC00, `_ftol`'s
+            // truncation, 0x0070FE58) and held at 0 (0x0070FE67 to 0x0070FE74), the look not given in that frame; a countdown
+            // of 0 gives it (0x0070FE7F to 0x0070FE9E) and goes to -1.
             if self.countdown > 0 {
                 self.countdown = (self.countdown - (dt * 1000.0) as i32).max(0);
-            }
-            if self.countdown == 0 {
+            } else if self.countdown == 0 {
                 self.countdown = -1;
                 return Some(Slot2::Set(id));
             }

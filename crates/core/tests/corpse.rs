@@ -151,3 +151,42 @@ fn cccreature_reused_after_its_corpse_ended_has_full_alpha() {
         "SetFade(1.0) on the show: drawn whole"
     );
 }
+
+/// `CCPlaceable::CacheBodyBagAppearanceType` 0x0074CB30: the bag keeps the appearance of its creature (+0x664) as it is at the first ask
+/// (+0x668 at 0), not as it is made; a creature gone by then gives 0, which stays.
+#[test]
+fn cache_body_bag_appearance_type_0x0074cb30_takes_the_creatures_appearance_at_the_first_ask() {
+    use paragon_core::doors::{BODY_BAG_APPEARANCE, cache_body_bag_appearance_type};
+    /// Fixture: made as.
+    const MADE_AS: i32 = 7;
+    /// Fixture: at first ask.
+    const AT_FIRST_ASK: i32 = 9;
+    /// Fixture: later.
+    const LATER: i32 = 4;
+    /// Fixture: An id no object has.
+    const GONE: i32 = 0x7fff_0000;
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    w.get_mut(c).unwrap().appearance = MADE_AS;
+    let bag = w.add(paragon_core::ObjectType::Placeable, "bag", "bag", area, [0.0; 3]);
+    w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
+    assert_eq!(
+        w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE),
+        None,
+        "nothing is cached before an ask"
+    );
+    w.get_mut(c).unwrap().appearance = AT_FIRST_ASK;
+    cache_body_bag_appearance_type(&mut w, bag);
+    assert_eq!(w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&AT_FIRST_ASK));
+    w.get_mut(c).unwrap().appearance = LATER;
+    cache_body_bag_appearance_type(&mut w, bag);
+    assert_eq!(
+        w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE),
+        Some(&AT_FIRST_ASK),
+        "kept"
+    );
+    let orphan = w.add(paragon_core::ObjectType::Placeable, "bag2", "bag2", area, [0.0; 3]);
+    w.get_mut(orphan).unwrap().state.insert("body_bag_of", GONE);
+    cache_body_bag_appearance_type(&mut w, orphan);
+    assert_eq!(w.get(orphan).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&0));
+}

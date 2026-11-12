@@ -70,7 +70,7 @@ pub(super) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) 
     {
         return;
     }
-    let (area, position, facing, appearance) = (o.area, o.position, o.facing(), o.appearance);
+    let (area, position, facing) = (o.area, o.position, o.facing());
     let bag = if bag == OBJECT_INVALID {
         world.add(ObjectType::Placeable, BODY_BAG, BODY_BAG, area, position)
     } else {
@@ -87,9 +87,8 @@ pub(super) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) 
         // vftable 0x00B1C084 + 0x164), so the bag is plot (IsPlot; the scripts' plot tests leave it be).
         b.state.insert("plot", 1);
         b.state.insert("body_bag_of", creature as i32);
-        // The creature's appearance, which the bag keeps (`CacheBodyBagAppearanceType` 0x0074CB30 caches it at +0x668 on the first
-        // ask; INFERRED: taken as made here) for its use radius ([`crate::doors::body_bag_radius`]).
-        b.state.insert(crate::doors::BODY_BAG_APPEARANCE, appearance);
+        // The creature's appearance is not taken here: `CacheBodyBagAppearanceType` (0x0074CB30) takes it at the first ask of
+        // the bag's use radius ([`crate::doors::cache_body_bag_appearance_type`]).
         // Slot 0x130 (0x0074CFC0) copies the creature's name to the bag, so the loot panel is titled with it and keeps
         // it after the corpse has decayed.
         if let Some(name) = name {

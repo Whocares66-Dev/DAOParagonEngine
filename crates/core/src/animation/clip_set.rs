@@ -108,10 +108,21 @@ impl WeightTween {
                 elapsed,
             } => {
                 *elapsed += dt;
-                if *elapsed > 0.0 {
-                    let y = curve_weight(points, *elapsed);
-                    self.weight = if *incoming { 1.0 - y } else { y };
-                    self.target = self.weight;
+                let (points, incoming, time) = (*points, *incoming, *elapsed);
+                if time > 0.0 {
+                    if points[LAST_POINT].0 <= time {
+                        // 0x00815254..0x00815284: the curve's end reached, `SetImmediate` of its last weight (one minus it for the
+                        // incoming clip), which leaves the mode.
+                        self.set_immediate(if incoming {
+                            1.0 - points[LAST_POINT].1
+                        } else {
+                            points[LAST_POINT].1
+                        });
+                    } else {
+                        let y = curve_weight(&points, time, dt); // the search from 0x0081528D
+                        self.weight = if incoming { 1.0 - y } else { y };
+                        self.target = self.weight;
+                    }
                 }
                 return self.weight;
             }
@@ -138,27 +149,40 @@ impl WeightTween {
     }
 }
 
-/// A blend curve's weight at `time` seconds (`Update` 0x008151F0, mode 3): past the last point's time, its weight; before, the
-/// Bezier's y where its x is the time, found by bisection. INFERRED: the exe's own search (stopping tolerance and step, with
-/// 1/30 at 0x00C12420) was not decoded; the Bezier it solves is the same, so the answer differs only below that tolerance.
-fn curve_weight(p: &[(f32, f32); 4], time: f32) -> f32 {
-    if time >= p[3].0 {
-        return p[3].1;
-    }
+/// The seconds a frame's step must exceed for `Update`'s curve search to run at all: the float at 0x00C12420
+/// (`Animation::WeightTween::Update::s_curveSearchThreshold`, bytes 89 88 08 3D, 1/30).
+pub const CURVE_SEARCH_THRESHOLD: f32 = f32::from_bits(0x3D08_8889);
+/// The index of a blend curve's last point (the +0x18 and +0x1C of its record, 0x00815242 and 0x00815259: four (time, weight) pairs).
+const LAST_POINT: usize = 3;
+
+/// A blend curve's weight at `time` seconds, before its last point (`Update` 0x008151F0, mode 3, the search from 0x0081528D):
+/// the Bezier's y at the parameter `s` its false-position search finds for the Bezier's x being the time. The bracket starts at
+/// s = 0 (the node's +0xC, which `SetCurve` zeroes and nothing writes again) with the x `time - dt` and at s = 1 with
+/// the last point's x. The loop's first test (0x008152C8) is on the frame's own step `dt`, then on the miss `time - x(s)`: a frame
+/// of no more than [`CURVE_SEARCH_THRESHOLD`] does not search and gives the weight at s = 0, as the exe does.
+fn curve_weight(p: &[(f32, f32); 4], time: f32, dt: f32) -> f32 {
     let bezier = |s: f32, k: fn((f32, f32)) -> f32| {
         let m = 1.0 - s;
         m * m * m * k(p[0]) + 3.0 * m * m * s * k(p[1]) + 3.0 * m * s * s * k(p[2]) + s * s * s * k(p[3])
     };
-    let (mut lo, mut hi) = (0.0f32, 1.0f32);
-    for _ in 0..24 {
-        let mid = 0.5 * (lo + hi);
-        if bezier(mid, |q| q.0) < time {
-            lo = mid;
+    let (mut lo_s, mut hi_s) = (0.0f32, 1.0f32);
+    let (mut lo_x, mut hi_x) = (time - dt, p[LAST_POINT].0);
+    let mut miss = dt;
+    let mut s = lo_s;
+    while miss.abs() > CURVE_SEARCH_THRESHOLD {
+        let share = (time - lo_x) / (hi_x - lo_x);
+        s = (1.0 - share) * lo_s + hi_s * share;
+        let x = bezier(s, |q| q.0);
+        miss = time - x;
+        if miss > 0.0 {
+            lo_s = s;
+            lo_x = x;
         } else {
-            hi = mid;
+            hi_s = s;
+            hi_x = x;
         }
     }
-    bezier(0.5 * (lo + hi), |q| q.1)
+    bezier(s, |q| q.1)
 }
 
 /// The least weight a clip is given in Bevy's blend, which weighs by a ratio: a first clip fading in from the 0 of its entry

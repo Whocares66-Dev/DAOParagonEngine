@@ -1596,8 +1596,10 @@ const TABLE_SYNC_PLACEMENT: i32 = 118;
 /// 0 for none. In order from table 118: a row missing or with a `Percentage` of 0 or less ends the search (0x006A37E1: it does not
 /// go on to the next table) with the best so far; the spot is the target's position plus its orientation turned by `-AngleTarg`
 /// about +Z, times `Distance`; its squared distance (x, y and z) from the attacker must be under 1.5 m squared and the nearest
-/// so far to count, and a spot within the attacker's own radius squared is taken at once. INFERRED (#169): the sign of the turn
-/// (`Quaternion::FromYawPitchRoll(-AngleTarg, 0, 0)` taken as a counter-clockwise turn about +Z).
+/// so far to count, and a spot within the attacker's own radius squared is taken at once. The turn is
+/// `Quaternion::FromYawPitchRoll(-AngleTarg, 0, 0)` (0x006A37A5) of `FromAxisAngle` (0x004CBC40) about unit Z by the yaw: for a
+/// positive yaw a counter-clockwise turn (its +Y goes to (-sin, cos), as `Quaternion::Yaw` 0x004EE310 reads it), so -`AngleTarg`
+/// turns clockwise by `AngleTarg`, `RotateVector` (0x004CB6D0) being the standard rotation.
 pub fn deathblow_position(
     attacker: [f32; 3],
     radius: f32,

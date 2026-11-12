@@ -385,20 +385,15 @@ impl Functions<'_> {
     /// (the exe's 0x007A12E0, read by lib-agent-2): for a creature, its death handed to the host, and its health 0 not
     /// yet: the apply handler writes none (0x007A12E0 has no health write, though its old citation said so), the
     /// death command's sub-action does ([`Functions::drop_dying_health`], each update of `expire_effects`). A placeable's
-    /// health is its state's, set here (inferred: its own death step is not read). What else the native side removes is not
+    /// health is its state's, written at the death command's tick as a creature's is (`ExecuteEffect` 0x007AB31D-0x007AB33B through the
+    /// object's slots +0x120 and +0x124, [`Functions::drop_dying_health`]). What else the native side removes is not
     /// read: the scripts remove the effects they choose. A placeable's death the scripts send
     /// DEATH for themselves, so it is not handed on; a ghost's is, and its deactivation ends it.
     pub(super) fn apply_death_natively(&mut self, target: u32, killer: u32) {
         let now = self.world.now;
-        let Some(o) = self.world.get_mut(target) else { return };
-        // A placeable's health is its state's (`properties::health_of`), so it reads dead too.
-        if o.kind == ObjectType::Placeable {
-            o.properties
-                .insert((crate::combat::HEALTH, crate::combat::CURRENT), 0.0);
-            o.state.insert("health", 0);
-        }
+        let Some(_o) = self.world.get_mut(target) else { return };
         stop_innate_visuals(self.world, target);
-        let Some(o) = self.world.get_mut(target) else { return };
+        let Some(_o) = self.world.get_mut(target) else { return };
         // The handler's last step queues the death command (ExecuteEffect, static, at the front),
         // which clears the queue (commands.gda's override 2, lib-agent-2's reading): what was
         // queued is dropped with no COMMAND_COMPLETE, and the command under way ends as cleared,
@@ -416,8 +411,8 @@ impl Functions<'_> {
         // (0x007AAC10) raises its own DEATH: one DEATH (with creature_core's vfx 93095 at its place), as `World::dying`
         // loses the entry on deactivation (objects.rs). A ghost in the active party is not deactivated (CCCreature
         // 0x006B5D90 only clears +0x421), so it gets both DEATHs, the script's and the engine's.
-        let creature = o.kind == ObjectType::Creature;
-        if creature && !self.world.dying.iter().any(|d| d.creature == target) {
+        // Any object: the sub-action 51 raises DEATH for a placeable as for a creature (0x007AB313 on, `RunEventScript`).
+        if !self.world.dying.iter().any(|d| d.creature == target) {
             self.world.dying.push(crate::world::Dying {
                 creature: target,
                 killer,
@@ -431,9 +426,23 @@ impl Functions<'_> {
     /// update, a creature whose health is above 0 gets slot 0x48 (0x007AB313-0x007AB33B; DAOLib dev/COMBAT.md) written 0, the
     /// flag 0), so a creature the death effect has been applied to reads dead from the command's first update on, not before,
     /// and one the scripts healed meanwhile is brought down again. The write runs the health handler
-    /// ([`Functions::health_changed`]: the perception list cleared, the party's tracking again). Inferred: that the update is
-    /// each `expire_effects`'s, as the command reaches its first tick in the frame it was queued or the next.
+    /// ([`Functions::health_changed`]: the perception list cleared, the party's tracking again). Inferred: that the update (0x007AB313) is each `expire_effects`'s, as the command reaches its first tick in the frame it was queued or the next.
     pub(crate) fn drop_dying_health(&mut self, creature: u32) {
+        if self
+            .world
+            .get(creature)
+            .is_some_and(|o| o.kind == ObjectType::Placeable)
+        {
+            // A placeable's health is its state's (`properties::health_of`): slot 0x124 writes it (0x007AB33B).
+            if self.world.health_of(creature) > 0
+                && let Some(o) = self.world.get_mut(creature)
+            {
+                o.properties
+                    .insert((crate::combat::HEALTH, crate::combat::CURRENT), 0.0);
+                o.state.insert("health", 0);
+            }
+            return;
+        }
         if self.world.creature_dead(creature) {
             return;
         }

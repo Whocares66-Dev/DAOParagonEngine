@@ -17,9 +17,10 @@
 //! `UpdateRecord` 0x007C17C0 is [`SyncAlign::update_record`]: its two lookups (the bound creature's animation object's slot 0x7C and
 //! the owner's "root" node) are the animation set's and the model's, so they are passed
 //! in as closures, and the host hands in the two nodes' posed places.
-//! `SetDwarfOffsetFromTable` 0x007C1600 hands `SetDwarfOffset` the table's column 0xE639A8C5 read into the out-argument it
-//! initialised to 1.0 (`FLD1` at 0x007C1642, `FSTP [ESP+0x14]`, the pointer pushed at 0x007C164F, the value reloaded at 0x007C1668 and
-//! compared with 1e-6, then stored at 0x007C167A): the decompiler's return-address alias is that out-argument.
+//! `SetDwarfOffsetFromTable` 0x007C1600 hands `SetDwarfOffset` the float its table's getter (vtable +0x24) read for the column
+//! 0xE639A8C5: the getter writes it through a pointer to a local (ESP+0x14) that was initialised to 1.0 (`FLD1` at 0x007C1642,
+//! `FSTP [ESP+0x14]`, the preset 0x007C1647, the pointer pushed at 0x007C164F); the value is reloaded at 0x007C1668, compared with 1e-6
+//! and pushed at 0x007C167A. The decompiler showed that out-argument as a return-address alias.
 
 use super::quat::{Quat, Vec3, normalize_or_zero};
 
@@ -134,10 +135,11 @@ impl SyncAlign {
     }
 
     /// `SetDwarfOffsetFromTable` (0x007C1600): for a creature whose appearance row id (+0x58 of its +0x7B0 record) is 3, the table
-    /// row's value (the column 0xE639A8C5) when the row has one and it is above 1e-6. `value` is what the column gave, 0 where the row or
-    /// the table has none (the exe returns there, 0x007C1660).
-    pub fn set_dwarf_offset_from_table(&mut self, kind_is_three: bool, value: f32) {
-        if kind_is_three && value > EPS {
+    /// row's value (the column 0xE639A8C5) when the table's getter finds it (0x007C165E; a getter that answers false stops there, 0x007C1660)
+    /// and it is above 1e-6 (the float at 0x00B21F4C, 0x007C166C). `value` is what the column gave, none (or 0) where the row or the table
+    /// has none.
+    pub fn set_dwarf_offset_from_table(&mut self, kind_is_three: bool, value: impl Into<Option<f32>>) {
+        if let Some(value) = value.into().filter(|&v| kind_is_three && v > EPS) {
             self.set_dwarf_offset(value);
         }
     }
@@ -754,12 +756,14 @@ mod tests {
     /// The dwarf offset is the table's value only for the table's kind and a positive value.
     #[test]
     fn the_dwarf_offset_comes_from_the_table_for_its_kind() {
+        /// Fixture: table value.
+        const TABLE_VALUE: f32 = 1.4;
         let mut s = SyncAlign::new(1);
-        s.set_dwarf_offset_from_table(false, 1.4);
-        s.set_dwarf_offset_from_table(true, 0.0);
+        s.set_dwarf_offset_from_table(false, Some(TABLE_VALUE));
+        s.set_dwarf_offset_from_table(true, Some(0.0));
         assert_eq!(s.record_mut().dwarf_offset, 1.0);
-        s.set_dwarf_offset_from_table(true, 1.4);
-        assert_eq!(s.record_mut().dwarf_offset, 1.4);
+        s.set_dwarf_offset_from_table(true, Some(TABLE_VALUE));
+        assert_eq!(s.record_mut().dwarf_offset, TABLE_VALUE);
     }
 
     /// The root is walked to a goal that puts the creature's node where the partner's is (less the dwarf offset's scaling of the

@@ -35,7 +35,8 @@ pub fn animation_priority(e: &EffectData) -> i32 {
 
 /// The creature's top effect as its `EffectList` keeps it (at creature +0x158, 0x004621C0): the effect of the highest
 /// animation priority above 0, the latest of equals (`EffectList::FindTopAnimationEffect` 0x00A64640 scans from the back and
-/// keeps the first it met; a new effect takes the top at a priority no lower). Which effects that list holds is not read inferred.
+/// keeps the first it met; a new effect takes the top at a priority no lower). Every effect `EffectsManager::AddEffect` (0x007A1920) is given is on the list (`EffectList::AddEffect` 0x00A64900, called
+/// unconditionally at 0x007A19FA for a non-null effect), an invalid one too.
 /// Invalid ones (+0x48) count: the scan tests no validity, and an effect made invalid stays the top until its removal
 /// (`EffectList::RemoveEffect` 0x00A64840 scans again only then), so the callers that need a valid top test it
 /// (`HasTopDeathEffect` 0x0079F4C0, `CCCreature::Update` 0x006BE70A).
@@ -154,7 +155,8 @@ impl Functions<'_> {
     /// ([`animation_priority`]) is above 0 queues ExecuteEffect (`CCObject::QueueExecuteEffect` 0x00695F20) where the creature
     /// has none current or queued (0x0073C650(0x20)), or where the effect is INSTANT (+0x28 == 1) and ranks with or above the
     /// creature's top effect (creature +0x158 through 0x004621C0, compared at 0x006977E9-0x006977FA). An object with no
-    /// effects list at +0xE8 queues nothing; that only a creature has one is taken inferred. QueueExecuteEffect fills the
+    /// effects list at +0xE8 of the holder (the object's +0x158, 0x006977C3) queues nothing, but every CCObject makes one
+    /// (`CCObject::CCObject` 0x00699A13), so any object queues one, a placeable too. QueueExecuteEffect fills the
     /// command's data only for an INSTANT effect (0x00695F71): int 1 its animation (0x00A53690), int 2 its priority, object 1
     /// its creator (+0x40). It queues by `QueueNewCommand(0x20, data, 1, 1, 0, -1, 1)` (0x0073D000): at the front, static,
     /// not the player's, by commands.gda's add behaviour (2), so `ClearAllCommands(1, 0)` first: the queued commands not
@@ -166,10 +168,8 @@ impl Functions<'_> {
         if priority <= 0 {
             return;
         }
+        // Every `CCObject` has the effects list (made in `CCObject::CCObject`, 0x00699A13), so a placeable queues the command too.
         let Some(o) = self.world.get(target) else { return };
-        if o.kind != ObjectType::Creature {
-            return;
-        }
         let outranks = e.duration_type == DURATION_INSTANT
             && top_animation_effect(o).is_some_and(|top| priority >= animation_priority(top));
         if has_execute_effect(o) && !outranks {
@@ -315,17 +315,20 @@ pub fn shows_an_effect(world: &World, object: u32) -> bool {
 /// it shows: the handler takes a new effect when its type differs from int 0 and then writes int 5 the effect's ability
 /// and object 3 its creator (0x007AAC10; DAOLib dev/ANIMATION.md, "Each tick"). Read in a vanilla save of the dead
 /// skeletons of the elven ruins (effect 1045, its creator the creature): ints [type, 0, 0, 0, 0, ability], objects [none,
-/// none, partner, creator], four flags clear, core and interruptible bytes 0, no time. INFERRED: the flags that other
-/// effects set (a vanilla save has [0, 1, 0, 1] for another), the partner (a sync effect's) always none. None for a
+/// none, partner, creator], four flags clear, core and interruptible bytes 0, no time. The handler writes the flags 0 to 2 clear and
+/// flag 3 from the effect at its first tick (0x007AAF1E-0x007AAF7F), and in its death branch sets flag 1 once the effect's flag 3 (DEATH raised) is
+/// set (0x007AB3C1-0x007AB3D4) and flag 3 of the effect after it (0x007AB3F8): a raised death is saved as [0, 1, 0, 1], as a vanilla save has it.
+/// INFERRED: the partner (0x007AAF55, the object at index 2: a sync effect's) always none. None for a
 /// creature with no effect to show.
 pub fn execute_effect_subaction(world: &World, object: u32) -> Option<crate::commands::Subaction> {
     let shown = top_animation_effect(world.get(object)?)?;
     // A save's none (the engine's invalid id), not the script world's.
     let none = u32::MAX;
+    let raised = shown.duration_type == DURATION_DEATH && shown.marks.get(super::death::DEATH_RAISED_MARK) == Some(&1);
     Some(crate::commands::Subaction {
         kind: crate::commands::SUBACTION_EXECUTE_EFFECT,
         ints: vec![shown.kind, 0, 0, 0, 0, shown.ability],
-        flags: vec![false; 4],
+        flags: vec![false, raised, false, raised],
         objects: vec![none, none, none, shown.creator],
         ..crate::commands::Subaction::default()
     })
@@ -529,6 +532,30 @@ mod tests {
         assert_eq!(sub.ints, [1041, 0, 0, 0, 0, 13002]);
         assert_eq!(sub.flags, [false; 4]);
         assert_eq!(sub.objects[3], c);
+    }
+
+    /// A death whose DEATH was raised (the effect's flag 3, [`super::super::death::DEATH_RAISED_MARK`]) is saved with the sub-action's flags 1 and 3
+    /// set (0x007AB3D4, 0x007AB3F8): [0, 1, 0, 1].
+    #[test]
+    fn a_raised_death_is_saved_with_flags_1_and_3() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        /// Fixture: the death effect's type (EFFECT_TYPE_DEATH).
+        const DEATH_TYPE: i32 = 7;
+        /// Fixture: the death effect's id.
+        const DEATH_ID: i32 = 1041;
+        /// Fixture: the death effect's animation priority.
+        const DEATH_PRIORITY: i32 = 999;
+        let mut death = effect(DEATH_ID, DEATH_TYPE, DEATH_PRIORITY);
+        death.duration_type = DURATION_DEATH;
+        world.get_mut(c).unwrap().effects.push(death);
+        let sub = execute_effect_subaction(&world, c).unwrap();
+        assert_eq!(sub.flags, [false; 4], "not raised yet");
+        let e = &mut world.get_mut(c).unwrap().effects[0];
+        crate::effects::put(&mut e.marks, super::super::death::DEATH_RAISED_MARK, 0, 1);
+        let sub = execute_effect_subaction(&world, c).unwrap();
+        assert_eq!(sub.flags, [false, true, false, true]);
     }
 
     /// #240: a 32 is begun once. The update queues it for a standing effect (0x006BE6FF) and it is begun; while it is under

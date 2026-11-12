@@ -17,8 +17,8 @@
 //! - The exe sets the holder's keep byte (+0x75) while it removes an item's own effects here, which leaves an ended effect on the
 //!   list; Paragon's one model of an ended effect takes it off at once (effects/manager.rs), nothing reads the difference.
 //!
-//! Not read: the item's virtual slot +0x64 that `ApplyProperty`, `ApplyProperties` and the removals end with (by the look of it
-//! a refresh of the item's look), INFERRED to need nothing here, where the host reads the effect list afresh.
+//! The item's virtual slot +0x64 that `ApplyProperty`, `ApplyProperties` and the removals end with is a bare `RET` for a `CCItem`
+//! (its vftable 0x00B1C61C holds `Stub::NoOp`, 0x005BDCF0, at +0x64): nothing is left to do here.
 
 use super::manager::{EffectFilter, Test};
 use super::{DURATION_EQUIPPED, NO_PROPERTY_VFX, TYPE_VISUAL_EFFECT};

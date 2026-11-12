@@ -3,7 +3,7 @@
 use super::body_bag::{body_bag, spawn_body_bag};
 use super::tactics::{LOAD_TACTICS_PRESET, Tactic};
 use super::threat::{threat_total, update_threat};
-use super::{CONJURING, HEALTH, INTS, MANA_STAMINA, OBJECTS, hostile_to};
+use super::{CONJURING, INTS, MANA_STAMINA, OBJECTS, hostile_to};
 use crate::vm::commands::{
     ADD_TACTIC_PRESET_ID, CAN_USE_CONDITIONED_ABILITY, CLEAR_CREATURE_PROPERTIES, CLEAR_ENEMY_THREAT,
     CLEAR_PERCEPTION_LIST, CLEAR_THREAT_TABLE, DEPRECATED_GET_CREATURE_STRENGTH_MODIFIER, GET_ABILITIES_DUE_TO_AOES,
@@ -59,15 +59,19 @@ impl Functions<'_> {
                 m.push(Value::Int(self.world.health_of(o)));
             }
             SET_MAX_HEALTH => {
-                // SetMaxHealth (0x0065A330, stats.md): the value sign-extended from its low 16
+                // SetMaxHealth (0x0065A330, its slot call at 0x0065A388, stats.md): the value sign-extended from its low 16
                 // bits. A creature's slot (0x006AB5B0) sets its health's CURRENT, not its maximum
                 // (script.ldf's "maximum health" is not what the exe does): within its minimum and
-                // its total, the base and modifier untouched. A placeable's (0x00750F70) keeps it as
+                // its total, the base and modifier untouched, and with no health-changed notification
+                // (`set_health`). A placeable's (0x00750F70) keeps it as
                 // its maximum (+0x670), its health left as it is. Anything else, nothing.
                 let o = m.pop_object()?;
                 let n = i32::from(m.pop_int()? as i16);
                 match self.world.get(o).map(|o| o.kind) {
-                    Some(ObjectType::Creature) => self.set_property(o, HEALTH, CURRENT, n as f32),
+                    Some(ObjectType::Creature) => {
+                        let rows = self.property_rows();
+                        super::set_health(self.world, &rows, o, n); // slot +0x12C, 0x0065A388
+                    }
                     Some(ObjectType::Placeable) => {
                         if let Some(o) = self.world.get_mut(o) {
                             o.state.insert(crate::world::objects::MAX_HEALTH, n);

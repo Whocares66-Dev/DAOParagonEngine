@@ -586,7 +586,7 @@ impl Functions<'_> {
         // not invalid) with the apply 0x007A0E30 as callback: each innate visual effect applied again, its start
         // (0x007A00A0, since +0x74 is -1) making a new visual. The removal 0x007A0A90 marked the death effect invalid
         // first (above), so the "dead" refusal 0x0079F4A0 does not hold. The handler raises REMOVE_EFFECT first, then
-        // restarts the visuals. Inferred: "applied again" is `start_visual` and a new `applied_visuals` entry for the host.
+        // restarts the visuals. The apply 0x007A0E30 of each starts it (0x007A00A0 makes the visual, its handle at +0x74): here that is `start_visual` and a new `applied_visuals` entry for the host.
         if e.kind == TYPE_DEATH {
             self.restart_innate_visuals(holder);
         }
@@ -694,9 +694,9 @@ impl Functions<'_> {
 
     /// RemoveItemVisualEffect (0x006747F0) by an effect's id (not a row: the ids
     /// GetItemVisualEffectsIDs gives), or RemoveAllItemVisualEffects (0x006748E0) with none: the
-    /// item's visual effects of duration 1 to 3, each with its REMOVE_EFFECT; the walk starts from the item's one record
-    /// (+0x158), so an effect stored while unequipped goes too (inferred: effect_access.md, the filter walk not stepped
-    /// through). Not an item: nothing.
+    /// item's visual effects of duration 1 to 3, each with its REMOVE_EFFECT; both call `EffectsHolder::RemoveMatchingEffects` on the item's holder
+    /// (+0x70, 0x0067490D and 0x00674949) with `TypeIs` 4 (and `IdIs` for one id), the keep byte +0x75 set round it, over the
+    /// item's one list (+0x158, made in `CCObject::CCObject`), so an effect stored while unequipped goes too. Not an item: nothing.
     pub(crate) fn remove_item_visual_effects(&mut self, item: u32, id: Option<i32>) {
         if self.world.get(item).is_some_and(|o| o.item.is_some()) {
             self.remove_effects_where(item, |e| e.kind == TYPE_VISUAL_EFFECT && id.is_none_or(|id| e.id == id));

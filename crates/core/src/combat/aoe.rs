@@ -1,8 +1,8 @@
 //! Areas of effect (#322): `CCAreaOfEffectObject`, made by an EFFECT_TYPE_AOE's apply, its shape from `persistent.gda`,
 //! its scan listing the creatures inside (their +0xBA8) and sending ENTER and EXIT to its own script, its first
 //! heartbeat and its end. Read in the GOG exe with Ghidra's decompiler (DAOLib dev/script_commands/aoe.md has the
-//! layout and the first reading; the addresses below are GOG's). "inferred" marks what is inferred (#169); the eight #322
-//! left were read on 2026-10-30 (DAOParagonEngine #169) and are marked "read".
+//! layout and the first reading; the addresses below are GOG's). Each rule cites its address; the eight #322
+//! left were read on 2026-10-30 (DAOParagonEngine #169).
 
 use crate::effects::EffectData;
 use crate::interface::GameMode;

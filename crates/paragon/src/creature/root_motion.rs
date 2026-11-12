@@ -140,6 +140,11 @@ impl RootMotion {
         self
     }
 
+    /// `CCObject::IsRootMotionClipHeld` (0x00695670): the animation set's +0xC0 is a clip (a lunge holds none).
+    pub fn is_root_motion_clip_held(&self) -> bool {
+        self.gad.is_some()
+    }
+
     /// The row of the clip held, where it was named ([`of_row`](Self::of_row)).
     pub fn clip_row(&self) -> Option<i32> {
         self.clip_row

@@ -265,14 +265,14 @@ pub(crate) fn effect_float_product(world: &World, holder: u32, kind: i32, initia
 }
 
 /// `CDataArrays::GetFloat(1)` of the effect's engine arguments (+0x54: 0x00A5A250 at 0x0079F9F3), the multiplier a movement rate
-/// or alpha effect carries. A list too short answers 0.0 (inferred: the getter's default for an index past the end is unread).
+/// or alpha effect carries. A list too short answers 0.0 (`CDataArrays::GetFloat` returns `FLDZ` for an index past the end or no list, 0x00A5A279).
 fn engine_float_1(e: &EffectData) -> f32 {
     e.engine.floats.get(1).copied().unwrap_or(0.0)
 }
 
 impl World {
     /// The multipliers a holder's movement rate effects make, handed to holder slot 0x58 (`CCCreature::SetAnimationSpeed`
-    /// 0x006A3700, +0xA94: the creature's animation speed, which its walk and run play at); a holder of another kind has the
+    /// 0x006A3700, +0xA94: the creature's animation speed, which no function reads); a holder of another kind has the
     /// base's empty slot (0x00455850).
     fn set_movement_rate(&mut self, holder: u32, rate: f32) {
         if let Some(o) = self.get_mut(holder)

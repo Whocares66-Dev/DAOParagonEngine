@@ -1,8 +1,8 @@
 //! Perception (dev/plan.md, workstream 3; S5): what each creature perceives, kept in its
 //! perception list (combat.rs's `CreatureData::perceived`), and the events that tell its script,
 //! EVENT_TYPE_PERCEPTION_APPEAR and _DISAPPEAR. As the engine's update `0x006B89B0` does it,
-//! read in the exe by lib-agent-2 (DAOLib's `dev/COMBAT.md`, "Perception"); what is inferred is
-//! marked.
+//! read in the exe by lib-agent-2 (DAOLib's `dev/COMBAT.md`, "Perception"); each rule cites its instruction, and a value only
+//! the running game holds is registered in dev/inferences.csv with the Eluvian tool that shows it.
 
 use crate::combat::hostile_to;
 use crate::vm::events::{EventData, Queued};
@@ -88,7 +88,8 @@ impl KdTree {
     /// coordinate (0x00685D20); its children split on the other axis (x, then y). The other list's partition ([`partition_at`], 0x0067B580)
     /// gives the same two sets except where members tie on the split coordinate. The sorts (0x00680C00, 0x00680CF0) are MSVC 8's
     /// `std::sort` with a strict `<`: up to 32 members an insertion sort, so ties keep the order of the area's member
-    /// vector (+0x680), the order objects joined it; ties are taken by id here, as ids follow that order (inferred: after
+    /// vector (+0x680, appended by `CCArea::AddToMobileObjectList` 0x00682420 as an object joins), the order objects joined it; ties are
+    /// taken by id here, as ids follow that order (inferred: after
     /// a load objects join in the loader's order, not by id; over 32 the introsort's order of ties is not kept anyway).
     /// DAOLib dev/script_commands/effect_access.md, "The area's creature tree" (fa36c8d).
     fn build(items: Vec<Member>, axis: usize) -> Option<KdTree> {
@@ -383,16 +384,28 @@ impl crate::vm::functions::Functions<'_> {
     }
 }
 
+/// The index of the Level attribute the mirror holds (`CMP EAX, 0xF` at 0x006B87C7: element 15 of the vector).
+const ATTRIBUTE_LEVEL: i32 = 15;
+
 /// Whether the party's tracking has `o` (the newcomers loop of `0x006B8540`, 0x006B87A2-0x006B8820): a Trackable
-/// creature (+0xB94, default 1) whose Level, `Attributes[15]` (the float of element 15 of the vector at +0x534, read by
+/// creature (+0xB94, default 1) whose Level, `Attributes[15]` (the float of element 15 of the vector at +0x528, read by
 /// 0x00478290 and truncated by `_ftol` 0x008E34F0), is at most the stored threshold (+0x428) (0x006B87EE), or, still
 /// Trackable, a darkspawn (race 7, 0x006B8805) with Sense Darkspawn (flag 0x20, 0x006B880F): one not Trackable is never
-/// tracked (0x006B87A9 jumps past both tests). That the float equals property 15's total, which is read here and truncated
-/// (`as i32` truncates), is inferred: the Attributes vector is the interface's mirror and its refresh was not read.
+/// tracked (0x006B87A9 jumps past both tests). The float (0x006B87DD, the Total attribute at +0x78 of the creature's element 15) is
+/// the interface's mirror of property 15. Its elements are made with every total 0.0 (`CCCreature::InitMembers` 0x006B4070 makes each with
+/// the constructor 0x006A96C0; the constructor 0x006B9ED0 only makes the vector), and the only writer of
+/// the total is `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300: `GetTotal(15)`), run for the party's members and the
+/// interface's picks (`RefreshIsInParty` 0x006BD4D0 in its member branch, `UpdateMemberGuiStats` 0x0062FD60, `SetSelectedChar`
+/// 0x0060C830, `BuildEntries` 0x0076C170, `SetBehaviourMessage` 0x007AD120). So a member's mirror is its property 15's total and every
+/// other creature's is 0.0: a hostile is tracked whatever its Level whenever the threshold is not below 0.
 fn tracked(world: &World, s: &Survival, o: u32) -> bool {
     let Some(x) = world.get(o) else { return false };
     let trackable = x.state.get("can_be_tracked").copied().unwrap_or(1) != 0;
-    let level = crate::world::properties::property(world, o, 15, crate::world::properties::TOTAL) as i32;
+    let level = if crate::party::in_party(world, o) {
+        crate::world::properties::property(world, o, ATTRIBUTE_LEVEL, crate::world::properties::TOTAL) as i32
+    } else {
+        0
+    };
     trackable && (level <= s.detect || (s.darkspawn && x.state.get("race").copied().unwrap_or(0) == RACE_DARKSPAWN))
 }
 
@@ -1760,23 +1773,22 @@ mod tests {
         perceive(&mut w, BLIND);
         assert!(events(&mut w).is_empty());
 
-        // Level 9 is too high for rank 1; one not Trackable is never tracked.
+        // A hostile's level does not matter: the Attributes mirror 0x006B87DD reads is 0.0 for a creature outside the party (only
+        // `RefreshCreatureAttributes` 0x0071E300 writes it), so Level 9 is tracked at rank 1; one not Trackable is never tracked.
         let (mut w, _hero, foe) = tracking_world([40.0, 0.0, 0.0], 9.0);
         hero_has(&mut w, 10.0, &[100_051]);
         perceive(&mut w, BLIND);
-        assert!(!tracked_by_party(&w, foe));
+        assert!(tracked_by_party(&w, foe));
         let (mut w, _hero, foe) = tracking_world([40.0, 0.0, 0.0], 8.0);
         hero_has(&mut w, 10.0, &[100_051]);
         w.get_mut(foe).unwrap().state.insert("can_be_tracked", 0);
         perceive(&mut w, BLIND);
         assert!(!tracked_by_party(&w, foe));
-        // Rank 2 reaches the leader's level, rank 3 two above, rank 4 any.
-        for (ability, level, tracked) in [
-            (100_052, 10.0, true),
-            (100_052, 11.0, false),
-            (100_053, 12.0, true),
-            (100_054, 60.0, true),
-        ] {
+        // Every rank tracks a hostile whatever its Level (the mirror is 0.0, 0x006B87DD).
+        /// Fixture: a rank's ability and a hostile's level, each tracked.
+        const CASES: [(i32, f32); 4] = [(100_052, 10.0), (100_052, 11.0), (100_053, 12.0), (100_054, 60.0)];
+        for (ability, level) in CASES {
+            let tracked = true;
             let (mut w, _hero, foe) = tracking_world([40.0, 0.0, 0.0], level);
             hero_has(&mut w, 10.0, &[ability]);
             perceive(&mut w, BLIND);

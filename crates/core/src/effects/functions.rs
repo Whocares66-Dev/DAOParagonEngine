@@ -735,7 +735,7 @@ impl Functions<'_> {
                 // negative milliseconds: the compare 0x00A35BE0 answers -2 for it, so AddEventLater, which walks the queue
                 // from its end for an entry it answers -1 to, puts it last, and every event queued after goes before it;
                 // EventPending (0x0064A850) delivers it only once it is first, every other event delivered. With events
-                // always waiting in play that is never inferred: none queued here.
+                // always waiting in play that never happens: none is queued here.
                 // Here the delivery is a DelayEvent's with a script, so the object's switched-off types and its listeners
                 // count, which the exe's AI event 0x1D does not consult [I: not modelled, see #169]: neither the queue
                 // (0x0064ACE0, 0x00A35B90) nor ProcessEvent (0x0064A8C0: the object by id, then its handler, slot 0xC8)

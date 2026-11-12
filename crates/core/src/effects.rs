@@ -216,8 +216,8 @@ impl EffectData {
     /// CONE_OF_COLD_FROZEN_VFX); type 4's start writes its row there itself (0x007A00A0); and by type 7's, the death
     /// (0x007A12E0 calls RaiseApplyEffect 0x0079FE90 at 0x007A1371 for any non-null effect, and 0x0079FE90 always ends in
     /// 0x0079FC10 at 0x007A0078; its only callers are 0x007A110F, no handler, and 0x007A1371; lib-agent-2), though a death
-    /// draws nothing unless a script set its engine int 2 inferred, as EffectDeath() and a deathblow's death set only script
-    /// ints. Types 2, 6, 9, 10 and 11 never reach it (so a movement rate's, type 9, spell_cone's SLOW_VFX, shows nothing); type 1's handler is not
+    /// draws nothing unless its engine int 2 was set: the engine's own death, `ApplyDeathEffect` (0x007A1A40), writes only int 0
+    /// (`CDataArrays::SetInteger(0, 1)`, 0x007A1A89), and the engine ints a script's effect carries are the script's. Types 2, 6, 9, 10 and 11 never reach it (so a movement rate's, type 9, spell_cone's SLOW_VFX, shows nothing); type 1's handler is not
     /// read and shows none here. 0x007C4A60's refusal (an INSTANT effect on a
     /// target whose slot 0x64 answers above 2) is not modelled, as for type 4.
     pub fn visual_row(&self) -> Option<i32> {
@@ -475,7 +475,8 @@ fn advance_death(functions: &mut Functions<'_>, creature: u32) {
     if !functions.world.update_held(creature) {
         functions.drop_dying_health(creature);
     }
-    if due.is_some_and(|t| functions.world.now >= t) && crate::creature_update::updates(functions.world, creature) {
+    let runs = crate::creature_update::object_updates(functions.world, creature); // the tick 0x007AB313
+    if due.is_some_and(|t| functions.world.now >= t) && runs {
         finish_death(functions, creature);
     }
 }
@@ -516,8 +517,8 @@ pub fn hold_inactive_effects(world: &mut World, seconds: f32) {
 }
 
 /// An effect list's index as the exe's `CDataArrays::Set*` takes it (effect_access.md): -1 empties the list and loses the
-/// write; any other negative index asks for a resize past memory (effect_access.md:92, 0x00C2A8D4 the static dummy [C]; that
-/// it is a crash is inferred), and here changes nothing.
+/// write; any other negative index asks for a resize past memory (effect_access.md:92, 0x00C2A8D4 the static dummy [C]): the
+/// exe's resize (0x005AE960 → 0x004A66D0) is asked for 2^31 entries or more, which it cannot make, and here nothing is written.
 fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
     if list.len() <= index {
         list.resize(index + 1, zero);

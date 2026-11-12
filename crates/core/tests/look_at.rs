@@ -306,3 +306,60 @@ fn on_anim_event_projectile_load_sets_the_loaded_look_at_parts() {
     assert_eq!(shots.look_parts, paragon_core::LOADED_LOOK_PARTS);
     assert!(shots.look_loaded);
 }
+
+/// LookAt::Enable 0x006CAB00: a look-at not in mode 1 goes to mode 1 (an Apply of dt 0 and the three turns forgotten); in mode 1 it
+/// does nothing. LookAt::ResetToNeutral 0x006CAB90 ends in Enable (0x006CABE5) for a look-at that was in mode 1, and in off otherwise.
+#[test]
+fn look_at_enable_0x006cab00_turns_a_look_at_on_and_reset_to_neutral_ends_in_it() {
+    /// Fixture: clip seconds.
+    const CLIP_SECONDS: f32 = 6.0;
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+    let mut aim = Aim::default();
+    aim.enable(&mut parts);
+    assert_eq!(aim.mode, Mode::Automatic);
+    aim.reset_to_neutral(&mut parts);
+    assert_eq!(aim.mode, Mode::Automatic);
+    assert_eq!(parts.head.angles(), (0.0, 0.0));
+    let mut returning = Aim::default();
+    returning.mode = Mode::Returning;
+    returning.reset_to_neutral(&mut parts);
+    assert_eq!(returning.mode, Mode::Off);
+}
+
+/// GameModeExplore::UpdateCursorShape 0x0070F600, the hover countdown (0x0070FE4F to 0x0070FE9E): the frame the countdown reaches 0
+/// does not give the look; the next does, once.
+#[test]
+fn update_cursor_shape_0x0070f600_gives_the_look_the_frame_after_the_countdown_reaches_zero() {
+    use paragon_core::animation::look_at::{CursorHover, Slot2};
+    use paragon_core::random::Randoms;
+    /// Fixture: hovered.
+    const HOVERED: u32 = 7;
+    /// Fixture: first frame.
+    const FIRST_FRAME: f32 = 0.016;
+    /// Fixture: frame.
+    const FRAME: f32 = 0.1;
+    /// Fixture: most frames.
+    const MOST_FRAMES: i32 = 100;
+    let globals = Globals::shipped();
+    let mut rng = Randoms::default();
+    let mut hover = CursorHover::default();
+    assert_eq!(
+        hover.update(FIRST_FRAME, Some((HOVERED, false)), &globals, &mut rng),
+        None
+    );
+    let mut frames = 0;
+    let given = loop {
+        frames += 1;
+        let r = hover.update(FRAME, Some((HOVERED, false)), &globals, &mut rng);
+        if r.is_some() || frames > MOST_FRAMES {
+            break r;
+        }
+    };
+    assert_eq!(given, Some(Slot2::Set(HOVERED)));
+    // 250 to 499 ms at 100 ms a frame: three to five frames to 0, the look on the frame after.
+    /// Fixture: the fewest frames the look can take (three to count down, one more to give it).
+    const FEWEST_FRAMES: i32 = 4;
+    /// Fixture: the most frames it can take (five to count down, one more).
+    const MOST_FRAMES_TAKEN: i32 = 6;
+    assert!((FEWEST_FRAMES..=MOST_FRAMES_TAKEN).contains(&frames), "{frames}");
+}

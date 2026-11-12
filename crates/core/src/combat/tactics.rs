@@ -289,8 +289,8 @@ impl Functions<'_> {
         match int(141, "UseType", command) {
             0 => true,
             4 if int(141, "UseItem", command) != 0 => {
-                // 0x007AF6C0: the party inventory's items (party +0x20C; inferred that it walks the backpack without the
-                // equipped items, Party.md) whose ability (item +0x660) shows in tactics and has the target type's
+                // 0x007AF6C0 (`PartyTactics::ListItems`): the party inventory's items (the party's ItemLocation at +0x20C, `ItemLocation::AppendItemsTo`:
+                // the backpack; a worn item is in its creature's own location, Party.md) whose ability (item +0x660) shows in tactics and has the target type's
                 // bit (0x007AC000: Self 1, Enemy 4, any other 2) in its TargetType.
                 let bit = match target {
                     1 => 1,

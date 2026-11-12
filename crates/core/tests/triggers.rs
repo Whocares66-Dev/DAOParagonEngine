@@ -151,3 +151,50 @@ fn refresh_trigger_membership_does_nothing_without_an_area_0x006b2fa6() {
     assert!(kinds(&mut w, trigger).is_empty());
     assert!(!is_in(&mut w, c, trigger));
 }
+
+/// Fixture: The one safe place the walk grid below finds, inside the plate trigger of [`plate`].
+const SAFE: [f32; 3] = [0.5, 0.0, 0.0];
+/// Fixture: Where the creature stands before the deathblow ends, outside the plate.
+const OUTSIDE: [f32; 3] = [3.0, 0.0, 0.0];
+
+/// A walk grid that finds the one safe place [`SAFE`].
+struct SafePlace;
+
+impl paragon_core::Data for SafePlace {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn snap_location(
+        &self,
+        _: [f32; 3],
+        _: f32,
+        _: Option<[f32; 2]>,
+        _: &paragon_core::SafeProbe,
+    ) -> Option<Option<[f32; 3]>> {
+        Some(Some(SAFE))
+    }
+}
+
+/// `Commands::DeathblowEnd` 0x00747403 to 0x00747459: the creature is put on the safe place by `CCObject::SetPosition(found, 0)`
+/// (0x00695540), whose handler `CCCreature::OnPositionChanged` (0x006B5EF0) ends with `RefreshTriggerMembership` (0x006B610A): the
+/// triggers it now stands in are its set at once, its ENTER queued.
+#[test]
+fn deathblow_end_0x00747403_refreshes_the_triggers_as_set_position_does() {
+    let (mut w, trigger, c) = plate(OUTSIDE);
+    w.deathblow_ends.push(c);
+    let mut f = paragon_core::Functions::new(&mut w);
+    f.data = Some(&SafePlace);
+    f.deathblow_safe_places();
+    assert_eq!(w.get(c).unwrap().position, SAFE);
+    assert_eq!(
+        call(&mut w, c, IS_IN_TRIGGER, &[Value::Object(c), Value::Object(trigger)]),
+        [Value::Int(1)]
+    );
+    assert!(events(&mut w).iter().any(|e| e.0 == trigger && e.1 == ENTER));
+}

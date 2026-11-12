@@ -27,6 +27,7 @@
 //! AnimBase +0x13C, which a movement cycle also sets.
 
 use crate::creature::clipset::ClipSet;
+use crate::creature::root_motion::RootMotion;
 use crate::movement::ground::Ground;
 use crate::scripting::install_data::InstallData;
 use crate::world::level::{DrawnAs, Install, Walker};
@@ -126,6 +127,7 @@ fn tilt(
             Option<&Walker>,
             Option<&ClipSet>,
             Option<&crate::creature::update_gate::UpdateGate>,
+            Option<&crate::creature::root_motion::RootMotion>,
         ),
         Without<Body>,
     >,
@@ -142,7 +144,7 @@ fn tilt(
     };
     let frame_dt = time.delta_secs();
     for (mut at, mut body, parent) in &mut bodies {
-        let Ok((place, drawn, walker, clips, gate)) = creatures.get(parent.parent()) else {
+        let Ok((place, drawn, walker, clips, gate, root_motion)) = creatures.get(parent.parent()) else {
             continue;
         };
         // The marks the creature's setters make (0x006AA884, 0x006B60F1, 0x006A019C), taken as they are seen: a play of an
@@ -175,6 +177,7 @@ fn tilt(
         let rate = rate(
             walker.is_some_and(|w| w.speed > 0.01),
             walker.is_some_and(|w| w.running),
+            root_motion.is_some_and(RootMotion::is_root_motion_clip_held),
         );
         // The area is the ground's: a creature is only here with a level up.
         let moved = body.tilt.update(mode, true, rate, dt, || {

@@ -83,3 +83,14 @@ fn cccreature_update_body_tilt_slews_by_weight_rate_and_time() {
     }
     assert_eq!(tilt.current().0, 10.0);
 }
+
+/// UpdateBodyTilt 0x006A7AE0, the rate factor (0x006A7AF7 to 0x006A7B26): 0.2 in mode 2, 0.8 in mode 1, 0.1 at rest with a root-motion
+/// clip held (0x00C021EC), else 1.
+#[test]
+fn cccreature_update_body_tilt_picks_its_rate_by_mode_and_the_root_motion_clip() {
+    use paragon_core::animation::tilt::{RATE_ROOT_MOTION, RATE_RUNNING, RATE_WALKING, rate};
+    assert_eq!(rate(true, true, false), RATE_RUNNING);
+    assert_eq!(rate(true, false, true), RATE_WALKING);
+    assert_eq!(rate(false, false, true), RATE_ROOT_MOTION);
+    assert_eq!(rate(false, false, false), 1.0);
+}

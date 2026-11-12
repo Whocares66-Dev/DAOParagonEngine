@@ -468,3 +468,73 @@ fn attack_end_pauses_a_ranged_attacker_unless_it_succeeded() {
     assert!(!attack_end(SUCCESSFUL, true), "status 1 skips the pause");
     assert!(!attack_end(FAILED, false), "a melee attacker plays nothing");
 }
+
+/// `ScriptCommand::SETMAXHEALTH` 0x0065A330 on a creature is `CCCreature::SetHealth` 0x006AB5B0: the health property's own `SetCurrent`
+/// (slot +0x2C, 0x0079C8D0), not `CCCreatureStats::SetCurrent` 0x0071B320, so `NotifyPropertyChanged` does not run and a health set to
+/// 0 is no death (no death effect); `SetCreatureProperty` (0x00669890), which does notify with its flag 1, kills.
+#[test]
+fn set_max_health_0x0065a330_does_not_notify_a_health_change_as_set_creature_property_does() {
+    use paragon_core::Value::{Float, Int, Object};
+    use paragon_core::script_commands::{SET_CREATURE_PROPERTY, SET_MAX_HEALTH};
+    /// Fixture: `PROPERTY_VALUE_CURRENT`, the value kind of a depletable's current.
+    const CURRENT: i32 = 3;
+    /// Fixture: health before.
+    const HEALTH_BEFORE: f32 = 25.0;
+    const QUIET_AT: [f32; 3] = [1.0, 0.0, 0.0];
+    /// Fixture: killed at.
+    const KILLED_AT: [f32; 3] = [2.0, 0.0, 0.0];
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let quiet = creature(&mut w, area, 0, QUIET_AT);
+    set_health(&mut w, quiet, HEALTH_BEFORE);
+    call(&mut w, hero, SET_MAX_HEALTH, &[Object(quiet), Int(0)]);
+    assert_eq!(w.health_of(quiet), 0);
+    assert!(
+        w.get(quiet).unwrap().effects.is_empty(),
+        "no OnHealthChanged: no death effect"
+    );
+    let killed = creature(&mut w, area, 0, KILLED_AT);
+    set_health(&mut w, killed, HEALTH_BEFORE);
+    call(
+        &mut w,
+        hero,
+        SET_CREATURE_PROPERTY,
+        &[Object(killed), Int(paragon_core::HEALTH), Float(0.0), Int(CURRENT)],
+    );
+    assert_eq!(w.health_of(killed), 0);
+    assert!(
+        !w.get(killed).unwrap().effects.is_empty(),
+        "SetCreatureProperty notifies: the death effect"
+    );
+}
+
+/// `CCCreature::FindDeathblowSyncPlacement` 0x006A3780: the spot is the target's position plus `Distance` along its orientation turned
+/// by `FromYawPitchRoll(-AngleTarg, 0, 0)` (0x006A37A5), the engine's quaternion turn: AngleTarg 90 puts a target looking along +y's spot
+/// along +x, and a spot over 1.5 m from the attacker (`s_deathblowSyncMaxDistance`, 0x00C02208) is none.
+#[test]
+fn find_deathblow_sync_placement_0x006a3780_turns_the_orientation_by_minus_angle_targ() {
+    use paragon_core::animation::quat::Quat;
+    use paragon_core::{SyncRow, deathblow_position};
+    /// Fixture: angle targ.
+    const ANGLE_TARG: f32 = 90.0;
+    /// Fixture: tolerance.
+    const TOLERANCE: f32 = 1e-5;
+    /// Fixture: attacker radius.
+    const ATTACKER_RADIUS: f32 = 0.5;
+    const EAST: [f32; 3] = [1.0, 0.0, 0.0];
+    const WEST: [f32; 3] = [-1.0, 0.0, 0.0];
+    const NORTH: [f32; 3] = [0.0, 1.0, 0.0];
+    let row = SyncRow {
+        percentage: 1.0,
+        distance: 1.0,
+        angle_targ: ANGLE_TARG,
+    };
+    let rows = [Some(row), None, None, None, None];
+    let expected = Quat::from_yaw_pitch_roll(-ANGLE_TARG, 0.0, 0.0).rotate(NORTH);
+    assert!(
+        (expected[0] - 1.0).abs() < TOLERANCE && expected[1].abs() < TOLERANCE,
+        "{expected:?}"
+    );
+    assert_eq!(deathblow_position(EAST, ATTACKER_RADIUS, [0.0; 3], NORTH, rows), 1);
+    assert_eq!(deathblow_position(WEST, ATTACKER_RADIUS, [0.0; 3], NORTH, rows), 0);
+}

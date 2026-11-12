@@ -51,6 +51,25 @@ fn bare(name: &str) -> &str {
     }
 }
 
+/// The name `AnimBase::AddTree` (0x00A61B10) keeps: without the four characters of an `.anb`, `.cub` or `.dlb` that ends it (each
+/// tested with an ends-with that compares without case, 0x00A61B98 and on; the four erased, `FUN_004C3F90`; the 0x00A61B7F the register named lies inside the `MOV` before the first test).
+/// The length of the extension `AddTree` cuts off (`ADD ECX, -0x4` at 0x00A61BB8, the erase of four characters).
+const EXTENSION_LEN: usize = 4;
+
+fn added_name(name: &str) -> &str {
+    match name.len().checked_sub(EXTENSION_LEN) {
+        Some(at)
+            if name.is_char_boundary(at)
+                && [".anb", ".cub", ".dlb"]
+                    .iter()
+                    .any(|e| name[at..].eq_ignore_ascii_case(e)) =>
+        {
+            &name[..at]
+        }
+        _ => name,
+    }
+}
+
 /// The trees of an animation set, by name, the first searched first: the one list a creature's clips are found in (its
 /// appearance's trees, its weapon set's and wielded items', its modes' and abilities'), in the order the animation set
 /// (`AnimBase` +0x64) holds them and the exe's functions move them. Nothing else keeps that order.
@@ -86,16 +105,18 @@ impl TreeSet {
     }
 
     /// `ApplyAnimationTree`'s effect on the set (see [`APPLY`]), and the row it plays again, if any, for the caller to play with a
-    /// blend of -2.0 at speed 1.0. A tree the set already has is not added twice (`AnimBase::AddTree` tests the list, 0x00A61B7F).
-    /// INFERRED: the name compared without case, as `index_of` does; the exe's `StringList::Contains` was not read for it.
+    /// blend of -2.0 at speed 1.0. A tree the set already has is not added twice: `AnimBase::AddTree` asks `StringList::Contains` (0x004C5B30), a
+    /// `std::find` over the names with `std::operator==` (0x004C53C0), which compares with case, the name it was given without its
+    /// extension ([`added_name`]).
     pub fn apply(&mut self, kind: i32, name: &str, playing: Option<Playing<'_>>) -> Replay {
         if name.is_empty() {
             return None;
         }
         match kind {
             APPLY | APPLY_FIRST => {
-                if self.index_of(name).is_none() {
-                    self.names.push(bare(name).to_owned());
+                let added = added_name(name);
+                if !self.names.iter().any(|n| n == added) {
+                    self.names.push(added.to_owned());
                     self.restamp();
                 }
                 if kind == APPLY_FIRST {
@@ -582,8 +603,8 @@ mod tests {
     fn applying_adds_once_at_the_end_and_kind_one_puts_it_first() {
         let mut s = set(&["own"]);
         assert_eq!(s.apply(APPLY, "Stance.anb", None), None);
-        assert_eq!(s.apply(APPLY, "stance", None), None);
-        assert_eq!(order(&s), ["own", "Stance"], "the .anb cut off, not added twice");
+        assert_eq!(s.apply(APPLY, "Stance.cub", None), None);
+        assert_eq!(order(&s), ["own", "Stance"], "the extension cut off, not added twice");
         s.apply(APPLY_FIRST, "other.anb", None);
         assert_eq!(order(&s), ["other", "own", "Stance"]);
         // An empty name, or an unknown kind, changes nothing.

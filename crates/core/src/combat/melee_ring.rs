@@ -131,6 +131,8 @@ struct Ring {
     body: [u32; PLACES],
     body_distance: [f32; PLACES],
     claimants: Vec<(u32, usize)>,
+    /// The ring's `MeleeRingUpdateAlways` (+0x28), as the last refresh saw it: such a ring is not emptied for want of a claimant.
+    always: bool,
 }
 
 impl Default for Ring {
@@ -143,6 +145,7 @@ impl Default for Ring {
             body: [OBJECT_INVALID; PLACES],
             body_distance: [NO_BODY; PLACES],
             claimants: Vec::new(),
+            always: false,
         }
     }
 }
@@ -153,7 +156,7 @@ impl Ring {
         self.claimants.is_empty()
     }
 
-    /// `MeleeRing::ReleaseClaim` `0x007CC000`: every place the attacker claims (and its margin, `0x007CB1C0` inferred) goes free.
+    /// `MeleeRing::ReleaseClaim` `0x007CC000`: every place the attacker claims and its margin (`MeleeRing::ClearClaimMargin` 0x007CB1C0, the places whose +0x1C is the id) go free.
     fn release_claim(&mut self, attacker: u32) {
         for h in self.claim.iter_mut().chain(self.margin.iter_mut()) {
             if *h == attacker {
@@ -237,7 +240,8 @@ impl Ring {
 }
 
 /// Every target's rings (index 0 its own, then the meleering ones), by target. A target none has claimed
-/// is not kept (the exe empties such a ring).
+/// is not kept (the exe empties such a ring), unless its ring is UpdateAlways (an ogre's, a dragon's, the broodmother's and the
+/// archdemon's in apr_base): [`refresh_melee_ring`] makes those for their owner, whose bodies and near-only places are marked before any claim.
 #[derive(Clone, Debug, Default)]
 pub struct Rings {
     by_target: HashMap<u32, Vec<Ring>>,
@@ -259,7 +263,8 @@ impl Rings {
                 }
             }
         }
-        self.by_target.retain(|_, r| !r.iter().all(Ring::empty));
+        self.by_target
+            .retain(|_, r| !r.iter().all(|ring| ring.empty() && !ring.always));
     }
 
     /// The distinct claimants of `target`'s ring `ring` and the bearing of the middle of the first
@@ -812,24 +817,35 @@ fn mark_near(ring: &mut Ring, g: &Geom, face: f32, walls: &RingWalls<'_>) {
 /// the bodies (`MeleeRing::MarkPerceivedBody` `0x007CC870`), rebuilt from the creatures its owner perceives (alive, other than
 /// the owner), each on the places [`body_places`] gives, a place keeping the nearer, claims and margins on the places covered
 /// gone, and the guard marks (+0x14) two places beyond each end (`0x007CB920`). A ring with no claimant is emptied, its
-/// near-only marks too (`MeleeRing::Clear` `0x007CBDD0`), so a first claim sees none. See the module's head for what is
-/// inferred (only claimed targets' rings are kept).
+/// near-only marks too (`MeleeRing::Clear` `0x007CBDD0`), so a first claim sees none. A target's rings are kept only while it has a claimant
+/// or an UpdateAlways ring (see [`Rings`]).
 ///
 /// The refresh is the owner's own: `CCCreature::Update` runs it over its rings (0x006BE83B, the loop on +0xB48..+0xB4C) in
 /// the statue block, so an owner whose update does not run this frame (its turn in the time slice, `World_Update`
 /// 0x0064B010; a statue, a non-combatant, one in no AI level list) keeps its rings as they were. One owner, at its turn in
 /// the world pass: the bodies are where the updates before it this frame left them.
 pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'_>) {
-    if !f.world.melee.by_target.contains_key(&owner) || !crate::creature_update::updates_free(f.world, owner) {
+    if !crate::creature_update::updates_free(f.world, owner) {
         return;
     }
     let geoms = ring_geoms(f, owner);
+    // `RefreshMeleeRing` (0x006AC510) walks every creature's rings (+0xB48), an UpdateAlways one (0x006AC583) refreshed with no
+    // claimant; the rings of a target nobody has claimed are not kept otherwise.
+    if let std::collections::hash_map::Entry::Vacant(e) = f.world.melee.by_target.entry(owner) {
+        if !geoms.iter().any(|g| g.data.always) {
+            return;
+        }
+        e.insert(vec![Ring::default(); geoms.len()]);
+    }
     let face = f.world.get(owner).map_or(0.0, ring_facing);
     // The near-only marks come before the bodies, whose runs stop at them (0x007CC730).
     if let Some(rings) = f.world.melee.by_target.get_mut(&owner) {
         for (i, ring) in rings.iter_mut().enumerate() {
             match geoms.get(i) {
-                Some(g) if !ring.empty() || g.data.always => mark_near(ring, g, face, walls),
+                Some(g) if !ring.empty() || g.data.always => {
+                    ring.always = g.data.always;
+                    mark_near(ring, g, face, walls);
+                }
                 _ => ring.near = [false; PLACES],
             }
         }

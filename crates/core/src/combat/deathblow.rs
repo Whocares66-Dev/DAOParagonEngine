@@ -28,8 +28,9 @@
 //! The start's pair half is [`Functions::deathblow_bind`] (the attacker bound to its victim, its dwarf offset, its manual placement
 //! set and the cast's placement); the end's is here too: the manual placement given back (a ground snap, before the safe place) and the
 //! sync-align's rate reversed. `animation::sync_align` has the pair's rate and the root's walk.
-//! INFERRED (#169): that `SetPosition`'s own handler (vtable +0x7C) adds nothing to the found place but its ground height,
-//! which the search here already gives (snap_location answers a place on the ground where the exe passes snap 0).
+//! `SetPosition`'s own handler (vtable +0x7C, `CCCreature::OnPositionChanged` 0x006B5EF0) leaves the found place as it is (it writes
+//! the physics controller's place, the room, the obstacle and the light subset from it, and with the flag 0 refreshes the
+//! creature's triggers, 0x006B610A): the end runs `set_position_run_time`, the snap and that refresh.
 
 use crate::commands::{CommandData, DEATHBLOW};
 use crate::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
@@ -190,10 +191,7 @@ impl Functions<'_> {
             if (found[0] - at[0]).hypot(found[1] - at[1]) <= SAME_PLACE {
                 continue;
             }
-            if let Some(o) = self.world.get_mut(attacker) {
-                o.position = found;
-            }
-            self.world.place(attacker);
+            self.set_position_run_time(attacker, found);
         }
     }
 }

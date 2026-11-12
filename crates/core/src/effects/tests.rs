@@ -1159,11 +1159,17 @@ fn effects_without_an_animation_priority_queue_nothing() {
     let o = world.get(target).unwrap();
     assert_eq!(o.current.as_ref().map(|c| c.kind), Some(crate::commands::WAIT));
     assert!(o.commands.is_empty());
-    // A placeable queues none (only a creature is taken to have the list at +0xE8) inferred.
+    // A placeable queues one too: every object has the effects list (`CCObject::CCObject` 0x00699A13, tested at 0x006977C3).
     let p = world.add(ObjectType::Placeable, "p", "p", world.module(), [0.0; 3]);
     world.get_mut(p).unwrap().script = "keeper".into();
     apply_with_data(&mut world, p, p, OVERWHELMING, DURATION_TEMPORARY, 2.0, Some(&rows));
-    assert!(world.get(p).unwrap().commands.is_empty());
+    let q = world.get(p).unwrap();
+    assert!(
+        q.current
+            .iter()
+            .chain(q.commands.iter())
+            .any(|c| c.kind == crate::commands::EXECUTE_EFFECT)
+    );
 }
 
 #[test]
@@ -1579,6 +1585,31 @@ fn death_kills_and_hands_the_death_on() {
     apply(&mut world, killer, spared, TYPE_DEATH, 3, 0.0);
     let o = world.get(spared).unwrap();
     assert!(!world.is_dead(spared) && o.effects.iter().all(|e| e.invalid) && world.dying.is_empty());
+}
+
+/// A placeable's death is the creature's: its death command (ExecuteEffect, every `CCObject` has the effects list, 0x00699A13) queued, its
+/// health written at that command's tick (0x007AB31D-0x007AB33B, not at the apply) and DEATH raised once its time is out (0x007AB313 on).
+#[test]
+fn a_placeables_death_is_queued_written_at_the_tick_and_raised_once() {
+    /// Fixture: a placeable's health before the death.
+    const HEALTH_BEFORE: i32 = 10;
+    /// Fixture: the clock when the death effect is applied.
+    const APPLIED_AT: f64 = 1.0;
+    let mut world = World::default();
+    let killer = creature(&mut world, "");
+    let p = world.add(ObjectType::Placeable, "p", "p", world.module(), [0.0; 3]);
+    world.get_mut(p).unwrap().script = "keeper".into();
+    world.get_mut(p).unwrap().state.insert("health", HEALTH_BEFORE);
+    world.now = APPLIED_AT;
+    apply(&mut world, killer, p, TYPE_DEATH, DURATION_PERMANENT, 0.0);
+    let o = world.get(p).unwrap();
+    assert!(o.commands.iter().any(|c| c.kind == EXECUTE_EFFECT && c.is_static));
+    assert_eq!(world.health_of(p), HEALTH_BEFORE, "the apply writes no health");
+    assert!(expire(&mut world).is_empty());
+    assert_eq!(world.health_of(p), 0, "the command's tick writes it");
+    world.now = APPLIED_AT + DEATH_DELAY;
+    assert_eq!(expire(&mut world), ["4", "-1", "-1", "-1", "1"]);
+    assert!(expire(&mut world).is_empty(), "DEATH is raised once");
 }
 
 /// An unsync death is played through `Play` (slot 0xB0), unplaced: the type-7 handler sets the effect's engine int 3 for it, which

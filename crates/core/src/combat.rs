@@ -207,8 +207,10 @@ pub struct CreatureData {
     /// effects manager hands holder slot 0x80 (0x0069EB40) after an apply or removal of one (0x007A11BD, 0x007A0A57). The
     /// scripts pass each cost negative. Not saved; 0 after a load.
     pub ability_upkeep_cost: f32,
-    /// The animation speed its movement rate effects make (`CCCreature::SetAnimationSpeed` 0x006A3700, +0xA94), which its walk and
-    /// run cycles play at; none until one applies, 1.0 then (inferred: the constructor is unread).
+    /// The animation speed its movement rate effects make (`CCCreature::SetAnimationSpeed` 0x006A3700, +0xA94); none until one
+    /// applies. Nothing reads it back: no function of the exe but that setter names the offset +0xA94 (every stored decompile
+    /// and disassembly was searched), and the constructor (0x006B9ED0) does not write it, so what it holds before the first
+    /// effect is never seen.
     pub animation_speed: Option<f32>,
     /// The passives applied to its property modifiers, by ability, what each added
     /// (properties.rs, `sync_passives`).
@@ -249,6 +251,16 @@ pub struct CreatureData {
 /// `ForScript_IsConjuring` 0x0073C7B0 reports to IsConjuring 0x00659CC0). The host files it as a cast enters and leaves
 /// its conjure ([`set_conjuring`]); the cast itself is the host's (`Casting`), out of the script world's reach.
 pub(crate) const CONJURING: &str = "conjuring";
+
+/// `CCCreature::SetHealth` (0x006AB5B0, the creature's slot +0x12C, which `SetMaxHealth` 0x0065A330 calls): the health
+/// property's own `SetCurrent` (virtual slot +0x2C, called at 0x006AB612, `CreaturePropertyDepletable::SetCurrent` 0x0079C8D0: the
+/// value clamped to the property's minimum and its total), not `CCCreatureStats::SetCurrent`, so `NotifyPropertyChanged` is not
+/// called and `OnHealthChanged` does not run: a health set to 0 this way is not a death. `SetMaxHealth` calls the slot at 0x0065A388.
+pub(crate) fn set_health(world: &mut World, rows: &crate::world::properties::Rows, o: u32, value: i32) {
+    if let Some(x) = world.get_mut(o) {
+        crate::world::properties::set(rows, x, HEALTH, crate::world::properties::CURRENT, value as f32);
+    }
+}
 
 /// Files the ability a creature's use is conjuring (none where it is not), for IsConjuring (731) and for the quickbar's
 /// `CanUseAbility` (its last test, 0x0071D15D: the ability being conjured is refused).
@@ -554,12 +566,13 @@ impl Functions<'_> {
     ///   (slot 0x50, 0x007A1A40: a death effect of duration type 6, the creature its own creator, int 0 = 1);
     ///   `ClearPerceptionList` (0x006B8D20); the party's tracking again for a member (0x006BC533); slot 0x1B8(0) and, unless a
     ///   SimulateDeath effect is held, slot 0x78 (the death shown: the host's).
-    /// - Old at or below 0 and new above (0x006BC586): the work of 0x0073C930 (unread); with the flag the death effects
+    /// - Old at or below 0 and new above (0x006BC586): the hard `ClearAllCommands` of 0x0073C930 ([`Self::revive`]); with the flag the death effects
     ///   removed (slot 0x54: each effect of duration type 6, with its REMOVE_EFFECT); the dead timer (+0xC88) back to 0
     ///   (decay.rs); the party's tracking for a member (0x006BC5C5); `CREATURE_SPAWN_DEAD` 1 made 0 (0x006BC603-0x006BC631);
     ///   and, unless a SimulateDeath effect is held, slot 0x7C (0x006B3690: the host's, from state).
     ///
-    /// Inferred: the flag of `SetMaxHealth`'s write (taken as 1); the rest of 0x0073C930, 0x006B2F70 and 0x0069B830, unread.
+    /// `SetMaxHealth` (0x0065A330) is not a writer that arrives here: its slot's own `SetCurrent` does not notify
+    /// ([`Self::set_health`]). The revive's three calls, 0x0073C930, 0x006B2F70 and 0x0069B830, are in [`Self::revive`].
     pub(crate) fn health_changed(&mut self, o: u32, was_dead: bool, flag: bool) {
         let dead = self.world.creature_dead(o);
         if dead == was_dead {

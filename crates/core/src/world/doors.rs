@@ -98,6 +98,26 @@ pub fn no_patch_radius(personal_space: f32) -> f32 {
 /// `CacheBodyBagAppearanceType` 0x0074CB30).
 pub const BODY_BAG_APPEARANCE: &str = "body_bag_appearance";
 
+/// `CCPlaceable::CacheBodyBagAppearanceType` (0x0074CB30): the first time it is asked (the cache, +0x668, at 0), the appearance row of
+/// the creature the bag holds (the creature by the id at +0x664, `GetCreatureById`; its +0x7B0 appearance row's +0x58) is kept; a
+/// creature already gone from the world is 0, which is kept too (0x0074CB5E to 0x0074CB67). Asked again, it keeps what it has
+/// unless that is 0.
+pub fn cache_body_bag_appearance_type(world: &mut crate::World, bag: u32) {
+    let Some(b) = world.get(bag) else { return };
+    if b.state.get(BODY_BAG_APPEARANCE).copied().unwrap_or(0) != 0 {
+        return;
+    }
+    let appearance = b
+        .state
+        .get("body_bag_of")
+        .and_then(|&id| world.get(id as u32))
+        .filter(|c| c.kind == crate::ObjectType::Creature)
+        .map_or(0, |c| c.appearance);
+    if let Some(b) = world.get_mut(bag) {
+        b.state.insert(BODY_BAG_APPEARANCE, appearance);
+    }
+}
+
 /// The slack `MeleeRingSpot` (0x0074F240) adds to a body bag's circle (`s_useSpotExtraRadius`, 0x00C0CBC4, 5.0 in the image).
 const USE_SPOT_EXTRA_RADIUS: f32 = 5.0;
 

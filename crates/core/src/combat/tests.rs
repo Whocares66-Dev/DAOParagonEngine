@@ -27,6 +27,9 @@ use crate::vm::commands::{
 };
 use std::sync::Arc;
 
+/// Fixture: The health a script's resurrection sets in `appearance_gender_race_gore_and_death_effect`.
+const HEALED: f32 = 25.0;
+
 use super::*;
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
@@ -391,7 +394,18 @@ fn appearance_gender_race_gore_and_death_effect() {
     w.get_mut(c).unwrap().effects[0].invalid = false;
     w.set_dead_for_test(c, true);
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(1)]);
-    call(&mut w, c, SET_MAX_HEALTH, &[O(c), I(25)]);
+    // SetCreatureProperty (0x00669890) notifies the health change; SetMaxHealth's own SetCurrent (0x0079C8D0) does not, so it is not the revive.
+    call(
+        &mut w,
+        c,
+        crate::vm::commands::SET_CREATURE_PROPERTY,
+        &[
+            O(c),
+            I(crate::combat::HEALTH),
+            F(HEALED),
+            I(crate::world::properties::CURRENT),
+        ],
+    );
     assert!(!w.creature_dead(c));
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(0)]);
     assert!(w.get(c).unwrap().effects.is_empty());

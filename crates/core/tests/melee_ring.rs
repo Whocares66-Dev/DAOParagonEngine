@@ -196,3 +196,62 @@ fn melee_ring_place_covered_by_circle_needs_an_edge_in_reach_or_the_point_inside
     assert!(!place_covered_by_circle([0.0, 0.0], 3.0, 2, on(4.5), 0.5));
     assert!(place_covered_by_circle([0.0, 0.0], 3.0, 2, on(4.5), 0.8));
 }
+
+/// Fixture: The apr_base table (`TABLE_APPEARANCE`) and the appearance row given `MeleeRingUpdateAlways` 1 below (an ogre's, a dragon's).
+const APPEARANCES: i32 = 2;
+/// Fixture: always row.
+const ALWAYS_ROW: i32 = 5;
+
+/// apr_base with `MeleeRingUpdateAlways` 1 on [`ALWAYS_ROW`] and nothing else.
+struct Always;
+
+impl paragon_core::Data for Always {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+        (table == APPEARANCES && column == "MeleeRingUpdateAlways" && row == ALWAYS_ROW).then_some(1.0)
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// `RefreshMeleeRing` 0x006AC510 walks every creature's rings and refreshes one that is UpdateAlways (0x006AC583) with no claimant
+/// (`MeleeRing::Clear` 0x007CBDD0 empties only the others): a body standing east of such a target is on its ring before anyone has
+/// claimed it, so the first attacker from the east is turned away from the place under it; a target of another appearance has no ring
+/// yet and gives the attacker that place.
+#[test]
+fn refresh_melee_ring_0x006ac510_refreshes_an_update_always_ring_before_any_claim() {
+    /// Fixture: target health.
+    const TARGET_HEALTH: f32 = 10.0;
+    const EAST_OF_TARGET: [f32; 3] = [1.0, 0.0, 0.0];
+    /// Fixture: attacker at.
+    const ATTACKER_AT: [f32; 3] = [5.0, 0.0, 0.0];
+    /// Fixture: The bearing of the east, in degrees clockwise from +Y, and how far an attacker may stand from it to be "under the body".
+    const EAST: f32 = 90.0;
+    /// Fixture: under the body.
+    const UNDER_THE_BODY: f32 = 9.0;
+    let run = |appearance: i32| {
+        let (mut w, area) = world();
+        let target = creature(&mut w, area, 0, [0.0; 3]);
+        w.get_mut(target).unwrap().appearance = appearance;
+        common::set_health(&mut w, target, TARGET_HEALTH);
+        let body = creature(&mut w, area, 0, EAST_OF_TARGET);
+        common::set_health(&mut w, body, TARGET_HEALTH);
+        w.get_mut(target).unwrap().creature.perceived = vec![body];
+        let attacker = creature(&mut w, area, 0, ATTACKER_AT);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Always);
+        refresh_melee_rings(&mut f, target, &RingWalls::open());
+        melee_ring_spot(&mut f, attacker, target, true, &|_| true).unwrap()
+    };
+    assert!(
+        (bearing(run(0)) - EAST).abs() < UNDER_THE_BODY,
+        "no ring yet: the place under the body"
+    );
+    assert!(
+        (bearing(run(ALWAYS_ROW)) - EAST).abs() > UNDER_THE_BODY,
+        "the body's places are held"
+    );
+}

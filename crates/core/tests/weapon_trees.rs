@@ -504,3 +504,15 @@ fn on_sync_effect_removed_0x006b9330_replays_a_clip_of_the_lent_tree() {
     assert_eq!(lent_tree_replay(None, true, loops), Some(1));
     assert_eq!(lent_tree_replay(Some(2054), false, loops), None);
 }
+
+/// AnimBase::AddTree 0x00A61B10: the name is cut of its `.anb`, `.cub` or `.dlb` (0x00A61B98 on), then `StringList::Contains` 0x004C5B30
+/// (`std::find` with `operator==`, 0x004C53C0) asks for it with case: the same name in another case is added again.
+#[test]
+fn anim_base_add_tree_0x00a61b10_cuts_the_extension_and_compares_with_case() {
+    let mut set = TreeSet::default();
+    set.apply(APPLY, "Stance.dlb", None);
+    set.apply(APPLY, "Stance.ANB", None);
+    assert_eq!(names(&set), ["Stance"]);
+    set.apply(APPLY, "stance", None);
+    assert_eq!(names(&set), ["Stance", "stance"]);
+}

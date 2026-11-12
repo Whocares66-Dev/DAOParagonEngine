@@ -6,12 +6,13 @@
 //!   down). Precision 0: the one normal at the creature. Precision 1: GroundHeight's normals at pos +- facing * PerSpace,
 //!   from the creature's height up, the two (pitch, roll) pairs averaged; a missed ray gives 0 and 0. Clamped to the limits.
 //! - **The slew,** per axis: cur += sign(d) * min(w * k * dt, |d|), w = 180 (1 - t) + 720 t degrees a second, t = min(|d| /
-//!   180, 1); k 0.2 running, 0.8 walking, 1 otherwise.
+//!   180, 1); k 0.2 running, 0.8 walking, 0.1 at rest with a root-motion clip held, 1 otherwise.
 //!
 //! - **When the target is taken:** only while the creature's placement mark is set ([`Tilt`]); after `BuildModel` the tilt snaps.
 //!
-//! INFERRED, not in the engine's reading: the idle rate 0.1 while a root-motion clip plays (`IsRootMotionClipHeld`, 0x006A7AE0)
-//! is not applied (1.0 is).
+//! The rate factor is chosen by the creature's movement mode (+0xB20) at 0x006A7AF7 to 0x006A7B26: mode 2 the float at 0x00C021E4
+//! (0.2), mode 1 the one at 0x00C021E8 (0.8), and mode 0 with a root-motion clip held (`IsRootMotionClipHeld` 0x00695670, the
+//! animation set's +0xC0) the one at 0x00C021EC (0.1); else 1.
 
 use super::quat::{Quat, normalize_or_zero};
 
@@ -71,11 +72,20 @@ pub fn step(current: f32, target: f32, w: f32, rate: f32, dt: f32) -> f32 {
     current + d.signum() * (w * rate * dt).min(d.abs())
 }
 
-/// The slew's rate factor: 0.2 running, 0.8 walking, 1 otherwise (`moving` is a speed over 0.01).
-pub fn rate(moving: bool, running: bool) -> f32 {
-    match (moving, running) {
-        (true, true) => 0.2,
-        (true, false) => 0.8,
+/// The slew's rate factor in movement mode 2, running (`s_bodyTiltRateScaleMode2`, 0x00C021E4: bytes CD CC 4C 3E).
+pub const RATE_RUNNING: f32 = 0.2;
+/// In movement mode 1, walking (`s_bodyTiltRateScaleMode1`, 0x00C021E8: CD CC 4C 3F).
+pub const RATE_WALKING: f32 = 0.8;
+/// At rest while a root-motion clip is held (`s_bodyTiltRateScaleRootMotion`, 0x00C021EC: CD CC CC 3D).
+pub const RATE_ROOT_MOTION: f32 = 0.1;
+
+/// The slew's rate factor (`UpdateBodyTilt` 0x006A7AE0, 0x006A7AF7 to 0x006A7B26): 0.2 running, 0.8 walking, 0.1 at rest with a
+/// root-motion clip held, 1 otherwise (`moving` is a speed over 0.01).
+pub fn rate(moving: bool, running: bool, root_motion_clip_held: bool) -> f32 {
+    match (moving, running, root_motion_clip_held) {
+        (true, true, _) => RATE_RUNNING,
+        (true, false, _) => RATE_WALKING,
+        (false, _, true) => RATE_ROOT_MOTION,
         _ => 1.0,
     }
 }
@@ -247,7 +257,11 @@ mod tests {
         assert_eq!(limits_of(&p, false), ((16.0, 4.0), 0));
         assert_eq!(limits_of(&p, true), ((60.0, 60.0), 1));
         assert_eq!(
-            (rate(true, true), rate(true, false), rate(false, true)),
+            (
+                rate(true, true, false),
+                rate(true, false, false),
+                rate(false, true, false)
+            ),
             (0.2, 0.8, 1.0)
         );
     }

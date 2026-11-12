@@ -482,3 +482,76 @@ mod paired_animation {
         assert!(paragon_core::movement::plain_placed(&mut w, Some(&NoTables), attacker));
     }
 }
+
+/// `WeightTween::Update` 0x008151F0, mode 3: a frame of no more than 1/30 s (the float at 0x00C12420, tested at 0x008152C8 on the
+/// frame's own step) does not search the curve and gives its weight at s = 0; a longer one searches it by false position; past
+/// the last point the weight is that point's (one minus it for the incoming clip) and the tween is done.
+#[test]
+fn weight_tween_update_0x008151f0_curve_search_runs_only_for_a_long_step() {
+    use paragon_core::animation::clip_set::WeightTween;
+    // A blend curve that is the straight line y = x over 0.3 s, four (time, weight) points.
+    /// Fixture: line.
+    const LINE: [(f32, f32); 4] = [(0.0, 0.0), (0.1, 0.1), (0.2, 0.2), (0.3, 0.3)];
+    /// Fixture: short step.
+    const SHORT_STEP: f32 = 1.0 / 60.0;
+    /// Fixture: long step.
+    const LONG_STEP: f32 = 0.15;
+    /// Fixture: past the end.
+    const PAST_THE_END: f32 = 0.4;
+    /// Fixture: last weight.
+    const LAST_WEIGHT: f32 = 0.3;
+    /// Fixture: tolerance.
+    const TOLERANCE: f32 = 1e-5;
+    let mut short = WeightTween::at(0.0);
+    short.set_curve(LINE, false);
+    assert_eq!(short.update(SHORT_STEP), 0.0, "a short step: the Bezier's y at s = 0");
+    let mut long = WeightTween::at(0.0);
+    long.set_curve(LINE, false);
+    assert!(
+        (long.update(LONG_STEP) - LONG_STEP).abs() < TOLERANCE,
+        "a long step: x = 0.15 is s = 0.5, y = 0.15"
+    );
+    let mut incoming = WeightTween::at(0.0);
+    incoming.set_curve(LINE, true);
+    assert!(
+        (incoming.update(PAST_THE_END) - (1.0 - LAST_WEIGHT)).abs() < TOLERANCE,
+        "past the end: one minus the last weight"
+    );
+    assert!(!incoming.is_out());
+}
+
+/// `CCCreature::OnAttachPointEvent` 0x0069E5B0: the event's string is read by `ForScript_StringToFloat` 0x004C09D0 (the CRT's `wcstod`):
+/// a number then junk is the number, a bad string is 0 and attaches nothing. `SyncAlign::SetDwarfOffsetFromTable` 0x007C1600: the
+/// column's value is taken only when the getter finds it, for kind 3, above 1e-6.
+#[test]
+fn on_attach_point_event_0x0069e5b0_reads_its_rate_as_wcstod_does() {
+    use paragon_core::animation::sync_align::{ATTACKER_ATTACH_EVENT, SyncAlign, on_attach_point_event};
+    /// Fixture: table value.
+    const TABLE_VALUE: f32 = 1.4;
+    /// Fixture: the owner's group.
+    const OWNER_GROUP: i32 = 1;
+    /// Fixture: the partner's group.
+    const PARTNER_GROUP: i32 = 2;
+    /// Fixture: where the partner stands, along +x.
+    const PARTNER_AT: [f32; 3] = [1.0, 0.0, 0.0];
+    let (mut w, area) = world();
+    let partner = creature(&mut w, area, PARTNER_GROUP, PARTNER_AT);
+    let good = creature(&mut w, area, OWNER_GROUP, [0.0; 3]);
+    let bad = creature(&mut w, area, OWNER_GROUP, [0.0; 3]);
+    w.sync_bind(good, partner);
+    w.sync_bind(bad, partner);
+    on_attach_point_event(&mut w, good, ATTACKER_ATTACH_EVENT, "2.5e0 metres");
+    assert!(
+        w.sync_align(good).and_then(|s| s.record()).is_some_and(|r| r.attacker),
+        "2.5 is above 0: the record is attached"
+    );
+    on_attach_point_event(&mut w, bad, ATTACKER_ATTACH_EVENT, "fast");
+    assert!(
+        w.sync_align(bad).and_then(|s| s.record()).is_none(),
+        "no digits is 0: nothing attached"
+    );
+    let mut d = SyncAlign::new(good);
+    d.set_dwarf_offset_from_table(true, None::<f32>);
+    d.set_dwarf_offset_from_table(true, Some(TABLE_VALUE));
+    assert_eq!(d.record().map(|r| r.dwarf_offset), Some(TABLE_VALUE));
+}
