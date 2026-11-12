@@ -3158,6 +3158,7 @@ fn update(
         info!("cutscene {}: sound {path} at {:.2} s", playing.name, playing.clock.t);
         sounds.write(CutsceneSound::Play { path, actor });
     }
+    // ActionSpeakLine's CALL to BuildVoiceOverName, 0x007DC329.
     let female = crate::conversation::dialogue::voice_female(&world);
     for (bank, text, speaker) in playing.voice_requests.drain(..) {
         // A line cut's voice: in the conversation's slot, started in the call of its action's first run (0x007CF9E9, or by the speaker's face), and ending the line's

@@ -909,6 +909,7 @@ fn voice_of(voices: &Voices, world: &ScriptWorld, c: &Conversation, l: &Conversa
     if l.no_vo_in_game || l.player {
         return None;
     }
+    // GameModeDialog::ShowLine's CALL to BuildVoiceOverName, 0x0068E89C.
     voices.voice(&c.voice_bank, l.text, voice_female(world))
 }
 
@@ -2804,10 +2805,17 @@ mod tests {
         let area = world
             .0
             .add(paragon_core::ObjectType::Area, "a", "a", world.0.module(), [0.0; 3]);
-        let leader = world.0.add(paragon_core::ObjectType::Creature, "l", "l", area, [0.0; 3]);
+        let leader = world
+            .0
+            .add(paragon_core::ObjectType::Creature, "l", "l", area, [0.0; 3]);
         assert!(!voice_female(&world), "no leader object: _m");
         world.0.party_state.leader = leader;
-        world.0.get_mut(leader).unwrap().state.insert("gender", VOICE_FEMALE_GENDER);
+        world
+            .0
+            .get_mut(leader)
+            .unwrap()
+            .state
+            .insert("gender", VOICE_FEMALE_GENDER);
         assert!(voice_female(&world));
         world.0.get_mut(leader).unwrap().state.insert("gender", 1);
         assert!(!voice_female(&world));
