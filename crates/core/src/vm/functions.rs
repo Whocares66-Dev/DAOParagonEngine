@@ -2184,6 +2184,145 @@ mod tests {
         assert_eq!(f.log, ["33rules_core", "ffffffff"]);
     }
 
+    /// `AIMaster::DeliverNow` (0x0064AD80) as Paragon makes it: `run_event_script` with a script runner, the event to
+    /// `receiver`. What the receiver's scripts printed.
+    fn deliver_now(world: &mut World, scripts: &mut Table, receiver: u32, event: EventData) -> Vec<String> {
+        let mut f = Functions::new(world);
+        f.scripts = Some(scripts);
+        f.run_event_script(receiver, event);
+        f.log
+    }
+
+    /// A script printing its event's integer 0.
+    fn int_printer(name: &str) -> Script {
+        Script::assemble(
+            name,
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Int(0)),
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_INTEGER,
+                    args: 2,
+                },
+                Op::Action {
+                    command: INT_TO_STRING,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        )
+    }
+
+    /// DeliverNow calls ProcessEvent (0x0064A8C0) directly at 0x0064AE06, which finds the receiver by its id (+0x10,
+    /// 0x0064A90C) and runs its handler: the receiver's script has run when the call returns, and only the receiver's.
+    #[test]
+    fn deliver_now_0x0064ad80_runs_the_receivers_script_inside_the_call() {
+        let mut world = World::default();
+        let receiver = world.add(ObjectType::Creature, "r", "r", world.module(), [0.0; 3]);
+        let other = world.add(ObjectType::Creature, "o", "o", world.module(), [0.0; 3]);
+        world.get_mut(receiver).unwrap().script = "r_core".into();
+        world.get_mut(other).unwrap().script = "o_core".into();
+        let mut scripts = table(&["r_core", "o_core"]);
+        let log = deliver_now(&mut world, &mut scripts, receiver, EventData::new(1001));
+        assert_eq!(log, ["1001r_core".to_owned(), "ffffffff".to_owned()]);
+    }
+
+    /// DeliverNow puts nothing on the AI master's queue (no AddEventDeltaTime, only ProcessEvent at 0x0064AE06), so the event
+    /// is delivered even while the world is held, and nothing is left waiting.
+    #[test]
+    fn deliver_now_0x0064ad80_queues_nothing_and_runs_while_the_world_is_held() {
+        let mut world = World::default();
+        let receiver = world.add(ObjectType::Creature, "r", "r", world.module(), [0.0; 3]);
+        world.get_mut(receiver).unwrap().script = "r_core".into();
+        let mut scripts = table(&["r_core"]);
+        world.set_held(true);
+        let log = deliver_now(&mut world, &mut scripts, receiver, EventData::new(1001));
+        assert_eq!(log, ["1001r_core".to_owned(), "ffffffff".to_owned()]);
+        assert_eq!(world.waiting(), 0);
+        assert!(world.pending_events().is_empty());
+    }
+
+    /// An event already queued and due now waits for the queue's drain (`AIMaster::UpdateState` 0x0064AE30); one delivered
+    /// at once runs inside the call, ahead of it, and leaves it on the queue.
+    #[test]
+    fn deliver_now_0x0064ad80_runs_ahead_of_an_event_queued_for_now() {
+        let mut world = World::default();
+        let receiver = world.add(ObjectType::Creature, "r", "r", world.module(), [0.0; 3]);
+        world.get_mut(receiver).unwrap().script = "r_core".into();
+        let mut scripts = table(&["r_core"]);
+        signal(&mut world, receiver, 1002);
+        let log = deliver_now(&mut world, &mut scripts, receiver, EventData::new(1001));
+        assert_eq!(log, ["1001r_core".to_owned(), "ffffffff".to_owned()]);
+        assert_eq!(world.waiting(), 1);
+        let done = dispatch(&mut world, &mut scripts, None);
+        assert_eq!(done.log, ["1002r_core", "ffffffff"]);
+    }
+
+    /// The creator (+0xC, 0x0064ADDF), the type (+0x14, 0x0064ADED) and the data (+0x18, 0x0064ADF4) reach the receiver's
+    /// handler as the caller gave them (ProcessEvent passes them on, 0x0064A945..0x0064A950).
+    #[test]
+    fn deliver_now_0x0064ad80_passes_the_creator_type_and_data_on() {
+        let mut world = World::default();
+        let receiver = world.add(ObjectType::Creature, "r", "r", world.module(), [0.0; 3]);
+        let creator = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+        world.get_mut(receiver).unwrap().script = "r_core".into();
+        let mut scripts = table(&["r_core"]);
+        let mut event = EventData::new(1005);
+        event.creator = creator;
+        let log = deliver_now(&mut world, &mut scripts, receiver, event);
+        assert_eq!(log, ["1005r_core".to_owned(), format!("{creator:x}")]);
+
+        world.get_mut(receiver).unwrap().script = "d_core".into();
+        let mut scripts = Table(
+            [("d_core".to_owned(), Arc::new(int_printer("d_core")))]
+                .into_iter()
+                .collect(),
+        );
+        let mut event = EventData::new(1005);
+        event.ints = vec![42];
+        let log = deliver_now(&mut world, &mut scripts, receiver, event);
+        assert_eq!(log, ["42"]);
+    }
+
+    /// A receiver id that names no object delivers nothing (GetGameObjectById null at 0x0064A915, to 0x0064A9B5, which only
+    /// frees the data): no script runs, and the event is not queued for later either.
+    #[test]
+    fn deliver_now_0x0064ad80_to_no_object_runs_nothing() {
+        let mut world = World::default();
+        let creature = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+        world.get_mut(creature).unwrap().script = "c_core".into();
+        let mut scripts = table(&["c_core"]);
+        let log = deliver_now(&mut world, &mut scripts, 9999, EventData::new(1001));
+        assert!(log.is_empty(), "{log:?}");
+        assert_eq!(world.waiting(), 0);
+    }
+
+    /// An area receiver gets the event through its own script (ProcessEvent's type 4 branch, 0x0064A95C, to
+    /// `CCArea::EventHandler` 0x0067F180), the module through its own (type 3, 0x0064A98A, `CCModule::EventHandler` 0x005FF850),
+    /// inside the call.
+    #[test]
+    fn deliver_now_0x0064ad80_reaches_an_area_and_the_module_through_their_scripts() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let module = world.module();
+        world.get_mut(area).unwrap().script = "a_core".into();
+        world.get_mut(module).unwrap().script = "m_core".into();
+        let mut scripts = table(&["a_core", "m_core"]);
+        let log = deliver_now(&mut world, &mut scripts, area, EventData::new(1001));
+        assert_eq!(log, ["1001a_core".to_owned(), "ffffffff".to_owned()]);
+        let log = deliver_now(&mut world, &mut scripts, module, EventData::new(1001));
+        assert_eq!(log, ["1001m_core".to_owned(), "ffffffff".to_owned()]);
+        assert_eq!(world.waiting(), 0);
+    }
+
     /// Deprecated_ExecuteScript runs the script with OBJECT_SELF invalid for a target that is
     /// not there, and nothing for a script that does not load (actionsys.md).
     #[test]
