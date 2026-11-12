@@ -262,10 +262,10 @@ fn stats_of(world: &World, o: &Object) -> Vec<Stat> {
                     p,
                     o.properties.get(&(p, 4)).copied().unwrap_or(0.0),
                 ),
-                // `CreaturePropertyDepletable::WriteToSave` (0x0079CA80) writes its current (+0x5C, 0x3FAE) always, the default
-                // where nothing set it; the other kinds write none.
+                // `CreaturePropertyDepletable::WriteToSave` (0x0079CA80) writes a depletable's current (+0x5C, 0x3FAE) always, the
+                // default where nothing set it; another kind's is kept as stored.
                 current: if regeneration.is_some() {
-                    Some(paragon_core::property_current(world, o.id, p))
+                    Some(paragon_core::property_current(world, o.id, p)) // SetFloat 0x3FAE of +0x5C at 0x0079CA92
                 } else {
                     o.properties.get(&(p, paragon_core::PROPERTY_VALUE_CURRENT)).copied()
                 },
