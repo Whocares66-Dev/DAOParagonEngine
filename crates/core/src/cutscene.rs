@@ -190,10 +190,17 @@ pub fn seek_substeps(prev: f32, time: f32) -> Vec<f32> {
     out
 }
 
+/// The follower pose's end `Actor::CollectStepTimes` (0x007D8B00, 0x007D8CED..0x007D8D0B) adds as a step time: its start (+0x4D8,
+/// the actor's transition delay, 0x007E02F7) plus its length (+0x4D0, the pose clip's), for an actor that has a pose (+0x450) and
+/// a length above 0.
+pub fn follower_pose_end(has_pose: bool, length: f32, start: f32) -> Option<f32> {
+    (has_pose && 0.0 < length).then_some(start + length)
+}
+
 /// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0 over `Actor::CollectStepTimes` 0x007D8B00):
 /// each action's start and stop that lies in (`before`, `t`], once each in the order met, then the `extra` times (an actor's
 /// follower pose's end, `+0x4D8 + +0x4D0` (the pose's start, read from the file by the constructor 0x007DFC60, and its clip's length, which
-/// `UpdateFollowerAniHack` 0x007D6140 sets) while it has a pose (+0x450) and a positive length: 0x007D8CED), the whole sorted
+/// `UpdateFollowerAniHack` 0x007D6140 sets) while it has a pose (+0x450) and a positive length: 0x007D8CED; [`follower_pose_end`]), the whole sorted
 /// ascending, and `t` itself added when there is none or the last is more than 1e-4 below it. `intervals` are the actions'
 /// (start, stop). `substeps` are the 1/30 s times a seeking step's head-tracking actions add ([`seek_substeps`]), kept as they come, not
 /// limited to the window or sorted before the sort here (0x007D8DF0..0x007D8E8A push them without the window's test).

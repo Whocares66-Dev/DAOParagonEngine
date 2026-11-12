@@ -606,9 +606,10 @@ fn snap_to_walkmesh(place: Vec3, trace: impl Fn([f32; 3], f32) -> Option<f32>) -
 
 /// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0, `paragon_core::cutscene::step_times`):
 /// every action's start and stop in (before, t], ascending, once each, and t where none is within 1e-4 below it. The cut's first
-/// step has no time before it. The follower poses' ends the exe adds (start + length of the pose clip, 0x007D8CED) are not here:
-/// DAOLib's `CutsceneActor` reads a pose's id only, not its start (+0x4D8, 0x007DFC60), which its reader is to give.
-fn step_times(cut: &Cutscene, seeking: bool, before: f32, t: f32) -> Vec<f32> {
+/// step has no time before it. Each follower pose's end is among them (`Actor::CollectStepTimes` 0x007D8B00 adds +0x4D8 + +0x4D0
+/// at 0x007D8D0B, once per action the actor has, so only an actor with one): the actor's transition delay plus its pose clip's
+/// length, `acted` being the actors as played, in the cut's order.
+fn step_times(cut: &Cutscene, acted: &[Acted], seeking: bool, before: f32, t: f32) -> Vec<f32> {
     let intervals = cut.actors.iter().flat_map(|a| &a.actions).map(|x| (x.start, x.stop));
     // In the seek's state (5) each action that wants substeps adds the 1/30 s grid (0x007D8D8D); only a head tracking does
     // (`ActionHeadtracking::WantsSubsteps` 0x007CD310, the player's bytes +0x118 and +0x11E being its constructor's 0).
@@ -624,7 +625,12 @@ fn step_times(cut: &Cutscene, seeking: bool, before: f32, t: f32) -> Vec<f32> {
     } else {
         Vec::new()
     };
-    rules::step_times(intervals, [], &substeps, before, t)
+    let pose_ends = cut.actors.iter().zip(acted).filter_map(|(actor, acted)| {
+        let length = acted.pose.map_or(0.0, |pose| pose.length);
+        let end = rules::follower_pose_end(actor.pose.is_some(), length, actor.transition_delay);
+        end.filter(|_| !actor.actions.is_empty())
+    });
+    rules::step_times(intervals, pose_ends, &substeps, before, t)
 }
 
 /// The core's quaternion from Bevy's, and back (both x, y, z, w in the game's space).
@@ -1290,7 +1296,7 @@ impl Playing {
     /// (`before`, t]: a line whose start the steps passed over, as a seek (`seek_marker`) does, never sounds.
     fn start_actions(&mut self, before: f32) {
         let t = self.clock.t;
-        let times = step_times(&self.cut, false, before, t);
+        let times = step_times(&self.cut, &self.actors, false, before, t);
         let line = self.line.is_some();
         for (a, actor) in self.cut.actors.iter().enumerate() {
             for (n, x) in actor.actions.iter().enumerate() {
@@ -1473,7 +1479,7 @@ impl Playing {
     fn step_to(&mut self, t: f32, play_all: bool) {
         let before = std::mem::replace(&mut self.stepped, t);
         // The step's own time is among them (0x007DA0F0's final rule).
-        let times = step_times(&self.cut, !play_all, before, t);
+        let times = step_times(&self.cut, &self.actors, !play_all, before, t);
         let heights: Vec<f32> = self.actors.iter().map(|a| a.height.unwrap_or(DEFAULT_HEIGHT)).collect();
         let ctx = Ctx {
             name: &self.name,
@@ -4040,6 +4046,49 @@ mod tests {
         }
     }
 
+    /// Fixture: a follower pose's start, the actor's transition delay.
+    const POSE_START: f32 = 1.5;
+    /// Fixture: the length of the actor's pose clip.
+    const POSE_LENGTH: f32 = 2.0;
+
+    /// `Actor::CollectStepTimes` (0x007D8B00, 0x007D8D0B): a follower pose's end, its start plus its length, is a step time; an
+    /// actor whose delay is 0 gives its length alone.
+    #[test]
+    fn collect_step_times_0x007d8b00_adds_the_follower_pose_end() {
+        let acted = [Acted {
+            pose: Some(Clip {
+                node: AnimationNodeIndex::default(),
+                length: POSE_LENGTH,
+                overlay: false,
+            }),
+            ..Default::default()
+        }];
+        let actor = |transition_delay: f32| CutsceneActor {
+            pose: Some(1),
+            transition_delay,
+            actions: vec![CutsceneAction {
+                start: 0.0,
+                stop: 0.5,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let cut = |delay: f32| Cutscene {
+            run_time: 10.0,
+            actors: vec![actor(delay)],
+            ..Default::default()
+        };
+        let end = POSE_START + POSE_LENGTH;
+        assert_eq!(
+            step_times(&cut(POSE_START), &acted, false, f32::NEG_INFINITY, 4.0),
+            [0.0, 0.5, end, 4.0]
+        );
+        assert_eq!(
+            step_times(&cut(0.0), &acted, false, f32::NEG_INFINITY, 4.0),
+            [0.0, 0.5, POSE_LENGTH, 4.0]
+        );
+    }
+
     /// `CutscenePlayer::Update` (0x007E3D30, state 0 at 0x007E3DDF, `MoveCrustActorsToEnd` 0x007D80A0): an actor that is a
     /// crust of another (field 5640 read, not -1) is bound after the others, whatever its place in the file.
     #[test]
@@ -4743,8 +4792,11 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert_eq!(step_times(&cut, false, f32::NEG_INFINITY, 3.0), [0.0, 1.0, 2.0, 3.0]);
-        assert_eq!(step_times(&cut, false, 1.0, 5.0), [2.0, 5.0]);
+        assert_eq!(
+            step_times(&cut, &[], false, f32::NEG_INFINITY, 3.0),
+            [0.0, 1.0, 2.0, 3.0]
+        );
+        assert_eq!(step_times(&cut, &[], false, 1.0, 5.0), [2.0, 5.0]);
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         // At 0.5 only the track is live; at 1.5 both, the jump (category 10) last; at 3.0 the track has stopped.
         playing.run_to(0.5);

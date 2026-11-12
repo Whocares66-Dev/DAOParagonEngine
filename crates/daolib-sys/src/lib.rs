@@ -242,6 +242,7 @@ pub mod ffi {
         pub pose_humanoid: u8,
         pub ambient_anim: i32,
         pub crust_parent: i32,
+        pub transition_delay: f32,
     }
 
     #[repr(C)]
@@ -4176,6 +4177,9 @@ pub struct CutsceneActor {
     /// reads it into +0x508 at 0x007E03C3, -1 for an actor without it); `CutscenePlayer::MoveCrustActorsToEnd` (0x007D80A0)
     /// binds such actors after the others.
     pub crust_parent: Option<i32>,
+    /// CutsceneActorTransitionDelay (5218, 0 where unwritten): the follower pose's start (`EC::Cutscene::Actor::Actor` stores it
+    /// at +0x4D8, 0x007E02F7).
+    pub transition_delay: f32,
     pub actions: Vec<CutsceneAction>,
 }
 
@@ -4413,6 +4417,7 @@ impl Cutscene {
                     pose_humanoid: f.pose_humanoid != 0,
                     ambient_anim: f.ambient_anim,
                     crust_parent: (f.crust_parent != -1).then_some(f.crust_parent),
+                    transition_delay: f.transition_delay,
                     actions,
                 })
             })

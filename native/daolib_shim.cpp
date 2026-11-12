@@ -5177,6 +5177,7 @@ extern "C"
         out->pose_humanoid = a.poseHumanoid;
         out->ambient_anim = a.ambientAnim;
         out->crust_parent = a.crustParent;
+        out->transition_delay = a.transitionDelay;
         return 1;
     }
 
