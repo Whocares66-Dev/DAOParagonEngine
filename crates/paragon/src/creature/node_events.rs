@@ -294,7 +294,7 @@ fn decapitates(
             .get_mut(object)
             .filter(|o| o.kind == paragon_core::ObjectType::Creature)
         {
-            o.creature.decapitated = true;
+            o.creature.decapitated = true; // 0x006AAC26: the appearance's byte +0x5D set to 1
             headless.push(event.entity);
         }
     }
