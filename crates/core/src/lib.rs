@@ -163,7 +163,9 @@ pub use effects::animation::{
     end_execute_effect, execute_effect_subaction, executing_effect, pending_effect, pose_end_row, shows_an_effect,
     top_effect,
 };
-pub use effects::animation::{animation_priority, top_animation_effect, update_execute_effect};
+pub use effects::animation::{
+    animation_priority, top_animation_effect, try_start_effect_animation, update_execute_effect,
+};
 pub use effects::death::has_simulate_death;
 pub use effects::death::{
     DeathPlay, SPAWN_DEAD, TYPE_SIMULATE_DEATH, death_placement, death_shown, death_step, finish_death, killer_rows,

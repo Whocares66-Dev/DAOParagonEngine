@@ -33,6 +33,29 @@ pub fn animation_priority(e: &EffectData) -> i32 {
     e.priority
 }
 
+/// `EffectsHolder::TryStartEffectAnimation` (0x0079F180), the gate of the sync animation the apply starts for an effect after the
+/// holder's slot 0x1C (CALL at 0x007A129E, this at 0x007A12A2): false for a holder that is no object of the world (slot 0x4 answering
+/// 0, 0x0079F193), for a holder whose top effect's animation priority is strictly above the new effect's (the signed compare at
+/// 0x0079F1B6), and for an effect that is not sync (`CGameEffect::IsSync` 0x00A653D0, [`crate::sync::is_sync`]); else the holder's slot 0x68,
+/// `CCObject::IsNotDeathblowing` (0x006953C0, tail jump at 0x0079F1D0): its current command's type is not the deathblow's
+/// ([`crate::commands::DEATHBLOW`]). The caller then calls the holder's slot 0x70 (`OnSyncEffectApplied` 0x006B9170, the host's
+/// start of the clip) when this is true.
+pub fn try_start_effect_animation(
+    world: &World,
+    data: &dyn crate::world::game::Data,
+    holder: u32,
+    e: &EffectData,
+) -> bool {
+    let Some(o) = world.get(holder) else { return false };
+    if top_animation_effect(o).is_some_and(|top| animation_priority(e) < animation_priority(top)) {
+        return false;
+    }
+    if !crate::sync::is_sync(data, e) {
+        return false;
+    }
+    o.current.as_ref().is_none_or(|c| c.kind != crate::commands::DEATHBLOW)
+}
+
 /// The creature's top effect as its `EffectList` keeps it (at creature +0x158, 0x004621C0): the effect of the highest
 /// animation priority above 0, the latest of equals (`EffectList::FindTopAnimationEffect` 0x00A64640 scans from the back and
 /// keeps the first it met; a new effect takes the top at a priority no lower). Every effect `EffectsManager::AddEffect` (0x007A1920) is given is on the list (`EffectList::AddEffect` 0x00A64900, called
@@ -513,6 +536,58 @@ mod tests {
             duration_type: DURATION_TEMPORARY,
             ..EffectData::default()
         }
+    }
+
+    /// `EffectsHolder::TryStartEffectAnimation` (0x0079F180): a sync effect starts unless the holder's top effect outranks it or the
+    /// holder is deathblowing (`IsNotDeathblowing` 0x006953C0); an effect that is not sync never starts.
+    #[test]
+    fn try_start_effect_animation_gates_a_sync_effects_start() {
+        /// Fixture: the ability of the sync effects.
+        const ABILITY: i32 = 90036;
+        /// Fixture: the new effect's priority, and the one above it.
+        const PRIORITY: i32 = 2;
+        struct Sync;
+        impl crate::world::game::Data for Sync {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, row: i32, _: &str) -> Option<f32> {
+                (row == ABILITY).then_some(1.0)
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let sync = |id: i32, priority: i32| EffectData {
+            ability: ABILITY,
+            priority,
+            ..effect(id, 1014, LOOP_ROW)
+        };
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let holder = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let new = sync(1, PRIORITY);
+        assert!(try_start_effect_animation(&world, &Sync, holder, &new));
+        // Not sync: no ability.
+        let plain = EffectData {
+            ability: 0,
+            ..new.clone()
+        };
+        assert!(!try_start_effect_animation(&world, &Sync, holder, &plain));
+        // A holder that is not in the world has no owner.
+        assert!(!try_start_effect_animation(&world, &Sync, u32::MAX - 1, &new));
+        // A top effect of the same priority does not refuse (strictly above), a higher one does.
+        world.get_mut(holder).unwrap().effects.push(sync(2, PRIORITY));
+        assert!(try_start_effect_animation(&world, &Sync, holder, &new));
+        world.get_mut(holder).unwrap().effects.push(sync(3, PRIORITY + 1));
+        assert!(!try_start_effect_animation(&world, &Sync, holder, &new));
+        // The deathblow as the current command refuses.
+        world.get_mut(holder).unwrap().effects.clear();
+        world.get_mut(holder).unwrap().current = Some(CommandData {
+            kind: crate::commands::DEATHBLOW,
+            ..CommandData::default()
+        });
+        assert!(!try_start_effect_animation(&world, &Sync, holder, &new));
     }
 
     /// A save keeps a 32's sub-action 51 made of the effect it shows (type, ability, creator), and none for a creature with

@@ -218,7 +218,7 @@ pub fn apply_requested_effects(f: &mut Functions<'_>) {
 /// them. An area of effect made already is only attached ([`Functions::apply_area_of_effect`]).
 ///
 /// Left: the holder's slot 0x6C (the exe calls the handler only where it answers true; the class overrides are the host's) and
-/// `TryStartEffectAnimation` 0x0079F180's sync animation start (the host's, from the list).
+/// the sync animation start after `TryStartEffectAnimation` 0x0079F180 (its gate is [`super::animation::try_start_effect_animation`]; the start itself, holder slot 0x70 `OnSyncEffectApplied` 0x006B9170, is the host's, from the list).
 pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, events: bool) {
     let Some(mut e) = f
         .world
