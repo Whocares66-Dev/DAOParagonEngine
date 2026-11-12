@@ -39,6 +39,8 @@ use crate::world::{Object, ObjectType, World};
 /// script.ldf's `PROPERTY_VALUE_*`.
 pub(crate) const TOTAL: i32 = 1;
 pub(crate) const BASE: i32 = 2;
+/// script.ldf's `PROPERTY_VALUE_CURRENT`: a depletable's current (+0x5C, which
+/// `CreaturePropertyDepletable::WriteToSave` 0x0079CA80 writes as 0x3FAE).
 pub const CURRENT: i32 = 3;
 pub(crate) const MODIFIER: i32 = 4;
 /// A depletable's own regeneration properties, out of combat and in it, which a save restores (SavegameStatRegen 16304,
