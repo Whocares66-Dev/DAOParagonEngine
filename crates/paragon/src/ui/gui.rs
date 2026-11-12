@@ -5176,7 +5176,7 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
         || crate::ui::store::message(message, tree, world, install, cache, talks)
         || crate::ui::party::message(message, tree, world)
         || crate::ui::party::fade_message(message, tree)
-        || crate::ui::credits::message(message, tree, install, talks)
+        || crate::ui::credits::message(message, tree, install, talks) // the text message built and sent, 0x004D20C0
         || crate::ui::chanters::message(message, tree, world, install, cache, talks)
         || crate::ui::tactics::message(message, tree, world, install, cache, talks)
         || crate::ui::crafting::message(message, tree, world, install, cache, talks)
