@@ -2014,17 +2014,17 @@ impl World {
         // The loading mode takes none until its load is finished (`Self::mode_request_waits`): a stack mode's request waits on the
         // controller's stack, a base mode's in the base slot, and the host's forced base request is the load's end, the take
         // (the take, `Self::take_mode_request`) with it.
-        if self.interface.game_mode == GameMode::Loading && self.mode_request_waits(mode) {
-            // `TakeRequest` slot 11, 12 calls: 0x00640C9C, 0x00640CAA
+        let waits = self.interface.game_mode == GameMode::Loading && self.mode_request_waits(mode); // slot 11, 12 calls 0x00640C9C, 0x00640CAA
+        if waits {
             if !mode.is_base() {
-                self.request(mode, force);
+                self.request(mode, force); // `InsertRequest`, CALL 0x006415B6
             } else {
                 self.interface.base_mode = mode;
                 if force {
                     // The load over (the state's active byte cleared, so `IsFinished` 0x006C51E0 answers true): the controller's take,
                     // the stack first, so a conversation or a cut asked during the load follows it directly, else the base slot.
                     self.interface.loading.active = false;
-                    self.take_mode_request();
+                    self.take_mode_request(); // `TakeRequest`, CALL 0x00641D89 of `SwitchMode`
                 }
             }
             return;

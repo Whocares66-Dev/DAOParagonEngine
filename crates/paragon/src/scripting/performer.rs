@@ -233,17 +233,19 @@ pub(super) fn sheathing(
     });
     // 0x007A273A: flag 0 of its data and the combat state 1 end it at once.
     if paragon_core::performing::stance_skipped(command.flags.first().copied().unwrap_or(false), combat_state) {
-        world.complete(object, SUCCESSFUL);
+        // `IsInCombat`, CALL 0x007A2733
+        world.complete(object, SUCCESSFUL); // RET 0x007A298A
         return;
     }
     let drawn = paragon_core::performing::sheathing_drawn(command, was);
     // Done at once with the weapons as asked, or while the other half's overlay (108 for a draw, 109 for a sheathe) has weight.
     let overlay = performer.upper.and(performer.drawing.map(|d| d.1));
     if paragon_core::performing::stance_already(drawn, was, overlay) {
-        world.complete(object, SUCCESSFUL);
+        world.complete(object, SUCCESSFUL); // RET 0x007A298A
         return;
     }
     match play_stance(world, performer, player, transitions, object, drawn, combat_state, now) {
+        // `AddSubAction`, CALL 0x007A2883
         Some(seconds) => performer.until = Some(now + seconds),
         None => world.complete(object, SUCCESSFUL),
     }

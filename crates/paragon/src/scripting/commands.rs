@@ -80,7 +80,7 @@ pub(super) fn stance(
         // with weapon models, which only humanoids carry.
         let humanoid = o.state.get("humanoid").copied().unwrap_or(0) != 0 || weapons.is_some();
         // The mover's state (+0xB20) is not 0 (`Walker::sound_state`), the flag both functions test (0x006ABC4E, 0x006ABB30).
-        let mover_moving = walker.sound_state() != 0;
+        let mover_moving = walker.sound_state() != 0; // `CMP [ESI+0xB20]` at 0x006ABC4E
         let moving = performer.moving;
         let idle = o.current.is_none() && !moving && performer.until.is_none() && performer.attack.is_none();
         let edge = fighting != performer.combat_seen;
@@ -98,11 +98,11 @@ pub(super) fn stance(
             // `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight, as the playing animation or the overlay under way.
             let playing = performer.current_row(transitions.main());
             let drawing = performer.drawing;
-            let active = |row: i32| is_animation_active(playing, drawing, row, now);
+            let active = |row: i32| is_animation_active(playing, drawing, row, now); // CALL 0x006ABC5B, 0x006ABC6C
             let change = if fighting {
-                carry_out::enter_combat(seen, active)
+                carry_out::enter_combat(seen, active) // CALL 0x006AE0B9
             } else {
-                carry_out::leave_combat(seen, active)
+                carry_out::leave_combat(seen, active) // CALL 0x006AE0C0
             };
             match change.draw {
                 carry_out::Draw::Animation(row) => {
@@ -115,11 +115,12 @@ pub(super) fn stance(
                     } else {
                         carry_out::exit_command()
                     };
-                    paragon_core::queue_new_command(&mut f, object.0, command, -1, true);
+                    paragon_core::queue_new_command(&mut f, object.0, command, -1, true); // CALL 0x006ABBC9, 0x006ABD8C
                 }
                 carry_out::Draw::Overlay(row) => {
                     // `PlayOverlayAnimation(row, 0, 3.0)` alone (0x006ABB30's call, 0x006ABC85's): the trees are `change.trees`.
                     play_overlay_animation(
+                        // CALL 0x006ABC89
                         &world.0,
                         &mut performer,
                         &mut player,

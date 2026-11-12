@@ -963,7 +963,7 @@ impl Functions<'_> {
                 let kind = self.data.map(|d| d.m2da_int(1, "AbilityType", ability, ""));
                 let removable = ability > 0 && !matches!(kind, Some(None) | Some(Some(4)));
                 if self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && removable {
-                    remove_ability(self, o, ability);
+                    remove_ability(self, o, ability); // CALL 0x0071EF00 at 0x00669BA2
                 }
             }
             // GetItemInEquipSlot 0x00669C70: handler (DAOLib dev/script_commands)

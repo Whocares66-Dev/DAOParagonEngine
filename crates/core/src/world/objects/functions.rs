@@ -455,7 +455,7 @@ impl Functions<'_> {
                 let tag = m.pop_string()?; // 0x00672D3A, only for more than 1 argument (vm/functions.rs gives the empty default)
                 let ids: Vec<u32> = if tag.is_empty() {
                     // No tag: the area's own list, +0x690 (0x00672D8A: `objectVector = area + 0x690`), in its x order.
-                    crate::world::creature::area_by_x(self.world, area)
+                    crate::world::creature::area_by_x(self.world, area) // the list `FindObjectIndexByX` keeps, CALL 0x006824AB
                 } else if tag.encode_utf16().count() > crate::world::TAG_INDEX_UNITS {
                     // `GetObjectsInAreaByTag` (0x00601860, called at 0x00672DAA) compares each index entry, which the index
                     // holds cut to its first 64 units, with the whole tag (`std::operator==`, the call at 0x00601954, the
@@ -466,7 +466,7 @@ impl Functions<'_> {
                     // 0x006018CE, the walk 0x006018E0..0x00601A38), the objects whose area is the one asked (the slot 0xA0 answer
                     // against the area at 0x006019E0).
                     self.world
-                        .tagged(&tag)
+                        .tagged(&tag) // `FindTagIndex`, CALL 0x006018CE
                         .into_iter()
                         .filter(|&id| self.world.get(id).is_some_and(|o| o.area == area))
                         .collect()

@@ -401,8 +401,8 @@ impl Functions<'_> {
                 _ => &[],
             };
             let data = self.data;
-            let vector_of =
-                |a: i32| crate::combat::abilities::list_of(data.and_then(|d| d.m2da_int(1, "AbilityType", a, "")));
+            let kind_of = |a: i32| data.and_then(|d| d.m2da_int(1, "AbilityType", a, ""));
+            let vector_of = |a: i32| crate::combat::abilities::list_of(kind_of(a)); // `GetAbilityVector`, CALL 0x0071F190
             if self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
                 for &vector in vectors {
                     let held: Vec<i32> = self
@@ -1221,8 +1221,10 @@ impl Functions<'_> {
             // 0x0066D97B, `SETG` at 0x0066D97E, answered at 0x0066D9C8..0x0066D9D2), else the online features' list (+0x6D1C, 0x1D0 an
             // entry: 0x0066D99B..0x0066D9C0). That list is filled over the network by the store's offers; Paragon makes no such
             // connection, so it lists none and only the add-ins count.
-            // StackPushInteger, 0x0066D9DF; the add-in manager's list asked at 0x0066D955
-            IS_PRC_AVAILABLE => m.push(Value::Int((self.data.is_some_and(|d| d.addin_count() > 0)).into())),
+            IS_PRC_AVAILABLE => {
+                let listed = self.data.is_some_and(|d| d.addin_count() > 0); // the manager's list, CALL 0x0066D955
+                m.push(Value::Int(listed.into())); // StackPushInteger, CALL 0x0066D9DF
+            }
             _ => unreachable!("arity() lists only these"),
         }
         Ok(())
