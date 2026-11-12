@@ -319,6 +319,67 @@ pub fn move_flags(move_direction: [f32; 2], desired_facing: [f32; 2], facing: [f
     flags
 }
 
+/// The angle, degrees, a desired facing must be off the facing for a standing turn to begin (`SetDesiredFacing` 0x00A638B0's
+/// compare at 0x00A6395B with the double at 0x00B596E0, 0.9999989867210388: the float 0.999999 widened).
+pub const TURN_ANGLE: f32 = 0.999_999;
+
+/// What `MovementController::SetDesiredFacing` (0x00A638B0) did with a direction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DesiredFacing {
+    /// The direction was too short (squared length 1e-6 or less, 0x00A638EA): the desired facing cleared to zero (0x00A63999),
+    /// the state left.
+    Cleared,
+    /// The desired facing set (+0x90) and the facing already along it, to within [`TURN_ANGLE`] (0x00A63969): the state left.
+    Faced([f32; 3]),
+    /// The desired facing set and the controller idle and free (0x00A6396B..0x00A63987): `SetState(4)`, a standing turn.
+    Turn([f32; 3]),
+    /// The desired facing set, the state left: the controller not idle (0x00A63972), or drawn with a root-motion clip held
+    /// (0x00A63987).
+    Held([f32; 3]),
+}
+
+impl DesiredFacing {
+    /// The desired facing the controller keeps (+0x90): zero where cleared.
+    pub fn desired(self) -> [f32; 3] {
+        match self {
+            DesiredFacing::Cleared => [0.0; 3],
+            DesiredFacing::Faced(d) | DesiredFacing::Turn(d) | DesiredFacing::Held(d) => d,
+        }
+    }
+}
+
+/// `MovementController::SetDesiredFacing` (0x00A638B0): `direction`'s squared length (3-D, 0x00A638BF..0x00A638DF) at or
+/// under 1e-6 clears the desired facing; else it is `direction` on the ground normalised (`Vector3::Normalized` 0x00451A30 of
+/// (x, y, 0), 0x00A6390D). With the controller's `facing` (+0xA0) longer than that (or NaN: the `JNP` at 0x00A63952 takes
+/// only less or equal) and `Vector3::AngleBetween` (0x004D4C90) the two at or under [`TURN_ANGLE`], nothing more. Else the
+/// controller in state 0 (+0xF0) is set to state 4 (`SetState` 0x00A63800) unless its byte +0x74 (`drawn`, what
+/// `CCCreature::SetVisible` stores) is set and its animation set's +0xC0 holds a root-motion clip (`root_clip_held`,
+/// `CCObject::IsRootMotionClipHeld` 0x00695670's test).
+pub fn set_desired_facing(
+    direction: [f32; 3],
+    facing: [f32; 3],
+    idle: bool,
+    drawn: bool,
+    root_clip_held: bool,
+) -> DesiredFacing {
+    let [x, y, _] = direction;
+    if crate::angle::squared_length(direction) <= crate::angle::NO_DIRECTION_SQUARED {
+        return DesiredFacing::Cleared; // JNZ at 0x00A638EA
+    }
+    let desired = crate::angle::normalized([x, y, 0.0]); // CALL 0x00451A30
+    let [fx, fy, fz] = facing;
+    // Summed y, x, then z (0x00A63922..0x00A6393D).
+    let facing_short = (fy * fy + fx * fx) + fz * fz <= crate::angle::NO_DIRECTION_SQUARED;
+    if !facing_short && crate::angle::angle_between(desired, facing) <= TURN_ANGLE {
+        return DesiredFacing::Faced(desired); // JNZ at 0x00A63969
+    }
+    if idle && (!drawn || !root_clip_held) {
+        DesiredFacing::Turn(desired) // CALL 0x00A6398D, SetState(4)
+    } else {
+        DesiredFacing::Held(desired)
+    }
+}
+
 /// `MovementController::CornerFactor` (0x00A63450, from `FollowPath` 0x00A64350; the name misleads: it reads the ground's
 /// slope): the share of a step a run out of combat takes, `d = -dot(ground normal, facing) * 0.65` (0.65, double 0x00B596D8),
 /// none cut where `d` is not above 0 (level ground, or downhill), else `max(0, 1 - d)`. The normal is the creature's cached
@@ -672,6 +733,147 @@ mod tests {
     fn norm(v: [f32; 3]) -> [f32; 3] {
         let l = v.iter().map(|x| x * x).sum::<f32>().sqrt();
         v.map(|x| x / l)
+    }
+
+    /// A unit vector on the ground `degrees` counterclockwise from +y.
+    fn from_north(degrees: f32) -> [f32; 3] {
+        let (s, c) = degrees.to_radians().sin_cos();
+        [-s, c, 0.0]
+    }
+
+    const NORTH: [f32; 3] = [0.0, 1.0, 0.0];
+    const EAST: [f32; 3] = [1.0, 0.0, 0.0];
+
+    /// `SetDesiredFacing` (0x00A638B0): a direction of 3-D squared length 1e-6 or less clears the desired facing to zero
+    /// (0x00A63999) and sets no state, even for an idle controller facing elsewhere.
+    #[test]
+    fn set_desired_facing_clears_for_a_short_direction() {
+        let short = [0.0005, 0.0005, 0.0005]; // squared 7.5e-7
+        let r = set_desired_facing(short, NORTH, true, false, false);
+        assert_eq!(r, DesiredFacing::Cleared);
+        assert_eq!(r.desired(), [0.0; 3]);
+        assert_eq!(
+            set_desired_facing([0.0; 3], EAST, true, false, false),
+            DesiredFacing::Cleared
+        );
+    }
+
+    /// The length test is in 3-D, the desired facing on the ground: (3, 4, 12) is (0.6, 0.8, 0); a direction straight up long
+    /// enough to pass the test is `Normalized`'s fallback (1, 0, 0) (0x00451A30 of (0, 0, 0)).
+    #[test]
+    fn set_desired_facing_drops_z_and_a_vertical_direction_is_east() {
+        let d = set_desired_facing([3.0, 4.0, 12.0], NORTH, true, false, false).desired();
+        assert!(
+            (d[0] - 0.6).abs() < 1e-6 && (d[1] - 0.8).abs() < 1e-6 && d[2] == 0.0,
+            "{d:?}"
+        );
+        let up = [0.0, 0.0, 0.002]; // squared 4e-6, over 1e-6
+        assert_eq!(
+            set_desired_facing(up, NORTH, true, false, false),
+            DesiredFacing::Turn(EAST)
+        );
+        // A vertical direction asked of a creature already facing east turns nothing.
+        assert_eq!(
+            set_desired_facing(up, EAST, true, false, false),
+            DesiredFacing::Faced(EAST)
+        );
+    }
+
+    /// A facing within [`TURN_ANGLE`] of the desired one keeps the state (0x00A63969), idle and free as the controller is; the
+    /// desired facing is still stored.
+    #[test]
+    fn set_desired_facing_within_the_turn_angle_sets_no_state() {
+        let r = set_desired_facing(from_north(0.5), NORTH, true, false, false);
+        assert!(matches!(r, DesiredFacing::Faced(_)), "{r:?}");
+        let d = r.desired();
+        assert!((d[0] - from_north(0.5)[0]).abs() < 1e-6 && (d[1] - from_north(0.5)[1]).abs() < 1e-6);
+        assert!(matches!(
+            set_desired_facing(NORTH, NORTH, true, false, false),
+            DesiredFacing::Faced(_)
+        ));
+    }
+
+    /// The angle compare (0x00A6395B, `JNZ` on less or equal): an angle at or under [`TURN_ANGLE`] faces, one over it turns.
+    /// The two cases straddle it on either side, as `angle_between` gives them.
+    #[test]
+    fn set_desired_facing_turns_only_over_the_turn_angle() {
+        let under = from_north(TURN_ANGLE - 0.01);
+        let over = from_north(TURN_ANGLE + 0.01);
+        assert!(crate::angle::angle_between(under, NORTH) <= TURN_ANGLE);
+        assert!(crate::angle::angle_between(over, NORTH) > TURN_ANGLE);
+        assert!(matches!(
+            set_desired_facing(under, NORTH, true, false, false),
+            DesiredFacing::Faced(_)
+        ));
+        assert!(matches!(
+            set_desired_facing(over, NORTH, true, false, false),
+            DesiredFacing::Turn(_)
+        ));
+    }
+
+    /// A facing of squared length 1e-6 or less, or NaN, skips the angle test (`JNP` at 0x00A63952 jumps to the state test only
+    /// on less or equal; a NaN compare falls through to `AngleBetween`, whose NaN is not at or under the threshold): the state
+    /// test alone decides.
+    #[test]
+    fn set_desired_facing_with_no_facing_goes_to_the_state_test() {
+        assert_eq!(
+            set_desired_facing(EAST, [0.0; 3], true, false, false),
+            DesiredFacing::Turn(EAST)
+        );
+        assert_eq!(
+            set_desired_facing(EAST, [0.0; 3], false, false, false),
+            DesiredFacing::Held(EAST)
+        );
+        assert_eq!(
+            set_desired_facing(EAST, [f32::NAN; 3], true, false, false),
+            DesiredFacing::Turn(EAST)
+        );
+    }
+
+    /// Idle and not drawn (+0x74 clear, 0x00A63978): state 4, whether a root-motion clip is held or not.
+    #[test]
+    fn set_desired_facing_idle_and_not_drawn_turns() {
+        assert_eq!(
+            set_desired_facing(EAST, NORTH, true, false, false),
+            DesiredFacing::Turn(EAST)
+        );
+        assert_eq!(
+            set_desired_facing(EAST, NORTH, true, false, true),
+            DesiredFacing::Turn(EAST)
+        );
+    }
+
+    /// Idle, drawn and no root-motion clip held (the animation set's +0xC0 zero, 0x00A63980): state 4.
+    #[test]
+    fn set_desired_facing_idle_drawn_with_no_clip_turns() {
+        assert_eq!(
+            set_desired_facing(EAST, NORTH, true, true, false),
+            DesiredFacing::Turn(EAST)
+        );
+    }
+
+    /// Idle, drawn and a root-motion clip held (0x00A63987): the state is kept, the desired facing stored.
+    #[test]
+    fn set_desired_facing_drawn_with_a_clip_held_keeps_the_state() {
+        let r = set_desired_facing(EAST, NORTH, true, true, true);
+        assert_eq!(r, DesiredFacing::Held(EAST));
+        assert_eq!(r.desired(), EAST);
+    }
+
+    /// Not idle (+0xF0 not 0, 0x00A63972): the state is kept whatever the angle and the gate; the desired facing stored.
+    #[test]
+    fn set_desired_facing_not_idle_keeps_the_state() {
+        for (drawn, held) in [(false, false), (true, false), (true, true)] {
+            assert_eq!(
+                set_desired_facing(EAST, NORTH, false, drawn, held),
+                DesiredFacing::Held(EAST)
+            );
+        }
+        // Within the turn angle it is faced, not held, whatever the state.
+        assert!(matches!(
+            set_desired_facing(NORTH, NORTH, false, true, true),
+            DesiredFacing::Faced(_)
+        ));
     }
 
     /// A run's step is cut climbing a slope only: level ground and downhill take all of it, straight up 30 degrees 0.675, and

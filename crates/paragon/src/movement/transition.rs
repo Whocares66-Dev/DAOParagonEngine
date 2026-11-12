@@ -174,8 +174,8 @@ pub fn start_translation_scale(remaining: f32, travel: f32) -> f32 {
 pub const TURN_CLIP_ANGLE: f32 = 30.0;
 
 /// The angle a desired facing must be off for a standing turn to begin, degrees (`SetDesiredFacing` 0x00A638B0, double
-/// 0x00B596E0).
-pub const TURN_ANGLE: f32 = 0.999_999;
+/// 0x00B596E0): core's.
+pub const TURN_ANGLE: f32 = paragon_core::movement::TURN_ANGLE;
 
 /// The standing turn's clip row (`EnterTurnInPlace`): none at 30 degrees or under; over, 61 `turnl90` to the left (turn
 /// bit 4), 59 `turnr90` to the right, whatever the angle (the 180s, 58 and 60, are never used).

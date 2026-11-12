@@ -1001,17 +1001,33 @@ fn walk(
             }
         }
 
-        // A standing turn (state 4, `SetDesiredFacing` 0x00A638B0 from idle, the angle over 0.999999 degrees, no clip
-        // held): out of combat, over 30 degrees, its turn clip at a rate that makes it last angle / 120 s, its turn made
-        // the angle.
+        // A standing turn (state 4, `SetDesiredFacing` 0x00A638B0, `paragon_core::movement::set_desired_facing`: the angle
+        // over 0.999999 degrees, the controller idle and not drawn with a root-motion clip held): out of combat, over 30
+        // degrees, its turn clip at a rate that makes it last angle / 120 s, its turn made the angle. The facing asked is
+        // held until the controller is idle and free to take it (the walker asks again each frame where the exe's callers
+        // ask on their own steps); once faced it is dropped.
         if !moving
             && walker.motion == Motion::Idle
             && let Some(target) = walker.turning
-            && root.is_none()
         {
+            let along = |a: f32| {
+                let v = Vec2::from_angle(a + std::f32::consts::FRAC_PI_2);
+                [v.x, v.y, 0.0]
+            };
+            let drawn = object.is_some_and(|o| paragon_core::drawn(&script.0, o.0));
+            let held_clip = root.as_deref().is_some_and(RootMotion::is_root_motion_clip_held);
+            let set = paragon_core::movement::set_desired_facing(
+                along(target),
+                along(walker.facing),
+                walker.motion == Motion::Idle,
+                drawn,
+                held_clip,
+            );
+            let [dx, dy, _] = set.desired();
+            walker.desired_facing = Vec2::new(dx, dy);
             let angle = turn_between(walker.facing, target);
             let degrees = angle.abs().to_degrees();
-            if degrees > TURN_ANGLE {
+            if let paragon_core::movement::DesiredFacing::Turn(_) = set {
                 walker.set_state(Motion::Turning);
                 if let Some(row) = turn_row(degrees, angle > 0.0)
                     && let (Some((node, gad, totals)), Some(player), Some(transitions)) =
@@ -1033,7 +1049,7 @@ fn walk(
                     });
                     began = true;
                 }
-            } else {
+            } else if !matches!(set, paragon_core::movement::DesiredFacing::Held(_)) {
                 walker.turning = None;
             }
         }
