@@ -76,13 +76,13 @@ pub(crate) enum Kind {
     Derived,
 }
 
-/// `GetCreaturePropertyType`'s answer for an attribute (script constant PROPERTY_TYPE_ATTRIBUTE).
+/// `GetCreaturePropertyType`'s answer for an attribute: what the class's slot 0 (0x0079B310) returns.
 const PROPERTY_TYPE_ATTRIBUTE: i32 = 1;
-/// `GetCreaturePropertyType`'s answer for a simple property (PROPERTY_TYPE_SIMPLE).
+/// `GetCreaturePropertyType`'s answer for a simple property: what the class's slot 0 (0x004CCAE0) returns.
 const PROPERTY_TYPE_SIMPLE: i32 = 2;
-/// `GetCreaturePropertyType`'s answer for a depletable property (PROPERTY_TYPE_DEPLETABLE).
+/// `GetCreaturePropertyType`'s answer for a depletable property: what the class's slot 0 (0x004CE240) returns.
 const PROPERTY_TYPE_DEPLETABLE: i32 = 3;
-/// `GetCreaturePropertyType`'s answer for a derived property (PROPERTY_TYPE_DERIVED).
+/// `GetCreaturePropertyType`'s answer for a derived property: what the class's slot 0 (0x00A11120) returns.
 const PROPERTY_TYPE_DERIVED: i32 = 4;
 
 /// The type ids `GetCreaturePropertyType` answers, a class's vtable slot 0 (DAOLib dev/script_commands/stats.md: attribute 1,
@@ -1816,6 +1816,15 @@ mod tests {
                 Kind::Simple
             ]
         );
-        assert_eq!(kinds.into_iter().map(kind_id).collect::<Vec<_>>(), [1, 2, 3, 4, 2]);
+        assert_eq!(
+            kinds.into_iter().map(kind_id).collect::<Vec<_>>(),
+            [
+                PROPERTY_TYPE_ATTRIBUTE,
+                PROPERTY_TYPE_SIMPLE,
+                PROPERTY_TYPE_DEPLETABLE,
+                PROPERTY_TYPE_DERIVED,
+                PROPERTY_TYPE_SIMPLE
+            ]
+        );
     }
 }

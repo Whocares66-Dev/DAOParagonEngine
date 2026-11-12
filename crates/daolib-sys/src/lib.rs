@@ -3417,11 +3417,12 @@ pub struct Grid {
     pub levels: Vec<GridLevel>,
 }
 
+/// `Pathfinding::Grid::GetClearance`'s result before anything is read: `FLD1` at 0x00A46830.
+const DEFAULT_CLEARANCE: f32 = 1.0;
+
 /// `Pathfinding::Grid::GetClearance` (0x00A46830): the grid entry's +0x34 only when its columns (+0x20) and rows (+0x24) are
 /// both above 0 (the compares at 0x00A46852 on), else the 1.0 the result starts as (`FLD1`, 0x00A46830).
 pub fn get_clearance(columns: i32, rows: i32, stored: f32) -> f32 {
-    /// 0x00A46830: the result's initial value.
-    const DEFAULT_CLEARANCE: f32 = 1.0;
     if columns > 0 && rows > 0 {
         stored
     } else {
@@ -6610,17 +6611,22 @@ mod texture_quality_tests {
 
 #[cfg(test)]
 mod grid_clearance_tests {
-    use super::get_clearance;
+    use super::{DEFAULT_CLEARANCE, get_clearance};
 
     /// `Grid::GetClearance` (0x00A46830): the stored climb where the grid has columns and rows, 1.0 where it has none.
     #[test]
     fn the_clearance_is_one_for_a_grid_without_positive_dimensions() {
         /// Fixture: a stored AreaGridClearance.
         const STORED: f32 = 0.5;
-        assert_eq!(get_clearance(4, 4, STORED), STORED);
-        assert_eq!(get_clearance(4, 4, 0.0), 0.0);
-        assert_eq!(get_clearance(0, 4, STORED), 1.0);
-        assert_eq!(get_clearance(4, 0, STORED), 1.0);
-        assert_eq!(get_clearance(-1, 4, STORED), 1.0);
+        /// Fixture: a grid's columns and rows.
+        const SIDE: i32 = 4;
+        /// Fixture: no columns or rows, and a negative count.
+        const NONE: i32 = 0;
+        const NEGATIVE: i32 = -1;
+        assert_eq!(get_clearance(SIDE, SIDE, STORED), STORED);
+        assert_eq!(get_clearance(SIDE, SIDE, NONE as f32), NONE as f32);
+        assert_eq!(get_clearance(NONE, SIDE, STORED), DEFAULT_CLEARANCE);
+        assert_eq!(get_clearance(SIDE, NONE, STORED), DEFAULT_CLEARANCE);
+        assert_eq!(get_clearance(NEGATIVE, SIDE, STORED), DEFAULT_CLEARANCE);
     }
 }

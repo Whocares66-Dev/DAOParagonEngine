@@ -1085,7 +1085,9 @@ fn find_location_for_0x007ca5e0_places_an_arriving_item_before_the_entry_it_merg
 /// heraldry list a save keeps, GFF4 0x3FC6).
 #[test]
 fn slot_of_inventory_slot_and_mask_to_slot_pick_the_appearance_slot_that_equip_and_unequip_write() {
-    use paragon_core::animation::character::{NO_SLOT, SlotLooks, mask_to_slot, slot_of_inventory_slot};
+    use paragon_core::animation::character::{
+        NO_BASE_ITEM, NO_SLOT, NO_VARIATION, SlotLooks, mask_to_slot, slot_of_inventory_slot,
+    };
     assert_eq!(
         [0, 1, 2, 3, 4, 5, 6, 7, 8].map(slot_of_inventory_slot),
         [3, 4, 4, NO_SLOT, 0, 5, 2, 1, 6]
@@ -1098,6 +1100,7 @@ fn slot_of_inventory_slot_and_mask_to_slot_pick_the_appearance_slot_that_equip_a
     let mut looks = SlotLooks::default();
     /// Fixture: a chest item's base item and variation.
     const BASE_ITEM: u16 = 123;
+    /// Fixture: a chest item's variation.
     const VARIATION: u8 = 4;
     looks.set_slot_from_item(4, BASE_ITEM, VARIATION, 9, 33);
     assert_eq!((looks.heraldry[0], looks.material[0]), (Some(9), 33));
@@ -1107,13 +1110,13 @@ fn slot_of_inventory_slot_and_mask_to_slot_pick_the_appearance_slot_that_equip_a
         (BASE_ITEM, VARIATION)
     );
     // An inventory slot with no appearance slot writes nothing.
-    looks.set_slot_from_item(3, 1, 1, 1, 1);
+    looks.set_slot_from_item(3, BASE_ITEM, VARIATION, 1, 1);
     assert_eq!(looks.heraldry.iter().flatten().count(), 1);
     looks.clear_inventory_slot(4);
     assert_eq!((looks.heraldry[0], looks.material[0]), (Some(0xFF), -1));
     assert_eq!(
         (looks.get_slot_base_item(0), looks.get_slot_variation(0)),
-        (0xFFFF, 0xFF)
+        (NO_BASE_ITEM, NO_VARIATION)
     );
     // A slot nothing has written holds the constructor's -1 and a slot of 7 or more answers 0xFF (0x00747DC5).
     let fresh = SlotLooks::default();

@@ -378,7 +378,7 @@ pub(crate) fn start_effects(
         for (entity, mut effect) in &mut playing {
             if effect.owner == owner && !effect.stopping {
                 effect.removed = true;
-                stop(&mut commands, entity, &mut effect);
+                stop(&mut commands, entity, &mut effect); // 0x0079EC20: the stop RemoveEffectsOfObject asks
             }
         }
     }
