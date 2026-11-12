@@ -150,7 +150,11 @@ pub(crate) fn gate(
     children: Query<&Children>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     rooms: Option<Res<crate::world::rooms::RoomVisibility>>,
+    install: Option<Res<crate::world::level::Install>>,
 ) {
+    let data = install
+        .as_ref()
+        .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
     let held = world.0.world_held();
     // `ClientAIMaster::Update`'s timer, its milliseconds as seconds (FMUL by 0.001 at 0x0064A2F1).
     let dt = paragon_core::secs_of_ms(client.timer.update(world.0.world_timer()) as f32); // CALL 0x0064A2D9, CALL 0x006FA201, FMUL 0x0064A2F1
@@ -213,7 +217,11 @@ pub(crate) fn gate(
             }
             // The pool member's state (`RefreshPoolMemberState`, CALL 0x006BD6DC), then the hand items' stealth refresh, later in the
             // same update (the CALL at 0x006BD6E3).
-            paragon_core::refresh_pool_member_state(&mut world.0, object.0); // CALL 0x006BD6DC
+            paragon_core::refresh_pool_member_state(
+                &mut world.0,
+                data.as_ref().map(|d| d as &dyn paragon_core::Data),
+                object.0,
+            ); // CALL 0x006BD6DC
             paragon_core::refresh_hand_item_stealth(&mut world.0, object.0); // CALL 0x006BD6E3
         }
     }

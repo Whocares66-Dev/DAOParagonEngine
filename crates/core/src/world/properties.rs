@@ -270,7 +270,7 @@ pub(crate) fn get(rows: &Rows, o: &Object, property: i32, kind: i32) -> f32 {
     // An id the creature holds no property for (every row of properties.gda is in its array, 0x00795C10) answers 0.0, not a
     // computed value: GetCurrent's miss ends at FLDZ (0x0064381E -> 0x00643881), as GetTotal, GetBase and GetModifier's do.
     // Without the table read (tests, a host with no data) a made-up row stands in, as `row` says.
-    if !rows.is_empty() && !rows.contains_key(&property) {
+    if holds_no_property(rows, property) {
         return MISSING_PROPERTY;
     }
     let r = row(rows, property);
@@ -295,11 +295,20 @@ pub(crate) fn get(rows: &Rows, o: &Object, property: i32, kind: i32) -> f32 {
     }
 }
 
+/// Whether the set holds no property for the id: every row of the table read is in the creature's own array
+/// (0x00795C10), the heroic ones in its sub-set and the party's in `s_partyProperties` (table 270), so an id with no row is
+/// past the array or a null slot. The getters answer 0.0 for it and `CreatureProperties::SetBase` (0x0066C870) writes
+/// nothing (0x0066C893, 0x0066C89E, 0x0066C8E6, 0x0066C8F3; party ids 0x0066C925, 0x0066C941). Without the table read
+/// (tests, a host with no data) a made-up row stands in for every id, as `row` says.
+fn holds_no_property(rows: &Rows, property: i32) -> bool {
+    !rows.is_empty() && !rows.contains_key(&property)
+}
+
 /// A party-wide property (`s_partyProperties`: one set for the whole party, not per creature) as `GetCreatureProperty` answers
 /// it. Its rows are table 270's, all SIMPLE, so the total is the base within Min and Max; a base never set holds the default.
 pub(crate) fn party_get(rows: &Rows, shared: &HashMap<(i32, i32), f32>, property: i32, kind: i32) -> f32 {
     // An id past the party array (table 270's rows) answers 0.0 (JNC 0x00643881 at 0x00643849, a null slot at 0x00643865).
-    if !rows.is_empty() && !rows.contains_key(&property) {
+    if holds_no_property(rows, property) {
         return MISSING_PROPERTY;
     }
     let r = row(rows, property);
@@ -341,9 +350,11 @@ pub fn restore_party_property(world: &mut World, index: i32, base: f32) {
     world.party_properties.insert((property, BASE), base);
 }
 
-/// `SetCreatureProperty` on a party-wide property: TOTAL and BASE set the base; a simple property keeps no modifier or current.
-pub(crate) fn party_set(shared: &mut HashMap<(i32, i32), f32>, property: i32, kind: i32, value: f32) {
-    if matches!(kind, TOTAL | BASE) {
+/// `SetCreatureProperty` on a party-wide property: TOTAL and BASE set the base (`CreatureProperties::SetBase` 0x0066C870, which
+/// writes nothing for an id past the party array or a null slot, 0x0066C925 and 0x0066C941); a simple property keeps no modifier
+/// or current.
+pub(crate) fn party_set(rows: &Rows, shared: &mut HashMap<(i32, i32), f32>, property: i32, kind: i32, value: f32) {
+    if matches!(kind, TOTAL | BASE) && !holds_no_property(rows, property) {
         shared.insert((property, BASE), value);
     }
 }
@@ -373,6 +384,8 @@ fn clamp_current(rows: &Rows, o: &mut Object, property: i32) {
 /// and its total), MODIFIER the modifier; a depletable's current then within its new total.
 pub(crate) fn set(rows: &Rows, o: &mut Object, property: i32, kind: i32, value: f32) {
     match kind {
+        // CreatureProperties::SetBase (0x0066C870): nothing for an id the set holds no property for (0x0066C893, 0x0066C8E6).
+        TOTAL | BASE if holds_no_property(rows, property) => return,
         TOTAL | BASE => _ = o.properties.insert((property, BASE), value),
         MODIFIER => _ = o.properties.insert((property, MODIFIER), value),
         CURRENT if row(rows, property).kind == Kind::Depletable => {
@@ -1078,6 +1091,22 @@ mod tests {
         assert_eq!(property_current(&w, c, party), -1.0);
         assert_eq!(property_total(&w, c, NO_PARTY_ROW), 0.0);
         assert_eq!(property_current(&w, c, NO_PARTY_ROW), 0.0);
+    }
+
+    /// `CreatureProperties::SetBase` (0x0066C870): an id the creature's set holds no property for (0x0066C893) and a party id past
+    /// the party array (0x0066C925) are written nowhere, so no later read finds them.
+    #[test]
+    fn set_base_0x0066c870_writes_nothing_for_an_id_the_set_lacks() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let r = rows();
+        /// Fixture: the base the test tries to set.
+        const TRIED: f32 = 7.0;
+        set(&r, w.get_mut(c).unwrap(), NO_ROW, BASE, TRIED);
+        assert!(!w.get(c).unwrap().properties.contains_key(&(NO_ROW, BASE)));
+        let mut shared = HashMap::new();
+        party_set(&r, &mut shared, NO_PARTY_ROW, BASE, TRIED);
+        assert!(shared.is_empty());
     }
 
     #[test]

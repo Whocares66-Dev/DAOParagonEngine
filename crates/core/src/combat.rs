@@ -495,7 +495,7 @@ impl Functions<'_> {
         let rows = self.property_rows();
         if p >= crate::world::properties::PARTY_FIRST {
             if self.world.get(o).is_some() {
-                crate::world::properties::party_set(&mut self.world.party_properties, p, kind, value);
+                crate::world::properties::party_set(&rows, &mut self.world.party_properties, p, kind, value);
             }
             return;
         }

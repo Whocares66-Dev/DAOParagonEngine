@@ -93,7 +93,7 @@ pub const SUMMONED_CREATURE_ID: &str = "summoned_creature_id";
 /// are read from the effects where they are used, not kept; the controlled creature's input groups
 /// (`RefreshInputEffectGroups`, [`effect_input_groups`]) are asked of the host by [`crate::take_input_group_refreshes`]. The flags are those of the effects alone
 /// (`GetEffectsFlags` 0x00A64740 adds the appearance's default word, bits 0 and 1).
-pub fn refresh_pool_member_state(world: &mut World, id: u32) {
+pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::world::game::Data>, id: u32) {
     if !updates_combatant(world, id) {
         return;
     }
@@ -104,7 +104,9 @@ pub fn refresh_pool_member_state(world: &mut World, id: u32) {
     if world.get(world.party()).is_none() || !crate::party::in_pool(world, id) {
         return;
     }
-    let flags = crate::effects::effects_flags(world, None, id);
+    // `GetEffectsFlags` (0x00A64740) starts from the holder's base flags, slot 0xC at 0x00A64749 (the appearance's
+    // DefaultEffectFlags, read from the data), whatever its caller.
+    let flags = crate::effects::effects_flags(world, data, id);
     // `RefreshInputEffectGroups` (0x0069F200), called at 0x006BBDCB..0x006BBDD0 where the controlled creature (-1 with none) is this one.
     if crate::party::controlled(world) == id {
         world.party_state.input_group_refreshes.push(id);
@@ -542,13 +544,13 @@ mod tests {
             ..Default::default()
         };
         // A new creature starts dirty (`InitMembers`): no flag 9, so the equipment may be changed, and no lock.
-        refresh_pool_member_state(&mut w, hero);
+        refresh_pool_member_state(&mut w, None, hero);
         assert_eq!(flags(&w, CAN_CHANGE_EQUIPMENT), Some(YES));
         assert_eq!(flags(&w, IS_SUMMONED_CREATURE), Some(NO));
         assert_eq!(flags(&w, SUMMONED_CREATURE_ID), Some(NO_ID));
         // A script's SetCanChangeEquipment(0) stays while nothing marks the effects dirty.
         w.get_mut(hero).unwrap().state.insert(CAN_CHANGE_EQUIPMENT, 0);
-        refresh_pool_member_state(&mut w, hero);
+        refresh_pool_member_state(&mut w, None, hero);
         assert_eq!(flags(&w, CAN_CHANGE_EQUIPMENT), Some(NO));
         // Effects with flags 8 and 9 and a lone summon link naming the creature itself: the bar locked, the equipment locked,
         // the link's second object.
@@ -564,7 +566,7 @@ mod tests {
             vec![hero, other],
         ));
         mark_effects_dirty(&mut w, hero);
-        refresh_pool_member_state(&mut w, hero);
+        refresh_pool_member_state(&mut w, None, hero);
         assert!(w.interface.quickbars[&hero].locked);
         assert_eq!(flags(&w, CAN_CHANGE_EQUIPMENT), Some(NO));
         assert_eq!(flags(&w, IS_SUMMONED_CREATURE), Some(NO));
@@ -572,16 +574,39 @@ mod tests {
         // The link naming another creature first: summoned, no id.
         w.get_mut(hero).unwrap().effects[LINK].objects = vec![other, hero];
         mark_effects_dirty(&mut w, hero);
-        refresh_pool_member_state(&mut w, hero);
+        refresh_pool_member_state(&mut w, None, hero);
         assert_eq!(
             (flags(&w, IS_SUMMONED_CREATURE), flags(&w, SUMMONED_CREATURE_ID)),
             (Some(YES), Some(NO_ID))
         );
         // A creature outside the pool keeps its byte and its attributes.
         mark_effects_dirty(&mut w, other);
-        refresh_pool_member_state(&mut w, other);
+        refresh_pool_member_state(&mut w, None, other);
         assert_eq!(flags(&w, CAN_CHANGE_EQUIPMENT), Some(NO));
         assert!(!w.get(other).unwrap().state.contains_key(IS_SUMMONED_CREATURE));
+    }
+
+    /// `GetEffectsFlags` (0x00A64740) starts from the base word of slot 0xC (0x00A64749), the appearance's DefaultEffectFlags,
+    /// whatever its caller: `RefreshPoolMemberState` (0x006BBCB0) given the data takes the equipment lock from that word too.
+    #[test]
+    fn refresh_pool_member_state_0x006bbcb0_takes_the_appearances_base_flags() {
+        struct Locked;
+        impl crate::world::game::Data for Locked {
+            fn m2da_int(&self, table: i32, column: &str, _: i32, _: &str) -> Option<i32> {
+                (table == crate::tables::TABLE_APPEARANCE && column == "DefaultEffectFlags")
+                    .then_some(1 << FLAG_EQUIPMENT_LOCK_SHIFT)
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let (mut w, _) = setup();
+        let hero = w.hero();
+        refresh_pool_member_state(&mut w, Some(&Locked), hero);
+        assert_eq!(w.get(hero).unwrap().state.get(CAN_CHANGE_EQUIPMENT), Some(&0));
     }
 
     #[test]
@@ -672,22 +697,22 @@ mod tests {
         // Nobody controlled (-1): the pool member's refresh does not ask.
         w.party_state.selection.clear();
         mark_effects_dirty(&mut w, hero);
-        refresh_pool_member_state(&mut w, hero);
+        refresh_pool_member_state(&mut w, None, hero);
         assert!(crate::take_input_group_refreshes(&mut w).is_empty());
         // The selection of the hero asks for it, once; the same selection again does not.
         assert!(crate::party::set_selection(&mut w, hero, false));
         assert!(!crate::party::set_selection(&mut w, hero, false));
         assert_eq!(crate::take_input_group_refreshes(&mut w), [hero]);
         // The controlled creature's refresh asks (dirty only); another creature's does not.
-        refresh_pool_member_state(&mut w, hero);
+        refresh_pool_member_state(&mut w, None, hero);
         assert!(
             crate::take_input_group_refreshes(&mut w).is_empty(),
             "not dirty: nothing"
         );
         mark_effects_dirty(&mut w, hero);
         mark_effects_dirty(&mut w, other);
-        refresh_pool_member_state(&mut w, other);
-        refresh_pool_member_state(&mut w, hero);
+        refresh_pool_member_state(&mut w, None, other);
+        refresh_pool_member_state(&mut w, None, hero);
         assert_eq!(crate::take_input_group_refreshes(&mut w), [hero]);
         // A selection of no creature (-1) asks nothing: the groups stay as they were.
         crate::party::set_selection(&mut w, crate::vm::value::OBJECT_INVALID, false);

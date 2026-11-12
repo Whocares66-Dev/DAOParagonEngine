@@ -7402,6 +7402,7 @@ gog,decision,note
 0x0066bba0,left,"GetName: #3 a failed pop is met only by a script compiled against another argument list than script.ldf's, which no shipped script is; the VM's stack error ends the call either way."
 0x0066c580,not-needed,"ScriptCommand::UploadScreenshot: gated on the online service being signed in, which a GOG install never is."
 0x0066c770,left,"ScriptBackend::ForScript_GetCreaturePropertyType: the fourth class (type 4, Derived) has no properties.gda row in the shipped data (properties.rs: no row is DERIVED), and the creature's, second (1000-1999) and party (2000+) stores are built from those same rows for every creature, so the type by row gives the stores' answer for every id a script can name."
+0x0066c94e,left,"CreatureProperties::SetBase: the byte at this+0x20 set to 1 on a miss (0x0066C94E) is read only by CCCreatureStats::RefreshCreatureAttributes (0x0071E300), which then refills the creature's interface mirror and clears it; Paragon fills that mirror fresh from the properties at each read (ui/gui.rs, the Attributes tokens), so what a failed set's refresh shows is what Paragon shows."
 0x0066d796,left,"GetPRCEnabled with an empty uid: the exe compares the uid with every record's name (std::operator== 0x004C0DE0); no add-in record has an empty UID, so the answer is 0 as Paragon's."
 0x0066d7ec,left,"GetPRCEnabled's record flags (+0x15D, +0x15E/+0x15F, +0x175/+0x176): the add-in manager's records are not read by Paragon; Index::Whole (installed, enabled in AddIns.xml, archives readable) stands for them, differing only for an add-in installed but with unreadable archives."
 0x0066d8a2,left,"GetPRCEnabled's authorisation bytes (+0x175, +0x176): see 0x0066D7EC; Paragon reads local plain-file add-in dumps and has no online entitlement state."
@@ -10522,6 +10523,7 @@ gog,decision,note
 0x0076f720,not-needed,the area's chunk manager for streaming; Paragon loads an area whole
 0x0076f750,not-needed,usage counters for the online telemetry
 0x0076fa80,not-needed,scalar deleting destructor
+0x0076fe18,left,"CameraControllerExplore::PullToParty: the pan's z lane (+0x108) is written only by this function (dir z * speed * dt) and by ClearPan, and UpdateFocus (0x00771250) replaces the focus z by (1 - blend) z + party z * blend with the blend GetViewBlend 0x0076EAB0 gives, which is 1 at the all-the-way-out setting this runs at (0x00771250): the lane never reaches a picture, and it adds only a sub-millimetre to the squared pan tested against 1e-6."
 0x00770fa0,not-needed,"ECBase::ECDynArray<?*>::~ECDynArray: Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
 0x00771540,not-needed,SetGameModeMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00771580,not-needed,SetGameModeMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -12679,6 +12681,7 @@ gog,decision,note
 0x00814fd0,not-needed,Animation::ModelAnimationTree::GetTreeHandle: copies the tree's handle out: smart-pointer plumbing
 0x00814ff0,not-needed,Animation::ModelAnimationTree::EntryVector::EntryVector: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
 0x00815070,not-needed,Animation::ModelAnimationTree::ModelAnimationTree: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
+0x008151dc,left,"Animation::WeightTween::SetEased: its only caller SetWeightEased (0x008137E0) has no CALL and no address reference in any stored decompile or disassembly, so the blend it would pass (a rate in the exe, a duration in Paragon's set_eased) is never given and the zero-blend case never meets a player."
 0x008154a0,not-needed,Animation::AnimationTask::AnimationTask: constructor of the animation worker task: Bevy's schedule runs the animation systems
 0x008154c0,not-needed,Animation::AnimationTask::GetName: the animation task's debug name
 0x008155d0,not-needed,Destructor of the light-flicker controller (memory)
@@ -15424,5 +15427,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x0076fe18,left,"CameraControllerExplore::PullToParty: the pan's z lane (+0x108) is written only by this function (dir z * speed * dt) and by ClearPan, and UpdateFocus (0x00771250) replaces the focus z by (1 - blend) z + party z * blend with the blend GetViewBlend 0x0076EAB0 gives, which is 1 at the all-the-way-out setting this runs at (0x00771250): the lane never reaches a picture, and it adds only a sub-millimetre to the squared pan tested against 1e-6."
-0x008151dc,left,"Animation::WeightTween::SetEased: its only caller SetWeightEased (0x008137E0) has no CALL and no address reference in any stored decompile or disassembly, so the blend it would pass (a rate in the exe, a duration in Paragon's set_eased) is never given and the zero-blend case never meets a player."
