@@ -2130,6 +2130,12 @@ fn bind(
                     henchman_bound = true;
                 }
             }
+            // `ForceModelLevel` (CALL 0x007CD160 at 0x007E39C6) on the model `GetEntity` gives (0x007CF410: a mapped creature's),
+            // before BindObject (at 0x007E3A00), whose `SaveLodState` therefore keeps the forced levels: the release puts them
+            // back, so the creature keeps the cut's levels after it (#467).
+            if let Some(o) = world.0.get_mut(object) {
+                o.force_model_level(actor.lod);
+            }
             // BindObject (0x007CF390): through the conversation's participants for a line's cut, which bind a creature the
             // first time only (BindParticipant 0x007F1E90); BindLookAt (0x007F2460) direct for a script's. A participant is
             // frozen while it is listed (participants.rs), so only a script's cut's actor is given its update back at its

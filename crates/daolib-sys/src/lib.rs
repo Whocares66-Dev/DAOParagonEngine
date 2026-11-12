@@ -244,6 +244,7 @@ pub mod ffi {
         pub crust_parent: i32,
         pub transition_delay: f32,
         pub previous_pose: i32,
+        pub lod: i32,
     }
 
     #[repr(C)]
@@ -4265,6 +4266,9 @@ pub struct CutsceneActor {
     /// CutsceneActorPreviousPose (5219, -1 where unwritten): the pose the creature stood in before the cut
     /// (`EC::Cutscene::Actor::Actor` stores it at +0x458, 0x007E032A); None for -1.
     pub previous_pose: Option<i32>,
+    /// CutsceneActorLod (5224, 0 where unwritten, as stored): the model level `Actor::Bind` forces on the actor's model
+    /// (`EC::Cutscene::Actor::Actor` stores it at +0x4E8, 0x007E03F8; `ForceModelLevel` 0x007CD160 reads it, every value).
+    pub lod: i32,
     pub actions: Vec<CutsceneAction>,
 }
 
@@ -4504,6 +4508,7 @@ impl Cutscene {
                     crust_parent: (f.crust_parent != -1).then_some(f.crust_parent),
                     transition_delay: f.transition_delay,
                     previous_pose: (f.previous_pose != -1).then_some(f.previous_pose),
+                    lod: f.lod,
                     actions,
                 })
             })

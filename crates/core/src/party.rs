@@ -1754,6 +1754,10 @@ impl Functions<'_> {
             };
             if let Some(c) = self.world.get_mut(o) {
                 c.lod_class = class;
+                if class == crate::world::LOD_CLASS_LEFT {
+                    // `CCParty::Remove` also gives the model no unavailable levels (`SetUnavailableLevels(0)`, 0x00637913).
+                    c.unavailable_levels = 0;
+                }
             }
             self.refresh_survival();
         }
@@ -2065,14 +2069,15 @@ impl Functions<'_> {
                 // the creature, where there is one, has UpdateAILevel run on it (0x00631E60: slot 0x154), so its level is
                 // chosen without the list's membership. It is not made inactive. Its LOD class +0x240 returning to 1 is the
                 // list's membership again (the band pass reads it so); the exe also clears the bool at +0xB70 and the
-                // animation host's unavailable levels, which Paragon does not keep, and releases the party area slot, which
-                // move_marker.rs's per-update pass does.
+                // model's unavailable levels (0x00631E79), and releases the party area slot, which move_marker.rs's
+                // per-update pass does.
                 let o = m.pop_object()?;
                 let list = &mut self.world.party_state.non_party;
                 if let Some(at) = list.iter().position(|&f| f == o) {
                     list.remove(at);
                     if let Some(c) = self.world.get_mut(o) {
                         c.lod_class = crate::world::LOD_CLASS_LEFT; // 0x00631E80
+                        c.unavailable_levels = 0; // SetUnavailableLevels(0), 0x00631E79
                     }
                     update_ai_level(self.world, o); // slot 0x154, 0x00631E60
                 }

@@ -422,6 +422,22 @@ pub const LOD_CLASS_CONSTRUCTED: i32 = 2;
 pub const LOD_CLASS_PARTY: i32 = 0;
 pub const LOD_CLASS_LEFT: i32 = 1;
 
+/// The bits of the four model levels in a holder's unavailable levels (`ForceModelLevel` 0x007CD160: `AND 0xF` on the shifted
+/// complement).
+pub const MODEL_LEVELS: u8 = 0xF;
+/// Level 1's bit, which `AnimBase::UnavailableLevels` (0x00A5CB10) always sets in what it answers (`OR EAX, 2`), so the band's
+/// choice (0x00A5D5D0) never takes level 1 and `CCObject::GetUnavailableLevels` (0x00695240) answers it set.
+pub const LEVEL_1_UNAVAILABLE: u8 = 2;
+
+/// The unavailable levels `EC::Cutscene::Actor::ForceModelLevel` (0x007CD160) gives the actor's model: every level but its
+/// CutsceneActorLod (+0x4E8), `~(1 << (lod & 0x1F)) & 0xF`. The shift takes the low five bits of any value, so a lod of -1 or
+/// of 4 and up leaves no level free (0xF), and the band's choice then falls back to the band itself (0x00A5D5D0).
+pub fn forced_unavailable_levels(lod: i32) -> u8 {
+    // `lod & 0x1F` is the shift count CL's low five bits (0x007CD16E).
+    let shift = (lod as u32) & 0x1F;
+    (!(1u32 << shift) & u32::from(MODEL_LEVELS)) as u8
+}
+
 /// One of the game's objects.
 #[derive(Clone, Debug)]
 pub struct Object {
@@ -490,6 +506,14 @@ pub struct Object {
     /// 0x00637760, `AddNonPartyFollower` 0x00634352), 1 once removed from either (`CCParty::Remove` 0x0063791A,
     /// `RemoveNonPartyFollower` 0x00631E80) or given an appearance (`CCCreature::SetAppearance` 0x006C1551).
     pub lod_class: i32,
+    /// Its model holder's unavailable levels (`AnimBase` +0x15C, written by `AnimBase::SetUnavailableLevels` 0x00A5CAE0): the
+    /// levels the band's choice passes over (0x00A5D5D0). 0 as made; [`forced_unavailable_levels`] at a cut's bind
+    /// (`ForceModelLevel` 0x007CD160); 0 again where it leaves the party or the non-party followers (`CCParty::Remove`
+    /// 0x00637913, `RemoveNonPartyFollower` 0x00631E79). Not saved: a load makes the holder anew.
+    pub unavailable_levels: u8,
+    /// The unavailable levels `CCObject::SaveLodState` (0x006952A0) kept at +0x420 for `RestoreLodState` (0x006952C0): what
+    /// `GetUnavailableLevels` answered, level 1 set.
+    pub saved_unavailable_levels: u8,
     /// Whether its model is in the scene, and the fade between (the band pass's show and hide, `party::set_shown`): a
     /// creature's and a placeable's alike (`CCObject::SetVisible` 0x0069A950 is the one body, 0x00695A90 the fade).
     pub scene: crate::party::Scene,
@@ -574,6 +598,27 @@ impl Object {
         if self.kind == ObjectType::Creature {
             self.gore = if gore.is_nan() { 1.0 } else { gore.clamp(0.0, 1.0) };
         }
+    }
+
+    /// `CCObject::SaveLodState` (0x006952A0), called by `Conversation::BindLookAt` (0x007F24C9): the unavailable levels as
+    /// `GetUnavailableLevels` (0x00695240 -> 0x00A5CB10) answers them, level 1 set, kept at +0x420. (Its other half, slot 26's
+    /// level at +0x424, is the band's choice again on the next band pass, which Paragon makes each frame.)
+    pub fn save_lod_state(&mut self) {
+        self.saved_unavailable_levels = self.unavailable_levels | LEVEL_1_UNAVAILABLE;
+    }
+
+    /// `CCObject::RestoreLodState` (0x006952C0), called by `Conversation::ReleaseLookAt` (0x007F2839): the kept levels set back
+    /// (`SetUnavailableLevels` at 0x006952CA) and +0x420 cleared to 0.
+    pub fn restore_lod_state(&mut self) {
+        self.unavailable_levels = self.saved_unavailable_levels;
+        self.saved_unavailable_levels = 0;
+    }
+
+    /// `EC::Cutscene::Actor::ForceModelLevel` (0x007CD160) on the model `GetEntity` (0x007CF410) gives, here the bound creature's:
+    /// every level but the actor's `lod` made unavailable (`SetUnavailableLevels`, 0x00A5CAE0). Its slot 0x44 call with the
+    /// lod (the band's choice, 0x00A5D5D0, given the lod as a band) is the next band pass's choice in Paragon.
+    pub fn force_model_level(&mut self, lod: i32) {
+        self.unavailable_levels = forced_unavailable_levels(lod);
     }
 
     /// Its facing, the engine angle in degrees (-180 to 180, 0 along +y, counter-clockwise): the orientation's yaw alone,
@@ -1506,6 +1551,8 @@ impl World {
                 command_result: 0,
                 appearance: 0,
                 lod_class: LOD_CLASS_CONSTRUCTED,
+                unavailable_levels: 0,
+                saved_unavailable_levels: 0,
                 scene: Default::default(),
                 state: HashMap::new(),
                 roam: None,
@@ -3405,6 +3452,52 @@ impl Object {
     /// filter (0x0067FEC0) ask it.
     pub fn is_active(&self) -> bool {
         self.active && !self.deactivating
+    }
+}
+
+#[cfg(test)]
+mod lod_state_tests {
+    use super::*;
+
+    /// `ForceModelLevel` (0x007CD160): every level but the lod unavailable, `~(1 << (lod & 0x1F)) & 0xF`; -1 and 4 and up leave
+    /// none free.
+    #[test]
+    fn force_model_level_0x007cd160_frees_only_the_actors_level() {
+        /// Fixture: the cut's usual CutsceneActorLod, and one past the four levels.
+        const NO_LOD: i32 = -1;
+        /// Fixture: a lod past the four levels.
+        const PAST_LEVELS: i32 = 5;
+        /// Fixture: the cut's lod 2.
+        const LOD_2: i32 = 2;
+        /// Fixture: lod 2's mask, every level but 2 (0b1011).
+        const LOD_2_MASK: u8 = 0b1011;
+        /// Fixture: lod 0's mask, levels 1 to 3 (0b1110).
+        const LOD_0_MASK: u8 = 0b1110;
+        assert_eq!(forced_unavailable_levels(NO_LOD), MODEL_LEVELS);
+        assert_eq!(forced_unavailable_levels(PAST_LEVELS), MODEL_LEVELS);
+        assert_eq!(forced_unavailable_levels(0), LOD_0_MASK);
+        assert_eq!(forced_unavailable_levels(LOD_2), LOD_2_MASK);
+    }
+
+    /// `Actor::Bind` forces the levels (0x007E39C6) before `BindLookAt` saves them (0x007F24C9), so `ReleaseLookAt`'s restore
+    /// (0x007F2839) puts back the forced levels, not the ones from before the cut (#467), and clears what it kept.
+    #[test]
+    fn save_lod_state_0x006952a0_after_the_force_keeps_the_cuts_levels_past_the_release() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let o = w.get_mut(hero).unwrap();
+        assert_eq!(o.unavailable_levels, 0);
+        o.force_model_level(-1);
+        o.save_lod_state();
+        o.restore_lod_state();
+        assert_eq!(o.unavailable_levels, MODEL_LEVELS);
+        assert_eq!(o.saved_unavailable_levels, 0);
+        // A save before any force keeps level 1's bit, as `GetUnavailableLevels` answers it (0x00A5CB10).
+        let mut fresh = w.get(hero).unwrap().clone();
+        fresh.unavailable_levels = 0;
+        fresh.save_lod_state();
+        fresh.restore_lod_state();
+        assert_eq!(fresh.unavailable_levels, LEVEL_1_UNAVAILABLE);
     }
 }
 

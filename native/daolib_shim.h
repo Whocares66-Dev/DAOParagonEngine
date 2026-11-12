@@ -960,6 +960,7 @@ extern "C"
         int32_t crust_parent;  // CutsceneActionApplycrustTargetID (5640): the actor it is a crust of; -1 for none
         float transition_delay; // CutsceneActorTransitionDelay (5218): the follower pose's start (+0x4D8, 0x007E02F7); 0 unwritten
         int32_t previous_pose;  // CutsceneActorPreviousPose (5219): the pose before the cut (+0x458); -1 for none
+        int32_t lod;            // CutsceneActorLod (5224): the model level Bind forces (+0x4E8, 0x007E03F8); 0 unwritten
     } dl_cutscene_actor;
     int dl_cutscene_actor_at(const dl_cutscene *cutscene, uint32_t at, dl_cutscene_actor *out);
 

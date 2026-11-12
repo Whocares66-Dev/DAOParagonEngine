@@ -708,6 +708,10 @@ impl crate::vm::functions::Functions<'_> {
     /// where the caller knows it (the row `ReapplyCurrentAnimation` 0x00A5FDA0 applies again when the pause was not made
     /// current).
     pub fn release_look_at(&mut self, creature: u32, current: Option<i32>) -> Option<ReleaseShown> {
+        // `CCObject::RestoreLodState` first, for any object (0x007F2839, before the creature test).
+        if let Some(o) = self.world.get_mut(creature) {
+            o.restore_lod_state();
+        }
         let o = self
             .world
             .get(creature)

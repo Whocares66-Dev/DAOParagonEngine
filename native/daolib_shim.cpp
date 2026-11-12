@@ -5261,6 +5261,7 @@ extern "C"
         out->crust_parent = a.crustParent;
         out->transition_delay = a.transitionDelay;
         out->previous_pose = a.previousPose;
+        out->lod = a.lod;
         return 1;
     }
 

@@ -28,8 +28,9 @@
 //! levels 1 to 3 unavailable), the paperdoll's (0x007B86BE, 0x007C1110), the portrait renderer's (0x007F4009, 0x007F454B), the
 //! party picker's stage (0x0076635C) and character creation's (0x007C0736); a creature leaving the party or the followers is set
 //! 0, none unavailable (`CCParty::Remove` 0x00637913, `ForScript_RemoveNonPartyFollower` 0x00631E79); `RestoreLodState`
-//! (0x006952CA) puts back +0x424. A cutscene's actor is pinned to one level by `EC::Cutscene::Actor::ForceModelLevel`
-//! (0x007CD160, from `Actor::Bind` 0x007E39C6), which this module doesn't apply.
+//! (0x006952CA) puts back +0x420. A cutscene's actor is pinned to one level by `EC::Cutscene::Actor::ForceModelLevel`
+//! (0x007CD160, from `Actor::Bind` 0x007E39C6): every level but its CutsceneActorLod unavailable (`Object::force_model_level`). A
+//! world creature's levels are its object's (`Object::unavailable_levels`), which [`show_lod`] reads.
 
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
@@ -136,7 +137,11 @@ fn show_lod(
 ) {
     for (of, mut lods) in &mut figures {
         let object = objects.get(of.0).ok();
-        let lod = lod_of_band(object.and_then(|o| paragon_core::band(&world.0, o.0)));
+        // The band's choice with the model's unavailable levels (slot 0x44, 0x00A5D5D0 reading `UnavailableLevels` 0x00A5CB10).
+        let unavailable = object
+            .and_then(|o| world.0.get(o.0))
+            .map_or(0, |o| o.unavailable_levels);
+        let lod = lod_of_band_unavailable(object.and_then(|o| paragon_core::band(&world.0, o.0)), unavailable);
         // `GetModelLodLevel` (0x00695DE0) as the world's effects ask it (`World::model_levels`, `ShouldStartEffectVisual` 0x007C4A60).
         if let Some(o) = object
             && world.0.model_levels.get(&o.0) != Some(&(lod as i32))
@@ -184,6 +189,24 @@ mod tests {
         /// Fixture: a band whose own level is available when nothing is masked.
         const MID_BAND: i32 = 2;
         assert_eq!(lod_of_band_unavailable(Some(MID_BAND), 0), MID_BAND as usize);
+    }
+
+    /// A cut actor's lod -1 (`ForceModelLevel` 0x007CD160: 0xF) leaves no level free, so the band's choice takes the band
+    /// itself (0x00A5D5D0), level 1 included; a lod of 2 draws level 2 in every band.
+    #[test]
+    fn lod_level_from_band_0x00a5d5d0_with_a_forced_level() {
+        /// Fixture: every band a figure can be in.
+        const BANDS: [i32; 4] = [0, 1, 2, 3];
+        let none_free = paragon_core::forced_unavailable_levels(-1);
+        for band in BANDS {
+            assert_eq!(lod_of_band_unavailable(Some(band), none_free), band as usize);
+        }
+        /// Fixture: a cut actor's lod 2.
+        const LOD_2: i32 = 2;
+        let only_2 = paragon_core::forced_unavailable_levels(LOD_2);
+        for band in BANDS {
+            assert_eq!(lod_of_band_unavailable(Some(band), only_2), LOD_2 as usize);
+        }
     }
 }
 

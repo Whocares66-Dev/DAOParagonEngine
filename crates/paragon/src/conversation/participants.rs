@@ -194,6 +194,10 @@ pub fn bind_effects(
     scripts: &mut dyn paragon_core::conversation::Scripts,
     object: u32,
 ) -> bool {
+    // `CCObject::SaveLodState` (CALL 0x006952A0 at 0x007F24C9), before the module is told.
+    if let Some(o) = world.0.get_mut(object) {
+        o.save_lod_state();
+    }
     enters_dialogue(&mut world.0, scripts, object);
     world.0.clear_all_commands_hard(object);
     world.0.frozen.insert(object)
