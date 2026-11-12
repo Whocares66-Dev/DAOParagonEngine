@@ -171,7 +171,7 @@ pub(crate) fn pointer(
     picker.over = over.map(|o| {
         let name = picker.names.get(&o).map_or_else(String::new, |n| n.0.clone());
         // The description (GameModePartyPicker's update, 0x0076C9E2): string 0x4F7B7 ("Level"), a space, the creature's level
-        // (its property 15, the one the vector's sixteenth element of 0x00630460 holds: inferred), a space and the class's
+        // (`CCCreature::GetLevel` 0x00630460: the sixteenth attribute's total, +0x78, truncated: property 15), a space and the class's
         // name (CCCreatureStats' +0x7C, the class's NameStrRef as gui.rs's `Stats.ClassName`).
         let level = paragon_core::property(w, o, 15, 1) as i32;
         let class = install
@@ -206,9 +206,9 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     let name = name.strip_prefix("GameModeController.").unwrap_or(name);
     // The HUD's Change Party button (navbar's PartyPickerButton, enabled while `Party.PartyPickerGUIStatus` is 2) sends
-    // `GameModeController.ShowPartyPicker`: the engine's ShowPartyPickerMessage (messages.csv; the explore mode's and
-    // GameModeGUI's handler 0x007183A0), the same message ShowPartyPickerGUI sends (0x006635E0), so the same request [the
-    // movie's name being that message's is inferred, as for SubmitPartyChanges]. The handler tests no status.
+    // `GameModeController.ShowPartyPicker` (the string is in the install's navbar.gfx): the engine's ShowPartyPickerMessage (messages.csv;
+    // the explore mode's and GameModeGUI's handler 0x007183A0), the same message ShowPartyPickerGUI sends (0x006635E0), so the
+    // same request. The handler tests no status.
     if matches!(name, "ShowPartyPicker" | "ShowPartyPickerMessage") {
         world.0.interface.party_picker_asked = true;
         return true;
@@ -273,8 +273,8 @@ fn handle_message_exit_party_picker_message(t: &mut crate::ui::tree::Tree) {
 }
 
 /// The cover's message: `GUIFadeToBlackLoading.FadeComplete` (the movie's fscommand, load_fade.gfx's string; the message
-/// `FadeCompleteMessage`, handler 0x007281B0) sets the scene's byte at +0xC0. That the movie is the sender is inferred (DAOLib
-/// GUI.md: its ActionScript was not decompiled).
+/// `FadeCompleteMessage`, handler 0x007281B0) sets the scene's byte at +0xC0. The movie is the sender: the string is in the install's
+/// load_fade.gfx.
 pub(crate) fn fade_message(message: &str, tree: &SharedTree) -> bool {
     let name = message.split_once(' ').map_or(message, |(n, _)| n);
     let name = name.strip_prefix("GUIFadeToBlackLoading.").unwrap_or(name);
@@ -318,8 +318,9 @@ fn close(world: &mut ScriptWorld) {
 }
 
 /// GameModePartyPicker has no world pass (its slot 18 is the false stub 0x005C5E80, where explore's and GUI's answer true),
-/// so the area stands while it is up; here the virtual clock is held for it, and given back at its close unless it was
-/// held already (inferred: the world pass's effect taken for the clock's hold).
+/// so the area stands while it is up. core's `GameMode::runs_world` holds the AI pass the same way; the app's other systems
+/// have no such gate, so the virtual clock is held for them, and given back at its close unless it was held already (the
+/// ledger's row for 0x005C5E80).
 pub(crate) fn hold(tree: Res<SharedTree>, mut time: ResMut<Time<Virtual>>, mut ours: Local<bool>) {
     let up = tree.0.lock().unwrap().picker.is_some();
     if up && !*ours && !time.is_paused() {

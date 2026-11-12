@@ -155,6 +155,8 @@ pub struct PinDef {
 /// A map object's own values.
 #[derive(Clone, Debug, Default)]
 pub struct Map {
+    /// Its resource's name (+0x150): which map is `WorldMap.FadeMap` is decided by it (0x00701B3B), not by the tag.
+    pub name: String,
     pub tag: String,
     pub kind: i32,
     pub pins: Vec<u32>,
@@ -175,6 +177,9 @@ pub struct Pin {
     pub def: PinDef,
     pub status: i32,
     pub previous: i32,
+    /// `LastState` (+0x98): 0 from the constructor (0x007F7AE0), then what the Fade map's movie writes (a save's field 0x4199
+    /// also, 0x007F7090).
+    pub last_state: i32,
     /// Set when the pin became active the first time without the flash suppressed; the screen shows it.
     pub flash: bool,
     /// Whether the pin has been active (it never flashes again).
@@ -413,6 +418,7 @@ impl World {
                         def: p,
                         status,
                         previous: status,
+                        last_state: 0,
                         flash: false,
                         activated: false,
                         name,
@@ -423,6 +429,7 @@ impl World {
             self.interface.world_map.maps.insert(
                 map,
                 Map {
+                    name: def.name,
                     tag: def.tag,
                     kind: def.kind,
                     pins,

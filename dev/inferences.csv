@@ -160,50 +160,20 @@ unknown,crates/paragon/src/render/vfx/emitter.rs,The splat's colour multiplier (
 0x0051B97D,crates/paragon/src/scripting.rs,[I]: character creation's,seed
 0x007AB368,crates/paragon/src/scripting/death.rs,Dead's start after Die at 0x007AB368 is runtime state.,"runtime-state: the animation rows a dying creature plays and when (AnimBase +0x13C, stored by CCObject::Play 0x0069B3D0); eluvian game_events.animation_played row and time"
 0x0057E640,crates/paragon/src/scripting/install_data.rs,that the cache is filled when,seed
-0x00805F20,crates/paragon/src/ui/appearance.rs,not read: that a pair slider's value read back is its positive target's weight less its negative one's (the,seed
-0x00805F20,crates/paragon/src/ui/appearance.rs,the engine's test of,seed
-0x0080ADA0,crates/paragon/src/ui/appearance.rs,the first values the code below gives where it does not read them (marked inferred).,seed
-0x0073A43C,crates/paragon/src/ui/appearance.rs,the portrait expression clip's length;,seed
-0x006FDCF0,crates/paragon/src/ui/army.rs,movie shows no counter. `CooldownPercent` is 0 (SetPlotActionCooldown is not modelled; inferred).,seed
-0x006FC480,crates/paragon/src/ui/army.rs,the event's creator is the same object.,seed
-0x00701B3B,crates/paragon/src/ui/fademap.rs,"(`fade_map`, the scripts' `WM_FAD_TAG`; inferred).",seed
-0x007F7DBF,crates/paragon/src/ui/fademap.rs,so a first opening shows each pin as it,seed
-0x006960C0,crates/paragon/src/ui/floaty.rs,"any point of that ray gives the same crossing, and it gives the",seed
-0x00748AAA,crates/paragon/src/ui/floaty.rs,as glow.rs).,seed
-0x00748A40,crates/paragon/src/ui/floaty.rs,"clips' places and the arrow's: an elf woman 1.55, a human man 1.75, an ogre 3.03 (that +0x64 is that row's is inferred",seed
-0x00B0F44C,crates/paragon/src/ui/floaty.rs,"node `head`, else 1.75 (0x00B0F44C). A placeable's (+0x6C8, 0x00750F80) is inferred.",seed
-0x00B0F44C,crates/paragon/src/ui/floaty.rs,"The creature's height where its model has no `head` (0x00B0F44C), and a placeable's (inferred, #169).",seed
-0x006FE4A0,crates/paragon/src/ui/floaty.rs,"the hover (+0x42D, `SetHighlighted`) taken as the glow's object under the cursor (+0x42F, glow.rs); the",seed
-0x00B0F44C,crates/paragon/src/ui/floaty.rs,"The object in the world: active, in the controlled creature's area (+0x1AC, inferred).",seed
 0x0062F250,crates/paragon/src/ui/gui.rs,the party's +0x100 list of ids is taken as empty; `CCParty::RebuildBar` writes it (call at 0x00635F2E),"runtime-state: party SummonedCreatureID (the summoned creature ids of the bar members, written by CCParty::RebuildBar)"
 0x005205A0,crates/paragon/src/ui/gui.rs,"until the interface pushes its own contexts (`PushContext` 0x005205A0): a popup, a pushed screen, the","runtime-state: controls context (the input contexts a movie pushes with PushContext, and the messages each lets through)"
-0x007083F0,crates/paragon/src/ui/journal.rs,"not read in the exe): a quest's objective being the first line of its text, and which quests a finished plot",seed
-0x006C6060,crates/paragon/src/ui/map.rs,what hides it in the engine was not read).,seed
-0x005270F0,crates/paragon/src/ui/messages.rs,a value of the wrong kind for a string or bool field is read as empty or false (the readers take the,seed
 0x004597B0,crates/paragon/src/ui/paperdoll.rs,"not read: the framing (mode 0's camera constants were not read: the figure's whole height with a margin, from a",seed
 unknown,crates/paragon/src/ui/paperdoll.rs,the,seed
-0x00630460,crates/paragon/src/ui/party.rs,a space and the class's,seed
-0x007183A0,crates/paragon/src/ui/party.rs,as for SubmitPartyChanges]. The handler tests no status.,seed
-0x007281B0,crates/paragon/src/ui/party.rs,DAOLib,seed
-0x005C5E80,crates/paragon/src/ui/party.rs,the world pass's effect taken for the clock's hold).,seed
-0x0076BEC0,crates/paragon/src/ui/picker_stage.rs,"the pan's sign (left is minus the camera's right) and its curve (linear; the engine's ""curve 3"" was not read).",seed
-0x00765470,crates/paragon/src/ui/picker_stage.rs,to be the material's,seed
-0x004D1E90,crates/paragon/src/ui/popup.rs,that a string id with no text is what fails the text's test (0x004D1E90 answers its +0x25 byte); that the input's filter is the name filter (the dog's name is the one input box the scripts ask for);,seed
-0x00846460,crates/paragon/src/ui/portrait.rs,"not read (#169): the clear (transparent), the target's format (the 3 given 0x00846460 is not decoded) and",seed
-unknown,crates/paragon/src/ui/portrait.rs,Setup gives the scene none that was found).,seed
-0x00662050,crates/paragon/src/ui/portrait.rs,"the columns are not read in the exe; the default row is a light from the camera's side, mostly behind it).",seed
+0x00847330,crates/paragon/src/ui/portrait.rs,"not read (#169): the target's format (the 3 given 0x00846460 is not decoded) and its sampling (Bevy's multisampling), and the record of a hero whose appearance changed since the record (PlaceCamera then takes the appearance's row) or of a save without the fields.",seed: the clear and the level of detail are read (Setup 0x007F3E20); the format enum given CreateRenderTarget 0x00847330 and the appearance-row case remain
 0x00729820,crates/paragon/src/ui/scenes.rs,"that the credits, the party picker, the tactics, the fade map, the item upgrade and the other scenes have no",seed
 0x005489A0,crates/paragon/src/ui/stage.rs,always set for a drawn figure).,seed
 0x007B22A0,crates/paragon/src/ui/stage.rs,"its sign, and that the movie sends one).",seed
 0x007BB890,crates/paragon/src/ui/stage.rs,"not read: the sign of the camera's pitch (checked against the picture), the turn buttons' and drag's directions;",seed
 0x007ECF00,crates/paragon/src/ui/store.rs,"(a sound and a fade), so none is sent: inferred.",seed
-0x007EC8B0,crates/paragon/src/ui/store.rs,that the screen opens once the conversation whose line asked for it has ended (the plots' GEN_OPEN_STORE is,seed
 0x00701F70,crates/paragon/src/ui/tree.rs,"`: the pointer attribute's text (slot 11 of vftable 0x00B15494,",runtime-state: worldmap SecondaryMap (the token's own value once the map is set; WorldMap+0x78)
 0x00719A90,crates/paragon/src/ui/tree.rs,"made again, as the pages ask after each pick (AbilityScene.SendSelectionMessage's FindAbilityChains 0x00719A90). INFERRED:",runtime-state: gui SkillChains (the notice the movie's SkillChains.<n> observers get after FindAbilityChains)
 0x00620680,crates/paragon/src/ui/tree.rs,that the minus of a result rounded to zero stays).,external: KERNEL32.DLL!GetNumberFormatW
-unknown,crates/paragon/src/ui/upgrade.rs,any length that covers every slot held lists the same).,seed
-unknown,crates/paragon/src/ui/upgrade.rs,as the store's).,seed
-0x00730490,crates/paragon/src/ui/upgrade.rs,"fills them was not read: here each member's items of the weapon set it is not using, with it as the owner (inferred).",seed
+0x00798190,crates/paragon/src/ui/upgrade.rs,whether `GetStoredItemIds`' sets include the active one was not decoded).,seed: OnShow 0x00730280 and GetStoredItemIds 0x00798190 are read; whether the active set is among the sets walked is not
 0x006C0A41,crates/paragon/src/world/area.rs,the .utp's field names are the loader's).,seed
 0x007500D0,crates/paragon/src/world/doors.rs,its caller is unread). A sprung trap (`WalkGrid::spring_trap`) stays off until undetected.,seed
 0x00A3BA80,crates/paragon/src/world/doors.rs,only the change sounds; inferred).,seed

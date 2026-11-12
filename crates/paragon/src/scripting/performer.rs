@@ -1726,7 +1726,10 @@ pub(super) fn lod_bands(
     game_camera: Option<Res<crate::camera::GameCamera>>,
     cut: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     dialogue: Option<Res<crate::conversation::dialogue::Dialogue>>,
-    lod_origin: Option<Res<crate::conversation::line_camera::LodOrigin>>,
+    (lod_origin, mut layout): (
+        Option<Res<crate::conversation::line_camera::LodOrigin>>,
+        ResMut<super::LayoutOrigin>,
+    ),
     cameras: Query<&Transform, With<crate::render::render_path::PathCamera>>,
     figures: Query<(&ScriptObject, Option<&crate::world::level::ClipTree>, &Transform)>,
     mut timing: Local<(
@@ -1873,6 +1876,7 @@ pub(super) fn lod_bands(
             (None, Some(origin)) if !cutscene => origin,
             _ => crate::audio::mixer::to_game(camera.translation),
         };
+        layout.0 = Some(eye);
         // The frame's own call, then the cut's and the line's with a thousand seconds (always due).
         manager.update(&mut world.0, game_dt, cx, |w| gather(w, eye), 0, &mut clock);
         if began || line_began {
@@ -1885,7 +1889,11 @@ pub(super) fn lod_bands(
     // from the new point, its classification under a 1 ms budget (see `ChunkOrigin::copy_focus`).
     if matches!(mode, GameMode::Explore | GameMode::Combat)
         && let Some(f) = focus
-        && chunk_origin.copy_focus(f.to_array(), mode == GameMode::Explore)
+        && {
+            let jumped = chunk_origin.copy_focus(f.to_array(), mode == GameMode::Explore);
+            layout.0 = chunk_origin.point().map(Vec3::from_array);
+            jumped
+        }
     {
         manager.update(
             &mut world.0,

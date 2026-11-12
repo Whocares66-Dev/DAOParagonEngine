@@ -453,6 +453,7 @@ pub struct ScriptPlugin;
 impl Plugin for ScriptPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ScriptWorld>()
+            .init_resource::<LayoutOrigin>()
             .init_resource::<ScriptCache>()
             .init_resource::<ScriptTrace>()
             .add_message::<crate::audio::creature_sound::ProjectileSound>()
@@ -568,6 +569,13 @@ impl Plugin for ScriptPlugin {
             );
     }
 }
+
+/// The point the controlled creature's area's layout keeps at +0x550 (the ChunkManager's origin, game space): the explore
+/// controller's focus the module update copies (`ChunkManager::Update` 0x005CA1B0), a conversation camera's place
+/// (0x0068D4B0) or a cutscene's LOD position (0x007D3A10). `LodManager::UpdateOrigin` (0x006170B0) and
+/// `IsObjectNearCameraFocus` (0x007C4AE0) read it. Written by the band pass (`performer::lod_bands`); none before it runs.
+#[derive(Resource, Default)]
+pub struct LayoutOrigin(pub Option<Vec3>);
 
 /// What runs each frame beside the creatures: `CCModule::Update` as the mode's update reaches it (core's `update_module`: the
 /// army's plot-action cooldowns, `ArmyControl::UpdateCooldowns` 0x006FC7B0, gated on the mode at 0x006946B9 of

@@ -7,6 +7,9 @@ pub struct ArmySlot {
     pub state: i32,
     pub health: i32,
     pub updated: bool,
+    /// `CooldownTime` (ArmyInfo +0xA0, the seconds left) and `CooldownPercent` (+0xB0, the part left): 0 with no cooldown.
+    pub cooldown_time: f32,
+    pub cooldown_percent: f32,
 }
 
 /// The bar as the movie reads it (`ArmyControl.*`).
@@ -44,7 +47,8 @@ pub fn get(army: Option<&ArmyView>, path: &str) -> Option<Option<String>> {
                 "State" => Some(s.state.to_string()),
                 "Health" => Some(s.health.to_string()),
                 "Updated" => flag(s.updated),
-                "CooldownPercent" => Some("0".into()),
+                "CooldownTime" => Some(s.cooldown_time.to_string()),
+                "CooldownPercent" => Some(s.cooldown_percent.to_string()),
                 _ => None,
             }
         }

@@ -7,8 +7,11 @@
 //!   name, GUI mode 3, which pauses), no arguments and no conditions (DAOLib dev/script_commands/stores.md); the script crate
 //!   keeps the request (`item_upgrade_asked`).
 //! - The scene: `GUIItemUpgrade` (ctor 0x00730490) registers `GUIItemUpgrade.InactiveWeaponSetItems` and
-//!   `.InactiveWeaponSetOwners`, two object id arrays (the items of the members' other weapon sets and who has each). What
-//!   fills them was not read: here each member's items of the weapon set it is not using, with it as the owner (inferred).
+//!   `.InactiveWeaponSetOwners`, two object id arrays. `OnShow` (0x00730280) fills them: for each creature of the party pool
+//!   (CCParty +0x244, in its order) the creature's `Equipment::GetStoredItemIds` (0x00798190: the item in every slot of every
+//!   `EquipmentSet`) appended to the items, and the creature's id appended to the owners until they are as long. Here core's
+//!   `weapon_sets` (the sets not active) stand for the stored items, the active set's being the `Equipment` entries the movie lists
+//!   first (inferred: whether `GetStoredItemIds`' sets include the active one was not decoded).
 //! - The movie (itemupgrade.gfx's ActionScript, FFDec export of the install's movie): `UpgradeableItemList` lists, for
 //!   each of `Party.Members` (or `Party.PoolMembers` where `Party.InCamp` is not 0) every `Equipment.<n>` with rune slots,
 //!   then its inactive set's items, then every `Party.Backpack.<n>` with rune slots or `Damaged`; `RuneList` lists the
@@ -138,7 +141,8 @@ pub fn count(tree: &Tree, path: &str) -> Option<usize> {
         ["Party", "Backpack"] => Some(view.backpack.len()),
         ["GUIItemUpgrade", "InactiveWeaponSetItems" | "InactiveWeaponSetOwners"] => Some(view.inactive.len()),
         // The equipment's slots, by slot number (the movie asks each of 0 to the count): the highest one held, and one.
-        // The engine's array length is not read (inferred: any length that covers every slot held lists the same).
+        // The movie asks each slot of 0 to the count: any length that covers every slot held lists the same items (the engine's own
+        // array is `Equipment`'s slot vector, whose length this is not).
         ["Party", "Members", i, "Equipment"] => Some(
             tree.members
                 .get(index(i)?)
@@ -190,7 +194,8 @@ pub fn view_changed(tree: &mut Tree, message: &str) {
 }
 
 /// OpenItemUpgradeGUI's screen, opened once nothing else is up and no conversation or cutscene runs (Sandal's line asks
-/// for it inside his conversation; that it opens once the conversation is over is inferred, as the store's).
+/// for it inside his conversation; it opens once the conversation is over, as the store's does: the request for the GUI mode waits,
+/// `GameModeController::TakeRequest` 0x00640C60).
 pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
     let mut t = tree.0.lock().unwrap();
     if t.front_end != 2 || !world.0.interface.item_upgrade_asked {

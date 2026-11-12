@@ -12,7 +12,8 @@
 //!   `ForScript_SetPlotActionState` 0x006FD150, kept by the script world's `PlotActions` (`set_set`, `set_state`). A saved
 //!   game's load (0x006FDCF0) calls SetPlotActionSet with the saved set (`stale`, built here once the table is read).
 //! - `Health` is the action's count (ArmyInfo +0x7C, which SetPlotActionCount writes), -1 unless a script sets it, so the
-//!   movie shows no counter. `CooldownPercent` is 0 (SetPlotActionCooldown is not modelled; inferred).
+//!   movie shows no counter. `CooldownTime` and `CooldownPercent` are what the action's cooldown has left
+//!   (SetPlotActionCooldown, 0x006FCF40: +0xA0 and +0xB0, counted down by UpdateCooldowns 0x006FC7B0), 0 with none.
 //! - The click: the movie sends `ArmyControl.UsePlotAction <slot>`; `ArmyControl::HandleMessage_UsePlotActionMessage`
 //!   0x006FC480 takes the shown list's entry at the slot, and if it holds an action delivers event 68 (0x44) with int0 =
 //!   the action's id to the area at once (`AIMaster::DeliverNow`). The target is the area of the controlled creature
@@ -74,6 +75,8 @@ pub(crate) fn sync(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
                 state: pa.states.get(&id).copied().unwrap_or(0),
                 health: pa.counts.get(&id).copied().unwrap_or(-1),
                 updated: pa.updated.contains(&id),
+                cooldown_time: pa.cooldowns.get(&id).map_or(0.0, |c| c.remaining),
+                cooldown_percent: pa.cooldowns.get(&id).map_or(0.0, |c| c.percent),
             }
         })
         .collect();
@@ -135,6 +138,8 @@ mod tests {
                     state: 1,
                     health: -1,
                     updated: true,
+                    cooldown_time: 2.5,
+                    cooldown_percent: 0.5,
                 }],
             }),
             ..Default::default()
@@ -145,5 +150,9 @@ mod tests {
         assert_eq!(tree.get("ArmyControl.Armies.0.Updated").as_deref(), Some("1"));
         assert_eq!(tree.get("ArmyControl.Armies.3.ArmyId").as_deref(), Some("0"));
         assert_eq!(tree.get("ArmyControl.Armies.3.Health").as_deref(), Some("-1"));
+        // The cooldown the action has left (ArmyInfo +0xA0, +0xB0), 0 for a slot with none.
+        assert_eq!(tree.get("ArmyControl.Armies.0.CooldownTime").as_deref(), Some("2.5"));
+        assert_eq!(tree.get("ArmyControl.Armies.0.CooldownPercent").as_deref(), Some("0.5"));
+        assert_eq!(tree.get("ArmyControl.Armies.3.CooldownPercent").as_deref(), Some("0"));
     }
 }

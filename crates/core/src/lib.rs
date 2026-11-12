@@ -135,7 +135,7 @@ pub use combat::threat::threat_update;
 pub use combat::{
     REASON_APPEARANCE_GROUP, REASON_DUAL, REASON_MELEE, REASON_MODE, REASON_RANGED, REASON_SHIELD, REASON_TWO_HANDED,
 };
-pub use combat::{ability_open, hostile_to, prereq_root, set_conjuring};
+pub use combat::{ability_open, hostile_to, hostile_to_group, prereq_root, set_conjuring};
 pub use commands::animation::{AnimationStep, Blend, PlayingAnimation};
 pub use commands::interact;
 pub use commands::queue::{
@@ -192,6 +192,7 @@ pub use interface::levelup::{
 };
 pub use interface::load_slot::{LOAD_FAILED_TEXT, LoadedSlot, SlotLoad, failed_popup};
 pub use interface::panels;
+pub use party::PARTY_GROUP;
 pub use party::is_pickable;
 pub use party::restore_state;
 // The game modes' tables and the fly-cam, fixed and movie modes (GameModes triage): the app's wiring calls them.
@@ -216,7 +217,7 @@ pub use interface::target_cycle::{
 };
 pub use interface::views;
 pub use interface::worldmap::{
-    LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, SavedPinDetails, TrailDef, WorldMap, merge_loaded_maps,
+    LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, Map, MapDef, PinDef, SavedPinDetails, TrailDef, WorldMap, merge_loaded_maps,
 };
 pub use interface::{
     AlertRequest, ConversationRequest, FloatyRequest, GameMode, Interface, Popup, QuestBanner, QuestNotice,

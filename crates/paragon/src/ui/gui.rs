@@ -1343,8 +1343,8 @@ fn refresh_tree(
     });
     // GUIItemUpgrade::OnShow (0x00730280) fills the two lists, the members' stored (inactive weapon set) item ids, and Close
     // (0x00730440) empties them; here they are made while the screen is up and dropped with it.
-    // The item upgrade's lists (gui_upgrade.rs): the backpack in its own order, and each member's items of the weapon set it
-    // is not using, with it.
+    // The item upgrade's lists (upgrade.rs): the backpack in its own order, and the items of the weapon sets of each creature of the
+    // party pool, in the pool's order (`OnShow` walks CCParty +0x244), each with its owner.
     tree.upgrade = tree.up(Screen::ItemUpgrade).then(|| {
         let backpack = w
             .backpack(w.party())
@@ -1352,7 +1352,7 @@ fn refresh_tree(
             .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
             .collect();
         let mut inactive = Vec::new();
-        for id in paragon_core::members_in_order(w) {
+        for id in paragon_core::party_pool(w) {
             let Some(o) = w.get(id) else { continue };
             let active = o.state.get("weapon_set").copied().unwrap_or(0);
             for (&(set, _), &item) in &o.weapon_sets {
@@ -4974,6 +4974,14 @@ pub(crate) fn pop_full_screens(t: &mut Tree) {
     t.crafting = None;
 }
 
+/// Whether a load leaves GameModeGUI's `+0x95` cleared: `GameModeLoading::SetLoadKind` (0x006C63F0, for the kinds 4, 5 and 7 at
+/// 0x006C647A, 0x006C64AC and 0x006C64CF) calls `UseWorldMapAsScreen` (0x006C6060), which clears it only with the world map's
+/// scene shown (+0xBC, 0x006C607C) and a travel state (`WorldMap::GetTravelState`) that is not 0 (0x006C608E): then the leave
+/// pops nothing. Any other load's pops every screen.
+fn keeps_world_map_up(loading_kind: i32, map_shown: bool, travel_state: u8) -> bool {
+    matches!(loading_kind, 4 | 5 | 7) && map_shown && travel_state != 0
+}
+
 /// A full-screen screen up runs GameModeGUI (3, #202): its coming enters the mode (`World::enter_gui_mode`, 0x007187D0,
 /// which pauses, recording whether the game was paused already) and its going leaves it for the standing base mode
 /// (`World::leave_gui_mode`, 0x007188C0: the tutorial box goes off, #200), unpausing unless the game was paused at the
@@ -5002,10 +5010,17 @@ fn screen_pause(
             *entered = false;
             // GameModeGUI::Leave (0x007188C0) unpauses what entering paused in every case; a world map's load (loading
             // kinds 4, 5, 7) only keeps its screens up for the load's own steps.
-            let map_loading = interface.game_mode == GameMode::Loading && matches!(interface.loading_kind, 4 | 5 | 7);
+            let mut t = tree.0.lock().unwrap();
+            let map_loading = interface.game_mode == GameMode::Loading
+                && keeps_world_map_up(
+                    interface.loading_kind,
+                    t.screen == Screen::WorldMap,
+                    interface.world_map.travel.state,
+                );
             if !map_loading {
-                pop_full_screens(&mut tree.0.lock().unwrap());
+                pop_full_screens(&mut t);
             }
+            drop(t);
             if *ours && !interface.gui_was_paused {
                 time.unpause();
             }
@@ -5644,6 +5659,16 @@ fn specialisation_open(w: &paragon_core::World, data: &crate::scripting::install
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    /// `UseWorldMapAsScreen` 0x006C6060: only a map shown with a travel state clears GameModeGUI's +0x95 for a load of kind 4, 5 or 7;
+    /// a load of any other kind, or with no travel, is popped by the leave.
+    #[test]
+    fn a_load_keeps_the_world_map_up_only_with_a_travel() {
+        assert!(keeps_world_map_up(5, true, 2));
+        assert!(!keeps_world_map_up(5, true, 0), "no travel: popped");
+        assert!(!keeps_world_map_up(5, false, 2), "map not shown");
+        assert!(!keeps_world_map_up(1, true, 2), "another kind");
+    }
 
     type Cell = (Option<f64>, Option<&'static str>);
 

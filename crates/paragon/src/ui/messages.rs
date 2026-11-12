@@ -17,9 +17,9 @@
 //! Paragon's message handlers take text, as the fscommand's route gives it (`ExternalCommands.SendMessageArgs`), so the
 //! typed route (`ExternalCommands.SendMessageValues`, which no shipped movie calls) is turned into the same text here.
 //!
-//! INFERRED (#169): a value of the wrong kind for a string or bool field is read as empty or false (the readers take the
-//! payload as they find it: a string's pointer read as a bool, a number's bits as a string, neither of which a shipped movie
-//! sends); the fields of the messages marked `None` are not read.
+//! A value of the wrong kind is read as the payload is found (`ReadBool` 0x005270F0, `ReadWString` 0x005270A0 test no type): a
+//! number's low byte for a bool field is reproduced; a string's pointer read as a bool and a number read as a string's pointer
+//! are addresses, which read here as false and empty. The fields of the messages marked `None` are not read.
 
 use paragon_core::panels::messages::Value;
 use paragon_gui::player::ExternalValue;

@@ -16,8 +16,10 @@
 //! - The close is CloseStoreMessage (0x007EC8B0): every item's trade state cleared (prices read it), the sold and the bought
 //!   added again so stacks merge.
 //!
-//! Inferred: that the screen opens once the conversation whose line asked for it has ended (the plots' GEN_OPEN_STORE is
-//! set by a reply's action); the movie's own check of the purse right after its BuyItem (StoreItemEntry plays the error sound when the
+//! The screen opens once the conversation whose line asked for it has ended (the plots' GEN_OPEN_STORE is set by a reply's
+//! action): `OPENSTORE` (0x0065A8B0) sends OpenStoreMessage, whose handler (0x007EB9D0) sends SetFullScreenGUIMessage("Store"), whose
+//! handler (0x0060B260) requests the GUI mode (`SetGameMode(3)`), and `GameModeController::TakeRequest` (0x00640C60) holds a request
+//! while a conversation or cutscene runs ([`paragon_core::GameMode::take_request`]: neither is interruptible). The movie's own check of the purse right after its BuyItem (StoreItemEntry plays the error sound when the
 //! purse has not changed by then) sees the purse a frame late here, so a purchase sounds as an error.
 
 use crate::conversation::dialogue::Talks;
@@ -103,7 +105,8 @@ pub(crate) fn message(
                 Err(why) => {
                     info!("gui: {name} {item} x{count} refused: {why:?}");
                     // A purchase the backpack refused flashes the store's full overlay (`Store.FlashFullOverlay`,
-                    // 0x007ECF00). The message argument the movie takes is unused by `Store.ShowFullOverlay`
+                    // 0x007ECF00, which gives the callback the refusal's text, `LocString::GetText` 0x004D1EB0 of the move's string at
+                    // 0x007ED14C). The movie's `FlashFullOverlay` shows the overlay and hides it on an interval
                     // (a sound and a fade), so none is sent: inferred.
                     if why == paragon_core::store::Refused::NoRoom && name == "Store.BuyItem" {
                         tree.0.lock().unwrap().invokes.push(crate::ui::tree::Invoke::new(

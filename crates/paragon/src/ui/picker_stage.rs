@@ -25,7 +25,9 @@
 //! `SkinnedMesh::joints`), so the bodies were drawn in the camp and only the weapons (on the clone's own bones) at the
 //! stage; `reveal` puts each joint on the clone's bone at the same place in the tree.
 //!
-//! Inferred: the pan's sign (left is minus the camera's right) and its curve (linear; the engine's "curve 3" was not read).
+//! The pan: `HandleMessage_PanCameraLeftMessage` (0x00765990) takes the rig's position (+0x70) less the orientation's x axis
+//! (`Quaternion::GetXAxis`, a unit vector: the camera's right), `PanCameraRightMessage` (0x007659E0) adds it, both through
+//! `CameraRig::SetPosition(.., 1.0, 3)`, whose curve 3 is the sine ease below.
 
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::ui::gui::SharedTree;
@@ -826,8 +828,10 @@ const UNAVAILABLE_TINT: f32 = 0.85;
 /// The stage's lights on the figures' character materials: the three figure lights of the stage level's `_lc` layout
 /// (oth999d_0_lc, affect domain 1: char_001 to char_003) and its layout's ambient, as the engine's light list gives a
 /// figure in that area. The rest (no sun in a room level; the probe near black) is as `gui_portrait::light` leaves it.
-/// And the entry's tint (FUN_00765830 to the scene object's colour and amount, 0x00765470): inferred to be the material's
-/// mml_vTintColor, which the character shaders divide the colour by (rgb) and fade (alpha).
+/// And the entry's tint (`PartyPickerEntry::RefreshTint` 0x00765830 to `SetTint` 0x00765470: the model's `SetTintColor` 0x00A5D730 and
+/// `SetColorAlpha` 0x00A5D780, `Object::SetTintColor` 0x00546920 and `SetTintAlpha` 0x00546970, `ApplyTintColor` 0x005452C0, each
+/// mesh node's `ObjectNodeMesh::SetTintColor` 0x0055A970): the material's mml_vTintColor, which the character shaders divide the
+/// colour by (rgb) and fade (alpha).
 fn lighting(
     sets: Query<&crate::world::level::StageSet>,
     figures: Query<(Entity, Option<&PickerPose>), With<PickerClone>>,

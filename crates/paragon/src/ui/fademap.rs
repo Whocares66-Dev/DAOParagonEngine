@@ -9,8 +9,8 @@
 //!   `fade_map.map`: the world map's load (0x00701990) makes a map object of each `.map` and sets +0x88 to the one whose
 //!   file is that name (0x00701B3B). Its pins are the script world's (worldmap.rs), their states set by the scripts
 //!   (cir_mapgui_h's `CIR_MapGUI_UpdateActivePins`); the Fade's scripts make it the primary map too
-//!   (`CIR_MapGUI_ActivateFadeMap`), so a pin's travel is the world map's. The map's tag is taken for its file's name
-//!   (`fade_map`, the scripts' `WM_FAD_TAG`; inferred).
+//!   (`CIR_MapGUI_ActivateFadeMap`), so a pin's travel is the world map's. The map is found by its resource's name, as
+//!   the exe's wide-string `==` does at 0x00701B5D (its own tag, `fade_map`, is not what picks it).
 //! - The movie (FFDec export of the install's fademap.gfx): `FadeMap.StartScene` counts `WorldMap.FadeMap.Locations` and
 //!   primes each pin from `.Name`, `.State` and `.LastState`, then writes `.LastState` back with the state (so the next
 //!   opening animates what changed: a pin completed since, one unlocked since); the player's marker is on the pin whose
@@ -19,9 +19,9 @@
 //!   FadeMap's PlayerLocation.AreaTag> <index>`, the world map's travel (gui_map.rs). There is no close button.
 //! - How the player leaves: by a pin's travel (the transition's loading mode takes the full-screen GUI down, as the world
 //!   map's does), or by Escape, GameModeGUI's `Hide full screen` binding (DAOLib dev/GUI.md, "Who sends the messages").
-//! - A pin's `LastState` is its own attribute (pin +0x98, registered at 0x007F7DBF, beside `State` at +0x88). Its value
-//!   before the movie first writes it is not read: here the pin's state (inferred), so a first opening shows each pin as it
-//!   is, with no animation.
+//! - A pin's `LastState` is its own attribute (pin +0x98, registered at 0x007F7DBF, beside `State` at +0x88). The pin's
+//!   constructor (0x007F7AE0) makes it 0; the movie's write and a save's field 0x4199 (0x007F7090) are its only writers, so
+//!   a first opening shows each pin that is not 0 animating in, and the movie's write is kept on the pin.
 
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
@@ -29,12 +29,19 @@ use crate::ui::tree::{PinView, Screen, Tree};
 use bevy::prelude::*;
 
 /// The map the engine's `WorldMap.FadeMap` is (its file `fade_map.map`).
-const FADE_MAP: &str = "fade_map";
+const FADE_MAP: &str = "fade_map.map";
+
+/// The world map's `FadeMap` (+0x88): the map whose resource is `fade_map.map` (0x00701B5D's `==`).
+fn fade_map(wm: &paragon_core::WorldMap) -> Option<&paragon_core::Map> {
+    wm.maps.values().find(|m| m.name == FADE_MAP)
+}
 
 /// The Fade map as the movie reads it (`WorldMap.FadeMap.*`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FadeMapView {
     pub pins: Vec<PinView>,
+    /// Each pin's `LastState` (+0x98), by the pins' order.
+    pub last_states: Vec<i32>,
     /// The area the party is in (`PlayerLocation.AreaTag`).
     pub player_area: String,
 }
@@ -58,8 +65,14 @@ pub fn get(tree: &Tree, path: &str) -> Option<Option<String>> {
             match *f {
                 "Name" => Some(p.name.clone()),
                 "State" => Some(p.state.to_string()),
-                // Until the movie writes it (the tree's `written` answers first).
-                "LastState" => Some(p.state.to_string()),
+                // The pin's own attribute, 0 from its constructor until the movie writes it (sync takes the write back).
+                "LastState" => Some(
+                    view.last_states
+                        .get(n.parse::<usize>().ok()?)
+                        .copied()
+                        .unwrap_or(0)
+                        .to_string(),
+                ),
                 "AreaTag" => Some(p.area.clone()),
                 "Tag" => Some(p.tag.clone()),
                 "X" => Some(p.x.to_string()),
@@ -103,6 +116,17 @@ pub(crate) fn open(
         t.fademap = None;
         return;
     }
+    // What the movie wrote: each pin's LastState, kept on the pin (+0x98).
+    let ids: Vec<u32> = fade_map(&world.0.interface.world_map)
+        .map(|m| m.pins.clone())
+        .unwrap_or_default();
+    for (n, id) in ids.iter().enumerate() {
+        if let Some(v) = t.written.remove(&format!("WorldMap.FadeMap.Locations.{n}.LastState")) {
+            if let (Ok(v), Some(p)) = (v.parse::<i32>(), world.0.interface.world_map.pins.get_mut(id)) {
+                p.last_state = v;
+            }
+        }
+    }
     let w = &world.0;
     let wm = &w.interface.world_map;
     let player_area = w
@@ -110,10 +134,7 @@ pub(crate) fn open(
         .and_then(|c| w.get(c.area))
         .map(|a| a.tag.to_ascii_lowercase())
         .unwrap_or_default();
-    let pins = wm
-        .maps
-        .values()
-        .find(|m| m.tag.eq_ignore_ascii_case(FADE_MAP))
+    let pins = fade_map(wm)
         .map(|m| {
             m.pins
                 .iter()
@@ -131,7 +152,20 @@ pub(crate) fn open(
                 .collect()
         })
         .unwrap_or_default();
-    let view = FadeMapView { pins, player_area };
+    let last_states = fade_map(wm)
+        .map(|m| {
+            m.pins
+                .iter()
+                .filter_map(|id| wm.pins.get(id))
+                .map(|p| p.last_state)
+                .collect()
+        })
+        .unwrap_or_default();
+    let view = FadeMapView {
+        pins,
+        last_states,
+        player_area,
+    };
     if t.fademap.as_ref() != Some(&view) {
         t.fademap = Some(view);
     }
@@ -140,6 +174,22 @@ pub(crate) fn open(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `WorldMap::LoadMapResources` (0x00701990 at 0x00701B5D): `FadeMap` is the map whose resource name is `fade_map.map`, whatever
+    /// its tag.
+    #[test]
+    fn the_fade_map_is_the_map_of_that_resource() {
+        let mut wm = paragon_core::WorldMap::default();
+        let map = |name: &str, tag: &str| paragon_core::Map {
+            name: name.into(),
+            tag: tag.into(),
+            ..Default::default()
+        };
+        wm.maps.insert(1, map("wide_open_world.map", "fade_map"));
+        assert!(fade_map(&wm).is_none());
+        wm.maps.insert(2, map("fade_map.map", "other"));
+        assert_eq!(fade_map(&wm).map(|m| m.tag.as_str()), Some("other"));
+    }
 
     #[test]
     fn the_pins_and_their_last_state() {
@@ -154,13 +204,15 @@ mod tests {
             screen: Screen::FadeMap,
             fademap: Some(FadeMapView {
                 pins: vec![pin("wml_fad_raw_fade", 2), pin("wml_fad_sloth", 3)],
+                last_states: vec![0, 0],
                 player_area: "cir300ar_fade".into(),
             }),
             ..Default::default()
         };
         assert_eq!(tree.count("WorldMap.FadeMap.Locations"), 2);
         assert_eq!(tree.get("WorldMap.FadeMap.Locations.1.State").as_deref(), Some("3"));
-        assert_eq!(tree.get("WorldMap.FadeMap.Locations.1.LastState").as_deref(), Some("3"));
+        // The constructor's 0 (0x007F7AE0), not the pin's state.
+        assert_eq!(tree.get("WorldMap.FadeMap.Locations.1.LastState").as_deref(), Some("0"));
         assert_eq!(
             tree.get("WorldMap.FadeMap.Locations.0.AreaTag").as_deref(),
             Some("wml_fad_raw_fade_ar")

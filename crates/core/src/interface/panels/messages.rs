@@ -139,6 +139,10 @@ fn field_text(field: Field, value: &Value) -> String {
     match (field, value) {
         (Field::Text, Value::String(s)) => s.clone(),
         (Field::Bool, Value::Bool(b)) => u8::from(*b).to_string(),
+        // `ReadBool` (0x005270F0) copies the byte at the value's payload (+8) whatever the value is: a number's is the low byte of
+        // its 64 bits. A string's payload is a pointer and a number's is read as a pointer by `ReadWString`: addresses, which
+        // are not reproducible; they read as 0 and empty.
+        (Field::Bool, Value::Number(n)) => (n.to_bits() as u8).to_string(),
         (Field::Bool, _) => "0".into(),
         (Field::Int, Value::Number(n)) => int(*n).to_string(),
         (Field::Unsigned, Value::Number(n)) => unsigned(*n).to_string(),
@@ -203,6 +207,14 @@ mod tests {
         assert_eq!(set_cursor_name("SetCursor standard").as_deref(), Some("standard"));
         assert_eq!(set_cursor_name("GUI.SetCursorMessage").as_deref(), Some(""));
         assert_eq!(set_cursor_name("GUI.StartDragging 1 2"), None);
+    }
+
+    /// `GFxValueDataStream::ReadBool` 0x005270F0 copies the payload's first byte: a number sent for a bool field is its bits' low byte.
+    #[test]
+    fn a_bool_field_takes_the_first_payload_byte_of_a_number() {
+        assert_eq!(field_text(Field::Bool, &Value::Number(1.0)), "0");
+        assert_eq!(field_text(Field::Bool, &Value::Number(f64::from_bits(0x1_01))), "1");
+        assert_eq!(field_text(Field::Bool, &Value::Bool(true)), "1");
     }
 
     #[test]

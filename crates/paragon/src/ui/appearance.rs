@@ -17,7 +17,7 @@
 //!   chargenmorphcfg.xml's lists' counts (core's preset::ReadMorphConfig).
 //! - The running game (Eluvian's `data` on the tree, 2026-10-22, after CharGenStartAppearanceScene, for a human male and
 //!   female, an elf male and a dwarf male): the names, groups, ranges and integral flags as listed here, the same as read, and
-//!   the first values the code below gives where it does not read them (marked inferred).
+//!   the first values read back from the preset as 0x00805F20 does (below).
 //!
 //!
 //! The head the sliders make (#172): the engine's editor, GUIPaperdoll's, read in the GOG exe (Ghidra over DAOrigins.exe).
@@ -37,10 +37,10 @@
 //! - The list sliders' setters (hair, beard, colours, eyebrows, stubble, skin, make-up) are DAOLib dev/CHARGEN.md's table,
 //!   "Choices and colours" (read), and their first values are read back as 0x00805F20 does: an entry's place in its list.
 //!
-//! Inferred, not read: that a pair slider's value read back is its positive target's weight less its negative one's (the
-//! only inverse of the setter: 0x00805F20 subtracts one from the other); that the slider setters 0x00809980 calls on its copy
-//! with a beard (0 into the mouth, cheek, chin and jaw sliders) change nothing of the head, the targets being written
-//! before. Left: the tattoos (0x22 to 0x24: their list, the paperdoll's +0x2C4, is not read), the head swapped alone on the
+//! A pair slider's value read back is one target's weight less its pair's (0x00805F20 at 0x00805F69 on: the positive target's
+//! less the negative's); the slider setters 0x00809980 calls with a beard (0 into the mouth, cheek, chin and jaw sliders)
+//! only store the slider (SetMouthHeight 0x00803300: the weight into +0x1F8 and a queued update), the targets having been
+//! written by ApplySliderValues (0x00808510) before. Left: the tattoos (0x22 to 0x24: their list, the paperdoll's +0x2C4, is not read), the head swapped alone on the
 //! figure (the engine's ApplyMorph keeps the figure and its animation; here the figure is made again).
 
 use daolib_sys::{HeadPreset, Index, Morph, MorphConfig};
@@ -74,9 +74,9 @@ pub fn sliders(
     let rg = race_gender(race, gender);
     // `GetGender() == 1` (0x007FDCA0's test).
     let male = gender == 1;
-    // A beard where the race and gender's beards list has more than its empty first entry (inferred: the engine's test of
-    // "the race has beards" is not read); the stubble for a male not an elf (racial type 2; DAOLib dev/CHARGEN.md).
-    let beards = male && config.list("beards", rg).len() > 1;
+    // A beard where the race and gender's beards list is not empty (0x0080ADA0: the list's count tested for 0, then the
+    // slider's top its count less one); the stubble for a male not an elf (racial type 2, 0x0080ADA0's `GetRacialType() == 2`).
+    let beards = male && !config.list("beards", rg).is_empty();
     let stubble = male && race != 2;
     // A list slider's top: its list's last entry.
     let top = |kind: &str| config.list(kind, rg).len().saturating_sub(1) as f32;
@@ -184,15 +184,15 @@ pub fn sliders(
         add(id, label, 7, -1.0, 1.0, false);
     }
     // Portrait: the portrait's camera and backdrop (0x32 to 0x36, 0x38 the backdrop; 0x0080C043 to 0x0080C3E8; 0x37 is added
-    // at 0x0073A43C but not built). The expression's top is 0x007FDC90's (inferred: the portrait expression clip's length;
-    // 0.133333 in the game).
+    // at 0x0073A43C but not built). The expression's top is what GetPortraitExpressionMax (0x007FDC90) returns, a constant 0.13333334
+    // (BuildSliderEntries calls it at 0x0080C372).
     add(0x32, 374751, 8, -30.0, 30.0, false);
     add(0x33, 374752, 8, -45.0, 45.0, false);
     add(0x34, 374753, 8, 0.5, 0.72, false);
     add(0x35, 374754, 8, -0.036, 0.036, false);
     add(0x36, 374755, 8, -0.02, 0.1, false);
     add(0x38, 374756, 8, 1.0, 20.0, true);
-    add(0x39, 374757, 8, 0.0, 0.133_333, false);
+    add(0x39, 374757, 8, 0.0, 0.133_333_34, false);
     let read = read_back(rg, models);
     let beard = preset.and_then(|m| m.parts.get(3)).is_some_and(|b| !b.is_empty());
     for s in &mut out {
@@ -711,7 +711,7 @@ mod tests {
         for rg in 0..6u8 {
             lists.push(("heads".to_owned(), Some(rg), names(9)));
             lists.push(("hairs".to_owned(), Some(rg), names(19)));
-            let beards = if rg == 0 || rg == 2 { 7 } else { 1 };
+            let beards = if rg == 0 || rg == 2 { 7 } else { 0 };
             lists.push(("beards".to_owned(), Some(rg), names(beards)));
         }
         for (kind, n) in [
@@ -751,5 +751,7 @@ mod tests {
         // The tattoo slider runs to its list's count less 0.999: a Dalish elf's 17 entries, not the config's 9.
         let dalish = sliders(&c, 2, 1, 1, None, &[], 0, &label);
         assert!((dalish[3].max - 16.001).abs() < 1e-4);
+        // The portrait expression's top: GetPortraitExpressionMax (0x007FDC90) returns 0.13333334.
+        assert_eq!(dalish.iter().find(|s| s.id == 0x39).unwrap().max, 0.133_333_34);
     }
 }

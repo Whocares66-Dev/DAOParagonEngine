@@ -15402,3 +15402,4 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x005C5E80,replaced,"Stub::ReturnFalse as GameModePartyPicker's slot 18, the world pass's gate (0x00641F90 asks it): core's GameMode::runs_world holds the AI pass; the app's other systems have no gate, so ui/party.rs hold stops the virtual clock while the picker is up."

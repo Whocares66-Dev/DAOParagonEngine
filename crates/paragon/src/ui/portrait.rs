@@ -23,9 +23,12 @@
 //! 0x007F3175-0x007F31D1). The picture is written as the game's shaders write it, gamma values stored as they are (the
 //! game's target is 8-bit, its shaders apply no tone map; the movie reads the pixels as stored).
 //!
-//! Inferred, not read (#169): the clear (transparent), the target's format (the 3 given 0x00846460 is not decoded) and
-//! its sampling (Bevy's multisampling), the figure's level of detail (its level 0: the clone's mode 14, 0x00695220, was
-//! not read for it), and the record of a hero whose appearance changed since the record (PlaceCamera then takes the
+//! The clear is transparent black (`Setup` 0x007F3E20 gives `SetClearColor` 0x004597B0 four zeros); the figure's level of detail
+//! is its level 0 (`Setup` gives `CCObject::SetUnavailableLevels` 0x00695220 the mask 0xE: levels 1 to 3 released,
+//! `AnimBase::SetUnavailableLevels` 0x00A5CAE0).
+//!
+//! Inferred, not read (#169): the target's format (the 3 given 0x00846460 is not decoded) and its sampling (Bevy's
+//! multisampling), and the record of a hero whose appearance changed since the record (PlaceCamera then takes the
 //! appearance's row) or of a save without the fields. Not done: the light's place for a creature with no head node (the
 //! engine aims at the scene's origin; here no picture is made).
 
@@ -156,8 +159,9 @@ pub(crate) struct Pose {
     pub(crate) distance: f32,
     pub(crate) z: f32,
     pub(crate) x: f32,
-    /// LightXAdjust, LightYAdjust, LightZAdjust: where the light is from the head, in the camera's right, back and up
-    /// (inferred: the columns are not read in the exe; the default row is a light from the camera's side, mostly behind it).
+    /// LightXAdjust, LightYAdjust, LightZAdjust: where the lights' rig and the probe stand in the scene's frame (`PlaceCamera`
+    /// 0x007F3130 gives both nodes, +0x10 and +0x14, the position (param 7, 8, 9), the columns 0x8327EA19, 0x1E280B6F and
+    /// 0x62492EB4, whatever the camera does).
     pub(crate) light: Vec3,
     /// The Expression column: the time, in seconds, the portrait expression clip is held at.
     pub(crate) expression: f32,
@@ -935,7 +939,8 @@ pub(crate) fn light(params: &mut DaoCharacterParams, lights: &[(Vec3, f32, Vec3)
         params.light_color[i] = colour.extend(1.0);
     }
     params.misc.z = lights.len() as f32;
-    // No fog in the portrait's scene (inferred, #169: Setup gives the scene none that was found).
+    // No fog in the portrait's scene: `Setup` (0x007F3E20) calls no fog setter on it, so its fog list is the constructor's empty one,
+    // which `ISceneInstance::GetFogParameters` (0x00539810) answers as no data.
     params.fog.y = 0.0;
     params.dynamic_light[1].w = 0.0;
 }

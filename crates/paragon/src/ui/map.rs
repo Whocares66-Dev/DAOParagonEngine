@@ -729,13 +729,8 @@ pub fn travel(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut leg: Lo
         let mut t = tree.0.lock().unwrap();
         match t.map_leg {
             // A load the scripts began with the screen up and no travel (`sp_module_travel` going straight back from the camp to
-            // where the party left for it): it is not the load's screen (0x006C6060 wants a travel), and is hidden after the
-            // load (inferred: what hides it in the engine was not read).
-            Leg::None if (loading || moved) && matches!(t.screen, Screen::WorldMap | Screen::FadeMap) && !t.closing => {
-                t.map_leg = Leg::Loading;
-                t.map_motion = None;
-                info!("world map: an area loads under the screen");
-            }
+            // where the party left for it) is not the load's screen (0x006C6060 wants a travel state): GameModeGUI's leave
+            // (0x007188C0) pops the screen as the mode changes, which gui.rs's `screen_pause` does.
             Leg::Sent if loading || moved => {
                 t.map_leg = Leg::Loading;
                 info!("world map: the leg's area loads");

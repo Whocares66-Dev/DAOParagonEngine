@@ -34,9 +34,10 @@
 //!   mode with PopupLayer as its screen (`SetGameMode(3)`, `GameModeGUI::SetScreen(0x1E)`), which pauses the game; the
 //!   box's close ends the mode (`HandleMessage_DialogBoxClosedMessage` 0x0060FB50).
 //!
-//! Inferred (#169): that a string id with no text is what fails the text's test (0x004D1E90 answers its +0x25 byte); that the input's filter is the name filter (the dog's name is the one input box the scripts ask for);
-//! that GameModeCombat runs the explore update's call; that the box's text is valid (0x00606BEB's refusal of an invalid
-//! one is not ported). `world.interface.popups` is the script side's queue: the gate is applied here, as it's taken, which
+//! The text's test (`ShowPopup` 0x00606BD0 at 0x00606BEB, `LocString::EnsureResolved` 0x004D1E90) answers the byte +0x25, which
+//! `LocString::Resolve` (0x004D1D50) sets when the talk table has the id: an id with no entry fails it, an entry whose text is
+//! empty does not ([`resolves`]). `GameModeCombat::Update` (0x0076E6C0) is the explore update, so combat runs the same call.
+//! The engine sets `Filter` to 1 for every box (0x00606C2B); what the movie makes of it is the movie's. `world.interface.popups` is the script side's queue: the gate is applied here, as it's taken, which
 //! keeps the first asked and drops the rest as 0x00606BD0 would have.
 
 use crate::conversation::dialogue::Talks;
@@ -52,6 +53,12 @@ const BUTTON_COLUMNS: [&str; 4] = ["Button1", "Button2", "Button3", "Button4"];
 const POPUPS: i32 = 207;
 
 pub(crate) use paragon_core::panels::popup::{gate, needs_gui_mode, reset_popup, shows_pending, unset};
+/// Whether the box's text resolves: the talk table has its string id (`LocString::Resolve` 0x004D1D50 sets +0x25 only then), an
+/// empty text included.
+fn resolves(id: i32, talks: &Talks) -> bool {
+    u32::try_from(id).is_ok_and(|id| talks.string(id).is_some())
+}
+
 /// The script box waiting, shown when no box is up and the mode runs the pending box: written under `GUIPopupLayer` and shown
 /// by the popup movie, which takes the pointer and the keys until a button is pressed.
 pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, install: Res<Install>, talks: Res<Talks>) {
@@ -71,7 +78,7 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
             .and_then(|id| talks.string(id))
             .unwrap_or_default()
     };
-    if text(p.message).is_empty() {
+    if !resolves(p.message, &talks) {
         info!("gui: popup {} has no text: not shown", p.message);
         return;
     }
@@ -171,4 +178,18 @@ pub(crate) fn message(
         warn!("gui: popup result: {err}");
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `ShowPopup` 0x00606BD0 shows a box only when `LocString::EnsureResolved` (0x004D1E90) answers: an id the talk table does not have
+    /// (-1, or any with no tables) fails.
+    #[test]
+    fn a_string_id_with_no_entry_fails_the_text_test() {
+        let talks = Talks::default();
+        assert!(!resolves(-1, &talks));
+        assert!(!resolves(5, &talks));
+    }
 }

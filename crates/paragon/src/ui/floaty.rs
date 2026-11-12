@@ -24,12 +24,15 @@
 //!   arrows (`CCParty::Add` 0x00637560); the plot icons (`CCObject::UpdatePlotMarker` 0x006979A0); the barks
 //!   (`CAmbientDialogManager::PlayLine` 0x006FE4A0) ([`markers`]).
 //!
-//! INFERRED (#169): the hover (+0x42D, `SetHighlighted`) taken as the glow's object under the cursor (+0x42F, glow.rs); the
-//! object's "in the world" byte (+0x1AC) as its being active in the controlled creature's area, its going out as its floaties'
-//! removal (`~CCObject` 0x0069A1C3); placeable +0x638 as passing; a
-//! placeable's height (+0x6C8, 0x00750F80, not read where it is set) as 1 m; the area's floaty point (layout +0x550) as
-//! the camera's eye; `IsInCombat` (`[[+0xC60]] == 1`) as the creature's `combat_state` 1; the arrow's start (the camera's
-//! slots 0x34 and 0x30 summed) as a metre ahead of the eye. Not
+//! Read in the exe: the hover (+0x42D, `SetHighlighted`) is the cursor object (`UpdateHighlightedObject` 0x0070D6E0, explore
+//! +0xCC), not the glow's mouse-over (+0x42F, `SetHoverObject` 0x0070C040); the object's "in the world" byte (+0x1AC) is its
+//! visible byte (`CCObject::SetVisible` 0x0069A950 at 0x0069A985; `UpdatePlotMarker` 0x006979A0 tests it), its going out
+//! the removal of its floaties (`~CCObject` 0x0069A1C3); a placeable's +0x638 is its BaseType, 1 for a door, which has no
+//! marker (0x0074CABA); a placeable's height (+0x6C8, `GetHeight` 0x00750F80) is written by `InitFields`, `OnModelReady`,
+//! `FinishLoad` and the copy (`paragon_core::get_height` says how, and where the model's box is not at hand); the area's
+//! floaty point (layout +0x550) is the ChunkManager's origin ([`crate::scripting::LayoutOrigin`]); `IsInCombat` is
+//! `[[+0xC60]] == 1`, the combat word `GetCombatState` (0x0065DDD0) returns, the creature's `combat_state`; the arrow's
+//! start is the explore controller's focus plus its pivot offset (0x006960C0: slots 0x30 and 0x34). Not
 //! ported: the icons' and action bars' line of sight (`World::IsRayClear`, mask 0x3024) and room test, a placeable's room
 //! test on a room level (`CCParty::IsObjectInMemberRoom`), the action bar (kind 4: what writes its record, +0xB64, is not
 //! read), the stats flag 8 (`ClassHasMana`; the movie does not read it).
@@ -86,8 +89,17 @@ const FLOATY_RANGE: f32 = 50.0;
 /// `CCObject::IsWithinCameraRange` (0x00694DF0, 0x00B03BF8), and a placeable's own camera distance (0x0074CA20, 0x00C0CBC0).
 const CAMERA_RANGE: f32 = 60.0;
 const PLACEABLE_RANGE: f32 = 50.0;
-/// The creature's height where its model has no `head` (0x00B0F44C).
-const NO_HEAD: f32 = 1.75;
+/// The height `CAppearance::SizeFromAprBase` (0x00748A40) starts from, the float 0x3FE66666 it passes to `SetHeight` when the
+/// apr_base row has no Height cell.
+const APPEARANCE_HEIGHT: f32 = 1.8;
+/// A placeable's BaseType (+0x638) of a door, which `CCPlaceable::UpdateInteractionMarker` (0x0074CA80, the compare at
+/// 0x0074CABA) gives no marker.
+const DOOR_BASE_TYPE: i32 = 1;
+/// Whether a placeable's BaseType (+0x638) is a door's.
+fn is_door(base_type: Option<i32>) -> bool {
+    base_type == Some(DOOR_BASE_TYPE)
+}
+
 /// The ambient manager's bark colour (0x006FE779: 0xFFFFFF).
 const WHITE: u32 = 0x00FF_FFFF;
 
@@ -740,6 +752,26 @@ pub(crate) fn edge_crossing(from: Vec3, to: Vec3, planes: &[(Vec3, f32)]) -> Opt
         .min_by(|a, b| a.distance_squared(from).total_cmp(&b.distance_squared(from)))
 }
 
+/// The object `SetHighlighted` (+0x42D) has been given 1: the cursor object (`UpdateHighlightedObject` 0x0070D6E0).
+fn highlighted_object(under: crate::input::controls::UnderCursor) -> Option<u32> {
+    match under {
+        crate::input::controls::UnderCursor::Object(id) => Some(id),
+        _ => None,
+    }
+}
+
+/// `IsObjectNearCameraFocus` (0x007C4AE0): the squared distance in x and y from the layout's point (0x007C4B52,
+/// `DistanceSquaredXY`) is under 2500 (0x007C4B5A).
+fn in_floaty_range(point: Vec3, at: [f32; 3]) -> bool {
+    Vec2::new(at[0] - point.x, at[1] - point.y).length_squared() < FLOATY_RANGE * FLOATY_RANGE
+}
+
+/// The point the arrow's line starts from (0x006960C0): the explore controller's pivot (`GetFocus` + `GetPivotOffset`), or
+/// without a controller the point a metre ahead of the eye.
+fn indicator_from(pivot: Option<Vec3>, ahead: Vec3) -> Vec3 {
+    pivot.unwrap_or(ahead)
+}
+
 /// The plane through three points, its normal toward the side `inside` lies on.
 fn plane(a: Vec3, b: Vec3, c: Vec3, inside: Vec3) -> (Vec3, f32) {
     let n = (b - a).cross(c - a).normalize_or_zero();
@@ -760,6 +792,10 @@ struct View {
     level: bevy::math::Affine3A,
     /// The stage's size the movie told (`GUI.UpdateFloatyLayerStageSize`), which places are scaled to (0x0063C0FD).
     stage: Option<(f32, f32)>,
+    /// The explore controller's pivot in the game's space: its focus (slot 0x30, `GetFocus` 0x0076EC30) and its pivot offset (slot
+    /// 0x34, `GetPivotOffset` 0x0076F640) summed, the point `GetOffscreenIndicatorPosition` draws its line from (0x006960C0).
+    /// None with the level viewer's free camera, which has no controller.
+    pivot: Option<Vec3>,
 }
 
 impl View {
@@ -788,12 +824,15 @@ impl View {
     }
 
     /// `GetOffscreenIndicatorPosition` (0x006960C0): the place projected, or, where the line to it from a point ahead of
-    /// the eye crosses a side of the view, that crossing projected. The point is the camera's slots 0x34 and 0x30 summed, taken
-    /// as a metre along the look (inferred, #169): any point of that ray gives the same crossing, and it gives the
-    /// running game's arrow to the pixel (x 1681.3 against 1681, a thug behind the camera at 1.75 m).
+    /// the pivot crosses a side of the view, that crossing projected. The point is the explore controller's slots 0x30 and 0x34
+    /// summed (0x006960C0 at its `Camera` reads: `GetFocus` and `GetPivotOffset`), [`View::pivot`]; with the free camera, which
+    /// has none, a metre along the look. (The running game's arrow: x 1681.3 against 1681, a thug behind the camera at 1.75 m.)
     fn get_offscreen_indicator_position(&self, game: Vec3) -> (i32, i32) {
         let at = self.bevy(game);
-        let from = self.eye.translation() + *self.eye.forward();
+        let from = indicator_from(
+            self.pivot.map(|p| self.bevy(p)),
+            self.eye.translation() + *self.eye.forward(),
+        );
         let point = edge_crossing(from, at, &self.planes).unwrap_or(at);
         self.pixel(point).map_or((0, 0), |(p, _)| (p.x as i32, p.y as i32))
     }
@@ -806,7 +845,6 @@ struct Frame<'a> {
     mode: GameMode,
     tactical: bool,
     members: Vec<u32>,
-    controlled: u32,
     area: Option<u32>,
     /// This frame's stats floaties' names, by owner.
     names: HashMap<u32, String>,
@@ -817,12 +855,16 @@ struct Frame<'a> {
     room_level: bool,
     /// Where the rooms of the objects are cast ([`crate::movement::ground::Ground::room_of`]).
     ground: Option<&'a crate::movement::ground::Ground>,
+    /// The area layout's +0x550 ([`crate::scripting::LayoutOrigin`]), which `IsObjectNearCameraFocus` measures from.
+    layout_origin: Option<Vec3>,
 }
 
-/// A creature's height as slot 0x1B0 gives it: the apr_base cell `CAppearance::SizeFromAprBase` (0x00748A40) stored, a found
-/// 0 too (the call at 0x00748AAA leaves the preset only for a missing cell), else the node `head`, else [`NO_HEAD`].
-fn creature_height(cell: Option<f32>, head: Option<f32>) -> f32 {
-    cell.or(head).unwrap_or(NO_HEAD)
+/// A creature's height as slot 0x1B0 gives it (`CCCreature::GetHeight` 0x006A1A30 returns the appearance's +0x64 while it has an
+/// appearance object): the apr_base cell `CAppearance::SizeFromAprBase` (0x00748A40) passed to `SetHeight` (0x007484E0), a found
+/// 0 too (`CRules::GetFloat` leaves the preset only for a missing cell), else the preset [`APPEARANCE_HEIGHT`]. The node `head`
+/// of that function is for a creature with no appearance object, which a creature in the world always has.
+fn creature_height(cell: Option<f32>) -> f32 {
+    cell.unwrap_or(APPEARANCE_HEIGHT)
 }
 
 impl Frame<'_> {
@@ -846,9 +888,8 @@ impl Frame<'_> {
 
     /// Slot 0x1B0 with 0 (`CCCreature` 0x006A1A30): the appearance object's +0x64 (+0x7B0), its apr_base row's Height,
     /// Height_F for a woman (`CAppearance::SizeFromAprBase` 0x00748A40). Measured in the running game from the message
-    /// clips' places and the arrow's: an elf woman 1.55, a human man 1.75, an ogre 3.03 (that +0x64 is that row's is inferred
-    /// from these, #169: what writes it is not read). Without a row, the same function's
-    /// node `head`, else 1.75 (0x00B0F44C). A placeable's is its +0x6C8 (`CCPlaceable::GetHeight` 0x00750F80), the top height its
+    /// clips' places and the arrow's: an elf woman 1.55, a human man 1.75, an ogre 3.03 (`SetHeight` 0x007484E0 is the only writer
+    /// of +0x64 but the copy 0x0074A610, and `SizeFromAprBase` its only other source). Without a row, 1.8. A placeable's is its +0x6C8 (`CCPlaceable::GetHeight` 0x00750F80), the top height its
     /// model loaded with (`paragon_core::get_height`: placeable_types' Height; a type with none reads 0, the model's bounding
     /// box not being at hand here).
     fn height(&self, o: &paragon_core::Object) -> f32 {
@@ -869,12 +910,13 @@ impl Frame<'_> {
                     // 0x00748AAA: a found cell is stored as it is, even 0; only a missing one falls back.
                     .map(|h| h as f32)
             });
-        creature_height(row, o.creature.head)
+        creature_height(row)
     }
 
-    /// The object in the world: active, in the controlled creature's area (+0x1AC, inferred).
+    /// The object's visible byte (+0x1AC, which `CCObject::SetVisible` 0x0069A950 writes at 0x0069A985 and `UpdatePlotMarker`
+    /// 0x006979A0 tests first), in the controlled creature's area (the area whose objects the explore update walks).
     fn in_world(&self, o: &paragon_core::Object) -> bool {
-        o.is_active() && Some(o.area) == self.area
+        o.scene.shown() && Some(o.area) == self.area
     }
 
     fn raised(&self, owner: u32) -> Option<Vec3> {
@@ -883,9 +925,16 @@ impl Frame<'_> {
             .then(|| Vec3::from_array(o.position) + Vec3::Z * (self.height(o) + ABOVE))
     }
 
-    /// The object hostile (+0x4E8): to the controlled creature (inferred, as glow.rs).
+    /// The creature's cached IsHostile (+0x4E8): hostile to the party's group (`OnGroupChanged` 0x006B8250 sets it from the party's
+    /// group, party+0x1E4, and the creature's; `QueuePerceivedOfGroup` 0x006B8470's tail from `IsCreatureHostileToGroup`).
     fn hostile(&self, id: u32) -> bool {
-        !self.members.contains(&id) && paragon_core::hostile_to(self.w, self.controlled, id)
+        !self.members.contains(&id) && paragon_core::hostile_to_group(self.w, paragon_core::PARTY_GROUP, id)
+    }
+
+    /// The point `IsObjectNearCameraFocus` (0x007C4AE0) measures from: the layout's +0x550 ([`crate::scripting::LayoutOrigin`]);
+    /// the camera's eye until the band pass has written one.
+    fn floaty_point(&self) -> Vec3 {
+        self.layout_origin.unwrap_or_else(|| self.eye())
     }
 
     fn eye(&self) -> Vec3 {
@@ -998,6 +1047,10 @@ fn update(
     install: Res<Install>,
     talks: Res<Talks>,
     glow: Res<ObjectGlow>,
+    (under, layout): (
+        Res<crate::input::controls::UnderCursor>,
+        Res<crate::scripting::LayoutOrigin>,
+    ),
     game_camera: Res<crate::camera::GameCamera>,
     cameras: Query<(&Camera, &GlobalTransform), With<PathCamera>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
@@ -1056,6 +1109,9 @@ fn update(
         back_buffer,
         level,
         stage,
+        pivot: game_camera
+            .eye_and_focus()
+            .map(|(_, focus)| focus + Vec3::Z * game_camera.get_pivot_offset()),
     };
     let names = &mut *names;
     let w = &world.0;
@@ -1068,16 +1124,19 @@ fn update(
         mode: w.interface.game_mode,
         tactical: game_camera.is_tactical_view(),
         members,
-        controlled,
         area,
         names: HashMap::new(),
         install: &install.0,
         heights: &names.heights,
         room_level: cutoff.rooms(),
         ground: ground.as_deref(),
+        layout_origin: layout.0,
     };
     requests_taken(&mut layer, &frame, &options, requests);
-    markers(&mut layer, &frame, &glow, &options);
+    // +0x42D: `UpdateHighlightedObject` (0x0070D6E0, from the explore update at 0x00713071) gives `SetHighlighted` (slot 0x1AC) 1 on
+    // the cursor object (+0xCC), 0 on the one before.
+    let highlighted = highlighted_object(*under);
+    markers(&mut layer, &frame, &glow, highlighted, &options);
     bark_lines(&mut layer, &frame, &options, &barks);
     if !ready {
         return;
@@ -1115,10 +1174,9 @@ fn requests_taken(layer: &mut FloatyLayer, f: &Frame, options: &Choices, request
                 duration,
             } => {
                 let Some(o) = f.w.get(object) else { continue };
-                let eye = f.eye();
                 // `IsObjectNearCameraFocus` (0x007C4AE0) refuses a creature whose byte +0xCFC is 0 (0x007C4B14) before the range.
                 let near = (o.kind != ObjectType::Creature || f.w.slice.is_flagged(object))
-                    && Vec2::new(o.position[0] - eye.x, o.position[1] - eye.y).length() < FLOATY_RANGE;
+                    && in_floaty_range(f.floaty_point(), o.position);
                 if !f.in_world(o) || !near {
                     continue;
                 }
@@ -1167,7 +1225,7 @@ fn requests_taken(layer: &mut FloatyLayer, f: &Frame, options: &Choices, request
 /// - A plot icon (0x006979A0) for an object in the world, with PlotAssist on, not in the party: `PlotDestination` for a
 ///   destination, else `PlotGiver` for a giver, else none; given again where it changes, and to all as the area does (the
 ///   layer's `OnShow` 0x00725200).
-fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, options: &Choices) {
+fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, highlighted: Option<u32>, options: &Choices) {
     let w = f.w;
     // Gone, or out of the world: its floaties go (`~CCObject`).
     let owners: Vec<u32> = layer.floaties.values().map(|x| x.owner).collect();
@@ -1195,15 +1253,15 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, options: &Choi
         let in_world = f.in_world(o);
         let to_camera = Vec3::from_array(o.position).distance(eye);
         let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
-        let lit = glow.key || glow.hover == Some(id);
+        let lit = glow.key || highlighted == Some(id);
         if explore {
             let stats = match o.kind {
                 ObjectType::Creature => {
                     // `CCCreature::UpdateInteractionMarker` (0x006A52C0): its tests, which core holds.
                     let party = f.members.contains(&id);
                     paragon_core::floaty_stats::creature_stats_floaty(paragon_core::floaty_stats::StatsInputs {
-                        target: target == Some(id),    // +0xA10, 0x006A52CA
-                        hover: glow.hover == Some(id), // +0x42D, 0x006A52D3
+                        target: target == Some(id),     // +0xA10, 0x006A52CA
+                        hover: highlighted == Some(id), // +0x42D, 0x006A52D3
                         force: glow.key, // the highlight key's `IsDown`, the call's argument (0x0070D340), 0x006A52DA
                         active: o.is_active(), // slot 0x6C and +0x421, 0x006A52EE
                         alive: !w.creature_dead(id), // slot 0x1D0, 0x006A530D
@@ -1216,12 +1274,13 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, options: &Choi
                         party_present: !f.members.is_empty(),    // `CCCreature::GetParty` 0x006A2CC0
                         seen_by_party: o.creature.seen_by_party, // +0xB80, 0x006A3E9B
                         // `IsObjectNearCameraFocus` (0x007C4AE0): refuses a creature whose byte +0xCFC is 0 (0x007C4B14).
-                        near_focus: w.slice.is_flagged(id)
-                            && Vec2::new(o.position[0] - eye.x, o.position[1] - eye.y).length() < FLOATY_RANGE,
+                        near_focus: w.slice.is_flagged(id) && in_floaty_range(f.floaty_point(), o.position),
                     })
                 }
                 _ => {
                     lit && interactive
+                        // BaseType (+0x638) is not 1, a door (0x0074CAB6).
+                        && !is_door(o.state.get("base_type").copied())
                         && o.is_active()
                         && in_world
                         && to_camera <= CAMERA_RANGE
@@ -1541,6 +1600,39 @@ mod tests {
         assert_eq!(edge_crossing(from, Vec3::new(1.0, 1.0, -10.0), &planes), None);
     }
 
+    /// `CCPlaceable::UpdateInteractionMarker` 0x0074CA80 (0x0074CABA): a placeable whose BaseType (+0x638) is 1 has no marker.
+    #[test]
+    fn a_door_has_no_interaction_marker() {
+        assert!(is_door(Some(1)));
+        assert!(!is_door(Some(0)));
+        assert!(!is_door(None));
+    }
+
+    /// `IsObjectNearCameraFocus` 0x007C4AE0: 2-D, under 50 m (2500 squared) of the point; height is not counted.
+    #[test]
+    fn the_floaty_range_is_flat_and_strict() {
+        let point = Vec3::new(10.0, 10.0, 0.0);
+        assert!(in_floaty_range(point, [59.9, 10.0, 100.0]));
+        assert!(!in_floaty_range(point, [60.0, 10.0, 0.0]));
+    }
+
+    /// `UpdateHighlightedObject` 0x0070D6E0: `SetHighlighted` goes to the cursor object (explore +0xCC) and to no other.
+    #[test]
+    fn the_highlighted_object_is_the_cursor_object() {
+        use crate::input::controls::UnderCursor;
+        assert_eq!(highlighted_object(UnderCursor::Object(7)), Some(7));
+        assert_eq!(highlighted_object(UnderCursor::Nothing), None);
+    }
+
+    /// 0x006960C0 sums the controller's slots 0x30 and 0x34 (focus and pivot offset): the line starts at the pivot when there is a
+    /// controller.
+    #[test]
+    fn the_arrow_starts_from_the_controllers_pivot() {
+        let pivot = Vec3::new(1.0, 2.0, 3.0);
+        assert_eq!(indicator_from(Some(pivot), Vec3::ZERO), pivot);
+        assert_eq!(indicator_from(None, Vec3::ONE), Vec3::ONE);
+    }
+
     /// The batch's groups go only with something in their first list, in the engine's order.
     #[test]
     fn a_group_goes_only_when_its_first_list_has_something() {
@@ -1571,14 +1663,14 @@ mod tests {
 
 #[cfg(test)]
 mod creature_height_tests {
-    use super::{NO_HEAD, creature_height};
+    use super::{APPEARANCE_HEIGHT, creature_height};
 
     /// `CAppearance::SizeFromAprBase` 0x00748A40 (the call at 0x00748AAA): a Height cell of 0 is stored as it is, so the
-    /// height is 0; only a missing cell falls back to the node head, and then to the default.
+    /// height is 0; only a missing cell leaves the preset 1.8 (0x3FE66666) that `SetHeight` is given.
     #[test]
     fn size_from_apr_base_0x00748a40_a_found_zero_height_stands() {
-        assert_eq!(creature_height(Some(0.0), Some(1.2)), 0.0);
-        assert_eq!(creature_height(None, Some(1.2)), 1.2);
-        assert_eq!(creature_height(None, None), NO_HEAD);
+        assert_eq!(creature_height(Some(0.0)), 0.0);
+        assert_eq!(creature_height(None), APPEARANCE_HEIGHT);
+        assert_eq!(APPEARANCE_HEIGHT, 1.8);
     }
 }

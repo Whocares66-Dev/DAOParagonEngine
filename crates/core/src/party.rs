@@ -355,7 +355,7 @@ fn with_states(world: &World, states: &[i32]) -> Vec<u32> {
 pub const ON_SELECT: i32 = 89;
 /// The party's group id (party+0x1E4, what a creature added to the active party takes): GROUP_PC,
 /// 0, from CCParty's constructor (0x0063A3C0), never changed.
-pub(crate) const PARTY_GROUP: i32 = 0;
+pub const PARTY_GROUP: i32 = 0;
 /// `CSERVERAIMASTER_AI_LEVEL_*` of the chooser: very high for the controlled, normal for a party member.
 const AI_CONTROLLED: i32 = 4;
 const AI_MEMBER: i32 = 3;
@@ -764,7 +764,7 @@ impl Scene {
     }
 
     /// The visible byte (+0x1AC) `SetVisible` 0x0069A950 writes: shown, as the pass last asked.
-    pub(crate) fn shown(&self) -> bool {
+    pub fn shown(&self) -> bool {
         self.shown
     }
 
@@ -2141,6 +2141,14 @@ mod tests {
         SET_PRIMARY_CONTROLLED, SET_TACTIC_ENTRY,
     };
     use Value::{Int as I, Object as O};
+
+    /// The visible byte (+0x1AC) `CCObject::SetVisible` writes (0x0069A985): an object in the scene has it, one loaded out of it
+    /// (`Scene::gone`) has not. The floaties' "in the world" test (`CCObject::UpdatePlotMarker` 0x006979A0) reads it.
+    #[test]
+    fn the_visible_byte_is_the_scenes_shown() {
+        assert!(Scene::default().shown());
+        assert!(!Scene::gone().shown());
+    }
 
     /// ForScript_SetAILevel (0x0064B480): -1 clears a held level of 0..=4 (0x0064B4A1 -> ClearAILevel 0x0064B240, its
     /// 0x0064B24D `ja` leaving any other); 0..=4 is stored, anything past 4 nothing (0x0064B4AF); a lock holds the level
