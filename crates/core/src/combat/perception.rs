@@ -732,7 +732,9 @@ pub(crate) fn perceive_with(
         return;
     };
     for id in world.update_order() {
-        perceive_one(world, &frame, id, view, sight);
+        if crate::world_update::turn_of(world, id).is_some_and(|t| t.combatant_block) {
+            perceive_one(world, &frame, id, view, sight);
+        }
     }
 }
 
@@ -764,13 +766,8 @@ fn update(
     // null), nor for one in no room (+0x41C null, 0x006B8A11): the three exits all jump to the function's end
     // (0x006B8D08) before the countdown (+0xC38), the hostility pass, the lost and the newcomers, so a perceiver in no
     // room keeps its list as it is. Its room is the host's `view` of itself (true for any creature in a room, its own
-    // room being in view). An inactive one does nothing at all: `CCCreature::Update` skips the whole update while its
-    // active byte +0x2C5 is 0 (0x006BE4D9-0x006BE4E0), as the candidates' filter does.
-    if world.creature_dead(perceiver)
-        || !crate::creature_update::updates_combatant(world, perceiver)
-        || world.get(me.area).is_none()
-        || !view(world, perceiver, perceiver)
-    {
+    // room being in view). Whether it is called at all is its turn's (`Turn::combatant_block`).
+    if world.creature_dead(perceiver) || world.get(me.area).is_none() || !view(world, perceiver, perceiver) {
         return;
     }
     let (area, at) = (me.area, me.position);

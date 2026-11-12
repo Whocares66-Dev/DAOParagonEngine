@@ -47,19 +47,13 @@ fn expire(mode: GameMode) -> Expired {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, [0.0; 3]);
     let hero = w.hero();
-    let members = [hero];
-    let party = Party {
-        members: &members,
-        controlled: hero,
-        mode,
-    };
+    let party = Party { controlled: hero, mode };
     let frame = Frame {
         elapsed_ms: 1,
         pause_main: true,
         moving: false,
         combat_trees: false,
         command_ended: false,
-        ambient: true,
     };
     let base = base_ms(&NoTables, mode, false, paragon_core::hostile_to(&w, c, hero));
     let before = w.random;

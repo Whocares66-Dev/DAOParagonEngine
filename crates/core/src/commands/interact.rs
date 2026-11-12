@@ -239,38 +239,28 @@ pub fn asks(c: &CommandData) -> (i32, i32, i32, bool) {
     )
 }
 
-/// The clips a creature partner is made to play by the interactions aimed at it: `InteractWithObject` (0x007A6EA0) plays the
-/// partner's clip of the other side in the same step as its own, so the partner needs the rows of the family its actor does
-/// not take (`first_side` of the actor, inverted) in the creature table, whether or not it has a command of its own. Each
-/// creature partner of an interact command under way or waiting, with those rows.
-pub fn partner_rows(world: &crate::world::World, data: &dyn Data) -> Vec<(u32, Vec<i32>)> {
-    let mut out: Vec<(u32, Vec<i32>)> = Vec::new();
-    for (&id, o) in &world.objects {
-        let Some(command) = o.current.as_ref().or(o.commands.front()) else {
-            continue;
-        };
-        if command.kind != crate::commands::INTERACT {
-            continue;
-        }
-        let Some(&partner) = command.objects.first() else {
-            continue;
-        };
-        if partner == id
-            || !world
-                .get(partner)
-                .is_some_and(|p| p.kind == crate::world::ObjectType::Creature)
-        {
-            continue;
-        }
-        let (row, ..) = asks(command);
-        let own_side = first_side(command.flag(FLAG_INITIATOR), true);
-        let rows = clips_of(data, TABLE_SYNC_CREATURE, !own_side, row);
-        match out.iter_mut().find(|(p, _)| *p == partner) {
-            Some((_, have)) => have.extend(rows),
-            None => out.push((partner, rows)),
-        }
+/// The clips an actor's interaction makes its creature partner play: `InteractWithObject` (0x007A6EA0) plays the partner's
+/// clip of the other side in the actor's own step (CALL 0x007A7206), so the actor's step readies the rows of the family it
+/// does not take (`first_side` of the actor, inverted) in the creature table, whether or not the partner has a command of its
+/// own. Asked of the one actor whose step it is, for its interact command under way or waiting; none for another command, a
+/// partner that is no creature, or the actor itself.
+pub fn partner_rows(world: &crate::world::World, actor: u32, data: &dyn Data) -> Option<(u32, Vec<i32>)> {
+    let o = world.get(actor)?;
+    let command = o.current.as_ref().or(o.commands.front())?;
+    if command.kind != crate::commands::INTERACT {
+        return None;
     }
-    out
+    let partner = *command.objects.first()?;
+    if partner == actor
+        || !world
+            .get(partner)
+            .is_some_and(|p| p.kind == crate::world::ObjectType::Creature)
+    {
+        return None;
+    }
+    let (row, ..) = asks(command);
+    let own_side = first_side(command.flag(FLAG_INITIATOR), true);
+    Some((partner, clips_of(data, TABLE_SYNC_CREATURE, !own_side, row)))
 }
 
 /// A facing vector (the game's x and y) as the walker's angle: its model looks along +y at 0, as a use takes a front.
@@ -545,9 +535,11 @@ mod tests {
         c.flags = vec![false, false, true];
         w.get_mut(actor).unwrap().commands.push_back(c);
         // The initiator takes the plain family (Enter, Exit); its partner is owed the Sync family.
-        assert_eq!(partner_rows(&w, &Rows), vec![(partner, vec![701, 703])]);
+        assert_eq!(partner_rows(&w, actor, &Rows), Some((partner, vec![701, 703])));
+        // The partner's own step readies nothing: the rows are the actor's step's.
+        assert_eq!(partner_rows(&w, partner, &Rows), None);
         // A partner that is no creature, or the actor itself, is owed none.
         w.get_mut(actor).unwrap().commands[0].objects = vec![actor];
-        assert!(partner_rows(&w, &Rows).is_empty());
+        assert_eq!(partner_rows(&w, actor, &Rows), None);
     }
 }

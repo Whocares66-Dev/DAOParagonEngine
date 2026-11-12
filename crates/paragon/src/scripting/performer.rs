@@ -1450,15 +1450,12 @@ pub(super) fn idle_twitch(
     mut creatures: Query<(&ScriptObject, &mut Performer, &ClipSet)>,
 ) {
     let frame_ms = paragon_core::ai_slice::ms_of(time.delta_secs());
-    let members = paragon_core::members_in_order(&world.0);
     let party = paragon_core::idle_twitch::Party {
-        members: &members,
         controlled: paragon_core::controlled(&world.0),
         mode: world.0.interface.game_mode,
     };
     // The creature's command ends since its last turn (`EndShared` rolls the countdown again at once).
     let ended = world.0.twitch_resets.contains(&pass.id);
-    let ambient = pass.ambient;
     world.0.twitch_resets.retain(|o| *o != pass.id);
     let data = InstallData::new(&install.0, None);
     let mut turn = creatures.iter_many_mut(&pass.entities);
@@ -1475,7 +1472,6 @@ pub(super) fn idle_twitch(
             moving: performer.moving,
             combat_trees: performer.clips.combat_trees(),
             command_ended: ended,
-            ambient,
         };
         paragon_core::idle_twitch::update(&mut world.0, object.0, &party, &frame, &mut performer.twitch_ms, &data);
     }
@@ -2163,18 +2159,17 @@ pub(super) fn fetch_clips(
     )>,
     pass: Res<super::world_pass::PassCreature>,
 ) {
-    // A creature partner of an interaction is made to play its clip of the other side by the actor's step
-    // (`InteractWithObject` 0x007A6EA0), whether or not it has a command of its own: its rows are made ready as the actor's are.
+    // An interaction's creature partner plays its clip of the other side in the actor's step (`InteractWithObject` 0x007A6EA0),
+    // whether or not it has a command of its own: this step, the actor's, readies the partner's rows, found by its id among
+    // the frame's bodies.
     let rows = InstallData::new(&install.0, None);
-    let owed = paragon_core::interact::partner_rows(&world.0, &rows); // 0x007A7206
-    let mut turn = creatures.iter_many_mut(&pass.entities);
-    while let Some(item) = turn.fetch_next() {
-        // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
-        let Ok((object, mut performer, graph, rest, tree)) = item else {
-            continue;
-        };
-        if let Some((_, rows)) = owed.iter().find(|(p, _)| *p == object.0) {
-            for &row in rows {
+    if let Some((partner, owed)) = paragon_core::interact::partner_rows(&world.0, pass.id, &rows) {
+        // 0x007A7206
+        for &entity in pass.bodies.get(&partner).into_iter().flatten() {
+            let Ok((_, mut performer, graph, rest, tree)) = creatures.get_mut(entity) else {
+                continue;
+            };
+            for &row in &owed {
                 if !performer.clips.contains_key(&row) {
                     load_row(
                         &install.0,
@@ -2189,6 +2184,13 @@ pub(super) fn fetch_clips(
                 }
             }
         }
+    }
+    let mut turn = creatures.iter_many_mut(&pass.entities);
+    while let Some(item) = turn.fetch_next() {
+        // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
+        let Ok((object, mut performer, graph, rest, tree)) = item else {
+            continue;
+        };
         if performer.animation.is_some() {
             continue;
         }
@@ -2657,7 +2659,7 @@ mod figure_tests {
         app.insert_resource(crate::scripting::world_pass::PassCreature {
             id,
             entities: vec![entity],
-            ambient: false,
+            ..Default::default()
         });
         let drawn = draw(app.world_mut(), entity, true);
         app.update();
@@ -2699,7 +2701,7 @@ mod figure_tests {
         app.insert_resource(crate::scripting::world_pass::PassCreature {
             id,
             entities: vec![entity],
-            ambient: false,
+            ..Default::default()
         });
         let stance_of = |speed: f32| super::Stance {
             pause: AnimationNodeIndex::new(1),
@@ -2784,7 +2786,7 @@ mod figure_tests {
             app.insert_resource(crate::scripting::world_pass::PassCreature {
                 id,
                 entities: vec![entity],
-                ambient: false,
+                ..Default::default()
             });
             set(&mut app, id, "humanoid", 1);
             set(&mut app, id, "combat_state", combat);

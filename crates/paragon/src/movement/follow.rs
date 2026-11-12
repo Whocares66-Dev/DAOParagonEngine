@@ -213,7 +213,8 @@ fn follow_party(
     walkers: Query<(&ScriptObject, &Transform, &Walker, &GlobalTransform)>,
     camera: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
 ) {
-    if pass.id != paragon_core::controlled(&world.0) {
+    // The controlled creature's statue block (its turn's `party_update`, CALL 0x006BE876).
+    if !pass.turn.party_update() {
         return;
     }
     // `IsObjectOnScreen` (0x007C4D20), for the catch-up: INFERRED (#169), the creature's chest point inside the game camera's

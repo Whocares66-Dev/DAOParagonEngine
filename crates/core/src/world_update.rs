@@ -101,28 +101,76 @@ pub fn begin(
     crate::ai_slice::begin_frame(world, frame_ms, loading).then_some(Frame { frame_ms, perception })
 }
 
-/// A creature's turn: whose it is and the update's ambient flag (`[ESP+0x17]`, set at 0x006BE5F4 where the creature is not in
-/// the party and its AMBIENT_SYSTEM_STATE has bit 1), which picks which of the twitch's two calls it gets.
-#[derive(Clone, Copy, Debug)]
+/// A creature's turn: whose it is, and which parts of `CCCreature::Update` (0x006BE4B0) run for it, decided once at the
+/// update's head ([`turn_of`]). This is the one place that decides: the core's parts and the host's per-creature systems run
+/// as it says and test none of its conditions again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Turn {
     pub id: u32,
+    /// The update's ambient flag (`[ESP+0x17]`, set at 0x006BE5F4): not in the party (0x006BE55F) and AMBIENT_SYSTEM_STATE's
+    /// ENABLED bit (0x006BE5EC). The ambient branch runs, and the twitch's first call (0x006BE6D2).
     pub ambient: bool,
+    /// The `Combatant` (+0xBD4) = 0 block (0x006BE77F): perception (0x006BE786).
+    pub combatant_block: bool,
+    /// Inside it, the statue (+0xC94) = 0 block (0x006BE7A9): the party byte to the rings, the party's update, the twitch's
+    /// second call.
+    pub statue_block: bool,
+    /// The controlled creature (0x006BE575, `GetControlledCreatureId` against its own id), whose statue block runs the
+    /// party's update (0x006BE876).
+    pub controlled: bool,
 }
 
-/// The head of a creature's update at its turn (V8b): the ambient flag read once (0x006BE5C2-0x006BE5F4), and the ambient
-/// branch ([`crate::creature_update::ambient`], its AMBIENT_CONTINUE run at once, logged in `done`). The host's twitch
-/// follows where the flag is set (0x006BE6D2), before the effects.
-pub fn ambient_part(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) -> Turn {
-    let ambient = crate::creature_update::updates(f.world, id) && crate::creature_update::ambient_branch(f.world, id);
-    if let Some(scripts) = f.scripts.as_deref_mut() {
+impl Turn {
+    /// The twitch's first call, after the ambient branch (0x006BE6D2).
+    pub fn twitch_in_ambient(&self) -> bool {
+        self.ambient
+    }
+
+    /// The twitch's second call, at the statue block's end where the ambient flag is clear (0x006BE87B, 0x006BE884).
+    pub fn twitch_in_statue_block(&self) -> bool {
+        self.statue_block && !self.ambient
+    }
+
+    /// The party's update (`CCParty::Update` 0x00630F60, CALL at 0x006BE876): the controlled creature's statue block.
+    pub fn party_update(&self) -> bool {
+        self.statue_block && self.controlled
+    }
+}
+
+/// The head of `CCCreature::Update` (0x006BE4B0): `None` where it returns at once and nothing of it runs (0x006BE4D9 the
+/// active byte +0x2C5, 0x006BE4F0 no mode controller, 0x006BE51C a participant of the conversation playing, and a creature
+/// the pass did not take: [`crate::creature_update::updates`]); else its [`Turn`], the blocks decided in the function's order.
+pub fn turn_of(world: &World, id: u32) -> Option<Turn> {
+    if !crate::creature_update::updates(world, id) {
+        return None;
+    }
+    let state = |key: &str| world.get(id).and_then(|o| o.state.get(key).copied()).unwrap_or(0);
+    let combatant_block = state("combatant") == 0; // 0x006BE77F `CMP [ESI+0xBD4], 0`
+    Some(Turn {
+        id,
+        ambient: crate::creature_update::ambient_branch(world, id),
+        combatant_block,
+        statue_block: combatant_block && state("statue") == 0, // 0x006BE7A9 `CMP byte [ESI+0xC94], 0`
+        controlled: crate::party::controlled(world) == id,
+    })
+}
+
+/// The head of a creature's update at its turn (V8b): its [`Turn`] decided ([`turn_of`]; with `None` the update returns and
+/// none of its parts runs, the host's included), then the ambient branch where the flag is set
+/// ([`crate::creature_update::ambient`], its AMBIENT_CONTINUE run at once, logged in `done`). The host's twitch follows where
+/// the flag is set (0x006BE6D2), before the effects.
+pub fn ambient_part(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) -> Option<Turn> {
+    let turn = turn_of(f.world, id)?;
+    if turn.ambient
+        && let Some(scripts) = f.scripts.as_deref_mut()
+    {
         crate::creature_update::ambient(f.world, scripts, f.data, id, frame.frame_ms, done);
     }
-    Turn { id, ambient }
+    Some(turn)
 }
 
-/// The update of one creature from its effects through the statue block's melee rings (V8c to V8f), at its turn: what each
-/// part does is gated as `CCCreature::Update` gates it (its active byte, the mode, a conversation's participant, the
-/// Combatant and statue bytes), in the parts themselves.
+/// The update of one creature from its effects through the statue block's melee rings (V8c to V8f), at its turn: each block
+/// run as its [`Turn`] says, the parts testing none of its conditions.
 pub fn statue_block(f: &mut Functions<'_>, frame: &Frame, turn: Turn, host: &dyn CreatureHost) {
     let (id, ms) = (turn.id, frame.frame_ms);
     // V8c: the effects (0x007A1800, from 0x006BE6F2) and the pending effect (0x006BE6FF-0x006BE76F).
@@ -133,10 +181,15 @@ pub fn statue_block(f: &mut Functions<'_>, frame: &Frame, turn: Turn, host: &dyn
     // V8d: a hidden corpse (0x006BE771).
     crate::combat::decay::decay_corpse_hidden(f, id, crate::ai_slice::secs_of_ms(ms));
     // V8e: perception in the Combatant block (0x006BE786, the mode's slot +0x4C).
-    if let Some(perception) = &frame.perception {
+    if turn.combatant_block
+        && let Some(perception) = &frame.perception
+    {
         let view = |w: &World, a: u32, b: u32| host.views(w, a, b);
         let sight = |w: &World, a: u32, b: u32| host.sees(w, a, b);
         crate::combat::perception::perceive_one(f.world, perception, id, &view, &sight);
+    }
+    if !turn.statue_block {
+        return;
     }
     // V8f: the statue block (0x006BE7A9): the party byte (0x006BE7E8), the threat table (0x006BE7EE), the roam check
     // (0x006BE7FA), ClearTargetIfGone (0x006BE805), regeneration (0x006BE829), the rings (0x006BE853).
@@ -237,7 +290,10 @@ pub fn update_creatures(
             .get(id)
             .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
         {
-            let turn = ambient_part(f, &frame, id, &mut done);
+            // `CCCreature::Update` returns at its head (0x006BE4D9-0x006BE51C): none of it runs, its step included.
+            let Some(turn) = ambient_part(f, &frame, id, &mut done) else {
+                continue;
+            };
             statue_block(f, &frame, turn, host);
             after_statue_block(f, &frame, id, &mut done);
             step(f, id);
@@ -453,5 +509,59 @@ mod tests {
         };
         let first = run();
         assert!((0..8).all(|_| run() == first), "{first:?}");
+    }
+
+    /// `CCCreature::Update` (0x006BE4B0) decides once, at its head, what of it runs: nothing where it returns there (0x006BE4D9,
+    /// the active byte); the Combatant block (0x006BE77F) holds perception and, inside it, the statue block (0x006BE7A9) the
+    /// party's update for the controlled creature (0x006BE876) and the twitch's second call where the ambient flag is clear
+    /// (0x006BE87B); the ambient flag (0x006BE5F4) gives the twitch's first call (0x006BE6D2) instead.
+    #[test]
+    fn turn_of_0x006be4b0_decides_each_block_once_at_the_head() {
+        let mut w = World::default();
+        let c = creature(&mut w, "c", 1);
+        let turn = turn_of(&w, c).expect("an active creature in a level list is updated");
+        assert!(turn.combatant_block && turn.statue_block && !turn.ambient && !turn.controlled);
+        assert!(turn.twitch_in_statue_block() && !turn.twitch_in_ambient() && !turn.party_update());
+        // A statue: perception still, nothing of the statue block, so no twitch's second call.
+        w.get_mut(c).unwrap().state.insert("statue", 1);
+        let turn = turn_of(&w, c).unwrap();
+        assert!(turn.combatant_block && !turn.statue_block && !turn.twitch_in_statue_block());
+        // A non-combatant: neither block.
+        w.get_mut(c).unwrap().state.insert("statue", 0);
+        w.get_mut(c).unwrap().state.insert("combatant", 1);
+        let turn = turn_of(&w, c).unwrap();
+        assert!(!turn.combatant_block && !turn.statue_block);
+        // The ambient flag: the twitch's first call, never its second.
+        w.get_mut(c).unwrap().state.insert("combatant", 0);
+        w.get_mut(c)
+            .unwrap()
+            .locals
+            .ints
+            .insert("AMBIENT_SYSTEM_STATE".into(), 1);
+        let turn = turn_of(&w, c).unwrap();
+        assert!(turn.twitch_in_ambient() && !turn.twitch_in_statue_block());
+        // The controlled creature's statue block runs the party's update.
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().active = true;
+        w.get_mut(hero).unwrap().state.insert("ai_level", 4);
+        assert!(turn_of(&w, hero).is_some_and(|t| t.controlled && t.party_update()));
+        // Inactive: the update returns at its head, and nothing of it runs.
+        w.get_mut(c).unwrap().active = false;
+        assert_eq!(turn_of(&w, c), None);
+    }
+
+    /// With no turn nothing of the update runs, its step included: an inactive creature's step is never called
+    /// (0x006BE4D9 jumps past `StepCommands`, 0x006BE958).
+    #[test]
+    fn a_creature_whose_update_returns_at_its_head_does_not_step() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let a = creature(&mut w, "a", 1);
+        let b = creature(&mut w, "b", 1);
+        w.get_mut(b).unwrap().active = false;
+        let mut stepped = Vec::new();
+        let mut f = Functions::new(&mut w);
+        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, id| stepped.push(id));
+        assert!(stepped.contains(&a) && !stepped.contains(&b), "{stepped:?}");
     }
 }

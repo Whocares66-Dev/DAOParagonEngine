@@ -254,13 +254,11 @@ impl Approach {
     }
 
     /// The tick where the exe makes it: in the statue block of the creature's own update (`CCCreature::Update` 0x006BE4B0, the
-    /// call after `UpdateThreatTable`), so only on a creature whose update runs (not in a conversation, not out of the time
-    /// slice, not paused) and that is neither a Combatant nor a statue, by the milliseconds that update is given
-    /// (`ObjectTimer` +8, [`World::update_ms`], truncated to the integer the timer holds): `update_ms` is that.
-    pub fn tick_in_update(&mut self, world: &World, creature: u32, update_ms: f32) {
-        if crate::creature_update::updates_free(world, creature) {
-            self.tick_approach_timer(update_ms as i32);
-        }
+    /// call after `UpdateThreatTable`), called where the creature's turn runs that block (`Turn::statue_block`), by the
+    /// milliseconds its update is given (`ObjectTimer` +8, [`World::update_ms`], truncated to the integer the timer holds):
+    /// `update_ms` is that.
+    pub fn tick_in_update(&mut self, update_ms: f32) {
+        self.tick_approach_timer(update_ms as i32);
     }
 
     /// `ApproachTimedOut` (0x007A2210; -10, [`TIMEOUT`]): for a command with a timeout (float 5 above 0) the countdown has run

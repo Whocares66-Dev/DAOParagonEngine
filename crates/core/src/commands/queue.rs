@@ -366,14 +366,10 @@ impl World {
 
     /// The combat record's method (`CCCombatData::ClearTargetIfGone` 0x007C3490, called from `CCCreature::Update` at
     /// 0x006BE7FF, in the statue block; it writes [this+4] = -1 at 0x007C34B2) for one creature at its turn: a target that
-    /// is gone or dead (`ForScript_IsDead` == 1) is put back to none, where the creature's update gets into that block this
-    /// frame (`creature_update::updates_free`: a statue, a non-combatant or a creature whose update does not run keeps its
+    /// is gone or dead (`ForScript_IsDead` == 1) is put back to none, called where the creature's turn runs its statue block
+    /// (0x006BE805; `Turn::statue_block`: a statue, a non-combatant or a creature whose update does not run keeps its
     /// target). A target killed by an earlier creature's update this frame is cleared at this one's.
     pub fn clear_target_if_gone(&mut self, id: u32) {
-        // Called at 0x006BE805, in the statue block (0x006BE786 and 0x006BE7A9 `JNZ` past it).
-        if !crate::creature_update::updates_free(self, id) {
-            return;
-        }
         let gone = self
             .get(id)
             .and_then(|o| {
@@ -392,7 +388,9 @@ impl World {
     #[cfg(test)]
     pub(crate) fn validate_attack_targets(&mut self) {
         for id in self.update_order() {
-            self.clear_target_if_gone(id);
+            if crate::world_update::turn_of(self, id).is_some_and(|t| t.statue_block) {
+                self.clear_target_if_gone(id);
+            }
         }
     }
 

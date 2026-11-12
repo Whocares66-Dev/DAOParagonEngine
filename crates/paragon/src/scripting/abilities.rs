@@ -80,12 +80,12 @@ pub(super) fn tick_approach(
             .0
             .update_ms(object.0, time.delta_secs() * paragon_core::ai_slice::MS_PER_SECOND);
         if let Some(mut casting) = casting {
-            casting.approach.tick_in_update(&world.0, object.0, update_ms);
+            casting.approach.tick_in_update(update_ms);
         }
         if let Some(mut performer) = performer
             && let Some(attack) = performer.attack.as_mut()
         {
-            attack.approach.tick_in_update(&world.0, object.0, update_ms);
+            attack.approach.tick_in_update(update_ms);
         }
     }
 }
@@ -1629,7 +1629,7 @@ pub(super) fn abilities_frame(
         cache: &mut cache,
         talks: talks.as_deref(),
         trace: &mut trace_lines,
-        log: std::env::var_os("PARAGON_SCRIPT_TRACE").is_some(),
+        log: super::script_trace(),
     };
     // The melee rings: places whose holders have stopped attacking their owner are let go, and the
     // creatures their owners perceive are recorded on the places they stand on.
@@ -1787,7 +1787,7 @@ pub(super) fn use_abilities(
         cache: &mut cache,
         talks: talks.as_deref(),
         trace: &mut trace_lines,
-        log: std::env::var_os("PARAGON_SCRIPT_TRACE").is_some(),
+        log: super::script_trace(),
     };
     let mut turn = casters.iter_many_mut(&pass.entities);
     while let Some(item) = turn.fetch_next() {
@@ -1796,11 +1796,7 @@ pub(super) fn use_abilities(
             continue;
         };
         let object = object.0;
-        // An ability's use is a command of the creature's step: it waits for the creature's turn in the time slice
-        // (World_Update 0x0064B010) as well as for a held world.
-        if abilities.world.0.update_skipped(object) {
-            continue;
-        }
+        // An ability's use is a command of the creature's step, run at its turn in the time slice (World_Update 0x0064B010).
         let mut body = Caster {
             at,
             tree: tree.copied(),

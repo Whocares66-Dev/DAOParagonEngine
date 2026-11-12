@@ -257,17 +257,16 @@ pub fn get_controlled_area(world: &World) -> Option<u32> {
     world.get(controlled(world)).map(|c| c.area)
 }
 
-/// The party in the order its members joined (the active list at +0x234 appends a creature as it joins): the hero first
-/// where it has not joined by a state, a creature whose join was not seen (none in a fresh world) after them by id.
+/// The party in the order its members joined: the active list (+0x234), which `CCParty::Add` and `Remove` keep as states
+/// change ([`note_joined`]), read as it stands, as `CCParty`'s own readers walk it (`FindMemberWithinRange2D` 0x00630120)
+/// and not by a search of the world; the hero first where it is in the party by its state and has not joined by one.
 pub fn members(world: &World) -> Vec<u32> {
-    let mut found = with_states(world, &[ACTIVE, LOCKED_ACTIVE]);
-    found.retain(|&o| !non_party(world, o));
-    let (hero, joined) = (world.hero(), &world.party_state.joined);
-    found.sort_by_key(|o| match joined.iter().position(|j| j == o) {
-        Some(at) => (1, at),
-        None if *o == hero => (0, 0),
-        None => (2, 0),
-    });
+    let hero = world.hero();
+    let joined = &world.party_state.joined;
+    let mut found: Vec<u32> = joined.iter().copied().filter(|&o| in_party(world, o)).collect();
+    if !joined.contains(&hero) && in_party(world, hero) {
+        found.insert(0, hero);
+    }
     found
 }
 

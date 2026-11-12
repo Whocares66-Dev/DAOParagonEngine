@@ -20,8 +20,8 @@ const PROXIMITY_BONUS: f32 = 100.0;
 
 /// The engine's per-frame threat update, 0x00741AC0 (called from 0x006AB620, from `CCCreature::Update` at
 /// 0x006BE7EE; DAOLib dev/script_commands/threatsystem.md, "The engine's per-frame update"): for a creature that is
-/// updated (`creature_update::updates_free`: in an AI level list, active, `Combatant` +0xBD4 and the statue byte +0xC94 both 0
-/// (`SetCreatureIsStatue`)) and is in combat (state non-zero), dead or alive (`UpdateThreatTable` 0x006AB620 asks only the
+/// updated in its statue block (its turn's [`crate::world_update::Turn::statue_block`]: `Combatant` +0xBD4 and the statue
+/// byte +0xC94 both 0 (`SetCreatureIsStatue`), which the turn decides) and is in combat (state non-zero), dead or alive (`UpdateThreatTable` 0x006AB620 asks only the
 /// combat state), each entry's stored threat becomes max(threat + ms * 0.001 * rate, 0) (entries at 0 stay), its
 /// proximity term becomes 100 * (60 - d) / 60 for the flat distance d to that enemy under 60 (0 otherwise, or if it
 /// is not a creature), and the table is sorted again by stored plus proximity, stably (see `sort_threat`). One creature,
@@ -29,11 +29,8 @@ const PROXIMITY_BONUS: f32 = 100.0;
 pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
     let rows = f.property_rows();
     let world = &mut *f.world;
-    // Called at 0x006BE7EE in the statue block (0x006BE7A9 `CMP byte [ESI+0xC94], 0; JNZ`); `UpdateThreatTable`
-    // tests only `[[ESI+0xC60]] != 0`, the combat state, not the death.
-    if !crate::creature_update::updates_free(world, id) {
-        return;
-    }
+    // Called at 0x006BE7EE in the statue block, which the turn runs; `UpdateThreatTable` tests only `[[ESI+0xC60]] != 0`,
+    // the combat state, not the death.
     let ms = world.update_ms(id, ms);
     let Some(o) = world.get(id) else { return };
     if o.kind != ObjectType::Creature
@@ -79,7 +76,9 @@ pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
 #[cfg(test)]
 pub(crate) fn decay_threat(f: &mut Functions<'_>, ms: f32) {
     for id in f.world.update_order() {
-        threat_update(f, id, ms);
+        if crate::world_update::turn_of(f.world, id).is_some_and(|t| t.statue_block) {
+            threat_update(f, id, ms);
+        }
     }
 }
 

@@ -469,10 +469,8 @@ pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, play
 /// statue block, `this` the controlled creature), with that update's seconds (`ObjectTimer` +8): it waits for the creature's
 /// turn in the time slice (`World_Update` 0x0064B010): the host calls it at that turn, between the rings and the heartbeat.
 pub fn party_follow(f: &mut Functions<'_>, seconds: f32, ground: Option<Ground>) {
+    // Called from the controlled creature's statue block, which its turn runs (`Turn::party_update`).
     let leader = controlled(f.world);
-    if !crate::creature_update::updates_free(f.world, leader) {
-        return;
-    }
     // The update's seconds are its `ObjectTimer` milliseconds times the double at 0x00AE7118 (0x006BE5B8, `[ESP+0x28]`), which
     // `CCParty::Update` adds raw to both clocks at its head: `update_secs`, all the time since the creature's last update.
     // The call is the statue block's (0x006BE85F the controlled flag, 0x006BE876), so only an update that runs it counts.
@@ -775,7 +773,7 @@ mod tests {
         let mut followers = Vec::new();
         for i in 0..n {
             let f = w.add(ObjectType::Creature, &format!("f{i}"), "", area, at);
-            w.get_mut(f).unwrap().state.insert("follower_state", ACTIVE);
+            crate::party::restore_follower_state(&mut w, f, ACTIVE);
             w.get_mut(hero).unwrap().creature.perceived.push(f);
             followers.push(f);
         }
@@ -789,7 +787,12 @@ mod tests {
         f
     }
 
+    /// The party's update where the controlled creature's turn runs it (`Turn::party_update`), as the world pass calls it.
     fn follow(w: &mut World, seconds: f32) {
+        let leader = controlled(w);
+        if !crate::world_update::turn_of(w, leader).is_some_and(|t| t.party_update()) {
+            return;
+        }
         let mut f = Functions::new(w);
         f.data = Some(&crate::commands::queue::CommandsGda);
         party_follow(&mut f, seconds, None);
@@ -881,11 +884,11 @@ mod tests {
         let area = w.add(ObjectType::Area, "area", "", w.module(), [0.0; 3]);
         w.get_mut(hero).unwrap().area = area;
         let camp = w.add(ObjectType::Creature, "camp", "", area, [50.0, 0.0, 0.0]);
-        w.get_mut(camp).unwrap().state.insert("follower_state", 2);
+        crate::party::restore_follower_state(&mut w, camp, 2);
         let a = w.add(ObjectType::Creature, "a", "", area, [0.0, -20.0, 0.0]);
         let b = w.add(ObjectType::Creature, "b", "", area, [0.0, -20.0, 0.0]);
         for f in [a, b] {
-            w.get_mut(f).unwrap().state.insert("follower_state", ACTIVE);
+            crate::party::restore_follower_state(&mut w, f, ACTIVE);
         }
         assert_eq!(slot_of(&w, a, hero), Some(0));
         assert_eq!(slot_of(&w, b, hero), Some(1));

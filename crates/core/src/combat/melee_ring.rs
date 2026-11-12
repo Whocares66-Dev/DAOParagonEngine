@@ -844,9 +844,6 @@ fn mark_near(ring: &mut Ring, g: &Geom, face: f32, walls: &RingWalls<'_>) {
 /// 0x0064B010; a statue, a non-combatant, one in no AI level list) keeps its rings as they were. One owner, at its turn in
 /// the world pass: the bodies are where the updates before it this frame left them.
 pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'_>) {
-    if !crate::creature_update::updates_free(f.world, owner) {
-        return;
-    }
     let geoms = ring_geoms(f, owner);
     // `RefreshMeleeRing` (0x006AC510) walks every creature's rings (+0xB48), an UpdateAlways one (0x006AC583) refreshed with no
     // claimant; the rings of a target nobody has claimed are not kept otherwise.
@@ -919,7 +916,9 @@ pub(crate) fn refresh_bodies(f: &mut Functions<'_>, walls: &RingWalls<'_>) {
     let mut owners: Vec<u32> = f.world.melee.by_target.keys().copied().collect();
     owners.sort_unstable();
     for owner in owners {
-        refresh_melee_ring(f, owner, walls);
+        if crate::world_update::turn_of(f.world, owner).is_some_and(|t| t.statue_block) {
+            refresh_melee_ring(f, owner, walls);
+        }
     }
 }
 

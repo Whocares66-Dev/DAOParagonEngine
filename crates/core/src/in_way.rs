@@ -579,7 +579,7 @@ mod tests {
 
     fn member(world: &mut World, at: [f32; 3]) -> u32 {
         let o = creature(world, at);
-        world.get_mut(o).unwrap().state.insert("follower_state", 1);
+        crate::party::restore_follower_state(world, o, 1);
         // Its party byte (+0xC95), as its update makes it.
         crate::creature_update::refresh_party_byte(world, o);
         o

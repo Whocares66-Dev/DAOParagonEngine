@@ -190,26 +190,19 @@ pub(crate) fn refresh_party_byte(world: &mut World, id: u32) {
     }
 }
 
-/// The head of the statue block for one creature, at its turn (`CCCreature::Update` 0x006BE4B0): the party byte refreshed
-/// ([`party_byte`]).
+/// The head of the statue block for one creature, at its turn (`CCCreature::Update` 0x006BE4B0), which its
+/// [`crate::world_update::Turn`] runs: the party byte refreshed ([`party_byte`]). 0x006BE7BC (the in-party attribute) `JNZ`
+/// or 0x006BE7D4 `CALL CCParty::IsNonPartyFollower` set 0x006BE7E8 `MOV byte [ESI+0xC95], AL`.
 pub(crate) fn statue_party_byte(world: &mut World, id: u32) {
-    // 0x006BE786 `CMP [ESI+0xBD4], 0; JNZ`, 0x006BE7A9 `CMP byte [ESI+0xC94], 0; JNZ`: the statue block, where
-    // 0x006BE7BC (the in-party attribute) `JNZ` or 0x006BE7D4 `CALL CCParty::IsNonPartyFollower` set
-    // 0x006BE7E8 `MOV byte [ESI+0xC95], AL`.
-    if updates_free(world, id) {
-        refresh_party_byte(world, id);
-    }
+    refresh_party_byte(world, id);
 }
 
 /// `CheckRoamDistance` (0x006A2D30, in the statue block after the threat table and the approach timer) for one creature at
 /// its turn: with a radius (+0xCE0) other than 0, its timer counts the update's milliseconds; once past 2,000 ms the 3-D
 /// distance from the roam centre (+0xCD0) to the creature is compared with the radius, within it the flag clears, beyond it
 /// and with the flag clear ROAM_DIST_EXCEEDED (97) is queued and the flag set, and the timer is zeroed before it counts the
-/// update. `ms` is the frame's, which a world with no pass gives.
+/// update. `ms` is the frame's, which a world with no pass gives. Run where the turn's statue block runs.
 pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
-    if !updates_free(world, id) {
-        return;
-    }
     // The creature's own update time (`ObjectTimer` +8): all the frames since its last update.
     let ms = world.update_ms(id, ms);
     let Some(o) = world.get_mut(id) else { return };
@@ -246,11 +239,8 @@ pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
 
 /// The heartbeat of one creature's update (outside both blocks, 0x006BE889): with an interval (+0xC98) above 0, the update's
 /// seconds are added to +0xC9C and, once strictly past the interval, HEARTBEAT2 (81) is queued with that sum as its float 0
-/// and the sum reset to 0.
+/// and the sum reset to 0. Run for every creature whose update runs ([`crate::world_update::turn_of`]).
 pub(crate) fn heartbeat(world: &mut World, id: u32, ms: f32) {
-    if !updates(world, id) {
-        return;
-    }
     let ms = world.update_ms(id, ms);
     let Some(o) = world.get_mut(id) else { return };
     let Some(interval) = o.creature.heartbeat.filter(|i| *i > 0.0) else {
@@ -276,8 +266,13 @@ pub(crate) fn raise_update_events(world: &mut World, ms: f32) {
         world.ids()
     };
     for id in order {
-        statue_party_byte(world, id);
-        check_roam_distance(world, id, ms);
+        let Some(turn) = crate::world_update::turn_of(world, id) else {
+            continue;
+        };
+        if turn.statue_block {
+            statue_party_byte(world, id);
+            check_roam_distance(world, id, ms);
+        }
         heartbeat(world, id, ms);
     }
 }
@@ -334,11 +329,8 @@ pub fn ambient(
     frame_ms: f32,
     done: &mut crate::vm::events::Dispatched,
 ) {
-    // 0x006BE5C2 `JNZ 0x006BE6D7` (in the party: `CMP EAX, 0x1; SETZ BL` at 0x006BE55F); 0x006BE5EC `TEST CL, 0x1;
-    // SETG AL` ... `JZ 0x006BE6D7` (the state's ENABLED bit).
-    if !updates(world, id) || !ambient_branch(world, id) {
-        return;
-    }
+    // Run where the turn's ambient flag is set ([`crate::world_update::Turn::ambient`]: 0x006BE5C2 `JNZ 0x006BE6D7`, in the
+    // party; 0x006BE5EC `TEST CL, 0x1; SETG AL` ... `JZ 0x006BE6D7`, the state's ENABLED bit).
     let ms = world.update_ms(id, frame_ms);
     let Some(o) = world.get_mut(id) else { return };
     let state = o.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
@@ -793,10 +785,13 @@ mod tests {
     fn the_ambient_clock_counts_only_while_enabled_and_its_event_runs_at_once() {
         let (mut w, c) = setup();
         w.get_mut(c).unwrap().script = "amb".into();
+        // The turn runs the branch only where its ambient flag is set (`Turn::ambient`).
         let tick = |w: &mut World| {
             let mut asked = Asked::default();
             let mut done = crate::vm::events::Dispatched::default();
-            ambient(w, &mut asked, None, c, 1000.0, &mut done);
+            if ambient_branch(w, c) {
+                ambient(w, &mut asked, None, c, 1000.0, &mut done);
+            }
             asked.0
         };
         for _ in 0..5 {

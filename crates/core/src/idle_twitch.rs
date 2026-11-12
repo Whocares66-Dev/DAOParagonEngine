@@ -131,9 +131,8 @@ pub fn pick_pause_twitch_animation(mode: GameMode, random: &mut crate::random::R
 /// What the host knows of one creature's frame for [`update`]: the milliseconds since its last pass, whether its pause is its
 /// main clip (the base animation row 1), whether it is moving (a mover, kept apart from "the pause is the base animation" as its
 /// locomotion is not the clip set's main clip), whether its combat trees are on, whether a command of it ended since the last
-/// pass (`World::twitch_resets`), and the update's ambient flag (`[ESP+0x17]`, read once at the update's ambient branch,
-/// [`crate::world_update::ambient_part`]): the call it is is the ambient branch's (0x006BE6D2) where it is set, the statue
-/// block's (0x006BE884) where it is clear.
+/// pass (`World::twitch_resets`). Which of its two calls this is (the ambient branch's or the statue block's) is the turn's
+/// ([`crate::world_update::Turn`]), not the twitch's.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
     pub elapsed_ms: i32,
@@ -141,13 +140,12 @@ pub struct Frame {
     pub moving: bool,
     pub combat_trees: bool,
     pub command_ended: bool,
-    pub ambient: bool,
 }
 
-/// The party and the controlled creature, and the game mode, which every creature's pass reads.
+/// The controlled creature and the game mode, which every creature's twitch reads. The party's members are read from the
+/// world where the twitch asks for them (0x006AB749), not per creature beforehand.
 #[derive(Clone, Copy, Debug)]
-pub struct Party<'a> {
-    pub members: &'a [u32],
+pub struct Party {
     pub controlled: u32,
     pub mode: GameMode,
 }
@@ -160,9 +158,9 @@ pub struct Party<'a> {
 /// the base animation (0x006956B0 == 1), no current command (0x0073C600), and below AI level 2 a party member within 50 m
 /// on the ground (0x006AB749: 0x00630120, squared 2500); the countdown ([`countdown_ms`],
 /// `ResetTwitchCountdown` 0x006A59D0) then runs down by the frame's time, so what it keeps while the creature is busy is
-/// not lost. The creature's own update (`CCCreature::Update`) must run: active, not held, in an AI level list, and reach one
-/// of its two calls: the ambient branch, or the statue block (`Combatant` and statue both 0). `elapsed_ms` is the update's
-/// `ObjectTimer` milliseconds, all the time since its last update. Paragon
+/// not lost. It is called only where the creature's turn calls it ([`crate::world_update::Turn::twitch_in_ambient`],
+/// [`crate::world_update::Turn::twitch_in_statue_block`]), and tests none of the update's own conditions. `elapsed_ms` is the
+/// update's `ObjectTimer` milliseconds, all the time since its last update. Paragon
 /// keeps a mover and a dead creature apart from "the pause is the base animation" as `moving` and `creature_dead`, as its
 /// locomotion and death are not the clip set's main clip.
 ///
@@ -178,45 +176,51 @@ pub struct Party<'a> {
 pub fn update(
     world: &mut World,
     object: u32,
-    party: &Party<'_>,
+    party: &Party,
     frame: &Frame,
     countdown: &mut Option<i32>,
     data: &dyn Data,
 ) {
-    let Some(o) = world.get(object) else { return };
-    let hostile = crate::combat::hostile_to(world, object, party.controlled);
-    let base = base_ms(data, party.mode, party.members.contains(&object), hostile);
-    // Its two callers in `CCCreature::Update` (0x006BE4B0): the ambient branch (0x006BE6D2, whatever the Combatant and
-    // statue bytes) and, for a creature not in it, the statue block (0x006BE87B `CMP byte [ESP+0x17], 0; JNZ`, the ambient
-    // flag, then 0x006BE884 `CALL UpdateIdleTwitch`).
-    let runs = crate::creature_update::updates(world, object)
-        && (frame.ambient || crate::creature_update::updates_free(world, object));
-    let idle = frame.pause_main
-        && !frame.moving
-        && !world.creature_dead(object)
-        && o.current.is_none()
-        && o.commands.is_empty()
-        // Out of combat by the combat state (0x006A2580), not by the stance: a drawn creature keeps the combat trees.
-        && o.state.get("combat_state").copied().unwrap_or(0) != 1;
-    let near = crate::party::ai_level(world, object) >= 2
-        || party
-            .members
-            .iter()
-            .filter_map(|&m| world.get(m))
-            .any(|m| (o.position[0] - m.position[0]).powi(2) + (o.position[1] - m.position[1]).powi(2) < 2500.0);
-    let drawn = crate::world::creature::weapons_drawn(o);
-    let blend_tree = has_blend_tree_ability(&o.creature.modal, |a| {
-        data.m2da_string(ABILITIES_TABLE, "BlendTree", a, "")
-    });
+    // The countdown's base (`ResetTwitchCountdown` 0x006A59D0): the mode, the party membership and the hostility to the
+    // controlled creature, read where a countdown is rolled.
+    let base = |world: &World| {
+        let hostile = crate::combat::hostile_to(world, object, party.controlled);
+        (
+            base_ms(data, party.mode, crate::party::in_party(world, object), hostile),
+            hostile,
+        )
+    };
     // Set at the creature's load (OnCreated: the load's offset) and at a command's end (initial 0).
     if countdown.is_none() {
+        let (base, hostile) = base(world);
         let offset = load_offset_ms(data, hostile, world.random.crt_rand());
         *countdown = Some(countdown_ms(base, world.random.crt_rand(), offset));
     }
     if frame.command_ended {
+        let (base, _) = base(world);
         *countdown = Some(countdown_ms(base, world.random.crt_rand(), 0));
     }
-    if !(runs && idle && near) {
+    let Some(o) = world.get(object) else { return };
+    // The tests in the exe's order, each returning (0x006AB708 to 0x006AB793): out of combat by the combat state
+    // (0x006A2580), not by the stance (a drawn creature keeps the combat trees); the pause the base animation; no command.
+    let idle = o.state.get("combat_state").copied().unwrap_or(0) != 1
+        && frame.pause_main
+        && !frame.moving
+        && !world.creature_dead(object)
+        && o.current.is_none()
+        && o.commands.is_empty();
+    if !idle {
+        return;
+    }
+    // Below AI level 2, a party member within 50 m on the ground (0x006AB749: `CCParty::FindMemberWithinRange2D` 0x00630120,
+    // squared 2500): the party's list is read here, the one place the twitch needs it.
+    let at = o.position;
+    let near = crate::party::ai_level(world, object) >= 2
+        || crate::party::members(world)
+            .into_iter()
+            .filter_map(|m| world.get(m))
+            .any(|m| (at[0] - m.position[0]).powi(2) + (at[1] - m.position[1]).powi(2) < 2500.0);
+    if !near {
         return;
     }
     let left = countdown.unwrap_or(0) - frame.elapsed_ms;
@@ -224,6 +228,11 @@ pub fn update(
     if left > 0 {
         return;
     }
+    let Some(o) = world.get(object) else { return };
+    let drawn = crate::world::creature::weapons_drawn(o);
+    let blend_tree = has_blend_tree_ability(&o.creature.modal, |a| {
+        data.m2da_string(ABILITIES_TABLE, "BlendTree", a, "")
+    });
     // 0x006AB7B8 no blend-tree ability; 0x006AB7C9 `0x006A8580(0, 0)`, the weapons brought back to the template's state
     // (the twitch waits for the next countdown); 0x006AB7DC no weapon drawn. Then the queuing, the twitch's pick drawn
     // after the 111 is queued and before the reload (0x006AB83F).
@@ -242,6 +251,7 @@ pub fn update(
         }
     }
     // Every path out of the expired countdown reloads it last (0x006AB8E0), so its draw follows the pick's.
+    let (base, _) = base(world);
     *countdown = Some(countdown_ms(base, world.random.crt_rand(), 0));
 }
 

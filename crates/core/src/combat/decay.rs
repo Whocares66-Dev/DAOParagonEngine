@@ -218,7 +218,7 @@ pub fn decay_corpse_hidden(f: &mut Functions<'_>, id: u32, seconds: f32) {
         .world
         .get(id)
         .is_some_and(|o| o.kind == ObjectType::Creature && !o.scene.shown());
-    if hidden && crate::creature_update::updates(f.world, id) {
+    if hidden {
         let seconds = f.world.update_secs(id, seconds);
         decay_by(f, id, seconds);
     }
@@ -231,7 +231,9 @@ pub(crate) fn decay_corpses(f: &mut Functions<'_>, seconds: f32) {
     let order = f.world.update_order();
     decay_corpses_shown(f, seconds);
     for id in order {
-        decay_corpse_hidden(f, id, seconds);
+        if crate::world_update::turn_of(f.world, id).is_some() {
+            decay_corpse_hidden(f, id, seconds);
+        }
     }
 }
 

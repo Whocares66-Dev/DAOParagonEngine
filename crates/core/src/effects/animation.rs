@@ -381,15 +381,12 @@ pub fn executing_effect(world: &World, object: u32) -> bool {
 }
 
 /// The pending-effect block of a creature's update (`CCCreature::Update` 0x006BE6FF-0x006BE76F), at its turn: a 32 queued
-/// for a standing top effect where it has none ([`update_execute_effect`]), only at the creature's own update: active, at an
-/// AI level, and given its turn in the time slice (`creature_update::updates`; the head's returns at 0x006BE4D9-0x006BE51C
-/// and `World_Update`'s +0x2C5 skip); then [`death_hold`]. `playing` is the creature's playing animation row
+/// for a standing top effect where it has none ([`update_execute_effect`]), only at the creature's own update (its turn,
+/// [`crate::world_update::turn_of`]); then [`death_hold`]. `playing` is the creature's playing animation row
 /// (`CCObject::GetPlayingAnimation` 0x006956B0), the host's.
 pub fn pending_effect(world: &mut World, object: u32, data: &dyn crate::world::game::Data, playing: Option<i32>) {
-    if crate::creature_update::updates(world, object) {
-        update_execute_effect(world, object);
-        death_hold(world, object, data, playing);
-    }
+    update_execute_effect(world, object);
+    death_hold(world, object, data, playing);
 }
 
 /// A 32 first in a queue with nothing under way begun, as `CCObject::StepCommands` (0x0073D320) begins the next command,
@@ -414,7 +411,9 @@ pub(crate) fn start_execute_effect(
     data: &dyn crate::world::game::Data,
     playing: Option<i32>,
 ) -> bool {
-    pending_effect(world, object, data, playing);
+    if crate::world_update::turn_of(world, object).is_some() {
+        pending_effect(world, object, data, playing);
+    }
     begin_execute_effect(world, object)
 }
 /// The rest of the update's pending-effect block (`CCCreature::Update` 0x006BE725-0x006BE76F), after the queueing: with a

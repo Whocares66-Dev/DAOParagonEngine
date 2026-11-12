@@ -297,7 +297,7 @@ pub(crate) fn carry_out_frame(
     // RequestPath lifts and puts back a mover's stamp in place (`route::request_path`): not a change the grid's other readers
     // are told of, as the stamps' own sync's are not (`creature_stamps::sync`).
     let mut grid = grid.as_mut().map(|g| g.bypass_change_detection());
-    let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
+    let trace = super::script_trace();
     let mut shots = Vec::new();
     let mut arrows = Vec::new();
     // The walkers the dialogue mode's leave let go have their wait's timer set to 0 (`GameModeDialog::Leave` 0x006910D0's loop over
@@ -398,7 +398,7 @@ pub(crate) fn carry_out(
     // RequestPath lifts and puts back a mover's stamp in place (`route::request_path`): not a change the grid's other readers
     // are told of, as the stamps' own sync's are not (`creature_stamps::sync`).
     let mut grid = grid.as_mut().map(|g| g.bypass_change_detection());
-    let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
+    let trace = super::script_trace();
     let mut shots = Vec::new();
     let mut arrows = Vec::new();
     let mut motions = Vec::new();
@@ -413,13 +413,9 @@ pub(crate) fn carry_out(
         if world.0.creature_dead(object.0) {
             continue;
         }
-        // What follows is CCCreature::Update's (the movement tick above is UpdateMovement's, every frame with the frame's dt).
-        // Not this frame's update of the creature (World_Update's time slice, 0x0064B010): its commands' step
-        // (CCObject::StepCommands, the last call of CCCreature::Update 0x006BE4B0), and so a search's call of RequestPath,
-        // wait for its turn. Its milliseconds are those since its last update (ObjectTimer +8, 0x006FA1D0).
-        if world.0.update_skipped(object.0) {
-            continue;
-        }
+        // What follows is CCCreature::Update's commands' step (CCObject::StepCommands, its last call, 0x006BE4B0), run at the
+        // creature's turn, which the world pass gives it. Its milliseconds are those since its last update (ObjectTimer +8,
+        // 0x006FA1D0).
         let update_ms = world.0.update_ms(object.0, time.delta_secs() * 1000.0);
         // In a deathblow's Cast, or an effect's pose: nothing else is done until it ends.
         if performer.blow.is_some() || performer.pose.is_some() {
@@ -945,11 +941,8 @@ pub(crate) fn carry_out(
             }
             // A walk through places: its run (0x007A9BD0) after the in-the-way pass, its move update's band and standing count
             // its own; ended by its answer. The sub-action runs in its creature's update, which the world's time slice
-            // paces (`ai_slice`, World_Update 0x0064B010): not this frame's, nothing of it runs, its search included.
+            // paces (`ai_slice`, World_Update 0x0064B010): it runs at the creature's turn, its search included.
             if performer.points.is_some() {
-                if world.0.update_skipped(object.0) {
-                    continue;
-                }
                 let mut body = Body {
                     performer: &mut performer,
                     player: &mut player,

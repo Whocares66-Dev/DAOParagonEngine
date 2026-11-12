@@ -878,9 +878,6 @@ pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
         return;
     }
     let world = &mut *f.world;
-    if !crate::creature_update::updates_free(world, id) {
-        return;
-    }
     // The update's `ObjectTimer` milliseconds, as `UpdateRegeneration` adds them (an int there).
     let own_ms = world.update_ms(id, seconds * 1000.0);
     let Some(o) = world.get_mut(id) else { return };
@@ -942,7 +939,9 @@ pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
 pub(crate) fn regenerate(f: &mut Functions<'_>, seconds: f32) {
     tick_cooldowns(f.world, seconds);
     for id in f.world.update_order() {
-        regenerate_one(f, id, seconds);
+        if crate::world_update::turn_of(f.world, id).is_some_and(|t| t.statue_block) {
+            regenerate_one(f, id, seconds);
+        }
     }
 }
 
