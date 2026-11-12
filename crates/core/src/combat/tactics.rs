@@ -332,10 +332,11 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{TACTIC_USE_ITEM, Tactic, tactics_of};
+    use super::{TACTIC_USE_ITEM, Tactic, TacticsData, restore_tactics, tactics_of};
     use crate::combat::tests::call;
     use crate::vm::commands::{
-        GET_TACTIC_COMMAND_ITEM_TAG, GET_TACTIC_CONDITION_OBJECT, GET_TACTIC_TARGET_OBJECT, SET_NUM_TACTICS,
+        GET_NUM_TACTICS, GET_TACTIC_COMMAND, GET_TACTIC_COMMAND_ITEM_TAG, GET_TACTIC_CONDITION_OBJECT,
+        GET_TACTIC_TARGET_OBJECT, SET_NUM_TACTICS,
     };
     use crate::vm::value::{OBJECT_INVALID, Value};
     use crate::world::{ObjectType, World};
@@ -512,5 +513,125 @@ mod tests {
         for preset in &t.custom {
             assert_eq!(preset, &vec![Tactic::default(); 3]);
         }
+    }
+
+    /// A row with its command and param set, and off: unlike a fresh row.
+    fn row(command: i32) -> Tactic {
+        Tactic {
+            enabled: false,
+            command,
+            param: command * 10,
+            ..Tactic::default()
+        }
+    }
+
+    /// A follower whose live rows are `rows` and whose three custom presets each hold `rows` too.
+    fn with_rows(w: &mut World, rows: &[Tactic]) -> u32 {
+        let c = follower(w);
+        assert!(restore_tactics(
+            w,
+            c,
+            TacticsData {
+                enabled: true,
+                entries: rows.to_vec(),
+                custom: vec![rows.to_vec(); 3],
+                ..TacticsData::default()
+            }
+        ));
+        c
+    }
+
+    fn resize(w: &mut World, c: u32, n: i32) {
+        call(w, c, SET_NUM_TACTICS, &[O(c), I(n), I(1)]);
+    }
+
+    /// PartyTactics::ResizeEntries (0x007AF2E0): the rows from n up are deleted (0x007AF325-0x007AF39B); a getter on
+    /// one answers the out-of-range default.
+    #[test]
+    fn a_shrink_deletes_the_rows_past_n() {
+        let mut w = World::default();
+        let c = with_rows(&mut w, &[row(5), row(6), row(7)]);
+        resize(&mut w, c, 1);
+        assert_eq!(tactics_of(&w, c).unwrap().entries, vec![row(5)]);
+        assert_eq!(call(&mut w, c, GET_TACTIC_COMMAND, &[O(c), I(2)]), [I(0)]);
+        assert_eq!(call(&mut w, c, GET_TACTIC_COMMAND, &[O(c), I(3)]), [I(0)]);
+    }
+
+    /// Rows below both the old count and n are not touched, growing or shrinking.
+    #[test]
+    fn rows_below_n_are_kept() {
+        let mut w = World::default();
+        let c = with_rows(&mut w, &[row(5), row(6), row(7)]);
+        resize(&mut w, c, 5);
+        assert_eq!(tactics_of(&w, c).unwrap().entries[..3], [row(5), row(6), row(7)]);
+        resize(&mut w, c, 2);
+        assert_eq!(tactics_of(&w, c).unwrap().entries, vec![row(5), row(6)]);
+    }
+
+    /// The slots from the old count to n get a new row each (0x007AF3CD, the constructor 0x007AD310).
+    #[test]
+    fn a_grow_adds_fresh_rows() {
+        let mut w = World::default();
+        let c = with_rows(&mut w, &[row(5)]);
+        resize(&mut w, c, 3);
+        let entries = tactics_of(&w, c).unwrap().entries;
+        assert_eq!(entries[1..], [Tactic::default(), Tactic::default()]);
+        assert_eq!(call(&mut w, c, GET_TACTIC_TARGET_OBJECT, &[O(c), I(3)]), [O(0)]);
+    }
+
+    /// Shrunk and grown back: the regrown slots are new rows, not the deleted ones.
+    #[test]
+    fn a_shrink_then_grow_does_not_bring_rows_back() {
+        let mut w = World::default();
+        let c = with_rows(&mut w, &[row(5), row(6), row(7)]);
+        resize(&mut w, c, 1);
+        resize(&mut w, c, 3);
+        assert_eq!(
+            tactics_of(&w, c).unwrap().entries,
+            vec![row(5), Tactic::default(), Tactic::default()]
+        );
+        assert_eq!(call(&mut w, c, GET_TACTIC_COMMAND, &[O(c), I(3)]), [I(0)]);
+    }
+
+    /// The count is n, with no clamp (the resize at 0x007AF3A0 takes n as given): 0, and more than any table has.
+    #[test]
+    fn the_count_is_exactly_n() {
+        let mut w = World::default();
+        let c = with_rows(&mut w, &[row(5), row(6)]);
+        for n in [0, 1, 40, 3] {
+            resize(&mut w, c, n);
+            assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(n)]);
+            assert_eq!(tactics_of(&w, c).unwrap().entries.len(), n as usize);
+        }
+    }
+
+    /// SetNumTactics (0x007AFB70) resizes each custom preset as the live rows (0x007AFBC4): each keeps its rows below n
+    /// and gets new rows past its old length.
+    #[test]
+    fn every_custom_preset_is_resized_too() {
+        let mut w = World::default();
+        let c = with_rows(&mut w, &[row(5), row(6), row(7)]);
+        resize(&mut w, c, 2);
+        for preset in tactics_of(&w, c).unwrap().custom {
+            assert_eq!(preset, vec![row(5), row(6)]);
+        }
+        resize(&mut w, c, 4);
+        for preset in tactics_of(&w, c).unwrap().custom {
+            assert_eq!(preset, vec![row(5), row(6), Tactic::default(), Tactic::default()]);
+        }
+    }
+
+    /// A negative n is unsigned past the row count (0x007AF31F) and past the vector's maximum size: nothing is deleted,
+    /// the resize throws before a row is made, so the live rows and the presets stay, and no slot alert is sent.
+    #[test]
+    fn a_negative_n_changes_nothing() {
+        let mut w = World::default();
+        let c = with_rows(&mut w, &[row(5), row(6)]);
+        let before = tactics_of(&w, c).unwrap();
+        let alerts = w.interface.alert_requests.len();
+        resize(&mut w, c, -1);
+        assert_eq!(tactics_of(&w, c).unwrap(), before);
+        assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(2)]);
+        assert_eq!(w.interface.alert_requests.len(), alerts);
     }
 }

@@ -533,8 +533,9 @@ impl Functions<'_> {
             SET_NUM_TACTICS => {
                 // SetNumTactics (0x0066D600, Party.md; `PartyTactics::SetNumTactics` 0x007AFB70 through
                 // `PartyTactics::ResizeEntries` 0x007AF2E0): a creature's tactics resized to n, those past it deleted, no clamp; bSendNotification's notice of new slots is the interface's.
-                // A negative n changes nothing: the exe's compare is unsigned (0x007AF31F). A count past the
-                // vector's maximum size throws in the exe (the resize at 0x007AF3A0), which no script or save reaches (ledger).
+                // A negative n changes nothing: taken unsigned it is at least the row count, so no row is deleted
+                // (0x007AF31F), and it is past the vector's maximum size, so the resize (0x007AF3A0) throws before any
+                // row is made, the live rows' first (0x007AFB86), and the handler's alert (0x0066D697) is not reached.
                 let o = m.pop_object()?;
                 let n = m.pop_int()?;
                 let notify = m.pop_int()? != 0;
