@@ -28,7 +28,7 @@
 //! `AnimBase::SetUnavailableLevels` 0x00A5CAE0).
 //!
 //! The target is a plain texture of one level in format index 3 of `s_formatToD3D` (0x00B2DD70: 0x15, A8R8G8B8), made by
-//! `CreateRenderTarget` (0x00847330, through `CreateTexture2D` 0x00868FB0), so it is not multisampled: the camera is `Msaa::Off`.
+//! `CreateRenderTarget` (0x00847330, through `CreateTexture` 0x00846460 and `CreateTexture2D` 0x00868FB0), so it is not multisampled: the camera is `Msaa::Off`.
 //! A hero's record field a save lacks is the unset marker 65505.0 (`PlaceCamera`), which the row's value replaces.
 //!
 //! Inferred (#169): the record of a hero whose appearance type (+0x58) differs from its original (+0x5A; compared at 0x007F3193 and 0x007F3197) is used as it is, where PlaceCamera takes the appearance's row for the paperdoll creature then.

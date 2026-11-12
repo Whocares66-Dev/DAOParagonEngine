@@ -63,14 +63,20 @@ const FOV: f32 = 40.0;
 const FIT_MARGIN: f32 = 1.1;
 /// The camera's pitch in degrees (`s_pitchDegrees` 0x00C0FD80): it looks down.
 const PITCH_DEGREES: f32 = -10.0;
-/// The subject's height is the appearance's `Height` times this (`UpdateCamera` 0x007B38A0, `fStack_17c * 1.1`).
+/// The subject's height is the appearance's `Height` times this (`UpdateCamera` 0x007B38A0, the double at 0x00AFEDB0, FMUL at 0x007B3C36).
 const SUBJECT_SCALE: f32 = 1.1;
-/// Shale's subject height (`s_shaleSubjectHeight` 0x00B219C0) and the offset the look point takes for her (0x00B0839C, -0.1).
+/// Half, the double at 0x00AE70F8 (the subject's half height, the view's half angle).
+const HALF: f32 = 0.5;
+/// Shale's subject height (`s_shaleSubjectHeight` 0x00B219C0).
 const SHALE_SUBJECT_HEIGHT: f32 = 2.1;
+/// The offset the look point takes for Shale (0x00B0839C).
 const SHALE_OFFSET: f32 = -0.1;
-/// The subject height of appearance type 0xE (0x00B219BC) and that type.
+/// The subject height of appearance type 0xE (0x00B219BC).
 const TYPE_E_SUBJECT_HEIGHT: f32 = 3.8;
+/// The appearance type with its own subject height (the compare with 0xE at 0x007B3B28).
 const TYPE_E: i32 = 0xE;
+/// A woman's gender byte (`SizeFromAprBase` 0x00748A7C: the compare with 2 picks the `Height_F` column).
+const GENDER_FEMALE: i32 = 2;
 /// The tag `UpdateCamera` compares the creature's with (`gen00fl_shale`).
 const SHALE_TAG: &str = "gen00fl_shale";
 /// The height `SizeFromAprBase` (0x00748A40) starts from where the apr_base row has none: 0x3FE66666.
@@ -96,11 +102,11 @@ fn framing(appearance_height: f32, shale: bool, type_e: bool) -> Framing {
     } else {
         (appearance_height * SUBJECT_SCALE, 0.0)
     };
-    let half = subject * 0.5;
+    let half = subject * HALF;
     Framing {
         half,
         offset,
-        distance: half / (FOV.to_radians() / 2.0).tan() * FIT_MARGIN,
+        distance: half / (FOV.to_radians() * HALF).tan() * FIT_MARGIN,
     }
 }
 
@@ -427,7 +433,7 @@ fn paperdoll(
         .get(copy.entity)
         .map_or(Vec3::ZERO, GlobalTransform::translation);
     let who = world.0.get(member);
-    let female = who.is_some_and(|o| o.state.get("gender").copied() == Some(2));
+    let female = who.is_some_and(|o| o.state.get("gender").copied() == Some(GENDER_FEMALE));
     let appearance = who.map_or(0, |o| o.appearance);
     let column = if female { "Height_F" } else { "Height" };
     let apr_height = install
@@ -463,13 +469,16 @@ fn paperdoll(
 mod tests {
     use super::*;
 
+    /// Fixture: how far a float round trip may be from its value.
+    const TOLERANCE: f32 = f32::EPSILON * 64.0;
+
     /// `UpdateCamera` 0x007B38A0: the camera stands back by half the subject over the tangent of half the field of view, times the fit.
     #[test]
     fn the_distance_fits_half_the_subject_in_half_the_view() {
         let f = framing(DEFAULT_APPEARANCE_HEIGHT, false, false);
-        assert!((f.half - DEFAULT_APPEARANCE_HEIGHT * SUBJECT_SCALE / 2.0).abs() < f32::EPSILON * 8.0);
+        assert_eq!(f.half, DEFAULT_APPEARANCE_HEIGHT * SUBJECT_SCALE * HALF);
         // Half the view's angle seen from the distance spans half the subject over the fit.
-        assert!(((FOV.to_radians() / 2.0).tan() * f.distance - f.half * FIT_MARGIN).abs() < 1e-5);
+        assert!(((FOV.to_radians() * HALF).tan() * f.distance - f.half * FIT_MARGIN).abs() < TOLERANCE);
         assert_eq!(f.offset, 0.0);
     }
 
@@ -477,9 +486,9 @@ mod tests {
     #[test]
     fn shale_and_the_tall_type_take_their_own_subjects() {
         let shale = framing(DEFAULT_APPEARANCE_HEIGHT, true, false);
-        assert_eq!((shale.half, shale.offset), (SHALE_SUBJECT_HEIGHT / 2.0, SHALE_OFFSET));
+        assert_eq!((shale.half, shale.offset), (SHALE_SUBJECT_HEIGHT * HALF, SHALE_OFFSET));
         let tall = framing(DEFAULT_APPEARANCE_HEIGHT, false, true);
-        assert_eq!((tall.half, tall.offset), (TYPE_E_SUBJECT_HEIGHT / 2.0, 0.0));
+        assert_eq!((tall.half, tall.offset), (TYPE_E_SUBJECT_HEIGHT * HALF, 0.0));
         assert!(tall.distance > shale.distance);
     }
 }

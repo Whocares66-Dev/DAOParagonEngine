@@ -642,7 +642,8 @@ mod tests {
         let mut stage = Stage::default();
         assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1.0));
         assert!(stage.yaw > 0.0);
-        assert!(stage.message("Paperdoll.RotatePaperdollRight", 2.0));
+        assert!(stage.message("Paperdoll.RotatePaperdollRight", 1.0));
+        assert!(stage.message("Paperdoll.RotatePaperdollRight", 1.0));
         assert!(stage.yaw < 0.0);
     }
 

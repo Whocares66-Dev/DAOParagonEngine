@@ -203,13 +203,13 @@ fn toggle(w: &paragon_core::World, picker: &mut PickerView, o: u32, status: i32)
 
 /// `GUIPartyPicker::OnShow` (0x0072B5B0), as the scene comes up: the list is built (`CCParty::BuildPartyPickerList`, [`open`]), the
 /// application's pause is kept and lifted (`SetPaused(0)`).
-pub(crate) fn scene_show(cx: &mut crate::ui::gui::Cx) {
+pub(crate) fn on_show(cx: &mut crate::ui::gui::Cx) {
     let kept = picker_scene_show(&mut cx.world.0);
     cx.tree.0.lock().unwrap().picker_was_paused = kept;
 }
 
 /// `GUIPartyPicker::Close` (0x0072B550), as the scene goes: the pause it kept is put back (`SetPaused`).
-pub(crate) fn scene_close(cx: &mut crate::ui::gui::Cx) {
+pub(crate) fn on_close(cx: &mut crate::ui::gui::Cx) {
     let kept = cx.tree.0.lock().unwrap().picker_was_paused;
     cx.world.0.set_paused(kept);
 }

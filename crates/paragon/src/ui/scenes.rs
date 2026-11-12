@@ -25,9 +25,8 @@
 //!     field nothing reads.
 //!
 //! Inferred (#169): that the credits, the party picker, the tactics, the fade map, the item upgrade and the other scenes have no
-//! hook here beyond those: the exe's overrides of Crafting (0x007276E0, 0x00727BF0), Skills (0x0072FBB0), SpellsTalents (0x0072FF10),
-//! CharacterRecord (0x0073C1D0, 0x0073BF30), CharGen (0x007354D0, 0x007355D0), Inventory's show (0x00731280), Death, StartMenu,
-//! Login, Screenshots, ContentManager, PurchaseConfirm and the rest are listed for another batch; that the hook runs a frame
+//! hook here beyond those: the exe's overrides of Crafting, Skills, SpellsTalents, CharacterRecord, CharGen, Inventory's show,
+//! Death, StartMenu, Login, Screenshots, ContentManager and PurchaseConfirm are for another batch; that the hook runs a frame
 //! after the change at the earliest, where the engine runs it in the call that shows or closes.
 
 use crate::ui::gui::{Cx, SharedTree};
@@ -128,10 +127,11 @@ pub(crate) static SCENES: [SceneDef; 22] = [
         ..scene(Screen::Store, 32, "Store", "store", "Store", true, true)
     },
     SceneDef {
-        on_show: Some(crate::ui::party::scene_show),
-        on_close: Some(crate::ui::party::scene_close),
+        on_show: Some(crate::ui::party::on_show),
+        on_close: Some(crate::ui::party::on_close),
         ..scene(
             Screen::PartyPicker,
+            // GUI_PARTYPICKER, as the scene list of 0x00613B40 has it.
             27,
             "PartyPicker",
             "partypicker",
