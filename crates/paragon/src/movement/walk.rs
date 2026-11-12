@@ -618,6 +618,8 @@ fn clear_transition(
     let Some(held) = walker.held.take() else {
         return;
     };
+    // The root motion's clip is the held row (0x00A6A2C7 loads the animation set's +0xC0, 0x00A6A2CA compares its +0xC with
+    // the held row +0x5C: not equal jumps past the reset to the fade).
     if root.as_deref().is_some_and(|r| r.clip_row() == Some(held.row)) {
         commands.entity(entity).remove::<RootMotion>();
         *root = None;
@@ -1729,5 +1731,73 @@ mod order_tests {
             1,
             "click_route is the walk plugin's system in the input dispatch set"
         );
+    }
+}
+
+#[cfg(test)]
+mod clear_transition_tests {
+    use super::*;
+    use crate::movement::transition::{Held, Kind};
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// Fixture: the row of the transition clip held.
+    const HELD_ROW: i32 = 7;
+    /// Fixture: the row of a swing's clip, another clip's root motion.
+    const OTHER_ROW: i32 = 9;
+    /// Fixture: the node of the held clip.
+    const HELD_NODE: u32 = 1;
+    /// Fixture: the lunge's rate.
+    const RATE: f32 = 1.0;
+
+    fn clear(held: Option<Held>, motion: RootMotion) -> (bool, bool) {
+        let mut world = World::new();
+        let entity = world
+            .spawn((
+                motion,
+                Walker {
+                    held,
+                    ..Default::default()
+                },
+            ))
+            .id();
+        world
+            .run_system_once(
+                move |mut commands: Commands, mut walkers: Query<(&mut Walker, Option<Mut<RootMotion>>)>| {
+                    let (mut walker, mut root) = walkers.get_mut(entity).unwrap();
+                    clear_transition(&mut commands, entity, &mut walker, &mut root, None, None);
+                },
+            )
+            .unwrap();
+        let entity = world.entity(entity);
+        (
+            entity.contains::<RootMotion>(),
+            entity.get::<Walker>().unwrap().held.is_some(),
+        )
+    }
+
+    fn held() -> Held {
+        Held {
+            kind: Kind::Stop,
+            row: HELD_ROW,
+            node: AnimationNodeIndex::new(HELD_NODE as usize),
+        }
+    }
+
+    fn motion(row: Option<i32>) -> RootMotion {
+        let lunge = RootMotion::lunge(Vec3::ZERO, 0.0, Vec3::X, paragon_core::LUNGE_MS, RATE);
+        match row {
+            Some(row) => lunge.of_row(row),
+            None => lunge,
+        }
+    }
+
+    /// `MovementAnimController::ClearTransition` 0x00A6A2B0: the root motion is reset only when its clip is the held row
+    /// (0x00A6A2C7, 0x00A6A2CA), and the hold is let go; with no clip held (0x00A6A2B8) nothing is done.
+    #[test]
+    fn clear_transition_resets_the_root_motion_of_the_held_row_only() {
+        assert_eq!(clear(Some(held()), motion(Some(HELD_ROW))), (false, false));
+        assert_eq!(clear(Some(held()), motion(Some(OTHER_ROW))), (true, false));
+        assert_eq!(clear(Some(held()), motion(None)), (true, false));
+        assert_eq!(clear(None, motion(Some(HELD_ROW))), (true, false));
     }
 }

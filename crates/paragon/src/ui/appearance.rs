@@ -457,8 +457,16 @@ fn makeup_strength(colour: &str, intensity: Option<f32>) -> f32 {
     }
 }
 
-/// One slider target set as SetSliderTargetWeight (0x00807F10) sets it, with keep false: the mesh's base target
-/// (UH_UEM_BASa_0 for a UEM_ target, UH_ULM_BASa_0 for ULM_, else UH_UHM_BASa_0: the mesh argument 1, 2, 0 of
+/// The weight a slider target's mesh base target holds after `SetSliderTargetWeight` (0x00807F10) sets the target to `weight`
+/// with keep false: the weight the base held, plus the weight of the NAMED target read by `GetMorphTargetWeight` (0x00807FB6;
+/// its name is the argument loaded into EBX at 0x00807F99, not the base's: the base is not doubled) added to it
+/// (0x00807FC6), then minus the new weight added (0x00808001).
+fn slider_base_weight(held_base: f32, old_target: f32, weight: f32) -> f32 {
+    held_base + old_target - weight
+}
+
+/// One slider target set as SetSliderTargetWeight (0x00807F10) sets it, with keep false (0x00807F94 tests it): the mesh's
+/// base target (UH_UEM_BASa_0 for a UEM_ target, UH_ULM_BASa_0 for ULM_, else UH_UHM_BASa_0: the mesh argument 1, 2, 0 of
 /// 0x00807F9D to 0x00807FE1) takes the target's old weight back (the add at 0x00807FC6), then minus the new weight
 /// (the add at 0x00808001), and the target is set (0x00808024).
 fn slider_target(p: &mut HeadPreset, name: &str, weight: f32) {
@@ -475,9 +483,7 @@ fn slider_target(p: &mut HeadPreset, name: &str, weight: f32) {
     };
     let old = weight_of(p, name);
     let held = weight_of(p, base);
-    p.set_model(base, held + old);
-    let held = weight_of(p, base);
-    p.set_model(base, held - weight);
+    p.set_model(base, slider_base_weight(held, old, weight));
     p.set_model(name, weight);
 }
 
@@ -707,6 +713,26 @@ mod tests {
     fn set_blush_color_writes_the_stored_intensity_for_a_tint() {
         assert_eq!(makeup_strength("red", Some(0.4)), 0.4);
         assert_eq!(makeup_strength("", Some(0.4)), 0.0);
+    }
+
+    /// Fixture: slider weights, exact in binary.
+    const FIRST_WEIGHT: f32 = 0.25;
+    /// Fixture: a second slider's weight.
+    const SECOND_WEIGHT: f32 = 0.5;
+    /// Fixture: the first slider set again.
+    const AGAIN_WEIGHT: f32 = 0.75;
+    /// `GUIPaperdoll::SetSliderTargetWeight` 0x00807F10 (keep false, 0x00807F94): the base takes back the named target's old
+    /// weight and loses the new one; two sliders in a row leave the base at minus the sum of the targets now held.
+    #[test]
+    fn set_slider_target_weight_leaves_the_base_at_minus_the_targets_held() {
+        let (first, second) = (FIRST_WEIGHT, SECOND_WEIGHT);
+        let base = slider_base_weight(0.0, 0.0, first);
+        assert_eq!(base, -first);
+        let base = slider_base_weight(base, 0.0, second);
+        assert_eq!(base, -(first + second));
+        // The first target set again: its old weight comes back to the base before the new one goes.
+        let again = AGAIN_WEIGHT;
+        assert_eq!(slider_base_weight(base, first, again), -(again + second));
     }
 
     fn config() -> MorphConfig {
