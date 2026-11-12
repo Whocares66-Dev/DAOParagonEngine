@@ -854,7 +854,7 @@ impl Functions<'_> {
             // handler (0x007183A0) only asks SetGameMode(12, 0, 0), with no test of the mode: taken at once from explore,
             // combat or GUI, and under a conversation or a cutscene (not interruptible) it waits until they end (`GameModeController::TakeRequest` 0x00640C60: a mode that is neither a base mode, finished nor interruptible takes no request, 0x00640CAE; a conversation's and a cutscene's modes override neither).
             // Filed here (CALL 0x007183B1); the controller's update takes it, and the host's party picker runs its enter.
-            self.world.interface.set_game_mode(GameMode::PartyPicker, false);
+            self.world.interface.set_game_mode(GameMode::PartyPicker, false); // CALL 0x007183B1
             self.log.push("gui: party picker".into());
             return Ok(());
         }
