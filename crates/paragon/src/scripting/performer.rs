@@ -1137,6 +1137,18 @@ pub(super) fn idle_plays(mut world: ResMut<ScriptWorld>, mut rows: MessageWriter
     }
 }
 
+/// The row `CCObject::ReplayEffectAnimation` (0x006964D0) plays on an object whose effects were resumed
+/// (`World::effect_animation_replays`, `CCObject::ResumeEffects` 0x006978F0, CALL at 0x00697904): `vfunction45(row, 1.0, -1.0)`
+/// then `SetNextAnimation`, asked of [`play_rows`] at the blend code -1.0 as [`PlayRowNow`].
+pub(super) fn effect_animation_replays(mut world: ResMut<ScriptWorld>, mut rows: MessageWriter<PlayRowNow>) {
+    if world.0.effect_animation_replays.is_empty() {
+        return;
+    }
+    for (object, row) in std::mem::take(&mut world.0.effect_animation_replays) {
+        rows.write(PlayRowNow { object, row });
+    }
+}
+
 /// The rows asked by `PlayRow` played, and a one-shot of them, done, handed to its TransitionTo as the animation set's Done
 /// does (0x00696C50, at 3.0: `TRANSITION_BLEND`): a gesture back to the pause, an enter clip on to its loop (800 to 802).
 /// A row loops by its Type bit 0 (`row_loops`), any other is a one-shot.

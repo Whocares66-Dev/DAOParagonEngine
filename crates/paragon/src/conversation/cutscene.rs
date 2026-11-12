@@ -432,6 +432,9 @@ struct Acted {
     velocity: Vec3,
     /// Hidden by its latest ChangeVisibility (32).
     hidden: bool,
+    /// Its model taken out of the scene by `Actor::SetVisible` (0x007D4220), whose creature's effects were taken off with it
+    /// ([`set_visible`]).
+    out_of_scene: bool,
     /// What its light actions (33 to 35) last wrote, given to its entity (render/vfx/lights.rs).
     light: crate::render::vfx::lights::CutLight,
     /// The link its live LinkToActor (27) holds it in this step, if any ([`drive_links`]).
@@ -2068,6 +2071,26 @@ fn bind(
     );
 }
 
+/// `EC::Cutscene::Actor::SetVisible` (0x007D4220) for what of it reaches the creature's effects: an actor whose model is a
+/// crust parent (another actor's crust parent id, +0x508, is its id; the first branch, 0x007D4262 on) only has the model shown or
+/// hidden, and any other, with its model put into the scene or taken out of it (the model's membership of the scene's list not as
+/// asked, [`Acted::out_of_scene`]) and a creature mapped with a model in the area, has the creature's effects run (`visible`,
+/// CALL at 0x007D43BA) or taken off (CALL at 0x007D43D6) through `CCCreature::SetEffectsActive` (0x006A0F10,
+/// [`paragon_core::set_effects_active`]). The model's own show and hide is `CutHidden` and the figure's visibility
+/// (`update`).
+fn set_visible(world: &mut paragon_core::World, actors: &[CutsceneActor], i: usize, acted: &mut Acted, visible: bool) {
+    let id = actors[i].id as i32;
+    let is_crust_parent = actors.iter().any(|a| a.crust_parent == Some(id));
+    let (Some(object), Some(_model)) = (acted.object, acted.entity) else {
+        return;
+    };
+    if is_crust_parent || acted.out_of_scene == !visible {
+        return;
+    }
+    acted.out_of_scene = !visible;
+    paragon_core::set_effects_active(world, object, visible);
+}
+
 /// A cutscene let go: its figures gone, its creatures put back (a script's where they were bound; a
 /// line's at their final places on the stage, flattened, where a track moved them, but one a script
 /// moved since binding where the script put it) and given back their own update.
@@ -2079,11 +2102,26 @@ fn bind(
 /// Teagan to the mill, in his conversation's last action, is kept (#218).
 fn release(
     commands: &mut Commands,
-    playing: Playing,
+    mut playing: Playing,
     world: &mut ScriptWorld,
     participants: Option<&mut Participants>,
 ) {
     let leader = paragon_core::leader(&world.0);
+    // Each ChangeVisibility action's destructor (0x007DBAE0) runs `Reset` (0x007D44D0): `Actor::SetVisible` with the mapped
+    // creature's own active byte (`IsActive`, slot 0x6C of the holder at +0x70), true with no creature mapped.
+    for i in 0..playing.actors.len() {
+        if playing.cut.actors[i]
+            .actions
+            .iter()
+            .any(|x| x.kind_type == CHANGE_VISIBILITY)
+        {
+            let active = playing.actors[i]
+                .object
+                .and_then(|object| world.0.get(object))
+                .is_none_or(|o| o.active);
+            set_visible(&mut world.0, &playing.cut.actors, i, &mut playing.actors[i], active);
+        }
+    }
     for (actor, acted) in playing.cut.actors.iter().zip(&playing.actors) {
         let Some(entity) = acted.entity else { continue };
         if acted.figure {
@@ -3168,6 +3206,19 @@ fn update(
     }
     for &(i, n, ..) in &faces_begun {
         playing.started.insert((i, n));
+    }
+    // ActionChangeVisibility (0x007D44C0): `Actor::SetVisible` every live update, which runs or takes off the creature's effects
+    // where its model changes sides of the scene.
+    for i in 0..playing.actors.len() {
+        if playing.actors[i].prepared
+            && playing.cut.actors[i]
+                .actions
+                .iter()
+                .any(|x| x.kind_type == CHANGE_VISIBILITY)
+        {
+            let visible = !playing.actors[i].hidden;
+            set_visible(&mut world.0, &playing.cut.actors, i, &mut playing.actors[i], visible);
+        }
     }
     for (i, acted) in playing.actors.iter().enumerate() {
         let Some(entity) = acted.entity.filter(|_| acted.prepared) else {

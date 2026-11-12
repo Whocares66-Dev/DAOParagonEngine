@@ -251,6 +251,28 @@ mod tests {
         assert!(f.world.applied_visuals.is_empty());
     }
 
+    /// `BuildModel` (0x006BDC70): its effects part runs for a changed appearance only (its third argument, tested at 0x006BE004): an
+    /// equip's or unequip's `SetAppearance` passes the creature's own appearance, so the creature's effects are not applied again.
+    #[test]
+    fn build_model_0x006bdc70_applies_the_effects_only_for_a_changed_appearance() {
+        let (mut w, creature, _) = setup();
+        let mut vfx = super::super::EffectData {
+            id: 1,
+            kind: TYPE_VISUAL_EFFECT,
+            duration_type: super::super::DURATION_PERMANENT,
+            creator: creature,
+            ints: vec![77],
+            visual_stopped: true,
+            ..Default::default()
+        };
+        vfx.ints = vec![77];
+        w.get_mut(creature).unwrap().effects.push(vfx);
+        crate::items::equipment::build_model(&mut Functions::new(&mut w), creature, false);
+        assert!(w.get(creature).unwrap().effects[0].visual_stopped);
+        crate::items::equipment::build_model(&mut Functions::new(&mut w), creature, true);
+        assert!(!w.get(creature).unwrap().effects[0].visual_stopped);
+    }
+
     /// `BuildModel` (0x006BDC70 at 0x006BE09F): the creature's and its items' effects are applied again in any mode but the
     /// loading mode (9).
     #[test]

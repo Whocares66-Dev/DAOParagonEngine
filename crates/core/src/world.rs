@@ -58,6 +58,16 @@ pub const SPAWNED: &str = "spawned";
 /// template has the field.
 pub const CHAR_TYPE: &str = "char_type";
 
+/// What the exe asks of a holder's effects as a whole ([`World::effects_requests`]): `SEffectsHolder::ApplyAllEffects` (0x007A17D0,
+/// holder slot 0x14, the events off), `SEffectsHolder::RemoveAllEffects` (0x007A1710, slot 0x18, the effects kept) or
+/// `CCObject::ResumeEffects` (0x006978F0), the apply and what follows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HolderEffects {
+    Apply,
+    Remove,
+    Resume,
+}
+
 /// An object's type, as `GetObjectType` answers it: script.ldf's `OBJECT_TYPE_*`, one bit each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ObjectType {
@@ -866,12 +876,18 @@ pub struct World {
     /// The creatures a SimulateDeath (0x415) was applied to with no death effect on top and no simulated death held: the holder's
     /// death hook (`SEffectsHolder_OnDeath` 0x006B3620: look-at neutral, movement stopped, no longer an obstacle) is the host's.
     pub death_notices: Vec<u32>,
-    /// The holders whose effects the exe applies again with the events off (`SEffectsHolder::ApplyAllEffects` 0x007A17D0 with its
-    /// argument 0): an object shown (`CCObject::SetVisible` 0x0069A950, [`crate::party::set_visible`]) and one activated
-    /// (`CCObject::ResumeEffects` 0x006978F0, [`crate::effects::resume_effects`]). Drained by
-    /// [`crate::vm::functions::Functions::apply_requested_effects`], which needs the install's tables (an effect's sync rules, its
-    /// clip's length) that the world does not hold.
-    pub effects_to_apply: Vec<u32>,
+    /// The holders whose effects the exe applies again (`SEffectsHolder::ApplyAllEffects` 0x007A17D0 with its argument 0, holder
+    /// slot 0x14) or removes with their handlers run and kept (`SEffectsHolder::RemoveAllEffects` 0x007A1710, slot 0x18), in the
+    /// order asked: an object shown (`CCObject::SetVisible` 0x0069A950, [`crate::party::set_visible`]), one activated or whose
+    /// conversation was left (`CCObject::ResumeEffects` 0x006978F0, [`crate::effects::resume_effects`]), a creature's equipped items' on its show, hide and
+    /// removal from an area (`CCCreature::SetEquippedItemsEffectsActive` 0x006A00D0) and a cutscene actor's hide and show
+    /// (`CCCreature::SetEffectsActive` 0x006A0F10). Drained by [`crate::effects::apply_requested_effects`], which needs the install's
+    /// tables (an effect's sync rules, its clip's length) that the world does not hold.
+    pub effects_requests: Vec<(u32, HolderEffects)>,
+    /// The rows `CCObject::ReplayEffectAnimation` (0x006964D0) plays on an object at once, the top effect's animation (or its
+    /// transition to a looping one): the host plays each (`vfunction45(row, 1.0, -1.0)`, then `SetNextAnimation`). Filled by
+    /// [`crate::effects::apply_requested_effects`] for a [`HolderEffects::Resume`].
+    pub effect_animation_replays: Vec<(u32, i32)>,
     /// The creatures whose DEATH was raised and whose decay behaviour is not 2: their physics controller is destroyed
     /// (`CCCreature::DestroyPhysicsController`, in sub-action 51 after the event, 0x007AAC10), which the host takes as the
     /// removal of their collision body.
@@ -1113,7 +1129,8 @@ impl Default for World {
             placed: Vec::new(),
             shown_on: Vec::new(),
             visible_changed: Vec::new(),
-            effects_to_apply: Vec::new(),
+            effects_requests: Vec::new(),
+            effect_animation_replays: Vec::new(),
             located: Vec::new(),
             cutscene: None,
             cutscene_replacements: Vec::new(),

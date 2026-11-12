@@ -785,6 +785,9 @@ impl Functions<'_> {
                         // The rebuilt model's sound set: BuildModel's CALL at 0x006C16B8 (its third argument the change).
                         crate::world::creature::rebuild_sound_set(self.world, self.data, o, original); // CALL 0x006BDC70 at 0x006C16B8
                     }
+                    // `BuildModel` (`SetAppearance`'s CALL at 0x006C16B8, which SETAPPEARANCETYPE 0x00674C80 reaches by its CALL at 0x00674E1B): the effects applied
+                    // again for a changed row (its third argument).
+                    crate::items::equipment::build_model(self, o, changed); // CALL at 0x006C16B8
                 }
             }
             // IsMoving 0x00666550: handler (DAOLib dev/script_commands)

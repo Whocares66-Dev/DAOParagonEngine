@@ -63,8 +63,8 @@ fn has_execute_effect(o: &crate::world::Object) -> bool {
 /// `CCObject::QueueExecuteEffect` (0x00695F20), which tests nothing itself: the data filled only for an INSTANT effect
 /// (0x00695F71: int 1 the animation, int 2 the priority, object 1 the creator), then `QueueNewCommand(0x20, data, 1, 1, 0, -1,
 /// 1)` (0x0073D000): in front, static, by commands.gda's add behaviour 2 (`ClearAllCommands(1, 0)` first). Its callers are
-/// slot 0x1C (`Functions::execute_effect`), `CCCreature::Update` ([`update_execute_effect`]) and 0x006978F0 (ID 14155),
-/// whose own callers are not traced.
+/// slot 0x1C (`Functions::execute_effect`), `CCCreature::Update` ([`update_execute_effect`]) and `CCObject::ResumeEffects`
+/// 0x006978F0 ([`queue_top_execute_effect`]).
 fn queue_execute_effect(world: &mut World, target: u32, e: &EffectData) {
     let mut command = crate::commands::CommandData {
         kind: EXECUTE_EFFECT,
@@ -76,6 +76,16 @@ fn queue_execute_effect(world: &mut World, target: u32, e: &EffectData) {
         command.objects = vec![OBJECT_INVALID, e.creator];
     }
     crate::commands::queue::queue_command_front(world, target, command, ADD_HARD_CLEAR);
+}
+
+/// The tail of `CCObject::ResumeEffects` (0x006978F0, 0x00697909 to 0x0069791F): the object's top effect (+0x158 through
+/// [`top_animation_effect`]), valid or not, queued as an ExecuteEffect
+/// (`QueueExecuteEffect` 0x00695F20); none, nothing. Unlike the creature's update, it does not look for one queued already.
+pub(super) fn queue_top_execute_effect(world: &mut World, object: u32) {
+    let Some(top) = world.get(object).and_then(top_animation_effect).cloned() else {
+        return;
+    };
+    queue_execute_effect(world, object, &top);
 }
 
 /// Part of `CCCreature::Update` (0x006BE4B0), its own queuing (0x006BE6FF-0x006BE720; read by lib-agent-2, DAOLib 3d0afd0): a creature whose top

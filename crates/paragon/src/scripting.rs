@@ -40,9 +40,9 @@ use install_data::InstallData;
 use paragon_core::World;
 use performer::effects::effect_poses;
 use performer::{
-    PlayRow, additive_animations, animation_requests, appear_clips, apply_mode_trees, bound_to_cut, deathblow, evade,
-    fetch_clips, hang_weapons, idle_plays, idle_twitch, lod_bands, mark_named_nodes, move_weapons, place_early,
-    places_to_world, play_rows, scene_fades, start_rows, trace_clips,
+    PlayRow, additive_animations, animation_requests, appear_clips, apply_mode_trees, bound_to_cut, deathblow,
+    effect_animation_replays, evade, fetch_clips, hang_weapons, idle_plays, idle_twitch, lod_bands, mark_named_nodes,
+    move_weapons, place_early, places_to_world, play_rows, scene_fades, start_rows, trace_clips,
 };
 use std::sync::Arc;
 
@@ -193,11 +193,12 @@ fn seed_achievements(world: &mut World, install: &daolib_sys::Index) {
     );
 }
 
-/// The effects the script world asked to have applied again with the events off (`World::effects_to_apply`: an object shown,
-/// `CCObject::SetVisible` 0x0069A950, or activated, `CCObject::ResumeEffects` 0x006978F0), applied with the install's tables
-/// (`SEffectsHolder::ApplyAllEffects` 0x007A17D0). No script runs: the events are off.
+/// The effects the script world asked to have applied again with the events off or taken off (`World::effects_requests`: an object
+/// shown, `CCObject::SetVisible` 0x0069A950, activated or its conversation left, `CCObject::ResumeEffects` 0x006978F0, an equipped
+/// item's or a cutscene actor's, `SetEquippedItemsEffectsActive` 0x006A00D0 and `SetEffectsActive` 0x006A0F10), done with the install's
+/// tables (`SEffectsHolder::ApplyAllEffects` 0x007A17D0, `RemoveAllEffects` 0x007A1710). No script runs: the events are off.
 fn apply_requested_effects(mut world: ResMut<ScriptWorld>, install: Option<Res<crate::world::level::Install>>) {
-    if world.0.effects_to_apply.is_empty() {
+    if world.0.effects_requests.is_empty() {
         return;
     }
     // No install, no tables: the asks wait.
@@ -477,6 +478,12 @@ impl Plugin for ScriptPlugin {
             .add_systems(Update, mark_named_nodes.before(places_to_world))
             .add_systems(Update, start_rows.before(play_rows).after(appear_clips))
             .add_systems(Update, idle_plays.before(play_rows))
+            .add_systems(
+                Update,
+                effect_animation_replays
+                    .after(apply_requested_effects)
+                    .before(play_rows),
+            )
             // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and the physics let go.
             .add_systems(Update, (apply_mode_trees.before(play_rows), death_hooks.after(die)))
             .add_systems(Update, controller_off.after(die))

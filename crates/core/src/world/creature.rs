@@ -261,6 +261,8 @@ pub fn state_key(name: &str) -> Option<&'static str> {
 const CREATURE_ONLY: &[u16] = &[759, 758, 765, 764, 766, 391, 270];
 /// SetStealthEnabled's command: script command 758 (`ClientScriptCommand::SETSTEALTHENABLED` 0x006D7840).
 const SET_STEALTH_ENABLED: u16 = 758;
+/// SetCreatureGender's command: script command 264 (`ScriptCommand::SETCREATUREGENDER` 0x0065A470).
+const SET_CREATURE_GENDER: u16 = 264;
 /// SetCombatState's command id: InitializeCommands registers its handler 0x0065DD60 with the PUSH at 0x006780D5, immediate
 /// at 0x006780D6.
 const COMMAND_SET_COMBAT_STATE: u16 = 0x20D;
@@ -848,6 +850,9 @@ impl Functions<'_> {
                     self.check_modal_abilities(o, false, 0, true);
                     self.remove_projectiles_stuck_in(o);
                 }
+                // `BuildModel` (`SetAppearance`'s CALL at 0x006C16B8, which the CALL at 0x0065A562 reaches): the effects applied again for a new
+                // gender (its third argument), not for a race.
+                crate::items::equipment::build_model(self, o, command == SET_CREATURE_GENDER); // CALL at 0x006C16B8
             }
             return Ok(());
         }

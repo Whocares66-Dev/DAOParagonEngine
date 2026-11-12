@@ -11,7 +11,7 @@ use super::{
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
-use crate::world::{ObjectType, World};
+use crate::world::{HolderEffects, ObjectType, World};
 
 /// script.ldf's `EVENT_TYPE_APPLY_EFFECT` and `EVENT_TYPE_REMOVE_EFFECT`.
 pub(super) const EVENT_APPLY: i32 = 33;
@@ -46,16 +46,82 @@ pub(super) const VISUAL_HANDLER_TYPES: [i32; 2] = [TYPE_2, TYPE_VISUAL_EFFECT];
 /// `EffectData::visual_row`).
 const ENGINE_INT_VFX: usize = 2;
 
-/// `CCObject::ResumeEffects` (0x006978F0), what of it is the effects' re-apply: the holder's slot 0x14 with the argument 0
-/// (`SEffectsHolder::ApplyAllEffects` 0x007A17D0; `CALL EDX` at 0x006978FE), asked of the host to run
-/// ([`World::effects_to_apply`], [`apply_requested_effects`]). Its callers: `CCObject::SetActive`'s
-/// activation (0x00698E22, `World::set_active`) and `GameModeDialog::AbortConversation` (0x0068F470, whose
-/// caller Paragon has not: `conversation::LeaveMode::Abort` is not used). Not here: the call that follows it,
-/// `ReplayEffectAnimation(0)` (0x00697904; the row a conversation's release plays is `Functions::replay_effect_animation`, which
-/// no activation hands to the host), and the top effect's `QueueExecuteEffect` (0x0069791F), which the creature's update
-/// queues for a standing top effect all the same ([`super::animation::update_execute_effect`]).
-pub(crate) fn resume_effects(world: &mut World, object: u32) {
-    world.effects_to_apply.push(object);
+/// Part of `CCObject::ResumeEffects` (0x006978F0): the ask, which the host runs ([`World::effects_requests`], [`apply_requested_effects`]
+/// to [`request_resume_effects`]). Its callers: `CCObject::SetActive`'s activation (0x00698E22, `World::set_active`) and
+/// `GameModeDialog::AbortConversation` (0x0068F470, [`crate::conversation::abort_conversation`]).
+pub(crate) fn request_resume_effects(world: &mut World, object: u32) {
+    world.effects_requests.push((object, HolderEffects::Resume));
+}
+
+/// `CCObject::ResumeEffects` (0x006978F0): the holder's slot 0x14 with the argument 0 (`SEffectsHolder::ApplyAllEffects`
+/// 0x007A17D0; `CALL EDX` at 0x006978FE), then `ReplayEffectAnimation(0)` (CALL at 0x00697904: the row it plays, if any, handed to the
+/// host in [`World::effect_animation_replays`]), then, with a top effect (the object's +0x158, null or not, 0x00697911 to
+/// 0x0069791A), `QueueExecuteEffect` of it (CALL at 0x0069791F).
+fn resume_effects(f: &mut Functions<'_>, object: u32) {
+    apply_all_effects(f, object, false);
+    if let Some(row) = f.replay_effect_animation(object, false) {
+        f.world.effect_animation_replays.push((object, row));
+    }
+    super::animation::queue_top_execute_effect(f.world, object);
+}
+
+/// The slots `CCCreature::SetEffectsActive` (0x006A0F10) walks, 0 to 0x13 (its loop's bound, `CMP 0x14` at the loop's end).
+const EFFECTS_ACTIVE_SLOTS: i32 = 0x14;
+
+/// The items `CCCreature::SetEquippedItemsEffectsActive` (0x006A00D0) walks: each item of the creature's equipment location
+/// (`ItemLocation::GetItemCount`, the item at each index, slot 0x24), which is the active set's slots, `equipped`, in slot order.
+fn equipped_items(world: &World, creature: u32) -> Vec<u32> {
+    world
+        .get(creature)
+        .map_or_else(Vec::new, |o| o.equipped.values().copied().collect())
+}
+
+/// Part of `CCCreature::SetEquippedItemsEffectsActive` (0x006A00D0): the ask of the host: each equipped item's effects holder gets slot
+/// 0x14 with 0 (`ApplyAllEffects`) when `active`, else slot 0x18 (`RemoveAllEffects`). Its callers: `CCCreature::SetVisible`
+/// (CALL at 0x006AA8D6, [`crate::party`]'s `creature_visible_changed`), `CCCreature::SetLocation` (0x006B6DEC) and
+/// `CCCreature::RemoveFromArea` (0x006B6F44).
+pub(crate) fn request_equipped_items_effects_active(world: &mut World, creature: u32, active: bool) {
+    let what = if active {
+        HolderEffects::Apply
+    } else {
+        HolderEffects::Remove
+    };
+    for item in equipped_items(world, creature) {
+        world.effects_requests.push((item, what));
+    }
+}
+
+/// [`request_equipped_items_effects_active`] done at once, for a caller that holds the functions (the script's SetLocation,
+/// `CCCreature::SetLocation` 0x006B6BC0 and its `RemoveFromArea` 0x006B6E60): `CCCreature::SetEquippedItemsEffectsActive` (0x006A00D0).
+pub(crate) fn set_equipped_items_effects_active(f: &mut Functions<'_>, creature: u32, active: bool) {
+    for item in equipped_items(f.world, creature) {
+        if active {
+            apply_all_effects(f, item, false);
+        } else {
+            f.remove_all_effects_keep(item);
+        }
+    }
+}
+
+/// `CCCreature::SetEffectsActive` (0x006A0F10) asked of the host: the creature's own effects holder, then those of the items in
+/// its equipment slots 0 to 0x13 (`SlotItemLocation::ItemIn`), get slot 0x14 with 0 (`ApplyAllEffects`) when `run`, else slot 0x18
+/// (`RemoveAllEffects`). Its one caller is `EC::Cutscene::Actor::SetVisible` (0x007D4220, CALLs at 0x007D43BA and 0x007D43D6): a cutscene
+/// actor's model put into the scene or taken out of it.
+pub fn set_effects_active(world: &mut World, creature: u32, run: bool) {
+    let what = if run {
+        HolderEffects::Apply
+    } else {
+        HolderEffects::Remove
+    };
+    world.effects_requests.push((creature, what));
+    let items: Vec<u32> = world.get(creature).map_or_else(Vec::new, |o| {
+        (0..EFFECTS_ACTIVE_SLOTS)
+            .filter_map(|slot| o.equipped.get(&slot).copied())
+            .collect()
+    });
+    for item in items {
+        world.effects_requests.push((item, what));
+    }
 }
 
 /// The manager's type 2, whose apply (`ApplyEffectType2` 0x007A01A0) writes this in the effect's engine int 0.
@@ -111,9 +177,12 @@ pub(super) fn remove_effect_tail(world: &mut World, holder: u32, e: &EffectData)
 /// 0x0079FE90 tests the byte at 0x0079FEB2) and the sync animation's slot 0x70 is not called (0x007A129E).
 /// The callers' calls, as ported: an object shown (party.rs `set_visible`, CALL at 0x0069AA02) and activated ([`resume_effects`],
 /// 0x006978FE), through [`apply_requested_effects`]; an item equipped outside the weapon slots
-/// ([`Functions::replay_item_effects`], 0x006C1864); a model built (`build_model_effects`, CALLs at 0x006BE0AF and 0x006BE0F0) and a hand
-/// item's weapon model rebuilt (`reapply_hand_item_effects`, `CallVisualSlot5Null`, CALL at 0x006B1BA2), both from the equip and unequip
-/// handlers (items/equipment.rs `rebuild_model_effects`).
+/// ([`Functions::replay_item_effects`], 0x006C1864); a model built for a changed appearance (`build_model_effects`, CALLs at 0x006BE0AF
+/// and 0x006BE0F0) and a hand item's weapon model rebuilt (`reapply_hand_item_effects`, `CallVisualSlot5Null`, CALL at 0x006B1BA2), the
+/// first from the script's change of the appearance type or the gender and the second from those and from the equip and unequip
+/// handlers (items/equipment.rs `build_model`); an object whose location is set in another area (commands/functions.rs `set_location`, CALL
+/// at 0x00697057), whose equipped items follow ([`Functions::set_equipped_items_effects_active`]); a cutscene actor shown
+/// ([`set_effects_active`]).
 pub(crate) fn apply_all_effects(f: &mut Functions<'_>, holder: u32, events: bool) {
     f.for_each_matching_effect(
         holder,
@@ -123,12 +192,17 @@ pub(crate) fn apply_all_effects(f: &mut Functions<'_>, holder: u32, events: bool
     );
 }
 
-/// The effects asked to be applied again since the host last drained them ([`World::effects_to_apply`]), each holder's with the
-/// events off ([`apply_all_effects`]), in the order asked; the exe makes the calls in `SetVisible` (CALL at 0x0069AA02) and
-/// `ResumeEffects` (CALL at 0x006978FE) as the object is shown or activated.
+/// The effects asked of a holder as a whole since the host last drained them ([`World::effects_requests`]), in the order asked:
+/// applied again with the events off ([`apply_all_effects`]; the exe's calls in `SetVisible`, CALL at 0x0069AA02, and `ResumeEffects`,
+/// CALL at 0x006978FE, as the object is shown or activated) or removed with the effects kept (`remove_all_effects_keep`, holder slot
+/// 0x18; [`set_effects_active`], [`request_equipped_items_effects_active`]) or resumed ([`request_resume_effects`]).
 pub fn apply_requested_effects(f: &mut Functions<'_>) {
-    for holder in std::mem::take(&mut f.world.effects_to_apply) {
-        apply_all_effects(f, holder, false);
+    for (holder, what) in std::mem::take(&mut f.world.effects_requests) {
+        match what {
+            HolderEffects::Apply => apply_all_effects(f, holder, false),
+            HolderEffects::Remove => f.remove_all_effects_keep(holder),
+            HolderEffects::Resume => resume_effects(f, holder),
+        }
     }
 }
 

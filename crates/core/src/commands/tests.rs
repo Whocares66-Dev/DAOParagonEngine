@@ -492,6 +492,39 @@ fn locations_as_the_exe_reads_them() {
     assert_eq!((o.area, o.position, o.facing()), (area, [1.0, 2.0, 0.0], 90.0));
 }
 
+/// `CCObject::SetLocation` (0x00696F90) for a creature moved to another area: `CCCreature::RemoveFromArea` (0x006B6E60) takes the
+/// equipped items' effects off (`SetEquippedItemsEffectsActive(false)`, CALL at 0x006B6F44), the object's own effects are applied again
+/// with the events off (`ApplyAllEffects`, CALL at 0x00697057), then the items' (CALL at 0x006B6DEC). A location in the area the creature is in
+/// (`SETLOCATION` only sets its position) applies nothing.
+#[test]
+fn set_location_0x00696f90_applies_the_creatures_and_its_items_effects_again_in_another_area() {
+    use crate::effects::TYPE_VISUAL_EFFECT;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let here = w.get(c).unwrap().area;
+    let there = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+    let item = w.add(ObjectType::Item, "i", "i", here, [0.0; 3]);
+    w.get_mut(c).unwrap().equipped.insert(3, item);
+    for (holder, id) in [(c, 1), (item, 2)] {
+        let mut vfx = crate::effects::EffectData {
+            id,
+            kind: TYPE_VISUAL_EFFECT,
+            duration_type: 3,
+            creator: holder,
+            ints: vec![77],
+            ..Default::default()
+        };
+        // Stopped, as a hide leaves it: only an apply makes it again.
+        vfx.visual_stopped = true;
+        w.get_mut(holder).unwrap().effects.push(vfx);
+    }
+    Functions::new(&mut w).set_location(c, here, [1.0, 1.0, 0.0], None);
+    assert!(w.applied_visuals.is_empty(), "the same area");
+    Functions::new(&mut w).set_location(c, there, [1.0, 1.0, 0.0], None);
+    assert_eq!(w.applied_visuals, [(c, 1, 77), (item, 2, 77)]);
+    assert!(!w.get(item).unwrap().effects[0].visual_stopped);
+}
+
 /// The orientation as a vector (locations.md): a default location's is empty (invalid at the origin, a facing of -90), a
 /// set one is normalized with its z kept, SetLocationFacing drops the z.
 #[test]

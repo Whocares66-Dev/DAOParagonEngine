@@ -33,6 +33,12 @@ impl Functions<'_> {
     pub fn set_location(&mut self, object: u32, area: u32, position: [f32; 3], orientation: Option<[f32; 3]>) {
         let to_area = self.world.get(area).is_some_and(|a| a.kind == ObjectType::Area);
         let changed = to_area && self.world.get(object).is_some_and(|o| o.area != area);
+        let creature = self.world.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
+        if changed && creature {
+            // `CCCreature::RemoveFromArea` (slot 0xFC, `CCObject::SetLocation` 0x00696FB4): the equipped items' effects taken off
+            // (`SetEquippedItemsEffectsActive(false)`, CALL at 0x006B6F44) before `CCObject::RemoveFromArea` queues the EXIT.
+            crate::effects::set_equipped_items_effects_active(self, object, false);
+        }
         if changed && let Some(left) = self.world.get(object).map(|o| o.area) {
             // 0x0068B050 (the id compared at 0x0068B115): the controlled creature taken out of the area it leaves queues EXIT.
             crate::vm::events::queue_exit_of_removed(self.world, object, left);
@@ -53,7 +59,15 @@ impl Functions<'_> {
         if changed {
             // CCArea::AddObject (0x0068BF90), called at 0x00697001: the controlled creature's ENTER of the area it is added to.
             crate::vm::events::queue_enter_of_added(self.world, object, area);
+            // The object's effects applied again with the events off, the holder's slot 0x14 with 0 (`ApplyAllEffects`; CALL EAX at
+            // 0x00697057, the end of `CCObject::SetLocation` for an area found), before `CCCreature::SetLocation` reattaches the
+            // areas of effect (`ReattachAreasOfEffect`, `carry_attached`).
+            crate::effects::apply_all_effects(self, object, false);
             self.carry_attached(object);
+            if creature {
+                // `SetEquippedItemsEffectsActive(true)`, CALL at 0x006B6DEC, after the reattach.
+                crate::effects::set_equipped_items_effects_active(self, object, true);
+            }
         }
     }
 

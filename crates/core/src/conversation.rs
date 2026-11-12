@@ -899,6 +899,25 @@ pub enum LeaveMode {
     Nothing,
 }
 
+/// What of `GameModeDialog::AbortConversation` (0x0068F470) Paragon's conversation flow has not already: the dialogue mode's
+/// owner (+0x170, the id `BeginConversation` 0x006913E0 stored, [`None`] once `ResetConversationState` 0x0068F420 put -1 there)
+/// found as a creature (`GetCreatureById` 0x005D58C0) has its effects resumed (`CCObject::ResumeEffects`, CALL at 0x0068F4E1).
+/// `~Conversation` (0x007F0F50, CALL at 0x007F10A7) reaches it through `LeaveDialogueMode(false)` for a conversation whose dialogue
+/// mode was begun (+0x34), after releasing its participants, with the owner still stored unless the conversation went
+/// ambient: `PlayLine`'s first ambient line ends the mode's conversation (`LeaveDialogueMode(true)`, `EndConversation` 0x0068F640,
+/// which resets the state). The cut player's teardown, the telemetry, the state reset and `MarkFinished` are the mode's own,
+/// done by the host's leave (`World::leave_dialogue_with`).
+pub fn abort_conversation(world: &mut World, owner: Option<u32>) {
+    let Some(owner) = owner.filter(|&o| {
+        world
+            .get(o)
+            .is_some_and(|c| c.kind == crate::world::ObjectType::Creature)
+    }) else {
+        return;
+    };
+    crate::effects::request_resume_effects(world, owner);
+}
+
 pub fn leave_dialogue_mode(entered: &mut bool, end: bool) -> LeaveMode {
     if end {
         LeaveMode::End
@@ -1061,6 +1080,21 @@ pub fn bark_tick(e: &mut BarkEntry, dt: f32, ready: bool, speaker_voice: Option<
 mod tests {
     use super::*;
     use crate::world::ObjectType;
+
+    /// `GameModeDialog::AbortConversation` (0x0068F470, CALL at 0x0068F4E1): the dialogue mode's owner, found as a creature
+    /// (`GetCreatureById` 0x005D58C0), has its effects resumed; an owner already reset (-1), or not a creature, none.
+    #[test]
+    fn abort_conversation_0x0068f470_resumes_the_owners_effects() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let npc = world.add(ObjectType::Creature, "npc", "npc", area, [0.0; 3]);
+        let door = world.add(ObjectType::Placeable, "d", "d", area, [0.0; 3]);
+        abort_conversation(&mut world, None);
+        abort_conversation(&mut world, Some(door));
+        assert!(world.effects_requests.is_empty());
+        abort_conversation(&mut world, Some(npc));
+        assert_eq!(world.effects_requests, [(npc, crate::world::HolderEffects::Resume)]);
+    }
 
     /// `ReleaseParticipant` (0x007F0790) restores a cut actor's ambient pattern before the release, only when the record's
     /// value is above 0: the creature is then ENABLED (its other bits kept) with that pattern, so the release hands it back to

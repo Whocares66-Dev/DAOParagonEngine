@@ -13,7 +13,7 @@ use crate::commands::Location;
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{OBJECT_INVALID, Value};
-use crate::world::{ObjectType, World};
+use crate::world::{HolderEffects, ObjectType, World};
 
 /// script.ldf's `FOLLOWER_STATE_ACTIVE`, `_AVAILABLE` and `_LOCKEDACTIVE`.
 pub(crate) const ACTIVE: i32 = 1;
@@ -845,7 +845,7 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
         // and which is not bound to the conversation or cutscene running (`IsObjectInDialogOrCutscene` 0x005D5600, CALL at
         // 0x0069A9EE), has its effects applied again with the events off: holder slot 0x14 with the argument 0
         // (`SEffectsHolder::ApplyAllEffects` 0x007A17D0, `CALL EDX` at 0x0069AA02). Before the visibility is set (0x0069AA0F, 0x0069AA21).
-        world.effects_to_apply.push(o);
+        world.effects_requests.push((o, HolderEffects::Apply));
     }
     let Some(c) = world.get_mut(o) else { return };
     if shown {
@@ -876,11 +876,13 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
 /// that depends on being shown, [`update_ai_level`]). Its other calls are the host's: `UpdateCoarseSelectionActor`
 /// (0x006A6FF0, called at 0x006AA8CE, the capsule posed from the creature's state each frame, input/controls.rs), `RefreshControllerInteraction`
 /// (called at 0x006AA8DB, the physics controller's) and the byte +0xAA4 (the movement controller's +0x74, "drawn", which the host
-/// reads from the scene as `turn_toward_update` does); `SetEquippedItemsEffectsActive` (called at 0x006AA8D6) is the effects
-/// model's (ledger).
+/// reads from the scene as `turn_toward_update` does). `SetEquippedItemsEffectsActive` (called at 0x006AA8D6, after the controller's
+/// selection) asks the equipped items' effects applied again on a show and taken off on a hide
+/// ([`crate::effects::set_equipped_items_effects_active`]).
 fn creature_visible_changed(world: &mut World, o: u32, shown: bool) {
     world.visible_changed.push((o, shown));
     update_ai_level(world, o);
+    crate::effects::request_equipped_items_effects_active(world, o, shown); // CALL at 0x006AA8D6
 }
 
 /// `CCObject::SetVisibilityTarget` (0x00695C00): the fade's target alone (the byte +0x18D, [`Scene::shown`]), which the next
@@ -2398,6 +2400,28 @@ mod tests {
         assert_eq!(band_of(29.2, Some(0), false), 2);
     }
 
+    /// `CCCreature::SetVisible` (0x006AA890): the equipped items' effects are taken off on a hide (`SetEquippedItemsEffectsActive(false)`,
+    /// CALL at 0x006AA8D6) and applied again on a show, after the creature's own apply; no change, no request.
+    #[test]
+    fn hiding_and_showing_a_creature_asks_for_its_equipped_items_effects_to_be_taken_off_and_applied() {
+        let mut w = World::default();
+        let here = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "", here, [0.0; 3]);
+        let item = w.add(ObjectType::Item, "i", "", here, [0.0; 3]);
+        w.get_mut(c).unwrap().equipped.insert(3, item);
+        set_visible(&mut w, c, false, 0.0, 0.0);
+        assert_eq!(w.effects_requests, [(item, HolderEffects::Remove)]);
+        w.effects_requests.clear();
+        set_visible(&mut w, c, true, 0.0, 0.0);
+        assert_eq!(
+            w.effects_requests,
+            [(c, HolderEffects::Apply), (item, HolderEffects::Apply)]
+        );
+        w.effects_requests.clear();
+        set_visible(&mut w, c, true, 0.0, 0.0);
+        assert!(w.effects_requests.is_empty());
+    }
+
     /// `CCObject::SetVisible` (0x0069A950): an object shown whose area is found and which no conversation or cutscene holds has
     /// its effects applied again (CALL at 0x0069AA02); a hide, a show of an object as it is, and one the dialogue holds ask nothing.
     #[test]
@@ -2406,18 +2430,22 @@ mod tests {
         let here = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
         let c = w.add(ObjectType::Creature, "c", "", here, [0.0; 3]);
         set_visible(&mut w, c, false, 0.0, 0.0);
-        assert!(w.effects_to_apply.is_empty(), "a hide applies nothing");
+        assert!(w.effects_requests.is_empty(), "a hide applies nothing");
         set_visible(&mut w, c, true, 0.0, 0.0);
-        assert_eq!(w.effects_to_apply, [c]);
+        assert_eq!(w.effects_requests, [(c, HolderEffects::Apply)]);
         set_visible(&mut w, c, true, 0.0, 0.0);
-        assert_eq!(w.effects_to_apply, [c], "already shown: the early return at 0x0069A95F");
-        w.effects_to_apply.clear();
+        assert_eq!(
+            w.effects_requests,
+            [(c, HolderEffects::Apply)],
+            "already shown: the early return at 0x0069A95F"
+        );
+        w.effects_requests.clear();
         set_visible(&mut w, c, false, 0.0, 0.0);
         w.interface.game_mode = crate::interface::GameMode::Cutscene;
         w.scene_bound.insert(c);
         set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(
-            w.effects_to_apply.is_empty(),
+            w.effects_requests.is_empty(),
             "IsObjectInDialogOrCutscene (0x005D5600) skips the apply"
         );
     }

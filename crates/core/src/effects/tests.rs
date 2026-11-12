@@ -12,7 +12,7 @@ use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::machine::{Op, Script};
 use crate::vm::value::{Engine, OBJECT_INVALID, Value};
-use crate::world::{EngineData, ObjectType, World};
+use crate::world::{EngineData, HolderEffects, ObjectType, World};
 
 /// Runs a script for a caller and returns what it left on the stack.
 fn run(world: &mut World, caller: u32, ops: Vec<Op>) -> Vec<Value> {
@@ -2777,13 +2777,122 @@ fn an_activation_asks_for_the_effects_to_be_applied_again() {
     let mut world = World::default();
     let c = creature(&mut world, "");
     world.set_active(c, false);
-    world.effects_to_apply.clear();
+    world.effects_requests.clear();
     world.set_active(c, true);
-    assert!(world.effects_to_apply.contains(&c));
-    world.effects_to_apply.clear();
+    assert!(world.effects_requests.contains(&(c, HolderEffects::Resume)));
+    world.effects_requests.clear();
     world.set_active(c, true);
     assert!(
-        world.effects_to_apply.is_empty(),
+        world.effects_requests.is_empty(),
         "the byte did not change (0x00698E22 is behind bVar5)"
     );
+}
+
+/// A permanent visual effect (type 4) of row 77 on a holder, made as its add makes it.
+fn hold_visual(world: &mut World, holder: u32, id: i32) {
+    let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, holder, id);
+    vfx.ints = vec![77];
+    Functions::new(world).hold_effect(holder, vfx);
+}
+
+/// Whether the visual of a holder's first effect is stopped.
+fn stopped(world: &World, holder: u32) -> bool {
+    world.get(holder).unwrap().effects[0].visual_stopped
+}
+
+fn drain(world: &mut World) {
+    super::apply_requested_effects(&mut Functions::new(world));
+}
+
+/// `CCCreature::SetEffectsActive` (0x006A0F10), a cutscene actor's hide and show (`EC::Cutscene::Actor::SetVisible`, CALLs at 0x007D43D6
+/// and 0x007D43BA): the creature's own holder and the holders of the items in slots 0 to 0x13 get `RemoveAllEffects` (slot 0x18) on a
+/// hide and `ApplyAllEffects` (slot 0x14) on a show; an item past slot 0x13 is not walked.
+#[test]
+fn set_effects_active_0x006a0f10_takes_off_and_applies_the_creatures_and_its_items_effects() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let area = world.get(c).unwrap().area;
+    let worn = world.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+    let beyond = world.add(ObjectType::Item, "j", "j", area, [0.0; 3]);
+    world.get_mut(c).unwrap().equipped.extend([(3, worn), (0x14, beyond)]);
+    for (holder, id) in [(c, 1), (worn, 2), (beyond, 3)] {
+        hold_visual(&mut world, holder, id);
+    }
+    super::set_effects_active(&mut world, c, false);
+    drain(&mut world);
+    assert!(
+        stopped(&world, c) && stopped(&world, worn),
+        "the hide stops the visuals"
+    );
+    assert!(!stopped(&world, beyond), "slot 0x14 is past the loop's bound");
+    world.applied_visuals.clear();
+    super::set_effects_active(&mut world, c, true);
+    drain(&mut world);
+    assert!(!stopped(&world, c) && !stopped(&world, worn));
+    assert_eq!(
+        world.applied_visuals,
+        [(c, 1, 77), (worn, 2, 77)],
+        "the creature's, then its items'"
+    );
+}
+
+/// The requests are done in the order asked: a hide and a show asked together leave the effects shown.
+#[test]
+fn effect_requests_are_done_in_the_order_asked() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    hold_visual(&mut world, c, 1);
+    super::set_effects_active(&mut world, c, false);
+    super::set_effects_active(&mut world, c, true);
+    assert_eq!(
+        world.effects_requests,
+        [(c, HolderEffects::Remove), (c, HolderEffects::Apply)]
+    );
+    drain(&mut world);
+    assert!(!stopped(&world, c));
+    assert!(world.effects_requests.is_empty());
+}
+
+/// Looping animation rows for `ReplayEffectAnimation`: anim_combat's `Type` bit 0.
+struct Loops;
+
+impl crate::world::game::Data for Loops {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        (table == 104 && column == "Type" && row == 148).then_some(1)
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// `CCObject::ResumeEffects` (0x006978F0): after the apply (CALL at 0x006978FE), `ReplayEffectAnimation(0)` (CALL at 0x00697904) hands the
+/// top effect's looping animation to the host, and `QueueExecuteEffect` (CALL at 0x0069791F) queues its ExecuteEffect; an object with no top
+/// effect gets neither.
+#[test]
+fn resume_effects_0x006978f0_replays_the_top_effects_animation_and_queues_its_execute_effect() {
+    let mut world = World::default();
+    let bare = creature(&mut world, "");
+    let c = creature(&mut world, "");
+    let mut stun = held(1014, DURATION_PERMANENT, 0, c, 1);
+    stun.animation = 148;
+    stun.priority = 981;
+    world.get_mut(c).unwrap().effects = vec![stun];
+    super::request_resume_effects(&mut world, bare);
+    super::request_resume_effects(&mut world, c);
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Loops);
+    super::apply_requested_effects(&mut f);
+    assert_eq!(world.effect_animation_replays, [(c, 148)]);
+    let queued = |w: &World, o: u32| {
+        let o = w.get(o).unwrap();
+        o.current
+            .iter()
+            .chain(o.commands.iter())
+            .any(|x| x.kind == EXECUTE_EFFECT)
+    };
+    assert!(queued(&world, c));
+    assert!(!queued(&world, bare));
 }

@@ -7865,7 +7865,6 @@ gog,decision,note
 0x0069fd40,not-needed,SwitchWeaponSetMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0069fdb0,not-needed,SwitchWeaponSetMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x0069ffb0,not-needed,CCCreature::SetHighlighted: selection highlight of the model and its placeable; the renderer's
-0x006a00d0,replaced,"CCCreature::SetEquippedItemsEffectsActive: tells each equipped item's model slot 5 or 6 (CCItem::CallVisualSlot5Null, CallVisualSlot6) to show or hide its effects when the creature is shown (SetVisible), placed (SetLocation) or removed (RemoveFromArea); an item's figure is a child of the creature's entity, so Bevy's visibility and despawn carry it. INFERRED (#169): the item model's effect emitters are children too."
 0x006a0190,not-needed,CCCreature::OnOrientationChanged: orientation changed: marks the placement dirty (0x0069EE60)
 0x006a0480,not-needed,"AttackRecord::GetTarget: the record's target id looked up as an object, none for no record; the core holds the id in Hand::target and looks it up in the World."
 0x006a04a0,replaced,CCCreature::BuildAttackImpactSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)

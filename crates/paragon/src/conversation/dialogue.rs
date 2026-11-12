@@ -944,9 +944,14 @@ fn finish(world: &mut ScriptWorld, scripts: &mut dyn rules::Scripts, playing: &m
 /// (0x0068D810), deletes the conversation (`~Conversation` 0x007F0F50) after the party's catch-up and the hostiles'
 /// reactivation (`World::leave_dialogue_with`), and before the next mode's enter and its event 60. The destructor sets +0x94
 /// first, so its participants are no longer the scene's own (`World::object_in_dialog_or_cutscene`), runs the end action
-/// (its answer dropped, 0x007F0FE8), then releases every participant (`let_go`).
+/// (its answer dropped, 0x007F0FE8), then releases every participant (`let_go`), and leaves dialogue mode
+/// (`LeaveDialogueMode(false)`, CALL at 0x007F10A7): for a conversation that began it (+0x34, `begun`) the mode's
+/// `AbortConversation` (0x0068F470, [`rules::abort_conversation`]) resumes the owner's effects; the owner is still the mode's
+/// (+0x170) unless the conversation went ambient, whose `EndConversation` reset it.
 fn close(run: &mut Runner<'_>, playing: &mut Playing) {
     let (owner, ambient) = (run.owner, playing.ambient);
+    let mut entered = playing.begun;
+    let abort_owner = (!ambient).then_some(owner);
     let end_action = playing.end.clone();
     let participants = &mut playing.participants;
     let scripts: &mut dyn rules::Scripts = &mut *run.scripts;
@@ -954,6 +959,9 @@ fn close(run: &mut Runner<'_>, playing: &mut Playing) {
         w.conversation_ending = true;
         rules::run_action(w, scripts, owner, &CheckRef(&end_action), ambient);
         let_go(w, scripts, participants);
+        if rules::leave_dialogue_mode(&mut entered, false) == rules::LeaveMode::Abort {
+            rules::abort_conversation(w, abort_owner);
+        }
         w.conversation_ending = false;
     });
 }

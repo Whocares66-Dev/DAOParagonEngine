@@ -37,21 +37,28 @@ const TYPE_AMMO: i32 = 7;
 const TRAINING_UNEQUIP: i32 = 0x42E;
 const TRAINING_EQUIP: i32 = 0x42F;
 
-/// What the model's rebuild does for effects after an equip or an unequip: both handlers call `CCCreature::SetAppearance`
-/// (0x006C1400; `OnItemUnequipped` at 0x006C1A95), whose `BuildModel` (CALL 0x006C16B8, for the argument 0 it is given
-/// there) for a combat humanoid (`CAppearance::IsCombatHumanoid` 0x0069F030, 0x006BDCD0) runs `ReapplyGoreThreshold` (0x006B19B0:
-/// the hand items' effects removed and applied again, `reapply_hand_item_effects`) and then applies the creature's and its items'
-/// effects again (`build_model_effects`). Left: the rebuild's other conditions, which depend on the model the host holds
-/// (`SetAppearance` answers at once where the creature may not build its model, +0x7B4, or has no animation base, 0x006C1400), the
-/// arguments `OnItemEquipped` (0x006C16E0) gives `SetAppearance`, and the creature that is no combat humanoid, whose
-/// `BuildModel` applies them only for the argument 1 (0x006BDCD0 to 0x006BDD2B and the test at 0x006BDDEB).
-fn rebuild_model_effects(f: &mut Functions<'_>, creature: u32) {
+/// What `CCCreature::BuildModel` (0x006BDC70) does for effects, reached from `CCCreature::SetAppearance` (0x006C1400, CALL at
+/// 0x006C16B8): for a combat humanoid (`CAppearance::IsCombatHumanoid` 0x0069F030, 0x006BDD61) `ReapplyGoreThreshold` (CALL at 0x006BDD7E, 0x006B19B0:
+/// the hand items' effects removed and applied again, `reapply_hand_item_effects`), and, only where its third argument is set
+/// (`changed`, tested at 0x006BE004), the creature's and its items' effects applied again in any mode but loading
+/// (`build_model_effects`, CALLs at 0x006BE0AF and 0x006BE0F0). `SetAppearance` gives that argument 1 for a forced call or an appearance
+/// whose row (+0x58) or byte +0x50 (the gender) is not the creature's own (0x006C147F), 0 otherwise. `OnItemEquipped` and
+/// `OnItemUnequipped` pass the creature's own appearance object (`*(this + 0x7B0)`, 0x006C16E0, 0x006C19F0) and force 0, so for them
+/// it is 0 and the creature's effects are not applied again by the rebuild (an item outside the hand slots has its own at 0x006C1864),
+/// as for a script's heraldry, race or material type (0x0065D7D0, 0x0065A600, 0x00756540); a script's change of the appearance type or
+/// of the gender (0x00674C80, 0x0065A470) passes a new appearance, 1 where its row or gender differs. Left: the rebuild's conditions that
+/// depend on the model the host holds (`SetAppearance` answers at once where the creature may not build its model, +0x7B4, or has
+/// no animation base). `BuildModel`'s head (0x006BDCD0 to 0x006BDD2B, the model's place and facing put into the animation base) and the
+/// trees' load (the test at 0x006BDDEB) are the host's.
+pub(crate) fn build_model(f: &mut Functions<'_>, creature: u32, changed: bool) {
     let humanoid = f.data.zip(f.world.get(creature)).is_some_and(|(data, o)| {
         o.kind == ObjectType::Creature
             && crate::animation::trees::AppearanceTrees::of(data, o.appearance).is_combat_humanoid()
     });
     if humanoid {
         crate::effects::reapply_hand_item_effects(f, creature);
+    }
+    if changed && f.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
         crate::effects::build_model_effects(f, creature);
     }
 }
@@ -439,7 +446,7 @@ impl Functions<'_> {
             let stored = self.weapon_record(creature);
             self.recompute_weapon_style(creature);
             self.apply_equip_trees(kind, creature, item, stored);
-            rebuild_model_effects(self, creature); // SetAppearance's CALL 0x006C16B8 of BuildModel
+            build_model(self, creature, false); // SetAppearance's CALL 0x006C16B8 of BuildModel, with its appearance as it is
             // `RefreshWieldedWeapons` (0x006A6640) follows the style in both handlers (0x006C1850, 0x006C1AC7), under the same gate.
             if let Some(o) = self.world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) {
                 crate::world::creature::refresh_wielded_weapons(o, slot);

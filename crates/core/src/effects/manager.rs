@@ -239,9 +239,8 @@ impl Functions<'_> {
     /// `SEffectsHolder::RemoveAllEffects` (0x007A1710, through `RemoveAllEffectsKeep` 0x007A15E0): the holder's events off and
     /// its keep byte (+5) on, every effect's remove handler run and none taken off the list (the holder is being reset, as
     /// an area of effect's owner is: combat/aoe.rs). Not an end: no effect is marked invalid.
-    /// Its callers' calls: a creature's or item's effects hidden (`CCCreature::SetEffectsActive` 0x006A0F10, a cutscene actor's hide)
-    /// and a hand item's before its weapon model is rebuilt (`CallVisualSlot6`, `reapply_hand_item_effects`).
-    #[allow(dead_code)] // The reset's (combat/aoe.rs does its own pass); the walk's keep callback is held here, tested.
+    /// Its callers' calls: a creature's or item's effects hidden (`CCCreature::SetEffectsActive` 0x006A0F10, a cutscene actor's hide;
+    /// `SetEquippedItemsEffectsActive` 0x006A00D0) through [`super::apply_requested_effects`], and a hand item's before its weapon model is rebuilt (`CallVisualSlot6`, `reapply_hand_item_effects`).
     pub(crate) fn remove_all_effects_keep(&mut self, holder: u32) {
         self.for_each_matching_effect(holder, &EffectFilter::default(), Callback::RemoveKeep, false);
     }

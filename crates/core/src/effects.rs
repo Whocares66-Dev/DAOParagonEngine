@@ -15,8 +15,11 @@
 
 pub(crate) mod animation;
 mod apply;
-pub use apply::apply_requested_effects;
-pub(crate) use apply::{has_top_death_effect, resume_effects};
+pub(crate) use apply::{
+    apply_all_effects, has_top_death_effect, request_equipped_items_effects_active, request_resume_effects,
+    set_equipped_items_effects_active,
+};
+pub use apply::{apply_requested_effects, set_effects_active};
 pub(crate) mod death;
 pub(crate) mod functions;
 mod hand_items;
