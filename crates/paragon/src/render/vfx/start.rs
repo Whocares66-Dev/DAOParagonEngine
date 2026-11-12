@@ -389,6 +389,12 @@ pub(crate) fn start_effects(
         .instant_visuals
         .drain(..)
         .filter_map(|(target, e)| {
+            // `ShouldStartEffectVisual` (0x007C4A60, CALL 0x007A00DA): an instant effect's visual is refused for a holder whose
+            // model level of detail (`GetModelLodLevel`, as `lod_of_band` draws it) is above 2.
+            let level = crate::creature::model_lod::lod_of_band(paragon_core::band(&world.0, target)) as i32;
+            if !paragon_core::should_start_effect_visual(e.duration_type, level) {
+                return None;
+            }
             let place = e
                 .vectors
                 .first()

@@ -219,14 +219,33 @@ impl EffectData {
     /// draws nothing unless its engine int 2 was set: the engine's own death, `ApplyDeathEffect` (0x007A1A40), writes only int 0
     /// (`CDataArrays::SetInteger(0, 1)`, 0x007A1A89), and the engine ints a script's effect carries are the script's. Types 2, 6, 9, 10 and 11 never reach it (so a movement rate's, type 9, spell_cone's SLOW_VFX, shows nothing); type 1's handler is not
     /// read and shows none here. 0x007C4A60's refusal (an INSTANT effect on a
-    /// target whose slot 0x64 answers above 2) is not modelled, as for type 4.
+    /// target whose slot 0x64 answers above 2) is [`should_start_effect_visual`], applied where the host makes an instant's picture.
     pub fn visual_row(&self) -> Option<i32> {
-        let shows = matches!(self.kind, TYPE_VISUAL_EFFECT | 5 | 8 | TYPE_DEATH) || self.kind > LAST_NATIVE;
+        let shows = self.reaches_start_effect_visual();
         self.engine
             .ints
-            .get(2)
+            .get(VISUAL_ROW_INT)
             .copied()
             .filter(|&row| shows && row > 0 && !self.invalid && !self.visual_stopped && !self.held())
+    }
+
+    /// Whether the apply of its type reaches `StartEffectVisual` (0x0079FC10): a visual effect, types 5, 8 and the death, and
+    /// the scripted types above the native ones (see [`Self::visual_row`]).
+    pub fn reaches_start_effect_visual(&self) -> bool {
+        matches!(self.kind, TYPE_VISUAL_EFFECT | 5 | 8 | TYPE_DEATH) || self.kind > LAST_NATIVE
+    }
+
+    /// `EffectsManager::StartEffectVisual` (0x0079FC10), the refusal half: the row an effect's visual is made of, else engine int 2
+    /// written 0 (`CDataArrays::SetInteger(2, 0)` at 0x0079FCD5, reached by the jumps at 0x0079FC4B for a row of 0 or less, at 0x0079FC55
+    /// for an invalid effect and at 0x0079FC67 for `ShouldStartEffectVisual`'s refusal, `refused`), so a later read of the effect's
+    /// engine int 2 answers 0. The host makes the picture from the row ([`Self::visual_row`]).
+    pub fn start_effect_visual(&mut self, refused: bool) -> Option<i32> {
+        let row = self.engine.ints.get(VISUAL_ROW_INT).copied().unwrap_or(0);
+        if row > 0 && !self.invalid && !refused {
+            return Some(row);
+        }
+        put(&mut self.engine.ints, VISUAL_ROW_INT, 0, 0);
+        None
     }
 
     /// Whether its visual is held (its engine int 5 is 1, [`HELD`]): made, not yet started. The visual's maker
@@ -236,6 +255,21 @@ impl EffectData {
     pub fn held(&self) -> bool {
         self.engine.ints.get(HELD).copied() == Some(1)
     }
+}
+
+/// The engine integer holding an effect's visual row: `PUSH 0x2` before `CDataArrays::GetInteger` (0x0079FC44) and before
+/// `SetInteger` (0x0079FCD7) in `StartEffectVisual`.
+const VISUAL_ROW_INT: usize = 2;
+
+/// The model level of detail above which an instant effect's visual is refused (`EffectsHolder::ShouldStartEffectVisual` 0x007C4A60:
+/// `CMP EAX, 0x2` at 0x007C4A75, `JLE` at 0x007C4A78 keeps the visual for a level of 2 or less).
+pub const INSTANT_VISUAL_LAST_LEVEL: i32 = 2;
+
+/// `EffectsHolder::ShouldStartEffectVisual` (0x007C4A60): false only for an INSTANT effect (duration type, +0x28, 1: 0x007C4A64)
+/// on a holder whose slot 0x64 (`GetModelLodLevel` 0x00695DE0: -1 for no model) answers above 2 (0x007C4A75); true for any
+/// other. Called by `StartEffectVisual` (CALL 0x0079FC5D) and `ApplyVisualEffect` (CALL 0x007A00DA).
+pub fn should_start_effect_visual(duration_type: i32, model_level: i32) -> bool {
+    !(duration_type == DURATION_INSTANT && model_level > INSTANT_VISUAL_LAST_LEVEL)
 }
 
 /// The index of the engine arguments' flag and integer that hold an effect's visual (+0x54's flag 5 and int 5, both set

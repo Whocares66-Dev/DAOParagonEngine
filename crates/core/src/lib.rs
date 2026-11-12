@@ -180,7 +180,7 @@ pub use effects::{
     FLAG_DISABLE_TALENTS, HELD, KeptArrays, TYPE_VISUAL_EFFECT, add_conjure_effect, age_effects,
     apply_requested_effects, apply_visual_effect, common_effect_flags, effect_counter, effects_flags,
     hold_inactive_effects, on_anim_event_deathblow_damage, remove_visual_effects, restore_effect_counter,
-    set_effects_active, start_held_visual_effect,
+    set_effects_active, should_start_effect_visual, start_held_visual_effect,
 };
 pub use end_shared::{CommandEnd, LOADED_LOOK_PARTS, LoadedShots, RootHold};
 pub use interface::chains::{ChainEntry, ability_chains};

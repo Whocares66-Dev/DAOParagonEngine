@@ -3116,3 +3116,47 @@ fn resume_effects_0x006978f0_replays_the_top_effects_animation_and_queues_its_ex
     assert!(queued(&world, c));
     assert!(!queued(&world, bare));
 }
+
+/// `EffectsHolder::ShouldStartEffectVisual` (0x007C4A60): only an INSTANT effect on a holder above model level 2 is refused.
+#[test]
+fn should_start_effect_visual_refuses_an_instant_above_level_2() {
+    assert!(should_start_effect_visual(DURATION_INSTANT, INSTANT_VISUAL_LAST_LEVEL));
+    assert!(!should_start_effect_visual(
+        DURATION_INSTANT,
+        INSTANT_VISUAL_LAST_LEVEL + 1
+    ));
+    // A model-less holder answers -1 (0x00695DE0).
+    assert!(should_start_effect_visual(DURATION_INSTANT, -1));
+    // Any other duration type is never refused.
+    assert!(should_start_effect_visual(
+        DURATION_TEMPORARY,
+        INSTANT_VISUAL_LAST_LEVEL + 1
+    ));
+}
+
+/// `EffectsManager::StartEffectVisual` (0x0079FC10): the row stands where it makes a visual; at 0x0079FCD5 a refusal (0x0079FC4B row
+/// 0 or less, 0x0079FC55 invalid, 0x0079FC67 refused) writes engine int 2 as 0.
+#[test]
+fn start_effect_visual_clears_engine_int_2_where_it_refuses() {
+    /// Fixture: a visual row.
+    const ROW: i32 = 90139;
+    let with = |row: i32, invalid: bool| EffectData {
+        invalid,
+        engine: EngineArguments {
+            ints: vec![0, 0, row],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut shown = with(ROW, false);
+    assert_eq!(shown.start_effect_visual(false), Some(ROW));
+    assert_eq!(shown.engine.ints[2], ROW);
+    for (mut e, refused) in [
+        (with(-1, false), false),
+        (with(ROW, true), false),
+        (with(ROW, false), true),
+    ] {
+        assert_eq!(e.start_effect_visual(refused), None);
+        assert_eq!(e.engine.ints[2], 0);
+    }
+}

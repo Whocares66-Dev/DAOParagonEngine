@@ -248,7 +248,7 @@ pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, e
 /// (duration type 5, type 4) while the holder's top effect is a death (`HasTopDeathEffect` 0x0079F4A0, 0x007A00BC), else it makes
 /// one (the row into engine int 2 and the holder into object 0, [`start_visual`]; the host starts the picture from the new entry
 /// in `applied_visuals`, as for an effect applied the first time). Whether one was made. `ShouldStartEffectVisual` 0x007C4A60 (an
-/// instant effect's refusal for a holder above LOD 2) is not modelled, as for every visual here.
+/// instant effect's refusal for a holder above LOD 2) never refuses here: this makes a held visual (CALL 0x007A00DA).
 pub(super) fn start_unmade_visual(f: &mut Functions<'_>, target: u32, e: &mut EffectData) -> bool {
     if visual_started(e) {
         return false;
@@ -500,6 +500,11 @@ impl Functions<'_> {
         let row = if e.kind == TYPE_VISUAL_EFFECT {
             e.ints.first().copied()
         } else {
+            // 0x0079FC10 clears engine int 2 where it makes no visual (0x0079FCD5); a held effect here is never an INSTANT one
+            // (returned above), the only kind 0x007C4A60 refuses (CALL 0x0079FC5D).
+            if e.reaches_start_effect_visual() {
+                e.start_effect_visual(false);
+            }
             e.visual_row()
         };
         if let Some(row) = row {
