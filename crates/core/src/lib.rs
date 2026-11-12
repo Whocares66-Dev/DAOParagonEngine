@@ -119,7 +119,7 @@ pub use combat::decay::{CorpseDecay, Decays, corpse_fade, decay_corpse_hidden, d
 pub use combat::melee_ring::{
     RingAnchor, RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place,
     place_covered_by_circle, refresh_melee_ring as refresh_melee_rings, ring_facing, sweep as sweep_melee_rings,
-    update_melee_ring_centres, width_in_places, within_band,
+    update_melee_ring_centre, width_in_places, within_band,
 };
 pub use combat::modal::{
     AbilityGuiAttribute, BlendTreeChange, TYPE_SHAPECHANGE, order_modal_off, queue_player_command_now,
@@ -304,9 +304,9 @@ pub use world::creature::{
     set_sound_set, set_weapons_drawn, sound_set, state_key, update_weapon_trees, weapon_style, weapons_drawn,
 };
 pub use world::creature::{
-    appearance_has_turn_attacks, area_by_x, can_bleed, creature_should_show_interactive_effect,
-    for_script_set_class_rank, get_minimap_flags, has_paralyze_effect, has_poison_effect, refresh_shown_in_room,
-    resume_after_cutscene, set_is_statue, set_shown_in_room, shown_in_room, suspend_for_cutscene, within_camera_range,
+    appearance_has_turn_attacks, area_by_x, can_bleed, creature_should_show_interactive_effect, get_minimap_flags,
+    has_paralyze_effect, has_poison_effect, refresh_shown_in_room, resume_after_cutscene, set_class_rank,
+    set_is_statue, set_shown_in_room, shown_in_room, suspend_for_cutscene, within_camera_range,
 };
 pub use world::destroy;
 pub use world::doors;

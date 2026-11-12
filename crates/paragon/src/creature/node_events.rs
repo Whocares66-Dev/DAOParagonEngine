@@ -27,7 +27,7 @@ pub const DEATHBLOW_DAMAGE: u32 = 0x1E;
 /// 0x006A6B90) is [`update_head_part_visibility`].
 pub const DECAPITATE: u32 = 0x1C;
 /// The decapitation's blood (events.gda 29): `CCCreature::OnAnimEventDecapitateVFX` 0x006A5C10, case 0x1D of
-/// `CCCreature::OnAnimationEvent` 0x006C0BF0 (the byte table at 0x006C0DB0 gives index 7, the jump to 0x006C0C8C, the call at
+/// `CCCreature::OnAnimationEvent` 0x006C0BF0 (its switch at 0x006C0C3E; the byte table at 0x006C0DB0 gives index 7, the jump to 0x006C0C8C, the call at
 /// 0x006C0C8D).
 pub const DECAPITATE_VFX: u32 = 0x1D;
 /// "GameSpeed" (events.gda 33): the game's time scale, the event's text (`CCObject::OnAnimEventGameSpeed` 0x00696D20).

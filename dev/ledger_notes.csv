@@ -9007,6 +9007,7 @@ gog,decision,note
 0x0070e690,not-needed,"GameModeExplore::RegisterHandler_EnableObjectGlowMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0070e720,not-needed,"GameModeExplore::RegisterHandler_DisableObjectGlowMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0070e7b0,not-needed,virtual clone of the mode object: Rust Clone
+0x0070e93a,left,"GameModeExplore::Enter: ClearCursorLookTarget (0x0070BF00) and s_movePressed = 0 run only when the mode left is not 0 or 1; the hover target is written only by GameModeExplore::Update (0x00712F90) in modes 0 and 1, and Leave (0x00711480) does not clear it, so what an earlier stay left is cleared before the next stay in any case."
 0x0070ef10,not-needed,"GameModeExplore::HandleMessage_TeleportPlayerMessage: Telemetry or debug-only (online features, screenshot, debug labels, teleport cheat): not part of the game's rules."
 0x0070f0c0,not-needed,"GameModeExplore::RegisterHandler_SelectNextCreatureTargetMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0070f150,not-needed,"GameModeExplore::RegisterHandler_SelectPreviousCreatureTargetMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
@@ -12316,6 +12317,7 @@ gog,decision,note
 0x007f5250,replaced,SlotItemLocation::ClearItem: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
 0x007f5290,not-needed,"SlotItemLocation::SlotItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x007f5320,not-needed,"SlotItemLocation::~SlotItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007f5c5f,left,"LookAt::PartConfig::Load: the 13 table reads' results are ignored (0x007F5C5F onward), and the three configs are the static array s_partConfigs (0x007F62F0 loads rows 0 to 2 once); the shipped look_at.gda carries every column the reads name, so a missing column occurs only in a modded table."
 0x007f5fb0,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
 0x007f6170,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
 0x007f6690,left,"Orders::UseAbility: left: ORDER_RECEIVED and the ProcessWithEvent event (the three crafting skills) are ported; the CanUseItem step belongs to an item's order (use_item, not this one), and slot 0x1D0 answers 1 for a creature with no stats, which every creature here has."
@@ -15430,5 +15432,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x007f5c5f,left,"LookAt::PartConfig::Load: the 13 table reads' results are ignored (0x007F5C5F onward), and the three configs are the static array s_partConfigs (0x007F62F0 loads rows 0 to 2 once); the shipped look_at.gda carries every column the reads name, so a missing column occurs only in a modded table."
-0x0070e93a,left,"GameModeExplore::Enter: ClearCursorLookTarget (0x0070BF00) and s_movePressed = 0 run only when the mode left is not 0 or 1; the hover target is written only by GameModeExplore::Update (0x00712F90) in modes 0 and 1, and Leave (0x00711480) does not clear it, so what an earlier stay left is cleared before the next stay in any case."

@@ -442,7 +442,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // SavegameCreatureClassRankList (16464): each class and rank (16465, 16466) handed to `ForScript_SetClassRank`
     // (0x006B6120) in the list's order, over the template's list (`CCCreature::LoadFromStruct` 0x006BE980, 0x006BEEA6 to 0x006BEF54).
     for &(class, rank) in class_ranks {
-        paragon_core::for_script_set_class_rank(f.world, id, class, rank); // CALL 0x006BEF48
+        paragon_core::set_class_rank(f.world, id, class, rank); // CALL 0x006BEF48
     }
     // The saved non-party byte (0x3F97) goes through AddNonPartyFollower (0x006342E0, called from CCCreature::LoadFromStruct
     // 0x006BE980 at 0x006BEB09), after the follower state: a pool member is refused, as the exe refuses it.

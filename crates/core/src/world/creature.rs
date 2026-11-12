@@ -1136,7 +1136,7 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let class = m.pop_int()?;
                 let rank = m.pop_int()?;
-                for_script_set_class_rank(self.world, o, class, rank);
+                set_class_rank(self.world, o, class, rank); // CALL 0x0065F4F8
             }
             GET_CLASS_RANK => {
                 // GetClassRank (0x0065F510 into `CCCreature::ForScript_GetClassRank` 0x006B1560): the rank of the first entry of the
@@ -1246,7 +1246,7 @@ pub fn set_is_statue(world: &mut crate::world::World, o: u32, statue: bool) {
 /// other than 0 is added at the end (`push_back`) and 0 does nothing. Its callers: the script command `SetClassRank`
 /// (0x0065F490) and the creature's load, once for each entry of SavegameCreatureClassRankList (`CCCreature::LoadFromStruct`
 /// 0x006BE980, CALL 0x006BEF48). Anything not a creature: nothing.
-pub fn for_script_set_class_rank(world: &mut crate::world::World, creature: u32, class: i32, rank: i32) {
+pub fn set_class_rank(world: &mut crate::world::World, creature: u32, class: i32, rank: i32) {
     let Some(o) = world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) else {
         return;
     };
@@ -1682,7 +1682,7 @@ mod tests {
     /// the entry out where it stands, a new class goes at the end; `ForScript_GetClassRank` (0x006B1560) answers the first entry
     /// of the class. A loaded list (a save's) is read the same way.
     #[test]
-    fn for_script_set_class_rank_0x006b6120_keeps_the_lists_order() {
+    fn set_class_rank_0x006b6120_keeps_the_lists_order() {
         /// Fixture: class ids and ranks a script or a save gives.
         const ROGUE: i32 = 4;
         /// Fixture: a second class.

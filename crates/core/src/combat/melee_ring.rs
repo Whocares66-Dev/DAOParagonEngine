@@ -359,7 +359,7 @@ pub(crate) struct Geom {
 /// What `CCCreature::UpdateMeleeRingCentre` (0x006A3060) makes a creature's ring centres from, as it stood when they were last
 /// made: its place (+0x120), its orientation vector (+0x130) and its crust nodes. The exe stores each ring's centre (the ring's
 /// +0..+0xC); a ring's centre is a fixed function of these and the ring's own row (its offset and node), so keeping them keeps
-/// the centres. Made by [`update_melee_ring_centres`]; the rings are placed from it until it is made again.
+/// the centres. Made by [`update_melee_ring_centre`]; the rings are placed from it until it is made again.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RingAnchor {
     position: [f32; 3],
@@ -371,7 +371,7 @@ pub struct RingAnchor {
 /// now. The exe's callers: the client update (`RefreshIsInParty` 0x006BD4D0, CALL 0x006BD5F4, after the throttle), the
 /// owner's `RefreshMeleeRing` for a creature whose visible byte (+0x1AC) is clear (CALL 0x006AC54C) and `CreateMeleeRings`
 /// (CALL 0x006AC4F9, at the model's build).
-pub fn update_melee_ring_centres(world: &mut crate::World, creature: u32) {
+pub fn update_melee_ring_centre(world: &mut crate::World, creature: u32) {
     if let Some(o) = world.get_mut(creature) {
         o.creature.ring_anchor = Some(RingAnchor {
             position: o.position,
@@ -702,11 +702,9 @@ fn claim_in_ring(
 /// CALL 0x007CB15E). `fits` is the host's cell height where the circle is clear. Answers the point with that height.
 fn point_fits(centre: [f32; 3], p: [f32; 2], fits: &dyn Fn([f32; 2]) -> Option<f32>) -> Option<[f32; 3]> {
     let z = fits(p)?;
-    let v = [p[0] - centre[0], p[1] - centre[1], z - centre[2]];
-    // `Vector3::Normalized` (0x00451A30) gives (1, 0, 0), level, for a vector within a millimetre; the elevation of any other
-    // is its unit vector's.
-    let level = v.iter().map(|c| c * c).sum::<f32>() <= NEAR_CENTRE;
-    let slope = if level { 0.0 } else { crate::angle::elevation(v) };
+    let [cx, cy, cz] = centre;
+    // `Vector3::Normalized` (0x00451A30) gives (1, 0, 0), level, for a vector within a millimetre.
+    let slope = crate::angle::elevation(crate::angle::normalized([p[0] - cx, p[1] - cy, z - cz]));
     (slope.abs() <= SLOPE_DEGREES).then_some([p[0], p[1], z])
 }
 
@@ -730,21 +728,11 @@ fn point_in_triangle(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool
     cross(a, a, b) >= 0.0 && cross(b, b, c) >= 0.0 && cross(c, c, a) >= 0.0
 }
 
-/// `Vector3::Normalized` (0x00451A30) of a point less the ring's centre, in x and y (the point is at the ring's height): a
-/// squared length at or below 1e-6 (the float at 0x00B23120) gives (1, 0), else the unit vector.
-fn ring_direction(dx: f32, dy: f32) -> [f32; 2] {
-    let len2 = dx * dx + dy * dy;
-    if len2 <= NEAR_CENTRE {
-        return [1.0, 0.0];
-    }
-    let len = len2.sqrt();
-    [dx / len, dy / len]
-}
-
 /// The place under a point's bearing from a centre (`MeleeRing::PlaceOfPoint` `0x007CAF60`: `Vector3::Normalized` of the point
 /// less the centre, so (1, 0) within a millimetre of it, then its signed angle from +Y): where a body's run starts.
 fn place_of(centre: [f32; 2], at: [f32; 2]) -> i32 {
-    let [x, y] = ring_direction(at[0] - centre[0], at[1] - centre[1]);
+    // The point is at the ring's height: the vector is level.
+    let [x, y, _] = crate::angle::normalized([at[0] - centre[0], at[1] - centre[1], 0.0]);
     (bearing(x, y) / STEP) as i32
 }
 
@@ -777,7 +765,7 @@ fn body_places(centre: [f32; 2], radius: f32, at: [f32; 2], width: f32, near: &[
     let n = PLACES as i32;
     // `PlaceFacesAway` (0x007CB700): the place's middle against `Vector3::Normalized` of the point less the centre, (1, 0)
     // within a millimetre of it; turned away when the dot product is below 0.
-    let toward = ring_direction(point[0] - centre[0], point[1] - centre[1]);
+    let toward = crate::angle::normalized([point[0] - centre[0], point[1] - centre[1], 0.0]);
     let turned_away = |p: i32| {
         let p = p.rem_euclid(n);
         let low = p as f32 * STEP;
@@ -912,7 +900,7 @@ pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'
     // The centres are made again here only for a creature whose visible byte (+0x1AC) is clear (0x006AC51F `CMP byte
     // [EBX+0x1AC], 0`, 0x006AC52C `JNZ`): a shown one's are the client update's (CALL 0x006BD5F4), made before the updates.
     if f.world.get(owner).is_some_and(|o| !o.scene.shown()) {
-        update_melee_ring_centres(f.world, owner); // CALL 0x006AC54C
+        update_melee_ring_centre(f.world, owner); // CALL 0x006AC54C
     }
     let geoms = ring_geoms(f, owner);
     // `RefreshMeleeRing` (0x006AC510) walks every creature's rings (+0xB48), an UpdateAlways one (0x006AC583) refreshed with no
@@ -1783,14 +1771,25 @@ mod tests {
     /// (0x004EB070) holds the edges as inside and one winding only.
     #[test]
     fn places_covered_by_0x007cc730_a_body_on_the_centre_faces_plus_x() {
-        let run = body_places([0.0, 0.0], 1.65, [0.0, 0.0], 0.35, &[false; PLACES]);
-        let expected: Vec<usize> = std::iter::once(10).chain(11..=19).chain((0..=9).rev()).collect();
+        /// Fixture: the ring's radius.
+        const RADIUS: f32 = 1.65;
+        /// Fixture: the body's personal space.
+        const WIDTH: f32 = 0.35;
+        /// Fixture: the place under 90 degrees (of 40, 9 degrees each), where a body facing +x starts its run.
+        const EAST: usize = 10;
+        /// Fixture: the last place facing +x on the up run (the middle of 171 degrees).
+        const UP_END: usize = 19;
+        let run = body_places([0.0, 0.0], RADIUS, [0.0, 0.0], WIDTH, &[false; PLACES]);
+        let expected: Vec<usize> = std::iter::once(EAST)
+            .chain(EAST + 1..=UP_END)
+            .chain((0..EAST).rev())
+            .collect();
         assert_eq!(run, expected);
         // Off the centre, the walk's order is the same: the bearing's place first, then up, then down.
         /// Fixture: a body just outside the ring at a bearing of about 4.5 degrees, the middle of place 0, so it covers place 0
         /// and its neighbours 1 and 39 alone.
         const MID_PLACE_0: [f32; 2] = [0.15, 1.9];
-        let off = body_places([0.0, 0.0], 1.65, MID_PLACE_0, 0.35, &[false; PLACES]);
+        let off = body_places([0.0, 0.0], RADIUS, MID_PLACE_0, WIDTH, &[false; PLACES]);
         assert_eq!(off, [0, 1, PLACES - 1]);
         let (p, a, b) = ([0.0, 0.5], [0.0, 0.0], [0.0, 1.0]);
         // Centre, vertex, next vertex clockwise from +Y: inside, edges included; the other winding holds nothing.

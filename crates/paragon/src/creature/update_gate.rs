@@ -216,7 +216,7 @@ pub(crate) fn gate(
                 gate.wake();
             }
             // Its melee rings' centres made again from where it stands (`UpdateMeleeRingCentre` over every ring, 0x006BD5D2).
-            paragon_core::update_melee_ring_centres(&mut world.0, object.0); // CALL 0x006BD5F4
+            paragon_core::update_melee_ring_centre(&mut world.0, object.0); // CALL 0x006BD5F4
             // The pool member's state (`RefreshPoolMemberState`, CALL 0x006BD6DC), then the hand items' stealth refresh, later in the
             // same update (the CALL at 0x006BD6E3).
             let data = data.as_ref().map(|d| d as &dyn paragon_core::Data);
