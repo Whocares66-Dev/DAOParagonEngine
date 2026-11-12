@@ -212,15 +212,15 @@ const FIXTURE_BASE_TITLE: &str = "Dragon Age: Origins";
 /// resource, in the list's order (the loop 0x0064D920 to 0x0064DA4E, `HasResource` 0x004C5E40 tested at 0x0064D99E); an
 /// add-in without one adds none, and its name is lowercased with its spaces removed for the file.
 #[test]
-fn refresh_credit_entries_0x0064d7a0_lists_base_then_add_ins_with_credits() {
-    use paragon_core::mode_effects::refresh_credit_entries;
+fn handle_message_refresh_credit_entries_message_0x0064d7a0_lists_base_then_add_ins_with_credits() {
+    use paragon_core::mode_effects::handle_message_refresh_credit_entries_message;
     let add_ins = [
         ("PRC_CP1_Cailan", "Cailan"),
         ("Without Credits", "None"),
         ("Awakening", "Awakening"),
     ];
     let has = |file: &str| file == "prc_cp1_cailan_en-us.cre" || file == FIXTURE_ADDIN_FILE;
-    let entries = refresh_credit_entries(FIXTURE_BASE_TITLE, &add_ins, FIXTURE_LANGUAGE, has);
+    let entries = handle_message_refresh_credit_entries_message(FIXTURE_BASE_TITLE, &add_ins, FIXTURE_LANGUAGE, has);
     let got: Vec<(&str, &str)> = entries
         .iter()
         .map(|e| (e.title.as_str(), e.file_name.as_str()))
@@ -233,7 +233,7 @@ fn refresh_credit_entries_0x0064d7a0_lists_base_then_add_ins_with_credits() {
             ("Awakening", FIXTURE_ADDIN_FILE),
         ]
     );
-    let alone = refresh_credit_entries(FIXTURE_BASE_TITLE, &[], FIXTURE_LANGUAGE, |_| true);
+    let alone = handle_message_refresh_credit_entries_message(FIXTURE_BASE_TITLE, &[], FIXTURE_LANGUAGE, |_| true);
     assert_eq!(alone.len(), 1, "no add-ins: the base game's entry alone");
 }
 

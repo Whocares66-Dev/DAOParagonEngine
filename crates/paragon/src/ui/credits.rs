@@ -52,12 +52,16 @@ fn read_credits(install: &daolib_sys::Index, file_name: &str) -> Option<(String,
     Some((text, newlines))
 }
 
-/// The credits' entries (`RefreshCreditEntriesMessage` 0x0064D7A0) over the install: the add-ins AddIns.xml lists, and the
-/// resource manager's `HasResource` (the index's copies). The base entry's title is the string 0x63788 (0x0064D806).
+/// The credits' entries made (`RefreshCreditEntriesMessage` 0x0064D7A0, a message the text factory 0x00788FA0 builds by name,
+/// [`paragon_core::mode_effects::handle_message_refresh_credit_entries_message`]) over the install: the add-ins AddIns.xml
+/// lists, and the resource manager's `HasResource` (the index's copies). The base entry's title is the string 0x63788
+/// (0x0064D806); an add-in's is its English title (the record's text for the other languages, 0x005EDEE0, is not read by
+/// DAOLib). What posts the message in the game is not read (the start menu's movie is the sender): the start menu's enter
+/// makes the list.
 fn refresh_credit_entries(install: &daolib_sys::Index, talks: &Talks) -> Vec<paragon_core::mode_effects::CreditEntry> {
     let records = install.addins();
     let add_ins: Vec<(&str, &str)> = records.iter().map(|r| (r.name.as_str(), r.title.as_str())).collect();
-    paragon_core::mode_effects::refresh_credit_entries(
+    paragon_core::mode_effects::handle_message_refresh_credit_entries_message(
         &talks.string(CREDITS_TITLE_STRING).unwrap_or_default(),
         &add_ins,
         &daolib_sys::language(),

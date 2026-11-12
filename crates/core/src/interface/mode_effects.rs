@@ -455,7 +455,7 @@ pub struct CreditEntry {
 /// (0x004C3970, A to Z only) makes the file name (0x0064D978), and `has_resource` is the resource manager's `HasResource`
 /// (0x004C5E40, 0x0064D99E). No test of the add-in being enabled or loaded is made: the loop reads every record
 /// (count at 0x0064D8EF to 0x0064D90E).
-pub fn refresh_credit_entries(
+pub fn handle_message_refresh_credit_entries_message(
     base_title: &str,
     add_ins: &[(&str, &str)],
     language: &str,
