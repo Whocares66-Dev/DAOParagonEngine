@@ -581,9 +581,12 @@ mod sync_effect_start {
     const ATTACKER_APPEARANCE: i32 = 40;
     /// Fixture: a scripted effect type (any of 1000 and up has no native handler).
     const SCRIPTED_TYPE: i32 = 1100;
-    /// Fixture: the effect's animation priority and row.
+    /// Fixture: the effect's animation priority.
     const PRIORITY: i32 = 10;
+    /// Fixture: the effect's animation row.
     const ANIMATION: i32 = 600;
+    /// Fixture: how long the effect lasts.
+    const SECONDS: f32 = 5.0;
     /// Fixture: the row's share (`Percentage`), above 0 so the effect is sync.
     const SHARE: f32 = 0.1;
     /// Fixture: the effect's engine int 0 at 1, which takes the holder out of the controllers' sweeps (0x006B92D4).
@@ -605,7 +608,7 @@ mod sync_effect_start {
         }
     }
 
-    /// `ApplyEffectOnObject` run by `attacker` on `victim` with the tables, a temporary sync effect of int 0 `int0`.
+    /// `ApplyEffectOnObject` run by `attacker` on `victim` with the tables: the sync effect, its engine int 0 `int0`.
     fn apply(w: &mut World, attacker: u32, victim: u32, int0: i32) {
         use Value::{Engine as E, Float, Int, Object};
         let id = w.keep(EngineData::Effect(EffectData {
@@ -618,12 +621,15 @@ mod sync_effect_start {
             },
             ..Default::default()
         }));
-        let effect = E(Engine { kind: 0x13, id });
+        let effect = E(Engine {
+            kind: paragon_core::ENGINE_EFFECT,
+            id,
+        });
         let args = [
-            Int(1),
+            Int(paragon_core::DURATION_TEMPORARY),
             effect,
             Object(victim),
-            Float(5.0),
+            Float(SECONDS),
             Object(attacker),
             Int(ABILITY),
         ];

@@ -565,7 +565,7 @@ impl Functions<'_> {
             && let Some(data) = self.data
             && super::animation::try_start_effect_animation(self.world, data, target, e)
         {
-            super::animation::on_sync_effect_applied(self.world, data, target, e);
+            super::animation::s_effects_holder_on_sync_effect_applied(self.world, data, target, e);
         }
         // EFFECT_TYPE_AOE's native handler (0x007A0230): its area of effect made, its id in the effect's object 0 (aoe.rs).
         if e.kind == TYPE_AOE {

@@ -446,7 +446,11 @@ fn cycle_selection_0x00636cd0_wraps_to_the_controlled_creature_and_collapses_the
 /// or -1 (written over the message at 0x00636E20 and 0x00636E30), the next or the previous character along the bar, wrapping.
 #[test]
 fn select_next_and_previous_character_0x00636e20_cycle_along_the_bar() {
-    let (mut w, members) = party_of(2, [0.0, -2.0, 0.0]);
+    /// Fixture: the members besides the hero.
+    const MEMBERS: usize = 2;
+    /// Fixture: where they stand.
+    const AT: [f32; 3] = [0.0, -2.0, 0.0];
+    let (mut w, members) = party_of(MEMBERS, AT);
     let hero = w.hero();
     paragon_core::select_next(&mut w, paragon_core::CYCLE_NEXT);
     assert_eq!(selection(&w), vec![members[0]]);

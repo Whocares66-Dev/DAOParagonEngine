@@ -38,7 +38,7 @@ pub fn animation_priority(e: &EffectData) -> i32 {
 /// 0, 0x0079F193), for a holder whose top effect's animation priority is strictly above the new effect's (the signed compare at
 /// 0x0079F1B6), and for an effect that is not sync (`CGameEffect::IsSync` 0x00A653D0, [`crate::sync::is_sync`]); else the holder's slot 0x68,
 /// `CCObject::IsNotDeathblowing` (0x006953C0, tail jump at 0x0079F1D0): its current command's type is not the deathblow's
-/// ([`crate::commands::DEATHBLOW`]). The caller then calls the holder's slot 0x70 ([`on_sync_effect_applied`]) when this is true.
+/// ([`crate::commands::DEATHBLOW`]). The caller then calls the holder's slot 0x70 ([`s_effects_holder_on_sync_effect_applied`]) when this is true.
 pub fn try_start_effect_animation(
     world: &World,
     data: &dyn crate::world::game::Data,
@@ -82,7 +82,7 @@ const UNCOLLIDE: i32 = 1;
 ///   motion places it plainly until the 32's end clears it (`ExecuteEffectEnd` 0x00747250, [`World::end_manual_placement`]).
 ///
 /// The clip itself (the placed one-shot or, with int 3 set, slot 0xB0's unplaced play) is the host's, as the pose begins.
-pub(crate) fn on_sync_effect_applied(
+pub(crate) fn s_effects_holder_on_sync_effect_applied(
     world: &mut World,
     data: &dyn crate::world::game::Data,
     holder: u32,

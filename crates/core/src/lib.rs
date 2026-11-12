@@ -181,9 +181,9 @@ pub use effects::holder::{
 pub use effects::paperdoll::{FIRE_CRUST_APPEARANCE, FIRE_CRUST_ROW, paperdoll_effect_rows};
 pub use effects::projectiles::{Projectile, fly_projectiles};
 pub use effects::{
-    DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, EngineArguments,
-    FLAG_DISABLE_COMBAT, FLAG_DISABLE_INPUT, FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS, FLAG_DISABLE_SPELLS,
-    FLAG_DISABLE_TALENTS, HELD, KeptArrays, TYPE_VISUAL_EFFECT, add_conjure_effect, age_effects,
+    DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY, EFFECT as ENGINE_EFFECT,
+    EffectData, EngineArguments, FLAG_DISABLE_COMBAT, FLAG_DISABLE_INPUT, FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS,
+    FLAG_DISABLE_SPELLS, FLAG_DISABLE_TALENTS, HELD, KeptArrays, TYPE_VISUAL_EFFECT, add_conjure_effect, age_effects,
     apply_requested_effects, apply_visual_effect, common_effect_flags, effect_counter, effects_flags,
     hold_inactive_effects, on_anim_event_deathblow_damage, on_anim_event_decapitate_vfx, remove_visual_effects,
     restore_effect_counter, set_effects_active, should_start_effect_visual, start_held_visual_effect,
@@ -330,13 +330,13 @@ pub use world::plots::read_from_save as read_journal_from_save;
 pub use world::plots::stored as plot_stored;
 pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT, root_plot_of};
 pub use world::properties::TreeOrder;
+pub use world::properties::{CURRENT as PROPERTY_VALUE_CURRENT, property_current, property_total};
 pub use world::properties::{
     health_of, heroic_properties_saved, is_own_property, load_property_rows, party_properties_saved, property,
     property_ids, property_kind, regenerate_one, regeneration_of, restore_dead, restore_heroic_property,
     restore_party_property, restore_passives, restore_property, restore_regeneration, saved_modifier, tick_cooldowns,
     update_can_level_up,
 };
-pub use world::properties::{property_current, property_total};
 pub use world::rooms as room_rules;
 pub use world::rooms::RoomMask;
 pub use world::transition;

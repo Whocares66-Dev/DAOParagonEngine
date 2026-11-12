@@ -267,7 +267,7 @@ fn stats_of(world: &World, o: &Object) -> Vec<Stat> {
                 current: if regeneration.is_some() {
                     Some(paragon_core::property_current(world, o.id, p))
                 } else {
-                    o.properties.get(&(p, 3)).copied()
+                    o.properties.get(&(p, paragon_core::PROPERTY_VALUE_CURRENT)).copied()
                 },
                 regen: regeneration.map(|r| r.0),
                 combat_regen: regeneration.map(|r| r.1),

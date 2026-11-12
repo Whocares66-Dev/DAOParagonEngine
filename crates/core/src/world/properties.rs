@@ -39,7 +39,7 @@ use crate::world::{Object, ObjectType, World};
 /// script.ldf's `PROPERTY_VALUE_*`.
 pub(crate) const TOTAL: i32 = 1;
 pub(crate) const BASE: i32 = 2;
-pub(crate) const CURRENT: i32 = 3;
+pub const CURRENT: i32 = 3;
 pub(crate) const MODIFIER: i32 = 4;
 /// A depletable's own regeneration properties, out of combat and in it, which a save restores (SavegameStatRegen 16304,
 /// +0x64; SavegameStatComRegen 16303, +0x6C; DAOLib dev/PROPERTIES.md): kept beside the value kinds, the id as a float.
