@@ -54,12 +54,32 @@ enum Write {
 pub struct Footprint {
     pub stamp: CreatureStamp,
     cells: Vec<(u32, Write)>,
+    /// Its record was replaced while it was placed (`MovementPath::SetRadius` 0x00A62730 on a growth): the new buffer is filled
+    /// with 0xFF (0x00A627AE, the placed byte +0x40 set), so the next Lift takes every cell of the circle back as if this stamp
+    /// had written it (issue #458).
+    whole: bool,
 }
 
-/// The creatures' placed stamps, by object.
+/// The creatures' placed stamps, by object, and the size of each creature's stamp record (`MovementPathData` +0x4C, the byte
+/// SetRadius grows and never shrinks; kept across lifts, as the creature's movement path keeps it).
 #[derive(Clone, Debug, Default)]
 pub struct Creatures {
     placed: HashMap<u32, Footprint>,
+    record_size: HashMap<u32, i32>,
+}
+
+/// The extra metres `MovementPath::SetRadius` (0x00A62730) asks the record size for, past the stamp radius: the ring's widest
+/// band (`GetStampRecordSize` is called with radius + 1.0).
+const RECORD_MARGIN: f32 = 1.0;
+
+/// The bits of a record byte: one per visited cell (`GetStampRecordSize` 0x00A468F0 multiplies by 0.125).
+const CELLS_PER_BYTE: f32 = 8.0;
+
+/// `Pathfinding::World::GetStampRecordSize` (0x00A468F0): the bytes of a stamp record for a radius, one bit for each cell of
+/// the square of side ceil(2r / cell).
+fn stamp_record_size(radius: f32, cell: f32) -> i32 {
+    let side = ((radius + radius) / cell).ceil() as i32;
+    ((side * side) as f32 / CELLS_PER_BYTE).ceil() as i32
 }
 
 impl WalkGrid {
@@ -101,12 +121,20 @@ impl WalkGrid {
                 }
             }
         }
-        Footprint { stamp, cells }
+        Footprint {
+            stamp,
+            cells,
+            whole: false,
+        }
     }
 
     /// Takes a footprint back (0x00A627D0): core cells still 5 or 6 go to kind 1, whatever the level had there; the
     /// ring's counters step down to 0.
     fn unstamp_footprint(&mut self, footprint: &Footprint) {
+        if footprint.whole {
+            self.unstamp_whole(footprint.stamp);
+            return;
+        }
         for &(i, write) in &footprint.cells {
             let i = i as usize;
             match write {
@@ -123,12 +151,62 @@ impl WalkGrid {
         }
     }
 
+    /// The Lift of a record of 0xFF (0x00A469C0 with remove set: every visited cell's bit is set): every cell of the circle
+    /// the stamp covered is taken back, written by this stamp or not. A core cell of a hard stamp still 5 or 6 goes to kind 1,
+    /// another creature's included; a ring cell, or a soft stamp's core, has its counter stepped down.
+    fn unstamp_whole(&mut self, stamp: CreatureStamp) {
+        let r = stamp.radius();
+        let band = if stamp.soft { SOFT_BAND } else { HARD_BAND };
+        let reach = r + band;
+        let core2 = r * r + self.cell * self.cell * 0.5;
+        let reach2 = reach * reach;
+        let (low_row, low_column) = self.cell_of(stamp.position - Vec2::splat(reach));
+        let (high_row, high_column) = self.cell_of(stamp.position + Vec2::splat(reach));
+        for row in low_row.max(0)..=high_row.min(self.rows - 1) {
+            for column in low_column.max(0)..=high_column.min(self.columns - 1) {
+                let Some(i) = self.index(row, column) else { continue };
+                let d2 = self.centre_of(row, column).distance_squared(stamp.position);
+                let core = d2 <= core2;
+                if !core && (stamp.ghost || d2 > reach2) {
+                    continue;
+                }
+                if core && !stamp.soft {
+                    if matches!(self.bytes[i] & 0x0F, 5 | 6) {
+                        self.bytes[i] = (self.bytes[i] & 0xF0) | 1;
+                    }
+                } else {
+                    let counter = (self.bytes[i] >> 6).saturating_sub(1);
+                    self.set_ring(i, counter);
+                }
+            }
+        }
+    }
+
     /// PlaceObstacle's Place (0x00A629F0): the creature's old stamp lifted first, then the new one written, so the stamp
-    /// follows the creature.
+    /// follows the creature. The record is zeroed for the new stamp (the memset of +0x48 in 0x00A629F0).
     pub fn place_creature(&mut self, object: u32, stamp: CreatureStamp) {
         self.lift_creature(object);
         let footprint = self.stamp_footprint(stamp);
         self.creatures.placed.insert(object, footprint);
+    }
+
+    /// `MovementPath::SetRadius` (0x00A62730, from `CCCreature::SetupMovementPath` 0x006A2A40 at 0x006A2A89, which BuildModel and
+    /// SetLocation call): the creature's record is made the size a stamp of the new PersonalSpace needs, only where that is more
+    /// than it has (0x00A62776). A bigger record is a new buffer: the old one is freed with no Lift (0x00A6277D), and where the
+    /// creature is placed (+0x40) the new one is filled with 0xFF (0x00A627AE), so its next Lift takes back the whole circle
+    /// of the stamp it has ([`Self::unstamp_whole`]), other creatures' kind-6 cells included. The placed stamp itself is not
+    /// moved. A vanilla fault, kept for parity: issue #458.
+    pub fn set_radius(&mut self, object: u32, personal_space: f32) {
+        let radius = (RADIUS_FACTOR * personal_space).max(MIN_RADIUS);
+        let size = stamp_record_size(radius + RECORD_MARGIN, self.cell);
+        let held = self.creatures.record_size.get(&object).copied().unwrap_or(0);
+        if size <= held {
+            return;
+        }
+        self.creatures.record_size.insert(object, size);
+        if let Some(footprint) = self.creatures.placed.get_mut(&object) {
+            footprint.whole = true;
+        }
     }
 
     /// Lift (0x00A627D0): the creature's stamp taken out, if it has one.
@@ -184,6 +262,44 @@ mod tests {
 
     fn count(g: &WalkGrid, f: impl Fn(u8) -> bool) -> usize {
         g.bytes.iter().filter(|b| f(**b)).count()
+    }
+
+    /// `MovementPath::SetRadius` (0x00A62730): a bigger PersonalSpace on a placed stamp replaces its record with no lift
+    /// (0x00A6277D) and fills it with 0xFF (0x00A627AE), so the next Lift takes back the whole circle, a kind-6 cell another
+    /// creature stamped included (issue #458); without a growth, Lift takes back only what the stamp wrote.
+    #[test]
+    fn set_radius_0x00a62730_makes_the_next_lift_take_the_whole_circle() {
+        /// Fixture: a human's PersonalSpace.
+        const HUMAN: f32 = 0.35;
+        /// Fixture: an ogre's, bigger, so the record grows.
+        const OGRE: f32 = 1.5;
+        for grows in [false, true] {
+            let mut g = open(20);
+            // Creature 2 stands first; creature 1's core is the same cells, already 6, so its stamp does not record them.
+            g.place_creature(2, at(5.0, 5.0, HUMAN));
+            g.set_radius(1, HUMAN);
+            g.place_creature(1, at(5.0, 5.0, HUMAN));
+            assert_eq!(count(&g, |b| b & 0x0F == 6), 4);
+            if grows {
+                g.set_radius(1, OGRE);
+            }
+            g.lift_creature(1);
+            let kept = count(&g, |b| b & 0x0F == 6);
+            assert_eq!(kept, if grows { 0 } else { 4 }, "grows {grows}");
+        }
+    }
+
+    /// `GetStampRecordSize` (0x00A468F0): one bit a cell of the square of side ceil(2r / cell).
+    #[test]
+    fn get_stamp_record_size_0x00a468f0_counts_a_bit_a_cell() {
+        /// Fixture: a cell of half a metre.
+        const CELL: f32 = 0.5;
+        /// Fixture: a human's stamp radius (0.6 x 0.35).
+        const RADIUS: f32 = 0.21;
+        /// Fixture: the bytes of a 5 x 5 square's 25 bits.
+        const BYTES: i32 = 4;
+        // r 1.21: side ceil(4.84) = 5.
+        assert_eq!(stamp_record_size(RADIUS + RECORD_MARGIN, CELL), BYTES);
     }
 
     #[test]

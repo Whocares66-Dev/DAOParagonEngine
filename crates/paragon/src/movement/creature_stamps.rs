@@ -11,13 +11,13 @@
 //! as the events' (every event ends in "lift, then place if alive and active, at the place and in the state it has"),
 //! with the work done only for a creature whose place, state or ghost flag has changed since its stamp was made.
 //!
-//! Three faults of the engine's are deliberately not copied (DAOLib's dev/PATHFINDING.md section 12, :265 and :274, read
+//! Two faults of the engine's are deliberately not copied (DAOLib's dev/PATHFINDING.md section 12, :265 and :274, read
 //! in full by lib-agent-2): Destroy and RemoveFromArea never lift, so a destroyed living creature leaves its stamp in the
-//! area's grid until the grid is freed (and RemoveFromArea even re-places a standing one); a bigger PersonalSpace set on a
-//! placed stamp (SetRadius) frees the record without a lift, so the next lift clears the whole old circle, other creatures'
-//! kind-6 cells included. Here a creature that is gone has its stamp lifted, and a stamp is always lifted at its old
-//! footprint before the new one is written ([`WalkGrid::place_creature`]): a stamp with nobody under it, or a hole in
-//! another's, is no behaviour worth the port. Copied, being behaviour: a walk cancelled mid-way (ClearAllCommands sets the
+//! area's grid until the grid is freed (and RemoveFromArea even re-places a standing one). Here a creature that is gone has
+//! its stamp lifted. A third is ported, for parity, as a possible vanilla bug (issue #458): a bigger PersonalSpace set on a
+//! placed stamp (`MovementPath::SetRadius` 0x00A62730, from SetupMovementPath) frees the record without a lift, so the next
+//! lift clears the whole circle of the stamp it has, other creatures' kind-6 cells included ([`WalkGrid::set_radius`]); the
+//! stamp keeps its old radius until the creature is next placed. Copied, being behaviour: a walk cancelled mid-way (ClearAllCommands sets the
 //! state to 3 without StopMovement, 0x00A63AC0) leaves the stamp soft until the creature next moves (:271); only a walk
 //! that arrives ends in the stop that places a hard one. A DecayBehaviour 2 corpse (Broodmother, High Dragon) keeps its
 //! stamp until it moves, as the engine's (the death handler does not lift it; the IsDead gate refuses the next).
@@ -114,13 +114,18 @@ pub fn sync(
             soft = true;
             ends.insert(id, (end, false));
         }
+        // SetupMovementPath's SetRadius (CALL at 0x006A2A89): the record grows with a bigger PersonalSpace, the stamp not moved.
+        grid.set_radius(id, row.personal_space);
         let want = CreatureStamp {
             position,
             personal_space: row.personal_space,
             ghost: is_ghost(o),
             soft,
         };
-        if placed != Some(want) {
+        // A new PersonalSpace alone places nothing: the stamp is placed again only by the life events (a position change, a stop,
+        // the ghost flag), at the radius it has then.
+        let same = |p: CreatureStamp| p.position == want.position && p.ghost == want.ghost && p.soft == want.soft;
+        if !placed.is_some_and(same) {
             grid.place_creature(id, want);
             placed_now += 1;
         }
