@@ -1721,7 +1721,7 @@ impl WalkGrid {
     /// Each candidate of those searches is IsLocationSafe's (`scene` and `probe`, [`crate::movement::walk::is_location_safe_in`]): free,
     /// and the one diagonal ray over the footprint clear of the level's shapes and the placeables' (a shut door's) and of the
     /// `probe`'s creatures; the fan search's candidate also needs the segment from the start to it clear
-    /// ([`Ground::segment_clear_of_shapes`], FanSearch 0x0073DF70), so a start against a shut door is not given a spot
+    /// ([`Ground::segment_clear_except_creatures`], FanSearch 0x0073DF70), so a start against a shut door is not given a spot
     /// across it. With no scene the rays pass.
     fn request_ends(
         &self,
@@ -1747,7 +1747,10 @@ impl WalkGrid {
             let from_start = start;
             let line = |p: Vec2| {
                 scene.is_none_or(|g| {
-                    g.segment_clear_of_shapes(from_start.extend(self.ground(from_start)), p.extend(self.ground(p)))
+                    g.segment_clear_except_creatures(
+                        from_start.extend(self.ground(from_start)).to_array(),
+                        p.extend(self.ground(p)).to_array(),
+                    )
                 })
             };
             // FanSearch tests IsLocationSafe with the candidate at the start's own grid height (0x0073E022).
@@ -3552,10 +3555,13 @@ pub(crate) mod tests {
         assert_eq!(g.get_safe_location(at, RINGS_FROM, RINGS_TO, m, Some(&|_| false)), None);
         let mut rng = Randoms::default();
         assert!(
-            g.fan_search_with(at, Vec2::X, FAN_REACH, m, &mut rng, &|_| true)
+            g.fan_search_with(at, Vec2::X, FAN_REACH, m, &mut rng, &|_| true, &|_| true)
                 .is_some()
         );
-        assert_eq!(g.fan_search_with(at, Vec2::X, FAN_REACH, m, &mut rng, &|_| false), None);
+        assert_eq!(
+            g.fan_search_with(at, Vec2::X, FAN_REACH, m, &mut rng, &|_| true, &|_| false),
+            None
+        );
     }
 
     /// A strip of `n` second-level blocks, each 2 by 2 first-level blocks of 4 cells (8 by 8 cells), a grid of 8n by 8
