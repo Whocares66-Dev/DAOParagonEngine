@@ -1787,7 +1787,7 @@ mod journal_tests {
         };
         let mut w = World::default();
         let mut f = Functions::new(&mut w);
-        read_from_save(
+        crate::world::plots::read_from_save(
             &mut f,
             vec![saved("quest", "")],
             vec![],
