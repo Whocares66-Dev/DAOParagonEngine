@@ -418,14 +418,17 @@ impl WalkGrid {
         p.extend(self.height(row, column))
     }
 
-    /// A cell's middle as IsFree takes it (0x00A49B70): off the grid the base corner, the function
-    /// returning early with it.
+    /// A cell's middle as IsFree takes it (`Pathfinding::Grid::CellPosition` 0x00A49B70, no trace): the index times the
+    /// cell (+0x30) plus the grid's padding (+0x38) plus the base (0x00A49BA9-0x00A49BC2, on the x87 stack, rounded once
+    /// to a float); off the grid the base corner, the function returning early with it (0x00A49B90-0x00A49BA3).
     fn centre_of(&self, row: i32, column: i32) -> Vec2 {
-        if self.index(row, column).is_some() {
-            self.centre(row, column).truncate()
-        } else {
-            self.base
+        if self.index(row, column).is_none() {
+            return self.base;
         }
+        let at = |i: i32, base: f32| {
+            (f64::from(i) * f64::from(self.cell) + f64::from(self.padding) + f64::from(base)) as f32
+        };
+        Vec2::new(at(column, self.base.x), at(row, self.base.y))
     }
 
     /// The ground's height at a point: its cell's.
@@ -446,8 +449,10 @@ impl WalkGrid {
     /// is (0x00A47053, 0x00A47068: x alone is tested). The cells are those the box of the point +- `r` touches, both
     /// corners by `RowOfPoint` and `ColumnOfPoint` ([`Self::point_cell`]: a negative index taken as 0, the high corner's
     /// too, so a box just below the grid's base still tests its first row or column; 0x00A470C2), cells off the grid
-    /// reading 9; a blocking cell (kind 8 and up 0x00A470E3, 7 0x00A470E7) blocks only if its middle is within `r` of the
-    /// point (0x00A47146) or within one cell of it (0x00A47192). The height is not used.
+    /// reading 9; a blocking cell (kind 8 and up 0x00A470E3, 7 0x00A470E7) blocks only if its middle ([`Self::centre_of`])
+    /// is within `r` of the point (`Geometry::PointWithinRadius2D` 0x004EB010: the squared distance rounded to a float, at
+    /// most r * r; 0x00A47146) or less than one cell (+0x30) from it (the squared distance rounded to a float, its root
+    /// rounded to a float; 0x00A47192). The height is not used.
     pub fn is_free_with(&self, p: Vec2, r: f32, stamps: bool, counted: bool) -> bool {
         if self.columns <= 0 || self.rows <= 0 {
             return false;
@@ -466,9 +471,16 @@ impl WalkGrid {
                 let walled = kind >= 8 || kind == 7 || (stamps && kind == 6);
                 let blocked = walled || (counted && self.placeable_counter(row, column) > 0);
                 if blocked {
-                    let d = self.centre_of(row, column).distance(p);
-                    if d <= r || d < self.cell {
-                        return false;
+                    let c = self.centre_of(row, column);
+                    if point_within_radius_2d(c, p, r) {
+                        return false; // 0x00A47146
+                    }
+                    // x*x + y*y + 0*0 on the x87 stack, stored as a float (0x00A47172), `_CIsqrt` stored as a float (0x00A4717F).
+                    let d = c - p;
+                    let squared = (f64::from(d.x) * f64::from(d.x) + f64::from(d.y) * f64::from(d.y)) as f32;
+                    let distance = f64::from(squared).sqrt() as f32;
+                    if distance < self.cell {
+                        return false; // 0x00A47192
                     }
                 }
             }
@@ -2028,6 +2040,15 @@ impl WalkGrid {
     }
 }
 
+/// `Geometry::PointWithinRadius2D` (0x004EB010): whether `a` is within `r` of `b` in x and y. The squared distance, y*y +
+/// x*x + 0*0 on the x87 stack, is stored as a float (0x004EB04C) and compared with r * r unrounded (0x004EB058): at most
+/// r * r is within (0x004EB05F, the JP taking greater and not a number to false).
+fn point_within_radius_2d(a: Vec2, b: Vec2, r: f32) -> bool {
+    let d = a - b;
+    let squared = (f64::from(d.y) * f64::from(d.y) + f64::from(d.x) * f64::from(d.x)) as f32;
+    f64::from(squared) <= f64::from(r) * f64::from(r)
+}
+
 /// What one call of the search's driver answers (`Pathfinding::Pathfinder::Step` 0x00A4E1B0).
 #[derive(Clone, Debug, PartialEq)]
 enum Slice {
@@ -3005,44 +3026,192 @@ pub(crate) mod tests {
         assert!(!g.is_free(spot, human.size));
     }
 
-    /// IsFree (0x00A46FC0) scans the box's cells row by row (0x00A470D2 a row's columns, 0x00A4719B the next column, 0x00A471A8
-    /// the next row); flagA off (0x00A470ED) leaves kind 6 open.
+    /// `CircleClear` (0x00A46FC0): a grid of no rows, or of no columns, is not clear (0x00A46FF4, 0x00A46FFE), and that is
+    /// asked before the box's x is bounded (0x00A47053), so a not-a-number x on such a grid is not clear either.
     #[test]
-    fn is_free_blocks_by_kind_and_by_distance_to_the_cells_middle() {
-        let g = grid();
-        let blocked = g.centre(2, 2).truncate();
-        assert!(!g.is_free(blocked, 0.5));
-        // Less than a cell from the blocked cell's middle: still blocked; a cell or more: free.
-        assert!(!g.is_free(blocked + Vec2::new(0.0, 0.4), 0.5));
-        assert!(g.is_free(blocked + Vec2::new(0.0, 0.55), 0.5));
-        // A big mover is blocked from farther: radius 1 m.
-        assert!(!g.is_free(blocked + Vec2::new(0.0, 0.8), 2.0));
-        // Kinds 5 and 6 (stamps) never block IsFree; 6 does with the stamps flag; 8 and 9 block.
-        let mut g = make(vec![0u8; 100], 10);
-        let p = g.centre(5, 5).truncate();
-        for (kind, plain, counted) in [
-            (5, true, true),
-            (6, true, false),
-            (7, false, false),
-            (8, false, false),
-            (9, false, false),
-        ] {
-            g.set_kind(5, 5, kind);
-            assert_eq!(g.is_free(p, 0.5), plain, "kind {kind}");
-            assert_eq!(g.is_free_with(p, 0.25, true, false), counted, "kind {kind} counted");
+    fn circle_clear_0x00a46fc0_a_grid_of_no_cells_is_not_clear() {
+        let mut g = make(Vec::new(), 0);
+        assert!(!g.is_free_with(Vec2::new(1.0, 1.0), 0.5, false, false));
+        assert!(!g.is_free_with(Vec2::new(f32::NAN, 1.0), 0.5, false, false));
+        g.columns = 4;
+        assert!(!g.is_free_with(Vec2::new(1.0, 1.0), 0.5, false, false), "rows 0");
+        g.columns = 0;
+        g.rows = 4;
+        assert!(!g.is_free_with(Vec2::new(1.0, 1.0), 0.5, false, false), "columns 0");
+    }
+
+    /// `CircleClear` (0x00A46FC0): a box whose x - r is not below `s_infinityClear` (+infinity), or whose x + r is not above
+    /// its negation, is clear without a cell read (0x00A47053, 0x00A47068), not a number included; on a grid all wall.
+    #[test]
+    fn circle_clear_0x00a46fc0_an_unbounded_x_is_clear() {
+        let g = make(vec![8u8; 100], 10);
+        assert!(
+            !g.is_free_with(Vec2::new(1.0, 1.0), 0.5, false, false),
+            "the wall blocks a bounded box"
+        );
+        for x in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            assert!(g.is_free_with(Vec2::new(x, 1.0), 0.5, false, false), "x {x}");
         }
-        // Counters do not block unless asked (0x00A470F7), and flagB asks the placeable counter, bits 4 and 5 (`CellCounter`
-        // 0x00A49160, 0x00A47108), not the crowding ring's bits 6 and 7.
-        g.set_kind(5, 5, 1);
-        g.bytes[5 * 10 + 5] |= 0x40;
-        assert!(g.is_free(p, 0.5));
-        assert!(g.is_free_with(p, 0.25, false, true), "the crowding ring is not flagB's");
-        g.bytes[5 * 10 + 5] |= 0x10;
-        assert!(g.is_free(p, 0.5));
-        assert!(!g.is_free_with(p, 0.25, false, true), "a placeable's count is");
-        // Off the grid far away: free; the base's corner within a cell of a point off the top: not.
-        assert!(g.is_free(Vec2::new(-5.0, -5.0), 0.5));
-        assert!(g.is_free(Vec2::new(50.0, 50.0), 0.5));
+    }
+
+    /// `CircleClear` (0x00A46FC0) tests the cells from `RowOfPoint`/`ColumnOfPoint` of p - r to those of p + r, both ends
+    /// included (0x00A4719B, 0x00A471A8): a wall in the box's last column within a cell blocks, the same wall a column
+    /// outside the box does not, though it is within a cell of the point.
+    #[test]
+    fn circle_clear_0x00a46fc0_tests_the_cells_of_the_box_both_ends_included() {
+        let mut g = make(vec![0u8; 100], 10);
+        // Column 1's middle at x 0.75, 0.45 from the point.
+        g.set_kind(0, 1, 8);
+        let p = Vec2::new(1.2, 0.25);
+        // Box x 1.1..1.3: column 2 alone.
+        assert!(g.is_free_with(p, 0.1, false, false));
+        // Box x 0.9..1.5: columns 1 to 3, column 1 its low end.
+        assert!(!g.is_free_with(p, 0.3, false, false));
+    }
+
+    /// `CircleClear` (0x00A46FC0): a cell that is no wall, kinds 0 to 5, kind 6 without the stamps flag, a placeable count
+    /// without the counter flag (0x00A470E1-0x00A47108), never blocks, even under the point.
+    #[test]
+    fn circle_clear_0x00a46fc0_a_cell_that_is_no_wall_does_not_block() {
+        let mut g = make(vec![0u8; 100], 10);
+        let p = Vec2::new(2.75, 2.75); // cell (5, 5)'s middle
+        for kind in 0..=6 {
+            g.set_kind(5, 5, kind);
+            assert!(g.is_free_with(p, 0.5, false, false), "kind {kind}");
+        }
+        g.set_kind(5, 5, 0);
+        g.bytes[5 * 10 + 5] |= 0x30;
+        assert!(g.is_free_with(p, 0.5, false, false), "a placeable count unasked");
+        assert!(
+            g.is_free_with(p, 0.5, true, false),
+            "a placeable count with the stamps flag alone"
+        );
+    }
+
+    /// `CircleClear` (0x00A46FC0): kind 7 (0x00A470E7) and 8 and up (0x00A470E3) are walls whatever the flags.
+    #[test]
+    fn circle_clear_0x00a46fc0_kinds_7_and_up_are_walls_whatever_the_flags() {
+        let mut g = make(vec![0u8; 100], 10);
+        let p = Vec2::new(2.75, 2.75);
+        for kind in 7..=15 {
+            g.set_kind(5, 5, kind);
+            for (stamps, counted) in [(false, false), (true, false), (false, true), (true, true)] {
+                assert!(
+                    !g.is_free_with(p, 0.5, stamps, counted),
+                    "kind {kind} {stamps} {counted}"
+                );
+            }
+        }
+    }
+
+    /// `CircleClear` (0x00A46FC0): kind 6 is a wall only with the stamps flag (param_4, 0x00A470E9-0x00A470F1); kind 5 is not
+    /// with it.
+    #[test]
+    fn circle_clear_0x00a46fc0_kind_6_is_a_wall_with_the_stamps_flag() {
+        let mut g = make(vec![0u8; 100], 10);
+        let p = Vec2::new(2.75, 2.75);
+        g.set_kind(5, 5, 6);
+        assert!(g.is_free_with(p, 0.5, false, false));
+        assert!(!g.is_free_with(p, 0.5, true, false));
+        assert!(
+            g.is_free_with(p, 0.5, false, true),
+            "the counter flag is not the stamps flag"
+        );
+        g.set_kind(5, 5, 5);
+        assert!(g.is_free_with(p, 0.5, true, false));
+    }
+
+    /// `CircleClear` (0x00A46FC0): with the counter flag (param_5) a placeable count over 0 (`CellCounter` 0x00A49160, bits 4
+    /// and 5; 0x00A47108) is a wall whatever the kind; the crowding counter, bits 6 and 7, is not read.
+    #[test]
+    fn circle_clear_0x00a46fc0_a_placeable_count_is_a_wall_with_the_counter_flag() {
+        let mut g = make(vec![0u8; 100], 10);
+        let p = Vec2::new(2.75, 2.75);
+        g.bytes[5 * 10 + 5] = 0xC0 | 1;
+        assert!(g.is_free_with(p, 0.5, false, true), "the crowding counter");
+        for count in 1..=3u8 {
+            g.bytes[5 * 10 + 5] = (count << 4) | 1;
+            assert!(!g.is_free_with(p, 0.5, false, true), "count {count}");
+            assert!(g.is_free_with(p, 0.5, false, false), "count {count} unasked");
+        }
+    }
+
+    /// `CircleClear` (0x00A46FC0): a wall whose middle is at most r from the point blocks (`Geometry::PointWithinRadius2D`
+    /// 0x004EB010, the squared distance against r * r, equal within; 0x00A47146), however far beyond a cell.
+    #[test]
+    fn circle_clear_0x00a46fc0_a_wall_within_r_blocks_r_itself_included() {
+        let mut g = make(vec![0u8; 100], 10);
+        g.set_kind(0, 2, 8); // middle (1.25, 0.25)
+        let p = Vec2::new(2.25, 0.25); // 1.0 from it
+        assert!(!g.is_free_with(p, 1.0, false, false));
+        assert!(g.is_free_with(p, 0.99, false, false));
+    }
+
+    /// `Pathfinding::Grid::CellPosition` (0x00A49B70), as `CircleClear` (0x00A46FC0) takes a wall's middle: the index times
+    /// the cell plus the grid's padding (+0x38) plus the base, not half a cell.
+    #[test]
+    fn cell_position_0x00a49b70_puts_a_cells_middle_at_the_grids_padding() {
+        let mut g = make(vec![0u8; 100], 10);
+        g.padding = WIDE_PADDING;
+        g.base = Vec2::new(1.0, 1.0);
+        g.set_kind(0, 0, 8); // middle (1.5, 1.5)
+        // 1.0 from (1.5, 1.5); 1.25 from (1.25, 1.25), which half a cell would give.
+        let p = Vec2::new(2.5, 1.5);
+        assert!(!g.is_free_with(p, 1.0, false, false));
+        // 1.0 from (1.25, 1.25), 1.27 from (1.5, 1.5).
+        let q = Vec2::new(0.25, 1.25);
+        assert!(g.is_free_with(q, 1.0, false, false));
+    }
+
+    /// `CircleClear` (0x00A46FC0): a wall beyond r blocks when its middle is less than a cell (+0x30) from the point
+    /// (0x00A47192); exactly a cell does not.
+    #[test]
+    fn circle_clear_0x00a46fc0_a_wall_less_than_a_cell_away_blocks() {
+        let mut g = make(vec![0u8; 100], 10);
+        g.set_kind(0, 2, 8); // middle (1.25, 0.25)
+        assert!(!g.is_free_with(Vec2::new(1.74, 0.25), 0.3, false, false));
+        assert!(g.is_free_with(Vec2::new(1.75, 0.25), 0.3, false, false));
+    }
+
+    /// `CircleClear` (0x00A46FC0): when no wall in the box blocks, the answer is clear (0x00A471AE), walls a cell or more
+    /// away and beyond r included.
+    #[test]
+    fn circle_clear_0x00a46fc0_is_clear_when_no_wall_blocks() {
+        let mut g = make(vec![0u8; 100], 10);
+        for (row, column) in [(4, 4), (4, 6), (6, 4), (6, 6)] {
+            g.set_kind(row, column, 8);
+        }
+        // Cell (5, 5)'s middle: each wall's middle 0.71 away, r 0.6 boxes them all.
+        assert!(g.is_free_with(Vec2::new(2.75, 2.75), 0.6, false, false));
+        assert!(make(vec![0u8; 100], 10).is_free_with(Vec2::new(2.75, 2.75), 0.6, true, true));
+    }
+
+    /// `CircleClear` (0x00A46FC0) measures in x and y alone (0x00A4716C, 0x004EB044 the z term 0 * 0): a wall's cell height
+    /// does not move its middle away.
+    #[test]
+    fn circle_clear_0x00a46fc0_ignores_the_cells_height() {
+        let mut g = make(vec![0u8; 100], 10);
+        g.set_kind(5, 5, 8);
+        g.heights = Arc::new(vec![1000; 100]);
+        g.height_unit = 1.0;
+        assert!(!g.is_free_with(Vec2::new(2.75, 2.75), 0.1, false, false));
+        assert!(
+            !g.is_free_with(Vec2::new(3.2, 2.75), 0.3, false, false),
+            "0.45 away in the plane"
+        );
+    }
+
+    /// `CircleClear` (0x00A46FC0): a box cell off the grid is kind 9 (`CellKind` 0x00A49070), a wall, and its middle is the
+    /// grid's base corner (`CellPosition` 0x00A49B70 returns early, 0x00A49B90-0x00A49BA3): it blocks only when that corner
+    /// is within r or a cell of the point.
+    #[test]
+    fn circle_clear_0x00a46fc0_an_off_grid_cell_is_a_wall_at_the_base_corner() {
+        let g = make(vec![0u8; 1], 1);
+        assert_eq!(g.kind(0, 1), OFF_GRID);
+        // Box x 0.15..0.75: columns 0 and 1, column 1 off the grid; (0, 0) 0.46 away.
+        assert!(!g.is_free_with(Vec2::new(0.45, 0.1), 0.3, false, false));
+        // Box x 0.3..0.9: the same columns; (0, 0) 0.61 away.
+        assert!(g.is_free_with(Vec2::new(0.6, 0.1), 0.3, false, false));
     }
 
     /// CircleClear (0x00A46FC0) and TriangleClear (0x00A471E0) answer for a grid of no cells as for an area with none: not
