@@ -389,7 +389,9 @@ def cmd_take(a):
 
         for f, t in list(q.items()):
             if t.get("needs_reading"):
-                if has_reading(f):  # a reading is stored: the function is free again
+                # A function handed to an issue (#NNN) waits for that issue's work, not for a reading: it already reads,
+                # and freeing it gave every porter the same feature to hand back again.
+                if has_reading(f) and not ISSUE.search(t["needs_reading"]):  # a reading is stored: free again
                     del q[f]
             elif now - t["at"] > STALE_HOURS * 3600 and t["tag"] != a.tag and not has_work(t["tag"]):
                 del q[f]
