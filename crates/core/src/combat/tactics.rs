@@ -332,8 +332,14 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{TACTIC_USE_ITEM, Tactic};
-    use crate::vm::value::OBJECT_INVALID;
+    use super::{TACTIC_USE_ITEM, Tactic, tactics_of};
+    use crate::combat::tests::call;
+    use crate::vm::commands::{
+        GET_TACTIC_COMMAND_ITEM_TAG, GET_TACTIC_CONDITION_OBJECT, GET_TACTIC_TARGET_OBJECT, SET_NUM_TACTICS,
+    };
+    use crate::vm::value::{OBJECT_INVALID, Value};
+    use crate::world::{ObjectType, World};
+    use Value::{Int as I, Object as O};
 
     /// A row with every field PartyTacticEntry::Reset (0x007ABEC0) touches, and the two objects it does not, set.
     fn used_row() -> Tactic {
@@ -429,5 +435,82 @@ mod tests {
         assert_eq!(t, Tactic::default());
         t.reset();
         assert_eq!(t, Tactic::default());
+    }
+
+    /// A creature in the party's pool (follower state 2), so it has tactics.
+    fn follower(w: &mut World) -> u32 {
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        w.get_mut(c).unwrap().state.insert("follower_state", 2);
+        c
+    }
+
+    /// PartyTacticEntry::PartyTacticEntry (0x007AD310): Enabled is built 0 and its last call (0x007AD83A) sets it to 1,
+    /// so a new row is on.
+    #[test]
+    fn a_new_row_is_on() {
+        assert!(Tactic::default().enabled);
+    }
+
+    /// 0x007AD384, 0x007AD3A9, 0x007AD3D1, 0x007AD3E5: Target, Condition, Command and CommandParam are 0.
+    #[test]
+    fn a_new_rows_target_condition_command_and_param_are_0() {
+        let t = Tactic::default();
+        assert_eq!((t.target_type, t.condition, t.command, t.param), (0, 0, 0, 0));
+    }
+
+    /// 0x007AD3F5: CommandItem is -1, no item.
+    #[test]
+    fn a_new_row_has_no_command_item() {
+        assert_eq!(Tactic::default().command_item, OBJECT_INVALID);
+    }
+
+    /// 0x007AD395, 0x007AD3BD: TargetID and ConditionID are 0, so both getters answer object 0 for a row that exists but
+    /// was given no objects (not OBJECT_INVALID).
+    #[test]
+    fn a_new_rows_objects_are_0() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(1), I(0)]);
+        assert_eq!(call(&mut w, c, GET_TACTIC_TARGET_OBJECT, &[O(c), I(1)]), [O(0)]);
+        assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION_OBJECT, &[O(c), I(1)]), [O(0)]);
+    }
+
+    /// 0x007AD461, 0x007AD471: the item's tag (+0x128) and resref (+0x144) are empty; GetTacticCommandItemTag answers "".
+    #[test]
+    fn a_new_rows_item_tag_and_resref_are_empty() {
+        let t = Tactic::default();
+        assert_eq!((t.item_tag.as_str(), t.item_resref.as_str()), ("", ""));
+        let mut w = World::default();
+        let c = follower(&mut w);
+        call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(1), I(0)]);
+        assert_eq!(
+            call(&mut w, c, GET_TACTIC_COMMAND_ITEM_TAG, &[O(c), I(1)]),
+            [Value::String("".into())]
+        );
+    }
+
+    /// 0x007AD420, 0x007AD448: ItemName and ItemIcon are empty. The screen works them out from the item and its resref, so
+    /// a new row has neither an item nor a resref to show them by.
+    #[test]
+    fn a_new_row_has_nothing_to_show_an_items_name_or_icon_by() {
+        let t = Tactic::default();
+        assert_eq!(t.command_item, OBJECT_INVALID);
+        assert!(t.item_resref.is_empty());
+    }
+
+    /// The constructor takes no argument and reads nothing outside the row: every row ResizeEntries (0x007AF2E0) adds,
+    /// the live rows and each custom preset's, is the same fresh row.
+    #[test]
+    fn rows_a_resize_adds_are_fresh_rows() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(3), I(0)]);
+        let t = tactics_of(&w, c).unwrap();
+        assert_eq!(t.entries, vec![Tactic::default(); 3]);
+        assert!(!t.custom.is_empty());
+        for preset in &t.custom {
+            assert_eq!(preset, &vec![Tactic::default(); 3]);
+        }
     }
 }
