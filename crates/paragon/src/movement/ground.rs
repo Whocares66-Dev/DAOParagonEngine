@@ -760,9 +760,13 @@ impl Ground {
 
     /// The room a creature stands in (see the module), cast once while it stays where it is; none for no room. The ray
     /// starts the object's `GetHeight(0)` above it (`UpdateRoom` 0x00695DA5, [`paragon_core::get_height`]: a placeable
-    /// has a model where its type names one, as the level draws it).
+    /// has a model where its type names one, as the level draws it). `CCObject::UpdateRoom` (0x00695D70) casts it only for an
+    /// object in an area (its slot 0xA0, `CCObject::GetArea` 0x00695CD0: the object its +0x254 names, as an area); one in
+    /// none gets no room (0x00695D8E, `SetRoom(0)`).
     pub fn room_of(&self, world: &paragon_core::World, id: u32) -> Option<i32> {
         let o = world.get(id)?;
+        // 0x00695D8C `TEST EDI, EDI`: no area, no room.
+        world.get(o.area).filter(|a| a.kind == paragon_core::ObjectType::Area)?;
         let at = o.position;
         let mut kept = self.0.rooms.lock().ok()?;
         if let Some((was, room)) = kept.get(&id)
@@ -1870,5 +1874,156 @@ mod tests {
              {posed:.3} ms after a node pose",
             props.len()
         );
+    }
+
+    /// The foot of the Circle tower's first stair (lak303d), on its floor.
+    const TOWER_FLOOR: [f32; 2] = [4.017, 3.053];
+
+    /// The Circle tower's first floor, its own scene (a room once cast is kept by the scene, so a test that casts reads its
+    /// own); none where the game is not installed.
+    fn tower() -> Option<(Arc<Index>, Ground)> {
+        let install = crate::test_support::install()?;
+        let ground = Ground::read(&install, "lak303d").expect("scene");
+        Some((install, ground))
+    }
+
+    /// An area and, in it, a creature and a waypoint at `at`.
+    fn creature_and_waypoint(at: [f32; 3]) -> (World, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let creature = w.add(ObjectType::Creature, "c", "c", area, at);
+        w.get_mut(creature).unwrap().appearance = 1;
+        let waypoint = w.add(ObjectType::Waypoint, "w", "w", area, at);
+        (w, creature, waypoint)
+    }
+
+    /// A creature's `GetHeight(0)` as the install gives it (`CCCreature::GetHeight` 0x006A1A30).
+    fn creature_height(install: &Index, w: &World, id: u32) -> f32 {
+        let data = crate::scripting::install_data::InstallData::new(install, None);
+        paragon_core::get_height(w, Some(&data), id, true)
+    }
+
+    /// A z at the tower's floor spot where the room a point there finds differs from the one a point `h` above it finds:
+    /// under the floor, where only the raised point is over it.
+    fn where_a_raise_of(g: &Ground, h: f32) -> f32 {
+        let [x, y] = TOWER_FLOOR;
+        let floor = g.height([x, y, 1.0]);
+        (0..140)
+            .map(|i| floor + 1.0 - i as f32 * 0.05)
+            .find(|&z| g.room_at([x, y, z]) != g.room_at([x, y, z + h]))
+            .expect("a z under the floor where the raise changes the room")
+    }
+
+    /// `CCObject::UpdateRoom` 0x00695D8C: an object `GetArea` (0x00695CD0) finds no area for (its area id naming nothing, the
+    /// module or an object that is not an area) is given no room (`SetRoom(0)` at 0x00695DD0); one in an area is given the
+    /// one `RoomAt` finds, here the layout chunk an empty scene answers.
+    #[test]
+    fn update_room_gives_no_room_to_an_object_in_no_area() {
+        let (mut w, a, _) = two();
+        let g = scene(&[]);
+        assert_eq!(g.room_of(&w, a), Some(crate::world::rooms::LAYOUT_CHUNK), "in its area");
+        let module = w.module();
+        let other = w.add(ObjectType::Creature, "o", "o", module, [0.0; 3]);
+        for (area, why) in [
+            (paragon_core::OBJECT_INVALID, "an area id naming nothing"),
+            (module, "the module is not an area"),
+            (other, "a creature is not an area"),
+        ] {
+            w.get_mut(a).unwrap().area = area;
+            let g = scene(&[]);
+            assert_eq!(g.room_of(&w, a), None, "{why}");
+        }
+    }
+
+    /// 0x00695DCD: the area is asked each time, before any room kept for the place: an object that stays where it is but
+    /// leaves its area has no room any more, and has one again once back in it.
+    #[test]
+    fn update_room_drops_the_room_of_an_object_that_leaves_its_area_where_it_stands() {
+        let (mut w, a, _) = two();
+        let area = w.get(a).unwrap().area;
+        let g = scene(&[]);
+        assert_eq!(g.room_of(&w, a), Some(crate::world::rooms::LAYOUT_CHUNK));
+        w.get_mut(a).unwrap().area = paragon_core::OBJECT_INVALID;
+        assert_eq!(g.room_of(&w, a), None);
+        w.get_mut(a).unwrap().area = area;
+        assert_eq!(g.room_of(&w, a), Some(crate::world::rooms::LAYOUT_CHUNK));
+    }
+
+    /// 0x00695DBB: only z is raised; the room is `RoomAt` (0x0067B3A0, at 0x00695DC6) of the object's own x and y. An object
+    /// with no height (a waypoint, `CCObject::GetHeight` 0x0069A030) on the tower's floor is in the room a point there finds,
+    /// and moved 30 m along x, in the room of that point.
+    #[test]
+    fn update_room_finds_the_room_at_the_objects_own_x_and_y() {
+        let Some((_, g)) = tower() else { return };
+        let [x, y] = TOWER_FLOOR;
+        let floor = g.height([x, y, 1.0]);
+        let here = [x, y, floor];
+        let away = [x + 30.0, y, floor];
+        assert_ne!(
+            g.room_at(here),
+            g.room_at(away),
+            "the two places are in different rooms"
+        );
+        let (mut w, _, waypoint) = creature_and_waypoint(here);
+        assert_eq!(g.room_of(&w, waypoint), g.room_at(here));
+        assert_ne!(
+            g.room_of(&w, waypoint),
+            Some(crate::world::rooms::LAYOUT_CHUNK),
+            "a room of the tower"
+        );
+        w.get_mut(waypoint).unwrap().position = away;
+        assert_eq!(g.room_of(&w, waypoint), g.room_at(away));
+    }
+
+    /// 0x00695DA5-0x00695DBB: the point is raised by the object's `GetHeight(0)`, by class: a creature's appearance height
+    /// (`CCCreature::GetHeight` 0x006A1A30); nothing for a waypoint (`CCObject::GetHeight` 0x0069A030) or a placeable with no
+    /// model (`CCPlaceable::GetHeight` 0x00750F80, its +0x6C8 never set). Under the tower's floor, where a raise of the
+    /// creature's height lifts the point over it, the creature is in the raised point's room and the others in the
+    /// unraised one's.
+    #[test]
+    fn update_room_raises_the_point_by_the_objects_height() {
+        let Some((install, g)) = tower() else { return };
+        let (probe, creature, _) = creature_and_waypoint([0.0; 3]);
+        let h = creature_height(&install, &probe, creature);
+        assert!(h > 0.0, "a creature's height: {h}");
+        let z = where_a_raise_of(&g, h);
+        let [x, y] = TOWER_FLOOR;
+        let at = [x, y, z];
+        let (mut w, creature, waypoint) = creature_and_waypoint(at);
+        let area = w.get(creature).unwrap().area;
+        let placeable = w.add(ObjectType::Placeable, "p", "", area, at);
+        assert_eq!(
+            g.room_of(&w, creature),
+            g.room_at([x, y, z + h]),
+            "the creature: raised by {h}"
+        );
+        assert_eq!(g.room_of(&w, waypoint), g.room_at(at), "the waypoint: not raised");
+        assert_eq!(
+            g.room_of(&w, placeable),
+            g.room_at(at),
+            "a placeable with no model: not raised"
+        );
+    }
+
+    /// `SetRoom` (0x00695D10, at 0x00695DD0) is given the room of where the object stands at the call: a creature on the
+    /// tower's floor, moved under it (where its raise no longer reaches the floor's room), then back, is given each place's
+    /// room in turn, not the one it had.
+    #[test]
+    fn update_room_follows_the_object_where_it_moves() {
+        let Some((install, g)) = tower() else { return };
+        let [x, y] = TOWER_FLOOR;
+        let floor = g.height([x, y, 1.0]);
+        let (mut w, creature, _) = creature_and_waypoint([x, y, floor]);
+        let h = creature_height(&install, &w, creature);
+        let on = g.room_of(&w, creature);
+        assert_eq!(on, g.room_at([x, y, floor + h]));
+        // Far enough under the floor that even the raised point is under it.
+        let deep = floor - 30.0;
+        w.get_mut(creature).unwrap().position = [x, y, deep];
+        let under = g.room_of(&w, creature);
+        assert_eq!(under, g.room_at([x, y, deep + h]));
+        assert_ne!(under, on, "under the floor is not the floor's room");
+        w.get_mut(creature).unwrap().position = [x, y, floor];
+        assert_eq!(g.room_of(&w, creature), on);
     }
 }
