@@ -289,12 +289,14 @@ def render(addr, name, answer, loc, facts_val, repo, facts_dir, citations, read,
             ca = int(c["address"], 16)
         except (KeyError, ValueError):
             continue
-        if ca not in citations:
+        if ca not in citations:  # not ported yet, but the code will still follow it: unread is unread
+            if not has_reading(c["address"]) and c["address"] not in unread:
+                unread.append(c["address"])
             continue
         o += ["- %s%s:" % (c["address"], " (reached when %s)" % c["reached_when"] if c.get("reached_when") else "")]
         o += ["  - " + s for s in calls_text(c["address"], facts_dir)]
         shown += 1
-        if not has_reading(c["address"]):
+        if not has_reading(c["address"]) and c["address"] not in unread:
             unread.append(c["address"])
     if not shown:
         o += ["(no callee of this function is cited in crates/ yet)"]

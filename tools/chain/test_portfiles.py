@@ -72,6 +72,16 @@ class Locate(unittest.TestCase):
         self.assertIn("read them before you port (`chain.py read 0x00600000`)", done)
         self.assertIn("`chain.py release t1 --fn 0x00600000 --reason ...`", done)
 
+    def test_an_uncited_unread_callee_is_named_too(self):
+        ans = {"differences": [], "callees": [{"address": "0x0069FE50"}, {"address": "0x00500000"}]}
+        text = pf.render("0x00123456", "X::Y", ans, None, None, ".", ".", {}, reader({}), "spec.md", "run", tag="t1",
+                         has_reading=lambda a: a == "0x00500000")
+        done = text[text.index("## 4."):]
+        self.assertIn("- 0x0069FE50", done)
+        self.assertNotIn("- 0x00500000", done)
+        self.assertIn("`chain.py read 0x0069FE50`", done)
+        self.assertIn("`chain.py release t1 --fn 0x0069FE50 --reason ...`", done)
+
     def test_no_unread_callee_no_warning(self):
         ans = {"differences": [], "callees": [{"address": "0x00500000"}]}
         text = pf.render("0x00123456", "X::Y", ans, None, None, ".", ".", {0x500000: [("a.rs", 1)]}, reader({}), "spec.md",
