@@ -1093,7 +1093,7 @@ impl Functions<'_> {
                 let id = m.pop_int()?;
                 m.push(Value::Int(ui.achievements.contains(&id).into()));
             }
-            // IncrementAchievementCountByID 0x00651E20 (ForScript_IncrementAchievementCountByID 0x0047EB30: adds to record `index` (0x124 bytes each) count +0x114 and, once it reaches the record's target +0x110, pins it there and, if not yet unlocked (+0x10C), unlocks it with `UnlockAchievementByIndex`; a bad index does nothing). The records and their targets are those `InitializeOfflineAchievements` 0x00486B80 makes of achievements.gda (below).
+            // IncrementAchievementCountByID 0x00651E20 (ForScript_IncrementAchievementCountByID 0x0047EB30: adds to record `index` (0x124 bytes each) count +0x114 and, once it reaches the record's target +0x110, pins it there and, if not yet unlocked (+0x10C), unlocks it with `UnlockAchievementByIndex`; a bad index does nothing). The records and their targets are those the offline achievements' initialiser makes of achievements.gda (below).
             INCREMENT_ACHIEVEMENT_COUNT_BY_ID => {
                 // The threshold is achievements.gda's `UnlockedAt`, which `InitializeOfflineAchievements` 0x00486B80 reads into
                 // the record (column 0xE43D219B; 1 where the cell is empty): on reaching it the count is held there and, if the

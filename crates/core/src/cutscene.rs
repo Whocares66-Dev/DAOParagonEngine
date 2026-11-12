@@ -690,7 +690,7 @@ pub const KEPT_STATE: i32 = 4;
 pub const KEPT_TIMER: i32 = i32::MAX;
 
 impl KeepOut {
-    /// The box a line with no cut sets (`GameModeDialog::ShowLine` 0x0068E250, 0x0068EA0A-0x0068EA77: MINPS, MAXPS, then 1.0 off each minimum and on each maximum): the speaker's place and
+    /// The box a line with no cut sets (`GameModeDialog::ShowLine` 0x0068E250, 0x0068EA0A-0x0068EA77 (not 0x0068E3A0-0x0068E43A, the speaker's name and the old cut's teardown, nor 0x0068E4A5, a string's text): MINPS, MAXPS, then 1.0 off each minimum and on each maximum): the speaker's place and
     /// the camera partner's, the least and the most of each axis, widened by 1.0 in x and y (z is stored but never tested).
     pub fn around(&mut self, speaker: [f32; 3], partner: [f32; 3]) {
         self.min = [speaker[0].min(partner[0]) - 1.0, speaker[1].min(partner[1]) - 1.0];

@@ -14,7 +14,7 @@
 //!   level-up scene, whose handler (`GUICharGenBase` 0x007FCF60) raises the chargen event 56 ([`auto_level_up_party`]).
 //!
 //! The string goes to the event's own script, the wstring at +0x2C (0x0070D959-0x0070D966: where the string's length, +0x7C, is not
-//! 0, `LEA ECX,[ESI+0x2C]` and the assignment 0x004C2AB0), which delivery runs in place of the receiver's own (DAOLib
+//! 0, `LEA ECX,[ESI+0x2C]`), which delivery runs in place of the receiver's own (DAOLib
 //! dev/script_commands/events.md), not string 0 of the data arrays; the calling object (+0x60) is `DeliverNow`'s sender
 //! (0x0070D97A, the argument pushed first), which the script event does not carry.
 

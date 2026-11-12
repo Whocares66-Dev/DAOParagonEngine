@@ -72,6 +72,10 @@ const EDGE_PIXELS: f32 = 1.0;
 pub const PAN_SPEED: f32 = 20.0;
 /// `0x00770230`'s margin past a member's radius toward the focus (0x00C0E024).
 const MEMBER_MARGIN: f32 = 0.5;
+/// `PartyInView` (0x00770230) normalises the way from the trial focus to the last only above this length (its `1e-06` test).
+const MIN_WAY: f32 = 1e-6;
+/// The margins `ObjectScreenPosition` (0x0076EBE0) gives `IsObjectOnScreen`: none (it pushes 0, 0 at 0x0076EBE4).
+const NO_MARGIN: [f32; 2] = [0.0; 2];
 /// `KeepInView`'s margins on the screen: a hostile target's, of the client's width and height (0x00C0E030), and a selected
 /// member's along the way the creature moved (0x00C0E02C).
 const HOSTILE_MARGIN: f32 = 0.33;
@@ -983,7 +987,7 @@ impl View {
             trial.map_or([0.0; 2], |t| {
                 let way = [last[0] - t[0], last[1] - t[1]];
                 let l = len2(way);
-                if l > 1e-6 {
+                if l > MIN_WAY {
                     let k = (space + MEMBER_MARGIN) / l;
                     [way[0] * k, way[1] * k]
                 } else {
@@ -995,7 +999,7 @@ impl View {
             .chain(members.iter().zip(spaces).map(|(m, &space)| (m.0, space)))
             .any(|(m, space)| {
                 let push = push(space);
-                self.on_screen(&view, [m[0] + push[0], m[1] + push[1], m[2]], [0.0; 2])
+                self.on_screen(&view, [m[0] + push[0], m[1] + push[1], m[2]], NO_MARGIN)
             })
     }
 

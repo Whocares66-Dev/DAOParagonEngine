@@ -1,8 +1,7 @@
 //! The rules behind the interface screens the host shows (#146, #147, the death screen): what the engine does with
 //! their messages, over the script world, so the host keeps only the screens. Each rule says where it was read; the
 //! readings are lib-agent-2's of the GOG exe (DAOLib dev/GUI.md, COMBAT.md "GM_DEAD", PARTY.md) and this session's own
-//! disassembly with DAOLib's `tools/daoexe.py` (addresses below), "(checked)" where the code was read and "(not read)"
-//! where it was not.
+//! disassembly with DAOLib's `tools/daoexe.py` (addresses below); each rule's comment says where the code was read.
 //!
 //! # The party picker (GameModePartyPicker, game mode 12)
 //!
@@ -256,7 +255,7 @@ pub fn mode_saving(mode: GameMode) -> Option<bool> {
 
 /// The save proxy's `SavingEnabled` attribute (+0x5C, the data path `SaveLoad.SavingEnabled` the main menu greys Save by):
 /// the flag the modes set, and off while a training session runs (`PublishSavingEnabled` 0x006CB6F0 writes 0 if the module's
-/// +0x498 object has a value at +0x88; that object is `SetTrainingMode`'s `ScriptBackend`: `SETTRAININGMODE` calls
+/// +0x498 object has a value at +0x88 (not 0x00692EF0, which tests a CompletedTraining bit); that object is `SetTrainingMode`'s `ScriptBackend`: `SETTRAININGMODE` calls
 /// `ForScript_SetTrainingMode` on the module's +0x498 (0x00692E90 keeps the mode at +0x88)).
 pub fn saving_enabled(world: &World) -> bool {
     world.interface.saving_flag && world.interface.training_mode == 0

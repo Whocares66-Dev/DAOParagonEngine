@@ -153,6 +153,9 @@ const STATES: &[(u16, u16, &str, i32)] = &[
 /// The combat block's drawn byte of the main hand (`CCCombatData` +0x08, set by EquipR and UnequipR) and of the off hand
 /// (+0x09, EquipL and UnequipL): the one place a creature's drawn state is kept (`CCCombatData::SetWeaponsDrawn`
 /// 0x007C33D0, read by `WeaponsDrawn` 0x007C34C0). Both are 0 when a creature is made (`CCCombatData::CCCombatData` 0x007C37A0).
+/// An ability record's GUIType (+0x1B8) that raises no alert: `AddUberAbilityAlert` skips 0xC (`CMP EAX, 0xC` at 0x0062921A).
+const GUI_TYPE_HIDDEN: i32 = 12;
+
 pub const DRAWN_MAIN: &str = "drawn_main";
 pub const DRAWN_OFF: &str = "drawn_off";
 /// A creature's weapon style: the combat block's `+0x5C` (`GetWeaponStyle` 0x006A3C30), 0 none, 1 one weapon (with or without a
@@ -682,7 +685,7 @@ impl Functions<'_> {
         let Some(ability_type) = d.m2da_int(1, "AbilityType", ability, "") else {
             return;
         };
-        if d.m2da_int(1, "GUIType", ability, "") == Some(12) {
+        if d.m2da_int(1, "GUIType", ability, "") == Some(GUI_TYPE_HIDDEN) {
             return;
         }
         let name = d.m2da_int(1, "NameStrRef", ability, "").unwrap_or(0);
