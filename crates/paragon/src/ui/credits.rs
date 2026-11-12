@@ -19,13 +19,14 @@
 //!   cleared, else the track `main`.
 //! - **The start menu's Credits** (StartMenu.as `ShowCredits(n)`, `GameModePregame.ShowCredits <n>`,
 //!   `HandleMessage_ShowCreditsMessage` 0x0064D050): the entry's name, +0x95 = (n != 0), the scene pushed. The entries'
-//!   list (`RefreshCreditEntries` 0x0064D7A0: `dao`, then each add-in with a credits resource) holds `dao` alone here
-//!   (the app keeps no add-in records); an `n` outside it does nothing.
+//!   list (`RefreshCreditEntries` 0x0064D7A0: `dao`, then each add-in of AddIns.xml with a credits resource, made at the
+//!   start menu's enter) is the tree's `credit_entries`; an `n` outside it does nothing. The scene holds the entry's file name.
 //!
 //! The music object's two bytes outlive the module (the sound manager's): here they are the tree's `end_credits` and
 //! `credits_chargen`, taken from the script world before the start over makes it again.
 
 use crate::audio::music::MusicCommand;
+use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::ui::tree::Screen;
@@ -33,24 +34,35 @@ use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::GameMode;
 
+/// The base game's credits entry title, the talk-table string `LocString(0x63788)` (0x0064D806).
+const CREDITS_TITLE_STRING: u32 = 0x63788;
+
 /// The credits' scene id (GUISystem.as's GUI_CREDITS).
 pub const CREDITS_SCENE: i32 = 62;
 
-/// The credits' text and its CR LF pairs: `<name>_<language>.cre`, UTF-16 after its byte order mark (0x0071FBC0). The
-/// language is the options' (+0x118), as Paragon configures it (DragonAge.ini's Locale, `daolib_sys::language`); the name is made by
-/// `MakeCreditsFileName` (0x0064CD70, [`paragon_core::mode_effects::credits_file_name`]).
-fn read_credits(install: &daolib_sys::Index, name: &str) -> Option<(String, usize)> {
-    let bytes = install
-        .read(&paragon_core::mode_effects::credits_file_name(
-            name,
-            &daolib_sys::language(),
-        ))
-        .ok()?;
+/// The credits' text and its CR LF pairs: the credits file the scene holds (`<name>_<language>.cre`, an entry's file name,
+/// [`paragon_core::mode_effects::credits_file_name`]), UTF-16 after its byte order mark (0x0071FBC0, which finds the
+/// +0xF8 name as a resource).
+fn read_credits(install: &daolib_sys::Index, file_name: &str) -> Option<(String, usize)> {
+    let bytes = install.read(file_name).ok()?;
     let rest = bytes.strip_prefix(&[0xFF, 0xFE])?;
     let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
     let text = String::from_utf16_lossy(&units);
     let newlines = units.windows(2).filter(|w| w == &[13, 10]).count();
     Some((text, newlines))
+}
+
+/// The credits' entries (`RefreshCreditEntriesMessage` 0x0064D7A0) over the install: the add-ins AddIns.xml lists, and the
+/// resource manager's `HasResource` (the index's copies). The base entry's title is the string 0x63788 (0x0064D806).
+fn refresh_credit_entries(install: &daolib_sys::Index, talks: &Talks) -> Vec<paragon_core::mode_effects::CreditEntry> {
+    let records = install.addins();
+    let add_ins: Vec<(&str, &str)> = records.iter().map(|r| (r.name.as_str(), r.title.as_str())).collect();
+    paragon_core::mode_effects::refresh_credit_entries(
+        &talks.string(CREDITS_TITLE_STRING).unwrap_or_default(),
+        &add_ins,
+        &daolib_sys::language(),
+        |file| install.has(file),
+    )
 }
 
 /// ShowStartMenu's switch to GM_PREGAME, taken by the host: the music object's flag kept, the scene the pregame data
@@ -59,6 +71,8 @@ fn read_credits(install: &daolib_sys::Index, name: &str) -> Option<(String, usiz
 pub(crate) fn pregame(
     tree: Res<SharedTree>,
     world: Res<ScriptWorld>,
+    install: Res<Install>,
+    talks: Res<Talks>,
     mut music: MessageWriter<MusicCommand>,
     mut in_menu: Local<bool>,
 ) {
@@ -77,8 +91,10 @@ pub(crate) fn pregame(
     let menu = t.front_end == 0 && !t.movie_playing;
     if menu && !*in_menu {
         music.write(MusicCommand::Theme("music/_menu".into()));
+        t.credit_entries = refresh_credit_entries(&install.0, &talks);
         if std::mem::replace(&mut t.pregame_scene, -1) == CREDITS_SCENE {
-            t.credits_name = paragon_core::mode_effects::BASE_CREDITS_ENTRY.into();
+            // The base game's, the list's first (the data names `dao`, 0x00AEB428).
+            t.credits_name = t.credit_entries[0].file_name.clone();
             t.pushed.push(Screen::Credits);
         }
     }
@@ -106,7 +122,7 @@ pub(crate) fn show(
     if up {
         t.credits_text = read_credits(&install.0, &t.credits_name);
         if t.credits_text.is_none() {
-            warn!("credits: no {}_en-us.cre", t.credits_name);
+            warn!("credits: no {}", t.credits_name);
         }
         music.write(if t.end_credits {
             MusicCommand::Theme("music/_EndOfGameCredits".into())
@@ -132,17 +148,16 @@ pub(crate) fn message(message: &str, tree: &SharedTree) -> bool {
     };
     let n: i32 = args.trim().parse().unwrap_or(0);
     let mut t = tree.0.lock().unwrap();
-    // The entries' list (RefreshCreditEntries 0x0064D7A0) holds the base game's `dao` alone here (the app keeps no add-in records),
-    // and an `n` outside it does nothing (0x0064D09F). The scene lookup (screen 0x3E, slot 0x60, `JZ` at 0x0064D06C) finds
+    // The entries' list (RefreshCreditEntries 0x0064D7A0, made at the start menu's enter); an `n` outside it does nothing
+    // (0x0064D09F, the name copied into the scene at 0x0064D0A2). The scene lookup (screen 0x3E, slot 0x60, `JZ` at 0x0064D06C) finds
     // Paragon's credits screen always, so that skip never occurs.
-    let Some((name, chargen)) = paragon_core::mode_effects::handle_message_show_credits_message(
-        &[paragon_core::mode_effects::BASE_CREDITS_ENTRY],
-        n,
-    ) else {
+    let Some((name, chargen)) = paragon_core::mode_effects::handle_message_show_credits_message(&t.credit_entries, n)
+    else {
         return true;
     };
+    let name = name.to_string();
     t.credits_chargen = chargen; // the music object's +0x95 = (n != 0)
-    t.credits_name = name.into();
+    t.credits_name = name;
     if !t.up(Screen::Credits) {
         t.pushed.push(Screen::Credits);
     }

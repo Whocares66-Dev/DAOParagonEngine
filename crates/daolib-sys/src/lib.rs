@@ -456,6 +456,8 @@ pub mod ffi {
         ) -> *mut Index;
         pub fn dl_index_whole(index: *const Index, uid: *const c_char) -> i32;
         pub fn dl_index_addin_count(index: *const Index) -> u32;
+        pub fn dl_index_addin_name(index: *const Index, at: u32) -> *const c_char;
+        pub fn dl_index_addin_title(index: *const Index, at: u32) -> *const c_char;
         pub fn dl_documents_folder() -> *const c_char;
         pub fn dl_index_free(index: *mut Index);
         pub fn dl_index_resource_count(index: *const Index) -> usize;
@@ -1810,6 +1812,15 @@ pub fn documents_folder() -> Option<std::path::PathBuf> {
     (!found.is_empty()).then(|| std::path::PathBuf::from(found))
 }
 
+/// An add-in AddIns.xml lists (core's `AddIn`, what the add-in manager's `AddInRecord` holds): its name and its title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddInRecord {
+    /// The record's name (+0x1C): "PRC_CP1_Cailan".
+    pub name: String,
+    /// Its Title's DefaultText, its English name; empty if it has none.
+    pub title: String,
+}
+
 impl Index {
     /// Reads an install: every source, every archive's directory, in the game's order.
     /// `cache` keeps the directories between runs (seconds saved each start).
@@ -1863,6 +1874,19 @@ impl Index {
     /// How many add-ins AddIns.xml lists (the exe's add-in manager's list, which `IsPRCAvailable` counts).
     pub fn addin_count(&self) -> u32 {
         unsafe { ffi::dl_index_addin_count(self.0) }
+    }
+
+    /// The add-ins AddIns.xml lists, in its order (the add-in manager's records, which the credits' entries walk, 0x0064D7A0):
+    /// each one's name (the record's +0x1C) and title (English; empty where it has none).
+    pub fn addins(&self) -> Vec<AddInRecord> {
+        (0..self.addin_count())
+            .map(|at| unsafe {
+                AddInRecord {
+                    name: text(ffi::dl_index_addin_name(self.0, at)),
+                    title: text(ffi::dl_index_addin_title(self.0, at)),
+                }
+            })
+            .collect()
     }
 
     /// Every resource's name, lower case, sorted.

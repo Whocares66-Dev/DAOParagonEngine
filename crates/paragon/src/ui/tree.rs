@@ -214,8 +214,10 @@ pub struct Tree {
     /// credits entry other than the first (gui_credits.rs).
     pub end_credits: bool,
     pub credits_chargen: bool,
-    /// The credits' name (`dao`), and their text and CR LF pairs while they are up (`GUICredits.CreditsText`,
+    /// The credits' entries (`GameModePregame` +0x9C and +0xB8, `RefreshCreditEntries` 0x0064D7A0; empty until the start menu's
+    /// enter makes them), the credits file the scene is shown with (`GUICredits` +0xF8), and their text and CR LF pairs while they are up (`GUICredits.CreditsText`,
     /// `CreditsNewlines`).
+    pub credit_entries: Vec<paragon_core::mode_effects::CreditEntry>,
     pub credits_name: String,
     pub credits_text: Option<(String, usize)>,
     /// A pre-rendered movie plays or waits to (video.rs): the start menu waits on the start-up list.

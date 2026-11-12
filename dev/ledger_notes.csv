@@ -7245,7 +7245,6 @@ gog,decision,note
 0x0064d450,not-needed,copy constructor: Clone derives
 0x0064d520,not-needed,constructor: the mode is a plain struct or Bevy state
 0x0064d730,not-needed,virtual clone of the mode object: Rust Clone
-0x0064d7a0,replaced,GameModePregame::HandleMessage_RefreshCreditEntriesMessage: Refills the credits entries from the credits table: ui/credits.rs reads the credits text itself.
 0x0064daa0,not-needed,"GameModePregame::RegisterHandler_RefreshCreditEntriesMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0064db30,not-needed,GameModePregame::RegisterMessageHandlers: Registers RefreshCreditEntries and ShowCredits; ui/ handles them.
 0x0064db50,not-needed,the engine class registry: Rust types need none

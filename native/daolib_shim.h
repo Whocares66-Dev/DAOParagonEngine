@@ -140,6 +140,11 @@ extern "C"
     int dl_index_whole(const dl_index *index, const char *uid);
     // The add-ins AddIns.xml lists (the exe's add-in manager's list, which IsPRCAvailable counts).
     uint32_t dl_index_addin_count(const dl_index *index);
+    // An add-in of that list, in the file's order (the add-in manager's AddInRecord vector, which the credits' entries walk,
+    // 0x0064D7A0): its name (the record's +0x1C, "PRC_CP1_Cailan") and its title (its Title's DefaultText, English; "" if
+    // none). "" past the end. Valid while the index lives.
+    const char *dl_index_addin_name(const dl_index *index, uint32_t at);
+    const char *dl_index_addin_title(const dl_index *index, uint32_t at);
     void dl_index_free(dl_index *index);
     // The resources, by name in lower case, sorted.
     size_t dl_index_resource_count(const dl_index *index);

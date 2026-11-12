@@ -199,16 +199,61 @@ fn take_request_waits_under_a_mode_that_takes_none() {
     );
 }
 
+/// Fixture: the base game's credits file in the entries' list.
+const FIXTURE_BASE_FILE: &str = "dao_en-us.cre";
+/// Fixture: an add-in's credits file in the entries' list.
+const FIXTURE_ADDIN_FILE: &str = "awakening_en-us.cre";
+/// Fixture: the options' language.
+const FIXTURE_LANGUAGE: &str = "en-us";
+/// Fixture: the base entry's title.
+const FIXTURE_BASE_TITLE: &str = "Dragon Age: Origins";
+
+/// `RefreshCreditEntriesMessage` 0x0064D7A0: the base entry first, then each add-in of the manager's list with a credits
+/// resource, in the list's order (the loop 0x0064D920 to 0x0064DA4E, `HasResource` 0x004C5E40 tested at 0x0064D99E); an
+/// add-in without one adds none, and its name is lowercased with its spaces removed for the file.
+#[test]
+fn refresh_credit_entries_0x0064d7a0_lists_base_then_add_ins_with_credits() {
+    use paragon_core::mode_effects::refresh_credit_entries;
+    let add_ins = [
+        ("PRC_CP1_Cailan", "Cailan"),
+        ("Without Credits", "None"),
+        ("Awakening", "Awakening"),
+    ];
+    let has = |file: &str| file == "prc_cp1_cailan_en-us.cre" || file == FIXTURE_ADDIN_FILE;
+    let entries = refresh_credit_entries(FIXTURE_BASE_TITLE, &add_ins, FIXTURE_LANGUAGE, has);
+    let got: Vec<(&str, &str)> = entries
+        .iter()
+        .map(|e| (e.title.as_str(), e.file_name.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (FIXTURE_BASE_TITLE, FIXTURE_BASE_FILE),
+            ("Cailan", "prc_cp1_cailan_en-us.cre"),
+            ("Awakening", FIXTURE_ADDIN_FILE),
+        ]
+    );
+    let alone = refresh_credit_entries(FIXTURE_BASE_TITLE, &[], FIXTURE_LANGUAGE, |_| true);
+    assert_eq!(alone.len(), 1, "no add-ins: the base game's entry alone");
+}
+
 /// `GameModePregame::HandleMessage_ShowCreditsMessage` 0x0064D050: the entry n names the credits, the chargen flag is
 /// n != 0 (0x0064D0A2), and n at or past the entries' size, or negative (unsigned `JAE` at 0x0064D09F), does nothing.
 #[test]
 fn handle_message_show_credits_message_takes_entry_n_or_nothing() {
-    use paragon_core::mode_effects::{BASE_CREDITS_ENTRY, handle_message_show_credits_message};
-    let entries = [BASE_CREDITS_ENTRY, "awakening"];
-    assert_eq!(handle_message_show_credits_message(&entries, 0), Some(("dao", false)));
+    use paragon_core::mode_effects::{CreditEntry, handle_message_show_credits_message};
+    let entry = |file: &str| CreditEntry {
+        title: String::new(),
+        file_name: file.into(),
+    };
+    let entries = [entry(FIXTURE_BASE_FILE), entry(FIXTURE_ADDIN_FILE)];
+    assert_eq!(
+        handle_message_show_credits_message(&entries, 0),
+        Some((FIXTURE_BASE_FILE, false))
+    );
     assert_eq!(
         handle_message_show_credits_message(&entries, 1),
-        Some(("awakening", true))
+        Some((FIXTURE_ADDIN_FILE, true))
     );
     assert_eq!(handle_message_show_credits_message(&entries, 2), None);
     assert_eq!(handle_message_show_credits_message(&entries, -1), None);

@@ -1372,3 +1372,15 @@ fn a_missing_row_plays_its_replacement_once() {
     }
     assert!(fell_back > 0, "some row of the humanoid falls back");
 }
+
+/// The add-in records the credits' entries walk (0x0064D7A0) are as many as AddIns.xml lists, each with a name.
+#[test]
+fn the_add_in_records_are_the_lists_count_and_each_is_named() {
+    let Some(index) = index() else { return };
+    let records = index.addins();
+    assert_eq!(records.len(), index.addin_count() as usize);
+    assert!(
+        records.iter().all(|r| !r.name.is_empty()),
+        "an item with no name: {records:?}"
+    );
+}

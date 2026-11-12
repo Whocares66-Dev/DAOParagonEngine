@@ -1154,6 +1154,20 @@ extern "C"
         return index && index->index ? static_cast<uint32_t>(index->index->AddIns().size()) : 0;
     }
 
+    const char *dl_index_addin_name(const dl_index *index, uint32_t at)
+    {
+        if (!index || !index->index || at >= index->index->AddIns().size())
+            return "";
+        return index->index->AddIns()[at].name.c_str();
+    }
+
+    const char *dl_index_addin_title(const dl_index *index, uint32_t at)
+    {
+        if (!index || !index->index || at >= index->index->AddIns().size())
+            return "";
+        return index->index->AddIns()[at].title.c_str();
+    }
+
     dl_index *dl_index_build_copies(const char *game, const char *documents, const char *cache,
                                     const char *archive_copies)
     {
