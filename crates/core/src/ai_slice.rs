@@ -173,7 +173,7 @@ impl Walk {
             let level = self.level;
             // 0x0064B0C0: the clock before the creature; the first, or the loading mode, runs whatever it reads.
             if self.first || self.loading || clock() - self.t0 <= self.budget {
-                let o = slice.next_object(level, &lists[level], exists);
+                let o = slice.next_object(level, &lists[level], exists); // CALL 0x0064B0FB
                 let wrapped = o.is_some() && o == self.first_obj && !self.first;
                 if self.first {
                     self.first_obj = o;

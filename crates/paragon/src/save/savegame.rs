@@ -856,10 +856,10 @@ pub fn world_from_save(
     // pool 0, 1 or 2 chosen at 0x004D5D88, 0x004D5D91 and 0x004D5DA0). A save without the list (a Paragon save from before
     // it was kept) has only pool 0's last id.
     if save.id_pools.is_empty() {
-        world.number_from(save.last_object_id + 1);
+        world.number_from(save.last_object_id + 1); // IdPool::Load, CALL 0x004D5DA8
     }
     for &(group, last_id) in &save.id_pools {
-        world.load_id_pool(group, last_id);
+        world.load_id_pool(group, last_id); // ReadFromSave, CALL 0x006C7971 in the load
     }
     // The effect counter (SavegameEffectStartingID 16626, load step 5), so new effects number on from the restored ones.
     paragon_core::restore_effect_counter(&mut world, save.next_effect_id);

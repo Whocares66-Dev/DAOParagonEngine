@@ -483,7 +483,7 @@ pub fn map_view(
         let row_of = |kind: i32| rows.iter().copied().find(|r| *r == kind);
         let resource = row_of(m.kind)
             .and_then(|r| install.0.worksheet_cell(171, r, "Map").ok()?.text().map(str::to_owned))
-            .map(|n| map_image_name(&n, &daolib_sys::language(), |file| install.0.has(file)))
+            .map(|n| map_image_name(&n, &daolib_sys::language(), |file| install.0.has(file))) // LoadFromResource, CALL 0x00701B2A
             .unwrap_or_default();
         let view = WorldMapView {
             map_tag: m.tag.clone(),
