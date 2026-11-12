@@ -90,7 +90,7 @@ fn get_get_body_bag_personal_space_0x0074cc30_is_zero_where_the_cell_is_missing(
 /// Fixture: the world time (seconds) the animation ends at.
 const ANIMATION_DONE_AT: f64 = 10.0;
 /// The delay of the destroy the animation's end asks for: 3000 ms (0x0074D200, the slot 0x198 call).
-const REMOVAL_DELAY: f64 = 3.0;
+const REMOVAL_DELAY_MS: f64 = 3000.0;
 
 /// `OnAnimEventAnimationDone` (0x0074D200) clears the transition byte (+0x6CC); with health at or below 0 on a type removed when
 /// dead it fades the placeable and asks slot 0x198 for a destroy in 3000 ms, which does nothing where one is pending: the first
@@ -104,10 +104,10 @@ fn on_anim_event_animation_done_0x0074d200_clears_the_byte_and_keeps_the_first_d
     w.now = ANIMATION_DONE_AT;
     placeable_animation_done(&mut w, Some(&Rows), p);
     assert!(!w.get(p).unwrap().state.contains_key(PLACEABLE_TRANSITION));
-    assert_eq!(destroy::due_at(&w, p), Some(ANIMATION_DONE_AT + REMOVAL_DELAY));
+    assert_eq!(destroy::due_at(&w, p), Some(ANIMATION_DONE_AT + REMOVAL_DELAY_MS / f64::from(paragon_core::MS_PER_SECOND)));
     w.now = ANIMATION_DONE_AT + 1.0;
     placeable_animation_done(&mut w, Some(&Rows), p);
-    assert_eq!(destroy::due_at(&w, p), Some(ANIMATION_DONE_AT + REMOVAL_DELAY));
+    assert_eq!(destroy::due_at(&w, p), Some(ANIMATION_DONE_AT + REMOVAL_DELAY_MS / f64::from(paragon_core::MS_PER_SECOND)));
     // Alive, or of a type that stays: no destroy.
     let alive = placeable(&mut w, area, 5);
     w.get_mut(alive).unwrap().state.insert("health", 4);

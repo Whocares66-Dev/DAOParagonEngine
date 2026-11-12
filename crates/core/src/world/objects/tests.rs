@@ -1996,7 +1996,7 @@ impl crate::world::game::Data for Gate {
 /// Fixture: the world time (seconds) the placeable's animation ends at.
 const ANIMATION_END: f64 = 12.5;
 /// The delay of the destroy the animation's end asks for: 3000 ms (0x0074D200, the slot 0x198 call).
-const REMOVAL_DELAY: f64 = 3.0;
+const REMOVAL_DELAY_MS: f64 = 3000.0;
 
 /// #296: the Alienage's gate, bashed to death by the ogre, goes 3 s after its animation ends (slot 51, 0x0074D200, not at the
 /// state's set, 0x0074F9D0), and its blocker with it; a living one, or a type kept when dead, stays.
@@ -2025,7 +2025,10 @@ fn a_dead_placeable_of_a_type_removed_when_dead_goes() {
     world.now = ANIMATION_END;
     crate::placeable_animation_done(&mut world, Some(&Gate), gate);
     crate::placeable_animation_done(&mut world, Some(&Gate), kept);
-    assert_eq!(crate::world::destroy::due_at(&world, gate), Some(ANIMATION_END + REMOVAL_DELAY));
+    assert_eq!(
+        crate::world::destroy::due_at(&world, gate),
+        Some(ANIMATION_END + REMOVAL_DELAY_MS / f64::from(crate::MS_PER_SECOND))
+    );
     assert!(!world.get(kept).unwrap().destroy_pending, "a type kept when dead");
     world.get_mut(gate).unwrap().destroy_pending = false;
     world.get_mut(gate).unwrap().state.insert("health", 150);
