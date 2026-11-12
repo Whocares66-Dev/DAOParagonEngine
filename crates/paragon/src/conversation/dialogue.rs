@@ -909,8 +909,8 @@ fn voice_of(voices: &Voices, world: &ScriptWorld, c: &Conversation, l: &Conversa
     if l.no_vo_in_game || l.player {
         return None;
     }
-    // GameModeDialog::ShowLine's CALL to BuildVoiceOverName, 0x0068E89C.
-    voices.voice(&c.voice_bank, l.text, voice_female(world))
+    let female = voice_female(world); // ShowLine's CALL to BuildVoiceOverName, 0x0068E89C
+    voices.voice(&c.voice_bank, l.text, female)
 }
 
 /// The object who speaks a line: its tag's, the owner for OWNER or none, the party's leader for PLAYER
