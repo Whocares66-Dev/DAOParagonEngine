@@ -14,7 +14,7 @@
 
 pub(crate) mod cutoff;
 pub(crate) mod explore;
-mod near_fade;
+pub(crate) mod near_fade;
 mod orbit;
 pub(crate) mod projection;
 mod pull_in;

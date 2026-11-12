@@ -471,6 +471,7 @@ pub struct PickScene<'w, 's> {
     rooms: Res<'w, crate::world::rooms::RoomVisibility>,
     cutoff: Option<Res<'w, crate::camera::cutoff::Cutoff>>,
     camera: Option<Res<'w, crate::camera::GameCamera>>,
+    near_fade: Option<Res<'w, crate::camera::near_fade::NearFade>>,
     pub(crate) aspect: Res<'w, crate::camera::projection::PixelAspect>,
     figures: Query<'w, 's, &'static crate::creature::figure::HasFigure>,
     shapes: Query<'w, 's, &'static crate::creature::body_shapes::BodyShapes>,
@@ -526,6 +527,11 @@ pub type Creatures<'w, 's> = Query<
 >;
 
 impl PickScene<'_, '_> {
+    /// `CameraRig::IsFadedObject` (0x006C37A0): the camera is fading the creature (no rig, none faded).
+    fn is_faded(&self, creature: Entity) -> bool {
+        self.near_fade.as_ref().is_some_and(|n| n.is_faded(creature))
+    }
+
     /// A creature's body capsules in the world's space (creature/body_shapes.rs `BodyShapes`), none until its figure has them.
     fn body_capsules(&self, creature: Entity) -> Vec<(Vec3, Vec3, f32)> {
         self.figures
@@ -611,12 +617,14 @@ fn creature_bodies<'a>(
     w: &paragon_core::World,
     size: impl Fn(&paragon_core::Object) -> (f32, f32),
     body: impl Fn(Entity) -> Vec<(Vec3, Vec3, f32)>,
+    faded: impl Fn(Entity) -> bool,
     ray: Ray3d,
     except: u32,
     creatures: impl Iterator<Item = (Entity, &'a ScriptObject, &'a GlobalTransform, &'a Visibility)>,
 ) -> Vec<(u32, f32)> {
     creatures
-        .filter(|(_, o, _, v)| o.0 != except && **v != Visibility::Hidden)
+        // The pick passes over an object the camera rig is fading (`IsFadedObject`, 0x0070EAA0, the call at 0x0070EBF4).
+        .filter(|(e, o, _, v)| o.0 != except && **v != Visibility::Hidden && !faded(*e))
         .filter_map(|(entity, o, at, _)| {
             let c = w
                 .get(o.0)
@@ -716,6 +724,7 @@ fn cursor_pick_traced(
             w,
             |c| body_size(install, c),
             |e| scene.body_capsules(e),
+            |e| scene.is_faded(e),
             ray,
             controlled,
             creatures.iter(),
@@ -1219,11 +1228,13 @@ mod tests {
         let (object, place) = (ScriptObject(friend), GlobalTransform::from(Transform::IDENTITY));
         let size = |_: &paragon_core::Object| (0.4, 1.8);
         let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
+        let faded = Entity::from_raw_u32(99).unwrap();
         let pick = |ray: Ray3d, except: u32, visible: Visibility| {
             creature_bodies(
                 &w,
                 size,
                 |_| Vec::new(),
+                |e| e == faded,
                 ray,
                 except,
                 std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
@@ -1235,6 +1246,18 @@ mod tests {
         assert_eq!(pick(ray(0.7), hero, Visibility::Inherited), None);
         assert_eq!(pick(ray(0.0), friend, Visibility::Inherited), None);
         assert_eq!(pick(ray(0.0), hero, Visibility::Hidden), None);
+        // A creature the camera rig is fading is passed over (`IsFadedObject`, 0x0070EBF4).
+        let (inherited, none) = (Visibility::Inherited, |_: Entity| Vec::new());
+        let faded_one = creature_bodies(
+            &w,
+            size,
+            none,
+            |e| e == faded,
+            ray(0.0),
+            hero,
+            std::iter::once((faded, &object, &place, &inherited)),
+        );
+        assert!(faded_one.is_empty());
     }
 
     /// #253: the interface's press is the interface's release too, per button.

@@ -30,8 +30,17 @@ const NEAR_SPEED: f32 = 5.0;
 
 /// The objects the near fade holds: each creature's alpha and target, by its entity.
 #[derive(Resource, Default)]
-pub(super) struct NearFade {
+pub struct NearFade {
     alphas: HashMap<Entity, (f32, f32)>,
+}
+
+impl NearFade {
+    /// `CameraRig::IsFadedObject` (0x006C37A0): whether the rig holds the object in its fade list (`this + 0xA8`, a map from
+    /// object id; an entry leaves it when its alpha is back at 1, as `fade_near` removes it). The cursor's pick passes over
+    /// such an object (`GameModeExplore::PickUnderCursor` 0x0070EAA0, the call at 0x0070EBF4).
+    pub fn is_faded(&self, entity: Entity) -> bool {
+        self.alphas.contains_key(&entity)
+    }
 }
 
 /// Whether a posed body overlaps the camera sphere (0x006C4130 over 0x0082E980), through CPU PhysX (#306).
@@ -156,6 +165,17 @@ pub(super) fn fade_near(
 #[cfg(test)]
 mod geometry_tests {
     use super::*;
+
+    #[test]
+    fn an_object_is_faded_while_the_rig_holds_it() {
+        let mut near = NearFade::default();
+        let creature = Entity::from_raw_u32(7).unwrap();
+        assert!(!near.is_faded(creature));
+        near.alphas.insert(creature, (1.0, NEAR_ALPHA));
+        assert!(near.is_faded(creature));
+        near.alphas.remove(&creature);
+        assert!(!near.is_faded(creature));
+    }
     use crate::creature::body_shapes::BODY_MASK;
 
     fn shape(kind: daolib_sys::ShapeKind) -> daolib_sys::PhysicsShape {

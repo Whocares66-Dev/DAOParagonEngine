@@ -96,6 +96,59 @@ Stand-in: `render/vfx/start.rs`, `playing.rs`, `remote.rs`; an effect is an enti
 | `DuplicateAttachedEffects` 0x0079EF50 / `CollectEffectsOfObject` 0x0079E4C0, both from `GUI::CopyEquipmentToPaperCreature` 0x007B8950: the effects of the equipment whose table row says ShowInPaperDoll (plus row 10 for appearance 0x1C) are started again on the paperdoll figure, their emitters pre-run 2 s and their lights flagged | `core/effects/paperdoll.rs` chooses them, `playing.rs` `presimulate` is the 2 s | same. The ledger note said the copy site was unverified; it is this one |
 | `Place` 0x0079EDC0 from the creature, area, projectile and party-picker callers | `spawn_effect` and its anchors | same (compared in the earlier ports; not re-read) |
 
+## Animation, camera, input
+
+The ledger marks these functions `replaced`; each section is what the ported callers expect of them (addresses are GOG's, read in the stored decompiles), what stands in, and whether it is the same. Only the functions that decide the boundary were read.
+
+### AnimClip (0x00A38BF0, 0x00A38C60, 0x00A38ED0, 0x00A390F0, 0x00A39260, 0x00A39300)
+
+Stood in for by DAOLib's `Gad` (core gad.cpp, DAOLib #287) through daolib-sys, and creature/root_motion.rs.
+
+- Rotation keys (0x00A38BF0): `t = (x - t0) / (t1 - t0)`, the second key negated when the dot is below 0, then slerp. Gad's `Slerp` flips the same way. Same.
+- Vector keys (0x00A38C60): a straight blend of two keys. Same.
+- Length (0x00A38ED0): field 4009 (0xFA9, seconds) turned to whole milliseconds by `_ftol2_sse` (truncation). `gad_length_ms` is `(length * 1000.0) as i32`. Same.
+- Gob translation (0x00A390F0) is the channel named `gob_gobtranslation`, sampled at `timeMs / 1000.0`; root translation/rotation (0x00A39260, 0x00A39300) are `RootMotion::Update`'s inputs, cited in root_motion.rs. Same.
+
+### MovementAnimController (0x00A69AA0 to 0x00A6BF00)
+
+No controller object: movement/walk.rs runs the tree's weights on the Walker.
+
+- `ComputePlayRate` (0x00A6AA70), read by `UpdatePlayRate` (0x00A6B5D0): below the walk speed `speed / walkCover`, above the run speed `speed / runCover`, a line between; a zero span (or a combat tree, whose pairs are equal) gives `speed / cover`; the whole times a scale at +0x44, which only the constructor (0x00A69EC0) sets, to 1.0. `core::movement::move_rate` is the same function (cut-offs of 1e-6 included). Same. One difference of form: `move_rate` floors a cover at 0.01 where the exe divides as it stands; a cover of 0 does not occur in the install's rows.
+- `SetInput` (0x00A6B180) copies vectors and speeds from the movement controller; the Walker keeps them as its own fields. Same.
+
+### AnimBase (0x0069F620 to 0x00A60B50), AnimBaseWield (0x00A66B40)
+
+Stood in for by creature/clipset.rs, tree_set.rs, model_lod.rs and the creature entity's Transform. Placement (`GetPosition`/`SetPosition`/`GetOrientation`/`SetOrientation`) is the Transform, in the game's space under the Z-up root. Clip weights by id use the tween of 0x008150F0 to 0x008151F0 (core clip_set.rs). Same, with `.tbi` blend curves by row open (33461).
+
+### Animation::ModelAnimation (0x00815EE0, 0x00815FB0)
+
+- `FindEventIndex` (0x00815EE0), called only by `PlayNode` (0x00813D70) for a clip started at time `t`, returns the index of the last event strictly before `t` (-1 for none or `t <= 0`): the cursor from which `SweepEvents` (0x00815990) goes on. The ledger's note ("the first event at or after") has it backwards. Bevy's `set_seek_time` sets `last_seek_time` to the start, so the events fired are those after the start, as the exe's. Same (an event exactly at the start fires in the exe and not in Bevy; not checked whether any clip is started exactly on an event).
+- `Load` is core's `ClipOf`. Same.
+
+### EC::Cutscene::Actor (0x007CD160 to 0x007DEAC0)
+
+- `GetPosition` (0x007CDD30) answers zero, and `GetOrientation` (0x007CDEA0) the identity quaternion, when the actor has no scene object, animation base or mapped creature; a mapped creature's is its AnimBase's. `SetOrientation` (0x007CDDE0) also records the facing (`FacingDirection::SetFromRotation`) and the actor's +0xC0 copy. conversation/cutscene.rs works in the stage's local place (`GetStageLocalPosition`/`Orientation` cited there) over the creature's Transform. Same.
+- `SetAnimationWeight` (0x007CE0D0) passes blend -1.0 (0xBF800000): the weight jumps at once. core commands/animation.rs has the same constant (-1.0, 0xAE2E00). Same.
+
+### CameraRig (0x006C2520 to 0x006C4AF0)
+
+- `SetObjectFade`/`GetObjectFade` (0x006C2520, 0x006C2550), used by `FadeNearbyObjects` (0x006C4130): the alpha of an object by id, 1.0 for an object that does not exist. camera/near_fade.rs keeps the alpha per creature and draws it as the corpse's fade; the sphere (0.25 m, mask 2), target (0.05), rate (5 a second), the step capped at 0.15 s and the modes 4, 5, 6 exempt are all cited there. Same.
+- `IsFadedObject` (0x006C37A0), used by `GameModeExplore::PickUnderCursor` (0x0070EAA0, the call at 0x0070EBF4): true while the rig's list (`this + 0xA8`) holds the object, and the pick then passes over it, the ray going on to what is behind. **Different, fixed:** Paragon's pick never asked, so a creature the camera was inside could still be picked. `NearFade::is_faded` now answers it and `creature_bodies` (input/controls.rs) leaves a faded creature out; tests in both files.
+- `SetYaw`/`SetPitch`/`SetZoom`/`SetOrbit`/`SetLookAt`/`StartOrbit` and the orbit getters: one `Camera` in core camera.rs, no rig records (ledger notes). The ported callers read the same fields. Same.
+- `UpdateCutsceneCamera` (0x006C27B0) copies the cut's view (position, orientation, fov) into the rig and returns false; conversation/cutscene.rs places the camera from the same view each frame. Same.
+
+### GameModeController (0x00640060, 0x00640360, 0x00641700)
+
+- `GetGameMode` (0x00640060): the current mode object's number (+0x5C), -1 with none. `Interface::game_mode`, `GameMode::Invalid = -1`; the numbers (explore 0, combat 1, dead 2, gui 3, dialog 4, cutscene 5, flycam 6, fixed 7, pregame 8, loading 9, movie 10) are the exe's, and the near fade's 4, 5, 6 test is on the enum. Same.
+- `HasLoadingRequest` (0x00640360): a queued request with mode 9; `World::area_transition` being some. `ClearRequests` (0x00641700): `mode_requests.clear()`. Same.
+
+### InputModes (0x0088ECA0 to 0x00891010) and Input (0x006EA8F0 to 0x00895EB0)
+
+The groups and bindings are input/modes.rs, bindings.rs, word.rs and tables.rs, ported whole from DAOLib dev/INPUT.md.
+
+- `IntValue`/`FloatValue`/`AxisPair` (0x008924F0, 0x008925B0, 0x00892670): answer 0 when the groups bar the input (`AllowsInput`) or the first binding's key is 0; a device state of kind 3 (none) reads as 0 (0x00897400); `AxisPair` needs both keys and answers (first, second) as ints. `Bindings::axis_pair` is the same rule, its values taken as ints (the mouse motion is `as_ivec2()`, the cursor the physical pixel; the wheel is whole notches, a touchpad's pixel scroll one notch by its sign). Same.
+- The numbered inputs bound with the modifier flag are down whatever modifiers are held (eight registrations, 0x00892850): `Bindings::build`. Same.
+
 ## Not compared
 
 Functions in these groups whose consumers I did not read, so no claim: `Renderer::CreateRenderer` / `CreateOverlayRenderer` (the window and the overlay, Bevy's App), `FrameBufferFilter::GetTextureParameter`/`SetTextureParameter`/`FindSemantic` (called by `BindTargetToFilter` and the ShadowMaps blur filters: #452 and `frame_draw.rs`'s `SEMANTICS`), `SpeedTreeInstance` flag accessors beyond `SetVisible`, `ISceneInstance::SetCamera`/`EnableSpeedTreeWorld`, `TextureManager::ReloadTextures` (the texture-quality option and the resource reload, `SetTextureQuality` 0x00459060).
