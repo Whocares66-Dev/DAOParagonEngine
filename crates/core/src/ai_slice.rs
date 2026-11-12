@@ -674,21 +674,23 @@ mod tests {
 
     /// Fixture: a cursor left past the end of a list that shrank.
     const STALE_CURSOR: usize = 4;
+    /// Fixture: the creature ids of a level's list.
+    const FIXTURE_IDS: [u32; 3] = [10, 11, 12];
 
     #[test]
     fn level_list_next_object_restarts_at_the_first_when_the_cursor_is_past_the_length() {
         let mut s = AiSlice::default();
         s.cursors[1] = STALE_CURSOR;
-        let list = [10, 11, 12];
-        assert_eq!(s.next_object(1, &list, &|_| true), Some(10));
-        assert_eq!(s.next_object(1, &list, &|_| true), Some(11));
+        let list = FIXTURE_IDS;
+        assert_eq!(s.next_object(1, &list, &|_| true), Some(FIXTURE_IDS[0]));
+        assert_eq!(s.next_object(1, &list, &|_| true), Some(FIXTURE_IDS[1]));
     }
 
     #[test]
     fn level_list_next_object_ends_the_pass_for_an_id_without_an_object() {
         let mut s = AiSlice::default();
-        let list = [10, 11];
-        assert_eq!(s.next_object(1, &list, &|id| id != 11), None);
+        let list = [FIXTURE_IDS[0], FIXTURE_IDS[1]];
+        assert_eq!(s.next_object(1, &list, &|id| id != FIXTURE_IDS[1]), None);
         assert_eq!(s.cursors[1], 1, "the cursor has stepped on");
     }
 

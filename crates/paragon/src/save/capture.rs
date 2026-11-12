@@ -2426,8 +2426,9 @@ mod tests {
     /// the area's object-id array (0x00683EAD), which is kept sorted by x.
     #[test]
     fn ccarea_write_to_save_writes_the_minimum_importance_and_the_lists_in_the_areas_order() {
-        /// Fixture: a minimum importance, and x positions that put the later-made creature first.
+        /// Fixture: a minimum importance.
         const FIXTURE_MIN: i32 = 1;
+        /// Fixture: x positions that put the later-made creature first.
         const FIXTURE_XS: [f32; 2] = [5.0, 1.0];
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);

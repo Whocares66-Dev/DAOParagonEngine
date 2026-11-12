@@ -1064,11 +1064,13 @@ fn a_request_made_in_a_cutscene_waits_for_its_end() {
 /// keeps the flags the load has set.
 #[test]
 fn game_mode_loading_state_begin_keeps_the_fields_of_a_load_under_way() {
+    /// Fixture: a load's request kind.
+    const FIXTURE_KIND: i32 = 7;
     let mut world = World::default();
-    world.begin_loading(7);
+    world.begin_loading(FIXTURE_KIND);
     world.interface.loading.interruptible = true;
     world.interface.loading.update_lod = true;
-    world.begin_loading(7);
+    world.begin_loading(FIXTURE_KIND);
     assert!(
         world.interface.loading.active && world.interface.loading.interruptible && world.interface.loading.update_lod
     );

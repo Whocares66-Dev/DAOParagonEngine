@@ -562,12 +562,14 @@ fn set_location_0x00696f90_applies_the_creatures_and_its_items_effects_again_in_
 fn set_location_0x00696f90_joins_the_team_again_at_the_back() {
     /// Fixture: a team id.
     const TEAM: i32 = 7;
+    /// Fixture: the join numbers the two members hold.
+    const FIXTURE_JOINS: [i32; 2] = [1, 2];
     let mut w = World::default();
     let first = creature(&mut w);
     let here = w.get(first).unwrap().area;
     let second = w.add(ObjectType::Creature, "d", "d", here, [0.0; 3]);
     let loner = w.add(ObjectType::Creature, "e", "e", here, [0.0; 3]);
-    for (id, seq) in [(first, 1), (second, 2)] {
+    for (id, seq) in [(first, FIXTURE_JOINS[0]), (second, FIXTURE_JOINS[1])] {
         let o = w.get_mut(id).unwrap();
         o.state.insert("team", TEAM);
         o.state.insert("team_seq", seq);

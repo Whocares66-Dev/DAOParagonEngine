@@ -31,6 +31,10 @@ pub struct PinFile {
     pub terrain: i32,
 }
 
+/// The map's tag field, `MapTag` (24000 = 0x5DC0, the id `MapObject::LoadFromResource` pushes at 0x007C8EB7 for its
+/// `ReadWStringById`, called at 0x007C8EBF).
+const MAP_TAG_FIELD: u32 = 0x5DC0;
+
 /// The game's world maps, read once, in the order the game loads them: `WorldMap::LoadMapResources` (0x00701990) lists
 /// the `.map` files through `ListNames` (0x004C56B0) as `GdaStore::Load` lists its tables, by source (add-ins, then the
 /// core, then the offers) and then by name, each the copy the game takes, and keeps that order (DAOLib dev/FILES.md, the
@@ -46,7 +50,7 @@ pub fn map_files(install: &daolib_sys::Index) -> &'static [MapFile] {
                 let file = Gff4::parse(&bytes).ok()?;
                 let root = file.root()?;
                 // `ReadWStringById` with an empty default (0x007C8EBF): a map with no tag is kept with an empty one.
-                let tag = root.string(24000).unwrap_or_default();
+                let tag = root.string(MAP_TAG_FIELD).unwrap_or_default();
                 Some(MapFile {
                     name: n.clone(),
                     parent: root.string(24012).unwrap_or_default(),
