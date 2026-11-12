@@ -34,7 +34,7 @@
 //!   mode with PopupLayer as its screen (`SetGameMode(3)`, `GameModeGUI::SetScreen(0x1E)`), which pauses the game; the
 //!   box's close ends the mode (`HandleMessage_DialogBoxClosedMessage` 0x0060FB50).
 //!
-//! The text's test (`ShowPopup` 0x00606BD0 at 0x00606BEB, `LocString::EnsureResolved` 0x004D1E90) answers the byte +0x25, which
+//! The text's test (`ShowPopup` 0x00606BD0 at 0x00606BEB, `LocString::EnsureResolved`) answers the byte +0x25, which
 //! `LocString::Resolve` sets when the talk table has the id: an id with no entry fails it, an entry whose text is
 //! empty does not ([`resolves`]). `GameModeCombat::Update` (0x0076E6C0) is the explore update, so combat runs the same call.
 //! The engine sets `Filter` to 1 for every box (0x00606C2B); what the movie makes of it is the movie's. `world.interface.popups` is the script side's queue: the gate is applied here, as it's taken, which
