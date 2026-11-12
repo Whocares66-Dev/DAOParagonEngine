@@ -97,6 +97,42 @@ class Release(unittest.TestCase):
         self.assertEqual(pipeline.queue_load()[FN]["tag"], "b")
 
 
+class Claim(unittest.TestCase):
+    """`chain.py claim <tag> <addr>...`: a porter's own functions taken in the queue, all or none."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.queue = os.path.join(self.tmp.name, "queue.json")
+        p = mock.patch.object(pipeline, "QUEUE", self.queue)
+        p.start()
+        self.addCleanup(p.stop)
+        pipeline.queue_save({OTHER: {"tag": "b", "run": "run-1", "at": 1}})
+
+    def claim(self, tag, *fns):
+        with contextlib.redirect_stdout(io.StringIO()):
+            pipeline.cmd_claim(argparse.Namespace(tag=tag, fn=list(fns)))
+
+    def test_free_functions_are_taken_for_the_tag(self):
+        self.claim("a", "0x500000")
+        self.assertEqual(pipeline.queue_load()[FN]["tag"], "a")
+
+    def test_a_function_another_tag_holds_refuses_the_whole_claim(self):
+        with self.assertRaises(SystemExit):
+            self.claim("a", FN, OTHER)
+        q = pipeline.queue_load()
+        self.assertNotIn(FN, q)
+        self.assertEqual(q[OTHER]["tag"], "b")
+
+    def test_a_tags_own_or_a_needs_reading_function_can_be_claimed(self):
+        pipeline.queue_save({FN: {"tag": None, "run": "run-1", "at": 1, "needs_reading": "why"},
+                             OTHER: {"tag": "a", "run": "run-1", "at": 1}})
+        self.claim("a", FN, OTHER)
+        q = pipeline.queue_load()
+        self.assertEqual((q[FN]["tag"], q[OTHER]["tag"]), ("a", "a"))
+        self.assertNotIn("needs_reading", q[FN])
+
+
 class CodeCitations(unittest.TestCase):
     """A difference is ported by a citation in code, never by one inside a test."""
 

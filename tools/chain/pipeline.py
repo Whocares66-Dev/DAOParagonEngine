@@ -490,7 +490,29 @@ def release_fn(a):
     print("%s: %s handed back, needs reading: %s" % (a.tag, fn, a.reason.strip()))
 
 
+def cmd_claim(a):
+    """Functions a porter found itself (a settler's register rows, not a run's differences) taken for its tag in the queue,
+    under the lock, so a run's `take` doesn't hand them to another porter: all or none, refused if another tag holds any of
+    them (2026-11-11: a settler and a sweep porter both ported 0x0074D0A0). `release <tag>` gives them back as any taking."""
+    import time
+    fns = ["0x%08X" % int(f, 16) for f in a.fn]
+    with Lock():
+        q = queue_load()
+        held = {f: q[f]["tag"] for f in fns if f in q and q[f].get("tag") not in (None, a.tag)}
+        if held:
+            sys.exit("%s: held by other porters, not claimed: %s" % (
+                a.tag, ", ".join("%s (%s)" % (f, t) for f, t in sorted(held.items()))))
+        now = time.time()
+        for f in fns:
+            q[f] = {"tag": a.tag, "run": "claim", "at": q.get(f, {}).get("at", now)}
+        queue_save(q)
+    print("%s: claimed %d functions" % (a.tag, len(fns)))
+
+
 def add_commands(sp):
+    m = sp.add_parser("claim", help="functions a porter found itself taken for its tag (all or none)")
+    m.add_argument("tag")
+    m.add_argument("fn", nargs="+", help="exe addresses")
     t = sp.add_parser("take", help="the next open functions of a run, taken for one porter")
     t.add_argument("run")
     t.add_argument("count", type=int)
@@ -515,4 +537,4 @@ def add_commands(sp):
     f.add_argument("--open", action="store_true", help="also re-compare the open differences' functions: those gone at "
                    "master are confirmed (fixed by a later batch without a citation)")
     return {"open": cmd_open, "calls": cmd_calls, "notes": cmd_notes, "inferences": cmd_inferences, "confirm": cmd_confirm, "take": cmd_take,
-            "release": cmd_release}
+            "release": cmd_release, "claim": cmd_claim}
