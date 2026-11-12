@@ -59,8 +59,9 @@ fn put_at<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {
 }
 
 impl Functions<'_> {
-    /// OBJECT_SELF as an engine constructor's creator (EffectDamage, EffectImpact 0x00662A00, EffectModifyProperty,
-    /// EffectAreaOfEffect): `SetCreatorFromObjectId` (0x0079F410) when the caller is an object, which puts an area of
+    /// OBJECT_SELF as an engine constructor's creator (EffectDamage, whose caller test is at 0x00662999; EffectImpact
+    /// 0x00662A00, at 0x00662B4E; EffectModifyProperty 0x00662BB0, at 0x00662D4C; EffectAreaOfEffect):
+    /// `SetCreatorFromObjectId` (0x0079F410) when the caller is an object, which puts an area of
     /// effect's own creator in its place ([`creator_of`]); else the constructor's default, which the scripts see as
     /// OBJECT_INVALID (effect_access.md).
     fn self_creator(&self, m: &Machine) -> u32 {

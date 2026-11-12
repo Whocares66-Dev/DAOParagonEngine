@@ -15401,3 +15401,4 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00703f71,left,"ForScript_SetLocalPlayer sets the entry flag byte (+0x10) from its last argument: a player-typed variable (type 6) is never saved or read back (GetSaveLabelForType 0x007024A0 and WriteValueField 0x00702BC0 handle only int, float, string, object and resource; the save readers 0x00705E90 and 0x007053D0 skip the rest), and no script command reads the byte, so no player, script or save can meet it."

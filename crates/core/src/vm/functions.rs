@@ -414,7 +414,7 @@ impl Host for Functions<'_> {
             // a call with fewer leaves the ability 0. (The creator is popped for every call.)
             ENGINE_APPLY_EFFECT_ON_OBJECT if args < 6 => Some(Value::Int(0)),
             // SetAbilityResult (handler 0x0065E050): the projectile target is popped only for more than
-            // 2 arguments (`CMP [EBP+0xc],2 / JLE` at 0x0065E09D); a call with fewer leaves it 0 (0x0065E0A1).
+            // 2 arguments (`CMP [EBP+0xc],2` at 0x0065E09D, `JLE` at 0x0065E0A9); a call with fewer leaves it 0 (0x0065E0A1).
             SET_ABILITY_RESULT if args <= 2 => Some(Value::Int(0)),
             // SpawnBodyBag 672: bForce is popped only for more than 1 argument (0x0065E3D6).
             SPAWN_BODY_BAG if args < 2 => Some(Value::Int(0)),
@@ -713,7 +713,7 @@ impl Host for Functions<'_> {
             SET_LOCAL_INT | SET_LOCAL_FLOAT | SET_LOCAL_STRING | SET_LOCAL_OBJECT => {
                 // ForScript_SetLocalInt (0x00703DB0), Float (0x00703DF0), String (0x00703E30), Object (0x00703E70): the
                 // handler asks for no creation (`create` 0), so a name the object's template did not declare under this
-                // type is left alone (DAOLib dev/script_commands/vars.md). That holds where the host says its objects'
+                // type, which makes FindOrCreateVariable answer null (the `JZ` at 0x00703E03 then writes nothing), is left alone (DAOLib dev/script_commands/vars.md). That holds where the host says its objects'
                 // locals are declared first (`Data::locals_declared_first`); until then a set makes the name.
                 let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
                 let object = m.pop_object()?;

@@ -1206,7 +1206,9 @@ impl Functions<'_> {
                     };
                     // ForScript_SetLocalPlayer (0x00703F50, called at 0x006571A9 with create 0): a declared name only, which
                     // `Data::locals_declared_first` makes of every host's objects, as for the other setters. (The entry's flag byte, +0x10, which
-                    // the call's last argument sets, is not kept: nothing in the script commands reads it.)
+                    // the call's last argument sets at 0x00703F71, is not kept: a player-typed variable is neither saved nor
+                    // read back, `GetSaveLabelForType` 0x007024A0 and `WriteValueField` 0x00702BC0 handling the five saved
+                    // types alone; a `left` row in dev/ledger_notes.csv says so.)
                     if command == SET_LOCAL_ITEM_PROPERTY || !declared_first || map.contains_key(&name) {
                         map.insert(name, v);
                     }

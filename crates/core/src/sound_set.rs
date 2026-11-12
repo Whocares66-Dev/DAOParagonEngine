@@ -111,20 +111,21 @@ pub fn choose_line(
         return None;
     }
     let mut p = tables.override_probability;
-    if p == 0.0 {
-        if tables.ignores_probabilities {
-            p = 1.0;
-        } else {
+    // A probability of 0 and the creature's flag (+0x969, tested at 0x006B59B7) make it 1 and skip the test below; any other
+    // probability, a NaN included (0x006B59A6 treats an unordered compare as nonzero), goes through the test at 0x006B5A74
+    // (`FCOMP` / `TEST AH,5` / `JP`), which returns for a value at or below 0, or a NaN, before the roll is drawn.
+    if p == 0.0 && tables.ignores_probabilities {
+        p = 1.0;
+    } else {
+        if p == 0.0 {
             p = tables.type_probability.unwrap_or(0.0);
             if tables.use_modifier > 0 {
                 p *= tables.modifier.unwrap_or(1.0);
             }
-            if p <= 0.0 {
-                return None;
-            }
         }
-    } else if p <= 0.0 {
-        return None;
+        if p.is_nan() || p <= 0.0 {
+            return None;
+        }
     }
     let roll = (randoms.random_below(100) + 1) as f32 / 100.0;
     (roll <= p).then_some(line)
@@ -183,5 +184,21 @@ mod tests {
         for _ in 0..50 {
             assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), Some(100));
         }
+    }
+
+    /// `ForScript_PlaySoundSet` 0x006B5740: a probability that is NaN (0x006B5A74, `TEST AH,5 / JP`) returns before the roll
+    /// is drawn, so the shared generator stays where it was.
+    #[test]
+    fn for_script_play_sound_set_0x006b5740_a_nan_probability_draws_no_roll() {
+        let (mut bags, mut r) = (SoundSetBags::default(), Randoms::default());
+        let before = r;
+        let mut t = tables(1);
+        t.override_probability = f32::NAN;
+        assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), None);
+        assert_eq!(r, before);
+        t.override_probability = 0.0;
+        t.type_probability = Some(f32::NAN);
+        assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), None);
+        assert_eq!(r, before);
     }
 }

@@ -198,6 +198,7 @@ fn sound_set_line(
         count,
         lines: (0..count.max(0)).map(|i| strid(entry * 100 + i)).collect(),
         override_probability: probability,
+        // The creature's byte +0x969, read at 0x006B59B7 when the probability argument is 0.
         ignores_probabilities: paragon_core::ignores_2da_probabilities(world, creature),
         type_probability: install
             .table_number("ss_types.gda", entry, "Probability")
@@ -446,17 +447,37 @@ fn script_requests(
                 force,
             } => {
                 debug!("sound set: object {creature} entry {entry} probability {probability}");
-                let Some((entity, _, at)) = creatures.iter().find(|(_, o, _)| o.0 == creature) else {
-                    continue;
-                };
+                // The object is the backend's own `this`, so the line is drawn whether or not it is in the scene or
+                // within earshot; what follows the draw (0x006B58BB bag draw, 0x006B5A78 roll) is playback alone.
+                let found = creatures.iter().find(|(_, o, _)| o.0 == creature);
                 // ForScript_PlaySoundSet (0x006B5740) returns before any table read or draw when the creature's voice is
                 // playing, unless forced: its argument or entry 18 (COMBAT DEATH, 0x006B578A). A forced line replaces the
                 // slot's voice, as a new one always does.
-                let creature_voice = crate::audio::VoiceSlot::Bark(entity);
-                if !(force || entry == 18) && barking.iter().any(|s| s.0 == creature_voice) {
-                    // 0x006B57A7
-                    continue;
+                if let Some((entity, _, _)) = found {
+                    let creature_voice = crate::audio::VoiceSlot::Bark(entity);
+                    if !(force || entry == 18) && barking.iter().any(|s| s.0 == creature_voice) {
+                        // 0x006B57A7
+                        continue;
+                    }
                 }
+                let female = world.0.get(creature).and_then(|o| o.state.get("gender")).copied() == Some(2);
+                // The draws come before the audibility gates (0x006B58C6 takes the bag's line whatever the listener's
+                // distance), so the shuffle bag and the shared generator advance as the exe's do.
+                let Some((set, strref)) = sound_set_line(
+                    &install.0,
+                    &mixer.bank,
+                    &mut world.0,
+                    &mut bags,
+                    creature,
+                    entry,
+                    probability,
+                ) else {
+                    debug!("sound set: object {creature} entry {entry}: no line");
+                    continue;
+                };
+                let Some((entity, _, at)) = found else {
+                    continue;
+                };
                 // A bark is heard within the 35 m its text shows in (dialogue.rs), and no more than
                 // `sound_settings` row 1's 5 ambient voices play at once (AUDIO.md Q10).
                 // The party picker's clone is where the camera is (its stage is a place apart from the creature's).
@@ -472,19 +493,6 @@ fn script_requests(
                 if mixer.ambient_vo_full(live) {
                     continue;
                 }
-                let female = world.0.get(creature).and_then(|o| o.state.get("gender")).copied() == Some(2);
-                let Some((set, strref)) = sound_set_line(
-                    &install.0,
-                    &mixer.bank,
-                    &mut world.0,
-                    &mut bags,
-                    creature,
-                    entry,
-                    probability,
-                ) else {
-                    debug!("sound set: object {creature} entry {entry}: no line");
-                    continue;
-                };
                 if let Some(clip) = voices.voice(&set, strref, female) {
                     info!("sound set: {creature} entry {entry}: {}", clip.name);
                     speak.write(Speak {

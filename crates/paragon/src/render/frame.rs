@@ -762,13 +762,16 @@ impl FrameEffects {
         if let Some(instance) = self.find_area(effect)
             && instance.float_at(resource).is_some()
         {
-            instance.set_value(resource, value); // CALL 0x0045ED90 at 0x0065196A
+            // The value is loaded (FLD at 0x00651960, whose operand is 0x00651962) and SetValue called (CALL 0x0045ED90 at
+            // 0x0065196A) only for a resource found whose type is 3 (0x0065195A, 0x0065195E).
+            instance.set_value(resource, value);
         }
     }
 
     /// `FB_SetEffectEnabled`: the effect found is given `FrameBufferEffect::SetEnabled` 0x0045FA10.
     pub fn script_set_enabled(&mut self, effect: &str, enabled: bool) {
         let (on, detail) = (self.on, self.detail);
+        // An effect not found (Find returned 0, tested at 0x00651A45) is ignored.
         if let Some(instance) = self.find_area(effect) {
             Self::set_enabled(on, detail, instance, enabled); // CALL 0x0045FA10 at 0x00651A52
         }
