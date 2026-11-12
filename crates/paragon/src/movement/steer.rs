@@ -661,6 +661,8 @@ mod tests {
 
     /// Fixture: the heading of a straight-ahead direction under a camera yaw of -90, wrapped into 0 to 360.
     const WRAPPED_HEADING: f32 = 270.0;
+    /// Fixture: how close a float heading must come.
+    const HEADING_TOLERANCE: f32 = 1e-3;
 
     /// `ApplySteering` (0x007636A0, the CALL at 0x0076373B): the camera's yaw and the heading are both kept from 0 to 360 degrees.
     #[test]
@@ -669,7 +671,11 @@ mod tests {
         kept.keep_direction(Vec2::Y, 1.0);
         let steer = kept.apply_steering(Some(-90.0), false).unwrap();
         assert_eq!(kept.yaw, 270.0);
-        assert!((steer.heading - WRAPPED_HEADING).abs() < 1e-3, "{}", steer.heading);
+        assert!(
+            (steer.heading - WRAPPED_HEADING).abs() < HEADING_TOLERANCE,
+            "{}",
+            steer.heading
+        );
         assert_eq!(steer.facing, steer.heading);
     }
 

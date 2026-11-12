@@ -4510,7 +4510,7 @@ fn screen_message(
             info!("gui: gift {item} to {follower}");
             // The gift screen's GiftItemMessage handler (0x00718210, run by the message, no CALL of it); its DeliverNow CALL is 0x007182A6.
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                paragon_core::gift_item(f, follower as u32, item as u32)
+                paragon_core::gift_item(f, follower as u32, item as u32) // the handler's work, 0x007182A6
             });
         }
         // An alert faded out or clicked (notifications.gfx's `Alert.Hide`).

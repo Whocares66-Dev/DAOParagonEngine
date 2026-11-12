@@ -1098,7 +1098,7 @@ fn gift(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 .map_or(0, |o| o.state.get("approval").copied().unwrap_or(0));
             // GiftItemMessage's handler (0x00718210), as the screen's message runs it; its DeliverNow CALL is 0x007182A6.
             crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                paragon_core::gift_item(f, follower, item)
+                paragon_core::gift_item(f, follower, item) // the handler's work, 0x007182A6
             });
             Ok(json!({ "follower": follower, "item": item, "approval_before": before }))
         })
