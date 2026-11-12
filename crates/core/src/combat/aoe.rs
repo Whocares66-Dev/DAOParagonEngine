@@ -336,6 +336,23 @@ fn regions_among(world: &World, creature: u32, candidates: &[u32]) -> Vec<u32> {
     set
 }
 
+/// The areas of effect a creature holds (its list +0xB9C, which `ReattachAreasOfEffect` 0x006B3070 carries with it): those whose
+/// owner it is, in id order (the attach order is not kept, and shows only in which of two scans of one centre runs first).
+pub(crate) fn owned_areas_of_effect(world: &World, creature: u32) -> Vec<u32> {
+    let mut owned: Vec<u32> = world
+        .ids()
+        .into_iter()
+        .filter(|&id| {
+            world
+                .get(id)
+                .and_then(|o| o.aoe.as_ref())
+                .is_some_and(|a| a.owner == creature)
+        })
+        .collect();
+    owned.sort_unstable();
+    owned
+}
+
 /// A creature's regions set to `set` (0x006AE100, from 0x006B2F70 and 0x006B3070): each id of its +0xBA8 not in the
 /// set sent EXIT, then each of the set not in it sent ENTER (an area of effect's withheld in a conversation:
 /// [`enter_withheld`]), both queued. One no longer there is dropped silently (GetObjectById answers none). +0xBA8 becomes
@@ -849,6 +866,21 @@ impl Functions<'_> {
         scan_area_of_effect(self.world, aoe, None, None);
     }
 
+    /// The areas-of-effect steps of `CCCreature::RemoveFromArea` (slot 0xFC, 0x006B6E60): `ReattachAreasOfEffect` (0x006B3070) with a
+    /// zero vector and the area id -1 (CALL 0x006B6ED2), which finds no area (`GetAreaById` none), so carries nothing and only
+    /// diffs the creature's regions against an empty set when it held any (0x006B31AB; [`enter_regions`]: EXIT to each), then slot
+    /// 0xFC of each area of effect it holds (+0xB9C; the loop at 0x006B6EE0, slot 0xFC of `CCAreaOfEffectObject`'s vftable
+    /// 0x00B23854 being [`remove_from_area`], 0x007E5670: EXIT now to those listed and inside), in id order as
+    /// [`Self::carry_attached`] takes them.
+    pub(crate) fn leave_areas_of_effect(&mut self, creature: u32) {
+        if self.world.get(creature).is_some_and(|c| !c.creature.regions.is_empty()) {
+            enter_regions(self.world, creature, Vec::new());
+        }
+        for aoe in owned_areas_of_effect(self.world, creature) {
+            remove_from_area(self, aoe);
+        }
+    }
+
     /// What a creature's location set does to the areas of effect attached to it (read): the loop at the end of the
     /// creature's add to its area (`CCCreature` slot 62, 0x006B6BC0 at 0x006B6C9C: slot 62 of each area of effect it
     /// holds, [`Self::join_area`]) and `0x006B3070`, run after it and by the jump commands, which re-attaches each
@@ -875,21 +907,11 @@ impl Functions<'_> {
         let carries = self.world.get(area).is_some() && !self.world.creature_dead(creature);
         let carries = carries && self.world.get(creature).is_some_and(|c| c.active);
         let had = self.world.get(creature).is_some_and(|c| !c.creature.regions.is_empty());
-        let mut attached: Vec<u32> = if carries && !enter_withheld(self.world, creature) {
-            self.world
-                .ids()
-                .into_iter()
-                .filter(|&id| {
-                    self.world
-                        .get(id)
-                        .and_then(|o| o.aoe.as_ref())
-                        .is_some_and(|a| a.owner == creature)
-                })
-                .collect()
+        let attached = if carries && !enter_withheld(self.world, creature) {
+            owned_areas_of_effect(self.world, creature)
         } else {
             Vec::new()
         };
-        attached.sort_unstable();
         for aoe in attached {
             self.join_area(aoe, area, at);
             // `ReattachToOwner` goes on only where the area of effect's area (slot 0xA0) is the area argument (`JNZ` 0x007E5DB0).

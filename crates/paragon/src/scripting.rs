@@ -34,7 +34,7 @@ use ambient::hero_at_camera;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use chargen::new_game;
-use commands::{carry_out, carry_out_frame, show_active, stance, test_move};
+use commands::{carry_out, carry_out_frame, clear_paths, show_active, stance, test_move};
 use death::{controller_off, death_hooks, die, fade_corpses};
 use install_data::InstallData;
 use paragon_core::World;
@@ -506,7 +506,7 @@ impl Plugin for ScriptPlugin {
             )
             // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and the physics let go.
             .add_systems(Update, (apply_mode_trees.before(play_rows), death_hooks.after(die)))
-            .add_systems(Update, controller_off.after(die))
+            .add_systems(Update, (controller_off, clear_paths).after(die))
             // The combat trees switch where the combat state changes (`SetCombatState`'s enter calls `SetCombatTrees` 0x006A7F30
             // at once, 0x006ABA40), before this frame's commands begin: a move that begins in the frame the state turns would
             // otherwise start under the exploring trees, with a start clip that sets the speed at once (a hurlock's approach, #375).

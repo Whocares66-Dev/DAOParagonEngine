@@ -134,6 +134,11 @@ pub struct Casting {
     /// The walk into range, the same as an attack's (approach.rs); its timeout is the command's float 5 ([`approach_timeout`]).
     approach: Approach,
     phase: CastPhase,
+    /// When the clip's "Projectile Load" (event 9) makes the projectile, for a use that flies one: `CCCreature::OnAnimEventProjectileLoad`
+    /// (0x006B6F60, CALL 0x0069EBF0 at 0x006B729A) hands the caster's cast record to it and resets the caster's, at the load, not the launch.
+    load: Option<f32>,
+    /// The resistance of the record the load handed on, which the impact the launch makes carries.
+    loaded: Option<i32>,
     /// The creature's seconds out of the scene (`paragon_core::scene_away`) the phase's animation times have been put back for.
     away: f64,
 }
@@ -147,6 +152,7 @@ impl Casting {
         self.away = away;
         if lost > 0.0 {
             self.phase = self.phase.postponed(lost);
+            self.load = self.load.map(|t| t + lost);
         }
     }
 
@@ -581,6 +587,8 @@ impl Abilities<'_> {
             aim_fire: false,
             approach: Approach::new(now, approach_timeout(command)),
             phase: CastPhase::Approach,
+            load: None,
+            loaded: None,
             away: paragon_core::scene_away(&self.world.0, object),
         })
     }
@@ -719,6 +727,15 @@ impl Abilities<'_> {
         // which does not run while the creature is out of the scene; a CastAnim 0 use's impact is not one (sub-action 8 queues
         // it itself, 0x007A7440) and is scheduled in the step that raises it.
         state.wait_for_scene(paragon_core::scene_away(&self.world.0, object));
+        // The clip's "Projectile Load" (0x006B6F60) before the launch: the cast record handed to the projectile, the caster's reset.
+        if state.load.is_some_and(|at| now >= at) {
+            state.load = None;
+            state.loaded = Some(paragon_core::launch_record(&mut self.world.0, object).resistance);
+            // The look-at's loaded set from 0x006B72DD, until the launch clears it (`RaiseProjectileLaunched` 0x006AFA40).
+            if let Some(o) = self.world.0.get_mut(object) {
+                o.creature.loaded.load_look_at();
+            }
+        }
         match state.phase {
             CastPhase::Approach => self.approach(object, state, body),
             // Its sub-actions done, still current: it waits for its next step's head (0x0073D320) to end it.
@@ -1259,6 +1276,8 @@ impl Abilities<'_> {
         let events = own
             .as_ref()
             .map_or_else(|| body.cast_events(state.row.cast_anim), |own| own.events);
+        // The projectile of a use that flies one is made at the clip's event 9 (`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60).
+        state.load = state.flight.and(events[1]).map(|load| now + load);
         // A clip of the creature's own trees with no projectile raises each of its event 7s (#304: Assault's four).
         let impacts = cast_impacts(
             own.as_ref().map(|own| own.impacts.as_slice()),
@@ -1461,6 +1480,16 @@ impl Abilities<'_> {
             body.clip(AIM_LOOP).is_some(),
             fire_launch,
         );
+        // The shot's projectile is made at Aim's ProjectileLoad (event 9), else at Fire's (`swing::plan_shot`'s arrow, 0x006B6F60).
+        let load_of = |row: i32| {
+            body.performer
+                .as_ref()
+                .and_then(|p| p.cast_events.get(&row))
+                .and_then(|e| e[1])
+        };
+        state.load = load_of(AIM)
+            .map(|at| now + at)
+            .or_else(|| load_of(FIRE).zip(plan.fire_at).map(|(at, fire)| fire + at));
         body.play(aim, false);
         self.say(format!(
             "{now:.2} s: object {object} aims ability {}: aim {aim_length:.2} s, wait {wait:.2} s, fire {:.2} s",
@@ -1493,8 +1522,11 @@ impl Abilities<'_> {
                 }
                 paragon_core::projectile_launched(f, object, ability, target, point) // slot 55's call, 0x00694F3A
             });
-            // The launch hands the caster's cast record on to the projectile and resets the caster's (0x006B6F60).
-            let result = paragon_core::launch_record(&mut self.world.0, object).resistance;
+            // The record was handed on at the load (0x006B6F60, `Casting::load`); a clip with no load event hands it on here.
+            let result = match state.loaded {
+                Some(result) => result,
+                None => paragon_core::launch_record(&mut self.world.0, object).resistance,
+            };
             let from = body.at.translation;
             let distance = from.truncate().distance(to.truncate());
             let seconds = flight.seconds_to(distance);
@@ -1941,6 +1973,8 @@ mod cast_end_tests {
             turn_begun: false,
             aim_fire: false,
             approach: Approach::default(),
+            load: None,
+            loaded: None,
             away: 0.0,
             // CastAnim 0: no clip, so the impact and the end of the sub-actions come at once (0x007A7440).
             phase: CastPhase::Cast {
@@ -2018,6 +2052,22 @@ mod cast_end_tests {
             .collect();
         assert_eq!(completes.len(), 1);
         assert_eq!(completes[0].1[..2], [USE_ABILITY, CLEARED]);
+    }
+
+    /// `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60 at 0x006B729A): the projectile's making, the clip's event 9, hands the
+    /// caster's cast record on (its resistance is what the impact the launch makes carries), before the launch's own step.
+    #[test]
+    fn a_projectile_load_hands_the_cast_record_on() {
+        /// Fixture: the resistance the cast record holds when the load runs.
+        const RESISTANCE: i32 = 3;
+        let Some(install) = install() else { return };
+        let mut world = ScriptWorld(World::default());
+        let (caster, _, mut state) = casting(&mut world.0);
+        world.0.get_mut(caster).unwrap().creature.cast.resistance = RESISTANCE;
+        state.load = Some(0.0);
+        let state = frame(&mut world, &install, caster, state).expect("the use waits for its next step");
+        assert_eq!((state.load, state.loaded), (None, Some(RESISTANCE)));
+        assert!(world.0.get(caster).unwrap().creature.loaded.look_loaded, "the look-at's loaded set");
     }
 
     /// Sub-action 8 fails a `Range` 0 use with -1, before CAST_START, where its creature target is out of striking reach

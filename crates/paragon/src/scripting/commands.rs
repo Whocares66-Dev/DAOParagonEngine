@@ -28,6 +28,24 @@ fn is_animation_active(playing: Option<i32>, drawing: Option<(f32, i32, usize)>,
     playing == Some(row) || drawing.is_some_and(|(began, r, _)| r == row && now > began)
 }
 
+/// The movement paths the script world cleared (`World::path_clears`: `MovementPath::Clear` 0x00A62F30, which `CCCreature::RemoveFromArea`
+/// 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the walker's path and search dropped where it stands, no stop asked
+/// (`Walker::stop_movement(false)`). A creature with no walker here (not drawn) has no path to clear.
+pub(super) fn clear_paths(
+    mut world: ResMut<ScriptWorld>,
+    mut creatures: Query<(&ScriptObject, &mut crate::world::level::Walker)>,
+) {
+    if world.0.path_clears.is_empty() {
+        return;
+    }
+    let asked = std::mem::take(&mut world.0.path_clears);
+    for (object, mut walker) in &mut creatures {
+        if asked.contains(&object.0) {
+            walker.stop_movement(false);
+        }
+    }
+}
+
 /// A creature in combat (its combat state set) stands and moves as its combat trees have it: their
 /// pause its idle, their run its move at the appearance's Game_CbtSpeed (the engine's combat
 /// movement, apr_base); out of combat its exploring pause and walk again. An idle creature takes up

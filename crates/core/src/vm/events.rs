@@ -345,16 +345,8 @@ pub fn controlled_exits_area(
 fn party_leaves_area(world: &mut World) -> bool {
     let mut cleared = false;
     for o in crate::party::members(world) {
-        // RemoveFromArea (0x006B6E60) first ends the creature's barks, its voice's fade cut (`Clear(id, 0, 1)`).
-        world.bark_clears.push(crate::conversation::BarkClear::of(o, true));
-        let in_area = world.get(o).is_some_and(|c| {
-            world
-                .get(c.area)
-                .is_some_and(|a| a.kind == crate::world::ObjectType::Area)
-        });
-        if in_area {
-            cleared |= world.clear_all_commands_hard(o);
-        }
+        // `CCCreature::RemoveFromArea` (0x006B6E60) up to the items' effects: the barks, the path, the commands, the areas of effect.
+        cleared |= crate::vm::functions::Functions::new(world).creature_removed_from_area(o);
         // Then the equipped items' effects taken off, whether or not it was in an area (`SetEquippedItemsEffectsActive(false)`, the
         // CALL at 0x006B6F44, after the physics controller's destruction), the host to run ([`crate::effects::apply_requested_effects`]).
         crate::effects::request_equipped_items_effects_active(world, o, false);

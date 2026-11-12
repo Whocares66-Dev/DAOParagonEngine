@@ -391,6 +391,29 @@ mod aoe {
         assert_eq!(w.get(aoe).unwrap().position, [10.0, 0.0, 0.0]);
     }
 
+    /// `CCCreature::RemoveFromArea` 0x006B6E60 (slot 0xFC, reached by a script's SetLocation to another area through
+    /// `CCObject::SetLocation` 0x00696FB4): the creature's barks end (CALL 0x006B6E81), its movement path is cleared (CALL
+    /// 0x006B6E93), and slot 0xFC of each area of effect it holds (CALL EAX at 0x006B6F32, `CCAreaOfEffectObject::RemoveFromArea`
+    /// 0x007E5670) sends EXIT to the creatures listed in it and inside. A creature of no party goes through all of it.
+    #[test]
+    fn remove_from_area_0x006b6e60_ends_barks_clears_the_path_and_removes_its_areas_of_effect() {
+        use paragon_core::conversation::BarkClear;
+        let (mut w, owner, aoe) = owner_with_area_of_effect();
+        let area = w.get(aoe).unwrap().area;
+        let inside = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        set_health(&mut w, inside, 10.0);
+        paragon_core::enter_regions(&mut w, inside, vec![aoe]);
+        assert!(w.get(inside).unwrap().creature.regions.contains(&aoe));
+        let elsewhere = w.add(ObjectType::Area, "", "", paragon_core::OBJECT_INVALID, [0.0; 3]);
+        Functions::new(&mut w).set_location(owner, elsewhere, [0.0; 3], None);
+        assert!(w.bark_clears.contains(&BarkClear::of(owner, true)));
+        assert_eq!(w.path_clears, [owner]);
+        assert!(
+            !w.get(inside).unwrap().creature.regions.contains(&aoe),
+            "the creature inside the area of effect is taken off its list, with EXIT"
+        );
+    }
+
     /// 0x007E5E90 `CCAreaOfEffectObject::GetCreaturesInside` walks the area's +0x680 list by index: the creatures in the
     /// order they joined the area (0x00682420 pushes), not in id order; one that left and came back is last.
     #[test]

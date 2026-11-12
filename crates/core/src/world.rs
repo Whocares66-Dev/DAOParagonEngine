@@ -1091,6 +1091,10 @@ pub struct World {
     /// shares) that did not end in success, and every turn's end (`Commands::TurnEnd` 0x00746E10: the desired facing zeroed,
     /// state 0). The host drops the walk with no stop clip, as the exe's state 0 does, where other ends ask the shared end's stop.
     pub walk_drops: Vec<u32>,
+    /// The creatures whose movement path was cleared since the host last looked (`MovementPath::Clear` 0x00A62F30, which
+    /// `CCCreature::RemoveFromArea` 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the host drops the walker's path
+    /// and its search, as the exe's zeroed record is, the controller's state left to the path's end.
+    pub path_clears: Vec<u32>,
     /// The ends whose COMMAND_COMPLETE the exe runs at once, inside the end, before the creature's records are reset
     /// (`World::end_command`): each waits here for the event's delivery (`World::finish_end`).
     pub(crate) held_ends: Vec<(u32, crate::commands::CommandData)>,
@@ -1251,6 +1255,7 @@ impl Default for World {
             deactivated_at_end: HashMap::new(),
             commands_ended: Vec::new(),
             walk_drops: Vec::new(),
+            path_clears: Vec::new(),
             held_ends: Vec::new(),
             twitch_resets: Vec::new(),
             look_at_asked: Vec::new(),
@@ -2914,13 +2919,14 @@ impl World {
     /// Removes an object, and says so in `destroyed`. An item leaves whoever holds it (items.rs);
     /// the items an object holds go with it.
     pub fn destroy(&mut self, id: u32) -> Option<Object> {
-        // A creature destroyed leaves what it stood in, with EXIT to each (0x006AE100 with an empty set, aoe.rs).
-        if self
-            .objects
-            .get(&id)
-            .is_some_and(|o| o.kind == ObjectType::Creature && !o.creature.regions.is_empty())
-        {
-            crate::combat::aoe::enter_regions(self, id, Vec::new());
+        // A creature destroyed in an area is taken out of it first (`~CCCreature` 0x006BAFE0 calls `RemoveFromArea` 0x006B6E60 where
+        // `CCObject::GetArea` 0x00695CD0 finds one, CALL 0x006BB143): its regions left with EXIT to each (0x006AE100 with an empty
+        // set, aoe.rs), its areas of effect removed from the area, its commands cleared.
+        let in_area = self.objects.get(&id).is_some_and(|o| {
+            o.kind == ObjectType::Creature && self.objects.get(&o.area).is_some_and(|a| a.kind == ObjectType::Area)
+        });
+        if in_area {
+            crate::vm::functions::Functions::new(self).creature_removed_from_area(id);
         }
         // An object's destructor ends all its effects with the script events off (the effects holder's 0x007A16F0, called
         // from the object destructors at 0x0069A297 and 0x0068AADF: each valid effect through EndEffect 0x007A0A90): no
@@ -2940,7 +2946,10 @@ impl World {
         let o = self.objects.remove(&id)?;
         self.destroyed.push(id);
         // ~CCObject (0x0069A140) ends every bark the object owns or takes part in, its voice's fade cut (`Clear(id, 0, 1)`).
-        self.bark_clears.push(crate::conversation::BarkClear::of(id, true));
+        let clear = crate::conversation::BarkClear::of(id, true);
+        if !self.bark_clears.contains(&clear) {
+            self.bark_clears.push(clear);
+        }
         // Its floaties go with it (`RemoveFloatiesOfOwner` 0x0063DD70, the floaty layer's `markers` for an object gone), and its
         // visual effects are stopped gracefully (`RemoveEffectsOfObject(id, true)` 0x0079EC20).
         self.vfx_removals.push(id);
