@@ -52,7 +52,7 @@ fn tag_units(tag: &str) -> Vec<u16> {
 fn units_equal_no_case(a: &[u16], b: &[u16]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b).all(|(&x, &y)| {
-            let fold = |u: u16| if (b'A' as u16..=b'Z' as u16).contains(&u) { u + 32 } else { u };
+            let fold = |u: u16| u8::try_from(u).map_or(u, |b| u16::from(b.to_ascii_lowercase()));
             fold(x) == fold(y)
         })
 }
@@ -204,13 +204,19 @@ mod tests {
     /// `GetObjectIdByTag` 0x005FF580 over the tag index `SetNamedSlot` 0x00602650 builds: of equal tags the newest is found
     /// (0x005FF5DC), a tag sorting before the key by case is missed (the walk starts at the case-sensitive lower bound), and
     /// a tag is cut to 0x40 units (0x005FF5BF).
+    /// Fixture: the ids the test's waypoints carry.
+    const FIRST: i32 = 1;
+    const SECOND: i32 = 2;
+    /// Fixture: tag units past the index's cut.
+    const PAST_CUT: usize = 10;
+
     #[test]
     fn get_object_id_by_tag_walks_from_the_case_sensitive_lower_bound() {
-        assert_eq!(find_waypoint([("wp", 1), ("wp", 2)], "WP"), Some(2));
+        assert_eq!(find_waypoint([("wp", FIRST), ("wp", SECOND)], "WP"), Some(SECOND));
         // 'AB' sorts before 'ab', so the lower bound of 'ab' is past it.
-        assert_eq!(find_waypoint([("AB", 1)], "ab"), None);
-        assert_eq!(find_waypoint([("ab", 1)], "AB"), Some(1));
-        let long = "x".repeat(TAG_INDEX_UNITS + 10);
+        assert_eq!(find_waypoint([("AB", FIRST)], "ab"), None);
+        assert_eq!(find_waypoint([("ab", FIRST)], "AB"), Some(FIRST));
+        let long = "x".repeat(TAG_INDEX_UNITS + PAST_CUT);
         assert_eq!(find_waypoint([(&long[..TAG_INDEX_UNITS], 1)], &long), Some(1));
     }
 

@@ -275,12 +275,31 @@ mod tests {
 
     /// `Graphics::SetFogOverride` 0x005389B0: a record sets the override flag (0x005389BE) and the atmosphere shows it over the
     /// area's own fog; none clears the flag and the area's fog shows again.
+    /// Fixture: the area's fog intensity and cap.
+    const AREA_INTENSITY: f32 = 0.5;
+    const AREA_CAP: f32 = 0.25;
+    /// Fixture: the override record's intensity, cap and zenith.
+    const RECORD_INTENSITY: f32 = 2.0;
+    const RECORD_CAP: f32 = 0.75;
+    const RECORD_ZENITH: f32 = 30.0;
+
     #[test]
     fn set_fog_override_puts_its_record_over_the_areas_fog() {
-        let area = Some((Vec3::X, 0.5, 0.25));
-        let look = AreaLook { fog: area, ..Default::default() };
-        let record = FogRecord { colour: Vec3::Y, intensity: 2.0, cap: 0.75, zenith: 30.0 };
-        assert_eq!(look.fog_now(&FogOverride(Some(record))), Some((Vec3::Y, 2.0, 0.75)));
+        let area = Some((Vec3::X, AREA_INTENSITY, AREA_CAP));
+        let look = AreaLook {
+            fog: area,
+            ..Default::default()
+        };
+        let record = FogRecord {
+            colour: Vec3::Y,
+            intensity: RECORD_INTENSITY,
+            cap: RECORD_CAP,
+            zenith: RECORD_ZENITH,
+        };
+        assert_eq!(
+            look.fog_now(&FogOverride(Some(record))),
+            Some((Vec3::Y, RECORD_INTENSITY, RECORD_CAP))
+        );
         assert_eq!(look.fog_now(&FogOverride(None)), area);
     }
 }
