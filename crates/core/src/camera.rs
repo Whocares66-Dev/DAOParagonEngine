@@ -791,12 +791,17 @@ impl Camera {
         // A running ease of a switch of control, and its height ramp, go on: `ResetBehind` (0x00770FF0) and `SetTarget`'s
         // `OnTargetChanged` (0x007709B0, no earlier creature: no `BeginFocusEase`) write neither +0x188 nor +0x1AC (only
         // `BeginFocusEase` 0x007707D0 clears them, for a far target).
-        // The pull-in cleared (0x006C2350).
-        self.pull = 0.0;
-        self.release = 0.0;
+        self.clear_pull_in();
         self.placed = None;
         // The explore reset passes a step of 65505 s to the party's height (0x00770FF0, 0x00B07ECC): it snaps.
         self.party_z = None;
+    }
+
+    /// `CameraRig::ClearPullIn` (0x006C2350): the pull (+0x34) and its release speed (+0x38) to 0. `SetCollisionMode` (0x006C2890) with
+    /// its clear flag does it, as the loading mode's enter asks (0x006C596D).
+    pub fn clear_pull_in(&mut self) {
+        self.pull = 0.0;
+        self.release = 0.0;
     }
 
     /// The party's height (0x00770030, each frame): toward the highest member's less the margin, never under the mean.
@@ -1354,6 +1359,23 @@ impl CameraShake {
 
 #[cfg(test)]
 mod tests {
+    /// Fixture: a pull-in in progress.
+    const FIXTURE_PULL: f32 = 0.4;
+    /// Fixture: a release speed in progress.
+    const FIXTURE_RELEASE: f32 = 3.0;
+
+    /// `CameraRig::ClearPullIn` (0x006C2350) zeroes the pull and its release speed.
+    #[test]
+    fn clear_pull_in_zeroes_the_pull_and_the_release() {
+        let mut c = Camera {
+            pull: FIXTURE_PULL,
+            release: FIXTURE_RELEASE,
+            ..Camera::default()
+        };
+        c.clear_pull_in();
+        assert_eq!((c.pull, c.release), (0.0, 0.0));
+    }
+
     /// Fixture: a party member's PerSpace.
     const MEMBER_SPACE: f32 = 0.35;
     /// Fixture: a focus 60 m off the screen.

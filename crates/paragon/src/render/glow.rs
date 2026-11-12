@@ -91,12 +91,18 @@ fn highlight_key(
     mut messages: MessageReader<crate::input::KeyMessage>,
     mut glow: ResMut<ObjectGlow>,
     world: Res<ScriptWorld>,
+    inputs: Res<crate::input::Inputs>,
     mut mode: Local<GameMode>,
 ) {
     let now = world.0.interface.game_mode;
     let left = std::mem::replace(&mut *mode, now);
     if left != now && left.is_explore_or_combat() {
         glow.leave_explore();
+    }
+    // `GameModeExplore::Enter` (0x0070E820): `Input::IsDown` (0x0070E9E1) of input 0x2C, `ObjectGlowEnabled`, runs the
+    // `EnableObjectGlowMessage` handler (0x0070D6A0) when the key is already held on entering.
+    if left != now && now.is_explore_or_combat() && inputs.is_down(crate::input::NumberedInput::ObjectGlowEnabled) {
+        glow.key = true;
     }
     for m in messages.read() {
         if let crate::input::KeyMessage::ObjectGlow(on) = *m {

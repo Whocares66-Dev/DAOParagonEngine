@@ -142,6 +142,8 @@ pub enum CameraTarget {
     Switched { from: Vec3 },
     /// `SnapToTarget`: the focus at the controlled creature at once, the pan zeroed (0x0076EC00).
     Snap,
+    /// `CameraRig::SetCollisionMode(0, true)` (0x006C2890) from the loading mode's enter (0x006C596D): the pull-in cleared.
+    ClearPullIn,
 }
 
 /// The view was reset behind a creature this frame: the roof fade is set at once (0x00770FF0).

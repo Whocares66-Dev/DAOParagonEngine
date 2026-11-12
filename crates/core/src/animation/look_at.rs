@@ -8,11 +8,14 @@
 //! pitch up positive.
 
 use super::quat::{Quat, Vec3, normalize_or_zero};
-use crate::angle::{elevation, normalized, to_angle};
+use crate::angle::{RADIANS_PER_DEGREE, elevation, normalized, to_angle};
 use crate::cutscene::Realign;
 use crate::random::Randoms;
 use crate::world::game::Data;
 use std::f32::consts::{PI, TAU};
+
+/// The double 0.5 the slow and fast angles are halved with (0x00AE70F8, `PartConfig::Load` 0x007F5DF5).
+const HALF: f64 = 0.5;
 
 /// m2da_base's table 229 (`look_at.gda`, the parts' settings) and 105 (`globals.gda`).
 const TABLE_LOOK_AT: i32 = 229;
@@ -72,11 +75,16 @@ impl PartConfig {
     /// and fast angles to cos(a / 2); then the most allowed is held to the least of itself (not under 0), the range's end and the
     /// range's start negated (0x007F5E43 to 0x007F5F9F), for yaw and for pitch.
     pub fn from_row(r: RawRow) -> Self {
-        let rad = |d: f32| (f64::from(d) * 0.017453279) as f32;
-        let cos_half = |d: f32| (f64::from(d) * 0.017453279 * 0.5).cos() as f32;
+        let rad = |d: f32| (f64::from(d) * RADIANS_PER_DEGREE) as f32;
+        // The degree multiply (0x007F5DED, the double at 0x00AF14C0) is stored as a float, the 0.5 multiply (the double at
+        // 0x00AE70F8) is stored as a float again (0x007F5DFB), and only then is _CIcos (0x007F5E03) taken.
+        let cos_half = |d: f32| (f64::from(rad(d)) * HALF) as f32;
+        let cos_half = |d: f32| f64::from(cos_half(d)).cos() as f32;
         let (min_yaw, max_yaw, min_pitch, max_pitch) =
             (rad(r.min_yaw), rad(r.max_yaw), rad(r.min_pitch), rad(r.max_pitch));
-        let held = |allowed: f32, max: f32, min: f32| max.min(allowed.max(0.0)).min(-min);
+        // The range's end is held to not under 0 again after the min with it (0x007F5E92 to 0x007F5E99), before the min with the
+        // range's start negated.
+        let held = |allowed: f32, max: f32, min: f32| max.min(allowed.max(0.0)).max(0.0).min(-min);
         Self {
             rows: r.rows,
             min_yaw,
@@ -1159,7 +1167,44 @@ impl Glance {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::angle::degrees_to_radians;
 
+    /// Fixture: a range of 45 degrees either way.
+    const RANGE: f32 = 45.0;
+    /// Fixture: a range's end below 0.
+    const NEGATIVE_END: f32 = -10.0;
+    /// Fixture: the slow angle.
+    const SLOW: f32 = 10.0;
+    /// Fixture: the fast angle.
+    const FAST: f32 = 25.0;
+    /// Fixture: the most allowed in yaw.
+    const ALLOWED_YAW: f32 = 20.0;
+    /// Fixture: the most allowed in pitch.
+    const ALLOWED_PITCH: f32 = 10.0;
+
+    /// `PartConfig::Load` (0x007F5C40): a range's end below 0 holds the allowed turn at 0 (0x007F5E92 to 0x007F5E99), and the slow
+    /// and fast angles halve through a float before the cosine (0x007F5DF5, 0x007F5DFB, 0x007F5E03).
+    #[test]
+    fn part_config_load_holds_the_allowed_turn_and_rounds_the_half_angles() {
+        let row = RawRow {
+            rows: [0; 3],
+            min_yaw: -RANGE,
+            max_yaw: NEGATIVE_END,
+            min_pitch: -RANGE,
+            max_pitch: RANGE,
+            min_speed: 0.0,
+            max_speed: 0.0,
+            slow_angle: SLOW,
+            fast_angle: FAST,
+            max_allowed_yaw: ALLOWED_YAW,
+            max_allowed_pitch: ALLOWED_PITCH,
+        };
+        let c = PartConfig::from_row(row);
+        assert_eq!(c.allowed_yaw, 0.0);
+        assert_eq!(c.allowed_pitch, degrees_to_radians(ALLOWED_PITCH));
+        let half = (f64::from(degrees_to_radians(SLOW)) * HALF) as f32;
+        assert_eq!(c.cos_slow, f64::from(half).cos() as f32);
+    }
     const HEAD: usize = 1;
 
     /// The camera's heading and pitch minus the creature's facing, in degrees: nothing under free look or with no rig, nothing at

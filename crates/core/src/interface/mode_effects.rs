@@ -560,6 +560,17 @@ pub fn leave_resets_camera(mode: GameMode) -> bool {
     matches!(mode, GameMode::Movie | GameMode::Cutscene)
 }
 
+/// The load kind whose enter of the loading mode re-targets the camera (the mode's +0 compared with 3 at `GameModeLoading::Enter`
+/// 0x006C5991).
+const LOADING_KIND_RETARGETING: i32 = 3;
+
+/// Whether entering the loading mode re-targets the explore camera at the controlled creature (`SetTarget` 0x007EE840, the reset
+/// flag +0x25, `CameraRig::Update` 0x006C4C60; `GameModeLoading::Enter` 0x006C5950, the `SetTarget` call 0x006C59BB): the load kind is 3 and the
+/// mode left (`CClientExoApp`'s controller +0x88, 0x006C59A7 to 0x006C59B5) is the dialogue (4) or the cutscene (5).
+pub fn loading_enter_retargets_camera(left: GameMode, kind: i32) -> bool {
+    kind == LOADING_KIND_RETARGETING && left.is_dialog_or_cutscene()
+}
+
 /// The screen's colour fade (`FadeEffects`, the 0x20-byte struct at `CClientExoApp`+0x154: its `da_colorfade` effect +0x14 and
 /// its value +0x1C) and the explore mode's fade-out of it (`GameModeExplore::Update` 0x00712F90, the block at 0x0071318F to
 /// 0x00713238). The mode waits 2 s from the first frame it sees the value above 0 (its timer +0xC0, flag +0xC4, the value then
@@ -619,6 +630,20 @@ impl ColorFade {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `GameModeLoading::Enter` (0x006C5950, 0x006C59BB): only a load of kind 3 entered from the dialogue or the cutscene re-targets
+    /// the camera.
+    #[test]
+    fn game_mode_loading_enter_retargets_the_camera_for_kind_three_from_dialogue_or_cutscene() {
+        for left in [GameMode::Dialog, GameMode::Cutscene] {
+            assert!(loading_enter_retargets_camera(left, LOADING_KIND_RETARGETING));
+            assert!(!loading_enter_retargets_camera(left, LOADING_KIND_RETARGETING + 1));
+        }
+        assert!(!loading_enter_retargets_camera(
+            GameMode::Explore,
+            LOADING_KIND_RETARGETING
+        ));
+    }
 
     #[test]
     fn each_load_kind_runs_its_routine() {

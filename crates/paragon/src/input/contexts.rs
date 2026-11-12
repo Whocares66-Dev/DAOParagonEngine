@@ -20,6 +20,7 @@ use crate::input::controls::{DragBox, Orbit, UnderCursor};
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use paragon_core::GameMode;
+use paragon_core::mode_effects::loading_enter_retargets_camera;
 use std::sync::{Arc, Mutex};
 
 /// A movie's fscommand on the input's groups (DAOLib dev/GUI.md's fscommand table), each with the group's name.
@@ -152,6 +153,10 @@ pub struct ModeContext {
     training: i32,
 }
 
+/// The seconds the post-cutscene filter lasts: the float at 0x00B16154, stored to `s_postCutsceneInputFilterTimer` by
+/// `GameModeExplore::Enter` (FLD 0x0070E975, FSTP 0x0070E97B).
+const POST_CUTSCENE_FILTER_SECONDS: f32 = 2.0;
+
 /// The game mode's group, on the mode's change (`GameModeController::SwitchMode` 0x00641D30 calls the old mode's Leave at 0x00641DB0 and
 /// the new one's Enter at 0x00641E8B); the conversation's on its first line; the post-cutscene filter.
 pub fn game_mode(
@@ -176,13 +181,23 @@ pub fn game_mode(
         if previous.is_some_and(paragon_core::mode_effects::leave_resets_camera) {
             camera.write(crate::camera::CameraTarget::Entered);
         }
+        // `GameModeLoading::Enter` (0x006C5950): `CameraRig::SetCollisionMode(0, true)` (0x006C596D) clears the pull-in, and a load
+        // of kind 3 entered from a dialogue or a cutscene re-targets the camera at the controlled creature (0x006C59BB).
+        if mode == GameMode::Loading {
+            camera.write(crate::camera::CameraTarget::ClearPullIn); // CALL SetCollisionMode 0x006C2890 at 0x006C596D
+            let (left, kind) = (previous.unwrap_or(GameMode::Explore), w.interface.loading_kind);
+            let retarget = loading_enter_retargets_camera(left, kind); // CALL SetTarget 0x007EE840 at 0x006C59C3, CameraRig::Update 0x006C4C60 at 0x006C59F5
+            if retarget {
+                camera.write(crate::camera::CameraTarget::Entered);
+            }
+        }
         // The old mode's Leave: its group taken if still there (CharGen's takes only its own).
         if let Some(group) = previous.and_then(|m| mode_group(m, false)) {
             modes.deactivate(Slot::GameMode, group);
         }
         if previous.is_some_and(GameMode::is_explore_or_combat) {
+            // `GameModeExplore::Leave` (0x00711480) pops the group and leaves `s_postCutsceneInputFilterTimer` as it is.
             modes.pop(Group::PostCutsceneInputFilter);
-            context.filter_left = 0.0;
         }
         // The new mode's Enter: its group, but the conversation's, which waits for its first line.
         if mode != GameMode::Dialog
@@ -190,9 +205,15 @@ pub fn game_mode(
         {
             modes.activate(Slot::GameMode, group);
         }
-        if mode.is_explore_or_combat() && previous.is_some_and(GameMode::is_dialog_or_cutscene) {
-            context.filter_left = 2.0;
-            modes.push(Group::PostCutsceneInputFilter);
+        // Explore's Enter (0x0070E820): a previous mode of 4 or 5 (0x0070E96B, 0x0070E970) sets the timer, and the group is pushed
+        // whenever the timer is above 0, so a timer left from an earlier entry pushes it again.
+        if mode.is_explore_or_combat() {
+            if previous.is_some_and(GameMode::is_dialog_or_cutscene) {
+                context.filter_left = POST_CUTSCENE_FILTER_SECONDS;
+            }
+            if context.filter_left > 0.0 {
+                modes.push(Group::PostCutsceneInputFilter); // CALL Push 0x00890D40 at 0x0070E9B4
+            }
         }
         // Explore's Enter pushes it while the mode is set (`Push` 0x00890D40 at 0x00692FBE).
         let set = w.interface.training_mode;
@@ -214,10 +235,12 @@ pub fn game_mode(
     if mode == GameMode::Dialog && lines.is_playing() {
         modes.activate(Slot::GameMode, Group::GameModeDialog);
     }
-    if context.filter_left > 0.0 {
+    // The timer runs in `GameModeExplore::Update` (0x00712F90, which `GameModeCombat::Update` 0x0076E6C0 calls at 0x0076E6C8) only.
+    if mode.is_explore_or_combat() && context.filter_left != 0.0 {
         context.filter_left -= time.delta_secs();
         if context.filter_left <= 0.0 {
             modes.pop(Group::PostCutsceneInputFilter);
+            context.filter_left = 0.0; // stored back to 0 after the pop, as `Update` does
         }
     }
 }
