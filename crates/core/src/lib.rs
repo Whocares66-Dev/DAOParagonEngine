@@ -303,8 +303,8 @@ pub use world::creature::{
     has_paralyze_effect, has_poison_effect, refresh_shown_in_room, resume_after_cutscene, set_is_statue,
     set_shown_in_room, shown_in_room, suspend_for_cutscene, within_camera_range,
 };
-pub use world::doors;
 pub use world::destroy;
+pub use world::doors;
 pub use world::game::{Data, ObjectTemplate, PlaceableTransition};
 pub use world::interact as use_rules;
 pub use world::objects::placeables::{

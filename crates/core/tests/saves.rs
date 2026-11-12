@@ -98,14 +98,20 @@ fn set_mode_0x006d1a50_refreshes_for_save_and_load_clears_for_zero_and_ignores_t
 /// `AIMaster::WriteEventQueue` (0x0064A9D0) writes each event of the queue whatever its type, and `CAIEvent::ReadFromSave`
 /// (0x0079BF60) reads the five fields without a case on the id: a plain event of an id the world does not run is kept, with its
 /// caller and target, in the order read, until it falls due.
+/// Fixture: plain events as a save holds them, each (id, caller, target, due), in the order read; 0x10 is the item's use of its stack.
+const PLAIN_EVENTS: [(i32, u32, u32, f64); 4] = [(6, 1, 2, 5.0), (17, 3, 4, 6.0), (0x10, 5, 6, 7.0), (99, 7, 8, 8.0)];
+/// Fixture: a destroy a save holds, as `PLAIN_EVENTS` rows are (id 0xB, `DestroyObject`'s).
+const SAVED_DESTROY: (i32, u32, u32, f64) = (paragon_core::destroy::DESTROY_EVENT, 9, 10, 9.0);
+
 #[test]
 fn write_event_queue_0x0064a9d0_keeps_plain_events_of_every_type() {
     let mut w = paragon_core::World::default();
-    for (id, caller, target, at) in [(6, 1, 2, 5.0), (17, 3, 4, 6.0), (0x10, 5, 6, 7.0), (99, 7, 8, 8.0)] {
+    for (id, caller, target, at) in PLAIN_EVENTS {
         assert!(w.restore_plain_event(id, caller, target, at));
     }
+    let (id, caller, target, at) = SAVED_DESTROY;
     assert!(
-        w.restore_plain_event(0xB, 9, 10, 9.0),
+        w.restore_plain_event(id, caller, target, at),
         "a destroy is an event of the queue like the rest"
     );
     let queued = |w: &paragon_core::World| {
@@ -116,13 +122,13 @@ fn write_event_queue_0x0064a9d0_keeps_plain_events_of_every_type() {
     };
     assert_eq!(
         queued(&w),
-        [(6, 1, 2, 5.0), (17, 3, 4, 6.0), (0x10, 5, 6, 7.0), (99, 7, 8, 8.0), (0xB, 9, 10, 9.0)],
+        [PLAIN_EVENTS[0], PLAIN_EVENTS[1], PLAIN_EVENTS[2], PLAIN_EVENTS[3], SAVED_DESTROY],
         "in the order read"
     );
     w.now = 6.5;
     w.stack_uses_due();
     let ids: Vec<_> = queued(&w).iter().map(|e| e.0).collect();
-    assert_eq!(ids, [0x10, 99, 0xB], "due ones are delivered and freed");
+    assert_eq!(ids, [PLAIN_EVENTS[2].0, PLAIN_EVENTS[3].0, SAVED_DESTROY.0], "due ones are delivered and freed");
     assert!(w.next_due().is_none(), "a plain event is handed to no script");
 }
 

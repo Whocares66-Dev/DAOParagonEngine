@@ -1263,7 +1263,7 @@ mod tests {
             let a = o.aoe.as_mut().unwrap();
             a.owner = gone;
             a.effect = 5;
-            }
+        }
         crate::world::destroy::queue(&mut w, aoe, 0.0);
         frame(&mut w, 16);
         assert!(w.get(aoe).is_none());

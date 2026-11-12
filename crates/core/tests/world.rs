@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use common::world;
 use paragon_core::{
-    destroy, Data, Functions, Machine, ObjectType, Op, PLACEABLE_STATE, PLACEABLE_TRANSITION, PlaceableTransition, Script,
-    Value, World, can_perform_placeable_action, is_usable_now, placeable_animation_done,
+    Data, Functions, Machine, ObjectType, Op, PLACEABLE_STATE, PLACEABLE_TRANSITION, PlaceableTransition, Script,
+    Value, World, can_perform_placeable_action, destroy, is_usable_now, placeable_animation_done,
 };
 
 /// A host with the tables these rules read: apr_base's PerSpace of row 7 (0.5), placeable_types' RemoveWhenDead of row 5, a state
@@ -87,6 +87,11 @@ fn get_get_body_bag_personal_space_0x0074cc30_is_zero_where_the_cell_is_missing(
     assert_eq!(paragon_core::doors::get_body_bag_personal_space(None, 7), 0.0);
 }
 
+/// Fixture: the world time (seconds) the animation ends at.
+const ANIMATION_DONE_AT: f64 = 10.0;
+/// The delay of the destroy the animation's end asks for: 3000 ms (0x0074D200, the slot 0x198 call).
+const REMOVAL_DELAY: f64 = 3.0;
+
 /// `OnAnimEventAnimationDone` (0x0074D200) clears the transition byte (+0x6CC); with health at or below 0 on a type removed when
 /// dead it fades the placeable and asks slot 0x198 for a destroy in 3000 ms, which does nothing where one is pending: the first
 /// deadline stands.
@@ -96,13 +101,13 @@ fn on_anim_event_animation_done_0x0074d200_clears_the_byte_and_keeps_the_first_d
     let p = placeable(&mut w, area, 5);
     w.get_mut(p).unwrap().state.insert(PLACEABLE_TRANSITION, 1);
     w.get_mut(p).unwrap().state.insert("health", 0);
-    w.now = 10.0;
+    w.now = ANIMATION_DONE_AT;
     placeable_animation_done(&mut w, Some(&Rows), p);
     assert!(!w.get(p).unwrap().state.contains_key(PLACEABLE_TRANSITION));
-    assert_eq!(destroy::due_at(&w, p), Some(13.0));
-    w.now = 11.0;
+    assert_eq!(destroy::due_at(&w, p), Some(ANIMATION_DONE_AT + REMOVAL_DELAY));
+    w.now = ANIMATION_DONE_AT + 1.0;
     placeable_animation_done(&mut w, Some(&Rows), p);
-    assert_eq!(destroy::due_at(&w, p), Some(13.0));
+    assert_eq!(destroy::due_at(&w, p), Some(ANIMATION_DONE_AT + REMOVAL_DELAY));
     // Alive, or of a type that stays: no destroy.
     let alive = placeable(&mut w, area, 5);
     w.get_mut(alive).unwrap().state.insert("health", 4);

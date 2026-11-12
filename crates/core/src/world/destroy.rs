@@ -9,7 +9,7 @@
 use crate::vm::events::{EventData, Queued};
 use crate::world::{ObjectType, World};
 
-/// The engine event `DestroyObject` queues (handler 0xB, NWN's EVENT_DESTROY_OBJECT).
+/// The engine event `DestroyObject` queues (`AddEventDeltaTime(.., 0xB, null)` in 0x00696A60; handler 0xB, NWN's EVENT_DESTROY_OBJECT).
 pub const DESTROY_EVENT: i32 = 0xB;
 
 /// What `CCObject` slot 0x198 (0x00696A60) does for an object whose flag is clear: sets it and queues event 0xB to the object,
@@ -23,7 +23,14 @@ pub fn queue(world: &mut World, id: u32, at: f64) {
     event.creator = id;
     event.target = id;
     event.plain = Some(DESTROY_EVENT);
-    world.queue_delayed_to(id, Queued { at, event, script: None });
+    world.queue_delayed_to(
+        id,
+        Queued {
+            at,
+            event,
+            script: None,
+        },
+    );
 }
 
 /// When the first event 0xB queued for the object falls due, none if there is none (a destroy refused or already delivered

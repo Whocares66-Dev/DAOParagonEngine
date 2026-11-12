@@ -6,8 +6,8 @@
 pub mod area;
 pub mod area_index;
 pub mod codex;
-pub mod destroy;
 pub(crate) mod creature;
+pub mod destroy;
 pub mod doors;
 pub(crate) mod game;
 pub mod interact;
@@ -1452,11 +1452,12 @@ impl World {
     /// item gets the base handler's nothing. The others do nothing here (see [`World::restore_plain_event`]).
     pub fn stack_uses_due(&mut self) {
         let now = self.now;
-        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue)
-            .into_iter()
-            .partition(|(_, q, _)| {
-                q.event.plain.is_some_and(|id| id != LOCATION_EVENT && id != destroy::DESTROY_EVENT) && q.at <= now
-            });
+        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue).into_iter().partition(|(_, q, _)| {
+            q.event
+                .plain
+                .is_some_and(|id| id != LOCATION_EVENT && id != destroy::DESTROY_EVENT)
+                && q.at <= now
+        });
         self.queue = kept;
         for (target, q, _) in due {
             if q.event.kind == 0x10 && self.get(target).is_some_and(|o| o.kind == ObjectType::Item) {

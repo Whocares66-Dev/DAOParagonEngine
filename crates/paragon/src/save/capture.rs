@@ -2592,6 +2592,9 @@ mod tests {
         assert_eq!(second.hero.auto_level_up, 2);
     }
 
+    /// Fixture: how long after the world's time the door's destroy is due (seconds).
+    const DESTROY_AFTER_S: f64 = 1.5;
+
     /// A pending destroy (`DestroyObject`'s plain event 0xB) is in the save's event queue and comes back: on its object, or,
     /// for an object placed only after the load (an area's, under its saved id), on that object once it is added, and it
     /// stays in a save made before then.
@@ -2603,7 +2606,8 @@ mod tests {
         let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
         savegame::adopt_party(&mut world, area);
         let door = world.add(ObjectType::Placeable, "door", "door", area, [1.0, 2.0, 0.0]);
-        paragon_core::destroy::queue(&mut world, door, 51.5);
+        let due = world.now + DESTROY_AFTER_S;
+        paragon_core::destroy::queue(&mut world, door, due);
         let tree = savegame::SaveTree::default();
         let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         let destroy = first
@@ -2611,7 +2615,10 @@ mod tests {
             .iter()
             .find(|e| e.target == door)
             .expect("the door's destroy");
-        assert_eq!((destroy.id, destroy.script.is_none()), (paragon_core::destroy::DESTROY_EVENT, true));
+        assert_eq!(
+            (destroy.id, destroy.script.is_none()),
+            (paragon_core::destroy::DESTROY_EVENT, true)
+        );
 
         // A world without the door yet, as a load is before its area's objects are placed.
         let mut again = World::default();

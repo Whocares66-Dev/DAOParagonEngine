@@ -340,6 +340,9 @@ mod tests {
         }
     }
 
+    /// Fixture: the seconds a corpse has been dead when the step (1.5 s left) has run, here by whole seconds.
+    const STEP_SECONDS: f64 = 59.0;
+
     #[test]
     fn a_corpse_fades_in_the_last_two_seconds_and_goes_at_sixty() {
         let mut w = World::default();
@@ -351,7 +354,7 @@ mod tests {
         let d = &w.get(c).unwrap().creature.decay;
         assert_eq!((d.fade, d.stepped), (Some(0.5), true));
         // The step ran at 59 s and queued the destroy 1.5 s ahead.
-        assert_eq!(crate::world::destroy::due_at(&w, c), Some(60.5));
+        assert_eq!(crate::world::destroy::due_at(&w, c), Some(STEP_SECONDS + STEP_LEFT_MS / 1000.0));
         run(&mut w, 1.0, 2);
         assert!(w.get(c).is_none());
         assert!(w.destroyed.contains(&c));
