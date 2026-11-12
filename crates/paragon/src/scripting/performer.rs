@@ -206,8 +206,8 @@ pub fn weapon_events(install: &daolib_sys::Index, file: &str) -> Vec<(f32, i32)>
 /// delay in ms before it begins), as the engine runs it: done at once if the weapons are already as
 /// asked; else the draw or sheathing clip of its weapon style plays, the row 100 or 101 and, while
 /// the combat state is set, 177 or 178, its weapons moving at the clip's events (`move_weapons`) and
-/// the command done when it ends (`carry_out`'s `until`). A creature with no such clip changes at once
-/// (the engine's unarmed rows 110 and 111 are not played yet).
+/// the command done when it ends (`carry_out`'s `until`). A creature with no such clip changes at once, and plays its unarmed
+/// row 110 or 111 where it has one (`paragon_core::performing::draw_or_sheathe_step`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn sheathing(
     world: &mut paragon_core::World,
@@ -225,12 +225,17 @@ pub(super) fn sheathing(
         performer.until = Some(now + wait);
         return;
     }
-    let (was, fighting) = world.get(object).map_or((false, false), |o| {
+    let (was, combat_state) = world.get(object).map_or((false, 0), |o| {
         (
             paragon_core::weapons_drawn(o),
-            o.state.get("combat_state").copied().unwrap_or(0) == 1,
+            o.state.get("combat_state").copied().unwrap_or(0),
         )
     });
+    // 0x007A273A: flag 0 of its data and the combat state 1 end it at once.
+    if paragon_core::performing::stance_skipped(command.flags.first().copied().unwrap_or(false), combat_state) {
+        world.complete(object, SUCCESSFUL);
+        return;
+    }
     let drawn = paragon_core::performing::sheathing_drawn(command, was);
     // Done at once with the weapons as asked, or while the other half's overlay (108 for a draw, 109 for a sheathe) has weight.
     let overlay = performer.upper.and(performer.drawing.map(|d| d.1));
@@ -238,7 +243,7 @@ pub(super) fn sheathing(
         world.complete(object, SUCCESSFUL);
         return;
     }
-    match play_stance(world, performer, player, transitions, object, drawn, fighting, now) {
+    match play_stance(world, performer, player, transitions, object, drawn, combat_state, now) {
         Some(seconds) => performer.until = Some(now + seconds),
         None => world.complete(object, SUCCESSFUL),
     }
@@ -254,29 +259,46 @@ pub(super) fn play_stance(
     transitions: &mut ClipSet,
     object: u32,
     drawn: bool,
-    fighting: bool,
+    combat_state: i32,
     now: f32,
 ) -> Option<f32> {
-    let row = paragon_core::performing::stance_row(drawn, fighting);
-    // CCCreature::Play (0x006AA7E0) calls 0x006A7F30 for rows 100 and 110 (1) and 101 and 111 (0); a row the creature
-    // lacks goes to 0x006A7F30(drawn) at once (sub-action 48, 0x007A26E0). Combat's 177 and 178 change no stance.
-    if matches!(row, 100 | 101) || !performer.clips.contains_key(&row) {
-        performer.stance_wanted = drawn;
-    }
-    let Some((node, seconds)) = performer.clips.get(&row).copied() else {
-        // No clip: both hands' bytes change at once, and no weapon is moved (0x007A28E8, SetWeaponsDrawn(.., 0)).
-        if let Some(o) = world.get_mut(object) {
-            paragon_core::set_weapons_drawn(o, drawn, paragon_core::DrawnHand::Both);
+    // `HasAnimation` (0x00694E70, 0x007A2893 and 0x007A2944): the clip cache holds a clip for each row the creature has.
+    let step =
+        paragon_core::performing::draw_or_sheathe_step(drawn, combat_state, |row| performer.clips.contains_key(&row));
+    // CCCreature::Play (0x006AA7E0) calls 0x006A7F30 for rows 100 and 110 (1) and 101 and 111 (0).
+    let play = |performer: &mut Performer, player: &mut AnimationPlayer, transitions: &mut ClipSet, row: i32| {
+        if paragon_core::performing::combat_trees_asked_by(row).is_some() {
+            performer.stance_wanted = drawn;
         }
-        return None;
+        let (node, seconds) = performer.clips.get(&row).copied()?;
+        transitions.play(player, node, BLEND);
+        // The step's own sub-action 37 has its flag 3 set (0x007A26E0, `CDataArrays::SetFlag(3, 1)` on the row's and the unarmed row's):
+        // its duration is `L - L * 20 / 100` in integer milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), the clip's last fifth left
+        // to the animation's own end. Vanilla's quick draw (1.133 s clip) ends its command 0.93 s in, Eluvian 2026-11-04.
+        Some((paragon_core::performing::stance_step(seconds), row))
     };
-    transitions.play(player, node, BLEND);
-    performer.drawing = Some((now, row, 0));
-    // The hands follow the clip's events (`move_weapons`): each raises its own byte, and the figure hangs by them.
-    // The step's own sub-action 37 has its flag 3 set (0x007A26E0, `CDataArrays::SetFlag(3, 1)` on the row's and the unarmed row's):
-    // its duration is `L - L * 20 / 100` in integer milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), the clip's last fifth left
-    // to the animation's own end. Vanilla's quick draw (1.133 s clip) ends its command 0.93 s in, Eluvian 2026-11-04.
-    Some(paragon_core::performing::stance_step(seconds))
+    match step {
+        paragon_core::performing::StanceStep::Clip(row) => {
+            let (seconds, _) = play(performer, player, transitions, row)?;
+            // The hands follow the clip's events (`move_weapons`): each raises its own byte, and the figure hangs by them.
+            performer.drawing = Some((now, row, 0));
+            Some(seconds)
+        }
+        paragon_core::performing::StanceStep::Hands { unarmed } => {
+            // 0x007A28E8: both hands' bytes change at once, and no weapon is moved (`SetWeaponsDrawn(.., 0)`).
+            if let Some(o) = world.get_mut(object) {
+                paragon_core::set_weapons_drawn(o, drawn, paragon_core::DrawnHand::Both);
+            }
+            match unarmed {
+                Some(row) => play(performer, player, transitions, row).map(|(seconds, _)| seconds),
+                None => {
+                    // 0x007A296D: `SetCombatTrees(!drawn)`.
+                    performer.stance_wanted = drawn;
+                    None
+                }
+            }
+        }
+    }
 }
 
 /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set, as `Drive` (0x007A8C20) calls it on its first run: a
@@ -347,7 +369,7 @@ pub(crate) fn overlay_stance(
 /// `CCObject::PlayOverlayAnimation` (0x00696B50) of the draw or sheathe row at a 3.0 blend, not forced: played only where the
 /// weapons are not as asked, the creature has the clip and its own layer has no weight yet (0x00696B99; the other row's clip
 /// does not matter). Whether the clip was played.
-fn play_overlay_animation(
+pub(super) fn play_overlay_animation(
     world: &paragon_core::World,
     performer: &mut Performer,
     player: &mut AnimationPlayer,
@@ -862,17 +884,20 @@ pub(super) fn deathblow(
 
 /// What `Conversation::BindLookAt` (0x007F2460) does to a creature a cut binds besides the look-at: `HardStop` (the movement
 /// controller to idle, its tree weights zeroed and leaf clips stopped: 0x00A6BE10) and `SetCombatTrees(0)` (0x006A7F30, the
-/// combat trees off). The equip events 5 and 6 are the cut's weapons (`ActionDrawWeapon`). Not done: `StopAllSounds`
-/// (0x0069E590: `SoundEmitter::StopAllInstances` on the emitters at +0x870 and +0x8D0, which Paragon's creature voices do not
-/// map to yet) and the physics controller's destruction.
+/// combat trees off), and `StopAllSounds` (0x0069E590: `SoundEmitter::StopAllInstances` on the emitters at +0x870, the call at
+/// 0x0069E599, and +0x8D0, the tail jump at 0x0069E5A5: [`crate::audio::creature_sound::StopAllSounds`]). The equip events 5 and 6
+/// are the cut's weapons (`ActionDrawWeapon`). Not done: the physics controller's destruction.
 pub(super) fn bound_to_cut(
     mut commands: Commands,
+    mut stops: MessageWriter<crate::audio::creature_sound::StopAllSounds>,
     mut bound: Query<
         (Entity, &mut Performer, &mut crate::world::level::Walker),
         Added<crate::conversation::cutscene::Acting>,
     >,
 ) {
     for (entity, mut performer, mut walker) in &mut bound {
+        // `StopAllSounds` (0x0069E590): the emitter at +0x870 (the call at 0x0069E599), the one at +0x8D0 (the tail jump, 0x0069E5A5).
+        stops.write(crate::audio::creature_sound::StopAllSounds(entity));
         performer.stance_wanted = false;
         hard_stop(&mut commands, entity, &mut performer, &mut walker);
     }

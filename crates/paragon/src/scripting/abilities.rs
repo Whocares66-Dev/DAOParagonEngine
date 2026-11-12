@@ -395,10 +395,10 @@ impl Caster<'_> {
     /// the trees change: the function (read whole) tests the mode (0 returns), then `WeaponsDrawn` against the wanted state
     /// (0x007A4FDD), and for weapons as asked the combat flag +0xB29 and the weapon set record being none (0x007A5099).
     fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool, now: f32) -> Option<f32> {
-        let (was, fighting) = world.get(object).map_or((drawn, false), |o| {
+        let (was, combat_state) = world.get(object).map_or((drawn, 0), |o| {
             (
                 paragon_core::weapons_drawn(o),
-                o.state.get("combat_state").copied().unwrap_or(0) == 1,
+                o.state.get("combat_state").copied().unwrap_or(0),
             )
         });
         if was == drawn {
@@ -412,7 +412,7 @@ impl Caster<'_> {
             self.player.as_deref_mut(),
             self.transitions.as_deref_mut(),
         ) {
-            return play_stance(world, performer, player, transitions, object, drawn, fighting, now);
+            return play_stance(world, performer, player, transitions, object, drawn, combat_state, now);
         }
         if let Some(o) = world.get_mut(object) {
             paragon_core::set_weapons_drawn(o, drawn, paragon_core::DrawnHand::Both);

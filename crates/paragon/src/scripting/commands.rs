@@ -8,7 +8,9 @@ use super::interact;
 use super::move_update;
 use super::multi_move;
 use super::performer::effects::{execute_effect_subaction, executing_effect};
-use super::performer::{BLEND, MOVE_BLEND, Performer, overlay_stance, run_flag, runs, sheathing, step_animation};
+use super::performer::{
+    BLEND, MOVE_BLEND, Performer, play_overlay_animation, run_flag, runs, sheathing, step_animation,
+};
 use super::route::{Searching, Then, mover_of, step_search};
 use super::{FAILED, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
 use crate::creature::clipset::ClipSet;
@@ -19,6 +21,12 @@ use paragon_core::{
     MOVE_TO_POINTS, PLAY_ANIMATION, PlayingAnimation, SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS,
     TURN, USE_ABILITY, USE_OBJECT,
 };
+
+/// `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight (`AnimBase::GetWeightById` above 0): the animation playing in the
+/// main node, or the draw or sheathe overlay that has run any time (it rises from 0, as `performing::overlay_blocked` has it).
+fn is_animation_active(playing: Option<i32>, drawing: Option<(f32, i32, usize)>, row: i32, now: f32) -> bool {
+    playing == Some(row) || drawing.is_some_and(|(began, r, _)| r == row && now > began)
+}
 
 /// A creature in combat (its combat state set) stands and moves as its combat trees have it: their
 /// pause its idle, their run its move at the appearance's Game_CbtSpeed (the engine's combat
@@ -71,34 +79,66 @@ pub(super) fn stance(
         // A humanoid (IsHumanoid: the draw and sheathe are its alone, DAOLib dev/ANIMATION.md), or one drawn
         // with weapon models, which only humanoids carry.
         let humanoid = o.state.get("humanoid").copied().unwrap_or(0) != 0 || weapons.is_some();
-        let free = o.current.is_none() && o.commands.is_empty();
+        // The mover's state (+0xB20) is not 0 (`Walker::sound_state`), the flag both functions test (0x006ABC4E, 0x006ABB30).
+        let mover_moving = walker.sound_state() != 0;
         let moving = performer.moving;
         let idle = o.current.is_none() && !moving && performer.until.is_none() && performer.attack.is_none();
         let edge = fighting != performer.combat_seen;
         performer.combat_seen = fighting;
-        // What the change of state asks (`stance_asked`, `plays_enter`, `humanoid_draw`: CCCreature::SetCombatState's enter and
-        // leave, 0x006ABA40 and 0x006ABBF0).
-        if let Some(wanted) = carry_out::stance_asked(edge, fighting, humanoid, unsheathed) {
-            performer.stance_wanted = wanted;
-        }
-        if carry_out::plays_enter(edge, fighting, humanoid, o.current.is_some()) {
-            // Override -1: commands.gda's row of the enter's PlayAnimation (14), read through the install's data (0x0073CD10).
-            let data = install.as_ref().map(|i| InstallData::new(&i.0, None));
-            let mut f = paragon_core::Functions::new(&mut world.0);
-            f.data = data.as_ref().map(|d| d as &dyn paragon_core::Data);
-            paragon_core::queue_new_command(&mut f, object.0, carry_out::enter_command(), -1, true);
-        }
-        match carry_out::humanoid_draw(edge, fighting, humanoid, template_drawn, moving, free) {
-            carry_out::Draw::Overlay => {
-                overlay_stance(&mut world.0, &mut performer, &mut player, object.0, fighting, now)
+        // What the change of state does (`CCCreature::SetCombatState` 0x006AE0A0 calls `EnterCombat` 0x006ABA40 or `LeaveCombat`
+        // 0x006ABBF0, which queue the enter, exit, draw or sheathe or play the overlay, and ask the trees).
+        if edge {
+            let seen = carry_out::CombatSeen {
+                humanoid,
+                weapons_drawn: unsheathed,
+                has_current: o.current.is_some(),
+                moving: mover_moving,
+                kept: template_drawn,
+            };
+            // `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight, as the playing animation or the overlay under way.
+            let playing = performer.current_row(transitions.main());
+            let drawing = performer.drawing;
+            let active = |row: i32| is_animation_active(playing, drawing, row, now);
+            let change = if fighting {
+                carry_out::enter_combat(seen, active)
+            } else {
+                carry_out::leave_combat(seen, active)
+            };
+            match change.draw {
+                carry_out::Draw::Animation(row) => {
+                    // Override -1: commands.gda's row of the PlayAnimation (14), read through the install's data (0x0073CD10).
+                    let data = install.as_ref().map(|i| InstallData::new(&i.0, None));
+                    let mut f = paragon_core::Functions::new(&mut world.0);
+                    f.data = data.as_ref().map(|d| d as &dyn paragon_core::Data);
+                    let command = if row == carry_out::ENTER {
+                        carry_out::enter_command()
+                    } else {
+                        carry_out::exit_command()
+                    };
+                    paragon_core::queue_new_command(&mut f, object.0, command, -1, true);
+                }
+                carry_out::Draw::Overlay(row) => {
+                    // `PlayOverlayAnimation(row, 0, 3.0)` alone (0x006ABB30's call, 0x006ABC85's): the trees are `change.trees`.
+                    play_overlay_animation(
+                        &world.0,
+                        &mut performer,
+                        &mut player,
+                        object.0,
+                        row == carry_out::OVERLAY_DRAW,
+                        now,
+                    );
+                }
+                carry_out::Draw::Sheathing => {
+                    let random = performer.random();
+                    world
+                        .0
+                        .add_command(object.0, carry_out::sheathing_command(fighting, random));
+                }
+                carry_out::Draw::None => {}
             }
-            carry_out::Draw::Sheathing => {
-                let random = performer.random();
-                world
-                    .0
-                    .add_command(object.0, carry_out::sheathing_command(fighting, random));
+            if let Some(wanted) = change.trees {
+                performer.stance_wanted = wanted;
             }
-            carry_out::Draw::None => {}
         }
         if performer.stance_wanted == performer.in_combat() {
             continue;

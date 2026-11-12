@@ -454,6 +454,7 @@ pub mod ffi {
             campaign: *const c_char,
         ) -> *mut Index;
         pub fn dl_index_whole(index: *const Index, uid: *const c_char) -> i32;
+        pub fn dl_index_addin_count(index: *const Index) -> u32;
         pub fn dl_documents_folder() -> *const c_char;
         pub fn dl_index_free(index: *mut Index);
         pub fn dl_index_resource_count(index: *const Index) -> usize;
@@ -1856,6 +1857,11 @@ impl Index {
             return false;
         };
         unsafe { ffi::dl_index_whole(self.0, uid.as_ptr()) != 0 }
+    }
+
+    /// How many add-ins AddIns.xml lists (the exe's add-in manager's list, which `IsPRCAvailable` counts).
+    pub fn addin_count(&self) -> u32 {
+        unsafe { ffi::dl_index_addin_count(self.0) }
     }
 
     /// Every resource's name, lower case, sorted.

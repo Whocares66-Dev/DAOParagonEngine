@@ -447,18 +447,48 @@ impl Nearest {
 }
 
 /// Part of the nearest-object script commands: the ids of an area's objects in the order of its list sorted by x
-/// (CCArea +0x690, which those queries walk); equal x keep the world's id order. Core has no area type (an area is an
-/// id the world's objects carry), so the list is built from the world here, beside the commands that read it.
-fn area_by_x(world: &crate::World, area: u32) -> Vec<u32> {
-    let mut sorted: Vec<(f32, u32)> = world
+/// (CCArea +0x690, which those queries walk); equal x are in the reverse of the order they joined the area in: `AddToObjectLists`
+/// (0x00682450) inserts at `FindObjectIndexByX` (0x0067CD00), whose search goes right only of an element below the x (the
+/// `FCOMPP` at 0x0067CD7C and the `JP` at 0x0067CD83 take the right half for x above the element alone, so an equal one is
+/// gone left of), so a later one comes before an equal one. Core has no area type (an area is an id the world's objects
+/// carry), so the list is built from the world here, beside the commands that read it.
+pub(crate) fn area_by_x(world: &crate::World, area: u32) -> Vec<u32> {
+    let mut sorted: Vec<(f32, u64, u32)> = world
         .ids()
         .into_iter()
         .filter_map(|id| world.get(id))
         .filter(|o| o.area == area)
-        .map(|o| (o.position[0], o.id))
+        .map(|o| (o.position[0], o.area_joined, o.id))
         .collect();
-    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
-    sorted.into_iter().map(|(_, id)| id).collect()
+    sorted.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+    sorted.into_iter().map(|(_, _, id)| id).collect()
+}
+
+/// `CCCreatureStats::RemoveAbility` (0x0071EF00) for a creature that holds the ability, of a type but an item's (an item
+/// ability goes through [`crate::party::item_abilities::remove_ability`]): the script command RemoveAbility (0x00669AB0, at
+/// 0x00669BA2, mode 3) and `CharGen_ClearAbilityList` (0x0071F160, at its call of 0x0071EF00, mode 1) both end here. The ability
+/// goes out of its vector; its passive and animation tree go off with it (properties.rs `sync_passives`: `ApplyPassive(false)`
+/// and the tree's count); the party's tracking is worked out again for a member, the current quickbar's slots for it are emptied
+/// and its queued uses dropped. The party's tracking is worked out again past the mode test (0x0071EF66: the script's mode is 3, `CharGen_ClearAbilityList`'s
+/// is 1, neither the 2 that skips the block). No ability-acquired event (an item ability's alone, type 4), and its cooldown stays.
+pub(crate) fn remove_ability(f: &mut Functions<'_>, o: u32, ability: i32) {
+    // `CooldownManager::Remove` (0x0071C7E0) takes the entry off the abilities' list but not out of the cooling
+    // list while it cools, which `Find` (0x0071C250) still reads: the cooldown kept here runs out as it does.
+    let held = f.world.get_mut(o).is_some_and(|c| c.abilities.remove(&ability));
+    f.sync_passives(o);
+    // RemoveAbility goes on for a held ability only: its slots on the current quickbar are emptied (the party data's
+    // `RemoveQuickslotsFor` 0x0062BFA0 with no tag, mode 1; mode 3's `PartyData::RemoveAbility` 0x0062CF60 ends there too), then
+    // its queued uses go (0x0071F12C).
+    if held {
+        // The party's tracking worked out again (`CCParty::UpdateSurvival`, 0x0071F002) only for a creature in the party
+        // (`IsInParty`, tested at 0x0071EFF6).
+        let member = crate::party::in_party(f.world, o); // CALL 0x00631830 at 0x0071EFEF
+        if member {
+            f.refresh_survival();
+        }
+        crate::interface::quickbar::remove_quickslots_for(f.world, o, ability, None);
+        f.world.remove_queued_ability_commands(o, ability);
+    }
 }
 
 impl Functions<'_> {
@@ -932,28 +962,8 @@ impl Functions<'_> {
                 let ability = m.pop_int()?;
                 let kind = self.data.map(|d| d.m2da_int(1, "AbilityType", ability, ""));
                 let removable = ability > 0 && !matches!(kind, Some(None) | Some(Some(4)));
-                if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature)
-                    && removable
-                {
-                    // `CooldownManager::Remove` (0x0071C7E0) takes the entry off the abilities' list but not out of the cooling
-                    // list while it cools, which `Find` (0x0071C250) still reads: the cooldown kept here runs out as it does.
-                    let held = c.abilities.remove(&ability);
-                    self.sync_passives(o);
-                    // RemoveAbility (0x0071EF00) goes on for a held ability only: its slots on the current quickbar are emptied
-                    // (mode 3 of this native: `CreatureAbilities::RemoveAbility` 0x0062CF60, no tag), then its queued uses go
-                    // (0x0071F12C). The ability-acquired event is an item ability's alone (type 4), and the animation tree
-                    // is counted down with the passive (`sync_passives`).
-                    if held {
-                        // 0x00669AB0 calls RemoveAbility (0x0071EF00, at 0x00669BA2), which works the party's tracking out again
-                        // (`CCParty::UpdateSurvival`, 0x0071F002) only for a held ability, past the mode test (0x0071EF66: the
-                        // script's mode is 3) and only for a creature in the party (`IsInParty`, tested at 0x0071EFF6).
-                        let member = crate::party::in_party(self.world, o); // CALL 0x00631830 at 0x0071EFEF
-                        if member {
-                            self.refresh_survival();
-                        }
-                        crate::interface::quickbar::remove_quickslots_for(self.world, o, ability, None);
-                        self.world.remove_queued_ability_commands(o, ability);
-                    }
+                if self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && removable {
+                    remove_ability(self, o, ability);
                 }
             }
             // GetItemInEquipSlot 0x00669C70: handler (DAOLib dev/script_commands)

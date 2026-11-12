@@ -200,6 +200,11 @@ pub trait Data {
     fn addin_whole(&self, _uid: &str) -> bool {
         false
     }
+    /// How many add-ins the game's add-in manager lists (AddIns.xml's, `AddInsManager` list of 0x2A4-byte entries, which
+    /// `IsPRCAvailable` 0x0066D930 counts). 0 where the host has no install.
+    fn addin_count(&self) -> usize {
+        0
+    }
     /// A value of the game's DragonAge.ini (`GetPrivateProfileStringW`: section and key compared without case), read as the
     /// call is made; none for a missing file, section or key (ReadIniEntry 0x00674E90 over 0x004E1BF0).
     fn ini_value(&self, _section: &str, _key: &str) -> Option<String> {

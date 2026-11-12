@@ -436,6 +436,7 @@ impl Plugin for ScriptPlugin {
             .init_resource::<ScriptCache>()
             .init_resource::<ScriptTrace>()
             .add_message::<crate::audio::creature_sound::ProjectileSound>()
+            .add_message::<crate::audio::creature_sound::StopAllSounds>()
             .add_message::<PlayRow>()
             .add_message::<performer::PlayRowNow>()
             .add_message::<performer::ReplayRow>()

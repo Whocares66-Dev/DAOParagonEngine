@@ -45,7 +45,9 @@ fn set_game_completion_percentage_0x00663d18_makes_nan_zero() {
 }
 
 /// `GetNearestObjects` (0x006849C0, command 433): objects at one distance come back in the scan's order, the list sorted by
-/// x walked outward from the source +1, -1, +2 ... and a tie going after the equal (0x00684D2F), not by id.
+/// x walked outward from the source +1, -1, +2 ... and a tie going after the equal (0x00684D2F), not by id. The list's own order
+/// puts an object that joined later before an equal x (`FindObjectIndexByX` 0x0067CD00, 0x0067CD83), so the hero (inactive, in
+/// the list all the same, which joined first and stands at x 0) follows the source and the walk's first step is onto it.
 #[test]
 fn get_nearest_objects_0x00684d2f_orders_ties_by_the_walk() {
     let (mut w, area) = world();
@@ -57,13 +59,13 @@ fn get_nearest_objects_0x00684d2f_orders_ties_by_the_walk() {
     let [Value::Array(_, ids)] = &found[..] else {
         panic!("{found:?}")
     };
-    assert_eq!(ids, &[O(right), O(left)]);
+    assert_eq!(ids, &[O(left), O(right)]);
     // 0x00671828: the caller keeps the first `count`.
     let found = call(&mut w, hero, 433, &[O(source), I(-1), I(1), I(0), I(0), I(0)]);
     let [Value::Array(_, ids)] = &found[..] else {
         panic!("{found:?}")
     };
-    assert_eq!(ids, &[O(right)]);
+    assert_eq!(ids, &[O(left)]);
 }
 
 /// `GetNearestObjects` (0x006849C0, 0x00684AEE): a source that is not in the area's list gives an empty result.

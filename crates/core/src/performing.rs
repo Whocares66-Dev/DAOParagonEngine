@@ -24,9 +24,16 @@ use std::collections::{HashMap, HashSet};
 /// movement controller plays them (movement/walk.rs, movement/transition.rs).
 pub const TRANSITIONS: [i32; 10] = [74, 75, 84, 87, 88, 91, 92, 59, 61, 97];
 
-/// The draw and the sheathing of anim_combat: 100 enter, 101 exit, and 177, 178 their quick ones, which
+/// The draw and the sheathing of anim_combat: 100 enter, 101 exit, 110, 111 their unarmed ones and 177, 178 their quick ones, which
 /// the commands use while the combat state is set (lib-agent-2, sheathe.md, sub-action 48).
-pub const DRAWS: [i32; 4] = [100, 101, 177, 178];
+pub const DRAWS: [i32; 6] = [
+    DRAW_ANIMATION,
+    SHEATHE_ANIMATION,
+    UNARMED_DRAW_ANIMATION,
+    UNARMED_SHEATHE_ANIMATION,
+    QUICK_DRAW_ANIMATION,
+    QUICK_SHEATHE_ANIMATION,
+];
 
 /// The pause's twitches, anim_base rows 640 to 644 (pausetwitch_v1 to v5): one-shot clips the engine
 /// picks among at random, not the trees.
@@ -263,13 +270,60 @@ pub fn stance_step(seconds: f32) -> f32 {
     (ms - ms * 20 / 100) as f32 / 1000.0
 }
 
-/// Sub-action 48's row for a change of stance (0x007A26E0): the draw or sheathing, the quick ones while the combat state is set.
-pub fn stance_row(drawn: bool, fighting: bool) -> i32 {
-    match (drawn, fighting) {
-        (true, true) => 177,
-        (true, false) => 100,
-        (false, true) => 178,
-        (false, false) => 101,
+/// anim_combat 100 `enter`, the draw's animation (`DrawOrSheathe` 0x007A26E0: `CMP EBP, 0x64` at 0x007A28EF).
+pub const DRAW_ANIMATION: i32 = 100;
+/// anim_combat 101 `exit`, the sheathe's animation (`CMP EBP, 0x65` at 0x007A28F9).
+pub const SHEATHE_ANIMATION: i32 = 101;
+/// anim_combat 177 `quick_enter`, the draw's animation while the combat state is set (`MOV EBP, 0xB1` at 0x007A281C).
+pub const QUICK_DRAW_ANIMATION: i32 = 177;
+/// anim_combat 178 `quick_exit`, the sheathe's animation while the combat state is set (`MOV EBP, 0xB2` at 0x007A2828).
+pub const QUICK_SHEATHE_ANIMATION: i32 = 178;
+/// What the unarmed draw is above the draw (`LEA EBX, [EBP + 0xA]` at 0x007A28F4): anim_combat 110 `unarmed_enter`.
+pub const UNARMED_OFFSET: i32 = 10;
+/// anim_combat 110 `unarmed_enter`, played for a draw the creature has no clip for (0x007A28F4).
+pub const UNARMED_DRAW_ANIMATION: i32 = DRAW_ANIMATION + UNARMED_OFFSET;
+/// anim_combat 111 `unarmed_exit`, played for a sheathe the creature has no clip for (`MOV EBX, 0x6F` at 0x007A28FE).
+pub const UNARMED_SHEATHE_ANIMATION: i32 = 111;
+
+/// Sub-action 48's skip (`DrawOrSheathe` 0x007A26E0, at 0x007A273A): flag 0 of its data set and the combat state 1
+/// (`IsInCombat`, 0x006A2580) end it at once.
+pub fn stance_skipped(flag0: bool, combat_state: i32) -> bool {
+    flag0 && combat_state == 1
+}
+
+/// What sub-action 48 does for a change of stance once it is not done at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StanceStep {
+    /// The row's clip as sub-action 37 with its flag 3 set (0x007A28B8), then sub-action 5 (0x007A28CB), which drops the creature's
+    /// extra animation trees, a list only a command's string 0 fills (ANIMATION.md, "Sub-action 48").
+    Clip(i32),
+    /// No clip for the row: both hands' drawn bytes are set to the new state at once (`SetWeaponsDrawn`, 0x007A28E8), then the
+    /// unarmed row's clip is sub-action 37 (0x007A295E) where the creature has one, else the combat trees follow the new state
+    /// (`SetCombatTrees(!drawn)`, 0x007A296D).
+    Hands { unarmed: Option<i32> },
+}
+
+/// Sub-action 48's change of stance (`DrawOrSheathe` 0x007A26E0): `drawn` the state asked (the draw, row 100, or the sheathe,
+/// 101), `combat_state` the creature's (`[[+0xC60]]`, whatever it is but 0 makes the quick rows: 0x007A2815), `has_row`
+/// `CCCreature::HasAnimation` (0x00694E70). The unarmed row is only for rows 100 and 101 (0x007A28F4: `EBX` is 0 for 177 and 178; a
+/// row 0 is not an animation the trees have, so the creature has none).
+pub fn draw_or_sheathe_step(drawn: bool, combat_state: i32, has_row: impl Fn(i32) -> bool) -> StanceStep {
+    let base = if drawn { DRAW_ANIMATION } else { SHEATHE_ANIMATION };
+    let row = match (combat_state != 0, drawn) {
+        (true, true) => QUICK_DRAW_ANIMATION,
+        (true, false) => QUICK_SHEATHE_ANIMATION,
+        (false, _) => base,
+    };
+    if has_row(row) {
+        return StanceStep::Clip(row);
+    }
+    let unarmed = match row {
+        DRAW_ANIMATION => Some(UNARMED_DRAW_ANIMATION),
+        SHEATHE_ANIMATION => Some(UNARMED_SHEATHE_ANIMATION),
+        _ => None,
+    };
+    StanceStep::Hands {
+        unarmed: unarmed.filter(|r| has_row(*r)),
     }
 }
 
@@ -1149,5 +1203,46 @@ mod tests {
         // Fired while still rising: it falls from where it was.
         let w = layer_weight_fading(0.2, true, Some(0.1));
         assert_eq!(w, BLEND_START_WEIGHT);
+    }
+
+    /// `DrawOrSheathe` 0x007A26E0: flag 0 and the combat state 1 end it (0x007A273A); a state that is set but not 1 does not.
+    #[test]
+    fn draw_or_sheathe_skips_on_flag_in_combat() {
+        assert!(stance_skipped(true, 1));
+        assert!(!stance_skipped(true, 2));
+        assert!(!stance_skipped(false, 1));
+    }
+
+    /// `DrawOrSheathe` 0x007A26E0: any combat state but 0 makes the quick rows (0x007A2815), not only 1.
+    #[test]
+    fn draw_or_sheathe_quick_rows_on_a_nonzero_state() {
+        let has = |_| true;
+        assert_eq!(draw_or_sheathe_step(true, 2, has), StanceStep::Clip(177));
+        assert_eq!(draw_or_sheathe_step(false, 3, has), StanceStep::Clip(178));
+        assert_eq!(draw_or_sheathe_step(true, 0, has), StanceStep::Clip(100));
+        assert_eq!(draw_or_sheathe_step(false, 0, has), StanceStep::Clip(101));
+    }
+
+    /// `DrawOrSheathe` 0x007A26E0: with no clip for the row the hands are set and the unarmed 110 or 111 plays where the creature has
+    /// it (0x007A28F4); for the quick rows the unarmed row is none (0x007A28F2), so the trees follow (0x007A296D).
+    #[test]
+    fn draw_or_sheathe_unarmed_rows() {
+        let only_unarmed = |r| r == 110 || r == 111;
+        assert_eq!(
+            draw_or_sheathe_step(true, 0, only_unarmed),
+            StanceStep::Hands { unarmed: Some(110) }
+        );
+        assert_eq!(
+            draw_or_sheathe_step(false, 0, only_unarmed),
+            StanceStep::Hands { unarmed: Some(111) }
+        );
+        assert_eq!(
+            draw_or_sheathe_step(true, 1, only_unarmed),
+            StanceStep::Hands { unarmed: None }
+        );
+        assert_eq!(
+            draw_or_sheathe_step(true, 0, |_| false),
+            StanceStep::Hands { unarmed: None }
+        );
     }
 }

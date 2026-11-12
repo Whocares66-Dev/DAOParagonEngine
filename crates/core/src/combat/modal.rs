@@ -855,6 +855,33 @@ mod tests {
         assert_eq!(world.get(c).unwrap().appearance, BEAR);
     }
 
+    /// `ForScript_EnableWeaponTrail` (0x006A01B0): the flag is stored only for a creature with an animation base (0x006A01C0), which a
+    /// first row of no kind never has (`AnimBase::Create` 0x00A61770).
+    #[test]
+    fn enable_weapon_trail_is_kept_only_by_a_creature_with_a_base() {
+        let (mut world, _, c) = scene(&[]);
+        let trail = |world: &mut World, appearance: i32| {
+            world.get_mut(c).unwrap().appearance = appearance;
+            world.get_mut(c).unwrap().creature.first_appearance = None;
+            world.get_mut(c).unwrap().creature.weapon_trail = false;
+            let mut f = Functions::new(world);
+            f.data = Some(&Kinds);
+            let script = Arc::new(Script::assemble(
+                "trail",
+                vec![
+                    Op::Const(Value::Int(1)),
+                    Op::Const(Value::Object(0)),
+                    Op::Action { command: 185, args: 2 },
+                    Op::Retn,
+                ],
+            ));
+            crate::vm::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
+            world.get(c).unwrap().creature.weapon_trail
+        };
+        assert!(!trail(&mut world, 0), "no kind, no base: unchanged");
+        assert!(trail(&mut world, HUMANOID), "a base: set");
+    }
+
     #[test]
     fn a_row_the_loaded_model_cannot_take_leaves_the_creature_as_it_is() {
         // SETAPPEARANCETYPE 0x00674C80 applies the copy only where the model's kind bits overlap the new row's.

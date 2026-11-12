@@ -487,7 +487,9 @@ pub fn plan_shot(
         (None, None) => 0.0,
     };
     let aim_speed = match (duration, clips.aim) {
-        (Some(d), Some(length)) => (length / d).max(0.1),
+        // `QueueAimFireIfSeen` (0x007A4DD0): the speed is the Aim clip's length over the duration (`FIDIV` at 0x007A4E95, taken
+        // for a duration above 0: 0x007A4E7C), with no lower bound.
+        (Some(d), Some(length)) => length / d,
         _ => 1.0,
     };
     let wait = aim_loop.unwrap_or(0.0).max(0.0);
@@ -721,6 +723,33 @@ mod tests {
             assert_eq!(blows.len(), 1);
             assert_eq!(blows[0].at, now + 1.5 * IMPACT_AT);
         }
+    }
+
+    /// `QueueAimFireIfSeen` (0x007A4DD0): the Aim clip plays at its length over the attack time (0x007A4E95) with no lower bound, so a
+    /// time more than ten times the clip is a speed under 0.1.
+    #[test]
+    fn the_aim_speed_is_the_clips_length_over_the_time_with_no_floor() {
+        let clips = ShotClips {
+            aim: Some(1.0),
+            aim_loop: true,
+            fire: Some(0.8),
+            withdraw: Some(0.4),
+        };
+        let ms = Duration::from_millis(100);
+        let plan = plan_shot(
+            0.0,
+            Some(20.0),
+            None,
+            &clips,
+            &ShotEvents {
+                aim_load: None,
+                fire_load: None,
+                fire_launch: None,
+            },
+            ms,
+            ms,
+        );
+        assert!((plan.aim_speed - 0.05).abs() < 1e-6, "{}", plan.aim_speed);
     }
 
     /// A shot's arrow is made at its load event (Aim's, scaled by the aim's speed, else Fire's) before the string is let go, the

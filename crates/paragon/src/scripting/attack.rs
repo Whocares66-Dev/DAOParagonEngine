@@ -762,10 +762,10 @@ impl Attacking<'_> {
     /// `s_weaponSetNone`), else the combat trees (`SetCombatTrees(1)`). The overlay argument only chooses the not-drawn branch.
     fn prepare(&mut self, object: u32, body: &mut Body<'_>) -> f32 {
         let now = self.now;
-        let (drawn, fighting) = self.world.0.get(object).map_or((true, false), |o| {
+        let (drawn, combat_state) = self.world.0.get(object).map_or((true, 0), |o| {
             (
                 paragon_core::weapons_drawn(o),
-                o.state.get("combat_state").copied().unwrap_or(0) == 1,
+                o.state.get("combat_state").copied().unwrap_or(0),
             )
         });
         if drawn {
@@ -783,7 +783,7 @@ impl Attacking<'_> {
             body.transitions,
             object,
             true,
-            fighting,
+            combat_state,
             now,
         );
         self.say(format!(

@@ -1149,6 +1149,11 @@ extern "C"
         return index && index->index && uid && index->index->Whole(uid) ? 1 : 0;
     }
 
+    uint32_t dl_index_addin_count(const dl_index *index)
+    {
+        return index && index->index ? static_cast<uint32_t>(index->index->AddIns().size()) : 0;
+    }
+
     dl_index *dl_index_build_copies(const char *game, const char *documents, const char *cache,
                                     const char *archive_copies)
     {

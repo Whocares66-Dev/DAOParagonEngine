@@ -938,6 +938,44 @@ fn shapes() {
     assert_eq!(ids(run(&mut world, at, filter)), [thing]);
 }
 
+/// GetObjectsInArea (`GetObjectsInAreaOrAOE` 0x00672CC0, command 0x2C3): with no tag the area's own list, +0x690, in x order, an
+/// object joining at an x already there before the others of it (`FindObjectIndexByX` 0x0067CD00, 0x0067CD83); with a tag
+/// the module's tag index in its order (`GetObjectsInAreaByTag` 0x00601860), the objects of the area, the tag compared whole
+/// and exactly (0x00601954).
+#[test]
+fn get_objects_in_area_by_the_exes_lists() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let other = area_with(&mut world);
+    let a = world.add(ObjectType::Placeable, "tag", "a", area, [3.0, 0.0, 0.0]);
+    let b = world.add(ObjectType::Placeable, "x", "b", area, [1.0, 0.0, 0.0]);
+    let c = world.add(ObjectType::Placeable, "tag", "c", area, [1.0, 0.0, 0.0]);
+    let _away = world.add(ObjectType::Placeable, "tag", "d", other, [0.0; 3]);
+    let ids = |v: Vec<Value>| match &v[..] {
+        [Value::Array(_, e)] => e.iter().filter_map(Value::object).collect::<Vec<_>>(),
+        _ => panic!("{v:?}"),
+    };
+    let call = |world: &mut World, tag: Option<&str>| {
+        let mut ops = Vec::new();
+        if let Some(t) = tag {
+            ops.push(s(t));
+        }
+        ops.push(object(area));
+        ops.push(Op::Action {
+            command: 707,
+            args: 1 + u8::from(tag.is_some()),
+        });
+        ids(run(world, a, ops))
+    };
+    // The area's controlled creature, made by `area_with` at x 500, is last.
+    assert_eq!(call(&mut world, None)[..3], [c, b, a]);
+    assert_eq!(call(&mut world, Some(""))[..3], [c, b, a]);
+    // The index lists the newest first among equal tags.
+    assert_eq!(call(&mut world, Some("tag")), [c, a]);
+    // Compared exactly: another case is another tag.
+    assert!(call(&mut world, Some("TAG")).is_empty());
+}
+
 /// DestroyObject (objects.md): never inside the script, the event delivered with the world's
 /// next events; a non-destroyable object or the hero left with its destroy pending, so a later
 /// call does nothing; the first delay wins; an area is not destroyed.

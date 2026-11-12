@@ -172,6 +172,9 @@ impl crate::world::game::Data for AddIns {
     fn addin_whole(&self, uid: &str) -> bool {
         uid.eq_ignore_ascii_case("DAO_PRC_CP_1")
     }
+    fn addin_count(&self) -> usize {
+        1
+    }
     fn ini_value(&self, section: &str, key: &str) -> Option<String> {
         match (section, key) {
             ("GameOptions", "Locale") => Some("en".into()),
@@ -251,6 +254,25 @@ fn read_ini_entry_reads_the_file_but_never_online_options() {
         read_ini_entries(&RunCutscene, &[("DEBUGOPTIONS", "skipchargen")]),
         [text("1")]
     );
+}
+
+/// IsPRCAvailable (0x0066D930, command 836): TRUE where the add-in manager lists an add-in (0x0066D97E), FALSE with none.
+#[test]
+fn is_prc_available_0x0066d930_is_true_where_an_add_in_is_listed() {
+    let run = |data: Option<&dyn crate::world::game::Data>| {
+        let mut world = World::default();
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![Op::Action { command: 836, args: 0 }, Op::Retn],
+        ));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(&mut world);
+        functions.data = data;
+        machine.run(&script, &mut functions).unwrap();
+        machine.stack().to_vec()
+    };
+    assert_eq!(run(Some(&AddIns)), [Value::Int(1)]);
+    assert_eq!(run(None), [Value::Int(0)]);
 }
 
 #[test]
@@ -806,6 +828,31 @@ fn a_request_made_in_a_cutscene_waits_for_its_end() {
     world.begin_loading(7);
     assert_eq!(world.interface.game_mode, GameMode::Loading);
     assert!(world.interface.mode_requests.is_empty() && !world.world_held());
+}
+
+/// `GameModeController::TakeRequest` (0x00640C60) with the loading mode current: it takes a request only when slot 11 (`IsFinished`
+/// 0x006C51E0) or slot 12 (`IsInterruptible` 0x006C58C0, with the stack not empty) answers true; a load under way answers false to
+/// both, so a stack mode's request waits on the stack and a base mode's in the base slot until the load ends, and the stack is
+/// taken first.
+#[test]
+fn a_request_made_in_a_load_waits_for_the_loads_end() {
+    let mut world = World::default();
+    world.set_game_mode(GameMode::Explore, true);
+    assert!(!world.mode_request_waits(GameMode::Movie));
+    world.begin_loading(7);
+    assert_eq!(world.interface.game_mode, GameMode::Loading);
+    assert!(world.mode_request_waits(GameMode::Movie), "the load takes none");
+    world.set_game_mode(GameMode::Movie, false);
+    world.set_game_mode(GameMode::Combat, false);
+    assert_eq!(
+        world.interface.game_mode,
+        GameMode::Loading,
+        "neither is taken during the load"
+    );
+    // The host's forced base request is the load's end: the stack first (the movie), the base slot after.
+    world.set_game_mode(GameMode::Explore, true);
+    assert_eq!(world.interface.game_mode, GameMode::Movie);
+    assert!(!world.interface.loading.active);
 }
 
 /// Conversations and cuts share the controller's one stack (#367 review 1.5): first in, first out across them, a

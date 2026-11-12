@@ -441,6 +441,10 @@ struct Voice {
     /// clip is the creature's main node at the event [inferred: the exe keys by the clip's name, and the event does not
     /// carry the node].
     attached: Vec<(AnimationNodeIndex, VoiceId)>,
+    /// The sounds the creature's two emitters hold (CCCreature +0x870 and +0x8D0), which `StopAllSounds` ends: every clip sound but the
+    /// footsteps and the foley, which play in slots of their own (`PlayAnimationEventSound` 0x006B6290: ids 14 and 17 go to
+    /// `PlayMovementSoundInstance` 0x006AA940, whose instance no emitter holds; every other id goes to `PlayOnEmitter`).
+    emitter: Vec<VoiceId>,
     /// The walk/run parameter, 0 to 1.
     gait: f32,
     /// Where it last rustled in the vegetation and the distance for the next (`CCCreature` +0x9F0 and +0xA00).
@@ -449,6 +453,22 @@ struct Voice {
 
 #[derive(Resource, Default)]
 struct Voices(HashMap<Entity, Voice>);
+
+/// `CCCreature::StopAllSounds` (0x0069E590): the creature's emitters stop every sound they hold (`SoundEmitter::StopAllInstances`
+/// 0x005B95C0: `SoundEventInstance::Stop(instance, 0)` on each, the event's own fade-out).
+#[derive(Message, Clone, Copy, Debug)]
+pub struct StopAllSounds(pub Entity);
+
+/// The messages of [`StopAllSounds`]: the two emitters' calls (0x0069E599, the tail jump 0x0069E5A5) are one list here.
+fn stop_all_sounds(mut stops: MessageReader<StopAllSounds>, mut mixer: ResMut<Mixer>, mut voices: ResMut<Voices>) {
+    for StopAllSounds(entity) in stops.read() {
+        if let Some(voice) = voices.0.get_mut(entity) {
+            for id in voice.emitter.drain(..) {
+                mixer.stop_event(id);
+            }
+        }
+    }
+}
 
 /// The fade of a sound stopped by its clip (`StopEvent` 0x005BE650: event property 0x25, the fade-out, set to 400 ms before
 /// `Event::stop`; `sound_settings` row 6).
@@ -475,7 +495,11 @@ impl Plugin for CreatureSoundPlugin {
         app.init_resource::<Voices>()
             .init_resource::<Flights>()
             .add_message::<ProjectileSound>()
-            .add_systems(Update, (gait_and_vegetation, release_clip_sounds, clip_sounds).chain())
+            .add_message::<StopAllSounds>()
+            .add_systems(
+                Update,
+                (gait_and_vegetation, release_clip_sounds, clip_sounds, stop_all_sounds).chain(),
+            )
             // In the frame the scripts launch or land a projectile (use_abilities, then carry_out).
             .add_systems(
                 Update,
@@ -655,6 +679,8 @@ fn clip_sounds(
         // Whether the last `play` had an event path to play: `PlayAnimationEventSound` (0x006B6290) calls
         // `PlayMovementSoundInstance` once per path `LookupSoundEventPaths` gives, so with none the slot is left alone.
         let tried = std::cell::Cell::new(false);
+        // The sounds started through the emitters (every id but 14 and 17, see `Voice::emitter`).
+        let emitted = std::cell::RefCell::new(Vec::new());
         let stealthed = w
             .get(so.0)
             .is_some_and(|o| o.state.get("stealth").copied().unwrap_or(0) != 0);
@@ -673,6 +699,7 @@ fn clip_sounds(
                         mixer.add_decibels(v, stealth_db);
                     }
                 }
+                emitted.borrow_mut().extend(voices.iter().copied());
                 *started.borrow_mut() = voices;
             }
             None => debug!("sound: {what} of {} has no event (surface {surface}, {:?})", so.0, m),
@@ -722,6 +749,9 @@ fn clip_sounds(
                 let walk_run = state.gait;
                 started.borrow_mut().clear();
                 play(path, &[("walk/run", walk_run)], "footstep");
+                // The foot down's sound plays in a movement slot (`PlayMovementSoundInstance` 0x006AA940, from `PlayAnimationEventSound`
+                // 0x006B6290), which no emitter holds.
+                emitted.borrow_mut().clear();
                 // The stamp is taken only when a sound started (`PlayMovementSoundInstance`'s answer, 0x006B6290).
                 if keep(&mut state.feet[foot], &mut state.attached) {
                     state.last_foot[foot] = now;
@@ -738,6 +768,8 @@ fn clip_sounds(
                     &[("walk/run", walk_run)],
                     "foley",
                 );
+                // The foley takes a movement slot as well (0x006B6290 -> `PlayMovementSoundInstance`), not an emitter.
+                emitted.borrow_mut().clear();
                 // The two slots take it in turn, the turn passing when the sound played (0x006B6290).
                 let slot = usize::from(state.foley_flip);
                 if keep(&mut state.foley[slot], &mut state.attached) {
@@ -805,6 +837,8 @@ fn clip_sounds(
         for old in to_stop {
             mixer.stop_event(old);
         }
+        state.emitter.retain(|&v| mixer.alive(v));
+        state.emitter.extend(emitted.into_inner());
     }
 }
 
@@ -1010,5 +1044,42 @@ mod tests {
         );
         assert_eq!(wall_impact(&install, Some(21), 99), None);
         assert_eq!(wall_impact(&install, None, 5), None);
+    }
+
+    /// `CCCreature::StopAllSounds` (0x0069E590, the calls at 0x0069E599 and 0x0069E5A5): every sound the creature's emitters hold is
+    /// stopped by its own fade-out, and the list is emptied; another creature's sounds play on.
+    #[test]
+    fn stop_all_sounds_ends_the_creatures_emitter_sounds() {
+        use crate::audio::mixer::VoiceSpec;
+        use crate::audio::soundbank::SoundBank;
+        use crate::audio::soundbank::Wave;
+        use std::sync::Arc;
+        bevy::tasks::AsyncComputeTaskPool::get_or_init(Default::default);
+        let mut mixer = Mixer::new(Arc::new(SoundBank::new(std::path::Path::new("."))));
+        mixer.off = false;
+        let mut play = || {
+            mixer.play(VoiceSpec::new(
+                "test",
+                Wave {
+                    bank: "none".into(),
+                    index: 0,
+                },
+                1.0,
+            ))
+        };
+        let (mine, other) = (play(), play());
+        let mut app = App::new();
+        let (a, b) = (app.world_mut().spawn_empty().id(), app.world_mut().spawn_empty().id());
+        let mut voices = Voices::default();
+        voices.0.entry(a).or_default().emitter.push(mine);
+        voices.0.entry(b).or_default().emitter.push(other);
+        app.insert_resource(mixer)
+            .insert_resource(voices)
+            .add_message::<StopAllSounds>()
+            .add_systems(Update, stop_all_sounds);
+        app.world_mut().write_message(StopAllSounds(a));
+        app.update();
+        assert!(app.world().resource::<Voices>().0[&a].emitter.is_empty());
+        assert_eq!(app.world().resource::<Voices>().0[&b].emitter, vec![other]);
     }
 }

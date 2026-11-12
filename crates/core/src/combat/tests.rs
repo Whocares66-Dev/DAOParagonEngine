@@ -143,6 +143,59 @@ fn class_condition_refuses_each_class_by_its_own_bit() {
     assert_eq!(class_refusal(4, 0x200), None);
 }
 
+/// IsMoving (0x00666550): a creature is moving when its mover's state (+0xB20) is not 0 (0x0066658D), a move command or not.
+#[test]
+fn is_moving_reads_the_movers_state_not_the_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(call(&mut w, c, 388, &[O(c)]), [I(0)]);
+    w.moving.insert(c);
+    assert_eq!(
+        call(&mut w, c, 388, &[O(c)]),
+        [I(1)],
+        "following, fleeing or turning in place"
+    );
+    w.moving.clear();
+    w.get_mut(c).unwrap().current = Some(crate::CommandData {
+        kind: crate::commands::MOVE_TO_LOCATION,
+        ..Default::default()
+    });
+    assert_eq!(
+        call(&mut w, c, 388, &[O(c)]),
+        [I(0)],
+        "a move command alone is not the state"
+    );
+}
+
+/// `CharGen_ClearAbilityList` (0x0066A0D0 -> `ForScript_CharGen_ClearAbilityList` 0x0071F160): kind 1 to 3 empties that type's vector
+/// by `RemoveAbility` (0x0071EF00, the call at 0x0071F1D0), kind 0 the vectors of 1 to 3 (the item vector's skipped, 0x0071F18B),
+/// any other kind none; a member's survival is worked out again (0x0071F002), as with the script's RemoveAbility.
+#[test]
+fn chargen_clear_ability_list_removes_each_ability_of_the_vectors() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let give = |w: &mut World| {
+        for a in [100, 101, 102] {
+            w.get_mut(c).unwrap().abilities.add_ability(a);
+        }
+    };
+    let left = |w: &World| -> Vec<i32> { w.get(c).unwrap().abilities.iter().copied().collect() };
+    give(&mut w);
+    call_abi(&mut w, 320, &[O(c), I(4)]);
+    assert_eq!(left(&w), [100, 101, 102], "a kind past 3 has no vector");
+    call_abi(&mut w, 320, &[O(c), I(2)]);
+    assert_eq!(left(&w), [100, 102]);
+    call_abi(&mut w, 320, &[O(c), I(1)]);
+    assert_eq!(left(&w), [102]);
+    give(&mut w);
+    call_abi(&mut w, 320, &[O(c)]);
+    assert_eq!(
+        left(&w),
+        [102],
+        "kind 0: the talents', spells' and skills' vectors, not the items'"
+    );
+}
+
 #[test]
 fn abilities_available_counted_removed_and_conditioned() {
     let mut w = World::default();

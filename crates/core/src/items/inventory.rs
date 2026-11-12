@@ -415,6 +415,17 @@ impl Functions<'_> {
         items
     }
 
+    /// A creature's pack in the order the exe's Inventory walks it: the Backpack's items, then the PlotItems' (`Inventory::CreateIterator`
+    /// 0x00740530 appends the two lists in that order; `Inventory::RemoveByTag` 0x00740430 walks them in it). An item with the plot
+    /// flag is kept in PlotItems, any other in the Backpack (`Inventory::FindLocationFor` 0x0073F710 tests the byte +0x2C4 first), so the
+    /// plot items go last, each group in the pack's own order.
+    pub(super) fn backpack_then_plot(&self, items: Vec<u32>) -> Vec<u32> {
+        let (plot, rest): (Vec<u32>, Vec<u32>) = items
+            .into_iter()
+            .partition(|&i| self.world.get(i).and_then(|o| o.item.as_ref()).is_some_and(|d| d.plot));
+        rest.into_iter().chain(plot).collect()
+    }
+
     /// The items with exactly this tag an object holds, for `CountItemsByTag` (0x006A2EA0 to `Backpack::CountByTag`,
     /// which compares the item's tag (+0xB8) with the string by `std::operator==` at 0x006A2EB7: case-sensitive).
     pub(super) fn held_by_tag(&self, o: u32, tag: &str) -> Vec<u32> {
@@ -965,14 +976,6 @@ impl Functions<'_> {
         self.take_item(item);
         self.add_item(item, to);
         true
-    }
-
-    /// An item taken out of its holder and added to `to` again (the store's close, 0x007EC8B0: `ForScript_RemoveItem(item, -1)` then
-    /// `ItemLocation::AddItemTo`, so an item that can stack merges onto what is there). No `can_add` test: the add refuses nothing it
-    /// cannot place (what does not fit is placed).
-    pub(crate) fn reseat(&mut self, item: u32, to: u32) {
-        self.take_item(item);
-        self.add_item(item, to);
     }
 
     /// `body` run with the bits `bits` or'd into the global item flags, which are put back after.

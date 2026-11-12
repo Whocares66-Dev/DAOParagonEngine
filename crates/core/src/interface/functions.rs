@@ -385,13 +385,15 @@ impl Functions<'_> {
         }
         // CharGen_ClearAbilityList 0x0066A0D0.
         if command == 320 {
-            // CharGen_ClearAbilityList (0x0071F160, DAOLib dev/script_commands/spells_combat.md):
-            // a creature's abilities of a type removed, by abi_base's AbilityType: 0 for talents,
-            // spells and skills (1 to 3), 1 to 3 that one alone; items (4) and any other type
-            // nothing. With no tables at hand an ability's type is not known and it is kept.
+            // CharGen_ClearAbilityList (0x0071F160, DAOLib dev/script_commands/spells_combat.md): a creature's abilities
+            // of a type removed, by abi_base's AbilityType: 0 for the vectors of talents, spells and skills (1 to 3, the
+            // vector of 4 skipped: 0x0071F18B), 1 to 3 that one alone; any other kind nothing (0x0071F17C: the loop
+            // starts and ends at 0). Each vector is emptied from its front by `RemoveAbility(ability, type, 0, 1)` (0x0071EF00,
+            // the call at 0x0071F1D0), the abilities in the order given ([`crate::combat::abilities`]); the creature must
+            // be a creature (0x0066A126), the vectors emptied by `ForScript_CharGen_ClearAbilityList` (the call at 0x0066A141). With no tables at hand an ability's vector is not known and it is kept.
             let o = m.pop_object()?;
             let kind = m.pop_int()?;
-            let types: &[i32] = match kind {
+            let vectors: &[i32] = match kind {
                 0 => &[1, 2, 3],
                 1 => &[1],
                 2 => &[2],
@@ -399,20 +401,43 @@ impl Functions<'_> {
                 _ => &[],
             };
             let data = self.data;
-            let type_of = |a: i32| data.and_then(|d| d.m2da_int(1, "AbilityType", a, ""));
-            if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
-                c.abilities.retain(|&a| !type_of(a).is_some_and(|t| types.contains(&t)));
+            let vector_of =
+                |a: i32| crate::combat::abilities::list_of(data.and_then(|d| d.m2da_int(1, "AbilityType", a, "")));
+            if self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
+                for &vector in vectors {
+                    let held: Vec<i32> = self
+                        .world
+                        .get(o)
+                        .map(|c| {
+                            c.abilities
+                                .iter()
+                                .copied()
+                                .filter(|&a| vector_of(a) == Some(vector))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    for ability in held {
+                        crate::world::creature::remove_ability(self, o, ability); // CALL 0x0071EF00 at 0x0071F1D0
+                    }
+                }
             }
             return Ok(());
         }
         // EnableWeaponTrail 0x0065E420 (the creature's +0xB6D byte).
         if command == 185 {
-            // EnableWeaponTrail (0x006A01B0): the flag kept on a creature with a model; the host switches its weapons'
-            // trails by it.
+            // EnableWeaponTrail (0x006A01B0): the flag (+0xB6D) is kept, and the weapons told, only where the creature has an
+            // animation base (the virtual 0x60 of its +0x70, tested at 0x006A01C0): one made once at its load for a first
+            // appearance row whose model kind is not 0 (`AnimBase::Create` 0x00A61770, as `SetAppearanceType` reads it:
+            // `Data::model_takes_appearance` answers none for a row with no kind). The host switches its weapons' trails by it.
             let o = m.pop_object()?;
             let on = m.pop_int()?;
+            let data = self.data;
             if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
-                c.creature.weapon_trail = on != 0;
+                let first = c.creature.first_appearance.unwrap_or(c.appearance);
+                let has_base = data.is_none_or(|d| d.model_takes_appearance(first, first).is_some()); // the virtual 0x60 call at 0x006A01BC
+                if has_base {
+                    c.creature.weapon_trail = on != 0;
+                }
             }
             return Ok(());
         }
@@ -1190,13 +1215,24 @@ impl Functions<'_> {
             189 => m.push(Value::Int(self.world.interface.auto_pause_combat.into())),
             601 => m.push(Value::Int(self.world.interface.show_special_move_floaties.into())),
             602 => m.push(Value::Int(self.world.interface.plot_assist)),
-            // Debug helpers off (GetDebugHelpersEnabled 0x00653C30: always 0); no DLC store (IsPRCAvailable 0x0066D930).
-            331 | 836 => m.push(Value::Int(0)),
+            // Debug helpers off (GetDebugHelpersEnabled 0x00653C30: always 0).
+            GET_DEBUG_HELPERS_ENABLED => m.push(Value::Int(0)), // StackPushInteger, 0x00653C38
+            // IsPRCAvailable (0x0066D930): 1 where the add-in manager lists any add-in (the vector's size over 0x2A4 above 0:
+            // 0x0066D97B, `SETG` at 0x0066D97E, answered at 0x0066D9C8..0x0066D9D2), else the online features' list (+0x6D1C, 0x1D0 an
+            // entry: 0x0066D99B..0x0066D9C0). That list is filled over the network by the store's offers; Paragon makes no such
+            // connection, so it lists none and only the add-ins count.
+            // StackPushInteger, 0x0066D9DF; the add-in manager's list asked at 0x0066D955
+            IS_PRC_AVAILABLE => m.push(Value::Int((self.data.is_some_and(|d| d.addin_count() > 0)).into())),
             _ => unreachable!("arity() lists only these"),
         }
         Ok(())
     }
 }
+
+/// script command 331, GetDebugHelpersEnabled (0x00653C30, registered at `006753ce`).
+const GET_DEBUG_HELPERS_ENABLED: u16 = 331;
+/// script command 836, IsPRCAvailable (0x0066D930, registered at `00679620`).
+const IS_PRC_AVAILABLE: u16 = 836;
 
 /// The arguments the interface and meta functions take (script.ldf).
 pub(crate) fn arity(command: u16) -> Option<u8> {

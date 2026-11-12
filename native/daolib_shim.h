@@ -138,6 +138,8 @@ extern "C"
     // Whether an add-in is installed, enabled in AddIns.xml and has every copy readable (core's
     // Index::Whole): 1 or 0. uid in any case.
     int dl_index_whole(const dl_index *index, const char *uid);
+    // The add-ins AddIns.xml lists (the exe's add-in manager's list, which IsPRCAvailable counts).
+    uint32_t dl_index_addin_count(const dl_index *index);
     void dl_index_free(dl_index *index);
     // The resources, by name in lower case, sorted.
     size_t dl_index_resource_count(const dl_index *index);

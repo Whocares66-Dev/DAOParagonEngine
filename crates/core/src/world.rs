@@ -718,6 +718,10 @@ pub struct Dying {
 /// the creature handler's own, which places a creature.
 pub const LOCATION_EVENT: i32 = 0x18;
 
+/// The units of a tag the module's tag index holds (`CCModule::GetObjectsInAreaByTag` 0x00601860: `ECString::Left(tag, 0x40)` at
+/// 0x00601893; `ForScript_GetObjectByTag` 0x005FF450 cuts the same).
+pub const TAG_INDEX_UNITS: usize = 64;
+
 #[derive(Debug)]
 pub struct World {
     objects: HashMap<u32, Object>,
@@ -1939,6 +1943,13 @@ impl World {
     /// runs in; forced, as the host's loads enter it.
     pub fn begin_loading(&mut self, kind: i32) {
         self.interface.loading_kind = kind;
+        // `GameModeLoadingState::Begin` (0x006C50B0) sets the state's active byte, which `IsFinished` (0x006C51E0) answers by, and
+        // clears its fields, the interruptible byte (+0xC4) among them; the host's loads are none of the new game's, whose
+        // `NewSave` phase sets it ([`LoadPhase::NewSave`]).
+        self.interface.loading = crate::interface::mode_effects::LoadingFlags {
+            active: true,
+            ..Default::default()
+        };
         // The host's load is made at once, whatever the mode, and what waited on a cut goes with it; the engine's request for
         // 9 would wait for a cut's end on the stack like any other (`Self::set_game_mode`), which no host load here does.
         self.interface.mode_requests.clear();
@@ -2000,6 +2011,24 @@ impl World {
             }
             return;
         }
+        // The loading mode takes none until its load is finished (`Self::mode_request_waits`): a stack mode's request waits on the
+        // controller's stack, a base mode's in the base slot, and the host's forced base request is the load's end, the take
+        // (the take, `Self::take_mode_request`) with it.
+        if self.interface.game_mode == GameMode::Loading && self.mode_request_waits(mode) {
+            // `TakeRequest` slot 11, 12 calls: 0x00640C9C, 0x00640CAA
+            if !mode.is_base() {
+                self.request(mode, force);
+            } else {
+                self.interface.base_mode = mode;
+                if force {
+                    // The load over (the state's active byte cleared, so `IsFinished` 0x006C51E0 answers true): the controller's take,
+                    // the stack first, so a conversation or a cut asked during the load follows it directly, else the base slot.
+                    self.interface.loading.active = false;
+                    self.take_mode_request();
+                }
+            }
+            return;
+        }
         // A conversation takes no request either until it is over (GameModeDialog, vftable 0x00B0E3DC: slot 10, base mode,
         // and slot 12, interruptible, are the false stub 0x005C5E80; slot 11, finished, 0x00561A60 reads +0x2BC, set by the
         // mode's slots 5 and 6 and by 0x0068D810 and 0x0068F640 as the conversation ends, cleared in 0x006913E0; checked
@@ -2050,7 +2079,9 @@ impl World {
     /// now. The host answers with `Self::enter_conversation` or, where `Conversation::Start` refuses it
     /// (`GameModeDialog::AcceptData` 0x0068FDA0), `Self::refuse_conversation`.
     pub fn ask_conversation(&mut self, request: crate::interface::ConversationRequest) {
-        if matches!(self.interface.game_mode, GameMode::Cutscene | GameMode::Dialog) {
+        if matches!(self.interface.game_mode, GameMode::Cutscene | GameMode::Dialog)
+            || (self.interface.game_mode == GameMode::Loading && self.mode_request_waits(GameMode::Loading))
+        {
             self.interface.mode_requests.push_back(crate::interface::ModeRequest {
                 mode: GameMode::Dialog,
                 force: true,
@@ -2261,6 +2292,15 @@ impl World {
             // second cut plays after the first has ended by itself, its end script run in its time. A movie's mode is the same
             // (`IsFinished` 0x006DC3A0).
             GameMode::Cutscene | GameMode::Movie => true,
+            // The loading mode (vftable: slot 10, base mode, the inherited false stub; slot 11, `IsFinished` 0x006C51E0, the state's
+            // active byte clear; slot 12, `IsInterruptible` 0x006C58C0, +0xC4) takes a request only once the load is finished, or
+            // while interruptible with a request on the stack (`GameModeController::TakeRequest` 0x00640C60: the three slot calls
+            // at its loop head); the request asked for goes on that stack, so an interruptible load takes it.
+            GameMode::Loading => {
+                let flags = self.interface.loading;
+                // The request asked for is on the stack when the take looks (`stack_waiting`).
+                !GameMode::Loading.take_request(flags.is_finished(), flags.interruptible, true)
+            }
             // A conversation the cut's end took for the host is started under mode 4 (dialogue.rs): not held.
             GameMode::Dialog => mode != GameMode::Dialog,
             _ => false,
@@ -2975,7 +3015,7 @@ impl World {
     pub fn tagged(&self, tag: &str) -> Vec<u32> {
         // Compared in place, with no copy of each object's tag: this runs over every object at each call (#333).
         fn cut(t: &str) -> impl Iterator<Item = u16> + '_ {
-            t.encode_utf16().take(64)
+            t.encode_utf16().take(TAG_INDEX_UNITS)
         }
         let matching: Vec<&Object> = self
             .objects

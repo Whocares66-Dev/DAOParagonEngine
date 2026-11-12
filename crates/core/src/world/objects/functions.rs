@@ -452,18 +452,25 @@ impl Functions<'_> {
             // GetObjectsInArea (command 0x2C3 of 0x00672CC0; its branch at 0x00672D1E): the area's objects, the tag optional (vm/functions.rs).
             707 => {
                 let area = m.pop_object()?;
-                let tag = m.pop_string()?;
-                let mut ids: Vec<u32> = self
-                    .world
-                    .ids()
-                    .into_iter()
-                    .filter(|&id| {
-                        self.world
-                            .get(id)
-                            .is_some_and(|o| o.area == area && (tag.is_empty() || o.tag.eq_ignore_ascii_case(&tag)))
-                    })
-                    .collect();
-                ids.sort_unstable();
+                let tag = m.pop_string()?; // 0x00672D3A, only for more than 1 argument (vm/functions.rs gives the empty default)
+                let ids: Vec<u32> = if tag.is_empty() {
+                    // No tag: the area's own list, +0x690 (0x00672D8A: `objectVector = area + 0x690`), in its x order.
+                    crate::world::creature::area_by_x(self.world, area)
+                } else if tag.encode_utf16().count() > crate::world::TAG_INDEX_UNITS {
+                    // `GetObjectsInAreaByTag` (0x00601860, called at 0x00672DAA) compares each index entry, which the index
+                    // holds cut to its first 64 units, with the whole tag (`std::operator==`, the call at 0x00601954, the
+                    // test at 0x0060195B): a longer tag is equal to none and the walk ends at the first entry.
+                    Vec::new()
+                } else {
+                    // A tag: the module's tag index from the tag's first entry, in the index's order (`FindTagIndex` 0x005FF370 at
+                    // 0x006018CE, the walk 0x006018E0..0x00601A38), the objects whose area is the one asked (the slot 0xA0 answer
+                    // against the area at 0x006019E0).
+                    self.world
+                        .tagged(&tag)
+                        .into_iter()
+                        .filter(|&id| self.world.get(id).is_some_and(|o| o.area == area))
+                        .collect()
+                };
                 m.push(Value::Array(OBJECTS, ids.into_iter().map(Value::Object).collect()));
             }
             // SetName 0x0066BA00: handler (DAOLib dev/script_commands)

@@ -789,11 +789,15 @@ impl Functions<'_> {
             }
             // IsMoving 0x00666550: handler (DAOLib dev/script_commands)
             388 => {
-                // Moving while a move command is under way.
+                // IsMoving (0x00666550): a creature (`GetCreatureById`, 0x00666582) whose mover's state (+0xB20, the movement
+                // controller's +0xF0) is not 0 (`CMP [EAX+0xB20], EDX` at 0x0066658D, `SETNZ`): walking, running, stopping or
+                // turning in place, whatever drives it, not only a move command. The host keeps those creatures in
+                // `World::moving` as its walkers move.
                 let o = m.pop_object()?;
-                let moving = self.world.get(o).and_then(|o| o.current.as_ref()).is_some_and(|c| {
-                    c.kind == crate::commands::MOVE_TO_LOCATION || c.kind == crate::commands::MOVE_TO_OBJECT
-                });
+                let moving = self
+                    .world
+                    .get(o)
+                    .is_some_and(|c| c.kind == ObjectType::Creature && self.world.moving.contains(&o));
                 m.push(Value::Int(moving.into()));
             }
 

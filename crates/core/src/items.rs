@@ -107,6 +107,17 @@ pub(crate) const NO_EVENTS: u32 = 0x2;
 pub(crate) const NO_MERGE: u32 = 0x1;
 pub(crate) const NO_ALERT: u32 = 0x4;
 pub(crate) const NO_CAN_ADD: u32 = 0x10;
+/// Bit 3 of the global item flags, which `ItemLocation::AddItemTo` (0x00762B90) sets around its add (`g_inventoryFlags | 8`); no rule
+/// ported reads it.
+pub(crate) const ADD_ITEM_TO: u32 = 0x8;
+
+/// `ItemLocation::AddItemTo` (0x00762B90): the item placed in `to`'s inventory with the global item flags |= 8 around the add
+/// ([`ADD_ITEM_TO`], read by no rule ported), so an item that can stack merges onto what is there. No `can_add` test of its own: the
+/// caller's flags say (0x10 skips it); what does not fit is placed. The store's close (0x007EC8B0) adds each item it took out so, under
+/// the flags 0x10 (its calls at 0x007ECD6D and 0x007ECE33).
+pub(crate) fn add_item_to(f: &mut crate::vm::functions::Functions<'_>, item: u32, to: u32) -> bool {
+    f.with_flags(ADD_ITEM_TO, |f| f.add_item(item, to))
+}
 pub(crate) const NO_WRAPPER_CHECK: u32 = 0x100;
 /// The party's OnItemAdded does not mark the item newly acquired.
 pub(crate) const NO_NEW_MARK: u32 = 0x40;

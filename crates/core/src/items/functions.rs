@@ -242,7 +242,10 @@ impl Functions<'_> {
                             Vec::new()
                         };
                         let backpack = if option != OPTION_EQUIPPED {
-                            self.held(o, OPTION_BACKPACK)
+                            // With bIgnorePlotItems the exe iterates the Backpack alone (the container at +8 of the Inventory's, 0x00672676),
+                            // here the plot items are filtered out below. The Inventory's iterator (the Inventory attribute at 0x00672660, its iterator `Inventory::CreateIterator` 0x00740530): the Backpack's items,
+                            // then the PlotItems'.
+                            self.backpack_then_plot(self.held(o, OPTION_BACKPACK)) // the Inventory iterator, 0x00672666
                         } else {
                             Vec::new()
                         };
@@ -328,14 +331,19 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let tag = m.pop_string()?;
                 let mut n = m.pop_int()?;
-                let all = n < 0;
+                // `ItemLocation::RemoveByTag` (0x00761B30): only a count of -1 means all (`local_81 = count == -1`, 0x00761B9D); any
+                // other negative count takes nothing, the loop ending at once as the count is not above the 0 taken (0x00761BFD).
+                let all = n == -1;
                 // The tag match is exact, `std::operator==` in `ItemLocation::RemoveByTag` 0x00761B30, reached by the slot-8 call at 0x006661A1; `held_by_tag_in` ignores case.
                 let exact = |f: &Self, option| {
                     let mut items = f.held_by_tag_in(o, &tag, option);
                     items.retain(|&i| f.world.get(i).is_some_and(|i| *i.tag == *tag));
                     items
                 };
-                let backpack = exact(self, OPTION_BACKPACK);
+                // The Inventory's `RemoveByTag` (0x00740430) takes the Backpack's matches first and the PlotItems' after them (the call
+                // at 0x007404BE, for all or for a count the first did not fill): an item with the plot flag is kept in PlotItems
+                // (`Inventory::FindLocationFor` 0x0073F710), so the pack's plot items come last.
+                let backpack = self.backpack_then_plot(exact(self, OPTION_BACKPACK)); // the slot-8 call at 0x006661A1
                 let equipment = exact(self, OPTION_EQUIPPED);
                 let in_backpack: i32 = backpack
                     .iter()
@@ -356,7 +364,8 @@ impl Functions<'_> {
                     .map(|i| (i, false))
                     .chain(equipment.into_iter().map(|i| (i, true)))
                 {
-                    if n == 0 || (worn && all) {
+                    // 0x00761BFD: `count <= taken` ends the walk (a count of 0 or any negative but -1).
+                    if (n <= 0 && !all) || (worn && all) {
                         break;
                     }
                     let removed = self.remove_item(item, n);

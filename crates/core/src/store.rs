@@ -419,7 +419,7 @@ impl Functions<'_> {
 
 /// The store screen's close (`Store::HandleMessage_CloseStoreMessage` 0x007EC8B0): every store item's and backpack item's trade
 /// state goes to 0, and the store items that were sold (2) and the backpack items that were bought (1) are taken out and added
-/// again, backpack's first, so that stacks that differed only in their state merge. (The exe also sends telemetry, and clears
+/// again, the backpack's first (all the removes, then all the adds, of each), so that stacks that differed only in their state merge. (The exe also sends telemetry, and clears
 /// the `Store` token; the latter is the interface's.)
 pub fn close(f: &mut Functions<'_>, store: u32) {
     let party = f.world.party();
@@ -438,13 +438,25 @@ pub fn close(f: &mut Functions<'_>, store: u32) {
     for item in store_items.iter().chain(&pack_items) {
         set_trade(f.world, *item, 0);
     }
-    for item in bought {
-        f.reseat(item, party);
-    }
-    for item in sold {
-        f.reseat(item, store);
-    }
+    // The removes and the adds run with the global item flags |= 6, no events and no alert (0x007ECB09); the bought items (the
+    // party's) are all taken out (`ForScript_RemoveItem(item, -1)`, the loops from 0x007ECCC5 and 0x007ECCD2), then each added again
+    // (`ItemLocation::AddItemTo`, the loop from 0x007ECD12) with the flags |= 0x10, no limit (0x007ECD23); then the sold items
+    // (the store's) the same way (0x007ECDCE, 0x007ECE01), so a stack taken out is gone from the pack when the others come back.
+    f.with_flags(CLOSE_FLAGS, |f| {
+        for (items, to) in [(bought, party), (sold, store)] {
+            for &item in &items {
+                f.take_item(item);
+            }
+            for &item in &items {
+                f.with_flags(crate::items::NO_CAN_ADD, |f| crate::items::add_item_to(f, item, to));
+            }
+        }
+    });
 }
+
+/// The global item flags the store's close runs under: no inventory events and no "Items received" alert, `g_inventoryFlags |= 6`
+/// (0x007ECB09).
+const CLOSE_FLAGS: u32 = crate::items::NO_EVENTS | crate::items::NO_ALERT;
 
 #[cfg(test)]
 mod tests {
@@ -605,7 +617,15 @@ mod tests {
         let potion = s.with(|f| f.create_items("potion", hero, 1, "", true));
         assert!(s.with(|f| sell(f, store, potion, 1)).is_ok());
         assert_eq!(trade_of(&s.world, potion), 2);
+        let (events, flags) = (s.world.pending_events().len(), s.world.inventory_flags);
         s.with(|f| close(f, store));
+        // 0x007ECB09: the removes and adds run with the flags |= 6, no inventory events and no alert, and the flags are put back.
+        assert_eq!(
+            s.world.pending_events().len(),
+            events,
+            "no INVENTORY_REMOVED or INVENTORY_ADDED"
+        );
+        assert_eq!(s.world.inventory_flags, flags);
         assert_eq!(trade_of(&s.world, potion), 0);
         // The sold potion was taken out and added again, so it stacks with the store's own if the base item allows.
         assert_eq!(s.world.backpack(store).len(), s.held(store).len());

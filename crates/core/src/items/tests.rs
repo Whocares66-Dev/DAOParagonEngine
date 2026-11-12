@@ -2635,6 +2635,35 @@ fn script_command_removeitemsbytag_0x006660c0_defaults_the_count_and_matches_the
     assert!(w.get(a).is_none() && w.get(b).is_none(), "no count removes all");
 }
 
+/// `ItemLocation::RemoveByTag` 0x00761B30: only a count of -1 is all (0x00761B9D); any other negative count takes nothing, the loop ending
+/// at once (0x00761BFD). `Inventory::RemoveByTag` 0x00740430 takes the Backpack's matches before the PlotItems' (0x007404BE).
+#[test]
+fn script_command_removeitemsbytag_0x00761b30_takes_nothing_for_a_negative_count_and_the_plot_items_last() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let make = |w: &mut World| {
+        let v = call(w, &data, c, 212, &[r("sword"), O(c), I(1), s("Foo"), I(0), I(1)]);
+        let [O(item)] = v[..] else { panic!() };
+        item
+    };
+    let (plot, plain) = (make(&mut w), make(&mut w));
+    w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+    call(&mut w, &data, c, 379, &[O(c), s("Foo"), I(-2)]);
+    assert!(
+        w.get(plot).is_some() && w.get(plain).is_some(),
+        "a count of -2 takes nothing"
+    );
+    call(&mut w, &data, c, 379, &[O(c), s("Foo"), I(1)]);
+    assert!(w.get(plain).is_none(), "the Backpack's match first");
+    assert!(
+        w.get(plot).is_some(),
+        "the PlotItems' only for what the Backpack did not fill"
+    );
+    call(&mut w, &data, c, 379, &[O(c), s("Foo"), I(-1)]);
+    assert!(w.get(plot).is_none(), "-1 takes the PlotItems' too");
+}
+
 /// `ScriptCommand::MOVEITEM` 0x00665EF0: g_inventoryFlags is OR'd with 0x10 around `ForScript_MoveItem` (0x00665FCF), so a
 /// target with no room still takes the item.
 #[test]

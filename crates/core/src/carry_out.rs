@@ -12,7 +12,7 @@ use crate::{
     SUBACTION_SWING, SUBACTION_WAIT, SUCCESSFUL, Subaction, USE_ABILITY, WAIT, World,
 };
 
-/// anim_combat 100 `enter`, a non-humanoid's start of combat.
+/// anim_combat 100 `enter`, a non-humanoid's start of combat (`CCCreature::EnterCombat` 0x006ABB9C: `SetInteger(0, 100)`).
 pub const ENTER: i32 = 100;
 
 /// The least reach of a conversation's walk to an object with no interaction radius ([`talk_approach`]: max(3, PerSpace + 1)).
@@ -25,76 +25,154 @@ pub fn stance_at_load(combat_state: i32, template_drawn: bool, unsheathed: bool)
     combat_state == 1 || (template_drawn && unsheathed)
 }
 
-/// What a change of the combat state asks of the stance (`fighting` the state now, `edge` that it differs from the last frame's).
-/// None where nothing is asked.
-pub fn stance_asked(edge: bool, fighting: bool, humanoid: bool, unsheathed: bool) -> Option<bool> {
-    if edge && fighting {
-        // CCCreature::SetCombatState's enter (0x006ABA40) calls 0x006A7F30(1) on every path.
-        Some(true)
-    } else if edge && (!humanoid || !unsheathed) {
-        // Its leave (0x006ABBF0): a non-humanoid or a sheathed creature calls 0x006A7F30(0) at once.
-        Some(false)
-    } else {
-        None
-    }
-}
+/// anim_combat 101 `exit`, a non-humanoid's end of combat (`CCCreature::LeaveCombat` 0x006ABD5F: `SetInteger(0, 0x65)`).
+pub const EXIT: i32 = 101;
 
-/// Whether a non-humanoid entering combat with no command under way plays row 100 `enter`.
-pub fn plays_enter(edge: bool, fighting: bool, humanoid: bool, has_current: bool) -> bool {
-    edge && fighting && !humanoid && !has_current
-}
+/// The animation row of a humanoid's moving draw overlay (`EnterCombat` 0x006ABB30's `PlayOverlayAnimation(0x6C)`, which `LeaveCombat`
+/// tests as active at 0x006ABC68: `PUSH 0x6C`; 108 `equip`).
+pub const OVERLAY_DRAW: i32 = 108;
+/// The animation row of a humanoid's moving sheathe overlay (`LeaveCombat`'s `PlayOverlayAnimation(0x6D)` at 0x006ABC85, 109).
+pub const OVERLAY_SHEATHE: i32 = 109;
 
-/// Row 100 `enter` as the command a non-humanoid entering combat is given.
-pub fn enter_command() -> CommandData {
-    // A non-humanoid entering combat with no command under way plays row 100 `enter` (0x006ABA40): a PlayAnimation put
-    // in front, static, with no add behaviour of its own (override -1), which holds it a clip's length before its first
-    // attack (the wolf's 0.75 s in vanilla). A humanoid's draw is the Sheathing below.
-    CommandData {
-        kind: PLAY_ANIMATION,
-        ints: vec![ENTER, 1, 0, 1],
-        is_static: true,
-        ..CommandData::default()
-    }
-}
-
-/// What a humanoid's change of combat state does with its weapons.
+/// What a creature's change of combat state does besides the trees (`CCCreature::EnterCombat` 0x006ABA40, `LeaveCombat` 0x006ABBF0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Draw {
-    /// Nothing: no change, a creature leaving combat with WeaponsDrawn set (0x006ABBF0: its weapons and trees stay), or one busy.
+    /// Nothing queued or played.
     None,
-    /// One under way (whose upper body plays the overlay instead, no command): its drawn state changes at once.
-    Overlay,
+    /// A non-humanoid's row 100 `enter` or 101 `exit` queued as a PlayAnimation in front ([`enter_command`], [`exit_command`]).
+    Animation(i32),
+    /// The upper-body overlay of a row played over the legs, `PlayOverlayAnimation(row, 0, 3.0)`, no command.
+    Overlay(i32),
     /// A Sheathing command queued.
     Sheathing,
 }
 
-/// What a humanoid's change of combat state does with its weapons (`edge` that the state differs from the last frame's, `free`
-/// that the creature has no command current or queued, `moving` that it is under way).
-pub fn humanoid_draw(
-    edge: bool,
-    fighting: bool,
-    humanoid: bool,
-    template_drawn: bool,
-    moving: bool,
-    free: bool,
-) -> Draw {
-    // A humanoid leaving combat with WeaponsDrawn set does nothing (0x006ABBF0): its weapons and trees stay.
-    let kept = edge && !fighting && humanoid && template_drawn;
-    if !(edge && humanoid && !kept) {
+/// What a change of the combat state does: the command or overlay, and the stance (`SetCombatTrees`, 0x006A7F30) it asks, none
+/// where the function returns without calling it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CombatChange {
+    pub draw: Draw,
+    pub trees: Option<bool>,
+}
+
+/// What a creature's state at a combat change is (the exe's own reads of it).
+#[derive(Clone, Copy, Debug)]
+pub struct CombatSeen {
+    /// `ScriptBackend::ForScript_IsHumanoid` (0x006A25A0).
+    pub humanoid: bool,
+    /// `CCCombatData::WeaponsDrawn` (0x007C34C0).
+    pub weapons_drawn: bool,
+    /// `CCObject::GetCurrentCommandType` (0x0073C600) is not 0.
+    pub has_current: bool,
+    /// The mover's state (+0xB20) is not 0.
+    pub moving: bool,
+    /// The combat record's byte +0xA ([`crate::TEMPLATE_DRAWN`]), which ends a humanoid's leave at once (0x006ABC3B).
+    pub kept: bool,
+}
+
+/// `CCCreature::EnterCombat` (0x006ABA40) for the creature `seen` and the animation rows it has active (`active`,
+/// `CCObject::IsAnimationActive` 0x00694E20).
+pub fn enter_combat(seen: CombatSeen, active: impl Fn(i32) -> bool) -> CombatChange {
+    if !seen.humanoid {
+        // 0x006ABB73: with a command current the trees only; with none the row 100 queued and no trees (0x006ABBC9 to the
+        // return at 0x006ABBE0).
+        return if seen.has_current {
+            CombatChange {
+                draw: Draw::None,
+                trees: Some(true),
+            }
+        } else {
+            CombatChange {
+                draw: Draw::Animation(ENTER),
+                trees: None,
+            }
+        };
+    }
+    let draw = if seen.weapons_drawn {
+        // 0x006ABA80: drawn, straight to the trees.
         Draw::None
-    } else if moving {
-        // Drawn on entering combat, sheathed on leaving it, as CCCreature::SetCombatState's enter
-        // and leave (0x006ABA40, 0x006ABBF0) do it for a humanoid (lib-agent-2, 2026-10-18): a
-        // Sheathing command queued, a draw only when it has no command (an attack draws at its
-        // swing, `use_abilities`'s), a sheathe behind whatever it has. One under way (whose upper
-        // body plays the overlay instead, no command) changes its drawn state at once. The trees follow the
-        // clips: a standing sheathe's row 101 (`sheathing`) and a moving one's 109 at its end (`move_weapons`)
-        // call 0x006A7F30(0), not this leave.
-        Draw::Overlay
-    } else if free || !fighting {
+    } else if !seen.has_current {
+        // 0x006ABA8F: no command, the draw queued.
         Draw::Sheathing
+    } else if seen.moving && !active(ENTER) && !active(OVERLAY_SHEATHE) {
+        // 0x006ABB30: the flag (+0x448 of the object's body, the mover's +0xB20), then 100 and 0x6D inactive.
+        Draw::Overlay(OVERLAY_DRAW)
     } else {
         Draw::None
+    };
+    CombatChange {
+        draw,
+        trees: Some(true),
+    }
+}
+
+/// `CCCreature::LeaveCombat` (0x006ABBF0), as [`enter_combat`].
+pub fn leave_combat(seen: CombatSeen, active: impl Fn(i32) -> bool) -> CombatChange {
+    if !seen.humanoid {
+        // 0x006ABD36: a command current, the trees; none, row 0x65 queued (`QueueNewCommand`, 0x006ABD8C) and no trees.
+        return if seen.has_current {
+            CombatChange {
+                draw: Draw::None,
+                trees: Some(false),
+            }
+        } else {
+            CombatChange {
+                draw: Draw::Animation(EXIT),
+                trees: None,
+            }
+        };
+    }
+    let nothing = CombatChange {
+        draw: Draw::None,
+        trees: None,
+    };
+    if seen.kept {
+        // 0x006ABC3B: the combat record's byte +0xA ends it.
+        nothing
+    } else if !seen.weapons_drawn {
+        // 0x006ABC48: not drawn, the trees at 0x006ABDA4.
+        CombatChange {
+            draw: Draw::None,
+            trees: Some(false),
+        }
+    } else if !seen.moving {
+        // 0x006ABC55: standing, the sheathe queued.
+        CombatChange {
+            draw: Draw::Sheathing,
+            trees: None,
+        }
+    } else if active(EXIT) || active(OVERLAY_DRAW) {
+        // 0x006ABC62 and 0x006ABC73: row 0x65 or 0x6C active, nothing.
+        nothing
+    } else {
+        // 0x006ABC85: the overlay of row 0x6D.
+        CombatChange {
+            draw: Draw::Overlay(OVERLAY_SHEATHE),
+            trees: None,
+        }
+    }
+}
+
+/// Row 100 `enter` as the command a non-humanoid entering combat is given.
+pub fn enter_command() -> CommandData {
+    play_row_command(ENTER) // the data `EnterCombat` hands QueueNewCommand, its CALL at 0x006ABBC9
+}
+
+/// Row 101 `exit` as the command a non-humanoid leaving combat is given.
+pub fn exit_command() -> CommandData {
+    play_row_command(EXIT) // the data `LeaveCombat` hands QueueNewCommand, its CALL at 0x006ABD8C
+}
+
+/// A non-humanoid entering or leaving combat with no command under way plays row 100 `enter` or 101 `exit` (0x006ABBC9,
+/// 0x006ABD8C: `QueueNewCommand(0xE, data, 1, 1, 0, -1, 1)` with `SetInteger(0, row)` and `SetInteger(3, 1)`): a PlayAnimation
+/// put in front, static, with no add behaviour of its own (override -1), which holds it a clip's length before its first
+/// attack (the wolf's 0.75 s in vanilla). A humanoid's draw is the Sheathing below.
+fn play_row_command(row: i32) -> CommandData {
+    CommandData {
+        kind: PLAY_ANIMATION,
+        ints: vec![row, 1, 0, 1],
+        is_static: true,
+        ..CommandData::default()
     }
 }
 
@@ -1030,5 +1108,138 @@ mod subaction_tests {
         assert_eq!(talk_waits(&w, c, &mut started), Ok(false));
         w.set_dead_for_test(c, true);
         assert_eq!(talk_waits(&w, c, &mut false), Err(crate::FAILED));
+    }
+
+    fn seen(humanoid: bool) -> CombatSeen {
+        CombatSeen {
+            humanoid,
+            weapons_drawn: false,
+            has_current: false,
+            moving: false,
+            kept: false,
+        }
+    }
+    fn none(_: i32) -> bool {
+        false
+    }
+
+    /// 0x006ABA40: a non-humanoid with no command queues row 100 and returns without the trees (0x006ABBC9); with one, trees only.
+    #[test]
+    fn enter_combat_non_humanoid() {
+        let c = enter_combat(seen(false), none);
+        assert_eq!(
+            c,
+            CombatChange {
+                draw: Draw::Animation(ENTER),
+                trees: None
+            }
+        );
+        let busy = CombatSeen {
+            has_current: true,
+            ..seen(false)
+        };
+        assert_eq!(
+            enter_combat(busy, none),
+            CombatChange {
+                draw: Draw::None,
+                trees: Some(true)
+            }
+        );
+    }
+
+    /// 0x006ABA40: a drawn humanoid (0x006ABA80) only asks the trees; undrawn with no command queues the draw (0x006ABA8F); with
+    /// one and the mover going, the overlay 0x6C unless 100 or 0x6D is active (0x006ABB30).
+    #[test]
+    fn enter_combat_humanoid() {
+        let drawn = CombatSeen {
+            weapons_drawn: true,
+            ..seen(true)
+        };
+        assert_eq!(
+            enter_combat(drawn, none),
+            CombatChange {
+                draw: Draw::None,
+                trees: Some(true)
+            }
+        );
+        assert_eq!(enter_combat(seen(true), none).draw, Draw::Sheathing);
+        let going = CombatSeen {
+            has_current: true,
+            moving: true,
+            ..seen(true)
+        };
+        assert_eq!(enter_combat(going, none).draw, Draw::Overlay(OVERLAY_DRAW));
+        assert_eq!(enter_combat(going, |r| r == 100).draw, Draw::None);
+        assert_eq!(enter_combat(going, |r| r == 0x6D).draw, Draw::None);
+        let still = CombatSeen {
+            has_current: true,
+            ..seen(true)
+        };
+        assert_eq!(
+            enter_combat(still, none),
+            CombatChange {
+                draw: Draw::None,
+                trees: Some(true)
+            }
+        );
+    }
+
+    /// 0x006ABBF0: a non-humanoid with no command queues row 0x65 and leaves the trees (0x006ABD36); with one, trees off.
+    #[test]
+    fn leave_combat_non_humanoid() {
+        assert_eq!(
+            leave_combat(seen(false), none),
+            CombatChange {
+                draw: Draw::Animation(EXIT),
+                trees: None
+            }
+        );
+        let busy = CombatSeen {
+            has_current: true,
+            ..seen(false)
+        };
+        assert_eq!(
+            leave_combat(busy, none),
+            CombatChange {
+                draw: Draw::None,
+                trees: Some(false)
+            }
+        );
+    }
+
+    /// 0x006ABBF0: byte +0xA ends it (0x006ABC3B); undrawn, trees off (0x006ABC48); drawn and standing, the sheathe (0x006ABC55); drawn
+    /// and going, the overlay 0x6D unless 0x65 or 0x6C is active (0x006ABC62, 0x006ABC73).
+    #[test]
+    fn leave_combat_humanoid() {
+        let drawn = CombatSeen {
+            weapons_drawn: true,
+            ..seen(true)
+        };
+        let kept = CombatSeen { kept: true, ..drawn };
+        assert_eq!(
+            leave_combat(kept, none),
+            CombatChange {
+                draw: Draw::None,
+                trees: None
+            }
+        );
+        assert_eq!(
+            leave_combat(seen(true), none),
+            CombatChange {
+                draw: Draw::None,
+                trees: Some(false)
+            }
+        );
+        assert_eq!(
+            leave_combat(drawn, none),
+            CombatChange {
+                draw: Draw::Sheathing,
+                trees: None
+            }
+        );
+        let going = CombatSeen { moving: true, ..drawn };
+        assert_eq!(leave_combat(going, none).draw, Draw::Overlay(OVERLAY_SHEATHE));
+        assert_eq!(leave_combat(going, |r| r == 0x65).draw, Draw::None);
+        assert_eq!(leave_combat(going, |r| r == 0x6C).draw, Draw::None);
     }
 }

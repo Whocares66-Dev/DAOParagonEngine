@@ -419,6 +419,10 @@ pub struct Interface {
     /// `AreaLoadSteps` while the area's chunks are waited for (0x006C9199). While clear, the mode's frame tail runs no
     /// `LodManager::Update`, so no object gets a LOD band. See [`crate::World::set_loading_lod`].
     pub loading_lod: bool,
+    /// The loading mode's small answers (`IsFinished` 0x006C51E0, `IsInterruptible` 0x006C58C0), which the controller's take reads
+    /// ([`crate::World::mode_request_waits`]): the load is under way from [`crate::World::begin_loading`] until the host's forced
+    /// base request ends it.
+    pub loading: crate::interface::mode_effects::LoadingFlags,
     /// ShowStartMenu's flag on the music object (`[soundmgr+0x120]`+0x94, written at 0x0066A61D): "end-of-game credits",
     /// set to bShowCredits. The credits' start (0x005BBA20) then plays `music/_EndOfGameCredits`, and their end
     /// (0x005BBB00) puts `music/_menu` back and clears it (DAOLib dev/script_commands/game_modes.md). The host's music
@@ -606,6 +610,7 @@ impl Default for Interface {
             post_campaign_save_asked: false,
             loading_kind: 0,
             loading_lod: false,
+            loading: Default::default(),
             end_credits_music: false,
             pregame_scene: -1,
             loaded_slot: Default::default(),

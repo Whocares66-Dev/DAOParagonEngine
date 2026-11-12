@@ -317,6 +317,10 @@ impl paragon_core::Data for InstallData<'_> {
         self.install.whole(uid)
     }
 
+    fn addin_count(&self) -> usize {
+        self.install.addin_count() as usize
+    }
+
     fn line_of_sight(&self, from: [f32; 3], to: [f32; 3]) -> Option<bool> {
         crate::movement::ground::sight().map(|g| g.line_of_sight(from, to))
     }
