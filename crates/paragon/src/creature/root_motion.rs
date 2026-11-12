@@ -66,16 +66,15 @@ const GOB_YAW_EPSILON: f32 = 1e-6;
 /// 0x00A38F70 at 0x00A3951A), with no first-key turn taken off, is above [`GOB_YAW_EPSILON`] in absolute value; false where
 /// there is no rotation track or no key (0x00A39521).
 fn has_gob_yaw(gad: &Gad) -> bool {
+    // `GetLengthMs` is called at 0x00A394F9, `GetGobRotation` at 0x00A3951A and `Quaternion::Yaw` at 0x00A39528; `UpdateMovement`
+    // calls `HasGobYaw` at 0x006BBA83.
     let at_length = paragon_core::movement::ms_seconds(gad_length_ms(gad));
-    gad.orientation_at(at_length).is_some_and(|q| rotation_turns(q))
+    gad.orientation_at(at_length).is_some_and(rotation_turns)
 }
 
 /// The comparison of `HasGobYaw` on a sampled rotation (x, y, z, w): its yaw's absolute value above the epsilon (0x00A39540).
-fn rotation_turns(q: [f32; 4]) -> bool {
-    paragon_core::animation::quat::Quat::from_xyzw(q[0], q[1], q[2], q[3])
-        .yaw()
-        .abs()
-        > GOB_YAW_EPSILON
+fn rotation_turns([x, y, z, w]: [f32; 4]) -> bool {
+    paragon_core::animation::quat::Quat::from_xyzw(x, y, z, w).yaw().abs() > GOB_YAW_EPSILON
 }
 
 /// The double at 0x00AEBC00 that the clip's length is multiplied by (at 0x006A327D in `ApplyRootMotion`).

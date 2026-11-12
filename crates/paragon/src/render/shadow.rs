@@ -615,12 +615,16 @@ fn fit(
 mod tests {
     use super::*;
 
+    /// Fixture: the controlled creature's place.
+    const CREATURE_PLACE: Vec3 = Vec3::new(1.0, 2.0, 3.0);
+    /// Fixture: the cut's camera.
+    const CAMERA_EYE: Vec3 = Vec3::new(40.0, 50.0, 60.0);
+
     /// `GameModeCutscene::Update` (0x00692C60, 0x00692CCD): a running cut's focus room is the camera rig's place's, not the
     /// controlled creature's.
     #[test]
     fn the_focus_follows_the_cuts_camera_rig() {
-        let creature = Vec3::new(1.0, 2.0, 3.0);
-        let eye = Vec3::new(40.0, 50.0, 60.0);
+        let (creature, eye) = (CREATURE_PLACE, CAMERA_EYE);
         assert_eq!(focus_place(creature, None), creature);
         assert_eq!(focus_place(creature, Some(eye)), eye);
     }

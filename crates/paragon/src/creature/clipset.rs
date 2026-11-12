@@ -95,8 +95,9 @@ impl ClipSet {
     /// `AnimBase::SetWeight` (0x00A605E0) with weight 0 lets go the sounds a clip's events kept (`ReleaseClipAttachments` 0x00A603C0,
     /// the call at 0x00A60675), but only where the weight read back after the set (the tree's slot 0x54, 0x00A60658) is not 0
     /// (the jump at 0x00A60665): a clip already out of weight keeps its sounds. `weight` is the clip's weight as the fade starts.
-    fn release_if_weighed(&mut self, node: AnimationNodeIndex, weight: f32) {
+    fn set_weight(&mut self, node: AnimationNodeIndex, weight: f32) {
         if weight != 0.0 {
+            // ReleaseClipAttachments, called at 0x00A60675.
             self.released.push(node);
         }
     }
@@ -132,7 +133,7 @@ impl ClipSet {
                 .or_insert_with(|| WeightTween::at(weight))
                 .set_linear(0.0, blend);
             self.releasing.push(old);
-            self.release_if_weighed(old, weight);
+            self.set_weight(old, weight);
         }
         self.releasing.retain(|&n| n != node);
         self.tweens
@@ -265,7 +266,7 @@ impl ClipSet {
             .or_insert_with(|| WeightTween::at(weight))
             .set_linear(0.0, blend);
         self.releasing.push(node);
-        self.release_if_weighed(node, weight);
+        self.set_weight(node, weight);
     }
 
     /// Whether a clip is being let go: faded out by a play after it, its weight on its way to 0 (it is stopped when out).
