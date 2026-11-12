@@ -11586,7 +11586,7 @@ gog,decision,note
 0x0079ed50,replaced,"FinalizeVFXTask::Run: effect loading and placement run as Bevy asset loading and a spawn system (render/vfx.rs), not as threaded tasks"
 0x0079edc0,replaced,render/vfx/start.rs: spawn_effect with a LocationAnchor
 0x0079ee20,replaced,"render/vfx/playing.rs: the step system, the game's clock or the real one by PauseAnimate"
-0x0079ef50,replaced,render/vfx/start.rs: an effect is started from its row for each owner; no copy of a live one (unverified where the exe copies)
+0x0079ef50,replaced,"render/vfx/start.rs: an effect is started from its row for each owner; the one copy of a live effect is GUI::CopyEquipmentToPaperCreature 0x007B8950 (ShowInPaperDoll rows only, effects/paperdoll.rs chooses them, playing.rs presimulates the paperdoll figure) -- see dev/REPLACED.md"
 0x0079f110,not-needed,EffectsManager::MarkStaticsInitialized: Plain constructor or flag of a record; Rust initializes the struct.
 0x0079f120,not-needed,EffectsManager constructor and destructor: two arrays made empty and freed; Rust drops them.
 0x0079f140,not-needed,EffectsManager constructor and destructor: two arrays made empty and freed; Rust drops them.
