@@ -263,6 +263,72 @@ mod tests {
         assert_eq!(set_cursor_name(&sent).as_deref(), Some("hand2"));
     }
 
+    /// `SetCursorMessage::Clone` 0x00525E60 runs the copy constructor (0x00525EA1) on its new object with itself as the source:
+    /// the clone sets the same cursor, an empty name included.
+    #[test]
+    fn a_cloned_set_cursor_message_carries_the_same_name() {
+        let named = from_values(&[
+            Value::String("GUI.SetCursorMessage".into()),
+            Value::String("hand2".into()),
+        ])
+        .unwrap();
+        assert_eq!(set_cursor_name(&named.clone()).as_deref(), Some("hand2"));
+        let empty = from_values(&[Value::String("GUI.SetCursorMessage".into())]).unwrap();
+        assert_eq!(set_cursor_name(&empty.clone()).as_deref(), Some(""));
+    }
+
+    /// 0x00525E60's clone is made by SetCursorMessage's own copy constructor (0x00525EA1), which stores its vtable: the clone
+    /// is a SetCursorMessage, handled as one.
+    #[test]
+    fn a_cloned_set_cursor_message_is_a_set_cursor_message() {
+        let named = from_values(&[
+            Value::String("GUI.SetCursorMessage".into()),
+            Value::String("hand2".into()),
+        ])
+        .unwrap();
+        let clone = named.clone();
+        assert_eq!(find(name_of(&clone)).unwrap().name, "SetCursorMessage");
+        assert!(set_cursor_name(&clone).is_some());
+    }
+
+    /// 0x00525E60 only hands itself to the copy constructor as the source (0x00525E9E): the cloned message keeps its name.
+    #[test]
+    fn cloning_a_set_cursor_message_leaves_it_as_it_was() {
+        let named = from_values(&[
+            Value::String("GUI.SetCursorMessage".into()),
+            Value::String("hand2".into()),
+        ])
+        .unwrap();
+        let _clone = named.clone();
+        assert_eq!(
+            named,
+            from_values(&[
+                Value::String("GUI.SetCursorMessage".into()),
+                Value::String("hand2".into()),
+            ])
+            .unwrap()
+        );
+        assert_eq!(set_cursor_name(&named).as_deref(), Some("hand2"));
+    }
+
+    /// 0x00525E60 allocates a new object each call (0x00525E86): two clones are equal, and changing one leaves the other and
+    /// the original.
+    #[test]
+    fn each_set_cursor_message_clone_is_its_own() {
+        let named = from_values(&[
+            Value::String("GUI.SetCursorMessage".into()),
+            Value::String("hand2".into()),
+        ])
+        .unwrap();
+        let first = named.clone();
+        let mut second = named.clone();
+        assert_eq!(first, second);
+        second.push('x');
+        assert_eq!(set_cursor_name(&second).as_deref(), Some("hand2x"));
+        assert_eq!(set_cursor_name(&first).as_deref(), Some("hand2"));
+        assert_eq!(set_cursor_name(&named).as_deref(), Some("hand2"));
+    }
+
     /// `SetCursorMessage::CreateDefault` 0x005257C0, the factory the registry makes the class by name with, runs the default
     /// constructor (0x005257FD): a SetCursorMessage made from its name alone carries the empty name, the interface's own cursor.
     #[test]
