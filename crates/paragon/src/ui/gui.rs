@@ -2639,12 +2639,16 @@ impl Host for Hook {
                 })
                 .map_or(ExternalValue::Null, ExternalValue::Number)
             }
-            "GetValue" | "GetString" => match self.tree_value(name, path) {
-                Some(text) => ExternalValue::String(text),
-                // A null (GFx type 1) for a path the tree lacks: `GuiExternal::GetValue` 0x0051EC60 (`GetString` 0x0051EE00
-                // is GetValue's jump).
-                None => ExternalValue::Null,
-            },
+            // `GuiExternal::GetValue` 0x0051EC60 (`GetString` 0x0051EE00 is its jump; core's `gui_external_get_value`): one
+            // string argument, its attribute's text; anything else null.
+            "GetValue" | "GetString" => {
+                let string = match args.first() {
+                    Some(ExternalValue::String(p)) => Some(p.as_str()),
+                    _ => None,
+                };
+                paragon_core::gui_external_get_value(args.len(), string, |path| self.tree_value(name, path))
+                    .map_or(ExternalValue::Null, ExternalValue::String)
+            }
             // The characters the front movie's text field refuses (the popups' name entry): `GuiExternal::FilterKeyboardInput`
             // 0x0051C760: with exactly one argument (0x0051C78F), its string to `ScaleformManager::SetKeyboardFilter` 0x005110F0,
             // which pushes the text field's input group for a filter and pops it for none; any other count changes nothing.

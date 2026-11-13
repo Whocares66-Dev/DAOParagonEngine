@@ -183,6 +183,26 @@ pub fn gui_external_get_number(
     find(path?)
 }
 
+/// The argument count `GuiExternal::GetValue` takes (`MOV EBX, 0x1` at 0x0051EC86, compared at 0x0051EC8B).
+const GUI_EXTERNAL_GET_VALUE_ARGS: usize = 1;
+
+/// `GuiExternal::GetValue` 0x0051EC60 (`GetString` 0x0051EE00 is its jump): with exactly one argument (0x0051EC8B) and
+/// it a string (GFx type 4, 0x0051EC9F), the attribute the string names (`TokenManager::Find` 0x005C6E80) answers its
+/// text (slot +0x30, 0x0051ED12; `find`), a wide string to the movie (GFx type 5, 0x0051ED27); a path naming no attribute
+/// (`Find` null or `g_nullAttribute`, 0x0051ECE2, 0x0051ECEA), any other count or a first argument that is not a string
+/// answer null (GFx type 1, 0x0051ED69, 0x0051EDA6), the last two without a lookup. `count` is the arguments' count,
+/// `path` the first's string (`None` for none or not a string); `None` answered is null.
+pub fn gui_external_get_value(
+    count: usize,
+    path: Option<&str>,
+    find: impl FnOnce(&str) -> Option<String>,
+) -> Option<String> {
+    if count != GUI_EXTERNAL_GET_VALUE_ARGS {
+        return None;
+    }
+    find(path?)
+}
+
 /// `GUI::MovieRecord::Step` 0x0051ADA0: the time a movie is advanced by, the frame's dt times the movie's time scale
 /// (`FLD` of +0x30 at 0x0051AE23, `FMUL` at 0x0051AE26), stored as a float (0x0051AE35).
 pub fn movie_record_step_dt(dt: f32, time_scale: f32) -> f32 {
@@ -331,6 +351,58 @@ mod tests {
         });
         assert_eq!(answer, None);
         assert!(!looked);
+    }
+
+    /// One string argument: the attribute the path names answers its text (slot +0x30, 0x0051ED12) as a string.
+    #[test]
+    fn get_value_0x0051ec60_answers_the_named_attributes_text() {
+        let answer = gui_external_get_value(1, Some("GUI.Name"), |_| Some("Alistair".to_owned()));
+        assert_eq!(answer.as_deref(), Some("Alistair"));
+    }
+
+    /// A path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051ECE2/0x0051ECEA) answers null.
+    #[test]
+    fn get_value_0x0051ec60_answers_null_for_a_path_naming_no_attribute() {
+        assert_eq!(gui_external_get_value(1, Some("GUI.Nothing"), |_| None), None);
+    }
+
+    /// Any count but one (0x0051EC8B) answers null without a lookup, even with the first argument a string.
+    #[test]
+    fn get_value_0x0051ec60_answers_null_without_a_lookup_for_any_count_but_one() {
+        for (count, path) in [(0, None), (2, Some("GUI.Name")), (3, Some("GUI.Name"))] {
+            let mut looked = false;
+            let answer = gui_external_get_value(count, path, |_| {
+                looked = true;
+                Some("x".to_owned())
+            });
+            assert_eq!(answer, None, "count {count}");
+            assert!(!looked, "count {count}");
+        }
+    }
+
+    /// One argument that is not a string (0x0051EC9F) answers null without a lookup.
+    #[test]
+    fn get_value_0x0051ec60_answers_null_without_a_lookup_for_an_argument_not_a_string() {
+        let mut looked = false;
+        let answer = gui_external_get_value(1, None, |_| {
+            looked = true;
+            Some("x".to_owned())
+        });
+        assert_eq!(answer, None);
+        assert!(!looked);
+    }
+
+    /// The string is the token path given to `Find` (0x0051ECA8 to 0x0051ECC8) as it is: not trimmed or split.
+    #[test]
+    fn get_value_0x0051ec60_looks_up_the_whole_path_unchanged() {
+        for path in ["GUI.SelectedChar.Name", " GUI.Name ", ""] {
+            let mut asked = None;
+            gui_external_get_value(1, Some(path), |p| {
+                asked = Some(p.to_owned());
+                None
+            });
+            assert_eq!(asked.as_deref(), Some(path));
+        }
     }
 
     /// The table number `GetNum2DARows` 0x0051C4B0 looks up: the whole argument read by `ForScript_StringToInt`
