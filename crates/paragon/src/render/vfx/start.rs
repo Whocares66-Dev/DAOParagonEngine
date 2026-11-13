@@ -1813,7 +1813,8 @@ mod tests {
             .map(|copy| node_of(&made.nodes, &made.extra_nodes, 1, copy).expect("a copy"))
             .collect();
         assert_eq!(made.extra_nodes.len(), 2);
-        assert!(node_of(&made.nodes, &made.extra_nodes, 1, 3).is_none());
+        // No fourth copy: `node_of` answers the item's own node for a copy never made, so ask the copies themselves.
+        assert!(!made.extra_nodes.iter().any(|&(item, copy, _)| item == 1 && copy == 3));
         assert!(copies[0] != copies[1] && copies[1] != copies[2] && copies[0] != copies[2]);
         let lit: Vec<(usize, usize)> = made.lights.iter().map(|l| (l.item, l.copy)).collect();
         assert_eq!(lit, [(1, 0), (1, 1), (1, 2)]);

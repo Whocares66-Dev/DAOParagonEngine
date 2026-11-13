@@ -598,6 +598,150 @@ mod tests {
         assert!(!impact_only(&asset([None, None, None, None])));
     }
 
+    /// A clip of `seconds` with a burst event for every burst emitter at its start.
+    fn bursting(seconds: f32) -> Option<PhaseClip> {
+        Some(PhaseClip {
+            events: vec![(0.0, String::new())],
+            ..clip(seconds).unwrap()
+        })
+    }
+
+    /// An effect of `phases` placed on an owner (placed held where `hold`), with one burst emitter's sim on its one item, so
+    /// a clip's event at its start is seen as the emitter armed. Answers the world and the effect's entity.
+    fn placed(phases: [Option<PhaseClip>; 4], hold: bool) -> (World, Entity) {
+        let emitter = daolib_sys::Emitter {
+            kind: 1,
+            ..Default::default()
+        };
+        let mut made = asset(phases);
+        made.effect.items = vec![daolib_sys::EffectItem {
+            emitter: Some(emitter.clone()),
+            ..Default::default()
+        }];
+        let mut ecs = World::new();
+        ecs.insert_resource(Time::<Virtual>::default());
+        ecs.insert_resource(Time::<Real>::default());
+        let owner = ecs.spawn(Transform::IDENTITY).id();
+        let level_root = ecs.spawn_empty().id();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let entity = {
+            let mut commands = Commands::new(&mut queue, &ecs);
+            let mut effect = crate::render::vfx::start::spawn_effect(
+                &mut commands,
+                &mut meshes,
+                Arc::new(made),
+                owner,
+                &[],
+                level_root,
+                None,
+                1.0,
+            );
+            effect.hold = hold;
+            spawn_visual(&mut commands, (), effect)
+        };
+        queue.apply(&mut ecs);
+        effect(&mut ecs, entity).emitters.push(EmitterSim::bare(&emitter));
+        (ecs, entity)
+    }
+
+    /// `count` frames of `seconds` each through [`advance_effects`].
+    fn run(ecs: &mut World, seconds: f32, count: usize) {
+        use bevy::ecs::system::RunSystemOnce;
+        for _ in 0..count {
+            ecs.resource_mut::<Time<Real>>()
+                .advance_by(std::time::Duration::from_secs_f32(seconds));
+            ecs.run_system_once(advance_effects).expect("the update");
+        }
+    }
+
+    fn effect(ecs: &mut World, entity: Entity) -> Mut<'_, VisualEffect> {
+        ecs.get_mut::<VisualEffect>(entity).expect("the effect")
+    }
+
+    /// `FinishPlacement` (0x0079D9F0) advances an effect not placed held (`AdvancePhase` 0x007EAC30 from phase 0, CALL
+    /// 0x0079DA7B) into the first phase its tree has: its cast where it has one, else the next it has; and that phase plays
+    /// from its start (its event there fires with the first step).
+    #[test]
+    fn finish_placement_advances_an_effect_into_its_first_phase() {
+        let (mut ecs, entity) = placed([bursting(1.0), clip(1.0), None, None], false);
+        assert_eq!(effect(&mut ecs, entity).phase, CAST);
+        run(&mut ecs, 0.1, 1);
+        assert!(effect(&mut ecs, entity).emitters[0].armed);
+        let (mut ecs, entity) = placed([None, clip(1.0), clip(1.0), None], false);
+        assert_eq!(effect(&mut ecs, entity).phase, IMPACT);
+        let (mut ecs, entity) = placed([None, None, clip(1.0), None], false);
+        assert_eq!(effect(&mut ecs, entity).phase, DURATION);
+    }
+
+    /// `FinishPlacement` does not advance an effect placed held (+0x448 1: 0x0079DA72-0x0079DA79): it is in no phase, so no
+    /// clip of it plays: its cast's event at the start does not fire, and it does not move on past its cast's length.
+    #[test]
+    fn finish_placement_leaves_a_held_effect_in_no_phase() {
+        let (mut ecs, entity) = placed([bursting(0.3), clip(1.0), None, None], true);
+        run(&mut ecs, 0.1, 10);
+        let made = effect(&mut ecs, entity);
+        assert!(made.hold);
+        assert!(!made.emitters[0].armed);
+    }
+
+    /// A held effect placed is marked placed with its phase still 0 (0x0079DA87), so `StartHeldEffect` (0x0079D810) advances
+    /// it into its first phase from that phase's start: however long it waited, its cast's event at the start then fires and
+    /// the cast plays its whole length before the effect moves on.
+    #[test]
+    fn start_held_effect_enters_the_first_phase_from_its_start() {
+        let (mut ecs, entity) = placed([bursting(0.35), clip(1.0), None, None], true);
+        run(&mut ecs, 0.1, 10);
+        start_held_effect(&mut effect(&mut ecs, entity));
+        {
+            let made = effect(&mut ecs, entity);
+            assert!(!made.hold);
+            assert_eq!(made.phase, CAST);
+            assert_eq!(made.time, 0.0);
+        }
+        run(&mut ecs, 0.1, 1);
+        assert!(effect(&mut ecs, entity).emitters[0].armed);
+        run(&mut ecs, 0.1, 2);
+        assert_eq!(effect(&mut ecs, entity).phase, CAST);
+        run(&mut ecs, 0.1, 1);
+        assert_eq!(effect(&mut ecs, entity).phase, IMPACT);
+    }
+
+    /// `StartHeldEffect` on an effect already in a phase (0x0079D827: its phase is not 0) does nothing: it is neither moved
+    /// on nor started over.
+    #[test]
+    fn start_held_effect_leaves_a_playing_effect_as_it_is() {
+        let (mut ecs, entity) = placed([bursting(1.0), clip(1.0), None, None], false);
+        run(&mut ecs, 0.1, 5);
+        let (phase, time) = {
+            let made = effect(&mut ecs, entity);
+            (made.phase, made.time)
+        };
+        start_held_effect(&mut effect(&mut ecs, entity));
+        let made = effect(&mut ecs, entity);
+        assert_eq!((made.phase, made.time), (phase, time));
+        assert_eq!(phase, CAST);
+    }
+
+    /// `PartyPickerEntry::EndEffect` with `immediate` (0x00765400, as `SetOpeningPoses` 0x00766BA8 calls it) on an effect just
+    /// placed held: `StartHeldEffect` advances it from phase 0 into its cast, then `AdvancePhase` (CALL 0x0076545C) takes it
+    /// on to the next phase its tree has, so the cast is not played.
+    #[test]
+    fn a_held_effect_started_and_advanced_at_once_skips_its_first_phase() {
+        let (mut ecs, entity) = placed([bursting(1.0), None, clip(1.0), None], true);
+        {
+            let mut made = effect(&mut ecs, entity);
+            start_held_effect(&mut made);
+            advance_phase(&mut made);
+            assert_eq!(made.phase, DURATION);
+            assert_eq!(made.time, 0.0);
+        }
+        run(&mut ecs, 0.1, 1);
+        let made = effect(&mut ecs, entity);
+        assert_eq!(made.phase, DURATION);
+        assert!(!made.emitters[0].armed);
+    }
+
     /// FitDurationToVisual: every branch of 0x0079FA70.
     #[test]
     fn a_visuals_length_fits_its_effect() {
