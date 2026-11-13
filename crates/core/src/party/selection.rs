@@ -451,6 +451,9 @@ mod tests {
         ]);
         assert!(!is_object_in_member_room(&w, &data, creature));
         assert!(is_object_in_member_room(&w, &data, placeable));
+        // The first of its two rooms (+0x6A8) counts as well as the second.
+        let first = Rooms(vec![(hero, vec![1]), (a, vec![2]), (placeable, vec![9, 1, 5])]);
+        assert!(is_object_in_member_room(&w, &first, placeable));
         // Its own room counts for any object.
         let own = Rooms(vec![(hero, vec![1]), (a, vec![2]), (creature, vec![2])]);
         assert!(is_object_in_member_room(&w, &own, creature));
