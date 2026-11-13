@@ -184,23 +184,33 @@ impl Oscillation {
     }
 }
 
-/// `Matrix4x4f::RotateAxis` 0x00A55F40: the whole matrix, an angle in degrees about (x, y, z).
-fn rotate_axis(degrees: f32, x: f32, y: f32, z: f32) -> [f32; 16] {
-    let radians = degrees / 57.29578;
+/// `Matrix4x4f::RotateAxis` 0x00A55F40: the whole matrix, an angle in degrees about (x, y, z). The angle in radians,
+/// its sine, its cosine and one less the cosine are floats; the products are the FPU's, grouped as the exe's, and
+/// each element is cut to a float as it is stored.
+pub fn rotate_axis(degrees: f32, x: f32, y: f32, z: f32) -> [f32; 16] {
+    let radians = f64::from((f64::from(degrees) / DEGREES_PER_RADIAN) as f32);
     let (s, c) = radians.sin_cos();
-    let t = 1.0 - c;
+    let (s, c) = (f64::from(s as f32), f64::from(c as f32));
+    let t = f64::from((1.0 - c) as f32);
+    let (x, y, z) = (f64::from(x), f64::from(y), f64::from(z));
+    let xt = x * t;
+    let yxt = y * xt;
+    let zxt = z * xt;
+    let ty = t * y;
+    let tyz = ty * z;
+    let (sz, sy, sx) = (s * z, s * y, s * x);
     [
-        x * x * t + c,
-        y * x * t + z * s,
-        z * x * t - y * s,
+        (x * xt + c) as f32,
+        (sz + yxt) as f32,
+        (zxt - sy) as f32,
         0.0,
-        x * y * t - z * s,
-        c + y * y * t,
-        z * y * t + x * s,
+        (yxt - sz) as f32,
+        (c + ty * y) as f32,
+        (sx + tyz) as f32,
         0.0,
-        y * s + z * x * t,
-        z * y * t - x * s,
-        z * z * t + c,
+        (sy + zxt) as f32,
+        (tyz - sx) as f32,
+        (z * (t * z) + c) as f32,
         0.0,
         0.0,
         0.0,
@@ -221,7 +231,7 @@ fn multiply_3x3(left: &[f32; 16], right: &[f32; 16]) -> [f32; 16] {
     out
 }
 
-/// The exe's degrees-to-radians divisor in `Matrix4x4f::RotateX`, `RotateY` and `RotateZ` and in the leaf angles' arctangent
+/// The exe's degrees-to-radians divisor in `Matrix4x4f::RotateAxis`, `RotateX`, `RotateY` and `RotateZ` and in the leaf angles' arctangent
 /// (a double at 0x00B363C0: 57.29578 as a float's bits).
 const DEGREES_PER_RADIAN: f64 = 57.295_780_181_884_77;
 /// `s_phaseRate`, the float at 0x00C1CDEC: the rate the phase accumulator runs at (`WindInstance::Advance`, 0x00A57127).
@@ -621,10 +631,172 @@ mod tests {
         assert!(wind.get_leaf_angle_matrix(7).is_none());
     }
 
+    /// `RotateAxis` 0x00A55F40's sine, cosine and one less the cosine: the degrees over the double at 0x00B363C0, cut
+    /// to a float (0x00A55F5D); FSINCOS of that, each cut to a float (0x00A55F6B, 0x00A55F71); 1 - c cut to a float
+    /// (0x00A55F7D). All as f64 holding a float's value.
+    fn rotate_axis_sct(degrees: f32) -> (f64, f64, f64) {
+        let radians = f64::from((f64::from(degrees) / DEGREES_PER_RADIAN) as f32);
+        let s = f64::from(radians.sin() as f32);
+        let c = f64::from(radians.cos() as f32);
+        let t = f64::from((1.0 - c) as f32);
+        (s, c, t)
+    }
+
+    /// A plain angle and an axis of no special length, for the elements' tests.
+    const ANGLE: f32 = 37.0;
+    const AXIS: [f32; 3] = [0.3, -0.7, 0.6];
+
+    fn axis() -> (f64, f64, f64) {
+        (f64::from(AXIS[0]), f64::from(AXIS[1]), f64::from(AXIS[2]))
+    }
+
+    fn rotated() -> [f32; 16] {
+        rotate_axis(ANGLE, AXIS[0], AXIS[1], AXIS[2])
+    }
+
+    /// The angle is degrees, over 57.29578, made a float, then its sine and cosine floats: about the unit z axis
+    /// element 0 and 5 are the cosine, element 1 the sine, and element 10 t + c.
     #[test]
-    fn rotate_axis_turns_a_quarter_about_z() {
+    fn rotate_axis_takes_degrees_through_float_sine_and_cosine() {
+        for degrees in [50.0_f32, -123.4, 720.5] {
+            let (s, c, t) = rotate_axis_sct(degrees);
+            let m = rotate_axis(degrees, 0.0, 0.0, 1.0);
+            assert_eq!(m[0], c as f32, "{degrees}");
+            assert_eq!(m[5], c as f32, "{degrees}");
+            assert_eq!(m[1], s as f32, "{degrees}");
+            assert_eq!(m[4], -s as f32, "{degrees}");
+            assert_eq!(m[10], (t + c) as f32, "{degrees}");
+        }
         let m = rotate_axis(90.0, 0.0, 0.0, 1.0);
-        assert!((m[1] - 1.0).abs() < 1e-6 && (m[4] + 1.0).abs() < 1e-6 && m[0].abs() < 1e-6);
+        assert!(m[0].abs() < 1e-6 && (m[1] - 1.0).abs() < 1e-6);
+    }
+
+    /// Element 0 (0x00A55F8D to 0x00A55F95): x * (x * t) + c.
+    #[test]
+    fn rotate_axis_element_0_is_x_x_t_plus_c() {
+        let (_, c, t) = rotate_axis_sct(ANGLE);
+        let (x, _, _) = axis();
+        assert_eq!(rotated()[0], (x * (x * t) + c) as f32);
+        assert_eq!(rotate_axis(0.0, 0.3, -0.7, 0.6)[0], 1.0);
+    }
+
+    /// Element 1 (0x00A55FAD to 0x00A55FBD): s * z + y * (x * t).
+    #[test]
+    fn rotate_axis_element_1_is_s_z_plus_y_x_t() {
+        let (s, _, t) = rotate_axis_sct(ANGLE);
+        let (x, y, z) = axis();
+        assert_eq!(rotated()[1], (s * z + y * (x * t)) as f32);
+    }
+
+    /// Element 2 (0x00A55FC0 to 0x00A55FD8): z * (x * t) - s * y.
+    #[test]
+    fn rotate_axis_element_2_is_z_x_t_minus_s_y() {
+        let (s, _, t) = rotate_axis_sct(ANGLE);
+        let (x, y, z) = axis();
+        assert_eq!(rotated()[2], (z * (x * t) - s * y) as f32);
+    }
+
+    /// Element 4 (0x00A55FE2 to 0x00A55FE6): y * (x * t) - s * z.
+    #[test]
+    fn rotate_axis_element_4_is_y_x_t_minus_s_z() {
+        let (s, _, t) = rotate_axis_sct(ANGLE);
+        let (x, y, z) = axis();
+        assert_eq!(rotated()[4], (y * (x * t) - s * z) as f32);
+    }
+
+    /// Element 5 (0x00A55FE9 to 0x00A55FF5): c + (t * y) * y.
+    #[test]
+    fn rotate_axis_element_5_is_c_plus_t_y_y() {
+        let (_, c, t) = rotate_axis_sct(ANGLE);
+        let (_, y, _) = axis();
+        assert_eq!(rotated()[5], (c + (t * y) * y) as f32);
+    }
+
+    /// Element 6 (0x00A55FF8 to 0x00A56006): s * x + (t * y) * z.
+    #[test]
+    fn rotate_axis_element_6_is_s_x_plus_t_y_z() {
+        let (s, _, t) = rotate_axis_sct(ANGLE);
+        let (x, y, z) = axis();
+        assert_eq!(rotated()[6], (s * x + (t * y) * z) as f32);
+    }
+
+    /// Element 8 (0x00A5600E to 0x00A56016): s * y + z * (x * t).
+    #[test]
+    fn rotate_axis_element_8_is_s_y_plus_z_x_t() {
+        let (s, _, t) = rotate_axis_sct(ANGLE);
+        let (x, y, z) = axis();
+        assert_eq!(rotated()[8], (s * y + z * (x * t)) as f32);
+    }
+
+    /// Element 9 (0x00A5601B to 0x00A5601F): (t * y) * z - s * x.
+    #[test]
+    fn rotate_axis_element_9_is_t_y_z_minus_s_x() {
+        let (s, _, t) = rotate_axis_sct(ANGLE);
+        let (x, y, z) = axis();
+        assert_eq!(rotated()[9], ((t * y) * z - s * x) as f32);
+    }
+
+    /// Element 10 (0x00A56022 to 0x00A5602E): z * (t * z) + c.
+    #[test]
+    fn rotate_axis_element_10_is_z_t_z_plus_c() {
+        let (_, c, t) = rotate_axis_sct(ANGLE);
+        let (_, _, z) = axis();
+        assert_eq!(rotated()[10], (z * (t * z) + c) as f32);
+    }
+
+    /// Elements 3, 7, 11 and 12 to 14 are 0 and element 15 is 1 (0x00A55FDD, 0x00A5600B, 0x00A56031 to 0x00A56040),
+    /// whatever the angle and axis.
+    #[test]
+    fn rotate_axis_fills_the_last_row_and_column_with_the_identitys() {
+        for (degrees, axis) in [(ANGLE, AXIS), (-200.0, [5.0, 0.0, -3.0]), (0.0, [0.0; 3])] {
+            let m = rotate_axis(degrees, axis[0], axis[1], axis[2]);
+            for i in [3, 7, 11, 12, 13, 14] {
+                assert_eq!(m[i], 0.0, "element {i}");
+            }
+            assert_eq!(m[15], 1.0);
+        }
+    }
+
+    /// A positive angle about the unit z axis puts +sine in element 1 and -sine in element 4 (rows turn x toward y);
+    /// the axis is not normalised (nothing in 0x00A55F40 to 0x00A56046 does), so twice the axis gives twice the sine
+    /// terms and four times the t term.
+    #[test]
+    fn rotate_axis_turns_rows_about_the_axis_as_given() {
+        let m = rotate_axis(30.0, 0.0, 0.0, 1.0);
+        assert!((m[1] - 0.5).abs() < 1e-6 && (m[4] + 0.5).abs() < 1e-6);
+        let (s, c, t) = rotate_axis_sct(30.0);
+        let doubled = rotate_axis(30.0, 0.0, 0.0, 2.0);
+        assert_eq!(doubled[1], (2.0 * s) as f32);
+        assert_eq!(doubled[4], (-2.0 * s) as f32);
+        assert_eq!(doubled[0], c as f32);
+        assert_eq!(doubled[10], (2.0 * (t * 2.0) + c) as f32);
+    }
+
+    /// `WindInstance::Advance` 0x00A56BC0 hands `RotateAxis` the bend in degrees about (-cos a, sin a, 0): a full
+    /// strength wind along +y, its oscillations still, bends its matrix 35 degrees about -x.
+    #[test]
+    fn advance_bends_by_rotate_axis_in_degrees() {
+        let area = AreaWind::from_values(&[1.0, 0.0, 1.0, 0.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
+        let still = OscillationParameters::new(0.0, 0.0, 0.0, 0.0);
+        let parameters = WindParameters {
+            branch_x: still,
+            branch_y: still,
+            ..WindParameters::text_defaults(&area)
+        };
+        let mut wind = Wind::new(parameters, area.direction);
+        wind.advance(1.0, &mut no_rand, None);
+        let m = wind.get_wind_matrix(0).unwrap();
+        let want = rotate_axis(35.0, -1.0, 0.0, 0.0);
+        for i in 0..16 {
+            assert!(
+                (m[i] - want[i]).abs() < 1e-6,
+                "element {i}: {} against {}",
+                m[i],
+                want[i]
+            );
+        }
+        let (s, c) = 35.0_f32.to_radians().sin_cos();
+        assert!((m[5] - c).abs() < 1e-6 && (m[6] + s).abs() < 1e-6 && (m[9] - s).abs() < 1e-6);
     }
 
     #[test]
