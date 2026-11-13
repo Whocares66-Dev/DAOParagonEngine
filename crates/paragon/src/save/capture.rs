@@ -537,26 +537,6 @@ pub(crate) fn travelling(world: &World) -> Vec<u32> {
     all
 }
 
-/// The groups' hostilities as the save keeps them (SavegameGroupList): the first nine and every group a script has set
-/// (`SetGroupHostility`), each with the groups it is hostile to. The matrix is over all groups, not the first nine: the
-/// Wilds' darkspawn (group 18) were not hostile to the party after a load (#186). The list is `GroupHostility::Save` 0x0064C260
-/// (a template of `HostilityRow::DefineSaveStruct` 0x0064BDA0, fields 0x4043 and 0x4044, under 0x4042). One row is the engine's `HostilityRow::Save`
-/// (0x0064B690: the group as 0x4043, the groups it lists as the list 0x4044), here in the model the writers lay over their
-/// format.
-fn groups_of(world: &World) -> Vec<(i32, Vec<i32>)> {
-    let mut ids: Vec<i32> = vec![0, 1, 2];
-    ids.extend(world.groups_set());
-    ids.sort_unstable();
-    ids.dedup();
-    // A row holds the lower groups a group is hostile to, as an original's does (group 1: [0], 2: [1], 15: [0, 2, 9]):
-    // `SetGroupHostility` (0x0064C060) files a pair in the row of the higher group, made at the first set of it whether hostile
-    // or not (`FindOrCreateHostilityRow` 0x0064BF00), and the load reads only that row (`World::restore_hostility`). A new
-    // matrix starts with group 0's row, empty (`AIMaster::InitHostilityTable` 0x0064BDE0).
-    ids.iter()
-        .map(|&a| (a, (0..a).filter(|b| world.hostile(a, *b)).collect()))
-        .collect()
-}
-
 /// A trigger's struct label by its class (16112; DAOLib dev/SAVE_WRITER.md, "The trigger base").
 const TRIGGER_LABELS: [&str; 6] = ["TRGR", "TRAT", "TRTP", "TRAR", "TRAV", "TRAM"];
 
@@ -914,7 +894,7 @@ pub fn capture(
         }
     }
     let module = world.get(world.module());
-    let groups = groups_of(world);
+    let groups = world.saved_hostility_rows();
     let campaign = SavedCampaign {
         id: world.module(),
         resource: base.map(|b| b.campaign.resource.clone()).unwrap_or_default(),
@@ -1354,10 +1334,6 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
     }
 }
 
-/// The script event, the one type whose save struct is `ESCR` (`CAIEvent::GetSaveStructType` 0x0079BDF0 answers EBAS for every other):
-/// the type `CCObject::EventHandler` (0x00698A50) runs a script for (its compare with 0xA).
-const SCRIPT_EVENT: i32 = 10;
-
 /// The events waiting in the world's queue as the save keeps them (`AIMaster::Save`, 0x0064A9D0), in its order: each a
 /// script event (handler id 10) or a plain engine event (any id, no data: a pending destroy, `DestroyObject`'s event 0xB from
 /// the object to itself, 0x00696A60, among them), due at a day and milliseconds of the world timer, as far on from it as it is
@@ -1370,7 +1346,11 @@ pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
         if e.plain.is_some_and(|id| id != paragon_core::LOCATION_EVENT) {
             return SavedEvent {
                 // `CAIEvent::GetSaveStructType` (0x0079BDF0): ESCR for event type 10, EBAS for every other.
-                kind: String::from(if e.kind == SCRIPT_EVENT { "ESCR" } else { "EBAS" }),
+                kind: String::from(if e.kind == savegame::SCRIPT_EVENT {
+                    "ESCR"
+                } else {
+                    "EBAS"
+                }),
                 day,
                 time,
                 caller: e.creator,
@@ -1529,27 +1509,7 @@ fn write_named(save: &Save, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// The autosaves a character has: four slots (DAOLib dev/script_commands/players.md "The slot and the gates").
-pub const AUTOSAVE_SLOTS: u32 = 4;
-
-/// The name of a character's autosave slot `n` (1 to 4) among Paragon's own saves: `autosave_<character>_<n>`, the
-/// engine's `Characters\<char>\Saves\AutoSave_<n>` in Paragon's flat folder (the character's name cleaned as
-/// [`save_file`] cleans it).
-pub fn autosave_name(character: &str, n: u32) -> String {
-    format!("autosave_{character}_{n}")
-}
-
-/// The name of a character's quicksave among Paragon's own saves: `quicksave_<character>_1`, the engine's one slot
-/// `Characters\<char>\Saves\QuickSave_1` (the proxy's +0x8C must be 1, 0x006D1C60).
-pub fn quicksave_name(character: &str) -> String {
-    format!("quicksave_{character}_1")
-}
-
-/// The name of a character's post-campaign save among Paragon's own saves: `postcampaign_<character>_1`, the engine's one slot
-/// `Characters\<char>\Saves\PostCampaign_1` (kind 3 of `SaveLoadProxy::HandleMessage_SaveGameMessage` 0x006D1C60 saves at slot 1).
-pub fn post_campaign_name(character: &str) -> String {
-    format!("postcampaign_{character}_1")
-}
+pub use paragon_core::panels::saves::{autosave_name, post_campaign_name, quicksave_name};
 
 /// SaveGamePostCampaign's request (script command 832, kind 3), answered as the proxy does (`HandleMessage_SaveGameMessage`
 /// 0x006D1C60, whose BeginSave call is 0x006D1E0C): the save at slot 1, no name
@@ -1583,16 +1543,11 @@ pub fn post_campaign_save(world: &mut bevy::ecs::world::World) {
 /// 0x006D0A50, into +0x7C): the first free slot of 1 to 4, else the oldest autosave's (the list at +0x134 sorted newest
 /// first by the `.das` time; here the file's). `file` names a save's file ([`save_file`]).
 pub fn autosave_slot(character: &str, file: impl Fn(&str) -> PathBuf) -> u32 {
-    let mut oldest: Option<(std::time::SystemTime, u32)> = None;
-    for n in 1..=AUTOSAVE_SLOTS {
-        let Ok(time) = std::fs::metadata(file(&autosave_name(character, n))).and_then(|m| m.modified()) else {
-            return n;
-        };
-        if oldest.is_none_or(|(t, _)| time < t) {
-            oldest = Some((time, n));
-        }
-    }
-    oldest.map_or(1, |(_, n)| n)
+    paragon_core::panels::saves::autosave_slot_of(|n| {
+        std::fs::metadata(file(&autosave_name(character, n)))
+            .and_then(|m| m.modified())
+            .ok()
+    })
 }
 
 /// DoAutoSave's request (script command 513, DAOLib dev/script_commands/players.md): with the options' `AutoSave` on, the
@@ -2619,7 +2574,7 @@ mod tests {
         assert_eq!(c.creature.decay.dead_ms, 45_000.0);
         assert_eq!(fresh.get(bag).unwrap().state.get("body_bag_of"), Some(&(corpse as i32)));
 
-        let groups = groups_of(&world);
+        let groups = world.saved_hostility_rows();
         let hostile_to = |a: i32| groups.iter().find(|(g, _)| *g == a).map(|(_, h)| h.clone()).unwrap();
         assert_eq!(hostile_to(18), vec![0, 4]);
         assert!(!hostile_to(0).contains(&18) && groups.iter().all(|(g, _)| *g != 4));

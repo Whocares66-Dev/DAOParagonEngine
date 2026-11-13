@@ -39,6 +39,99 @@ pub fn list_name(word: &str, slot: i32, save_name: &str, area: &str, fallback: &
     format!("{word}{middle}{rest}")
 }
 
+/// The autosaves a character has: four slots (DAOLib dev/script_commands/players.md "The slot and the gates").
+pub const AUTOSAVE_SLOTS: u32 = 4;
+
+/// The name of a character's autosave slot `n` (1 to 4) among Paragon's own saves: `autosave_<character>_<n>`, the
+/// engine's `Characters\<char>\Saves\AutoSave_<n>` in Paragon's flat folder (the character's name cleaned as
+/// the app's `save_file` cleans it).
+pub fn autosave_name(character: &str, n: u32) -> String {
+    format!("autosave_{character}_{n}")
+}
+
+/// The name of a character's quicksave among Paragon's own saves: `quicksave_<character>_1`, the engine's one slot
+/// `Characters\<char>\Saves\QuickSave_1` (the proxy's +0x8C must be 1, 0x006D1C60).
+pub fn quicksave_name(character: &str) -> String {
+    format!("quicksave_{character}_1")
+}
+
+/// The name of a character's post-campaign save among Paragon's own saves: `postcampaign_<character>_1`, the engine's one slot
+/// `Characters\<char>\Saves\PostCampaign_1` (kind 3 of `SaveLoadProxy::HandleMessage_SaveGameMessage` 0x006D1C60 saves at slot 1).
+pub fn post_campaign_name(character: &str) -> String {
+    format!("postcampaign_{character}_1")
+}
+
+/// The slot a character's next autosave takes, as the proxy computes it (0x006D1C60 → 0x006D15D0 → 0x006D1160 →
+/// 0x006D0A50, into +0x7C): the first free slot of 1 to 4, else the oldest autosave's (the list at +0x134 sorted newest
+/// first by the `.das` time; here the file's). `time` gives slot `n`'s save's time, none where the slot is free.
+pub fn autosave_slot_of<T: Ord>(time: impl Fn(u32) -> Option<T>) -> u32 {
+    let mut oldest: Option<(T, u32)> = None;
+    for n in 1..=AUTOSAVE_SLOTS {
+        let Some(time) = time(n) else {
+            return n;
+        };
+        if oldest.as_ref().is_none_or(|(t, _)| time < *t) {
+            oldest = Some((time, n));
+        }
+    }
+    oldest.map_or(1, |(_, n)| n)
+}
+
+/// The engine's folder name for a character: `Hero` where nothing of the name is left (`SaveGame::MakeNewHeroFolderName`
+/// 0x00645B15; [`crate::ec_string::remove_invalid_characters`]).
+pub fn hero_folder(name: &str) -> String {
+    crate::ec_string::remove_invalid_characters(name, "Hero")
+}
+
+/// The slot folder of an own save by its file stem (the stems saving.rs and the save screen name them by): `slot_<n>` is
+/// `Slot_<n>`, `autosave_<character>_<n>` is `AutoSave_<n>` and `quicksave_<character>_<n>` is `QuickSave_<n>`, `postcampaign_<character>_<n>` is `PostCampaign_<n>`, the
+/// engine's folders (`SaveGame::SlotFolder` 0x00643DD0: `<characters>\<hero>\Saves\<prefix><n>`, the prefix by kind; DAOLib
+/// dev/SAVES.md).
+pub fn slot_folder_of(file: &str) -> Option<String> {
+    if let Some(n) = file.strip_prefix("slot_").and_then(|n| n.parse::<u32>().ok()) {
+        return Some(format!("Slot_{n}"));
+    }
+    for (prefix, folder) in [
+        ("autosave_", "AutoSave_"),
+        ("quicksave_", "QuickSave_"),
+        ("postcampaign_", "PostCampaign_"),
+    ] {
+        if let Some(n) = file
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.rsplit_once('_'))
+            .and_then(|(_, n)| n.parse::<u32>().ok())
+        {
+            return Some(format!("{folder}{n}"));
+        }
+    }
+    None
+}
+
+/// The next free manual slot of a character's saves folder, `names` its folders': `Slot_<n>` for the n after the highest there.
+pub fn next_slot(names: impl IntoIterator<Item = String>) -> String {
+    let highest = names
+        .into_iter()
+        .filter_map(|name| name.strip_prefix("Slot_")?.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0);
+    format!("Slot_{}", highest + 1)
+}
+
+/// `SaveGame::MakeNewHeroFolderName` 0x00645A60: the hero's name cleaned ([`hero_folder`], 0x00645B15) is the folder's name
+/// where `<characters>\<name>` is not there (the search at 0x00645BAD), or is there with neither a `Saves` folder (0x00645C27)
+/// nor a `*.gff` (0x00645C8D); else the name with 1, 2, ... after it (the `%ls%d` format at 0x00645CE5, the counter from 1,
+/// 0x00645B8D, added to at 0x00645CF4) is tried the same, the first that is free. `taken` is that test of a name.
+pub fn make_new_hero_folder_name(hero_name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let base = hero_folder(hero_name);
+    if !taken(&base) {
+        return base;
+    }
+    (1u32..)
+        .map(|n| format!("{base}{n}"))
+        .find(|name| !taken(name))
+        .expect("a free name")
+}
+
 /// An own save's slot and kind by its file's stem: `slot_<n>` a manual save (kind 0), `autosave_<character>_<n>` an
 /// autosave (kind 1, capture.rs's `autosave_name`), `quicksave_<character>_<n>` the quicksave (kind 2, `quicksave_name`);
 /// another a manual save past the slots.
@@ -231,6 +324,56 @@ pub fn import_enabled_after_refresh(enabled: bool, heroes_left: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A character's autosaves fill slots 1 to 4, then the oldest is taken (players.md "The slot and the gates").
+    #[test]
+    fn autosaves_fill_four_slots_then_take_the_oldest() {
+        fn times(saved: &'static [(u32, u32)]) -> impl Fn(u32) -> Option<u32> {
+            move |n| {
+                saved
+                    .iter()
+                    .find(|(slot, _)| *slot == n)
+                    .map(|(_, age)| u32::MAX - *age)
+            }
+        }
+        assert_eq!(autosave_slot_of(times(&[])), 1);
+        assert_eq!(autosave_slot_of(times(&[(1, 400), (2, 300)])), 3);
+        assert_eq!(autosave_slot_of(times(&[(1, 400), (2, 300), (3, 200), (4, 100)])), 1);
+        assert_eq!(autosave_slot_of(times(&[(1, 0), (2, 300), (3, 200), (4, 100)])), 2);
+        assert_eq!(autosave_name("Hero", 3), "autosave_Hero_3");
+        assert_eq!(quicksave_name("Hero"), "quicksave_Hero_1");
+        assert_eq!(post_campaign_name("Hero"), "postcampaign_Hero_1");
+    }
+
+    /// `SaveGame::SlotFolder` 0x00643DD0: an own save's stem names the engine's slot folder by its kind, another stem none.
+    #[test]
+    fn an_own_saves_stem_names_its_slot_folder() {
+        assert_eq!(slot_folder_of("slot_7").as_deref(), Some("Slot_7"));
+        assert_eq!(slot_folder_of("autosave_A_B_2").as_deref(), Some("AutoSave_2"));
+        assert_eq!(slot_folder_of("quicksave_Hero_1").as_deref(), Some("QuickSave_1"));
+        assert_eq!(slot_folder_of("postcampaign_Hero_1").as_deref(), Some("PostCampaign_1"));
+        assert_eq!(slot_folder_of("other"), None);
+    }
+
+    #[test]
+    fn the_next_slot_follows_the_highest() {
+        let names = ["Slot_2", "Slot_10", "AutoSave_1"].map(String::from);
+        assert_eq!(next_slot(names), "Slot_11");
+        assert_eq!(next_slot([]), "Slot_1");
+    }
+
+    /// `SaveGame::MakeNewHeroFolderName` 0x00645A60: a name is free where its folder is not taken; else 1, 2, ... follow the cleaned
+    /// name, and a name nothing is left of is `Hero`.
+    #[test]
+    fn make_new_hero_folder_name_counts_up_past_a_taken_name() {
+        assert_eq!(make_new_hero_folder_name("Ana Maria", |_| false), "AnaMaria");
+        assert_eq!(make_new_hero_folder_name("Ana Maria", |n| n == "AnaMaria"), "AnaMaria1");
+        assert_eq!(
+            make_new_hero_folder_name("Ana Maria", |n| n == "AnaMaria" || n == "AnaMaria1"),
+            "AnaMaria2"
+        );
+        assert_eq!(make_new_hero_folder_name("!!", |_| false), "Hero");
+    }
 
     /// An own save's file names its slot and kind: a manual slot, a character's autosave (a name with `_` in it too).
     #[test]

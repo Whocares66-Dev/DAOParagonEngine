@@ -37,13 +37,12 @@
 
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
+use paragon_core::mode_effects::counted;
 use paragon_core::{GameMode, LoadKind, LoadRequest, accepts_load_request};
 use std::sync::{Arc, Mutex};
 
 /// The loading request's kind for a save (`GameModeLoadingData`'s first word, 0x005D7FC0).
-const SAVING: i32 = 3;
-/// The proxy's wait after the key frame, in seconds (0x006CB330).
-const KEY_FRAME_WAIT: f32 = 0.5;
+const SAVING: i32 = LoadKind::Save as i32;
 
 /// A save asked for: the proxy's kind (0 manual, 1 auto, 2 quick), the file it goes to among Paragon's saves and the
 /// name the player gave it (none but a manual save's).
@@ -224,20 +223,6 @@ pub fn run(world: &mut World) {
     }
 }
 
-/// The proxy's count (+0x16C): zeroed by the key frame (0x006CB370), the frame's seconds added (0x006CB330); past
-/// [`KEY_FRAME_WAIT`] it goes to 0 and the save goes on.
-fn counted(count: &mut f32, key_frame: bool, dt: f32) -> bool {
-    if key_frame {
-        *count = 0.0;
-    }
-    *count += dt;
-    if *count > KEY_FRAME_WAIT {
-        *count = 0.0;
-        return true;
-    }
-    false
-}
-
 /// Whether saves go in Paragon's JSON format, which they do unless `PARAGON_SAVE_FORMAT=das`. The `.das` writer
 /// ([`savewrite::save_own`](crate::save::savewrite::save_own): the original's format with its `.das.met`, in Paragon's own
 /// saves folder) is off until a `.das` save, reloaded in Paragon, loses nothing against the JSON writer.
@@ -342,23 +327,6 @@ fn quicksave_ask(world: &World) -> SaveAsk {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The save waits 0.5 s from the key frame, or from its start with none (0x006CB330, 0x006CB370).
-    #[test]
-    fn the_wait_counts_from_the_key_frame() {
-        let mut count = 0.0;
-        assert!(!counted(&mut count, false, 0.3));
-        // The key frame at 0.3 s: the count starts again.
-        assert!(!counted(&mut count, true, 0.1));
-        assert!(!counted(&mut count, false, 0.4));
-        assert!(counted(&mut count, false, 0.1));
-        assert_eq!(count, 0.0);
-        // No key frame: 0.5 s from the start, and exactly 0.5 s is not past it.
-        let mut count = 0.0;
-        assert!(!counted(&mut count, false, 0.25));
-        assert!(!counted(&mut count, false, 0.25));
-        assert!(counted(&mut count, false, 0.01));
-    }
 
     /// An app in explore with a save's resources and no install (the module's presave runs no script without one).
     fn app_world() -> World {

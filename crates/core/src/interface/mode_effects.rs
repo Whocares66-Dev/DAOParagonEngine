@@ -633,6 +633,23 @@ impl ColorFade {
     }
 }
 
+/// The proxy's wait after the key frame, in seconds (0x006CB330).
+pub const KEY_FRAME_WAIT: f32 = 0.5;
+
+/// The proxy's count (+0x16C): zeroed by the key frame (0x006CB370), the frame's seconds added (0x006CB330); past
+/// [`KEY_FRAME_WAIT`] it goes to 0 and the save goes on.
+pub fn counted(count: &mut f32, key_frame: bool, dt: f32) -> bool {
+    if key_frame {
+        *count = 0.0;
+    }
+    *count += dt;
+    if *count > KEY_FRAME_WAIT {
+        *count = 0.0;
+        return true;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -936,5 +953,22 @@ mod tests {
         assert_eq!(gui_screen_to_show(GameMode::Explore, 5), None);
         assert!(leave_resets_camera(GameMode::Movie) && !leave_resets_camera(GameMode::Explore));
         assert!(leave_resets_camera(GameMode::Cutscene));
+    }
+
+    /// The save waits 0.5 s from the key frame, or from its start with none (0x006CB330, 0x006CB370).
+    #[test]
+    fn the_wait_counts_from_the_key_frame() {
+        let mut count = 0.0;
+        assert!(!counted(&mut count, false, 0.3));
+        // The key frame at 0.3 s: the count starts again.
+        assert!(!counted(&mut count, true, 0.1));
+        assert!(!counted(&mut count, false, 0.4));
+        assert!(counted(&mut count, false, 0.1));
+        assert_eq!(count, 0.0);
+        // No key frame: 0.5 s from the start, and exactly 0.5 s is not past it.
+        let mut count = 0.0;
+        assert!(!counted(&mut count, false, 0.25));
+        assert!(!counted(&mut count, false, 0.25));
+        assert!(counted(&mut count, false, 0.01));
     }
 }

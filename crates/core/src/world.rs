@@ -2378,6 +2378,35 @@ impl World {
         groups
     }
 
+    /// The groups' hostilities as the save keeps them (SavegameGroupList): the first nine and every group a script has set
+    /// (`SetGroupHostility`), each with the groups it is hostile to. The matrix is over all groups, not the first nine: the
+    /// Wilds' darkspawn (group 18) were not hostile to the party after a load (#186). The list is `GroupHostility::Save` 0x0064C260
+    /// (a template of `HostilityRow::DefineSaveStruct` 0x0064BDA0, fields 0x4043 and 0x4044, under 0x4042). One row is the engine's `HostilityRow::Save`
+    /// (0x0064B690: the group as 0x4043, the groups it lists as the list 0x4044), here in the model the writers lay over their
+    /// format.
+    pub fn saved_hostility_rows(&self) -> Vec<(i32, Vec<i32>)> {
+        let mut ids: Vec<i32> = vec![0, 1, 2];
+        ids.extend(self.groups_set());
+        ids.sort_unstable();
+        ids.dedup();
+        // A row holds the lower groups a group is hostile to, as an original's does (group 1: [0], 2: [1], 15: [0, 2, 9]):
+        // `SetGroupHostility` (0x0064C060) files a pair in the row of the higher group, made at the first set of it whether hostile
+        // or not (`FindOrCreateHostilityRow` 0x0064BF00), and the load reads only that row (`World::restore_hostility`). A new
+        // matrix starts with group 0's row, empty (`AIMaster::InitHostilityTable` 0x0064BDE0).
+        ids.iter()
+            .map(|&a| (a, (0..a).filter(|b| self.hostile(a, *b)).collect()))
+            .collect()
+    }
+
+    /// The module made under the save's campaign id: `CCModule::CCModule` (0x00604410), with a save game whose campaign struct
+    /// is there (0x0060472D not taken), reads the struct's ObjectID (field 23, `GetRawDword`) and sets the module's id to it
+    /// through the attribute's slot 0x54 (0x0060478C) before `AddObject` registers it (CALL 0x0060477E). The save's writer
+    /// keeps the module's id there (`capture`), so a game saved and loaded keeps its module's id.
+    pub fn restore_module_id(&mut self, campaign_id: u32) {
+        let module = self.module();
+        self.rekey(module, campaign_id); // 0x0060478C
+    }
+
     /// Sets two groups hostile or not (`SetGroupHostility`); a group with itself is left be. The exe keeps a sorted row of the
     /// lower groups per group: `HostilityRow::FindGroupIndex` 0x0064B5B0 is a binary search of it and `RemoveHostileGroup`
     /// 0x0064BB10 (a not-hostile set, 0x0064C0DA) takes a group out; the map's insert of `false` and `true` is the same answer.
@@ -4193,6 +4222,35 @@ mod id_pool_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `CCModule::CCModule` (0x00604410): a loaded game's module takes the save's campaign ObjectID as its id (0x0060478C),
+    /// and the world's module handle and the object under it follow.
+    #[test]
+    fn module_constructor_0x00604410_takes_the_saves_campaign_id() {
+        /// Fixture: a campaign ObjectID a save kept, not one the new world has given out.
+        const SAVED_MODULE_ID: u32 = 4321;
+        let mut world = World::default();
+        let before = world.module();
+        world.restore_module_id(SAVED_MODULE_ID);
+        assert_eq!(world.module(), SAVED_MODULE_ID);
+        assert!(world.get(SAVED_MODULE_ID).is_some_and(|o| o.kind == ObjectType::Module));
+        assert!(world.get(before).is_none());
+    }
+
+    /// `GroupHostility::Save` (0x0064C260): a row per group of the first three and every group set, each listing the lower groups it
+    /// is hostile to (#186: the Wilds' darkspawn, group 18, hostile to 0 and 4); a group set only as the lower of its pairs has no row.
+    #[test]
+    fn the_saved_hostility_rows_list_the_lower_groups_of_each_group_set() {
+        let mut world = World::default();
+        world.set_hostile(18, 0, true);
+        world.set_hostile(4, 18, true);
+        world.set_hostile(18, 7, false);
+        let rows = world.saved_hostility_rows();
+        assert_eq!(rows.iter().map(|(g, _)| *g).collect::<Vec<_>>(), vec![0, 1, 2, 18]);
+        let hostile_to = |a: i32| rows.iter().find(|(g, _)| *g == a).map(|(_, h)| h.clone()).unwrap();
+        assert_eq!(hostile_to(18), vec![0, 4]);
+        assert!(!hostile_to(0).contains(&18));
+    }
 
     /// `SetMinutesPerHour` (0x00A35E50) keeps a nonzero count as the hour's minutes (+0x48).
     #[test]

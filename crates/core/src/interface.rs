@@ -471,6 +471,27 @@ impl Interface {
         self.target_required
     }
 
+    /// The achievements held, sorted so a profile written of them is the same for the same state: the names unlocked
+    /// (`UnlockAchievement`, `HasAchievement`), the rows unlocked by id (`UnlockAchievementByID`, `GetHasAchievementByID`) and
+    /// each row's count (`IncrementAchievementCountByID`, `GetAchievementCountByID`).
+    pub fn achievements_sorted(&self) -> (Vec<String>, Vec<i32>, Vec<(i32, i32)>) {
+        let mut names: Vec<String> = self.achievement_names.iter().cloned().collect();
+        let mut ids: Vec<i32> = self.achievements.iter().copied().collect();
+        let mut counts: Vec<(i32, i32)> = self.achievement_counts.iter().map(|(k, v)| (*k, *v)).collect();
+        names.sort();
+        ids.sort_unstable();
+        counts.sort_unstable();
+        (names, ids, counts)
+    }
+
+    /// The achievements a profile holds: the sets become the profile's, not added to, so an achievement the original's profile
+    /// gave and the profile does not have is not kept (the profile was written from a world that began with them).
+    pub fn set_achievements(&mut self, names: &[String], ids: &[i32], counts: &[(i32, i32)]) {
+        self.achievement_names = names.iter().cloned().collect();
+        self.achievements = ids.iter().copied().collect();
+        self.achievement_counts = counts.iter().copied().collect();
+    }
+
     /// One achievement record unlocked by its row and its name (`UnlockAchievementByIndex` 0x0047DAC0 sets the record's
     /// +0x10C, which `GetHasAchievementByID` and `GetHasAchievement` both read); whether it was not yet unlocked.
     pub fn unlock_achievement(&mut self, id: i32, name: String) -> bool {

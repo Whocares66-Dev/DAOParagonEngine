@@ -3785,3 +3785,25 @@ fn offline_achievements_take_a_negative_unlocked_at_as_a_target_of_minus_one() {
     assert_eq!(world.interface.achievement_counts[&2], none);
     assert!(world.interface.achievements.contains(&2));
 }
+
+/// A profile holds the achievements sorted (0x0048A030 writes, 0x00481D30 reads), and what it gives back replaces the sets rather
+/// than joining them.
+#[test]
+fn the_achievements_sorted_come_back_and_replace_the_sets() {
+    let mut ui = Interface::default();
+    ui.achievement_names.insert("ACH_FIRST_BLOOD".into());
+    ui.achievement_names.insert("ACH_BEGIN".into());
+    ui.achievements.insert(9);
+    ui.achievements.insert(3);
+    ui.achievement_counts.insert(3, 12);
+    let (names, ids, counts) = ui.achievements_sorted();
+    assert_eq!(names, ["ACH_BEGIN", "ACH_FIRST_BLOOD"]);
+    assert_eq!(ids, [3, 9]);
+    assert_eq!(counts, [(3, 12)]);
+    let mut later = Interface::default();
+    later.achievement_names.insert("FROM_THE_ORIGINAL".into());
+    later.set_achievements(&names, &ids, &counts);
+    assert_eq!(later.achievement_names, ui.achievement_names);
+    assert_eq!(later.achievements, ui.achievements);
+    assert_eq!(later.achievement_counts, ui.achievement_counts);
+}

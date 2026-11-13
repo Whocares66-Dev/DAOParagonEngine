@@ -702,6 +702,25 @@ pub fn resume_of(command: &CommandData, subs: &[Subaction]) -> Resume {
     }
 }
 
+/// The types whose flag 0 `SubAction::Write` (0x00743C70) writes cleared (0x00743C9F..0x00743CB9: `iVar1 == 0xE, 0xF, 4 or 0x34`,
+/// then `SetFlag(0, 0)` before `WriteToSave` and the old value put back after, 0x00743D6A): a move to an object (4), the
+/// animation (14, 15) and the move through places (52, [`SUBACTION_MOVE_POINTS`]) are set up again on a load.
+const FLAG_0_CLEARED_ON_SAVE: [u32; 4] = [0xE, 0xF, 4, SUBACTION_MOVE_POINTS];
+
+/// A sub-action's flags as `SubAction::Write` (0x00743C70) writes them, as the save's ints: flag 0 cleared for a type of
+/// [`FLAG_0_CLEARED_ON_SAVE`], the live sub-action keeping it.
+pub fn saved_subaction_flags(kind: u32, flags: &[bool]) -> Vec<i32> {
+    let mut bools: Vec<i32> = flags.iter().map(|b| i32::from(*b)).collect();
+    if FLAG_0_CLEARED_ON_SAVE.contains(&kind) {
+        // `CDataArrays::SetFlag(0, 0)`: the array reaches flag 0 if it did not, as every setter of the arrays does.
+        match bools.first_mut() {
+            Some(flag) => *flag = 0,
+            None => bools.push(0),
+        }
+    }
+    bools
+}
+
 /// The sub-actions of the command under way that a save keeps (`SubAction::Write` 0x00743C70: type, flag, interruptible
 /// byte, TimeIndex, LastTimeIndex, Length, StartTime, data; DAOLib dev/SAVES.md :158) for the two the host can say, read
 /// back by `resume_of`: the wait (36), whose Length is the whole wait and TimeIndex what has gone (0x007A20C0), and the
@@ -784,6 +803,19 @@ mod tests {
     use super::*;
     use crate::SUBACTION_PENDING;
     use crate::world::ObjectType;
+
+    /// `SubAction::Write` (0x00743C70): a move, an animation or a move through places is saved with its flag 0 (set up) clear, the
+    /// live sub-action keeping it; any other type is saved as it is.
+    #[test]
+    fn subaction_write_0x00743c70_clears_flag_0_of_the_four_types() {
+        for kind in [4, 14, 15, 52] {
+            let flags = [true, true];
+            assert_eq!(saved_subaction_flags(kind, &flags), [0, 1], "type {kind}");
+            assert_eq!(flags, [true, true], "the live flag stays");
+        }
+        assert_eq!(saved_subaction_flags(36, &[true]), [1]);
+        assert_eq!(saved_subaction_flags(4, &[]), [0], "the array reaches flag 0");
+    }
 
     /// A door whose state 0 (locked) offers Unlock (5) and Destroy (4), state 1 (closed) Open (1).
     struct Door;

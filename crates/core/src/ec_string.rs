@@ -26,6 +26,16 @@ pub fn trim<'a>(text: &'a str, chars: &[char]) -> Option<&'a str> {
     Some(&text[first..end])
 }
 
+/// `ECString::RemoveInvalidCharacters` (0x004C3CF0) with the engine's two
+/// case-keeping calls (false, false, false): each character kept only if it is in `A-Za-z0-9` (set 0x00AF0300), so a
+/// space, a mark and anything not ASCII is dropped and the case stays. The engine names a save's file with it, `savegame`
+/// where nothing is left (`SaveGame::Write` 0x00646377), and a hero's folder, `Hero` (`SaveGame::MakeNewHeroFolderName`
+/// 0x00645B15).
+pub fn remove_invalid_characters(text: &str, fallback: &str) -> String {
+    let kept: String = text.chars().filter(char::is_ascii_alphanumeric).collect();
+    if kept.is_empty() { fallback.to_owned() } else { kept }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,5 +93,13 @@ mod tests {
         assert_eq!(trim(" \t \t", &SPACE_AND_TAB), None);
         assert_eq!(trim("", &SPACE_AND_TAB), None);
         assert_eq!(trim("", &[]), None);
+    }
+
+    #[test]
+    fn names_keep_only_ascii_letters_and_digits() {
+        assert_eq!(remove_invalid_characters("Blank two", "savegame"), "Blanktwo");
+        assert_eq!(remove_invalid_characters("Lyna's save #3!", "savegame"), "Lynassave3");
+        assert_eq!(remove_invalid_characters("..", "savegame"), "savegame");
+        assert_eq!(remove_invalid_characters("", "Hero"), "Hero");
     }
 }

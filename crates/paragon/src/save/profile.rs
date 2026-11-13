@@ -35,21 +35,14 @@ pub struct OwnProfile {
 impl OwnProfile {
     /// What the script world holds now.
     pub fn of(ui: &Interface) -> Self {
-        let mut names: Vec<String> = ui.achievement_names.iter().cloned().collect();
-        let mut ids: Vec<i32> = ui.achievements.iter().copied().collect();
-        let mut counts: Vec<(i32, i32)> = ui.achievement_counts.iter().map(|(k, v)| (*k, *v)).collect();
-        names.sort();
-        ids.sort_unstable();
-        counts.sort_unstable();
+        let (names, ids, counts) = ui.achievements_sorted();
         Self { names, ids, counts }
     }
 
     /// Gives the script world what the profile holds: the sets are the profile's, not added to it, so an achievement the
     /// original's profile gave and this one does not have is not kept (this file was written from a world that began with them).
     pub fn apply(&self, ui: &mut Interface) {
-        ui.achievement_names = self.names.iter().cloned().collect();
-        ui.achievements = self.ids.iter().copied().collect();
-        ui.achievement_counts = self.counts.iter().copied().collect();
+        ui.set_achievements(&self.names, &self.ids, &self.counts);
     }
 
     /// The profile in `path`; none where there is no file or it cannot be read (the original's seeds the world then).

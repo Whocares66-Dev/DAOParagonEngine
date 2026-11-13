@@ -26,6 +26,7 @@ use daolib_sys::save::{
     Var, VarValue,
 };
 use paragon_core::GameMode;
+use paragon_core::area_rules::template_name;
 use paragon_core::{EffectData, Functions, Holding, Locals, ObjectType, World};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -835,15 +836,6 @@ fn restore_decay(world: &mut World, save: &Save) {
     }
 }
 
-/// The module made under the save's campaign id: `CCModule::CCModule` (0x00604410), with a save game whose campaign struct
-/// is there (0x0060472D not taken), reads the struct's ObjectID (field 23, `GetRawDword`) and sets the module's id to it
-/// through the attribute's slot 0x54 (0x0060478C) before `AddObject` registers it (CALL 0x0060477E). The save's writer
-/// keeps the module's id there (`capture`), so a game saved and loaded keeps its module's id.
-pub(crate) fn restore_module_id(world: &mut World, campaign_id: u32) {
-    let module = world.module();
-    world.rekey(module, campaign_id); // 0x0060478C
-}
-
 /// The script world of a loaded game: the new game's world (the module's script and variables, the
 /// area lists) with the hero and the party under the save's ids and as it left them, the plots,
 /// the module's variables and the groups' hostilities set from the save.
@@ -863,7 +855,7 @@ pub fn world_from_save(
     // +0x230 at 0x006046DA), so the campaign world below carries the same name.
     let mut world = crate::scripting::world_of_campaign(game, install);
     world.now = now;
-    restore_module_id(&mut world, save.campaign.id); // CALL 0x006C7AB6 (UpdateGameLoad constructs the module)
+    world.restore_module_id(save.campaign.id); // CALL 0x006C7AB6 (UpdateGameLoad constructs the module)
     // The world timer and the time played go on from the save's (WorldTimer::Load, 0x00A36010, at the load's step 5).
     world.set_clocks(save.world_timer.0, save.world_timer.1, f64::from(save.seconds_played));
     crate::creature::character::embed_morph(save.hero.morph.clone());
@@ -1020,7 +1012,7 @@ pub fn world_from_save(
             let id = f.world.add_as(
                 Some(m.id),
                 ObjectType::Creature,
-                &m.tag_or_template(),
+                &paragon_core::area_rules::names(&m.template, &m.tag).1,
                 &m.template,
                 paragon_core::OBJECT_INVALID,
                 m.position,
@@ -1241,8 +1233,6 @@ pub(crate) fn restore_party_settings(world: &mut World, p: &daolib_sys::save::Sa
     }
 }
 
-/// The world timer's day in milliseconds (`WorldTimer` +0x4C: DAOLib dev/SAVES.md :58).
-const DAY_MS: i64 = paragon_core::DAY_MS;
 /// The races table (`CRules::GetInt(5, race, 0x052BEA01)`, 0x0074A910), whose Appearance column `LoadFromStruct` derives a loaded
 /// creature's original type from.
 const RACES_TABLE: i32 = 5;
@@ -1269,7 +1259,7 @@ fn set_gender(gender: i32) -> i32 {
 
 /// The engine's script event, the id `SignalEvent` and `DelayEvent` queue a script's event with (type 10: `SignalEvent`
 /// 0x00657E40 passes it to `AddEventDeltaTime`) and a save keeps it as (`CAIEvent::GetSaveStructType` 0x0079BDF0 answers ESCR
-/// for it alone).
+/// for it alone, EBAS for every other): the type `CCObject::EventHandler` (0x00698A50) runs a script for (its compare with 0xA).
 pub(crate) const SCRIPT_EVENT: i32 = 10;
 
 /// The AI master's queue as the save keeps it (SavegameEventQueue, read back at 0x0064AAD0): each script
@@ -1293,7 +1283,7 @@ pub fn restore_events(world: &mut World, save: &Save) {
     let (day, time) = save.world_timer;
     let (mut queued, mut skipped) = (0, 0);
     for e in &save.events {
-        let due_ms = (i64::from(e.day) - i64::from(day)) * DAY_MS + i64::from(e.time) - i64::from(time);
+        let due_ms = (i64::from(e.day) - i64::from(day)) * paragon_core::DAY_MS + i64::from(e.time) - i64::from(time);
         let Some(s) = &e.script else {
             if world.restore_plain_event(
                 e.id,
@@ -1335,32 +1325,6 @@ pub fn restore_events(world: &mut World, save: &Save) {
     }
     if queued + skipped > 0 {
         info!("load: {queued} events queued again from the save, {skipped} engine events not restored");
-    }
-}
-
-trait TagOrTemplate {
-    fn tag_or_template(&self) -> String;
-}
-
-impl TagOrTemplate for SavedCreature {
-    fn tag_or_template(&self) -> String {
-        if self.tag.is_empty() {
-            self.template.clone()
-        } else {
-            self.tag.clone()
-        }
-    }
-}
-
-/// A template's name as the files have it: a creature made from a pool is saved under the resource's name it was
-/// pooled by, `arl101cr_undead.utc` (the siege night's save; `CreatePool` takes a resource, 0x006598D0), and a script's
-/// `CreateObject` strips the extension the same way (`Functions::create_object`). Left on, its model and template are
-/// not found: a body of no model, whose commands nothing carries out (#411).
-fn template_name(saved: &str) -> &str {
-    let stem = saved.len().saturating_sub(4);
-    match saved.get(stem..) {
-        Some(ext) if ext.eq_ignore_ascii_case(".utc") || ext.eq_ignore_ascii_case(".utp") => &saved[..stem],
-        _ => saved,
     }
 }
 
@@ -1479,11 +1443,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
                     .iter()
                     .find(|f| f.template.eq_ignore_ascii_case(&s.template));
                 Placed {
-                    tag: if s.tag.is_empty() {
-                        s.template.clone()
-                    } else {
-                        s.tag.clone()
-                    },
+                    tag: paragon_core::area_rules::names(&s.template, &s.tag).1,
                     template: s.template.clone(),
                     at: Vec3::from_array(s.position),
                     turn: Quat::IDENTITY,
@@ -2121,20 +2081,6 @@ mod tests {
         }
     }
 
-    /// `CCModule::CCModule` (0x00604410): a loaded game's module takes the save's campaign ObjectID as its id (0x0060478C),
-    /// and the world's module handle and the object under it follow.
-    #[test]
-    fn module_constructor_0x00604410_takes_the_saves_campaign_id() {
-        /// Fixture: a campaign ObjectID a save kept, not one the new world has given out.
-        const SAVED_MODULE_ID: u32 = 4321;
-        let mut world = World::default();
-        let before = world.module();
-        super::restore_module_id(&mut world, SAVED_MODULE_ID);
-        assert_eq!(world.module(), SAVED_MODULE_ID);
-        assert!(world.get(SAVED_MODULE_ID).is_some_and(|o| o.kind == ObjectType::Module));
-        assert!(world.get(before).is_none());
-    }
-
     /// The quick bars come back as the stats' load puts them (0x0062C3D0, #196): each list its bar, each slot at its
     /// number, the bar shown and the lock; an item slot whose item is not held is kept with its copies and no item, greyed
     /// with 244342 (DAOLib dev/GUI.md, "The quickbar: ... a slot's item"), and written back with them; a creature saved
@@ -2153,17 +2099,6 @@ mod tests {
             apply_creature(&mut Functions::new(&mut world), id, &saved);
             assert_eq!(world.get(id).unwrap().creature.items_scaled, scaled);
         }
-    }
-
-    /// A creature the siege's pool made is saved under its resource's name, and must come back under its template's: with
-    /// the extension on, no model or template is found and the creature stands bodiless, its commands never carried out
-    /// (#411; `CreatePool` 0x006598D0 takes a resource, `create_object` strips the extension).
-    #[test]
-    fn a_pooled_creature_comes_back_under_its_templates_name() {
-        assert_eq!(template_name("arl101cr_undead.utc"), "arl101cr_undead");
-        assert_eq!(template_name("ARL101CR_UNDEAD.UTC"), "ARL101CR_UNDEAD");
-        assert_eq!(template_name("arl101cr_undead"), "arl101cr_undead");
-        assert_eq!(template_name("é"), "é");
     }
 
     /// A creature saved shapechanged (the bear's row 9, its own 3 as SavegameAppearanceOriginalType) comes back as the

@@ -89,22 +89,15 @@ fn hero_level(save: &Save) -> Option<i32> {
         .filter(|l| *l > 0)
 }
 
-/// The next free manual slot of a character's saves folder: `Slot_<n>` for the n after the highest there.
+/// The next free manual slot of a character's saves folder ([`paragon_core::panels::saves::next_slot`] over its folders' names).
 fn next_slot(saves: &Path) -> String {
-    let highest = std::fs::read_dir(saves)
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            e.file_name()
-                .to_string_lossy()
-                .strip_prefix("Slot_")?
-                .parse::<u32>()
-                .ok()
-        })
-        .max()
-        .unwrap_or(0);
-    format!("Slot_{}", highest + 1)
+    paragon_core::panels::saves::next_slot(
+        std::fs::read_dir(saves)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned()),
+    )
 }
 
 /// What a write made.
@@ -137,12 +130,9 @@ pub struct Target<'a> {
 #[derive(bevy::prelude::Resource, Default)]
 pub struct HeroFolder(pub Option<String>);
 
-/// `SaveGame::MakeNewHeroFolderName` 0x00645A60: the hero's name cleaned ([`hero_folder`], 0x00645B15) is the folder's name
-/// where `<characters>\<name>` is not there (the search at 0x00645BAD), or is there with neither a `Saves` folder (0x00645C27)
-/// nor a `*.gff` (0x00645C8D); else the name with 1, 2, ... after it (the `%ls%d` format at 0x00645CE5, the counter from 1,
-/// 0x00645B8D, added to at 0x00645CF4) is tried the same, the first that is free.
+/// `SaveGame::MakeNewHeroFolderName` 0x00645A60 ([`paragon_core::panels::saves::make_new_hero_folder_name`]): a name is taken where
+/// `<characters>\<name>` is there (the search at 0x00645BAD) with a `Saves` folder (0x00645C27) or a `*.gff` (0x00645C8D).
 pub fn make_new_hero_folder_name(characters: &Path, hero_name: &str) -> String {
-    let base = hero_folder(hero_name);
     let taken = |name: &str| {
         let folder = characters.join(name);
         folder.exists()
@@ -153,13 +143,7 @@ pub fn make_new_hero_folder_name(characters: &Path, hero_name: &str) -> String {
                     .filter_map(|e| e.ok())
                     .any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("gff"))))
     };
-    if !taken(&base) {
-        return base;
-    }
-    (1u32..)
-        .map(|n| format!("{base}{n}"))
-        .find(|name| !taken(name))
-        .expect("a free name")
+    paragon_core::panels::saves::make_new_hero_folder_name(hero_name, taken)
 }
 
 /// Writes `save` as a saved game of the original into a slot folder (made here as `SaveGame::CreateSlotFolder` 0x006460E0
@@ -353,45 +337,8 @@ fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// The engine's folder name for a character: `Hero` where nothing of the name is left (`SaveGame::MakeNewHeroFolderName`
-/// 0x00645B15; [`remove_invalid_characters`]).
-pub fn hero_folder(name: &str) -> String {
-    remove_invalid_characters(name, "Hero")
-}
-
-/// The slot folder of an own save by its file stem (the stems saving.rs and the save screen name them by): `slot_<n>` is
-/// `Slot_<n>`, `autosave_<character>_<n>` is `AutoSave_<n>` and `quicksave_<character>_<n>` is `QuickSave_<n>`, `postcampaign_<character>_<n>` is `PostCampaign_<n>`, the
-/// engine's folders (`SaveGame::SlotFolder` 0x00643DD0: `<characters>\<hero>\Saves\<prefix><n>`, the prefix by kind; DAOLib
-/// dev/SAVES.md).
-pub fn slot_folder_of(file: &str) -> Option<String> {
-    if let Some(n) = file.strip_prefix("slot_").and_then(|n| n.parse::<u32>().ok()) {
-        return Some(format!("Slot_{n}"));
-    }
-    for (prefix, folder) in [
-        ("autosave_", "AutoSave_"),
-        ("quicksave_", "QuickSave_"),
-        ("postcampaign_", "PostCampaign_"),
-    ] {
-        if let Some(n) = file
-            .strip_prefix(prefix)
-            .and_then(|rest| rest.rsplit_once('_'))
-            .and_then(|(_, n)| n.parse::<u32>().ok())
-        {
-            return Some(format!("{folder}{n}"));
-        }
-    }
-    None
-}
-
-/// `ECString::RemoveInvalidCharacters` (0x004C3CF0) with the engine's two
-/// case-keeping calls (false, false, false): each character kept only if it is in `A-Za-z0-9` (set 0x00AF0300), so a
-/// space, a mark and anything not ASCII is dropped and the case stays. The engine names a save's file with it, `savegame`
-/// where nothing is left (`SaveGame::Write` 0x00646377), and a hero's folder, `Hero` (`SaveGame::MakeNewHeroFolderName`
-/// 0x00645B15).
-fn remove_invalid_characters(text: &str, fallback: &str) -> String {
-    let kept: String = text.chars().filter(char::is_ascii_alphanumeric).collect();
-    if kept.is_empty() { fallback.to_owned() } else { kept }
-}
+pub use paragon_core::ec_string::remove_invalid_characters;
+pub use paragon_core::panels::saves::{hero_folder, slot_folder_of};
 
 /// What the load list shows of the running game (the engine's `.das.met`, 0x00648110: the character, the area's name, the
 /// class by property 27, the level by 15, the race and gender of the hero, the background by 37; `ui/saves.rs`
@@ -597,14 +544,6 @@ mod tests {
         let p = &save.areas[0].placeables;
         assert_eq!((p[0].tag.as_str(), p[0].active), ("", true));
         assert_eq!((p[1].tag.as_str(), p[1].active), ("door", false));
-    }
-
-    #[test]
-    fn names_keep_only_ascii_letters_and_digits() {
-        assert_eq!(remove_invalid_characters("Blank two", "savegame"), "Blanktwo");
-        assert_eq!(remove_invalid_characters("Lyna's save #3!", "savegame"), "Lynassave3");
-        assert_eq!(remove_invalid_characters("..", "savegame"), "savegame");
-        assert_eq!(remove_invalid_characters("", "Hero"), "Hero");
     }
 
     /// A save written over core's blank holds the hero, the party's id and an area as given, and reads back.

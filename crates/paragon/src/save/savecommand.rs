@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use daolib_sys::save::{DataArrays, SavedCommand, SavedSubaction, SavedTacticEntry, SavedTactics};
 use paragon_core::{
     ATTACK, CommandData, FLY, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_POINTS, OBJECT_INVALID,
-    PLAY_ANIMATION, SUBACTION_MOVE_POINTS, Subaction, TURN, Tactic, TacticsData, USE_ABILITY, WAIT, World,
+    PLAY_ANIMATION, Subaction, TURN, Tactic, TacticsData, USE_ABILITY, WAIT, World,
 };
 
 /// SavegameTacticEntryTargetObjectID and ConditionObjectID where the row names no object: 0. The row's constructor
@@ -269,20 +269,8 @@ pub fn commands_of(
     }
 }
 
-/// The types whose flag 0 `SubAction::Write` (0x00743C70) writes cleared (0x00743C9F..0x00743CB9: `iVar1 == 0xE, 0xF, 4 or 0x34`,
-/// then `SetFlag(0, 0)` before `WriteToSave` and the old value put back after, 0x00743D6A): a move to an object (4), the
-/// animation (14, 15) and the move through places (52, [`SUBACTION_MOVE_POINTS`]) are set up again on a load.
-const FLAG_0_CLEARED_ON_SAVE: [u32; 4] = [0xE, 0xF, 4, SUBACTION_MOVE_POINTS];
-
 fn subaction_to_saved(s: &Subaction) -> SavedSubaction {
-    let mut bools: Vec<i32> = s.flags.iter().map(|b| i32::from(*b)).collect();
-    if FLAG_0_CLEARED_ON_SAVE.contains(&s.kind) {
-        // `CDataArrays::SetFlag(0, 0)`: the array reaches flag 0 if it did not, as every setter of the arrays does.
-        match bools.first_mut() {
-            Some(flag) => *flag = 0,
-            None => bools.push(0),
-        }
-    }
+    let bools = paragon_core::carry_out::saved_subaction_flags(s.kind, &s.flags);
     SavedSubaction {
         kind: s.kind,
         flag: s.flag,
@@ -435,27 +423,6 @@ mod tests {
             ..SavedCommand::default()
         };
         assert_eq!(command_from_saved(&original, AREA, FACING).floats, [1.0]);
-    }
-
-    /// `SubAction::Write` (0x00743C70): a move, an animation or a move through places is saved with its flag 0 (set up) clear, the
-    /// live sub-action keeping it; any other type is saved as it is.
-    #[test]
-    fn subaction_write_0x00743c70_clears_flag_0_of_the_four_types() {
-        for kind in [4, 14, 15, 52] {
-            let s = Subaction {
-                kind,
-                flags: vec![true, true],
-                ..Subaction::default()
-            };
-            assert_eq!(subaction_to_saved(&s).data.bools, [0, 1], "type {kind}");
-            assert_eq!(s.flags, [true, true], "the live flag stays");
-        }
-        let wait = Subaction {
-            kind: 36,
-            flags: vec![true],
-            ..Subaction::default()
-        };
-        assert_eq!(subaction_to_saved(&wait).data.bools, [1]);
     }
 
     #[test]

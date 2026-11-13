@@ -196,6 +196,37 @@ pub fn names(template: &str, tag: &str) -> (String, String) {
     )
 }
 
+/// The gender byte `CAppearance::SizeFromAprBase` (0x00748A40) compares the appearance's +0x50 with: 2, a woman (the `CMP byte ptr [ESI + 0x50], 0x2` at 0x00748A7C).
+pub const FEMALE_GENDER: i32 = 2;
+
+/// The preset radius `CAppearance::SizeFromAprBase` (0x00748A40) starts with: the float 0x3F19999A (0.6), kept where its
+/// `CRules::GetFloat` finds no cell (the call at 0x00748A77, the preset stored at 0x00748A51).
+pub const PRESET_RADIUS: f32 = 0.6;
+/// The preset height of the same function: the float 0x3FE66666 (1.8), kept where its second `CRules::GetFloat`
+/// (the call at 0x00748AAA) finds no cell.
+pub const PRESET_HEIGHT: f32 = 1.8;
+
+/// `CAppearance::SizeFromAprBase`'s size from the two cells read (`None` where the row has none): the presets stand for a
+/// missing cell (0x00748A51, 0x00748AAA), a found one whatever it holds, 0 too; the diagonal of its radius and height as
+/// `SetRadius` (0x007484A0, CALL 0x00748AB9) and `SetHeight` (0x007484E0, CALL 0x00748AC8) keep it. The app's level.rs reads
+/// the cells of a placed creature's appearance.
+pub fn size_from_apr_base(radius: Option<f32>, height: Option<f32>) -> f32 {
+    let (radius, height) = (radius.unwrap_or(PRESET_RADIUS), height.unwrap_or(PRESET_HEIGHT));
+    ((2.0 * radius).powi(2) + height.powi(2)).sqrt()
+}
+
+/// A template's name as the files have it: a creature made from a pool is saved under the resource's name it was
+/// pooled by, `arl101cr_undead.utc` (the siege night's save; `CreatePool` takes a resource, 0x006598D0), and a script's
+/// `CreateObject` strips the extension the same way (`Functions::create_object`). Left on, its model and template are
+/// not found: a body of no model, whose commands nothing carries out (#411).
+pub fn template_name(saved: &str) -> &str {
+    let stem = saved.len().saturating_sub(4);
+    match saved.get(stem..) {
+        Some(ext) if ext.eq_ignore_ascii_case(".utc") || ext.eq_ignore_ascii_case(".utp") => &saved[..stem],
+        _ => saved,
+    }
+}
+
 /// The tolerance a restored placeable's X and Y meet the .are's in: the float 1e-6 at 0x00B0D94C (Y, through
 /// `Math::IsWithinTolerance` 0x004EDDE0), the same value widened as the double at 0x00AE09B0 (X, inline at 0x0068359F).
 const ROOM_MATCH_TOLERANCE: f32 = 1e-6;
@@ -620,6 +651,29 @@ mod tests {
         assert_eq!(world.get(id).unwrap().script, "script");
         assert_eq!(world.declared_vars[&id].ints["X"], 7);
         assert_eq!(world.get(world.hero()).unwrap().area, id);
+    }
+
+    /// `CAppearance::SizeFromAprBase` 0x00748A40: a missing cell keeps its preset (0.6 and 1.8, 0x00748A51), a found one is
+    /// taken as it is, a 0 too (0x00748AAA).
+    #[test]
+    fn size_from_apr_base_0x00748a40_keeps_the_presets_only_for_missing_cells() {
+        assert!((size_from_apr_base(None, None) - (1.2f32 * 1.2 + 1.8 * 1.8).sqrt()).abs() < 1e-6);
+        assert!(
+            (size_from_apr_base(Some(0.0), Some(0.0))).abs() < 1e-6,
+            "a found 0 is stored as it is"
+        );
+        assert!((size_from_apr_base(Some(0.5), None) - (1.0f32 + 1.8 * 1.8).sqrt()).abs() < 1e-6);
+    }
+
+    /// A creature the siege's pool made is saved under its resource's name, and must come back under its template's: with
+    /// the extension on, no model or template is found and the creature stands bodiless, its commands never carried out
+    /// (#411; `CreatePool` 0x006598D0 takes a resource, `create_object` strips the extension).
+    #[test]
+    fn a_pooled_creature_comes_back_under_its_templates_name() {
+        assert_eq!(template_name("arl101cr_undead.utc"), "arl101cr_undead");
+        assert_eq!(template_name("ARL101CR_UNDEAD.UTC"), "ARL101CR_UNDEAD");
+        assert_eq!(template_name("arl101cr_undead"), "arl101cr_undead");
+        assert_eq!(template_name("é"), "é");
     }
 }
 
