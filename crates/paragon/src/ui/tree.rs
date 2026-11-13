@@ -906,6 +906,11 @@ impl Tree {
                 [name] => crate::ui::popup::unset(name),
                 _ => None,
             },
+            // Not yet written: as the scene's constructor (0x00720460) makes them (examine.rs).
+            "GUIItemExamine" => match rest {
+                [name] => crate::ui::examine::gui_item_examine(name),
+                _ => None,
+            },
             "GUIBookback" => match rest {
                 ["ShowBlack"] => Some(u8::from(self.bookback.show_black).to_string()),
                 ["ShowContents"] => Some(u8::from(self.bookback.show_contents).to_string()),
