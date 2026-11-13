@@ -440,6 +440,7 @@ mod tests {
     /// the world at the next sync and the rows come back; "Off" keeps the rows' per-follower objects.
     #[test]
     fn an_item_pick_is_the_rows_item_and_the_refresh_reaches_the_world() {
+        let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
         let mut world = paragon_core::World::default();
         let area = world.add(paragon_core::ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
         let c = world.add(paragon_core::ObjectType::Creature, "c", "c", area, [0.0; 3]);
@@ -506,6 +507,120 @@ mod tests {
                 // Off resets each row (0x007ABEC0, the call at 0x007AE71F) and then writes its Enabled 0 (0x007AE750).
                 .all(|e| !e.enabled && e.command == 0 && e.command_item == OBJECT_INVALID)
         );
+    }
+
+    /// The tests that send RefreshTacticsData share the one queue (`REFRESH`) that `apply_pending` empties: one at a time.
+    static QUEUE: Mutex<()> = Mutex::new(());
+
+    /// A world with two pool creatures, each with a row of another command that still holds an item's strings and id.
+    fn two_members() -> (paragon_core::World, Tree, u32, u32) {
+        let mut world = paragon_core::World::default();
+        let area = world.add(paragon_core::ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let mut ids = [0; 2];
+        for id in &mut ids {
+            *id = world.add(paragon_core::ObjectType::Creature, "c", "c", area, [0.0; 3]);
+            world.get_mut(*id).unwrap().state.insert("follower_state", 2);
+            let mut rows = data();
+            rows.entries[0].command = 4;
+            rows.entries[0].command_item = 55;
+            rows.entries[0].item_tag = "stale".into();
+            rows.entries[0].item_resref = "stale".into();
+            assert!(paragon_core::restore_tactics(&mut world, *id, rows));
+        }
+        let tree = Tree {
+            members: ids
+                .iter()
+                .map(|&id| Member {
+                    id,
+                    tactics: paragon_core::tactics_of(&world, id),
+                    ..Member::default()
+                })
+                .collect(),
+            selected: 1,
+            ..Tree::default()
+        };
+        (world, tree, ids[0], ids[1])
+    }
+
+    /// 0x007AD170 calls RefreshAllItems (0x007AD070) on the screen's creature: the selected member's rows are refreshed
+    /// (a row of another command loses its item and strings), the other member's are not touched.
+    #[test]
+    fn refresh_tactics_data_refreshes_the_selected_members_rows() {
+        let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut world, mut tree, other, selected) = two_members();
+        let tables = Tables::default();
+        assert!(hook_message(
+            &mut tree,
+            &tables,
+            None,
+            "GUI.SelectedChar.Tactics.RefreshTacticsData 0"
+        ));
+        apply_pending(&mut tree, &mut world, None);
+        let refreshed = paragon_core::tactics_of(&world, selected).unwrap();
+        let e = &refreshed.entries[0];
+        assert_eq!(
+            (e.command_item, e.item_tag.as_str(), e.item_resref.as_str()),
+            (OBJECT_INVALID, "", "")
+        );
+        assert_eq!(tree.members[1].tactics.as_ref(), Some(&refreshed));
+        let untouched = paragon_core::tactics_of(&world, other).unwrap();
+        let e = &untouched.entries[0];
+        assert_eq!(
+            (e.command_item, e.item_tag.as_str(), e.item_resref.as_str()),
+            (55, "stale", "stale")
+        );
+    }
+
+    /// The message's flag (+4) reaches RefreshAllItems as `flag != 0` (CMP [EAX+4],0; SETNZ at 0x007AD174): any non-zero
+    /// value is true, zero is false.
+    #[test]
+    fn refresh_tactics_data_passes_its_flag_as_non_zero() {
+        let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+        let (_, mut tree, _, selected) = two_members();
+        let tables = Tables::default();
+        REFRESH.lock().unwrap().clear();
+        for (arg, flag) in [("0", false), ("1", true), ("5", true), ("-1", true)] {
+            assert!(hook_message(
+                &mut tree,
+                &tables,
+                None,
+                &format!("GUI.SelectedChar.Tactics.RefreshTacticsData {arg}")
+            ));
+            assert_eq!(
+                std::mem::take(&mut *REFRESH.lock().unwrap()),
+                vec![(selected, flag)],
+                "flag {arg}"
+            );
+        }
+    }
+
+    /// 0x007AD170 returns 1 (MOV AL,1 at 0x007AD181) whatever RefreshAllItems gives: the message is handled even for a
+    /// creature with no tactics (one not in the pool, whose refresh answers false).
+    #[test]
+    fn refresh_tactics_data_is_handled_whatever_the_refresh_gives() {
+        let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut world = paragon_core::World::default();
+        let mut tree = Tree {
+            members: vec![Member {
+                id: 4242,
+                tactics: None,
+                ..Member::default()
+            }],
+            selected: 0,
+            ..Tree::default()
+        };
+        let tables = Tables::default();
+        assert!(!paragon_core::refresh_tactic_items(&mut world, 4242));
+        for arg in ["0", "1"] {
+            assert!(hook_message(
+                &mut tree,
+                &tables,
+                None,
+                &format!("GUI.SelectedChar.Tactics.RefreshTacticsData {arg}")
+            ));
+            apply_pending(&mut tree, &mut world, None);
+            assert!(tree.members[0].tactics.is_none());
+        }
     }
 
     /// `hook_message` for the messages that read no table (ValidateAction's does, and is not tested here).
