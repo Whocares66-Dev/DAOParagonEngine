@@ -887,6 +887,64 @@ mod tests {
         assert!(f.placement_overlaps(hero, [0.0; 3]));
     }
 
+    /// The report 0x008276B0 with no exclusion list (+0x14 null, 0x008276D5) keeps every shape it meets, the mover's own
+    /// included; with the mover's id on it, the mover's own is dropped and only it.
+    #[test]
+    fn with_no_exclusion_list_every_controller_is_kept_the_movers_own_included() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        let area = world.get(hero).unwrap().area;
+        world.get_mut(hero).unwrap().active = true;
+        let other = world.add(ObjectType::Creature, "other", "other", area, [2.0, 0.0, 0.0]);
+        world.get_mut(other).unwrap().active = true;
+        let hero_at = world.get(hero).unwrap().position;
+        let f = Functions::new(&mut world);
+        let feet = |p: &SafeProbe| {
+            let mut v: Vec<[f32; 3]> = p.others.iter().map(|o| o.feet).collect();
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            v
+        };
+        let mut both = vec![hero_at, [2.0, 0.0, 0.0]];
+        both.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(feet(&f.safe_probe_at(area, 0.3, None)), both);
+        assert_eq!(feet(&f.safe_probe_at(area, 0.3, Some(hero))), vec![[2.0, 0.0, 0.0]]);
+    }
+
+    /// 0x008276D9 clears the found flag for every shape: the mover's own controller, dropped, does not carry over to
+    /// another creature's controller standing on the same spot, which counts.
+    #[test]
+    fn each_shape_is_judged_on_its_own_an_excluded_one_does_not_drop_the_next() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        let area = world.get(hero).unwrap().area;
+        world.get_mut(hero).unwrap().active = true;
+        world.get_mut(hero).unwrap().position = [5.0, 0.0, 0.0];
+        let other = world.add(ObjectType::Creature, "other", "other", area, [5.0, 0.0, 0.0]);
+        world.get_mut(other).unwrap().active = true;
+        let f = Functions::new(&mut world);
+        assert!(f.placement_overlaps(hero, [5.0, 0.0, 0.0]));
+    }
+
+    /// 0x008277BD: the report always answers true, so the query goes on through every shape: with the mover's own
+    /// controller and one far creature met before it, the last creature, on the spot, still counts.
+    #[test]
+    fn the_query_goes_on_past_excluded_and_clear_shapes_to_the_last() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        let area = world.get(hero).unwrap().area;
+        world.get_mut(hero).unwrap().active = true;
+        world.get_mut(hero).unwrap().position = [5.0, 0.0, 0.0];
+        let far = world.add(ObjectType::Creature, "far", "far", area, [20.0, 0.0, 0.0]);
+        world.get_mut(far).unwrap().active = true;
+        let f = Functions::new(&mut world);
+        assert!(!f.placement_overlaps(hero, [5.0, 0.0, 0.0]));
+        drop(f);
+        let last = world.add(ObjectType::Creature, "last", "last", area, [5.0, 0.0, 0.0]);
+        world.get_mut(last).unwrap().active = true;
+        let f = Functions::new(&mut world);
+        assert!(f.placement_overlaps(hero, [5.0, 0.0, 0.0]));
+    }
+
     /// CreatePhysicsController's SnapToGround(1) skips the overlap test: a spot that overlaps nothing but is not safe
     /// (the void) is left by a forced snap and kept by the unforced one.
     #[test]
