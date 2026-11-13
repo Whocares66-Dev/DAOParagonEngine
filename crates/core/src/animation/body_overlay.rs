@@ -228,6 +228,71 @@ mod tests {
         );
     }
 
+    /// A slot past the end grows the list; the slots it passes over are empty and count for nothing (0x007F4D2F).
+    #[test]
+    fn a_far_slot_grows_the_list_with_empty_requests() {
+        let mut r = WeightRequests::default();
+        r.set_request(3, MODE_MAX, 0.6, 0.0, false);
+        assert_eq!(r.combined(), 0.6);
+        r.set_request(1, MODE_SCALE, 0.5, 0.0, false);
+        assert_eq!(r.combined(), 0.3);
+    }
+
+    /// The slot's request is replaced outright, and the other slots keep theirs (0x007F4D5B, 0x007F4D85).
+    #[test]
+    fn a_request_replaces_its_slot_only() {
+        let mut r = WeightRequests::default();
+        r.set_request(0, MODE_MAX, 0.8, 0.0, false);
+        r.set_request(1, MODE_MAX, 0.5, 0.0, false);
+        assert_eq!(r.combined(), 0.8);
+        r.set_request(0, MODE_MAX, 0.2, 0.0, false);
+        assert_eq!(r.combined(), 0.5);
+    }
+
+    /// The apply that follows counts the new request and carries the caller's blend unchanged (0x007F4D8D).
+    #[test]
+    fn the_apply_counts_the_new_request_with_the_callers_blend() {
+        let mut r = WeightRequests::default();
+        assert_eq!(
+            r.set_request(0, MODE_MAX, 0.7, -1.0, true),
+            Some(Applied::AddClip {
+                weight: 0.7,
+                blend: -1.0
+            })
+        );
+        r.clip_added(true);
+        assert_eq!(
+            r.set_request(1, MODE_SCALE, 0.5, 3.0, true),
+            Some(Applied::SetWeight {
+                weight: 0.35,
+                blend: 3.0
+            })
+        );
+    }
+
+    /// Without a request target the request is still filed, nothing applied; a later apply counts it (Apply 0x007F4A56).
+    #[test]
+    fn a_request_without_a_target_is_kept_for_later() {
+        let mut r = WeightRequests::default();
+        assert_eq!(r.set_request(0, MODE_MAX, 0.9, 0.0, false), None);
+        assert_eq!(
+            r.set_request(1, MODE_SCALE, 0.5, 0.0, true),
+            Some(Applied::AddClip {
+                weight: 0.45,
+                blend: 0.0
+            })
+        );
+    }
+
+    /// A mode other than 1 or 2 is filed as given (replacing the slot's request) and counts for nothing.
+    #[test]
+    fn an_unknown_mode_is_filed_and_not_counted() {
+        let mut r = WeightRequests::default();
+        r.set_request(0, MODE_MAX, 0.5, 0.0, false);
+        r.set_request(0, 5, 0.9, 0.0, false);
+        assert_eq!(r.combined(), 0.0);
+    }
+
     /// Once added, every apply only moves the clip's weight, with the blend given, and the clip stays added (0x007F4BE8).
     #[test]
     fn an_added_clip_only_has_its_weight_set() {
