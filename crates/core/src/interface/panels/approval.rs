@@ -1087,6 +1087,83 @@ mod tests {
         assert_eq!(alerts.uber_notified, 0);
     }
 
+    /// `AddScreenshotAlert` 0x00629C31: in the loading mode, nothing made or changed and nothing notified.
+    #[test]
+    fn no_screenshot_alert_while_loading() {
+        let mut alerts = Alerts::default();
+        alerts.add_screenshot_alert(GameMode::Loading, "a", "b", true);
+        assert!(alerts.list.is_empty());
+        assert_eq!(alerts.notified, 0);
+        alerts.add_screenshot_alert(GameMode::Explore, "a", "b", false);
+        alerts.add_screenshot_alert(GameMode::Loading, "c", "d", true);
+        assert_eq!(alerts.notified, 1);
+        assert_eq!(
+            (alerts.list[0].custom_text.as_str(), alerts.list[0].was_uber),
+            ("a", false)
+        );
+    }
+
+    /// `GetOrCreateByType(0)` 0x00629B90 missing: a new type 0 alert, as `Alert::Alert` leaves it, appended behind the
+    /// alerts of other types.
+    #[test]
+    fn a_screenshot_alert_is_appended_new_behind_others() {
+        let mut alerts = Alerts::default();
+        alerts.add_approval_change(7, "A".into(), 2);
+        alerts.add_plain_alert(GameMode::Explore, ALERT_OFFER);
+        alerts.add_screenshot_alert(GameMode::Explore, "a", "b", false);
+        let kinds: Vec<_> = alerts.list.iter().map(|a| a.kind).collect();
+        assert_eq!(kinds, [ALERT_APPROVAL, ALERT_OFFER, ALERT_SCREENSHOT]);
+        let read = |f: &'static str| get(&[], &alerts, &["Alerts", "2", f]);
+        assert_eq!(read("Type").as_deref(), Some("0"));
+        assert_eq!(read("New").as_deref(), Some("1"));
+        assert_eq!(read("ObjectID").as_deref(), Some("4294967295"));
+        assert_eq!(read("IntegerArg").as_deref(), Some("0"));
+    }
+
+    /// `GetOrCreateByType(0)` 0x00629BE2: one there, it is rewritten in place, its `New` as the movie left it.
+    #[test]
+    fn a_second_screenshot_alert_rewrites_the_first() {
+        let mut alerts = Alerts::default();
+        alerts.add_screenshot_alert(GameMode::Explore, "a", "b", false);
+        assert!(set(&mut alerts, "Party.Alerts.0.New", "0"));
+        alerts.add_plain_alert(GameMode::Explore, ALERT_OFFER);
+        alerts.add_screenshot_alert(GameMode::Explore, "c", "d", true);
+        assert_eq!(alerts.list.len(), 2);
+        assert_eq!(alerts.list[0].kind, ALERT_SCREENSHOT);
+        assert!(!alerts.list[0].new);
+        assert_eq!(get(&[], &alerts, &["Alerts", "0", "CustomText"]).as_deref(), Some("c"));
+    }
+
+    /// `AddScreenshotAlert` 0x00629C49, 0x00629C5F, 0x00629C75: the arguments in order to CustomText, CustomIcon and
+    /// WasUber; a rewrite replaces all three.
+    #[test]
+    fn a_screenshot_alert_takes_text_icon_and_flag_in_order() {
+        let mut alerts = Alerts::default();
+        alerts.add_screenshot_alert(GameMode::Explore, "a", "b", true);
+        let read = |alerts: &Alerts, f: &'static str| get(&[], alerts, &["Alerts", "0", f]);
+        assert_eq!(read(&alerts, "CustomText").as_deref(), Some("a"));
+        assert_eq!(read(&alerts, "CustomIcon").as_deref(), Some("b"));
+        assert_eq!(read(&alerts, "WasUber").as_deref(), Some("1"));
+        alerts.add_screenshot_alert(GameMode::Explore, "c", "d", false);
+        assert_eq!(read(&alerts, "CustomText").as_deref(), Some("c"));
+        assert_eq!(read(&alerts, "CustomIcon").as_deref(), Some("d"));
+        assert_eq!(read(&alerts, "WasUber").as_deref(), Some("0"));
+    }
+
+    /// `AddScreenshotAlert` 0x00629C8E: `Alerts` (+0x68) notified once a call, a rewrite too; `UberAlerts` untouched.
+    #[test]
+    fn a_screenshot_alert_notifies_alerts_once_a_call() {
+        let mut alerts = Alerts::default();
+        alerts.add_screenshot_alert(GameMode::Explore, "a", "b", false);
+        assert_eq!(alerts.notified, 1);
+        let digest = get(&[], &alerts, &["Alerts"]);
+        alerts.add_screenshot_alert(GameMode::Explore, "a", "b", false);
+        assert_eq!(alerts.notified, 2);
+        assert_ne!(get(&[], &alerts, &["Alerts"]), digest);
+        assert!(alerts.uber.is_empty());
+        assert_eq!(alerts.uber_notified, 0);
+    }
+
     /// A list holding one new record of a type, read as the movie reads `Party.Alerts.0.<member>`.
     fn new_record(kind: i32) -> Alerts {
         let mut alerts = Alerts::default();
