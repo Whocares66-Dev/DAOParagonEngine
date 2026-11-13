@@ -772,6 +772,61 @@ mod tests {
         assert!(near(at(1.5), [1.0, 0.0, 3.0]), "{:?}", at(1.5));
     }
 
+    /// `SetShapeHeight` 0x005AF7E0, 0x005AF7F5-0x005AF7FB: a capsule's prototype takes the height it is handed, the
+    /// file's 0x17B9 or the 0 `ReadPHYShape` reads for a type struct without it (0x0058A393), and its radius
+    /// (`SetShapeRadius` 0x005AF750) is another field that the height does not change.
+    #[test]
+    fn set_shape_height_gives_a_capsule_its_height() {
+        let capsule = capsule_with(vec![], vec![(RADIUS, V::F32(0.75)), (HEIGHT, V::F32(2.0))]);
+        assert_eq!((capsule.radius, capsule.height), (0.75, 2.0));
+        let taller = capsule_with(vec![], vec![(RADIUS, V::F32(0.75)), (HEIGHT, V::F32(3.5))]);
+        assert_eq!((taller.radius, taller.height), (0.75, 3.5));
+        let none = capsule_with(vec![], vec![(RADIUS, V::F32(0.75))]);
+        assert_eq!((none.radius, none.height), (0.75, 0.0));
+    }
+
+    /// `SetShapeHeight` 0x005AF7E0, 0x005AF804-0x005AF848: a capsule's inner position is (0, 0, height * 0.5 + radius)
+    /// (the 0.5 at 0x00AE70F8), so the height lifts the centre by half of itself up the file's z, on top of the whole
+    /// radius, and moves it along neither x nor y.
+    #[test]
+    fn set_shape_height_lifts_a_capsules_centre_by_half_the_height() {
+        let at = |radius: f32, height: f32| {
+            capsule_with(
+                vec![(POSITION, V::Floats(T_VECTOR4, vec![1.0, 2.0, 3.0, 1.0]))],
+                vec![(RADIUS, V::F32(radius)), (HEIGHT, V::F32(height))],
+            )
+            .position
+        };
+        // Radius 0.5 and height 2: 0.5 + 1 up.
+        assert!(near(at(0.5, 2.0), [1.0, 2.0, 4.5]), "{:?}", at(0.5, 2.0));
+        // The height alone grown by 2: the centre 1 higher, not 2.
+        assert!(near(at(0.5, 4.0), [1.0, 2.0, 5.5]), "{:?}", at(0.5, 4.0));
+        // With no radius the centre is half the height up.
+        assert!(near(at(0.0, 3.0), [1.0, 2.0, 4.5]), "{:?}", at(0.0, 3.0));
+        // With no height the centre is the radius up.
+        assert!(near(at(0.5, 0.0), [1.0, 2.0, 3.5]), "{:?}", at(0.5, 0.0));
+    }
+
+    /// `SetShapeHeight` 0x005AF7E0 with `ShapePrototype::GetLocalPose` 0x0081B420: the height is written to the inner
+    /// position, which lies inside the file's pose, so it lifts the capsule along the file frame's z and not the
+    /// node's: under a file turn of +pi/2 about x, which takes z to -y, a height grown by 2 moves the centre 1 down y.
+    #[test]
+    fn set_shape_height_lifts_a_capsule_along_the_files_own_z() {
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let at = |height: f32| {
+            capsule_with(
+                vec![
+                    (POSITION, V::Floats(T_VECTOR4, vec![1.0, 2.0, 3.0, 1.0])),
+                    (ROTATION, V::Floats(T_QUATERNION, vec![half, 0.0, 0.0, half])),
+                ],
+                vec![(RADIUS, V::F32(0.5)), (HEIGHT, V::F32(height))],
+            )
+            .position
+        };
+        assert!(near(at(1.0), [1.0, 1.0, 3.0]), "{:?}", at(1.0));
+        assert!(near(at(3.0), [1.0, 0.0, 3.0]), "{:?}", at(3.0));
+    }
+
     /// `ReadPHYShape` 0x00589DB0, 0x0058A489-0x0058A4D3: a mesh's (type 5) cooked stream is its type struct's byte
     /// list 0x17BD, handed whole to the shape (slot 0x70) before it is added: the placeable's collision has the
     /// stream's two triangles, and the shape is kept with its mask.
