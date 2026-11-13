@@ -2292,8 +2292,10 @@ mod tests {
     /// one short of it keeps going.
     #[test]
     fn a_fade_lands_on_its_end_and_stops() {
-        let mut fade = RoofFade::default();
-        fade.value = 0.25;
+        let mut fade = RoofFade {
+            value: 0.25,
+            ..RoofFade::default()
+        };
         fade.start(false, 0.2);
         fade.step(0.1);
         let midway = fade.value;
