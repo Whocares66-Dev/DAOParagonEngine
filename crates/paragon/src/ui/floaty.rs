@@ -1616,6 +1616,148 @@ mod tests {
         assert_eq!(layer.floaties[&b].offset, 1);
     }
 
+    /// 0x00765131: the style given is the message's own (+0x50), whatever it is, and is sent as given.
+    #[test]
+    fn set_message_0x00765120_keeps_the_style_given() {
+        let mut layer = FloatyLayer::default();
+        let styles = [0, STYLE_HIT, STYLE_CRITICAL, STYLE_AMBIENT, STYLE_DESCRIPTION, 7, -1];
+        for (owner, style) in styles.into_iter().enumerate() {
+            let id = layer
+                .add_message_floaty(owner as u32 + 1, "a", style, WHITE, 0.5, None)
+                .unwrap();
+            assert_eq!(layer.floaties[&id].style, style);
+        }
+        assert_eq!(layer.pass(0.1, &Still { shows: true }).message_styles, styles);
+    }
+
+    /// 0x00765153-0x0076515B: a hit or a critical hit lives 1.25 s whatever duration it is given: alive after 1.2 s of
+    /// updates, gone after 1.3 s.
+    #[test]
+    fn set_message_0x00765120_a_hit_lives_1_25_s_whatever_its_duration() {
+        for style in [STYLE_HIT, STYLE_CRITICAL] {
+            let mut layer = FloatyLayer::default();
+            let scene = Still { shows: true };
+            let id = layer.add_message_floaty(1, "12", style, WHITE, 9.0, None).unwrap();
+            assert_eq!(layer.floaties[&id].lifetime, HIT_SECONDS);
+            layer.pass(0.1, &scene);
+            layer.pass(1.2, &scene);
+            assert!(layer.floaties.contains_key(&id), "1.2 s in");
+            assert_eq!(layer.pass(0.1, &scene).destroy_ids, [id], "1.3 s in");
+        }
+    }
+
+    /// 0x00765160-0x00765187: a hit whose owner exists stays at the place it is given (the owner's raised place), not at
+    /// the owner's place as it is at each update.
+    #[test]
+    fn set_message_0x00765120_a_hit_stays_where_it_was_struck() {
+        for style in [STYLE_HIT, STYLE_CRITICAL] {
+            let mut layer = FloatyLayer::default();
+            let scene = Still { shows: true };
+            let at = Vec3::new(5.0, 0.0, 9.0);
+            let id = layer.add_message_floaty(7, "12", style, WHITE, 0.0, Some(at)).unwrap();
+            assert_eq!(layer.floaties[&id].fixed, Some(at));
+            layer.pass(0.1, &scene);
+            let b = layer.pass(0.1, &scene);
+            assert_eq!(b.update_ids, [id]);
+            assert_eq!(b.update_values[0], 500.0, "the struck place's x, not the owner's 700");
+        }
+    }
+
+    /// 0x0076515E: a hit with no owner is not pinned, so it follows the owner's place.
+    #[test]
+    fn set_message_0x00765120_a_hit_without_an_owner_is_not_pinned() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        let id = layer.add_message_floaty(7, "12", STYLE_HIT, WHITE, 0.0, None).unwrap();
+        assert_eq!(layer.floaties[&id].fixed, None);
+        layer.pass(0.1, &scene);
+        assert_eq!(layer.pass(0.1, &scene).update_values[0], 700.0);
+    }
+
+    /// 0x00765134-0x0076518C: only a hit or a critical hit is pinned; every other style ignores the place it is given.
+    #[test]
+    fn set_message_0x00765120_only_hits_are_pinned() {
+        let mut layer = FloatyLayer::default();
+        let at = Some(Vec3::new(5.0, 0.0, 9.0));
+        for (owner, style) in [0, STYLE_AMBIENT, STYLE_DESCRIPTION, 7, -1].into_iter().enumerate() {
+            let id = layer
+                .add_message_floaty(owner as u32 + 1, "a", style, WHITE, 0.5, at)
+                .unwrap();
+            assert_eq!(layer.floaties[&id].fixed, None, "style {style}");
+        }
+    }
+
+    /// 0x00765140: an ambient line's lifetime is 0, so it never runs out.
+    #[test]
+    fn set_message_0x00765120_an_ambient_line_never_runs_out() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        let id = layer
+            .add_message_floaty(1, "Hm.", STYLE_AMBIENT, WHITE, 3.0, None)
+            .unwrap();
+        assert_eq!(layer.floaties[&id].lifetime, 0.0);
+        layer.pass(0.1, &scene);
+        layer.pass(1.0e6, &scene);
+        assert!(layer.floaties.contains_key(&id));
+    }
+
+    /// 0x00765145-0x0076514B: an ambient line is sent with 2^31 for its duration, not the one it is given.
+    #[test]
+    fn set_message_0x00765120_an_ambient_line_is_sent_with_2_to_the_31() {
+        let mut layer = FloatyLayer::default();
+        layer
+            .add_message_floaty(1, "Hm.", STYLE_AMBIENT, WHITE, 3.0, None)
+            .unwrap();
+        assert_eq!(
+            layer.pass(0.1, &Still { shows: true }).message_durations,
+            [AMBIENT_DURATION]
+        );
+    }
+
+    /// 0x00765134, 0x0076518C-0x00765195: every style but 1, 2 and 3 (0, a description, any above, and a negative one, the
+    /// comparisons being unsigned) lives its duration and 2 s.
+    #[test]
+    fn set_message_0x00765120_other_styles_live_their_duration_and_2_s() {
+        let mut layer = FloatyLayer::default();
+        for (owner, style) in [0, STYLE_DESCRIPTION, 7, -1].into_iter().enumerate() {
+            let id = layer
+                .add_message_floaty(owner as u32 + 1, "a", style, WHITE, 1.5, None)
+                .unwrap();
+            assert_eq!(layer.floaties[&id].lifetime, 1.5 + MESSAGE_EXTRA, "style {style}");
+        }
+    }
+
+    /// 0x007651D0-0x007651D9: every style but an ambient line sends the duration it is given, a hit's too.
+    #[test]
+    fn set_message_0x00765120_a_non_ambient_duration_is_sent_as_given() {
+        let mut layer = FloatyLayer::default();
+        let styles = [0, STYLE_HIT, STYLE_CRITICAL, STYLE_DESCRIPTION, -1];
+        for (owner, style) in styles.into_iter().enumerate() {
+            layer
+                .add_message_floaty(owner as u32 + 1, "a", style, WHITE, 1.5, None)
+                .unwrap();
+        }
+        assert_eq!(layer.pass(0.1, &Still { shows: true }).message_durations, [1.5; 5]);
+    }
+
+    /// 0x00765198-0x007651D9: a message is added to the end of each of the five lists in step: the floaty's own id, the
+    /// text, the style, the colour, the duration.
+    #[test]
+    fn set_message_0x00765120_a_message_fills_the_five_lists_in_step() {
+        let mut layer = FloatyLayer::default();
+        let a = layer.add_message_floaty(1, "12", STYLE_HIT, 0xFF, 0.5, None).unwrap();
+        let b = layer
+            .add_message_floaty(2, "Hm.", STYLE_AMBIENT, 0x00FF00, 0.5, None)
+            .unwrap();
+        let c = layer.add_message_floaty(1, "Hello", 0, WHITE, 2.5, None).unwrap();
+        let batch = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(batch.message_ids, [a, b, c]);
+        assert_eq!(batch.message_strings, ["12", "Hm.", "Hello"]);
+        assert_eq!(batch.message_styles, [STYLE_HIT, STYLE_AMBIENT, 0]);
+        assert_eq!(batch.message_colours, [0xFF, 0x00FF00, WHITE]);
+        assert_eq!(batch.message_durations, [0.5, AMBIENT_DURATION, 2.5]);
+    }
+
     /// 0x0063FAF0: six messages an object, a seventh refused; one description at a time. 0x00765120: an ambient line never
     /// runs out and is sent with 2^31.
     #[test]
