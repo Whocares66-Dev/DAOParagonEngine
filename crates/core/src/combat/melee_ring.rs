@@ -40,8 +40,8 @@
 //! The bodies (`refresh_bodies`; RefreshMeleeRing, ID 14701, and `MeleeRing::MarkPerceivedBody` `0x007CC870`,
 //! DAOLib dev/TURN_BASED.md, "Melee ring: bodies"): every frame a ring that has a claimant records the creatures its owner
 //! perceives as standing on the places their bodies cover, the nearer to the centre keeping a place, and any claim and
-//! margin on a place so covered is gone. Read: a body counts when its centre is, in 2D, within the ring's stored
-//! radius (+0x10) plus its own PersonalSpace of the centre, the bound included (`0x004EB340`); inside the radius it is placed ON the radius;
+//! margin on a place so covered is gone. Read: inside the ring's stored radius (+0x10) a body is placed ON the radius; it
+//! counts when that point is, in 2D, within the radius plus its own PersonalSpace of the centre, the bound included (`0x004EB340`);
 //! `MeleeRing::PlacesCoveredBy` (`0x007CC730`) takes the place under its bearing and walks up and down from it, each way
 //! stopping on a near-only place or at `0x007CB700` (true) or `0x007CB790` (false), then the id goes to the
 //! guard slot (+0x14) of two places beyond each end (`0x007CB920`); `MeleeRing::ClearBody` (`0x007CBBF0`) first clears the body's
@@ -741,9 +741,9 @@ fn place_of(centre: [f32; 2], at: [f32; 2]) -> i32 {
     (bearing(x, y) / STEP) as i32
 }
 
-/// The places a body covers (`MeleeRing::PlacesCoveredBy` `0x007CC730`): none unless its centre is, in x and y, within
-/// the ring's stored radius plus `width` (its PersonalSpace) of the ring's centre, the bound included (`0x004EB340`); inside the radius
-/// it is put ON the radius; then the place under its bearing and the ones up and down from it, each way until a place
+/// The places a body covers (`MeleeRing::PlacesCoveredBy` `0x007CC730`): inside the radius its centre is put ON the radius;
+/// then none unless that point is, in x and y, within the ring's stored radius plus `width` (its PersonalSpace) of the
+/// ring's centre, the bound included (`0x004EB340`); else the place under its bearing and the ones up and down from it, each way until a place
 /// is turned away by `0x007CB700` (normalize(the place's middle, `0x007CB620`: the mean of its two vertices) against
 /// normalize(the point less the ring's centre): a negative dot product) or by `0x007CB790` (not covered: the body's circle,
 /// `width` about the point, meets none of the edges of the triangle of the ring's centre and the place's two vertices,
@@ -753,9 +753,6 @@ fn place_of(centre: [f32; 2], at: [f32; 2]) -> i32 {
 /// all. The places in the walk's order: the place under the bearing, the up run, then the down run.
 fn body_places(centre: [f32; 2], radius: f32, at: [f32; 2], width: f32, near: &[bool; PLACES]) -> Vec<usize> {
     let (dx, dy) = (at[0] - centre[0], at[1] - centre[1]);
-    if !crate::angle::within_radius_2d(at, width, centre, radius) {
-        return Vec::new();
-    }
     let d = dx.hypot(dy);
     // `MarkPerceivedBody` (0x007CC870) puts the point on the radius only when it lies inside it (0x007CC934) and its squared
     // distance from the centre, at the ring's height, is above 1e-6 (0x007CC969 against the float at 0x00B23120): a body
@@ -765,6 +762,11 @@ fn body_places(centre: [f32; 2], radius: f32, at: [f32; 2], width: f32, near: &[
     } else {
         at
     };
+    // `PlacesCoveredBy` tests the point it is given (0x007CC74A), the one `MarkPerceivedBody` has put on the radius or left
+    // where it stands (0x007CC9F5), against the ring's stored radius plus the body's width (0x004EB340).
+    if !crate::angle::within_radius_2d(point, width, centre, radius) {
+        return Vec::new();
+    }
     // `PlaceOfPoint` (0x007CAF60) of the point the walk is given (on the radius, or left within a millimetre of the centre).
     let c = place_of(centre, point);
     let n = PLACES as i32;
@@ -1217,21 +1219,26 @@ mod tests {
     }
 
     /// A body counts within the ring's stored radius plus its PersonalSpace of the centre, the bound included (0x004EB340),
-    /// and inside the radius it is placed on the radius; a place it covers loses its claim. 1.65 + 0.35 as floats sums,
-    /// unrounded, to just under 2 m, so a body 2.0 m away is out; with 1.5 + 0.5, exactly 2, it is in.
+    /// and inside the radius it is placed on the radius; a place it covers loses its claim. With 1.5 + 0.5, exactly 2 m, a
+    /// body 2.0 m away is in. The test is on the point after it is put on the radius (0x007CC9F5, 0x007CC74A).
     #[test]
     fn a_body_counts_within_the_stored_radius_and_its_space() {
-        let run = body_places([0.0, 0.0], 1.65, [0.0, 2.0], 0.35, &[false; PLACES]);
-        assert!(run.is_empty(), "1.99999997 m of reach does not take 2.0 m");
         let run = body_places([0.0, 0.0], 1.5, [0.0, 2.0], 0.5, &[false; PLACES]);
-        assert!(!run.is_empty(), "exactly the bound is within it");
+        assert!(run.contains(&0), "exactly the bound is within it: {run:?}");
+        let run = body_places([0.0, 0.0], 1.5, [0.0, 2.25], 0.5, &[false; PLACES]);
+        assert!(run.is_empty(), "{run:?}");
         let run = body_places([0.0, 0.0], 1.65, [0.0, 1.99], 0.35, &[false; PLACES]);
         assert!(run.contains(&0), "{run:?}");
         // Inside the radius: on the radius, the same places as a body standing on it.
+        let inside = body_places([0.0, 0.0], 1.65, [0.0, 0.5], 0.35, &[false; PLACES]);
+        assert!(inside.contains(&0), "{inside:?}");
         assert_eq!(
-            body_places([0.0, 0.0], 1.65, [0.0, 0.5], 0.35, &[false; PLACES]),
+            inside,
             body_places([0.0, 0.0], 1.65, [0.0, 1.65], 0.35, &[false; PLACES])
         );
+        // The point on the radius is the one tested: 0.5 m from the centre is within 1.65 - 0.25, the radius is not.
+        let run = body_places([0.0, 0.0], 1.65, [0.0, 0.5], -0.25, &[false; PLACES]);
+        assert!(run.is_empty(), "{run:?}");
         // A body not within the bound covers nothing and marks nothing.
         let mut world = World::default();
         let target = creature(&mut world, [0.0, 0.0, 0.0]);

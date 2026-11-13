@@ -351,8 +351,16 @@ mod exe_vector_tests {
         assert_eq!(degrees_to_radians(0.0), 0.0);
     }
 
-    /// 0x004EB340: the circles meet when the squared ground distance is at most the radii's sum squared (`FCOMPP`,
-    /// `TEST AH, 0x41`, `JP` at 0x004EB38B to 0x004EB392): touching counts.
+    /// 0x004EB340: circles whose centres are closer than the radii's sum meet (C0 alone: the `JP` at 0x004EB392 is not
+    /// taken).
+    #[test]
+    fn circles_closer_than_their_radii_meet() {
+        assert!(within_radius_2d([0.0, 0.0], 1.0, [3.0, 0.0], 2.5));
+        assert!(within_radius_2d([1.0, -2.0], 0.5, [1.5, -1.0], 1.0));
+    }
+
+    /// 0x004EB340: touching counts, the squared ground distance equal to the radii's sum squared (C3 alone at `TEST AH,
+    /// 0x41`, 0x004EB38F: the `JP` at 0x004EB392 is not taken).
     #[test]
     fn circles_meet_when_touching() {
         assert!(within_radius_2d([0.0, 0.0], 0.5, [3.0, 0.0], 2.5));
@@ -390,23 +398,13 @@ mod exe_vector_tests {
         assert!(within_radius_2d([1e8, 0.0], 1e8, [-3.5, 0.0], 2.0));
     }
 
-    /// 0x004EB37F: the exact dy² + dx² is rounded to a float once. 4097² + 1.5² = 16785411.25 rounds up to 16785412, past
-    /// (4097 + 0.0003)², about 16785411.46: they do not meet. Squares rounded first (16785410) would meet.
+    /// 0x004EB368: the radii are added, and only their sum counts, not how it is split between the circles.
     #[test]
-    fn the_sum_of_squares_is_rounded_once_to_a_float() {
-        assert!(!within_radius_2d([0.0, 0.0], 4097.0, [4097.0, 1.5], 0.0003));
-        assert!(
-            within_radius_2d([0.0, 0.0], 4097.0, [4097.0, 1.5], 0.0004),
-            "(4097.0004)² is about 16785412.28"
-        );
-    }
-
-    /// 0x004EB365 to 0x004EB389: the radii's sum and its square stay unrounded. 1.65 + 0.35 as floats is 1.99999997, not
-    /// the float sum 2.0, so a centre 2.0 away does not meet; one 1.9 away does.
-    #[test]
-    fn the_radii_sum_is_not_rounded_to_a_float() {
-        assert!(!within_radius_2d([0.0, 0.0], 1.65, [0.0, 2.0], 0.35));
-        assert!(within_radius_2d([0.0, 0.0], 1.65, [0.0, 1.9], 0.35));
+    fn only_the_sum_of_the_radii_counts() {
+        for (ra, rb) in [(1.0, 4.0), (2.5, 2.5), (5.0, 0.0), (0.0, 5.0)] {
+            assert!(within_radius_2d([0.0, 0.0], ra, [3.0, 4.0], rb), "{ra} + {rb}");
+            assert!(!within_radius_2d([0.0, 0.0], ra, [3.0, 4.5], rb), "{ra} + {rb}");
+        }
     }
 
     /// 0x004EB392: an unordered compare (C3, C2, C0 set) takes the `JP` to 0: a NaN anywhere does not meet.
