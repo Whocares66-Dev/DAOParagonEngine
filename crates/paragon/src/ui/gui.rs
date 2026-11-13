@@ -1287,9 +1287,6 @@ fn refresh_tree(
             can_add: true,
         });
     }
-    if tree.achievements != w.interface.achievement_names {
-        tree.achievements.clone_from(&w.interface.achievement_names);
-    }
     // The backpack's entries against its limit (Party.BackpackSize and BackpackMaxSize, 0x0063AEA8, 0x0063AF2B): the
     // plot items and copper are in locations of their own, and SetMaxInventorySize moves the limit.
     tree.backpack = (
@@ -2179,10 +2176,14 @@ impl Host for Hook {
                 Some(ExternalValue::Number(value * factor.filter(|f| *f > 0.0).unwrap_or(1.0)).into())
             }
             // A specialization's achievement (HasAchievement 0x007163D0 → `OnlineFeatures::HasAchievementByName` 0x0047A610:
-            // the name exact, its record's +0x10C; a name not listed is false). Paragon's list is the script world's, which
-            // starts from the player's profile (scripting.rs `seed_achievements`; see `specialisation_open`).
+            // the name exact, its record's +0x10C; a name not listed is false), core's `Interface::has_achievement_by_name`
+            // asked of the script world's records, which start from the player's profile (scripting.rs `seed_achievements`;
+            // see `specialisation_open`). Nothing lent, no answer.
             "HasAchievement" => {
-                let has = self.tree.lock().unwrap().achievements.contains(args);
+                let data = crate::scripting::install_data::InstallData::new(&self.install, Some(&self.talks));
+                let has = self
+                    .lend
+                    .with(|lent| lent.world.0.interface.has_achievement_by_name(Some(&data), args))?;
                 Some(ExternalValue::Bool(has).into())
             }
             // "<creature> <ability>": `GuiFSCommand::HasAbilityPreRequisites` 0x00715E10, asked of the world's creature
@@ -5853,7 +5854,7 @@ fn specialisation_open(w: &paragon_core::World, data: &crate::scripting::install
             data.m2da_int(TABLE_CLASSES, "BaseClass", row, "") == Some(class)
                 && data
                     .m2da_string(TABLE_CLASSES, "Achievement", row, "")
-                    .is_some_and(|a| !a.is_empty() && w.interface.achievement_names.contains(&a))
+                    .is_some_and(|a| !a.is_empty() && w.interface.has_achievement_by_name(Some(data), &a)) // 0x0047A610
                 && data
                     .m2da_int(TABLE_CLASSES, "StartingAbility1", row, "")
                     .is_some_and(|a| !o.abilities.contains(&a))

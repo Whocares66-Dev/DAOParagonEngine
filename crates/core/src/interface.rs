@@ -492,6 +492,17 @@ impl Interface {
         self.achievement_counts = counts.iter().copied().collect();
     }
 
+    /// `OnlineFeatures::HasAchievementByName` (0x0047A610): the unlocked byte (+0x10C, 0x0047A6D4) of the first record,
+    /// walked from index 0 up, whose name is the string exactly (`std::operator==` 0x004C0DE0, the same walk as
+    /// `UnlockAchievementByName`'s, `functions::achievement_id`); so of equal names the smallest id's, and a name no
+    /// record has, or no records at all (0x0047A628), is false. With no tables the names alone are asked.
+    pub fn has_achievement_by_name(&self, data: Option<&dyn crate::world::game::Data>, name: &str) -> bool {
+        match data {
+            None => self.achievement_names.contains(name),
+            Some(d) => functions::achievement_id(d, name).is_some_and(|id| self.achievements.contains(&id)),
+        }
+    }
+
     /// One achievement record unlocked by its row and its name (`UnlockAchievementByIndex` 0x0047DAC0 sets the record's
     /// +0x10C, which `GetHasAchievementByID` and `GetHasAchievement` both read); whether it was not yet unlocked.
     pub fn unlock_achievement(&mut self, id: i32, name: String) -> bool {

@@ -127,7 +127,7 @@ fn achievement_target(data: &dyn crate::world::game::Data, id: i32) -> i32 {
 /// walked from index 0 up (the loop at 0x0047D810), each the table's row of that `ID` (the initialiser 0x00486B80 places a
 /// row's record at its id), its `AchievementID` compared exactly (`std::operator==` 0x004C0DE0); so of equal names the
 /// smallest id, whatever the rows' order. An empty name finds none (0x0047D7F9).
-fn achievement_id(data: &dyn crate::world::game::Data, name: &str) -> Option<i32> {
+pub(super) fn achievement_id(data: &dyn crate::world::game::Data, name: &str) -> Option<i32> {
     initialize_offline_achievements(data)?
         .into_iter()
         .filter(|&id| id >= 0 && achievement_name(data, id).is_some_and(|n| n == name))
@@ -1228,9 +1228,10 @@ impl Functions<'_> {
                     }
                 }
             }
+            // GetHasAchievement 0x00651CF0: `OnlineFeatures::HasAchievementByName` 0x0047A610.
             GET_HAS_ACHIEVEMENT => {
                 let name = m.pop_string()?;
-                m.push(Value::Int(ui.achievement_names.contains(&*name).into()));
+                m.push(Value::Int(ui.has_achievement_by_name(self.data, &name).into()));
             }
             // SetCheatUsedFlag 0x00665890 (ForScript_SetCheatUsedFlag 0x00643570: the save's version struct's field 0x3E87 set to 1 when the struct has it). Kept here; the host's save writer is to write it (the VERS struct's cheat byte).
             SET_CHEAT_USED_FLAG => ui.cheat_used = true,

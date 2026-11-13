@@ -3080,6 +3080,114 @@ fn unlock_achievement_pushes_nothing() {
     assert!(unlock_by_name(&mut world, "ACH_NONE").is_empty());
 }
 
+/// `OnlineFeatures::HasAchievementByName` (0x0047A610) over [`NamedAchievements`].
+fn has_by_name(world: &World, name: &str) -> bool {
+    world.interface.has_achievement_by_name(Some(&NamedAchievements), name)
+}
+
+/// A record whose name is the string answers its unlocked byte (+0x10C, 0x0047A6D4): unlocked, true.
+#[test]
+fn has_achievement_by_name_answers_an_unlocked_record_true() {
+    let mut world = World::default();
+    unlock_by_name(&mut world, "ACH_A");
+    assert!(has_by_name(&world, "ACH_A"));
+}
+
+/// A record whose name is the string and which is still locked answers false (its +0x10C is 0).
+#[test]
+fn has_achievement_by_name_answers_a_locked_record_false() {
+    let world = World::default();
+    assert!(!has_by_name(&world, "ACH_A"));
+}
+
+/// A name no record has is false (the walk ends at the records' count, `XOR AL, AL` at 0x0047A6F5), even where the name
+/// is among the names held (a profile's unlocked name the table lacks).
+#[test]
+fn has_achievement_by_a_name_no_record_has_is_false() {
+    let mut world = World::default();
+    world.interface.set_achievements(&["ACH_NONE".to_owned()], &[], &[]);
+    assert!(!has_by_name(&world, "ACH_NONE"));
+}
+
+/// The name is compared exactly (`std::operator==` 0x004C0DE0 at 0x0047A68A): another case, or a prefix, is no record.
+#[test]
+fn has_achievement_by_name_compares_exactly() {
+    let mut world = World::default();
+    unlock_by_name(&mut world, "ACH_A");
+    assert!(!has_by_name(&world, "ach_a"));
+    assert!(!has_by_name(&world, "ACH"));
+    assert!(!has_by_name(&world, "ACH_A "));
+}
+
+/// Of two records with the same name the first by index, the smallest id, answers (the walk from index 0, ending at the
+/// first match, 0x0047A691): the other being unlocked does not count.
+#[test]
+fn has_achievement_by_a_shared_name_answers_the_smallest_ids_record() {
+    let mut world = World::default();
+    world.interface.unlock_achievement(9, "DUP".to_owned());
+    assert!(!has_by_name(&world, "DUP"), "id 9 unlocked, id 5 locked");
+    world.interface.unlock_achievement(5, "DUP".to_owned());
+    assert!(has_by_name(&world, "DUP"));
+}
+
+/// With no records (no achievements table: the array's pointer, +0x6EF4, null at 0x0047A628) every name is false, whatever
+/// the sets hold.
+#[test]
+fn has_achievement_by_name_with_no_records_is_false() {
+    struct NoTables;
+    impl crate::world::game::Data for NoTables {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_rows(&self, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_row_id(&self, _: i32, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+    }
+    let mut world = World::default();
+    world.interface.unlock_achievement(3, "ACH_A".to_owned());
+    assert!(!world.interface.has_achievement_by_name(Some(&NoTables), "ACH_A"));
+}
+
+/// GetHasAchievement (0x00651CF0) answers `HasAchievementByName`'s rule as an int: of a shared name the smallest id's record,
+/// so a larger id unlocked alone answers 0, and the smallest unlocked answers 1.
+#[test]
+fn get_has_achievement_answers_has_achievement_by_name() {
+    let ask = |world: &mut World, name: &str| {
+        let mut functions = Functions::new(world);
+        functions.data = Some(&NamedAchievements);
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                s(name),
+                Op::Action {
+                    command: GET_HAS_ACHIEVEMENT,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut functions).unwrap();
+        machine.stack().to_vec()
+    };
+    let mut world = World::default();
+    world.interface.unlock_achievement(9, "DUP".to_owned());
+    assert_eq!(ask(&mut world, "DUP"), [Value::Int(0)]);
+    world.interface.set_achievements(&["ACH_NONE".to_owned()], &[], &[]);
+    assert_eq!(ask(&mut world, "ACH_NONE"), [Value::Int(0)]);
+    unlock_by_name(&mut world, "DUP");
+    assert_eq!(ask(&mut world, "DUP"), [Value::Int(1)]);
+}
+
 /// A specialization unlocked raises a notification of its own kind with the class row's name and icon, an area unlocked one
 /// with the name and image as given (`ForScript_ShowSpecUnlockedNotification` 0x00628E10, `ForScript_ShowAreaUnlockedNotification`
 /// 0x00629360); neither is dropped as "nothing yet".

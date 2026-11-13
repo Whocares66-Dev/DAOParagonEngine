@@ -318,8 +318,6 @@ pub struct Tree {
     /// A `SetFullScreenGUI` asked during a conversation or a cutscene, kept until the mode is over (the controller keeps the
     /// `SetGameMode(3)` request it makes).
     pub pending_screen: Option<String>,
-    /// Achievements unlocked, by name (`HasAchievement`; the script world's, gui.rs).
-    pub achievements: HashSet<String>,
     /// `MeetsItemPropertyCondition`'s answers (0x006ACF60) by creature, item and property, while a screen is up
     /// (requirements.rs: a script's, which the movie's synchronous question cannot run).
     pub item_conditions: HashMap<(u32, u32, i32), bool>,
