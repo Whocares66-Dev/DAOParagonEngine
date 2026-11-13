@@ -198,7 +198,7 @@ fn nearest_point_on_segment(a: [f32; 3], b: [f32; 3], p: [f32; 3]) -> [f32; 3] {
     // stored (0x004EEE12): the sums wider than a float, done in f64 here.
     let square = |v: f32| wide(v * v);
     let len2 = ((square(aby) + square(abx)) + square(abz)) as f32;
-    let mut t = if len2 != 0.0 {
+    let t = if len2 != 0.0 {
         // p - a by SUBPS (0x004EEE31).
         let (apx, apy, apz) = (px - ax, py - ay, pz - az);
         // The products and sums kept on the x87 stack, the dot stored as a float (0x004EEE4F), then divided (0x004EEE53).
@@ -207,12 +207,8 @@ fn nearest_point_on_segment(a: [f32; 3], b: [f32; 3], p: [f32; 3]) -> [f32; 3] {
     } else {
         len2
     };
-    if t > SHARE_MAX {
-        t = SHARE_MAX;
-    }
-    if t < SHARE_MIN {
-        t = SHARE_MIN;
-    }
+    // Over 1 taken as 1 (0x004EEE5F), under 0 as 0 (0x004EEE78); a NaN fails both compares and is kept, as clamp keeps it.
+    let t = t.clamp(SHARE_MIN, SHARE_MAX);
     // Each t * (b - a) stored as a float (0x004EEE9E-0x004EEEAE), added to `a` by ADDPS (0x004EEEB7).
     [ax + t * abx, ay + t * aby, az + t * abz]
 }
