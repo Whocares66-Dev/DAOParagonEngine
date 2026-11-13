@@ -436,7 +436,8 @@ mod tests {
         assert!(near(sideways.a, [-1.0, 0.0, 0.0]), "{:?}", sideways.a);
         let four = update(FACING_WORLD_Z_AXIS, at, [5.0, 0.0, 0.0], 0.0, 0.0, junk()).axes;
         assert!(near(four.a, [0.0, 0.0, -1.0]), "{:?}", four.a);
-        // Facing 4 does not read the velocity: none at all is no NaN.
+        // Facing 4 jumps past the velocity's normalising to UnitZ (JNZ at 0x0057C953 to 0x0057C96B): a zero velocity
+        // gives the same axes.
         let still = update(FACING_WORLD_Z_AXIS, at, [0.0; 3], 0.0, 0.0, junk()).axes;
         assert_eq!((still.a, still.b), (four.a, four.b));
     }
