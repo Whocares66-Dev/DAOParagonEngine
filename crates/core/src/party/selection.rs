@@ -615,4 +615,68 @@ mod tests {
         // A let-go alone leaves the effect until the event.
         assert_eq!(crust_step(true, false, false, true, true, false), CrustStep::default());
     }
+
+    /// `PartyPickerEntry::Update` (0x00765880): a set +0xCF4 with a chosen or locked entry ends its effect by
+    /// `EndEffect` (0x007658D4), which starts the held effect and neither places nor removes it.
+    #[test]
+    fn the_update_with_the_flag_set_starts_a_picked_entrys_effect() {
+        let start = CrustStep {
+            place: false,
+            start: true,
+            remove: false,
+        };
+        assert_eq!(crust_step(true, false, true, true, true, true), start);
+    }
+
+    /// `PartyPickerEntry::Update` (0x00765880): with the flag set, an entry in any state but chosen or locked has its
+    /// effect removed by `EndEffect` (0x00765400).
+    #[test]
+    fn the_update_with_the_flag_set_removes_a_let_go_entrys_effect() {
+        let remove = CrustStep {
+            place: false,
+            start: false,
+            remove: true,
+        };
+        assert_eq!(crust_step(true, false, false, true, true, true), remove);
+        assert_eq!(crust_step(true, false, false, false, true, true), remove);
+    }
+
+    /// `PartyPickerEntry::Update` (0x00765880): a clear flag skips `EndEffect` (the JZ at 0x007658C4), so a held
+    /// effect is neither started nor removed, picked or not.
+    #[test]
+    fn the_update_with_the_flag_clear_leaves_the_effect() {
+        assert_eq!(crust_step(true, false, true, true, true, false), CrustStep::default());
+        assert_eq!(crust_step(true, false, false, true, true, false), CrustStep::default());
+        assert_eq!(crust_step(true, false, false, false, true, false), CrustStep::default());
+    }
+
+    /// `PartyPickerEntry::Update` (0x00765880) zeroes +0xCF4 as it takes it (0x007658CA): the event's frame ends the
+    /// effect, and the next frame, with no new event, asks nothing.
+    #[test]
+    fn the_flag_ends_the_effect_once() {
+        assert!(crust_step(true, false, false, true, true, true).remove);
+        assert_eq!(crust_step(true, false, false, false, true, false), CrustStep::default());
+        assert!(crust_step(true, false, true, true, true, true).start);
+        assert_eq!(crust_step(true, false, true, true, true, false), CrustStep::default());
+    }
+
+    /// `PartyPickerEntry::Update` (0x00765880) advances the clone's animation by dt (slot +0x110); an event 8 the
+    /// advance passes sets the flag, one ahead of the new time or behind the old does not.
+    #[test]
+    fn the_advance_by_dt_passes_the_event_it_crosses() {
+        let dt = 0.1;
+        assert!(event_passed(0.5, 0.5 + dt, 2.0, false, 0.55));
+        assert!(!event_passed(0.5, 0.5 + dt, 2.0, false, 0.7));
+        assert!(!event_passed(0.5, 0.5 + dt, 2.0, false, 0.4));
+    }
+
+    /// `CCCreature::OnAnimationEvent` (0x006C0BF0, case 8) files the event string's integer at +0xCF4: a string reading
+    /// 0 leaves the flag clear, so `PartyPickerEntry::Update` does not end the effect; any other sets it.
+    #[test]
+    fn an_event_string_of_zero_does_not_set_the_flag() {
+        assert_eq!(crate::wcstol("0"), 0);
+        assert_eq!(crate::wcstol(""), 0);
+        assert_ne!(crate::wcstol("1"), 0);
+        assert_ne!(crate::wcstol("0x10"), 0);
+    }
 }
