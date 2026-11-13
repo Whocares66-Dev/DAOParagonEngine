@@ -238,4 +238,154 @@ mod tests {
         );
         assert_eq!(laid.get(&owner), Some(&a));
     }
+
+    /// An effect asset of a row whose CrustEffect is `crust`, its model with one node of crust hook `hook`.
+    fn asset(crust: bool, hook: Option<u8>) -> EffectAsset {
+        EffectAsset {
+            row: daolib_sys::EffectRow {
+                crust,
+                ..Default::default()
+            },
+            priority: 0,
+            tint: None,
+            effect: daolib_sys::Effect {
+                items: vec![daolib_sys::EffectItem {
+                    crust_hook: hook,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            phases: Default::default(),
+            materials: Vec::new(),
+            splat_materials: Vec::new(),
+            meshes: Vec::new(),
+        }
+    }
+
+    /// `VfxManager::ApplyRemoteMaterial` 0x0079ECA0: a crust-attached effect (+0x440) the top effect's choice picks has
+    /// its owner told of it (slot 79, 0x00549970), which lays its remote material: no Priority test of its own, so it
+    /// replaces the one laid.
+    #[test]
+    fn a_crust_attached_top_effect_lays_its_material() {
+        assert!(crust_attached(&asset(true, Some(1))));
+        let mut world = World::new();
+        let (owner, before, top) = (
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+        );
+        let list = [Candidate {
+            entity: top,
+            owner,
+            id: 0,
+            held: true,
+            priority: 1,
+            lays: true,
+        }];
+        let mut laid = HashMap::new();
+        laid.insert(owner, before);
+        select_top_effect_visual(&list, owner, 0, &mut laid);
+        assert_eq!(laid.get(&owner), Some(&top));
+    }
+
+    /// 0x0079ECB8: an effect not crust-attached (a row without CrustEffect, or a crust row whose model has no crust
+    /// node) lays nothing, whatever remote material it has.
+    #[test]
+    fn an_effect_not_crust_attached_lays_nothing() {
+        assert!(!crust_attached(&asset(false, Some(1))));
+        assert!(!crust_attached(&asset(true, None)));
+        assert!(!crust_attached(&asset(false, None)));
+    }
+
+    /// 0x0079ECB4: no effect found, nothing laid: a choice for an owner with no effect of its own (another owner's
+    /// does not count) leaves what is laid as it is.
+    #[test]
+    fn no_effect_of_the_owner_lays_nothing() {
+        let mut world = World::new();
+        let (owner, other, laid_one, others) = (
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+        );
+        let list = [Candidate {
+            entity: others,
+            owner: other,
+            id: 0,
+            held: true,
+            priority: 9,
+            lays: true,
+        }];
+        let mut laid = HashMap::new();
+        select_top_effect_visual(&list, owner, 0, &mut laid);
+        assert!(laid.is_empty());
+        laid.insert(owner, laid_one);
+        select_top_effect_visual(&list, owner, 0, &mut laid);
+        assert_eq!(laid.get(&owner), Some(&laid_one));
+    }
+
+    /// A choice whose only effect is `held: false` leaves the material laid as it is, and lays none where none is.
+    fn unheld_lays_nothing() {
+        let mut world = World::new();
+        let (owner, laid_one, effect) = (
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+        );
+        let list = [Candidate {
+            entity: effect,
+            owner,
+            id: 0,
+            held: false,
+            priority: 9,
+            lays: true,
+        }];
+        let mut laid = HashMap::new();
+        select_top_effect_visual(&list, owner, 0, &mut laid);
+        assert!(laid.is_empty());
+        laid.insert(owner, laid_one);
+        select_top_effect_visual(&list, owner, 0, &mut laid);
+        assert_eq!(laid.get(&owner), Some(&laid_one));
+    }
+
+    /// 0x0079ECD6: an effect whose owner object is gone lays nothing. Here an owner destroyed has its effects marked
+    /// removed (`start_effects`, 0x0079EC20), which takes them off the holder's list (`held` false).
+    #[test]
+    fn an_effect_whose_owner_is_gone_lays_nothing() {
+        unheld_lays_nothing();
+    }
+
+    /// 0x0079ECF4–0x0079ECFA: an effect without its graphics object lays nothing. Here an effect with no picture on its
+    /// holder (no key, or its visual taken off) is not `held`.
+    #[test]
+    fn an_effect_without_its_graphics_lays_nothing() {
+        unheld_lays_nothing();
+    }
+
+    /// SelectTopEffectVisual (0x0079F7A0) calls 0x0079ECA0 for the top effect it chooses: a top that is not
+    /// crust-attached with a remote material lays nothing, and the material laid stays; a lower one that would lay is not
+    /// chosen in its stead.
+    #[test]
+    fn a_top_effect_that_does_not_lay_keeps_the_laid_material() {
+        let mut world = World::new();
+        let (owner, laid_one, top, lower) = (
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+        );
+        let candidate = |entity, priority, lays| Candidate {
+            entity,
+            owner,
+            id: 0,
+            held: true,
+            priority,
+            lays,
+        };
+        let list = [candidate(lower, 1, true), candidate(top, 2, false)];
+        let mut laid = HashMap::new();
+        laid.insert(owner, laid_one);
+        select_top_effect_visual(&list, owner, 0, &mut laid);
+        assert_eq!(laid.get(&owner), Some(&laid_one));
+    }
 }
