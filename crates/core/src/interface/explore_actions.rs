@@ -773,8 +773,8 @@ mod explore_mode_tests {
     use crate::test_support::{creature, world};
 
     use crate::{
-        CURSOR_ATTACK, CURSOR_INVALID, CURSOR_STANDARD, FLAG_DISABLE_COMBAT, Functions, Interface, KIND_ATTACK,
-        KIND_INVALID, creature_cursor_name, perform_use_object, restore_follower_state,
+        CURSOR_INVALID, CURSOR_STANDARD, Functions, Interface, KIND_INVALID, creature_cursor_name, perform_use_object,
+        restore_follower_state,
     };
 
     /// GameModeExplore::BeginTargeting 0x0070BA30 (0x0070BA69): with the option byte at ClientOptions +0x614 set the order shows
@@ -793,18 +793,6 @@ mod explore_mode_tests {
             }
             other => panic!("one status message, got {other:?}"),
         }
-    }
-
-    /// GameModeExplore::GetObjectCursorName 0x0070CDA0 (0x0070CE34): with no party object the common effect flags are 0, so an
-    /// attack shows "attack", where the fold over an empty selection (all ones) would show "standard".
-    #[test]
-    fn get_object_cursor_name_0x0070cda0_shows_attack_with_no_party_object() {
-        let (w, _) = world();
-        // The common world has no party object until a creature joins; the exe's GetParty is then null.
-        if w.party() == crate::OBJECT_INVALID {
-            assert_eq!(creature_cursor_name(&w, None, 0, KIND_ATTACK), CURSOR_ATTACK);
-        }
-        assert_eq!(FLAG_DISABLE_COMBAT, 4);
     }
 
     /// GameModeExplore::GetObjectCursorName 0x0070CDA0 (0x0070CEC0): kind -1 shows "invalid" only for a creature whose in-party

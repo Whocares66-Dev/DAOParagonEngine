@@ -142,12 +142,13 @@ pub fn camera_orientation(yaw: f32) -> f32 {
 const MAP_ICON_PAUSED_SPEED: f32 = 10.0;
 /// The distance the unpaused speed is taken in tenths of (0x006A9535, FDIV 10.0).
 const MAP_ICON_SPEED_DIVISOR: f32 = 10.0;
-/// The factor on those tenths added to them (0x006A9535, FLD 5.0, FMUL).
+/// The factor on those tenths, which is also added to the product (0x006A953F: FLD 5.0; 0x006A9545 `DC C9`, FMUL ST1,ST0,
+/// multiplies the tenths in ST1 by it; 0x006A9547 FADDP adds the 5.0 left in ST0).
 const MAP_ICON_SPEED_FACTOR: f32 = 5.0;
 
 /// `CCCreature::UpdateMapIconPosition` (0x006A9480): the place a creature's map icon is drawn at (its +0xD10) follows its real
 /// one (+0x120), so a step does not jump. Past 10 m it snaps. Else it moves toward it by `speed * dt / distance` of the way,
-/// at 10 m/s while the game is paused, else `distance / 10 + 5 * (distance / 10)` m/s (0x006A9535). `dt` is the time since the batch was last built
+/// at 10 m/s while the game is paused, else `distance / 10 * 5 + 5` m/s (0x006A9535 to 0x006A9547). `dt` is the time since the batch was last built
 /// (`DragonAgeGUISystem` +0x158); a negative one gives the real place.
 pub fn update_map_icon_position(
     shown: &mut Option<(f32, f32)>,
@@ -169,12 +170,11 @@ pub fn update_map_icon_position(
     let now = if distance > 10.0 {
         actual
     } else {
-        // 0x006A9535: FLD d, FDIV 10.0, FLD 5.0, FMUL ST1, FADDP: the stack held nothing before, so the sum is
-        // d/10 + 5*(d/10), not the 5 + d/10*5 that reads as the intent.
+        // 0x006A9535: FLD d, FDIV 10.0, FLD 5.0, then `DC C9` (FMUL ST1,ST0: ST1 = d/10 * 5) and FADDP (+ the 5.0 in ST0).
         let speed = if paused {
             MAP_ICON_PAUSED_SPEED
         } else {
-            distance / MAP_ICON_SPEED_DIVISOR + MAP_ICON_SPEED_FACTOR * (distance / MAP_ICON_SPEED_DIVISOR)
+            distance / MAP_ICON_SPEED_DIVISOR * MAP_ICON_SPEED_FACTOR + MAP_ICON_SPEED_FACTOR
         };
         let t = if distance > 0.0 {
             (speed * dt / distance).clamp(0.0, 1.0)
@@ -574,14 +574,14 @@ mod framing_tests {
     }
 
     /// The icon follows the creature and does not jump: a step of 1 m a tenth of a second at rest moves it a part of the way
-    /// (speed 0.6 m/s per metre of its distance, 0x006A9535), and a leap past 10 m is followed at once.
+    /// (at d/10 * 5 + 5 m/s, 0x006A9535: 5.5 m/s at 1 m), and a leap past 10 m is followed at once.
     #[test]
     fn an_icon_follows_the_creature_and_snaps_past_ten_metres() {
         let mut shown = None;
         // First sight: where it is.
         assert_eq!(update_map_icon_position(&mut shown, (0.0, 0.0), 0.1, false), (0.0, 0.0));
         let (x, y) = update_map_icon_position(&mut shown, (1.0, 0.0), 0.1, false);
-        assert!((x - 0.06).abs() < 1e-4 && y == 0.0);
+        assert!((x - 0.55).abs() < 1e-4 && y == 0.0);
         // Paused: 10 m/s.
         let mut shown = Some((0.0, 0.0));
         let (x, _) = update_map_icon_position(&mut shown, (1.0, 0.0), 0.05, true);
@@ -627,12 +627,13 @@ mod tests {
 #[cfg(test)]
 mod gui_host_tests {
 
-    /// `CCCreature::UpdateMapIconPosition` 0x006A9480 at 0x006A9535: unpaused, the icon's speed is d/10 + 5 * (d/10) = 0.6 d.
+    /// `CCCreature::UpdateMapIconPosition` 0x006A9480 at 0x006A9535: unpaused, the icon's speed is d/10 * 5 + 5 (the FMUL
+    /// at 0x006A9545 is `DC C9`, ST1 = ST1 * ST0), 6 m/s at 2 m.
     #[test]
-    fn update_map_icon_position_0x006a9480_unpaused_speed_is_point_six_per_metre() {
+    fn update_map_icon_position_0x006a9480_unpaused_speed_is_half_the_distance_plus_five() {
         let mut shown = Some((0.0, 0.0));
-        let (x, _) = crate::panels::map::update_map_icon_position(&mut shown, (2.0, 0.0), 0.5, false);
-        // t = speed * dt / d = 1.2 * 0.5 / 2.
+        let (x, _) = crate::panels::map::update_map_icon_position(&mut shown, (2.0, 0.0), 0.1, false);
+        // t = speed * dt / d = 6 * 0.1 / 2.
         assert!((x - 0.6).abs() < 1e-4);
     }
 }
