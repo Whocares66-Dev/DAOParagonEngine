@@ -318,4 +318,83 @@ mod tests {
         assert_eq!(tree.get("Party.Members.0.Equipment.0.RuneSlots.0"), Some("20".into()));
         assert_eq!(tree.count("Party.Backpack"), 1);
     }
+
+    fn upgrade_tree(inactive: Vec<(ItemView, u32)>) -> Tree {
+        Tree {
+            screen: Screen::ItemUpgrade,
+            upgrade: Some(UpgradeView {
+                backpack: Vec::new(),
+                inactive,
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// `GUIItemUpgrade`'s constructor (0x00730490) registers the scene as the token `GUIItemUpgrade` (0x00B1A2A0, SetObject at
+    /// 0x007305CE): its paths are the screen's while it is up, and no one's while it is down.
+    #[test]
+    fn gui_item_upgrade_0x00730490_answers_its_token_while_up() {
+        let item = ItemView {
+            id: 7,
+            ..Default::default()
+        };
+        let mut tree = upgrade_tree(vec![(item, 3)]);
+        assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetItems.0"), Some("7".into()));
+        tree.screen = Screen::None;
+        assert_eq!(get(&tree, "GUIItemUpgrade.InactiveWeaponSetItems.0"), None);
+        assert_eq!(count(&tree, "GUIItemUpgrade.InactiveWeaponSetItems"), None);
+    }
+
+    /// `GUIItemUpgrade`'s constructor (0x00730490) adds `InactiveWeaponSetItems` (+0xC0, 0x00B1A288) and
+    /// `InactiveWeaponSetOwners` (+0xDC, 0x00B1A270), each made from an empty vector (0x0073051F, 0x00730565): both start
+    /// with no members, and both are always the same length.
+    #[test]
+    fn gui_item_upgrade_0x00730490_starts_both_lists_empty_and_alike() {
+        let tree = upgrade_tree(Vec::new());
+        assert_eq!(tree.count("GUIItemUpgrade.InactiveWeaponSetItems"), 0);
+        assert_eq!(tree.count("GUIItemUpgrade.InactiveWeaponSetOwners"), 0);
+        assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetItems.0"), None);
+        assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetOwners.0.ID"), None);
+        let filled = upgrade_tree(vec![(rune(1), 5), (rune(2), 6)]);
+        assert_eq!(filled.count("GUIItemUpgrade.InactiveWeaponSetItems"), 2);
+        assert_eq!(filled.count("GUIItemUpgrade.InactiveWeaponSetOwners"), 2);
+    }
+
+    /// The items list is an `ObjectIDArrayMemberLookup` (0x00635000): `InactiveWeaponSetItems.<n>` is an item, read field by
+    /// field and rune slot by rune slot, and `InactiveWeaponSetOwners.<n>.ID` the owner's id at the same index.
+    #[test]
+    fn gui_item_upgrade_0x00730490_items_are_objects_and_owners_pair_by_index() {
+        let axe = ItemView {
+            id: 11,
+            name: "Axe".into(),
+            runes: vec![Some(rune(30)), None],
+            ..Default::default()
+        };
+        let bow = ItemView {
+            id: 12,
+            name: "Bow".into(),
+            ..Default::default()
+        };
+        let tree = upgrade_tree(vec![(axe, 4), (bow, 9)]);
+        assert_eq!(
+            tree.get("GUIItemUpgrade.InactiveWeaponSetItems.0.Name"),
+            Some("Axe".into())
+        );
+        assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetItems.1"), Some("12".into()));
+        assert_eq!(tree.count("GUIItemUpgrade.InactiveWeaponSetItems.0.RuneSlots"), 2);
+        assert_eq!(
+            tree.get("GUIItemUpgrade.InactiveWeaponSetItems.0.RuneSlots.0.Name"),
+            Some("Rune 30".into())
+        );
+        assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetItems.0.RuneSlots.1"), None);
+        assert_eq!(
+            tree.get("GUIItemUpgrade.InactiveWeaponSetOwners.0.ID"),
+            Some("4".into())
+        );
+        assert_eq!(
+            tree.get("GUIItemUpgrade.InactiveWeaponSetOwners.1.ID"),
+            Some("9".into())
+        );
+        assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetOwners.2.ID"), None);
+    }
 }

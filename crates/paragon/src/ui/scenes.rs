@@ -424,4 +424,26 @@ mod tests {
         assert_eq!(of_movie(""), Screen::None);
         assert!(def(Screen::SpellsTalents).book);
     }
+
+    /// `GUIItemUpgrade`'s constructor (0x00730490) gives `GUIScene` (0x00A55AC0) the name and the movie "ItemUpgrade", both
+    /// the string at 0xB1A2C0 (0x007304BD, 0x007304CB): the scene `ItemUpgrade` (id 0x25) plays itemupgrade.gfx.
+    #[test]
+    fn gui_item_upgrade_0x00730490_is_the_item_upgrade_scene_of_its_movie() {
+        let d = def(Screen::ItemUpgrade);
+        assert_eq!(d.name, "ItemUpgrade");
+        assert_eq!(d.movie, "itemupgrade");
+        assert_eq!(d.class, "ItemUpgrade");
+        assert_eq!(d.id, 0x25);
+        assert_eq!(named("ItemUpgrade"), Some(Screen::ItemUpgrade));
+        assert_eq!(of_movie("itemupgrade"), Screen::ItemUpgrade);
+    }
+
+    /// `GUIItemUpgrade`'s constructor (0x00730490) builds its scene with layer 3, `b` 0 and flags 0 (0x007304E1-0x007304E5):
+    /// no book frame, and it is not one of the panels that keep the HUD up.
+    #[test]
+    fn gui_item_upgrade_0x00730490_has_no_book_and_is_no_panel() {
+        let d = def(Screen::ItemUpgrade);
+        assert!(!d.book, "b 0: no book bit");
+        assert!(!d.panel, "not one of the twelve panels");
+    }
 }
