@@ -1153,6 +1153,88 @@ mod tests {
         assert_eq!(blend_int(1, 1 + 3 * (1 << 23), 2.0 / 3.0), 16_777_218);
     }
 
+    fn names(g: &ReverbGroups) -> (&str, &str, &str) {
+        (g.name(1), g.name(2), g.name(3))
+    }
+
+    fn fading(g: &mut ReverbGroups) -> Vec<usize> {
+        g.update_fade(0.0).into_iter().map(|(i, _)| i).collect()
+    }
+
+    // CContentRenderer_FMOD::SetReverb 0x005C35F0: group 1 takes the name with the caller's time, and true comes back.
+    #[test]
+    fn set_reverb_gives_group_one_the_name_with_the_callers_time() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(["a".into(), "b".into(), "c".into()]);
+        assert!(g.set_reverb("z", -1.0));
+        assert_eq!(g.name(1), "z");
+        assert!(fading(&mut g).contains(&1));
+    }
+
+    // Neither group 2 nor 3 holds the name: they keep their presets.
+    #[test]
+    fn set_reverb_leaves_groups_two_and_three_when_neither_holds_the_name() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(["a".into(), "b".into(), "c".into()]);
+        assert!(g.set_reverb("z", 0.0));
+        assert_eq!(names(&g), ("z", "b", "c"));
+    }
+
+    // Group 2 is looked at before group 3: with both holding the name, only group 2 takes the old one.
+    #[test]
+    fn set_reverb_deals_with_group_two_before_group_three() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(["a".into(), "b".into(), "c".into()]);
+        g.set_reverb_channel_group_preset(2, "x", 0.0);
+        g.set_reverb_channel_group_preset(3, "x", 0.0);
+        assert!(g.set_reverb("x", 0.0));
+        assert_eq!(names(&g), ("x", "a", "x"));
+    }
+
+    // The old name read before group 1 is set, and configured: the group that held the name takes it, faded to (-1).
+    #[test]
+    fn set_reverb_swaps_a_configured_old_name_onto_the_group_holding_the_name_with_a_fade() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(["a".into(), "b".into(), "c".into()]);
+        assert!(g.set_reverb("c", 0.0));
+        assert_eq!(names(&g), ("c", "b", "a"));
+        assert!(fading(&mut g).contains(&3));
+    }
+
+    // The old name not configured: groups 2 and 3 take, in order, the configured names other than the name, with the
+    // caller's time.
+    #[test]
+    fn set_reverb_refills_from_the_configured_names_when_the_old_one_is_not_configured() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(["a".into(), "b".into(), "c".into()]);
+        assert!(g.set_reverb("z", 0.0));
+        assert!(g.set_reverb("b", -1.0));
+        assert_eq!(names(&g), ("b", "a", "c"));
+        let f = fading(&mut g);
+        assert!(f.contains(&2) && f.contains(&3), "{f:?}");
+    }
+
+    // The refill stops once group 3 is set: with no configured name equal to the name, the third is never used.
+    #[test]
+    fn set_reverb_refills_no_further_than_group_three() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(["a".into(), "b".into(), "c".into()]);
+        g.set_reverb_channel_group_preset(1, "y", 0.0);
+        g.set_reverb_channel_group_preset(2, "x", 0.0);
+        assert!(g.set_reverb("x", 0.0));
+        assert_eq!(names(&g), ("x", "a", "b"));
+        assert_eq!(g.find_reverb_channel_group_index("c"), None);
+    }
+
+    // The names compare exactly: "B" is not "b", so group 2 holding "b" is not touched.
+    #[test]
+    fn set_reverb_compares_names_exactly() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(["a".into(), "b".into(), "c".into()]);
+        assert!(g.set_reverb("B", 0.0));
+        assert_eq!(names(&g), ("B", "b", "c"));
+    }
+
     // SetReverbChannelGroupPreset 0x005C30A0: group 0, the master group, is refused (JLE at 0x005C30C6) and nothing
     // changes, the fade time whatever it is.
     #[test]
