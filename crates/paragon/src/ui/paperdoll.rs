@@ -149,23 +149,27 @@ impl FigureTarget {
             .lock()
             .unwrap()
             .texture
-            .get_or_insert_with(|| {
-                device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("paragon paperdoll"),
-                    size: wgpu::Extent3d {
-                        width: SIZE.0,
-                        height: SIZE.1,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::Rgba8Unorm,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                    view_formats: &[],
-                })
-            })
+            .get_or_insert_with(|| device.create_texture(&Self::descriptor()))
             .clone()
+    }
+
+    /// What the texture is made as: the paperdoll's size (+0x2D4, +0x2D8 passed to `GuiMovie::BindRenderTargetImage`
+    /// 0x0051A5D0 at 0x007BC667), Rgba8Unorm, sampled by the movie and copied into.
+    fn descriptor() -> wgpu::TextureDescriptor<'static> {
+        wgpu::TextureDescriptor {
+            label: Some("paragon paperdoll"),
+            size: wgpu::Extent3d {
+                width: SIZE.0,
+                height: SIZE.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        }
     }
 
     fn set_figure(&self, figure: Option<AssetId<Image>>) {
@@ -501,22 +505,13 @@ mod tests {
     }
 
     /// `GUIPaperdoll::BindToMovie` 0x007BC600 asks `GuiMovie::BindRenderTargetImage` 0x0051A5D0 for a target of the
-    /// paperdoll's size (+0x2D4, +0x2D8, 0x007BC667): the texture given the movie's picture is that size, and the one target
-    /// serves both pages.
+    /// paperdoll's size (+0x2D4, +0x2D8, 0x007BC667): the texture given the movie's picture is made that size. Checked on
+    /// the descriptor, not on a device: a software adapter made on a test thread beside others crashed the test binary.
     #[test]
     fn bind_render_target_image_0x0051a5d0_makes_the_paperdolls_target_its_size() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = bevy::tasks::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            force_fallback_adapter: true,
-            ..Default::default()
-        }))
-        .expect("a software adapter");
-        let (device, _queue) =
-            bevy::tasks::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("a device");
-        let target = FigureTarget::default();
-        let texture = target.texture(&device);
-        assert_eq!((texture.width(), texture.height()), SIZE);
-        assert_eq!(target.texture(&device), texture);
+        let size = FigureTarget::descriptor().size;
+        assert_eq!((size.width, size.height), SIZE);
+        assert_eq!(size.depth_or_array_layers, 1);
     }
 
     /// Shale and appearance type 0xE have subject heights of their own, and Shale's look point is lowered.
