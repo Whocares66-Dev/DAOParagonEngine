@@ -14,7 +14,7 @@ pub(super) const SHAPE_CONE: i32 = 2;
 /// constructor's value (`InitMembers` 0x006B4532, the float at 0x00AE7130), which the creature's load replaces with its
 /// field of that name (`CCCreature::ReadFields` 0x006C0B19 and 0x006C0B36); no other code writes it, and no template of the
 /// install carries the field. The creature's writer has no such field (read), so a loaded game's value is the constructor's.
-const STEALTH_RADIUS: f32 = 3.0;
+pub(super) const STEALTH_RADIUS: f32 = 3.0;
 
 /// The radius of an ability's area (`GetClusterCenter`, effect_access.md): persistent.gda's (96)
 /// Radius at its AOE_Idx where that is not 0, else its AOE_Param1; doubled for an AOE_Type of 1.
@@ -209,9 +209,11 @@ impl Functions<'_> {
     /// living hostile candidate seeds a cluster of the living candidates in order, each joining when within the radius
     /// of the seed and of the members already in, as the exe tests it: a member is held to the new one by the distance
     /// worked out when it was a seed itself (a member that was no seed, an ally, or one after this seed is not held to
-    /// it, the seed's own distance standing in for the latter). The score is enemies less allies; a cluster with at
+    /// it, the seed's own distance standing in for the latter; a seed that took an earlier seed's distance to a candidate
+    /// keeps 0 for it). The score is enemies less allies; a cluster with at
     /// least `size` enemies and a score of at least the best so far (the first best -1; ties to the later) is then
-    /// refused when `Random(100) < allies * ally_fail`. The location is the mean of the best cluster's enemies,
+    /// refused when `Random(100) < allies * ally_fail` (wrapping). The location is the sum of the best cluster's members
+    /// in the slots whose index is no ally member's candidate index, over its enemies' count (0/0 where it has none),
     /// orientation 0, in the creator's area; the default (area none) where there is none, or when the best was seeded by
     /// the first candidate (`cmp [best],0; jle` 0x00672043).
     pub(super) fn cluster_center(&mut self, creator: u32, ability: i32, size: i32, ally_fail: i32) -> Location {
@@ -255,20 +257,32 @@ impl Functions<'_> {
         let n = found.len();
         // Each seed's distances to the candidates after it, kept as the exe keeps them (zero where never worked out).
         let mut seen = vec![vec![0.0f32; n]; n];
-        let mut best: Option<(usize, i32, Vec<usize>)> = None;
+        let mut best: Option<(usize, i32, Vec<usize>, Vec<bool>)> = None;
         for (seed, s) in found.iter().enumerate() {
             if !s.2 || s.3 {
                 continue;
             }
             let mut members: Vec<usize> = Vec::new();
+            // The cluster's ally flags (its ByteArray, +0x10), set by candidate index (0x00671FC8).
+            let mut ally = vec![false; n];
             let mut allies = 0;
             for (j, c) in found.iter().enumerate() {
                 if j != seed && c.3 {
                     continue;
                 }
-                let d = if j == seed { 0.0 } else { dist(s.1, c.1) };
-                seen[seed][j] = d;
-                if d > radius {
+                // An earlier seed's nonzero distance to this one is taken as it is and not written again here
+                // (0x00671E27 jumps past the store at 0x00671E8B), so this seed's own entry for it stays 0.
+                let d = match j {
+                    j if j == seed => 0.0,
+                    j if j < seed && seen[j][seed] != 0.0 => seen[j][seed],
+                    j => {
+                        let d = dist(s.1, c.1);
+                        seen[seed][j] = d;
+                        d
+                    }
+                };
+                // Out when the radius is below it, or either is NaN (`TEST AH,0x1` at 0x00671E95).
+                if d.is_nan() || radius.is_nan() || d > radius {
                     continue;
                 }
                 if d > 0.0
@@ -280,24 +294,32 @@ impl Functions<'_> {
                     continue;
                 }
                 members.push(j);
-                allies += i32::from(!c.2);
+                if !c.2 {
+                    allies += 1;
+                    ally[j] = true;
+                }
             }
             let enemies = members.len() as i32 - allies;
             let score = enemies - allies;
             if enemies >= size && score >= best.as_ref().map_or(-1, |b| b.1) {
-                if self.random(100) < allies.saturating_mul(ally_fail) {
+                // `IMUL` (0x0067200B): the product wraps.
+                if self.random(100) < allies.wrapping_mul(ally_fail) {
                     continue;
                 }
-                best = Some((seed, score, members));
+                best = Some((seed, score, members, ally));
             }
         }
         match best {
-            Some((seed, _, members)) if seed > 0 => {
-                let enemies: Vec<[f32; 3]> = members.iter().filter(|&&k| found[k].2).map(|&k| found[k].1).collect();
-                let n = enemies.len().max(1) as f32;
-                let sum = enemies
+            Some((seed, _, members, ally)) if seed > 0 => {
+                // The sum takes the member in slot k where the flag at index k is clear (0x00672085 reads the flags by
+                // slot, though they were set by candidate index), and is divided by the enemies' count (0x006720C2).
+                let sum = members
                     .iter()
-                    .fold([0.0; 3], |s, p| [s[0] + p[0], s[1] + p[1], s[2] + p[2]]);
+                    .enumerate()
+                    .filter(|&(k, _)| !ally[k])
+                    .map(|(_, &m)| found[m].1)
+                    .fold([0.0f32; 3], |s, p| [s[0] + p[0], s[1] + p[1], s[2] + p[2]]);
+                let n = (members.len() - ally.iter().filter(|&&a| a).count()) as f32;
                 Location {
                     area,
                     position: sum.map(|c| c / n),

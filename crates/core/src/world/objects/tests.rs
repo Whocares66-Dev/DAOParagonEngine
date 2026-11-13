@@ -3,7 +3,7 @@
 use super::functions::{ITEM_PROPERTY, OBJECTS, PLAYER, SAFE_POSITION_REACH, get_plot_summary};
 use super::plot_actions::PlotActions;
 use super::shapes::in_shape;
-use super::shapes::{SHAPE_CONE, SHAPE_SPHERE};
+use super::shapes::{SHAPE_CONE, SHAPE_SPHERE, STEALTH_RADIUS};
 use super::*;
 use crate::combat::perception::rebuild_creature_trees;
 use crate::commands::Location;
@@ -2235,9 +2235,11 @@ fn the_cluster_of_enemies_an_area_takes() {
         f.data = Some(&Areas);
         f.cluster_center(me, 10, size, fail)
     };
-    // Two enemies and an ally between them; no ally fails it.
+    // Two enemies and an ally between them; no ally fails it. The tree's walk meets me, (10, 0), (11, 0), then the ally
+    // (10.5, 1): the best cluster (the later seed's, a tie) has the three in that order, its ally flag set at candidate
+    // index 3, so its three slots are all summed (0x00672085) and divided by its two enemies (0x006720C2).
     let l = cluster(&mut world, 2, 0);
-    assert_eq!((l.area, l.position, l.facing), (area, [10.5, 0.0, 0.0], 0.0));
+    assert_eq!((l.area, l.position, l.facing), (area, [15.75, 0.5, 0.0], 0.0));
     // Three enemies wanted: none.
     assert_eq!(cluster(&mut world, 3, 0).area, OBJECT_INVALID);
     // An ally with a fail chance of 100: always refused.
@@ -2336,6 +2338,329 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     };
     assert!(stealthy([2.0, 0.0, 0.0]), "a pair within the radius is seen");
     assert!(!stealthy([8.0, 0.0, 0.0]), "beyond the radius they are not");
+}
+
+/// abi_base's row 10 (AOE_Idx, AOE_Type, AOE_Param1) as given, and persistent.gda's (96) Radius at the row AOE_Idx names.
+struct Aoe {
+    index: i32,
+    kind: i32,
+    param1: f32,
+    radius: f32,
+}
+
+impl crate::world::game::Data for Aoe {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column, row) {
+            (1, "AOE_Idx", 10) => Some(self.index),
+            (1, "AOE_Type", 10) => Some(self.kind),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+        match (table, column, row) {
+            (1, "AOE_Param1", 10) => Some(self.param1),
+            (96, "Radius", r) if r == self.index => Some(self.radius),
+            _ => None,
+        }
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// An ability of AOE_Param1 `r`, no AOE_Idx, AOE_Type 0.
+const fn param1(r: f32) -> Aoe {
+    Aoe {
+        index: 0,
+        kind: 0,
+        param1: r,
+        radius: 0.0,
+    }
+}
+
+/// An area with the creator (group 0, the controlled creature) at its origin and a creature at each of `places`
+/// (position, group), the area's tree rebuilt with the creator in it or not. Each test's places rise on x and y from the
+/// origin, so the walk from the creator meets them in `places`' order after the creator (checked here). Returns the
+/// world, the area, the creator and the creatures in `places`' order.
+fn cluster_world(places: &[([f32; 3], i32)], creator_in_tree: bool) -> (World, u32, u32, Vec<u32>) {
+    use crate::combat::perception::{DEFAULT_RANGE, creatures_near};
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+    world.get_mut(me).unwrap().state.insert("group", 0);
+    world.party_state.selection = vec![me];
+    let ids: Vec<u32> = places
+        .iter()
+        .map(|&(at, group)| {
+            let o = world.add(ObjectType::Creature, "c", "c", area, at);
+            world.get_mut(o).unwrap().state.insert("group", group);
+            o
+        })
+        .collect();
+    rebuild_creature_trees(&mut world, &move |_, id, _| creator_in_tree || id != me, &|_, _| {
+        crate::RoomMask::ALL
+    });
+    let within = |&&o: &&u32| {
+        let p = world.get(o).unwrap().position;
+        p[0] * p[0] + p[1] * p[1] + p[2] * p[2] <= DEFAULT_RANGE * DEFAULT_RANGE
+    };
+    let walk: Vec<u32> = creator_in_tree
+        .then_some(me)
+        .iter()
+        .chain(ids.iter().filter(within))
+        .copied()
+        .collect();
+    assert_eq!(
+        creatures_near(&world, area, crate::RoomMask::ALL, [0.0; 3], DEFAULT_RANGE),
+        walk
+    );
+    (world, area, me, ids)
+}
+
+/// `GetClusterCenter` for the creator, ability 10 with `data`'s area, `size` enemies at least and `fail` per ally.
+fn cluster_with(world: &mut World, data: &dyn crate::world::game::Data, me: u32, size: i32, fail: i32) -> Location {
+    let mut f = Functions::new(world);
+    f.data = Some(data);
+    f.cluster_center(me, 10, size, fail)
+}
+
+/// The default location the exe pushes when it finds no cluster (the CScriptLocation constructor 0x007ABD00: area -1).
+fn no_cluster() -> Location {
+    Location {
+        area: OBJECT_INVALID,
+        ..Location::default()
+    }
+}
+
+/// `GetClusterCenter` (0x00671980) pops the creator, the ability, the size, the ally fail and a fifth int it never
+/// reads, and pushes one location: the value under the five stays.
+#[test]
+fn get_cluster_center_pops_five_and_pushes_one_location() {
+    use crate::vm::commands::GET_CLUSTER_CENTER;
+    let (mut world, area, me, _) = cluster_world(&[([5.0, 5.0, 0.0], 1)], true);
+    // No tables: the radius is 0, so the enemy is a cluster of one.
+    let args = [
+        Value::Object(me),
+        Value::Int(10),
+        Value::Int(1),
+        Value::Int(0),
+        Value::Int(1),
+    ];
+    let mut ops = vec![Op::Const(Value::Int(7))];
+    ops.extend(args.iter().rev().cloned().map(Op::Const));
+    ops.push(Op::Action {
+        command: GET_CLUSTER_CENTER,
+        args: 5,
+    });
+    let stack = run(&mut world, me, ops);
+    assert_eq!(stack.len(), 2);
+    assert_eq!(stack[0], Value::Int(7));
+    let l = location_of(&world, &stack[1]);
+    assert_eq!((l.area, l.position, l.facing), (area, [5.0, 5.0, 0.0], 0.0));
+}
+
+/// A creator that is no creature (0x005D58C0 finds creatures only) or that has no area (0x00695180) gets the default
+/// location, area invalid.
+#[test]
+fn no_creature_or_no_area_gets_the_default_location() {
+    let (mut world, area, me, _) = cluster_world(&[([5.0, 5.0, 0.0], 1), ([6.0, 6.0, 0.0], 1)], true);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    assert_eq!(cluster_with(&mut world, &Areas, p, 1, 0), no_cluster());
+    assert_eq!(cluster_with(&mut world, &Areas, me, 1, 0).area, area);
+    world.get_mut(me).unwrap().area = 9_999;
+    assert_eq!(cluster_with(&mut world, &Areas, me, 1, 0), no_cluster());
+}
+
+/// The candidates are those the tree's walk meets within the creator's perception range (the boundary in), and a stealthed
+/// one only within its StealthRadius of the creator (0x00671C30: kept when the distance is not above it).
+#[test]
+fn the_candidates_are_within_the_perception_range_and_a_stealthed_one_within_its_stealth_radius() {
+    // (15, 20) and (18, 24): 25 and 30 m from the creator, 5 m apart.
+    let pair = [([15.0, 20.0, 0.0], 1), ([18.0, 24.0, 0.0], 1)];
+    let (mut world, area, me, _) = cluster_world(&pair, true);
+    assert_eq!(cluster_with(&mut world, &param1(5.0), me, 2, 0).area, area);
+    world.get_mut(me).unwrap().creature.perception_range = 29.0;
+    assert_eq!(cluster_with(&mut world, &param1(5.0), me, 2, 0), no_cluster());
+
+    // A stealthed enemy at its StealthRadius exactly, and a plain one beside it.
+    let stealthed_at = |x: f32| {
+        let (mut world, area, me, ids) = cluster_world(&[([x, 0.0, 0.0], 1), ([3.5, 0.5, 0.0], 1)], true);
+        world.get_mut(ids[0]).unwrap().state.insert("stealth", 1);
+        (cluster_with(&mut world, &param1(1.0), me, 2, 0).area, area)
+    };
+    let (found, area) = stealthed_at(STEALTH_RADIUS);
+    assert_eq!(found, area);
+    let (found, _) = stealthed_at(3.01);
+    assert_eq!(found, OBJECT_INVALID);
+}
+
+/// The radius is abi_base's AOE_Param1 where AOE_Idx is 0, else persistent.gda's Radius at AOE_Idx (0x00671B0E), doubled
+/// for an AOE_Type of 1 (0x00671B6F); a pair 5 m apart is one cluster only within a radius of 5 or more.
+#[test]
+fn the_radius_is_the_abilitys_area() {
+    let pair = [([6.0, 8.0, 0.0], 1), ([9.0, 12.0, 0.0], 1)];
+    let found = |data: &Aoe| {
+        let (mut world, area, me, _) = cluster_world(&pair, true);
+        cluster_with(&mut world, data, me, 2, 0).area == area
+    };
+    assert!(!found(&param1(4.0)));
+    assert!(found(&param1(5.0)));
+    assert!(found(&Aoe {
+        index: 0,
+        kind: 1,
+        param1: 2.5,
+        radius: 0.0
+    }));
+    assert!(found(&Aoe {
+        index: 7,
+        kind: 0,
+        param1: 1.0,
+        radius: 5.0
+    }));
+    assert!(!found(&Aoe {
+        index: 7,
+        kind: 0,
+        param1: 5.0,
+        radius: 4.0
+    }));
+}
+
+/// Only a living hostile candidate seeds a cluster (0x00671D64, slot 0x1D0 at 0x00671D76), and one dead now joins none
+/// (0x00671DF8), though the tree met it alive.
+#[test]
+fn only_a_living_hostile_seeds_and_the_dead_join_none() {
+    // Two allies: no seed, so not even a size of 0 finds a cluster.
+    let (mut world, _, me, _) = cluster_world(&[([5.0, 5.0, 0.0], 0), ([6.0, 6.0, 0.0], 0)], true);
+    assert_eq!(cluster_with(&mut world, &Areas, me, 0, 0), no_cluster());
+    // Two enemies; the second killed after the rebuild.
+    let (mut world, area, me, ids) = cluster_world(&[([5.0, 5.0, 0.0], 1), ([6.0, 6.0, 0.0], 1)], true);
+    assert_eq!(cluster_with(&mut world, &Areas, me, 2, 0).area, area);
+    world.set_dead_for_test(ids[1], true);
+    assert_eq!(cluster_with(&mut world, &Areas, me, 2, 0), no_cluster());
+    let l = cluster_with(&mut world, &Areas, me, 1, 0);
+    assert_eq!((l.area, l.position), (area, [5.0, 5.0, 0.0]));
+}
+
+/// A candidate joins at a distance not above the radius (5 m apart joins at a radius of 5, in
+/// `the_radius_is_the_abilitys_area`); with a NaN radius nothing joins, the seed itself not (0x00671E95 is out on
+/// unordered), so a cluster has no member: none for a size of 1, and for a size of 0 one of no enemies, whose centre is
+/// 0/0 (0x006720C2).
+#[test]
+fn a_nan_radius_takes_no_member_not_even_the_seed() {
+    let (mut world, _, me, _) = cluster_world(&[([5.0, 5.0, 0.0], 1)], true);
+    assert_eq!(cluster_with(&mut world, &param1(f32::NAN), me, 1, 0), no_cluster());
+    let (mut world, area, me, _) = cluster_world(&[([5.0, 5.0, 0.0], 1)], true);
+    let l = cluster_with(&mut world, &param1(f32::NAN), me, 0, 0);
+    assert_eq!(l.area, area);
+    assert!(l.position.iter().all(|c| c.is_nan()), "{:?}", l.position);
+}
+
+/// The hold test (0x00671EAD-0x00671F64): a member after the seed is held to the new candidate by its distance from the
+/// seed, not from the candidate. S, then B and A within 5 m of S but 6.08 m from each other: S's cluster takes all three.
+#[test]
+fn a_member_after_the_seed_holds_by_its_distance_from_the_seed() {
+    let places = [([10.0, 10.0, 0.0], 1), ([14.8, 10.5, 0.0], 1), ([10.5, 14.8, 0.0], 1)];
+    let (mut world, area, me, _) = cluster_world(&places, true);
+    let l = cluster_with(&mut world, &param1(5.0), me, 3, 0);
+    assert_eq!(l.area, area);
+    assert_eq!(
+        l.position,
+        [(10.0f32 + 14.8 + 10.5) / 3.0, (10.0f32 + 10.5 + 14.8) / 3.0, 0.0]
+    );
+}
+
+/// The score is enemies less allies (0x00671FF5), the best the highest, a tie to the later cluster (`JL` at 0x00671FFD).
+#[test]
+fn the_score_is_enemies_less_allies_and_a_tie_goes_to_the_later() {
+    // Three enemies and two allies together (score 1), then a pair of enemies (score 2): the pair, though it has fewer.
+    let mut places: Vec<([f32; 3], i32)> = [5.0f32, 5.4, 5.8, 6.2, 6.6]
+        .iter()
+        .zip([1, 0, 1, 0, 1])
+        .map(|(&x, g)| ([x, x, 0.0], g))
+        .collect();
+    places.extend([([12.0, 12.0, 0.0], 1), ([13.0, 13.0, 0.0], 1)]);
+    let (mut world, area, me, _) = cluster_world(&places, true);
+    let l = cluster_with(&mut world, &Areas, me, 2, 0);
+    assert_eq!((l.area, l.position), (area, [12.5, 12.5, 0.0]));
+    // Two pairs of enemies, each of score 2: the later.
+    let pairs = [
+        ([5.0, 5.0, 0.0], 1),
+        ([6.0, 6.0, 0.0], 1),
+        ([12.0, 12.0, 0.0], 1),
+        ([13.0, 13.0, 0.0], 1),
+    ];
+    let (mut world, area, me, _) = cluster_world(&pairs, true);
+    let l = cluster_with(&mut world, &Areas, me, 2, 0);
+    assert_eq!((l.area, l.position), (area, [12.5, 12.5, 0.0]));
+}
+
+/// A cluster that would be best draws `Random(100)` (0x00671FFF) and is refused when the draw is below allies * ally fail,
+/// the product wrapping (`IMUL` 0x0067200B).
+#[test]
+fn an_ally_refuses_a_cluster_when_the_draw_is_below_allies_times_the_fail() {
+    // One enemy and one ally beside it: one cluster, one draw.
+    let one = [([5.0, 5.0, 0.0], 1), ([6.0, 6.0, 0.0], 0)];
+    let (mut twin, ..) = cluster_world(&one, true);
+    let draw = twin.random_below(100);
+    let found = |fail: i32| {
+        let (mut world, area, me, _) = cluster_world(&one, true);
+        cluster_with(&mut world, &Areas, me, 1, fail).area == area
+    };
+    assert!(found(draw));
+    assert!(!found(draw + 1));
+    // Two allies: 2 * 2^30 wraps to i32::MIN, below every draw; one less is above every draw.
+    let two = [([5.0, 5.0, 0.0], 1), ([5.5, 5.5, 0.0], 0), ([6.0, 6.0, 0.0], 0)];
+    let found = |fail: i32| {
+        let (mut world, area, me, _) = cluster_world(&two, true);
+        cluster_with(&mut world, &Areas, me, 1, fail).area == area
+    };
+    assert!(found(1 << 30));
+    assert!(!found((1 << 30) - 1));
+}
+
+/// No best cluster, or a best seeded by the first candidate the walk met (`JLE` at 0x00672048), gives the default
+/// location.
+#[test]
+fn no_best_or_a_best_seeded_by_the_first_candidate_gives_the_default() {
+    // E1 alone (score 1), then E2 with an ally (score 0): E1's is best.
+    let places = [([5.0, 5.0, 0.0], 1), ([9.0, 9.0, 0.0], 0), ([10.0, 10.0, 0.0], 1)];
+    let (mut world, area, me, _) = cluster_world(&places, true);
+    let l = cluster_with(&mut world, &Areas, me, 1, 0);
+    assert_eq!((l.area, l.position), (area, [5.0, 5.0, 0.0]));
+    // Two enemies wanted: none.
+    assert_eq!(cluster_with(&mut world, &Areas, me, 2, 0), no_cluster());
+    // The creator in no room is not in the tree, so E1 is the first candidate met.
+    let (mut world, _, me, _) = cluster_world(&places, false);
+    assert_eq!(cluster_with(&mut world, &Areas, me, 1, 0), no_cluster());
+}
+
+/// The centre sums the best cluster's members by slot, leaving out the slot whose index is an ally member's candidate
+/// index (the flags set at 0x00671FC8, read at 0x00672085), and divides by its enemies (0x006720C2): E1, the ally A and
+/// E2 (candidates 1 to 3) sum slots 0 and 1, E1 and A, over 2.
+#[test]
+fn the_centre_sums_by_slot_leaving_out_ally_candidate_indices_over_the_enemies() {
+    let places = [([5.0, 5.0, 0.0], 1), ([5.5, 5.5, 0.0], 0), ([6.0, 6.0, 0.0], 1)];
+    let (mut world, area, me, _) = cluster_world(&places, true);
+    let l = cluster_with(&mut world, &Areas, me, 2, 0);
+    assert_eq!((l.area, l.position, l.facing), (area, [5.25, 5.25, 0.0], 0.0));
+}
+
+/// The only state it changes is the random stream: one draw for each cluster that reaches the ally test, an ally fail of
+/// 0 too, and none where no cluster has the size.
+#[test]
+fn it_draws_once_for_each_cluster_that_reaches_the_ally_test() {
+    let pair = [([5.0, 5.0, 0.0], 1), ([6.0, 6.0, 0.0], 1)];
+    let (mut twin, ..) = cluster_world(&pair, true);
+    let draws: Vec<i32> = (0..3).map(|_| twin.random_below(100)).collect();
+    let (mut world, _, me, ids) = cluster_world(&pair, true);
+    let before: Vec<_> = ids.iter().map(|&o| world.get(o).unwrap().position).collect();
+    assert_eq!(cluster_with(&mut world, &Areas, me, 3, 0), no_cluster());
+    assert_eq!(world.random_below(100), draws[0]);
+    let (mut world, _, me, ids) = cluster_world(&pair, true);
+    cluster_with(&mut world, &Areas, me, 2, 0);
+    assert_eq!(world.random_below(100), draws[2]);
+    let after: Vec<_> = ids.iter().map(|&o| world.get(o).unwrap().position).collect();
+    assert_eq!(before, after);
 }
 
 #[test]
