@@ -269,8 +269,8 @@ pub(crate) fn step_emitter_over(
         if live.movement_spread.x != 0.0 || live.movement_spread.y != 0.0 {
             let (a, b) = axes_of(emitter, p, eye);
             let (first, second) = match emitter.orientation_behavior {
-                0..=2 => (a, b),
-                3 | 4 => (a.cross(b).normalize_or(Vec3::Z), b),
+                f if f < SPREAD_ABOUT_FACING => (a, b),
+                f if f <= LAST_SPREAD_FACING => (a.cross(b).normalize_or(Vec3::Z), b),
                 _ => (Vec3::ZERO, Vec3::ZERO),
             };
             p.velocity = Vec3::from(apply_movement_spread(
