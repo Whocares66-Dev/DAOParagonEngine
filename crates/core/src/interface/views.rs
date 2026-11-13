@@ -918,6 +918,14 @@ mod tests {
         assert!(b.back_up && b.front_up && !b.show_contents);
     }
 
+    /// `~GUIBookback` (0x00717150) only releases the scene: its two attributes ShowContents (+0xC0) and ShowBlack (+0xD0)
+    /// and its GUIScene base go, with nothing done on the way. The scene's state has nothing to release and nothing that
+    /// outlives it.
+    #[test]
+    fn the_bookback_scene_goes_with_nothing_left_behind() {
+        assert!(!std::mem::needs_drop::<BookBack>());
+    }
+
     /// A drag ends by telling the movie it began over (0x0060F5E0), whether or not the pointer is over it still, and a drag
     /// that began with no movie up and ends with none tells no one.
     #[test]
