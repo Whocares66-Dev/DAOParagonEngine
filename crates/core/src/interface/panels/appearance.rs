@@ -1315,6 +1315,27 @@ mod tests {
         assert_eq!(preset(&lists, -0.5).as_deref(), Some("e0"));
     }
 
+    /// `SetHeadPreset` 0x0080AD80 loads through `LoadHeadPreset`, which reads the sliders back from the new preset
+    /// (`ReadSlidersFromRecipe` 0x00805F20): each slider takes the new preset's value, whatever the old preset held.
+    #[test]
+    fn set_head_preset_reads_the_sliders_back_from_the_new_preset() {
+        let c = config();
+        let lists = c.lists(race_gender(3, 1));
+        let label = |id: u32| id.to_string();
+        let build = |models: &[(String, f32)], at: f32| sliders(&lists, 3, 1, 5, None, models, at, &label);
+        let mouth = |s: &[Slider]| s.iter().find(|s| s.id == 0).cloned().unwrap();
+        let old = build(&[("UH_MTH_14a_0".to_owned(), 0.9)], 0.0);
+        let new = build(
+            &[("UH_MTH_14a_0".to_owned(), 0.3), ("UH_MTH_05a_0".to_owned(), 0.1)],
+            1.0,
+        );
+        let (old, new) = (mouth(&old), mouth(&new));
+        assert!((new.stored - 0.2).abs() < 1e-6);
+        assert!((new.value - shown(0, 0, 0.2)).abs() < 1e-6);
+        assert!((old.stored - new.stored).abs() > 0.5);
+        assert_eq!(build(&[], 1.0).iter().find(|s| s.id == 0x28).unwrap().stored, 1.0);
+    }
+
     /// A dwarf (racial type 1) is 2, plus one for a gender not 1 (0x007FDCA0).
     #[test]
     fn a_dwarf_is_two_male_three_female() {
