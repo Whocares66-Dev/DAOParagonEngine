@@ -2061,12 +2061,26 @@ pub(crate) fn gui_external_send_message(args: &[ExternalValue], send: impl FnOnc
     ExternalValue::Undefined
 }
 
-/// `GuiFSCommand::SetValue` 0x0051BD40 and `SetValueUnicode` 0x0051F6E0: the path up to the first space, the rest the
-/// value (with no space both the whole argument; core's `gui_fs_command_set_value`), set on the attribute (nothing for a
-/// path the tree lacks); nothing is answered. What a player's or party's attribute needs on the main thread is the
-/// message returned (`message`).
+/// `GuiFSCommand::SetValue` 0x0051BD40: the path up to the first space, the rest the value (with no space both the whole
+/// argument; core's `gui_fs_command_set_value`), set on the attribute (nothing for a path the tree lacks); nothing is
+/// answered. What a player's or party's attribute needs on the main thread is the message returned (`message`).
 pub(crate) fn gui_fs_command_set_value(tree: &mut Tree, args: &str) -> Option<String> {
     let (path, value) = paragon_core::gui_fs_command_set_value(args);
+    set_attribute(tree, path, value)
+}
+
+/// `GuiFSCommand::SetValueUnicode` 0x0051F6E0: the UTF-8 argument, to its first NUL, cut as `SetValue` cuts it and the
+/// value decoded to 16-bit units (core's `gui_fs_command_set_value_unicode`), set on the attribute as
+/// [`gui_fs_command_set_value`] sets it (slot +0x28, 0x0051F872; nothing for a path the tree lacks); nothing is answered.
+pub(crate) fn gui_fs_command_set_value_unicode(tree: &mut Tree, args: &str) -> Option<String> {
+    let (path, value) = paragon_core::gui_fs_command_set_value_unicode(args);
+    set_attribute(tree, path, &value)
+}
+
+/// The attribute the path names set from the value (the slot +0x28 that `SetValue` 0x0051BD40 calls at 0x0051BDED and
+/// `SetValueUnicode` 0x0051F6E0 at 0x0051F872). What a player's or party's attribute needs on the main thread is the
+/// message returned (`message`).
+fn set_attribute(tree: &mut Tree, path: &str, value: &str) -> Option<String> {
     // A number attribute takes NaN (a layout not yet made) as 0.
     let value = if value == "NaN" { "0" } else { value };
     // The tactics screen's rows are the creature's own (gui_tactics.rs), written through.
@@ -2511,11 +2525,16 @@ impl Host for Hook {
             // `GuiFSCommand::GetNumMembers` 0x0051BE40: the attribute's child count (for a path the tree lacks the exe sets no answer and the movie keeps its preset; here 0).
             "GetNumMembers" => Some(ExternalValue::Number(self.tree.lock().unwrap().count(args.trim()) as f64).into()),
             // `GuiFSCommand::SetValue` 0x0051BD40 and `SetValueUnicode` 0x0051F6E0: the path up to the first space, the rest the
-            // value (with no space both the whole argument; core's `gui_fs_command_set_value`), set on the attribute
-            // (nothing for a path the tree lacks; [`gui_fs_command_set_value`]).
+            // value (with no space both the whole argument), set on the attribute (nothing for a path the tree lacks);
+            // SetValueUnicode's value is decoded to 16-bit units ([`gui_fs_command_set_value_unicode`]).
             "SetValue" | "SetValueUnicode" => {
                 debug!("gui {}: {name} {args}", self.movie);
-                let message = gui_fs_command_set_value(&mut self.tree.lock().unwrap(), args);
+                let set = if name == "SetValueUnicode" {
+                    gui_fs_command_set_value_unicode
+                } else {
+                    gui_fs_command_set_value
+                };
+                let message = set(&mut self.tree.lock().unwrap(), args);
                 if let Some(message) = message {
                     self.messages.lock().unwrap().push(message);
                 }
@@ -6202,23 +6221,43 @@ mod tests {
     }
 
     /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0 sets the attribute the path names (slot +0x28, 0x0051F872) from the value
-    /// decoded from UTF-8 whole (GetLength 0x0090EDA0, DecodeString 0x0090ED00, length -1): its non-ASCII characters
-    /// reach the attribute intact.
+    /// decoded to 16-bit units (`DecodeString` 0x0090ED00 at 0x0051F811): the basic plane's characters reach the attribute
+    /// as they are, one beyond it as U+FFFD (0x0090ED27); with no space the attribute takes the whole argument.
     #[test]
-    fn set_value_unicode_0x0051f6e0_sets_the_decoded_value() {
+    fn set_value_unicode_0x0051f6e0_sets_the_attribute_from_the_decoded_value() {
         let mut t = Tree::default();
-        assert_eq!(gui_fs_command_set_value(&mut t, "GUI.Name Ça ß \u{1F600}"), None);
-        assert_eq!(t.get("GUI.Name").as_deref(), Some("Ça ß \u{1F600}"));
-        assert_eq!(gui_fs_command_set_value(&mut t, "GUI.X"), None);
+        assert_eq!(gui_fs_command_set_value_unicode(&mut t, "GUI.Name Ça ß Two"), None);
+        assert_eq!(t.get("GUI.Name").as_deref(), Some("Ça ß Two"));
+        assert_eq!(gui_fs_command_set_value_unicode(&mut t, "GUI.Y a\u{1F600}b"), None);
+        assert_eq!(t.get("GUI.Y").as_deref(), Some("a\u{FFFD}b"));
+        assert_eq!(gui_fs_command_set_value_unicode(&mut t, "GUI.X"), None);
         assert_eq!(t.get("GUI.X").as_deref(), Some("GUI.X"));
     }
 
-    /// 0x0051F6E0: a path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051F857 to 0x0051F861) takes nothing.
+    /// 0x0051F6E0 sets what `SetValue` 0x0051BD40 sets where the value holds nothing to replace: the same slot +0x28
+    /// (0x0051F872, 0x0051BDED) of the same attribute.
+    #[test]
+    fn set_value_unicode_0x0051f6e0_sets_as_set_value_does() {
+        let (mut a, mut b) = (Tree::default(), Tree::default());
+        for args in ["GUI.X Two Words", "GUIJournal.LastSelectedQuest q1"] {
+            assert_eq!(
+                gui_fs_command_set_value_unicode(&mut a, args),
+                gui_fs_command_set_value(&mut b, args)
+            );
+        }
+        assert_eq!(a.get("GUI.X").as_deref(), Some("Two Words"));
+        assert_eq!(a.get("GUIJournal.LastSelectedQuest").as_deref(), Some("q1"));
+        for path in ["GUI.X", "GUIJournal.LastSelectedQuest"] {
+            assert_eq!(a.get(path), b.get(path));
+        }
+    }
+
+    /// 0x0051F6E0: a path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051F857 and 0x0051F85B) takes nothing.
     #[test]
     fn set_value_unicode_0x0051f6e0_a_missing_attribute_takes_nothing() {
         let mut t = Tree::default();
         let before = t.journal_scene.clone();
-        assert_eq!(gui_fs_command_set_value(&mut t, "GUIJournal.NoSuch Ça"), None);
+        assert_eq!(gui_fs_command_set_value_unicode(&mut t, "GUIJournal.NoSuch Ça"), None);
         assert_eq!(t.journal_scene, before);
         assert_eq!(t.get("GUIJournal.NoSuch"), None);
         assert!(t.written.is_empty());
@@ -6229,9 +6268,10 @@ mod tests {
     fn set_value_unicode_0x0051f6e0_answers_nothing_and_touches_nothing_else() {
         let mut t = Tree::default();
         t.written.insert("GUI.Y".into(), "2".into());
-        assert_eq!(gui_fs_command_set_value(&mut t, "GUI.X é"), None);
+        assert_eq!(gui_fs_command_set_value_unicode(&mut t, "GUI.X é"), None);
         assert_eq!(t.written.len(), 2);
         assert_eq!(t.get("GUI.Y").as_deref(), Some("2"));
+        assert!(!t.quit);
     }
 
     /// SetValue answers nothing and touches only the attribute named: no other attribute changes.

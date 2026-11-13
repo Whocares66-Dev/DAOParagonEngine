@@ -214,7 +214,8 @@ pub use interface::gui::{
     gui_external_replace_designer_tags, gui_fs_command_advance_frame, gui_fs_command_cell_ask,
     gui_fs_command_get_item_stat, gui_fs_command_get_num_2da_rows, gui_fs_command_get_tlk_string,
     gui_fs_command_has_ability, gui_fs_command_is_modal_ability_active, gui_fs_command_set_time_scale,
-    gui_fs_command_set_value, gui_fs_command_stop_movie, gui_movie_set_time_scale, gui_opened, movie_record_step_dt,
+    gui_fs_command_set_value, gui_fs_command_set_value_unicode, gui_fs_command_stop_movie, gui_movie_set_time_scale,
+    gui_opened, movie_record_step_dt,
 };
 pub use interface::levelup::{
     ATTRIBUTE_POINTS, ATTRIBUTES, CHARGEN_ASSIGN_ABILITIES, CHARGEN_ASSIGN_ATTRIBUTES, CHARGEN_END, Points,

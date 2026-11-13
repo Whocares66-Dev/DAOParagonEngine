@@ -77,6 +77,50 @@ pub fn gui_fs_command_set_value(args: &str) -> (&str, &str) {
     args.split_once(SET_VALUE_SEPARATOR).unwrap_or((args, args))
 }
 
+/// The byte `SetValueUnicode`'s UTF-8 argument is cut at (`MOV byte ptr [ESP + 0x1c], 0x20` at 0x0051F769,
+/// `std::string::find` from 0 at 0x0051F76E).
+const SET_VALUE_UNICODE_SEPARATOR: char = '\u{20}';
+
+/// The byte `SetValueUnicode`'s argument ends at: its length is counted up to it (`CMP DL, BL` with BL 0, 0x0051F745).
+const SET_VALUE_UNICODE_END: char = '\u{0}';
+
+/// The first code point `GUTF8Util::DecodeString` 0x0090ED00 does not store in its 16-bit unit: only those below 0xFFFF
+/// pass (`CMP EAX, 0xffff` at 0x0090ED20), and its decoder 0x0090E7B0 has already replaced this one (`CMP EDI, 0xfffe`
+/// at 0x0090E877).
+const DECODE_STRING_FIRST_UNSTORED: char = '\u{FFFE}';
+
+/// What `GUTF8Util::DecodeString` stores for a code point it does not keep (`MOV EAX, 0xfffd` at 0x0090ED27).
+const DECODE_STRING_REPLACEMENT: char = '\u{FFFD}';
+
+/// `GuiFSCommand::SetValueUnicode` 0x0051F6E0, a movie's "<attribute path> <value>" as UTF-8: the path whose attribute
+/// is set and the text it is set from. The argument is read to its first NUL (the length counted at 0x0051F740, copied
+/// at 0x0051F751) and, untrimmed, cut at its first space (0x0051F76E): the path is the text before it (`substr(0, pos)`,
+/// 0x0051F780) and the value all after it (`substr(pos + 1)`, 0x0051F79C); with no space the find answers npos and
+/// npos + 1 wraps to 0 (0x0051F787), so both are the whole argument. The value is decoded to 16-bit units
+/// (`GUTF8Util::GetLength` 0x0090EDA0 at 0x0051F7BF, `DecodeString` 0x0090ED00 at 0x0051F811), where every code point
+/// from U+FFFE on, the basic plane's last two and all beyond it, becomes one U+FFFD. The attribute (`TokenManager::Get`
+/// 0x0051F838 then `Find` 0x0051F83F) is set through its own slot +0x28 (0x0051F872) only where it is neither null nor
+/// the null attribute (0x0051F857, 0x0051F85B): a path the tree lacks takes nothing. Nothing is answered.
+///
+/// Left: the decoder's replacement of malformed UTF-8 and of surrogates (0x0090E7B0), which a `&str` cannot hold; and
+/// the path's widening byte by byte, not decoded (`std::wstring(const char*)` 0x004C4140 at 0x0051F829), which differs
+/// only for a non-ASCII path, and the tree's attribute paths are ASCII.
+pub fn gui_fs_command_set_value_unicode(args: &str) -> (&str, std::borrow::Cow<'_, str>) {
+    let args = args.split(SET_VALUE_UNICODE_END).next().unwrap_or_default();
+    let (path, value) = args.split_once(SET_VALUE_UNICODE_SEPARATOR).unwrap_or((args, args));
+    let unstored = |c: char| c >= DECODE_STRING_FIRST_UNSTORED;
+    let value = if value.contains(unstored) {
+        value
+            .chars()
+            .map(|c| if unstored(c) { DECODE_STRING_REPLACEMENT } else { c })
+            .collect::<String>()
+            .into()
+    } else {
+        value.into()
+    };
+    (path, value)
+}
+
 /// A movie's time scale as it is made (`GuiMovie::GuiMovie` 0x0051A040: `FLD1` at 0x0051A096 stored to +0x30 at 0x0051A09C):
 /// its playback at real speed.
 pub const GUI_MOVIE_TIME_SCALE: f32 = 1.0;
@@ -803,40 +847,93 @@ mod tests {
         assert_eq!(gui_fs_command_set_value("GUI.X\t1"), ("GUI.X\t1", "GUI.X\t1"));
     }
 
-    /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0 cuts its argument as SetValue does: at the first space (`find(" ", 0, 1)`,
-    /// 0x0051F76E), the path before it (`substr(0, pos)`, 0x0051F780), the value all after (`substr(pos + 1)`, 0x0051F79C),
-    /// later spaces and all; a second space starts the value; nothing is trimmed.
+    /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0 cuts its UTF-8 argument at the first space (`find(" ", 0, 1)`,
+    /// 0x0051F76E): the path before it (`substr(0, pos)`, 0x0051F780), the value all after (`substr(pos + 1)`, 0x0051F79C),
+    /// later spaces and all. Nothing is trimmed: a leading space gives an empty path, a second space starts the value, a
+    /// trailing one leaves it empty; a tab is not the cut.
     #[test]
     fn set_value_unicode_0x0051f6e0_cuts_at_the_first_space() {
+        assert_eq!(gui_fs_command_set_value_unicode("GUI.X 1"), ("GUI.X", "1".into()));
         assert_eq!(
-            gui_fs_command_set_value("GUI.Name Two Words "),
-            ("GUI.Name", "Two Words ")
+            gui_fs_command_set_value_unicode("GUI.Name Two Words "),
+            ("GUI.Name", "Two Words ".into())
         );
-        assert_eq!(gui_fs_command_set_value("GUI.X  1"), ("GUI.X", " 1"));
-        assert_eq!(gui_fs_command_set_value(" GUI.X 1"), ("", "GUI.X 1"));
-        assert_eq!(gui_fs_command_set_value("GUI.X "), ("GUI.X", ""));
+        assert_eq!(gui_fs_command_set_value_unicode("GUI.X  1"), ("GUI.X", " 1".into()));
+        assert_eq!(gui_fs_command_set_value_unicode(" GUI.X 1"), ("", "GUI.X 1".into()));
+        assert_eq!(gui_fs_command_set_value_unicode("GUI.X "), ("GUI.X", "".into()));
+        assert_eq!(gui_fs_command_set_value_unicode(" "), ("", "".into()));
+        let cut = format!("GUI.Y{SET_VALUE_UNICODE_SEPARATOR}2");
+        assert_eq!(gui_fs_command_set_value_unicode(&cut), ("GUI.Y", "2".into()));
+        assert_eq!(
+            gui_fs_command_set_value_unicode("GUI.X\t1"),
+            ("GUI.X\t1", "GUI.X\t1".into())
+        );
     }
 
-    /// 0x0051F6E0 with no space: find answers npos, the path is `substr(0, npos)` and npos + 1 wraps to 0, so both are the
-    /// whole argument; a tab is not the cut.
+    /// 0x0051F6E0 with no space: find answers npos, the path is `substr(0, npos)` and npos + 1 wraps to 0 (0x0051F787), so
+    /// both are the whole argument; an empty argument gives both empty.
     #[test]
     fn set_value_unicode_0x0051f6e0_with_no_space_both_are_the_whole_argument() {
-        assert_eq!(gui_fs_command_set_value("GUI.X"), ("GUI.X", "GUI.X"));
-        assert_eq!(gui_fs_command_set_value("GUI.X\t1"), ("GUI.X\t1", "GUI.X\t1"));
-        assert_eq!(gui_fs_command_set_value(""), ("", ""));
+        assert_eq!(gui_fs_command_set_value_unicode("GUI.X"), ("GUI.X", "GUI.X".into()));
+        assert_eq!(gui_fs_command_set_value_unicode(""), ("", "".into()));
     }
 
-    /// 0x0051F6E0 cuts the UTF-8 bytes before the value is decoded (0x0090ED00 at 0x0051F811): a non-ASCII character
-    /// is never split, and the value keeps it whole; a no-break space is not the cut.
+    /// 0x0051F6E0 reads its argument only up to the first NUL (the length loop at 0x0051F740, copied at 0x0051F751): a
+    /// space after it is no cut, and nothing after it reaches the path or the value.
     #[test]
-    fn set_value_unicode_0x0051f6e0_keeps_non_ascii_characters_whole() {
+    fn set_value_unicode_0x0051f6e0_reads_up_to_the_first_nul() {
+        let args = format!("GUI.X 1{SET_VALUE_UNICODE_END}2");
+        assert_eq!(gui_fs_command_set_value_unicode(&args), ("GUI.X", "1".into()));
+        let args = format!("GUI.X{SET_VALUE_UNICODE_END} 2");
+        assert_eq!(gui_fs_command_set_value_unicode(&args), ("GUI.X", "GUI.X".into()));
+        let args = format!("{SET_VALUE_UNICODE_END}GUI.X 2");
+        assert_eq!(gui_fs_command_set_value_unicode(&args), ("", "".into()));
+    }
+
+    /// 0x0051F6E0 cuts the UTF-8 bytes before the value is decoded (`DecodeString` 0x0090ED00 at 0x0051F811): a multi-byte
+    /// character is never split, a no-break space is not the cut, and every code point under U+FFFE is kept as it is.
+    #[test]
+    fn set_value_unicode_0x0051f6e0_keeps_code_points_under_u_fffe() {
         assert_eq!(
-            gui_fs_command_set_value("GUI.Name Ça ß \u{1F600}"),
-            ("GUI.Name", "Ça ß \u{1F600}")
+            gui_fs_command_set_value_unicode("GUI.Name Ça ß 日本 \u{FFFD}"),
+            ("GUI.Name", "Ça ß 日本 \u{FFFD}".into())
         );
         assert_eq!(
-            gui_fs_command_set_value("GUI.A\u{A0}b"),
-            ("GUI.A\u{A0}b", "GUI.A\u{A0}b")
+            gui_fs_command_set_value_unicode("GUI.X \u{FFFC}"),
+            ("GUI.X", "\u{FFFC}".into())
+        );
+        assert_eq!(
+            gui_fs_command_set_value_unicode("GUI.A\u{A0}b"),
+            ("GUI.A\u{A0}b", "GUI.A\u{A0}b".into())
+        );
+    }
+
+    /// In 0x0051F6E0's value U+FFFE and U+FFFF (the decoder's 0x0090E877 and 0x0090E87F) and every code point beyond the
+    /// basic plane (`CMP EAX, 0xffff` at 0x0090ED20) are each stored as one U+FFFD (0x0090ED27).
+    #[test]
+    fn set_value_unicode_0x0051f6e0_replaces_code_points_from_u_fffe() {
+        let r = DECODE_STRING_REPLACEMENT;
+        assert_eq!(
+            gui_fs_command_set_value_unicode("GUI.X a\u{FFFE}b\u{FFFF}c\u{10000}\u{1F600}\u{10FFFF}"),
+            ("GUI.X", format!("a{r}b{r}c{r}{r}{r}").into())
+        );
+        assert_eq!(
+            gui_fs_command_set_value_unicode(&format!("GUI.X {DECODE_STRING_FIRST_UNSTORED}")),
+            ("GUI.X", r.to_string().into())
+        );
+    }
+
+    /// 0x0051F6E0 decodes only the value: the path is made the token as it is (0x0051F829). With no space the value is
+    /// the whole argument decoded, the path the argument untouched.
+    #[test]
+    fn set_value_unicode_0x0051f6e0_leaves_the_path_undecoded() {
+        assert_eq!(
+            gui_fs_command_set_value_unicode("GUI.\u{1F600} x"),
+            ("GUI.\u{1F600}", "x".into())
+        );
+        assert_eq!(
+            gui_fs_command_set_value_unicode("GUI.\u{1F600}"),
+            ("GUI.\u{1F600}", format!("GUI.{DECODE_STRING_REPLACEMENT}").into())
         );
     }
 
