@@ -819,6 +819,84 @@ fn events_locations_resources_and_scripts() {
     assert_eq!(w.get(c).unwrap().script, "a");
 }
 
+/// What GetEventResource answers for an event holding `name` alone: the name where
+/// `ECResMan::IsValidResourceName` 0x004C55F0 (non-strict, the PUSH 0 at 0x00659137) takes it, else empty.
+fn event_resource(name: &str) -> String {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let mut e = EventData::new(1001);
+    e.creator = c;
+    e.resources = vec![name.to_owned()];
+    let ev = Functions::new(&mut w).event_value(e);
+    match call(&mut w, c, GET_EVENT_RESOURCE, &[ev, I(0)]).remove(0) {
+        Value::Resource(r) => r.to_string(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// An empty name is not a resource's (0x004C55FE).
+#[test]
+fn is_valid_resource_name_refuses_an_empty_name() {
+    assert_eq!(event_resource(""), "");
+}
+
+/// Up to 32 characters are a resource's name; 33 are not (0x004C5604).
+#[test]
+fn is_valid_resource_name_takes_up_to_32_characters() {
+    let at_most = format!("{}.nss", "a".repeat(28));
+    assert_eq!(at_most.len(), 32);
+    assert_eq!(event_resource(&at_most), at_most);
+    let over = format!("{}.nss", "a".repeat(29));
+    assert_eq!(event_resource(&over), "");
+}
+
+/// Letters, digits and `_ - ( )`, space and `.` are allowed (0x004C5649-0x004C5689).
+#[test]
+fn is_valid_resource_name_takes_letters_digits_and_its_punctuation() {
+    for name in ["Az09_-() x.nss", "abcxyz.ABC", "ZZ.019", "(a) b-c_d.e"] {
+        assert_eq!(event_resource(name), name);
+    }
+}
+
+/// Any other character makes the name not a resource's (0x004C5689).
+#[test]
+fn is_valid_resource_name_refuses_any_other_character() {
+    for name in ["a/b.nss", "a!.nss", "é.nss", "a\\b.nss", "a+b.nss", "a\t.nss"] {
+        assert_eq!(event_resource(name), "", "{name}");
+    }
+}
+
+/// A name with no `.` is not a resource's (0x004C5692).
+#[test]
+fn is_valid_resource_name_refuses_a_name_with_no_dot() {
+    assert_eq!(event_resource("rules_core"), "");
+}
+
+/// A `.` that is the first character alone is no extension's (0x004C5692).
+#[test]
+fn is_valid_resource_name_refuses_a_dot_at_index_0() {
+    assert_eq!(event_resource(".nss"), "");
+    assert_eq!(event_resource("a.nss"), "a.nss");
+}
+
+/// At most 3 characters follow the last `.` (0x004C5697-0x004C569C).
+#[test]
+fn is_valid_resource_name_takes_an_extension_of_up_to_3() {
+    assert_eq!(event_resource("a."), "a.");
+    assert_eq!(event_resource("a.n"), "a.n");
+    assert_eq!(event_resource("a.nss"), "a.nss");
+    assert_eq!(event_resource("a.nsst"), "");
+}
+
+/// Non-strict, more than one `.` is allowed and the last alone counts (0x004C563C-0x004C5645).
+#[test]
+fn is_valid_resource_name_counts_the_last_dot_alone() {
+    assert_eq!(event_resource("a.b.nss"), "a.b.nss");
+    assert_eq!(event_resource(".a.nss"), ".a.nss");
+    assert_eq!(event_resource("a.nss.dlgx"), "");
+    assert_eq!(event_resource("a.dlgx.nss"), "a.dlgx.nss");
+}
+
 /// commands.gda's AddBehavior and AddBehaviorSelf as the game has them (table 94, the rows
 /// used here: Wait 1/1, Play Animation 1/1, Jump To Point 2/2, Use Ability 2/1), and the
 /// animation tables' rows a PlayAnimation reads: Lily's 650 "Crouch Pray Enter" (one-shot,
