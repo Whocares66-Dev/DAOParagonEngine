@@ -286,6 +286,50 @@ mod tests {
         assert_eq!(f.get_flags(), SHOWN);
     }
 
+    /// An element as wide as the exe's (`ECDynArray<ExportValue>::GetSize` 0x00546850 steps by 0x30 bytes): the object's
+    /// lists are `Vec`s here, and their `len` is that function.
+    type Element = [u8; 0x30];
+
+    /// A list never given storage has size 0 (the null begin at 0x00546853), so the not-empty test `UpdatePhase` makes
+    /// of it (0x00546BD4, 0x00546C1E) fails.
+    #[test]
+    fn get_size_of_a_list_without_storage_is_zero() {
+        let list: Vec<Element> = Vec::new();
+        assert_eq!(list.capacity(), 0);
+        assert_eq!(list.len(), 0);
+        assert!(list.is_empty());
+    }
+
+    /// A list with storage has as its size the count of its elements, not their bytes (0x00546858 to 0x0054686C); with
+    /// storage kept and every element gone (begin == end) it is 0 again.
+    #[test]
+    fn get_size_counts_the_elements_between_begin_and_end() {
+        let mut list: Vec<Element> = Vec::with_capacity(8);
+        assert_eq!(list.len(), 0);
+        for n in 1..=5 {
+            list.push([n as u8; 0x30]);
+            assert_eq!(list.len(), n);
+        }
+        assert!(!list.is_empty());
+        list.pop();
+        assert_eq!(list.len(), 4);
+        list.clear();
+        assert!(list.capacity() >= 8);
+        assert_eq!(list.len(), 0);
+        assert!(list.is_empty());
+    }
+
+    /// Asking the size writes nothing (0x00546850 only reads +4 and +8): the elements are as they were and a second
+    /// asking gives the same number.
+    #[test]
+    fn get_size_changes_nothing() {
+        let list: Vec<Element> = vec![[1; 0x30], [2; 0x30], [3; 0x30]];
+        let before = list.clone();
+        assert_eq!(list.len(), 3);
+        assert_eq!(list.len(), 3);
+        assert_eq!(list, before);
+    }
+
     /// A node is synced with Umbra only when the verdict changes its flag word (0x005489A0).
     #[test]
     fn a_node_changes_only_by_the_hidden_bit() {
