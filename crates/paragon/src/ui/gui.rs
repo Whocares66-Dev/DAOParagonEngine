@@ -1526,9 +1526,11 @@ fn refresh_tree(
             name: creature_name(o, &install.0, &talks, creature_names),
             tag: o.tag.clone(),
             portrait: portraits.0.get(&id).cloned(),
-            portrait_tint: *tints
-                .entry(o.tag.clone())
-                .or_insert_with_key(|tag| crate::ui::portrait::tint_of(&install.0, tag)),
+            portrait_tint: crate::ui::portrait::member_tint(o.creature.portrait_background, || {
+                *tints
+                    .entry(o.tag.clone())
+                    .or_insert_with_key(|tag| crate::ui::portrait::tint_of(&install.0, tag))
+            }),
             attributes,
             // `Stats.ClassHasMana`: the stats' attribute +0x6C, which CCCreatureStats::SetClassHasMana (0x0071A070)
             // sets to cla_ (table 3) BUsesMana != 0 at the class's row whenever the class is set: the script crate's
@@ -2104,7 +2106,11 @@ pub(crate) fn gui_fs_command_set_value(tree: &mut Tree, args: &str) -> Option<St
         // The scene's own attributes; a name it has not is the engine's missing path, which takes nothing.
         tree.journal_scene.set(name, value);
     } else if !crate::ui::approval::set(&mut tree.alerts, path, value) {
+        // The Background slider's setter also writes the party hero (0x007FF450), on the main thread (`message`).
+        let message = crate::ui::portrait::background_set(tree, path, value)
+            .map(|v| format!("{} {v}", crate::ui::portrait::BACKGROUND_SET));
         tree.written.insert(path.to_owned(), value.to_owned());
+        return message;
     }
     None
 }
@@ -4695,6 +4701,13 @@ fn screen_message(
         }
         "Player.LegendVisible" => {
             world.0.legend_visible = matches!(args.trim(), "true" | "1");
+        }
+        // The appearance page's Background slider set (`GUIPaperdoll::SetPortraitBackground` 0x007FF450): the party hero's
+        // record takes the value the paper creature's took.
+        crate::ui::portrait::BACKGROUND_SET => {
+            if let Ok(value) = args.trim().parse() {
+                paragon_core::chargen::set_portrait_background(&mut world.0, value);
+            }
         }
         // `SelectAdjacentCharacter` (0x0060EE60; next 0x0060F3B0, previous 0x0060F3C0): the screens' creature steps through the
         // active party from the one selected, wrapping, and the controlled creature stays who it is (`SetSelectedChar`

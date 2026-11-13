@@ -383,13 +383,49 @@ fn row_of(
 /// The paper creature's portrait settings the appearance page's portrait sliders have moved (0x32 to 0x39): the values the
 /// movie wrote, as `GUIPaperdoll::SetPortrait*` store them in the creature's +0x598 record (LookUpDown 0x007FF310, TurnLeftRight
 /// 0x007FF350, CameraDistance 0x007FF390, MoveLeftRight 0x007FF3D0, MoveUpDown 0x007FF410, Background 0x007FF450, Expression
-/// 0x007FF4E0), each ending in `CCCreature::RenderPortrait`. Not done: the Background setter also writes the party hero's own
-/// record (0x007FF450), so the hero's portrait takes the backdrop chosen.
+/// 0x007FF4E0), each ending in `CCCreature::RenderPortrait`. The Background setter also writes the party hero's own
+/// record (0x007FF450): [`background_set`].
 pub(crate) fn paper_moves(tree: &Tree) -> Vec<(u8, f32)> {
     crate::ui::appearance::moved(&tree.appearance.sliders, &tree.written)
         .into_iter()
         .filter(|(id, _)| (0x32..=0x39).contains(id))
         .collect()
+}
+
+/// The Background slider's id, as `CharGenStartAppearanceScene` adds it to the screen (`PUSH 0x38`, 0x0073A438).
+const BACKGROUND_SLIDER: u8 = 0x38;
+
+/// The message a set of the Background slider sends the main thread, with the value: there
+/// `GUIPaperdoll::SetPortraitBackground` (0x007FF450) puts it in the party hero's record
+/// (`paragon_core::chargen::set_portrait_background`), the paper creature's being the slider's own value ([`apply_moves`]).
+pub(crate) const BACKGROUND_SET: &str = "GUICharGen.PortraitBackground";
+
+/// The value the movie sets at `path` where that is the Background slider's (`GUICharGen.AppearanceSliders.<n>.Value` of
+/// the slider 0x38): what its setter, `GUIPaperdoll::SetPortraitBackground` (0x007FF450), is called with, at each set and
+/// not only a changed one.
+pub(crate) fn background_set(tree: &Tree, path: &str, value: &str) -> Option<f32> {
+    let at: usize = path
+        .strip_prefix("GUICharGen.AppearanceSliders.")?
+        .strip_suffix(".Value")?
+        .parse()
+        .ok()?;
+    (tree.appearance.sliders.get(at)?.id == BACKGROUND_SLIDER)
+        .then(|| value.parse().ok())
+        .flatten()
+}
+
+/// Of the paper moves, those whose setters end in `CCCreature::RenderPortrait` (0x0069ED50), so the paper creature's
+/// portrait is made again when they change: every portrait slider's but the Background's, whose setter
+/// (`SetPortraitBackground` 0x007FF450) calls no render.
+pub(crate) fn rendering_moves(mut moves: Vec<(u8, f32)>) -> Vec<(u8, f32)> {
+    moves.retain(|(id, _)| *id != BACKGROUND_SLIDER);
+    moves
+}
+
+/// The backdrop a party member's portrait shows (`PortraitProperties.PortraitTint`, its record's +0x6C): what
+/// `SetPortraitBackground` (0x007FF450) wrote the hero's record, else its row's ([`tint_of`], `ReadPortraitRow` 0x007F3740).
+pub(crate) fn member_tint(background: Option<f32>, row: impl FnOnce() -> i32) -> i32 {
+    background.map_or_else(row, |b| b.round() as i32)
 }
 
 /// The record's fields the sliders write, as the setters and getters have them (0x007FE900 to 0x007FE9C0): the pitch (Look Up /
@@ -508,8 +544,8 @@ fn ask(
         studio.asked.remove(&PAPERDOLL);
     }
     // A portrait slider moved: the paper creature's portrait is rendered again (each SetPortrait* ends in
-    // CCCreature::RenderPortrait).
-    let moves = paper_moves(&tree.0.lock().unwrap());
+    // CCCreature::RenderPortrait; the Background's does not, 0x007FF450).
+    let moves = rendering_moves(paper_moves(&tree.0.lock().unwrap()));
     if *last_moves != moves {
         *last_moves = moves;
         studio.asked.remove(&PAPERDOLL);
@@ -1822,6 +1858,119 @@ mod tests {
         let mut pose = Pose::DEFAULT;
         apply_moves(&mut pose, &second);
         assert_eq!(pose.expression, 0.1);
+    }
+
+    /// A slider of the appearance page with the id given, standing at `value`.
+    fn slider(id: u8, value: f32) -> crate::ui::appearance::Slider {
+        crate::ui::appearance::Slider {
+            id,
+            name: String::new(),
+            group: 8,
+            value,
+            stored: value,
+            min: 1.0,
+            max: 20.0,
+            integral: true,
+        }
+    }
+
+    /// SetPortraitBackground (0x007FF450) stores the value it is given as the paper creature's backdrop (record +0x6C; FLD
+    /// at 0x007FF465, the attribute's Set at 0x007FF477), which the Background slider's getter (0x007FE9A0) reads back.
+    #[test]
+    fn the_background_setter_stores_the_value_as_given() {
+        for v in [1.0, 2.0, 7.0, 20.0] {
+            let mut pose = Pose::DEFAULT;
+            apply_moves(&mut pose, &[(BACKGROUND_SLIDER, v)]);
+            assert_eq!(pose.tint as f32, v);
+            assert_eq!(slider_value(&pose, BACKGROUND_SLIDER), Some(v));
+        }
+    }
+
+    /// SetPortraitBackground (0x007FF450) writes the backdrop and nothing else of the paper creature's record (its one
+    /// store on it, 0x007FF477).
+    #[test]
+    fn the_background_setter_writes_only_the_backdrop() {
+        let before = Pose::DEFAULT;
+        let mut pose = Pose::DEFAULT;
+        apply_moves(&mut pose, &[(BACKGROUND_SLIDER, 9.0)]);
+        assert_eq!(pose.tint, 9);
+        assert_eq!(
+            (
+                pose.pitch,
+                pose.rotation,
+                pose.distance,
+                pose.x,
+                pose.z,
+                pose.expression,
+                pose.light
+            ),
+            (
+                before.pitch,
+                before.rotation,
+                before.distance,
+                before.x,
+                before.z,
+                before.expression,
+                before.light
+            )
+        );
+    }
+
+    /// SetPortraitBackground (0x007FF450) calls no CCCreature::RenderPortrait (0x0069ED50), unlike the six other portrait
+    /// setters: the Background slider moved alone asks for no new picture, and moved with another only that other does.
+    #[test]
+    fn moving_the_background_slider_alone_does_not_render_the_portrait_again() {
+        let mut tree = Tree::default();
+        tree.appearance.sliders = vec![slider(BACKGROUND_SLIDER, 1.0), slider(0x39, 0.0)];
+        tree.written
+            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "5".into());
+        assert_eq!(
+            paper_moves(&tree),
+            vec![(BACKGROUND_SLIDER, 5.0)],
+            "the backdrop is still a paper move"
+        );
+        assert!(rendering_moves(paper_moves(&tree)).is_empty());
+        let before = rendering_moves(paper_moves(&tree));
+        tree.written
+            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "6".into());
+        assert_eq!(
+            rendering_moves(paper_moves(&tree)),
+            before,
+            "another backdrop: still no render"
+        );
+        tree.written
+            .insert("GUICharGen.AppearanceSliders.1.Value".into(), "0.1".into());
+        assert_eq!(rendering_moves(paper_moves(&tree)), vec![(0x39, 0.1)]);
+    }
+
+    /// The Background slider's setter (0x007FF450) runs at each set of that slider's value, with the value set, and for no
+    /// other slider or path: the slider is the one added with id 0x38 (0x0073A438), wherever it stands in the list.
+    #[test]
+    fn a_set_of_the_background_slider_is_its_setters_call() {
+        let mut tree = Tree::default();
+        tree.appearance.sliders = vec![slider(0x39, 0.0), slider(BACKGROUND_SLIDER, 1.0)];
+        assert_eq!(
+            background_set(&tree, "GUICharGen.AppearanceSliders.1.Value", "4"),
+            Some(4.0)
+        );
+        assert_eq!(
+            background_set(&tree, "GUICharGen.AppearanceSliders.1.Value", "1"),
+            Some(1.0),
+            "a set of the value it stands at is a call too"
+        );
+        assert_eq!(background_set(&tree, "GUICharGen.AppearanceSliders.0.Value", "4"), None);
+        assert_eq!(background_set(&tree, "GUICharGen.AppearanceSliders.2.Value", "4"), None);
+        assert_eq!(background_set(&tree, "GUICharGen.AppearanceSliders.1.Min", "4"), None);
+        assert_eq!(background_set(&tree, "GUI.TooltipText", "4"), None);
+    }
+
+    /// The hero's portrait shows the backdrop SetPortraitBackground (0x007FF450) wrote its record (0x007FF4D5) in place of
+    /// its row's; a creature whose record the setter never wrote shows its row's (ReadPortraitRow 0x007F3740).
+    #[test]
+    fn a_written_backdrop_is_the_one_the_portrait_shows() {
+        assert_eq!(member_tint(Some(12.0), || 1), 12);
+        assert_eq!(member_tint(Some(1.0), || 17), 1);
+        assert_eq!(member_tint(None, || 17), 17);
     }
 
     /// A table of rows (appearance, override), each row its own index.

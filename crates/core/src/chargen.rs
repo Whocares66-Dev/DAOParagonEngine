@@ -666,6 +666,29 @@ impl PortraitRecord {
     }
 }
 
+/// `GUI::GUIPaperdoll::SetPortraitBackground` (0x007FF450), the Background slider's setter, past its first store: the
+/// value it has put in the paper creature's record (+0x6C, 0x007FF477; the host's, with the other portrait sliders') is
+/// put in the party hero's own record too, as it is given (the same argument, `FLD [ESP+8]` after the `PUSH ESI`,
+/// 0x007FF4C3 to 0x007FF4D5), so the hero's portrait shows the backdrop chosen. Unlike the six other portrait setters it
+/// renders no portrait again (no `CCCreature::RenderPortrait` 0x0069ED50).
+///
+/// The hero is the party's (`CClientExoApp::GetParty` 0x005D57C0, `CCParty::GetHero` 0x0062F390) as a creature
+/// (`GetCreatureById` 0x005D58C0): with no party (0x007FF486) or no such creature (0x007FF4A8) nothing more is written.
+/// The party is the player's from the start, so the hero creature is the one gate here. True where the hero took it.
+///
+/// Left: the test of the hero's record (0x007FF4BA). `CCCreature::InitMembers` (0x006B4070) makes every creature its
+/// record (`PortraitProperties::PortraitProperties` 0x006A9F10), so the game cannot reach a hero with none.
+pub fn set_portrait_background(world: &mut crate::World, value: f32) -> bool {
+    let hero = world.hero();
+    match world.get_mut(hero).filter(|h| h.kind == crate::ObjectType::Creature) {
+        Some(h) => {
+            h.creature.portrait_background = Some(value);
+            true
+        }
+        None => false,
+    }
+}
+
 /// A character file's contents as the paperdoll keeps them (`CharData`, 0x007B7A60, 0x158 bytes): the same record is what
 /// `ReadCharFile` fills and `WriteCharFile` makes. The head's recipe (the file's `Head_Morph` struct) is the writer's own
 /// input and is not part of this.
@@ -2035,6 +2058,69 @@ mod tests {
         assert!(mine.save_portrait_settings_to_player_char(Some(&mut theirs)));
         assert_eq!(theirs, mine);
         assert!(!mine.save_portrait_settings_to_player_char(None));
+    }
+
+    /// SetPortraitBackground (0x007FF450): the value given goes, as it is, into the party hero's own record (+0x6C; the
+    /// argument read again at 0x007FF4C3, set at 0x007FF4D5), which held none of the setter's before.
+    #[test]
+    fn set_portrait_background_0x007ff4d5_writes_the_heros_record_as_given() {
+        for value in [1.0, 4.0, 20.0, 2.5] {
+            let mut world = crate::World::default();
+            let hero = world.create_hero();
+            assert_eq!(world.get(hero).unwrap().creature.portrait_background, None);
+            assert!(set_portrait_background(&mut world, value));
+            assert_eq!(world.get(hero).unwrap().creature.portrait_background, Some(value));
+        }
+    }
+
+    /// SetPortraitBackground (0x007FF450): with no party (0x007FF486) or no hero creature (0x007FF4A8) nothing but the paper
+    /// creature's record is written, and the call completes.
+    #[test]
+    fn set_portrait_background_0x007ff4a8_without_a_hero_writes_no_creature() {
+        let mut world = crate::World::default();
+        let other = world.add(
+            crate::ObjectType::Creature,
+            "other",
+            "other",
+            crate::vm::value::OBJECT_INVALID,
+            [0.0; 3],
+        );
+        assert!(world.get(world.hero()).is_none());
+        assert!(!set_portrait_background(&mut world, 6.0));
+        assert_eq!(world.get(other).unwrap().creature.portrait_background, None);
+    }
+
+    /// SetPortraitBackground (0x007FF450): the one creature written is the party's hero (`GetHero` 0x007FF495 to
+    /// `GetCreatureById` 0x007FF4A1); another creature keeps the backdrop it had.
+    #[test]
+    fn set_portrait_background_0x007ff495_writes_the_hero_alone() {
+        let mut world = crate::World::default();
+        let hero = world.create_hero();
+        let other = world.add(
+            crate::ObjectType::Creature,
+            "other",
+            "other",
+            crate::vm::value::OBJECT_INVALID,
+            [0.0; 3],
+        );
+        assert!(set_portrait_background(&mut world, 8.0));
+        assert_eq!(world.get(hero).unwrap().creature.portrait_background, Some(8.0));
+        assert_eq!(world.get(other).unwrap().creature.portrait_background, None);
+    }
+
+    /// SetPortraitBackground (0x007FF450) compares nothing before its Set (0x007FF4D5): each call writes, the same value
+    /// again or another, and the last one given is the one held.
+    #[test]
+    fn set_portrait_background_0x007ff4d5_writes_at_every_call() {
+        let mut world = crate::World::default();
+        let hero = world.create_hero();
+        assert!(set_portrait_background(&mut world, 3.0));
+        assert!(set_portrait_background(&mut world, 3.0));
+        assert_eq!(world.get(hero).unwrap().creature.portrait_background, Some(3.0));
+        assert!(set_portrait_background(&mut world, 11.0));
+        assert_eq!(world.get(hero).unwrap().creature.portrait_background, Some(11.0));
+        assert!(set_portrait_background(&mut world, 1.0));
+        assert_eq!(world.get(hero).unwrap().creature.portrait_background, Some(1.0));
     }
 
     /// The character file goes in the hero's folder, named by the hero (0x007371C0), or "Hero" where none is found; a name
