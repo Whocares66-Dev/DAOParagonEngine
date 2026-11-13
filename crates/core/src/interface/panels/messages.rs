@@ -263,6 +263,35 @@ mod tests {
         assert_eq!(set_cursor_name(&sent).as_deref(), Some("hand2"));
     }
 
+    /// `SetCursorMessage::CreateDefault` 0x005257C0, the factory the registry makes the class by name with, runs the default
+    /// constructor (0x005257FD): a SetCursorMessage made from its name alone carries the empty name, the interface's own cursor.
+    #[test]
+    fn a_default_made_set_cursor_message_carries_the_empty_name() {
+        let made = from_values(&[Value::String("SetCursorMessage".into())]).unwrap();
+        assert_eq!(set_cursor_name(&made).as_deref(), Some(""));
+        let made = from_values(&[Value::String("GUI.SetCursor".into())]).unwrap();
+        assert_eq!(set_cursor_name(&made).as_deref(), Some(""));
+    }
+
+    /// 0x005257C0's constructor stores SetCursorMessage's vtable: the default-made message is a SetCursorMessage, handled as one.
+    #[test]
+    fn a_default_made_set_cursor_message_is_a_set_cursor_message() {
+        let made = from_values(&[Value::String("GUI.SetCursorMessage".into())]).unwrap();
+        assert_eq!(find(name_of(&made)).unwrap().name, "SetCursorMessage");
+        assert!(set_cursor_name(&made).is_some());
+    }
+
+    /// 0x005257C0 allocates a fresh message each call (0x005257E3): two made by name are equal, and changing one leaves the other.
+    #[test]
+    fn each_default_made_set_cursor_message_is_its_own() {
+        let first = from_values(&[Value::String("GUI.SetCursorMessage".into())]).unwrap();
+        let mut second = from_values(&[Value::String("GUI.SetCursorMessage".into())]).unwrap();
+        assert_eq!(first, second);
+        second.push_str(" hand2");
+        assert_eq!(set_cursor_name(&second).as_deref(), Some("hand2"));
+        assert_eq!(set_cursor_name(&first).as_deref(), Some(""));
+    }
+
     /// `GFxValueDataStream::ReadBool` 0x005270F0 copies the payload's first byte: a number sent for a bool field is its bits' low byte.
     #[test]
     fn a_bool_field_takes_the_first_payload_byte_of_a_number() {
