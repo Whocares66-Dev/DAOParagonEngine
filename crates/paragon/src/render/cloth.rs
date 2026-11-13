@@ -23,7 +23,8 @@
 //!
 //! The level's wind a cloth samples (settled, #169): `ClothWind::SampleWorldWind` asks the scene's `SpeedTreeWorld` for a
 //! wind proxy (`CreateWindProxy` 0x00536570: `WindProxy` 0x0052E630 draws `rand() / 32767` once, and
-//! `GetWindByFraction` 0x0052D060 takes `wind[round(5 * (fraction - 1e-5))]` of the five `CSpeedTreeWind::WindInstance`s,
+//! `GetWindByFraction` 0x0052D060, core's `Wind::get_wind_by_fraction`, takes `wind[trunc(5 * (fraction - 1e-5))]` of the
+//! five `CSpeedTreeWind::WindInstance`s,
 //! re-picked by `UpdateWindProxies` 0x005324E0 when `SetWind` 0x005329C0 gives the world a new wind), and reads that
 //! instance's strength (the smoother's +0x48) and direction (+0x54, +0x64, +0x74). `LoadWnd` 0x00A57680 gives all five
 //! the file's `WndStrength` and `WndDirection` (`SetStrengthAndDirection` 0x00A56450, `all` true, which fills both the

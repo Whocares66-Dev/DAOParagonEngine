@@ -126,6 +126,10 @@ impl WindParameters {
 /// MOV EAX, 0x7 at 0x00A5720A).
 const MAX_WIND_MATRICES: usize = 7;
 
+/// The double at 0x00AF6EC8: what `GetWindByFraction` 0x0052D060 takes from the fraction before it scales it by the
+/// count (FSUB at 0x0052D081), so a fraction of exactly 1 picks the last instance.
+const FRACTION_BIAS: f64 = 1e-5;
+
 /// The float at 0x00AE7530: the max bend angle `CSpeedTreeWind::CSpeedTreeWind` stores (+0x4, 0x00A574BB).
 const CONSTRUCTED_MAX_BEND_ANGLE: f32 = 35.0;
 /// The float at 0x00B169EC: the response the constructor stores (+0x8, 0x00A574CA).
@@ -488,6 +492,34 @@ impl Wind {
         (0..count)
             .map(|_| Self::at_rest(WindParameters::constructed()))
             .collect()
+    }
+
+    /// `SpeedTreeWorld::GetWindByFraction` 0x0052D060: the instance of the world's wind (`winds`, the instances of the
+    /// `CSpeedTreeWind` `SetWind` 0x005329C0 stored at +0x4, none when it stored none) a wind proxy's fraction picks.
+    /// None when there is no wind (0x0052D06A) or it has no instances (its count, the vtable's +0x4, 0 at 0x0052D078).
+    /// Otherwise the index is the count (an unsigned dword: FILD, and 2^32 added when it reads negative, 0x0052D093)
+    /// times the fraction less [`FRACTION_BIAS`], cut toward zero (the control word's rounding bits set, `OR EAX, 0xC00`
+    /// at 0x0052D0A7) into a qword whose low dword is the index (0x0052D0B4). So a fraction of 0 to 1 picks every
+    /// instance alike, 1 itself the last. A product a qword cannot hold (or a NaN) is the integer indefinite, low dword
+    /// 0: the first instance. The instance is `GetWindInstance` 0x00A566C0's (the vtable's +0x8): none past the count
+    /// (0x00A566CA, the array's default, a null pointer), so a negative product picks none. The position the exe passes
+    /// is not read.
+    pub fn get_wind_by_fraction(winds: Option<&[Self]>, fraction: f32) -> Option<&Self> {
+        let winds = winds?;
+        let count = winds.len() as u32;
+        if count == 0 {
+            return None;
+        }
+        let product = (f64::from(fraction) - FRACTION_BIAS) * f64::from(count);
+        let truncated = product.trunc();
+        // FISTP's invalid operation: what is outside an i64, and a NaN, stores 0x8000_0000_0000_0000.
+        let least = i64::MIN as f64;
+        let qword = if truncated >= least && truncated < -least {
+            truncated as i64
+        } else {
+            i64::MIN
+        };
+        winds.get(qword as u32 as usize)
     }
 
     /// `WindInstance::WindInstance` 0x00A572E0 with its counts set: everything 0, the matrices [`DEFAULT_MATRIX`].
@@ -2372,5 +2404,87 @@ mod tests {
                 "element {n}: {got} against the DLL's {want}"
             );
         }
+    }
+
+    /// The index of the instance `GetWindByFraction` picks, none when it picks none.
+    fn picked(winds: &[Wind], fraction: f32) -> Option<usize> {
+        let wind = Wind::get_wind_by_fraction(Some(winds), fraction)?;
+        winds.iter().position(|w| std::ptr::eq(w, wind))
+    }
+
+    /// 0x0052D066: a world with no wind set (+0x4 null) picks no instance.
+    #[test]
+    fn get_wind_by_fraction_without_a_wind_picks_none() {
+        assert!(Wind::get_wind_by_fraction(None, 0.5).is_none());
+    }
+
+    /// 0x0052D078: a wind with no instances (its count 0) picks none.
+    #[test]
+    fn get_wind_by_fraction_of_a_wind_without_instances_picks_none() {
+        let winds = Wind::create(0);
+        assert!(Wind::get_wind_by_fraction(Some(&winds), 0.5).is_none());
+    }
+
+    /// 0x0052D0A7 and 0x0052D0B4: count * (fraction - 1e-5) cut toward zero, not rounded.
+    #[test]
+    fn get_wind_by_fraction_cuts_the_index_toward_zero() {
+        let winds = Wind::create(5);
+        assert_eq!(picked(&winds, 0.5), Some(2));
+        // 5 * 0.38999 = 1.94995: rounding would give 2.
+        assert_eq!(picked(&winds, 0.39), Some(1));
+        assert_eq!(picked(&winds, 0.99), Some(4));
+    }
+
+    /// The bias (0x00AF6EC8) takes 0 slightly below zero, which cuts to the first instance.
+    #[test]
+    fn get_wind_by_fraction_of_0_picks_the_first() {
+        let winds = Wind::create(5);
+        assert_eq!(picked(&winds, 0.0), Some(0));
+    }
+
+    /// The bias keeps a fraction of exactly 1 off the count: the last instance.
+    #[test]
+    fn get_wind_by_fraction_of_1_picks_the_last() {
+        let winds = Wind::create(5);
+        assert_eq!(picked(&winds, 1.0), Some(4));
+        let winds = Wind::create(3);
+        assert_eq!(picked(&winds, 1.0), Some(2));
+    }
+
+    /// An index of -1 or less is a huge unsigned low dword, past the count: `GetWindInstance` 0x00A566C0 answers its
+    /// null default.
+    #[test]
+    fn get_wind_by_fraction_below_0_picks_none() {
+        let winds = Wind::create(5);
+        assert_eq!(picked(&winds, -0.5), None);
+        assert_eq!(picked(&winds, -0.3), None);
+    }
+
+    /// 0x00A566CA: an index of the count or more picks none.
+    #[test]
+    fn get_wind_by_fraction_past_the_count_picks_none() {
+        let winds = Wind::create(5);
+        assert_eq!(picked(&winds, 1.5), None);
+        assert_eq!(picked(&winds, 1.2), None);
+    }
+
+    /// FISTP's integer indefinite (0x8000_0000_0000_0000) for a NaN or a product no qword holds: low dword 0, the
+    /// first instance.
+    #[test]
+    fn get_wind_by_fraction_beyond_a_qword_picks_the_first() {
+        let winds = Wind::create(5);
+        assert_eq!(picked(&winds, f32::NAN), Some(0));
+        assert_eq!(picked(&winds, f32::INFINITY), Some(0));
+        assert_eq!(picked(&winds, f32::NEG_INFINITY), Some(0));
+        assert_eq!(picked(&winds, 1e30), Some(0));
+    }
+
+    /// The pick is the instance itself (`GetWindInstance`'s pointer): what it answers is what that instance was set to.
+    #[test]
+    fn get_wind_by_fraction_picks_the_loaded_instance() {
+        let mut winds = Wind::create(5);
+        winds[3].set_strength_and_direction(0.75, [0.0, 1.0, 0.0], true);
+        let wind = Wind::get_wind_by_fraction(Some(&winds), 0.7).unwrap();
+        assert_eq!(wind.strength_and_direction(), (0.75, [0.0, 1.0, 0.0]));
     }
 }
