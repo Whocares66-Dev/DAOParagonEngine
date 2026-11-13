@@ -100,8 +100,9 @@ pub fn apply_material_params<P: Clone>(
 pub const MORPH_MODE_APPLY: i32 = 0;
 /// The mode that sets the morph's parameters and takes no vertices (the `SUB EAX, 0x1` at 0x0055B58E).
 pub const MORPH_MODE_PARAMETERS: i32 = 1;
-/// The mode that takes the morph's parameters off and its vertices again (the second `SUB EAX, 0x1`, 0x0055B593).
-pub const MORPH_MODE_REMOVE: i32 = 2;
+/// The mode that takes the morph's parameters off and its vertices again: one past [`MORPH_MODE_PARAMETERS`], the
+/// second `SUB EAX, 0x1` (0x0055B593) after the first's.
+pub const MORPH_MODE_REMOVE: i32 = MORPH_MODE_PARAMETERS + 1;
 
 /// `GraphicsStructures::ObjectNodeMesh::ApplyMorph` (0x0055B540), its own part after `ObjectNode::ApplyMorph`
 /// (0x0055EC80, the node's translation and the morph node's offset, which it calls first and whose answer it returns):
