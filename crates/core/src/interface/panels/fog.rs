@@ -12,6 +12,8 @@ pub const MASK: usize = 256;
 /// (1/2, 1/2) with z 0, white, and texture (u, v) = (x + 1/2, y + 1/2): the brush's first row (v = 0) along the quad's -y
 /// edge, its first column along -x.
 const QUAD_HALF: f64 = 0.5;
+/// The double 2.0 at 0x00AE7108 `CellToClip` (0x007C9700) doubles a cell's fraction of the rectangle by.
+const CLIP_SCALE: f64 = 2.0;
 /// The minimap's radius, 36 m (the global 0xC38DF0), and the distance from an explored cell within which an object shows on the
 /// full map: 0.95 of it (0xC38DF4, 0x007C9A50).
 pub const RADIUS: f32 = 36.0;
@@ -90,6 +92,18 @@ impl Grid {
     /// The cell's bit: row by width plus column, its byte that over 8 and its bit that modulo 8 (`CellToBit`, 0x007C96C0).
     fn index(&self, (ix, iy): (i64, i64)) -> usize {
         iy as usize * self.w + ix as usize
+    }
+
+    /// `ExploredAreaMap::CellToClip` (0x007C9700): a cell's lower left corner in clip units, -1 to 1 across the rectangle. Each
+    /// coordinate over the cell count is rounded to a float (0x007C970D, 0x007C9715), then doubled ([`CLIP_SCALE`]) less one
+    /// (the FLD1 at 0x007C9722) and rounded to a float again: `(2 * f32(x / W) - 1) as f32`, which is not `2 * x / W - 1`
+    /// rounded once.
+    pub fn cell_to_clip(&self, (ix, iy): (i64, i64)) -> (f32, f32) {
+        let clip = |i: i64, n: usize| {
+            let fraction = (i as f64 / n as f64) as f32;
+            (CLIP_SCALE * f64::from(fraction) - 1.0) as f32
+        };
+        (clip(ix, self.w), clip(iy, self.h))
     }
 
     /// Whether a cell is set (0x007C9A00).
@@ -192,10 +206,10 @@ impl Grid {
                 if !self.is_set((ix, iy)) {
                     continue;
                 }
-                let (u, v) = (ix as f64 / self.w as f64, iy as f64 / self.h as f64);
-                let (clip_x, clip_y) = (2.0 * u - 1.0, 2.0 * v - 1.0);
+                let (clip_x, clip_y) = self.cell_to_clip((ix, iy));
                 // The turn back from the quad to the brush: the inverse of the stamp's (0x0072F040).
-                let back = stamp_turn(clip_x as f32, clip_y as f32).inverse();
+                let back = stamp_turn(clip_x, clip_y).inverse();
+                let (clip_x, clip_y) = (f64::from(clip_x), f64::from(clip_y));
                 let (cx, cy) = ((clip_x + 1.0) / 2.0 * MASK as f64, (1.0 - clip_y) / 2.0 * MASK as f64);
                 let (px, py) = (cx.round() as i64, cy.round() as i64);
                 for y in (py - reach).max(0)..(py + reach + 1).min(MASK as i64) {
@@ -439,6 +453,50 @@ mod tests {
             (cx - 128.0).abs() < 1.0 && (cy - (1.0 - 1.0 / 15.0) / 2.0 * 256.0).abs() < 1.0,
             "{cx} {cy}"
         );
+    }
+
+    /// 0x007C9700: a cell's lower left corner, 2 * (x / W) - 1 on each axis: (0, 0) is (-1, -1), half way is 0.
+    #[test]
+    fn a_cell_maps_to_its_lower_left_corner_in_clip_units() {
+        // 60 by 60 m: 10 by 10 cells.
+        let g = Grid::new(0.0, 0.0, 60.0, 60.0);
+        assert_eq!(g.cell_to_clip((0, 0)), (-1.0, -1.0));
+        assert_eq!(g.cell_to_clip((5, 5)), (0.0, 0.0));
+        assert_eq!(g.cell_to_clip((5, 0)), (0.0, -1.0));
+    }
+
+    /// 0x007C970A, 0x007C9712: x over the width, y over the height.
+    #[test]
+    fn each_axis_is_over_its_own_cell_count() {
+        // 60 by 30 m: 10 by 5 cells.
+        let g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        let (x, y) = g.cell_to_clip((2, 2));
+        assert!((x - -0.6).abs() < 1e-6, "{x}");
+        assert!((y - -0.2).abs() < 1e-6, "{y}");
+    }
+
+    /// Clip y grows with the row: a cell high on the map is stamped high on the mask (y down), none of it low.
+    #[test]
+    fn a_higher_row_is_higher_on_the_mask() {
+        // 1800 m wide: 300 by 300 cells, the quad 12.8 pixels on a side. (900, 1500) is the cell (150, 250): clip (0, 2/3),
+        // pixel (128, 256 / 6).
+        let mut g = Grid::new(0.0, 0.0, 1800.0, 1800.0);
+        assert!(g.mark_position(900.0, 1500.0));
+        assert!(g.cell_to_clip((150, 250)).1 > g.cell_to_clip((150, 249)).1);
+        let mask = g.mask(&[255; 16], 4, 4);
+        assert_eq!(mask[(42 * MASK + 128) * 4 + 3], 255);
+        assert_eq!(mask[(213 * MASK + 128) * 4 + 3], 0);
+    }
+
+    /// 0x007C970D then 0x007C9728: the fraction is a float before it is doubled less one, and the result a float again. 1 of 3
+    /// cells: f32(1/3) is 0x3EAAAAAB, so 2 * it - 1 is 0xBEAAAAAA, not -1/3 rounded once (0xBEAAAAAB). Its bits are the seed.
+    #[test]
+    fn the_fraction_is_rounded_to_a_float_before_it_is_doubled() {
+        // 18 by 30 m: 3 by 5 cells.
+        let g = Grid::new(0.0, 0.0, 18.0, 30.0);
+        let (x, _) = g.cell_to_clip((1, 0));
+        assert_eq!(x.to_bits(), 0xBEAA_AAAA);
+        assert_ne!(x, (-1.0_f64 / 3.0) as f32);
     }
 
     /// 0x007C96C5-0x007C96CC: a cell's index is y * W + x, row 0 first; (0, 1) follows (W - 1, 0).
