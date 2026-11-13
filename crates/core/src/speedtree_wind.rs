@@ -130,6 +130,38 @@ const MAX_WIND_MATRICES: usize = 7;
 /// count (FSUB at 0x0052D081), so a fraction of exactly 1 picks the last instance.
 const FRACTION_BIAS: f64 = 1e-5;
 
+/// The double at 0x00AF7078: what `WindProxy::WindProxy` 0x0052E630 divides its `rand()` by (FDIV at 0x0052E66B), the
+/// C runtime's largest draw, so the fraction runs 0 to 1.
+const WIND_PROXY_RAND_SCALE: f64 = 32767.0;
+
+/// A sampler of the world's wind (`GraphicsStructures::SpeedTreeWorld::WindProxy`, 0x30 bytes, made by
+/// `SpeedTreeWorld::CreateWindProxy` 0x00536570): where it samples, the fraction that picks its instance of the world's
+/// wind ([`Wind::get_wind_by_fraction`]), and the instance picked. The world it was made for (+0x4) is whoever holds it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindProxy {
+    /// The instance of the world's wind picked (+0x8), an index into its instances: none until a pick.
+    pub wind: Option<usize>,
+    /// The position it was made at (+0x10, +0x14, +0x18).
+    pub position: [f32; 3],
+    /// The fraction it picks by (+0x20), 0 to 1.
+    pub fraction: f32,
+}
+
+impl WindProxy {
+    /// `SpeedTreeWorld::WindProxy::WindProxy` 0x0052E630: a proxy at `position` with no instance picked (0 at +0x8,
+    /// 0x0052E644) and the fraction one draw of the C runtime's `rand()` (0x008E6A8E, `rand`: the shared stream,
+    /// [`crate::random::Randoms::crt_rand`]) over [`WIND_PROXY_RAND_SCALE`] (FILD, FDIV, FSTP at 0x0052E665 to
+    /// 0x0052E671).
+    pub fn new(position: [f32; 3], rand: &mut dyn FnMut() -> u32) -> Self {
+        let draw = rand() as i32;
+        Self {
+            wind: None,
+            position,
+            fraction: (f64::from(draw) / WIND_PROXY_RAND_SCALE) as f32,
+        }
+    }
+}
+
 /// The float at 0x00AE7110: how far the world's time must be past the last advance's before `SpeedTreeWorld::Update`
 /// 0x0052E5A0 advances the wind again (FCOMP at 0x0052E5C5).
 const WORLD_UPDATE_STEP: f32 = 0.001;
@@ -2629,5 +2661,77 @@ mod tests {
         winds[3].set_strength_and_direction(0.75, [0.0, 1.0, 0.0], true);
         let wind = Wind::get_wind_by_fraction(Some(&winds), 0.7).unwrap();
         assert_eq!(wind.strength_and_direction(), (0.75, [0.0, 1.0, 0.0]));
+    }
+
+    /// A new proxy has picked no instance (0 at +0x8, 0x0052E644).
+    #[test]
+    fn wind_proxy_0x0052e630_picks_no_instance() {
+        let proxy = WindProxy::new([1.0, 2.0, 3.0], &mut || 100);
+        assert_eq!(proxy.wind, None);
+    }
+
+    /// The position is kept as given, x, y, z (+0x10, +0x14, +0x18).
+    #[test]
+    fn wind_proxy_0x0052e630_keeps_its_position() {
+        let proxy = WindProxy::new([-4.5, 0.25, 1e6], &mut || 0);
+        assert_eq!(proxy.position, [-4.5, 0.25, 1e6]);
+    }
+
+    /// One `rand()` is drawn from the C runtime's shared stream (CALL 0x008E6A8E at 0x0052E65C), no more.
+    #[test]
+    fn wind_proxy_0x0052e630_draws_the_crt_stream_once() {
+        let mut stream = crate::random::Randoms::default();
+        let mut other = stream;
+        let want = other.crt_rand();
+        let proxy = WindProxy::new([0.0; 3], &mut || stream.crt_rand());
+        assert_eq!(stream, other, "one draw");
+        assert_eq!(proxy.fraction, (f64::from(want) / WIND_PROXY_RAND_SCALE) as f32);
+    }
+
+    /// The fraction is the draw over 32767 (0x00AF7078): 0 gives 0, 32767 gives 1, the middle half.
+    #[test]
+    fn wind_proxy_0x0052e630_fraction_is_the_draw_over_32767() {
+        assert_eq!(WindProxy::new([0.0; 3], &mut || 0).fraction, 0.0);
+        assert_eq!(WindProxy::new([0.0; 3], &mut || 32767).fraction, 1.0);
+        assert_eq!(
+            WindProxy::new([0.0; 3], &mut || 1).fraction,
+            (1.0 / WIND_PROXY_RAND_SCALE) as f32
+        );
+        assert_eq!(
+            WindProxy::new([0.0; 3], &mut || 16384).fraction,
+            (16384.0 / WIND_PROXY_RAND_SCALE) as f32
+        );
+        assert_eq!(
+            WindProxy::new([0.0; 3], &mut || 41).fraction,
+            (41.0f64 / WIND_PROXY_RAND_SCALE) as f32
+        );
+    }
+
+    /// Two proxies take consecutive draws of the stream, in order.
+    #[test]
+    fn wind_proxy_0x0052e630_takes_consecutive_draws() {
+        let mut stream = crate::random::Randoms::default();
+        let mut other = stream;
+        let (first, second) = (other.crt_rand(), other.crt_rand());
+        let a = WindProxy::new([0.0; 3], &mut || stream.crt_rand());
+        let b = WindProxy::new([0.0; 3], &mut || stream.crt_rand());
+        assert_eq!(a.fraction, (f64::from(first) / WIND_PROXY_RAND_SCALE) as f32);
+        assert_eq!(b.fraction, (f64::from(second) / WIND_PROXY_RAND_SCALE) as f32);
+        assert_ne!(a.fraction, b.fraction);
+    }
+
+    /// The fraction is what `GetWindByFraction` 0x0052D060 picks by: a draw of 32767 picks the last of five instances,
+    /// a draw of 0 the first.
+    #[test]
+    fn wind_proxy_0x0052e630_fraction_picks_by_get_wind_by_fraction() {
+        let mut winds = Wind::create(5);
+        winds[0].set_strength_and_direction(0.25, [1.0, 0.0, 0.0], true);
+        winds[4].set_strength_and_direction(0.5, [0.0, 0.0, 1.0], true);
+        let last = WindProxy::new([0.0; 3], &mut || 32767);
+        let first = WindProxy::new([0.0; 3], &mut || 0);
+        let picked = Wind::get_wind_by_fraction(Some(&winds), last.fraction).unwrap();
+        assert_eq!(picked.strength_and_direction(), (0.5, [0.0, 0.0, 1.0]));
+        let picked = Wind::get_wind_by_fraction(Some(&winds), first.fraction).unwrap();
+        assert_eq!(picked.strength_and_direction(), (0.25, [1.0, 0.0, 0.0]));
     }
 }
