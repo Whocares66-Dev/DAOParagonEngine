@@ -1853,4 +1853,110 @@ mod tests {
         assert_eq!(p.velocity, Vec3::Z * speed);
         assert_eq!(p.angle, angle);
     }
+
+    /// A volume with every shape's fields set, of type `kind`.
+    fn any_volume(kind: u8, within: bool, as_direction: bool, invert: bool) -> daolib_sys::SpawnVolume {
+        daolib_sys::SpawnVolume {
+            kind,
+            within,
+            normals_as_direction: as_direction,
+            invert_normals: invert,
+            radius: 2.0,
+            cylinder_length: 4.0,
+            cylinder_axis: [0.0, 0.0, 1.0],
+            box_min: [-1.0, -2.0, -3.0],
+            box_max: [1.0, 4.0, 3.0],
+            points: TENT.to_vec(),
+            indices: TENT_INDICES.to_vec(),
+            ..Default::default()
+        }
+    }
+
+    /// SampleSpawnVolume (0x00560010) calls slot 2 of the volume's class, the one its type byte made (0x00590740): 1 a
+    /// sphere, 2 a cylinder, 3 a box, any other a mesh.
+    #[test]
+    fn the_sample_is_the_volumes_class_sampler() {
+        let keep = |n: Vec3| n;
+        for seed in [3u32, 0x1234_5678] {
+            for within in [false, true] {
+                let run = |kind: u8| sample_volume(&any_volume(kind, within, true, false), &mut Lcg(seed));
+                let v = |kind| any_volume(kind, within, true, false);
+                assert_eq!(run(1), spawn_volume_sphere_sample(&v(1), &mut Lcg(seed), keep));
+                assert_eq!(run(2), spawn_volume_cylinder_sample(&v(2), &mut Lcg(seed), keep));
+                assert_eq!(run(3), spawn_volume_box_sample(&v(3), &mut Lcg(seed)));
+                for kind in [0u8, 4, 200, 255] {
+                    assert_eq!(
+                        run(kind),
+                        spawn_volume_mesh_sample(&v(kind), &mut Lcg(seed), keep),
+                        "type {kind}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// SpawnWithinVolume reaches the sampler's `within` (0x00560037-0x00560045): within a cylinder a second draw scales the
+    /// radius, so it draws three times, not two, and the point is inside.
+    #[test]
+    fn spawn_within_volume_reaches_the_samplers_within() {
+        let seed = 0x0BAD_F00D;
+        let mut on = Lcg(seed);
+        let (p, _) = sample_volume(&any_volume(2, true, false, false), &mut on);
+        let mut off = Lcg(seed);
+        let (q, _) = sample_volume(&any_volume(2, false, false, false), &mut off);
+        let mut three = Lcg(seed);
+        for _ in 0..3 {
+            three.raw();
+        }
+        let mut two = Lcg(seed);
+        two.raw();
+        two.raw();
+        assert_eq!((on.0, off.0), (three.0, two.0));
+        assert!((q.truncate().length() - 2.0).abs() < 1e-4, "on the side: {q}");
+        assert!(p.truncate().length() <= 2.0 + 1e-4, "within: {p}");
+    }
+
+    /// InvertVolumeNormals reaches the sampler's `invertNormals` (0x0056002A, pushed at 0x00560036): with NormalsAsDirection
+    /// the normal is negated and the point and draws kept.
+    #[test]
+    fn invert_volume_normals_reaches_the_samplers_invert() {
+        for kind in [1u8, 2, 0] {
+            let seed = 0x5A5A_1234;
+            let mut a = Lcg(seed);
+            let (p, n) = sample_volume(&any_volume(kind, false, true, false), &mut a);
+            let mut b = Lcg(seed);
+            let (q, m) = sample_volume(&any_volume(kind, false, true, true), &mut b);
+            assert_eq!((q, a.0), (p, b.0), "type {kind}");
+            assert_eq!(m, -n, "type {kind}");
+        }
+    }
+
+    /// NormalsAsDirection reaches the sampler's `normalsAsDirection` (0x0056002F, pushed at 0x00560035): without it every
+    /// class's normal is unit z, whatever the invert; with it a sphere's surface normal is its point's direction.
+    #[test]
+    fn normals_as_direction_reaches_the_samplers_normal_rule() {
+        for kind in [0u8, 1, 2, 3] {
+            for invert in [false, true] {
+                for within in [false, true] {
+                    let (_, n) = sample_volume(&any_volume(kind, within, false, invert), &mut Lcg(41));
+                    assert_eq!(n, Vec3::Z, "type {kind}");
+                }
+            }
+        }
+        let (p, n) = sample_volume(&any_volume(1, false, true, false), &mut Lcg(41));
+        assert!((n - p / 2.0).length() < 1e-5, "{n} against {p}");
+    }
+
+    /// The sample comes back as the sampler wrote it, in the volume's space: on an identity node Birth (0x0053F980) is born
+    /// at it, along its normal.
+    #[test]
+    fn the_sample_reaches_birth_untransformed() {
+        let volume = any_volume(1, false, true, false);
+        let e = emitting(1.0, 0.0, Some(volume.clone()));
+        let seed = 0x0F0F_0F0F;
+        let (p, n) = sample_volume(&volume, &mut Lcg(seed));
+        let (q, v) = born(&e, None, Affine3A::IDENTITY, None, Vec3::ZERO, &mut Lcg(seed));
+        assert_eq!(q, p);
+        assert!((v - n).length() < 1e-6, "{v} against {n}");
+    }
 }
