@@ -476,4 +476,53 @@ mod tests {
         );
         assert!(!modes.allows_text("OpenMenuMessage"));
     }
+
+    /// A made group with its text, activated into the set.
+    const MENU_ON: [(&str, &str); 3] = [
+        ("CreateContext", "MenuContext"),
+        ("EnableGameMessage", "MenuContext OpenMenuMessage"),
+        ("ActivateContext", "MenuContext"),
+    ];
+
+    #[test]
+    fn deactivate_context_takes_a_group_out_of_the_set() {
+        let mut commands = MENU_ON.to_vec();
+        commands.push(("DeactivateContext", "MenuContext"));
+        let modes = run(InputModes::default(), &commands);
+        assert!(!modes.allows_text("OpenMenuMessage"));
+    }
+
+    #[test]
+    fn deactivate_context_on_an_unknown_name_changes_nothing() {
+        let mut commands = MENU_ON.to_vec();
+        commands.push(("DeactivateContext", "PopupContext"));
+        let modes = run(InputModes::default(), &commands);
+        assert_eq!(modes.named("PopupContext"), None);
+        assert!(modes.allows_text("OpenMenuMessage"));
+    }
+
+    #[test]
+    fn deactivate_context_on_a_group_not_in_the_set_changes_nothing() {
+        let mut commands = MENU_ON.to_vec();
+        commands.push(("CreateContext", "PopupContext"));
+        commands.push(("EnableGameMessage", "PopupContext ClosePopupMessage"));
+        commands.push(("DeactivateContext", "PopupContext"));
+        let modes = run(InputModes::default(), &commands);
+        assert!(modes.allows_text("OpenMenuMessage"));
+        assert!(!modes.allows_text("ClosePopupMessage"));
+    }
+
+    #[test]
+    fn deactivate_context_leaves_a_group_in_a_slot_on() {
+        let modes = run(
+            InputModes::default(),
+            &[
+                ("CreateContext", "MenuContext"),
+                ("EnableGameMessage", "MenuContext OpenMenuMessage"),
+                ("PushContext", "MenuContext"),
+                ("DeactivateContext", "MenuContext"),
+            ],
+        );
+        assert!(modes.allows_text("OpenMenuMessage"));
+    }
 }
