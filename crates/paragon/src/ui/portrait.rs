@@ -1417,6 +1417,77 @@ mod tests {
         assert_eq!(pose.distance, 1.25);
     }
 
+    /// SetPortraitCameraDistance (0x007FF390) stores the value it is given as the record's distance (+0x60) as it is (FLD
+    /// at 0x007FF3A8, FSTP at 0x007FF3B0): no rounding, no clamp, no scale, no sign change.
+    #[test]
+    fn the_camera_distance_setter_stores_the_value_as_given() {
+        for v in [-0.5, 0.0, 0.333, 1.75, 40.0, 65505.0] {
+            let mut pose = Pose::DEFAULT;
+            apply_moves(&mut pose, &[(0x34, v)]);
+            assert_eq!(pose.distance, v);
+        }
+    }
+
+    /// SetPortraitCameraDistance (0x007FF390) writes the distance and nothing else of the record (its one store,
+    /// 0x007FF3B0).
+    #[test]
+    fn the_camera_distance_setter_writes_only_the_distance() {
+        let before = Pose::DEFAULT;
+        let mut pose = Pose::DEFAULT;
+        apply_moves(&mut pose, &[(0x34, before.distance + 2.0)]);
+        assert_eq!(pose.distance, before.distance + 2.0);
+        assert_eq!(
+            (
+                pose.pitch,
+                pose.rotation,
+                pose.x,
+                pose.z,
+                pose.tint,
+                pose.expression,
+                pose.light
+            ),
+            (
+                before.pitch,
+                before.rotation,
+                before.x,
+                before.z,
+                before.tint,
+                before.expression,
+                before.light
+            )
+        );
+    }
+
+    /// SetPortraitCameraDistance (0x007FF390) ends in CCCreature::RenderPortrait (0x007FF3BA): the paper creature's portrait
+    /// is made again whenever the movie moves the slider. The moves the portrait is made again for are the paper moves; the
+    /// slider moved shows in them with its new value, and moved again it shows the next one.
+    #[test]
+    fn moving_the_camera_distance_slider_has_the_portrait_made_again() {
+        let mut tree = Tree::default();
+        tree.appearance.sliders = vec![crate::ui::appearance::Slider {
+            id: 0x34,
+            name: String::new(),
+            group: 0,
+            value: 1.0,
+            stored: 1.0,
+            min: 0.0,
+            max: 5.0,
+            integral: false,
+        }];
+        assert!(paper_moves(&tree).is_empty(), "not moved: nothing to render again");
+        tree.written
+            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "1.5".into());
+        let first = paper_moves(&tree);
+        assert_eq!(first, vec![(0x34, 1.5)]);
+        tree.written
+            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "2.25".into());
+        let second = paper_moves(&tree);
+        assert_ne!(first, second, "a new value is a new render");
+        let mut pose = Pose::DEFAULT;
+        apply_moves(&mut pose, &second);
+        assert_eq!(pose.distance, 2.25);
+    }
+
     /// GetPortraitMoveLeftRight (0x007FE960) returns the record's left / right move (+0x64) as stored (0x007FE975), not the
     /// value Render gives the camera, which is that move times -1.0 (0x007F49C9): a record's move framed into a camera reads
     /// back with its own sign.
