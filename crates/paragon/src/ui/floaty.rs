@@ -2518,7 +2518,8 @@ mod tests {
         assert_eq!((ARROW_PARTY, ARROW_OTHER), (0, 1));
     }
 
-    /// 0x007652D6-0x007652E6: another creature's arrow shows only in combat (mode 1), the view not read.
+    /// 0x007652D6-0x007652E6: another creature's arrow shows in combat (mode 1) and in no other mode; its branch makes no
+    /// slot 0x3C call, so tactical or not it is the same.
     #[test]
     fn offscreen_indicator_floaty_update_0x00765210_an_others_arrow_shows_only_in_combat() {
         for mode in MODES {
