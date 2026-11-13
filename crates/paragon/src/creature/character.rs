@@ -385,6 +385,29 @@ fn text_cell(install: &Index, table: i32, row: i32, column: &str) -> Option<Stri
         .filter(|t| !t.is_empty())
 }
 
+/// `TintFile::LoadMaterialTypeTint` (0x00749AE0): the tint file an item's material type gives its slot, `file` being
+/// a table's TintFile cell for a row. None for row 0 (0x00749AE4), else the cell of the row of materialtypes
+/// ([`MATERIAL_TYPES`], pushed at 0x00749AF2), whatever its sign; none where the cell is empty
+/// (`LoadFromGdaRowAndMerge` 0x007499B0 at 0x00749A17).
+pub fn load_material_type_tint(row: i32, file: impl Fn(i32, i32) -> Option<String>) -> Option<String> {
+    (row != 0)
+        .then(|| file(MATERIAL_TYPES, row))
+        .flatten()
+        .filter(|f| !f.is_empty())
+}
+
+/// `CAppearance::LoadSlotTints` (0x00749BE0): the tint file a slot's item is coloured with. The material's
+/// ([`load_material_type_tint`]) first, then `TintFile::LoadTintOverride` (0x00749B10, [`TINT_OVERRIDE`]) over it;
+/// both copy all of the colours (`TintBlock::CopyColors` 0x007481A0), so the override's file, where it has one, is the
+/// one used. Cailan's armour is `tint_override_kcc`'s.
+pub fn load_slot_tints(material: i32, tint_override: i32, file: impl Fn(i32, i32) -> Option<String>) -> Option<String> {
+    (tint_override > 0)
+        .then(|| file(TINT_OVERRIDE, tint_override))
+        .flatten()
+        .filter(|f| !f.is_empty())
+        .or_else(|| load_material_type_tint(material, &file))
+}
+
 fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     let mut parts = CharacterParts {
         appearance: Some(resolved.appearance),
@@ -417,15 +440,11 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
             parts.tints.push((model.clone(), resolved.tints[5].clone(), None));
         }
     }
-    // The tint file an item's material or tint override names, from the merged tables an add-in's rows are in
-    // (CAppearance::LoadSlotTints 0x00749BE0 calls TintFile's LoadMaterialTypeTint 0x00749AE0, table 89, and
-    // LoadTintOverride 0x00749B10, table 87, in that order: Cailan's armour is `tint_override_kcc`'s).
+    // The tint file an item's material or tint override names, from the merged tables an add-in's rows are in.
     let tint_of = |material: i32, tint_override: i32| -> Option<String> {
-        let file = |table: i32, row: i32| text_cell(install, table, row, "TintFile");
-        (tint_override > 0)
-            .then(|| file(TINT_OVERRIDE, tint_override))
-            .flatten()
-            .or_else(|| (material > 0).then(|| file(MATERIAL_TYPES, material)).flatten())
+        load_slot_tints(material, tint_override, |table, row| {
+            text_cell(install, table, row, "TintFile")
+        })
     };
     // The helmet takes its item's tint as a body part does (DAOLib #214; issue #102: a templar sentinel's helmet
     // drew white without it).
@@ -931,6 +950,67 @@ mod tests {
         };
         let parts = assemble(&install, "camp_bodahn").expect("assembled");
         assert!(parts.head.as_ref().is_some_and(|m| !m.parts.is_empty()), "{parts:?}");
+    }
+
+    /// A table of TintFile cells: (table, row, file).
+    fn tint_cells(cells: &[(i32, i32, &str)]) -> impl Fn(i32, i32) -> Option<String> {
+        let cells: Vec<(i32, i32, String)> = cells.iter().map(|(t, r, f)| (*t, *r, f.to_string())).collect();
+        move |table, row| {
+            cells
+                .iter()
+                .find(|(t, r, _)| (*t, *r) == (table, row))
+                .map(|(_, _, f)| f.clone())
+        }
+    }
+
+    /// 0x00749AE4: a material row of 0 is not looked up, whatever row 0 of materialtypes holds.
+    #[test]
+    fn a_material_row_of_0_gives_no_tint() {
+        let looked = std::cell::Cell::new(false);
+        let file = |_: i32, _: i32| {
+            looked.set(true);
+            Some("t_row0.tnt".to_owned())
+        };
+        assert_eq!(load_material_type_tint(0, file), None);
+        assert!(!looked.get(), "row 0 was looked up");
+    }
+
+    /// 0x00749AF2: any other row, a negative one too, is looked up in materialtypes and its file is the slot's.
+    #[test]
+    fn a_material_row_other_than_0_is_looked_up_in_materialtypes() {
+        let file = tint_cells(&[
+            (MATERIAL_TYPES, 5, "t_iron.tnt"),
+            (MATERIAL_TYPES, -3, "t_neg.tnt"),
+            (TINT_OVERRIDE, 5, "t_wrong.tnt"),
+        ]);
+        assert_eq!(load_material_type_tint(5, &file).as_deref(), Some("t_iron.tnt"));
+        assert_eq!(load_material_type_tint(-3, &file).as_deref(), Some("t_neg.tnt"));
+        assert_eq!(load_material_type_tint(6, &file), None);
+    }
+
+    /// 0x00749A17: a row whose cell is empty gives no tint.
+    #[test]
+    fn an_empty_material_cell_gives_no_tint() {
+        let file = tint_cells(&[(MATERIAL_TYPES, 5, "")]);
+        assert_eq!(load_material_type_tint(5, &file), None);
+        assert_eq!(load_slot_tints(5, 0, &file), None);
+    }
+
+    /// LoadSlotTints (0x00749BE0) applies the material's tint first and the override's over it, each copying all colours
+    /// (CopyColors 0x007481A0): the override's file wins where it has one, the material's stands where it has none.
+    #[test]
+    fn a_tint_override_replaces_the_materials_tint() {
+        let file = tint_cells(&[
+            (MATERIAL_TYPES, 5, "t_iron.tnt"),
+            (TINT_OVERRIDE, 7, "t_kcc.tnt"),
+            (TINT_OVERRIDE, 8, ""),
+        ]);
+        assert_eq!(load_slot_tints(5, 7, &file).as_deref(), Some("t_kcc.tnt"));
+        assert_eq!(load_slot_tints(0, 7, &file).as_deref(), Some("t_kcc.tnt"));
+        assert_eq!(load_slot_tints(5, 0, &file).as_deref(), Some("t_iron.tnt"));
+        assert_eq!(load_slot_tints(5, 8, &file).as_deref(), Some("t_iron.tnt"));
+        assert_eq!(load_slot_tints(5, 9, &file).as_deref(), Some("t_iron.tnt"));
+        assert_eq!(load_slot_tints(0, 0, &file), None);
     }
 
     #[test]
