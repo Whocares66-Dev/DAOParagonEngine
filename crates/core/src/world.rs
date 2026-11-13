@@ -860,17 +860,17 @@ pub fn seconds_to_day_milliseconds(seconds: f32) -> i32 {
     (f64::from(rest) * SECOND_MS_F) as i32
 }
 
-/// The whole days in `seconds` (`EC::WorldTimer::SecondsToDays` 0x00A35D80): days taken off one at a time while a day is not
-/// above what is left, none for a count that is not above one day, so exactly one day's seconds is no day (the same strict
-/// test as [`seconds_to_day_milliseconds`]).
+/// The whole days in `seconds` (`EC::WorldTimer::SecondsToDays` 0x00A35D80): days taken off one at a time, the rest kept as a
+/// float, while a day is not above what is left (0x00A35D95, 0x00A35DB4 and the loop to 0x00A35DCE), counted. An equal count
+/// enters the loop, so exactly one day's seconds is one day, as in [`seconds_to_day_milliseconds`]; a count below a day, a
+/// negative one or a NaN is none. An infinite count, or one so large that a day's subtraction does not change it, never
+/// leaves the loop, as in the exe.
 pub fn seconds_to_days(seconds: f32) -> i32 {
     let mut days = 0;
     let mut rest = seconds;
-    if DAY_SECONDS < rest {
-        while DAY_SECONDS <= rest {
-            rest -= DAY_SECONDS;
-            days += 1;
-        }
+    while DAY_SECONDS <= rest {
+        rest -= DAY_SECONDS;
+        days += 1;
     }
     days
 }
@@ -4894,6 +4894,82 @@ mod tests {
         assert_eq!(seconds_to_day_milliseconds(f32::NAN), FTOL_INDEFINITE);
         assert_eq!(seconds_to_day_milliseconds(-f32::NAN), FTOL_INDEFINITE);
         assert_eq!(FTOL_INDEFINITE, i32::MIN);
+    }
+
+    /// A count below a day, a negative one included, is no day (0x00A35D95 not taken).
+    #[test]
+    fn seconds_to_days_0x00a35d80_gives_none_below_a_day() {
+        for seconds in [
+            0.0_f32,
+            -0.0,
+            1.5,
+            7_199.0,
+            7_199.999,
+            -3.0,
+            -DAY_SECONDS,
+            -100_000.0,
+            f32::NEG_INFINITY,
+        ] {
+            assert_eq!(seconds_to_days(seconds), 0, "{seconds}");
+        }
+    }
+
+    /// A day or more counts the whole days taken off while a day is not above what is left (0x00A35DBA..0x00A35DCE).
+    #[test]
+    fn seconds_to_days_0x00a35d80_counts_the_whole_days() {
+        assert_eq!(seconds_to_days(7_200.5), 1);
+        assert_eq!(seconds_to_days(14_399.75), 1);
+        assert_eq!(seconds_to_days(20_000.0), 2);
+        assert_eq!(seconds_to_days(72_100.25), 10);
+        assert_eq!(seconds_to_days(1_000_000.0), 138);
+    }
+
+    /// An equal count enters the loop (0x00A35D95, 0x00A35DB4): exactly n days' seconds is n days.
+    #[test]
+    fn seconds_to_days_0x00a35d80_counts_exactly_whole_days() {
+        assert_eq!(seconds_to_days(DAY_SECONDS), 1);
+        assert_eq!(seconds_to_days(2.0 * DAY_SECONDS), 2);
+        assert_eq!(seconds_to_days(10.0 * DAY_SECONDS), 10);
+    }
+
+    /// Each rest is stored as a 32-bit float (0x00A35DBF). From 2^30 down to 2^29 + 4,960 every subtraction of a day rounds
+    /// to 7,168 s (74,898 of them), and the 74,565 below are exact: 149,463 days, where 2^30 holds 149,130 exact days.
+    #[test]
+    fn seconds_to_days_0x00a35d80_counts_in_f32() {
+        assert_eq!(seconds_to_days(1_073_741_824.0), 149_463);
+        assert_eq!(seconds_to_days(536_872_960.0), 74_565);
+    }
+
+    /// A NaN is unordered: the JP at 0x00A35DB4 skips the loop, no day.
+    #[test]
+    fn seconds_to_days_0x00a35d80_gives_none_for_a_nan() {
+        assert_eq!(seconds_to_days(f32::NAN), 0);
+        assert_eq!(seconds_to_days(-f32::NAN), 0);
+    }
+
+    /// `DELAYEVENT` (0x00657F30) and its kin take `SecondsToDays` and `SecondsToDayMilliseconds` (0x00A35CF0) of one count:
+    /// the two take the same days off, in f32, so the days and the milliseconds together are the count's.
+    #[test]
+    fn seconds_to_days_0x00a35d80_takes_off_the_days_seconds_to_day_milliseconds_does() {
+        assert_eq!(
+            (seconds_to_days(DAY_SECONDS), seconds_to_day_milliseconds(DAY_SECONDS)),
+            (1, 0)
+        );
+        assert_eq!(
+            (seconds_to_days(7_200.5), seconds_to_day_milliseconds(7_200.5)),
+            (1, 500)
+        );
+        assert_eq!(
+            (seconds_to_days(7_199.5), seconds_to_day_milliseconds(7_199.5)),
+            (0, 7_199_500)
+        );
+        assert_eq!(
+            (
+                seconds_to_days(1_073_741_824.0),
+                seconds_to_day_milliseconds(1_073_741_824.0)
+            ),
+            (149_463, 4_960_000)
+        );
     }
 
     /// `EC::WorldTimer::DayNumber` (0x00A35C40) as `SetDateTime` (0x00A35E80) counts it: the date at midnight, in days.
