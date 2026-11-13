@@ -399,6 +399,62 @@ mod tests {
         assert_eq!(s, expected);
     }
 
+    /// `GoToCodex` (0x00707E30) empties `NotificationQuest` (+0xC0).
+    #[test]
+    fn go_to_codex_empties_the_quest_notice() {
+        let mut s = filled();
+        s.go_to_codex("c2".into());
+        assert_eq!(s.get(&["NotificationQuest"]).as_deref(), Some(""));
+    }
+
+    /// `GoToCodex` (0x00707E30) sets `NotificationQuestIsCompleted` (+0x110) to 0.
+    #[test]
+    fn go_to_codex_clears_the_completed_flag() {
+        let mut s = filled();
+        s.go_to_codex("c2".into());
+        assert_eq!(s.get(&["NotificationQuestIsCompleted"]).as_deref(), Some("0"));
+    }
+
+    /// `GoToCodex` (0x00707E30) sets `NotificationCodex` (+0x120) to the entry given.
+    #[test]
+    fn go_to_codex_sets_the_codex_notice() {
+        let mut s = filled();
+        s.go_to_codex("c2".into());
+        assert_eq!(s.get(&["NotificationCodex"]).as_deref(), Some("c2"));
+    }
+
+    /// `GoToCodex` (0x00707E30) sets `NotificationOpenPRCTab` (+0x248) to 0.
+    #[test]
+    fn go_to_codex_clears_the_prc_tab() {
+        let mut s = filled();
+        s.go_to_codex("c2".into());
+        assert_eq!(s.get(&["NotificationOpenPRCTab"]).as_deref(), Some("0"));
+    }
+
+    /// `GoToCodex` (0x00707E30) empties `NotificationContentID` (+0x258), its last set a tail jump (0x00707E9D).
+    #[test]
+    fn go_to_codex_empties_the_content_id() {
+        let mut s = filled();
+        s.go_to_codex("c2".into());
+        assert_eq!(s.get(&["NotificationContentID"]).as_deref(), Some(""));
+    }
+
+    /// `GoToCodex` (0x00707E30) writes only its five attributes: the groups and every `LastSelected*` stay.
+    #[test]
+    fn go_to_codex_keeps_every_other_attribute() {
+        let mut s = filled();
+        s.go_to_codex("c2".into());
+        let expected = Scene {
+            notification_quest: String::new(),
+            notification_quest_is_completed: false,
+            notification_codex: "c2".into(),
+            notification_open_prc_tab: false,
+            notification_content_id: String::new(),
+            ..filled()
+        };
+        assert_eq!(s, expected);
+    }
+
     /// Each GoTo clears the others' notices (0x00707DB0, 0x00707E30, 0x00707EA0).
     #[test]
     fn each_notice_clears_the_others() {
