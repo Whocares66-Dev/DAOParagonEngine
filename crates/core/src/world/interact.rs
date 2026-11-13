@@ -53,7 +53,7 @@ pub fn contains_point<P: Copy + Into<[f32; 2]>>(p: [f32; 2], outline: &[P]) -> b
 
 /// Whether a point is inside a polygon by the angles it subtends (`Geometry::PointInPolygon2D` 0x004EB100): the angles between
 /// the vectors from the point to each pair of successive vertices (the last to the first) are summed, and the point is inside
-/// when the sum reaches pi. The angles are unsigned (acos), so the sum is the angle round the point for a point inside a convex
+/// when the sum reaches pi or is NaN (an unordered compare). The angles are unsigned (acos), so the sum is the angle round the point for a point inside a convex
 /// polygon (2 pi) and twice the polygon's width as seen from outside it (below pi only for a point far enough away: one close outside is taken for inside). Under three vertices: outside. Its only caller is
 /// `CCPlaceable::Covers` 0x0074DC40 (0x0074DF66); a trigger's outline is tested by the crossing rule, [`contains_point`].
 pub fn point_in_polygon_2d(point: [f32; 2], polygon: &[[f32; 2]]) -> bool {
@@ -70,8 +70,13 @@ pub fn point_in_polygon_2d(point: [f32; 2], polygon: &[[f32; 2]]) -> bool {
             )
         })
         .sum();
-    sum.abs() >= std::f32::consts::PI
+    // FCOMP of the float |sum| with the double at 0x00AF14C8, then TEST AH, 0x5 / JNP (0x004EB218 to 0x004EB223): only a
+    // sum below it is outside, so a NaN sum (unordered) is inside.
+    !(f64::from(sum.abs()) < POINT_IN_POLYGON_HALF_TURN)
 }
+
+/// The double holding pi's float (0x00AF14C8) that [`point_in_polygon_2d`] compares the summed angles with (0x004EB218).
+const POINT_IN_POLYGON_HALF_TURN: f64 = 3.141_592_741_012_573_2;
 
 /// Whether an object can be used or selected: SetObjectInteractive (676) off makes it neither, as
 /// a placeable's state with no actions does (a door's Dead row), but leaves it drawn (lib-agent-2,
@@ -177,19 +182,80 @@ mod tests {
         assert!(!contains_point([2.0, 5.0], &square));
     }
 
-    /// `Geometry::PointInPolygon2D` 0x004EB100: a point in a convex polygon is inside, one out of it is not, a polygon under three
-    /// vertices holds nothing.
+    const SQUARE: [[f32; 2]; 4] = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
+
+    /// `Geometry::PointInPolygon2D` 0x004EB100: under three vertices (CMP ECX, 3 at 0x004EB10F) no point is inside, not even
+    /// one that two vertices go round, nor a NaN point that would be inside a polygon of three.
     #[test]
-    fn a_point_is_in_a_convex_polygon_by_the_angles_it_subtends() {
-        let square = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
-        assert!(point_in_polygon_2d([2.0, 2.0], &square));
-        assert!(point_in_polygon_2d([0.5, 3.5], &square));
-        assert!(!point_in_polygon_2d([50.0, 2.0], &square));
-        assert!(!point_in_polygon_2d([-30.0, -30.0], &square));
-        // The angles are unsigned, so a point close outside sees more than a half turn go there and back: the exe's test
-        // holds it too (the sum of the angles, not their winding).
-        assert!(point_in_polygon_2d([5.0, 2.0], &square));
-        assert!(!point_in_polygon_2d([2.0, 2.0], &square[..2]));
+    fn a_polygon_under_three_vertices_holds_nothing() {
+        assert!(!point_in_polygon_2d([2.0, 2.0], &[]));
+        assert!(!point_in_polygon_2d([0.0, 0.0], &SQUARE[..1]));
+        assert!(!point_in_polygon_2d([2.0, 0.0], &SQUARE[..2]));
+        assert!(!point_in_polygon_2d([2.0, 2.0], &SQUARE[..2]));
+        assert!(!point_in_polygon_2d([f32::NAN, 0.0], &SQUARE[..2]));
+    }
+
+    /// 0x004EB100: a point inside a convex polygon sees the angles go once round it (2 pi), which is at least pi: inside,
+    /// whichever way the vertices run (the angles are unsigned).
+    #[test]
+    fn a_point_inside_a_convex_polygon_is_inside() {
+        assert!(point_in_polygon_2d([2.0, 2.0], &SQUARE));
+        assert!(point_in_polygon_2d([0.5, 3.5], &SQUARE));
+        let mut reversed = SQUARE;
+        reversed.reverse();
+        assert!(point_in_polygon_2d([2.0, 2.0], &reversed));
+        let triangle = [[0.0, 0.0], [6.0, 0.0], [0.0, 6.0]];
+        assert!(point_in_polygon_2d([1.0, 1.0], &triangle));
+    }
+
+    /// 0x004EB100: from a point far enough out the polygon spans under a quarter turn, the angles sum to twice that, under
+    /// pi: outside.
+    #[test]
+    fn a_point_far_outside_is_outside() {
+        assert!(!point_in_polygon_2d([50.0, 2.0], &SQUARE));
+        assert!(!point_in_polygon_2d([-30.0, -30.0], &SQUARE));
+        assert!(!point_in_polygon_2d([2.0, -100.0], &SQUARE));
+    }
+
+    /// 0x004EB100: the angles are unsigned (acos), not a winding, so a point close outside that sees the polygon span over a
+    /// quarter turn sums over pi going there and back: the exe takes it for inside.
+    #[test]
+    fn a_point_close_outside_is_taken_for_inside() {
+        // From (5, 2) the square spans about 127 degrees.
+        assert!(point_in_polygon_2d([5.0, 2.0], &SQUARE));
+        assert!(point_in_polygon_2d([2.0, -1.0], &SQUARE));
+    }
+
+    /// 0x004EB100: the closing edge, last vertex to first ((i+1) mod n at 0x004EB19D), is summed. From the origin this
+    /// triangle runs 0, 45 and about 101 degrees: the two open edges sum to about 101 degrees, under pi, and only the
+    /// closing edge's 101 degrees bring it over.
+    #[test]
+    fn the_closing_edge_from_the_last_vertex_to_the_first_counts() {
+        let triangle = [[1.0, 0.0], [1.0, 1.0], [-0.2, 1.0]];
+        assert!(point_in_polygon_2d([0.0, 0.0], &triangle));
+        // Where the vertices start does not matter: the same edges are summed.
+        let rotated = [[1.0, 1.0], [-0.2, 1.0], [1.0, 0.0]];
+        assert!(point_in_polygon_2d([0.0, 0.0], &rotated));
+    }
+
+    /// 0x004EB100: a NaN sum (a point with a NaN or infinite coordinate, whose vectors normalise to NaN) compares unordered
+    /// with pi, and TEST AH, 0x5 / JNP at 0x004EB220 takes that for inside.
+    #[test]
+    fn a_nan_sum_is_inside() {
+        assert!(point_in_polygon_2d([f32::NAN, 2.0], &SQUARE));
+        assert!(point_in_polygon_2d([2.0, f32::NAN], &SQUARE));
+        assert!(point_in_polygon_2d([f32::INFINITY, 2.0], &SQUARE));
+        assert!(point_in_polygon_2d([2.0, f32::NEG_INFINITY], &SQUARE));
+    }
+
+    /// 0x004EB100: a sum of exactly pi's float is inside (only a sum below the double at 0x00AF14C8 is outside). The point is
+    /// on the first vertex: its vector is too short and normalises to (1, 0) (`Vector3::Normalized`), so the angles are 0,
+    /// pi/2's float and pi/2's float again, whose sum is exactly pi's float.
+    #[test]
+    fn a_sum_of_exactly_pi_is_inside() {
+        assert_eq!(POINT_IN_POLYGON_HALF_TURN, f64::from(std::f32::consts::PI));
+        assert_eq!(std::f32::consts::FRAC_PI_2 * 2.0, std::f32::consts::PI);
+        assert!(point_in_polygon_2d([0.0, 0.0], &[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]));
     }
 
     #[test]
