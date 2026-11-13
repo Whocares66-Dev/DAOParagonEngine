@@ -1265,7 +1265,7 @@ mod tests {
     fn an_event_sends_to_the_listeners_reverb_unless_its_group_is_gui_music_or_master() {
         let mut g = paragon_core::audio::ReverbGroups::default();
         g.set_reverb("hall", 0.0);
-        g.set_reverb_presets(["hall".into(), "cave".into(), "".into()]);
+        g.set_reverb_presets(&["hall".into(), "cave".into(), "".into()]);
         // No preset of its own: group 1, FMOD instance 0.
         assert_eq!(send_of("bhm100/amb/wind", "", false, &g), 0);
         // A preset a group holds: that group's instance (group 2 holds "cave" after the listener's "hall"... by name).
