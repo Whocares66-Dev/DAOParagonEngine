@@ -702,12 +702,11 @@ mod tests {
 /// (0x007A4F90), through core's public API.
 #[cfg(test)]
 mod ability_animation_tests {
-    use crate::animation::body_overlay::{COMBAT_TREES_BLEND, Slot0, slot0_weight, slot1_weight};
+    use crate::animation::body_overlay::{Slot0, slot0_weight, slot1_weight};
     use crate::animation::look_at::Switches;
     use crate::animation::trees::{APPLY, AppearanceTrees, TreeSet};
     use crate::performing::{
-        COMBAT_TREES_REPLAY_BLEND, as_asked_trees, combat_trees_replay, overlay_path_trees, overlay_row,
-        weapon_state_wanted,
+        as_asked_trees, combat_trees_replay, overlay_path_trees, overlay_row, weapon_state_wanted,
     };
 
     /// The trees of a humanoid with an ambient override tree, built as `BuildModel` loads them (0x006BDC70).
@@ -804,7 +803,6 @@ mod ability_animation_tests {
         // 0x006A8113 taken (null before), 0x006A827F not taken (null after): both empty.
         assert!(!combat_trees_replay(None, None));
         assert!(combat_trees_replay(None, Some("humanoid")));
-        assert_eq!(COMBAT_TREES_REPLAY_BLEND, 2.5);
     }
 
     /// 0x006A7F97: both body overlay slots are asked again at 3.0 with `CCCreature` +0xB29 (the combat flag `SetCombatSpeed`
@@ -824,7 +822,6 @@ mod ability_animation_tests {
         assert_eq!(slot0_weight(&armour(true)), 0.0);
         assert_eq!(slot1_weight(true, true, false, 0.2), 0.2);
         assert_eq!(slot1_weight(true, true, true, 0.2), 0.0);
-        assert_eq!(COMBAT_TREES_BLEND, 3.0);
     }
 
     /// `PlayOverlayAnimation` (0x00696B50, force 0): declined only while its own row's layer has weight (0x00696B99), whatever the

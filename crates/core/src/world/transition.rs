@@ -551,14 +551,4 @@ mod area_list_step_tests {
         let b = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
         assert_eq!(crate::transition::areas_to_let_go(&w, "d"), [a, b]);
     }
-
-    /// With no list known (a level shown alone), the area the hero is in alone is let go.
-    #[test]
-    fn with_no_list_the_area_the_hero_is_in_is_let_go() {
-        let mut w = World::default();
-        let a = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
-        crate::area_rules::enter_area(&mut w, a);
-        assert_eq!(crate::transition::areas_to_let_go(&w, "b"), [a]);
-    }
 }

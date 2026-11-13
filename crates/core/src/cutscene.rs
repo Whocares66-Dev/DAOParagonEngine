@@ -1945,8 +1945,8 @@ mod cutscene_tests {
     }
 
     /// CutscenePlayer::Update 0x007E3D30, state 3: a seek target (+0x1B0, set by `SeekToNextSkipMarker` 0x007CF2E0 to the first marker
-    /// the seconds have not reached, 0x007CF31A) above the seconds once the frame's are added (0x007E4306 not taken) becomes them,
-    /// the actors are reset and `Step` runs with `playAll` false; the target is cleared (0x007E4377), so the next update plays on.
+    /// the seconds have not reached, the FCOMPP at 0x007CF323) above the seconds once the frame's are added (0x007E4306 not taken) becomes them,
+    /// the actors are reset and `Step` runs with `playAll` false; the target is cleared (0x007E436F), so the next update plays on.
     /// The first update never seeks (0x007E43CC), and a seek with no marker left answers false.
     #[test]
     fn cutscene_player_update_seeks_to_the_next_skip_marker() {
@@ -2068,7 +2068,7 @@ mod cutscene_tests {
 
     /// Actor::Advance 0x007DA1E0 calls UpdateBetweenCategories (0x007D8610) before each action with the category of the action before it
     /// (-1 for the first, 0x007DA2FF) and once after the last with 0x7FFFFFFF (0x007DA314): the gads' crossing is made going from 20
-    /// or below to above 20 (0x007D8625), the offset's from 49 or below to above 49 (0x007D8744).
+    /// or below to above 20 (`CMP [EBP + 0xc], 0x14` at 0x007D862A), the offset's from 49 or below to above 49 (`CMP [EBP + 0xc], 0x32` at 0x007D872D).
     #[test]
     fn actor_advance_crosses_the_gads_at_20_and_the_offset_at_50() {
         use crate::cutscene::{AFTER_LAST, BEFORE_FIRST, crossings};
@@ -2125,7 +2125,7 @@ mod cutscene_tests {
         assert!((turn.roll() - 30.0).abs() < 1e-3, "{}", turn.roll());
     }
 
-    /// ApplyLookAtHeight 0x007DE060 (0x007DE0A3..0x007DE1B4): over the places an actor jumped to, each ground delta, and for type 1 the
+    /// ApplyLookAtHeight 0x007DE060 (0x007DE0A0..0x007DE1B7, the loop back): over the places an actor jumped to, each ground delta, and for type 1 the
     /// actor's height less 1.75, divided by their count; a place no actor jumped to counts for nothing; none at all adds 0.
     #[test]
     fn apply_look_at_height_averages_the_places_actors_jumped_to() {

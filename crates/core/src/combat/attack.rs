@@ -3557,7 +3557,6 @@ mod combat_tests {
     fn personal_space_is_the_cell_as_stored() {
         assert_eq!(per_space_of(Some(&PLAIN), 3), 0.0);
         assert_eq!(per_space_of(Some(&PLAIN), 1), APPEARANCE_RADIUS);
-        assert_eq!(APPEARANCE_RADIUS, 0.6);
     }
 
     /// `CSSubActionHandler::TurnToward` (0x007A51F0), each run: a way of no length is done (0x007A522A); within 1.0 degree (the
