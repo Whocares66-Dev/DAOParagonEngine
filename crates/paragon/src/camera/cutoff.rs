@@ -23,12 +23,15 @@
 //! (trees.rs). Not ported: the trees it hides are collected (0x00536200, the list 0x00C316F8) and drawn by
 //! Renderer::SOSMRenderFadedSpeedTrees (0x0046F590 -> 0x00534CF0) with g_fAlphaMultiplier max(value, 0.12) and the
 //! render class transparent (0x0052CC60); inferred from the class's name, into the shadow map, which Paragon's trees
-//! (no sun shadows of their own yet) have no counterpart of. Nor the emitters: the visitor (0x00466F40) writes the
-//! value into the opacity (+0x4E0) of the emitter nodes (kinds 6 and 7 the sprite emitters, 0x13 the mesh emitter,
-//! 0x14 inferred another, 0x16 the emitter group, which gives it to each of its emitters, 0x0053D790) of an object
-//! whose flags have bit 8, which a room's placed model gets from its EnvModelCutAwayOverride (3109) of 2 (0x0053A510
-//! -> Object slot 0x148, 0x00546650, which also sets every mesh of it cut away; 1 clears them all): the candles,
-//! fires, torches and sun beams placed in rooms. Core's room reader does not give the field yet.
+//! (no sun shadows of their own yet) have no counterpart of.
+//!
+//! The emitters take it too: the visitor (0x00466F40) writes the scene's value (its +0x48, the one the meshes are
+//! given: 1 while the system is off) into the opacity (+0x4E0) of the emitter nodes (kinds 6 and 7 the sprite emitters,
+//! 0x13 the mesh emitter, 0x14 inferred another, 0x16 the emitter group, which gives it to each of its emitters,
+//! `ObjectNodeEmitterGroup::SetEmitterCutoffOpacity` 0x0053D790) of an object whose flags have bit 8, which a room's
+//! placed model gets from its EnvModelCutAwayOverride (3109) of 2 (0x0053A510 -> Object slot 0x148, 0x00546650, which
+//! also sets every mesh of it cut away; 1 clears them all): the candles, fires, torches and sun beams placed in rooms
+//! (`emitter_cutoff_opacity`, render/vfx/emitter.rs, reading [`RoofFade`]'s `shown`).
 
 use super::Scene;
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
@@ -111,9 +114,10 @@ impl Cutoff {
     }
 }
 
-/// The game-mode controller's roof fade, `paragon_core::camera::RoofFade`, as a resource.
+/// The game-mode controller's roof fade, `paragon_core::camera::RoofFade`, as a resource. Its `shown` is the scene's
+/// cutoff (EclipseUmbraScene +0x48, 0x004670C0): what the cut-away meshes and the cut-away objects' emitters are given.
 #[derive(Resource, Default, Deref, DerefMut)]
-pub(super) struct RoofFade(paragon_core::camera::RoofFade);
+pub(crate) struct RoofFade(paragon_core::camera::RoofFade);
 
 /// The cutoff: the explore controller's test and the game-mode controller's fade, given to the cut-away meshes. The fade
 /// runs on the real clock: `FrameUpdate` 0x005D75BA gives the game-mode controller's `Update` its timer (EclipseGame +0xB4),

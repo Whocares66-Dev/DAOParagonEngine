@@ -355,7 +355,7 @@ pub(crate) fn simulate_emitters(
     mut visibility: Query<&mut Visibility>,
     mut random: ResMut<Lcg>,
     real: Res<Time<Real>>,
-    cutoff: Res<crate::camera::cutoff::SceneCutoff>,
+    cutoff: Res<crate::camera::cutoff::RoofFade>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     world: Res<ScriptWorld>,
     objects: Query<&ScriptObject>,
@@ -554,9 +554,9 @@ pub(crate) fn simulate_emitters(
                 -1.0
             };
             sim.fade = (sim.fade + toward * real_step.min(MOST_STEP)).clamp(0.0, 1.0);
-            // The cutoff's walk (0x004670C0) sets the emitter nodes' opacity (+0x4E0) to the area's cutoff for an owner with
+            // The cutoff's walk (0x004670C0) sets the emitter nodes' opacity (+0x4E0) to the scene's cutoff for an owner with
             // Object flag bit 8; at 0 they are drawn at 0 (DAOLib dev/CAMERA.md, "The cutoff").
-            let cut = if effect.cut_away { cutoff.0 } else { 1.0 };
+            let cut = emitter_cutoff_opacity(effect.cut_away, cutoff.shown);
             let opacity = effect.opacity * sim.fade * cut;
             draw_splats(sim, emitter, &mut *meshes, &mut visibility);
             let material = asset.materials.get(sim.item).and_then(Option::as_ref);
@@ -607,6 +607,16 @@ pub(crate) fn simulate_emitters(
             }
         }
     }
+}
+
+/// The cutoff opacity (+0x4E0) of an effect's emitters, the emitters of its emitter groups among them
+/// (`ObjectNodeEmitterGroup::SetEmitterCutoffOpacity` 0x0053D790 writes the opacity it is given into each emitter of
+/// the group's list, +0x240, as the visitor 0x00466F40 writes it into a lone emitter's): for an effect whose owner has
+/// Object flag bit 8 (`cut_away`) the scene's cutoff (`scene`, EclipseUmbraScene +0x48, which 0x004670C0 holds at 1
+/// while the level's cutoff system is off), whatever it is; for any other the opacity is never written, 1. An effect's
+/// emitters are one list here, a group's with the rest, so every emitter of the effect takes the one value.
+pub(crate) fn emitter_cutoff_opacity(cut_away: bool, scene: f32) -> f32 {
+    if cut_away { scene } else { 1.0 }
 }
 
 /// Whether an effect's object was seen this frame: the flag 0x20 of the owner's flags (+0x260) that the emitters' update tests.
@@ -668,6 +678,41 @@ pub(crate) fn life_share(p: &Particle) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SetEmitterCutoffOpacity` (0x0053D790) stores the opacity it is given into each emitter's +0x4E0 as it is
+    /// (0x0053D7DC): no clamp and no scale, at 0, between, at 1 and past either end.
+    #[test]
+    fn a_cut_away_effects_emitters_take_the_scenes_cutoff_as_given() {
+        for scene in [0.0, 0.12, 0.5, 1.0, 1.5, -0.25] {
+            assert_eq!(emitter_cutoff_opacity(true, scene), scene);
+        }
+    }
+
+    /// The loop (0x0053D7D7-0x0053D7E4) stores the one float loaded at 0x0053D7D3 into every emitter of the group's
+    /// list: each emitter of the effect, however many, has the same value.
+    #[test]
+    fn every_emitter_of_a_cut_away_effect_takes_the_same_cutoff() {
+        let scene = 0.3;
+        let emitters: Vec<f32> = (0..5).map(|_| emitter_cutoff_opacity(true, scene)).collect();
+        assert_eq!(emitters, vec![scene; 5]);
+    }
+
+    /// The visitor calls it only for an owner whose flags have bit 8 (TEST AL, 0x8 at 0x00466FBD): any other
+    /// effect's emitters are never written and stay at 1 whatever the scene's cutoff.
+    #[test]
+    fn an_effect_not_cut_away_keeps_its_emitters_at_one() {
+        for scene in [0.0, 0.5, 1.0] {
+            assert_eq!(emitter_cutoff_opacity(false, scene), 1.0);
+        }
+    }
+
+    /// The opacity the visitor hands on is the scene's own (+0x48, FLD at 0x00466FC1), which `SetCutoff` (0x004670C0)
+    /// holds at 1 while the cutoff system is off: the value the roof fade keeps as `shown`, 1 until it is given another.
+    #[test]
+    fn the_scenes_cutoff_starts_at_one_so_cut_away_emitters_start_whole() {
+        let fade = crate::camera::cutoff::RoofFade::default();
+        assert_eq!(emitter_cutoff_opacity(true, fade.shown), 1.0);
+    }
 
     #[test]
     fn a_teleport_gives_the_emitter_its_new_place_as_the_one_before() {
