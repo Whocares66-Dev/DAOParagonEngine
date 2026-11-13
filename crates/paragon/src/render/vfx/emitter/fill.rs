@@ -575,4 +575,142 @@ mod tests {
         budget.next_frame();
         assert_eq!(budget.percentage[1], 100);
     }
+
+    /// A newborn particle at `at`, moving with `velocity`, its angle `angle` and its node's turned unit x and y `axes`.
+    fn newborn(at: Vec3, velocity: Vec3, angle: f32, axes: (Vec3, Vec3)) -> Particle {
+        Particle {
+            position: at,
+            velocity,
+            body: velocity,
+            age: 0.0,
+            inv_life: 1.0,
+            size: 1.0,
+            spin: 0.0,
+            angle,
+            frame: 0.0,
+            axes,
+        }
+    }
+
+    fn facing(orientation_behavior: u32) -> Emitter {
+        Emitter {
+            life: 1.0,
+            orientation_behavior,
+            ..Default::default()
+        }
+    }
+
+    /// An eye at (1, -5, 2) looking along +y, up +z, right +x.
+    fn eye() -> Eye {
+        Eye {
+            at: Vec3::new(1.0, -5.0, 2.0),
+            forward: Vec3::Y,
+            up: Vec3::Z,
+            right: Vec3::X,
+        }
+    }
+
+    /// `Vector3::RotateAboutAxis` (0x0053DFA0), as InitOrientation turns A and B (0x0057C761, 0x0057C77F).
+    fn turned(v: Vec3, axis: Vec3, angle: f32) -> Vec3 {
+        Vec3::from_array(paragon_core::angle::rotate_about_axis(
+            v.to_array(),
+            axis.to_array(),
+            angle,
+        ))
+    }
+
+    /// `Vector3::NormalizedPair` (0x0057BDF0): each of the two scaled to unit length.
+    fn pair(a: Vec3, b: Vec3) -> (Vec3, Vec3) {
+        (a.normalize(), b.normalize())
+    }
+
+    fn assert_near(got: Vec3, want: Vec3, what: &str) {
+        assert!((got - want).length() < 1e-3, "{what}: {got} against {want}");
+    }
+
+    /// InitOrientation (0x0057C58E-0x0057C5DA), facing 0: A = -up (+0x20), B = right (+0x30), N = -forward (+0x10), A and
+    /// B turned about N by the angle.
+    #[test]
+    fn a_screen_facing_newborn_is_minus_up_and_right_turned_about_minus_forward() {
+        let e = eye();
+        let p = newborn(Vec3::new(3.0, 4.0, 5.0), Vec3::X, 0.7, (Vec3::ZERO, Vec3::ZERO));
+        let (a, b) = axes_of(&facing(0), &p, &e);
+        assert_near(a, turned(-e.up, -e.forward, 0.7), "A");
+        assert_near(b, turned(e.right, -e.forward, 0.7), "B");
+    }
+
+    /// Facing 1 (0x0057C5DF-0x0057C61A): A, B and N the node's orientation's x, y and z axes, A and B turned about N.
+    #[test]
+    fn an_emitter_z_facing_newborn_takes_the_nodes_axes_turned_about_its_z() {
+        // A node turned a quarter about +x: its x is +x, its y +z, its z -y.
+        let (x, y, z) = (Vec3::X, Vec3::Z, Vec3::NEG_Y);
+        let p = newborn(Vec3::ZERO, Vec3::X, 0.4, (x, y));
+        let (a, b) = axes_of(&facing(1), &p, &eye());
+        assert_near(a, turned(x, z, 0.4), "A");
+        assert_near(b, turned(y, z, 0.4), "B");
+    }
+
+    /// Facing 2 (0x0057C61F-0x0057C63C): the world's unit x and y, turned about its unit z.
+    #[test]
+    fn a_world_z_facing_newborn_is_the_worlds_x_and_y_turned_about_z() {
+        let p = newborn(Vec3::ZERO, Vec3::X, -1.1, (Vec3::Y, Vec3::Z));
+        let (a, b) = axes_of(&facing(2), &p, &eye());
+        assert_near(a, turned(Vec3::X, Vec3::Z, -1.1), "A");
+        assert_near(b, turned(Vec3::Y, Vec3::Z, -1.1), "B");
+    }
+
+    /// Facing 3 (0x0057C641-0x0057C737): (A, B) = NormalizedPair(-v, (-v) x forward (+0x10)), N = A x B, A and B turned
+    /// about N by the angle.
+    #[test]
+    fn a_velocity_facing_newborn_crosses_minus_its_velocity_with_the_forward() {
+        let e = eye();
+        let v = Vec3::new(0.0, 0.0, 3.0);
+        // Off the eye's line: the forward, not the way to the eye, is what is crossed.
+        let p = newborn(Vec3::new(4.0, 2.0, 2.0), v, 0.6, (Vec3::ZERO, Vec3::ZERO));
+        let (a0, b0) = pair(-v, (-v).cross(e.forward));
+        let n = a0.cross(b0);
+        let (a, b) = axes_of(&facing(3), &p, &e);
+        assert_near(a, turned(a0, n, 0.6), "A");
+        assert_near(b, turned(b0, n, 0.6), "B");
+    }
+
+    /// Facing 4 (0x0057C6B2-0x0057C737): (A, B) = NormalizedPair(-Z, (-Z) x (P - eye)), N = A x B, A and B turned about N.
+    #[test]
+    fn a_world_z_axis_newborn_crosses_minus_z_with_the_way_from_the_eye() {
+        let e = eye();
+        let at = Vec3::new(4.0, 2.0, 2.0);
+        let p = newborn(at, Vec3::X, 0.9, (Vec3::ZERO, Vec3::ZERO));
+        let (a0, b0) = pair(Vec3::NEG_Z, Vec3::NEG_Z.cross(at - e.at));
+        let n = a0.cross(b0);
+        let (a, b) = axes_of(&facing(4), &p, &e);
+        assert_near(a, turned(a0, n, 0.9), "A");
+        assert_near(b, turned(b0, n, 0.9), "B");
+    }
+
+    /// The turn is skipped only for an angle of exactly 0 (`TEST AH, 0x44` / `JNP` at 0x0057C748): a NaN turns, and
+    /// RotateAboutAxis by a NaN is NaN.
+    #[test]
+    fn a_nan_angle_turns_the_axes() {
+        let p = newborn(Vec3::ZERO, Vec3::X, f32::NAN, (Vec3::X, Vec3::Y));
+        let (a, b) = axes_of(&facing(2), &p, &eye());
+        assert!(
+            Vec3::from_array(paragon_core::angle::rotate_about_axis(
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                f32::NAN
+            ))
+            .is_nan()
+        );
+        assert!(a.is_nan() && b.is_nan(), "{a} {b}");
+    }
+
+    /// An angle of exactly 0 leaves the facing's A and B (0x0057C74B).
+    #[test]
+    fn a_zero_angle_leaves_the_facings_axes() {
+        let e = eye();
+        let p = newborn(Vec3::ZERO, Vec3::X, 0.0, (Vec3::X, Vec3::Z));
+        assert_eq!(axes_of(&facing(2), &p, &e), (Vec3::X, Vec3::Y));
+        assert_eq!(axes_of(&facing(1), &p, &e), (Vec3::X, Vec3::Z));
+        assert_eq!(axes_of(&facing(0), &p, &e), (-e.up, e.right));
+    }
 }

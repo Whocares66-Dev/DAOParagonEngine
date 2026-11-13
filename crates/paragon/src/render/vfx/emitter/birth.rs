@@ -93,7 +93,8 @@ fn spawn_volume_sphere_sample(
 /// too (`FMUL` at 0x0053FB46, 0x0053FBFE and 0x0053FC77).
 const SIGNED_SCALE: f64 = 6.103_701_889_514_923e-5;
 /// What the height's draw is centred by (the double 1.0 at 0x00ADE218, `FSUB` at 0x0053E586), and the birth's draws
-/// (`FSUB` at 0x0053FB4C, 0x0053FC04 and 0x0053FC7D); the sprite's spawn draws by the same 1 (`FLD1` at 0x00552B6C).
+/// (`FSUB` at 0x0053FB4C, 0x0053FC04 and 0x0053FC7D); the sprite's spawn draws by the same 1 (`FLD1` at 0x00552B6C);
+/// the sprite's angle draw (`FSUB` at 0x0057C564).
 const SIGNED_SHIFT: f64 = 1.0;
 /// The share of the length the height spans each way (the double 0.5 at 0x00AE70F8, `FMUL` at 0x0053E597).
 const CYLINDER_HALF: f64 = 0.5;
@@ -470,10 +471,23 @@ fn object_node_emitter_sprite_spawn_particle(
         inv_life: 1.0 / life,
         size,
         spin,
-        angle: emitter.initial_rotation + random.signed() * emitter.initial_rotation_range,
+        angle: sprite_particle_init_orientation(emitter, random),
         frame,
         axes: (x_axis, y_axis),
     }
+}
+
+/// `GraphicsStructures::SpriteParticle::InitOrientation` (0x0057C520): the particle's angle (+0x70), one draw of its own
+/// stream (0x00C31FC4): the float s = rand * the double at 0x00AF7EB8 less the double at 0x00ADE218, then s * the blueprint's
+/// InitialRotationRange (+0x1A0) + InitialRotation (+0x19C) by `FMUL` and `FADD` on the x87 stack, stored once
+/// (0x0057C550-0x0057C578). The blueprint's, not the live values: the caller pushes +0x310's floats (0x00552CAB-0x00552CD7).
+///
+/// Its axes A (+0x40), B (+0x50) and normal (+0x60) by the facing (+0x334, OrientationBehavior), turned about the normal by
+/// the angle unless it is exactly 0, are the fill's to make from the angle (`axes_of` in `fill.rs`); the birth keeps for them
+/// only the node's turned unit x and y (BillboardToEmitterZ's `GetXAxis`, `GetYAxis` of +0x490, the particle's `axes`).
+fn sprite_particle_init_orientation(emitter: &Emitter, random: &mut Lcg) -> f32 {
+    (f64::from(birth_signed(random)) * f64::from(emitter.initial_rotation_range) + f64::from(emitter.initial_rotation))
+        as f32
 }
 
 #[cfg(test)]
@@ -2170,11 +2184,68 @@ mod tests {
                 expect.raw();
             }
             let speed = (s_of(expect.raw()) * 1.0 + 1.0) as f32;
-            let angle = 0.3 + expect.signed() * 0.2;
+            let angle = (s_of(expect.raw()) * f64::from(0.2f32) + f64::from(0.3f32)) as f32;
             let p = spawn(&emitter, &live, &mut Lcg(seed));
             assert_eq!(p.inv_life, 1.0 / life);
             assert_eq!(p.velocity, Vec3::new(0.0, 0.0, speed));
             assert_eq!(p.angle, angle);
         }
     }
+
+    /// InitOrientation (0x0057C520): the angle is s * InitialRotationRange + InitialRotation, s the float rand * the double
+    /// at 0x00AF7EB8 less the double at 0x00ADE218, the product and sum rounded once (0x0057C550-0x0057C578); the blueprint's
+    /// values, whatever the live ones.
+    #[test]
+    fn the_angle_is_one_draw_about_the_initial_rotation() {
+        let emitter = Emitter {
+            life: 1.0,
+            initial_rotation: 1.25,
+            initial_rotation_range: 0.75,
+            ..Default::default()
+        };
+        let live = Live::of(&emitter);
+        for seed in [7u32, 0x0BAD_F00D, 0x7FFF_FFFF] {
+            let mut expect = Lcg(seed);
+            for _ in 0..4 {
+                expect.raw();
+            }
+            let raw = expect.raw();
+            let s = f64::from((f64::from(raw) * SIGNED_SCALE - SIGNED_SHIFT) as f32);
+            let angle = (s * f64::from(0.75f32) + f64::from(1.25f32)) as f32;
+            assert_eq!(spawn(&emitter, &live, &mut Lcg(seed)).angle, angle, "the fifth draw");
+        }
+        // A fifth draw of 0 is s = -1: InitialRotation less the range.
+        let mut seed = before(0);
+        for _ in 0..4 {
+            seed = before(seed);
+        }
+        let mut check = Lcg(seed);
+        for _ in 0..4 {
+            check.raw();
+        }
+        assert_eq!(check.raw(), 0);
+        assert_eq!(spawn(&emitter, &live, &mut Lcg(seed)).angle, 0.5);
+    }
+
+    /// The angle's draw comes before the facing is read (0x0057C52C-0x0057C581): every facing, one above 4 too, draws it.
+    #[test]
+    fn every_facing_draws_the_angle() {
+        let seed = 0x2468_1357;
+        let mut stepped = Lcg(seed);
+        for _ in 0..5 {
+            stepped.raw();
+        }
+        for facing in [0u32, 1, 2, 3, 4, 5, 9] {
+            let emitter = Emitter {
+                life: 1.0,
+                orientation_behavior: facing,
+                initial_rotation_range: 1.0,
+                ..Default::default()
+            };
+            let mut random = Lcg(seed);
+            spawn(&emitter, &Live::of(&emitter), &mut random);
+            assert_eq!(random.0, stepped.0, "facing {facing}");
+        }
+    }
+
 }
