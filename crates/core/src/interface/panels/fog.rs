@@ -165,30 +165,24 @@ impl Grid {
         )
     }
 
-    /// Whether any set cell is within `radius` metres of a place (0x007C9A50): a cell's place is its lower left corner
-    /// ([`Grid::cell_to_world`], 0x007C9800).
-    pub fn near(&self, x: f32, y: f32, radius: f32) -> bool {
-        if self.w == 0 || self.h == 0 {
-            return false;
-        }
-        let (sx, sy) = (
-            (self.max.0 - self.min.0) / self.w as f64,
-            (self.max.1 - self.min.1) / self.h as f64,
-        );
-        let (x, y, r) = (f64::from(x), f64::from(y), f64::from(radius));
-        let from = |p: f64, min: f64, step: f64, n: usize, reach: f64| -> (i64, i64) {
-            (
-                (((p - reach - min) / step).floor() as i64).max(0),
-                (((p + reach - min) / step).ceil() as i64).min(n as i64 - 1),
-            )
-        };
-        let (x0, x1) = from(x, self.min.0, sx, self.w, r);
-        let (y0, y1) = from(y, self.min.1, sy, self.h, r);
-        (x0..=x1).any(|ix| {
-            (y0..=y1).any(|iy| {
-                let (cx, cy) = self.cell_to_world((ix, iy));
-                let (cx, cy) = (f64::from(cx), f64::from(cy));
-                self.is_set((ix, iy)) && (cx - x).powi(2) + (cy - y).powi(2) <= r * r
+    /// `ExploredAreaMap::NoExploredCellNear` (0x007C9A50): whether no explored cell's lower left corner is within [`SEEN`]
+    /// (the float at 0xC38DF4) of a place. The cells searched run from the cell of (x - R, y - R) to that of (x + R, y + R),
+    /// each corner a float (0x007C9A85-0x007C9AB8) taken to its cell by [`Grid::cell`] (0x007C9740, twice), the far one kept
+    /// below W and H (0x007C9AEA-0x007C9B06). For each explored cell ([`Grid::is_set`], 0x007C9A00) its corner
+    /// ([`Grid::cell_to_world`], 0x007C9800) less the place, by floats (`SUBPS` at 0x007C9B5F), gives dx² + dy², rounded to a
+    /// float (0x007C9B89), and the cell is near when that is below R² rounded to a float (0x007C9B97): strictly below
+    /// (`FCOMPP`, `TEST AH, 0x41` at 0x007C9BA3), so a corner at exactly R is not near. A grid with no cells has none near.
+    pub fn no_explored_cell_near(&self, x: f32, y: f32) -> bool {
+        let (lo, hi) = (self.cell(x - SEEN, y - SEEN), self.cell(x + SEEN, SEEN + y));
+        let hi = (hi.0.min(self.w as i64 - 1), hi.1.min(self.h as i64 - 1));
+        let reach = SEEN * SEEN;
+        !(lo.0.max(0)..=hi.0).any(|ix| {
+            (lo.1.max(0)..=hi.1).any(|iy| {
+                self.is_set((ix, iy)) && {
+                    let (cx, cy) = self.cell_to_world((ix, iy));
+                    let (dx, dy) = (f64::from(cx - x), f64::from(cy - y));
+                    ((dx * dx + dy * dy) as f32) < reach
+                }
             })
         })
     }
@@ -419,9 +413,9 @@ mod tests {
     fn an_object_shows_within_34_m_of_an_explored_cell() {
         let mut g = forest();
         g.mark_position(100.0, 100.0);
-        assert!(g.near(100.0, 100.0, SEEN));
-        assert!(g.near(120.0, 100.0, SEEN));
-        assert!(!g.near(160.0, 100.0, SEEN));
+        assert!(!g.no_explored_cell_near(100.0, 100.0));
+        assert!(!g.no_explored_cell_near(120.0, 100.0));
+        assert!(g.no_explored_cell_near(160.0, 100.0));
     }
 
     #[test]
@@ -842,11 +836,10 @@ mod tests {
         let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
         assert!(g.mark_position(30.0, 12.0));
         assert!(g.is_set((5, 2)));
-        // 1.41 m from the corner, 5.66 from the centre: near.
-        assert!(g.near(29.0, 11.0, 1.5));
-        // At the centre, 4.24 m from the corner: not near within 1 m.
-        assert!(!g.near(33.0, 15.0, 1.0));
-        assert!(g.near(33.0, 15.0, 4.5));
+        // 34 m right of the corner (31.1 from the centre): near within SEEN, 34.2 m.
+        assert!(!g.no_explored_cell_near(64.0, 12.0));
+        // 34.5 m right of the corner, though 31.6 from the centre: not near.
+        assert!(g.no_explored_cell_near(64.5, 12.0));
     }
 
     /// 0x007C99F6: a cell's bit is ORed into its byte; every other bit stays, and a cell already set changes nothing.
@@ -876,6 +869,88 @@ mod tests {
         assert!(g.load(&[0, 0x08, 0, 0, 0, 0, 0]));
         assert!(g.is_set((1, 1)));
         assert!(!g.is_set((0, 1)) && !g.is_set((2, 1)));
+    }
+
+    /// 0x007C9A8E, 0x007C9B44, 0x007C9BA8: true until an explored cell is found near; an unexplored one never counts.
+    #[test]
+    fn only_an_explored_cell_is_near() {
+        // 60 by 30 m: 10 by 5 cells, none explored: no place has one near.
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.no_explored_cell_near(30.0, 12.0));
+        assert!(g.no_explored_cell_near(0.0, 0.0));
+        // The cell (5, 2), corner (30, 12): near at its corner, though every cell around is unexplored.
+        assert!(g.mark_position(30.0, 12.0));
+        assert!(!g.no_explored_cell_near(30.0, 12.0));
+        assert!(!g.no_explored_cell_near(10.0, 12.0));
+    }
+
+    /// 0x007C9A6B, 0x007C9B6F: the radius is [`SEEN`], the float at 0xC38DF4, whoever asks.
+    #[test]
+    fn the_radius_is_seen() {
+        // 120 by 60 m: 20 by 10 cells. (30, 12) is the cell (5, 2), corner (30, 12).
+        let mut g = Grid::new(0.0, 0.0, 120.0, 60.0);
+        assert!(g.mark_position(30.0, 12.0));
+        assert_eq!(g.cell_to_world((5, 2)), (30.0, 12.0));
+        assert!(!g.no_explored_cell_near(30.0 + SEEN - 0.1, 12.0));
+        assert!(g.no_explored_cell_near(30.0 + SEEN + 0.1, 12.0));
+        assert!(!g.no_explored_cell_near(30.0, 12.0 + SEEN - 0.1));
+        assert!(g.no_explored_cell_near(30.0, 12.0 + SEEN + 0.1));
+    }
+
+    /// 0x007C9B9F-0x007C9BA6: near is strictly below R squared, so a corner exactly [`SEEN`] away is not near.
+    #[test]
+    fn a_corner_exactly_the_radius_away_is_not_near() {
+        // 60 by 60 m: (0, 0) is the cell (0, 0), corner (0, 0).
+        let mut g = Grid::new(0.0, 0.0, 60.0, 60.0);
+        assert!(g.mark_position(0.0, 0.0));
+        assert!(g.no_explored_cell_near(SEEN, 0.0));
+        assert!(g.no_explored_cell_near(0.0, SEEN));
+        // The float below the radius: near.
+        let under = f32::from_bits(SEEN.to_bits() - 1);
+        assert!(!g.no_explored_cell_near(under, 0.0));
+        assert!(!g.no_explored_cell_near(0.0, under));
+    }
+
+    /// 0x007C9AD2-0x007C9B06: the cells searched are kept inside the grid, so a place outside the rectangle still finds the
+    /// explored cells at its edge.
+    #[test]
+    fn a_place_outside_the_rectangle_finds_the_edge_cells() {
+        // 60 by 30 m: 10 by 5 cells. (0, 0) and (0, 24) are the cells (0, 0) and (0, 4).
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(0.0, 0.0));
+        // 11.2 m left of and below the corner (0, 0).
+        assert!(!g.no_explored_cell_near(-10.0, -5.0));
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(0.0, 24.0));
+        // 20 m above the rectangle, 26.5 m from the corner (0, 24).
+        assert!(!g.no_explored_cell_near(5.0, 50.0));
+        // Above the rectangle and farther than the radius from the corner: not near.
+        assert!(g.no_explored_cell_near(0.0, 24.0 + SEEN + 0.1));
+    }
+
+    /// 0x007C9B67-0x007C9B85: the distance is the flat straight line, dx squared plus dy squared, not each axis alone.
+    #[test]
+    fn nearness_is_the_straight_line_in_x_and_y() {
+        // 120 by 60 m: (30, 12) is the cell (5, 2), corner (30, 12).
+        let mut g = Grid::new(0.0, 0.0, 120.0, 60.0);
+        assert!(g.mark_position(30.0, 12.0));
+        // 24 m along each axis is 33.9 m: near. 25 m along each is 35.4 m: not, though each axis is under the radius.
+        assert!(!g.no_explored_cell_near(54.0, 36.0));
+        assert!(g.no_explored_cell_near(55.0, 37.0));
+        assert!(g.no_explored_cell_near(5.0, -13.0));
+    }
+
+    /// 0x007C9AF3, 0x007C9B03, 0x007C9B20: a grid with no columns or no rows has no explored cell near any place.
+    #[test]
+    fn a_grid_without_cells_has_none_near() {
+        // 5 m wide: no column. 5 m high: no row.
+        for g in [Grid::new(0.0, 0.0, 5.0, 30.0), Grid::new(0.0, 0.0, 60.0, 5.0)] {
+            assert_eq!(g.w * g.h, 0);
+            let mut g = g;
+            g.set_all(true);
+            assert!(g.no_explored_cell_near(0.0, 0.0));
+            assert!(g.no_explored_cell_near(2.0, 2.0));
+        }
     }
 
     /// The mask's alpha where a point of the brush quad (in its own units, y up) lands, for the one stamp of a 180 m wide map

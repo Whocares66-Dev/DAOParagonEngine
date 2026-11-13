@@ -30,7 +30,7 @@ use crate::world::level::{Install, LevelName};
 use bevy::prelude::*;
 use daolib_sys::Gff4;
 use paragon_core::GameMode;
-use paragon_core::panels::fog::{Grid, SEEN, compose};
+use paragon_core::panels::fog::{Grid, compose};
 use paragon_gui::atlas::decode_dds;
 use paragon_gui::gfx::Image;
 use std::collections::HashMap;
@@ -574,7 +574,7 @@ fn pins(
     names: &mut HashMap<String, String>,
 ) -> (Vec<MapObject>, Vec<DestinationView>, Vec<NoteView>) {
     use paragon_core::ObjectType;
-    let shown = |x: f32, y: f32| grid.is_none_or(|g| g.near(x, y, SEEN));
+    let shown = |x: f32, y: f32| grid.is_none_or(|g| !g.no_explored_cell_near(x, y));
     let mut givers = Vec::new();
     let mut destinations = Vec::new();
     let mut notes = Vec::new();
