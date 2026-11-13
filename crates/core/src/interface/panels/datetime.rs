@@ -110,7 +110,7 @@ mod tests {
             locale: locale.into(),
             elapsed: "[hh]:[mm]:[ss]".into(),
             am_pm: ["AM".into(), "PM".into()],
-            months: vec!["January".into()],
+            months: vec!["January".into(), "February".into(), "March".into()],
             ..Dates::default()
         }
     }
@@ -205,7 +205,7 @@ mod tests {
         assert_eq!(dates("en-us").format_elapsed_time(100 * 3600), "100:00:00");
     }
 
-    /// The patterns of the shipped table's rows.
+    /// Whole patterns: every token in one string, the text between them kept.
     #[test]
     fn the_patterns_take_their_tokens() {
         let d = dates("en-us");
@@ -220,23 +220,126 @@ mod tests {
         assert_eq!(d.apply_date_time_format("[mon]", NOON_FIRST), "January");
     }
 
-    /// The hour's edges (0x0061FFE0): 0 is 12 AM, 12 is 12 PM, 13 is 1 PM.
+    /// [d] is the day, %d (0x006200F7).
     #[test]
-    fn the_twelve_hour_clock_at_its_edges() {
+    fn the_day_is_unpadded() {
         let d = dates("en-us");
-        let at = |hour| Parts { hour, ..NOON_FIRST };
-        assert_eq!(d.apply_date_time_format("[12h] [AM/PM]", at(0)), "12 AM");
-        assert_eq!(d.apply_date_time_format("[12h] [AM/PM]", at(11)), "11 AM");
-        assert_eq!(d.apply_date_time_format("[12h] [AM/PM]", at(12)), "12 PM");
-        assert_eq!(d.apply_date_time_format("[12h] [AM/PM]", at(13)), "1 PM");
+        assert_eq!(d.apply_date_time_format("[d]", Parts { day: 7, ..NOON_FIRST }), "7");
+        assert_eq!(d.apply_date_time_format("[d]", Parts { day: 23, ..NOON_FIRST }), "23");
     }
 
-    /// fr-fr writes the first as "1er" and only the first.
+    /// fr-fr, in any case, writes the first as "1er" (0x00620087, `%der` 0x00B046F4), and only the first.
     #[test]
     fn french_writes_the_first_of_the_month() {
         let d = dates("fr-fr");
         assert_eq!(d.apply_date_time_format("[d]", NOON_FIRST), "1er");
         assert_eq!(d.apply_date_time_format("[d]", Parts { day: 2, ..NOON_FIRST }), "2");
+        assert_eq!(dates("FR-fr").apply_date_time_format("[d]", NOON_FIRST), "1er");
         assert_eq!(dates("en-us").apply_date_time_format("[d]", NOON_FIRST), "1");
+        // [dd] is not [d]: the padded day keeps its zero in fr-fr.
+        assert_eq!(d.apply_date_time_format("[dd]", NOON_FIRST), "01");
+    }
+
+    /// [dd] is the day, %02d (0x0062016E).
+    #[test]
+    fn the_padded_day_has_two_digits() {
+        let d = dates("en-us");
+        assert_eq!(d.apply_date_time_format("[dd]", Parts { day: 7, ..NOON_FIRST }), "07");
+        assert_eq!(d.apply_date_time_format("[dd]", Parts { day: 23, ..NOON_FIRST }), "23");
+    }
+
+    /// [mon] is the month's name, the table's entry at tm_mon (0x00620243): January first.
+    #[test]
+    fn the_month_name_is_by_month() {
+        let d = dates("en-us");
+        assert_eq!(d.apply_date_time_format("[mon]", NOON_FIRST), "January");
+        assert_eq!(
+            d.apply_date_time_format("[mon]", Parts { month: 3, ..NOON_FIRST }),
+            "March"
+        );
+    }
+
+    /// [M] is the month from 1, %d; [MM] the same, %02d (0x00620308).
+    #[test]
+    fn the_month_number_counts_from_one() {
+        let d = dates("en-us");
+        let march = Parts { month: 3, ..NOON_FIRST };
+        assert_eq!(d.apply_date_time_format("[M]", march), "3");
+        assert_eq!(d.apply_date_time_format("[MM]", march), "03");
+        assert_eq!(
+            d.apply_date_time_format(
+                "[MM]",
+                Parts {
+                    month: 12,
+                    ..NOON_FIRST
+                }
+            ),
+            "12"
+        );
+    }
+
+    /// [yyyy] is the whole year (tm_year + 1900, 0x00620035).
+    #[test]
+    fn the_year_is_whole() {
+        let d = dates("en-us");
+        assert_eq!(
+            d.apply_date_time_format(
+                "[yyyy]",
+                Parts {
+                    year: 1999,
+                    ..NOON_FIRST
+                }
+            ),
+            "1999"
+        );
+    }
+
+    /// The hour's edges (0x0062046B to 0x00620482): 0 is 12, 1 to 12 themselves, 13 on less 12.
+    #[test]
+    fn the_twelve_hour_clock_at_its_edges() {
+        let d = dates("en-us");
+        let at = |hour| Parts { hour, ..NOON_FIRST };
+        assert_eq!(d.apply_date_time_format("[12h]", at(0)), "12");
+        assert_eq!(d.apply_date_time_format("[12h]", at(1)), "1");
+        assert_eq!(d.apply_date_time_format("[12h]", at(11)), "11");
+        assert_eq!(d.apply_date_time_format("[12h]", at(12)), "12");
+        assert_eq!(d.apply_date_time_format("[12h]", at(13)), "1");
+        assert_eq!(d.apply_date_time_format("[12h]", at(23)), "11");
+    }
+
+    /// [24h] is the hour, %d (0x0062049C).
+    #[test]
+    fn the_twenty_four_hour_clock_is_unpadded() {
+        let d = dates("en-us");
+        let at = |hour| Parts { hour, ..NOON_FIRST };
+        assert_eq!(d.apply_date_time_format("[24h]", at(0)), "0");
+        assert_eq!(d.apply_date_time_format("[24h]", at(7)), "7");
+        assert_eq!(d.apply_date_time_format("[24h]", at(23)), "23");
+    }
+
+    /// [AM/PM]: the first word to hour 11, the second from 12 (`SETGE` against 12 at 0x00620575).
+    #[test]
+    fn am_until_eleven_pm_from_noon() {
+        let d = dates("en-us");
+        let at = |hour| Parts { hour, ..NOON_FIRST };
+        assert_eq!(d.apply_date_time_format("[AM/PM]", at(0)), "AM");
+        assert_eq!(d.apply_date_time_format("[AM/PM]", at(11)), "AM");
+        assert_eq!(d.apply_date_time_format("[AM/PM]", at(12)), "PM");
+        assert_eq!(d.apply_date_time_format("[AM/PM]", at(23)), "PM");
+    }
+
+    /// [mm] is the minute, %02d (0x006205D0); case tells it from [MM], and every one is replaced.
+    #[test]
+    fn the_minute_is_padded_and_not_the_month() {
+        let d = dates("en-us");
+        let p = Parts {
+            month: 3,
+            minute: 4,
+            ..NOON_FIRST
+        };
+        assert_eq!(d.apply_date_time_format("[mm]", p), "04");
+        assert_eq!(d.apply_date_time_format("[MM]-[mm]", p), "03-04");
+        assert_eq!(d.apply_date_time_format("[mm] at [mm]", p), "04 at 04");
+        assert_eq!(d.apply_date_time_format("no tokens", p), "no tokens");
     }
 }
