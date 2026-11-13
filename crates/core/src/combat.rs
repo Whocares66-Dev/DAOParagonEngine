@@ -740,6 +740,21 @@ impl Functions<'_> {
         )
     }
 
+    /// `GuiFSCommand::HasAbilityPreRequisites` 0x00715E10, the interface's "<creature> <ability>": whether the creature could
+    /// take the ability, the boolean the movie gets back (type 2, 0x00715F12..0x00715F1A). Both come in turn from one wide
+    /// stringstream's `operator>>` ([`read_unsigned`], 0x00715EBD and 0x00715ECF), which leaves a value as preset when it
+    /// finds no number: the creature then stays 0xFFFFFFFF (0x00715EB1..0x00715EB9), which is no object, and the ability its
+    /// 0 (0x00715ECB). The creature is any creature of the world, in the party or not (`CClientExoApp::GetCreatureById`
+    /// 0x005D58C0 at 0x00715EDF: the object of that id whose type is creature); none, no answer (0x00715EE6). Its stats
+    /// (+0x7C4) are asked `CCCreatureStats::IsAbilityAvailable` 0x0071BEF0 directly (0x00715F02, [`Self::ability_available`]).
+    pub fn has_ability_pre_requisites(&mut self, args: &str) -> Option<bool> {
+        let mut rest = args;
+        let creature = read_unsigned(&mut rest)?;
+        let ability = read_unsigned(&mut rest).unwrap_or(0);
+        self.is_creature(creature)
+            .then(|| self.ability_available(creature, ability as i32))
+    }
+
     /// Whether a creature meets an ability's use conditions, as `ScriptBackend::ForScript_CanUseConditionedAbility`
     /// 0x0071C310 tests them for CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): [`use_conditions`]
     /// passed.
@@ -749,8 +764,25 @@ impl Functions<'_> {
     }
 }
 
+/// The next unsigned int a wide string stream reads, `basic_istream<wchar_t>::operator>>(unsigned int&)` 0x00454190 as the
+/// fscommands' argument streams use it: blanks skipped, a sign and decimal digits up to the first other character (a
+/// minus negating, as `_Stoulx` does), `rest` left after them. No digits or a number past an unsigned int fails, the
+/// value left as it was; the caller's stream reads nothing more after a failure.
+pub fn read_unsigned(rest: &mut &str) -> Option<u32> {
+    let s = rest.trim_start();
+    let (negative, s) = match s.as_bytes().first() {
+        Some(b'-') => (true, &s[1..]),
+        Some(b'+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    let value: u32 = s[..end].parse().ok()?;
+    *rest = &s[end..];
+    Some(if negative { value.wrapping_neg() } else { value })
+}
+
 /// `IsAbilityAvailable`'s tests (0x0071BEF0, [`Functions::ability_available`]) over a creature's level, what it has and its
-/// attributes' bases: the interface's question too (HasAbilityPreRequisites 0x00715E10), which has them from the data tree.
+/// attributes' bases.
 pub fn ability_open(
     d: &dyn crate::world::game::Data,
     level: f32,

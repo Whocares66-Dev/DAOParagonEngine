@@ -137,7 +137,7 @@ pub use combat::threat::threat_update;
 pub use combat::{
     REASON_APPEARANCE_GROUP, REASON_DUAL, REASON_MELEE, REASON_MODE, REASON_RANGED, REASON_SHIELD, REASON_TWO_HANDED,
 };
-pub use combat::{ability_open, hostile_to, hostile_to_group, prereq_root, set_conjuring};
+pub use combat::{ability_open, hostile_to, hostile_to_group, prereq_root, read_unsigned, set_conjuring};
 pub use commands::animation::{AnimationStep, Blend, PlayingAnimation};
 pub use commands::interact;
 pub use commands::queue::{

@@ -2146,3 +2146,129 @@ fn only_an_override_of_one_is_hostile() {
         assert!(!crate::combat::hostile_to_group(&w, 4, c), "override {v}");
     }
 }
+
+/// abi_base as [`AbilityRows`] has it, and a row 0 too: a talent with no prerequisite, so that an ability left at 0 is open.
+struct RowZero;
+
+impl crate::world::game::Data for RowZero {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, s: &str) -> Option<i32> {
+        if (table, row) == (1, 0) {
+            return Some(i32::from(column == "AbilityType"));
+        }
+        AbilityRows.m2da_int(table, column, row, s)
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, s: &str) -> Option<String> {
+        AbilityRows.m2da_string(table, column, row, s)
+    }
+}
+
+/// `HasAbilityPreRequisites` (0x00715E10) asked with the tables given.
+fn pre_requisites(w: &mut World, d: &dyn crate::world::game::Data, args: &str) -> Option<bool> {
+    let mut f = Functions::new(w);
+    f.data = Some(d);
+    f.has_ability_pre_requisites(args)
+}
+
+/// A creature at level 3 with STR 12 (ability 100's prerequisites), with no party data.
+fn level_three(w: &mut World) -> u32 {
+    let c = creature(w);
+    call(w, c, SET_CREATURE_PROPERTY, &[O(c), I(15), F(3.0), I(BASE)]);
+    call(w, c, SET_CREATURE_PROPERTY, &[O(c), I(1), F(12.0), I(BASE)]);
+    c
+}
+
+/// 0x00715F02..0x00715F1A: a creature that meets the ability's prerequisites answers true, IsAbilityAvailable's answer.
+#[test]
+fn has_ability_pre_requisites_0x00715e10_answers_is_ability_available() {
+    let mut w = World::default();
+    let c = level_three(&mut w);
+    assert_eq!(pre_requisites(&mut w, &AbilityRows, &format!("{c} 100")), Some(true));
+}
+
+/// 0x00715F07: prerequisites not met answer false, not nothing: the level and STR 100 needs, the ability 101 needs.
+#[test]
+fn has_ability_pre_requisites_0x00715e10_answers_false_when_a_prerequisite_is_not_met() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(pre_requisites(&mut w, &AbilityRows, &format!("{c} 100")), Some(false));
+    assert_eq!(pre_requisites(&mut w, &AbilityRows, &format!("{c} 101")), Some(false));
+    w.get_mut(c).unwrap().abilities.add_ability(100);
+    assert_eq!(pre_requisites(&mut w, &AbilityRows, &format!("{c} 101")), Some(true));
+}
+
+/// 0x00715EE6: an id that is no creature (no object at all, or an object of another type, 0x005D58EC) has no answer.
+#[test]
+fn has_ability_pre_requisites_0x00715e10_without_a_creature_answers_nothing() {
+    let mut w = World::default();
+    let c = level_three(&mut w);
+    let area = w.get(c).unwrap().area;
+    let placeable = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    assert_eq!(pre_requisites(&mut w, &AbilityRows, "999999 100"), None);
+    assert_eq!(pre_requisites(&mut w, &AbilityRows, &format!("{placeable} 100")), None);
+}
+
+/// 0x00715EDF: any creature of the world is asked, and its stats directly: one without the party's per-member data, for
+/// whom the script's IsAbilityAvailable answers 0 (its getter 0x0069FE20), has the interface's answer.
+#[test]
+fn has_ability_pre_requisites_0x00715e10_answers_a_creature_outside_the_party() {
+    let mut w = World::default();
+    let c = level_three(&mut w);
+    assert!(!w.interface.quickbars.contains_key(&c));
+    assert_eq!(call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(100)]), [I(0)]);
+    assert_eq!(pre_requisites(&mut w, &AbilityRows, &format!("{c} 100")), Some(true));
+}
+
+/// 0x00715EBD, 0x00715ECF: the creature is read first, the ability second, whitespace skipped, each up to its first
+/// non-digit: "<creature>x100" is the creature, and the ability after it has no number.
+#[test]
+fn has_ability_pre_requisites_0x00715e10_reads_the_creature_then_the_ability() {
+    let mut w = World::default();
+    let c = level_three(&mut w);
+    assert_eq!(
+        pre_requisites(&mut w, &AbilityRows, &format!(" \t{c}  \t100 ")),
+        Some(true)
+    );
+    assert_eq!(pre_requisites(&mut w, &AbilityRows, &format!("{c} 100xyz")), Some(true));
+    assert_eq!(pre_requisites(&mut w, &AbilityRows, &format!("100 {c}")), None);
+    assert_eq!(pre_requisites(&mut w, &RowZero, &format!("{c}x100")), Some(true));
+    assert_eq!(pre_requisites(&mut w, &AbilityRows, &format!("{c}x100")), Some(false));
+}
+
+/// 0x00715EB1: a first argument with no number leaves the creature 0xFFFFFFFF, no creature: no answer, and a later number
+/// is not taken for it.
+#[test]
+fn has_ability_pre_requisites_0x00715e10_unread_creature_answers_nothing() {
+    let mut w = World::default();
+    let c = level_three(&mut w);
+    assert_eq!(pre_requisites(&mut w, &AbilityRows, &format!("abc {c} 100")), None);
+    assert_eq!(pre_requisites(&mut w, &AbilityRows, ""), None);
+    assert_eq!(
+        pre_requisites(&mut w, &AbilityRows, &format!("{OBJECT_INVALID} 100")),
+        None
+    );
+}
+
+/// 0x00715ECB: an ability missing or with no number stays 0: the creature is asked about ability 0, open where abi_base
+/// has a row 0 and not where it has none.
+#[test]
+fn has_ability_pre_requisites_0x00715e10_unread_ability_asks_ability_zero() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(pre_requisites(&mut w, &RowZero, &format!("{c}")), Some(true));
+    assert_eq!(pre_requisites(&mut w, &RowZero, &format!("{c} abc")), Some(true));
+    assert_eq!(pre_requisites(&mut w, &RowZero, &format!("{c} 100")), Some(false));
+    assert_eq!(pre_requisites(&mut w, &AbilityRows, &format!("{c}")), Some(false));
+}
+
+/// 0x00454190: the unsigned read takes a minus, wrapping: "-<n>" is the id 2^32 - n, and "-1" is 0xFFFFFFFF, no creature.
+#[test]
+fn has_ability_pre_requisites_0x00715e10_wraps_a_negative_creature() {
+    let mut w = World::default();
+    let c = level_three(&mut w);
+    let negative = format!("-{} 100", c.wrapping_neg());
+    assert_eq!(pre_requisites(&mut w, &AbilityRows, &negative), Some(true));
+    assert_eq!(pre_requisites(&mut w, &AbilityRows, "-1 100"), None);
+}
