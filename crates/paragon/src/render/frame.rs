@@ -779,16 +779,25 @@ impl FrameEffects {
         self.on
     }
 
-    /// Part of `CClientOptions::ApplyChangedOptions` (0x005E1370): a changed `VideoOptions.EnableFrameBufferEffects`
-    /// (0x005E1A10, `JZ` over the store when unchanged) has its byte (the client option at +0x4C0, 0x005E1A1E) stored as the
-    /// switch (0x005E1A23). Nothing else writes the switch, so it always holds the option last applied, and the option
-    /// differing from it is the option changed. True where the switch was stored.
+    /// The frame effects' detail level (0x00BF22C8), which an effect's `minlod` is held against.
+    pub fn detail(&self) -> i32 {
+        self.detail
+    }
+
+    /// The frame effects' part of `CClientOptions::ApplyChangedOptions` (0x005E1370). A changed
+    /// `VideoOptions.EnableFrameBufferEffects` (0x005E1A10, `JZ` over the store when unchanged) has its byte (the client
+    /// option at +0x4C0, 0x005E1A1E) stored as the switch (0x005E1A23). Then a changed `VideoOptions.GraphicsDetailLevel`
+    /// (0x005E1B65, `JZ` over the call when unchanged) goes through `SetGraphicsDetailLevel` (0x005E1B77), which stores the
+    /// level (0x00458ED3, 0x00BF22C8). Nothing else writes either, so each holds the option last applied, and the option
+    /// differing from it is the option changed. True where either was stored.
     pub fn apply_changed_options(&mut self, options: &crate::ui::options::Options) -> bool {
         let on = options.number("VideoOptions.EnableFrameBufferEffects") != 0.0;
-        if on == self.on {
+        let detail = crate::render::shadow::detail_of(options);
+        if on == self.on && detail == self.detail {
             return false;
         }
         self.on = on;
+        self.detail = detail;
         true
     }
 
@@ -1496,6 +1505,36 @@ mod tests {
             !effects.apply_changed_options(&frame_buffer_effects_option("0")),
             "unchanged: no store"
         );
+        assert!(!effects.frame_effects_enabled());
+    }
+
+    /// ApplyChangedOptions 0x005E1370: a changed GraphicsDetailLevel goes through SetGraphicsDetailLevel (0x005E1B77), which
+    /// stores the level (0x00458ED3, 0x00BF22C8) an effect's `minlod` is held against; an unchanged one (0x005E1B65) and a
+    /// changed switch leave the level.
+    #[test]
+    fn client_options_apply_changed_options_0x005e1370_gives_the_frame_effects_a_changed_level() {
+        let options = |effects: &str, level: &str| {
+            crate::ui::options::Options::from_texts(
+                Some(&format!(
+                    "[VideoOptions]\nEnableFrameBufferEffects={effects}\nGraphicsDetailLevel={level}\n"
+                )),
+                None,
+            )
+        };
+        let mut effects = FrameEffects::default();
+        effects.apply_changed_options(&options("1", "2"));
+        assert_eq!(effects.detail(), 2);
+        assert!(effects.apply_changed_options(&options("1", "3")));
+        assert_eq!(effects.detail(), 3, "the level changed: stored");
+        assert!(effects.frame_effects_enabled(), "the switch unchanged");
+        assert!(
+            !effects.apply_changed_options(&options("1", "3")),
+            "unchanged: no store"
+        );
+        assert!(effects.apply_changed_options(&options("0", "3")));
+        assert_eq!(effects.detail(), 3, "only the switch changed: the level stays");
+        assert!(effects.apply_changed_options(&options("0", "0")));
+        assert_eq!(effects.detail(), 0);
         assert!(!effects.frame_effects_enabled());
     }
 

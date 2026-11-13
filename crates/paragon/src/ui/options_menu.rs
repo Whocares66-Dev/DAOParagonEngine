@@ -129,8 +129,9 @@ pub fn apply(
     if next != *shadows {
         *shadows = next;
     }
-    // The frame effects' switch, from a changed `EnableFrameBufferEffects` (`ApplyChangedOptions` 0x005E1A10 to 0x005E1A23,
-    // between the shadows option and the level; render/frame.rs).
+    // The frame effects' switch, from a changed `EnableFrameBufferEffects` (`ApplyChangedOptions` 0x005E1A10 to 0x005E1A23),
+    // and their level, from a changed `GraphicsDetailLevel` (0x005E1B77, `SetGraphicsDetailLevel`'s store at 0x00458ED3;
+    // render/frame.rs).
     if let Some(mut effects) = frame_effects
         && effects.bypass_change_detection().apply_changed_options(&t.options)
     {
