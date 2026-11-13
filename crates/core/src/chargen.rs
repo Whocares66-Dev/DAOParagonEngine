@@ -2293,7 +2293,8 @@ mod tests {
     }
 
     /// 0x007BB090: the list it had is emptied (DestroyAll at 0x007BB0E3) before the gate; with no creation screen or no
-    /// paperdoll on it (0x007BB0FE, 0x007BB10A) the files are not read and the list ends empty.
+    /// paperdoll on it (0x007BB0FE, 0x007BB10A) the jump to 0x007BB366 skips FindFiles and ReadCharFile, and the list
+    /// ends empty.
     #[test]
     fn seeded_list_is_emptied_whatever_the_gate() {
         let mut seeded = vec![CharData::default(), CharData::from_read(seeded_file("Old", 1))];
@@ -2379,12 +2380,12 @@ mod tests {
         (0..SEEDED_PORTRAIT_FLOATS).map(|i| first + i as f32).collect()
     }
 
-    /// 0x007BB3A0: an index not below the list's length (unsigned, JNC at 0x007BB407) is not handled (0x007BB860), and
-    /// the file is not read.
+    /// 0x007BB3A0: an index not below the list's length (unsigned, JNC at 0x007BB407) jumps to 0x007BB860, past
+    /// ReadCharFile (0x007BB4CE), and the message is not handled.
     #[test]
     fn a_seeded_index_past_the_list_is_not_handled() {
         let seeded = vec![CharData::from_read(seeded_file("A", 1))];
-        let read = |_: &str| -> Option<CharFields> { panic!("not read") };
+        let read = |_: &str| -> Option<CharFields> { panic!("ReadCharFile at 0x007BB4CE is jumped over") };
         assert_eq!(
             handle_message_update_paper_doll_from_seeded_character(&seeded, 1, Some(7), read),
             None
@@ -2404,15 +2405,15 @@ mod tests {
     #[test]
     fn no_screen_paperdoll_leaves_the_seeded_pick_unhandled() {
         let seeded = vec![CharData::from_read(seeded_file("A", 1))];
-        let read = |_: &str| -> Option<CharFields> { panic!("not read") };
+        let read = |_: &str| -> Option<CharFields> { panic!("ReadCharFile at 0x007BB4CE is jumped over") };
         assert_eq!(
             handle_message_update_paper_doll_from_seeded_character(&seeded, 0, None, read),
             None
         );
     }
 
-    /// 0x007BB3A0: past the gate the message is handled (MOV AL,1 at 0x007BB85C) even when the file is not read again
-    /// and there is no portrait.
+    /// 0x007BB3A0: past the gate the message is handled (MOV AL,1 at 0x007BB85C) even when ReadCharFile (0x007BB4CE)
+    /// leaves the fresh record as made and there is no portrait (the JC at 0x007BB657 skips the setters).
     #[test]
     fn a_seeded_pick_past_the_gate_is_handled_even_unread() {
         let seeded = vec![CharData::from_read(seeded_file("A", 1))];
