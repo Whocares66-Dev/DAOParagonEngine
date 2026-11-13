@@ -931,7 +931,7 @@ mod tests {
     }
 
     /// `ListModalAbilities`: no creature for the id (0x007AEF6E) or no ABI_base (0x007AEFA1) lists nothing; an ability
-    /// whose columns are not read (no row) is not listed.
+    /// with no ABI_base row, whose two GetInt calls answer false (TEST BL,AL at 0x007AF026), is not listed.
     #[test]
     fn list_modal_abilities_without_a_creature_or_table_lists_nothing() {
         let tables = Tables::default();
