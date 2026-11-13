@@ -391,6 +391,13 @@ impl Options {
         self.use_vsync = self.use_vsync_option();
     }
 
+    /// The texture quality the start-up gives `SetTextureQuality` (0x00459060): `VideoOptions.TexturePack`, the client
+    /// option at +0x4A0, as read and unclamped (`EclipseGame::InitializeGraphics` 0x0040E4F0, 0x0040E601 to 0x0040E60D),
+    /// unlike the graphics detail it clamps just before (core's `shadow_maps::graphics_detail_of`).
+    pub fn texture_quality(&self) -> i32 {
+        self.number("VideoOptions.TexturePack") as i32
+    }
+
     /// The configured size (the file's, else the window's).
     fn size(&self) -> (u32, u32) {
         let n = |k: &str| self.values.get(k).and_then(|t| t.parse::<u32>().ok());
@@ -577,6 +584,19 @@ mod tests {
             // The value `CClientOptions::CClientOptions` (0x005E7DD0) stores at 0x005EBE00.
             3.0
         );
+    }
+
+    /// `EclipseGame::InitializeGraphics` (0x0040E4F0) gives `SetTextureQuality` the option at +0x4A0 as read: no clamp to
+    /// 0..2 (0x0040E601 to 0x0040E60D), so 5 stays 5 and -1 stays -1.
+    #[test]
+    fn the_texture_quality_is_given_unclamped() {
+        let of =
+            |v: &str| Options::from_texts(Some(&format!("[VideoOptions]\nTexturePack={v}\n")), None).texture_quality();
+        assert_eq!(of("0"), 0);
+        assert_eq!(of("1"), 1);
+        assert_eq!(of("2"), 2);
+        assert_eq!(of("5"), 5);
+        assert_eq!(of("-1"), -1);
     }
 
     /// `[Movies] FirstRun` is set unless the file says 0 (`CClientOptions::CClientOptions` writes 1 before the ini is read,

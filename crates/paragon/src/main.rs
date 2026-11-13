@@ -203,9 +203,10 @@ fn main() -> AppExit {
             .map(|d| d.join("BioWare").join("Dragon Age"))
             .filter(|d| d.is_dir())
     });
-    // The texture quality option (VideoOptions.TexturePack, 0 to 2) before the index and any picture: it chooses the
-    // textures folder (BuildTextureFolders 0x005FB800) and the mips dropped (SetTextureQuality 0x00459060).
-    daolib_sys::set_texture_quality(ui::options::load().number("VideoOptions.TexturePack").clamp(0.0, 2.0) as i32);
+    // The texture quality option (VideoOptions.TexturePack, the client options' +0x4A0) before the index and any picture:
+    // it chooses the textures folder (BuildTextureFolders 0x005FB800) and the mips dropped (SetTextureQuality 0x00459060),
+    // given as read, unclamped (core's Options::texture_quality, EclipseGame::InitializeGraphics 0x0040E4F0).
+    daolib_sys::set_texture_quality(ui::options::load().texture_quality());
     // The language the game takes from DragonAge.ini's Locale (the options' +0x118): the locale and voice folders and the
     // talk tables follow it (core's install::Options::language); en-us where the file has none. The campaign stays
     // "Single Player" (core's default) until a module says otherwise.

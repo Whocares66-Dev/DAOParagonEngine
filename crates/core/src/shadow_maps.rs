@@ -219,6 +219,31 @@ pub fn update_splits_widened(near: f32, far: f32, blend: f32) -> (f32, f32) {
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn detail_of(text: &str) -> i32 {
+        graphics_detail_of(&Options::from_texts(
+            Some(&format!("[VideoOptions]\nGraphicsDetailLevel={text}\n")),
+            None,
+        ))
+    }
+
+    /// `EclipseGame::InitializeGraphics` (0x0040E4F0) clamps the option at +0x4F0 to 0..3 before `SetGraphicsDetailLevel`
+    /// gets it (0x0040E5E6 to 0x0040E5F3): below 0 is 0, above 3 is 3, the rest unchanged.
+    #[test]
+    fn the_start_up_clamps_the_detail_to_0_to_3() {
+        assert_eq!(detail_of("-1"), 0);
+        assert_eq!(detail_of("0"), 0);
+        assert_eq!(detail_of("1"), 1);
+        assert_eq!(detail_of("2"), 2);
+        assert_eq!(detail_of("3"), DETAIL_MOST);
+        assert_eq!(detail_of("4"), DETAIL_MOST);
+        assert_eq!(detail_of("100"), DETAIL_MOST);
+    }
+}
+
+#[cfg(test)]
 mod reach_tests {
     use super::*;
 
