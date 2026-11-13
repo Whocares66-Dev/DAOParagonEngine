@@ -387,12 +387,14 @@ def owners(wt, done, why):
 # The crates whose clippy and tests the batch's check runs itself, each with its package and its test targets: the two
 # the gate runs clippy over (gate.sh). The shim's bindings are here since trains 183311 and 185258 were the first to see
 # a batch's lint there, a native function it declared that the shim does not have, and a test that fails over the
-# install. The app's build, and so its tests' run, stays the train's. The last of the three says whether the crate's
-# whole suite is run or only the batch's own tests: the core's is run whole, since a batch that broke a test already
-# there (b2-1112-221055, in crates/core/tests/items.rs) passed its check, failed its train, and no batch could be blamed
-# for a file none had touched. Measured as a slot runs it: 463 s to build the suite the first time in a build folder,
-# then 27 s after an edit against 19 s for the unit tests alone. The bindings' suite reads the install and stays named.
-CHECKED = {"crates/core/": ("paragon-core", ("--lib", "--tests"), True),
+# install. The app's build, and so its tests' run, stays the train's. The last of the three says whether every test of
+# those targets is run or only the batch's own: the core's unit tests are all run, so that a batch which breaks one
+# already there is told (b2-1112-221055 broke one, passed its check and failed its train). They are one binary that the
+# batch's own tests build anyway, so all of them cost seconds. The core's tests folder is 75 more binaries, each rebuilt
+# after a change to the crate: run in every check from 00:05 to 01:42 on 2026-11-13, they took a batch's last checks
+# from about 3.6 minutes to 6 and more and the run from about 65 functions an hour to 45, so they stay the train's
+# until that folder is one binary. The bindings' suite reads the install and stays the batch's own tests.
+CHECKED = {"crates/core/": ("paragon-core", ("--lib",), True),
            "crates/daolib-sys/": ("daolib-sys", ("--lib", "--tests"), False)}
 
 
