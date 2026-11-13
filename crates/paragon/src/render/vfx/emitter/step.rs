@@ -2719,4 +2719,281 @@ mod tests {
         let (got, expected) = spread_against(&spreading(1), p, Vec3::X, Vec3::Y);
         assert_eq!(got, expected);
     }
+
+    /// Fixture: a ribbon emitter (`ObjectNodeEmitterSpriteLinked<SpriteParticle>`: linked, no mesh, no physics).
+    fn ribbon_emitter() -> Emitter {
+        Emitter {
+            link_particles_together: true,
+            ..sprite_emitter()
+        }
+    }
+
+    /// The tags (inverse lives) of a step's particles, oldest first.
+    fn tags_of(sim: &EmitterSim) -> Vec<f32> {
+        sim.particles.iter().map(|p| p.inv_life).collect()
+    }
+
+    /// `UpdateParticles` 0x00584C20 (0x00584C48-0x00584C5D): an age of 0 or more, 0 included, grows by the step.
+    #[test]
+    fn ribbon_update_particles_ages_from_zero() {
+        let sim = sprite_step(
+            &ribbon_emitter(),
+            vec![sprite(0.01, 0.0, 0.0), sprite(0.01, 0.5, 0.0)],
+            0.25,
+        );
+        let ages: Vec<f32> = sim.particles.iter().map(|p| p.age).collect();
+        assert_eq!(ages, vec![0.25, 0.75]);
+    }
+
+    /// `UpdateParticles` 0x00584C20 (0x00584C60-0x00584C68): a negative age kills the particle, and the death takes
+    /// every older one with it; the younger stay.
+    #[test]
+    fn ribbon_update_particles_removes_a_negative_age_and_the_older() {
+        let sim = sprite_step(
+            &ribbon_emitter(),
+            vec![
+                sprite(0.01, 0.0, 0.0),
+                sprite(0.02, -1.0, 0.0),
+                sprite(0.03, 0.0, 0.0),
+                sprite(0.04, 0.0, 0.0),
+            ],
+            0.25,
+        );
+        assert_eq!(tags_of(&sim), vec![0.03, 0.04]);
+    }
+
+    /// `UpdateParticles` 0x00584C20 (0x00584C6A-0x00584C7B): age times inverse life at 1 or more kills; below 1, or a
+    /// NaN product, lives; an inverse life of -1 never ages out.
+    #[test]
+    fn ribbon_update_particles_kills_at_the_end_of_life() {
+        // 0.25 + 0.25 = 0.5 aged: x 2 is exactly 1 (dies).
+        let sim = sprite_step(
+            &ribbon_emitter(),
+            vec![sprite(1.0, 0.25, 0.0), sprite(2.0, 0.25, 0.0), sprite(1.5, 0.25, 0.0)],
+            0.25,
+        );
+        assert_eq!(tags_of(&sim), vec![1.5]);
+        // x 1 is 0.5, x 1.9 is 0.95, x NaN, x -1: all live.
+        let sim = sprite_step(
+            &ribbon_emitter(),
+            vec![
+                sprite(1.0, 0.25, 0.0),
+                sprite(1.9, 0.25, 0.0),
+                sprite(f32::NAN, 0.25, 0.0),
+                sprite(-1.0, 0.25, 0.0),
+            ],
+            0.25,
+        );
+        assert_eq!(sim.particles.len(), 4);
+    }
+
+    /// `UpdateParticles` 0x00584C20 (0x00584C54, 0x00584C68, 0x00584C7B): a NaN age neither grows nor kills, every test
+    /// on it unordered.
+    #[test]
+    fn ribbon_update_particles_leaves_a_nan_age_alive() {
+        let sim = sprite_step(
+            &ribbon_emitter(),
+            vec![sprite(0.01, f32::NAN, 0.0), sprite(0.02, 0.0, 0.0)],
+            0.25,
+        );
+        assert_eq!(tags_of(&sim), vec![0.01, 0.02]);
+        assert!(sim.particles[0].age.is_nan());
+    }
+
+    /// `UpdateParticles` 0x00584C20 (0x00584C7D-0x00584CAF): each death pops the head through the dying one, so two
+    /// deaths take everything up to the younger, the living between them too.
+    #[test]
+    fn ribbon_update_particles_removes_through_the_youngest_death() {
+        let sim = sprite_step(
+            &ribbon_emitter(),
+            vec![
+                sprite(0.01, 0.0, 0.0),
+                sprite(0.02, -1.0, 0.0),
+                sprite(0.03, 0.0, 0.0),
+                sprite(0.04, -1.0, 0.0),
+                sprite(0.05, 0.0, 0.0),
+            ],
+            0.25,
+        );
+        assert_eq!(tags_of(&sim), vec![0.05]);
+    }
+
+    /// `UpdateParticles` 0x00584C20 (0x00584CCA-0x00584CDA): after a death the loop goes on, the younger aged and moved in
+    /// the same step, once.
+    #[test]
+    fn ribbon_update_particles_ages_and_moves_the_younger_after_a_death() {
+        let sim = sprite_step(
+            &ribbon_emitter(),
+            vec![sprite(0.01, -1.0, 1.0), sprite(0.02, 0.0, 1.0)],
+            0.25,
+        );
+        assert_eq!(tags_of(&sim), vec![0.02]);
+        assert_eq!(sim.particles[0].age, 0.25);
+        assert!(
+            (sim.particles[0].position.x - 0.25).abs() < 1e-6,
+            "{}",
+            sim.particles[0].position.x
+        );
+    }
+
+    /// `UpdateParticles` 0x00584C20: a survivor is moved by `SpriteParticle::Update` 0x0057BF30 (0x00584CC5, its velocity
+    /// times the step) and turned by `UpdateOrientation` 0x0057C7B0 (0x00584D18, its spin into its angle).
+    #[test]
+    fn ribbon_update_particles_runs_update_then_orientation() {
+        let mut p = sprite(0.01, 0.0, 2.0);
+        p.spin = 1.0;
+        let sim = sprite_step(&ribbon_emitter(), vec![p], 0.25);
+        let p = sim.particles[0];
+        assert!((p.position.x - 0.5).abs() < 1e-6, "{}", p.position.x);
+        assert!((p.angle - 0.25 * std::f32::consts::TAU).abs() < 1e-5, "{}", p.angle);
+    }
+
+    /// `UpdateParticles` 0x00584C20 (0x00584CE0-0x00584D2D): the orientation pass runs oldest first, so the movement
+    /// spread's draws go to the particles in birth order, on one stream.
+    #[test]
+    fn ribbon_update_particles_spreads_in_birth_order() {
+        let emitter = Emitter {
+            link_particles_together: true,
+            ..spreading(1)
+        };
+        let mut older = sprite(0.01, 0.0, 0.0);
+        older.velocity = Vec3::new(0.0, 0.0, 1.0);
+        older.axes = (Vec3::X, Vec3::Y);
+        let mut younger = older;
+        younger.inv_life = 0.02;
+        younger.velocity = Vec3::new(1.0, 0.0, 0.0);
+        let sim = sprite_step(&emitter, vec![older, younger], STEP);
+        let live = &sim.live;
+        let mut random = Lcg::default();
+        let expected: Vec<Vec3> = [older, younger]
+            .iter()
+            .map(|p| {
+                Vec3::from(apply_movement_spread(
+                    p.velocity.to_array(),
+                    Vec3::X.to_array(),
+                    Vec3::Y.to_array(),
+                    live.movement_delay,
+                    live.movement_spread.to_array(),
+                    STEP,
+                    &mut random,
+                ))
+            })
+            .collect();
+        let got: Vec<Vec3> = sim.particles.iter().map(|p| p.velocity).collect();
+        assert_eq!(got, expected);
+    }
+
+    /// `UpdateParticles` 0x00584C20: the kill test (0x00584C60) comes before `SpriteParticle::Update` (0x00584CC5), so a
+    /// joint Update ages to -1 on a target hit stays to the end of that step and goes at the next.
+    #[test]
+    fn ribbon_update_particles_removes_a_target_hit_at_the_next_step() {
+        let emitter = Emitter {
+            target_attraction: 1.0,
+            target_radius: -1.0,
+            kill_particle_when_target_hit: true,
+            ..ribbon_emitter()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        let mut p = sprite(0.01, 0.0, -1.0);
+        p.position = Vec3::new(0.05, 0.0, 0.0);
+        sim.particles = vec![p];
+        let a = Affine3A::IDENTITY;
+        let mut random = Lcg::default();
+        for _ in 0..2 {
+            assert_eq!(sim.particles.len(), 1);
+            step_emitter(
+                &mut sim,
+                &emitter,
+                0.1,
+                a,
+                a,
+                a,
+                a,
+                Some(Vec3::ZERO),
+                false,
+                None,
+                1.0,
+                &mut random,
+                &EYE,
+            );
+            if !sim.particles.is_empty() {
+                assert_eq!(sim.particles[0].age, -1.0);
+            }
+        }
+        assert!(sim.particles.is_empty());
+    }
+
+    /// `UpdateParticles` 0x00584C20 (0x00584C32, 0x00584CEC): with no joints nothing happens, no draw made.
+    #[test]
+    fn ribbon_update_particles_with_none_does_nothing() {
+        let emitter = Emitter {
+            link_particles_together: true,
+            ..spreading(1)
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        let mut random = Lcg::default();
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            &mut sim,
+            &emitter,
+            STEP,
+            a,
+            a,
+            a,
+            a,
+            None,
+            false,
+            None,
+            1.0,
+            &mut random,
+            &EYE,
+        );
+        assert!(sim.particles.is_empty());
+        assert_eq!(random.0, Lcg::default().0, "no draw");
+    }
+
+    /// `UpdateParticles` 0x00584C20 never calls `UpdateSplats` 0x005411B0 (its calls are 0x005502B0, 0x0057BF30, 0x0057C7B0,
+    /// 0x00584920 and slot +0xB8), nor does the update 0x00552CF0: a ribbon's splats do not age.
+    #[test]
+    fn ribbon_update_particles_leaves_the_splats() {
+        let emitter = Emitter {
+            splat: Some(daolib_sys::Splat {
+                width: 1.0,
+                height: 1.0,
+                samples_width: 2,
+                samples_height: 2,
+                life: 0.15,
+                ..daolib_sys::Splat::default()
+            }),
+            ..ribbon_emitter()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        spawn_splat(
+            &mut sim.splats,
+            emitter.splat.as_ref().unwrap(),
+            Vec3::ZERO,
+            None,
+            &mut Lcg::default(),
+        );
+        let a = Affine3A::IDENTITY;
+        let mut random = Lcg::default();
+        for _ in 0..2 {
+            step_emitter(
+                &mut sim,
+                &emitter,
+                0.1,
+                a,
+                a,
+                a,
+                a,
+                None,
+                false,
+                None,
+                1.0,
+                &mut random,
+                &EYE,
+            );
+        }
+        assert_eq!(sim.splats.len(), 1);
+    }
 }
