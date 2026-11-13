@@ -242,15 +242,15 @@ impl Functions<'_> {
     /// 1 or 0 the movie gets back (type 3, the byte widened, 0x0071527D..0x00715297). Both ids come in turn from one wide
     /// stringstream's `operator>>` ([`read_unsigned`], 0x00715230 and 0x00715246), each preset 0xFFFFFFFF (0x00715228 and
     /// 0x0071523E), which `operator>>` leaves as it is when it finds no number: 0xFFFFFFFF is no object, so no answer. The
-    /// creature is any creature of the world
-    /// (`CClientExoApp::GetCreatureById` 0x005D58C0), the item any item (`GetItemById` 0x005D5870); either missing, no
-    /// answer (0x0071526F, 0x00715273).
+    /// creature is any object of the world of type creature (`CClientExoApp::GetCreatureById` 0x005D58C0), the item any of
+    /// type item (`GetItemById` 0x005D5870, which asks the type byte alone, 0x005D589F); either missing, no answer
+    /// (0x0071526F, 0x00715273).
     pub fn creature_can_use_item(&mut self, args: &str) -> Option<bool> {
         let mut rest = args;
         let creature = read_unsigned(&mut rest)?;
         let item = read_unsigned(&mut rest)?;
-        let creature_there = self.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature);
-        (creature_there && self.item(item).is_some()).then(|| self.can_use_item(creature, item))
+        let is = |id: u32, kind: ObjectType| self.world.get(id).is_some_and(|o| o.kind == kind);
+        (is(creature, ObjectType::Creature) && is(item, ObjectType::Item)).then(|| self.can_use_item(creature, item))
     }
 }
 
@@ -471,8 +471,8 @@ mod tests {
         assert_eq!(ask(&mut world, &format!("{placeable} {item}")), None);
     }
 
-    /// 0x00715273: an id that is no item (none, or an object that holds no item, 0x005D5870) answers nothing, even where
-    /// the creature is there.
+    /// 0x00715273: an id that is no item (none, or an object of another type, 0x005D589F) answers nothing, even where the
+    /// creature is there.
     #[test]
     fn creature_can_use_item_0x00715180_without_an_item_answers_nothing() {
         let (mut world, creature, _) = creature_and_item();
