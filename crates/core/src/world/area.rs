@@ -425,6 +425,75 @@ pub fn add_store(
 mod tests {
     use super::*;
 
+    /// A world with one placed creature, the object whose listeners `EventListener::ReadFromGff3` (0x00706290) fills.
+    fn listened() -> (crate::World, u32) {
+        let mut world = crate::World::default();
+        let id = world.add(crate::world::ObjectType::Creature, "c", "c", 0, [0.0; 3]);
+        (world, id)
+    }
+
+    /// The object's instance block with these EventListeners records, in the file's order.
+    fn records(listeners: Vec<(i32, Vec<u32>)>) -> InstanceReactions {
+        InstanceReactions {
+            listeners,
+            ..Default::default()
+        }
+    }
+
+    /// 0x00706290: the record's event type is its EventType, 0 where the struct has none (default `PUSH 0x0` at 0x007062A9,
+    /// stored to +0 at 0x007062CC); its ids listen under that type.
+    #[test]
+    fn read_from_gff3_0x00706290_ids_listen_under_the_event_type() {
+        let (mut w, c) = listened();
+        w.read_instance_reactions(c, &records(vec![(0, vec![5]), (1003, vec![6])]));
+        assert_eq!(w.listeners_of(c, 0), [5]);
+        assert_eq!(w.listeners_of(c, 1003), [6]);
+    }
+
+    /// 0x007062D6: a record without OjbectList gets no ids (GetList's answer other than 1 jumps past the loop), and the
+    /// records after it are still read.
+    #[test]
+    fn read_from_gff3_0x007062d6_a_record_without_a_list_registers_nothing() {
+        let (mut w, c) = listened();
+        w.read_instance_reactions(c, &records(vec![(3, vec![]), (4, vec![8])]));
+        assert!(w.listeners_of(c, 3).is_empty());
+        assert_eq!(w.listeners_of(c, 4), [8]);
+    }
+
+    /// 0x007062E8: an empty OjbectList gets no ids (count <= 0, JLE past the loop).
+    #[test]
+    fn read_from_gff3_0x007062e8_an_empty_list_registers_nothing() {
+        let (mut w, c) = listened();
+        w.read_instance_reactions(c, &records(vec![(3, vec![])]));
+        assert!(w.listeners_of(c, 3).is_empty());
+    }
+
+    /// 0x007062F0-0x0070633B: each element's ObjectId is appended, one per element, from index 0 up (push_back at
+    /// 0x00706325), so the ids keep the list's order.
+    #[test]
+    fn read_from_gff3_0x007062f0_ids_are_appended_in_list_order() {
+        let (mut w, c) = listened();
+        w.read_instance_reactions(c, &records(vec![(3, vec![12, 11, 13])]));
+        assert_eq!(w.listeners_of(c, 3), [12, 11, 13]);
+    }
+
+    /// 0x00706302: an element without ObjectId reads 0 (ReadFieldINT's default) and still takes its place in the list.
+    #[test]
+    fn read_from_gff3_0x00706302_an_element_without_an_id_is_id_0_in_its_place() {
+        let (mut w, c) = listened();
+        w.read_instance_reactions(c, &records(vec![(3, vec![4, 0, 6])]));
+        assert_eq!(w.listeners_of(c, 3), [4, 0, 6]);
+    }
+
+    /// 0x00706325: the ids are pushed onto the vector at +4, never cleared, so they follow those already registered.
+    #[test]
+    fn read_from_gff3_0x00706325_ids_follow_those_already_registered() {
+        let (mut w, c) = listened();
+        w.listen(c, 9, 3);
+        w.read_instance_reactions(c, &records(vec![(3, vec![10])]));
+        assert_eq!(w.listeners_of(c, 3), [9, 10]);
+    }
+
     #[test]
     fn a_vartable_lays_over_the_locals_with_resources_apart_from_strings() {
         let mut l = Locals::default();
