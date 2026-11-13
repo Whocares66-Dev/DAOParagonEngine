@@ -883,7 +883,11 @@ pub fn entry_of(list: &[String], at: f32) -> String {
 /// 1e-6 at 0x00B1AB70 compared with the slider's value).
 pub const BEARD_THRESHOLD: f32 = 1e-6;
 
-/// Whether the head has a beard: the Beard slider's (0x2A) value, as the movie moved it or as read back, above
+/// The Beard slider's id, whose place `AddAppearanceSlider` 0x00739B10 keeps at +0x114 (the id compared at
+/// 0x00739CDD-0x00739CFA) for `CharGenUpdateBeardMessage` 0x00737050 to read.
+pub const BEARD_SLIDER: u8 = 0x2A;
+
+/// Whether the head has a beard: the Beard slider's ([`BEARD_SLIDER`]) value, as the movie moved it or as read back, above
 /// [`BEARD_THRESHOLD`]; with no Beard slider (`AddAppearanceSlider` 0x00739B10 keeps +0x114 at -1) there is none. This is
 /// `GUICharGen::HandleMessage_CharGenUpdateBeardMessage`'s rule (0x00737050: a beard sets groups 5 and 6, Mouth and
 /// Jaw / Cheeks, not enabled, none sets them enabled), kept as state read by the groups' `Enabled`
@@ -891,9 +895,9 @@ pub const BEARD_THRESHOLD: f32 = 1e-6;
 pub fn bearded(sliders: &[Slider], moved: &[(u8, f32)]) -> bool {
     let beard = moved
         .iter()
-        .find(|(id, _)| *id == 0x2A)
+        .find(|(id, _)| *id == BEARD_SLIDER)
         .map(|(_, v)| *v)
-        .or_else(|| sliders.iter().find(|s| s.id == 0x2A).map(|s| s.value));
+        .or_else(|| sliders.iter().find(|s| s.id == BEARD_SLIDER).map(|s| s.value));
     beard.is_some_and(|b| b > BEARD_THRESHOLD)
 }
 
@@ -1203,7 +1207,7 @@ mod tests {
 
     fn beard_slider(value: f32) -> Slider {
         Slider {
-            id: 0x2A,
+            id: BEARD_SLIDER,
             name: "Beard".into(),
             group: 6,
             value,
@@ -1261,8 +1265,8 @@ mod tests {
     /// 0x00737050 reads the slider's current value: one the movie moved wins over the one it was built with.
     #[test]
     fn handle_message_char_gen_update_beard_message_reads_the_moved_value() {
-        assert!(bearded(&[beard_slider(0.0)], &[(0x2A, 2.0)]));
-        assert!(!bearded(&[beard_slider(2.0)], &[(0x2A, 0.0)]));
+        assert!(bearded(&[beard_slider(0.0)], &[(BEARD_SLIDER, 2.0)]));
+        assert!(!bearded(&[beard_slider(2.0)], &[(BEARD_SLIDER, 0.0)]));
         assert!(!bearded(&[beard_slider(0.0)], &[(0x29, 2.0)]));
     }
 
