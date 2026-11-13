@@ -410,4 +410,70 @@ mod tests {
         assert_eq!(training_group(false, GameMode::Explore, 0, SESSION), Some(false));
         assert_eq!(training_group(false, GameMode::Explore, 0, 0), None);
     }
+
+    /// The input's groups after the movies' commands, run through the interface's system.
+    fn run(modes: InputModes, commands: &[(&str, &str)]) -> InputModes {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let sent = ContextCommands::default();
+        for (name, args) in commands {
+            sent.send(ContextCommand::parse(name, args).expect("a context command"));
+        }
+        world.insert_resource(sent);
+        world.insert_resource(modes);
+        world.run_system_once(interface).unwrap();
+        world.remove_resource::<InputModes>().unwrap()
+    }
+
+    #[test]
+    fn activate_context_turns_a_made_group_on() {
+        let modes = run(
+            InputModes::default(),
+            &[
+                ("CreateContext", "MenuContext"),
+                ("EnableGameMessage", "MenuContext OpenMenuMessage"),
+                ("ActivateContext", "MenuContext"),
+            ],
+        );
+        assert!(modes.allows_text("OpenMenuMessage"));
+    }
+
+    #[test]
+    fn activate_context_on_an_unknown_name_changes_nothing() {
+        let modes = run(InputModes::default(), &[("ActivateContext", "MenuContext")]);
+        assert_eq!(modes.named("MenuContext"), None);
+        assert!(!modes.allows_text("OpenMenuMessage"));
+    }
+
+    #[test]
+    fn activate_context_leaves_out_a_group_in_a_slot() {
+        // PushContext puts the group in the interface's slot; the activate then does nothing, so once the pop empties
+        // the slot the group is off.
+        let modes = run(
+            InputModes::default(),
+            &[
+                ("CreateContext", "MenuContext"),
+                ("EnableGameMessage", "MenuContext OpenMenuMessage"),
+                ("PushContext", "MenuContext"),
+                ("ActivateContext", "MenuContext"),
+                ("PopContext", "MenuContext"),
+            ],
+        );
+        assert!(!modes.allows_text("OpenMenuMessage"));
+    }
+
+    #[test]
+    fn activate_context_twice_is_undone_by_one_deactivate() {
+        let modes = run(
+            InputModes::default(),
+            &[
+                ("CreateContext", "MenuContext"),
+                ("EnableGameMessage", "MenuContext OpenMenuMessage"),
+                ("ActivateContext", "MenuContext"),
+                ("ActivateContext", "MenuContext"),
+                ("DeactivateContext", "MenuContext"),
+            ],
+        );
+        assert!(!modes.allows_text("OpenMenuMessage"));
+    }
 }
