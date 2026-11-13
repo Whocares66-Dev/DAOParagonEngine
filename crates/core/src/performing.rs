@@ -495,6 +495,29 @@ impl SwingPick {
         self.0 = Some((result, mask, index));
         index
     }
+
+    /// `CombatAnimTable::PickNonRepeating` 0x00A3AFE0: the animation of the row of `table` picked for the key (`result` and
+    /// `mask`, [`crate::swing::CombatAnimTable::animations_for`]), the index among the key's rows being [`SwingPick::pick`]'s.
+    /// A key with one row answers it, and a key with no rows (no list, or an empty one: 0x00A3AFF5, 0x00A3B000, 0x00A3B011)
+    /// the table's row 0 ([`crate::swing::CombatAnimTable::no_rows_animation`], 0x00A3B0C6); neither draws `random` (the C
+    /// runtime's `rand()` 0x008E6A8E) nor changes the pick kept. The swing then plays the answer as any row: its clip where the
+    /// creature has one, else Attack v1 (`CCCreature::PlayAttackAnimationRow` 0x006A41A0).
+    ///
+    /// Left out: the answer `ECDynArray<int>::s_default` for an index past the list (0x00A3B0B6), which no pick reaches (the
+    /// index is taken modulo the count at 0x00A3B079, or is 0 with one row).
+    pub fn pick_non_repeating(
+        &mut self,
+        table: &crate::swing::CombatAnimTable,
+        result: i32,
+        mask: u8,
+        random: impl FnMut() -> u32,
+    ) -> i32 {
+        let pool = u32::try_from(result).map_or_else(|_| Vec::new(), |r| table.animations_for(u32::from(mask), r));
+        match pool.len() {
+            0 => table.no_rows_animation(),
+            n => pool[self.pick(n, result, mask, random)],
+        }
+    }
 }
 
 /// The target's evade on a miss (lib-agent-2, anim2hit 3 and cbt-ev, 0x006AAE20): the gate (cbt-ev, "Q3", read at 0x006AAE9E to
@@ -1549,15 +1572,117 @@ mod tests {
         panic!("rand() is not called here")
     }
 
-    /// `CombatAnimTable::PickNonRepeating` 0x00A3AFE0: no rows (no list, or an empty one) returns 0 with no draw
-    /// (0x00A3AFF5..0x00A3B011 to 0x00A3B0C5), and the attacker's kept pick stays.
+    /// A swing table's rows: four for a main-hand hit (10 to 13), two for a main-hand miss (20, 21), one for an off-hand hit
+    /// (30), none for an off-hand miss.
+    fn swing_rows() -> Vec<crate::swing::AnimRow> {
+        let row = |wield, result, animation| crate::swing::AnimRow {
+            wield,
+            result,
+            animation,
+        };
+        vec![
+            row(1, 1, 10),
+            row(1, 3, 20),
+            row(1, 1, 11),
+            row(2, 1, 30),
+            row(1, 1, 12),
+            row(1, 3, 21),
+            row(1, 1, 13),
+        ]
+    }
+
+    /// [`swing_rows`] as a table 104 whose rows follow a row 0 with this AttackerAnimation.
+    struct SwingData(Option<i32>);
+
+    impl crate::world::game::Data for SwingData {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != crate::swing::SWING_TABLE {
+                return None;
+            }
+            if row == crate::swing::NO_ROWS_ROW {
+                return if column == "AttackerAnimation" { self.0 } else { None };
+            }
+            let r = swing_rows().get(usize::try_from(row - 1).ok()?).copied()?;
+            match column {
+                "WeaponWield" => i32::try_from(r.wield).ok(),
+                "AttackerResult" => i32::try_from(r.result).ok(),
+                "AttackerAnimation" => Some(r.animation),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == crate::swing::SWING_TABLE).then(|| swing_rows().len() as i32 + 1)
+        }
+        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+            (table == crate::swing::SWING_TABLE).then_some(index)
+        }
+    }
+
+    /// `CombatAnimTable::PickNonRepeating` 0x00A3AFE0: a key with no rows (no list, or an empty one: 0x00A3AFF5..0x00A3B011)
+    /// answers the table's row 0 (`XOR EAX, EAX` at 0x00A3B0C6) with no draw, and the attacker's kept pick stays. The swing
+    /// reads that row's AttackerAnimation as any picked row's (0x007A8A47): here 55, and 0 where the row has none. It is not
+    /// Attack v1.
     #[test]
-    fn pick_non_repeating_0x00a3afe0_with_no_rows_is_0_and_keeps_nothing() {
+    fn pick_non_repeating_0x00a3afe0_with_no_rows_answers_the_tables_row_0_and_keeps_the_last() {
+        let table = crate::swing::CombatAnimTable::load(&SwingData(Some(55)));
         let mut p = SwingPick::default();
-        assert_eq!(p.pick(3, 1, 1, || 2), 2);
-        assert_eq!(p.pick(0, 1, 1, no_draw), 0);
-        // The kept pick is still index 2: the same key steps past it.
-        assert_eq!(p.pick(3, 1, 1, || 0), 0, "(2 + 1 + 0) % 3");
+        assert_eq!(p.pick_non_repeating(&table, 1, 1, || 2), 12);
+        assert_eq!(
+            p.pick_non_repeating(&table, 3, 2, no_draw),
+            55,
+            "an off-hand miss has no rows"
+        );
+        assert_eq!(p.pick_non_repeating(&table, 1, 0, no_draw), 55, "no hand landed");
+        // The kept pick is still index 2 of the main-hand hits: the same key steps past it, (2 + 1 + 0 % 2) % 4.
+        assert_eq!(p.pick_non_repeating(&table, 1, 1, || 0), 13);
+
+        let bare = crate::swing::CombatAnimTable::load(&SwingData(None));
+        assert_eq!(
+            SwingPick::default().pick_non_repeating(&bare, 3, 2, no_draw),
+            0,
+            "row 0 without an animation"
+        );
+        let made = crate::swing::CombatAnimTable::new(swing_rows());
+        assert_eq!(SwingPick::default().pick_non_repeating(&made, 3, 2, no_draw), 0);
+    }
+
+    /// `CombatAnimTable::PickNonRepeating` 0x00A3AFE0: a key with one row answers that row with no draw and stores nothing (JBE
+    /// at 0x00A3B047), so the pick kept for another key is still there.
+    #[test]
+    fn pick_non_repeating_0x00a3afe0_with_one_row_answers_it_and_keeps_the_last() {
+        let table = crate::swing::CombatAnimTable::new(swing_rows());
+        let mut p = SwingPick::default();
+        assert_eq!(p.pick_non_repeating(&table, 1, 1, || 2), 12);
+        assert_eq!(p.pick_non_repeating(&table, 1, 2, no_draw), 30);
+        assert_eq!(
+            p.pick_non_repeating(&table, 1, 1, || 0),
+            13,
+            "index 2 still stepped from"
+        );
+    }
+
+    /// `CombatAnimTable::PickNonRepeating` 0x00A3AFE0: the answer is the row at the picked index of the key's list, in the
+    /// list's order (0x00A3B0A6..0x00A3B0A9), which is the table's for one key.
+    #[test]
+    fn pick_non_repeating_0x00a3afe0_answers_the_row_at_the_index_in_the_lists_order() {
+        let table = crate::swing::CombatAnimTable::new(swing_rows());
+        let rows: Vec<i32> = (0..4)
+            .map(|draw| SwingPick::default().pick_non_repeating(&table, 1, 1, || draw))
+            .collect();
+        assert_eq!(rows, [10, 11, 12, 13]);
+        let mut p = SwingPick::default();
+        assert_eq!(p.pick_non_repeating(&table, 3, 1, || 1), 21);
+        assert_eq!(
+            p.pick_non_repeating(&table, 3, 1, no_draw),
+            20,
+            "two rows: the other one"
+        );
     }
 
     /// One row: that row, no draw, and the kept pick left as it was (JBE at 0x00A3B047 skips the draw and the store).

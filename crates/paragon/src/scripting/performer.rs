@@ -5,7 +5,7 @@
 pub(super) mod effects;
 
 use super::abilities::{CASTS, MISSING_NODE_MS, cast_events};
-use super::attack::{ATTACK_SWING, AttackState, Body, CombatAnimTable, SwingEvents};
+use super::attack::{AttackState, Body, CombatAnimTable, SwingEvents};
 use super::install_data::InstallData;
 use super::route::Searching;
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
@@ -1650,8 +1650,9 @@ impl Performer {
     /// result) and the hands that landed (`mask`: 1 the main hand's, 2 the off hand's, 3 both, and for every creature that does
     /// not dual wield, which takes the rows of either hand: [`CombatAnimTable::animations_for`]), at random, never the one it
     /// last swung for the same key (with more than two, nor the one before it). The pool is the table's, whatever clips the
-    /// creature has: a row it has no clip for plays Attack v1 (`0x006A41A0`'s fallback to row 107, DAOLib dev/ANIMATION.md), as an
-    /// empty pool does (a dual wielder's mask of 0 finds no row). The draws are the C runtime's `rand()` (0x008E6A8E, called
+    /// creature has: a row it has no clip for plays Attack v1 (`0x006A41A0`'s fallback to row 107, DAOLib dev/ANIMATION.md). An
+    /// empty pool (a dual wielder's mask of 0 finds no row) answers the table's row 0's animation (0x00A3B0C6,
+    /// `CombatAnimTable::no_rows_animation`), played as any row is. The draws are the C runtime's `rand()` (0x008E6A8E, called
     /// at 0x00A3B057 and 0x00A3B06E), the world's shared stream.
     pub(super) fn pick_swing(
         &mut self,
@@ -1660,11 +1661,8 @@ impl Performer {
         mask: u8,
         random: &mut paragon_core::random::Randoms,
     ) -> i32 {
-        let pool = u32::try_from(result).map_or_else(|_| Vec::new(), |r| table.animations_for(u32::from(mask), r));
-        if pool.len() <= 1 {
-            return pool.first().copied().unwrap_or(ATTACK_SWING);
-        }
-        pool[self.swing_pick.pick(pool.len(), result, mask, || random.crt_rand())]
+        self.swing_pick
+            .pick_non_repeating(table, result, mask, || random.crt_rand())
     }
 
     /// A move's cycle, where the creature is already moving (a move retargeted, a path found again): from a standstill
