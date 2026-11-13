@@ -695,6 +695,47 @@ mod tests {
         assert_eq!(c.last_step, 0.5);
     }
 
+    /// A train whose channels stand at these currents (and targets elsewhere).
+    fn train_at(axes: [f32; 3], strength: f32) -> GustTrain {
+        let mut train = GustTrain::new(block());
+        for (channel, value) in train.axes.iter_mut().zip(axes) {
+            channel.current = value;
+            channel.target = 100.0;
+        }
+        train.strength.current = strength;
+        train.strength.target = 100.0;
+        train
+    }
+
+    /// 0x005865B0-0x005865DD: each axis's current times the strength's current, one float product each.
+    #[test]
+    fn the_wind_is_each_axis_times_the_strength() {
+        let train = train_at([0.3, -0.7, 1.9], 2.5);
+        assert_eq!(train.get_wind_vector(), Vec3::new(0.3 * 2.5, -0.7 * 2.5, 1.9 * 2.5));
+    }
+
+    /// 0x005865B0-0x005865DD: the targets are never read; a target the current has not reached does not show.
+    #[test]
+    fn the_targets_do_not_show() {
+        let mut train = train_at([0.0, 1.0, 0.0], 3.0);
+        let before = train.get_wind_vector();
+        for channel in &mut train.axes {
+            channel.target = -50.0;
+        }
+        train.strength.target = 0.0;
+        assert_eq!(train.get_wind_vector(), before);
+        assert_eq!(before, Vec3::new(0.0, 3.0, 0.0));
+    }
+
+    /// 0x005865B0-0x005865DD: the direction is not renormalised; a short direction gives a short wind.
+    #[test]
+    fn the_direction_is_not_renormalised() {
+        let train = train_at([0.3, 0.4, 0.0], 2.0);
+        let wind = train.get_wind_vector();
+        assert_eq!(wind, Vec3::new(0.3 * 2.0, 0.4 * 2.0, 0.0));
+        assert!((wind.length() - 1.0).abs() < 1e-6, "{wind}");
+    }
+
     #[test]
     fn redcliffe_blows_only_in_gusts() {
         let mut train = GustTrain::new(block());
