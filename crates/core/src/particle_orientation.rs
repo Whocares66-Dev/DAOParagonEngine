@@ -38,10 +38,6 @@ fn sub([ax, ay, az]: [f32; 3], [bx, by, bz]: [f32; 3]) -> [f32; 3] {
     [ax - bx, ay - by, az - bz]
 }
 
-/// OrientationBehavior 2, flat to the world's z: the third entry of InitOrientation's jump table at 0x0057C798
-/// (0x0057C7A0) and of UpdateOrientation's at 0x0057CB04 (0x0057CB0C).
-pub const FACING_WORLD_Z: u32 = 2;
-
 /// OrientationBehavior 3, along the velocity: `CMP EBX, 0x3` at 0x0057C94C.
 pub const FACING_VELOCITY: u32 = 3;
 
@@ -94,7 +90,8 @@ pub fn sprite_particle_init_orientation(
             let [a, b, normal] = node;
             *axes = Axes { a, b, normal }
         }
-        FACING_WORLD_Z => *axes = WORLD_AXES,
+        // Facing 2, flat to the world's z: the one left below facing 3.
+        f if f < FACING_VELOCITY => *axes = WORLD_AXES,
         FACING_VELOCITY | FACING_WORLD_Z_AXIS => {
             let (d, other) = if facing == FACING_VELOCITY {
                 (neg(velocity), eye.forward)
@@ -150,7 +147,8 @@ pub fn sprite_particle_update_orientation(
             axes.a = rotate_about_axis(axes.a, axes.normal, angle);
             axes.b = rotate_about_axis(axes.b, axes.normal, angle);
         }
-        1 | FACING_WORLD_Z => {
+        // Facings 1 and 2, the emitter's z and the world's: those between facing 0 and facing 3.
+        1..FACING_VELOCITY => {
             if turn == 0.0 {
                 return;
             }
