@@ -1540,4 +1540,168 @@ mod tests {
             StanceStep::Hands { unarmed: None }
         );
     }
+
+    /// A world with an area, the hero in it and inactive, and `n` creatures in the area.
+    fn lod_world(n: usize) -> (World, Vec<u32>) {
+        use crate::world::ObjectType;
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = area;
+        w.get_mut(hero).unwrap().active = false;
+        let ids = (0..n)
+            .map(|_| w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]))
+            .collect();
+        (w, ids)
+    }
+
+    /// A pass outside explore and cutscenes, no fade time.
+    fn lod_cx() -> PassContext {
+        PassContext {
+            explore: false,
+            cutscene: false,
+            dt: 0.0,
+            game_dt: 0.0,
+        }
+    }
+
+    /// Class 2 candidates, all within band 0's edge.
+    fn near(ids: &[u32]) -> Vec<Candidate> {
+        ids.iter()
+            .enumerate()
+            .map(|(i, &id)| Candidate {
+                id,
+                distance: 1.0 + i as f32,
+                class: 2,
+            })
+            .collect()
+    }
+
+    /// A clock that moves `step` ms at each reading.
+    fn ticking(step: u64) -> impl FnMut() -> u64 {
+        let mut now = 0;
+        move || {
+            now += step;
+            now
+        }
+    }
+
+    /// `LodManager::Update` 0x00619060: dt is taken off the timer (0x00619070..0x0061907C) and the pass is due only when the
+    /// result is strictly below 0 (FCOMPP, TEST AH,0x41, JNZ at 0x00619088): exactly 0 and NaN are not due.
+    #[test]
+    fn lod_manager_update_0x00619060_is_due_only_strictly_below_zero() {
+        let mut timer = BandCountdown::default();
+        assert!(!timer.update(0.0), "0 - 0 is 0, not below");
+        assert!(timer.update(0.001), "below 0");
+        assert!(
+            !timer.update(crate::BAND_PERIOD),
+            "the reload less itself is exactly 0: not due"
+        );
+        assert!(timer.update(0.001), "then any time more is due");
+        assert!(!timer.update(f32::NAN), "NaN compares unordered: not due");
+    }
+
+    /// When due the timer is written the third of a second at 0x00B03C10 (0x0061908E..0x00619094): what went below 0 is not
+    /// carried over, so after a huge dt the next pass waits a whole interval.
+    #[test]
+    fn lod_manager_update_0x00619060_reload_drops_the_overshoot() {
+        let mut timer = BandCountdown::default();
+        assert!(timer.update(10.0));
+        assert!(
+            !timer.update(crate::BAND_PERIOD / 2.0),
+            "reloaded to the interval, not left at -10"
+        );
+        assert!(
+            !timer.update(crate::BAND_PERIOD / 2.0),
+            "the interval taken exactly: 0 is not due"
+        );
+        assert!(timer.update(0.001));
+    }
+
+    /// The constructor 0x00618CC0 leaves the timer 0.0: a fresh manager's first call with time is due and rebuilds; a call
+    /// with none is not.
+    #[test]
+    fn lod_manager_update_0x00619060_fresh_manager_is_due_at_the_first_call_with_time() {
+        let (mut w, ids) = lod_world(1);
+        let mut m = LodManager::default();
+        let mut clock = ticking(0);
+        assert!(!m.update(&mut w, 0.0, lod_cx(), |_| unreachable!("not due"), 0, &mut clock));
+        assert!(m.update(&mut w, 0.01, lod_cx(), |_| Some(near(&ids)), 0, &mut clock));
+        assert_eq!(crate::party::band(&w, ids[0]), Some(0));
+    }
+
+    /// The timer written -1.0 (`CCObject::SetActive` 0x00698DD5, `CCParty::Add` 0x00637786): the next update is due with no
+    /// time taken, the one after not.
+    #[test]
+    fn lod_manager_update_0x00619060_after_an_ask_is_due_with_no_time() {
+        let (mut w, ids) = lod_world(1);
+        let mut m = LodManager::default();
+        let mut clock = ticking(0);
+        assert!(m.update(&mut w, 0.01, lod_cx(), |_| None, 0, &mut clock));
+        m.ask();
+        assert!(m.update(&mut w, 0.0, lod_cx(), |_| Some(near(&ids)), 0, &mut clock));
+        assert_eq!(crate::party::band(&w, ids[0]), Some(0));
+        assert!(!m.update(&mut w, 0.0, lod_cx(), |_| unreachable!("not due"), 0, &mut clock));
+    }
+
+    /// Due with an origin, `RebuildBands` 0x00618DC0 runs before `ClassifyDistancesTimed` 0x00618F80 (0x006190A4, 0x006190AB):
+    /// the queues just built are classified in the same call.
+    #[test]
+    fn lod_manager_update_0x00619060_classifies_the_rebuilt_queues_in_the_same_call() {
+        let (mut w, ids) = lod_world(3);
+        let mut m = LodManager::default();
+        let mut clock = ticking(0);
+        assert!(m.update(&mut w, 0.5, lod_cx(), |_| Some(near(&ids)), 0, &mut clock));
+        assert_eq!(m.waiting(), [0, 0, 0]);
+        for &id in &ids {
+            assert_eq!(crate::party::band(&w, id), Some(0));
+        }
+    }
+
+    /// Due with no origin (`UpdateOrigin` 0x006170B0 false, JZ at 0x006190A0) nothing is rebuilt: the queues an earlier
+    /// budget-capped pass left are kept and classified all the same.
+    #[test]
+    fn lod_manager_update_0x00619060_without_an_origin_classifies_the_queues_left() {
+        let (mut w, ids) = lod_world(2);
+        let mut m = LodManager::default();
+        // A 1 ms budget with a clock moving 5 ms a reading lets one entry through.
+        let mut slow = ticking(5);
+        assert!(m.update(&mut w, 0.5, lod_cx(), |_| Some(near(&ids)), 1, &mut slow));
+        assert_eq!(m.waiting(), [0, 0, 1]);
+        assert_eq!(crate::party::band(&w, ids[1]), None);
+        m.ask();
+        let mut clock = ticking(0);
+        assert!(m.update(&mut w, 0.0, lod_cx(), |_| None, 0, &mut clock));
+        assert_eq!(m.waiting(), [0, 0, 0], "the entry left is worked off, not dropped");
+        assert_eq!(crate::party::band(&w, ids[1]), Some(0));
+    }
+
+    /// Not due, the candidates are not asked for, and `ClassifyDistancesTimed` still runs (0x006190B8) on what waits.
+    #[test]
+    fn lod_manager_update_0x00619060_not_due_classifies_without_rebuilding() {
+        let (mut w, ids) = lod_world(2);
+        let mut m = LodManager::default();
+        let mut slow = ticking(5);
+        assert!(m.update(&mut w, 0.5, lod_cx(), |_| Some(near(&ids)), 1, &mut slow));
+        assert_eq!(m.waiting(), [0, 0, 1]);
+        let mut clock = ticking(0);
+        assert!(!m.update(&mut w, 0.0, lod_cx(), |_| unreachable!("not due"), 0, &mut clock));
+        assert_eq!(m.waiting(), [0, 0, 0]);
+        assert_eq!(crate::party::band(&w, ids[1]), Some(0));
+    }
+
+    /// `ClassifyDistancesTimed` runs once in every call, due or not (0x006190AB, 0x006190B8): under a budget that lets one entry
+    /// through, each call works off exactly one.
+    #[test]
+    fn lod_manager_update_0x00619060_classifies_once_a_call() {
+        let (mut w, ids) = lod_world(3);
+        let mut m = LodManager::default();
+        let mut slow = ticking(5);
+        assert!(m.update(&mut w, 0.5, lod_cx(), |_| Some(near(&ids)), 1, &mut slow));
+        assert_eq!(m.waiting(), [0, 0, 2], "the due call: one entry");
+        assert!(!m.update(&mut w, 0.0, lod_cx(), |_| unreachable!("not due"), 1, &mut slow));
+        assert_eq!(m.waiting(), [0, 0, 1], "a call not due: one more");
+        assert!(!m.update(&mut w, 0.0, lod_cx(), |_| unreachable!("not due"), 1, &mut slow));
+        assert_eq!(m.waiting(), [0, 0, 0]);
+    }
 }
