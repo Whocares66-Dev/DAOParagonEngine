@@ -950,6 +950,11 @@ impl Host for Functions<'_> {
                 // SetEventInteger (the setters 0x00A5B7D0, 0x00A5B950 and 0x00A5BA10, events.md); -2 and below
                 // ask for ~4G entries, [I] for what follows (an allocation failure).
                 // Here -1 empties the list and any lower index changes nothing.
+                // SetString's dummy is not a scratch slot: VectorAtOrEmpty 0x004560F0 answers the shared static
+                // ECDynArray<ECString>::s_default (0x00C1D23C, `MOV EAX,0xc1d23c` at 0x00456130) and the assignment at
+                // 0x00A5BAB5 overwrites it, the empty string every out-of-range read in the exe answers. That write is
+                // not ported: only a script passing -1 to SetEventString reaches it (the engine's callers pass fixed
+                // indices from 0 up), and Paragon has no such shared default to spoil.
                 let mut e = self.pop_event(m)?;
                 let index = m.pop_int()?;
                 fn put<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {
