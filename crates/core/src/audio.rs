@@ -1369,6 +1369,50 @@ mod tests {
         );
     }
 
+    // IsValid 0x005B6580..0x005B6584, 0x005B6590: an instance with no content answers false, so UpdatePlaybackLimits
+    // does not stop it by the limit, however far past the limit it is, playing or not.
+    #[test]
+    fn an_instance_with_no_content_is_never_stopped_by_the_limit() {
+        let nth = at([2.0, 0.0, 0.0], 1, true);
+        for playing in [true, false] {
+            for x in [3.0, 10.0, 1000.0] {
+                let mut bare = at([x, 0.0, 0.0], 1, playing);
+                bare.valid = false;
+                let mut group = [bare, nth];
+                assert!(update_playback_limits(&mut group, [0.0; 3]).is_empty(), "{x} {playing}");
+                assert_eq!(group, [nth, bare]);
+            }
+        }
+    }
+
+    // IsValid 0x005B6586..0x005B658E: an instance with content answers its own content's validity, unchanged. Past the
+    // limit each instance is stopped by its own answer alone, and the answer is asked only there: an instance within
+    // the limit is started whatever its validity.
+    #[test]
+    fn each_instance_past_the_limit_is_stopped_by_its_own_validity_alone() {
+        let mut near = at([2.0, 0.0, 0.0], 1, true);
+        near.valid = false;
+        let valid = at([10.0, 0.0, 0.0], 1, true);
+        let mut farthest = at([30.0, 0.0, 0.0], 1, true);
+        farthest.valid = false;
+        // Neither the invalid nth nor the invalid farthest decides the valid one's stop.
+        assert_eq!(
+            update_playback_limits(&mut [near, valid, farthest], [0.0; 3]),
+            vec![LimitOrder::Stop(1)]
+        );
+        let mut all_valid = [at([2.0, 0.0, 0.0], 1, true), valid, at([30.0, 0.0, 0.0], 1, true)];
+        assert_eq!(
+            update_playback_limits(&mut all_valid, [0.0; 3]),
+            vec![LimitOrder::Stop(2), LimitOrder::Stop(1)]
+        );
+        // Within the limit and not playing: started, valid or not.
+        near.playing = false;
+        assert_eq!(
+            update_playback_limits(&mut [near, valid], [0.0; 3]),
+            vec![LimitOrder::Stop(1), LimitOrder::Start(0)]
+        );
+    }
+
     // A stop by the limits clears the instance's +0xC0 again, so it is not "stopped on purpose": once it is among the
     // nearest again (and not playing) the next pass starts it.
     #[test]
