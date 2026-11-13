@@ -164,14 +164,22 @@ pub(crate) const FOLLOWED_ACTOR_ATTACHMENT: u32 = 4;
 
 /// `Object::BindEmittersToFollowedActorShapes` (0x00548A70): the shapes a non-crust effect's type-4 emitters are born on.
 /// An effect with a crust map binds none here (0x00548A95; its type-4 emitters are the crust route's, [`hook_bones`]). Else
-/// the effect follows its owner (its first dependency's target, 0x00548AC8), and the owner's first attach dependency with
-/// a node (slot 0x18, true for an `ObjectAttachDependency`, 0x00548B32; the node at +8, 0x00548B3C) is Bevy's hierarchy: the
+/// the effect follows its owner (its first dependency's target object, +4 as `AttachToObjectNode` 0x0054D915 compares it,
+/// 0x00548AC8), and the owner's first attach dependency with a node (slot 0x18, true for an `ObjectAttachDependency`,
+/// 0x00548B32; the node at +8, 0x00548B3C, the one `Dependency::SetTarget` 0x00568C5D found by name) is Bevy's hierarchy: the
 /// node is the owner's parent (`parent`), on the object it follows (the nearest ancestor that `is_object`). The actor bound
-/// is the node's +0x170's (0x00548B49), which is taken, as the crust route takes it, to be the node's parent bone's, so the
+/// is that of the node's parent (+0x170, written by `ObjectNode::AddChild` 0x0055F074; read at 0x00548B49, its
+/// `ObjectNode::GetPhysicsActor` 0x0053CBF0 called at 0x00548B60), so the
 /// shapes are those of the followed object's own parts (`bind`, [`bind_shapes`]) that the bone carries (`name`, compared
 /// without case) and that allow emitter spawn (`BindToPhysicsShapes` 0x00542166); a weapon in hand is born over its hand's
 /// bone. Every type-4 emitter of the effect binds them (0x00548BD6); an owner attached to nothing (the level's own objects)
-/// binds none, and none bound is the exe's false.
+/// binds none, and none bound is the exe's false (a node with no parent, or a parent with no actor: 0x00548B55, and
+/// `BindToPhysicsShapes` binds nothing to no actor, 0x00542104).
+///
+/// Left to the caller's loop (`BindEmittersToPhysics` 0x0054DF0C calls this once for each type-4 attachment of an emitter not
+/// yet bound, and each call appends, 0x00548BEC): an emitter here has one attachment and binds each shape once. The arrays'
+/// default slots (0x00548B24, 0x00548BAF) and the null object (0x00548A7B) are the exe's own guards: slices and an effect
+/// that exists have neither.
 pub(crate) fn bind_emitters_to_followed_actor_shapes(
     crust: bool,
     items: &[daolib_sys::EffectItem],
@@ -1338,6 +1346,8 @@ mod tests {
             |_| creature_shapes(),
         );
         assert!(shapes.is_empty());
+        // A node with no parent (the owner hangs from the followed object's own root) has no actor either.
+        assert!(bound(false, &items, BONE, creature_shapes()).is_empty());
     }
 
     /// 0x00548BF1: the result is true when any shape is bound: shapes bound where the bone carries one, none where it does not.
