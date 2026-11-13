@@ -983,6 +983,33 @@ mod tests {
         assert!(!b.back_up);
     }
 
+    /// `GUIBookback`'s scalar deleting destructor (0x00717510, through `~GUIBookback` 0x00717150) destroys only its own
+    /// object's ShowContents (+0xC0) and ShowBlack (+0xD0): a clone's attributes stay as they were.
+    #[test]
+    fn destroying_a_bookback_leaves_its_clone_as_it_was() {
+        let c = {
+            let b = BookBack {
+                show_contents: true,
+                show_black: true,
+                ..BookBack::default()
+            };
+            #[allow(clippy::clone_on_copy)]
+            b.clone()
+        };
+        assert_eq!((c.show_contents, c.show_black), (true, true));
+        let d = BookBack {
+            show_contents: false,
+            show_black: true,
+            ..BookBack::default()
+        };
+        {
+            #[allow(clippy::clone_on_copy)]
+            let e = d.clone();
+            assert_eq!((e.show_contents, e.show_black), (false, true));
+        }
+        assert_eq!((d.show_contents, d.show_black), (false, true));
+    }
+
     /// A drag ends by telling the movie it began over (0x0060F5E0), whether or not the pointer is over it still, and a drag
     /// that began with no movie up and ends with none tells no one.
     #[test]
