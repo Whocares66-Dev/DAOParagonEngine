@@ -674,4 +674,105 @@ mod tests {
         start_held_effect(&mut e);
         assert_eq!((e.phase, e.time, e.weight), (CAST, 0.7, 0.5));
     }
+
+    /// A clip 2 s long keying each of `channels` (item, tag) with one key.
+    fn keyed(channels: &[(usize, u32)]) -> Option<PhaseClip> {
+        Some(PhaseClip {
+            length: 2.0,
+            seconds: 2.0,
+            channels: channels
+                .iter()
+                .map(|&(item, parameter)| crate::render::vfx::asset::Channel {
+                    item,
+                    parameter,
+                    keys: vec![(0.0, [1.0, 2.0, 3.0, 0.0])],
+                })
+                .collect(),
+            events: Vec::new(),
+        })
+    }
+
+    /// A world with the clocks stopped (a frame of no step moves no weight) holding an effect of `phases` in `phase` at
+    /// `weight` on a placed owner.
+    fn world_playing(phases: [Option<PhaseClip>; 4], phase: usize, weight: f32) -> (World, Entity) {
+        let mut world = World::new();
+        world.insert_resource(Time::<Virtual>::default());
+        world.insert_resource(Time::<Real>::default());
+        let owner = world.spawn(Transform::default()).id();
+        let mut effect = playing(phases, phase, false);
+        effect.root = owner;
+        effect.owner = owner;
+        effect.weight = weight;
+        let entity = world.spawn(effect).id();
+        (world, entity)
+    }
+
+    /// A frame of the effects' update (UpdateWeights 0x00814340 and what follows it).
+    fn frame(world: &mut World) {
+        use bevy::ecs::system::RunSystemOnce;
+        world.run_system_once(advance_effects).expect("the system runs");
+    }
+
+    fn bound(world: &World, entity: Entity) -> Vec<(usize, u32)> {
+        world
+            .get::<VisualEffect>(entity)
+            .expect("the effect plays on")
+            .bound
+            .clone()
+    }
+
+    /// AcquireTrackRow 0x0054D380: an object with no exports (0x0054D398, 0x0054D3B5) has nothing bound; its clips
+    /// carry no channel an export names.
+    #[test]
+    fn an_object_without_exports_binds_nothing() {
+        let (mut world, entity) = world_playing([None, keyed(&[]), None, None], IMPACT, 0.5);
+        frame(&mut world);
+        assert!(bound(&world, entity).is_empty());
+    }
+
+    /// AcquireTrackRow 0x0054D380: the entry's clip has its tracks bound to the exports (0x0054D48D), every one of them.
+    #[test]
+    fn a_weighted_clip_has_every_channel_bound() {
+        let channels = [(0, tag::TRANSLATION), (1, tag::TRANSLATION), (1, tag::GOB_TRANSLATION)];
+        let (mut world, entity) = world_playing([None, keyed(&channels), None, None], IMPACT, 0.5);
+        frame(&mut world);
+        assert_eq!(bound(&world, entity), channels);
+    }
+
+    /// UpdateWeights 0x008143B5: only an entry whose weight is above 0 is given a row.
+    #[test]
+    fn a_clip_at_no_weight_is_not_bound() {
+        let channels = [(0, tag::TRANSLATION)];
+        let (mut world, entity) = world_playing([None, keyed(&channels), None, None], IMPACT, 0.0);
+        frame(&mut world);
+        assert!(bound(&world, entity).is_empty());
+    }
+
+    /// AcquireTrackRow 0x0054D48F: the entry's row is set, so the next frames (0x008143C2) bind it no more.
+    #[test]
+    fn a_bound_clip_is_bound_once() {
+        let channels = [(0, tag::TRANSLATION), (1, tag::GOB_TRANSLATION)];
+        let (mut world, entity) = world_playing([None, keyed(&channels), None, None], IMPACT, 0.5);
+        frame(&mut world);
+        frame(&mut world);
+        frame(&mut world);
+        assert_eq!(bound(&world, entity), channels);
+    }
+
+    /// AcquireTrackRow 0x0054D3D2-0x0054D429: a new entry takes a free row or a new one, so the entries bound before
+    /// keep theirs; a channel both clips key is bound once.
+    #[test]
+    fn a_second_clip_binds_beside_the_first() {
+        let impact = [(0, tag::TRANSLATION), (1, tag::TRANSLATION)];
+        let duration = [(1, tag::TRANSLATION), (2, tag::GOB_TRANSLATION)];
+        let (mut world, entity) = world_playing([None, keyed(&impact), keyed(&duration), None], IMPACT, 0.5);
+        frame(&mut world);
+        assert_eq!(bound(&world, entity), impact);
+        world.get_mut::<VisualEffect>(entity).unwrap().phase = DURATION;
+        frame(&mut world);
+        assert_eq!(
+            bound(&world, entity),
+            [(0, tag::TRANSLATION), (1, tag::TRANSLATION), (2, tag::GOB_TRANSLATION)]
+        );
+    }
 }

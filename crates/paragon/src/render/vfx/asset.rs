@@ -137,7 +137,7 @@ impl PhaseClip {
 pub(crate) struct Channel {
     pub(crate) item: usize,
     pub(crate) parameter: u32,
-    keys: Vec<(f32, [f32; 4])>,
+    pub(crate) keys: Vec<(f32, [f32; 4])>,
 }
 
 impl Channel {
