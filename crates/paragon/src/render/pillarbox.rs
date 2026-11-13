@@ -380,6 +380,45 @@ mod tests {
     }
 
     #[test]
+    fn the_camera_s_aspect_is_its_viewport_s_width_over_its_height_rounded_once() {
+        let mut p = Pillarbox::default();
+        p.step(true, (1366, 768));
+        assert_eq!(p.aspect(1366.0 / 768.0), (1365f64 / 768f64) as f32);
+        p.step(true, (3440, 1440));
+        assert_eq!(p.aspect((3440f64 / 1440f64) as f32), (3440f64 / 1440f64) as f32);
+    }
+
+    #[test]
+    fn the_aspect_is_the_new_one_from_the_step_the_viewport_is_set() {
+        let mut p = Pillarbox::default();
+        p.step(false, (2560, 1080));
+        assert_eq!(p.aspect(2560.0 / 1080.0), 2560.0 / 1080.0);
+        p.step(true, (2560, 1080));
+        assert_eq!(p.aspect(2560.0 / 1080.0), 1920.0 / 1080.0);
+        p.step(false, (2560, 1080));
+        assert_eq!(p.aspect(2560.0 / 1080.0), 2560.0 / 1080.0);
+    }
+
+    #[test]
+    fn a_zero_size_viewport_is_never_given_the_camera() {
+        let mut p = Pillarbox::default();
+        p.step(true, (1920, 0));
+        assert_eq!(p.aspect(1.5), 1.5);
+        // The smallest wider window still has a viewport of some size: 2x1 is 1 wide, from 1.
+        assert_eq!(
+            rectangle(2, 1),
+            Some(Rectangle {
+                x: 1,
+                width: 1,
+                height: 1
+            })
+        );
+        let mut q = Pillarbox::default();
+        q.step(true, (2, 1));
+        assert_eq!(q.aspect(2.0), 1.0);
+    }
+
+    #[test]
     fn entering_at_sixteen_nine_changes_nothing() {
         let mut p = Pillarbox::default();
         p.step(true, (1920, 1080));
