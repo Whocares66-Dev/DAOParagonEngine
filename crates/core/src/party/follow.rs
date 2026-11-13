@@ -120,9 +120,15 @@ pub struct Motion {
 /// back toward the leader (0x0073E7F0); `None` keeps the spot as it is.
 pub type Ground<'a> = &'a dyn Fn([f32; 3], [f32; 3]) -> Option<[f32; 3]>;
 
-/// A slot's length, its walking offset's (0x00760520): the start distance's part.
+/// The length of a slot past the walking formation's last (0x00AE7308).
+const SLOT_LENGTH_PAST: f32 = 5.0;
+
+/// `PartyFollow::GetSlotLength` (0x00760520): a slot's length, its walking offset's in x and y (the square root of
+/// x² + y², 0x00760577-0x00760595), the start distance's part; a slot past the formation's last is 5 m long.
 pub fn slot_length(slot: usize) -> f32 {
-    WALKING.get(slot).map_or(5.0, |(x, y)| x.hypot(*y))
+    WALKING
+        .get(slot)
+        .map_or(SLOT_LENGTH_PAST, |(x, y)| (x * x + y * y).sqrt())
 }
 
 /// A slot with the sides swapped (0x007605E2-0x00760611): 0 and 1, then 3 and 4, 5 and 6, ...
@@ -871,6 +877,39 @@ mod tests {
         let hero = w.hero();
         set_catch_up(&mut w, hero, f[0]);
         assert!((w.party_state.catch_up[&f[0]] - (3.0 - 2.0) / 2.5).abs() < 1e-5);
+    }
+
+    /// `GetSlotLength` (0x00760520, 0x00760577-0x00760595): a slot in the walking formation is as long as its offset,
+    /// the root of x² + y².
+    #[test]
+    fn get_slot_length_0x00760520_is_the_walking_offsets_length() {
+        for (slot, (x, y)) in WALKING.iter().enumerate() {
+            assert_eq!(slot_length(slot), (x * x + y * y).sqrt(), "slot {slot}");
+        }
+        assert!((slot_length(0) - 1.802_775_6).abs() < 1e-6);
+        assert_eq!(slot_length(2), 2.5);
+        assert!((slot_length(3) - 4.272_001).abs() < 1e-5);
+    }
+
+    /// `GetSlotLength` (the third term 0 squared, 0x00760587-0x00760589): a slot's length is on the ground, the leader's
+    /// distance to the offset's point at its own height.
+    #[test]
+    fn get_slot_length_0x00760520_is_a_ground_length() {
+        for (slot, &(x, y)) in WALKING.iter().enumerate() {
+            let ground = distance_2d([0.0; 3], [x, y, 0.0]);
+            assert!((slot_length(slot) - ground).abs() < 1e-6, "slot {slot}");
+            assert!(slot_length(slot) <= x.abs() + y.abs());
+        }
+    }
+
+    /// `GetSlotLength` (CMP EAX,0xB; JGE 0x00760539, the float at 0x00AE7308): a slot past the formation's last is 5 m.
+    #[test]
+    fn get_slot_length_0x00760520_is_5_past_the_formation() {
+        for slot in [SLOTS, SLOTS + 1, 100] {
+            assert_eq!(slot_length(slot), SLOT_LENGTH_PAST, "slot {slot}");
+            assert_eq!(slot_length(slot), 5.0);
+        }
+        assert_ne!(slot_length(SLOTS - 1), SLOT_LENGTH_PAST);
     }
 
     /// `SetCatchUp` (0x0076046D-0x0076047A): a follower whose combat state is non-zero, whatever its value, gets none.
