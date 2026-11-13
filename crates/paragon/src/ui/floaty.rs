@@ -970,13 +970,32 @@ impl Scene for Frame<'_> {
 
     fn arrow(&self, owner: u32) -> Option<(i32, bool, (i32, i32))> {
         let o = self.w.get(owner).filter(|o| o.kind == ObjectType::Creature)?;
-        let party = self.members.contains(&owner);
-        let combat = self.mode == GameMode::Combat;
-        // A party member's only in the tactical view (0x0076EF50: the controller's +0x90).
-        let shows = combat && (!party || self.tactical) && self.in_world(o);
+        let (kind, shows) = arrow_kind_and_shows(self.members.contains(&owner), self.mode, self.tactical);
         // The owner's place raised by its height (0x00696152; the fit to the running game's arrow says the same).
         let at = Vec3::from_array(o.position) + Vec3::Z * self.height(o);
-        Some((i32::from(!party), shows, self.view.get_offscreen_indicator_position(at)))
+        Some((
+            kind,
+            shows && self.in_world(o),
+            self.view.get_offscreen_indicator_position(at),
+        ))
+    }
+}
+
+/// `OffscreenIndicatorFloaty::Update` (0x00765210): the arrow's type is 0 for a creature in the party (its in-party byte,
+/// 0x00765290), 1 for any other.
+const ARROW_PARTY: i32 = 0;
+/// 0x007652DE.
+const ARROW_OTHER: i32 = 1;
+
+/// `OffscreenIndicatorFloaty::Update` (0x00765210, 0x00765283-0x007652E6): a creature's arrow's type, and whether it shows.
+/// It shows only in combat (`GetGameMode` 1), and a party member's only with the tactical camera too (the explore
+/// controller's slot 0x3C, 0x0076EF50: its +0x90).
+fn arrow_kind_and_shows(party: bool, mode: GameMode, tactical: bool) -> (i32, bool) {
+    let combat = mode == GameMode::Combat;
+    if party {
+        (ARROW_PARTY, combat && tactical)
+    } else {
+        (ARROW_OTHER, combat)
     }
 }
 
@@ -2377,6 +2396,252 @@ mod tests {
         assert_eq!(off.hide_ids, [layer.stats[&4]]);
         layer.set_stats_floaty(4, false);
         assert!(layer.floaties.is_empty());
+    }
+
+    /// A scene whose owners' arrows are what the test sets (none: the owner is not a creature), the rest as [`Still`]'s.
+    struct Pointing {
+        still: Still,
+        reply: std::cell::Cell<Option<(i32, bool, (i32, i32))>>,
+    }
+
+    impl Pointing {
+        fn new(reply: Option<(i32, bool, (i32, i32))>) -> Self {
+            Self {
+                still: Still { shows: true },
+                reply: std::cell::Cell::new(reply),
+            }
+        }
+        fn set(&self, reply: Option<(i32, bool, (i32, i32))>) {
+            self.reply.set(reply);
+        }
+    }
+
+    impl Scene for Pointing {
+        fn place(&self, owner: u32) -> Option<Vec3> {
+            self.still.place(owner)
+        }
+        fn world_to_stage(&self, at: Vec3) -> Option<(f32, f32, bool)> {
+            self.still.world_to_stage(at)
+        }
+        fn distance(&self, at: Vec3) -> f32 {
+            self.still.distance(at)
+        }
+        fn mode_shows(&self) -> bool {
+            true
+        }
+        fn stats(&self, owner: u32) -> Stats {
+            self.still.stats(owner)
+        }
+        fn arrow(&self, _owner: u32) -> Option<(i32, bool, (i32, i32))> {
+            self.reply.get()
+        }
+        fn progress(&self, owner: u32) -> Option<SubActionProgress> {
+            self.still.progress(owner)
+        }
+    }
+
+    /// A party arrow for owner 5 (untimed), past the frame it was made in; its id.
+    fn party_arrow(layer: &mut FloatyLayer, scene: &Pointing) -> u32 {
+        layer.set_offscreen_indicator_floaty(5, true);
+        let id = layer.find(5, Kind::Offscreen).unwrap();
+        layer.pass(0.1, scene);
+        id
+    }
+
+    const MODES: [GameMode; 7] = [
+        GameMode::Invalid,
+        GameMode::Explore,
+        GameMode::Combat,
+        GameMode::Dead,
+        GameMode::Gui,
+        GameMode::Dialog,
+        GameMode::Cutscene,
+    ];
+
+    /// 0x00765218-0x00765245: a lifetime run below 0 marks the arrow expired and ends its update: no show and no send, even
+    /// for a place that changed.
+    #[test]
+    fn offscreen_indicator_floaty_update_0x00765210_an_arrow_running_out_does_nothing_more() {
+        let mut layer = FloatyLayer::default();
+        let scene = Pointing::new(Some((ARROW_OTHER, true, (1, 2))));
+        layer.signal_damage(9, true);
+        let id = layer.find(9, Kind::Offscreen).unwrap();
+        layer.pass(0.1, &scene);
+        layer.pass(0.1, &scene);
+        scene.set(Some((ARROW_OTHER, true, (3, 4))));
+        let gone = layer.pass(SIGNAL_SECONDS, &scene);
+        assert!(gone.offscreen_ids.is_empty());
+        assert!(gone.show_ids.is_empty());
+        assert_eq!(gone.destroy_ids, [id]);
+    }
+
+    /// 0x00765220: a lifetime at or below 0 is not counted, and the arrow is updated all the same.
+    #[test]
+    fn offscreen_indicator_floaty_update_0x00765210_an_untimed_arrow_is_not_counted() {
+        for lifetime in [-1.0, 0.0] {
+            let mut layer = FloatyLayer::default();
+            let scene = Pointing::new(Some((ARROW_PARTY, true, (1, 2))));
+            let id = party_arrow(&mut layer, &scene);
+            layer.floaties.get_mut(&id).unwrap().lifetime = lifetime;
+            let b = layer.pass(1.0e6, &scene);
+            assert_eq!(layer.floaties[&id].lifetime, lifetime);
+            assert!(!layer.floaties[&id].expired);
+            assert_eq!(b.offscreen_ids, [id]);
+        }
+    }
+
+    /// 0x00765259: an owner that is not a creature gets nothing: a shown arrow is not hidden and nothing is sent.
+    #[test]
+    fn offscreen_indicator_floaty_update_0x00765210_an_owner_not_a_creature_gets_nothing() {
+        let mut layer = FloatyLayer::default();
+        let scene = Pointing::new(Some((ARROW_PARTY, true, (1, 2))));
+        let id = party_arrow(&mut layer, &scene);
+        layer.pass(0.1, &scene);
+        scene.set(None);
+        assert!(layer.pass(0.1, &scene).is_empty());
+        assert!(layer.floaties[&id].shown, "left shown");
+        // Not even a first show for one never shown.
+        layer.set_offscreen_indicator_floaty(6, true);
+        layer.pass(0.1, &scene);
+        assert!(layer.pass(0.1, &scene).is_empty());
+    }
+
+    /// 0x00765290-0x007652DE: the type is 0 for a party member, 1 for any other creature, in every mode and view.
+    #[test]
+    fn offscreen_indicator_floaty_update_0x00765210_the_type_is_0_for_the_party_1_for_others() {
+        for mode in MODES {
+            for tactical in [false, true] {
+                assert_eq!(arrow_kind_and_shows(true, mode, tactical).0, ARROW_PARTY);
+                assert_eq!(arrow_kind_and_shows(false, mode, tactical).0, ARROW_OTHER);
+            }
+        }
+        assert_eq!((ARROW_PARTY, ARROW_OTHER), (0, 1));
+    }
+
+    /// 0x007652D6-0x007652E6: another creature's arrow shows only in combat (mode 1), the view not read.
+    #[test]
+    fn offscreen_indicator_floaty_update_0x00765210_an_others_arrow_shows_only_in_combat() {
+        for mode in MODES {
+            for tactical in [false, true] {
+                assert_eq!(
+                    arrow_kind_and_shows(false, mode, tactical).1,
+                    mode == GameMode::Combat,
+                    "{mode:?} {tactical}"
+                );
+            }
+        }
+    }
+
+    /// 0x00765299-0x007652BE: a party member's arrow shows only in combat with the tactical camera.
+    #[test]
+    fn offscreen_indicator_floaty_update_0x00765210_a_party_arrow_needs_combat_and_the_tactical_view() {
+        for mode in MODES {
+            for tactical in [false, true] {
+                assert_eq!(
+                    arrow_kind_and_shows(true, mode, tactical).1,
+                    mode == GameMode::Combat && tactical,
+                    "{mode:?} {tactical}"
+                );
+            }
+        }
+    }
+
+    /// 0x007652C0-0x007652C8: an arrow that does not show is hidden once if it was shown; one hidden queues nothing.
+    #[test]
+    fn offscreen_indicator_floaty_update_0x00765210_an_arrow_not_showing_is_hidden_once() {
+        let mut layer = FloatyLayer::default();
+        let scene = Pointing::new(Some((ARROW_PARTY, false, (1, 2))));
+        let id = party_arrow(&mut layer, &scene);
+        assert!(layer.pass(0.1, &scene).hide_ids.is_empty(), "never shown");
+        scene.set(Some((ARROW_PARTY, true, (1, 2))));
+        layer.pass(0.1, &scene);
+        scene.set(Some((ARROW_PARTY, false, (1, 2))));
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.hide_ids, [id]);
+        assert!(b.offscreen_ids.is_empty());
+        assert!(layer.pass(0.1, &scene).hide_ids.is_empty());
+    }
+
+    /// 0x007652E8-0x007652F0: an arrow that shows is shown once if it was hidden.
+    #[test]
+    fn offscreen_indicator_floaty_update_0x00765210_an_arrow_showing_is_shown_once() {
+        let mut layer = FloatyLayer::default();
+        let scene = Pointing::new(Some((ARROW_PARTY, true, (1, 2))));
+        let id = party_arrow(&mut layer, &scene);
+        assert_eq!(layer.pass(0.1, &scene).show_ids, [id]);
+        assert!(layer.pass(0.1, &scene).show_ids.is_empty());
+    }
+
+    /// 0x007652F5-0x0076530A: a showing arrow sends only when x or y differs from the last place sent; a new type alone
+    /// sends nothing.
+    #[test]
+    fn offscreen_indicator_floaty_update_0x00765210_sent_only_when_the_place_changes() {
+        let mut layer = FloatyLayer::default();
+        let scene = Pointing::new(Some((ARROW_PARTY, true, (1, 2))));
+        let id = party_arrow(&mut layer, &scene);
+        assert_eq!(layer.pass(0.1, &scene).offscreen_ids, [id]);
+        assert!(layer.pass(0.1, &scene).offscreen_ids.is_empty(), "the same place");
+        scene.set(Some((ARROW_OTHER, true, (1, 2))));
+        assert!(layer.pass(0.1, &scene).offscreen_ids.is_empty(), "the type alone");
+        for place in [(7, 2), (7, 8)] {
+            scene.set(Some((ARROW_OTHER, true, place)));
+            let b = layer.pass(0.1, &scene);
+            assert_eq!(b.offscreen_ids, [id], "{place:?}");
+            assert_eq!((b.offscreen_xs[0], b.offscreen_ys[0]), place);
+            assert!(layer.pass(0.1, &scene).offscreen_ids.is_empty(), "stored once sent");
+        }
+    }
+
+    /// 0x0076530D-0x00765343: a send appends the floaty's own id, the type, x and y to the four lists in step.
+    #[test]
+    fn offscreen_indicator_floaty_update_0x00765210_a_send_fills_the_four_lists_in_step() {
+        let mut layer = FloatyLayer::default();
+        let scene = Pointing::new(Some((ARROW_OTHER, true, (-5, 300))));
+        layer.add_message_floaty(3, "a", 0, WHITE, 9.0, None).unwrap();
+        layer.set_offscreen_indicator_floaty(5, true);
+        layer.set_offscreen_indicator_floaty(6, true);
+        let ids = [
+            layer.find(5, Kind::Offscreen).unwrap(),
+            layer.find(6, Kind::Offscreen).unwrap(),
+        ];
+        layer.pass(0.1, &scene);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.offscreen_ids, ids);
+        assert_eq!(b.offscreen_types, [ARROW_OTHER; 2]);
+        assert_eq!(b.offscreen_xs, [-5, -5]);
+        assert_eq!(b.offscreen_ys, [300, 300]);
+    }
+
+    /// 0x007652C0-0x007652D3: a hidden arrow neither sends nor stores its place, so shown again it sends only a place that
+    /// differs from the one last sent.
+    #[test]
+    fn offscreen_indicator_floaty_update_0x00765210_a_hidden_arrow_does_not_store_its_place() {
+        let mut layer = FloatyLayer::default();
+        let scene = Pointing::new(Some((ARROW_PARTY, true, (1, 2))));
+        let id = party_arrow(&mut layer, &scene);
+        layer.pass(0.1, &scene);
+        scene.set(Some((ARROW_PARTY, false, (3, 4))));
+        assert!(layer.pass(0.1, &scene).offscreen_ids.is_empty());
+        scene.set(Some((ARROW_PARTY, true, (1, 2))));
+        let back = layer.pass(0.1, &scene);
+        assert_eq!(back.show_ids, [id]);
+        assert!(back.offscreen_ids.is_empty(), "the place last sent");
+        scene.set(Some((ARROW_PARTY, false, (1, 2))));
+        layer.pass(0.1, &scene);
+        scene.set(Some((ARROW_PARTY, true, (3, 4))));
+        assert_eq!(layer.pass(0.1, &scene).offscreen_ids, [id]);
+    }
+
+    /// `OffscreenIndicatorFloaty::Init` (0x00764C30) and 0x007652F5: the last place sent starts at (0, 0), so an arrow
+    /// first shown there is shown but sends nothing.
+    #[test]
+    fn offscreen_indicator_floaty_update_0x00765210_a_first_place_of_0_0_is_not_sent() {
+        let mut layer = FloatyLayer::default();
+        let scene = Pointing::new(Some((ARROW_PARTY, true, (0, 0))));
+        let id = party_arrow(&mut layer, &scene);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.show_ids, [id]);
+        assert!(b.offscreen_ids.is_empty());
     }
 
     /// 0x0063FB80 / 0x00764760 / 0x00765210: a damage signal makes the damager's arrow for 2 s, renewed by the next; it
