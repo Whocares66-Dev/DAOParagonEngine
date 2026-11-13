@@ -1325,6 +1325,25 @@ mod hit_tests {
         assert_eq!(g.viewport_to_stage(1891.0, 905.0), (1443.0, 689.0));
     }
 
+    /// `ScaleformManager::CreateMovieView` 0x00514940: a new view's background alpha is set to 0 (slot 0x84 given 0.0,
+    /// 0x00514A91), so only what the movie draws shows over the game, not its stage colour.
+    #[test]
+    fn create_movie_view_0x00514940_makes_the_background_transparent() {
+        let mut g = gui((1024, 768), (1280, 1024));
+        let alpha = g.with_player(|p| p.background_color().map(|c| c.a));
+        assert_eq!(alpha, Some(0));
+    }
+
+    /// `ScaleformManager::CreateMovieView` 0x00514940: the view is made with its first frame not run (the definition's
+    /// slot 0x44 given 0, 0x00514A57); the first frame runs at the first advance.
+    #[test]
+    fn create_movie_view_0x00514940_runs_no_frame_at_creation() {
+        let mut g = gui((1024, 768), (1280, 1024));
+        assert!(!g.is_ready(), "nothing run as the view is made");
+        g.tick(0.0);
+        assert!(g.is_ready(), "the first advance runs the first frame");
+    }
+
     /// Under 1024 by 768 the view's scale makes the stage 1024 by 768 (`view_scale`): the viewport's middle is the stage's.
     #[test]
     fn a_small_view_scales_its_point() {

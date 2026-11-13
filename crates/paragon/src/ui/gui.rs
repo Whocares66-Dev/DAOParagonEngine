@@ -214,13 +214,7 @@ fn atlases(index: &Arc<daolib_sys::Index>) -> &'static Atlases {
 /// The movie `file` (`quickbar.gfx`) as plain SWF, converted the first time it is asked for; a second asker while it is
 /// being converted waits for that conversion.
 fn converted(index: &Arc<daolib_sys::Index>, file: &str) -> Converted {
-    let cell = CONVERTED
-        .lock()
-        .unwrap()
-        .entry(file.to_ascii_lowercase())
-        .or_default()
-        .clone();
-    cell.get_or_init(|| {
+    kept_movie(file, || {
         let _phase = daolib_sys::profile::phase("gui to_swf");
         let mut at = atlases(index).fresh();
         let bytes = index.read(file).map_err(|e| e.to_string())?;
@@ -234,7 +228,47 @@ fn converted(index: &Arc<daolib_sys::Index>, file: &str) -> Converted {
         );
         Ok(Arc::new(swf))
     })
-    .clone()
+}
+
+/// What `ScaleformManager::CreateMovieView` 0x00514940 gives for a movie's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MovieView {
+    /// The view already made for the name, returned as it is (the map at +0x44, 0x005149D2-0x00514A04).
+    Kept,
+    /// A new view to make; made, it is the movie's (`Movie::gui`), so the next ask is `Kept` (the insert at 0x00514AC0).
+    Made,
+    /// None: the movie's definition could not be got (0x00514A2A), and that is kept (`kept_movie`).
+    NoView,
+    /// None: the manager is not up (+0x15 zero, 0x00514984), here no GPU device to play a movie on.
+    NoManager,
+}
+
+/// `ScaleformManager::CreateMovieView` 0x00514940, for a movie whose view is made (`made`) or failed to be (`failed`), with the
+/// manager up or not (`manager_on`). The manager is up once the GPU device is shared and stays so, so a made view is kept
+/// whatever is asked first.
+fn create_movie_view(made: bool, failed: bool, manager_on: bool) -> MovieView {
+    if made {
+        MovieView::Kept
+    } else if failed {
+        MovieView::NoView
+    } else if !manager_on {
+        MovieView::NoManager
+    } else {
+        MovieView::Made
+    }
+}
+
+/// The movie `file` as `make` makes it, the first time it is asked for, then the one kept, a failure too: the definitions'
+/// map of `ScaleformManager::GetMovieDef` 0x005146E0 (+0x10), which keeps what `GFxLoader::CreateMovie` gave, none
+/// included, so that `CreateMovieView` 0x00514940 loads a movie once however many views are made of it.
+fn kept_movie(file: &str, make: impl FnOnce() -> Converted) -> Converted {
+    let cell = CONVERTED
+        .lock()
+        .unwrap()
+        .entry(file.to_ascii_lowercase())
+        .or_default()
+        .clone();
+    cell.get_or_init(make).clone()
 }
 
 /// The movies played converted ahead, in their order, on a thread of their own while the first area loads, so that the
@@ -3010,7 +3044,12 @@ fn drive(
             }
         }
         movie.shown_for = screen_now;
-        if movie.gui.is_none() && !movie.started {
+        let failed = movie.gui.is_none() && movie.started;
+        let asked = create_movie_view(movie.gui.is_some(), failed, device.is_some());
+        if asked == MovieView::NoManager {
+            return;
+        }
+        if asked == MovieView::Made {
             let Some(device) = device.clone() else { return };
             let index = install.0.clone();
             let file = format!("{}.gfx", movie.name.trim_end_matches(".gfx"));
@@ -5778,6 +5817,66 @@ mod tests {
         assert!(!drag.active);
         assert!(drag.ending);
         assert!(!drag.beginning, "the begin is withdrawn");
+    }
+
+    /// `ScaleformManager::CreateMovieView` 0x00514940: with the manager off (+0x15 zero) no view is made (0x00514984).
+    #[test]
+    fn create_movie_view_0x00514940_makes_nothing_with_the_manager_off() {
+        assert_eq!(create_movie_view(false, false, false), MovieView::NoManager);
+        assert_eq!(create_movie_view(false, false, true), MovieView::Made);
+    }
+
+    /// `ScaleformManager::CreateMovieView` 0x00514940: a view already made for the name is returned as it is, no second one
+    /// made (0x005149D2-0x00514A04).
+    #[test]
+    fn create_movie_view_0x00514940_returns_the_view_made_for_the_name() {
+        assert_eq!(create_movie_view(true, false, true), MovieView::Kept);
+    }
+
+    /// `ScaleformManager::CreateMovieView` 0x00514940: a view made is stored under its name (0x00514AC0), so the next ask
+    /// for it returns that view; a movie that failed is not made again.
+    #[test]
+    fn create_movie_view_0x00514940_stores_the_view_it_makes() {
+        assert_eq!(create_movie_view(false, false, true), MovieView::Made);
+        // Made: the movie's view is there.
+        assert_eq!(create_movie_view(true, false, true), MovieView::Kept);
+        assert_eq!(create_movie_view(false, true, true), MovieView::NoView);
+    }
+
+    /// `ScaleformManager::CreateMovieView` 0x00514940 gets the definition through `GetMovieDef` 0x005146E0, whose map (+0x10)
+    /// keeps it by name: a movie is loaded once however many views are made of it.
+    #[test]
+    fn create_movie_view_0x00514940_loads_a_movie_once() {
+        let made = std::cell::Cell::new(0);
+        let make = || {
+            made.set(made.get() + 1);
+            Ok(Arc::new(vec![1, 2, 3]))
+        };
+        let first = kept_movie("create_movie_view_once.gfx", make).unwrap();
+        let second = kept_movie("create_movie_view_once.gfx", || {
+            made.set(made.get() + 1);
+            Ok(Arc::new(vec![4]))
+        })
+        .unwrap();
+        assert_eq!(made.get(), 1);
+        assert!(Arc::ptr_eq(&first, &second), "the definition kept is the one given");
+        kept_movie("create_movie_view_other.gfx", make).unwrap();
+        assert_eq!(made.get(), 2, "another movie is loaded of its own");
+    }
+
+    /// `ScaleformManager::CreateMovieView` 0x00514940: a definition that cannot be got makes no view (0x00514A2A), and
+    /// `GetMovieDef` 0x005146E0 keeps the none it was given (the insert at 0x005148D0 follows `CreateMovie` 0x0051488C with no test of its result), so asking again makes none
+    /// either and does not load the movie again.
+    #[test]
+    fn create_movie_view_0x00514940_makes_no_view_of_a_movie_that_failed() {
+        let made = std::cell::Cell::new(0);
+        let fail = || {
+            made.set(made.get() + 1);
+            Err::<Arc<Vec<u8>>, _>("no movie".to_owned())
+        };
+        assert!(kept_movie("create_movie_view_failed.gfx", fail).is_err());
+        assert!(kept_movie("create_movie_view_failed.gfx", fail).is_err());
+        assert_eq!(made.get(), 1);
     }
 
     /// `CCCreatureStats::SetRacialType` (0x00719EB0): the race's `Name` string id gives `RaceName` its text (empty where the
