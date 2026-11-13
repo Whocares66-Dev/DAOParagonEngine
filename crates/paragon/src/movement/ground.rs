@@ -2075,4 +2075,164 @@ mod tests {
         w.get_mut(creature).unwrap().position = [x, y, floor];
         assert_eq!(g.room_of(&w, creature), on);
     }
+
+    /// A GFF4 field's flag: a list (DAOLib dao/core/Gff4.h `kList`).
+    const GFF_LIST: u32 = 0x8000;
+    /// A GFF4 field's flag: a struct (Gff4.h `kStruct`).
+    const GFF_STRUCT: u32 = 0x4000;
+    /// GFF4 types (Gff4.h `Type`): U8, U32, Vector3.
+    const GFF_U8: u32 = 0;
+    const GFF_U32: u32 = 4;
+    const GFF_VECTOR3: u32 = 10;
+    /// The `.phy` fields DAOLib's `ShapesOf` reads (dao/core/Collision.cpp): a node's children, a shape's type, position,
+    /// Placeables flag and type struct, a box's half-extents.
+    const PHY_CHILDREN: u32 = 6999;
+    const PHY_SHAPE_TYPE: u32 = 6058;
+    const PHY_SHAPE_POSITION: u32 = 6061;
+    const PHY_MASK_PLACEABLES: u32 = 6067;
+    const PHY_TYPE_STRUCT: u32 = 6998;
+    const PHY_BOX_DIM: u32 = 6071;
+    /// A `.phy` shape's type: a box (DAOLib `Kind::Box`).
+    const PHY_BOX: u32 = 2;
+    /// Fixture: each test box's half-extent.
+    const HALF: f32 = 0.5;
+    /// Fixture: the creature's controller.
+    const CAPSULE: paragon_core::Controller = paragon_core::Controller {
+        radius: 0.3,
+        height: 1.0,
+        above: 0.8,
+    };
+    /// Fixture: the placeable's object id.
+    const OWNER: u32 = 7;
+
+    /// A `.phy` as the game lays one out: the top node's children are actors (`cobj`), each holding one box of the
+    /// Placeables group at its position, half-extent `HALF` on every axis.
+    fn phy_of_actors(boxes: &[[f32; 3]]) -> Vec<u8> {
+        type Field = (u32, u32, u32);
+        let templates: [(&[u8; 4], u32, &[Field]); 4] = [
+            (b"ROOT", 4, &[(PHY_CHILDREN, 1 | ((GFF_LIST | GFF_STRUCT) << 16), 0)]),
+            (b"cobj", 4, &[(PHY_CHILDREN, 2 | ((GFF_LIST | GFF_STRUCT) << 16), 0)]),
+            (
+                b"shap",
+                32,
+                &[
+                    (PHY_SHAPE_TYPE, GFF_U32, 0),
+                    (PHY_SHAPE_POSITION, GFF_VECTOR3, 4),
+                    (PHY_MASK_PLACEABLES, GFF_U8, 16),
+                    (PHY_TYPE_STRUCT, 3 | (GFF_STRUCT << 16), 20),
+                ],
+            ),
+            (b"boxs", 12, &[(PHY_BOX_DIM, GFF_VECTOR3, 0)]),
+        ];
+        let mut data = Vec::new();
+        let u32s = |d: &mut Vec<u8>, v: u32| d.extend_from_slice(&v.to_le_bytes());
+        u32s(&mut data, 4);
+        u32s(&mut data, boxes.len() as u32);
+        let shapes_at = 8 + 4 * boxes.len();
+        for i in 0..boxes.len() {
+            u32s(&mut data, (shapes_at + i * 36) as u32);
+        }
+        for at in boxes {
+            u32s(&mut data, 1);
+            u32s(&mut data, PHY_BOX);
+            for v in at {
+                data.extend_from_slice(&v.to_le_bytes());
+            }
+            data.extend_from_slice(&[1, 0, 0, 0]);
+            for _ in 0..3 {
+                data.extend_from_slice(&HALF.to_le_bytes());
+            }
+        }
+        let mut b = b"GFF V4.0PC  PHY V0.1".to_vec();
+        b.extend_from_slice(&(templates.len() as u32).to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes());
+        let mut fields_at = 28 + 16 * templates.len();
+        let mut fields = Vec::new();
+        for (label, size, list) in templates {
+            b.extend_from_slice(label);
+            b.extend_from_slice(&(list.len() as u32).to_le_bytes());
+            b.extend_from_slice(&(fields_at as u32).to_le_bytes());
+            b.extend_from_slice(&size.to_le_bytes());
+            for (id, kind, offset) in list {
+                for v in [id, kind, offset] {
+                    fields.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            fields_at += 12 * list.len();
+        }
+        b.extend_from_slice(&fields);
+        let data_at = b.len() as u32;
+        b[24..28].copy_from_slice(&data_at.to_le_bytes());
+        b.extend_from_slice(&data);
+        b
+    }
+
+    /// The trigger boxes of a placeable of `boxes` (one actor each, at the origin) a creature at `feet` overlaps.
+    fn triggers_met(boxes: &[[f32; 3]], feet: [f32; 3]) -> std::collections::HashSet<(u32, u32)> {
+        let g = scene(&[]);
+        g.add_placeable(
+            OWNER,
+            &phy_of_actors(boxes),
+            &[],
+            [0.0; 3],
+            [0.0, 0.0, 0.0, 1.0],
+            true,
+            false,
+        )
+        .expect("a prop");
+        g.trigger_overlaps(CAPSULE, feet, &|_| true)
+    }
+
+    /// `PhysicsObject::CreateTriggerShapes` 0x00839140: every actor of the object (the array at +0xC..+0x10, the loop
+    /// 0x00839160..0x00839193) has its trigger twins made, the second actor's box as much as the first's.
+    #[test]
+    fn physics_object_create_trigger_shapes_gives_every_actor_its_triggers() {
+        let boxes = [[0.0, 0.0, 0.0], [0.0, 5.0, 0.0]];
+        let x = HALF + CAPSULE.radius + 0.1;
+        assert_eq!(triggers_met(&boxes, [x, 0.0, 0.0]), [(OWNER, 0)].into_iter().collect());
+        assert_eq!(triggers_met(&boxes, [x, 5.0, 0.0]), [(OWNER, 1)].into_iter().collect());
+        let three = [[0.0, 0.0, 0.0], [0.0, 5.0, 0.0], [0.0, 10.0, 0.0]];
+        assert_eq!(triggers_met(&three, [x, 10.0, 0.0]), [(OWNER, 2)].into_iter().collect());
+    }
+
+    /// 0x00839140: each actor is given the one margin its caller passed (pushed again for every call, 0x0083917F), the
+    /// 0.2 of `CCPlaceable::AddToScene` (0x0074F7A0): a creature just past a box but inside the grown box meets it, one
+    /// past the grown box does not, for the second actor as for the first.
+    #[test]
+    fn physics_object_create_trigger_shapes_grows_every_actors_boxes_by_the_margin() {
+        use paragon_core::traps::TRIGGER_MARGIN;
+        let boxes = [[0.0, 0.0, 0.0], [0.0, 5.0, 0.0]];
+        let touch = HALF + CAPSULE.radius;
+        for (y, shape) in [(0.0, 0), (5.0, 1)] {
+            assert_eq!(
+                triggers_met(&boxes, [touch + TRIGGER_MARGIN - 0.05, y, 0.0]),
+                [(OWNER, shape)].into_iter().collect(),
+                "inside the grown box of actor {shape}"
+            );
+            assert!(
+                triggers_met(&boxes, [touch + TRIGGER_MARGIN + 0.05, y, 0.0]).is_empty(),
+                "past the grown box of actor {shape}"
+            );
+        }
+    }
+
+    /// 0x00839140: an object with no actor (the count 0 at 0x0083914C, or an empty array) makes no trigger: the placeable
+    /// has no shapes and a creature where a box would be meets nothing.
+    #[test]
+    fn physics_object_create_trigger_shapes_of_no_actors_makes_no_trigger() {
+        let g = scene(&[]);
+        assert!(
+            g.add_placeable(
+                OWNER,
+                &phy_of_actors(&[]),
+                &[],
+                [0.0; 3],
+                [0.0, 0.0, 0.0, 1.0],
+                true,
+                false
+            )
+            .is_none()
+        );
+        assert!(g.trigger_overlaps(CAPSULE, [0.0; 3], &|_| true).is_empty());
+    }
 }
