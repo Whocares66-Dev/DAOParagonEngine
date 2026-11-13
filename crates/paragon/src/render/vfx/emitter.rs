@@ -798,6 +798,15 @@ mod tests {
     }
 
     #[test]
+    fn a_faded_out_emitter_fading_in_is_drawn_after_one_update() {
+        // Hidden at 0; the update that turns it in also adds its step, so the draw gate (fade above 0) opens at once.
+        let faded = distance_fade(0.015625, false, 0.0625);
+        assert_eq!(faded, 0.0);
+        assert!(distance_fade(faded, true, 0.0625) > 0.0);
+        assert!(distance_fade(faded, true, 0.001) > 0.0);
+    }
+
+    #[test]
     fn a_fade_in_past_1_ends_at_exactly_1() {
         assert_eq!(distance_fade(0.984375, true, 0.0625), 1.0);
         // Then it is let back out from 1, not from above it.
