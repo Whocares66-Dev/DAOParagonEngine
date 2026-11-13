@@ -267,6 +267,65 @@ fn vertex_normal(v: &daolib_sys::SpawnVolume, vertex: usize) -> Vec3 {
     sum.normalize_or(Vec3::X)
 }
 
+/// A birth draw's scale to [0, 2] (the double 2/32767 at 0x00AF7EB8, `FMUL` at 0x0053FB46, 0x0053FBFE and 0x0053FC77).
+const BIRTH_SIGNED_SCALE: f64 = 2.0 / 32767.0;
+/// What a birth draw is centred by (the double 1.0 at 0x00ADE218, `FSUB` at 0x0053FB4C, 0x0053FC04 and 0x0053FC7D).
+const BIRTH_SIGNED_SHIFT: f64 = 1.0;
+
+/// A draw in [-1, 1] as the birth makes it: rand * 2/32767 - 1, rounded to a float.
+fn birth_signed(random: &mut Lcg) -> f32 {
+    (f64::from(random.raw()) * BIRTH_SIGNED_SCALE - BIRTH_SIGNED_SHIFT) as f32
+}
+
+/// `GraphicsStructures::ObjectNodeEmitter::Birth` (0x0053F980): a particle's place and velocity.
+/// - With a spawn volume (the blueprint's +0x130 bit 0x40), its sample (`SampleSpawnVolume` 0x00560010) through the node's
+///   matrix (+0x60, `MultiplyVector4` 0x004D3730 of (p, 1) over its w, 0x004D4650), its normal turned by the node's
+///   orientation (+0x490, `Quaternion::RotateVector` 0x004CB6D0). Else the place given, and the direction given (here an
+///   owner's shape's) or the matrix times (0, 0, 1, 0), not normalised (0x0053FA72-0x0053FA95): a scaled model's particles
+///   fly the faster. That the matrix at +0x60 holds the scale is inferred (0x0055E9D0 makes the node's world with it).
+/// - SpawnDirectionTracksTarget (+0x131 bit 0x80): the direction is replaced by (target (+0x380) - place) normalised
+///   (`Vector3::Normalized` 0x00451A30, (1, 0, 0) for one at the place).
+/// - The spreads, X then Y, each unless exactly 0 (a NaN spreads, `TEST AH, 0x44`/`JNP` at 0x0053FAE7, 0x0053FB9F): a draw s,
+///   the angle the float s * spread, about the node's turned unit x, then y (`Vector3::RotateAboutAxis` 0x0053DFA0).
+/// - The speed, a draw always: the float s * SpeedRange (+0x350) + Speed (+0x34C), the direction times it.
+/// - InheritVelocityInsteadOfPos (+0x131 bit 0x08): plus the frame's move over the step (`DivideScalar` 0x004D47E0), the
+///   caller's `inherited`.
+#[allow(clippy::too_many_arguments)]
+fn object_node_emitter_birth(
+    emitter: &Emitter,
+    live: &Live,
+    at: Vec3,
+    placed: Option<(Vec3, Vec3)>,
+    now: Affine3A,
+    (x_axis, y_axis): (Vec3, Vec3),
+    aim: Option<Vec3>,
+    inherited: Vec3,
+    random: &mut Lcg,
+) -> (Vec3, Vec3) {
+    let rotation = now.to_scale_rotation_translation().1;
+    let (position, direction) = match (&emitter.spawn_volume, placed) {
+        (Some(volume), _) => {
+            let (p, n) = sample_volume(volume, random);
+            (now.transform_point3(p), rotation * n)
+        }
+        // On an owner's shape: a point and the direction, both in the level's space.
+        (None, Some((p, d))) => (p, d),
+        (None, None) => (at, now.transform_vector3(Vec3::Z)),
+    };
+    let mut direction = aim.map_or(direction, |target| {
+        Vec3::from_array(paragon_core::angle::normalized((target - position).to_array()))
+    });
+    if live.spawn_spread.x != 0.0 {
+        direction = Quat::from_axis_angle(x_axis, birth_signed(random) * live.spawn_spread.x) * direction;
+    }
+    if live.spawn_spread.y != 0.0 {
+        direction = Quat::from_axis_angle(y_axis, birth_signed(random) * live.spawn_spread.y) * direction;
+    }
+    // `FMUL` then `FADD` on the x87 stack, stored once (0x0053FC87-0x0053FC97).
+    let speed = (f64::from(birth_signed(random)) * f64::from(live.speed_range) + f64::from(live.speed)) as f32;
+    (position, direction * speed + inherited)
+}
+
 /// A particle's birth (0x00552AF0 and 0x0057C520 for a sprite, 0x00584A90 for a ribbon's joint,
 /// both through 0x0053F980): at `at` on the emitter's move, or with a spawn volume at its sample
 /// in the emitter's space; its direction the emitter's +z or the volume's normal, spread.
@@ -301,29 +360,8 @@ pub(crate) fn birth(
         };
         (1.0 / life, spin, size, frame)
     });
-    let rotation = now.to_scale_rotation_translation().1;
-    let (position, direction) = match (&emitter.spawn_volume, placed) {
-        (Some(volume), _) => {
-            let (p, n) = sample_volume(volume, random);
-            (now.transform_point3(p), rotation * n)
-        }
-        // On an owner's shape: a point and the direction, both in the level's space.
-        (None, Some((p, d))) => (p, d),
-        // The node's matrix times (0, 0, 1), not normalised (0x0053FA72-0x0053FA95; 0x004D4650 divides by w alone): a
-        // scaled model's particles fly the faster. That the matrix at +0x60 holds the scale is inferred (0x0055E9D0 makes
-        // the node's world with it).
-        (None, None) => (at, now.transform_vector3(Vec3::Z)),
-    };
-    // SpawnDirectionTracksTarget (0x0053FAA0-0x0053FAC8), then the spreads, X first, a spread of 0 drawing nothing
-    // (0x0053FADA, 0x0053FB97).
-    let mut direction = aim.map_or(direction, |target| (target - position).normalize_or_zero());
-    if live.spawn_spread.x != 0.0 {
-        direction = Quat::from_axis_angle(x_axis, random.signed() * live.spawn_spread.x) * direction;
-    }
-    if live.spawn_spread.y != 0.0 {
-        direction = Quat::from_axis_angle(y_axis, random.signed() * live.spawn_spread.y) * direction;
-    }
-    let velocity = direction * (live.speed + random.signed() * live.speed_range) + inherited;
+    let (position, velocity) =
+        object_node_emitter_birth(emitter, live, at, placed, now, (x_axis, y_axis), aim, inherited, random);
     let Some((inv_life, spin, size, frame)) = own else {
         // A joint: Life alone (no range, no guard), no initial rotation, no axes set at birth.
         return Particle {
@@ -1057,6 +1095,307 @@ mod tests {
                 assert_eq!(p, q);
             }
         }
+    }
+
+    /// An emitter of speed `speed` +- `range`, with no spread, and a volume if given.
+    fn emitting(speed: f32, range: f32, volume: Option<daolib_sys::SpawnVolume>) -> (Emitter, Live) {
+        let emitter = Emitter {
+            life: 1.0,
+            initial_speed: speed,
+            initial_speed_range: range,
+            spawn_volume: volume,
+            ..Default::default()
+        };
+        let live = Live::of(&emitter);
+        (emitter, live)
+    }
+
+    /// A node scaled by 2, turned a quarter about +x (so its z is -y), at (1, 2, 3).
+    fn turned_node() -> Affine3A {
+        Affine3A::from_scale_rotation_translation(
+            Vec3::splat(2.0),
+            Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+            Vec3::new(1.0, 2.0, 3.0),
+        )
+    }
+
+    fn born(
+        (emitter, live): &(Emitter, Live),
+        placed: Option<(Vec3, Vec3)>,
+        now: Affine3A,
+        aim: Option<Vec3>,
+        inherited: Vec3,
+        random: &mut Lcg,
+    ) -> (Vec3, Vec3) {
+        let axes = (
+            now.transform_vector3(Vec3::X).normalize(),
+            now.transform_vector3(Vec3::Y).normalize(),
+        );
+        object_node_emitter_birth(
+            emitter,
+            live,
+            Vec3::new(-5.0, 0.0, 5.0),
+            placed,
+            now,
+            axes,
+            aim,
+            inherited,
+            random,
+        )
+    }
+
+    /// The birth's draw: rand * 2/32767 - 1 as a float.
+    fn signed_of(random: &mut Lcg) -> f32 {
+        (f64::from(random.raw()) * BIRTH_SIGNED_SCALE - BIRTH_SIGNED_SHIFT) as f32
+    }
+
+    /// 0x0053F9C4-0x0053FA58: with a volume, its sample through the node's matrix, the normal turned by its rotation
+    /// alone; a volume wins over a place and direction given.
+    #[test]
+    fn a_volumes_sample_goes_through_the_nodes_matrix_and_its_normal_through_its_turn() {
+        // A box of one point, (1, 0, 0), within, its normal as direction along the nearer face: + x (a tie).
+        let volume = daolib_sys::SpawnVolume {
+            kind: 3,
+            within: true,
+            normals_as_direction: true,
+            box_min: [1.0, 0.0, 0.0],
+            box_max: [1.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        let e = emitting(1.0, 0.0, Some(volume.clone()));
+        for seed in [1u32, 99, 0x0BAD_F00D] {
+            let (n, expected_draws) = {
+                let mut r = Lcg(seed);
+                let (_, n) = sample_volume(&volume, &mut r);
+                r.raw();
+                (n, r.0)
+            };
+            let mut random = Lcg(seed);
+            let given = Some((Vec3::splat(9.0), Vec3::Y));
+            let (p, v) = born(&e, given, turned_node(), None, Vec3::ZERO, &mut random);
+            assert!(
+                (p - Vec3::new(3.0, 2.0, 3.0)).length() < 1e-5,
+                "(1, 0, 0) scaled by 2 and moved: {p}"
+            );
+            let turned = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2) * n;
+            assert!((v - turned).length() < 1e-5, "{v} against {turned}: turned, not scaled");
+            assert_eq!(random.0, expected_draws, "the volume's draws, then the speed's");
+        }
+    }
+
+    /// 0x0053FA5A-0x0053FA95: with no volume, the place given and the direction given, or else the node's z column, not
+    /// normalised (a w of 0 is divided by as 1, 0x004D4650).
+    #[test]
+    fn without_a_volume_the_direction_is_the_given_one_or_the_nodes_unnormalised_z() {
+        let e = emitting(1.5, 0.0, None);
+        let (p, v) = born(
+            &e,
+            Some((Vec3::new(7.0, 8.0, 9.0), Vec3::X)),
+            turned_node(),
+            None,
+            Vec3::ZERO,
+            &mut Lcg(5),
+        );
+        assert_eq!(p, Vec3::new(7.0, 8.0, 9.0));
+        assert!((v - Vec3::X * 1.5).length() < 1e-6, "{v}");
+        let (p, v) = born(&e, None, turned_node(), None, Vec3::ZERO, &mut Lcg(5));
+        assert_eq!(p, Vec3::new(-5.0, 0.0, 5.0), "the place on the move");
+        assert!(
+            (v - Vec3::new(0.0, -2.0, 0.0) * 1.5).length() < 1e-5,
+            "z turned to -y, twice as long: {v}"
+        );
+    }
+
+    /// 0x0053FA9C-0x0053FAD5: tracking the target replaces the direction with the way to it normalised, (1, 0, 0) for a
+    /// target at the place (`Vector3::Normalized` 0x00451A30), with a volume too.
+    #[test]
+    fn tracking_a_target_points_at_it_and_a_target_at_the_place_gives_unit_x() {
+        let e = emitting(1.0, 0.0, None);
+        let place = Vec3::new(1.0, 1.0, 1.0);
+        let (_, v) = born(
+            &e,
+            Some((place, Vec3::Y)),
+            Affine3A::IDENTITY,
+            Some(Vec3::new(1.0, 1.0, 5.0)),
+            Vec3::ZERO,
+            &mut Lcg(3),
+        );
+        assert!((v - Vec3::Z).length() < 1e-6, "{v}");
+        let (_, v) = born(
+            &e,
+            Some((place, Vec3::Y)),
+            Affine3A::IDENTITY,
+            Some(place),
+            Vec3::ZERO,
+            &mut Lcg(3),
+        );
+        assert_eq!(v, Vec3::X);
+        // With an empty mesh volume (the origin, no draw) on a moved node: toward the target from the moved place.
+        let volume = daolib_sys::SpawnVolume {
+            kind: 0,
+            ..Default::default()
+        };
+        let e = emitting(1.0, 0.0, Some(volume));
+        let (p, v) = born(
+            &e,
+            None,
+            Affine3A::from_translation(Vec3::new(0.0, 4.0, 0.0)),
+            Some(Vec3::ZERO),
+            Vec3::ZERO,
+            &mut Lcg(3),
+        );
+        assert_eq!(p, Vec3::new(0.0, 4.0, 0.0));
+        assert!((v - Vec3::NEG_Y).length() < 1e-6, "{v}");
+    }
+
+    /// 0x0053FADA-0x0053FB92: an X spread other than 0 draws s and turns the direction by s * spread about the node's x; a
+    /// spread of 0 draws nothing, a NaN spreads.
+    #[test]
+    fn the_x_spread_turns_about_the_nodes_x_by_a_draw() {
+        let mut e = emitting(1.0, 0.0, None);
+        e.1.spawn_spread = Vec2::new(0.5, 0.0);
+        for seed in [2u32, 2000, 0x2222_0000] {
+            let mut expected = Lcg(seed);
+            let a = signed_of(&mut expected) * 0.5;
+            expected.raw();
+            let mut random = Lcg(seed);
+            let (_, v) = born(
+                &e,
+                Some((Vec3::ZERO, Vec3::Z)),
+                Affine3A::IDENTITY,
+                None,
+                Vec3::ZERO,
+                &mut random,
+            );
+            assert_eq!(random.0, expected.0, "the spread's draw and the speed's");
+            let want = Vec3::new(0.0, -a.sin(), a.cos());
+            assert!((v - want).length() < 1e-5, "{v} against {want}");
+        }
+        e.1.spawn_spread = Vec2::ZERO;
+        let mut random = Lcg(2);
+        born(
+            &e,
+            Some((Vec3::ZERO, Vec3::Z)),
+            Affine3A::IDENTITY,
+            None,
+            Vec3::ZERO,
+            &mut random,
+        );
+        let mut once = Lcg(2);
+        once.raw();
+        assert_eq!(random.0, once.0, "a spread of 0 draws nothing");
+        e.1.spawn_spread = Vec2::new(f32::NAN, 0.0);
+        let mut random = Lcg(2);
+        born(
+            &e,
+            Some((Vec3::ZERO, Vec3::Z)),
+            Affine3A::IDENTITY,
+            None,
+            Vec3::ZERO,
+            &mut random,
+        );
+        once.raw();
+        assert_eq!(random.0, once.0, "a NaN spread draws");
+    }
+
+    /// 0x0053FB97-0x0053FC48: the Y spread draws after the X and turns what the X left about the node's y.
+    #[test]
+    fn the_y_spread_turns_after_the_x() {
+        let mut e = emitting(1.0, 0.0, None);
+        e.1.spawn_spread = Vec2::new(0.4, 0.7);
+        for seed in [4u32, 44, 0x4444_4444] {
+            let mut expected = Lcg(seed);
+            let a = signed_of(&mut expected) * 0.4;
+            let b = signed_of(&mut expected) * 0.7;
+            expected.raw();
+            let mut random = Lcg(seed);
+            let (_, v) = born(
+                &e,
+                Some((Vec3::ZERO, Vec3::Z)),
+                Affine3A::IDENTITY,
+                None,
+                Vec3::ZERO,
+                &mut random,
+            );
+            assert_eq!(random.0, expected.0, "three draws");
+            // About y by b of (0, -sin a, cos a).
+            let want = Vec3::new(a.cos() * b.sin(), -a.sin(), a.cos() * b.cos());
+            assert!((v - want).length() < 1e-5, "{v} against {want}");
+        }
+        // Only the Y: about the node's y, here a turned node's (its y is +z).
+        e.1.spawn_spread = Vec2::new(0.0, 0.7);
+        let mut expected = Lcg(9);
+        let b = signed_of(&mut expected) * 0.7;
+        let (_, v) = born(
+            &e,
+            Some((Vec3::ZERO, Vec3::X)),
+            turned_node(),
+            None,
+            Vec3::ZERO,
+            &mut Lcg(9),
+        );
+        let want = Vec3::new(b.cos(), b.sin(), 0.0);
+        assert!((v - want).length() < 1e-5, "{v} against {want}");
+    }
+
+    /// 0x0053FC4C-0x0053FCB3: the speed is s * range + speed, one draw always, the direction times it.
+    #[test]
+    fn the_speed_is_a_draw_times_the_range_plus_the_speed() {
+        let e = emitting(3.0, 0.5, None);
+        for seed in [6u32, 66, 0x6006_6006] {
+            let mut expected = Lcg(seed);
+            let s = signed_of(&mut expected);
+            let speed = (f64::from(s) * 0.5 + 3.0) as f32;
+            let mut random = Lcg(seed);
+            let (_, v) = born(
+                &e,
+                Some((Vec3::ZERO, Vec3::new(0.0, 0.6, 0.8))),
+                Affine3A::IDENTITY,
+                None,
+                Vec3::ZERO,
+                &mut random,
+            );
+            assert_eq!(random.0, expected.0);
+            assert_eq!(v, Vec3::new(0.0, 0.6, 0.8) * speed);
+            assert!((2.5..=3.5).contains(&speed));
+        }
+        let e = emitting(3.0, 0.0, None);
+        let mut random = Lcg(6);
+        let (_, v) = born(
+            &e,
+            Some((Vec3::ZERO, Vec3::Z)),
+            Affine3A::IDENTITY,
+            None,
+            Vec3::ZERO,
+            &mut random,
+        );
+        let mut once = Lcg(6);
+        once.raw();
+        assert_eq!(random.0, once.0, "a range of 0 still draws");
+        assert_eq!(v, Vec3::Z * 3.0);
+    }
+
+    /// 0x0053FCB8-0x0053FD11: the inherited move is added to the velocity after the speed; the place is not moved.
+    #[test]
+    fn the_inherited_velocity_is_added_after_the_speed() {
+        let e = emitting(2.0, 0.0, None);
+        let given = Some((Vec3::new(1.0, 2.0, 3.0), Vec3::Z));
+        let (p, v) = born(
+            &e,
+            given,
+            Affine3A::IDENTITY,
+            None,
+            Vec3::new(10.0, 0.0, 1.0),
+            &mut Lcg(8),
+        );
+        assert_eq!(p, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(
+            v,
+            Vec3::new(10.0, 0.0, 3.0),
+            "z * 2, plus the move, not scaled by the speed"
+        );
+        let (q, w) = born(&e, given, Affine3A::IDENTITY, None, Vec3::ZERO, &mut Lcg(8));
+        assert_eq!((q, w), (p, Vec3::Z * 2.0));
     }
 
     #[test]
