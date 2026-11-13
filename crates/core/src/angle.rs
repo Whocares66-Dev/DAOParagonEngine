@@ -247,16 +247,14 @@ pub const UNIT_Z: [f32; 3] = [0.0, 0.0, 1.0];
 
 /// `Vector3::Cross` (0x00451AF0): `a` x `b`, each component a float product difference.
 pub fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        b[1] * a[0] - b[0] * a[1],
-    ]
+    let ([ax, ay, az], [bx, by, bz]) = (a, b);
+    [ay * bz - az * by, az * bx - ax * bz, by * ax - bx * ay]
 }
 
 /// `Vector3::Dot3` (0x008D8B60): y*y' + x*x' summed first, then z*z', rounded to a float.
 pub fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[1] * b[1] + a[0] * b[0] + a[2] * b[2]
+    let ([ax, ay, az], [bx, by, bz]) = (a, b);
+    ay * by + ax * bx + az * bz
 }
 
 /// `Quaternion::GetYAxis` (0x004CBD30): +Y turned by the quaternion (x, y, z, w), not normalized first:
