@@ -154,4 +154,23 @@ mod tests {
         assert_eq!(list_of(None), None);
         assert_eq!(list_of(Some(0)), None);
     }
+
+    /// 0x004E9640's std::remove and erase: the others stay in the order they were in.
+    #[test]
+    fn removing_one_keeps_the_others_in_their_order() {
+        let mut a: Abilities = [5, 3, 9, 1, 4].into_iter().collect();
+        assert!(a.remove(&9));
+        assert_eq!(a.iter().copied().collect::<Vec<_>>(), [5, 3, 1, 4]);
+        assert!(a.remove(&5));
+        assert_eq!(a.iter().copied().collect::<Vec<_>>(), [3, 1, 4]);
+    }
+
+    /// 0x004E9640 with a value not held: std::remove returns the end and the erase takes nothing.
+    #[test]
+    fn removing_one_not_held_changes_nothing() {
+        let mut a: Abilities = [5, 3, 9].into_iter().collect();
+        let before = a.clone();
+        assert!(!a.remove(&8));
+        assert_eq!(a, before);
+    }
 }

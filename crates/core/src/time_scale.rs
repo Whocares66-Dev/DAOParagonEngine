@@ -154,6 +154,25 @@ mod tests {
         assert_eq!(s.current(), 1.0);
     }
 
+    /// A creature that took hold twice lets go of both at once (0x005D8240 through 0x004E9640: std::remove takes every
+    /// entry equal to it), while another holder keeps the world slowed.
+    #[test]
+    fn letting_go_takes_every_hold_of_the_creature() {
+        let mut s = TimeScale::default();
+        s.acquire(7);
+        s.acquire(8);
+        s.acquire(7);
+        s.set_time_scale(0.5, 0.0, Some(7));
+        s.release(7);
+        assert_eq!(s.current(), 0.5, "8 still holds it: no reset");
+        s.set_time_scale(0.2, 0.0, Some(7));
+        assert_eq!(s.current(), 0.5, "7 holds it no more: its call is dropped");
+        s.set_time_scale(0.3, 0.0, Some(8));
+        assert_eq!(s.current(), 0.3);
+        s.release(8);
+        assert_eq!(s.current(), 1.0);
+    }
+
     /// The ramp eases between the scales and ends on the asked one, never past it.
     #[test]
     fn the_ramp_eases_to_the_asked_scale() {
