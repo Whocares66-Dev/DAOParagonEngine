@@ -182,35 +182,48 @@ pub fn bone_takes(bone_level: i32, player_level: i32) -> bool {
 /// L"mouthBase"; read by lib-agent-2, DAOLib 69d990e, ANIMATION.md "The face's level").
 pub const BIND_ROOTS: [&str; 3] = ["Neck", "headBase", "mouthBase"];
 
-/// The levels the three bind passes of `SetFacialAnimationPlayer` give a skeleton's nodes (`BindBone` 0x0084EA30 binds one
-/// node, writing its level at +0x54): level 0 the descendants of the node named `Neck` (not the node itself), level 1
-/// `headBase` and its descendants, level 2 `mouthBase` and its descendants, each pass after the last so a node under two
-/// takes the later level. A node under none is not bound (None) and no face moves it. `names` and `parents` (a node's
-/// parent's index) describe the nodes; names compare without case. A missing `Neck` fails the bind (0x0054BD7A): None
-/// for the whole; a missing `headBase` or `mouthBase` skips only its pass.
+/// The levels the three bind passes of `Object::SetFacialAnimationPlayer` (0x0054BCC0) give a skeleton's nodes (`BindBone`
+/// 0x0084EA30 binds one node, writing its level at +0x54). `Neck` is found down the whole tree without case
+/// (`FindRootNodeByName` 0x005426E0, `ObjectNode::FindNodeByName` 0x0055E280's `EqualsNoCase`); none fails the bind
+/// (0x0054BD7A): None for the whole. Each pass walks its root's subtree breadth first (a list queue, 0x005671E0), binding
+/// each node it takes at its level, and looks among the children it meets for the next pass's root, by the exact name
+/// (`std::operator==` 0x004C0DE0): the first met is the next root and is not queued, so neither it nor its subtree takes
+/// this level. Pass 0 starts from `Neck`'s children (`Neck` itself is not bound) and looks for `headBase`; pass 1 starts
+/// from that `headBase` and looks for `mouthBase`; pass 2 binds that `mouthBase` and its subtree. A pass whose root was not
+/// met is skipped, and the passes after it: a `headBase` not under `Neck`, or a `mouthBase` not under `headBase`, binds
+/// nothing. A node under none is not bound (None) and no face moves it. `names` and `parents` (a node's parent's index)
+/// describe the nodes; a node's children are met in index order.
 pub fn bind_levels<S: AsRef<str>>(names: &[S], parents: &[Option<usize>]) -> Option<Vec<Option<i32>>> {
-    let find = |wanted: &str| names.iter().position(|n| n.as_ref().eq_ignore_ascii_case(wanted));
-    let under = |root: usize, mut node: usize| {
-        // The node's ancestors, a cycle in `parents` stopping at its length.
-        for _ in 0..=parents.len() {
-            match parents[node] {
-                Some(p) if p == root => return true,
-                Some(p) => node = p,
-                None => return false,
-            }
-        }
-        false
-    };
+    let children = |node: usize| (0..parents.len()).filter(move |&c| parents[c] == Some(node));
     let mut levels = vec![None; names.len()];
-    let neck = find(BIND_ROOTS[0])?;
-    for (level, root) in [(0, Some(neck)), (1, find(BIND_ROOTS[1])), (2, find(BIND_ROOTS[2]))] {
-        let Some(root) = root else { continue };
-        for (node, slot) in levels.iter_mut().enumerate() {
-            // Level 0 binds the descendants alone; the others their root too.
-            if under(root, node) || (level > 0 && node == root) {
-                *slot = Some(level);
+    let neck = names
+        .iter()
+        .position(|n| n.as_ref().eq_ignore_ascii_case(BIND_ROOTS[0]))?;
+    let mut queue: std::collections::VecDeque<usize> = children(neck).collect();
+    let mut level = 0;
+    loop {
+        // The next pass's root, looked for by name among the children this pass meets (none after mouthBase's pass).
+        let wanted = BIND_ROOTS.get(level as usize + 1).copied();
+        let mut next = None;
+        // A tree has no more nodes than `names`; a cycle in `parents` stops there.
+        let mut taken = 0;
+        while let Some(node) = queue.pop_front() {
+            taken += 1;
+            if taken > names.len() {
+                break;
+            }
+            levels[node] = Some(level);
+            for child in children(node) {
+                if next.is_none() && wanted.is_some_and(|w| names[child].as_ref() == w) {
+                    next = Some(child);
+                } else {
+                    queue.push_back(child);
+                }
             }
         }
+        let Some(root) = next else { break };
+        queue = std::collections::VecDeque::from([root]);
+        level += 1;
     }
     Some(levels)
 }
@@ -343,21 +356,15 @@ mod tests {
         assert_eq!(clock_position(Some(1.0), true), None);
     }
 
-    /// The three passes: Neck's descendants at 0, headBase and below at 1, mouthBase and below at 2; a bone outside them is not
-    /// bound; a face at level 1 moves only headBase's and mouthBase's (BindBone 0x0084EA30, ApplyPose 0x0084F550).
+    /// The three passes (0x0054BCC0): Neck's descendants at 0, the headBase met under it and below at 1, the mouthBase met
+    /// under that and below at 2; a bone outside Neck is not bound; a face at level 1 moves only headBase's subtree's
+    /// (BindBone 0x0084EA30, ApplyPose 0x0084F550).
     #[test]
     fn the_three_bind_passes_give_the_levels() {
-        // 0 root, 1 spine, 2 neck, 3 headBase, 4 jaw under it, 5 mouthBase under it, 6 lip, 7 arm, 8 neckTwist under neck.
+        let [neck, head_base, mouth_base] = BIND_ROOTS;
+        // 0 root, 1 spine, 2 Neck, 3 head, 4 headBase, 5 jaw, 6 mouthBase, 7 lip, 8 arm, 9 twist.
         let names = [
-            "root",
-            "spine",
-            "NECK",
-            "headbase",
-            "jaw",
-            "mouthBase",
-            "lip",
-            "arm",
-            "twist",
+            "root", "spine", neck, "head", head_base, "jaw", mouth_base, "lip", "arm", "twist",
         ];
         let parents = [
             None,
@@ -365,28 +372,118 @@ mod tests {
             Some(1),
             Some(2),
             Some(3),
-            Some(3),
-            Some(5),
+            Some(4),
+            Some(4),
+            Some(6),
             Some(1),
             Some(2),
         ];
         let levels = bind_levels(&names, &parents).expect("neck");
         assert_eq!(
             levels,
-            [None, None, None, Some(1), Some(1), Some(2), Some(2), None, Some(0)]
+            [
+                None,
+                None,
+                None,
+                Some(0),
+                Some(1),
+                Some(1),
+                Some(2),
+                Some(2),
+                None,
+                Some(0)
+            ]
         );
         let takes = |level| -> Vec<bool> { levels.iter().map(|l| l.is_some_and(|l| bone_takes(l, level))).collect() };
-        assert_eq!(takes(0), [false, false, false, true, true, true, true, false, true]);
-        assert_eq!(takes(1), [false, false, false, true, true, true, true, false, false]);
-        assert_eq!(takes(2), [false, false, false, false, false, true, true, false, false]);
+        assert_eq!(
+            takes(0),
+            [false, false, false, true, true, true, true, true, false, true]
+        );
+        assert_eq!(
+            takes(1),
+            [false, false, false, false, true, true, true, true, false, false]
+        );
+        assert_eq!(
+            takes(2),
+            [false, false, false, false, false, false, true, true, false, false]
+        );
     }
 
-    /// No Neck fails the bind; no headBase or mouthBase skips its pass.
+    /// No node named Neck fails the bind (0x0054BD7A), even with a headBase and mouthBase.
     #[test]
-    fn a_missing_node_fails_or_skips_its_pass() {
+    fn no_neck_fails_the_bind() {
         assert_eq!(bind_levels(&["a", "b"], &[None, Some(0)]), None);
-        let levels = bind_levels(&["neck", "x"], &[None, Some(0)]).expect("neck");
-        assert_eq!(levels, [None, Some(0)]);
+        let [_, head_base, mouth_base] = BIND_ROOTS;
+        assert_eq!(
+            bind_levels(&["a", head_base, mouth_base], &[None, Some(0), Some(1)]),
+            None
+        );
+    }
+
+    /// Neck is found without case (0x0055E280's EqualsNoCase) and is not bound itself; its descendants are, at 0.
+    #[test]
+    fn neck_is_found_without_case_and_not_bound() {
+        let levels = bind_levels(&["root", "nEcK", "x", "y"], &[None, Some(0), Some(1), Some(2)]).expect("neck");
+        assert_eq!(levels, [None, None, Some(0), Some(0)]);
+    }
+
+    /// Pass 0 queues Neck's children unlooked-at (0x0054BDB0): a headBase that is Neck's own child is not found, and it
+    /// and everything under it take level 0.
+    #[test]
+    fn a_head_base_right_under_neck_is_not_found() {
+        let [neck, head_base, mouth_base] = BIND_ROOTS;
+        let levels = bind_levels(&[neck, head_base, mouth_base], &[None, Some(0), Some(1)]).expect("neck");
+        assert_eq!(levels, [None, Some(0), Some(0)]);
+    }
+
+    /// headBase is compared exactly (`std::operator==` 0x004C0DE0): one in another case is not found, so nothing takes 1 or 2.
+    #[test]
+    fn a_head_base_in_another_case_is_not_found() {
+        let [neck, _, mouth_base] = BIND_ROOTS;
+        let levels =
+            bind_levels(&[neck, "a", "headbase", mouth_base], &[None, Some(0), Some(1), Some(2)]).expect("neck");
+        assert_eq!(levels, [None, Some(0), Some(0), Some(0)]);
+    }
+
+    /// headBase is looked for under Neck alone: one elsewhere binds nothing, nor does a mouthBase under it (0x0054BF25).
+    #[test]
+    fn a_head_base_outside_neck_binds_nothing() {
+        let [neck, head_base, mouth_base] = BIND_ROOTS;
+        let names = ["root", neck, "a", head_base, "b", mouth_base];
+        let levels = bind_levels(&names, &[None, Some(0), Some(1), Some(0), Some(3), Some(3)]).expect("neck");
+        assert_eq!(levels, [None, None, Some(0), None, None, None]);
+    }
+
+    /// mouthBase is looked for under the headBase found alone, by its exact name: one under Neck but not under headBase,
+    /// or one in another case, is not found and takes the level of the pass that met it (0x0054C05D).
+    #[test]
+    fn a_mouth_base_outside_head_base_is_not_found() {
+        let [neck, head_base, mouth_base] = BIND_ROOTS;
+        // 0 Neck, 1 a, 2 headBase, 3 x, 4 mouthBase beside headBase.
+        let levels = bind_levels(
+            &[neck, "a", head_base, "x", mouth_base],
+            &[None, Some(0), Some(1), Some(2), Some(1)],
+        )
+        .expect("neck");
+        assert_eq!(levels, [None, Some(0), Some(1), Some(1), Some(0)]);
+        // 0 Neck, 1 a, 2 headBase, 3 mouthbase under it, 4 lip.
+        let levels = bind_levels(
+            &[neck, "a", head_base, "mouthbase", "lip"],
+            &[None, Some(0), Some(1), Some(2), Some(3)],
+        )
+        .expect("neck");
+        assert_eq!(levels, [None, Some(0), Some(1), Some(1), Some(1)]);
+    }
+
+    /// Of two children of the next root's name, the first met is the root (0x0054BEC0, 0x0054BFFA): the second is queued
+    /// as any node and, with its subtree, takes the pass's level.
+    #[test]
+    fn the_first_root_met_is_taken() {
+        let [neck, head_base, mouth_base] = BIND_ROOTS;
+        // 0 Neck, 1 a, 2 headBase, 3 headBase, 4 y under 3, 5 mouthBase under 2.
+        let names = [neck, "a", head_base, head_base, "y", mouth_base];
+        let levels = bind_levels(&names, &[None, Some(0), Some(1), Some(1), Some(3), Some(2)]).expect("neck");
+        assert_eq!(levels, [None, Some(0), Some(1), Some(0), Some(0), Some(2)]);
     }
 
     /// A face that runs its length starts the fade as a stopped one does, once, and a running one has none.

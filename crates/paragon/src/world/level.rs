@@ -4007,6 +4007,10 @@ struct Assembly {
     /// Each model node's parent's name, both in lower case: the tree the face player's three bind passes walk
     /// (creature/face.rs).
     parent_of: HashMap<String, String>,
+    /// Each model node's name as its model writes it, by name in lower case (the first model's to name it): the face
+    /// player's bind passes look for `headBase` and `mouthBase` by the exact name (`std::operator==` 0x004C0DE0 in
+    /// `Object::SetFacialAnimationPlayer` 0x0054BCC0; creature/face.rs).
+    written: HashMap<String, String>,
     /// Whether the model being spawned is one of the head's parts, whose bones' rest (with the
     /// morph's offsets) the skeleton's copies of them take: in the game a face bone rests at the
     /// head model's place, not the body's (lib-agent-2, read in play, issue #3; the body's copies
@@ -4092,6 +4096,7 @@ fn spawn_model_tree(
             scale: Vec3::splat(node.scale),
         };
         let key = node.name.to_ascii_lowercase();
+        assembly.written.entry(key.clone()).or_insert_with(|| node.name.clone());
         if let Some(p) = node.parent {
             assembly
                 .parent_of
@@ -6464,7 +6469,7 @@ fn spawn_creature(
     let face = {
         let mut all = assembly.bones.clone();
         all.extend(assembly.face_bones.iter().map(|(k, v)| (k.clone(), *v)));
-        crate::creature::face::rig(loader.install, &models, &all, &assembly.parent_of)
+        crate::creature::face::rig(loader.install, &models, &all, &assembly.parent_of, &assembly.written)
     };
     Creature {
         figure: body_node,

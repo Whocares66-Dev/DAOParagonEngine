@@ -21,8 +21,8 @@
 //! INFERRED (#169): a skipped line's StopVO resets the face at once (its resetFace, the skip's +0x2C9) where Paragon
 //! fades it; a new face on the same creature ends the fade; a stop of a face already fading goes on from its start.
 //!
-//! The bind levels (`Object::SetFacialAnimationPlayer` 0x0054BCC0): the descendants of `Neck` at level 0, `headBase` and
-//! below at 1, `mouthBase` and below at 2 ([`bind_levels`]); a face plays at its player's level and moves the bones bound
+//! The bind levels (`Object::SetFacialAnimationPlayer` 0x0054BCC0): the descendants of `Neck` at level 0, the `headBase`
+//! under it and below at 1, the `mouthBase` under that and below at 2, those two named exactly ([`bind_levels`]); a face plays at its player's level and moves the bones bound
 //! at or above it: a line's (PlayVO) at 0, a cut's at its `FaHeadMove` byte, never looping (`ActionAnimateFace::Update`
 //! 0x007CE9A0, `PlayAnimation(.., level, loop 0)`), and seeking with the cut (`SeekAnimation` 0x00850BB0).
 //!
@@ -191,6 +191,7 @@ pub fn rig(
     models: &[String],
     bones: &HashMap<String, Entity>,
     parent_of: &HashMap<String, String>,
+    written: &HashMap<String, String>,
 ) -> Option<FaceRig> {
     let name = models
         .iter()
@@ -213,14 +214,15 @@ pub fn rig(
         found.iter().flatten().count(),
         found.len()
     );
-    // The skeleton's nodes (lower case) and their parents, for the three bind passes.
+    // The skeleton's nodes (lower case) and their parents, for the three bind passes, which take the names as written.
     let names: Vec<&String> = bones.keys().collect();
     let index: HashMap<&String, usize> = names.iter().enumerate().map(|(i, n)| (*n, i)).collect();
     let parents: Vec<Option<usize>> = names
         .iter()
         .map(|n| parent_of.get(*n).and_then(|p| index.get(p).copied()))
         .collect();
-    let Some(node_levels) = bind_levels(&names, &parents) else {
+    let as_written: Vec<&String> = names.iter().map(|n| written.get(*n).unwrap_or(n)).collect();
+    let Some(node_levels) = bind_levels(&as_written, &parents) else {
         debug!("face {name}: no Neck node, the face player is not bound");
         return None;
     };
