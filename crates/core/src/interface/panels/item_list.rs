@@ -438,6 +438,44 @@ mod tests {
         assert_eq!(out.iter().map(|i| i.group_size).collect::<Vec<_>>(), [1, 2]);
     }
 
+    fn slotted(slots: i32) -> ItemView {
+        ItemView {
+            id: 1,
+            slots,
+            ..Default::default()
+        }
+    }
+
+    /// `ItemFilterWeapons::Accept` (0x0080E010): any of the main hand (bit 0), ammunition (bit 2) or Shale's right arm
+    /// (bit 16) in the EquippableSlots mask, whatever else it holds.
+    #[test]
+    fn the_weapons_filter_accepts_a_main_hand_ammunition_or_right_arm_slot() {
+        for mask in [1, 4, 0x10000, 1 | 2, 4 | 0x80, 0x10000 | 0x200] {
+            assert!(ItemFilter::Weapons.accepts(&slotted(mask)), "{mask:#x}");
+        }
+    }
+
+    /// No bit of 0x10005: the off hand alone, armour, accessories or an empty mask are not weapons (0x0080E01F).
+    #[test]
+    fn the_weapons_filter_refuses_a_mask_without_those_slots() {
+        for mask in [0, 2, 0x10, 0x200, 0x8000, 0x20000] {
+            assert!(!ItemFilter::Weapons.accepts(&slotted(mask)), "{mask:#x}");
+        }
+    }
+
+    /// The weapons filter tests the mask alone: plot, trade state and a crafting tag change nothing.
+    #[test]
+    fn the_weapons_filter_tests_only_the_mask() {
+        let odd = |slots| ItemView {
+            plot: true,
+            store_flag: 2,
+            tag: "gen_im_cft_x".into(),
+            ..slotted(slots)
+        };
+        assert!(ItemFilter::Weapons.accepts(&odd(1)));
+        assert!(!ItemFilter::Weapons.accepts(&odd(0)));
+    }
+
     #[test]
     fn the_buy_back_tab_lists_anything_with_a_trade_state() {
         // ItemFilterBuybackSellback::Accept 0x0080E120: item +0x5C0 non-zero, whichever list it is.
