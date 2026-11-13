@@ -4961,6 +4961,8 @@ fn book_scene(tree: Res<SharedTree>, mut was_up: Local<bool>, mut was_map: Local
 ///
 /// `GUI::GUIBookback::RegisterHandler_ShowBookContentsMessage` (0x007172A0) is this routing for its message: the class
 /// `ShowBookContentsMessage` (its name, `GetName` 0x00716C90) is registered to GUIBookback's `HandleMessage` (0x00716A40).
+/// `GUI::GUIBookback::RegisterHandler_ShowBookFrontMessage` (0x00717320) is the same for `ShowBookFrontMessage`: it is
+/// registered to GUIBookback's `HandleMessage` (0x007170C0, [`paragon_core::views::BookBack::show_book_front`]).
 fn book_message(message: &str, tree: &SharedTree, world: &ScriptWorld) -> bool {
     let name = message.trim();
     let name = name.strip_prefix("GUIBookback.").unwrap_or(name);
@@ -6174,6 +6176,73 @@ mod tests {
                 show_contents: true,
                 show_black,
                 front_up,
+                back_up,
+            };
+            assert_eq!(tree.0.lock().unwrap().bookback, expected);
+        }
+    }
+
+    /// `RegisterHandler_ShowBookFrontMessage` (0x00717320) binds the class `ShowBookFrontMessage` to GUIBookback's
+    /// `HandleMessage` (0x007170C0, stored at 0x0071733F): away from travel to the destination, the front scene shows.
+    #[test]
+    fn register_handler_show_book_front_message_0x00717320_routes_the_message_to_show_the_front() {
+        for state in [0, 1] {
+            let mut world = ScriptWorld::default();
+            world.0.interface.world_map.travel.state = state;
+            for message in ["ShowBookFrontMessage", "GUIBookback.ShowBookFrontMessage"] {
+                let tree = shared_tree();
+                assert!(!tree.0.lock().unwrap().bookback.front_up);
+                assert!(
+                    book_message(message, &tree, &world),
+                    "{message}: the book backing takes it"
+                );
+                assert!(
+                    tree.0.lock().unwrap().bookback.front_up,
+                    "{message}, travel state {state}: 0x007170C0 shows scene 0x3C"
+                );
+            }
+        }
+    }
+
+    /// While the world map travels to its destination (`TRAVEL_STATE_EVENT`), the handler 0x007170C0 still takes the
+    /// message but leaves the front scene as it was.
+    #[test]
+    fn register_handler_show_book_front_message_0x00717320_is_taken_but_shows_nothing_while_travelling() {
+        use paragon_core::TRAVEL_STATE_EVENT;
+        let mut world = ScriptWorld::default();
+        world.0.interface.world_map.travel.state = TRAVEL_STATE_EVENT;
+        for front_up in [false, true] {
+            let tree = shared_tree();
+            tree.0.lock().unwrap().bookback.front_up = front_up;
+            assert!(
+                book_message("ShowBookFrontMessage", &tree, &world),
+                "the message is handled"
+            );
+            assert_eq!(tree.0.lock().unwrap().bookback.front_up, front_up);
+        }
+    }
+
+    /// 0x00717320 registers the message to GUIBookback's class (0x00C082EC): the book backing takes it, and its handler
+    /// (0x007170C0) touches the front scene alone, leaving the contents, ShowBlack and the back scene as they were.
+    #[test]
+    fn register_handler_show_book_front_message_0x00717320_is_taken_by_the_book_and_touches_nothing_else() {
+        let world = ScriptWorld::default();
+        for (show_contents, show_black, back_up) in [(false, false, false), (true, true, true), (true, false, true)] {
+            let tree = shared_tree();
+            tree.0.lock().unwrap().bookback = BookBack {
+                show_contents,
+                show_black,
+                front_up: false,
+                back_up,
+            };
+            assert!(
+                book_message("ShowBookFrontMessage", &tree, &world),
+                "the book backing takes the message"
+            );
+            let expected = BookBack {
+                show_contents,
+                show_black,
+                front_up: true,
                 back_up,
             };
             assert_eq!(tree.0.lock().unwrap().bookback, expected);
