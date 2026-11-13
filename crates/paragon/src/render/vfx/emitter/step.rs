@@ -10,6 +10,7 @@ use bevy::math::Affine3A;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
 use paragon_core::emitter::{SpawnRates, apply_movement_spread, compute_spawn_count, on_contact, register_physics};
+use paragon_core::mesh_particle::{MeshParticleTarget, mesh_particle_update};
 use paragon_core::particle_orientation::{Axes, Eye, sprite_particle_update_orientation};
 use paragon_core::particle_pull::target_pull_direction;
 
@@ -265,34 +266,58 @@ pub(crate) fn step_emitter_over(
             orient(p);
             return;
         }
-        // SpriteParticle::Update: acceleration along the velocity and the world axis' into dv;
-        // gravity never enters the velocity.
-        let t = p.age;
-        let dv = live.acceleration * h * p.velocity + acceleration * h;
-        let v = p.velocity + dv;
-        p.position += h * (v + 0.5 * h * dv);
-        p.position.z += -9.8 * live.gravity * 0.5 * (t * t - (t - h) * (t - h));
-        p.velocity = v;
-        // The pull toward the emitter's target (SpriteParticle::Update 0x0057BF30, after the step's motion; DAOLib
-        // dev/EFFECTS.md "An emitter's target", bf55a81): the position moved, the velocity untouched; radius -1 reaches
-        // everywhere, 0 (the file's default) nowhere, else a linear falloff to its edge; a negative attraction repels.
-        // A hit (0x0057C2D9) is the target nearer than the velocity carries the particle in a step; with
-        // KillParticleWhenTargetHit the particle is aged -1 and goes at the next pass.
-        if let Some(target) = target {
-            let d = target - p.position;
-            let distance = d.length();
-            let s = if live.radius == -1.0 {
-                live.attraction
-            } else if distance * distance < live.radius * live.radius {
-                live.attraction * (1.0 - distance / live.radius)
-            } else {
-                0.0
-            };
-            // Within 1e-6 of the target the pull goes along the particle's velocity (0x0057C19C, 0x0057C1A8).
-            let direction = Vec3::from(target_pull_direction(d.to_array(), p.velocity.to_array()));
-            p.position += direction * s * h;
-            if emitter.kill_particle_when_target_hit && distance * distance < p.velocity.length_squared() * h * h {
-                p.age = -1.0;
+        if !sprite {
+            // A mesh particle's motion, fall, pull toward the target and hit (MeshParticle::Update 0x005AC5E0, after its
+            // carry above).
+            let mut position = p.position.to_array();
+            let mut velocity = p.velocity.to_array();
+            mesh_particle_update(
+                &mut position,
+                &mut velocity,
+                &mut p.age,
+                live.acceleration,
+                acceleration.to_array(),
+                live.gravity,
+                target.map(|t| MeshParticleTarget {
+                    position: t.to_array(),
+                    attraction: live.attraction,
+                    radius: live.radius,
+                    kill_when_hit: emitter.kill_particle_when_target_hit,
+                }),
+                h,
+            );
+            p.position = Vec3::from_array(position);
+            p.velocity = Vec3::from_array(velocity);
+        } else {
+            // SpriteParticle::Update: acceleration along the velocity and the world axis' into dv;
+            // gravity never enters the velocity.
+            let t = p.age;
+            let dv = live.acceleration * h * p.velocity + acceleration * h;
+            let v = p.velocity + dv;
+            p.position += h * (v + 0.5 * h * dv);
+            p.position.z += -9.8 * live.gravity * 0.5 * (t * t - (t - h) * (t - h));
+            p.velocity = v;
+            // The pull toward the emitter's target (SpriteParticle::Update 0x0057BF30, after the step's motion; DAOLib
+            // dev/EFFECTS.md "An emitter's target", bf55a81): the position moved, the velocity untouched; radius -1 reaches
+            // everywhere, 0 (the file's default) nowhere, else a linear falloff to its edge; a negative attraction repels.
+            // A hit (0x0057C2D9) is the target nearer than the velocity carries the particle in a step; with
+            // KillParticleWhenTargetHit the particle is aged -1 and goes at the next pass.
+            if let Some(target) = target {
+                let d = target - p.position;
+                let distance = d.length();
+                let s = if live.radius == -1.0 {
+                    live.attraction
+                } else if distance * distance < live.radius * live.radius {
+                    live.attraction * (1.0 - distance / live.radius)
+                } else {
+                    0.0
+                };
+                // Within 1e-6 of the target the pull goes along the particle's velocity (0x0057C19C, 0x0057C1A8).
+                let direction = Vec3::from(target_pull_direction(d.to_array(), p.velocity.to_array()));
+                p.position += direction * s * h;
+                if emitter.kill_particle_when_target_hit && distance * distance < p.velocity.length_squared() * h * h {
+                    p.age = -1.0;
+                }
             }
         }
         // The velocity turned now and then by the movement spread, first in UpdateOrientation (0x0057C7B0), for a spread
@@ -3176,5 +3201,91 @@ mod tests {
         let a = Vec3::from_array(p.axes.a);
         assert!(a.distance(Vec3::new(turn.cos(), turn.sin(), 0.0)) < 1e-5, "{a}");
         assert_eq!(p.axes.normal, [0.0, 0.0, 1.0]);
+    }
+
+    /// A live mesh particle at `position` moving at `velocity`, aged `age`.
+    fn mesh_particle(position: Vec3, velocity: Vec3, age: f32) -> Particle {
+        Particle {
+            position,
+            velocity,
+            body: velocity,
+            age,
+            inv_life: 0.1,
+            size: 1.0,
+            spin: 0.0,
+            angle: 0.0,
+            frame: 0.0,
+            axes: Axes::default(),
+        }
+    }
+
+    /// MeshParticle::Update 0x005AC618-0x005AC697: with inheritance the particle is first carried by the frame's move,
+    /// p = R_now R_prev^-1 (p - prev) + now and v turned the same, then moved by the carried velocity.
+    #[test]
+    fn a_mesh_particle_is_carried_with_its_frame_before_it_moves() {
+        let emitter = Emitter {
+            life: 10.0,
+            mesh_particle_model: "mesh".to_string(),
+            particle_inheritance: 1,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.particles = vec![mesh_particle(Vec3::X, Vec3::X, 0.0)];
+        let a = Affine3A::IDENTITY;
+        let frame = Affine3A::from_rotation_translation(
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            Vec3::new(5.0, 0.0, 0.0),
+        );
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.5,
+            a,
+            a,
+            a,
+            frame,
+            None,
+            true,
+            None,
+            1.0,
+            &Eye::default(),
+            &mut Lcg::default(),
+        );
+        let p = sim.particles[0];
+        assert!(p.velocity.distance(Vec3::Y) < 1e-5, "{}", p.velocity);
+        assert!(p.position.distance(Vec3::new(5.0, 1.5, 0.0)) < 1e-5, "{}", p.position);
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80 ages the particle before MeshParticle::Update, whose fall
+    /// is between the new age less dt and the new age: from age 0, one 0.1 s step falls (0.01 - 0) / 2 x 9.8.
+    #[test]
+    fn a_mesh_particle_falls_from_its_aged_age() {
+        let emitter = Emitter {
+            life: 10.0,
+            mesh_particle_model: "mesh".to_string(),
+            gravity_multiplier: 1.0,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.particles = vec![mesh_particle(Vec3::ZERO, Vec3::ZERO, 0.0)];
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            None,
+            true,
+            None,
+            1.0,
+            &Eye::default(),
+            &mut Lcg::default(),
+        );
+        let p = sim.particles[0];
+        assert!((p.position.z + 0.049).abs() < 1e-6, "{}", p.position.z);
+        assert_eq!(p.velocity, Vec3::ZERO);
     }
 }

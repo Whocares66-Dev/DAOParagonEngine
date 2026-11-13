@@ -1,4 +1,7 @@
 //! A mesh emitter's particle (`GraphicsStructures::MeshParticle`): the turn its model is drawn at.
+//!
+//! A mesh particle's step (`MeshParticle::Update` 0x005AC5E0, from `ObjectNodeEmitterMesh<MeshParticle>::Update`
+//! 0x00583F80 after the particle has aged).
 
 use crate::animation::quat::{Quat, Vec3};
 
@@ -21,6 +24,108 @@ pub fn get_orientation(velocity: Vec3, up_axis: Vec3, roll_axis: Vec3, angle: f3
         Quat::from_to(UNIT_Z, up_axis)
     };
     turn * Quat::from_axis_angle(roll_axis, angle)
+}
+
+
+use crate::angle::normalized;
+
+/// The float 1e-6 at 0x00AFDD34: the distance to the target from which the pull runs along it (0x005AC86C).
+pub const MESH_PARTICLE_NEAR: f32 = 1e-6;
+
+/// The double 0.5 at 0x00AE70F8: the half of the step's change the position also takes (0x005AC6B5).
+pub const MESH_PARTICLE_HALF: f64 = 0.5;
+
+/// The double -9.8 at 0x00AFA648: the fall gravity scales (0x005AC809).
+pub const MESH_PARTICLE_FALL: f64 = -9.8;
+
+/// The float -1 at 0x00AE2E00: the radius that reaches everywhere (0x005AC8BE), and the age that kills a particle
+/// that hit its target (0x005AC97F).
+pub const MESH_PARTICLE_EVERYWHERE: f32 = -1.0;
+
+/// The emitter's target as a mesh particle's step reads it: its place (params +0x50), attraction (+0x60), radius (+0x64)
+/// and whether a hit kills (params byte +2 bit 1). Present only with the target bit (params byte +1 bit 0x40).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshParticleTarget {
+    pub position: [f32; 3],
+    pub attraction: f32,
+    pub radius: f32,
+    pub kill_when_hit: bool,
+}
+
+/// `MeshParticle::Update` (0x005AC5E0) from 0x005AC69A, after the carry with the emitter's frame (0x005AC5F5-0x005AC697,
+/// the emitter's step): `acceleration` (params +0x24) along the velocity and `world_acceleration` (+0xA0) into the
+/// velocity, the position moved by the new velocity and half the change, then the fall (`gravity`, +0x28) between the
+/// age less `dt` and the age, then the pull toward the target and its hit test.
+pub fn mesh_particle_update(
+    position: &mut [f32; 3],
+    velocity: &mut [f32; 3],
+    age: &mut f32,
+    acceleration: f32,
+    world_acceleration: [f32; 3],
+    gravity: f32,
+    target: Option<MeshParticleTarget>,
+    dt: f32,
+) {
+    // 0x005AC69A-0x005AC6BF: a dt and half of it, each a float.
+    let ad = acceleration * dt;
+    let half_ad = (MESH_PARTICLE_HALF * f64::from(ad)) as f32;
+    // 0x005AC6C3-0x005AC701: the world acceleration's step, and its half.
+    let world = world_acceleration.map(|c| c * dt);
+    let half_world = world.map(|c| (MESH_PARTICLE_HALF * f64::from(c)) as f32);
+    let v = *velocity;
+    // 0x005AC719-0x005AC762: v + v a dt, then the world's step (two ADDPS).
+    let new_v: [f32; 3] = std::array::from_fn(|i| (v[i] + v[i] * ad) + world[i]);
+    // 0x005AC765-0x005AC77B: the half change, v (a dt / 2) + the world's half step.
+    let half_dv: [f32; 3] = std::array::from_fn(|i| v[i] * half_ad + half_world[i]);
+    // 0x005AC780-0x005AC7E4: the position moved by (v' + half change x dt) x dt.
+    let moved: [f32; 3] = std::array::from_fn(|i| {
+        let along = new_v[i] + half_dv[i] * dt;
+        position[i] + along * dt
+    });
+    *velocity = new_v;
+    // 0x005AC7D1-0x005AC81E: the fall, (t^2 - (t - dt)^2) / 2 x -9.8 x gravity on the x87, t - dt rounded to a float.
+    let t = f64::from(*age);
+    let before = f64::from(*age - dt);
+    let fall = ((t * t - before * before) * MESH_PARTICLE_HALF * MESH_PARTICLE_FALL * f64::from(gravity)) as f32;
+    *position = [moved[0] + 0.0, moved[1] + 0.0, moved[2] + fall];
+    let Some(target) = target else {
+        return;
+    };
+    // 0x005AC82B-0x005AC868: the distance, ((dx^2 + dy^2) + dz^2) rounded to a float, then its root.
+    let d: [f32; 3] = std::array::from_fn(|i| target.position[i] - position[i]);
+    let [dx, dy, dz] = d.map(f64::from);
+    let distance = ((dx * dx + dy * dy + dz * dz) as f32).sqrt();
+    // 0x005AC86C-0x005AC8B9: past 1e-6 (a NaN falls to the velocity) the pull runs along d times the float
+    // reciprocal of the distance; nearer, along the velocity normalised (CALL 0x00451A30 at 0x005AC889).
+    let direction = if distance >= MESH_PARTICLE_NEAR {
+        let k = 1.0 / distance;
+        d.map(|c| k * c)
+    } else {
+        normalized(*velocity)
+    };
+    // 0x005AC8BE-0x005AC912: radius -1 pulls by the attraction, else only within the radius (not at it), falling off
+    // linearly to it, all on the x87 and rounded once; either times dt.
+    let pull = if target.radius == MESH_PARTICLE_EVERYWHERE {
+        Some(target.attraction * dt)
+    } else if target.radius > distance {
+        let share = 1.0 - f64::from(distance) / f64::from(target.radius);
+        Some((share * f64::from(target.attraction) * f64::from(dt)) as f32)
+    } else {
+        None
+    };
+    // 0x005AC916-0x005AC937: the position moved by the pull.
+    if let Some(s) = pull {
+        *position = std::array::from_fn(|i| position[i] + s * direction[i]);
+    }
+    // 0x005AC93A-0x005AC985: a hit is the speed's step (the length rounded to a float, times dt on the x87) past the
+    // distance; the particle is then aged -1.
+    if target.kill_when_hit {
+        let [vx, vy, vz] = velocity.map(f64::from);
+        let speed = ((vx * vx + vy * vy + vz * vz) as f32).sqrt();
+        if f64::from(speed) * f64::from(dt) > f64::from(distance) {
+            *age = MESH_PARTICLE_EVERYWHERE;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -185,5 +290,159 @@ mod tests {
         let _other = get_orientation([1.0, 1.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], -2.0);
         assert_eq!(first, get_orientation(velocity, up, axis, angle));
         assert!((first.dot(first) - 1.0).abs() < 1e-5, "{first:?}");
+    }
+
+
+    /// One step: the position, velocity and age after.
+    #[allow(clippy::too_many_arguments)]
+    fn step(
+        position: [f32; 3],
+        velocity: [f32; 3],
+        age: f32,
+        acceleration: f32,
+        world: [f32; 3],
+        gravity: f32,
+        target: Option<MeshParticleTarget>,
+        dt: f32,
+    ) -> ([f32; 3], [f32; 3], f32) {
+        let (mut p, mut v, mut a) = (position, velocity, age);
+        mesh_particle_update(&mut p, &mut v, &mut a, acceleration, world, gravity, target, dt);
+        (p, v, a)
+    }
+
+    /// A target at `position`, its pull `attraction` within `radius`, killing on a hit or not.
+    fn aim(position: [f32; 3], attraction: f32, radius: f32, kill_when_hit: bool) -> Option<MeshParticleTarget> {
+        Some(MeshParticleTarget {
+            position,
+            attraction,
+            radius,
+            kill_when_hit,
+        })
+    }
+
+    /// 0x005AC69A-0x005AC762: v' = (v + v a dt) + A dt, the two additions in that order.
+    #[test]
+    fn the_velocity_takes_its_own_acceleration_then_the_worlds() {
+        let (_, v, _) = step([0.0; 3], [1.0, 2.0, 4.0], 0.25, 0.5, [1.0, 0.0, -2.0], 0.0, None, 0.25);
+        assert_eq!(v, [1.375, 2.25, 4.0]);
+        // 1 + 2^-24 rounds back to 1 before the world's 2^-24 is added; the other order would reach 1 + 2^-23.
+        let tiny = f32::EPSILON / 2.0;
+        let (_, v, _) = step([0.0; 3], [1.0, 0.0, 0.0], 1.0, tiny, [tiny, 0.0, 0.0], 0.0, None, 1.0);
+        assert_eq!(v[0], 1.0);
+    }
+
+    /// 0x005AC765-0x005AC7E4: the position moves by (v' + (v a dt / 2 + A dt / 2) dt) dt.
+    #[test]
+    fn the_position_moves_by_the_new_velocity_and_half_the_change() {
+        let (p, _, _) = step([0.0; 3], [1.0, 2.0, 4.0], 0.25, 0.5, [1.0, 0.0, -2.0], 0.0, None, 0.25);
+        assert_eq!(p, [0.355_468_75, 0.570_312_5, 1.0]);
+    }
+
+    /// 0x005AC7D1-0x005AC81E: z falls by (t^2 - (t - dt)^2) / 2 x -9.8 x gravity, t being the age given (already aged);
+    /// the velocity is left.
+    #[test]
+    fn gravity_drops_the_place_between_the_age_less_dt_and_the_age() {
+        let (p, v, _) = step([0.0; 3], [0.0; 3], 1.0, 0.0, [0.0; 3], 2.0, None, 0.5);
+        let fall = ((1.0 - 0.25) * MESH_PARTICLE_HALF * MESH_PARTICLE_FALL * 2.0) as f32;
+        assert_eq!(p, [0.0, 0.0, fall]);
+        assert_eq!(v, [0.0; 3]);
+    }
+
+    /// 0x005AC821: without a target there is neither a pull nor a hit.
+    #[test]
+    fn without_a_target_there_is_no_pull_and_no_hit() {
+        let (p, v, age) = step([0.0; 3], [8.0, 0.0, 0.0], 0.5, 0.0, [0.0; 3], 0.0, None, 0.5);
+        assert_eq!(p, [4.0, 0.0, 0.0]);
+        assert_eq!(v, [8.0, 0.0, 0.0]);
+        assert_eq!(age, 0.5);
+    }
+
+    /// 0x005AC86C-0x005AC8B9: from 1e-6 off the pull runs along d times the float reciprocal of the distance; nearer,
+    /// along the velocity normalised (`Vector3::Normalized`), (1, 0, 0) for none.
+    #[test]
+    fn the_pull_runs_along_the_target_or_nearer_along_the_velocity() {
+        let (p, _, _) = step(
+            [0.0; 3],
+            [0.0; 3],
+            0.5,
+            0.0,
+            [0.0; 3],
+            0.0,
+            aim([3.0, 4.0, 0.0], 10.0, -1.0, false),
+            0.5,
+        );
+        let k = 1.0f32 / 5.0;
+        assert_eq!(p, [5.0 * (k * 3.0), 5.0 * (k * 4.0), 0.0]);
+        // Moved onto the target by its velocity: the pull goes on along the velocity.
+        let (p, _, _) = step(
+            [0.0; 3],
+            [0.0, 2.0, 0.0],
+            0.5,
+            0.0,
+            [0.0; 3],
+            0.0,
+            aim([0.0, 1.0, 0.0], 2.0, -1.0, false),
+            0.5,
+        );
+        assert_eq!(p, [0.0, 2.0, 0.0]);
+        let (p, _, _) = step(
+            [0.0; 3],
+            [0.0; 3],
+            0.5,
+            0.0,
+            [0.0; 3],
+            0.0,
+            aim([0.0; 3], 2.0, -1.0, false),
+            0.5,
+        );
+        assert_eq!(p, [1.0, 0.0, 0.0]);
+    }
+
+    /// 0x005AC8BE-0x005AC937: radius -1 pulls by attraction x dt anywhere; else only strictly within the radius (never for
+    /// one of 0 or less), (1 - distance / radius) x attraction x dt; a negative attraction pushes; the velocity is left.
+    #[test]
+    fn the_pull_falls_off_to_the_radius_and_reaches_everywhere_at_minus_1() {
+        let pulled = |radius: f32, attraction: f32| {
+            step(
+                [0.0; 3],
+                [0.0; 3],
+                0.5,
+                0.0,
+                [0.0; 3],
+                0.0,
+                aim([2.0, 0.0, 0.0], attraction, radius, false),
+                0.5,
+            )
+        };
+        assert_eq!(pulled(4.0, 2.0).0, [0.5, 0.0, 0.0]);
+        assert_eq!(pulled(4.0, 2.0).1, [0.0; 3]);
+        assert_eq!(pulled(2.0, 2.0).0, [0.0; 3], "at the radius: none");
+        assert_eq!(pulled(-3.0, 2.0).0, [0.0; 3], "a negative radius: none");
+        assert_eq!(pulled(0.0, 2.0).0, [0.0; 3]);
+        assert_eq!(pulled(MESH_PARTICLE_EVERYWHERE, 2.0).0, [1.0, 0.0, 0.0]);
+        assert_eq!(pulled(MESH_PARTICLE_EVERYWHERE, -2.0).0, [-1.0, 0.0, 0.0]);
+    }
+
+    /// 0x005AC93A-0x005AC985: with the kill flag, a speed x dt past the distance (taken before the pull) ages the particle
+    /// -1, even with no pull; equal does not.
+    #[test]
+    fn a_hit_is_the_speeds_step_past_the_distance() {
+        // Moved to -1, the target 0.5 on: 1 m in the step passes it.
+        let hit = |target: f32, kill: bool| {
+            step(
+                [0.0; 3],
+                [-1.0, 0.0, 0.0],
+                0.5,
+                0.0,
+                [0.0; 3],
+                0.0,
+                aim([target, 0.0, 0.0], 0.0, 0.0, kill),
+                1.0,
+            )
+            .2
+        };
+        assert_eq!(hit(-1.5, true), MESH_PARTICLE_EVERYWHERE);
+        assert_eq!(hit(-2.0, true), 0.5, "equal is no hit");
+        assert_eq!(hit(-1.5, false), 0.5);
     }
 }
