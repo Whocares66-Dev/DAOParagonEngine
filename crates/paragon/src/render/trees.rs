@@ -2469,12 +2469,18 @@ mod tests {
         for (k, at, alpha) in [(0, 2, 100.0), (1, 0, 200.0)] {
             let (mesh, value) = levels.part(LodSlot::Leaf(k), 1.0).expect("a leaf level is drawn");
             assert_eq!(Some(mesh), leaves[at].as_ref());
-            assert_eq!(value, super::draw_leaf_instance_alpha_ref(alpha) / super::ALPHA_REF_SCALE as f32);
+            assert_eq!(
+                value,
+                super::draw_leaf_instance_alpha_ref(alpha) / super::ALPHA_REF_SCALE as f32
+            );
             let (mesh, value) = levels
                 .part(LodSlot::LeafMesh(k), 1.0)
                 .expect("a leaf mesh level is drawn");
             assert_eq!(Some(mesh), solid[at].as_ref());
-            assert_eq!(value, super::draw_leaf_instance_alpha_ref(alpha) / super::ALPHA_REF_SCALE as f32);
+            assert_eq!(
+                value,
+                super::draw_leaf_instance_alpha_ref(alpha) / super::ALPHA_REF_SCALE as f32
+            );
         }
     }
 
@@ -2549,7 +2555,11 @@ mod tests {
             } else {
                 byte
             };
-            assert_eq!(reference(byte as f32), want as f32 / ALPHA_REF_SCALE as f32, "alpha {byte}");
+            assert_eq!(
+                reference(byte as f32),
+                want as f32 / ALPHA_REF_SCALE as f32,
+                "alpha {byte}"
+            );
         }
     }
 

@@ -267,7 +267,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod tests {
+mod apply_material_params_tests {
     use super::{ParameterKind, Parameters, apply_material_params};
 
     fn key(kind: ParameterKind, name: &str) -> (ParameterKind, String) {

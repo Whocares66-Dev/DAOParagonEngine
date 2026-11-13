@@ -392,7 +392,7 @@ mod tests {
         let c0 = octave_white(5, 1, 0, 4);
         let c1 = octave_white(5, 1, 1, 6);
         let table = make(2.0, 5, 1.0, false, 1.0, 1, 201);
-        assert_eq!(table[50], cosine_interpolate(c0[0], c0[1], 0.5) + c1[1]);
+        assert_eq!(table[50], cutscene_shake_cosine_interpolate(c0[0], c0[1], 0.5) + c1[1]);
     }
 
     /// Octave o's amplitude is persistence^o by square-and-multiply in floats; each octave adds float(value x amplitude).
@@ -425,7 +425,7 @@ mod tests {
         assert_eq!(table[100], (c[0] * QUARTER + c[1] * HALF + c[2] * QUARTER) as f32);
         let last = (c[1] * QUARTER + c[2] * THREE_QUARTERS) as f32;
         let middle = table[100];
-        assert_eq!(table[150], cosine_interpolate(middle, last, 0.5));
+        assert_eq!(table[150], cutscene_shake_cosine_interpolate(middle, last, 0.5));
     }
 
     /// Uncorrelated, the coarse noise is the white values as drawn.
@@ -446,7 +446,7 @@ mod tests {
         assert_eq!(index, 1);
         let fraction = ((t - index as f64 * f64::from(period)) / f64::from(period)) as f32;
         let table = make(1.0, 8, 3.0, false, 0.0, 0, 101);
-        assert_eq!(table[50], cosine_interpolate(c[1], c[2], fraction));
+        assert_eq!(table[50], cutscene_shake_cosine_interpolate(c[1], c[2], fraction));
     }
 
     /// With one octave the persistence does nothing: octave 0's amplitude is 1.
@@ -461,10 +461,10 @@ mod tests {
     /// CutsceneShake_CosineInterpolate: a at 0, b at 1, and at 0.5 the float cosine of float(pi / 2) is kept, not rounded away.
     #[test]
     fn the_cosine_interpolation_keeps_the_float_cosines_remainder() {
-        assert_eq!(cosine_interpolate(0.3, -0.6, 0.0), 0.3);
-        assert_eq!(cosine_interpolate(0.3, -0.6, 1.0), -0.6);
+        assert_eq!(cutscene_shake_cosine_interpolate(0.3, -0.6, 0.0), 0.3);
+        assert_eq!(cutscene_shake_cosine_interpolate(0.3, -0.6, 1.0), -0.6);
         let cos = f64::from(std::f32::consts::FRAC_PI_2).cos() as f32;
-        assert_eq!(cosine_interpolate(1.0, -1.0, 0.5), cos);
+        assert_eq!(cutscene_shake_cosine_interpolate(1.0, -1.0, 0.5), cos);
     }
 
     /// A read samples the table at trunc(local / 0.01), and past its end the last sample.

@@ -20,16 +20,14 @@ pub const SHOWN: u32 = 0x1;
 /// The object's flag 2: the second half of the node-visible test of `OnFlagsChanged` (set, the nodes are hidden).
 pub const SUPPRESSED: u32 = 0x2;
 /// The object's flag 0x20: seen in the last draw (Umbra's visibility sets it), what `IsVisible` (0x0054F6B0) tests: the
-/// `AND AL, 0x20` and `CMP AL, 0x20` at 0x0054F6BE and 0x0054F6C2.
+/// `AND AL, 0x20` and `CMP AL, 0x20` at 0x0054F6BE and 0x0054F6C2. The animation task reads it before it poses, and
+/// `UpdateAnimationNow` sets it itself (PUSH 0x20 at 0x0054960F).
 pub const VISIBLE: u32 = 0x20;
 /// The object's flag 0x4000: only its Umbra proxy follows it.
 pub const PROXY_ONLY: u32 = 0x4000;
 /// The object's flag 0x80000: new or swapped, which `TakeNewOrSwappedFlag` tests (0x00542A81) and takes off (0x00542A88,
 /// the mask 0xFFF7FFFF).
 pub const NEW_OR_SWAPPED: u32 = 0x8_0000;
-/// The object's flag 0x20: seen, the bit Umbra's visible set puts on each frame and the animation task reads before it
-/// poses (`Object::IsVisible`, slot 0x94). `UpdateAnimationNow` sets it itself (PUSH 0x20 at 0x0054960F).
-pub const VISIBLE: u32 = 0x20;
 /// A renderable node's own flag word's bit 0x200: hidden (the object's flags 1 and 2 decide it).
 pub const NODE_HIDDEN: u32 = 0x200;
 
