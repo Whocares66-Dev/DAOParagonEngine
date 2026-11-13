@@ -80,24 +80,45 @@ impl AreaMap {
 /// icon's own rotation: a creature's facing is not sent). Else it is put on the rim, `c + (p - c) * radius / distance`, with the
 /// heading `atan2(dy, dx)` in degrees (57.295776) plus 90 for its arrow, and not inside. A radius of 0 or less keeps the place,
 /// inside (the full map passes 0).
+///
+/// The exe's precision: the squared length is rounded to a float before its root, the root and its scaled distance to floats;
+/// the radius plus 5 is compared unrounded (x87), and the rim's place is worked in x87 from the floats and rounded once; the
+/// heading's atan2 takes the float differences and each step after it is rounded to a float.
 pub fn clamp_to_map_radius(p: (f32, f32), c: (f32, f32), scale: f32, radius: f32) -> ((f32, f32, f32), bool) {
     if radius.is_nan() || radius <= 0.0 {
         return ((p.0, p.1, 0.0), true);
     }
+    // SUBPS 0x0060BE4B: the differences in floats.
     let (dx, dy) = (p.0 - c.0, p.1 - c.1);
-    let distance = dx.hypot(dy) * scale;
-    if distance < radius + 5.0 {
+    let squared = (f64::from(dx) * f64::from(dx) + f64::from(dy) * f64::from(dy)) as f32;
+    let distance = squared.sqrt() * scale;
+    // 0x0060BE97-0x0060BEA6: clamped when radius + 5 <= distance, or unordered.
+    if f64::from(radius) + MAP_RIM_SLACK > f64::from(distance) {
         return ((p.0, p.1, 0.0), true);
     }
+    let rim = |v: f32, centre: f32| {
+        let centre = f64::from(centre);
+        ((f64::from(v) - centre) / f64::from(distance) * f64::from(radius) + centre) as f32
+    };
+    let heading = (f64::from(dy).atan2(f64::from(dx)) as f32 as f64 * MAP_RIM_DEGREES_PER_RADIAN) as f32;
     (
         (
-            dx / distance * radius + c.0,
-            dy / distance * radius + c.1,
-            dy.atan2(dx) * 57.295_776 + 90.0,
+            rim(p.0, c.0),
+            rim(p.1, c.1),
+            (f64::from(heading) + MAP_RIM_HEADING_TURN) as f32,
         ),
         false,
     )
 }
+
+/// What the radius is widened by before the rim clamps (the double 5.0 at 0x00B02CD0, `FADD` at 0x0060BE9D).
+const MAP_RIM_SLACK: f64 = 5.0;
+
+/// Degrees per radian of the rim arrow's heading (the double at 0x00B02CC8, `FMUL` at 0x0060BEFF: the float 57.295776).
+const MAP_RIM_DEGREES_PER_RADIAN: f64 = 57.295_776_367_187_5;
+
+/// The turn added to the rim arrow's heading (the double 90.0 at 0x00B02CC0, `FADD` at 0x0060BF0D).
+const MAP_RIM_HEADING_TURN: f64 = 90.0;
 
 /// The camera icon's turn, the first three floats' third (`UpdateSharedMapCreatures` 0x00610D50 sends `GameModeExplore::
 /// s_cameraOrientationY`, which `GameModeExplore::UpdateCamera` 0x0070B6C0 sets to `Quaternion::Yaw` 0x004EE310 of the camera's
@@ -302,31 +323,95 @@ pub fn map_creatures(w: &crate::World, members: &[u32], controlled: u32) -> Vec<
 mod rim_tests {
     use super::*;
 
+    /// 0x0060BE08-0x0060BE10: unless 0 < radius (0, below 0, NaN: the full map passes 0), the place stays, inside, heading 0.
+    #[test]
+    fn no_radius_keeps_everything_where_it_is_and_inside() {
+        for radius in [0.0, -73.0, f32::NAN] {
+            assert_eq!(
+                clamp_to_map_radius((900.0, 30.0), (0.0, 0.0), 7.0, radius),
+                ((900.0, 30.0, 0.0), true)
+            );
+        }
+    }
+
+    /// 0x0060BE97-0x0060BEA8: a scaled distance under the radius plus 5 keeps the place, inside, heading 0.
     #[test]
     fn a_creature_within_the_radius_and_its_margin_is_where_it_is() {
         // 10 map pixels at 7 screen pixels each is 70, under 73 + 5.
-        let ((x, y, heading), inside) = clamp_to_map_radius((10.0, 0.0), (0.0, 0.0), 7.0, 73.0);
-        assert_eq!(heading, 0.0);
-        assert!(inside);
-        assert_eq!((x, y), (10.0, 0.0));
+        assert_eq!(
+            clamp_to_map_radius((10.0, 0.0), (0.0, 0.0), 7.0, MINIMAP_RADIUS),
+            ((10.0, 0.0, 0.0), true)
+        );
+        assert_eq!(
+            clamp_to_map_radius((77.9, 0.0), (0.0, 0.0), 1.0, MINIMAP_RADIUS),
+            ((77.9, 0.0, 0.0), true)
+        );
+        // Under the margin, past the radius itself: still inside.
+        assert!(clamp_to_map_radius((13.0, 17.0), (10.0, 10.0), 10.0, MINIMAP_RADIUS).1);
     }
 
+    /// TEST AH,0x41 at 0x0060BEA3: radius + 5 equal to the distance clamps.
     #[test]
-    fn one_beyond_goes_onto_the_rim_with_its_arrows_heading() {
-        // 20 map pixels at 7 screen pixels each is 140: put 73 screen pixels out along the line (73 / 7 map pixels), heading atan2 + 90.
-        let ((x, y, heading), inside) = clamp_to_map_radius((0.0, 20.0), (0.0, 0.0), 7.0, 73.0);
+    fn a_distance_of_exactly_the_radius_plus_five_is_clamped() {
+        let ((x, y, heading), inside) = clamp_to_map_radius((78.0, 0.0), (0.0, 0.0), 1.0, 73.0);
         assert!(!inside);
-        assert!(x.abs() < 1e-4 && (y - 73.0 / 7.0).abs() < 1e-4);
-        assert!((heading - 180.0).abs() < 1e-3);
-        // The margin: 78 px is the first outside.
-        assert!(!clamp_to_map_radius((78.0, 0.0), (0.0, 0.0), 1.0, 73.0).1);
-        assert!(clamp_to_map_radius((77.9, 0.0), (0.0, 0.0), 1.0, 73.0).1);
+        assert_eq!((x, y), (73.0, 0.0));
+        assert!((heading - 90.0).abs() < 1e-3);
     }
 
+    /// 0x0060BE9D: radius + 5 is not rounded to a float before the compare. 2^24 + 5 as a float is 2^24 + 4, the distance; the
+    /// exe compares 2^24 + 5 and keeps the place inside.
     #[test]
-    fn no_radius_keeps_everything_inside() {
-        assert!(clamp_to_map_radius((900.0, 0.0), (0.0, 0.0), 7.0, 0.0).1);
-        assert!(clamp_to_map_radius((900.0, 0.0), (0.0, 0.0), 7.0, f32::NAN).1);
+    fn the_radius_plus_five_is_compared_unrounded() {
+        let p = (16_777_220.0, 0.0);
+        assert_eq!(
+            clamp_to_map_radius(p, (0.0, 0.0), 1.0, 16_777_216.0),
+            ((p.0, p.1, 0.0), true)
+        );
+    }
+
+    /// 0x0060BEAC-0x0060BEDC: a clamped place is c + (p - c) / distance * radius, the distance being the scaled one.
+    #[test]
+    fn a_clamped_place_goes_onto_the_rim_along_its_line_from_the_centre() {
+        // (6, 8) from the centre is 10 at scale 1; radius 2 puts it 2 along the line.
+        let ((x, y, _), inside) = clamp_to_map_radius((16.0, 18.0), (10.0, 10.0), 1.0, 2.0);
+        assert!(!inside);
+        assert!((x - 11.2).abs() < 1e-5 && (y - 11.6).abs() < 1e-5);
+        // 20 map pixels at 7 screen pixels each is 140: 73 / 140 of the way.
+        let ((x, y, _), inside) = clamp_to_map_radius((0.0, 20.0), (0.0, 0.0), 7.0, MINIMAP_RADIUS);
+        assert!(!inside);
+        assert!(x.abs() < 1e-6 && (y - 20.0 * 73.0 / 140.0).abs() < 1e-5);
+    }
+
+    /// 0x0060BEE0-0x0060BF13: the heading is atan2(dy, dx) times the degrees factor (0x00B02CC8) plus 90 (0x00B02CC0).
+    #[test]
+    fn a_clamped_places_heading_is_its_angle_in_degrees_plus_ninety() {
+        let heading = |p| clamp_to_map_radius(p, (0.0, 0.0), 1.0, MINIMAP_RADIUS).0.2;
+        assert!((heading((200.0, 0.0)) - 90.0).abs() < 1e-3);
+        assert!((heading((0.0, 200.0)) - 180.0).abs() < 1e-3);
+        assert!((heading((-200.0, 0.0)) - 270.0).abs() < 1e-3);
+        assert!(heading((0.0, -200.0)).abs() < 1e-3);
+        // The factor is the float 57.295776, each step rounded to a float.
+        let angle = std::f32::consts::FRAC_PI_4;
+        let expected = ((f64::from(angle) * MAP_RIM_DEGREES_PER_RADIAN) as f32 as f64 + MAP_RIM_HEADING_TURN) as f32;
+        assert_eq!(heading((200.0, 200.0)), expected);
+    }
+
+    /// SUBPS 0x0060BE4B and the float stores at 0x0060BE71-0x0060BE8C: the distance is taken from float differences.
+    /// x - cx = 2^24 + 3 is the float 2^24 + 4, so the distance is 2^24 + 4, which a radius of 2^24 - 1 plus 5 reaches: clamped.
+    /// The rim's own x - cx (0x0060BEB6) is unrounded: 16777215 * (2^24 + 3) / (2^24 + 4) - 1 is the float 16777213.
+    #[test]
+    fn the_distance_is_taken_from_float_differences() {
+        let ((x, y, heading), inside) = clamp_to_map_radius((16_777_218.0, 0.0), (-1.0, 0.0), 1.0, 16_777_215.0);
+        assert!(!inside);
+        assert_eq!((x, y), (16_777_213.0, 0.0));
+        assert!((heading - 90.0).abs() < 1e-3);
+    }
+
+    /// An unordered compare at 0x0060BE9F sets C0 and C3: a NaN distance (a NaN scale) takes the clamp, not inside.
+    #[test]
+    fn a_nan_distance_is_clamped() {
+        assert!(!clamp_to_map_radius((10.0, 0.0), (0.0, 0.0), f32::NAN, MINIMAP_RADIUS).1);
     }
 }
 
