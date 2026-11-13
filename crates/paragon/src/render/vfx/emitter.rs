@@ -548,12 +548,7 @@ pub(crate) fn simulate_emitters(
                 .or(lod_distances.last())
                 .copied()
                 .unwrap_or_default();
-            let toward = if at.distance_squared(eye.at) < reach * reach {
-                1.0
-            } else {
-                -1.0
-            };
-            sim.fade = (sim.fade + toward * real_step.min(MOST_STEP)).clamp(0.0, 1.0);
+            sim.fade = distance_fade(sim.fade, at.distance_squared(eye.at) < reach * reach, real_step);
             // The cutoff's walk (0x004670C0) sets the emitter nodes' opacity (+0x4E0) to the scene's cutoff for an owner with
             // Object flag bit 8; at 0 they are drawn at 0 (DAOLib dev/CAMERA.md, "The cutoff").
             let cut = emitter_cutoff_opacity(effect.cut_away, cutoff.shown);
@@ -675,6 +670,14 @@ pub(crate) fn life_share(p: &Particle) -> f32 {
     }
 }
 
+/// An emitter's distance fade (+0x4F4) after a frame of `real_step` seconds (at most `MOST_STEP`): up toward 1 within its
+/// LOD's reach (FadeIn 0x0053DCD0), down toward 0 past it (FadeOut 0x0053DCB0: only while it is above 0), ending at
+/// exactly 0 or 1 (UpdateDistanceFade 0x0053F070).
+fn distance_fade(fade: f32, within: bool, real_step: f32) -> f32 {
+    let toward = if within { 1.0 } else { -1.0 };
+    (fade + toward * real_step.min(MOST_STEP)).clamp(0.0, 1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -712,6 +715,30 @@ mod tests {
     fn the_scenes_cutoff_starts_at_one_so_cut_away_emitters_start_whole() {
         let fade = crate::camera::cutoff::RoofFade::default();
         assert_eq!(emitter_cutoff_opacity(true, fade.shown), 1.0);
+    }
+
+    #[test]
+    fn an_emitter_past_its_reach_fades_out_by_the_frame_step() {
+        assert_eq!(distance_fade(1.0, false, 0.0625), 0.9375);
+        assert_eq!(distance_fade(0.5, false, 0.03125), 0.46875);
+        // A long frame moves it by the engine's longest step alone.
+        assert_eq!(distance_fade(1.0, false, 2.0), 1.0 - MOST_STEP);
+    }
+
+    #[test]
+    fn an_emitter_past_its_reach_already_faded_out_stays_at_0() {
+        assert_eq!(distance_fade(0.0, false, 0.0625), 0.0);
+        assert_eq!(distance_fade(0.0, false, 2.0), 0.0);
+    }
+
+    #[test]
+    fn a_fade_out_past_0_ends_at_exactly_0() {
+        assert_eq!(distance_fade(0.015625, false, 0.0625), 0.0);
+        // Then it is let back in from 0, not from below it.
+        assert_eq!(
+            distance_fade(distance_fade(0.015625, false, 0.0625), true, 0.0625),
+            0.0625
+        );
     }
 
     #[test]
