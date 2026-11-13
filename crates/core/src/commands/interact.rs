@@ -473,7 +473,7 @@ mod tests {
     /// the creature with its PersonalSpace: on the ground alone, and exactly at it there is no reposition.
     #[test]
     fn the_reposition_measures_the_spot_on_the_ground_inclusive() {
-        let placed = Some((row(1.0, 0.0, 0.0), [0.0; 3], [0.0, 1.0]));
+        let placed = Some((row(1.0, 0.0, 0.0), [0.0; 3], [0.0, 1.0, 0.0]));
         // The spot is (0, 1, 0): 0.5 away on the ground, 30 above.
         assert_eq!(reposition(false, placed, [0.0, 1.5, 30.0], 0.5), Reposition::Nothing);
         assert!(matches!(
