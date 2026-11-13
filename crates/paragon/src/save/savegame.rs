@@ -2944,6 +2944,103 @@ mod tests {
         assert_eq!(area.sounds[0].event, "file_sound");
     }
 
+    /// A whole save holding one sounds region (class 4) with these sound objects, the region at `at`.
+    fn area_with_sounds_region(at: [f32; 3], sounds: Vec<daolib_sys::save::SavedSound>) -> Area {
+        let mut area = file_area();
+        area.triggers[2].sounds = vec![daolib_sys::AreaSound {
+            event: "file_region_sound".into(),
+            ..Default::default()
+        }];
+        let saved = daolib_sys::save::SavedArea {
+            whole: true,
+            triggers: vec![SavedTrigger {
+                trigger_type: Some(4),
+                sounds,
+                ..saved_trigger_of("reverb_hall", at)
+            }],
+            ..Default::default()
+        };
+        overlay_area(&mut area, &saved, 1);
+        area
+    }
+
+    fn sound_named(event: &str) -> daolib_sys::save::SavedSound {
+        daolib_sys::save::SavedSound {
+            event: event.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Every entry of a sounds region's saved list (16111) becomes one of its sounds, in the saved order: the loop makes
+    /// one object for each (0x0079A694 to 0x0079A73D), and none is dropped, since `CCSoundObject::LoadFromSaveStruct`
+    /// 0x007C2BE0 always answers nonzero (0x007C2C28 `OR EBP,1`), so the delete at 0x0079A72C never runs.
+    #[test]
+    fn a_sounds_region_has_each_saved_sound_in_order() {
+        let area = area_with_sounds_region([0.0; 3], vec![sound_named("a"), sound_named("b"), sound_named("c")]);
+        let events: Vec<&str> = area.triggers[0].sounds.iter().map(|s| s.event.as_str()).collect();
+        assert_eq!(events, ["a", "b", "c"]);
+    }
+
+    /// Each sound loaded with a sounds region is placed at the region's own position, not where the sound saved itself:
+    /// `CCObject::SetPosition` 0x00695540 with the trigger's position (this+0x120, 0x0079A6FF) after the load.
+    #[test]
+    fn a_sounds_regions_sounds_are_put_at_the_region() {
+        let sound = daolib_sys::save::SavedSound {
+            position: [5.0, 6.0, 7.0],
+            ..sound_named("a")
+        };
+        let area = area_with_sounds_region([10.0, 20.0, 3.0], vec![sound.clone(), sound]);
+        let at: Vec<[f32; 3]> = area.triggers[0].sounds.iter().map(|s| s.at).collect();
+        assert_eq!(at, [[10.0, 20.0, 3.0], [10.0, 20.0, 3.0]]);
+    }
+
+    /// Each sound keeps its saved object id (field 0x17, given to `CCSoundObjectPannable` 0x007C2B20 at 0x0079A6D6) and
+    /// the fields its load reads (0x007C2BE0): tag, event, active flag, volume, pitch, fades, priority, occlusion.
+    #[test]
+    fn a_sounds_regions_sounds_keep_their_saved_id_and_fields() {
+        let sound = daolib_sys::save::SavedSound {
+            id: 0x7F00_0010,
+            tag: "amb_drip".into(),
+            event: "amb/drip".into(),
+            orientation: [0.0, 0.0, 1.0, 0.0],
+            active: false,
+            volume: -6.0,
+            pitch: 2.0,
+            fade_in_ms: 300,
+            fade_out_ms: 400,
+            max_distance_mult: 1.5,
+            cone_inside: 30.0,
+            cone_outside: 90.0,
+            cone_volume: -3.0,
+            priority: 7,
+            occludable: true,
+            ..Default::default()
+        };
+        let area = area_with_sounds_region([0.0; 3], vec![sound]);
+        let s = &area.triggers[0].sounds[0];
+        assert_eq!(
+            (s.id, s.tag.as_str(), s.event.as_str()),
+            (0x7F00_0010, "amb_drip", "amb/drip")
+        );
+        assert_eq!(s.turn, [0.0, 0.0, 1.0, 0.0]);
+        assert!(!s.active);
+        assert_eq!((s.volume, s.pitch, s.fade_in_ms, s.fade_out_ms), (-6.0, 2.0, 300, 400));
+        assert_eq!(
+            (s.max_distance_mult, s.cone_inside, s.cone_outside, s.cone_volume),
+            (1.5, 30.0, 90.0, -3.0)
+        );
+        assert_eq!((s.priority, s.occludable), (7, true));
+    }
+
+    /// A sounds region saved with an empty list has no sounds: the list is resized to its count, 0 (0x0079A67D), and the
+    /// loop is skipped (0x0079A686 `JBE`); the file's region's sounds do not stand in.
+    #[test]
+    fn a_sounds_region_saved_with_no_sounds_has_none() {
+        let area = area_with_sounds_region([0.0; 3], Vec::new());
+        assert_eq!(area.triggers[0].kind, 4);
+        assert!(area.triggers[0].sounds.is_empty());
+    }
+
     /// What a save keeps of a trigger its object does not hold comes back from its own save: the class and the points survive
     /// a capture and a load (capture.rs `area_of`, `overlay_area`; 16112 and 16101).
     #[test]
