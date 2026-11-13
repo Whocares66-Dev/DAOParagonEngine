@@ -3586,6 +3586,49 @@ mod tests {
         assert_eq!(parse_size("BackBuffer_Height", 800, 600), 600);
     }
 
+    /// AdvanceApplicationTime 0x0052AE80 stores the frame's seconds as the frame time before the pause test (FST at
+    /// 0x0052AE8B): replaced each frame, paused or not.
+    #[test]
+    fn advance_application_time_0x0052ae80_the_frame_time_is_the_last_step() {
+        let mut effects = FrameEffects::default();
+        effects.begin_frame(1.0, false);
+        effects.begin_frame(0.25, false);
+        assert_eq!(effects.frame_time, 0.25);
+        effects.begin_frame(0.5, true);
+        assert_eq!(effects.frame_time, 0.5);
+    }
+
+    /// Not paused, the application time adds each frame's seconds (FADD at 0x0052AE90).
+    #[test]
+    fn advance_application_time_0x0052ae80_sums_unpaused_steps() {
+        let mut effects = FrameEffects::default();
+        for step in [1.0, 0.5, 0.25] {
+            effects.begin_frame(step, false);
+        }
+        assert_eq!(effects.application_time, 1.75);
+    }
+
+    /// Paused, the step is dropped (FSTP ST0 at 0x0052AE99), and the sum resumes from the held value.
+    #[test]
+    fn advance_application_time_0x0052ae80_holds_while_paused_and_resumes() {
+        let mut effects = FrameEffects::default();
+        effects.begin_frame(1.0, false);
+        effects.begin_frame(2.0, true);
+        effects.begin_frame(3.0, true);
+        assert_eq!(effects.application_time, 1.0);
+        effects.begin_frame(0.5, false);
+        assert_eq!(effects.application_time, 1.5);
+    }
+
+    /// The sum is a double (FSTP double at 0x0052AE93): a step a float sum would lose still counts.
+    #[test]
+    fn advance_application_time_0x0052ae80_sums_in_a_double() {
+        let mut effects = FrameEffects::default();
+        effects.application_time = 16_777_216.0;
+        effects.begin_frame(1.0, false);
+        assert_eq!(effects.application_time, 16_777_217.0);
+    }
+
     /// ApplicationTime holds while paused, an effect's own time doesn't (0x0052AE80 against 0x0045EEE0).
     #[test]
     fn the_two_clocks() {
