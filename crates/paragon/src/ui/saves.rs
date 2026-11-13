@@ -244,6 +244,7 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
                         let own: OwnMeta = serde_json::from_slice(&std::fs::read(meta_path(stem)).ok()?).ok()?;
                         // The modules the engine writes into a single-player save's metadata (core's `SaveMeta` defaults).
                         return Some(daolib_sys::save::Meta {
+                            character: own.hero,
                             class: own.class_id,
                             race: own.race,
                             gender: own.gender,
@@ -288,7 +289,9 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
                 last_played: newest.as_ref().map(|e| e.last_played.clone()).unwrap_or_default(),
                 location: newest.as_ref().map(|e| e.area.clone()).unwrap_or_default(),
                 screenshot: newest.map(|e| e.screenshot).unwrap_or_default(),
-                name,
+                // `ReadMetaName` (0x006CC090): the `.das.met`'s character name, else the folder (AddHero 0x006CEEFF).
+                name: paragon_core::views::read_meta_name(&meta.character, &name),
+                folder: name,
             };
             Some((at, hero))
         })
@@ -362,7 +365,7 @@ pub fn refresh(
             let playing = t.front_end != 0 && world.0.get(world.0.hero()).is_some();
             if playing {
                 t.saves.hero = hero_name(world);
-            } else if let Some(first) = t.saves.heroes.first().map(|h| h.name.clone()) {
+            } else if let Some(first) = t.saves.heroes.first().map(|h| h.folder.clone()) {
                 t.saves.hero = first;
             }
         }
@@ -466,7 +469,7 @@ pub fn hero_selected(tree: &mut crate::ui::tree::Tree, message: &str) {
         .and_then(|n| n.trim().parse::<usize>().ok())
         .and_then(|i| tree.saves.heroes.get(i))
     {
-        tree.saves.hero = h.name.clone();
+        tree.saves.hero = h.folder.clone();
     }
 }
 
@@ -593,7 +596,7 @@ pub fn message(
             }
             let t = tree.0.lock().unwrap();
             let in_game = t.front_end == 2;
-            let heroes: Vec<String> = t.saves.heroes.iter().map(|h| h.name.clone()).collect();
+            let heroes: Vec<String> = t.saves.heroes.iter().map(|h| h.folder.clone()).collect();
             drop(t);
             let hero = if in_game {
                 Some(hero_name(world))
@@ -930,6 +933,7 @@ mod tests {
         for name in ["Lyna", "Leliana"] {
             tree.saves.heroes.push(crate::ui::tree::HeroEntry {
                 name: name.into(),
+                folder: name.into(),
                 ..Default::default()
             });
         }

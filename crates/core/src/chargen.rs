@@ -2358,6 +2358,7 @@ mod tests {
         use crate::views::{HeroEntry, SaveEntry, SaveView};
         let hero = |name: &str| HeroEntry {
             name: name.into(),
+            folder: name.into(),
             ..Default::default()
         };
         let mut v = SaveView {

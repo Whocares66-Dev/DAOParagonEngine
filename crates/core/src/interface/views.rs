@@ -389,7 +389,11 @@ pub struct SaveEntry {
 /// the tree's path segments are.
 #[derive(Clone, Debug, Default)]
 pub struct HeroEntry {
+    /// `Name` (HeroInfo +0x70): the character's name as its newest save's `.das.met` holds it ([`read_meta_name`]).
     pub name: String,
+    /// The character's folder, which `SaveLoadProxy::AddHero` (0x006CEA00) is given and the list is keyed by: what the
+    /// current hero ([`SaveView::hero`]) takes when this entry is chosen.
+    pub folder: String,
     pub race: String,
     pub gender: String,
     pub background: String,
@@ -433,7 +437,7 @@ impl SaveView {
     pub fn reset_for_pregame(&mut self) {
         self.hero.clear();
         if let Some(first) = self.heroes.first() {
-            self.hero.clone_from(&first.name);
+            self.hero.clone_from(&first.folder);
         }
     }
 
@@ -459,7 +463,7 @@ impl SaveView {
         import: impl FnOnce(&SaveEntry) -> Option<String>,
     ) -> bool {
         if let Some(h) = self.heroes.get(hero) {
-            self.hero = h.name.clone();
+            self.hero = h.folder.clone();
         }
         if refresh {
             refresh_saves(self);
@@ -493,6 +497,14 @@ impl SaveEntry {
             _ => return None,
         })
     }
+}
+
+/// `HeroInfo::ReadMetaName` (0x006CC090): a hero's `Name` is the `.das.met`'s character name (its field 0x41A7, read with
+/// the empty string as the default, 0x006CC0B3), `character` here, the empty string where the file has none. The
+/// caller, `SaveLoadProxy::AddHero` (0x006CEA00), gives a name left empty, by that or by no `.das.met` at all, the
+/// character's folder (0x006CEEFF, 0x006CEF0E).
+pub fn read_meta_name(character: &str, folder: &str) -> String {
+    if character.is_empty() { folder } else { character }.to_owned()
 }
 
 impl HeroEntry {
@@ -932,6 +944,67 @@ mod tests {
     }
 
     use super::*;
+
+    /// `HeroInfo::ReadMetaName` (0x006CC090) reads the `.das.met`'s character name (field 0x41A7) into the hero's Name: the
+    /// list shows the name as typed, not the folder the character is saved under.
+    #[test]
+    fn read_meta_name_0x006cc090_is_the_metas_character_name() {
+        assert_eq!(read_meta_name("Lyna Mahariel", "LynaMahariel"), "Lyna Mahariel");
+        assert_eq!(read_meta_name("Aeducan", "Hero"), "Aeducan");
+        let entry = HeroEntry {
+            name: read_meta_name("Lyna Mahariel", "LynaMahariel"),
+            folder: "LynaMahariel".into(),
+            ..Default::default()
+        };
+        assert_eq!(entry.field(&["Name"]).as_deref(), Some("Lyna Mahariel"));
+    }
+
+    /// A `.das.met` with no field 0x41A7 reads the read's default, the empty string (0x006CC0B3), as no `.das.met` at all
+    /// leaves Name; `SaveLoadProxy::AddHero` (0x006CEEFF, 0x006CEF0E) then gives the empty Name the character's folder.
+    #[test]
+    fn read_meta_name_0x006cc090_leaves_an_absent_name_to_the_folder() {
+        assert_eq!(read_meta_name("", "Lyna"), "Lyna");
+        assert_eq!(read_meta_name("", ""), "");
+    }
+
+    /// The name read is assigned over the destination (wstring operator= at 0x006CC0EB): the Name is the meta's text alone,
+    /// with nothing of the folder or a name before it.
+    #[test]
+    fn read_meta_name_0x006cc090_replaces_the_name_whole() {
+        let mut entry = HeroEntry {
+            name: "Lyna".into(),
+            folder: "Lyna".into(),
+            ..Default::default()
+        };
+        entry.name = read_meta_name("Ana", &entry.folder);
+        assert_eq!(entry.name, "Ana");
+        assert_eq!(
+            read_meta_name(" ", "Lyna"),
+            " ",
+            "a name of a space is a name, not an absent one"
+        );
+    }
+
+    /// The Name ReadMetaName fills is only shown: choosing the hero makes its folder current (`ResetForPregame` 0x006D086F,
+    /// `ImportHeroFromSave` 0x006D18B4), so a name a folder cannot hold still finds its saves.
+    #[test]
+    fn read_meta_name_0x006cc090_leaves_the_list_keyed_by_folder() {
+        let hero = |character: &str, folder: &str| HeroEntry {
+            name: read_meta_name(character, folder),
+            folder: folder.into(),
+            ..Default::default()
+        };
+        let mut v = SaveView {
+            heroes: vec![hero("Lyna: the Dalish", "Lyna_ the Dalish"), hero("", "Surana")],
+            ..Default::default()
+        };
+        v.reset_for_pregame();
+        assert_eq!(v.hero, "Lyna_ the Dalish");
+        assert!(!v.import_hero_from_save(1, 0, false, |_| {}, |_| None));
+        assert_eq!(v.hero, "Surana");
+        assert_eq!(v.heroes[0].name, "Lyna: the Dalish");
+        assert_eq!(v.heroes[1].name, "Surana");
+    }
 
     /// `SaveLoadProxy::SetFlag_0x170` (0x006CBA90) stores its argument in ImportItemIssues (+0x170, the write at 0x006CBAA2),
     /// true or false whatever the flag held, and the value stays until the next call.

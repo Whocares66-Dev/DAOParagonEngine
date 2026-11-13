@@ -174,6 +174,7 @@ fn create_hero_from_chargen_0x0069e015_joins_a_hero_the_record_leaves_out() {
 fn reset_for_pregame_0x006d0720_empties_the_choice_then_takes_the_first_hero() {
     let hero = |name: &str| HeroEntry {
         name: name.into(),
+        folder: name.into(),
         ..Default::default()
     };
     let mut v = SaveView {
@@ -197,6 +198,7 @@ fn reset_for_pregame_0x006d0720_empties_the_choice_then_takes_the_first_hero() {
 fn import_hero_from_save_0x006d1850_takes_the_chosen_hero_and_save() {
     let hero = |name: &str| HeroEntry {
         name: name.into(),
+        folder: name.into(),
         ..Default::default()
     };
     let mut v = SaveView {
