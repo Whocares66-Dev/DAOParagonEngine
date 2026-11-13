@@ -2385,6 +2385,57 @@ mod tests {
         );
     }
 
+    /// The copies a plan makes, as their destinations.
+    fn copied_into(plan: &FramePlan) -> Vec<&Surface> {
+        plan.steps
+            .iter()
+            .map(|s| match s {
+                PlannedStep::Copy { destination, .. } => destination,
+                PlannedStep::Draw(_) => panic!("a copy was planned"),
+            })
+            .collect()
+    }
+
+    /// AdoptShared 0x00461B30: a target whose name is registered takes the registered texture (ResourceHandle::operator=
+    /// at 0x00461B92, from Create 0x00461C00 at 0x00461C54), so every later effect naming it, whatever size it gives,
+    /// copies into the one target of the frame.
+    #[test]
+    fn adopt_shared_0x00461b30_makes_every_effect_naming_a_target_use_one() {
+        let mut effects = FrameEffects::default();
+        for (id, width, height) in [("a", "4", "8"), ("b", "16", "32"), ("c", "4", "8")] {
+            effects
+                .first
+                .push(Instance::new(copying_into(id, "Shared", width, height), Owner::Game));
+        }
+        let plan = effects.plan();
+        assert_eq!(plan.targets.len(), 1);
+        assert_eq!(copied_into(&plan), [&Surface::Target("Shared".into()); 3]);
+    }
+
+    /// AdoptShared 0x00461B30: the adopting target's width and height are the registered texture's (0x00461BBD,
+    /// 0x00461BC2), not its own attributes: whichever later effect names it, the first one's size stays.
+    #[test]
+    fn adopt_shared_0x00461b30_takes_the_registered_targets_size() {
+        let mut effects = FrameEffects::default();
+        for (id, width, height) in [
+            ("a", "BACKBUFFER_WIDTH/2", "BACKBUFFER_HEIGHT/2"),
+            ("b", "8", "8"),
+            ("c", "2", "64"),
+        ] {
+            effects
+                .first
+                .push(Instance::new(copying_into(id, "Shared", width, height), Owner::Game));
+        }
+        assert_eq!(
+            effects.plan().targets,
+            [TargetSize {
+                name: "Shared".into(),
+                width: "BACKBUFFER_WIDTH/2".to_owned(),
+                height: "BACKBUFFER_HEIGHT/2".to_owned(),
+            }]
+        );
+    }
+
     /// An effect of two targets and a float whose filters, one a list of `lines`, each draw GenerateAppliedLightMask
     /// (its first input is the texture parameter Decal0).
     fn binding(filters: &[&str]) -> Arc<Program> {
