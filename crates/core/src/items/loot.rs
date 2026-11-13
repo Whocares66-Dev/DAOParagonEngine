@@ -654,6 +654,33 @@ mod tests {
         assert!(s.world.backpack(hero).is_empty());
     }
 
+    /// `ECDynArray::IndexOf` (0x00768B80) answers -1 where no element of a list that has some equals the id, and
+    /// `Inventory::LearnRecipe` (0x007408B0) then appends it after those already known.
+    #[test]
+    fn index_of_0x00768b80_finds_no_other_id_so_a_new_recipe_is_appended() {
+        let mut s = scene();
+        let hero = s.hero;
+        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        s.world.recipes = vec![1, 2];
+        let id = s.give(hero, "recipe_3", 1);
+        assert!(s.world.get(id).is_none());
+        assert_eq!(s.world.recipes, [1, 2, 3]);
+    }
+
+    /// `ECDynArray::IndexOf` (0x00768B80) searches the whole list from its start: an id known before the last is found,
+    /// so learning it again appends nothing, and the recipe item is still taken.
+    #[test]
+    fn index_of_0x00768b80_finds_an_id_anywhere_in_the_list() {
+        let mut s = scene();
+        let hero = s.hero;
+        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        s.world.recipes = vec![5, 1, 2];
+        let id = s.give(hero, "recipe_5", 1);
+        assert!(s.world.get(id).is_none(), "the item is still deleted");
+        assert!(s.world.backpack(hero).is_empty());
+        assert_eq!(s.world.recipes, [5, 1, 2]);
+    }
+
     #[test]
     fn a_recipe_into_a_creature_outside_the_pool_is_its_own_and_a_plot_recipe_is_an_item() {
         let mut s = scene();
