@@ -748,8 +748,9 @@ mod tests {
         get_item_requirements(d, Some(item), creature)
     }
 
-    /// 0x00715518, 0x0071552D: the item is read first, then the creature, as unsigned numbers; each left 0xFFFFFFFF
-    /// (0x00715501) where nothing is read, and after a failed read the creature is not read.
+    /// 0x00715518, 0x0071552D: the item is read first, then the creature, as unsigned numbers; each preset 0xFFFFFFFF
+    /// (0x00715501, 0x00715514 and 0x00715529) and kept where `operator>>` finds no number. A failed item read leaves the
+    /// stream failed, so the second `operator>>` keeps the creature's 0xFFFFFFFF too.
     #[test]
     fn get_item_requirements_0x00715440_reads_the_item_then_the_creature() {
         assert_eq!(get_item_requirements_ids("5 7"), (5, 7));
