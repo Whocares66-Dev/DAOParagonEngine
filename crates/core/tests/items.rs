@@ -1059,7 +1059,7 @@ fn item_attribute_setters_0x00752bf0_0x00752c30_0x00752d80_re_add_the_item_to_it
     for (command, set) in [
         (SET_ITEM_IRREMOVABLE, 0),
         (SET_ITEM_INDESTRUCTIBLE, 0),
-        (SET_ITEM_ABILITY_ID, -1),
+        (SET_ITEM_ABILITY_ID, 0), // the value is the others' own, read below
     ] {
         let mut r = Rig::new();
         let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, [0.0; 3]);
@@ -1078,6 +1078,13 @@ fn item_attribute_setters_0x00752bf0_0x00752c30_0x00752d80_re_add_the_item_to_it
                 _ => data.ability = 9,
             }
         }
+        // The value that makes B alike is the others' own: for the ability, what the template load gives an item whose
+        // template has none, `INVALID_ITEM_ABILITY` (a negative AbilityID read as 200000, 0x007575ED-0x007575EF).
+        let set = if command == SET_ITEM_ABILITY_ID {
+            r.w.get(a).unwrap().item.as_ref().unwrap().ability
+        } else {
+            set
+        };
         // SetItemAbilityId takes nPower too (script.ldf), which its handler leaves on the stack.
         let args = [O(b), I(set), I(0)];
         r.call(
