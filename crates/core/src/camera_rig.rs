@@ -489,8 +489,96 @@ mod tests {
             panic!("no look-at");
         };
         assert_eq!((look.object, look.offset[2]), (7, 1.0));
+        rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
+        rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
+        // No object (-1) and no focus: `RemoveBehaviour(3, 1)` (0x006C4A1E), the others stay.
         rig.start_look_at(u32::MAX, [0.0; 4], None);
         assert!(!rig.has_behaviour(LOOK_AT, LOOK_AT_KEY));
+        assert_eq!(
+            kinds_and_keys(&rig),
+            [(POSITION_BLEND, POSITION_KEY), (SCALAR_BLEND, FOV_KEY)]
+        );
+    }
+
+    /// `StartLookAt` (0x006C4A00) with no object and no focus on a list holding no look-at changes nothing.
+    #[test]
+    fn start_look_at_with_nothing_and_no_look_at_changes_nothing() {
+        let mut rig = Rig::default();
+        rig.start_look_at(u32::MAX, [1.0, 2.0, 3.0, 0.0], None);
+        assert!(rig.behaviours().is_empty());
+        rig.add_behaviour(ORBIT, 2);
+        let before = rig.clone();
+        rig.start_look_at(u32::MAX, [1.0, 2.0, 3.0, 0.0], None);
+        assert_eq!(rig, before);
+    }
+
+    fn look_at_of(rig: &Rig) -> LookAt {
+        match rig.find_behaviour(LOOK_AT, LOOK_AT_KEY).map(|b| b.data) {
+            Some(Data::LookAt(look)) => look,
+            other => panic!("no look-at: {other:?}"),
+        }
+    }
+
+    /// An object makes the look-at record (kind 3, key 1, 0x006C4A30) with the object (+0x90, 0x006C4A5E) and the offset
+    /// (+0x10, 0x006C4A96), all four lanes.
+    #[test]
+    fn start_look_at_records_the_object_and_the_offset() {
+        let mut rig = Rig::default();
+        rig.start_look_at(42, [1.0, 2.0, 3.0, 4.0], None);
+        assert_eq!(kinds_and_keys(&rig), [(LOOK_AT, LOOK_AT_KEY)]);
+        let look = look_at_of(&rig);
+        assert_eq!((look.object, look.offset), (42, [1.0, 2.0, 3.0, 4.0]));
+    }
+
+    /// A focus is written to +0x20 (0x006C4ABF), all four lanes, also with no object: -1 with a focus makes the record.
+    #[test]
+    fn start_look_at_with_a_focus_records_it_even_with_no_object() {
+        let mut rig = Rig::default();
+        rig.start_look_at(u32::MAX, [0.5, 0.0, 0.0, 0.0], Some([7.0, 8.0, 9.0, 1.0]));
+        let look = look_at_of(&rig);
+        assert_eq!(
+            (look.object, look.offset, look.focus),
+            (u32::MAX, [0.5, 0.0, 0.0, 0.0], [7.0, 8.0, 9.0, 1.0])
+        );
+        rig.start_look_at(5, [0.0; 4], Some([1.0, 1.0, 1.0, 1.0]));
+        assert_eq!(look_at_of(&rig).focus, [1.0, 1.0, 1.0, 1.0]);
+    }
+
+    /// A second look-at takes the first one's place (`AddBehaviour` drops it, its mask meeting itself): one record, the new
+    /// values, nothing of the old one's offset or object.
+    #[test]
+    fn start_look_at_again_replaces_the_look_at() {
+        let mut rig = Rig::default();
+        rig.start_look_at(1, [1.0, 1.0, 1.0, 1.0], Some([2.0, 2.0, 2.0, 2.0]));
+        rig.start_look_at(3, [4.0, 5.0, 6.0, 0.0], Some([7.0, 7.0, 7.0, 0.0]));
+        assert_eq!(rig.behaviours().len(), 1);
+        assert_eq!(
+            look_at_of(&rig),
+            LookAt {
+                object: 3,
+                offset: [4.0, 5.0, 6.0, 0.0],
+                focus: [7.0, 7.0, 7.0, 0.0]
+            }
+        );
+    }
+
+    /// The look-at goes by its key 1 between the key-0 blends and the field of view's key 3, which all stay.
+    #[test]
+    fn start_look_at_sits_between_the_blends_by_key() {
+        let mut rig = Rig::default();
+        rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
+        rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
+        rig.add_behaviour(ROTATION_BLEND, POSITION_KEY);
+        rig.start_look_at(8, [0.0; 4], None);
+        assert_eq!(
+            kinds_and_keys(&rig),
+            [
+                (ROTATION_BLEND, POSITION_KEY),
+                (POSITION_BLEND, POSITION_KEY),
+                (LOOK_AT, LOOK_AT_KEY),
+                (SCALAR_BLEND, FOV_KEY)
+            ]
+        );
     }
 
     #[test]
