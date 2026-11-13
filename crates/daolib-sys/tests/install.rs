@@ -1645,3 +1645,102 @@ fn physics_object_get_groups_mask_changes_nothing() {
     assert_eq!(daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh), mask);
     scene.set_prop_mask(prop, mask);
 }
+
+/// The scarecrow of the Harrowing (`plc_fadob04_0.phy`, solid shapes) and the shelf (`plc_shelf_01_0.phy`, a triangle
+/// mesh), each placed in one scene, with the OR of their own masks and the lowest bit neither has.
+struct MaskScene {
+    scene: daolib_sys::Collision,
+    scarecrow: (u32, [f32; 3]),
+    shelf: u32,
+    own: u32,
+    bit: u32,
+}
+
+fn mask_scene() -> Option<MaskScene> {
+    let index = index()?;
+    let mut scene = daolib_sys::Collision::new();
+    let at = [126.83f32, 72.42, 19.16];
+    let phy = index.read("plc_fadob04_0.phy").expect("the scarecrow's shapes");
+    let scarecrow = scene.add_prop(&phy, &[], at, [0.0, 0.0, 0.0, 1.0]).expect("shapes");
+    let phy = index.read("plc_shelf_01_0.phy").expect("the shelf's shapes");
+    let shelf = scene
+        .add_prop(&phy, &[], [0.0; 3], [0.0, 0.0, 0.0, 1.0])
+        .expect("a mesh shape");
+    let own = scene.prop_own_mask(scarecrow) | scene.prop_own_mask(shelf);
+    assert_ne!(own, 0);
+    let bit = 1u32 << (!own).trailing_zeros();
+    Some(MaskScene {
+        scene,
+        scarecrow: (scarecrow, at),
+        shelf,
+        own,
+        bit,
+    })
+}
+
+impl MaskScene {
+    /// Whether a query under `mask` meets the scarecrow: a pin-thin capsule up its middle, inside a solid box.
+    fn scarecrow_meets(&self, mask: u32) -> bool {
+        self.scene.overlaps_capsule(self.scarecrow.1, 0.02, 0.0, 0.5, mask)
+    }
+
+    /// Whether a ray along x a metre up meets the shelf's mesh.
+    fn shelf_meets(&self, mask: u32) -> bool {
+        self.scene
+            .cast([-20.0, 0.0, 1.0], [20.0, 0.0, 1.0], mask)
+            .is_some_and(|h| h.prop == Some(self.shelf))
+    }
+}
+
+/// `PhysicsActor::SetGroupsMask` (0x0081E5F0) writes the mask over every shape of every actor the placeable holds (slots 0x4C
+/// and 0x50 of each actor, slot 0x8C of each shape): its solids and its meshes alike leave the masks they had and meet what
+/// the written one meets.
+#[test]
+fn set_groups_mask_writes_every_shape_of_a_placeable() {
+    let Some(mut s) = mask_scene() else { return };
+    assert!(
+        s.scarecrow_meets(s.own) && s.shelf_meets(s.own),
+        "their own masks first"
+    );
+    s.scene.set_prop_mask(s.scarecrow.0, s.bit);
+    s.scene.set_prop_mask(s.shelf, s.bit);
+    assert!(!s.scarecrow_meets(s.own), "the solids no longer have their own");
+    assert!(!s.shelf_meets(s.own), "the mesh no longer has its own");
+    assert!(s.scarecrow_meets(s.bit) && s.shelf_meets(s.bit));
+}
+
+/// 0x0081E676-0x0081E689: each shape is given {mask, 0, 0, 0}, the mask alone, not ORed with the shape's own: a bit no shape
+/// had is met, and the shapes' own bits are not.
+#[test]
+fn set_groups_mask_gives_the_mask_alone_not_combined_with_the_shapes_own() {
+    let Some(mut s) = mask_scene() else { return };
+    assert!(!s.scarecrow_meets(s.bit), "a bit the scarecrow's shapes lack");
+    s.scene.set_prop_mask(s.scarecrow.0, s.bit);
+    assert!(s.scarecrow_meets(s.bit));
+    assert!(!s.scarecrow_meets(s.own & !s.bit), "none of its own bits kept");
+}
+
+/// A later write replaces an earlier one; the shapes go back to their own only by writing them (a blocking door's OR of its
+/// shapes' masks, +0x6D8, `CCPlaceable::SetCollisionBlocking` 0x0074D350).
+#[test]
+fn set_groups_mask_last_write_wins_and_the_own_mask_is_written_back() {
+    let Some(mut s) = mask_scene() else { return };
+    let other = 1u32 << (!(s.own | s.bit)).trailing_zeros();
+    s.scene.set_prop_mask(s.scarecrow.0, s.bit);
+    s.scene.set_prop_mask(s.scarecrow.0, other);
+    assert!(!s.scarecrow_meets(s.bit), "the first write is gone");
+    assert!(s.scarecrow_meets(other));
+    let own = s.scene.prop_own_mask(s.scarecrow.0);
+    s.scene.set_prop_mask(s.scarecrow.0, own);
+    assert!(s.scarecrow_meets(own) && !s.scarecrow_meets(other));
+}
+
+/// The write reaches only the actors the physics actor holds (+0x10 to +0x14; none at all with an empty array, 0x0081E605):
+/// another placeable's shapes keep their masks.
+#[test]
+fn set_groups_mask_leaves_other_placeables_shapes_alone() {
+    let Some(mut s) = mask_scene() else { return };
+    s.scene.set_prop_mask(s.scarecrow.0, s.bit);
+    assert!(s.shelf_meets(s.own), "the shelf keeps its own");
+    assert!(!s.shelf_meets(s.bit));
+}
