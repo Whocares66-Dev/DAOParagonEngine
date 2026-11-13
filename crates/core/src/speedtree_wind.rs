@@ -583,7 +583,8 @@ impl Wind {
         camera: [f32; 3],
         rand: &mut dyn FnMut() -> u32,
     ) {
-        if !(time - *last_time > WORLD_UPDATE_STEP) {
+        // A NaN difference is unordered, so not past the step.
+        if (time - *last_time).partial_cmp(&WORLD_UPDATE_STEP) != Some(std::cmp::Ordering::Greater) {
             return;
         }
         let Some(winds) = winds else {
