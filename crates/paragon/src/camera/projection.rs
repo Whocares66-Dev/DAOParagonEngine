@@ -304,6 +304,59 @@ mod tests {
         assert!((right.x / right.w - 1.0).abs() < 1e-5);
     }
 
+    /// `BuildProjection` (0x00A25AF7 to 0x00A25B17): the matrix is `PerspectiveFovRH`'s for one aspect, the stored aspect
+    /// times the factor rounded to a float, and is the matrix for that aspect with no factor at all.
+    #[test]
+    fn build_projection_passes_the_aspect_times_the_factor_as_one_aspect() {
+        for (aspect, factor) in [(1.7, 1.3), (BUILT_ASPECT, 1.25), (1.0, 0.8), (2.4, 1.0)] {
+            let product: f32 = aspect * factor;
+            assert_eq!(
+                projection(BUILT_FOV, aspect, factor, BUILT_NEAR, BUILT_FAR),
+                projection(BUILT_FOV, product, 1.0, BUILT_NEAR, BUILT_FAR),
+                "{aspect} x {factor}"
+            );
+            let cot = 1.0 / (BUILT_FOV * 0.5).tan();
+            assert_eq!(
+                built(projection(BUILT_FOV, aspect, factor, BUILT_NEAR, BUILT_FAR), 0, 0),
+                cot / product
+            );
+        }
+    }
+
+    /// `BuildProjection` (0x00A25AF7): the factor multiplies the aspect and nothing else, so only m00 changes under it;
+    /// the angle's m11 and the planes' m22, m23 and m32 are the same.
+    #[test]
+    fn build_projection_applies_the_factor_to_m00_alone() {
+        let plain = projection(BUILT_FOV, BUILT_ASPECT, 1.0, BUILT_NEAR, BUILT_FAR);
+        let stretched = projection(BUILT_FOV, BUILT_ASPECT, 1.25, BUILT_NEAR, BUILT_FAR);
+        assert!((built(stretched, 0, 0) - built(plain, 0, 0) / 1.25).abs() < 1e-6);
+        for row in 0..4 {
+            for column in 0..4 {
+                if (row, column) != (0, 0) {
+                    assert_eq!(
+                        built(stretched, row, column),
+                        built(plain, row, column),
+                        "{row}, {column}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// `BuildProjection` (0x00A25ADD to 0x00A25AF3): the near plane (+0x130) and the far one (+0x134) go to
+    /// `PerspectiveFovRH` in their own places, so the near plane is depth 0 and the far one depth 1, never the reverse.
+    #[test]
+    fn build_projection_passes_the_near_and_far_planes_in_their_places() {
+        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.0, 2.0, 10.0);
+        assert_eq!(built(m, 2, 2), 10.0 / (2.0 - 10.0));
+        assert_eq!(built(m, 2, 3), 2.0 * 10.0 / (2.0 - 10.0));
+        let near = m * Vec4::new(0.0, 0.0, -2.0, 1.0);
+        let far = m * Vec4::new(0.0, 0.0, -10.0, 1.0);
+        assert!((near.z / near.w).abs() < 1e-6);
+        assert!((far.z / far.w - 1.0).abs() < 1e-6);
+        assert_ne!(m, projection(BUILT_FOV, BUILT_ASPECT, 1.0, 10.0, 2.0));
+    }
+
     /// `PerspectiveFovRH` (0x004D3AB6 to 0x004D3ABC): m22 is far / (near - far), which with m23 takes the near plane to
     /// depth 0 and the far one to 1.
     #[test]
