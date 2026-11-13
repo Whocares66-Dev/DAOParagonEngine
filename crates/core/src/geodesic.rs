@@ -56,8 +56,9 @@ impl GeodesicSphere {
         let mut faces = FACES.to_vec();
         for _ in 0..levels {
             let mut cut = Vec::with_capacity(faces.len() * 4);
-            for t in faces.as_chunks::<3>().0 {
-                sphere.subdivide_triangle(t[0], t[1], t[2], &mut cut);
+            let (triangles, _) = faces.as_chunks();
+            for &[i0, i1, i2] in triangles {
+                sphere.subdivide_triangle(i0, i1, i2, &mut cut);
             }
             faces = cut;
         }
@@ -362,8 +363,9 @@ mod tests {
     /// Every triangle of `faces`, in order, cut once into `sphere`; the faces it makes.
     fn cut_all(sphere: &mut GeodesicSphere, faces: &[u32]) -> Vec<u32> {
         let mut out = Vec::new();
-        for t in faces.chunks(3) {
-            sphere.subdivide_triangle(t[0], t[1], t[2], &mut out);
+        let (triangles, _) = faces.as_chunks();
+        for &[i0, i1, i2] in triangles {
+            sphere.subdivide_triangle(i0, i1, i2, &mut out);
         }
         out
     }
