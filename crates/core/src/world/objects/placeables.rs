@@ -166,10 +166,8 @@ fn placeable_action_enabled(world: &crate::world::World, creature: u32, placeabl
 
 /// `CCPlaceable::RefreshActionLabels` 0x0074C760 is [`Functions::refresh_action_labels`], run at the state change (0x0074FBAA), at
 /// the load's end (`FinishLoad` 0x0075298B, which the host's placeable load calls) and by the cursor's rule
-/// ([`can_perform_placeable_action`], 0x006A88E2). `CCPlaceable::
-/// OnAnimEventProjectileLoad` 0x00751410, the animation event of a placeable that shoots (it finds the item in its inventory whose
-/// bitm_base row has a projectile and makes the arrow with the placeable as its source), has no content here: no placeable of
-/// the main game is known to fire.
+/// ([`can_perform_placeable_action`], 0x006A88E2). `CCPlaceable::OnAnimEventProjectileLoad` 0x00751410 is
+/// [`Functions::placeable_on_anim_event_projectile_load`].
 ///
 /// `CCPlaceable::GetAction` (vtable +0x100, 0x0074C720, ID 17858): the action its current state offers, `index` 0 the row's
 /// Action0 and 1 its Action1 (`PlaceableStateTable::GetAction` 0x00A3BAE0), 0 with no state controller. The exe also answers
@@ -300,6 +298,57 @@ impl Functions<'_> {
         {
             *flag = 1;
         }
+    }
+}
+
+impl Functions<'_> {
+    /// `CCPlaceable::OnAnimEventProjectileLoad` (0x00751410), the animation event "Projectile Load" of a placeable that shoots:
+    /// the first item of its inventory, in its order (`ItemIteratorHandle` 0x007641D0, the loop 0x0075146F..0x007514D2), whose
+    /// base item's bitm_base `Projectile` (column 0x15032BB, `CRules::GetInt` on table 6 at 0x007514B8) is not 0 gives the
+    /// projectile: that prj_base row (+0x4A4), the placeable as its owner (+0x4BC), the item's base item (+0x4B0) and its local
+    /// `ITEM_CRUST` (well-known variable 10, `ForScript_GetLocalInt` at 0x007514EB) as its crust (+0x4AC). It is put on the
+    /// placeable's projectile queue (`CCObject::GetProjectileQueue` 0x006984F0, the push at 0x0075156C; no look-at, which is a
+    /// creature's) and added in the placeable's area (`CCObject::GetArea` 0x00695CD0, `AddProjectile` 0x00679EA0 at 0x0075158C;
+    /// `CProjectile::Start` 0x007E8700 takes the controlled creature's where that is none). Its id, none where no item has a
+    /// projectile: nothing is made.
+    ///
+    /// The function writes no target, point or source and does not launch it (+0x448 stays the constructor's 0): it is held,
+    /// not flown ([`crate::effects::projectiles::fly_projectiles`]), until a launch pops the queue. Left to their own ports: the
+    /// placeable's animation event that calls this (the host raises only a placeable's sound events) and its launch.
+    pub fn placeable_on_anim_event_projectile_load(&mut self, o: u32) -> Option<u32> {
+        let p = self.world.get(o)?;
+        let (item, kind) = p.inventory.iter().find_map(|&item| {
+            let row = self.base_column(item, "Projectile").unwrap_or(0);
+            (row != 0).then_some((item, row))
+        })?;
+        let crust = self
+            .world
+            .get(item)
+            .and_then(|i| i.locals.ints.get("ITEM_CRUST").copied())
+            .unwrap_or(0);
+        let base_item = self.item(item).map_or(0, |i| i.base_item);
+        let area_of = |id: u32| {
+            let area = self.world.get(id)?.area;
+            self.world
+                .get(area)
+                .filter(|a| a.kind == ObjectType::Area)
+                .map(|_| area)
+        };
+        let area = area_of(o)
+            .or_else(|| area_of(crate::party::controlled(self.world)))
+            .unwrap_or(crate::vm::value::OBJECT_INVALID);
+        // The constructor's source: nothing here writes it; the start hangs the model on its owner's hold node
+        // (`AttachToHoldNode` 0x007E6F70, the host's).
+        let source = crate::effects::projectiles::CONSTRUCTED_SOURCE;
+        let id = self.add_projectile(kind, area, source, |p| {
+            p.owner = o;
+            p.base_item = base_item;
+            p.crust = crust;
+        });
+        if let Some(p) = self.world.get_mut(o) {
+            p.creature.loaded.queue.push(id);
+        }
+        Some(id)
     }
 }
 
@@ -527,6 +576,179 @@ mod rules {
         f.set_placeable_current_health(p, -3);
         assert_eq!(f.world.get(p).unwrap().state["interactive"], 1);
         assert_eq!(f.world.health_of(p), -3);
+    }
+
+    /// bitm_base's `Projectile` by base item (`CRules::GetInt` on table 6, column 0x15032BB); none for any other cell.
+    struct Bitm(Vec<(i32, i32)>);
+    impl crate::world::game::Data for Bitm {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != crate::items::BITM_BASE || column != "Projectile" {
+                return None;
+            }
+            self.0.iter().find(|(base, _)| *base == row).map(|(_, p)| *p)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// An item of a base item put in a placeable's inventory, at its end.
+    fn give(w: &mut World, p: u32, base: i32) -> u32 {
+        let id = w.add(ObjectType::Item, "i", "i", crate::vm::value::OBJECT_INVALID, [0.0; 3]);
+        let t = crate::items::ItemTemplate {
+            base_item: base,
+            stack: 1,
+            ..Default::default()
+        };
+        w.get_mut(id).unwrap().item = Some(crate::items::ItemData::of(&t));
+        w.get_mut(p).unwrap().inventory.push(id);
+        id
+    }
+
+    fn load(w: &mut World, data: &Bitm, p: u32) -> Option<u32> {
+        let mut f = Functions::new(w);
+        f.data = Some(data);
+        f.placeable_on_anim_event_projectile_load(p)
+    }
+
+    fn shot(w: &World, id: u32) -> &crate::effects::projectiles::Projectile {
+        w.get(id).unwrap().projectile.as_ref().unwrap()
+    }
+
+    /// 0x00751454, 0x00751515: no item with a projectile (or no item at all), nothing made and nothing queued.
+    #[test]
+    fn a_placeable_with_no_projectile_item_makes_nothing() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let data = Bitm(vec![(5, 0)]);
+        let before = w.ids().len();
+        assert_eq!(load(&mut w, &data, p), None);
+        assert_eq!(w.ids().len(), before);
+        give(&mut w, p, 5);
+        give(&mut w, p, 6); // no row at all
+        let before = w.ids().len();
+        assert_eq!(load(&mut w, &data, p), None);
+        assert_eq!(w.ids().len(), before);
+        assert!(w.get(p).unwrap().creature.loaded.queue.is_empty());
+    }
+
+    /// The loop 0x0075146F..0x007514D2: the first item in inventory order with a non-zero Projectile is the one, earlier
+    /// ones with 0 passed over, later ones never read.
+    #[test]
+    fn the_first_item_with_a_projectile_is_the_one_shot() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let data = Bitm(vec![(5, 0), (7, 3), (8, 4)]);
+        give(&mut w, p, 5);
+        give(&mut w, p, 7);
+        give(&mut w, p, 8);
+        let id = load(&mut w, &data, p).unwrap();
+        assert_eq!(shot(&w, id).kind, 3);
+        assert_eq!(shot(&w, id).base_item, 7);
+    }
+
+    /// 0x00751549: the projectile's prj_base row is the item's bitm_base Projectile.
+    #[test]
+    fn the_projectile_row_is_the_items_bitm_base_projectile() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let data = Bitm(vec![(9, 11)]);
+        give(&mut w, p, 9);
+        let id = load(&mut w, &data, p).unwrap();
+        assert_eq!(w.get(id).unwrap().kind, ObjectType::Projectile);
+        assert_eq!(shot(&w, id).kind, 11);
+    }
+
+    /// 0x00751536: the projectile's owner is the placeable.
+    #[test]
+    fn the_projectile_is_owned_by_the_placeable() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let data = Bitm(vec![(9, 11)]);
+        give(&mut w, p, 9);
+        let id = load(&mut w, &data, p).unwrap();
+        assert_eq!(shot(&w, id).owner, p);
+    }
+
+    /// 0x00751540: the projectile's base item is the chosen item's.
+    #[test]
+    fn the_projectile_keeps_the_items_base_item() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let data = Bitm(vec![(9, 11)]);
+        give(&mut w, p, 9);
+        let id = load(&mut w, &data, p).unwrap();
+        assert_eq!(shot(&w, id).base_item, 9);
+    }
+
+    /// 0x007514EB: the crust is the item's local ITEM_CRUST; 0 where it has none (0x00702EAA).
+    #[test]
+    fn the_crust_is_the_items_item_crust_local() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let data = Bitm(vec![(9, 11)]);
+        let item = give(&mut w, p, 9);
+        let id = load(&mut w, &data, p).unwrap();
+        assert_eq!(shot(&w, id).crust, 0);
+        w.get_mut(item).unwrap().locals.ints.insert("ITEM_CRUST".into(), 42);
+        let id = load(&mut w, &data, p).unwrap();
+        assert_eq!(shot(&w, id).crust, 42);
+    }
+
+    /// 0x0075156C: the id goes on the back of the placeable's own projectile queue; the look-at, a creature's, is untouched.
+    #[test]
+    fn the_projectile_is_queued_last_on_the_placeable() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let data = Bitm(vec![(9, 11)]);
+        give(&mut w, p, 9);
+        let before = w.get(p).unwrap().creature.loaded.clone();
+        let first = load(&mut w, &data, p).unwrap();
+        let second = load(&mut w, &data, p).unwrap();
+        let loaded = &w.get(p).unwrap().creature.loaded;
+        assert_eq!(loaded.queue, [first, second]);
+        assert_eq!(loaded.look_loaded, before.look_loaded);
+        assert_eq!(loaded.look_parts, before.look_parts);
+    }
+
+    /// 0x00751586 into AddProjectile 0x00679EA0 and `CProjectile::Start` 0x007E8728: the projectile is in the placeable's area.
+    #[test]
+    fn the_projectile_is_added_in_the_placeables_area() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let data = Bitm(vec![(9, 11)]);
+        give(&mut w, p, 9);
+        let id = load(&mut w, &data, p).unwrap();
+        let area = w.get(p).unwrap().area;
+        assert_eq!(w.get(area).unwrap().kind, ObjectType::Area);
+        assert_eq!(w.get(id).unwrap().area, area);
+    }
+
+    /// The function writes no target, point or +0x448 (the constructor's -1, 0s and 0: 0x007E857A, 0x007E84C4, 0x007E8568), and
+    /// `CProjectile::Update` 0x007E9630 flies only state 2: the loaded projectile is held through the projectiles' updates,
+    /// neither flown, landed nor removed, and stays queued.
+    #[test]
+    fn the_loaded_projectile_is_held_not_flown() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let data = Bitm(vec![(9, 11)]);
+        give(&mut w, p, 9);
+        let id = load(&mut w, &data, p).unwrap();
+        assert!(!shot(&w, id).launched);
+        assert_eq!(shot(&w, id).target, crate::vm::value::OBJECT_INVALID);
+        assert_eq!(shot(&w, id).event_target, crate::vm::value::OBJECT_INVALID);
+        let at = w.get(id).unwrap().position;
+        for _ in 0..3 {
+            w.now += 0.5;
+            crate::effects::projectiles::fly_projectiles(&mut w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+        }
+        assert!(w.next_due().is_none());
+        assert!(!shot(&w, id).landed);
+        assert_eq!(w.get(id).unwrap().position, at);
+        assert_eq!(w.get(p).unwrap().creature.loaded.queue, [id]);
     }
 
     /// The `placeable_types` TurnRate cell of every row, a float (`ReadFields` 0x00750370 reads it by hash 0x5F75A070).

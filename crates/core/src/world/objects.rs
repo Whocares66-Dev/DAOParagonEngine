@@ -26,7 +26,7 @@
 //! - `OnPositionChanged` 0x00697AE0: MoveLinkedObjects done; ResortObjectByX is CCArea's (the World batch); the model position is the host's.
 //! - `UnregisterEventListener` 0x006983A0: World::unlisten.
 //! - `RemoveAttachedObject` 0x006983D0: the AoE's owner link is its only attachment (aoe.rs); the list is derived.
-//! - `GetProjectileQueue` 0x006984F0: end_shared.rs LoadedShots (the creature's projectile queue).
+//! - `GetProjectileQueue` 0x006984F0: end_shared.rs LoadedShots (the object's projectile queue: a creature's, and a shooting placeable's, placeables.rs).
 //! - `AddAttachedObject` 0x00698C70: aoe.rs (AoeData.owner, attach 0x007E64D0).
 //! - `SetSceneControlled` 0x00698E50: party.rs active_changed: a creature or placeable is scene-controlled.
 //! - `CCObject (ctor)` 0x00699670: Object defaults (facing 0, active, interactive 1, destroyable, team -1, interaction radius 0); the group id default -1 is not kept (see report).

@@ -7,6 +7,12 @@ use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::{ObjectType, World};
 
+/// The source position (+0x4D0..+0x4D8) the constructor (0x007E8410) leaves: 0.0 each, the stores at 0x007E84A6..0x007E84B9.
+pub(crate) const CONSTRUCTED_SOURCE: [f32; 3] = [0.0; 3];
+
+/// The target point (+0x4E0..+0x4E8) the constructor (0x007E8410) leaves: 0.0 each, the stores at 0x007E84C4..0x007E84D0.
+const CONSTRUCTED_POINT: [f32; 3] = [0.0; 3];
+
 impl Functions<'_> {
     /// A projectile a script fires (FireProjectile, FireHomingProjectile: the shared handler
     /// 0x00661C70, DAOLib dev/script_commands/objects.md): none for nType 0 (OBJECT_INVALID);
@@ -32,29 +38,57 @@ impl Functions<'_> {
         if kind == 0 {
             return OBJECT_INVALID;
         }
+        self.add_projectile(kind, OBJECT_INVALID, source, |p| {
+            p.point = point;
+            p.target = target;
+            p.crust = crust;
+            p.wide_angle = wide_angle;
+            p.event_target = event_target;
+            p.flying = Flying::new(source).with_wide_angle(wide_angle);
+            // The handler's `+0x448 = 2` (0x00661E22): flying from its making.
+            p.launched = true;
+        })
+    }
+
+    /// A projectile of prj_base row `kind` made (`CProjectile::New` 0x00679670, the constructor 0x007E8410: owner, target and
+    /// event target -1 at 0x007E8574..0x007E8580; hook, crust and base item 0 at 0x007E8522..0x007E853A; not launched, +0x448
+    /// 0 at 0x007E8568), `set` writing what its maker writes, and added (`CProjectileManager::AddProjectile` 0x00679EA0) in
+    /// `area` at `source`.
+    pub(crate) fn add_projectile(
+        &mut self,
+        kind: i32,
+        area: u32,
+        source: [f32; 3],
+        set: impl FnOnce(&mut Projectile),
+    ) -> u32 {
         let flight = self.data.and_then(|d| Flight::read(d, kind));
         // `CProjectile::LoadModel` (0x007E7390, CALL from AddProjectile at 0x00679F7E): a row whose model does not load marks
         // the projectile for removal (the branch at 0x007E746D, MarkForRemoval at 0x007E7471).
         let marked_for_removal = self.data.and_then(|d| d.projectile_model_loads(kind)) == Some(false);
         let last = self.world.now;
-        let id = self.world.add(ObjectType::Projectile, "", "", OBJECT_INVALID, source);
+        let id = self.world.add(ObjectType::Projectile, "", "", area, source);
         if let Some(o) = self.world.get_mut(id) {
-            o.projectile = Some(Projectile {
+            let mut projectile = Projectile {
                 kind,
-                point,
-                target,
-                crust,
+                point: CONSTRUCTED_POINT,
+                target: OBJECT_INVALID,
+                crust: 0,
                 hook: 0,
-                wide_angle,
-                event_target,
+                wide_angle: false,
+                event_target: OBJECT_INVALID,
+                owner: OBJECT_INVALID,
+                base_item: 0,
+                launched: false,
                 impact: None,
                 flight,
-                flying: Flying::new(source).with_wide_angle(wide_angle),
+                flying: Flying::new(source),
                 hits: Vec::new(),
                 last,
                 landed: false,
                 marked_for_removal,
-            });
+            };
+            set(&mut projectile);
+            o.projectile = Some(projectile);
         }
         id
     }
@@ -79,6 +113,15 @@ pub struct Projectile {
     pub hook: u32,
     pub wide_angle: bool,
     pub event_target: u32,
+    /// The object that made it (+0x4BC): -1 as constructed and for a script's (`FireProjectile` writes none); a shooting
+    /// placeable's id (`CCPlaceable::OnAnimEventProjectileLoad` 0x00751410, the store at 0x00751536).
+    pub owner: u32,
+    /// The base item of the item it was made from (+0x4B0): 0 as constructed; a shooting placeable's item's (0x00751540).
+    pub base_item: i32,
+    /// Flying (+0x448 is 2, the one state `CProjectile::Update` 0x007E9630 flies, the case at 0x007E9660): a script's from its
+    /// making (0x00661E22); one made at a "Projectile Load" is held, the constructor's 0 (0x007E8568), until its launch
+    /// (`CCObject::RaiseProjectileLaunched` 0x006985A0, the store at 0x006985C6).
+    pub launched: bool,
     pub impact: Option<EventData>,
     /// The row's flight, none where no tables were at hand (the projectile then lands on its first update).
     pub flight: Option<Flight>,
@@ -115,7 +158,8 @@ pub fn fly_projectiles(
             world.destroy(id);
             continue;
         }
-        if p.landed {
+        // `CProjectile::Update` (0x007E9630) flies only one launched (+0x448 = 2): a held one stays as it was made.
+        if p.landed || !p.launched {
             continue;
         }
         let aim = world.get(p.target).map_or(p.point, |t| t.position);
