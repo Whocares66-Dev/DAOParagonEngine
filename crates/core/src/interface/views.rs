@@ -780,8 +780,9 @@ mod tests {
         assert_eq!(super::drag_data_default("NoSuchField"), None);
     }
 
-    /// Deleting a DragData through its second base (0x0060E690 to 0x0060E820) destroys every attribute (~DragData 0x0060E6C0):
-    /// nothing of one drag outlives it, so the next drag's fields read as the constructor leaves them (0x0060DD80).
+    /// Deleting a DragData through its second base (0x0060E690) or its third (0x0060E6A0), both to 0x0060E820, destroys every
+    /// attribute (~DragData 0x0060E6C0): nothing of one drag outlives it, so the next drag's fields read as the constructor
+    /// leaves them (0x0060DD80).
     #[test]
     fn a_deleted_drag_leaves_no_field_to_the_next() {
         let strings = [
