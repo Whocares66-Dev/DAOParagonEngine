@@ -584,19 +584,41 @@ pub fn embed_morph(bytes: Vec<u8>) {
 /// the hero's save field as the page is left ([`commit_head_morph`], 0x00803000), which a save keeps.
 static MADE_HEAD: std::sync::Mutex<Option<(String, Morph, Vec<u8>)>> = std::sync::Mutex::new(None);
 
-/// Keeps the head the sliders made and its morph file, under a new name; none lets it go (a new game, a loaded save).
+/// The stem of the name each head the sliders make is registered under (the wide string at 0x00B1BB38, pushed at
+/// 0x00802EEE).
+pub const COMPOSED_MORPH_STEM: &str = "Head_Morph";
+
+/// `GUI::ComposeMorphTask::Execute` (0x00802E60): the name a head the sliders made is registered under, the stem and
+/// the running count (`s_counter`, 0x00C3930C) in decimal, the count taken before it is raised (0x00802F05 to
+/// 0x00802F0A): the first head is `Head_Morph0`, and each one after has the next number, none used twice.
+pub fn compose_morph_name(count: &std::sync::atomic::AtomicU32) -> String {
+    let n = count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{COMPOSED_MORPH_STEM}{n}")
+}
+
+/// Keeps the head the sliders made and its morph file, under a new name ([`compose_morph_name`]); none lets it go (a
+/// new game, a loaded save) and takes no number.
 pub fn make_head(head: Option<(Morph, Vec<u8>)>) {
     static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     if let Ok(mut m) = MADE_HEAD.lock() {
-        *m = head.map(|(morph, file)| {
-            let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            (format!("head_morph{n}"), morph, file)
-        });
+        *m = head.map(|(morph, file)| (compose_morph_name(&COUNT), morph, file));
     }
 }
 
-fn made_head() -> Option<String> {
+/// The name the head the sliders made last is registered under, none where there is none.
+pub fn made_head() -> Option<String> {
     MADE_HEAD.lock().ok()?.as_ref().map(|(n, _, _)| n.clone())
+}
+
+/// The head the sliders made, where `name` is its registered name in any case (the engine's morph load lowercases the
+/// name, 0x004C3970): what a figure given that name draws.
+pub fn made_head_morph(name: &str) -> Option<Morph> {
+    MADE_HEAD
+        .lock()
+        .ok()?
+        .as_ref()
+        .filter(|(n, _, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, m, _)| m.clone())
 }
 
 /// The hero's morph file, to be saved (SavegamePlayerMorph, 16950): the head character creation committed
@@ -643,11 +665,7 @@ fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) 
     if !resolved.head_morph.is_empty() {
         // The head character creation made, by its name; a head preset (.mop, the hero's) is composed into its morph
         // (core's ComposeHead).
-        let made = MADE_HEAD.lock().ok().and_then(|m| {
-            m.as_ref()
-                .filter(|(n, _, _)| *n == resolved.head_morph)
-                .map(|(_, m, _)| m.clone())
-        });
+        let made = made_head_morph(&resolved.head_morph);
         let preset = resolved.head_morph.to_ascii_lowercase().ends_with(".mop");
         let file = if preset {
             resolved.head_morph.clone()
@@ -1061,6 +1079,86 @@ mod tests {
         assert_eq!(load_slot_tints(5, 7, &file).as_deref(), Some("t_iron.tnt"));
         assert_eq!(load_slot_tints(5, 9, &file).as_deref(), Some("t_iron.tnt"));
         assert_eq!(load_slot_tints(0, 7, &file), None);
+    }
+
+    /// The tests below share the one made head (MADE_HEAD): each holds this while it makes heads.
+    static MADE_HEAD_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A head the sliders made, its one part named.
+    fn made(part: &str) -> (Morph, Vec<u8>) {
+        let morph = Morph {
+            parts: vec![part.to_owned()],
+            tints: Vec::new(),
+            meshes: Vec::new(),
+            bones: Vec::new(),
+            parameters: Vec::new(),
+        };
+        (morph, part.as_bytes().to_vec())
+    }
+
+    /// 0x00B1BB38 and the stream at 0x00802F31: the stem, then the count in decimal, nothing between.
+    #[test]
+    fn a_made_head_is_named_head_morph_and_its_number() {
+        assert_eq!(COMPOSED_MORPH_STEM, "Head_Morph");
+        let count = std::sync::atomic::AtomicU32::new(12);
+        assert_eq!(compose_morph_name(&count), "Head_Morph12");
+        let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        make_head(Some(made("face_a")));
+        let name = made_head().expect("a made head");
+        let number = name.strip_prefix(COMPOSED_MORPH_STEM).expect("the stem");
+        assert!(
+            !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()),
+            "{name}"
+        );
+    }
+
+    /// 0x00802F05 to 0x00802F0A: the count is taken before it is raised, from 0, one a head; letting the head go takes
+    /// no number.
+    #[test]
+    fn the_count_starts_at_0_and_no_number_is_used_twice() {
+        let count = std::sync::atomic::AtomicU32::new(0);
+        let names: Vec<String> = (0..3).map(|_| compose_morph_name(&count)).collect();
+        assert_eq!(names, ["Head_Morph0", "Head_Morph1", "Head_Morph2"]);
+        let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        make_head(Some(made("face_a")));
+        let first = made_head().expect("a made head");
+        make_head(None);
+        assert_eq!(made_head(), None);
+        make_head(Some(made("face_b")));
+        let second = made_head().expect("a made head");
+        let number = |n: &str| {
+            n.strip_prefix(COMPOSED_MORPH_STEM)
+                .and_then(|d| d.parse::<u32>().ok())
+                .expect("a number")
+        };
+        assert_eq!(number(&second), number(&first) + 1, "{first} then {second}");
+    }
+
+    /// 0x00802F7F: the head is registered under its name with its parts, and a figure given that name, in any case
+    /// (0x004C3970 lowercases it), draws it; another name does not.
+    #[test]
+    fn a_made_head_is_found_by_its_name_in_any_case() {
+        let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        make_head(Some(made("face_a")));
+        let name = made_head().expect("a made head");
+        let parts = |n: &str| made_head_morph(n).map(|m| m.parts);
+        assert_eq!(parts(&name), Some(vec!["face_a".to_owned()]));
+        assert_eq!(parts(&name.to_ascii_lowercase()), Some(vec!["face_a".to_owned()]));
+        assert_eq!(parts(&name.to_ascii_uppercase()), Some(vec!["face_a".to_owned()]));
+        assert_eq!(parts(&format!("{name}9")), None);
+    }
+
+    /// 0x00802E96 and 0x00802FA7: a newer head takes the place of the one before; the old name draws nothing.
+    #[test]
+    fn a_newer_head_replaces_the_one_made_before() {
+        let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        make_head(Some(made("face_a")));
+        let old = made_head().expect("a made head");
+        make_head(Some(made("face_b")));
+        let new = made_head().expect("a made head");
+        assert_ne!(old, new);
+        assert!(made_head_morph(&old).is_none());
+        assert_eq!(made_head_morph(&new).map(|m| m.parts), Some(vec!["face_b".to_owned()]));
     }
 
     #[test]
