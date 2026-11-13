@@ -834,20 +834,30 @@ pub const DAY_MS: i64 = 7_200_000;
 /// +0x50, the float the two conversions below divide by).
 pub const DAY_SECONDS: f32 = 7_200.0;
 
+/// The milliseconds of a second the timer's conversions multiply by (the double 1000.0 at 0x00AEBC00).
+const SECOND_MS_F: f64 = 1000.0;
+
+/// What `_ftol2_sse` (0x008E34F0, `CVTTSD2SI` at 0x008E3505) answers for a NaN: the integer indefinite, 0x80000000.
+const FTOL_INDEFINITE: i32 = i32::MIN;
+
 /// The milliseconds into a day that `seconds` come to (`EC::WorldTimer::SecondsToDayMilliseconds` 0x00A35CF0): none for a
-/// negative count, the count less whole days taken off one at a time otherwise, times 1,000 and truncated. A count of exactly
-/// one day is not reduced (the test before the loop is strict, 0x00A35D1A), so it answers a full day of milliseconds.
+/// negative count (0x00A35CFF); otherwise the count less whole days, taken off one at a time as a float while a day is not
+/// above what is left (0x00A35D1A, 0x00A35D3D and the loop to 0x00A35D54), times 1,000 and truncated. A count of exactly one
+/// day is reduced to 0 (the tests let an equal count into the loop). A NaN is not negative and takes no day off, so it
+/// answers the truncation's indefinite (0x00A35D68). An infinite count, or one so large that a day's subtraction does not
+/// change it, never leaves the loop, as in the exe.
 pub fn seconds_to_day_milliseconds(seconds: f32) -> i32 {
-    if seconds < 0.0 || seconds.is_nan() {
+    if seconds < 0.0 {
         return 0;
     }
     let mut rest = seconds;
-    if DAY_SECONDS < rest {
-        while DAY_SECONDS <= rest {
-            rest -= DAY_SECONDS;
-        }
+    while DAY_SECONDS <= rest {
+        rest -= DAY_SECONDS;
     }
-    (f64::from(rest) * 1000.0) as i32
+    if rest.is_nan() {
+        return FTOL_INDEFINITE;
+    }
+    (f64::from(rest) * SECOND_MS_F) as i32
 }
 
 /// The whole days in `seconds` (`EC::WorldTimer::SecondsToDays` 0x00A35D80): days taken off one at a time while a day is not
@@ -3727,7 +3737,7 @@ mod clock_tests {
     /// 0x00A35D80): the two split a count so that days times a day plus the milliseconds is the count.
     #[test]
     fn seconds_split_into_days_and_milliseconds() {
-        for seconds in [0.0_f32, 1.5, 7_199.0, 7_200.5, 20_000.0, 72_100.25] {
+        for seconds in [0.0_f32, 1.5, 7_199.0, 7_200.0, 7_200.5, 14_400.0, 20_000.0, 72_100.25] {
             let (d, ms) = (seconds_to_days(seconds), seconds_to_day_milliseconds(seconds));
             assert!((0..DAY_MS as i32).contains(&ms), "{seconds}");
             let back = f64::from(d) * DAY_MS as f64 + f64::from(ms);
@@ -3739,13 +3749,13 @@ mod clock_tests {
         assert_eq!(seconds_to_day_milliseconds(-3.0), 0, "a negative count is none");
         assert_eq!(
             seconds_to_days(7_200.0),
-            0,
-            "the test is strict: one day's seconds is the exe's no day"
+            1,
+            "an equal count enters the loop (0x00A35D95): one day's seconds is one day"
         );
         assert_eq!(
             seconds_to_day_milliseconds(7_200.0),
-            DAY_MS as i32,
-            "and a full day of milliseconds"
+            0,
+            "and no milliseconds (0x00A35D1A)"
         );
     }
 
@@ -4825,6 +4835,65 @@ mod tests {
         assert!(!w.hostile(20, 3));
         assert!(!w.hostile(0, 1));
         assert!(!w.hostile(1, 2));
+    }
+
+    /// A negative count gives none (0x00A35CFF), before any day is taken off; -0.0 is not negative and gives 0 as well.
+    #[test]
+    fn seconds_to_day_milliseconds_0x00a35cf0_gives_none_for_a_negative_count() {
+        for seconds in [-3.0_f32, -0.5, -DAY_SECONDS, -100_000.0, f32::NEG_INFINITY, -0.0] {
+            assert_eq!(seconds_to_day_milliseconds(seconds), 0, "{seconds}");
+        }
+    }
+
+    /// A count below a day is not reduced: its seconds x 1000.0, truncated toward zero.
+    #[test]
+    fn seconds_to_day_milliseconds_0x00a35cf0_truncates_a_count_below_a_day() {
+        assert_eq!(seconds_to_day_milliseconds(0.0), 0);
+        assert_eq!(seconds_to_day_milliseconds(0.5), 500);
+        assert_eq!(seconds_to_day_milliseconds(1.5), 1500);
+        assert_eq!(seconds_to_day_milliseconds(0.000_976_562_5), 0);
+        assert_eq!(seconds_to_day_milliseconds(1.000_976_562_5), 1000);
+        assert_eq!(seconds_to_day_milliseconds(7_199.5), 7_199_500);
+    }
+
+    /// A count of a day or more has whole days taken off; what is left is below a day.
+    #[test]
+    fn seconds_to_day_milliseconds_0x00a35cf0_takes_whole_days_off() {
+        assert_eq!(seconds_to_day_milliseconds(7_200.5), 500);
+        assert_eq!(seconds_to_day_milliseconds(20_000.0), 5_600_000);
+        assert_eq!(seconds_to_day_milliseconds(72_100.25), 100_250);
+        assert_eq!(seconds_to_day_milliseconds(DAY_SECONDS + 7_199.5), 7_199_500);
+        for seconds in [7_200.5_f32, 14_399.75, 100_000.0, 1_000_000.0] {
+            assert!(
+                (0..DAY_MS as i32).contains(&seconds_to_day_milliseconds(seconds)),
+                "{seconds}"
+            );
+        }
+    }
+
+    /// A count of exactly one day, or of whole days, gives 0: the tests at 0x00A35D1A and 0x00A35D3D let an equal count
+    /// into the loop, which takes it off.
+    #[test]
+    fn seconds_to_day_milliseconds_0x00a35cf0_gives_0_for_exactly_whole_days() {
+        assert_eq!(seconds_to_day_milliseconds(DAY_SECONDS), 0);
+        assert_eq!(seconds_to_day_milliseconds(2.0 * DAY_SECONDS), 0);
+        assert_eq!(seconds_to_day_milliseconds(10.0 * DAY_SECONDS), 0);
+    }
+
+    /// Each subtraction's rest is stored as a 32-bit float (0x00A35D45). 2^29 + 7,232 less a day is 2^29 + 32, a tie that
+    /// rounds to 2^29, and the subtractions after it are exact: the rest is 2^29's, 2,912 s, not the exact 2,944 s.
+    #[test]
+    fn seconds_to_day_milliseconds_0x00a35cf0_reduces_in_f32() {
+        assert_eq!(seconds_to_day_milliseconds(536_878_144.0), 2_912_000);
+        assert_eq!(seconds_to_day_milliseconds(536_870_912.0), 2_912_000);
+    }
+
+    /// A NaN is not negative and takes no day off: `_ftol2_sse` (0x008E34F0) gives its indefinite, 0x80000000.
+    #[test]
+    fn seconds_to_day_milliseconds_0x00a35cf0_gives_the_indefinite_for_a_nan() {
+        assert_eq!(seconds_to_day_milliseconds(f32::NAN), FTOL_INDEFINITE);
+        assert_eq!(seconds_to_day_milliseconds(-f32::NAN), FTOL_INDEFINITE);
+        assert_eq!(FTOL_INDEFINITE, i32::MIN);
     }
 
     /// `EC::WorldTimer::DayNumber` (0x00A35C40) as `SetDateTime` (0x00A35E80) counts it: the date at midnight, in days.

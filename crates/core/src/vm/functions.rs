@@ -1011,7 +1011,7 @@ impl Host for Functions<'_> {
                 // receives it; the event's own target field is left as it was (see SignalEvent). The delay goes in as the
                 // timer's whole days and milliseconds of the seconds (`SecondsToDays` 0x00A35D80, `SecondsToDayMilliseconds`
                 // 0x00A35CF0, as DELAYEVENT 0x00657F30 passes them): a negative count is none, the milliseconds truncated, and exactly one day's
-                // seconds is no day and a whole day's milliseconds, which AddTime refuses, so nothing is queued.
+                // seconds is one day and no milliseconds (both loops take an equal count off).
                 let (days, ms) = (
                     crate::world::seconds_to_days(seconds),
                     crate::world::seconds_to_day_milliseconds(seconds),

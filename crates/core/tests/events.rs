@@ -124,8 +124,8 @@ fn add_event_delta_time_0x0064ace0_chooses_the_end_by_the_milliseconds_alone() {
 }
 
 /// `DELAYEVENT` (0x00657F30) passes `SecondsToDays` (0x00A35D80) and `SecondsToDayMilliseconds` (0x00A35CF0) of its seconds:
-/// exactly one day's seconds is no day and a whole day's milliseconds, which AddTime refuses (0x0064AD32), so nothing is
-/// queued; two days are two days and none, queued behind an event due then (0x0064AD56).
+/// exactly one day's seconds is one day and no milliseconds (both let an equal count into their loops, 0x00A35D1A and
+/// 0x00A35D95), queued a day on; two days are two days and none, queued behind an event due then (0x0064AD56).
 #[test]
 fn delay_event_0x00657f30_splits_its_seconds_as_the_timer_does() {
     let delay = |w: &mut World, me: u32, kind: i32, seconds: f32| {
@@ -147,11 +147,17 @@ fn delay_event_0x00657f30_splits_its_seconds_as_the_timer_does() {
     };
     let (mut w, area) = world();
     let me = creature(&mut w, area, 0, [0.0; 3]);
+    let now = w.now;
     delay(&mut w, me, 1, DAY_SECONDS);
-    assert!(queued_kinds(&w).is_empty(), "one day's seconds queue nothing");
+    let due: Vec<f64> = w.pending_events().iter().map(|(_, q)| q.at - now).collect();
+    assert_eq!(
+        due,
+        [f64::from(DAY_SECONDS)],
+        "one day's seconds queue the event a day on"
+    );
     w.add_event_delta_time(me, 2, 0, EventData::new(2), None);
     delay(&mut w, me, 3, 2.0 * DAY_SECONDS);
-    assert_eq!(queued_kinds(&w), [2, 3]);
+    assert_eq!(queued_kinds(&w), [1, 2, 3]);
 }
 
 /// `SignalEvent` with bProcessImmediate goes through `AIMaster::DeliverNow` (0x0064AD80), which processes the event before
