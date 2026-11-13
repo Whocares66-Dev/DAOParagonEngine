@@ -2670,6 +2670,12 @@ const MISSING_TEXTURE: &str = "default_missing.dds";
 /// (0x004F6F30 gives it) when the name's own is not found by 0x004F72D0.
 const MISSING_OBJECT: &str = "default_miss01";
 
+/// The EnvModelCutAwayOverride for which a room's model creation calls `Object::SetEnvModelCutAwayOverride` with false
+/// (0x0053A73D): none of the model's meshes cut away.
+const ENV_MODEL_CUT_AWAY_NONE: u8 = 1;
+/// The EnvModelCutAwayOverride for which it calls it with true (0x0053A745): all of the model's meshes cut away.
+const ENV_MODEL_CUT_AWAY_ALL: u8 = 2;
+
 /// How a texture's sampler addresses outside 0 to 1: the unnamed sampler's wrap (0x0086F550), or the CLAMP the lightmaps and
 /// masks have in their pass states. It is part of the image's key (in Bevy the sampler belongs to the `Image`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -3447,8 +3453,8 @@ pub fn spawn_level(
             let mut cut_aways: Vec<Option<bool>> = nodes.iter().map(|n| n.mesh.as_ref().map(|m| m.cut_away)).collect();
             let mut emitters_cut_away = false;
             if let Some(over) = match placed.cut_away_override {
-                1 => Some(false),
-                2 => Some(true),
+                ENV_MODEL_CUT_AWAY_NONE => Some(false),
+                ENV_MODEL_CUT_AWAY_ALL => Some(true),
                 _ => None,
             } {
                 paragon_core::camera::set_env_model_cut_away_override(over, &mut cut_aways, &mut emitters_cut_away);
