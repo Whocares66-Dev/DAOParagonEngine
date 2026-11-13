@@ -135,7 +135,7 @@ fn magnitude(v: [f32; 3]) -> f32 {
 }
 
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    std::array::from_fn(|i| a[i] - b[i])
 }
 
 /// A sounds region's radius (`CCTriggerAudioVolume::Load` 0x0079A490, +0x530): the distance from its place (+0x120) to
@@ -168,12 +168,12 @@ pub fn get_nearest_point_on_outline(outline: &[[f32; 3]], point: [f32; 3]) -> [f
         let length = (ay * ay + ax * ax + az * az) as f32;
         let t = along / length;
         let candidate = if t > 1.0 {
-            [a[0] + ab[0], a[1] + ab[1], a[2] + ab[2]]
+            std::array::from_fn(|i| a[i] + ab[i])
         } else if t < 0.0 {
             a
         } else {
             // t in [0, 1], or NaN (0x00798F28: `FLDZ; FCOMP`, an unordered compare falls to the scaling).
-            [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]]
+            std::array::from_fn(|i| a[i] + t * ab[i])
         };
         let d = magnitude(sub(point, candidate));
         if d < best.0 {
@@ -254,8 +254,10 @@ impl Pannable {
             return None;
         }
         self.listener_at = listener;
-        let mut position = get_nearest_point_on_outline(region.outline, listener);
-        position[2] = listener[2];
+        // The outline's point at the listener's height (0x007C30B4).
+        let [x, y, _] = get_nearest_point_on_outline(region.outline, listener);
+        let [_, _, z] = listener;
+        let position = [x, y, z];
         let orientation = crate::angle::normalized(sub(listener, position));
         self.timer = PANNABLE_WAIT_AFTER_MOVE_S;
         Some(PannableOrder::Panned { position, orientation })

@@ -350,7 +350,7 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
         let corners: Vec<[f32; 3]> = t
             .geometry
             .iter()
-            .map(|p| [at[0] + p[0], at[1] + p[1], at[2] + p[2]])
+            .map(|p| (t.placed.at + Vec3::from_array(*p)).to_array())
             .collect();
         let region = || Region {
             outline: t.outline.clone(),
