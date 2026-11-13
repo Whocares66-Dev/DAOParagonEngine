@@ -4190,7 +4190,7 @@ fn chargen_message(
             let assign = AssignAbility::parse(&tokens);
             state.picks.assign_ability(assign.ability);
             let module = world.0.module();
-            let Some(event) = assign.handle_message(module) else {
+            let Some(event) = assign.handle_message(&world.0) else {
                 return false;
             };
             let kind = event.kind;
