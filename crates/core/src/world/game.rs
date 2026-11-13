@@ -738,3 +738,57 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host whose placeable 7's model lists two use-point nodes, `UserPoint01` then `UserPoint02`; no other object has any.
+    struct TwoUsePoints;
+
+    impl Data for TwoUsePoints {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn use_points(&self, object: u32) -> Vec<[f32; 3]> {
+            if object == 7 {
+                vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    /// `GraphicsStructures::Object::GetUsePointNode` (0x00547FA0): an index below the count gives the node at that index,
+    /// in the order the model lists them (begin + index * 4).
+    #[test]
+    fn get_use_point_node_gives_the_node_at_an_index_in_the_list() {
+        let points = TwoUsePoints.use_points(7);
+        assert_eq!(points.get(0), Some(&[1.0, 2.0, 3.0]));
+        assert_eq!(points.get(1), Some(&[4.0, 5.0, 6.0]));
+    }
+
+    /// 0x00547FA0: an index at or past the count gives no node; the compare is unsigned, so no index wraps onto one.
+    #[test]
+    fn get_use_point_node_gives_none_at_or_past_the_count() {
+        let points = TwoUsePoints.use_points(7);
+        assert_eq!(points.get(2), None);
+        assert_eq!(points.get(3), None);
+        assert_eq!(points.get(usize::MAX), None);
+    }
+
+    /// 0x00547FA0: a model with no use-point list gives no node for any index, 0 included.
+    #[test]
+    fn get_use_point_node_gives_none_where_the_model_has_no_list() {
+        let points = TwoUsePoints.use_points(8);
+        assert_eq!(points.get(0), None);
+        assert_eq!(points.get(1), None);
+        assert!(HumanSpaces.use_points(7).is_empty());
+    }
+}
