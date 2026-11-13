@@ -867,6 +867,18 @@ mod tests {
         assert_eq!(select.events(), vec![vec![2]]);
     }
 
+    /// GUICharGen registers its race handler (0x00736860) for `CharGenSelectRaceMessage`
+    /// (`RegisterHandler_CharGenSelectRaceMessage` 0x00737A70): the message reaches the race's choice, which raises the
+    /// race's event for the old race (unselected) and then for the new one (selected).
+    #[test]
+    fn the_race_message_reaches_the_race_handler() {
+        assert_eq!(SelectKind::from_name("CharGenSelectRace"), Some(SelectKind::Race));
+        let select = Select::parse(SelectKind::Race, &["1", "1", "2", "0"]);
+        assert_eq!(select.kind.event(), CHARGEN_RACE);
+        assert_eq!(select.new, 2);
+        assert_eq!(select.events(), vec![vec![1, 0], vec![2, 1]]);
+    }
+
     /// Creation's reset (`ResetForCharGen` 0x0069E120) leaves a game with only a fresh hero: the old hero (0x0069E141 not
     /// taken), the pool's followers and what they own (`DestroyParty` 0x0069DDA0: a pool id with no creature, the hero
     /// already deleted, is passed over, 0x0069DE55; each follower's own areas of effect deleted before it, 0x0069DE70,
