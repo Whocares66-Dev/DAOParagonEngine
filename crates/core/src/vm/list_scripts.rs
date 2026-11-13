@@ -173,6 +173,53 @@ mod tests {
         );
     }
 
+    /// Whether a row of AreaListName `area` is taken for the list `list` (0x004C0AA0 over 0x004C0350).
+    fn taken(area: &str, list: &str) -> bool {
+        let rows = [(1, area.to_owned(), "s".to_owned())];
+        list_scripts_of(&rows, list, SINGLE_PLAYER) == ["s"]
+    }
+
+    #[test]
+    fn names_of_other_lengths_are_never_equal_even_as_a_prefix() {
+        assert!(!taken("orz06", "orz06al"));
+        assert!(!taken("orz06al", "orz06"));
+        assert!(!taken("anyway", "pre01al"));
+        assert!(!taken("an", "pre01al"));
+    }
+
+    #[test]
+    fn names_differing_only_in_ascii_letter_case_are_equal() {
+        assert!(taken("ORZ06AL_Orzammar_MINES", "orz06al_orzammar_mines"));
+        assert!(taken("orz06al", "OrZ06Al"));
+        assert!(taken("aNy", "pre01al"));
+    }
+
+    #[test]
+    fn non_letters_and_non_ascii_letters_must_match_exactly() {
+        assert!(!taken("orz_06", "orz-06"));
+        assert!(!taken("\u{c9}lan", "\u{e9}lan"));
+        assert!(taken("\u{e9}LAN_1", "\u{e9}lan_1"));
+    }
+
+    #[test]
+    fn only_a_to_z_fold_so_neighbours_of_the_letters_stay_apart() {
+        assert!(!taken("@", "`"));
+        assert!(!taken("[", "{"));
+        assert!(!taken("x@", "x`"));
+        assert!(!taken("x[", "x{"));
+    }
+
+    #[test]
+    fn an_empty_name_equals_no_non_empty_one() {
+        assert!(!taken("cam100ar", ""));
+        assert!(!taken("", "cam100ar"));
+    }
+
+    #[test]
+    fn two_empty_names_are_equal() {
+        assert!(taken("", ""));
+    }
+
     struct Table(Vec<(i32, String, String)>);
 
     impl crate::world::game::Data for Table {
