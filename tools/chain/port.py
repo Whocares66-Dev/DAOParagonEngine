@@ -69,7 +69,9 @@ what fails. Do not commit.
 STAGES = {
     "port": """STAGE: PORT. Port the function, from its code. Read Paragon's Rust for it and what that Rust calls, and make
 Paragon do what the function does: the whole rule, in idiomatic Rust inside the module that already does this work. No
-second copy of state, no parallel path. crates/core is plain Rust without Bevy. A new port is named for its exe function
+second copy of state, no parallel path. crates/core is plain Rust without Bevy, and the only crate whose tests are run
+before the work is merged: a rule you write or change that needs no Bevy type, device or file goes there, in its
+subsystem's module, and the app calls it. Code you are not changing is not moved. A new port is named for its exe function
 in snake case, its doc gives the function's name and address, and every number you add is a const whose doc gives the
 exe address holding it. Rust that already does what the function does stays exactly as it is. Write no tests in this
 stage. Answer `changed` if you changed code, `same` if Paragon already did all of it, or `cannot` with the addresses you
