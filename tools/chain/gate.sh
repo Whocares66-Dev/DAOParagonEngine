@@ -28,6 +28,12 @@ fetch() { git -c credential.helper= -c 'credential.helper=!gh auth git-credentia
 build() { pwsh -NoProfile -File tools/build.ps1 "$@"; }
 fail=0
 say() { if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
+# What failed, from a build's or a test run's log on stdin: each error with where it is, each failed test and where it
+# panicked. The blame reads the files named here, so a warning's place is left out: the app's standing warnings named
+# files of batches that had failed nothing (train 225707 listed seven such files beside the two that failed).
+failures() {
+    sed 's/\x1b\[[0-9;]*m//g' | awk '/^error/ {e = 1; print; next} /^warning/ {e = 0; next} /^ +-->/ {if (e) print; next} /panicked|FAILED/' | cut -c1-160 | head -16
+}
 
 checks() {  # <base> <log dir>: the checks over the working tree against base
     local base=$1 log=$2
@@ -83,7 +89,7 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     if [ "$FIX" = 1 ] && [ $fail = 0 ] && [ -n "$(git diff --name-only "$base" -- crates)" ]; then
         build check -p paragon --all-targets --no-default-features --features remote > "$log/app.log" 2>&1
         rc=$?; say "app compiles (no Ruffle, remote on, all targets)" $rc
-        [ $rc = 0 ] || sed 's/\x1b\[[0-9;]*m//g' "$log/app.log" | grep -E "panicked|FAILED|^error|^ +-->" | cut -c1-160 | head -16  # each error with where it is: the blame reads the file
+        [ $rc = 0 ] || failures < "$log/app.log"
     fi
 }
 
@@ -170,7 +176,7 @@ gate_one() {  # <commit>...: one gate over these commits
     # (their check's app step), so it is not built a second time here.
     { build clippy -p daolib-sys --all-targets -- -D warnings && build test --workspace --features paragon/remote; } > scratch/gate/tests.log 2>&1
     say "workspace clippy and tests" $?
-    [ $fail = 0 ] || sed 's/\x1b\[[0-9;]*m//g' scratch/gate/tests.log | grep -E "panicked|FAILED|^error|^ +-->" | cut -c1-160 | head -16  # each error with where it is: the blame reads the file
+    [ $fail = 0 ] || failures < scratch/gate/tests.log
     fi
     { git log --format=%B "$B"..HEAD; git log -p --format= "$B"..HEAD | grep -aE '^\+'; } > scratch/gate/outgoing.txt
     python "$HOME/.claude/hooks/pii_guard.py" --check scratch/gate/outgoing.txt > scratch/gate/pii.log 2>&1
