@@ -797,6 +797,67 @@ mod tests {
         assert_eq!(super::drag_data_default("NoSuchField"), None);
     }
 
+    /// `DragData::DragData` (0x0060DD80) makes its eight string attributes each from an empty wstring (0x004C0D90, then
+    /// the ECString attribute 0x00403280): every one reads empty.
+    #[test]
+    fn drag_data_0x0060dd80_starts_its_eight_strings_empty() {
+        for field in [
+            "DragImage",
+            "ItemTag",
+            "RefTemplate",
+            "DragSource",
+            "OnPickupCallback",
+            "OnValidDropCallback",
+            "OnInvalidDropCallback",
+            "DragAbortAttribute",
+        ] {
+            assert_eq!(super::drag_data_default(field), Some(""), "{field}");
+        }
+    }
+
+    /// 0x0060DD80 makes AbilityID and ObjectID as unsigned attributes from 0 (0x004A9730) and StackSize as an int
+    /// attribute from 0 (0x00403510).
+    #[test]
+    fn drag_data_0x0060dd80_starts_its_ids_and_stack_size_at_zero() {
+        for field in ["AbilityID", "ObjectID", "StackSize"] {
+            assert_eq!(super::drag_data_default(field), Some("0"), "{field}");
+        }
+    }
+
+    /// 0x0060DD80 makes its six bool attributes from false (0x00478190 with BL 0), which a movie reads as "0".
+    #[test]
+    fn drag_data_0x0060dd80_starts_its_six_flags_false() {
+        for field in [
+            "InfiniteStock",
+            "OwnedByStore",
+            "OwnedByBook",
+            "OwnedByInventory",
+            "OwnedByQuickbar",
+            "Indestructible",
+        ] {
+            assert_eq!(super::drag_data_default(field), Some("0"), "{field}");
+        }
+    }
+
+    /// 0x0060DD80 files each attribute under the CRC-32 of its exact UTF-16 name (Crc32Wide 0x004CA9A0 folds no case):
+    /// another case, a near name or a name the constructor never made finds nothing.
+    #[test]
+    fn drag_data_0x0060dd80_files_only_its_seventeen_names_exactly() {
+        for field in [
+            "itemtag",
+            "ITEMTAG",
+            "StackSize ",
+            "Stacksize",
+            "AbilityId",
+            "",
+            "DragData",
+            "Dragging",
+            "Owned",
+        ] {
+            assert_eq!(super::drag_data_default(field), None, "{field:?}");
+        }
+    }
+
     /// Deleting a DragData through its second base (0x0060E690) or its third (0x0060E6A0), both to 0x0060E820, destroys every
     /// attribute (~DragData 0x0060E6C0): nothing of one drag outlives it, so the next drag's fields read as the constructor
     /// leaves them (0x0060DD80).
