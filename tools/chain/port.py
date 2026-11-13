@@ -337,15 +337,26 @@ def run_tests(wt, env, tests):
     return None
 
 
+CLIPPY = ("clippy", "-p", "paragon-core", "--all-targets", "--", "-D", "warnings")  # the gate's own core clippy (gate.sh)
+
+
 def batch_check(wt, env, log, tests):
-    """The batch's one check, on the worktree as committed: the lint over everything it adds, and the tests it added.
-    None, or what fails."""
+    """The batch's one check, on the worktree as committed: the lint over everything it adds, the core crate's clippy as
+    the gate runs it (the agents only type-check, and the first train failed on two lints in their tests), and the tests
+    the batch added. None, or what fails."""
     diff = sh("git", "diff", base(), "HEAD", cwd=wt)[1]
     with open(log + ".diff", "w", encoding="utf-8") as f:
         f.write(diff)
     rc, out = sh(sys.executable, os.path.join(HERE, "lint.py"), log + ".diff", "--tree", wt, cwd=wt)
     if rc:
         return "the lint flags:\n" + out[-4000:]
+    # What clippy can fix itself it fixes, as a commit of the batch; an agent sees only what needs judgement.
+    cargo("clippy", "-p", "paragon-core", "--all-targets", "--fix", "--allow-dirty", "--allow-staged", cwd=wt, env=env)
+    commit(wt, env, "the batch's clippy fixes")
+    rc, out = cargo(*CLIPPY, cwd=wt, env=env)
+    if rc:
+        return "clippy fails (cargo %s):\n" % " ".join(CLIPPY) + "\n".join(
+            l for l in out.splitlines() if re.search(r"^(error|warning)|^\s+-->", l))[-4000:]
     return run_tests(wt, env, tests)
 
 
@@ -666,7 +677,7 @@ def cmd_train(a):
         b = json.load(open(p, encoding="utf-8"))
         if b.get("queued") or b.get("held") or not b["commits"]:
             continue
-        with open(GATE_QUEUE, "a", encoding="utf-8") as f:
+        with open(GATE_QUEUE, "a", encoding="utf-8", newline="\n") as f:  # the queue is read by sh: no CR
             f.write("%s %s\n" % (b["batch"], " ".join(b["commits"])))
         b["queued"] = True
         with open(p, "w", encoding="utf-8") as f:

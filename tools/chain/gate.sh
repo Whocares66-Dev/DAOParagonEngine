@@ -58,7 +58,7 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     if [ -z "$(builds_needed "$base")" ]; then echo "(no build: the change is comments, dev/, Markdown or tools/chain only)"; return; fi
     build clippy -p paragon-core --all-targets -- -D warnings > "$log/clippy.log" 2>&1
     local rc=$?; say "core clippy" $rc
-    [ $rc = 0 ] || grep -E '^(error|warning)' "$log/clippy.log" | head -8
+    [ $rc = 0 ] || grep -E '^(error|warning)|^ +-->' "$log/clippy.log" | head -16  # each lint with where it is
     build test -p paragon-core > "$log/core-tests.log" 2>&1
     rc=$?; say "core tests" $rc
     [ $rc = 0 ] || grep -E 'FAILED|panicked' "$log/core-tests.log" | head -10
