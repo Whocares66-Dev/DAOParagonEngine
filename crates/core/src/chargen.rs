@@ -283,6 +283,121 @@ impl AssignAbility {
     }
 }
 
+/// `CharGenEnd`'s online telemetry's first tag, 'GAME' (the immediate 0x47414D45 pushed at 0x007FCB73).
+pub const CHAR_GEN_END_TELEMETRY_GROUP: u32 = 0x4741_4D45;
+/// Its second tag, 'LAUT' (the immediate 0x4C415554 pushed at 0x007FCB6E).
+pub const CHAR_GEN_END_TELEMETRY_KIND: u32 = 0x4C41_5554;
+/// Its string, "0" (0x00AE4694, pushed at 0x007FCB59).
+pub const CHAR_GEN_END_TELEMETRY_VALUE: &str = "0";
+/// The exit point (message +0xC) the hero's own end is told by: 1 (`CMP [EBP+0xC],0x1` at 0x007FCB53 and 0x007FCC8D).
+pub const CHAR_GEN_END_HERO_EXIT: i32 = 1;
+
+/// A `CharGenEnd` message as the movie sends it, `<creature> <mode> <exit point>` (message +4, +8, +0xC): the creature the
+/// screen made or levelled up, the mode (0 creation, 1 the level-up) and the movie's exit point. A missing number is 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CharGenEnd {
+    /// Message +4, passed on as it is as the event's object 0 (`MOV EAX,[EBP+0x4]` 0x007FCBD4 to `SetObject` 0x007FCBE0).
+    pub creature: u32,
+    /// Message +8: 0 for creation's end, which loads and drains; any other the level-up's.
+    pub mode: i32,
+    /// Message +0xC, the movie's exit point.
+    pub exit: i32,
+}
+
+impl CharGenEnd {
+    /// The message's arguments (the text after its name, split at spaces).
+    pub fn parse(tokens: &[&str]) -> Self {
+        let (creature, mode, exit) = creature_and_two(tokens);
+        Self { creature, mode, exit }
+    }
+}
+
+/// One step of [`handle_message_char_gen_end_message`], in order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CharGenEndStep {
+    /// The loading mode asked for, forced, with an area transition's loading data (`SetGameMode(9, 1, data)` at 0x007FCB35,
+    /// the data `GameModeLoadingData_transition(7, ...)` 0x006C5640 at 0x007FCB1D): [`GameMode::Loading`](crate::GameMode)
+    /// and [`LoadKind::AreaTransition`](crate::interface::mode_effects::LoadKind).
+    SetGameModeLoading,
+    /// The online telemetry ([`CHAR_GEN_END_TELEMETRY_GROUP`], [`CHAR_GEN_END_TELEMETRY_KIND`],
+    /// [`CHAR_GEN_END_TELEMETRY_VALUE`]; `ForScript_SendOnlineTelemetry` 0x0047D4D0 at 0x007FCB8E).
+    SendOnlineTelemetry,
+    /// The CHARGEN_END event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80 at 0x007FCC16).
+    DeliverNow(crate::EventData),
+    /// The story so far recorded (`SaveGame::RecordStorySoFarLevelUp` 0x00646740, at 0x007FCCA5 or 0x007FCCBE).
+    RecordStorySoFarLevelUp,
+    /// The creation screen's paperdoll's portrait made again (`GUIPaperdoll::UpdateCharacterPortrait` 0x007B2AF0 at 0x007FCD02).
+    UpdateCharacterPortrait,
+    /// Then the hero's stats written (`WriteHeroStatsXml` 0x007B8ED0 at 0x007FCD0D).
+    WriteHeroStatsXml,
+    /// The events due drained, unbudgeted (`AIMaster::Update(0)` 0x0064AF00 at 0x007FCD26, [`crate::vm::events::dispatch`]).
+    AiMasterUpdate,
+    /// The `CharGenCreature` token cleared (`TokenManager::ClearObject` 0x005C6710 at 0x007FCD5B).
+    ClearCharGenCreature,
+}
+
+/// `GUI::GUICharGenBase::HandleMessage_CharGenEndMessage` (0x007FCA90): the end of creation (mode 0) or of a level-up (any
+/// other mode). With no module (`GetModule` 0x005D4FC0, the jump at 0x007FCAD8) only the `CharGenCreature` token is cleared.
+/// Else, in order:
+/// - creation's end asks for the loading mode (0x007FCADE to 0x007FCB35); a level-up's, for the hero (the party's,
+///   `CCParty::GetHero` 0x0062F390) ended at exit point 1 (0x007FCB4E, 0x007FCB53), sends the online telemetry;
+/// - CHARGEN_END ([`crate::CHARGEN_END`], `[event+0x20] = 0x3B` at 0x007FCBE5) from the module to the module (event +0x24,
+///   0x007FCBD1), object 0 the message's creature, int 0 its mode (0x007FCBF4) and int 1 its exit point (0x007FCC01), is
+///   delivered at once (`DeliverNow(module, module, 10, event)`);
+/// - where the app has its save-game object (`save_game`, app +0x14C, 0x007FCC29) and the party's hero is a creature
+///   (`GetCreatureById` 0x005D58C0, 0x007FCC5F): creation's end records the story so far and, where the creation screen has
+///   its paperdoll (`paperdoll`: the GUI manager's screen 1 a `GUICharGen`, its +0x110, 0x007FCCF4 and 0x007FCCFE), makes its
+///   portrait again and writes the hero's stats; a level-up's records the story so far only where the hero ended it at exit
+///   point 1 and its level-up flag (+0xB84's byte +0xC, `GetByte_0xC` 0x00838210 at 0x007FCC6D) is clear;
+/// - creation's end drains the events due (0x007FCD12);
+/// - the `CharGenCreature` token is cleared (0x007FCD2B on).
+pub fn handle_message_char_gen_end_message(
+    world: &crate::World,
+    message: &CharGenEnd,
+    save_game: bool,
+    paperdoll: bool,
+) -> Vec<CharGenEndStep> {
+    let mut steps = Vec::new();
+    let module = world.module();
+    if world.get(module).is_some() {
+        let creation = message.mode == 0;
+        let hero = world.hero();
+        let heros_end = message.creature == hero && message.exit == CHAR_GEN_END_HERO_EXIT;
+        if creation {
+            steps.push(CharGenEndStep::SetGameModeLoading);
+        } else if heros_end {
+            steps.push(CharGenEndStep::SendOnlineTelemetry);
+        }
+        let mut e = crate::EventData::new(crate::CHARGEN_END);
+        e.creator = module;
+        e.target = module;
+        e.objects = vec![message.creature];
+        e.ints = vec![message.mode, message.exit];
+        steps.push(CharGenEndStep::DeliverNow(e));
+        let hero_creature = world
+            .get(hero)
+            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+        if save_game && hero_creature {
+            if creation {
+                // 0x007FCCB2: with the flag clear and the hero's own end (0x007FCC97 taken) or not (0x007FCCAC's mode 0).
+                steps.push(CharGenEndStep::RecordStorySoFarLevelUp);
+                if paperdoll {
+                    steps.push(CharGenEndStep::UpdateCharacterPortrait);
+                    steps.push(CharGenEndStep::WriteHeroStatsXml);
+                }
+            } else if heros_end && !world.interface.can_level_up.contains(&hero) {
+                // 0x007FCC99: then to 0x007FCD12, whose drain a level-up's mode skips.
+                steps.push(CharGenEndStep::RecordStorySoFarLevelUp);
+            }
+        }
+        if creation {
+            steps.push(CharGenEndStep::AiMasterUpdate);
+        }
+    }
+    steps.push(CharGenEndStep::ClearCharGenCreature);
+    steps
+}
+
 /// A `CharGenSelectAppearanceAndSoundSet` message as the movie sends it, `<creature> <n> <sound set>` (message +4, +8,
 /// +0xC). The handler reads only +4 (`MOV EAX,[EBX+0x4]` at 0x00736E86) and +0xC (`ADD EBX,0xC` at 0x00736E9B), so
 /// the second word goes nowhere. A missing creature is 0, a missing set empty.
@@ -3768,5 +3883,245 @@ mod chargen_tests {
         let hero = w.hero();
         let c = creature(&mut w, area, 0, [0.0; 3]);
         assert_eq!(call(&mut w, hero, GET_BACKGROUND_DEFAULTS_INDEX, &[O(c)]), [I(-1)]);
+    }
+
+    use crate::chargen::{
+        CHAR_GEN_END_HERO_EXIT, CHAR_GEN_END_TELEMETRY_GROUP, CHAR_GEN_END_TELEMETRY_KIND,
+        CHAR_GEN_END_TELEMETRY_VALUE, CharGenEnd, CharGenEndStep as End, handle_message_char_gen_end_message as end,
+    };
+
+    /// A world with its module and its hero, a creature.
+    fn end_world() -> World {
+        let w = World::default();
+        assert!(w.get(w.module()).is_some());
+        assert!(w.get(w.hero()).is_some_and(|o| o.kind == ObjectType::Creature));
+        w
+    }
+
+    fn msg(creature: u32, mode: i32, exit: i32) -> CharGenEnd {
+        CharGenEnd { creature, mode, exit }
+    }
+
+    fn end_event(steps: &[End]) -> &crate::EventData {
+        let events: Vec<&crate::EventData> = steps
+            .iter()
+            .filter_map(|s| match s {
+                End::DeliverNow(e) => Some(e),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(events.len(), 1, "{steps:?}");
+        events[0]
+    }
+
+    /// The steps without the event's data, to compare orders.
+    fn names(steps: &[End]) -> Vec<&'static str> {
+        steps
+            .iter()
+            .map(|s| match s {
+                End::SetGameModeLoading => "loading",
+                End::SendOnlineTelemetry => "telemetry",
+                End::DeliverNow(_) => "event",
+                End::RecordStorySoFarLevelUp => "record",
+                End::UpdateCharacterPortrait => "portrait",
+                End::WriteHeroStatsXml => "stats",
+                End::AiMasterUpdate => "drain",
+                End::ClearCharGenCreature => "clear",
+            })
+            .collect()
+    }
+
+    /// 0x007FCAD8: with no module, the jump to 0x007FCD2B leaves the token's clear alone, whatever the mode.
+    #[test]
+    fn char_gen_end_without_a_module_only_clears_the_token() {
+        let mut w = end_world();
+        let module = w.module();
+        w.destroy(module);
+        let hero = w.hero();
+        for mode in [0, 1] {
+            for (save, paperdoll) in [(false, false), (true, true)] {
+                let steps = end(&w, &msg(hero, mode, CHAR_GEN_END_HERO_EXIT), save, paperdoll);
+                assert_eq!(steps, [End::ClearCharGenCreature]);
+            }
+        }
+    }
+
+    /// The message's +4, +8 and +0xC, each 0 where missing or not a number.
+    #[test]
+    fn char_gen_end_parses_creature_mode_and_exit() {
+        assert_eq!(CharGenEnd::parse(&["130", "0", "2"]), msg(130, 0, 2));
+        assert_eq!(CharGenEnd::parse(&["130", "1", "1"]), msg(130, 1, 1));
+        assert_eq!(CharGenEnd::parse(&["130"]), msg(130, 0, 0));
+        assert_eq!(CharGenEnd::parse(&["130", "x", "3"]), msg(130, 0, 3));
+        assert_eq!(CharGenEnd::parse(&[]), msg(0, 0, 0));
+    }
+
+    /// 0x007FCADE-0x007FCB35: creation's end (mode 0) asks for the loading mode first, and sends no telemetry, at either
+    /// exit point and for the hero or not.
+    #[test]
+    fn char_gen_end_creation_asks_for_loading_first_and_no_telemetry() {
+        let w = end_world();
+        let hero = w.hero();
+        for (creature, exit) in [
+            (hero, CHAR_GEN_END_HERO_EXIT),
+            (hero, 2),
+            (hero + 1000, CHAR_GEN_END_HERO_EXIT),
+        ] {
+            let steps = end(&w, &msg(creature, 0, exit), false, false);
+            assert_eq!(steps.first(), Some(&End::SetGameModeLoading));
+            assert_eq!(steps.iter().filter(|s| **s == End::SetGameModeLoading).count(), 1);
+            assert!(!steps.contains(&End::SendOnlineTelemetry));
+        }
+    }
+
+    /// 0x007FCB4E-0x007FCB8E: a level-up's end sends 'GAME' 'LAUT' "0" before the event only for the hero at exit 1, and asks
+    /// for no loading.
+    #[test]
+    fn char_gen_end_level_up_sends_telemetry_only_for_the_hero_at_exit_one() {
+        assert_eq!(CHAR_GEN_END_TELEMETRY_GROUP.to_be_bytes(), *b"GAME");
+        assert_eq!(CHAR_GEN_END_TELEMETRY_KIND.to_be_bytes(), *b"LAUT");
+        assert_eq!(CHAR_GEN_END_TELEMETRY_VALUE, "0");
+        assert_eq!(CHAR_GEN_END_HERO_EXIT, 1);
+        let w = end_world();
+        let hero = w.hero();
+        let steps = end(&w, &msg(hero, 1, CHAR_GEN_END_HERO_EXIT), false, false);
+        assert_eq!(names(&steps), ["telemetry", "event", "clear"]);
+        for (creature, exit) in [(hero, 2), (hero, 0), (hero + 1000, CHAR_GEN_END_HERO_EXIT)] {
+            let steps = end(&w, &msg(creature, 1, exit), false, false);
+            assert_eq!(names(&steps), ["event", "clear"]);
+        }
+    }
+
+    /// 0x007FCBD1-0x007FCC16: one CHARGEN_END (0x3B) from the module to the module, object 0 the message's creature, int 0 its
+    /// mode and int 1 its exit point, as they are.
+    #[test]
+    fn char_gen_end_delivers_one_chargen_end_with_the_message() {
+        assert_eq!(crate::CHARGEN_END, 0x3B);
+        let w = end_world();
+        let module = w.module();
+        for m in [msg(130, 0, 2), msg(77, 1, 1), msg(5, 3, -4)] {
+            let steps = end(&w, &m, true, true);
+            let e = end_event(&steps);
+            assert_eq!(e.kind, crate::CHARGEN_END);
+            assert_eq!((e.creator, e.target), (module, module));
+            assert_eq!(e.objects, [m.creature]);
+            assert_eq!(e.ints, [m.mode, m.exit]);
+            assert!(e.strings.is_empty());
+        }
+    }
+
+    /// 0x007FCCBE: creation's end records the story so far after the event whatever the level-up flag, the creature and the
+    /// exit point.
+    #[test]
+    fn char_gen_end_creation_records_the_story_whatever_flag_creature_or_exit() {
+        let mut w = end_world();
+        let hero = w.hero();
+        for flagged in [false, true] {
+            if flagged {
+                w.interface.can_level_up.insert(hero);
+            }
+            for (creature, exit) in [(hero, CHAR_GEN_END_HERO_EXIT), (hero, 2), (hero + 1000, 0)] {
+                let steps = end(&w, &msg(creature, 0, exit), true, false);
+                assert_eq!(names(&steps), ["loading", "event", "record", "drain", "clear"]);
+            }
+        }
+    }
+
+    /// 0x007FCCF4-0x007FCD0D: with the creation screen's paperdoll, the record is followed by the portrait and then the
+    /// stats; without, by neither.
+    #[test]
+    fn char_gen_end_creation_with_a_paperdoll_updates_portrait_then_stats() {
+        let w = end_world();
+        let hero = w.hero();
+        let with = end(&w, &msg(hero, 0, 2), true, true);
+        assert_eq!(
+            names(&with),
+            ["loading", "event", "record", "portrait", "stats", "drain", "clear"]
+        );
+        let without = end(&w, &msg(hero, 0, 2), true, false);
+        assert_eq!(names(&without), ["loading", "event", "record", "drain", "clear"]);
+    }
+
+    /// 0x007FCC99: a level-up's end records only for the hero at exit 1 with its level-up flag clear, and never makes the
+    /// portrait or the stats, paperdoll or not.
+    #[test]
+    fn char_gen_end_level_up_records_only_for_the_hero_at_exit_one_unflagged() {
+        let mut w = end_world();
+        let hero = w.hero();
+        for paperdoll in [false, true] {
+            let steps = end(&w, &msg(hero, 1, CHAR_GEN_END_HERO_EXIT), true, paperdoll);
+            assert_eq!(names(&steps), ["telemetry", "event", "record", "clear"]);
+            for (creature, exit) in [(hero, 2), (hero + 1000, CHAR_GEN_END_HERO_EXIT)] {
+                let steps = end(&w, &msg(creature, 1, exit), true, paperdoll);
+                assert!(!steps.contains(&End::RecordStorySoFarLevelUp), "{steps:?}");
+                assert!(!steps.contains(&End::UpdateCharacterPortrait));
+                assert!(!steps.contains(&End::WriteHeroStatsXml));
+            }
+        }
+        // The flag set (+0xB84): 0x007FCCAC with a level-up's mode jumps to 0x007FCD2B.
+        w.interface.can_level_up.insert(hero);
+        let steps = end(&w, &msg(hero, 1, CHAR_GEN_END_HERO_EXIT), true, true);
+        assert_eq!(names(&steps), ["telemetry", "event", "clear"]);
+    }
+
+    /// 0x007FCC30 and 0x007FCC61: no save-game object, or a hero that is no creature, records nothing in either mode; the
+    /// drain of creation's end stays.
+    #[test]
+    fn char_gen_end_without_a_save_or_a_hero_records_nothing() {
+        let w = end_world();
+        let hero = w.hero();
+        assert_eq!(
+            names(&end(&w, &msg(hero, 0, 2), false, true)),
+            ["loading", "event", "drain", "clear"]
+        );
+        assert_eq!(
+            names(&end(&w, &msg(hero, 1, CHAR_GEN_END_HERO_EXIT), false, true)),
+            ["telemetry", "event", "clear"]
+        );
+        let mut gone = end_world();
+        let hero = gone.hero();
+        gone.destroy(hero);
+        assert_eq!(
+            names(&end(&gone, &msg(hero, 0, 2), true, true)),
+            ["loading", "event", "drain", "clear"]
+        );
+        assert_eq!(
+            names(&end(&gone, &msg(hero, 1, CHAR_GEN_END_HERO_EXIT), true, true)),
+            ["telemetry", "event", "clear"]
+        );
+    }
+
+    /// 0x007FCD12-0x007FCD26: creation's end drains after the event and any record; a level-up's never drains.
+    #[test]
+    fn char_gen_end_drains_only_at_creations_end_after_the_event() {
+        let w = end_world();
+        let hero = w.hero();
+        let steps = names(&end(&w, &msg(hero, 0, 1), true, true));
+        let drain = steps.iter().position(|s| *s == "drain").expect("a drain");
+        assert!(drain > steps.iter().position(|s| *s == "event").unwrap());
+        assert!(drain > steps.iter().position(|s| *s == "stats").unwrap());
+        assert_eq!(steps.iter().filter(|s| **s == "drain").count(), 1);
+        for mode in [1, 2, -1] {
+            for save in [false, true] {
+                let steps = end(&w, &msg(hero, mode, CHAR_GEN_END_HERO_EXIT), save, true);
+                assert!(!steps.contains(&End::AiMasterUpdate), "{steps:?}");
+            }
+        }
+    }
+
+    /// 0x007FCD2B-0x007FCD5B: every end clears the token, last and once.
+    #[test]
+    fn char_gen_end_always_clears_the_token_last() {
+        let w = end_world();
+        let hero = w.hero();
+        for mode in [0, 1] {
+            for exit in [1, 2] {
+                for save in [false, true] {
+                    let steps = end(&w, &msg(hero, mode, exit), save, true);
+                    assert_eq!(steps.last(), Some(&End::ClearCharGenCreature));
+                    assert_eq!(steps.iter().filter(|s| **s == End::ClearCharGenCreature).count(), 1);
+                }
+            }
+        }
     }
 }

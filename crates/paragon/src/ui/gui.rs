@@ -4188,16 +4188,19 @@ fn chargen_message(
                 .push(Invoke::new("chargen", "_root", "FinishSceneFromGame"));
         }
         // `CharGenEnd <creature> 0 <exit point>` (CharGenEndMessage, 0x007FCA90): the end of creation, CHARGEN_END in
-        // create mode with the movie's exit point (1 Quick Play, 2 every page).
+        // create mode with the movie's exit point (1 Quick Play, 2 every page), the events due drained, and
+        // `CharGenCreature` cleared. Creation's screen is up, with its paperdoll.
         "GUICharGen.CharGenEnd" if tree.front_end == 1 => {
-            let exit = tokens.get(2).and_then(|t| t.parse::<i32>().ok()).unwrap_or(1);
+            let mut end = paragon_core::chargen::CharGenEnd::parse(&tokens);
+            end.exit = tokens.get(2).and_then(|t| t.parse::<i32>().ok()).unwrap_or(1);
             tree.front_end = 2;
+            tree.chargen_creature = None;
             drop(tree);
             // Every choice was run as it was made: only the end is left.
-            match crate::scripting::chargen::end_character(world, install, cache, Some(talks), exit) {
+            match crate::scripting::chargen::end_character(world, install, cache, Some(talks), &end, true) {
                 Ok(_) => info!(
-                    "front end: the hero made (race {}, class {}, background {}, exit {exit})",
-                    state.race, state.class, state.background
+                    "front end: the hero made (race {}, class {}, background {}, exit {})",
+                    state.race, state.class, state.background, end.exit
                 ),
                 Err(e) => warn!("front end: {e}"),
             }
@@ -4465,9 +4468,28 @@ fn screen_message(
         // on the module with the creature as object 0, and sys_chargen applies it. `GUILevelUp::HandleMessage_CharGenStartMessage`
         // 0x00733D10 raises event 0x2C with the message's creature (+4) as object 0 and its int (+8) as int 0, and
         // `HandleMessage_CharGenSelectLevelupClassMessage` 0x00733DD0 event 0x34 the same way, both through `AIMaster::DeliverNow`.
+        // `CharGenEnd <creature> <mode> <exit point>` (`GUICharGenBase::HandleMessage_CharGenEndMessage` 0x007FCA90): a
+        // level-up's end, CHARGEN_END with the message's mode and exit point, and `CharGenCreature` cleared; the creation
+        // screen is not up, so no paperdoll.
+        "GUILevelUp.CharGenEnd" => {
+            let Some(&creature) = n.first() else { return true };
+            let end = paragon_core::chargen::CharGenEnd {
+                creature: creature as u32,
+                mode: n.get(1).copied().unwrap_or(1),
+                exit: n.get(2).copied().unwrap_or(1),
+            };
+            let paperdoll = {
+                let mut t = tree.0.lock().unwrap();
+                t.chargen_creature = None;
+                t.front_end == 1
+            };
+            match crate::scripting::chargen::char_gen_end(world, install, cache, Some(talks), &end, paperdoll, |_| {}) {
+                Ok(_) => info!("level-up: the end {end:?}"),
+                Err(e) => warn!("level-up: {e}"),
+            }
+        }
         "GUILevelUp.CharGenStart"
         | "GUILevelUp.AutoLevelUp"
-        | "GUILevelUp.CharGenEnd"
         | "GUILevelUp.CharGenAssignAbility"
         | "GUILevelUp.CharGenSelectLevelupClass" => {
             let Some(&creature) = n.first() else { return true };
@@ -4477,7 +4499,6 @@ fn screen_message(
                     vec![n.get(1).copied().unwrap_or(1)],
                 ),
                 "GUILevelUp.AutoLevelUp" => (56, vec![]),
-                "GUILevelUp.CharGenEnd" => (59, vec![n.get(1).copied().unwrap_or(1), n.get(2).copied().unwrap_or(1)]),
                 "GUILevelUp.CharGenAssignAbility" => {
                     (51, vec![n.get(1).copied().unwrap_or(0), n.get(2).copied().unwrap_or(0)])
                 }
