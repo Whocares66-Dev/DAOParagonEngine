@@ -21,8 +21,9 @@
 //!   files, whose Face.mat and HairAlpha.mat LOD2 and LOD3 semantics are Char2.vsh with Face2.psh and Hair2.vsh with
 //!   Hair2.psh (shaders/dao_character.wesl). A morph is put on a lower head by node name: its material parameters at
 //!   every level, its vertices only where their count is the mesh's (0x005696E0, 0x0057D430; level.rs
-//!   `spawn_creature`), so a head further off has its base model's shape. The eyes and lashes have no lower files
-//!   (hf_uem_basa, hf_ulm_basa) and are drawn at level 0 throughout, as `lod_file` falls back.
+//!   `spawn_creature`), so a head further off has its base model's shape. The eyes and lashes are not drawn at
+//!   levels 2 and 3: `BuildAppearanceModel` (0x006C0DE0) puts their names on the holder's lists for those levels
+//!   (`AnimBase::AddLodModelName` 0x00A60B30), and `lod_file` answers no file for a name on its level's list.
 //!
 //! Who sets holder +0x15C (`CCObject::SetUnavailableLevels` 0x00695220's callers): the clones set 14 ([`CLONE_UNAVAILABLE_LEVELS`]:
 //! levels 1 to 3 unavailable), the paperdoll's (0x007B86BE, 0x007C1110), the portrait renderer's (0x007F4009, 0x007F454B), the

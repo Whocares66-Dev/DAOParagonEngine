@@ -38,6 +38,52 @@ pub struct CharacterParts {
     pub tints: Vec<(String, String, Option<usize>)>,
     /// What could not be resolved, for the log.
     pub notes: Vec<String>,
+    /// The model names its holder draws nothing for at a level of detail (`AnimBase` +0x168, four lists by level,
+    /// each 0x10 apart): [`CharacterParts::add_lod_model_name`] fills them, [`lod_file`] asks them.
+    pub lod_undrawn: LodUndrawn,
+}
+
+/// A model holder's names by the level of detail they are not drawn at (`AnimBase` +0x168: a `StringList` for each of
+/// the four levels, `LEA EAX,[EAX+ECX+0x168]` at 0x00A67BF8 with the level `SHL 4`). Names are kept without their
+/// file's level ("_0"), as the engine's part names are (`CAppearance::PartModelName` 0x0074AB40 cuts it).
+#[derive(Clone, Debug, Default)]
+pub struct LodUndrawn([Vec<String>; 4]);
+
+impl LodUndrawn {
+    /// Whether the level's list holds the name: `StringList::Contains` (0x004C5B30), which compares with case. A level
+    /// past 3 has no list (`CMP ESI,0x3; JA` at 0x00A67BEC).
+    fn contains(&self, name: &str, lod: usize) -> bool {
+        self.0.get(lod).is_some_and(|names| names.iter().any(|n| n == name))
+    }
+}
+
+/// The head model slots `BuildAppearanceModel` (0x006C0DE0) leaves undrawn at the lower levels: `PUSH 0x1` at
+/// 0x006C11CF and `PUSH 0x5` at 0x006C11F9, the eyes and the lashes of `CAppearance::HeadModels` (0x0074B010).
+pub const LOD_UNDRAWN_HEAD_SLOTS: [usize; 2] = [1, 5];
+
+/// The levels of detail those slots are not drawn at: `PUSH 0x2` at 0x006C11CD and `PUSH 0x3` at 0x006C11E2.
+pub const LOD_UNDRAWN_LEVELS: [usize; 2] = [2, 3];
+
+impl CharacterParts {
+    /// `AnimBase::AddLodModelName` (0x00A60B30): the name joins the level's list of names not drawn there, once
+    /// (0x0054B380 pushes it where the list does not hold it).
+    pub fn add_lod_model_name(&mut self, name: &str, lod: usize) {
+        let name = name.strip_suffix("_0").unwrap_or(name);
+        if !self.lod_undrawn.contains(name, lod) {
+            self.lod_undrawn.0[lod].push(name.to_owned());
+        }
+    }
+
+    /// A head part at its slot of the head's models (`CAppearance::HeadModels` 0x0074B010): the eyes and the lashes
+    /// are not drawn at levels 2 and 3, as `BuildAppearanceModel` (0x006C0DE0) tells the holder for an appearance
+    /// with a head of parts (model kinds 4 and 8) before it loads the models.
+    pub fn head_part(&mut self, slot: usize, name: &str) {
+        if LOD_UNDRAWN_HEAD_SLOTS.contains(&slot) {
+            for lod in LOD_UNDRAWN_LEVELS {
+                self.add_lod_model_name(name, lod);
+            }
+        }
+    }
 }
 
 /// A weapon or shield and its two places: the node it hangs from sheathed and the one it is held
@@ -123,19 +169,43 @@ fn model_file(install: &Index, name: &str) -> Option<String> {
     }
 }
 
-/// The model file a part is drawn with at a level of detail (0 to 3), from the file it is drawn with at 0 (as
-/// [`model_file`] found it): the engine's 0x00A67BE0 (read 2026-10-23), which tries `<name>_<k>.mmh` for each k of
-/// the level's fallback order (g_modelLodOrder, 0x00B03B98: 0 1 2 3; 1 0 2 3; 2 1 0 3; 3 2 1 0) and takes the first
-/// there, else `<name>.mmh`, else `<name>_0.mmh`. A part with no file of its own at that level (a sword's
-/// `w_lsw_ls03a` has `_0` alone) is drawn with the one it has.
-pub fn lod_file(install: &Index, at_lod0: &str, lod: usize) -> String {
+/// `AnimModelLods::ModelFileForLevel` (0x00A67BE0): the model file a part is drawn with at a level of detail (0 to
+/// 3), from the file it is drawn with at 0 (as [`model_file`] found it; the engine is given the name without its
+/// level). None, the engine's -1 with an empty file name, where the name is empty or the holder's list for the level
+/// has it (`undrawn`: a head's eyes and lashes at 2 and 3). Else `<name>_<k>.mmh` is tried for each k of the level's
+/// fallback order (g_modelLodOrder, 0x00B03B98: 0 1 2 3; 1 0 2 3; 2 1 0 3; 3 2 1 0) and the first there taken, else
+/// `<name>` where `<name>.mmh` is there, else `<name>_0`: a part with no file of its own at that level (a sword's
+/// `w_lsw_ls03a` has `_0` alone) is drawn with the one it has. The level the engine answers is the file's (0 for the
+/// last two).
+pub fn lod_file(install: &Index, undrawn: &LodUndrawn, at_lod0: &str, lod: usize) -> Option<String> {
+    model_file_for_level(undrawn, at_lod0, lod, |file| install.has(file))
+}
+
+/// [`lod_file`]'s rule over what the resource manager has (`ECResMan::ResMan::HasResource` 0x004C5E40, asked each
+/// `.mmh` name).
+pub fn model_file_for_level(
+    undrawn: &LodUndrawn,
+    at_lod0: &str,
+    lod: usize,
+    has: impl Fn(&str) -> bool,
+) -> Option<String> {
     const ORDER: [[usize; 4]; 4] = [[0, 1, 2, 3], [1, 0, 2, 3], [2, 1, 0, 3], [3, 2, 1, 0]];
     let name = at_lod0.strip_suffix("_0").unwrap_or(at_lod0);
-    ORDER[lod.min(3)]
+    if name.is_empty() || undrawn.contains(name, lod) {
+        return None;
+    }
+    let file = ORDER[lod.min(3)]
         .iter()
         .map(|k| format!("{name}_{k}"))
-        .find(|file| install.has(&format!("{file}.mmh")))
-        .unwrap_or_else(|| at_lod0.to_owned())
+        .find(|file| has(&format!("{file}.mmh")))
+        .unwrap_or_else(|| {
+            if has(&format!("{name}.mmh")) {
+                name.to_owned()
+            } else {
+                format!("{name}_0")
+            }
+        });
+    Some(file)
 }
 
 /// The models a creature's template (`.utc`, no extension) is drawn with.
@@ -417,8 +487,9 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
             resolved.hair,
             resolved.beard,
         ];
-        for (name, keep) in resolved.head_models.iter().zip(kept) {
+        for (slot, (name, keep)) in resolved.head_models.iter().zip(kept).enumerate() {
             if keep && let Some(found) = model(name, &mut parts) {
+                parts.head_part(slot, &found);
                 parts.pieces.push(found);
             }
         }
@@ -571,7 +642,7 @@ fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) 
                 // What the helmet leaves, by the morph's part slots: 0 the face, 1 the eyes, 2 the
                 // hair, 3 the beard, 5 the lashes. A full-face helmet leaves the eyes alone, the
                 // model made to sit inside it.
-                morph.parts = morph
+                let slots: Vec<(usize, String)> = morph
                     .parts
                     .iter()
                     .enumerate()
@@ -585,7 +656,8 @@ fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) 
                             }
                             let stem = part.strip_suffix("_0").unwrap_or(part);
                             return Resolved::full_face_eyes(&stem.to_ascii_lowercase())
-                                .and_then(|eyes| model_file(install, &eyes));
+                                .and_then(|eyes| model_file(install, &eyes))
+                                .map(|eyes| (slot, eyes));
                         }
                         let kept = match slot {
                             0 => resolved.face,
@@ -594,9 +666,13 @@ fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) 
                             5 => resolved.lashes,
                             _ => true,
                         };
-                        kept.then(|| part.clone())
+                        kept.then(|| (slot, part.clone()))
                     })
                     .collect();
+                for (slot, part) in &slots {
+                    parts.head_part(*slot, part);
+                }
+                morph.parts = slots.into_iter().map(|(_, part)| part).collect();
                 parts.head = Some(morph);
             }
             Err(e) => parts.notes.push(format!("{}: {e}", resolved.head_morph)),
@@ -607,6 +683,136 @@ fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The file `model_file_for_level` answers with these `.mmh` files there and nothing on the holder's lists.
+    fn level_file(there: &[&str], name: &str, lod: usize) -> Option<String> {
+        model_file_for_level(&LodUndrawn::default(), name, lod, |file| there.contains(&file))
+    }
+
+    /// The lists of a holder told these names are not drawn at these levels.
+    fn undrawn(names: &[(&str, usize)]) -> LodUndrawn {
+        let mut parts = CharacterParts::default();
+        for (name, lod) in names {
+            parts.add_lod_model_name(name, *lod);
+        }
+        parts.lod_undrawn
+    }
+
+    /// 0x00A67C03: an empty name has no file, whatever is there.
+    #[test]
+    fn an_empty_name_has_no_file_at_any_level() {
+        for lod in 0..4 {
+            assert_eq!(level_file(&[".mmh", "_0.mmh", "_2.mmh", "_3.mmh"], "", lod), None);
+        }
+    }
+
+    /// 0x00A67C14: a name on the level's list has no file there, its files being there or not.
+    #[test]
+    fn a_name_on_the_levels_list_has_no_file() {
+        let lists = undrawn(&[("eyes", 2), ("eyes", 3)]);
+        let has = |file: &str| ["eyes_0.mmh", "eyes_2.mmh", "eyes_3.mmh"].contains(&file);
+        assert_eq!(model_file_for_level(&lists, "eyes", 2, has), None);
+        assert_eq!(model_file_for_level(&lists, "eyes", 3, has), None);
+        assert_eq!(model_file_for_level(&lists, "eyes", 3, |_| false), None);
+    }
+
+    /// The lists are one a level (+0x168 + level * 0x10): a name on another level's list is answered.
+    #[test]
+    fn a_list_refuses_at_its_own_level_only() {
+        let lists = undrawn(&[("eyes", 2)]);
+        let has = |file: &str| file == "eyes_0.mmh";
+        assert_eq!(model_file_for_level(&lists, "eyes", 0, has).as_deref(), Some("eyes_0"));
+        assert_eq!(model_file_for_level(&lists, "eyes", 3, has).as_deref(), Some("eyes_0"));
+        assert_eq!(model_file_for_level(&lists, "eyes", 2, has), None);
+    }
+
+    /// `StringList::Contains` (0x004C5B30) compares whole names with case.
+    #[test]
+    fn a_list_matches_the_whole_name_with_case() {
+        let lists = undrawn(&[("eyes", 2)]);
+        let has = |file: &str| file.ends_with("_0.mmh");
+        assert_eq!(model_file_for_level(&lists, "Eyes", 2, has).as_deref(), Some("Eyes_0"));
+        assert_eq!(
+            model_file_for_level(&lists, "eyesa", 2, has).as_deref(),
+            Some("eyesa_0")
+        );
+        assert_eq!(model_file_for_level(&lists, "eye", 2, has).as_deref(), Some("eye_0"));
+    }
+
+    /// The loop at 0x00A67C33 over the level's row of g_modelLodOrder (0x00B03B98): the first file there in the row's order.
+    #[test]
+    fn the_first_file_of_the_levels_row_is_taken() {
+        let rows = [[0, 1, 2, 3], [1, 0, 2, 3], [2, 1, 0, 3], [3, 2, 1, 0]];
+        for (lod, row) in rows.iter().enumerate() {
+            // With the row's first `gone` files missing, the next of the row is the one taken.
+            for gone in 0..4 {
+                let there: Vec<String> = row[gone..].iter().map(|k| format!("body_{k}.mmh")).collect();
+                let there: Vec<&str> = there.iter().map(String::as_str).chain(["body.mmh"]).collect();
+                assert_eq!(
+                    level_file(&there, "body", lod),
+                    Some(format!("body_{}", row[gone])),
+                    "level {lod}, the row's first {gone} missing"
+                );
+            }
+        }
+    }
+
+    /// 0x00A67C84: with no file of any level, the name alone where its file is there.
+    #[test]
+    fn the_bare_file_is_taken_where_no_levels_file_is_there() {
+        for lod in 0..4 {
+            assert_eq!(level_file(&["body.mmh"], "body", lod).as_deref(), Some("body"));
+        }
+    }
+
+    /// 0x00A67CAB: with no file at all, the name with level 0's suffix.
+    #[test]
+    fn level_0s_name_is_answered_where_no_file_is_there() {
+        for lod in 0..4 {
+            assert_eq!(level_file(&[], "body", lod).as_deref(), Some("body_0"));
+        }
+    }
+
+    /// 0x00A67CBB: the answer has no `.mmh`.
+    #[test]
+    fn the_answer_is_without_its_extension() {
+        for there in [&["body_2.mmh"][..], &["body.mmh"], &[]] {
+            let file = level_file(there, "body", 2).expect("a file");
+            assert!(!file.ends_with(".mmh"), "{file}");
+        }
+    }
+
+    /// The file a part is drawn with at 0, as Paragon passes it, is the engine's name with "_0": the other levels'
+    /// files are the name's, and the lists hold names (`CAppearance::PartModelName` 0x0074AB40 cuts the level).
+    #[test]
+    fn level_0s_file_stands_for_its_name() {
+        assert_eq!(
+            level_file(&["body_0.mmh", "body_3.mmh"], "body_0", 3).as_deref(),
+            Some("body_3")
+        );
+        let lists = undrawn(&[("eyes_0", 2)]);
+        assert_eq!(model_file_for_level(&lists, "eyes_0", 2, |_| true), None);
+        assert_eq!(model_file_for_level(&lists, "eyes", 2, |_| true), None);
+    }
+
+    /// `BuildAppearanceModel` (0x006C0DE0) lists the head's eyes and lashes (slots 1 and 5) at levels 2 and 3 and no
+    /// other head part, so they alone lose their file there.
+    #[test]
+    fn a_heads_eyes_and_lashes_are_not_drawn_at_the_lower_levels() {
+        assert_eq!((LOD_UNDRAWN_HEAD_SLOTS, LOD_UNDRAWN_LEVELS), ([1, 5], [2, 3]));
+        let mut parts = CharacterParts::default();
+        let names = ["face_0", "eyes_0", "hair_0", "beard_0", "", "lashes_0"];
+        for (slot, name) in names.iter().enumerate() {
+            parts.head_part(slot, name);
+        }
+        for (slot, name) in names.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
+            for lod in [0, 2, 3] {
+                let file = model_file_for_level(&parts.lod_undrawn, name, lod, |_| true);
+                let undrawn = LOD_UNDRAWN_HEAD_SLOTS.contains(&slot) && LOD_UNDRAWN_LEVELS.contains(&lod);
+                assert_eq!(file.is_none(), undrawn, "{name} at {lod}");
+            }
+        }
+    }
 
     /// What is worn is the item objects': a save's material over the template's, and ammunition with no template at all.
     #[test]

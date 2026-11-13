@@ -697,9 +697,14 @@ fn prepare_creature(install: &Index, file: &str, look: Option<&daolib_sys::Look>
             .collect(),
         _ => vec![file.to_owned()],
     };
+    let no_undrawn = crate::creature::character::LodUndrawn::default();
+    let undrawn = match &parts {
+        Some(Ok(p)) => &p.lod_undrawn,
+        _ => &no_undrawn,
+    };
     for at0 in names.clone() {
         for lod in [2, 3] {
-            names.push(crate::creature::character::lod_file(install, &at0, lod));
+            names.extend(crate::creature::character::lod_file(install, undrawn, &at0, lod));
         }
     }
     let mut made = PreparedCreature {
@@ -4465,13 +4470,19 @@ fn lod_drawable(loader: &mut Loader, file: &str) -> bool {
 }
 
 /// Each mesh of a part's files with the levels of detail it is drawn at: a level's own file where it was spawned
-/// (`files`, level 0's first), else level 0's.
-fn lod_masks(install: &Index, model: &str, files: Vec<(String, Vec<Entity>)>) -> Vec<(Entity, u8)> {
+/// (`files`, level 0's first), else level 0's; none of them at a level its holder does not draw the part at
+/// (`undrawn`, where `lod_file` answers no file: 0x00A67BE0's -1).
+fn lod_masks(
+    install: &Index,
+    undrawn: &crate::creature::character::LodUndrawn,
+    model: &str,
+    files: Vec<(String, Vec<Entity>)>,
+) -> Vec<(Entity, u8)> {
     let chosen: Vec<(usize, usize)> = [0, 2, 3]
         .into_iter()
-        .map(|lod| {
-            let file = crate::creature::character::lod_file(install, model, lod);
-            (lod, files.iter().position(|(f, _)| *f == file).unwrap_or(0))
+        .filter_map(|lod| {
+            let file = crate::creature::character::lod_file(install, undrawn, model, lod)?;
+            Some((lod, files.iter().position(|(f, _)| *f == file).unwrap_or(0)))
         })
         .collect();
     files
@@ -6170,6 +6181,9 @@ fn spawn_creature(
     let mut models = vec![file.to_owned()];
     // How many of the models are the body's; the head's parts follow.
     let mut body = usize::MAX;
+    // The names its holder draws nothing for at a level (the head's eyes and lashes at 2 and 3); a weapon's own holder has none.
+    let mut lod_undrawn = crate::creature::character::LodUndrawn::default();
+    let no_undrawn = crate::creature::character::LodUndrawn::default();
     // Or, given its looks as the scripts left them, from those.
     let parts = match loader.prepared_parts(file, look) {
         Some(parts) => parts,
@@ -6185,6 +6199,7 @@ fn spawn_creature(
         match parts {
             Ok(parts) => {
                 info!("{file}: {parts:?}");
+                lod_undrawn = parts.lod_undrawn.clone();
                 for (model, tint, slot) in &parts.tints {
                     if let Ok(read) = install.read(tint).and_then(|b| convert::tint(&b)) {
                         assembly.item_tints.insert(model.to_ascii_lowercase(), read);
@@ -6353,7 +6368,9 @@ fn spawn_creature(
         // (inferred, #169).
         let mut files = vec![(model.clone(), meshes)];
         for lod in [2, 3] {
-            let file = crate::creature::character::lod_file(install, model, lod);
+            let Some(file) = crate::creature::character::lod_file(install, &lod_undrawn, model, lod) else {
+                continue;
+            };
             if files.iter().any(|(f, _)| *f == file) || !lod_drawable(loader, &file) {
                 continue;
             }
@@ -6381,7 +6398,7 @@ fn spawn_creature(
             assembly.lower_head = false;
             files.push((file, std::mem::take(&mut assembly.meshes)));
         }
-        lods.extend(lod_masks(install, model, files));
+        lods.extend(lod_masks(install, &lod_undrawn, model, files));
     }
     // Weapons, sheathed: each model's tree under the body's prop node it hangs from.
     // Each weapon held by a holder under its sheathed node, and moved to its drawn node in combat
@@ -6454,7 +6471,9 @@ fn spawn_creature(
         // held items').
         let mut files = vec![(weapon.model.clone(), std::mem::take(&mut own.meshes))];
         for lod in [2, 3] {
-            let file = crate::creature::character::lod_file(install, &weapon.model, lod);
+            let Some(file) = crate::creature::character::lod_file(install, &no_undrawn, &weapon.model, lod) else {
+                continue;
+            };
             if files.iter().any(|(f, _)| *f == file) || !lod_drawable(loader, &file) {
                 continue;
             }
@@ -6472,7 +6491,7 @@ fn spawn_creature(
             );
             files.push((file, variant.meshes));
         }
-        lods.extend(lod_masks(install, &weapon.model, files));
+        lods.extend(lod_masks(install, &no_undrawn, &weapon.model, files));
         let drawn_at = assembly
             .bones
             .get(&weapon.drawn)
