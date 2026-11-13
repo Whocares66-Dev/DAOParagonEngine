@@ -1276,4 +1276,87 @@ mod tests {
         let a = find("GUI.InvokeCallbackMessage").unwrap();
         assert!(std::ptr::eq(a, find("InvokeCallback").unwrap()));
     }
+
+    /// `RegisterText<GUI.ForceInventoryRefreshMessage>` 0x00613760 files the class in the text registry: a message named
+    /// for it, with its path or without its `Message`, is that class.
+    #[test]
+    fn register_text_force_inventory_refresh_message_0x00613760_files_the_class() {
+        for form in [
+            "GUI.ForceInventoryRefreshMessage",
+            "ForceInventoryRefreshMessage",
+            "GUI.ForceInventoryRefresh",
+            "A.B.ForceInventoryRefresh",
+        ] {
+            assert_eq!(
+                find(form).map(|m| m.name),
+                Some("ForceInventoryRefreshMessage"),
+                "{form}"
+            );
+        }
+    }
+
+    /// The key is `Crc32Wide` 0x004CA9A0 of the whole UTF-16 name (0x0061379E), case kept: another case, a prefix or a
+    /// longer name is not the class.
+    #[test]
+    fn register_text_force_inventory_refresh_message_0x00613760_keys_the_whole_name_case_kept() {
+        for name in [
+            "GUI.forceinventoryrefreshmessage",
+            "GUI.FORCEINVENTORYREFRESH",
+            "GUI.ForceInventoryRefreshmessage",
+            "GUI.ForceInventory",
+            "GUI.ForceInventoryRefreshMessageX",
+            "GUI.XForceInventoryRefresh",
+        ] {
+            assert!(find(name).is_none(), "{name}");
+        }
+    }
+
+    /// The entry's factory is `GUI::ForceInventoryRefreshMessage::CreateDefault` 0x00607FF0 (0x006137AF), a bare 4-byte
+    /// `Message`: the class has no fields, and its name reads none of a movie's values.
+    #[test]
+    fn register_text_force_inventory_refresh_message_0x00613760_makes_a_class_without_fields() {
+        assert_eq!(find("GUI.ForceInventoryRefresh").and_then(|m| m.fields), Some(&[][..]));
+        assert_eq!(
+            from_values(&[
+                Value::String("GUI.ForceInventoryRefreshMessage".into()),
+                Value::String("a".into()),
+                Value::Number(2.0),
+                Value::Bool(true),
+            ])
+            .as_deref(),
+            Some("GUI.ForceInventoryRefreshMessage")
+        );
+    }
+
+    /// The entry keeps the name it was filed under (0x004C2510, assigned at 0x004C2AB0): the class found gives back
+    /// `ForceInventoryRefreshMessage`.
+    #[test]
+    fn register_text_force_inventory_refresh_message_0x00613760_keeps_the_name() {
+        assert_eq!(
+            find("ForceInventoryRefresh").unwrap().name,
+            "ForceInventoryRefreshMessage"
+        );
+    }
+
+    /// The entry is written into the one slot `operator[]` 0x00488AC0 gives for the key: the name is filed once, and every
+    /// form of it is the same class.
+    #[test]
+    fn register_text_force_inventory_refresh_message_0x00613760_files_one_slot() {
+        let filed = GUI_MESSAGES
+            .iter()
+            .chain(&SYSTEM_MESSAGES)
+            .filter(|m| m.name == "ForceInventoryRefreshMessage")
+            .count();
+        assert_eq!(filed, 1);
+        let a = find("GUI.ForceInventoryRefreshMessage").unwrap();
+        assert!(std::ptr::eq(a, find("ForceInventoryRefresh").unwrap()));
+    }
+
+    /// It files nothing in the binding registry (no `RegisterBindingText` 0x00611A20): a key binding may not make it.
+    #[test]
+    fn register_text_force_inventory_refresh_message_0x00613760_is_not_bindable() {
+        assert!(!find("GUI.ForceInventoryRefreshMessage").unwrap().bindable);
+        assert!(!bindable("GUI.ForceInventoryRefreshMessage"));
+        assert!(!bindable("GUI.ForceInventoryRefresh 1"));
+    }
 }
