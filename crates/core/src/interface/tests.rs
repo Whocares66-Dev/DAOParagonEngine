@@ -13,14 +13,14 @@ use crate::vm::commands::{
     HIGHLIGHT_GUI_ELEMENT, INCREMENT_ACHIEVEMENT_COUNT_BY_ID, IS_PACKAGE_LOADED, IS_PRC_AVAILABLE, LOAD_CUTSCENE,
     LOCK_QUICKSLOT_BAR, OPEN_FADE_MAP, OPEN_INVENTORY, OPEN_ITEM_UPGRADE_GUI, OPEN_STORE, PLAY_MOVIE, PLAY_MUSIC,
     PLAY_SOUND, PLAY_SOUND_OBJECT, PLAY_SOUND_SET, PRINT_STRING, READ_INI_ENTRY, REQUEST_TARGET, RESET_ATMOSPHERE,
-    SET_ATMOSPHERE, SET_ATMOSPHERE_RGB, SET_AUTO_LEVEL_UP, SET_CAN_LEVEL_UP, SET_CHAMPIONSHIP_SCOREBOARD_ENTRY,
-    SET_DEATH_HINT, SET_GAME_COMPLETION_PERCENTAGE, SET_GAME_MODE, SET_LOC_NAME, SET_MAP_PATCH_STATE,
-    SET_MAP_PIN_STATE, SET_MUSIC_INTENSITY, SET_MUSIC_VOLUME_STATE_BY_TAG, SET_PARTY_PICKER_GUI_STATUS,
-    SET_PARTY_PICKER_STAGE, SET_PHYSICS_CONTROLLER, SET_PLOT_GIVER, SET_QUICKSLOT, SET_QUICKSLOT_BAR, SET_SOUND_SET,
-    SET_STORY_PLOT, SET_TOURNAMENT_SCOREBOARD_ENTRY, SET_TRAINING_MODE, SET_ZOOM_LEVEL,
-    SHOW_AREA_UNLOCKED_NOTIFICATION, SHOW_DEATH_SCREEN, SHOW_FLOATY_ICON, SHOW_PARTY_PICKER_GUI, SHOW_POPUP,
-    SHOW_SPEC_UNLOCKED_NOTIFICATION, SHOW_START_MENU, SHOW_TUTORIAL, SIGNAL_DAMAGE, START_CHAR_GEN, STOP_SOUND,
-    UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID,
+    SEND_ONLINE_TELEMETRY, SET_ATMOSPHERE, SET_ATMOSPHERE_RGB, SET_AUTO_LEVEL_UP, SET_CAN_LEVEL_UP,
+    SET_CHAMPIONSHIP_SCOREBOARD_ENTRY, SET_DEATH_HINT, SET_GAME_COMPLETION_PERCENTAGE, SET_GAME_MODE, SET_LOC_NAME,
+    SET_MAP_PATCH_STATE, SET_MAP_PIN_STATE, SET_MUSIC_INTENSITY, SET_MUSIC_VOLUME_STATE_BY_TAG,
+    SET_PARTY_PICKER_GUI_STATUS, SET_PARTY_PICKER_STAGE, SET_PHYSICS_CONTROLLER, SET_PLOT_GIVER, SET_QUICKSLOT,
+    SET_QUICKSLOT_BAR, SET_SOUND_SET, SET_STORY_PLOT, SET_TOURNAMENT_SCOREBOARD_ENTRY, SET_TRAINING_MODE,
+    SET_ZOOM_LEVEL, SHOW_AREA_UNLOCKED_NOTIFICATION, SHOW_DEATH_SCREEN, SHOW_FLOATY_ICON, SHOW_PARTY_PICKER_GUI,
+    SHOW_POPUP, SHOW_SPEC_UNLOCKED_NOTIFICATION, SHOW_START_MENU, SHOW_TUTORIAL, SIGNAL_DAMAGE, START_CHAR_GEN,
+    STOP_SOUND, UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID,
 };
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
@@ -3004,4 +3004,74 @@ fn display_floaty_message_fields_are_not_swapped() {
             duration: 3.0,
         }
     );
+}
+
+/// Runs SendOnlineTelemetry(type, category, text) and answers the log, the stack left, and whether the interface is
+/// unchanged.
+fn send_telemetry(kind: i32, category: i32, text: &str) -> (Vec<String>, Vec<Value>, bool) {
+    let mut world = World::default();
+    let before = format!("{:?}", world.interface);
+    let (log, stack) = run(
+        &mut world,
+        vec![
+            s(text),
+            int(category),
+            int(kind),
+            Op::Action {
+                command: SEND_ONLINE_TELEMETRY,
+                args: 3,
+            },
+            Op::Retn,
+        ],
+    );
+    let unchanged = format!("{:?}", world.interface) == before;
+    (log, stack, unchanged)
+}
+
+/// SendOnlineTelemetry's handler (0x00652170) calls `ForScript_SendOnlineTelemetry` (0x0047D4D0), which returns at once
+/// when the online layer is off (the gates 0x0047D529..0x0047D586: no online service, no session): the interface and the
+/// log are unchanged.
+#[test]
+fn send_online_telemetry_without_an_online_service_changes_nothing() {
+    let (log, stack, unchanged) = send_telemetry(1, 2, "hello");
+    assert!(log.is_empty());
+    assert!(stack.is_empty());
+    assert!(unchanged);
+}
+
+/// `ForScript_SendOnlineTelemetry` (0x0047D4D0) changes no game state on any path: its only effects are the send on the
+/// service's session (0x0047D73F) and its own call for the rest of a long text (0x0047D76B). A text of 16 or more
+/// characters (split at 0x0047D5DA), one of 15, or an empty one changes nothing.
+#[test]
+fn send_online_telemetry_changes_no_state_for_any_text() {
+    for text in ["", "fifteen chars!!", "a text far longer than fifteen characters"] {
+        let (log, stack, unchanged) = send_telemetry(3, 7, text);
+        assert!(log.is_empty(), "{text:?}");
+        assert!(stack.is_empty(), "{text:?}");
+        assert!(unchanged, "{text:?}");
+    }
+}
+
+/// The script command SendOnlineTelemetry (630, handler 0x00652170) takes its three arguments (the type, the category and
+/// the text), pushes nothing, and the script runs on: a value below them stays on the stack.
+#[test]
+fn send_online_telemetry_takes_three_arguments_and_returns_nothing() {
+    assert_eq!(super::functions::arity(SEND_ONLINE_TELEMETRY), Some(3));
+    let mut world = World::default();
+    let (_, stack) = run(
+        &mut world,
+        vec![
+            int(42),
+            s("text"),
+            int(2),
+            int(1),
+            Op::Action {
+                command: SEND_ONLINE_TELEMETRY,
+                args: 3,
+            },
+            int(43),
+            Op::Retn,
+        ],
+    );
+    assert_eq!(stack, [Value::Int(42), Value::Int(43)]);
 }
