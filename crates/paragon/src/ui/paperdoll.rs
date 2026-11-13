@@ -500,6 +500,25 @@ mod tests {
         assert_eq!(f.offset, 0.0);
     }
 
+    /// `GUIPaperdoll::BindToMovie` 0x007BC600 asks `GuiMovie::BindRenderTargetImage` 0x0051A5D0 for a target of the
+    /// paperdoll's size (+0x2D4, +0x2D8, 0x007BC667): the texture given the movie's picture is that size, and the one target
+    /// serves both pages.
+    #[test]
+    fn bind_render_target_image_0x0051a5d0_makes_the_paperdolls_target_its_size() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = bevy::tasks::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            force_fallback_adapter: true,
+            ..Default::default()
+        }))
+        .expect("a software adapter");
+        let (device, _queue) =
+            bevy::tasks::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("a device");
+        let target = FigureTarget::default();
+        let texture = target.texture(&device);
+        assert_eq!((texture.width(), texture.height()), SIZE);
+        assert_eq!(target.texture(&device), texture);
+    }
+
     /// Shale and appearance type 0xE have subject heights of their own, and Shale's look point is lowered.
     #[test]
     fn shale_and_the_tall_type_take_their_own_subjects() {
