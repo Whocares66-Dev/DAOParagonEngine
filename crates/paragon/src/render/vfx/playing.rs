@@ -585,6 +585,8 @@ mod tests {
 
     /// An effect of `phases` in `phase` at 0.7 s and weight 0.5, placed held (+0x448 3) or not.
     fn playing(phases: [Option<PhaseClip>; 4], phase: usize, hold: bool) -> VisualEffect {
+        // The object it is on: an entity of its own world (the start reads neither it nor the root).
+        let owner = World::new().spawn_empty().id();
         VisualEffect {
             asset: Arc::new(asset(phases)),
             phase,
@@ -604,10 +606,10 @@ mod tests {
             nodes: Vec::new(),
             extra_nodes: Vec::new(),
             rest: Vec::new(),
-            root: Entity::PLACEHOLDER,
+            root: owner,
             emitters: Vec::new(),
             step: 0.0,
-            owner: Entity::PLACEHOLDER,
+            owner,
             scale: 1.0,
             opacity: 1.0,
             cut_away: false,
