@@ -312,14 +312,20 @@ pub fn provide_float_parameter(usage: i32) -> Option<FloatParameter> {
 
 /// A value the engine gives a shader itself, by the parameter's usage word: ApplicationTime, FocalPlane and FrameTime
 /// (their usages' ids by SetUsage 0x00509870, their values by [`provide_float_parameter`]), and the camera's near plane
-/// Paragon's depth buffer needs where the game's second target holds the distance (dof.rs).
+/// Paragon's depth buffer needs where the game's second target holds the distance (dof.rs). A usage word selects its
+/// usage in any case, as SetUsage compares it (ECString::EqualsNoCase, 0x00509ACB, 0x00509B03, 0x00509B1F); CameraNear
+/// is Paragon's own name, no usage's, and is matched as written.
 pub fn engine_value(name: &str) -> Option<Runtime> {
-    let usage = match name {
-        "ApplicationTime" => USAGE_APPLICATION_TIME,
-        "FocalPlane" => USAGE_FOCAL_PLANE,
-        "FrameTime" => USAGE_FRAME_TIME,
-        "CameraNear" => return Some(Runtime::CameraNear),
-        _ => return None,
+    let usage = if name.eq_ignore_ascii_case("ApplicationTime") {
+        USAGE_APPLICATION_TIME
+    } else if name.eq_ignore_ascii_case("FocalPlane") {
+        USAGE_FOCAL_PLANE
+    } else if name.eq_ignore_ascii_case("FrameTime") {
+        USAGE_FRAME_TIME
+    } else if name == "CameraNear" {
+        return Some(Runtime::CameraNear);
+    } else {
+        return None;
     };
     match provide_float_parameter(usage) {
         Some(FloatParameter::Runtime(runtime)) => Some(runtime),
@@ -488,6 +494,12 @@ mod tests {
         assert_eq!(engine_value("ApplicationTime"), Some(Runtime::ApplicationTime));
         assert_eq!(engine_value("FocalPlane"), Some(Runtime::FocalPlane));
         assert_eq!(engine_value("FrameTime"), Some(Runtime::FrameTime));
+        // EqualsNoCase (0x00509ACB, 0x00509B03, 0x00509B1F): the word's case does not matter.
+        assert_eq!(engine_value("applicationtime"), Some(Runtime::ApplicationTime));
+        assert_eq!(engine_value("FOCALPLANE"), Some(Runtime::FocalPlane));
+        assert_eq!(engine_value("frameTime"), Some(Runtime::FrameTime));
+        assert_eq!(engine_value("Frame Time"), None);
+        assert_eq!(engine_value(""), None);
         assert_eq!(engine_value("FlipbookCoord"), None);
         assert_eq!(engine_value("ExternalColor"), None);
         assert_eq!(engine_value("fFocalPlane"), None);
