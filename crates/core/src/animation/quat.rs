@@ -44,8 +44,8 @@ pub const NORMALIZE_MIN_LENGTH_SQUARED: f32 = 1e-6;
 pub fn normalized_or_x_axis(v: Vec3) -> Vec3 {
     let squared = dot(v, v);
     if squared > NORMALIZE_MIN_LENGTH_SQUARED {
-        let k = 1.0 / squared.sqrt();
-        [v[0] * k, v[1] * k, v[2] * k]
+        let k = squared.sqrt().recip();
+        v.map(|c| c * k)
     } else {
         [1.0, 0.0, 0.0]
     }
@@ -57,6 +57,12 @@ pub const FROM_TO_OPPOSITE_TOLERANCE: f64 = 1e-6;
 
 /// The dot `FromTo` measures the opposite case against: the double at 0x00AF0E48.
 pub const FROM_TO_OPPOSITE_DOT: f64 = -1.0;
+
+/// The 1 `FromTo` adds to the dot before doubling it: the double at 0x00ADE218 (0x004EE105).
+pub const FROM_TO_DOT_OFFSET: f64 = 1.0;
+
+/// The half `FromTo` takes of sqrt(2(dot + 1)) for w: the double at 0x00AE70F8 (0x004EE1D4).
+pub const FROM_TO_HALF: f64 = 0.5;
 
 impl Quat {
     pub const IDENTITY: Self = Self {
@@ -177,7 +183,9 @@ impl Quat {
         let wide = |a: Vec3| a.map(f64::from);
         let ([fx, fy, fz], [tx, ty, tz]) = (wide(f), wide(t));
         let d = f64::from(((ty * fy + tx * fx) + tz * fz) as f32);
-        let opposite = !(d + FROM_TO_OPPOSITE_TOLERANCE < FROM_TO_OPPOSITE_DOT)
+        // Not below -1 after adding the tolerance (a NaN is unordered, so not below), and at or below it after taking it off.
+        let opposite = (d + FROM_TO_OPPOSITE_TOLERANCE).partial_cmp(&FROM_TO_OPPOSITE_DOT)
+            != Some(std::cmp::Ordering::Less)
             && d - FROM_TO_OPPOSITE_TOLERANCE <= FROM_TO_OPPOSITE_DOT;
         if opposite {
             return if from == [0.0, 1.0, 0.0] {
@@ -186,15 +194,15 @@ impl Quat {
                 Self::from_xyzw(0.0, 1.0, 0.0, 0.0)
             };
         }
-        let twice = ((d + 1.0) + (d + 1.0)) as f32;
-        let inverse = (1.0 / f64::from(twice).sqrt()) as f32;
-        let cross = [
+        let twice = ((d + FROM_TO_DOT_OFFSET) + (d + FROM_TO_DOT_OFFSET)) as f32;
+        let inverse = f64::from(twice).sqrt().recip() as f32;
+        let (cx, cy, cz) = (
             (fy * tz - ty * fz) as f32,
             (fz * tx - fx * tz) as f32,
             (ty * fx - fy * tx) as f32,
-        ];
-        let w = (1.0 / f64::from(inverse)) as f32 * 0.5;
-        Self::from_xyzw(cross[0] * inverse, cross[1] * inverse, cross[2] * inverse, w)
+        );
+        let w = (f64::from(inverse).recip() * FROM_TO_HALF) as f32;
+        Self::from_xyzw(cx * inverse, cy * inverse, cz * inverse, w)
     }
 
     pub fn dot(self, o: Self) -> f32 {
