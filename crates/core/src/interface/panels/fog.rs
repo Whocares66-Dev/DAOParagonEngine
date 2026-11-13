@@ -12,9 +12,6 @@ pub const MASK: usize = 256;
 /// (1/2, 1/2) with z 0, white, and texture (u, v) = (x + 1/2, y + 1/2): the brush's first row (v = 0) along the quad's -y
 /// edge, its first column along -x.
 const QUAD_HALF: f64 = 0.5;
-/// Where a mask pixel is sampled, half a pixel in from its corner: Paragon's CPU raster standing in for the GPU's draw of the
-/// brush quad (`StampBrush`'s render call at 0x0072F0F7), which holds no such number in the exe.
-const PIXEL_CENTRE: f64 = 0.5;
 /// The double 2.0 at 0x00AE7108 `CellToClip` (0x007C9700) doubles a cell's fraction of the rectangle by.
 const CLIP_SCALE: f64 = 2.0;
 /// The minimap's radius, 36 m (the global 0xC38DF0), and the distance from an explored cell within which an object shows on the
@@ -219,8 +216,9 @@ impl Grid {
                     for x in (px - reach).max(0)..(px + reach + 1).min(MASK as i64) {
                         // The pixel's offset from the centre in clip space (y up), turned back by the stamp's turn, in the
                         // quad's own units, then its texture coordinate: u = x + 1/2, v = y + 1/2 ([`QUAD_HALF`]), so the
-                        // brush's first row is the quad's -y edge.
-                        let (dx, dy) = (x as f64 + PIXEL_CENTRE - cx, cy - (y as f64 + PIXEL_CENTRE));
+                        // brush's first row is the quad's -y edge. A pixel is sampled at its whole coordinates, as the
+                        // Direct3D 9 draw of 0x0072F0F7 rasterises (the viewport's 0 to 256 maps clip -1 to 1).
+                        let (dx, dy) = (x as f64 - cx, cy - y as f64);
                         let [ux, uy, _] = back.rotate([dx as f32, dy as f32, 0.0]);
                         let (bx, by) = (f64::from(ux) / side + QUAD_HALF, f64::from(uy) / side + QUAD_HALF);
                         if !(0.0..1.0).contains(&bx) || !(0.0..1.0).contains(&by) {
@@ -425,7 +423,7 @@ mod tests {
         let a = f64::from(crate::angle::degrees_to_radians(38.0));
         let at = |angle: f64| {
             let (x, y) = (128.0 + 0.4 * 128.0 * angle.cos(), 128.0 - 0.4 * 128.0 * angle.sin());
-            mask[(y.floor() as usize * MASK + x.floor() as usize) * 4 + 3]
+            mask[(y.round() as usize * MASK + x.round() as usize) * 4 + 3]
         };
         assert_eq!(at(a), 255);
         // Turned the other way, or the far side: clear.
@@ -443,7 +441,7 @@ mod tests {
         let mask = g.mask(&[255; 16], 4, 4);
         let lit: Vec<(f64, f64)> = (0..MASK * MASK)
             .filter(|i| mask[i * 4 + 3] == 255)
-            .map(|i| ((i % MASK) as f64 + 0.5, (i / MASK) as f64 + 0.5))
+            .map(|i| ((i % MASK) as f64, (i / MASK) as f64))
             .collect();
         let area = lit.len() as f64;
         assert!((area - 128.0 * 128.0).abs() < 128.0 * 128.0 * 0.03, "{area}");
@@ -588,7 +586,7 @@ mod tests {
         let mask = g.mask(brush, w, h);
         let (sin, cos) = f64::from(crate::angle::degrees_to_radians(stamp_angle(0.0, 0.0) as f32)).sin_cos();
         let (ox, oy) = (128.0 * (qx * cos - qy * sin), 128.0 * (qx * sin + qy * cos));
-        let (x, y) = ((128.0 + ox).floor() as usize, (128.0 - oy).floor() as usize);
+        let (x, y) = ((128.0 + ox).round() as usize, (128.0 - oy).round() as usize);
         mask[(y * MASK + x) * 4 + 3]
     }
 
