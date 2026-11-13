@@ -405,6 +405,78 @@ mod tests {
         assert!(matches!(draw(&state(&[])).alpha_mode(), AlphaMode::Opaque));
     }
 
+    /// ParseDeviceStateName (0x004F93B0) puts DS_ZENABLE at 0, DS_ZWRITEENABLE 3, DS_ALPHATESTENABLE 4, DS_SRCBLEND 5,
+    /// DS_DESTBLEND 6, DS_CULLMODE 7, DS_ZFUNC 8, DS_ALPHAREF 9, DS_ALPHAFUNC 10, DS_ALPHABLENDENABLE 11: a state DAOLib
+    /// fills at those indices is read as those states.
+    #[test]
+    fn parse_device_state_name_0x004f93b0_reads_the_first_states_at_the_engines_indices() {
+        let d = draw(&state(&[
+            (0, 0),
+            (3, 0),
+            (4, 1),
+            (5, 12),
+            (6, 13),
+            (7, 23),
+            (8, 30),
+            (9, 127),
+            (10, 30),
+            (11, 1),
+        ]));
+        assert!(!d.depth_test, "DS_ZENABLE is 0");
+        assert!(!d.depth_write, "DS_ZWRITEENABLE is 3");
+        assert_eq!(d.cull, None, "DS_CULLMODE is 7");
+        assert_eq!(d.depth_compare, CompareFunction::Less, "DS_ZFUNC is 8");
+        let blend = d.blend.expect("DS_ALPHABLENDENABLE is 11");
+        assert_eq!(blend.color.src_factor, BlendFactor::SrcAlpha, "DS_SRCBLEND is 5");
+        assert_eq!(
+            blend.color.dst_factor,
+            BlendFactor::OneMinusSrcAlpha,
+            "DS_DESTBLEND is 6"
+        );
+        assert_eq!(
+            d.alpha_test,
+            Some(AlphaTest {
+                function: 30,
+                reference: 127
+            }),
+            "DS_ALPHATESTENABLE 4, DS_ALPHAREF 9, DS_ALPHAFUNC 10"
+        );
+    }
+
+    /// ParseDeviceStateName (0x004F93B0) puts DS_COLORWRITEMASK at 32, DS_BLENDOP 33, DS_SLOPESCALEDEPTHBIAS 35,
+    /// DS_DEPTHBIAS 46, DS_SEPARATEALPHABLENDENABLE 47, DS_SRCBLENDALPHA 48, DS_DESTBLENDALPHA 49, DS_BLENDOPALPHA 50.
+    #[test]
+    fn parse_device_state_name_0x004f93b0_reads_the_later_states_at_the_engines_indices() {
+        let d = draw(&state(&[
+            (11, 1),
+            (32, 1),
+            (33, 47),
+            (35, 2.0f32.to_bits()),
+            (46, 0.5f32.to_bits()),
+            (47, 1),
+            (48, 9),
+            (49, 8),
+            (50, 50),
+        ]));
+        assert_eq!(d.color_write_mask, 1, "DS_COLORWRITEMASK is 32");
+        assert_eq!(f32::from_bits(d.slope_bias), 2.0, "DS_SLOPESCALEDEPTHBIAS is 35");
+        assert_eq!(f32::from_bits(d.depth_bias), 0.5, "DS_DEPTHBIAS is 46");
+        let blend = d.blend.unwrap();
+        assert_eq!(blend.color.operation, BlendOperation::Subtract, "DS_BLENDOP is 33");
+        assert_eq!(
+            (blend.alpha.src_factor, blend.alpha.dst_factor, blend.alpha.operation),
+            (BlendFactor::One, BlendFactor::Zero, BlendOperation::Max),
+            "DS_SEPARATEALPHABLENDENABLE 47, DS_SRCBLENDALPHA 48, DS_DESTBLENDALPHA 49, DS_BLENDOPALPHA 50"
+        );
+    }
+
+    /// ParseDeviceStateName (0x004F93B0) names 51 states, 0 to 0x32 (DS_BLENDOPALPHA the last).
+    #[test]
+    fn parse_device_state_name_0x004f93b0_names_51_device_states() {
+        assert_eq!(STATE_COUNT, 51);
+        assert_eq!(BLEND_OP_ALPHA, STATE_COUNT - 1);
+    }
+
     /// CULL_CW removes Bevy's back faces and CULL_CCW its front faces.
     #[test]
     fn the_cull_maps_to_the_face() {
