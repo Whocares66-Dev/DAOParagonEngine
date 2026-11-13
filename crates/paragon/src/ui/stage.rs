@@ -656,6 +656,29 @@ mod tests {
         assert!(stage.yaw < 0.0);
     }
 
+    /// `HandleMessage_SetCameraPresetMessage` 0x007B49B0 calls `UpdateCamera` with the message's preset (+4): the preset
+    /// is the stage's, and the camera is retargeted for it.
+    #[test]
+    fn a_set_camera_preset_message_retargets_the_camera_to_its_preset() {
+        let mut stage = Stage::default();
+        stage.recamera = false;
+        stage.message("Paperdoll.SetCameraPreset 1", 0.0);
+        assert_eq!(stage.preset, 1);
+        assert!(stage.recamera, "UpdateCamera is due");
+        stage.recamera = false;
+        stage.message("Paperdoll.SetCameraPreset 0", 0.0);
+        assert_eq!(stage.preset, 0);
+        assert!(stage.recamera, "a preset back to the body is retargeted as well");
+    }
+
+    /// 0x007B49BD: `MOV AL, 1`, the message is handled, whichever preset it names.
+    #[test]
+    fn a_set_camera_preset_message_is_handled() {
+        let mut stage = Stage::default();
+        assert!(stage.message("Paperdoll.SetCameraPreset 1", 0.0));
+        assert!(stage.message("Paperdoll.SetCameraPreset 0", 0.0));
+    }
+
     fn mark() -> Vec3 {
         Vec3::new(1.0, 2.0, 0.5)
     }
