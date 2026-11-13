@@ -391,7 +391,12 @@ fn handle_message_refresh_heroes_for_import_message(
     talks: &Talks,
 ) {
     let heroes = heroes(install, talks, Some(&world.0.module_name));
-    let mut t = tree.0.lock().unwrap();
+    heroes_for_import(&mut tree.0.lock().unwrap(), heroes);
+}
+
+/// The tree after 0x006D08A0's `RefreshHeroes(1)`: the hero list replaced by `heroes`, ImportEnabled set to 0 where it is
+/// empty; the hero chosen and the saves' list left as they were.
+fn heroes_for_import(t: &mut crate::ui::tree::Tree, heroes: Vec<HeroEntry>) {
     t.chargen_import = paragon_core::panels::saves::import_enabled_after_refresh(t.chargen_import, heroes.len());
     t.saves.heroes = heroes;
 }
@@ -957,5 +962,38 @@ mod tests {
         assert_eq!(list_name(&talks, 0, 3, "", "The Fade", "slot_3"), "The Fade");
         assert_eq!(list_name(&talks, 0, 3, "", "", "slot_3"), "slot_3");
         assert_eq!(list_name(&talks, 1, 2, "", "The Fade", "x"), "The Fade");
+    }
+
+    /// `HandleMessage_RefreshHeroesForImportMessage` 0x006D08A0 does no more than `RefreshHeroes(1)` (0x006D08A6) and the
+    /// one ImportEnabled call: the hero list is replaced, the hero chosen and the saves' list stay as they were.
+    #[test]
+    fn refresh_for_import_changes_nothing_but_the_hero_list_and_import() {
+        let mut tree = crate::ui::tree::Tree::default();
+        tree.chargen_import = true;
+        tree.saves.mode = 2;
+        tree.saves.hero = "Lyna".into();
+        tree.saves.files.push(SaveEntry::default());
+        tree.saves.heroes.push(HeroEntry {
+            name: "Lyna".into(),
+            ..Default::default()
+        });
+        let leliana = HeroEntry {
+            name: "Leliana".into(),
+            ..Default::default()
+        };
+        heroes_for_import(&mut tree, vec![leliana]);
+        assert_eq!(
+            tree.saves.heroes.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(),
+            ["Leliana"]
+        );
+        assert!(tree.chargen_import);
+        assert_eq!(tree.saves.hero, "Lyna");
+        assert_eq!(tree.saves.files.len(), 1);
+        assert_eq!(tree.saves.mode, 2);
+        heroes_for_import(&mut tree, Vec::new());
+        assert!(tree.saves.heroes.is_empty());
+        assert!(!tree.chargen_import);
+        assert_eq!(tree.saves.hero, "Lyna");
+        assert_eq!(tree.saves.files.len(), 1);
     }
 }

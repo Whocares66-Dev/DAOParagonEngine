@@ -317,4 +317,36 @@ mod tests {
         assert!(!import_leaves_out("single player;", ";SP;;X;", Some("m"), Some(&table)));
         assert!(import_leaves_out("single player;", ";SP;;Y;", Some("m"), Some(&table)));
     }
+
+    /// `HandleMessage_RefreshHeroesForImportMessage` 0x006D08A0 runs `RefreshHeroes(1)` (0x006D08A6): the list for the import
+    /// leaves out a hero whose newest save's modules hold the module played, which the plain list (`RefreshHeroes(0)`,
+    /// no module) keeps.
+    #[test]
+    fn refresh_for_import_lists_the_heroes_the_module_played_allows() {
+        assert!(import_leaves_out("single player;", "SP;", Some("single player"), None));
+        assert!(!import_leaves_out("single player;", "SP;", None, None));
+        assert!(!import_leaves_out(
+            "dao_prc_ep_1;",
+            "ep1_;",
+            Some("single player"),
+            None
+        ));
+    }
+
+    /// 0x006D08B9/0x006D08C6: a list left with no hero sets the creation screen's ImportEnabled to 0 (0x006D08F2).
+    #[test]
+    fn refresh_for_import_turns_import_off_for_an_empty_list() {
+        assert!(!import_enabled_after_refresh(true, 0));
+        assert!(!import_enabled_after_refresh(false, 0));
+    }
+
+    /// 0x006D08C6 jumps past the call when the list has a hero, and the only value ever passed is 0: a list with heroes
+    /// leaves ImportEnabled as it was, on or off.
+    #[test]
+    fn refresh_for_import_never_turns_import_on() {
+        assert!(import_enabled_after_refresh(true, 1));
+        assert!(import_enabled_after_refresh(true, 3));
+        assert!(!import_enabled_after_refresh(false, 1));
+        assert!(!import_enabled_after_refresh(false, 3));
+    }
 }
