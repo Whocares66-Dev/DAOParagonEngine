@@ -2094,6 +2094,12 @@ pub(crate) fn first_prereq_of(data: &dyn paragon_core::Data, args: &str) -> u32 
     paragon_core::prereq_root(data, id, FIRST_PREREQ_OF_STEPS)
 }
 
+/// `GuiFSCommand::SetCursor` 0x0051C420: the movie's cursor (+0xE4, 0x0051C474) becomes the command's whole argument as it
+/// is, empty included, in place of what it last asked for; no other movie's is touched and nothing is answered.
+pub(crate) fn gui_fs_command_set_cursor(tree: &mut Tree, movie: &str, args: &str) {
+    tree.cursors.insert(movie.to_owned(), args.to_owned());
+}
+
 /// The engine's side of a movie.
 struct Hook {
     install: Arc<daolib_sys::Index>,
@@ -2522,14 +2528,10 @@ impl Host for Hook {
                 }
                 None
             }
-            // `GuiFSCommand::SetCursor` (0x0051C420) writes the movie's cursor (+0xE4), which `ScaleformManager::Update`
-            // (0x00516760) gives the interface's default cursor each frame (cursor.rs `interface_default`).
+            // `ScaleformManager::Update` (0x00516760) gives the movie's cursor to the interface's default each frame
+            // (cursor.rs `interface_default`).
             "SetCursor" => {
-                self.tree
-                    .lock()
-                    .unwrap()
-                    .cursors
-                    .insert(self.movie.clone(), args.to_owned());
+                gui_fs_command_set_cursor(&mut self.tree.lock().unwrap(), &self.movie, args);
                 None
             }
             // The load screens' `FinishIntro` and `FinishOutro` (LoadScreen.as): `GuiFSCommand::StopMovie` 0x0051CBF0 posts a
@@ -6703,6 +6705,65 @@ mod tests {
     /// A fresh tree behind the lock the message routing takes.
     fn shared_tree() -> SharedTree {
         SharedTree(Arc::new(Mutex::new(Tree::default())))
+    }
+
+    /// `GuiFSCommand::SetCursor` 0x0051C420 stores the whole argument as the movie's cursor (+0xE4): its case, spaces and
+    /// ".cur" kept, nothing trimmed.
+    #[test]
+    fn gui_fs_command_set_cursor_0x0051c420_keeps_the_argument_as_given() {
+        let mut tree = Tree::default();
+        for name in ["Hand", " ibeam ", "hand2.CUR", "a b"] {
+            gui_fs_command_set_cursor(&mut tree, "quickbar", name);
+            assert_eq!(tree.cursors["quickbar"], name);
+        }
+    }
+
+    /// 0x0051C420 assigns (0x0051C474): each call replaces the last, and the empty argument leaves the cursor empty, not
+    /// "standard".
+    #[test]
+    fn gui_fs_command_set_cursor_0x0051c420_replaces_the_last_and_keeps_an_empty_one() {
+        let mut tree = Tree::default();
+        gui_fs_command_set_cursor(&mut tree, "quickbar", "Hand");
+        gui_fs_command_set_cursor(&mut tree, "quickbar", "ibeam");
+        assert_eq!(tree.cursors["quickbar"], "ibeam");
+        gui_fs_command_set_cursor(&mut tree, "quickbar", "");
+        assert_eq!(tree.cursors["quickbar"], "");
+        assert_eq!(tree.cursors.len(), 1);
+    }
+
+    /// 0x0051C420 writes the calling movie's cursor alone (ESI the movie, 0x0051C453).
+    #[test]
+    fn gui_fs_command_set_cursor_0x0051c420_writes_only_the_calling_movies_cursor() {
+        let mut tree = Tree::default();
+        gui_fs_command_set_cursor(&mut tree, "quickbar", "Hand");
+        gui_fs_command_set_cursor(&mut tree, "inventory", "ibeam");
+        assert_eq!(tree.cursors["quickbar"], "Hand");
+        assert_eq!(tree.cursors["inventory"], "ibeam");
+    }
+
+    /// 0x0051C420 writes nothing but the movie's cursor and answers nothing: no value, invoke or message follows.
+    #[test]
+    fn gui_fs_command_set_cursor_0x0051c420_touches_nothing_else() {
+        let mut tree = Tree::default();
+        let () = gui_fs_command_set_cursor(&mut tree, "quickbar", "Hand");
+        assert!(tree.written.is_empty());
+        assert!(tree.invokes.is_empty());
+        assert_eq!(tree.cursors.len(), 1);
+    }
+
+    /// The movie's cursor as 0x0051C420 left it is what `ScaleformManager::Update` (0x00516760) makes the interface's
+    /// default from: an empty one stays empty there, and so reaches `GUISystem::SetCursor` (0x00523960) as the empty name.
+    #[test]
+    fn gui_fs_command_set_cursor_0x0051c420_reaches_the_interfaces_cursor_as_it_is() {
+        use crate::input::cursor::{STANDARD, interface_default, set_cursor};
+        let mut tree = Tree::default();
+        gui_fs_command_set_cursor(&mut tree, "quickbar", "Hand");
+        let asked = Some(tree.cursors["quickbar"].clone());
+        assert_eq!(interface_default(true, None, asked, false, STANDARD.to_owned()), "Hand");
+        gui_fs_command_set_cursor(&mut tree, "quickbar", "");
+        let asked = Some(tree.cursors["quickbar"].clone());
+        let interface = interface_default(true, None, asked, false, STANDARD.to_owned());
+        assert_eq!(set_cursor("", &interface), "");
     }
 
     /// `GUIBookback::GUIBookback` (0x007178B0) registers the texts ShowBookContentsMessage, ShowBookFrontMessage,
