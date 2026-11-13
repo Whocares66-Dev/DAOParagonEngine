@@ -763,7 +763,7 @@ mod tests {
             id: LIST_TACTIC_ABILITIES_NO_CREATURE,
             ..member(&[1, 2, 3])
         };
-        assert_eq!(list_tactic_abilities(&[preset.clone()], ""), [1, 2, 3]);
+        assert_eq!(list_tactic_abilities(std::slice::from_ref(&preset), ""), [1, 2, 3]);
         assert_eq!(list_tactic_abilities(&[preset], "x"), [1, 2, 3]);
         assert!(list_tactic_abilities(&[member(&[1, 2, 3])], "").is_empty());
         assert_eq!(
@@ -820,7 +820,7 @@ mod tests {
             id: LIST_TACTIC_ABILITIES_NO_CREATURE,
             ..member(&[1, 2, 3])
         };
-        assert_eq!(list_tactic_abilities(&[preset.clone()], "-1"), [1, 2, 3]);
+        assert_eq!(list_tactic_abilities(std::slice::from_ref(&preset), "-1"), [1, 2, 3]);
         assert_eq!(
             list_tactic_abilities(&[preset], &format!("4294967296 1 {FILTERING_BASE}")),
             [1, 2, 3]
