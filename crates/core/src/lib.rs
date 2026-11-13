@@ -76,6 +76,9 @@ pub mod strafe;
 pub mod swing;
 pub mod sync;
 mod tables;
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) mod test_support;
 pub mod time_scale;
 pub mod traps;
 pub mod tree_lod;

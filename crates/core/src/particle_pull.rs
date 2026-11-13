@@ -12,3 +12,18 @@ pub fn target_pull_direction(delta: [f32; 3], velocity: [f32; 3]) -> [f32; 3] {
     // SpriteParticle::Update 0x0057BF30: the test is on the squared distance, 1e-12 (0x0057C19C).
     if squared < 1e-12 { unit(velocity) } else { unit(delta) }
 }
+
+#[cfg(test)]
+// Contract of the pull toward a target, through core's public API.
+mod particle_pull_tests {
+    use crate::particle_pull::target_pull_direction;
+
+    /// SpriteParticle::Update 0x0057BF30: past the squared distance 1e-12 the pull goes along the line to the target
+    /// (0x0057C19C); on the target it goes along the particle's velocity (0x0057C1A8).
+    #[test]
+    fn sprite_particle_update_0x0057bf30_pulls_along_the_velocity_on_the_target() {
+        assert_eq!(target_pull_direction([0.0, 2.0, 0.0], [1.0, 0.0, 0.0]), [0.0, 1.0, 0.0]);
+        assert_eq!(target_pull_direction([0.0; 3], [0.0, 3.0, 0.0]), [0.0, 1.0, 0.0]);
+        assert_eq!(target_pull_direction([0.0; 3], [0.0; 3]), [0.0; 3]);
+    }
+}
