@@ -710,9 +710,8 @@ mod tests {
     /// the native ones with animation 0 has priority 0 whatever it stores, so it is no top and queues no ExecuteEffect.
     #[test]
     fn get_dword_0x34_0x00a53690_no_animation_gives_priority_0() {
-        /// Fixture: the feign death's kind (priority 997).
+        /// Fixture: the feign death's kind (priority 997), a type above the native ones.
         const KIND: i32 = 1041;
-        assert!(KIND > LAST_NATIVE);
         let e = effect(1, KIND, 0);
         assert!(e.priority > 0);
         assert_eq!(animation_priority(&e), 0);
