@@ -30,6 +30,9 @@ pub const PROXY_ONLY: u32 = 0x4000;
 /// The object's flag 0x80000: new or swapped, which `TakeNewOrSwappedFlag` tests (0x00542A81) and takes off (0x00542A88,
 /// the mask 0xFFF7FFFF).
 pub const NEW_OR_SWAPPED: u32 = 0x8_0000;
+/// The object's flag 0x100: the bit `ISceneInstance::ObjectLacksFlag0x100` (0x00537F90) tests, bit 0 of the word's
+/// second byte (the `SHR EAX, 0x8` at 0x00537F9E, then `AND AL, 0x1` at 0x00537FA3). What sets it is not read.
+pub const FLAG_0X100: u32 = 0x100;
 /// A renderable node's own flag word's bit 0x200: hidden (the object's flags 1 and 2 decide it).
 pub const NODE_HIDDEN: u32 = 0x200;
 
@@ -84,6 +87,13 @@ impl ObjectFlags {
     /// new-or-swapped flag) says so: Paragon's figures read Bevy's `ViewVisibility` for it (paragon's creature/pose_gate.rs).
     pub const fn is_visible(&self) -> bool {
         self.get_flags() & VISIBLE == VISIBLE
+    }
+
+    /// `Graphics::ISceneInstance::ObjectLacksFlag0x100` (0x00537F90): whether the flag word (`GetFlags`, slot 0xA4 of the
+    /// object, the call at 0x00537F9C) lacks [`FLAG_0X100`]; no other bit counts. `PlaceModelObject` (0x0053A510) asks
+    /// it of the model it places. The blueprint it is also given is not read.
+    pub const fn object_lacks_flag_0x100(&self) -> bool {
+        self.get_flags() & FLAG_0X100 == 0
     }
 
     /// `SetFlagBits` (0x00549640): the bits on, and what to do (always asked, as the exe calls it whether or not the word
@@ -906,6 +916,55 @@ mod tests {
         assert_eq!(cleared.nodes_hidden, None);
         assert!(!cleared.sync_proxy);
         assert_eq!(f.get_flags(), SHOWN);
+    }
+
+    /// 0x00537F9E to 0x00537FA3: the word's bit 0x100 set, the object does not lack it.
+    #[test]
+    fn object_lacks_flag_0x100_0x00537f90_says_no_when_the_bit_is_set() {
+        assert!(!ObjectFlags(FLAG_0X100).object_lacks_flag_0x100());
+        assert!(!ObjectFlags(FLAG_0X100 | SHOWN).object_lacks_flag_0x100());
+    }
+
+    /// The bit clear, the object lacks it, an empty word included.
+    #[test]
+    fn object_lacks_flag_0x100_0x00537f90_says_yes_when_the_bit_is_clear() {
+        assert!(ObjectFlags(0).object_lacks_flag_0x100());
+        assert!(ObjectFlags(SHOWN).object_lacks_flag_0x100());
+    }
+
+    /// The `AND AL, 0x1` at 0x00537FA3 keeps bit 8 alone: no other bit, named or neighbouring, counts.
+    #[test]
+    fn object_lacks_flag_0x100_0x00537f90_ignores_every_other_bit() {
+        assert!(ObjectFlags(!FLAG_0X100).object_lacks_flag_0x100());
+        assert!(!ObjectFlags(0xFFFF_FFFF).object_lacks_flag_0x100());
+        for other in [0x80, 0x200, SHOWN, SUPPRESSED, VISIBLE, PROXY_ONLY, NEW_OR_SWAPPED] {
+            assert!(ObjectFlags(other).object_lacks_flag_0x100(), "{other:#x}");
+            assert!(!ObjectFlags(other | FLAG_0X100).object_lacks_flag_0x100(), "{other:#x}");
+        }
+    }
+
+    /// The word asked (`GetFlags`, slot 0xA4) is the one `SetFlagBits` (0x00549640) and `ClearFlagBits` (0x00549660)
+    /// change.
+    #[test]
+    fn object_lacks_flag_0x100_0x00537f90_follows_set_and_clear() {
+        let mut f = ObjectFlags(SHOWN);
+        assert!(f.object_lacks_flag_0x100());
+        f.set_flag_bits(FLAG_0X100);
+        assert!(!f.object_lacks_flag_0x100());
+        f.clear_flag_bits(FLAG_0X100);
+        assert!(f.object_lacks_flag_0x100());
+        assert_eq!(f.get_flags(), SHOWN);
+    }
+
+    /// The function only reads the word: it stays, and a second asking answers the same.
+    #[test]
+    fn object_lacks_flag_0x100_0x00537f90_changes_nothing() {
+        for word in [0, FLAG_0X100, 0x8000_4123] {
+            let f = ObjectFlags(word);
+            let first = f.object_lacks_flag_0x100();
+            assert_eq!(f.object_lacks_flag_0x100(), first);
+            assert_eq!(f.get_flags(), word);
+        }
     }
 
     /// A node is synced with Umbra only when the verdict changes its flag word (0x005489A0).
