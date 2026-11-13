@@ -687,8 +687,8 @@ fn crust_event_times(install: &daolib_sys::Index, file: &str) -> Vec<f32> {
 }
 
 /// The crust effects of the clones (`PartyPickerEntry::PlaceEffect` and `EndEffect`): Morrigan's and Wynne's rows (VFX 3042 and
-/// 3043) place their crust effect on the clone while it is picked or locked, held in its cast phase until the pose's event 8
-/// starts it; a clone let go has it removed by the next event 8. Its hooks are the clone's own (a crust row draws on an owner
+/// 3043) place their crust effect on the clone while it is picked or locked, held unstarted until the pose's event 8
+/// starts it at its cast; a clone let go has it removed by the next event 8. Its hooks are the clone's own (a crust row draws on an owner
 /// with hooks only, as `start_effects` has it).
 #[allow(clippy::too_many_arguments)]
 fn crust(
@@ -705,7 +705,7 @@ fn crust(
     mut figures: Query<(Entity, &mut PickerPose)>,
     mut effects: Query<&mut crate::render::vfx::playing::VisualEffect>,
 ) {
-    use crate::render::vfx::playing::{end, spawn_visual, start_held_effect};
+    use crate::render::vfx::playing::{advance_phase, end, spawn_visual, start_held_effect};
     let Ok(level_root) = roots.single() else { return };
     for (figure, mut pose) in &mut figures {
         let picked = matches!(pose.state, 1 | 7);
@@ -757,9 +757,15 @@ fn crust(
                 }
             }
         }
+        // `EndEffect(immediate)` (0x00765400, `SetOpeningPoses`' PUSH 1 at 0x00766BA8): after the start, `AdvancePhase` once
+        // more (0x0076545C), past the phase the start gave.
+        let immediate = opening && picked;
         if let Some(mut effect) = placed {
             if step.start {
                 start_held_effect(&mut effect);
+                if immediate {
+                    advance_phase(&mut effect);
+                }
             }
             let name = Name::new(format!("vfx {} on picker clone {}", pose.row.vfx, pose.id));
             pose.effect = Some(spawn_visual(&mut commands, name, effect));
@@ -771,6 +777,9 @@ fn crust(
                 && let Ok(mut effect) = effects.get_mut(e)
             {
                 start_held_effect(&mut effect);
+                if immediate {
+                    advance_phase(&mut effect);
+                }
             }
         }
     }

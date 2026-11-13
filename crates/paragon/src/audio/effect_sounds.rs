@@ -39,7 +39,8 @@ pub(crate) fn effect_sounds(
         for &v in voice.iter() {
             mixer.set_at(v, at);
         }
-        if *seen == effect.phase {
+        // An unstarted effect has entered no phase (`VisualEffect::hold`: SetPhase 0x007EAB50 sounds a phase as it sets it).
+        if effect.hold || *seen == effect.phase {
             continue;
         }
         *seen = effect.phase;

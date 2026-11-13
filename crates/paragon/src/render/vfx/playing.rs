@@ -69,9 +69,10 @@ pub struct VisualEffect {
     pub(crate) key: Option<(u32, i32)>,
     /// Held while its owner lasts (a model effect): past its last phase it keeps a duration.
     pub(crate) held: bool,
-    /// Placed held (`VfxManager::Place` with held mode 1, then `FinishPlacement` 0x0079DA72 makes its +0x448 3): it stays in its
-    /// cast phase until [`start_held`] (`StartHeldEffect` 0x0079D810). That the update holds the cast phase for it is inferred:
-    /// no reader of +0x448 was found but the start's own.
+    /// Placed held and not yet started (`VfxManager::Place` with held mode 1: `FinishPlacement` 0x0079DA72 does not advance it,
+    /// so its phase +0x444 stays 0, the one before the cast, which is the exe's 1): none of its clips plays, and none ends
+    /// to move it on (`DestroyEffectIfFinished` 0x0079E3A0 advances at a clip's event), until [`start_held_effect`]
+    /// (`StartHeldEffect` 0x0079D810). `phase` means nothing while it is set.
     pub(crate) hold: bool,
     pub(crate) stopping: bool,
     /// By item.
@@ -140,15 +141,33 @@ pub(crate) fn next_phase(effect: &VisualEffect, from: usize, stopping: bool) -> 
     (from..DONE).find(|&p| phases[p].is_some()).unwrap_or(DONE)
 }
 
-/// `StartHeldEffect` (0x0079D810) for an effect placed held: while it is in its cast phase, `AdvancePhase` (0x007EAC30) takes it on
-/// to the first later phase its tree has; in any other phase it is only let go of its hold (the engine's mode 2).
+/// `CCVisualEffect::AdvancePhase` (0x007EAC30) asked from outside the update: an unstarted effect ([`VisualEffect::hold`], the
+/// exe's phase 0) starts at the first phase its tree has, the cast among them (`SetPhase(1)` at 0x007EAC40, then 2, 3, 4); a
+/// started one goes on to the first later phase it has. The phase's clip plays from its start (`PlayPhaseAnimation`
+/// 0x007E9950), the one left stopped outright. Which phase a tree without one gets is [`next_phase`]'s.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub(crate) fn advance_phase(effect: &mut VisualEffect) {
+    let from = if std::mem::take(&mut effect.hold) {
+        CAST
+    } else {
+        effect.phase + 1
+    };
+    effect.phase = next_phase(effect, from, false);
+    effect.time = 0.0;
+    effect.weight = 0.0;
+}
+
+/// `VfxManager::StartHeldEffect` (0x0079D810): an effect placed and not yet started (its +0x448 3 and its phase 0, 0x0079D81E and
+/// 0x0079D827: [`VisualEffect::hold`]) is started, `AdvancePhase` (0x007EAC30) taking it to the first phase its tree has, its
+/// cast if it has one; a started one is left as it is.
+///
+/// Left: `Find` (0x0079D815), the caller holding the effect itself; and the mode 2 written to an effect whose placement
+/// has not finished (0x0079D83A), which has `FinishPlacement` (0x0079DA72) start it as it places it: an effect here is
+/// placed whole as it is made, so its maker starts it then (`picker_stage`'s crust).
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub(crate) fn start_held_effect(effect: &mut VisualEffect) {
-    let was_hold = std::mem::take(&mut effect.hold);
-    if was_hold && effect.phase == CAST {
-        effect.phase = next_phase(effect, CAST + 1, false);
-        effect.time = 0.0;
-        effect.weight = 0.0;
+    if effect.hold {
+        advance_phase(effect);
     }
 }
 
@@ -290,6 +309,10 @@ pub(crate) fn advance_effects(
             end(&mut commands, entity);
             continue;
         }
+        // Unstarted (the exe's phase 0): no clip is playing, so none blends and none ends.
+        if effect.hold {
+            continue;
+        }
         let asset = effect.asset.clone();
         // An instant effect made temporary runs out (AgeEffect 0x007A0B9E, its end 0x007A0A90).
         if let Some(left) = effect.stop_after.as_mut() {
@@ -329,7 +352,6 @@ pub(crate) fn advance_effects(
         }
         if let Some(clip) = &asset.phases[effect.phase]
             && effect.time >= clip.length
-            && !(effect.hold && effect.phase == CAST)
         {
             if effect.phase == DURATION && !effect.stopping {
                 // The duration loops; the events at its start fire again.
@@ -583,7 +605,8 @@ mod tests {
         assert_eq!(fitted_duration(&flash, TEMPORARY, 10.0), Some((TEMPORARY, 0.5)));
     }
 
-    /// An effect of `phases` in `phase` at 0.7 s and weight 0.5, placed held (+0x448 3) or not.
+    /// An effect of `phases` at 0.7 s and weight 0.5: started and in `phase`, or (`hold`) placed held and unstarted, the
+    /// exe's phase 0.
     fn playing(phases: [Option<PhaseClip>; 4], phase: usize, hold: bool) -> VisualEffect {
         // The object it is on: an entity of its own world (the start reads neither it nor the root).
         let owner = World::new().spawn_empty().id();
@@ -621,58 +644,64 @@ mod tests {
         }
     }
 
-    /// StartHeldEffect 0x0079D810: a held effect in its cast phase is advanced (0x0079D832) to the impact, its clip from its start.
+    /// StartHeldEffect 0x0079D810: an effect placed held and unstarted (mode 3, phase 0) is advanced once (0x0079D832), into
+    /// its cast (SetPhase(1), 0x007EAC40), the clip from its start.
     #[test]
-    fn a_held_cast_moves_on_to_its_impact() {
+    fn an_unstarted_effect_starts_at_its_cast() {
         let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST, true);
         start_held_effect(&mut e);
-        assert_eq!(e.phase, IMPACT);
-        assert_eq!(e.time, 0.0);
+        assert_eq!((e.phase, e.time, e.weight), (CAST, 0.0, 0.0));
+        assert!(!e.hold, "started");
     }
 
-    /// AdvancePhase 0x007EAC30 from the cast skips the phases the tree lacks: no impact, so the duration.
+    /// AdvancePhase 0x007EAC30 from phase 0 tries each phase in order: a tree lacking the cast starts at the first it has.
     #[test]
-    fn a_held_cast_skips_the_phases_its_tree_lacks() {
-        let mut e = playing([clip(1.0), None, clip(2.0), clip(0.5)], CAST, true);
+    fn an_unstarted_effect_starts_at_the_first_phase_its_tree_has() {
+        let mut e = playing([None, clip(1.0), clip(2.0), clip(0.5)], CAST, true);
+        start_held_effect(&mut e);
+        assert_eq!(e.phase, IMPACT);
+        let mut e = playing([None, None, clip(2.0), clip(0.5)], CAST, true);
         start_held_effect(&mut e);
         assert_eq!(e.phase, DURATION);
-        let mut e = playing([clip(1.0), None, None, clip(0.5)], CAST, true);
+        let mut e = playing([None, None, None, clip(0.5)], CAST, true);
         start_held_effect(&mut e);
         assert_eq!(e.phase, CESSATION);
     }
 
-    /// A held cast with no later phase is taken to done (0x007EAD0F writes phase 5).
+    /// The start advances exactly once (one CALL at 0x0079D832): a tree with a cast alone is left in the cast, not done.
     #[test]
-    fn a_held_cast_with_nothing_after_is_done() {
+    fn a_start_into_a_lone_cast_stays_in_it() {
         let mut e = playing([clip(1.0), None, None, None], CAST, true);
         start_held_effect(&mut e);
-        assert_eq!(e.phase, DONE);
+        assert_eq!(e.phase, CAST);
     }
 
-    /// A held effect past its cast is left as it is (0x0079D82E).
+    /// A started effect (phase not 0, JNZ at 0x0079D82E) is left as it is, so a second start does nothing more.
     #[test]
-    fn a_held_effect_past_its_cast_is_left_alone() {
-        let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], DURATION, true);
+    fn a_started_effect_is_left_alone() {
+        let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], DURATION, false);
         start_held_effect(&mut e);
         assert_eq!((e.phase, e.time, e.weight), (DURATION, 0.7, 0.5));
-    }
-
-    /// A second start finds the effect past phase 0 and does nothing more (0x0079D827).
-    #[test]
-    fn a_second_start_moves_it_no_further() {
         let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST, true);
         start_held_effect(&mut e);
         e.time = 0.3;
+        e.weight = 0.9;
         start_held_effect(&mut e);
-        assert_eq!((e.phase, e.time), (IMPACT, 0.3));
+        assert_eq!((e.phase, e.time, e.weight), (CAST, 0.3, 0.9));
     }
 
-    /// An effect not placed held only gets mode 2 (0x0079D83A): its phase does not move.
+    /// EndEffect(immediate) 0x00765400: after the start, AdvancePhase once more (0x0076545C) takes the effect past its cast
+    /// to the next phase its tree has.
     #[test]
-    fn an_effect_not_held_keeps_its_phase() {
-        let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST, false);
+    fn an_advance_after_the_start_leaves_the_cast() {
+        let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST, true);
         start_held_effect(&mut e);
-        assert_eq!((e.phase, e.time, e.weight), (CAST, 0.7, 0.5));
+        advance_phase(&mut e);
+        assert_eq!((e.phase, e.time), (IMPACT, 0.0));
+        let mut e = playing([clip(1.0), None, clip(2.0), clip(0.5)], CAST, true);
+        start_held_effect(&mut e);
+        advance_phase(&mut e);
+        assert_eq!(e.phase, DURATION);
     }
 
     /// A clip 2 s long keying each of `channels` (item, tag) with one key.

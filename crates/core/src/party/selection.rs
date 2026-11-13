@@ -335,9 +335,9 @@ pub fn event_passed(before: f32, after: f32, len: f32, repeat: bool, at: f32) ->
 /// What the entry's effect asks this frame.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct CrustStep {
-    /// `PlaceEffect` (0x00765F90): make the entry's effect on the clone, held in its cast phase, if it has none.
+    /// `PlaceEffect` (0x00765F90): make the entry's effect on the clone, held unstarted, if it has none.
     pub place: bool,
-    /// `EndEffect` (0x00765400) of a picked or locked entry: `StartHeldEffect`, taking it out of its cast.
+    /// `EndEffect` (0x00765400) of a picked or locked entry: `StartHeldEffect` (0x0079D810), starting it at its first phase.
     pub start: bool,
     /// `EndEffect` of any other state: the effect removed.
     pub remove: bool,
