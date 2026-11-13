@@ -646,11 +646,87 @@ mod tests {
         assert_eq!(insert_string("ad", "bc", 2), "adbc");
         assert_eq!(insert_string("ad", "bc", 3), "ad");
         assert_eq!(insert_string("ad", "bc", -1), "ad");
-        assert_eq!(find_sub_string("abcabc", "bc", 2), 4);
-        assert_eq!(find_sub_string("abc", "bc", -1), -1);
-        assert_eq!(find_sub_string("abc", "x", 0), -1);
         // A character outside the Basic Multilingual Plane is two units.
         assert_eq!(string_left("\u{1F600}a", 2), "\u{1F600}");
+    }
+
+    /// FindSubString run as a script runs it: the unit index `wstring::find` (0x004C0FB0, its search 0x004C03F0) answers.
+    fn find(s_: &str, sub: &str, start: i32) -> i32 {
+        match run(vec![
+            Op::Const(Value::Int(start)),
+            s(sub),
+            s(s_),
+            Op::Action {
+                command: FIND_SUB_STRING,
+                args: 3,
+            },
+            Op::Retn,
+        ])[..]
+        {
+            [Value::Int(i)] => i,
+            ref other => panic!("{other:?}"),
+        }
+    }
+
+    /// A start past the length finds nothing, whatever is sought; negative is unsigned, so past the end too
+    /// (0x004C0FC3).
+    #[test]
+    fn find_past_the_end_is_minus_one() {
+        assert_eq!(find("abc", "a", 4), -1);
+        assert_eq!(find("abc", "", 4), -1);
+        assert_eq!(find("abc", "a", -1), -1);
+        assert_eq!(find("abc", "", -1), -1);
+    }
+
+    /// An empty string sought is found at the start, the length itself included (0x004C03FE).
+    #[test]
+    fn find_of_the_empty_string_is_the_start() {
+        assert_eq!(find("abc", "", 0), 0);
+        assert_eq!(find("abc", "", 2), 2);
+        assert_eq!(find("abc", "", 3), 3);
+        assert_eq!(find("", "", 0), 0);
+    }
+
+    /// The first occurrence beginning at or after the start, counted from the string's beginning in UTF-16 units.
+    #[test]
+    fn find_gives_the_first_occurrence_at_or_after_the_start() {
+        assert_eq!(find("abcabc", "bc", 0), 1);
+        assert_eq!(find("abcabc", "bc", 1), 1);
+        assert_eq!(find("abcabc", "bc", 2), 4);
+        assert_eq!(find("aaa", "aa", 0), 0);
+        assert_eq!(find("aaa", "aa", 1), 1);
+        // A character outside the Basic Multilingual Plane is two units.
+        assert_eq!(find("\u{1F600}ab", "b", 0), 3);
+    }
+
+    /// Units are compared exactly: no folding of case.
+    #[test]
+    fn find_is_case_sensitive() {
+        assert_eq!(find("Left", "left", 0), -1);
+        assert_eq!(find("LEFT", "Left", 0), -1);
+        assert_eq!(find("xLeft", "Left", 0), 1);
+    }
+
+    /// Nothing at or after the start gives -1: an occurrence only before it, a sought string longer than what is
+    /// left (0x004C0411), a start at the length (0x004C0406), no occurrence at all.
+    #[test]
+    fn find_without_an_occurrence_is_minus_one() {
+        assert_eq!(find("abcx", "bc", 2), -1);
+        assert_eq!(find("abc", "abcd", 0), -1);
+        assert_eq!(find("abc", "bc", 2), -1);
+        assert_eq!(find("abc", "c", 3), -1);
+        assert_eq!(find("abc", "x", 0), -1);
+        assert_eq!(find("", "a", 0), -1);
+    }
+
+    /// An occurrence at the beginning is 0, so `find(..) == 0` (RaiseAbilityImpact 0x006AF430 with "Left") is
+    /// "begins with": "|Left" finds it at 1, not 0.
+    #[test]
+    fn find_is_zero_only_for_a_string_beginning_with_the_one_sought() {
+        assert_eq!(find("Left", "Left", 0), 0);
+        assert_eq!(find("LeftHand|PlayHit", "Left", 0), 0);
+        assert_eq!(find("|Left", "Left", 0), 1);
+        assert_eq!(find("|PlayHit", "Left", 0), -1);
     }
 
     #[test]
