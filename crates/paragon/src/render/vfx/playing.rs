@@ -202,11 +202,18 @@ pub(crate) fn fitted_duration(asset: &EffectAsset, duration_type: i32, duration:
     ))
 }
 
-/// The stop (`VfxManager::StopEffect` 0x0079E3E0; its destroying cases, a done, unstarted or `immediate` effect, are
-/// [`end`]'s callers): nothing for an impact-only tree, which plays out, or one in its cessation; else the cast's and
-/// the impact's clips stop outright, the duration's fades, and the cessation fades in, or the effect goes where it
-/// has none. Whether it went.
+/// The stop (`VfxManager::StopEffect` 0x0079E3E0; its `immediate` case is [`end`]'s callers): an effect done (its phase 5,
+/// 0x0079E3F2) or unstarted ([`VisualEffect::hold`], its phase 0, 0x0079E3FE) goes at once (`DestroyEffect` 0x0079DF10),
+/// whatever its tree; else nothing for an impact-only tree (`GetStopMode` 1, 0x0079E409), which plays out, or one in its
+/// cessation (0x0079E40E); else the cast's and the impact's clips stop outright, the duration's fades, and the cessation
+/// fades in (`SetPhase(4)` 0x0079E43F), or the effect goes where its tree has none. Whether it went.
 pub(crate) fn stop(commands: &mut Commands, entity: Entity, effect: &mut VisualEffect) -> bool {
+    if effect.hold || effect.phase >= DONE {
+        effect.hold = false;
+        effect.phase = DONE;
+        end(commands, entity);
+        return true;
+    }
     if impact_only(&effect.asset) || effect.phase == CESSATION {
         return false;
     }
@@ -749,6 +756,106 @@ mod tests {
             .expect("the effect plays on")
             .bound
             .clone()
+    }
+
+    /// StopEffect 0x0079E3E0 (not immediate) on the effect `entity`: whether it went; its commands applied.
+    fn stopped(world: &mut World, entity: Entity) -> bool {
+        use bevy::ecs::system::RunSystemOnce;
+        world
+            .run_system_once(move |mut commands: Commands, mut q: Query<&mut VisualEffect>| {
+                let mut effect = q.get_mut(entity).expect("the effect is there");
+                stop(&mut commands, entity, &mut effect)
+            })
+            .expect("the system runs")
+    }
+
+    fn effect_of(world: &World, entity: Entity) -> &VisualEffect {
+        world.get::<VisualEffect>(entity).expect("the effect plays on")
+    }
+
+    /// 0x0079E3FE: an unstarted effect (phase 0) is destroyed (0x0079E44B), even with an impact-only tree or a cessation.
+    #[test]
+    fn an_unstarted_effect_is_destroyed() {
+        for phases in [
+            [None, clip(1.0), None, None],
+            [clip(1.0), clip(1.0), clip(2.0), clip(0.5)],
+        ] {
+            let (mut world, entity) = world_playing(phases, CAST, 0.5);
+            world.get_mut::<VisualEffect>(entity).unwrap().hold = true;
+            assert!(stopped(&mut world, entity));
+            assert!(world.get_entity(entity).is_err(), "destroyed");
+        }
+    }
+
+    /// 0x0079E3F2: a done effect (phase 5) is destroyed, even with an impact-only tree.
+    #[test]
+    fn a_done_effect_is_destroyed() {
+        let (mut world, entity) = world_playing([None, clip(1.0), None, None], DONE, 0.5);
+        assert!(stopped(&mut world, entity));
+        assert!(world.get_entity(entity).is_err(), "destroyed");
+    }
+
+    /// 0x0079E409: GetStopMode 1 (an impact, no duration of any length) leaves the effect to play out, untouched.
+    #[test]
+    fn an_impact_only_effect_plays_out() {
+        for phases in [
+            [None, clip(1.0), None, clip(0.5)],
+            [None, clip(1.0), clip(0.0), clip(0.5)],
+        ] {
+            let (mut world, entity) = world_playing(phases, IMPACT, 0.5);
+            assert!(!stopped(&mut world, entity));
+            let e = effect_of(&world, entity);
+            assert_eq!((e.phase, e.time, e.weight, e.stopping), (IMPACT, 0.7, 0.5, false));
+            assert!(e.leaving.is_none());
+        }
+    }
+
+    /// 0x0079E40E: an effect in its cessation (phase 4) is left as it is.
+    #[test]
+    fn an_effect_in_its_cessation_is_left_alone() {
+        let (mut world, entity) = world_playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CESSATION, 0.5);
+        assert!(!stopped(&mut world, entity));
+        let e = effect_of(&world, entity);
+        assert_eq!((e.phase, e.time, e.weight), (CESSATION, 0.7, 0.5));
+    }
+
+    /// SetPhase(4) 0x0079E43F succeeding: from the cast, impact or duration the effect enters its cessation, its clip from
+    /// its start (PlayPhaseAnimation 0x007E9950), and stays.
+    #[test]
+    fn a_stopped_effect_enters_its_cessation() {
+        for phase in [CAST, IMPACT, DURATION] {
+            let (mut world, entity) = world_playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], phase, 0.5);
+            assert!(!stopped(&mut world, entity));
+            let e = effect_of(&world, entity);
+            assert_eq!((e.phase, e.time, e.weight), (CESSATION, 0.0, 0.0));
+            assert!(e.stopping);
+        }
+    }
+
+    /// FadeOutPhaseAnimation(501) 0x0079E436: the duration's clip fades from where it was; StopPhaseAnimation(500, 502)
+    /// 0x0079E41E, 0x0079E42A: the cast's and the impact's stop outright, nothing left fading.
+    #[test]
+    fn the_duration_fades_and_the_cast_and_impact_stop() {
+        let phases = || [clip(1.0), clip(1.0), clip(2.0), clip(0.5)];
+        let (mut world, entity) = world_playing(phases(), DURATION, 0.5);
+        stopped(&mut world, entity);
+        let leaving = effect_of(&world, entity).leaving.as_ref().expect("the duration fades");
+        assert_eq!((leaving.time, leaving.weight), (0.7, 0.5));
+        for phase in [CAST, IMPACT] {
+            let (mut world, entity) = world_playing(phases(), phase, 0.5);
+            stopped(&mut world, entity);
+            assert!(effect_of(&world, entity).leaving.is_none());
+        }
+    }
+
+    /// SetPhase(4) failing (0x0079E446: no cessation clip): the effect is destroyed (0x0079E44B).
+    #[test]
+    fn a_stopped_effect_without_a_cessation_is_destroyed() {
+        for phase in [CAST, IMPACT, DURATION] {
+            let (mut world, entity) = world_playing([clip(1.0), clip(1.0), clip(2.0), None], phase, 0.5);
+            assert!(stopped(&mut world, entity));
+            assert!(world.get_entity(entity).is_err(), "destroyed");
+        }
     }
 
     /// AcquireTrackRow 0x0054D380: an object with no exports (0x0054D398, 0x0054D3B5) has nothing bound; its clips
