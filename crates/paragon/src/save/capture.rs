@@ -2954,4 +2954,92 @@ mod tests {
         assert_eq!(area.sounds.len(), 1);
         assert!(area.sounds[0].active);
     }
+
+    /// The sounds region (TRAV) of `audio_area` with `sounds`, saved as the area's writer lays the audio host over it.
+    fn saved_sounds_region(sounds: Vec<daolib_sys::AreaSound>) -> SavedTrigger {
+        let mut area = audio_area();
+        area.triggers[0].sounds = sounds;
+        let mut host = bevy::ecs::world::World::new();
+        host.insert_resource(crate::world::level::AreaToShow(Some(area)));
+        let now = AudioNow::of(&host).expect("an area is shown");
+        let mut saved = SavedArea {
+            tag: "tst100ar_audio".into(),
+            ..Default::default()
+        };
+        now.apply(&mut saved);
+        saved
+            .triggers
+            .into_iter()
+            .find(|t| t.kind == "TRAV")
+            .expect("the sounds region is saved")
+    }
+
+    /// `CCTriggerAudioVolume::WriteSoundListToSave` (0x00799B90) resizes the 16111 list to the region's sound count (+0x53C,
+    /// 0x00799BB0) and fills entry i with the region's i-th sound object (+0x538, 0x00799BEE; the entry by the same index,
+    /// 0x00799BD0): one entry for each sound, in the region's order.
+    #[test]
+    fn a_sounds_regions_list_holds_each_of_its_sounds_in_its_order() {
+        let sound = |tag: &str| daolib_sys::AreaSound {
+            tag: tag.into(),
+            active: true,
+            ..Default::default()
+        };
+        let region = saved_sounds_region(vec![sound("first"), sound("second"), sound("third")]);
+        let tags: Vec<&str> = region.sounds.iter().map(|s| s.tag.as_str()).collect();
+        assert_eq!(tags, ["first", "second", "third"]);
+    }
+
+    /// Each entry is the sound object as its own writer writes it (slot +0x54 on the object `GetSoundObjectById` returns,
+    /// 0x00799C15, `CCSoundObject`'s 0x007C2970): every field it holds, its Active flag as it was left among them.
+    #[test]
+    fn each_entry_is_its_sound_object_written_whole() {
+        let s = daolib_sys::AreaSound {
+            id: 7,
+            event: "amb/cave/drip".into(),
+            tag: "drip".into(),
+            at: [1.0, 2.0, 3.0],
+            turn: [0.0, 0.0, 0.5, 0.5],
+            active: false,
+            volume: -6.0,
+            pitch: 0.25,
+            fade_in_ms: 100,
+            fade_out_ms: 200,
+            max_distance_mult: 1.5,
+            cone_inside: 30.0,
+            cone_outside: 90.0,
+            cone_volume: -3.0,
+            present: 0xF,
+            priority: 4,
+            occludable: true,
+        };
+        let region = saved_sounds_region(vec![s]);
+        assert_eq!(
+            region.sounds,
+            [daolib_sys::save::SavedSound {
+                id: 7,
+                tag: "drip".into(),
+                event: "amb/cave/drip".into(),
+                position: [1.0, 2.0, 3.0],
+                orientation: [0.0, 0.0, 0.5, 0.5],
+                active: false,
+                volume: -6.0,
+                pitch: 0.25,
+                fade_in_ms: 100,
+                fade_out_ms: 200,
+                max_distance_mult: 1.5,
+                cone_inside: 30.0,
+                cone_outside: 90.0,
+                cone_volume: -3.0,
+                priority: 4,
+                occludable: true,
+            }]
+        );
+    }
+
+    /// A region with no sound objects resizes the list to 0 and writes nothing into it (0x00799BC9 skips the loop).
+    #[test]
+    fn a_sounds_region_without_sounds_saves_an_empty_list() {
+        let region = saved_sounds_region(Vec::new());
+        assert!(region.sounds.is_empty());
+    }
 }
