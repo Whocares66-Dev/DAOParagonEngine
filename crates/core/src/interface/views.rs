@@ -1849,6 +1849,68 @@ mod tests {
         assert!(!b.show_contents, "false again stays false");
     }
 
+    /// `HandleMessage_ShowBookFrontMessage` (0x007170C0) with no world map (GetWorldMap null, 0x007170CD) shows scene 0x3C.
+    #[test]
+    fn show_book_front_message_0x007170c0_shows_the_front_with_no_world_map() {
+        let mut b = BookBack::default();
+        b.show_book_front(None);
+        assert!(b.front_up);
+        b.show_book_front(None);
+        assert!(b.front_up, "shown again stays shown");
+    }
+
+    /// A world map whose travel state is not 2 (0x007170D9 not taken) lets the front show: 0, 1 and any other.
+    #[test]
+    fn show_book_front_message_0x007170c0_shows_the_front_unless_travel_state_two() {
+        for state in [0, 1, 3, 255] {
+            let mut b = BookBack::default();
+            b.show_book_front(Some(state));
+            assert!(b.front_up, "travel state {state}");
+        }
+    }
+
+    /// Travel state 2 (`TRAVEL_STATE_EVENT`, the jump to 0x007170EF) skips the scene call: the front stays as it was, up or
+    /// down.
+    #[test]
+    fn show_book_front_message_0x007170c0_leaves_the_front_during_travel_state_two() {
+        for front_up in [false, true] {
+            let mut b = BookBack {
+                front_up,
+                ..Default::default()
+            };
+            b.show_book_front(Some(crate::TRAVEL_STATE_EVENT));
+            assert_eq!(b.front_up, front_up);
+        }
+    }
+
+    /// Only scene 0x3C is shown (0x007170EB): the back, ShowContents and ShowBlack stay as they were.
+    #[test]
+    fn show_book_front_message_0x007170c0_touches_the_front_alone() {
+        for (contents, black, back) in [
+            (false, false, false),
+            (true, true, true),
+            (true, false, true),
+            (false, true, false),
+        ] {
+            let mut b = BookBack {
+                show_contents: contents,
+                show_black: black,
+                front_up: false,
+                back_up: back,
+            };
+            b.show_book_front(Some(0));
+            assert_eq!(
+                b,
+                BookBack {
+                    show_contents: contents,
+                    show_black: black,
+                    front_up: true,
+                    back_up: back,
+                }
+            );
+        }
+    }
+
     /// A drag ends by telling the movie it began over (0x0060F5E0), whether or not the pointer is over it still, and a drag
     /// that began with no movie up and ends with none tells no one.
     #[test]
