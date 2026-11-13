@@ -439,4 +439,43 @@ mod tests {
         t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.5);
         assert!(!t.fading && !t.drawn_now());
     }
+
+    /// 0x005B0DB0: each component is a times (1 - t) plus b times t, each term rounded to a float.
+    #[test]
+    fn vector3_lerp_weighs_each_end_by_its_share() {
+        let (a, b, t) = (Vec3::new(3.0, -1.5, 0.2), Vec3::new(7.0, 2.25, -0.6), 0.3f32);
+        let s = 1.0f32 - t;
+        let want = Vec3::new(a.x * s + b.x * t, a.y * s + b.y * t, a.z * s + b.z * t);
+        assert_eq!(a.lerp(b, t), want);
+        // Not a + (b - a) * t: with a large a, at t = 1 that loses b, where the exe's form keeps it.
+        let (a, b) = (Vec3::splat(1e8), Vec3::ONE);
+        assert_eq!(a + (b - a) * 1.0, Vec3::ZERO);
+        assert_eq!(a.lerp(b, 1.0), Vec3::ONE);
+    }
+
+    /// 0x005B0DB0: t 0 gives a and t 1 gives b, exactly.
+    #[test]
+    fn vector3_lerp_is_exact_at_its_ends() {
+        let (a, b) = (Vec3::new(0.1, 1e8, -3.7), Vec3::new(1e-3, 1.0, 9.9));
+        assert_eq!(a.lerp(b, 0.0), a);
+        assert_eq!(a.lerp(b, 1.0), b);
+        assert_eq!(b.lerp(a, 1.0), a);
+    }
+
+    /// 0x005B0DB0: t is not clamped, so past either end the line goes on.
+    #[test]
+    fn vector3_lerp_extrapolates_past_its_ends() {
+        let (a, b) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(2.0, 4.0, 7.0));
+        assert_eq!(a.lerp(b, 2.0), Vec3::new(3.0, 6.0, 11.0));
+        assert_eq!(a.lerp(b, -1.0), Vec3::new(0.0, 0.0, -1.0));
+    }
+
+    /// 0x005B0DB0: each output component comes from that component of a and b alone.
+    #[test]
+    fn vector3_lerp_keeps_its_components_apart() {
+        let base = Vec3::new(1.0, 2.0, 3.0).lerp(Vec3::new(5.0, 6.0, 7.0), 0.25);
+        let moved = Vec3::new(1.0, 100.0, 3.0).lerp(Vec3::new(5.0, -50.0, 7.0), 0.25);
+        assert_eq!((moved.x, moved.z), (base.x, base.z));
+        assert_eq!(base, Vec3::new(2.0, 3.0, 4.0));
+    }
 }
