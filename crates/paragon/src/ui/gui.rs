@@ -4963,6 +4963,8 @@ fn book_scene(tree: Res<SharedTree>, mut was_up: Local<bool>, mut was_map: Local
 /// `ShowBookContentsMessage` (its name, `GetName` 0x00716C90) is registered to GUIBookback's `HandleMessage` (0x00716A40).
 /// `GUI::GUIBookback::RegisterHandler_ShowBookFrontMessage` (0x00717320) is the same for `ShowBookFrontMessage`: it is
 /// registered to GUIBookback's `HandleMessage` (0x007170C0, [`paragon_core::views::BookBack::show_book_front`]).
+/// `GUI::GUIBookback::RegisterHandler_HideBookFrontMessage` (0x007173A0) is the same for `HideBookFrontMessage`: it is
+/// registered to GUIBookback's `HandleMessage` (0x00717100, [`paragon_core::views::BookBack::hide_book_front`]).
 fn book_message(message: &str, tree: &SharedTree, world: &ScriptWorld) -> bool {
     let name = message.trim();
     let name = name.strip_prefix("GUIBookback.").unwrap_or(name);
@@ -6243,6 +6245,66 @@ mod tests {
                 show_contents,
                 show_black,
                 front_up: true,
+                back_up,
+            };
+            assert_eq!(tree.0.lock().unwrap().bookback, expected);
+        }
+    }
+
+    /// `RegisterHandler_HideBookFrontMessage` (0x007173A0) binds the class `HideBookFrontMessage` to GUIBookback's
+    /// `HandleMessage` (0x00717100, stored at 0x007173BF), which hides scene 0x3C. Unlike the show handler (0x007170C0),
+    /// it does not check the world map's travel state.
+    #[test]
+    fn register_handler_hide_book_front_message_0x007173a0_routes_the_message_to_hide_the_front() {
+        use paragon_core::TRAVEL_STATE_EVENT;
+        for state in [0, 1, TRAVEL_STATE_EVENT] {
+            let mut world = ScriptWorld::default();
+            world.0.interface.world_map.travel.state = state;
+            for message in ["HideBookFrontMessage", "GUIBookback.HideBookFrontMessage"] {
+                let tree = shared_tree();
+                tree.0.lock().unwrap().bookback.front_up = true;
+                book_message(message, &tree, &world);
+                assert!(
+                    !tree.0.lock().unwrap().bookback.front_up,
+                    "{message}, travel state {state}: 0x00717100 hides scene 0x3C"
+                );
+            }
+        }
+    }
+
+    /// 0x007173A0 registers the message to GUIBookback's class (0x00C082EC): the book backing takes it, and the handler
+    /// returns 1 (0x00717114), whether or not the front scene was up.
+    #[test]
+    fn register_handler_hide_book_front_message_0x007173a0_is_taken_by_the_book() {
+        let world = ScriptWorld::default();
+        for front_up in [false, true] {
+            let tree = shared_tree();
+            tree.0.lock().unwrap().bookback.front_up = front_up;
+            assert!(
+                book_message("HideBookFrontMessage", &tree, &world),
+                "front_up {front_up}: the book backing takes the message"
+            );
+            assert!(!tree.0.lock().unwrap().bookback.front_up);
+        }
+    }
+
+    /// The handler 0x00717100 hides only scene 0x3C: the contents, ShowBlack and the back scene (0x3B) stay as they were.
+    #[test]
+    fn register_handler_hide_book_front_message_0x007173a0_touches_nothing_else() {
+        let world = ScriptWorld::default();
+        for (show_contents, show_black, back_up) in [(false, false, false), (true, true, true), (true, false, true)] {
+            let tree = shared_tree();
+            tree.0.lock().unwrap().bookback = BookBack {
+                show_contents,
+                show_black,
+                front_up: true,
+                back_up,
+            };
+            book_message("HideBookFrontMessage", &tree, &world);
+            let expected = BookBack {
+                show_contents,
+                show_black,
+                front_up: false,
                 back_up,
             };
             assert_eq!(tree.0.lock().unwrap().bookback, expected);
