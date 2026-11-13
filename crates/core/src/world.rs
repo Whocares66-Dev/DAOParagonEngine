@@ -4648,6 +4648,81 @@ mod tests {
         assert!(!w.hostile(3, 10));
     }
 
+    /// `RemoveHostileGroup` (0x0064BB10) takes a held group out of the row (found at 0x0064BB1E, removed at 0x0064BB2C), so
+    /// `SetGroupHostility`'s not-hostile set (0x0064C0DA) leaves the pair not hostile, asked either way round.
+    #[test]
+    fn remove_hostile_group_0x0064bb10_takes_a_held_group_out() {
+        let mut w = World::default();
+        w.restore_hostility(&[(10, vec![3])]);
+        assert!(w.hostile(10, 3));
+        w.set_hostile(10, 3, false);
+        assert!(!w.hostile(10, 3));
+        assert!(!w.hostile(3, 10));
+        w.set_hostile(20, 12, true);
+        w.set_hostile(12, 20, false);
+        assert!(!w.hostile(20, 12));
+        assert!(!w.hostile(12, 20));
+    }
+
+    /// Only the index `FindGroupIndex` found is removed (0x0064BB2C): the row's other groups, before and after it, stay
+    /// hostile to the row's group, and other rows are untouched.
+    #[test]
+    fn remove_hostile_group_0x0064bb10_leaves_the_rest_of_the_row() {
+        let mut w = World::default();
+        w.restore_hostility(&[(10, vec![3, 5, 7]), (20, vec![5])]);
+        w.set_hostile(10, 5, false);
+        assert!(!w.hostile(10, 5));
+        assert!(w.hostile(10, 3));
+        assert!(w.hostile(10, 7));
+        assert!(w.hostile(20, 5));
+    }
+
+    /// A group the row does not hold answers -1 and the row is left as it was (0x0064BB23 to 0x0064BB3A): the pair stays
+    /// not hostile and the row's held groups stay hostile.
+    #[test]
+    fn remove_hostile_group_0x0064bb10_leaves_the_row_for_a_group_it_does_not_hold() {
+        let mut w = World::default();
+        w.restore_hostility(&[(10, vec![3, 7])]);
+        w.set_hostile(10, 5, false);
+        assert!(!w.hostile(10, 5));
+        assert!(w.hostile(10, 3));
+        assert!(w.hostile(10, 7));
+        w.set_hostile(30, 4, false);
+        assert!(!w.hostile(30, 4));
+        assert!(w.hostile(10, 3));
+    }
+
+    /// The pairs module_core's MODULE_LOAD sets hostile (GROUP_HOSTILE 1 to the player's 0 and to GROUP_FRIENDLY 2) are
+    /// row entries like any other, so a not-hostile set takes them out.
+    #[test]
+    fn remove_hostile_group_0x0064bb10_takes_out_the_module_load_pairs() {
+        let mut w = World::default();
+        assert!(w.hostile(0, 1));
+        assert!(w.hostile(1, 2));
+        w.set_hostile(0, 1, false);
+        assert!(!w.hostile(0, 1));
+        assert!(!w.hostile(1, 0));
+        assert!(w.hostile(1, 2));
+        w.set_hostile(2, 1, false);
+        assert!(!w.hostile(1, 2));
+        assert!(!w.hostile(2, 1));
+    }
+
+    /// Only the entry goes, not the row (RemoveAt at 0x0064BB2C), so `AddHostileGroup` (0x0064BC00) puts the group back:
+    /// hostile, then not, then hostile again reads hostile.
+    #[test]
+    fn remove_hostile_group_0x0064bb10_lets_the_group_be_added_again() {
+        let mut w = World::default();
+        w.restore_hostility(&[(10, vec![3])]);
+        w.set_hostile(10, 3, false);
+        assert!(!w.hostile(10, 3));
+        w.set_hostile(3, 10, true);
+        assert!(w.hostile(10, 3));
+        assert!(w.hostile(3, 10));
+        w.set_hostile(10, 3, false);
+        assert!(!w.hostile(3, 10));
+    }
+
     /// GameModeDialog's slot 11 (0x00561A60) answers its +0x2BC, clear while the conversation runs, and its slots 10 and 12
     /// are false (0x005C5E80), so the controller's take (0x00640C60) takes nothing: a stack mode's request waits on the
     /// stack and an unforced base request is filed in the base slot, the mode staying 4.
