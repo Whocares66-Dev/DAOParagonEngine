@@ -556,6 +556,35 @@ impl CharData {
     }
 }
 
+/// `GUI::GUIPaperdoll::HandleMessage_LoadSeededCharactersMessage` (0x007BB090): the paperdoll's `SeededCharacters` list
+/// (its token at +0x100, the list at +0x10C) made again. The list it had is emptied first, whatever follows
+/// (`DestroyAll` 0x0068F840 at 0x007BB0E3). Only where the creation screen (the GUI manager's screen 1, its slot 0x60 at
+/// 0x007BB0FA) is up and has a paperdoll (its +0x110, 0x007BB104) is it filled again: `screen_paperdoll` says so. Then
+/// `files` are the `*.chr` files of the `SEEDEDCHARACTERS` folder alias, in the order `FindFiles` (0x004C97C0) lists them,
+/// each as `ReadCharFile` (0x007BA7F0) finds it: its fields, or none where the resource is not found or is not a `GFF V4.0`
+/// file longer than its header (0x007BA849, 0x007BA869 to 0x007BA88B), which leaves the record as made
+/// ([`CharData::default`], the constructor 0x007B7A60 at 0x007BB247) and still adds it. Each record is added at the end
+/// (`push_back` 0x006F1340), one per file listed.
+///
+/// Left to the host: the folder is a resource source for the reading only (`AddSource` 0x004C7EA0 before the loop,
+/// `ReleaseSource` 0x004C80F0 after it), and, gate or not, the token is told its list changed (its slot 0x24, called on
+/// +0x100 at 0x007BB36E). The message is always handled (`MOV AL,1` at 0x007BB370).
+pub fn handle_message_load_seeded_characters(
+    seeded: &mut Vec<CharData>,
+    screen_paperdoll: bool,
+    files: impl IntoIterator<Item = Option<CharFields>>,
+) {
+    seeded.clear();
+    if !screen_paperdoll {
+        return;
+    }
+    seeded.extend(
+        files
+            .into_iter()
+            .map(|file| file.map(CharData::from_read).unwrap_or_default()),
+    );
+}
+
 /// The Preset slider's place for a head preset's name (`LoadHeadFromCharFile` 0x007B4210): the first entry of the race and
 /// gender's list that equals it, which the slider (paperdoll +0x298) is then set to. None leaves the slider where it was.
 pub fn preset_index(heads: &[String], name: &str) -> Option<usize> {
@@ -2193,5 +2222,103 @@ mod tests {
         ));
         assert_eq!(asked.as_deref(), Some("Surana/Slot_1"));
         assert_eq!(v.hero, "Surana_1");
+    }
+
+    fn seeded_file(name: &str, race: u32) -> CharFields {
+        CharFields {
+            gender: 1,
+            race,
+            class: 2,
+            background: 3,
+            name: name.into(),
+            attributes: vec![(1, 4), (2, 5)],
+            abilities: vec![10, 11],
+            portrait: vec![0.5, 1.0],
+            preset: "p".into(),
+            filename: format!("{name}.chr"),
+        }
+    }
+
+    /// 0x007BB090: the list it had is emptied (DestroyAll at 0x007BB0E3) before the gate; with no creation screen or no
+    /// paperdoll on it (0x007BB0FE, 0x007BB10A) the files are not read and the list ends empty.
+    #[test]
+    fn seeded_list_is_emptied_whatever_the_gate() {
+        let mut seeded = vec![CharData::default(), CharData::from_read(seeded_file("Old", 1))];
+        handle_message_load_seeded_characters(&mut seeded, false, [Some(seeded_file("A", 1))]);
+        assert!(seeded.is_empty());
+    }
+
+    /// 0x007BB090: with the gate open, one record per file listed, in the list's order, each added at the end.
+    #[test]
+    fn seeded_list_holds_one_record_per_file_in_order() {
+        let mut seeded = Vec::new();
+        handle_message_load_seeded_characters(
+            &mut seeded,
+            true,
+            [
+                Some(seeded_file("A", 1)),
+                Some(seeded_file("B", 2)),
+                Some(seeded_file("C", 3)),
+            ],
+        );
+        assert_eq!(seeded.len(), 3);
+        let names: Vec<&str> = seeded.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["A", "B", "C"]);
+        assert_eq!(seeded.iter().map(|c| c.race).collect::<Vec<_>>(), [1, 2, 3]);
+    }
+
+    /// 0x007BB090 with ReadCharFile (0x007BA7F0, at 0x007BB28E): each record is the file as read into a fresh record,
+    /// repeats in the abilities and portrait dropped, the name read by kept as Filename.
+    #[test]
+    fn seeded_record_is_the_file_as_read() {
+        let mut file = seeded_file("A", 1);
+        file.abilities = vec![10, 11, 10];
+        file.portrait = vec![0.5, 0.5, 1.0];
+        let mut seeded = Vec::new();
+        handle_message_load_seeded_characters(&mut seeded, true, [Some(file.clone())]);
+        assert_eq!(seeded, vec![CharData::from_read(file)]);
+        let r = &seeded[0];
+        assert_eq!(r.abilities, [10, 11]);
+        assert_eq!(r.portrait, [0.5, 1.0]);
+        assert_eq!(r.attribute_ids, [1, 2]);
+        assert_eq!(r.attribute_points, [4, 5]);
+        assert_eq!(r.filename, "A.chr");
+    }
+
+    /// 0x007BB090: a file ReadCharFile cannot read (not found, no data, too short or not GFF V4.0: 0x007BA849, 0x007BA869
+    /// to 0x007BA88B) still adds a record, the constructor's (0x007B7A60 at 0x007BB247), Filename empty too, in its place.
+    #[test]
+    fn unreadable_seeded_file_adds_the_made_record() {
+        let mut seeded = Vec::new();
+        handle_message_load_seeded_characters(
+            &mut seeded,
+            true,
+            [Some(seeded_file("A", 1)), None, Some(seeded_file("C", 3))],
+        );
+        assert_eq!(seeded.len(), 3);
+        assert_eq!(seeded[1], CharData::default());
+        assert_eq!(seeded[1].filename, "");
+        assert_eq!(seeded[2].name, "C");
+    }
+
+    /// 0x007BB090: with the gate open and no file listed (JBE at 0x007BB22F) the list ends empty.
+    #[test]
+    fn no_seeded_file_leaves_the_list_empty() {
+        let mut seeded = vec![CharData::from_read(seeded_file("Old", 1))];
+        handle_message_load_seeded_characters(&mut seeded, true, std::iter::empty());
+        assert!(seeded.is_empty());
+    }
+
+    /// 0x007BB090: a second load replaces the first's records (DestroyAll each time), not adds to them.
+    #[test]
+    fn a_second_seeded_load_replaces_the_first() {
+        let mut seeded = Vec::new();
+        handle_message_load_seeded_characters(
+            &mut seeded,
+            true,
+            [Some(seeded_file("A", 1)), Some(seeded_file("B", 2))],
+        );
+        handle_message_load_seeded_characters(&mut seeded, true, [Some(seeded_file("C", 3))]);
+        assert_eq!(seeded, vec![CharData::from_read(seeded_file("C", 3))]);
     }
 }
