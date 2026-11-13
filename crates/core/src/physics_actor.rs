@@ -36,6 +36,8 @@ const UNIT_SCALE: f64 = 3.051_850_944_757_461_5e-5;
 /// Where the surface sampler's capsule clamps the point's place along its segment from above (the double at 0x00ADE218,
 /// `FCOMP` at 0x0081D842).
 const SEGMENT_PLACE_MAX: f64 = 1.0;
+/// The surface sampler's last box face: its jump table's bound (`CMP ECX, 0x5` at 0x0081D3D0), so six faces.
+const BOX_LAST_FACE: u32 = 5;
 
 /// `Physics::GetRandomPointInShape` (0x0081CE60): a point inside a shape, in world space. `draw` gives the next 15 bits of
 /// the generator (MSVC's `rand`): the exe draws the box from its own `s_randomSeed` (0x00C398A0) and the sphere and capsule
@@ -115,9 +117,11 @@ pub fn get_random_point_and_normal_in_shape(
             let signed = |r: u32| f64::from((f64::from(r) * BOX_SIGNED_SCALE - BOX_SIGNED_SHIFT) as f32);
             let s = signed(draw());
             let t = signed(draw());
-            let face = first % 6; // the multiply by 0xAAAAAAAB at 0x0081D3B1, then the jump table at 0x0081D3DD
-            let axis = (face / 2) as usize;
-            let even = face % 2 == 0;
+            // The remainder by the jump table's case count (the multiply by 0xAAAAAAAB at 0x0081D3B1); each axis has two
+            // faces, the minus one first.
+            let face = first % (BOX_LAST_FACE + 1);
+            let axis = (face >> 1) as usize;
+            let even = face & 1 == 0;
             let [c, h] = [centre, half].map(|v| v.map(f64::from));
             let mut point = [0.0f32; 3];
             point[axis] = if even { c[axis] - h[axis] } else { c[axis] + h[axis] } as f32;
@@ -144,7 +148,7 @@ pub fn get_random_point_and_normal_in_shape(
             // the float length squared, rounded to a float (0x0081D81D).
             let [a64, b64, x64] = [a, b, x].map(|v| v.map(f64::from));
             let span: [f64; 3] = std::array::from_fn(|i| b64[i] - a64[i]);
-            let dot = (x64[0] - a64[0]) * span[0] + (x64[1] - a64[1]) * span[1] + (x64[2] - a64[2]) * span[2];
+            let dot = (0..3).fold(0.0, |sum, i| sum + (x64[i] - a64[i]) * span[i]);
             let length = f64::from(segment);
             let place = f64::from((dot / (length * length)) as f32);
             let place = if place > SEGMENT_PLACE_MAX {
