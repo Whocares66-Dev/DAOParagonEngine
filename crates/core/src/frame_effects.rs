@@ -10,6 +10,8 @@ pub enum Runtime {
     EffectTime,
     FocalPlane,
     ApplicationTime,
+    /// The frame's real seconds (`g_graphics+0x3C`, which AdvanceApplicationTime 0x0052AE8B stores paused or not).
+    FrameTime,
     CameraNear,
 }
 
@@ -268,12 +270,57 @@ pub fn fb_eclipse_resource_set_attribute(attributes: &[(String, String)]) -> Opt
         .and_then(|(_, value)| runtime_of(value))
 }
 
-/// A value the engine gives a shader itself: ApplicationTime (usage 0x29, 0x004F88C0), and the camera's near plane Paragon's
-/// depth buffer needs where the game's second target holds the distance (dof.rs).
+/// A float usage's id as MaterialInternalParamTemp::SetUsage 0x00509870 gives it: `FlipbookCoord`.
+pub const USAGE_FLIPBOOK_COORD: i32 = 0xF;
+/// The usage whose value is the render context's current shader parameter (+0x144), a frame effect's float resource
+/// (Graphics::ProvideFloatParameter's case at 0x004F8904, FBFloat32Resource::GetValue 0x0045EDB0).
+pub const USAGE_FRAME_EFFECT_FLOAT: i32 = 0x13;
+/// `ApplicationTime`'s usage (SetUsage 0x00509870).
+pub const USAGE_APPLICATION_TIME: i32 = 0x29;
+/// `FocalPlane`'s usage (SetUsage 0x00509870).
+pub const USAGE_FOCAL_PLANE: i32 = 0x2A;
+/// `FrameTime`'s usage (SetUsage 0x00509870).
+pub const USAGE_FRAME_TIME: i32 = 0x2B;
+
+/// Where a float parameter's value comes from by its usage (Graphics::ProvideFloatParameter 0x004F88C0): FlipbookCoord the
+/// render context's +0xE0, a frame effect's float the resource its line set (FBFloat32Resource::GetValue 0x0045EDB0),
+/// ApplicationTime the double at `g_graphics+0x40` made a float, FocalPlane g_sceneFocalPlane 0x00BF2200, FrameTime
+/// `g_graphics+0x3C`; any other usage provides nothing (0x004F8932), and the caller sets the parameter another way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloatParameter {
+    /// The render context's flipbook frame (+0xE0), a particle's: no frame effect's.
+    FlipbookCoord,
+    /// The frame effect's float resource its line bound.
+    FrameEffectFloat,
+    /// An engine value.
+    Runtime(Runtime),
+}
+
+/// The float a usage provides (Graphics::ProvideFloatParameter 0x004F88C0), None where it provides none (0x004F8932).
+pub fn provide_float_parameter(usage: i32) -> Option<FloatParameter> {
+    match usage {
+        USAGE_FLIPBOOK_COORD => Some(FloatParameter::FlipbookCoord),
+        USAGE_FRAME_EFFECT_FLOAT => Some(FloatParameter::FrameEffectFloat),
+        USAGE_APPLICATION_TIME => Some(FloatParameter::Runtime(Runtime::ApplicationTime)),
+        USAGE_FOCAL_PLANE => Some(FloatParameter::Runtime(Runtime::FocalPlane)),
+        USAGE_FRAME_TIME => Some(FloatParameter::Runtime(Runtime::FrameTime)),
+        _ => None,
+    }
+}
+
+/// A value the engine gives a shader itself, by the parameter's usage word: ApplicationTime, FocalPlane and FrameTime
+/// (their usages' ids by SetUsage 0x00509870, their values by [`provide_float_parameter`]), and the camera's near plane
+/// Paragon's depth buffer needs where the game's second target holds the distance (dof.rs).
 pub fn engine_value(name: &str) -> Option<Runtime> {
-    match name {
-        "ApplicationTime" => Some(Runtime::ApplicationTime),
-        "CameraNear" => Some(Runtime::CameraNear),
+    let usage = match name {
+        "ApplicationTime" => USAGE_APPLICATION_TIME,
+        "FocalPlane" => USAGE_FOCAL_PLANE,
+        "FrameTime" => USAGE_FRAME_TIME,
+        "CameraNear" => return Some(Runtime::CameraNear),
+        _ => return None,
+    };
+    match provide_float_parameter(usage) {
+        Some(FloatParameter::Runtime(runtime)) => Some(runtime),
         _ => None,
     }
 }
@@ -362,6 +409,87 @@ mod tests {
         let mut list = [("a", 5), ("b", 1), ("c", 5), ("d", 3), ("e", 1)];
         sort_by_layer(&mut list, |e| e.1);
         assert_eq!(list.map(|e| e.0), ["e", "b", "d", "c", "a"]);
+    }
+
+    /// 0x004F88F8: FlipbookCoord (0xF) is the render context's +0xE0.
+    #[test]
+    fn flipbook_coord_provides_the_render_contexts_frame() {
+        assert_eq!(
+            provide_float_parameter(USAGE_FLIPBOOK_COORD),
+            Some(FloatParameter::FlipbookCoord)
+        );
+        assert_eq!(USAGE_FLIPBOOK_COORD, 0xF);
+    }
+
+    /// 0x004F8904-0x004F890F: 0x13 is the current shader parameter's float resource.
+    #[test]
+    fn usage_0x13_provides_the_frame_effects_float() {
+        assert_eq!(
+            provide_float_parameter(USAGE_FRAME_EFFECT_FLOAT),
+            Some(FloatParameter::FrameEffectFloat)
+        );
+        assert_eq!(USAGE_FRAME_EFFECT_FLOAT, 0x13);
+    }
+
+    /// 0x004F88DA: ApplicationTime (0x29) is the application's time.
+    #[test]
+    fn application_time_provides_the_application_time() {
+        assert_eq!(
+            provide_float_parameter(USAGE_APPLICATION_TIME),
+            Some(FloatParameter::Runtime(Runtime::ApplicationTime))
+        );
+        assert_eq!(USAGE_APPLICATION_TIME, 0x29);
+    }
+
+    /// 0x004F88E5: FocalPlane (0x2A) is g_sceneFocalPlane, the same value as the `scene_focalplane` runtime resource.
+    #[test]
+    fn focal_plane_provides_the_scenes_focal_plane() {
+        assert_eq!(
+            provide_float_parameter(USAGE_FOCAL_PLANE),
+            Some(FloatParameter::Runtime(Runtime::FocalPlane))
+        );
+        assert_eq!(runtime_of("scene_focalplane"), Some(Runtime::FocalPlane));
+        assert_eq!(USAGE_FOCAL_PLANE, 0x2A);
+    }
+
+    /// 0x004F88ED: FrameTime (0x2B) is `g_graphics+0x3C`, the frame's seconds, not the application time.
+    #[test]
+    fn frame_time_provides_the_frames_seconds() {
+        assert_eq!(
+            provide_float_parameter(USAGE_FRAME_TIME),
+            Some(FloatParameter::Runtime(Runtime::FrameTime))
+        );
+        assert_ne!(
+            provide_float_parameter(USAGE_FRAME_TIME),
+            provide_float_parameter(USAGE_APPLICATION_TIME)
+        );
+        assert_eq!(USAGE_FRAME_TIME, 0x2B);
+    }
+
+    /// 0x004F88C7 / 0x004F8932: every other usage provides nothing, those beside the cases too.
+    #[test]
+    fn any_other_usage_provides_nothing() {
+        let provided = [0xF, 0x13, 0x29, 0x2A, 0x2B];
+        for usage in -1..0x40 {
+            if !provided.contains(&usage) {
+                assert_eq!(provide_float_parameter(usage), None, "{usage:#x}");
+            }
+        }
+        assert_eq!(provide_float_parameter(i32::MIN), None);
+        assert_eq!(provide_float_parameter(i32::MAX), None);
+    }
+
+    /// SetUsage 0x00509870's words: a parameter named for a provided engine usage gets its value; FlipbookCoord's and the
+    /// other usages' words get none of the frame effects' engine values.
+    #[test]
+    fn a_usage_word_gives_its_engine_value() {
+        assert_eq!(engine_value("ApplicationTime"), Some(Runtime::ApplicationTime));
+        assert_eq!(engine_value("FocalPlane"), Some(Runtime::FocalPlane));
+        assert_eq!(engine_value("FrameTime"), Some(Runtime::FrameTime));
+        assert_eq!(engine_value("FlipbookCoord"), None);
+        assert_eq!(engine_value("ExternalColor"), None);
+        assert_eq!(engine_value("fFocalPlane"), None);
+        assert_eq!(engine_value("fBlurWidth"), None);
     }
 
     fn target(attributes: &[(&str, &str)]) -> RenderTarget {

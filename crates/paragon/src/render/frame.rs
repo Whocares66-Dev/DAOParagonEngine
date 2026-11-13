@@ -385,6 +385,8 @@ pub struct FrameEffects {
     area_enabled: bool,
     /// ApplicationTime (`g_graphics+0x40`): seconds from the start, held while paused.
     application_time: f64,
+    /// FrameTime (`g_graphics+0x3C`): the last frame's real seconds, paused or not (0x0052AE8B).
+    frame_time: f32,
     pub(crate) near: f32,
     /// `scene_focalplane` (g_sceneFocalPlane 0x00BF2200): the scene camera's far plane as last cached
     /// ([`cache_frame_parameters`]), kept as it was in a frame with no camera.
@@ -407,6 +409,7 @@ impl Default for FrameEffects {
             on: true,
             area_enabled: true,
             application_time: 0.0,
+            frame_time: 0.0,
             near: 0.15,
             focal_plane: crate::render::dof::FOCAL_PLANE,
             book_state: BLUR_OFF,
@@ -1006,6 +1009,7 @@ impl FrameEffects {
     /// seconds (0x0045EEE0), a ramp its own (0x0045F4B0). ApplicationTime adds them too, held while the game is paused
     /// (0x0052AE80, 0x005D55E3); a cutscene doesn't hold it (0x00692B5B), and Paragon's doesn't pause Time<Virtual>.
     fn begin_frame(&mut self, real: f32, paused: bool) {
+        self.frame_time = real;
         if !paused {
             self.application_time += f64::from(real);
         }
@@ -1067,6 +1071,7 @@ impl FrameEffects {
             Source::Runtime(Runtime::EffectTime) => instance.time,
             Source::Runtime(Runtime::FocalPlane) => self.focal_plane,
             Source::Runtime(Runtime::ApplicationTime) => self.application_time as f32,
+            Source::Runtime(Runtime::FrameTime) => self.frame_time,
             Source::Runtime(Runtime::CameraNear) => self.near,
         };
         out.push(PlannedValue::Literal(literal));
@@ -2914,6 +2919,21 @@ mod tests {
         effects.begin_frame(1.0, true);
         assert_eq!(effects.application_time, 1.0);
         assert_eq!(effects.first[0].time, 2.0);
+    }
+
+    /// FrameTime (usage 0x2B, 0x004F88ED) is `g_graphics+0x3C`, which AdvanceApplicationTime stores before its pause test
+    /// (0x0052AE8B): the last frame's seconds, paused or not, while ApplicationTime holds.
+    #[test]
+    fn frame_time_is_the_last_frames_seconds_even_paused() {
+        let mut effects = FrameEffects::default();
+        effects.first.push(Instance::new(named("x", 0, 0, false), Owner::Game));
+        effects.begin_frame(0.5, false);
+        effects.begin_frame(0.25, true);
+        let mut out = Vec::new();
+        let i = &effects.first[0];
+        effects.value_of(i, &Source::Runtime(Runtime::FrameTime), &mut out);
+        effects.value_of(i, &Source::Runtime(Runtime::ApplicationTime), &mut out);
+        assert_eq!(out, vec![PlannedValue::Literal(0.25), PlannedValue::Literal(0.5)]);
     }
 
     /// An app with the frame effects, one effect in the first list, both frame systems and a real clock stepping `step`
