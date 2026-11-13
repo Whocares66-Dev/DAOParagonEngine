@@ -1639,6 +1639,55 @@ mod tests {
         assert!(!b.back_up);
     }
 
+    /// `HideBookBackMessage` (0x00717120): `GetShowBookBack` (slot 0x68, 0x00717130) false, so scene 0x3B is hidden (slot
+    /// 0x38 with 0x3B, 0x00717147), whether or not it was up, and only it: the contents, ShowBlack and the front stay.
+    #[test]
+    fn hide_book_back_message_0x00717120_hides_the_back_when_show_book_back_is_clear() {
+        for (show_contents, show_black, front_up, back_up) in [
+            (false, false, false, true),
+            (true, true, true, true),
+            (true, false, true, false),
+        ] {
+            let mut b = BookBack {
+                show_contents,
+                show_black,
+                front_up,
+                back_up,
+            };
+            b.hide_book_back(false);
+            assert_eq!(
+                b,
+                BookBack {
+                    show_contents,
+                    show_black,
+                    front_up,
+                    back_up: false
+                }
+            );
+        }
+    }
+
+    /// `HideBookBackMessage` (0x00717120): `GetShowBookBack` true jumps past the hide (JNZ at 0x00717134): nothing changes,
+    /// a shown back stays shown and a hidden one stays hidden.
+    #[test]
+    fn hide_book_back_message_0x00717120_leaves_everything_while_show_book_back_is_set() {
+        for (show_contents, show_black, front_up, back_up) in [
+            (false, false, false, true),
+            (true, true, true, true),
+            (false, true, false, false),
+        ] {
+            let before = BookBack {
+                show_contents,
+                show_black,
+                front_up,
+                back_up,
+            };
+            let mut b = before;
+            b.hide_book_back(true);
+            assert_eq!(b, before);
+        }
+    }
+
     /// `GUIBookback`'s scalar deleting destructor (0x00717510, through `~GUIBookback` 0x00717150) destroys only its own
     /// object's ShowContents (+0xC0) and ShowBlack (+0xD0): a clone's attributes stay as they were.
     #[test]
