@@ -113,9 +113,10 @@ pub struct GroundScene {
     /// Each room's number and the numbers of the rooms it sees (its `.rml`'s EnvRoomVisibilityList); empty where
     /// the layout could not be read, and then the room test passes everyone.
     sees: HashMap<i32, Vec<i32>>,
-    /// Each room's index (`CRoom::GetIndex` 0x005D33D0, the bit it has in a room mask): its place in the layout's room
-    /// list, as `EC::ChunkManager::LoadInteriorRooms` (0x005C8F90) makes the rooms, index by index. INFERRED: that the
-    /// `.arl`'s list is in the order of the exe's cells (`GetRoomIdOfCell`).
+    /// Each room's index (`CRoom::GetIndex` 0x005D33D0, the bit it has in a room mask): its place in the `.arl`'s room list.
+    /// `IAreaLayout::Load` (0x005D1290) maps each element's place in the list (field 0xBC8) to its room number (0xBD7)
+    /// in the map at +0x448 (0x005D1899), and `EC::ChunkManager::LoadInteriorRooms` (0x005C8F90) makes room `key` with
+    /// the number that map holds for `key` (`GetRoomIdOfCell` 0x005D0E20, then `NewRoom` 0x005C8D10).
     index: HashMap<i32, i32>,
     /// Each room's EnvRoomConnectivityList, for the rooms that have one (rooms.rs).
     connects: HashMap<i32, Vec<i32>>,
