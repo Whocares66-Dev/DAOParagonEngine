@@ -1211,6 +1211,76 @@ mod tests {
         assert_eq!(pose.pitch, 3.5);
     }
 
+    /// SetPortraitLookUpDown (0x007FF310) stores the value it is given as the record's pitch (+0x58) as it is (FLD at
+    /// 0x007FF328, FSTP at 0x007FF330): no rounding, no clamp, no scale, no sign change.
+    #[test]
+    fn the_look_up_down_setter_stores_the_value_as_given() {
+        for v in [-7.25, 0.0, 0.333, 12.5, -400.0, 65505.0] {
+            let mut pose = Pose::DEFAULT;
+            apply_moves(&mut pose, &[(0x32, v)]);
+            assert_eq!(pose.pitch, v);
+        }
+    }
+
+    /// SetPortraitLookUpDown (0x007FF310) writes the pitch and nothing else of the record (its one store, 0x007FF330).
+    #[test]
+    fn the_look_up_down_setter_writes_only_the_pitch() {
+        let before = Pose::DEFAULT;
+        let mut pose = Pose::DEFAULT;
+        apply_moves(&mut pose, &[(0x32, before.pitch + 11.0)]);
+        assert_eq!(pose.pitch, before.pitch + 11.0);
+        assert_eq!(
+            (
+                pose.rotation,
+                pose.distance,
+                pose.x,
+                pose.z,
+                pose.tint,
+                pose.expression,
+                pose.light
+            ),
+            (
+                before.rotation,
+                before.distance,
+                before.x,
+                before.z,
+                before.tint,
+                before.expression,
+                before.light
+            )
+        );
+    }
+
+    /// SetPortraitLookUpDown (0x007FF310) ends in CCCreature::RenderPortrait (0x007FF33A): the paper creature's portrait is
+    /// made again whenever the movie moves the slider. The moves the portrait is made again for are the paper moves; the
+    /// slider moved shows in them with its new value, and moved again it shows the next one.
+    #[test]
+    fn moving_the_look_up_down_slider_has_the_portrait_made_again() {
+        let mut tree = Tree::default();
+        tree.appearance.sliders = vec![crate::ui::appearance::Slider {
+            id: 0x32,
+            name: String::new(),
+            group: 0,
+            value: 1.0,
+            stored: 1.0,
+            min: -10.0,
+            max: 10.0,
+            integral: false,
+        }];
+        assert!(paper_moves(&tree).is_empty(), "not moved: nothing to render again");
+        tree.written
+            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "2.5".into());
+        let first = paper_moves(&tree);
+        assert_eq!(first, vec![(0x32, 2.5)]);
+        tree.written
+            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "-3".into());
+        let second = paper_moves(&tree);
+        assert_ne!(first, second, "a new value is a new render");
+        let mut pose = Pose::DEFAULT;
+        apply_moves(&mut pose, &second);
+        assert_eq!(pose.pitch, -3.0);
+    }
+
     /// GetPortraitTurnLeftRight (0x007FE920) returns the record's turn (+0x5C) as stored: no conversion, no wrap, no clamp,
     /// no sign change (0x007FE935).
     #[test]
