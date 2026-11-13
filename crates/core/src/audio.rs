@@ -455,14 +455,18 @@ impl ReverbGroups {
 }
 
 /// One numeric field of a preset mid-fade (`ReverbChannelGroup_BlendFloat` 0x005BFC40): `start + (target - start) *
-/// progress`. The integer fields (`BlendInt` 0x005BFC00) convert to float and truncate, [`blend_int`].
+/// progress`. The integer fields are [`blend_int`] (`BlendInt` 0x005BFC00).
 pub fn blend(start: f32, target: f32, progress: f32) -> f32 {
     start + (target - start) * progress
 }
 
-/// `ReverbChannelGroup_BlendInt` (0x005BFC00).
+/// `ReverbChannelGroup_BlendInt` (0x005BFC00): `start + (target - start) * progress`, truncated toward zero (`_ftol2_sse`
+/// 0x008E34F0). Only `start` is rounded to a float first (0x005BFC04); `target` is loaded as it is (0x005BFC12), the sum
+/// is worked at the x87's double precision and rounded to a float once (0x005BFC24) before it is truncated.
 pub fn blend_int(start: i32, target: i32, progress: f32) -> i32 {
-    blend(start as f32, target as f32, progress) as i32
+    let start = f64::from(start as f32);
+    let blended = (start + (f64::from(target) - start) * f64::from(progress)) as f32;
+    blended as i32
 }
 
 /// Which reverb an event sends to.
@@ -1085,6 +1089,62 @@ mod tests {
         }
         assert!((0.3..0.45).contains(&t) && last == 1.0, "{t} {last}");
         assert_eq!(blend_int(0, -10, 0.55), -5);
+    }
+
+    // ReverbChannelGroup_BlendInt 0x005BFC00: start + (target - start) * progress, from the start at 0 to the target at 1,
+    // either way round.
+    #[test]
+    fn blend_int_runs_from_the_start_at_nought_to_the_target_at_one() {
+        assert_eq!(blend_int(100, 200, 0.0), 100);
+        assert_eq!(blend_int(100, 200, 1.0), 200);
+        assert_eq!(blend_int(100, 200, 0.25), 125);
+        assert_eq!(blend_int(200, 100, 0.25), 175);
+        assert_eq!(blend_int(-10000, 0, 0.5), -5000);
+    }
+
+    // The progress is 1 less the group's fade still to run (+0x198), as update_fade hands it on: half the fade run is
+    // halfway, the whole fade is the target.
+    #[test]
+    fn blend_int_takes_the_progress_of_the_groups_fade() {
+        let mut g = ReverbGroups::default();
+        assert_eq!(g.set_reverb_channel_group_preset(1, "x", -1.0), Some(ReverbApply::Fade));
+        let half = g.update_fade(REVERB_BLEND_S / 2.0);
+        assert_eq!(half, vec![(1, 0.5)]);
+        assert_eq!(blend_int(0, 11, half[0].1), 5);
+        let done = g.update_fade(REVERB_BLEND_S / 2.0);
+        assert_eq!(done, vec![(1, 1.0)]);
+        assert_eq!(blend_int(-10000, -2000, done[0].1), -2000);
+    }
+
+    // The blend is cut toward zero (_ftol2_sse), never rounded to the nearest.
+    #[test]
+    fn blend_int_cuts_toward_zero() {
+        assert_eq!(blend_int(0, 11, 0.5), 5);
+        assert_eq!(blend_int(0, -11, 0.5), -5);
+        assert_eq!(blend_int(0, 10, 0.99), 9);
+        assert_eq!(blend_int(0, -10, 0.99), -9);
+    }
+
+    // The start is rounded to a float before the blend (0x005BFC04): 2^24 + 1 enters as 2^24, even at progress 0.
+    #[test]
+    fn blend_int_rounds_the_start_to_a_float_first() {
+        let start = (1 << 24) + 1;
+        assert_eq!(blend_int(start, start, 0.0), 1 << 24);
+    }
+
+    // The target is taken as the integer it is (0x005BFC12): from 0 toward 2^24 + 1 by just under 2^-24 the blend is
+    // 1 - 2^-48, which the float rounds to 1; a target rounded to 2^24 first would give 1 - 2^-24, cut to 0.
+    #[test]
+    fn blend_int_takes_the_target_exactly() {
+        let progress = ((1u32 << 24) - 1) as f32 / (1u64 << 48) as f32;
+        assert_eq!(blend_int(0, (1 << 24) + 1, progress), 1);
+    }
+
+    // The blend is worked at double precision and rounded to a float once (0x005BFC24): 1 + 25165824 * (2/3 as a float)
+    // is 16777217.5, which rounds to 16777218; rounding the product first (16777216) would give a tie, kept at 16777216.
+    #[test]
+    fn blend_int_rounds_the_blend_to_a_float_once() {
+        assert_eq!(blend_int(1, 1 + 3 * (1 << 23), 2.0 / 3.0), 16_777_218);
     }
 
     // 0x005C1B40: audio_cat events keep their sends, gui/music/master events are dry, every other event is wet into one
