@@ -683,4 +683,28 @@ mod tests {
         assert_eq!(again.name, "StopDraggingMessage");
         assert_eq!(again.fields, Some(&[Field::Bool][..]));
     }
+
+    /// `StopDraggingMessage::GetName` (0x0060A290) returns the class's name, "StopDraggingMessage" (the string at 0x00B029A8),
+    /// its `Message` kept: the name the class is found by, with or without the suffix and the object's path.
+    #[test]
+    fn a_stop_dragging_messages_name_is_stop_dragging_message() {
+        for asked in [
+            "GUI.StopDragging",
+            "GUI.StopDraggingMessage",
+            "StopDragging",
+            "StopDraggingMessage",
+        ] {
+            assert_eq!(find(asked).unwrap().name, "StopDraggingMessage");
+        }
+    }
+
+    /// `StopDraggingMessage::GetName` (0x0060A290) builds its name once (guard bit 1 of 0x00C335DC) and returns the same string
+    /// (0x00C335C0) on every call after.
+    #[test]
+    fn a_stop_dragging_messages_name_is_the_same_each_time() {
+        let first = find("GUI.StopDragging").unwrap().name;
+        let again = find("GUI.StopDragging").unwrap().name;
+        assert!(std::ptr::eq(first, again));
+        assert_eq!(again, "StopDraggingMessage");
+    }
 }
