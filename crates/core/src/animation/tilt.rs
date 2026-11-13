@@ -174,10 +174,10 @@ impl Tilt {
         self.at_once = at_once;
     }
 
-    /// Part of `CCCreature::Play`: `CCCreature::Play` (0x006AA7E0) of an animation the creature has: the mark (0x006AA884, no snap) when the animation it
-    /// leaves has `State` 1 or a `State` other than the new one's (`GetAnimState`, [`super::rows::state_of`]).
+    /// Part of `CCCreature::Play`: `CCCreature::Play` (0x006AA7E0) of an animation the creature has: the mark (0x006AA884, no snap) when the new animation's
+    /// `State` is 1 (`iVar3 == 1`) or is not the one of the animation it leaves (`GetAnimState`, [`super::rows::state_of`]).
     pub fn mark_placement_on_state_change(&mut self, old_state: i32, new_state: i32) {
-        if old_state == super::rows::STATE_LYING || old_state != new_state {
+        if new_state == super::rows::STATE_LYING || old_state != new_state {
             self.mark_placement_dirty(false);
         }
     }
@@ -545,8 +545,8 @@ mod tests {
         assert!(tilt.current().0 < 10.0);
     }
 
-    /// CCCreature::Play 0x006AA7E0 (MarkPlacementDirty(0) at 0x006AA884): marked when the animation left has State 1 or a State other
-    /// than the new one's, not otherwise.
+    /// CCCreature::Play 0x006AA7E0 (MarkPlacementDirty(0) at 0x006AA884): marked when the new animation has State 1 or a State other
+    /// than the one left's, not otherwise.
     #[test]
     fn cccreature_play_marks_the_tilt_on_a_change_of_state() {
         let marked = |old, new| {

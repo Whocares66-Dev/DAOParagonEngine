@@ -3600,7 +3600,7 @@ mod tests {
     }
 
     /// `GetEventObject` (0x00650990, command 117): an index past the list gives what CDataArrays::GetObject answers for it,
-    /// -1, pushed as it is (0x006509DB), not OBJECT_INVALID.
+    /// 0xFFFFFFFF (`GetObject` 0x00A5A2B0 returns it), pushed as it is (0x006509DB): OBJECT_INVALID.
     #[test]
     fn get_event_object_0x00650990_past_the_list_gives_minus_one() {
         use crate::script_commands::{EVENT as EVENT_COMMAND, GET_EVENT_OBJECT};
@@ -3626,7 +3626,7 @@ mod tests {
         let mut machine = Machine::default();
         machine.caller = me;
         machine.run(&script, &mut Functions::new(&mut w)).unwrap();
-        assert_eq!(machine.stack(), [O(u32::MAX)]);
+        assert_eq!(machine.stack(), [O(crate::OBJECT_INVALID)]);
     }
 }
 
