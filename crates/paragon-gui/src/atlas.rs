@@ -185,10 +185,10 @@ impl Atlases {
     }
 }
 
-/// The sheets in the order they load (`ScaleformManager::LoadAtlases` 0x00515A70): among every `.xml`, a name holding `atl_shared_`
-/// goes to the front of the atlases, one holding `atl_` to their end, one holding `ats_` to its own list, and that list loads
-/// first.
-fn load_order(names: impl Iterator<Item = String>) -> Vec<String> {
+/// The sheets in the order they load (`GUI::ScaleformManager::LoadAtlasDescriptors` 0x00515A70): among every `.xml`, a name
+/// holding `atl_shared_` goes to the front of the atlases, one holding `atl_` to their end, one holding `ats_` to its own list,
+/// and that list loads first.
+pub fn load_order(names: impl Iterator<Item = String>) -> Vec<String> {
     let (mut ats, mut atl) = (Vec::new(), Vec::new());
     for name in names.filter(|n| n.ends_with(".xml")) {
         if name.contains("atl_shared_") {
@@ -349,5 +349,76 @@ mod tests {
                 "atl_hud_dxt1_00_dat.xml",
             ]
         );
+    }
+
+    fn order(names: &[&str]) -> Vec<String> {
+        load_order(names.iter().map(|n| (*n).to_owned()))
+    }
+
+    /// 0x00515A70 lists only the resources of extension `xml` (ListNames 0x004C56B0 given L"xml").
+    #[test]
+    fn only_xml_names_load() {
+        assert_eq!(order(&["atl_hud.dds", "atl_hud.xml", "ats_a.gfx"]), ["atl_hud.xml"]);
+    }
+
+    /// 0x00515B93: a name holding `atl_shared_` is inserted at index 0 of the atlases, so the last listed loads first.
+    #[test]
+    fn shared_sheets_go_to_the_front_the_last_listed_first() {
+        assert_eq!(
+            order(&["atl_a.xml", "atl_shared_1.xml", "atl_shared_2.xml", "atl_shared_3.xml"]),
+            ["atl_shared_3.xml", "atl_shared_2.xml", "atl_shared_1.xml", "atl_a.xml"]
+        );
+    }
+
+    /// 0x00515BC9: a name holding `atl_` (not shared) is pushed to the atlases' end, in the order listed.
+    #[test]
+    fn atlas_sheets_append_in_listed_order() {
+        assert_eq!(
+            order(&["atl_c.xml", "atl_a.xml", "atl_b.xml"]),
+            ["atl_c.xml", "atl_a.xml", "atl_b.xml"]
+        );
+    }
+
+    /// 0x00515BC4: a name holding `ats_` is pushed to its own list, in the order listed.
+    #[test]
+    fn ats_sheets_keep_listed_order() {
+        assert_eq!(
+            order(&["ats_z.xml", "ats_a.xml", "ats_m.xml"]),
+            ["ats_z.xml", "ats_a.xml", "ats_m.xml"]
+        );
+    }
+
+    /// 0x00515B82, 0x00515BA1, 0x00515BBA: `atl_shared_`, `atl_` and `ats_` are tried in turn and the first match alone places
+    /// the name: one holding `atl_` and `ats_` is an atlas, one holding `ats_` and `atl_shared_` a shared one.
+    #[test]
+    fn a_name_goes_only_to_the_first_list_it_matches() {
+        assert_eq!(
+            order(&["ats_first.xml", "atl_ats_x.xml", "atl_a.xml", "ats_atl_shared_y.xml"]),
+            ["ats_first.xml", "ats_atl_shared_y.xml", "atl_ats_x.xml", "atl_a.xml"]
+        );
+    }
+
+    /// 0x00515C00 loads the `ats_` list whole before the loop at 0x00515C40 loads the atlases.
+    #[test]
+    fn the_ats_list_loads_before_the_atlases() {
+        assert_eq!(
+            order(&["atl_a.xml", "atl_shared_s.xml", "ats_b.xml", "atl_c.xml", "ats_d.xml"]),
+            ["ats_b.xml", "ats_d.xml", "atl_shared_s.xml", "atl_a.xml", "atl_c.xml"]
+        );
+    }
+
+    /// Find 0x004C0FB0 searches from index 0, so a mark counts anywhere in the name.
+    #[test]
+    fn a_mark_counts_anywhere_in_the_name() {
+        assert_eq!(
+            order(&["gui_ats_x.xml", "my_atl_y.xml", "z_atl_shared_w.xml"]),
+            ["gui_ats_x.xml", "z_atl_shared_w.xml", "my_atl_y.xml"]
+        );
+    }
+
+    /// 0x00515BC2: an `.xml` holding none of the marks is skipped.
+    #[test]
+    fn an_unmarked_xml_is_not_loaded() {
+        assert!(order(&["other.xml", "at_l.xml", "atlas.xml"]).is_empty());
     }
 }
