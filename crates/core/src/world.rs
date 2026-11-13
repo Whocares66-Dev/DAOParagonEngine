@@ -4170,6 +4170,54 @@ mod tests {
         assert_eq!(w.next_due_to().map(|(_, q)| q.event.kind), Some(1));
     }
 
+    /// `WorldTimer::AddTime` (0x00A35B90): milliseconds one below the day pass its signed check (0x00A35BA2) whatever the
+    /// days, and are due that long after now.
+    #[test]
+    fn add_time_0x00a35b90_accepts_a_day_less_one_millisecond() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.now = 2.0;
+        assert!(w.add_event_delta_time(to, 0, DAY_MS as i32 - 1, EventData::new(1), None));
+        assert!(w.add_event_delta_time(to, 4, DAY_MS as i32 - 1, EventData::new(2), None));
+        assert_eq!(due(&w, 1), 2.0 + (DAY_MS - 1) as f64 / 1000.0);
+        assert_eq!(due(&w, 2), 2.0 + (5 * DAY_MS - 1) as f64 / 1000.0);
+    }
+
+    /// `WorldTimer::AddTime` (0x00A35B90): a time of day plus milliseconds reaching a day carries a day and takes a day off
+    /// the milliseconds (0x00A35BB6..0x00A35BB9): the event is due at the next day's remainder, the delay after now, and
+    /// sits after an event due before midnight and before one due later the next day.
+    #[test]
+    fn add_time_0x00a35b90_carries_a_day_across_midnight() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.set_clocks(10, DAY_MS as i32 - 100, 0.0);
+        w.add_event_delta_time(to, 0, 900, EventData::new(3), None);
+        w.add_event_delta_time(to, 0, 50, EventData::new(1), None);
+        w.add_event_delta_time(to, 0, 500, EventData::new(2), None);
+        assert_eq!(kinds(&w), [1, 2, 3]);
+        assert_eq!(w.timer_after(due(&w, 2) - w.now), (11, 400));
+        assert_eq!(w.timer_after(due(&w, 1) - w.now), (10, DAY_MS as i32 - 50));
+        assert_eq!(w.timer_after(due(&w, 3) - w.now), (11, 800));
+        // Days and milliseconds both: one day and the carry.
+        w.add_event_delta_time(to, 1, 500, EventData::new(4), None);
+        assert_eq!(w.timer_after(due(&w, 4) - w.now), (12, 400));
+    }
+
+    /// `WorldTimer::AddTime` (0x00A35B90): a negative count passes the signed check (0x00A35BA2); with the time of day plus it
+    /// still at or above 0 there is no carry (`JC` at 0x00A35BB4), so the event is due that far in the past and is the
+    /// next delivered.
+    #[test]
+    fn add_time_0x00a35b90_a_negative_delay_within_the_day_is_due_in_the_past() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.now = 5.0;
+        w.set_clocks(10, 1000, 0.0);
+        assert!(w.add_event_delta_time(to, 0, -1000, EventData::new(1), None));
+        assert_eq!(due(&w, 1), 4.0);
+        assert_eq!(w.timer_after(due(&w, 1) - w.now), (10, 0));
+        assert_eq!(w.next_due_to().map(|(_, q)| q.event.kind), Some(1));
+    }
+
     /// An accepted event answers 1 (AddEventLater and AddEventNow return 1, passed back at 0x0064AD58/0x0064AD65).
     #[test]
     fn add_event_delta_time_0x0064ace0_answers_true_when_queued() {
