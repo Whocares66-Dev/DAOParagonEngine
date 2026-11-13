@@ -394,6 +394,86 @@ mod tests {
         assert!(!g.mark_position(1000.0, 1000.0));
     }
 
+    /// 0x007C9D3C then 0x007C9D60: the place's cell by WorldToCell is the one bit set.
+    #[test]
+    fn marking_a_place_sets_its_cells_bit_alone() {
+        // 60 by 30 m: 10 by 5 cells. (30, 12) is the cell (5, 2).
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(30.0, 12.0));
+        assert!(g.is_set((5, 2)));
+        assert_eq!(g.count(), 1);
+    }
+
+    /// 0x007C9D45-0x007C9D51: a place in the last cell marked is skipped, even when that cell's bit was cleared since.
+    #[test]
+    fn the_last_cell_is_not_marked_again_though_cleared() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(30.0, 12.0));
+        g.set_all(false);
+        // (31, 13) is the cell (5, 2) too.
+        assert!(!g.mark_position(31.0, 13.0));
+        assert!(!g.is_set((5, 2)));
+        assert_eq!(g.count(), 0);
+    }
+
+    /// 0x007C9D4C, 0x007C9D51: a cell is new when its column or its row differs.
+    #[test]
+    fn a_new_row_or_a_new_column_is_a_new_cell() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(30.0, 12.0));
+        // The same column, the next row: the cell (5, 3).
+        assert!(g.mark_position(30.0, 18.0));
+        assert!(g.is_set((5, 3)));
+        // The same row, the next column: the cell (6, 3).
+        assert!(g.mark_position(36.0, 18.0));
+        assert!(g.is_set((6, 3)));
+        assert_eq!(g.count(), 3);
+    }
+
+    /// 0x007C9D57, 0x007C9D5D: only the one last cell is kept, so coming back to a cell after another marks it again.
+    #[test]
+    fn only_the_last_cell_is_remembered() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(30.0, 12.0));
+        assert!(g.mark_position(42.0, 12.0));
+        g.set_all(false);
+        assert!(g.mark_position(30.0, 12.0));
+        assert!(g.is_set((5, 2)));
+        assert_eq!(g.count(), 1);
+    }
+
+    /// 0x007C9D57-0x007C9D60: a cell outside the grid sets nothing but becomes the last cell.
+    #[test]
+    fn a_cell_outside_the_grid_becomes_the_last_one() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(30.0, 12.0));
+        g.set_all(false);
+        // (60, 12) is the cell (10, 2), past the last column: nothing set.
+        assert!(!g.mark_position(60.0, 12.0));
+        assert_eq!(g.count(), 0);
+        // The cell (5, 2) is no longer the last: marked again.
+        assert!(g.mark_position(30.0, 12.0));
+        assert!(g.is_set((5, 2)));
+        // A place in the outside cell after an inside one: still nothing set.
+        assert!(!g.mark_position(1000.0, 12.0));
+        assert_eq!(g.count(), 1);
+    }
+
+    /// 0x007C9589-0x007C959B: a fresh grid's last cell is (-1, -1), which no place reaches, so the cell (0, 0) is marked first.
+    #[test]
+    fn the_first_place_is_marked_even_at_cell_0() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(0.0, 0.0));
+        assert!(g.is_set((0, 0)));
+        // A place far before the rectangle, kept to the cell (0, 0) by WorldToCell: the same cell, skipped.
+        let mut h = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(h.mark_position(-100.0, -100.0));
+        assert!(h.is_set((0, 0)));
+        h.set_all(false);
+        assert!(!h.mark_position(0.0, 0.0));
+        assert_eq!(h.count(), 0);
+    }
+
     #[test]
     fn a_save_is_taken_only_at_its_size_and_linked_ones_are_or_ed() {
         let mut g = forest();
