@@ -774,6 +774,24 @@ impl FrameEffects {
         }
     }
 
+    /// The frame effects' switch (0x00C1E8B5), as the options last gave it.
+    pub fn frame_effects_enabled(&self) -> bool {
+        self.on
+    }
+
+    /// Part of `CClientOptions::ApplyChangedOptions` (0x005E1370): a changed `VideoOptions.EnableFrameBufferEffects`
+    /// (0x005E1A10, `JZ` over the store when unchanged) has its byte (the client option at +0x4C0, 0x005E1A1E) stored as the
+    /// switch (0x005E1A23). Nothing else writes the switch, so it always holds the option last applied, and the option
+    /// differing from it is the option changed. True where the switch was stored.
+    pub fn apply_changed_options(&mut self, options: &crate::ui::options::Options) -> bool {
+        let on = options.number("VideoOptions.EnableFrameBufferEffects") != 0.0;
+        if on == self.on {
+            return false;
+        }
+        self.on = on;
+        true
+    }
+
     /// The frame effects' switch is SSFBEffectsEnabled::IsEnabled's byte (0x0046F670, 0x00C1E8B5).
     fn runs(on: bool, detail: i32, instance: &Instance) -> bool {
         (on || instance.program.available) && instance.enabled && instance.program.min_lod <= detail
@@ -1448,6 +1466,37 @@ mod tests {
         assert!(!effects.instance(MID).enabled && !effects.instance(BASE).enabled);
         effects.set_enabled(B, true);
         assert!(effects.instance(MID).enabled && effects.instance(BASE).enabled);
+    }
+
+    fn frame_buffer_effects_option(value: &str) -> crate::ui::options::Options {
+        crate::ui::options::Options::from_texts(
+            Some(&format!("[VideoOptions]\nEnableFrameBufferEffects={value}\n")),
+            None,
+        )
+    }
+
+    /// CClientOptions::ApplyChangedOptions 0x005E1370: a changed EnableFrameBufferEffects stores the option's byte (+0x4C0,
+    /// 0x005E1A1E) as the switch 0x00C1E8B5 (0x005E1A23): turned off clears it, turned on sets it.
+    #[test]
+    fn client_options_apply_changed_options_0x005e1370_stores_a_changed_frame_effects_option_as_the_switch() {
+        let mut effects = FrameEffects::default();
+        assert!(effects.frame_effects_enabled());
+        assert!(effects.apply_changed_options(&frame_buffer_effects_option("0")));
+        assert!(!effects.frame_effects_enabled(), "turned off: the switch cleared");
+        assert!(effects.apply_changed_options(&frame_buffer_effects_option("1")));
+        assert!(effects.frame_effects_enabled(), "turned on: the switch set");
+    }
+
+    /// ApplyChangedOptions 0x005E1A12: an unchanged EnableFrameBufferEffects jumps over the store, so the switch stays.
+    #[test]
+    fn client_options_apply_changed_options_0x005e1370_leaves_the_switch_for_an_unchanged_frame_effects_option() {
+        let mut effects = FrameEffects::default();
+        assert!(effects.apply_changed_options(&frame_buffer_effects_option("0")));
+        assert!(
+            !effects.apply_changed_options(&frame_buffer_effects_option("0")),
+            "unchanged: no store"
+        );
+        assert!(!effects.frame_effects_enabled());
     }
 
     /// `minlod` above the detail is skipped (0x004600B9), and with the frame effects off only an available effect runs

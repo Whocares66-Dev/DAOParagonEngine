@@ -51,6 +51,7 @@ pub fn apply(
     mut gamma: ResMut<crate::render::display_gamma::GammaOption>,
     definitions: Res<crate::world::level::MaterialDefinitions>,
     mut shadows: ResMut<crate::render::shadow::Quality>,
+    frame_effects: Option<ResMut<crate::render::frame::FrameEffects>>,
     mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
     mut presented: Local<Option<(bool, (u32, u32))>>,
 ) {
@@ -98,9 +99,7 @@ pub fn apply(
     // folder of the old quality and adds the new one's, then the live textures are reloaded). PARTIAL: the mips dropped
     // (`mip_skip`) follow at once, for every picture decoded from now on; the index's folder sources are built once (core's
     // install::Options::textures), so the new folder's files are read after a restart.
-    let quality = t.options.number("VideoOptions.TexturePack").clamp(0.0, 2.0) as i32;
-    if daolib_sys::texture_quality() != quality {
-        daolib_sys::set_texture_quality(quality);
+    if let Some(quality) = apply_changed_texture_pack(&t.options) {
         info!("texture quality {quality}: mips follow now, the texture folder at the next start");
     }
     // The device's reset (`ResetDevice` 0x00865B40) takes the vsync and the window's size from the options again each time it
@@ -130,11 +129,31 @@ pub fn apply(
     if next != *shadows {
         *shadows = next;
     }
+    // The frame effects' switch, from a changed `EnableFrameBufferEffects` (`ApplyChangedOptions` 0x005E1A10 to 0x005E1A23,
+    // between the shadows option and the level; render/frame.rs).
+    if let Some(mut effects) = frame_effects
+        && effects.bypass_change_detection().apply_changed_options(&t.options)
+    {
+        effects.set_changed();
+    }
     let detail = crate::render::shadow::detail_of(&t.options);
     if definitions.0.detail() != detail {
         definitions.0.set_detail(detail);
         info!("graphics detail {detail}: techniques chosen again");
     }
+}
+
+/// Part of `CClientOptions::ApplyChangedOptions` (0x005E1370): a changed `VideoOptions.TexturePack` (0x005E1CBC, `JZ` over the
+/// call when unchanged) gives `SetTextureQuality` (0x00459060, 0x005E1CCE) the option at +0x4A0 as read, unclamped
+/// (`Options::texture_quality`, as the start-up's). The quality set holds the option last applied (nothing else sets it
+/// after the start-up), so the option differing from it is the option changed. Answers the quality set where it changed.
+pub fn apply_changed_texture_pack(options: &crate::ui::options::Options) -> Option<i32> {
+    let quality = options.texture_quality();
+    if daolib_sys::texture_quality() == quality {
+        return None;
+    }
+    daolib_sys::set_texture_quality(quality);
+    Some(quality)
 }
 
 /// The keys the game starts with, by action: keymap.gda (table 292), whose rows are `<Action>_0` and `_1` and whose en-us column
@@ -158,4 +177,38 @@ fn default_keys(install: &daolib_sys::Index) -> std::collections::HashMap<String
         }
     }
     keys
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::options::Options;
+
+    fn texture_pack(value: &str) -> Options {
+        Options::from_texts(Some(&format!("[VideoOptions]\nTexturePack={value}\n")), None)
+    }
+
+    /// CClientOptions::ApplyChangedOptions 0x005E1370: a changed TexturePack hands SetTextureQuality 0x00459060 the option as
+    /// read (0x005E1CC8 reads +0x4A0, 0x005E1CCE calls it, nothing clamps between), and an unchanged one calls nothing
+    /// (0x005E1CBC). One test, as the quality is the process's.
+    #[test]
+    fn client_options_apply_changed_options_0x005e1370_hands_a_changed_texture_pack_to_set_texture_quality() {
+        daolib_sys::set_texture_quality(2);
+        assert_eq!(apply_changed_texture_pack(&texture_pack("0")), Some(0));
+        assert_eq!(daolib_sys::texture_quality(), 0);
+        assert_eq!(
+            apply_changed_texture_pack(&texture_pack("0")),
+            None,
+            "unchanged: no call"
+        );
+        assert_eq!(daolib_sys::texture_quality(), 0);
+        assert_eq!(apply_changed_texture_pack(&texture_pack("1")), Some(1));
+        assert_eq!(
+            apply_changed_texture_pack(&texture_pack("3")),
+            Some(3),
+            "the option as read, not clamped"
+        );
+        assert_eq!(daolib_sys::texture_quality(), 3);
+        daolib_sys::set_texture_quality(2);
+    }
 }
