@@ -56,9 +56,16 @@ pub(crate) use paragon_core::panels::popup::{
     PendingShown, gate, reset_popup, show_pending_dialog_box, shows_pending, unset,
 };
 /// Whether the box's text resolves: the talk table has its string id (`LocString::Resolve` sets +0x25 only then), an
-/// empty text included.
-fn resolves(id: i32, talks: &Talks) -> bool {
-    u32::try_from(id).is_ok_and(|id| talks.string(id).is_some())
+/// empty text included. `LocString::EnsureResolved` (0x004D1E90) answers that byte, resolving the string first unless
+/// it already resolved (its byte +0, set with +0x25 and cleared with it, so a string that failed is looked up again:
+/// the answer is a fresh lookup's). `string` is the talk table's lookup (`Talks::string`): `CTlkTable::GetString`
+/// (0x004E4990) is handed the id as it is, unsigned, -1 like any other (0x004D1DB2), and no table means no string
+/// (0x004D1D9A).
+///
+/// Left: the gender flag Resolve copies to the table before the lookup (0x004D1DA8) chooses the text's variant, not
+/// whether the id is found; `Talks` orders its tables by the hero's gender instead.
+fn resolves(id: i32, string: impl Fn(u32) -> Option<String>) -> bool {
+    string(id as u32).is_some()
 }
 
 /// The script box waiting, shown when no box is up and the mode runs the pending box: written under `GUIPopupLayer` and shown
@@ -67,7 +74,7 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
     let mut t = tree.0.lock().unwrap();
     // A box whose text does not resolve is refused as it is asked for (0x00606BD0), before the one-box gate: it never waits.
     world.0.interface.popups.retain(|p| {
-        let ok = resolves(p.message, &talks);
+        let ok = resolves(p.message, |id| talks.string(id));
         if !ok {
             info!("gui: popup {} has no text: not shown", p.message);
         }
@@ -244,13 +251,51 @@ pub(crate) fn handle_message_script_dialog_result_message(
 mod tests {
     use super::*;
 
-    /// `ShowPopup` 0x00606BD0 shows a box only when `LocString::EnsureResolved` (0x004D1E90) answers: an id the talk table does not have
-    /// (-1, or any with no tables) fails.
+    /// A talk table with string 9 "Find the bandits.", string 8 an empty text and string 0x80000005 "High.", and no other.
+    fn table(id: u32) -> Option<String> {
+        match id {
+            9 => Some("Find the bandits.".into()),
+            8 => Some(String::new()),
+            0x8000_0005 => Some("High.".into()),
+            _ => None,
+        }
+    }
+
+    /// `LocString::EnsureResolved` (0x004D1E90) answers byte +0x25, which `LocString::Resolve` 0x004D1D50 sets (0x004D1E3B)
+    /// when `CTlkTable::GetString` finds the id.
     #[test]
-    fn a_string_id_with_no_entry_fails_the_text_test() {
+    fn a_string_id_the_talk_table_has_resolves() {
+        assert!(resolves(9, table));
+    }
+
+    /// Resolve sets +0x25 on the lookup alone (0x004D1DBA): an entry whose text is empty resolves (its length is
+    /// `LocString::HasText`'s test, 0x004D1EE3, not this one).
+    #[test]
+    fn a_string_id_whose_text_is_empty_resolves() {
+        assert!(resolves(8, table));
+    }
+
+    /// GetString fails (0x004D1DBA) and Resolve clears +0x25 (0x004D1E51): an id the talk table lacks does not resolve.
+    #[test]
+    fn a_string_id_the_talk_table_lacks_does_not_resolve() {
+        assert!(!resolves(7, table));
+    }
+
+    /// The id goes to GetString as it is, unsigned (0x004D1DA3, 0x004D1DB2): -1 is looked up as 0xFFFFFFFF, which resolves
+    /// only where a table has it, and an id with the high bit set that the table has resolves.
+    #[test]
+    fn the_string_id_is_looked_up_unsigned() {
+        assert!(!resolves(-1, table));
+        assert!(resolves(-1, |id| (id == u32::MAX).then(String::new)));
+        assert!(resolves(0x8000_0005_u32 as i32, table));
+    }
+
+    /// With no talk table (g_tlkTable 0x00C1D08C null, the JZ at 0x004D1D9A) no id resolves.
+    #[test]
+    fn with_no_talk_table_no_string_id_resolves() {
         let talks = Talks::default();
-        assert!(!resolves(-1, &talks));
-        assert!(!resolves(1, &talks));
+        assert!(!resolves(9, |id| talks.string(id)));
+        assert!(!resolves(-1, |id| talks.string(id)));
     }
 
     /// 0x0070A988: the layer registers ScriptDialogResultMessage, so the button's text reaches its handler with its numbers;
