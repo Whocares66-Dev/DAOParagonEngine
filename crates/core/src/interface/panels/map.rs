@@ -538,7 +538,7 @@ mod framing_tests {
         };
         let (x, y) = m.world_to_map_position(1.0, 1.0);
         assert_eq!(x, (1.0f32 / 3.0) * 5.0);
-        assert_eq!(x, 1.666_666_75);
+        assert_eq!(x, 1.666_666_7);
         assert_ne!(x, 5.0f32 / 3.0);
         assert_eq!(y, x);
     }
