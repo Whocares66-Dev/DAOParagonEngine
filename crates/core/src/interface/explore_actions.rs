@@ -730,6 +730,28 @@ mod tests {
         );
     }
 
+    /// After a talk (0x00712B42) and after a use (0x00712D0F) the explore camera controller's slot 0x28 is `Stub::NoOp_8`
+    /// (0x00738C90, a bare `RET 0x8`): the click leaves the camera as it was. The focus the host wrote stands, no shake is
+    /// raised, and neither the member nor the target is moved or turned for it.
+    #[test]
+    fn the_camera_does_nothing_after_a_talk_or_a_use() {
+        let (mut w, hero) = party_of_one();
+        let npc = creature(&mut w, "npc", 0);
+        let area = w.module();
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, [1.0, 2.0, 0.0]);
+        w.layout_origin = Some([3.0, 4.0, 5.0]);
+        let pose = |w: &World, id: u32| {
+            let o = w.get(id).unwrap();
+            (o.position, o.orientation)
+        };
+        let before = [pose(&w, hero), pose(&w, npc), pose(&w, chest)];
+        act(&mut w, npc, KIND_TALK);
+        act(&mut w, chest, KIND_USE);
+        assert_eq!(w.layout_origin, Some([3.0, 4.0, 5.0]));
+        assert!(w.camera_shakes.is_empty());
+        assert_eq!([pose(&w, hero), pose(&w, npc), pose(&w, chest)], before);
+    }
+
     /// A use by message is an order as sent: any action, no kind.
     #[test]
     fn a_use_by_message_is_the_order_as_sent() {
