@@ -250,6 +250,73 @@ fn engine_constructors_fill_the_scripts_fields() {
     );
 }
 
+/// EffectAreaOfEffect(1, script, 0) on a creature and the script name its effect keeps in string 0: the name lower-cased,
+/// then ECString::ReplaceFirst (0x004C2FC0, called at 0x00662765 with ".ncs", "" and start 0) on it.
+fn aoe_script_kept(script: &str) -> String {
+    let mut world = World::default();
+    let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+    let stack = run(
+        &mut world,
+        c,
+        vec![
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Resource(Arc::from(script))),
+            Op::Const(Value::Int(1)),
+            Op::Action {
+                command: EFFECT_AREA_OF_EFFECT,
+                args: 3,
+            },
+            Op::Retn,
+        ],
+    );
+    let e = effect(&world, &stack[0]);
+    assert_eq!(e.strings.len(), 1);
+    e.strings[0].clone()
+}
+
+/// ReplaceFirst finds the pattern from the start (0x004C2FCF) and replaces it with "" (0x004C2FE7): the ".ncs" goes.
+#[test]
+fn replace_first_removes_the_ncs_of_an_aoe_script() {
+    assert_eq!(aoe_script_kept("aoe_fire.ncs"), "aoe_fire");
+}
+
+/// One find and one replace, no loop: a second ".ncs" stays.
+#[test]
+fn replace_first_replaces_only_the_first_occurrence() {
+    assert_eq!(aoe_script_kept("a.ncs.ncs"), "a.ncs");
+}
+
+/// The cut is the pattern's length (its size, [EBX+0x14] at 0x004C2FDF): what follows the match is kept whole, and a
+/// ".ncs" anywhere in the name is found, not only at its end.
+#[test]
+fn replace_first_cuts_exactly_the_patterns_length() {
+    assert_eq!(aoe_script_kept("x.ncsy"), "xy");
+    assert_eq!(aoe_script_kept(".ncsaoe"), "aoe");
+}
+
+/// No occurrence: find answers -1 and the replace is skipped (JZ 0x004C2FF4), the name kept as given.
+#[test]
+fn replace_first_leaves_a_name_without_the_pattern() {
+    assert_eq!(aoe_script_kept("aoe_test"), "aoe_test");
+    assert_eq!(aoe_script_kept(""), "");
+}
+
+/// The match is the whole pattern in order: ".nc", "ncs" or ". ncs" alone is not it.
+#[test]
+fn replace_first_matches_only_the_whole_pattern() {
+    assert_eq!(aoe_script_kept("aoe.nc"), "aoe.nc");
+    assert_eq!(aoe_script_kept("aoencs"), "aoencs");
+    assert_eq!(aoe_script_kept("aoe. ncs"), "aoe. ncs");
+}
+
+/// The caller lower-cases first (String::ToLowerAscii, 0x0066271C), so ReplaceFirst's exact search finds an upper-case
+/// ".NCS" too, and the name is kept lower-cased.
+#[test]
+fn replace_first_runs_on_the_lower_cased_name() {
+    assert_eq!(aoe_script_kept("AOE_Fire.NCS"), "aoe_fire");
+    assert_eq!(aoe_script_kept("AOE.Ncs.NCS"), "aoe.ncs");
+}
+
 #[test]
 fn modify_property_applied_and_removed() {
     let mut world = World::default();
