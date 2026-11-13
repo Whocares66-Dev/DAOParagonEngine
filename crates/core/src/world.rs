@@ -4435,4 +4435,51 @@ mod tests {
         w.purse_add(c, 1);
         assert_eq!(update_denominations(w.money(c)), update_denominations(i32::MIN));
     }
+
+    /// GameModeDialog's slot 11 (0x00561A60) answers its +0x2BC, clear while the conversation runs, and its slots 10 and 12
+    /// are false (0x005C5E80), so the controller's take (0x00640C60) takes nothing: a stack mode's request waits on the
+    /// stack and an unforced base request is filed in the base slot, the mode staying 4.
+    #[test]
+    fn get_byte_0x2bc_0x00561a60_an_unfinished_conversation_takes_no_request() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Dialog, true);
+        assert!(w.mode_request_waits(GameMode::Pregame));
+        assert!(w.mode_request_waits(GameMode::Explore));
+        w.switch_mode(GameMode::Pregame, false);
+        w.switch_mode(GameMode::Combat, false);
+        assert_eq!(w.interface.game_mode, GameMode::Dialog);
+        assert_eq!(w.interface.mode_requests.len(), 1);
+        assert_eq!(w.interface.mode_requests[0].mode, GameMode::Pregame);
+        assert_eq!(w.interface.base_mode, GameMode::Combat);
+        w.tick(w.now);
+        assert_eq!(
+            w.interface.game_mode,
+            GameMode::Dialog,
+            "the controller's update takes nothing"
+        );
+    }
+
+    /// The conversation finished (+0x2BC set: the host's end, or its forced base request), the take runs: the oldest stack
+    /// request first, before the base slot, which is kept; with the stack empty, the base slot.
+    #[test]
+    fn get_byte_0x2bc_0x00561a60_a_finished_conversation_takes_the_stack_then_the_base() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode(GameMode::Pregame, false);
+        w.switch_mode(GameMode::Combat, false);
+        w.leave_dialogue();
+        assert_eq!(w.interface.game_mode, GameMode::Pregame);
+        assert!(w.interface.mode_requests.is_empty());
+        assert_eq!(w.interface.base_mode, GameMode::Combat);
+
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode(GameMode::Combat, false);
+        // A forced base request under the conversation is its end: the take goes to the base slot filed meanwhile.
+        w.switch_mode(GameMode::Explore, true);
+        assert_eq!(w.interface.game_mode, GameMode::Combat);
+    }
 }
