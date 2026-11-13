@@ -118,6 +118,16 @@ pub fn gui_fs_command_get_num_2da_rows(args: &str, rows: impl FnOnce(i32) -> Opt
     f64::from(count)
 }
 
+/// `GuiFSCommand::StopMovie` 0x0051CBF0, a movie's "<movie name>": the name the posted `StopMovieMessage` carries
+/// (`StopMovieMessage::StopMovieMessage` 0x0051B130 copies it, 0x0051CC68), which the manager's handler finds the movie
+/// by, exactly ([`handle_message_stop_movie_message`](crate::views::handle_message_stop_movie_message)). The whole
+/// argument is made a wide string (0x0051CC2C), not trimmed, its case and any extension kept; where it is empty (its
+/// length 0, `CMP` at 0x0051CC31) the sending movie's own name (`movie`, the first argument) is assigned over it
+/// (0x0051CC45). The message is always posted (`Messages::Post` to the Scaleform manager, 0x0051CC7E).
+pub fn gui_fs_command_stop_movie<'a>(movie: &'a str, args: &'a str) -> &'a str {
+    if args.is_empty() { movie } else { args }
+}
+
 /// `GUI::MovieRecord::Step` 0x0051ADA0: the time a movie is advanced by, the frame's dt times the movie's time scale
 /// (`FLD` of +0x30 at 0x0051AE23, `FMUL` at 0x0051AE26), stored as a float (0x0051AE35).
 pub fn movie_record_step_dt(dt: f32, time_scale: f32) -> f32 {
@@ -296,5 +306,78 @@ mod tests {
             0.1 * GUI_MOVIE_MAX_TIME_SCALE
         );
         assert_eq!(movie_record_step_dt(0.1, gui_fs_command_set_time_scale("stop")), 0.0);
+    }
+
+    /// `StopMovie` 0x0051CBF0: a non-empty argument is the name posted, whole (0x0051CC2C, copied by 0x0051B130):
+    /// blanks, case, an extension and inner spaces all kept.
+    #[test]
+    fn stop_movie_posts_the_argument_whole() {
+        for name in [
+            "load_town",
+            "LoadScreen",
+            "load_town.gfx",
+            "load.swf",
+            " load_town",
+            "load_town ",
+            "a b",
+        ] {
+            assert_eq!(gui_fs_command_stop_movie("sender", name), name);
+        }
+    }
+
+    /// 0x0051CBF0 with an empty argument (length 0, 0x0051CC31): the sending movie's own name is assigned (0x0051CC45).
+    #[test]
+    fn stop_movie_with_no_name_stops_the_sender() {
+        assert_eq!(gui_fs_command_stop_movie("load_town", ""), "load_town");
+        assert_eq!(gui_fs_command_stop_movie("LoadScreen.gfx", ""), "LoadScreen.gfx");
+    }
+
+    /// 0x0051CBF0 checks the length alone (0x0051CC31): blanks are a name, not the sender's.
+    #[test]
+    fn stop_movie_blanks_are_not_empty() {
+        for blanks in [" ", "  ", "\t", "\n"] {
+            assert_eq!(gui_fs_command_stop_movie("load_town", blanks), blanks);
+        }
+    }
+
+    /// 0x0051CBF0 always posts (0x0051CC7E), and the handler `HandleMessage_StopMovieMessage` 0x00511A50 finds the movie
+    /// by the posted name exactly: an unknown name is still posted and handled, and stops nothing.
+    #[test]
+    fn stop_movie_is_posted_and_handled_whatever_the_name() {
+        let loaded = ["tooltips", "load_town"];
+        for args in ["nothing_loaded", "", "load_town"] {
+            let name = gui_fs_command_stop_movie("sender", args);
+            assert!(
+                crate::views::handle_message_stop_movie_message(name, &loaded).1,
+                "{args:?}"
+            );
+        }
+        let unknown = gui_fs_command_stop_movie("sender", "nothing_loaded");
+        assert_eq!(
+            crate::views::handle_message_stop_movie_message(unknown, &loaded).0,
+            None
+        );
+    }
+
+    /// 0x0051CBF0 into 0x00511A50: the stop reaches the movie only by its exact name. A sender's empty argument stops
+    /// the sender, and a name another case, padded or with an extension stops no movie.
+    #[test]
+    fn stop_movie_reaches_only_the_exactly_named_movie() {
+        let loaded = ["tooltips", "load_town"];
+        let stop = |sender, args| {
+            crate::views::handle_message_stop_movie_message(gui_fs_command_stop_movie(sender, args), &loaded).0
+        };
+        assert_eq!(stop("load_town", ""), Some(1));
+        assert_eq!(stop("tooltips", "load_town"), Some(1));
+        assert_eq!(stop("load_town", "tooltips"), Some(0));
+        for near in [
+            "Load_Town",
+            "load_town.gfx",
+            "load_town.swf",
+            " load_town",
+            "load_town ",
+        ] {
+            assert_eq!(stop("tooltips", near), None, "{near:?}");
+        }
     }
 }

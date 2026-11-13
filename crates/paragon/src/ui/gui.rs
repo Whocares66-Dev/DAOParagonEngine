@@ -2524,23 +2524,18 @@ impl Host for Hook {
                 None
             }
             // The load screens' `FinishIntro` and `FinishOutro` (LoadScreen.as): `GuiFSCommand::StopMovie` 0x0051CBF0 posts a
-            // StopMovieMessage for the movie named, this movie's own when the name is empty, and the manager's handler
+            // StopMovieMessage for the movie named, as it is, this movie's own when the name is empty (core's
+            // `gui_fs_command_stop_movie`), and the manager's handler
             // (0x00511A50 -> 0x00511940) lets go of the buttons and runs `_root.FinishSceneFromGame`, whose `EndMovie` ends the
             // scene and clears the movie's intervals (SceneManager.as). The post is delivered in the GUI update, after the
             // movies' step: the call waits in `invokes` for the movie's next turn.
             "StopMovie" => {
-                let movie = match args.trim() {
-                    "" => self.movie.clone(),
-                    name => name
-                        .trim_end_matches(".swf")
-                        .trim_end_matches(".gfx")
-                        .to_ascii_lowercase(),
-                };
+                let movie = paragon_core::gui_fs_command_stop_movie(&self.movie, args);
                 self.tree
                     .lock()
                     .unwrap()
                     .invokes
-                    .push(Invoke::new(&movie, "_root", "FinishSceneFromGame"));
+                    .push(Invoke::new(movie, "_root", "FinishSceneFromGame"));
                 None
             }
             // "<scale>": the movie's playback speed (`GuiFSCommand::SetTimeScale` 0x0051BEE0, core's

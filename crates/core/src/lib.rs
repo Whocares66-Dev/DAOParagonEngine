@@ -210,7 +210,7 @@ pub use interface::chains::{
 };
 pub use interface::gui::{
     GUI_MOVIE_TIME_SCALE, GUI_OPENED, gui_closed, gui_fs_command_get_num_2da_rows, gui_fs_command_set_time_scale,
-    gui_fs_command_set_value, gui_movie_set_time_scale, gui_opened, movie_record_step_dt,
+    gui_fs_command_set_value, gui_fs_command_stop_movie, gui_movie_set_time_scale, gui_opened, movie_record_step_dt,
 };
 pub use interface::levelup::{
     ATTRIBUTE_POINTS, ATTRIBUTES, CHARGEN_ASSIGN_ABILITIES, CHARGEN_ASSIGN_ATTRIBUTES, CHARGEN_END, Points,
