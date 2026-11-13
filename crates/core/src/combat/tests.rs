@@ -965,6 +965,123 @@ fn a_tactics_item_is_kept_by_id() {
     assert!(!refresh_tactic_items(&mut w, other));
 }
 
+/// A creature of the party pool with one tactics row (row 1) set to `row`, and an item it holds with tag, resref and
+/// ability; for `PartyTacticEntry::RefreshItem` (0x007ACDF0).
+fn refresh_item_setup(row: impl FnOnce(u32) -> Tactic) -> (World, u32, u32) {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(1), I(0)]);
+    let i = item(&mut w, c, true);
+    {
+        let o = w.get_mut(i).unwrap();
+        o.tag = "item_tag".into();
+        o.resref = "item_resref".into();
+        o.item.as_mut().unwrap().ability = 11;
+    }
+    let t = row(i);
+    *w.get_mut(c).unwrap().creature.tactics.get_mut(&1).unwrap() = t;
+    (w, c, i)
+}
+
+fn refreshed(w: &mut World, c: u32) -> Tactic {
+    assert!(refresh_tactic_items(w, c));
+    tactics_of(w, c).unwrap().entries[0].clone()
+}
+
+/// 0x007ACF81..0x007AD035: Command not 7 empties CommandItem, the tag and the resref; CommandParam stays.
+#[test]
+fn refresh_item_another_command_clears_the_item() {
+    let (mut w, c, _) = refresh_item_setup(|i| Tactic {
+        command: 4,
+        param: 5,
+        command_item: i,
+        item_tag: "old_tag".into(),
+        item_resref: "old_resref".into(),
+        ..Tactic::default()
+    });
+    let t = refreshed(&mut w, c);
+    assert_eq!(t.command_item, OBJECT_INVALID);
+    assert!(t.item_tag.is_empty() && t.item_resref.is_empty());
+    assert_eq!((t.command, t.param), (4, 5));
+}
+
+/// 0x007ACE73..0x007ACEF0: a Use Item row's live item gives its tag, resref and ability; CommandItem stays.
+#[test]
+fn refresh_item_a_live_item_gives_tag_resref_and_ability() {
+    let (mut w, c, i) = refresh_item_setup(|i| Tactic {
+        command: TACTIC_USE_ITEM,
+        param: 5,
+        command_item: i,
+        item_tag: "old_tag".into(),
+        item_resref: "old_resref".into(),
+        ..Tactic::default()
+    });
+    let t = refreshed(&mut w, c);
+    assert_eq!(t.command_item, i);
+    assert_eq!(
+        (t.item_tag.as_str(), t.item_resref.as_str()),
+        ("item_tag", "item_resref")
+    );
+    assert_eq!(t.param, 11);
+}
+
+/// 0x007ACE6D..0x007ACEF7: the item gone, CommandItem becomes -1; tag, resref and CommandParam stay.
+#[test]
+fn refresh_item_a_gone_item_drops_the_id_and_keeps_the_rest() {
+    let (mut w, c, i) = refresh_item_setup(|i| Tactic {
+        command: TACTIC_USE_ITEM,
+        param: 5,
+        command_item: i,
+        item_tag: "old_tag".into(),
+        item_resref: "old_resref".into(),
+        ..Tactic::default()
+    });
+    w.destroy(i);
+    let t = refreshed(&mut w, c);
+    assert_eq!(t.command_item, OBJECT_INVALID);
+    assert_eq!((t.item_tag.as_str(), t.item_resref.as_str()), ("old_tag", "old_resref"));
+    assert_eq!(t.param, 5);
+}
+
+/// GetItemById (0x005D5870) finds only an item: an id naming a creature counts as gone.
+#[test]
+fn refresh_item_an_id_naming_no_item_counts_as_gone() {
+    let (mut w, c, _) = refresh_item_setup(|_| Tactic::default());
+    let other = creature(&mut w);
+    w.get_mut(c).unwrap().creature.tactics.insert(
+        1,
+        Tactic {
+            command: TACTIC_USE_ITEM,
+            param: 5,
+            command_item: other,
+            item_tag: "old_tag".into(),
+            item_resref: "old_resref".into(),
+            ..Tactic::default()
+        },
+    );
+    let t = refreshed(&mut w, c);
+    assert_eq!(t.command_item, OBJECT_INVALID);
+    assert_eq!((t.item_tag.as_str(), t.item_resref.as_str()), ("old_tag", "old_resref"));
+    assert_eq!(t.param, 5);
+}
+
+/// 0x007ACE50 JZ 0x007ACF07: a Use Item row with CommandItem -1 keeps its item, strings and CommandParam.
+#[test]
+fn refresh_item_a_use_item_row_with_no_item_is_unchanged() {
+    let row = Tactic {
+        command: TACTIC_USE_ITEM,
+        param: 5,
+        command_item: OBJECT_INVALID,
+        item_tag: "old_tag".into(),
+        item_resref: "old_resref".into(),
+        ..Tactic::default()
+    };
+    let kept = row.clone();
+    let (mut w, c, _) = refresh_item_setup(move |_| row);
+    assert_eq!(refreshed(&mut w, c), kept);
+}
+
 /// The tactics tables as the shipped ones have the rows the test uses (137, 139, 140, 141), and abi_base: 50 a
 /// talent of UseType 4 shown in tactics with no AOE_Type, 51 a mode (UseType 2) shown, 52 a talent not shown, 60 an
 /// item's ability for an enemy (TargetType 4) shown.
