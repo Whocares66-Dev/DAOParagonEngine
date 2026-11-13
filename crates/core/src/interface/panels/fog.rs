@@ -18,6 +18,11 @@ const CLIP_SCALE: f64 = 2.0;
 /// full map: 0.95 of it (0xC38DF4, 0x007C9A50).
 pub const RADIUS: f32 = 36.0;
 pub const SEEN: f32 = RADIUS * 0.95;
+/// The double 2.0 at 0x00AE7108 `ExploredAreaMap::RequestMaskRepaint` (0x007C9D70) doubles the brush scale by, twice (loaded
+/// at 0x007C9DA1).
+const BRUSH_DOUBLE: f64 = 2.0;
+/// The double 1.25 at 0x00AFEBD0 `ExploredAreaMap::RequestMaskRepaint` (0x007C9D70) widens the brush scale by (0x007C9DAB).
+const BRUSH_SPREAD: f64 = 1.25;
 
 /// The explored cells of an area.
 #[derive(Clone, Debug, PartialEq)]
@@ -183,9 +188,11 @@ impl Grid {
         if self.w == 0 || self.h == 0 || brush.len() < brush_w * brush_h || brush_w == 0 || brush_h == 0 {
             return rgba;
         }
-        // The brush scale is a float (`GUIMap+0xC4`, read at 0x0072F05A).
-        let scale = (180.0 / (self.max.0 - self.min.0)) as f32;
-        let side = f64::from(scale) * MASK as f64 / 2.0;
+        // The brush scale, a float (`GUIMap+0xC4`): the radius over the rectangle's width, doubled twice and widened
+        // ([`BRUSH_DOUBLE`], [`BRUSH_SPREAD`]), 180 / width for the 36 m radius. A clip unit is half the mask's side.
+        let scale = (f64::from(RADIUS) / (self.max.0 - self.min.0) * BRUSH_DOUBLE * BRUSH_DOUBLE * BRUSH_SPREAD) as f32;
+        let clip_unit = MASK as f64 / CLIP_SCALE;
+        let side = f64::from(scale) * clip_unit;
         let reach = (side * std::f64::consts::SQRT_2 / 2.0).ceil() as i64 + 1;
         let sample = |u: f64, v: f64| -> f64 {
             // Bilinear, clamped at the edge, with the texel centres half a texel in.
@@ -221,7 +228,7 @@ impl Grid {
                         // the quad's own units, then its texture coordinate: u = x + 1/2, v = y + 1/2 ([`QUAD_HALF`]), so the
                         // brush's first row is the quad's -y edge. A pixel is sampled at its whole coordinates, as the
                         // Direct3D 9 draw of 0x0072F0F7 rasterises (the viewport's 0 to 256 maps clip -1 to 1).
-                        let (dx, dy) = ((x as f64 - cx) * 2.0 / MASK as f64, (cy - y as f64) * 2.0 / MASK as f64);
+                        let (dx, dy) = ((x as f64 - cx) / clip_unit, (cy - y as f64) / clip_unit);
                         let (bx, by) = (
                             (m11 * dx - m01 * dy) / det + QUAD_HALF,
                             (m00 * dy - m10 * dx) / det + QUAD_HALF,
