@@ -2379,10 +2379,14 @@ impl Host for Hook {
                 }
                 None
             }
-            // The menu's New Game (the engine: GUIScene's LoadModule, then the module's creation): `LoadModule <module>`.
+            // The menu's New Game (the engine: GUIScene's LoadModule, then the module's creation): `LoadModule <module>`,
+            // handed on with the movie that sent it (`GuiFSCommand::LoadModule` 0x0051B8D0's first argument).
             "LoadModule" => {
                 self.log(format!("LoadModule {args}"));
-                self.messages.lock().unwrap().push(format!("LoadModule {args}"));
+                self.messages
+                    .lock()
+                    .unwrap()
+                    .push(format!("LoadModule {} {args}", self.movie));
                 None
             }
             // The start menu's Quit (StartMenu.as:150): the game quits (0x0051BB50).
@@ -3992,20 +3996,43 @@ fn chargen_message(
         return true;
     }
     match name {
-        // New Game (`LoadModule single player`, `GuiFSCommand::LoadModule` 0x0051B8D0): the module is loaded and its start events
-        // sent (front_end below); its start script plays the intro, whose end opens creation (StartCharGen). The other campaigns are
-        // not played: the start menu's branch for an enabled Awakening add-in (DAO_PRC_EP_1, 0x0051B9BA), which pushes the NewGame
-        // screen instead, is not ported (add-ins are not played), and the "ep1_NewGame" online telemetry is not needed.
+        // New Game (`LoadModule <movie> single player`, `GuiFSCommand::LoadModule` 0x0051B8D0, `load_module`): the module is
+        // loaded and its start events sent (front_end below); its start script plays the intro, whose end opens creation
+        // (StartCharGen). The load itself (`CClientExoApp::LoadModule` 0x005D95C0) is the single player campaign's alone: no
+        // other module is made (scripting::world_of_campaign).
+        //
+        // Left: the add-in asked of is never enabled here. `AddInsManager::IsEnabled` (0x005EF260) reads the add-in record's
+        // enabled byte (+0x15D), which the install's index does not give (its add-in records are a name and a title), and
+        // the screen the branch pushes, NewGame (scene 0x3F, the add-in campaigns' choice), is one Paragon has not: taking the
+        // branch would only leave the start menu with no way into a game. Should it be taken, the message goes to its handler.
         "LoadModule" => {
             if tree.front_end == 0 {
-                if args.trim().eq_ignore_ascii_case("single player") {
-                    tree.front_end = 3;
-                    tree.module_asked = true;
-                    tree.pushed.clear();
-                    tree.screen = Screen::None;
-                    info!("front end: new game, the module loaded");
-                } else {
-                    warn!("front end: no campaign {args} but the single player one");
+                let (movie, module) = args.split_once(' ').unwrap_or((args, ""));
+                match paragon_core::panels::messages::load_module(movie, module.trim(), |_| false) {
+                    paragon_core::panels::messages::LoadModuleStep::PushGuiScreen(screen) => {
+                        drop(tree);
+                        // The message sent, 0x004D20C0 at 0x0051BA27.
+                        return screen_message(
+                            &format!("PushGUIScreenMessage {screen}"),
+                            shared,
+                            world,
+                            install,
+                            cache,
+                            talks,
+                        );
+                    }
+                    paragon_core::panels::messages::LoadModuleStep::Load(module)
+                        if module.eq_ignore_ascii_case(paragon_core::panels::messages::SINGLE_PLAYER_MODULE) =>
+                    {
+                        tree.front_end = 3;
+                        tree.module_asked = true;
+                        tree.pushed.clear();
+                        tree.screen = Screen::None;
+                        info!("front end: new game, the module loaded");
+                    }
+                    paragon_core::panels::messages::LoadModuleStep::Load(module) => {
+                        warn!("front end: no campaign {module} but the single player one");
+                    }
                 }
             }
         }

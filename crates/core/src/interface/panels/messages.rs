@@ -220,9 +220,121 @@ pub fn set_cursor_name(message: &str) -> Option<String> {
     (find(head)?.name == "SetCursorMessage").then(|| rest.trim().to_owned())
 }
 
+/// The start menu's movie (the wide string at 0x00AF5964, which `GUIStartMenu`'s constructor 0x0072E910 gives its scene as
+/// the movie, at 0x0072E93F): the sender `GuiFSCommand::LoadModule` asks the add-in of (0x0051B95F).
+pub const START_MENU_MOVIE: &str = "startmenu2";
+
+/// The base campaign's module (the wide string at 0x00AF5948, which the modules' listing 0x005DCD00 skips, at 0x005DCE38):
+/// the module `GuiFSCommand::LoadModule` asks the add-in of (0x0051B97D).
+pub const SINGLE_PLAYER_MODULE: &str = "single player";
+
+/// The add-in whose being enabled sends the start menu's New Game to the campaigns' screen (the wide string at 0x00AF592C,
+/// asked of `AddInsManager::IsEnabled` at 0x0051B9BA).
+pub const CAMPAIGN_ADD_IN: &str = "DAO_PRC_EP_1";
+
+/// The screen pushed in place of the load (the wide string at 0x00AF591C, the `PushGUIScreenMessage`'s name at 0x0051B9EC).
+pub const NEW_GAME_SCREEN: &str = "NewGame";
+
+/// What a movie's `LoadModule` command comes to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoadModuleStep {
+    /// A `PushGUIScreenMessage` of this name is sent (0x0051BA27) and no module is loaded.
+    PushGuiScreen(&'static str),
+    /// The module of this name is loaded (`CClientExoApp::LoadModule` 0x005D95C0, at 0x0051BB15).
+    Load(String),
+}
+
+/// `GuiFSCommand::LoadModule` (0x0051B8D0), a movie's `LoadModule <module>`: `movie` is the command's first argument and
+/// `module` its second. The start menu's movie ([`START_MENU_MOVIE`], without case, 0x0051B970) asking for the base
+/// campaign ([`SINGLE_PLAYER_MODULE`], without case, 0x0051B989) while [`CAMPAIGN_ADD_IN`] is enabled (`enabled`:
+/// `AddInsManager::IsEnabled` 0x005EF260, asked only then, 0x0051B9BA) pushes [`NEW_GAME_SCREEN`] and loads nothing
+/// (the jump at 0x0051BA78 passes the load). Every other command loads the module as it was named (0x0051BAFE).
+///
+/// That the first argument is the sending movie's name is inferred [I] from the string it is compared with being the one
+/// the start menu's scene is made with; the command's dispatcher is not among this function's callers on record.
+///
+/// Not kept: the online telemetry ('GAME' 0x47414D45, 'POCM' 0x4D434F50 and the module, `ForScript_SendOnlineTelemetry`
+/// 0x0047D4D0 at 0x0051BAC0), sent before the load for the start menu's movie and for the movie named at 0x00AF5904
+/// (0x0051BA86), which goes to the online service and leaves nothing in the game. The cases of a null argument or no
+/// game (0x0051B922 to 0x0051B937), which go straight to the load, are not a movie's command's: it always has both.
+pub fn load_module(movie: &str, module: &str, enabled: impl FnOnce(&str) -> bool) -> LoadModuleStep {
+    if movie.eq_ignore_ascii_case(START_MENU_MOVIE)
+        && module.eq_ignore_ascii_case(SINGLE_PLAYER_MODULE)
+        && enabled(CAMPAIGN_ADD_IN)
+    {
+        LoadModuleStep::PushGuiScreen(NEW_GAME_SCREEN)
+    } else {
+        LoadModuleStep::Load(module.to_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `load_module` with the add-in's answer fixed, and the names it was asked about.
+    fn load(movie: &str, module: &str, enabled: bool) -> (LoadModuleStep, Vec<String>) {
+        let mut asked = Vec::new();
+        let step = load_module(movie, module, |name| {
+            asked.push(name.to_owned());
+            enabled
+        });
+        (step, asked)
+    }
+
+    /// `GuiFSCommand::LoadModule` 0x0051B8D0: the start menu's movie asking for the base campaign while the add-in is enabled
+    /// sends the push of the NewGame screen (0x0051BA27) and loads nothing (0x0051BA78).
+    #[test]
+    fn load_module_0x0051b8d0_pushes_the_new_game_screen_for_an_enabled_add_in() {
+        let (step, _) = load(START_MENU_MOVIE, SINGLE_PLAYER_MODULE, true);
+        assert_eq!(step, LoadModuleStep::PushGuiScreen(NEW_GAME_SCREEN));
+        assert_eq!(NEW_GAME_SCREEN, "NewGame");
+        assert_eq!(START_MENU_MOVIE, "startmenu2");
+        assert_eq!(SINGLE_PLAYER_MODULE, "single player");
+    }
+
+    /// 0x0051B8D0: with the add-in not enabled (0x0051B9C1 to 0x0051B9C7) the start menu's base campaign is loaded as named.
+    #[test]
+    fn load_module_0x0051b8d0_loads_the_campaign_where_the_add_in_is_not_enabled() {
+        let (step, asked) = load(START_MENU_MOVIE, SINGLE_PLAYER_MODULE, false);
+        assert_eq!(step, LoadModuleStep::Load(SINGLE_PLAYER_MODULE.to_owned()));
+        assert_eq!(asked, [CAMPAIGN_ADD_IN]);
+    }
+
+    /// 0x0051B8D0: the start menu's movie asking for another module loads it as named, the add-in not asked about
+    /// (0x0051B990 passes the call at 0x0051B9BA).
+    #[test]
+    fn load_module_0x0051b8d0_loads_another_module_without_asking_the_add_in() {
+        for module in ["my module", "single player 2", "single", ""] {
+            let (step, asked) = load(START_MENU_MOVIE, module, true);
+            assert_eq!(step, LoadModuleStep::Load(module.to_owned()), "{module}");
+            assert!(asked.is_empty(), "{module}");
+        }
+    }
+
+    /// 0x0051B8D0: another movie's command loads the module as named, the base campaign with the add-in enabled included,
+    /// the add-in not asked about (0x0051B977 to 0x0051BA7D).
+    #[test]
+    fn load_module_0x0051b8d0_loads_for_any_other_movie_without_asking_the_add_in() {
+        for movie in ["newgame", "startmenu", "startmenu22", "chargen", ""] {
+            let (step, asked) = load(movie, SINGLE_PLAYER_MODULE, true);
+            assert_eq!(step, LoadModuleStep::Load(SINGLE_PLAYER_MODULE.to_owned()), "{movie}");
+            assert!(asked.is_empty(), "{movie}");
+        }
+    }
+
+    /// 0x0051B8D0: both names are compared without case (`EqualsNoCase` at 0x0051B970 and 0x0051B989), the add-in is asked
+    /// about as DAO_PRC_EP_1 (0x0051B992), and a module that is loaded keeps the case it was named with.
+    #[test]
+    fn load_module_0x0051b8d0_compares_the_names_without_case() {
+        let (step, asked) = load("StartMenu2", "Single Player", true);
+        assert_eq!(step, LoadModuleStep::PushGuiScreen(NEW_GAME_SCREEN));
+        assert_eq!(asked, ["DAO_PRC_EP_1"]);
+        assert_eq!(CAMPAIGN_ADD_IN, "DAO_PRC_EP_1");
+        let (step, asked) = load("STARTMENU2", "SINGLE PLAYER", false);
+        assert_eq!(step, LoadModuleStep::Load("SINGLE PLAYER".to_owned()));
+        assert_eq!(asked, ["DAO_PRC_EP_1"]);
+    }
 
     /// The message a movie sends to change the cursor carries the cursor's name and nothing else makes one.
     #[test]
