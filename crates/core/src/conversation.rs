@@ -1774,6 +1774,90 @@ mod tests {
         assert_eq!(speaker_of(&world, owner, &format!("HENCH:{leader_tag}")), owner);
     }
 
+    /// A world for `ECString::StartsWith` (0x004C2E50) as ResolveObjectTag calls it (0x007F2E11, `HENCH`, 5): an owner, one
+    /// follower in the active party, and a creature beside the owner carrying each of `decoys` as its tag, which the
+    /// resolver's last branch finds when the tag is not taken as a party member's. Answers (world, owner, follower, decoys).
+    fn starts_with_world(decoys: &[&str]) -> (World, u32, u32, Vec<u32>) {
+        let mut world = World::default();
+        let owner = world.add(ObjectType::Creature, "o", "o", 0, [0.0; 3]);
+        let follower = world.add(ObjectType::Creature, "follower", "f", 0, [50.0, 0.0, 0.0]);
+        crate::party::set_follower_state(&mut world, follower, crate::party::ACTIVE);
+        let ids = decoys
+            .iter()
+            .map(|tag| world.add(ObjectType::Creature, tag, "d", 0, [1.0, 0.0, 0.0]))
+            .collect();
+        (world, owner, follower, ids)
+    }
+
+    /// StartsWith (0x004C2E50): a string at least n long whose first n units are s's answers true (compare at 0x004C2F33,
+    /// `setz` at 0x004C2F3A), so a ten-unit tag beginning `HENCH` is a party member's, not the creature carrying that tag.
+    #[test]
+    fn starts_with_0x004c2e50_is_true_for_the_prefix() {
+        let (world, owner, follower, decoys) = starts_with_world(&["HENCHMAN_1"]);
+        assert_eq!(crate::party::members_in_order(&world)[1], follower);
+        let found = resolve_object_tag(&world, "HENCHMAN_1", owner, false);
+        assert_eq!(found, Some(follower));
+        assert_ne!(found, Some(decoys[0]));
+        assert_eq!(
+            resolve_object_tag(&world, "HENCH:follower", owner, false),
+            Some(follower)
+        );
+    }
+
+    /// StartsWith (0x004C2E50): one unit of the first n differing answers false (the compare's result not zero, 0x004C2F38),
+    /// whichever unit it is: the tag is then an object's, found nearest the owner.
+    #[test]
+    fn starts_with_0x004c2e50_is_false_where_a_unit_of_the_prefix_differs() {
+        let tags = ["XENCHMAN_1", "HENCXMAN_1", "HENXHMAN_1"];
+        let (world, owner, _, decoys) = starts_with_world(&tags);
+        for (tag, decoy) in tags.iter().zip(&decoys) {
+            assert_eq!(resolve_object_tag(&world, tag, owner, false), Some(*decoy), "{tag}");
+        }
+    }
+
+    /// StartsWith (0x004C2E50) compares units (`std::wstring::compare` 0x00414170), exact in case.
+    #[test]
+    fn starts_with_0x004c2e50_is_exact_in_case() {
+        let tags = ["henchman_1", "Henchman_1", "HENCh_follower"];
+        let (world, owner, _, decoys) = starts_with_world(&tags);
+        for (tag, decoy) in tags.iter().zip(&decoys) {
+            assert_eq!(resolve_object_tag(&world, tag, owner, false), Some(*decoy), "{tag}");
+        }
+    }
+
+    /// StartsWith (0x004C2E50) compares from offset 0 only (`push ebx`, zero, at 0x004C2F30): `HENCH` later in the string
+    /// is not a match.
+    #[test]
+    fn starts_with_0x004c2e50_looks_only_at_the_start() {
+        let tags = ["_HENCHMAN_1", "MAN_HENCH_1"];
+        let (world, owner, _, decoys) = starts_with_world(&tags);
+        for (tag, decoy) in tags.iter().zip(&decoys) {
+            assert_eq!(resolve_object_tag(&world, tag, owner, false), Some(*decoy), "{tag}");
+        }
+    }
+
+    /// StartsWith (0x004C2E50): a string shorter than n and not s's length answers false (0x004C2EB1 `jnz`), so a proper
+    /// prefix of `HENCH` is not a match; ResolveObjectTag never asks it of one (0x007F2DFF `cmp eax, 9; jbe`), the tag an
+    /// object's either way.
+    #[test]
+    fn starts_with_0x004c2e50_is_false_for_a_string_shorter_than_the_prefix() {
+        let tags = ["HENC", "H"];
+        let (world, owner, _, decoys) = starts_with_world(&tags);
+        for (tag, decoy) in tags.iter().zip(&decoys) {
+            assert_eq!(resolve_object_tag(&world, tag, owner, false), Some(*decoy), "{tag}");
+        }
+    }
+
+    /// ResolveObjectTag (0x007F2D80) asks StartsWith only of a tag of ten units or more (0x007F2DFF `cmp eax, 9; jbe`): a
+    /// nine-unit tag beginning `HENCH` is an object's tag, a ten-unit one a party member's.
+    #[test]
+    fn a_hench_tag_under_ten_units_is_an_objects_tag() {
+        let tags = ["HENCHMAN1", "HENCHMAN_1"];
+        let (world, owner, follower, decoys) = starts_with_world(&tags);
+        assert_eq!(resolve_object_tag(&world, "HENCHMAN1", owner, false), Some(decoys[0]));
+        assert_eq!(resolve_object_tag(&world, "HENCHMAN_1", owner, false), Some(follower));
+    }
+
     /// ApplyLineActiveSwitches (0x007F0620): only a creature is switched (0x007F06EE `test esi, esi; jz skip` after
     /// GetCreatureById), found through the resolver with inactive ones.
     #[test]
