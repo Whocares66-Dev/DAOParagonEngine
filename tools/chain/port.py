@@ -374,25 +374,32 @@ def names(wt, r, why):
 # The crates whose clippy and tests the batch's check runs itself, each with its package and its test targets: the two
 # the gate runs clippy over (gate.sh). The shim's bindings are here since trains 183311 and 185258 were the first to see
 # a batch's lint there, a native function it declared that the shim does not have, and a test that fails over the
-# install. The app's build, and so its tests' run, stays the train's.
-CHECKED = {"crates/core/": ("paragon-core", ("--lib",)), "crates/daolib-sys/": ("daolib-sys", ("--lib", "--tests"))}
+# install. The app's build, and so its tests' run, stays the train's. The last of the three says whether the crate's
+# whole suite is run or only the batch's own tests: the core's is run whole, since a batch that broke a test already
+# there (b2-1112-221055, in crates/core/tests/items.rs) passed its check, failed its train, and no batch could be blamed
+# for a file none had touched. Measured as a slot runs it: 463 s to build the suite the first time in a build folder,
+# then 27 s after an edit against 19 s for the unit tests alone. The bindings' suite reads the install and stays named.
+CHECKED = {"crates/core/": ("paragon-core", ("--lib", "--tests"), True),
+           "crates/daolib-sys/": ("daolib-sys", ("--lib", "--tests"), False)}
 
 
 def run_tests(wt, env, tests):
-    """The named tests run, and only those (the whole suite is the train's): None, or what fails. A test in a crate
-    the check runs (CHECKED) must be seen to pass; a test anywhere else cannot be run without building the app, so the
-    app is type-checked with its tests (once for the batch) and the test runs in the train."""
+    """The batch's tests run, with the whole suite of a crate CHECKED says to run whole: None, or what fails. A named
+    test in a crate the check runs must be seen to pass; a test anywhere else cannot be run without building the app, so
+    the app is type-checked with its tests (once for the batch) and the test runs in the train."""
     tests = sorted({t for t in tests if re.fullmatch(r"\w+", t)})
     ran = set()
-    for folder, (package, targets) in CHECKED.items():
+    for folder, (package, targets, whole) in CHECKED.items():
         mine = [t for t in tests if sh("git", "grep", "-q", "-E", r"fn %s\b" % t, "--", folder, cwd=wt)[0] == 0]
         ran.update(mine)
-        if mine:
-            rc, out = cargo("test", "-p", package, *targets, "--", *mine, cwd=wt, env=env)
+        if mine or whole:
+            rc, out = cargo("test", "-p", package, *targets, *([] if whole else ["--"] + mine), cwd=wt, env=env)
             unseen = [t for t in mine if not re.search(r"\b%s \.\.\. ok" % re.escape(t), out)]
             if rc or unseen:
-                return "the batch's tests fail (cargo test -p %s %s -- <them>):\n" % (package, " ".join(targets)) + "\n".join(
-                    [l for l in out.splitlines() if re.search(r"^error|panicked|assertion|^\s+(left|right):|FAILED|^\s+-->|test result|undefined symbol", l)]
+                head = ("the crate's tests fail (cargo test -p %s %s), one of the batch's or one already there that its change breaks"
+                        if whole else "the batch's tests fail (cargo test -p %s %s -- <them>)") % (package, " ".join(targets))
+                return head + ":\n" + "\n".join(
+                    [l for l in out.splitlines() if re.search(r"^error|panicked|assertion|^\s+(left|right):|FAILED|^\s+-->|undefined symbol", l)]
                     + ["did not run: " + t for t in unseen if not rc])[-4000:]
     if ran != set(tests):
         rc, out = cargo("check", "-p", "paragon", "--tests", cwd=wt, env=env)
@@ -405,7 +412,7 @@ def run_tests(wt, env, tests):
 def batch_check(wt, env, log, tests, since):
     """The batch's one check, on the worktree as committed: the lint over everything it adds, clippy as the gate runs it
     over the core crate and any other of CHECKED the batch changes (the agents only type-check, and the first train
-    failed on two lints in their tests), and the tests the batch added. `since` is where the batch began. None, or what
+    failed on two lints in their tests), and the tests (run_tests). `since` is where the batch began. None, or what
     fails."""
     diff = sh("git", "diff", since, "HEAD", cwd=wt)[1]
     with open(log + ".diff", "w", encoding="utf-8") as f:
@@ -413,7 +420,7 @@ def batch_check(wt, env, log, tests, since):
     rc, out = sh(sys.executable, os.path.join(HERE, "lint.py"), log + ".diff", "--tree", wt, cwd=wt)
     if rc:
         return "the lint flags:\n" + out[-4000:]
-    packages = [p for folder, (p, _) in CHECKED.items() if p == "paragon-core" or any(f.startswith(folder) for f in files_of(diff))]
+    packages = [p for folder, (p, _, _) in CHECKED.items() if p == "paragon-core" or any(f.startswith(folder) for f in files_of(diff))]
     # What clippy can fix itself it fixes, as a commit of the batch; an agent sees only what needs judgement.
     for p in packages:
         cargo("clippy", "-p", p, "--all-targets", "--fix", "--allow-dirty", "--allow-staged", cwd=wt, env=env)
