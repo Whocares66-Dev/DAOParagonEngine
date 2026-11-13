@@ -276,9 +276,10 @@ pub(crate) fn step_emitter(
             let total: f32 = sim.shapes.iter().map(|s| s.volume).sum();
             let mut sources = Vec::new();
             for (i, shape) in sim.shapes.iter().enumerate() {
-                sim.shares[i] += count as f32 * if total > 0.0 { shape.volume / total } else { 0.0 };
-                let whole = sim.shares[i].floor();
-                sim.shares[i] -= whole;
+                // A carry of exactly 1 waits for the next step (Update 0x00552CF0, 0x00553253).
+                let (carry, whole) =
+                    paragon_core::emitter_update::shape_share(sim.shares[i], count as u32, shape.volume, total);
+                sim.shares[i] = carry;
                 sources.extend(std::iter::repeat_n(Some(i), whole as usize));
             }
             sources
@@ -300,12 +301,15 @@ pub(crate) fn step_emitter(
         } else if sim.particles.len() >= MOST_PARTICLES {
             break;
         }
-        // A linked emitter born by the metre lays its joints evenly along its move, the last on
-        // its place (0x00553330); any other is born at a random point of the move.
-        let along = if linked && emitter.birth_rate_per_meter {
-            (i + 1) as f32 / count as f32
+        // A linked emitter born by the metre lays its joints evenly along its move, the last on its place, the move times
+        // i + 1 over the count (0x00553358-0x005533C6); any other is born at a random point of the move, a draw over 32767
+        // (0x005533DA-0x00553432, the double at 0x00AF7EB0). One born on a shape draws no point of the move (0x005531A0).
+        let at = if source.is_some() {
+            to
+        } else if linked && emitter.birth_rate_per_meter {
+            from + (to - from) * (i + 1) as f32 / count as f32
         } else {
-            random.unit()
+            from + (to - from) * random.u()
         };
         let placed = source.zip(attach).map(|(at, a)| {
             let (p, n) = sample_shape(&sim.shapes[at], a.surface, random);
@@ -325,7 +329,7 @@ pub(crate) fn step_emitter(
         let mut p = birth(
             emitter,
             &live,
-            from + (to - from) * along,
+            at,
             placed,
             now,
             x_axis,
@@ -466,6 +470,253 @@ mod tests {
         assert!((xs[0] - 1.9).abs() < 1e-4, "{xs:?}");
         assert!((xs[1] - 5.0).abs() < 1e-4, "{xs:?}");
         assert!(sim.particles[2].age < 0.0, "the hit one is aged -1");
+    }
+
+    fn resting(age: f32) -> Particle {
+        Particle {
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            body: Vec3::ZERO,
+            age,
+            inv_life: 0.01,
+            size: 1.0,
+            spin: 0.0,
+            angle: 0.0,
+            frame: 0.0,
+            axes: (Vec3::X, Vec3::Y),
+        }
+    }
+
+    /// Update 0x00552CF0, 0x00552E02-0x00552E3B: an update is one step of the delta it is given, which ages each particle
+    /// by that delta once.
+    #[test]
+    fn an_update_is_one_step_of_its_delta() {
+        let emitter = Emitter {
+            life: 100.0,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.particles.push(resting(0.5));
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.25,
+            a,
+            a,
+            a,
+            a,
+            None,
+            true,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        assert_eq!(sim.particles[0].age, 0.75);
+    }
+
+    /// Update 0x00552CF0: the particles' update (slot 0xA0, 0x005530DA) comes before the step's births, so one born in a
+    /// step has not aged in it.
+    #[test]
+    fn the_particles_age_before_the_steps_births() {
+        let emitter = Emitter {
+            birth_rate: 10.0,
+            life: 100.0,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.particles.push(resting(0.0));
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            None,
+            true,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        assert_eq!(sim.particles.len(), 2);
+        assert!((sim.particles[0].age - 0.1).abs() < 1e-6);
+        assert_eq!(sim.particles[1].age, 0.0);
+    }
+
+    /// Update 0x00552CF0, 0x005530EF-0x005530F1: with the emit bit clear the particles still update, but there is no spawn
+    /// count and no birth.
+    #[test]
+    fn a_cleared_emit_bit_ages_the_particles_and_births_none() {
+        let emitter = Emitter {
+            birth_rate: 10.0,
+            life: 100.0,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.particles.push(resting(0.0));
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            None,
+            false,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        assert_eq!(sim.particles.len(), 1);
+        assert!((sim.particles[0].age - 0.1).abs() < 1e-6);
+        assert_eq!(sim.carry, 0.0);
+    }
+
+    /// Update 0x00552CF0, 0x00553358-0x005533C6: a linked emitter born by the metre lays birth i of n at the move times
+    /// (i + 1) / n, the last on its place.
+    #[test]
+    fn a_linked_emitter_by_the_metre_lays_its_joints_evenly_ending_on_its_place() {
+        let emitter = Emitter {
+            link_particles_together: true,
+            birth_rate_per_meter: true,
+            birth_rate: 1.0,
+            life: 100.0,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        let from = Affine3A::IDENTITY;
+        let to = Affine3A::from_translation(Vec3::new(4.0, 0.0, 0.0));
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            from,
+            to,
+            from,
+            to,
+            None,
+            true,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        let xs: Vec<f32> = sim.particles.iter().map(|p| p.position.x).collect();
+        assert_eq!(xs, [1.0, 2.0, 3.0, 4.0]);
+    }
+
+    /// Update 0x00552CF0, 0x005533DA-0x00553432: any other emitter born on its move is born at the move times a draw of
+    /// the shared generator over 32767 (the double at 0x00AF7EB0), the first of the step's draws here.
+    #[test]
+    fn an_emitter_is_born_at_a_draw_over_32767_of_its_move() {
+        let emitter = Emitter {
+            birth_rate: 10.0,
+            life: 100.0,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        let from = Affine3A::IDENTITY;
+        let to = Affine3A::from_translation(Vec3::new(1000.0, 0.0, 0.0));
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            from,
+            to,
+            a,
+            a,
+            None,
+            true,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        // The first draw of a state of 1: (1 * 0x343FD + 0x269EC3) >> 16 & 0x7FFF = 41.
+        let mut first = Lcg::default();
+        assert_eq!(first.raw(), 41);
+        assert_eq!(sim.particles.len(), 1);
+        assert_eq!(sim.particles[0].position.x, 1000.0 * (41.0 / 32767.0));
+    }
+
+    fn on_shapes(volumes: &[f32]) -> (Emitter, EmitterSim) {
+        let emitter = Emitter {
+            birth_rate: 40.0,
+            life: 100.0,
+            attachment: Some(daolib_sys::Attachment {
+                kind: 1,
+                surface: false,
+                use_normal: false,
+            }),
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.shapes = volumes
+            .iter()
+            .map(|&volume| crate::render::vfx::emitter::WorldShape {
+                kind: daolib_sys::ShapeKind::Sphere,
+                a: Vec3::new(5.0, 5.0, 5.0),
+                b: Vec3::new(5.0, 5.0, 5.0),
+                radius: 0.0,
+                half: Vec3::ZERO,
+                volume,
+            })
+            .collect();
+        sim.shares = vec![0.0; volumes.len()];
+        (emitter, sim)
+    }
+
+    /// Update 0x00552CF0, 0x00553212-0x00553284: four births a step over shapes of volume 1 and 3 give the first a carry of
+    /// exactly 1, which waits (0x00553253), and the second 3 births; the next step the first's carry of 2 gives 2.
+    #[test]
+    fn a_shapes_carry_of_exactly_one_waits_a_step() {
+        let (emitter, mut sim) = on_shapes(&[1.0, 3.0]);
+        let mut random = Lcg::default();
+        let a = Affine3A::IDENTITY;
+        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
+        assert_eq!(sim.particles.len(), 3);
+        assert_eq!(sim.shares, [1.0, 0.0]);
+        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
+        assert_eq!(sim.particles.len(), 8);
+        assert_eq!(sim.shares, [0.0, 0.0]);
+    }
+
+    /// Update 0x00552CF0, 0x00553290-0x005532EF: a birth on a bound shape is placed by the shape's sampler (here a point
+    /// sphere, so its centre) and takes no draw for a point of the move: the step draws only the sampler's one and the
+    /// birth's five (speed, life, size, spin and angle).
+    #[test]
+    fn a_birth_on_a_shape_is_placed_by_it_and_draws_no_point_of_the_move() {
+        let (emitter, mut sim) = on_shapes(&[1.0]);
+        let mut random = Lcg::default();
+        let from = Affine3A::IDENTITY;
+        let to = Affine3A::from_translation(Vec3::new(1000.0, 0.0, 0.0));
+        let a = Affine3A::IDENTITY;
+        // 4 births of volume 1 over 1: a carry of 4, all born.
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            from,
+            to,
+            a,
+            a,
+            None,
+            true,
+            None,
+            1.0,
+            &mut random,
+        );
+        assert_eq!(sim.particles.len(), 4);
+        assert!(sim.particles.iter().all(|p| p.position == Vec3::new(5.0, 5.0, 5.0)));
+        let mut expected = Lcg::default();
+        for _ in 0..4 * 6 {
+            expected.raw();
+        }
+        assert_eq!(random.0, expected.0);
     }
 
     #[test]

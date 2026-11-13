@@ -547,9 +547,19 @@ pub(crate) fn simulate_emitters(
                 continue;
             };
             // An emitter updated only when seen (all but the mesh emitters', 0x00583F80) neither ages nor spawns nor draws while
-            // its object was not seen (the exe also writes the float at +0x398 as 0, 0x0055349C; its use is not read) (Update 0x00552CF0, 0x00552D00-0x00552D57; `effect_seen`).
+            // its object was not seen, nor one whose opacity (+0x4E0) is 0 or less (Update 0x00552CF0, 0x00552D00-0x00552D57;
+            // `effect_seen`, `update_runs`).
             let chunky = matches!(asset.materials.get(sim.item), Some(Some(VfxMaterial::Mesh(..))));
-            if emitter.update_only_when_visible && !seen && !chunky {
+            // The cutoff's walk (0x004670C0) sets the emitter nodes' opacity (+0x4E0) to the scene's cutoff for an owner with
+            // Object flag bit 8; at 0 they are drawn at 0 (DAOLib dev/CAMERA.md, "The cutoff").
+            let cut = emitter_cutoff_opacity(effect.cut_away, cutoff.shown);
+            if !chunky
+                && !paragon_core::emitter_update::update_runs(
+                    emitter.update_only_when_visible,
+                    seen,
+                    effect.opacity * cut,
+                )
+            {
                 if let Ok(mut v) = visibility.get_mut(sim.mesh_entity) {
                     v.set_if_neq(Visibility::Hidden);
                 }
@@ -620,9 +630,6 @@ pub(crate) fn simulate_emitters(
             } else {
                 sim.fade.fade_out();
             }
-            // The cutoff's walk (0x004670C0) sets the emitter nodes' opacity (+0x4E0) to the scene's cutoff for an owner with
-            // Object flag bit 8; at 0 they are drawn at 0 (DAOLib dev/CAMERA.md, "The cutoff").
-            let cut = emitter_cutoff_opacity(effect.cut_away, cutoff.shown);
             let opacity = effect.opacity * sim.fade.amount * cut;
             draw_splats(sim, emitter, &mut *meshes, &mut visibility);
             let material = asset.materials.get(sim.item).and_then(Option::as_ref);
@@ -1410,5 +1417,44 @@ mod tests {
             &mut Lcg::default(),
         );
         assert!(sim.particles.is_empty());
+    }
+
+    /// Update 0x00552CF0 with (1, T), 0x00552D8A-0x00552DFC: max(1, trunc(T / 0.0666)) steps of 0.0666 s.
+    #[test]
+    fn a_presimulation_runs_its_whole_steps_and_at_least_one() {
+        let emitter = Emitter {
+            life: 100.0,
+            ..Emitter::default()
+        };
+        for (time, steps) in [(0.01, 1.0), (0.2, 3.0), (1.0, 15.0)] {
+            let mut sim = EmitterSim::bare(&emitter);
+            sim.particles.push(Particle {
+                position: Vec3::ZERO,
+                velocity: Vec3::ZERO,
+                body: Vec3::ZERO,
+                age: 0.0,
+                inv_life: 0.01,
+                size: 1.0,
+                spin: 0.0,
+                angle: 0.0,
+                frame: 0.0,
+                axes: (Vec3::X, Vec3::Y),
+            });
+            let a = Affine3A::IDENTITY;
+            presimulate_emitter(
+                &mut sim,
+                &emitter,
+                time,
+                false,
+                a,
+                a,
+                None,
+                None,
+                1.0,
+                &mut Lcg::default(),
+            );
+            let age = sim.particles[0].age;
+            assert!((age - steps * PRESIMULATE_STEP).abs() < 1e-5, "time {time}: age {age}");
+        }
     }
 }
