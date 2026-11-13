@@ -967,7 +967,7 @@ impl Host for Functions<'_> {
                 match (command, m.pop()?) {
                     (114, Value::Int(v)) => put(&mut e.ints, index, 0, v),
                     (116, Value::Float(v)) => put(&mut e.floats, index, 0.0, v),
-                    (118, Value::Object(v)) => put(&mut e.objects, index, EVENT_OBJECT_FILL, v),
+                    (SET_EVENT_OBJECT, Value::Object(v)) => put(&mut e.objects, index, EVENT_OBJECT_FILL, v),
                     (120, Value::String(v)) => put(&mut e.strings, index, String::new(), v.to_string()),
                     (_, v) => return Err(format!("SetEvent ({command}) given {v:?}")),
                 }
