@@ -92,6 +92,23 @@ class Rules(unittest.TestCase):
             t.join(30)
         self.assertEqual(ended, ["the packet could not be made"])
 
+    def test_a_function_found_equivalent_and_then_failed_by_the_batchs_check_differs(self):
+        answer = {"verdict": "changed", "summary": "ported"}
+        x = {"commits": ["c1"], "failed": "the batch's tests fail", "answer": answer}  # marked by the check, after
+        y = {"commits": ["c2"], "failed": None, "answer": answer}
+        ended = threading.Event()
+        ended.set()
+
+        def no_agent(*a, **k):
+            raise AssertionError("a failed function is not sent to the comparator")
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(port, ask=no_agent):
+            st = {"path": os.path.join(d, "pair-1.json"), "slots": {"a1": {"results": {"0x1": x}}, "b1": {"results": {"0x1": y}}},
+                  "why": {"0x1": {"commits": [["c1"], ["c2"]], "differs": False}}}  # compared as equivalent before the check
+            port.compare(["0x1"], 1, "j", st, ended)
+        self.assertTrue(st["why"]["0x1"]["differs"])
+        self.assertEqual(st["why"]["0x1"]["failed"], [True, False])
+
     def test_a_failed_link_or_build_script_is_the_builds_own_fault_but_for_a_symbol_the_batch_declared(self):
         link = "error: linking with `rust-lld.exe` failed: exit code: 1"
         declared = lambda symbol: symbol == "dl_angle_to_sphere_edge_degrees"  # what the worktree's Rust names

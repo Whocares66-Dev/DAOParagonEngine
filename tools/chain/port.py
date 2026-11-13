@@ -550,7 +550,9 @@ def compare(addrs, k, judge, st, until):
     soon as both agents have finished it, while they work on the next (this runs beside them until `until` is set, then
     once more for what is left). Nothing to ask where an agent failed or could not (they differ); otherwise the stronger
     agent reads both changes and both contracts against the function's code and says, also where neither changed code.
-    A function whose commits changed after its comparison (the batch's check sent it back) is compared again.
+    A function whose commits changed after its comparison (the batch's check sent it back), or that the check has since
+    marked failed, is compared again: one found equivalent and then failed by the check was recorded `failed` with its
+    commit left in the batch, and its test took the batch down in the train (0x00549140).
     The comparing agent only reads: it runs in A's worktree with its own environment."""
     wa, wb = SLOTS + "a%d" % k, SLOTS + "b%d" % k
     env = dict(os.environ)
@@ -560,9 +562,11 @@ def compare(addrs, k, judge, st, until):
         for addr in addrs:
             x, y = ra.get(addr), rb.get(addr)
             seen = st["why"].get(addr)
-            if STOP or not ((x and y) or last) or (seen and seen["commits"] == [(r or {}).get("commits") for r in (x, y)]):
+            failed = [bool(r and r["failed"]) for r in (x, y)]
+            if STOP or not ((x and y) or last) or (seen and seen["commits"] == [(r or {}).get("commits") for r in (x, y)]
+                                                    and seen.get("failed", [False, False]) == failed):
                 continue
-            w = {"commits": [list((r or {}).get("commits") or []) if r else None for r in (x, y)]}
+            w = {"commits": [list((r or {}).get("commits") or []) if r else None for r in (x, y)], "failed": failed}
             if not x or not y or x["failed"] or y["failed"] or "cannot" in (x["answer"]["verdict"], y["answer"]["verdict"]):
                 w.update(differs=True, why="an agent's work fails the check, or an agent answered cannot:\nA: %s\nB: %s" % tuple(
                     "%s %s" % (r["answer"]["verdict"], r["failed"] or r["answer"]["summary"]) if r else "nothing" for r in (x, y)))
