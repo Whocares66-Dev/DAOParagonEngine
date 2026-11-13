@@ -19,6 +19,9 @@
 pub const SHOWN: u32 = 0x1;
 /// The object's flag 2: the second half of the node-visible test of `OnFlagsChanged` (set, the nodes are hidden).
 pub const SUPPRESSED: u32 = 0x2;
+/// The object's flag 0x20: seen in the last draw (Umbra's visibility sets it), what `IsVisible` (0x0054F6B0) tests: the
+/// `AND AL, 0x20` and `CMP AL, 0x20` at 0x0054F6BE and 0x0054F6C2.
+pub const VISIBLE: u32 = 0x20;
 /// The object's flag 0x4000: only its Umbra proxy follows it.
 pub const PROXY_ONLY: u32 = 0x4000;
 /// The object's flag 0x80000: new or swapped, which `TakeNewOrSwappedFlag` tests (0x00542A81) and takes off (0x00542A88,
@@ -71,6 +74,13 @@ impl ObjectFlags {
     /// and `ClearFlagBits` change).
     pub const fn get_flags(&self) -> u32 {
         self.0
+    }
+
+    /// `GraphicsStructures::Object::IsVisible` (0x0054F6B0, slot 0x94): whether the flag word (`GetFlags`, slot 0xA4, the call
+    /// at 0x0054F6BC) has [`VISIBLE`]; no other bit counts. The animation task poses a figure only when this (or the
+    /// new-or-swapped flag) says so: Paragon's figures read Bevy's `ViewVisibility` for it (paragon's creature/pose_gate.rs).
+    pub const fn is_visible(&self) -> bool {
+        self.get_flags() & VISIBLE == VISIBLE
     }
 
     /// `SetFlagBits` (0x00549640): the bits on, and what to do (always asked, as the exe calls it whether or not the word
@@ -328,6 +338,39 @@ mod tests {
         assert_eq!(list.len(), 3);
         assert_eq!(list.len(), 3);
         assert_eq!(list, before);
+    }
+
+    /// `IsVisible` (0x0054F6B0) is the flag word's bit 0x20: set, the object is seen; clear, it is not.
+    #[test]
+    fn is_visible_is_the_flag_0x20() {
+        assert!(ObjectFlags(VISIBLE).is_visible());
+        assert!(!ObjectFlags(0).is_visible());
+        assert!(ObjectFlags(VISIBLE | SHOWN).is_visible());
+    }
+
+    /// No bit but 0x20 counts (the `AND AL, 0x20` at 0x0054F6BE): every other bit set is unseen, the shown flag included,
+    /// and the bits about it (0x10, 0x40) do not stand in for it.
+    #[test]
+    fn is_visible_ignores_every_other_bit() {
+        assert!(!ObjectFlags(!VISIBLE).is_visible());
+        assert!(!ObjectFlags(SHOWN).is_visible());
+        assert!(!ObjectFlags(0x10 | 0x40).is_visible());
+        assert!(ObjectFlags(0xFFFF_FFFF).is_visible());
+    }
+
+    /// `IsVisible` reads the word `SetFlagBits` (0x00549640) and `ClearFlagBits` (0x00549660) change, as it stands, and asking
+    /// changes nothing.
+    #[test]
+    fn is_visible_follows_set_and_clear() {
+        let mut f = ObjectFlags(SHOWN);
+        assert!(!f.is_visible());
+        f.set_flag_bits(VISIBLE);
+        assert!(f.is_visible());
+        assert!(f.is_visible());
+        assert_eq!(f.get_flags(), SHOWN | VISIBLE);
+        f.clear_flag_bits(VISIBLE);
+        assert!(!f.is_visible());
+        assert_eq!(f.get_flags(), SHOWN);
     }
 
     /// A node is synced with Umbra only when the verdict changes its flag word (0x005489A0).
