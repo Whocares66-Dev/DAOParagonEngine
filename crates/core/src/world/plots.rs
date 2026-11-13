@@ -1483,6 +1483,97 @@ mod tests {
         assert!(f.world.journal.active.is_empty());
     }
 
+    /// A quest plot (entry type 1, no parent) `quest` whose stored flags' journal texts are: flag 0 id 9, "Find the
+    /// bandits."; flag 1 id 8, an empty string; flag 2 id 7, no string in the talk table; flag 3 none (u32::MAX).
+    struct HasTextPlots;
+    impl crate::world::game::Data for HasTextPlots {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn string(&self, id: i32) -> Option<String> {
+            match id {
+                9 => Some("Find the bandits.".into()),
+                8 => Some(String::new()),
+                _ => None,
+            }
+        }
+        fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+            (plot == "quest").then(|| {
+                let flag = |id, journal| PlotFlagData {
+                    id,
+                    name: "F".into(),
+                    journal,
+                    ..PlotFlagData::default()
+                };
+                Arc::new(PlotData {
+                    guid: "quest".into(),
+                    resref: "quest".into(),
+                    name: 5,
+                    entry_type: 1,
+                    flags: vec![flag(0, 9), flag(1, 8), flag(2, 7), flag(3, u32::MAX)],
+                    ..PlotData::default()
+                })
+            })
+        }
+    }
+
+    /// LocString::HasText (0x004D1ED0) is false for a string that does not resolve (EnsureResolved 0x004D1E90's byte +0x25
+    /// clear, the JZ at 0x004D1EDA): a flag whose journal id the talk table lacks, or -1, files no journal entry when set.
+    #[test]
+    fn a_flag_whose_journal_string_does_not_resolve_files_no_entry() {
+        let mut world = World::default();
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&HasTextPlots);
+        f.set_plot_flag("quest", 2, true, OBJECT_INVALID, false);
+        f.set_plot_flag("quest", 3, true, OBJECT_INVALID, false);
+        assert!(f.world.journal.active.is_empty() && f.world.journal.completed.is_empty());
+    }
+
+    /// LocString::HasText (0x004D1ED0) is false for a resolved string of length 0 (the CMP at 0x004D1EE3): a flag whose
+    /// journal text is empty files no entry, and on a plot already listed leaves the entry's text as it was.
+    #[test]
+    fn a_flag_whose_journal_text_is_empty_files_nothing() {
+        let mut world = World::default();
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&HasTextPlots);
+        f.set_plot_flag("quest", 1, true, OBJECT_INVALID, false);
+        assert!(f.world.journal.active.is_empty());
+        f.set_plot_flag("quest", 0, true, OBJECT_INVALID, false);
+        f.set_plot_flag("quest", 1, true, OBJECT_INVALID, false);
+        let listed: Vec<_> = f
+            .world
+            .journal
+            .active
+            .iter()
+            .map(|e| (e.resref.as_str(), e.text))
+            .collect();
+        assert_eq!(listed, [("quest", Some(9))]);
+    }
+
+    /// LocString::HasText (0x004D1ED0) is true for a resolved string that is not empty (0x004D1EE9): the flag files its
+    /// quest's entry with that text.
+    #[test]
+    fn a_flag_whose_journal_text_is_not_empty_files_its_entry() {
+        let mut world = World::default();
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&HasTextPlots);
+        f.set_plot_flag("quest", 0, true, OBJECT_INVALID, false);
+        let listed: Vec<_> = f
+            .world
+            .journal
+            .active
+            .iter()
+            .map(|e| (e.resref.as_str(), e.text))
+            .collect();
+        assert_eq!(listed, [("quest", Some(9))]);
+    }
+
     #[test]
     fn stored_flags_start_from_the_file_and_are_kept() {
         let (mut world, mut scripts) = setup();
