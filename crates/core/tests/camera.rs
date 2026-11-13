@@ -306,7 +306,7 @@ fn camera_rig_pull_in_0x006c3710_sweeps_0x1024_and_no_hit_leaves_the_orbit_place
 /// margin (0x00770294, 0x00770310 call the slot per creature), so a wide creature is pushed off the screen and a narrow one not.
 #[test]
 fn camera_controller_explore_party_in_view_0x00770230_pushes_each_by_its_own_personal_space() {
-    use paragon_core::camera::{FAR_RADIUS, FOV_TACTICAL, TACTICAL_HEIGHT, TACTICAL_PITCH, View};
+    use paragon_core::camera::{AREA_NEAR, FAR_RADIUS, FOV_TACTICAL, TACTICAL_HEIGHT, TACTICAL_PITCH, View};
     /// Fixture: a place far off the screen, for the controlled creature.
     const OFF_SCREEN: [f32; 3] = [0.0, -500.0, 0.0];
     /// Fixture: the window's size.
@@ -325,6 +325,7 @@ fn camera_controller_explore_party_in_view_0x00770230_pushes_each_by_its_own_per
         pitch: TACTICAL_PITCH.to_radians(),
         yaw: 0.0,
         fov: FOV_TACTICAL.to_radians(),
+        near: AREA_NEAR,
         size: WINDOW,
         focus_z: 0.0,
         space,

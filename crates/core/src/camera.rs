@@ -27,6 +27,9 @@ pub const RESET_PITCH: f32 = 85.0;
 pub const TACTICAL_HEIGHT: f32 = 1.8;
 pub const FOV_CLOSE: f32 = 60.0;
 pub const FOV_TACTICAL: f32 = 42.5;
+/// The area camera's near plane (`SceneCamera` creation, 0x0040AE60, through `SceneCamera::SetNearFar` 0x00537780 and
+/// `ICameraInternal::SetNearFar` 0x00465670, read back by `GetNear` 0x00465750).
+pub const AREA_NEAR: f32 = 0.15;
 pub const SUBSTEP: f32 = 0.015;
 /// The scene camera manager's longest step (0x00C038F4).
 pub const MANAGER_STEP: f32 = 0.15;
@@ -962,6 +965,9 @@ pub struct View {
     pub pitch: f32,
     pub yaw: f32,
     pub fov: f32,
+    /// The scene camera's near plane, metres: a point nearer the camera than it is not in front of it
+    /// (`ICameraInternal::ProjectToScreen` 0x00465BB0's clip z at 0x00465C5A).
+    pub near: f32,
     /// The client's size (`EclipseGame::GetClientRect`), pixels.
     pub size: [f32; 2],
     /// The focus's height, the party's blend included.
@@ -1067,19 +1073,23 @@ impl View {
             })
     }
 
-    /// `World::IsObjectOnScreen` (0x007C4D20): the game's point `p` is in front of the camera `view` and its pixel inside the
-    /// client less the margins, pixels (`Rect::ContainsPointWithMargin` 0x0070A9B0: from the margin, up to short of the size
-    /// less it).
+    /// `World::IsObjectOnScreen` (0x007C4D20): the game's point `p` (the object's place with the caller's offset added) is
+    /// in front of the camera `view` and its pixel inside the client less the margins, pixels
+    /// (`Rect::ContainsPointWithMargin` 0x0070A9B0: from the margin, up to short of the size less it).
+    /// In front is the projection's clip z at or past 0 (`ICameraInternal::ProjectToScreen` 0x00465BB0, 0x00465C5A): at
+    /// least the near plane away along the view, not merely ahead of the eye. The pixel is the projection's whole one,
+    /// each axis truncated toward zero (`ProjectToScreenInt` 0x00465700, `_ftol2_sse` 0x008E34F0), so a point within a
+    /// pixel left of or above the client still counts.
     pub fn on_screen(&self, view: &Frame, p: [f32; 3], margin: [f32; 2]) -> bool {
         let v = view.to_camera(p);
-        if v[2] >= 0.0 {
+        if v[2].is_nan() || -v[2] < self.near {
             return false;
         }
         let half = (self.fov / 2.0).tan();
         let aspect = self.size[0] / self.size[1].max(1.0);
         let pixel = [
-            (v[0] / (-v[2] * half * aspect) + 1.0) / 2.0 * self.size[0],
-            (1.0 - v[1] / (-v[2] * half)) / 2.0 * self.size[1],
+            ((v[0] / (-v[2] * half * aspect) + 1.0) / 2.0 * self.size[0]).trunc(),
+            ((1.0 - v[1] / (-v[2] * half)) / 2.0 * self.size[1]).trunc(),
         ];
         contains_point_with_margin([0.0; 2], self.size, pixel, margin)
     }
@@ -1784,6 +1794,7 @@ mod tests {
             pitch: TACTICAL_PITCH.to_radians(),
             yaw: 0.0,
             fov: FOV_TACTICAL.to_radians(),
+            near: AREA_NEAR,
             size: [1600.0, 900.0],
             focus_z: at[2],
             space: MEMBER_SPACE,
@@ -2903,6 +2914,7 @@ mod tests {
             pitch: 0.0,
             yaw: 0.0,
             fov: 1.0,
+            near: AREA_NEAR,
             size: [800.0, 400.0],
             focus_z: 0.0,
             space: 0.0,
@@ -2917,6 +2929,58 @@ mod tests {
         assert!(!view.on_screen(&frame, at(0.5, 0.0), margin), "x 600");
         assert!(view.on_screen(&frame, at(0.0, 0.5), margin), "y 100");
         assert!(!view.on_screen(&frame, at(0.0, -0.5), margin), "y 300");
+    }
+
+    /// An 800 by 400 client, a 1 radian field of view, the camera at the origin looking along +y.
+    fn screen_view() -> (View, Frame) {
+        let view = View {
+            at: [0.0; 3],
+            height: 0.0,
+            radius: 0.0,
+            pitch: 0.0,
+            yaw: 0.0,
+            fov: 1.0,
+            near: AREA_NEAR,
+            size: [800.0, 400.0],
+            focus_z: 0.0,
+            space: 0.0,
+        };
+        (view, Frame::looking_at([0.0; 3], [0.0, 1.0, 0.0]))
+    }
+
+    /// `IsObjectOnScreen` (0x007C4D20) takes the projection's in-front flag (0x007C4DD2), which is clip z at or past 0
+    /// (`ICameraInternal::ProjectToScreen` 0x00465BB0, 0x00465C5A): a point ahead of the eye but nearer than the near plane
+    /// is not on the screen, though its pixel is the client's middle.
+    #[test]
+    fn is_object_on_screen_drops_a_point_nearer_than_the_near_plane() {
+        let (view, frame) = screen_view();
+        assert!(!view.on_screen(&frame, [0.0, AREA_NEAR / 2.0, 0.0], [0.0; 2]));
+        assert!(view.on_screen(&frame, [0.0, 1.0, 0.0], [0.0; 2]));
+        // Behind the eye: not on the screen.
+        assert!(!view.on_screen(&frame, [0.0, -1.0, 0.0], [0.0; 2]));
+    }
+
+    /// `ProjectToScreen`'s flag is set for clip z above 0 or equal to it (0x00465C5C-0x00465C67): a point on the near plane
+    /// is in front.
+    #[test]
+    fn is_object_on_screen_holds_a_point_on_the_near_plane() {
+        let (view, frame) = screen_view();
+        assert!(view.on_screen(&frame, [0.0, AREA_NEAR, 0.0], [0.0; 2]));
+    }
+
+    /// `IsObjectOnScreen` tests the integer pixel (`ProjectToScreenInt` 0x00465700, `_ftol2_sse` 0x008E34F0 truncating
+    /// toward zero): a point half a pixel left of or above the client is at pixel 0 and on the screen; a pixel and a half
+    /// out it is at -1 and not.
+    #[test]
+    fn is_object_on_screen_truncates_the_pixel_toward_zero() {
+        let (view, frame) = screen_view();
+        let half = (view.fov / 2.0).tan();
+        // One metre ahead at pixel (px, py): x = (px / 400 - 1) * half * 2 (the aspect), z = (1 - py / 200) * half.
+        let at = |px: f32, py: f32| [(px / 400.0 - 1.0) * half * 2.0, 1.0, (1.0 - py / 200.0) * half];
+        assert!(view.on_screen(&frame, at(-0.5, 200.0), [0.0; 2]), "x -0.5");
+        assert!(!view.on_screen(&frame, at(-1.5, 200.0), [0.0; 2]), "x -1.5");
+        assert!(view.on_screen(&frame, at(400.0, -0.5), [0.0; 2]), "y -0.5");
+        assert!(!view.on_screen(&frame, at(400.0, -1.5), [0.0; 2]), "y -1.5");
     }
 
     /// `KeepInView` (0x00770BB0) gives the selected members a quarter of the width only when the move projects

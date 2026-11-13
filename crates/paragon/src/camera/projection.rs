@@ -23,8 +23,8 @@ use bevy::prelude::*;
 
 /// The area camera's near and far planes (`SceneCamera` creation, 0x0040AE60, through `SceneCamera::SetNearFar` 0x00537780
 /// and `ICameraInternal::SetNearFar` 0x00465670, read back by `GetNear` 0x00465750, `GetFar` 0x00465760 and `SceneCamera::GetFar`
-/// 0x005377C0).
-pub const AREA_NEAR: f32 = 0.15;
+/// 0x005377C0). The near plane is core's, which the explore camera's on-screen test reads too.
+pub use paragon_core::camera::AREA_NEAR;
 pub const AREA_FAR: f32 = 4000.0;
 
 /// The scene camera's near and far planes now: the area's ([`AREA_NEAR`], [`AREA_FAR`]) until the fly camera mode is entered, its own

@@ -268,7 +268,7 @@ pub(crate) fn place(
         ),
     >,
     mut pose: ResMut<CameraPose>,
-    cutoff: Res<super::cutoff::Cutoff>,
+    (cutoff, clip): (Res<super::cutoff::Cutoff>, Res<super::projection::SceneClip>),
     windows: Query<&Window, With<PrimaryWindow>>,
     children: Query<&Children>,
     bones: Query<(&Name, &GlobalTransform)>,
@@ -409,6 +409,8 @@ pub(crate) fn place(
         pitch,
         yaw: game.yaw,
         fov,
+        // The near plane the scene camera has now (its in-front test, `ProjectToScreen` 0x00465BB0).
+        near: clip.near,
         size: size.into(),
         focus_z,
         space: space_of(controlled),
