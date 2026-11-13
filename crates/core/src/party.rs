@@ -1425,19 +1425,10 @@ pub fn restore_follower_state(world: &mut World, o: u32, state: i32) {
 }
 
 /// The notice AdjustFollowerApproval(bNotify) queues on the party (party+0x330, type 8, 0x006298F0; Party.md): the raw
-/// amount asked for, not the change made after the clamp. A pending one for the follower has the amount added to it, and
-/// is removed if the sum is 0.
+/// amount asked for, not the change made after the clamp. Each call is queued as it came, in order: the merging with the
+/// follower's alert is `Notifications::AddApprovalChange`'s (`Alerts::add_approval_change`), which the host applies to each.
 fn queue_approval_notice(world: &mut World, follower: u32, amount: i32) {
-    let notices = &mut world.interface.approval_notices;
-    match notices.iter().position(|(f, _)| *f == follower) {
-        Some(i) => {
-            notices[i].1 = notices[i].1.saturating_add(amount);
-            if notices[i].1 == 0 {
-                notices.remove(i);
-            }
-        }
-        None => notices.push((follower, amount)),
-    }
+    world.interface.approval_notices.push((follower, amount));
 }
 
 /// The party's approval records as a save keeps them (PRTY's SavegamePartyApprovalList 16275, one APRV each: the follower's
@@ -2242,8 +2233,6 @@ mod tests {
         assert_eq!(level(&w), -1, "the lock holds");
     }
 
-    /// AdjustFollowerApproval(bNotify) queues the notice for a pool member, record or not, with the raw amount, merging
-    /// per follower and dropping a sum of 0 (0x006298F0, Party.md); a creature outside the pool gets none.
     /// #240: the hero is a member by its follower state. UNAVAILABLE takes it out of the active party (Fort Drakon's
     /// rescue, the Fade) and so out of IsPartyPerceivingHostiles' walk, keeping it in the pool; ACTIVE brings it back.
     #[test]
@@ -2534,6 +2523,9 @@ mod tests {
         assert_eq!(j.conversations[24], [[5, 5, 0]]);
     }
 
+    /// AdjustFollowerApproval(bNotify) queues the notice for a pool member, record or not, with the raw amount; a creature
+    /// outside the pool gets none (Party.md). Each call is its own notice, in order: the merging is AddApprovalChange's
+    /// (0x006298F0), which takes them one at a time.
     #[test]
     fn approval_notices() {
         let mut w = World::default();
@@ -2548,16 +2540,33 @@ mod tests {
         call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(stranger), I(9), I(1)]);
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(0)]);
         assert_eq!(w.interface.approval_notices, [(f, 5)]);
-        // Merged with the pending one, the raw amount past the clamp; removed when the sum is 0.
+        // The raw amount past the clamp, each call queued as it came.
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
         call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(200), I(1)]);
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(APPROVAL)]);
-        assert_eq!(w.interface.approval_notices, [(f, 205)]);
         call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(-205), I(1)]);
-        assert!(w.interface.approval_notices.is_empty());
-        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(-3), I(1)]);
-        assert_eq!(take_approval_notices(&mut w), [(f, -3)]);
+        assert_eq!(take_approval_notices(&mut w), [(f, 5), (f, 200), (f, -205)]);
         assert!(take_approval_notices(&mut w).is_empty());
+    }
+
+    /// A played approval alert given +3 then -3 between frames: AddApprovalChange (0x006298F0) takes each call alone, so
+    /// the first makes it New with 3 (0x00629A5E) and the second sums it to 0 and removes it (0x00629A69).
+    #[test]
+    fn approval_notices_reach_the_alert_one_call_at_a_time() {
+        use crate::interface::panels::approval::Alerts;
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(2)]);
+        let mut alerts = Alerts::default();
+        alerts.add_approval_change(f, String::new(), 5);
+        alerts.list[0].new = false;
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(3), I(1)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(-3), I(1)]);
+        for (follower, amount) in take_approval_notices(&mut w) {
+            alerts.add_approval_change(follower, String::new(), amount);
+        }
+        assert!(alerts.list.is_empty());
     }
 
     /// Fixture: an area id other than the default world's own (whose area is OBJECT_INVALID, 0xFFFFFFFF, so `here + 1`

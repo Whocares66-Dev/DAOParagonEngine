@@ -227,9 +227,9 @@ impl Alerts {
     }
 
     /// `Notifications::AddApprovalChange` (0x006298F0; none for 0): the follower's one type 8 alert, if there is one, takes the
-    /// amount added while it is still `New` (not yet played in: gone if the sum is 0), else, once the movie has played it
-    /// (`New` 0), is made new again with this amount alone; else a new alert. The list is notified at the end of each way
-    /// (0x00629A0F, 0x006299E6, 0x006299CE).
+    /// amount added while it is still `New` (not yet played in: a 32-bit `ADD`, 0x00629A4B; gone if the sum is 0), else, once
+    /// the movie has played it (`New` 0), is made new again with this amount alone; else a new alert. The list is notified at
+    /// the end of each way (0x00629A77, 0x00629A9E, 0x006299F1).
     pub fn add_approval_change(&mut self, follower: u32, name: String, amount: i32) {
         if amount == 0 {
             return;
@@ -242,7 +242,7 @@ impl Alerts {
             Some(at) => {
                 let a = &mut self.list[at];
                 if a.new {
-                    let sum = a.amount.saturating_add(amount);
+                    let sum = a.amount.wrapping_add(amount);
                     if sum == 0 {
                         self.list.remove(at);
                         self.notify();
@@ -867,6 +867,118 @@ mod tests {
         assert_eq!(alerts.uber_notified, 2);
         assert_eq!(get(&[], &alerts, &["Alerts"]), small);
         assert!(alerts.list.is_empty());
+    }
+
+    /// `AddApprovalChange` 0x006298F3: an amount of 0 makes, changes and notifies nothing.
+    #[test]
+    fn an_approval_change_of_zero_does_nothing() {
+        let mut alerts = Alerts::default();
+        alerts.add_approval_change(7, "A".into(), 0);
+        assert!(alerts.list.is_empty());
+        assert_eq!(alerts.notified, 0);
+        alerts.add_approval_change(7, "A".into(), 4);
+        let before = alerts.list.clone();
+        alerts.add_approval_change(7, "A".into(), 0);
+        assert_eq!(alerts.list, before);
+        assert_eq!(alerts.notified, 1);
+    }
+
+    /// `AddApprovalChange` 0x00629993 to 0x006299F1: none for the follower, a new type 8 alert appended, New, ObjectID the
+    /// follower and IntegerArg the amount, the list notified.
+    #[test]
+    fn a_first_approval_change_appends_a_new_alert() {
+        let mut alerts = Alerts::default();
+        alerts.add_money(GameMode::Explore, 10);
+        let notified = alerts.notified;
+        alerts.add_approval_change(7, "A".into(), -4);
+        assert_eq!(alerts.list.len(), 2);
+        assert_eq!(alerts.notified, notified + 1);
+        let read = |f: &'static str| get(&[], &alerts, &["Alerts", "1", f]);
+        assert_eq!(read("Type").as_deref(), Some("8"));
+        assert_eq!(read("ObjectID").as_deref(), Some("7"));
+        assert_eq!(read("IntegerArg").as_deref(), Some("-4"));
+        assert_eq!(read("New").as_deref(), Some("1"));
+        assert_eq!(read("WasUber").as_deref(), Some("0"));
+    }
+
+    /// `AddApprovalChange` 0x00629959/0x00629985: only a type 8 alert of that ObjectID is the follower's; another type
+    /// about the same creature, and another follower's, are passed over.
+    #[test]
+    fn an_approval_change_finds_only_the_followers_approval_alert() {
+        let mut alerts = Alerts::default();
+        alerts.add_tactics_slot_alert(7, 2);
+        alerts.add_approval_change(9, "B".into(), 1);
+        alerts.add_approval_change(7, "A".into(), 3);
+        assert_eq!(alerts.list.len(), 3);
+        let tactics = &alerts.list[0];
+        assert_eq!(
+            (tactics.kind, tactics.object, tactics.amount),
+            (ALERT_TACTICS_SLOT, 7, 2)
+        );
+        let other = &alerts.list[1];
+        assert_eq!((other.kind, other.object, other.amount), (ALERT_APPROVAL, 9, 1));
+        let own = &alerts.list[2];
+        assert_eq!((own.kind, own.object, own.amount), (ALERT_APPROVAL, 7, 3));
+    }
+
+    /// `AddApprovalChange` 0x00629A4B/0x00629A93: a still New alert takes the sum, stays New in its place, notified.
+    #[test]
+    fn a_new_approval_alert_takes_the_sum() {
+        let mut alerts = Alerts::default();
+        alerts.add_approval_change(7, "A".into(), 5);
+        alerts.add_approval_change(9, "B".into(), 1);
+        alerts.add_approval_change(7, "A".into(), 3);
+        assert_eq!(alerts.list.len(), 2);
+        assert_eq!(alerts.notified, 3);
+        let a = &alerts.list[0];
+        assert_eq!((a.object, a.amount, a.new), (7, 8, true));
+    }
+
+    /// `AddApprovalChange` 0x00629A69/0x00629A77: a sum of 0 removes the alert, the rest in order, the list notified.
+    #[test]
+    fn a_new_approval_alert_summing_to_zero_goes() {
+        let mut alerts = Alerts::default();
+        alerts.add_approval_change(5, "C".into(), 2);
+        alerts.add_approval_change(7, "A".into(), 5);
+        alerts.add_approval_change(9, "B".into(), 1);
+        alerts.add_approval_change(7, "A".into(), -5);
+        assert_eq!(alerts.notified, 4);
+        let left: Vec<_> = alerts.list.iter().map(|a| a.object).collect();
+        assert_eq!(left, [5, 9]);
+    }
+
+    /// `AddApprovalChange` 0x00629A5E/0x00629A93: a played alert (New 0) is made New with this amount alone, never removed.
+    #[test]
+    fn a_played_approval_alert_restarts_at_the_amount() {
+        let mut alerts = Alerts::default();
+        alerts.add_approval_change(7, "A".into(), 5);
+        assert!(set(&mut alerts, "Party.Alerts.0.New", "0"));
+        alerts.add_approval_change(7, "A".into(), -5);
+        assert_eq!(alerts.list.len(), 1);
+        assert_eq!(alerts.notified, 2);
+        let a = &alerts.list[0];
+        assert_eq!((a.amount, a.new), (-5, true));
+    }
+
+    /// `AddApprovalChange` 0x00629A4B: the sum is a 32-bit ADD, wrapping.
+    #[test]
+    fn an_approval_sum_wraps() {
+        let mut alerts = Alerts::default();
+        alerts.add_approval_change(7, "A".into(), i32::MAX);
+        alerts.add_approval_change(7, "A".into(), 2);
+        assert_eq!(alerts.list[0].amount, i32::MIN + 1);
+    }
+
+    /// `AddApprovalChange` notifies `Alerts` (+0x68) alone; `UberAlerts` is untouched.
+    #[test]
+    fn an_approval_change_leaves_uber_alerts_alone() {
+        let mut alerts = Alerts::default();
+        alerts.uber_codex_alert("cod_a", "Ants");
+        let uber = get(&[], &alerts, &["UberAlerts"]);
+        alerts.add_approval_change(7, "A".into(), 5);
+        alerts.add_approval_change(7, "A".into(), -5);
+        assert_eq!(get(&[], &alerts, &["UberAlerts"]), uber);
+        assert_eq!(alerts.uber.len(), 1);
     }
 
     /// A list holding one new record of a type, read as the movie reads `Party.Alerts.0.<member>`.

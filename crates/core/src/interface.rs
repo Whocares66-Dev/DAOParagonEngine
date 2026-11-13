@@ -365,7 +365,8 @@ pub struct Interface {
     /// The party's CapturedOnDeath, which ShowDeathScreen sets: the death screen shows its "captured" page.
     pub captured_on_death: bool,
     /// The approval notices AdjustFollowerApproval(bNotify) queued for a pool member (party+0x330's type 8, the floating
-    /// "approval changed" text): the follower and the amount, one per follower, until the host's interface takes them.
+    /// "approval changed" text): the follower and the amount, one per call in order, until the host's interface takes them
+    /// into `Alerts::add_approval_change` (0x006298F0).
     pub approval_notices: Vec<(u32, i32)>,
     /// The level-up alerts `UpdateCanLevelUp` raised (`Notifications::SetLevelUp` 0x00629770, the party's alert type 4): the
     /// creature and whether its mark is set (a flag that came on for a member of the active party), in order, until the host's
