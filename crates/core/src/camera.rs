@@ -30,6 +30,9 @@ pub const FOV_TACTICAL: f32 = 42.5;
 /// The area camera's near plane (`SceneCamera` creation, 0x0040AE60, through `SceneCamera::SetNearFar` 0x00537780 and
 /// `ICameraInternal::SetNearFar` 0x00465670, read back by `GetNear` 0x00465750).
 pub const AREA_NEAR: f32 = 0.15;
+/// The half `ICameraInternal::ProjectToScreen` (0x00465BB0, the double at 0x00AE70F8) scales and shifts the projected x
+/// and y by into the viewport.
+pub const NDC_HALF: f32 = 0.5;
 pub const SUBSTEP: f32 = 0.015;
 /// The scene camera manager's longest step (0x00C038F4).
 pub const MANAGER_STEP: f32 = 0.15;
@@ -1186,15 +1189,17 @@ impl View {
     /// each axis truncated toward zero (`ProjectToScreenInt` 0x00465700, `_ftol2_sse` 0x008E34F0), so a point within a
     /// pixel left of or above the client still counts.
     pub fn on_screen(&self, view: &Frame, p: [f32; 3], margin: [f32; 2]) -> bool {
-        let v = view.to_camera(p);
-        if v[2].is_nan() || -v[2] < self.near {
+        let [x, y, z] = view.to_camera(p);
+        if z.is_nan() || -z < self.near {
             return false;
         }
         let half = (self.fov / 2.0).tan();
         let aspect = self.size[0] / self.size[1].max(1.0);
+        // x = (ndc.x * 0.5 + 0.5) * width, y = (0.5 - ndc.y * 0.5) * height (0x00465C8F-0x00465CCB).
+        let (ndc_x, ndc_y) = (x / (-z * half * aspect), y / (-z * half));
         let pixel = [
-            ((v[0] / (-v[2] * half * aspect) + 1.0) / 2.0 * self.size[0]).trunc(),
-            ((1.0 - v[1] / (-v[2] * half)) / 2.0 * self.size[1]).trunc(),
+            ((ndc_x * NDC_HALF + NDC_HALF) * self.size[0]).trunc(),
+            ((NDC_HALF - ndc_y * NDC_HALF) * self.size[1]).trunc(),
         ];
         contains_point_with_margin([0.0; 2], self.size, pixel, margin)
     }

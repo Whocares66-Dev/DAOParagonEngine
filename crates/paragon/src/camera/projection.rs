@@ -181,8 +181,7 @@ pub fn cursor_segment(
     })
 }
 
-/// The half `ICameraInternal::ProjectToScreen` (0x00465BB0) scales and shifts the projected x and y by into the viewport.
-const NDC_HALF: f32 = 0.5;
+use paragon_core::camera::NDC_HALF;
 
 /// The camera's projection (`ICameraInternal::ProjectToScreen` 0x00465BB0): the picture's pixel of a point in Bevy's space,
 /// y down, the viewport's offset not added, and whether it is in front (clip z past the near plane; Bevy's reversed depth
