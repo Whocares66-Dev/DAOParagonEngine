@@ -389,12 +389,10 @@ impl EffectLibrary {
             meshes.len(),
             phases.iter().map(Option::is_some).collect::<Vec<_>>()
         );
-        let priority = i32::try_from(id)
-            .ok()
-            .filter(|&id| id != 0)
-            .and_then(|id| install.worksheet_cell(VISUAL_EFFECTS, id, "Priority").ok())
-            .and_then(|c| c.number())
-            .unwrap_or(0.0) as i32;
+        // A model played by its name has no row (id 0, [`EffectLibrary::model_effect`]'s row): no priority.
+        let priority = u32::try_from(id).ok().filter(|&id| id != 0).map_or(0, |id| {
+            get_row_priority(&crate::scripting::install_data::InstallData::new(install, None), id)
+        });
         Ok(EffectAsset {
             row,
             priority,
@@ -494,8 +492,24 @@ fn tint_of(text: &str) -> Option<Vec4> {
     })
 }
 
-/// m2da_base's Visual Effects, vfx_base.
+/// m2da_base's Visual Effects, vfx_base (the table `GetRowPriority` asks `GdaStore::FindTable` for, 0x007E9CB0).
 const VISUAL_EFFECTS: i32 = 8;
+
+/// vfx_base's Priority column, by its hash (0x007E9CC8).
+pub(crate) const PRIORITY_COLUMN: u32 = 0x76E5_BBCB;
+
+/// `CCVisualEffect::GetRowPriority` (0x007E9CA0): vfx_base's Priority of the row with this ID, read by the table's int
+/// getter by row ID and column hash (its slot +0x28, `CALL EDX` at 0x007E9CD0, the one `GETHASHEDM2DAINT` 0x00654700
+/// calls); 0, the value the answer starts at (0x007E9CA6), where the install has no such table (`JZ` at 0x007E9CB9) or
+/// the getter writes none (no such row or column).
+///
+/// Left: the exe reaches its table store through the global at 0x00C1D090 (0x007E9CA1), and `FindTable` (0x004DF580)
+/// loads a table's worksheet on its first use (0x004DF5FC); here the tables are the host's `Data`. The getter's own
+/// answer is dropped (nothing reads EAX after 0x007E9CD0), as `unwrap_or` drops it here.
+pub(crate) fn get_row_priority(data: &dyn paragon_core::Data, row: u32) -> i32 {
+    data.m2da_int_hashed(VISUAL_EFFECTS, PRIORITY_COLUMN as i32, row as i32)
+        .unwrap_or(0)
+}
 
 /// The model of ModelName1 to 3 an owner of a size takes, and its scale (0x007EA550): the first
 /// unless size and Size1 are both above 0; then the one whose Size is nearest (a tie the smaller,
@@ -614,6 +628,84 @@ mod tests {
     fn channels_blend_by_weight() {
         let v = blend_value(tag::BIRTH_RATE, [10.0, 0.0, 0.0, 0.0], [0.0; 4], 0.75, 0.25);
         assert!((v[0] - 7.5).abs() < 1e-5);
+    }
+
+    /// Tables of the test's own: each cell (table, column hash, row ID, value), read by the int getter by row ID and
+    /// column hash. Any other table, column or row reads none, as a missing one does.
+    struct Cells(Vec<(i32, u32, i32, i32)>);
+
+    impl paragon_core::Data for Cells {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_int_hashed(&self, table: i32, column: i32, row: i32) -> Option<i32> {
+            self.0
+                .iter()
+                .find(|c| (c.0, c.1, c.2) == (table, column as u32, row))
+                .map(|c| c.3)
+        }
+    }
+
+    /// A vfx_base of (row ID, Priority) rows.
+    fn vfx_base(rows: &[(i32, i32)]) -> Cells {
+        Cells(
+            rows.iter()
+                .map(|&(id, p)| (VISUAL_EFFECTS, PRIORITY_COLUMN, id, p))
+                .collect(),
+        )
+    }
+
+    /// 0x007E9CA0: a row's priority is its Priority cell in vfx_base (table 8, 0x007E9CB0) by the column hash 0x76E5BBCB
+    /// (0x007E9CC8), as stored: a negative one and 0 too (0x007E9CD2).
+    #[test]
+    fn get_row_priority_0x007e9ca0_reads_the_rows_priority_cell() {
+        assert_eq!(VISUAL_EFFECTS, 8);
+        assert_eq!(PRIORITY_COLUMN, 0x76E5_BBCB);
+        let table = vfx_base(&[(5, 30), (6, -4), (7, 0)]);
+        assert_eq!(get_row_priority(&table, 5), 30);
+        assert_eq!(get_row_priority(&table, 6), -4);
+        assert_eq!(get_row_priority(&table, 7), 0);
+    }
+
+    /// 0x007E9CA0: the row is found by its ID (passed as it is, 0x007E9CC4), not its position: a table whose rows are
+    /// 100 and 200 answers each its own and nothing at positions 0 and 1.
+    #[test]
+    fn get_row_priority_0x007e9ca0_finds_the_row_by_its_id_not_its_position() {
+        let table = vfx_base(&[(100, 11), (200, 22)]);
+        assert_eq!(get_row_priority(&table, 100), 11);
+        assert_eq!(get_row_priority(&table, 200), 22);
+        assert_eq!(get_row_priority(&table, 0), 0);
+        assert_eq!(get_row_priority(&table, 1), 0);
+    }
+
+    /// 0x007E9CA0: a row ID the table has not gives 0, the value the answer starts at (0x007E9CA6).
+    #[test]
+    fn get_row_priority_0x007e9ca0_gives_0_for_a_row_the_table_has_not() {
+        let table = vfx_base(&[(5, 30)]);
+        assert_eq!(get_row_priority(&table, 9), 0);
+        assert_eq!(get_row_priority(&table, u32::MAX), 0);
+    }
+
+    /// 0x007E9CA0: a vfx_base without the Priority column gives 0 (0x007E9CA6), whatever its row holds under another.
+    #[test]
+    fn get_row_priority_0x007e9ca0_gives_0_without_the_priority_column() {
+        let table = Cells(vec![(VISUAL_EFFECTS, 0x1234, 5, 30)]);
+        assert_eq!(get_row_priority(&table, 5), 0);
+    }
+
+    /// 0x007E9CA0: with no table 8 any row gives 0 (`JZ` at 0x007E9CB9); another table's cell under the same hash is
+    /// not read.
+    #[test]
+    fn get_row_priority_0x007e9ca0_gives_0_without_the_table() {
+        let other = Cells(vec![(9, PRIORITY_COLUMN, 5, 30)]);
+        assert_eq!(get_row_priority(&other, 5), 0);
+        assert_eq!(get_row_priority(&Cells(Vec::new()), 5), 0);
     }
 
     fn ids(names: &[&str]) -> Vec<Option<u32>> {
