@@ -91,22 +91,27 @@ impl Plugin for FrameOrderPlugin {
 
 /// The longest frame the world timer steps: the float at 0x00AE7BD8 (0.1 s) that `EC::WorldTimer::Update` (0x00A358F0)
 /// takes in the frame's place when the frame is not below the double at 0x00AE7D70 (0.1).
-pub const WORLD_FRAME_MAX: std::time::Duration = std::time::Duration::from_millis(100);
+pub const WORLD_FRAME_MAX_SECONDS: f64 = 0.1;
+
+/// [`WORLD_FRAME_MAX_SECONDS`] as the clock's duration.
+pub fn world_frame_max() -> std::time::Duration {
+    std::time::Duration::from_secs_f64(WORLD_FRAME_MAX_SECONDS)
+}
 
 /// The world's clock as the app starts it (`EC::WorldTimer::Update` 0x00A358F0): at speed 1, a frame of at most
-/// [`WORLD_FRAME_MAX`], so below 10 fps the world runs slow rather than leaping. Bevy's own cap is 0.25 s; `TimePlugin`
+/// [`world_frame_max()`], so below 10 fps the world runs slow rather than leaping. Bevy's own cap is 0.25 s; `TimePlugin`
 /// keeps a `Time<Virtual>` already there.
 pub fn world_clock() -> Time<Virtual> {
-    Time::<Virtual>::from_max_delta(WORLD_FRAME_MAX)
+    Time::<Virtual>::from_max_delta(world_frame_max())
 }
 
 /// The world timer's speed (+0x54), which `EC::WorldTimer::Update` (0x00A358F0) multiplies the frame by after capping it
-/// (0x00A3593E the cap, 0x00A35963 the product): a long frame steps [`WORLD_FRAME_MAX`] times the speed. Bevy scales the
-/// frame first and caps the product, so the clock's cap is kept at the speed's share of [`WORLD_FRAME_MAX`], which gives the
+/// (0x00A3593E the cap, 0x00A35963 the product): a long frame steps [`world_frame_max()`] times the speed. Bevy scales the
+/// frame first and caps the product, so the clock's cap is kept at the speed's share of [`world_frame_max()`], which gives the
 /// same step. At speed 0 every step is 0 and the cap, which Bevy refuses at zero, is left as it was.
 pub fn set_world_speed(time: &mut Time<Virtual>, speed: f32) {
     time.set_relative_speed(speed);
-    let cap = WORLD_FRAME_MAX.mul_f64(f64::from(speed));
+    let cap = world_frame_max().mul_f64(f64::from(speed));
     if !cap.is_zero() {
         time.set_max_delta(cap);
     }
@@ -309,9 +314,9 @@ mod tests {
     #[test]
     fn a_long_frame_steps_the_world_by_the_cap() {
         let (mut clock, mut real) = clocks();
-        assert_eq!(frame(&mut clock, &mut real, 500_000), WORLD_FRAME_MAX);
-        assert_eq!(frame(&mut clock, &mut real, 60_000_000), WORLD_FRAME_MAX);
-        assert_eq!(frame(&mut clock, &mut real, 100_000), WORLD_FRAME_MAX);
+        assert_eq!(frame(&mut clock, &mut real, 500_000), world_frame_max());
+        assert_eq!(frame(&mut clock, &mut real, 60_000_000), world_frame_max());
+        assert_eq!(frame(&mut clock, &mut real, 100_000), world_frame_max());
         assert_eq!(frame(&mut clock, &mut real, 99_999), Duration::from_micros(99_999));
     }
 
@@ -322,16 +327,16 @@ mod tests {
         let (mut clock, mut real) = clocks();
         set_world_speed(&mut clock, 0.5);
         assert_eq!(frame(&mut clock, &mut real, 20_000), Duration::from_millis(10));
-        assert_eq!(frame(&mut clock, &mut real, 150_000), WORLD_FRAME_MAX / 2);
-        assert_eq!(frame(&mut clock, &mut real, 2_000_000), WORLD_FRAME_MAX / 2);
+        assert_eq!(frame(&mut clock, &mut real, 150_000), world_frame_max() / 2);
+        assert_eq!(frame(&mut clock, &mut real, 2_000_000), world_frame_max() / 2);
         set_world_speed(&mut clock, 2.0);
         assert_eq!(frame(&mut clock, &mut real, 80_000), Duration::from_millis(160));
-        assert_eq!(frame(&mut clock, &mut real, 150_000), WORLD_FRAME_MAX * 2);
+        assert_eq!(frame(&mut clock, &mut real, 150_000), world_frame_max() * 2);
         // Speed 0 steps nothing, and the speed after it caps as its own.
         set_world_speed(&mut clock, 0.0);
         assert_eq!(frame(&mut clock, &mut real, 150_000), Duration::ZERO);
         set_world_speed(&mut clock, 1.0);
-        assert_eq!(frame(&mut clock, &mut real, 150_000), WORLD_FRAME_MAX);
+        assert_eq!(frame(&mut clock, &mut real, 150_000), world_frame_max());
     }
 
     /// 0x00A3595D: the speed is the one stored before the update (`FrameUpdate` 0x005D7560 stores it after the frame's
@@ -356,7 +361,7 @@ mod tests {
             Duration::from_micros(16_000).mul_f64(speed)
         );
         step_time_scale(&mut scale, &mut clock, 0.0);
-        assert_eq!(frame(&mut clock, &mut real, 400_000), WORLD_FRAME_MAX.mul_f64(speed));
+        assert_eq!(frame(&mut clock, &mut real, 400_000), world_frame_max().mul_f64(speed));
     }
 
     /// 0x00A35972: each step is added to the timer's total, which the world's time is read from (`World::tick`).
@@ -373,7 +378,7 @@ mod tests {
         }
         assert_eq!(
             total,
-            Duration::from_micros(16_000) + WORLD_FRAME_MAX + Duration::from_micros(8_000)
+            Duration::from_micros(16_000) + world_frame_max() + Duration::from_micros(8_000)
         );
     }
 
