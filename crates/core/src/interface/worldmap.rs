@@ -1493,6 +1493,111 @@ mod tests {
         }
     }
 
+    /// The route `WorldMapStartTravelling` finds from `from` to `to` (a straight travel, two arguments) on a map of `pins`, in
+    /// that order, and `trails`, each walked from its first pin to its second.
+    fn route_on(pins: &[&str], trails: &[(&str, &str, &[(i32, i32)])], from: &str, to: &str) -> Vec<(f32, f32)> {
+        let pin = |tag: &&str| PinDef {
+            tag: (*tag).into(),
+            name: 1,
+            tooltip: 2,
+            area: format!("{tag}_area"),
+            waypoint: String::new(),
+            terrain: 0,
+            icon: 0,
+            state: 2,
+            x: 0,
+            y: 0,
+        };
+        let mut w = World::default();
+        w.add_world_maps(vec![MapDef {
+            name: "test.map".into(),
+            parent: String::new(),
+            tag: "wm_test".into(),
+            kind: 1,
+            pins: pins.iter().map(pin).collect(),
+            trails: trails
+                .iter()
+                .map(|(a, b, points)| TrailDef {
+                    pins: ((*a).into(), (*b).into()),
+                    points: points.to_vec(),
+                })
+                .collect(),
+        }]);
+        let map = w.by_tag("wm_test", 0).unwrap();
+        let (from, to) = (w.by_tag(from, 0).unwrap(), w.by_tag(to, 0).unwrap());
+        let wm = &mut w.interface.world_map;
+        wm.primary = map;
+        wm.maps.get_mut(&map).unwrap().player = from;
+        wm.travel.destination = to;
+        let cells = vec![Value::String("".into()), Value::String("".into())];
+        assert!(start_travelling(&mut w, cells, 2));
+        assert!(w.interface.world_map.maps[&map].before.is_empty());
+        w.interface.world_map.maps[&map].after.clone()
+    }
+
+    /// 0x007C57E0: the open pin of the lowest cost is taken (a later one replaces the best only for a strictly lower cost,
+    /// 0x007C5877): the search from `d` takes `c` (5) before `a` (11, by `b`), and `a` is then reached by `c` (6). Taking
+    /// the first open pin instead would take `a` by `b`.
+    #[test]
+    fn pop_lowest_cost_0x007c57e0_takes_the_open_pin_of_lowest_cost() {
+        let by_b: Vec<(i32, i32)> = (0..10).map(|i| (10 + i, 1)).collect();
+        let c_to_d = [(20, 0), (21, 0), (22, 0), (23, 0), (24, 0)];
+        let trails: [(&str, &str, &[(i32, i32)]); 4] = [
+            ("b", "d", &[(40, 0)]),
+            ("c", "d", &c_to_d),
+            ("a", "b", &by_b),
+            ("a", "c", &[(30, 0)]),
+        ];
+        let route = route_on(&["a", "b", "c", "d"], &trails, "a", "d");
+        assert_eq!(route, points(&[(30, 0), (20, 0), (21, 0), (22, 0), (23, 0), (24, 0)]));
+    }
+
+    /// 0x007C57E0: of open pins of equal cost the first in the map's pin order is taken (the scan from index 0, a tie not
+    /// replacing): `b` and `c` both cost 2 from `d`; the one first in the map is expanded first and `a` is reached by it.
+    #[test]
+    fn pop_lowest_cost_0x007c57e0_a_tie_takes_the_first_pin_in_the_maps_order() {
+        let trails: [(&str, &str, &[(i32, i32)]); 4] = [
+            ("a", "b", &[(1, 1), (1, 2)]),
+            ("b", "d", &[(1, 3), (1, 4)]),
+            ("a", "c", &[(2, 1), (2, 2)]),
+            ("c", "d", &[(2, 3), (2, 4)]),
+        ];
+        let by_b = points(&[(1, 1), (1, 2), (1, 3), (1, 4)]);
+        let by_c = points(&[(2, 1), (2, 2), (2, 3), (2, 4)]);
+        assert_eq!(route_on(&["a", "b", "c", "d"], &trails, "a", "d"), by_b);
+        assert_eq!(route_on(&["a", "c", "b", "d"], &trails, "a", "d"), by_c);
+    }
+
+    /// 0x007C57E0: a pin that is not open is skipped whatever its cost (0x007C5829): `island`, first in the map and never
+    /// reached, is never taken, and the route is found.
+    #[test]
+    fn pop_lowest_cost_0x007c57e0_skips_pins_not_open() {
+        let trails: [(&str, &str, &[(i32, i32)]); 1] = [("a", "b", &[(5, 5), (6, 6)])];
+        let route = route_on(&["island", "a", "b"], &trails, "a", "b");
+        assert_eq!(route, points(&[(5, 5), (6, 6)]));
+    }
+
+    /// 0x007C57E0: the pin taken leaves the open set (its flag cleared at 0x007C58D8) and is not taken again: the destination,
+    /// of cost 0, is taken once, and the search goes on to the start by the cheaper way (2 by `b`, not 3 straight).
+    #[test]
+    fn pop_lowest_cost_0x007c57e0_the_pin_taken_leaves_the_open_set() {
+        let trails: [(&str, &str, &[(i32, i32)]); 3] = [
+            ("a", "b", &[(1, 0)]),
+            ("b", "d", &[(2, 0)]),
+            ("a", "d", &[(3, 0), (4, 0), (5, 0)]),
+        ];
+        let route = route_on(&["a", "b", "d"], &trails, "a", "d");
+        assert_eq!(route, points(&[(1, 0), (2, 0)]));
+    }
+
+    /// 0x007C57E0: with no pin open it answers false (0x007C58B5) and the search ends: from `d` only `e` is reached, the start
+    /// `a` never, and there is no route.
+    #[test]
+    fn pop_lowest_cost_0x007c57e0_with_none_open_the_search_ends_with_no_route() {
+        let trails: [(&str, &str, &[(i32, i32)]); 1] = [("d", "e", &[(7, 7)])];
+        assert!(route_on(&["a", "d", "e"], &trails, "a", "d").is_empty());
+    }
+
     fn straight_travel(w: &mut World, area: &str, waypoint: &str) {
         let script = vec![
             Op::Const(Value::Object(OBJECT_INVALID)),
