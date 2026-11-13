@@ -334,7 +334,13 @@ impl ItemData {
             value: t.cost,
             base_cost: t.cost,
             sub_group: t.sub_group,
-            ability: t.ability,
+            // `CCItem::ReadFields` (0x007572D0) reads AbilityID over the item's own (`InitDefaults`' 200000) and gives a
+            // negative one 200000 (`JGE` 0x007575ED, 0x007575EF): a template's item never has a negative ability.
+            ability: if t.ability < 0 {
+                can_use::NO_ITEM_ABILITY
+            } else {
+                t.ability
+            },
             applied: Vec::new(),
             props: ItemProps {
                 property_effects: vec![-1; properties.len()],

@@ -26,8 +26,9 @@ const CAN_USE_ITEM: &str = "can_use_item";
 pub const IGNORE_REQUIREMENTS: i32 = 10_000;
 /// `equipmentlayout`, GDA table 161 (`CCCreature::LoadEquipmentLayout` 0x006A3EB0).
 const EQUIPMENT_LAYOUT: i32 = 161;
-/// `INVALID_ITEM_ABILITY`, an item's ability when it has none.
-const NO_ITEM_ABILITY: i32 = 200_000;
+/// `INVALID_ITEM_ABILITY`, an item's ability when it has none (the immediate 0x30D40 of `CCItem::InitDefaults` 0x00752ECC
+/// and of `CCItem::ReadFields` 0x007575EF).
+pub(crate) const NO_ITEM_ABILITY: i32 = 200_000;
 /// Combat Magic (0x427F).
 const COMBAT_MAGIC: i32 = 17_023;
 

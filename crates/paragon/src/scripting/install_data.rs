@@ -597,10 +597,12 @@ impl paragon_core::Data for InstallData<'_> {
             .and_then(|b| daolib_sys::Item::parse(&b))
             .ok()?;
         let int = |field| file.int(field).map(|v| v as i32);
+        // Each entry's PropertyID and PropertyPower read with the default -1 (`PUSH -0x1` at 0x0075775E and 0x00757776 in
+        // `CCItem::ReadFields` 0x007572D0): an entry without either is passed over by the load (0x007577A0).
         let properties: Vec<(i32, i32)> = file
             .properties()
             .into_iter()
-            .filter_map(|(id, power)| Some((id? as i32, power.map_or(1, |p| p as i32))))
+            .map(|(id, power)| (id.map_or(-1, |v| v as i32), power.map_or(-1, |p| p as i32)))
             .collect();
         let base_item = int(ItemInt::BaseItem).unwrap_or(0);
         let material = int(ItemInt::Material).unwrap_or(0);

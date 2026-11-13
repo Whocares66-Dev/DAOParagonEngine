@@ -4168,3 +4168,122 @@ fn no_op_0x005bdcf0_after_read_entry_fields_leaves_the_entrys_values() {
     want.props.infinite = true;
     assert_eq!(read[0], want);
 }
+
+/// A template whose fields are plain, for the template load's tests (`CCItem::ReadFields` 0x007572D0).
+fn plain_template() -> ItemTemplate {
+    ItemTemplate {
+        base_item: 2,
+        stack: 1,
+        tag: "plain".into(),
+        ability: -1,
+        ..ItemTemplate::default()
+    }
+}
+
+/// The PropertiesList through `AddProperty` (0x007577A8), in order: an entry whose id or power is -1 (the reads' default,
+/// 0x0075775E and 0x00757776) is passed over (0x007577A0), a power of 0 stays, and an id the item already has is refused.
+#[test]
+fn a_template_load_adds_its_properties_but_the_ones_with_a_minus_one_or_a_repeated_id() {
+    let t = ItemTemplate {
+        properties: vec![(1, 2), (-1, 3), (4, -1), (5, 0), (1, 7), (6, 1)],
+        ..plain_template()
+    };
+    let i = ItemData::of(&t);
+    assert_eq!(i.props.properties, [1, 5, 6]);
+    assert_eq!(i.props.powers, [2, 0, 1]);
+}
+
+/// AbilityID is read over the item's 200000 (`InitDefaults` 0x00752ECC) and a negative one made 200000 (0x007575ED,
+/// 0x007575EF); any other is kept.
+#[test]
+fn a_template_load_gives_a_negative_ability_the_no_ability_value() {
+    use crate::items::can_use::NO_ITEM_ABILITY;
+    for (read, kept) in [(-1, NO_ITEM_ABILITY), (-7, NO_ITEM_ABILITY), (0, 0), (300, 300)] {
+        let i = ItemData::of(&ItemTemplate {
+            ability: read,
+            ..plain_template()
+        });
+        assert_eq!(i.ability, kept, "AbilityID {read}");
+    }
+}
+
+/// Tables where material type 70 is materialrules row 9: a Cost multiplier of 4 and three rune slots; and the template
+/// "plain" of that material and a Cost of 25.
+fn material_70() -> Tables {
+    let mut data = Tables::new();
+    data.ints.insert((MATERIAL_TYPES, "material".into(), 70), 9);
+    data.ints.insert((MATERIAL_RULES, "runecount".into(), 9), 3);
+    data.floats.insert((MATERIAL_RULES, "costmultiplier".into(), 9), 4.0);
+    data.items.insert(
+        "plain".into(),
+        ItemTemplate {
+            material: 70,
+            cost: 25,
+            ..plain_template()
+        },
+    );
+    data
+}
+
+/// Cost is read into the base cost (+0x5B8, 0x007578FF) and the item's Cost counted again from it (`RecalculateCost`
+/// 0x0075795C): the base cost times the material's multiplier.
+#[test]
+fn a_template_load_counts_the_cost_from_the_templates() {
+    let data = material_70();
+    let mut w = World::default();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let id = f.make_item("plain").unwrap();
+    let i = f.item(id).unwrap();
+    assert_eq!(i.base_cost, 25);
+    assert_eq!(i.value, 100);
+}
+
+/// MaterialType goes through `SetItemMaterialType` (0x00757558), which gives the item its material's rune slots.
+#[test]
+fn a_template_load_sizes_the_rune_slots_by_the_material() {
+    let data = material_70();
+    let mut w = World::default();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let id = f.make_item("plain").unwrap();
+    let i = f.item(id).unwrap();
+    assert_eq!(i.material, 70);
+    assert_eq!(i.runes, [OBJECT_INVALID; 3]);
+}
+
+/// Droppable and Stealable are read with the default 0 (0x00757875, 0x00757889): a template's item is neither.
+#[test]
+fn a_template_load_makes_an_item_neither_droppable_nor_stealable() {
+    let data = material_70();
+    let mut w = World::default();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let id = f.make_item("plain").unwrap();
+    let i = f.item(id).unwrap();
+    assert!(!i.droppable && !i.stealable);
+}
+
+/// The template's base item, ModelVariation (0x00757532), MaterialProgression (+0x50C), Heraldry (0x007575A8),
+/// CraftingRecipeID (+0x670, 0x0075760F), InvSubgroup (+0x5BC, 0x00757433), Damaged (0x007578CD) and Unique (0x00757910)
+/// are the item's.
+#[test]
+fn a_template_load_takes_the_templates_fields() {
+    let i = ItemData::of(&ItemTemplate {
+        base_item: 5,
+        variation: 3,
+        material_progress: 45,
+        heraldry: 2,
+        crafting_recipe: 11,
+        sub_group: 4,
+        damaged: true,
+        unique: true,
+        ..plain_template()
+    });
+    assert_eq!(
+        (i.base_item, i.variation, i.material_progress, i.heraldry),
+        (5, 3, 45, 2)
+    );
+    assert_eq!((i.props.crafting_recipe, i.sub_group), (11, 4));
+    assert!(i.damaged && i.unique);
+}
