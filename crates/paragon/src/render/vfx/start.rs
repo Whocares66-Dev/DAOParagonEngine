@@ -1464,6 +1464,20 @@ mod tests {
         assert_eq!(made.extra_nodes.len(), 2);
     }
 
+    /// `CrustHookMap::AttachObject` (0x00562FE0) walks the effect's ids only (0x0056304A-0x00563251): the owner's hooks of
+    /// an id no node of the effect carries are given no node of it.
+    #[test]
+    fn attach_object_leaves_the_owners_hooks_of_other_ids_bare() {
+        let items = vec![item(None, None), item(Some(0), Some(HOOK))];
+        let (ecs, made, _, hooks) = attach(items, true, &[OTHER_HOOK, HOOK, OTHER_HOOK]);
+        let mut all = made.nodes.clone();
+        all.extend(made.extra_nodes.iter().map(|n| n.2));
+        for other in [hooks[0], hooks[2]] {
+            assert!(all.iter().all(|&n| parent(&ecs, n) != other));
+        }
+        assert_eq!(parent(&ecs, made.nodes[1]), hooks[1]);
+    }
+
     /// An effect that is no crust holds no hook map (0x00543C18 skips the attach): its hook node stays under its own
     /// root with its own transform, whatever hooks the owner holds.
     #[test]
