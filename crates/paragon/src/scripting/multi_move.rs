@@ -17,8 +17,8 @@ use super::{ScriptCache, ScriptWorld, with_functions};
 use crate::creature::clipset::PAUSE_ROW;
 use bevy::prelude::*;
 use paragon_core::in_way::Blocked;
-use paragon_core::multi_move::{EVENT_REACHED, Mover, MultiMove, PathSlots};
-use paragon_core::{CommandData, EventData, SUCCESSFUL};
+use paragon_core::multi_move::{Mover, MultiMove, PathSlots, deliver_reached};
+use paragon_core::{CommandData, SUCCESSFUL};
 
 /// One path slot of the controller (`MovementPath`): its waypoints and the next to walk to, its search between RequestPath's
 /// calls, and the in-the-way state the path object carries.
@@ -265,24 +265,6 @@ impl Mover for Host<'_, '_> {
     }
 }
 
-/// The event 0x4F a walk through places raises at a place (0x007A9BD0: `CCObject::RunEventScript` on the creature, its +4 the
-/// creature, int 0 the place's index and int 1 the count), run at once as the exe does.
-fn reached_event(object: u32, index: usize, count: usize) -> EventData {
-    let mut event = EventData::new(EVENT_REACHED);
-    event.creator = object;
-    event.target = object;
-    event.ints = vec![index as i32, count as i32];
-    event
-}
-
-/// Each place reached this update raises its event 0x4F on the creature at once (`RunEventScript`, 0x007A9BD0), one after
-/// another in the order reached, each through `run` as it is made: nothing is queued for a later pass.
-fn deliver_reached(reached: Vec<(usize, usize)>, object: u32, mut run: impl FnMut(EventData)) {
-    for (index, count) in reached {
-        run(reached_event(object, index, count));
-    }
-}
-
 /// One run of the walk through places of the creature's command under way (0x007A9BD0, once an update): the sub-action's answer,
 /// 0 going on, 1 done (the last place passed), or a failure (-4, -8, -9); none where the creature has no such walk for its
 /// command. `met` is the in-the-way pass's meeting the controlled creature this update.
@@ -402,23 +384,6 @@ pub(super) fn end(world: &mut ScriptWorld, object: u32, body: &mut Body<'_>, ans
 mod tests {
     use super::*;
 
-    /// Event 0x4F (0x007A9BD0) runs its script at once for each place reached: the closure that runs it is called for each, in
-    /// the order reached, before the delivery returns, with the creature as its creator and target and the place's index and
-    /// the count as its ints.
-    #[test]
-    fn each_place_reached_runs_its_event_at_once_in_order() {
-        let mut run = Vec::new();
-        deliver_reached(vec![(0, 3), (1, 3)], 42, |event| run.push(event));
-        assert_eq!(
-            run.len(),
-            2,
-            "run before the delivery returned, none left for a later pass"
-        );
-        for (i, event) in run.iter().enumerate() {
-            assert_eq!((event.creator, event.target), (42, 42));
-            assert_eq!(event.ints, vec![i as i32, 3]);
-        }
-    }
     use paragon_core::{Location, MOVE_TO_POINTS};
 
     fn command(first: i32, looped: bool) -> CommandData {

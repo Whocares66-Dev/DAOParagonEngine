@@ -284,6 +284,24 @@ impl MultiMove {
     }
 }
 
+/// The event 0x4F a walk through places raises at a place (0x007A9BD0: `CCObject::RunEventScript` on the creature, its +4 the
+/// creature, int 0 the place's index and int 1 the count), run at once as the exe does.
+pub fn reached_event(object: u32, index: usize, count: usize) -> crate::EventData {
+    let mut event = crate::EventData::new(EVENT_REACHED);
+    event.creator = object;
+    event.target = object;
+    event.ints = vec![index as i32, count as i32];
+    event
+}
+
+/// Each place reached this update raises its event 0x4F on the creature at once (`RunEventScript`, 0x007A9BD0), one after
+/// another in the order reached, each through `run` as it is made: nothing is queued for a later pass.
+pub fn deliver_reached(reached: Vec<(usize, usize)>, object: u32, mut run: impl FnMut(crate::EventData)) {
+    for (index, count) in reached {
+        run(reached_event(object, index, count));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,5 +443,23 @@ mod tests {
         assert_eq!(w.radius, 2.0);
         let w = MultiMove::new(vec![[0.0; 3]], 0, false, 0.5, 2.0).unwrap();
         assert_eq!(w.radius, 0.0);
+    }
+
+    /// Event 0x4F (0x007A9BD0) runs its script at once for each place reached: the closure that runs it is called for each, in
+    /// the order reached, before the delivery returns, with the creature as its creator and target and the place's index and
+    /// the count as its ints.
+    #[test]
+    fn each_place_reached_runs_its_event_at_once_in_order() {
+        let mut run = Vec::new();
+        deliver_reached(vec![(0, 3), (1, 3)], 42, |event| run.push(event));
+        assert_eq!(
+            run.len(),
+            2,
+            "run before the delivery returned, none left for a later pass"
+        );
+        for (i, event) in run.iter().enumerate() {
+            assert_eq!((event.creator, event.target), (42, 42));
+            assert_eq!(event.ints, vec![i as i32, 3]);
+        }
     }
 }
