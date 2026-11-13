@@ -213,6 +213,20 @@ pub fn gui_external_get_current_module_name(world: &crate::World) -> Option<Stri
     Some(world.module_name.clone())
 }
 
+/// `GuiExternal::ReplaceDesignerTags` 0x0051F2F0: the first argument's string (its value, argument +8, read at
+/// 0x0051F325 and again at 0x0051F351; nothing else of the arguments is read), decoded whole from UTF-8
+/// (`GUTF8Util::GetLength` 0x0090EDA0 and `DecodeString` 0x0090ED00, both with length -1), goes through
+/// `ReplaceDesignerTags` 0x0051F110 (`replace`, called at 0x0051F375), and what that leaves is the answer: always a
+/// string (GFx type 5, 0x0051F3A2; set at 0x0051F3B9), empty or not, since no branch stands between the call and the
+/// answer.
+/// `first` is the first argument's string, `None` when there is no first argument or it is not a string. The exe
+/// tests neither the count nor the type and would read whatever lies at +8 as a string pointer; the game's movies
+/// always pass a string, so that read is not ported: `None` is taken as the empty text, which keeps the one outcome the
+/// function has, a string.
+pub fn gui_external_replace_designer_tags(first: Option<&str>, replace: impl FnOnce(&str) -> String) -> String {
+    replace(first.unwrap_or_default())
+}
+
 /// `GUI::MovieRecord::Step` 0x0051ADA0: the time a movie is advanced by, the frame's dt times the movie's time scale
 /// (`FLD` of +0x30 at 0x0051AE23, `FMUL` at 0x0051AE26), stored as a float (0x0051AE35).
 pub fn movie_record_step_dt(dt: f32, time_scale: f32) -> f32 {
@@ -1034,5 +1048,59 @@ mod tests {
             .filter(|_| gui_fs_command_advance_frame(&mut new).is_some())
             .count();
         assert_eq!(steps, 2);
+    }
+
+    /// The tests' `replace`, two of the replacements `ReplaceDesignerTags` 0x0051F110 makes: a dialog_tags row's tag
+    /// replaced everywhere, here `<emp>` by `<b>`, then a tag the engine knows expanded, here `<FirstName/>` by "Ana".
+    fn designer_tags(text: &str) -> String {
+        text.replace("<emp>", "<b>").replace("<FirstName/>", "Ana")
+    }
+
+    /// 0x0051F2F0: 0x0051F110 is called once (0x0051F375) on the first argument's text, and what it leaves is answered
+    /// as it is, nothing added or cut after the call.
+    #[test]
+    fn gui_external_replace_designer_tags_0x0051f2f0_answers_what_the_replace_leaves() {
+        assert_eq!(
+            gui_external_replace_designer_tags(Some("Hail, <emp><FirstName/></emp>!"), designer_tags),
+            "Hail, <b>Ana</emp>!"
+        );
+        let mut calls = Vec::new();
+        let answer = gui_external_replace_designer_tags(Some("<FirstName/>"), |text| {
+            calls.push(text.to_owned());
+            " what 0x0051F110 leaves ".to_owned()
+        });
+        assert_eq!(calls, ["<FirstName/>"]);
+        assert_eq!(answer, " what 0x0051F110 leaves ");
+    }
+
+    /// 0x0051F2F0: GetLength 0x0090EDA0 and DecodeString 0x0090ED00 are given length -1 (0x0051F32C, 0x0051F367): the
+    /// whole text reaches 0x0051F110, its spaces untrimmed, nothing split off, its non-ASCII characters in place, and
+    /// past the wstring's inline 8 characters (0x0051F35D).
+    #[test]
+    fn gui_external_replace_designer_tags_0x0051f2f0_passes_the_whole_text() {
+        let text = format!("  Ça ß \u{1F600} <FirstName/> ñ {} ", "x".repeat(300));
+        let mut seen = String::new();
+        let answer = gui_external_replace_designer_tags(Some(&text), |t| {
+            seen = t.to_owned();
+            designer_tags(t)
+        });
+        assert_eq!(seen, text);
+        assert_eq!(answer, format!("  Ça ß \u{1F600} Ana ñ {} ", "x".repeat(300)));
+    }
+
+    /// 0x0051F2F0: no branch stands between the call of 0x0051F110 and the type-5 answer (0x0051F3A2, 0x0051F3B9): a
+    /// text with nothing to replace comes back as it was, and an empty text, or one that becomes empty, is the empty
+    /// string.
+    #[test]
+    fn gui_external_replace_designer_tags_0x0051f2f0_always_answers_a_string() {
+        assert_eq!(
+            gui_external_replace_designer_tags(Some("plain > words"), designer_tags),
+            "plain > words"
+        );
+        assert_eq!(gui_external_replace_designer_tags(Some(""), designer_tags), "");
+        assert_eq!(
+            gui_external_replace_designer_tags(Some("<DogName/>"), |_| String::new()),
+            ""
+        );
     }
 }
