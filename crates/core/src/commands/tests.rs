@@ -1950,3 +1950,62 @@ fn command_turn_0x0066e9d0_keeps_its_direction_through_add_command() {
     assert_eq!(queued.kind, TURN);
     assert_eq!(queued.vectors, command_turn(30.0).vectors);
 }
+
+/// `CDataArrays::GetObject` (0x00A5A2B0) answers the id kept at an index inside the data's object list (VectorAt at
+/// 0x00A5A2CF, the dword read at 0x00A5A2D4), as GetCommandObject reads it.
+#[test]
+fn get_object_0x00a5a2b0_answers_the_id_at_an_index_in_the_list() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), [0.0; 3]);
+    let attack = call(&mut w, c, crate::vm::commands::COMMAND_ATTACK, &[O(t), I(0)]).remove(0);
+    assert_eq!(command(&w, &attack).objects, [t]);
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_OBJECT, &[attack, I(0)]),
+        [O(t)]
+    );
+}
+
+/// An index at or past the list's end answers OBJECT_INVALID (`CMP`/`JNC` at 0x00A5A2CA, `OR EAX,-1` at 0x00A5A2D9); the
+/// compare is unsigned, so a negative index is past the end too.
+#[test]
+fn get_object_0x00a5a2b0_answers_invalid_past_the_end() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), [0.0; 3]);
+    let attack = call(&mut w, c, crate::vm::commands::COMMAND_ATTACK, &[O(t), I(0)]).remove(0);
+    for index in [1, 2, 100, -1] {
+        assert_eq!(
+            call(
+                &mut w,
+                c,
+                crate::vm::commands::GET_COMMAND_OBJECT,
+                &[attack.clone(), I(index)]
+            ),
+            [O(OBJECT_INVALID)],
+            "{index}"
+        );
+    }
+}
+
+/// Data with no object list or an empty one answers OBJECT_INVALID for every index, 0 too (0x00A5A2B3-0x00A5A2BC): a wait
+/// keeps no object.
+#[test]
+fn get_object_0x00a5a2b0_answers_invalid_for_an_empty_list() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    assert!(command(&w, &wait).objects.is_empty());
+    for index in [0, 1, -1] {
+        assert_eq!(
+            call(
+                &mut w,
+                c,
+                crate::vm::commands::GET_COMMAND_OBJECT,
+                &[wait.clone(), I(index)]
+            ),
+            [O(OBJECT_INVALID)],
+            "{index}"
+        );
+    }
+}
