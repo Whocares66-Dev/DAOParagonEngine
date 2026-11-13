@@ -109,6 +109,10 @@ const SUBSTEP: f32 = 0.25;
 
 pub struct GroundScene {
     collision: RwLock<Collision>,
+    /// Whether the level's static physics was put in (`PhysicsScene::IsStaticPhysicsLoaded` 0x0082D7E0, the scene's +0x18B,
+    /// which `PhysicsScene::LoadStaticPhysics` 0x0082B990 sets at 0x0082BB6D once the collection is instantiated and nothing
+    /// clears): so for the level's scene, not for the scene of the placeables alone.
+    static_physics: bool,
     /// SDK CCT by default; PARAGON_CONTROLLER=dao retains the comparison backend.
     sdk_controller: bool,
     /// A chunked (terrain) area: GroundHeight's ray is mask 0x24, else 0x02000000 (above).
@@ -208,6 +212,31 @@ pub fn ray_scene<'a>(level: Option<&'a Ground>, placeables: Option<&'a Placeable
     level.or(placeables.map(|p| &p.0))
 }
 
+/// `GraphicsStructures::SpeedTreeInstance::AttachToPhysicsScene` (0x00531E90), for the level's placed trees at once (the
+/// exe is called per tree as it is placed, 0x005CC005, every tree of an area with the one scene): whether the trees'
+/// actors were made in `scene`. Nothing is made and false is answered with no scene (0x00531E96) and where the scene's
+/// static physics is loaded (0x00531EAD, the scene's slot 0x94, `PhysicsScene::IsStaticPhysicsLoaded` 0x0082D7E0): the
+/// area's load puts the static physics in (`CCArea::LoadLayout` 0x0067F290 -> `CCArea::LoadLevelPhysics` 0x0067D850, the
+/// `.arl`'s or else the `.opf`'s) before its trees are placed (`CCArea::LoadStaticPhysicsFile` 0x0067B210 ->
+/// `EC::ChunkManager::LoadStatic` 0x005CA590 -> `BuildTreeForests` 0x005CBDE0), so a level with static physics gets no
+/// actor of a tree (what its trees stop is what that collection holds), and only a level with none does. Otherwise each tree's actor
+/// is made (0x00531F03, `CreatePhysicsActor` 0x005313E0, [`Ground::add_trees`]) and true is answered.
+///
+/// Not ported: the exe's handle on the scene (the scene's slot 4, `CreatePhysicsObject` 0x0082C400, at 0x00531EBF, kept
+/// at the instance's +0xE0) and the release of the one it held before with its actor (0x00531EC1 to 0x00531EFB), which
+/// are how the exe owns the actor; here the scene owns the shapes, and each read of a level makes a new scene
+/// ([`Ground::read`]), so no tree comes with an actor of an earlier attach.
+pub fn attach_to_physics_scene(scene: Option<&Ground>, trees: &[daolib_sys::TreeActor]) -> bool {
+    let Some(scene) = scene else {
+        return false;
+    };
+    if scene.is_static_physics_loaded() {
+        return false;
+    }
+    scene.add_trees(trees);
+    true
+}
+
 /// A controller's posed capsule for stateless PhysX queries (0x006B1600, DAOLib dev/COLLISION.md section 5).
 pub fn controller_geometry(placed: paragon_core::Placed) -> daolib_sys::Geometry {
     let c = placed.controller;
@@ -280,10 +309,11 @@ impl Ground {
             .and_then(|bytes| daolib_sys::LevelLayout::parse(&bytes))
             .ok();
         let sees_connects = layout.as_ref().map(|l| room_visibility(install, l)).unwrap_or_default();
-        let scene = |collision| {
+        let scene = |collision, static_physics| {
             Ground(Arc::new(GroundScene {
                 chunked: layout.as_ref().is_some_and(|l| l.chunked),
                 collision: RwLock::new(collision),
+                static_physics,
                 sdk_controller: std::env::var("PARAGON_CONTROLLER").as_deref() != Ok("dao"),
                 sees: sees_connects.0,
                 index: layout
@@ -299,10 +329,10 @@ impl Ground {
             }))
         };
         match ground {
-            Ok(collision) => (Some(scene(collision)), None),
+            Ok(collision) => (Some(scene(collision, true)), None),
             Err(e) => {
                 warn!("{level}: no collision: {e}");
-                (None, Some(scene(Collision::new())))
+                (None, Some(scene(Collision::new(), false)))
             }
         }
     }
@@ -931,9 +961,15 @@ impl Ground {
         Some(prop)
     }
 
+    /// `PhysicsScene::IsStaticPhysicsLoaded` (0x0082D7E0, the scene's slot 0x94): whether the level's static physics is in
+    /// the scene.
+    pub fn is_static_physics_loaded(&self) -> bool {
+        self.0.static_physics
+    }
+
     /// The trees' static actors (`SpeedTreeInstance::CreatePhysicsActor`, 0x005313E0; see [`crate::render::trees::TreeActors`]),
     /// each collision object a shape at mask 0x01001020 that the controller, the camera's pull-in (mask 0x1024) and the
-    /// walk-height rays (0x2011134) meet. The shapes added.
+    /// walk-height rays (0x2011134) meet. The shapes added. Which scene takes them is [`attach_to_physics_scene`]'s.
     pub fn add_trees(&self, trees: &[daolib_sys::TreeActor]) -> usize {
         self.0.collision.write().map_or(0, |mut c| c.add_trees(trees))
     }
@@ -1367,6 +1403,7 @@ mod tests {
         Ground(Arc::new(GroundScene {
             sdk_controller: true,
             collision: RwLock::new(Collision::new()),
+            static_physics: false,
             chunked,
             sees: sees.iter().map(|(r, s)| (*r, s.to_vec())).collect(),
             index: sees.iter().zip(0..).map(|((r, _), i)| (*r, i)).collect(),
@@ -1375,6 +1412,83 @@ mod tests {
             install: None,
             owners: Mutex::default(),
         }))
+    }
+
+    /// An empty scene whose static physics is loaded or not (the exe's +0x18B, `IsStaticPhysicsLoaded` 0x0082D7E0).
+    fn tree_scene(static_physics: bool) -> Ground {
+        let mut ground = scene_of(false, &[]);
+        Arc::get_mut(&mut ground.0)
+            .expect("the scene's only holder")
+            .static_physics = static_physics;
+        ground
+    }
+
+    /// One tree at x = 10 with a sphere of radius 1 for its collision object, which a sight ray along x meets.
+    fn one_tree() -> Vec<daolib_sys::TreeActor> {
+        vec![daolib_sys::TreeActor {
+            objects: Arc::new(vec![daolib_sys::TreeObject {
+                kind: 0,
+                position: [0.0; 3],
+                dimensions: [1.0, 0.0, 0.0],
+                angles: [0.0; 3],
+            }]),
+            at: [10.0, 0.0, 0.0],
+            yaw: 0.0,
+            scale: 1.0,
+        }]
+    }
+
+    const TREE_RAY: ([f32; 3], [f32; 3]) = ([0.0, 0.0, 0.0], [20.0, 0.0, 0.0]);
+
+    /// 0x00531E96: with no scene the function answers false and makes nothing.
+    #[test]
+    fn attach_to_physics_scene_answers_false_with_no_scene() {
+        assert!(!attach_to_physics_scene(None, &one_tree()));
+    }
+
+    /// 0x00531EAD to 0x00531EB1: a scene whose static physics is loaded (slot 0x94) takes no tree actor; false is answered
+    /// and the scene is as it was.
+    #[test]
+    fn attach_to_physics_scene_makes_no_actor_where_static_physics_is_loaded() {
+        let scene = tree_scene(true);
+        assert!(scene.is_static_physics_loaded());
+        assert!(!attach_to_physics_scene(Some(&scene), &one_tree()));
+        assert!(scene.clear(TREE_RAY.0, TREE_RAY.1), "no tree shape is in the scene");
+    }
+
+    /// 0x00531EB3 to 0x00531F09: a scene without static physics gets the tree's actor (`CreatePhysicsActor` 0x005313E0) and
+    /// true is answered; the tree's shape is then met by the scene's rays.
+    #[test]
+    fn attach_to_physics_scene_makes_the_actor_where_no_static_physics_is_loaded() {
+        let scene = tree_scene(false);
+        assert!(!scene.is_static_physics_loaded());
+        assert!(scene.clear(TREE_RAY.0, TREE_RAY.1), "an empty scene");
+        assert!(attach_to_physics_scene(Some(&scene), &one_tree()));
+        assert!(!scene.clear(TREE_RAY.0, TREE_RAY.1), "the tree's sphere stops the ray");
+    }
+
+    /// The test at 0x00531EAF is of the scene, not of the tree: the same trees are refused by a scene with static physics
+    /// and taken by one without, in either order.
+    #[test]
+    fn attach_to_physics_scene_goes_by_the_scene_not_the_trees() {
+        let trees = one_tree();
+        let (with, without) = (tree_scene(true), tree_scene(false));
+        assert!(!attach_to_physics_scene(Some(&with), &trees));
+        assert!(attach_to_physics_scene(Some(&without), &trees));
+        assert!(!attach_to_physics_scene(Some(&with), &trees));
+        assert!(with.clear(TREE_RAY.0, TREE_RAY.1));
+        assert!(!without.clear(TREE_RAY.0, TREE_RAY.1));
+    }
+
+    /// `CreatePhysicsActor` (0x005313E0, called at 0x00531F03) makes no actor for a tree with no collision object
+    /// (0x00531444), yet the attach itself is done and answers true (0x00531F09).
+    #[test]
+    fn attach_to_physics_scene_answers_true_for_a_tree_with_no_collision_object() {
+        let scene = tree_scene(false);
+        let mut trees = one_tree();
+        trees[0].objects = Arc::new(Vec::new());
+        assert!(attach_to_physics_scene(Some(&scene), &trees));
+        assert!(scene.clear(TREE_RAY.0, TREE_RAY.1), "nothing to meet");
     }
 
     fn two() -> (World, u32, u32) {
