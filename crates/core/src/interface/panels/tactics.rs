@@ -817,4 +817,117 @@ mod tests {
         assert!(lists.valid(CREATURE, &row(1), -1));
         assert!(!lists.valid(CREATURE, &row(6), -1), "6 does not show");
     }
+
+    /// A row with every field its own: `k` sets the copied fields apart from another row's, the item too.
+    fn row(k: i32) -> Tactic {
+        Tactic {
+            enabled: k % 2 == 0,
+            target_type: k + 1,
+            condition: k + 2,
+            command: k + 3,
+            param: k + 4,
+            target_object: Some(k as u32 + 5),
+            condition_object: Some(k as u32 + 6),
+            command_item: k as u32 + 7,
+            item_tag: format!("tag{k}"),
+            item_resref: format!("res{k}"),
+        }
+    }
+
+    /// `CopyEntryValues` (0x007AE160): lists of two lengths (an empty one counted 0) copy nothing (JNZ at 0x007AE197).
+    #[test]
+    fn copy_entry_values_of_unequal_lengths_copies_nothing() {
+        let from = vec![row(10), row(20), row(30)];
+        for len in [0, 2, 4] {
+            let mut to: Vec<Tactic> = (0..len).map(|i| row(i as i32 * 100 + 1)).collect();
+            let before = to.clone();
+            copy_entry_values(&from, &mut to);
+            assert_eq!(to, before, "{len} rows");
+        }
+        // An empty source into rows: nothing either.
+        let mut to = vec![row(1)];
+        copy_entry_values(&[], &mut to);
+        assert_eq!(to, [row(1)]);
+    }
+
+    /// `CopyEntryValues`, equal lengths: row i of the destination takes row i of the source's Command (+0xA8), CommandParam
+    /// (+0xB8), Condition (+0x88), ConditionID (+0x98), Enabled (+0x58), Target (+0x68) and TargetID (+0x78), every row.
+    #[test]
+    fn copy_entry_values_of_equal_lengths_copies_the_seven_fields_row_by_row() {
+        let from = vec![row(10), row(21), row(30)];
+        let mut to = vec![row(1), row(100), row(201)];
+        copy_entry_values(&from, &mut to);
+        for (i, (to, from)) in to.iter().zip(&from).enumerate() {
+            assert_eq!(
+                (
+                    to.command,
+                    to.param,
+                    to.condition,
+                    to.condition_object,
+                    to.enabled,
+                    to.target_type,
+                    to.target_object
+                ),
+                (
+                    from.command,
+                    from.param,
+                    from.condition,
+                    from.condition_object,
+                    from.enabled,
+                    from.target_type,
+                    from.target_object
+                ),
+                "row {i}"
+            );
+        }
+        // No objects in the source: none in the destination after.
+        let mut to = vec![row(1)];
+        copy_entry_values(&[Tactic::default()], &mut to);
+        assert_eq!((to[0].target_object, to[0].condition_object), (None, None));
+        assert!(to[0].enabled);
+    }
+
+    /// `CopyEntryValues` writes the seven attributes alone: a destination row's CommandItem (+0xC8) and the item's tag
+    /// (+0x128) and resref (+0x144) stay its own.
+    #[test]
+    fn copy_entry_values_leaves_the_destinations_item() {
+        let from = vec![row(10), Tactic::default()];
+        let mut to = vec![row(1), row(2)];
+        copy_entry_values(&from, &mut to);
+        for (i, k) in [(0, 1), (1, 2)] {
+            let r = row(k);
+            assert_eq!(
+                (to[i].command_item, to[i].item_tag.as_str(), to[i].item_resref.as_str()),
+                (r.command_item, r.item_tag.as_str(), r.item_resref.as_str()),
+                "row {i}"
+            );
+        }
+        // A source row with no item does not take the destination's away.
+        assert_ne!(to[1].command_item, OBJECT_INVALID);
+    }
+
+    /// `CopyEntryValues` reads the source only and resizes neither list: the source and both lengths as they were.
+    #[test]
+    fn copy_entry_values_leaves_the_source_and_both_lengths() {
+        let from = vec![row(10), row(20)];
+        let before = from.clone();
+        let mut to = vec![row(1), row(2)];
+        copy_entry_values(&from, &mut to);
+        assert_eq!(from, before);
+        assert_eq!(to.len(), 2);
+        // Through its callers: SavePreset (0x007AE780) into a slot, LoadPreset type 1 (0x007AE4B0) from it.
+        let mut d = data();
+        d.entries[0].item_tag = "kept".into();
+        d.custom[1] = vec![row(10), row(20)];
+        let slot = d.custom[1].clone();
+        assert_eq!(load_preset(&mut d, 1, LOAD_PRESET_CUSTOM), LoadedPreset::Custom);
+        assert_eq!(d.custom[1], slot, "the slot is the source");
+        assert_eq!((d.entries.len(), d.entries[0].command), (2, 13));
+        assert_eq!(d.entries[0].item_tag, "kept");
+        let entries = d.entries.clone();
+        d.custom[2] = vec![row(1); 3];
+        save_preset(&mut d, 2);
+        assert_eq!(d.entries, entries, "the list is the source");
+        assert_eq!(d.custom[2], vec![row(1); 3], "unequal: not resized, not copied");
+    }
 }
