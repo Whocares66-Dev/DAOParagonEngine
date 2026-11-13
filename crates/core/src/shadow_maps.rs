@@ -294,6 +294,27 @@ mod tests {
         assert_eq!(detail_of("4"), DETAIL_MOST);
         assert_eq!(detail_of("100"), DETAIL_MOST);
     }
+
+    /// StartRenderer 0x00529C70 makes the maps (`Create`, 0x00529DD1) after `SetLowEndHardwareMode` (0x00529D44): a low-end
+    /// device's maps are at level 0 and off though the file says 3, a capable device's at the file's level; either way
+    /// `Create` gives the reaches 10 and 30 whatever the level (0x004555E6).
+    #[test]
+    fn start_renderer_0x00529c70_makes_the_maps_from_the_options_low_end_mode_leaves() {
+        let mut low = options("1", "3");
+        low.set_low_end_hardware_mode(true);
+        let maps = ShadowMaps::at_start(&low);
+        assert_eq!(maps.detail(), 0);
+        assert!(!maps.enabled());
+        assert_eq!(maps.reaches(), CREATED_REACHES);
+        for level in ["1", "2", "3"] {
+            let mut capable = options("1", level);
+            capable.set_low_end_hardware_mode(false);
+            let maps = ShadowMaps::at_start(&capable);
+            assert_eq!(maps.detail().to_string(), level);
+            assert!(maps.enabled());
+            assert_eq!(maps.reaches(), CREATED_REACHES, "level {level}: Create's reaches");
+        }
+    }
 }
 
 #[cfg(test)]
