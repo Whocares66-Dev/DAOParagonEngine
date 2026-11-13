@@ -162,9 +162,11 @@ pub(crate) fn step_emitter_over(
         live.world_acceleration
     };
     // A particle's flipbook moves on only with a flipbook type (0x00552400, 0x00552904; a mesh particle's
-    // 0x005842D6, after its update at 0x0058440F): none leaves its frame.
+    // 0x005842D6, after its update at 0x0058440F): none leaves its frame. The divisor is the rows times the columns as
+    // they are (0x0055290D-0x0055293A), unclamped: a sheet with none divides by 0.
     let fps_step = if emitter.flipbook_type != 0 {
-        emitter.flipbook_frames_per_second * h / (emitter.flipbook_rows.max(1) * emitter.flipbook_columns.max(1)) as f32
+        emitter.flipbook_frames_per_second * h
+            / (u64::from(emitter.flipbook_rows) * u64::from(emitter.flipbook_columns)) as f32
     } else {
         0.0
     };
@@ -2014,5 +2016,265 @@ mod tests {
         // Modulo 2: 0, 1, 0.
         assert_eq!(ribbon_burst(MOST_LINKED, 2).1, 0);
         assert_eq!(ribbon_burst(MOST_LINKED, 0).1, -1);
+    }
+
+    /// Fixture: a sprite emitter (no physics, no ribbon).
+    fn sprite_emitter() -> Emitter {
+        Emitter {
+            life: LIFE,
+            ..Emitter::default()
+        }
+    }
+
+    /// Fixture: a sprite particle tagged by its inverse life, of age `age`, moving along x at `vx`.
+    fn sprite(tag: f32, age: f32, vx: f32) -> Particle {
+        Particle {
+            velocity: Vec3::new(vx, 0.0, 0.0),
+            body: Vec3::new(vx, 0.0, 0.0),
+            age,
+            ..tagged(tag, false)
+        }
+    }
+
+    /// Fixture: one step of `h` of the sprite emitter `emitter`, emitting nothing, over `particles`.
+    fn sprite_step(emitter: &Emitter, particles: Vec<Particle>, h: f32) -> EmitterSim {
+        let mut sim = EmitterSim::bare(emitter);
+        sim.particles = particles;
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            &mut sim,
+            emitter,
+            h,
+            a,
+            a,
+            a,
+            a,
+            None,
+            false,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        sim
+    }
+
+    /// `UpdateParticles` 0x005528E0 calls `UpdateSplats` 0x005411B0 first (0x005528F3): a sprite emitter's splats age by
+    /// the step and go past their life.
+    #[test]
+    fn sprite_update_particles_ages_the_splats_first() {
+        let emitter = Emitter {
+            splat: Some(daolib_sys::Splat {
+                width: 1.0,
+                height: 1.0,
+                samples_width: 2,
+                samples_height: 2,
+                life: 0.15,
+                ..daolib_sys::Splat::default()
+            }),
+            ..sprite_emitter()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        spawn_splat(
+            &mut sim.splats,
+            emitter.splat.as_ref().unwrap(),
+            Vec3::ZERO,
+            None,
+            &mut Lcg::default(),
+        );
+        let a = Affine3A::IDENTITY;
+        let mut random = Lcg::default();
+        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, false, None, 1.0, &mut random);
+        assert_eq!(sim.splats.len(), 1);
+        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, false, None, 1.0, &mut random);
+        assert!(sim.splats.is_empty());
+    }
+
+    /// `UpdateParticles` 0x005528E0 (0x0055296A-0x0055297F): an age of 0 or more, 0 included, grows by the step.
+    #[test]
+    fn sprite_update_particles_ages_from_zero() {
+        let sim = sprite_step(
+            &sprite_emitter(),
+            vec![sprite(0.01, 0.0, 0.0), sprite(0.01, 0.5, 0.0)],
+            0.25,
+        );
+        let ages: Vec<f32> = sim.particles.iter().map(|p| p.age).collect();
+        assert_eq!(ages, vec![0.25, 0.75]);
+    }
+
+    /// `UpdateParticles` 0x005528E0 (0x00552976, 0x005529EF, 0x00552A02): a NaN age neither grows nor kills, every test
+    /// on it unordered.
+    #[test]
+    fn sprite_update_particles_leaves_a_nan_age_alive() {
+        let sim = sprite_step(&sprite_emitter(), vec![sprite(0.01, f32::NAN, 0.0)], 0.25);
+        assert_eq!(sim.particles.len(), 1);
+        assert!(sim.particles[0].age.is_nan());
+    }
+
+    /// `UpdateParticles` 0x005528E0 (0x005529E7-0x005529EF): a negative age removes the particle.
+    #[test]
+    fn sprite_update_particles_removes_a_negative_age() {
+        let sim = sprite_step(
+            &sprite_emitter(),
+            vec![sprite(0.01, -1.0, 0.0), sprite(0.02, 0.0, 0.0)],
+            0.25,
+        );
+        let tags: Vec<f32> = sim.particles.iter().map(|p| p.inv_life).collect();
+        assert_eq!(tags, vec![0.02]);
+    }
+
+    /// `UpdateParticles` 0x005528E0 (0x005529F1-0x00552A02): age times inverse life at 1 or more removes the particle;
+    /// below 1 it lives, and so with a NaN product.
+    #[test]
+    fn sprite_update_particles_removes_at_the_end_of_life() {
+        // 0.25 + 0.25 = 0.5 aged: x 2 is 1 (dies), x 4 is 2 (dies), x 1 is 0.5 (lives), x NaN lives.
+        let sim = sprite_step(
+            &sprite_emitter(),
+            vec![
+                sprite(2.0, 0.25, 0.0),
+                sprite(4.0, 0.25, 0.0),
+                sprite(1.0, 0.25, 0.0),
+                sprite(f32::NAN, 0.25, 0.0),
+            ],
+            0.25,
+        );
+        assert_eq!(sim.particles.len(), 2);
+        assert_eq!(sim.particles[0].inv_life, 1.0);
+        assert!(sim.particles[1].inv_life.is_nan());
+    }
+
+    /// `UpdateParticles` 0x005528E0 (0x00552A04-0x00552A2B, 0x005529C3-0x005529DD): the last particle is copied into a
+    /// removed one's slot, the count drops by one, and the moved one is aged in the same step.
+    #[test]
+    fn sprite_update_particles_swaps_the_last_in_and_updates_it() {
+        let sim = sprite_step(
+            &sprite_emitter(),
+            vec![
+                sprite(0.01, 0.0, 0.0),
+                sprite(0.02, -1.0, 0.0),
+                sprite(0.03, 0.0, 0.0),
+                sprite(0.04, 0.5, 0.0),
+            ],
+            0.25,
+        );
+        let tags: Vec<f32> = sim.particles.iter().map(|p| p.inv_life).collect();
+        assert_eq!(tags, vec![0.01, 0.04, 0.03]);
+        assert_eq!(sim.particles[1].age, 0.75);
+    }
+
+    /// `UpdateParticles` 0x005528E0: the particle swapped into a removed one's slot is moved once in the step, not twice,
+    /// and the removed one is not moved (the removal path skips 0x00552A33-0x00552A6E).
+    #[test]
+    fn sprite_update_particles_moves_the_swapped_one_once() {
+        let sim = sprite_step(
+            &sprite_emitter(),
+            vec![sprite(0.01, -1.0, 1.0), sprite(0.02, 0.0, 1.0)],
+            0.25,
+        );
+        assert_eq!(sim.particles.len(), 1);
+        assert_eq!(sim.particles[0].inv_life, 0.02);
+        assert!(
+            (sim.particles[0].position.x - 0.25).abs() < 1e-6,
+            "{}",
+            sim.particles[0].position.x
+        );
+    }
+
+    /// `UpdateParticles` 0x005528E0: a live particle is moved by `SpriteParticle::Update` 0x0057BF30 (its velocity times
+    /// the step) and turned by `UpdateOrientation` 0x0057C7B0 (its spin into its angle).
+    #[test]
+    fn sprite_update_particles_runs_update_then_orientation() {
+        let mut p = sprite(0.01, 0.0, 2.0);
+        p.spin = 1.0;
+        let sim = sprite_step(&sprite_emitter(), vec![p], 0.25);
+        let p = sim.particles[0];
+        assert!((p.position.x - 0.5).abs() < 1e-6, "{}", p.position.x);
+        assert!((p.angle - 0.25 * std::f32::consts::TAU).abs() < 1e-5, "{}", p.angle);
+    }
+
+    /// Fixture: a sprite emitter with a flipbook of `flipbook_type`, 4 frames a second, `rows` by `columns`.
+    fn sprite_flipbook(flipbook_type: u32, rows: u32, columns: u32) -> Emitter {
+        Emitter {
+            flipbook_type,
+            flipbook_frames_per_second: 4.0,
+            flipbook_rows: rows,
+            flipbook_columns: columns,
+            ..sprite_emitter()
+        }
+    }
+
+    /// `UpdateParticles` 0x005528E0 (0x0055290D-0x0055293C, 0x00552A63-0x00552A6E): with a flipbook type a live particle's
+    /// frame moves on by fps * dt / (rows * columns) each step.
+    #[test]
+    fn sprite_update_particles_moves_the_frame_with_a_flipbook_type() {
+        let sim = sprite_step(&sprite_flipbook(1, 2, 4), vec![sprite(0.01, 0.0, 0.0)], 0.5);
+        assert_eq!(sim.particles[0].frame, 0.25);
+    }
+
+    /// `UpdateParticles` 0x005528E0 (0x005528F8-0x0055290B): flipbook type 0 leaves the frame where it is.
+    #[test]
+    fn sprite_update_particles_leaves_the_frame_with_flipbook_type_zero() {
+        let mut p = sprite(0.01, 0.0, 0.0);
+        p.frame = 3.0;
+        let sim = sprite_step(&sprite_flipbook(0, 2, 4), vec![p], 0.5);
+        assert_eq!(sim.particles[0].frame, 3.0);
+    }
+
+    /// `UpdateParticles` 0x005528E0 (0x00552925-0x0055293A): the divisor is the rows times the columns unclamped, so a
+    /// sheet with no rows divides by 0.
+    #[test]
+    fn sprite_update_particles_divides_by_the_raw_cell_count() {
+        let sim = sprite_step(&sprite_flipbook(1, 0, 4), vec![sprite(0.01, 0.0, 0.0)], 0.5);
+        assert_eq!(sim.particles[0].frame, f32::INFINITY);
+        let sim = sprite_step(&sprite_flipbook(1, 3, 0), vec![sprite(0.01, 0.0, 0.0)], 0.5);
+        assert_eq!(sim.particles[0].frame, f32::INFINITY);
+    }
+
+    /// `UpdateParticles` 0x005528E0: the death test (0x005529E7) comes before `SpriteParticle::Update` (0x00552A49), so a
+    /// particle Update ages to -1 on a target hit stays to the end of that step and goes at the next.
+    #[test]
+    fn sprite_update_particles_removes_a_target_hit_at_the_next_step() {
+        let emitter = Emitter {
+            target_attraction: 1.0,
+            target_radius: -1.0,
+            kill_particle_when_target_hit: true,
+            ..sprite_emitter()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        let mut p = sprite(0.01, 0.0, -1.0);
+        p.position = Vec3::new(0.05, 0.0, 0.0);
+        sim.particles = vec![p];
+        let a = Affine3A::IDENTITY;
+        let mut random = Lcg::default();
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            Some(Vec3::ZERO),
+            false,
+            None,
+            1.0,
+            &mut random,
+        );
+        assert_eq!(sim.particles.len(), 1);
+        assert_eq!(sim.particles[0].age, -1.0);
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            Some(Vec3::ZERO),
+            false,
+            None,
+            1.0,
+            &mut random,
+        );
+        assert!(sim.particles.is_empty());
     }
 }
