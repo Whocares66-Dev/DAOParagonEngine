@@ -2418,6 +2418,164 @@ mod tests {
             .collect()
     }
 
+    /// An effect of two render targets (kind 0), A and B, a back buffer resource (kind 1), Depth, and a float, F, whose
+    /// one EndFrame filter holds `line`.
+    fn copy_file(line: &str) -> String {
+        format!(
+            r#"<Effect id="c" layer="0" minlod="0">
+                <resources>
+                    <target id="A" width="64" height="64" format="A8R8G8B8" shared="true"/>
+                    <target id="B" width="64" height="64" format="A8R8G8B8" shared="true"/>
+                    <backbuffer id="Depth" index="1"/>
+                    <float id="F" value="0.5" range="0 1"/>
+                </resources>
+                <implementation>
+                    <stage id="s" event="EndFrame">
+                        <filter id="f">
+                            {line}
+                        </filter>
+                    </stage>
+                </implementation>
+            </Effect>"#
+        )
+    }
+
+    /// The copies `line` adds to its filter: FBParseCopy 0x00460A40 adds one, or nothing on a line it refuses.
+    fn copies(line: &str) -> Vec<FrameEffectInstruction> {
+        read_frame_effects(copy_file(line).as_bytes())
+            .expect("read")
+            .iter()
+            .flat_map(|e| &e.stages)
+            .flat_map(|s| &s.filters)
+            .flat_map(|f| &f.instructions)
+            .filter(|i| matches!(i, FrameEffectInstruction::Copy { .. }))
+            .cloned()
+            .collect()
+    }
+
+    /// The one copy `line` adds: its source, destination, filter and whether it reads the back buffer.
+    fn the_copy(line: &str) -> (String, String, i32, bool) {
+        match copies(line).as_slice() {
+            [
+                FrameEffectInstruction::Copy {
+                    source,
+                    destination,
+                    filter,
+                    from_back_buffer,
+                },
+            ] => (source.clone(), destination.clone(), *filter, *from_back_buffer),
+            other => panic!("{line}: one copy, not {other:?}"),
+        }
+    }
+
+    /// FBParseCopy 0x00460A40: `copy A to B` between two render targets (kind 0, 0x00460C2E, 0x00460C32) adds a copy of
+    /// target A into target B (FBICopyTargetToTarget 0x0045D6F0), and the program copies A into B.
+    #[test]
+    fn fb_parse_copy_0x00460a40_copies_a_target_into_a_target() {
+        let (source, destination, _, from_back_buffer) = the_copy("copy A to B");
+        assert_eq!(
+            (source.as_str(), destination.as_str(), from_back_buffer),
+            ("A", "B", false)
+        );
+        assert_eq!(
+            program(&copy_file("copy A to B")).steps,
+            vec![Step::Copy {
+                source: Surface::Target("A".into()),
+                destination: Surface::Target("B".into()),
+            }]
+        );
+    }
+
+    /// FBParseCopy 0x00460A40: a "to" after the source is skipped, in any case (_wcsicmp 0x00460AB8), so the destination
+    /// is the first other word and `to` may be left out. A line that ends at the "to" adds nothing (0x00460AD7).
+    #[test]
+    fn fb_parse_copy_0x00460a40_skips_the_to_before_the_destination() {
+        for line in ["copy A to B", "copy A TO B", "copy A To B", "copy A B"] {
+            let (source, destination, ..) = the_copy(line);
+            assert_eq!((source.as_str(), destination.as_str()), ("A", "B"), "{line}");
+        }
+        assert!(copies("copy A to").is_empty());
+    }
+
+    /// FBParseCopy 0x00460A40: the filter is 5 (0x00460AA6) unless `filter point` (6, 0x00460B37) or `filter linear`
+    /// (7, 0x00460B51) follows the destination, in any case. Any other word after `filter` leaves 5, and a first word
+    /// that is not `filter` leaves 5 whatever follows (0x00460B69-0x00460B71).
+    #[test]
+    fn fb_parse_copy_0x00460a40_reads_the_filter_word_after_filter() {
+        for (line, filter) in [
+            ("copy A to B", 5),
+            ("copy A to B filter point", 6),
+            ("copy A to B FILTER Point", 6),
+            ("copy A to B filter linear", 7),
+            ("copy A to B Filter LINEAR", 7),
+            ("copy A to B filter none", 5),
+            ("copy A to B filter", 5),
+            ("copy A to B nearest filter point", 5),
+            ("copy A to B point", 5),
+        ] {
+            assert_eq!(the_copy(line).2, filter, "{line}");
+        }
+    }
+
+    /// FBParseCopy 0x00460A40: a source of "backbuffer" in any case (EqualsNoCase 0x00460B92) copies the back buffer
+    /// into a render target or a back buffer resource (kind 0 or 1, 0x00460BB4-0x00460BBB; FBICopyBackbufferToTarget
+    /// 0x0045D780), whatever the filter word; into a target, the program copies the back buffer into it.
+    #[test]
+    fn fb_parse_copy_0x00460a40_copies_the_back_buffer_into_a_target_or_a_back_buffer_resource() {
+        for (line, into) in [
+            ("copy BACKBUFFER to A", "A"),
+            ("copy backbuffer to A filter linear", "A"),
+            ("copy BackBuffer to Depth", "Depth"),
+        ] {
+            let (_, destination, _, from_back_buffer) = the_copy(line);
+            assert!(from_back_buffer, "{line}");
+            assert_eq!(destination, into, "{line}");
+        }
+        assert_eq!(
+            program(&copy_file("copy BACKBUFFER to A filter point")).steps,
+            vec![Step::Copy {
+                source: Surface::BackBuffer,
+                destination: Surface::Target("A".into()),
+            }]
+        );
+    }
+
+    /// FBParseCopy 0x00460A40: the back buffer copied into no resource of the effect (0x00460BAB), or into one that is
+    /// neither a target nor a back buffer resource (0x00460BBB), adds nothing.
+    #[test]
+    fn fb_parse_copy_0x00460a40_copies_the_back_buffer_into_nothing_else() {
+        for line in ["copy BACKBUFFER to Missing", "copy BACKBUFFER to F"] {
+            assert!(copies(line).is_empty(), "{line}");
+        }
+    }
+
+    /// FBParseCopy 0x00460A40: between named resources both must be there (0x00460C16, 0x00460C24) and both must be
+    /// render targets (kind 0, 0x00460C2E, 0x00460C32): a missing name, or a back buffer resource or a float on either
+    /// side, adds nothing.
+    #[test]
+    fn fb_parse_copy_0x00460a40_copies_only_between_two_targets() {
+        for line in [
+            "copy A to Missing",
+            "copy Missing to B",
+            "copy Depth to B",
+            "copy A to Depth",
+            "copy F to B",
+            "copy A to F",
+        ] {
+            assert!(copies(line).is_empty(), "{line}");
+        }
+    }
+
+    /// FBParseCopy 0x00460A40: the names are looked up exactly (FindResource 0x004602D0, a std::map<wstring> find at
+    /// 0x004602E9), so a target named in another case is no resource, though "backbuffer" matches in any case.
+    #[test]
+    fn fb_parse_copy_0x00460a40_names_resources_exactly() {
+        for line in ["copy a to B", "copy A to b", "copy BACKBUFFER to a"] {
+            assert!(copies(line).is_empty(), "{line}");
+        }
+        assert!(the_copy("copy bAcKbUfFeR to B").3);
+    }
+
     /// BindTargetToFilter 0x0045D2F0: an unbound texture parameter is bound to the named target (0x0045D396-0x0045D39D),
     /// which the filter's pass reads.
     #[test]
