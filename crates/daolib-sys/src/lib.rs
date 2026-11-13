@@ -6785,7 +6785,9 @@ impl MorphConfigReader {
 fn morph_config_text(bytes: &[u8]) -> String {
     let utf16 = |little: bool, body: &[u8]| {
         let units: Vec<u16> = body
-            .chunks_exact(size_of::<u16>())
+            .as_chunks::<{ size_of::<u16>() }>()
+            .0
+            .iter()
             .map(|p| {
                 if little {
                     u16::from_le_bytes([p[0], p[1]])
