@@ -528,6 +528,8 @@ fn prepare_pipelines(
 }
 
 pub(crate) struct FrameTarget {
+    /// A shared target's (`TargetSize::shared`).
+    shared: bool,
     size: (u32, u32),
     format: TextureFormat,
     texture: bevy::render::render_resource::Texture,
@@ -559,6 +561,11 @@ fn prepare_frame(
             parse_size(&t.height, main.width, main.height).max(1),
         )
     };
+    // An unshared target lives as long as its instance (FBRenderTargetResource::Create 0x00461C00), which the plan names
+    // while it does; a shared one stays registered (RegisterSharedTarget 0x00458E50).
+    targets
+        .0
+        .retain(|name, target| target.shared || plan.targets.iter().any(|t| t.name == *name));
     for wanted in &plan.targets {
         let size = sized(wanted);
         if targets
@@ -586,6 +593,7 @@ fn prepare_frame(
         targets.0.insert(
             wanted.name.clone(),
             FrameTarget {
+                shared: wanted.shared,
                 size,
                 format,
                 texture,
