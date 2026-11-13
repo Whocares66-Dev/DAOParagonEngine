@@ -9,7 +9,7 @@ use crate::render::vfx::emitter::{EmitterSim, Lcg, Particle, Ribbon, is_ribbon, 
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
-use paragon_core::emitter::{SpawnRates, compute_spawn_count};
+use paragon_core::emitter::{SpawnRates, compute_spawn_count, register_physics};
 use paragon_core::particle_pull::target_pull_direction;
 
 /// A sprite emitter's most particles: its index buffer's 256 quads (0x00552AFE).
@@ -102,7 +102,7 @@ pub(crate) fn step_emitter(
         // (0x0055248A); the rest bounce until they age out.
         // The orientation updates after it (UpdateFromPhysics, then UpdateOrientation 0x0057C7B0, from 0x005523E0): the
         // spin and angle below run for it too.
-        if emitter.is_physics_emitter {
+        if let Some(material) = register_physics(emitter.is_physics_emitter, emitter.bounciness, emitter.friction) {
             'body: {
                 // The blueprint's gravity value (+0x358) is only a switch: the actor's creation (the call after 0x005541A9) tests it
                 // against 0 and, at 0 or less, raises body flag 1 (NX_BF_DISABLE_GRAVITY, actor slot 0x164 at 0x005541A9's
@@ -138,7 +138,8 @@ pub(crate) fn step_emitter(
                 let along = v.dot(n);
                 let tangent = v - n * along;
                 p.position = centre;
-                p.body = tangent * (1.0 - emitter.friction).clamp(0.0, 1.0) - n * along * emitter.bounciness;
+                // The material's static friction has no part in this swept response.
+                p.body = tangent * (1.0 - material.dynamic_friction).clamp(0.0, 1.0) - n * along * material.restitution;
             }
             p.spin += live.spin_acceleration * h;
             p.angle += p.spin * h * std::f32::consts::TAU;

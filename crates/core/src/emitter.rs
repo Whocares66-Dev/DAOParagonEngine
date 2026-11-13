@@ -117,6 +117,33 @@ pub fn compute_spawn_count(
     n
 }
 
+/// The static friction every physics emitter's material is given (the float at 0x00AE7104, stored at 0x00550440).
+pub const PARTICLE_STATIC_FRICTION: f32 = 0.5;
+
+/// The contact material a physics emitter's particles are made of (`Physics::MaterialPrototype`, 0x0081CCF0, its first
+/// three floats).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParticleMaterial {
+    /// The emitter's friction (+0x3E4, the blueprint's +0x2A8; the prototype's +0x0).
+    pub dynamic_friction: f32,
+    /// [`PARTICLE_STATIC_FRICTION`], whatever the emitter (the prototype's +0x4).
+    pub static_friction: f32,
+    /// The emitter's bounciness (+0x3E0, the blueprint's +0x2A4; the prototype's +0x8).
+    pub restitution: f32,
+}
+
+/// `GraphicsStructures::ObjectNodeEmitterSprite<SpriteParticle>::RegisterPhysics` (0x00550370), which a linked sprite
+/// emitter shares: a physics emitter (the blueprint's +0x130 bit 0) registers a material of its friction, a static
+/// friction of 0.5 and its bounciness with the physics world (slot +0x44); any other registers none. The material's
+/// name, the emitter's own or "ObjectNodeEmitterSprite_%d" of its address where it has none, is plumbing.
+pub fn register_physics(is_physics_emitter: bool, bounciness: f32, friction: f32) -> Option<ParticleMaterial> {
+    is_physics_emitter.then_some(ParticleMaterial {
+        dynamic_friction: friction,
+        static_friction: PARTICLE_STATIC_FRICTION,
+        restitution: bounciness,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,6 +167,44 @@ mod tests {
             self.unit_made += 1;
             self.unit[self.unit_made - 1]
         }
+    }
+
+    #[test]
+    fn an_emitter_that_is_not_physics_registers_no_material() {
+        assert_eq!(register_physics(false, 0.5, 0.25), None);
+    }
+
+    #[test]
+    fn a_physics_emitters_dynamic_friction_is_its_friction() {
+        let m = register_physics(true, 0.75, 0.25).unwrap();
+        assert_eq!(m.dynamic_friction, 0.25);
+    }
+
+    #[test]
+    fn a_physics_emitters_static_friction_is_half_whatever_its_numbers() {
+        for (bounciness, friction) in [(0.75, 0.25), (0.0, 0.0), (2.0, 3.0)] {
+            let m = register_physics(true, bounciness, friction).unwrap();
+            assert_eq!(m.static_friction, PARTICLE_STATIC_FRICTION);
+        }
+    }
+
+    #[test]
+    fn a_physics_emitters_restitution_is_its_bounciness() {
+        let m = register_physics(true, 0.75, 0.25).unwrap();
+        assert_eq!(m.restitution, 0.75);
+    }
+
+    #[test]
+    fn a_physics_emitters_numbers_pass_unclamped() {
+        let m = register_physics(true, -0.5, 1.5).unwrap();
+        assert_eq!(
+            m,
+            ParticleMaterial {
+                dynamic_friction: 1.5,
+                static_friction: PARTICLE_STATIC_FRICTION,
+                restitution: -0.5,
+            }
+        );
     }
 
     fn rates(kind: u32, per_metre: bool, birth_rate: f32, birth_rate_range: f32) -> SpawnRates {
