@@ -6977,12 +6977,12 @@ mod morph_config_tests {
             br#"<morph_config>
                 <hairs>
                     <dwarf_male>
-                        <resource name="a"></resource>
-                        <resource name="b"/>
+                        <resource name="a" cut="0"></resource>
+                        <resource name="b" cut="0"/>
                         <unknown><deeper><deepest/></deeper></unknown>
-                        <resource name="c"/>
+                        <resource name="c" cut="0"/>
                     </dwarf_male>
-                    <dwarf_female><resource name="d"/></dwarf_female>
+                    <dwarf_female><resource name="d" cut="0"/></dwarf_female>
                 </hairs>
                 <tattoos><resource name="t"/></tattoos>
             </morph_config>"#,
@@ -7148,6 +7148,51 @@ mod morph_config_tests {
         assert_eq!(entries(&config, "skins", 0), ["a", "b"]);
     }
 
+    /// `HandleElement` (0x00800B20) takes `morph_config` as the root only when no element is open (0x00801B99): one inside
+    /// a list is no root, so a list inside it is not read, and its closing tag returns to the list around it.
+    #[test]
+    fn morph_config_is_the_root_only_when_nothing_is_open() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <skins>
+                    <morph_config>
+                        <tattoos><resource name="x"/></tattoos>
+                        <resource name="y"/>
+                    </morph_config>
+                    <resource name="s"/>
+                </skins>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "tattoos", 0), [""]);
+        assert_eq!(entries(&config, "skins", 0), ["s"]);
+    }
+
+    /// An element `HandleElement` (0x00800B20) does not take is still one open element (0x16, 0x00801BCD): a resource
+    /// inside it is not read as the list's or the race's around it, and a race inside it is not taken.
+    #[test]
+    fn what_is_inside_an_element_not_taken_is_not_read() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <skins>
+                    <unknown><resource name="x"/></unknown>
+                    <resource name="s"/>
+                </skins>
+                <heads>
+                    <human_male>
+                        <unknown><resource name="y"/></unknown>
+                        <resource name="h"/>
+                    </human_male>
+                    <unknown><human_female><resource name="z"/></human_female></unknown>
+                </heads>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "skins", 0), ["s"]);
+        assert_eq!(entries(&config, "heads", 0), ["h"]);
+        assert_eq!(entries(&config, "heads", 1), [""]);
+    }
+
     /// `HandleElement` (0x00800B20) puts a resource under a race under `heads` in that race's list ((race + 1) * 0x10),
     /// the races numbered human_male 0, human_female 1, dwarf_male 2, dwarf_female 3, elf_male 4, elf_female 5.
     #[test]
@@ -7303,7 +7348,7 @@ mod morph_config_tests {
         let first = MorphConfig::parse(
             br#"<morph_config>
                 <heads><human_male><resource name="old_head"/></human_male></heads>
-                <hairs><elf_female><resource name="old_hair"/></elf_female></hairs>
+                <hairs><elf_female><resource name="old_hair" cut="0"/></elf_female></hairs>
                 <beards><dwarf_male><resource name="old_beard"/></dwarf_male></beards>
                 <skin_colors><resource name="old_skin"/></skin_colors>
                 <tattoos><resource name="old_tattoo"/></tattoos>
