@@ -2694,29 +2694,65 @@ mod tests {
         assert_eq!(ai_level(&w, c), 1);
     }
 
-    /// The band's thresholds (explore 10 and 29 m, a cutscene 19 and 39 m) and the 0.5 m hysteresis on the outer edge.
+    /// `LodManager::SetBandEdge` (0x00616FF0) stores a band's outer edge as its edge plus the double 0.5 (0x00AE70F8, `FADD`
+    /// at 0x0061700A): from the edge up to, not at, edge + 0.5 a creature in that band or the next keeps it, and any other
+    /// takes the band; at edge + 0.5 the window is over.
     #[test]
-    fn the_band_thresholds_and_hysteresis() {
-        assert_eq!(band_of(9.9, None, false), 0);
-        assert_eq!(band_of(10.0, None, false), 0);
-        assert_eq!(band_of(10.5, None, false), 2);
-        assert_eq!(band_of(28.9, None, false), 2);
-        assert_eq!(band_of(29.0, None, false), 2);
+    fn set_band_edge_0x00616ff0_puts_the_outer_edge_half_a_metre_out() {
+        // Band 2's window, 29 to 29.5 m: band 2 or 3 kept, band 0 taking 2.
+        assert_eq!(band_of(29.0, Some(3), false), 3);
+        assert_eq!(band_of(29.4, Some(2), false), 2);
+        assert_eq!(band_of(29.2, Some(3), false), 3);
+        assert_eq!(band_of(29.2, Some(0), false), 2);
+        assert_eq!(band_of(28.9, Some(3), false), 2);
+        // At the outer edge the window is over.
+        assert_eq!(band_of(10.5, Some(0), false), 2);
+        assert_eq!(band_of(29.5, Some(2), false), 3);
+    }
+
+    /// Band 2's edge outside a cutscene is 29 m (`GameMode::SetLodBandEdges` 0x006942E0, 0x00B0EB3C for band 2), so past its
+    /// outer edge, 29.5 m, an object is in band 3 whatever band it had.
+    #[test]
+    fn set_band_edge_0x00616ff0_band_two_ends_at_29_and_a_half_metres() {
+        assert_eq!(band_of(29.4, None, false), 2);
         assert_eq!(band_of(29.5, None, false), 3);
+        assert_eq!(band_of(29.6, Some(2), false), 3);
         assert_eq!(band_of(1000.0, None, false), 3);
-        assert_eq!(band_of(18.0, None, true), 0);
-        assert_eq!(band_of(38.0, None, true), 2);
-        assert_eq!(band_of(39.5, None, true), 3);
-        // Band 0 to 10.5 m whichever way; band 3 kept down to 29 m.
+    }
+
+    /// Band 0's edge outside a cutscene is 10 m (0x00AE72F8, `GameMode::SetLodBandEdges` 0x006942F7): under it band 0, and in
+    /// 10 to 10.5 m a creature in band 0 or 1 keeps it and any other takes band 0; at 10.5 m it is past.
+    #[test]
+    fn set_band_edge_0x00616ff0_band_zero_ends_at_10_metres() {
+        assert_eq!(band_of(9.9, None, false), 0);
+        assert_eq!(band_of(9.9, Some(2), false), 0);
+        assert_eq!(band_of(10.0, None, false), 0);
         assert_eq!(band_of(10.4, Some(0), false), 0);
         assert_eq!(band_of(10.2, Some(2), false), 0);
-        assert_eq!(band_of(10.5, Some(0), false), 2);
-        assert_eq!(band_of(29.4, Some(2), false), 2);
-        assert_eq!(band_of(29.5, Some(2), false), 3);
-        assert_eq!(band_of(29.2, Some(3), false), 3);
-        assert_eq!(band_of(9.9, Some(2), false), 0);
-        assert_eq!(band_of(28.9, Some(3), false), 2);
-        assert_eq!(band_of(29.2, Some(0), false), 2);
+        assert_eq!(band_of(10.2, Some(1), false), 1);
+        assert_eq!(band_of(10.5, None, false), 2);
+    }
+
+    /// Band 1's edge is 0 (`FLDZ` at 0x006942FC and 0x00691E92), its outer edge 0.5: no distance is under it, and its window
+    /// [0, 0.5) is inside band 0's, which is tested first, so a creature that close is in band 0, a band-1 one too.
+    #[test]
+    fn set_band_edge_0x00616ff0_band_one_has_the_edge_zero() {
+        assert_eq!(band_of(0.0, None, false), 0);
+        assert_eq!(band_of(0.2, Some(1), false), 0);
+        assert_eq!(band_of(0.2, Some(1), true), 0);
+    }
+
+    /// In a cutscene the edges are 19 m and 39 m (`GameModeCutscene::SetLodBandEdges` 0x00691E70: 0x00B0E6B4, 0x00B0E6B0), so
+    /// the outer edges are 19.5 m and 39.5 m.
+    #[test]
+    fn set_band_edge_0x00616ff0_a_cutscenes_edges_are_19_and_39_metres() {
+        assert_eq!(band_of(18.0, None, true), 0);
+        assert_eq!(band_of(19.2, Some(2), true), 0);
+        assert_eq!(band_of(19.5, None, true), 2);
+        assert_eq!(band_of(38.0, None, true), 2);
+        assert_eq!(band_of(39.2, Some(3), true), 3);
+        assert_eq!(band_of(39.4, None, true), 2);
+        assert_eq!(band_of(39.5, None, true), 3);
     }
 
     /// `CCCreature::SetVisible` (0x006AA890): the equipped items' effects are taken off on a hide (`SetEquippedItemsEffectsActive(false)`,
