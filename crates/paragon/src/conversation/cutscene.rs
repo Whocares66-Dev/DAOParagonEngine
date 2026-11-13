@@ -157,6 +157,7 @@ impl Plugin for CutscenePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Cutscenes>()
             .add_message::<CutsceneSound>()
+            .add_message::<crate::render::vfx::PlaceTeleport>()
             .add_systems(Startup, setup_subtitle)
             .add_systems(
                 Update,
@@ -2971,7 +2972,9 @@ const WEAPON_PARTS: i32 = 91;
 /// `AttachToObjectNode` keeps the model's dependency on the same node of the same target (0x0054D950) and only then leaves its
 /// emitters be; a new attachment, or one moved to another node of the target (the old dependency detached and deleted,
 /// 0x0054D928), has every emitter's motion frames reset once the model is in place (`UpdateMotionFrames(1)`, 0x0054DA2C), so
-/// no particle is born along the jump to the node: a [`crate::render::vfx::PlaceTeleport`] of the model.
+/// no particle is born along the jump to the node: a [`crate::render::vfx::PlaceTeleport`] of the model. The offset is written
+/// only where the link gives one (0x0054D9D1, 0x0054D9F2; a link without UseOffset gives none): a kept dependency then keeps
+/// the offset it had, and a new one has its constructor's (0x00542DD0: no translation, no turn), the model on its node.
 ///
 /// The engine's state-5 branch, which writes the node's pose into the actor's own place and orientation (0x007D3EAA..0x007D3F90,
 /// its test at 0x007D3EEF), never runs: the player enters state 5 only behind +0x99 bit 4 (0x007E3FA3), which none of its
@@ -3040,14 +3043,16 @@ fn drive_links(
     });
     for (entity, node, offset) in wanted {
         let parent = parents.get(entity).ok().map(ChildOf::parent);
-        let (attachment, (translation, rotation)) = attach_to_object_node(&mut active, entity, node, parent, offset);
+        let (attachment, place) = attach_to_object_node(&mut active, entity, node, parent, offset);
         if attachment != Attachment::Kept {
             commands.entity(entity).try_insert(ChildOf(node));
         }
         if attachment.resets_motion_frames() {
             teleports.write(crate::render::vfx::PlaceTeleport(entity));
         }
-        if let Ok(mut at) = transforms.get_mut(entity) {
+        if let Some((translation, rotation)) = place
+            && let Ok(mut at) = transforms.get_mut(entity)
+        {
             at.translation = translation;
             at.rotation = rotation;
         }
@@ -3101,15 +3106,23 @@ impl Attachment {
 
 /// `Object::AttachToObjectNode` (0x0054D860) of the model `entity` on `node`: the links held (each model's parent before it
 /// was linked, which Unlink puts back, and the node it hangs on) take the node, and the answer is what became of the model's
-/// dependency and the local place it is given on the node: the offset translation and rotation, else none (the dependency's
-/// own, the model on its node). `parent` is the model's parent now, kept only for a new link.
+/// dependency and the local place to write for it on the node, if any. An offset given is written (`SetOffsetTranslation`
+/// 0x00542EA0, `SetOffsetRotation` 0x00542ED0); with none given (0x0054D9D1 and 0x0054D9F2 skip the setters) a new dependency
+/// has its constructor's offset (0x00542DD0: no translation, no turn, the model on its node) and a kept one keeps the offset
+/// it had, so nothing is written. `parent` is the model's parent now, kept only for a new link.
+///
+/// Left to the engine's own bookkeeping, which Bevy's hierarchy has no need of: `CanAcquire` before each setter (0x0054D9DE,
+/// 0x0054D9FF), the kept dependency's applied-this-frame flag (0x0054D954), the transforms' dirty marks (0x0054DA20), and the
+/// target's note of the attached object (0x0054DA88). The search stops at the first dependency on the target (0x0054D8D7)
+/// and leaves those on other targets, where a Bevy child has one parent and Unlink (0x007D1150) drops each link made. The new
+/// dependency's slot +0x1C (0x0054D9CB) is `remote_materials` in render/vfx/remote.rs.
 fn attach_to_object_node(
     active: &mut HashMap<Entity, (Option<Entity>, Entity)>,
     entity: Entity,
     node: Entity,
     parent: Option<Entity>,
     offset: Option<(Vec3, Quat)>,
-) -> (Attachment, (Vec3, Quat)) {
+) -> (Attachment, Option<(Vec3, Quat)>) {
     let attachment = match active.get_mut(&entity) {
         Some((_, at)) if *at == node => Attachment::Kept,
         Some((_, at)) => {
@@ -3121,7 +3134,11 @@ fn attach_to_object_node(
             Attachment::Made
         }
     };
-    (attachment, offset.unwrap_or((Vec3::ZERO, Quat::IDENTITY)))
+    let place = match attachment {
+        Attachment::Kept => offset,
+        Attachment::Moved | Attachment::Made => Some(offset.unwrap_or((Vec3::ZERO, Quat::IDENTITY))),
+    };
+    (attachment, place)
 }
 
 /// The weapons of the creatures a cut has bound, hung where the cut says. A bound creature's weapons go to their sheathed
@@ -6352,26 +6369,89 @@ mod tests {
     }
 
     /// `Object::AttachToObjectNode` (0x0054D860): the offset translation and rotation given (`SetOffsetTranslation` 0x00542EA0,
-    /// `SetOffsetRotation` 0x00542ED0) are the model's place on its node; with none, the model sits on the node.
+    /// `SetOffsetRotation` 0x00542ED0) are written to the dependency, new or kept (0x0054D9CD..0x0054DA18): the model's place on
+    /// its node.
     #[test]
     fn attach_to_object_node_0x0054d860_places_the_model_by_its_offset() {
         let mut world = World::new();
         let model = world.spawn_empty().id();
         let node = world.spawn_empty().id();
         let offset = (Vec3::new(1.0, 2.0, 3.0), Quat::from_rotation_z(0.5));
+        let other = (Vec3::new(-4.0, 0.5, 2.0), Quat::from_rotation_x(1.25));
         let mut active = HashMap::default();
         assert_eq!(
-            attach_to_object_node(&mut active, model, node, None, Some(offset)).1,
-            offset
+            attach_to_object_node(&mut active, model, node, None, Some(offset)),
+            (Attachment::Made, Some(offset)),
+            "a new dependency takes the offset given"
         );
         assert_eq!(
-            attach_to_object_node(&mut HashMap::default(), model, node, None, None).1,
-            (Vec3::ZERO, Quat::IDENTITY)
+            attach_to_object_node(&mut active, model, node, None, Some(other)),
+            (Attachment::Kept, Some(other)),
+            "a kept dependency takes the offset given, in place of the one it had"
         );
+    }
+
+    /// `Object::AttachToObjectNode` (0x0054D860): given no offset (0x0054D9D3 and 0x0054D9F4 skip the setters), a new dependency
+    /// has its constructor's (0x00542DD0: no translation, no turn), the model on its node, whether it is the first or one
+    /// moved to another node of the target, and whatever offset the dropped one had.
+    #[test]
+    fn attach_to_object_node_0x0054d860_a_new_attachment_given_no_offset_sits_on_its_node() {
+        let mut world = World::new();
+        let model = world.spawn_empty().id();
+        let first = world.spawn_empty().id();
+        let second = world.spawn_empty().id();
+        let on_the_node = Some((Vec3::ZERO, Quat::IDENTITY));
+        let mut active = HashMap::default();
         assert_eq!(
-            attach_to_object_node(&mut active, model, node, None, Some(offset)).1,
-            offset,
-            "a kept dependency takes the offset given again"
+            attach_to_object_node(&mut active, model, first, None, None),
+            (Attachment::Made, on_the_node)
         );
+        let offset = (Vec3::new(1.0, 2.0, 3.0), Quat::from_rotation_z(0.5));
+        attach_to_object_node(&mut active, model, first, None, Some(offset));
+        assert_eq!(
+            attach_to_object_node(&mut active, model, second, Some(first), None),
+            (Attachment::Moved, on_the_node),
+            "the dependency moved to another node is new: the old one's offset went with it"
+        );
+    }
+
+    /// `Object::AttachToObjectNode` (0x0054D860): a kept dependency (0x0054D950) given no offset keeps the one it had: the
+    /// setters are skipped on null (0x0054D9D3, 0x0054D9F4), so nothing is written to the model's place on its node.
+    #[test]
+    fn attach_to_object_node_0x0054d860_a_kept_attachment_given_no_offset_keeps_its_offset() {
+        let mut world = World::new();
+        let model = world.spawn_empty().id();
+        let node = world.spawn_empty().id();
+        let offset = (Vec3::new(1.0, 2.0, 3.0), Quat::from_rotation_z(0.5));
+        let mut active = HashMap::default();
+        attach_to_object_node(&mut active, model, node, None, Some(offset));
+        assert_eq!(
+            attach_to_object_node(&mut active, model, node, Some(node), None),
+            (Attachment::Kept, None),
+            "no offset is written: the one it had stays"
+        );
+    }
+
+    /// `Object::AttachToObjectNode` (0x0054D860): the emitters' motion frames are reset (`UpdateMotionFrames(1)`,
+    /// 0x0054DA33..0x0054DA86) after a first attachment and after one moved to another node, and not after a kept one (the
+    /// flag set at 0x0054D958, tested at 0x0054DA2C), with or without an offset.
+    #[test]
+    fn attach_to_object_node_0x0054d860_resets_motion_frames_only_for_a_new_attachment() {
+        let mut world = World::new();
+        let model = world.spawn_empty().id();
+        let first = world.spawn_empty().id();
+        let second = world.spawn_empty().id();
+        let offset = (Vec3::new(1.0, 2.0, 3.0), Quat::from_rotation_z(0.5));
+        let mut active = HashMap::default();
+        let mut resets = |node, offset| {
+            attach_to_object_node(&mut active, model, node, None, offset)
+                .0
+                .resets_motion_frames()
+        };
+        assert!(resets(first, None), "the first attachment");
+        assert!(!resets(first, None), "the same node: kept");
+        assert!(!resets(first, Some(offset)), "the same node with an offset: kept");
+        assert!(resets(second, Some(offset)), "another node: new");
+        assert!(!resets(second, None), "kept again");
     }
 }
