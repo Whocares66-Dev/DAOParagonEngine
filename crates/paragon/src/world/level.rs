@@ -4080,6 +4080,30 @@ struct Assembly {
     lower_head: bool,
 }
 
+/// `GraphicsStructures::ObjectNodeMesh::ApplyMorphVertices` (0x0057D430): a mesh node's chunk with the morph's
+/// vertices, where the morph (`places`, its nodes' vertices by node name in lower case; empty for no morph) has a
+/// node of the mesh node's name with vertices, as many as the chunk has (the node's +0x18 against the chunk's +0x4C,
+/// 0x0057D506). Only the position is the morph's: the morph node's declaration is one float4 position
+/// (`Morph::ReadNode` 0x00588A60), and the exe redirects the chunk's elements of the same usage and usage index to the
+/// morph's stream, the others staying the chunk's. `None` where the chunk is drawn with its own vertices.
+///
+/// Left, as Direct3D's and Bevy's here: the stream list and the rebuilt declaration (0x0057D4A7, 0x0057D58B), the
+/// matched element's type (0x0057D5EF), the count at +0x150 (0x0057D6E5) and the driver's draw handle at the object's
+/// +0x16C (0x0057D6EB, 0x0057D702).
+pub fn apply_morph_vertices(places: &HashMap<String, Vec<[f32; 4]>>, node: &str, original: &Mesh) -> Option<Mesh> {
+    let places = places.get(&node.to_ascii_lowercase()).filter(|p| !p.is_empty())?;
+    if original.count_vertices() != places.len() {
+        return None;
+    }
+    let _phase = daolib_sys::profile::phase("morph mesh copy");
+    let mut morphed = original.clone();
+    morphed.insert_attribute(
+        Mesh::ATTRIBUTE_POSITION,
+        places.iter().map(|p| [p[0], p[1], p[2]]).collect::<Vec<_>>(),
+    );
+    Some(morphed)
+}
+
 /// A model's node tree spawned under `parent`, skinned where its mesh nodes use bones: each such
 /// node's SkinnedMesh takes the nodes of the bones it uses as its joints, in its list's order
 /// (its chunk's blend indices count in it), and for each the bone's rest place in the model
@@ -4230,16 +4254,9 @@ fn spawn_model_tree(
             continue;
         };
         // The morph's places for this mesh node, where they fit its chunk.
-        if let Some(places) = assembly.places.get(&node.name.to_ascii_lowercase())
-            && let Some(original) = loader.meshes.get(&handle)
-            && original.count_vertices() == places.len()
+        if let Some(original) = loader.meshes.get(&handle)
+            && let Some(morphed) = apply_morph_vertices(&assembly.places, &node.name, original)
         {
-            let _phase = daolib_sys::profile::phase("morph mesh copy");
-            let mut morphed = original.clone();
-            morphed.insert_attribute(
-                Mesh::ATTRIBUTE_POSITION,
-                places.iter().map(|p| [p[0], p[1], p[2]]).collect::<Vec<_>>(),
-            );
             handle = loader.meshes.add(morphed);
         }
         // Char2.vsh (the Ch2 family, Character.mat's L2 and L3 semantics) skins by the first two of a vertex's four
@@ -8226,6 +8243,85 @@ mod tattoo_tint_tests {
     #[test]
     fn an_empty_tint_slot_is_the_blocks_defaults_all_white() {
         assert_eq!(tattoo_colours(None), [Vec4::ONE; 4]);
+    }
+}
+
+#[cfg(test)]
+mod apply_morph_vertices_tests {
+    use super::apply_morph_vertices;
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{PrimitiveTopology, VertexAttributeValues};
+    use bevy::platform::collections::HashMap;
+    use bevy::prelude::*;
+
+    /// A chunk of three vertices with positions, normals and texture coordinates.
+    fn chunk() -> Mesh {
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(
+                Mesh::ATTRIBUTE_POSITION,
+                vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            )
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; 3])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
+    }
+
+    fn morph(node: &str, places: Vec<[f32; 4]>) -> HashMap<String, Vec<[f32; 4]>> {
+        HashMap::from_iter([(node.to_owned(), places)])
+    }
+
+    fn positions(mesh: &Mesh) -> Vec<[f32; 3]> {
+        match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(VertexAttributeValues::Float32x3(p)) => p.clone(),
+            other => panic!("positions are {other:?}"),
+        }
+    }
+
+    const MOVED: [[f32; 4]; 3] = [[5.0, 6.0, 7.0, 1.0], [8.0, 9.0, 10.0, 1.0], [11.0, 12.0, 13.0, 1.0]];
+
+    #[test]
+    fn a_morph_node_of_the_chunks_vertex_count_gives_its_positions() {
+        let morphed = apply_morph_vertices(&morph("facem1", MOVED.to_vec()), "FaceM1", &chunk()).expect("morphed");
+        assert_eq!(
+            positions(&morphed),
+            [[5.0, 6.0, 7.0], [8.0, 9.0, 10.0], [11.0, 12.0, 13.0]]
+        );
+    }
+
+    #[test]
+    fn only_the_position_is_the_morphs() {
+        let original = chunk();
+        let morphed = apply_morph_vertices(&morph("facem1", MOVED.to_vec()), "FaceM1", &original).expect("morphed");
+        assert_eq!(morphed.count_vertices(), 3);
+        for attribute in [Mesh::ATTRIBUTE_NORMAL, Mesh::ATTRIBUTE_UV_0] {
+            assert_eq!(
+                morphed.attribute(attribute).map(|v| v.get_bytes().to_vec()),
+                original.attribute(attribute).map(|v| v.get_bytes().to_vec())
+            );
+        }
+    }
+
+    #[test]
+    fn a_morph_node_of_another_vertex_count_leaves_the_chunks_vertices() {
+        let chunk = chunk();
+        assert!(apply_morph_vertices(&morph("facem1", MOVED[..2].to_vec()), "FaceM1", &chunk).is_none());
+        let mut more = MOVED.to_vec();
+        more.push([0.0, 0.0, 0.0, 1.0]);
+        assert!(apply_morph_vertices(&morph("facem1", more), "FaceM1", &chunk).is_none());
+    }
+
+    #[test]
+    fn a_morph_node_without_vertices_or_another_nodes_leaves_the_chunks_vertices() {
+        let chunk = chunk();
+        assert!(apply_morph_vertices(&morph("facem1", Vec::new()), "FaceM1", &chunk).is_none());
+        assert!(apply_morph_vertices(&morph("hairm1", MOVED.to_vec()), "FaceM1", &chunk).is_none());
+        // A chunk of no vertices and a node of none: the node has no vertex buffer (+0x10), so nothing is applied.
+        let empty = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        assert!(apply_morph_vertices(&morph("facem1", Vec::new()), "FaceM1", &empty).is_none());
+    }
+
+    #[test]
+    fn no_morph_leaves_the_chunks_vertices() {
+        assert!(apply_morph_vertices(&HashMap::default(), "FaceM1", &chunk()).is_none());
     }
 }
 
