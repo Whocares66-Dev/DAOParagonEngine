@@ -597,9 +597,10 @@ impl paragon_core::Data for InstallData<'_> {
             .and_then(|b| daolib_sys::Item::parse(&b))
             .ok()?;
         let int = |field| file.int(field).map(|v| v as i32);
-        // The on-hit property's two ints are not read: their labels are the strings at 0x00B1C840 and 0x00B1C834, which
-        // the load's code (`CCItem::ReadFields` 0x007572D0) does not hold. The template gets the defaults of the load's
-        // reads, 200000 (`PUSH 0x30d40` at 0x00757626) and 0 (`PUSH 0x0` at 0x0075763D), for which it adds no property.
+        // `CCItem::ReadFields` (0x007572D0) reads the on-hit property's id with the default 200000 (`PUSH 0x30d40` at
+        // 0x00757626) and its power with the default 0 (`PUSH 0x0` at 0x0075763D), by the labels at 0x00B1C840 and
+        // 0x00B1C834, strings its code does not hold. The template is given those two defaults, for which the load adds
+        // no property (0x00757657), whatever the file has (left: `make_item`'s doc, crates/core/src/items/inventory.rs).
         let on_hit = (paragon_core::NO_ON_HIT_PROPERTY, 0);
         // Each entry's PropertyID and PropertyPower read with the default -1 (`PUSH -0x1` at 0x0075775E and 0x00757776 in
         // `CCItem::ReadFields` 0x007572D0): an entry without either is passed over by the load (0x007577A0).
