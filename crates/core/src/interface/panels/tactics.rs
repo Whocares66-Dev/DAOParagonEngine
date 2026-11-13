@@ -818,6 +818,166 @@ mod tests {
         assert!(!lists.valid(CREATURE, &row(6), -1), "6 does not show");
     }
 
+    /// ABI_base UseType 2: a mode, what `ListModalAbilities` (0x007AEF50) keeps (CMP [ESP+0x20],2 at 0x007AF02A).
+    const USE_TYPE_MODE: i32 = 2;
+    /// Fixture: UseType 4, an ability used on a target.
+    const USE_TYPE_ABILITY: i32 = 4;
+
+    /// The abilities' columns (UseType, TargetType, AOE_Type, ShowInTactics, AbilityType): the tens are talents, the
+    /// twenties spells, the thirties skills, the forties item abilities; the units say the rest. x0 and x1 modes shown in
+    /// tactics, x2 a mode not shown, x3 a UseType 4 ability shown; none at all (no row) for anything else.
+    fn modal_columns(a: i32) -> AbilityColumns {
+        let kind = match a / 10 {
+            1 => crate::TALENT_ABILITY,
+            2 => crate::SPELL_ABILITY,
+            3 => crate::SKILL_ABILITY,
+            4 => 4,
+            _ => return (0, 0, 0, 0, 0),
+        };
+        match a % 10 {
+            0 | 1 => (USE_TYPE_MODE, 0, 0, 1, kind),
+            2 => (USE_TYPE_MODE, 0, 0, 0, kind),
+            3 => (USE_TYPE_ABILITY, 1, 0, 1, kind),
+            _ => (0, 0, 0, 0, 0),
+        }
+    }
+
+    /// A member `id` given `abilities` in that order.
+    fn member(id: u32, abilities: &[i32]) -> Member {
+        Member {
+            id,
+            abilities: abilities.iter().copied().collect(),
+            ..Member::default()
+        }
+    }
+
+    fn modal_lists<'a>(
+        ability: &'a dyn Fn(i32) -> AbilityColumns,
+        tables: &'a Tables,
+        members: &'a [Member],
+    ) -> Lists<'a> {
+        Lists {
+            ability,
+            tables,
+            members,
+            pool: &[],
+            hero: 0,
+            party_items: &[],
+        }
+    }
+
+    /// `ListModalAbilities` (0x007AEF50): an ability is listed when its UseType is 2 and its ShowInTactics is set
+    /// (0x007AF026-0x007AF036); a UseType 4 one and a mode not shown in tactics are not.
+    #[test]
+    fn list_modal_abilities_keeps_use_type_2_shown_in_tactics() {
+        let tables = Tables::default();
+        let members = [member(7, &[13, 12, 10, 22, 21, 33, 30])];
+        let lists = modal_lists(&modal_columns, &tables, &members);
+        assert_eq!(lists.modal_abilities(7), [10, 21, 30]);
+    }
+
+    /// `ListModalAbilities` walks the talents, then the spells, then the skills (0x007199D0 for types 1 to 3, the loop at
+    /// 0x007AF071), each in the order given; an item ability (type 4) is in none of them.
+    #[test]
+    fn list_modal_abilities_walks_talents_spells_skills_in_order() {
+        let tables = Tables::default();
+        let members = [member(7, &[31, 20, 11, 40, 30, 10, 21])];
+        let lists = modal_lists(&modal_columns, &tables, &members);
+        assert_eq!(lists.modal_abilities(7), [11, 10, 20, 21, 31, 30]);
+    }
+
+    /// `ListModalAbilities` tests neither the target nor AOE: a mode with no TargetType and no AOE_Type makes a UseType 2
+    /// command offered (ListCommands 0x007AFE80) for every target its mask allows, a base condition filtering AOE too.
+    #[test]
+    fn list_modal_abilities_tests_no_target_and_no_aoe() {
+        /// Fixture: the mode command type's row id.
+        const MODE_COMMAND: i32 = 9;
+        /// Fixture: a base condition whose FilterAOE is set.
+        const AOE_BASE: i32 = 4;
+        let mut tables = Tables::default();
+        for (id, mask) in [(1, 1), (2, 2), (3, 4)] {
+            tables.targets.push(Row {
+                id,
+                follower_ai: 1,
+                mask,
+                ..Row::default()
+            });
+        }
+        tables.bases.push(Row {
+            id: AOE_BASE,
+            follower_ai: 1,
+            mask: 7,
+            filter_aoe: 1,
+            ..Row::default()
+        });
+        tables.commands.push(Row {
+            id: MODE_COMMAND,
+            follower_ai: 1,
+            mask: 7,
+            use_type: USE_TYPE_MODE,
+            ..Row::default()
+        });
+        let members = [member(7, &[10])];
+        let lists = modal_lists(&modal_columns, &tables, &members);
+        for target in [1, 2, 3] {
+            for base in [0, AOE_BASE] {
+                assert_eq!(
+                    lists.actions(7, target, base),
+                    [MODE_COMMAND],
+                    "target {target} base {base}"
+                );
+            }
+        }
+    }
+
+    /// `ListModalAbilities`: no creature for the id (0x007AEF6E) or no ABI_base (0x007AEFA1) lists nothing; an ability
+    /// whose columns are not read (no row) is not listed.
+    #[test]
+    fn list_modal_abilities_without_a_creature_or_table_lists_nothing() {
+        let tables = Tables::default();
+        let members = [member(7, &[10, 21])];
+        let lists = modal_lists(&modal_columns, &tables, &members);
+        assert!(lists.modal_abilities(8).is_empty(), "no creature");
+        let none = |_| (0, 0, 0, 0, 0);
+        let lists = modal_lists(&none, &tables, &members);
+        assert!(lists.modal_abilities(7).is_empty(), "no table");
+        let members = [member(7, &[95, 10])];
+        let lists = modal_lists(&modal_columns, &tables, &members);
+        assert_eq!(lists.modal_abilities(7), [10], "an ability with no row");
+    }
+
+    /// `ListModalAbilities`' answer is whether any ability qualifies (0x007AF03E); ListCommands asks it with no list
+    /// (0x007AF043): a UseType 2 command is offered exactly where the full list is not empty.
+    #[test]
+    fn list_modal_abilities_answer_is_whether_the_list_has_one() {
+        /// Fixture: the mode command type's row id.
+        const MODE_COMMAND: i32 = 9;
+        let mut tables = Tables::default();
+        tables.targets.push(Row {
+            id: 1,
+            follower_ai: 1,
+            mask: 1,
+            ..Row::default()
+        });
+        tables.commands.push(Row {
+            id: MODE_COMMAND,
+            follower_ai: 1,
+            mask: 1,
+            use_type: USE_TYPE_MODE,
+            ..Row::default()
+        });
+        let members = [member(7, &[12, 13, 30]), member(8, &[12, 13, 40]), member(9, &[])];
+        let lists = modal_lists(&modal_columns, &tables, &members);
+        for (id, offered) in [(7, true), (8, false), (9, false), (10, false)] {
+            assert_eq!(!lists.modal_abilities(id).is_empty(), offered, "creature {id}");
+            assert_eq!(
+                lists.actions(id, 1, 0).contains(&MODE_COMMAND),
+                offered,
+                "creature {id}"
+            );
+        }
+    }
+
     /// A row with every field its own: `k` sets the copied fields apart from another row's, the item too.
     fn row(k: i32) -> Tactic {
         Tactic {
