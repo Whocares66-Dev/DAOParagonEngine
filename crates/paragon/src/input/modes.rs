@@ -413,6 +413,69 @@ mod tests {
         assert!(!modes.allows_text("PopupMessage"));
     }
 
+    /// `EraseVectorRange` (0x0051F910), called by `PopContext` with the count to the end (0x0051FADF), takes the popped
+    /// context and every one above it: a context above it is not on the stack after, so its own pop changes nothing.
+    #[test]
+    fn pop_context_erases_the_context_and_all_above_it() {
+        let mut modes = InputModes::default();
+        let a = context(&mut modes, "AContext", "AMessage");
+        let b = context(&mut modes, "BContext", "BMessage");
+        let c = context(&mut modes, "CContext", "CMessage");
+        modes.push_context(a);
+        modes.push_context(b);
+        modes.push_context(c);
+        modes.pop_context(b);
+        assert!(modes.allows_text("AMessage"));
+        assert!(!modes.allows_text("BMessage"));
+        assert!(!modes.allows_text("CMessage"));
+        modes.pop_context(c);
+        assert!(modes.allows_text("AMessage"));
+    }
+
+    /// The contexts under the popped one stay in their order: the one just under it is the top, put in the slot, and the
+    /// next pop goes down to the one under that.
+    #[test]
+    fn pop_context_keeps_the_contexts_below_in_order() {
+        let mut modes = InputModes::default();
+        let a = context(&mut modes, "AContext", "AMessage");
+        let b = context(&mut modes, "BContext", "BMessage");
+        let c = context(&mut modes, "CContext", "CMessage");
+        let d = context(&mut modes, "DContext", "DMessage");
+        for g in [a, b, c, d] {
+            modes.push_context(g);
+        }
+        modes.pop_context(c);
+        assert!(modes.allows_text("BMessage"));
+        assert!(!modes.allows_text("AMessage"));
+        assert!(!modes.allows_text("DMessage"));
+        modes.pop_context(b);
+        assert!(modes.allows_text("AMessage"));
+        assert!(!modes.allows_text("BMessage"));
+    }
+
+    /// A pop from the bottom (index 0) empties the stack: the slot is emptied, a context that was above is gone, and a
+    /// later push starts alone, so its pop empties the slot again.
+    #[test]
+    fn pop_context_from_the_bottom_empties_the_stack() {
+        let mut modes = InputModes::default();
+        let a = context(&mut modes, "AContext", "AMessage");
+        let b = context(&mut modes, "BContext", "BMessage");
+        let c = context(&mut modes, "CContext", "CMessage");
+        modes.push_context(a);
+        modes.push_context(b);
+        modes.pop_context(a);
+        assert!(!modes.allows_text("AMessage"));
+        assert!(!modes.allows_text("BMessage"));
+        modes.pop_context(b);
+        assert!(!modes.allows_text("BMessage"));
+        modes.push_context(c);
+        assert!(modes.allows_text("CMessage"));
+        modes.pop_context(c);
+        assert!(!modes.allows_text("AMessage"));
+        assert!(!modes.allows_text("BMessage"));
+        assert!(!modes.allows_text("CMessage"));
+    }
+
     /// `BlockGameMessagesByDefault` (0x0051C390) sets the group's byte +0 (0x0051C3E9): with the group on, a text it neither
     /// allows nor bars is barred, even one another group on allows (`BarsText` 0x0088F220; the walk 0x0088F430).
     #[test]
