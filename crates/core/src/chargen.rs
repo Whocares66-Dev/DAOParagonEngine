@@ -844,9 +844,10 @@ pub const COMMIT_EMPTIED_APPEARANCE: u16 = 0;
 ///
 /// Left: in game mode 0xB the hero's model is first allowed to be built (hero +0x7B4 set at 0x0080324D), and
 /// `SetAppearance` does nothing for a creature not allowed; the script world keeps no such byte, its creatures'
-/// models may always be built (as for `SetAppearanceType`). And before the sizing the hero's animation object (its
-/// +0x70 slot +0x60) has its slot +0x98 called (0x0080328F); that object's class is not read, so what the call does
-/// is not known.
+/// models may always be built (as for `SetAppearanceType`). And before the sizing the hero's `AnimBase` (its +0x70
+/// slot +0x60 at 0x00803283, the object `BuildModel` places with `AnimBase::SetPosition` 0x00A5CD50 at 0x006BDD0F)
+/// has its slot +0x98 called with no argument (0x0080328F): a call on the model the host holds, of which the script
+/// world has nothing.
 pub fn commit_head_morph(
     f: &mut crate::Functions<'_>,
     paper_creature: bool,
