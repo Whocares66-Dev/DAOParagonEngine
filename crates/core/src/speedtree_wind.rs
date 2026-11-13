@@ -122,6 +122,55 @@ impl WindParameters {
     }
 }
 
+/// The float at 0x00AE7530: the max bend angle `CSpeedTreeWind::CSpeedTreeWind` stores (+0x4, 0x00A574BB).
+const CONSTRUCTED_MAX_BEND_ANGLE: f32 = 35.0;
+/// The float at 0x00B169EC: the response the constructor stores (+0x8, 0x00A574CA).
+const CONSTRUCTED_RESPONSE: f32 = 0.4;
+/// The float at 0x00AF7498: the acceleration limit the constructor stores (+0xC, 0x00A574D8), and an oscillation's
+/// low speed (`OscillationParameters::OscillationParameters`, 0x00A55C93).
+const CONSTRUCTED_LIMIT: f32 = 0.01;
+/// The float at 0x00AE72F8: the gust frequency the constructor stores (+0x20, 0x00A574F7), and an oscillation's low
+/// amplitude (0x00A55C80).
+const CONSTRUCTED_TEN: f32 = 10.0;
+/// The float at 0x00ADEF1C: an oscillation's high amplitude (0x00A55C8A).
+const CONSTRUCTED_HIGH_AMPLITUDE: f32 = 4.0;
+/// The float at 0x00AF7614: an oscillation's high speed (0x00A55C9C).
+const CONSTRUCTED_HIGH_SPEED: f32 = 0.3;
+
+impl WindParameters {
+    /// What `CSpeedTreeWind::CSpeedTreeWind` 0x00A57490 gives a wind before a .wnd is loaded: one matrix and one leaf
+    /// angle (`SetNumWindMatricesAndLeafAngles(1, 1)` at 0x00A57558), bend 35 (+0x4), response 0.4 (+0x8), limit 0.01
+    /// (+0xC), gusts of strength 0 to 1 (+0x10, +0x14) lasting 0 to 1 seconds (+0x18, +0x1C) at 10 a second (+0x20),
+    /// exponents 1 (+0x24, +0x28), strength 1 (+0x34), and each of the four oscillations
+    /// `OscillationParameters::OscillationParameters` 0x00A55C80's: amplitude 10 to 4 (+0x0, +0x4), speed 0.01 to 0.3
+    /// (+0x8, +0xC).
+    fn constructed() -> Self {
+        let oscillation = OscillationParameters::new(
+            CONSTRUCTED_TEN,
+            CONSTRUCTED_LIMIT,
+            CONSTRUCTED_HIGH_AMPLITUDE,
+            CONSTRUCTED_HIGH_SPEED,
+        );
+        Self {
+            matrices: 1,
+            leaf_angles: 1,
+            response: CONSTRUCTED_RESPONSE,
+            limit: CONSTRUCTED_LIMIT,
+            max_bend_angle: CONSTRUCTED_MAX_BEND_ANGLE,
+            branch_exponent: 1.0,
+            leaf_exponent: 1.0,
+            gust_strength: [0.0, 1.0],
+            gust_duration: [0.0, 1.0],
+            gust_frequency: CONSTRUCTED_TEN,
+            branch_x: oscillation,
+            branch_y: oscillation,
+            leaf_rocking: oscillation,
+            leaf_rustling: oscillation,
+            strength: 1.0,
+        }
+    }
+}
+
 /// A value that follows its target with a response, its acceleration limited (`Smoother::Advance` 0x00A56140).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Smoother {
@@ -350,11 +399,34 @@ impl Wind {
     /// 0x00A571F0 sets them after, and its strength and direction set by [`Wind::set_strength_and_direction`] with
     /// `all`, as `LoadWnd` 0x00A57680 sets them (0x00A57807).
     pub fn new(parameters: WindParameters, direction: [f32; 3]) -> Self {
+        let strength = parameters.strength;
+        let mut wind = Self::at_rest(parameters);
+        wind.set_strength_and_direction(strength, direction, true);
+        wind
+    }
+
+    /// `CSpeedTreeWind::Create` 0x00A57610: a new `CSpeedTreeWind` (`CSpeedTreeWind::CSpeedTreeWind` 0x00A57490 at
+    /// 0x00A57655) of `count` instances (`WindInstance::WindInstance` 0x00A572E0, 0x00A57570 to 0x00A575B4), none for
+    /// 0. Each is at rest with the constructor's parameters ([`WindParameters::constructed`]): no
+    /// `SetStrengthAndDirection` is called, so its smoothers' targets and values are all 0 though the strength before
+    /// gusts is 1. `ChunkManager::LoadWind` 0x005C8830 asks for 5 (0x005C887E) and loads the area's .wnd over them.
+    ///
+    /// A [`Wind`] is the exe's owner and one instance together, so each of the `count` holds the owner's parameters.
+    /// Left: the allocation's failure (null at 0x00A5766A, a `Vec` cannot fail so), and the cloth's parameters
+    /// (`ClothParameters::ClothParameters` 0x00A55E30 at 0x00A5753A), which [`WindParameters`] does not hold: the
+    /// cloth reads its own from the .wnd.
+    pub fn create(count: usize) -> Vec<Self> {
+        (0..count)
+            .map(|_| Self::at_rest(WindParameters::constructed()))
+            .collect()
+    }
+
+    /// `WindInstance::WindInstance` 0x00A572E0 with its counts set: everything 0, the matrices [`DEFAULT_MATRIX`].
+    fn at_rest(parameters: WindParameters) -> Self {
         // `SetMatrixAndLeafAngleCounts` 0x00A56B10 and `SetNumWindMatricesAndLeafAngles` 0x00A571F0: 1 to 7 matrices, at least one leaf angle.
         let n = parameters.matrices.clamp(1, 7);
         let leaves = parameters.leaf_angles.max(1);
-        let strength = parameters.strength;
-        let mut wind = Self {
+        Self {
             time: 0.0,
             gust: 0.0,
             gust_end: 0.0,
@@ -369,9 +441,7 @@ impl Wind {
             phase: 0.0,
             leaf_matrices: vec![DEFAULT_MATRIX; leaves],
             parameters,
-        };
-        wind.set_strength_and_direction(strength, direction, true);
-        wind
+        }
     }
 
     /// `SetStrengthAndDirection` 0x00A56450: the strength clamped to 0 to 1 (above 1 is 1, below 0 is 0, a NaN kept:
@@ -1228,6 +1298,166 @@ mod tests {
         assert_ne!(first, again);
         for (i, v) in again.iter().enumerate() {
             assert_eq!(*v, oscillation_value(i, 3, 6.0, 3.0), "angle {i}");
+        }
+    }
+
+    /// `CSpeedTreeWind::Create` 0x00A57610: exactly `count` instances (0x00A57564 to 0x00A575B4), none for 0
+    /// (0x00A5756B).
+    #[test]
+    fn create_gives_count_instances() {
+        assert!(Wind::create(0).is_empty());
+        assert_eq!(Wind::create(1).len(), 1);
+        assert_eq!(Wind::create(5).len(), 5);
+    }
+
+    /// `SetNumWindMatricesAndLeafAngles(1, 1)` at 0x00A57558 and `SetMatrixAndLeafAngleCounts(1, 1)` at 0x00A573D0:
+    /// each instance has one wind matrix, one rock angle and one rustle angle.
+    #[test]
+    fn create_sizes_each_instance_to_one_matrix_and_one_leaf_angle() {
+        for wind in Wind::create(3) {
+            assert!(wind.get_wind_matrix(0).is_some() && wind.get_wind_matrix(1).is_none());
+            assert!(wind.get_leaf_angle_matrix(0).is_some() && wind.get_leaf_angle_matrix(1).is_none());
+            assert!(wind.get_rock_angles(&mut [9.0]) && !wind.get_rock_angles(&mut [9.0; 2]));
+            assert!(wind.get_rustle_angles(&mut [9.0]) && !wind.get_rustle_angles(&mut [9.0; 2]));
+        }
+    }
+
+    /// `WindInstance::WindInstance` 0x00A572E0, and no `SetStrengthAndDirection`: each instance's smoothed strength is
+    /// 0, its direction (0, 0, 0) and its elapsed time 0.
+    #[test]
+    fn create_leaves_each_instance_at_rest_with_zero_smoothers() {
+        for wind in Wind::create(2) {
+            assert_eq!(wind.strength_and_direction(), (0.0, [0.0; 3]));
+            assert_eq!(wind.get_elapsed_time(), 0.0);
+        }
+    }
+
+    /// 0x00A574CA and 0x00A574D8: response 0.4 (0x00B169EC) and limit 0.01 (0x00AF7498). A first step is the
+    /// response times the interval of the way (0.4 * 0.25 toward x = 1); a step that accelerates from a still last
+    /// one is the limit times its interval (0.01 * 0.5 toward y = 1).
+    #[test]
+    fn create_smooths_at_response_0_4_and_limit_0_01() {
+        assert_eq!((CONSTRUCTED_RESPONSE, CONSTRUCTED_LIMIT), (0.4, 0.01));
+        let mut wind = Wind::create(1).remove(0);
+        wind.set_strength_and_direction(1.0, [1.0, 0.0, 0.0], false);
+        wind.advance(0.25, &mut no_rand, None);
+        let first = (0.25 * f64::from(CONSTRUCTED_RESPONSE)) as f32;
+        assert_eq!(wind.strength_and_direction().1, [first, 0.0, 0.0]);
+        wind.set_strength_and_direction(1.0, [0.0, 1.0, 0.0], false);
+        wind.advance(0.75, &mut no_rand, None);
+        let limited = (f64::from(CONSTRUCTED_LIMIT) * 0.5) as f32;
+        assert_eq!(wind.strength_and_direction().1[1], limited);
+    }
+
+    /// 0x00A57508: the strength before gusts is 1 (+0x34), so an advance that draws no gust smooths the strength from
+    /// 0 toward 1: 0.4 * 0.05 of the way.
+    #[test]
+    fn create_sets_the_strength_before_gusts_to_1() {
+        let mut wind = Wind::create(1).remove(0);
+        wind.advance(0.05, &mut no_rand, None);
+        let step = (f64::from(0.05_f32) * f64::from(CONSTRUCTED_RESPONSE)) as f32;
+        assert_eq!(wind.strength_and_direction().0, step);
+    }
+
+    /// 0x00A574E5 to 0x00A574FD: gusts of strength 0 to 1 (+0x10, +0x14) lasting 0 to 1 seconds (+0x18, +0x1C), 10 a
+    /// second (0x00AE72F8). Over 0.05 seconds a draw below half the range starts one (two more draws) and one at half
+    /// does not. At a strength of 0.25 the weakest gust adds nothing and the strongest 0.25 (the target 0.5, a tenth
+    /// of the way over 0.25 seconds); the shortest ends as it starts and the longest a second after.
+    #[test]
+    fn create_gusts_from_0_to_1_for_0_to_1_seconds_at_10_a_second() {
+        assert_eq!(CONSTRUCTED_TEN, 10.0);
+        for (draw, draws) in [(16383, 3), (16384, 1)] {
+            let mut wind = Wind::create(1).remove(0);
+            let mut count = 0;
+            wind.advance(
+                0.05,
+                &mut || {
+                    count += 1;
+                    draw
+                },
+                None,
+            );
+            assert_eq!(count, draws, "draw {draw}");
+        }
+        // The draws after the chance's: the gust's strength and its duration, both the least (0) or both the most.
+        // Past a gust's end a draw of 32767 over a quarter second or more starts another (three draws).
+        for (draw, target, draws_by_half, draws_by_end, draws_after) in [(0, 0.25_f32, 3, 3, 3), (32767, 0.5, 0, 0, 3)]
+        {
+            let mut wind = Wind::create(1).remove(0);
+            wind.set_strength_and_direction(0.25, [1.0, 0.0, 0.0], true);
+            let mut count = 0;
+            wind.advance(
+                0.25,
+                &mut || {
+                    count += 1;
+                    if count == 1 { 0 } else { draw }
+                },
+                None,
+            );
+            assert_eq!(count, 3, "draw {draw}");
+            let step = ((f64::from(target) - 0.25) * (0.25 * f64::from(CONSTRUCTED_RESPONSE))) as f32;
+            assert_eq!(wind.strength_and_direction().0, 0.25 + step, "draw {draw}");
+            // The gust's end: 0.25 for the shortest, 1.25 for the longest. No draw is made until the time is past it.
+            let mut count = 0;
+            for (time, draws) in [(0.5, draws_by_half), (1.25, draws_by_end), (1.5, draws_after)] {
+                wind.advance(
+                    time,
+                    &mut || {
+                        count += 1;
+                        32767
+                    },
+                    None,
+                );
+                assert_eq!(count, draws, "draw {draw} at {time}");
+            }
+        }
+    }
+
+    /// 0x00A574BB and 0x00A57502 to 0x00A57505: max bend 35 (0x00AE7530), branch and leaf exponents 1. A wind of
+    /// strength 0.25 along +y, no time passed (its oscillations still), bends 0.25^1 * 35 degrees about -x.
+    #[test]
+    fn create_bends_35_with_exponents_1() {
+        assert_eq!(CONSTRUCTED_MAX_BEND_ANGLE, 35.0);
+        let mut wind = Wind::create(1).remove(0);
+        wind.set_strength_and_direction(0.25, [0.0, 1.0, 0.0], true);
+        wind.advance(0.0, &mut no_rand, None);
+        let want = rotate_axis(0.25 * CONSTRUCTED_MAX_BEND_ANGLE, -1.0, 0.0, 0.0);
+        assert_eq!(wind.get_wind_matrix(0).unwrap(), &want);
+    }
+
+    /// `OscillationParameters::OscillationParameters` 0x00A55C80 for all four (0x00A57514 to 0x00A5752F): amplitude
+    /// 10 (0x00AE72F8) to 4 (0x00ADEF1C), speed 0.01 (0x00AF7498) to 0.3 (0x00AF7614). After half a second a wind of
+    /// no strength rocks, rustles and sways its branches at the low ones, and one of full strength rocks and rustles
+    /// at the high ones.
+    #[test]
+    fn create_gives_every_oscillation_the_constructors() {
+        assert_eq!((CONSTRUCTED_HIGH_AMPLITUDE, CONSTRUCTED_HIGH_SPEED), (4.0, 0.3));
+        for (strength, amplitude, speed) in [
+            (0.0, CONSTRUCTED_TEN, CONSTRUCTED_LIMIT),
+            (1.0, CONSTRUCTED_HIGH_AMPLITUDE, CONSTRUCTED_HIGH_SPEED),
+        ] {
+            let mut wind = Wind::create(1).remove(0);
+            wind.set_strength_and_direction(strength, [0.0, 1.0, 0.0], true);
+            wind.advance(0.5, &mut no_rand, None);
+            let phase = (f64::from(speed) * 0.5) as f32;
+            let value = oscillation_value(0, 1, phase, amplitude);
+            assert_ne!(value, 0.0);
+            let (mut rock, mut rustle) = ([9.0], [9.0]);
+            assert!(wind.get_rock_angles(&mut rock) && wind.get_rustle_angles(&mut rustle));
+            assert_eq!((rock, rustle), ([value], [value]), "strength {strength}");
+            if strength == 0.0 {
+                // No bend: branch Y's value turns about -x, then branch X's about -y.
+                let y = rotate_axis(value, -1.0, 0.0, 0.0);
+                let x = rotate_axis(value, 0.0, -1.0, 0.0);
+                let m = wind.get_wind_matrix(0).unwrap();
+                for row in 0..3 {
+                    for col in 0..3 {
+                        let want: f32 = (0..3).map(|k| y[row * 4 + k] * x[k * 4 + col]).sum();
+                        let got = m[row * 4 + col];
+                        assert!((got - want).abs() < 1e-6, "element {row} {col}: {got} against {want}");
+                    }
+                }
+            }
         }
     }
 
