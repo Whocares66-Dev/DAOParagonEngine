@@ -1247,6 +1247,39 @@ mod tests {
         assert_eq!(pose.rotation, 45.0);
     }
 
+    /// GetPortraitCameraDistance (0x007FE940) returns the record's distance (+0x60) as stored: no clamp, no sign change, not
+    /// PlaceCamera's scaled distance (0x007FE955).
+    #[test]
+    fn the_camera_distance_slider_reads_the_distance_as_stored() {
+        for distance in [0.675, 0.0, -1.5, 30.0, 65505.0] {
+            let mut pose = Pose::DEFAULT;
+            pose.distance = distance;
+            assert_eq!(slider_value(&pose, 0x34), Some(distance));
+        }
+    }
+
+    /// The Camera Distance getter (0x007FE940) reads the +0x60 that its setter (0x007FF390) writes: a distance moved in
+    /// reads back unchanged, and moving any other portrait slider leaves it as it was.
+    #[test]
+    fn the_camera_distance_slider_reads_back_what_its_setter_wrote() {
+        let mut pose = Pose::DEFAULT;
+        apply_moves(&mut pose, &[(0x34, 1.25)]);
+        assert_eq!(slider_value(&pose, 0x34), Some(1.25));
+        apply_moves(
+            &mut pose,
+            &[
+                (0x32, 9.0),
+                (0x33, 1.0),
+                (0x35, 2.0),
+                (0x36, 4.0),
+                (0x38, 5.0),
+                (0x39, 6.0),
+            ],
+        );
+        assert_eq!(slider_value(&pose, 0x34), Some(1.25));
+        assert_eq!(pose.distance, 1.25);
+    }
+
     /// A table of rows (appearance, override), each row its own index.
     fn table(
         rows: &[(Option<i32>, &str)],
