@@ -652,7 +652,8 @@ impl Platform {
     /// `held` is the orbit's hold (+0x5E), let go here when the window is deactivated. The grab mode to apply, if any.
     ///
     /// - WM_MOVE (3), WM_SIZE (5) and WM_SETFOCUS (7): the cursor clipped to the window when full screen (+0x5F, vtable
-    ///   +0x2C, 0x00414B70-0x00414B81), else nothing.
+    ///   +0x2C, 0x00414B70-0x00414B81), else nothing. WM_CREATE (1) shares the case and does nothing: it comes from
+    ///   inside `MakeWindow`, before `CreateMainWindow` copies the option to +0x5F (0x00416854).
     /// - WM_ACTIVATE (6) to active: the same, the client options being there (0x00414A47-0x00414A5D, always here).
     /// - WM_ACTIVATE to inactive (wParam 0): the hold let go (vtable +0x38, `ReleaseCursor` 0x00414700, 0x00414A1D),
     ///   then the platform's clip let go (+0x30, `UnclipCursor` 0x004139A0, 0x00414A26).
@@ -673,10 +674,46 @@ impl Platform {
     }
 }
 
-/// The window messages whose handling in `OnWindowMessage` (0x00414970) touches the cursor ([`Platform::on_window_message`]).
-/// The rest of the window procedure is winit's and Bevy's: the keys, the typed characters, the mouse's place and buttons
-/// (queued into the raw input device there, Bevy's input messages here), the mouse's capture, the cursor's entering and
-/// leaving the client area, WM_DESTROY's quit, and WM_ACTIVATEAPP's active byte (+0x61, [`audio::audio_device::AppActive`]).
+/// The window messages whose handling in `OnWindowMessage` (0x00414970) touches the cursor's clip
+/// ([`Platform::on_window_message`]). The rest of the window procedure:
+///
+/// - WM_MOUSEMOVE (0x200) and WM_MOUSELEAVE (0x2A3), the cursor point kept on the raw input device:
+///   [`input::bindings::held_cursor_point`].
+/// - WM_ACTIVATEAPP (0x1C)'s active byte (+0x61, 0x00414B4E, 0x00414B65): [`audio::audio_device::AppActive`].
+/// - Bevy's and winit's, which own the window procedure here: WM_KEYDOWN and WM_KEYUP queued as key events
+///   (`QueueKeyEvent` 0x00414860; Bevy's key messages, input/bindings.rs), WM_CHAR's characters other than 0 added to
+///   the typed ones (0x00414D9F-0x00414DB3; Bevy's key text, `paragon_gui::keys::typed_characters`), the mouse captured
+///   from the left button's press to its release (0x00414F82, 0x00414FB1), the cursor known to be in the client area
+///   (+0x9C and the device's +0x178, set at WM_NCHITTEST's first client hit 0x00414A81-0x00414AC0 with the leave
+///   tracked, cleared at WM_MOUSELEAVE: the window's cursor being there), the device's +0x29 set on activation
+///   (0x00414A43), for which `PollKeyboard` (0x0087FCF0) drops that poll's keys and releases the held ones (Bevy
+///   releases them as the focus goes), WM_DESTROY's `PostQuitMessage(0)` (0x004149F5; Bevy's exit when the window is
+///   closed), and `DefWindowProcW` for the rest.
+///
+/// Left, each for its reason:
+///
+/// - The developer console (WM_CHAR 0x00414C90-0x00414D95: the character at 0x00AF02C0 pushes the "Console" input
+///   mode and sets the game's +0x1EE, every character goes to the console's slot +0xC, Enter or a newline pops the
+///   mode, and an open console keeps the characters from the typed ones; WM_KEYDOWN 0x00414C19-0x00414C3D: the up
+///   and down arrows to its slot +0x18). All of WM_CHAR's part is behind the game's +0x270 byte, which only the
+///   command line's option at 0x00ADEB3C sets (`ProcessCommandLineOption` 0x00404B10, 0x00404F56); Paragon takes no
+///   such option and has no console object (crates/core/src/interface/console.rs runs its commands only), so the
+///   console is never open and every character other than 0 is a typed one.
+/// - Alt+Enter (WM_SYSKEYUP 0x105 with VK_RETURN, 0x00414E76-0x00414EE4): `VideoOptions.FullScreen` (+0x410) turned
+///   over and `CommitOptionsMessage` sent to the client options. Paragon's window is always windowed and no change of
+///   the mode is applied (ui/options.rs), so turning the option over would only confine the cursor
+///   ([`Platform::full_screen`]) in a window that stays one.
+/// - The print-screen key's hot key (`RegisterHotKey` on activation, 0x00414B48, dropped on deactivation, 0x00414B5F;
+///   WM_HOTKEY 0x312 the press of key 0xB7, 0x00415019-0x004150B6, and WM_KEYUP with VK_SNAPSHOT its release,
+///   0x00414DD4-0x00414E4E, both through `SetPendingEvent` 0x00413840): a system hot key is a native call Paragon
+///   does not make; the key's press and release are Bevy's, as every key's.
+/// - WM_SYSCOMMAND's SC_KEYMENU (0xF100) swallowed (0x00414F6B) and WM_ERASEBKGND (0x14) swallowed while the game's
+///   +0x1F0 is set (0x00414B9A): winit's window procedure, which Paragon cannot reach without native code.
+/// - WM_NCHITTEST's first client hit also sets the window class's cursor (`SetCursor` of +0x90, 0x00414A9E) and asks
+///   for the "standard" one (slot +0x3C, `SetCursorByName` 0x00415490, 0x00414AE3): input/cursor.rs asks for the
+///   frame's cursor every frame, which the exe's modes do too, so the one set here lasts no longer than the frame.
+/// - WM_COPYDATA (0x4A) of type 1, the content installer's completion handed to
+///   `OnlineFeatures::HandleContentInstallerComplete` (0x004790D0): Paragon has no content installer to send it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowMessage {
     /// WM_MOVE (3).

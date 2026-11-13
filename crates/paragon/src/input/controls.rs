@@ -264,8 +264,8 @@ pub fn update_cursor(
             break 'pick UnderCursor::Nothing;
         }
         // `CastCursorRay` (0x0070B590): the ray is cast from `AxisPair(CursorPosition)` (input 0x2B, 0x00892670), the window's
-        // pixels as ints; a negative one casts nothing (0x0070B5C4). The pointer outside the window stands for the exe's
-        // position there (INFERRED: the window-relative query is negative off its top and left).
+        // pixels as ints; a negative one casts nothing (0x0070B5C4). The point is -1 on both with the cursor held or out of
+        // the client area (`OnWindowMessage` 0x00414970, `bindings::held_cursor_point`).
         let (x, y) = inputs.axis_pair(crate::input::NumberedInput::CursorPosition);
         let (true, Some((camera, eye))) = (
             pointer.physical().is_some() && x >= 0 && y >= 0,

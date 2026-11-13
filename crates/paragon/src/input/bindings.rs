@@ -320,8 +320,34 @@ struct Devices<'a> {
     swapped: bool,
     /// The mouse's movement this frame, in whole pixels (+0x14, +0x18).
     motion: IVec2,
-    /// The held cursor's point (the axes 0 and 1, +0x04, +0x08); none outside the window.
-    cursor: Option<IVec2>,
+    /// The cursor's point as the window procedure keeps it on the device (the axes 0 and 1, +0x04, +0x08):
+    /// [`held_cursor_point`].
+    cursor: IVec2,
+}
+
+/// The cursor point the device holds when the window has none to give: both -1, the two words `OnWindowMessage` ORs
+/// in at 0x00414F2B (the cursor held) and 0x00414FC2 (the cursor gone from the client area).
+pub const NO_CURSOR_POINT: IVec2 = IVec2::NEG_ONE;
+
+/// The cursor point `Eclipse::PlatformWin32::OnWindowMessage` (0x00414970) keeps on the raw input device (+0x04,
+/// +0x08, `SetHeldCursorPoint` 0x0087DF00), which the axes answer (0x0087DE70):
+///
+/// - WM_MOUSEMOVE (0x200, 0x00414F10-0x00414F58): the client point, lParam's two signed words (`at`: the window's
+///   cursor, which Bevy keeps from the same message), or [`NO_CURSOR_POINT`] while the cursor is `held` (+0x5E,
+///   0x00414F16). So the hold (`HoldCursor` 0x00414630, which writes the same -1s as it starts) hides the point for
+///   as long as it lasts, and its release (`ReleaseCursor` 0x00414700) gives back the last client point (+0x94,
+///   +0x98), where the cursor was held.
+/// - WM_MOUSELEAVE (0x2A3, 0x00414FBE-0x00414FE3): [`NO_CURSOR_POINT`], until the next WM_MOUSEMOVE in the client
+///   area: Bevy's window has no cursor (`at` none) for exactly that time.
+///
+/// Left: past the window's edge while the left button's capture lasts (`SetCapture`, 0x00414F82) the exe goes on
+/// taking WM_MOUSEMOVE's point, negative or beyond the client's size; Bevy's window answers no cursor there, so the
+/// point is [`NO_CURSOR_POINT`].
+pub fn held_cursor_point(held: bool, at: Option<IVec2>) -> IVec2 {
+    match at {
+        Some(at) if !held => at,
+        _ => NO_CURSOR_POINT,
+    }
 }
 
 impl Devices<'_> {
@@ -350,9 +376,9 @@ impl Devices<'_> {
                 )),
                 _ => None,
             },
-            Device::Axis => match (word.code(), self.cursor) {
-                (0, Some(at)) => Some(Answer::Int(at.x)),
-                (1, Some(at)) => Some(Answer::Int(at.y)),
+            Device::Axis => match word.code() {
+                0 => Some(Answer::Int(self.cursor.x)),
+                1 => Some(Answer::Int(self.cursor.y)),
                 _ => None,
             },
             Device::Numbered => None,
@@ -583,6 +609,7 @@ pub fn read(
     mut messages: MessageWriter<KeyMessage>,
     pointer: super::controls::Pointer,
     mouse_buttons: Option<Res<super::controls::MouseButtons>>,
+    camera: Option<Res<crate::camera::GameCamera>>,
 ) {
     // `MouseButtons` has the left button act exactly when `SwapMouseButtons` is set (controls.rs).
     let swapped = mouse_buttons.is_some_and(|b| b.act == MouseButton::Left);
@@ -683,7 +710,7 @@ pub fn read(
         modifiers,
         swapped,
         motion: motion.delta.as_ivec2(),
-        cursor: pointer.physical(),
+        cursor: held_cursor_point(camera.is_some_and(|c| c.cursor_held), pointer.physical()),
     };
     inputs.down.clear();
     inputs.pairs.clear();
@@ -733,7 +760,7 @@ mod tests {
             modifiers,
             swapped: false,
             motion: IVec2::ZERO,
-            cursor: None,
+            cursor: NO_CURSOR_POINT,
         };
         let left = InputWord::mouse(mouse::LEFT);
         assert_eq!(devices(Modifiers::NONE).state(left), Some(Answer::Bool(true)));
@@ -766,7 +793,7 @@ mod tests {
             modifiers: Modifiers::NONE,
             swapped,
             motion: IVec2::ZERO,
-            cursor: None,
+            cursor: NO_CURSOR_POINT,
         };
         let (left, right) = (InputWord::mouse(mouse::LEFT), InputWord::mouse(mouse::RIGHT));
         assert_eq!(devices(false).state(left), Some(Answer::Bool(true)));
@@ -787,21 +814,70 @@ mod tests {
             modifiers: Modifiers::NONE,
             swapped: false,
             motion: IVec2::ZERO,
-            cursor: Some(IVec2::new(640, 360)),
+            cursor: IVec2::new(640, 360),
         };
         let (x, y) = (InputWord(0x3000_0000), InputWord(0x3000_0001));
         assert_eq!((devices.value(x), devices.value(y)), (640, 360));
-        // No device answers a numbered input's word or a cursor outside the window: 0.
-        let outside = Devices {
-            cursor: None,
-            ..devices
-        };
-        assert_eq!((outside.value(x), outside.value(y)), (0, 0));
+        // No device answers an axis code past the cursor's two: 0.
+        assert_eq!(devices.value(InputWord(0x3000_0002)), 0);
         // `Inputs::axis_pair` holds what `read` stored; an input it did not store (barred, or no pair) is (0, 0).
         let mut inputs = Inputs::default();
         inputs.pairs.insert(NumberedInput::CursorPosition, (640, 360));
         assert_eq!(inputs.axis_pair(NumberedInput::CursorPosition), (640, 360));
         assert_eq!(inputs.axis_pair(NumberedInput::ControlCameraYaw), (0, 0));
+    }
+
+    /// `OnWindowMessage` 0x00414970, WM_MOUSEMOVE with the cursor not held (0x00414F3D-0x00414F58): the device takes the
+    /// client point, lParam's two signed words.
+    #[test]
+    fn a_mouse_move_gives_the_device_the_client_point() {
+        assert_eq!(
+            held_cursor_point(false, Some(IVec2::new(640, 360))),
+            IVec2::new(640, 360)
+        );
+        assert_eq!(held_cursor_point(false, Some(IVec2::ZERO)), IVec2::ZERO);
+    }
+
+    /// `OnWindowMessage` 0x00414970, WM_MOUSEMOVE with the cursor held (+0x5E, 0x00414F16-0x00414F3A): the device takes
+    /// -1 on both, whatever the client point.
+    #[test]
+    fn a_mouse_move_while_the_cursor_is_held_gives_the_device_minus_one() {
+        assert_eq!(held_cursor_point(true, Some(IVec2::new(640, 360))), NO_CURSOR_POINT);
+        assert_eq!(NO_CURSOR_POINT, IVec2::new(-1, -1));
+        // The hold over, the point is the client's again (`ReleaseCursor` 0x00414700 gives back +0x94, +0x98).
+        assert_eq!(
+            held_cursor_point(false, Some(IVec2::new(640, 360))),
+            IVec2::new(640, 360)
+        );
+    }
+
+    /// `OnWindowMessage` 0x00414970, WM_MOUSELEAVE (0x00414FBE-0x00414FE3): the device takes -1 on both, held or not.
+    #[test]
+    fn the_cursor_leaving_the_client_area_gives_the_device_minus_one() {
+        assert_eq!(held_cursor_point(false, None), NO_CURSOR_POINT);
+        assert_eq!(held_cursor_point(true, None), NO_CURSOR_POINT);
+    }
+
+    /// The point `OnWindowMessage` writes (0x00414F58, 0x00414FE3) is what the axes answer (`QueryAxisState`
+    /// 0x0087DE70), always an int: -1 on both with the cursor held or gone, not 0.
+    #[test]
+    fn the_cursor_axes_answer_minus_one_for_a_held_or_absent_cursor() {
+        let keys = ButtonInput::default();
+        let buttons = ButtonInput::default();
+        let (x, y) = (InputWord(0x3000_0000), InputWord(0x3000_0001));
+        for (held, at) in [(true, Some(IVec2::new(640, 360))), (false, None)] {
+            let devices = Devices {
+                keys: &keys,
+                buttons: &buttons,
+                modifiers: Modifiers::NONE,
+                swapped: false,
+                motion: IVec2::ZERO,
+                cursor: held_cursor_point(held, at),
+            };
+            assert_eq!(devices.state(x), Some(Answer::Int(-1)));
+            assert_eq!(devices.state(y), Some(Answer::Int(-1)));
+            assert_eq!((devices.value(x), devices.value(y)), (-1, -1));
+        }
     }
 
     #[test]
