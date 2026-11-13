@@ -726,6 +726,42 @@ mod tests {
         }
     }
 
+    /// `SpawnParticle` 0x005525B0 (the JNC at 0x005525C3): an emitter holding 256 particles spawns none; below that each
+    /// spawn adds one, up to 256.
+    #[test]
+    fn spawn_particle_holds_at_most_256() {
+        let emitter = Emitter {
+            kind: 1,
+            birth_rate: 5.0,
+            life: LIFE,
+            ..Emitter::default()
+        };
+        let born = |held: usize| {
+            let mut sim = EmitterSim::bare(&emitter);
+            sim.armed = true;
+            sim.particles = vec![tagged(0.01, false); held];
+            let a = Affine3A::IDENTITY;
+            step_emitter(
+                &mut sim,
+                &emitter,
+                STEP,
+                a,
+                a,
+                a,
+                a,
+                None,
+                true,
+                None,
+                1.0,
+                &mut Lcg::default(),
+            );
+            sim.particles.len()
+        };
+        assert_eq!(born(256), 256);
+        assert_eq!(born(254), 256);
+        assert_eq!(born(10), 15);
+    }
+
     /// `UpdateParticles` 0x005523E0 calls `UpdateSplats` 0x005411B0 first: the splats already there age by the step and go
     /// past their life.
     #[test]

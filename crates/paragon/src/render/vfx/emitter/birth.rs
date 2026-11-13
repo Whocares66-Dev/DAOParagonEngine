@@ -216,6 +216,23 @@ pub(crate) fn birth(
     inherited: Vec3,
     random: &mut Lcg,
 ) -> Particle {
+    // A sprite's own draws come before its place and direction (`SpawnParticle` 0x005525B0, 0x00552AF0: life, spin, size
+    // and the start frame, then `Birth` 0x0053F980): a life of 0 or less after its range is the bare life, and its inverse
+    // is taken whatever its sign (0x00552661). The start frame is rand / 32767 (0x0055271A).
+    let own = (!linked).then(|| {
+        let mut life = live.life + random.signed() * live.life_range;
+        if life <= 0.0 {
+            life = live.life;
+        }
+        let spin = live.spin + random.signed() * live.spin_range;
+        let size = 1.0 + random.signed() * live.scale_range;
+        let frame = if emitter.flipbook_random_start_frame {
+            random.u()
+        } else {
+            0.0
+        };
+        (1.0 / life, spin, size, frame)
+    });
     let rotation = now.to_scale_rotation_translation().1;
     let (position, direction) = match (&emitter.spawn_volume, placed) {
         (Some(volume), _) => {
@@ -239,7 +256,7 @@ pub(crate) fn birth(
         direction = Quat::from_axis_angle(y_axis, random.signed() * live.spawn_spread.y) * direction;
     }
     let velocity = direction * (live.speed + random.signed() * live.speed_range) + inherited;
-    if linked {
+    let Some((inv_life, spin, size, frame)) = own else {
         // A joint: Life alone (no range, no guard), no initial rotation, no axes set at birth.
         return Particle {
             position,
@@ -253,25 +270,18 @@ pub(crate) fn birth(
             frame: 0.0,
             axes: (Vec3::ZERO, Vec3::ZERO),
         };
-    }
-    let mut life = live.life + random.signed() * live.life_range;
-    if life <= 0.0 {
-        life = live.life;
-    }
+    };
+    // The initial rotation last (`InitOrientation` 0x0057C520, after `Birth`).
     Particle {
         position,
         velocity,
         body: velocity,
         age: 0.0,
-        inv_life: if life > 0.0 { 1.0 / life } else { -1.0 },
-        size: 1.0 + random.signed() * live.scale_range,
-        spin: live.spin + random.signed() * live.spin_range,
+        inv_life,
+        size,
+        spin,
         angle: emitter.initial_rotation + random.signed() * emitter.initial_rotation_range,
-        frame: if emitter.flipbook_random_start_frame {
-            random.unit()
-        } else {
-            0.0
-        },
+        frame,
         axes: (x_axis, y_axis),
     }
 }
@@ -484,5 +494,107 @@ mod tests {
         let mut some = Lcg::default();
         born_with_roll(0.5, 0.25, &mut some);
         assert_eq!(none.0, some.0);
+    }
+
+    /// Fixture: a sprite particle born at the origin with no volume, spread or aim, from the stream `seed`.
+    fn sprite(emitter: &Emitter, live: &Live, seed: u32) -> Particle {
+        birth(
+            emitter,
+            live,
+            Vec3::ZERO,
+            None,
+            Affine3A::IDENTITY,
+            Vec3::X,
+            Vec3::Y,
+            false,
+            None,
+            Vec3::ZERO,
+            &mut Lcg(seed),
+        )
+    }
+
+    /// `SpawnParticle` 0x005525B0 (0x005525FE-0x0055268B): life + s * range, the bare life where that is 0 or less; the
+    /// inverse 1 / life whatever its sign; age 0.
+    #[test]
+    fn spawn_particle_draws_the_life_first() {
+        let emitter = Emitter::default();
+        let mut live = Live::of(&emitter);
+        live.life = 2.0;
+        live.life_range = 1.0;
+        let mut reference = Lcg(7);
+        let p = sprite(&emitter, &live, 7);
+        assert_eq!(p.inv_life, 1.0 / (2.0 + reference.signed()));
+        assert_eq!(p.age, 0.0);
+        // A range taking it to 0 or less: the bare life.
+        live.life_range = 100.0;
+        let seed = (1..1000).find(|&s| 2.0 + Lcg(s).signed() * 100.0 <= 0.0).unwrap();
+        assert_eq!(sprite(&emitter, &live, seed).inv_life, 0.5);
+        // A negative bare life keeps its sign.
+        live.life = -2.0;
+        live.life_range = 0.0;
+        assert_eq!(sprite(&emitter, &live, 7).inv_life, -0.5);
+    }
+
+    /// `SpawnParticle` 0x005525B0 (0x00552685-0x005526E3): the spin (spin + s * range), then the size (1 + s * scale
+    /// range), both after the life.
+    #[test]
+    fn spawn_particle_draws_the_spin_then_the_size() {
+        let emitter = Emitter::default();
+        let mut live = Live::of(&emitter);
+        live.life = 1.0;
+        live.spin = 1.0;
+        live.spin_range = 0.5;
+        live.scale_range = 0.25;
+        let mut reference = Lcg(11);
+        reference.signed();
+        let spin = 1.0 + reference.signed() * 0.5;
+        let size = 1.0 + reference.signed() * 0.25;
+        let p = sprite(&emitter, &live, 11);
+        assert_eq!(p.spin, spin);
+        assert_eq!(p.size, size);
+    }
+
+    /// `SpawnParticle` 0x005525B0 (0x005526EC-0x00552724): a random start frame is rand / 32767, drawn after the size; none
+    /// is 0 and draws nothing.
+    #[test]
+    fn spawn_particle_draws_the_start_frame_after_the_size() {
+        let mut emitter = Emitter {
+            flipbook_random_start_frame: true,
+            ..Emitter::default()
+        };
+        let mut live = Live::of(&emitter);
+        live.life = 1.0;
+        let mut reference = Lcg(13);
+        for _ in 0..3 {
+            reference.signed();
+        }
+        let frame = reference.next() / 32767.0;
+        assert_eq!(sprite(&emitter, &live, 13).frame, frame);
+        emitter.flipbook_random_start_frame = false;
+        assert_eq!(sprite(&emitter, &live, 13).frame, 0.0);
+    }
+
+    /// `SpawnParticle` 0x005525B0: `Birth` 0x0053F980 draws the speed after the particle's own values (life, spin, size),
+    /// and `InitOrientation` 0x0057C520 the initial rotation last.
+    #[test]
+    fn spawn_particle_draws_the_speed_then_the_rotation_last() {
+        let emitter = Emitter {
+            initial_rotation: 1.0,
+            initial_rotation_range: 0.5,
+            ..Emitter::default()
+        };
+        let mut live = Live::of(&emitter);
+        live.life = 1.0;
+        live.speed = 2.0;
+        live.speed_range = 1.0;
+        let mut reference = Lcg(17);
+        for _ in 0..3 {
+            reference.signed();
+        }
+        let speed = 2.0 + reference.signed() * 1.0;
+        let angle = 1.0 + reference.signed() * 0.5;
+        let p = sprite(&emitter, &live, 17);
+        assert_eq!(p.velocity, Vec3::Z * speed);
+        assert_eq!(p.angle, angle);
     }
 }
