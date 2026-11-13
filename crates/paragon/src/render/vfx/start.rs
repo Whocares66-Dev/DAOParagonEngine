@@ -1452,6 +1452,16 @@ mod tests {
     /// An effect of `items` (a crust row's or not) spawned on an owner with hooks of `hook_ids`, in order; the commands
     /// applied. Answers the world, the effect, the owner and the owner's hooks' entities.
     fn attach(items: Vec<EffectItem>, crust: bool, hook_ids: &[u8]) -> (World, VisualEffect, Entity, Vec<Entity>) {
+        attach_scaled(items, crust, hook_ids, 1.0)
+    }
+
+    /// [`attach`], the effect given `scale` (`VfxObject::SetScale` 0x007E9C40, as `LoadFromRow` 0x007EA550 passes it).
+    fn attach_scaled(
+        items: Vec<EffectItem>,
+        crust: bool,
+        hook_ids: &[u8],
+        scale: f32,
+    ) -> (World, VisualEffect, Entity, Vec<Entity>) {
         let mut effect = daolib_sys::Effect::default();
         effect.items = items;
         let mut row = daolib_sys::EffectRow::default();
@@ -1483,7 +1493,7 @@ mod tests {
                 &owner_hooks,
                 level_root,
                 None,
-                1.0,
+                scale,
             )
         };
         queue.apply(&mut ecs);
@@ -1731,6 +1741,45 @@ mod tests {
             Vec3::new(1.0, 2.0, 3.0)
         );
         assert!(made.extra_nodes.is_empty());
+    }
+
+    /// `SetScale` (0x007E9C40) hands the scale to the visual's object (slot +0xAC, CALL 0x007E9C69), one factor for
+    /// every axis: the effect's root is scaled by it.
+    #[test]
+    fn set_scale_scales_the_effects_object_uniformly() {
+        let (ecs, made, _, _) = attach_scaled(vec![item(None, None)], false, &[], 2.5);
+        assert_eq!(ecs.get::<Transform>(made.root).unwrap().scale, Vec3::splat(2.5));
+    }
+
+    /// The scale is the object's, not its nodes': a node keeps its own translation and scale under the scaled root,
+    /// which carries them, and its rest is its own.
+    #[test]
+    fn set_scale_leaves_the_nodes_their_own_transforms() {
+        let mut moved = item(Some(0), None);
+        moved.translation = [1.0, 2.0, 3.0];
+        moved.scale = 1.5;
+        let (ecs, made, _, _) = attach_scaled(vec![item(None, None), moved], false, &[], 2.0);
+        let node = ecs.get::<Transform>(made.nodes[1]).unwrap();
+        assert_eq!(node.translation, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(node.scale, Vec3::splat(1.5));
+        assert_eq!(made.rest[1].translation, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(parent(&ecs, made.nodes[0]), made.root);
+    }
+
+    /// A copy paired with an owner's hook leaves the scaled root for the hook, and carries the object's scale there.
+    #[test]
+    fn set_scale_carries_to_a_copy_on_an_owners_hook() {
+        let (ecs, made, _, hooks) =
+            attach_scaled(vec![item(None, None), item(Some(0), Some(HOOK))], true, &[HOOK], 3.0);
+        assert_eq!(parent(&ecs, made.nodes[1]), hooks[0]);
+        assert_eq!(ecs.get::<Transform>(made.nodes[1]).unwrap().scale, Vec3::splat(3.0));
+    }
+
+    /// The object's scale is the one its particles' sprites are sized by: the effect keeps it.
+    #[test]
+    fn set_scale_is_the_effects_sprite_scale() {
+        let (_, made, _, _) = attach_scaled(vec![item(None, None)], false, &[], 0.75);
+        assert_eq!(made.scale, 0.75);
     }
 
     /// A hook item holding a light, under a plain root node.
