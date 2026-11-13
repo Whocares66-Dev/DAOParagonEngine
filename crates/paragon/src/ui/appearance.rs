@@ -800,6 +800,122 @@ mod tests {
         assert_eq!(p.value, 1.7);
     }
 
+    /// `AddAppearanceSlider` 0x00739B10: an id with no definition built for the hero (0x0080ADA0) adds no slider (the loop
+    /// runs out to 0x00739D00): no beard or stubble for a woman, no make-up for a man, neither beard nor stubble for an
+    /// elf man (no beards list), and never 0x37 (added at 0x0073A43C, never built).
+    #[test]
+    fn add_appearance_slider_adds_no_slider_for_an_id_with_no_definition() {
+        let label = |id: u32| id.to_string();
+        let c = config();
+        let has = |s: &[Slider], id: u8| s.iter().any(|s| s.id == id);
+        let human_male = sliders(&c, 3, 1, 5, None, &[], 0.0, &label);
+        let human_female = sliders(&c, 3, 2, 5, None, &[], 0.0, &label);
+        let elf_male = sliders(&c, 2, 1, 3, None, &[], 0.0, &label);
+        for id in [0x2E, 0x2F, 0x30, 0x31, 8, 9] {
+            assert!(!has(&human_male, id), "a man has no make-up slider {id:#x}");
+            assert!(has(&human_female, id), "a woman has the make-up slider {id:#x}");
+        }
+        assert!(has(&human_male, 0x2A) && has(&human_male, 0x26));
+        assert!(!has(&human_female, 0x2A) && !has(&human_female, 0x26));
+        assert!(!has(&elf_male, 0x2A) && !has(&elf_male, 0x26));
+        for s in [&human_male, &human_female, &elf_male] {
+            assert!(!has(s, 0x37));
+        }
+    }
+
+    /// `AddAppearanceSlider` 0x00739B10: each defined id adds one slider at the list's end (0x00739CB1 / 0x00739CD8), so the
+    /// sliders run in the caller's call order (0x00739D20), each in the group the call gives (0x00739C23).
+    #[test]
+    fn add_appearance_slider_appends_in_call_order_with_the_calls_group() {
+        let label = |id: u32| id.to_string();
+        let s = sliders(&config(), 3, 1, 5, None, &[], 0.0, &label);
+        let ids: Vec<u8> = s.iter().take(9).map(|s| s.id).collect();
+        assert_eq!(ids, [0x28, 0x2C, 0x2D, 0x22, 0x23, 0x24, 0x29, 0x2A, 0x2B]);
+        let group = |id: u8| s.iter().find(|s| s.id == id).unwrap().group;
+        assert_eq!(group(0x28), 0);
+        assert_eq!(group(0x2C), 1);
+        assert_eq!(group(0x2A), 2);
+        assert_eq!(group(0xA), 3);
+        assert_eq!(group(0x1E), 4);
+        assert_eq!(group(0), 5);
+        assert_eq!(group(0xB), 6);
+        assert_eq!(group(0x1F), 7);
+        assert_eq!(group(0x39), 8);
+        // The calls go group by group: the groups never step back along the list.
+        assert!(s.windows(2).all(|w| w[0].group <= w[1].group));
+    }
+
+    /// `AddAppearanceSlider` 0x00739B10: the slider takes its definition's label (+4), integral flag (+0x40), minimum
+    /// (+0x44) and maximum (+0x48), and its value from the definition's getter on the paperdoll (0x00739C15): the Preset
+    /// slider's getter `GetHeadPreset` returns the value kept.
+    #[test]
+    fn add_appearance_slider_takes_the_definitions_label_range_flag_and_getters_value() {
+        let label = |id: u32| id.to_string();
+        let s = sliders(&config(), 3, 1, 5, None, &[], 2.0, &label);
+        let of = |id: u8| s.iter().find(|s| s.id == id).unwrap();
+        let beard = of(0x2A);
+        assert_eq!(beard.name, "374705");
+        assert!(beard.integral);
+        assert_eq!((beard.min, beard.max), (0.0, 6.0));
+        let intensity = of(0x24);
+        assert_eq!(intensity.name, "374703");
+        assert!(!intensity.integral);
+        assert_eq!((intensity.min, intensity.max), (0.4, 1.0));
+        assert_eq!(of(0x28).value, 2.0);
+    }
+
+    /// `AddAppearanceSlider` 0x00739B10 keeps the Beard slider's (0x2A) place at +0x114 (0x00739CDD-0x00739CFA), -1 with
+    /// none; `CharGenUpdateBeardMessage` 0x00737050 reads the beard there. With no beard slider there is no beard, and the
+    /// Mouth and Jaw / Cheeks groups stay enabled.
+    #[test]
+    fn add_appearance_slider_keeps_the_beard_sliders_place() {
+        let label = |id: u32| id.to_string();
+        let c = config();
+        let human_male = sliders(&c, 3, 1, 5, None, &[], 0.0, &label);
+        assert_eq!(human_male.iter().position(|s| s.id == 0x2A), Some(7));
+        let head = |race: i32, sliders: &[Slider], moved: &[(u8, f32)]| {
+            bearded(&HeadOf {
+                config: &c,
+                race,
+                gender: 1,
+                background: 5,
+                preset: &[],
+                loaded: &[],
+                sliders,
+                moved,
+            })
+        };
+        assert!(head(3, &human_male, &[(0x2A, 2.0)]));
+        let elf_male = sliders(&c, 2, 1, 3, None, &[], 0.0, &label);
+        assert!(!head(2, &elf_male, &[]));
+        let view = AppearanceView {
+            groups: (0..10).map(|i| i.to_string()).collect(),
+            sliders: elf_male,
+            beard: false,
+        };
+        for g in BEARD_GROUPS {
+            assert_eq!(
+                get(&view, &["AppearanceSliderGroups", &g.to_string(), "Enabled"]).as_deref(),
+                Some("1")
+            );
+        }
+    }
+
+    /// `AddAppearanceSlider` 0x00739B10 takes the first definition with the id (the loop breaks there, 0x00739B87): each id
+    /// is on the screen once.
+    #[test]
+    fn add_appearance_slider_adds_each_id_once() {
+        let label = |id: u32| id.to_string();
+        let c = config();
+        for (race, gender) in [(3, 1), (3, 2), (2, 1), (1, 1)] {
+            let s = sliders(&c, race, gender, 5, None, &[], 0.0, &label);
+            let mut ids: Vec<u8> = s.iter().map(|s| s.id).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            assert_eq!(ids.len(), s.len());
+        }
+    }
+
     /// `LoadHeadPreset` 0x0080AC50 through `preset`: the hero's race and gender's list, the value cut (1.7 the second), and
     /// the empty name of a value past the end or below -1 (0x0080AD21) is no file to load.
     #[test]
