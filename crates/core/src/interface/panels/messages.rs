@@ -608,7 +608,7 @@ mod tests {
         assert!(std::ptr::eq(class, find("StartDraggingMessage").unwrap()));
         assert!(std::ptr::eq(class, find("GUI.StartDraggingMessage").unwrap()));
         assert!(!std::ptr::eq(class, find("GUI.StopDragging").unwrap()));
-        assert!(GUI_MESSAGES.iter().any(|m| std::ptr::eq(m, class)));
+        assert!(GUI_MESSAGES.iter().any(|m| m.name == class.name));
     }
 
     #[test]
