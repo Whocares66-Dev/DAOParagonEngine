@@ -3279,12 +3279,13 @@ mod tests {
             a,
             a,
             frame,
+            Quat::IDENTITY,
             None,
             true,
             None,
             1.0,
-            &Eye::default(),
             &mut Lcg::default(),
+            &Eye::default(),
         );
         let p = sim.particles[0];
         assert!(p.velocity.distance(Vec3::Y) < 1e-5, "{}", p.velocity);
@@ -3317,12 +3318,13 @@ mod tests {
                 a,
                 a,
                 frame,
+                Quat::IDENTITY,
                 None,
                 false,
                 None,
                 1.0,
-                &Eye::default(),
                 &mut Lcg::default(),
+                &Eye::default(),
             );
             sim.particles[0]
         };
@@ -3361,12 +3363,13 @@ mod tests {
                 a,
                 a,
                 a,
+                Quat::IDENTITY,
                 None,
                 true,
                 None,
                 1.0,
-                &eye,
                 &mut random,
+                &eye,
             );
             (sim.particles[0].velocity, random.0)
         };
@@ -3400,12 +3403,13 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             None,
             true,
             None,
             1.0,
-            &Eye::default(),
             &mut Lcg::default(),
+            &Eye::default(),
         );
         let p = sim.particles[0];
         assert!((p.position.z + 0.049).abs() < 1e-6, "{}", p.position.z);
