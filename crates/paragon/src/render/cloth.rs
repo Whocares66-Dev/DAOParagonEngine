@@ -59,6 +59,10 @@ const SAMPLE_INTERVAL: f32 = 10000.0;
 /// How near the top of the sheet a vertex must be to be held, in metres.
 const HELD_BAND: f32 = 0.02;
 
+/// 1/32767, the double at 0x00AF7EB0 a 15-bit random number is scaled by to 0..=1 (core's `random_unit_float` reads the
+/// same constant).
+const UNIT_SCALE: f64 = 1.0 / 32767.0;
+
 /// The generator of `RandomFloatInRange` and the gust directions: MSVC's `rand` on its own stream ([0x00C32238],
 /// 0x00586770), never seeded in the game; the seed is inferred.
 #[derive(Resource, Debug, Clone)]
@@ -76,9 +80,12 @@ impl ClothRandom {
         ((self.0 >> 16) & 0x7FFF) as f32
     }
 
-    /// `RandomFloatInRange` (0x00586770): `r * 3.0518509e-5` (0x00AF7EB0), lerped between the two.
+    /// `RandomFloatInRange` (0x00586770): the next 15 bits times [`UNIT_SCALE`] in double, kept as a float
+    /// (0x00586791-0x0058679A), then `(most - least) * that + least` on the x87, rounded to a float once
+    /// (0x0058679D-0x005867B0).
     fn random_float_in_range(&mut self, [least, most]: [f32; 2]) -> f32 {
-        least + (most - least) * self.raw() * 3.051_851e-5
+        let unit = (f64::from(self.raw()) * UNIT_SCALE) as f32;
+        ((f64::from(most) - f64::from(least)) * f64::from(unit) + f64::from(least)) as f32
     }
 
     /// A direction component `r * 6.1037019e-5 - 1` (0x00AF7EB8).
@@ -734,6 +741,78 @@ mod tests {
         let wind = train.get_wind_vector();
         assert_eq!(wind, Vec3::new(0.3 * 2.0, 0.4 * 2.0, 0.0));
         assert!((wind.length() - 1.0).abs() < 1e-6, "{wind}");
+    }
+
+    /// MSVC's `rand` step (0x00586776-0x0058677C).
+    fn next_seed(seed: u32) -> u32 {
+        seed.wrapping_mul(0x343FD).wrapping_add(0x269EC3)
+    }
+
+    /// The seed whose next step is `next`: the step undone with the multiplier's inverse mod 2^32.
+    fn seed_before(next: u32) -> u32 {
+        let mut inverse: u32 = 0x343FD;
+        for _ in 0..5 {
+            inverse = inverse.wrapping_mul(2u32.wrapping_sub(0x343FD_u32.wrapping_mul(inverse)));
+        }
+        next.wrapping_sub(0x269EC3).wrapping_mul(inverse)
+    }
+
+    /// 0x00586791-0x0058679A: the 15 bits of `seed` times 1/32767 in double, kept as a float.
+    fn unit_of(seed: u32) -> f32 {
+        (f64::from((seed >> 16) & 0x7FFF) * UNIT_SCALE) as f32
+    }
+
+    /// 0x00586771-0x00586781: each call steps the stream once.
+    #[test]
+    fn each_draw_steps_the_stream_once() {
+        let mut random = ClothRandom(1);
+        random.random_float_in_range([0.0, 1.0]);
+        assert_eq!(random.0, next_seed(1));
+        random.random_float_in_range([3.0, 5.0]);
+        assert_eq!(random.0, next_seed(next_seed(1)));
+    }
+
+    /// 0x00586786-0x0058679A: the draw is bits 16-30 of the new seed times 1/32767, kept as a float.
+    #[test]
+    fn the_draw_is_fifteen_bits_over_32767() {
+        for seed in [1u32, 12345, 0xDEAD_BEEF] {
+            let mut random = ClothRandom(seed);
+            assert_eq!(random.random_float_in_range([0.0, 1.0]), unit_of(next_seed(seed)));
+        }
+    }
+
+    /// 0x0058679D-0x005867B0: `(hi - lo) * unit + lo`, rounded to a float once.
+    #[test]
+    fn the_range_is_lerped_and_rounded_once() {
+        for seed in [1u32, 777, 0x1234_5678] {
+            let (lo, hi) = (0.1f32, 0.7f32);
+            let unit = unit_of(next_seed(seed));
+            let wide = ((f64::from(hi) - f64::from(lo)) * f64::from(unit) + f64::from(lo)) as f32;
+            assert_eq!(ClothRandom(seed).random_float_in_range([lo, hi]), wide);
+        }
+    }
+
+    /// A draw of 0 gives `lo` exactly; a draw of 0x7FFF gives `hi`.
+    #[test]
+    fn the_ends_are_reached() {
+        let at_zero = seed_before(0);
+        let at_top = seed_before(0x7FFF << 16);
+        assert_eq!(next_seed(at_zero), 0);
+        assert_eq!(next_seed(at_top) >> 16, 0x7FFF);
+        assert_eq!(ClothRandom(at_zero).random_float_in_range([0.1, 0.2]), 0.1);
+        assert_eq!(ClothRandom(at_top).random_float_in_range([0.1, 0.2]), 0.2);
+    }
+
+    /// Bounds high first are no error: the same formula lands between them.
+    #[test]
+    fn reversed_bounds_land_between() {
+        for seed in [1u32, 99, 0xCAFE_F00D] {
+            let unit = unit_of(next_seed(seed));
+            let got = ClothRandom(seed).random_float_in_range([0.7, 0.1]);
+            let wide = ((f64::from(0.1f32) - f64::from(0.7f32)) * f64::from(unit) + f64::from(0.7f32)) as f32;
+            assert_eq!(got, wide);
+            assert!((0.1..=0.7).contains(&got), "{got}");
+        }
     }
 
     #[test]
