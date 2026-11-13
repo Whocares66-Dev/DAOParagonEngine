@@ -402,15 +402,29 @@ mod tests {
         uvs: Vec<[f32; 2]>,
         frames: Vec<[f32; 2]>,
         colours: Vec<[f32; 4]>,
+        normals: Vec<[f32; 3]>,
+        tangents: Vec<[f32; 4]>,
+        indices: Vec<u32>,
     }
 
     fn fill_of(emitter: &Emitter, particles: Vec<Particle>, scale: f32, opacity: f32) -> Option<Filled> {
+        fill_with(emitter, particles, scale, opacity, false, &mut QuadBudget::default())
+    }
+
+    /// The fill of a material with tangents or without, against a given budget.
+    fn fill_with(
+        emitter: &Emitter,
+        particles: Vec<Particle>,
+        scale: f32,
+        opacity: f32,
+        tangents: bool,
+        budget: &mut QuadBudget,
+    ) -> Option<Filled> {
         let mut meshes = Assets::<Mesh>::default();
         let mut sim = EmitterSim::bare(emitter);
         sim.live = Live::of(emitter);
         sim.mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
         sim.particles = particles;
-        let mut budget = QuadBudget::default();
         fill(
             &sim,
             emitter,
@@ -418,8 +432,8 @@ mod tests {
             Vec3::ZERO,
             scale,
             opacity,
-            false,
-            &mut budget,
+            tangents,
+            budget,
             &mut meshes,
         )?;
         let mesh = meshes.get(&sim.mesh).unwrap();
@@ -440,7 +454,150 @@ mod tests {
             uvs: read2(Mesh::ATTRIBUTE_UV_0),
             frames: read2(ATTRIBUTE_VFX_FRAME),
             colours,
+            normals: read3(Mesh::ATTRIBUTE_NORMAL),
+            tangents: match mesh.attribute(Mesh::ATTRIBUTE_TANGENT) {
+                Some(VertexAttributeValues::Float32x4(v)) => v.clone(),
+                _ => panic!("no tangents"),
+            },
+            indices: match mesh.indices() {
+                Some(Indices::U32(v)) => v.clone(),
+                _ => panic!("no indices"),
+            },
         })
+    }
+
+    fn tangent_fill(emitter: &Emitter, particles: Vec<Particle>, scale: f32, opacity: f32) -> Option<Filled> {
+        fill_with(emitter, particles, scale, opacity, true, &mut QuadBudget::default())
+    }
+
+    /// FillQuadsTangentVertex 0x00551990: no particles (GetParticleCount 0, 0x005519AF), nothing filled.
+    #[test]
+    fn fill_quads_tangent_vertex_fills_nothing_without_particles() {
+        let emitter = physics_emitter([1.0; 4], 1.0, 1.0);
+        assert!(tangent_fill(&emitter, Vec::new(), 1.0, 1.0).is_none());
+    }
+
+    /// FillQuadsTangentVertex 0x00551990: the quads are the 68-byte tangent pool's (g_particleTangentVertexPool, Allocate
+    /// 0x00562570 at 0x00551A67), whose 5000 quads a refusal stops (0x00551A72) with nothing drawn.
+    #[test]
+    fn fill_quads_tangent_vertex_asks_the_tangent_pool() {
+        let emitter = physics_emitter([1.0; 4], 1.0, 1.0);
+        let mut budget = QuadBudget::default();
+        let one = vec![particle(Vec3::ZERO, 1.0, 0.0); 2];
+        assert!(fill_with(&emitter, one, 1.0, 1.0, true, &mut budget).is_some());
+        assert_eq!(budget.used, [0, 2]);
+        // Fill the tangent pool to its end: the next ask is refused, the 32-byte pool's untouched.
+        budget.used[1] = POOL_QUADS[1];
+        let one = vec![particle(Vec3::ZERO, 1.0, 0.0)];
+        assert!(fill_with(&emitter, one.clone(), 1.0, 1.0, true, &mut budget).is_none());
+        assert!(fill_with(&emitter, one, 1.0, 1.0, false, &mut budget).is_some());
+    }
+
+    /// FillQuadsTangentVertex 0x00551990: one quad a particle, in the particles' order (0x00551F07-0x00551F1A), six indices
+    /// each, and the emitter filled (+0x50C, 0x00551F20).
+    #[test]
+    fn fill_quads_tangent_vertex_writes_a_quad_a_particle_in_order() {
+        let emitter = physics_emitter([1.0; 4], 1.0, 1.0);
+        let particles = vec![
+            particle(Vec3::new(10.0, 0.0, 0.0), 1.0, 0.0),
+            particle(Vec3::new(20.0, 0.0, 0.0), 1.0, 0.0),
+            particle(Vec3::new(30.0, 0.0, 0.0), 1.0, 0.0),
+        ];
+        let filled = tangent_fill(&emitter, particles, 1.0, 1.0).unwrap();
+        assert_eq!(filled.positions.len(), 12);
+        assert_eq!(filled.indices.len(), 18);
+        let firsts: Vec<f32> = filled.positions.chunks(4).map(|q| q[0][0]).collect();
+        assert_eq!(firsts, [9.0, 19.0, 29.0]);
+    }
+
+    /// FillQuadsTangentVertex 0x00551990, 0x00551B65-0x00551BA2: the life share the age map is read at is 0 for an inverse
+    /// life of -1, 1 for a negative age or a share past 1, else age x inverse life.
+    #[test]
+    fn fill_quads_tangent_vertex_reads_the_age_map_at_the_life_share() {
+        let mut emitter = physics_emitter([1.0; 4], 1.0, 1.0);
+        let key = |t: f32, alpha: f32| daolib_sys::AgeKey {
+            life_elapsed: t,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            colour: [1.0, 1.0, 1.0, alpha],
+        };
+        emitter.age_map = vec![key(0.0, 0.0), key(1.0, 1.0)];
+        let alpha = |age: f32, inv_life: f32| {
+            let p = Particle {
+                age,
+                inv_life,
+                ..particle(Vec3::ZERO, 1.0, 0.0)
+            };
+            tangent_fill(&emitter, vec![p], 1.0, 1.0).unwrap().colours[0][3]
+        };
+        assert_eq!(alpha(5.0, -1.0), 0.0);
+        assert_eq!(alpha(-0.5, 1.0), 1.0);
+        assert_eq!(alpha(3.0, 0.5), 1.0);
+        assert_eq!(alpha(0.25, 2.0), 0.5);
+    }
+
+    /// FillQuadsTangentVertex 0x00551990: the age map's colour times the live multiplier (EvaluateAgeMap 0x005607C0 given
+    /// +0x39C), its alpha times the opacity (0x00551BF4), clamped to 0..1 (Saturate 0x0053DD70, 0x00551C07).
+    #[test]
+    fn fill_quads_tangent_vertex_colours_by_the_age_map_and_opacity() {
+        let mut emitter = physics_emitter([0.5, 4.0, 1.0, 0.5], 1.0, 1.0);
+        emitter.age_map_colour_multiplier = [2.0, 0.5, 0.25, 1.0];
+        let filled = tangent_fill(&emitter, vec![particle(Vec3::ZERO, 1.0, 0.0)], 1.0, 0.5).unwrap();
+        assert_eq!(filled.colours, [[1.0, 1.0, 0.25, 0.25]; 4]);
+        // Alpha clamped after the opacity: 4 x 0.5 is 2, drawn 1.
+        let emitter = physics_emitter([1.0, 1.0, 1.0, 4.0], 1.0, 1.0);
+        let filled = tangent_fill(&emitter, vec![particle(Vec3::ZERO, 1.0, 0.0)], 1.0, 0.5).unwrap();
+        assert_eq!(filled.colours[0][3], 1.0);
+    }
+
+    /// FillQuadsTangentVertex 0x00551990, 0x00551C7A-0x00551CF0: a half-extent is the age map's scale times the live scale
+    /// (+0x3AC, +0x3B0) along the particle's axis, the object's scale not taken.
+    #[test]
+    fn fill_quads_tangent_vertex_half_extents_take_no_object_scale() {
+        let mut emitter = physics_emitter([1.0; 4], 2.0, 3.0);
+        emitter.age_map_scale_x_multiplier = 2.0;
+        let at = Vec3::new(10.0, 0.0, 0.0);
+        let filled = tangent_fill(&emitter, vec![particle(at, 0.5, 0.0)], 2.0, 1.0).unwrap();
+        // A = 2 x 2 x 0.5 along x, B = 3 x 1 x 0.5 along y; the object's 2 not taken.
+        assert_eq!(
+            filled.positions,
+            [[8.0, -1.5, 0.0], [12.0, -1.5, 0.0], [12.0, 1.5, 0.0], [8.0, 1.5, 0.0]]
+        );
+    }
+
+    /// FillQuadsTangentVertex 0x00551990, 0x00551D41-0x00551E93: corners P-A-B, P+A-B, P+A+B, P-A+B with uvs (0,0), (0,1),
+    /// (1,1), (1,0) (0x00551AF4-0x00551B45).
+    #[test]
+    fn fill_quads_tangent_vertex_corners_and_uvs() {
+        let emitter = physics_emitter([1.0; 4], 1.0, 2.0);
+        let filled = tangent_fill(&emitter, vec![particle(Vec3::ZERO, 1.0, 0.0)], 1.0, 1.0).unwrap();
+        assert_eq!(
+            filled.positions,
+            [[-1.0, -2.0, 0.0], [1.0, -2.0, 0.0], [1.0, 2.0, 0.0], [-1.0, 2.0, 0.0]]
+        );
+        assert_eq!(filled.uvs, [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]]);
+    }
+
+    /// FillQuadsTangentVertex 0x00551990: TEXCOORD0.z is the frame (+0x30, 0x00551D01) and .w 1.0 (0x00551B04-0x00551B37).
+    #[test]
+    fn fill_quads_tangent_vertex_writes_the_frame_and_one() {
+        let emitter = physics_emitter([1.0; 4], 1.0, 1.0);
+        let filled = tangent_fill(&emitter, vec![particle(Vec3::ZERO, 1.0, 3.0)], 1.0, 1.0).unwrap();
+        assert_eq!(filled.frames, [[3.0, 1.0]; 4]);
+    }
+
+    /// FillQuadsTangentVertex 0x00551990, 0x00551D21-0x00551D3C: each vertex carries the particle's axis A as its tangent
+    /// and its facing (A x B) as its normal, the binormal B made from them in the shader.
+    #[test]
+    fn fill_quads_tangent_vertex_carries_the_particles_axes() {
+        let emitter = physics_emitter([1.0; 4], 1.0, 1.0);
+        let mut p = particle(Vec3::ZERO, 1.0, 0.0);
+        p.axes = (Vec3::Y, Vec3::Z);
+        let filled = tangent_fill(&emitter, vec![p], 1.0, 1.0).unwrap();
+        for t in filled.tangents {
+            assert_eq!(t[..3], [0.0, 1.0, 0.0]);
+        }
+        assert_eq!(filled.normals, [[1.0, 0.0, 0.0]; 4]);
     }
 
     /// FillQuadsStandardVertex 0x00551450: no particles (GetParticleCount 0, 0x0055146F), nothing filled.

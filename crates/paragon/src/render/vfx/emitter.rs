@@ -675,6 +675,14 @@ pub(crate) fn simulate_emitters(
                 .and_then(|n| globals.get(n).ok())
                 .map_or(Vec3::ZERO, |g| Vec3::from((to_level * g.affine()).translation))
             });
+            let material = asset.materials.get(sim.item).and_then(Option::as_ref);
+            // A material whose vertices take tangents (a vertex stream of kind 6, D3DDECLUSAGE_TANGENT: 0x00553D4D): the
+            // distortion's, DistortionVFX.vsh, the only such family of the emitters drawn. The physics emitters' two fills
+            // (FillQuadsStandardVertex 0x00551450, FillQuadsTangentVertex 0x00551990) are the sprite emitters' (0x00550860,
+            // 0x00550D80) over a bigger particle: the one `fill` below.
+            let tangents = matches!(material, Some(VfxMaterial::Distortion(_)));
+            // The physics sphere's radius is the fill's (SetActorRadius 0x00553FB0), by the fill the material takes.
+            let radius_scale = step::actor_radius_scale(tangents, effect.scale);
             // The object's orientation (`Object::GetOrientation` 0x0054F720, read at 0x0055309A): its model's root's turn in
             // the level.
             let orientation = globals.get(effect.root).map_or(Quat::IDENTITY, |g| {
@@ -699,7 +707,7 @@ pub(crate) fn simulate_emitters(
                     teleported,
                 },
                 ground,
-                effect.scale,
+                radius_scale,
                 &mut random,
             );
             // An emitter updated only when seen (all but the mesh emitters', 0x00583F80) does not draw either while its
@@ -729,7 +737,6 @@ pub(crate) fn simulate_emitters(
             }
             let opacity = effect.opacity * sim.fade.amount * cut;
             draw_splats(sim, emitter, &mut *meshes, &mut visibility);
-            let material = asset.materials.get(sim.item).and_then(Option::as_ref);
             if let Some(VfxMaterial::Mesh(chunks, base)) = material {
                 draw_mesh_particles(
                     &mut commands,
@@ -746,11 +753,6 @@ pub(crate) fn simulate_emitters(
                 );
                 continue;
             }
-            // A material whose vertices take tangents (a vertex stream of kind 6, D3DDECLUSAGE_TANGENT: 0x00553D4D): the
-            // distortion's, DistortionVFX.vsh, the only such family of the emitters drawn. The physics emitters' two fills
-            // (FillQuadsStandardVertex 0x00551450, FillQuadsTangentVertex 0x00551990) are the sprite emitters' (0x00550860,
-            // 0x00550D80) over a bigger particle: the one `fill` below.
-            let tangents = matches!(material, Some(VfxMaterial::Distortion(_)));
             // A cleared emit bit skips the fill, so nothing of the emitter draws (0x00553C69, render's filled byte 0x0055012A).
             // An emitter faded out is hidden until it is turned back in (node flag 0x400, UpdateDistanceFade 0x0053F070).
             let filled = if emit && !sim.fade.hidden && cut > 0.0 {

@@ -24,8 +24,9 @@ const MOST_LINKED: usize = 255;
 
 /// The radius a physics particle's sphere is given by its emitter's fill (`SetActorRadius` 0x00553FB0, called at 0x00551908
 /// by `FillQuadsStandardVertex` 0x00551450): the larger of its two half-extents, the age map's scales at its share of life
-/// times the live scale X and Y and its size, with the object's scale once (the fill's corners take it twice). The next
-/// step's sweep uses it, so it is read here at the age the fill saw.
+/// times the live scale X and Y and its size, with the object's scale once (the fill's corners take it twice); a tangent
+/// material's fill (`FillQuadsTangentVertex` 0x00551990, at 0x00551EFE) takes no object's scale (`actor_radius_scale`). The
+/// next step's sweep uses it, so it is read here at the age the fill saw.
 pub(crate) fn set_actor_radius(
     age_map: &[daolib_sys::AgeKey],
     live: &crate::render::vfx::emitter::Live,
@@ -34,6 +35,13 @@ pub(crate) fn set_actor_radius(
 ) -> f32 {
     let (_, sa, sb) = evaluate_age_map(age_map, life_share(p));
     (sa.abs() * live.scale_x.abs()).max(sb.abs() * live.scale_y.abs()) * p.size.abs() * scale
+}
+
+/// The object's scale a physics particle's sphere takes, by its emitter's fill: once from `FillQuadsStandardVertex`
+/// (0x00551908), not at all from `FillQuadsTangentVertex` (0x00551990), whose radius is the larger of the age map's two
+/// scales alone (0x00551E98-0x00551EFE).
+pub(crate) fn actor_radius_scale(tangents: bool, scale: f32) -> f32 {
+    if tangents { 1.0 } else { scale }
 }
 
 /// One step of an emitter (`Sprite<SpriteParticle>`'s update, 0x00552CF0, which the ribbon shares):
@@ -390,6 +398,45 @@ mod tests {
         };
         // max(2, 3) x 0.5 x 2: the scale once, not 3 x 0.5 x 4.
         assert_eq!(set_actor_radius(&emitter.age_map, &live, &p, 2.0), 3.0);
+    }
+
+    /// FillQuadsTangentVertex 0x00551990, SetActorRadius at 0x00551EFE: the sphere's radius is the larger of the age map's
+    /// two scales with the live multipliers, the object's scale not taken (0x00551E98-0x00551EB0).
+    #[test]
+    fn fill_quads_tangent_vertex_gives_the_sphere_the_larger_scale_without_the_objects() {
+        let emitter = Emitter {
+            is_physics_emitter: true,
+            age_map_scale_x_multiplier: 3.0,
+            age_map_scale_y_multiplier: 1.0,
+            age_map: vec![daolib_sys::AgeKey {
+                life_elapsed: 0.0,
+                scale_x: 2.0,
+                scale_y: 4.0,
+                colour: [1.0; 4],
+            }],
+            ..Emitter::default()
+        };
+        let live = crate::render::vfx::emitter::Live::of(&emitter);
+        let p = Particle {
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            body: Vec3::ZERO,
+            age: 0.5,
+            inv_life: 1.0,
+            size: 1.0,
+            spin: 0.0,
+            angle: 0.0,
+            frame: 0.0,
+            axes: (Vec3::X, Vec3::Y),
+        };
+        // max(2 x 3, 4 x 1), the object's scale of 5 not taken.
+        assert_eq!(actor_radius_scale(true, 5.0), 1.0);
+        assert_eq!(
+            set_actor_radius(&emitter.age_map, &live, &p, actor_radius_scale(true, 5.0)),
+            6.0
+        );
+        // The standard fill's takes it once (0x00551908).
+        assert_eq!(actor_radius_scale(false, 5.0), 5.0);
     }
 
     #[test]
