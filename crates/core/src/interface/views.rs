@@ -1512,6 +1512,44 @@ mod tests {
         assert_eq!(number(-0.0), "-0");
     }
 
+    /// `Attribute<float, CustomStorage>::GetTextInto` (0x0073B340) stores Get's (0x007359F0) value as a float (FSTP float
+    /// at 0x0073B347) before `String::FromFloat` (0x00458520) formats it: the text is that of the f32.
+    #[test]
+    fn get_text_into_0x0073b340_formats_the_value_as_an_f32() {
+        assert_eq!(number(2.0 / 3.0), "0.666667");
+        assert_eq!(number(0.7), "0.7");
+        assert_eq!(number(1.1), "1.1");
+        assert_eq!(number(100_000_001.0), "1e+008");
+    }
+
+    /// 0x0073B340's text is FromFloat's (0x00458520): six significant digits, no trailing zeros or point, an exponent of
+    /// a sign and three digits only where the rounded exponent is below -4 or from 6, and zero with its sign.
+    #[test]
+    fn get_text_into_0x0073b340_writes_six_digits_and_an_exponent_only_far_from_one() {
+        assert_eq!(number(0.5), "0.5");
+        assert_eq!(number(12.0), "12");
+        assert_eq!(number(-7.25), "-7.25");
+        assert_eq!(number(123_456.79), "123457");
+        assert_eq!(number(99_999.95), "100000");
+        assert_eq!(number(0.000_123_45), "0.00012345");
+        assert_eq!(number(2_500_000.0), "2.5e+006");
+        assert_eq!(number(1.5e-5), "1.5e-005");
+        assert_eq!(number(-3.0e-10), "-3e-010");
+        assert_eq!(number(0.0), "0");
+        assert_eq!(number(-0.0), "-0");
+    }
+
+    /// 0x0073B340 on a non-finite value gives the CRT's text (0x009071FF): `1.#INF` with its sign, `1.#QNAN`, `1.#SNAN`
+    /// with their signs, and `-1.#IND` for the sign-set default NaN alone.
+    #[test]
+    fn get_text_into_0x0073b340_writes_the_crt_text_for_a_non_finite_value() {
+        assert_eq!(number(f32::INFINITY), "1.#INF");
+        assert_eq!(number(f32::NEG_INFINITY), "-1.#INF");
+        assert_eq!(number(f32::from_bits(0xFFC0_0000)), "-1.#IND");
+        assert_eq!(number(f32::from_bits(0x7FC0_0001)), "1.#QNAN");
+        assert_eq!(number(f32::from_bits(0xFF80_0001)), "-1.#SNAN");
+    }
+
     #[test]
     fn the_effect_bar_lists_one_icon_per_lasting_ability_effect() {
         let effect = |ability, duration_type, kind| EffectData {
