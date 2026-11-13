@@ -2745,6 +2745,64 @@ mod tests {
         assert_eq!(area.sounds[0].event, "saved_sound");
     }
 
+    /// The file's reverb region (`reverb_hall`, preset "file_preset") and a whole save holding `region` in its place.
+    fn reverb_region_loaded(region: SavedTrigger) -> crate::world::area::Trigger {
+        let mut area = file_area();
+        area.triggers[2].kind = paragon_core::area_rules::REVERB_REGION;
+        area.triggers[2].reverb = "file_preset".into();
+        let saved = daolib_sys::save::SavedArea {
+            whole: true,
+            triggers: vec![SavedTrigger {
+                trigger_type: Some(paragon_core::area_rules::REVERB_REGION),
+                ..region
+            }],
+            ..Default::default()
+        };
+        overlay_area(&mut area, &saved, 1);
+        assert_eq!(area.triggers.len(), 1, "the save's region alone");
+        area.triggers.remove(0)
+    }
+
+    /// `CCTriggerAudioReverb::LoadFromStruct` (0x0079A9D0) loads the plain trigger's struct first (`CCTrigger::LoadFromStruct`
+    /// 0x0079A7E0, CALL at 0x0079AA01): a saved reverb region takes its tag, place, orientation, Active flag and points from
+    /// the save.
+    #[test]
+    fn a_saved_reverb_region_takes_a_triggers_fields_from_its_struct() {
+        let t = reverb_region_loaded(SavedTrigger {
+            orientation: [0.0, 0.0, 1.0, 0.0],
+            active: false,
+            geometry: vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+            reverb: Some("cave".into()),
+            ..saved_trigger_of("reverb_hall", [5.0, 6.0, 0.0])
+        });
+        assert_eq!(t.kind, paragon_core::area_rules::REVERB_REGION);
+        assert_eq!(t.placed.tag, "reverb_hall");
+        assert_eq!(t.placed.at, Vec3::new(5.0, 6.0, 0.0));
+        assert!(!t.placed.active);
+        assert_eq!(
+            t.outline,
+            [Vec2::new(5.0, 6.0), Vec2::new(7.0, 6.0), Vec2::new(5.0, 8.0)]
+        );
+    }
+
+    /// Its preset (+0x510) is the struct's 16108 (GetStringById at 0x0079AA2D, assigned at 0x0079AA3E), not the file's.
+    #[test]
+    fn a_saved_reverb_regions_preset_is_the_saves() {
+        let t = reverb_region_loaded(SavedTrigger {
+            reverb: Some("cave".into()),
+            ..saved_trigger_of("reverb_hall", [0.0, 0.0, 0.0])
+        });
+        assert_eq!(t.reverb, "cave");
+    }
+
+    /// A struct without 16108 leaves the preset empty, not the file's: GetStringById's default is L"" (0x00ADEF14, pushed at
+    /// 0x0079AA06).
+    #[test]
+    fn a_saved_reverb_region_without_a_preset_has_none() {
+        let t = reverb_region_loaded(saved_trigger_of("reverb_hall", [0.0, 0.0, 0.0]));
+        assert_eq!(t.reverb, "");
+    }
+
     /// A save of Paragon's from before its lists were whole kept every trigger its script world had but no reverb or sounds
     /// region: the file's regions stand in, and a file trigger the save does not keep (destroyed) is not made again.
     #[test]
