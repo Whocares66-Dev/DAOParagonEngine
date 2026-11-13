@@ -3046,7 +3046,9 @@ fn drive(
                     match (call, movie.gui.as_mut()) {
                         (HideCall::Move(to), Some(gui)) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
                         // The player's step is in milliseconds.
-                        (HideCall::Step(seconds), Some(gui)) => gui.tick(f64::from(seconds) * 1000.0),
+                        (HideCall::Step(seconds), Some(gui)) => {
+                            gui.tick(std::time::Duration::from_secs_f32(seconds).as_millis() as f64);
+                        }
                         (HideCall::Inactive, _) => movie.hid = true,
                         (HideCall::Move(_) | HideCall::Step(_), None) => {}
                     }
