@@ -1,6 +1,10 @@
 //! A splat emitter's vertex pool (`GraphicsStructures::SplatObjectVertexPool`): the slots of grids its splats are drawn
 //! from, each slot a grid of `columns` by `rows` vertices and the triangles over it.
 
+/// Indices to a square of a slot's grid, two triangles: the count of squares times 3 then doubled (`lea eax, [eax + eax*2]`
+/// at 0x00562807, `add eax, eax` at 0x0056280A).
+pub const INDICES_PER_SQUARE: u32 = 6;
+
 /// The pool's slots as `SplatObjectVertexPool`'s constructor (0x00562760) lays them out: the vertices' texture coordinates
 /// and the 16-bit index list over every slot.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,7 +30,9 @@ pub struct SplatObjectVertexPool {
 pub fn splat_object_vertex_pool(columns: u32, rows: u32, slots: u32) -> SplatObjectVertexPool {
     let vertices_per_slot = columns.wrapping_mul(rows);
     let (squares_across, squares_down) = (columns.wrapping_sub(1), rows.wrapping_sub(1));
-    let indices_per_slot = squares_down.wrapping_mul(squares_across).wrapping_mul(6);
+    let indices_per_slot = squares_down
+        .wrapping_mul(squares_across)
+        .wrapping_mul(INDICES_PER_SQUARE);
     let mut indices = Vec::with_capacity(indices_per_slot as usize * slots as usize);
     for slot in 0..slots {
         let mut row_start = vertices_per_slot.wrapping_mul(slot);
@@ -70,7 +76,7 @@ mod tests {
     fn a_slot_holds_columns_by_rows_vertices_and_six_indices_to_each_square() {
         let pool = splat_object_vertex_pool(4, 3, 2);
         assert_eq!(pool.vertices_per_slot, 12);
-        assert_eq!(pool.indices_per_slot, 36);
+        assert_eq!(pool.indices_per_slot, 2 * 3 * INDICES_PER_SQUARE);
     }
 
     #[test]
