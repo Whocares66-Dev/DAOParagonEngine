@@ -767,6 +767,11 @@ pub const ITEM_ATTRIBUTE_COUNT: usize = 17;
 /// `item` here). No such item sets nothing (0x00714259). Else the item's [`ItemView::item_attributes`] are what the movie's
 /// [`RETURNED_ITEM_ATTRIBUTES`] is set to (`SetVariableArray` of 17 values, the view's slot 0x34 at 0x0071452C); the call
 /// itself answers nothing.
+///
+/// Left: the set itself (0x0071452C). No shipped movie calls `GetItemAttributes` (dev/exe_ledger.csv), so the game cannot
+/// reach it, and the interface's `Hook::external` has no arm for it: the call answers nothing, as the exe's does. A
+/// movie's variable can be set during its own call only by the bridge script (crates/paragon-gui/as/bridge.as, as it does
+/// for `GetAbilityAttributes`), not by answering the values, which would give the call an answer the exe's has not.
 pub fn get_item_attributes<'a>(id: f64, item: impl FnOnce(u32) -> Option<&'a ItemView>) -> Option<Vec<Value>> {
     // Chopped to 64 bits, then the low 32 (`MOV ECX,[ESP+0x14]` at 0x00714241).
     let id = id.trunc() as i64 as u32;
@@ -785,6 +790,11 @@ impl ItemView {
     ///    0x00753D90, unsigned: the slots the item holds, which `SetItemMaterialType` 0x00756540 sizes to it); 13. the rune
     ///    slot mask (`GetRuneSlotMask` 0x007532D0, unsigned); 14. newly acquired (+0x620); 15. irremovable (+0x630);
     ///    16. indestructible (+0x640).
+    ///
+    /// Left: `GetRuneSlotCount` works the count out anew at each call (the item's rune variable, then bitm_base's and the
+    /// material's RuneCount, 0 to 5), where this reads the slots as they were last sized to that count
+    /// (`Functions::rune_slot_count`, items/runes.rs): the two differ only for an item whose variable or tables changed
+    /// since, and no shipped movie asks.
     pub fn item_attributes(&self) -> Vec<Value> {
         let unsigned = |n: i32| Value::Number(f64::from(n as u32));
         let signed = |n: i32| Value::Number(f64::from(n));
