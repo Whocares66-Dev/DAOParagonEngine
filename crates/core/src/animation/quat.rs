@@ -76,6 +76,14 @@ impl Quat {
             * Self::from_rotation_y(degrees_to_radians(roll))
     }
 
+    /// `Quaternion::FromYawPitchRoll` (0x0052E6D0), the radians twin of [`Self::from_yaw_pitch_roll`]: the angles taken as they
+    /// are, `FromAxisAngle` (0x004CBC40) about its unit x, y and z statics (0x00C31840, 0x00C31830, 0x00C31820) for `x`, `y` and
+    /// `z` in turn, multiplied x * y first and that by z (`Quaternion::Multiply` 0x004CB640, the calls at 0x0052E794 and
+    /// 0x0052E7BA). A tree's turn is this of (0, 0, its yaw) (`SpeedTreeInstance::UpdateRenderTransform` 0x005317A0).
+    pub fn from_yaw_pitch_roll_radians(x: f32, y: f32, z: f32) -> Self {
+        Self::from_rotation_x(x) * Self::from_rotation_y(y) * Self::from_rotation_z(z)
+    }
+
     /// `Quaternion::Yaw` (0x004EE310), degrees: atan2(-2(xy - wz), 1 - 2(x² + z²)) (the double -2.0 at 0x00AF2660), the
     /// bearing of the turned +Y, as `Vector3::ToAngle` of `GetYAxis`.
     pub fn yaw(self) -> f32 {
@@ -269,5 +277,94 @@ mod tests {
             (forward[0] + 1.0).abs() < 1e-5,
             "+y turned 90 degrees about z points along -x"
         );
+    }
+
+    /// `Quaternion::Multiply` 0x004CB640 as the exe writes it: (out, a, b) with out = a * b.
+    fn exe_multiply(a: Quat, b: Quat) -> Quat {
+        Quat::from_xyzw(
+            (a.y * b.z + b.x * a.w + a.x * b.w) - a.z * b.y,
+            a.z * b.x + a.y * b.w + (b.y * a.w - b.z * a.x),
+            a.z * b.w + ((b.y * a.x + b.z * a.w) - a.y * b.x),
+            ((a.w * b.w - a.x * b.x) - b.y * a.y) - a.z * b.z,
+        )
+    }
+
+    fn close(a: Quat, b: Quat) -> bool {
+        (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6 && (a.z - b.z).abs() < 1e-6 && (a.w - b.w).abs() < 1e-6
+    }
+
+    /// `Quaternion::FromYawPitchRoll` 0x0052E6D0 takes radians as they are: the angle reaches `FromAxisAngle` with no factor
+    /// (0x0052E744), so a half radian is a quarter radian's sine and cosine.
+    #[test]
+    fn radians_yaw_pitch_roll_takes_the_angles_unscaled() {
+        let q = Quat::from_yaw_pitch_roll_radians(0.5, 0.0, 0.0);
+        assert!(close(q, Quat::from_xyzw(0.25f32.sin(), 0.0, 0.0, 0.25f32.cos())));
+        let degrees_version = Quat::from_yaw_pitch_roll(0.0, 0.5, 0.0);
+        assert!(!close(q, degrees_version), "no degrees factor (0x00AF14C0) is applied");
+    }
+
+    /// 0x0052E6D0: x turns about +X (0x00C31840), y about +Y (0x00C31830), z about +Z (0x00C31820), each by the half angle.
+    #[test]
+    fn radians_yaw_pitch_roll_turns_x_y_z_about_their_own_axes() {
+        let (s, c) = (0.3f32.sin(), 0.3f32.cos());
+        assert!(close(
+            Quat::from_yaw_pitch_roll_radians(0.6, 0.0, 0.0),
+            Quat::from_xyzw(s, 0.0, 0.0, c)
+        ));
+        assert!(close(
+            Quat::from_yaw_pitch_roll_radians(0.0, 0.6, 0.0),
+            Quat::from_xyzw(0.0, s, 0.0, c)
+        ));
+        assert!(close(
+            Quat::from_yaw_pitch_roll_radians(0.0, 0.0, 0.6),
+            Quat::from_xyzw(0.0, 0.0, s, c)
+        ));
+    }
+
+    /// 0x0052E6D0: out = qX * qY (0x0052E794), then out * qZ (0x0052E7BA), in `Multiply`'s (0x004CB640) order; not the
+    /// z, x, y order of the degrees version 0x004EE200.
+    #[test]
+    fn radians_yaw_pitch_roll_multiplies_x_by_y_then_by_z() {
+        let (x, y, z) = (0.7, -0.4, 1.1);
+        let qx = Quat::from_xyzw((x * 0.5f32).sin(), 0.0, 0.0, (x * 0.5f32).cos());
+        let qy = Quat::from_xyzw(0.0, (y * 0.5f32).sin(), 0.0, (y * 0.5f32).cos());
+        let qz = Quat::from_xyzw(0.0, 0.0, (z * 0.5f32).sin(), (z * 0.5f32).cos());
+        let q = Quat::from_yaw_pitch_roll_radians(x, y, z);
+        assert!(close(q, exe_multiply(exe_multiply(qx, qy), qz)));
+        assert!(
+            !close(q, exe_multiply(exe_multiply(qz, qx), qy)),
+            "not 0x004EE200's z * x * y"
+        );
+        assert!(
+            !close(q, exe_multiply(qz, exe_multiply(qy, qx))),
+            "not the reverse order"
+        );
+    }
+
+    /// 0x0052E6D0: no angles is the identity, and (0, 0, yaw), as `SpeedTreeInstance::UpdateRenderTransform` (0x005317A0)
+    /// passes a tree's yaw, is the turn about +Z alone.
+    #[test]
+    fn radians_yaw_pitch_roll_of_zeroes_is_the_identity_and_of_a_yaw_alone_a_turn_about_z() {
+        assert_eq!(Quat::from_yaw_pitch_roll_radians(0.0, 0.0, 0.0), Quat::IDENTITY);
+        let yaw = std::f32::consts::FRAC_PI_2;
+        let tree = Quat::from_yaw_pitch_roll_radians(0.0, 0.0, yaw);
+        assert!(close(tree, Quat::from_rotation_z(yaw)));
+        let forward = tree.rotate([0.0, 1.0, 0.0]);
+        assert!((forward[0] + 1.0).abs() < 1e-5 && forward[1].abs() < 1e-5 && forward[2].abs() < 1e-5);
+    }
+
+    /// 0x0052E6D0 reads nothing of what out held: the x turn is written over it (0x0052E758) and all four components of the
+    /// product are stored (0x0052E7BF to 0x0052E7D7), so the same angles always give the same whole quaternion.
+    #[test]
+    fn radians_yaw_pitch_roll_depends_on_the_angles_alone() {
+        let first = Quat::from_yaw_pitch_roll_radians(0.2, 0.9, -1.3);
+        let _other = Quat::from_yaw_pitch_roll_radians(2.0, -0.5, 0.4);
+        let again = Quat::from_yaw_pitch_roll_radians(0.2, 0.9, -1.3);
+        assert_eq!(first, again);
+        assert!(
+            (first.dot(first) - 1.0).abs() < 1e-6,
+            "a whole unit quaternion, w included"
+        );
+        assert!(first.x != 0.0 && first.y != 0.0 && first.z != 0.0 && first.w != 0.0);
     }
 }
