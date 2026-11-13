@@ -25,6 +25,7 @@
 //! The host shows `entries` in its popup, calls `consume`, and puts the game's pause where `paused` says.
 
 use crate::interface::GameMode;
+use crate::interface::views::Invoke;
 use crate::vm::functions::Functions;
 use crate::world::World;
 
@@ -69,6 +70,7 @@ impl Functions<'_> {
                 .waiting
                 .is_some_and(|w| w.kind == crate::world::TRAINING_UNPAUSE);
             if !waits {
+                refresh_popup(self.world); // RefreshPopup, called at 0x005D68F1
                 return false;
             }
             self.send_training_event(crate::world::TRAINING_UNPAUSE, None);
@@ -133,6 +135,25 @@ pub struct Waiting {
 
 /// The script `SendEvent` runs on the controlled creature.
 pub const TUTORIAL_EVENT_SCRIPT: &str = "genev_tutorial";
+
+/// The movie of scene 0x1E, the popup layer, the scene `RefreshPopup` calls into (the id pushed at 0x00693246).
+pub const POPUP_LAYER_MOVIE: &str = "popuplayer";
+
+/// The object and the method `RefreshPopup` calls in that movie: `PopupLayer.RefreshTrainingTutorial` (the string at
+/// 0x00B0E8B0, pushed at 0x00693221).
+pub const REFRESH_TRAINING_TUTORIAL: (&str, &str) = ("PopupLayer", "RefreshTrainingTutorial");
+
+/// `TutorialControl::RefreshPopup` (0x006931E0): with a GUI system (`[ClientExoApp+0x158]`, tested at 0x0069320F), the
+/// popup layer's movie (scene 0x1E) is told to run `PopupLayer.RefreshTrainingTutorial` with the empty string as its one
+/// argument (0x00ADEF14; the system's slot +0x58, called at 0x0069324F). The host hands it to the movie
+/// (`Interface::movie_calls`) and drops it where no interface plays the movies.
+pub fn refresh_popup(world: &mut World) {
+    let (object, method) = REFRESH_TRAINING_TUTORIAL;
+    world.interface.movie_calls.push(Invoke {
+        argument: Some(String::new()),
+        ..Invoke::new(POPUP_LAYER_MOVIE, object, method)
+    });
+}
 
 impl Default for TutorialControl {
     fn default() -> Self {
@@ -542,6 +563,76 @@ mod send_event_tests {
         let mut free = World::default();
         free.interface.training_mode = 3;
         assert!(free.set_paused(false), "already unpaused: nothing to refuse");
+    }
+
+    /// The call RefreshPopup (0x006931E0) makes into the popup layer (scene 0x1E): `PopupLayer.RefreshTrainingTutorial`
+    /// with the empty string as its argument.
+    fn refresh_call() -> Invoke {
+        let (object, method) = REFRESH_TRAINING_TUTORIAL;
+        Invoke {
+            argument: Some(String::new()),
+            ..Invoke::new(POPUP_LAYER_MOVIE, object, method)
+        }
+    }
+
+    /// SetPaused's refused unpause (0x005D68F1) runs RefreshPopup: one call into the popup layer each time, by any caller,
+    /// the player's own included when the step does not wait for 1069.
+    #[test]
+    fn a_refused_unpause_refreshes_the_training_popup_once() {
+        let mut w = training(2, 5);
+        assert!(!w.set_paused(false));
+        assert_eq!(w.interface.movie_calls, [refresh_call()]);
+        assert!(!Functions::new(&mut w).user_set_paused(false));
+        assert_eq!(w.interface.movie_calls, [refresh_call(), refresh_call()]);
+
+        let mut w = training(2, 1069);
+        assert!(!w.set_paused(false), "byPlayer 0 for the 1069 step is refused too");
+        assert_eq!(w.interface.movie_calls, [refresh_call()]);
+    }
+
+    /// RefreshPopup changes nothing but the call: the game stays paused, the tutorial control as it was.
+    #[test]
+    fn a_refresh_leaves_the_pause_and_the_tutorials_as_they_were() {
+        let mut w = training(2, 5);
+        w.interface.tutorials.entries.push(Tutorial {
+            title: 1,
+            text: 2,
+            codex: "tut".into(),
+            allow_pausing: true,
+        });
+        w.interface.tutorials.paused = true;
+        let before = w.interface.tutorials.clone();
+        assert!(!w.set_paused(false));
+        assert!(w.paused());
+        let after = &w.interface.tutorials;
+        assert_eq!(after.entries, before.entries);
+        assert_eq!(after.paused, before.paused);
+        assert_eq!(after.waiting, before.waiting);
+        assert_eq!(after.enabled, before.enabled);
+        assert_eq!(after.unpause, before.unpause);
+        assert_eq!(w.interface.movie_calls.len(), 1);
+    }
+
+    /// An unpause let through (no training mode, or the player's for the 1069 step) and a call that changes nothing
+    /// (0x005D6757) do not reach RefreshPopup.
+    #[test]
+    fn an_unpause_let_through_or_a_call_that_changes_nothing_refreshes_nothing() {
+        let mut w = training(0, 5);
+        assert!(w.set_paused(false));
+        assert!(w.interface.movie_calls.is_empty());
+
+        let mut w = training(2, 1069);
+        assert!(Functions::new(&mut w).user_set_paused(false));
+        assert!(w.interface.movie_calls.is_empty());
+
+        let mut w = training(2, 5);
+        assert!(w.set_paused(true), "already paused");
+        assert!(Functions::new(&mut w).user_set_paused(true));
+        let mut free = World::default();
+        free.interface.training_mode = 2;
+        assert!(free.set_paused(false), "already unpaused");
+        assert!(w.interface.movie_calls.is_empty());
+        assert!(free.interface.movie_calls.is_empty());
     }
 
     /// A training step hears only the event it waits for: its type, and its own event where one is named (SendEvent 0x00693290).
