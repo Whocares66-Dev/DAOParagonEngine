@@ -241,6 +241,104 @@ mod tests {
         spawn_splat(records, splat, Vec3::new(x, 0.0, 0.0), None, random);
     }
 
+    /// A 2 by 2 splat's record: `frame` and its four vertices' validity, `age` into a life of 1.
+    fn record(age: f32, frame: f32, valid: [f32; 4]) -> SplatRecord {
+        SplatRecord {
+            age,
+            inv_life: 1.0,
+            frame,
+            vertices: valid.iter().map(|&v| (Vec3::ZERO, v)).collect(),
+        }
+    }
+
+    /// An emitter whose 2 by 2 splat is coloured by `keys`, its multiplier 1.
+    fn splat_emitter(keys: Vec<daolib_sys::AgeKey>) -> Emitter {
+        Emitter {
+            splat: Some(daolib_sys::Splat {
+                age_map: keys,
+                colour_multiplier: [1.0; 4],
+                ..small_splat()
+            }),
+            ..Emitter::default()
+        }
+    }
+
+    /// An age key with `colour` at `life_elapsed`.
+    fn key(life_elapsed: f32, colour: [f32; 4]) -> daolib_sys::AgeKey {
+        daolib_sys::AgeKey {
+            life_elapsed,
+            colour,
+            ..Default::default()
+        }
+    }
+
+    /// The splats `records` of `emitter` drawn: each vertex's frame and colour.
+    fn drawn(emitter: &Emitter, records: Vec<SplatRecord>) -> (Vec<[f32; 2]>, Vec<[f32; 4]>) {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::ecs::system::SystemState;
+        use bevy::mesh::{PrimitiveTopology, VertexAttributeValues};
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        let handle = world
+            .resource_mut::<Assets<Mesh>>()
+            .add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
+        let entity = world.spawn(Visibility::Hidden).id();
+        let mut sim = EmitterSim::bare(emitter);
+        sim.splats = records;
+        sim.splat_mesh = Some((entity, handle.clone()));
+        let mut state: SystemState<(ResMut<Assets<Mesh>>, Query<&mut Visibility>)> = SystemState::new(&mut world);
+        let (mut meshes, mut visibility) = state.get_mut(&mut world).unwrap();
+        draw_splats(&sim, emitter, &mut meshes, &mut visibility);
+        let mesh = meshes.get(&handle).unwrap();
+        let Some(VertexAttributeValues::Float32x2(frames)) = mesh.attribute(ATTRIBUTE_VFX_FRAME) else {
+            panic!("no frames")
+        };
+        let Some(VertexAttributeValues::Float32x4(colours)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR) else {
+            panic!("no colours")
+        };
+        (frames.clone(), colours.clone())
+    }
+
+    #[test]
+    fn every_vertex_of_a_slot_gets_its_splats_frame() {
+        let emitter = splat_emitter(vec![key(0.0, [1.0; 4])]);
+        let (frames, _) = drawn(&emitter, vec![record(0.0, 0.25, [1.0; 4]), record(0.0, 0.75, [1.0; 4])]);
+        let frames: Vec<f32> = frames.iter().map(|f| f[0]).collect();
+        assert_eq!(frames, [0.25, 0.25, 0.25, 0.25, 0.75, 0.75, 0.75, 0.75]);
+    }
+
+    #[test]
+    fn a_vertex_keeps_its_splats_red_green_and_blue() {
+        let emitter = splat_emitter(vec![key(0.0, [0.5, 0.25, 0.75, 1.0])]);
+        let (_, colours) = drawn(&emitter, vec![record(0.0, 0.0, [1.0, 0.0, 1.0, 0.0])]);
+        for c in colours {
+            assert_eq!(c[..3], [0.5, 0.25, 0.75]);
+        }
+    }
+
+    #[test]
+    fn a_vertexs_alpha_is_its_splats_by_its_validity() {
+        let emitter = splat_emitter(vec![key(0.0, [1.0, 1.0, 1.0, 0.5])]);
+        let (_, colours) = drawn(&emitter, vec![record(0.0, 0.0, [1.0, 0.0, 1.0, 0.0])]);
+        let alphas: Vec<f32> = colours.iter().map(|c| c[3]).collect();
+        assert_eq!(alphas, [0.5, 0.0, 0.5, 0.0]);
+    }
+
+    #[test]
+    fn each_slot_holds_its_own_splats_vertices_and_colour() {
+        // Black at birth to white at the life's end: a splat at half its life is grey.
+        let emitter = splat_emitter(vec![key(0.0, [0.0, 0.0, 0.0, 1.0]), key(1.0, [1.0; 4])]);
+        let (frames, colours) = drawn(&emitter, vec![record(0.0, 0.0, [1.0; 4]), record(0.5, 0.5, [1.0; 4])]);
+        assert_eq!(frames.len(), 8);
+        assert_eq!(colours.len(), 8);
+        for c in &colours[..4] {
+            assert_eq!(*c, [0.0, 0.0, 0.0, 1.0]);
+        }
+        for c in &colours[4..] {
+            assert_eq!(*c, [0.5, 0.5, 0.5, 1.0]);
+        }
+    }
+
     #[test]
     fn a_full_pool_drops_a_further_splat_and_keeps_its_live_ones() {
         let (splat, mut random) = (small_splat(), Lcg::default());
