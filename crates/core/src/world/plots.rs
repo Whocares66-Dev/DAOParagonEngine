@@ -1797,6 +1797,60 @@ mod journal_tests {
         assert_eq!(w.journal.marked, "quest");
     }
 
+    /// Whether a part held back with this parent is filed when a quest of this resref is: the sweep's test is
+    /// `ECString::EqualsNoCase` (0x004C0A50 at 0x006F52A5).
+    fn files_part(parent: &str, resref: &str) -> bool {
+        let mut w = World::default();
+        let mut part = entry("part", "");
+        part.parent = parent.into();
+        w.journal.bare.push(part);
+        Functions::new(&mut w).file_entry(entry(resref, ""));
+        w.journal.bare.is_empty()
+    }
+
+    /// Strings of different lengths are never equal, even when one begins with the other (0x004C0A57: the lengths at +0x14
+    /// compared first, false at 0x004C0A5C).
+    #[test]
+    fn equals_no_case_0x004c0a50_strings_of_different_lengths_differ() {
+        assert!(!files_part("quest", "quest_a"));
+        assert!(!files_part("quest_a", "quest"));
+        assert!(!files_part("QUEST", "quest_"));
+    }
+
+    /// Strings that differ only in the case of the letters A-Z are equal (0x004C037C-0x004C0391 add 0x20 to A-Z).
+    #[test]
+    fn equals_no_case_0x004c0a50_ignores_the_case_of_a_to_z() {
+        assert!(files_part("Den_Quest_AZ", "den_quest_az"));
+        assert!(files_part("den_quest_az", "DEN_QUEST_AZ"));
+        assert!(files_part("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"));
+    }
+
+    /// Only A-Z are folded (the range test `c - 0x41 <= 0x19` at 0x004C037F and 0x004C038B): '@' (0x40) is not '`' (0x60),
+    /// '[' (0x5B) is not '{' (0x7B), and a non-ASCII letter is not its other case.
+    #[test]
+    fn equals_no_case_0x004c0a50_folds_only_a_to_z() {
+        assert!(!files_part("q@", "q`"));
+        assert!(!files_part("q[", "q{"));
+        assert!(!files_part("q\u{C9}", "q\u{E9}"));
+        assert!(files_part("q@[\u{C9}", "Q@[\u{C9}"));
+    }
+
+    /// Two empty strings are equal: length 0, the compare's loop never runs and it answers true (0x004C035C to 0x004C03A6).
+    #[test]
+    fn equals_no_case_0x004c0a50_two_empty_strings_are_equal() {
+        assert!(files_part("", ""));
+        assert!(!files_part("", "quest"));
+    }
+
+    /// Same-length strings that differ in any character other than by A-Z case are not equal (0x004C0397 JNZ to false), the
+    /// first character, the last or one between.
+    #[test]
+    fn equals_no_case_0x004c0a50_one_other_character_makes_them_differ() {
+        assert!(!files_part("abc", "abd"));
+        assert!(!files_part("xbc", "abc"));
+        assert!(!files_part("aXc", "abc"));
+    }
+
     /// `Journal::ReadFromSave` (0x006F7290) passes each saved quest's area tag (16512) and offer (16541) to the entry: a new active
     /// quest (`UpdateEntry` 0x006F77BA) and an orphan (`AddEntry` 0x006F7DB0, which keeps the offer at +0x180, 0x006F1D7F) keep both.
     #[test]
