@@ -34,9 +34,20 @@ fn neg(v: [f32; 3]) -> [f32; 3] {
     v.map(|c| -c)
 }
 
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+fn sub([ax, ay, az]: [f32; 3], [bx, by, bz]: [f32; 3]) -> [f32; 3] {
+    [ax - bx, ay - by, az - bz]
 }
+
+/// OrientationBehavior 2, flat to the world's z: the third entry of InitOrientation's jump table at 0x0057C798
+/// (0x0057C7A0) and of UpdateOrientation's at 0x0057CB04 (0x0057CB0C).
+pub const FACING_WORLD_Z: u32 = 2;
+
+/// OrientationBehavior 3, along the velocity: `CMP EBX, 0x3` at 0x0057C94C.
+pub const FACING_VELOCITY: u32 = 3;
+
+/// OrientationBehavior 4, along the world's z axis, the last facing: `CMP EAX, 0x4` at 0x0057C57E, `CMP EBX, 0x4` at
+/// 0x0057C830.
+pub const FACING_WORLD_Z_AXIS: u32 = 4;
 
 /// `Vector3::Normalized` (0x0057BEC0): `v` times the reciprocal square root of its squared length (summed as
 /// [`squared_length`] sums it; `RSQRTSS` at 0x0057BEF1), unguarded: a zero vector is inf times 0, NaN.
@@ -80,15 +91,12 @@ pub fn sprite_particle_init_orientation(
             }
         }
         1 => {
-            *axes = Axes {
-                a: node[0],
-                b: node[1],
-                normal: node[2],
-            }
+            let [a, b, normal] = node;
+            *axes = Axes { a, b, normal }
         }
-        2 => *axes = WORLD_AXES,
-        3 | 4 => {
-            let (d, other) = if facing == 3 {
+        FACING_WORLD_Z => *axes = WORLD_AXES,
+        FACING_VELOCITY | FACING_WORLD_Z_AXIS => {
+            let (d, other) = if facing == FACING_VELOCITY {
                 (neg(velocity), eye.forward)
             } else {
                 (neg(UNIT_Z), sub(position, eye.at))
@@ -142,15 +150,19 @@ pub fn sprite_particle_update_orientation(
             axes.a = rotate_about_axis(axes.a, axes.normal, angle);
             axes.b = rotate_about_axis(axes.b, axes.normal, angle);
         }
-        1 | 2 => {
+        1 | FACING_WORLD_Z => {
             if turn == 0.0 {
                 return;
             }
             axes.a = rotate_about_axis(axes.a, axes.normal, turn);
             axes.b = rotate_about_axis(axes.b, axes.normal, turn);
         }
-        3 | 4 => {
-            let d = if facing == 3 { normalized(velocity) } else { UNIT_Z };
+        FACING_VELOCITY | FACING_WORLD_Z_AXIS => {
+            let d = if facing == FACING_VELOCITY {
+                normalized(velocity)
+            } else {
+                UNIT_Z
+            };
             if turn == 0.0 {
                 let back = neg(d);
                 (axes.a, axes.b) = normalized_pair(back, cross(back, sub(position, eye.at)));
