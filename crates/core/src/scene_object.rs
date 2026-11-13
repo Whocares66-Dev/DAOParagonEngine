@@ -233,6 +233,21 @@ pub struct Dependent<O> {
     pub child: O,
 }
 
+/// `GraphicsStructures::ObjectAttachDependency::OnAttached` (0x00568C90): a dependency just made tells its parent of
+/// the child attached to it. `parent` is the dependency's object bound to (+0x4), `child` the one it attaches (+0x2C).
+/// With both (neither null: 0x00568C95, 0x00568C9C) it answers the parent to tell and the child to tell it of, the
+/// call of the parent's slot +0x13C at 0x00568CAD, which for an `Object` is [`on_object_attached`] (0x00549970); with
+/// either missing nobody is told.
+///
+/// Left to Rust's values: the `LEA ECX, [EDX + 0x8]` (0x00568C9E) and `ADD EAX, 0x8` (0x00568CA3), which move both
+/// pointers to the objects' second base for the call (0x00549970 moves the child back, 0x00549983), and the vtable
+/// dispatch itself (0x00568CA7).
+pub fn on_attached<P, O>(parent: Option<P>, child: Option<O>) -> Option<(P, O)> {
+    let parent = parent?;
+    let child = child?;
+    Some((parent, child))
+}
+
 /// `GraphicsStructures::Object::OnObjectAttached` (0x00549970): an object is told that `child` was attached to it
 /// (`ObjectAttachDependency::OnAttached` 0x00568C90, for a dependency `Object::AttachToObjectNode` 0x0054D860 has just
 /// made), and answers the remote material it is to lay on itself, the one `ApplyRemoteMaterial` 0x00546350 is called
@@ -771,6 +786,43 @@ mod tests {
             on_object_attached(Some(&5), Some("rim"), &[dependent(false, 5), dependent(true, 6)]),
             None
         );
+    }
+
+    /// 0x00568CAD: with a parent and a child, the parent is told of that child, each the dependency's own.
+    #[test]
+    fn on_attached_tells_the_parent_of_the_child() {
+        assert_eq!(on_attached(Some("owner"), Some(5)), Some(("owner", 5)));
+        assert_eq!(on_attached(Some(3), Some(9)), Some((3, 9)));
+        assert_eq!(on_attached(Some(9), Some(3)), Some((9, 3)));
+    }
+
+    /// 0x00568C95: with no parent nobody is told, whatever the child.
+    #[test]
+    fn on_attached_without_a_parent_tells_nobody() {
+        assert_eq!(on_attached::<&str, u32>(None, Some(5)), None);
+        assert_eq!(on_attached::<&str, u32>(None, None), None);
+    }
+
+    /// 0x00568C9C: with a parent and no child nobody is told.
+    #[test]
+    fn on_attached_without_a_child_tells_nobody() {
+        assert_eq!(on_attached::<&str, u32>(Some("owner"), None), None);
+    }
+
+    /// The function tests nothing but the two pointers: the parent is told of a child with no remote material or one
+    /// no object attach of its list holds, and it is `OnObjectAttached` (0x00549970), told, that lays or does not.
+    #[test]
+    fn on_attached_leaves_the_laying_to_on_object_attached() {
+        let told = |remote: Option<&'static str>, dependents: &[Dependent<u32>]| {
+            let (parent, child) = on_attached(Some("owner"), Some(5)).expect("both are there");
+            assert_eq!(parent, "owner");
+            on_object_attached(Some(&child), remote, dependents)
+        };
+        assert_eq!(told(Some("rim"), &[dependent(true, 5)]), Some("rim"));
+        assert_eq!(told(None, &[dependent(true, 5)]), None);
+        assert_eq!(told(Some("rim"), &[dependent(false, 5)]), None);
+        assert_eq!(told(Some("rim"), &[dependent(true, 6)]), None);
+        assert_eq!(told(Some("rim"), &[]), None);
     }
 
     /// With `ApplyRemoteMaterial` (0x00546350) and `RemoveRemoteMaterial` (0x00546490): there is no Priority test, so

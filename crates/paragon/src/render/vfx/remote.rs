@@ -71,12 +71,14 @@ pub(crate) fn remote_materials(
                 object_attach: true,
                 child: c.entity,
             });
-            if let Some(effect) = paragon_core::scene_object::on_object_attached(
-                Some(&c.entity),
-                e.remote.map(|_| c.entity),
-                dependents.as_slice(),
-            ) {
-                laid.insert(c.owner, effect);
+            if let Some((owner, child)) = paragon_core::scene_object::on_attached(Some(c.owner), Some(c.entity))
+                && let Some(effect) = paragon_core::scene_object::on_object_attached(
+                    Some(&child),
+                    e.remote.map(|_| child),
+                    dependents.as_slice(),
+                )
+            {
+                laid.insert(owner, effect);
             }
             if e.key.is_some() {
                 select_top_effect_visual(&list, c.owner, c.priority, &mut laid);
