@@ -61,7 +61,7 @@ use bevy::render::RenderApp;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
 use daolib_sys::{
     AreaGrade, BindSubject, FrameEffect, FrameEffectEvent, FrameEffectFile, FrameEffectInstruction,
-    FrameEffectResource, FrameEffectResourceKind, Index,
+    FrameEffectResourceKind, Index,
 };
 use paragon_core::frame_effects::RenderTarget;
 pub(crate) use paragon_core::frame_effects::{
@@ -2733,6 +2733,8 @@ mod tests {
                 </resources>
                 <implementation>
                     <stage id="s" event="EndFrame">
+                        <filter id="f">
+                        </filter>
                     </stage>
                 </implementation>
             </Effect>"#

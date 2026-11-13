@@ -1041,6 +1041,7 @@ mod tests {
             now,
             now,
             now,
+            Quat::IDENTITY,
             None,
             true,
             None,
@@ -1107,6 +1108,7 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             None,
             false,
             None,
@@ -1164,6 +1166,7 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             None,
             false,
             None,
@@ -1205,6 +1208,7 @@ mod tests {
                 a,
                 a,
                 a,
+                Quat::IDENTITY,
                 None,
                 true,
                 None,
@@ -1244,9 +1248,37 @@ mod tests {
         assert_eq!(sim.splats.len(), 1);
         let a = Affine3A::IDENTITY;
         let mut random = Lcg::default();
-        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, false, None, 1.0, &mut random);
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            Quat::IDENTITY,
+            None,
+            false,
+            None,
+            1.0,
+            &mut random,
+        );
         assert_eq!(sim.splats.len(), 1);
-        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, false, None, 1.0, &mut random);
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            Quat::IDENTITY,
+            None,
+            false,
+            None,
+            1.0,
+            &mut random,
+        );
         assert!(sim.splats.is_empty());
     }
 
@@ -1317,7 +1349,9 @@ mod tests {
         assert!((p.angle - 0.25 * std::f32::consts::TAU).abs() < 1e-5, "{}", p.angle);
     }
 
-    /// A sprite spawn with 256 alive does nothing and draws nothing (0x00552AFE); below it, one is born.
+    /// A sprite spawn with 256 alive does nothing (`SpawnParticle`'s full test, 0x00552AFE); below it, one is born. The
+    /// spawn's place is drawn before (Update 0x00552CF0: the rand at 0x005533DA, then slot 0x98 at 0x0055346D), so each
+    /// dropped spawn takes that one draw and no other.
     #[test]
     fn a_sprite_emitter_spawns_nothing_at_256() {
         let emitter = Emitter {
@@ -1342,16 +1376,33 @@ mod tests {
         let run = |alive_count: usize| {
             let mut sim = EmitterSim::bare(&emitter);
             sim.armed = true;
-            sim.particles = vec![alive.clone(); alive_count];
+            sim.particles = vec![alive; alive_count];
             let mut random = Lcg::default();
-            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
+            step_emitter(
+                &mut sim,
+                &emitter,
+                0.1,
+                a,
+                a,
+                a,
+                a,
+                Quat::IDENTITY,
+                None,
+                true,
+                None,
+                1.0,
+                &mut random,
+            );
             (sim.particles.len(), random)
         };
+        let spawns = run(0).0;
         let (count, random) = run(MOST_PARTICLES);
         assert_eq!(count, MOST_PARTICLES);
-        // The burst's count is the one draw.
+        // The burst's count, then each dropped spawn's place.
         let mut stepped = Lcg::default();
-        stepped.raw();
+        for _ in 0..=spawns {
+            stepped.raw();
+        }
         assert_eq!(random.0, stepped.0);
         assert_eq!(run(MOST_PARTICLES - 1).0, MOST_PARTICLES);
     }
@@ -1383,7 +1434,21 @@ mod tests {
         sim.particles = vec![joint; alive];
         let a = Affine3A::IDENTITY;
         let mut random = Lcg::default();
-        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            Quat::IDENTITY,
+            None,
+            true,
+            None,
+            1.0,
+            &mut random,
+        );
         (
             sim.particles.len(),
             sim.ribbon.as_ref().map_or(-2, |r| r.uv_count),
@@ -1392,13 +1457,18 @@ mod tests {
     }
 
     /// The ring of 256 (`NextRingIndex` 0x00584920): the next tail at the head drops the spawn (0x00584AC9), so 255 joints at
-    /// most, and a dropped spawn draws nothing.
+    /// most, and a dropped spawn draws only its place, which Update draws before the spawn (0x005533DA, slot 0x98 at
+    /// 0x0055346D).
     #[test]
-    fn a_full_ribbon_ring_drops_the_spawn_and_draws_nothing() {
+    fn a_full_ribbon_ring_drops_the_spawn_and_draws_only_its_place() {
+        let spawns = ribbon_burst(0, 0).0;
         let (count, _, random) = ribbon_burst(MOST_LINKED, 0);
         assert_eq!(count, MOST_LINKED);
         let mut stepped = Lcg::default();
-        stepped.raw(); // the burst's count
+        // The burst's count, then each dropped spawn's place.
+        for _ in 0..=spawns {
+            stepped.raw();
+        }
         assert_eq!(random.0, stepped.0);
         assert_eq!(
             ribbon_burst(MOST_LINKED - 1, 0).0,
