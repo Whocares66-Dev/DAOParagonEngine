@@ -642,4 +642,19 @@ mod tests {
             Some("Party.HideAlert 3")
         );
     }
+
+    /// `StopDraggingMessage::Clone` (0x0060A200): the copy is a `StopDraggingMessage` (vtable 0xB02218) carrying the
+    /// original's one Bool (the byte at +4), whichever it is.
+    #[test]
+    fn a_stop_dragging_messages_copy_keeps_its_class_and_its_bool() {
+        for flag in [true, false] {
+            let original = from_values(&[Value::String("GUI.StopDragging".into()), Value::Bool(flag)]).unwrap();
+            let copy = original.clone();
+            assert_eq!(copy, original);
+            assert_eq!(copy, format!("GUI.StopDragging {}", u8::from(flag)));
+            let class = find(name_of(&copy)).unwrap();
+            assert_eq!(class.name, "StopDraggingMessage");
+            assert_eq!(class.fields, Some(&[Field::Bool][..]));
+        }
+    }
 }
