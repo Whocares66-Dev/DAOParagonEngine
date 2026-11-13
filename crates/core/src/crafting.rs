@@ -297,4 +297,33 @@ mod tests {
         assert_eq!(f.backpack_count("trigger"), 0);
         assert_eq!(f.backpack_count("poultice"), 1);
     }
+
+    /// 0x00640330: a known-recipe list with no buffer (begin null) is empty; the screen (0x007276E0) lists nothing.
+    #[test]
+    fn a_list_never_given_a_buffer_lists_nothing() {
+        let world = World::default();
+        assert!(world.recipes.is_empty());
+        assert!(listed(&Tables, &world).is_empty());
+    }
+
+    /// 0x00640330: a list with a buffer but no element (end equal to begin) is empty too; the screen lists nothing.
+    #[test]
+    fn a_list_emptied_of_its_recipes_lists_nothing() {
+        let mut world = World::default();
+        world.recipes = vec![1];
+        world.recipes.clear();
+        assert!(world.recipes.capacity() > 0);
+        assert!(listed(&Tables, &world).is_empty());
+    }
+
+    /// 0x00640330: a list holding one recipe is not empty, so the screen goes on to list it.
+    #[test]
+    fn a_list_of_one_known_recipe_lists_it() {
+        let mut world = World::default();
+        world.recipes = vec![1];
+        let listed = listed(&Tables, &world);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, 1);
+        assert_eq!(listed[0].product, "poultice.uti");
+    }
 }
