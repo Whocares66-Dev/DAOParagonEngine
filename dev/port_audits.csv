@@ -157,8 +157,13 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0051C760,GuiExternal::FilterKeyboardInput,changed,True,True,b4-1113-135334-18144,2.26,11.5
 0x0051C800,GuiExternal::SendMessage,changed,True,False,b4-1113-135334-18144,3.39,12.1
 0x0051CBF0,GuiFSCommand::StopMovie,changed,True,True,b4-1113-135334-18144,1.64,8.4
+0x0051CCC0,GuiFSCommand::AdvanceFrame,changed,True,False,b1-1113-145257-18144,2.41,12.1
+0x0051CFD0,GuiExternal::GetNumber,changed,True,True,b1-1113-145257-18144,1.53,7.1
+0x0051D300,GuiFSCommand::PlaySound,changed,True,True,b1-1113-145257-18144,1.71,7.7
 0x0051D4B0,GuiFSCommand::FormatFloat,changed,True,True,b6-1113-091408-17176,1.27,7.9
 0x0051D620,ExpandDesignerTag,changed,True,False,b1-1113-132805-18144,3.79,12.2
+0x0051EAE0,GuiFSCommand::GetTlkString,changed,True,True,b1-1113-145257-18144,1.73,7.7
+0x0051EC60,GuiExternal::GetValue,changed,True,True,b1-1113-145257-18144,1.02,7.0
 0x0051F110,ReplaceDesignerTags,changed,True,False,b4-1113-021828-40724,1.73,3.3
 0x0051F550,Core::VectorIndexOf<std::wstring>,changed,False,True,b5-1113-025718-28440,0.6,2.5
 0x0051F910,GuiFSCommand::EraseVectorRange<std::wstring>,changed,False,True,b5-1113-025718-28440,0.61,2.4
@@ -218,6 +223,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00537780,GraphicsStructures::SceneCamera::SetNearFar,changed,False,True,b5-1113-002712-46964,0.52,1.9
 0x005377C0,GraphicsStructures::SceneCamera::GetFar,changed,False,True,b4-1113-024945-28440,0.47,2.8
 0x00537870,GraphicsStructures::SceneCamera::ScreenPointToRay,changed,False,True,b4-1113-024945-28440,0.66,2.4
+0x00537F90,Graphics::ISceneInstance::ObjectLacksFlag0x100,changed,True,True,b2-1113-145652-18144,1.36,6.1
 0x00538060,Graphics::ISceneInstance::SetCutoff,cannot,True,False,b5-1113-013257-46964,2.69,7.2
 0x005387D0,Graphics::ISceneInstance::GetPlayerPosition,changed,False,True,b5-1112-215256-10424,0.4,1.8
 0x00539FE0,Graphics::ISceneInstance::ISceneInstance,changed,False,False,b5-1112-215256-10424,1.17,3.1
@@ -290,10 +296,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00555820,GraphicsStructures::CreateWithRenderDevice,same,False,False,b1-1113-014920-46964,0.48,0.9
 0x0055B450,Stub::GetByte_0x48,changed,False,False,b2-1112-234550-10424,0.79,2.8
 0x0055B460,Stub::GetByte_0x1C9,changed,True,False,b5-1113-021815-40724,1.06,2.0
+0x0055B540,GraphicsStructures::ObjectNodeMesh::ApplyMorph,changed,True,True,b2-1113-145652-18144,2.41,11.9
 0x0055BFA0,AtmosphereSky::Recompute,cannot,False,False,b6-1113-032851-28440,4.0,8.1
 0x0055D770,GraphicsStructures::GetExportValueId,changed,True,True,b6-1113-040132-28440,4.41,7.6
 0x0055DDF0,GraphicsStructures::ObjectNode::GetWorldTranslation,changed,True,False,b5-1113-110832-18144,0.69,3.1
 0x0055FAC0,GraphicsStructures::ObjectNodePointLightBlueprint::Instantiate,changed,True,True,b3-1113-032431-28440,2.53,7.3
+0x0055FCB0,GraphicsStructures::ObjectNodeLightProbeBlueprint::LoadIrradianceFile,cannot,False,False,b2-1113-145652-18144,1.95,3.6
 0x00560010,GraphicsStructures::ObjectNodeEmitterBlueprint::SampleSpawnVolume,changed,False,True,b2-1113-093006-17176,1.35,4.5
 0x00560370,GraphicsStructures::ObjectNodeEmitterBlueprint::ResolveTargetNode,changed,True,True,b3-1113-091602-17176,2.89,8.8
 0x005609E0,GraphicsStructures::ObjectNodeEmitterBlueprint::CreateStandardEmitter,changed,True,False,b3-1113-091602-17176,4.43,13.6
@@ -811,6 +819,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0084BFA0,TexManager::MakeTexture,cannot,False,False,b2-1113-013544-46964,1.71,3.0
 0x008663A0,Core::VectorContains<unsigned int>,changed,False,True,b1-1112-173210-48472,0.81,2.7
 0x00869C30,D3DDriver::D3DGraphicsDriver::SetGammaRamp,changed,True,True,b4-1113-041541-28440,0.81,5.4
+0x0086B510,D3DDriver::D3DGraphicsDriver::SetMaxAnisotropy,changed,True,False,b2-1113-145652-18144,0.88,3.8
+0x0086B520,D3DDriver::D3DGraphicsDriver::GetMaxAnisotropy,changed,True,False,b2-1113-145652-18144,0.56,2.6
 0x00A25A10,Renderer::PerspectiveCamera::SetViewport,changed,True,False,b1-1113-033001-28440,3.12,10.6
 0x00A25AD0,Renderer::PerspectiveCamera::BuildProjection,changed,False,True,b4-1113-024945-28440,0.71,2.8
 0x00A262D0,Renderer::PerspectiveCamera::UnprojectScreenPoint,changed,False,False,b4-1113-021828-40724,1.05,3.8

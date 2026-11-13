@@ -8421,7 +8421,8 @@ mod set_max_anisotropy_tests {
 
     /// D3DGraphicsDriver::SetMaxAnisotropy (slot 94, 0x0086B510) has no caller, so the driver's +0x10C stays at the 1 of
     /// the constructor (0x0086BAD5) and every sampler is reset to it (0x0086FD5E): a picture's sampler has a maximum
-    /// anisotropy of 1, however it is addressed.
+    /// anisotropy of 1, however it is addressed. D3DGraphicsDriver::GetMaxAnisotropy (slot 95, 0x0086B520) gives that
+    /// +0x10C as it stands, unclamped, so the 1 is the one value every sampler carries.
     #[test]
     fn every_picture_sampler_keeps_the_constructors_anisotropy_of_one() {
         for (addressing, mode) in [
