@@ -585,6 +585,59 @@ pub fn handle_message_load_seeded_characters(
     );
 }
 
+/// The portrait floats a re-read seeded record needs for its portrait to be set (`CMP EAX,0x7` at 0x007BB654).
+pub const SEEDED_PORTRAIT_FLOATS: usize = 7;
+
+/// What `UpdatePaperDollFromSeededCharacter` (0x007BB3A0) has the screen and the paperdoll do, in this order, for the host
+/// to carry out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeededUpdate {
+    /// The creation screen's own select handlers, called in turn (gender 0x00736760, race 0x00736860, class 0x007369F0,
+    /// background 0x00736C80): [`CharData::seeded_selects`] of the record read again.
+    pub selects: [Select; 4],
+    /// The file the screen's paperdoll loads its head from (`LoadHeadFromCharFile` 0x007B4210 at 0x007BB630): the listed
+    /// record's `Filename` (+0x130).
+    pub head_file: String,
+    /// Where there is one, the portrait put in the paperdoll's seven setters (0x007FF310 to 0x007FF4E0, 0x007BB68B to
+    /// 0x007BB7BD) and then written to the save (`SavePortraitSettingsToPlayerChar` 0x007FECF0 at 0x007BB7C4).
+    pub portrait: Option<PortraitRecord>,
+}
+
+/// `GUI::GUIPaperdoll::HandleMessage_UpdatePaperDollFromSeededCharacterMessage` (0x007BB3A0): the seeded character at
+/// `index` (the message's +4) put on the screen. Not handled (none, `XOR AL,AL` at 0x007BB860) where the index is not
+/// below the list's length (unsigned, `JNC` at 0x007BB407) or the creation screen (GUI manager screen 1, slot 0x60 cast to
+/// `GUICharGen` at 0x007BB430) is not up or has no paperdoll (+0x110, 0x007BB449); `paperdoll` is that paperdoll's
+/// creature (its +0x58 attribute, read at 0x007BB506 for each message) where there is one.
+///
+/// The listed record's file is read again into a fresh record (`ReadCharFile` 0x007BA7F0 at 0x007BB4CE, by the listed
+/// `Filename`): `read` gives its fields, or none where it cannot be read, which leaves the record as made
+/// ([`CharData::default`]). The selects are that fresh record's. The portrait is set only where the fresh record has
+/// at least seven floats (`CMP EAX,0x7; JC` at 0x007BB654), and its values are the listed record's first seven
+/// (`At(0..6)` on the listed record's +0x114, 0x007BB663 on).
+///
+/// Left to the host: the `SEEDEDCHARACTERS:` source is added before the read (0x007BB497) and released after the
+/// portrait (0x007BB7EB). The message is handled (`MOV AL,1` at 0x007BB85C) once the gate is passed.
+pub fn handle_message_update_paper_doll_from_seeded_character(
+    seeded: &[CharData],
+    index: u32,
+    paperdoll: Option<u32>,
+    read: impl FnOnce(&str) -> Option<CharFields>,
+) -> Option<SeededUpdate> {
+    let listed = seeded.get(usize::try_from(index).ok()?)?;
+    let creature = paperdoll?;
+    let fresh = read(&listed.filename).map(CharData::from_read).unwrap_or_default();
+    let portrait = if fresh.portrait.len() >= SEEDED_PORTRAIT_FLOATS {
+        PortraitRecord::from_list(&listed.portrait)
+    } else {
+        None
+    };
+    Some(SeededUpdate {
+        selects: fresh.seeded_selects(creature),
+        head_file: listed.filename.clone(),
+        portrait,
+    })
+}
+
 /// The Preset slider's place for a head preset's name (`LoadHeadFromCharFile` 0x007B4210): the first entry of the race and
 /// gender's list that equals it, which the slider (paperdoll +0x298) is then set to. None leaves the slider where it was.
 pub fn preset_index(heads: &[String], name: &str) -> Option<usize> {
@@ -2320,5 +2373,166 @@ mod tests {
         );
         handle_message_load_seeded_characters(&mut seeded, true, [Some(seeded_file("C", 3))]);
         assert_eq!(seeded, vec![CharData::from_read(seeded_file("C", 3))]);
+    }
+
+    fn seven_floats(first: f32) -> Vec<f32> {
+        (0..SEEDED_PORTRAIT_FLOATS).map(|i| first + i as f32).collect()
+    }
+
+    /// 0x007BB3A0: an index not below the list's length (unsigned, JNC at 0x007BB407) is not handled (0x007BB860), and
+    /// the file is not read.
+    #[test]
+    fn a_seeded_index_past_the_list_is_not_handled() {
+        let seeded = vec![CharData::from_read(seeded_file("A", 1))];
+        let read = |_: &str| -> Option<CharFields> { panic!("not read") };
+        assert_eq!(
+            handle_message_update_paper_doll_from_seeded_character(&seeded, 1, Some(7), read),
+            None
+        );
+        assert_eq!(
+            handle_message_update_paper_doll_from_seeded_character(&seeded, u32::MAX, Some(7), read),
+            None
+        );
+        assert_eq!(
+            handle_message_update_paper_doll_from_seeded_character(&[], 0, Some(7), read),
+            None
+        );
+    }
+
+    /// 0x007BB3A0: with no creation screen or no paperdoll on it (0x007BB43C, 0x007BB449) nothing is done and the
+    /// message is not handled.
+    #[test]
+    fn no_screen_paperdoll_leaves_the_seeded_pick_unhandled() {
+        let seeded = vec![CharData::from_read(seeded_file("A", 1))];
+        let read = |_: &str| -> Option<CharFields> { panic!("not read") };
+        assert_eq!(
+            handle_message_update_paper_doll_from_seeded_character(&seeded, 0, None, read),
+            None
+        );
+    }
+
+    /// 0x007BB3A0: past the gate the message is handled (MOV AL,1 at 0x007BB85C) even when the file is not read again
+    /// and there is no portrait.
+    #[test]
+    fn a_seeded_pick_past_the_gate_is_handled_even_unread() {
+        let seeded = vec![CharData::from_read(seeded_file("A", 1))];
+        let update = handle_message_update_paper_doll_from_seeded_character(&seeded, 0, Some(7), |_| None);
+        assert!(update.is_some());
+        assert_eq!(update.unwrap().portrait, None);
+    }
+
+    /// 0x007BB3A0: the selects are the fresh read's (ReadCharFile at 0x007BB4CE, by the listed record's Filename), not
+    /// the listed record's, in the order gender, race, class, background.
+    #[test]
+    fn seeded_selects_come_from_the_file_read_again() {
+        let seeded = vec![CharData::from_read(seeded_file("A", 1))];
+        let mut asked = None;
+        let mut fresh = seeded_file("A", 2);
+        fresh.gender = 2;
+        fresh.class = 3;
+        fresh.background = 4;
+        let update = handle_message_update_paper_doll_from_seeded_character(&seeded, 0, Some(7), |name| {
+            asked = Some(name.to_owned());
+            Some(fresh)
+        })
+        .unwrap();
+        assert_eq!(asked.as_deref(), Some("A.chr"));
+        let kinds: Vec<SelectKind> = update.selects.iter().map(|s| s.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                SelectKind::Gender,
+                SelectKind::Race,
+                SelectKind::Class,
+                SelectKind::Background
+            ]
+        );
+        let news: Vec<i32> = update.selects.iter().map(|s| s.new).collect();
+        assert_eq!(news, [2, 2, 3, 4]);
+    }
+
+    /// 0x007BB3A0: each select names the screen's paperdoll's creature (+0x58), old 0, and only the background's asks
+    /// for the update (0x007BB602).
+    #[test]
+    fn seeded_selects_name_the_paperdolls_creature() {
+        let seeded = vec![CharData::from_read(seeded_file("A", 1))];
+        let update = handle_message_update_paper_doll_from_seeded_character(&seeded, 0, Some(130), |_| {
+            Some(seeded_file("A", 1))
+        })
+        .unwrap();
+        assert!(update.selects.iter().all(|s| s.creature == 130 && s.old == 0));
+        let updates: Vec<bool> = update.selects.iter().map(|s| s.update).collect();
+        assert_eq!(updates, [false, false, false, true]);
+    }
+
+    /// 0x007BB3A0: a file that cannot be read again leaves the fresh record as made (0x007B7A60 at 0x007BB456): every
+    /// select carries 0 and no portrait is set, whatever the listed record holds.
+    #[test]
+    fn an_unreadable_seeded_file_selects_zeros() {
+        let mut file = seeded_file("A", 1);
+        file.portrait = seven_floats(1.0);
+        let seeded = vec![CharData::from_read(file)];
+        let update = handle_message_update_paper_doll_from_seeded_character(&seeded, 0, Some(7), |_| None).unwrap();
+        assert!(update.selects.iter().all(|s| s.new == 0));
+        assert_eq!(update.portrait, None);
+    }
+
+    /// 0x007BB3A0: the head is loaded from the listed record's Filename (LoadHeadFromCharFile at 0x007BB630), not the
+    /// fresh read's.
+    #[test]
+    fn the_seeded_head_comes_from_the_listed_file() {
+        let seeded = vec![
+            CharData::from_read(seeded_file("A", 1)),
+            CharData::from_read(seeded_file("B", 2)),
+        ];
+        let update =
+            handle_message_update_paper_doll_from_seeded_character(&seeded, 1, Some(7), |_| Some(seeded_file("Z", 3)))
+                .unwrap();
+        assert_eq!(update.head_file, "B.chr");
+    }
+
+    /// 0x007BB3A0: the portrait is set only where the fresh read holds at least seven floats (0x007BB654), and its
+    /// values are the listed record's first seven in the setters' order (0x007BB663 on).
+    #[test]
+    fn the_seeded_portrait_is_gated_on_the_fresh_read_and_valued_from_the_list() {
+        let mut listed = seeded_file("A", 1);
+        listed.portrait = seven_floats(1.0);
+        let seeded = vec![CharData::from_read(listed)];
+        let mut fresh = seeded_file("A", 1);
+        fresh.portrait = seven_floats(20.0);
+        let update =
+            handle_message_update_paper_doll_from_seeded_character(&seeded, 0, Some(7), |_| Some(fresh)).unwrap();
+        assert_eq!(
+            update.portrait,
+            Some(PortraitRecord {
+                pitch: 1.0,
+                yaw: 2.0,
+                distance: 3.0,
+                move_h: 4.0,
+                move_v: 5.0,
+                background: 6.0,
+                expression: 7.0,
+            })
+        );
+        let mut short = seeded_file("A", 1);
+        short.portrait = seven_floats(20.0)[..SEEDED_PORTRAIT_FLOATS - 1].to_vec();
+        let update =
+            handle_message_update_paper_doll_from_seeded_character(&seeded, 0, Some(7), |_| Some(short)).unwrap();
+        assert_eq!(
+            update.portrait, None,
+            "six floats in the fresh read: no setter, no save"
+        );
+    }
+
+    /// 0x007BB3A0 with ReadCharFile (0x007BA7F0): the fresh read drops repeated floats, so a file whose seven repeat
+    /// brings no portrait even though it holds seven.
+    #[test]
+    fn repeated_portrait_floats_in_the_seeded_file_bring_no_portrait() {
+        let mut file = seeded_file("A", 1);
+        file.portrait = vec![1.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let seeded = vec![CharData::from_read(file.clone())];
+        let update =
+            handle_message_update_paper_doll_from_seeded_character(&seeded, 0, Some(7), |_| Some(file)).unwrap();
+        assert_eq!(update.portrait, None);
     }
 }
