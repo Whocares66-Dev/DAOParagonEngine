@@ -269,9 +269,42 @@ impl CutActorSubset {
     }
 }
 
+/// The ambient light a flagged object takes, from the level's ambient lights (one per room layout): `ChooseForLevel`
+/// (0x00464310) asks the whole list, which scores each by the mean of |r|, |g|, |b| (`ObjectNodeAmbientLight::Score`,
+/// 0x0053D040; alpha left out), drops the scores not above 0 and keeps the best up to the group's capacity, 1
+/// (`ApplyQuality`, 0x00462210). The candidates are sorted by `LightBefore` (0x00461EB0, a strict order: the score, among other
+/// keys) with MSVC's `std::sort` that `LightList::ChooseFor` (0x00463E40) calls: a list of 32 or fewer (`cmp eax, 0x20` in the
+/// sort) goes to its insertion sort, which moves an element only past a strictly worse one, so of equal scores the first in the
+/// list's order stays.
+/// A list over 32 takes the introsort's partitions, whose order among equals is not kept here.
+pub fn best_ambient(lights: impl IntoIterator<Item = [f32; 3]>) -> Option<[f32; 3]> {
+    let mut best: Option<(f32, [f32; 3])> = None;
+    for colour in lights {
+        let score = (colour[0].abs() + colour[1].abs() + colour[2].abs()) / 3.0;
+        if score > 0.0 && best.is_none_or(|(b, _)| score > b) {
+            best = Some((score, colour));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_brightest_ambient_light_is_the_levels_whatever_its_room() {
+        let dim = [0.1, 0.1, 0.1];
+        let bright = [0.3, 0.2, 0.1];
+        assert_eq!(best_ambient([dim, bright, dim]), Some(bright));
+    }
+
+    #[test]
+    fn a_black_light_is_never_chosen_and_a_tie_keeps_the_first() {
+        assert_eq!(best_ambient([[0.0; 3]]), None);
+        let (a, b) = ([0.3, 0.0, 0.0], [0.0, 0.3, 0.0]);
+        assert_eq!(best_ambient([a, b]), Some(a));
+    }
 
     /// `MarkLayoutChanged` (0x00461F60) makes every light state's next choice at once, a new state's first included, and
     /// only the one after it eases again.

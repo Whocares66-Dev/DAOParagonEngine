@@ -3159,23 +3159,10 @@ fn lamp_flicker(
     LampFlicker::of(slot, lamp.variation, lamp.period, lamp.period_delta, seed)
 }
 
-/// The ambient light a flagged object takes, from the level's ambient lights (one per room layout): `ChooseForLevel`
-/// (0x00464310) asks the whole list, which scores each by the mean of |r|, |g|, |b| (`ObjectNodeAmbientLight::Score`,
-/// 0x0053D040; alpha left out), drops the scores not above 0 and keeps the best up to the group's capacity, 1
-/// (`ApplyQuality`, 0x00462210). The candidates are sorted by `LightBefore` (0x00461EB0, a strict order: the score, among other
-/// keys) with MSVC's `std::sort` that `LightList::ChooseFor` (0x00463E40) calls: a list of 32 or fewer (`cmp eax, 0x20` in the
-/// sort) goes to its insertion sort, which moves an element only past a strictly worse one, so of equal scores the first in the
-/// list's order stays.
-/// A list over 32 takes the introsort's partitions, whose order among equals is not kept here.
+/// The ambient light a flagged object takes, from the level's ambient lights ([`paragon_core::light_group::best_ambient`],
+/// `ChooseForLevel` 0x00464310).
 pub(crate) fn best_ambient(lights: impl IntoIterator<Item = Vec3>) -> Option<Vec3> {
-    let mut best: Option<(f32, Vec3)> = None;
-    for colour in lights {
-        let score = (colour.x.abs() + colour.y.abs() + colour.z.abs()) / 3.0;
-        if score > 0.0 && best.is_none_or(|(b, _)| score > b) {
-            best = Some((score, colour));
-        }
-    }
-    best.map(|(_, c)| c)
+    paragon_core::light_group::best_ambient(lights.into_iter().map(|c| c.to_array())).map(Vec3::from_array)
 }
 
 /// PARAGON_AMBIENT="r,g,b": the ambient colour in place of the room layouts' own.
@@ -4648,23 +4635,7 @@ pub fn appearance_size(install: &Index, appearance: i32, gender: i32) -> f32 {
     )
 }
 
-/// The gender byte `CAppearance::SizeFromAprBase` (0x00748A40) compares the appearance's +0x50 with: 2, a woman (the `CMP byte ptr [ESI + 0x50], 0x2` at 0x00748A7C).
-const FEMALE_GENDER: i32 = 2;
-
-/// The preset radius `CAppearance::SizeFromAprBase` (0x00748A40) starts with: the float 0x3F19999A (0.6), kept where its
-/// `CRules::GetFloat` finds no cell (the call at 0x00748A77, the preset stored at 0x00748A51).
-const PRESET_RADIUS: f32 = 0.6;
-/// The preset height of the same function: the float 0x3FE66666 (1.8), kept where its second `CRules::GetFloat`
-/// (the call at 0x00748AAA) finds no cell.
-const PRESET_HEIGHT: f32 = 1.8;
-
-/// `CAppearance::SizeFromAprBase`'s size from the two cells read (`None` where the row has none): the presets stand for a
-/// missing cell (0x00748A51, 0x00748AAA), a found one whatever it holds, 0 too; the diagonal of its radius and height as
-/// `SetRadius` (0x007484A0, CALL 0x00748AB9) and `SetHeight` (0x007484E0, CALL 0x00748AC8) keep it.
-fn size_from_apr_base(radius: Option<f32>, height: Option<f32>) -> f32 {
-    let (radius, height) = (radius.unwrap_or(PRESET_RADIUS), height.unwrap_or(PRESET_HEIGHT));
-    ((2.0 * radius).powi(2) + height.powi(2)).sqrt()
-}
+use paragon_core::area_rules::{FEMALE_GENDER, size_from_apr_base};
 
 /// A creature's height as its appearance object keeps it (CAppearance +0x64, set by 0x007484E0 from 0x00748A40): its
 /// merged apr_ row's Height, Height_F for a woman (see [`appearance_size`]), 1.8 where the row has none.
@@ -8192,26 +8163,6 @@ mod hero_redraw_tests {
 }
 
 #[cfg(test)]
-mod ambient_tests {
-    use super::best_ambient;
-    use bevy::prelude::*;
-
-    #[test]
-    fn the_brightest_ambient_light_is_the_levels_whatever_its_room() {
-        let dim = Vec3::new(0.1, 0.1, 0.1);
-        let bright = Vec3::new(0.3, 0.2, 0.1);
-        assert_eq!(best_ambient([dim, bright, dim]), Some(bright));
-    }
-
-    #[test]
-    fn a_black_light_is_never_chosen_and_a_tie_keeps_the_first() {
-        assert_eq!(best_ambient([Vec3::ZERO]), None);
-        let (a, b) = (Vec3::new(0.3, 0.0, 0.0), Vec3::new(0.0, 0.3, 0.0));
-        assert_eq!(best_ambient([a, b]), Some(a));
-    }
-}
-
-#[cfg(test)]
 mod lightmap_choice_tests {
     use super::choose_lightmap;
     use daolib_sys::LightmapPart;
@@ -8438,23 +8389,6 @@ mod apply_morph_vertices_tests {
     #[test]
     fn no_morph_leaves_the_chunks_vertices() {
         assert!(apply_morph_vertices(&HashMap::default(), "FaceM1", &chunk()).is_none());
-    }
-}
-
-#[cfg(test)]
-mod size_from_apr_base_tests {
-    use super::size_from_apr_base;
-
-    /// `CAppearance::SizeFromAprBase` 0x00748A40: a missing cell keeps its preset (0.6 and 1.8, 0x00748A51), a found one is
-    /// taken as it is, a 0 too (0x00748AAA).
-    #[test]
-    fn size_from_apr_base_0x00748a40_keeps_the_presets_only_for_missing_cells() {
-        assert!((size_from_apr_base(None, None) - (1.2f32 * 1.2 + 1.8 * 1.8).sqrt()).abs() < 1e-6);
-        assert!(
-            (size_from_apr_base(Some(0.0), Some(0.0))).abs() < 1e-6,
-            "a found 0 is stored as it is"
-        );
-        assert!((size_from_apr_base(Some(0.5), None) - (1.0f32 + 1.8 * 1.8).sqrt()).abs() < 1e-6);
     }
 }
 

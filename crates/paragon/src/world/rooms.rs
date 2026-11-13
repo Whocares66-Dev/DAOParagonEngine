@@ -40,12 +40,13 @@ use crate::world::level::{Install, LevelName};
 use bevy::asset::{UntypedAssetId, UntypedHandle};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
+use std::ops::{Deref, DerefMut};
 use std::sync::Mutex;
 
 // The room rules (the script object state keys of a placeable's RoomIDs, the states, the darkness fade, the walk of the room
 // graph, the doors) are paragon-core's `room_rules`.
-pub use paragon_core::room_rules::{IN_VIEW, NEVER_SEEN, ROOM_1, ROOM_2, SEEN_BEFORE};
-use paragon_core::room_rules::{SineFade, dark_target, room_shown};
+use paragon_core::room_rules::room_shown;
+pub use paragon_core::room_rules::{IN_VIEW, NEVER_SEEN, ROOM_1, ROOM_2};
 
 /// The entity of a room (its `.rml`), by its number.
 #[derive(Component, Clone, Copy)]
@@ -118,72 +119,22 @@ pub fn room_test(graph: &Graph, blocked: &dyn Fn(i32, i32) -> bool, origin: i32,
     paragon_core::room_rules::room_test(graph, blocked, origin, target)
 }
 
-/// RoomsSeen's first half (0x006886F0): see `paragon_core::room_rules::rooms_in_view`.
-pub fn rooms_in_view(graph: &Graph, blocked: &dyn Fn(i32, i32) -> bool, party: &[i32]) -> Vec<i32> {
-    paragon_core::room_rules::rooms_in_view(graph, blocked, party)
-}
-
-/// What is known of the area's rooms.
+/// What is known of the area's rooms: core's [`paragon_core::room_rules::RoomVisibility`], the area's update's state, as
+/// the app's resource.
 #[derive(Resource, Default)]
-pub struct RoomVisibility {
-    /// Rooms are hidden and dimmed in this area (a room level with a party).
-    pub engaged: bool,
-    level: String,
-    sees: HashMap<i32, Vec<i32>>,
-    connects: HashMap<i32, Vec<i32>>,
-    /// Area +0x460.
-    seen_list: Vec<i32>,
-    /// Each room's state: [`NEVER_SEEN`], [`IN_VIEW`], [`SEEN_BEFORE`].
-    state: HashMap<i32, u8>,
-    /// Each room's darkness now.
-    dark: HashMap<i32, SineFade>,
-    last_party: Vec<i32>,
-    /// Area +0x608.
-    dirty: bool,
-    /// The first run is instant (game mode Loading).
-    first: bool,
-    doors_signature: u64,
-    /// Area +0x3FC cleared: the cut has suspended the area (`SuspendForCutscene` 0x0067C980 writes 0 at 0x0067C9F9;
-    /// `ResumeAfterCutscene` 0x0067CAD0 writes 1 at 0x0067CADE; `CCArea::CCArea` 1 at 0x006891B9). While it is, the area's
-    /// update skips the rooms (the test at 0x0068AF68).
-    suspended: bool,
-    /// The objects not drawn: those in a never-seen room.
-    pub hidden: HashSet<u32>,
+pub struct RoomVisibility(pub paragon_core::room_rules::RoomVisibility);
+
+impl Deref for RoomVisibility {
+    type Target = paragon_core::room_rules::RoomVisibility;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
-impl RoomVisibility {
-    /// A room's state, none where the area has no rooms hidden.
-    pub fn state_of(&self, room: i32) -> Option<u8> {
-        self.engaged.then(|| self.state.get(&room).copied()).flatten()
-    }
-
-    /// A room's darkness now.
-    pub fn dark_of(&self, room: i32) -> f32 {
-        if self.engaged {
-            self.dark.get(&room).map_or(0.0, |f| f.level)
-        } else {
-            0.0
-        }
-    }
-
-    /// The darkness of the room an object stands in, as the client update asks it of the object's room (`CCObject` +0x41C,
-    /// `CRoom::GetDarknessLevel` 0x005D33E0 through the room's vtable +0x6C, [`paragon_core::refresh_shown_in_room`]); none for
-    /// an object with no room. The exe's room of a place is `CCArea::RoomAt` (0x0067B3A0), the layout's `IAreaLayout::RoomAt`
-    /// (0x005D1E00): a physics-scene ray (mask 0x20) from above the place, the first hit that carries a room the area holds,
-    /// else the layout chunk (`GetLayoutChunk` 0x005CA100, [`LAYOUT_CHUNK`], `Ground::room_at`), whose darkness is the
-    /// `CExteriorChunk`'s own slot +0x6C: `Stub::ReturnZeroFloat` (0x0083A430, vtable 0x00AFFEF4), 0 always. Rooms are hidden
-    /// here only while `engaged`: an area that is not (outdoors, or no party in a room) has its objects in view, and each
-    /// has a room at darkness 0 there.
-    pub fn darkness_of_room(&self, room: Option<i32>) -> Option<f32> {
-        if self.engaged {
-            room.map(|r| if r == LAYOUT_CHUNK { 0.0 } else { self.dark_of(r) })
-        } else {
-            Some(0.0)
-        }
-    }
-
-    fn target(&self, room: i32) -> f32 {
-        dark_target(self.state.get(&room).copied())
+impl DerefMut for RoomVisibility {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
     }
 }
 
@@ -218,43 +169,6 @@ fn doors_of(
         .collect()
 }
 
-/// Part of `CCArea::SuspendForCutscene`: SuspendForCutscene's rooms (0x0067C980): each in view with no darkness, nothing hidden, +0x608 set.
-fn suspend_rooms_for_cutscene(vis: &mut RoomVisibility) {
-    let rooms: Vec<i32> = vis.sees.keys().copied().collect();
-    for room in rooms {
-        vis.state.insert(room, IN_VIEW);
-        vis.dark.insert(room, SineFade::settled(0.0));
-    }
-    vis.dirty = true;
-    vis.first = false;
-    vis.engaged = true;
-    vis.hidden.clear();
-}
-
-/// The area's +0x3FC as the cut moves it: cleared once as a cut starts (`SuspendForCutscene` 0x0067C980, at 0x0067C9F9), its
-/// rooms then all in view ([`suspend_rooms_for_cutscene`]), and set again as it is let go (`ResumeAfterCutscene` 0x0067CAD0, at
-/// 0x0067CADE). Whether the area is suspended now, so its update skips the rooms (0x0068AF68).
-fn suspended_for_cut(vis: &mut RoomVisibility, cut: bool) -> bool {
-    if cut != vis.suspended {
-        vis.suspended = cut;
-        if cut {
-            suspend_rooms_for_cutscene(vis);
-        }
-    }
-    vis.suspended
-}
-
-/// `CCParty::GatherMemberRooms` (0x00635FD0): each member's room (+0x150) in the party's order, once, a member in no room (-1,
-/// `None` here) adding none. Every member counts, a dead or inactive one too: the function tests nothing else.
-fn gather_member_rooms(members: &[u32], room_of: impl Fn(u32) -> Option<i32>) -> Vec<i32> {
-    members.iter().filter_map(|&m| room_of(m)).fold(Vec::new(), |mut v, r| {
-        if !v.contains(&r) {
-            v.push(r);
-        }
-        v
-    })
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_rooms(
     time: Res<Time>,
@@ -284,110 +198,47 @@ pub(crate) fn update_rooms(
             .ok()
             .and_then(|mut p| p.take_if(|(layout, _)| *layout == name).map(|(_, rooms)| rooms))
             .unwrap_or_default();
-        *vis = RoomVisibility {
-            engaged: false,
-            level: name,
-            sees: sees.clone(),
-            connects: connects.clone(),
-            seen_list: pending,
-            dirty: true,
-            first: true,
-            ..default()
-        };
+        let lists = |m: &HashMap<i32, Vec<i32>>| m.iter().map(|(k, v)| (*k, v.clone())).collect();
+        *vis = RoomVisibility(paragon_core::room_rules::RoomVisibility::for_level(
+            name,
+            lists(sees),
+            lists(connects),
+            pending,
+        ));
         kinds.clear();
     }
     // A terrain area, or a level with no room list, shows everything.
     if ground.chunked() || vis.sees.is_empty() {
-        vis.engaged = false;
-        vis.hidden.clear();
+        vis.disengage();
         return;
     }
     // A cut suspends the area (the module's head says how), once as it starts (`SuspendForCutscene`, +0x3FC cleared), and the
     // area's update then skips the rooms until the cut lets it go (`ResumeAfterCutscene`, +0x3FC set; +0x608 was set by the
     // suspend, so the next update works them out again).
     let cut = cutscenes.is_some_and(|c| c.playing.is_some());
-    let suspended = suspended_for_cut(&mut vis, cut); // CALL 0x0067C980 at 0x007E3F76, 0x0067CAD0 at 0x007E1784
+    let suspended = vis.suspended_for_cut(cut); // CALL 0x0067C980 at 0x007E3F76, 0x0067CAD0 at 0x007E1784
     if suspended {
         return; // the test of +0x3FC at 0x0068AF68
     }
     let members = paragon_core::members_in_order(&script.0); // CALL 0x005D57C0 at 0x0068AF78
     if members.is_empty() {
         // A level shown alone, with no party (a Paragon view the game has no state for): everything is shown.
-        vis.engaged = false;
-        vis.hidden.clear();
+        vis.disengage();
         return;
     }
-    let party = gather_member_rooms(&members, |m| ground.room_of(&script.0, m)); // CALL 0x00635FD0 at 0x0068AF97
+    let party = paragon_core::room_rules::gather_member_rooms(&members, |m| ground.room_of(&script.0, m)); // CALL 0x00635FD0 at 0x0068AF97
     // The flag +0x608: a door registered or its state set.
     let doors = doors_of(&script, &install, &objects, &mut kinds);
-    let signature = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        let mut keyed: Vec<_> = doors.iter().map(|d| (d.pair, d.blocks)).collect();
-        keyed.sort_unstable();
-        keyed.hash(&mut h);
-        h.finish()
-    };
-    if signature != vis.doors_signature {
-        vis.doors_signature = signature;
-        vis.dirty = true;
-    }
-    if party != vis.last_party || vis.dirty {
-        vis.dirty = false;
-        vis.last_party.clone_from(&party);
-        let blocked = |a: i32, b: i32| pair_blocked(&doors, a, b);
-        let view = {
-            let graph = Graph {
-                sees: &vis.sees,
-                connects: &vis.connects,
-            };
-            rooms_in_view(&graph, &blocked, &party)
-        };
+    vis.note_doors(&doors);
+    if let Some(view) = vis.rooms_seen(&party, &doors) {
         debug!("rooms: party in {party:?}, in view {view:?}");
-        for r in &view {
-            if !vis.seen_list.contains(r) {
-                vis.seen_list.push(*r);
-            }
-        }
-        let rooms: Vec<i32> = vis.sees.keys().copied().collect();
-        for room in rooms {
-            let state = if view.contains(&room) {
-                IN_VIEW
-            } else if vis.seen_list.contains(&room) {
-                SEEN_BEFORE
-            } else {
-                NEVER_SEEN
-            };
-            vis.state.insert(room, state);
-        }
         if let Ok(mut c) = CURRENT.lock() {
             *c = Some(vis.seen_list.clone());
         }
     }
-    // The fade: at once on the first run (loading, length 0), else a SineFade over 0.7 s toward the room's target.
-    let dt = time.delta_secs();
-    let first = vis.first;
-    let rooms: Vec<i32> = vis.state.keys().copied().collect();
-    for room in rooms {
-        let target = vis.target(room);
-        let fade = vis
-            .dark
-            .entry(room)
-            .or_insert_with(|| SineFade::settled(if first { target } else { 1.0 }));
-        if first {
-            *fade = SineFade::settled(target);
-        } else {
-            fade.retarget(target);
-            fade.advance(dt);
-        }
-    }
-    vis.first = false;
-    vis.engaged = true;
-    // The objects of a never-seen room are not drawn. A placeable with two RoomIDs (a door between rooms) stands in both:
-    // it is hidden only while neither has been seen, not by the one room its place casts into (inferred, #169: Castle
-    // Cousland's main hall door, cast into the unseen hall, was neither drawn nor clickable from the corridor).
-    let mut hidden = HashSet::new();
-    let never = |room: i32| vis.state.get(&room) == Some(&NEVER_SEEN);
+    vis.advance_fades(time.delta_secs());
+    // The objects of a never-seen room are not drawn (`RoomVisibility::unseen`).
+    let mut hidden = std::collections::HashSet::new();
     // Once, not per object: each is a walk over every object of the world (#333).
     let members = paragon_core::party_members(&script.0);
     for object in &objects {
@@ -396,11 +247,7 @@ pub(crate) fn update_rooms(
             .get(object.0)
             .and_then(|o| Some((*o.state.get(ROOM_1)?, *o.state.get(ROOM_2)?)))
             .filter(|&(a, b)| a >= 0 && b >= 0 && a != b);
-        let unseen = match rooms {
-            Some((a, b)) => never(a) && never(b),
-            None => ground.room_of(&script.0, object.0).is_some_and(never),
-        };
-        if unseen && !members.contains(&object.0) {
+        if vis.unseen(rooms, || ground.room_of(&script.0, object.0)) && !members.contains(&object.0) {
             hidden.insert(object.0);
         }
     }
@@ -561,74 +408,4 @@ fn standard_copy(
         .or_default()
         .push(Clone_::Standard(handle.clone(), base, emissive));
     handle
-}
-
-#[cfg(test)]
-mod tests {
-    /// `CExteriorChunk`'s darkness slot (vtable 0x00AFFEF4 + 0x6C, `Stub::ReturnZeroFloat` 0x0083A430): the layout chunk
-    /// `IAreaLayout::RoomAt` (0x005D1E00) falls back to is never dark, where a room's is its fade's.
-    #[test]
-    fn layout_chunk_darkness_is_zero_and_a_rooms_is_its_own() {
-        let mut vis = super::RoomVisibility {
-            engaged: true,
-            ..Default::default()
-        };
-        vis.dark.insert(5, paragon_core::room_rules::SineFade::settled(0.75));
-        assert_eq!(vis.darkness_of_room(Some(super::LAYOUT_CHUNK)), Some(0.0));
-        assert_eq!(vis.darkness_of_room(Some(5)), Some(0.75));
-        assert_eq!(vis.darkness_of_room(None), None);
-    }
-
-    /// `CCArea::Update` (0x0068AF30): the cut clears +0x3FC once (`SuspendForCutscene` 0x0067C980) and the update then skips the
-    /// rooms (0x0068AF68) rather than suspending them again each frame; the cut's end sets it again (`ResumeAfterCutscene`).
-    #[test]
-    fn update_0x0068af30_suspends_once_for_a_cut_and_skips_the_rooms_until_it_ends() {
-        /// Fixture: a room of the area.
-        const ROOM: i32 = 1;
-        let mut vis = super::RoomVisibility::default();
-        vis.sees.insert(ROOM, vec![]);
-        assert!(super::suspended_for_cut(&mut vis, true));
-        assert_eq!(vis.state.get(&ROOM), Some(&super::IN_VIEW));
-        // A state set while suspended is not put back each frame: the suspend ran once.
-        vis.state.insert(ROOM, super::NEVER_SEEN);
-        assert!(super::suspended_for_cut(&mut vis, true));
-        assert_eq!(vis.state.get(&ROOM), Some(&super::NEVER_SEEN));
-        assert!(!super::suspended_for_cut(&mut vis, false));
-        assert!(vis.dirty, "the resume works the rooms out again");
-    }
-
-    /// `CCParty::GatherMemberRooms` (0x00635FD0): every member's room, once each in the party's order, a dead or inactive member's
-    /// too; a member in no room adds none.
-    #[test]
-    fn gather_member_rooms_0x00635fd0_takes_every_members_room_once() {
-        /// Fixture: three members, the second (dead, say) in the first's room and the third in none.
-        const MEMBERS: [u32; 3] = [10, 11, 12];
-        /// Fixture: the room the first two stand in.
-        const ROOM: i32 = 4;
-        let roomless = *MEMBERS.last().unwrap();
-        let room_of = |m: u32| (m != roomless).then_some(ROOM);
-        assert_eq!(super::gather_member_rooms(&MEMBERS, room_of), vec![ROOM]);
-        assert!(super::gather_member_rooms(std::slice::from_ref(&roomless), room_of).is_empty());
-    }
-
-    #[test]
-    fn a_cut_shows_every_room_at_once_and_leaves_the_seen_list_for_the_resume() {
-        let mut vis = super::RoomVisibility::default();
-        vis.sees.insert(1, vec![]);
-        vis.sees.insert(2, vec![]);
-        vis.seen_list = vec![1];
-        vis.state.insert(1, super::SEEN_BEFORE);
-        vis.state.insert(2, super::NEVER_SEEN);
-        vis.dark.insert(1, super::SineFade::settled(0.7));
-        vis.dark.insert(2, super::SineFade::settled(1.0));
-        vis.hidden.insert(9);
-        super::suspend_rooms_for_cutscene(&mut vis);
-        for room in [1, 2] {
-            assert_eq!(vis.state_of(room), Some(super::IN_VIEW));
-            assert_eq!(vis.dark_of(room), 0.0);
-        }
-        assert!(vis.hidden.is_empty());
-        assert_eq!(vis.seen_list, vec![1]);
-        assert!(vis.dirty);
-    }
 }
