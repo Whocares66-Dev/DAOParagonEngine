@@ -6739,3 +6739,114 @@ mod grid_clearance_tests {
         assert_eq!(get_clearance(NEGATIVE, SIDE, STORED), DEFAULT_CLEARANCE);
     }
 }
+
+#[cfg(test)]
+mod load_material_tests {
+    //! `MaterialManager::LoadMaterial` (0x004F8150) and its caller `GetMaterial` (0x004F8370), as [`Materials`] draws a
+    //! definition name with. They read the install's materials.erf and pass where there is none.
+    use super::{Materials, Pass};
+    use std::path::PathBuf;
+
+    /// Fixture: the default material the engine draws in place of a name it cannot load (0x00C30974).
+    const DEFAULT_MATERIAL: &str = "Default_Missing.mat";
+    /// Fixture: a definition the install has.
+    const STATIC: &str = "Static.mat";
+    /// Fixture: a definition the install has whose ".xml" name is 29 characters.
+    const LONG_ONE: &str = "DistortionMaskDiffuse.mat";
+
+    fn materials() -> Option<Materials> {
+        let game = std::env::var("PARAGON_GAME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
+        game.join("bin_ship")
+            .exists()
+            .then(|| Materials::open(&game).expect("materials.erf"))
+    }
+
+    fn drawn(pass: &Pass) -> (String, String, String, String) {
+        (
+            pass.vertex_shader.clone(),
+            pass.pixel_shader.clone(),
+            pass.state.clone(),
+            pass.render_class.clone(),
+        )
+    }
+
+    fn drawn_as(materials: &Materials, name: &str) -> (String, String, String, String) {
+        drawn(&materials.pass(name, "").unwrap_or_else(|e| panic!("{name}: {e:?}")))
+    }
+
+    /// The resource of a name is the name with ".xml" appended (0x004F81A8): "Static.mat" is read from
+    /// "static.mat.xml", and a name given with ".xml" is looked up as "static.mat.xml.xml", which the install lacks.
+    #[test]
+    fn load_material_0x004f8150_reads_the_name_with_xml_appended() {
+        let Some(materials) = materials() else { return };
+        assert!(materials.has_definition(STATIC));
+        assert!(!materials.has_definition("Static.mat.xml"));
+        assert_ne!(drawn_as(&materials, STATIC), drawn_as(&materials, DEFAULT_MATERIAL));
+    }
+
+    /// A name whose ".xml" resource name is over 32 characters is drawn as the default material (0x004F81AD, JBE
+    /// 0x004F81BB, 0x004F81BD); one of 32 or fewer is its own.
+    #[test]
+    fn load_material_0x004f8150_a_name_over_32_with_xml_is_the_default() {
+        let Some(materials) = materials() else { return };
+        let default = drawn_as(&materials, DEFAULT_MATERIAL);
+        // 29 characters with ".xml": kept.
+        assert!(LONG_ONE.len() + ".xml".len() <= 32);
+        assert_ne!(drawn_as(&materials, LONG_ONE), default);
+        // 33 characters with ".xml": the default.
+        let long = format!("{}.mat", "a".repeat(25));
+        assert_eq!(long.len() + ".xml".len(), 33);
+        assert_eq!(drawn_as(&materials, &long), default);
+    }
+
+    /// A name with a character outside 0-9 a-z A-Z _ - ( ) . (IsValidResourceName 0x004F7AA0, called at 0x004F81DD)
+    /// is drawn as the default material (0x004F81E9), every time it is asked for (it is registered under the asked
+    /// name, 0x004F8309, 0x004F831E).
+    #[test]
+    fn load_material_0x004f8150_a_name_with_an_invalid_character_is_the_default() {
+        let Some(materials) = materials() else { return };
+        let default = drawn_as(&materials, DEFAULT_MATERIAL);
+        for name in ["Static mat", "Static/.mat", "Static!.mat"] {
+            assert_eq!(drawn_as(&materials, name), default, "{name}");
+            assert_eq!(drawn_as(&materials, name), default, "{name} again");
+        }
+    }
+
+    /// A name whose resource exists is built from its XML and drawn as itself (0x004F8262-0x004F82B2).
+    #[test]
+    fn load_material_0x004f8150_a_name_the_install_has_is_its_own_material() {
+        let Some(materials) = materials() else { return };
+        let default = drawn_as(&materials, DEFAULT_MATERIAL);
+        for name in [STATIC, "Water.mat", "Clouds.mat", LONG_ONE] {
+            assert!(materials.has_definition(name), "{name}");
+            assert_ne!(drawn_as(&materials, name), default, "{name}");
+        }
+    }
+
+    /// A name the install lacks loads nothing (the handle stays null, 0x004F821D, JZ 0x004F8248), and GetMaterial
+    /// draws it as the default material (0x004F845A); the default is asked for as itself (0x004F8444).
+    #[test]
+    fn load_material_0x004f8150_a_name_the_install_lacks_is_the_default() {
+        let Some(materials) = materials() else { return };
+        assert!(!materials.has_definition("NoSuchMaterial.mat"));
+        assert!(materials.has_definition(DEFAULT_MATERIAL));
+        assert_eq!(
+            drawn_as(&materials, "NoSuchMaterial.mat"),
+            drawn_as(&materials, DEFAULT_MATERIAL)
+        );
+    }
+
+    /// A loaded material is kept (AddMaterial 0x004F80F0 at 0x004F831E) and found again by its name without regard to
+    /// case (GetMaterial's EqualsNoCase, 0x004F8406): asking again, in any case, draws the same material.
+    #[test]
+    fn load_material_0x004f8150_a_loaded_material_is_found_again_in_any_case() {
+        let Some(materials) = materials() else { return };
+        let first = drawn_as(&materials, STATIC);
+        assert_eq!(drawn_as(&materials, STATIC), first);
+        assert_eq!(drawn_as(&materials, "STATIC.MAT"), first);
+        assert_eq!(drawn_as(&materials, "static.mat"), first);
+        assert!(materials.has_definition("STATIC.MAT"));
+    }
+}
