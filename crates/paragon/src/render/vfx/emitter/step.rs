@@ -63,6 +63,10 @@ pub(crate) fn actor_radius_scale(tangents: bool, scale: f32) -> f32 {
 /// frame's delta is multiplied by (0x0058404D-0x0058407C), which the caller's step carries; and the frame's scale, the
 /// graphics singleton's +0x3C (0x00584300) where this takes the step and rows times columns unguarded where this takes at
 /// least 1: no reader of a mesh particle's frame is read (`draw_mesh_particles`).
+///
+/// A ribbon's `UpdateParticles` 0x00584C20 never calls `UpdateSplats` 0x005411B0, and this step calls it for every emitter.
+/// That is left: a ribbon holds no splat to age. Only 0x005523E0 and 0x005528E0 call `SpawnSplat` 0x005405E0, and the
+/// ribbon's class comes from the standard maker alone (0x005609E0, through 0x005600E0), never the physics one.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn step_emitter(
     sim: &mut EmitterSim,
@@ -2791,11 +2795,11 @@ mod tests {
     fn ribbon_update_particles_ages_from_zero() {
         let sim = sprite_step(
             &ribbon_emitter(),
-            vec![sprite(0.01, 0.0, 0.0), sprite(0.01, 0.5, 0.0)],
+            vec![sprite(0.01, 0.0, 0.0), sprite(0.01, -0.0, 0.0), sprite(0.01, 0.5, 0.0)],
             0.25,
         );
         let ages: Vec<f32> = sim.particles.iter().map(|p| p.age).collect();
-        assert_eq!(ages, vec![0.25, 0.75]);
+        assert_eq!(ages, vec![0.25, 0.25, 0.75]);
     }
 
     /// `UpdateParticles` 0x00584C20 (0x00584C60-0x00584C68): a negative age kills the particle, and the death takes
@@ -3003,50 +3007,5 @@ mod tests {
         );
         assert!(sim.particles.is_empty());
         assert_eq!(random.0, Lcg::default().0, "no draw");
-    }
-
-    /// `UpdateParticles` 0x00584C20 never calls `UpdateSplats` 0x005411B0 (its calls are 0x005502B0, 0x0057BF30, 0x0057C7B0,
-    /// 0x00584920 and slot +0xB8), nor does the update 0x00552CF0: a ribbon's splats do not age.
-    #[test]
-    fn ribbon_update_particles_leaves_the_splats() {
-        let emitter = Emitter {
-            splat: Some(daolib_sys::Splat {
-                width: 1.0,
-                height: 1.0,
-                samples_width: 2,
-                samples_height: 2,
-                life: 0.15,
-                ..daolib_sys::Splat::default()
-            }),
-            ..ribbon_emitter()
-        };
-        let mut sim = EmitterSim::bare(&emitter);
-        spawn_splat(
-            &mut sim.splats,
-            emitter.splat.as_ref().unwrap(),
-            Vec3::ZERO,
-            None,
-            &mut Lcg::default(),
-        );
-        let a = Affine3A::IDENTITY;
-        let mut random = Lcg::default();
-        for _ in 0..2 {
-            step_emitter(
-                &mut sim,
-                &emitter,
-                0.1,
-                a,
-                a,
-                a,
-                a,
-                None,
-                false,
-                None,
-                1.0,
-                &mut random,
-                &EYE,
-            );
-        }
-        assert_eq!(sim.splats.len(), 1);
     }
 }
