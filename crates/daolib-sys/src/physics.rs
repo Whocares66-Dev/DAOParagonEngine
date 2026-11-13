@@ -695,6 +695,83 @@ mod tests {
         assert!(near(capsule.position, [1.0, 1.0, 3.0]), "{:?}", capsule.position);
     }
 
+    /// `SetShapeRadius` 0x005AF750, 0x005AF7C6-0x005AF7C9: a sphere's prototype takes the radius and nothing else of
+    /// it is touched, so the sphere stays at the file's position under the file's turn whatever its radius.
+    #[test]
+    fn set_shape_radius_gives_a_sphere_its_radius_and_leaves_its_pose() {
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let sphere = |radius: f32| {
+            let own = vec![
+                (TYPE, V::U32(1)),
+                (POSITION, V::Floats(T_VECTOR4, vec![1.0, 2.0, 3.0, 1.0])),
+                (ROTATION, V::Floats(T_QUATERNION, vec![half, 0.0, 0.0, half])),
+            ];
+            let shapes = physics_shapes(&phy(&[(own, Some(vec![(RADIUS, V::F32(radius))]))]));
+            assert_eq!(shapes.len(), 1);
+            shapes.into_iter().next().expect("the sphere")
+        };
+        for radius in [0.5, 2.0] {
+            let shape = sphere(radius);
+            assert_eq!((shape.kind, shape.radius), (ShapeKind::Sphere, radius));
+            assert!(near(shape.position, [1.0, 2.0, 3.0]), "{:?}", shape.position);
+            assert!(
+                same_turn(shape.rotation, [half, 0.0, 0.0, half]),
+                "{:?}",
+                shape.rotation
+            );
+        }
+    }
+
+    /// `SetShapeRadius` 0x005AF750, 0x005AF76D-0x005AF772: a capsule's prototype takes the radius, the height
+    /// (`SetShapeHeight` 0x005AF7E0) being another field that the radius does not change.
+    #[test]
+    fn set_shape_radius_gives_a_capsule_its_radius() {
+        let capsule = capsule_with(vec![], vec![(RADIUS, V::F32(0.75)), (HEIGHT, V::F32(2.0))]);
+        assert_eq!((capsule.radius, capsule.height), (0.75, 2.0));
+        let wider = capsule_with(vec![], vec![(RADIUS, V::F32(1.25)), (HEIGHT, V::F32(2.0))]);
+        assert_eq!((wider.radius, wider.height), (1.25, 2.0));
+    }
+
+    /// `SetShapeRadius` 0x005AF750, 0x005AF77B-0x005AF7BD: a capsule's inner position is (0, 0, height * 0.5 + radius)
+    /// (the 0.5 at 0x00AE70F8), so the radius lifts the centre by the whole of itself up the file's z, on top of half
+    /// the height, and moves it along neither x nor y.
+    #[test]
+    fn set_shape_radius_lifts_a_capsules_centre_by_the_radius() {
+        let at = |radius: f32, height: f32| {
+            capsule_with(
+                vec![(POSITION, V::Floats(T_VECTOR4, vec![1.0, 2.0, 3.0, 1.0]))],
+                vec![(RADIUS, V::F32(radius)), (HEIGHT, V::F32(height))],
+            )
+            .position
+        };
+        // Radius 0.5 and height 2: 0.5 + 1 up.
+        assert!(near(at(0.5, 2.0), [1.0, 2.0, 4.5]), "{:?}", at(0.5, 2.0));
+        // The radius alone grown by 1: the centre 1 higher, not half of it.
+        assert!(near(at(1.5, 2.0), [1.0, 2.0, 5.5]), "{:?}", at(1.5, 2.0));
+        // With no height the centre is the radius up.
+        assert!(near(at(0.25, 0.0), [1.0, 2.0, 3.25]), "{:?}", at(0.25, 0.0));
+    }
+
+    /// `SetShapeRadius` 0x005AF750 with `ShapePrototype::GetLocalPose` 0x0081B420: the radius is written to the inner
+    /// position, which lies inside the file's pose, so it lifts the capsule along the file frame's z and not the
+    /// node's: under a file turn of +pi/2 about x, which takes z to -y, a radius grown by 1 moves the centre 1 down y.
+    #[test]
+    fn set_shape_radius_lifts_a_capsule_along_the_files_own_z() {
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let at = |radius: f32| {
+            capsule_with(
+                vec![
+                    (POSITION, V::Floats(T_VECTOR4, vec![1.0, 2.0, 3.0, 1.0])),
+                    (ROTATION, V::Floats(T_QUATERNION, vec![half, 0.0, 0.0, half])),
+                ],
+                vec![(RADIUS, V::F32(radius)), (HEIGHT, V::F32(1.0))],
+            )
+            .position
+        };
+        assert!(near(at(0.5), [1.0, 1.0, 3.0]), "{:?}", at(0.5));
+        assert!(near(at(1.5), [1.0, 0.0, 3.0]), "{:?}", at(1.5));
+    }
+
     /// `ReadPHYShape` 0x00589DB0, 0x0058A489-0x0058A4D3: a mesh's (type 5) cooked stream is its type struct's byte
     /// list 0x17BD, handed whole to the shape (slot 0x70) before it is added: the placeable's collision has the
     /// stream's two triangles, and the shape is kept with its mask.
