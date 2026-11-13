@@ -122,6 +122,7 @@ pub use combat::attack::{
 };
 pub use combat::deathblow::deathblow_bind;
 pub use combat::decay::{CorpseDecay, Decays, corpse_fade, decay_corpse_hidden, decay_corpses_shown, get_corpse_limit};
+pub use combat::gui_ability_record_exists;
 pub use combat::melee_ring::{
     RingAnchor, RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place,
     place_covered_by_circle, point_in_triangle, refresh_melee_ring as refresh_melee_rings, ring_facing,
@@ -269,10 +270,11 @@ pub use party::names::{
     BACKGROUND_DEFAULTS, DOG_NAME_COLUMN, PartyNames, background_defaults_index, set_hero as set_party_hero,
 };
 pub use party::selection::{
-    PARTY_MONEY_CHANGED, PickerEntry, STAGE_NO_ROW_KEY, StoredItem, announce_money, append_to_selection, attack_target,
-    common_attack_target, controlled_area, current_area, forget_stored_item, is_object_in_member_room, member_rooms,
-    order_stage_entries, party_picker_entries, raise_entry_events, rebuild_drag_selection, select_all_controllable,
-    selection_filtered, set_selection_list, take_money_changed,
+    PARTY_MONEY_CHANGED, PickerEntry, STAGE_NO_ROW_KEY, StoredItem, adjacent_member, announce_money,
+    append_to_selection, attack_target, common_attack_target, controlled_area, crust_step, current_area, event_passed,
+    forget_stored_item, is_object_in_member_room, member_rooms, order_stage_entries, party_picker_entries,
+    raise_entry_events, rebuild_drag_selection, select_all_controllable, selection_filtered, set_selection_list,
+    take_money_changed,
 };
 pub use party::{
     BAND_PERIOD, CYCLE_NEXT, CYCLE_PREVIOUS, GIFT_ITEM, ON_SELECT, PartyBar, SELECTION_CLICK, add_non_party_follower,
@@ -288,7 +290,7 @@ pub use party::{
     take_items_alert, take_level_up_notices, take_post_campaign_save,
 };
 pub use store::{Refused, StoreData, StoreStock, StoreTemplate};
-pub use tables::{TABLE_APPEARANCE, TABLE_GLOBAL, global_float};
+pub use tables::{TABLE_APPEARANCE, TABLE_GLOBAL, global_float, number_text};
 pub use vm::commands as script_commands;
 pub use vm::decode::{Fields, op_of};
 pub use vm::events::{

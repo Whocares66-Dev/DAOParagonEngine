@@ -867,6 +867,70 @@ impl ItemView {
     }
 }
 
+/// What `CCCreature::RefreshCommandDisplayStrings` (0x006AE550) gives a command: its name and icon by
+/// `Command::GetDisplayName` (0x00744A80) and `GetIconName` (0x00743B20). `number` and `text` read a worksheet's cell (table,
+/// row, column), `string` is the talk table and `item_icon` an item's icon (`CCItem::GetIconName` 0x00743990).
+pub fn command_strings(
+    c: &crate::CommandData,
+    number: &dyn Fn(i32, i32, &str) -> Option<f64>,
+    text: &dyn Fn(i32, i32, &str) -> Option<String>,
+    string: &dyn Fn(u32) -> Option<String>,
+    item_icon: &mut dyn FnMut(u32) -> Option<String>,
+) -> (String, String) {
+    let text = |table, row, column: &str| text(table, row, column).unwrap_or_default();
+    // A name: the row's string, else "?(" and its Label, ")" (0x00744B7C).
+    let named = |table, row, column: &str| match number(table, row, column).map(|n| n as u32) {
+        Some(n) if n != 0 => string(n).unwrap_or_default(),
+        _ => format!("?({})", text(table, row, "Label")),
+    };
+    if number(COMMANDS_TABLE, c.kind, "DisplayInGUI") != Some(1.0) {
+        return Default::default();
+    }
+    if c.kind == crate::USE_ABILITY {
+        let ability = c.ints.first().copied().unwrap_or(0);
+        let icon = match c.objects.get(1).and_then(|&item| item_icon(item)) {
+            Some(icon) => icon,
+            None => text(1, ability, "Icon"),
+        };
+        return (named(1, ability, "NameStrRef"), icon);
+    }
+    (
+        named(COMMANDS_TABLE, c.kind, "StrRef"),
+        text(COMMANDS_TABLE, c.kind, "Icon"),
+    )
+}
+
+/// The races' table (m2da_base 5), which `CCCreatureStats::SetRacialType` (0x00719EB0) looks the race's name up in
+/// (`GdaStore::FindTable(5)`).
+pub const RACES_TABLE: i32 = 5;
+
+/// What `CCCreatureStats::SetRacialType` (0x00719EB0, CALL from `CCCreature::SetRacialType` at 0x006A7D74) gives the stats'
+/// `RaceName`: the race's row's `Name` (column hash 0xB22D0123) as the string id of the LocString, shown as its text; where
+/// the row or cell is missing, the LocString is given the text "Failed race name lookup!".
+pub fn race_name(name: Option<f64>, string: impl Fn(u32) -> Option<String>) -> String {
+    match name {
+        Some(strref) => string(strref as u32).unwrap_or_default(),
+        None => FAILED_RACE_NAME.to_owned(),
+    }
+}
+
+/// The text `SetRacialType` (0x00719EB0) gives `RaceName` when the races table has no name for the race (the wstring it
+/// builds before `LocString::AssignText`).
+pub const FAILED_RACE_NAME: &str = "Failed race name lookup!";
+
+/// commands.gda, the table (0x5E) `Command::GetDisplayName` 0x00744A80 reads a command's DisplayInGUI, StrRef and Icon from
+/// (`CRules::GetBool(0x5e, type, 0x749a882a)` at 0x00744AD0).
+pub const COMMANDS_TABLE: i32 = 0x5E;
+
+/// The fraction of the HUD's bars (the app's ui/hud.rs): `current / total`, 0 where the total is not above 0, within 0 and 1.
+pub fn fill_of(current: f32, total: f32) -> f32 {
+    if total > 0.0 {
+        (current / total).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// A drag's fields read empty or zero until a movie fills them, as the constructor leaves them (0x0060DD80).
@@ -2171,5 +2235,124 @@ mod tests {
         d.stop(false);
         d.settle(None);
         assert_eq!(d.end, None);
+    }
+
+    use super::fill_of;
+
+    /// A bar is the current over the total; a total of nothing is an empty bar; a current over the total is a full one.
+    #[test]
+    fn a_bar_is_the_current_over_the_total() {
+        assert_eq!(fill_of(50.0, 200.0), 0.25);
+        assert_eq!(fill_of(10.0, 0.0), 0.0);
+        assert_eq!(fill_of(300.0, 200.0), 1.0);
+    }
+
+    use super::{COMMANDS_TABLE, FAILED_RACE_NAME, command_strings, race_name};
+    use std::collections::HashMap;
+
+    /// `CCCreatureStats::SetRacialType` (0x00719EB0): the race's `Name` string id gives `RaceName` its text (empty where the
+    /// talk table has none); a race with no row or cell gives the text "Failed race name lookup!".
+    #[test]
+    fn set_racial_type_0x00719eb0_names_the_race_or_says_the_lookup_failed() {
+        /// Fixture: a string id the races table names.
+        const STRREF: f64 = 238_343.0;
+        /// Fixture: its text.
+        const DWARF: &str = "Dwarf";
+        let talk = |id: u32| (f64::from(id) == STRREF).then(|| DWARF.to_owned());
+        assert_eq!(race_name(Some(STRREF), talk), DWARF);
+        assert_eq!(race_name(Some(0.0), talk), "");
+        assert_eq!(race_name(None, talk), FAILED_RACE_NAME);
+    }
+
+    type Cell = (Option<f64>, Option<&'static str>);
+
+    /// A worksheet fixture: (table, row, column) to the cell's number or text.
+    #[derive(Default)]
+    struct Sheet(HashMap<(i32, i32, &'static str), Cell>);
+
+    impl Sheet {
+        fn number(mut self, table: i32, row: i32, column: &'static str, n: f64) -> Self {
+            self.0.insert((table, row, column), (Some(n), None));
+            self
+        }
+        fn text(mut self, table: i32, row: i32, column: &'static str, t: &'static str) -> Self {
+            self.0.insert((table, row, column), (None, Some(t)));
+            self
+        }
+        fn find(&self, table: i32, row: i32, column: &str) -> Option<Cell> {
+            self.0
+                .iter()
+                .find(|((t, r, k), _)| (*t, *r, *k) == (table, row, column))
+                .map(|(_, v)| *v)
+        }
+        fn strings(&self, c: &crate::CommandData, item_icon: Option<&str>) -> (String, String) {
+            command_strings(
+                c,
+                &|t, r, k| self.find(t, r, k).and_then(|v| v.0),
+                &|t, r, k| self.find(t, r, k).and_then(|v| v.1.map(str::to_owned)),
+                &|n| Some(format!("string {n}")),
+                &mut |_| item_icon.map(str::to_owned),
+            )
+        }
+    }
+
+    fn command(kind: i32, ints: Vec<i32>, objects: Vec<u32>) -> crate::CommandData {
+        crate::CommandData {
+            kind,
+            ints,
+            objects,
+            ..Default::default()
+        }
+    }
+
+    /// `Command::GetDisplayName` 0x00744A80 and `GetIconName` 0x00743B20: blank unless the command's row of table 0x5E has
+    /// DisplayInGUI (0x00744AD0, 0x00743B5A), whatever the type.
+    #[test]
+    fn a_command_with_no_display_in_gui_is_blank_get_display_name_0x00744a80() {
+        let sheet = Sheet::default()
+            .number(COMMANDS_TABLE, 4, "DisplayInGUI", 0.0)
+            .number(COMMANDS_TABLE, 4, "StrRef", 7.0)
+            .number(COMMANDS_TABLE, crate::USE_ABILITY, "DisplayInGUI", 0.0)
+            .number(1, 30, "NameStrRef", 9.0);
+        assert_eq!(sheet.strings(&command(4, vec![], vec![]), None), Default::default());
+        assert_eq!(
+            sheet.strings(&command(crate::USE_ABILITY, vec![30], vec![]), None),
+            Default::default()
+        );
+    }
+
+    /// An ability's use shows its abi_base name; the item's icon (0x00743990) replaces the ability's own when the command names
+    /// an item (object 1); a row with no string shows "?(" Label ")" (0x00744B7C).
+    #[test]
+    fn an_abilitys_use_takes_the_items_icon_and_the_label_fall_back_get_icon_name_0x00743b20() {
+        let sheet = Sheet::default()
+            .number(COMMANDS_TABLE, crate::USE_ABILITY, "DisplayInGUI", 1.0)
+            .number(1, 30, "NameStrRef", 9.0)
+            .text(1, 30, "Icon", "ability_icon")
+            .number(1, 31, "NameStrRef", 0.0)
+            .text(1, 31, "Label", "Lbl");
+        let use_ability = |ability, objects: Vec<u32>| command(crate::USE_ABILITY, vec![ability], objects);
+        assert_eq!(
+            sheet.strings(&use_ability(30, vec![0]), None),
+            ("string 9".into(), "ability_icon".into())
+        );
+        assert_eq!(
+            sheet.strings(&use_ability(30, vec![0, 77]), Some("item_icon")),
+            ("string 9".into(), "item_icon".into())
+        );
+        assert_eq!(sheet.strings(&use_ability(31, vec![0]), None).0, "?(Lbl)");
+    }
+
+    /// Another command shows its row's StrRef and Icon.
+    #[test]
+    fn another_command_shows_its_rows_name_and_icon_get_display_name_0x00744a80() {
+        let sheet = Sheet::default()
+            .number(COMMANDS_TABLE, 1, "DisplayInGUI", 1.0)
+            .number(COMMANDS_TABLE, 1, "StrRef", 5.0)
+            .text(COMMANDS_TABLE, 1, "Icon", "ic_attack");
+        assert_eq!(
+            sheet.strings(&command(1, vec![], vec![]), None),
+            ("string 5".into(), "ic_attack".into())
+        );
     }
 }

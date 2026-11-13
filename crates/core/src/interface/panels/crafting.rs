@@ -118,6 +118,11 @@ pub fn count(view: Option<&CraftingView>, path: &str) -> Option<usize> {
     Some(view.and_then(|v| v.recipes.get(n)).map_or(0, |r| r.ingredients.len()))
 }
 
+/// An icon's name: the text before its last '.', all of it where there is none.
+pub fn icon_name(icon: &str) -> &str {
+    icon.rsplit_once('.').map_or(icon, |(name, _)| name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,5 +260,14 @@ mod tests {
         let i = IngredientView::ingredient("flask", 1, display("elfroot"));
         assert_eq!((i.name.as_str(), i.icon.as_str()), ("", ""));
         assert_eq!(i.need, 1);
+    }
+
+    /// `ItemTemplate::ReadDisplay` (0x007532E0) cuts an Icon at its last '.' (0x00753409), whatever the extension is.
+    #[test]
+    fn read_display_0x007532e0_cuts_an_icon_at_its_last_dot() {
+        assert_eq!(icon_name("it_sword.dds"), "it_sword");
+        assert_eq!(icon_name("it_sword.tga"), "it_sword");
+        assert_eq!(icon_name("it.sword.dds"), "it.sword");
+        assert_eq!(icon_name("it_sword"), "it_sword");
     }
 }

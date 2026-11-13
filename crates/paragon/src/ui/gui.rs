@@ -741,72 +741,6 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
     }
 }
 
-/// What `CCCreature::RefreshCommandDisplayStrings` (0x006AE550) gives a command: its name and icon by
-/// `Command::GetDisplayName` (0x00744A80) and `GetIconName` (0x00743B20). `number` and `text` read a worksheet's cell (table,
-/// row, column), `string` is the talk table and `item_icon` an item's icon (`CCItem::GetIconName` 0x00743990).
-fn command_strings(
-    c: &paragon_core::CommandData,
-    number: &dyn Fn(i32, i32, &str) -> Option<f64>,
-    text: &dyn Fn(i32, i32, &str) -> Option<String>,
-    string: &dyn Fn(u32) -> Option<String>,
-    item_icon: &mut dyn FnMut(u32) -> Option<String>,
-) -> (String, String) {
-    let text = |table, row, column: &str| text(table, row, column).unwrap_or_default();
-    // A name: the row's string, else "?(" and its Label, ")" (0x00744B7C).
-    let named = |table, row, column: &str| match number(table, row, column).map(|n| n as u32) {
-        Some(n) if n != 0 => string(n).unwrap_or_default(),
-        _ => format!("?({})", text(table, row, "Label")),
-    };
-    if number(COMMANDS_TABLE, c.kind, "DisplayInGUI") != Some(1.0) {
-        return Default::default();
-    }
-    if c.kind == paragon_core::USE_ABILITY {
-        let ability = c.ints.first().copied().unwrap_or(0);
-        let icon = match c.objects.get(1).and_then(|&item| item_icon(item)) {
-            Some(icon) => icon,
-            None => text(1, ability, "Icon"),
-        };
-        return (named(1, ability, "NameStrRef"), icon);
-    }
-    (
-        named(COMMANDS_TABLE, c.kind, "StrRef"),
-        text(COMMANDS_TABLE, c.kind, "Icon"),
-    )
-}
-
-/// The races' table (m2da_base 5), which `CCCreatureStats::SetRacialType` (0x00719EB0) looks the race's name up in
-/// (`GdaStore::FindTable(5)`).
-const RACES_TABLE: i32 = 5;
-
-/// What `CCCreatureStats::SetRacialType` (0x00719EB0, CALL from `CCCreature::SetRacialType` at 0x006A7D74) gives the stats'
-/// `RaceName`: the race's row's `Name` (column hash 0xB22D0123) as the string id of the LocString, shown as its text; where
-/// the row or cell is missing, the LocString is given the text "Failed race name lookup!".
-fn race_name(name: Option<f64>, string: impl Fn(u32) -> Option<String>) -> String {
-    match name {
-        Some(strref) => string(strref as u32).unwrap_or_default(),
-        None => FAILED_RACE_NAME.to_owned(),
-    }
-}
-
-/// The text `SetRacialType` (0x00719EB0) gives `RaceName` when the races table has no name for the race (the wstring it
-/// builds before `LocString::AssignText`).
-const FAILED_RACE_NAME: &str = "Failed race name lookup!";
-
-/// `GuiAbilityRecords::Find` (0x0062C730): an ability is there when its abi_base row (table 1) reads and its GUIType's row of
-/// guitypes (table 111) has CombatTraining. `has` says whether a cell reads, `number` gives it.
-fn find(has: &dyn Fn(i32, i32, &str) -> bool, number: &dyn Fn(i32, i32, &str) -> Option<f64>, id: i32) -> bool {
-    has(1, id, "Label")
-        && number(1, id, "GUIType").is_some_and(|gui_type| has(GUI_TYPES_TABLE, gui_type as i32, "CombatTraining"))
-}
-
-/// commands.gda, the table (0x5E) `Command::GetDisplayName` 0x00744A80 reads a command's DisplayInGUI, StrRef and Icon from
-/// (`CRules::GetBool(0x5e, type, 0x749a882a)` at 0x00744AD0).
-const COMMANDS_TABLE: i32 = 0x5E;
-
-/// guitypes, the table (0x6F) whose CombatTraining `GuiAbilityRecords::Find` 0x0062C730 reads for an ability's GUIType
-/// (`CRules::GetBool(0x6f, type, 0x9c01305e)`).
-const GUI_TYPES_TABLE: i32 = 0x6F;
-
 /// The scenes the engine hides and shows rather than closes (`ShowScene`/`HideScene`, slots 0x34 and 0x3C): the main
 /// interface's (`ShowHud`/`HideHud` below; but `CloseHud` 0x00606CF0 closes its seven by slot 0x38, [`hud_closed_on_mode`]), the
 /// conversation's (GameModeCutscene's enter and leave, `ShowScene(4)` and `HideScene(4)`, 0x00610860, 0x00610870) and the
@@ -1491,7 +1425,7 @@ fn refresh_tree(
         let number = |table, row, column: &str| cell(table, row, column).and_then(|c| c.number());
         let text = |table, row, column: &str| cell(table, row, column).and_then(|c| c.text().map(str::to_owned));
         let mut icon = |item| item_view(w, &install.0, &talks, items, item).map(|item| item.icon);
-        command_strings(c, &number, &text, &|string| talks.string(string), &mut icon) // 0x006AE58A, 0x006AE5C0, 0x00743BC8
+        paragon_core::views::command_strings(c, &number, &text, &|string| talks.string(string), &mut icon) // 0x006AE58A, 0x006AE5C0, 0x00743BC8
     };
     // The bar `CCParty::RebuildBar` builds (0x00635B60), called at 0x0063623B by `SetPartyLeader` and at 0x006373B5 by `OnSelectionChanged`.
     let bar = paragon_core::party_bar(w); // 0x0063623B, 0x006373B5
@@ -1551,10 +1485,10 @@ fn refresh_tree(
                 .or_insert_with_key(|race| {
                     let name = install
                         .0
-                        .worksheet_cell(RACES_TABLE, *race, "Name")
+                        .worksheet_cell(paragon_core::views::RACES_TABLE, *race, "Name")
                         .ok()
                         .and_then(|c| c.number());
-                    race_name(name, |strref| talks.string(strref)) // CALL 0x006A7D74 (CCCreature::SetRacialType)
+                    paragon_core::views::race_name(name, |strref| talks.string(strref)) // CALL 0x006A7D74 (CCCreature::SetRacialType)
                 })
                 .clone(),
             gender: o.state.get("gender").copied().unwrap_or(1),
@@ -2064,21 +1998,12 @@ fn cell_as_string(
 ) -> Option<ExternalValue> {
     match (cell.number(), cell.text()) {
         (Some(v), _) if number => Some(ExternalValue::Number(v)),
-        (Some(v), _) => Some(ExternalValue::String(number_text(
+        (Some(v), _) => Some(ExternalValue::String(paragon_core::number_text(
             v,
             install.worksheet_cell_is_float(table, row, column),
         ))),
         (_, Some(t)) => Some(ExternalValue::String(t.to_owned())),
         _ => None,
-    }
-}
-
-/// A numeric cell's text: `%f` for a float column (0x0051C603), else `%d`.
-fn number_text(value: f64, float: bool) -> String {
-    if float {
-        format!("{value:.6}")
-    } else {
-        format!("{}", value as i64)
     }
 }
 
@@ -2301,9 +2226,8 @@ impl Host for Hook {
             // (guitypes) has CombatTraining (0x0062C7C4 to 0x0062C9A7). (A bool here, 0 == false in the movie's comparison.)
             "AbilityExists" => Some(
                 ExternalValue::Bool(args.trim().parse::<i32>().is_ok_and(|id| {
-                    let cell = |table: i32, row: i32, column: &str| self.install.worksheet_cell(table, row, column);
-                    let number = |table, row, column: &str| cell(table, row, column).ok().and_then(|c| c.number());
-                    find(&|table, row, column| cell(table, row, column).is_ok(), &number, id) // 0x0051D186
+                    let data = crate::scripting::install_data::InstallData::new(&self.install, None);
+                    paragon_core::gui_ability_record_exists(&data, id) // 0x0051D186
                 }))
                 .into(),
             ),
@@ -4611,7 +4535,7 @@ fn screen_message(
             let summons: &[u32] = &[];
             let state = |c: u32| paragon_core::follower_state_of(&world.0, c);
             // The call at 0x0060F3B2 (the next one's handler).
-            let next = adjacent_member(&members, who, name.starts_with("SelectNext"), summons, state); // 0x0060F3B2
+            let next = paragon_core::adjacent_member(&members, who, name.starts_with("SelectNext"), summons, state); // 0x0060F3B2
             if let Some(next) = next {
                 let record_up = {
                     let mut t = tree.0.lock().unwrap();
@@ -4773,36 +4697,6 @@ fn levelup_target(
         return Some(controlled);
     }
     asked.filter(|c| can_level_up(*c))
-}
-
-/// The follower state that lets the walk stop on an entry of -1 (`GetFollowerState` == 3, 0x0060EF64's `CMP EAX, 3`).
-const WALK_STOPS_ON_FOLLOWER_STATE: i32 = 3;
-
-/// The next or previous of the list from the one given, wrapping; nothing where it is not in the list (`SelectAdjacentCharacter`
-/// 0x0060EE60). A step lands again on the next when the entry is one of the party's summons (`VectorContains` of `summons`, the
-/// party's +0x100, 0x0060EF1E); an entry of -1 is taken only when it is the selected creature or its follower state is
-/// [`WALK_STOPS_ON_FOLLOWER_STATE`] (0x0060EF64), any other entry at once. The exe loops until one is taken, for ever where none
-/// is; the walk here goes round the list once and gives none.
-fn adjacent_member(
-    members: &[u32],
-    from: u32,
-    next: bool,
-    summons: &[u32],
-    follower_state: impl Fn(u32) -> i32,
-) -> Option<u32> {
-    let mut at = members.iter().position(|&m| m == from)?;
-    let step = if next { 1 } else { members.len() - 1 };
-    for _ in 0..members.len() {
-        at = (at + step) % members.len();
-        let candidate = members[at];
-        if summons.contains(&candidate) {
-            continue;
-        }
-        if candidate != u32::MAX || candidate == from || follower_state(candidate) == WALK_STOPS_ON_FOLLOWER_STATE {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 /// The level-up's list of a type for a creature, made by paragon-core's `ability_chains` (the one rule of what it has and can
@@ -5909,7 +5803,6 @@ fn specialisation_open(w: &paragon_core::World, data: &crate::scripting::install
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     /// A world with the hero, a chest (placeable) and a store, none of them opened.
     fn containers() -> (paragon_core::World, u32, u32, u32) {
@@ -6124,20 +6017,6 @@ mod tests {
         assert_eq!(made.get(), 1);
     }
 
-    /// `CCCreatureStats::SetRacialType` (0x00719EB0): the race's `Name` string id gives `RaceName` its text (empty where the
-    /// talk table has none); a race with no row or cell gives the text "Failed race name lookup!".
-    #[test]
-    fn set_racial_type_0x00719eb0_names_the_race_or_says_the_lookup_failed() {
-        /// Fixture: a string id the races table names.
-        const STRREF: f64 = 238_343.0;
-        /// Fixture: its text.
-        const DWARF: &str = "Dwarf";
-        let talk = |id: u32| (f64::from(id) == STRREF).then(|| DWARF.to_owned());
-        assert_eq!(race_name(Some(STRREF), talk), DWARF);
-        assert_eq!(race_name(Some(0.0), talk), "");
-        assert_eq!(race_name(None, talk), FAILED_RACE_NAME);
-    }
-
     /// `UseWorldMapAsScreen` 0x006C6060: only a map shown with a travel state clears GameModeGUI's +0x95 for a load of kind 4, 5 or 7;
     /// a load of any other kind, or with no travel, is popped by the leave.
     #[test]
@@ -6204,119 +6083,6 @@ mod tests {
             assert_eq!(screen, Screen::LevelUp, "auto {auto:?}");
             assert_eq!(levelup, 7, "auto {auto:?}");
         }
-    }
-
-    type Cell = (Option<f64>, Option<&'static str>);
-
-    /// A worksheet fixture: (table, row, column) to the cell's number or text.
-    #[derive(Default)]
-    struct Sheet(HashMap<(i32, i32, &'static str), Cell>);
-
-    impl Sheet {
-        fn number(mut self, table: i32, row: i32, column: &'static str, n: f64) -> Self {
-            self.0.insert((table, row, column), (Some(n), None));
-            self
-        }
-        fn text(mut self, table: i32, row: i32, column: &'static str, t: &'static str) -> Self {
-            self.0.insert((table, row, column), (None, Some(t)));
-            self
-        }
-        fn find(&self, table: i32, row: i32, column: &str) -> Option<Cell> {
-            self.0
-                .iter()
-                .find(|((t, r, k), _)| (*t, *r, *k) == (table, row, column))
-                .map(|(_, v)| *v)
-        }
-        fn strings(&self, c: &paragon_core::CommandData, item_icon: Option<&str>) -> (String, String) {
-            command_strings(
-                c,
-                &|t, r, k| self.find(t, r, k).and_then(|v| v.0),
-                &|t, r, k| self.find(t, r, k).and_then(|v| v.1.map(str::to_owned)),
-                &|n| Some(format!("string {n}")),
-                &mut |_| item_icon.map(str::to_owned),
-            )
-        }
-    }
-
-    fn command(kind: i32, ints: Vec<i32>, objects: Vec<u32>) -> paragon_core::CommandData {
-        paragon_core::CommandData {
-            kind,
-            ints,
-            objects,
-            ..Default::default()
-        }
-    }
-
-    /// `Command::GetDisplayName` 0x00744A80 and `GetIconName` 0x00743B20: blank unless the command's row of table 0x5E has
-    /// DisplayInGUI (0x00744AD0, 0x00743B5A), whatever the type.
-    #[test]
-    fn a_command_with_no_display_in_gui_is_blank_get_display_name_0x00744a80() {
-        let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, 4, "DisplayInGUI", 0.0)
-            .number(COMMANDS_TABLE, 4, "StrRef", 7.0)
-            .number(COMMANDS_TABLE, paragon_core::USE_ABILITY, "DisplayInGUI", 0.0)
-            .number(1, 30, "NameStrRef", 9.0);
-        assert_eq!(sheet.strings(&command(4, vec![], vec![]), None), Default::default());
-        assert_eq!(
-            sheet.strings(&command(paragon_core::USE_ABILITY, vec![30], vec![]), None),
-            Default::default()
-        );
-    }
-
-    /// An ability's use shows its abi_base name; the item's icon (0x00743990) replaces the ability's own when the command names
-    /// an item (object 1); a row with no string shows "?(" Label ")" (0x00744B7C).
-    #[test]
-    fn an_abilitys_use_takes_the_items_icon_and_the_label_fall_back_get_icon_name_0x00743b20() {
-        let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, paragon_core::USE_ABILITY, "DisplayInGUI", 1.0)
-            .number(1, 30, "NameStrRef", 9.0)
-            .text(1, 30, "Icon", "ability_icon")
-            .number(1, 31, "NameStrRef", 0.0)
-            .text(1, 31, "Label", "Lbl");
-        let use_ability = |ability, objects: Vec<u32>| command(paragon_core::USE_ABILITY, vec![ability], objects);
-        assert_eq!(
-            sheet.strings(&use_ability(30, vec![0]), None),
-            ("string 9".into(), "ability_icon".into())
-        );
-        assert_eq!(
-            sheet.strings(&use_ability(30, vec![0, 77]), Some("item_icon")),
-            ("string 9".into(), "item_icon".into())
-        );
-        assert_eq!(sheet.strings(&use_ability(31, vec![0]), None).0, "?(Lbl)");
-    }
-
-    /// Another command shows its row's StrRef and Icon.
-    #[test]
-    fn another_command_shows_its_rows_name_and_icon_get_display_name_0x00744a80() {
-        let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, 1, "DisplayInGUI", 1.0)
-            .number(COMMANDS_TABLE, 1, "StrRef", 5.0)
-            .text(COMMANDS_TABLE, 1, "Icon", "ic_attack");
-        assert_eq!(
-            sheet.strings(&command(1, vec![], vec![]), None),
-            ("string 5".into(), "ic_attack".into())
-        );
-    }
-
-    /// `GuiAbilityRecords::Find` 0x0062C730: the ability's abi_base row and its GUIType's guitypes CombatTraining must both read.
-    #[test]
-    fn find_needs_the_guitypes_row_0x0062c730() {
-        let sheet = Sheet::default()
-            .text(1, 10, "Label", "A")
-            .number(1, 10, "GUIType", 5.0)
-            .number(GUI_TYPES_TABLE, 5, "CombatTraining", 0.0)
-            .text(1, 11, "Label", "B")
-            .number(1, 11, "GUIType", 6.0);
-        let exists = |id| {
-            find(
-                &|t, r, k| sheet.find(t, r, k).is_some(),
-                &|t, r, k| sheet.find(t, r, k).and_then(|v| v.0),
-                id,
-            )
-        };
-        assert!(exists(10));
-        assert!(!exists(11), "its GUIType's row has no CombatTraining");
-        assert!(!exists(12), "no abi_base row");
     }
 
     /// `HideHud` (the GUI mode with neither a panel nor a box) hides the HUD's scenes, their movies kept; `CloseHud`
@@ -6686,33 +6452,6 @@ mod tests {
             assert!(book_message(name, &twice, &world));
         }
         assert_eq!(once.0.lock().unwrap().bookback, twice.0.lock().unwrap().bookback);
-    }
-
-    /// `Gui_Get2DACellAsString` 0x0051C580: a float column's cell is written with `%f` (0x0051C603), an int's in decimal.
-    #[test]
-    fn gui_get_2da_cell_as_string_writes_a_float_with_six_decimals() {
-        assert_eq!(number_text(1.5, true), "1.500000");
-        assert_eq!(number_text(2.0, true), "2.000000");
-        assert_eq!(number_text(2.0, false), "2");
-    }
-
-    #[test]
-    fn the_character_arrows_step_the_party_and_wrap() {
-        let state = |_: u32| 0;
-        assert_eq!(adjacent_member(&[1, 2, 3], 3, true, &[], state), Some(1));
-        assert_eq!(adjacent_member(&[1, 2, 3], 1, false, &[], state), Some(3));
-        assert_eq!(adjacent_member(&[1, 2, 3], 2, true, &[], state), Some(3));
-        assert_eq!(adjacent_member(&[1, 2, 3], 9, true, &[], state), None);
-    }
-
-    /// `SelectAdjacentCharacter` 0x0060EE60: a summon is stepped over (0x0060EF1E); an entry of -1 is taken only when it is the
-    /// selected creature or its follower state is 3 (0x0060EF64).
-    #[test]
-    fn select_adjacent_character_skips_summons_and_holes() {
-        let state = |c: u32| if c == u32::MAX { 3 } else { 0 };
-        assert_eq!(adjacent_member(&[1, 2, 3], 1, true, &[2], state), Some(3));
-        assert_eq!(adjacent_member(&[1, u32::MAX, 3], 1, true, &[], |_| 0), Some(3));
-        assert_eq!(adjacent_member(&[1, u32::MAX, 3], 1, true, &[], state), Some(u32::MAX));
     }
 
     #[test]

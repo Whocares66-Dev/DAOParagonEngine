@@ -25,6 +25,7 @@ use crate::ui::tree::Screen;
 use bevy::prelude::*;
 use daolib_sys::{Item, ItemInt, ItemLoc, ItemText};
 use paragon_core::crafting;
+use paragon_core::panels::crafting::icon_name;
 
 pub use paragon_core::panels::crafting::{CraftingView, RecipeView, count, get};
 
@@ -51,11 +52,6 @@ pub(crate) fn template_icon(install: &daolib_sys::Index, g: &Item) -> String {
 /// A template's `BaseItem` (0x00A37050 read at 0x00753402), 0 where it has none.
 pub(crate) fn template_base_item(g: &Item) -> i32 {
     g.int(ItemInt::BaseItem).unwrap_or(0) as i32
-}
-
-/// An icon's name: the text before its last '.', all of it where there is none.
-fn icon_name(icon: &str) -> &str {
-    icon.rsplit_once('.').map_or(icon, |(name, _)| name)
 }
 
 /// A template's name, icon (its Icon, else bitm_base's DefaultIcon), description and AbilityID, as 0x007532E0 reads them.
@@ -221,18 +217,4 @@ pub(crate) fn message(
         });
     }
     true
-}
-
-#[cfg(test)]
-mod tests {
-    use super::icon_name;
-
-    /// `ItemTemplate::ReadDisplay` (0x007532E0) cuts an Icon at its last '.' (0x00753409), whatever the extension is.
-    #[test]
-    fn read_display_0x007532e0_cuts_an_icon_at_its_last_dot() {
-        assert_eq!(icon_name("it_sword.dds"), "it_sword");
-        assert_eq!(icon_name("it_sword.tga"), "it_sword");
-        assert_eq!(icon_name("it.sword.dds"), "it.sword");
-        assert_eq!(icon_name("it_sword"), "it_sword");
-    }
 }

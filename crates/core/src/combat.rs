@@ -863,7 +863,7 @@ pub fn prereq_root(d: &dyn crate::world::game::Data, mut ability: u32, mut steps
 /// 0x9c01305e)`). A row of a table has a cell in each of its columns, so `Find`'s other reads of the row (AbilityType first,
 /// 0x0062C84B) read whenever its GUIType does: the row and its GUIType's guitypes row decide it, and a row short of a column
 /// is not ported.
-fn gui_ability_record_exists(d: &dyn crate::world::game::Data, ability: i32) -> bool {
+pub fn gui_ability_record_exists(d: &dyn crate::world::game::Data, ability: i32) -> bool {
     d.m2da_int(1, "GUIType", ability, "")
         .is_some_and(|gui| d.m2da_int(GUI_TYPES_TABLE, "CombatTraining", gui, "").is_some())
 }

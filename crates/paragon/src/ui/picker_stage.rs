@@ -34,6 +34,7 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use paragon_core::{crust_step, event_passed};
 
 /// Where the stage is in the game's frame, from the camp (the camp's areas are a few hundred metres across).
 const OFFSET: Vec3 = Vec3::new(3000.0, 0.0, 0.0);
@@ -685,52 +686,6 @@ fn crust_event_times(install: &daolib_sys::Index, file: &str) -> Vec<f32> {
         .collect()
 }
 
-/// Whether an event at `at` seconds was passed as a clip's time went from `before` to `after` (a looping clip's wrapping past its
-/// end passes the events on both sides of it; one at the very start fires with the first step).
-fn event_passed(before: f32, after: f32, len: f32, repeat: bool, at: f32) -> bool {
-    if after > before {
-        (before < at && at <= after) || (before == 0.0 && at == 0.0)
-    } else {
-        repeat && after < before && (at > before || at <= after) && at <= len
-    }
-}
-
-/// What the entry's effect asks this frame.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct CrustStep {
-    /// `PlaceEffect` (0x00765F90): make the entry's effect on the clone, held in its cast phase, if it has none.
-    place: bool,
-    /// `EndEffect` (0x00765400) of a picked or locked entry: `StartHeldEffect`, taking it out of its cast.
-    start: bool,
-    /// `EndEffect` of any other state: the effect removed.
-    remove: bool,
-}
-
-/// The effect's rules for one frame. `opening`: the clone's first frame (`SetOpeningPoses`, 0x00766AB0: a picked or locked entry
-/// places its effect and ends it at once, `EndEffect(immediate)`). Else a pick places it (`SelectEntry`, 0x007660FD; a let-go
-/// does nothing to it), and `flag` (+0xCF4, set by the pose's event 8) has the update call `EndEffect`, which starts it for a
-/// picked entry and removes it for any other.
-fn crust_step(has_row: bool, opening: bool, picked: bool, was_picked: bool, has_effect: bool, flag: bool) -> CrustStep {
-    let mut step = CrustStep::default();
-    if !has_row {
-        return step;
-    }
-    if opening && picked {
-        step.place = !has_effect;
-        step.start = true;
-    } else if picked && !was_picked {
-        step.place = !has_effect;
-    }
-    if flag && (has_effect || step.place) {
-        if picked {
-            step.start = true;
-        } else {
-            step.remove = true;
-        }
-    }
-    step
-}
-
 /// The crust effects of the clones (`PartyPickerEntry::PlaceEffect` and `EndEffect`): Morrigan's and Wynne's rows (VFX 3042 and
 /// 3043) place their crust effect on the clone while it is picked or locked, held in its cast phase until the pose's event 8
 /// starts it; a clone let go has it removed by the next event 8. Its hooks are the clone's own (a crust row draws on an owner
@@ -906,52 +861,4 @@ fn camera(
         Transform::from_translation(crate::coords::to_bevy(eye)).looking_at(crate::coords::to_bevy(target), Vec3::Y),
         FOV.to_radians(),
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn event_is_passed_once_per_crossing() {
-        assert!(event_passed(0.1, 0.2, 1.0, false, 0.15));
-        assert!(!event_passed(0.2, 0.3, 1.0, false, 0.15));
-        // An event at the very start fires with the first step.
-        assert!(event_passed(0.0, 0.016, 1.0, false, 0.0));
-        // A loop's wrap passes events on both sides.
-        assert!(event_passed(0.95, 0.02, 1.0, true, 0.98));
-        assert!(event_passed(0.95, 0.02, 1.0, true, 0.01));
-        assert!(!event_passed(0.95, 0.02, 1.0, true, 0.5));
-        // A one-shot held at its end passes nothing.
-        assert!(!event_passed(0.99, 0.99, 1.0, false, 0.99));
-    }
-
-    #[test]
-    fn effect_follows_the_entry() {
-        let place_start = CrustStep {
-            place: true,
-            start: true,
-            remove: false,
-        };
-        let place_only = CrustStep {
-            place: true,
-            start: false,
-            remove: false,
-        };
-        // Opening picked or locked: placed and started at once (SetOpeningPoses).
-        assert_eq!(crust_step(true, true, true, true, false, false), place_start);
-        // Opening available: nothing.
-        assert_eq!(crust_step(true, true, false, false, false, false), CrustStep::default());
-        // Picked later: placed, held until the event.
-        assert_eq!(crust_step(true, false, true, false, false, false), place_only);
-        // The event with a picked entry starts it; with a let-go entry removes it.
-        assert!(crust_step(true, false, true, true, true, true).start);
-        assert!(crust_step(true, false, false, true, true, true).remove);
-        // The event with no effect does nothing (EndEffect on handle -1).
-        assert_eq!(crust_step(true, false, false, false, false, true), CrustStep::default());
-        // A row without a VFX has no effect.
-        assert_eq!(crust_step(false, true, true, true, false, true), CrustStep::default());
-        // A let-go alone leaves the effect until the event.
-        assert_eq!(crust_step(true, false, false, true, true, false), CrustStep::default());
-    }
 }

@@ -45,6 +45,7 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
+use paragon_core::panels::popup::{OWNER_ARG, SCRIPT_DIALOG_RESULT, resolves, script_dialog_result};
 
 /// A box's button columns in its popups row, in order.
 const BUTTON_COLUMNS: [&str; 4] = ["Button1", "Button2", "Button3", "Button4"];
@@ -55,18 +56,6 @@ const POPUPS: i32 = 207;
 pub(crate) use paragon_core::panels::popup::{
     PendingShown, gate, reset_popup, show_pending_dialog_box, shows_pending, unset,
 };
-/// Whether the box's text resolves: the talk table has its string id (`LocString::Resolve` sets +0x25 only then), an
-/// empty text included. `LocString::EnsureResolved` (0x004D1E90) answers that byte, resolving the string first unless
-/// it already resolved (its byte +0, set with +0x25 and cleared with it, so a string that failed is looked up again:
-/// the answer is a fresh lookup's). `string` is the talk table's lookup (`Talks::string`): `CTlkTable::GetString`
-/// (0x004E4990) is handed the id as it is, unsigned, -1 like any other (0x004D1DB2), and no table means no string
-/// (0x004D1D9A).
-///
-/// Left: the gender flag Resolve copies to the table before the lookup (0x004D1DA8) chooses the text's variant, not
-/// whether the id is found; `Talks` orders its tables by the hero's gender instead.
-fn resolves(id: i32, string: impl Fn(u32) -> Option<String>) -> bool {
-    string(id as u32).is_some()
-}
 
 /// The script box waiting, shown when no box is up and the mode runs the pending box: written under `GUIPopupLayer` and shown
 /// by the popup movie, which takes the pointer and the keys until a button is pressed.
@@ -159,24 +148,6 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
     ));
 }
 
-/// The message text the layer registers (`RegisterText<ScriptDialogResultMessage>` at 0x0070A988, under the layer's
-/// GUIPopupLayer token), as the movie's buttons send it.
-pub(crate) const SCRIPT_DIALOG_RESULT: &str = "GUIPopupLayer.ScriptDialogResult";
-
-/// A ScriptDialogResult text's numbers (row, button, owner); none for any other text, which is not the layer's.
-pub(crate) fn script_dialog_result(message: &str) -> Option<Vec<i64>> {
-    let args = message.strip_prefix(SCRIPT_DIALOG_RESULT)?;
-    Some(args.split_whitespace().filter_map(|a| a.parse().ok()).collect())
-}
-
-/// The message's first number (the box's row): read at +0x4 (`MOV ECX, [EDI + 0x4]` at 0x00709957).
-const FIRST_FIELD: usize = 0x4;
-/// The message's owner: read at +0xC as the event's object 0 (`MOV EAX, [EDI + 0xc]` at 0x0070993B).
-const OWNER_FIELD: usize = 0xC;
-/// The owner's place among the callback's numbers (`<row> <button> <owner>`, ShowPopup 0x00663810): its field's distance
-/// from the row's, in the message's 4-byte fields.
-const OWNER_ARG: usize = (OWNER_FIELD - FIRST_FIELD) / size_of::<i32>();
-
 /// A script box's button: the box is down and the module told at once (EVENT_TYPE_POPUP_RESULT, run on the module as the
 /// engine's handler does).
 pub(crate) fn message(
@@ -251,61 +222,12 @@ pub(crate) fn handle_message_script_dialog_result_message(
 mod tests {
     use super::*;
 
-    /// A talk table with string 9 "Find the bandits.", string 8 an empty text and string 0x80000005 "High.", and no other.
-    fn table(id: u32) -> Option<String> {
-        match id {
-            9 => Some("Find the bandits.".into()),
-            8 => Some(String::new()),
-            0x8000_0005 => Some("High.".into()),
-            _ => None,
-        }
-    }
-
-    /// `LocString::EnsureResolved` (0x004D1E90) answers byte +0x25, which `LocString::Resolve` 0x004D1D50 sets (0x004D1E3B)
-    /// when `CTlkTable::GetString` finds the id.
-    #[test]
-    fn a_string_id_the_talk_table_has_resolves() {
-        assert!(resolves(9, table));
-    }
-
-    /// Resolve sets +0x25 on the lookup alone (0x004D1DBA): an entry whose text is empty resolves (its length is
-    /// `LocString::HasText`'s test, 0x004D1EE3, not this one).
-    #[test]
-    fn a_string_id_whose_text_is_empty_resolves() {
-        assert!(resolves(8, table));
-    }
-
-    /// GetString fails (0x004D1DBA) and Resolve clears +0x25 (0x004D1E51): an id the talk table lacks does not resolve.
-    #[test]
-    fn a_string_id_the_talk_table_lacks_does_not_resolve() {
-        assert!(!resolves(7, table));
-    }
-
-    /// The id goes to GetString as it is, unsigned (0x004D1DA3, 0x004D1DB2): -1 is looked up as 0xFFFFFFFF, which resolves
-    /// only where a table has it, and an id with the high bit set that the table has resolves.
-    #[test]
-    fn the_string_id_is_looked_up_unsigned() {
-        assert!(!resolves(-1, table));
-        assert!(resolves(-1, |id| (id == u32::MAX).then(String::new)));
-        assert!(resolves(0x8000_0005_u32 as i32, table));
-    }
-
     /// With no talk table (g_tlkTable 0x00C1D08C null, the JZ at 0x004D1D9A) no id resolves.
     #[test]
     fn with_no_talk_table_no_string_id_resolves() {
         let talks = Talks::default();
         assert!(!resolves(9, |id| talks.string(id)));
         assert!(!resolves(-1, |id| talks.string(id)));
-    }
-
-    /// 0x0070A988: the layer registers ScriptDialogResultMessage, so the button's text reaches its handler with its numbers;
-    /// any other text is not the layer's.
-    #[test]
-    fn the_layer_takes_its_script_dialog_result_text() {
-        let text = format!("{SCRIPT_DIALOG_RESULT} 1 2 -1");
-        assert_eq!(script_dialog_result(&text), Some(vec![1, 2, -1]));
-        assert_eq!(script_dialog_result("GUIPopupLayer.Other 1 2 -1"), None);
-        assert_eq!(script_dialog_result("PopupLayer.ShowDialogBoxFromGame"), None);
     }
 
     use paragon_core::screens::POPUP_RESULT;

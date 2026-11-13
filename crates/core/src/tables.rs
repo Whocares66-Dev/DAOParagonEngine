@@ -13,3 +13,25 @@ pub fn global_float(data: Option<&dyn crate::world::game::Data>, row: i32, colum
     data.and_then(|d| d.m2da_float_hashed(TABLE_GLOBAL, column_hash, row))
         .unwrap_or(default)
 }
+
+/// A numeric cell's text: `%f` for a float column (0x0051C603), else `%d`.
+pub fn number_text(value: f64, float: bool) -> String {
+    if float {
+        format!("{value:.6}")
+    } else {
+        format!("{}", value as i64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Gui_Get2DACellAsString` 0x0051C580: a float column's cell is written with `%f` (0x0051C603), an int's in decimal.
+    #[test]
+    fn gui_get_2da_cell_as_string_writes_a_float_with_six_decimals() {
+        assert_eq!(number_text(1.5, true), "1.500000");
+        assert_eq!(number_text(2.0, true), "2.000000");
+        assert_eq!(number_text(2.0, false), "2");
+    }
+}

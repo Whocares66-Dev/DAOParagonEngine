@@ -120,15 +120,9 @@ pub fn common_attack_target(world: &World, data: Option<&dyn Data>) -> Option<u3
 /// flag the exe first refreshes each member's room, the host's to do before asking). The room of an object is the
 /// host's ([`Data::object_rooms`]); the member's own is the first it answers.
 pub fn member_rooms(world: &World, data: &dyn Data) -> Vec<i32> {
-    let mut rooms = Vec::new();
-    for o in members_in_order(world) {
-        if let Some(room) = data.object_rooms(world, o).first().copied().filter(|&r| r != -1)
-            && !rooms.contains(&room)
-        {
-            rooms.push(room);
-        }
-    }
-    rooms
+    crate::world::rooms::gather_member_rooms(&members_in_order(world), |o| {
+        data.object_rooms(world, o).first().copied().filter(|&r| r != -1)
+    })
 }
 
 /// Whether an object is in a room an active member stands in (`CCParty::IsObjectInMemberRoom` 0x00637460): its own room
@@ -296,6 +290,89 @@ pub fn announce_money(world: &mut World, member: u32) {
         event,
         script: None,
     });
+}
+
+/// The follower state that lets the walk stop on an entry of -1 (`GetFollowerState` == 3, 0x0060EF64's `CMP EAX, 3`).
+pub const WALK_STOPS_ON_FOLLOWER_STATE: i32 = 3;
+
+/// The next or previous of the list from the one given, wrapping; nothing where it is not in the list (`SelectAdjacentCharacter`
+/// 0x0060EE60). A step lands again on the next when the entry is one of the party's summons (`VectorContains` of `summons`, the
+/// party's +0x100, 0x0060EF1E); an entry of -1 is taken only when it is the selected creature or its follower state is
+/// [`WALK_STOPS_ON_FOLLOWER_STATE`] (0x0060EF64), any other entry at once. The exe loops until one is taken, for ever where none
+/// is; the walk here goes round the list once and gives none.
+pub fn adjacent_member(
+    members: &[u32],
+    from: u32,
+    next: bool,
+    summons: &[u32],
+    follower_state: impl Fn(u32) -> i32,
+) -> Option<u32> {
+    let mut at = members.iter().position(|&m| m == from)?;
+    let step = if next { 1 } else { members.len() - 1 };
+    for _ in 0..members.len() {
+        at = (at + step) % members.len();
+        let candidate = members[at];
+        if summons.contains(&candidate) {
+            continue;
+        }
+        if candidate != u32::MAX || candidate == from || follower_state(candidate) == WALK_STOPS_ON_FOLLOWER_STATE {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// The party picker's stage (the app's ui/picker_stage.rs): whether an event at `at` seconds was passed as a clip's time went from `before` to `after` (a looping clip's wrapping past its
+/// end passes the events on both sides of it; one at the very start fires with the first step).
+pub fn event_passed(before: f32, after: f32, len: f32, repeat: bool, at: f32) -> bool {
+    if after > before {
+        (before < at && at <= after) || (before == 0.0 && at == 0.0)
+    } else {
+        repeat && after < before && (at > before || at <= after) && at <= len
+    }
+}
+
+/// What the entry's effect asks this frame.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct CrustStep {
+    /// `PlaceEffect` (0x00765F90): make the entry's effect on the clone, held in its cast phase, if it has none.
+    pub place: bool,
+    /// `EndEffect` (0x00765400) of a picked or locked entry: `StartHeldEffect`, taking it out of its cast.
+    pub start: bool,
+    /// `EndEffect` of any other state: the effect removed.
+    pub remove: bool,
+}
+
+/// The effect's rules for one frame. `opening`: the clone's first frame (`SetOpeningPoses`, 0x00766AB0: a picked or locked entry
+/// places its effect and ends it at once, `EndEffect(immediate)`). Else a pick places it (`SelectEntry`, 0x007660FD; a let-go
+/// does nothing to it), and `flag` (+0xCF4, set by the pose's event 8) has the update call `EndEffect`, which starts it for a
+/// picked entry and removes it for any other.
+pub fn crust_step(
+    has_row: bool,
+    opening: bool,
+    picked: bool,
+    was_picked: bool,
+    has_effect: bool,
+    flag: bool,
+) -> CrustStep {
+    let mut step = CrustStep::default();
+    if !has_row {
+        return step;
+    }
+    if opening && picked {
+        step.place = !has_effect;
+        step.start = true;
+    } else if picked && !was_picked {
+        step.place = !has_effect;
+    }
+    if flag && (has_effect || step.place) {
+        if picked {
+            step.start = true;
+        } else {
+            step.remove = true;
+        }
+    }
+    step
 }
 
 #[cfg(test)]
@@ -475,5 +552,67 @@ mod tests {
         ];
         order_stage_entries(&mut entries);
         assert_eq!(entries.map(|e| e.0), [12, 14, 11, 10, 13]);
+    }
+
+    #[test]
+    fn the_character_arrows_step_the_party_and_wrap() {
+        let state = |_: u32| 0;
+        assert_eq!(adjacent_member(&[1, 2, 3], 3, true, &[], state), Some(1));
+        assert_eq!(adjacent_member(&[1, 2, 3], 1, false, &[], state), Some(3));
+        assert_eq!(adjacent_member(&[1, 2, 3], 2, true, &[], state), Some(3));
+        assert_eq!(adjacent_member(&[1, 2, 3], 9, true, &[], state), None);
+    }
+
+    /// `SelectAdjacentCharacter` 0x0060EE60: a summon is stepped over (0x0060EF1E); an entry of -1 is taken only when it is the
+    /// selected creature or its follower state is 3 (0x0060EF64).
+    #[test]
+    fn select_adjacent_character_skips_summons_and_holes() {
+        let state = |c: u32| if c == u32::MAX { 3 } else { 0 };
+        assert_eq!(adjacent_member(&[1, 2, 3], 1, true, &[2], state), Some(3));
+        assert_eq!(adjacent_member(&[1, u32::MAX, 3], 1, true, &[], |_| 0), Some(3));
+        assert_eq!(adjacent_member(&[1, u32::MAX, 3], 1, true, &[], state), Some(u32::MAX));
+    }
+
+    #[test]
+    fn event_is_passed_once_per_crossing() {
+        assert!(event_passed(0.1, 0.2, 1.0, false, 0.15));
+        assert!(!event_passed(0.2, 0.3, 1.0, false, 0.15));
+        // An event at the very start fires with the first step.
+        assert!(event_passed(0.0, 0.016, 1.0, false, 0.0));
+        // A loop's wrap passes events on both sides.
+        assert!(event_passed(0.95, 0.02, 1.0, true, 0.98));
+        assert!(event_passed(0.95, 0.02, 1.0, true, 0.01));
+        assert!(!event_passed(0.95, 0.02, 1.0, true, 0.5));
+        // A one-shot held at its end passes nothing.
+        assert!(!event_passed(0.99, 0.99, 1.0, false, 0.99));
+    }
+
+    #[test]
+    fn effect_follows_the_entry() {
+        let place_start = CrustStep {
+            place: true,
+            start: true,
+            remove: false,
+        };
+        let place_only = CrustStep {
+            place: true,
+            start: false,
+            remove: false,
+        };
+        // Opening picked or locked: placed and started at once (SetOpeningPoses).
+        assert_eq!(crust_step(true, true, true, true, false, false), place_start);
+        // Opening available: nothing.
+        assert_eq!(crust_step(true, true, false, false, false, false), CrustStep::default());
+        // Picked later: placed, held until the event.
+        assert_eq!(crust_step(true, false, true, false, false, false), place_only);
+        // The event with a picked entry starts it; with a let-go entry removes it.
+        assert!(crust_step(true, false, true, true, true, true).start);
+        assert!(crust_step(true, false, false, true, true, true).remove);
+        // The event with no effect does nothing (EndEffect on handle -1).
+        assert_eq!(crust_step(true, false, false, false, false, true), CrustStep::default());
+        // A row without a VFX has no effect.
+        assert_eq!(crust_step(false, true, true, true, false, true), CrustStep::default());
+        // A let-go alone leaves the effect until the event.
+        assert_eq!(crust_step(true, false, false, true, true, false), CrustStep::default());
     }
 }

@@ -211,16 +211,7 @@ fn bar_value(world: &paragon_core::World, id: u32, property: i32) -> (f32, f32) 
     // GetCurrent 0x006437A0 and GetTotal 0x006435C0.
     let now = paragon_core::property_current(world, id, property);
     let total = paragon_core::property_total(world, id, property);
-    (now, fill_of(now, total))
-}
-
-/// The fraction of a bar: `current / total`, 0 where the total is not above 0, within 0 and 1.
-fn fill_of(current: f32, total: f32) -> f32 {
-    if total > 0.0 {
-        (current / total).clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
+    (now, paragon_core::views::fill_of(now, total))
 }
 
 /// One slot of the quickbar shown: its slot on the bar, the ability, its name, and the item it is used from
@@ -612,14 +603,6 @@ fn update(
 
 #[cfg(test)]
 mod selection_tests {
-    /// A bar is the current over the total; a total of nothing is an empty bar; a current over the total is a full one.
-    #[test]
-    fn a_bar_is_the_current_over_the_total() {
-        assert_eq!(super::fill_of(50.0, 200.0), 0.25);
-        assert_eq!(super::fill_of(10.0, 0.0), 0.0);
-        assert_eq!(super::fill_of(300.0, 200.0), 1.0);
-    }
-
     use super::*;
 
     /// A selection of a creature gone from the world is dropped before anything acts on it.
