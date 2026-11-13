@@ -1469,6 +1469,82 @@ mod tests {
         assert!(!layer.floaties.values().any(|f| f.owner == 1), "the timed ones ran out");
     }
 
+    /// Whether `AddMessageFloaty` (0x0063FAF0) refuses `owner` a description: what `HasDescriptionFloaty` 0x0063C320 says.
+    fn has_description_floaty(layer: &mut FloatyLayer, owner: u32) -> bool {
+        let made = layer.add_message_floaty(owner, "d", STYLE_DESCRIPTION, WHITE, 0.5, None);
+        if let Some(id) = made {
+            layer.floaties.remove(&id);
+        }
+        made.is_none()
+    }
+
+    /// 0x0063C388, 0x0063C397: the object's message floaty of the description style is found.
+    #[test]
+    fn has_description_floaty_0x0063c320_the_objects_description_is_found() {
+        let mut layer = FloatyLayer::default();
+        layer
+            .add_message_floaty(1, "a", STYLE_DESCRIPTION, WHITE, 0.5, None)
+            .unwrap();
+        assert!(has_description_floaty(&mut layer, 1));
+    }
+
+    /// 0x0063C399: the object's messages of other styles are not a description.
+    #[test]
+    fn has_description_floaty_0x0063c320_other_styles_are_not_a_description() {
+        let mut layer = FloatyLayer::default();
+        for style in [0, STYLE_HIT, STYLE_CRITICAL, STYLE_AMBIENT] {
+            layer.add_message_floaty(1, "a", style, WHITE, 0.5, None).unwrap();
+        }
+        assert!(!has_description_floaty(&mut layer, 1));
+    }
+
+    /// 0x0063C37A: another object's description does not count.
+    #[test]
+    fn has_description_floaty_0x0063c320_another_objects_description_does_not_count() {
+        let mut layer = FloatyLayer::default();
+        layer
+            .add_message_floaty(2, "a", STYLE_DESCRIPTION, WHITE, 0.5, None)
+            .unwrap();
+        assert!(!has_description_floaty(&mut layer, 1));
+        assert!(has_description_floaty(&mut layer, 2));
+    }
+
+    /// 0x0063C384-0x0063C38C: a floaty of the object that is not a message (IsKind 2 fails) does not count, whatever its
+    /// style.
+    #[test]
+    fn has_description_floaty_0x0063c320_a_floaty_not_a_message_does_not_count() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(1, "PlotGiver");
+        let icon = layer.find(1, Kind::Icon).unwrap();
+        layer.floaties.get_mut(&icon).unwrap().style = STYLE_DESCRIPTION;
+        assert!(!has_description_floaty(&mut layer, 1));
+    }
+
+    /// 0x0063C329-0x0063C336: a layer with no floaties has no description.
+    #[test]
+    fn has_description_floaty_0x0063c320_an_empty_layer_has_none() {
+        let mut layer = FloatyLayer::default();
+        assert!(!has_description_floaty(&mut layer, 1));
+        assert!(layer.floaties.is_empty());
+    }
+
+    /// 0x0063C3A8-0x0063C3C7: every floaty is walked, so a description after others' floaties is found.
+    #[test]
+    fn has_description_floaty_0x0063c320_a_description_after_others_is_found() {
+        let mut layer = FloatyLayer::default();
+        for owner in 2..6 {
+            layer
+                .add_message_floaty(owner, "a", STYLE_DESCRIPTION, WHITE, 0.5, None)
+                .unwrap();
+        }
+        layer.add_message_floaty(1, "b", 0, WHITE, 0.5, None).unwrap();
+        layer
+            .add_message_floaty(1, "c", STYLE_DESCRIPTION, WHITE, 0.5, None)
+            .unwrap();
+        layer.add_message_floaty(6, "e", 0, WHITE, 0.5, None).unwrap();
+        assert!(has_description_floaty(&mut layer, 1));
+    }
+
     /// 0x006A52C0, 0x00764B20: a creature's action bar is one floaty for its life, and its movie is told the progress when the
     /// frame's update finds it changed, not the frame the floaty is made.
     #[test]
