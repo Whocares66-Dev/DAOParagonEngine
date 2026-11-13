@@ -396,16 +396,23 @@ pub fn load_material_type_tint(row: i32, file: impl Fn(i32, i32) -> Option<Strin
         .filter(|f| !f.is_empty())
 }
 
+/// `TintFile::LoadTintOverride` (0x00749B10): the tint file an item's tint override gives its slot, `file` being a
+/// table's TintFile cell for a row. None for row 0 (0x00749B14), else the cell of the row of tint_override
+/// ([`TINT_OVERRIDE`], pushed at 0x00749B22), whatever its sign; none where the cell is empty
+/// (`LoadFromGdaRowAndMerge` 0x007499B0 at 0x00749A17).
+pub fn load_tint_override(row: i32, file: impl Fn(i32, i32) -> Option<String>) -> Option<String> {
+    (row != 0)
+        .then(|| file(TINT_OVERRIDE, row))
+        .flatten()
+        .filter(|f| !f.is_empty())
+}
+
 /// `CAppearance::LoadSlotTints` (0x00749BE0): the tint file a slot's item is coloured with. The material's
-/// ([`load_material_type_tint`]) first, then `TintFile::LoadTintOverride` (0x00749B10, [`TINT_OVERRIDE`]) over it;
+/// ([`load_material_type_tint`]) first, then the override's ([`load_tint_override`]) over it;
 /// both copy all of the colours (`TintBlock::CopyColors` 0x007481A0), so the override's file, where it has one, is the
 /// one used. Cailan's armour is `tint_override_kcc`'s.
 pub fn load_slot_tints(material: i32, tint_override: i32, file: impl Fn(i32, i32) -> Option<String>) -> Option<String> {
-    (tint_override > 0)
-        .then(|| file(TINT_OVERRIDE, tint_override))
-        .flatten()
-        .filter(|f| !f.is_empty())
-        .or_else(|| load_material_type_tint(material, &file))
+    load_tint_override(tint_override, &file).or_else(|| load_material_type_tint(material, &file))
 }
 
 fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
@@ -1011,6 +1018,49 @@ mod tests {
         assert_eq!(load_slot_tints(5, 8, &file).as_deref(), Some("t_iron.tnt"));
         assert_eq!(load_slot_tints(5, 9, &file).as_deref(), Some("t_iron.tnt"));
         assert_eq!(load_slot_tints(0, 0, &file), None);
+    }
+
+    /// 0x00749B14: a tint-override row of 0 is not looked up, whatever row 0 of tint_override holds; the material's
+    /// tint stands.
+    #[test]
+    fn a_tint_override_row_of_0_gives_no_tint() {
+        let looked = std::cell::Cell::new(false);
+        let file = |table: i32, row: i32| {
+            if table == TINT_OVERRIDE {
+                looked.set(true);
+                return Some("t_row0.tnt".to_owned());
+            }
+            ((table, row) == (MATERIAL_TYPES, 5)).then(|| "t_iron.tnt".to_owned())
+        };
+        assert_eq!(load_tint_override(0, &file), None);
+        assert_eq!(load_slot_tints(5, 0, &file).as_deref(), Some("t_iron.tnt"));
+        assert!(!looked.get(), "row 0 was looked up");
+    }
+
+    /// 0x00749B22: any other row, a negative one too, is looked up in tint_override and its file is the slot's.
+    #[test]
+    fn a_tint_override_row_other_than_0_is_looked_up_in_tint_override() {
+        let file = tint_cells(&[
+            (TINT_OVERRIDE, 7, "t_kcc.tnt"),
+            (TINT_OVERRIDE, -2, "t_neg.tnt"),
+            (MATERIAL_TYPES, 7, "t_wrong.tnt"),
+            (MATERIAL_TYPES, 5, "t_iron.tnt"),
+        ]);
+        assert_eq!(load_tint_override(7, &file).as_deref(), Some("t_kcc.tnt"));
+        assert_eq!(load_tint_override(-2, &file).as_deref(), Some("t_neg.tnt"));
+        assert_eq!(load_tint_override(8, &file), None);
+        assert_eq!(load_slot_tints(5, -2, &file).as_deref(), Some("t_neg.tnt"));
+    }
+
+    /// 0x00749A17: an override row whose cell is empty or missing gives nothing, and the material's tint stands.
+    #[test]
+    fn an_empty_tint_override_cell_leaves_the_materials_tint() {
+        let file = tint_cells(&[(TINT_OVERRIDE, 7, ""), (MATERIAL_TYPES, 5, "t_iron.tnt")]);
+        assert_eq!(load_tint_override(7, &file), None);
+        assert_eq!(load_tint_override(9, &file), None);
+        assert_eq!(load_slot_tints(5, 7, &file).as_deref(), Some("t_iron.tnt"));
+        assert_eq!(load_slot_tints(5, 9, &file).as_deref(), Some("t_iron.tnt"));
+        assert_eq!(load_slot_tints(0, 7, &file), None);
     }
 
     #[test]
