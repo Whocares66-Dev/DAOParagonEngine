@@ -791,6 +791,32 @@ mod tests {
         assert!(movies.crop_to_fill());
     }
 
+    /// OpenMovie 0x00469120, the buffer wider than the movie (r = 1.5) and no crop: the buffer's height tall, the height
+    /// times the movie's aspect wide (+0x30 = W/mw/r, +0x34 = H/mh), the bars at the sides each (W - W/r)/2 (+0x38).
+    #[test]
+    fn a_wider_window_gives_bars_at_the_sides() {
+        let (w, h) = quad((300.0, 100.0), (200, 100), false);
+        assert_eq!((w, h), (200.0, 100.0));
+        assert_eq!((300.0 - w) / 2.0, 50.0, "each side's bar");
+    }
+
+    /// The buffer narrower than the movie (r = 0.5) and no crop: full width, the width over the movie's aspect tall
+    /// (+0x30 = W/mw, +0x34 = H/mh*r), the bars above and below each (H - H*r)/2 (+0x3C).
+    #[test]
+    fn a_narrower_window_gives_bars_above_and_below() {
+        let (w, h) = quad((100.0, 100.0), (200, 100), false);
+        assert_eq!((w, h), (100.0, 50.0));
+        assert_eq!((100.0 - h) / 2.0, 25.0, "each bar above and below");
+    }
+
+    /// Crop-to-fill swaps the branches (0x0046925D, 0x00469270): a narrower buffer gets the full-height picture overflowing
+    /// at the sides, and a wider one the full-width picture overflowing above and below.
+    #[test]
+    fn crop_to_fill_swaps_the_branches() {
+        assert_eq!(quad((100.0, 100.0), (200, 100), true), (200.0, 100.0));
+        assert_eq!(quad((300.0, 100.0), (200, 100), true), (300.0, 150.0));
+    }
+
     /// The aspects equal: neither branch's condition holds (0x0046925D, 0x00469270), the else branch's full window either way.
     #[test]
     fn equal_aspects_fill_the_window_either_way() {
