@@ -164,6 +164,7 @@ gate_one() {  # <commit>...: one gate over these commits
     checks "$B" scratch/gate
     git reset -q
     if [ $fail != 0 ]; then echo "NOT PUSHED (the porter's checks fail; the logs are in scratch/gate)"; return; fi
+    python tools/port_audits.py > /dev/null 2>&1  # the run's results travel with every push (dev/port_audits.csv)
     if [ -n "$(git status --short | grep -v '^??')" ]; then  # fmt and the notes merge folded into the last commit
         git add -u
         git -c core.autocrlf=true commit -q --amend --no-edit
