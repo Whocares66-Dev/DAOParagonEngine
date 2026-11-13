@@ -1337,7 +1337,8 @@ pub const REMOTE_SECOND_W: f32 = 1.0;
 /// drawn node's +0x154, +0x2F8). The first vector is the material's tint times its owner's colour (the owner's +0x2D4;
 /// white without an owner, 0x004F9030), but its w is the owner colour's w, not the tint's (0x004F914D). The second is
 /// (alpha +0x34, fresnel falloff +0x2C, inverted fresnel +0x30 as 1 or 0, 1). With no remote material it is
-/// (1, 1, 1, 1), (0, 1, 0, 1). The owner's colour is not read when there is no remote material.
+/// (1, 1, 1, 1), (0, 1, 0, 1): the owner is reached only through the remote material's +0x38, behind the null test at
+/// 0x004F9029, so an owner colour given with no remote material is ignored.
 pub fn provide_remote_material_params(
     remote: Option<&daolib_sys::RemoteMaterial>,
     owner_colour: Option<Vec4>,
