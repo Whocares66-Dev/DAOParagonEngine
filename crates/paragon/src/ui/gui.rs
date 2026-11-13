@@ -3911,6 +3911,10 @@ fn changes_hero(message: &str) -> bool {
     )
 }
 
+/// The tree's `front_end` once creation is over and the game is under way (tree.rs): what the loading mode creation's end
+/// asks for (`SetGameMode(9, ..)` at 0x007FCB35, in `HandleMessage_CharGenEndMessage` 0x007FCA90) leaves the front end in.
+const FRONT_END_GAME: u8 = 2;
+
 /// The front end's and character creation's messages. True where it was one.
 fn chargen_message(
     message: &str,
@@ -4206,7 +4210,7 @@ fn chargen_message(
             let host = |step: &paragon_core::chargen::CharGenEndStep| {
                 let mut tree = shared.0.lock().unwrap();
                 match step {
-                    paragon_core::chargen::CharGenEndStep::SetGameModeLoading => tree.front_end = 2,
+                    paragon_core::chargen::CharGenEndStep::SetGameModeLoading => tree.front_end = FRONT_END_GAME,
                     paragon_core::chargen::CharGenEndStep::ClearCharGenCreature => tree.chargen_creature = None,
                     _ => {}
                 }
