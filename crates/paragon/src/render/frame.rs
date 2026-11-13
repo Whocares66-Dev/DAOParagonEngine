@@ -2110,6 +2110,85 @@ mod tests {
         );
     }
 
+    /// An effect of two targets and a float whose filters, one a list of `lines`, each draw GenerateAppliedLightMask
+    /// (its first input is the texture parameter Decal0).
+    fn binding(filters: &[&str]) -> Arc<Program> {
+        let filters: String = filters
+            .iter()
+            .map(|lines| {
+                format!(
+                    r#"<filter id="f" material="DABloom">
+                    {lines}
+                    run semantic GenerateAppliedLightMask
+                </filter>"#
+                )
+            })
+            .collect();
+        program(&format!(
+            r#"<Effect id="da_binding" layer="1" minlod="0">
+        <resources>
+            <target id="One" width="4" height="4" format="A8R8G8B8" shared="true"/>
+            <target id="Two" width="4" height="4" format="A8R8G8B8" shared="true"/>
+            <float id="Weight" value="0.5" range="0 1"/>
+        </resources>
+        <implementation>
+            <stage id="default" event="EndFrame">
+                {filters}
+            </stage>
+        </implementation>
+    </Effect>"#
+        ))
+    }
+
+    /// Each draw's first input, in order.
+    fn decals(program: &Program) -> Vec<Texture> {
+        program
+            .steps
+            .iter()
+            .map(|s| match s {
+                Step::Draw(d) => d.inputs[0].clone(),
+                Step::Copy { .. } => panic!("a draw was planned"),
+            })
+            .collect()
+    }
+
+    /// BindTargetToFilter 0x0045D2F0: an unbound texture parameter is bound to the named target (0x0045D396-0x0045D39D),
+    /// which the filter's pass reads.
+    #[test]
+    fn a_texture_parameter_reads_the_target_named() {
+        let program = binding(&["Decal0 = One"]);
+        assert_eq!(decals(&program), [Texture::Target("One".into())]);
+    }
+
+    /// 0x0045D362-0x0045D368: a parameter already bound keeps its first target; a later assignment is ignored.
+    #[test]
+    fn a_bound_texture_parameter_keeps_its_first_target() {
+        let program = binding(&["Decal0 = One\n                    Decal0 = Two"]);
+        assert_eq!(decals(&program), [Texture::Target("One".into())]);
+    }
+
+    /// 0x0045D33E: only a render target (kind 0) is bound; a float, or a name of no resource, leaves the parameter unbound.
+    #[test]
+    fn a_name_of_no_target_binds_nothing() {
+        let program = binding(&["Decal0 = Weight", "Decal0 = Nothing"]);
+        assert_eq!(decals(&program), [Texture::None, Texture::None]);
+    }
+
+    /// GetTextureParameter 0x0045D150 reads the filter's own parameters: a parameter bound in one filter is unbound in
+    /// the next, which binds its own.
+    #[test]
+    fn each_filter_binds_its_own_texture_parameters() {
+        let program = binding(&["Decal0 = One", "Decal0 = Two", ""]);
+        assert_eq!(
+            decals(&program),
+            [
+                Texture::Target("One".into()),
+                Texture::Target("Two".into()),
+                Texture::None
+            ]
+        );
+    }
+
     /// ApplicationTime holds while paused, an effect's own time doesn't (0x0052AE80 against 0x0045EEE0).
     #[test]
     fn the_two_clocks() {
