@@ -594,6 +594,25 @@ pub(crate) struct LevelLamp {
     pub(crate) period_delta: f32,
 }
 
+impl LevelLamp {
+    /// A layout's lamp placed at `at` (the level's space) by the room `room`: the blueprint's colour, radius
+    /// (bp+0x140), Version (bp+0x15D) and flicker values (bp+0x148, +0x14C, +0x150), as
+    /// `ObjectNodePointLightBlueprint::Instantiate` (0x0055FAC0) copies them to its node (0x0055FB0C-0x0055FB47).
+    pub(crate) fn of(lamp: &daolib_sys::Lamp, at: Vec3, room: Option<i32>) -> Self {
+        Self {
+            name: lamp.name.clone(),
+            at,
+            colour: Vec3::from_array(lamp.colour),
+            radius: lamp.radius,
+            version: lamp.version,
+            room,
+            variation: lamp.variation,
+            period: lamp.period,
+            period_delta: lamp.period_delta,
+        }
+    }
+}
+
 /// A light probe of the level, from a room's layout, in the level's space, and the room whose layout placed it.
 #[derive(Clone)]
 pub(crate) struct LevelProbe {
@@ -3061,17 +3080,7 @@ fn room_lights(
             } else {
                 &mut *lamps
             })
-            .push(LevelLamp {
-                name: lamp.name.clone(),
-                at,
-                colour: Vec3::from_array(lamp.colour),
-                radius: lamp.radius,
-                version: lamp.version,
-                room: room_id,
-                variation: lamp.variation,
-                period: lamp.period,
-                period_delta: lamp.period_delta,
-            });
+            .push(LevelLamp::of(lamp, at, room_id));
         }
         // Every probe stays (0x0058E725): an inline list is taken as it is, even all zeros (a cube and a black
         // ambient). A probe without one (the .mtx it names, 0x0055FCB0) is not read yet: no shipped layout has one.
@@ -8605,5 +8614,37 @@ mod set_state_tests {
         assert_eq!(kept(&w), (Some(TARGET), true, SPEED));
         w.set_state(Motion::Idle);
         assert_eq!(kept(&w), (None, false, 0.0));
+    }
+}
+
+#[cfg(test)]
+mod lamp_tests {
+    use super::LevelLamp;
+    use bevy::prelude::*;
+
+    /// `Instantiate` (0x0055FAC0) gives the node the blueprint's colour (`SetColor`, 0x0055FB0C), radius (0x0055FB11) and
+    /// Version (0x0055FB41), and the lamp keeps its flicker values for the controller (0x0055FC31-0x0055FC50).
+    #[test]
+    fn a_layout_lamp_takes_its_blueprints_colour_radius_version_and_flicker() {
+        let layout = daolib_sys::Lamp {
+            name: "torch".into(),
+            at: [1.0, 2.0, 3.0],
+            colour: [0.8, 0.4, 0.2],
+            radius: 6.5,
+            variation: 0.3,
+            period: 0.075,
+            period_delta: 0.025,
+            is_static: false,
+            affect_domain: 2,
+            can_be_occluded: true,
+            version: 1,
+        };
+        let at = Vec3::new(10.0, 20.0, 30.0);
+        let lamp = LevelLamp::of(&layout, at, Some(4));
+        assert_eq!(lamp.colour, Vec3::new(0.8, 0.4, 0.2));
+        assert_eq!(lamp.radius, 6.5);
+        assert_eq!(lamp.version, 1);
+        assert_eq!((lamp.variation, lamp.period, lamp.period_delta), (0.3, 0.075, 0.025));
+        assert_eq!((lamp.at, lamp.room), (at, Some(4)));
     }
 }

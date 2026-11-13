@@ -312,12 +312,52 @@ mod tests {
         assert!(best_light(&[lamp], Vec3::new(8.0, 0.0, 0.0), 1.0).is_some());
     }
 
+    /// `Instantiate` (0x0055FAC0) makes no controller unless the variation is strictly above 0 (0x0055FC08-0x0055FC15):
+    /// 0, a negative value and NaN leave the light steady at 1.0 and take no draw of the shared seed.
     #[test]
     fn a_light_without_variation_is_steady() {
+        for steady in [0.0, -0.5, f32::NAN] {
+            let mut seed = RandomWaveSeed(0);
+            let mut light = sim(steady);
+            for _ in 0..10 {
+                assert_eq!(light.tick(0.016, &mut seed), 1.0);
+            }
+            assert!(light.flicker.is_none());
+            assert_eq!(seed.0, 0);
+        }
+    }
+
+    /// A light whose variation is above 0 gets one controller (0x0055FC31-0x0055FC5B) on its flicker multiplier, whose
+    /// value 1.0 is its base, with the light's variation, period and period delta; the constructor takes three draws.
+    #[test]
+    fn a_flickering_light_waves_about_one_with_its_own_values() {
         let mut seed = RandomWaveSeed(0);
-        let mut light = sim(0.0);
-        assert_eq!(light.tick(0.016, &mut seed), 1.0);
-        assert!(light.flicker.is_none());
+        let mut light = sim(0.3);
+        let mut reference_seed = RandomWaveSeed(0);
+        let mut reference = RandomWave::new(1.0, 0.3, 0.075, 0.025, &mut reference_seed);
+        for _ in 0..50 {
+            assert_eq!(
+                light.tick(0.016, &mut seed),
+                reference.update(0.016, &mut reference_seed)
+            );
+            assert_eq!(seed.0, reference_seed.0);
+        }
+        // Made once: the second tick keeps the first tick's controller.
+        let made = light.flicker.clone().map(|f| f.0);
+        light.tick(0.0, &mut seed);
+        assert_eq!(light.flicker.map(|f| f.0), made);
+    }
+
+    /// The constructor's three draws (0x008155F0) are taken when the controller is made: a first tick within the
+    /// cycle takes no more.
+    #[test]
+    fn making_the_controller_takes_three_draws() {
+        let mut seed = RandomWaveSeed(0);
+        sim(0.3).tick(0.0, &mut seed);
+        let mut reference = RandomWaveSeed(0);
+        RandomWave::new(1.0, 0.3, 0.075, 0.025, &mut reference);
+        assert_ne!(seed.0, 0);
+        assert_eq!(seed.0, reference.0);
     }
 
     #[test]

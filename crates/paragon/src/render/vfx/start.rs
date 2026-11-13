@@ -1039,6 +1039,53 @@ mod tests {
         }
     }
 
+    /// `ObjectNodePointLightBlueprint::Instantiate` (0x0055FAC0) as an effect's light is made: the blueprint's colour
+    /// (`SetColor`, 0x0055FB0C), radius (0x0055FB11), domain and flicker values, its flicker 1.0 and no controller yet.
+    #[test]
+    fn an_effect_light_takes_its_blueprints_colour_radius_and_flicker() {
+        let light = daolib_sys::EffectLight {
+            colour: [0.9, 0.6, 0.3, 1.0],
+            radius: 4.5,
+            intensity_variation: 0.2,
+            intensity_period: 0.1,
+            intensity_period_delta: 0.05,
+            affect_domain: 1,
+            use_variation_tint: false,
+        };
+        let mut effect = daolib_sys::Effect::default();
+        effect.items = vec![EffectItem {
+            name: "lamp".into(),
+            kind: "nplt".into(),
+            light: Some(light),
+            ..Default::default()
+        }];
+        let asset = Arc::new(EffectAsset {
+            row: daolib_sys::EffectRow::default(),
+            priority: 0,
+            tint: None,
+            effect,
+            phases: Default::default(),
+            materials: Vec::new(),
+            splat_materials: Vec::new(),
+            meshes: Vec::new(),
+        });
+        let mut ecs = World::new();
+        let owner = ecs.spawn_empty().id();
+        let level_root = ecs.spawn_empty().id();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, &ecs);
+        let made = spawn_effect(&mut commands, &mut meshes, asset, owner, &[], level_root, None, 1.0);
+        assert_eq!(made.lights.len(), 1);
+        let sim = &made.lights[0];
+        assert_eq!(sim.colour, Vec4::new(0.9, 0.6, 0.3, 1.0));
+        assert_eq!(sim.radius, 4.5);
+        assert_eq!(sim.domain, 1);
+        assert_eq!(sim.wave, (0.2, 0.1, 0.05));
+        assert_eq!((sim.intensity, sim.tint), (1.0, Vec4::ONE));
+        assert!(sim.flicker.is_none());
+    }
+
     /// Fixture: a scale and a tint an effect gives its visual.
     const FIXTURE_SCALE: f32 = 2.0;
     /// Fixture: a tint an effect gives its visual.

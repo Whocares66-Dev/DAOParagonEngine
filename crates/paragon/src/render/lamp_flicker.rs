@@ -247,11 +247,32 @@ mod tests {
         }
     }
 
+    /// `Instantiate` (0x0055FAC0) makes the controller only for a variation strictly above 0 (`fldz`, `fcomp`,
+    /// `test ah, 5`, `jp`, 0x0055FC08-0x0055FC15): 0, a negative value and NaN make none, and use no draw.
     #[test]
     fn only_a_variation_above_zero_flickers() {
         let mut seed = RandomWaveSeed(0);
-        assert!(LampFlicker::of(LampSlot::Lamp(0), 0.0, 0.075, 0.025, &mut seed).is_none());
-        assert!(LampFlicker::of(LampSlot::Lamp(0), -1.0, 0.075, 0.025, &mut seed).is_none());
+        for steady in [0.0, -1.0, f32::NAN] {
+            assert!(LampFlicker::of(LampSlot::Lamp(0), steady, 0.075, 0.025, &mut seed).is_none());
+        }
+        assert_eq!(seed.0, 0);
         assert!(LampFlicker::of(LampSlot::Lamp(0), 0.1, 0.075, 0.025, &mut seed).is_some());
+    }
+
+    /// The controller (0x0055FC31-0x0055FC5B) aims at the node's flicker multiplier, 1.0, given as its initial value
+    /// too, with the lamp's variation, period and period delta; its constructor (0x008155F0) takes three draws.
+    #[test]
+    fn a_flickering_lamp_starts_at_factor_one_and_waves_about_one() {
+        let mut seed = RandomWaveSeed(0);
+        let lamp = LampFlicker::of(LampSlot::Fill(2), 0.4, 0.075, 0.025, &mut seed).unwrap();
+        assert_eq!(lamp.factor, 1.0);
+        assert_eq!(lamp.slot, LampSlot::Fill(2));
+        let mut reference = RandomWaveSeed(0);
+        assert_eq!(lamp.wave, RandomWave::new(1.0, 0.4, 0.075, 0.025, &mut reference));
+        let mut three = RandomWaveSeed(0);
+        for _ in 0..3 {
+            three.draw();
+        }
+        assert_eq!(seed.0, three.0);
     }
 }
