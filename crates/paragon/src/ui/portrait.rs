@@ -1214,6 +1214,39 @@ mod tests {
         assert_eq!(pose.pitch, 3.5);
     }
 
+    /// GetPortraitTurnLeftRight (0x007FE920) returns the record's turn (+0x5C) as stored: no conversion, no wrap, no clamp,
+    /// no sign change (0x007FE935).
+    #[test]
+    fn the_turn_left_right_slider_reads_the_turn_as_stored() {
+        for turn in [23.5, 0.0, -90.0, 370.0, 65505.0] {
+            let mut pose = Pose::DEFAULT;
+            pose.rotation = turn;
+            assert_eq!(slider_value(&pose, 0x33), Some(turn));
+        }
+    }
+
+    /// The Turn Left / Right getter (0x007FE920) reads the +0x5C that its setter (0x007FF350) writes: a turn moved in reads
+    /// back unchanged, and moving any other portrait slider leaves it as it was.
+    #[test]
+    fn the_turn_left_right_slider_reads_back_what_its_setter_wrote() {
+        let mut pose = Pose::DEFAULT;
+        apply_moves(&mut pose, &[(0x33, 45.0)]);
+        assert_eq!(slider_value(&pose, 0x33), Some(45.0));
+        apply_moves(
+            &mut pose,
+            &[
+                (0x32, 9.0),
+                (0x34, 1.0),
+                (0x35, 2.0),
+                (0x36, 4.0),
+                (0x38, 5.0),
+                (0x39, 6.0),
+            ],
+        );
+        assert_eq!(slider_value(&pose, 0x33), Some(45.0));
+        assert_eq!(pose.rotation, 45.0);
+    }
+
     /// A table of rows (appearance, override), each row its own index.
     fn table(
         rows: &[(Option<i32>, &str)],
