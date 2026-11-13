@@ -1783,6 +1783,35 @@ mod tests {
         }
     }
 
+    /// FrameBufferEffect::BlendFrom 0x0045F8A0 walks every resource (the loop back at 0x0045F9F9), pairing each with the
+    /// other's of the same program: each float apart starts its own ramp, a float alike is left.
+    #[test]
+    fn a_blend_walks_every_float_of_the_effect() {
+        let program = Arc::new(Program {
+            floats: ["A", "B", "C"]
+                .into_iter()
+                .map(|name| FloatResource {
+                    name: name.to_owned(),
+                    value: 0.0,
+                })
+                .collect(),
+            ..(*named("x", 0, 0, false)).clone()
+        });
+        let mut this = Instance::new(program.clone(), Owner::Game);
+        let mut other = Instance::new(program, Owner::Game);
+        for (name, mine, theirs) in [("A", 1.0, 5.0), ("B", 2.0, 2.0), ("C", 3.0, 7.0)] {
+            this.set_value(name, mine);
+            other.set_value(name, theirs);
+        }
+        let mut list = vec![this];
+        blend_values_from(&mut list, &[other], 2.0);
+        let floats = &list[0].floats;
+        assert_eq!(floats[0].ramp.map(|r| (r.from, r.duration)), Some((5.0, 2.0)));
+        assert!(floats[1].ramp.is_none());
+        assert_eq!(floats[2].ramp.map(|r| (r.from, r.duration)), Some((7.0, 2.0)));
+        assert_eq!((list[0].get("A"), list[0].get("B"), list[0].get("C")), (5.0, 2.0, 7.0));
+    }
+
     /// A blend leaves this float's own value (+0x2C): the ramp ends at it.
     #[test]
     fn a_blend_keeps_this_ones_own_value() {
