@@ -3,9 +3,9 @@
 
 /// The draws the spawn count makes, on the emitter's stream (0x00C31994).
 pub trait SpawnDraws {
-    /// `RandomSignedUnitFloat` (0x0053DF30): -1 to 1.
+    /// `RandomSignedUnitFloat` (0x0053DF30): -1 to 1, [`random_signed_unit_float`] of the stream's next bits.
     fn signed_unit(&mut self) -> f32;
-    /// `RandomUnitFloat` (0x0053DEF0): 0 to 1.
+    /// `RandomUnitFloat` (0x0053DEF0): 0 to 1, [`random_unit_float`] of the stream's next bits.
     fn unit(&mut self) -> f32;
 }
 
@@ -20,6 +20,25 @@ pub struct SpawnRates {
     pub birth_rate: f32,
     /// The birth rate's range (+0x340).
     pub birth_rate_range: f32,
+}
+
+/// `RandomSignedUnitFloat`'s scale, 2 / 32767 (the double at 0x00AF7EB8, multiplied at 0x0053DF54).
+const SIGNED_UNIT_SCALE: f64 = 2.0 / 32767.0;
+/// `RandomSignedUnitFloat`'s offset (the double at 0x00ADE218, taken off at 0x0053DF5A).
+const SIGNED_UNIT_OFFSET: f64 = 1.0;
+/// `RandomUnitFloat`'s scale, 1 / 32767 (the double at 0x00AF7EB0, multiplied at 0x0053DF14).
+const UNIT_SCALE: f64 = 1.0 / 32767.0;
+
+/// `RandomSignedUnitFloat` (0x0053DF30) of the stream's next 15 bits (0 to 32767): the bits times 2 / 32767 less 1 as
+/// the x87 carries them, rounded to a float once, at the store (0x0053DF60). -1 to 1.
+pub fn random_signed_unit_float(bits: u32) -> f32 {
+    (f64::from(bits) * SIGNED_UNIT_SCALE - SIGNED_UNIT_OFFSET) as f32
+}
+
+/// `RandomUnitFloat` (0x0053DEF0) of the stream's next 15 bits (0 to 32767): the bits times 1 / 32767 as the x87
+/// carries them, rounded to a float at the store (0x0053DF1A). 0 to 1.
+pub fn random_unit_float(bits: u32) -> f32 {
+    (f64::from(bits) * UNIT_SCALE) as f32
 }
 
 /// 2^32, added to a negative count read as unsigned (the float at 0x00AE095C).
@@ -77,8 +96,9 @@ pub fn compute_spawn_count(
         return 0;
     }
     if rates.per_metre {
-        let [x, y, z] = movement;
-        let squared = (f64::from(z) * f64::from(z) + f64::from(x) * f64::from(x) + f64::from(y) * f64::from(y)) as f32;
+        let [x, y, z] = movement.map(f64::from);
+        // 0x0053ECDE-0x0053ECEE: x's and y's squares summed, then z's added, stored as a float.
+        let squared = (x * x + y * y + z * z) as f32;
         // FastSqrt answers 0 at 0 or less; a sum of squares is never below 0.
         let length = if squared > 0.0 || squared.is_nan() {
             squared.sqrt()
@@ -436,5 +456,127 @@ mod tests {
         assert_eq!(n, 1);
         assert_eq!(carry, 0.0);
         assert_eq!((draws.signed_made, draws.unit_made), (0, 0));
+    }
+
+    /// One step with the draws given: (count, carry after, armed after, signed draws made, unit draws made).
+    fn step(
+        rates: SpawnRates,
+        carry: f32,
+        armed: bool,
+        movement: [f32; 3],
+        dt: f32,
+        signed: &[f32],
+        unit: &[f32],
+    ) -> (i32, f32, bool, usize, usize) {
+        let mut draws = Draws {
+            signed: signed.to_vec(),
+            unit: unit.to_vec(),
+            ..Default::default()
+        };
+        let (mut carry, mut armed) = (carry, armed);
+        let n = compute_spawn_count(&rates, &mut carry, &mut armed, movement, dt, &mut draws);
+        (n, carry, armed, draws.signed_made, draws.unit_made)
+    }
+
+    #[test]
+    fn an_armed_burst_whose_range_takes_it_below_zero_spawns_a_negative_count() {
+        // 1 - 1 * 4.5 = -3.5, truncated toward zero.
+        assert_eq!(
+            step(rates(1, false, 1.0, 4.5), 0.0, true, [0.0; 3], 0.5, &[-1.0], &[]),
+            (-3, 0.0, false, 1, 0)
+        );
+    }
+
+    #[test]
+    fn by_the_metre_no_move_adds_nothing_and_short_moves_gather_into_a_long_ones_births() {
+        // No move: the carry stays, and the signed draw is made even with no range.
+        assert_eq!(
+            step(rates(0, true, 1.0, 0.0), 0.5, false, [0.0; 3], 0.5, &[0.0], &[]),
+            (0, 0.5, false, 1, 0)
+        );
+        // Four quarter metres at one a metre: none, none, none, then one, nothing kept.
+        let mut draws = Draws {
+            signed: vec![0.0; 4],
+            ..Default::default()
+        };
+        let (mut carry, mut armed) = (0.0, false);
+        let counts: Vec<i32> = (0..4)
+            .map(|_| {
+                compute_spawn_count(
+                    &rates(0, true, 1.0, 0.0),
+                    &mut carry,
+                    &mut armed,
+                    [0.25, 0.0, 0.0],
+                    0.5,
+                    &mut draws,
+                )
+            })
+            .collect();
+        assert_eq!(counts, [0, 0, 0, 1]);
+        assert_eq!(carry, 0.0);
+        assert_eq!(
+            step(rates(0, true, 1.0, 0.0), 0.0, false, [1.0, 0.0, 0.0], 0.5, &[0.0], &[]),
+            (1, 0.0, false, 1, 0)
+        );
+    }
+
+    #[test]
+    fn by_the_second_with_a_range_exactly_one_is_a_count_and_zero_spawns_on_a_unit_draw_of_zero() {
+        // (3 - 1) * 0.5 = 1: a count, with no unit draw.
+        assert_eq!(
+            step(rates(0, false, 3.0, 1.0), 0.0, false, [0.0; 3], 0.5, &[-1.0], &[]),
+            (1, 0.0, false, 1, 0)
+        );
+        // (1 - 1) * 0.5 = 0: one against a unit draw of 0, none against any above.
+        assert_eq!(
+            step(rates(0, false, 1.0, 1.0), 0.0, false, [0.0; 3], 0.5, &[-1.0], &[0.0]),
+            (1, 0.0, false, 1, 1)
+        );
+        assert_eq!(
+            step(rates(0, false, 1.0, 1.0), 0.0, false, [0.0; 3], 0.5, &[-1.0], &[0.5]),
+            (0, 0.0, false, 1, 1)
+        );
+    }
+
+    #[test]
+    fn by_the_second_with_a_range_a_count_of_one_or_more_leaves_the_carry() {
+        // (10 + 0.5 * 4) * 0.25 = 3.
+        assert_eq!(
+            step(
+                rates(0, false, 10.0, 4.0),
+                0.3,
+                false,
+                [3.0, 4.0, 0.0],
+                0.25,
+                &[0.5],
+                &[]
+            ),
+            (3, 0.3, false, 1, 0)
+        );
+    }
+
+    #[test]
+    fn a_negative_step_with_a_range_spawns_only_on_a_unit_draw_of_zero() {
+        // The step taken as 0, x is 0 whatever the drawn rate.
+        assert_eq!(
+            step(rates(0, false, 2.0, 1.0), 0.5, false, [0.0; 3], -1.0, &[1.0], &[0.25]),
+            (0, 0.5, false, 1, 1)
+        );
+    }
+
+    #[test]
+    fn the_signed_draw_is_the_bits_times_two_over_32767_less_one_rounded_once() {
+        assert_eq!(random_signed_unit_float(0), -1.0);
+        assert_eq!(random_signed_unit_float(32767), 1.0);
+        // 16383 * 2 / 32767 - 1 = -1 / 32767, which a float's division before the subtraction misses.
+        assert_eq!(random_signed_unit_float(16383), (-1.0_f64 / 32767.0) as f32);
+        assert_eq!(random_signed_unit_float(16384), (1.0_f64 / 32767.0) as f32);
+    }
+
+    #[test]
+    fn the_unit_draw_is_the_bits_over_32767() {
+        assert_eq!(random_unit_float(0), 0.0);
+        assert_eq!(random_unit_float(32767), 1.0);
+        assert_eq!(random_unit_float(16384), (16384.0_f64 / 32767.0) as f32);
     }
 }

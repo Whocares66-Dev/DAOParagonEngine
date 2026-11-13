@@ -84,11 +84,11 @@ impl Lcg {
 /// The spawn count's draws (0x0053EC80): `RandomSignedUnitFloat` (0x0053DF30) and `RandomUnitFloat` (0x0053DEF0, rand / 32767).
 impl paragon_core::emitter::SpawnDraws for Lcg {
     fn signed_unit(&mut self) -> f32 {
-        self.signed()
+        paragon_core::emitter::random_signed_unit_float(self.raw())
     }
 
     fn unit(&mut self) -> f32 {
-        self.u()
+        paragon_core::emitter::random_unit_float(self.raw())
     }
 }
 
