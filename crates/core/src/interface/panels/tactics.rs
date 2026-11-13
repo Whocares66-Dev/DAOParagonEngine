@@ -339,6 +339,14 @@ impl Lists<'_> {
         self.abilities(creature, target, base)
     }
 
+    /// `GuiFSCommand::ListTacticModalAbilities` 0x00714D30, "<creature>": the creature `atoi` reads from the whole
+    /// argument (0x00714D6E, [`crate::atol`]: the leading number only, clamped to a long, 0 for none) taken as unsigned,
+    /// given to `ListModalAbilities` (0x007AEF50, [`Self::modal_abilities`]); the modes are set as `_root.fsc_retval`'s
+    /// int array (0x00714DB6), an empty list as an empty array.
+    pub fn list_tactic_modal_abilities(&self, args: &str) -> Vec<i32> {
+        self.modal_abilities(crate::atol(args) as u32)
+    }
+
     /// 0x007AEF50: the creature's abilities whose UseType is 2 (a mode) and ShowInTactics is set.
     pub fn modal_abilities(&self, creature: u32) -> Vec<i32> {
         self.abilities_of(creature)
@@ -1175,6 +1183,68 @@ mod tests {
                 "creature {id}"
             );
         }
+    }
+
+    /// `ListTacticModalAbilities` 0x00714D30 over these members (modes per [`modal_columns`]), given its argument.
+    fn list_tactic_modal_abilities(members: &[Member], args: &str) -> Vec<i32> {
+        let tables = Tables::default();
+        modal_lists(&modal_columns, &tables, members).list_tactic_modal_abilities(args)
+    }
+
+    /// 0x00714D30 gives `ListModalAbilities` `atoi` of the whole argument (0x00714D6E): blanks and a sign, then the
+    /// leading decimal digits only; trailing text, a fraction, an exponent or a second number is ignored; no number is
+    /// creature 0.
+    #[test]
+    fn list_tactic_modal_abilities_reads_the_creature_with_atoi() {
+        let members = [member_with(7, &[10]), member_with(70, &[11]), member_with(0, &[20])];
+        let list = |a| list_tactic_modal_abilities(&members, a);
+        assert_eq!(list("7"), [10]);
+        assert_eq!(list("  +7abc"), [10]);
+        assert_eq!(list("7.9"), [10]);
+        assert_eq!(list("7e1"), [10], "7, not 70");
+        assert_eq!(list("7 70"), [10], "the first number only");
+        assert_eq!(list("70"), [11]);
+        assert_eq!(list(""), [20]);
+        assert_eq!(list("x 7"), [20]);
+        assert_eq!(list("-x"), [20]);
+    }
+
+    /// `atoi` clamps a number past a long to its ends rather than wrapping it; a negative one keeps its 32-bit pattern
+    /// as the creature id (pushed as is, 0x00714D78).
+    #[test]
+    fn list_tactic_modal_abilities_clamps_a_long_and_keeps_a_negative_s_bits() {
+        let members = [
+            member_with(i32::MAX as u32, &[10]),
+            member_with(i32::MIN as u32, &[11]),
+            member_with(u32::MAX, &[20]),
+            member_with(1, &[30]),
+        ];
+        let list = |a| list_tactic_modal_abilities(&members, a);
+        assert_eq!(list("99999999999"), [10]);
+        assert_eq!(list("2147483647"), [10]);
+        assert_eq!(list("-99999999999"), [11]);
+        assert_eq!(list("-2147483648"), [11]);
+        assert_eq!(list("-1"), [20]);
+        assert_eq!(list("4294967297"), [10], "clamped, not wrapped to 1");
+    }
+
+    /// `_root.fsc_retval` is what `ListModalAbilities` (0x007AEF50) gives for the creature, in its order: modes shown in
+    /// tactics, talents then spells then skills.
+    #[test]
+    fn list_tactic_modal_abilities_answers_list_modal_abilities_in_order() {
+        let members = [member_with(7, &[31, 20, 13, 12, 11, 40, 30, 10, 21])];
+        assert_eq!(list_tactic_modal_abilities(&members, "7"), [11, 10, 20, 21, 31, 30]);
+    }
+
+    /// With nothing listed 0x00714D30 still answers an empty array (null data, count 0, 0x00714D9E): a creature not
+    /// there, or one with no mode shown in tactics.
+    #[test]
+    fn list_tactic_modal_abilities_answers_empty_when_nothing_is_listed() {
+        let members = [member_with(7, &[12, 13, 40]), member_with(9, &[])];
+        assert_eq!(list_tactic_modal_abilities(&members, "7"), Vec::<i32>::new());
+        assert_eq!(list_tactic_modal_abilities(&members, "9"), Vec::<i32>::new());
+        assert_eq!(list_tactic_modal_abilities(&members, "8"), Vec::<i32>::new());
+        assert_eq!(list_tactic_modal_abilities(&[], "7"), Vec::<i32>::new());
     }
 
     /// A row with every field its own: `k` sets the copied fields apart from another row's, the item too.
