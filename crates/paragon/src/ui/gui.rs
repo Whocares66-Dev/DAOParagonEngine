@@ -2176,6 +2176,18 @@ impl Hook {
         self.calls.lock().unwrap().push(line);
     }
 
+    /// The text of the attribute a `GetValue`/`GetString`/`GetNumber` path names (`TokenManager::Find` 0x005C6E80), none
+    /// for a path the tree lacks, which is logged the first time it is asked for.
+    fn tree_value(&self, name: &str, path: &str) -> Option<String> {
+        let mut tree = self.tree.lock().unwrap();
+        let text = tree.get(path);
+        if text.is_none() && tree.missing.insert(path.to_owned()) {
+            drop(tree);
+            self.log(format!("{name} {path}: nothing"));
+        }
+        text
+    }
+
     /// A movie's message sent (`Messages::Send` 0x004D20C0), by the fscommand's text or `GuiExternal::SendMessage`'s
     /// values (0x0051C800) made into the same text.
     fn send_message(&mut self, message: &str) {
@@ -2610,22 +2622,24 @@ impl Host for Hook {
                     self.send_message(message);
                 })
             }
-            "GetValue" | "GetString" | "GetNumber" => {
-                let mut tree = self.tree.lock().unwrap();
-                match tree.get(path) {
-                    Some(text) if name == "GetNumber" => ExternalValue::Number(text.parse().unwrap_or(0.0)),
-                    Some(text) => ExternalValue::String(text),
-                    None => {
-                        if tree.missing.insert(path.to_owned()) {
-                            drop(tree);
-                            self.log(format!("{name} {path}: nothing"));
-                        }
-                        // All three answer a null (GFx type 1) for a path the tree lacks: `GuiExternal::GetValue` 0x0051EC60 and
-                        // `GetNumber` 0x0051CFD0 (`GetString` 0x0051EE00 is GetValue's jump).
-                        ExternalValue::Null
-                    }
-                }
+            // `GuiExternal::GetNumber` 0x0051CFD0 (core's `gui_external_get_number`): one string argument, its attribute's
+            // number; anything else null.
+            "GetNumber" => {
+                let string = match args.first() {
+                    Some(ExternalValue::String(p)) => Some(p.as_str()),
+                    _ => None,
+                };
+                paragon_core::gui_external_get_number(args.len(), string, |path| {
+                    self.tree_value(name, path).map(|text| text.parse().unwrap_or(0.0))
+                })
+                .map_or(ExternalValue::Null, ExternalValue::Number)
             }
+            "GetValue" | "GetString" => match self.tree_value(name, path) {
+                Some(text) => ExternalValue::String(text),
+                // A null (GFx type 1) for a path the tree lacks: `GuiExternal::GetValue` 0x0051EC60 (`GetString` 0x0051EE00
+                // is GetValue's jump).
+                None => ExternalValue::Null,
+            },
             // The characters the front movie's text field refuses (the popups' name entry): `GuiExternal::FilterKeyboardInput`
             // 0x0051C760: with exactly one argument (0x0051C78F), its string to `ScaleformManager::SetKeyboardFilter` 0x005110F0,
             // which pushes the text field's input group for a filter and pops it for none; any other count changes nothing.

@@ -148,6 +148,26 @@ pub fn gui_fs_command_advance_frame(advanced: &mut i32) -> Option<f32> {
     Some(GUI_FS_COMMAND_ADVANCE_FRAME_DT)
 }
 
+/// The argument count `GuiExternal::GetNumber` takes (`MOV EDI, 0x1` at 0x0051CFF5, compared at 0x0051CFFA).
+const GUI_EXTERNAL_GET_NUMBER_ARGS: usize = 1;
+
+/// `GuiExternal::GetNumber` 0x0051CFD0: with exactly one argument (0x0051CFFA) and it a string (GFx type 4, 0x0051D008),
+/// the attribute the string names (`TokenManager::Find` 0x005C6E80) answers its number (slot +0x34, 0x0051D073; `find`),
+/// a number to the movie (GFx type 3, 0x0051D079); a path naming no attribute (`Find` null or `g_nullAttribute`,
+/// 0x0051D04C, 0x0051D050), any other count or a first argument that is not a string answer null (GFx type 1, 0x0051D0A1,
+/// 0x0051D0DA), the last two without a lookup. `count` is the arguments' count, `path` the first's string (`None` for
+/// none or not a string); `None` answered is null.
+pub fn gui_external_get_number(
+    count: usize,
+    path: Option<&str>,
+    find: impl FnOnce(&str) -> Option<f64>,
+) -> Option<f64> {
+    if count != GUI_EXTERNAL_GET_NUMBER_ARGS {
+        return None;
+    }
+    find(path?)
+}
+
 /// `GUI::MovieRecord::Step` 0x0051ADA0: the time a movie is advanced by, the frame's dt times the movie's time scale
 /// (`FLD` of +0x30 at 0x0051AE23, `FMUL` at 0x0051AE26), stored as a float (0x0051AE35).
 pub fn movie_record_step_dt(dt: f32, time_scale: f32) -> f32 {
@@ -157,6 +177,51 @@ pub fn movie_record_step_dt(dt: f32, time_scale: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One string argument: the attribute the path names answers its number (slot +0x34, 0x0051D073), looked up by that
+    /// path (`Find` 0x005C6E80).
+    #[test]
+    fn get_number_0x0051cfd0_answers_the_named_attributes_number() {
+        let mut asked = None;
+        let answer = gui_external_get_number(1, Some("GUI.Gold"), |path| {
+            asked = Some(path.to_owned());
+            Some(42.5)
+        });
+        assert_eq!(answer, Some(42.5));
+        assert_eq!(asked.as_deref(), Some("GUI.Gold"));
+    }
+
+    /// A path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051D04E/0x0051D056) answers null.
+    #[test]
+    fn get_number_0x0051cfd0_answers_null_for_a_path_naming_no_attribute() {
+        assert_eq!(gui_external_get_number(1, Some("GUI.Nothing"), |_| None), None);
+    }
+
+    /// Any count but one (0x0051CFFE) answers null without a lookup, even with the first argument a string.
+    #[test]
+    fn get_number_0x0051cfd0_answers_null_without_a_lookup_for_any_count_but_one() {
+        for (count, path) in [(0, None), (2, Some("GUI.Gold")), (3, Some("GUI.Gold"))] {
+            let mut looked = false;
+            let answer = gui_external_get_number(count, path, |_| {
+                looked = true;
+                Some(1.0)
+            });
+            assert_eq!(answer, None, "count {count}");
+            assert!(!looked, "count {count}");
+        }
+    }
+
+    /// One argument that is not a string (0x0051D00B) answers null without a lookup.
+    #[test]
+    fn get_number_0x0051cfd0_answers_null_without_a_lookup_for_an_argument_not_a_string() {
+        let mut looked = false;
+        let answer = gui_external_get_number(1, None, |_| {
+            looked = true;
+            Some(1.0)
+        });
+        assert_eq!(answer, None);
+        assert!(!looked);
+    }
 
     /// The table number `GetNum2DARows` 0x0051C4B0 looks up: the whole argument read by `ForScript_StringToInt`
     /// (0x0051C50E, `wcstol` base 0).
