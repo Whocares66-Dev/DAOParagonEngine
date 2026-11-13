@@ -17,7 +17,8 @@
 //! - **The look** (SetSeen 0x005D2210, Show 0x005D2360): a room's darkness d fades to 1.0 never seen, 0.7 seen before,
 //!   0.0 in view, over 0.7 s, at once while loading (game mode 9). It is the room's scene objects' mml_vTintColor
 //!   (0, 0, 0, d): the Ch1 and Static shaders give lit x (1 - d) (their tint maths, dao_static.wesl and
-//!   dao_character.wesl, already ported). A never-seen room is not drawn at all (Show(false)).
+//!   dao_character.wesl, already ported). A room fully dark (1.0, a never-seen room once its fade ends) is not drawn at all
+//!   (`CRoom::UpdateDarkness` 0x005D2DF0: Show(darkness != 1), `paragon_core::room_rules::room_shown`).
 //! - **Creatures and placeables** in a never-seen room are not drawn (the observed result; how the exe does it is not
 //!   read). Their scripts and AI run on.
 //! - **A cut suspends the area** (CCArea::SuspendForCutscene 0x0067C980, from the cut player's step to state 2,
@@ -44,7 +45,7 @@ use std::sync::Mutex;
 // The room rules (the script object state keys of a placeable's RoomIDs, the states, the darkness fade, the walk of the room
 // graph, the doors) are paragon-core's `room_rules`.
 pub use paragon_core::room_rules::{IN_VIEW, NEVER_SEEN, ROOM_1, ROOM_2, SEEN_BEFORE};
-use paragon_core::room_rules::{SineFade, dark_target};
+use paragon_core::room_rules::{SineFade, dark_target, room_shown};
 
 /// The entity of a room (its `.rml`), by its number.
 #[derive(Component, Clone, Copy)]
@@ -443,9 +444,9 @@ fn apply_rooms(
             ..default()
         };
     }
-    // Show(false) of a never-seen room.
+    // Show(darkness != 1) of each room (`CRoom::ApplyDarknessLevel` 0x005D2800 from `CRoom::UpdateDarkness` 0x005D2DF0).
     for (node, mut visibility) in &mut nodes {
-        let wanted = if vis.state_of(node.0) == Some(NEVER_SEEN) {
+        let wanted = if !room_shown(vis.dark_of(node.0)) {
             Visibility::Hidden
         } else {
             Visibility::Inherited

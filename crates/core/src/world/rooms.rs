@@ -70,6 +70,19 @@ impl SineFade {
     }
 }
 
+/// The darkness at which a room is hidden: fully dark (`CRoom::ApplyDarknessLevel` 0x005D2800, the FLD1 at 0x005D2843).
+pub const DARK_HIDDEN: f32 = 1.0;
+
+/// Whether a room is drawn at `darkness`: `CRoom::UpdateDarkness` (0x005D2DF0), each frame for a loaded room, advances the
+/// fade ([`SineFade::advance`]) and, when its level differs from the one last applied (+0x36C), gives it to
+/// `CRoom::ApplyDarknessLevel` (0x005D2800), which keeps it as the room's darkness (+0x364) and calls `Show` (slot +0x7C,
+/// 0x005D2360) with it not [`DARK_HIDDEN`]. So a room is hidden only once its darkness is exactly 1: a never-seen room
+/// fading toward black stays drawn until the fade ends, and one fading out of black is drawn from its first step. The
+/// room's fade switch (+0x2F4, 0 making the darkness 0) is set by the constructor (0x005D370B) and nothing here clears it.
+pub fn room_shown(darkness: f32) -> bool {
+    darkness != DARK_HIDDEN
+}
+
 /// A room's darkness it fades toward by its state: black never seen, [`DARK_SEEN_BEFORE`] seen before, none in view.
 pub fn dark_target(state: Option<u8>) -> f32 {
     match state {
@@ -238,6 +251,53 @@ mod tests {
         let level = fade.level;
         fade.advance(1.0);
         assert_eq!(fade.level, level);
+    }
+
+    /// 0x005D2E0A: a loaded room's fade advances by the frame's seconds, easing toward its target and arriving after
+    /// [`FADE_SECONDS`].
+    #[test]
+    fn update_darkness_advances_the_fade_by_the_frames_seconds() {
+        let mut fade = SineFade::settled(0.0);
+        fade.retarget(DARK_SEEN_BEFORE);
+        fade.advance(FADE_SECONDS / 2.0);
+        assert!((fade.level - DARK_SEEN_BEFORE / 2.0).abs() < 1e-6);
+        fade.advance(FADE_SECONDS / 2.0);
+        assert_eq!(fade.level, DARK_SEEN_BEFORE);
+    }
+
+    /// 0x005D2E0F, 0x005D2835: the darkness given to the room is the fade's level, and the room is shown by that level.
+    #[test]
+    fn update_darkness_gives_the_room_its_fades_level() {
+        let mut fade = SineFade::settled(0.0);
+        fade.retarget(1.0);
+        fade.advance(FADE_SECONDS / 2.0);
+        assert!((fade.level - 0.5).abs() < 1e-6);
+        assert!(room_shown(fade.level));
+    }
+
+    /// 0x005D2843-0x005D285B: Show(darkness != 1.0): a room fully dark is hidden.
+    #[test]
+    fn update_darkness_hides_a_room_fully_dark() {
+        assert!(!room_shown(DARK_HIDDEN));
+        assert!(!room_shown(SineFade::settled(1.0).level));
+    }
+
+    /// Show(darkness != 1.0): any darkness below 1 is shown, seen before's 0.7 too; a room fading to black is drawn until its
+    /// fade ends, and one fading out of black is drawn from its first step.
+    #[test]
+    fn update_darkness_shows_a_room_below_fully_dark() {
+        assert!(room_shown(0.0));
+        assert!(room_shown(DARK_SEEN_BEFORE));
+        assert!(room_shown(0.999));
+        let mut fade = SineFade::settled(0.0);
+        fade.retarget(1.0);
+        fade.advance(FADE_SECONDS * 0.99);
+        assert!(room_shown(fade.level), "still fading toward black");
+        fade.advance(FADE_SECONDS);
+        assert!(!room_shown(fade.level), "the fade ended at exactly 1");
+        fade.retarget(0.0);
+        fade.advance(0.01);
+        assert!(room_shown(fade.level), "out of black from the first step");
     }
 
     #[test]
