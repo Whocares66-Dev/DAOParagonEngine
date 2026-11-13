@@ -51,26 +51,6 @@ pub fn contains_point<P: Copy + Into<[f32; 2]>>(p: [f32; 2], outline: &[P]) -> b
     count & 1 == 1
 }
 
-/// The unsigned angle between two vectors in the plane (`Vector3::AngleBetweenRadians` 0x004D4C20: both taken with z 0 and
-/// normalised, a vector too short to normalise (squared length below 1e-6, `Vector3::Normalized`) becoming (1, 0); then
-/// `AngleBetweenUnit` 0x004D4B80: acos of the dot, 0 or pi when its magnitude is 1 or more).
-fn angle_between(a: [f32; 2], b: [f32; 2]) -> f32 {
-    fn unit(v: [f32; 2]) -> [f32; 2] {
-        let l2 = v[0] * v[0] + v[1] * v[1];
-        if l2 < 1e-6 {
-            return [1.0, 0.0];
-        }
-        let k = 1.0 / l2.sqrt();
-        [k * v[0], k * v[1]]
-    }
-    let (a, b) = (unit(a), unit(b));
-    let dot = a[0] * b[0] + a[1] * b[1];
-    if dot.abs() >= 1.0 {
-        return if dot < 0.0 { std::f32::consts::PI } else { 0.0 };
-    }
-    dot.acos()
-}
-
 /// Whether a point is inside a polygon by the angles it subtends (`Geometry::PointInPolygon2D` 0x004EB100): the angles between
 /// the vectors from the point to each pair of successive vertices (the last to the first) are summed, and the point is inside
 /// when the sum reaches pi. The angles are unsigned (acos), so the sum is the angle round the point for a point inside a convex
@@ -84,7 +64,10 @@ pub fn point_in_polygon_2d(point: [f32; 2], polygon: &[[f32; 2]]) -> bool {
     let sum: f32 = (0..n)
         .map(|i| {
             let (a, b) = (polygon[i], polygon[(i + 1) % n]);
-            angle_between([a[0] - point[0], a[1] - point[1]], [b[0] - point[0], b[1] - point[1]])
+            crate::angle::angle_between_radians(
+                [a[0] - point[0], a[1] - point[1], 0.0],
+                [b[0] - point[0], b[1] - point[1], 0.0],
+            )
         })
         .sum();
     sum.abs() >= std::f32::consts::PI

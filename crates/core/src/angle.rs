@@ -67,15 +67,22 @@ fn angle_between_unit(a: [f32; 3], b: [f32; 3]) -> f32 {
     f64::from(dot).acos() as f32
 }
 
-/// `Vector3::AngleBetween` (0x004D4C90): the unsigned angle between two vectors on the ground, in degrees. Its radians
-/// (`Vector3::AngleBetweenRadians`, CALL 0x004D4C9B, a vector-maths routine kept whole here) take both vectors with z 0,
-/// normalise each ([`normalized`], so one too short is (1, 0, 0)) and answer [`angle_between_unit`]; they are multiplied by
-/// the double at 0x00AF0E50 ([`DEGREES_PER_RADIAN`], 0x004D4CA0) and rounded to a float.
-pub fn angle_between(a: [f32; 3], b: [f32; 3]) -> f32 {
+/// `Vector3::AngleBetweenRadians` (0x004D4C20): the unsigned angle in radians between two vectors on the ground. Each is
+/// copied with its z 0 (`FLDZ` at 0x004D4C40), `b` normalised first (CALL 0x00451A30 at 0x004D4C5B), then `a` (0x004D4C6E),
+/// by [`normalized`], so one too short is (1, 0, 0); the answer is [`angle_between_unit`] of the two (CALL 0x004D4B80 at
+/// 0x004D4C77). Their z is never read.
+pub fn angle_between_radians(a: [f32; 3], b: [f32; 3]) -> f32 {
     let ([ax, ay, _], [bx, by, _]) = (a, b);
-    let a = normalized([ax, ay, 0.0]); // CALL 0x004D4C9B
-    let b = normalized([bx, by, 0.0]); // CALL 0x004D4C9B
-    let radians = angle_between_unit(a, b); // CALL 0x004D4C9B
+    let b = normalized([bx, by, 0.0]); // CALL 0x00451A30 at 0x004D4C5B
+    let a = normalized([ax, ay, 0.0]); // CALL 0x00451A30 at 0x004D4C6E
+    angle_between_unit(a, b) // CALL 0x004D4B80 at 0x004D4C77
+}
+
+/// `Vector3::AngleBetween` (0x004D4C90): the unsigned angle between two vectors on the ground, in degrees: the radians
+/// ([`angle_between_radians`], CALL 0x004D4C9B) multiplied by the double at 0x00AF0E50 ([`DEGREES_PER_RADIAN`], 0x004D4CA0)
+/// and rounded to a float.
+pub fn angle_between(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let radians = angle_between_radians(a, b); // CALL 0x004D4C9B
     (f64::from(radians) * DEGREES_PER_RADIAN) as f32
 }
 
@@ -214,6 +221,93 @@ mod tests {
             let ba = signed_angle_between_radians(b, a);
             assert_ne!(ab, 0.0);
             assert_eq!(ab, -ba, "{a:?} {b:?}");
+        }
+    }
+
+    /// 0x004D4C20 reads x and y alone: z is replaced by 0 (FLDZ 0x004D4C40), so any z, a NaN too, gives the ground angle.
+    #[test]
+    fn angle_between_radians_ignores_z() {
+        use super::angle_between_radians;
+        let flat = angle_between_radians([0.6, 0.8, 0.0], X);
+        assert_eq!(angle_between_radians([0.6, 0.8, 5.0], [1.0, 0.0, -3.0]), flat);
+        assert_eq!(angle_between_radians([0.6, 0.8, f32::NAN], [1.0, 0.0, f32::NAN]), flat);
+        assert_eq!(
+            angle_between_radians([0.0, 0.0, 1.0], X),
+            0.0,
+            "straight up is no direction on the ground"
+        );
+        assert_eq!(
+            angle_between_radians([0.0, 1.0, 1.0], X),
+            std::f64::consts::FRAC_PI_2 as f32,
+            "not the 3-D 45 degrees"
+        );
+    }
+
+    /// A vector whose squared ground length is at or under 1e-6 (Normalized 0x00451A30) counts as +x: the angle from it is
+    /// the other vector's angle from +x, whatever way it pointed.
+    #[test]
+    fn angle_between_radians_takes_a_too_short_vector_as_plus_x() {
+        use super::{NO_DIRECTION_SQUARED, angle_between_radians};
+        let quarter = std::f64::consts::FRAC_PI_2 as f32;
+        assert_eq!(angle_between_radians([0.0, 0.0, 0.0], Y), quarter);
+        assert_eq!(angle_between_radians(Y, [0.0, 0.0, 0.0]), quarter);
+        // Pointing down -y, but too short: +x, a quarter turn from +y, not pi.
+        let tiny = (NO_DIRECTION_SQUARED * 0.25).sqrt();
+        assert_eq!(angle_between_radians([0.0, -tiny, 0.0], Y), quarter);
+        assert_eq!(angle_between_radians([-tiny, 0.0, 0.0], X), 0.0);
+        // Long enough: its own direction.
+        assert_eq!(angle_between_radians([0.0, -0.5, 0.0], Y), std::f32::consts::PI);
+    }
+
+    /// The lengths do not count, only the directions: the angle is AngleBetweenUnit (0x004D4B80) of the two unit vectors.
+    #[test]
+    fn angle_between_radians_does_not_depend_on_length() {
+        use super::angle_between_radians;
+        let base = angle_between_radians([3.0, 4.0, 0.0], [4.0, 0.0, 0.0]);
+        assert_eq!(angle_between_radians([6.0, 8.0, 0.0], [1.0, 0.0, 0.0]), base);
+        assert_eq!(angle_between_radians([0.75, 1.0, 0.0], [0.5, 0.0, 0.0]), base);
+        assert!((f64::from(base) - 0.6f64.acos()).abs() < 1e-6, "{base}");
+    }
+
+    /// The angle is unsigned, in [0, pi], and the same either way round and either side (no cross sign, unlike 0x004D4CC0).
+    #[test]
+    fn angle_between_radians_is_unsigned_and_symmetric() {
+        use super::angle_between_radians;
+        let left = [0.6, 0.8, 0.0];
+        let right = [0.6, -0.8, 0.0];
+        let a = angle_between_radians(X, left);
+        assert!(a > 0.0 && a < std::f32::consts::PI);
+        assert_eq!(angle_between_radians(left, X), a);
+        assert_eq!(angle_between_radians(X, right), a);
+        assert_eq!(angle_between_radians(right, X), a);
+        let wide = angle_between_radians([-3.0, 1.0, 0.0], [2.0, -5.0, 0.0]);
+        assert_eq!(angle_between_radians([2.0, -5.0, 0.0], [-3.0, 1.0, 0.0]), wide);
+        assert!((0.0..=std::f32::consts::PI).contains(&wide));
+    }
+
+    /// Parallel vectors give exactly 0 and opposite ones exactly pi (AngleBetweenUnit's compare at 0x004D4BB0), never a NaN.
+    #[test]
+    fn angle_between_radians_is_exactly_zero_or_pi_at_the_ends() {
+        use super::angle_between_radians;
+        let pi = std::f32::consts::PI;
+        assert_eq!(angle_between_radians(X, [5.0, 0.0, 0.0]), 0.0);
+        assert_eq!(angle_between_radians(X, [-2.0, 0.0, 0.0]), pi);
+        assert_eq!(angle_between_radians([0.0, 3.0, 0.0], Y), 0.0);
+        assert_eq!(angle_between_radians(Y, [0.0, -3.0, 0.0]), pi);
+        assert_eq!(angle_between_radians([0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]), pi);
+    }
+
+    /// `Vector3::AngleBetween` (0x004D4C90) is these radians times the double at 0x00AF0E50, rounded to a float.
+    #[test]
+    fn angle_between_is_the_radians_in_degrees() {
+        use super::{DEGREES_PER_RADIAN, angle_between, angle_between_radians};
+        for (a, b) in [
+            (X, Y),
+            ([3.0, 4.0, 2.0], [-1.0, 0.5, 0.0]),
+            ([0.0; 3], [0.0, -1.0, 0.0]),
+        ] {
+            let radians = angle_between_radians(a, b);
+            assert_eq!(angle_between(a, b), (f64::from(radians) * DEGREES_PER_RADIAN) as f32);
         }
     }
 }
