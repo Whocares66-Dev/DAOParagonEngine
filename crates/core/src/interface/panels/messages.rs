@@ -1094,7 +1094,8 @@ mod tests {
     }
 
     /// The suffix test (`std::wstring::compare` via 0x004C0E80) and the hash (`Crc32Wide` 0x004CA9A0 over the UTF-16 bytes)
-    /// fold no case: a name in another case is no class, so its values are not read as that class's fields.
+    /// fold no case: a name in another case hashes to no class, so `CreateByHash` returns 0 and the slot +0x14 read is
+    /// skipped (JZ 0x00524DEB); the values go on as plain text, none cut to that class's field kinds.
     #[test]
     fn from_gfx_values_0x00524d40_is_case_sensitive() {
         for name in ["GUI.gotoitemmessage", "GUI.GoToItemmessage", "GUI.GOTOITEM", "goToItem"] {
@@ -1150,7 +1151,7 @@ mod tests {
     }
 
     /// The stream holds exactly the count given (0x00527080 stores it at +8): fields past the last value are left at their
-    /// defaults (nothing written), and values past the message's fields are not read.
+    /// defaults (nothing written), and a message's read stops at its last field, so values past it stay in the stream.
     #[test]
     fn from_gfx_values_0x00524d40_reads_only_the_values_given() {
         assert_eq!(
