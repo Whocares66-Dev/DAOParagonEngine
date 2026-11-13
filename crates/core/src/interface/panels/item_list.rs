@@ -708,15 +708,39 @@ mod tests {
         assert!(!ItemFilter::Plot.accepts(&odd(false)));
     }
 
-    #[test]
-    fn the_buy_back_tab_lists_anything_with_a_trade_state() {
-        // ItemFilterBuybackSellback::Accept 0x0080E120: item +0x5C0 non-zero, whichever list it is.
-        let traded = ItemView {
+    fn traded(store_flag: i32) -> ItemView {
+        ItemView {
             id: 1,
-            store_flag: 2,
+            store_flag,
             ..Default::default()
+        }
+    }
+
+    /// `ItemFilterBuybackSellback::Accept` (0x0080E120): any trade state (item +0x5C0) but 0, its whole 32 bits, the
+    /// negative ones too.
+    #[test]
+    fn the_buy_back_tab_accepts_any_non_zero_trade_state() {
+        for flag in [1, 2, 3, 0x100, 0x10000, i32::MAX, -1, i32::MIN] {
+            assert!(ItemFilter::BuybackSellback.accepts(&traded(flag)), "{flag}");
+        }
+    }
+
+    /// Trade state 0: refused.
+    #[test]
+    fn the_buy_back_tab_refuses_a_zero_trade_state() {
+        assert!(!ItemFilter::BuybackSellback.accepts(&traded(0)));
+    }
+
+    /// The buy-back tab reads the trade state alone: slots, a crafting tag and the plot flag change nothing.
+    #[test]
+    fn the_buy_back_tab_tests_only_the_trade_state() {
+        let odd = |store_flag| ItemView {
+            store_flag,
+            slots: 0xD9EF7 | 0x1E00,
+            plot: true,
+            ..tagged("gen_im_cft_x")
         };
-        assert!(ItemFilter::BuybackSellback.accepts(&traded));
-        assert!(!ItemFilter::BuybackSellback.accepts(&item(2, 0)));
+        assert!(ItemFilter::BuybackSellback.accepts(&odd(2)));
+        assert!(!ItemFilter::BuybackSellback.accepts(&odd(0)));
     }
 }
