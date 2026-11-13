@@ -1586,6 +1586,47 @@ mod tests {
         assert_eq!(picks.attributes().collect::<Vec<_>>(), [(2, 2), (4, 1)]);
     }
 
+    /// `CharData::CharData` (0x007B7A60): a new record's gender is 0, the byte attribute at +0x58 built from a zero byte
+    /// (0x007B7ABF, 0x007B7AC3).
+    #[test]
+    fn a_new_char_data_has_gender_zero() {
+        assert_eq!(CharData::default().gender, 0);
+    }
+
+    /// 0x007B7A60: a new record's race, class and background are 0, the int attributes at +0x68, +0x78 and +0x88 each
+    /// built from 0 (0x007B7AD0 to 0x007B7AF9).
+    #[test]
+    fn a_new_char_data_has_no_race_class_or_background() {
+        let d = CharData::default();
+        assert_eq!((d.race, d.class, d.background), (0, 0, 0));
+    }
+
+    /// 0x007B7A60: a new record's name is empty, the string attribute at +0x98 built from an empty string (0x007B7B07 to
+    /// 0x007B7B18).
+    #[test]
+    fn a_new_char_data_has_an_empty_name() {
+        assert!(CharData::default().name.is_empty());
+    }
+
+    /// 0x007B7A60: a new record's attribute ids (+0xC0), attribute points (+0xDC), abilities (+0xF8) and portrait floats
+    /// (+0x114) are empty arrays (0x007B7B2B to 0x007B7BBC), so it holds no portrait record.
+    #[test]
+    fn a_new_char_data_has_empty_lists() {
+        let d = CharData::default();
+        assert!(d.attribute_ids.is_empty());
+        assert!(d.attribute_points.is_empty());
+        assert!(d.abilities.is_empty());
+        assert!(d.portrait.is_empty());
+        assert_eq!(d.seeded_portrait(), None);
+    }
+
+    /// 0x007B7A60 with `ReadCharFile` (0x007BA7F0): a record read from a file that holds nothing is the record the
+    /// constructor makes.
+    #[test]
+    fn a_char_data_read_from_nothing_is_a_new_one() {
+        assert_eq!(CharData::from_read(CharFields::default()), CharData::default());
+    }
+
     /// Creation's reset (`ResetForCharGen` 0x0069E120) leaves a game with only a fresh hero: the old hero (0x0069E141 not
     /// taken), the pool's followers and what they own (`DestroyParty` 0x0069DDA0: a pool id with no creature, the hero
     /// already deleted, is passed over, 0x0069DE55; each follower's own areas of effect deleted before it, 0x0069DE70,
