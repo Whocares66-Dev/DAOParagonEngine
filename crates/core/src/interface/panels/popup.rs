@@ -96,19 +96,99 @@ pub fn unset(name: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// The reset leaves nothing of an earlier box (0x00708C70), and the unwritten answers as it does.
+    const TEXTS: [&str; 14] = [
+        "DialogBoxText",
+        "InputText",
+        "CheckboxText",
+        "CheckboxControlledAttribute",
+        "PickerList",
+        "PickerDescriptions",
+        "Label0",
+        "Callback0",
+        "Label1",
+        "Callback1",
+        "Label2",
+        "Callback2",
+        "Label3",
+        "Callback3",
+    ];
+    const NUMBERS: [&str; 8] = [
+        "NumButtons",
+        "InputBox",
+        "Checkbox",
+        "PickerDefault",
+        "PickerResult",
+        "ItemSplitAmount",
+        "ItemSplitMax",
+        "Filter",
+    ];
+
+    /// A layer an earlier box filled: every attribute written with something.
+    fn filled() -> std::collections::HashMap<String, String> {
+        TEXTS
+            .iter()
+            .chain(NUMBERS.iter())
+            .chain(["ItemStack"].iter())
+            .map(|n| (format!("GUIPopupLayer.{n}"), "5".to_owned()))
+            .collect()
+    }
+
+    /// 0x00708C97 on: every text attribute is emptied, whatever the earlier box left.
     #[test]
-    fn the_reset_clears_every_part_of_an_earlier_box() {
-        let mut written = std::collections::HashMap::new();
-        written.insert("GUIPopupLayer.CheckboxText".to_owned(), "Don't ask again".to_owned());
-        written.insert("GUIPopupLayer.Checkbox".to_owned(), "1".to_owned());
-        written.insert("GUIPopupLayer.ItemStack".to_owned(), "77".to_owned());
+    fn the_reset_empties_every_text() {
+        let mut written = filled();
         reset_popup(&mut written);
-        assert_eq!(written["GUIPopupLayer.CheckboxText"], "");
-        assert_eq!(written["GUIPopupLayer.Checkbox"], "0");
-        assert_eq!(written["GUIPopupLayer.ItemStack"], "4294967295");
-        assert_eq!(unset("PickerDefault").as_deref(), Some("0"));
-        assert_eq!(unset("CheckboxControlledAttribute").as_deref(), Some(""));
+        for name in TEXTS {
+            assert_eq!(written[&format!("GUIPopupLayer.{name}")], "", "{name}");
+        }
+    }
+
+    /// 0x00708CE2 and the like, Filter last at 0x0070905E: every number but ItemStack is 0.
+    #[test]
+    fn the_reset_zeroes_every_number_but_the_stack() {
+        let mut written = filled();
+        reset_popup(&mut written);
+        for name in NUMBERS {
+            assert_eq!(written[&format!("GUIPopupLayer.{name}")], "0", "{name}");
+        }
+    }
+
+    /// 0x0070904C: ItemStack is -1, read as an unsigned id.
+    #[test]
+    fn the_reset_sets_the_stack_to_no_object() {
+        let mut written = filled();
+        reset_popup(&mut written);
+        assert_eq!(written["GUIPopupLayer.ItemStack"], u32::MAX.to_string());
+    }
+
+    /// The 23 attributes and no others: nothing else is made or touched.
+    #[test]
+    fn the_reset_writes_the_layers_attributes_only() {
+        let mut written = std::collections::HashMap::new();
+        written.insert("GUI.Other".to_owned(), "1".to_owned());
+        reset_popup(&mut written);
+        assert_eq!(written.len(), 24);
+        assert_eq!(written["GUI.Other"], "1");
+        let mut names: Vec<&str> = TEXTS.iter().chain(NUMBERS.iter()).copied().collect();
+        names.push("ItemStack");
+        for name in names {
+            assert!(written.contains_key(&format!("GUIPopupLayer.{name}")), "{name}");
+        }
+        assert!(!written.contains_key("GUIPopupLayer.NoSuch"));
+    }
+
+    /// The reset leaves the layer as the constructor (0x00709C30) does: an unwritten attribute reads what a reset one holds.
+    #[test]
+    fn an_unwritten_attribute_reads_as_a_reset_one() {
+        let mut written = filled();
+        reset_popup(&mut written);
+        for (name, _) in ATTRIBUTES {
+            assert_eq!(
+                unset(name).as_deref(),
+                Some(written[&format!("GUIPopupLayer.{name}")].as_str()),
+                "{name}"
+            );
+        }
         assert_eq!(unset("NoSuch"), None);
     }
 
