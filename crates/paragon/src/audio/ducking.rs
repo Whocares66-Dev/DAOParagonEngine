@@ -12,7 +12,8 @@
 //! - the engine's own in `audio_categories/ducking`, by the game mode as it changes (0x005BD220): `OnDeath` from the
 //!   death mode's start to its end, `OnCutscene` through a conversation or a cutscene (one for both, running on between
 //!   them), by the pause (0x005D6740) `OnGamePause` while paused in explore, combat, death, conversation or cutscene,
-//!   `OnGameloading` through a load (the exe asks for `OnGameLoading` through `EventSystem::getEvent`, vtable slot 0x48 called at 0x005C1C9D, the name from FMOD's header order and DAOLib AUDIO.md; FMOD's lookup taken to ignore case, inferred),
+//!   `OnGameLoading` through a load (the exe's own spelling, the string at 0x00AFEF60; the bank's event is found by
+//!   `SoundBank::event`, which compares paths ignoring ASCII case),
 //!   and by the music's track as it changes (0x005BCCD0) `OnExploreMusic` from when `main` sounds, `OnCombatMusic`
 //!   from when `combat` does, while the music's volume is above silence;
 //! - a voice line's own event (`bhm100_jowan/VO/36451_m`'s `#duck:music,500,0,2000,-6`), while its voice plays;
@@ -23,7 +24,7 @@
 //! (`paragon_core::audio::duck_gain`, 0x005C3A80).
 //!
 //! Not done: the duck's pitch (the sixth field, `SetCategory`'s +0x24 and +0x28), the
-//! `CategoryDucking` events by their counts (0x005BD486, their map's builder 0x005BCF60 not read), and the ducks of the other events (effects', creatures', ambience's).
+//! `CategoryDucking` events by their counts (0x005BD486: each of the map at +0xF4 started while its count is above 0, stopped otherwise), and the ducks of the other events (effects', creatures', ambience's).
 
 use crate::audio::mixer::{Mixer, VoiceId};
 use crate::audio::soundbank::EventRef;
@@ -282,9 +283,8 @@ impl MusicDucks {
 const ON_DEATH: &str = "audio_categories/ducking/OnDeath";
 /// The event played through a conversation and a cutscene, one for both (the string at 0x00AFEFF8).
 const ON_CUTSCENE: &str = "audio_categories/ducking/OnCutscene";
-/// The event played through a load (the string at 0x00AFEF60, `OnGameLoading`; here in the bank's own spelling, see the
-/// module's note).
-const ON_GAME_LOADING: &str = "audio_categories/ducking/OnGameloading";
+/// The event played through a load (the string at 0x00AFEF60).
+const ON_GAME_LOADING: &str = "audio_categories/ducking/OnGameLoading";
 
 impl Ducking {
     /// `SoundManager::UpdateDucking` (0x005BD220), with the frame's mode (+0x5C), the music's track sounding and its options
@@ -300,8 +300,8 @@ impl Ducking {
     /// music's ducks ([`MusicDucks::update_ducks`], 0x005BD481). The rest of the frame is [`Ducking::step`].
     ///
     /// Left: the `CategoryDucking` events (0x005BD486..0x005BD52C), each of the map at +0xF4 started while its count is
-    /// above 0 and stopped otherwise. The map is built by 0x005BCF60, which has not been read: which categories it holds and
-    /// which event each owns are not known, and nothing here counts a category's instances yet.
+    /// above 0 and stopped otherwise. The map is filled by 0x005BCF60 (called from `SoundManager::Initialize` at
+    /// 0x005BD79A), which is outside this port, and nothing here holds that map or a category's count of instances.
     fn update_ducking(&mut self, mode: GameMode, track: Option<&str>, music_gain: f32) {
         let last = std::mem::replace(&mut self.last_mode, mode);
         if last != mode {
