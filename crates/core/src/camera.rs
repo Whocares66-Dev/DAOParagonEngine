@@ -1314,6 +1314,21 @@ impl RoofFade {
     }
 }
 
+/// The part of `CClientExoApp::FrameUpdate` (0x005D7560) at 0x005D7729 to 0x005D776A: the float the frame gives the scene
+/// camera after its place, field of view and shake offset (its slot 0x24, `SceneCamera::SetFloat138` 0x005377D0, which
+/// passes it to the render camera's slot 0x24, `ICameraInternal::SetFloat138` 0x00465690: the camera's +0x138). In a
+/// cutscene or a conversation (`GetGameMode` 0x005D5E70 answering 5 or 4) it is 0. In any other mode, while the rig holds
+/// an orbit (`CameraRig::HasOrbit` 0x006C3260), it is 1 less the rig's eased zoom (+0x24, 0 tactical to 1 close:
+/// [`Camera::scene`]), which is `orbit_zoom` here. With no orbit the camera is given nothing (`None`) and keeps the float it
+/// has. `ShadowMaps::UpdateSplits` (0x00453740) reads it back and moves the sun's maps out as the view zooms out
+/// (`shadow_maps::update_splits_widened`).
+pub fn frame_update_split_blend(mode: crate::GameMode, orbit_zoom: Option<f32>) -> Option<f32> {
+    if matches!(mode, crate::GameMode::Cutscene | crate::GameMode::Dialog) {
+        return Some(0.0);
+    }
+    orbit_zoom.map(|zoom| 1.0 - zoom)
+}
+
 /// The camera rig's shake (`CameraRigShake`, the rig's +0x114): started by a temporary camera shake effect
 /// (`EffectsManager::ApplyCameraShake` 0x0079F300 -> `Camera::StartShake` 0x0079D4D0 -> `CameraRig::StartShake` 0x006C2390), advanced
 /// each frame (`CameraRigShake::Update` 0x006C2440) and read as an offset (`CameraRig::GetShakeOffset` 0x006C23E0, +0x20), which
@@ -1657,6 +1672,73 @@ mod tests {
             }
             assert_eq!(zoom, -1.0);
             assert_eq!(speed, 0.0);
+        }
+    }
+
+    /// `FrameUpdate` (0x005D7560): game mode 5 (0x005D7730) and game mode 4 (0x005D773C) both jump to the `FLDZ` at
+    /// 0x005D775D, before the orbit is asked for: the camera's float is 0 with an orbit at any zoom and with none.
+    #[test]
+    fn a_cutscene_or_a_conversation_gives_the_camera_zero() {
+        for mode in [crate::GameMode::Cutscene, crate::GameMode::Dialog] {
+            for orbit_zoom in [None, Some(0.0), Some(0.25), Some(1.0)] {
+                assert_eq!(
+                    super::frame_update_split_blend(mode, orbit_zoom),
+                    Some(0.0),
+                    "{mode:?} {orbit_zoom:?}"
+                );
+            }
+        }
+    }
+
+    /// `FrameUpdate` (0x005D774C to 0x005D7751): in every other mode, with an orbit on the rig (`HasOrbit` 0x006C3260), the
+    /// float is 1 less the rig's eased zoom (+0x24): 1 at the tactical end, 0 at the close one.
+    #[test]
+    fn an_orbit_gives_the_camera_one_less_its_zoom() {
+        use crate::GameMode::*;
+        for mode in [
+            Invalid,
+            Explore,
+            Combat,
+            Dead,
+            Gui,
+            FlyCam,
+            Fixed,
+            Pregame,
+            Loading,
+            Movie,
+            CharGen,
+            PartyPicker,
+        ] {
+            assert_eq!(super::frame_update_split_blend(mode, Some(0.0)), Some(1.0), "{mode:?}");
+            assert_eq!(super::frame_update_split_blend(mode, Some(1.0)), Some(0.0), "{mode:?}");
+            assert_eq!(
+                super::frame_update_split_blend(mode, Some(0.25)),
+                Some(0.75),
+                "{mode:?}"
+            );
+        }
+    }
+
+    /// `FrameUpdate` (0x005D774A): outside a cutscene and a conversation, a rig with no orbit jumps over the camera's slot
+    /// 0x24, so the camera is given nothing.
+    #[test]
+    fn no_orbit_gives_the_camera_nothing() {
+        use crate::GameMode::*;
+        for mode in [
+            Invalid,
+            Explore,
+            Combat,
+            Dead,
+            Gui,
+            FlyCam,
+            Fixed,
+            Pregame,
+            Loading,
+            Movie,
+            CharGen,
+            PartyPicker,
+        ] {
+            assert_eq!(super::frame_update_split_blend(mode, None), None, "{mode:?}");
         }
     }
 

@@ -196,6 +196,28 @@ impl ShadowReach {
     }
 }
 
+/// The camera's blend above which `UpdateSplits` moves the maps out: the double 0.4 at 0x00AE7128, compared at 0x0045377C.
+pub const SPLIT_BLEND_FROM: f32 = 0.4;
+
+/// The reach the near map's far end goes toward as the camera's blend goes to 1 (`s_splitBlendReach`, the float 20.0 at
+/// 0x00BF20D0, loaded at 0x00453789).
+pub const SPLIT_BLEND_REACH: f32 = 20.0;
+
+/// The part of `Renderer::ShadowMaps::UpdateSplits` (0x00453740) at 0x00453778 to 0x004537B1: the camera's float +0x138
+/// (its slot 0x98, `ICameraInternal::GetFloat138` 0x004656A0), which `CClientExoApp::FrameUpdate` (0x005D7560) sets from
+/// the explore camera's zoom (`camera::frame_update_split_blend`), moves both reaches out by the same length once it is
+/// above [`SPLIT_BLEND_FROM`]: d = blend x ([`SPLIT_BLEND_REACH`] - near), near + d and far + d. At or under it the reaches
+/// stand. Both reaches take the same d, so holding the far to the near ([`ShadowReach::update`]) before or after it gives
+/// the same pair.
+pub fn update_splits_widened(near: f32, far: f32, blend: f32) -> (f32, f32) {
+    if blend > SPLIT_BLEND_FROM {
+        let d = (SPLIT_BLEND_REACH - near) * blend;
+        (near + d, far + d)
+    } else {
+        (near, far)
+    }
+}
+
 #[cfg(test)]
 mod reach_tests {
     use super::*;
@@ -253,6 +275,41 @@ mod reach_tests {
         reach.begin_cut(INSIDE_NEAR);
         reach.update(near);
         assert_eq!(reach.update(near), near);
+    }
+
+    /// `UpdateSplits` 0x00453789 to 0x004537B1: a camera float above 0.4 moves both reaches out by float x (20 - near). At a
+    /// float of 1 the created 10 and 30 are 20 and 40; at 0.5 they are 15 and 35.
+    #[test]
+    fn a_camera_float_above_the_threshold_moves_both_reaches_out() {
+        let (near, far) = CREATED_REACHES;
+        assert_eq!(update_splits_widened(near, far, 1.0), (20.0, 40.0));
+        assert_eq!(update_splits_widened(near, far, 0.5), (15.0, 35.0));
+        // A level's own reaches (5 and 15 at level 1): 0.5 x (20 - 5) = 7.5 further, each.
+        let (near, far) = reaches_of_level(1).unwrap();
+        assert_eq!(update_splits_widened(near, far, 0.5), (12.5, 22.5));
+    }
+
+    /// The compare at 0x0045377C (`TEST AH, 0x41`, `JNZ`): only a float above 0.4 widens; 0.4 itself, anything under it and
+    /// the camera's 0 leave the reaches as they are.
+    #[test]
+    fn a_camera_float_at_or_under_the_threshold_leaves_the_reaches() {
+        let (near, far) = CREATED_REACHES;
+        for blend in [0.0, 0.25, SPLIT_BLEND_FROM] {
+            assert_eq!(update_splits_widened(near, far, blend), (near, far), "{blend}");
+        }
+        assert_ne!(update_splits_widened(near, far, 0.41), (near, far));
+    }
+
+    /// 0x004537A6 and 0x004537AD add the same length to the near and to the far before the far is held to the near at the
+    /// function's end: a far inside the near is still the near once both have moved.
+    #[test]
+    fn a_far_held_to_the_near_stays_on_it_when_widened() {
+        let near = CREATED_REACHES.0;
+        let mut reach = ShadowReach::default();
+        reach.begin_cut(INSIDE_NEAR);
+        reach.update(near);
+        let (near, far) = update_splits_widened(near, reach.update(near), 1.0);
+        assert_eq!((near, far), (20.0, 20.0));
     }
 
     /// 0x004556E0's tail: a level's far is stored, and ResetMatrices lets an override stand over it.

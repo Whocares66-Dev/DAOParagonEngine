@@ -182,6 +182,7 @@ impl Plugin for GameCameraPlugin {
             .init_resource::<CameraShake>()
             .init_resource::<projection::PixelAspect>()
             .init_resource::<projection::SceneClip>()
+            .init_resource::<projection::SplitBlend>()
             .add_systems(PostUpdate, projection::apply_clip.before(TransformSystems::Propagate))
             .add_message::<CameraTarget>()
             .add_message::<CameraReset>()
@@ -217,7 +218,11 @@ impl Plugin for GameCameraPlugin {
                     (explore::place, crate::conversation::line_camera::dialogue_view)
                         .chain()
                         .in_set(CameraSystems::Write),
-                    (rig::keep_conversation_pose, rig::apply_pose)
+                    (
+                        rig::keep_conversation_pose,
+                        rig::apply_pose,
+                        projection::frame_update_split_blend,
+                    )
                         .chain()
                         .in_set(CameraSystems::Apply),
                 ),

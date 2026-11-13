@@ -61,6 +61,32 @@ pub fn apply_clip(
     }
 }
 
+/// The scene camera's float +0x138 (`ICameraInternal::SetFloat138` 0x00465690, read back by `GetFloat138` 0x004656A0): 0 from
+/// the camera's constructor (0x00465E71), then what `CClientExoApp::FrameUpdate` (0x005D7560) gives it each frame
+/// ([`frame_update_split_blend`]). The sun's shadow maps read it (`ShadowMaps::UpdateSplits` 0x00453740, render/shadow.rs).
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct SplitBlend(pub f32);
+
+/// The part of `CClientExoApp::FrameUpdate` (0x005D7560) at 0x005D7729 to 0x005D776A, after the camera has its pose: the
+/// scene camera's float is 0 in a cutscene or a conversation, 1 less the rig's eased zoom while the rig holds an orbit, and
+/// left as it is otherwise (`paragon_core::camera::frame_update_split_blend`). The rig holds an orbit while the explore
+/// controller runs: `ApplyOrbit` (0x0076EFA0) starts it in the controller's update, which only explore and combat call
+/// (`GameModeExplore::UpdateCamera` 0x0070B6C0), and every switch of mode clears the rig's behaviours
+/// (`GameModeController::SwitchMode` 0x00641D30, its call of `ClearBehaviours` at 0x00641E7E).
+pub fn frame_update_split_blend(
+    game: Res<super::GameCamera>,
+    world: Res<crate::scripting::ScriptWorld>,
+    mut blend: ResMut<SplitBlend>,
+) {
+    let mode = world.0.interface.game_mode;
+    let orbit_zoom = (game.is_on() && mode.is_explore_or_combat()).then(|| game.scene());
+    if let Some(value) = paragon_core::camera::frame_update_split_blend(mode, orbit_zoom)
+        && blend.0 != value
+    {
+        blend.0 = value;
+    }
+}
+
 /// The pixel-aspect factor of the area's camera (`D3DGraphicsDriver` +0x7368): 1.0 unless a stretched fullscreen mode sets it
 /// ([`pixel_aspect`]).
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
@@ -205,6 +231,81 @@ mod tests {
         assert!((top.y / top.w - 1.0).abs() < 1e-5);
         let right = m * Vec4::new(10.0 * (fov / 2.0).tan() * aspect * factor, 0.0, -10.0, 1.0);
         assert!((right.x / right.w - 1.0).abs() < 1e-5);
+    }
+
+    fn blend_app(mode: paragon_core::GameMode, on: bool, zoom: f32) -> App {
+        let mut app = App::new();
+        app.init_resource::<crate::camera::GameCamera>()
+            .init_resource::<crate::scripting::ScriptWorld>()
+            .init_resource::<SplitBlend>()
+            .add_systems(Update, frame_update_split_blend);
+        set(&mut app, mode, on, zoom);
+        app
+    }
+
+    fn set(app: &mut App, mode: paragon_core::GameMode, on: bool, zoom: f32) {
+        app.world_mut()
+            .resource_mut::<crate::scripting::ScriptWorld>()
+            .0
+            .interface
+            .game_mode = mode;
+        let mut game = app.world_mut().resource_mut::<crate::camera::GameCamera>();
+        game.set_on(on);
+        game.zoom = zoom;
+    }
+
+    fn blend(app: &mut App) -> f32 {
+        app.update();
+        app.world().resource::<SplitBlend>().0
+    }
+
+    /// `FrameUpdate` (0x005D774C): while the explore camera orbits, the scene camera's float is 1 less the rig's eased zoom
+    /// (+0x24, 0 tactical to 1 close), in explore and in combat: 1 in the tactical view, 0 in the close one.
+    #[test]
+    fn the_orbiting_camera_is_given_one_less_its_zoom() {
+        use paragon_core::GameMode;
+        for mode in [GameMode::Explore, GameMode::Combat] {
+            // The controller's zoom runs -1 to 1; the rig's is (zoom + 1) / 2.
+            let mut app = blend_app(mode, true, -1.0);
+            assert_eq!(blend(&mut app), 1.0);
+            set(&mut app, mode, true, 1.0);
+            assert_eq!(blend(&mut app), 0.0);
+            set(&mut app, mode, true, -0.5);
+            assert_eq!(blend(&mut app), 0.75);
+        }
+    }
+
+    /// `FrameUpdate` (0x005D7730, 0x005D773C): a cutscene or a conversation sets the float to 0 whatever it was.
+    #[test]
+    fn a_cutscene_or_a_conversation_zeroes_the_cameras_float() {
+        use paragon_core::GameMode;
+        for mode in [GameMode::Cutscene, GameMode::Dialog] {
+            let mut app = blend_app(GameMode::Explore, true, -1.0);
+            assert_eq!(blend(&mut app), 1.0);
+            set(&mut app, mode, true, -1.0);
+            assert_eq!(blend(&mut app), 0.0, "{mode:?}");
+        }
+    }
+
+    /// `FrameUpdate` (0x005D774A): with no orbit on the rig, outside a cutscene and a conversation, the camera's slot 0x24 is
+    /// not called and the float stays what the last call left. A mode the explore controller does not run in has no orbit
+    /// (`SwitchMode` 0x00641E7E clears the rig's behaviours), nor has the free camera.
+    #[test]
+    fn the_camera_keeps_its_float_with_no_orbit() {
+        use paragon_core::GameMode;
+        let mut app = blend_app(GameMode::Explore, true, -1.0);
+        assert_eq!(blend(&mut app), 1.0);
+        // A screen over the game: the zoom changes under it, the float does not.
+        set(&mut app, GameMode::Gui, true, 1.0);
+        assert_eq!(blend(&mut app), 1.0);
+        set(&mut app, GameMode::PartyPicker, true, 0.0);
+        assert_eq!(blend(&mut app), 1.0);
+        // The free camera in explore: no controller, no orbit.
+        set(&mut app, GameMode::Explore, false, 1.0);
+        assert_eq!(blend(&mut app), 1.0);
+        // The constructor's 0 (0x00465E71) stands until an orbit or a scene sets it.
+        let mut fresh = blend_app(GameMode::Explore, false, -1.0);
+        assert_eq!(blend(&mut fresh), 0.0);
     }
 
     /// A pixel's near and far points project back onto that pixel, and the corner pixel's far point is on the far plane's

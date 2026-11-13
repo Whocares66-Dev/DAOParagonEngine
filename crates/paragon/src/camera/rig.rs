@@ -379,4 +379,83 @@ mod shake_tests {
         let shown = *q.single(app.world()).unwrap();
         assert_eq!(shown.rotation, base.rotation);
     }
+
+    /// `FrameUpdate` (0x005D7642 to 0x005D7669): the offset's x is the yaw, 50 degrees a unit (0x00B00610), about the camera's
+    /// own up, the place untouched.
+    #[test]
+    fn a_shakes_x_offset_yaws_the_view_about_the_cameras_up() {
+        let mut app = app();
+        *app.world_mut().resource_mut::<CameraRig>() = CameraRig::Explore;
+        let base = Transform::from_xyz(4.0, 4.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y);
+        let mut shake = paragon_core::camera::CameraShake::default();
+        // No y amplitude; the x offset is sin(frequency x progress) x amplitude x (1 - progress), nonzero from the second step.
+        assert!(shake.start([1.0, 0.0], [0.2, 0.0], 1.0));
+        shake.update(0.1);
+        shake.update(0.1);
+        let [x, y, _] = shake.offset();
+        assert!(x > 0.0 && y == 0.0, "{x} {y}");
+        **app.world_mut().resource_mut::<crate::camera::CameraShake>() = shake;
+        app.world_mut().resource_mut::<CameraPose>().set_explore(base, 1.0);
+        app.update();
+        let mut q = app
+            .world_mut()
+            .query_filtered::<&Transform, With<crate::render::render_path::PathCamera>>();
+        let shown = *q.single(app.world()).unwrap();
+        assert_eq!(shown.translation, base.translation);
+        let (axis, angle) = (base.rotation.inverse() * shown.rotation).to_axis_angle();
+        assert!(
+            (angle - (x * paragon_core::camera::SHAKE_DEGREES).to_radians()).abs() < 1e-4,
+            "{angle}"
+        );
+        assert!((axis - Vec3::Y).length() < 1e-3, "{axis:?}");
+    }
+
+    /// `FrameUpdate` (0x005D76ED, 0x005D76EF to 0x005D770E): the scene camera gets the rig's place and its field of view, the
+    /// rig's degrees (+0xA0) as radians: the close view's 60 degrees is 60 x 0.01745328 on the camera.
+    #[test]
+    fn the_camera_takes_the_rigs_place_and_its_field_of_view_in_radians() {
+        let mut app = app();
+        *app.world_mut().resource_mut::<CameraRig>() = CameraRig::Explore;
+        let at = Transform::from_xyz(7.0, 8.0, 9.0);
+        let fov = paragon_core::camera::FOV_CLOSE.to_radians();
+        app.world_mut().resource_mut::<CameraPose>().set_explore(at, fov);
+        app.update();
+        let mut q = app
+            .world_mut()
+            .query_filtered::<(&Transform, &Projection), With<crate::render::render_path::PathCamera>>();
+        let (shown, projection) = q.single(app.world()).unwrap();
+        assert_eq!(shown.translation, at.translation);
+        let Projection::Perspective(p) = projection else {
+            panic!()
+        };
+        assert!((p.fov - 60.0 * 0.01745328).abs() < 1e-5, "{}", p.fov);
+    }
+
+    /// `FrameUpdate` reads the rig (0x005D75C1 on) after `GameModeController::Update` (0x005D75BA) in the same call: what the
+    /// mode's update leaves on the rig is on the camera that frame, not the next.
+    #[test]
+    fn the_camera_shows_what_the_modes_update_left_the_same_frame() {
+        let mut app = App::new();
+        app.init_resource::<CameraRig>()
+            .init_resource::<CameraPose>()
+            .init_resource::<crate::camera::CameraShake>()
+            .configure_sets(PostUpdate, crate::camera::CameraSystems::Apply)
+            .add_systems(PostUpdate, apply_pose.in_set(crate::camera::CameraSystems::Apply))
+            .add_systems(
+                Update,
+                (|mut pose: ResMut<CameraPose>| pose.set_explore(Transform::from_xyz(5.0, 6.0, 7.0), 1.0))
+                    .in_set(crate::frame::ModeUpdateSet),
+            );
+        *app.world_mut().resource_mut::<CameraRig>() = CameraRig::Explore;
+        app.world_mut().spawn((
+            crate::render::render_path::PathCamera,
+            Transform::default(),
+            Projection::Perspective(PerspectiveProjection::default()),
+        ));
+        app.update();
+        let mut q = app
+            .world_mut()
+            .query_filtered::<&Transform, With<crate::render::render_path::PathCamera>>();
+        assert_eq!(q.single(app.world()).unwrap().translation, Vec3::new(5.0, 6.0, 7.0));
+    }
 }

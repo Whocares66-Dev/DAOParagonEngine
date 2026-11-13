@@ -17,8 +17,10 @@
 //!   reaches 5 and 15, 7 and 20, 10 and 30 for 1 to 3 (0x004556E0); Paragon's `apply` follows them
 //!   (core's `ShadowMaps::reaches`). UpdateSplits (0x00453740) widens the reaches (n' = n + d, f' = f + d, d = a*(20-n))
 //!   only when the camera's float +0x138 `a` is above 0.4; that float is 0 from the camera's constructor (0x00465E71) and its
-//!   only writer, SetFloat138 (0x00465690), has no caller found, so in the shipped game the branch is never taken and the
-//!   reaches stay 10 and 30 (lib-agent-2; DAOLib dev/FRAME_EFFECTS.md, d8800e2, SetLightDirection and UpdateSplits).
+//!   writer, SetFloat138 (0x00465690), is the camera's slot 0x24, which `CClientExoApp::FrameUpdate` (0x005D7560) calls each
+//!   frame through the scene camera's own slot 0x24 (0x005377D0): 0 in a cutscene or a conversation, 1 less the explore
+//!   camera's eased zoom while it orbits. So the reaches stay 10 and 30 in the close view and go out once the eased zoom
+//!   (0 tactical to 1 close) is under 0.6, to 20 and 40 in the tactical view (`far_reach`).
 //! - Who casts is each mesh's own flag (#425): `MarkNodeInPartition` 0x00454D70 takes a node with a sphere, no flag 0x400
 //!   and its casts-shadow slot true (+0x20; for a mesh 0x0055B450, the model's MMHMeshCastRuntimeShadow read by
 //!   `ReadMeshBlueprint` 0x00594F5A, DAOLib #322), drawn by pssmmesh.vsh and pssmskinmesh.vsh. A figure's meshes
@@ -64,6 +66,7 @@
 //! there. Nothing keeps a hidden node a caster. Bevy's shadow pass culls back
 //! faces, the game's front (CULL_CW). PARAGON_NO_SUN_SHADOWS leaves them out.
 
+use crate::camera::projection::SplitBlend;
 use crate::world::level::{DrawnAs, LevelRoot, Player};
 use bevy::asset::embedded_asset;
 use bevy::camera::primitives::Aabb;
@@ -97,7 +100,11 @@ impl Plugin for SunShadowPlugin {
         embedded_asset!(app, "shaders/dao_shadow.wesl");
         app.add_systems(Startup, (read_quality, load_library).chain())
             .init_resource::<Reach>()
-            .add_systems(PostUpdate, (classify, apply, far_reach).chain())
+            .init_resource::<SplitBlend>()
+            .add_systems(
+                PostUpdate,
+                (classify, apply, far_reach.after(crate::camera::CameraSystems::Apply)).chain(),
+            )
             .add_systems(
                 PostUpdate,
                 fit.after(SimulationLightSystems::UpdateDirectionalLightCascades)
@@ -332,8 +339,11 @@ pub struct Reach(pub ShadowReach);
 /// One `ShadowMaps::Update` (0x00453900) of the far reach: `UpdateSplits` (0x00453740) gives the far map its far from the far
 /// reach squared, then `ResetMatrices` (0x00452CB0) lets a cut's range override it. A level changed while the game runs stores its
 /// far first (`SetDetailLevel` 0x004556E0). The far is held to the camera's far in `fit`, where the maps are set to the figures.
+/// Both reaches move out by the camera's float +0x138 ([`SplitBlend`], which `CClientExoApp::FrameUpdate` 0x005D7560 has set
+/// for the frame before the scene is drawn) where it is above 0.4 (0x00453778 on: core's `update_splits_widened`).
 fn far_reach(
     quality: Res<Quality>,
+    blend: Res<SplitBlend>,
     mut reach: ResMut<Reach>,
     mut level_reaches: Local<Option<(f32, f32)>>,
     mut suns: Query<(&DirectionalLight, &mut CascadeShadowConfig), With<VanillaSun>>,
@@ -343,10 +353,10 @@ fn far_reach(
         *level_reaches = Some(reaches);
         reach.0.set_detail_far(reaches.1);
     }
-    let (near, _) = reaches;
-    let far = reach.0.update(near);
+    let (level_near, _) = reaches;
+    let (near, far) = paragon_core::shadow_maps::update_splits_widened(level_near, reach.0.update(level_near), blend.0);
     for (sun, mut cascades) in &mut suns {
-        if sun.shadow_maps_enabled && near > 0.0 && cascades.bounds[..] != [near, far] {
+        if sun.shadow_maps_enabled && level_near > 0.0 && cascades.bounds[..] != [near, far] {
             cascades.bounds = vec![near, far];
         }
     }
@@ -619,6 +629,38 @@ mod tests {
     const CREATURE_PLACE: Vec3 = Vec3::new(1.0, 2.0, 3.0);
     /// Fixture: the cut's camera.
     const CAMERA_EYE: Vec3 = Vec3::new(40.0, 50.0, 60.0);
+
+    /// `UpdateSplits` (0x00453740) reads the camera's float +0x138 (its slot 0x98, at 0x00453751) that `FrameUpdate`
+    /// (0x005D7560) set this frame: at the camera's 0 the sun's maps reach 10 and 30 m, at 1 (the tactical view) 20 and 40,
+    /// and back at 0 (a cutscene, a conversation) 10 and 30 again.
+    #[test]
+    fn the_suns_maps_reach_further_by_the_cameras_float() {
+        let mut app = App::new();
+        app.insert_resource(Quality(ShadowMaps::at_start(&Default::default())))
+            .init_resource::<Reach>()
+            .init_resource::<SplitBlend>()
+            .add_systems(Update, far_reach);
+        let sun = app
+            .world_mut()
+            .spawn((
+                DirectionalLight {
+                    shadow_maps_enabled: true,
+                    ..default()
+                },
+                CascadeShadowConfig::default(),
+                VanillaSun { going: Vec3::NEG_Z },
+            ))
+            .id();
+        let bounds = |app: &mut App, blend: f32| {
+            app.world_mut().resource_mut::<SplitBlend>().0 = blend;
+            app.update();
+            app.world().get::<CascadeShadowConfig>(sun).unwrap().bounds.clone()
+        };
+        assert_eq!(bounds(&mut app, 0.0), [NEAR_REACH, FAR_REACH]);
+        assert_eq!(bounds(&mut app, 1.0), [20.0, 40.0]);
+        assert_eq!(bounds(&mut app, 0.5), [15.0, 35.0]);
+        assert_eq!(bounds(&mut app, 0.0), [NEAR_REACH, FAR_REACH]);
+    }
 
     /// `GameModeCutscene::Update` (0x00692C60, 0x00692CCD): a running cut's focus room is the camera rig's place's, not the
     /// controlled creature's.

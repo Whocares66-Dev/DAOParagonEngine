@@ -166,6 +166,73 @@ mod tests {
         assert_eq!(step_time_scale(&mut scale, &mut time, 0.016), 0.0);
     }
 
+    /// `FrameUpdate` (0x005D77B3) advances the fade by the frame's seconds, once: a ramp of 1 s from 1 to 0.5 is half way
+    /// along the sine ease (0x005CC4D0) after 0.5 s, at 0.75, and at its end after another.
+    #[test]
+    fn the_fade_advances_by_the_frames_seconds() {
+        let mut scale = TimeScale::default();
+        scale.set_time_scale(0.5, 1.0, None);
+        let mut time = Time::<Virtual>::default();
+        step_time_scale(&mut scale, &mut time, 0.5);
+        assert!((scale.current() - 0.75).abs() < 1e-6, "{}", scale.current());
+        step_time_scale(&mut scale, &mut time, 0.5);
+        assert!((scale.current() - 0.5).abs() < 1e-6, "{}", scale.current());
+    }
+
+    /// `FrameUpdate` (0x005D778E to 0x005D77A1): where the world timer's step of the frame is 0, the paused game, the fade is
+    /// advanced by 0 and a ramp under way stays where it is; it goes on when the game does.
+    #[test]
+    fn a_paused_game_holds_the_fade() {
+        let mut scale = TimeScale::default();
+        scale.set_time_scale(0.5, 1.0, None);
+        let mut time = Time::<Virtual>::default();
+        time.pause();
+        step_time_scale(&mut scale, &mut time, 0.5);
+        step_time_scale(&mut scale, &mut time, 0.5);
+        assert!((scale.current() - 1.0).abs() < 1e-6, "{}", scale.current());
+        time.unpause();
+        step_time_scale(&mut scale, &mut time, 0.5);
+        assert!((scale.current() - 0.75).abs() < 1e-6, "{}", scale.current());
+    }
+
+    /// `FrameUpdate` (0x005D77C8 to 0x005D77D9): a fade value of 0 or more is stored as the world timer's speed (+0x54), 0
+    /// itself included (`TEST AH, 0x1`: only a value under 0 jumps the store).
+    #[test]
+    fn a_scale_of_zero_or_more_is_the_worlds_speed() {
+        let mut scale = TimeScale::default();
+        let mut time = Time::<Virtual>::default();
+        scale.set_time_scale(0.25, 0.0, None);
+        step_time_scale(&mut scale, &mut time, 0.016);
+        assert_eq!(time.relative_speed(), 0.25);
+        scale.set_time_scale(0.0, 0.0, None);
+        step_time_scale(&mut scale, &mut time, 0.016);
+        assert_eq!(time.relative_speed(), 0.0);
+    }
+
+    /// `FrameUpdate` (0x005D77D1): a fade value under 0 jumps over the store, so the world timer keeps the speed it had.
+    #[test]
+    fn a_scale_under_zero_leaves_the_worlds_speed() {
+        let mut scale = TimeScale::default();
+        let mut time = Time::<Virtual>::default();
+        scale.set_time_scale(0.25, 0.0, None);
+        step_time_scale(&mut scale, &mut time, 0.016);
+        scale.set_time_scale(-0.5, 0.0, None);
+        step_time_scale(&mut scale, &mut time, 0.016);
+        assert_eq!(time.relative_speed(), 0.25);
+    }
+
+    /// `FrameUpdate` (0x005D77E0 to 0x005D77F6) hands the animation manager the fade's value after the sign test's two ways
+    /// have joined: the clips' step of the frame is scaled by it whether it went to the world timer or not.
+    #[test]
+    fn the_animation_takes_the_scale_whatever_its_sign() {
+        let mut scale = TimeScale::default();
+        let mut time = Time::<Virtual>::default();
+        scale.set_time_scale(0.25, 0.0, None);
+        assert!((step_time_scale(&mut scale, &mut time, 0.016) - 0.016 * 0.25).abs() < 1e-7);
+        scale.set_time_scale(-0.5, 0.0, None);
+        assert!((step_time_scale(&mut scale, &mut time, 0.016) - 0.016 * -0.5).abs() < 1e-7);
+    }
+
     /// The animation's cap is 0.1 s (0xAE7D70) and the world's is too (0xAE7BD8): a long frame steps both by 0.1 s.
     #[test]
     fn a_long_frame_steps_the_animation_by_the_cap() {
