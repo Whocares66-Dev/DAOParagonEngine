@@ -1001,6 +1001,17 @@ pub fn drawn(world: &World, o: u32) -> bool {
 /// The half-second of a fade (`CCObject::UpdateFade` 0x00695A90: the frame's milliseconds over 500 each update).
 const FADE_SECONDS: f32 = 0.5;
 
+/// The double 1000.0 at 0x00AEBC00, by which `EC::ITimer::GetDeltaMilliseconds` (0x004CB240, at 0x004CB243) makes the
+/// timer's seconds milliseconds.
+pub const MS_PER_SECOND: f64 = 1000.0;
+
+/// `EC::ITimer::GetDeltaMilliseconds` (0x004CB240): the timer's frame delta (`ITimer` +0x10, a float of seconds) in whole
+/// milliseconds. The float is loaded onto the x87 stack and multiplied by the double 1000.0 there (0x004CB240-0x004CB243),
+/// so the product is exact (24 bits by 10), and `_ftol2_sse` (0x008E34F0) truncates it toward zero.
+pub fn get_delta_milliseconds(delta: f32) -> i32 {
+    (f64::from(delta) * MS_PER_SECOND) as i32
+}
+
 /// One `UpdateFade` (0x00695A90) of a scene: the alpha moves by the frame's whole milliseconds over 500 (the render timer's
 /// `GetDeltaMilliseconds` 0x004CB240: `EclipseGame` +0xB8, a plain `ITimer` on the wall clock, updated once a frame by
 /// `UpdateRenderTimer` 0x00402690), toward 1 shown and toward 0 hidden. The part of the frame past the fade's end is
@@ -1008,7 +1019,7 @@ const FADE_SECONDS: f32 = 0.5;
 /// past the state test the exe runs the branches whatever the delta (0x00695B45), so a fade whose target is reached settles
 /// on it, the alpha moving by nothing.
 fn step_fade(scene: &mut Scene, dt: f32, game_dt: f32, target: f32) {
-    let dt = (dt * 1000.0).trunc() / 1000.0;
+    let dt = get_delta_milliseconds(dt) as f32 / 1000.0;
     if scene.settled {
         // Out of the scene: the object's clock does not run there (Paragon's own count, [`Scene::away`]).
         if scene.alpha <= 0.0 {
@@ -2845,6 +2856,67 @@ mod tests {
         assert!(scene(&w).alpha == 0.0 && !scene(&w).settled);
         tick_scene(&mut w, 0.0, 0.0);
         assert!(scene(&w).settled, "a zero-ms frame settles it");
+    }
+
+    /// `EC::ITimer::GetDeltaMilliseconds` (0x004CB240): the delta's seconds times the double 1000.0 (0x00AEBC00), truncated
+    /// to whole milliseconds (`_ftol2_sse` 0x008E34F0).
+    #[test]
+    fn get_delta_milliseconds_0x004cb240_truncates_to_whole_milliseconds() {
+        assert_eq!(get_delta_milliseconds(0.0169), 16);
+        assert_eq!(get_delta_milliseconds(0.25), 250);
+        assert_eq!(get_delta_milliseconds(1.9999), 1999);
+    }
+
+    /// `EC::ITimer::GetDeltaMilliseconds` (0x004CB240) multiplies the float by the double 1000.0 on the x87 stack (`FLD float`,
+    /// `FMUL double`, 0x004CB240-0x004CB243), the product not rounded to a float: the largest float below each whole
+    /// millisecond's seconds is the millisecond before, even where its product rounded to a float would be the millisecond.
+    #[test]
+    fn get_delta_milliseconds_0x004cb240_takes_the_product_unrounded() {
+        let mut rounds_up_as_a_float = 0;
+        for ms in 1..200 {
+            // The largest float whose exact product is below `ms`.
+            let mut x = (f64::from(ms) / MS_PER_SECOND) as f32;
+            while f64::from(x) * MS_PER_SECOND >= f64::from(ms) {
+                x = f32::from_bits(x.to_bits() - 1);
+            }
+            assert_eq!(get_delta_milliseconds(x), ms - 1, "{x:e}");
+            if x * MS_PER_SECOND as f32 >= ms as f32 {
+                rounds_up_as_a_float += 1;
+            }
+        }
+        // The fixture holds deltas a float product would round up to the next millisecond.
+        assert!(rounds_up_as_a_float > 0);
+    }
+
+    /// `EC::ITimer::GetDeltaMilliseconds` (0x004CB240) truncates toward zero (`_ftol2_sse` 0x008E34F0): a negative delta's
+    /// milliseconds are rounded up, not down.
+    #[test]
+    fn get_delta_milliseconds_0x004cb240_truncates_toward_zero() {
+        assert_eq!(get_delta_milliseconds(-0.0015), -1);
+        assert_eq!(get_delta_milliseconds(-0.0009), 0);
+    }
+
+    /// `EC::ITimer::GetDeltaMilliseconds` (0x004CB240) of no delta is no millisecond.
+    #[test]
+    fn get_delta_milliseconds_0x004cb240_of_no_delta_is_zero() {
+        assert_eq!(get_delta_milliseconds(0.0), 0);
+    }
+
+    /// `UpdateFade` (0x00695A90) moves the alpha by the render timer's whole milliseconds (`GetDeltaMilliseconds`
+    /// 0x004CB240, CALL at 0x00695AC2) over 500 (0x00695B8B-0x00695BAC): a frame of 16.9 ms fades a hidden object by 16/500.
+    #[test]
+    fn update_fade_0x00695a90_moves_by_the_frames_whole_milliseconds() {
+        let mut w = World::default();
+        w.interface.game_mode = crate::interface::GameMode::Explore;
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "", here, [0.0; 3]);
+        set_visibility_immediate(&mut w, p, true);
+        set_visible(&mut w, p, true, 0.0, 0.0);
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        tick_scene(&mut w, 0.0169, 0.0169);
+        let alpha = w.get(p).unwrap().scene.alpha;
+        assert!((alpha - (1.0 - 16.0 / 500.0)).abs() < 1e-6, "{alpha}");
     }
 
     /// `SetVisibilityImmediate` (0x00695C20) takes its alpha from `GetFadeTargetAlpha` (CALL 0x00695C53): a creature hidden
