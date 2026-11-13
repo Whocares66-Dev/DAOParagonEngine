@@ -891,6 +891,121 @@ mod tests {
         assert_eq!((fourth.min, fourth.max), (b.min, b.max));
     }
 
+    /// Fixture: the level at the world's origin, a view at the origin looking along +x (z up), a sun going straight down
+    /// with the maps reaching 10 and 30 m, and one caster, a 1 m cube; `fit` alone runs. The view's key starts empty.
+    fn sun_app(enabled: bool, caster: Vec3) -> (App, Entity, Entity, Entity) {
+        let mut app = App::new();
+        app.add_systems(Update, fit);
+        app.insert_resource(DirectionalLightShadowMap { size: 512 });
+        app.world_mut().spawn((LevelRoot, GlobalTransform::IDENTITY));
+        let view = app
+            .world_mut()
+            .spawn((
+                GlobalTransform::from(Transform::IDENTITY.looking_to(Vec3::X, Vec3::Z)),
+                Projection::Perspective(PerspectiveProjection {
+                    aspect_ratio: 1.0,
+                    ..default()
+                }),
+            ))
+            .id();
+        let mut cascades = Cascades::default();
+        cascades.cascades.insert(view, Vec::new());
+        let sun = app
+            .world_mut()
+            .spawn((
+                VanillaSun { going: Vec3::NEG_Z },
+                DirectionalLight {
+                    shadow_maps_enabled: enabled,
+                    ..default()
+                },
+                CascadeShadowConfig {
+                    bounds: vec![10.0, 30.0],
+                    ..default()
+                },
+                cascades,
+            ))
+            .id();
+        let mesh = app
+            .world_mut()
+            .spawn((
+                CastsShadow,
+                GlobalTransform::from_translation(caster),
+                Aabb {
+                    center: Vec3::ZERO.into(),
+                    half_extents: Vec3::splat(0.5).into(),
+                },
+                InheritedVisibility::VISIBLE,
+            ))
+            .id();
+        (app, view, sun, mesh)
+    }
+
+    fn maps_of(app: &App, sun: Entity, view: Entity) -> Vec<Mat4> {
+        app.world().get::<Cascades>(sun).unwrap().cascades[&view]
+            .iter()
+            .map(|c| c.clip_from_world)
+            .collect()
+    }
+
+    /// A caster across the 10 m cut: the near map clamps it to the near slice and the far map to the far, so the two
+    /// maps' bounds differ.
+    const ACROSS_THE_CUT: Vec3 = Vec3::new(9.5, 0.0, 0.0);
+    /// The same caster 3 m to the side.
+    const TO_THE_SIDE: Vec3 = Vec3::new(9.5, 3.0, 0.0);
+
+    /// `StartPartition` (0x00453440 to 0x00453447): with the maps off no partition is fitted, so nothing is eased or kept;
+    /// once on again, a map eases from the bounds it had before (FitProjection 0x00453240), not from where a caster went
+    /// while the maps were off.
+    #[test]
+    fn with_the_maps_off_no_map_is_fitted() {
+        let (mut off, view, sun, _) = sun_app(false, ACROSS_THE_CUT);
+        off.update();
+        assert!(maps_of(&off, sun, view).is_empty(), "nothing fitted while off");
+
+        let (mut app, view, sun, mesh) = sun_app(true, ACROSS_THE_CUT);
+        app.update();
+        let first = maps_of(&app, sun, view);
+        assert_eq!(first.len(), 2);
+        app.world_mut()
+            .get_mut::<DirectionalLight>(sun)
+            .unwrap()
+            .shadow_maps_enabled = false;
+        *app.world_mut().get_mut::<GlobalTransform>(mesh).unwrap() = GlobalTransform::from_translation(TO_THE_SIDE);
+        app.update();
+        assert_eq!(
+            maps_of(&app, sun, view),
+            first,
+            "the maps are left as they were while off"
+        );
+        app.world_mut()
+            .get_mut::<DirectionalLight>(sun)
+            .unwrap()
+            .shadow_maps_enabled = true;
+        app.update();
+        let eased = maps_of(&app, sun, view);
+
+        let (mut fresh, view, sun, _) = sun_app(true, TO_THE_SIDE);
+        fresh.update();
+        assert_ne!(
+            eased[0],
+            maps_of(&fresh, sun, view)[0],
+            "the near map eases from its bounds before the maps went off"
+        );
+    }
+
+    /// 0x00453473 to 0x00453484: each start fits its own partition, which eases from its own last bounds. A still caster
+    /// leaves each map as its first frame made it, though the two maps' bounds differ.
+    #[test]
+    fn each_map_eases_from_its_own_last_bounds() {
+        let (mut app, view, sun, _) = sun_app(true, ACROSS_THE_CUT);
+        app.update();
+        let first = maps_of(&app, sun, view);
+        assert_eq!(first.len(), 2);
+        assert_ne!(first[0], first[1], "the two maps' bounds differ");
+        app.update();
+        assert_eq!(maps_of(&app, sun, view), first);
+    }
+
     /// `Partition::SetUmbraCameraParameters` (0x00451790): the light's camera sees a square image, the map's size (the
     /// descriptor's +4) a side both ways (pushed twice, 0x004517AB and 0x004517AC). So one texel is the same either way:
     /// the box's longer side over the map's size, whether the box is wide or tall, 512 at levels 1 and 2 and 1024 at 3.
