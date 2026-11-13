@@ -1203,6 +1203,24 @@ mod tests {
         assert_eq!(placeable_sound(&mmh(None)), 0);
     }
 
+    /// `GetSoundMaterial` 0x005429C0 answers false for a negative +0x2F0 (0x005429C8) and leaves the caller's slot
+    /// unwritten, so `GetActorSoundMaterial` gives the 0 it set first (0x0081C51A). The cache is only ever written
+    /// unsigned (MOVZX, 0x00543EA0), and a model with no top node never caches one (0x00543E78): its placeable gives 0.
+    #[test]
+    fn get_sound_material_of_a_model_with_no_top_node_is_zero() {
+        let templates: Vec<Template> = vec![(
+            b"MMH ",
+            vec![
+                (MODEL_MESH_FILE, T_STRING, 0),
+                (CHILDREN, GENERIC | ((LIST | REFERENCE) << 16), 4),
+            ],
+            8,
+        )];
+        let mut data = NULL.to_le_bytes().to_vec();
+        data.extend_from_slice(&NULL.to_le_bytes());
+        assert_eq!(placeable_sound(&gff4(b"MMH ", &templates, &data)), 0);
+    }
+
     /// `Physics::GetActorSoundMaterial` 0x0081C4F0: an owner with no model Object (either lookup null, 0x0081C52B,
     /// 0x0081C538) leaves the result the 0 it was set to (0x0081C51A).
     #[test]
