@@ -1381,12 +1381,18 @@ impl WalkGrid {
     /// entrance's edges in their order (`MapAbstraction::Neighbours` 0x00A4AB80). With a route mask on a grid of two
     /// levels (the mask's words and the parent level both there, 0x00A45F9F-0x00A45FD7), a neighbour is kept only when
     /// its parent block's word has the bit of its parent entrance (`ParentEntrance` 0x00A49F00, the parent byte; the
-    /// shift's count mod 32, 0x00A4606E); a block with no word has none. Else every neighbour is kept.
+    /// shift's count mod 32, 0x00A4606E); a block with no word has none. Else every neighbour is kept. A node that is
+    /// not on the level (its block out of range, or its entrance at or past the block's count, 0x00A4AB9A-0x00A4ABD6)
+    /// has no neighbours. Left: a neighbour naming an entrance its block does not have, which `Neighbours` never
+    /// gives on a well-formed grid; the exe reads whatever byte lies there (0x00A49F54), here it is dropped.
     pub fn get_successors(&self, node: (u32, u8), mask: Option<&HashMap<u32, u32>>) -> Vec<(u32, u8)> {
         let Some(level) = self.levels.first() else {
             return Vec::new();
         };
-        let edges = level.blocks[node.0 as usize][node.1 as usize].edges.iter().copied();
+        let Some(from) = level.blocks.get(node.0 as usize).and_then(|b| b.get(node.1 as usize)) else {
+            return Vec::new();
+        };
+        let edges = from.edges.iter().copied();
         let Some(mask) = mask.filter(|_| self.levels.get(1).is_some()) else {
             return edges.collect();
         };
@@ -4514,6 +4520,19 @@ pub(crate) mod tests {
         );
         let mask = HashMap::from([(0, 1)]);
         assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(5, 0), (1, 0), (4, 0)]);
+    }
+
+    /// 0x00A45F20 over `Neighbours` (0x00A4AB80): a block at or past columns x rows (0x00A4ABA9), or an entrance at or
+    /// past its block's count (0x00A4ABD6), has no neighbours, so no successors, with a mask or without.
+    #[test]
+    fn get_successors_0x00a45f20_of_a_node_off_the_level_has_none() {
+        let g = successors_grid(vec![(1, 0)], [&[], &[0], &[], &[], &[], &[], &[], &[]]);
+        assert_eq!(g.get_successors((0, 0), None), vec![(1, 0)]);
+        assert_eq!(g.get_successors((8, 0), None), Vec::<(u32, u8)>::new());
+        assert_eq!(g.get_successors((0, 1), None), Vec::<(u32, u8)>::new());
+        assert_eq!(g.get_successors((2, 0), None), Vec::<(u32, u8)>::new());
+        let mask = HashMap::from([(0, 1)]);
+        assert_eq!(g.get_successors((8, 0), Some(&mask)), Vec::<(u32, u8)>::new());
     }
 
     /// `SetRouteMask` (0x00A464D0) with 0x00A45F20: the route's super nodes set the bit `entrance & 31` of their
