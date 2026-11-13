@@ -926,9 +926,14 @@ const DAYS_PER_YEAR: i32 = 0x150;
 const DAYS_OF_A_YEAR_PAST_THE_LAST: i32 = 0x6DEC0;
 /// The months a year has, less one (`CMP EDX,0xb / JA` at 0x00A35C5F).
 const LAST_MONTH_INDEX: u32 = 0xB;
-/// The days a month has (the `x8 - 1, x4` of 0x00A35C67-0x00A35C70), and the days less one a day may count
-/// (`CMP EDX,0x1b / JA` at 0x00A35C81).
-const DAYS_PER_MONTH: i32 = 28;
+/// The month index's first scale, x8 (`LEA EDX,[ECX*0x8 + 0x0]` at 0x00A35C67), less the index once (`SUB EDX,ECX` at
+/// 0x00A35C6E): 7 a month.
+const MONTH_INDEX_SCALE: i32 = 8;
+/// The month index's second scale, x4 (`LEA EAX,[EAX + EDX*0x4]` at 0x00A35C70), on the 7 a month.
+const MONTH_INDEX_SCALE_AFTER: i32 = 4;
+/// The days a month has, 28: the month index x8, less it once, x4 (0x00A35C67-0x00A35C70).
+const DAYS_PER_MONTH: i32 = (MONTH_INDEX_SCALE - 1) * MONTH_INDEX_SCALE_AFTER;
+/// The days less one a day may count (`CMP EDX,0x1b / JA` at 0x00A35C81).
 const LAST_DAY_INDEX: u32 = 0x1B;
 /// The days a month outside 1 to 12 counts as, month 6's (`ADD EAX,0x8c` at 0x00A35C75).
 const DAYS_OF_A_MONTH_OUT_OF_RANGE: i32 = 0x8C;
@@ -1008,10 +1013,11 @@ pub const fn date_time_ms(year: u32, month: u32, day: u32, hour: u32, minute: u3
     day_number(year, month, day) as i64 * DAY_MS + milliseconds_of_day(hour, minute, second, ms) as i64
 }
 
-/// The date and time the constructor (`EC::WorldTimer::WorldTimer` 0x00A35F30) passes `SetDateTime`: year 1340
-/// (`PUSH 0x53c` at 0x00A35F96), month 6 (`PUSH 0x6` at 0x00A35F91), day 1 (`PUSH 0x1` at 0x00A35F88), 23:59:56 (`PUSH 0x17`,
-/// `PUSH 0x3b`, `PUSH 0x38` at 0x00A35F86, 0x00A35F84, 0x00A35F82) and 0 ms (`PUSH 0x0` at 0x00A35F80).
+/// The date the constructor (`EC::WorldTimer::WorldTimer` 0x00A35F30) passes `SetDateTime`: year 1340 (`PUSH 0x53c` at
+/// 0x00A35F96), month 6 (`PUSH 0x6` at 0x00A35F91), day 1 (`PUSH 0x1` at 0x00A35F88).
 const NEW_GAME_DATE: (u32, u32, u32) = (0x53C, 6, 1);
+/// The time of day the constructor (`EC::WorldTimer::WorldTimer` 0x00A35F30) passes `SetDateTime`: 23:59:56 (`PUSH 0x17` at
+/// 0x00A35F86, `PUSH 0x3b` at 0x00A35F84, `PUSH 0x38` at 0x00A35F82) and 0 ms (`PUSH 0x0` at 0x00A35F80).
 const NEW_GAME_TIME: (u32, u32, u32, i32) = (0x17, 0x3B, 0x38, 0);
 
 /// The timer a new game starts at: the constructor's date, which `WorldTime` reads as day 450,381 and 3,296,000 ms.
