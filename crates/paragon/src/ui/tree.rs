@@ -1095,6 +1095,11 @@ impl Tree {
     /// ReplaceDesignerTags (0x0051F110, lib-agent-2's reading): first a plain replace-all of each row of `dialog_tags` (table
     /// 143: DialogTag to MarkupTag) in row order, then each `<Name/>` the engine knows (the hero's names, the keys as bound)
     /// by its text; any other tag is left. A replacement is rescanned from the next character.
+    /// The scan steps one place past each `<` whatever took the tag's place (0x0051F2BD) and ends at the text's length
+    /// (0x0051F2C0), so the character after a tag that became nothing is not looked at, and a tag that became nothing at
+    /// the end of the text ends the scan; a `<` with no `>` after it ends it too (0x0051F252).
+    /// A row whose DialogTag is empty is passed over: the game's table has none, and `ReplaceAll` (0x004C3000) is not
+    /// read here.
     /// `string` is the talk table's text of a string reference (the mouse words).
     pub fn replace_designer_tags(
         &self,
@@ -1109,7 +1114,7 @@ impl Tree {
             }
         }
         let mut at = 0;
-        while let Some(open) = text[at..].find('<').map(|i| i + at) {
+        while let Some(open) = text.get(at..).and_then(|rest| rest.find('<')).map(|i| i + at) {
             let Some(close) = text[open..].find('>').map(|i| i + open) else {
                 break;
             };
@@ -2066,6 +2071,160 @@ mod tests {
                 words
             ),
             "the #399138 button, #330712"
+        );
+    }
+
+    /// A tree whose hero is Ana Cousland with the dog Rex, for ReplaceDesignerTags' tests (0x0051F110).
+    fn named_tree() -> Tree {
+        let mut t = tree();
+        t.names.first = "Ana".to_owned();
+        t.names.last = "Cousland".to_owned();
+        t.names.dog = "Rex".to_owned();
+        t
+    }
+
+    fn tag_rows(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+        rows.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect()
+    }
+
+    /// ReplaceDesignerTags (0x0051F110): every occurrence of a row's DialogTag becomes its MarkupTag (0x0051F1CE).
+    #[test]
+    fn replace_designer_tags_0x0051f110_replaces_every_occurrence_of_a_row() {
+        let t = named_tree();
+        let rows = tag_rows(&[("<emp>", "<b>")]);
+        assert_eq!(
+            t.replace_designer_tags("<emp>a<emp>b <emp>", &rows, |_| None),
+            "<b>a<b>b <b>"
+        );
+    }
+
+    /// ReplaceDesignerTags (0x0051F110): the rows go in row order, each over what the earlier rows left (the loop
+    /// 0x0051F1A0 to 0x0051F1D8).
+    #[test]
+    fn replace_designer_tags_0x0051f110_applies_the_rows_in_order() {
+        let t = named_tree();
+        let rows = tag_rows(&[("<one>", "<two>"), ("<two>", "<three>")]);
+        assert_eq!(
+            t.replace_designer_tags("<one> <two>", &rows, |_| None),
+            "<three> <three>"
+        );
+        let rows = tag_rows(&[("<two>", "<three>"), ("<one>", "<two>")]);
+        assert_eq!(t.replace_designer_tags("<one> <two>", &rows, |_| None), "<two> <three>");
+    }
+
+    /// ReplaceDesignerTags (0x0051F110): the rows are done before the scan (0x0051F1D8, then 0x0051F203), so a tag a row
+    /// writes is expanded.
+    #[test]
+    fn replace_designer_tags_0x0051f110_expands_a_tag_a_row_wrote() {
+        let t = named_tree();
+        let rows = tag_rows(&[("<hero>", "<FirstName/>")]);
+        assert_eq!(t.replace_designer_tags("Hail, <hero>!", &rows, |_| None), "Hail, Ana!");
+    }
+
+    /// ReplaceDesignerTags (0x0051F110): with no rows (0x0051F164, 0x0051F198) the text goes to the scan as it is.
+    #[test]
+    fn replace_designer_tags_0x0051f110_with_no_rows_still_expands_the_tags() {
+        let t = named_tree();
+        assert_eq!(
+            t.replace_designer_tags("<emp><LastName/></emp>", &[], |_| None),
+            "<emp>Cousland</emp>"
+        );
+    }
+
+    /// ReplaceDesignerTags (0x0051F110): a `<` through the first `>` after it is replaced by what ExpandDesignerTag
+    /// answers (0x0051F24B to 0x0051F294).
+    #[test]
+    fn replace_designer_tags_0x0051f110_replaces_a_known_tag_by_its_value() {
+        let t = named_tree();
+        assert_eq!(
+            t.replace_designer_tags("<FirstName/> and <DogName/>, <FullName/>.", &[], |_| None),
+            "Ana and Rex, Ana Cousland."
+        );
+        // The first `>` closes the tag: the one after it is plain text.
+        assert_eq!(t.replace_designer_tags("<FirstName/>>", &[], |_| None), "Ana>");
+    }
+
+    /// ReplaceDesignerTags (0x0051F110): a tag ExpandDesignerTag does not know is written back as it was (0x0051F294).
+    #[test]
+    fn replace_designer_tags_0x0051f110_leaves_an_unknown_tag() {
+        let t = named_tree();
+        assert_eq!(
+            t.replace_designer_tags("<b>bold</b> <Nope/> <font size='14'>c</font>", &[], |_| None),
+            "<b>bold</b> <Nope/> <font size='14'>c</font>"
+        );
+    }
+
+    /// ReplaceDesignerTags (0x0051F110): a `<` with no `>` after it ends the scan (0x0051F252); what was expanded before
+    /// it stays, it and the rest are left.
+    #[test]
+    fn replace_designer_tags_0x0051f110_stops_at_an_unclosed_tag() {
+        let t = named_tree();
+        assert_eq!(
+            t.replace_designer_tags("<FirstName/> is < 3 of us", &[], |_| None),
+            "Ana is < 3 of us"
+        );
+        assert_eq!(t.replace_designer_tags("<FirstName/> <", &[], |_| None), "Ana <");
+        assert_eq!(t.replace_designer_tags("<LastName/", &[], |_| None), "<LastName/");
+    }
+
+    /// ReplaceDesignerTags (0x0051F110): the scan goes on one place after the tag's `<` (0x0051F2BD), so a tag inside an
+    /// unknown tag is found in its turn.
+    #[test]
+    fn replace_designer_tags_0x0051f110_rescans_from_the_place_after_the_bracket() {
+        let t = named_tree();
+        assert_eq!(t.replace_designer_tags("<a<FirstName/>", &[], |_| None), "<aAna");
+        assert_eq!(
+            t.replace_designer_tags("<x <LastName/> y <DogName/>", &[], |_| None),
+            "<x Cousland y Rex"
+        );
+    }
+
+    /// ReplaceDesignerTags (0x0051F110): the scan steps one place whatever replaced the tag (0x0051F2BD), so after a tag
+    /// that became nothing the character that followed it is not looked at: a `<` there opens no tag, a later one does.
+    #[test]
+    fn replace_designer_tags_0x0051f110_steps_over_the_character_after_an_empty_value() {
+        let mut t = named_tree();
+        t.names.dog = String::new();
+        assert_eq!(
+            t.replace_designer_tags("<DogName/><FirstName/>", &[], |_| None),
+            "<FirstName/>"
+        );
+        assert_eq!(
+            t.replace_designer_tags("<DogName/> <FirstName/>", &[], |_| None),
+            " Ana"
+        );
+        assert_eq!(
+            t.replace_designer_tags("<DogName/><FirstName/><LastName/>", &[], |_| None),
+            "<FirstName/>Cousland"
+        );
+    }
+
+    /// ReplaceDesignerTags (0x0051F110): the scan ends where its place reaches the text's length, read after each
+    /// replacement (0x0051F2BA to 0x0051F2C2), and does not start in an empty text (0x0051F208).
+    #[test]
+    fn replace_designer_tags_0x0051f110_ends_at_the_texts_length() {
+        let mut t = named_tree();
+        t.names.dog = String::new();
+        assert_eq!(t.replace_designer_tags("<DogName/>", &[], |_| None), "");
+        assert_eq!(t.replace_designer_tags("Here, <DogName/>", &[], |_| None), "Here, ");
+        assert_eq!(t.replace_designer_tags("", &[], |_| None), "");
+        // A row may empty the text before the scan.
+        let rows = tag_rows(&[("<gone>", "")]);
+        assert_eq!(t.replace_designer_tags("<gone>", &rows, |_| None), "");
+    }
+
+    /// ReplaceDesignerTags (0x0051F110): what is not a tag is not touched (0x0051F244), whatever its characters.
+    #[test]
+    fn replace_designer_tags_0x0051f110_leaves_the_text_outside_the_tags() {
+        let t = named_tree();
+        let rows = tag_rows(&[("<emp>", "<b>")]);
+        assert_eq!(
+            t.replace_designer_tags("no markup > here / at all", &rows, |_| None),
+            "no markup > here / at all"
+        );
+        assert_eq!(
+            t.replace_designer_tags("é\u{1F600} <FirstName/> ñ\u{1F600}", &rows, |_| None),
+            "é\u{1F600} Ana ñ\u{1F600}"
         );
     }
 
