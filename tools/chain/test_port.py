@@ -1,6 +1,11 @@
 """Tests of port.py's and packet.py's own rules: where a Rust file's tests begin, which fn holds a citation, and which
 answers are sent back."""
+import argparse
+import tempfile
+import threading
+import time
 import unittest
+from unittest import mock
 
 import packet
 import port
@@ -74,6 +79,42 @@ class Rules(unittest.TestCase):
 
     def test_the_files_of_a_diff(self):
         self.assertEqual(port.files_of("diff --git a/crates/core/src/x.rs b/crates/core/src/x.rs\n+a\n"), ["crates/core/src/x.rs"])
+
+    def test_a_files_next_batch_waits_for_the_one_before_and_begins_where_it_ended(self):
+        files = lambda addrs: {a[0] for a in addrs}  # here an address's first letter is its Rust file
+        port.BASE[:] = ["the run's base"]
+        self.addCleanup(port.BASE.clear)
+        batches = [["x3"], ["y1", "z1"], ["x4"]]
+        self.assertEqual(port.take(batches, {"x"}, {}, files), (["y1", "z1"], "the run's base"))  # x is being worked in
+        self.assertEqual(port.take(batches, {"x", "y", "z"}, {}, files), (None, None))
+        self.assertEqual(port.take(batches, {"y", "z"}, {"x": "where x2's batch ended"}, files), (["x3"], "where x2's batch ended"))
+        self.assertEqual(batches, [["x4"]])
+
+    def test_a_run_keeps_one_file_in_one_batch_at_a_time(self):
+        """Five functions of x.rs, two of y.rs and one of z.rs, in batches of two over three pairs, the batch faked."""
+        home = {"0x00000011": "x.rs", "0x00000012": "x.rs", "0x00000013": "x.rs", "0x00000014": "x.rs", "0x00000015": "x.rs",
+                "0x00000021": "y.rs", "0x00000022": "y.rs", "0x00000031": "z.rs"}
+        began, at_work, shared, lock = [], [], [], threading.Lock()
+
+        def run_batch(addrs, k, model, judge, start):
+            mine = {home[x] for x in addrs}
+            with lock:
+                shared.extend(mine & f for f in at_work if mine & f)
+                at_work.append(mine)
+                began.append((addrs, start))
+            time.sleep(0.05)
+            with lock:
+                at_work.remove(mine)
+            return "end of " + addrs[-1]
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
+                port, RECORDS=d, BASE=["base"], run_batch=run_batch, home_file=lambda addr, repo: home[addr],
+                sh=lambda *cmd, **kw: (0, "")):
+            port.cmd_run(argparse.Namespace(addr=sorted(home, reverse=True), pairs=3, batch=2, model="m", judge="j", budget=None))
+        self.assertEqual(shared, [])
+        self.assertEqual(sorted(began), [
+            (["0x00000011", "0x00000012"], "base"), (["0x00000013", "0x00000014"], "end of 0x00000012"),
+            (["0x00000015"], "end of 0x00000014"), (["0x00000021", "0x00000022"], "base"), (["0x00000031"], "base")])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ The agents' effort is $PORT_EFFORT; the queue `train` writes is $GATE_QUEUE."""
 import argparse
 import concurrent.futures
 import csv
+import itertools
 import json
 import os
 import re
@@ -143,16 +144,16 @@ BASE = []
 
 
 def base():
-    """The commit a run works on: origin/master as it stood when the run began. The ref itself moves under a run (every
-    worktree shares it, and any fetch moves it), so slots and diffs use this hash."""
+    """The commit a run's batches begin on, but for one that follows another in its Rust file: origin/master as it stood
+    when the run began. The ref itself moves under a run (every worktree shares it, and any fetch moves it)."""
     if not BASE:
         BASE.append(sh("git", "-C", REPO, "rev-parse", "origin/master")[1].strip())
     return BASE[0]
 
 
-def slot(name, at=None):
-    """The slot's worktree clean at a commit (the run's base, or where a stopped batch had got to), with its build folder
-    and cargo home: (worktree, env)."""
+def slot(name, at):
+    """The slot's worktree clean at a commit (where its batch begins, or where a stopped batch had got to), with its
+    build folder and cargo home: (worktree, env)."""
     wt, target, home = (SLOTS + p + name for p in ("", "t", "h"))
     if not os.path.isdir(wt):
         sh("git", "-C", REPO, "worktree", "add", "--detach", wt, base())
@@ -161,7 +162,7 @@ def slot(name, at=None):
         real = os.environ.get("CARGO_HOME") or os.path.join(os.path.expanduser("~"), ".cargo")
         for d in ("registry", "git"):
             sh("cmd", "/c", "mklink", "/J", os.path.join(home, d), os.path.join(real, d))
-    sh("git", "checkout", "--detach", "-f", at or base(), cwd=wt)
+    sh("git", "checkout", "--detach", "-f", at, cwd=wt)
     sh("git", "clean", "-fdq", cwd=wt)
     # Incremental and without sccache (the two exclude each other): the one crate is checked again after each small edit,
     # and it has no dependencies to cache. build.ps1's defaults are for whole builds.
@@ -367,11 +368,11 @@ def run_tests(wt, env, tests):
 CLIPPY = ("clippy", "-p", "paragon-core", "--all-targets", "--", "-D", "warnings")  # the gate's own core clippy (gate.sh)
 
 
-def batch_check(wt, env, log, tests):
+def batch_check(wt, env, log, tests, since):
     """The batch's one check, on the worktree as committed: the lint over everything it adds, the core crate's clippy as
     the gate runs it (the agents only type-check, and the first train failed on two lints in their tests), and the tests
-    the batch added. None, or what fails."""
-    diff = sh("git", "diff", base(), "HEAD", cwd=wt)[1]
+    the batch added. `since` is where the batch began. None, or what fails."""
+    diff = sh("git", "diff", since, "HEAD", cwd=wt)[1]
     with open(log + ".diff", "w", encoding="utf-8") as f:
         f.write(diff)
     rc, out = sh(sys.executable, os.path.join(HERE, "lint.py"), log + ".diff", "--tree", wt, cwd=wt)
@@ -387,11 +388,11 @@ def batch_check(wt, env, log, tests):
     return run_tests(wt, env, tests)
 
 
-def settle(wt, env, results, model, log):
+def settle(wt, env, results, model, log, since):
     """The batch checked once, and what fails given to the functions it names (to all that changed something, when it
     names none), each agent fixing its own in its own session; twice, then what still fails marks those functions."""
     for attempt in range(3):
-        why = batch_check(wt, env, log, [t for r in results.values() for t in test_names(r["answer"])])
+        why = batch_check(wt, env, log, [t for r in results.values() for t in test_names(r["answer"])], since)
         if not why or STOP:  # passed, or the run is stopping (a limit, a build that fails by itself): no agent is asked
             return
         done = [r for r in results.values() if r["commits"]]
@@ -435,7 +436,7 @@ def agent_batch(addrs, name, model, st):
     function and the settling are saved, and a slot that had begun goes on from its last commit."""
     with STATE_LOCK:
         mine = st["slots"].setdefault(name, {"head": None, "results": {}, "settled": False})
-    wt, env = slot(name, mine["head"])
+    wt, env = slot(name, mine["head"] or st["base"])
     last = None  # the function before, when it was in the same Rust file: its session is kept, with what it has read
     for addr in addrs:
         if STOP:
@@ -450,14 +451,14 @@ def agent_batch(addrs, name, model, st):
                  address=addr, file=home_file(addr, wt))
         last = r
         if STOP:  # the limit cut this function short: it is done again
-            sh("git", "reset", "-q", "--hard", mine["head"] or base(), cwd=wt)
+            sh("git", "reset", "-q", "--hard", mine["head"] or st["base"], cwd=wt)
             return wt, env, mine["results"]
         with STATE_LOCK:
             mine["results"][addr] = r
             mine["head"] = head(wt)
         save(st)
     if not mine["settled"]:
-        settle(wt, env, mine["results"], model, os.path.join(RECORDS, name))
+        settle(wt, env, mine["results"], model, os.path.join(RECORDS, name), st["base"])
         if not STOP:
             mine.update(head=head(wt), settled=True)
             save(st)
@@ -565,13 +566,15 @@ def write_record(st, addr, wa, ra, rb, final):
     return outcome
 
 
-def run_batch(addrs, k, model, judge):
-    """A pair's batch, each step saved as it finishes (pair-<k>.json), so that a run stopped by a limit, a crash or a
-    reboot goes on from the last finished function, comparison or judgement."""
+def run_batch(addrs, k, model, judge, start):
+    """A pair's batch, begun at the commit `start`, each step saved as it finishes (pair-<k>.json), so that a run stopped
+    by a limit, a crash or a reboot goes on from the last finished function, comparison or judgement (a saved batch
+    keeps the commit it began at). Where it ended, for the batch that follows it in its files; None when it is stopped
+    or held."""
     path = pair_path(k)
     st = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {
         # The process id too: two runs begun in the same second took each other's branch.
-        "batch": "b%d-%s-%d" % (k, time.strftime("%m%d-%H%M%S"), os.getpid()), "base": base(), "functions": addrs, "slots": {}, "why": {}, "judged": {},
+        "batch": "b%d-%s-%d" % (k, time.strftime("%m%d-%H%M%S"), os.getpid()), "base": start, "functions": addrs, "slots": {}, "why": {}, "judged": {},
         "judged_settled": False, "began": time.time()}
     st["path"] = path
     save(st)
@@ -606,7 +609,7 @@ def run_batch(addrs, k, model, judge):
             st["slots"]["a%d" % k]["head"] = head(wa)
         save(st)
     if not STOP and st["judged"] and not st["judged_settled"]:
-        settle(wa, ea, st["judged"], judge, os.path.join(RECORDS, st["batch"]))
+        settle(wa, ea, st["judged"], judge, os.path.join(RECORDS, st["batch"]), st["base"])
         if not STOP:
             st["slots"]["a%d" % k]["head"] = head(wa)
             st["judged_settled"] = True
@@ -629,6 +632,7 @@ def run_batch(addrs, k, model, judge):
         json.dump({"batch": st["batch"], "functions": addrs, "commits": commits, "held": held, "minutes": minutes}, f, indent=1)
     os.remove(path)
     print("batch %s: %d functions, %d commits, %.1f min%s" % (st["batch"], len(addrs), len(commits), minutes, ", HELD: " + held if held else ""), flush=True)
+    return None if held else head(wa)
 
 
 def record(addr):
@@ -650,22 +654,50 @@ def cmd_list(a):
     print("%d functions to port or audit" % len(rows))
 
 
+def take(batches, working, after, files):
+    """The next batch to begin, taken off `batches`, and the commit it begins at: (None, None) when every batch left has
+    a Rust file a running batch is working in (`working`). Two batches at work in one file change it from the same
+    commit: each adds tests at the end of its test module, which the gate must then merge, and neither sees the other's
+    port. So a file's next batch waits for the one before, and begins where that one ended (`after`: the end of a
+    file's last finished batch), on its code and its tests."""
+    for b in batches:
+        if not files(b) & working:
+            batches.remove(b)
+            return b, next((after[f] for f in sorted(files(b)) if f in after), base())
+    return None, None
+
+
 def cmd_run(a):
     sh("git", "-C", REPO, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "fetch", "-q", "origin", "master")
-    # A pair with a saved state goes on with its own batch, at the base that batch began on; the rest of the functions
-    # (those with no record and in no saved batch) are batched afresh.
+    # A pair with a saved state goes on with its own batch, from the commit that batch began at; the rest of the
+    # functions (those with no record and in no saved batch) are batched afresh.
     os.makedirs(RECORDS, exist_ok=True)
     begun = {k: json.load(open(pair_path(k), encoding="utf-8")) for k in range(1, a.pairs + 1) if os.path.exists(pair_path(k))}
-    if begun:
-        BASE.append(next(iter(begun.values()))["base"])
     base()
+    home = {}
+
+    def files(addrs):
+        """The Rust files a batch's functions stand in."""
+        home.update((x, home_file(x, REPO)) for x in addrs if x not in home)
+        return {home[x] for x in addrs} - {None}
+
     held = {f for st in begun.values() for f in st["functions"]}
     todo = [x for x in ("0x%08X" % int(x, 16) for x in a.addr) if not record(x) and x not in held]
-    todo.sort(key=lambda x: (home_file(x, REPO) or "", x))  # functions of one Rust file together: an agent keeps what it read
-    batches = [todo[i:i + a.batch] for i in range(0, len(todo), a.batch)]
+    files(todo)
+    todo.sort(key=lambda x: (home[x] or "", x))  # functions of one Rust file together: an agent keeps what it read
+    # A batch is whole files where they fit; a file with more functions than a batch holds is cut into batches of its
+    # own. So no batch holds parts of two files that each go on in another batch, and a batch follows one batch at most.
+    batches = []
+    for _, group in itertools.groupby(todo, key=lambda x: home[x] or x):
+        group = list(group)
+        for piece in (group[i:i + a.batch] for i in range(0, len(group), a.batch)):
+            if batches and len(batches[-1]) + len(piece) <= a.batch:
+                batches[-1] += piece
+            else:
+                batches.append(piece)
     with concurrent.futures.ThreadPoolExecutor(a.pairs) as pool:
         free = list(range(1, a.pairs + 1))
-        running, broke = {}, []
+        running, broke, after = {}, [], {}
         while batches or begun or running:
             spent = sum((record(x) or {}).get("cost", 0) for x in a.addr)
             if a.budget and spent >= a.budget and not STOP:
@@ -674,20 +706,27 @@ def cmd_run(a):
                 batches, begun = [], {}
             for k in sorted(free):
                 if k in begun:
-                    free.remove(k)
-                    running[pool.submit(run_batch, begun.pop(k)["functions"], k, a.model, a.judge)] = k
-                elif batches and not any(j in begun for j in free):
-                    free.remove(k)
-                    running[pool.submit(run_batch, batches.pop(0), k, a.model, a.judge)] = k
+                    addrs, start = begun.pop(k)["functions"], None  # its saved state has where it began
+                elif not any(j in begun for j in free):
+                    addrs, start = take(batches, set().union(*(fs for _, fs in running.values())), after, files)
+                    if not addrs:
+                        break
+                else:
+                    continue
+                free.remove(k)
+                running[pool.submit(run_batch, addrs, k, a.model, a.judge, start)] = (k, files(addrs))
             if not running:
                 break
             done, _ = concurrent.futures.wait(running, return_when=concurrent.futures.FIRST_COMPLETED)
             for f in done:
-                free.append(running.pop(f))
+                k, fs = running.pop(f)
+                free.append(k)
                 if f.exception():  # a batch that broke: said, and the run's exit code is 1 (its saved state stands)
                     import traceback
                     print("FAILED: " + "".join(traceback.format_exception(f.exception()))[-1500:], flush=True)
                     broke.append(f.exception())
+                elif f.result():
+                    after.update((x, f.result()) for x in fs)
     if STOP:
         print("STOPPED: %s; run the same command again to go on" % STOP[0])
     if broke:
@@ -695,9 +734,10 @@ def cmd_run(a):
 
 
 def cmd_train(a):
-    """Each finished batch not yet queued becomes one line of the gate's queue: its name and its commits."""
+    """Each finished batch not yet queued becomes one line of the gate's queue: its name and its commits. In the order
+    they began (the name after the pair's number): a batch that follows another in its file is picked after it."""
     n = 0
-    for name in sorted(os.listdir(RECORDS)) if os.path.isdir(RECORDS) else []:
+    for name in sorted(os.listdir(RECORDS), key=lambda f: f.split("-", 1)[-1]) if os.path.isdir(RECORDS) else []:
         p = os.path.join(RECORDS, name)
         if not name.endswith(".batch.json"):
             continue
