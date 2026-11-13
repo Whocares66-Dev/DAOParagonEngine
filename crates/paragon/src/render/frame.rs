@@ -462,6 +462,16 @@ fn runtime_of(value: &str) -> Option<Runtime> {
     }
 }
 
+/// A runtime resource's value as its file's attributes set it (FBEclipseResource::SetAttribute 0x0045DF70): each `value`
+/// attribute (name matched without regard to case) sets it anew, to its word's runtime value or to none (4, 0x0045DF94),
+/// so the last one decides. `expose` and `range` set the editor's flag and a range nothing reads, and change no value.
+fn fb_eclipse_resource_set_attribute(attributes: &[(String, String)]) -> Option<Runtime> {
+    attributes
+        .iter()
+        .rfind(|(name, _)| name.eq_ignore_ascii_case("value"))
+        .and_then(|(_, value)| runtime_of(value))
+}
+
 /// A value the engine gives a shader itself: ApplicationTime (usage 0x29, 0x004F88C0), and the camera's near plane Paragon's
 /// depth buffer needs where the game's second target holds the distance (dof.rs).
 fn engine_value(name: &str) -> Option<Runtime> {
@@ -600,8 +610,7 @@ pub(crate) fn compile(file: &FrameEffectFile) -> Program {
                         Source::Vector(at)
                     } else if let Some(runtime) = file
                         .resource(resource)
-                        .and_then(|r| r.attribute("value"))
-                        .and_then(runtime_of)
+                        .and_then(|r| fb_eclipse_resource_set_attribute(&r.attributes))
                     {
                         Source::Runtime(runtime)
                     } else {
@@ -1856,6 +1865,90 @@ mod tests {
             ]),
             1.5
         );
+    }
+
+    fn runtime_from(list: &[(&str, &str)]) -> Option<Runtime> {
+        let list: Vec<_> = list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        fb_eclipse_resource_set_attribute(&list)
+    }
+
+    /// The four words pick kinds 0 to 3 (0x0045DFA7, 0x0045DFBC, 0x0045DFD5, 0x0045DFEE).
+    #[test]
+    fn the_four_words_pick_their_runtime_values() {
+        assert_eq!(
+            runtime_from(&[("value", "backbuffer_width")]),
+            Some(Runtime::BackBufferWidth)
+        );
+        assert_eq!(
+            runtime_from(&[("value", "backbuffer_height")]),
+            Some(Runtime::BackBufferHeight)
+        );
+        assert_eq!(runtime_from(&[("value", "effect_time")]), Some(Runtime::EffectTime));
+        assert_eq!(
+            runtime_from(&[("value", "scene_focalplane")]),
+            Some(Runtime::FocalPlane)
+        );
+    }
+
+    /// The word is matched by _wcsicmp 0x008E687B, without regard to case.
+    #[test]
+    fn the_runtime_word_ignores_case() {
+        assert_eq!(
+            runtime_from(&[("value", "BackBuffer_Width")]),
+            Some(Runtime::BackBufferWidth)
+        );
+        assert_eq!(
+            runtime_from(&[("value", "SCENE_FOCALPLANE")]),
+            Some(Runtime::FocalPlane)
+        );
+    }
+
+    /// The attribute's name is matched without regard to case (0x0045DF7E).
+    #[test]
+    fn the_runtime_attribute_name_ignores_case() {
+        assert_eq!(runtime_from(&[("VALUE", "effect_time")]), Some(Runtime::EffectTime));
+        assert_eq!(
+            runtime_from(&[("Value", "backbuffer_height")]),
+            Some(Runtime::BackBufferHeight)
+        );
+    }
+
+    /// Any other word leaves no runtime value (kind 4, 0x0045DF94).
+    #[test]
+    fn an_unknown_runtime_word_is_none() {
+        assert_eq!(runtime_from(&[("value", "application_time")]), None);
+        assert_eq!(runtime_from(&[("value", "")]), None);
+        assert_eq!(runtime_from(&[("value", " effect_time")]), None);
+        assert_eq!(runtime_from(&[]), None);
+    }
+
+    /// Each `value` resets the kind to none before matching (0x0045DF94), so the last one decides.
+    #[test]
+    fn the_last_runtime_value_decides() {
+        assert_eq!(runtime_from(&[("value", "effect_time"), ("value", "foo")]), None);
+        assert_eq!(
+            runtime_from(&[("value", "effect_time"), ("value", "backbuffer_width")]),
+            Some(Runtime::BackBufferWidth)
+        );
+        assert_eq!(
+            runtime_from(&[("value", "foo"), ("value", "effect_time")]),
+            Some(Runtime::EffectTime)
+        );
+    }
+
+    /// `expose`, `range` and others leave the runtime value (0x0045E004 to 0x0045E06D).
+    #[test]
+    fn other_runtime_attributes_change_no_value() {
+        assert_eq!(
+            runtime_from(&[
+                ("value", "effect_time"),
+                ("expose", "true"),
+                ("range", "0 1"),
+                ("other", "backbuffer_width"),
+            ]),
+            Some(Runtime::EffectTime)
+        );
+        assert_eq!(runtime_from(&[("range", "0 1"), ("expose", "false")]), None);
     }
 
     /// A file's float resource starts its instance at the value its attributes give, in the file's order (compile, then
