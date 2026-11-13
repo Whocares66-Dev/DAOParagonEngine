@@ -224,7 +224,25 @@ mod tests {
 
     #[test]
     fn a_new_scene_has_its_player_at_the_zero_vector() {
-        assert_eq!(ShadowDirection::default().player_position(), [0.0, 0.0, 0.0, 0.0]);
+        // The constructor writes x, y and z (+0x70..+0x78) from the zero vector; it never writes w.
+        let p = ShadowDirection::default().player_position();
+        assert_eq!([p[0], p[1], p[2]], [0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn the_new_scenes_zero_player_gives_way_to_the_first_set_position() {
+        let mut s = ShadowDirection::default();
+        s.set_player_position([4.0, -2.0, 1.5, 1.0]);
+        assert_eq!(s.player_position(), [4.0, -2.0, 1.5, 1.0]);
+    }
+
+    #[test]
+    fn a_new_scenes_point_light_measures_from_the_player_at_the_origin() {
+        // No SetPlayerPosition yet: the lamp above the origin casts straight down.
+        let mut s = ShadowDirection::default();
+        s.prepare_frame(rooms([0.0, 0.0, 10.0, 1.0], true));
+        let d = s.get_shadow_direction();
+        assert!(d[0].abs() < 1e-6 && d[1].abs() < 1e-6 && d[2] < -0.9);
     }
 
     #[test]
