@@ -268,10 +268,10 @@ pub(crate) fn step_emitter_over(
         // world's Z, the facing (A x B, the fill's normal) then B; for any other facing, zero axes (0x0057C3C4).
         if live.movement_spread.x != 0.0 || live.movement_spread.y != 0.0 {
             let (a, b) = axes_of(emitter, p, eye);
-            let (first, second) = match emitter.orientation_behavior {
-                f if f < SPREAD_ABOUT_FACING => (a, b),
-                f if f <= LAST_SPREAD_FACING => (a.cross(b).normalize_or(Vec3::Z), b),
-                _ => (Vec3::ZERO, Vec3::ZERO),
+            let (first, second) = match SPREAD_FIRST_AXIS.get(emitter.orientation_behavior as usize) {
+                Some(SpreadAxis::A) => (a, b),
+                Some(SpreadAxis::Facing) => (a.cross(b).normalize_or(Vec3::Z), b),
+                None => (Vec3::ZERO, Vec3::ZERO),
             };
             p.velocity = Vec3::from(apply_movement_spread(
                 p.velocity.to_array(),
@@ -454,16 +454,36 @@ pub(crate) fn step_emitter_over(
     }
 }
 
+/// Where a physics particle of radius `radius` touching with its centre at `centre` lands (OnContact 0x00554280): its
+/// touch, the centre less the radius along the touch's `outward` normal, put off along the contact's reversed normal,
+/// the contact's normal taken as pointing into the surface, the touch's own reversed (`Ground::particle_sweep`).
+pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
+    let contact = centre - outward * radius;
+    Vec3::from(on_contact(contact.to_array(), (-outward).to_array()))
+}
+
+/// The axis a movement spread turns about first, then B (+0x50).
+enum SpreadAxis {
+    /// The particle's A (+0x40, 0x0057C3CD).
+    A,
+    /// The particle's facing (+0x60, 0x0057C3D3).
+    Facing,
+}
+
+/// ApplyMovementSpread's (0x0057C340) switch on the facing: its table at 0x0057C4D0, one entry for each facing the
+/// `CMP EAX, 0x4; JA` at 0x0057C3A9 lets in, the first three to 0x0057C3CD, the last two to 0x0057C3D3. Past the table
+/// both axes stay zero.
+const SPREAD_FIRST_AXIS: &[SpreadAxis] = &[
+    SpreadAxis::A,
+    SpreadAxis::A,
+    SpreadAxis::A,
+    SpreadAxis::Facing,
+    SpreadAxis::Facing,
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// Where a physics particle of radius `radius` touching with its centre at `centre` lands (OnContact 0x00554280): its
-    /// touch, the centre less the radius along the touch's `outward` normal, put off along the contact's reversed normal,
-    /// the contact's normal taken as pointing into the surface, the touch's own reversed (`Ground::particle_sweep`).
-    pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
-        let contact = centre - outward * radius;
-        Vec3::from(on_contact(contact.to_array(), (-outward).to_array()))
-    }
 
     /// FillQuadsStandardVertex 0x00551450, SetActorRadius at 0x00551908: the sphere's radius is the larger half-extent
     /// with the object's scale once, though the quad's corners take it twice.
