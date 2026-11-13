@@ -1202,6 +1202,105 @@ mod tests {
         }
     }
 
+    /// `HandleMessage_CharGenSelectClassMessage` (0x007369F0): a nonzero old class raises CHARGEN_CLASS (0x2F, 0x00736A81)
+    /// with int 0 the old class and int 1 = 0, unselected (0x00736A95).
+    #[test]
+    fn an_old_class_is_raised_as_unselected() {
+        assert_eq!(CHARGEN_CLASS, 0x2F);
+        let steps = Select::parse(SelectKind::Class, &["130", "2", "0", "0"]).handle_message(9, true);
+        let events = delivered(&steps);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, CHARGEN_CLASS);
+        assert_eq!(events[0].ints, [2, 0]);
+    }
+
+    /// 0x007369F0: a nonzero new class raises CHARGEN_CLASS (0x00736AFB) with int 0 the new class and int 1 = 1, selected
+    /// (0x00736B0F).
+    #[test]
+    fn a_new_class_is_raised_as_selected() {
+        let steps = Select::parse(SelectKind::Class, &["130", "0", "3", "0"]).handle_message(9, true);
+        let events = delivered(&steps);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, CHARGEN_CLASS);
+        assert_eq!(events[0].ints, [3, 1]);
+    }
+
+    /// 0x007369F0: a zero old class raises no unselect event, and a zero new class no select event (0x00736A48,
+    /// 0x00736ABA). Both zero, no event at all.
+    #[test]
+    fn a_zero_class_raises_nothing_for_it() {
+        assert!(
+            Select::parse(SelectKind::Class, &["130", "0", "0", "0"])
+                .handle_message(9, true)
+                .is_empty()
+        );
+        assert!(
+            delivered(&Select::parse(SelectKind::Class, &["130", "0", "0", "1"]).handle_message(9, true)).is_empty()
+        );
+    }
+
+    /// 0x007369F0: the old class's unselect comes before the new class's select (0x00736AB1, then 0x00736B2B), and the
+    /// same class as old and new still raises both.
+    #[test]
+    fn the_old_class_is_unselected_before_the_new_is_selected() {
+        let ints = |tokens: &[&str]| -> Vec<Vec<i32>> {
+            delivered(&Select::parse(SelectKind::Class, tokens).handle_message(9, true))
+                .iter()
+                .map(|e| e.ints.clone())
+                .collect()
+        };
+        assert_eq!(ints(&["130", "2", "3", "0"]), vec![vec![2, 0], vec![3, 1]]);
+        assert_eq!(ints(&["130", "3", "3", "0"]), vec![vec![3, 0], vec![3, 1]]);
+    }
+
+    /// 0x007369F0: each class event's object 0 is the message's creature (+4, 0x00736A6C and 0x00736AE6).
+    #[test]
+    fn both_class_events_are_for_the_messages_creature() {
+        let steps = Select::parse(SelectKind::Class, &["130", "2", "3", "0"]).handle_message(9, true);
+        let events = delivered(&steps);
+        assert_eq!(events.len(), 2);
+        assert!(events.iter().all(|e| e.objects == [130]));
+    }
+
+    /// 0x007369F0: each class event goes at once to the module, as its creator and target (`DeliverNow(module, module,
+    /// 10, …)` at 0x00736AB1 and 0x00736B2B).
+    #[test]
+    fn both_class_events_are_delivered_on_the_module() {
+        let steps = Select::parse(SelectKind::Class, &["130", "2", "3", "0"]).handle_message(9, true);
+        let events = delivered(&steps);
+        assert_eq!(events.len(), 2);
+        assert!(events.iter().all(|e| e.creator == 9 && e.target == 9));
+    }
+
+    /// 0x007369F0: only a nonzero update flag (0x00736B30), after both events, rebuilds the paper creature for a class
+    /// (kind 2, 0x00736B3A) and then loads the head's first preset if there is a paperdoll (0x00736B4B, 0x00736B57).
+    #[test]
+    fn the_class_update_rebuilds_after_the_events() {
+        assert_eq!(SelectKind::Class.paper_kind(), 2);
+        let steps = Select::parse(SelectKind::Class, &["130", "2", "3", "1"]).handle_message(9, true);
+        assert_eq!(steps.len(), 4);
+        assert!(matches!(&steps[0], SelectStep::DeliverNow(_)));
+        assert!(matches!(&steps[1], SelectStep::DeliverNow(_)));
+        assert_eq!(steps[2], SelectStep::RebuildPaperCreature(2));
+        assert_eq!(steps[3], SelectStep::LoadHeadPreset);
+        let steps = Select::parse(SelectKind::Class, &["130", "2", "3", "1"]).handle_message(9, false);
+        assert_eq!(steps.last(), Some(&SelectStep::RebuildPaperCreature(2)));
+        let steps = Select::parse(SelectKind::Class, &["130", "2", "3", "0"]).handle_message(9, true);
+        assert!(steps.iter().all(|s| matches!(s, SelectStep::DeliverNow(_))));
+    }
+
+    /// 0x007369F0: every class message is handled (AL = 1 at 0x00736B5C), even one that raises nothing: its name is always
+    /// a select, and its handling never fails.
+    #[test]
+    fn every_class_message_is_handled() {
+        assert_eq!(SelectKind::from_name("CharGenSelectClass"), Some(SelectKind::Class));
+        for tokens in [&[][..], &["x"][..], &["130", "0", "0", "0"][..]] {
+            let s = Select::parse(SelectKind::Class, tokens);
+            assert_eq!(s.kind, SelectKind::Class);
+            assert!(delivered(&s.handle_message(9, true)).is_empty());
+        }
+    }
+
     /// Creation's reset (`ResetForCharGen` 0x0069E120) leaves a game with only a fresh hero: the old hero (0x0069E141 not
     /// taken), the pool's followers and what they own (`DestroyParty` 0x0069DDA0: a pool id with no creature, the hero
     /// already deleted, is passed over, 0x0069DE55; each follower's own areas of effect deleted before it, 0x0069DE70,
