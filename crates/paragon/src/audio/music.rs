@@ -417,7 +417,9 @@ impl Music {
         self.wanted = None;
         if let Some(p) = self.playing.take() {
             if let Some(v) = p.voice {
-                mixer.fade_out(v, p.event.event().fade_out_ms as f32 / 1000.0);
+                // The event's own fade, which the bank holds in milliseconds.
+                let fade = std::time::Duration::from_millis(u64::from(p.event.event().fade_out_ms));
+                mixer.fade_out(v, fade.as_secs_f32());
                 self.fading.push(v);
             }
             if p.return_to_main {
