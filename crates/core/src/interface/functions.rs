@@ -70,11 +70,15 @@ fn unlock_achievement_by_index(ui: &mut super::Interface, data: Option<&dyn crat
     }
 }
 
-/// The row whose `AchievementID` is the name (compared exactly, 0x0047D7C0), the first of equals.
+/// The record whose name is the string, as `OnlineFeatures::UnlockAchievementByName` (0x0047D7C0) finds it: the records
+/// walked from index 0 up (the loop at 0x0047D810), each the table's row of that `ID` (the initialiser 0x00486B80 places a
+/// row's record at its id), its `AchievementID` compared exactly (`std::operator==` 0x004C0DE0); so of equal names the
+/// smallest id, whatever the rows' order. An empty name finds none (0x0047D7F9).
 fn achievement_id(data: &dyn crate::world::game::Data, name: &str) -> Option<i32> {
     (0..data.m2da_rows(ACHIEVEMENTS, "")?)
         .filter_map(|i| data.m2da_row_id(ACHIEVEMENTS, i, ""))
-        .find(|&id| achievement_name(data, id).is_some_and(|n| n == name))
+        .filter(|&id| id >= 0 && achievement_name(data, id).is_some_and(|n| n == name))
+        .min()
 }
 
 /// The largest `ID` of the achievements table: the online layer's offline loader sizes its array of records to it plus one,

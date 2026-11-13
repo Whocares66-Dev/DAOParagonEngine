@@ -2618,6 +2618,122 @@ fn unlock_achievement_by_id_pushes_nothing() {
     assert!(achievement_command(&mut world, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(9)]).is_empty());
 }
 
+/// The achievements table of `UnlockAchievementByName`'s tests: rows in the order ids 9, 3, 5, 7, named "DUP", "ACH_A",
+/// "DUP" and "" (a row with no name).
+struct NamedAchievements;
+impl crate::world::game::Data for NamedAchievements {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        if table != 268 || column != "AchievementID" {
+            return None;
+        }
+        let name = match row {
+            9 | 5 => "DUP",
+            3 => "ACH_A",
+            7 => "",
+            _ => return None,
+        };
+        Some(name.to_owned())
+    }
+    fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+        (table == 268).then_some(4)
+    }
+    fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+        [9, 3, 5, 7].get(index as usize).copied().filter(|_| table == 268)
+    }
+}
+
+/// Runs `UnlockAchievement(name)` against [`NamedAchievements`] and answers what it left on the script's stack.
+fn unlock_by_name(world: &mut World, name: &str) -> Vec<Value> {
+    let mut functions = Functions::new(world);
+    functions.data = Some(&NamedAchievements);
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            s(name),
+            Op::Action {
+                command: UNLOCK_ACHIEVEMENT,
+                args: 1,
+            },
+            Op::Retn,
+        ],
+    ));
+    let mut machine = Machine::default();
+    machine.run(&script, &mut functions).unwrap();
+    machine.stack().to_vec()
+}
+
+/// An empty name unlocks nothing (`UnlockAchievementByName` 0x0047D7C0 returns at once on a length of 0, 0x0047D7F9), even
+/// with a row of the table whose name is empty.
+#[test]
+fn unlock_achievement_by_an_empty_name_unlocks_nothing() {
+    let mut world = World::default();
+    unlock_by_name(&mut world, "");
+    assert!(world.interface.achievements.is_empty());
+    assert!(world.interface.achievement_names.is_empty());
+}
+
+/// A name no record has unlocks nothing (the records' walk ends at 0x0047D837 and returns).
+#[test]
+fn unlock_achievement_by_a_name_no_record_has_unlocks_nothing() {
+    let mut world = World::default();
+    unlock_by_name(&mut world, "ACH_NONE");
+    assert!(world.interface.achievements.is_empty());
+    assert!(world.interface.achievement_names.is_empty());
+}
+
+/// A record's name unlocks that record (+0x10C set at 0x0047D912): its id and its name are both had.
+#[test]
+fn unlock_achievement_by_name_unlocks_its_record() {
+    let mut world = World::default();
+    unlock_by_name(&mut world, "ACH_A");
+    assert_eq!(world.interface.achievements.iter().copied().collect::<Vec<_>>(), [3]);
+    assert!(world.interface.achievement_names.contains("ACH_A"));
+}
+
+/// The name is compared exactly (`std::operator==` 0x004C0DE0 at 0x0047D872): another case is no record.
+#[test]
+fn unlock_achievement_by_name_compares_case() {
+    let mut world = World::default();
+    unlock_by_name(&mut world, "ach_a");
+    assert!(world.interface.achievements.is_empty());
+    assert!(world.interface.achievement_names.is_empty());
+}
+
+/// Of two records with the same name, the smaller id is unlocked whatever the rows' order: the records are walked from
+/// index 0 up (0x0047D80C..0x0047D884), each at its row's id, and the first match ends the walk.
+#[test]
+fn unlock_achievement_by_a_shared_name_unlocks_the_smallest_id() {
+    let mut world = World::default();
+    unlock_by_name(&mut world, "DUP");
+    assert_eq!(world.interface.achievements.iter().copied().collect::<Vec<_>>(), [5]);
+}
+
+/// A record already unlocked is left as it is (0x0047D8C4: +0x10C set returns at once): unlocking it again unlocks no other.
+#[test]
+fn unlock_achievement_by_name_twice_changes_nothing() {
+    let mut world = World::default();
+    unlock_by_name(&mut world, "DUP");
+    unlock_by_name(&mut world, "DUP");
+    assert_eq!(world.interface.achievements.iter().copied().collect::<Vec<_>>(), [5]);
+    assert_eq!(world.interface.achievement_names.len(), 1);
+}
+
+/// UnlockAchievement answers the script nothing: its handler drops the result (CALL 0x0047D7C0 at 0x00651C72, then
+/// 0x00651CB5), found or not.
+#[test]
+fn unlock_achievement_pushes_nothing() {
+    let mut world = World::default();
+    assert!(unlock_by_name(&mut world, "ACH_A").is_empty());
+    assert!(unlock_by_name(&mut world, "ACH_A").is_empty());
+    assert!(unlock_by_name(&mut world, "ACH_NONE").is_empty());
+}
+
 /// A specialization unlocked raises a notification of its own kind with the class row's name and icon, an area unlocked one
 /// with the name and image as given (`ForScript_ShowSpecUnlockedNotification` 0x00628E10, `ForScript_ShowAreaUnlockedNotification`
 /// 0x00629360); neither is dropped as "nothing yet".
