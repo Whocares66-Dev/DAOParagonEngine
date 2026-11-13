@@ -6796,32 +6796,29 @@ fn morph_config_text(bytes: &[u8]) -> String {
             .collect();
         String::from_utf16_lossy(&units)
     };
-    if let Some(rest) = bytes.strip_prefix(&UTF16_LE_MARK) {
+    // The mark as each UTF-16 byte order writes it (it is in the basic plane, one unit).
+    let mut unit = [0; 1];
+    let mark: u16 = BYTE_ORDER_MARK.encode_utf16(&mut unit)[0];
+    if let Some(rest) = bytes.strip_prefix(&mark.to_le_bytes()) {
         return utf16(true, rest);
     }
-    if let Some(rest) = bytes.strip_prefix(&UTF16_BE_MARK) {
+    if let Some(rest) = bytes.strip_prefix(&mark.to_be_bytes()) {
         return utf16(false, rest);
-    }
-    if let Some(rest) = bytes.strip_prefix(&UTF8_MARK) {
-        return String::from_utf8_lossy(rest).into_owned();
     }
     match bytes {
         [_, 0, ..] => utf16(true, bytes),
         [0, _, ..] => utf16(false, bytes),
-        _ => String::from_utf8_lossy(bytes).into_owned(),
+        _ => {
+            let text = String::from_utf8_lossy(bytes);
+            text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(&text).to_owned()
+        }
     }
 }
 
-/// The byte order mark of a little-endian UTF-16 text. The exe's parser is made with no encoding named (the null
-/// pushed at 0x008514F8), so it takes the encoding from the text's first bytes; the mark itself is Unicode's, in
-/// the parser's code and not at an address of the game's.
-const UTF16_LE_MARK: [u8; 2] = [0xFF, 0xFE];
-
-/// The byte order mark of a big-endian UTF-16 text (see [`UTF16_LE_MARK`]; the parser made at 0x008514FC reads it).
-const UTF16_BE_MARK: [u8; 2] = [0xFE, 0xFF];
-
-/// The mark a UTF-8 text may begin with (see [`UTF16_LE_MARK`]; the parser made at 0x008514FC passes over it).
-const UTF8_MARK: [u8; 3] = [0xEF, 0xBB, 0xBF];
+/// Unicode's byte order mark, which a text may begin with: its bytes tell UTF-16 of either order from UTF-8. It is the
+/// standard's character, not a number of the game's: the exe's parser is made with no encoding named (the null
+/// pushed at 0x008514F8), so it takes the encoding from the text's first bytes.
+const BYTE_ORDER_MARK: char = '\u{FEFF}';
 
 /// The base of a `&#xN;` character reference's digits, XML's own; the parser made at 0x008514FC reads the reference
 /// before `StartElementCallback` (0x00802260) is given the attribute.
