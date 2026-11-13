@@ -7,6 +7,11 @@ use crate::animation::quat::Quat;
 const CELL: f64 = 6.0;
 /// The mask's side in pixels (`GUIMap`'s builder, 0x0072F5D0).
 pub const MASK: usize = 256;
+/// The brush quad's half side in its own units (`GUI::GUIMap::CreateMaskResources` 0x0072F5D0: the floats -0.5 at 0x00AE7100
+/// and 0.5 at 0x00AE7104, from 0x0072F7B4). Its four vertices, a strip, are (x, y) = (-1/2, -1/2), (1/2, -1/2), (-1/2, 1/2),
+/// (1/2, 1/2) with z 0, white, and texture (u, v) = (x + 1/2, y + 1/2): the brush's first row (v = 0) along the quad's -y
+/// edge, its first column along -x.
+const QUAD_HALF: f64 = 0.5;
 /// The minimap's radius, 36 m (the global 0xC38DF0), and the distance from an explored cell within which an object shows on the
 /// full map: 0.95 of it (0xC38DF4, 0x007C9A50).
 pub const RADIUS: f32 = 36.0;
@@ -156,7 +161,7 @@ impl Grid {
 
     /// The mask the movie is given (`GUIMap::Begin` 0x0072F110 to `End`, the stamps by 0x007C9C60): 256 by 256 RGBA cleared to
     /// zero, each set cell's brush added with the larger alpha, black. A brush is `width * height` alpha bytes, row by row from
-    /// the top. The quad is `180 / (width of the rectangle)` clip units on a side (90 m) for both axes (the scale of
+    /// the top of its picture, which the quad lays at its -y edge ([`QUAD_HALF`]: v grows with y). The quad is `180 / (width of the rectangle)` clip units on a side (90 m) for both axes (the scale of
     /// 0x007C9D70), turned counter-clockwise by `rand() % 360` degrees ([`stamp_turn`]) after `srand` of the bits of `x * 10 + y` of its place in clip units
     /// (0x0072F040), centred on the cell's lower left corner (0x007C9700), north up.
     pub fn mask(&self, brush: &[u8], brush_w: usize, brush_h: usize) -> Vec<u8> {
@@ -195,11 +200,12 @@ impl Grid {
                 let (px, py) = (cx.round() as i64, cy.round() as i64);
                 for y in (py - reach).max(0)..(py + reach + 1).min(MASK as i64) {
                     for x in (px - reach).max(0)..(px + reach + 1).min(MASK as i64) {
-                        // The pixel's offset from the centre in clip space (y up), turned back by the stamp's turn, in brush
-                        // units; the brush's rows run down from its top, at clip +y.
+                        // The pixel's offset from the centre in clip space (y up), turned back by the stamp's turn, in the
+                        // quad's own units, then its texture coordinate: u = x + 1/2, v = y + 1/2 ([`QUAD_HALF`]), so the
+                        // brush's first row is the quad's -y edge.
                         let (dx, dy) = (x as f64 + 0.5 - cx, cy - (y as f64 + 0.5));
                         let [ux, uy, _] = back.rotate([dx as f32, dy as f32, 0.0]);
-                        let (bx, by) = (f64::from(ux) / side + 0.5, -f64::from(uy) / side + 0.5);
+                        let (bx, by) = (f64::from(ux) / side + QUAD_HALF, f64::from(uy) / side + QUAD_HALF);
                         if !(0.0..1.0).contains(&bx) || !(0.0..1.0).contains(&by) {
                             continue;
                         }
@@ -433,6 +439,78 @@ mod tests {
             (cx - 128.0).abs() < 1.0 && (cy - (1.0 - 1.0 / 15.0) / 2.0 * 256.0).abs() < 1.0,
             "{cx} {cy}"
         );
+    }
+
+    /// The mask's alpha where a point of the brush quad (in its own units, y up) lands, for the one stamp of a 180 m wide map
+    /// explored at (90, 90): clip (0, 0), pixel (128, 128), 128 pixels on a side, turned by 38 degrees.
+    fn stamped(brush: &[u8], w: usize, h: usize, (qx, qy): (f64, f64)) -> u8 {
+        let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
+        g.mark_position(90.0, 90.0);
+        let mask = g.mask(brush, w, h);
+        let (sin, cos) = f64::from(crate::angle::degrees_to_radians(stamp_angle(0.0, 0.0) as f32)).sin_cos();
+        let (ox, oy) = (128.0 * (qx * cos - qy * sin), 128.0 * (qx * sin + qy * cos));
+        let (x, y) = ((128.0 + ox).floor() as usize, (128.0 - oy).floor() as usize);
+        mask[(y * MASK + x) * 4 + 3]
+    }
+
+    /// 0x0072F6E6-0x0072F710: the target is 256 by 256 and cleared as it is made.
+    #[test]
+    fn the_mask_is_256_square_and_starts_clear() {
+        assert_eq!(MASK, 256);
+        let g = Grid::new(0.0, 0.0, 180.0, 180.0);
+        let mask = g.mask(&[255; 16], 4, 4);
+        assert_eq!(mask.len(), 256 * 256 * 4);
+        assert!(mask.iter().all(|b| *b == 0));
+    }
+
+    /// The quad's corners are at -0.5 and 0.5 (0x00AE7100, 0x00AE7104): a whole opaque brush covers the square and no more.
+    #[test]
+    fn the_quad_is_a_unit_square_about_its_place() {
+        let full = [255; 64];
+        assert_eq!(stamped(&full, 8, 8, (0.45, 0.45)), 255);
+        assert_eq!(stamped(&full, 8, 8, (-0.45, -0.45)), 255);
+        assert_eq!(stamped(&full, 8, 8, (0.55, 0.0)), 0);
+        assert_eq!(stamped(&full, 8, 8, (0.0, -0.55)), 0);
+    }
+
+    /// v = y + 0.5: the brush's first rows lie along the quad's -y edge, its last along +y.
+    #[test]
+    fn the_brushs_first_row_is_the_quads_bottom_edge() {
+        let top_rows: Vec<u8> = (0..64).map(|i| if i / 8 < 2 { 255 } else { 0 }).collect();
+        assert_eq!(stamped(&top_rows, 8, 8, (0.0, -0.4)), 255);
+        assert_eq!(stamped(&top_rows, 8, 8, (0.0, 0.4)), 0);
+    }
+
+    /// u = x + 0.5: the brush's first columns lie along the quad's -x edge, not mirrored.
+    #[test]
+    fn the_brushs_first_column_is_the_quads_left_edge() {
+        let left_columns: Vec<u8> = (0..64).map(|i| if i % 8 < 2 { 255 } else { 0 }).collect();
+        assert_eq!(stamped(&left_columns, 8, 8, (-0.4, 0.0)), 255);
+        assert_eq!(stamped(&left_columns, 8, 8, (0.4, 0.0)), 0);
+    }
+
+    /// Texture (0.5, 0.5) is the quad's origin: the brush's middle lands on the stamp's place.
+    #[test]
+    fn the_brushs_middle_lands_on_the_place() {
+        let middle: Vec<u8> = (0..64)
+            .map(|i| {
+                if (3..5).contains(&(i % 8)) && (3..5).contains(&(i / 8)) {
+                    255
+                } else {
+                    0
+                }
+            })
+            .collect();
+        assert_eq!(stamped(&middle, 8, 8, (0.0, 0.0)), 255);
+        assert_eq!(stamped(&middle, 8, 8, (0.3, 0.3)), 0);
+        assert_eq!(stamped(&middle, 8, 8, (-0.3, -0.3)), 0);
+    }
+
+    /// The vertices are white (0xFFFFFFFF): a brush texel's alpha reaches the mask as it is.
+    #[test]
+    fn the_brushs_alpha_is_stamped_unscaled() {
+        assert_eq!(stamped(&[77; 16], 4, 4, (0.0, 0.0)), 77);
+        assert_eq!(stamped(&[200; 16], 4, 4, (0.2, -0.3)), 200);
     }
 
     /// No brush, no stamp (the flag at GUIMap+0xC0 off): the mask stays clear whatever is explored.
