@@ -456,9 +456,14 @@ impl Wind {
         self.matrices.get(index)
     }
 
-    /// `GetRockAngles` 0x00A56410, in degrees.
-    pub fn rock_angles(&self) -> &[f32] {
-        &self.rocking.values
+    /// `GetRockAngles` 0x00A56410: the leaf rock angles (degrees) copied into `out` when it holds exactly as many as
+    /// there are (0x00A5641A), answering whether they were; `out` is left as it was otherwise.
+    pub fn get_rock_angles(&self, out: &mut [f32]) -> bool {
+        if out.len() != self.rocking.values.len() {
+            return false;
+        }
+        out.copy_from_slice(&self.rocking.values);
+        true
     }
 
     /// `GetRustleAngles` 0x00A563D0: the leaf rustle angles (degrees) copied into `out` when it holds exactly as many as
@@ -1159,9 +1164,11 @@ mod tests {
         wind.advance(0.5, &mut no_rand, None);
         let mut out = [0.0; 3];
         assert!(wind.get_rustle_angles(&mut out));
-        assert_ne!(out.as_slice(), wind.rock_angles());
+        let mut rock = [0.0; 3];
+        assert!(wind.get_rock_angles(&mut rock));
+        assert_ne!(out, rock);
         assert_eq!(out[1], oscillation_value(1, 3, 3.0, 3.0));
-        assert_eq!(wind.rock_angles()[1], oscillation_value(1, 3, 3.0, 30.0));
+        assert_eq!(rock[1], oscillation_value(1, 3, 3.0, 30.0));
     }
 
     /// 0x00A563DF to 0x00A56409: counts that match at 0 copy nothing and answer true. A wind's count is never 0 (at
@@ -1202,6 +1209,84 @@ mod tests {
         }
     }
 
+    /// `GetRockAngles` 0x00A56410: an out array of the rock count (+0x34) takes the rocking's values in order, and the
+    /// answer is true. At full strength after half a second: amplitude 30, phase 3.
+    #[test]
+    fn get_rock_angles_copies_into_an_array_of_the_count() {
+        let mut wind = rustling_wind();
+        wind.advance(0.5, &mut no_rand, None);
+        let mut out = [9.0; 3];
+        assert!(wind.get_rock_angles(&mut out));
+        for (i, v) in out.iter().enumerate() {
+            assert_eq!(*v, oscillation_value(i, 3, 3.0, 30.0), "angle {i}");
+        }
+    }
+
+    /// 0x00A56418 to 0x00A5641D: an out array of another count is refused (false) and left as it was.
+    #[test]
+    fn get_rock_angles_refuses_an_array_of_another_count() {
+        let mut wind = rustling_wind();
+        wind.advance(0.5, &mut no_rand, None);
+        let mut short = [9.0; 2];
+        assert!(!wind.get_rock_angles(&mut short));
+        assert_eq!(short, [9.0; 2]);
+        let mut long = [9.0; 4];
+        assert!(!wind.get_rock_angles(&mut long));
+        assert_eq!(long, [9.0; 4]);
+    }
+
+    /// The angles are the rocking's (+0x2C, from the leaf rocking at +0x70, 0x00A56E40), not the rustling's (+0x38).
+    #[test]
+    fn get_rock_angles_gives_the_rocking_not_the_rustling() {
+        let mut wind = rustling_wind();
+        wind.advance(0.5, &mut no_rand, None);
+        let mut rock = [0.0; 3];
+        let mut rustle = [0.0; 3];
+        assert!(wind.get_rock_angles(&mut rock));
+        assert!(wind.get_rustle_angles(&mut rustle));
+        assert_ne!(rock, rustle);
+        assert_eq!(rock[1], oscillation_value(1, 3, 3.0, 30.0));
+        assert_eq!(rustle[1], oscillation_value(1, 3, 3.0, 3.0));
+    }
+
+    /// 0x00A5641F to 0x00A56449: counts that match at 0 copy nothing and answer true. A wind's count is never 0 (at
+    /// least one leaf angle, `SetNumWindMatricesAndLeafAngles` 0x00A571F0), so an empty out array is one of another
+    /// count and is refused.
+    #[test]
+    fn get_rock_angles_with_no_angles_copies_nothing() {
+        let parameters = WindParameters {
+            leaf_angles: 0,
+            ..WindParameters::text_defaults(&AreaWind::from_values(&[1.0, 0.0, 1.0, 0.0, 0.25, 1.0, 0.0, 2.0, 5.0]))
+        };
+        let wind = Wind::new(parameters, [0.0, 1.0, 0.0]);
+        let mut empty: [f32; 0] = [];
+        assert!(!wind.get_rock_angles(&mut empty));
+        let mut one = [9.0];
+        assert!(wind.get_rock_angles(&mut one));
+        assert_eq!(one, [0.0]);
+    }
+
+    /// 0x00A56410 to 0x00A5644C only reads: the angles are as the last advance left them (0 before any), and asking
+    /// twice gives the same.
+    #[test]
+    fn get_rock_angles_gives_the_last_advances_angles() {
+        let mut wind = rustling_wind();
+        let mut out = [9.0; 3];
+        assert!(wind.get_rock_angles(&mut out));
+        assert_eq!(out, [0.0; 3]);
+        wind.advance(0.5, &mut no_rand, None);
+        let mut first = [0.0; 3];
+        let mut again = [1.0; 3];
+        assert!(wind.get_rock_angles(&mut first) && wind.get_rock_angles(&mut again));
+        assert_eq!(first, again);
+        wind.advance(1.0, &mut no_rand, None);
+        assert!(wind.get_rock_angles(&mut again));
+        assert_ne!(first, again);
+        for (i, v) in again.iter().enumerate() {
+            assert_eq!(*v, oscillation_value(i, 3, 6.0, 30.0), "angle {i}");
+        }
+    }
+
     /// `WindInstance::Advance` 0x00A56BC0 fills the leaf rocking with the interval and the strength raised to the leaf
     /// exponent: at full strength the high amplitude and speed, one value for each leaf angle.
     #[test]
@@ -1214,8 +1299,8 @@ mod tests {
         let leaves = parameters.leaf_angles;
         let mut wind = Wind::new(parameters, area.direction);
         wind.advance(0.5, &mut no_rand, None);
-        let rock = wind.rock_angles();
-        assert_eq!(rock.len(), leaves);
+        let mut rock = vec![0.0; leaves];
+        assert!(wind.get_rock_angles(&mut rock));
         for (i, v) in rock.iter().enumerate() {
             assert_eq!(*v, oscillation_value(i, leaves, 3.0, 3.0), "leaf {i}");
         }
