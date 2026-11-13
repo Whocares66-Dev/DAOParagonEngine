@@ -122,12 +122,14 @@ impl WindParameters {
 
 /// A value that follows its target with a response, its acceleration limited (`Smoother::Advance` 0x00A56140).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Smoother {
-    target: f32,
-    value: f32,
-    /// The last step and the (clamped) interval it took.
-    step: f32,
-    interval: f32,
+pub struct Smoother {
+    /// +0x0: what the value follows.
+    pub target: f32,
+    /// +0x4: the value.
+    pub value: f32,
+    /// +0x8 and +0xC: the last step and the (clamped) interval it took.
+    pub step: f32,
+    pub interval: f32,
 }
 
 impl Smoother {
@@ -136,20 +138,36 @@ impl Smoother {
         self.value = v;
     }
 
-    fn advance(&mut self, dt: f32, response: f32, limit: f32) {
-        let a = dt.min(1.0);
-        let step = a * response * (self.target - self.value);
-        let taken = if limit == 0.0 || step.abs() <= self.step.abs() || a <= 0.0 || self.interval <= 0.0 {
+    /// `Smoother::Advance` 0x00A56140: one step toward the target, `dt` clamped to at most 1 (a NaN kept, 0x00A5614D). With
+    /// a limit of 0 the step is taken as it is and not remembered (0x00A5617F). Otherwise a step no larger than the last
+    /// (or unordered against it, 0x00A561A9), an interval not above 0 (0x00A561B8) or a last interval not above 0
+    /// (0x00A561C8) is taken as it is; any other has its acceleration over the last step's clamped first below to
+    /// `-limit`, then above to `limit` (0x00A561F9, 0x00A5620E). The step taken and the interval are remembered.
+    /// Products and quotients are the FPU's, cut to a float where the exe stores them.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)] // the exe's comparisons send a NaN down the plain step's branch
+    pub fn advance(&mut self, dt: f32, response: f32, limit: f32) {
+        let a = if dt > 1.0 { 1.0 } else { dt };
+        let step = ((f64::from(self.target) - f64::from(self.value)) * (f64::from(a) * f64::from(response))) as f32;
+        if limit == 0.0 {
+            self.value += step;
+            return;
+        }
+        let taken = if !(self.step.abs() < step.abs()) || !(a > 0.0) || !(self.interval > 0.0) {
             step
         } else {
             // The acceleration the step asks of the last one, limited.
-            let acceleration = (step / a - self.step / self.interval).clamp(-limit, limit);
-            acceleration * a + self.step
+            let mut acceleration =
+                (f64::from(step) / f64::from(a) - f64::from(self.step) / f64::from(self.interval)) as f32;
+            if acceleration < -limit {
+                acceleration = -limit;
+            }
+            if acceleration > limit {
+                acceleration = limit;
+            }
+            (f64::from(acceleration) * f64::from(a) + f64::from(self.step)) as f32
         };
-        if limit != 0.0 {
-            self.step = taken;
-            self.interval = a;
-        }
+        self.step = taken;
+        self.interval = a;
         self.value += taken;
     }
 }
@@ -799,25 +817,167 @@ mod tests {
         assert!((m[5] - c).abs() < 1e-6 && (m[6] + s).abs() < 1e-6 && (m[9] - s).abs() < 1e-6);
     }
 
+    fn smoother(target: f32, value: f32, step: f32, interval: f32) -> Smoother {
+        Smoother {
+            target,
+            value,
+            step,
+            interval,
+        }
+    }
+
+    /// `Smoother::Advance` 0x00A56140's asked step (0x00A5615D to 0x00A5616A): (target - value) * (a * response), a float.
+    fn asked(target: f32, value: f32, a: f32, response: f32) -> f32 {
+        ((f64::from(target) - f64::from(value)) * (f64::from(a) * f64::from(response))) as f32
+    }
+
+    /// The acceleration (0x00A561CE to 0x00A561DC): step / a - last / last interval, a float.
+    fn acceleration(step: f32, a: f32, last: f32, interval: f32) -> f32 {
+        (f64::from(step) / f64::from(a) - f64::from(last) / f64::from(interval)) as f32
+    }
+
+    /// The accelerated step (0x00A5621A to 0x00A5621F): acceleration * a + last, a float.
+    fn accelerated(acceleration: f32, a: f32, last: f32) -> f32 {
+        (f64::from(acceleration) * f64::from(a) + f64::from(last)) as f32
+    }
+
+    /// 0x00A56146 to 0x00A5614D: an interval above 1 is 1; one of 1 or less, and a NaN, are kept.
     #[test]
-    fn the_smoother_follows_its_target_and_clamps_its_interval() {
-        let mut s = Smoother {
-            target: 1.0,
-            ..Smoother::default()
-        };
+    fn smoother_advance_clamps_the_interval_to_one() {
+        let mut s = smoother(1.0, 0.0, 0.0, 0.0);
         s.advance(5.0, 0.4, 0.0);
+        assert_eq!(s.value, asked(1.0, 0.0, 1.0, 0.4));
+        let mut s = smoother(1.0, 0.0, 0.0, 0.0);
+        s.advance(0.5, 0.4, 0.0);
+        assert_eq!(s.value, asked(1.0, 0.0, 0.5, 0.4));
+        let mut s = smoother(1.0, 0.0, 0.0, 0.0);
+        s.advance(f32::NAN, 0.4, 0.5);
         assert!(
-            (s.value - 0.4).abs() < 1e-6,
-            "the interval is clamped to 1: {}",
-            s.value
+            s.interval.is_nan(),
+            "a NaN interval is kept, not made 1: {}",
+            s.interval
         );
-        // With a limit, the first step (no last one to accelerate from) is taken as it is.
-        let mut s = Smoother {
-            target: 1.0,
-            ..Smoother::default()
-        };
+        assert!(s.value.is_nan());
+    }
+
+    /// 0x00A5615D to 0x00A5616A: the step asked is (target - value) * (a * response), cut to a float.
+    #[test]
+    fn smoother_advance_asks_target_less_value_times_interval_and_response() {
+        let mut s = smoother(3.0, 1.0, 0.0, 0.0);
+        s.advance(0.25, 0.4, 0.0);
+        assert_eq!(s.value, 1.0 + asked(3.0, 1.0, 0.25, 0.4));
+        let mut s = smoother(-2.0, 0.7, 0.0, 0.0);
+        s.advance(0.3, 0.9, 0.0);
+        assert_eq!(s.value, 0.7 + asked(-2.0, 0.7, 0.3, 0.9));
+    }
+
+    /// 0x00A5617F to 0x00A562AA: with a limit of 0 the step is taken and neither it nor the interval is remembered; a NaN
+    /// limit is not 0, so it remembers them.
+    #[test]
+    fn smoother_advance_with_no_limit_remembers_nothing() {
+        let mut s = smoother(1.0, 0.0, 0.7, 0.3);
+        s.advance(0.5, 1.0, 0.0);
+        assert_eq!(s.value, asked(1.0, 0.0, 0.5, 1.0));
+        assert_eq!((s.step, s.interval), (0.7, 0.3));
+        let mut s = smoother(1.0, 0.0, 0.7, 0.3);
+        s.advance(0.5, 1.0, f32::NAN);
+        assert_eq!((s.step, s.interval), (0.5, 0.5));
+        assert_eq!(s.value, 0.5);
+    }
+
+    /// 0x00A561A2 to 0x00A561A9: a step no larger than the last (or unordered against it) is taken as it is, and
+    /// remembered with its interval.
+    #[test]
+    fn smoother_advance_takes_a_step_no_larger_than_the_last() {
+        let mut s = smoother(1.0, 0.0, 0.5, 0.5);
+        s.advance(0.1, 1.0, 0.01);
+        let step = asked(1.0, 0.0, 0.1, 1.0);
+        assert_eq!((s.value, s.step, s.interval), (step, step, 0.1));
+        // Equal in magnitude, the other sign.
+        let mut s = smoother(1.0, 0.0, -0.25, 0.5);
+        s.advance(0.25, 1.0, 0.01);
+        assert_eq!((s.value, s.step, s.interval), (0.25, 0.25, 0.25));
+        // A NaN last step: unordered, the step is taken as it is.
+        let mut s = smoother(1.0, 0.0, f32::NAN, 0.5);
+        s.advance(0.25, 1.0, 0.01);
+        assert_eq!((s.value, s.step, s.interval), (0.25, 0.25, 0.25));
+    }
+
+    /// 0x00A561B1 to 0x00A561B8: a larger step with an interval not above 0 is taken as it is.
+    #[test]
+    fn smoother_advance_takes_a_step_of_no_interval_as_it_is() {
+        let mut s = smoother(1.0, 0.0, 0.0, 1.0);
+        s.advance(-0.5, 1.0, 0.01);
+        assert_eq!((s.value, s.step, s.interval), (-0.5, -0.5, -0.5));
+    }
+
+    /// 0x00A561C0 to 0x00A561C8: a larger step after a last interval not above 0 (a fresh smoother's first) is taken
+    /// as it is.
+    #[test]
+    fn smoother_advance_takes_the_first_step_as_it_is() {
+        let mut s = smoother(1.0, 0.0, 0.0, 0.0);
         s.advance(0.1, 0.4, 0.01);
-        assert!((s.value - 0.04).abs() < 1e-6);
+        let step = asked(1.0, 0.0, 0.1, 0.4);
+        assert_eq!((s.value, s.step, s.interval), (step, step, 0.1));
+        let mut s = smoother(1.0, 0.0, 0.01, -1.0);
+        s.advance(0.5, 1.0, 0.01);
+        assert_eq!((s.value, s.step, s.interval), (0.5, 0.5, 0.5));
+    }
+
+    /// 0x00A561CE to 0x00A56232: otherwise the step is the last plus the acceleration (step / a - last / last
+    /// interval) times a, each a float; it is remembered with a and added to the value.
+    #[test]
+    fn smoother_advance_accelerates_from_the_last_step() {
+        let mut s = smoother(1.0, 0.2, 0.1, 0.3);
+        s.advance(0.4, 0.9, 10.0);
+        let step = asked(1.0, 0.2, 0.4, 0.9);
+        let want = accelerated(acceleration(step, 0.4, 0.1, 0.3), 0.4, 0.1);
+        assert_eq!((s.step, s.interval), (want, 0.4));
+        assert_eq!(s.value, 0.2 + want);
+    }
+
+    /// 0x00A561F0 to 0x00A5620E: the acceleration is raised to -limit, then lowered to limit; a negative limit gives
+    /// the limit itself, and a NaN limit leaves it as asked.
+    #[test]
+    fn smoother_advance_limits_the_acceleration_below_then_above() {
+        // Asked 0.5 after 0.1 over 0.5: an acceleration of 0.8.
+        let mut s = smoother(1.0, 0.0, 0.1, 0.5);
+        s.advance(0.5, 1.0, 0.3);
+        assert_eq!(s.step, accelerated(0.3, 0.5, 0.1));
+        // Asked -0.5: an acceleration of -1.2, raised to -0.3.
+        let mut s = smoother(-1.0, 0.0, 0.1, 0.5);
+        s.advance(0.5, 1.0, 0.3);
+        assert_eq!(s.step, accelerated(-0.3, 0.5, 0.1));
+        // A limit of -0.3: 0.8 is not below 0.3, then is above -0.3, so it is -0.3.
+        let mut s = smoother(1.0, 0.0, 0.1, 0.5);
+        s.advance(0.5, 1.0, -0.3);
+        assert_eq!(s.step, accelerated(-0.3, 0.5, 0.1));
+        // A limit of -0.3 and an acceleration of -1.2: raised to 0.3, then lowered to -0.3.
+        let mut s = smoother(-1.0, 0.0, 0.1, 0.5);
+        s.advance(0.5, 1.0, -0.3);
+        assert_eq!(s.step, accelerated(-0.3, 0.5, 0.1));
+        // A NaN limit: the acceleration of 0.8 as asked.
+        let mut s = smoother(1.0, 0.0, 0.1, 0.5);
+        s.advance(0.5, 1.0, f32::NAN);
+        assert_eq!(s.step, accelerated(acceleration(0.5, 0.5, 0.1, 0.5), 0.5, 0.1));
+    }
+
+    /// The target (+0x0) is never written; the value ends as itself plus the step taken, a float.
+    #[test]
+    fn smoother_advance_keeps_the_target_and_adds_the_step_taken() {
+        let mut s = smoother(0.8, 0.1, 0.0, 0.0);
+        let mut value = 0.1_f32;
+        for (dt, limit) in [(0.2, 0.01), (0.3, 0.01), (2.0, 0.0), (0.1, 0.5)] {
+            s.advance(dt, 0.4, limit);
+            let taken = if limit == 0.0 {
+                asked(0.8, value, 1.0, 0.4)
+            } else {
+                s.step
+            };
+            assert_eq!(s.value, value + taken);
+            assert_eq!(s.target, 0.8);
+            value = s.value;
+        }
     }
 
     #[test]
