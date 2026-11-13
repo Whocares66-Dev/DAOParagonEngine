@@ -1136,6 +1136,7 @@ pub(crate) struct DragOutline;
 pub const SELECTION_BOX_COLOUR: [u8; 3] = [0xFF, 0xCC, 0x00];
 
 fn spawn_drag_outline(mut commands: Commands) {
+    let [red, green, blue] = SELECTION_BOX_COLOUR;
     commands.spawn((
         DragOutline,
         Node {
@@ -1143,11 +1144,7 @@ fn spawn_drag_outline(mut commands: Commands) {
             border: UiRect::all(Val::Px(1.0)),
             ..default()
         },
-        BorderColor::all(Color::srgb_u8(
-            SELECTION_BOX_COLOUR[0],
-            SELECTION_BOX_COLOUR[1],
-            SELECTION_BOX_COLOUR[2],
-        )),
+        BorderColor::all(Color::srgb_u8(red, green, blue)),
         Visibility::Hidden,
     ));
 }
