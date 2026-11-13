@@ -1647,7 +1647,6 @@ pub mod ffi {
         pub fn dl_shapes_count(shapes: *const Shapes) -> u32;
         pub fn dl_shapes_at(shapes: *const Shapes, at: u32, out: *mut dl_shape) -> i32;
         pub fn dl_shapes_node(shapes: *const Shapes, at: u32) -> *const c_char;
-        pub fn dl_physics_object_groups_mask(phy: *const u8, len: usize, mmh: *const u8, mmh_len: usize) -> u32;
         pub fn dl_geometry_ray(
             geometry: *const dl_geometry,
             from: *const f32,

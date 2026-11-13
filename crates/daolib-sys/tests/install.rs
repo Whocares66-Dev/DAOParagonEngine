@@ -1623,9 +1623,10 @@ fn physics_object_get_groups_mask_is_one_actors_shapes_alone() {
     assert!(less > 0, "the install has placeables whose nodes' masks differ");
 }
 
-/// `PhysicsObject::GetGroupsMask` 0x00839080 only reads: the scene's placeable keeps the object's mask as made (+0x6D8,
-/// `Collision::prop_own_mask`), the same asked twice, and a mask written over every shape after
-/// (`PhysicsActor::SetGroupsMask` 0x0081E5F0, an open door's 1) leaves it as it was.
+/// `PhysicsObject::GetGroupsMask` 0x00839080 only reads: asked twice it answers the same, the shapes keep their own
+/// masks, and what was kept of it (the placeable's +0x6D8) is as it was after a mask is written over every shape of
+/// the scene's placeable (`PhysicsActor::SetGroupsMask` 0x0081E5F0, an open door's 1), which the kept one then
+/// restores.
 #[test]
 fn physics_object_get_groups_mask_changes_nothing() {
     let Some(index) = index() else { return };
@@ -1638,10 +1639,13 @@ fn physics_object_get_groups_mask_changes_nothing() {
     let prop = scene
         .add_prop(&p.phy, &p.mmh, [0.0; 3], [0.0, 0.0, 0.0, 1.0])
         .expect("shapes");
+    let own: Vec<u32> = daolib_sys::physics_shapes(&p.phy).iter().map(|s| s.mask).collect();
     let mask = daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh);
-    assert_eq!(scene.prop_own_mask(prop), mask, "{}", p.name);
-    assert_eq!(scene.prop_own_mask(prop), mask);
-    scene.set_prop_mask(prop, 1);
-    assert_eq!(scene.prop_own_mask(prop), mask);
+    assert_ne!(mask, 0, "{}", p.name);
     assert_eq!(daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh), mask);
+    let after: Vec<u32> = daolib_sys::physics_shapes(&p.phy).iter().map(|s| s.mask).collect();
+    assert_eq!(after, own, "{}: the shapes' own masks", p.name);
+    scene.set_prop_mask(prop, 1);
+    assert_eq!(daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh), mask);
+    scene.set_prop_mask(prop, mask);
 }

@@ -1071,8 +1071,12 @@ pub(crate) fn placeable_shapes(
         match added.get(&id).copied() {
             Some((_, was)) if was == shapes => continue,
             Some((prop, _)) => {
+                // The model its shapes were made from, kept since.
+                let model = models
+                    .get(&(o.appearance, corpse.clone().unwrap_or_default()))
+                    .and_then(|m| m.as_deref());
                 if let Ok(mut c) = ground.0.collision.write() {
-                    apply_shapes(&mut c, prop, shapes);
+                    apply_shapes(&mut c, prop, shapes, model);
                 }
                 added.insert(id, (prop, shapes));
                 continue;
@@ -1119,7 +1123,7 @@ pub(crate) fn placeable_shapes(
         ) {
             Some(prop) => {
                 if let Ok(mut c) = ground.0.collision.write() {
-                    apply_shapes(&mut c, prop, shapes);
+                    apply_shapes(&mut c, prop, shapes, Some(&phy));
                 }
                 added.insert(id, (prop, shapes));
             }
@@ -1242,10 +1246,14 @@ pub fn shapes_of(active: bool, door: bool, door_blocks: bool) -> Shapes {
     }
 }
 
-fn apply_shapes(c: &mut Collision, prop: u32, shapes: Shapes) {
+/// Puts a placeable's shapes in the scene as `shapes` says; `model` is its `.phy` and `.mmh`, whose physics object's
+/// groups mask a blocking door's shapes get.
+fn apply_shapes(c: &mut Collision, prop: u32, shapes: Shapes, model: Option<&(Vec<u8>, Vec<u8>)>) {
     c.set_prop_enabled(prop, shapes != Shapes::Off);
     let mask = match shapes {
-        Shapes::Door { blocks: true } => c.prop_own_mask(prop),
+        Shapes::Door { blocks: true } => {
+            model.map_or(0, |(phy, mmh)| daolib_sys::physics_object_get_groups_mask(phy, mmh))
+        }
         Shapes::Door { blocks: false } => DOOR_OPEN_MASK,
         Shapes::Off | Shapes::Own => 0,
     };
@@ -1436,7 +1444,7 @@ mod tests {
         assert!(sdk_end() < 10.0, "closed leaf blocks the SDK controller");
         let set = |shapes| {
             let mut c = g.0.collision.write().unwrap();
-            apply_shapes(&mut c, prop, shapes);
+            apply_shapes(&mut c, prop, shapes, Some(&(phy.clone(), mmh.clone())));
         };
         set(Shapes::Door { blocks: false });
         assert!(sweep().is_none(), "the open door's mask filters PhysX candidates");
