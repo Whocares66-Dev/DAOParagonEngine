@@ -204,6 +204,20 @@ pub fn pair_blocked(doors: &[Door], a: i32, b: i32) -> bool {
     between.peek().is_some() && between.all(|d| d.blocks)
 }
 
+/// The layout chunk's room id: the `CExteriorChunk` `LoadLayoutChunk` (0x005C83C8) makes with id 0xFFFFFFFD (-3), which
+/// `IAreaLayout::RoomAt` answers for a place over no room's static geometry (0x005D1F76).
+pub const LAYOUT_CHUNK: i32 = -3;
+
+/// The room a point's hits give (`IAreaLayout::RoomAt` 0x005D1E00): the first hit the room list holds (`GetRoomById`
+/// 0x005CFAF0), else the layout chunk (`GetLayoutChunk` 0x005CA100); a level with no room list (`known` none) takes its
+/// first hit.
+pub fn room_from_hits(hits: &[i32], known: Option<&dyn Fn(i32) -> bool>) -> i32 {
+    hits.iter()
+        .copied()
+        .find(|room| known.is_none_or(|known| known(*room)))
+        .unwrap_or(LAYOUT_CHUNK)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,5 +489,25 @@ mod room_mask_tests {
         assert_eq!(RoomMask::from_index(128), RoomMask::default());
         assert_eq!(RoomMask::set_own(5), (RoomMask::from_index(5), RoomMask::from_index(5)));
         assert_eq!(RoomMask::set_own(-1), (RoomMask::default(), RoomMask::default()));
+    }
+
+    /// `IAreaLayout::RoomAt` 0x005D1E00: the first hit the room list holds (`GetRoomById` 0x005CFAF0), else the layout chunk
+    /// (`GetLayoutChunk` 0x005CA100).
+    #[test]
+    fn area_layout_room_at_takes_the_first_known_hit_else_the_layout_chunk() {
+        let known = |room: i32| [7, 9].contains(&room);
+        assert_eq!(
+            super::room_from_hits(&[3, 9, 7], Some(&known)),
+            9,
+            "3 is not in the list: the next hit"
+        );
+        assert_eq!(super::room_from_hits(&[3], Some(&known)), super::LAYOUT_CHUNK);
+        assert_eq!(
+            super::room_from_hits(&[], Some(&known)),
+            super::LAYOUT_CHUNK,
+            "a miss answers the layout chunk, not none"
+        );
+        // A level with no room list here takes its first hit.
+        assert_eq!(super::room_from_hits(&[3, 9], None), 3);
     }
 }

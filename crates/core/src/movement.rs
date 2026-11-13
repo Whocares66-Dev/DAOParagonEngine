@@ -3,6 +3,8 @@
 //! (`paragon`, movement/walk.rs, scripting/approach.rs, creature/root_motion.rs) reads its components, calls these and writes
 //! the answer back; what comes from PhysX or the walk grid (a sweep's hit, a path) comes in as values it fills.
 
+pub mod controller;
+
 use crate::vm::functions::Functions;
 use crate::world::ObjectType;
 use std::cmp::Ordering;
@@ -2117,7 +2119,7 @@ mod tests {
 
 #[cfg(test)]
 // A creature's controller turned off (`CCCreature::DisableControllerCollision` 0x006A0DF0).
-mod controller {
+mod controller_tests {
     use crate::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT, disable_controller_collision, obstacles};
     use crate::test_support::{creature, world};
     use crate::{Functions, ObjectType};

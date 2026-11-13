@@ -551,6 +551,31 @@ pub fn patch_covers(corners: &[[f32; 2]; 4], cell: f32, facing: [f32; 2], at: [f
     crate::world::interact::contains_point(point, &poly)
 }
 
+/// A placeable's shapes in the scene.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shapes {
+    /// Out of the scene: an inactive placeable (seen in vanilla, #242; how is inferred).
+    Off,
+    /// Each shape with its own `.phy` mask: any placeable but a door, in every state.
+    Own,
+    /// A door's: `CCPlaceable::SetCollisionBlocking` (0x0074D350, from 0x0074E850 for BaseType 1 alone) keeps the
+    /// shapes and writes one groups mask over all of them (PhysicsObject slot 0x58 -> `PhysicsActor::SetGroupsMask`
+    /// 0x0081E5F0, {mask, 0, 0, 0} on every shape): its physics object's groups mask as made (+0x6D8,
+    /// `PhysicsObject::GetGroupsMask` 0x00839080) while its state blocks
+    /// (`DoorBlocks` 0x0074BCC0), else 1, Items. So an open door's shapes leave the walkers' (0x02011134), sight's
+    /// (0x24) and the arrows' (0x1024) masks and stay in the cursor's (the host's `CURSOR_MASK`): its leaf is still clicked.
+    Door { blocks: bool },
+}
+
+/// A placeable's shapes in the scene by its activity, whether it is a door and whether a door's state blocks.
+pub fn shapes_of(active: bool, door: bool, door_blocks: bool) -> Shapes {
+    match (active, door) {
+        (false, _) => Shapes::Off,
+        (true, false) => Shapes::Own,
+        (true, true) => Shapes::Door { blocks: door_blocks },
+    }
+}
+
 #[cfg(test)]
 mod rules {
     use super::*;
@@ -1264,5 +1289,18 @@ mod placeable_rule_tests {
         w.now = DESTROY_DUE;
         w.destroy_due();
         assert!(w.get(p).is_none());
+    }
+
+    /// #242: an inactive placeable never blocks; a door blocks by its state, any other placeable in every state.
+    #[test]
+    fn a_placeables_shapes_follow_its_activity_and_a_doors_state() {
+        assert_eq!(super::shapes_of(false, false, false), super::Shapes::Off);
+        assert_eq!(super::shapes_of(false, true, true), super::Shapes::Off);
+        assert_eq!(super::shapes_of(true, false, false), super::Shapes::Own);
+        assert_eq!(super::shapes_of(true, true, true), super::Shapes::Door { blocks: true });
+        assert_eq!(
+            super::shapes_of(true, true, false),
+            super::Shapes::Door { blocks: false }
+        );
     }
 }

@@ -187,11 +187,8 @@ impl RoomVisibility {
     }
 }
 
+pub use paragon_core::room_rules::LAYOUT_CHUNK;
 pub(crate) use paragon_core::room_rules::{Door, pair_blocked};
-
-/// The layout chunk's room id: the `CExteriorChunk` `LoadLayoutChunk` (0x005C83C8) makes with id 0xFFFFFFFD (-3), which
-/// `IAreaLayout::RoomAt` answers for a place over no room's static geometry (0x005D1F76).
-pub const LAYOUT_CHUNK: i32 = -3;
 
 /// The door a placeable is, if registered (0x0068C190; `paragon_core::room_rules::door_of`). `kinds` keeps each
 /// (appearance, state)'s BlockVis.

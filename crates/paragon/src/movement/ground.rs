@@ -48,7 +48,19 @@ pub mod controller;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{Collision, Index};
+pub use paragon_core::{Shapes, shapes_of};
 use std::sync::{Arc, Mutex, RwLock};
+
+use paragon_core::room_rules::room_from_hits as core_room_from_hits;
+
+/// [`core_room_from_hits`] over the layout's room list: an empty list is a level with none.
+fn room_from_hits(hits: &[i32], known: &HashMap<i32, Vec<i32>>) -> i32 {
+    if known.is_empty() {
+        core_room_from_hits(hits, None)
+    } else {
+        core_room_from_hits(hits, Some(&|room| known.contains_key(&room)))
+    }
+}
 
 /// The mask of the eye-to-eye ray: placeables and static geometry.
 pub const SIGHT_MASK: u32 = 0x24;
@@ -1042,13 +1054,6 @@ fn raycast_all_segment(
     c.cast_all(from, to, mask, capacity)
 }
 
-fn room_from_hits(hits: &[i32], known: &HashMap<i32, Vec<i32>>) -> i32 {
-    hits.iter()
-        .copied()
-        .find(|room| known.is_empty() || known.contains_key(room))
-        .unwrap_or(crate::world::rooms::LAYOUT_CHUNK)
-}
-
 /// Each room's number and the rooms it sees and opens onto: the layout's room list (`<level>.arl`) gives each room's
 /// number and its definition, whose EnvRoomVisibilityList and EnvRoomConnectivityList name rooms by those numbers
 /// (core's level.h, `Room`).
@@ -1299,31 +1304,6 @@ pub fn is_door(install: &Index, appearance: i32) -> bool {
     base_type(install, appearance) == Some(1)
 }
 
-/// A placeable's shapes in the scene.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shapes {
-    /// Out of the scene: an inactive placeable (seen in vanilla, #242; how is inferred).
-    Off,
-    /// Each shape with its own `.phy` mask: any placeable but a door, in every state.
-    Own,
-    /// A door's: `CCPlaceable::SetCollisionBlocking` (0x0074D350, from 0x0074E850 for BaseType 1 alone) keeps the
-    /// shapes and writes one groups mask over all of them (PhysicsObject slot 0x58 -> `PhysicsActor::SetGroupsMask`
-    /// 0x0081E5F0, {mask, 0, 0, 0} on every shape): its physics object's groups mask as made (+0x6D8,
-    /// `PhysicsObject::GetGroupsMask` 0x00839080) while its state blocks
-    /// (`DoorBlocks` 0x0074BCC0), else 1, Items. So an open door's shapes leave the walkers' (0x02011134), sight's
-    /// (0x24) and the arrows' (0x1024) masks and stay in the cursor's ([`CURSOR_MASK`]): its leaf is still clicked.
-    Door { blocks: bool },
-}
-
-/// A placeable's shapes in the scene by its activity, whether it is a door and whether a door's state blocks.
-pub fn shapes_of(active: bool, door: bool, door_blocks: bool) -> Shapes {
-    match (active, door) {
-        (false, _) => Shapes::Off,
-        (true, false) => Shapes::Own,
-        (true, true) => Shapes::Door { blocks: door_blocks },
-    }
-}
-
 /// Puts a placeable's shapes in the scene as `shapes` says; `model` is its `.phy` and `.mmh`, whose physics object's
 /// groups mask a blocking door's shapes get.
 fn apply_shapes(c: &mut Collision, prop: u32, shapes: Shapes, model: Option<&(Vec<u8>, Vec<u8>)>) {
@@ -1340,27 +1320,6 @@ fn apply_shapes(c: &mut Collision, prop: u32, shapes: Shapes, model: Option<&(Ve
 
 #[cfg(test)]
 mod tests {
-    /// `IAreaLayout::RoomAt` 0x005D1E00: the first hit the room list holds (`GetRoomById` 0x005CFAF0), else the layout chunk
-    /// (`GetLayoutChunk` 0x005CA100).
-    #[test]
-    fn area_layout_room_at_takes_the_first_known_hit_else_the_layout_chunk() {
-        use crate::world::rooms::LAYOUT_CHUNK;
-        use bevy::platform::collections::HashMap;
-        let known: HashMap<i32, Vec<i32>> = [(7, vec![]), (9, vec![])].into_iter().collect();
-        assert_eq!(
-            super::room_from_hits(&[3, 9, 7], &known),
-            9,
-            "3 is not in the list: the next hit"
-        );
-        assert_eq!(super::room_from_hits(&[3], &known), LAYOUT_CHUNK);
-        assert_eq!(
-            super::room_from_hits(&[], &known),
-            LAYOUT_CHUNK,
-            "a miss answers the layout chunk, not none"
-        );
-        // A level with no room list here takes its first hit.
-        assert_eq!(super::room_from_hits(&[3, 9], &HashMap::default()), 3);
-    }
     use super::*;
     use paragon_core::{ObjectType, World};
 
@@ -1527,16 +1486,6 @@ mod tests {
         assert!(!g.segment_clear_except_creatures(eye, beyond));
         // Beside the box: clear.
         assert!(g.segment_clear_except_creatures([0.0, ASIDE, RAY_HEIGHT], [REACHED, ASIDE, RAY_HEIGHT]));
-    }
-
-    /// #242: an inactive placeable never blocks; a door blocks by its state, any other placeable in every state.
-    #[test]
-    fn a_placeables_shapes_follow_its_activity_and_a_doors_state() {
-        assert_eq!(shapes_of(false, false, false), Shapes::Off);
-        assert_eq!(shapes_of(false, true, true), Shapes::Off);
-        assert_eq!(shapes_of(true, false, false), Shapes::Own);
-        assert_eq!(shapes_of(true, true, true), Shapes::Door { blocks: true });
-        assert_eq!(shapes_of(true, true, false), Shapes::Door { blocks: false });
     }
 
     /// #242: Ostagar's tower gates use a door's state controller but are not doors (BaseType 5); a door (appearance 94,
