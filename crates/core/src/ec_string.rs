@@ -13,8 +13,9 @@ pub const SPACE_AND_TAB: [char; 2] = [' ', '\t'];
 /// Where every character is in the set (the empty text among them) both searches answer npos, and `substr(npos, 1)` is
 /// past the text's end: the exe's `substr` throws `std::out_of_range` there. That is `None`. The first search alone
 /// decides it (0x004C06E0 answers -1 at 0x004C0770, which no text's length reaches), whatever the second answers.
-/// [I: 0x004C1120 (over 0x004C0780) and 0x004C3250 were not read; they are taken as the library's `find_last_not_of`
-/// and `substr`, as `console_execute` takes 0x004C3250 at 0x00842678.]
+/// 0x004C3250 is `std::wstring::substr` by the decompile's name for the call at 0x004C3348, the one `console_execute`
+/// meets at 0x00842678. [I: 0x004C1120 is known here by its shape only, 0x004C10C0's twenty instructions over
+/// 0x004C0780 where that one is over 0x004C06E0, called with npos: the library's `find_last_not_of`.]
 ///
 /// The exe compares UTF-16 units; the sets its callers pass are ASCII, which no surrogate pair or multi-byte character
 /// holds, so cutting a `str` at chars gives the same text.
