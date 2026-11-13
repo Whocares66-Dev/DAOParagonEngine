@@ -231,13 +231,6 @@ fn prereq_root_does_not_follow_a_row_whose_gui_type_has_no_guitypes_row() {
     assert_eq!(prereq_root(&PrereqLines, 14, 20), 14);
 }
 
-/// A negative step count is only counted down and tested against 0 (0x0062CD4F, 0x0062CD38): the line is followed to its root.
-#[test]
-fn prereq_root_with_negative_steps_follows_the_whole_line() {
-    assert_eq!(prereq_root(&PrereqLines, 12, -1), 10);
-    assert_eq!(prereq_root(&PrereqLines, 225, -1), 200);
-}
-
 /// `GuiFSCommand::FirstPrereqOf` (0x00715F70) asks with 20 steps: a line longer than that answers the id 20 steps up.
 #[test]
 fn prereq_root_with_first_prereq_of_steps_stops_a_long_line_short() {

@@ -788,8 +788,9 @@ pub fn ability_open(
 /// `GuiAbilityRecords::FindPrereqRoot` (0x0062CD20, `__cdecl`; `GuiFSCommand::FirstPrereqOf` 0x00715F70 calls it with 20 steps): the base
 /// of an ability's line. While the ability has a record ([`gui_ability_record_exists`], `Find` 0x0062C730) and steps remain, it
 /// follows the record's +0x168 PrereqAbility; it answers the id where that is 0, or the last id reached when the steps or the
-/// records run out (a prerequisite with no record is answered itself). The steps are counted down only to 0 (`SUB EBX, 1` at
-/// 0x0062CD4F, tested for 0 at 0x0062CD38), so a negative count is a count that wraps.
+/// records run out (a prerequisite with no record is answered itself). The steps are counted down by one a prerequisite
+/// (`SUB EBX, 1` at 0x0062CD4F) and only tested for 0 (0x0062CD38). The one caller passes 20 (`PUSH 0x14` in 0x00715F70), so
+/// a count below 0, which the exe would wrap, does not come and is not ported.
 pub fn prereq_root(d: &dyn crate::world::game::Data, mut ability: u32, mut steps: i32) -> u32 {
     while steps != 0 && gui_ability_record_exists(d, ability as i32) {
         let parent = d.m2da_int(1, "PrereqAbility", ability as i32, "").unwrap_or(0);
@@ -797,14 +798,16 @@ pub fn prereq_root(d: &dyn crate::world::game::Data, mut ability: u32, mut steps
             break;
         }
         ability = parent as u32;
-        steps = steps.wrapping_sub(1);
+        steps -= 1;
     }
     ability
 }
 
 /// Whether `GuiAbilityRecords::Find` (0x0062C730) finds a record for an ability: its map's, else one it makes when each cell it
 /// reads reads, the abi_base row's (table 1) and its GUIType's guitypes CombatTraining (`CRules::GetBool(0x6f, GUIType,
-/// 0x9c01305e)`). A row there has each of abi_base's columns, so the row and its GUIType's guitypes row decide it.
+/// 0x9c01305e)`). A row of a table has a cell in each of its columns, so `Find`'s other reads of the row (AbilityType first,
+/// 0x0062C84B) read whenever its GUIType does: the row and its GUIType's guitypes row decide it, and a row short of a column
+/// is not ported.
 fn gui_ability_record_exists(d: &dyn crate::world::game::Data, ability: i32) -> bool {
     d.m2da_int(1, "GUIType", ability, "")
         .is_some_and(|gui| d.m2da_int(GUI_TYPES_TABLE, "CombatTraining", gui, "").is_some())
