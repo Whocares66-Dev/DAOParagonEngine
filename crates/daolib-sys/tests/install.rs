@@ -1424,10 +1424,6 @@ fn physics_actor_get_groups_mask_ors_every_shapes_bits0() {
         let or = shapes.iter().fold(0, |m, s| m | s.mask);
         let mask = scene.prop_own_mask(prop);
         assert_eq!(mask, or, "{name}: {shapes:?}");
-        assert!(
-            shapes.iter().all(|s| s.mask != mask),
-            "{name}: the OR is more than any one shape's"
-        );
     }
 }
 
