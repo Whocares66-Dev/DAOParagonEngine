@@ -1177,9 +1177,10 @@ fn lod_factor(detail: i32) -> f32 {
 /// The trees' collision, which the walk grid's step gives the area's scene (`ground::attach_to_physics_scene`): vanilla makes
 /// it when a tree is placed (`EC::CExteriorChunk::BuildTreeForests` 0x005CBDE0, the call at 0x005CC005 to
 /// `SpeedTreeInstance::AttachToPhysicsScene` 0x00531E90, which calls `CreatePhysicsActor` 0x005313E0 unless the scene's
-/// static physics is loaded, 0x00531EAD), for every tree with a collision object. INFERRED (#169): the
-/// 0x005CC005 call is skipped when the chunk's room id (+0x14) is -3, as the level's room ids give no such chunk it is not
-/// modelled.
+/// static physics is loaded, 0x00531EAD), for every tree with a collision object. The exe skips the 0x005CC005 call
+/// for a chunk whose room id (+0x14) is -3 (the compare at 0x005CBFE6), the id `EC::ChunkManager::LoadLayoutChunk`
+/// (0x005C82C0) makes the layout chunk with (the PUSH -0x3 at 0x005C833E); the rooms [`spawn`] is given carry no such id,
+/// so no tree here is held back by it (#169).
 #[derive(Resource, Default)]
 pub struct TreeActors(pub Vec<daolib_sys::TreeActor>);
 
