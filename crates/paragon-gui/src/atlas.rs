@@ -48,8 +48,10 @@ impl AtlasReader {
     }
 
     /// `ScaleformAtlasReader::StartElement` 0x00526E80. `AtlasTexture` makes its `Name` the atlas the pictures after it are
-    /// on. `SourceTexture` files its `Name` with that atlas and its `OffsetAndScale`, four numbers read as a stream reads
-    /// them (all 0, and those after the first that does not read stay 0); the first filed under a name stays (the insert
+    /// on. `SourceTexture` files its `Name` with that atlas and its `OffsetAndScale`, four numbers set to 0 (0x00526F8A) and
+    /// then each extracted by the wide stream's `>> float` (0x00454300, called four times from 0x00526FDA); a failed
+    /// extraction sets the stream's failbit, so it and every extraction after it leave their 0 in place; the first filed
+    /// under a name stays (the insert
     /// 0x00526830 returns the existing node on an equal key, 0x00526DAC). An attribute missing is empty
     /// (`StringMap::FindOrDefault` 0x00680000), so a picture with no name is filed under "". Any other element is
     /// nothing. The names are matched exactly; the atlas is kept lower case, the case Paragon reads its file by.
@@ -74,7 +76,7 @@ impl AtlasReader {
     }
 }
 
-/// An element's attributes after its name, each value decoded (the five named entities and character references, and a
+/// An element's attributes after its name, each value decoded (the five named entities, and a
 /// tab, line feed or carriage return made a space, as an XML parser gives an attribute).
 fn attributes(mut rest: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
@@ -114,12 +116,7 @@ fn decode(value: &str) -> String {
             "gt" => Some('>'),
             "quot" => Some('"'),
             "apos" => Some('\''),
-            _ => r
-                .strip_prefix("#x")
-                .map(|h| u32::from_str_radix(h, 16))
-                .or_else(|| r.strip_prefix('#').map(str::parse))
-                .and_then(Result::ok)
-                .and_then(char::from_u32),
+            _ => None,
         });
         match (character, reference) {
             (Some(c), Some((_, end))) => {
