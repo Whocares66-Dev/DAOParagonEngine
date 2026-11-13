@@ -1174,27 +1174,46 @@ impl FrameEffects {
     }
 }
 
-/// A 256 by 1 colour curve out of the install (`cc_<area>.dds`, `da_defaultcc.dds`), as stored: the area's
-/// (`FrameBufferEffects::SetAreaColorCurve` 0x00458990, cleared by `ClearAreaColorCurve` 0x00458A10, the default when none).
+/// A colour curve out of the install (`cc_<area>.dds`, `da_defaultcc.dds`; 256 by 1 in the game's files), as stored and
+/// whatever its size: TextureManager::Load 0x00845D80 takes the texture as it is.
 fn load_curve(install: &Index, images: &mut Assets<Image>, name: &str) -> Option<Handle<Image>> {
     let read = install
         .read_shipped(&format!("{name}.dds"))
         .and_then(|bytes| daolib_sys::Picture::decode(&bytes, false));
     match read {
-        Ok(picture) if picture.width >= 256 => Some(images.add(crate::convert::with_mips(
-            &picture,
-            bevy::render::render_resource::TextureFormat::Rgba8Unorm,
-            |_| {},
-        ))),
-        Ok(picture) => {
-            warn!("{name}.dds is {} wide, not 256", picture.width);
-            None
-        }
+        Ok(picture) => Some(images.add(curve_image(&picture))),
         Err(e) => {
             warn!("{name}.dds: {e}");
             None
         }
     }
+}
+
+/// A curve's picture as the texture drawn, as stored and at its own size.
+fn curve_image(picture: &daolib_sys::Picture) -> Image {
+    crate::convert::with_mips(
+        picture,
+        bevy::render::render_resource::TextureFormat::Rgba8Unorm,
+        |_| {},
+    )
+}
+
+/// The name an area's colour curve is loaded under (`FrameBufferEffects::SetAreaColorCurve` 0x00458990, by
+/// TextureManager::Load 0x00845D80): its own, or, where the install has no such texture, `default_missing` (Load loads
+/// again under the global 0x00C39DA0 at 0x008461CA). So an area naming a curve the game lacks draws through
+/// default_missing, not the default curve (GetColorCurveTextureRef 0x004560D0 takes the default only for no area curve).
+fn area_color_curve_name<'a>(has: impl Fn(&str) -> bool, name: &'a str) -> &'a str {
+    if has(&format!("{name}.dds")) {
+        name
+    } else {
+        crate::world::level::MISSING_TEXTURE.trim_end_matches(".dds")
+    }
+}
+
+/// `FrameBufferEffects::SetAreaColorCurve` 0x00458990: the area's curve loaded at once (Load's flags 1, no async,
+/// 0x004589B7) into the area's slot 0x00C1EB18, as `area_color_curve_name` names it.
+fn set_area_color_curve(install: &Index, images: &mut Assets<Image>, name: &str) -> Option<Handle<Image>> {
+    load_curve(install, images, area_color_curve_name(|f| install.has(f), name))
 }
 
 /// Part of `Renderer::FrameBufferEffects::Startup`: FrameBufferEffects::Startup 0x00458B10 (the default curve, 0x00458CDA) and ScreenFade::CreateEffects 0x0064C630 (the blur
@@ -1246,7 +1265,7 @@ fn sync_area(
             .0
             .as_ref()
             .filter(|g| !g.curve.is_empty())
-            .and_then(|g| load_curve(&install.0, &mut images, &g.curve))
+            .and_then(|g| set_area_color_curve(&install.0, &mut images, &g.curve))
             .unwrap_or_else(|| effects.default_curve.clone());
     }
 }
@@ -1609,6 +1628,35 @@ mod tests {
         effects.begin_frame(1.0, false);
         assert_eq!(effects.area[0].get("Value"), 2.0);
         assert!(effects.area[0].floats[0].ramp.is_none());
+    }
+
+    /// SetAreaColorCurve 0x00458990: a curve the install has is loaded under the area's own name (0x004589BB).
+    #[test]
+    fn set_area_color_curve_0x00458990_loads_the_areas_own_curve_where_the_install_has_it() {
+        let has = |f: &str| f == "cc_lothering.dds";
+        assert_eq!(area_color_curve_name(has, "cc_lothering"), "cc_lothering");
+    }
+
+    /// TextureManager::Load 0x00845D80 loads `default_missing` (0x00C39DA0, at 0x008461CA) for a name it does not find, and
+    /// that, not the default curve, fills the area's slot (GetColorCurveTextureRef 0x004560D0 takes the default only empty).
+    #[test]
+    fn set_area_color_curve_0x00458990_takes_default_missing_for_a_curve_the_install_lacks() {
+        let has = |f: &str| f == crate::world::level::MISSING_TEXTURE || f == "da_defaultcc.dds";
+        let name = area_color_curve_name(has, "cc_lothering");
+        assert_eq!(format!("{name}.dds"), crate::world::level::MISSING_TEXTURE);
+    }
+
+    /// Nothing between Load (0x004589C1) and the store (0x004589DB) checks the texture's size: a curve not 256 wide is
+    /// drawn at its own size.
+    #[test]
+    fn set_area_color_curve_0x00458990_takes_a_curve_whatever_its_size() {
+        let picture = daolib_sys::Picture {
+            width: 4,
+            height: 1,
+            rgba: vec![9; 16],
+        };
+        let image = curve_image(&picture);
+        assert_eq!((image.width(), image.height()), (4, 1));
     }
 
     /// Frame effects whose library holds programs of these names, layers and requirements, as loaded files.

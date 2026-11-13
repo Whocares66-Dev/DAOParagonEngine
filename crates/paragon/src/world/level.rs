@@ -2668,7 +2668,7 @@ impl Loader<'_> {
 
 /// Unsigned normalised D3DDECLTYPEs, which the core gives in [0, 1]: D3DCOLOR, UBYTE4N, USHORT2N, USHORT4N.
 /// The texture the game draws for a name it does not find (TextureManager::Load, GOG 0x00845D80).
-const MISSING_TEXTURE: &str = "default_missing.dds";
+pub(crate) const MISSING_TEXTURE: &str = "default_missing.dds";
 
 /// The material object the game takes for a name it does not find: the global 0x00C30918, set to
 /// "Default_Miss01.mao" (0x00AF2B98) by the static init at 0x00ACF000, which the load at 0x004F78E0 asks again for
