@@ -573,17 +573,21 @@ pub(crate) fn simulate_emitters(
                 _ => node,
             };
             let frame = globals.get(frame_entity).map_or(now, |g| to_level * g.affine());
-            // The emitter's target (blueprint slot 6, 0x00560370; written each update, 0x00542440): the world place of
-            // the first `emtg` node of its own effect named exactly so, else the world's origin; none without a name.
+            // The emitter's target (`resolve_target_node` 0x00560370; written each update, 0x00542440): the world place of
+            // the node of its own effect it resolves to, else the world's origin; none without a name.
             let target = (!emitter.target_name.is_empty()).then(|| {
-                asset
-                    .effect
-                    .items
-                    .iter()
-                    .position(|i| i.kind == "emtg" && i.name == emitter.target_name)
-                    .and_then(|i| node_of(&effect.nodes, &effect.extra_nodes, i, sim.copy))
-                    .and_then(|n| globals.get(n).ok())
-                    .map_or(Vec3::ZERO, |g| Vec3::from((to_level * g.affine()).translation))
+                let items = &asset.effect.items;
+                let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+                let parents: Vec<Option<usize>> = items.iter().map(|i| i.parent).collect();
+                paragon_core::emitter_update::resolve_target_node(
+                    &names,
+                    &parents,
+                    |i| items[i].kind == "emtg",
+                    &emitter.target_name,
+                )
+                .and_then(|i| node_of(&effect.nodes, &effect.extra_nodes, i, sim.copy))
+                .and_then(|n| globals.get(n).ok())
+                .map_or(Vec3::ZERO, |g| Vec3::from((to_level * g.affine()).translation))
             });
             presimulate_emitter(
                 sim,
