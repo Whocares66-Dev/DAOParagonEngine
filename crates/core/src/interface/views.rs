@@ -566,6 +566,8 @@ pub struct ExternalDrag {
     pub tell_tooltips: bool,
     /// The movie to tell `StopExternalDrag`, if the exe tells one.
     pub end: Option<String>,
+    /// The `StopDraggingMessage`'s bool (its +4), the one value `StopExternalDrag` is called with (a GFx bool, 0x0060F648-0x0060F669).
+    pub end_value: bool,
 }
 
 impl ExternalDrag {
@@ -576,9 +578,11 @@ impl ExternalDrag {
         self.ending = false;
     }
 
-    /// `StopDragging`: the attribute cleared and the host asked to end.
-    pub fn stop(&mut self) {
+    /// `StopDragging` (`HandleMessage_StopDraggingMessage` 0x0060F5E0): the attribute cleared and the host asked to end, the
+    /// message's bool kept for the call it makes.
+    pub fn stop(&mut self, value: bool) {
         self.active = false;
+        self.end_value = value;
         self.ending = true;
         self.beginning = false;
     }
@@ -1145,15 +1149,91 @@ mod tests {
         assert!(d.active);
         d.settle(Some("inventory".into()));
         assert!(d.tell_tooltips);
-        d.stop();
+        d.stop(false);
         assert!(!d.active);
         d.settle(None);
         assert_eq!(d.end.as_deref(), Some("inventory"));
         let mut empty = ExternalDrag::default();
         empty.start();
         empty.settle(None);
-        empty.stop();
+        empty.stop(false);
         empty.settle(None);
         assert_eq!(empty.end, None);
+    }
+
+    /// `HandleMessage_StopDraggingMessage` 0x0060F5E0 sets `GUI.Dragging` false (slot +0x54 of +0x194 called with 0,
+    /// 0x0060F616), whatever the message's bool.
+    #[test]
+    fn handle_message_stop_dragging_message_clears_the_dragging_attribute() {
+        for value in [false, true] {
+            let mut d = ExternalDrag::default();
+            d.start();
+            d.settle(Some("inventory".into()));
+            d.stop(value);
+            assert!(!d.active);
+            assert!(d.ending);
+            assert!(!d.beginning);
+        }
+    }
+
+    /// 0x0060F5E0 tells the front movie (the manager's list not empty and its last not null, 0x0060F628-0x0060F63C) ahead of
+    /// the one recorded when the drag began.
+    #[test]
+    fn handle_message_stop_dragging_message_tells_the_front_movie_first() {
+        let mut d = ExternalDrag::default();
+        d.start();
+        d.settle(Some("inventory".into()));
+        d.stop(false);
+        d.settle(Some("chargen".into()));
+        assert_eq!(d.end.as_deref(), Some("chargen"));
+    }
+
+    /// 0x0060F5E0 with no movie in front tells the one recorded when the drag began (+0x234, 0x0060F63E).
+    #[test]
+    fn handle_message_stop_dragging_message_tells_the_recorded_movie_when_none_is_in_front() {
+        let mut d = ExternalDrag::default();
+        d.start();
+        d.settle(Some("inventory".into()));
+        d.stop(true);
+        d.settle(None);
+        assert_eq!(d.end.as_deref(), Some("inventory"));
+    }
+
+    /// 0x0060F5E0 with neither a front movie nor a recorded one tells no one (0x0060F646 jumps past the call).
+    #[test]
+    fn handle_message_stop_dragging_message_tells_no_one_without_a_movie() {
+        let mut d = ExternalDrag::default();
+        d.start();
+        d.settle(None);
+        d.stop(true);
+        d.settle(None);
+        assert_eq!(d.end, None);
+    }
+
+    /// 0x0060F5E0 hands the message's bool (its +4) to `StopExternalDrag` as the one argument (0x0060F648-0x0060F669).
+    #[test]
+    fn handle_message_stop_dragging_message_keeps_the_messages_bool() {
+        let mut d = ExternalDrag::default();
+        d.start();
+        d.stop(true);
+        assert!(d.end_value);
+        d.start();
+        d.stop(false);
+        assert!(!d.end_value);
+    }
+
+    /// 0x0060F5E0 clears the record (+0x234, 0x0060F6B1): a second stop with no movie in front tells no one.
+    #[test]
+    fn handle_message_stop_dragging_message_clears_the_record() {
+        let mut d = ExternalDrag::default();
+        d.start();
+        d.settle(Some("inventory".into()));
+        d.stop(false);
+        d.settle(None);
+        assert_eq!(d.from, None);
+        d.end = None;
+        d.stop(false);
+        d.settle(None);
+        assert_eq!(d.end, None);
     }
 }

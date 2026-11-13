@@ -3491,6 +3491,7 @@ fn drive(
             let mut t = tree.0.lock().unwrap();
             let start = movie.name == "tooltips" && std::mem::take(&mut t.drag.tell_tooltips);
             let stop = t.drag.end.as_deref() == Some(movie.name.as_str());
+            let end_value = t.drag.end_value;
             if stop {
                 t.drag.end = None;
             }
@@ -3505,7 +3506,12 @@ fn drive(
                 );
             }
             if stop {
-                gui.invoke("Behaviour.DragAndDropable", "StopExternalDrag", &[]);
+                // With the message's bool, its one argument (0x0060F648-0x0060F669).
+                gui.invoke(
+                    "Behaviour.DragAndDropable",
+                    "StopExternalDrag",
+                    &[ExternalValue::Bool(end_value)],
+                );
             }
         }
         // The pointer is the movie's whenever the manager's frame step (`SendMouseMoves`, above) gave it a move; a press, a
@@ -5343,13 +5349,16 @@ pub(crate) struct Cx<'a> {
 /// cleared; the movies' side (Tooltips told, the front movie recorded and told) is done in the movie loop, where the pointer
 /// is. True where the message was one of them.
 pub(crate) fn drag_message(message: &str, tree: &SharedTree) -> bool {
-    match message.split_whitespace().next() {
+    let mut words = message.split_whitespace();
+    match words.next() {
         Some("GUI.StartDragging" | "StartDragging") => {
             tree.0.lock().unwrap().drag.start();
             true
         }
         Some("GUI.StopDragging" | "StopDragging") => {
-            tree.0.lock().unwrap().drag.stop();
+            // The message's bool, the byte its field holds (false where it has none, as `CreateDefault` 0x00607F10 makes it).
+            let value = words.next().and_then(|w| w.parse::<u8>().ok()).is_some_and(|b| b != 0);
+            tree.0.lock().unwrap().drag.stop(value);
             true
         }
         _ => false,
@@ -5971,6 +5980,38 @@ mod tests {
         assert!(!drag.active);
         assert!(drag.ending);
         assert!(!drag.beginning, "the begin is withdrawn");
+    }
+
+    /// `HandleMessage_StopDraggingMessage` 0x0060F5E0 passes the message's bool byte (+4, 0x0060F64C) as the GFx bool of
+    /// `StopExternalDrag`: a byte not 0 is true, and a message with no value (`CreateDefault` 0x00607F10) false.
+    #[test]
+    fn handle_message_stop_dragging_message_passes_the_messages_bool() {
+        for (message, value) in [
+            ("GUI.StopDragging 1", true),
+            ("GUI.StopDragging 0", false),
+            ("GUI.StopDragging 37", true),
+            ("GUI.StopDragging", false),
+        ] {
+            let tree = SharedTree::default();
+            assert!(drag_message("GUI.StartDragging 1 2", &tree));
+            assert!(drag_message(message, &tree), "{message} handled");
+            let drag = tree.0.lock().unwrap().drag.clone();
+            assert_eq!(drag.end_value, value, "{message}");
+            assert!(!drag.active);
+        }
+    }
+
+    /// 0x0060F5E0 takes Tooltips off the manager's drag list (`StopDragging` 0x005129F0): the list is made from
+    /// `GUI.Dragging`, which the stop clears whatever its bool, and the message is handled either way (returns 1).
+    #[test]
+    fn handle_message_stop_dragging_message_ends_the_tooltips_drag() {
+        for message in ["GUI.StopDragging 0", "GUI.StopDragging 1"] {
+            let tree = SharedTree::default();
+            assert!(drag_message("GUI.StartDragging 1 2", &tree));
+            assert!(tree.0.lock().unwrap().drag.active);
+            assert!(drag_message(message, &tree));
+            assert!(!tree.0.lock().unwrap().drag.active);
+        }
     }
 
     /// `ScaleformManager::CreateMovieView` 0x00514940: with the manager off (+0x15 zero) no view is made (0x00514984).

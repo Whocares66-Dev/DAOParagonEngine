@@ -731,7 +731,7 @@ mod tests {
 
     /// `GUI::StopDraggingMessage::CreateDefault` 0x00607F10 makes the message with its one bool false (0x00607F5B): made from its
     /// bare name it is still a StopDragging message, its field the one bool, and a value that is not a bool or number reads as
-    /// that 0. Its handler (0x0060F5E0) never reads the bool, so the drag ends whatever the message holds.
+    /// that 0. Its handler (0x0060F5E0) ends the drag whatever the message holds, and hands the bool on to `StopExternalDrag`.
     #[test]
     fn a_stop_dragging_message_made_without_values_holds_false() {
         let made = from_values(&[Value::String("GUI.StopDraggingMessage".into())]).unwrap();
@@ -747,7 +747,7 @@ mod tests {
 
         let mut drag = crate::views::ExternalDrag::default();
         drag.start();
-        drag.stop();
+        drag.stop(false);
         assert!(!drag.active);
         assert!(drag.ending);
         assert!(!drag.beginning);
