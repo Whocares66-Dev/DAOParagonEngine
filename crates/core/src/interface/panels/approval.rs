@@ -698,6 +698,86 @@ mod tests {
         assert_eq!((a.object, a.amount, a.was_uber), (CREATURE, ABILITY_TYPE, true));
     }
 
+    /// `HideUberAlert` 0x00629E69/0x00629E77: an empty `UberAlerts`, nothing made and neither list notified.
+    #[test]
+    fn hiding_with_no_banner_does_nothing() {
+        let mut alerts = Alerts::default();
+        alerts.hide_uber_alert(GameMode::Explore, |_| true);
+        assert!(alerts.list.is_empty() && alerts.uber.is_empty());
+        assert_eq!((alerts.notified, alerts.uber_notified), (0, 0));
+    }
+
+    /// `HideUberAlert` 0x00629F72, 0x00629F86: the head alone goes, the rest in order, `UberAlerts` notified once.
+    #[test]
+    fn hiding_takes_the_head_banner_and_notifies_once() {
+        let mut alerts = Alerts::default();
+        alerts.uber_quest_alert("q1", "First", 0);
+        alerts.uber_codex_alert("c1", "Codex");
+        alerts.uber_quest_alert("q2", "Second", 0);
+        let before = alerts.uber_notified;
+        alerts.hide_uber_alert(GameMode::Explore, |_| false);
+        assert_eq!(alerts.uber_notified, before + 1);
+        let left: Vec<_> = alerts.uber.iter().map(|a| a.quest_resref.as_str()).collect();
+        assert_eq!(left, ["c1", "q2"]);
+    }
+
+    /// `HideUberAlert` 0x00629F0C to 0x00629F5A: a quest banner leaves `AddJournalAlert(QuestResRef, QuestName, completed,
+    /// 1)`, completed as the journal has it when the banner is hidden.
+    #[test]
+    fn a_quest_banner_leaves_the_journal_alert_completed_as_the_journal_says() {
+        let mut alerts = Alerts::default();
+        alerts.uber_quest_alert("q1", "First", 3);
+        alerts.hide_uber_alert(GameMode::Explore, |r| r == "q1");
+        assert_eq!(alerts.list.len(), 1);
+        let a = &alerts.list[0];
+        assert_eq!(
+            (a.kind, a.quest_resref.as_str(), a.quest_name.as_str()),
+            (ALERT_QUEST, "q1", "First")
+        );
+        assert!(a.quest_completed && a.was_uber && a.new);
+        assert_eq!(alerts.notified, 1);
+        alerts.uber_quest_alert("q2", "Second", 0);
+        alerts.hide_uber_alert(GameMode::Explore, |r| r == "q1");
+        assert_eq!(alerts.list.len(), 1);
+        assert_eq!(alerts.list[0].quest_resref, "q2");
+        assert!(!alerts.list[0].quest_completed);
+    }
+
+    /// `HideUberAlert` 0x00629ECF: a banner of another type (an area, a specialization unlocked) only goes.
+    #[test]
+    fn other_banners_leave_no_small_alert() {
+        let mut alerts = Alerts::default();
+        alerts.uber_notification(ALERT_AREA_UNLOCKED, "a", "b");
+        alerts.uber_notification(ALERT_SPEC_UNLOCKED, "c", "d");
+        let before = alerts.uber_notified;
+        alerts.hide_uber_alert(GameMode::Explore, |_| true);
+        alerts.hide_uber_alert(GameMode::Explore, |_| true);
+        assert!(alerts.uber.is_empty());
+        assert_eq!(alerts.uber_notified, before + 2);
+        assert!(alerts.list.is_empty());
+        assert_eq!(alerts.notified, 0);
+    }
+
+    /// `HideUberAlert` has no mode test: while loading the banner still goes, notified; the small quest and codex alerts are
+    /// dropped by `AddJournalAlert` (0x00629CAE) and `AddCodexAlert`'s own tests; an ability's (no mode test) is made.
+    #[test]
+    fn hiding_while_loading_drops_only_the_quest_and_codex_alerts() {
+        let mut alerts = Alerts::default();
+        alerts.uber_quest_alert("q1", "First", 0);
+        alerts.uber_codex_alert("c1", "Codex");
+        alerts.add_uber_ability_alert(CREATURE, ABILITY, ABILITY_TYPE, None, "A", "i");
+        let before = alerts.uber_notified;
+        alerts.hide_uber_alert(GameMode::Loading, |_| false);
+        alerts.hide_uber_alert(GameMode::Loading, |_| false);
+        assert!(alerts.list.is_empty());
+        assert_eq!(alerts.notified, 0);
+        alerts.hide_uber_alert(GameMode::Loading, |_| false);
+        assert!(alerts.uber.is_empty());
+        assert_eq!(alerts.uber_notified, before + 3);
+        let kinds: Vec<_> = alerts.list.iter().map(|a| a.kind).collect();
+        assert_eq!(kinds, [ALERT_ABILITY]);
+    }
+
     /// One alert of a type at a time: a second tactics slot, offer or connection-lost notice makes none (0x00629870,
     /// 0x00629AB0, 0x00629B20), while an ability alert is rewritten in place (0x00629DC0) and an uber one appended (0x006291C0).
     #[test]
