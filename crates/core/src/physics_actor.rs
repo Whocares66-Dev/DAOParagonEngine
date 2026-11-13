@@ -143,8 +143,9 @@ pub fn get_random_point_and_normal_in_shape(
             let w = 1.0 - u;
             let d = direction(); // CALL 0x00A3C9E0 at 0x0081D767
             let x: [f32; 3] = std::array::from_fn(|i| (a[i] * u + b[i] * w) + d[i] * h);
-            if !(segment > 0.0) {
-                // `TEST AH, 0x41` at 0x0081D7BB: a NaN length takes this way too.
+            // `TEST AH, 0x41` at 0x0081D7BB: only a length above 0 goes on; 0, less, and a NaN take the short way.
+            let has_length = segment > 0.0;
+            if !has_length {
                 return (x, normalized(sub(x, a)));
             }
             // The segment and x's offsets on the x87 stack, unrounded (0x0081D7C4-0x0081D813); the place is their dot over
@@ -547,6 +548,27 @@ mod tests {
             let (_, n, _, _) = surface(a_box(turned), &[face, 0, 0], [0.0; 3]);
             assert_eq!(n, expected[face as usize], "face {face}");
         }
+    }
+
+    /// The second and the third draw are each r * 2/32767 - 1 rounded to a float: 0 is -1, the highest draw 1 to a float's
+    /// rounding, and a draw between them is the float of that sum, on a unit box about the origin the coordinate itself.
+    #[test]
+    fn a_boxs_second_and_third_draws_are_signed_to_a_float() {
+        let shape = WorldShape::Box {
+            centre: [0.0; 3],
+            half: [1.0; 3],
+            axes: IDENTITY,
+        };
+        let (p, _, _, _) = surface(shape, &[1, 0, 32767], [0.0; 3]);
+        assert_eq!(p[1], -1.0);
+        assert!((p[2] - 1.0).abs() <= 1e-6, "{p:?}");
+        let (p, _, _, _) = surface(shape, &[1, 12345, 23456], [0.0; 3]);
+        let second = (12345.0 * BOX_SIGNED_SCALE - BOX_SIGNED_SHIFT) as f32;
+        let third = (23456.0 * BOX_SIGNED_SCALE - BOX_SIGNED_SHIFT) as f32;
+        assert_eq!(p, [1.0, second, third]);
+        // Not the unit draw's scale: half the way up is about 0, not about a half less 1.
+        let (p, _, _, _) = surface(shape, &[1, 16384, 16384], [0.0; 3]);
+        assert!(p[1].abs() <= 1e-4 && p[2].abs() <= 1e-4, "{p:?}");
     }
 
     /// A box asks for no geodesic direction.
