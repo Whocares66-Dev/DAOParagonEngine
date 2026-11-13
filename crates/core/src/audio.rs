@@ -351,10 +351,20 @@ pub const REVERB_GROUPS: usize = 4;
 /// How a group's preset reaches FMOD.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReverbApply {
-    /// Sent at once (the fade gate was 0).
+    /// Sent at once (the fade gate was 0): start, target and current all take the preset (0x005C2729), and the fade
+    /// that still runs blends the preset with itself.
     Now,
-    /// Faded to over [`REVERB_BLEND_S`] by [`ReverbGroups::update`].
+    /// Faded to over [`REVERB_BLEND_S`] by [`ReverbGroups::update_fade`], from the properties the group had
+    /// (0x005C275C).
     Fade,
+}
+
+/// A group's sets so far (`ReverbChannelGroup_SetPreset` 0x005C23E0): how many, and how the last one applied. Every
+/// set takes a new target and restarts the fade, even of the name the group already holds (nothing compares the names).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReverbSet {
+    pub count: u32,
+    pub apply: Option<ReverbApply>,
 }
 
 /// The three presets the renderer holds (names at +0x48), the names of the groups, and each group's fade.
@@ -364,6 +374,8 @@ pub struct ReverbGroups {
     configured: [String; 3],
     /// Each group's +0x198: 1 as a fade starts, 0 when none runs.
     remaining: [f32; REVERB_GROUPS],
+    /// Each group's sets, for the host that keeps the properties.
+    sets: [ReverbSet; REVERB_GROUPS],
 }
 
 impl ReverbGroups {
@@ -372,16 +384,37 @@ impl ReverbGroups {
         self.names.get(group).map_or("", String::as_str)
     }
 
+    /// The group's sets so far: the host takes a new target whenever it changes.
+    pub fn last_set(&self, group: usize) -> ReverbSet {
+        self.sets.get(group).copied().unwrap_or_default()
+    }
+
+    /// How far the group's fade has come, 1 less its +0x198 (0 just set, 1 done), while one runs; `None` when none
+    /// does, the group then holding its target (`ReverbChannelGroup_UpdateFade` copies it at the fade's end,
+    /// 0x005C0CE7).
+    pub fn fade_progress(&self, group: usize) -> Option<f32> {
+        let remaining = *self.remaining.get(group)?;
+        (remaining > 0.0).then(|| 1.0 - remaining)
+    }
+
     /// `FindReverbChannelGroupIndex` (0x005C18C0): the first group whose name equals `name` exactly, from group 0.
     pub fn find_reverb_channel_group_index(&self, name: &str) -> Option<usize> {
         self.names.iter().position(|n| n == name)
     }
 
     /// `SetReverbChannelGroupPreset` (0x005C30A0) over `ReverbChannelGroup_SetPreset` (0x005C23E0): a group 1 to 3
-    /// takes the name; a `time` below 0 becomes [`REVERB_BLEND_S`]; the gate is that time, and 0 sends the preset at once
-    /// while any other starts the fade (1.0 remaining, the current properties kept as its start). Group 0 and groups
-    /// beyond are refused. The host resolves the name to FMOD's properties (`force_generic` its own, else the event
-    /// system's preset, else "off") and keeps the start and target.
+    /// takes the name; a `time` not at least 0 (below 0, or NaN: the FCOM at 0x005C30F5) becomes [`REVERB_BLEND_S`]; the
+    /// gate is that time, and 0 sends the preset at once while any other fades to it from the properties the group has.
+    /// Either way the group's fade starts (1.0 remaining, stored at 0x005C26FA before the gate is tested and cleared by
+    /// neither branch), and it always runs [`REVERB_BLEND_S`]: the gate only chooses between the two. Group 0 and groups
+    /// beyond are refused (0x005C30C2, 0x005C30C6). The host resolves the name to FMOD's properties (`force_generic` its
+    /// own, else the event system's preset, else "off") and keeps the start and target, taking a new target at each set
+    /// ([`Self::last_set`]).
+    ///
+    /// Left out: the null vector, null group and checked-index guards (0x005C30A6, 0x005C30E1, 0x005C30DA), the groups
+    /// here being fixed arrays; the unused third argument and the 0.0 handed on (0x005C310D), read by neither function;
+    /// the callee's no-event-system return (0x005C2437) and FMOD's result as the bool (0x005C2751), Paragon having no
+    /// FMOD to be missing or to fail; and the callee's instance test (0x005C26EA), true of groups 1 to 3.
     pub fn set_reverb_channel_group_preset(&mut self, group: usize, name: &str, time: f32) -> Option<ReverbApply> {
         if group == 0 || group >= REVERB_GROUPS {
             return None;
@@ -389,12 +422,15 @@ impl ReverbGroups {
         let gate = if time >= 0.0 { time } else { REVERB_BLEND_S };
         self.names[group] = name.to_owned();
         self.remaining[group] = 1.0;
-        if gate == 0.0 {
-            self.remaining[group] = 0.0;
-            Some(ReverbApply::Now)
+        let apply = if gate == 0.0 {
+            ReverbApply::Now
         } else {
-            Some(ReverbApply::Fade)
-        }
+            ReverbApply::Fade
+        };
+        let set = &mut self.sets[group];
+        set.count = set.count.wrapping_add(1);
+        set.apply = Some(apply);
+        Some(apply)
     }
 
     /// `SetReverbPresets` (0x005C37F0): the three configured names (+0x48, 0x1C apart up to 0x54), each set on its group,
@@ -1084,22 +1120,23 @@ mod tests {
         assert_ne!(g.name(3), "a");
     }
 
-    // The fade lasts 0.33 s whatever the frame, and an immediate set runs none.
+    // The fade lasts 0.33 s whatever the frame, and an immediate set runs one too (+0x198 = 1 at 0x005C26FA, before
+    // the gate is tested): the preset blended with itself.
     #[test]
-    fn a_reverb_fade_lasts_a_third_of_a_second_and_a_zero_gate_none() {
+    fn a_reverb_fade_lasts_a_third_of_a_second_even_after_a_zero_gate() {
         let mut g = ReverbGroups::default();
         assert_eq!(g.set_reverb_channel_group_preset(1, "x", 0.0), Some(ReverbApply::Now));
-        assert!(g.update_fade(0.1).is_empty());
-        assert_eq!(g.set_reverb_channel_group_preset(1, "y", -1.0), Some(ReverbApply::Fade));
-        assert_eq!(g.set_reverb_channel_group_preset(0, "y", 0.0), None);
-        let mut t = 0.0;
-        let mut last = 0.0;
-        while let Some(&(_, p)) = g.update_fade(0.1).first() {
-            t += 0.1;
-            last = p;
+        assert_eq!(g.update_fade(0.1).len(), 1);
+        for (time, apply) in [(0.0, ReverbApply::Now), (-1.0, ReverbApply::Fade)] {
+            assert_eq!(g.set_reverb_channel_group_preset(1, "y", time), Some(apply));
+            let mut t = 0.0;
+            let mut last = 0.0;
+            while let Some(&(_, p)) = g.update_fade(0.1).first() {
+                t += 0.1;
+                last = p;
+            }
+            assert!((0.3..0.45).contains(&t) && last == 1.0, "{t} {last}");
         }
-        assert!((0.3..0.45).contains(&t) && last == 1.0, "{t} {last}");
-        assert_eq!(blend_int(0, -10, 0.55), -5);
     }
 
     // ReverbChannelGroup_BlendInt 0x005BFC00: start + (target - start) * progress, from the start at 0 to the target at 1,
@@ -1162,8 +1199,11 @@ mod tests {
         (g.name(1), g.name(2), g.name(3))
     }
 
+    // The groups whose last set fades (a set sent at once runs its fade's clock too, so the clock does not tell).
     fn fading(g: &mut ReverbGroups) -> Vec<usize> {
-        g.update_fade(0.0).into_iter().map(|(i, _)| i).collect()
+        (1..REVERB_GROUPS)
+            .filter(|&i| g.last_set(i).apply == Some(ReverbApply::Fade))
+            .collect()
     }
 
     fn list(names: &[&str]) -> Vec<String> {
@@ -1186,7 +1226,9 @@ mod tests {
         g.set_reverb_channel_group_preset(1, "x", -1.0);
         g.set_reverb_channel_group_preset(2, "y", -1.0);
         g.set_reverb_presets(&list(&["a", "b", "c"]));
-        assert!(g.update_fade(0.0).is_empty());
+        for group in 1..REVERB_GROUPS {
+            assert_eq!(g.last_set(group).apply, Some(ReverbApply::Now), "{group}");
+        }
     }
 
     // The names become the configured three that SetReverb swaps and refills from: group 1's old "a" is configured, so
@@ -1315,83 +1357,138 @@ mod tests {
         assert_eq!(names(&g), ("B", "b", "c"));
     }
 
-    // SetReverbChannelGroupPreset 0x005C30A0: group 0, the master group, is refused (JLE at 0x005C30C6) and nothing
-    // changes, the fade time whatever it is.
+    // SetReverbChannelGroupPreset 0x005C30A0: only groups 1 to 3 are taken (0 < index < size, 0x005C30C2/0x005C30C6);
+    // group 0 and those past the last are refused and nothing changes.
     #[test]
-    fn set_reverb_channel_group_preset_refuses_group_nought() {
+    fn set_reverb_channel_group_preset_refuses_group_nought_and_groups_past_the_last() {
         let mut g = ReverbGroups::default();
-        g.set_reverb_channel_group_preset(1, "a", -1.0);
+        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        g.set_reverb_channel_group_preset(2, "y", -1.0);
+        g.update_fade(REVERB_BLEND_S / 2.0);
         let before = g.clone();
-        assert_eq!(g.set_reverb_channel_group_preset(0, "b", -1.0), None);
-        assert_eq!(g.set_reverb_channel_group_preset(0, "b", 0.0), None);
+        for group in [0, REVERB_GROUPS, REVERB_GROUPS + 1, usize::MAX] {
+            assert_eq!(g.set_reverb_channel_group_preset(group, "z", -1.0), None, "{group}");
+            assert_eq!(g.set_reverb_channel_group_preset(group, "z", 0.0), None, "{group}");
+        }
         assert_eq!(g, before);
         assert_eq!(g.name(0), "");
-        assert_eq!(g.find_reverb_channel_group_index("b"), None);
+        assert_eq!(g.find_reverb_channel_group_index("z"), None);
+        assert_eq!(g.fade_progress(0), None);
+        assert_eq!(g.last_set(0), ReverbSet::default());
+        for group in 1..REVERB_GROUPS {
+            assert!(g.set_reverb_channel_group_preset(group, "z", 0.0).is_some(), "{group}");
+        }
     }
 
-    // A group at or beyond the group count is refused (JGE at 0x005C30C2) and nothing changes.
+    // An accepted group takes the name given (0x005C26DD), whatever it held, and no other group does.
     #[test]
-    fn set_reverb_channel_group_preset_refuses_a_group_beyond_the_count() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_channel_group_preset(3, "a", 0.0);
-        let before = g.clone();
-        assert_eq!(g.set_reverb_channel_group_preset(REVERB_GROUPS, "b", -1.0), None);
-        assert_eq!(g.set_reverb_channel_group_preset(REVERB_GROUPS + 1, "b", 0.0), None);
-        assert_eq!(g, before);
-        assert_eq!(g.find_reverb_channel_group_index("b"), None);
-    }
-
-    // Groups 1 to 3 take the preset's name (handed on to ReverbChannelGroup_SetPreset).
-    #[test]
-    fn set_reverb_channel_group_preset_gives_groups_one_to_three_the_name() {
+    fn set_reverb_channel_group_preset_gives_the_group_the_name() {
         let mut g = ReverbGroups::default();
         for i in 1..REVERB_GROUPS {
             assert!(g.set_reverb_channel_group_preset(i, &format!("p{i}"), 0.0).is_some());
         }
-        assert_eq!((g.name(1), g.name(2), g.name(3)), ("p1", "p2", "p3"));
+        assert_eq!(names(&g), ("p1", "p2", "p3"));
+        g.set_reverb_channel_group_preset(2, "Hall", -1.0);
+        assert_eq!(names(&g), ("p1", "Hall", "p3"));
+        g.set_reverb_channel_group_preset(2, "", 0.5);
+        assert_eq!(names(&g), ("p1", "", "p3"));
     }
 
-    // A time below 0 becomes REVERB_BLEND_S (0x00AFF1C8), a gate other than 0: the preset is faded to.
+    // A time not at least 0 (below 0 or NaN: FCOM at 0x005C30F5, C0 tested at 0x005C30F9) becomes the gate 0.33
+    // (0x00AFF1C8), so it fades; a time of 0 or more is the gate: 0 is sent at once (-0 too, it is not below 0 and
+    // compares equal to it), any time above 0 fades.
     #[test]
-    fn set_reverb_channel_group_preset_fades_for_a_time_below_nought() {
+    fn set_reverb_channel_group_preset_takes_a_time_below_nought_or_nan_as_a_fade() {
         let mut g = ReverbGroups::default();
-        assert_eq!(g.set_reverb_channel_group_preset(1, "a", -1.0), Some(ReverbApply::Fade));
+        for time in [
+            -1.0,
+            -0.001,
+            f32::NEG_INFINITY,
+            f32::NAN,
+            0.001,
+            0.5,
+            5.0,
+            f32::INFINITY,
+        ] {
+            assert_eq!(
+                g.set_reverb_channel_group_preset(1, "x", time),
+                Some(ReverbApply::Fade),
+                "{time}"
+            );
+            assert_eq!(g.last_set(1).apply, Some(ReverbApply::Fade), "{time}");
+        }
+        for time in [0.0, -0.0] {
+            assert_eq!(
+                g.set_reverb_channel_group_preset(1, "x", time),
+                Some(ReverbApply::Now),
+                "{time}"
+            );
+            assert_eq!(g.last_set(1).apply, Some(ReverbApply::Now), "{time}");
+        }
+    }
+
+    // The fade runs REVERB_BLEND_S whatever the time passed (UpdateFade divides by the group's +0x19C at 0x005C09C9,
+    // never by the time): half of it is halfway, for a long time, a short one, the default and an immediate set alike.
+    #[test]
+    fn set_reverb_channel_group_preset_fades_over_the_blend_time_whatever_the_time() {
+        for time in [5.0, 0.01, -1.0, 0.0] {
+            let mut g = ReverbGroups::default();
+            g.set_reverb_channel_group_preset(3, "x", time);
+            assert_eq!(g.update_fade(REVERB_BLEND_S / 2.0), vec![(3, 0.5)], "{time}");
+            assert_eq!(g.update_fade(REVERB_BLEND_S / 2.0), vec![(3, 1.0)], "{time}");
+            assert!(g.update_fade(REVERB_BLEND_S).is_empty(), "{time}");
+            assert_eq!(g.fade_progress(3), None, "{time}");
+        }
+    }
+
+    // Every accepted set starts the group's fade anew (+0x198 = 1 at 0x005C26FA, before the gate is tested): the
+    // progress is 0 just after it, at once or fading, and a set during a fade starts it over.
+    #[test]
+    fn set_reverb_channel_group_preset_starts_the_fade_anew_at_every_set() {
+        let mut g = ReverbGroups::default();
+        assert_eq!(g.fade_progress(1), None);
+        g.set_reverb_channel_group_preset(1, "x", 0.0);
+        assert_eq!(g.fade_progress(1), Some(0.0));
+        g.update_fade(REVERB_BLEND_S / 2.0);
+        assert_eq!(g.fade_progress(1), Some(0.5));
+        g.set_reverb_channel_group_preset(1, "y", -1.0);
+        assert_eq!(g.fade_progress(1), Some(0.0));
+        g.update_fade(REVERB_BLEND_S / 2.0);
+        g.set_reverb_channel_group_preset(1, "z", 0.0);
+        assert_eq!(g.fade_progress(1), Some(0.0));
+        assert_eq!(g.fade_progress(2), None);
+    }
+
+    // Setting the name the group holds is a full set: nothing compares it with the old name, so it counts as a new set
+    // (the host takes the preset again) and the fade starts over.
+    #[test]
+    fn set_reverb_channel_group_preset_of_the_name_held_is_a_new_set() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_channel_group_preset(2, "cave", -1.0);
+        let first = g.last_set(2);
+        g.update_fade(REVERB_BLEND_S / 2.0);
         assert_eq!(
-            g.set_reverb_channel_group_preset(2, "a", -0.001),
+            g.set_reverb_channel_group_preset(2, "cave", -1.0),
             Some(ReverbApply::Fade)
         );
-        assert_eq!(
-            g.set_reverb_channel_group_preset(3, "a", f32::NEG_INFINITY),
-            Some(ReverbApply::Fade)
-        );
+        let second = g.last_set(2);
+        assert_ne!(second, first);
+        assert_eq!(g.fade_progress(2), Some(0.0));
+        g.set_reverb_channel_group_preset(2, "cave", 0.0);
+        assert_ne!(g.last_set(2), second);
+        assert_eq!(g.last_set(2).apply, Some(ReverbApply::Now));
+        assert_eq!(g.name(2), "cave");
     }
 
-    // A time of 0 or more is passed on as it is: 0 sends the preset at once, a positive time fades.
+    // SetReverb 0x005C35F0 over it: the listener's cut (0) and the swap's fade (-1) each reach their own group as given.
     #[test]
-    fn set_reverb_channel_group_preset_passes_a_time_of_nought_or_more_on() {
+    fn set_reverb_channel_group_preset_under_set_reverb_cuts_group_one_and_fades_the_swap() {
         let mut g = ReverbGroups::default();
-        assert_eq!(g.set_reverb_channel_group_preset(1, "a", 0.0), Some(ReverbApply::Now));
-        assert_eq!(g.set_reverb_channel_group_preset(2, "a", 0.5), Some(ReverbApply::Fade));
-        assert_eq!(g.set_reverb_channel_group_preset(3, "a", 5.0), Some(ReverbApply::Fade));
-    }
-
-    // A NaN time is unordered, so FCOM sets C0 as for a time below 0 (0x005C30F9): it takes the default fade.
-    #[test]
-    fn set_reverb_channel_group_preset_fades_for_a_nan_time() {
-        let mut g = ReverbGroups::default();
-        assert_eq!(
-            g.set_reverb_channel_group_preset(1, "a", f32::NAN),
-            Some(ReverbApply::Fade)
-        );
-        assert_eq!(g.name(1), "a");
-    }
-
-    // -0.0 is not below 0: it is passed on, and as a gate equal to 0 sends the preset at once.
-    #[test]
-    fn set_reverb_channel_group_preset_sends_at_once_for_minus_nought() {
-        let mut g = ReverbGroups::default();
-        assert_eq!(g.set_reverb_channel_group_preset(1, "a", -0.0), Some(ReverbApply::Now));
-        assert_eq!(g.name(1), "a");
+        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        assert!(g.set_reverb("c", 0.0));
+        assert_eq!(g.last_set(1).apply, Some(ReverbApply::Now));
+        assert_eq!(g.last_set(3).apply, Some(ReverbApply::Fade));
+        assert_eq!((g.fade_progress(1), g.fade_progress(3)), (Some(0.0), Some(0.0)));
     }
 
     // FindReverbChannelGroupIndex 0x005C18C0: a group holding the name is found at its index.

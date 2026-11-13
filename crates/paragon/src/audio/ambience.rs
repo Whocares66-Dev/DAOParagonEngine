@@ -252,9 +252,6 @@ pub struct ListenerReverbState {
     /// The area's own preset (area +0x424) and the reverb regions (trigger indices) the creature is in.
     area_preset: String,
     inside: std::collections::HashSet<usize>,
-    /// The groups whose preset fades this frame and how far each has come ([`ReverbGroups::update`]); the mixer's
-    /// reverb buses read it (reverb.rs).
-    pub fading: Vec<(usize, f32)>,
 }
 
 pub struct AmbiencePlugin;
@@ -505,7 +502,7 @@ fn listener_reverb(
         state.area_preset = area.reverb_preset.clone();
         state.groups.set_reverb(&area.reverb_preset, 0.0);
     }
-    state.fading = state.groups.update_fade(time.delta_secs());
+    state.groups.update_fade(time.delta_secs());
     let (Some(area), Ok(p)) = (&shown.0, player.single()) else {
         return;
     };

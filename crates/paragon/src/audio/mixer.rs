@@ -1156,7 +1156,7 @@ fn reverb_buses(
         }
     }
     let Some(reverb) = reverb else { return };
-    let props = started.1.step(&reverb.groups, &reverb.fading, &presets);
+    let props = started.1.step(&reverb.groups, &presets);
     for (instance, p) in mixer.buses.instances.iter().zip(props) {
         instance.set_design(paragon_core::reverb::ReverbDesign::of(&p));
     }

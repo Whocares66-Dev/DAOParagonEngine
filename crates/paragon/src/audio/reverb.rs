@@ -18,7 +18,7 @@
 //! ahead of the read position by [`LATENCY`] frames, so the order the device pulls its sources in does not matter.
 
 use bevy::prelude::*;
-use paragon_core::audio::ReverbGroups;
+use paragon_core::audio::{ReverbApply, ReverbGroups, ReverbSet};
 use paragon_core::reverb::{ReverbDesign, ReverbProps};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -446,32 +446,35 @@ pub fn props_of(r: &daolib_sys::FevReverb) -> ReverbProps {
 /// of core's [`ReverbGroups`], which keeps the names and the fade's clock.
 #[derive(Default)]
 pub struct GroupProps {
-    names: [String; 4],
+    sets: [ReverbSet; 4],
     start: [ReverbProps; 4],
     target: [ReverbProps; 4],
     current: [ReverbProps; 4],
 }
 
 impl GroupProps {
-    /// One frame: `groups` has been updated, `fading` is what its update returned. A group whose name changed starts from
-    /// the properties it has (so a change during a fade is continuous, 0x005C275C) and goes to the new preset at once
-    /// unless it fades. Returns the properties of groups 1 to 3.
-    pub fn step(
-        &mut self,
-        groups: &ReverbGroups,
-        fading: &[(usize, f32)],
-        presets: &ReverbPresets,
-    ) -> [ReverbProps; INSTANCES] {
+    /// One frame, after `groups` has been set and its fade updated. Each set of a group's preset
+    /// (`ReverbChannelGroup_SetPreset` 0x005C23E0), even of the name it holds, takes the new target (0x005C2715): one
+    /// sent at once makes start and target that preset (0x005C2729), so its fade blends the preset with itself; one that
+    /// fades starts from the properties the group has (0x005C275C), so a change during a fade is continuous. The
+    /// properties are the blend at the fade's progress (`ReverbChannelGroup_UpdateFade` 0x005C09A0), the target when
+    /// none runs. Returns the properties of groups 1 to 3.
+    pub fn step(&mut self, groups: &ReverbGroups, presets: &ReverbPresets) -> [ReverbProps; INSTANCES] {
         for g in 1..4 {
-            if groups.name(g) != self.names[g] {
-                self.names[g] = groups.name(g).to_owned();
-                self.start[g] = self.current[g];
-                self.target[g] = presets.resolve(&self.names[g]);
-                self.current[g] = self.target[g];
+            let set = groups.last_set(g);
+            if set != self.sets[g] {
+                self.sets[g] = set;
+                self.target[g] = presets.resolve(groups.name(g));
+                self.start[g] = if set.apply == Some(ReverbApply::Now) {
+                    self.target[g]
+                } else {
+                    self.current[g]
+                };
             }
-            if let Some(&(_, progress)) = fading.iter().find(|(f, _)| *f == g) {
-                self.current[g] = ReverbProps::blend(&self.start[g], &self.target[g], progress);
-            }
+            self.current[g] = match groups.fade_progress(g) {
+                Some(progress) => ReverbProps::blend(&self.start[g], &self.target[g], progress),
+                None => self.target[g],
+            };
         }
         [self.current[1], self.current[2], self.current[3]]
     }
@@ -480,6 +483,7 @@ impl GroupProps {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::audio::REVERB_BLEND_S;
 
     fn room(decay: f32) -> ReverbDesign {
         ReverbDesign::of(&ReverbProps {
@@ -608,15 +612,103 @@ mod tests {
         let mut props = GroupProps::default();
         // An area's cut: at once.
         groups.set_reverb("Hall", 0.0);
-        let fading = groups.update_fade(0.016);
-        let p = props.step(&groups, &fading, &presets);
+        groups.update_fade(0.016);
+        let p = props.step(&groups, &presets);
         assert_eq!(p[0], hall);
         // A trigger back to nothing: 0.33 s from the hall to off, halfway at 0.165 s.
         groups.set_reverb("", -1.0);
-        let fading = groups.update_fade(0.165);
-        let p = props.step(&groups, &fading, &presets);
+        groups.update_fade(0.165);
+        let p = props.step(&groups, &presets);
         assert!((p[0].room - (-5500)).abs() <= 1, "{}", p[0].room);
-        let fading = groups.update_fade(0.2);
-        assert_eq!(props.step(&groups, &fading, &presets)[0], ReverbProps::OFF);
+        groups.update_fade(0.2);
+        assert_eq!(props.step(&groups, &presets)[0], ReverbProps::OFF);
+    }
+
+    fn hall_and_cave() -> (ReverbPresets, ReverbProps, ReverbProps) {
+        let mut presets = ReverbPresets::default();
+        let hall = ReverbProps {
+            room: -1000,
+            decay_time: 3.0,
+            ..ReverbProps::OFF
+        };
+        let cave = ReverbProps {
+            room: -2000,
+            decay_time: 5.0,
+            ..ReverbProps::OFF
+        };
+        presets.by_name.insert("hall".into(), hall);
+        presets.by_name.insert("cave".into(), cave);
+        (presets, hall, cave)
+    }
+
+    // SetReverbChannelGroupPreset 0x005C30A0, a gate of 0: start, target and current all take the preset (0x005C2729),
+    // so it holds at once, before any fade step, all through the fade that still runs, and mid-fade too.
+    #[test]
+    fn a_zero_gate_holds_the_preset_at_once_and_all_through_its_fade() {
+        let (presets, hall, _) = hall_and_cave();
+        let mut groups = ReverbGroups::default();
+        let mut props = GroupProps::default();
+        groups.set_reverb_channel_group_preset(2, "hall", 0.0);
+        assert_eq!(props.step(&groups, &presets)[1], hall);
+        groups.update_fade(REVERB_BLEND_S / 2.0);
+        assert_eq!(props.step(&groups, &presets)[1], hall);
+        groups.set_reverb_channel_group_preset(2, "cave", -1.0);
+        groups.update_fade(REVERB_BLEND_S / 2.0);
+        assert_eq!(props.step(&groups, &presets)[1].room, -1500);
+        groups.set_reverb_channel_group_preset(2, "hall", 0.0);
+        assert_eq!(props.step(&groups, &presets)[1], hall);
+        groups.update_fade(REVERB_BLEND_S / 4.0);
+        assert_eq!(props.step(&groups, &presets)[1], hall);
+        groups.update_fade(REVERB_BLEND_S);
+        assert_eq!(props.step(&groups, &presets)[1], hall);
+    }
+
+    // Any other gate fades from the properties the group has (0x005C275C): nothing changes until the fade steps, and a
+    // set during a fade goes on from where it had got to.
+    #[test]
+    fn a_fade_starts_from_the_properties_the_group_has() {
+        let (presets, hall, _) = hall_and_cave();
+        let mut groups = ReverbGroups::default();
+        let mut props = GroupProps::default();
+        groups.set_reverb_channel_group_preset(1, "hall", 0.0);
+        props.step(&groups, &presets);
+        groups.update_fade(REVERB_BLEND_S);
+        assert_eq!(props.step(&groups, &presets)[0], hall);
+        groups.set_reverb_channel_group_preset(1, "cave", 2.0);
+        assert_eq!(props.step(&groups, &presets)[0], hall);
+        groups.update_fade(REVERB_BLEND_S / 2.0);
+        let mid = props.step(&groups, &presets)[0];
+        assert_eq!((mid.room, mid.decay_time), (-1500, 4.0));
+        // Back to the hall mid-fade: from -1500, not from the cave nor from the hall.
+        groups.set_reverb_channel_group_preset(1, "hall", -1.0);
+        assert_eq!(props.step(&groups, &presets)[0], mid);
+        groups.update_fade(REVERB_BLEND_S / 2.0);
+        let p = props.step(&groups, &presets)[0];
+        assert_eq!((p.room, p.decay_time), (-1250, 3.5));
+        groups.update_fade(REVERB_BLEND_S / 2.0);
+        assert_eq!(props.step(&groups, &presets)[0], hall);
+    }
+
+    // Setting the name the group holds is a full set (nothing compares the names, 0x005C26DD, 0x005C2715): mid-fade it
+    // restarts the fade from where it had got to, never back to the old start; at once, it is the preset straight away.
+    #[test]
+    fn setting_the_name_held_restarts_the_fade_from_where_it_is() {
+        let (presets, hall, _) = hall_and_cave();
+        let mut groups = ReverbGroups::default();
+        let mut props = GroupProps::default();
+        groups.set_reverb_channel_group_preset(3, "cave", 0.0);
+        props.step(&groups, &presets);
+        groups.update_fade(REVERB_BLEND_S);
+        props.step(&groups, &presets);
+        groups.set_reverb_channel_group_preset(3, "hall", -1.0);
+        groups.update_fade(REVERB_BLEND_S / 2.0);
+        let mid = props.step(&groups, &presets)[2];
+        assert_eq!(mid.room, -1500);
+        groups.set_reverb_channel_group_preset(3, "hall", -1.0);
+        assert_eq!(props.step(&groups, &presets)[2], mid);
+        groups.update_fade(REVERB_BLEND_S / 2.0);
+        assert_eq!(props.step(&groups, &presets)[2].room, -1250);
+        groups.set_reverb_channel_group_preset(3, "hall", 0.0);
+        assert_eq!(props.step(&groups, &presets)[2], hall);
     }
 }
