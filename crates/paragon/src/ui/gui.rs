@@ -897,10 +897,11 @@ fn hud_closed_on_mode(mode: GameMode, hud: Hud) -> bool {
 /// The mode switch's HUD (`hud_on_mode`), asked when the mode changes, and when the training mode does (`SetTrainingMode`
 /// 0x00692E90 calls `OnGameModeChanged` after every change, 0x0069316A): moving between screens in the GUI mode leaves it,
 /// so a cycle from the inventory to the options keeps it, where the options alone hide it. The Escape menu's show hides it
-/// whatever the mode's change left (`GUIMainMenu::OnShow` 0x0072E130 → HideHud), and nothing undoes that until the next change.
+/// whatever the mode's change left (`GUIMainMenu::OnShow` 0x0072E130 → HideHud), and nothing undoes that until the next change;
+/// the same show turns the tutorials off first ([`paragon_core::World::gui_main_menu_on_show`]).
 fn hud_on_mode_change(
     tree: Res<SharedTree>,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     mut last_mode: Local<Option<(GameMode, i32)>>,
     mut menu_was_up: Local<bool>,
 ) {
@@ -920,6 +921,7 @@ fn hud_on_mode_change(
     }
     let menu = t.up(Screen::MainMenu);
     if menu && !*menu_was_up {
+        world.0.gui_main_menu_on_show();
         t.hud = Hud::Down;
         t.hud_closed = false;
     }
@@ -6316,6 +6318,41 @@ mod tests {
         assert!(!hud_closed_on_mode(GameMode::Gui, Hud::Down));
         assert!(hud_closed_on_mode(GameMode::Dialog, Hud::Down));
         assert!(!hud_closed_on_mode(GameMode::Explore, Hud::Up));
+    }
+
+    /// `GUIMainMenu::OnShow` 0x0072E130: the Escape menu's show turns the tutorials off (0x0072E169) and hides the HUD
+    /// (0x0072E179, HideHud) whatever the mode's change left: here explore's shown HUD, the mode not yet switched.
+    #[test]
+    fn the_escape_menus_show_hides_the_hud_and_turns_the_tutorials_off() {
+        let mut world = paragon_core::World::default();
+        world.switch_mode(GameMode::Combat, false);
+        world.switch_mode(GameMode::Explore, false);
+        assert!(world.interface.tutorials.enabled);
+        let tree = SharedTree::default();
+        let mut app = App::new();
+        app.insert_resource(tree.clone())
+            .insert_resource(ScriptWorld(world))
+            .add_systems(Update, hud_on_mode_change);
+        app.update();
+        assert_eq!(tree.0.lock().unwrap().hud, Hud::Up);
+        assert!(app.world().resource::<ScriptWorld>().0.interface.tutorials.enabled);
+        tree.0.lock().unwrap().pushed.push(Screen::MainMenu);
+        app.update();
+        {
+            let t = tree.0.lock().unwrap();
+            assert_eq!(t.hud, Hud::Down);
+            assert!(!t.hud_closed, "hidden, not closed");
+        }
+        assert!(!app.world().resource::<ScriptWorld>().0.interface.tutorials.enabled);
+        // Only the show does it: the menu left up, a tutorial switched back on stays on.
+        app.world_mut()
+            .resource_mut::<ScriptWorld>()
+            .0
+            .interface
+            .tutorials
+            .enabled = true;
+        app.update();
+        assert!(app.world().resource::<ScriptWorld>().0.interface.tutorials.enabled);
     }
 
     /// A script's cutscene, like a conversation, closes the HUD (OnGameModeChanged 0x0060BC60 → CloseHud 0x00606CF0): no

@@ -17,7 +17,8 @@
 //! - `Tutorials.Enabled`, the control's +0x74 (`SetEnabled` 0x00692E60): 1 on entering explore (0x0070E820) or combat, 0 on leaving
 //!   explore (`GameModeExplore` slot 8, `0x00711480`: nothing when the mode left for is 3; when it is 9, nothing only if a controller
 //!   call, `(*(*(*(app+0x114)+0x58)+0x24))->vtable[0x34]`, answers 3, what that means [I]; else 0), on leaving the GUI mode
-//!   (0x007188C0) and at the main menu (0x0072E130). A full-screen screen is the GUI mode
+//!   (0x007188C0) and on the Escape menu's show (`GUIMainMenu::OnShow` 0x0072E130, `World::gui_main_menu_on_show`, in any
+//!   mode: the menu is a full-screen screen, so it is up in the GUI mode, whose enter keeps the flag). A full-screen screen is the GUI mode
 //!   (`World::enter_gui_mode` / `leave_gui_mode`, #202), and the first stacked switch under it leaves that mode (#200: the
 //!   world map's travel into the load turns the box off, so it is not over the conversation the new area starts; it comes
 //!   back in explore, as in the game, until Close).
@@ -168,6 +169,16 @@ impl Default for TutorialControl {
     }
 }
 
+impl World {
+    /// `GUI::GUIMainMenu::OnShow` (0x0072E130), the Escape menu's show, its part in the world: the module's tutorial control
+    /// (+0x498) has `Tutorials.Enabled` turned off (`SetEnabled(0)`, 0x0072E169), whatever the game mode. The exe asks for a
+    /// module and its control first (0x0072E139, 0x0072E14D); a world here always has both. The host's: the HUD's hide (the
+    /// menu's +0xB8, slot +0x74, 0x0072E179) and the scene's own show (`GUIScene::OnShow`, 0x0072E17E).
+    pub fn gui_main_menu_on_show(&mut self) {
+        self.interface.tutorials.enabled = false;
+    }
+}
+
 /// Part of `TutorialControl::SendEvent`: `TutorialControl::SendEvent(kind, 0)` (0x00693290) where the caller has no script machine to run `genev_tutorial` in at
 /// once (`CCParty::SetSelection`, 0x00636B73-0x00636B8C): past the same gates ([`TutorialControl::send_event`]) and with a
 /// controlled creature to be its object, the event (the mode its int 0) is queued on that creature for `genev_tutorial` at
@@ -269,7 +280,7 @@ impl TutorialControl {
             || new == GameMode::Pregame
         {
             // Leaving explore (not into the GUI mode; into loading only unless the call answers 3), leaving the GUI mode (0x007188C0),
-            // the main menu (GM_PREGAME, 8; 0x0072E130).
+            // the start menu (GM_PREGAME, 8). The Escape menu's show is [`World::gui_main_menu_on_show`].
             self.enabled = false;
         }
     }
@@ -505,9 +516,58 @@ mod tests {
         world.switch_mode(GameMode::Gui, false);
         world.switch_mode(GameMode::Explore, false);
         assert!(enabled(&world));
-        // The main menu.
+        // The start menu.
         world.switch_mode(GameMode::Pregame, false);
         assert!(!enabled(&world));
+    }
+
+    /// `GUIMainMenu::OnShow` 0x0072E130: the Escape menu's show turns the tutorials off (0x0072E169), in the GUI mode the
+    /// full-screen menu is up in, whose enter kept them on.
+    #[test]
+    fn the_escape_menus_show_turns_the_tutorials_off_in_the_gui_mode() {
+        let mut world = World::default();
+        world.switch_mode(GameMode::Combat, false);
+        world.switch_mode(GameMode::Explore, false);
+        world.enter_gui_mode(false);
+        assert_eq!(world.interface.game_mode, GameMode::Gui);
+        assert!(world.interface.tutorials.enabled);
+        world.gui_main_menu_on_show();
+        assert!(!world.interface.tutorials.enabled);
+    }
+
+    /// `GUIMainMenu::OnShow` 0x0072E130: the off is whatever the mode (no mode test before `SetEnabled(0)`), combat's too.
+    #[test]
+    fn the_escape_menus_show_turns_the_tutorials_off_in_any_mode() {
+        let mut world = World::default();
+        world.switch_mode(GameMode::Combat, false);
+        assert!(world.interface.tutorials.enabled);
+        world.gui_main_menu_on_show();
+        assert!(!world.interface.tutorials.enabled);
+        // Already off: stays off.
+        world.gui_main_menu_on_show();
+        assert!(!world.interface.tutorials.enabled);
+    }
+
+    /// `GUIMainMenu::OnShow` 0x0072E130 then the menu's close: the flag stays off while the menu is up, and leaving the GUI
+    /// mode (0x007188C0) back to explore turns it on again with explore's enter (0x0070E820).
+    #[test]
+    fn the_tutorials_come_back_when_the_escape_menu_closes_to_explore() {
+        let mut world = World::default();
+        world.switch_mode(GameMode::Combat, false);
+        world.switch_mode(GameMode::Explore, false);
+        world.enter_gui_mode(false);
+        world.gui_main_menu_on_show();
+        // A tutorial added under the menu: kept, not shown, no pause outside explore or combat.
+        world
+            .interface
+            .tutorials
+            .add_tutorial(page(1, "a"), world.interface.game_mode);
+        assert!(!world.interface.tutorials.enabled);
+        assert!(!world.interface.tutorials.paused);
+        assert_eq!(world.interface.tutorials.entries.len(), 1);
+        world.leave_gui_mode();
+        assert_eq!(world.interface.game_mode, GameMode::Explore);
+        assert!(world.interface.tutorials.enabled);
     }
 
     /// A full-screen screen stands for the GUI mode (#200): the world map's travel leaves it for the load, so the box is off
