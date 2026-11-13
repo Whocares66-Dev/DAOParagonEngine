@@ -209,6 +209,72 @@ mod tests {
         assert_eq!(set_cursor_name("GUI.StartDragging 1 2"), None);
     }
 
+    /// The seven names `GUI::RegisterMessageFactories` 0x00526430 files (0x00526454-0x0052658F), in its order.
+    const REGISTERED: [&str; 7] = [
+        "PrintToConsoleMessage",
+        "PrintToLogMessage",
+        "PrintToLogWindowMessage",
+        "RunConsoleCommandMessage",
+        "RunClientScriptMessage",
+        "RunScriptMessage",
+        "SetCursorMessage",
+    ];
+
+    /// `GUI::RegisterMessageFactories` 0x00526430 files the GUI system's seven classes by name, in this order: a message
+    /// naming any of them makes it.
+    #[test]
+    fn register_message_factories_0x00526430_files_the_seven_in_order() {
+        let names: Vec<&str> = SYSTEM_MESSAGES.iter().map(|m| m.name).collect();
+        assert_eq!(names, REGISTERED);
+        for name in REGISTERED {
+            assert_eq!(find(name).map(|m| m.name), Some(name));
+        }
+    }
+
+    /// `GUI::RegisterMessageFactories` 0x00526430 files each of the seven through `RegisterText` (0x00525EF0-0x00526370),
+    /// which stores in the text registry only: no key binding may make one of them.
+    #[test]
+    fn register_message_factories_0x00526430_files_none_for_the_bindings() {
+        for name in REGISTERED {
+            assert!(!find(name).unwrap().bindable, "{name}");
+            assert!(!bindable(&format!("GUI.{name} x")), "{name}");
+        }
+    }
+
+    /// A class `GUI::RegisterMessageFactories` 0x00526430 files is found as the movies name it: with the object's path before
+    /// the last dot, and with or without its `Message`.
+    #[test]
+    fn register_message_factories_0x00526430_classes_are_found_in_the_movies_forms() {
+        for name in REGISTERED {
+            let short = name.strip_suffix("Message").unwrap();
+            for form in [
+                format!("GUI.{name}"),
+                format!("GUI.{short}"),
+                short.to_owned(),
+                format!("A.B.{short}"),
+            ] {
+                assert_eq!(find(&form).map(|m| m.name), Some(name), "{form}");
+            }
+        }
+    }
+
+    /// `GUI::RegisterMessageFactories` 0x00526430 files these seven and no more: a name near one of them, or one of no class
+    /// filed, is not a GUI message.
+    #[test]
+    fn register_message_factories_0x00526430_files_no_other_name() {
+        for name in [
+            "SetCursorMessageX",
+            "PrintToConsole2",
+            "RunScripts",
+            "SetCursorMsg",
+            "Message",
+            "",
+        ] {
+            assert!(find(name).is_none(), "{name}");
+        }
+        assert_eq!(GUI_MESSAGES.len() + SYSTEM_MESSAGES.len(), 47);
+    }
+
     /// `GUISystem::HandleMessage_SetCursorMessage` 0x00523940 hands the message's string (+4, 0x0052394C) to `SetCursor` as it
     /// is: the name a movie sent reaches the cursor's set unchanged, its case included, and an empty one stays empty.
     #[test]
