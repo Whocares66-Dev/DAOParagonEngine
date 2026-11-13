@@ -514,6 +514,136 @@ mod tests {
         assert_eq!(s, expected);
     }
 
+    /// A journal and codex for `OnShow` (0x00708280): quests q, lq and lc in groups g1, g2 and g3 (lc completed), codex
+    /// entries c in group 4 and lx in group 6.
+    fn show_data() -> (crate::Journal, Vec<CodexGroupView>) {
+        let journal = crate::Journal {
+            active: vec![entry("q", "", "g1"), entry("lq", "", "g2")],
+            completed: vec![entry("lc", "", "g3")],
+            ..Default::default()
+        };
+        let group = |group, resref: &str| CodexGroupView {
+            group,
+            name: String::new(),
+            entries: vec![crate::views::CodexView {
+                resref: resref.into(),
+                ..Default::default()
+            }],
+        };
+        (journal, vec![group(4, "c"), group(6, "lx")])
+    }
+
+    /// A scene pointing at `show_data`'s quests and entries, every group stale.
+    fn stale() -> Scene {
+        Scene {
+            notification_quest: "q".into(),
+            notification_codex: "c".into(),
+            last_selected_quest: "lq".into(),
+            last_selected_completed_quest: "lc".into(),
+            last_selected_codex: "lx".into(),
+            notification_quest_group: "old".into(),
+            notification_codex_group: "old".into(),
+            last_selected_quest_group: "old".into(),
+            last_selected_completed_quest_group: "old".into(),
+            last_selected_codex_group: 99,
+            ..Default::default()
+        }
+    }
+
+    /// `OnShow` (0x00708280) sets `NotificationQuestGroup` (+0xE8) to the notified quest's plot group, the old text replaced.
+    #[test]
+    fn on_show_sets_the_quest_notices_group() {
+        let (journal, codex) = show_data();
+        let mut s = stale();
+        s.on_show(&journal, &codex);
+        assert_eq!(s.notification_quest_group, "g1");
+        // A quest the journal has not: GetPlotGroup's empty text, not the old group.
+        s.notification_quest = "nowhere".into();
+        s.on_show(&journal, &codex);
+        assert_eq!(s.notification_quest_group, "");
+    }
+
+    /// `OnShow` (0x00708280) writes the notified codex entry's group into `NotificationCodexGroup` (+0x148) as decimal
+    /// text (0x004C2B10), 0 for an entry in no group.
+    #[test]
+    fn on_show_writes_the_codex_notices_group_as_text() {
+        let (journal, codex) = show_data();
+        let mut s = stale();
+        s.on_show(&journal, &codex);
+        assert_eq!(s.notification_codex_group, "4");
+        s.notification_codex = "nowhere".into();
+        s.on_show(&journal, &codex);
+        assert_eq!(s.notification_codex_group, "0");
+    }
+
+    /// `OnShow` (0x00708280) sets `LastSelectedQuestGroup` (+0x198) from `LastSelectedQuest` (+0x170).
+    #[test]
+    fn on_show_sets_the_last_quests_group() {
+        let (journal, codex) = show_data();
+        let mut s = stale();
+        s.on_show(&journal, &codex);
+        assert_eq!(s.last_selected_quest_group, "g2");
+    }
+
+    /// `OnShow` (0x00708280) sets `LastSelectedCompletedQuestGroup` (+0x1E8) from `LastSelectedCompletedQuest` (+0x1C0).
+    #[test]
+    fn on_show_sets_the_last_completed_quests_group() {
+        let (journal, codex) = show_data();
+        let mut s = stale();
+        s.on_show(&journal, &codex);
+        assert_eq!(s.last_selected_completed_quest_group, "g3");
+    }
+
+    /// `OnShow` (0x00708280) stores `LastSelectedCodexGroup` (+0x238) as the int itself (0x00708351), 0 for no group.
+    #[test]
+    fn on_show_stores_the_last_codexs_group_as_an_int() {
+        let (journal, codex) = show_data();
+        let mut s = stale();
+        s.on_show(&journal, &codex);
+        assert_eq!(s.last_selected_codex_group, 6);
+        s.last_selected_codex = "nowhere".into();
+        s.on_show(&journal, &codex);
+        assert_eq!(s.last_selected_codex_group, 0);
+    }
+
+    /// `OnShow` (0x00708280) only reads what the groups are of: the notices, the completed flag, the selection, the PRC tab
+    /// and the content id stay.
+    #[test]
+    fn on_show_writes_only_the_five_groups() {
+        let (journal, codex) = show_data();
+        let mut s = Scene {
+            notification_quest_is_completed: true,
+            notification_open_prc_tab: true,
+            notification_content_id: "id".into(),
+            ..stale()
+        };
+        let before = s.clone();
+        s.on_show(&journal, &codex);
+        let expected = Scene {
+            notification_quest_group: "g1".into(),
+            notification_codex_group: "4".into(),
+            last_selected_quest_group: "g2".into(),
+            last_selected_completed_quest_group: "g3".into(),
+            last_selected_codex_group: 6,
+            ..before
+        };
+        assert_eq!(s, expected);
+    }
+
+    /// `OnShow` (0x00708280) fills every group in the one call, before the base show (0x00A55820) lets the movie read them:
+    /// a notice given just before the show has its group at once.
+    #[test]
+    fn on_show_has_the_groups_ready_when_it_returns() {
+        let (journal, codex) = show_data();
+        let mut s = Scene::default();
+        s.go_to_codex("lx".into());
+        s.on_show(&journal, &codex);
+        assert_eq!(s.notification_codex_group, "6");
+        s.go_to_quest("lc".into(), true);
+        s.on_show(&journal, &codex);
+        assert_eq!(s.notification_quest_group, "g3");
+    }
+
     /// Each GoTo clears the others' notices (0x00707DB0, 0x00707E30, 0x00707EA0).
     #[test]
     fn each_notice_clears_the_others() {
