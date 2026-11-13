@@ -69,10 +69,11 @@ pub fn mesh_particle_apply_movement_spread(
         product_difference(vx, oz, vz, ox),
         product_difference(vy, ox, vx, oy),
     ];
+    let [c1x, c1y, c1z] = c1;
     let c2 = [
-        product_difference(vy, c1[2], vz, c1[1]),
-        product_difference(vz, c1[0], vx, c1[2]),
-        product_difference(vx, c1[1], vy, c1[0]),
+        product_difference(vy, c1z, vz, c1y),
+        product_difference(vz, c1x, vx, c1z),
+        product_difference(vx, c1y, vy, c1x),
     ];
     for (spread, axis) in [(spread[0], c1), (spread[1], c2)] {
         if spread != 0.0 {
@@ -125,6 +126,10 @@ pub const MESH_PARTICLE_HALF: f64 = 0.5;
 /// The double -9.8 at 0x00AFA648: the fall gravity scales (0x005AC809).
 pub const MESH_PARTICLE_FALL: f64 = -9.8;
 
+/// The fall's x and y, the 0 `FLDZ` loads at 0x005AC7F1 (stored at 0x005AC7F3 and 0x005AC7F7), added with the fall's z
+/// (`ADDPS` at 0x005AC81B).
+pub const MESH_PARTICLE_FALL_ACROSS: f32 = 0.0;
+
 /// The float -1 at 0x00AE2E00: the radius that reaches everywhere (0x005AC8BE), and the age that kills a particle
 /// that hit its target (0x005AC97F).
 pub const MESH_PARTICLE_EVERYWHERE: f32 = -1.0;
@@ -174,7 +179,12 @@ pub fn mesh_particle_update(
     let t = f64::from(*age);
     let before = f64::from(*age - dt);
     let fall = ((t * t - before * before) * MESH_PARTICLE_HALF * MESH_PARTICLE_FALL * f64::from(gravity)) as f32;
-    *position = [moved[0] + 0.0, moved[1] + 0.0, moved[2] + fall];
+    let [mx, my, mz] = moved;
+    *position = [
+        mx + MESH_PARTICLE_FALL_ACROSS,
+        my + MESH_PARTICLE_FALL_ACROSS,
+        mz + fall,
+    ];
     let Some(target) = target else {
         return;
     };

@@ -300,49 +300,9 @@ pub(crate) fn step_emitter_over(
                 h,
             );
             p.position = Vec3::from_array(position);
-            p.velocity = Vec3::from_array(velocity);
-        } else {
-            // SpriteParticle::Update: acceleration along the velocity and the world axis' into dv;
-            // gravity never enters the velocity.
-            let t = p.age;
-            let dv = live.acceleration * h * p.velocity + acceleration * h;
-            let v = p.velocity + dv;
-            p.position += h * (v + 0.5 * h * dv);
-            p.position.z += -9.8 * live.gravity * 0.5 * (t * t - (t - h) * (t - h));
-            p.velocity = v;
-            // The pull toward the emitter's target (SpriteParticle::Update 0x0057BF30, after the step's motion; DAOLib
-            // dev/EFFECTS.md "An emitter's target", bf55a81): the position moved, the velocity untouched; radius -1 reaches
-            // everywhere, 0 (the file's default) nowhere, else a linear falloff to its edge; a negative attraction repels.
-            // A hit (0x0057C2D9) is the target nearer than the velocity carries the particle in a step; with
-            // KillParticleWhenTargetHit the particle is aged -1 and goes at the next pass.
-            if let Some(target) = target {
-                let d = target - p.position;
-                let distance = d.length();
-                let s = if live.radius == -1.0 {
-                    live.attraction
-                } else if distance * distance < live.radius * live.radius {
-                    live.attraction * (1.0 - distance / live.radius)
-                } else {
-                    0.0
-                };
-                // Within 1e-6 of the target the pull goes along the particle's velocity (0x0057C19C, 0x0057C1A8).
-                let direction = Vec3::from(target_pull_direction(d.to_array(), p.velocity.to_array()));
-                p.position += direction * s * h;
-                if emitter.kill_particle_when_target_hit && distance * distance < p.velocity.length_squared() * h * h {
-                    p.age = -1.0;
-                }
-            }
-        }
-        // The velocity turned now and then by the movement spread, before the spin, and only with a spread in x or y.
-        // A mesh particle's is UpdateSpinAndMovementSpread's (0x005ACCF4-0x005ACD06), about the camera's forward x v and
-        // v x that (ApplyMovementSpread 0x005ACB00). A sprite's is UpdateOrientation's first work (0x0057C340,
-        // 0x0057C7CC-0x0057C7E8), about the particle's axes as its last orientation left them (+0x40, +0x50, +0x60):
-        // A then B; for a facing along its velocity or the world's Z, its normal then B; for any other, zero axes
-        // (0x0057C3C4).
-        // A mesh particle's spin and angle step after it, in the same call.
-        let spreads = live.movement_spread.x != 0.0 || live.movement_spread.y != 0.0;
-        if !sprite {
-            let mut velocity = p.velocity.to_array();
+            // The velocity turned now and then by the movement spread, only with a spread in x or y
+            // (UpdateSpinAndMovementSpread 0x005ACCF4-0x005ACD06), about the camera's forward x v and v x that
+            // (ApplyMovementSpread 0x005ACB00); the spin and angle step after it, in the same call.
             mesh_particle_update_spin_and_movement_spread(
                 &mut velocity,
                 &mut p.spin,
@@ -357,6 +317,41 @@ pub(crate) fn step_emitter_over(
             p.velocity = Vec3::from_array(velocity);
             return;
         }
+        // SpriteParticle::Update: acceleration along the velocity and the world axis' into dv;
+        // gravity never enters the velocity.
+        let t = p.age;
+        let dv = live.acceleration * h * p.velocity + acceleration * h;
+        let v = p.velocity + dv;
+        p.position += h * (v + 0.5 * h * dv);
+        p.position.z += -9.8 * live.gravity * 0.5 * (t * t - (t - h) * (t - h));
+        p.velocity = v;
+        // The pull toward the emitter's target (SpriteParticle::Update 0x0057BF30, after the step's motion; DAOLib
+        // dev/EFFECTS.md "An emitter's target", bf55a81): the position moved, the velocity untouched; radius -1 reaches
+        // everywhere, 0 (the file's default) nowhere, else a linear falloff to its edge; a negative attraction repels.
+        // A hit (0x0057C2D9) is the target nearer than the velocity carries the particle in a step; with
+        // KillParticleWhenTargetHit the particle is aged -1 and goes at the next pass.
+        if let Some(target) = target {
+            let d = target - p.position;
+            let distance = d.length();
+            let s = if live.radius == -1.0 {
+                live.attraction
+            } else if distance * distance < live.radius * live.radius {
+                live.attraction * (1.0 - distance / live.radius)
+            } else {
+                0.0
+            };
+            // Within 1e-6 of the target the pull goes along the particle's velocity (0x0057C19C, 0x0057C1A8).
+            let direction = Vec3::from(target_pull_direction(d.to_array(), p.velocity.to_array()));
+            p.position += direction * s * h;
+            if emitter.kill_particle_when_target_hit && distance * distance < p.velocity.length_squared() * h * h {
+                p.age = -1.0;
+            }
+        }
+        // The velocity turned now and then by the movement spread (0x0057C340): a sprite's is UpdateOrientation's first
+        // work, before the spin, and only with a spread in x or y (0x0057C7CC-0x0057C7E8), about the particle's axes as
+        // its last orientation left them (+0x40, +0x50, +0x60): A then B; for a facing along its velocity or the world's
+        // Z, its normal then B; for any other, zero axes (0x0057C3C4).
+        let spreads = live.movement_spread.x != 0.0 || live.movement_spread.y != 0.0;
         if spreads {
             let Axes { a, b, normal } = p.axes;
             let (first, second) = match SPREAD_FIRST_AXIS.get(emitter.orientation_behavior as usize) {
