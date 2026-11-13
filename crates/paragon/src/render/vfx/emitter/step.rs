@@ -863,4 +863,43 @@ mod tests {
         assert!((p.body.z + PARTICLE_GRAVITY * 0.25).abs() < 1e-5, "{}", p.body.z);
         assert!((p.angle - 0.25 * std::f32::consts::TAU).abs() < 1e-5, "{}", p.angle);
     }
+
+    /// A sprite spawn with 256 alive does nothing and draws nothing (0x00552AFE); below it, one is born.
+    #[test]
+    fn a_sprite_emitter_spawns_nothing_at_256() {
+        let emitter = Emitter {
+            kind: 1,
+            birth_rate: 3.0,
+            life: 10.0,
+            ..Emitter::default()
+        };
+        let alive = Particle {
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            body: Vec3::ZERO,
+            age: 0.0,
+            inv_life: 0.1,
+            size: 1.0,
+            spin: 0.0,
+            angle: 0.0,
+            frame: 0.0,
+            axes: (Vec3::ZERO, Vec3::ZERO),
+        };
+        let a = Affine3A::IDENTITY;
+        let run = |alive_count: usize| {
+            let mut sim = EmitterSim::bare(&emitter);
+            sim.armed = true;
+            sim.particles = vec![alive.clone(); alive_count];
+            let mut random = Lcg::default();
+            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
+            (sim.particles.len(), random)
+        };
+        let (count, random) = run(MOST_PARTICLES);
+        assert_eq!(count, MOST_PARTICLES);
+        // The burst's count is the one draw.
+        let mut stepped = Lcg::default();
+        stepped.raw();
+        assert_eq!(random.0, stepped.0);
+        assert_eq!(run(MOST_PARTICLES - 1).0, MOST_PARTICLES);
+    }
 }

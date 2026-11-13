@@ -93,7 +93,7 @@ fn spawn_volume_sphere_sample(
 /// too (`FMUL` at 0x0053FB46, 0x0053FBFE and 0x0053FC77).
 const SIGNED_SCALE: f64 = 6.103_701_889_514_923e-5;
 /// What the height's draw is centred by (the double 1.0 at 0x00ADE218, `FSUB` at 0x0053E586), and the birth's draws
-/// (`FSUB` at 0x0053FB4C, 0x0053FC04 and 0x0053FC7D).
+/// (`FSUB` at 0x0053FB4C, 0x0053FC04 and 0x0053FC7D); the sprite's spawn draws by the same 1 (`FLD1` at 0x00552B6C).
 const SIGNED_SHIFT: f64 = 1.0;
 /// The share of the length the height spans each way (the double 0.5 at 0x00AE70F8, `FMUL` at 0x0053E597).
 const CYLINDER_HALF: f64 = 0.5;
@@ -399,26 +399,9 @@ pub(crate) fn birth(
     inherited: Vec3,
     random: &mut Lcg,
 ) -> Particle {
-    // A sprite's own draws come before its place and direction (`SpawnParticle` 0x005525B0, 0x00552AF0: life, spin, size
-    // and the start frame, then `Birth` 0x0053F980): a life of 0 or less after its range is the bare life, and its inverse
-    // is taken whatever its sign (0x00552661). The start frame is rand / 32767 (0x0055271A).
-    let own = (!linked).then(|| {
-        let mut life = live.life + random.signed() * live.life_range;
-        if life <= 0.0 {
-            life = live.life;
-        }
-        let spin = live.spin + random.signed() * live.spin_range;
-        let size = 1.0 + random.signed() * live.scale_range;
-        let frame = if emitter.flipbook_random_start_frame {
-            random.u()
-        } else {
-            0.0
-        };
-        (1.0 / life, spin, size, frame)
-    });
-    let (position, velocity) =
-        object_node_emitter_birth(emitter, live, at, placed, now, (x_axis, y_axis), aim, inherited, random);
-    let Some((inv_life, spin, size, frame)) = own else {
+    if linked {
+        let (position, velocity) =
+            object_node_emitter_birth(emitter, live, at, placed, now, (x_axis, y_axis), aim, inherited, random);
         // A joint: Life alone (no range, no guard), no initial rotation, no axes set at birth.
         return Particle {
             position,
@@ -432,14 +415,59 @@ pub(crate) fn birth(
             frame: 0.0,
             axes: (Vec3::ZERO, Vec3::ZERO),
         };
+    }
+    object_node_emitter_sprite_spawn_particle(emitter, live, at, placed, now, (x_axis, y_axis), aim, inherited, random)
+}
+
+/// `GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures.SpriteParticle>::SpawnParticle` (0x00552AF0): a sprite
+/// particle's birth. The caller's full test (256 at 0x00552AFE) is `step_emitter`'s. Its own draws come first, each the float
+/// s = rand * the double at 0x00AF7EB8 less 1 (`FLD1` at 0x00552B6C), then `FMUL` and `FADD` on the x87 stack, stored once:
+/// - the life, s * LifeRange (+0x348) + Life (+0x344), Life itself at or below 0 (a NaN kept: `FCOM`, `TEST AH, 1` at
+///   0x00552B8C-0x00552B95), and its inverse stored unguarded (`FDIVR` at 0x00552BAB): a Life of 0 gives an infinite one;
+/// - the spin, s * spin range (+0x360) + spin (+0x35C) (0x00552BF8-0x00552C04);
+/// - the size, s * ScaleRange (+0x368) + 1 (0x00552C19-0x00552C23);
+/// - the start frame, with FlipbookRandomStartFrame (blueprint +0x203), rand * the double at 0x00AF7EB0 (0x00552C5A), else 0;
+///   the age 0.
+///
+/// Then the place and velocity (`Birth` 0x0053F980), and the orientation (`InitOrientation` 0x0057C520: its angle draw, its
+/// axes). A physics emitter's actor (`CreatePhysicsActor` 0x00554080, blueprint +0x130 bit 1) is `step_emitter`'s body.
+/// The exe's three streams (0x00C31A6C here, 0x00C31994 for `Birth`, 0x00C31FC4 for `InitOrientation`) are the emitter's one
+/// `Lcg`, drawn in the exe's order.
+#[allow(clippy::too_many_arguments)]
+fn object_node_emitter_sprite_spawn_particle(
+    emitter: &Emitter,
+    live: &Live,
+    at: Vec3,
+    placed: Option<(Vec3, Vec3)>,
+    now: Affine3A,
+    (x_axis, y_axis): (Vec3, Vec3),
+    aim: Option<Vec3>,
+    inherited: Vec3,
+    random: &mut Lcg,
+) -> Particle {
+    let drawn = |random: &mut Lcg, range: f32, base: f32| {
+        (f64::from(birth_signed(random)) * f64::from(range) + f64::from(base)) as f32
     };
+    let mut life = drawn(random, live.life_range, live.life);
+    if life <= 0.0 {
+        life = live.life;
+    }
+    let spin = drawn(random, live.spin_range, live.spin);
+    let size = drawn(random, live.scale_range, 1.0);
+    let frame = if emitter.flipbook_random_start_frame {
+        (f64::from(random.raw()) * CYLINDER_UNIT_SCALE) as f32
+    } else {
+        0.0
+    };
+    let (position, velocity) =
+        object_node_emitter_birth(emitter, live, at, placed, now, (x_axis, y_axis), aim, inherited, random);
     // The initial rotation last (`InitOrientation` 0x0057C520, after `Birth`).
     Particle {
         position,
         velocity,
         body: velocity,
         age: 0.0,
-        inv_life,
+        inv_life: 1.0 / life,
         size,
         spin,
         angle: emitter.initial_rotation + random.signed() * emitter.initial_rotation_range,
@@ -1958,5 +1986,195 @@ mod tests {
         let (q, v) = born(&e, None, Affine3A::IDENTITY, None, Vec3::ZERO, &mut Lcg(seed));
         assert_eq!(q, p);
         assert!((v - n).length() < 1e-6, "{v} against {n}");
+    }
+
+    /// A sprite's birth (0x00552AF0) with no volume, no spread, no aim, on the identity.
+    fn spawn(emitter: &Emitter, live: &Live, random: &mut Lcg) -> Particle {
+        birth(
+            emitter,
+            live,
+            Vec3::ZERO,
+            None,
+            Affine3A::IDENTITY,
+            Vec3::X,
+            Vec3::Y,
+            false,
+            None,
+            Vec3::ZERO,
+            random,
+        )
+    }
+
+    /// The exe's s for a draw: rand * the double at 0x00AF7EB8 less 1, rounded to a float.
+    fn s_of(raw: u32) -> f64 {
+        f64::from((f64::from(raw) * SIGNED_SCALE - SIGNED_SHIFT) as f32)
+    }
+
+    /// The generator whose next draw is 0 (the state 0): s is exactly -1.
+    fn drawing_zero() -> Lcg {
+        Lcg(before(0))
+    }
+
+    /// The life is s * LifeRange + Life (0x00552B60-0x00552B86), its inverse stored (0x00552BAB).
+    #[test]
+    fn the_life_is_drawn_about_life() {
+        let emitter = Emitter {
+            life: 4.0,
+            life_range: 1.0,
+            ..Default::default()
+        };
+        let live = Live::of(&emitter);
+        let p = spawn(&emitter, &live, &mut drawing_zero());
+        assert_eq!(p.inv_life, 1.0 / 3.0, "a draw of 0 is Life - LifeRange");
+        let seed = 0x0BAD_F00D;
+        let raw = Lcg(seed).raw();
+        let life = (s_of(raw) * 1.0 + 4.0) as f32;
+        assert_eq!(spawn(&emitter, &live, &mut Lcg(seed)).inv_life, 1.0 / life);
+    }
+
+    /// A drawn life at or below 0 is Life itself (0x00552B8C-0x00552B9D); a NaN is kept.
+    #[test]
+    fn a_life_at_or_below_zero_falls_back_to_life() {
+        let emitter = Emitter {
+            life: 1.0,
+            life_range: 2.0,
+            ..Default::default()
+        };
+        let mut live = Live::of(&emitter);
+        assert_eq!(
+            spawn(&emitter, &live, &mut drawing_zero()).inv_life,
+            1.0,
+            "1 - 2 is -1: Life"
+        );
+        live.life_range = 1.0;
+        assert_eq!(
+            spawn(&emitter, &live, &mut drawing_zero()).inv_life,
+            1.0,
+            "1 - 1 is 0: Life"
+        );
+        live.life_range = f32::NAN;
+        assert!(
+            spawn(&emitter, &live, &mut drawing_zero()).inv_life.is_nan(),
+            "a NaN life is kept"
+        );
+    }
+
+    /// The inverse is unguarded (`FDIVR` at 0x00552BAB): a Life of 0 is an infinite inverse, a negative one a negative inverse.
+    #[test]
+    fn the_inverse_life_is_unguarded() {
+        let emitter = Emitter::default();
+        let mut live = Live::of(&emitter);
+        live.life = 0.0;
+        live.life_range = 0.0;
+        assert_eq!(spawn(&emitter, &live, &mut Lcg::default()).inv_life, f32::INFINITY);
+        live.life = -2.0;
+        assert_eq!(spawn(&emitter, &live, &mut Lcg::default()).inv_life, -0.5);
+    }
+
+    /// The age is born 0 (0x00552BCB).
+    #[test]
+    fn a_particle_is_born_at_age_zero() {
+        let emitter = Emitter {
+            life: 3.0,
+            life_range: 1.0,
+            ..Default::default()
+        };
+        let live = Live::of(&emitter);
+        assert_eq!(spawn(&emitter, &live, &mut Lcg(77)).age, 0.0);
+    }
+
+    fn drawn_emitter(random_frame: bool) -> Emitter {
+        Emitter {
+            life: 2.0,
+            life_range: 1.0,
+            initial_rotation_speed: 0.5,
+            initial_rotation_speed_range: 0.25,
+            scale_range: 0.5,
+            initial_speed: 1.0,
+            initial_speed_range: 1.0,
+            initial_rotation: 0.3,
+            initial_rotation_range: 0.2,
+            flipbook_random_start_frame: random_frame,
+            ..Default::default()
+        }
+    }
+
+    /// The spin is the second draw: s * spin range + spin (0x00552BCE-0x00552C04).
+    #[test]
+    fn the_spin_is_the_second_draw() {
+        let emitter = drawn_emitter(false);
+        let live = Live::of(&emitter);
+        let seed = 0x1357_9BDF;
+        let mut expect = Lcg(seed);
+        expect.raw();
+        let spin = (s_of(expect.raw()) * 0.25 + 0.5) as f32;
+        assert_eq!(spawn(&emitter, &live, &mut Lcg(seed)).spin, spin);
+    }
+
+    /// The size is the third draw: s * ScaleRange + 1 (0x00552C07-0x00552C23).
+    #[test]
+    fn the_size_is_the_third_draw() {
+        let emitter = drawn_emitter(false);
+        let live = Live::of(&emitter);
+        let seed = 0x2468_ACE0;
+        let mut expect = Lcg(seed);
+        expect.raw();
+        expect.raw();
+        let size = (s_of(expect.raw()) * 0.5 + 1.0) as f32;
+        assert_eq!(spawn(&emitter, &live, &mut Lcg(seed)).size, size);
+    }
+
+    /// FlipbookRandomStartFrame: a fourth draw, rand * the double at 0x00AF7EB0 (0x00552C5A); else 0 and no draw.
+    #[test]
+    fn the_start_frame_is_a_fourth_draw_only_with_the_flag() {
+        let seed = 0x0F0F_0F0F;
+        let on = drawn_emitter(true);
+        let mut expect = Lcg(seed);
+        for _ in 0..3 {
+            expect.raw();
+        }
+        let frame = (f64::from(expect.raw()) * CYLINDER_UNIT_SCALE) as f32;
+        assert_eq!(spawn(&on, &Live::of(&on), &mut Lcg(seed)).frame, frame);
+        // 32767 is at most 1.
+        let top = (32767.0 * CYLINDER_UNIT_SCALE) as f32;
+        assert!(top <= 1.0);
+
+        let off = drawn_emitter(false);
+        let mut random = Lcg(seed);
+        assert_eq!(spawn(&off, &Live::of(&off), &mut random).frame, 0.0);
+        // Three spawn draws, Birth's speed, InitOrientation's angle: five, the frame's not among them.
+        let mut stepped = Lcg(seed);
+        for _ in 0..5 {
+            stepped.raw();
+        }
+        assert_eq!(random.0, stepped.0);
+        let mut random = Lcg(seed);
+        spawn(&on, &Live::of(&on), &mut random);
+        stepped.raw();
+        assert_eq!(random.0, stepped.0, "six with the flag");
+    }
+
+    /// The spawn's draws come before Birth's (0x00552C75), and InitOrientation's after it (0x00552CDC): the speed is the
+    /// draw after the spawn's, the angle the last.
+    #[test]
+    fn the_spawn_draws_before_birth_and_orientation_after() {
+        for random_frame in [false, true] {
+            let emitter = drawn_emitter(random_frame);
+            let live = Live::of(&emitter);
+            let seed = 0x5555_AAAA;
+            let mut expect = Lcg(seed);
+            let life = (s_of(expect.raw()) * 1.0 + 2.0) as f32;
+            expect.raw();
+            expect.raw();
+            if random_frame {
+                expect.raw();
+            }
+            let speed = (s_of(expect.raw()) * 1.0 + 1.0) as f32;
+            let angle = 0.3 + expect.signed() * 0.2;
+            let p = spawn(&emitter, &live, &mut Lcg(seed));
+            assert_eq!(p.inv_life, 1.0 / life);
+            assert_eq!(p.velocity, Vec3::new(0.0, 0.0, speed));
+            assert_eq!(p.angle, angle);
+        }
     }
 }
