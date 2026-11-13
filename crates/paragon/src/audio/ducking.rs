@@ -12,7 +12,8 @@
 //! - the engine's own in `audio_categories/ducking`, by the game mode (0x005BD220): `OnCutscene` in a conversation or
 //!   a cutscene (one for both), `OnGamePause` while paused in explore, combat, death, conversation or cutscene,
 //!   `OnGameloading` while loading (the exe asks for `OnGameLoading` through `EventSystem::getEvent`, vtable slot 0x48 called at 0x005C1C9D, the name from FMOD's header order and DAOLib AUDIO.md; FMOD's lookup taken to ignore case, inferred),
-//!   and by the music's track (0x005BCCD0) `OnExploreMusic` while `main` sounds, `OnCombatMusic` while `combat` does;
+//!   and by the music's track as it changes (0x005BCCD0) `OnExploreMusic` from when `main` sounds, `OnCombatMusic`
+//!   from when `combat` does, while the music's volume is above silence;
 //! - a voice line's own event (`bhm100_jowan/VO/36451_m`'s `#duck:music,500,0,2000,-6`), while its voice plays;
 //! - the events played through [`DuckingVoices`] while their voice sounds: the music's stingers, the cutscenes' sound
 //!   actions (`arl100cs_sunset`'s own score ducks the music by 60 dB and the ambience by 45), the scripts' PlaySound.
@@ -169,6 +170,8 @@ impl Envelope {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Source {
     Engine(&'static str),
+    /// An instance of the music's ducking events, by its number in [`MusicDucks`], and its path.
+    Music(u32, &'static str),
     Voice(Entity),
     Event(VoiceId),
 }
@@ -193,6 +196,7 @@ impl DuckingVoices {
 #[derive(Resource, Default)]
 pub struct Ducking {
     running: HashMap<Source, (bool, Vec<Envelope>)>,
+    music: MusicDucks,
 }
 
 pub struct DuckingPlugin;
@@ -205,8 +209,71 @@ impl Plugin for DuckingPlugin {
     }
 }
 
+/// The explore music's ducking event (the string at 0x00AFEDB8).
+const ON_EXPLORE_MUSIC: &str = "audio_categories/ducking/OnExploreMusic";
+/// The combat music's ducking event (the string at 0x00AFEE08).
+const ON_COMBAT_MUSIC: &str = "audio_categories/ducking/OnCombatMusic";
+/// The explore track's name (the string at 0x00AFEBD8).
+const MAIN_TRACK: &str = "main";
+/// The combat track's name (the string at 0x00AFED3C).
+const COMBAT_TRACK: &str = "combat";
+
+/// The music controller's ducking: the track it last saw sounding (+0x93 whether a theme played, +0x00 its track's name)
+/// and the instances of the music's ducking events it has playing, each by its own number.
+#[derive(Default, Debug)]
+struct MusicDucks {
+    track: Option<String>,
+    instances: Vec<(u32, &'static str)>,
+    next: u32,
+}
+
+impl MusicDucks {
+    /// `MusicController::UpdateDucks` (0x005BCCD0): nothing unless the track sounding, or whether one does, has changed
+    /// (0x005BCD2F, 0x005BCD3E). Then with `main` sounding `OnExploreMusic` plays and `OnCombatMusic` stops, with `combat`
+    /// the other way round, but only while the music's options gain (+0x84) is above 0 (0x005BCD69, 0x005BCDE9): at or
+    /// below it neither changes. With another track, or none sounding, both stop. The track is kept either way (0x005BCF19).
+    fn update_ducks(&mut self, track: Option<&str>, music_gain: f32) {
+        if self.track.as_deref() == track {
+            return;
+        }
+        match track {
+            Some(MAIN_TRACK) if music_gain > 0.0 => {
+                self.play_sound(ON_EXPLORE_MUSIC);
+                self.stop_sound(ON_COMBAT_MUSIC);
+            }
+            Some(COMBAT_TRACK) if music_gain > 0.0 => {
+                self.play_sound(ON_COMBAT_MUSIC);
+                self.stop_sound(ON_EXPLORE_MUSIC);
+            }
+            Some(MAIN_TRACK | COMBAT_TRACK) => {}
+            _ => {
+                self.stop_sound(ON_COMBAT_MUSIC);
+                self.stop_sound(ON_EXPLORE_MUSIC);
+            }
+        }
+        self.track = track.map(str::to_owned);
+    }
+
+    /// `ForScript_PlaySound` (0x005BC7F0): a new instance every time, with its own ducks, even while another of the event
+    /// plays.
+    fn play_sound(&mut self, path: &'static str) {
+        self.instances.push((self.next, path));
+        self.next += 1;
+    }
+
+    /// `ForScript_StopSound` (0x005BA100): every instance of the event stops.
+    fn stop_sound(&mut self, path: &str) {
+        self.instances.retain(|&(_, p)| p != path);
+    }
+
+    /// The paths of the instances playing, in the order they were played.
+    fn playing(&self) -> Vec<&'static str> {
+        self.instances.iter().map(|&(_, p)| p).collect()
+    }
+}
+
 /// The game modes' ducking events (0x005BD220's tables): which is on in which mode.
-fn engine_events(mode: GameMode, paused: bool, track: Option<&str>) -> Vec<&'static str> {
+fn engine_events(mode: GameMode, paused: bool) -> Vec<&'static str> {
     let mut on = Vec::new();
     if mode.is_dialog_or_cutscene() {
         on.push("audio_categories/ducking/OnCutscene");
@@ -222,12 +289,6 @@ fn engine_events(mode: GameMode, paused: bool, track: Option<&str>) -> Vec<&'sta
     {
         on.push("audio_categories/ducking/OnGamePause");
     }
-    // The track's names compared exactly (0x00AFEBD8, 0x00AFED3C).
-    match track {
-        Some("main") => on.push("audio_categories/ducking/OnExploreMusic"),
-        Some("combat") => on.push("audio_categories/ducking/OnCombatMusic"),
-        _ => {}
-    }
     on
 }
 
@@ -241,13 +302,18 @@ fn duck(
     mut played: ResMut<DuckingVoices>,
     mut ducking: ResMut<Ducking>,
     mut mixer: ResMut<Mixer>,
+    volumes: Res<crate::audio::mixer::Volumes>,
 ) {
     let _phase = daolib_sys::profile::phase("sys ducking::duck");
     let dt = time.delta_secs();
     let mode = world.0.interface.game_mode;
     let mut on: Vec<(Source, Option<EventRef>)> = Vec::new();
-    for path in engine_events(mode, virtual_time.is_paused(), music.sounding_track(&mixer)) {
+    for path in engine_events(mode, virtual_time.is_paused()) {
         on.push((Source::Engine(path), None));
+    }
+    ducking.music.update_ducks(music.sounding_track(&mixer), volumes.music);
+    for &(id, path) in &ducking.music.instances {
+        on.push((Source::Music(id, path), None));
     }
     for (entity, clip) in &voices {
         let source = Source::Voice(entity);
@@ -272,7 +338,7 @@ fn duck(
         }
         // Started (again): its orders from its event, the attack from 0 (0x005B9170 → 0x005B6240).
         let event = event.clone().or_else(|| match source {
-            Source::Engine(path) => mixer.bank.event(path),
+            Source::Engine(path) | Source::Music(_, path) => mixer.bank.event(path),
             _ => None,
         });
         // A duck the event already made is restarted by `OnStart`; the orders are made as the instance is.
@@ -521,18 +587,123 @@ mod tests {
         assert_eq!((e.stage, e.t), (Stage::Attack, 0.0));
     }
 
+    /// The music's ducks after these updates, from none sounding.
+    fn music_after(updates: &[(Option<&str>, f32)]) -> MusicDucks {
+        let mut m = MusicDucks::default();
+        for &(track, gain) in updates {
+            m.update_ducks(track, gain);
+        }
+        m
+    }
+
+    // 0x005BCD2F..0x005BCD45 → 0x005BCF12: no change of the track, nothing played or stopped, whatever the gain.
+    #[test]
+    fn an_unchanged_track_plays_and_stops_nothing() {
+        let mut m = music_after(&[(Some(MAIN_TRACK), 1.0)]);
+        let before = m.instances.clone();
+        m.update_ducks(Some(MAIN_TRACK), 1.0);
+        m.update_ducks(Some(MAIN_TRACK), 0.0);
+        assert_eq!(m.instances, before);
+        // Nothing sounding, staying so: nothing.
+        let mut m = MusicDucks::default();
+        m.update_ducks(None, 1.0);
+        assert!(m.playing().is_empty());
+    }
+
+    // 0x005BCD4B..0x005BCDC6, 0x005BCE91: to `main` with the gain above 0, explore plays and combat stops.
+    #[test]
+    fn main_plays_the_explore_duck_and_stops_the_combat_one() {
+        let m = music_after(&[(Some(COMBAT_TRACK), 1.0), (Some(MAIN_TRACK), 0.5)]);
+        assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC]);
+    }
+
+    // 0x005BCDCB..0x005BCE46, 0x005BCE91: to `combat` with the gain above 0, combat plays and explore stops.
+    #[test]
+    fn combat_plays_the_combat_duck_and_stops_the_explore_one() {
+        let m = music_after(&[(Some(MAIN_TRACK), 1.0), (Some(COMBAT_TRACK), 0.5)]);
+        assert_eq!(m.playing(), vec![ON_COMBAT_MUSIC]);
+    }
+
+    // 0x005BCD74, 0x005BCDF4 → 0x005BCEAA: at a gain at or below 0 neither changes; what was on stays on.
+    #[test]
+    fn at_no_music_gain_main_or_combat_changes_neither() {
+        let m = music_after(&[(Some(MAIN_TRACK), 1.0), (Some(COMBAT_TRACK), 0.0)]);
+        assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC]);
+        let m = music_after(&[(Some(COMBAT_TRACK), 1.0), (Some(MAIN_TRACK), -1.0)]);
+        assert_eq!(m.playing(), vec![ON_COMBAT_MUSIC]);
+        let m = music_after(&[(Some(MAIN_TRACK), 0.0)]);
+        assert!(m.playing().is_empty());
+    }
+
+    // 0x005BCF19, 0x005BCF26: the track is kept even when the gain held the events; a later gain starts nothing.
+    #[test]
+    fn the_track_is_kept_so_a_later_gain_starts_no_duck() {
+        let m = music_after(&[(Some(MAIN_TRACK), 0.0), (Some(MAIN_TRACK), 1.0)]);
+        assert_eq!(m.track.as_deref(), Some(MAIN_TRACK));
+        assert!(m.playing().is_empty());
+    }
+
+    // 0x005BCE48..0x005BCEA5: another track sounding stops both.
+    #[test]
+    fn another_track_stops_both() {
+        let m = music_after(&[(Some(MAIN_TRACK), 1.0), (Some("bhm_jowan_mage"), 1.0)]);
+        assert!(m.playing().is_empty());
+        let m = music_after(&[(Some(COMBAT_TRACK), 1.0), (Some("bhm_jowan_mage"), 0.0)]);
+        assert!(m.playing().is_empty());
+    }
+
+    // 0x005BCD61, 0x005BCDE1 → 0x005BCEB0: the theme no longer sounding stops both, whatever the gain.
+    #[test]
+    fn the_theme_stopping_stops_both() {
+        let m = music_after(&[(Some(MAIN_TRACK), 1.0), (None, 1.0)]);
+        assert!(m.playing().is_empty());
+        let m = music_after(&[(Some(COMBAT_TRACK), 1.0), (None, 0.0)]);
+        assert!(m.playing().is_empty());
+        assert_eq!(m.track, None);
+    }
+
+    // std::operator== 0x004C0E10 against 0x00AFEBD8 and 0x00AFED3C: exact, case and all.
+    #[test]
+    fn the_track_names_are_compared_exactly() {
+        let m = music_after(&[(Some(MAIN_TRACK), 1.0), (Some("Main"), 1.0)]);
+        assert!(m.playing().is_empty());
+        let m = music_after(&[(Some("COMBAT"), 1.0)]);
+        assert!(m.playing().is_empty());
+    }
+
+    // ForScript_PlaySound 0x005BC7F0 makes a new instance (its ducks fresh, 0x005BA530, 0x005BAC80) at each change.
+    #[test]
+    fn each_switch_plays_a_new_instance() {
+        let mut m = music_after(&[(Some(MAIN_TRACK), 1.0)]);
+        let first = m.instances.clone();
+        m.update_ducks(Some(COMBAT_TRACK), 1.0);
+        m.update_ducks(Some(MAIN_TRACK), 1.0);
+        assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC]);
+        assert_ne!(m.instances, first);
+    }
+
+    // A replay while the event still plays adds a second instance; ForScript_StopSound 0x005BA100 stops every one.
+    #[test]
+    fn a_replay_while_playing_adds_an_instance_and_a_stop_ends_all() {
+        let mut m = music_after(&[
+            (Some(MAIN_TRACK), 1.0),
+            (Some(COMBAT_TRACK), 0.0),
+            (Some(MAIN_TRACK), 1.0),
+        ]);
+        assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC, ON_EXPLORE_MUSIC]);
+        assert_ne!(m.instances[0].0, m.instances[1].0);
+        m.update_ducks(None, 1.0);
+        assert!(m.playing().is_empty());
+    }
+
     #[test]
     fn the_modes_choose_the_engine_events() {
         assert_eq!(
-            engine_events(GameMode::Dialog, false, None),
+            engine_events(GameMode::Dialog, false),
             vec!["audio_categories/ducking/OnCutscene"]
         );
-        assert!(engine_events(GameMode::Explore, true, Some("main")).contains(&"audio_categories/ducking/OnGamePause"));
-        assert!(engine_events(GameMode::Gui, true, None).is_empty());
-        assert_eq!(
-            engine_events(GameMode::Combat, false, Some("combat")),
-            vec!["audio_categories/ducking/OnCombatMusic"]
-        );
-        assert!(engine_events(GameMode::Explore, false, Some("bhm_jowan_mage")).is_empty());
+        assert!(engine_events(GameMode::Explore, true).contains(&"audio_categories/ducking/OnGamePause"));
+        assert!(engine_events(GameMode::Gui, true).is_empty());
+        assert!(engine_events(GameMode::Combat, false).is_empty());
     }
 }
