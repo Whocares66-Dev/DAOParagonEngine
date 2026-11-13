@@ -122,6 +122,10 @@ impl WindParameters {
     }
 }
 
+/// The most wind matrices a wind has (`SetNumWindMatricesAndLeafAngles` 0x00A571F0: CMP EAX, 0x7 at 0x00A57205,
+/// MOV EAX, 0x7 at 0x00A5720A).
+const MAX_WIND_MATRICES: usize = 7;
+
 /// The float at 0x00AE7530: the max bend angle `CSpeedTreeWind::CSpeedTreeWind` stores (+0x4, 0x00A574BB).
 const CONSTRUCTED_MAX_BEND_ANGLE: f32 = 35.0;
 /// The float at 0x00B169EC: the response the constructor stores (+0x8, 0x00A574CA).
@@ -489,7 +493,7 @@ impl Wind {
     /// `WindInstance::WindInstance` 0x00A572E0 with its counts set: everything 0, the matrices [`DEFAULT_MATRIX`].
     fn at_rest(parameters: WindParameters) -> Self {
         // `SetMatrixAndLeafAngleCounts` 0x00A56B10 and `SetNumWindMatricesAndLeafAngles` 0x00A571F0: 1 to 7 matrices, at least one leaf angle.
-        let n = parameters.matrices.clamp(1, 7);
+        let n = parameters.matrices.clamp(1, MAX_WIND_MATRICES);
         let leaves = parameters.leaf_angles.max(1);
         Self {
             time: 0.0,
@@ -521,7 +525,7 @@ impl Wind {
     /// +0x3C) and the leaf angle matrices (+0x90), as many as the leaf angles: every matrix [`DEFAULT_MATRIX`], every
     /// value 0 as [`Wind::at_rest`] has them. The oscillations' phases (+0x14, +0x20, +0x2C, +0x38) are not touched.
     fn set_num_wind_matrices_and_leaf_angles(&mut self, matrices: i32, leaf_angles: i32) {
-        let n = matrices.clamp(1, 7) as usize;
+        let n = (matrices.max(1) as usize).min(MAX_WIND_MATRICES);
         let leaves = leaf_angles.max(1) as usize;
         self.parameters.matrices = n;
         self.parameters.leaf_angles = leaves;
