@@ -300,6 +300,12 @@ pub fn character_ch2(pixel_shader: &str) -> bool {
     pixel_shader.starts_with("ch2")
 }
 
+/// Reads a material object's "x y z w" vector parameter.
+pub fn vector(value: &str) -> Option<[f32; 4]> {
+    let v: Vec<f32> = value.split_whitespace().filter_map(|s| s.parse().ok()).collect();
+    (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

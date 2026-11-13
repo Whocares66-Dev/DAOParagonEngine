@@ -941,6 +941,20 @@ impl LeafPhase {
     }
 }
 
+/// The movement controller's state (`MovementController` +0xF0, `SetState` 0x00A63800).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Motion {
+    /// 0: standing.
+    #[default]
+    Idle,
+    /// 1 or 2: following its path.
+    Moving,
+    /// 3: its path done, its stop clip (if any) carrying it the rest of the way.
+    Stopping,
+    /// 4: a standing turn toward its desired facing.
+    Turning,
+}
+
 /// The anim controller's mode while a stop clip plays (`MovementAnimController` +0x54 against 8, `GetTransitionClipId` 0x00A69BA0).
 pub const ANIM_MODE_STOP: i32 = 8;
 

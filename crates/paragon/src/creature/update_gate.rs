@@ -186,21 +186,12 @@ pub(crate) fn gate(
             gate.set_visible(shown); // the store, 0x006AA8BC
         }
         let listed = paragon_core::client_listed(&world.0, object.0);
-        // `SetVisible(true)` stores the throttle's wake-up value (0x006A5200): the first update back runs at once.
-        if listed && !gate.listed {
-            gate.wake();
-        }
+        let lod = lods.map_or(-1, ModelLods::level);
+        let was_listed = gate.listed;
+        gate.dt = gate
+            .throttle
+            .frame_dt(dt, held, listed, was_listed, is_flagged, party.contains(&object.0), lod);
         gate.listed = listed;
-        // A held world updates nothing (its systems return), and the clock stands: nothing accumulates. Off the list there
-        // is no slot 0x160, so no throttle either.
-        gate.dt = if held {
-            Some(dt)
-        } else if !listed {
-            None
-        } else {
-            let lod = lods.map_or(-1, ModelLods::level);
-            gate.throttle.gate(dt, is_flagged, party.contains(&object.0), lod)
-        };
         pass.push((object.0, gate.dt));
         // The update that runs (slot 0x160 past the throttle) makes the shown-in-room flag again from the creature's room
         // (0x006BD591-0x006BD5D0); turned on, it stores the throttle's wake-up value (`CCCreature::SetShownInRoom` 0x006A0EA0).

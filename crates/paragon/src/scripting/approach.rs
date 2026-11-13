@@ -12,9 +12,8 @@ use super::move_update::clamp_range;
 use super::performer::runs;
 use super::route::{PathAnswer, mover_of, request_path};
 use super::{ScriptCache, ScriptWorld, with_functions};
-use crate::movement::transition::Motion;
 use bevy::prelude::*;
-use paragon_core::approach::TIMEOUT;
+use paragon_core::approach::{TIMEOUT, decides_run_or_walk};
 use paragon_core::movement::search_block;
 
 pub(super) use paragon_core::approach::{Approach, Ranged};
@@ -122,13 +121,6 @@ pub(super) fn ranged_goal(
         least,
     )
     .truncate()
-}
-
-/// Whether the move update decides run or walk again (`SetMoving`, 0x007A935F): where the path's next waypoint index is 0, as on
-/// a path given afresh (`fresh_path`), or the controller is not moving (`MovementController::IsMoving` 0x00A630E0: its state
-/// is not [`Motion::Idle`]).
-pub(super) fn decides_run_or_walk(fresh_path: bool, motion: Motion) -> bool {
-    fresh_path || motion == Motion::Idle
 }
 
 /// How a step of the walk went.
@@ -375,19 +367,6 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// `SetMoving` is asked again (0x007A935F) for a path given afresh whatever the controller does, and for a path that
-    /// grows only when the controller is not moving: its state is 0 (Idle), not walking, running, stopping or turning.
-    #[test]
-    fn a_fresh_path_decides_run_or_walk_and_a_grown_one_only_when_idle() {
-        for motion in [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning] {
-            assert!(decides_run_or_walk(true, motion), "a fresh path, {motion:?}");
-        }
-        assert!(decides_run_or_walk(false, Motion::Idle));
-        for motion in [Motion::Moving, Motion::Stopping, Motion::Turning] {
-            assert!(!decides_run_or_walk(false, motion), "a grown path, {motion:?}");
-        }
-    }
 
     /// `MoveUpdate` 0x007A9130 answers 0 at its head in state 4 (0x007A9190): the walker that waits for a creature in its way
     /// neither searches nor walks nor counts its standing, as an approach's run (0x007AA7BA) or a move's. Over the real

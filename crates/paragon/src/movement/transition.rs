@@ -21,19 +21,7 @@ use daolib_sys::{Gad, Index};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-/// The movement controller's state (`MovementController` +0xF0, `SetState` 0x00A63800).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Motion {
-    /// 0: standing.
-    #[default]
-    Idle,
-    /// 1 or 2: following its path.
-    Moving,
-    /// 3: its path done, its stop clip (if any) carrying it the rest of the way.
-    Stopping,
-    /// 4: a standing turn toward its desired facing.
-    Turning,
-}
+pub use paragon_core::movement::Motion;
 
 /// Which transition a held clip is (the anim controller's mode while it plays).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

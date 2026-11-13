@@ -1461,10 +1461,9 @@ impl Material for DaoCharacter {
     }
 }
 
-/// Reads a material object's "x y z w" vector parameter.
+/// Reads a material object's "x y z w" vector parameter ([`paragon_core::material_instance::vector`]).
 pub fn vector(value: &str) -> Option<Vec4> {
-    let v: Vec<f32> = value.split_whitespace().filter_map(|s| s.parse().ok()).collect();
-    (v.len() == 4).then(|| Vec4::new(v[0], v[1], v[2], v[3]))
+    paragon_core::material_instance::vector(value).map(Vec4::from_array)
 }
 
 /// A particle vertex's TEXCOORD0.zw: the particle's frame (a share of its contact sheet's frames)

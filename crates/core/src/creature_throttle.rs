@@ -82,6 +82,33 @@ impl UpdateThrottle {
         }
         Some(std::mem::take(&mut self.accumulated))
     }
+
+    /// The time a creature's slot 0x160 runs with this frame, the gate round [`UpdateThrottle::gate`]: a held world updates
+    /// nothing (its systems return) and the clock stands, so nothing accumulates and `dt` is given whole; a creature off
+    /// `ClientAIMaster`'s list (`listed`) has no slot 0x160, so no throttle either, `None`; coming back on the list
+    /// (`SetVisible(true)` stores the throttle's wake-up value, 0x006A5200) the first update runs at once; any other frame is
+    /// `gate`'s answer.
+    pub fn frame_dt(
+        &mut self,
+        dt: f32,
+        held: bool,
+        listed: bool,
+        was_listed: bool,
+        flagged: bool,
+        in_party: bool,
+        lod: i32,
+    ) -> Option<f32> {
+        if listed && !was_listed {
+            self.wake();
+        }
+        if held {
+            Some(dt)
+        } else if !listed {
+            None
+        } else {
+            self.gate(dt, flagged, in_party, lod)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -142,6 +169,22 @@ mod tests {
         assert_eq!(t.gate(0.02, false, false, 3), Some(0.02));
         // Then throttled again from zero.
         assert_eq!(t.gate(0.016, false, false, 3), None);
+    }
+
+    #[test]
+    fn a_held_world_gives_the_frame_whole_and_an_unlisted_creature_nothing() {
+        let mut t = UpdateThrottle::default();
+        assert_eq!(t.frame_dt(0.016, true, true, true, false, false, 3), Some(0.016));
+        assert_eq!(t.frame_dt(0.016, false, false, false, false, false, 3), None);
+        // Held, nothing accumulates: the first frame after is throttled from zero.
+        assert_eq!(t.frame_dt(0.016, false, true, true, false, false, 3), None);
+    }
+
+    #[test]
+    fn coming_back_on_the_list_runs_the_first_frame_at_once() {
+        let mut t = UpdateThrottle::default();
+        assert_eq!(t.frame_dt(0.016, false, true, true, false, false, 3), None);
+        assert_eq!(t.frame_dt(0.02, false, true, false, false, false, 3), Some(0.02));
     }
 
     #[test]

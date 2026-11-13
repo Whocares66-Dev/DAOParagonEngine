@@ -8,7 +8,6 @@
 //! never held twice. The in-the-way state lives on the path object (`[creature+0xA40]` is the current path's +0), so it moves
 //! with its slot too (`Performer::blocked` between runs).
 
-use super::approach::decides_run_or_walk;
 use super::attack::{Body, fighting};
 use super::install_data::InstallData;
 use super::performer::{BLEND, MOVE_BLEND, run_flag, runs};
@@ -16,6 +15,7 @@ use super::route::{PathAnswer, request_path};
 use super::{ScriptCache, ScriptWorld, with_functions};
 use crate::creature::clipset::PAUSE_ROW;
 use bevy::prelude::*;
+use paragon_core::approach::decides_run_or_walk;
 use paragon_core::in_way::Blocked;
 use paragon_core::multi_move::{Mover, MultiMove, PathSlots, deliver_reached};
 use paragon_core::{CommandData, SUCCESSFUL};

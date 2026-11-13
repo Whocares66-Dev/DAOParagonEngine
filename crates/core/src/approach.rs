@@ -17,6 +17,7 @@
 //! The sub-actions do not cut the path: they walk toward the goal and the band stops them.
 
 use crate::CommandData;
+use crate::movement::Motion;
 use crate::world::{ObjectType, World};
 
 /// `COMMAND_FAILED_TIMEOUT`.
@@ -398,9 +399,29 @@ pub fn goal_far_from_camera_focus(level: i32, goal: [f32; 3], focus: Option<[f32
 /// The distance a goal must be past from the camera's focus, in metres (the double at 0x00B22B10, 29.0, compared at 0x007C4BB2).
 pub const FAR_FROM_FOCUS: f32 = 29.0;
 
+/// Whether the move update decides run or walk again (`SetMoving`, 0x007A935F): where the path's next waypoint index is 0, as on
+/// a path given afresh (`fresh_path`), or the controller is not moving (`MovementController::IsMoving` 0x00A630E0: its state
+/// is not [`Motion::Idle`]).
+pub fn decides_run_or_walk(fresh_path: bool, motion: Motion) -> bool {
+    fresh_path || motion == Motion::Idle
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SetMoving` is asked again (0x007A935F) for a path given afresh whatever the controller does, and for a path that
+    /// grows only when the controller is not moving: its state is 0 (Idle), not walking, running, stopping or turning.
+    #[test]
+    fn a_fresh_path_decides_run_or_walk_and_a_grown_one_only_when_idle() {
+        for motion in [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning] {
+            assert!(decides_run_or_walk(true, motion), "a fresh path, {motion:?}");
+        }
+        assert!(decides_run_or_walk(false, Motion::Idle));
+        for motion in [Motion::Moving, Motion::Stopping, Motion::Turning] {
+            assert!(!decides_run_or_walk(false, motion), "a grown path, {motion:?}");
+        }
+    }
 
     /// The approach's timeout is a countdown in whole milliseconds, ticked by the creature's update (0x006A2D10), out at 1 ms
     /// or less (0x0069F150); a command with no float 5 never times out, and a creature not ticked does not either.
