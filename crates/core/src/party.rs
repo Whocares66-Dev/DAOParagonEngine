@@ -253,6 +253,17 @@ fn non_party(world: &World, o: u32) -> bool {
     world.party_state.non_party.contains(&o)
 }
 
+/// `CClientExoApp::GetControlledCreatureArea` (0x005D6B30): the controlled creature (`GetControlledCreature` 0x005D5CC0,
+/// a creature alone), its area id (+0x254, `GetControlledCreatureAreaId` 0x005D5CD0) and that id as an area
+/// (`GetAreaById` 0x005D5960: an object of the area type, else null). None where any of them is missing.
+pub fn get_controlled_creature_area(world: &World) -> Option<u32> {
+    world
+        .get(controlled(world))
+        .filter(|c| c.kind == crate::world::ObjectType::Creature)
+        .map(|c| c.area)
+        .filter(|&a| world.get(a).is_some_and(|o| o.kind == crate::world::ObjectType::Area))
+}
+
 /// `ScriptBackend::GetControlledArea` (0x0062FD10): the controlled creature's area, none with an empty party list or no such
 /// creature (the script commands then do nothing).
 pub fn get_controlled_area(world: &World) -> Option<u32> {

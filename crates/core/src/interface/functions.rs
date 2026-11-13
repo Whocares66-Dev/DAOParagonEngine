@@ -364,8 +364,8 @@ impl Functions<'_> {
         if command == REVEAL_CURRENT_MAP {
             // RevealCurrentMap (0x00665030): the explored-map bitmap of the controlled creature's area filled with 0xFF; nothing
             // without a controlled creature (the host owns the bitmap and the minimap refresh 0x007C9D70).
-            let controlled = crate::party::controlled(self.world);
-            if let Some(area) = self.world.get(controlled).map(|c| c.area)
+            // `GetControlledCreatureArea` CALL 0x00665036, JZ at 0x0066503D: no area of the controlled creature, nothing.
+            if let Some(area) = crate::party::get_controlled_creature_area(self.world)
                 && !self.world.interface.revealed_maps.contains(&area)
             {
                 self.world.interface.revealed_maps.push(area);

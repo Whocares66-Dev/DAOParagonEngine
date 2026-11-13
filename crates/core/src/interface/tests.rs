@@ -13,7 +13,7 @@ use crate::vm::commands::{
     HIGHLIGHT_GUI_ELEMENT, INCREMENT_ACHIEVEMENT_COUNT_BY_ID, IS_PACKAGE_LOADED, IS_PRC_AVAILABLE, LOAD_CUTSCENE,
     LOCK_QUICKSLOT_BAR, OPEN_FADE_MAP, OPEN_INVENTORY, OPEN_ITEM_UPGRADE_GUI, OPEN_STORE, PLAY_MOVIE, PLAY_MUSIC,
     PLAY_SOUND, PLAY_SOUND_OBJECT, PLAY_SOUND_SET, PRINT_STRING, READ_INI_ENTRY, REQUEST_TARGET, RESET_ATMOSPHERE,
-    SEND_ONLINE_TELEMETRY, SET_ATMOSPHERE, SET_ATMOSPHERE_RGB, SET_AUTO_LEVEL_UP, SET_CAN_LEVEL_UP,
+    REVEAL_CURRENT_MAP, SEND_ONLINE_TELEMETRY, SET_ATMOSPHERE, SET_ATMOSPHERE_RGB, SET_AUTO_LEVEL_UP, SET_CAN_LEVEL_UP,
     SET_CHAMPIONSHIP_SCOREBOARD_ENTRY, SET_DEATH_HINT, SET_GAME_COMPLETION_PERCENTAGE, SET_GAME_MODE, SET_LOC_NAME,
     SET_MAP_PATCH_STATE, SET_MAP_PIN_STATE, SET_MUSIC_INTENSITY, SET_MUSIC_VOLUME_STATE_BY_TAG,
     SET_PARTY_PICKER_GUI_STATUS, SET_PARTY_PICKER_STAGE, SET_PHYSICS_CONTROLLER, SET_PLOT_GIVER, SET_QUICKSLOT,
@@ -2016,6 +2016,101 @@ fn for_script_open_inventory_0x0064dc00_a_later_message_replaces_the_earlier() {
     open_inventory(&mut world, chest, hero, 1);
     assert_eq!(world.interface.open_container, Some(chest));
     assert!(world.interface.open_container_can_add);
+}
+
+/// RevealCurrentMap: no arguments; its result (0) is the command's status, nothing pushed.
+fn reveal_current_map(world: &mut World) -> Vec<Value> {
+    run(
+        world,
+        vec![
+            Op::Action {
+                command: REVEAL_CURRENT_MAP,
+                args: 0,
+            },
+            Op::Retn,
+        ],
+    )
+    .1
+}
+
+/// `ScriptCommand::REVEALCURRENTMAP` 0x00665030: the controlled creature's area is filled (SetAllExplored(1) at
+/// 0x0066504B), for the host to fill its grid.
+#[test]
+fn revealcurrentmap_0x00665030_reveals_the_controlled_creatures_area() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    world.get_mut(hero).unwrap().area = area;
+    reveal_current_map(&mut world);
+    assert_eq!(world.interface.revealed_maps, [area]);
+}
+
+/// The area is the controlled creature's (GetControlledCreatureArea 0x005D6B30), not the hero's, and no other.
+#[test]
+fn revealcurrentmap_0x00665030_reveals_the_controlled_not_the_heros_area() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let heros = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let theirs = world.add(ObjectType::Area, "b", "b", world.module(), [0.0; 3]);
+    world.get_mut(hero).unwrap().area = heros;
+    let alf = world.add(ObjectType::Creature, "alf", "alf", theirs, [0.0; 3]);
+    crate::party::set_selection(&mut world, alf, false);
+    assert_eq!(crate::party::controlled(&world), alf);
+    reveal_current_map(&mut world);
+    assert_eq!(world.interface.revealed_maps, [theirs]);
+}
+
+/// No controlled creature, or an area id that is no area object (GetAreaById 0x005D5960 null): nothing (JZ at 0x0066503D).
+#[test]
+fn revealcurrentmap_0x00665030_needs_a_controlled_creature_in_an_area() {
+    let mut world = World::default();
+    let hero = world.hero();
+    // The hero's area id names a placeable: no area.
+    let chest = world.add(ObjectType::Placeable, "chest", "chest", world.module(), [0.0; 3]);
+    world.get_mut(hero).unwrap().area = chest;
+    reveal_current_map(&mut world);
+    // An id that is no object.
+    world.get_mut(hero).unwrap().area = 9999;
+    reveal_current_map(&mut world);
+    // Nobody controlled.
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    world.get_mut(hero).unwrap().area = area;
+    world.party_state.selection.clear();
+    assert_eq!(crate::party::controlled(&world), OBJECT_INVALID);
+    reveal_current_map(&mut world);
+    assert!(world.interface.revealed_maps.is_empty());
+}
+
+/// It pops nothing and pushes nothing (the return 0 at 0x00665050 is the command's status): a value the script had on
+/// the stack stays, alone.
+#[test]
+fn revealcurrentmap_0x00665030_pops_and_pushes_nothing() {
+    let mut world = World::default();
+    let (_, stack) = run(
+        &mut world,
+        vec![
+            int(7),
+            Op::Action {
+                command: REVEAL_CURRENT_MAP,
+                args: 0,
+            },
+            Op::Retn,
+        ],
+    );
+    assert_eq!(stack, [Value::Int(7)]);
+    assert!(reveal_current_map(&mut world).is_empty());
+}
+
+/// A second reveal of the same area leaves it fully explored: one record, as filling every cell again changes nothing.
+#[test]
+fn revealcurrentmap_0x00665030_is_idempotent() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    world.get_mut(hero).unwrap().area = area;
+    reveal_current_map(&mut world);
+    reveal_current_map(&mut world);
+    assert_eq!(world.interface.revealed_maps, [area]);
 }
 
 #[test]

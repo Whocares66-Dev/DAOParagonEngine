@@ -68,10 +68,7 @@ pub struct AreaObjectsIterator {
 impl AreaObjectsIterator {
     /// The iterator over the controlled creature's area.
     pub fn new(world: &crate::World) -> Self {
-        let area = world
-            .get(crate::party::controlled(world)) // GetControlledCreature called at 0x007C5439
-            .map(|c| c.area)
-            .filter(|&a| world.get(a).is_some_and(|o| o.kind == crate::world::ObjectType::Area));
+        let area = crate::party::get_controlled_creature_area(world); // GetControlledCreature called at 0x007C5439
         Self { area }
     }
 
