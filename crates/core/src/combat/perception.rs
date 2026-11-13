@@ -532,9 +532,20 @@ fn put_pending(world: &mut World, perceiver: u32, other: u32) {
 /// 0x0064B750, which calls `CCCreature::QueuePerceivedOfGroup` 0x006B8470; DAOLib
 /// dev/script_commands/reaction.md): each creature in the controlled creature's area of one
 /// group queues those it perceives of the other, to announce them again at its next update.
-/// Creatures in other areas are not told.
+/// Creatures in other areas are not told, and none is told where the controlled creature's area id names no area
+/// (`CClientExoApp::GetAreaById` 0x005D5960 answers 0 for an id that is no area's, the JZ at 0x0064B782): a hero not
+/// yet in an area shares that id with every other creature outside one. The controlled one is a creature or none
+/// (`GetControlledCreature` 0x005D5CC0, the JZ at 0x0064B75D): `party::controlled` answers no other.
+///
+/// The area's creature list (+0x680) is walked here as the world's creatures of that area, in the world's order and not
+/// the list's (0x0064B7A3): a visit writes only the visited creature's own pending list and cached IsHostile, which no
+/// other visit reads. The list's size is read once and not at each pass (0x0064B7F2), as no visit changes the list, so
+/// `ECDynArray`'s default element (0x0064B7BD) is never the one read.
 pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
-    let area = world.get(crate::party::controlled(world)).map(|o| o.area);
+    let area = world
+        .get(crate::party::controlled(world))
+        .map(|o| o.area)
+        .filter(|&area| world.get(area).is_some_and(|o| o.kind == ObjectType::Area));
     let Some(area) = area else { return };
     let mut queued = Vec::new();
     let mut cached = Vec::new();
@@ -1444,6 +1455,36 @@ mod tests {
         group_hostility_changed(&mut w, 0, 2);
         group_hostility_changed(&mut w, 0, 2);
         assert_eq!(pending(&w, me), [other, other]);
+    }
+
+    /// Where the controlled creature's area id names no area (`GetAreaById` 0x005D5960 answers 0, the JZ at 0x0064B782),
+    /// no creature is visited, though they share that id with it.
+    #[test]
+    fn refresh_perception_for_group_change_0x0064b750_nothing_where_the_area_is_no_area() {
+        let (mut w, _, me, other, third) = perceiving(2);
+        let hero = w.hero();
+        for id in [hero, me, other, third] {
+            w.get_mut(id).unwrap().area = crate::vm::value::OBJECT_INVALID;
+        }
+        group_hostility_changed(&mut w, 0, 2);
+        group_hostility_changed(&mut w, crate::party::PARTY_GROUP, 2);
+        for id in [me, other, third] {
+            assert!(pending(&w, id).is_empty());
+            assert_eq!(w.get(id).unwrap().state.get(IS_HOSTILE), None);
+        }
+    }
+
+    /// An object of the area that is no creature is passed over (`GetCreatureById` 0x005D58C0 answers 0, the JZ at
+    /// 0x0064B7D4), and the walk goes on to the creatures.
+    #[test]
+    fn refresh_perception_for_group_change_0x0064b750_passes_over_what_is_no_creature() {
+        let (mut w, area, me, other, _) = perceiving(2);
+        let thing = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        w.get_mut(thing).unwrap().state.insert("group", 0);
+        w.get_mut(thing).unwrap().creature.perceived = vec![other];
+        group_hostility_changed(&mut w, 0, 2);
+        assert!(pending(&w, thing).is_empty());
+        assert_eq!(pending(&w, me), [other]);
     }
 
     #[test]
