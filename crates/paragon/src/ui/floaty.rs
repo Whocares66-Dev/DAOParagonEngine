@@ -970,15 +970,26 @@ impl Scene for Frame<'_> {
 
     fn arrow(&self, owner: u32) -> Option<(i32, bool, (i32, i32))> {
         let o = self.w.get(owner).filter(|o| o.kind == ObjectType::Creature)?;
-        let (kind, shows) = arrow_kind_and_shows(self.members.contains(&owner), self.mode, self.tactical);
+        let (kind, shows) = creature_arrow(o, self.area, self.members.contains(&owner), self.mode, self.tactical);
         // The owner's place raised by its height (0x00696152; the fit to the running game's arrow says the same).
         let at = Vec3::from_array(o.position) + Vec3::Z * self.height(o);
-        Some((
-            kind,
-            shows && self.in_world(o),
-            self.view.get_offscreen_indicator_position(at),
-        ))
+        Some((kind, shows, self.view.get_offscreen_indicator_position(at)))
     }
+}
+
+/// `OffscreenIndicatorFloaty::Update` (0x00765210): a creature owner's arrow type and whether it shows, by
+/// [`arrow_kind_and_shows`]. No visible byte (+0x1AC) is read from 0x00765255 to 0x007652E6, nor in
+/// `GetOffscreenIndicatorPosition` (0x006960C0): a hidden creature's arrow shows by the same rules. Only an owner in the
+/// controlled creature's area, the one whose objects the exe has, shows.
+fn creature_arrow(
+    o: &paragon_core::Object,
+    area: Option<u32>,
+    party: bool,
+    mode: GameMode,
+    tactical: bool,
+) -> (i32, bool) {
+    let (kind, shows) = arrow_kind_and_shows(party, mode, tactical);
+    (kind, shows && Some(o.area) == area)
 }
 
 /// `OffscreenIndicatorFloaty::Update` (0x00765210): the arrow's type is 0 for a creature in the party (its in-party byte,
@@ -2488,6 +2499,52 @@ mod tests {
             assert!(!layer.floaties[&id].expired);
             assert_eq!(b.offscreen_ids, [id]);
         }
+        // 0x0076523B: a lifetime counted down to exactly 0 is not below it: not expired, updated, and never counted again.
+        let mut layer = FloatyLayer::default();
+        let scene = Pointing::new(Some((ARROW_OTHER, true, (1, 2))));
+        layer.signal_damage(9, true);
+        let id = layer.find(9, Kind::Offscreen).unwrap();
+        layer.pass(0.1, &scene);
+        let b = layer.pass(SIGNAL_SECONDS, &scene);
+        assert_eq!(layer.floaties[&id].lifetime, 0.0);
+        assert_eq!(b.offscreen_ids, [id]);
+        layer.pass(1.0e6, &scene);
+        assert!(layer.floaties.contains_key(&id));
+    }
+
+    /// 0x00765255-0x007652E6 read the party byte, the mode and the tactical view, no visible byte (+0x1AC): a hidden
+    /// creature's arrow shows by the same rules as a visible one's. An owner outside the controlled creature's area, which
+    /// the exe would not have, does not show.
+    #[test]
+    fn offscreen_indicator_floaty_update_0x00765210_a_hidden_creatures_arrow_still_shows() {
+        let mut w = paragon_core::World::default();
+        let c = area_creatures(&mut w, 1)[0];
+        paragon_core::set_visible(&mut w, c, false, 0.1, 0.1);
+        let o = w.get(c).unwrap();
+        assert!(!o.scene.shown());
+        for party in [false, true] {
+            for mode in MODES {
+                for tactical in [false, true] {
+                    assert_eq!(
+                        creature_arrow(o, Some(1), party, mode, tactical),
+                        arrow_kind_and_shows(party, mode, tactical),
+                        "{party} {mode:?} {tactical}"
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            creature_arrow(o, Some(1), false, GameMode::Combat, false),
+            (ARROW_OTHER, true)
+        );
+        assert_eq!(
+            creature_arrow(o, Some(1), true, GameMode::Combat, true),
+            (ARROW_PARTY, true)
+        );
+        assert_eq!(
+            creature_arrow(o, Some(2), false, GameMode::Combat, false),
+            (ARROW_OTHER, false)
+        );
     }
 
     /// 0x00765259: an owner that is not a creature gets nothing: a shown arrow is not hidden and nothing is sent.
