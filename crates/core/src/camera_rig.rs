@@ -1092,11 +1092,13 @@ mod tests {
     /// Adding a record touches only the list: the place, the orientation and the field of view stay.
     #[test]
     fn add_behaviour_leaves_the_camera_where_it_is() {
-        let mut rig = Rig::default();
-        rig.place = [1.0, 2.0, 3.0, 0.0];
-        rig.blended = [4.0, 5.0, 6.0, 0.0];
-        rig.orientation = Quat::from_rotation_z(0.5);
-        rig.fov = 45.0;
+        let mut rig = Rig {
+            place: [1.0, 2.0, 3.0, 0.0],
+            blended: [4.0, 5.0, 6.0, 0.0],
+            orientation: Quat::from_rotation_z(0.5),
+            fov: 45.0,
+            ..Rig::default()
+        };
         let before = (rig.place, rig.blended, rig.orientation, rig.fov);
         rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
         rig.add_behaviour(ORBIT, POSITION_KEY);
