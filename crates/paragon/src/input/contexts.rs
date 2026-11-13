@@ -91,24 +91,17 @@ impl ContextCommands {
     }
 }
 
-/// The movies' commands applied, in the order they came. A name no group has is dropped by all but `CreateContext`
-/// and the two messages', `EnableGameMessage` and `BlockGameMessage`, which make it.
+/// The movies' commands applied, in the order they came. A name no group has is dropped by all but `CreateContext`,
+/// the two messages', `EnableGameMessage` and `BlockGameMessage`, which make it, and `PushContext` and `PopContext`, whose
+/// stack holds names.
 pub fn interface(commands: Res<ContextCommands>, mut modes: ResMut<InputModes>) {
     let commands = std::mem::take(&mut *commands.0.lock().unwrap());
     for command in commands {
         debug!("input context: {command:?}");
         match command {
             ContextCommand::Create(name) => _ = modes.create(&name),
-            ContextCommand::Push(name) => {
-                if let Some(g) = modes.named(&name) {
-                    modes.push_context(g);
-                }
-            }
-            ContextCommand::Pop(name) => {
-                if let Some(g) = modes.named(&name) {
-                    modes.pop_context(g);
-                }
-            }
+            ContextCommand::Push(name) => modes.push_context(&name),
+            ContextCommand::Pop(name) => modes.pop_context(&name),
             ContextCommand::Activate(name) => {
                 if let Some(g) = modes.named(&name) {
                     modes.push(g);

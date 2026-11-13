@@ -90,8 +90,8 @@ pub struct InputModes {
     by_name: HashMap<Box<str>, GroupId>,
     slots: [Option<GroupId>; 3],
     pushed: HashSet<GroupId>,
-    /// The interface's context stack (0x00C315BC), its top in [`Slot::Interface`].
-    contexts: Vec<GroupId>,
+    /// The interface's context stack (0x00C315BC): names, a group's or not, its top's group in [`Slot::Interface`].
+    contexts: Vec<Box<str>>,
 }
 
 impl Default for InputModes {
@@ -187,23 +187,36 @@ impl InputModes {
         self.pushed.remove(&group.into());
     }
 
-    /// `PushContext` (0x005205A0): the group onto the interface's stack and into its slot.
-    pub fn push_context(&mut self, group: GroupId) {
-        self.contexts.push(group);
-        self.activate(Slot::Interface, group);
+    /// `PushContext` (0x005205A0): the name onto the interface's stack, whether a group has it or not, and its group, if
+    /// one has it now, into the slot (`Activate` 0x00890CA0 by name).
+    pub fn push_context(&mut self, name: &str) {
+        self.contexts.push(name.into());
+        if let Some(group) = self.named(name) {
+            self.activate(Slot::Interface, group);
+        }
     }
 
-    /// `PopContext` (0x0051FA40): the stack cut at the group's first place from the bottom (0x0051F550), it and all above
-    /// it gone (0x0051F910), and the one now on top put in the slot, or the slot emptied. One stack for the whole
-    /// interface, by name: a movie's pushes above its own context go with it.
-    pub fn pop_context(&mut self, group: GroupId) {
-        let Some(at) = self.contexts.iter().position(|g| *g == group) else {
+    /// `PopContext` (0x0051FA40): the stack cut at the name's first place from the bottom (0x0051F550), it and all above
+    /// it gone (0x0051F910), and the name now on top put in the slot (`Activate` 0x00890CA0), or, the stack empty, the
+    /// popped name taken from it (`Deactivate` 0x00890DB0). One stack for the whole interface, by name: a movie's pushes
+    /// above its own context go with it. Both are by name, the group looked up at the pop: a name no group has changes
+    /// no slot, though it is on the stack and its pop cuts it.
+    pub fn pop_context(&mut self, name: &str) {
+        let Some(at) = self.contexts.iter().position(|n| &**n == name) else {
             return;
         };
         self.contexts.truncate(at);
         match self.contexts.last() {
-            Some(top) => self.activate(Slot::Interface, *top),
-            None => self.deactivate(Slot::Interface, group),
+            Some(top) => {
+                if let Some(group) = self.named(top) {
+                    self.activate(Slot::Interface, group);
+                }
+            }
+            None => {
+                if let Some(group) = self.named(name) {
+                    self.deactivate(Slot::Interface, group);
+                }
+            }
         }
     }
 
@@ -291,21 +304,21 @@ mod tests {
         assert_eq!(modes.create("InventoryContext"), a);
         modes.allow_text(a, "SelectResponseMessage 3");
         modes.block_game_messages_by_default(a);
-        modes.push_context(a);
+        modes.push_context("InventoryContext");
         assert!(modes.allows_text("SelectResponseMessage 3"));
         assert!(!modes.allows_text("SaveGameMessage -1 2"));
         let b = modes.create("PopupContext");
-        modes.push_context(b);
+        modes.push_context("PopupContext");
         assert_eq!(modes.slot(Slot::Interface), Some(b));
-        modes.pop_context(b);
+        modes.pop_context("PopupContext");
         assert_eq!(modes.slot(Slot::Interface), Some(a));
-        modes.pop_context(a);
+        modes.pop_context("InventoryContext");
         assert_eq!(modes.slot(Slot::Interface), None);
         // A pop takes what is above it too; with nothing left, only the popped name is deactivated (0x0051FA40), so a
         // group pushed above it stays in the slot.
-        modes.push_context(a);
-        modes.push_context(b);
-        modes.pop_context(a);
+        modes.push_context("InventoryContext");
+        modes.push_context("PopupContext");
+        modes.pop_context("InventoryContext");
         assert_eq!(modes.slot(Slot::Interface), Some(b));
     }
 
@@ -365,18 +378,18 @@ mod tests {
     #[test]
     fn pop_context_cuts_at_the_lowest_copy_of_the_name() {
         let mut modes = InputModes::default();
-        let a = context(&mut modes, "AContext", "AMessage");
-        let b = context(&mut modes, "BContext", "BMessage");
-        modes.push_context(a);
-        modes.push_context(b);
-        modes.push_context(a);
-        modes.pop_context(a);
+        context(&mut modes, "AContext", "AMessage");
+        context(&mut modes, "BContext", "BMessage");
+        modes.push_context("AContext");
+        modes.push_context("BContext");
+        modes.push_context("AContext");
+        modes.pop_context("AContext");
         assert!(!modes.allows_text("AMessage"));
         assert!(!modes.allows_text("BMessage"));
         // The stack is empty: a push of b alone puts it, and its pop empties the slot.
-        modes.push_context(b);
+        modes.push_context("BContext");
         assert!(modes.allows_text("BMessage"));
-        modes.pop_context(b);
+        modes.pop_context("BContext");
         assert!(!modes.allows_text("BMessage"));
     }
 
@@ -386,14 +399,14 @@ mod tests {
     fn pop_context_of_a_name_not_on_the_stack_changes_nothing() {
         let mut modes = InputModes::default();
         let a = context(&mut modes, "AContext", "AMessage");
-        let b = context(&mut modes, "BContext", "BMessage");
+        context(&mut modes, "BContext", "BMessage");
         modes.activate(Slot::Interface, a);
-        modes.pop_context(a);
+        modes.pop_context("AContext");
         assert!(modes.allows_text("AMessage"));
-        modes.push_context(b);
-        modes.pop_context(a);
+        modes.push_context("BContext");
+        modes.pop_context("AContext");
         assert!(modes.allows_text("BMessage"));
-        modes.push_context(b);
+        modes.push_context("BContext");
         assert!(modes.allows_text("BMessage"));
     }
 
@@ -406,10 +419,10 @@ mod tests {
         let short = modes.create("Popup");
         assert_ne!(short, long);
         assert_eq!(modes.named("popupcontext"), None);
-        modes.push_context(long);
-        modes.pop_context(short);
+        modes.push_context("PopupContext");
+        modes.pop_context("Popup");
         assert!(modes.allows_text("PopupMessage"));
-        modes.pop_context(long);
+        modes.pop_context("PopupContext");
         assert!(!modes.allows_text("PopupMessage"));
     }
 
@@ -418,17 +431,17 @@ mod tests {
     #[test]
     fn pop_context_erases_the_context_and_all_above_it() {
         let mut modes = InputModes::default();
-        let a = context(&mut modes, "AContext", "AMessage");
-        let b = context(&mut modes, "BContext", "BMessage");
-        let c = context(&mut modes, "CContext", "CMessage");
-        modes.push_context(a);
-        modes.push_context(b);
-        modes.push_context(c);
-        modes.pop_context(b);
+        context(&mut modes, "AContext", "AMessage");
+        context(&mut modes, "BContext", "BMessage");
+        context(&mut modes, "CContext", "CMessage");
+        modes.push_context("AContext");
+        modes.push_context("BContext");
+        modes.push_context("CContext");
+        modes.pop_context("BContext");
         assert!(modes.allows_text("AMessage"));
         assert!(!modes.allows_text("BMessage"));
         assert!(!modes.allows_text("CMessage"));
-        modes.pop_context(c);
+        modes.pop_context("CContext");
         assert!(modes.allows_text("AMessage"));
     }
 
@@ -437,18 +450,20 @@ mod tests {
     #[test]
     fn pop_context_keeps_the_contexts_below_in_order() {
         let mut modes = InputModes::default();
-        let a = context(&mut modes, "AContext", "AMessage");
-        let b = context(&mut modes, "BContext", "BMessage");
-        let c = context(&mut modes, "CContext", "CMessage");
-        let d = context(&mut modes, "DContext", "DMessage");
-        for g in [a, b, c, d] {
-            modes.push_context(g);
+        for (name, text) in [
+            ("AContext", "AMessage"),
+            ("BContext", "BMessage"),
+            ("CContext", "CMessage"),
+            ("DContext", "DMessage"),
+        ] {
+            context(&mut modes, name, text);
+            modes.push_context(name);
         }
-        modes.pop_context(c);
+        modes.pop_context("CContext");
         assert!(modes.allows_text("BMessage"));
         assert!(!modes.allows_text("AMessage"));
         assert!(!modes.allows_text("DMessage"));
-        modes.pop_context(b);
+        modes.pop_context("BContext");
         assert!(modes.allows_text("AMessage"));
         assert!(!modes.allows_text("BMessage"));
     }
@@ -458,22 +473,94 @@ mod tests {
     #[test]
     fn pop_context_from_the_bottom_empties_the_stack() {
         let mut modes = InputModes::default();
-        let a = context(&mut modes, "AContext", "AMessage");
-        let b = context(&mut modes, "BContext", "BMessage");
-        let c = context(&mut modes, "CContext", "CMessage");
-        modes.push_context(a);
-        modes.push_context(b);
-        modes.pop_context(a);
+        context(&mut modes, "AContext", "AMessage");
+        context(&mut modes, "BContext", "BMessage");
+        context(&mut modes, "CContext", "CMessage");
+        modes.push_context("AContext");
+        modes.push_context("BContext");
+        modes.pop_context("AContext");
         assert!(!modes.allows_text("AMessage"));
         assert!(!modes.allows_text("BMessage"));
-        modes.pop_context(b);
+        modes.pop_context("BContext");
         assert!(!modes.allows_text("BMessage"));
-        modes.push_context(c);
+        modes.push_context("CContext");
         assert!(modes.allows_text("CMessage"));
-        modes.pop_context(c);
+        modes.pop_context("CContext");
         assert!(!modes.allows_text("AMessage"));
         assert!(!modes.allows_text("BMessage"));
         assert!(!modes.allows_text("CMessage"));
+    }
+
+    /// `PopContext` (0x0051FA40) puts the new top's group in the slot by `Activate` (0x00890CA0), which refuses a group in
+    /// the set: then the slot keeps what it held, the popped context's group.
+    #[test]
+    fn pop_context_puts_the_new_top_in_the_slot_unless_it_is_in_the_set() {
+        let mut modes = InputModes::default();
+        let a = context(&mut modes, "AContext", "AMessage");
+        context(&mut modes, "BContext", "BMessage");
+        modes.push_context("AContext");
+        modes.push_context("BContext");
+        modes.pop_context("BContext");
+        assert!(modes.allows_text("AMessage"));
+        assert!(!modes.allows_text("BMessage"));
+        modes.push_context("BContext");
+        modes.push(a);
+        modes.pop_context("BContext");
+        assert!(modes.allows_text("BMessage"));
+    }
+
+    /// The stack empty after the cut, `Deactivate` (0x00890DB0) takes the popped name's group only: a group a name above it
+    /// put in the slot stays there, and is off the stack, so its own pop changes nothing.
+    #[test]
+    fn pop_context_to_empty_takes_only_the_popped_names_group() {
+        let mut modes = InputModes::default();
+        context(&mut modes, "AContext", "AMessage");
+        context(&mut modes, "BContext", "BMessage");
+        modes.push_context("AContext");
+        modes.push_context("BContext");
+        modes.pop_context("AContext");
+        assert!(modes.allows_text("BMessage"));
+        modes.pop_context("BContext");
+        assert!(modes.allows_text("BMessage"));
+    }
+
+    /// The stack holds names (`PushContext` 0x005205A0 pushes before any lookup): a name no group has changes no slot, yet
+    /// it is on the stack and its pop cuts what is above it.
+    #[test]
+    fn pop_context_of_a_name_no_group_has_still_cuts_the_stack() {
+        let mut modes = InputModes::default();
+        context(&mut modes, "AContext", "AMessage");
+        context(&mut modes, "BContext", "BMessage");
+        modes.push_context("AContext");
+        modes.push_context("GhostContext");
+        assert!(modes.allows_text("AMessage"));
+        modes.push_context("BContext");
+        modes.pop_context("GhostContext");
+        assert!(modes.allows_text("AMessage"));
+        assert!(!modes.allows_text("BMessage"));
+        // At the bottom: its pop empties the stack and deactivates nothing, so the group above stays in the slot and is
+        // off the stack.
+        modes.pop_context("AContext");
+        modes.push_context("GhostContext");
+        modes.push_context("BContext");
+        modes.pop_context("GhostContext");
+        assert!(modes.allows_text("BMessage"));
+        modes.pop_context("BContext");
+        assert!(modes.allows_text("BMessage"));
+    }
+
+    /// The group is looked up by name at the pop: a name pushed before its group was made puts that group in the slot
+    /// when a pop leaves it on top.
+    #[test]
+    fn pop_context_looks_the_new_top_up_by_name_at_the_pop() {
+        let mut modes = InputModes::default();
+        context(&mut modes, "AContext", "AMessage");
+        modes.push_context("LateContext");
+        modes.push_context("AContext");
+        context(&mut modes, "LateContext", "LateMessage");
+        modes.pop_context("AContext");
+        assert!(modes.allows_text("LateMessage"));
+        assert!(!modes.allows_text("AMessage"));
     }
 
     /// `BlockGameMessagesByDefault` (0x0051C390) sets the group's byte +0 (0x0051C3E9): with the group on, a text it neither
