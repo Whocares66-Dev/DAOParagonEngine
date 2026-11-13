@@ -1021,8 +1021,8 @@ fn still_wind() -> Image {
 /// are set once per material from the area's sun. Left: the eye's azimuth (0x00530F8D..0x00530FDB), which
 /// dao_tree.wesl's `eye_angles` works out and uses only by its sine and cosine, so the wrap into [0, 2 pi) changes
 /// nothing; the irradiance constants (`GetShaderMatrices` 0x00530DE8), there being no light probe for trees; and the
-/// constants made of SpeedTreeRT.DLL's data that the baker does not write and the spt_* shaders dao_tree.wesl ports do
-/// not read: each part's diffuse scale (0x00530DF9..0x00530F4B, 0x00531307..0x00531364), the material ambient and
+/// constants made of SpeedTreeRT.DLL's data that the baker does not write and dao_tree.wesl's material has no field
+/// for: each part's diffuse scale (0x00530DF9..0x00530F4B, 0x00531307..0x00531364), the material ambient and
 /// diffuse colours (0x00530E92, 0x00530F03, 0x0053126F..0x00531302), the leaf lighting adjustment (0x00531238) and the
 /// billboards' normals, binormals and tangents (0x00531087..0x0053122B), whose place the billboard quad's own frame
 /// takes.
