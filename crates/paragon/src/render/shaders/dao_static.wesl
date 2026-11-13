@@ -368,7 +368,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     var dynamic_diffuse = vec3<f32>(0.0);
     var dynamic_specular = vec3<f32>(0.0);
-    if (material.dynamic_light[1].w > 0.0) {
+    // A mesh with no dynamic light has both registers zeroed (LightState::Fill, 0x0046B504-0x0046B53E): no reach.
+    if (material.dynamic_light[0].w > 0.0) {
         let to_light = material.dynamic_light[0].xyz - p;
         let d = max(length(to_light), 0.001);
         let fall = cos(saturate(d / material.dynamic_light[0].w) * PI * 0.5);

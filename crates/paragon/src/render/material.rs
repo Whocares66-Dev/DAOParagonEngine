@@ -300,7 +300,8 @@ pub struct DaoStaticParams {
     /// x one less the fog's cap (mml_vFogParams[1].x); y 1 where the level has fog.
     pub fog: Vec4,
     /// The dynamic light (g_vLightParams[9] and [11], with g_bShaderControlBooleans[0]): an
-    /// effect's light (vfx.rs), its place and reach in Bevy's space, its colour, w 1 where given.
+    /// effect's light (vfx.rs), its place and reach in Bevy's space, its colour with
+    /// Color's own w (`LightState::Fill`, 0x0046B4DE); both zero with none, which the shader reads as no reach.
     pub dynamic_light: [Vec4; 2],
     /// The pass state's alpha test (`state::AlphaTest::uniform`): x the function's code, y the reference over 255, z 1
     /// where there is one.

@@ -290,7 +290,8 @@ fn face_lit(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, to_eye: vec3<f32>, strengt
         total.diffuse += lit.diffuse;
         total.specular += lit.specular;
     }
-    if (material.dynamic_light[1].w > 0.0) {
+    // A mesh with no dynamic light has both registers zeroed (LightState::Fill, 0x0046B504-0x0046B53E): no reach.
+    if (material.dynamic_light[0].w > 0.0) {
         let to_light = material.dynamic_light[0].xyz - p;
         let d = max(length(to_light), 0.001);
         let f = cos(saturate(d / material.dynamic_light[0].w) * PI * 0.5);
@@ -615,7 +616,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         diffuse += fall * fall * lit.diffuse;
         specular += fall * fall * lit.specular;
     }
-    if (material.dynamic_light[1].w > 0.0) {
+    // A mesh with no dynamic light has both registers zeroed (LightState::Fill, 0x0046B504-0x0046B53E): no reach.
+    if (material.dynamic_light[0].w > 0.0) {
         let to_light = material.dynamic_light[0].xyz - p;
         let d = max(length(to_light), 0.001);
         let fall = cos(saturate(d / material.dynamic_light[0].w) * PI * 0.5);

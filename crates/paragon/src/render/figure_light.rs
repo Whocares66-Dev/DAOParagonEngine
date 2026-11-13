@@ -198,18 +198,30 @@ pub(crate) fn nearest_probe(
 /// The irradiance of a state with no probe: `Math::Matrix4x4f::GetZero`'s (0x004D33C0) zero matrix, thrice
 /// (0x0046B859-0x0046B8F2).
 const NO_IRRADIANCE: [f32; 48] = [0.0; 48];
-/// A held light's register colour in `LightState::Fill` (0x0046B260, 0x0046B47A-0x0046B4DB and 0x0046B5FF-0x0046B660):
-/// its rgb (`ObjectNodeLight::Color` 0x0053CD90) times `factor`, the flicker (+0x1BC) times the intensity (+0x1B4), times
-/// its slot's fade weight (`LightSlot::Weight` 0x0046A470).
-pub(crate) fn fill_colour(rgb: Vec3, factor: f32, weight: f32) -> Vec3 {
-    rgb * factor * weight
+/// A layout lamp's intensity (+0x1B4): the point light's constructor sets it to 1 (`ObjectNodePointLight` 0x0053CCA0,
+/// `FLD1` at 0x0053CCFB stored at 0x0053CCFD).
+const LAYOUT_LAMP_INTENSITY: f32 = 1.0;
+/// The ambient register's w (`FLD1` at 0x0046B2B0, stored at 0x0046B2B2).
+const AMBIENT_W: f32 = 1.0;
+
+/// A held light's colour register in `LightState::Fill` (0x0046B260, 0x0046B47A-0x0046B4DB and 0x0046B5FF-0x0046B660):
+/// the light's flicker (+0x1BC) times its intensity (+0x1B4), that times its slot's fade weight (`LightSlot::Weight`
+/// 0x0046A470), and each of its rgb (`ObjectNodeLight::Color` 0x0053CD90) times that one factor. Color's w goes to the
+/// register as it is (0x0046B4DE, 0x0046B663).
+pub(crate) fn register_colour(rgb: Vec3, flicker: f32, intensity: f32, weight: f32) -> Vec3 {
+    rgb * (flicker * intensity * weight)
 }
 
-/// `LightState::Fill` (0x0046B260): a figure mesh's light registers from its state. Each held static light `given[i]`
-/// takes position and reach register i and colour register i, and the registers past them are zeroed
-/// (0x0046B67F-0x0046B6CA); the irradiance is the probe's, or zero with no probe (0x0046B80F); the cube returned is the
-/// probe's, or `black` (default_blackcubemap, 0x0046B824). The ambient register is left as the material gave it: the
-/// state's ambient group, added to it at 0x0046B349, is never chosen for a figure (0x00465587).
+/// `LightState::Fill` (0x0046B260): a figure mesh's light registers from its state. The ambient register's w is 1
+/// (0x0046B2B0) and its rgb the ambient the material holds (0x0046B2B8-0x0046B2D4): the state's ambient group, added to
+/// it at 0x0046B349, is never chosen for a figure (0x00465587). Each held static light `given[i]` takes position and
+/// reach register i and colour register i, and the registers past them are zeroed (0x0046B67F-0x0046B6CA); the
+/// irradiance is the probe's, or zero with no probe (0x0046B80F); the cube returned is the probe's, or `black`
+/// (default_blackcubemap, 0x0046B824). The dynamic group's registers (0x0046B3C4-0x0046B53E) are vfx/lights.rs's.
+///
+/// Left: a static colour register's w is 1 here where the exe stores Color's w (0x0046B663): a layout lamp's colour is
+/// loaded as rgb alone, and no shader reads that w. The skips of a state already filled this generation (0x0046BAF8) or
+/// holding the same probe (0x0046B743) are not kept: filling again from the same lights and probe gives the same.
 pub(crate) fn fill(
     params: &mut crate::render::material::DaoCharacterParams,
     given: &[crate::render::material::PointLight],
@@ -217,6 +229,7 @@ pub(crate) fn fill(
     cube: Option<&Handle<Image>>,
     black: &Handle<Image>,
 ) -> Handle<Image> {
+    params.ambient.w = AMBIENT_W;
     params.light_position_reach = [Vec4::ZERO; 4];
     params.light_color = [Vec4::ZERO; 4];
     params.set_lights(given);
@@ -403,8 +416,12 @@ fn light_figures(
                 Some(crate::render::material::PointLight {
                     position: root.transform_point(lamp.at),
                     reach: reach(lamp), // Fill's CALL 0x0053C870 at 0x0046B5EE
-                    // A layout lamp's intensity is 1: the factor is its flicker alone.
-                    colour: fill_colour(lamp.colour, factors.get(LampSlot::Fill(slot.id)), slot.weight()),
+                    colour: register_colour(
+                        lamp.colour,
+                        factors.get(LampSlot::Fill(slot.id)),
+                        LAYOUT_LAMP_INTENSITY,
+                        slot.weight(),
+                    ),
                 })
             })
             .collect();
@@ -462,7 +479,8 @@ fn light_figures(
             ));
             params.sun_color = sun;
             params.sun_direction = sun_direction;
-            let changed = params.light_position_reach != material.params.light_position_reach
+            let changed = params.ambient != material.params.ambient
+                || params.light_position_reach != material.params.light_position_reach
                 || params.light_color != material.params.light_color
                 || params.misc != material.params.misc
                 || params.sun_color != material.params.sun_color
@@ -574,13 +592,14 @@ mod tests {
         assert_eq!(params.light_position_reach[0].w, 7.5);
     }
 
-    /// 0x0046B349: the ambient register is the ambient given plus the held ambient lights', and a figure holds none.
+    /// 0x0046B2B0-0x0046B2D4: the ambient register is the ambient given, its w 1; the held ambient lights' colours are
+    /// added (0x0046B349), and a figure holds none.
     #[test]
-    fn fill_0x0046b260_keeps_the_given_ambient() {
+    fn fill_0x0046b260_the_ambient_is_the_one_given_with_w_one() {
         let mut params = DaoCharacterParams::default();
-        params.ambient = Vec4::new(0.1, 0.2, 0.3, 0.0);
+        params.ambient = Vec4::new(0.25, 0.5, 0.75, 0.0);
         fill(&mut params, &[light(1.0, 5.0, Vec3::ONE)], None, None, &cube(1));
-        assert_eq!(params.ambient.truncate(), Vec3::new(0.1, 0.2, 0.3));
+        assert_eq!(params.ambient, Vec4::new(0.25, 0.5, 0.75, AMBIENT_W));
     }
 
     /// 0x0046B5D6-0x0046B5F7: held static light i gives position register i its place and its reach.
@@ -614,7 +633,7 @@ mod tests {
         group.choose_for(&[lamp(0.0)], false, 0.5 / FADE_RATE);
         let weight = group.slots()[0].weight();
         assert_eq!(weight, 0.5);
-        let colour = fill_colour(Vec3::new(2.0, 4.0, 6.0), 1.0, weight);
+        let colour = register_colour(Vec3::new(2.0, 4.0, 6.0), 1.0, LAYOUT_LAMP_INTENSITY, weight);
         let mut params = DaoCharacterParams::default();
         fill(&mut params, &[light(1.0, 5.0, colour)], None, None, &cube(1));
         assert_eq!(params.light_color[0].truncate(), Vec3::new(1.0, 2.0, 3.0));
@@ -633,7 +652,7 @@ mod tests {
         fill(&mut params, &three[..1], None, None, &cube(1));
         for i in 1..STATIC_LIGHTS {
             assert_eq!(params.light_position_reach[i], Vec4::ZERO);
-            assert_eq!(params.light_color[i].truncate(), Vec3::ZERO);
+            assert_eq!(params.light_color[i], Vec4::ZERO);
         }
     }
 
@@ -642,10 +661,23 @@ mod tests {
     fn fill_0x0046b260_scales_a_light_by_flicker_intensity_and_weight() {
         let (flicker, intensity) = (0.5, 3.0);
         assert_eq!(
-            fill_colour(Vec3::new(1.0, 2.0, 4.0), flicker * intensity, 0.25),
+            register_colour(Vec3::new(1.0, 2.0, 4.0), flicker, intensity, 0.25),
             Vec3::new(0.375, 0.75, 1.5)
         );
-        assert_eq!(fill_colour(Vec3::ONE, 1.0, 0.0), Vec3::ZERO);
+        assert_eq!(register_colour(Vec3::ONE, 1.0, 1.0, 0.0), Vec3::ZERO);
+    }
+
+    /// 0x0046B607-0x0046B660: flicker times intensity, that times the weight, is one factor each channel is multiplied by;
+    /// not the channel by each in turn, which rounds otherwise.
+    #[test]
+    fn fill_0x0046b260_multiplies_each_channel_by_the_one_factor() {
+        let (flicker, intensity, weight) = (0.7_f32, 1.3_f32, 0.9_f32);
+        let factor = flicker * intensity * weight;
+        let rgb = Vec3::new(0.1, 0.3, 0.7);
+        assert_eq!(
+            register_colour(rgb, flicker, intensity, weight),
+            Vec3::new(rgb.x * factor, rgb.y * factor, rgb.z * factor)
+        );
     }
 
     /// 0x0046B758-0x0046B803: a held probe gives its cube and its red, green and blue irradiance matrices.

@@ -1,6 +1,7 @@
 //! The effects' lights: a node's point light ("nplt") as it runs, and the best effect light each mesh takes as its
 //! dynamic light.
 
+use crate::render::figure_light::register_colour;
 use crate::render::lamp_flicker::{RandomWave, RandomWaveSeed};
 use crate::render::vfx::playing::{VisualEffect, node_of};
 use bevy::prelude::*;
@@ -80,12 +81,36 @@ pub struct EffectLit<M: Material> {
 
 /// An effect light as a mesh's dynamic light takes it: its place (Bevy's space), radius, colour.
 #[derive(Clone, Copy)]
-struct Lamp {
+pub(crate) struct Lamp {
     /// A cutscene actor's model's light: chosen before any other whatever the score (`LightList::LightBefore`, 0x00461EB0).
     marked: bool,
     at: Vec3,
     radius: f32,
-    colour: Vec3,
+    /// The colour register (`LightState::Fill` 0x0046B260): rgb scaled, w Color's own.
+    colour: Vec4,
+}
+
+/// `LightSlot::Weight` (0x0046A470) of a full slot (0x0046A4AB): the dynamic group's fade is not ported.
+const FULL_WEIGHT: f32 = 1.0;
+
+impl Lamp {
+    /// An effect light as `LightState::Fill` (0x0046B260, 0x0046B451-0x0046B4E2) gives it to a mesh's dynamic registers:
+    /// `ObjectNodeLight::Color` (0x0053CD90: the colour, times the effect's tint where the light takes it) with its rgb
+    /// times flicker, intensity and weight (`register_colour`), its w as it is (0x0046B4DE).
+    pub(crate) fn of(light: &LightSim, marked: bool, at: Vec3, flicker: f32) -> Self {
+        let colour = light.colour * light.tint;
+        Lamp {
+            marked,
+            at,
+            radius: light.radius,
+            colour: register_colour(colour.truncate(), flicker, light.intensity, FULL_WEIGHT).extend(colour.w),
+        }
+    }
+
+    /// Its position register, w its reach (`ObjectNodePointLight::Reach` 0x0053C870, 0x0046B472), and its colour register.
+    pub(crate) fn registers(&self) -> [Vec4; 2] {
+        [self.at.extend(self.radius), self.colour]
+    }
 }
 
 /// Each mesh's effect light, as the engine chooses one per object into its dynamic light
@@ -129,18 +154,13 @@ pub(crate) fn light_meshes(
             if let Ok(cut) = cut.get(effect.owner) {
                 l.apply_cut(cut, &effect.bound);
             }
-            let factor = l.tick(dt, &mut seed) * l.intensity;
+            let flicker = l.tick(dt, &mut seed);
             let Some(at) =
                 node_of(&effect.nodes, &effect.extra_nodes, l.item, l.copy).and_then(|n| globals.get(n).ok())
             else {
                 continue;
             };
-            let lamp = Lamp {
-                marked: cut.contains(effect.owner),
-                at: at.translation(),
-                radius: l.radius,
-                colour: (l.colour * l.tint).truncate() * factor,
-            };
+            let lamp = Lamp::of(l, cut.contains(effect.owner), at.translation(), flicker);
             if l.domain == 1 {
                 figures.push(lamp);
             } else {
@@ -150,6 +170,20 @@ pub(crate) fn light_meshes(
     }
     light_kind(&mut commands, &statics, &mut static_materials, &level);
     light_kind(&mut commands, &characters, &mut character_materials, &figures);
+}
+
+/// The best of `lamps` for a body of that centre and size (Bevy's space), as its dynamic registers: none where no lamp
+/// reaches it, its registers then zero (`LightState::Fill` 0x0046B260, 0x0046B4FA-0x0046B53E).
+pub(crate) fn best_light(lamps: &[Lamp], centre: Vec3, size: f32) -> Option<[Vec4; 2]> {
+    lamps
+        .iter()
+        .filter_map(|l| {
+            let reach = l.radius + size;
+            let d = l.at.distance(centre);
+            (d < reach).then_some(((l.marked, reach - d), l))
+        })
+        .max_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.total_cmp(&b.0.1)))
+        .map(|(_, l)| l.registers())
 }
 
 /// The best lamp of `lamps` for each mesh of a material, given as its dynamic light.
@@ -182,15 +216,7 @@ fn light_kind<M: crate::render::material::TakesDynamicLight>(
         }
         let centre = global.transform_point(Vec3::from(aabb.center));
         let size = Vec3::from(aabb.half_extents).length() * global.scale().max_element();
-        let best = lamps
-            .iter()
-            .filter_map(|l| {
-                let reach = l.radius + size;
-                let d = l.at.distance(centre);
-                (d < reach).then_some(((l.marked, reach - d), l))
-            })
-            .max_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.total_cmp(&b.0.1)))
-            .map(|(_, l)| [l.at.extend(l.radius), l.colour.extend(1.0)]);
+        let best = best_light(lamps, centre, size);
         match (best, lit) {
             (Some(light), Some(lit)) => {
                 if materials.get(&lit.own).is_some_and(|m| m.dynamic_light() != light)
@@ -241,6 +267,49 @@ mod tests {
             flicker: None,
             intensity: 1.0,
         }
+    }
+
+    /// `LightState::Fill` (0x0046B260, 0x0046B451-0x0046B472): a held dynamic light gives the position register its place
+    /// and, in w, its reach (`ObjectNodePointLight::Reach` 0x0053C870, the radius).
+    #[test]
+    fn fill_0x0046b260_a_dynamic_lights_position_register_holds_its_place_and_reach() {
+        let light = sim(0.0);
+        let [position, _] = Lamp::of(&light, false, Vec3::new(1.0, 2.0, 3.0), 1.0).registers();
+        assert_eq!(position, Vec4::new(1.0, 2.0, 3.0, 5.0));
+    }
+
+    /// 0x0046B482-0x0046B4E2: a dynamic light's colour register is Color's (the colour times the effect's tint, 0x0053CD90)
+    /// rgb times flicker x intensity x weight, and Color's w as it is, not scaled.
+    #[test]
+    fn fill_0x0046b260_a_dynamic_lights_colour_is_scaled_but_not_its_w() {
+        let mut light = sim(0.0);
+        light.colour = Vec4::new(1.0, 2.0, 4.0, 0.5);
+        light.tint = Vec4::new(2.0, 2.0, 2.0, 0.5);
+        light.intensity = 0.5;
+        let [_, colour] = Lamp::of(&light, false, Vec3::ZERO, 0.5).registers();
+        assert_eq!(colour, Vec4::new(0.5, 1.0, 2.0, 0.25));
+    }
+
+    /// 0x0046B4DE: a light whose Color has w 0 still lights: the w is carried, and the rgb is not gated by it.
+    #[test]
+    fn fill_0x0046b260_a_dynamic_light_of_zero_w_keeps_its_colour() {
+        let mut light = sim(0.0);
+        light.colour = Vec4::new(1.0, 0.5, 0.25, 0.0);
+        let registers = best_light(&[Lamp::of(&light, false, Vec3::ZERO, 1.0)], Vec3::ZERO, 1.0);
+        assert_eq!(
+            registers,
+            Some([Vec4::new(0.0, 0.0, 0.0, 5.0), Vec4::new(1.0, 0.5, 0.25, 0.0)])
+        );
+    }
+
+    /// 0x0046B4FA-0x0046B53E: with no dynamic light held, no register is filled: a mesh out of every light's reach takes
+    /// none.
+    #[test]
+    fn fill_0x0046b260_no_dynamic_light_in_reach_gives_no_registers() {
+        let lamp = Lamp::of(&sim(0.0), false, Vec3::new(10.0, 0.0, 0.0), 1.0);
+        assert_eq!(best_light(&[lamp], Vec3::ZERO, 1.0), None);
+        assert_eq!(best_light(&[], Vec3::ZERO, 1.0), None);
+        assert!(best_light(&[lamp], Vec3::new(8.0, 0.0, 0.0), 1.0).is_some());
     }
 
     #[test]
