@@ -1100,7 +1100,8 @@ pub struct Watched {
 
 /// `Rect::ContainsPointWithMargin` (0x0070A9B0): the point `p` is in the rect at `origin` (left +0, top +4) of `size`
 /// (width +8, height +0xC) less `margin` from each end of its axis: on each, from origin + margin inclusive, up to short of
-/// origin + size - margin. Pixels.
+/// origin + size - margin. The exe's are ints, its sums exact: the callers give whole pixels, which keep the floats' sums as
+/// exact.
 pub fn contains_point_with_margin(origin: [f32; 2], size: [f32; 2], p: [f32; 2], margin: [f32; 2]) -> bool {
     origin[0] + margin[0] <= p[0]
         && p[0] < size[0] - margin[0] + origin[0]
@@ -3197,6 +3198,22 @@ mod tests {
         assert!(!inside([95.0, 50.0]));
         assert!(!inside([50.0, 5.0]));
         assert!(!inside([50.0, 95.0]));
+    }
+
+    /// 0x0070A9B0 with no margins, as `RebuildDragSelection` calls it (0 and 0 pushed at 0x007123A7, 0x007123A9) with the
+    /// drag's box in whole pixels: width + left is the far corner itself (0x0070A9C6..0x0070A9CB, ints), so the near
+    /// corner's pixel is inside, the last pixel short of the far corner is inside, and the far corner's on either axis is not.
+    #[test]
+    fn without_margins_the_far_bound_is_the_far_corner_itself() {
+        let (near, far) = ([1237.0, 613.0], [1911.0, 1079.0]);
+        let size = [far[0] - near[0], far[1] - near[1]];
+        let inside = |p: [f32; 2]| contains_point_with_margin(near, size, p, [0.0; 2]);
+        assert!(inside(near));
+        assert!(inside([far[0] - 1.0, far[1] - 1.0]));
+        assert!(!inside([far[0], far[1] - 1.0]));
+        assert!(!inside([far[0] - 1.0, far[1]]));
+        assert!(!inside([near[0] - 1.0, near[1]]));
+        assert!(!inside([near[0], near[1] - 1.0]));
     }
 
     /// `World::IsObjectOnScreen` (0x007C4D20) tests the pixel against the client rect from 0 by 0x0070A9B0: a pixel on the

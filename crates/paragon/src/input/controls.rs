@@ -518,6 +518,13 @@ impl Pointer<'_, '_> {
         Vec2::new(x as f32, y as f32) / scale
     }
 
+    /// A logical position's whole physical pixel, each axis truncated toward zero as `ProjectToScreenInt` (0x00465700)
+    /// makes the projection's (`_ftol2_sse` 0x008E34F0): the inverse of [`Self::logical`].
+    pub fn pixel(&self, logical: Vec2) -> Vec2 {
+        let scale = self.window.single().map_or(1.0, |w| w.scale_factor());
+        (logical * scale).trunc()
+    }
+
     pub fn physical(&self) -> Option<IVec2> {
         let window = self.window.single().ok()?;
         #[cfg(feature = "gui")]
@@ -1205,9 +1212,18 @@ pub(crate) fn drag_box(
                     .iter()
                     .filter_map(|(o, place)| {
                         let p = camera.world_to_viewport(eye, place.translation()).ok()?;
-                        let size = (high - low).to_array();
-                        paragon_core::camera::contains_point_with_margin(low.to_array(), size, p.to_array(), [0.0; 2])
-                            .then_some(o.0)
+                        // The exe's test is all in ints (0x007123B4): the box's left, top, width and height in the
+                        // window's physical pixels and the projection's whole pixel, so width + left is the far corner
+                        // itself, with no rounding. Whole numbers keep the floats' sums as exact.
+                        let corner = from.min(at);
+                        let size = (from.max(at) - corner).as_vec2().to_array();
+                        paragon_core::camera::contains_point_with_margin(
+                            corner.as_vec2().to_array(),
+                            size,
+                            pointer.pixel(p).to_array(),
+                            [0.0; 2],
+                        )
+                        .then_some(o.0)
                     })
                     .collect();
                 // `InclusiveDragSelect` (input 49, `IsDown` at 0x0071220F), the numbered input and not the Shift key itself.
