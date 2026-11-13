@@ -2333,6 +2333,33 @@ mod tests {
         );
     }
 
+    /// 0x00764622-0x00764627: an icon floaty is of kind 3, and a lookup by that kind finds it.
+    #[test]
+    fn icon_floaty_is_kind_0x00764620_an_icon_floaty_is_kind_3() {
+        assert_eq!(Kind::Icon as i32, 3);
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(7, "PlotGiver");
+        let id = layer.find(7, Kind::Icon).unwrap();
+        assert_eq!(layer.floaties[&id].kind, Kind::Icon);
+    }
+
+    /// 0x00764627: an icon floaty is of no other kind: no lookup by another kind finds it, it counts as none of the
+    /// owner's messages, and a damage signal does not take it for the owner's arrow.
+    #[test]
+    fn icon_floaty_is_kind_0x00764620_an_icon_floaty_is_no_other_kind() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(7, "PlotGiver");
+        let icon = layer.find(7, Kind::Icon).unwrap();
+        for kind in [Kind::Stats, Kind::Message, Kind::ActionBar, Kind::Offscreen] {
+            assert_eq!(layer.find(7, kind), None, "{kind:?}");
+        }
+        messages(&mut layer, 7, MESSAGES_PER_OWNER);
+        assert!(layer.add_message_floaty(7, "x", 0, WHITE, 0.5, None).is_none());
+        layer.signal_damage(7, true);
+        assert_ne!(layer.find(7, Kind::Offscreen).unwrap(), icon);
+        assert_eq!(layer.floaties[&icon].kind, Kind::Icon);
+    }
+
     /// A world with `n` creatures in area 1, their ids.
     fn area_creatures(w: &mut paragon_core::World, n: usize) -> Vec<u32> {
         (0..n)
