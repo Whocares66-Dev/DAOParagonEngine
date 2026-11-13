@@ -2952,6 +2952,33 @@ mod tests {
         assert!(!batch.destroy_ids.contains(&message) && !batch.destroy_ids.contains(&other));
     }
 
+    /// 0x007651F0-0x007651F9: each icon's own id is appended to the icon ids, in the order the icons are set; another
+    /// kind's floaty made between them adds nothing there.
+    #[test]
+    fn set_icon_0x007651f0_appends_the_icons_own_id() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        let first = layer.find(5, Kind::Icon).unwrap();
+        let message = layer.add_message_floaty(5, "a", 0, WHITE, 0.5, None).unwrap();
+        layer.show_floaty_icon(6, "Merchant");
+        let second = layer.find(6, Kind::Icon).unwrap();
+        let batch = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(batch.icon_ids, [first, second]);
+        assert!(!batch.icon_ids.contains(&message));
+    }
+
+    /// 0x007651FE-0x00765203: the name given is appended as given (case and spaces kept), in step with its id.
+    #[test]
+    fn set_icon_0x007651f0_appends_the_name_as_given() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, " Plot Giver ");
+        layer.show_floaty_icon(6, "merchant");
+        let ids = [layer.find(5, Kind::Icon).unwrap(), layer.find(6, Kind::Icon).unwrap()];
+        let batch = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(batch.icon_ids, ids);
+        assert_eq!(batch.icon_names, [" Plot Giver ", "merchant"]);
+    }
+
     /// A name makes an icon floaty (AddFloaty(owner, 3) at 0x0063FDFC) with a new id every call, its name queued under
     /// that id (SetIcon 0x007651F0 through vtable +0x18).
     #[test]
