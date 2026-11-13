@@ -60,6 +60,8 @@ mod tests {
                 (TABLE_ANIMATIONS, "State", 1) => Some(0),
                 (TABLE_ANIMATIONS, "Replacement", 100) => Some(110),
                 (TABLE_ANIMATIONS, "Replacement", 110) => Some(120),
+                (TABLE_ANIMATIONS, "Replacement", 130) => Some(0),
+                (1, "Replacement", 140) => Some(150),
                 _ => None,
             }
         }
@@ -109,6 +111,38 @@ mod tests {
         }
         // A creature (Stub::ReturnThis 0x0079AF30) lacking the same row does take its replacement, the row masked to 16 bits.
         assert_eq!(play_target(&Rows, 100, true, |r| r == 110), Some(110));
+        assert_eq!(play_target(&Rows, 0x1_0064, true, |r| r == 110), Some(110));
+    }
+
+    /// GetAnimReplacement (0x005CA6E0) answers the row's Replacement cell from the Animations table (table 0).
+    #[test]
+    fn a_row_answers_its_replacement_cell() {
+        assert_eq!(get_anim_replacement(&Rows, 100), 110);
+        assert_eq!(get_anim_replacement(&Rows, 110), 120);
+    }
+
+    /// A row with no Replacement, a row the table lacks, or a cell only another table has answers 0, never a failure
+    /// (GetInt's false masked to 0 at 0x005CA6FC).
+    #[test]
+    fn a_missing_replacement_answers_zero() {
+        assert_eq!(get_anim_replacement(&Rows, 250), 0, "row without the cell");
+        assert_eq!(get_anim_replacement(&Rows, 9999), 0, "row the table lacks");
+        assert_eq!(get_anim_replacement(&Rows, 140), 0, "only table 1 has it");
+    }
+
+    /// A stored Replacement of 0 answers 0, the same as none.
+    #[test]
+    fn a_stored_zero_replacement_answers_zero_like_none() {
+        assert_eq!(get_anim_replacement(&Rows, 130), get_anim_replacement(&Rows, 250));
+        assert_eq!(get_anim_replacement(&Rows, 130), 0);
+    }
+
+    /// The row is looked up as given, not masked to 16 bits (0x005CA6EE pushes it unchanged); CCObject::Play masks it
+    /// before asking.
+    #[test]
+    fn the_row_is_looked_up_unmasked() {
+        assert_eq!(get_anim_replacement(&Rows, 0x1_0064), 0);
+        assert_eq!(get_anim_replacement(&Rows, 0x1_0064 & 0xffff), 110);
         assert_eq!(play_target(&Rows, 0x1_0064, true, |r| r == 110), Some(110));
     }
 
