@@ -1900,13 +1900,34 @@ mod tests {
         );
     }
 
+    /// 0x00606849-0x00606856: the message's width (+4) and height (+8) become the layer's stage (+0x18, +0x1C).
     #[test]
-    fn the_movie_tells_its_stage() {
+    fn update_floaty_layer_stage_size_0x00606840_the_message_sets_the_stage() {
         let mut tree = crate::ui::tree::Tree::default();
         stage_size(&mut tree, "GUI.UpdateFloatyLayerStageSize 1920 1080");
         assert_eq!(tree.floaty_stage, Some((1920.0, 1080.0)));
-        stage_size(&mut tree, "GUI.Other 1 2");
-        assert_eq!(tree.floaty_stage, Some((1920.0, 1080.0)));
+    }
+
+    /// 0x0060684D-0x00606856: the two words are moved as they are, width to width and height to height: no rounding,
+    /// no scaling, no swap.
+    #[test]
+    fn update_floaty_layer_stage_size_0x00606840_the_size_is_copied_as_it_is() {
+        let mut tree = crate::ui::tree::Tree::default();
+        stage_size(&mut tree, "GUI.UpdateFloatyLayerStageSize 1280.5 720.25");
+        let (w, h) = tree.floaty_stage.unwrap();
+        assert_eq!(w.to_bits(), 1280.5f32.to_bits());
+        assert_eq!(h.to_bits(), 720.25f32.to_bits());
+        stage_size(&mut tree, "GUI.UpdateFloatyLayerStageSize 600 800");
+        assert_eq!(tree.floaty_stage, Some((600.0, 800.0)));
+    }
+
+    /// 0x00606853, 0x00606856: a later message overwrites the stage an earlier one set.
+    #[test]
+    fn update_floaty_layer_stage_size_0x00606840_a_later_message_replaces_the_stage() {
+        let mut tree = crate::ui::tree::Tree::default();
+        stage_size(&mut tree, "GUI.UpdateFloatyLayerStageSize 1920 1080");
+        stage_size(&mut tree, "GUI.UpdateFloatyLayerStageSize 1024 768");
+        assert_eq!(tree.floaty_stage, Some((1024.0, 768.0)));
     }
 }
 
