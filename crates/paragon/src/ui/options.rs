@@ -14,7 +14,8 @@
 //! the screen says so. The window starts at the file's resolution as the game's does
 //! ([`Options::resolution`]; PARAGON_SIZE overrides it), windowed; a change of it or of the mode is not applied, the lists of resolutions and anti-aliasing levels are stand-ins for the device's.
 //!
-//! A change is live (the engine's options object is changed by `SetClientOptionMessage` at once) but kept only by OK: leaving
+//! A change is live (the engine's options object is changed by `SetClientOptionMessage` at once; the resolution's and the
+//! anti-aliasing's choices and the vsync wait for OK, `ApplyVideoSelections` 0x005DEE10) but kept only by OK: leaving
 //! every close of the screen puts the kept values back, and its show takes the live ones as the backup (options_menu.rs; GUIOptions::OnShow 0x0072EBE0, Close 0x0072EC00, DAOLib dev/GUI.md).
 
 // What the Options screen alone uses is not used in a build without the interface.

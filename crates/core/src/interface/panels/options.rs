@@ -85,6 +85,14 @@ const RESOLUTIONS: [(u32, u32); 10] = [
 ];
 const SAMPLES: [i32; 4] = [0, 2, 4, 8];
 
+/// The movie's resolution choice, an index in the resolutions listed (`CClientOptions` +0x8C0, read by
+/// `ApplyVideoSelections` 0x005DEE14).
+pub const SCREEN_RES_INDEX: &str = "ScreenResIndex";
+
+/// The movie's anti-aliasing choice, an index in the levels listed (`CClientOptions` +0x90C, read by
+/// `ApplyVideoSelections` 0x005DEF4F).
+pub const ANTIALIAS_INDEX: &str = "AntialiasIndex";
+
 /// The options Paragon does not act on, with their label's and their tooltip's string in the talk table (the movie's
 /// `Localization.Strings.LOC_*`, whose ids the movie asks `GetTlkString` for): the screen shows the game's value and the
 /// option does nothing, and says so: a `*` after the label and a line in the tooltip ([`annotate`]). What Paragon does act on
@@ -257,7 +265,9 @@ impl Options {
     }
 
     /// OK: the values are kept, and Paragon's file's text is what is to be written: the keys that differ from the game's.
+    /// The save (`SaveToDragonAgeIni` 0x005E6280) first applies the screen's choices ([`Self::apply_video_selections`]).
     pub fn commit(&mut self) -> String {
+        self.apply_video_selections();
         self.kept = self.values.clone();
         let mut text = String::new();
         let mut section = "";
@@ -336,8 +346,43 @@ impl Options {
     /// `LoadFromDragonAgeIni` also writes 0x00C1EB50, at 0x005E66A1, and the options' apply takes a changed UseVSync to the
     /// graphics' slot 0xE0). The RefreshRate and the triple
     /// buffering are the full-screen device's and not read here (a windowed device's refresh is the desktop's).
+    /// The global is the option as last applied (the save's `ApplyVideoSelections` or the load), so it is the kept value: a
+    /// change on the screen waits for OK.
     pub fn vsync(&self) -> bool {
-        self.number("VideoOptions.UseVSync") != 0.0
+        let option = "VideoOptions.UseVSync";
+        self.kept
+            .get(option)
+            .map(String::as_str)
+            .or_else(|| DEFAULTS.iter().find(|d| d.1 == option).map(|d| d.2))
+            .and_then(|t| t.parse::<f32>().ok())
+            .is_some_and(|v| v != 0.0)
+    }
+
+    /// `CClientOptions::ApplyVideoSelections` (0x005DEE10), the save's first act: the screen's choices made the options. The
+    /// resolution chosen ([`SCREEN_RES_INDEX`], +0x8C0) becomes ResolutionWidth and ResolutionHeight (+0x420, +0x430) from
+    /// the resolutions listed, and the anti-aliasing chosen ([`ANTIALIAS_INDEX`], +0x90C) AntialiasingLevel (+0x4D0); a
+    /// choice below 0 or past its list's end changes nothing (the `JL` and `JGE` at 0x005DEE24/0x005DEE4C, 0x005DEF5E/
+    /// 0x005DEF8D). The lists are built again from the options (`BuildResolutionChoices`), so a choice applied is spent. The
+    /// refresh rate's and +0x92C's choices are the device's lists, which Paragon does not offer; the vsync's global is
+    /// [`Self::vsync`].
+    pub fn apply_video_selections(&mut self) {
+        let chosen = |o: &Self, key: &str| {
+            o.values
+                .get(key)
+                .and_then(|v| v.trim().parse::<i64>().ok())
+                .and_then(|i| usize::try_from(i).ok())
+        };
+        if let Some((w, h)) = chosen(self, SCREEN_RES_INDEX).and_then(|i| self.resolutions().get(i).copied()) {
+            self.values.insert("VideoOptions.ResolutionWidth".into(), w.to_string());
+            self.values
+                .insert("VideoOptions.ResolutionHeight".into(), h.to_string());
+        }
+        if let Some(s) = chosen(self, ANTIALIAS_INDEX).and_then(|i| self.samples().get(i).copied()) {
+            self.values
+                .insert("VideoOptions.AntialiasingLevel".into(), s.to_string());
+        }
+        self.values.remove(SCREEN_RES_INDEX);
+        self.values.remove(ANTIALIAS_INDEX);
     }
 
     /// The configured size (the file's, else the window's).
@@ -363,20 +408,22 @@ impl Options {
     /// `ClientOptions.<rest>` as the movie reads it.
     pub fn get(&self, rest: &[&str]) -> Option<String> {
         match rest {
-            ["ScreenResIndex"] => self
-                .resolutions()
-                .iter()
-                .position(|r| *r == self.size())
-                .map(|i| i.to_string()),
+            [SCREEN_RES_INDEX] => self.values.get(SCREEN_RES_INDEX).cloned().or_else(|| {
+                self.resolutions()
+                    .iter()
+                    .position(|r| *r == self.size())
+                    .map(|i| i.to_string())
+            }),
             ["ScreenResList", n] => {
                 let (w, h) = *self.resolutions().get(n.parse::<usize>().ok()?)?;
                 Some(format!("{w} x {h}"))
             }
-            ["AntialiasIndex"] => self
-                .samples()
-                .iter()
-                .position(|s| *s == self.number("VideoOptions.AntialiasingLevel") as i32)
-                .map(|i| i.to_string()),
+            [ANTIALIAS_INDEX] => self.values.get(ANTIALIAS_INDEX).cloned().or_else(|| {
+                self.samples()
+                    .iter()
+                    .position(|s| *s == self.number("VideoOptions.AntialiasingLevel") as i32)
+                    .map(|i| i.to_string())
+            }),
             ["AntialiasList", n] => self.samples().get(n.parse::<usize>().ok()?).map(i32::to_string),
             [section, key] => self.text(&format!("{section}.{key}")).map(str::to_owned),
             _ => None,
@@ -426,27 +473,10 @@ impl Options {
             .collect()
     }
 
-    /// `SetClientOptionMessage <option> <value>`.
+    /// `SetClientOptionMessage <option> <value>`. A choice from a list ([`SCREEN_RES_INDEX`], [`ANTIALIAS_INDEX`]) is held
+    /// as the screen's value, and made the options by OK ([`Self::apply_video_selections`]).
     pub fn set(&mut self, option: &str, value: &str) {
-        let index = value.trim().parse::<usize>().ok();
-        match (option, index) {
-            ("ScreenResIndex", Some(i)) => {
-                if let Some((w, h)) = self.resolutions().get(i).copied() {
-                    self.values.insert("VideoOptions.ResolutionWidth".into(), w.to_string());
-                    self.values
-                        .insert("VideoOptions.ResolutionHeight".into(), h.to_string());
-                }
-            }
-            ("AntialiasIndex", Some(i)) => {
-                if let Some(s) = self.samples().get(i) {
-                    self.values
-                        .insert("VideoOptions.AntialiasingLevel".into(), s.to_string());
-                }
-            }
-            _ => {
-                self.values.insert(option.to_owned(), value.trim().to_owned());
-            }
-        }
+        self.values.insert(option.to_owned(), value.trim().to_owned());
     }
 
     /// The screen's show (`GUIOptions::OnShow` 0x0072EBE0): the live values copied into the backup that a close puts back.
@@ -544,8 +574,117 @@ mod tests {
             Some("1920 x 1200")
         );
         o.set("ScreenResIndex", "1");
+        // The choice is made the resolution by OK (`ApplyVideoSelections` 0x005DEE10, from the save).
+        o.commit();
         assert_eq!(o.get(&["VideoOptions", "ResolutionWidth"]).as_deref(), Some("1024"));
         assert_eq!(o.count("ScreenResList"), Some(n));
+    }
+
+    /// An entry of a list the movie reads, as numbers: a resolution's width and height.
+    fn listed(o: &Options, n: usize) -> (u32, u32) {
+        let text = o.get(&["ScreenResList", &n.to_string()]).unwrap();
+        let (w, h) = text.split_once(" x ").unwrap();
+        (w.parse().unwrap(), h.parse().unwrap())
+    }
+
+    /// `ApplyVideoSelections` (0x005DEE10): a resolution choice in its list becomes ResolutionWidth and ResolutionHeight
+    /// (0x005DEE92, 0x005DEED5) at the apply, and not before: while the screen is open the choice is the screen's alone,
+    /// and a close (`RevertAll`) puts it back.
+    #[test]
+    fn a_resolution_choice_in_its_list_becomes_the_resolution_at_the_apply() {
+        let mut o = options();
+        let want = listed(&o, 1);
+        o.set(SCREEN_RES_INDEX, "1");
+        assert_eq!(o.get(&[SCREEN_RES_INDEX]).as_deref(), Some("1"));
+        assert_eq!(o.resolution(), (1920, 1200), "not applied before the apply");
+        o.apply_video_selections();
+        assert_eq!(o.resolution(), want);
+        // A close before OK: the choice is gone, the resolution as it was.
+        let mut o = options();
+        o.backup();
+        o.set(SCREEN_RES_INDEX, "1");
+        o.revert();
+        o.commit();
+        assert_eq!(o.resolution(), (1920, 1200));
+    }
+
+    /// A resolution choice below 0 (JL 0x005DEE24) or at or past the list's end (JGE 0x005DEE4C) changes nothing.
+    #[test]
+    fn a_resolution_choice_out_of_its_list_changes_nothing() {
+        let o = options();
+        let n = o.count("ScreenResList").unwrap();
+        for bad in ["-1".to_owned(), n.to_string(), (n + 5).to_string()] {
+            let mut o = options();
+            o.set(SCREEN_RES_INDEX, &bad);
+            o.apply_video_selections();
+            assert_eq!(o.resolution(), (1920, 1200), "{bad}");
+        }
+    }
+
+    /// An anti-aliasing choice in its list becomes AntialiasingLevel (0x005DEFCC); one below 0 (0x005DEF5E) or past the
+    /// end (0x005DEF8D) changes nothing.
+    #[test]
+    fn an_antialiasing_choice_in_its_list_becomes_the_level() {
+        let mut o = options();
+        o.set(ANTIALIAS_INDEX, "2");
+        o.apply_video_selections();
+        assert_eq!(o.number("VideoOptions.AntialiasingLevel"), SAMPLES[2] as f32);
+        for bad in ["-1".to_owned(), SAMPLES.len().to_string()] {
+            let mut o = options();
+            o.set("VideoOptions.AntialiasingLevel", "4");
+            o.set(ANTIALIAS_INDEX, &bad);
+            o.apply_video_selections();
+            assert_eq!(o.number("VideoOptions.AntialiasingLevel"), 4.0, "{bad}");
+        }
+    }
+
+    /// Each choice is applied on its own: an out-of-range one skips its own block only (0x005DEE24 to 0x005DEED7).
+    #[test]
+    fn each_choice_is_applied_on_its_own() {
+        let mut o = options();
+        o.set(SCREEN_RES_INDEX, "-1");
+        o.set(ANTIALIAS_INDEX, "1");
+        o.apply_video_selections();
+        assert_eq!(o.resolution(), (1920, 1200));
+        assert_eq!(o.number("VideoOptions.AntialiasingLevel"), SAMPLES[1] as f32);
+        let mut o = options();
+        let want = listed(&o, 0);
+        o.set(SCREEN_RES_INDEX, "0");
+        o.set(ANTIALIAS_INDEX, "99");
+        o.apply_video_selections();
+        assert_eq!(o.resolution(), want);
+        assert_eq!(o.number("VideoOptions.AntialiasingLevel"), 0.0);
+    }
+
+    /// The vsync global (0x00C1EB50) is UseVSync as of the last apply (0x005DF071): a change on the screen takes effect at
+    /// OK, and a close before it leaves the vsync as it was.
+    #[test]
+    fn the_vsync_follows_usevsync_at_the_apply() {
+        let mut o = Options::from_texts(Some("[VideoOptions]\nUseVSync=1\n"), None);
+        assert!(o.vsync());
+        o.backup();
+        o.set("VideoOptions.UseVSync", "0");
+        assert!(o.vsync(), "not before the apply");
+        o.revert();
+        assert!(o.vsync());
+        o.set("VideoOptions.UseVSync", "0");
+        o.commit();
+        assert!(!o.vsync());
+    }
+
+    /// The save (`SaveToDragonAgeIni` 0x005E6280) applies the choices before it writes, so the chosen resolution is what is
+    /// written and kept.
+    #[test]
+    fn the_save_writes_the_applied_resolution() {
+        let mut o = options();
+        let (w, h) = listed(&o, 0);
+        o.set(SCREEN_RES_INDEX, "0");
+        let text = o.commit();
+        assert!(text.contains(&format!("ResolutionWidth={w}\n")), "{text}");
+        assert!(text.contains(&format!("ResolutionHeight={h}\n")), "{text}");
+        // Kept: a close after OK keeps it.
+        o.revert();
+        assert_eq!(o.resolution(), (w, h));
     }
 
     /// `CreateMainWindow` (0x00416760) makes the window's client area the client options' ResolutionWidth (+0x420) by

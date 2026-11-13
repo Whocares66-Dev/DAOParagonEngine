@@ -5,13 +5,15 @@ use paragon_core::panels::options::Options;
 
 /// D3DGraphicsDriverManager::ResetDevice 0x00865B40: the presentation interval follows `VideoOptions.UseVSync` each reset
 /// (0x00865B83): the display's refresh when it is set, immediate when it is not, so a change of the option is a change of the
-/// interval at the next apply.
+/// interval at the next apply (`ApplyVideoSelections` 0x005DEE10, from the save at OK).
 #[test]
 fn reset_device_0x00865b40_takes_the_vsync_from_the_options_each_time() {
     let mut options = Options::from_texts(None, None);
     options.set("VideoOptions.UseVSync", "1");
+    options.commit();
     assert!(options.vsync());
     options.set("VideoOptions.UseVSync", "0");
+    options.commit();
     assert!(!options.vsync());
 }
 
