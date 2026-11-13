@@ -141,4 +141,42 @@ mod tests {
         assert_eq!(s.random_vertex(&mut seed), s.vertices()[38]);
         assert_eq!(seed, 0x0026_9EC3);
     }
+
+    #[test]
+    fn every_call_returns_the_one_shared_table() {
+        let a = get_geodesic_sphere();
+        let b = get_geodesic_sphere();
+        assert!(std::ptr::eq(a, b));
+    }
+
+    #[test]
+    fn the_table_is_built_once_and_later_calls_get_it_unchanged() {
+        let before = get_geodesic_sphere().vertices().to_vec();
+        for _ in 0..10 {
+            random_direction();
+        }
+        let after = get_geodesic_sphere();
+        assert_eq!(after.vertices(), &before[..]);
+        assert!(std::ptr::eq(
+            after.vertices().as_ptr(),
+            get_geodesic_sphere().vertices().as_ptr()
+        ));
+    }
+
+    #[test]
+    fn the_table_is_the_sphere_cut_to_2_levels() {
+        assert_eq!(LEVELS, 2);
+        let s = get_geodesic_sphere();
+        assert_eq!(s.vertices().len(), 162);
+        assert_eq!(s.vertices(), GeodesicSphere::new(2).vertices());
+    }
+
+    #[test]
+    fn a_random_direction_is_an_entry_of_the_shared_table() {
+        let table = get_geodesic_sphere().vertices();
+        for _ in 0..20 {
+            let d = random_direction();
+            assert!(table.contains(&d));
+        }
+    }
 }
