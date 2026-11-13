@@ -495,8 +495,8 @@ fn tint_of(text: &str) -> Option<Vec4> {
 /// m2da_base's Visual Effects, vfx_base (the table `GetRowPriority` asks `GdaStore::FindTable` for, 0x007E9CB0).
 const VISUAL_EFFECTS: i32 = 8;
 
-/// vfx_base's Priority column, by its hash (0x007E9CC8).
-pub(crate) const PRIORITY_COLUMN: u32 = 0x76E5_BBCB;
+/// The hash of the name of vfx_base's Priority, the immediate the exe hands the table's getter (0x007E9CC8).
+pub(crate) const PRIORITY_HASH: u32 = 0x76E5_BBCB;
 
 /// `CCVisualEffect::GetRowPriority` (0x007E9CA0): vfx_base's Priority of the row with this ID, read by the table's int
 /// getter by row ID and column hash (its slot +0x28, `CALL EDX` at 0x007E9CD0, the one `GETHASHEDM2DAINT` 0x00654700
@@ -507,7 +507,7 @@ pub(crate) const PRIORITY_COLUMN: u32 = 0x76E5_BBCB;
 /// loads a table's worksheet on its first use (0x004DF5FC); here the tables are the host's `Data`. The getter's own
 /// answer is dropped (nothing reads EAX after 0x007E9CD0), as `unwrap_or` drops it here.
 pub(crate) fn get_row_priority(data: &dyn paragon_core::Data, row: u32) -> i32 {
-    data.m2da_int_hashed(VISUAL_EFFECTS, PRIORITY_COLUMN as i32, row as i32)
+    data.m2da_int_hashed(VISUAL_EFFECTS, PRIORITY_HASH as i32, row as i32)
         .unwrap_or(0)
 }
 
@@ -656,7 +656,7 @@ mod tests {
     fn vfx_base(rows: &[(i32, i32)]) -> Cells {
         Cells(
             rows.iter()
-                .map(|&(id, p)| (VISUAL_EFFECTS, PRIORITY_COLUMN, id, p))
+                .map(|&(id, p)| (VISUAL_EFFECTS, PRIORITY_HASH, id, p))
                 .collect(),
         )
     }
@@ -666,7 +666,7 @@ mod tests {
     #[test]
     fn get_row_priority_0x007e9ca0_reads_the_rows_priority_cell() {
         assert_eq!(VISUAL_EFFECTS, 8);
-        assert_eq!(PRIORITY_COLUMN, 0x76E5_BBCB);
+        assert_eq!(PRIORITY_HASH, 0x76E5_BBCB);
         let table = vfx_base(&[(5, 30), (6, -4), (7, 0)]);
         assert_eq!(get_row_priority(&table, 5), 30);
         assert_eq!(get_row_priority(&table, 6), -4);
@@ -699,11 +699,11 @@ mod tests {
         assert_eq!(get_row_priority(&table, 5), 0);
     }
 
-    /// 0x007E9CA0: with no table 8 any row gives 0 (`JZ` at 0x007E9CB9); another table's cell under the same hash is
-    /// not read.
+    /// 0x007E9CA0: with no table 8 any row gives 0 (`JZ` at 0x007E9CB9); another table's cell under the same hash
+    /// gives nothing.
     #[test]
     fn get_row_priority_0x007e9ca0_gives_0_without_the_table() {
-        let other = Cells(vec![(9, PRIORITY_COLUMN, 5, 30)]);
+        let other = Cells(vec![(9, PRIORITY_HASH, 5, 30)]);
         assert_eq!(get_row_priority(&other, 5), 0);
         assert_eq!(get_row_priority(&Cells(Vec::new()), 5), 0);
     }
