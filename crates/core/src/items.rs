@@ -72,28 +72,27 @@ const TABLE_APPEARANCE: i32 = 2;
 /// areadata, the areas by their AREA_ID.
 const TABLE_AREA_DATA: i32 = 225;
 
-/// `GUIInventory::ClearNewlyAcquiredFlag` (0x00731B70): the item's NewlyAcquired off, and, if it is in the party's backpack,
-/// the same of every item there with the same `StackingGroupID` (+0x600) as its own.
+/// `GUIInventory::HandleMessage_ClearNewlyAcquiredFlagMessage` (0x00731B70): the item's NewlyAcquired off (0x00731BC3), and,
+/// where it is in one of the party inventory's two lists, the same of every item of that list with the same
+/// `StackingGroupID` (+0x600) as its own: the backpack's (the inventory's +0x8, 0x00731BF5) or the plot items' (+0x18,
+/// 0x00731C9D). An item anywhere else (worn, in the money's location, elsewhere) is the only one cleared, and an id that is
+/// not an item's (`GetItemById` 0x005D5870) clears nothing.
 pub fn clear_newly_acquired(world: &mut World, item: u32) {
-    let Some(group) = world
-        .get(item)
-        .and_then(|o| o.item.as_ref())
-        .map(|i| i.props.stacking_group)
-    else {
+    let Some(i) = world.get(item).and_then(|o| o.item.as_ref()) else {
         return;
     };
+    // The party inventory's list an item is in: Some(false) the backpack's, Some(true) the plot items'; None the money's.
+    let list = |i: &ItemData| (i.base_item != loot::COPPER).then_some(i.plot);
+    let (group, own_list) = (i.props.stacking_group, list(i));
     let party = world.party();
-    let in_pack = world
-        .get(item)
-        .and_then(|o| o.item.as_ref())
-        .is_some_and(|i| i.owner == party);
+    let in_party_lists = i.owner == party && own_list.is_some();
     let mut ids = vec![item];
-    if in_pack {
+    if in_party_lists {
         ids.extend(world.backpack(party).iter().copied());
     }
     for id in ids {
         if let Some(i) = world.get_mut(id).and_then(|o| o.item.as_mut())
-            && (id == item || i.props.stacking_group == group)
+            && (id == item || (list(i) == own_list && i.props.stacking_group == group))
         {
             i.newly_acquired = false;
         }

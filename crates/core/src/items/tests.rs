@@ -2704,6 +2704,108 @@ fn an_item_added_to_the_party_is_newly_acquired_until_the_screen_clears_it() {
     assert!(!mark(&f, a) && mark(&f, b));
 }
 
+/// A world with a creature and `n` items in the party's inventory, each marked newly acquired and in stacking group 1.
+fn marked_party_items(n: usize) -> (World, u32, Vec<u32>) {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let party = w.party();
+    let items: Vec<u32> = (0..n).map(|_| made(&mut w, 2)).collect();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    for &i in &items {
+        assert!(f.move_into(i, party));
+    }
+    for &i in &items {
+        let d = w.get_mut(i).unwrap().item.as_mut().unwrap();
+        d.newly_acquired = true;
+        d.props.stacking_group = 1.0;
+    }
+    (w, c, items)
+}
+
+fn marked(w: &World, i: u32) -> bool {
+    w.get(i).unwrap().item.as_ref().unwrap().newly_acquired
+}
+
+fn item_data(w: &mut World, i: u32) -> &mut ItemData {
+    w.get_mut(i).unwrap().item.as_mut().unwrap()
+}
+
+/// `GetItemById` (0x005D5870, 0x00731BAC): an id that is not an item's clears nothing.
+#[test]
+fn clearing_newly_acquired_for_no_item_clears_nothing() {
+    let (mut w, c, items) = marked_party_items(2);
+    clear_newly_acquired(&mut w, c);
+    clear_newly_acquired(&mut w, 0x7FFF_0000);
+    assert!(items.iter().all(|&i| marked(&w, i)));
+}
+
+/// The item's own flag (+0x620) is cleared wherever it is (0x00731BC3): here an item no one holds.
+#[test]
+fn clearing_newly_acquired_clears_the_item_wherever_it_is() {
+    let (mut w, _, _) = marked_party_items(0);
+    let loose = made(&mut w, 2);
+    item_data(&mut w, loose).newly_acquired = true;
+    clear_newly_acquired(&mut w, loose);
+    assert!(!marked(&w, loose));
+}
+
+/// In the backpack's list (the party inventory's +0x8, 0x00731BF5): every backpack item of its StackingGroupID (+0x600,
+/// 0x00731C4D) is cleared, one of another group is not.
+#[test]
+fn clearing_newly_acquired_in_the_backpack_clears_its_group_there() {
+    let (mut w, _, items) = marked_party_items(3);
+    item_data(&mut w, items[2]).props.stacking_group = 2.0;
+    clear_newly_acquired(&mut w, items[0]);
+    assert!(!marked(&w, items[0]));
+    assert!(!marked(&w, items[1]));
+    assert!(marked(&w, items[2]));
+}
+
+/// In the plot items' list (+0x18, 0x00731C9D): the group is cleared among the plot items alone, and from the backpack the
+/// plot items of the same group are left.
+#[test]
+fn clearing_newly_acquired_keeps_to_the_items_own_list() {
+    let (mut w, _, items) = marked_party_items(4);
+    item_data(&mut w, items[2]).plot = true;
+    item_data(&mut w, items[3]).plot = true;
+    clear_newly_acquired(&mut w, items[2]);
+    assert!(!marked(&w, items[2]) && !marked(&w, items[3]));
+    assert!(marked(&w, items[0]) && marked(&w, items[1]));
+    clear_newly_acquired(&mut w, items[0]);
+    assert!(!marked(&w, items[1]));
+    // Marked again, the plot item stays marked for a backpack item's clear.
+    item_data(&mut w, items[3]).newly_acquired = true;
+    item_data(&mut w, items[1]).newly_acquired = true;
+    clear_newly_acquired(&mut w, items[1]);
+    assert!(marked(&w, items[3]));
+}
+
+/// Neither list (0x00731C9D to the end): a worn item, or copper in the money's location, clears itself alone.
+#[test]
+fn clearing_newly_acquired_outside_the_two_lists_clears_the_item_alone() {
+    let (mut w, c, items) = marked_party_items(3);
+    // Copper (the money's location, +0x28) of the same group as the backpack's items.
+    item_data(&mut w, items[2]).base_item = loot::COPPER;
+    clear_newly_acquired(&mut w, items[2]);
+    assert!(!marked(&w, items[2]));
+    assert!(marked(&w, items[0]) && marked(&w, items[1]));
+    // A worn item of the same group.
+    let sword = made(&mut w, 2);
+    {
+        let data = Tables::new();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.equip(c, sword, SLOT_MAIN, -1));
+    }
+    let d = item_data(&mut w, sword);
+    d.newly_acquired = true;
+    d.props.stacking_group = 1.0;
+    clear_newly_acquired(&mut w, sword);
+    assert!(!marked(&w, sword));
+    assert!(marked(&w, items[0]) && marked(&w, items[1]));
+}
+
 /// `CCItem::LoadFromStruct` (0x00758340) reads BaseCost (0x3FD) only where the save has the field, and then whatever it holds,
 /// 0 too: a saved zero overrides the template's cost, an absent field leaves it.
 #[test]
