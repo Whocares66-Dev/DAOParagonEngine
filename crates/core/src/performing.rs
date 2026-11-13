@@ -1599,7 +1599,7 @@ mod tests {
             if table != crate::swing::SWING_TABLE {
                 return None;
             }
-            if row == crate::swing::NO_ROWS_ROW {
+            if row == crate::swing::NO_LIST_ANSWER {
                 return if column == "AttackerAnimation" { self.0 } else { None };
             }
             let r = swing_rows().get(usize::try_from(row - 1).ok()?).copied()?;

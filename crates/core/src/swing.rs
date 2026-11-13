@@ -57,7 +57,7 @@ pub const ATTACK_SWING: i32 = 107;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CombatAnimTable {
     rows: Vec<AnimRow>,
-    /// The AttackerAnimation of the table's row [`NO_ROWS_ROW`], 0 where it has none: what a key with no rows plays
+    /// The AttackerAnimation of the table's row [`NO_LIST_ANSWER`], 0 where it has none: what a key with no rows plays
     /// ([`CombatAnimTable::no_rows_animation`]).
     pub(crate) no_rows_animation: i32,
 }
@@ -72,9 +72,10 @@ pub struct AnimRow {
     pub animation: i32,
 }
 
-/// The row of the table `CombatAnimTable::PickNonRepeating` (0x00A3AFE0) answers for a key with no rows, no list or an empty
-/// one (`XOR EAX, EAX` at 0x00A3B0C6).
-pub const NO_ROWS_ROW: i32 = 0;
+/// What `CombatAnimTable::PickNonRepeating` (0x00A3AFE0) answers for a key with no rows, no list or an empty one: the exe's
+/// own 0 (`XOR EAX, EAX` at 0x00A3B0C6), not a value read from the table. The swing takes it as a row of the table, as it
+/// does every answer (0x007A8A47).
+pub const NO_LIST_ANSWER: i32 = 0;
 
 /// The table `CombatAnimTable::Load` is given for the swings (`CSSubActionHandler::Initialize`: `push 0x68`).
 pub const SWING_TABLE: i32 = 104;
@@ -98,12 +99,12 @@ impl CombatAnimTable {
         Self {
             rows,
             no_rows_animation: data
-                .m2da_int(SWING_TABLE, "AttackerAnimation", NO_ROWS_ROW, "")
+                .m2da_int(SWING_TABLE, "AttackerAnimation", NO_LIST_ANSWER, "")
                 .unwrap_or(0),
         }
     }
 
-    /// The table of these rows, its row [`NO_ROWS_ROW`] without an animation.
+    /// The table of these rows, its row [`NO_LIST_ANSWER`] without an animation.
     pub fn new(rows: Vec<AnimRow>) -> Self {
         Self {
             rows,
@@ -111,7 +112,7 @@ impl CombatAnimTable {
         }
     }
 
-    /// The animation a key with no rows plays: `PickNonRepeating` answers the table's row [`NO_ROWS_ROW`] (0x00A3B0C6), and the
+    /// The animation a key with no rows plays: `PickNonRepeating` answers the table's row [`NO_LIST_ANSWER`] (0x00A3B0C6), and the
     /// swing reads that row's AttackerAnimation as it does any picked row's, 0 where the row has none (`CSSubActionHandler::Swing`
     /// 0x007A87C0, the read at 0x007A8A47).
     pub fn no_rows_animation(&self) -> i32 {
