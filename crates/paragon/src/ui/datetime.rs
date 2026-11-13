@@ -1,11 +1,12 @@
 //! Dates and durations as the interface writes them: `DateTimeLocalization` over table 0xA2 `datetimelocalization` (0x0061FBA0 to
 //! 0x006208D0, lib-agent's reconciled batch 01; ApplyDateTimeFormat read in Ghidra). A row by its LocalizationTag, the player's
 //! locale falling back to en-us (0x0061FD34, 0x0061FD5C). Paragon plays in en-us (as `bindings.rs`), and the times are the local
-//! time, as the exe's `localtime` call. The patterns' rules are paragon-core's `panels::datetime`.
+//! time, as the exe's `localtime` call. The patterns' rules, and the row search, are paragon-core's `panels::datetime`.
 
 use crate::conversation::dialogue::Talks;
 use daolib_sys::Index;
 
+/// Table 0xA2 `datetimelocalization` (pushed to `GdaStore::FindTable` at 0x0061FBF8).
 const TABLE: i32 = 162;
 /// The locale Paragon plays in (the exe's client option +0x118).
 const LOCALE: &str = "en-us";
@@ -14,28 +15,19 @@ const AM: u32 = 0x5243F;
 /// The month names' strings, January first (the table 0x00B04628).
 const MONTHS: u32 = 336_947;
 
+use paragon_core::panels::datetime::read_column;
 pub use paragon_core::panels::datetime::{Dates, Parts};
 
 /// The locale's patterns and words, read from the table and the talk table.
 pub fn dates(install: &Index, talks: &Talks) -> Dates {
     let rows = install.worksheet_rows(TABLE).unwrap_or_default();
-    let column = |tag: &str, name: &str| {
-        rows.iter()
-            .find(|row| {
-                install
-                    .worksheet_cell(TABLE, **row, "LocalizationTag")
-                    .ok()
-                    .and_then(|c| c.text().map(|t| t == tag))
-                    .unwrap_or(false)
-            })
-            .and_then(|row| install.worksheet_cell(TABLE, *row, name).ok())
+    let cell = |row: i32, column: &str| {
+        install
+            .worksheet_cell(TABLE, row, column)
+            .ok()
             .and_then(|c| c.text().map(str::to_owned))
     };
-    let read = |name: &str| {
-        column(LOCALE, name)
-            .or_else(|| column("en-us", name))
-            .unwrap_or_default()
-    };
+    let read = |name: &str| read_column(&rows, &cell, LOCALE, name);
     let text = |id: u32| talks.string(id).unwrap_or_default();
     Dates {
         locale: LOCALE.to_owned(),

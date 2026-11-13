@@ -1,6 +1,40 @@
 //! Dates and durations as the interface writes them: the patterns and words of `DateTimeLocalization` (0x0061FBA0 to 0x006208D0)
 //! and `ApplyDateTimeFormat` (0x0061FFE0). Moved from the app's ui/datetime.rs (#392), which reads the table and the clock.
 
+/// The column naming each row's locale (its hash 0x2496775E pushed at 0x0061FC33).
+pub const TAG_COLUMN: &str = "LocalizationTag";
+/// The locale a column falls back to (the string 0x00ADFF18, pushed at 0x0061FD42).
+pub const FALLBACK_LOCALE: &str = "en-us";
+
+/// `DateTimeLocalization::ReadColumnForTag` (0x0061FBA0): the first of the table's `rows` whose LocalizationTag is `tag`,
+/// its `column`'s text, `cell` reading a row's column (none where the cell holds no text). None where no row has the tag,
+/// or the table is not there (no rows). A row found ends the search even when its cell is empty: the text is then empty,
+/// and the exe still returns true (0x0061FC87).
+pub fn read_column_for_tag<R: Copy>(
+    rows: &[R],
+    cell: &impl Fn(R, &str) -> Option<String>,
+    tag: &str,
+    column: &str,
+) -> Option<String> {
+    let row = rows
+        .iter()
+        .find(|row| cell(**row, TAG_COLUMN).as_deref() == Some(tag))?;
+    Some(cell(*row, column).unwrap_or_default())
+}
+
+/// `DateTimeLocalization::ReadColumn` (0x0061FCC0): the `column` of the player's `locale`'s row, else of en-us's
+/// (0x0061FD34, 0x0061FD5C); empty where neither row is there.
+pub fn read_column<R: Copy>(
+    rows: &[R],
+    cell: &impl Fn(R, &str) -> Option<String>,
+    locale: &str,
+    column: &str,
+) -> String {
+    read_column_for_tag(rows, cell, locale, column)
+        .or_else(|| read_column_for_tag(rows, cell, FALLBACK_LOCALE, column))
+        .unwrap_or_default()
+}
+
 /// The locale's patterns and the words they use.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Dates {
@@ -88,6 +122,81 @@ mod tests {
         hour: 12,
         minute: 5,
     };
+
+    /// A table: each row its cells by column name (a column absent where the cell holds no text).
+    fn table(rows: &[&[(&str, &str)]]) -> (Vec<usize>, impl Fn(usize, &str) -> Option<String>) {
+        let owned: Vec<Vec<(String, String)>> = rows
+            .iter()
+            .map(|r| r.iter().map(|(c, v)| (c.to_string(), v.to_string())).collect())
+            .collect();
+        let ids = (0..owned.len()).collect();
+        let cell = move |row: usize, column: &str| owned[row].iter().find(|(c, _)| c == column).map(|(_, v)| v.clone());
+        (ids, cell)
+    }
+
+    /// The row whose LocalizationTag is the tag gives its column (0x0061FC43 to 0x0061FC81).
+    #[test]
+    fn the_tagged_row_gives_its_column() {
+        let (rows, cell) = table(&[
+            &[(TAG_COLUMN, "fr-fr"), ("DateTimeFormat", "a")],
+            &[(TAG_COLUMN, "de-de"), ("DateTimeFormat", "b")],
+        ]);
+        assert_eq!(
+            read_column_for_tag(&rows, &cell, "de-de", "DateTimeFormat").as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            read_column_for_tag(&rows, &cell, "fr-fr", "DateTimeFormat").as_deref(),
+            Some("a")
+        );
+    }
+
+    /// The first row with the tag wins: the loop breaks at 0x0061FC51.
+    #[test]
+    fn the_first_row_with_the_tag_wins() {
+        let (rows, cell) = table(&[
+            &[(TAG_COLUMN, "x"), ("C", "first")],
+            &[(TAG_COLUMN, "x"), ("C", "second")],
+        ]);
+        assert_eq!(read_column_for_tag(&rows, &cell, "x", "C").as_deref(), Some("first"));
+    }
+
+    /// No row with the tag: false (0x0061FC6B), and the tag is matched exactly.
+    #[test]
+    fn no_row_with_the_tag_is_none() {
+        let (rows, cell) = table(&[&[(TAG_COLUMN, "fr-fr"), ("C", "a")]]);
+        assert_eq!(read_column_for_tag(&rows, &cell, "de-de", "C"), None);
+        assert_eq!(read_column_for_tag(&rows, &cell, "FR-FR", "C"), None);
+    }
+
+    /// No table (no rows): false (0x0061FC9A, 0x0061FC6B).
+    #[test]
+    fn no_table_is_none() {
+        let (rows, cell) = table(&[]);
+        assert_eq!(read_column_for_tag(&rows, &cell, "en-us", "C"), None);
+    }
+
+    /// A row found returns true whatever its cell holds (0x0061FC87): an empty cell is empty text, not none.
+    #[test]
+    fn a_found_row_with_no_cell_is_empty_text() {
+        let (rows, cell) = table(&[&[(TAG_COLUMN, "fr-fr")], &[(TAG_COLUMN, "fr-fr"), ("C", "later")]]);
+        assert_eq!(read_column_for_tag(&rows, &cell, "fr-fr", "C").as_deref(), Some(""));
+    }
+
+    /// ReadColumn (0x0061FCC0) takes the locale's row, else en-us's (0x0061FD5C), else nothing.
+    #[test]
+    fn read_column_falls_back_to_en_us_only_without_the_locales_row() {
+        let (rows, cell) = table(&[
+            &[(TAG_COLUMN, FALLBACK_LOCALE), ("C", "us")],
+            &[(TAG_COLUMN, "fr-fr"), ("C", "fr")],
+            &[(TAG_COLUMN, "de-de")],
+        ]);
+        assert_eq!(read_column(&rows, &cell, "fr-fr", "C"), "fr");
+        assert_eq!(read_column(&rows, &cell, "it-it", "C"), "us");
+        assert_eq!(read_column(&rows, &cell, "de-de", "C"), "");
+        let (none, cell) = table(&[&[(TAG_COLUMN, "fr-fr"), ("C", "fr")]]);
+        assert_eq!(read_column(&none, &cell, "it-it", "C"), "");
+    }
 
     /// The hours %d, the minutes and seconds %02d (0x0061FE47, 0x0061FEC3, 0x0061FF44).
     #[test]
