@@ -54,6 +54,10 @@ pub enum Screen {
     FadeToBlackLoading,
 }
 
+/// `GUI.SelectedBookPage` with no book page open: `DragonAgeGUISystem`'s constructor (0x00613B40) makes the attribute
+/// (+0x138) from -1 (0x00613B99).
+const NO_BOOK_PAGE: i32 = -1;
+
 /// The menus Tab and Shift+Tab step through, in order, wrapping (the ring DragonAgeGUISystem's constructor fills at +0x1D4:
 /// scenes 0, 8, 9, 0xF, 0x11, 0x14; 0x006164F8-0x0061671E).
 pub const CYCLE: [Screen; 6] = [
@@ -524,7 +528,11 @@ impl Tree {
         }
         // The interface's own settings, as a new profile has them.
         match path {
-            "GUI.SelectedBookPage" => return Some("0".into()),
+            // [`NO_BOOK_PAGE`], the value a book screen also writes back as it finishes (characterrecord.gfx's FinishScene).
+            // 0 is the character record's scene (`GUI_CHARACTER_RECORD`): navbar.gfx's NavButton selects the button whose
+            // scene is the page, so 0 lit its first button.
+            "GUI.SelectedBookPage" => return Some(NO_BOOK_PAGE.to_string()),
+            // Open: the constructor (0x00613B40) builds `MinimapOpen` (+0x148) from a byte set to 1 (0x00613BCD).
             "GUI.MinimapOpen" => return Some("1".into()),
             "Area.Name" => return Some(self.area.clone()),
             // The tooltip's text, a string the GUI keeps that the movies write: blank until one does (the GUI system's constructor
@@ -629,6 +637,10 @@ impl Tree {
                 ["DragData", field] => paragon_core::views::drag_data_default(field).map(Into::into),
                 // The book the screens are read in, drawn behind and over them while one is up.
                 ["ShowBookBack"] => Some(u8::from(self.book_up()).to_string()),
+                // Clear, until a movie writes them: the constructor (0x00613B40) builds `ShowRawFormattingTags` (+0x238)
+                // from a byte of 0 (0x00613D16, attribute at 0x00613D1A) and `QuickbarXMax` (+0x258) from an int of 0
+                // (0x00613D3E, attribute at 0x00613D42).
+                ["ShowRawFormattingTags" | "QuickbarXMax"] => Some("0".into()),
                 _ => None,
             },
             // An empty hint is the engine's value, which the movie ignores; its own `SetText("")` leaves Ruffle's field showing
@@ -2314,7 +2326,10 @@ mod tests {
     #[test]
     fn what_the_interface_wrote_is_read_back() {
         let mut t = tree();
-        assert_eq!(t.get("GUI.SelectedBookPage").as_deref(), Some("0"));
+        assert_eq!(t.get("GUI.SelectedBookPage").as_deref(), Some("-1"));
+        assert_eq!(t.get("GUI.MinimapOpen").as_deref(), Some("1"));
+        assert_eq!(t.get("GUI.ShowRawFormattingTags").as_deref(), Some("0"));
+        assert_eq!(t.get("GUI.QuickbarXMax").as_deref(), Some("0"));
         t.written.insert("GUI.SelectedBookPage".into(), "2".into());
         assert_eq!(t.get("GUI.SelectedBookPage").as_deref(), Some("2"));
     }
