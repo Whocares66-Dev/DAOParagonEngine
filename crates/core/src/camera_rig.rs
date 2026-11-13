@@ -764,6 +764,66 @@ mod tests {
         assert_eq!(kinds, [SCALAR_BLEND]);
     }
 
+    /// `ReleaseAllBehaviours` (0x006C3D60) empties the list whatever it holds (`ECDynArray::Clear` at 0x006C3DC3); an empty
+    /// list stays empty.
+    #[test]
+    fn release_all_behaviours_empties_the_list() {
+        let mut rig = Rig::default();
+        rig.release_all_behaviours();
+        assert!(rig.behaviours().is_empty());
+        rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
+        rig.add_behaviour(LOOK_AT, LOOK_AT_KEY);
+        rig.add_behaviour(ORBIT, 2);
+        rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
+        rig.add_behaviour(6, 9);
+        rig.add_behaviour(6, 9);
+        rig.release_all_behaviours();
+        assert!(rig.behaviours().is_empty());
+    }
+
+    /// Only the list is touched: the place, orientation and field of view keep the values the blends under way had given
+    /// them, and the next update moves nothing.
+    #[test]
+    fn release_all_behaviours_leaves_the_camera_where_it_is() {
+        let mut rig = Rig::default();
+        rig.set_fov(60.0, 0.0, 0);
+        rig.set_position([4.0, 0.0, 0.0, 0.0], 1.0, 0);
+        rig.set_fov(20.0, 1.0, 0);
+        rig.set_orientation(Quat::from_rotation_z(1.0), 1.0, true);
+        for _ in 0..5 {
+            rig.update_blends(0.1);
+        }
+        let (place, fov, orientation) = (rig.place, rig.fov, rig.orientation);
+        assert!(
+            (place[0] - 2.0).abs() < 1e-3 && (fov - 40.0).abs() < 1e-2,
+            "{place:?} {fov}"
+        );
+        rig.release_all_behaviours();
+        assert_eq!((rig.place, rig.fov, rig.orientation), (place, fov, orientation));
+        rig.update_blends(0.1);
+        assert_eq!(
+            (rig.place, rig.blended, rig.fov, rig.orientation),
+            (place, place, fov, orientation)
+        );
+    }
+
+    /// The rig works on after it: records are added and run as on a new rig.
+    #[test]
+    fn release_all_behaviours_leaves_the_rig_usable() {
+        let mut rig = Rig::default();
+        rig.add_behaviour(ORBIT, 2);
+        rig.set_fov(30.0, 1.0, 0);
+        rig.release_all_behaviours();
+        rig.set_fov(60.0, 0.0, 0);
+        rig.set_fov(30.0, 1.0, 0);
+        assert_eq!(rig.behaviours().len(), 1);
+        for _ in 0..11 {
+            rig.update_blends(0.1);
+        }
+        assert_eq!(rig.fov, 30.0);
+        assert!(rig.behaviours().is_empty());
+    }
+
     /// `CameraRigBehaviour::CameraRigBehaviour` (0x006C23F0) clears every record the pool hands out: a new record holds no
     /// data, also where it takes the place of a filled one under its key, and running it moves nothing.
     #[test]
