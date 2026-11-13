@@ -754,6 +754,9 @@ impl FrameEffects {
 
     /// The area's list made anew (LoadFile 0x004582B0, ApplyAreaDataGrade 0x0067AFD0): the file's order, sorted once; the
     /// row's values over da_hsvmatrix's; then, once made current, its floats eased from the old list's (0x0067E392).
+    /// LoadFile switches each effect it loads on (`SetEnabled(true)`, 0x00458351 and 0x004583F6) before adding it. A new
+    /// effect starts off (the constructor 0x00461400 clears +4), so that is a rising edge: `effect_time` starts at 0, and
+    /// `UpdateDependencies(1)` switches its requirements back on where they were off.
     fn set_area(&mut self, effects: &[FrameEffect], grade: Option<&AreaGrade>) {
         let mut area = Vec::with_capacity(effects.len());
         for effect in effects {
@@ -768,6 +771,9 @@ impl FrameEffects {
         }
         sort_by_layer(&mut area, |i| i.program.layer);
         let old = std::mem::replace(&mut self.area, area);
+        for at in 0..self.area.len() {
+            self.update_dependencies((List::Area, at), UPDATE_ENABLE);
+        }
         self.apply_grade(grade);
         blend_values_from(&mut self.area, &old, AREA_BLEND_SECONDS);
     }
@@ -1603,6 +1609,90 @@ mod tests {
         effects.begin_frame(1.0, false);
         assert_eq!(effects.area[0].get("Value"), 2.0);
         assert!(effects.area[0].floats[0].ramp.is_none());
+    }
+
+    /// Frame effects whose library holds programs of these names, layers and requirements, as loaded files.
+    fn loadable(programs: &[(&str, i32, &[&str])]) -> FrameEffects {
+        let mut effects = FrameEffects::default();
+        for (id, layer, requires) in programs {
+            let mut program = Program::clone(&named(id, *layer, 0, false));
+            program.requires = requires.iter().map(|r| (*r).to_owned()).collect();
+            effects.library.insert(id.to_string(), Some(Arc::new(program)));
+        }
+        effects
+    }
+
+    /// A layout's effects of these names, with no values.
+    fn layout(names: &[&str]) -> Vec<FrameEffect> {
+        names
+            .iter()
+            .map(|n| FrameEffect {
+                name: (*n).to_owned(),
+                parameters: Vec::new(),
+            })
+            .collect()
+    }
+
+    fn area_ids(effects: &FrameEffects) -> Vec<&str> {
+        effects.area.iter().map(|i| i.program.id.as_str()).collect()
+    }
+
+    /// LoadFile 0x004582B0: each effect is added in the file's order (Add 0x00458400 with flag 0), then the list is sorted
+    /// once (Sort 0x0045840E), by layer with ties reversed.
+    #[test]
+    fn load_file_0x004582b0_adds_in_the_files_order_then_sorts_once() {
+        let mut effects = loadable(&[("a", 5, &[]), ("b", 1, &[]), ("c", 5, &[])]);
+        effects.set_area(&layout(&["a", "b", "c"]), None);
+        assert_eq!(area_ids(&effects), ["b", "c", "a"]);
+    }
+
+    /// An effect that does not load adds nothing (JZ 0x004583F0), and the effects after it still load.
+    #[test]
+    fn load_file_0x004582b0_skips_an_effect_that_does_not_load() {
+        let mut effects = loadable(&[("a", 1, &[]), ("c", 2, &[])]);
+        effects.set_area(&layout(&["a", "missing", "c"]), None);
+        assert_eq!(area_ids(&effects), ["a", "c"]);
+    }
+
+    /// Each loaded effect is switched on (SetEnabled(true) 0x004583F6), its `effect_time` from 0.
+    #[test]
+    fn load_file_0x004582b0_switches_each_loaded_effect_on() {
+        let mut effects = loadable(&[("a", 1, &[]), ("b", 2, &[])]);
+        effects.set_area(&layout(&["a", "b"]), None);
+        assert!(effects.area.iter().all(|i| i.enabled && i.time == 0.0));
+    }
+
+    /// A new effect starts off (0x00461400), so switching it on is a rising edge: UpdateDependencies(1) (0x0045FA50)
+    /// switches back on a requirement already in the first list but off, which adding it again does not.
+    #[test]
+    fn load_file_0x004582b0_switches_an_off_requirement_back_on() {
+        let mut effects = loadable(&[("a", 1, &["mid"])]);
+        effects.first.push(needing("mid", &[]));
+        effects.first[0].enabled = false;
+        effects.set_area(&layout(&["a"]), None);
+        assert_eq!(effects.first.len(), 1, "the requirement is not added twice");
+        assert!(effects.first[0].enabled);
+    }
+
+    /// EnableDependencies 0x0045F310 recurses: the requirement switched back on switches its own back on.
+    #[test]
+    fn load_file_0x004582b0_switches_requirements_back_on_recursively() {
+        let mut effects = loadable(&[("a", 1, &["mid"])]);
+        effects.first.push(needing("base", &[]));
+        effects.first.push(needing("mid", &["base"]));
+        effects.first[0].enabled = false;
+        effects.first[1].enabled = false;
+        effects.set_area(&layout(&["a"]), None);
+        assert!(effects.instance(MID).enabled && effects.instance(BASE).enabled);
+    }
+
+    /// An empty list adds nothing (EBX=0 at 0x004583C3): the area's list is left empty.
+    #[test]
+    fn load_file_0x004582b0_an_empty_list_leaves_the_area_empty() {
+        let mut effects = loadable(&[("a", 1, &[])]);
+        effects.set_area(&layout(&["a"]), None);
+        effects.set_area(&[], None);
+        assert!(effects.area.is_empty());
     }
 
     /// An instance of an effect named `id` whose float `Value` is `value`.
