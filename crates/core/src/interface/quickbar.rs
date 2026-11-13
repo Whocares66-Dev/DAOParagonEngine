@@ -517,24 +517,93 @@ impl Functions<'_> {
 mod tests {
     use super::*;
 
-    /// A bar already holding an ability does not take it again: for no item tag any slot of the ability counts, for a tag
-    /// only a slot of that tag does, and only the current bar is looked in (`CreatureAbilities::HasQuickslotFor`
-    /// 0x0062ACA0).
+    /// A slot of `ability` holding `tag`.
+    fn tagged(ability: i32, tag: &str) -> QuickSlot {
+        let mut s = QuickSlot::ability(ability);
+        s.tag = tag.into();
+        s
+    }
+
+    /// `HasQuickslotFor` 0x0062ACA0 looks in the current bar's map only (+0x14C + 20 x +0x1B0): a slot of the ability on
+    /// another bar is not found, and switching to that bar finds it.
     #[test]
-    fn a_bar_holding_the_ability_for_that_item_is_not_given_it_twice() {
+    fn has_quickslot_for_0x0062aca0_looks_in_the_current_bar_only() {
         let mut bar = Quickbar::default();
-        let mut potion = QuickSlot::ability(7);
-        potion.tag = "gen_im_potion".into();
-        bar.slots.insert((0, 3), potion);
         bar.slots.insert((1, 0), QuickSlot::ability(9));
-        assert!(bar.has_quickslot_for(7, ""), "no tag: any slot of the ability");
-        assert!(bar.has_quickslot_for(7, "gen_im_potion"));
-        assert!(!bar.has_quickslot_for(7, "GEN_IM_POTION"), "the tag compare is exact");
+        bar.slots.insert((2, 4), tagged(9, "gen_im_potion"));
+        assert!(!bar.has_quickslot_for(9, ""), "bar 1 is not the current bar 0");
+        assert!(!bar.has_quickslot_for(9, "gen_im_potion"));
+        bar.current = 1;
+        assert!(bar.has_quickslot_for(9, ""));
         assert!(
-            !bar.has_quickslot_for(7, "gen_im_other"),
-            "another item's slot is not this item's"
+            !bar.has_quickslot_for(9, "gen_im_potion"),
+            "bar 2's slot is not the current bar 1's"
         );
-        assert!(!bar.has_quickslot_for(9, ""), "the other bar is not the current one");
+        bar.current = 2;
+        assert!(bar.has_quickslot_for(9, "gen_im_potion"));
+    }
+
+    /// 0x0062ACB7: a current bar with no slots answers false, for any ability and tag.
+    #[test]
+    fn has_quickslot_for_0x0062aca0_an_empty_bar_has_none() {
+        let bar = Quickbar::default();
+        assert!(!bar.has_quickslot_for(7, ""));
+        assert!(!bar.has_quickslot_for(7, "gen_im_potion"));
+        assert!(!bar.has_quickslot_for(0, ""));
+    }
+
+    /// 0x0062AD0C: only a slot of the ability asked for counts, whatever its tag.
+    #[test]
+    fn has_quickslot_for_0x0062aca0_a_slot_of_another_ability_does_not_count() {
+        let mut bar = Quickbar::default();
+        bar.slots.insert((0, 0), QuickSlot::ability(8));
+        bar.slots.insert((0, 1), tagged(8, "gen_im_potion"));
+        assert!(!bar.has_quickslot_for(7, ""));
+        assert!(
+            !bar.has_quickslot_for(7, "gen_im_potion"),
+            "the same tag on another ability's slot"
+        );
+        assert!(bar.has_quickslot_for(8, "gen_im_potion"));
+    }
+
+    /// 0x0062AD14/0x0062AD18: an empty tag matches a slot of the ability whatever tag the slot holds, an item's or none.
+    #[test]
+    fn has_quickslot_for_0x0062aca0_an_empty_tag_matches_any_slot_of_the_ability() {
+        let mut bar = Quickbar::default();
+        bar.slots.insert((0, 3), tagged(7, "gen_im_potion"));
+        assert!(bar.has_quickslot_for(7, ""), "an item's slot");
+        let mut bar = Quickbar::default();
+        bar.slots.insert((0, 3), QuickSlot::ability(7));
+        assert!(bar.has_quickslot_for(7, ""), "a slot of no item");
+    }
+
+    /// `std::operator==` 0x004C0DE0 (0x0062AD22): a given tag matches only a slot whose tag is the same, character for
+    /// character with case; a slot of no item does not match a given tag.
+    #[test]
+    fn has_quickslot_for_0x0062aca0_a_given_tag_must_equal_the_slots_exactly() {
+        let mut bar = Quickbar::default();
+        bar.slots.insert((0, 3), tagged(7, "gen_im_potion"));
+        bar.slots.insert((0, 4), QuickSlot::ability(7));
+        assert!(bar.has_quickslot_for(7, "gen_im_potion"));
+        assert!(!bar.has_quickslot_for(7, "GEN_IM_POTION"), "case counts");
+        assert!(!bar.has_quickslot_for(7, "gen_im_other"), "another item's tag");
+        assert!(!bar.has_quickslot_for(7, "gen_im_potio"), "a prefix is not equal");
+        assert!(!bar.has_quickslot_for(7, "gen_im_potion2"), "a longer tag is not equal");
+    }
+
+    /// 0x0062AD36..0x0062AD5C: every slot of the current bar is tried, so a match among many non-matching slots, in any
+    /// slot number, is found; with none matching the answer is false.
+    #[test]
+    fn has_quickslot_for_0x0062aca0_walks_every_slot_of_the_bar() {
+        let mut bar = Quickbar::default();
+        for s in 0..QUICKSLOTS - 1 {
+            bar.slots.insert((0, s), tagged(7, &format!("tag{s}")));
+        }
+        assert!(!bar.has_quickslot_for(7, "wanted"));
+        bar.slots.insert((0, QUICKSLOTS - 1), tagged(7, "wanted"));
+        assert!(bar.has_quickslot_for(7, "wanted"), "the last slot");
+        assert!(bar.has_quickslot_for(7, "tag0"), "the first slot");
+        assert!(bar.has_quickslot_for(7, "tag25"));
     }
 
     /// `CCCreatureStats::EnsurePartyData` 0x0071CCD0: a creature joining the pool has party data made (0x0071CD0C: none yet),
