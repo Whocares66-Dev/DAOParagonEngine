@@ -199,6 +199,28 @@ mod tests {
         assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 1), None);
     }
 
+    /// `RemoveAt` 0x004A62E0 removes nothing for an index at or past the length (0x004A6303); its caller's index is
+    /// `rand() % size` (0x005B8910), always inside the bag, so every draw takes exactly one line still in it, of any
+    /// bag size, and the bag gives as many lines as it was filled with, each once.
+    #[test]
+    fn pick_random_sound_set_entry_0x005b8890_each_draw_removes_one_line_in_range() {
+        for size in 1..=9 {
+            let (mut bags, mut r) = (SoundSetBags::default(), Randoms::default());
+            let lines: Vec<i32> = (1..=size).collect();
+            bags.add_sound_set_entries("ss_x", 1, &lines);
+            let mut left = lines.clone();
+            for _ in 0..size {
+                let line = bags.pick_random_sound_set_entry(&mut r, "ss_x", 1).unwrap();
+                let at = left.iter().position(|l| *l == line).expect("a line still in the bag");
+                left.remove(at);
+            }
+            assert!(left.is_empty());
+            let before = r;
+            assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 1), None);
+            assert_eq!(r, before);
+        }
+    }
+
     /// 0x005B892E / 0x005B8934: the line drawn is kept as the entry's last played, which a refill
     /// (`AddSoundSetEntries` 0x005B8970) leaves out.
     #[test]
