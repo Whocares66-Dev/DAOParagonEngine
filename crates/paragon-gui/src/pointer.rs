@@ -422,6 +422,38 @@ mod tests {
         assert_eq!(scene_b("popuplayer"), 0);
     }
 
+    /// `GUIScene::GUIScene` 0x00A55AC0 stores its 5th argument, `b`, at +0xA0 as given (0x00A55B4A): the world map's is
+    /// the 8 `GUIWorldMap` pushes (0x0072ED30), the town loading screen's the 5 `GUILoading` pushes (0x00728A4C), the popup
+    /// layer's the 0 of EBX (0x00709C84).
+    #[test]
+    fn gui_scene_0x00a55ac0_keeps_the_b_it_is_given() {
+        assert_eq!(scene_b("worldmap"), SCENE_B_BOOK);
+        assert_eq!(scene_b("worldmap"), 8);
+        assert_eq!(scene_b("load_town"), SCENE_B_WORLD_OFF | SCENE_B_OUTRO);
+        assert_eq!(scene_b("load_town"), 5);
+        assert_eq!(scene_b("popuplayer"), 0);
+    }
+
+    /// `GUIScene::GUIScene` 0x00A55AC0 stores its 6th argument, the flags, at +0xA4 as given (0x00A55B59): the world map's
+    /// 0x10 (0x0072ED2E), the town loading screen's 0x10 (0x00728A4A), the popup layer's 0x20 (0x00709C82).
+    #[test]
+    fn gui_scene_0x00a55ac0_keeps_the_flags_it_is_given() {
+        assert_eq!(scene_flags("worldmap"), FLAG_LOADING);
+        assert_eq!(scene_flags("load_town"), FLAG_LOADING);
+        assert_eq!(scene_flags("popuplayer"), FLAG_MODAL);
+        assert_eq!(FLAG_LOADING, 0x10);
+        assert_eq!(FLAG_MODAL, 0x20);
+    }
+
+    /// `GUIScene::GUIScene` 0x00A55AC0 keeps `b` and the flags apart (+0xA0 and +0xA4): the world map's `b` 8 is not its
+    /// flags 0x10, and the popup layer's flags 0x20 do not give it a `b`.
+    #[test]
+    fn gui_scene_0x00a55ac0_keeps_b_and_the_flags_apart() {
+        assert_ne!(u32::from(scene_b("worldmap")), u32::from(scene_flags("worldmap")));
+        assert_eq!(scene_b("popuplayer"), 0);
+        assert_ne!(scene_flags("popuplayer"), 0);
+    }
+
     /// 0x00A55A70, the JNZ at 0x00A55A7E taken: an attribute that is not the scene's "Cached" brings no lookup, no read
     /// of the attribute and no call.
     #[test]
