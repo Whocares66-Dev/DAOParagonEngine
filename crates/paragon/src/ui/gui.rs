@@ -2660,6 +2660,33 @@ impl Host for Hook {
                     _ => ExternalValue::Undefined,
                 }
             }
+            // An item's 17 values (`GuiExternal::GetItemAttributes` 0x007141F0, core's `get_item_attributes`), which the engine
+            // puts in the movie's `_root.ReturnedItemAttributes`; no item, nothing. No shipped movie calls it. The argument's
+            // number is read whatever its kind (the exe reads the value's +8): a non-number here finds no item.
+            "GetItemAttributes" => {
+                let id = match args.first() {
+                    Some(ExternalValue::Number(n)) => *n,
+                    _ => return ExternalValue::Undefined,
+                };
+                let tree = self.tree.lock().unwrap();
+                paragon_core::views::get_item_attributes(id, |id| tree.item(id)).map_or(
+                    ExternalValue::Undefined,
+                    |values| {
+                        use paragon_core::panels::messages::Value;
+                        ExternalValue::List(
+                            values
+                                .into_iter()
+                                .map(|v| match v {
+                                    Value::String(s) => ExternalValue::String(s),
+                                    Value::Bool(b) => ExternalValue::Bool(b),
+                                    Value::Number(n) => ExternalValue::Number(n),
+                                    Value::Other => ExternalValue::Undefined,
+                                })
+                                .collect(),
+                        )
+                    },
+                )
+            }
             _ => {
                 self.log(format!("external {name} {args:?}"));
                 ExternalValue::Undefined

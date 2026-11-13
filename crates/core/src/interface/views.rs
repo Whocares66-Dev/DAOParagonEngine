@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use crate::panels::messages::Value;
 use crate::{Abilities, ChainEntry, EffectData, TacticsData};
 
 /// A creature of the party, as the interface sees it.
@@ -157,8 +158,8 @@ pub struct ConversationView {
     pub slideshow: bool,
 }
 
-/// An item as the inventory movie reads it (`<token>.ID`, `.Name`, `.Icon`, ...): `GetItemAttributes` (0x007141F0) fills it from
-/// the item's getters, `GetDescription` (0x007141A0, the +0x51C text), `GetIconName` (0x00743990, the +0x570 string) and
+/// An item as the inventory movie reads it (`<token>.ID`, `.Name`, `.Icon`, ...): what `GetItemAttributes` (0x007141F0,
+/// [`get_item_attributes`]) reads of the item through its getters, `GetDescription` (0x007141A0, the +0x51C text), `GetIconName` (0x00743990, the +0x570 string) and
 /// `GetRuneSlotMask` (0x007532D0, +0x4D8).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ItemView {
@@ -752,7 +753,64 @@ pub fn number(n: f32) -> String {
     }
 }
 
+/// The variable of the movie `GuiExternal::GetItemAttributes` (0x007141F0) sets to the item's values (the string at 0x00B16AB4,
+/// pushed at 0x0071451B), rather than answering the call.
+pub const RETURNED_ITEM_ATTRIBUTES: &str = "_root.ReturnedItemAttributes";
+
+/// How many values `GuiExternal::GetItemAttributes` (0x007141F0) sets: the count pushed at 0x00714512 (0x11), the 17 the
+/// array's clearing loop (0x00714263, 0x10 down to 0) makes.
+pub const ITEM_ATTRIBUTE_COUNT: usize = 17;
+
+/// `GuiExternal::GetItemAttributes` (0x007141F0), the movie's `ExternalInterface.call("GetItemAttributes", id)`: the item is
+/// the one whose id is the first argument's number cut toward zero (the FPU control word's rounding set to chop, `OR 0xC00`
+/// at 0x00714230, then `FISTP` to 64 bits and its low half, 0x0071423D), found by `CClientExoApp::GetItemById` (0x005D5870,
+/// `item` here). No such item sets nothing (0x00714259). Else the item's [`ItemView::item_attributes`] are what the movie's
+/// [`RETURNED_ITEM_ATTRIBUTES`] is set to (`SetVariableArray` of 17 values, the view's slot 0x34 at 0x0071452C); the call
+/// itself answers nothing.
+pub fn get_item_attributes<'a>(id: f64, item: impl FnOnce(u32) -> Option<&'a ItemView>) -> Option<Vec<Value>> {
+    // Chopped to 64 bits, then the low 32 (`MOV ECX,[ESP+0x14]` at 0x00714241).
+    let id = id.trunc() as i64 as u32;
+    item(id).map(ItemView::item_attributes)
+}
+
 impl ItemView {
+    /// The 17 values `GuiExternal::GetItemAttributes` (0x007141F0) gives the movie, in its order and of its kinds (GFx type 3 a
+    /// number, 5 a string, 2 a bool). The unsigned ones (`FILD` then `+2^32` where negative, the constant at 0x00AEAB08) read a
+    /// negative value as its 32-bit unsigned number; the signed ones (no such add) as it is.
+    /// 0. the id (+0x4, unsigned); 1. the tag (+0xB8's string); 2. the name (+0xD4's `LocString::GetText`); 3. the
+    ///    description (`CCItem::GetDescription` 0x007141A0); 4. the icon's name (+0x48C, the string +0x570 is set from);
+    /// 5. the base item (+0x464, a 16-bit word); 6. `EquippableSlots` (`CItem::GetEquippableSlots` 0x00A66440, unsigned);
+    /// 7. the stack size (+0x5F0, signed); 8. the ability (+0x660, unsigned); 9. the cost (+0x5A8, signed); 10. the trade
+    ///    state (+0x5C0, unsigned); 11. damaged (+0x5E0 not 0); 12. the rune slots' count (`CCItem::GetRuneSlotCount`
+    ///    0x00753D90, unsigned: the slots the item holds, which `SetItemMaterialType` 0x00756540 sizes to it); 13. the rune
+    ///    slot mask (`GetRuneSlotMask` 0x007532D0, unsigned); 14. newly acquired (+0x620); 15. irremovable (+0x630);
+    ///    16. indestructible (+0x640).
+    pub fn item_attributes(&self) -> Vec<Value> {
+        let unsigned = |n: i32| Value::Number(f64::from(n as u32));
+        let signed = |n: i32| Value::Number(f64::from(n));
+        let count = u32::try_from(self.runes.len()).unwrap_or(u32::MAX);
+        vec![
+            Value::Number(f64::from(self.id)),
+            Value::String(self.tag.clone()),
+            Value::String(self.name.clone()),
+            Value::String(self.description.clone()),
+            Value::String(self.icon.clone()),
+            // MOVZX of the word at 0x0071435B: the base item's low 16 bits, never negative.
+            Value::Number(f64::from(self.base_item as u16)),
+            unsigned(self.slots),
+            signed(self.stack),
+            unsigned(self.ability),
+            signed(self.cost),
+            unsigned(self.store_flag),
+            Value::Bool(self.damaged),
+            Value::Number(f64::from(count)),
+            unsigned(self.rune_mask),
+            Value::Bool(self.newly_acquired),
+            Value::Bool(self.irremovable),
+            Value::Bool(self.indestructible),
+        ]
+    }
+
     /// A path below the item's token.
     pub fn field(&self, rest: &[&str]) -> Option<String> {
         let flag = |b: bool| Some(u8::from(b).to_string());
@@ -1004,6 +1062,222 @@ mod tests {
         assert_eq!(v.hero, "Surana");
         assert_eq!(v.heroes[0].name, "Lyna: the Dalish");
         assert_eq!(v.heroes[1].name, "Surana");
+    }
+
+    fn attribute_item() -> ItemView {
+        ItemView {
+            id: 7,
+            tag: "gen_im_wep_swd".into(),
+            name: "Sword".into(),
+            description: "Sharp.".into(),
+            icon: "icon_sword".into(),
+            base_item: 1,
+            slots: 3,
+            stack: 2,
+            ability: 10,
+            cost: 50,
+            store_flag: 1,
+            damaged: true,
+            rune_mask: 12,
+            runes: vec![None, None],
+            newly_acquired: true,
+            irremovable: false,
+            indestructible: true,
+            ..Default::default()
+        }
+    }
+
+    fn number_at(values: &[Value], i: usize) -> f64 {
+        match values[i] {
+            Value::Number(n) => n,
+            ref v => panic!("value {i} is {v:?}, not a number"),
+        }
+    }
+
+    /// `GuiExternal::GetItemAttributes` (0x007141F0) chops the id toward zero (control word | 0xC00 at 0x00714230, FISTP at
+    /// 0x0071423D): 7.9 asks for item 7, never 8; -0.5 asks for 0.
+    #[test]
+    fn get_item_attributes_0x007141f0_cuts_the_id_toward_zero() {
+        let item = attribute_item();
+        let mut asked = Vec::new();
+        for id in [7.9, 7.0, 7.4999, -0.5] {
+            let found = get_item_attributes(id, |n| {
+                asked.push(n);
+                (n == 7).then_some(&item)
+            });
+            assert_eq!(found.is_some(), id >= 7.0, "{id}");
+        }
+        assert_eq!(asked, [7, 7, 7, 0]);
+    }
+
+    /// No item by that id (GetItemById null, 0x00714259): nothing is given.
+    #[test]
+    fn get_item_attributes_0x007141f0_gives_nothing_without_an_item() {
+        assert_eq!(get_item_attributes(3.0, |_| None), None);
+        let item = attribute_item();
+        assert_eq!(get_item_attributes(8.0, |n| (n == 7).then_some(&item)), None);
+    }
+
+    /// 17 values (0x11 at 0x00714512) in the exe's order, each of its kind: numbers at 0, 5 to 10, 12, 13; strings at 1 to 4;
+    /// booleans at 11 and 14 to 16.
+    #[test]
+    fn get_item_attributes_0x007141f0_gives_seventeen_values_in_order() {
+        let item = attribute_item();
+        let values = get_item_attributes(7.0, |_| Some(&item)).unwrap();
+        assert_eq!(values.len(), ITEM_ATTRIBUTE_COUNT);
+        assert_eq!(
+            values,
+            vec![
+                Value::Number(7.0),
+                Value::String("gen_im_wep_swd".into()),
+                Value::String("Sword".into()),
+                Value::String("Sharp.".into()),
+                Value::String("icon_sword".into()),
+                Value::Number(1.0),
+                Value::Number(3.0),
+                Value::Number(2.0),
+                Value::Number(10.0),
+                Value::Number(50.0),
+                Value::Number(1.0),
+                Value::Bool(true),
+                Value::Number(2.0),
+                Value::Number(12.0),
+                Value::Bool(true),
+                Value::Bool(false),
+                Value::Bool(true),
+            ]
+        );
+    }
+
+    /// The four texts are the item's as they are (0x007142A1 to 0x00714357), empty where it has none.
+    #[test]
+    fn get_item_attributes_0x007141f0_passes_the_texts_unchanged() {
+        let item = ItemView {
+            tag: " Mixed Case ".into(),
+            name: "Ä name".into(),
+            ..Default::default()
+        };
+        let values = item.item_attributes();
+        assert_eq!(values[1], Value::String(" Mixed Case ".into()));
+        assert_eq!(values[2], Value::String("Ä name".into()));
+        assert_eq!(values[3], Value::String(String::new()));
+        assert_eq!(values[4], Value::String(String::new()));
+    }
+
+    /// The base item is the word at +0x464 (MOVZX at 0x0071435B): never negative.
+    #[test]
+    fn get_item_attributes_0x007141f0_reads_the_base_item_as_a_word() {
+        let item = ItemView {
+            base_item: 65535,
+            ..Default::default()
+        };
+        assert_eq!(number_at(&item.item_attributes(), 5), 65535.0);
+        let item = ItemView {
+            base_item: -1,
+            ..Default::default()
+        };
+        assert_eq!(number_at(&item.item_attributes(), 5), 65535.0);
+    }
+
+    /// The id, EquippableSlots, ability, trade state, rune count and rune mask add 2^32 when negative (0x00AEAB08 after each
+    /// JGE): an ability of -1 is 4294967295.
+    #[test]
+    fn get_item_attributes_0x007141f0_reads_six_values_unsigned() {
+        let item = ItemView {
+            id: u32::MAX,
+            slots: -1,
+            ability: -1,
+            store_flag: -2,
+            rune_mask: i32::MIN,
+            ..Default::default()
+        };
+        let values = item.item_attributes();
+        assert_eq!(number_at(&values, 0), 4_294_967_295.0);
+        assert_eq!(number_at(&values, 6), 4_294_967_295.0);
+        assert_eq!(number_at(&values, 8), 4_294_967_295.0);
+        assert_eq!(number_at(&values, 10), 4_294_967_294.0);
+        assert_eq!(number_at(&values, 12), 0.0);
+        assert_eq!(number_at(&values, 13), 2_147_483_648.0);
+    }
+
+    /// The stack size (+0x5F0) and the cost (+0x5A8) have no such add: a negative one stays negative.
+    #[test]
+    fn get_item_attributes_0x007141f0_reads_stack_and_cost_signed() {
+        let item = ItemView {
+            stack: -1,
+            cost: -50,
+            ..Default::default()
+        };
+        let values = item.item_attributes();
+        assert_eq!(number_at(&values, 7), -1.0);
+        assert_eq!(number_at(&values, 9), -50.0);
+    }
+
+    /// Damaged (+0x5E0 not 0, SETNZ at 0x00714449), newly acquired (+0x620), irremovable (+0x630) and indestructible
+    /// (+0x640) are booleans, each its own.
+    #[test]
+    fn get_item_attributes_0x007141f0_gives_four_flags_as_booleans() {
+        let flags = |v: &[Value]| [v[11].clone(), v[14].clone(), v[15].clone(), v[16].clone()];
+        assert_eq!(
+            flags(&ItemView::default().item_attributes()),
+            [const { Value::Bool(false) }; 4]
+        );
+        for (i, item) in [
+            ItemView {
+                damaged: true,
+                ..Default::default()
+            },
+            ItemView {
+                newly_acquired: true,
+                ..Default::default()
+            },
+            ItemView {
+                irremovable: true,
+                ..Default::default()
+            },
+            ItemView {
+                indestructible: true,
+                ..Default::default()
+            },
+        ]
+        .iter()
+        .enumerate()
+        {
+            let got = flags(&item.item_attributes());
+            for (j, flag) in got.iter().enumerate() {
+                assert_eq!(*flag, Value::Bool(i == j), "item {i}, flag {j}");
+            }
+        }
+    }
+
+    /// The rune count (GetRuneSlotCount 0x00753D90) is the slots the item has, filled or empty, apart from the mask
+    /// (+0x4D8, 0x007532D0).
+    #[test]
+    fn get_item_attributes_0x007141f0_counts_rune_slots_apart_from_the_mask() {
+        let rune = ItemView {
+            id: 21,
+            ..Default::default()
+        };
+        let item = ItemView {
+            rune_mask: 5,
+            runes: vec![None, Some(rune), None],
+            ..Default::default()
+        };
+        let values = item.item_attributes();
+        assert_eq!(number_at(&values, 12), 3.0);
+        assert_eq!(number_at(&values, 13), 5.0);
+        let none = ItemView {
+            rune_mask: 5,
+            ..Default::default()
+        };
+        assert_eq!(number_at(&none.item_attributes(), 12), 0.0);
+    }
+
+    /// The values go to the movie's `_root.ReturnedItemAttributes` (the string at 0x00B16AB4, 0x0071451B).
+    #[test]
+    fn get_item_attributes_0x007141f0_sets_returned_item_attributes() {
+        assert_eq!(RETURNED_ITEM_ATTRIBUTES, "_root.ReturnedItemAttributes");
+        assert!(RETURNED_ITEM_ATTRIBUTES.starts_with("_root."));
     }
 
     /// The 11 attribute names `HeroInfo::HeroInfo` (0x006CCF30) registers, in its order (0x006CD187 to 0x006CD555).
