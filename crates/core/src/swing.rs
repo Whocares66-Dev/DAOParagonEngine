@@ -105,10 +105,14 @@ impl CombatAnimTable {
     }
 
     /// `CombatAnimTable::ReadRowColumns` (0x00A3AEF0): the values of a field's columns in the table's row `row`, read by the
-    /// table's getter (its slot 10, `CALL EDX` at 0x00A3AF5D, the one `GetHashedM2DAInt` 0x00654700 calls), which takes the
-    /// row's ID: `Load` (0x00A3B240) hands it its row counter, so the table's row ID, not its position. Every column is read,
-    /// and the row reads only if all of them do (`AND` at 0x00A3AF5F); a value is the getter's int kept as the key's unsigned
-    /// bits (0x00A3AF8D), a negative one too.
+    /// table's getter (its slot 10, `CALL EDX` at 0x00A3AF5D, the one `GetHashedM2DAInt` 0x00654700 calls: `GetIntByRowId`
+    /// 0x004ED0A0, which finds the row by `FindRowAndColumn` 0x004ECE30), which takes the row's ID: `Load` (0x00A3B240) hands
+    /// it its row counter, so the table's row ID, not its position. Every column is read, and the row reads only if all of
+    /// them do (`AND` at 0x00A3AF5F; no columns, so the third field's, read); a value is the getter's int kept as the key's
+    /// unsigned bits (0x00A3AF8D), a negative one too.
+    ///
+    /// Left: the exe adds a 0 for a column that does not read (the slot cleared at 0x00A3AF25) and still answers false;
+    /// `Load` drops the row on that answer (0x00A3B3B7) before any value is used, so here there are no values at all.
     pub fn read_row_columns<const N: usize>(
         data: &dyn crate::world::game::Data,
         row: i32,
@@ -872,6 +876,8 @@ mod tests {
             None
         );
         assert_eq!(CombatAnimTable::read_row_columns(&data, 1, ["WeaponWield"]), Some([1]));
+        // A field of no columns (TargetResult's) reads, with no values: the flag starts true (0x00A3AEFB).
+        assert_eq!(CombatAnimTable::read_row_columns(&data, 1, []), Some([]));
     }
 
     /// The values come back one per column in the columns' order (appended at 0x00A3AF8D): the hands are WeaponWield's and the
