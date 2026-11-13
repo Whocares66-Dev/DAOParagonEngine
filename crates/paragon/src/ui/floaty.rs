@@ -155,8 +155,8 @@ pub(crate) trait Scene {
     /// The owner's arrow (0x00765210): none for an owner not a creature; else its type (0 a party member, 1 another),
     /// whether it shows and its screen place.
     fn arrow(&self, owner: u32) -> Option<(i32, bool, (i32, i32))>;
-    /// The owner's sub-action progress (creature +0xB64), a zeroed record for none.
-    fn progress(&self, owner: u32) -> SubActionProgress;
+    /// The owner's sub-action progress (creature +0xB64); none for an owner that is gone (`ActionBarFloaty::Update` 0x00764B42).
+    fn progress(&self, owner: u32) -> Option<SubActionProgress>;
 }
 
 /// One floaty: the object's fields the layer and the movie use (`Floaty::Init` 0x00764580, `Update` 0x00764820).
@@ -658,8 +658,10 @@ impl FloatyLayer {
             f.shown = false;
             batch.hide_ids.push(id);
         }
+        // `ActionBarFloaty::Update` (0x00764B20) after the base's: an owner that is gone neither sends nor is remembered.
         if f.kind == Kind::ActionBar
-            && let Some((value, held)) = f.bar.update(&scene.progress(f.owner))
+            && let Some(progress) = scene.progress(f.owner)
+            && let Some((value, held)) = f.bar.update(&progress)
         {
             batch.bars.push((id, value, held));
         }
@@ -968,8 +970,8 @@ impl Scene for Frame<'_> {
         }
     }
 
-    fn progress(&self, owner: u32) -> SubActionProgress {
-        self.w.get(owner).map(|o| o.progress).unwrap_or_default()
+    fn progress(&self, owner: u32) -> Option<SubActionProgress> {
+        self.w.get(owner).map(|o| o.progress)
     }
 
     fn arrow(&self, owner: u32) -> Option<(i32, bool, (i32, i32))> {
@@ -1387,12 +1389,12 @@ mod tests {
         fn arrow(&self, _owner: u32) -> Option<(i32, bool, (i32, i32))> {
             Some((1, true, (-5, 300)))
         }
-        fn progress(&self, _owner: u32) -> SubActionProgress {
-            SubActionProgress {
+        fn progress(&self, _owner: u32) -> Option<SubActionProgress> {
+            Some(SubActionProgress {
                 kind: 7,
                 value: 0.5,
                 held: false,
-            }
+            })
         }
     }
 
@@ -1490,6 +1492,204 @@ mod tests {
             layer.pass(0.1, &Still { shows: true }).bars.is_empty(),
             "nothing changed"
         );
+    }
+
+    /// A scene for action bars: `Still`'s places, the owner's progress as given (none: the owner is gone).
+    struct Bar {
+        shows: bool,
+        progress: Option<SubActionProgress>,
+    }
+
+    impl Scene for Bar {
+        fn place(&self, owner: u32) -> Option<Vec3> {
+            Still { shows: self.shows }.place(owner)
+        }
+        fn world_to_stage(&self, at: Vec3) -> Option<(f32, f32, bool)> {
+            Still { shows: self.shows }.world_to_stage(at)
+        }
+        fn distance(&self, _at: Vec3) -> f32 {
+            10.0
+        }
+        fn mode_shows(&self) -> bool {
+            true
+        }
+        fn stats(&self, owner: u32) -> Stats {
+            Still { shows: self.shows }.stats(owner)
+        }
+        fn arrow(&self, _owner: u32) -> Option<(i32, bool, (i32, i32))> {
+            None
+        }
+        fn progress(&self, _owner: u32) -> Option<SubActionProgress> {
+            self.progress
+        }
+    }
+
+    fn bar_scene(value: f32, held: bool) -> Bar {
+        Bar {
+            shows: true,
+            progress: Some(SubActionProgress { kind: 7, value, held }),
+        }
+    }
+
+    /// Owner 7's action bar, past the frame it is made (whose pass updates nothing new).
+    fn made_bar(layer: &mut FloatyLayer) -> u32 {
+        layer.ensure_bar(7);
+        layer.pass(
+            0.1,
+            &Bar {
+                shows: true,
+                progress: None,
+            },
+        );
+        layer.bars[&7]
+    }
+
+    /// 0x00764B2F: the base update runs first and whatever follows: the bar is shown and its data sent in one update, and
+    /// hidden off screen with its data still sent.
+    #[test]
+    fn the_base_update_runs_and_the_bar_data_follows_on_or_off_screen() {
+        let mut layer = FloatyLayer::default();
+        let id = made_bar(&mut layer);
+        let on = layer.pass(0.1, &bar_scene(0.25, false));
+        assert_eq!(on.show_ids, [id]);
+        assert_eq!(on.bars, [(id, 0.25, false)]);
+        let off = layer.pass(
+            0.1,
+            &Bar {
+                shows: false,
+                ..bar_scene(0.5, false)
+            },
+        );
+        assert_eq!(off.hide_ids, [id]);
+        assert_eq!(off.bars, [(id, 0.5, false)], "sent though hidden");
+    }
+
+    /// 0x00764B42: an owner that is gone sends nothing and leaves the last sent as it was (Init's -1.0, so a zero progress
+    /// after it still sends).
+    #[test]
+    fn a_gone_owner_sends_nothing_and_is_not_remembered() {
+        let mut layer = FloatyLayer::default();
+        let id = made_bar(&mut layer);
+        let gone = Bar {
+            shows: true,
+            progress: None,
+        };
+        assert!(layer.pass(0.1, &gone).bars.is_empty());
+        assert!(layer.pass(0.1, &gone).bars.is_empty());
+        assert_eq!(layer.pass(0.1, &bar_scene(0.0, false)).bars, [(id, 0.0, false)]);
+    }
+
+    /// 0x00764B5D: while the movie is not there no bar is updated, so nothing is remembered: the first update with it sends
+    /// what the progress is then, compared with what was last sent before.
+    #[test]
+    fn no_movie_no_update_and_the_next_compares_with_the_last_sent() {
+        let mut layer = FloatyLayer::default();
+        let id = made_bar(&mut layer);
+        assert_eq!(layer.pass(0.1, &bar_scene(0.25, false)).bars, [(id, 0.25, false)]);
+        // Frames without the movie, the progress at 0.5 then back at 0.25: the layer's pass is not run (`update`'s
+        // `floaty_ready`), so the 0.5 is neither sent nor remembered.
+        assert!(
+            layer.pass(0.1, &bar_scene(0.25, false)).bars.is_empty(),
+            "back where it was last sent: nothing"
+        );
+        assert_eq!(layer.pass(0.1, &bar_scene(0.75, false)).bars, [(id, 0.75, false)]);
+    }
+
+    /// 0x00764B91: a value other than the last sent is sent with the id and the held byte.
+    #[test]
+    fn a_changed_value_is_sent() {
+        let mut layer = FloatyLayer::default();
+        let id = made_bar(&mut layer);
+        assert_eq!(layer.pass(0.1, &bar_scene(0.25, false)).bars, [(id, 0.25, false)]);
+        assert_eq!(layer.pass(0.1, &bar_scene(0.5, false)).bars, [(id, 0.5, false)]);
+    }
+
+    /// 0x00764BA1: the value and the held byte as last sent: no call.
+    #[test]
+    fn the_same_value_and_held_byte_send_nothing() {
+        let mut layer = FloatyLayer::default();
+        made_bar(&mut layer);
+        layer.pass(0.1, &bar_scene(0.25, true));
+        assert!(layer.pass(0.1, &bar_scene(0.25, true)).bars.is_empty());
+        assert!(layer.pass(0.1, &bar_scene(0.25, true)).bars.is_empty());
+    }
+
+    /// 0x00764B9E: the held byte alone, changed either way, sends though the value stood.
+    #[test]
+    fn a_changed_held_byte_alone_is_sent() {
+        let mut layer = FloatyLayer::default();
+        let id = made_bar(&mut layer);
+        layer.pass(0.1, &bar_scene(0.25, false));
+        assert_eq!(layer.pass(0.1, &bar_scene(0.25, true)).bars, [(id, 0.25, true)]);
+        assert_eq!(layer.pass(0.1, &bar_scene(0.25, false)).bars, [(id, 0.25, false)]);
+    }
+
+    /// 0x00764B9C: a NaN compares unordered, which sends: every update.
+    #[test]
+    fn a_nan_value_is_sent_every_update() {
+        let mut layer = FloatyLayer::default();
+        made_bar(&mut layer);
+        for _ in 0..2 {
+            let sent = layer.pass(0.1, &bar_scene(f32::NAN, false)).bars;
+            assert_eq!(sent.len(), 1);
+            assert!(sent[0].1.is_nan());
+        }
+    }
+
+    /// 0x00764C1A, 0x00764C1D: what was read is remembered, so a value back to an earlier one is a change again.
+    #[test]
+    fn the_last_read_is_remembered() {
+        let mut layer = FloatyLayer::default();
+        let id = made_bar(&mut layer);
+        layer.pass(0.1, &bar_scene(0.25, false));
+        layer.pass(0.1, &bar_scene(0.5, false));
+        assert!(layer.pass(0.1, &bar_scene(0.5, false)).bars.is_empty());
+        assert_eq!(layer.pass(0.1, &bar_scene(0.25, false)).bars, [(id, 0.25, false)]);
+    }
+
+    /// `Init` 0x00764AE0's -1.0: the first update sends even a zero progress not held.
+    #[test]
+    fn the_first_update_sends_even_a_zero_progress() {
+        let mut layer = FloatyLayer::default();
+        let id = made_bar(&mut layer);
+        assert_eq!(
+            layer
+                .pass(
+                    0.1,
+                    &Bar {
+                        shows: true,
+                        progress: Some(SubActionProgress::default())
+                    }
+                )
+                .bars,
+            [(id, 0.0, false)]
+        );
+    }
+
+    /// 0x00764BB6-0x00764BC8: the id is sent as an unsigned number, one past 2^31 included.
+    #[test]
+    fn the_id_is_sent_unsigned() {
+        let mut layer = FloatyLayer {
+            next: 0x8000_0000,
+            ..FloatyLayer::default()
+        };
+        let id = made_bar(&mut layer);
+        assert_eq!(id, 0x8000_0001);
+        let sent = layer.pass(0.1, &bar_scene(0.25, true)).bars;
+        assert_eq!(sent, [(0x8000_0001, 0.25, true)]);
+        assert_eq!(f64::from(sent[0].0), 2_147_483_649.0);
+    }
+
+    /// 0x00764C0D: the bar's call is the movie's own, not one of the batch's arrays: a frame with only it sets no array and
+    /// so no `ProcessBatchUpdates`.
+    #[test]
+    fn the_bar_call_is_no_batch_array() {
+        let mut layer = FloatyLayer::default();
+        let id = made_bar(&mut layer);
+        layer.pass(0.1, &bar_scene(0.0, false));
+        let only = layer.pass(0.1, &bar_scene(0.25, false));
+        assert_eq!(only.bars, [(id, 0.25, false)]);
+        assert!(only.arrays().is_empty());
     }
 
     /// 0x00764E40: the stats sent once, then again only when a number changes; off screen it is hidden, not removed.
