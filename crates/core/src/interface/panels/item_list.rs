@@ -518,6 +518,23 @@ mod tests {
         }
     }
 
+    /// `ItemFilterAccessories::Accept` (0x0080E070): any bit of 0x1E00 (the rings, the amulet, the belt) in the
+    /// EquippableSlots mask, whatever else it holds.
+    #[test]
+    fn the_accessories_filter_accepts_a_ring_amulet_or_belt_slot() {
+        for mask in [0x200, 0x400, 0x800, 0x1000, 0x1E00, 0x200 | 1, 0x1000 | 0x10] {
+            assert!(ItemFilter::Accessories.accepts(&slotted(mask)), "{mask:#x}");
+        }
+    }
+
+    /// No bit of 0x1E00: weapons, armour, the off hand or an empty mask are not accessories.
+    #[test]
+    fn the_accessories_filter_refuses_a_mask_without_those_slots() {
+        for mask in [0, 1, 2, 4, 0x10, 0x100, 0x2000, 0x10000, 0x80000] {
+            assert!(!ItemFilter::Accessories.accepts(&slotted(mask)), "{mask:#x}");
+        }
+    }
+
     #[test]
     fn the_buy_back_tab_lists_anything_with_a_trade_state() {
         // ItemFilterBuybackSellback::Accept 0x0080E120: item +0x5C0 non-zero, whichever list it is.
