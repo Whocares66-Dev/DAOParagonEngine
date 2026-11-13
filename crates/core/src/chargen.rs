@@ -93,6 +93,9 @@ impl SelectKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Select {
     pub kind: SelectKind,
+    /// The creature the screen works on (message +4): every event the message raises carries it as object 0
+    /// (`SetObject(0, [msg+4])`, 0x007367D6 for the gender; 0x007368DC, 0x00736A6C, 0x00736BFA, 0x00736CFC for the rest).
+    pub creature: u32,
     pub old: i32,
     pub new: i32,
     /// Rebuild the paper creature and load the head's first preset after the events.
@@ -103,9 +106,11 @@ impl Select {
     /// The message's arguments (the text after its name, split at spaces).
     pub fn parse(kind: SelectKind, tokens: &[&str]) -> Self {
         let n = |i: usize| tokens.get(i).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
+        let creature = tokens.first().and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
         if kind == SelectKind::Specialization {
             Self {
                 kind,
+                creature,
                 old: 0,
                 new: n(1),
                 update: n(2) != 0,
@@ -113,6 +118,7 @@ impl Select {
         } else {
             Self {
                 kind,
+                creature,
                 old: n(1),
                 new: n(2),
                 update: n(3) != 0,
@@ -135,6 +141,46 @@ impl Select {
                 .collect(),
         }
     }
+
+    /// `HandleMessage_CharGenSelectGenderMessage` (0x00736760), and the race's, class's, specialization's and background's
+    /// handlers (0x00736860, 0x007369F0, 0x00736B80, 0x00736C80), which work the same way. These are the steps the screen
+    /// takes, in order. First, each of the message's events goes at once to the module (`AIMaster::DeliverNow(module,
+    /// module, 10, …)`, 0x00736810), with the message's creature as object 0. Then, only where the update flag is set
+    /// (0x00736815), the paper creature is rebuilt with the choice's kind (`RebuildPaperCreature` 0x007356F0, 0x0073681B).
+    /// Last, if the screen has a paperdoll (+0x110, 0x0073682A), the head's first preset is loaded (`LoadHeadPreset(0.0,
+    /// true, false)` 0x0080AC50, 0x00736838). Every such message is handled (0x0073683D).
+    pub fn handle_message(&self, module: u32, paperdoll: bool) -> Vec<SelectStep> {
+        let mut steps: Vec<SelectStep> = self
+            .events()
+            .into_iter()
+            .map(|ints| {
+                let mut e = crate::EventData::new(self.kind.event());
+                e.creator = module;
+                e.target = module;
+                e.objects = vec![self.creature];
+                e.ints = ints;
+                SelectStep::DeliverNow(e)
+            })
+            .collect();
+        if self.update {
+            steps.push(SelectStep::RebuildPaperCreature(self.kind.paper_kind()));
+            if paperdoll {
+                steps.push(SelectStep::LoadHeadPreset);
+            }
+        }
+        steps
+    }
+}
+
+/// One step of a `CharGenSelect*` message's handling ([`Select::handle_message`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SelectStep {
+    /// The event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80).
+    DeliverNow(crate::EventData),
+    /// The paper creature made again from the hero, with this kind (`RebuildPaperCreature` 0x007356F0).
+    RebuildPaperCreature(i32),
+    /// The paperdoll's first head preset loaded, so the sliders go back to its values (`LoadHeadPreset` 0x0080AC50).
+    LoadHeadPreset,
 }
 
 /// The screen's first events, in its order: the choices of gender, race, class and background.
@@ -432,10 +478,12 @@ impl CharData {
 
     /// `UpdatePaperDollFromSeededCharacter` (0x007BB3A0): a seeded character picked in the list is put on the screen by
     /// raising the screen's own select messages, in this order and each with no old choice: gender, race, class, and
-    /// background (the only one that asks for the paper creature to be rebuilt and the head's first preset loaded).
-    pub fn seeded_selects(&self) -> [Select; 4] {
+    /// background (the only one that asks for the paper creature to be rebuilt and the head's first preset loaded). Each
+    /// names `creature`, the paperdoll's (its +0x58 attribute, read at 0x007BB4F8 on).
+    pub fn seeded_selects(&self, creature: u32) -> [Select; 4] {
         let pick = |kind, new: i32, update| Select {
             kind,
+            creature,
             old: 0,
             new,
             update,
@@ -780,7 +828,7 @@ mod tests {
             background: 5,
             ..CharData::default()
         };
-        let selects = seeded.seeded_selects();
+        let selects = seeded.seeded_selects(1);
         let kinds: Vec<_> = selects.iter().map(|s| s.kind).collect();
         assert_eq!(
             kinds,
@@ -939,6 +987,110 @@ mod tests {
             Select::parse(SelectKind::Background, &["1", "2", "0", "0"]).events(),
             vec![vec![2, 0]]
         );
+    }
+
+    /// `HandleMessage_CharGenSelectGenderMessage` (0x00736760): every gender message raises exactly one event,
+    /// CHARGEN_GENDER (0x36, stored at 0x007367EB), whatever its values. A gender of 0 still raises it, because nothing is
+    /// checked before `DeliverNow` (0x00736810).
+    #[test]
+    fn a_gender_message_always_raises_one_gender_event() {
+        assert_eq!(CHARGEN_GENDER, 0x36);
+        assert_eq!(SelectKind::Gender.event(), CHARGEN_GENDER);
+        assert_eq!(
+            Select::parse(SelectKind::Gender, &["5", "0", "0", "0"]).events(),
+            vec![vec![0]]
+        );
+        assert_eq!(Select::parse(SelectKind::Gender, &[]).events(), vec![vec![0]]);
+    }
+
+    /// 0x00736760: the event's object 0 is the creature the message names (message +4, `SetObject(0, …)` at 0x007367D6),
+    /// and the seeded character's messages name the paperdoll's creature (0x007BB3A0).
+    #[test]
+    fn the_gender_event_is_for_the_messages_creature() {
+        assert_eq!(Select::parse(SelectKind::Gender, &["130", "1", "2", "0"]).creature, 130);
+        assert_eq!(Select::parse(SelectKind::Gender, &["7", "1", "2", "0"]).creature, 7);
+        let seeded = CharData {
+            gender: 2,
+            ..CharData::default()
+        };
+        assert!(seeded.seeded_selects(130).iter().all(|s| s.creature == 130));
+    }
+
+    /// 0x00736760: the event's only int is the new gender (message +0xC, `SetInteger(0, …)` at 0x007367F2). The old one
+    /// (+8) is never read, so there is no event that unselects it, unlike the race's.
+    #[test]
+    fn only_the_new_gender_is_raised() {
+        assert_eq!(
+            Select::parse(SelectKind::Gender, &["130", "2", "1", "0"]).events(),
+            vec![vec![1]]
+        );
+        assert_eq!(
+            Select::parse(SelectKind::Gender, &["130", "1", "1", "0"]).events(),
+            vec![vec![1]]
+        );
+        assert_eq!(
+            Select::parse(SelectKind::Race, &["130", "2", "1", "0"]).events(),
+            vec![vec![2, 0], vec![1, 1]]
+        );
+    }
+
+    /// 0x00736760: only a nonzero update flag (message +0x10, 0x00736815) asks for the paper creature to be rebuilt for a
+    /// gender change (`RebuildPaperCreature(0)`, 0x0073681B) and the head's first preset loaded (0x00736838). With 0,
+    /// neither happens.
+    #[test]
+    fn only_the_update_flag_rebuilds_the_paper_creature_for_a_gender() {
+        assert_eq!(SelectKind::Gender.paper_kind(), 0);
+        assert!(Select::parse(SelectKind::Gender, &["130", "1", "2", "1"]).update);
+        assert!(Select::parse(SelectKind::Gender, &["130", "1", "2", "2"]).update);
+        assert!(!Select::parse(SelectKind::Gender, &["130", "1", "2", "0"]).update);
+        assert!(!Select::parse(SelectKind::Gender, &["130", "1", "2"]).update);
+    }
+
+    /// 0x00736760: the gender's event goes at once to the module, with the module as creator and target
+    /// (`DeliverNow(module, module, 10, …)` at 0x00736810), object 0 the message's creature and int 0 the new gender.
+    #[test]
+    fn the_gender_event_is_delivered_on_the_module() {
+        let steps = Select::parse(SelectKind::Gender, &["130", "1", "2", "0"]).handle_message(9, true);
+        let mut want = crate::EventData::new(CHARGEN_GENDER);
+        want.creator = 9;
+        want.target = 9;
+        want.objects = vec![130];
+        want.ints = vec![2];
+        assert_eq!(steps, vec![SelectStep::DeliverNow(want)]);
+    }
+
+    /// 0x00736760: with the update flag set, the event is delivered first (0x00736810), then the paper creature is
+    /// rebuilt for a gender (kind 0, 0x0073681B), then the head's first preset is loaded (0x00736838).
+    #[test]
+    fn the_gender_event_comes_before_the_rebuild_and_the_preset() {
+        let steps = Select::parse(SelectKind::Gender, &["130", "1", "2", "1"]).handle_message(9, true);
+        assert_eq!(steps.len(), 3);
+        assert!(matches!(&steps[0], SelectStep::DeliverNow(e) if e.kind == CHARGEN_GENDER && e.ints == [2]));
+        assert_eq!(steps[1], SelectStep::RebuildPaperCreature(0));
+        assert_eq!(steps[2], SelectStep::LoadHeadPreset);
+    }
+
+    /// 0x00736760: with no paperdoll (+0x110 null, 0x0073682A) the preset is not loaded, but the event and the rebuild
+    /// still happen.
+    #[test]
+    fn no_paperdoll_loads_no_preset() {
+        let steps = Select::parse(SelectKind::Gender, &["130", "1", "2", "1"]).handle_message(9, false);
+        assert_eq!(steps.len(), 2);
+        assert!(matches!(&steps[0], SelectStep::DeliverNow(_)));
+        assert_eq!(steps[1], SelectStep::RebuildPaperCreature(0));
+        let steps = Select::parse(SelectKind::Gender, &["130", "1", "2", "0"]).handle_message(9, true);
+        assert!(!steps.contains(&SelectStep::LoadHeadPreset));
+    }
+
+    /// 0x00736760: every gender message is handled (AL = 1 at 0x0073683D). Its name is always a select, whatever words
+    /// follow, and always delivers its event.
+    #[test]
+    fn every_gender_message_is_handled() {
+        assert_eq!(SelectKind::from_name("CharGenSelectGender"), Some(SelectKind::Gender));
+        for tokens in [&[][..], &["x"][..], &["130", "1", "2", "1"][..]] {
+            let steps = Select::parse(SelectKind::Gender, tokens).handle_message(9, true);
+            assert!(matches!(steps.first(), Some(SelectStep::DeliverNow(_))));
+        }
     }
 
     /// Creation's reset (`ResetForCharGen` 0x0069E120) leaves a game with only a fresh hero: the old hero (0x0069E141 not

@@ -32,7 +32,7 @@ use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::window::PrimaryWindow;
 use daolib_sys::{Creature, Item, ItemLoc, ItemText, Placeable, PlaceableLoc, Store};
 use paragon_core::GameMode;
-use paragon_core::chargen::{Select, SelectKind};
+use paragon_core::chargen::{Select, SelectKind, SelectStep};
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
 use paragon_gui::keys::{self, RawKey};
@@ -3889,11 +3889,13 @@ fn chargen_message(
         .strip_prefix("GUICharGen.")
         .and_then(SelectKind::from_name)
         .map(|kind| Select::parse(kind, &tokens));
-    let mut tree = tree.0.lock().unwrap();
+    let shared = tree;
+    let mut tree = shared.0.lock().unwrap();
     // CharGenSelectGender/Race/Class/Specialization/Background `<creature> <old> <new> <update appearance>`
-    // (0x00736760, 0x00736860, 0x007369F0, 0x00736B80, 0x00736C80): the old choice's event (int 1 = 0), then the
-    // new one's (int 1 = 1), then, only where the message's update flag is set, the paper creature rebuilt and the
-    // head's first preset loaded (the sliders go back to it).
+    // (0x00736760, 0x00736860, 0x007369F0, 0x00736B80, 0x00736C80): the steps of `Select::handle_message`. The events
+    // run at once on the module with the message's creature as object 0. Then, only where the message's update flag is
+    // set, the paper creature is rebuilt (the figure follows the hero, stage.rs) and the head's first preset loaded (the
+    // sliders go back to it). Creation's screen always has its paperdoll.
     if let Some(select) = select {
         let chosen = select.new;
         match select.kind {
@@ -3912,13 +3914,22 @@ fn chargen_message(
             }
             SelectKind::Specialization => {}
         }
-        if select.update {
-            state.preset_at = 0;
-            appearance_sliders(state, &mut tree, install, talks);
-        }
         drop(tree);
-        for ints in select.events() {
-            chargen_event(world, install, cache, talks, select.kind.event(), ints);
+        let module = world.0.module();
+        for step in select.handle_message(module, true) {
+            match step {
+                SelectStep::DeliverNow(event) => {
+                    let kind = event.kind;
+                    if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, event) {
+                        warn!("character creation: event {kind}: {e}");
+                    }
+                }
+                SelectStep::RebuildPaperCreature(_) => {}
+                SelectStep::LoadHeadPreset => {
+                    state.preset_at = 0;
+                    appearance_sliders(state, &mut shared.0.lock().unwrap(), install, talks);
+                }
+            }
         }
         return true;
     }
