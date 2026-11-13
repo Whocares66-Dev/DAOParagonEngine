@@ -938,6 +938,18 @@ mod tests {
         assert_eq!(number(f32::from_bits(0x7F80_0001)), "1.#SNAN");
     }
 
+    /// `Attribute<float>::GetText` (0x005E6110) builds its string empty (0x005E6151) before FromFloat fills it, so the
+    /// text is the number alone, and asking again gives the same text, never the old text with more appended.
+    #[test]
+    fn get_text_0x005e6110_returns_only_the_floats_text() {
+        assert_eq!(number(100.0), "100");
+        assert_eq!(number(100.0), "100");
+        let first = number(-2.5);
+        assert_eq!(first, "-2.5");
+        assert_eq!(number(-2.5), first);
+        assert_eq!(number(1.0), "1");
+    }
+
     /// Zero is written "0", and negative zero keeps its sign: "-0".
     #[test]
     fn get_text_into_0x005e60e0_writes_zero_with_its_sign() {
