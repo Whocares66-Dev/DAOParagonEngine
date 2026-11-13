@@ -843,7 +843,7 @@ mod tests {
     }
 
     /// A member `id` given `abilities` in that order.
-    fn member(id: u32, abilities: &[i32]) -> Member {
+    fn member_with(id: u32, abilities: &[i32]) -> Member {
         Member {
             id,
             abilities: abilities.iter().copied().collect(),
@@ -871,7 +871,7 @@ mod tests {
     #[test]
     fn list_modal_abilities_keeps_use_type_2_shown_in_tactics() {
         let tables = Tables::default();
-        let members = [member(7, &[13, 12, 10, 22, 21, 33, 30])];
+        let members = [member_with(7, &[13, 12, 10, 22, 21, 33, 30])];
         let lists = modal_lists(&modal_columns, &tables, &members);
         assert_eq!(lists.modal_abilities(7), [10, 21, 30]);
     }
@@ -881,7 +881,7 @@ mod tests {
     #[test]
     fn list_modal_abilities_walks_talents_spells_skills_in_order() {
         let tables = Tables::default();
-        let members = [member(7, &[31, 20, 11, 40, 30, 10, 21])];
+        let members = [member_with(7, &[31, 20, 11, 40, 30, 10, 21])];
         let lists = modal_lists(&modal_columns, &tables, &members);
         assert_eq!(lists.modal_abilities(7), [11, 10, 20, 21, 31, 30]);
     }
@@ -917,7 +917,7 @@ mod tests {
             use_type: USE_TYPE_MODE,
             ..Row::default()
         });
-        let members = [member(7, &[10])];
+        let members = [member_with(7, &[10])];
         let lists = modal_lists(&modal_columns, &tables, &members);
         for target in [1, 2, 3] {
             for base in [0, AOE_BASE] {
@@ -935,13 +935,13 @@ mod tests {
     #[test]
     fn list_modal_abilities_without_a_creature_or_table_lists_nothing() {
         let tables = Tables::default();
-        let members = [member(7, &[10, 21])];
+        let members = [member_with(7, &[10, 21])];
         let lists = modal_lists(&modal_columns, &tables, &members);
         assert!(lists.modal_abilities(8).is_empty(), "no creature");
         let none = |_| (0, 0, 0, 0, 0);
         let lists = modal_lists(&none, &tables, &members);
         assert!(lists.modal_abilities(7).is_empty(), "no table");
-        let members = [member(7, &[95, 10])];
+        let members = [member_with(7, &[95, 10])];
         let lists = modal_lists(&modal_columns, &tables, &members);
         assert_eq!(lists.modal_abilities(7), [10], "an ability with no row");
     }
@@ -966,7 +966,7 @@ mod tests {
             use_type: USE_TYPE_MODE,
             ..Row::default()
         });
-        let members = [member(7, &[12, 13, 30]), member(8, &[12, 13, 40]), member(9, &[])];
+        let members = [member_with(7, &[12, 13, 30]), member_with(8, &[12, 13, 40]), member_with(9, &[])];
         let lists = modal_lists(&modal_columns, &tables, &members);
         for (id, offered) in [(7, true), (8, false), (9, false), (10, false)] {
             assert_eq!(!lists.modal_abilities(id).is_empty(), offered, "creature {id}");
@@ -999,7 +999,7 @@ mod tests {
     fn copy_entry_values_of_unequal_lengths_copies_nothing() {
         let from = vec![row(10), row(20), row(30)];
         for len in [0, 2, 4] {
-            let mut to: Vec<Tactic> = (0..len).map(|i| row(i as i32 * 100 + 1)).collect();
+            let mut to: Vec<Tactic> = (0..len).map(|i| row(i * 100 + 1)).collect();
             let before = to.clone();
             copy_entry_values(&from, &mut to);
             assert_eq!(to, before, "{len} rows");
