@@ -1046,6 +1046,49 @@ mod tests {
         assert_eq!((d.show_contents, d.show_black), (false, true));
     }
 
+    /// GUIBookback's copy constructor (0x00717240) copies ShowContents (+0xC0, 0x00717276) into the copy, set or not.
+    #[test]
+    fn a_copied_book_backing_keeps_its_show_contents() {
+        for set in [false, true] {
+            let original = BookBack {
+                show_contents: set,
+                ..Default::default()
+            };
+            let copy = original;
+            assert_eq!(copy.show_contents, set);
+        }
+    }
+
+    /// GUIBookback's copy constructor (0x00717240) copies ShowBlack (+0xD0, 0x00717288) into the copy, set or not.
+    #[test]
+    fn a_copied_book_backing_keeps_its_show_black() {
+        for set in [false, true] {
+            let original = BookBack {
+                show_black: set,
+                ..Default::default()
+            };
+            let copy = original;
+            assert_eq!(copy.show_black, set);
+        }
+    }
+
+    /// The copy constructor (0x00717240) only reads its const source: the original keeps both attributes, and changing the
+    /// copy afterwards leaves the original as it was.
+    #[test]
+    fn copying_a_book_backing_leaves_the_original_as_it_was() {
+        let original = BookBack {
+            show_contents: true,
+            show_black: true,
+            ..Default::default()
+        };
+        let mut copy = original;
+        assert!(original.show_contents && original.show_black);
+        copy.show_contents = false;
+        copy.show_black = false;
+        assert!(!copy.show_contents && !copy.show_black);
+        assert!(original.show_contents && original.show_black);
+    }
+
     /// A drag ends by telling the movie it began over (0x0060F5E0), whether or not the pointer is over it still, and a drag
     /// that began with no movie up and ends with none tells no one.
     #[test]
