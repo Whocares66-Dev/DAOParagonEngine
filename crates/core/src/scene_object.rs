@@ -235,8 +235,9 @@ pub fn set_uniform_scale(held: &mut f32, scale: f32, model_box: ([f32; 4], [f32;
         return None;
     }
     *held = scale;
-    let corner =
-        |c: [f32; 4]| crate::light::normalize_w([c[0] * scale, c[1] * scale, c[2] * scale, c[3] * CORNER_W_FACTOR]);
+    let corner = |[x, y, z, w]: crate::light::Vec4| {
+        crate::light::normalize_w([x * scale, y * scale, z * scale, w * CORNER_W_FACTOR])
+    };
     // The greatest corner is made first (0x005453F0), then the least (0x00545497); neither reads the other.
     let greatest = corner(model_box.1);
     let least = corner(model_box.0);

@@ -2747,7 +2747,11 @@ mod tests {
     fn apply_movement_spread_turns_about_the_particles_axes_by_its_facing() {
         let mut p = sprite(0.01, 0.0, 0.0);
         p.velocity = Vec3::new(0.0, 0.0, 1.0);
-        let (a, b, normal) = (Vec3::new(0.6, 0.8, 0.0), Vec3::new(0.0, 0.6, 0.8), Vec3::new(0.8, 0.0, 0.6));
+        let (a, b, normal) = (
+            Vec3::new(0.6, 0.8, 0.0),
+            Vec3::new(0.0, 0.6, 0.8),
+            Vec3::new(0.8, 0.0, 0.6),
+        );
         p.axes = paragon_core::particle_orientation::Axes {
             a: a.to_array(),
             b: b.to_array(),
