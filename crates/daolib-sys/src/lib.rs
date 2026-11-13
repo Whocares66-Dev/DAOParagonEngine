@@ -6937,3 +6937,117 @@ mod find_semantic_tests {
         assert_ne!(drawn_as(&materials, WATER, "NoSpec"), default);
     }
 }
+
+#[cfg(test)]
+mod gff4_has_field_tests {
+    use super::Gff4;
+
+    /// A GFF4 field's type flag: the field holds a struct (DAOLib dao/core/Gff4.h `kStruct`).
+    const STRUCT: u32 = 0x4000;
+    /// A GFF4 field's type: an unsigned 32-bit number (`Element::U32`).
+    const U32: u32 = super::Element::U32 as u32;
+
+    type Field = (u32, u32, u32);
+
+    /// A GFF4 file built as the game lays one out: the header, each template (label, size, fields as
+    /// (id, type | flags << 16, offset)), then the data block.
+    fn file(templates: &[(&[u8; 4], u32, &[Field])], data: &[u8]) -> Vec<u8> {
+        let mut b = b"GFF V4.0PC  TESTV1.0".to_vec();
+        b.extend_from_slice(&(templates.len() as u32).to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes());
+        let mut fields_at = 28 + 16 * templates.len();
+        let mut fields = Vec::new();
+        for (label, size, list) in templates {
+            b.extend_from_slice(*label);
+            b.extend_from_slice(&(list.len() as u32).to_le_bytes());
+            b.extend_from_slice(&(fields_at as u32).to_le_bytes());
+            b.extend_from_slice(&size.to_le_bytes());
+            for (id, kind, offset) in list.iter() {
+                for v in [id, kind, offset] {
+                    fields.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            fields_at += 12 * list.len();
+        }
+        b.extend_from_slice(&fields);
+        let data_at = b.len() as u32;
+        b[24..28].copy_from_slice(&data_at.to_le_bytes());
+        b.extend_from_slice(data);
+        b
+    }
+
+    /// The top struct (template 0) lists fields 100 and 101 and two struct fields: 200, a struct of the empty template 1,
+    /// and 300, a struct of template 5, which the file does not have. Field 100 holds 7 and field 101 holds 0.
+    fn sample() -> Gff4 {
+        let root: &[Field] = &[
+            (100, U32, 0),
+            (101, U32, 4),
+            (200, 1 | (STRUCT << 16), 8),
+            (300, 5 | (STRUCT << 16), 12),
+        ];
+        let mut data = Vec::new();
+        for v in [7u32, 0, 0, 0] {
+            data.extend_from_slice(&v.to_le_bytes());
+        }
+        let empty: &[Field] = &[];
+        Gff4::parse(&file(&[(b"ROOT", 16, root), (b"EMPT", 4, empty)], &data)).expect("a GFF4 file")
+    }
+
+    /// `Gff4::BlockRef::HasField` (0x004D9F90): a field the struct's template lists is found (`FindFieldById` 0x004D5230
+    /// gives its entry), wherever it sits in the template's field list.
+    #[test]
+    fn a_field_the_template_lists_is_there() {
+        let file = sample();
+        let root = file.root().expect("the top struct");
+        assert_eq!(root.int(100), Some(7));
+        assert!(root.child(200).is_some());
+    }
+
+    /// `HasField` (0x004D9F90): an id the template does not list is not there, even next to ids it does list. The compare is
+    /// an exact 32-bit equality (0x004D5288).
+    #[test]
+    fn an_id_the_template_does_not_list_is_absent() {
+        let file = sample();
+        let root = file.root().expect("the top struct");
+        assert_eq!(root.int(99), None);
+        assert_eq!(root.int(102), None);
+        assert_eq!(root.int(100 | 0x1_0000), None);
+        assert_eq!(root.int(u32::MAX), None);
+    }
+
+    /// `HasField` (0x004D9F90): a struct whose template has no fields has none of them (`FindFieldById` returns null at
+    /// 0x004D523F / 0x004D5255).
+    #[test]
+    fn a_template_with_no_fields_has_none() {
+        let file = sample();
+        let empty = file
+            .root()
+            .and_then(|r| r.child(200))
+            .expect("the struct of the empty template");
+        assert_eq!(empty.label(), "EMPT");
+        for id in [0, 100, 101, 200, 300] {
+            assert_eq!(empty.int(id), None);
+            assert!(empty.child(id).is_none());
+        }
+    }
+
+    /// `HasField` (0x004D9F90): a template index past the file's templates reads as the empty default template
+    /// (`GetTemplateView` 0x004D9D77, 0x00C1D050), so nothing can be found through it; a file with no templates has no struct.
+    #[test]
+    fn a_template_the_file_does_not_have_has_no_fields() {
+        let gff = sample();
+        let root = gff.root().expect("the top struct");
+        assert!(root.child(300).is_none());
+        let none = Gff4::parse(&file(&[], &[])).expect("a GFF4 file with no templates");
+        assert!(none.root().is_none());
+    }
+
+    /// `HasField` (0x004D9F90): the answer is the template's, not the value's. A listed field holding 0 is there just as
+    /// one holding 7 is.
+    #[test]
+    fn a_field_holding_zero_is_still_there() {
+        let file = sample();
+        let root = file.root().expect("the top struct");
+        assert_eq!(root.int(101), Some(0));
+    }
+}
