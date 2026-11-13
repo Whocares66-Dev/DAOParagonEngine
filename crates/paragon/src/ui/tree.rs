@@ -1772,6 +1772,71 @@ mod tests {
         assert_eq!(tree.get("GUIInventory.PartyBackpackView.1.AbilityInstance"), None);
     }
 
+    /// `GetShowBookBack` (0x00610B50) reads the attribute `SetShowBookBack(true)` (0x0060B1A0) set: true while a book
+    /// screen is up in game, a full-screen book screen or the loot panel's container.
+    #[test]
+    fn get_show_book_back_0x00610b50_is_true_while_a_book_screen_is_up() {
+        for screen in [Screen::Journal, Screen::Inventory, Screen::WorldMap] {
+            let mut tree = Tree::default();
+            tree.front_end = 2;
+            tree.screen = screen;
+            assert!(tree.book_up(), "{screen:?}");
+            assert_eq!(tree.get("GUI.ShowBookBack").as_deref(), Some("1"), "{screen:?}");
+        }
+        let mut tree = Tree::default();
+        tree.front_end = 2;
+        tree.container = Some(ContainerView::default());
+        assert!(tree.book_up(), "the loot panel's container is a book screen");
+        assert_eq!(tree.get("GUI.ShowBookBack").as_deref(), Some("1"));
+    }
+
+    /// With no book screen up (none at all, a screen without the book bit, or a book screen's id outside the game),
+    /// `SetShowBookBack(false)` (0x0060B1CD) has cleared the attribute: 0x00610B50 reads false.
+    #[test]
+    fn get_show_book_back_0x00610b50_is_false_with_no_book_screen_up() {
+        for (front_end, screen) in [
+            (2, Screen::None),
+            (2, Screen::MainMenu),
+            (0, Screen::Journal),
+            (0, Screen::None),
+        ] {
+            let mut tree = Tree::default();
+            tree.front_end = front_end;
+            tree.screen = screen;
+            assert!(!tree.book_up(), "front end {front_end}, {screen:?}");
+            assert_eq!(
+                tree.get("GUI.ShowBookBack").as_deref(),
+                Some("0"),
+                "front end {front_end}, {screen:?}"
+            );
+        }
+        // The book going away clears it again.
+        let mut tree = Tree::default();
+        tree.front_end = 2;
+        tree.screen = Screen::Inventory;
+        assert!(tree.book_up());
+        tree.screen = Screen::None;
+        assert!(!tree.book_up());
+        assert_eq!(tree.get("GUI.ShowBookBack").as_deref(), Some("0"));
+    }
+
+    /// 0x00610B50 only reads (a jump to the attribute's getter, no write): asking again answers the same and leaves the
+    /// book's scenes as they were.
+    #[test]
+    fn get_show_book_back_0x00610b50_only_reads() {
+        let mut tree = Tree::default();
+        tree.front_end = 2;
+        tree.screen = Screen::Journal;
+        tree.bookback.back_up = true;
+        let before = tree.bookback;
+        for _ in 0..3 {
+            assert!(tree.book_up());
+            assert_eq!(tree.get("GUI.ShowBookBack").as_deref(), Some("1"));
+        }
+        assert_eq!(tree.bookback, before);
+        assert_eq!(tree.screen, Screen::Journal);
+    }
+
     /// FormatFloat is GetNumberFormatW's: half away from zero on the decimal text, thousands grouped.
     #[test]
     fn format_float_rounds_half_up_and_groups() {
