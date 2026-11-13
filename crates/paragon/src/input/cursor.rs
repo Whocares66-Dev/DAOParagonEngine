@@ -707,6 +707,29 @@ mod tests {
         assert_eq!(set_cursor("", &interface), "");
     }
 
+    /// `GUISystem::SetDefaultCursorName` 0x005239B0 copies the name it is given whole into +0x104, over whatever was there:
+    /// the next empty name `GUISystem::SetCursor` 0x00523960 is given hands on exactly that name.
+    #[test]
+    fn set_default_cursor_name_0x005239b0_replaces_the_interface_cursor_whole() {
+        let mut over = crate::ui::hud::PointerOverGui::default();
+        for name in ["Hand", "ibeam", " Hand2 ", STANDARD] {
+            let kept = std::mem::take(&mut over.cursor);
+            over.cursor = interface_default(true, None, Some(s(name)), false, kept);
+            assert_eq!(set_cursor("", &over.cursor), name);
+        }
+    }
+
+    /// `GUISystem::SetDefaultCursorName` 0x005239B0 stores an empty name as it is, with no fall back to "standard": the
+    /// empty name `GUISystem::SetCursor` 0x00523960 is given then hands on the empty name.
+    #[test]
+    fn set_default_cursor_name_0x005239b0_stores_an_empty_name_as_empty() {
+        let mut over = crate::ui::hud::PointerOverGui::default();
+        let kept = std::mem::take(&mut over.cursor);
+        over.cursor = interface_default(true, None, Some(s("")), false, kept);
+        assert_eq!(over.cursor, "");
+        assert_eq!(set_cursor("", &over.cursor), "");
+    }
+
     /// `GUISystem`'s constructor makes +0x104 "standard" (0x00524379): before the interface sets one, the empty name sets
     /// "standard".
     #[test]
