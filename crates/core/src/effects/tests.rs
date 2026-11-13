@@ -1710,6 +1710,7 @@ fn a_death_with_no_clip_is_due_at_the_next_tick() {
 }
 
 /// Table 102's row 3 (React 321, CastAnim 107) and table 103's row 1 (React 260): the death animations 0x005CA740 reads.
+/// Each table has the other's row too (102's row 1, 103's row 3), so a read of the wrong table shows.
 struct DeathRows;
 
 impl crate::world::game::Data for DeathRows {
@@ -1717,7 +1718,9 @@ impl crate::world::game::Data for DeathRows {
         match (table, column, row) {
             (102, "React", 3) => Some(321),
             (102, "CastAnim", 3) => Some(107),
+            (102, "React", 1) => Some(322),
             (103, "React", 1) => Some(260),
+            (103, "React", 3) => Some(261),
             _ => None,
         }
     }

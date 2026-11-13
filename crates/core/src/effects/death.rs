@@ -108,9 +108,6 @@ pub fn finish_death(functions: &mut Functions<'_>, creature: u32) {
     }
 }
 
-/// The death animation tables: 102 `SyncDeathAnimations` (`ADD EAX, 0x66` at 0x005CA75F), and 103 `UnsyncDeathAnimations`
-/// one past it (the unsync byte's `SETNZ` added, 0x005CA75C).
-const TABLE_SYNC_DEATH_BASE: i32 = 0x66;
 /// anim_base's Die, the death's animation where its table has no cell or a 0 (`MOV EAX, 0xfa` at 0x005CA79A).
 const DIE_ANIMATION: i32 = 0xFA;
 /// The column a death animation is read from without the cast byte: the dying creature's `React` (the hash 0x2855ABEC,
@@ -125,11 +122,17 @@ const CAST_COLUMN: &str = "CastAnim";
 /// `React` (the dying creature: the type-7 apply handler 0x007A12E0, DAOLib dev/COMBAT.md, "The animation: Die, then Dead
 /// held"). A missing table or cell reads 0 (the out word zeroed at 0x005CA748), and a 0 is Die (250); any other value, a
 /// negative one too, is the answer. With no tables at all (`g_rules` null, the early return at 0x005CA751) it is 0.
+///
+/// The row is read as it is given. `Commands::DeathblowStart` asks for any row but 0 (`TEST EBP, EBP` / `JZ` at 0x007462FE and
+/// 0x00746308, as at its kill, 0x007461F7); Paragon's two gates there are `row > 0`, the same for every row the game has: a
+/// row is a script's type or a row of table 102, never below 0 (-1 is Paragon's own `DEATHBLOW_REFUSED`).
 pub fn get_death_animation(data: Option<&dyn crate::world::game::Data>, row: i32, unsync: bool, cast: bool) -> i32 {
     let Some(data) = data else {
         return 0;
     };
-    let table = TABLE_SYNC_DEATH_BASE + i32::from(unsync);
+    // 102 `SyncDeathAnimations` (`ADD EAX, 0x66` at 0x005CA75F) plus the unsync byte (`SETNZ` at 0x005CA75C): 103
+    // `UnsyncDeathAnimations`.
+    let table = crate::combat::attack::TABLE_SYNC_DEATH + i32::from(unsync);
     let column = if cast { CAST_COLUMN } else { REACT_COLUMN };
     match data.m2da_int(table, column, row, "").unwrap_or(0) {
         0 => DIE_ANIMATION,
@@ -487,7 +490,7 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DIE_ANIMATION, TABLE_SYNC_DEATH_BASE, get_death_animation};
+    use super::{DIE_ANIMATION, get_death_animation};
     use crate::combat::attack::TABLE_SYNC_DEATH;
     use crate::world::game::Data;
 
@@ -509,7 +512,7 @@ mod tests {
         }
     }
 
-    const UNSYNC: i32 = TABLE_SYNC_DEATH_BASE + 1;
+    const UNSYNC: i32 = 103;
 
     /// With no tables at all (`g_rules` null), 0x005CA740 returns 0 at once (0x005CA751), not Die.
     #[test]
@@ -522,7 +525,6 @@ mod tests {
     /// The table is 0x66 + the unsync byte (0x005CA75C..0x005CA762): 102 sync, 103 unsync.
     #[test]
     fn unsync_reads_table_103_and_sync_table_102() {
-        assert_eq!(TABLE_SYNC_DEATH_BASE, TABLE_SYNC_DEATH);
         let cells = Cells(vec![(TABLE_SYNC_DEATH, "React", 3, 321), (UNSYNC, "React", 3, 260)]);
         assert_eq!(get_death_animation(Some(&cells), 3, false, false), 321);
         assert_eq!(get_death_animation(Some(&cells), 3, true, false), 260);
