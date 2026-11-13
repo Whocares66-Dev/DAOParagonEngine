@@ -39,7 +39,8 @@ pub(crate) fn set_actor_radius(
 /// One step of an emitter (`Sprite<SpriteParticle>`'s update, 0x00552CF0, which the ribbon shares):
 /// its particles carried with its inheritance frame, moved, aged and killed (0x005528E0,
 /// 0x0057BF30; a ribbon's 0x00584C20), then the step's births (0x0053EC80; 0x00552AF0, a
-/// ribbon's 0x00584A90).
+/// ribbon's 0x00584A90). `orientation` is the emitter's object's (`Object::GetOrientation` 0x0054F720), which an
+/// object-space world axis acceleration is turned by.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn step_emitter(
     sim: &mut EmitterSim,
@@ -49,6 +50,7 @@ pub(crate) fn step_emitter(
     now: Affine3A,
     previous_frame: Affine3A,
     frame: Affine3A,
+    orientation: Quat,
     target: Option<Vec3>,
     emit: bool,
     ground: Option<&crate::movement::ground::Ground>,
@@ -81,8 +83,11 @@ pub(crate) fn step_emitter(
     }
     let x_axis = now.transform_vector3(Vec3::X).normalize_or(Vec3::X);
     let y_axis = now.transform_vector3(Vec3::Y).normalize_or(Vec3::Y);
+    // An object-space acceleration (+0x3C0, the flag +0x331 bit 0x20) is turned each step by the object's orientation alone,
+    // no scale, into +0x3D0 (0x00553074-0x005530BE: `Object::GetOrientation` 0x0054F720, `Quaternion::RotateVector`
+    // 0x004CB6D0).
     let acceleration = if emitter.object_space_acceleration {
-        now.transform_vector3(live.world_acceleration)
+        orientation * live.world_acceleration
     } else {
         live.world_acceleration
     };
@@ -288,19 +293,8 @@ pub(crate) fn step_emitter(
     };
     let count = sources.len();
     for (i, source) in sources.into_iter().enumerate() {
-        if linked {
-            // The UV counter moves on before the full test: a dropped spawn still counts.
-            if let Some(r) = sim.ribbon.as_mut()
-                && emitter.uv_distribution_size > 0
-            {
-                r.uv_count = (r.uv_count + 1).rem_euclid(i64::from(emitter.uv_distribution_size));
-            }
-            if sim.particles.len() >= MOST_LINKED {
-                continue;
-            }
-        } else if sim.particles.len() >= MOST_PARTICLES {
-            break;
-        }
+        // The place is the update's, made before the spawn's own full test (slot 0x98 at 0x0055346D and 0x005532EF; the
+        // test is `SpawnParticle`'s, 0x00552AFE), so a spawn dropped full has taken its draws all the same.
         // A linked emitter born by the metre lays its joints evenly along its move, the last on its place, the move times
         // i + 1 over the count (0x00553358-0x005533C6); any other is born at a random point of the move, a draw over 32767
         // (0x005533DA-0x00553432, the double at 0x00AF7EB0). One born on a shape draws no point of the move (0x005531A0).
@@ -316,6 +310,19 @@ pub(crate) fn step_emitter(
             let along_z = now.transform_vector3(Vec3::Z).normalize_or(Vec3::Z);
             (p, if a.use_normal { n } else { along_z })
         });
+        if linked {
+            // The UV counter moves on before the full test: a dropped spawn still counts.
+            if let Some(r) = sim.ribbon.as_mut()
+                && emitter.uv_distribution_size > 0
+            {
+                r.uv_count = (r.uv_count + 1).rem_euclid(i64::from(emitter.uv_distribution_size));
+            }
+            if sim.particles.len() >= MOST_LINKED {
+                continue;
+            }
+        } else if sim.particles.len() >= MOST_PARTICLES {
+            continue;
+        }
         // InheritVelocityInsteadOfPos: the node's move (+0x470 less +0x480) over the float at the graphics singleton's
         // +0x3C (0x00C31650, read at 0x0053FCC1-0x0053FCC7), for which the step `h` is passed (0x0053FCB8-0x0053FD11; the
         // post-load clears the flag with no inheritance, 0x00561EA4). `Vector3::DivideScalar` (0x004D47E0) multiplies by
@@ -416,6 +423,7 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             None,
             true,
             None,
@@ -460,6 +468,7 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             Some(Vec3::ZERO),
             true,
             None,
@@ -506,6 +515,7 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             None,
             true,
             None,
@@ -535,6 +545,7 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             None,
             true,
             None,
@@ -557,6 +568,9 @@ mod tests {
         };
         let mut sim = EmitterSim::bare(&emitter);
         sim.particles.push(resting(0.0));
+        // A spawn count taken would add the step to this carry and drop it at the birth.
+        sim.carry = 0.05;
+        let mut random = Lcg::default();
         let a = Affine3A::IDENTITY;
         step_emitter(
             &mut sim,
@@ -566,15 +580,17 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             None,
             false,
             None,
             1.0,
-            &mut Lcg::default(),
+            &mut random,
         );
         assert_eq!(sim.particles.len(), 1);
         assert!((sim.particles[0].age - 0.1).abs() < 1e-6);
-        assert_eq!(sim.carry, 0.0);
+        assert_eq!(sim.carry, 0.05);
+        assert_eq!(random.0, Lcg::default().0);
     }
 
     /// Update 0x00552CF0, 0x00553358-0x005533C6: a linked emitter born by the metre lays birth i of n at the move times
@@ -599,6 +615,7 @@ mod tests {
             to,
             from,
             to,
+            Quat::IDENTITY,
             None,
             true,
             None,
@@ -630,6 +647,7 @@ mod tests {
             to,
             a,
             a,
+            Quat::IDENTITY,
             None,
             true,
             None,
@@ -677,10 +695,38 @@ mod tests {
         let (emitter, mut sim) = on_shapes(&[1.0, 3.0]);
         let mut random = Lcg::default();
         let a = Affine3A::IDENTITY;
-        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            Quat::IDENTITY,
+            None,
+            true,
+            None,
+            1.0,
+            &mut random,
+        );
         assert_eq!(sim.particles.len(), 3);
         assert_eq!(sim.shares, [1.0, 0.0]);
-        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            Quat::IDENTITY,
+            None,
+            true,
+            None,
+            1.0,
+            &mut random,
+        );
         assert_eq!(sim.particles.len(), 8);
         assert_eq!(sim.shares, [0.0, 0.0]);
     }
@@ -704,6 +750,7 @@ mod tests {
             to,
             a,
             a,
+            Quat::IDENTITY,
             None,
             true,
             None,
@@ -714,6 +761,77 @@ mod tests {
         assert!(sim.particles.iter().all(|p| p.position == Vec3::new(5.0, 5.0, 5.0)));
         let mut expected = Lcg::default();
         for _ in 0..4 * 6 {
+            expected.raw();
+        }
+        assert_eq!(random.0, expected.0);
+    }
+
+    /// Update 0x00552CF0, 0x00553074-0x005530BE: an object-space world axis acceleration is turned by the object's
+    /// orientation (`Object::GetOrientation` 0x0054F720, `Quaternion::RotateVector` 0x004CB6D0), not by the node's matrix
+    /// and its scale.
+    #[test]
+    fn an_object_space_acceleration_is_turned_by_the_objects_orientation() {
+        let emitter = Emitter {
+            object_space_acceleration: true,
+            world_axis_acceleration: [1.0, 0.0, 0.0],
+            life: 100.0,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.particles.push(resting(0.0));
+        let scaled = Affine3A::from_scale(Vec3::splat(2.0));
+        let turned = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.5,
+            scaled,
+            scaled,
+            scaled,
+            scaled,
+            turned,
+            None,
+            true,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        let v = sim.particles[0].velocity;
+        assert!((v - Vec3::new(0.0, 0.5, 0.0)).length() < 1e-5, "{v}");
+    }
+
+    /// Update 0x00552CF0: the place along the move is drawn (0x005533DA) before the spawn's own full test (`SpawnParticle`
+    /// 0x00552AF0, 0x100 at 0x00552AFE), and the loop runs the whole count (0x00553474), so a full emitter's five dropped
+    /// births still take one draw each.
+    #[test]
+    fn a_birth_dropped_full_has_drawn_its_place() {
+        let emitter = Emitter {
+            birth_rate: 10.0,
+            life: 100.0,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.particles = vec![resting(0.0); MOST_PARTICLES];
+        let mut random = Lcg::default();
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.5,
+            a,
+            a,
+            a,
+            a,
+            Quat::IDENTITY,
+            None,
+            true,
+            None,
+            1.0,
+            &mut random,
+        );
+        assert_eq!(sim.particles.len(), MOST_PARTICLES);
+        let mut expected = Lcg::default();
+        for _ in 0..5 {
             expected.raw();
         }
         assert_eq!(random.0, expected.0);
@@ -732,7 +850,21 @@ mod tests {
         let a = Affine3A::IDENTITY;
         let mut born = Vec::new();
         for _ in 0..10 {
-            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
+            step_emitter(
+                &mut sim,
+                &emitter,
+                0.1,
+                a,
+                a,
+                a,
+                a,
+                Quat::IDENTITY,
+                None,
+                true,
+                None,
+                1.0,
+                &mut random,
+            );
             born.push(sim.particles.len());
         }
         assert_eq!(born, [0, 1, 1, 2, 2, 3, 3, 4, 4, 5]);
@@ -750,8 +882,36 @@ mod tests {
         sim.armed = true;
         let mut random = Lcg::default();
         let a = Affine3A::IDENTITY;
-        step_emitter(&mut sim, &emitter, 0.05, a, a, a, a, None, true, None, 1.0, &mut random);
-        step_emitter(&mut sim, &emitter, 0.05, a, a, a, a, None, true, None, 1.0, &mut random);
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.05,
+            a,
+            a,
+            a,
+            a,
+            Quat::IDENTITY,
+            None,
+            true,
+            None,
+            1.0,
+            &mut random,
+        );
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.05,
+            a,
+            a,
+            a,
+            a,
+            Quat::IDENTITY,
+            None,
+            true,
+            None,
+            1.0,
+            &mut random,
+        );
         assert_eq!(sim.particles.len(), 3);
         assert!(!sim.armed);
     }
@@ -769,9 +929,37 @@ mod tests {
         sim.armed = true;
         let mut random = Lcg::default();
         let a = Affine3A::IDENTITY;
-        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            Quat::IDENTITY,
+            None,
+            true,
+            None,
+            1.0,
+            &mut random,
+        );
         for _ in 0..10 {
-            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
+            step_emitter(
+                &mut sim,
+                &emitter,
+                0.1,
+                a,
+                a,
+                a,
+                a,
+                Quat::IDENTITY,
+                None,
+                true,
+                None,
+                1.0,
+                &mut random,
+            );
         }
         let p = sim.particles[0];
         // One second fallen: 0.5 * 9.8 * 1^2.
@@ -808,7 +996,21 @@ mod tests {
             let mut random = Lcg::default();
             let a = Affine3A::IDENTITY;
             for _ in 0..=STEPS {
-                step_emitter(&mut sim, &emitter, STEP, a, a, a, a, None, true, None, 1.0, &mut random);
+                step_emitter(
+                    &mut sim,
+                    &emitter,
+                    STEP,
+                    a,
+                    a,
+                    a,
+                    a,
+                    Quat::IDENTITY,
+                    None,
+                    true,
+                    None,
+                    1.0,
+                    &mut random,
+                );
             }
             sim.particles[0].position.z
         };

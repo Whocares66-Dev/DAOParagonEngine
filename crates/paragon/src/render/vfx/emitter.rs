@@ -367,6 +367,7 @@ pub(crate) fn presimulate_emitter(
     chunky: bool,
     now: Affine3A,
     frame: Affine3A,
+    orientation: Quat,
     target: Option<Vec3>,
     ground: Option<&crate::movement::ground::Ground>,
     scale: f32,
@@ -390,6 +391,7 @@ pub(crate) fn presimulate_emitter(
             now,
             frame,
             frame,
+            orientation,
             target,
             true,
             ground,
@@ -397,6 +399,105 @@ pub(crate) fn presimulate_emitter(
             random,
         );
     }
+}
+
+/// What an emitter's update reads of its frame (see [`update`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct UpdateInput {
+    /// The effect's presimulate time (blueprint +0xD0).
+    pub(crate) presimulate: f32,
+    /// A mesh emitter, whose own update has no gate (0x00583F80).
+    pub(crate) chunky: bool,
+    /// Whether the emitter's object was seen (the graphics singleton's slot 0xF8 off, or the object's flag 0x20).
+    pub(crate) seen: bool,
+    /// The emitter's opacity (+0x4E0).
+    pub(crate) opacity: f32,
+    /// This frame's step (the object's frame delta, 0x00552E02-0x00552E3B).
+    pub(crate) step: f32,
+    pub(crate) now: Affine3A,
+    pub(crate) frame: Affine3A,
+    /// The object's orientation (`Object::GetOrientation` 0x0054F720).
+    pub(crate) orientation: Quat,
+    pub(crate) target: Option<Vec3>,
+    /// The owner's emit bit (0x005530EF).
+    pub(crate) emit: bool,
+    /// Placed by a teleport this frame (`SetPlaceTeleport` 0x00547940).
+    pub(crate) teleported: bool,
+}
+
+/// `ObjectNodeEmitterSprite<SpriteParticle>::Update` 0x00552CF0 for one emitter's frame: its presimulation (the call with
+/// (1, -1) from `PresimulateEmitters`, [`presimulate_emitter`]), then its one step of the frame's delta from its motion
+/// frames ([`step_emitter`]).
+///
+/// An update that does not run (`update_runs`: unseen where it is updated only when seen, or an opacity of 0 or less;
+/// 0x00552D40-0x00552D57) does nothing of it, the presimulation's call included, which is the only one the exe makes: an
+/// emitter gated then is not presimulated when its opacity rises. `UpdateMotionFrames(0)` (0x00552D7F) comes after the
+/// gate, so the emitter's previous place stays what its last update left, and its next update is born along the whole move
+/// since; a teleport's reset (`UpdateMotionFrames(1)` from `SetPlaceTeleport` 0x00547940, outside the update) is taken
+/// gated or not. A mesh emitter's update has no gate (0x00583F80). What follows the gate in the exe, the draw preparation
+/// (slot 0xAC, 0x005534B2), is the caller's, gated or not.
+///
+/// Left out: the float at +0x398 written 0 where the update is gated or the emit bit clear (0x0055349C, 0x0055348D), which
+/// Paragon does not keep; the one-time reset while +0x4DC is set (slot 0xA4, 0x00552D72), the state an `EmitterSim` is made
+/// in; `SetCapacity(0x100)` (0x00553142), storage only; and the camera vectors gathered for `BuildUpdateContext`
+/// (0x00552E41-0x00552F84), which the fill reads as its `Eye`.
+pub(crate) fn update(
+    sim: &mut EmitterSim,
+    emitter: &Emitter,
+    input: UpdateInput,
+    ground: Option<&crate::movement::ground::Ground>,
+    scale: f32,
+    random: &mut Lcg,
+) {
+    let UpdateInput {
+        presimulate,
+        chunky,
+        seen,
+        opacity,
+        step,
+        now,
+        frame,
+        orientation,
+        target,
+        emit,
+        teleported,
+    } = input;
+    if !chunky && !paragon_core::emitter_update::update_runs(emitter.update_only_when_visible, seen, opacity) {
+        if teleported || sim.previous.is_none() {
+            sim.previous = Some((now, frame));
+        }
+        return;
+    }
+    presimulate_emitter(
+        sim,
+        emitter,
+        presimulate,
+        chunky,
+        now,
+        frame,
+        orientation,
+        target,
+        ground,
+        scale,
+        random,
+    );
+    let (previous, previous_frame) = motion_frames(sim.previous, now, frame, teleported);
+    step_emitter(
+        sim,
+        emitter,
+        step,
+        previous,
+        now,
+        previous_frame,
+        frame,
+        orientation,
+        target,
+        emit,
+        ground,
+        scale,
+        random,
+    );
+    sim.previous = Some((now, frame));
 }
 
 /// The shapes an emitter with an attachment and no spawn volume is born on this frame, None where its binding stays as it
@@ -546,25 +647,10 @@ pub(crate) fn simulate_emitters(
                 }
                 continue;
             };
-            // An emitter updated only when seen (all but the mesh emitters', 0x00583F80) neither ages nor spawns nor draws while
-            // its object was not seen, nor one whose opacity (+0x4E0) is 0 or less (Update 0x00552CF0, 0x00552D00-0x00552D57;
-            // `effect_seen`, `update_runs`).
             let chunky = matches!(asset.materials.get(sim.item), Some(Some(VfxMaterial::Mesh(..))));
             // The cutoff's walk (0x004670C0) sets the emitter nodes' opacity (+0x4E0) to the scene's cutoff for an owner with
             // Object flag bit 8; at 0 they are drawn at 0 (DAOLib dev/CAMERA.md, "The cutoff").
             let cut = emitter_cutoff_opacity(effect.cut_away, cutoff.shown);
-            if !chunky
-                && !paragon_core::emitter_update::update_runs(
-                    emitter.update_only_when_visible,
-                    seen,
-                    effect.opacity * cut,
-                )
-            {
-                if let Ok(mut v) = visibility.get_mut(sim.mesh_entity) {
-                    v.set_if_neq(Visibility::Hidden);
-                }
-                continue;
-            }
             let now = to_level * global.affine();
             // The inheritance frame: 1 the emitter, 2 its parent, 3 the model's root.
             let frame_entity = match emitter.particle_inheritance {
@@ -589,34 +675,41 @@ pub(crate) fn simulate_emitters(
                 .and_then(|n| globals.get(n).ok())
                 .map_or(Vec3::ZERO, |g| Vec3::from((to_level * g.affine()).translation))
             });
-            presimulate_emitter(
+            // The object's orientation (`Object::GetOrientation` 0x0054F720, read at 0x0055309A): its model's root's turn in
+            // the level.
+            let orientation = globals.get(effect.root).map_or(Quat::IDENTITY, |g| {
+                (to_level * g.affine()).to_scale_rotation_translation().1
+            });
+            // Update 0x00552CF0: gated whole while its object is unseen (one updated only when seen) or its opacity (+0x4E0)
+            // is 0 or less (0x00552D00-0x00552D57; `effect_seen`, `update_runs`).
+            update(
                 sim,
                 emitter,
-                effect.presimulate,
-                chunky,
-                now,
-                frame,
-                target,
+                UpdateInput {
+                    presimulate: effect.presimulate,
+                    chunky,
+                    seen,
+                    opacity: effect.opacity * cut,
+                    step,
+                    now,
+                    frame,
+                    orientation,
+                    target,
+                    emit: emit || chunky,
+                    teleported,
+                },
                 ground,
                 effect.scale,
                 &mut random,
             );
-            let (previous, previous_frame) = motion_frames(sim.previous, now, frame, teleported);
-            step_emitter(
-                sim,
-                emitter,
-                step,
-                previous,
-                now,
-                previous_frame,
-                frame,
-                target,
-                emit || chunky,
-                ground,
-                effect.scale,
-                &mut random,
-            );
-            sim.previous = Some((now, frame));
+            // An emitter updated only when seen (all but the mesh emitters', 0x00583F80) does not draw either while its
+            // object was not seen.
+            if emitter.update_only_when_visible && !seen && !chunky {
+                if let Ok(mut v) = visibility.get_mut(sim.mesh_entity) {
+                    v.set_if_neq(Visibility::Hidden);
+                }
+                continue;
+            }
             let at = Vec3::from(now.translation);
             // The distance fade (UpdateEmitters 0x00467380): the fade first moves by the frame's seconds, at most 0.1, the
             // way the frame before turned it (UpdateDistanceFade 0x0053F070, called at 0x00467420); then it is turned toward
@@ -1397,6 +1490,7 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             None,
             false,
             None,
@@ -1412,6 +1506,7 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             None,
             true,
             None,
@@ -1449,6 +1544,7 @@ mod tests {
             false,
             a,
             a,
+            Quat::IDENTITY,
             None,
             None,
             1.0,
@@ -1507,6 +1603,7 @@ mod tests {
             false,
             a,
             a,
+            Quat::IDENTITY,
             None,
             None,
             1.0,
@@ -1544,6 +1641,7 @@ mod tests {
                 false,
                 a,
                 a,
+                Quat::IDENTITY,
                 None,
                 None,
                 1.0,
@@ -1552,5 +1650,143 @@ mod tests {
             let age = sim.particles[0].age;
             assert!((age - steps * PRESIMULATE_STEP).abs() < 1e-5, "time {time}: age {age}");
         }
+    }
+
+    fn at(x: f32) -> Affine3A {
+        Affine3A::from_translation(Vec3::new(x, 0.0, 0.0))
+    }
+
+    /// A seen emitter's frame at `now`, nothing to presimulate, emitting.
+    fn input(opacity: f32, step: f32, now: Affine3A) -> UpdateInput {
+        UpdateInput {
+            presimulate: 0.0,
+            chunky: false,
+            seen: true,
+            opacity,
+            step,
+            now,
+            frame: now,
+            orientation: Quat::IDENTITY,
+            target: None,
+            emit: true,
+            teleported: false,
+        }
+    }
+
+    /// Ten births a second, each living ten seconds.
+    fn emitting() -> Emitter {
+        Emitter {
+            birth_rate: 10.0,
+            life: 10.0,
+            ..Emitter::default()
+        }
+    }
+
+    /// Update 0x00552CF0: `UpdateMotionFrames(0)` (0x00552D7F) comes after the gate (0x00552D57), so a gated update leaves
+    /// the previous place, and the next update that runs is born along the whole move since, a draw over 32767 of it.
+    #[test]
+    fn a_gated_update_keeps_the_place_before() {
+        let emitter = emitting();
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.previous = Some((at(0.0), at(0.0)));
+        update(
+            &mut sim,
+            &emitter,
+            input(0.0, 0.5, at(5.0)),
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        assert!(sim.particles.is_empty());
+        assert_eq!(sim.previous.map(|(p, _)| p.translation.x), Some(0.0));
+        update(
+            &mut sim,
+            &emitter,
+            input(1.0, 0.5, at(10.0)),
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        // The first draw of a state of 1 is 41: born 41 / 32767 of the way from 0 to 10.
+        assert_eq!(sim.particles.len(), 5);
+        let first = sim.particles[0].position.x;
+        assert!((first - 10.0 * 41.0 / 32767.0).abs() < 1e-5, "{first}");
+        assert_eq!(sim.previous.map(|(p, _)| p.translation.x), Some(10.0));
+    }
+
+    /// `SetPlaceTeleport` 0x00547940 resets the motion frames outside the update (`UpdateMotionFrames(1)`, 0x00547A96), so
+    /// a teleport while the update is gated still makes the new place the previous one.
+    #[test]
+    fn a_gated_update_takes_a_teleport() {
+        let emitter = emitting();
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.previous = Some((at(0.0), at(0.0)));
+        let teleport = UpdateInput {
+            teleported: true,
+            ..input(0.0, 0.5, at(5.0))
+        };
+        update(&mut sim, &emitter, teleport, None, 1.0, &mut Lcg::default());
+        assert_eq!(sim.previous.map(|(p, _)| p.translation.x), Some(5.0));
+    }
+
+    /// Update 0x00552CF0 with (1, -1): the gate (0x00552D57) comes before the presimulation's branch (0x00552D84), so an
+    /// emitter gated at its presimulation runs none of it, and none later when its opacity rises.
+    #[test]
+    fn a_gated_presimulation_is_not_run_later() {
+        let emitter = emitting();
+        let mut sim = EmitterSim::bare(&emitter);
+        let gated = UpdateInput {
+            presimulate: 1.0,
+            ..input(0.0, 0.0, at(0.0))
+        };
+        update(&mut sim, &emitter, gated, None, 1.0, &mut Lcg::default());
+        assert!(sim.particles.is_empty());
+        let open = UpdateInput {
+            presimulate: 1.0,
+            ..input(1.0, 0.0, at(0.0))
+        };
+        update(&mut sim, &emitter, open, None, 1.0, &mut Lcg::default());
+        assert!(sim.particles.is_empty());
+        // Not gated, the same emitter is presimulated at its first update.
+        let mut sim = EmitterSim::bare(&emitter);
+        update(&mut sim, &emitter, open, None, 1.0, &mut Lcg::default());
+        assert!(!sim.particles.is_empty());
+    }
+
+    /// Update 0x00552CF0 through its gate (0x00552D40-0x00552D57): unseen where it is updated only when seen, or at an
+    /// opacity of 0 or less or a NaN, nothing ages and nothing is born; else the frame's one step runs.
+    #[test]
+    fn a_gated_update_neither_ages_nor_births() {
+        let aged = |only_seen: bool, seen: bool, opacity: f32| {
+            let emitter = Emitter {
+                update_only_when_visible: only_seen,
+                ..emitting()
+            };
+            let mut sim = EmitterSim::bare(&emitter);
+            sim.particles.push(Particle {
+                position: Vec3::ZERO,
+                velocity: Vec3::ZERO,
+                body: Vec3::ZERO,
+                age: 0.0,
+                inv_life: 0.01,
+                size: 1.0,
+                spin: 0.0,
+                angle: 0.0,
+                frame: 0.0,
+                axes: (Vec3::X, Vec3::Y),
+            });
+            let frame = UpdateInput {
+                seen,
+                ..input(opacity, 0.5, at(0.0))
+            };
+            update(&mut sim, &emitter, frame, None, 1.0, &mut Lcg::default());
+            (sim.particles[0].age, sim.particles.len())
+        };
+        assert_eq!(aged(true, false, 1.0), (0.0, 1));
+        for opacity in [0.0, -0.5, f32::NAN] {
+            assert_eq!(aged(false, true, opacity), (0.0, 1), "opacity {opacity}");
+        }
+        assert_eq!(aged(true, true, 0.25), (0.5, 6));
+        assert_eq!(aged(false, false, 0.25), (0.5, 6));
     }
 }
