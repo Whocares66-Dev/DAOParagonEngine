@@ -37,7 +37,7 @@ fn distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
 /// term is `FLDZ` squared, 0x0067A02D, so the 60 m is horizontal). The difference is taken in single precision (`SUBPS`,
 /// 0x0067A015), the two squares summed on the x87 stack, where they are exact, and the sum stored as a float (0x0067A033)
 /// before its square root (`_CIsqrt` 0x008E6240), itself stored as a float (0x0067A040).
-pub(crate) fn distance_2d(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub fn distance_2d(a: [f32; 3], b: [f32; 3]) -> f32 {
     let (dx, dy) = (f64::from(a[0] - b[0]), f64::from(a[1] - b[1]));
     let sum = (dx * dx + dy * dy) as f32;
     f64::from(sum).sqrt() as f32
@@ -2526,6 +2526,25 @@ mod tests {
         let (mut w, _, me, foe) = setup(1, [36.0, 48.0, 0.0]);
         assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(0)]);
         assert!(!perceives(&w, me, foe));
+    }
+
+    /// `CCCreature::IsStillPerceived` (0x006A8D60) in the perception update: one perceived is kept under `KEEP_RANGE` by
+    /// `Distance2D` whatever the height, and lost at exactly that distance on the ground.
+    #[test]
+    fn staying_perceived_measures_keep_range_on_the_ground() {
+        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        perceive(&mut w, SEE);
+        events(&mut w);
+        w.get_mut(foe).unwrap().position = [36.0, 47.0, -300.0];
+        perceive(&mut w, SEE);
+        assert!(events(&mut w).is_empty() && perceives(&w, me, foe));
+        w.get_mut(foe).unwrap().position = [36.0, 48.0, 0.0];
+        assert_eq!(distance_2d([0.0; 3], [36.0, 48.0, 0.0]), KEEP_RANGE);
+        perceive(&mut w, SEE);
+        assert_eq!(
+            events(&mut w),
+            [(me, DISAPPEAR, foe, vec![1]), (foe, DISAPPEAR, me, vec![1])]
+        );
     }
 
     /// `IsStillPerceived` (0x006A8D60) with its third argument 0 compares `Distance2D` with the perceiver's own range,

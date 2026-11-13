@@ -343,7 +343,8 @@ fn order_off_caster(
 fn out_of_reach(aim: &Aim, at: Vec3, caster_at: Vec3) -> bool {
     aim.ability != 0
         && aim.script.is_none()
-        && at.truncate().distance(caster_at.truncate()) > aim.reach.min(REACH_LIMIT)
+        // CALL 0x0067A000 at 0x007110C6.
+        && paragon_core::distance_2d(at.to_array(), caster_at.to_array()) > aim.reach.min(REACH_LIMIT)
 }
 
 /// What `PerformAbilityMessage` (0x00711B50) does once the ability is allowed.
@@ -747,7 +748,8 @@ fn click(
     let Some(mut point) = pick.point(w) else { return };
     if aim.shape == Shape::Cone
         && let Some(from) = w.get(aim.caster).map(|o| Vec3::from(o.position))
-        && point.truncate().distance(from.truncate()) > aim.reach
+        // CALL 0x0067A000 at 0x00711886.
+        && paragon_core::distance_2d(point.to_array(), from.to_array()) > aim.reach
     {
         point = from + (point - from).normalize_or_zero() * aim.reach;
     }
@@ -1073,5 +1075,28 @@ mod tests {
             size: SIZE,
         });
         assert!(!out_of_reach(&aim, Vec3::new(REACH_LIMIT + 1.0, 0.0, 0.0), me));
+    }
+
+    /// `UpdateAim` 0x00710F80 measures the mark from the caster by `Distance2D` (CALL 0x0067A000 at 0x007110C6) and is
+    /// out of reach only strictly above it (0x007110D6): a mark exactly at the reach on the ground is in reach however far
+    /// above the caster, and one farther on the ground is out.
+    #[test]
+    fn update_aim_0x00710f80_measures_the_reach_on_the_ground() {
+        let aim = Aim {
+            ability: ABILITY,
+            item: OBJECT_INVALID,
+            target_type: 0,
+            caster: 0,
+            shape: Shape::Circle,
+            size: SIZE,
+            length: 0.0,
+            scale: 1.0,
+            reach: DISTANCE,
+            generation: 0,
+            script: None,
+        };
+        let me = Vec3::new(1.0, 2.0, 0.0);
+        assert!(!out_of_reach(&aim, me + Vec3::new(3.0, 4.0, 100.0), me));
+        assert!(out_of_reach(&aim, me + Vec3::new(3.0, 4.5, 0.0), me));
     }
 }

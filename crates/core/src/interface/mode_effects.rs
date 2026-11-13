@@ -549,7 +549,7 @@ pub fn fly_cam_clip_change(previous: Option<GameMode>, mode: GameMode) -> Option
 /// The distance in the plane from a position to the camera rig's focus point (`GameModes::DistanceToFocus2D` 0x007C4A10): 0
 /// where there is no controller or rig. `focus` is the rig's focus (its vtable +0x30), none for no rig.
 pub fn distance_to_focus_2d(position: [f32; 3], focus: Option<[f32; 3]>) -> f32 {
-    focus.map_or(0.0, |f| (position[0] - f[0]).hypot(position[1] - f[1]))
+    focus.map_or(0.0, |f| crate::combat::perception::distance_2d(position, f)) // CALL 0x0067A000 at 0x007C4A4C
 }
 
 /// The screen a `GameModeGUI::SetScreen` (0x007183C0) shows: it keeps the screen asked for whatever the mode, and shows it only
@@ -864,6 +864,17 @@ mod tests {
         assert!(picker_sound_due(10.0, 10.2));
         assert!(PartyPickerPhase::mouse_over_is_unavailable(3) && PartyPickerPhase::mouse_over_is_unavailable(5));
         assert!(!PartyPickerPhase::mouse_over_is_unavailable(1) && !PartyPickerPhase::mouse_over_is_unavailable(2));
+    }
+
+    /// `GameModes::DistanceToFocus2D` (0x007C4A10) answers `Distance2D` (CALL 0x0067A000 at 0x007C4A4C) to the rig's
+    /// focus: height does not count, and a sum of squares past a float's range is infinite as it is stored (0x0067A033);
+    /// 0 with no rig (0x007C4A19).
+    #[test]
+    fn distance_to_focus_2d_is_distance_2d_to_the_focus() {
+        assert_eq!(distance_to_focus_2d([1.0, 2.0, 50.0], Some([-2.0, -2.0, -7.0])), 5.0);
+        assert_eq!(distance_to_focus_2d([2.0, 3.0, 0.0], Some([2.0, 3.0, 100.0])), 0.0);
+        assert_eq!(distance_to_focus_2d([3e19, 0.0, 0.0], Some([0.0; 3])), f32::INFINITY);
+        assert_eq!(distance_to_focus_2d([3e19, 0.0, 0.0], None), 0.0);
     }
 
     #[test]

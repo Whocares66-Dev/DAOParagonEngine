@@ -38,6 +38,7 @@
 //! update skips such a slot).
 
 use crate::combat::attack::per_space;
+use crate::combat::perception::distance_2d;
 use crate::commands::{
     CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_REGOAL, FLAG_RUN, Location, MOVE_TO_LOCATION, PLAY_ANIMATION,
 };
@@ -149,10 +150,6 @@ pub fn slot_offset(slot: usize, arrival: bool, swapped: bool) -> (f32, f32) {
 pub fn forward(facing: f32) -> [f32; 2] {
     let r = facing.to_radians();
     [-r.sin(), r.cos()]
-}
-
-fn distance_2d(a: [f32; 3], b: [f32; 3]) -> f32 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
 fn distance_3d(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -318,6 +315,8 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
     let reference = motion.map_or(l.position, |m| m.destination);
     let standing = motion.is_none();
     let start = per_space(f, follower) + slot_length(slot) + MARGIN + if standing { MARGIN } else { 0.0 };
+    // Measured in line as `Distance2D` (0x0067A000) measures it (0x00760A33-0x00760A68: the sum, then its root, each
+    // stored as a float).
     if distance_2d(o.position, reference) < start {
         return false;
     }
@@ -543,7 +542,8 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
             continue;
         };
         let here = f.world.get(follower).map_or(spot, |o| o.position);
-        if distance_2d(here, spot) <= NEAR {
+        // CALL 0x0067A000 at 0x00760FFF.
+        if distance_2d(spot, here) <= NEAR {
             continue;
         }
         if perceives(f.world, leader, follower) {
@@ -712,11 +712,11 @@ pub fn group_move(f: &mut Functions<'_>, point: [f32; 3], run: bool, ground: Opt
     let count = movers.len() as i32;
     // Every mover's start is put off 300 ms more when the controlled creature is farther from the point on the ground
     // than the movers' last creature is (0x00638B4B-0x00638BDE: strictly, the squared distances), else none's.
-    let leader_off = distance_2d(from, point);
+    let leader_off = (from[0] - point[0]).hypot(from[1] - point[1]);
     let last_off = movers
         .last()
         .and_then(|&m| f.world.get(m))
-        .map_or(0.0, |o| distance_2d(o.position, point));
+        .map_or(0.0, |o| (o.position[0] - point[0]).hypot(o.position[1] - point[1]));
     let extra = if leader_off > last_off { STAGGER_MS } else { 0 };
     let fighting = combat_state(f.world, leader) == 1;
     for member in movers {
@@ -984,6 +984,41 @@ mod tests {
         assert!(!should_move(&crate::world::game::human_spaces(&mut w), f[0], hero, 0));
         w.party_state.motion.get_mut(&hero).unwrap().destination = [0.0, 4.2, 0.0];
         assert!(should_move(&crate::world::game::human_spaces(&mut w), f[0], hero, 0));
+    }
+
+    /// `PartyFollow::ShouldMove` (0x00760980) measures the start distance as `Distance2D` (0x0067A000) does, in line
+    /// (0x00760A33-0x00760A68, the z term `FLDZ` squared at 0x00760A55): however far above or below, a follower under
+    /// the distance on the ground is not moved.
+    #[test]
+    fn should_move_measures_the_start_distance_on_the_ground() {
+        let (mut w, f) = party(1, [0.0, -6.1, 100.0]);
+        let hero = w.hero();
+        assert!(!should_move(&crate::world::game::human_spaces(&mut w), f[0], hero, 0));
+        w.get_mut(f[0]).unwrap().position = [0.0, -6.2, -100.0];
+        assert!(should_move(&crate::world::game::human_spaces(&mut w), f[0], hero, 0));
+    }
+
+    /// `PartyFollow::Update` (0x00760DC0) leaves a follower whose spot is at most `NEAR` away by `Distance2D` (CALL
+    /// 0x0067A000 at 0x00760FFF), which is on the ground alone: one far above its spot is not sent, one farther on the
+    /// ground is.
+    #[test]
+    fn update_leaves_a_follower_near_its_spot_on_the_ground() {
+        // The leader walks along +y from the origin: slot 0 is at (-1.5, -1.0), far from the path's end.
+        let moving = |at: [f32; 3]| {
+            let (mut w, f) = party(1, at);
+            let hero = w.hero();
+            w.party_state.motion.insert(
+                hero,
+                Motion {
+                    destination: [0.0, 20.0, 0.0],
+                    direction: [0.0, 1.0],
+                },
+            );
+            follow(&mut w, 0.6);
+            goal(&w, f[0]).map(|g| g.0)
+        };
+        assert_eq!(moving([-1.5, -1.0 - NEAR + 0.1, 50.0]), None);
+        assert_eq!(moving([-1.5, -1.0 - NEAR - 0.5, 50.0]), Some(MOVE_TO_LOCATION));
     }
 
     #[test]

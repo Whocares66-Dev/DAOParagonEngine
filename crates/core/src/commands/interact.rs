@@ -100,7 +100,8 @@ pub fn reposition(
         return Reposition::Approach;
     };
     let (spot, facing) = compute_sync_placement(&row, position, direction);
-    if (spot[0] - creature[0]).hypot(spot[1] - creature[1]) <= per_space {
+    // CALL 0x0067A000 at 0x00743768.
+    if crate::combat::perception::distance_2d(spot, creature) <= per_space {
         Reposition::Nothing
     } else {
         Reposition::Spot { spot, facing }
@@ -466,6 +467,19 @@ mod tests {
         };
         // Facing -y is a half turn from the model's +y.
         assert!(near([a.sin(), a.cos()], [0.0, -1.0]));
+    }
+
+    /// `Commands::InteractStart` (0x00743690) compares `Distance2D` (CALL 0x0067A000 at 0x00743768) from the spot to
+    /// the creature with its PersonalSpace: on the ground alone, and exactly at it there is no reposition.
+    #[test]
+    fn the_reposition_measures_the_spot_on_the_ground_inclusive() {
+        let placed = Some((row(1.0, 0.0, 0.0), [0.0; 3], [0.0, 1.0]));
+        // The spot is (0, 1, 0): 0.5 away on the ground, 30 above.
+        assert_eq!(reposition(false, placed, [0.0, 1.5, 30.0], 0.5), Reposition::Nothing);
+        assert!(matches!(
+            reposition(false, placed, [0.0, 1.75, 0.0], 0.5),
+            Reposition::Spot { .. }
+        ));
     }
 
     #[test]

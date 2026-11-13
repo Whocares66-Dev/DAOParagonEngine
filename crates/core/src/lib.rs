@@ -126,6 +126,7 @@ pub use combat::modal::{
 };
 pub use combat::perception::cache_hostility;
 pub use combat::perception::creatures_near;
+pub use combat::perception::distance_2d;
 pub use combat::perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE};
 pub use combat::perception::{
     PerceptionFrame, RoomsSeen, Survival, SurvivalTables, begin_perception, blocks_sight, perceive_one,
