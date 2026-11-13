@@ -121,9 +121,13 @@ fn trim(s: &str) -> &str {
     s.trim_matches([' ', '\t'])
 }
 
-/// A list as `ECString::Split` (0x004C4C20) makes one: the pieces between the separator, an empty piece left out.
-fn pieces(list: &str, separator: char) -> impl Iterator<Item = &str> {
-    list.split(separator).filter(|p| !p.is_empty())
+/// A list as `ECString::Split` (0x004C4C20) makes one: the pieces between separators, in order, an empty piece left
+/// out. The delimiter string is a set, any of its characters cutting (`find_first_of`, 0x004C1090 into 0x004C05B0), and
+/// an empty set cuts nowhere. The exe compares UTF-16 units; the separators passed here are ASCII (',' 0x00AE8300,
+/// ';' 0x00B055B0), which no surrogate pair or multi-byte character contains, so cutting a `str` at chars gives the
+/// same pieces.
+fn pieces<'a>(list: &'a str, separators: &'a [char]) -> impl Iterator<Item = &'a str> {
+    list.split(separators).filter(|p| !p.is_empty())
 }
 
 /// Whether the hero import's list leaves a hero out, `SaveLoadProxy::RefreshHeroes(1)` (0x006CFB60) on the hero's newest
@@ -154,11 +158,11 @@ pub fn import_leaves_out(
     for (module, value) in table.unwrap_or_default() {
         if trim(module) == name {
             found = true;
-            allowed.extend(pieces(value, ',').map(trim));
+            allowed.extend(pieces(value, &[',']).map(trim));
         }
     }
     if found {
-        return pieces(overrides, ';').map(trim).any(|o| !allowed.contains(&o));
+        return pieces(overrides, &[';']).map(trim).any(|o| !allowed.contains(&o));
     }
     current.is_some() && modules.contains(name)
 }
@@ -271,51 +275,75 @@ mod tests {
         assert_eq!(names, ["Leliana", "lyna"]);
     }
 
-    fn split(list: &str, separator: char) -> Vec<&str> {
-        pieces(list, separator).collect()
+    fn split<'a>(list: &'a str, separators: &'a [char]) -> Vec<&'a str> {
+        pieces(list, separators).collect()
+    }
+
+    /// `ECString::Split` 0x004C4C20 searches with find_first_of (0x004C1090, the loop at 0x004C0600): the delimiter
+    /// string is a set, any of its units cutting, and a character not in it does not cut.
+    #[test]
+    fn split_cuts_at_any_of_the_delimiters() {
+        assert_eq!(split("a,b;c", &[',', ';']), ["a", "b", "c"]);
+        assert_eq!(split("a,b;c", &[';', ',']), ["a", "b", "c"]);
+        assert_eq!(split("a;b", &[',']), ["a;b"]);
     }
 
     /// `ECString::Split` 0x004C4C20: the pieces between the delimiters, in order, the delimiters in none.
     #[test]
     fn split_gives_the_pieces_between_the_delimiters_in_order() {
-        assert_eq!(split("a,bc,d", ','), ["a", "bc", "d"]);
+        assert_eq!(split("c,ab,d", &[',']), ["c", "ab", "d"]);
+    }
+
+    /// 0x004C05B9: with no delimiter at all the search finds nothing, so a string that is not empty stays whole.
+    #[test]
+    fn split_with_no_delimiters_keeps_the_string_whole() {
+        assert_eq!(split("a,b", &[]), ["a,b"]);
+        assert!(split("", &[]).is_empty());
     }
 
     /// 0x004C4C61: a piece is pushed only when start < the delimiter's index, so no empty piece is kept.
     #[test]
     fn split_keeps_no_empty_piece() {
-        assert_eq!(split(",a,,b,", ','), ["a", "b"]);
+        assert_eq!(split(",a,,b,", &[',']), ["a", "b"]);
+        assert_eq!(split(",a;,b;", &[',', ';']), ["a", "b"]);
     }
 
-    /// 0x004C4CAF: the rest after the last delimiter is the last piece when not empty; no delimiter keeps the string
-    /// whole, and an empty string gives nothing.
+    /// 0x004C4CAF: the rest after the last delimiter is the last piece when not empty, and a string with no delimiter
+    /// in it is one whole piece.
     #[test]
     fn split_keeps_the_rest_after_the_last_delimiter() {
-        assert_eq!(split("a,b", ','), ["a", "b"]);
-        assert_eq!(split("abc", ','), ["abc"]);
-        assert!(split("", ',').is_empty());
+        assert_eq!(split("a,bc", &[',']), ["a", "bc"]);
+        assert_eq!(split("abc", &[',']), ["abc"]);
     }
 
-    /// A string of delimiters only gives nothing.
+    /// An empty string, or one of delimiters only, gives nothing.
     #[test]
-    fn split_of_delimiters_only_gives_nothing() {
-        assert!(split(",,,", ',').is_empty());
+    fn split_of_nothing_gives_nothing() {
+        assert!(split("", &[',']).is_empty());
+        assert!(split(",,,", &[',']).is_empty());
+        assert!(split(",;,", &[',', ';']).is_empty());
     }
 
-    /// 0x004C0600: a delimiter matches unit for unit, and the pieces are not trimmed.
+    /// 0x004C0600 compares the units as they are and substr (0x004C3250) copies them as they are: nothing is trimmed and
+    /// no case is folded.
     #[test]
     fn split_matches_exactly_and_trims_nothing() {
-        assert_eq!(split(" a ; b ", ';'), [" a ", " b "]);
-        assert_eq!(split("a;b", ','), ["a;b"]);
+        assert_eq!(split(" a ; b ", &[';']), [" a ", " b "]);
+        assert_eq!(split("AxBXc", &['x']), ["A", "BXc"]);
     }
 
-    /// `RefreshHeroes` 0x006CFB60 on Split's pieces: an empty override between two ';' is no override, so it cannot
-    /// leave the hero out; an override not allowed still does.
+    /// `RefreshHeroes` 0x006CFB60 on Split's pieces, the table's at ',' and the save's at ';': an empty piece from a
+    /// doubled, leading or trailing separator is no override, so it cannot leave the hero out; an override not allowed
+    /// still does, and ';' does not cut the table's list nor ',' the save's.
     #[test]
     fn an_empty_override_between_separators_leaves_no_hero_out() {
-        let table = [("m".to_string(), "SP,X".to_string())];
+        let table = [("m".to_string(), "SP,,X,".to_string())];
         assert!(!import_leaves_out("single player;", ";SP;;X;", Some("m"), Some(&table)));
         assert!(import_leaves_out("single player;", ";SP;;Y;", Some("m"), Some(&table)));
+        assert!(import_leaves_out("single player;", "SP,X;", Some("m"), Some(&table)));
+        let table = [("m".to_string(), "SP;X".to_string())];
+        assert!(import_leaves_out("single player;", "SP;", Some("m"), Some(&table)));
+        assert!(!import_leaves_out("single player;", "", Some("m"), Some(&table)));
     }
 
     /// `HandleMessage_RefreshHeroesForImportMessage` 0x006D08A0 runs `RefreshHeroes(1)` (0x006D08A6): the list for the import
