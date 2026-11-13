@@ -3,6 +3,7 @@
 
 use crate::render::figure_light::register_colour;
 use crate::render::lamp_flicker::{RandomWave, RandomWaveSeed};
+use crate::render::vfx::asset::tag;
 use crate::render::vfx::playing::{VisualEffect, node_of};
 use bevy::prelude::*;
 
@@ -57,6 +58,19 @@ impl LightSim {
         }
     }
 
+    /// `ObjectNodePointLight::GetExportValue` (0x0053C890) as a clip's channel writes through it: tag 24 is the light's
+    /// colour (+0x1A0), 25 its radius (+0x1B0); any other tag is the node's (`ObjectNode::GetExportValue` 0x0055DBE0) and
+    /// leaves the light as it was. Whether the tag is the light's own. (The owner flag it always clears, 0x0053C8BE, has
+    /// nothing to mark here: a light's channels are its own fields.)
+    pub(crate) fn get_export_value(&mut self, parameter: u32, value: [f32; 4]) -> bool {
+        match parameter {
+            tag::LIGHT_COLOUR => self.colour = Vec4::from_array(value),
+            tag::LIGHT_RADIUS => self.radius = value[0],
+            _ => return false,
+        }
+        true
+    }
+
     /// One `Update` of the controller (0x008156E0), made first if the variation is above 0 (0x0055FC08), then the
     /// factor the colour register is multiplied by (1.0 for a steady light).
     pub(crate) fn tick(&mut self, dt: f64, seed: &mut RandomWaveSeed) -> f32 {
@@ -68,6 +82,14 @@ impl LightSim {
             *factor = wave.update(dt, seed);
         }
         self.flicker.as_ref().map_or(1.0, |f| f.1)
+    }
+}
+
+/// A clip channel's value on the point lights of `item`, every copy of it: an item that is no point light has no
+/// `LightSim`, so its tags 24 and 25 drive nothing (only `ObjectNodePointLight::GetExportValue`, 0x0053C890, maps them).
+pub(crate) fn drive_lights(lights: &mut [LightSim], item: usize, parameter: u32, value: [f32; 4]) {
+    for l in lights.iter_mut().filter(|l| l.item == item) {
+        l.get_export_value(parameter, value);
     }
 }
 
@@ -415,6 +437,62 @@ mod tests {
             };
             light.apply_cut(&cut, &[]);
             assert_eq!(light.intensity, value);
+        }
+    }
+
+    #[test]
+    fn get_export_value_tag_24_is_the_lights_colour() {
+        let mut light = sim(0.0);
+        assert!(light.get_export_value(tag::LIGHT_COLOUR, [0.25, 0.5, 0.75, 0.5]));
+        assert_eq!(light.colour, Vec4::new(0.25, 0.5, 0.75, 0.5));
+        assert_eq!(light.radius, 5.0);
+    }
+
+    #[test]
+    fn get_export_value_tag_25_is_the_lights_radius() {
+        let mut light = sim(0.0);
+        assert!(light.get_export_value(tag::LIGHT_RADIUS, [12.0, 7.0, 7.0, 7.0]));
+        assert_eq!(light.radius, 12.0);
+        assert_eq!(light.colour, Vec4::ONE);
+    }
+
+    #[test]
+    fn get_export_value_other_tags_are_the_nodes_and_leave_the_light() {
+        for parameter in [
+            tag::ROTATION,
+            tag::TRANSLATION,
+            tag::SCALE,
+            tag::BIRTH_RATE,
+            tag::COLOUR_MULTIPLIER,
+        ] {
+            let mut light = sim(0.0);
+            assert!(!light.get_export_value(parameter, [3.0, 3.0, 3.0, 3.0]), "{parameter}");
+            assert_eq!((light.colour, light.radius, light.intensity), (Vec4::ONE, 5.0, 1.0));
+        }
+    }
+
+    #[test]
+    fn light_channels_drive_only_point_lights_of_their_item() {
+        let mut lights = vec![sim(0.0), sim(0.0), sim(0.0)];
+        lights[1].item = 2;
+        lights[2].item = 2;
+        lights[2].copy = 1;
+        // Item 1 is no light: nothing takes its channel.
+        drive_lights(&mut lights, 1, tag::LIGHT_RADIUS, [9.0, 0.0, 0.0, 0.0]);
+        assert!(lights.iter().all(|l| l.radius == 5.0));
+        // Item 2's every copy takes it; item 0's light does not.
+        drive_lights(&mut lights, 2, tag::LIGHT_RADIUS, [9.0, 0.0, 0.0, 0.0]);
+        assert_eq!(lights.iter().map(|l| l.radius).collect::<Vec<_>>(), [5.0, 9.0, 9.0]);
+    }
+
+    #[test]
+    fn get_export_value_gob_tags_are_not_the_lights() {
+        // The base marks tags 2-5 and 26 as the owner's (0x0055DC51); the point light clears that mark (0x0053C8BE), and
+        // none of them is the light's own.
+        for parameter in [2, 3, tag::GOB_ROTATION, tag::GOB_TRANSLATION, 26] {
+            let mut light = sim(0.0);
+            assert!(!light.get_export_value(parameter, [2.0; 4]), "{parameter}");
+            assert_eq!((light.colour, light.radius), (Vec4::ONE, 5.0));
         }
     }
 

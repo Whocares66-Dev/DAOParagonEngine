@@ -3,7 +3,7 @@
 
 use crate::render::vfx::asset::{EffectAsset, PhaseClip, blend_value, tag};
 use crate::render::vfx::emitter::EmitterSim;
-use crate::render::vfx::lights::LightSim;
+use crate::render::vfx::lights::{LightSim, drive_lights};
 use crate::render::vfx::start::BoundShape;
 use bevy::prelude::*;
 use std::sync::Arc;
@@ -416,13 +416,7 @@ pub(crate) fn advance_effects(
                     }
                 }
                 tag::LIGHT_COLOUR | tag::LIGHT_RADIUS => {
-                    for l in effect.lights.iter_mut().filter(|l| l.item == item) {
-                        if parameter == tag::LIGHT_COLOUR {
-                            l.colour = Vec4::from_array(value);
-                        } else {
-                            l.radius = value[0];
-                        }
-                    }
+                    drive_lights(&mut effect.lights, item, parameter, value);
                 }
                 parameter => {
                     for e in effect.emitters.iter_mut().filter(|e| e.item == item) {
@@ -485,6 +479,64 @@ mod tests {
             splat_materials: Vec::new(),
             meshes: Vec::new(),
         }
+    }
+
+    fn effect_with(items: Vec<daolib_sys::EffectItem>) -> VisualEffect {
+        let mut a = asset([None, None, None, None]);
+        a.effect.items = items;
+        let n = a.effect.items.len();
+        VisualEffect {
+            asset: Arc::new(a),
+            phase: DURATION,
+            presimulate: 0.0,
+            time: 0.0,
+            weight: 1.0,
+            leaving: None,
+            bound: Vec::new(),
+            stop_after: None,
+            removed: false,
+            remote_attached: false,
+            remote_removed: false,
+            key: None,
+            held: false,
+            hold: false,
+            stopping: false,
+            nodes: vec![Entity::PLACEHOLDER; n],
+            extra_nodes: Vec::new(),
+            rest: vec![Transform::IDENTITY; n],
+            root: Entity::PLACEHOLDER,
+            emitters: Vec::new(),
+            step: 0.0,
+            owner: Entity::PLACEHOLDER,
+            scale: 1.0,
+            opacity: 1.0,
+            cut_away: false,
+            lights: Vec::new(),
+            shapes: Vec::new(),
+            bones: Vec::new(),
+            anchor: None,
+            remote: None,
+        }
+    }
+
+    /// GetExportValue (0x0053C890): a point light's tags 24 and 25 rest at its model light's colour and radius where no
+    /// clip keys them; an item that is no light has nothing there.
+    #[test]
+    fn a_point_lights_colour_and_radius_rest_at_its_models() {
+        let light = daolib_sys::EffectItem {
+            kind: "nplt".into(),
+            light: Some(daolib_sys::EffectLight {
+                colour: [0.5, 0.25, 1.0, 1.0],
+                radius: 6.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let effect = effect_with(vec![light, daolib_sys::EffectItem::default()]);
+        assert_eq!(rest_value(&effect, 0, tag::LIGHT_COLOUR), [0.5, 0.25, 1.0, 1.0]);
+        assert_eq!(rest_value(&effect, 0, tag::LIGHT_RADIUS), [6.0, 0.0, 0.0, 0.0]);
+        assert_eq!(rest_value(&effect, 1, tag::LIGHT_COLOUR), [0.0; 4]);
+        assert_eq!(rest_value(&effect, 1, tag::LIGHT_RADIUS), [0.0; 4]);
     }
 
     /// `GetStopMode`: an impact and no duration, a clip of no length counting as none.
