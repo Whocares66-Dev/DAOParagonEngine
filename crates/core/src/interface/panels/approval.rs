@@ -720,6 +720,93 @@ mod tests {
         assert_eq!(alerts.uber.len(), 2);
     }
 
+    /// `AddUberQuestAlert` 0x006290B1: each banner is appended behind those already queued.
+    #[test]
+    fn uber_quest_banners_queue_in_order() {
+        let mut alerts = Alerts::default();
+        alerts.uber_quest_alert("q1", "First", 0);
+        alerts.uber_quest_alert("q2", "Second", 0);
+        alerts.uber_quest_alert("q3", "Third", 0);
+        let order: Vec<_> = alerts.uber.iter().map(|a| a.quest_resref.as_str()).collect();
+        assert_eq!(order, ["q1", "q2", "q3"]);
+    }
+
+    /// `AddUberQuestAlert` 0x0062900A/0x00629024: a fresh record each call, the list never searched.
+    #[test]
+    fn the_same_uber_quest_twice_queues_two_banners() {
+        let mut alerts = Alerts::default();
+        alerts.uber_quest_alert("q1", "First", 0);
+        alerts.uber_quest_alert("q1", "First", 0);
+        assert_eq!(alerts.uber.len(), 2);
+        assert_eq!(alerts.uber[0], alerts.uber[1]);
+    }
+
+    /// `AddUberQuestAlert` 0x00629038: Type 1.
+    #[test]
+    fn an_uber_quest_banner_is_of_the_quest_type() {
+        let mut alerts = Alerts::default();
+        alerts.uber_quest_alert("q1", "First", 0);
+        assert_eq!(alerts.uber[0].kind, ALERT_QUEST);
+        assert_eq!(get(&[], &alerts, &["UberAlerts", "0", "Type"]).as_deref(), Some("1"));
+    }
+
+    /// `AddUberQuestAlert` 0x0062905C, 0x00629072: QuestResRef and QuestName as given.
+    #[test]
+    fn an_uber_quest_banner_holds_the_quest() {
+        let mut alerts = Alerts::default();
+        alerts.uber_quest_alert("den200pt_main", "Lost in the Market", 0);
+        let read = |f: &'static str| get(&[], &alerts, &["UberAlerts", "0", f]);
+        assert_eq!(read("QuestResRef").as_deref(), Some("den200pt_main"));
+        assert_eq!(read("QuestName").as_deref(), Some("Lost in the Market"));
+    }
+
+    /// `AddUberQuestAlert` 0x0062909B: IntegerArg is the priority.
+    #[test]
+    fn an_uber_quest_banners_integer_arg_is_the_priority() {
+        let mut alerts = Alerts::default();
+        alerts.uber_quest_alert("q1", "First", 1);
+        alerts.uber_quest_alert("q2", "Second", 0);
+        assert_eq!(
+            get(&[], &alerts, &["UberAlerts", "0", "IntegerArg"]).as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            get(&[], &alerts, &["UberAlerts", "1", "IntegerArg"]).as_deref(),
+            Some("0")
+        );
+    }
+
+    /// `AddUberQuestAlert` 0x00629083: QuestCompleted 0; the rest as `Alert::Alert` leaves it.
+    #[test]
+    fn an_uber_quest_banner_is_not_completed_and_otherwise_new() {
+        let mut alerts = Alerts::default();
+        alerts.uber_quest_alert("q1", "First", 1);
+        let read = |f: &'static str| get(&[], &alerts, &["UberAlerts", "0", f]);
+        assert_eq!(read("QuestCompleted").as_deref(), Some("0"));
+        assert_eq!(read("New").as_deref(), Some("1"));
+        assert_eq!(read("WasUber").as_deref(), Some("0"));
+        assert_eq!(read("ObjectID").as_deref(), Some("4294967295"));
+        for f in ["CustomText", "CustomIcon", "Portrait"] {
+            assert_eq!(read(f).as_deref(), Some(""), "{f}");
+        }
+    }
+
+    /// `AddUberQuestAlert` 0x006290BD: UberAlerts notified on every call, even for the same quest; Alerts left alone.
+    #[test]
+    fn each_uber_quest_banner_notifies_uber_alerts_only() {
+        let mut alerts = Alerts::default();
+        let small = get(&[], &alerts, &["Alerts"]);
+        let first = get(&[], &alerts, &["UberAlerts"]);
+        alerts.uber_quest_alert("q1", "First", 0);
+        let second = get(&[], &alerts, &["UberAlerts"]);
+        assert_ne!(second, first);
+        alerts.uber_quest_alert("q1", "First", 0);
+        assert_ne!(get(&[], &alerts, &["UberAlerts"]), second);
+        assert_eq!(alerts.uber_notified, 2);
+        assert_eq!(get(&[], &alerts, &["Alerts"]), small);
+        assert!(alerts.list.is_empty());
+    }
+
     /// A list holding one new record of a type, read as the movie reads `Party.Alerts.0.<member>`.
     fn new_record(kind: i32) -> Alerts {
         let mut alerts = Alerts::default();
