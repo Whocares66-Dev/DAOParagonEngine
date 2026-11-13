@@ -796,10 +796,24 @@ impl TreeLevels {
         };
         // 0x00530C20 and 0x0052DE10: a level past the last is the last, one below 0 is not drawn.
         let level = usize::try_from(level).ok()?.min(meshes.len().checked_sub(1)?);
-        // The alpha reference as the renderer is given it, a byte: alpha / 255 × 255 (0xAF6EA8) truncated, the x87 control
-        // word set to truncate there (DAOLib dev/TREES.md, 875fa34), so 126.5 is 126.
-        Some((meshes[level].as_ref()?, alpha.trunc() / 255.0))
+        Some((
+            meshes[level].as_ref()?,
+            draw_leaf_instance_alpha_ref(alpha) / ALPHA_REF_SCALE as f32,
+        ))
     }
+}
+
+/// The double at 0x00AF6EA8 (255): `GetKindLod` (0x0052CE80) divides a part's GetLodValues alpha by it and the draws
+/// (0x0052DE10, 0x00530C20) multiply it back by it to the renderer's alpha reference, a byte.
+const ALPHA_REF_SCALE: f64 = 255.0;
+
+/// `SpeedTreeModel::DrawLeafInstance` (0x0052DE10; `DrawInstance` 0x00530C20 the same for the branches and fronds): the
+/// alpha reference (render state 9) a part is drawn with, from its GetLodValues alpha. `GetKindLod` (0x0052CEA2) stores
+/// alpha / 255 as a float; the draw multiplies that by 255 (0x0052DE94) and stores it as an integer with the control
+/// word set to truncate (0x0052DEA3 `OR 0xC00`, 0x0052DEB0 `FISTP`).
+fn draw_leaf_instance_alpha_ref(alpha: f32) -> f32 {
+    let stored = (f64::from(alpha) / ALPHA_REF_SCALE) as f32;
+    (f64::from(stored) * ALPHA_REF_SCALE).trunc() as f32
 }
 
 /// A tree's part of an instance, kept at the instance's level of detail by [`tree_levels`]: its
@@ -2040,5 +2054,114 @@ mod tests {
             }
         }
         assert!(tree.part(LodSlot::Branch, 0.001).is_some());
+    }
+
+    /// 0x0052DE4C and 0x0052DEFE: both leaf levels are drawn, each at its own level with its own alpha.
+    #[test]
+    fn both_leaf_levels_are_drawn_each_with_its_own_level_and_alpha() {
+        let (tree, _assets) = levels(LodValues {
+            leaves: [1, 2],
+            leaf_alphas: [100.0, 200.0],
+            ..LodValues::default()
+        });
+        assert_eq!(
+            tree.part(LodSlot::Leaf(0), 0.5),
+            Some((tree.leaves[1].as_ref().unwrap(), 100.0 / 255.0))
+        );
+        assert_eq!(
+            tree.part(LodSlot::Leaf(1), 0.5),
+            Some((tree.leaves[2].as_ref().unwrap(), 200.0 / 255.0))
+        );
+    }
+
+    /// 0x0052CE80 (kinds 4 and 8 alike): the leaf meshes take the same two slots' levels and alphas as the cards.
+    #[test]
+    fn leaf_meshes_take_the_leaf_cards_slots() {
+        let (tree, _assets) = levels(LodValues {
+            leaves: [1, 0],
+            leaf_alphas: [100.0, 200.0],
+            ..LodValues::default()
+        });
+        assert_eq!(
+            tree.part(LodSlot::LeafMesh(0), 0.5),
+            Some((tree.leaf_meshes[1].as_ref().unwrap(), 100.0 / 255.0))
+        );
+        assert_eq!(
+            tree.part(LodSlot::LeafMesh(1), 0.5),
+            Some((tree.leaf_meshes[0].as_ref().unwrap(), 200.0 / 255.0))
+        );
+    }
+
+    /// 0x0052DE5E..0x0052DE65, 0x0052DF10..0x0052DF14: a level at or past the meshes' count is the last.
+    #[test]
+    fn a_leaf_level_past_the_last_is_the_last() {
+        let (tree, _assets) = levels(LodValues {
+            leaves: [3, 9],
+            leaf_alphas: [84.0, 84.0],
+            ..LodValues::default()
+        });
+        let last = tree.leaves[2].as_ref().unwrap();
+        assert_eq!(tree.part(LodSlot::Leaf(0), 0.5).map(|(m, _)| m), Some(last));
+        assert_eq!(tree.part(LodSlot::Leaf(1), 0.5).map(|(m, _)| m), Some(last));
+        assert_eq!(
+            tree.part(LodSlot::LeafMesh(1), 0.5).map(|(m, _)| m),
+            tree.leaf_meshes[2].as_ref()
+        );
+    }
+
+    /// 0x0052DE69, 0x0052DF17: a level of -1 or below is not drawn.
+    #[test]
+    fn a_leaf_level_below_0_is_not_drawn() {
+        let (tree, _assets) = levels(LodValues {
+            leaves: [-1, -7],
+            leaf_alphas: [84.0, 84.0],
+            ..LodValues::default()
+        });
+        for slot in [
+            LodSlot::Leaf(0),
+            LodSlot::Leaf(1),
+            LodSlot::LeafMesh(0),
+            LodSlot::LeafMesh(1),
+        ] {
+            assert_eq!(tree.part(slot, 0.5), None, "{slot:?}");
+        }
+    }
+
+    /// 0x0052DE82, 0x0052DF2F: a level whose mesh is none is not drawn; the other slot still is.
+    #[test]
+    fn a_level_without_a_mesh_is_not_drawn() {
+        let (mut tree, _assets) = levels(LodValues {
+            leaves: [1, 0],
+            leaf_alphas: [84.0, 84.0],
+            ..LodValues::default()
+        });
+        tree.leaves[1] = None;
+        assert_eq!(tree.part(LodSlot::Leaf(0), 0.5), None);
+        assert!(tree.part(LodSlot::Leaf(1), 0.5).is_some());
+    }
+
+    /// 0x0052CEA2, 0x0052DE94, 0x0052DEB0: the reference is alpha / 255 stored as a float, times 255, truncated; every
+    /// whole alpha comes back whole (a whole number over 255 always rounds up to a float), a part one is cut.
+    #[test]
+    fn the_alpha_reference_is_alpha_over_255_as_a_float_times_255_truncated() {
+        use super::{ALPHA_REF_SCALE, draw_leaf_instance_alpha_ref};
+        for a in 0..=255u8 {
+            assert_eq!(draw_leaf_instance_alpha_ref(f32::from(a)), f32::from(a), "{a}");
+        }
+        assert_eq!(draw_leaf_instance_alpha_ref(126.5), 126.0);
+        assert_eq!(draw_leaf_instance_alpha_ref(84.99), 84.0);
+        let (tree, _assets) = levels(LodValues {
+            leaves: [0, 0],
+            leaf_alphas: [126.5, 254.9],
+            ..LodValues::default()
+        });
+        assert_eq!(
+            tree.part(LodSlot::Leaf(0), 0.5).map(|(_, r)| r),
+            Some(126.0 / ALPHA_REF_SCALE as f32)
+        );
+        assert_eq!(
+            tree.part(LodSlot::Leaf(1), 0.5).map(|(_, r)| r),
+            Some(254.0 / ALPHA_REF_SCALE as f32)
+        );
     }
 }
