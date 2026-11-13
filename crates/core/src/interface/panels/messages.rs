@@ -138,9 +138,21 @@ pub fn int(v: f64) -> i32 {
     }
 }
 
-/// A number as an unsigned field reads it: cut toward zero, the low word of the 64 bits (0x00527210), so -1 is 0xFFFFFFFF.
+/// What `FISTP qword` stores for a number with no `i64` cut toward zero (NaN, an infinity, or out of range): the integer
+/// indefinite, 0x8000000000000000 (`ReadUInt32` 0x00527210, at 0x0052723F; the invalid operation masked).
+pub const QWORD_INDEFINITE: i64 = i64::MIN;
+
+/// A number as an unsigned field reads it (`Messages::GFxValueDataStream::ReadUInt32` 0x00527210): the value's double cut
+/// toward zero into 64 bits (`FISTP qword` under round-toward-zero, 0x00527232-0x0052723F), [`QWORD_INDEFINITE`] where the
+/// cut is no `i64`, and the low word of those kept (0x00527243): so -1 is 0xFFFFFFFF, and 2^32 is 0.
 pub fn unsigned(v: f64) -> u32 {
-    v as i64 as u32
+    // The cut fits exactly from -2^63 up to below 2^63 (no double lies between -2^63 - 1 and -2^63); NaN is in neither.
+    let whole = if (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&v) {
+        v as i64
+    } else {
+        QWORD_INDEFINITE
+    };
+    whole as u32
 }
 
 /// The field's text from a movie's value.
@@ -216,6 +228,80 @@ mod tests {
         assert_eq!(set_cursor_name("SetCursor standard").as_deref(), Some("standard"));
         assert_eq!(set_cursor_name("GUI.SetCursorMessage").as_deref(), Some(""));
         assert_eq!(set_cursor_name("GUI.StartDragging 1 2"), None);
+    }
+
+    fn go_to_item(v: f64) -> String {
+        from_values(&[Value::String("GUI.GoToItem".into()), Value::Number(v)]).unwrap()
+    }
+
+    /// `Messages::GFxValueDataStream::ReadUInt32` 0x00527210 cuts the value's double toward zero (the control word's rounding
+    /// set to truncate, 0x00527232).
+    #[test]
+    fn read_uint32_0x00527210_cuts_toward_zero() {
+        assert_eq!(unsigned(12.9), 12);
+        assert_eq!(unsigned(0.99), 0);
+        assert_eq!(unsigned(-0.99), 0);
+        assert_eq!(unsigned(4294967295.5), 0xFFFF_FFFF);
+        assert_eq!(go_to_item(7.9), "GUI.GoToItem 7");
+    }
+
+    /// `Messages::GFxValueDataStream::ReadUInt32` 0x00527210 cuts into 64 bits and keeps the low word (0x0052723F, 0x00527243):
+    /// a negative number wraps, and so does one of 2^32 or more.
+    #[test]
+    fn read_uint32_0x00527210_keeps_the_low_word_of_64_bits() {
+        assert_eq!(unsigned(-1.0), 0xFFFF_FFFF);
+        assert_eq!(unsigned(-2.5), 0xFFFF_FFFE);
+        assert_eq!(unsigned(4294967296.0), 0);
+        assert_eq!(unsigned(4294967301.0), 5);
+        assert_eq!(unsigned(-4294967296.0), 0);
+        assert_eq!(unsigned(1e18), (1_000_000_000_000_000_000_i64) as u32);
+        assert_eq!(go_to_item(-1.0), "GUI.GoToItem 4294967295");
+    }
+
+    /// `Messages::GFxValueDataStream::ReadUInt32` 0x00527210: a number with no `i64` cut stores `FISTP`'s indefinite,
+    /// 0x8000000000000000, whose low word is 0 (not a saturated 0xFFFFFFFF).
+    #[test]
+    fn read_uint32_0x00527210_reads_0_where_the_cut_is_no_i64() {
+        for v in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            9223372036854775808.0,
+            1e19,
+            -1e19,
+        ] {
+            assert_eq!(unsigned(v), QWORD_INDEFINITE as u32, "{v}");
+            assert_eq!(unsigned(v), 0, "{v}");
+        }
+        // -2^63 is itself an i64: its low word is 0 as well, the largest double below 2^63 keeps its own.
+        assert_eq!(unsigned(-9223372036854775808.0), 0);
+        assert_eq!(unsigned(9223372036854774784.0), 9223372036854774784_i64 as u32);
+        assert_eq!(go_to_item(f64::INFINITY), "GUI.GoToItem 0");
+    }
+
+    /// `Messages::GFxValueDataStream::ReadUInt32` 0x00527210 past the last value (JNC 0x00527251) writes nothing: the field
+    /// keeps its default, so the message's text carries no value for it.
+    #[test]
+    fn read_uint32_0x00527210_past_the_last_value_leaves_the_field() {
+        let sent = from_values(&[Value::String("GUI.GoToItem".into())]).unwrap();
+        assert_eq!(sent, "GUI.GoToItem");
+    }
+
+    /// `Messages::GFxValueDataStream::ReadUInt32` 0x00527210 consumes one value a read (0x00527249): the unsigned field takes
+    /// the value at its place among the message's fields, and a value past them is not read.
+    #[test]
+    fn read_uint32_0x00527210_takes_one_value_a_field_in_order() {
+        let n = Value::Number;
+        let sent = from_values(&[
+            Value::String("GUI.ShowInventoryGUI".into()),
+            Value::Bool(true),
+            n(42.7),
+            Value::Bool(false),
+        ])
+        .unwrap();
+        assert_eq!(sent, "GUI.ShowInventoryGUI 1 42 0");
+        let sent = from_values(&[Value::String("GUI.GoToItem".into()), n(3.0), n(4.0)]).unwrap();
+        assert_eq!(sent, "GUI.GoToItem 3");
     }
 
     /// `Messages::GFxValueDataStream::ReadInt32` 0x005271E0 cuts the value's double toward zero (`CVTTSD2SI`, 0x008E3505),
