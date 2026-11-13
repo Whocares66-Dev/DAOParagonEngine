@@ -1153,6 +1153,75 @@ mod tests {
         assert_eq!(blend_int(1, 1 + 3 * (1 << 23), 2.0 / 3.0), 16_777_218);
     }
 
+    // FindReverbChannelGroupIndex 0x005C18C0: a group holding the name is found at its index.
+    #[test]
+    fn find_reverb_channel_group_index_finds_the_group_holding_the_name() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_channel_group_preset(1, "cave", 0.0);
+        g.set_reverb_channel_group_preset(2, "hall", 0.0);
+        g.set_reverb_channel_group_preset(3, "forest", 0.0);
+        assert_eq!(g.find_reverb_channel_group_index("cave"), Some(1));
+        assert_eq!(g.find_reverb_channel_group_index("hall"), Some(2));
+        assert_eq!(g.find_reverb_channel_group_index("forest"), Some(3));
+    }
+
+    // The search runs from group 0 up and stops at the first match: the lowest index holding the name wins.
+    #[test]
+    fn find_reverb_channel_group_index_takes_the_lowest_group() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_channel_group_preset(1, "a", 0.0);
+        g.set_reverb_channel_group_preset(2, "hall", 0.0);
+        g.set_reverb_channel_group_preset(3, "hall", 0.0);
+        assert_eq!(g.find_reverb_channel_group_index("hall"), Some(2));
+    }
+
+    // std::operator== on the whole string: another case, a prefix or a longer name does not match.
+    #[test]
+    fn find_reverb_channel_group_index_matches_the_whole_name_exactly() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_channel_group_preset(1, "hall", 0.0);
+        g.set_reverb_channel_group_preset(2, "x", 0.0);
+        g.set_reverb_channel_group_preset(3, "y", 0.0);
+        assert_eq!(g.find_reverb_channel_group_index("Hall"), None);
+        assert_eq!(g.find_reverb_channel_group_index("hal"), None);
+        assert_eq!(g.find_reverb_channel_group_index("halls"), None);
+        assert_eq!(g.find_reverb_channel_group_index("hall"), Some(1));
+    }
+
+    // No group holding the name: nothing is found.
+    #[test]
+    fn find_reverb_channel_group_index_finds_nothing_without_a_match() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_channel_group_preset(1, "a", 0.0);
+        g.set_reverb_channel_group_preset(2, "b", 0.0);
+        g.set_reverb_channel_group_preset(3, "c", 0.0);
+        assert_eq!(g.find_reverb_channel_group_index("d"), None);
+        assert_eq!(g.find_reverb_channel_group_index(""), None);
+    }
+
+    // Group 0 is searched too: it never takes a preset, so the empty name every group starts with finds index 0.
+    #[test]
+    fn find_reverb_channel_group_index_searches_group_nought() {
+        let mut g = ReverbGroups::default();
+        assert_eq!(g.find_reverb_channel_group_index(""), Some(0));
+        for i in 1..REVERB_GROUPS {
+            g.set_reverb_channel_group_preset(i, "set", 0.0);
+        }
+        assert_eq!(g.find_reverb_channel_group_index(""), Some(0));
+    }
+
+    // The name looked up is the preset the group was last given (+0x8, written by SetPreset): a new preset replaces
+    // the old name, whether sent at once or faded to.
+    #[test]
+    fn find_reverb_channel_group_index_follows_the_groups_last_preset() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_channel_group_preset(2, "old", 0.0);
+        assert_eq!(g.find_reverb_channel_group_index("old"), Some(2));
+        g.set_reverb_channel_group_preset(2, "new", -1.0);
+        assert_eq!(g.find_reverb_channel_group_index("old"), None);
+        assert_eq!(g.find_reverb_channel_group_index("new"), Some(2));
+    }
+
     // ReverbChannelGroup_BlendFloat 0x005BFC40: with the fade just started (+0x198 at 1, progress 0) the field is the start.
     #[test]
     fn blend_is_the_start_as_the_fade_starts() {
