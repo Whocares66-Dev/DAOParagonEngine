@@ -937,6 +937,96 @@ mod tests {
         assert_eq!(fade, fade_at(0.0, 0.0));
     }
 
+    /// An effect of two sprite emitters, items 0 and 1, on the nodes `nodes`.
+    fn two_sprites(nodes: Vec<Entity>) -> VisualEffect {
+        let emitter = Emitter::default();
+        let asset = crate::render::vfx::asset::EffectAsset {
+            row: daolib_sys::EffectRow::default(),
+            priority: 0,
+            tint: None,
+            effect: daolib_sys::Effect {
+                items: vec![
+                    daolib_sys::EffectItem {
+                        emitter: Some(emitter.clone()),
+                        ..Default::default()
+                    },
+                    daolib_sys::EffectItem {
+                        emitter: Some(emitter.clone()),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            phases: [None, None, None, None],
+            materials: Vec::new(),
+            splat_materials: Vec::new(),
+            meshes: Vec::new(),
+        };
+        let mut first = EmitterSim::bare(&emitter);
+        first.item = 0;
+        let mut second = EmitterSim::bare(&emitter);
+        second.item = 1;
+        VisualEffect {
+            asset: std::sync::Arc::new(asset),
+            phase: 0,
+            presimulate: 0.0,
+            time: 0.0,
+            weight: 0.0,
+            leaving: None,
+            bound: Vec::new(),
+            stop_after: None,
+            removed: false,
+            remote_attached: false,
+            remote_removed: false,
+            key: None,
+            held: false,
+            hold: false,
+            stopping: false,
+            nodes,
+            extra_nodes: Vec::new(),
+            rest: Vec::new(),
+            root: Entity::PLACEHOLDER,
+            emitters: vec![first, second],
+            step: 0.0,
+            owner: Entity::PLACEHOLDER,
+            scale: 1.0,
+            opacity: 1.0,
+            cut_away: false,
+            lights: Vec::new(),
+            shapes: Vec::new(),
+            bones: Vec::new(),
+            followed: Vec::new(),
+            anchor: None,
+            remote: None,
+        }
+    }
+
+    /// A sprite emitter's node is of kind 6 (`GetKind` 0x00550030), not the 0x15 Umbra's visibility pass skips
+    /// (0x0045C8E0, command 0x30), so any one of the effect's emitter nodes in view marks its object seen; with none in
+    /// view it is not, and without a camera it is.
+    #[test]
+    fn get_kind_0x00550030_a_sprite_emitter_in_view_marks_its_object_seen() {
+        let mut world = World::new();
+        let near = world
+            .spawn(GlobalTransform::from_translation(Vec3::new(0.0, 0.0, 0.5)))
+            .id();
+        let far = world
+            .spawn(GlobalTransform::from_translation(Vec3::new(100.0, 0.0, 0.5)))
+            .id();
+        let away = world
+            .spawn(GlobalTransform::from_translation(Vec3::new(-100.0, 0.0, 0.5)))
+            .id();
+        // The view whose clip space is the world's: x and y within 1 of the origin.
+        let frustum = Frustum(bevy::shape::ViewFrustum::from_clip_from_world(&Mat4::IDENTITY));
+        let mut state: bevy::ecs::system::SystemState<Query<&GlobalTransform>> =
+            bevy::ecs::system::SystemState::new(&mut world);
+        let globals = state.get(&world).expect("the query reads the world");
+        assert!(effect_seen(&two_sprites(vec![far, near]), Some(&frustum), &globals));
+        assert!(effect_seen(&two_sprites(vec![near, far]), Some(&frustum), &globals));
+        assert!(!effect_seen(&two_sprites(vec![far, away]), Some(&frustum), &globals));
+        assert!(effect_seen(&two_sprites(vec![far, away]), None, &globals));
+    }
+
     /// The generator state whose next state is `next` (0x343FD is odd, so it has an inverse mod 2^32).
     fn state_before(next: u32) -> Lcg {
         let mut inverse: u32 = 0x343FD;
