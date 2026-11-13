@@ -163,11 +163,14 @@ pub struct GustTrain {
 impl GustTrain {
     /// A train over the level's `.wnd` (flags +0x50, +0x51 and +0x52 on, as every cloth's blueprint leaves them
     /// 0x0058E581-0x0058E599). With no wind file, nothing blows.
+    ///
+    /// The state is `ClothWind::ClothWind`'s (0x005867C0): the direction (+0x00) and everything else zero, and its
+    /// `Reset` (0x005864E0, called at 0x00586847) leaves the gust, the sample countdown and all four channels zero.
     pub fn new(block: ClothWindBlock) -> Self {
         Self {
             block,
             sample_in: 0.0,
-            direction: Vec3::X,
+            direction: Vec3::ZERO,
             base_strength: 0.0,
             extra: 0.0,
             left: 0.0,
@@ -926,6 +929,85 @@ mod tests {
         let cloth = spawn_cloth(&mut app);
         app.update();
         assert_eq!(taken(&app, cloth), None);
+    }
+
+    /// `ClothWind::ClothWind` (0x005867C0, 0x0095BA40) and its `Reset` (0x00586525-0x0058655A): all four channels'
+    /// targets and currents are 0, so a new wind blows nothing.
+    #[test]
+    fn a_new_wind_blows_nothing() {
+        let train = GustTrain::new(block());
+        assert_eq!(train.get_wind_vector(), Vec3::ZERO);
+        for channel in train.axes.iter().chain([&train.strength]) {
+            assert_eq!((channel.target, channel.current), (0.0, 0.0));
+        }
+    }
+
+    /// 0x005867C4-0x005867D1: the base direction is zero, not (1, 0, 0); `Reset` copies the zeroed +0x18 into the base
+    /// strength (0x005864F4-0x005864F8).
+    #[test]
+    fn a_new_wind_has_no_direction_or_strength() {
+        let train = GustTrain::new(ClothWindBlock {
+            strength: 3.0,
+            world_strength: 2.0,
+            ..block()
+        });
+        assert_eq!(train.direction, Vec3::ZERO);
+        assert_eq!(train.base_strength, 0.0);
+    }
+
+    /// `Reset` (0x005864ED-0x00586518): no gust, no extra strength, no time left and no offset; so the first update
+    /// that moves time on starts a gust.
+    #[test]
+    fn a_new_wind_is_out_of_a_gust() {
+        let mut train = GustTrain::new(block());
+        assert!(!train.in_gust);
+        assert_eq!((train.extra, train.left, train.offset), (0.0, 0.0, Vec3::ZERO));
+        train.update(0.016, &mut ClothRandom::default());
+        assert!(train.in_gust);
+        assert_eq!(train.extra, 2.0);
+    }
+
+    /// `Reset` (0x0058651C): the sample countdown is 0, so a first update with a positive dt samples the level, and an
+    /// update over no time neither samples nor draws.
+    #[test]
+    fn a_new_wind_samples_on_its_first_step() {
+        let mut still = GustTrain::new(block());
+        let mut random = ClothRandom::default();
+        still.update(0.0, &mut random);
+        assert_eq!(still.sample_in, 0.0);
+        assert_eq!(still.direction, Vec3::ZERO);
+        assert_eq!(random.0, ClothRandom::default().0);
+        assert_eq!(still.get_wind_vector(), Vec3::ZERO);
+
+        let mut train = GustTrain::new(ClothWindBlock {
+            strength: 2.0,
+            world_strength: 3.0,
+            ..block()
+        });
+        train.update(0.016, &mut ClothRandom::default());
+        assert_eq!(train.sample_in, SAMPLE_INTERVAL);
+        assert_eq!(train.base_strength, 6.0);
+        assert!((train.direction - Vec3::new(-0.877, -0.481, 0.0).normalize()).length() < 1e-6);
+    }
+
+    /// 0x0095BA40 and `ClothWindChannel::Reset` (0x005863E9-0x005863EE): no last step or dt, so the first step of a
+    /// new wind is taken whole, not held to the response limit.
+    #[test]
+    fn a_new_wind_takes_its_first_step_whole() {
+        let train = GustTrain::new(block());
+        for channel in train.axes.iter().chain([&train.strength]) {
+            assert_eq!((channel.last_step, channel.last_dt), (0.0, 0.0));
+        }
+        let mut train = GustTrain::new(ClothWindBlock {
+            strength: 100.0,
+            world_strength: 1.0,
+            ..block()
+        });
+        train.update(0.016, &mut ClothRandom::default());
+        // The target is the base 100 plus the gust's 2; a held step would be 7 * 0.016.
+        let whole = ((f64::from(0.016f32) * 10.0) * 102.0) as f32;
+        assert_eq!(train.strength.current, whole);
+        assert_eq!((train.strength.last_step, train.strength.last_dt), (whole, 0.016));
     }
 
     /// `ClothWind::Update` (0x00586850) samples before it starts the first gust: the gust turns the sampled direction.
