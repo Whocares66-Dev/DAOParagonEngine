@@ -1,27 +1,34 @@
 #!/bin/bash
 # keeper.sh: the keeper's loop over a port run, every 5 minutes, until killed.
+# keeper.sh restart "<why>": the same restart by hand, when a tool fix must take effect now (logged and marked alike).
+# keeper.sh slots: the slot build folders a restart clears, listed (a dry check; nothing is deleted).
 # - Queues the run's finished batches (port.py train) and starts the gate runner (master's gate.sh train) when no train
 #   holds the queue's lock.
-# - Asks watchdog.py whether the run should be restarted, and if so restarts it: the run is stopped, every slot's
-#   incremental cache cleared (a build killed mid-way leaves half-written objects), the repository moved to master (a
-#   failure logged), a RESTART mark written to the run's log and its marker touched, and `port.py run --pairs 6` started
-#   on the run list. The run is restarted by nothing else.
+# - Asks watchdog.py whether the run should be restarted, and if so restarts it: the run is stopped, and once no build
+#   is left running in the slots, every slot's incremental cache is cleared (a build killed mid-way leaves half-written
+#   objects); the repository is moved to master (a failure logged), a RESTART mark written to the run's log and its
+#   marker touched, and `port.py run --pairs 6` started on the run list. The run is restarted by nothing else.
+# - Reports in its log, once each, what the watchdog says to wait on: a restart that finished nothing, a running pair
+#   with no write for 40 minutes.
 # - Every 30 minutes, appends to the rate log the functions finished and landed in the last hour.
 # Paths: the queue, the records and the slots are port.py's (GATE_QUEUE, PORT_RECORDS, PARAGON_REPO); this machine's
 # own files sit beside the queue unless set: PORT_LOG (the run's log), PORT_RUN_LIST (its addresses), KEEPER_LOG.
 CHAIN=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$CHAIN/../.." && pwd)
 paths=$(cd "$CHAIN" && python -c "import os, port, watchdog; print(port.GATE_QUEUE); print(port.SLOTS); print(watchdog.LOG)") || exit 1
-GATE_QUEUE=$(echo "$paths" | sed -n 1p | tr -d '\r')
-SLOTS=$(echo "$paths" | sed -n 2p | tr -d '\r')
-PORT_LOG=$(echo "$paths" | sed -n 3p | tr -d '\r')
+unix() { cygpath -u "$(echo "$paths" | sed -n "$1p" | tr -d '\r')"; }  # python prints Windows paths; bash globs these
+GATE_QUEUE=$(unix 1)
+SLOTS=$(unix 2)
+PORT_LOG=$(unix 3)
 LOGS=$(dirname "$GATE_QUEUE")
 PORT_RUN_LIST=${PORT_RUN_LIST:-$LOGS/run-list.txt}
 KEEPER_LOG=${KEEPER_LOG:-$LOGS/keeper.log}
 export GATE_QUEUE PORT_LOG
 say() { echo "$(date +%H:%M) $*" >> "$KEEPER_LOG"; }
 fetch() { git -C "$REPO" -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch -q origin; }
-running() { powershell -NoProfile -c "(Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | ? { \$_.CommandLine -match 'port.py run' }).Count" | tr -d '\r' | grep -qv '^0*$'; }
+count() { powershell -NoProfile -c "($1).Count" | tr -d '\r'; }
+running() { [ "$(count "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | ? { \$_.CommandLine -match 'port.py run' }")" != 0 ]; }
+building() { [ "$(count "Get-CimInstance Win32_Process | ? { \$_.Name -match '^(cargo|rustc|clippy-driver)\.exe\$' -and \$_.CommandLine -match 'port-slot-' }")" != 0 ]; }
 
 start_gate() {  # the runner is master's own gate.sh, taken fresh, as gate.sh takes it for each gate
     [ -d "$GATE_QUEUE.lock" ] && return
@@ -34,7 +41,15 @@ start_gate() {  # the runner is master's own gate.sh, taken fresh, as gate.sh ta
 restart() {  # <why>
     say "restart: $1"
     powershell -NoProfile -c "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | ? { \$_.CommandLine -match 'port.py run' } | % { taskkill /T /F /PID \$_.ProcessId }" > /dev/null 2>&1
-    sleep 5
+    local waited=0  # the caches are cleared only once no build is left writing in a slot
+    while building; do
+        if [ $waited -ge 120 ]; then
+            say "builds still running in the slots after 2 min: caches not cleared, run not started"
+            echo "keeper: builds still running in the slots after 2 min; the run was not restarted" >&2
+            return 1
+        fi
+        sleep 2; waited=$((waited + 2))
+    done
     for t in "${SLOTS}"t*; do rm -rf "$t/debug/incremental"; done
     if ! (fetch && git -C "$REPO" merge -q --ff-only origin/master) >> "$KEEPER_LOG" 2>&1; then
         say "the repository did not move to master: the run starts on $(git -C "$REPO" log -1 --format=%h)"
@@ -53,15 +68,24 @@ rate() {
     echo "$(date +%H:%M) finished/h=$finished landed/h=$landed" >> "$LOGS/rate.log"
 }
 
+case "$1" in
+    restart) restart "${2:-by hand}"; exit ;;
+    slots) ls -d "${SLOTS}"t*; exit ;;
+    "") ;;
+    *) echo "usage: keeper.sh [restart \"<why>\" | slots]" >&2; exit 2 ;;
+esac
+
 n=0
+last_wait=""
 while :; do
     (cd "$REPO" && python tools/chain/port.py train) >> "$KEEPER_LOG" 2>&1
     start_gate
     if running; then r=1; else r=0; fi
     out=$(cd "$CHAIN" && python watchdog.py "$r")
     case "$out" in
-        restart:*) restart "${out#restart: }" ;;
-        wait:*) tail -1 "$KEEPER_LOG" 2>/dev/null | grep -qF "${out#wait: }" || say "${out#wait: }" ;;
+        restart:*) restart "${out#restart: }"; last_wait="" ;;
+        wait:*) [ "$out" != "$last_wait" ] && say "${out#wait: }"; last_wait=$out ;;
+        *) last_wait="" ;;
     esac
     n=$((n + 1))
     [ $((n % 6)) -eq 0 ] && rate

@@ -27,6 +27,15 @@ class Decide(unittest.TestCase):
     def test_a_running_run_is_left(self):
         self.assertIsNone(wd.decide(FAULT, True, 100, None, 50, 10_000))
 
+    def test_a_pair_with_no_write_for_forty_minutes_is_reported_not_restarted(self):
+        now = 10_000
+        pairs = [("pair-1", "b1-x", now - 60), ("pair-4", "b4-y", now - wd.STALL - 1)]
+        action, why = wd.decide(DONE, True, now, None, None, now, pairs)
+        self.assertEqual(action, "wait")
+        self.assertIn("pair-4 (b4-y", why)
+        self.assertNotIn("pair-1", why)
+        self.assertIsNone(wd.decide(DONE, True, now, None, None, now, pairs[:1]))
+
     def test_a_usage_limit_waits_its_half_hour(self):
         self.assertIsNone(wd.decide(LIMIT, False, 1000, None, None, 1000 + wd.LIMIT_WAIT))
         self.assertEqual(wd.decide(LIMIT, False, 1000, None, None, 1001 + wd.LIMIT_WAIT)[0], "restart")
