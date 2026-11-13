@@ -913,6 +913,34 @@ mod tests {
         );
     }
 
+    /// GUICharGen registers its background handler (0x00736C80) for `CharGenSelectBackgroundMessage`
+    /// (`RegisterHandler_CharGenSelectBackgroundMessage` 0x00737C80): the message `<creature> <old> <new> <update>` reaches
+    /// the background's choice, which raises the background's event (0x37) for the old background (int 1 = 0) when it is
+    /// nonzero, then for the new one (int 1 = 1) when it is nonzero, and with the update flag rebuilds the paper creature
+    /// as kind 3.
+    #[test]
+    fn the_background_message_reaches_the_background_handler() {
+        assert_eq!(
+            SelectKind::from_name("CharGenSelectBackground"),
+            Some(SelectKind::Background)
+        );
+        let select = Select::parse(SelectKind::Background, &["1", "2", "3", "1"]);
+        assert_eq!(select.kind.event(), CHARGEN_BACKGROUND);
+        assert_eq!(select.kind.paper_kind(), 3);
+        assert_eq!(select.old, 2);
+        assert_eq!(select.new, 3);
+        assert!(select.update);
+        assert_eq!(select.events(), vec![vec![2, 0], vec![3, 1]]);
+        assert_eq!(
+            Select::parse(SelectKind::Background, &["1", "0", "3", "0"]).events(),
+            vec![vec![3, 1]]
+        );
+        assert_eq!(
+            Select::parse(SelectKind::Background, &["1", "2", "0", "0"]).events(),
+            vec![vec![2, 0]]
+        );
+    }
+
     /// Creation's reset (`ResetForCharGen` 0x0069E120) leaves a game with only a fresh hero: the old hero (0x0069E141 not
     /// taken), the pool's followers and what they own (`DestroyParty` 0x0069DDA0: a pool id with no creature, the hero
     /// already deleted, is passed over, 0x0069DE55; each follower's own areas of effect deleted before it, 0x0069DE70,
