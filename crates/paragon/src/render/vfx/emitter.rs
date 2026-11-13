@@ -937,8 +937,8 @@ mod tests {
         assert_eq!(fade, fade_at(0.0, 0.0));
     }
 
-    /// An effect of two sprite emitters, items 0 and 1, on the nodes `nodes`.
-    fn two_sprites(nodes: Vec<Entity>) -> VisualEffect {
+    /// The effect of the object `object` with two sprite emitters, items 0 and 1, on the nodes `nodes`.
+    fn two_sprites(object: Entity, nodes: Vec<Entity>) -> VisualEffect {
         let emitter = Emitter::default();
         let asset = crate::render::vfx::asset::EffectAsset {
             row: daolib_sys::EffectRow::default(),
@@ -985,10 +985,10 @@ mod tests {
             nodes,
             extra_nodes: Vec::new(),
             rest: Vec::new(),
-            root: Entity::PLACEHOLDER,
+            root: object,
             emitters: vec![first, second],
             step: 0.0,
-            owner: Entity::PLACEHOLDER,
+            owner: object,
             scale: 1.0,
             opacity: 1.0,
             cut_away: false,
@@ -1016,15 +1016,28 @@ mod tests {
         let away = world
             .spawn(GlobalTransform::from_translation(Vec3::new(-100.0, 0.0, 0.5)))
             .id();
+        let object = world.spawn(GlobalTransform::IDENTITY).id();
         // The view whose clip space is the world's: x and y within 1 of the origin.
         let frustum = Frustum(bevy::shape::ViewFrustum::from_clip_from_world(&Mat4::IDENTITY));
         let mut state: bevy::ecs::system::SystemState<Query<&GlobalTransform>> =
             bevy::ecs::system::SystemState::new(&mut world);
         let globals = state.get(&world).expect("the query reads the world");
-        assert!(effect_seen(&two_sprites(vec![far, near]), Some(&frustum), &globals));
-        assert!(effect_seen(&two_sprites(vec![near, far]), Some(&frustum), &globals));
-        assert!(!effect_seen(&two_sprites(vec![far, away]), Some(&frustum), &globals));
-        assert!(effect_seen(&two_sprites(vec![far, away]), None, &globals));
+        assert!(effect_seen(
+            &two_sprites(object, vec![far, near]),
+            Some(&frustum),
+            &globals
+        ));
+        assert!(effect_seen(
+            &two_sprites(object, vec![near, far]),
+            Some(&frustum),
+            &globals
+        ));
+        assert!(!effect_seen(
+            &two_sprites(object, vec![far, away]),
+            Some(&frustum),
+            &globals
+        ));
+        assert!(effect_seen(&two_sprites(object, vec![far, away]), None, &globals));
     }
 
     /// The generator state whose next state is `next` (0x343FD is odd, so it has an inverse mod 2^32).
