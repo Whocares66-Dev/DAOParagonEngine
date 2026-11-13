@@ -166,3 +166,89 @@ pub(super) fn fade_roofs(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::material::{DaoCharacter, DaoStatic};
+    use crate::render::render_path::Vanilla;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// Fixture: how far over its focus the camera is, more than any cutoff height.
+    const OVER: f32 = 10.0;
+
+    /// A level whose cutoff system is on, the explore camera [`OVER`] its focus and the view just reset behind the
+    /// leader, so the scene's cutoff is 0 at once (0x00770FF0).
+    fn world() -> World {
+        let mut world = World::new();
+        world.init_resource::<Assets<DaoStatic>>();
+        world.init_resource::<Assets<DaoCharacter>>();
+        world.init_resource::<Time<Real>>();
+        world.init_resource::<Messages<crate::camera::CameraReset>>();
+        world.init_resource::<crate::scripting::ScriptWorld>();
+        world.init_resource::<crate::conversation::dialogue::Dialogue>();
+        world.init_resource::<crate::conversation::cutscene::Cutscenes>();
+        world.init_resource::<RoofFade>();
+        world.init_resource::<SceneCutoff>();
+        world.insert_resource(Cutoff {
+            enabled: true,
+            height: CUTOFF_DEFAULT,
+            rooms: true,
+        });
+        let mut camera = crate::camera::GameCamera::default();
+        camera.set_on(true);
+        camera.placed = Some([0.0, 0.0, OVER]);
+        camera.focus = Some([0.0; 3]);
+        world.insert_resource(camera);
+        world.write_message(crate::camera::CameraReset);
+        world
+    }
+
+    /// A mesh node, shown, with a material of its own.
+    fn mesh(world: &mut World) -> Entity {
+        world
+            .spawn((
+                PathMaterials {
+                    vanilla: Vanilla::Standard(Handle::default()),
+                    instance: None,
+                },
+                Visibility::Inherited,
+            ))
+            .id()
+    }
+
+    fn fade(world: &mut World) {
+        world.run_system_once(fade_roofs).unwrap();
+    }
+
+    /// The visitor's test (0x00466F40) is the mesh's cut-away byte as 0x0055B460 returns it: a mesh whose byte is set is
+    /// given the scene's cutoff and hidden at 0; one whose byte is clear is passed by, whatever the cutoff.
+    #[test]
+    fn a_mesh_is_given_the_cutoff_exactly_when_its_cut_away_byte_is_set() {
+        let mut world = world();
+        let roof = mesh(&mut world);
+        world.entity_mut(roof).insert(CutAway);
+        let wall = mesh(&mut world);
+        fade(&mut world);
+        assert_eq!(world.resource::<RoofFade>().shown, 0.0);
+        assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Hidden));
+        assert!(world.get::<CameraFaded>(roof).is_some());
+        assert_eq!(world.get::<Visibility>(wall), Some(&Visibility::Inherited));
+        assert!(world.get::<CameraFaded>(wall).is_none());
+    }
+
+    /// 0x0055B460 writes nothing: the byte answers the same however often the cutoff asks, set or clear.
+    #[test]
+    fn asking_for_the_cut_away_byte_leaves_it_as_it_was() {
+        let mut world = world();
+        let roof = mesh(&mut world);
+        world.entity_mut(roof).insert(CutAway);
+        let wall = mesh(&mut world);
+        fade(&mut world);
+        fade(&mut world);
+        assert!(world.get::<CutAway>(roof).is_some());
+        assert!(world.get::<CutAway>(wall).is_none());
+        assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Hidden));
+        assert_eq!(world.get::<Visibility>(wall), Some(&Visibility::Inherited));
+    }
+}
