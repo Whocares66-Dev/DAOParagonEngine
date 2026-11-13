@@ -1315,6 +1315,43 @@ mod tests {
         assert_eq!(slider_value(&pose, 0x35), Some(-0.03));
     }
 
+    /// GetPortraitMoveUpDown (0x007FE980) returns the record's up / down move (+0x68) as stored (0x007FE995): no clamp,
+    /// no scale, and unlike left / right no sign change, so a record's move framed into a camera reads back as it was.
+    #[test]
+    fn the_move_up_down_slider_reads_the_record_as_stored() {
+        for v in [0.038, 0.0, -0.02, 65505.0] {
+            let record = daolib_sys::save::SavedPortrait {
+                position_v: v,
+                ..Default::default()
+            };
+            let mut pose = Pose::DEFAULT;
+            pose.z = record_camera(&record).3;
+            assert_eq!(pose.z, v);
+            assert_eq!(slider_value(&pose, 0x36), Some(v));
+        }
+    }
+
+    /// The Move Up / Down getter (0x007FE980) reads the +0x68 that its setter writes: a value moved in reads back
+    /// unchanged with its sign, and moving any other portrait slider leaves it as it was.
+    #[test]
+    fn the_move_up_down_slider_reads_back_what_its_setter_wrote() {
+        let mut pose = Pose::DEFAULT;
+        apply_moves(&mut pose, &[(0x36, -0.04)]);
+        assert_eq!(slider_value(&pose, 0x36), Some(-0.04));
+        apply_moves(
+            &mut pose,
+            &[
+                (0x32, 9.0),
+                (0x33, 1.0),
+                (0x34, 2.0),
+                (0x35, 3.0),
+                (0x38, 5.0),
+                (0x39, 6.0),
+            ],
+        );
+        assert_eq!(slider_value(&pose, 0x36), Some(-0.04));
+    }
+
     /// A table of rows (appearance, override), each row its own index.
     fn table(
         rows: &[(Option<i32>, &str)],
