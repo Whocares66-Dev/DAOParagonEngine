@@ -32,7 +32,7 @@ use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::window::PrimaryWindow;
 use daolib_sys::{Creature, Item, ItemLoc, ItemText, Placeable, PlaceableLoc, Store};
 use paragon_core::GameMode;
-use paragon_core::chargen::{Select, SelectKind, SelectStep};
+use paragon_core::chargen::{AssignAttribute, Select, SelectKind, SelectStep};
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
 use paragon_gui::keys::{self, RawKey};
@@ -4167,16 +4167,18 @@ fn chargen_message(
                 vec![mode],
             );
         }
-        // `CharGenAssignAttribute <creature> <attribute> <points>` (0x007FCD90): ASSIGN_ATTRIBUTES, one per change (the
-        // points negative for a refund); the paperdoll keeps the points for the character file (0x007B70C0).
+        // `CharGenAssignAttribute <creature> <attribute> <points>` (0x007FCD90, `AssignAttribute::handle_message`):
+        // ASSIGN_ATTRIBUTES at once on the module, one per change, with the message's creature as object 0; the paperdoll
+        // keeps the points for the character file (0x007B70C0).
         "GUICharGen.CharGenAssignAttribute" => {
-            if let (Some(a), Some(n)) = (
-                tokens.get(1).and_then(|t| t.parse::<i32>().ok()),
-                tokens.get(2).and_then(|t| t.parse::<i32>().ok()),
-            ) {
-                drop(tree);
-                state.picks.assign_attribute(a as u32, n);
-                chargen_event(world, install, cache, talks, 50, vec![a, n]);
+            drop(tree);
+            let assign = AssignAttribute::parse(&tokens);
+            state.picks.assign_attribute(assign.attribute as u32, assign.points);
+            let module = world.0.module();
+            let event = assign.handle_message(module);
+            let kind = event.kind;
+            if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, event) {
+                warn!("character creation: event {kind}: {e}");
             }
         }
         // `CharGenAssignAbility <creature> <ability> <specialization>` (0x007FCE60): ASSIGN_ABILITIES, the ability

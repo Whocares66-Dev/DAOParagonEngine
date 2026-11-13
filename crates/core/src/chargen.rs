@@ -188,6 +188,46 @@ pub enum SelectStep {
     LoadHeadPreset,
 }
 
+/// A `CharGenAssignAttribute` message as the movie sends it, `<creature> <attribute> <points>` (message +4, +8, +0xC). A
+/// missing number is 0; the points are negative for a refund.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AssignAttribute {
+    /// The creature the screen works on (message +4), passed on as it is as the event's object 0.
+    pub creature: u32,
+    pub attribute: i32,
+    pub points: i32,
+}
+
+impl AssignAttribute {
+    /// The message's arguments (the text after its name, split at spaces).
+    pub fn parse(tokens: &[&str]) -> Self {
+        let n = |i: usize| tokens.get(i).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
+        // A dword passed on unchanged (`MOV EAX,[EBX+4]` 0x007FCDF7 to `SetObject` 0x007FCE07): read whole or as its bits.
+        let creature = tokens
+            .first()
+            .and_then(|t| t.parse::<u32>().ok())
+            .unwrap_or(n(0) as u32);
+        Self {
+            creature,
+            attribute: n(1),
+            points: n(2),
+        }
+    }
+
+    /// `GUICharGenBase::HandleMessage_CharGenAssignAttributeMessage` (0x007FCD90): one ASSIGN_ATTRIBUTES event
+    /// (`[event+0x20] = 0x32`, 0x007FCE0C) from the module to the module, object 0 the message's creature (0x007FCE07), int 0
+    /// the attribute (0x007FCE1B) and int 1 the points (0x007FCE28), delivered at once (`AIMaster::DeliverNow(module, module,
+    /// 10, event)` 0x007FCE3D). The message is always handled (`MOV AL,1` 0x007FCE42).
+    pub fn handle_message(&self, module: u32) -> crate::EventData {
+        let mut e = crate::EventData::new(crate::CHARGEN_ASSIGN_ATTRIBUTES);
+        e.creator = module;
+        e.target = module;
+        e.objects = vec![self.creature];
+        e.ints = vec![self.attribute, self.points];
+        e
+    }
+}
+
 /// The screen's first events, in its order: the choices of gender, race, class and background.
 pub const CHOICES: [i32; 5] = [
     CHARGEN_START,
@@ -1531,6 +1571,70 @@ mod tests {
         want.objects = vec![130];
         want.ints = vec![2];
         assert_eq!(steps, vec![SelectStep::DeliverNow(want)]);
+    }
+
+    /// 0x007FCD90: the event is ASSIGN_ATTRIBUTES (`[event+0x20] = 0x32`, 0x007FCE0C).
+    #[test]
+    fn an_attribute_assignment_raises_assign_attributes() {
+        let e = AssignAttribute::parse(&["130", "1", "3"]).handle_message(9);
+        assert_eq!(e.kind, crate::CHARGEN_ASSIGN_ATTRIBUTES);
+    }
+
+    /// 0x007FCD90: the event is from the module to the module (`DeliverNow(module, module, 10, …)`, 0x007FCE3D).
+    #[test]
+    fn an_attribute_assignment_goes_from_the_module_to_the_module() {
+        let e = AssignAttribute::parse(&["130", "1", "3"]).handle_message(9);
+        assert_eq!((e.creator, e.target), (9, 9));
+    }
+
+    /// 0x007FCD90: object 0 is the message's creature (+4, 0x007FCDF7 to `SetObject(0)` 0x007FCE07), not the hero, and
+    /// an id above i32's range or a negative one is passed on as its bits.
+    #[test]
+    fn an_attribute_assignment_is_for_the_messages_creature() {
+        let e = AssignAttribute::parse(&["130", "1", "3"]).handle_message(9);
+        assert_eq!(e.objects, vec![130]);
+        let big = AssignAttribute::parse(&["4294967295", "1", "3"]).handle_message(9);
+        assert_eq!(big.objects, vec![u32::MAX]);
+        let negative = AssignAttribute::parse(&["-2", "1", "3"]).handle_message(9);
+        assert_eq!(negative.objects, vec![(-2i32) as u32]);
+    }
+
+    /// 0x007FCD90: int 0 is the attribute (+8, 0x007FCE1B) and int 1 the points (+0xC, 0x007FCE28), as given: a refund's
+    /// negative points and zero points are passed on unchecked.
+    #[test]
+    fn an_attribute_assignment_carries_the_attribute_then_the_points() {
+        let e = AssignAttribute::parse(&["130", "4", "2"]).handle_message(9);
+        assert_eq!(e.ints, vec![4, 2]);
+        let refund = AssignAttribute::parse(&["130", "4", "-1"]).handle_message(9);
+        assert_eq!(refund.ints, vec![4, -1]);
+        let zero = AssignAttribute::parse(&["130", "4", "0"]).handle_message(9);
+        assert_eq!(zero.ints, vec![4, 0]);
+    }
+
+    /// 0x007FCD90: the event carries one object (0x007FCE07) and no strings: nothing else is set on it.
+    #[test]
+    fn an_attribute_assignment_carries_one_object_and_no_strings() {
+        let e = AssignAttribute::parse(&["130", "4", "2"]).handle_message(9);
+        assert_eq!(e.objects.len(), 1);
+        assert!(e.strings.is_empty());
+        let mut want = crate::EventData::new(crate::CHARGEN_ASSIGN_ATTRIBUTES);
+        want.creator = 9;
+        want.target = 9;
+        want.objects = vec![130];
+        want.ints = vec![4, 2];
+        assert_eq!(e, want);
+    }
+
+    /// 0x007FCD90: every message is handled (`MOV AL,1` 0x007FCE42, no branch on its contents): even one missing its
+    /// numbers still raises its event, the missing ones 0.
+    #[test]
+    fn every_attribute_assignment_raises_its_event() {
+        let e = AssignAttribute::parse(&[]).handle_message(9);
+        assert_eq!(e.kind, crate::CHARGEN_ASSIGN_ATTRIBUTES);
+        assert_eq!(e.objects, vec![0]);
+        assert_eq!(e.ints, vec![0, 0]);
+        let partial = AssignAttribute::parse(&["130", "x"]).handle_message(9);
+        assert_eq!(partial.ints, vec![0, 0]);
     }
 
     /// 0x00736760: with the update flag set, the event is delivered first (0x00736810), then the paper creature is
