@@ -148,8 +148,14 @@ mod tests {
     /// An app with Bevy's clip player and the gate, its frames `DT` long.
     fn app() -> App {
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin, PoseGatePlugin))
-            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(DT)));
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            AnimationPlugin,
+            crate::creature::clipset::ClipSetPlugin,
+            PoseGatePlugin,
+        ))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(DT)));
         app
     }
 
@@ -324,5 +330,98 @@ mod tests {
         }
         assert_eq!(app.world().get::<AnimatedBy>(bone).map(|b| b.0), Some(creature));
         assert!(app.world().get::<Fired>(creature).is_none());
+    }
+
+    /// Plays `node` through the creature's clip set, the one before faded out over `blend`.
+    fn play(app: &mut App, creature: Entity, node: AnimationNodeIndex, blend: Duration) {
+        let mut set = app.world().get::<ClipSet>(creature).unwrap().clone();
+        let mut player = app.world_mut().get_mut::<AnimationPlayer>(creature).unwrap();
+        set.play(&mut player, 3, node, blend);
+        app.world_mut().entity_mut(creature).insert(set);
+    }
+
+    fn weight(app: &App, creature: Entity, node: AnimationNodeIndex) -> f32 {
+        app.world()
+            .get::<AnimationPlayer>(creature)
+            .unwrap()
+            .animation(node)
+            .unwrap()
+            .weight()
+    }
+
+    /// `UpdateTreeWeights` (0x00547640) moves each tree's weight tweens on a frame every frame (`ModelAnimationTree::UpdateWeights`
+    /// 0x00814340, slot 0x28): a fade from one clip to another goes on while the figure is held unposed, a frame's worth each
+    /// frame, and ends.
+    #[test]
+    fn an_unseen_figure_s_fade_goes_on_a_frame_at_a_time() {
+        let mut app = app();
+        let a = clip(&mut app, 9.0);
+        let b = clip(&mut app, 9.0);
+        let (creature, nodes, bone) = creature(&mut app, &[a, b], true);
+        play(&mut app, creature, nodes[0], Duration::ZERO);
+        for _ in 0..4 {
+            app.update();
+        }
+        assert!(
+            app.world().get::<AnimatedBy>(bone).is_none(),
+            "the unseen figure is held"
+        );
+        assert!((weight(&app, creature, nodes[0]) - 1.0).abs() < 1e-4);
+        play(&mut app, creature, nodes[1], Duration::from_secs(1));
+        app.update();
+        assert!((weight(&app, creature, nodes[0]) - (1.0 - DT)).abs() < 1e-4);
+        app.update();
+        assert!((weight(&app, creature, nodes[0]) - (1.0 - 2.0 * DT)).abs() < 1e-4);
+        for _ in 0..10 {
+            app.update();
+        }
+        assert!(
+            (weight(&app, creature, nodes[1]) - 1.0).abs() < 1e-4,
+            "the fade in ended"
+        );
+        assert!(app.world().get::<AnimatedBy>(bone).is_none(), "held all along");
+    }
+
+    /// Every tree is updated once a frame, the first and the last alike (the loop over +0x180, 0x00547646 to 0x00547684):
+    /// the clip faded out and the clip faded in each move by one frame's worth in the same frame, not two.
+    #[test]
+    fn each_tree_s_weight_moves_once_a_frame() {
+        let mut app = app();
+        let a = clip(&mut app, 9.0);
+        let b = clip(&mut app, 9.0);
+        let (creature, nodes, _) = creature(&mut app, &[a, b], true);
+        play(&mut app, creature, nodes[0], Duration::ZERO);
+        for _ in 0..4 {
+            app.update();
+        }
+        play(&mut app, creature, nodes[1], Duration::from_secs(1));
+        for frame in 1..=3 {
+            app.update();
+            let t = frame as f32 * DT;
+            assert!(
+                (weight(&app, creature, nodes[0]) - (1.0 - t)).abs() < 1e-4,
+                "frame {frame}"
+            );
+            assert!((weight(&app, creature, nodes[1]) - t).abs() < 1e-4, "frame {frame}");
+        }
+    }
+
+    /// An Object with no trees has nothing updated (the JZ at 0x0054764E): a clip set nothing was played through leaves the
+    /// weights of its player's clips as they are, held or not.
+    #[test]
+    fn a_clip_set_with_nothing_played_changes_no_weight() {
+        let mut app = app();
+        let c = clip(&mut app, 9.0);
+        let (creature, nodes, _) = creature(&mut app, &[c], true);
+        app.world_mut()
+            .get_mut::<AnimationPlayer>(creature)
+            .unwrap()
+            .animation_mut(nodes[0])
+            .unwrap()
+            .set_weight(0.5);
+        for _ in 0..5 {
+            app.update();
+        }
+        assert!((weight(&app, creature, nodes[0]) - 0.5).abs() < 1e-6);
     }
 }
