@@ -634,7 +634,7 @@ fn present(
             && active.info.audio_rate > 0
         {
             let handle = sounds.add(MovieSound(stream));
-            active.sound = Some(commands.spawn((AudioPlayer(handle), PlaybackSettings::DESPAWN)).id());
+            active.sound = Some(commands.spawn((AudioPlayer(handle), movie_playback())).id());
         }
     } else if let Some((t, began)) = cut_t.zip(active.cut_began) {
         active.clock = (t - began).max(active.clock);
@@ -696,6 +696,13 @@ fn present(
     }
 }
 
+/// How a movie's sound plays: on and at full volume, the player's own from its constructor
+/// (`MoviePlayerInternal::MoviePlayerInternal` 0x00468D00: sound enabled, +0x54 = 1 at 0x00468D87, at Bink's full volume,
+/// +0x50 = 0x8000 at 0x00468D7D), which `ApplyVolume` 0x00468270 sets on each movie; let go with the movie.
+pub fn movie_playback() -> PlaybackSettings {
+    PlaybackSettings::DESPAWN
+}
+
 /// The picture's size in a window, centred (`OpenMovie` 0x00469120): the window's aspect against the movie's. A window
 /// wider than the movie gives bars at the sides and a narrower one gives bars above and below, unless it covers
 /// ([`Movies::crop_to_fill`]), when the branches swap and the picture overflows the window, cropped. With the aspects
@@ -724,6 +731,26 @@ mod tests {
         let cover = movies.crop_to_fill();
         assert_eq!(quad((200.0, 100.0), (100, 100), cover), (100.0, 100.0));
         assert_eq!(quad((100.0, 200.0), (100, 100), cover), (100.0, 100.0));
+    }
+
+    /// The constructor 0x00468D00 clears the playing byte +0x45 (0x00468D74): a new player plays nothing (IsPlaying
+    /// 0x00468480 false) and has nothing waiting.
+    #[test]
+    fn a_new_player_plays_nothing() {
+        let movies = Movies::default();
+        assert!(!movies.playing());
+        assert!(!movies.busy());
+        assert!(movies.status().is_none());
+    }
+
+    /// The constructor 0x00468D00 enables the sound (+0x54 = 1) at Bink's full volume (+0x50 = 0x8000), which
+    /// ApplyVolume 0x00468270 sets: a movie's sound plays unmuted, unpaused, at volume 1.
+    #[test]
+    fn a_new_players_sound_is_on_at_full_volume() {
+        let settings = movie_playback();
+        assert!(!settings.muted);
+        assert!(!settings.paused);
+        assert_eq!(settings.volume, bevy::audio::Volume::Linear(1.0));
     }
 
     /// SetCropToFill(true) stores +0x44 (0x004682E9): the next movie covers, full width in a wider window, full height in
