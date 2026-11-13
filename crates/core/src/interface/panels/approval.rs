@@ -719,4 +719,86 @@ mod tests {
         alerts.add_uber_ability_alert(CREATURE, ABILITY_TYPE, ABILITY_TYPE, None, "B", "j");
         assert_eq!(alerts.uber.len(), 2);
     }
+
+    /// A list holding one new record of a type, read as the movie reads `Party.Alerts.0.<member>`.
+    fn new_record(kind: i32) -> Alerts {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView::of(kind));
+        alerts
+    }
+
+    /// `Alert::Alert` 0x00627E40: a new record's ObjectID is 0xFFFFFFFF, no creature.
+    #[test]
+    fn a_new_alert_is_about_no_creature() {
+        let alerts = new_record(ALERT_OFFER);
+        assert_eq!(alerts.list[0].object, 0xFFFF_FFFF);
+        assert_eq!(
+            get(&[], &alerts, &["Alerts", "0", "ObjectID"]).as_deref(),
+            Some("4294967295")
+        );
+    }
+
+    /// `Alert::Alert` 0x00627F3B: a new record is New, not yet shown.
+    #[test]
+    fn a_new_alert_is_new() {
+        let alerts = new_record(ALERT_OFFER);
+        assert!(alerts.list[0].new);
+        assert_eq!(get(&[], &alerts, &["Alerts", "0", "New"]).as_deref(), Some("1"));
+    }
+
+    /// `Alert::Alert` 0x00627F50, 0x00627ED2, 0x00627F64: IntegerArg 0, QuestCompleted and WasUber false.
+    #[test]
+    fn a_new_alert_has_no_amount_and_is_neither_completed_nor_uber() {
+        let alerts = new_record(ALERT_OFFER);
+        let read = |f: &'static str| get(&[], &alerts, &["Alerts", "0", f]);
+        assert_eq!(read("IntegerArg").as_deref(), Some("0"));
+        assert_eq!(read("QuestCompleted").as_deref(), Some("0"));
+        assert_eq!(read("WasUber").as_deref(), Some("0"));
+    }
+
+    /// `Alert::Alert` 0x00627E64 to 0x00627F1D: Portrait, QuestResRef, QuestName, CustomText and CustomIcon are empty.
+    #[test]
+    fn a_new_alerts_strings_are_empty() {
+        let alerts = new_record(ALERT_OFFER);
+        for f in ["Portrait", "QuestResRef", "QuestName", "CustomText", "CustomIcon"] {
+            assert_eq!(get(&[], &alerts, &["Alerts", "0", f]).as_deref(), Some(""), "{f}");
+        }
+    }
+
+    /// The constructor's Type is 0 (0x00627E2F), the caller's kind written straight after: a record is of the kind it is
+    /// made with, 0 the screenshot's.
+    #[test]
+    fn a_new_alert_is_of_the_kind_it_is_made_with() {
+        assert_eq!(AlertView::of(ALERT_SCREENSHOT).kind, 0);
+        let alerts = new_record(ALERT_SPEC_UNLOCKED);
+        assert_eq!(get(&[], &alerts, &["Alerts", "0", "Type"]).as_deref(), Some("11"));
+        let alerts = new_record(ALERT_AREA_UNLOCKED);
+        assert_eq!(get(&[], &alerts, &["Alerts", "0", "Type"]).as_deref(), Some("10"));
+    }
+
+    /// `Alert::Alert` 0x00627FB0 to 0x006283A4 names its eleven members; any other name reads nothing, in either list.
+    #[test]
+    fn an_alerts_eleven_members_read_by_name() {
+        let mut alerts = new_record(ALERT_QUEST);
+        alerts.uber.push_back(AlertView::of(ALERT_QUEST));
+        for list in ["Alerts", "UberAlerts"] {
+            for f in [
+                "Type",
+                "ObjectID",
+                "Portrait",
+                "QuestResRef",
+                "QuestName",
+                "QuestCompleted",
+                "CustomText",
+                "CustomIcon",
+                "New",
+                "IntegerArg",
+                "WasUber",
+            ] {
+                assert!(get(&[], &alerts, &[list, "0", f]).is_some(), "{list}.{f}");
+            }
+            assert_eq!(get(&[], &alerts, &[list, "0", "Amount"]), None);
+            assert_eq!(get(&[], &alerts, &[list, "0", "type"]), None);
+        }
+    }
 }
