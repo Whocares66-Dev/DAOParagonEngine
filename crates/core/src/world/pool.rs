@@ -254,3 +254,67 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pooled creature: made, then given its pool reference (`CreaturePoolRef::Ensure` 0x0069FCC0, available).
+    fn pooled_creature(w: &mut World) -> u32 {
+        let id = w.add(ObjectType::Creature, "pool_hurlock0", "hurlock", 0, PARKING);
+        w.ensure_pool_ref(id, "hurlock");
+        id
+    }
+
+    /// `CreaturePoolRef::SetAvailable` (0x0069E300): with a pool reference, its available byte (+0x1C) is set to the value
+    /// given, false and back to true; the reference's name is untouched.
+    #[test]
+    fn set_pool_available_sets_the_references_available_byte() {
+        let mut w = World::default();
+        let id = pooled_creature(&mut w);
+        assert!(w.get_pool_available(id));
+        w.set_pool_available(id, false);
+        assert!(!w.get_pool_available(id));
+        assert_eq!(
+            w.get(id).unwrap().creature.pool,
+            Some(PoolRef {
+                name: "hurlock".to_owned(),
+                available: false
+            })
+        );
+        w.set_pool_available(id, true);
+        assert!(w.get_pool_available(id));
+        w.set_pool_available(id, true);
+        assert!(w.get_pool_available(id), "setting it again keeps it");
+    }
+
+    /// `CreaturePoolRef::SetAvailable` (0x0069E300): a null pool reference (the JZ at 0x0069E304) writes nothing, and none is made.
+    #[test]
+    fn set_pool_available_without_a_pool_reference_does_nothing() {
+        let mut w = World::default();
+        let id = w.add(ObjectType::Creature, "hurlock", "hurlock", 0, [0.0; 3]);
+        w.set_pool_available(id, true);
+        assert_eq!(w.get(id).unwrap().creature.pool, None);
+        assert!(!w.get_pool_available(id));
+        w.set_pool_available(id, false);
+        assert_eq!(w.get(id).unwrap().creature.pool, None);
+    }
+
+    /// A creature made unavailable is skipped by `CCArea::CreateObject`'s loop (0x00687830, `GetAvailable` 0x0069E310) and one made
+    /// available again is found: the byte `SetAvailable` writes is the one the pool reads.
+    #[test]
+    fn the_pool_skips_what_set_pool_available_made_unavailable() {
+        let mut w = World::default();
+        let first = pooled_creature(&mut w);
+        let second = pooled_creature(&mut w);
+        w.add_pooled_object(0, first);
+        w.add_pooled_object(0, second);
+        assert_eq!(w.first_available_pooled(0, "hurlock"), Some(first));
+        w.set_pool_available(first, false);
+        assert_eq!(w.first_available_pooled(0, "hurlock"), Some(second));
+        w.set_pool_available(second, false);
+        assert_eq!(w.first_available_pooled(0, "hurlock"), None);
+        w.set_pool_available(first, true);
+        assert_eq!(w.first_available_pooled(0, "hurlock"), Some(first));
+    }
+}
