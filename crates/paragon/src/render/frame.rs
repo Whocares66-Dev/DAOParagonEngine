@@ -1459,6 +1459,57 @@ mod tests {
         );
     }
 
+    /// An effect whose one filter copies the back buffer to `into`, with `Copied` its one target.
+    fn copying_to(into: &str) -> Arc<Program> {
+        program(&format!(
+            r#"<Effect id="da_copy" layer="1" minlod="0">
+                <resources>
+                    <target id="Copied" width="BACKBUFFER_WIDTH" height="BACKBUFFER_HEIGHT" format="A8R8G8B8" shared="true"/>
+                </resources>
+                <implementation>
+                    <stage id="default" event="EndFrame">
+                        <filter id="Copy">
+                            copy BACKBUFFER to {into}
+                        </filter>
+                    </stage>
+                </implementation>
+            </Effect>"#
+        ))
+    }
+
+    /// FBICopyBackbufferToTarget::Execute 0x0045D7B0: a copy whose target was not found (its flag at +4 clear, set by
+    /// 0x0045D780 only with a target) copies nothing.
+    #[test]
+    fn fbi_copy_backbuffer_to_target_execute_0x0045d7b0_copies_nothing_without_a_target() {
+        let copy = copying_to("Missing");
+        assert!(copy.steps.is_empty());
+        let mut effects = FrameEffects::default();
+        effects.last.push(Instance::new(copy, Owner::Game));
+        assert!(
+            !effects
+                .plan()
+                .steps
+                .iter()
+                .any(|s| matches!(s, PlannedStep::Copy { .. }))
+        );
+    }
+
+    /// FBICopyBackbufferToTarget::Execute 0x0045D7B0: a copy with its target copies the back buffer into that target's
+    /// surface (driver slot 0xCC, the whole surface).
+    #[test]
+    fn fbi_copy_backbuffer_to_target_execute_0x0045d7b0_copies_the_back_buffer_into_its_target() {
+        let mut effects = FrameEffects::default();
+        effects.last.push(Instance::new(copying_to("Copied"), Owner::Game));
+        let plan = effects.plan();
+        assert_eq!(plan.steps.len(), 1);
+        let PlannedStep::Copy { source, destination } = &plan.steps[0] else {
+            panic!("a copy")
+        };
+        assert_eq!(*source, Surface::BackBuffer);
+        assert_eq!(*destination, Surface::Target("Copied".into()));
+        assert!(plan.targets.iter().any(|t| t.name.as_ref() == "Copied"));
+    }
+
     /// SetEnabled 0x0045FA10: the Start event (effect_time to 0) on a rising edge only, and only where the effect runs.
     #[test]
     fn enabling_restarts_the_time_on_the_edge() {
