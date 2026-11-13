@@ -1550,6 +1550,54 @@ mod tests {
         assert_eq!(number(f32::from_bits(0xFF80_0001)), "-1.#SNAN");
     }
 
+    /// `Attribute<float, CustomStorage>::GetText` (0x0073B370) builds its string empty (0x0073B3B1) before FromFloat
+    /// fills it: the text is the number's alone, and asking again gives the same text, not the old with more after it.
+    #[test]
+    fn get_text_0x0073b370_returns_only_the_floats_text() {
+        let first = number(4.5);
+        assert_eq!(first, "4.5");
+        assert_eq!(number(4.5), first);
+        assert_eq!(number(-12.0), "-12");
+        assert_eq!(number(-12.0), "-12");
+        assert_eq!(number(0.25), "0.25");
+    }
+
+    /// 0x0073B370 stores Get's (0x007359F0) value as a float (FSTP float at 0x0073B3CD) before `String::FromFloat`
+    /// (0x00458520) formats it: the text is that of the f32.
+    #[test]
+    fn get_text_0x0073b370_formats_the_value_as_an_f32() {
+        assert_eq!(number(1.0 / 7.0), "0.142857");
+        assert_eq!(number(0.9), "0.9");
+        assert_eq!(number(2.2), "2.2");
+        assert_eq!(number(33_554_433.0), "3.35544e+007");
+    }
+
+    /// 0x0073B370's text is FromFloat's: six significant digits, no trailing zeros or point, an exponent of a sign and
+    /// three digits only where the rounded exponent is below -4 or from 6, and zero with its sign.
+    #[test]
+    fn get_text_0x0073b370_writes_six_digits_and_an_exponent_only_far_from_one() {
+        assert_eq!(number(3.0), "3");
+        assert_eq!(number(-0.75), "-0.75");
+        assert_eq!(number(654_321.0), "654321");
+        assert_eq!(number(0.0002), "0.0002");
+        assert_eq!(number(7_000_000.0), "7e+006");
+        assert_eq!(number(2.0e-6), "2e-006");
+        assert_eq!(number(-4.5e12), "-4.5e+012");
+        assert_eq!(number(0.0), "0");
+        assert_eq!(number(-0.0), "-0");
+    }
+
+    /// 0x0073B370 on a non-finite value gives the CRT's text (0x009071FF): `1.#INF` with its sign, `1.#QNAN`, `1.#SNAN`
+    /// with their signs, and `-1.#IND` for the sign-set default NaN alone.
+    #[test]
+    fn get_text_0x0073b370_writes_the_crt_text_for_a_non_finite_value() {
+        assert_eq!(number(f32::INFINITY), "1.#INF");
+        assert_eq!(number(f32::NEG_INFINITY), "-1.#INF");
+        assert_eq!(number(f32::from_bits(0xFFC0_0000)), "-1.#IND");
+        assert_eq!(number(f32::from_bits(0xFFC0_0002)), "-1.#QNAN");
+        assert_eq!(number(f32::from_bits(0x7F80_0002)), "1.#SNAN");
+    }
+
     #[test]
     fn the_effect_bar_lists_one_icon_per_lasting_ability_effect() {
         let effect = |ability, duration_type, kind| EffectData {
