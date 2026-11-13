@@ -192,7 +192,8 @@ impl Functions<'_> {
     /// given, in its order, repeats kept, whatever area each is in: the location's area is not asked) or, with none
     /// (GetObjectsInShape), of the location's area's list (+0x690, in its x order, [`crate::world::creature::area_by_x`];
     /// none where the location's area is no area, `GetAreaById` 0x00671040) that are in the shape. An id is kept when it
-    /// names an object (`GetObjectById` 0x006710B5), active (slot 0x6C of +0x70, 0x006710CD), of the type mask
+    /// names an object (`GetObjectById` 0x006710B5), active (slot 0x6C of +0x70, 0x006710CD, `CCObject::IsActive`
+    /// 0x00699FA0: active with no deactivation pending, [`crate::world::Object::is_active`]), of the type mask
     /// (`IsOfTypeMask` 0x006710DE), with `exclude_dead` not dead (`ForScript_IsDead` 0x00695300, any object whose health
     /// is at or below 0: [`crate::world::World::is_dead`]), and in the shape ([`in_shape`], the object's personal space its
     /// slot 39, 0x9C).
@@ -213,7 +214,7 @@ impl Functions<'_> {
         });
         ids.retain(|&id| {
             self.world.get(id).is_some_and(|o| {
-                o.active
+                o.is_active()
                     && o.kind.bit() & kind != 0
                     && !(exclude_dead && self.world.is_dead(id))
                     && in_shape(

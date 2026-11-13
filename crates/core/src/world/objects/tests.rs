@@ -1412,23 +1412,52 @@ fn filter_objects_in_shape_leaves_out_an_id_of_nothing() {
     assert_eq!(found, [a, a]);
 }
 
-/// 0x00670EB0: an inactive object is left out.
+/// 0x006710CD (slot 0x6C of +0x70, `CCObject::IsActive` 0x00699FA0): an object not active is left out, and so is one
+/// active with its deactivation pending, of the area's list and of an array alike.
 #[test]
 fn objects_in_shape_leaves_out_the_inactive() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let on = world.add(ObjectType::Placeable, "a", "a", area, [0.0; 3]);
     let off = world.add(ObjectType::Placeable, "b", "b", area, [1.0, 0.0, 0.0]);
+    let going = world.add(ObjectType::Placeable, "c", "c", area, [2.0, 0.0, 0.0]);
     world.get_mut(off).unwrap().active = false;
+    world.get_mut(going).unwrap().deactivating = true;
+    assert!(world.get(going).unwrap().active);
+    let all = [on, off, going];
+    for among in [None, Some(&all[..])] {
+        let found = objects_in_shape(
+            &mut world,
+            among,
+            (PLACEABLES, SHAPE_SPHERE),
+            (area, 0.0, 0.0, 0.0),
+            [10.0, 0.0, 0.0],
+            0,
+        );
+        assert_eq!(found, [on], "{among:?}");
+    }
+}
+
+/// 0x006711AC to 0x004EB340: the object's personal space (slot 0x9C) widens its circle: a creature, of the default
+/// [`crate::combat::attack::APPEARANCE_RADIUS`], is in a sphere whose radius its centre is past; a placeable, of none,
+/// at the same place is not.
+#[test]
+fn objects_in_shape_sphere_takes_the_objects_personal_space() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let past = 5.0 + crate::combat::attack::APPEARANCE_RADIUS / 2.0;
+    let creature = world.add(ObjectType::Creature, "a", "a", area, [0.0, past, 0.0]);
+    let placeable = world.add(ObjectType::Placeable, "b", "b", area, [0.0, past, 0.0]);
+    let among = [creature, placeable];
     let found = objects_in_shape(
         &mut world,
-        None,
-        (PLACEABLES, SHAPE_SPHERE),
+        Some(&among),
+        (CREATURES | PLACEABLES, SHAPE_SPHERE),
         (area, 0.0, 0.0, 0.0),
-        [10.0, 0.0, 0.0],
+        [5.0, 0.0, 0.0],
         0,
     );
-    assert_eq!(found, [on]);
+    assert_eq!(found, [creature]);
 }
 
 /// 0x00670EB0: only objects whose type bit is in the mask are kept.
