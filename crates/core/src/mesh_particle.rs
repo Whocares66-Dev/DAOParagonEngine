@@ -26,7 +26,9 @@ pub fn get_orientation(velocity: Vec3, up_axis: Vec3, roll_axis: Vec3, angle: f3
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animation::quat::{FROM_TO_OPPOSITE_DOT, FROM_TO_OPPOSITE_TOLERANCE};
+    use crate::animation::quat::{
+        FROM_TO_OPPOSITE_DOT, FROM_TO_OPPOSITE_TOLERANCE, NORMALIZE_MIN_LENGTH_SQUARED, normalized_or_x_axis,
+    };
 
     const NO_ROLL_AXIS: Vec3 = [0.0, 0.0, 1.0];
 
@@ -49,7 +51,7 @@ mod tests {
         assert!(near(q.rotate([1.0, 0.0, 0.0]), [0.0, -s, s]), "{q:?}");
     }
 
-    /// 0x005ACA62-0x005ACA9C: with no velocity, or a NaN one, `FromTo` runs from (0, 0, 1) to the up axis: (0, 0, 1)
+    /// 0x005ACA62-0x005ACA9C: with no velocity `FromTo` runs from (0, 0, 1) to the up axis: (0, 0, 1)
     /// turned points along the up axis, and the up axis is not turned onto (0, 0, 1).
     #[test]
     fn a_still_particle_turns_unit_z_onto_the_up_axis() {
@@ -59,8 +61,27 @@ mod tests {
             near(q.rotate([1.0, 0.0, 0.0]), [0.0, 0.0, -1.0]),
             "not the up axis onto +z: {q:?}"
         );
-        let nan = get_orientation([f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], NO_ROLL_AXIS, 0.0);
-        assert_eq!(nan, q, "a NaN squared length takes the jp at 0x005ACA51");
+    }
+
+    /// 0x005ACA51: a NaN squared length is unordered against 0 and takes the `jp`, the no-velocity case.
+    #[test]
+    fn a_nan_velocity_is_no_velocity() {
+        let up = [1.0, 0.0, 0.0];
+        let nan = get_orientation([f32::NAN, 0.0, 0.0], up, NO_ROLL_AXIS, 0.5);
+        assert_eq!(nan, get_orientation([0.0; 3], up, NO_ROLL_AXIS, 0.5));
+        assert!(nan.to_array().iter().all(|c| c.is_finite()), "{nan:?}");
+    }
+
+    /// 0x004EDE85-0x004EDE8E: `NormalizedOrXAxis` gives +X only at or under `NORMALIZE_MIN_LENGTH_SQUARED`; on greater
+    /// and on a NaN (unordered, the `jp` taken) the vector is scaled, so a NaN stays one.
+    #[test]
+    fn normalized_or_x_axis_scales_a_nan_and_gives_x_only_for_a_short_vector() {
+        assert_eq!(normalized_or_x_axis([0.0, 0.0009, 0.0]), [1.0, 0.0, 0.0]);
+        assert_eq!(normalized_or_x_axis([0.0; 3]), [1.0, 0.0, 0.0]);
+        assert!(NORMALIZE_MIN_LENGTH_SQUARED > 0.0009 * 0.0009);
+        assert!(near(normalized_or_x_axis([0.0, 0.002, 0.0]), [0.0, 1.0, 0.0]));
+        let nan = normalized_or_x_axis([f32::NAN, 1.0, 0.0]);
+        assert!(nan.iter().all(|c| c.is_nan()), "{nan:?}");
     }
 
     /// 0x005ACA3E: a velocity squaring to 0 as a float is no velocity; one squaring past 0 but 0.001 long or less is

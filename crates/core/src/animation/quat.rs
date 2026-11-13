@@ -38,17 +38,20 @@ pub fn normalize_or_zero(a: Vec3) -> Vec3 {
 /// The squared length a vector must pass to be normalised, else it is the X axis: the float at 0x00AF264C (1e-6).
 pub const NORMALIZE_MIN_LENGTH_SQUARED: f32 = 1e-6;
 
-/// `Vector3::NormalizedOrXAxis` (0x004EDE50): the vector made unit, (1, 0, 0) for one whose squared length is not past
-/// [`NORMALIZE_MIN_LENGTH_SQUARED`], a length of 0.001 and under. The compare is 0x004EDE8E (FCOM against 0x00AF264C, the
-/// jump taken only on greater); the callers are `Quaternion::FromTo` 0x004EDF80 and `UpdateTrail` 0x005B0F60.
+/// `Vector3::NormalizedOrXAxis` (0x004EDE50): the vector made unit, (1, 0, 0) for one whose squared length (y² + x², then
+/// z² added, on the x87 stack and stored as a float, 0x004EDE77) is [`NORMALIZE_MIN_LENGTH_SQUARED`] or under, a length of
+/// 0.001 and under. The compare is 0x004EDE85 (`test ah, 0x41` then the `jp` at 0x004EDE8E): the vector is scaled on
+/// greater and on a NaN, which so stays a NaN. The exe scales by `RSQRTSS` with a Newton step (0x004EDEE1-0x004EDF09),
+/// the processor's estimate; the exact value is used here. The callers are `Quaternion::FromTo` 0x004EDF80 and
+/// `UpdateTrail` 0x005B0F60.
 pub fn normalized_or_x_axis(v: Vec3) -> Vec3 {
-    let squared = dot(v, v);
-    if squared > NORMALIZE_MIN_LENGTH_SQUARED {
-        let k = squared.sqrt().recip();
-        v.map(|c| c * k)
-    } else {
-        [1.0, 0.0, 0.0]
+    let [x, y, z] = v.map(f64::from);
+    let squared = ((y * y + x * x) + z * z) as f32;
+    if squared <= NORMALIZE_MIN_LENGTH_SQUARED {
+        return [1.0, 0.0, 0.0];
     }
+    let k = squared.sqrt().recip();
+    v.map(|c| k * c)
 }
 
 /// How near -1 the dot of `FromTo`'s two unit vectors must be for them to count as opposite: the double at 0x00AE09B0,
