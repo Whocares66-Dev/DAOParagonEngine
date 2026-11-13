@@ -115,6 +115,17 @@ pub fn ask(world: &mut World, what: SaveAsk) -> bool {
 
 /// [`ask`] without the handler's gate, for the remote control's tests (`paragon/save` with `ignore_save_gate`): a save in a
 /// state the game never offers.
+///
+/// What the handler goes on to is `CClientExoApp::BeginSave` (0x005D7FC0): the module told (`RaiseModulePresave`, the CALL at
+/// 0x005D8004), then the loading mode asked for with a save's request, forced (`SetGameMode(9, 1,
+/// GameModeLoadingData_save(3, slot, kind, name, description))`, 0x005D803A to 0x005D8056), and true whatever the kind
+/// (0x005D805B). The request is [`Saving::asked`], which [`run`] takes as the controller would. Two things of it are not here:
+/// - The record made where the app has none (`NewSaveGame` 0x005D4770, at 0x005D7FE4): its one caller goes on only with a
+///   record (0x006D1DCB), so the game never reaches it.
+/// - The clock put in the record's first eight bytes (`Clock::Microseconds`, 0x005D7FF2 to 0x005D7FFF): nothing read
+///   takes it back out. `SaveGame::SaveGame` (0x00642BA0) zeroes it, `SaveGame::Write` (0x00646280) and `WriteMetadata`
+///   (0x00648110) read the record from +0x10 on, and every other user of the app's +0x14C hands the record to a `SaveGame`
+///   method or reads its +0x18. A save's time in play is the world's own clock.
 pub fn ask_ignoring_gate(world: &mut World, what: SaveAsk) -> bool {
     let mut saving = world.resource_mut::<Saving>();
     if saving.busy() {
@@ -392,16 +403,21 @@ mod tests {
         let w = &world.resource::<ScriptWorld>().0;
         assert_eq!(w.interface.game_mode, GameMode::Loading);
         assert_eq!(w.interface.loading_kind, SAVING);
-        assert!(world.resource::<Saving>().asked.is_none());
-        assert!(world.resource::<Saving>().busy(), "the save runs with what was asked");
+        let saving = world.resource::<Saving>();
+        assert!(saving.asked.is_none());
+        assert_eq!(
+            saving.run.as_ref().map(|r| &r.what),
+            Some(&what(1)),
+            "the slot, the kind and the name as asked"
+        );
         assert!(world.resource::<Time<Virtual>>().is_paused());
     }
 
     /// No branch on the kind (0x005D7FC0..0x005D805B) and the answer is always true (MOV AL, 1 at 0x005D805B): a manual, an
-    /// auto and a quick save are asked alike.
+    /// auto, a quick and a post-campaign save are asked alike.
     #[test]
     fn every_kind_of_save_is_asked_alike() {
-        for kind in [0, 1, 2] {
+        for kind in [0, 1, 2, 3] {
             let mut world = app_world();
             assert!(ask_ignoring_gate(&mut world, what(kind)), "kind {kind}");
             assert_eq!(world.resource::<Saving>().asked, Some(what(kind)));
