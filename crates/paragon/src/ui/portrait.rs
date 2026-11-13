@@ -1342,6 +1342,9 @@ mod tests {
             static_portrait(&rows, &app, &over, 31).as_deref(),
             Some("portrait_wolf")
         );
+        // A table of one row has nothing from index 1 on (`CMP EBX, EBP`, `JLE`, 0x007F47AC).
+        let (rows, app, over) = table(&[(Some(30), "portrait_bear")]);
+        assert_eq!(static_portrait(&rows, &app, &over, 30), None);
     }
 
     /// Render stops at the first row whose Appearance matches (0x007F47DF), and reads only that row's Override: a later
