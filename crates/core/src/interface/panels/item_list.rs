@@ -644,6 +644,35 @@ mod tests {
         assert!(!ItemFilter::Other.accepts(&odd(1)));
     }
 
+    /// `ItemFilterPlot::Accept` (0x0080E100): the item's plot flag (item +0x2C4) set.
+    #[test]
+    fn the_plot_tab_accepts_a_plot_item() {
+        let plot = ItemView {
+            plot: true,
+            ..slotted(0)
+        };
+        assert!(ItemFilter::Plot.accepts(&plot));
+    }
+
+    /// No plot flag: refused.
+    #[test]
+    fn the_plot_tab_refuses_an_item_without_the_plot_flag() {
+        assert!(!ItemFilter::Plot.accepts(&slotted(0)));
+    }
+
+    /// The plot tab reads the flag alone: slots, a crafting tag and the trade state change nothing.
+    #[test]
+    fn the_plot_tab_tests_only_the_plot_flag() {
+        let odd = |plot| ItemView {
+            plot,
+            slots: 0x1E00 | 1 | 0x10,
+            store_flag: 2,
+            ..tagged("gen_im_cft_x")
+        };
+        assert!(ItemFilter::Plot.accepts(&odd(true)));
+        assert!(!ItemFilter::Plot.accepts(&odd(false)));
+    }
+
     #[test]
     fn the_buy_back_tab_lists_anything_with_a_trade_state() {
         // ItemFilterBuybackSellback::Accept 0x0080E120: item +0x5C0 non-zero, whichever list it is.
