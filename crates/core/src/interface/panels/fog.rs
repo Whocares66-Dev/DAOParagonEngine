@@ -150,8 +150,23 @@ impl Grid {
         true
     }
 
+    /// `MapExploredGrid::CellToWorld` (0x007C9800): a cell's lower left corner in world metres. On each axis the cell over
+    /// the cell count (`FIDIV` at 0x007C9808 and 0x007C9814) is rounded to a float (0x007C980B, 0x007C9817), then the
+    /// rectangle's side times it plus its min, rounded to a float as it is stored (0x007C9828, 0x007C9836):
+    /// `f32((max - min) * f32(i / n) + min)`. The cell is not limited to the grid: W (or H) is the far edge.
+    pub fn cell_to_world(&self, (ix, iy): (i64, i64)) -> (f32, f32) {
+        let world = |i: i64, n: usize, min: f64, max: f64| {
+            let fraction = (i as f64 / n as f64) as f32;
+            ((max - min) * f64::from(fraction) + min) as f32
+        };
+        (
+            world(ix, self.w, self.min.0, self.max.0),
+            world(iy, self.h, self.min.1, self.max.1),
+        )
+    }
+
     /// Whether any set cell is within `radius` metres of a place (0x007C9A50): a cell's place is its lower left corner
-    /// (0x007C9800).
+    /// ([`Grid::cell_to_world`], 0x007C9800).
     pub fn near(&self, x: f32, y: f32, radius: f32) -> bool {
         if self.w == 0 || self.h == 0 {
             return false;
@@ -171,7 +186,8 @@ impl Grid {
         let (y0, y1) = from(y, self.min.1, sy, self.h, r);
         (x0..=x1).any(|ix| {
             (y0..=y1).any(|iy| {
-                let (cx, cy) = (self.min.0 + ix as f64 * sx, self.min.1 + iy as f64 * sy);
+                let (cx, cy) = self.cell_to_world((ix, iy));
+                let (cx, cy) = (f64::from(cx), f64::from(cy));
                 self.is_set((ix, iy)) && (cx - x).powi(2) + (cy - y).powi(2) <= r * r
             })
         })
@@ -775,6 +791,62 @@ mod tests {
         assert!(g.mark_position(3.0e10, 12.0));
         assert!(g.is_set((0, 2)));
         assert_eq!(g.count(), 3);
+    }
+
+    /// 0x007C981B-0x007C9836: a cell's place is its lower left corner, min + side * i / n.
+    #[test]
+    fn a_cells_place_is_its_lower_left_corner() {
+        // 60 by 30 m from (10, 20): 10 by 5 cells of 6 m.
+        let g = Grid::new(10.0, 20.0, 70.0, 50.0);
+        assert_eq!(g.cell_to_world((0, 0)), (10.0, 20.0));
+        assert_eq!(g.cell_to_world((3, 2)), (28.0, 32.0));
+        assert_eq!(g.cell_to_world((9, 4)), (64.0, 44.0));
+    }
+
+    /// 0x007C9805-0x007C9817: x is over W and the width, y over H and the height.
+    #[test]
+    fn each_axis_of_a_cell_is_over_its_own_count_and_side() {
+        // 60 by 30 m: 10 by 5 cells. Row 3 of 5 is 18 m up (3 of 10 would be 9).
+        let g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert_eq!(g.cell_to_world((5, 0)), (30.0, 0.0));
+        assert_eq!(g.cell_to_world((0, 3)), (0.0, 18.0));
+        assert_eq!(g.cell_to_world((5, 3)), (30.0, 18.0));
+    }
+
+    /// 0x007C9817 then 0x007C9828: the cell over the count is a float before it is times the side, and the corner a float.
+    /// 18 m from -3: 3 cells, and cell 1 is f32(1/3) * 18 - 3 = 3.00000018, stored as the float above 3 (0x40400001), not
+    /// the 3 that 18 / 3 - 3 is.
+    #[test]
+    fn the_cells_fraction_is_a_float_before_it_is_times_the_side() {
+        let g = Grid::new(-3.0, 0.0, 15.0, 6.0);
+        assert_eq!((g.w, g.h), (3, 1));
+        let (x, y) = g.cell_to_world((1, 0));
+        assert_eq!(x.to_bits(), 0x4040_0001);
+        assert_ne!(x, 3.0);
+        assert_eq!(y, 0.0);
+    }
+
+    /// No limit between 0x007C9800 and 0x007C983A: cell W (H) is the far edge, and cells outside lie on the same line.
+    #[test]
+    fn a_cell_outside_the_grid_has_a_place_past_its_edges() {
+        let g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert_eq!(g.cell_to_world((10, 5)), (60.0, 30.0));
+        assert_eq!(g.cell_to_world((12, 0)), (72.0, 0.0));
+        assert_eq!(g.cell_to_world((-1, -1)), (-6.0, -6.0));
+    }
+
+    /// 0x007C9A50 measures from each set cell's corner (0x007C9800), not its centre.
+    #[test]
+    fn nearness_is_measured_from_a_cells_corner() {
+        // 60 by 30 m: (30, 12) marks the cell (5, 2), corner (30, 12), centre (33, 15).
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(30.0, 12.0));
+        assert!(g.is_set((5, 2)));
+        // 1.41 m from the corner, 5.66 from the centre: near.
+        assert!(g.near(29.0, 11.0, 1.5));
+        // At the centre, 4.24 m from the corner: not near within 1 m.
+        assert!(!g.near(33.0, 15.0, 1.0));
+        assert!(g.near(33.0, 15.0, 4.5));
     }
 
     /// The mask's alpha where a point of the brush quad (in its own units, y up) lands, for the one stamp of a 180 m wide map
