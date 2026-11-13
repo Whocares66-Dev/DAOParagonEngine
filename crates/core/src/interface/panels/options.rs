@@ -153,6 +153,8 @@ pub struct Options {
     loaded: bool,
     /// The window's size, which the resolution list holds when the file does not.
     window: (u32, u32),
+    /// The vsync as last applied (`g_useVSync` 0x00C1EB50): [`Options::vsync`].
+    use_vsync: bool,
 }
 
 /// An ini's `Section.Key` values.
@@ -255,13 +257,22 @@ impl Options {
         if let Some(own) = own {
             values.extend(parse(own));
         }
-        Self {
+        let mut options = Self {
             game,
             kept: values.clone(),
             values,
             loaded: true,
             window: (0, 0),
-        }
+            use_vsync: false,
+        };
+        // `LoadFromDragonAgeIni` sets the global from the option read (0x005E66A1).
+        options.use_vsync = options.use_vsync_option();
+        options
+    }
+
+    /// The UseVSync option as it is now (+0x450), which the load and the apply copy into the global.
+    fn use_vsync_option(&self) -> bool {
+        self.number("VideoOptions.UseVSync") != 0.0
     }
 
     /// OK: the values are kept, and Paragon's file's text is what is to be written: the keys that differ from the game's.
@@ -346,16 +357,10 @@ impl Options {
     /// `LoadFromDragonAgeIni` also writes 0x00C1EB50, at 0x005E66A1, and the options' apply takes a changed UseVSync to the
     /// graphics' slot 0xE0). The RefreshRate and the triple
     /// buffering are the full-screen device's and not read here (a windowed device's refresh is the desktop's).
-    /// The global is the option as last applied (the save's `ApplyVideoSelections` or the load), so it is the kept value: a
-    /// change on the screen waits for OK.
+    /// The global is the option as last applied (the save's `ApplyVideoSelections` or the load): a change on the screen
+    /// waits for OK, and neither a show nor a close sets it.
     pub fn vsync(&self) -> bool {
-        let option = "VideoOptions.UseVSync";
-        self.kept
-            .get(option)
-            .map(String::as_str)
-            .or_else(|| DEFAULTS.iter().find(|d| d.1 == option).map(|d| d.2))
-            .and_then(|t| t.parse::<f32>().ok())
-            .is_some_and(|v| v != 0.0)
+        self.use_vsync
     }
 
     /// `CClientOptions::ApplyVideoSelections` (0x005DEE10), the save's first act: the screen's choices made the options. The
@@ -381,8 +386,9 @@ impl Options {
             self.values
                 .insert("VideoOptions.AntialiasingLevel".into(), s.to_string());
         }
-        self.values.remove(SCREEN_RES_INDEX);
-        self.values.remove(ANTIALIAS_INDEX);
+        self.build_resolution_choices();
+        // The global from UseVSync, whatever the choices (0x005DF064-0x005DF071).
+        self.use_vsync = self.use_vsync_option();
     }
 
     /// The configured size (the file's, else the window's).
@@ -479,9 +485,22 @@ impl Options {
         self.values.insert(option.to_owned(), value.trim().to_owned());
     }
 
-    /// The screen's show (`GUIOptions::OnShow` 0x0072EBE0): the live values copied into the backup that a close puts back.
+    /// The screen's show (`GUIOptions::OnShow` 0x0072EBE0): the live values copied into the backup that a close puts back,
+    /// then the choices' lists built again (`CopyToSaved` 0x005E4880 with `true`, so [`Self::build_resolution_choices`]). The
+    /// copy is of the six groups' options (0x005E4880's loop over +0x570), which the choices are not among, so the choices
+    /// are dropped before the copy here, where they share the values.
     pub fn backup(&mut self) {
+        self.build_resolution_choices();
         self.kept = self.values.clone();
+    }
+
+    /// `CClientOptions::BuildResolutionChoices` (0x005E40F0): the resolutions and anti-aliasing levels listed are made again
+    /// from the options, and each choice set back to the current one's place (its index set to 0, then to the entry equal
+    /// to the option). Here the lists and the current places are derived from the options ([`Self::get`]), so a choice not
+    /// yet applied is dropped.
+    pub fn build_resolution_choices(&mut self) {
+        self.values.remove(SCREEN_RES_INDEX);
+        self.values.remove(ANTIALIAS_INDEX);
     }
 
     /// Cancel: the kept values are put back.
@@ -521,15 +540,10 @@ mod tests {
     use super::*;
 
     fn options() -> Options {
-        let game =
-            parse("[GameOptions]\nDifficultyLevel=2\n[VideoOptions]\nResolutionWidth=1920\nResolutionHeight=1200\n");
-        Options {
-            kept: game.clone(),
-            values: game.clone(),
-            game,
-            loaded: true,
-            window: (0, 0),
-        }
+        Options::from_texts(
+            Some("[GameOptions]\nDifficultyLevel=2\n[VideoOptions]\nResolutionWidth=1920\nResolutionHeight=1200\n"),
+            None,
+        )
     }
 
     /// With no line in the file the graphics detail is the constructor's 3 (0x005EBE00), so an area keeps its detail creatures.
@@ -833,6 +847,68 @@ mod tests {
     fn an_empty_startup_entry_is_skipped_and_the_rest_play() {
         let o = game(&format!("[Movies]\n0=\n1={UNASSIGNED}\n3=d.bik\n9=e.bik\n"));
         assert_eq!(o.startup_movies(), ["d.bik", "e.bik"]);
+    }
+
+    /// The place in the resolutions listed of a size, as the movie reads the list.
+    fn place_of(o: &Options, size: (u32, u32)) -> String {
+        let n = o.count("ScreenResList").unwrap();
+        (0..n).find(|&i| listed(o, i) == size).unwrap().to_string()
+    }
+
+    /// `GUIOptions::OnShow` (0x0072EBE0, `CopyToSaved` 0x005E4880): the options as they are at the show are what a close
+    /// puts back, not those of an earlier show.
+    #[test]
+    fn the_show_saves_the_options_as_they_are_then() {
+        let mut o = options();
+        o.backup();
+        o.set("GameOptions.DifficultyLevel", "3");
+        // A second show, with no OK between: the backup is now 3.
+        o.backup();
+        o.set("GameOptions.DifficultyLevel", "0");
+        o.revert();
+        assert_eq!(o.difficulty(), 3);
+    }
+
+    /// The show builds the choices again (`BuildResolutionChoices` 0x005E40F0, from `CopyToSaved`'s `true` at 0x0072EBE9):
+    /// a choice made and not applied is gone, the screen reads the current resolution's and level's places, and an OK
+    /// after the show applies nothing of the old choice.
+    #[test]
+    fn the_show_sets_the_choices_back_to_the_current_options() {
+        let mut o = options();
+        o.set("VideoOptions.AntialiasingLevel", "4");
+        let resolution = place_of(&o, (1920, 1200));
+        let level = SAMPLES.iter().position(|&s| s == 4).unwrap().to_string();
+        o.set(SCREEN_RES_INDEX, "0");
+        o.set(ANTIALIAS_INDEX, "0");
+        o.backup();
+        assert_eq!(o.get(&[SCREEN_RES_INDEX]), Some(resolution));
+        assert_eq!(o.get(&[ANTIALIAS_INDEX]), Some(level));
+        o.commit();
+        assert_eq!(o.resolution(), (1920, 1200));
+        assert_eq!(o.number("VideoOptions.AntialiasingLevel"), 4.0);
+        // A close after the show does not bring the old choice back.
+        let mut o = options();
+        o.set(SCREEN_RES_INDEX, "0");
+        o.backup();
+        o.revert();
+        o.commit();
+        assert_eq!(o.resolution(), (1920, 1200));
+    }
+
+    /// The show applies nothing: the resolution, the anti-aliasing level and the vsync are as they were before it.
+    #[test]
+    fn the_show_applies_nothing() {
+        let mut o = Options::from_texts(
+            Some("[VideoOptions]\nResolutionWidth=1920\nResolutionHeight=1200\nUseVSync=1\nAntialiasingLevel=2\n"),
+            None,
+        );
+        o.set("VideoOptions.UseVSync", "0");
+        o.set(SCREEN_RES_INDEX, "0");
+        o.set(ANTIALIAS_INDEX, "3");
+        o.backup();
+        assert!(o.vsync(), "the vsync waits for the apply");
+        assert_eq!(o.resolution(), (1920, 1200));
+        assert_eq!(o.number("VideoOptions.AntialiasingLevel"), 2.0);
     }
 
     #[test]
