@@ -392,6 +392,9 @@ pub struct ClothNode {
     wind: Option<GustTrain>,
     sheet: Option<Sheet>,
     owed: f32,
+    /// Whether the camera was last measured farther than [`RUN_DISTANCE_SQUARED`] from the sheet's centre (+0x5AD,
+    /// clear in a new node, 0x0056507A); kept while there is no camera to measure from (0x005639EF, 0x00563A0A).
+    far: bool,
 }
 
 /// The level's `.wnd` cloth block, when the area has a wind file.
@@ -408,6 +411,7 @@ impl ClothNode {
             wind: None,
             sheet: None,
             owed: 0.0,
+            far: false,
         }
     }
 }
@@ -443,6 +447,11 @@ fn is_near(apart: Vec3) -> bool {
 }
 
 /// `ObjectNodeCloth::Update` (0x00563950) for every cloth: the run gate, the wind, the sheet's steps, the mesh.
+///
+/// The far flag is measured only when there is a camera and kept otherwise (0x005639EF, 0x00563A0A); the rest of the
+/// update goes on either way. A cloth that runs advances its wind once a frame on the frame's time, and only when its
+/// sheet has vertices (0x00563BF8), and that one wind is the wind of every step the sheet takes in the frame
+/// (0x00563C54-0x00563CF2).
 fn simulate_cloth(
     time: Res<Time>,
     wind: Res<LevelClothWind>,
@@ -452,9 +461,10 @@ fn simulate_cloth(
     mut cloths: Query<(&mut ClothNode, &GlobalTransform, &InheritedVisibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
-    let (Ok(root), Some(eye)) = (roots.single(), cameras.iter().next()) else {
+    let Ok(root) = roots.single() else {
         return;
     };
+    let eye = cameras.iter().next();
     let dt = time.delta_secs();
     let to_game = root.affine().inverse();
     for (mut cloth, node, shown) in &mut cloths {
@@ -471,23 +481,30 @@ fn simulate_cloth(
             cloth.wind = wind.0.map(GustTrain::new);
         }
         // The camera in the game's frame against the sheet's centre (0x00563A3A-0x00563A73).
-        let eye_game = to_game.transform_point3(eye.translation());
-        let centre = {
-            let places = &cloth.sheet.as_ref().expect("sheet").places;
-            let (low, high) = places
-                .iter()
-                .fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
-            (low + high) * 0.5
-        };
-        let runs = shown.get() && is_near(eye_game - centre);
+        if let Some(eye) = eye {
+            let eye_game = to_game.transform_point3(eye.translation());
+            let centre = {
+                let places = &cloth.sheet.as_ref().expect("sheet").places;
+                let (low, high) = places
+                    .iter()
+                    .fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+                (low + high) * 0.5
+            };
+            cloth.far = !is_near(eye_game - centre);
+        }
+        let runs = shown.get() && !cloth.far;
         let mut moved = sheet_born;
         if runs {
             // The wind runs once a frame on the frame's time and is handed to the cloth for its steps
-            // (0x00563BD8-0x00563CF2).
-            let blow = cloth.wind.as_mut().map_or(Vec3::ZERO, |train| {
-                train.update(dt, &mut random);
-                train.get_wind_vector()
-            });
+            // (0x00563BD8-0x00563CF2); a sheet with no vertices leaves before it (0x00563BF8).
+            let has_vertices = !cloth.sheet.as_ref().expect("sheet").places.is_empty();
+            let blow = match cloth.wind.as_mut() {
+                Some(train) if has_vertices => {
+                    train.update(dt, &mut random);
+                    train.get_wind_vector()
+                }
+                _ => Vec3::ZERO,
+            };
             cloth.owed = (cloth.owed + dt).min(STEP * MOST_STEPS as f32);
             while cloth.owed >= STEP {
                 cloth.owed -= STEP;
@@ -1263,6 +1280,105 @@ mod tests {
             .expect("wind");
         assert_eq!(format!("{:?}", after), format!("{:?}", before));
         assert_eq!(format!("{:?}", app.world().resource::<ClothRandom>()), drawn_before);
+    }
+
+    /// Moves the eye to `at` in the game's frame (the root is the identity).
+    fn put_eye(app: &mut App, at: Vec3) {
+        let mut cameras = app.world_mut().query_filtered::<&mut GlobalTransform, With<Camera3d>>();
+        for mut eye in cameras.iter_mut(app.world_mut()) {
+            *eye = GlobalTransform::from_translation(at);
+        }
+    }
+
+    fn remove_eye(app: &mut App) {
+        let mut cameras = app.world_mut().query_filtered::<Entity, With<Camera3d>>();
+        let eyes: Vec<Entity> = cameras.iter(app.world()).collect();
+        for eye in eyes {
+            app.world_mut().despawn(eye);
+        }
+    }
+
+    /// The cloth's wind as it stands, every field.
+    fn wind_of(app: &App, cloth: Entity) -> String {
+        format!("{:?}", app.world().get::<ClothNode>(cloth).expect("cloth").wind)
+    }
+
+    /// 0x00563A2E-0x00563A56: the squares are summed above float precision and only the sum is rounded to a float.
+    /// A square of 0.0175 is under half a float's step at 10000 and is lost alone; two of them together pass it.
+    #[test]
+    fn the_squares_are_summed_before_rounding() {
+        let limit = RUN_DISTANCE_SQUARED.sqrt();
+        let mut app = world_with(Some(block()));
+        bar_at(&mut app, 0.0);
+        put_eye(&mut app, Vec3::new(limit, 0.0175, 0.0));
+        frame(&mut app, 0.05);
+        assert!(wind_ran(&app));
+        let mut app = world_with(Some(block()));
+        bar_at(&mut app, 0.0);
+        put_eye(&mut app, Vec3::new(limit, 0.0175, 0.0175));
+        frame(&mut app, 0.05);
+        assert!(!wind_ran(&app));
+    }
+
+    /// 0x005639EF, 0x00563A0A: with no camera the far byte is not written and the update goes on as last judged.
+    #[test]
+    fn with_no_camera_the_far_flag_is_kept() {
+        // Judged far, then no camera: still far.
+        let mut app = world_with(Some(block()));
+        banner_at(&mut app, Vec3::new(200.0, 0.0, 0.0));
+        frame(&mut app, 0.05);
+        remove_eye(&mut app);
+        frame(&mut app, 0.05);
+        assert!(!wind_ran(&app));
+
+        // Judged near, then no camera: still running.
+        let mut app = world_with(Some(block()));
+        let cloth = banner_at(&mut app, Vec3::ZERO);
+        frame(&mut app, 0.05);
+        let before = wind_of(&app, cloth);
+        remove_eye(&mut app);
+        frame(&mut app, 0.05);
+        assert_ne!(wind_of(&app, cloth), before);
+
+        // Never judged (0x0056507A leaves a new cloth not far): it runs.
+        let mut app = world_with(Some(block()));
+        remove_eye(&mut app);
+        banner_at(&mut app, Vec3::new(200.0, 0.0, 0.0));
+        frame(&mut app, 0.05);
+        assert!(wind_ran(&app));
+    }
+
+    /// 0x00563BF8, 0x00563BFB: a running cloth with no vertices leaves before its wind: nothing is drawn.
+    #[test]
+    fn a_cloth_with_no_vertices_leaves_its_wind() {
+        let mut app = world_with(Some(block()));
+        let cloth = app
+            .world_mut()
+            .spawn((
+                ClothNode::new(&cloth_of(&[], Vec::new()), Handle::default()),
+                GlobalTransform::IDENTITY,
+                InheritedVisibility::VISIBLE,
+            ))
+            .id();
+        frame(&mut app, 0.05);
+        let untouched = format!("{:?}", Some(GustTrain::new(block())));
+        assert_eq!(wind_of(&app, cloth), untouched);
+        assert!(!wind_ran(&app));
+    }
+
+    /// 0x00563A6C, 0x00563B8C: the far byte is measured again each frame, so a far cloth runs once the camera is near.
+    #[test]
+    fn a_far_cloth_runs_again_once_near() {
+        let mut app = world_with(Some(block()));
+        let cloth = banner_at(&mut app, Vec3::new(200.0, 0.0, 0.0));
+        frame(&mut app, 0.05);
+        assert!(!wind_ran(&app));
+        put_eye(&mut app, Vec3::new(190.0, 0.0, 0.0));
+        for _ in 0..5 {
+            frame(&mut app, 0.05);
+        }
+        assert!(wind_ran(&app));
+        assert!(moved_from_rest(&app, cloth));
     }
 
     /// The banner with a texture coordinate of its own at every vertex.
