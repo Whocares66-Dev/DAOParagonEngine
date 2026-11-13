@@ -242,6 +242,15 @@ fn converted(index: &Arc<daolib_sys::Index>, file: &str) -> Converted {
     })
 }
 
+/// `ScaleformManager::PlayOutro` 0x005119F0 on a movie that is played: the call `paragon_core::views::play_outro` answers,
+/// made into its player, and its outro byte set.
+fn play_outro_now(gui: &mut Gui, name: &str, outro_played: &mut bool) {
+    if let Some(call) = paragon_core::views::play_outro(name, Some(outro_played)) {
+        let args: Vec<_> = call.argument.into_iter().map(ExternalValue::String).collect();
+        gui.invoke(&call.object, &call.method, &args);
+    }
+}
+
 /// What `ScaleformManager::CreateMovieView` 0x00514940 gives for a movie's name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MovieView {
@@ -3230,8 +3239,7 @@ fn drive(
         if matches!(movie.name.as_str(), "load_town" | "load_light") {
             let outro = tree.0.lock().unwrap().loading_outro;
             if outro && !movie.outro_played {
-                movie.outro_played = true;
-                gui.invoke("_root", "PlayScene", &[ExternalValue::String("Outro".into())]);
+                play_outro_now(gui, &movie.name, &mut movie.outro_played);
             } else if movie.outro_played
                 && matches!(gui.get_variable("_root.WaitingToBeStopped"), ExternalValue::String(s) if !s.is_empty())
             {
@@ -3243,8 +3251,7 @@ fn drive(
         if movie.name == "savescreen" {
             let outro = tree.0.lock().unwrap().saving_outro;
             if outro && !movie.outro_played {
-                movie.outro_played = true;
-                gui.invoke("_root", "PlayScene", &[ExternalValue::String("Outro".into())]);
+                play_outro_now(gui, &movie.name, &mut movie.outro_played);
             } else if movie.outro_played
                 && matches!(gui.get_variable("_root.WaitingToBeStopped"), ExternalValue::String(s) if !s.is_empty())
             {

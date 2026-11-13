@@ -561,6 +561,33 @@ impl Invoke {
     }
 }
 
+/// The object of PlayOutro's call into a movie: the `_root` of the path `_root.PlayScene` (the ASCII string at 0x00AF5510,
+/// pushed at 0x00511A10).
+pub const PLAY_OUTRO_OBJECT: &str = "_root";
+/// The method of PlayOutro's call: the `PlayScene` of the same path (0x00AF5510).
+pub const PLAY_OUTRO_METHOD: &str = "PlayScene";
+/// The call's one argument, the scene's label: the wide string at 0x00AF5504, stored at 0x00511A27.
+pub const PLAY_OUTRO_SCENE: &str = "Outro";
+
+/// `GUI::ScaleformManager::PlayOutro` 0x005119F0: the movie named is told to play its outro. `outro_played` is what
+/// `FindMovie` (0x00511730) gave for `name`: the found movie's outro byte (+0x101), or None with no movie of that name among
+/// those the manager plays, where nothing is done (the JZ at 0x00511A02). For a movie found, the answer is the call to make
+/// into it now, `_root.PlayScene("Outro")` with that one string argument (0x00511A2F), and the byte is set (0x00511A34),
+/// whatever it was: from then `MovieRecord::Step` (0x0051AE72) reads the movie's `_root.WaitingToBeStopped` each frame and
+/// closes the scene it names.
+///
+/// Left: the call's result slot, zeroed at 0x00511A17, is never read. `GuiMovie::Invoke` (0x00518850) is a jump to the
+/// view's slot 0x48, Scaleform's own, which the host's player stands in for. The byte is written after the call returns
+/// and read only by a later step, so the order of the two is not kept apart here.
+pub fn play_outro(name: &str, outro_played: Option<&mut bool>) -> Option<Invoke> {
+    let outro_played = outro_played?;
+    *outro_played = true;
+    Some(Invoke {
+        argument: Some(PLAY_OUTRO_SCENE.into()),
+        ..Invoke::new(name, PLAY_OUTRO_OBJECT, PLAY_OUTRO_METHOD)
+    })
+}
+
 /// The interface's external drag (`StartDraggingMessage` 0x0060F3D0, `StopDraggingMessage` 0x0060F5E0): the GUI's dragging
 /// attribute (`GUI.Dragging`, +0x194, which turns the cursor to hand2), the front movie recorded when it began (+0x234), and
 /// the work the host does in the movies: the Tooltips movie told to follow the pointer (`Tooltips.StartDragging`, and joined
@@ -933,6 +960,41 @@ pub fn fill_of(current: f32, total: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// PlayOutro 0x005119F0 with no movie of the name (FindMovie 0x00511730 gives null, the JZ at 0x00511A02): no call is
+    /// made, and there is no outro byte to set.
+    #[test]
+    fn play_outro_0x005119f0_does_nothing_with_no_movie_of_the_name() {
+        assert_eq!(super::play_outro("load_town", None), None);
+    }
+
+    /// For a movie found, the one call is `_root.PlayScene` (0x00AF5510) into that movie with the one string argument
+    /// "Outro" (0x00AF5504, the count 1 pushed at 0x00511A04).
+    #[test]
+    fn play_outro_0x005119f0_calls_root_play_scene_with_outro_on_the_movie_found() {
+        let mut played = false;
+        let call = super::play_outro("savescreen", Some(&mut played)).expect("a movie found is called");
+        assert_eq!(call.movie, "savescreen");
+        assert_eq!(call.object, super::PLAY_OUTRO_OBJECT);
+        assert_eq!(call.method, super::PLAY_OUTRO_METHOD);
+        assert_eq!(call.argument.as_deref(), Some(super::PLAY_OUTRO_SCENE));
+        // The strings themselves, as the exe holds them.
+        assert_eq!(format!("{}.{}", call.object, call.method), "_root.PlayScene");
+        assert_eq!(call.argument.as_deref(), Some("Outro"));
+    }
+
+    /// The movie's outro byte (+0x101) is set to 1 (0x00511A34) with no test of what it was: a movie whose outro was
+    /// played is called again and its byte stays set.
+    #[test]
+    fn play_outro_0x005119f0_sets_the_outro_byte_whatever_it_was() {
+        let mut played = false;
+        assert!(super::play_outro("load_light", Some(&mut played)).is_some());
+        assert!(played);
+        let again = super::play_outro("load_light", Some(&mut played));
+        assert!(played);
+        assert_eq!(again, super::play_outro("load_light", Some(&mut false)));
+        assert!(again.is_some());
+    }
+
     /// A drag's fields read empty or zero until a movie fills them, as the constructor leaves them (0x0060DD80).
     #[test]
     fn a_drag_data_field_starts_empty_or_zero() {
