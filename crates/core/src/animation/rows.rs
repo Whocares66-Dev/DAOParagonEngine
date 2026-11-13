@@ -33,10 +33,15 @@ pub const ANIM_NAME_TRIM: [char; 2] = [' ', '\t'];
 
 /// `GdaTables::GetAnimNameOrEmpty` (0x005CB810, over `GetAnimName` 0x005CB720): the row's `AnimName` (column 0x7A398AF9) as
 /// `LoadAnimNames` (0x005CB4F0) keeps it, trimmed of [`ANIM_NAME_TRIM`] at both ends; empty where the row has none. The name
-/// a `SetCurrentAnimation` (0x00A5FCC0) keeps for the clip, and what a PlayAnimation tests to take a row as valid.
+/// a `SetCurrentAnimation` (0x00A5FCC0) keeps for the clip, and what a PlayAnimation tests to take a row as valid. The trim
+/// is [`crate::ec_string::trim`]; a name of only spaces and tabs, where the exe's `substr` throws, is taken as empty.
 pub fn name_or_empty(data: &dyn Data, row: i32) -> String {
     data.m2da_string(TABLE_ANIMATIONS, "AnimName", row, "")
-        .map(|name| name.trim_matches(ANIM_NAME_TRIM).to_owned())
+        .map(|name| {
+            crate::ec_string::trim(&name, &ANIM_NAME_TRIM)
+                .unwrap_or_default()
+                .to_owned()
+        })
         .unwrap_or_default()
 }
 

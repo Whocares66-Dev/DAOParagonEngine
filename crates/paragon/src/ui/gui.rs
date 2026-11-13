@@ -4445,7 +4445,12 @@ fn screen_message(
                 let (path, argument) = rest.split_once(' ').unwrap_or((rest, ""));
                 let (object, method) = path.rsplit_once('.').unwrap_or(("_root", path));
                 tree.invokes.push(Invoke {
-                    argument: Some(argument.trim_matches([' ', '\t']).to_owned()),
+                    // An argument of only spaces and tabs, where the exe's `substr` throws, is passed empty.
+                    argument: Some(
+                        paragon_core::ec_string::trim(argument, &paragon_core::ec_string::SPACE_AND_TAB)
+                            .unwrap_or_default()
+                            .to_owned(),
+                    ),
                     ..Invoke::new(&movie, object, method)
                 });
             }

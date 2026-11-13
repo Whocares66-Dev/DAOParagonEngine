@@ -116,9 +116,10 @@ pub fn hero_folders(names: &mut Vec<String>) {
     names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
 }
 
-/// ECString::Trim's characters (0x00ADEE0C): a space and a tab.
+/// [`crate::ec_string::trim`] with its callers' set here, a space and a tab (0x00ADEE0C). A text of only those makes
+/// the exe's `substr` throw; it is taken as empty here, which matches no module's name.
 fn trim(s: &str) -> &str {
-    s.trim_matches([' ', '\t'])
+    crate::ec_string::trim(s, &crate::ec_string::SPACE_AND_TAB).unwrap_or_default()
 }
 
 /// A list as `ECString::Split` (0x004C4C20) makes one: the pieces between separators, in order, an empty piece left

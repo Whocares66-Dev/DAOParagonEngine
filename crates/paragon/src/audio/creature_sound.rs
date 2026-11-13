@@ -125,16 +125,13 @@ fn wall_impact(install: &Index, material: Option<i32>, surface: i32) -> Option<S
         daolib_sys::Cell::Text(t) => t,
         _ => return None,
     };
-    // The empty/INVALID test is on the untrimmed label (0x005BCB34); the trim follows, so a label of only spaces or tabs is
-    // an empty column, which names no cell: nothing plays.
+    // The empty/INVALID test is on the untrimmed label (0x005BCB34); the trim (`ECString::Trim`) follows, so a label of
+    // only spaces or tabs makes the exe's `substr` throw: nothing plays.
     let column = if label.is_empty() || label == "INVALID" {
         "Unknown"
     } else {
-        label.trim_matches([' ', '\t'])
+        paragon_core::ec_string::trim(&label, &paragon_core::ec_string::SPACE_AND_TAB)?
     };
-    if column.is_empty() {
-        return None;
-    }
     cell_text(install, "sound_weapon_hits.gda", material, column)
 }
 

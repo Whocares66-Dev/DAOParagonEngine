@@ -327,10 +327,11 @@ impl EffectLibrary {
         tint_override: Option<Vec4>,
     ) -> Result<EffectAsset, String> {
         let id = row.id;
-        let model = model.trim().to_ascii_lowercase();
-        if model.is_empty() {
+        // Trimmed of spaces and tabs (0x007EA809); a model of only those (or none) makes the exe's `substr` throw.
+        let Some(model) = paragon_core::ec_string::trim(model, &paragon_core::ec_string::SPACE_AND_TAB) else {
             return Err("its row names no model".into());
-        }
+        };
+        let model = model.to_ascii_lowercase();
         let mut file = String::new();
         let mut effect = paragon_core::model_node::create_model_node(&model, |name| {
             file = name.to_owned();
