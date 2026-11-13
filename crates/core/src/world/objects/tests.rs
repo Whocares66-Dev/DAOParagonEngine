@@ -3840,3 +3840,114 @@ fn get_placeable_popup_text_0x0065f2e0_resolves_the_loc_string() {
     machine.run(&script, &mut f).unwrap();
     assert_eq!(machine.stack(), [Value::String("Pull the lever".into())]);
 }
+
+// A pooled creature taken for a created object (`CCCreature::ResetPooledCreature` 0x006AB900, from `CCArea::CreateObject` and the CREATEOBJECT handler).
+mod pooled_creature {
+    use crate::test_support::world;
+    use crate::{Functions, Location, ObjectType};
+
+    /// A pool of one parked creature of team 2 in the hero's area, the hero its controlled creature.
+    fn pooled_world() -> (crate::World, u32, u32) {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        crate::select(&mut crate::Functions::new(&mut w), hero, false);
+        let id = w.add(
+            ObjectType::Creature,
+            "pool_hurlock0",
+            "hurlock",
+            area,
+            [65505.0, 65505.0, 0.0],
+        );
+        w.get_mut(id).unwrap().active = false;
+        w.ensure_pool_ref(id, "hurlock.utc");
+        w.add_pooled_object(area, id);
+        (w, area, id)
+    }
+
+    fn here(area: u32) -> Location {
+        Location {
+            area,
+            position: [3.0, 4.0, 0.0],
+            facing: 90.0,
+            orientation: None,
+        }
+    }
+
+    /// The reset's end (0x006ABA30) is slot 0xB0, `Play(1, 1.0, -1.0, 1)`, whatever the reset did: each run asks the host for the
+    /// idle row on the creature (a pooled creature's creation runs the reset twice, in `CCArea::CreateObject` and in the CREATEOBJECT handler).
+    #[test]
+    fn reset_pooled_creature_plays_the_idle_row_0x006aba30() {
+        let (mut w, area, id) = pooled_world();
+        let mut f = Functions::new(&mut w);
+        assert_eq!(f.create_object(32, "hurlock.utc", here(area), "", true, 0), id);
+        assert_eq!(f.world.idle_plays, [id, id]);
+    }
+
+    /// The reset puts the creature back at the end of its original team's list (RemoveObjectFromTeam, then AddObjectToTeam,
+    /// 0x006AB9F6), and copies the original team to the current unconditionally (0x006AB9FB): an unchanged creature keeps its
+    /// team and loses its place to those that joined after it.
+    #[test]
+    fn reset_pooled_creature_renews_its_place_in_its_team_0x006ab9f6() {
+        let (mut w, area, id) = pooled_world();
+        let other = w.add(ObjectType::Creature, "other", "other", area, [0.0; 3]);
+        for (o, seq) in [(id, 1), (other, 2)] {
+            let x = w.get_mut(o).unwrap();
+            x.state.insert("team", 2);
+            x.state.insert("team_seq", seq);
+        }
+        let mut f = Functions::new(&mut w);
+        assert_eq!(f.create_object(32, "hurlock.utc", here(area), "", true, 0), id);
+        let (team, seq) = {
+            let x = f.world.get(id).unwrap();
+            (x.state["team"], x.state["team_seq"])
+        };
+        assert_eq!(
+            team, 2,
+            "0x006AB9FB: the original is the current where none was recorded"
+        );
+        assert!(
+            seq > f.world.get(other).unwrap().state["team_seq"],
+            "the end of the list"
+        );
+    }
+}
+
+/// `CCArea::CreatePoolCreatures` (0x00687570) walks the area's `StringMap` (`stdext::hash_map`, MSVC 8: its constructor 0x00849EA0 starts
+/// with one bucket, so a map of fewer than four keys is one bucket kept in key order, 0x004C6E40), not the order the pools were opened
+/// in: the creatures of the pools made first get the lower ids.
+#[test]
+fn create_pool_creatures_walks_the_pools_in_the_string_maps_order() {
+    use crate::test_support::world;
+    let (mut w, area) = world();
+    w.interface.game_mode = crate::GameMode::Loading;
+    for name in ["charlie", "alpha", "bravo"] {
+        assert!(w.create_pool(area, name, 1));
+    }
+    Functions::new(&mut w).create_pool_creatures(area);
+    let id = |name: &str| w.pool(area, name).unwrap()[0];
+    assert!(
+        id("alpha") < id("bravo") && id("bravo") < id("charlie"),
+        "alpha, bravo, charlie"
+    );
+}
+
+/// The same map past its first growth (`FUN_004C6A50` 0x004C6A5B: `maxidx <= size / 4`, so the fifth key grows it): `maxidx` 2 with the
+/// mask still 1, a key in the bucket of its CRC-32 (over the UTF-16 bytes) low bit, each bucket in key order, the bucket 0 first. The
+/// CRC-32 low bits of these names (zlib's, over UTF-16LE) are alpha 1, bravo 1, charlie 0, delta 1, echo 0.
+#[test]
+fn create_pool_creatures_walks_a_grown_string_map_by_bucket_then_key() {
+    use crate::test_support::world;
+    let (mut w, area) = world();
+    w.interface.game_mode = crate::GameMode::Loading;
+    for name in ["delta", "alpha", "echo", "bravo", "charlie"] {
+        assert!(w.create_pool(area, name, 1));
+    }
+    Functions::new(&mut w).create_pool_creatures(area);
+    let mut by_id: Vec<(u32, &str)> = ["alpha", "bravo", "charlie", "delta", "echo"]
+        .into_iter()
+        .map(|n| (w.pool(area, n).unwrap()[0], n))
+        .collect();
+    by_id.sort();
+    let order: Vec<&str> = by_id.into_iter().map(|(_, n)| n).collect();
+    assert_eq!(order, ["charlie", "echo", "alpha", "bravo", "delta"]);
+}

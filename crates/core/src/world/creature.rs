@@ -2258,6 +2258,25 @@ mod tests {
         w.get_mut(c).unwrap().state.insert("treasure_category", 7);
         assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(c)]), [I(7)]);
     }
+
+    /// `CCCreature::SetLocation` (0x006B6BC0): a creature put into another area whose first-entry flag (+0xC54) is still 0 queues
+    /// SPAWN (0x006B6C0D) and has the flag set; a second move queues none. The script's SetLocation reaches it (0x0065B45B).
+    #[test]
+    fn creature_set_location_0x006b6bc0_spawns_on_the_first_entry() {
+        use crate::Value::Object as O;
+        use crate::script_commands::{GET_LOCATION, SET_LOCATION};
+        /// Fixture: script.ldf's EVENT_TYPE_SPAWN, the type the world queues for the first entry.
+        const SPAWN: i32 = 3;
+        let (mut w, area) = crate::test_support::world();
+        let elsewhere = w.add(crate::ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        let marker = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
+        let c = crate::test_support::creature(&mut w, elsewhere, 0, [1.0, 0.0, 0.0]);
+        let here = crate::test_support::call(&mut w, marker, GET_LOCATION, &[O(marker)]).remove(0);
+        assert!(!w.has_queued(SPAWN));
+        crate::test_support::call(&mut w, c, SET_LOCATION, &[O(c), here]);
+        assert!(w.has_queued(SPAWN));
+        assert_eq!(w.get(c).unwrap().area, area);
+    }
 }
 
 #[cfg(test)]

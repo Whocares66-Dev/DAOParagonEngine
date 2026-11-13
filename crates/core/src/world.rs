@@ -5698,3 +5698,71 @@ mod tests {
         assert!(l.is_changed(LocalKind::Int, "AMBIENT_SYSTEM_STATE"));
     }
 }
+
+/// The world's objects as a load, a save and the passes over them meet them: a placeable's saved roll, the id order of
+/// the passes, a creature's gore.
+#[cfg(test)]
+mod object_rule_tests {
+    use crate::test_support::world;
+    use crate::{ObjectType, World};
+
+    /// `CCObject::SaveToStruct` (0x00697EE0): a model's orientation (`AnimBase::GetOrientation` 0x00A5CD00, called at 0x00697F57) where the
+    /// holder answers one, else yaw and elevation of +0x130 with no roll (0x00697F5E..0x00697F81). A placeable with no model keeps no roll.
+    #[test]
+    fn a_placeable_without_a_model_is_saved_without_the_files_roll() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "bag", "bag", area, [0.0; 3]);
+        /// Fixture: a 30 degree roll about the model's forward axis (sin and cos of 15 degrees); the vector is the file's
+        /// quaternion's Y axis.
+        const ROLL_30_DEGREES: [f32; 4] = [0.0, 0.2588, 0.0, 0.9659];
+        let roll = ROLL_30_DEGREES;
+        w.get_mut(p).unwrap().load_rotation(roll);
+        assert_eq!(
+            w.get(p).unwrap().saved_rotation(),
+            roll,
+            "a model keeps the file's quaternion"
+        );
+        w.get_mut(p).unwrap().state.insert(crate::NO_MODEL, 1);
+        let saved = w.get(p).unwrap().saved_rotation();
+        /// Fixture: the largest Y component taken as no roll.
+        const NO_ROLL: f32 = 1e-3;
+        assert!(saved[1].abs() < NO_ROLL, "no model: no roll, {saved:?}");
+    }
+
+    /// Fixture: the tags of the creatures made besides the world's hero.
+    const TAGS: [&str; 4] = ["a", "b", "c", "d"];
+
+    /// A pass over the world's objects takes them in id order, whatever order they joined in: the world keeps its objects in an
+    /// ordered map (no sort per pass), because the AIMaster's time slice runs a creature's update every few frames and the passes
+    /// of each update (the party, the interaction partners) were then dearer than the update's budget (`World_Update` 0x0064B010).
+    #[test]
+    fn objects_are_passed_in_ascending_id_order() {
+        let mut w = World::default();
+        let area = w.get(w.hero()).unwrap().area;
+        for tag in TAGS {
+            w.add(ObjectType::Creature, tag, tag, area, [0.0; 3]);
+        }
+        let ids = w.ids();
+        assert!(ids.is_sorted());
+        assert!(ids.len() > TAGS.len());
+    }
+
+    /// `CAppearance::SetGore` (0x00747C40): a creature's gore is kept within 0 and 1, a NaN taken as 1.0; anything but a creature
+    /// takes none. The script's `SetCreatureGoreLevel` and a cut's SetGore action and its reset go through it.
+    #[test]
+    fn appearance_set_gore_0x00747c40_clamps_a_creatures_gore() {
+        /// Fixture: a gore past the top.
+        const PAST_THE_TOP: f32 = 2.0;
+        let (mut w, area) = world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        w.get_mut(c).unwrap().set_gore(PAST_THE_TOP);
+        assert_eq!(w.get(c).unwrap().gore, 1.0);
+        w.get_mut(c).unwrap().set_gore(-1.0);
+        assert_eq!(w.get(c).unwrap().gore, 0.0);
+        w.get_mut(c).unwrap().set_gore(f32::NAN);
+        assert_eq!(w.get(c).unwrap().gore, 1.0);
+        w.get_mut(p).unwrap().set_gore(1.0);
+        assert_eq!(w.get(p).unwrap().gore, 0.0, "a placeable has no appearance to take it");
+    }
+}

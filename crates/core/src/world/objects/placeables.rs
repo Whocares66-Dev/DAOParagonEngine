@@ -977,3 +977,292 @@ mod rules {
         assert_eq!(model_top_height(None, Some([1.0; 8]), 3.0), -2.0);
     }
 }
+
+/// The world's placeables as the scripts and the pick meet them: a body bag's personal space (0x0074CC30), the end of a
+/// placeable's animation (0x0074D200), its state change (0x0074F9D0), what the pick asks (0x00750F90), the door a placeable is
+/// (0x00750B10) and what the pointer meets (0x006A8860).
+#[cfg(test)]
+mod placeable_rule_tests {
+    use crate::script_commands::SET_PLACEABLE_STATE;
+    use crate::test_support::world;
+    use crate::{
+        Data, Functions, Machine, ObjectType, Op, PLACEABLE_STATE, PLACEABLE_TRANSITION, PlaceableTransition, Script,
+        Value, World, can_perform_placeable_action, destroy, is_usable_now, placeable_animation_done,
+    };
+    use std::sync::Arc;
+
+    /// A host with the tables these rules read: apr_base's PerSpace of row 7 (0.5), placeable_types' RemoveWhenDead of row 5, a state
+    /// controller of three states for appearance 1 and none for the others, and the transition [0][1] of appearance 1 not looping,
+    /// [1][2] looping.
+    struct Rows;
+
+    impl Data for Rows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column) {
+                (93, "RemoveWhenDead") => Some(i32::from(row == 5)),
+                (0, "Type") => Some(i32::from(row == 21)),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            (table == 2 && column == "PerSpace" && row == 7).then_some(0.5)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+            (appearance == 1 && (0..3).contains(&state)).then_some([1, 0, 0, 0, 0, 0, 0])
+        }
+        fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
+            (appearance == 1).then_some(3)
+        }
+        fn placeable_transition(&self, appearance: i32, from: i32, to: i32) -> Option<PlaceableTransition> {
+            (appearance == 1).then_some(())?;
+            match (from, to) {
+                (0, 1) => Some(PlaceableTransition {
+                    animation: 20,
+                    tree_loops: Some(false),
+                }),
+                // No tree: the animation table's Type bit 0 decides (row 21 has it).
+                (1, 2) => Some(PlaceableTransition {
+                    animation: 21,
+                    tree_loops: None,
+                }),
+                _ => None,
+            }
+        }
+    }
+
+    /// A script command run with the host's tables, as a script's ACTION runs it.
+    fn call_with(w: &mut World, command: u16, args: &[Value]) {
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut f = Functions::new(w);
+        f.data = Some(&Rows);
+        machine.run(&script, &mut f).unwrap();
+    }
+
+    /// A placeable of an appearance, in a world.
+    fn placeable(w: &mut World, area: u32, appearance: i32) -> u32 {
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        w.get_mut(p).unwrap().appearance = appearance;
+        p
+    }
+
+    /// `GetBodyBagPersonalSpace` (0x0074CC30): the out-float starts at 0.0 (`FLDZ`, 0x0074CC4D) and the apr_base lookup writes it
+    /// only on a hit, so a row with no cell, or no tables, gives 0.0 and not a creature's own personal-space fallback.
+    #[test]
+    fn get_get_body_bag_personal_space_0x0074cc30_is_zero_where_the_cell_is_missing() {
+        assert_eq!(crate::doors::get_body_bag_personal_space(Some(&Rows), 7), 0.5);
+        assert_eq!(crate::doors::get_body_bag_personal_space(Some(&Rows), 8), 0.0);
+        assert_eq!(crate::doors::get_body_bag_personal_space(None, 7), 0.0);
+    }
+
+    /// Fixture: the world time (seconds) the animation ends at.
+    const ANIMATION_DONE_AT: f64 = 10.0;
+    /// The delay of the destroy the animation's end asks for: 3000 ms (0x0074D200, the slot 0x198 call).
+    const REMOVAL_DELAY_MS: f64 = 3000.0;
+
+    /// `OnAnimEventAnimationDone` (0x0074D200) clears the transition byte (+0x6CC); with health at or below 0 on a type removed when
+    /// dead it fades the placeable and asks slot 0x198 for a destroy in 3000 ms, which does nothing where one is pending: the first
+    /// deadline stands.
+    #[test]
+    fn on_anim_event_animation_done_0x0074d200_clears_the_byte_and_keeps_the_first_destroy() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 5);
+        w.get_mut(p).unwrap().state.insert(PLACEABLE_TRANSITION, 1);
+        w.get_mut(p).unwrap().state.insert("health", 0);
+        w.now = ANIMATION_DONE_AT;
+        placeable_animation_done(&mut w, Some(&Rows), p);
+        assert!(!w.get(p).unwrap().state.contains_key(PLACEABLE_TRANSITION));
+        assert_eq!(
+            destroy::due_at(&w, p),
+            Some(ANIMATION_DONE_AT + REMOVAL_DELAY_MS / f64::from(crate::MS_PER_SECOND))
+        );
+        w.now = ANIMATION_DONE_AT + 1.0;
+        placeable_animation_done(&mut w, Some(&Rows), p);
+        assert_eq!(
+            destroy::due_at(&w, p),
+            Some(ANIMATION_DONE_AT + REMOVAL_DELAY_MS / f64::from(crate::MS_PER_SECOND))
+        );
+        // Alive, or of a type that stays: no destroy.
+        let alive = placeable(&mut w, area, 5);
+        w.get_mut(alive).unwrap().state.insert("health", 4);
+        placeable_animation_done(&mut w, Some(&Rows), alive);
+        assert!(!w.get(alive).unwrap().destroy_pending);
+        let stays = placeable(&mut w, area, 6);
+        w.get_mut(stays).unwrap().state.insert("health", 0);
+        placeable_animation_done(&mut w, Some(&Rows), stays);
+        assert!(!w.get(stays).unwrap().destroy_pending);
+    }
+
+    /// `ForScript_SetPlaceableState` (0x0074F9D0): with no state controller (+0x654 null) it does nothing; a state at or past the
+    /// table's count is stored as 0 (0x0074FAEA); a transition animation that does not loop sets the transition byte (+0x6CC), which
+    /// keeps the pick off the placeable (`IsUsableNow`, 0x00750F90), and one that loops clears it.
+    #[test]
+    fn set_placeable_state_0x0074f9d0_needs_a_controller_clamps_the_state_and_marks_the_transition() {
+        let (mut w, area) = world();
+        let bare = placeable(&mut w, area, 9);
+        call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(bare), Value::Int(1)]);
+        assert!(
+            !w.get(bare).unwrap().state.contains_key(PLACEABLE_STATE),
+            "no controller: nothing"
+        );
+
+        let door = placeable(&mut w, area, 1);
+        call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(door), Value::Int(1)]);
+        assert_eq!(w.get(door).unwrap().state.get(PLACEABLE_STATE), Some(&1));
+        assert!(!is_usable_now(w.get(door).unwrap()), "transition [0][1] does not loop");
+        call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(door), Value::Int(2)]);
+        assert!(is_usable_now(w.get(door).unwrap()), "transition [1][2] loops");
+
+        call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(door), Value::Int(7)]);
+        assert_eq!(
+            w.get(door).unwrap().state.get(PLACEABLE_STATE),
+            Some(&0),
+            "past the count"
+        );
+    }
+
+    /// `IsUsableNow` (0x00750F90) is the interactive byte with the transition byte clear.
+    #[test]
+    fn is_usable_now_0x00750f90_needs_the_transition_byte_clear() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        assert!(is_usable_now(w.get(p).unwrap()));
+        w.get_mut(p).unwrap().state.insert("interactive", 0);
+        assert!(!is_usable_now(w.get(p).unwrap()));
+        w.get_mut(p).unwrap().state.insert("interactive", 1);
+        w.get_mut(p).unwrap().state.insert(PLACEABLE_TRANSITION, 1);
+        assert!(!is_usable_now(w.get(p).unwrap()));
+    }
+
+    /// `CCPlaceable::SetLocation` (0x00750B10) registers a door where the RoomIDs are not both -1 and differ (0x00750C19: one may be
+    /// -1), scanning every state of the controller for a BlockVis (0x00750BE5), not the first eight.
+    #[test]
+    fn set_location_0x00750b10_registers_a_door_by_its_rooms_and_every_state() {
+        use crate::room_rules::door_of;
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 90);
+        // Only state 10 blocks sight, past the eight the port once scanned; the table has 12 states.
+        let blocks = |_: i32, s: i32| (s < 12).then_some(s == 10);
+        let rooms = |w: &mut World, a: i32, b: i32| {
+            let o = w.get_mut(p).unwrap();
+            o.state.insert(crate::room_rules::ROOM_1, a);
+            o.state.insert(crate::room_rules::ROOM_2, b);
+        };
+        rooms(&mut w, 7, 3);
+        assert!(door_of(w.get(p).unwrap(), blocks).is_some(), "state 10 blocks");
+        rooms(&mut w, 7, -1);
+        assert!(door_of(w.get(p).unwrap(), blocks).is_some(), "one room of -1");
+        rooms(&mut w, -1, -1);
+        assert!(door_of(w.get(p).unwrap(), blocks).is_none(), "both -1");
+        rooms(&mut w, 4, 4);
+        assert!(door_of(w.get(p).unwrap(), blocks).is_none(), "the same room");
+    }
+
+    /// A creature outside the party (its own backpack), a locked placeable needing a key tagged `key`, and the Unlock action (3).
+    fn lock() -> (World, u32, u32) {
+        let mut w = World::default();
+        let creature = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+        let o = w.get_mut(chest).unwrap();
+        o.state.insert("key_required", 1);
+        o.strings.insert("key_tag", "key".into());
+        (w, creature, chest)
+    }
+
+    /// 0x006A8860: an action but Unlock (3) is always enabled (0x006A8875); an Unlock needs the key in the backpack (0x006A88CD) when
+    /// the creature may not pick the lock; the key's tag is compared as it stands, an empty one too.
+    #[test]
+    fn can_perform_placeable_action_0x006a8860_an_unlock_needs_the_key_or_the_skill() {
+        let (mut w, creature, chest) = lock();
+        assert!(can_perform_placeable_action(&mut w, None, creature, chest, 1));
+        assert!(!can_perform_placeable_action(&mut w, None, creature, chest, 3));
+        let key = w.add(ObjectType::Item, "key", "key", w.module(), [0.0; 3]);
+        w.get_mut(creature).unwrap().inventory.push(key);
+        assert!(can_perform_placeable_action(&mut w, None, creature, chest, 3));
+        // No key tag at all is the empty tag: an item with an empty tag opens it.
+        w.get_mut(chest).unwrap().strings.remove("key_tag");
+        assert!(!can_perform_placeable_action(&mut w, None, creature, chest, 3));
+        let blank = w.add(ObjectType::Item, "", "blank", w.module(), [0.0; 3]);
+        w.get_mut(creature).unwrap().inventory.push(blank);
+        assert!(can_perform_placeable_action(&mut w, None, creature, chest, 3));
+    }
+
+    /// 0x006A8860 (0x006A88AA): a placeable needing no key (+0x5E4 clear), its lock under 10000, and a creature that knows
+    /// HIDDEN_ROGUE (0xFB4) needs no key.
+    #[test]
+    fn can_perform_placeable_action_0x006a8860_hidden_rogue_picks_a_light_lock() {
+        let (mut w, creature, chest) = lock();
+        w.get_mut(chest).unwrap().state.insert("key_required", 0);
+        w.get_mut(chest).unwrap().state.insert("pick_lock_level", 30);
+        assert!(!can_perform_placeable_action(&mut w, None, creature, chest, 3));
+        w.get_mut(creature).unwrap().abilities.add_ability(0xFB4);
+        assert!(can_perform_placeable_action(&mut w, None, creature, chest, 3));
+        w.get_mut(chest).unwrap().state.insert("pick_lock_level", 10_000);
+        assert!(!can_perform_placeable_action(&mut w, None, creature, chest, 3));
+    }
+
+    /// Fixture: when the destroy is due (a world time in seconds).
+    const DESTROY_DUE: f64 = 30.0;
+
+    /// Fixture: how long after the world's time a second destroy is due (seconds).
+    const DESTROY_DELAY: f64 = 5.0;
+
+    /// Fixture: a placeable appearance (any: a destroy is not tied to one).
+    const APPEARANCE: i32 = 5;
+
+    /// `DestroyObject` (0x00696A60) sets the flag (+0x2BD) and queues an event 11 in AIMaster's queue, which an area's unload does not
+    /// purge (0x00683C80 writes no events); `AIMaster::ProcessEvent` (0x0064A8C0) delivers it by the object's id, so the object rebuilt
+    /// under that id when the area comes back is destroyed when it falls due, and an event that falls due while no object answers is
+    /// freed (0x0064A9B5).
+    #[test]
+    fn unload_leaves_a_pending_destroy_queued_for_its_id_until_the_object_comes_back_or_it_falls_due() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, APPEARANCE);
+        destroy::queue(&mut w, p, DESTROY_DUE);
+        assert!(w.get(p).unwrap().destroy_pending);
+        w.unload(&[p]);
+        assert!(w.get(p).is_none());
+        assert_eq!(destroy::due_at(&w, p), Some(DESTROY_DUE), "the event stays queued");
+        // The area comes back before it falls due: the object of that id is destroyed when it is due.
+        let back = w.add_as(Some(p), ObjectType::Placeable, "p", "", area, [0.0; 3]);
+        assert_eq!(back, p);
+        w.now = DESTROY_DUE;
+        w.destroy_due();
+        assert!(w.get(p).is_none(), "destroyed as it falls due");
+        assert_eq!(destroy::due_at(&w, p), None, "delivered");
+        // Falling due while the object is absent: freed with no effect, and nothing is left for a later object of that id.
+        let q = placeable(&mut w, area, APPEARANCE);
+        let due = w.now + DESTROY_DELAY;
+        destroy::queue(&mut w, q, due);
+        w.unload(&[q]);
+        w.now += DESTROY_DELAY;
+        w.destroy_due();
+        assert_eq!(destroy::due_at(&w, q), None);
+        let later = w.add_as(Some(q), ObjectType::Placeable, "q", "", area, [0.0; 3]);
+        w.destroy_due();
+        assert!(w.get(later).is_some());
+    }
+
+    /// A save's event 11 (`CAIEvent::ReadBaseFromSave` 0x0079BF60) is queued as read, whether or not its object is in the world yet,
+    /// and is what the next save writes (`WriteEventQueue` 0x0064A9D0): the flag is no saved field (`CCObject`'s load 0x00698ED0).
+    #[test]
+    fn restored_destroy_event_is_queued_for_its_target_and_leaves_the_flag_clear() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, APPEARANCE);
+        assert!(w.restore_plain_event(destroy::DESTROY_EVENT, p, p, DESTROY_DUE));
+        assert_eq!(destroy::due_at(&w, p), Some(DESTROY_DUE));
+        assert!(!w.get(p).unwrap().destroy_pending);
+        w.now = DESTROY_DUE;
+        w.destroy_due();
+        assert!(w.get(p).is_none());
+    }
+}
