@@ -264,7 +264,7 @@ impl Functions<'_> {
                 let creature = |id: u32| self.world.get(id).filter(|o| o.kind == ObjectType::Creature);
                 let seen = match (creature(a), creature(b)) {
                     (Some(x), Some(y)) => {
-                        let d = (0..2).map(|i| (x.position[i] - y.position[i]).powi(2)).sum::<f32>();
+                        let d = crate::combat::perception::distance_2d(x.position, y.position); // CALL 0x0067A000 at 0x006A2C88
                         a != b
                             && !x.creature.perceived.contains(&b)
                             && x.area == y.area
@@ -275,7 +275,7 @@ impl Functions<'_> {
                             && !self.world.creature_dead(a)
                             && y.is_active()
                             && !self.world.creature_dead(b)
-                            && d < VISUAL_RADIUS * VISUAL_RADIUS
+                            && d < VISUAL_RADIUS
                     }
                     _ => false,
                 };

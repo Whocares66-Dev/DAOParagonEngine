@@ -33,11 +33,14 @@ fn distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum()
 }
 
-/// On the ground alone, x and y: the distance `0x0067A000` measures for staying perceived (its z
-/// term multiplied as 0: DAOLib dev/COMBAT.md, corrected by lib-agent-2), so the 60 m is
-/// horizontal.
-fn ground_distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
-    (0..2).map(|i| (a[i] - b[i]).powi(2)).sum()
+/// `Math::Vector4f::Distance2D` (0x0067A000): the distance on the ground alone, x and y, that perception measures (its z
+/// term is `FLDZ` squared, 0x0067A02D, so the 60 m is horizontal). The difference is taken in single precision (`SUBPS`,
+/// 0x0067A015), the two squares summed on the x87 stack, where they are exact, and the sum stored as a float (0x0067A033)
+/// before its square root (`_CIsqrt` 0x008E6240), itself stored as a float (0x0067A040).
+pub(crate) fn distance_2d(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let (dx, dy) = (f64::from(a[0] - b[0]), f64::from(a[1] - b[1]));
+    let sum = (dx * dx + dy * dy) as f32;
+    f64::from(sum).sqrt() as f32
 }
 
 /// A creature in the tree's build: its id, its place and whether the walk may take it.
@@ -326,7 +329,7 @@ pub fn still_perceived_in_own_range(
         return false;
     }
     let range = own_range(world, perceiver);
-    ground_distance_squared(p.position, x.position) < range * range
+    distance_2d(p.position, x.position) < range
         && !(stealthed(world, other) && hostile_to(world, perceiver, other))
         && ray(world, perceiver, other)
 }
@@ -925,7 +928,7 @@ fn update(
             || !view(world, perceiver, o)
             || !x.active
             || world.creature_dead(o)
-            || ground_distance_squared(at, x.position) >= KEEP_RANGE * KEEP_RANGE
+            || distance_2d(at, x.position) >= KEEP_RANGE
         {
             return Err(false);
         }
@@ -2468,5 +2471,72 @@ mod tests {
             }),
             (true, false)
         );
+    }
+
+    /// `Distance2D` (0x0067A000) is the root of dx² + dy², the difference's lanes 0 and 1 (0x0067A01D, 0x0067A021).
+    #[test]
+    fn distance_2d_is_the_ground_distance() {
+        assert_eq!(distance_2d([0.0, 0.0, 0.0], [3.0, 4.0, 0.0]), 5.0);
+        assert_eq!(distance_2d([1.0, 2.0, 0.0], [-2.0, -2.0, 0.0]), 5.0);
+        assert_eq!(distance_2d([7.0, -1.0, 0.0], [7.0, -1.0, 0.0]), 0.0);
+    }
+
+    /// The z term is 0 squared (`FLDZ`, 0x0067A02D to 0x0067A031): height never counts.
+    #[test]
+    fn distance_2d_ignores_height() {
+        assert_eq!(distance_2d([2.0, 3.0, 0.0], [2.0, 3.0, 100.0]), 0.0);
+        assert_eq!(distance_2d([0.0, 0.0, -50.0], [3.0, 4.0, 1000.0]), 5.0);
+    }
+
+    /// Each difference is squared (0x0067A025, 0x0067A029), so the order of the points does not matter.
+    #[test]
+    fn distance_2d_is_symmetric() {
+        let (a, b) = ([1.25, -7.5, 3.0], [-40.0, 12.125, -9.0]);
+        assert_eq!(distance_2d(a, b), distance_2d(b, a));
+    }
+
+    /// The sum of the exact squares is stored as a float (0x0067A033) before its root, which is stored as a float too
+    /// (0x0067A040): 4097² + 1.5² = 16785411.25 rounds to 16785412, whose root rounds up to 4097 + 1/2048. Each square
+    /// rounded to a float first (4097² to 16785408) would give a sum of 16785410 and a distance of 4097.0.
+    #[test]
+    fn distance_2d_rounds_the_exact_sum_once_then_the_root() {
+        assert_eq!(distance_2d([0.0, 0.0, 0.0], [4097.0, 1.5, 0.0]), 4097.0 + 1.0 / 2048.0);
+    }
+
+    /// A sum past a float's range is infinite once stored (0x0067A033), though the difference fits a float.
+    #[test]
+    fn distance_2d_overflows_to_infinity() {
+        assert_eq!(distance_2d([0.0, 0.0, 0.0], [3e19, 0.0, 0.0]), f32::INFINITY);
+    }
+
+    /// A NaN in x or y gives NaN, which no "closer than" test passes (CanPerceive's `JP`, 0x006A2C9B); z is never read.
+    #[test]
+    fn distance_2d_nan_in_the_plane_only() {
+        assert!(distance_2d([f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0]).is_nan());
+        assert!(distance_2d([0.0, 0.0, 0.0], [1.0, f32::NAN, 0.0]).is_nan());
+        assert_eq!(distance_2d([0.0, 0.0, f32::NAN], [3.0, 4.0, 0.0]), 5.0);
+    }
+
+    /// TriggerPerception's `CanPerceive` (0x006A2BB0) takes the other only strictly under 60.0 (0x006A2C8D) by
+    /// `Distance2D`: however far above, within it on the ground is in; 60 on the ground is out.
+    #[test]
+    fn trigger_perception_measures_60_on_the_ground_alone() {
+        let (mut w, _, me, foe) = setup(1, [59.0, 0.0, 200.0]);
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(1)]);
+        let (mut w, _, me, foe) = setup(1, [36.0, 48.0, 0.0]);
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(0)]);
+        assert!(!perceives(&w, me, foe));
+    }
+
+    /// `IsStillPerceived` (0x006A8D60) with its third argument 0 compares `Distance2D` with the perceiver's own range,
+    /// strictly (0x006A8E5C-0x006A8E65): height does not count, and exactly the range is out.
+    #[test]
+    fn still_perceived_in_own_range_by_the_ground_distance() {
+        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        w.get_mut(me).unwrap().creature.perception_range = 20.0;
+        w.get_mut(foe).unwrap().position = [12.0, 16.0, 500.0];
+        assert!(!still_perceived_in_own_range(&w, me, foe, SEE, SEE));
+        w.get_mut(foe).unwrap().position = [11.0, 16.0, 500.0];
+        assert!(still_perceived_in_own_range(&w, me, foe, SEE, SEE));
     }
 }
