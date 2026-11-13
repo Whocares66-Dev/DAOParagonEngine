@@ -3039,7 +3039,8 @@ mod tests {
             assert_eq!(target, [O(b)]);
         }
 
-        /// SetCommandObject 0x0066EFC0: a negative index clears the objects and returns the command (0x0066F03D).
+        /// SetCommandObject 0x0066EFC0: a negative index clears the objects and returns the command (the call at 0x0066F03D:
+        /// `CDataArrays::SetObject` 0x00A5B950 takes the index as unsigned, so its `resize(index + 1)` is `resize(0)`).
         #[test]
         fn set_command_object_0x0066efc0_negative_index_clears_and_returns_the_command() {
             let (mut w, area) = world();
@@ -3273,8 +3274,8 @@ mod tests {
             assert_ne!(call(&mut w, hero, GET_OBJECT_TYPE, &[O(hero)]), [I(0)]);
         }
 
-        /// `SwitchWeaponSet` (0x0065CCC0, command 273): a set below the count is switched to, -1 is the other of the two, any other
-        /// number changes nothing (0x0065CCFF).
+        /// `SwitchWeaponSet` (0x0065CCC0, command 273, into `ForScript_SwitchWeaponSet` 0x006A8FA0): a set below the count is switched
+        /// to, -1 is the next of the sets, any other number changes nothing (the unsigned test against the set count).
         #[test]
         fn switch_weapon_set_0x0065ccc0_ignores_a_set_out_of_range() {
             let (mut w, area) = world();

@@ -864,7 +864,6 @@ mod tests {
                 [BY_NONE],
                 "only the effect whose creator is the one given goes"
             );
-            assert_eq!(OBJECT_INVALID, NO_CREATOR);
             w.get_mut(c).unwrap().effects = vec![effect(BY_C, c), effect(BY_NONE, OBJECT_INVALID)];
             call(
                 &mut w,

@@ -1611,6 +1611,8 @@ mod tests {
         }
     }
 
+    /// `CHECKLINEOFSIGHTOBJECT` (0x00668DB0): a source that is in no area (`CCObject::Area` null) is not tried for sight, the
+    /// answer staying false (0x00668F0B pushes it).
     #[test]
     fn check_line_of_sight_object_0x00668db0_is_false_for_a_source_in_no_area() {
         let (mut w, area) = crate::test_support::world();

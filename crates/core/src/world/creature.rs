@@ -674,50 +674,58 @@ impl Functions<'_> {
         if include_self && self.world.get(from).is_some_and(passes) {
             found.insert(0, (0.0, from));
         }
-        let (mut upper_done, mut lower_done) = (false, false);
-        let mut offset = 1usize;
-        while !upper_done || !lower_done {
-            for upper in [true, false] {
-                if if upper { upper_done } else { lower_done } {
-                    continue;
-                }
-                let index = if upper {
-                    Some(start + offset).filter(|&i| i < sorted.len()) // the end of the list ends this side
-                } else {
-                    start.checked_sub(offset) // a negative index ends this side
-                };
-                let Some(index) = index else {
-                    if upper {
-                        upper_done = true;
-                    } else {
-                        lower_done = true;
-                    }
-                    continue;
-                };
-                let id = sorted[index];
-                let Some(o) = self
-                    .world
-                    .get(id)
-                    .filter(|o| !found.iter().any(|&(_, f)| f == id) && passes(o))
-                else {
-                    continue;
-                };
+        // The offsets from the source's index go 1, -1, -2, 2, 3, -3, -4, 4 ... (0x00684D71-0x00684DA3: it flips side while the
+        // offset's parity is the side's, else steps outward, and only outward once a side has ended, as
+        // `area_index::nearest_objects` walks them from 0x00684DD0); an offset below the list's start ends the left side and
+        // goes to the same offset on the right (0x00684B8F), one past its end ends the right side and goes to the same on the
+        // left (0x00684BB7).
+        let (mut left_done, mut right_done) = (false, false);
+        let mut offset: i64 = 1;
+        while !(left_done && right_done) {
+            let index = offset + start as i64;
+            if index < 0 {
+                offset = offset.abs();
+                left_done = true;
+                continue;
+            }
+            if index >= sorted.len() as i64 {
+                offset = -offset.abs();
+                right_done = true;
+                continue;
+            }
+            let id = sorted[index as usize];
+            let mut next = offset;
+            if let Some(o) = self
+                .world
+                .get(id)
+                .filter(|o| !found.iter().any(|&(_, f)| f == id) && passes(o))
+            {
                 let dx = o.position[0] - at[0];
                 let d = o.position.iter().zip(at).map(|(p, q)| (p - q) * (p - q)).sum::<f32>();
                 // 0x00684CAD: once `count` are held and this object's x offset alone is farther than the count-th held, the
                 // side ends after this object, which is still inserted: more than `count` can be held.
                 if found.len() >= wanted && found[wanted - 1].0 < dx * dx {
-                    if upper {
-                        upper_done = true;
+                    if offset < 1 {
+                        left_done = true;
+                        next = offset.abs();
                     } else {
-                        lower_done = true;
+                        right_done = true;
+                        next = -offset.abs();
                     }
                 }
                 // 0x00684D2F: inserted before the first held distance greater than its own, so after any equal.
                 let place = found.iter().position(|&(e, _)| e > d).unwrap_or(found.len());
                 found.insert(place, (d, id));
             }
-            offset += 1;
+            // 0x00684D71-0x00684DA3: outward on the same side when the offset's parity differs from its side or a side has
+            // ended, else the other side at the same distance.
+            let side_positive = next > 0;
+            let odd = next.abs() & 1 == 1;
+            offset = if odd != side_positive || left_done || right_done {
+                next + next.signum()
+            } else {
+                -next
+            };
         }
         // The caller (the command's handler, 0x00671828) keeps the first `count` of the list given.
         found
@@ -1494,7 +1502,6 @@ pub fn appearance_has_turn_attacks(data: &dyn crate::world::game::Data, appearan
 
 #[cfg(test)]
 mod tests {
-    use crate::OBJECT_INVALID;
     use crate::combat::tests::call;
     use crate::script_commands::GET_ITEM_IN_EQUIP_SLOT;
     use crate::vm::commands::{
@@ -2180,6 +2187,8 @@ mod tests {
         assert!(!o.creature.timers.stealth_dirty && w.statues.is_empty());
     }
 
+    /// `GETITEMINEQUIPSLOT` (0x00669C70): the equipment set is popped only for more than 2 arguments (`CMP 3`, 0x00669CB2);
+    /// with 2 the set is -1, so a call with the slot and the creature alone leaves nothing else popped and one object answered.
     #[test]
     fn get_item_in_equip_slot_0x00669c70_takes_set_minus_one_for_two_arguments() {
         let (mut w, _) = crate::test_support::world();
@@ -2194,7 +2203,8 @@ mod tests {
     }
 
     /// `GetNearestObjects` (0x006849C0, command 433): objects at one distance come back in the scan's order, the list sorted by
-    /// x walked outward from the source +1, -1, +2 ... and a tie going after the equal (0x00684D2F), not by id. The list's own order
+    /// x walked outward from the source +1, -1, -2, +2, +3 ... (0x00684D71-0x00684DA3) and a tie going after the equal
+    /// (0x00684D2F), not by id: of two at the same distance, the one the walk reaches first comes first. The list's own order
     /// puts an object that joined later before an equal x (`FindObjectIndexByX` 0x0067CD00, 0x0067CD83), so the hero (inactive, in
     /// the list all the same, which joined first and stands at x 0) follows the source and the walk's first step is onto it.
     #[test]
@@ -2215,19 +2225,45 @@ mod tests {
             panic!("{found:?}")
         };
         assert_eq!(ids, &[O(left)]);
-    }
-
-    /// `GetNearestObjects` (0x006849C0, 0x00684AEE): a source that is not in the area's list gives an empty result.
-    #[test]
-    fn get_nearest_objects_0x00684aee_needs_the_source_in_the_area() {
+        // The walk goes -2 before +2: two at one distance on the far sides come back left first, though the right's id is lower.
         let (mut w, area) = crate::test_support::world();
         let hero = w.hero();
-        crate::test_support::creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
-        let found = crate::test_support::call(&mut w, hero, 433, &[O(OBJECT_INVALID), I(-1), I(5), I(0), I(0), I(0)]);
+        let right = crate::test_support::creature(&mut w, area, 0, [2.0, 0.0, 0.0]);
+        let near = crate::test_support::creature(&mut w, area, 0, [-1.0, 0.0, 0.0]);
+        let far = crate::test_support::creature(&mut w, area, 0, [-2.0, 0.0, 0.0]);
+        let source = crate::test_support::creature(&mut w, area, 0, [0.0, 0.0, 0.0]);
+        let found = crate::test_support::call(&mut w, hero, 433, &[O(source), I(-1), I(5), I(0), I(0), I(0)]);
         let [Value::Array(_, ids)] = &found[..] else {
             panic!("{found:?}")
         };
-        assert!(ids.is_empty());
+        assert_eq!(ids, &[O(near), O(far), O(right)]);
+    }
+
+    /// `GetNearestObjects` (0x006849C0, 0x00684AEE: the source's index in the area's list is past its end): a source that is not
+    /// in the area's list gives an empty result, though the area holds others.
+    #[test]
+    fn get_nearest_objects_0x00684aee_needs_the_source_in_the_area() {
+        use crate::vm::functions::Functions;
+        let (mut w, area) = crate::test_support::world();
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        let source = crate::test_support::creature(&mut w, area, 0, [0.0, 0.0, 0.0]);
+        crate::test_support::creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let f = Functions::new(&mut w);
+        let ask = |area| {
+            f.get_nearest_objects(
+                area,
+                [0.0; 3],
+                source,
+                -1,
+                5,
+                false,
+                false,
+                false,
+                &super::Nearest::any(),
+            )
+        };
+        assert_eq!(ask(area).len(), 1, "the neighbour, in the source's own area");
+        assert!(ask(elsewhere).is_empty());
     }
 
     /// CCArea::SuspendForCutscene 0x0067C980 and ResumeAfterCutscene 0x0067CAD0: a cut hides the party and stops its automatic

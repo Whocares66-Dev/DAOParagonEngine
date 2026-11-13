@@ -422,8 +422,12 @@ mod tests {
         }
     }
 
+    /// The held lights' ids in ascending order: the exe sorts the slots by their pointers (`LightSlotVector::Sort`), an
+    /// order of its own that no rule depends on.
     fn ids(group: &LightGroup) -> Vec<usize> {
-        group.slots().iter().map(|s| s.id).collect()
+        let mut ids: Vec<usize> = group.slots().iter().map(|s| s.id).collect();
+        ids.sort_unstable();
+        ids
     }
 
     /// LightList::ChooseFor 0x00463E40, the count taken (0x00463FF7, 0x00464002): every candidate is sorted by LightBefore
@@ -436,7 +440,7 @@ mod tests {
         let mut group = LightGroup::new(3);
         group.choose_for(&[lamp(0, 1, 5.0), lamp(1, 0, 0.0), lamp(2, 0, 2.0)], false, 0.0);
         // Sorted: 2 (v0, 2.0), 1 (v0, 0.0), 0 (v1, 5.0); two score, so two are taken: 2 and 1.
-        assert_eq!(ids(&group), [2, 1]);
+        assert_eq!(ids(&group), [1, 2]);
     }
 
     /// 0x00463E40 an empty candidate list clears the group at once (0x00463E55, 0x00463E63, 0x00463E7B, 0x00463E87: no vector, or
@@ -530,7 +534,7 @@ mod tests {
         let mut marked = lamp(2, 0, 1.0);
         marked.marked = true;
         group.choose_for(&[lamp(0, 0, 3.0), marked], false, 0.016);
-        assert_eq!(ids(&group), [2, 0]);
+        assert_eq!(ids(&group), [0, 2]);
         assert!(group.slots().iter().all(|s| s.fade == Fade::Full));
     }
 

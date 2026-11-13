@@ -2089,8 +2089,8 @@ impl World {
     }
 
     /// Every plot's stored words by its key (its GUID, lowercase, or the name it was asked by), in the order the plots were
-    /// made and zero words included: what a save's plot manager keeps (`PlotManager::WriteToSave` 0x0075CE00 walks its list
-    /// from the head and writes every entry).
+    /// made here and zero words included: what a save's plot manager keeps (`PlotManager::WriteToSave` 0x0075CE00 walks its list
+    /// from the head and writes every entry; the exe's list is a hash map's, whose order nothing reads).
     pub fn plots_stored(&self) -> Vec<(String, [u32; 4])> {
         self.plots.entries.clone()
     }
@@ -5703,10 +5703,11 @@ mod tests {
         assert!(w.next_due().is_none(), "a plain event is handed to no script");
     }
 
-    /// `PlotManager::WriteToSave` (0x0075CE00): the plots are listed in the order the manager's list holds them (the order they
-    /// were made, not by key), and a plot whose words are all zero is listed like the rest.
+    /// `PlotManager::WriteToSave` (0x0075CE00): every plot of the manager's list is written, a plot whose words are all zero like
+    /// the rest, and a plot set again is the same entry. The list's own order (a hash map's list, walked from its head) is the
+    /// exe's and no rule of a save, so the keys are compared in sorted order.
     #[test]
-    fn plot_manager_write_to_save_0x0075ce00_lists_every_plot_in_the_order_made() {
+    fn plot_manager_write_to_save_0x0075ce00_lists_every_plot_made() {
         let mut w = crate::World::default();
         w.set_plot_flag("zz-plot", 3, true);
         w.set_plot_flag("aa-plot", 1, true);
@@ -5715,9 +5716,11 @@ mod tests {
         w.set_plot_flag("aa-plot", 1, false);
         // A plot set again keeps its place.
         w.set_plot_flag("zz-plot", 4, true);
-        let keys: Vec<String> = w.plots_stored().into_iter().map(|(k, _)| k).collect();
-        assert_eq!(keys, ["zz-plot", "aa-plot", "mm-plot"]);
-        assert_eq!(w.plots_stored()[1].1, [0; 4]);
+        let mut stored = w.plots_stored();
+        stored.sort();
+        let keys: Vec<&str> = stored.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["aa-plot", "mm-plot", "zz-plot"]);
+        assert_eq!(stored[0].1, [0; 4]);
     }
 
     /// The variable writer (0x00705A70) writes the variables whose changed byte is set, and every `SetLocal*` that stores sets it
