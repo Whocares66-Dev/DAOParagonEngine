@@ -425,6 +425,49 @@ mod tests {
         assert!(has_same_node_counts(&[9u32, 9], &[4]));
     }
 
+    /// `CrustHookMap::AddNode` (0x00563450) files a node under the id the node itself carries (GetHookID 0x0057B930,
+    /// CALL 0x0056347C): the node counts toward that id and no other.
+    #[test]
+    fn add_node_files_a_node_under_its_own_hook_id() {
+        // One node of id 4 filed: the map holds 4 once, so it matches a map with one 4 and not one with two.
+        assert!(has_same_node_counts(&[4u32], &[4]));
+        assert!(!has_same_node_counts(&[4u32], &[4, 4]));
+        // It is not filed under 9: a map with 9 asking about it still finds its 9 missing there.
+        assert!(has_same_node_counts(&[9u32, 9], &[4]));
+    }
+
+    /// 0x00563497-0x005634E5: an id the map does not hold yet gets a list of just this node, counting one.
+    #[test]
+    fn add_node_makes_a_list_of_one_for_a_new_id() {
+        assert!(has_same_node_counts(&[4u32, 9], &[4, 9]));
+        assert!(!has_same_node_counts(&[4u32, 9], &[4, 9, 9]));
+    }
+
+    /// 0x00563497 JNZ to the push_back at 0x005634E5: an id already held keeps its list, and the node is added on,
+    /// so its count rises by one, wherever among the other ids' nodes it is filed.
+    #[test]
+    fn add_node_appends_to_an_id_already_held() {
+        assert!(has_same_node_counts(&[4u32, 9, 4], &[4, 4, 9]));
+        assert!(!has_same_node_counts(&[4u32, 9, 4], &[4, 9]));
+        assert!(has_same_node_counts(&[4u32, 9, 4, 4], &[4, 4, 4, 9]));
+    }
+
+    /// Filing a node of one id leaves every other id's count as it was.
+    #[test]
+    fn add_node_leaves_the_other_ids_alone() {
+        assert!(has_same_node_counts(&[9u32, 9, 4], &[9, 9, 4]));
+        assert!(has_same_node_counts(&[9u32, 9, 4, 4, 4], &[9, 9, 4, 4, 4]));
+        assert!(!has_same_node_counts(&[9u32, 9, 4, 4, 4], &[9, 4, 4, 4]));
+    }
+
+    /// push_back (0x0049D170) does not check for a node already held: the same node filed twice counts twice.
+    #[test]
+    fn add_node_holds_a_node_filed_twice_twice() {
+        let node = 4u32;
+        assert!(has_same_node_counts(&[node, node], &[4, 4]));
+        assert!(!has_same_node_counts(&[node, node], &[4]));
+    }
+
     /// A shown object's nodes are drawn; either hiding it or flagging it suppressed takes them off, and a change that
     /// touches neither flag leaves the nodes alone (`OnFlagsChanged` 0x005489A0).
     #[test]
