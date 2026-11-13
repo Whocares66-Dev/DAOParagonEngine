@@ -1732,4 +1732,54 @@ mod tests {
         );
         assert!(made.extra_nodes.is_empty());
     }
+
+    /// A hook item holding a light, under a plain root node.
+    fn lit_hook_items() -> Vec<EffectItem> {
+        let mut hooked = item(Some(0), Some(HOOK));
+        hooked.light = Some(daolib_sys::EffectLight::default());
+        vec![item(None, None), hooked]
+    }
+
+    /// `Instantiate` (0x005B3080) copies the hook item once per node the target's crust map holds of the blueprint's id
+    /// (`GetNodeCount` 0x00562E10 at 0x005B30B4, the loop 0x005B3100-0x005B312F): three hooks of the id on the owner
+    /// make three copies, each of its own node, and each copy's light is made, whatever hooks of other ids it holds.
+    #[test]
+    fn instantiate_makes_one_copy_per_owner_hook_of_the_id() {
+        let (_, made, _, _) = attach(lit_hook_items(), true, &[HOOK, OTHER_HOOK, HOOK, HOOK]);
+        let copies: Vec<Entity> = (0..3)
+            .map(|copy| node_of(&made.nodes, &made.extra_nodes, 1, copy).expect("a copy"))
+            .collect();
+        assert_eq!(made.extra_nodes.len(), 2);
+        assert!(node_of(&made.nodes, &made.extra_nodes, 1, 3).is_none());
+        assert!(copies[0] != copies[1] && copies[1] != copies[2] && copies[0] != copies[2]);
+        let lit: Vec<(usize, usize)> = made.lights.iter().map(|l| (l.item, l.copy)).collect();
+        assert_eq!(lit, [(1, 0), (1, 1), (1, 2)]);
+    }
+
+    /// A count of 0 makes no copy (JBE 0x005B30F5 past the loop): an owner whose hooks are all of other ids gets
+    /// nothing drawn from the hook item, its light not made.
+    #[test]
+    fn instantiate_makes_no_copy_where_the_owner_has_no_hook_of_the_id() {
+        let (_, made, _, _) = attach(lit_hook_items(), true, &[OTHER_HOOK]);
+        assert!(made.lights.is_empty());
+        assert!(made.extra_nodes.is_empty());
+    }
+
+    /// A target with no crust hook map (+0x274 null, JZ 0x005B30AB) gives no crust node and no copy: an owner holding
+    /// no hooks at all gets nothing drawn from the hook item.
+    #[test]
+    fn instantiate_makes_nothing_for_an_owner_without_hooks() {
+        let (_, made, _, _) = attach(lit_hook_items(), true, &[]);
+        assert!(made.lights.is_empty());
+        assert!(made.extra_nodes.is_empty());
+    }
+
+    /// With no target (JZ 0x005B308A to 0x005B3149) the hook item is made once by `InstantiateHook` (slot +0xa8),
+    /// with no crust node: one light, whatever hooks the owner holds.
+    #[test]
+    fn instantiate_without_a_target_makes_the_hook_item_once() {
+        let (_, made, _, _) = attach(lit_hook_items(), false, &[HOOK, HOOK]);
+        let lit: Vec<(usize, usize)> = made.lights.iter().map(|l| (l.item, l.copy)).collect();
+        assert_eq!(lit, [(1, 0)]);
+    }
 }
