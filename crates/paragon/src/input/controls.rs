@@ -1196,7 +1196,9 @@ pub(crate) fn drag_box(
                     .iter()
                     .filter_map(|(o, place)| {
                         let p = camera.world_to_viewport(eye, place.translation()).ok()?;
-                        (p.x >= low.x && p.x < high.x && p.y >= low.y && p.y < high.y).then_some(o.0)
+                        let size = (high - low).to_array();
+                        paragon_core::camera::contains_point_with_margin(low.to_array(), size, p.to_array(), [0.0; 2])
+                            .then_some(o.0)
                     })
                     .collect();
                 // `InclusiveDragSelect` (input 49, `IsDown` at 0x0071220F), the numbered input and not the Shift key itself.

@@ -987,6 +987,16 @@ pub struct Watched {
     pub hostile_targets: Vec<[f32; 3]>,
 }
 
+/// `Rect::ContainsPointWithMargin` (0x0070A9B0): the point `p` is in the rect at `origin` (left +0, top +4) of `size`
+/// (width +8, height +0xC) less `margin` from each end of its axis: on each, from origin + margin inclusive, up to short of
+/// origin + size - margin. Pixels.
+pub fn contains_point_with_margin(origin: [f32; 2], size: [f32; 2], p: [f32; 2], margin: [f32; 2]) -> bool {
+    origin[0] + margin[0] <= p[0]
+        && p[0] < size[0] - margin[0] + origin[0]
+        && origin[1] + margin[1] <= p[1]
+        && p[1] < size[1] - margin[1] + origin[1]
+}
+
 /// A look-at camera's frame in the game's space: the eye and its right, up and forward (the look-at of Bevy's, up being z).
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
@@ -1074,10 +1084,7 @@ impl View {
             (v[0] / (-v[2] * half * aspect) + 1.0) / 2.0 * self.size[0],
             (1.0 - v[1] / (-v[2] * half)) / 2.0 * self.size[1],
         ];
-        margin[0] <= pixel[0]
-            && pixel[0] < self.size[0] - margin[0]
-            && margin[1] <= pixel[1]
-            && pixel[1] < self.size[1] - margin[1]
+        contains_point_with_margin([0.0; 2], self.size, pixel, margin)
     }
 
     /// Part of `CameraControllerExplore::KeepInView`: `KeepInView` (0x00770BB0), whether the view holds still as the creature moves by `moved` this frame (the pan taking it
@@ -2704,5 +2711,112 @@ mod tests {
         let running = shake.offset();
         assert!(!shake.start([0.0, 0.0], [9.0, 9.0], 1.0));
         assert_eq!(shake.offset(), running);
+    }
+
+    /// `Rect::ContainsPointWithMargin` (0x0070A9B0, JL at 0x0070A9C4): x at left + marginX is inside, one short of it is not.
+    #[test]
+    fn a_point_on_the_low_x_bound_is_inside() {
+        assert!(contains_point_with_margin(
+            [0.0; 2],
+            [800.0, 400.0],
+            [10.0, 200.0],
+            [10.0, 0.0]
+        ));
+        assert!(!contains_point_with_margin(
+            [0.0; 2],
+            [800.0, 400.0],
+            [9.0, 200.0],
+            [10.0, 0.0]
+        ));
+    }
+
+    /// 0x0070A9B0 (JGE at 0x0070A9CF): x at left + width - marginX is outside, one short of it is inside.
+    #[test]
+    fn a_point_on_the_high_x_bound_is_outside() {
+        assert!(!contains_point_with_margin(
+            [0.0; 2],
+            [800.0, 400.0],
+            [790.0, 200.0],
+            [10.0, 0.0]
+        ));
+        assert!(contains_point_with_margin(
+            [0.0; 2],
+            [800.0, 400.0],
+            [789.0, 200.0],
+            [10.0, 0.0]
+        ));
+    }
+
+    /// 0x0070A9B0 (JL at 0x0070A9E0, JGE at 0x0070A9EB): y at top + marginY is inside, at top + height - marginY outside.
+    #[test]
+    fn the_y_bounds_are_inclusive_low_and_exclusive_high() {
+        let inside = |y: f32| contains_point_with_margin([0.0; 2], [800.0, 400.0], [400.0, y], [0.0, 20.0]);
+        assert!(inside(20.0));
+        assert!(!inside(19.0));
+        assert!(!inside(380.0));
+        assert!(inside(379.0));
+    }
+
+    /// 0x0070A9B0: marginX (the second argument) moves only the x bounds and marginY (the third) only the y bounds, each in
+    /// from both ends.
+    #[test]
+    fn each_margin_moves_only_its_own_axis_from_both_ends() {
+        let inside = |p: [f32; 2]| contains_point_with_margin([0.0; 2], [800.0, 400.0], p, [10.0, 20.0]);
+        assert!(inside([15.0, 200.0]), "x past 10, though short of 20");
+        assert!(!inside([400.0, 15.0]), "y short of 20, though past 10");
+        assert!(inside([785.0, 200.0]), "x short of 790");
+        assert!(!inside([400.0, 385.0]), "y past 380");
+    }
+
+    /// 0x0070A9B0: the bounds run from the rect's left (+0) and top (+4), its width (+8) and height (+0xC) measured from them.
+    #[test]
+    fn the_bounds_are_offset_by_the_rects_origin() {
+        let inside = |p: [f32; 2]| contains_point_with_margin([100.0, 50.0], [800.0, 400.0], p, [10.0, 20.0]);
+        assert!(inside([110.0, 200.0]));
+        assert!(!inside([109.0, 200.0]));
+        assert!(!inside([890.0, 200.0]));
+        assert!(inside([889.0, 200.0]));
+        assert!(inside([400.0, 70.0]));
+        assert!(!inside([400.0, 69.0]));
+        assert!(!inside([400.0, 430.0]));
+        assert!(inside([400.0, 429.0]));
+    }
+
+    /// 0x0070A9B0: true only with all four bounds held; any one failing alone, on either axis, gives false.
+    #[test]
+    fn any_one_bound_failing_gives_false() {
+        let inside = |p: [f32; 2]| contains_point_with_margin([0.0; 2], [100.0, 100.0], p, [10.0, 10.0]);
+        assert!(inside([50.0, 50.0]));
+        assert!(!inside([5.0, 50.0]));
+        assert!(!inside([95.0, 50.0]));
+        assert!(!inside([50.0, 5.0]));
+        assert!(!inside([50.0, 95.0]));
+    }
+
+    /// `World::IsObjectOnScreen` (0x007C4D20) tests the pixel against the client rect from 0 by 0x0070A9B0: a pixel on the
+    /// margin is on the screen, one on the size less the margin is not, on each axis.
+    #[test]
+    fn on_screen_holds_a_pixel_on_the_margin_and_not_one_on_the_size_less_it() {
+        let view = View {
+            at: [0.0; 3],
+            height: 0.0,
+            radius: 0.0,
+            pitch: 0.0,
+            yaw: 0.0,
+            fov: 1.0,
+            size: [800.0, 400.0],
+            focus_z: 0.0,
+            space: 0.0,
+        };
+        let frame = Frame::looking_at([0.0; 3], [0.0, 1.0, 0.0]);
+        let half = (view.fov / 2.0).tan();
+        // One metre ahead, at the fraction `u` of the half-width right and `k` of the half-height up: pixel
+        // ((u + 1) / 2 * 800, (1 - k) / 2 * 400).
+        let at = |u: f32, k: f32| [u * (half * 2.0), 1.0, k * half];
+        let margin = [200.0, 100.0];
+        assert!(view.on_screen(&frame, at(-0.5, 0.0), margin), "x 200");
+        assert!(!view.on_screen(&frame, at(0.5, 0.0), margin), "x 600");
+        assert!(view.on_screen(&frame, at(0.0, 0.5), margin), "y 100");
+        assert!(!view.on_screen(&frame, at(0.0, -0.5), margin), "y 300");
     }
 }
