@@ -52,7 +52,6 @@ impl ContextCommand {
     /// keeping its spaces), if it is one of these.
     pub fn parse(name: &str, raw: &str) -> Option<Self> {
         let args = raw.trim();
-        let split = || args.split_once(' ').map(|(g, t)| (g.to_owned(), t.trim().to_owned()));
         Some(match name {
             "CreateContext" => Self::Create(args.to_owned()),
             "PushContext" => Self::Push(args.to_owned()),
@@ -63,14 +62,17 @@ impl ContextCommand {
                 let (group, text) = Self::group_and_text(raw);
                 Self::Enable(group, text)
             }
-            "BlockGameMessage" => split().map(|(g, t)| Self::Block(g, t))?,
+            "BlockGameMessage" => {
+                let (group, text) = Self::group_and_text(raw);
+                Self::Block(group, text)
+            }
             "BlockGameMessagesByDefault" => Self::BlockByDefault(args.to_owned()),
             _ => return None,
         })
     }
 
-    /// `EnableGameMessage`'s (0x0051C1B0) split of its argument, untrimmed: the group is what comes before the first
-    /// space (`wstring::find` 0x0051C1FD), the text all after it. With no space the find gives npos, so the group is
+    /// `EnableGameMessage`'s (0x0051C1B0) and `BlockGameMessage`'s (0x0051C2A0) split of its argument, untrimmed: the
+    /// group is what comes before the first space (`wstring::find` 0x0051C1FD, 0x0051C2ED), the text all after it. With no space the find gives npos, so the group is
     /// the whole argument and, npos + 1 wrapping to 0, so is the text.
     fn group_and_text(args: &str) -> (String, String) {
         let (group, text) = args.split_once(' ').unwrap_or((args, args));
@@ -90,7 +92,7 @@ impl ContextCommands {
 }
 
 /// The movies' commands applied, in the order they came. A name no group has is dropped by all but `CreateContext`
-/// and `EnableGameMessage`, which make it.
+/// and the two messages', `EnableGameMessage` and `BlockGameMessage`, which make it.
 pub fn interface(commands: Res<ContextCommands>, mut modes: ResMut<InputModes>) {
     let commands = std::mem::take(&mut *commands.0.lock().unwrap());
     for command in commands {
@@ -124,9 +126,8 @@ pub fn interface(commands: Res<ContextCommands>, mut modes: ResMut<InputModes>) 
                 modes.allow_text(g, &text);
             }
             ContextCommand::Block(name, text) => {
-                if let Some(g) = modes.named(&name) {
-                    modes.bar_text(g, &text);
-                }
+                let g = modes.create(&name);
+                modes.bar_text(g, &text);
             }
             ContextCommand::BlockByDefault(name) => {
                 if let Some(g) = modes.named(&name) {
@@ -618,5 +619,78 @@ mod tests {
         );
         assert!(modes.allows_text("OpenMenuMessage"));
         assert!(modes.allows_text("CloseMenuMessage"));
+    }
+
+    #[test]
+    fn block_game_message_stops_the_text_another_group_allows() {
+        let mut commands = MENU_ON.to_vec();
+        commands.push(("CreateContext", "PopupContext"));
+        commands.push(("BlockGameMessage", "PopupContext OpenMenuMessage"));
+        let modes = run(InputModes::default(), &commands);
+        assert!(modes.allows_text("OpenMenuMessage"));
+        let mut modes = run(modes, &[("ActivateContext", "PopupContext")]);
+        assert!(!modes.allows_text("OpenMenuMessage"));
+        modes = run(modes, &[("DeactivateContext", "PopupContext")]);
+        assert!(modes.allows_text("OpenMenuMessage"));
+    }
+
+    #[test]
+    fn block_game_message_splits_at_the_first_space_untrimmed() {
+        let block = |args| ContextCommand::parse("BlockGameMessage", args);
+        assert_eq!(
+            block("PopupContext SelectResponseMessage 3"),
+            Some(ContextCommand::Block(
+                "PopupContext".into(),
+                "SelectResponseMessage 3".into()
+            ))
+        );
+        assert_eq!(
+            block("PopupContext  OpenMenuMessage "),
+            Some(ContextCommand::Block("PopupContext".into(), " OpenMenuMessage ".into()))
+        );
+        assert_eq!(
+            block(" PopupContext OpenMenuMessage"),
+            Some(ContextCommand::Block("".into(), "PopupContext OpenMenuMessage".into()))
+        );
+    }
+
+    #[test]
+    fn block_game_message_without_a_space_names_group_and_text_alike() {
+        assert_eq!(
+            ContextCommand::parse("BlockGameMessage", "OpenMenuMessage"),
+            Some(ContextCommand::Block(
+                "OpenMenuMessage".into(),
+                "OpenMenuMessage".into()
+            ))
+        );
+        let mut commands = MENU_ON.to_vec();
+        commands.push(("BlockGameMessage", "OpenMenuMessage"));
+        commands.push(("ActivateContext", "OpenMenuMessage"));
+        let modes = run(InputModes::default(), &commands);
+        assert!(!modes.allows_text("OpenMenuMessage"));
+    }
+
+    #[test]
+    fn block_game_message_makes_a_group_for_an_unknown_name() {
+        let mut commands = MENU_ON.to_vec();
+        commands.push(("BlockGameMessage", "PopupContext OpenMenuMessage"));
+        let modes = run(InputModes::default(), &commands);
+        assert!(modes.named("PopupContext").is_some());
+        assert!(modes.allows_text("OpenMenuMessage"));
+        let modes = run(modes, &[("ActivateContext", "PopupContext")]);
+        assert!(!modes.allows_text("OpenMenuMessage"));
+    }
+
+    #[test]
+    fn block_game_message_again_keeps_the_texts_the_group_stops() {
+        let mut commands = MENU_ON.to_vec();
+        commands.push(("EnableGameMessage", "MenuContext CloseMenuMessage"));
+        commands.push(("BlockGameMessage", "PopupContext OpenMenuMessage"));
+        commands.push(("BlockGameMessage", "PopupContext CloseMenuMessage"));
+        commands.push(("BlockGameMessage", "PopupContext OpenMenuMessage"));
+        commands.push(("ActivateContext", "PopupContext"));
+        let modes = run(InputModes::default(), &commands);
+        assert!(!modes.allows_text("OpenMenuMessage"));
+        assert!(!modes.allows_text("CloseMenuMessage"));
     }
 }
