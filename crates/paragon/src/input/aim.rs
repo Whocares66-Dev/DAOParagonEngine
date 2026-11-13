@@ -869,9 +869,9 @@ fn update_aim(
     }
 }
 
-/// 0x004EB340: two discs on the ground meet.
+/// 0x004EB340 (`paragon_core::angle::within_radius_2d`): two discs on the ground meet.
 fn discs_meet(a: Vec2, ra: f32, b: Vec2, rb: f32) -> bool {
-    a.distance_squared(b) <= (ra + rb) * (ra + rb)
+    paragon_core::angle::within_radius_2d(a.to_array(), ra, b.to_array(), rb)
 }
 
 /// 0x004EB3B0: a disc (`p`, `r`) and a cone from `apex` along `direction`, `angle` degrees wide and `length` long: the

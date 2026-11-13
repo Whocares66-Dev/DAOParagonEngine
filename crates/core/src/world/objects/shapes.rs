@@ -97,11 +97,9 @@ pub(super) fn in_shape(at: [f32; 3], space: f32, shape: i32, l: &Location, a: f3
     }
 }
 
-/// 0x004EB340: the ground distance between centres squared at most (`space` + `reach`) squared.
+/// 0x004EB340 ([`crate::angle::within_radius_2d`]) of the object's circle and the shape's, on the ground.
 fn within(at: [f32; 3], space: f32, centre: [f32; 3], reach: f32) -> bool {
-    let (dx, dy) = (at[0] - centre[0], at[1] - centre[1]);
-    let reach = space + reach;
-    dy * dy + dx * dx <= reach * reach
+    crate::angle::within_radius_2d([at[0], at[1]], space, [centre[0], centre[1]], reach)
 }
 
 /// The cone (0x004EB3B0): `angle` its whole width in degrees, refused outside 0 to 180 (the float 180 at 0x00AF14D0),

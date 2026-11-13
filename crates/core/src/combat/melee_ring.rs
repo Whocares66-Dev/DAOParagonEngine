@@ -40,8 +40,8 @@
 //! The bodies (`refresh_bodies`; RefreshMeleeRing, ID 14701, and `MeleeRing::MarkPerceivedBody` `0x007CC870`,
 //! DAOLib dev/TURN_BASED.md, "Melee ring: bodies"): every frame a ring that has a claimant records the creatures its owner
 //! perceives as standing on the places their bodies cover, the nearer to the centre keeping a place, and any claim and
-//! margin on a place so covered is gone. Read: a body counts when its centre is, in 2D, strictly within the ring's stored
-//! radius (+0x10) plus its own PersonalSpace of the centre (`0x004EB340`); inside the radius it is placed ON the radius;
+//! margin on a place so covered is gone. Read: a body counts when its centre is, in 2D, within the ring's stored
+//! radius (+0x10) plus its own PersonalSpace of the centre, the bound included (`0x004EB340`); inside the radius it is placed ON the radius;
 //! `MeleeRing::PlacesCoveredBy` (`0x007CC730`) takes the place under its bearing and walks up and down from it, each way
 //! stopping on a near-only place or at `0x007CB700` (true) or `0x007CB790` (false), then the id goes to the
 //! guard slot (+0x14) of two places beyond each end (`0x007CB920`); `MeleeRing::ClearBody` (`0x007CBBF0`) first clears the body's
@@ -741,8 +741,8 @@ fn place_of(centre: [f32; 2], at: [f32; 2]) -> i32 {
     (bearing(x, y) / STEP) as i32
 }
 
-/// The places a body covers (`MeleeRing::PlacesCoveredBy` `0x007CC730`): none unless its centre is, in x and y, strictly
-/// within the ring's stored radius plus `width` (its PersonalSpace) of the ring's centre (`0x004EB340`); inside the radius
+/// The places a body covers (`MeleeRing::PlacesCoveredBy` `0x007CC730`): none unless its centre is, in x and y, within
+/// the ring's stored radius plus `width` (its PersonalSpace) of the ring's centre, the bound included (`0x004EB340`); inside the radius
 /// it is put ON the radius; then the place under its bearing and the ones up and down from it, each way until a place
 /// is turned away by `0x007CB700` (normalize(the place's middle, `0x007CB620`: the mean of its two vertices) against
 /// normalize(the point less the ring's centre): a negative dot product) or by `0x007CB790` (not covered: the body's circle,
@@ -753,10 +753,10 @@ fn place_of(centre: [f32; 2], at: [f32; 2]) -> i32 {
 /// all. The places in the walk's order: the place under the bearing, the up run, then the down run.
 fn body_places(centre: [f32; 2], radius: f32, at: [f32; 2], width: f32, near: &[bool; PLACES]) -> Vec<usize> {
     let (dx, dy) = (at[0] - centre[0], at[1] - centre[1]);
-    let d = dx.hypot(dy);
-    if d * d >= (width + radius) * (width + radius) {
+    if !crate::angle::within_radius_2d(at, width, centre, radius) {
         return Vec::new();
     }
+    let d = dx.hypot(dy);
     // `MarkPerceivedBody` (0x007CC870) puts the point on the radius only when it lies inside it (0x007CC934) and its squared
     // distance from the centre, at the ring's height, is above 1e-6 (0x007CC969 against the float at 0x00B23120): a body
     // within a millimetre of the centre stays where it is.
@@ -1216,12 +1216,15 @@ mod tests {
         assert!(spot(&mut world, b, target, &|p| apart(p, [0.0, 0.0]) <= 1.84).is_none());
     }
 
-    /// A body counts only strictly within the ring's stored radius plus its PersonalSpace of the centre (1.65 + 0.35 = 2.0 m),
-    /// and inside the radius it is placed on the radius; a place it covers loses its claim.
+    /// A body counts within the ring's stored radius plus its PersonalSpace of the centre, the bound included (0x004EB340),
+    /// and inside the radius it is placed on the radius; a place it covers loses its claim. 1.65 + 0.35 as floats sums,
+    /// unrounded, to just under 2 m, so a body 2.0 m away is out; with 1.5 + 0.5, exactly 2, it is in.
     #[test]
     fn a_body_counts_within_the_stored_radius_and_its_space() {
         let run = body_places([0.0, 0.0], 1.65, [0.0, 2.0], 0.35, &[false; PLACES]);
-        assert!(run.is_empty(), "exactly the bound is not within it");
+        assert!(run.is_empty(), "1.99999997 m of reach does not take 2.0 m");
+        let run = body_places([0.0, 0.0], 1.5, [0.0, 2.0], 0.5, &[false; PLACES]);
+        assert!(!run.is_empty(), "exactly the bound is within it");
         let run = body_places([0.0, 0.0], 1.65, [0.0, 1.99], 0.35, &[false; PLACES]);
         assert!(run.contains(&0), "{run:?}");
         // Inside the radius: on the radius, the same places as a body standing on it.

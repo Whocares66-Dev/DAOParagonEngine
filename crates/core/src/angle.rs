@@ -257,6 +257,18 @@ pub fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
     ay * by + ax * bx + az * bz
 }
 
+/// `Geometry::WithinRadius2D` (0x004EB340): whether a circle of radius `ra` about `a` and one of `rb` about `b` meet on the
+/// ground, edges touching included. The difference is taken in single precision (`SUBPS`, 0x004EB355); dy² + dx² is summed
+/// on the x87 stack, where the squares are exact, plus 0² (`FLDZ`, 0x004EB377), and stored as a float (0x004EB37F); the
+/// radii's sum and its square are left unrounded on the stack (0x004EB365 to 0x004EB389). In when the stored sum is at most
+/// that square (`FCOMPP`, `TEST AH, 0x41`, `JP` at 0x004EB38B to 0x004EB392); a NaN is out.
+pub fn within_radius_2d(a: [f32; 2], ra: f32, b: [f32; 2], rb: f32) -> bool {
+    let (dx, dy) = (f64::from(a[0] - b[0]), f64::from(a[1] - b[1]));
+    let squared = (dy * dy + dx * dx) as f32;
+    let reach = f64::from(ra) + f64::from(rb);
+    f64::from(squared) <= reach * reach
+}
+
 /// `Quaternion::GetYAxis` (0x004CBD30): +Y turned by the quaternion (x, y, z, w), not normalized first:
 /// (2(xy - wz), 1 - 2(x² + z²), 2(zy + xw)). The loaders give an object this as its orientation vector
 /// (`CCObject::ReadFields` 0x0069AC75, `LoadFromStruct` 0x00698F84, `LoadPlacementFromStruct` 0x00697BD2): tilted where the
@@ -337,5 +349,80 @@ mod exe_vector_tests {
         assert_eq!(degrees_to_radians(90.0), (90.0_f64 * RADIANS_PER_DEGREE) as f32);
         assert_ne!(degrees_to_radians(90.0), 90.0_f32.to_radians());
         assert_eq!(degrees_to_radians(0.0), 0.0);
+    }
+
+    /// 0x004EB340: the circles meet when the squared ground distance is at most the radii's sum squared (`FCOMPP`,
+    /// `TEST AH, 0x41`, `JP` at 0x004EB38B to 0x004EB392): touching counts.
+    #[test]
+    fn circles_meet_when_touching() {
+        assert!(within_radius_2d([0.0, 0.0], 0.5, [3.0, 0.0], 2.5));
+        assert!(
+            within_radius_2d([1.0, 1.0], 2.0, [4.0, 5.0], 3.0),
+            "5 apart, radii summing to 5"
+        );
+        assert!(
+            within_radius_2d([2.0, -3.0], 0.0, [2.0, -3.0], 0.0),
+            "one point, no radii"
+        );
+    }
+
+    /// 0x004EB340: circles further apart than the radii's sum do not meet.
+    #[test]
+    fn circles_further_apart_than_their_radii_do_not_meet() {
+        assert!(!within_radius_2d([0.0, 0.0], 0.4, [3.0, 0.0], 2.5));
+        assert!(!within_radius_2d([1.0, 1.0], 2.0, [4.0, 5.0], 2.9));
+    }
+
+    /// 0x004EB340: the answer is the same with the circles swapped, each difference squared (0x004EB36D, 0x004EB371) and
+    /// the radii added (0x004EB368).
+    #[test]
+    fn swapping_the_circles_changes_nothing() {
+        let (a, ra, b, rb) = ([1.25, -7.5], 3.0, [-4.0, 12.125], 17.0);
+        assert_eq!(within_radius_2d(a, ra, b, rb), within_radius_2d(b, rb, a, ra));
+        assert_eq!(within_radius_2d(a, ra, b, 18.0), within_radius_2d(b, 18.0, a, ra));
+        assert!(!within_radius_2d(a, ra, b, rb) && within_radius_2d(a, ra, b, 18.0));
+    }
+
+    /// 0x004EB355: the difference of the centres is rounded to a float (`SUBPS`) before it is squared. 1e8 less -3.5 is
+    /// 100000003.5, rounded to 1e8, so radii 1e8 and 2 meet although the exact distance is beyond their sum.
+    #[test]
+    fn the_difference_is_rounded_to_a_float_first() {
+        assert!(within_radius_2d([1e8, 0.0], 1e8, [-3.5, 0.0], 2.0));
+    }
+
+    /// 0x004EB37F: the exact dy² + dx² is rounded to a float once. 4097² + 1.5² = 16785411.25 rounds up to 16785412, past
+    /// (4097 + 0.0003)², about 16785411.46: they do not meet. Squares rounded first (16785410) would meet.
+    #[test]
+    fn the_sum_of_squares_is_rounded_once_to_a_float() {
+        assert!(!within_radius_2d([0.0, 0.0], 4097.0, [4097.0, 1.5], 0.0003));
+        assert!(
+            within_radius_2d([0.0, 0.0], 4097.0, [4097.0, 1.5], 0.0004),
+            "(4097.0004)² is about 16785412.28"
+        );
+    }
+
+    /// 0x004EB365 to 0x004EB389: the radii's sum and its square stay unrounded. 1.65 + 0.35 as floats is 1.99999997, not
+    /// the float sum 2.0, so a centre 2.0 away does not meet; one 1.9 away does.
+    #[test]
+    fn the_radii_sum_is_not_rounded_to_a_float() {
+        assert!(!within_radius_2d([0.0, 0.0], 1.65, [0.0, 2.0], 0.35));
+        assert!(within_radius_2d([0.0, 0.0], 1.65, [0.0, 1.9], 0.35));
+    }
+
+    /// 0x004EB392: an unordered compare (C3, C2, C0 set) takes the `JP` to 0: a NaN anywhere does not meet.
+    #[test]
+    fn a_nan_does_not_meet() {
+        let nan = f32::NAN;
+        assert!(!within_radius_2d([nan, 0.0], 1.0, [0.0, 0.0], 1.0));
+        assert!(!within_radius_2d([0.0, 0.0], 1.0, [0.0, nan], 1.0));
+        assert!(!within_radius_2d([0.0, 0.0], nan, [0.0, 0.0], 1.0));
+        assert!(!within_radius_2d([0.0, 0.0], 1.0, [0.0, 0.0], nan));
+    }
+
+    /// 0x004EB389: the radii's sum is squared, so its sign does not count: radii -1 and -1 reach 2.
+    #[test]
+    fn negative_radii_reach_as_far_as_positive_ones() {
+        assert!(within_radius_2d([0.0, 0.0], -1.0, [2.0, 0.0], -1.0));
+        assert!(!within_radius_2d([0.0, 0.0], -1.0, [2.5, 0.0], -1.0));
     }
 }
