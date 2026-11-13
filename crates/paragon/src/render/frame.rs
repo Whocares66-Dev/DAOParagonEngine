@@ -1846,6 +1846,61 @@ mod tests {
         assert_eq!(effects.first[0].get("Value"), 5.0);
     }
 
+    /// FBFloat32Resource::OnEvent 0x0045F4B0: the frame's start (event 2) moves a running ramp on by the frame's
+    /// seconds (g_effectDeltaTime 0x00C1E8B8), its value along it.
+    #[test]
+    fn the_frames_start_advances_a_running_ramp_by_the_frames_seconds() {
+        let mut effects = FrameEffects::default();
+        let mut i = holding(6.0);
+        i.floats[0].ramp = Some(ramp(2.0, 4.0, 0.0));
+        effects.first.push(i);
+        effects.begin_frame(1.0, false);
+        assert_eq!(effects.first[0].floats[0].ramp.expect("ramp").elapsed, 1.0);
+        assert_eq!(effects.first[0].get("Value"), 3.0);
+        effects.begin_frame(0.5, false);
+        assert_eq!(effects.first[0].floats[0].ramp.expect("ramp").elapsed, 1.5);
+        assert_eq!(effects.first[0].get("Value"), 3.5);
+    }
+
+    /// A ramp that has ended (its running byte at +0x54 clear, 0x0045F4B7) is not advanced: the value stays.
+    #[test]
+    fn the_frames_start_leaves_an_ended_ramp() {
+        let mut effects = FrameEffects::default();
+        effects.first.push(holding(6.0));
+        effects.begin_frame(1.0, false);
+        assert!(effects.first[0].floats[0].ramp.is_none());
+        assert_eq!(effects.first[0].get("Value"), 6.0);
+    }
+
+    /// Only event 2 advances (0x0045F4B5): Start (event 0, from SetEnabled 0x0045FA10) leaves the ramp where it is.
+    #[test]
+    fn another_event_does_not_move_the_ramp() {
+        let mut effects = FrameEffects::default();
+        let mut i = holding(6.0);
+        i.floats[0].ramp = Some(ramp(2.0, 4.0, 1.0));
+        effects.first.push(i);
+        effects.set_enabled((List::First, 0), false);
+        effects.set_enabled((List::First, 0), true);
+        assert_eq!(effects.first[0].floats[0].ramp.expect("ramp").elapsed, 1.0);
+        assert_eq!(effects.first[0].get("Value"), 3.0);
+    }
+
+    /// A frame carrying the ramp to its duration or past stops it at the target (Advance clears the running byte at
+    /// 0x0045F0E0), and later frames do not advance it (0x0045F4B7).
+    #[test]
+    fn a_ramp_carried_past_its_duration_stops_at_the_target() {
+        let mut effects = FrameEffects::default();
+        let mut i = holding(6.0);
+        i.floats[0].ramp = Some(ramp(2.0, 4.0, 3.0));
+        effects.first.push(i);
+        effects.begin_frame(5.0, false);
+        assert!(effects.first[0].floats[0].ramp.is_none());
+        assert_eq!(effects.first[0].get("Value"), 6.0);
+        effects.begin_frame(1.0, false);
+        assert!(effects.first[0].floats[0].ramp.is_none());
+        assert_eq!(effects.first[0].get("Value"), 6.0);
+    }
+
     /// A ramp with no duration above 0, or a time not short of it, is left as it is (0x0045F08A, 0x0045F099).
     #[test]
     fn a_ramp_not_running_forward_does_not_move() {
