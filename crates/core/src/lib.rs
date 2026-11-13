@@ -75,6 +75,7 @@ pub mod selection_ring;
 pub mod shadow_maps;
 pub mod sound_set;
 pub mod speedtree_wind;
+pub mod splat_object_vertex_pool;
 pub mod staging;
 pub mod store;
 pub mod strafe;

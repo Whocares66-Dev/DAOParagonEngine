@@ -8,6 +8,7 @@ use crate::render::vfx::emitter::{EmitterSim, Lcg};
 use bevy::mesh::Indices;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
+use paragon_core::splat_object_vertex_pool::splat_object_vertex_pool;
 
 /// Live splats an emitter keeps: the batch's capacity (0x00AF7EA0, read at 0x00561129); a further one is dropped (0x00562B40).
 const MOST_SPLATS: usize = 5;
@@ -109,9 +110,9 @@ pub(crate) fn update_splats(records: &mut Vec<SplatRecord>, splat: &daolib_sys::
     });
 }
 
-/// An emitter's splats into their mesh (`FillSplats` 0x00540090, `SetSlotColour` 0x00562C90; the slot's vertices 0x00562760):
-/// u, v the sample's share of the grid, the frame the record's, the colour the splat's own age map by the batch's multiplier,
-/// its alpha by the vertex's validity; each square's diagonal alternating with (i xor j).
+/// An emitter's splats into their mesh (`FillSplats` 0x00540090, `SetSlotColour` 0x00562C90): a slot of the vertex pool
+/// to each live splat, its uvs and triangles as the pool lays them out ([`splat_object_vertex_pool`] 0x00562760), the frame
+/// the record's, the colour the splat's own age map by the batch's multiplier, its alpha by the vertex's validity.
 pub(crate) fn draw_splats(
     sim: &EmitterSim,
     emitter: &Emitter,
@@ -135,43 +136,26 @@ pub(crate) fn draw_splats(
         return;
     }
     let Some(mut mesh) = meshes.get_mut(handle) else { return };
-    let (columns, rows) = (splat.samples_width as usize, splat.samples_height as usize);
-    let (mut positions, mut uvs, mut frames, mut colours) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let mut indices: Vec<u32> = Vec::new();
+    let pool = splat_object_vertex_pool(splat.samples_width, splat.samples_height, sim.splats.len() as u32);
+    let (mut positions, mut frames, mut colours) = (Vec::new(), Vec::new(), Vec::new());
     for record in &sim.splats {
         // The call at 0x0054023C.
         let (colour, _, _) = evaluate_age_map(&splat.age_map, record.age * record.inv_life);
         let colour = (colour * sim.live.splat_colour).clamp(Vec4::ZERO, Vec4::ONE);
-        let base = positions.len() as u32;
-        for (at, (place, valid)) in record.vertices.iter().enumerate() {
+        for (place, valid) in &record.vertices {
             positions.push(place.to_array());
-            uvs.push([
-                (at % columns) as f32 / (columns - 1) as f32,
-                (at / columns) as f32 / (rows - 1) as f32,
-            ]);
             frames.push([record.frame, 0.0]);
             colours.push([colour.x, colour.y, colour.z, colour.w * valid]);
-        }
-        for j in 0..rows - 1 {
-            for i in 0..columns - 1 {
-                let corner = |r: usize, c: usize| base + (r * columns + c) as u32;
-                let (a, b, c, d) = (corner(j, i), corner(j, i + 1), corner(j + 1, i), corner(j + 1, i + 1));
-                if (i ^ j) & 1 == 0 {
-                    indices.extend([a, b, d, a, d, c]);
-                } else {
-                    indices.extend([a, b, c, b, d, c]);
-                }
-            }
         }
     }
     let n = positions.len();
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, pool.uvs);
     mesh.insert_attribute(ATTRIBUTE_VFX_FRAME, frames);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 0.0, 1.0]; n]);
     mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[1.0f32, 0.0, 0.0, 1.0]; n]);
-    mesh.insert_indices(Indices::U32(indices));
+    mesh.insert_indices(Indices::U16(pool.indices));
 }
 
 #[cfg(test)]
