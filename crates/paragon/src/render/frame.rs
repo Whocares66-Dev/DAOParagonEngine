@@ -538,7 +538,18 @@ pub(crate) fn compile(file: &FrameEffectFile) -> Program {
         .flat_map(|s| &s.filters)
     {
         let mut assigned: HashMap<&str, Source> = HashMap::new();
+        // BindTargetToFilter 0x0045D2F0: a texture line binds as the file is read and is no instruction of the filter
+        // (its caller 0x00460590 queues nothing for it), so every run of the filter reads the target wherever the
+        // line stands; a texture parameter already bound keeps its first target. A back buffer resource is the
+        // scene's depth (index 1), which the depth of field's shaders read from the depth buffer.
         let mut textures: HashMap<&str, Texture> = HashMap::new();
+        for line in &filter.instructions {
+            if let FrameEffectInstruction::TextureFromResource { parameter, resource } = line {
+                if let Some(name) = target_named(resource) {
+                    textures.entry(parameter.as_str()).or_insert(Texture::Target(name));
+                }
+            }
+        }
         for line in &filter.instructions {
             match line {
                 FrameEffectInstruction::ParameterFromResource {
@@ -571,14 +582,8 @@ pub(crate) fn compile(file: &FrameEffectFile) -> Program {
                         assigned.insert(parameter, Source::TargetSize(name, *height));
                     }
                 }
-                FrameEffectInstruction::TextureFromResource { parameter, resource } => {
-                    // A back buffer resource is the scene's depth (index 1), which the depth of field's shaders read
-                    // from the depth buffer.
-                    // BindTargetToFilter 0x0045D2F0: a texture parameter already bound keeps its first target.
-                    if let Some(name) = target_named(resource) {
-                        textures.entry(parameter.as_str()).or_insert(Texture::Target(name));
-                    }
-                }
+                // Bound above, as the file is read.
+                FrameEffectInstruction::TextureFromResource { .. } => {}
                 FrameEffectInstruction::Bind { subject, slot, .. } => match subject {
                     // Slot 1 is the second target (`bind null at 1`), which Paragon's depth buffer stands in for.
                     _ if *slot != 0 => {}
@@ -2165,6 +2170,16 @@ mod tests {
     fn a_bound_texture_parameter_keeps_its_first_target() {
         let program = binding(&["Decal0 = One\n                    Decal0 = Two"]);
         assert_eq!(decals(&program), [Texture::Target("One".into())]);
+    }
+
+    /// The binding is made as the file is read (0x0045D39D sets it on the filter; the caller 0x00460590 queues no
+    /// instruction for it), so a run written before the texture line reads the target too, and the first line wins.
+    #[test]
+    fn a_run_before_the_texture_line_reads_the_target_too() {
+        let program = binding(&[
+            "run semantic GenerateAppliedLightMask\n                    Decal0 = One\n                    run semantic GenerateAppliedLightMask\n                    Decal0 = Two",
+        ]);
+        assert_eq!(decals(&program), vec![Texture::Target("One".into()); 3]);
     }
 
     /// 0x0045D33E: only a render target (kind 0) is bound; a float, or a name of no resource, leaves the parameter unbound.
