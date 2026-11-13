@@ -72,7 +72,7 @@ pub fn compute_spawn_count(
         _ => return 0,
     }
     // 0x0053ECAB: a NaN rate falls with one of 0 or less.
-    if !(rate > 0.0) {
+    if rate <= 0.0 || rate.is_nan() {
         *carry = 0.0;
         return 0;
     }
@@ -88,7 +88,7 @@ pub fn compute_spawn_count(
         *carry += length;
         let r = drawn(draws.signed_unit()) as f32;
         // 0x0053ED2E: 0 or less, or NaN, spawns nothing and keeps the carry.
-        if !(r > 0.0) {
+        if r <= 0.0 || r.is_nan() {
             return 0;
         }
         let n = cvttss2si((f64::from(*carry) * f64::from(r)) as f32);
@@ -104,7 +104,7 @@ pub fn compute_spawn_count(
     if range != 0.0 || range.is_nan() {
         let x = (drawn(draws.signed_unit()) * f64::from(dt)) as f32;
         // 0x0053EDA9: 1 or more, or NaN, is truncated.
-        if !(x < 1.0) {
+        if x >= 1.0 || x.is_nan() {
             return cvttss2si(x);
         }
         return if x < draws.unit() { 0 } else { 1 };
