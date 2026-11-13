@@ -750,6 +750,67 @@ mod tests {
         assert!((at(Vec3::new(2.0, 1.0, 2.0)) - Vec3::new(1.0, 1.0, 0.0)).length() < 1e-5);
     }
 
+    /// A box of whole metres, so that the caller's floor and ceil (0x00453240) leave it as it is.
+    fn ortho_of(min: Vec3, max: Vec3) -> Mat4 {
+        let fitted = Fitted { min, max, cast: true };
+        cascade_of(&[Vec3::X, Vec3::Y, Vec3::Z], Mat4::IDENTITY, &fitted, 512.0).clip_from_cascade
+    }
+
+    const BOX_MIN: Vec3 = Vec3::new(-3.0, 1.0, 2.0);
+    const BOX_MAX: Vec3 = Vec3::new(5.0, 4.0, 7.0);
+
+    /// `Matrix4x4f::OrthographicOffCenter` (0x004524D0): x scaled by 2/(right-left) and offset by
+    /// -(left+right)/(right-left), so left goes to -1 and right to +1.
+    #[test]
+    fn the_orthographic_takes_left_to_minus_one_and_right_to_one() {
+        let m = ortho_of(BOX_MIN, BOX_MAX);
+        assert_eq!(m.x_axis.x, 2.0 / 8.0);
+        assert_eq!(m.w_axis.x, -(-3.0 + 5.0) / 8.0);
+        assert!((m.project_point3(Vec3::new(-3.0, 2.0, 3.0)).x + 1.0).abs() < 1e-6);
+        assert!((m.project_point3(Vec3::new(5.0, 2.0, 3.0)).x - 1.0).abs() < 1e-6);
+    }
+
+    /// 0x004524D0: y by 2/(bottom-top) and -(top+bottom)/(bottom-top); FitProjection (0x00453240) gives top floor(min y)
+    /// and bottom ceil(max y), so min y goes to -1 and max y to +1.
+    #[test]
+    fn the_orthographic_takes_the_boxs_min_y_to_minus_one_and_max_y_to_one() {
+        let m = ortho_of(BOX_MIN, BOX_MAX);
+        assert_eq!(m.y_axis.y, 2.0 / 3.0);
+        assert_eq!(m.w_axis.y, -(1.0 + 4.0) / 3.0);
+        assert!((m.project_point3(Vec3::new(0.0, 1.0, 3.0)).y + 1.0).abs() < 1e-6);
+        assert!((m.project_point3(Vec3::new(0.0, 4.0, 3.0)).y - 1.0).abs() < 1e-6);
+        // Floor and ceil of a box off the metres (0x00453240): y from 1 to 4 again.
+        let off = ortho_of(Vec3::new(-2.5, 1.2, 2.0), Vec3::new(4.1, 3.4, 7.0));
+        assert_eq!(off.y_axis.y, m.y_axis.y);
+        assert_eq!(off.w_axis.y, m.w_axis.y);
+        assert_eq!(off.x_axis.x, m.x_axis.x);
+    }
+
+    /// 0x004524D0: depth by 1/(zFar-zNear) and -zNear/(zFar-zNear), so near goes to 0 and far to 1, unrounded.
+    #[test]
+    fn the_orthographic_takes_near_to_zero_and_far_to_one() {
+        let m = ortho_of(Vec3::new(-3.0, 1.0, 2.5), Vec3::new(5.0, 4.0, 7.5));
+        assert_eq!(m.z_axis.z, 1.0 / 5.0);
+        assert_eq!(m.w_axis.z, -2.5 / 5.0);
+        assert!(m.project_point3(Vec3::new(0.0, 2.0, 2.5)).z.abs() < 1e-6);
+        assert!((m.project_point3(Vec3::new(0.0, 2.0, 7.5)).z - 1.0).abs() < 1e-6);
+    }
+
+    /// 0x004524D0: the rest is the identity's (copied first, 0x004524D6), w kept at 1 (0x0045255A): no perspective.
+    #[test]
+    fn the_orthographic_is_the_identity_elsewhere() {
+        let m = ortho_of(BOX_MIN, BOX_MAX);
+        let d = [m.x_axis.x, m.y_axis.y, m.z_axis.z];
+        let t = [m.w_axis.x, m.w_axis.y, m.w_axis.z];
+        let expected = Mat4::from_cols(
+            Vec4::new(d[0], 0.0, 0.0, 0.0),
+            Vec4::new(0.0, d[1], 0.0, 0.0),
+            Vec4::new(0.0, 0.0, d[2], 0.0),
+            Vec4::new(t[0], t[1], t[2], 1.0),
+        );
+        assert_eq!(m, expected);
+    }
+
     /// `Partition::SetUmbraCameraParameters` (0x00451790): the light's camera sees a square image, the map's size (the
     /// descriptor's +4) a side both ways (pushed twice, 0x004517AB and 0x004517AC). So one texel is the same either way:
     /// the box's longer side over the map's size, whether the box is wide or tall, 512 at levels 1 and 2 and 1024 at 3.
