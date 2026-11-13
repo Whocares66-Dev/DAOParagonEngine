@@ -61,6 +61,11 @@ const CLOSE_PITCH_EASE: f32 = 0.1;
 /// The tactical pan's clearance sphere (`CameraRig::IsSphereClear` 0x006C28B0, not the wide one), metres.
 pub const CLEAR_RADIUS: f32 = 0.25;
 const PULL_IN: f32 = 15.0;
+/// `ApplyPullInHit`'s smallness (0x006C32C0): the float 1e-6 at 0x00B107FC, under which the pulled place's squared move
+/// (0x006C3452) or the want's difference from the pull (0x006C34D3) counts as none.
+const PULL_EPSILON: f32 = 1e-6;
+/// `ApplyPullInHit`'s back-move test: a move's dot with the look under the float 0.0 at 0x00B190A4 (0x006C34A7) is against it.
+const PULL_BACK_DOT: f32 = 0.0;
 const RELEASE_MAX: f32 = 15.0;
 const RELEASE_GAIN: f32 = 10.0;
 const RELEASE_BAND: f32 = 30.0;
@@ -934,7 +939,7 @@ impl Camera {
         let want = length(sub(touch, raw)).min((length(sub(pivot, raw)) - PULL_RADIUS).max(0.0));
         if let Some(was) = self.placed {
             let moved = sub(add(raw, scale(dir, want)), was);
-            if dot(moved, moved) > 1e-6 && dot(crate::angle::normalized(moved), dir) < 0.0 {
+            if dot(moved, moved) > PULL_EPSILON && dot(crate::angle::normalized(moved), dir) < PULL_BACK_DOT {
                 return;
             }
         }
