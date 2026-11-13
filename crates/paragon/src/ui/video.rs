@@ -722,7 +722,7 @@ mod start_tests {
             let world = &app.world().resource::<ScriptWorld>().0;
             assert!(
                 world.interface.mode_requests.iter().all(|r| r.mode == GameMode::Movie),
-                "no start menu asked for now"
+                "PlayStartupMovies answering true skips ReturnToStartMenu (JNZ 0x005DD5E4)"
             );
             assert_eq!(world.interface.mode_requests.len(), 1);
             assert!(world.interface.movie.active, "+0x84 set (0x006DC713)");
