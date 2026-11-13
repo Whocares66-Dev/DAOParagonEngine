@@ -299,7 +299,6 @@ impl EffectLibrary {
             .iter()
             .map(|item| {
                 let emitter = item.emitter.as_ref()?;
-                let tint = tint.filter(|_| emitter.use_variation_tint);
                 self.material(install, definitions, assets, look, emitter, tint)
             })
             .collect();
@@ -315,7 +314,7 @@ impl EffectLibrary {
                 } else {
                     (1, 1)
                 };
-                match self.material_object(install, definitions, assets, look, &splat.material, sheet, None)? {
+                match self.material_object(install, definitions, assets, look, &splat.material, sheet, None, false)? {
                     VfxMaterial::Sprite(handle) => Some(handle),
                     _ => None,
                 }

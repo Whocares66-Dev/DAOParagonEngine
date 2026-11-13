@@ -19,6 +19,35 @@ pub(crate) enum VfxMaterial {
     Mesh(Vec<Handle<Mesh>>, Handle<DaoVfxMesh>),
 }
 
+/// `GraphicsStructures::Object::SetVariationTint` (0x00546700) for one node of the object: what its material's
+/// `mml_vUserColorMultiplier` (the name at 0x00AF7F00) is once the object is given `tint`. The exe keeps the tint on the
+/// object (+0x2CC, 0x0054673F) and walks its renderable nodes (+0x5C, 0x00546773): a node whose blueprint answers
+/// UseVariationTint (slot 10, CALL 0x005467CC: a mesh's byte +0x1AA, 0x0057CF00) and that has a material instance
+/// (+0x150, 0x005467D8) has the parameter set to the tint (`SetParameter` 0x004F3F40, CALL 0x005467EA), in place of the
+/// value its material gave it; any other node keeps `own`, its material's value. `None` for `tint` is an object never
+/// given one (`VfxObject::SetTint` 0x007E9C70 is called only with a tint, 0x007EAA69 and 0x007EAA7F). With `own` None
+/// the answer is the tint written, None where none is.
+///
+/// The nodes it reaches are by kind (the switch at 0x005467B0): a mesh (1), a sprite emitter (6, 0x00550030) and a
+/// physics one (7), which are [`EffectLibrary::effect_meshes`] and [`EffectLibrary::material`]. A node of another kind
+/// (a light, which multiplies the kept tint into its colour itself, 0x0053CD90) is not written.
+///
+/// Left:
+/// - 0x005467B0, kinds 0x13 and 0x14, a mesh emitter (0x005832F0): the write goes to the node's own instance, which
+///   its particles are not drawn with (their batch overrides the material by its name, 0x0058346E); they take the kept
+///   tint in their colour at each draw (0x00583826, mesh_particles.rs).
+/// - 0x005467B0, kind 0x15, a weapon trail (0x005B0EF0; its flag 0x0058C170): a trail is switched on only for a
+///   projectile and a wielded weapon (trails.rs), objects that are given no tint.
+/// - 0x00546759, 0x00546806: the name's temporary string. 0x00546773-0x0054678D: the node list's bounds guard and its
+///   default (0x00C1EF60). 0x005467B7: the node's base from its renderable interface. 0x005467DC: SetParameter's third
+///   argument, how a new provider is made. 0x00546711, 0x00546821: the cookie and the exception frame.
+pub(crate) fn set_variation_tint(tint: Option<Vec4>, use_variation_tint: bool, own: Option<Vec4>) -> Option<Vec4> {
+    match tint {
+        Some(tint) if use_variation_tint => Some(tint),
+        _ => own,
+    }
+}
+
 impl EffectLibrary {
     /// An emitter's material: its material object (`<MMHMaterialObject>.mao`; the library, a
     /// `.mal`, only lists its objects' names), its definition's pass for its semantic, and the
@@ -43,6 +72,7 @@ impl EffectLibrary {
             &emitter.material,
             (emitter.flipbook_columns, emitter.flipbook_rows),
             tint,
+            emitter.use_variation_tint,
         )
     }
 
@@ -57,13 +87,14 @@ impl EffectLibrary {
         look: &AreaLook,
         object: &str,
     ) -> Option<Handle<DaoVfx>> {
-        match self.material_object(install, definitions, assets, look, object, (1, 1), None)? {
+        match self.material_object(install, definitions, assets, look, object, (1, 1), None, false)? {
             VfxMaterial::Sprite(handle) => Some(handle),
             VfxMaterial::Distortion(_) | VfxMaterial::Mesh(..) => None,
         }
     }
 
-    /// A material object's material, for a sheet of `columns` by `rows` frames (an emitter's; a trail's is 1 by 1).
+    /// A material object's material, for a sheet of `columns` by `rows` frames (an emitter's; a trail's is 1 by 1), its
+    /// object given `tint` and its node's UseVariationTint as `use_variation_tint` ([`set_variation_tint`]).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn material_object(
         &mut self,
@@ -74,10 +105,12 @@ impl EffectLibrary {
         object: &str,
         (flipbook_columns, flipbook_rows): (u32, u32),
         tint: Option<Vec4>,
+        use_variation_tint: bool,
     ) -> Option<VfxMaterial> {
         let object = object.to_ascii_lowercase();
         let key = format!(
-            "{object}/{flipbook_columns}x{flipbook_rows}/{tint:?}/{}",
+            "{object}/{flipbook_columns}x{flipbook_rows}/{:?}/{}",
+            set_variation_tint(tint, use_variation_tint, None),
             definitions.detail()
         );
         if let Some(found) = self.materials.get(&key) {
@@ -146,12 +179,9 @@ impl EffectLibrary {
             };
             let state = crate::render::material::pass_draw(definitions, &pass.state);
             // The material's own multiplier, or the effect's tint on a UseVariationTint node
-            // (SetTint, 0x00546700, writes the parameter).
-            let user_colour = tint.unwrap_or_else(|| {
-                parameter("mml_vUserColorMultiplier")
-                    .and_then(|v| crate::render::material::vector(&v))
-                    .unwrap_or(Vec4::ONE)
-            });
+            // (SetVariationTint, 0x00546700, writes the parameter).
+            let own = parameter("mml_vUserColorMultiplier").and_then(|v| crate::render::material::vector(&v));
+            let user_colour = set_variation_tint(tint, use_variation_tint, own).unwrap_or(Vec4::ONE);
             let texture = mao
                 .textures()
                 .into_iter()
@@ -225,7 +255,7 @@ impl EffectLibrary {
         if chunks.is_empty() {
             return None;
         }
-        let material = self.mesh_material(install, definitions, assets, look, &emitter.material, None)?;
+        let material = self.mesh_material(install, definitions, assets, look, &emitter.material, None, false)?;
         Some(VfxMaterial::Mesh(chunks, material))
     }
 
@@ -294,8 +324,9 @@ impl EffectLibrary {
             };
             // The effect's tint reaches only a mesh whose blueprint byte +0x1AA is set (UseVariationTint, slot 10 of the
             // node's blueprint, 0x0057CF00), SetVariationTint's test (0x005467C1..0x005467CC); the byte is false by default.
-            let tint = tint.filter(|_| mesh.use_variation_tint);
-            let Some(material) = self.mesh_material(install, definitions, assets, look, &mesh.material, tint) else {
+            let flagged = mesh.use_variation_tint;
+            let Some(material) = self.mesh_material(install, definitions, assets, look, &mesh.material, tint, flagged)
+            else {
                 continue;
             };
             made.push(EffectMesh {
@@ -308,10 +339,11 @@ impl EffectLibrary {
     }
 
     /// An effect mesh's material: its material object's pass, drawn where it is VFX.mat's Chunky family
-    /// (VFXChunky0.psh) or GeneralGui.mat's reticles (Reticle.psh, ReticleTint.psh). The row's tint is not laid on
-    /// it unless `tint` is given: SetVariationTint (0x00546700) writes the tint into mml_vUserColorMultiplier of a mesh
-    /// node (kind 1) whose blueprint byte +0x1AA (slot 10, 0x0057CF00) is set, as an emitter's +0x2BC; the caller gives
-    /// the tint only for a node with core's `MeshRef::use_variation_tint`.
+    /// (VFXChunky0.psh) or GeneralGui.mat's reticles (Reticle.psh, ReticleTint.psh). The row's tint is laid on it only
+    /// with `use_variation_tint`: SetVariationTint (0x00546700, [`set_variation_tint`]) writes the tint into
+    /// mml_vUserColorMultiplier of a mesh node (kind 1) whose blueprint byte +0x1AA (slot 10, 0x0057CF00) is set, as an
+    /// emitter's +0x2BC; the caller gives the node's `MeshRef::use_variation_tint` of core.
+    #[allow(clippy::too_many_arguments)]
     fn mesh_material(
         &mut self,
         install: &daolib_sys::Index,
@@ -320,9 +352,14 @@ impl EffectLibrary {
         look: &AreaLook,
         object: &str,
         tint: Option<Vec4>,
+        use_variation_tint: bool,
     ) -> Option<Handle<DaoVfxMesh>> {
         let object = object.to_ascii_lowercase();
-        let key = format!("{object}/{tint:?}/{}", definitions.detail());
+        let key = format!(
+            "{object}/{:?}/{}",
+            set_variation_tint(tint, use_variation_tint, None),
+            definitions.detail()
+        );
         if let Some(found) = self.mesh_materials.get(&key) {
             return found.clone();
         }
@@ -368,11 +405,8 @@ impl EffectLibrary {
             let decal = self
                 .image(install, &mut assets.images, &texture)
                 .ok_or_else(|| format!("{object}.mao: {texture} not read"))?;
-            let user_colour = tint.unwrap_or_else(|| {
-                parameter("mml_vUserColorMultiplier")
-                    .and_then(|v| crate::render::material::vector(&v))
-                    .unwrap_or(Vec4::ONE)
-            });
+            let own = parameter("mml_vUserColorMultiplier").and_then(|v| crate::render::material::vector(&v));
+            let user_colour = set_variation_tint(tint, use_variation_tint, own).unwrap_or(Vec4::ONE);
             let mut fog = DaoVfxParams::default();
             fog_into(&mut fog, look);
             Ok(assets.mesh_materials.add(DaoVfxMesh {
@@ -500,5 +534,54 @@ pub(crate) fn fog_to_materials(
         if let Some(mut m) = materials.get_mut(handle) {
             fog_into(&mut m.params, &look);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fixture: a tint an object is given.
+    const TINT: Vec4 = Vec4::new(0.25, 0.5, 0.75, 0.5);
+    /// Fixture: a material's own mml_vUserColorMultiplier.
+    const OWN: Vec4 = Vec4::new(2.0, 3.0, 4.0, 1.0);
+
+    /// SetVariationTint 0x00546700: a node whose blueprint answers UseVariationTint (0x005467CC) has the parameter set
+    /// to the tint, all four components (CALL 0x005467EA), in place of its material's own value.
+    #[test]
+    fn set_variation_tint_0x00546700_a_flagged_node_takes_the_tint_in_place_of_its_own() {
+        assert_eq!(set_variation_tint(Some(TINT), true, Some(OWN)), Some(TINT));
+    }
+
+    /// SetVariationTint 0x00546700: a node whose blueprint does not answer UseVariationTint (JZ 0x005467D0) is not
+    /// written, so it keeps its material's own value.
+    #[test]
+    fn set_variation_tint_0x00546700_an_unflagged_node_keeps_its_own() {
+        assert_eq!(set_variation_tint(Some(TINT), false, Some(OWN)), Some(OWN));
+    }
+
+    /// SetVariationTint 0x00546700 is called only with a tint (0x007EAA69, 0x007EAA7F): on an object given none, no node
+    /// is written, flagged or not.
+    #[test]
+    fn set_variation_tint_0x00546700_no_tint_writes_no_node() {
+        assert_eq!(set_variation_tint(None, true, Some(OWN)), Some(OWN));
+        assert_eq!(set_variation_tint(None, false, Some(OWN)), Some(OWN));
+    }
+
+    /// SetVariationTint 0x00546700: SetParameter adds the parameter where the material has none (0x004F3FAF), so a
+    /// flagged node with no value of its own still takes the tint; with nothing written there is no value.
+    #[test]
+    fn set_variation_tint_0x00546700_a_material_with_no_multiplier_of_its_own() {
+        assert_eq!(set_variation_tint(Some(TINT), true, None), Some(TINT));
+        assert_eq!(set_variation_tint(Some(TINT), false, None), None);
+        assert_eq!(set_variation_tint(None, true, None), None);
+    }
+
+    /// SetVariationTint 0x00546700 writes the tint itself, not a product with the material's value: a tint of zero
+    /// leaves zero, and the material's value is no factor of it.
+    #[test]
+    fn set_variation_tint_0x00546700_the_tint_replaces_and_does_not_multiply() {
+        assert_eq!(set_variation_tint(Some(Vec4::ZERO), true, Some(OWN)), Some(Vec4::ZERO));
+        assert_ne!(set_variation_tint(Some(TINT), true, Some(OWN)), Some(TINT * OWN));
     }
 }
