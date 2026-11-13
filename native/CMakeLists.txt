@@ -23,12 +23,34 @@ message(STATUS "DAOLib: ${DAOLIB_DIR}")
 set(DAO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${DAOLIB_DIR}" "${CMAKE_BINARY_DIR}/daolib" EXCLUDE_FROM_ALL)
 
-include(physx.cmake)
+# DAOLib's core and PhysX are built once per key in a shared folder (native/prebuilt, crates/daolib-sys/build.rs) and
+# linked from there. Under DAOLIB_DIR (no pin to name the core by) the core is built here; the add_subdirectory above
+# stays either way, for DAOLib's warning settings.
+set(DAOLIB_CORE_PREBUILT "" CACHE PATH "The shared folder holding DAOLib's core at the pin, or empty")
+set(PHYSX_PREBUILT "" CACHE PATH "The shared folder holding PhysX")
+if(NOT EXISTS "${PHYSX_PREBUILT}/include/PxPhysicsAPI.h")
+    message(FATAL_ERROR "No PhysX at PHYSX_PREBUILT=${PHYSX_PREBUILT}: crates/daolib-sys/build.rs builds it")
+endif()
+if(DAOLIB_CORE_PREBUILT)
+    add_library(paragon_daolib_core STATIC IMPORTED)
+    set_target_properties(paragon_daolib_core PROPERTIES
+        IMPORTED_LOCATION "${DAOLIB_CORE_PREBUILT}/lib/daolib_core.lib"
+        INTERFACE_INCLUDE_DIRECTORIES "${DAOLIB_DIR}/src"
+        INTERFACE_COMPILE_FEATURES cxx_std_20)
+    set(core_lib paragon_daolib_core)
+else()
+    set(core_lib DAOLib::core)
+    install(FILES $<TARGET_FILE:daolib_core> DESTINATION lib)
+endif()
+set(physx_libs "")
+foreach(component PhysXCharacterKinematic PhysXExtensions PhysX PhysXPvdSDK PhysXCommon PhysXCooking PhysXFoundation)
+    list(APPEND physx_libs "${PHYSX_PREBUILT}/lib/paragon_${component}.lib")
+endforeach()
 
 add_library(daolib_shim STATIC daolib_shim.cpp video.cpp physx_queries.cpp)
 dao_apply_warnings(daolib_shim)
-target_link_libraries(daolib_shim PRIVATE DAOLib::core PhysXCharacterKinematic PhysXExtensions PhysX PhysXPvdSDK PhysXCommon PhysXCooking PhysXFoundation)
-target_include_directories(daolib_shim SYSTEM PRIVATE "${paragon_physx_SOURCE_DIR}/physx/include")
+target_link_libraries(daolib_shim PRIVATE ${core_lib} ${physx_libs})
+target_include_directories(daolib_shim SYSTEM PRIVATE "${PHYSX_PREBUILT}/include")
 target_compile_definitions(daolib_shim PRIVATE PX_PHYSX_STATIC_LIB DISABLE_CUDA_PHYSX)
 target_compile_definitions(daolib_shim PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 # The shim's one object holds the core's save model and its templates: past MSVC's default section limit.
@@ -47,5 +69,4 @@ endforeach()
 find_path(FFMPEG_INCLUDE libavcodec/avcodec.h REQUIRED)
 target_include_directories(daolib_shim PRIVATE ${FFMPEG_INCLUDE})
 install(TARGETS daolib_shim ARCHIVE DESTINATION lib)
-install(FILES $<TARGET_FILE:daolib_core> DESTINATION lib)
 install(FILES $<TARGET_LINKER_FILE:Microsoft::DirectXTex> DESTINATION lib)

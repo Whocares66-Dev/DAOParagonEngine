@@ -7,6 +7,9 @@
 //! DAOLib is pinned, as every other library is (Cargo.lock, vcpkg's baseline, PhysX's archive hash): native/daolib.rev
 //! names the commit, and the build takes DAOLib's source from a worktree of exactly that commit ([`pinned_worktree`]).
 //! DAOLIB_DIR overrides it, for work against unpushed DAOLib changes only (the gate and the porters' check refuse it).
+//!
+//! DAOLib's core and PhysX are built once per key in a folder shared by every build folder ([`prebuilt`]), which then
+//! builds only the shim. Under DAOLIB_DIR the core has no pin to be named by and is built in the build folder.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -37,11 +40,34 @@ fn main() {
         Err(_) => pinned_worktree(root, &pin),
     };
     let vcpkg = env::var("VCPKG_ROOT").unwrap_or_else(|_| r"C:\vcpkg".into());
+    // The configure line every native tree shares. The vcpkg manifest is native/'s, so the core and the shim see the
+    // same DirectXTex.
+    let configure = [
+        "-GNinja".to_owned(),
+        "-DCMAKE_BUILD_TYPE=RelWithDebInfo".to_owned(),
+        format!(
+            "-DCMAKE_TOOLCHAIN_FILE={}",
+            Path::new(&vcpkg).join("scripts/buildsystems/vcpkg.cmake").display()
+        ),
+        "-DVCPKG_TARGET_TRIPLET=x64-windows-static-md".to_owned(),
+        format!("-DVCPKG_MANIFEST_DIR={}", native.display()),
+    ];
+    let physx = prebuilt(
+        root,
+        "physx",
+        &configure,
+        &daolib,
+        &std::fs::read(native.join("physx.cmake")).unwrap(),
+    );
+    let core = env::var("DAOLIB_DIR")
+        .is_err()
+        .then(|| prebuilt(root, "core", &configure, &daolib, pin.as_bytes()));
 
-    // Configured once per tree, and again when the DAOLib it was configured with changes (the pin moved, an override):
-    // else a bump would link the old core and pass.
+    // Configured once per tree, and again when what it was configured with changes (the pin moved, an override, a
+    // shared folder): else a bump would link the old core and pass.
     let configured = build.join("daolib-dir.txt");
-    let wanted = daolib.display().to_string();
+    let core_dir = core.as_ref().map(|c| c.display().to_string()).unwrap_or_default();
+    let wanted = format!("{}\n{core_dir}\n{}", daolib.display(), physx.display());
     if !build.join("CMakeCache.txt").exists() || std::fs::read_to_string(&configured).ok().as_deref() != Some(&*wanted)
     {
         run(Command::new("cmake")
@@ -49,19 +75,20 @@ fn main() {
             .arg(&native)
             .arg("-B")
             .arg(&build)
-            .args(["-G", "Ninja", "-DCMAKE_BUILD_TYPE=RelWithDebInfo"])
-            .arg(format!(
-                "-DCMAKE_TOOLCHAIN_FILE={}",
-                Path::new(&vcpkg).join("scripts/buildsystems/vcpkg.cmake").display()
-            ))
-            .arg("-DVCPKG_TARGET_TRIPLET=x64-windows-static-md")
+            .args(&configure)
             .arg(format!("-DDAOLIB_DIR={}", daolib.display()))
+            .arg(format!("-DDAOLIB_CORE_PREBUILT={core_dir}"))
+            .arg(format!("-DPHYSX_PREBUILT={}", physx.display()))
             .arg(format!("-DCMAKE_INSTALL_PREFIX={}", install.display())));
-        std::fs::write(&configured, &wanted).expect("record the DAOLib the native tree is configured with");
+        std::fs::write(&configured, &wanted).expect("record what the native tree is configured with");
     }
     run(Command::new("cmake").arg("--build").arg(&build));
     run(Command::new("cmake").arg("--install").arg(&build));
 
+    // The shared folders first: a build folder's own lib/ may still hold a core or PhysX it built before.
+    for dir in core.iter().chain([&physx]) {
+        println!("cargo:rustc-link-search=native={}", dir.join("lib").display());
+    }
     println!("cargo:rustc-link-search=native={}", install.join("lib").display());
     for lib in [
         "daolib_shim",
@@ -88,8 +115,65 @@ fn main() {
     }
 
     println!("cargo:rerun-if-changed={}", native.display());
-    println!("cargo:rerun-if-changed={}", daolib.join("src/dao/core").display());
+    if core.is_none() {
+        println!("cargo:rerun-if-changed={}", daolib.join("src/dao/core").display());
+    }
     println!("cargo:rerun-if-env-changed=DAOLIB_DIR");
+}
+
+/// A native library built once and linked by every build folder: native/prebuilt's `part`, installed in
+/// `native-build/<part>-<key>` beside the repositories. The key hashes the configure line, native/prebuilt's recipe and
+/// what names the part's source (the pin, physx.cmake), so a changed flag or source makes a new folder. The first build
+/// to need a folder makes it under a lock and writes `done` last; the others wait for `done`.
+fn prebuilt(root: &Path, part: &str, configure: &[String], daolib: &Path, source: &[u8]) -> PathBuf {
+    let native = root.join("native");
+    let recipe = std::fs::read(native.join("prebuilt/CMakeLists.txt")).expect("native/prebuilt/CMakeLists.txt");
+    let fnv = |h: u32, bytes: &[u8]| {
+        bytes
+            .iter()
+            .fold(h, |h, &b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
+    };
+    let key = [configure.join(" ").as_bytes(), &recipe, source]
+        .iter()
+        .fold(0x811c_9dc5, |h, b| fnv(h, b));
+    let dir = root
+        .parent()
+        .unwrap()
+        .join("native-build")
+        .join(format!("{part}-{key:08x}"));
+    let done = dir.join("done");
+    if done.exists() {
+        return dir;
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    struct Lock(PathBuf);
+    impl Drop for Lock {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir(&self.0);
+        }
+    }
+    let lock = dir.join("lock");
+    while std::fs::create_dir(&lock).is_err() {
+        if done.exists() {
+            return dir;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    let _held = Lock(lock); // let go on a failed build too, so the next build tries again
+    let build = dir.join("build");
+    run(Command::new("cmake")
+        .arg("-S")
+        .arg(native.join("prebuilt"))
+        .arg("-B")
+        .arg(&build)
+        .args(configure)
+        .arg(format!("-DPART={part}"))
+        .arg(format!("-DDAOLIB_DIR={}", daolib.display()))
+        .arg(format!("-DCMAKE_INSTALL_PREFIX={}", dir.display())));
+    run(Command::new("cmake").arg("--build").arg(&build));
+    run(Command::new("cmake").arg("--install").arg(&build));
+    std::fs::write(&done, "").unwrap();
+    dir
 }
 
 /// The DAOLib source at the pinned commit: a worktree of the one DAOLib repository Paragon builds from (`DAOLIB_REPO`,
