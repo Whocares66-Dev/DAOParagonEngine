@@ -1178,30 +1178,67 @@ mod tests {
         );
     }
 
-    // CCSoundObjectPannable::CreateEventInstance 0x007C2750 sets the outside volume to 1 after this step, whatever it
-    // made, with or without a multiplier.
+    // CCSoundObjectPannable::CreateEventInstance 0x007C2750 (FLD1, FSTP to block +0x30 at 0x007C2778): after the base
+    // step, the cone's outside volume is 1, whether or not the base step applied the object's fields.
     #[test]
     fn a_pannable_objects_cone_outside_volume_is_1_after_the_step() {
-        for m in [0.0, 0.5] {
-            let mut e = event();
-            e.apply_object_fields_to_event(
-                &SoundObjectFields {
-                    max_distance_mult: m,
-                    cone_volume_db: -60.0,
-                    ..fields()
-                },
-                true,
-            );
-            assert_eq!(e.cone_outside_volume, 1.0, "{m}");
+        for m in [0.0, -1.0, f32::NAN, 0.5, 3.0] {
+            for db in [0.0, -20.0, 3.0] {
+                let mut e = event();
+                e.apply_object_fields_to_event(
+                    &SoundObjectFields {
+                        max_distance_mult: m,
+                        cone_volume_db: db,
+                        ..fields()
+                    },
+                    true,
+                );
+                assert_eq!(e.cone_outside_volume, 1.0, "{m} {db}");
+            }
         }
     }
 
-    // The pannable class (a sounds region's) never attenuates by its cone (0x007C2750); a custom rolloff is scaled.
+    // 0x007C2750: the 1 replaces what the base step left, so a ConeVolume of -60 dB, which silences a plain object's
+    // outside volume, leaves a pannable one's at 1.
     #[test]
-    fn a_sounds_regions_cone_never_attenuates_and_a_custom_rolloff_scales() {
+    fn a_pannable_objects_1_overrides_a_silencing_cone_volume() {
+        let silencing = SoundObjectFields {
+            cone_volume_db: -60.0,
+            ..fields()
+        };
+        let mut plain = event();
+        plain.apply_object_fields_to_event(&silencing, false);
+        assert_eq!(plain.cone_outside_volume, 0.0);
+        let mut pannable = event();
+        pannable.apply_object_fields_to_event(&silencing, true);
+        assert_eq!(pannable.cone_outside_volume, 1.0);
+    }
+
+    // 0x007C276F-0x007C2791: the block is read back and written whole with only the outside volume changed (the 0 at
+    // +0x4C reaches no FMOD property), so every other property is the base step's; a custom rolloff still scales.
+    #[test]
+    fn a_pannable_objects_other_properties_are_the_base_steps() {
+        for m in [0.0, 0.5, 3.0] {
+            let f = SoundObjectFields {
+                max_distance_mult: m,
+                cone_volume_db: -20.0,
+                ..fields()
+            };
+            let mut plain = event();
+            plain.apply_object_fields_to_event(&f, false);
+            let mut pannable = event();
+            pannable.apply_object_fields_to_event(&f, true);
+            assert_eq!(
+                pannable,
+                EventProperties {
+                    cone_outside_volume: 1.0,
+                    ..plain
+                },
+                "{m}"
+            );
+        }
         let mut e = event();
         e.apply_object_fields_to_event(&fields(), true);
-        assert_eq!(e.cone_outside_volume, 1.0);
         e.custom_rolloff = true;
         assert_eq!(e.max_distance_property(100.0), 0.5);
         assert_eq!(e.min_distance_property(2.0), 1.0);
