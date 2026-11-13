@@ -198,6 +198,8 @@ pub(crate) fn nearest_probe(
 /// The irradiance of a state with no probe: `Math::Matrix4x4f::GetZero`'s (0x004D33C0) zero matrix, thrice
 /// (0x0046B859-0x0046B8F2).
 const NO_IRRADIANCE: [f32; 48] = [0.0; 48];
+/// The floats of an irradiance matrix's row, the 16 bytes each MOVAPS copies (0x0046B77B-0x0046B803).
+const MATRIX_ROW: usize = 4;
 
 /// A held light's register colour in `LightState::Fill` (0x0046B260, 0x0046B47A-0x0046B4DB and 0x0046B5FF-0x0046B660):
 /// its rgb (`ObjectNodeLight::Color` 0x0053CD90) times `factor`, the flicker (+0x1BC) times the intensity (+0x1B4), times
@@ -222,7 +224,7 @@ pub(crate) fn fill(
     params.light_color = [Vec4::ZERO; 4];
     params.set_lights(given);
     let irradiance = irradiance.unwrap_or(&NO_IRRADIANCE);
-    for (row, v) in params.irradiance.iter_mut().zip(irradiance.as_chunks::<4>().0) {
+    for (row, v) in params.irradiance.iter_mut().zip(irradiance.as_chunks::<MATRIX_ROW>().0) {
         *row = Vec4::from_array(*v);
     }
     cube.unwrap_or(black).clone()
