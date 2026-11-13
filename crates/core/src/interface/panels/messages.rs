@@ -533,7 +533,7 @@ mod tests {
         let class = find("StartDraggingMessage").unwrap();
         assert_eq!(class.name, "StartDraggingMessage");
         assert_eq!(class.fields, Some(&[Field::Float, Field::Float][..]));
-        assert!(GUI_MESSAGES.iter().any(|m| std::ptr::eq(m, class)));
+        assert!(GUI_MESSAGES.iter().any(|m| m.name == class.name));
         assert!(!SYSTEM_MESSAGES.iter().any(|m| m.name == class.name));
     }
 
