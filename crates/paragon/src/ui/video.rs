@@ -21,7 +21,7 @@
 //! - the sound is Bink's own through DirectSound, at full volume and outside the music (OnMovie ducks nothing, mode 10
 //!   leaves the music alone); no subtitles; each frame cleared to black with one aspect-fit, centred quad (`MoviePlayerInternal::OpenMovie`
 //!   0x00469120: the movie's aspect against the back buffer's, bars on the side that is longer, unless `SetCropToFill` 0x004682D0 (off
-//!   from the constructor, 0x00468D00) asks to cover; Paragon's player never covers). `Update` 0x004685A0's pacing (BinkWait, frames
+//!   from the constructor, 0x00468D00) asks to cover: `Movies::set_crop_to_fill`, which nothing in the exe is seen to call). `Update` 0x004685A0's pacing (BinkWait, frames
 //!   skipped while behind, a looping movie back to its first key frame, the end clearing the playing flag) is the clock above.
 //!
 //! The skip (SkipMovieMessage, which Paragon's input sends for Space or Escape) stops the current movie, and is refused while
@@ -90,9 +90,26 @@ pub struct Movies {
     to_start_menu: bool,
     /// What the engine was told of the last movie, for the log and the remote control.
     pub last: Option<String>,
+    /// The picture covers the window, cropped, instead of fitting inside it with bars (`MoviePlayerInternal`+0x44, cleared by
+    /// the constructor 0x00468D00, set by [`Movies::set_crop_to_fill`]); read as a movie opens (`OpenMovie` 0x00469120).
+    crop_to_fill: bool,
 }
 
 impl Movies {
+    /// `MoviePlayerInternal::SetCropToFill` 0x004682D0: under the player's lock (+0x8, here the resource's exclusive borrow),
+    /// the flag the next `OpenMovie` lays the picture by: cover the window rather than fit inside it. The movie already
+    /// open keeps its layout.
+    #[allow(dead_code)]
+    pub fn set_crop_to_fill(&mut self, cover: bool) {
+        self.crop_to_fill = cover; // MOV byte ptr [ESI + 0x44], CL (0x004682E9)
+    }
+
+    /// The flag [`Movies::set_crop_to_fill`] stored, which the next movie opened is laid out by.
+    #[allow(dead_code)]
+    pub fn crop_to_fill(&self) -> bool {
+        self.crop_to_fill
+    }
+
     pub fn push(&mut self, request: Request) {
         self.queue.push_back(request);
     }
@@ -252,6 +269,8 @@ struct Active {
     started: bool,
     last_time: f64,
     ended: bool,
+    /// The layout `OpenMovie` 0x00469120 chose from [`Movies::crop_to_fill`] as it opened: cover, not fit.
+    cover: bool,
 }
 
 /// The decoder thread: frames and sound until the movie ends or is let go.
@@ -555,6 +574,7 @@ fn play(
             started: false,
             last_time: -1.0,
             ended: false,
+            cover: movies.crop_to_fill, // CMP byte ptr [ESI + 0x44], 0x0 (0x0046925D, 0x00469270)
         });
     }
     // `Finish` (0x006DC040) with the queue empty: the mode is over (+0x84 cleared, `IsFinished` 0x006DC3A0) and the controller
@@ -663,19 +683,92 @@ fn present(
     {
         active.ended = true;
     }
-    // Fitted to the window.
     if let Ok(window) = windows.single()
         && let Ok(mut node) = nodes.get_mut(active.picture)
     {
-        let (w, h) = (window.width(), window.height());
-        let aspect = active.info.width as f32 / active.info.height.max(1) as f32;
-        let (fw, fh) = if w / h.max(1.0) > aspect {
-            (h * aspect, h)
-        } else {
-            (w, w / aspect)
-        };
+        let (fw, fh) = quad(
+            (window.width(), window.height()),
+            (active.info.width, active.info.height),
+            active.cover,
+        );
         node.width = Val::Px(fw);
         node.height = Val::Px(fh);
+    }
+}
+
+/// The picture's size in a window, centred (`OpenMovie` 0x00469120): the window's aspect against the movie's. A window
+/// wider than the movie gives bars at the sides and a narrower one gives bars above and below, unless it covers
+/// ([`Movies::crop_to_fill`]), when the branches swap and the picture overflows the window, cropped. With the aspects
+/// equal neither holds (the else branch: full width).
+pub fn quad(window: (f32, f32), movie: (u32, u32), cover: bool) -> (f32, f32) {
+    let (w, h) = window;
+    let aspect = movie.0 as f32 / movie.1.max(1) as f32;
+    let ratio = (w / h.max(1.0)) / aspect;
+    if (ratio > 1.0 && !cover) || (ratio < 1.0 && cover) {
+        (h * aspect, h)
+    } else {
+        (w, w / aspect)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The constructor 0x00468D00 clears +0x44: a new player fits, bars at the sides of a wider window and above and
+    /// below in a narrower one.
+    #[test]
+    fn a_new_player_fits_with_bars() {
+        let movies = Movies::default();
+        assert!(!movies.crop_to_fill());
+        let cover = movies.crop_to_fill();
+        assert_eq!(quad((200.0, 100.0), (100, 100), cover), (100.0, 100.0));
+        assert_eq!(quad((100.0, 200.0), (100, 100), cover), (100.0, 100.0));
+    }
+
+    /// SetCropToFill(true) stores +0x44 (0x004682E9): the next movie covers, full width in a wider window, full height in
+    /// a narrower one, overflowing.
+    #[test]
+    fn crop_to_fill_covers_the_window() {
+        let mut movies = Movies::default();
+        movies.set_crop_to_fill(true);
+        assert!(movies.crop_to_fill());
+        let cover = movies.crop_to_fill();
+        assert_eq!(quad((200.0, 100.0), (100, 100), cover), (200.0, 200.0));
+        assert_eq!(quad((100.0, 200.0), (100, 100), cover), (200.0, 200.0));
+    }
+
+    /// SetCropToFill(false) after true stores false: the next movie fits again.
+    #[test]
+    fn crop_to_fill_off_again_fits() {
+        let mut movies = Movies::default();
+        movies.set_crop_to_fill(true);
+        movies.set_crop_to_fill(false);
+        assert!(!movies.crop_to_fill());
+        assert_eq!(quad((200.0, 100.0), (100, 100), movies.crop_to_fill()), (100.0, 100.0));
+    }
+
+    /// The store touches only the flag: no movie is opened, closed or skipped by it; `OpenMovie` 0x00469120 is the only
+    /// reader of +0x44, so a movie already playing keeps the layout it opened with.
+    #[test]
+    fn crop_to_fill_only_stores_the_flag() {
+        let mut movies = Movies::default();
+        movies.push(Request {
+            name: "a.bik".into(),
+            origin: Origin::Script,
+        });
+        movies.set_crop_to_fill(true);
+        assert!(!movies.playing());
+        assert!(movies.busy(), "the queue is left as it was");
+        assert!(!movies.skip);
+        assert!(movies.crop_to_fill());
+    }
+
+    /// The aspects equal: neither branch's condition holds (0x0046925D, 0x00469270), the else branch's full window either way.
+    #[test]
+    fn equal_aspects_fill_the_window_either_way() {
+        assert_eq!(quad((160.0, 90.0), (16, 9), false), (160.0, 90.0));
+        assert_eq!(quad((160.0, 90.0), (16, 9), true), (160.0, 90.0));
     }
 }
 
