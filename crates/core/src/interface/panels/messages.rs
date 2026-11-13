@@ -292,6 +292,36 @@ mod tests {
         assert_eq!(set_cursor_name(&first).as_deref(), Some(""));
     }
 
+    /// `SetCursorMessage::GetType` 0x00525E30 returns SetCursorMessage's own class record (0x00525E4D, 0xBF6FA0) for every
+    /// SetCursorMessage, whether it was made by default, copied, or sent with a name: never another class's record.
+    #[test]
+    fn every_set_cursor_message_is_of_the_set_cursor_class() {
+        let made = from_values(&[Value::String("GUI.SetCursorMessage".into())]).unwrap();
+        let named = from_values(&[
+            Value::String("GUI.SetCursorMessage".into()),
+            Value::String("hand2".into()),
+        ])
+        .unwrap();
+        let copy = named.clone();
+        for message in [&made, &named, &copy] {
+            let class = find(name_of(message)).unwrap();
+            assert_eq!(class.name, "SetCursorMessage");
+            assert_eq!(class.fields, Some(&[Field::Text][..]));
+        }
+        let other = from_values(&[Value::String("GUI.RunScriptMessage".into())]).unwrap();
+        assert_ne!(find(name_of(&other)).unwrap().name, "SetCursorMessage");
+    }
+
+    /// 0x00525E30 makes Messages::Message the parent of the class it returns (0x00525E43 stores 0xBF0C2C at +4): a
+    /// SetCursorMessage is one of the message classes the GUI files by name, among `GUISystem`'s own.
+    #[test]
+    fn the_set_cursor_class_is_a_message_class() {
+        let made = from_values(&[Value::String("GUI.SetCursorMessage".into())]).unwrap();
+        let class = find(name_of(&made)).unwrap();
+        assert!(SYSTEM_MESSAGES.iter().any(|m| m.name == class.name));
+        assert!(class.name.ends_with("Message"));
+    }
+
     /// `GFxValueDataStream::ReadBool` 0x005270F0 copies the payload's first byte: a number sent for a bool field is its bits' low byte.
     #[test]
     fn a_bool_field_takes_the_first_payload_byte_of_a_number() {
