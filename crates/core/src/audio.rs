@@ -127,14 +127,17 @@ pub struct SoundObjectFields {
     pub cone_volume_db: f32,
 }
 
-/// Decibels to the linear factor the engine applies to a property: 10^(db/20) for db at or below 0 (a positive value
-/// is ignored), a factor under 0.001 becoming 0 (0x00AFEBA8, 0x00AE7D48, 0x00AE7110, pow 0x008E8C50).
+/// Decibels to the linear factor the engine applies to a property (`CreateEventInstance` 0x007C25C0 and 0x007C266F):
+/// only for db at or below 0 (`FLDZ; FCOMP; TEST AH,1`, so a positive value and NaN are ignored), the double
+/// 10 (0x00AE7D48) to the power db / 20 (the double 0x00AFEBA8, the quotient stored as a float), rounded to a float
+/// (pow 0x008E8C50); a factor at or below the float 0.001 (0x00AE7110, `FCOMP; TEST AH,1` keeps only 0.001 < f)
+/// becomes 0, so -60 dB is silent.
 fn decibel_factor(db: f32) -> Option<f32> {
-    if db > 0.0 {
+    if db > 0.0 || db.is_nan() {
         return None;
     }
-    let f = 10f32.powf(db / 20.0);
-    Some(if f < 0.001 { 0.0 } else { f })
+    let f = 10f64.powf(f64::from(db / 20.0)) as f32;
+    Some(if f <= 0.001 { 0.0 } else { f })
 }
 
 impl EventProperties {
@@ -1005,6 +1008,182 @@ mod tests {
             false,
         );
         assert_eq!(quiet.volume, 0.0);
+    }
+
+    fn applied(f: SoundObjectFields) -> EventProperties {
+        let mut e = event();
+        e.apply_object_fields_to_event(&f, false);
+        e
+    }
+
+    // 0x007C2593-0x007C25A0: MaxDistanceMult at or below 0, or NaN, leaves the designer's event.
+    #[test]
+    fn an_object_without_a_positive_distance_multiplier_leaves_its_event() {
+        for m in [0.0, -1.0, f32::NAN] {
+            assert_eq!(
+                applied(SoundObjectFields {
+                    max_distance_mult: m,
+                    ..fields()
+                }),
+                event(),
+                "{m}"
+            );
+        }
+    }
+
+    // 0x007C25C0-0x007C2619: the volume times 10^(dB/20) (the double 10 to the float dB/20, rounded to a float) for 0 dB
+    // or below; a positive or NaN Volume is ignored.
+    #[test]
+    fn an_objects_volume_scales_its_event_by_decibels_at_or_below_0() {
+        assert_eq!(
+            applied(SoundObjectFields {
+                volume_db: -20.0,
+                ..fields()
+            })
+            .volume,
+            0.1
+        );
+        let six = 10f64.powf(f64::from(-6.0f32 / 20.0)) as f32;
+        assert_eq!(
+            applied(SoundObjectFields {
+                volume_db: -6.0,
+                ..fields()
+            })
+            .volume,
+            six
+        );
+        assert_eq!(
+            applied(SoundObjectFields {
+                volume_db: 0.0,
+                ..fields()
+            })
+            .volume,
+            1.0
+        );
+        for db in [6.0, f32::NAN] {
+            assert_eq!(
+                applied(SoundObjectFields {
+                    volume_db: db,
+                    ..fields()
+                })
+                .volume,
+                1.0,
+                "{db}"
+            );
+        }
+    }
+
+    // 0x007C25FA: a factor is kept only when the float 0.001 (0x00AE7110) is below it: -60 dB and quieter are silent.
+    #[test]
+    fn a_decibel_factor_at_or_below_a_thousandth_silences() {
+        for db in [-60.0, -70.0, -200.0] {
+            assert_eq!(
+                applied(SoundObjectFields {
+                    volume_db: db,
+                    ..fields()
+                })
+                .volume,
+                0.0,
+                "{db}"
+            );
+        }
+        assert!(
+            applied(SoundObjectFields {
+                volume_db: -59.0,
+                ..fields()
+            })
+            .volume
+                > 0.001
+        );
+    }
+
+    // 0x007C2629: the object's pitch is added to the event's.
+    #[test]
+    fn an_objects_pitch_is_added_to_its_events() {
+        let mut e = EventProperties { pitch: 0.25, ..event() };
+        e.apply_object_fields_to_event(&fields(), false);
+        assert_eq!(e.pitch, 0.75);
+    }
+
+    // 0x007C2623-0x007C2637: the fades are the object's.
+    #[test]
+    fn an_objects_fades_replace_its_events() {
+        let mut e = EventProperties {
+            fade_in_ms: 500,
+            fade_out_ms: 700,
+            ..event()
+        };
+        e.apply_object_fields_to_event(&fields(), false);
+        assert_eq!((e.fade_in_ms, e.fade_out_ms), (10, 34));
+    }
+
+    // 0x007C263F-0x007C2657: both distances times MaxDistanceMult.
+    #[test]
+    fn an_objects_multiplier_scales_both_distances() {
+        let e = applied(SoundObjectFields {
+            max_distance_mult: 3.0,
+            ..fields()
+        });
+        assert_eq!((e.min_distance, e.max_distance), (6.0, 300.0));
+    }
+
+    // 0x007C265B-0x007C266B: the cone's angles are the object's.
+    #[test]
+    fn an_objects_cone_angles_replace_its_events() {
+        let e = applied(SoundObjectFields {
+            cone_inside: 30.0,
+            cone_outside: 60.0,
+            ..fields()
+        });
+        assert_eq!((e.cone_inside, e.cone_outside), (30.0, 60.0));
+    }
+
+    // 0x007C266F-0x007C26C8: the cone's outside volume times ConeVolume's factor, as Volume's: positive ignored,
+    // 0.001 or less silent.
+    #[test]
+    fn an_objects_cone_volume_scales_the_outside_volume_by_decibels() {
+        assert_eq!(
+            applied(SoundObjectFields {
+                cone_volume_db: -20.0,
+                ..fields()
+            })
+            .cone_outside_volume,
+            0.05
+        );
+        assert_eq!(
+            applied(SoundObjectFields {
+                cone_volume_db: 3.0,
+                ..fields()
+            })
+            .cone_outside_volume,
+            0.5
+        );
+        assert_eq!(
+            applied(SoundObjectFields {
+                cone_volume_db: -60.0,
+                ..fields()
+            })
+            .cone_outside_volume,
+            0.0
+        );
+    }
+
+    // CCSoundObjectPannable::CreateEventInstance 0x007C2750 sets the outside volume to 1 after this step, whatever it
+    // made, with or without a multiplier.
+    #[test]
+    fn a_pannable_objects_cone_outside_volume_is_1_after_the_step() {
+        for m in [0.0, 0.5] {
+            let mut e = event();
+            e.apply_object_fields_to_event(
+                &SoundObjectFields {
+                    max_distance_mult: m,
+                    cone_volume_db: -60.0,
+                    ..fields()
+                },
+                true,
+            );
+            assert_eq!(e.cone_outside_volume, 1.0, "{m}");
+        }
     }
 
     // The pannable class (a sounds region's) never attenuates by its cone (0x007C2750); a custom rolloff is scaled.
