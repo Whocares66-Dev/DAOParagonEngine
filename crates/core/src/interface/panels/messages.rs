@@ -219,6 +219,50 @@ mod tests {
         assert_eq!(set_cursor_name(&sent).as_deref(), Some(""));
     }
 
+    /// `SetCursorMessage::SetCursorMessage(const&)` 0x005254A0 copies the source's name (+4) into the copy's (0x005254E8): the
+    /// copy sets the same cursor as the original, an empty name included.
+    #[test]
+    fn a_copied_set_cursor_message_carries_the_originals_name() {
+        let sent = from_values(&[
+            Value::String("GUI.SetCursorMessage".into()),
+            Value::String("hand2".into()),
+        ])
+        .unwrap();
+        let copy = sent.clone();
+        assert_eq!(set_cursor_name(&copy).as_deref(), Some("hand2"));
+        assert_eq!(set_cursor_name(&copy), set_cursor_name(&sent));
+        let empty = from_values(&[Value::String("GUI.SetCursorMessage".into())]).unwrap();
+        assert_eq!(set_cursor_name(&empty.clone()).as_deref(), Some(""));
+    }
+
+    /// 0x005254A0 stores SetCursorMessage's vtable (0x005254E2) over the base's: the copy is still a SetCursorMessage, handled
+    /// as one, not a plain message.
+    #[test]
+    fn a_copied_set_cursor_message_is_still_a_set_cursor_message() {
+        let sent = from_values(&[
+            Value::String("GUI.SetCursorMessage".into()),
+            Value::String("hand2".into()),
+        ])
+        .unwrap();
+        let copy = sent.clone();
+        assert_eq!(find(name_of(&copy)).unwrap().name, "SetCursorMessage");
+        assert!(set_cursor_name(&copy).is_some());
+    }
+
+    /// 0x005254A0 only reads its source (0x005254C9, 0x005254D3): the original keeps its name after being copied.
+    #[test]
+    fn copying_a_set_cursor_message_leaves_the_original() {
+        let sent = from_values(&[
+            Value::String("GUI.SetCursorMessage".into()),
+            Value::String("hand2".into()),
+        ])
+        .unwrap();
+        let before = sent.clone();
+        let _copy = sent.clone();
+        assert_eq!(sent, before);
+        assert_eq!(set_cursor_name(&sent).as_deref(), Some("hand2"));
+    }
+
     /// `GFxValueDataStream::ReadBool` 0x005270F0 copies the payload's first byte: a number sent for a bool field is its bits' low byte.
     #[test]
     fn a_bool_field_takes_the_first_payload_byte_of_a_number() {
