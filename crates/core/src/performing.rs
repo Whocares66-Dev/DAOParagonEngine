@@ -474,7 +474,10 @@ pub struct SwingPick(Option<(i32, u8, usize)>);
 impl SwingPick {
     /// The index of a swing's clip among `n` rows that fit the hands that landed (the engine's picker, 0x00A3AFE0, lib-agent-2
     /// anim2-hits): at random, never the one it last swung for the same key (the merged `result` and the `mask`, the packed
-    /// key's two fields) (with more than two, nor the one before it). With one row or none, 0 and nothing kept.
+    /// key's two fields) (with more than two, nor the one before it). With one row or none, 0 and nothing kept. `random` is
+    /// `rand()`. A creature with nothing kept reads the attacker map's default entry (index 0, key 0, `CombatAnimPicker`
+    /// 0x007AAAAF..0x007AAAB2), which no swing's key equals (a result of 0 picks nothing, `CSSubActionHandler::Swing`), so its
+    /// first pick is at random.
     pub fn pick(&mut self, n: usize, result: i32, mask: u8, mut random: impl FnMut() -> u32) -> usize {
         if n <= 1 {
             return 0;
@@ -1539,6 +1542,123 @@ mod tests {
             draw_or_sheathe_step(true, 0, |_| false),
             StanceStep::Hands { unarmed: None }
         );
+    }
+
+    /// A draw that must not be made.
+    fn no_draw() -> u32 {
+        panic!("rand() is not called here")
+    }
+
+    /// `CombatAnimTable::PickNonRepeating` 0x00A3AFE0: no rows (no list, or an empty one) returns 0 with no draw
+    /// (0x00A3AFF5..0x00A3B011 to 0x00A3B0C5), and the attacker's kept pick stays.
+    #[test]
+    fn pick_non_repeating_0x00a3afe0_with_no_rows_is_0_and_keeps_nothing() {
+        let mut p = SwingPick::default();
+        assert_eq!(p.pick(3, 1, 1, || 2), 2);
+        assert_eq!(p.pick(0, 1, 1, no_draw), 0);
+        // The kept pick is still index 2: the same key steps past it.
+        assert_eq!(p.pick(3, 1, 1, || 0), 0, "(2 + 1 + 0) % 3");
+    }
+
+    /// One row: that row, no draw, and the kept pick left as it was (JBE at 0x00A3B047 skips the draw and the store).
+    #[test]
+    fn pick_non_repeating_0x00a3afe0_with_one_row_takes_it_and_keeps_nothing() {
+        let mut p = SwingPick::default();
+        assert_eq!(p.pick(5, 1, 1, || 3), 3);
+        assert_eq!(p.pick(1, 1, 1, no_draw), 0);
+        assert_eq!(p.pick(5, 1, 1, || 0), 4, "still stepping from 3: (3 + 1 + 0) % 5");
+    }
+
+    /// A key other than the last (or nothing kept) takes one rand() modulo the count (0x00A3B06E, DIV at 0x00A3B079): the
+    /// last index may come again.
+    #[test]
+    fn pick_non_repeating_0x00a3afe0_a_new_key_takes_one_draw_modulo_the_count() {
+        let mut p = SwingPick::default();
+        let mut draws = vec![7];
+        assert_eq!(p.pick(4, 1, 1, || draws.remove(0)), 3, "7 % 4");
+        assert!(draws.is_empty());
+        let mut draws = vec![3];
+        assert_eq!(
+            p.pick(4, 3, 1, || draws.remove(0)),
+            3,
+            "another key: the same index may come"
+        );
+        assert!(draws.is_empty());
+    }
+
+    /// Two rows and the same key: the other row, (last + 1) % 2, with no draw (0x00A3B04F..0x00A3B066).
+    #[test]
+    fn pick_non_repeating_0x00a3afe0_with_two_rows_alternates_without_a_draw() {
+        let mut p = SwingPick::default();
+        assert_eq!(p.pick(2, 1, 1, || 1), 1);
+        assert_eq!(p.pick(2, 1, 1, no_draw), 0);
+        assert_eq!(p.pick(2, 1, 1, no_draw), 1);
+    }
+
+    /// More than two rows and the same key: (last + 1 + rand() % (n - 2)) % n (0x00A3B057..0x00A3B079), never the last
+    /// index nor the one before it.
+    #[test]
+    fn pick_non_repeating_0x00a3afe0_with_more_rows_skips_the_last_and_the_one_before() {
+        for (last, draw, want) in [(3, 0, 4), (3, 1, 0), (3, 2, 1), (3, 5, 1), (4, 2, 2), (0, 2, 3)] {
+            let mut p = SwingPick::default();
+            assert_eq!(p.pick(5, 1, 1, || last), last as usize);
+            let got = p.pick(5, 1, 1, || draw);
+            assert_eq!(got, want, "last {last}, draw {draw}");
+            assert_ne!(got, last as usize);
+            assert_ne!(got, (last as usize + 4) % 5);
+        }
+    }
+
+    /// After a pick of two or more rows the attacker keeps (index, key) (0x00A3B08B..0x00A3B08D): another key replaces it and
+    /// the earlier key is forgotten.
+    #[test]
+    fn pick_non_repeating_0x00a3afe0_keeps_one_pick_and_another_key_replaces_it() {
+        let mut p = SwingPick::default();
+        assert_eq!(p.pick(3, 1, 1, || 1), 1);
+        assert_eq!(p.pick(3, 3, 1, || 1), 1);
+        assert_eq!(
+            p.pick(3, 1, 1, || 0),
+            0,
+            "key 1 forgotten: at random, 0 % 3, not stepped from 1"
+        );
+        assert_eq!(p.pick(3, 1, 1, || 0), 1, "now kept: (0 + 1 + 0) % 3");
+    }
+
+    /// The key is the packed hands and result (`PackKey` 0x00A3A340): the same result with other hands is another key.
+    #[test]
+    fn pick_non_repeating_0x00a3afe0_other_hands_are_another_key() {
+        let mut p = SwingPick::default();
+        assert_eq!(p.pick(2, 1, 1, || 0), 0);
+        assert_eq!(p.pick(2, 1, 2, || 0), 0, "another key: drawn, not alternated");
+        assert_eq!(p.pick(2, 1, 2, no_draw), 1);
+    }
+
+    /// The kept pick is per attacker (map +0x50 by attackerId): one attacker's picks leave another's alone.
+    #[test]
+    fn pick_non_repeating_0x00a3afe0_keeps_a_pick_per_attacker() {
+        let (mut a, mut b) = (SwingPick::default(), SwingPick::default());
+        assert_eq!(a.pick(2, 1, 1, || 1), 1);
+        assert_eq!(b.pick(2, 1, 1, || 1), 1, "b has nothing kept: drawn");
+        assert_eq!(a.pick(2, 1, 1, no_draw), 0);
+        assert_eq!(b.pick(2, 1, 1, no_draw), 0);
+    }
+
+    /// The draws are the C runtime's `rand()` (0x008E6A8E), the shared stream: a pick that draws moves it once, one that does not
+    /// leaves it.
+    #[test]
+    fn pick_non_repeating_0x00a3afe0_draws_from_the_shared_crt_stream() {
+        let mut stream = crate::random::Randoms::default();
+        let mut other = stream;
+        let mut p = SwingPick::default();
+        let want = other.crt_rand() as usize % 3;
+        assert_eq!(p.pick(3, 1, 1, || stream.crt_rand()), want);
+        assert_eq!(stream, other, "one draw");
+        p.pick(1, 1, 1, || stream.crt_rand());
+        assert_eq!(stream, other, "one row: no draw");
+        let mut q = SwingPick::default();
+        q.pick(2, 1, 1, || 0);
+        q.pick(2, 1, 1, || stream.crt_rand());
+        assert_eq!(stream, other, "two rows, the same key: no draw");
     }
 
     /// A world with an area, the hero in it and inactive, and `n` creatures in the area.

@@ -942,7 +942,9 @@ impl Attacking<'_> {
             self.end(object, SUCCESSFUL, body);
             return;
         }
-        let row = body.performer.pick_swing(combat_anims(self.install), result, mask);
+        let row = body
+            .performer
+            .pick_swing(combat_anims(self.install), result, mask, &mut self.world.0.random);
         let clips = &body.performer.clips;
         // `HasAnimation(row)` else 107 (0x006A41A0).
         let row = if clips.contains_key(&row) { row } else { ATTACK_SWING };

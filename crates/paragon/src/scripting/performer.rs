@@ -1651,16 +1651,20 @@ impl Performer {
     /// not dual wield, which takes the rows of either hand: [`CombatAnimTable::animations_for`]), at random, never the one it
     /// last swung for the same key (with more than two, nor the one before it). The pool is the table's, whatever clips the
     /// creature has: a row it has no clip for plays Attack v1 (`0x006A41A0`'s fallback to row 107, DAOLib dev/ANIMATION.md), as an
-    /// empty pool does (a dual wielder's mask of 0 finds no row).
-    pub(super) fn pick_swing(&mut self, table: &CombatAnimTable, result: i32, mask: u8) -> i32 {
+    /// empty pool does (a dual wielder's mask of 0 finds no row). The draws are the C runtime's `rand()` (0x008E6A8E, called
+    /// at 0x00A3B057 and 0x00A3B06E), the world's shared stream.
+    pub(super) fn pick_swing(
+        &mut self,
+        table: &CombatAnimTable,
+        result: i32,
+        mask: u8,
+        random: &mut paragon_core::random::Randoms,
+    ) -> i32 {
         let pool = u32::try_from(result).map_or_else(|_| Vec::new(), |r| table.animations_for(u32::from(mask), r));
         if pool.len() <= 1 {
             return pool.first().copied().unwrap_or(ATTACK_SWING);
         }
-        let rng = &mut self.rng;
-        pool[self
-            .swing_pick
-            .pick(pool.len(), result, mask, || paragon_core::performing::xorshift(rng))]
+        pool[self.swing_pick.pick(pool.len(), result, mask, || random.crt_rand())]
     }
 
     /// A move's cycle, where the creature is already moving (a move retargeted, a path found again): from a standstill
