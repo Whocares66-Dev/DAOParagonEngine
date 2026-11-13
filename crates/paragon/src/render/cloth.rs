@@ -1006,6 +1006,89 @@ mod tests {
         assert_eq!(format!("{:?}", app.world().resource::<ClothRandom>()), drawn_before);
     }
 
+    /// The banner with a texture coordinate of its own at every vertex.
+    fn marked_banner() -> Cloth {
+        let (places, indices) = banner();
+        let mut cloth = cloth_of(&places, indices);
+        cloth.uvs = (0..places.len())
+            .map(|i| [i as f32 * 0.25, 1.0 - i as f32 * 0.5])
+            .collect();
+        cloth
+    }
+
+    /// A mesh's texture coordinate set.
+    fn uvs_of(mesh: &Mesh, set: bevy::mesh::MeshVertexAttribute) -> Vec<[f32; 2]> {
+        match mesh.attribute(set).expect("uvs") {
+            bevy::mesh::VertexAttributeValues::Float32x2(uvs) => uvs.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn mesh_of(app: &App, cloth: Entity) -> Mesh {
+        let handle = &app.world().get::<ClothNode>(cloth).expect("cloth").mesh;
+        app.world()
+            .resource::<Assets<Mesh>>()
+            .get(handle)
+            .expect("mesh")
+            .clone()
+    }
+
+    /// 0x00565231-0x0056525A, `CreateMeshData` 0x005655AE: every texture coordinate set of the cloth's mesh is the
+    /// rest mesh's.
+    #[test]
+    fn every_uv_set_is_the_rest_meshs() {
+        let cloth = marked_banner();
+        let mesh = rest_mesh(&cloth);
+        assert_eq!(uvs_of(&mesh, Mesh::ATTRIBUTE_UV_0), cloth.uvs);
+        assert_eq!(uvs_of(&mesh, Mesh::ATTRIBUTE_UV_1), cloth.uvs);
+    }
+
+    /// 0x0056521A-0x0056522A: only the normal's slot takes the simulation's output; the cloth steps and its texture
+    /// coordinates stay the rest mesh's.
+    #[test]
+    fn stepping_keeps_the_uvs() {
+        let mut app = world_with(Some(block()));
+        let cloth = marked_banner();
+        let node = place_cloth(&mut app, &cloth, Vec3::ZERO, InheritedVisibility::VISIBLE);
+        for _ in 0..5 {
+            frame(&mut app, 0.05);
+        }
+        assert!(moved_from_rest(&app, node));
+        let mesh = mesh_of(&app, node);
+        assert_eq!(uvs_of(&mesh, Mesh::ATTRIBUTE_UV_0), cloth.uvs);
+        assert_eq!(uvs_of(&mesh, Mesh::ATTRIBUTE_UV_1), cloth.uvs);
+    }
+
+    /// 0x00565227 (`CreateMeshData`'s normal slot): the cloth's normals are the simulation's, those of the sheet as it
+    /// lies, not the rest mesh's.
+    #[test]
+    fn the_normals_are_the_simulations() {
+        let mut app = world_with(Some(block()));
+        let cloth = marked_banner();
+        let node = place_cloth(&mut app, &cloth, Vec3::ZERO, InheritedVisibility::VISIBLE);
+        for _ in 0..20 {
+            frame(&mut app, 0.05);
+        }
+        let places = drawn(&app, node);
+        let lying = Sheet::new(&places, &cloth.indices, &[]).normals();
+        let mesh = mesh_of(&app, node);
+        let normals = mesh
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .expect("normals")
+            .as_float3()
+            .expect("float3");
+        let rest: Vec<[f32; 3]> = rest_mesh(&cloth)
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .expect("normals")
+            .as_float3()
+            .expect("float3")
+            .to_vec();
+        for (drawn, lies) in normals.iter().zip(&lying) {
+            assert!(Vec3::from_array(*drawn).distance(*lies) < 1e-4, "{drawn:?} {lies}");
+        }
+        assert_ne!(normals.to_vec(), rest);
+    }
+
     /// `SetWind` (0x005329C0) stores the wind as the world's (+0x4): a cloth sampling the world's wind after it takes
     /// that wind's numbers.
     #[test]
