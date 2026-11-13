@@ -581,12 +581,38 @@ pub fn read_back(rg: u8, models: &[(String, f32)]) -> Vec<(u8, f32)> {
 mod tests {
     use super::*;
 
-    /// The index runs human, dwarf, elf, each male then female, and a gender that is not male is female (0x007FDCA0).
+    /// A dwarf (racial type 1) is 2, plus one for a gender not 1 (0x007FDCA0).
     #[test]
-    fn the_race_and_gender_index_runs_human_dwarf_elf_male_first() {
-        let all = [(3, 1), (3, 2), (1, 1), (1, 2), (2, 1), (2, 2)];
-        assert_eq!(all.map(|(r, g)| race_gender(r, g)), [0, 1, 2, 3, 4, 5]);
-        assert_eq!(race_gender(3, 0), 1);
+    fn a_dwarf_is_two_male_three_female() {
+        assert_eq!(race_gender(1, 1), 2);
+        assert_eq!(race_gender(1, 2), 3);
+    }
+
+    /// An elf (racial type 2) is 4, plus one for a gender not 1 (0x007FDCA0).
+    #[test]
+    fn an_elf_is_four_male_five_female() {
+        assert_eq!(race_gender(2, 1), 4);
+        assert_eq!(race_gender(2, 2), 5);
+    }
+
+    /// Any racial type but 1 and 2 is the human's 0, plus one for a gender not 1 (0x007FDCA0).
+    #[test]
+    fn any_other_race_is_the_humans_zero_or_one() {
+        for race in [3, 0, -1, 4, 100] {
+            assert_eq!(race_gender(race, 1), 0, "race {race}");
+            assert_eq!(race_gender(race, 2), 1, "race {race}");
+        }
+    }
+
+    /// Only gender 1 is male: 0, 2 and any other gender add the female's one (0x007FDCA0).
+    #[test]
+    fn only_gender_one_is_male() {
+        for race in [1, 2, 3] {
+            let male = race_gender(race, 1);
+            for gender in [0, 2, 3, 255] {
+                assert_eq!(race_gender(race, gender), male + 1, "race {race} gender {gender}");
+            }
+        }
     }
 
     /// A morph slider's value made a weight and shown again is the value (0x007FEBB0 and 0x007FE9E0), for the signed, the
