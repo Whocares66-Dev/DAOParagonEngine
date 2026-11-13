@@ -186,10 +186,18 @@ pub fn project_on_line(a: [f32; 3], b: [f32; 3], p: [f32; 3]) -> [f32; 3] {
     [ax + t * abx, ay + t * aby, az + t * abz]
 }
 
+/// `v`'s length in x and y, z ignored: `Vector3::Length2D` (0x00679FB0). The squares and their sum kept on the x87 stack
+/// (wider than a float, done in f64 here), the sum stored as a float (0x00679FDF), so one past a float's range is
+/// infinite, then its root stored as a float (0x00679FEC). A NaN in x or y gives NaN.
+pub fn length_2d(v: [f32; 3]) -> f32 {
+    let wide = |c: f32| f64::from(c);
+    ((wide(v[1]) * wide(v[1]) + wide(v[0]) * wide(v[0])) as f32).sqrt()
+}
+
 /// The probe (0x007A3810's head, 0x007A3854-0x007A38C7): the walker's place moved along `delta`'s 3-D direction by
 /// its length in x and y (0x00679FB0), at most [`PROBE_REACH`]; so the probe's z moves too (DAOLib 1e13674).
 pub fn probe(at: [f32; 3], delta: [f32; 3]) -> [f32; 3] {
-    let d = delta[0].hypot(delta[1]).min(PROBE_REACH);
+    let d = length_2d(delta).min(PROBE_REACH);
     add(at, scale(normalized(delta), d))
 }
 
@@ -829,6 +837,38 @@ mod tests {
         // |b - a|² is NaN: the zero test fails, t = NaN, and x (whose direction is 1) is NaN, not a's 0.
         let p = project_on_line([0.0; 3], [1.0, f32::NAN, 0.0], [1.0, 0.0, 0.0]);
         assert!(p[0].is_nan(), "{p:?}");
+    }
+
+    #[test]
+    fn the_2d_length_is_x_and_y_alone() {
+        assert_eq!(length_2d([3.0, 4.0, 0.0]), 5.0);
+        assert_eq!(length_2d([3.0, 4.0, 100.0]), 5.0);
+        assert_eq!(length_2d([3.0, 4.0, f32::NAN]), 5.0);
+    }
+
+    #[test]
+    fn the_2d_length_ignores_signs() {
+        assert_eq!(length_2d([-3.0, -4.0, 0.0]), 5.0);
+        assert_eq!(length_2d([3.0, -4.0, 0.0]), 5.0);
+    }
+
+    #[test]
+    fn the_zero_vector_has_no_2d_length() {
+        assert_eq!(length_2d([0.0; 3]), 0.0);
+    }
+
+    #[test]
+    fn a_sum_of_squares_past_a_float_is_infinite() {
+        // 4e38 is past f32::MAX: the sum is stored as a float before the root.
+        assert_eq!(length_2d([2e19, 0.0, 0.0]), f32::INFINITY);
+        assert_eq!(length_2d([0.0, -2e19, 0.0]), f32::INFINITY);
+    }
+
+    #[test]
+    fn a_nan_in_x_or_y_is_a_nan_length_even_beside_an_infinity() {
+        assert!(length_2d([f32::NAN, 1.0, 0.0]).is_nan());
+        assert!(length_2d([1.0, f32::NAN, 0.0]).is_nan());
+        assert!(length_2d([f32::INFINITY, f32::NAN, 0.0]).is_nan());
     }
 
     const O: [f32; 3] = [0.0; 3];
