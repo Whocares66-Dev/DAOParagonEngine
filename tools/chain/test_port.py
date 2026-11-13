@@ -55,6 +55,42 @@ class Rules(unittest.TestCase):
         shown = packet.strip("007e6ac3: FMUL ST1\n007e6acd: FMUL float ptr [ESI + 0x46c]\n0081143f: FSUB ST0,ST1\n007e6ad3: FADDP")
         self.assertEqual([("not shown" in l) for l in shown.splitlines()], [True, False, False, False])
 
+    def test_an_indirect_call_has_its_slot_from_the_call_or_the_registers_load_and_an_import_has_none(self):
+        f = {"name": "C::G", "indirect": [
+            {"site": "0x1", "ins": "CALL dword ptr [EDX + 0x48]", "prev": []},
+            {"site": "0x2", "ins": "JMP EAX", "prev": ["MOV EAX,dword ptr [EDX + 0x10]"]},
+            {"site": "0x3", "ins": "CALL dword ptr [0x00ada4ec]", "prev": ["PUSH ESI"]},   # an import: this raised
+            {"site": "0x4", "ins": "JMP EAX", "prev": ["CMP dword ptr [ECX + 0x70],0x0"]}]}
+        with mock.patch.object(packet, "_SLOTS", {0x10: [("C", "0x00401000", "C::F")]}):
+            lines = [line for line, _ in packet.virtual_targets(f)]
+        self.assertEqual(["(slot +" in l for l in lines], [True, True, False, False])
+        self.assertIn("if the object is a C, 0x00401000 C::F", lines[1])
+
+    def test_a_callee_that_is_an_import_is_listed_as_one(self):
+        f = {"address": "0x00401000", "name": "C::G", "decompile": "", "disassembly": "",
+             "callees": [{"address": "USER32.DLL::GetCursorPos", "name": "USER32.DLL::GetCursorPos"}]}  # this raised
+        with mock.patch.multiple(packet, facts=lambda a: f, rust=lambda a, repo: ([], [])):
+            self.assertIn("- USER32.DLL::GetCursorPos: an import", packet.packet("0x00401000", "."))
+
+    def test_a_batch_whose_agent_raises_ends_and_says_so(self):
+        """It once never ended: the comparison waited for the agents' end, which the exception skipped."""
+        def raises(addrs, name, model, st):
+            raise TypeError("the packet could not be made")
+
+        ended = []
+
+        def batch():
+            try:
+                port.run_batch(["0x00000011"], 1, "m", "j", "base")
+            except TypeError as e:
+                ended.append(str(e))
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(port, RECORDS=d, agent_batch=raises):
+            t = threading.Thread(target=batch, daemon=True)
+            t.start()
+            t.join(30)
+        self.assertEqual(ended, ["the packet could not be made"])
+
     def test_a_failed_link_or_build_script_is_the_builds_own_fault_but_for_a_symbol_the_batch_declared(self):
         link = "error: linking with `rust-lld.exe` failed: exit code: 1"
         declared = lambda symbol: symbol == "dl_angle_to_sphere_edge_degrees"  # what the worktree's Rust names

@@ -620,8 +620,12 @@ def run_batch(addrs, k, model, judge, start):
     ported = threading.Event()
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         comparing = pool.submit(compare, addrs, k, judge, st, ported)  # each function as soon as both agents have done it
-        a, b = [f.result() for f in [pool.submit(agent_batch, addrs, n + str(k), model, st) for n in "ab"]]
-        ported.set()
+        try:
+            a, b = [f.result() for f in [pool.submit(agent_batch, addrs, n + str(k), model, st) for n in "ab"]]
+        finally:
+            # Also when an agent's thread raised: the comparison ends on this, and the pool waits for the comparison.
+            # Without it two pairs hung for two hours, silent, on an exception in packet.py that was never printed.
+            ported.set()
         comparing.result()
     (wa, ea, ra), (wb, _, rb) = a, b
     for addr in addrs:  # what the two agree on is done now

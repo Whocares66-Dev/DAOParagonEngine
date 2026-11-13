@@ -90,11 +90,13 @@ def virtual_targets(f):
                 _SLOTS.setdefault(v["slot"], []).append((v["label"].split("::vftable")[0], v["function"], v["name"]))
     cls, out = f["name"].rsplit("::", 1)[0], []
     for s in f.get("indirect") or []:
-        # The slot is in the call itself (`CALL dword ptr [EDX + 0x48]`) or in the load of the register it calls.
-        reg = re.match(r"CALL (\w+)$", s["ins"])
-        load = r"MOV %s,dword ptr \[\w+ \+ (0x[0-9a-f]+)\]" % reg.group(1) if reg else None
-        m = re.search(r"\[\w+ \+ (0x[0-9a-f]+)\]", s["ins"], re.I) or next(
-            (m for t in s.get("prev") or [] for m in [re.match(load, t, re.I)] if m), None) if (load or not reg) else None
+        # The slot is in the call itself (`CALL dword ptr [EDX + 0x48]`) or in the load of the register it calls or
+        # jumps to. A call through a fixed address (an import) or through a register loaded some other way has none.
+        reg = re.match(r"(?:CALL|JMP) (\w+)$", s["ins"])
+        m = re.search(r"\[\w+ \+ (0x[0-9a-f]+)\]", s["ins"], re.I)
+        if reg and not m:
+            load = r"MOV %s,dword ptr \[\w+ \+ (0x[0-9a-f]+)\]" % reg.group(1)
+            m = next((m for t in s.get("prev") or [] for m in [re.match(load, t, re.I)] if m), None)
         found = [c for c in _SLOTS.get(int(m.group(1), 16), []) if c[0] == cls] if m else []
         out.append(("- %s %s%s: %s" % (s["site"], s["ins"], " (slot +%s)" % m.group(1) if m else "",
                                        "; ".join("if the object is a %s, %s %s" % c for c in found) or "not resolved here: read the object's class from the code"),
@@ -132,7 +134,9 @@ def packet(addr, repo):
     called += [(a, n, (facts(a) or {}).get("instructions") or 0, None) for v in virtual for a, n in v[1]]
     o += ["## What it calls (Paragon's Rust for each is at the path given)", ""]
     for a, name, n, listing in called:
-        if PLUMBING.match(name):
+        if not re.fullmatch(r"0x[0-9a-fA-F]+", a):  # an import: named by its library, with no code in the exe to read
+            o.append("- %s: an import (a library's function, not the exe's code)" % name)
+        elif PLUMBING.match(name):
             o.append("- %s %s: plumbing" % (a, name))
         elif listing and n <= SMALL:  # a few instructions: shorter to show than to point at
             o += ["- %s %s, Rust: %s" % (a, name, where(a, repo)), "  ```"] + ["  " + l for l in listing] + ["  ```"]
