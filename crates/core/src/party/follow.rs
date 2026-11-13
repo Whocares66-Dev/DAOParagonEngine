@@ -366,6 +366,20 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
         && !leader_perceives(world, leader, follower)
 }
 
+/// `PartyFollow::ResetCatchUp` (0x00760C60): the catch-up of every creature in the active party (+0x234) and in the
+/// non-party followers' list (+0x260) is made 0 (0x00760D5F-0x00760D61); an id that is no creature (`GetCreatureById`
+/// 0x005D58C0 null, 0x00760D5D) is passed over, and a creature in neither list keeps its catch-up.
+pub fn reset_catch_up(world: &mut World) {
+    let listed: Vec<u32> = members_in_order(world)
+        .into_iter()
+        .chain(world.party_state.non_party.iter().copied())
+        .filter(|&o| world.get(o).is_some_and(|o| o.kind == ObjectType::Creature))
+        .collect();
+    for o in listed {
+        world.party_state.catch_up.remove(&o);
+    }
+}
+
 /// `PartyFollow::SetCatchUp` (0x00760460): a follower out of combat (its combat state 0) more than 2 m from the leader, in 3-D,
 /// and not on the screen (`IsObjectOnScreen` 0x007C4D20) runs (distance - 2) / 2.5 m/s faster than its run speed until the
 /// next plan (0x00AE1998, 0x00AE7108, 0x0076050B).
@@ -526,7 +540,7 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
         return;
     }
     // `ResetCatchUp` (0x00760C60), after the leader's tests and before the mode's (0x00760E2E).
-    f.world.party_state.catch_up.clear();
+    reset_catch_up(f.world);
     if !f.world.interface.game_mode.is_explore_or_combat() || f.world.party_state.hold {
         return;
     }
@@ -879,6 +893,100 @@ mod tests {
         let hero = w.hero();
         set_catch_up(&mut w, hero, f[0]);
         assert!((w.party_state.catch_up[&f[0]] - (3.0 - 2.0) / 2.5).abs() < 1e-5);
+    }
+
+    /// `ResetCatchUp` (0x00760C60, the active list +0x234 at 0x00760C97, FSTP [EAX+0xB0C] at 0x00760D61): every creature
+    /// of the active party has its catch-up made 0.
+    #[test]
+    fn reset_catch_up_0x00760c60_zeroes_the_active_partys() {
+        let (mut w, f) = party(2, [0.0, -12.0, 0.0]);
+        let members = members_in_order(&w);
+        assert!(f.iter().all(|o| members.contains(o)));
+        for &o in &members {
+            w.party_state.catch_up.insert(o, 3.0);
+        }
+        reset_catch_up(&mut w);
+        for o in members {
+            assert!(!w.party_state.catch_up.contains_key(&o), "{o}");
+        }
+    }
+
+    /// `ResetCatchUp` (the list +0x260 at 0x00760CB5, walked at 0x00760DA0-0x00760DB3): a non-party follower's catch-up is
+    /// made 0 too.
+    #[test]
+    fn reset_catch_up_0x00760c60_zeroes_the_non_party_followers() {
+        let (mut w, _) = party(1, [0.0, -12.0, 0.0]);
+        let area = w.get(w.hero()).unwrap().area;
+        let dog = w.add(ObjectType::Creature, "dog", "", area, [3.0, 0.0, 0.0]);
+        w.party_state.non_party.push(dog);
+        assert!(!members_in_order(&w).contains(&dog));
+        w.party_state.catch_up.insert(dog, 2.0);
+        reset_catch_up(&mut w);
+        assert!(!w.party_state.catch_up.contains_key(&dog));
+    }
+
+    /// `ResetCatchUp` (only the two lists walked, the bound their counts' sum at 0x00760D00): a creature in neither keeps
+    /// its catch-up, though the party's are reset.
+    #[test]
+    fn reset_catch_up_0x00760c60_leaves_a_creature_in_neither_list() {
+        let (mut w, f) = party(1, [0.0, -12.0, 0.0]);
+        let area = w.get(w.hero()).unwrap().area;
+        let stranger = w.add(ObjectType::Creature, "stranger", "", area, [3.0, 0.0, 0.0]);
+        assert!(!members_in_order(&w).contains(&stranger) && !w.party_state.non_party.contains(&stranger));
+        w.party_state.catch_up.insert(stranger, 2.0);
+        w.party_state.catch_up.insert(f[0], 2.0);
+        reset_catch_up(&mut w);
+        assert_eq!(w.party_state.catch_up.get(&stranger), Some(&2.0));
+        assert!(!w.party_state.catch_up.contains_key(&f[0]));
+    }
+
+    /// `ResetCatchUp` (`GetCreatureById` 0x005D58C0 null, JZ 0x00760D5D): a listed id that is no creature, or no object,
+    /// is passed over; the creatures after it in the lists are still reset.
+    #[test]
+    fn reset_catch_up_0x00760c60_passes_over_an_id_that_is_no_creature() {
+        let (mut w, _) = party(1, [0.0, -12.0, 0.0]);
+        let area = w.get(w.hero()).unwrap().area;
+        let chest = w.add(ObjectType::Placeable, "chest", "", area, [3.0, 0.0, 0.0]);
+        let dog = w.add(ObjectType::Creature, "dog", "", area, [4.0, 0.0, 0.0]);
+        w.party_state.non_party.extend([chest, MISSING, dog]);
+        for o in [chest, MISSING, dog] {
+            w.party_state.catch_up.insert(o, 2.0);
+        }
+        reset_catch_up(&mut w);
+        assert_eq!(w.party_state.catch_up.get(&chest), Some(&2.0));
+        assert_eq!(w.party_state.catch_up.get(&MISSING), Some(&2.0));
+        assert!(!w.party_state.catch_up.contains_key(&dog));
+    }
+
+    /// `PartyFollow::Update` (0x00760DC0) resets the catch-up after the leader's tests and before the game mode's
+    /// (0x00760E2E): out of explore and combat its plan stops, the party's catch-up reset all the same, a stranger's kept.
+    #[test]
+    fn follow_update_0x00760dc0_resets_the_catch_up_before_the_modes_test() {
+        let (mut w, f) = party(1, [0.0, -12.0, 0.0]);
+        let hero = w.hero();
+        set_selection(&mut w, hero, false);
+        let area = w.get(hero).unwrap().area;
+        let stranger = w.add(ObjectType::Creature, "stranger", "", area, [3.0, 0.0, 0.0]);
+        w.party_state.catch_up.insert(f[0], 2.0);
+        w.party_state.catch_up.insert(stranger, 2.0);
+        w.interface.game_mode = GameMode::Dialog;
+        follow_update(&mut Functions::new(&mut w), None);
+        assert!(!w.party_state.catch_up.contains_key(&f[0]));
+        assert_eq!(w.party_state.catch_up.get(&stranger), Some(&2.0));
+    }
+
+    /// `CCParty::SetSelection` (0x006368F0, ResetCatchUp at 0x00636B91): a selection resets the party's catch-up and
+    /// keeps a stranger's.
+    #[test]
+    fn set_selection_0x006368f0_resets_only_the_listed_catch_up() {
+        let (mut w, f) = party(1, [0.0, -12.0, 0.0]);
+        let area = w.get(w.hero()).unwrap().area;
+        let stranger = w.add(ObjectType::Creature, "stranger", "", area, [3.0, 0.0, 0.0]);
+        w.party_state.catch_up.insert(f[0], 2.0);
+        w.party_state.catch_up.insert(stranger, 2.0);
+        set_selection(&mut w, f[0], false);
+        assert!(!w.party_state.catch_up.contains_key(&f[0]));
+        assert_eq!(w.party_state.catch_up.get(&stranger), Some(&2.0));
     }
 
     /// No object is ever given this id in these tests' worlds: a null pointer's.

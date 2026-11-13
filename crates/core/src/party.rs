@@ -1168,7 +1168,7 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
         }
     }
     // The follow's catch-up is reset (`PartyFollow::ResetCatchUp`, at 0x00636B91), whatever the id.
-    world.party_state.catch_up.clear();
+    follow::reset_catch_up(world);
     // 1 only where the id's creature was found (the byte set at 0x00636B1B, after 0x00636A9F; the answer returned at
     // 0x00636B9D): -1 or a non-creature clears the selection and answers 0.
     let found = is_creature(world, o);
