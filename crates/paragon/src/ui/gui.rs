@@ -1563,8 +1563,9 @@ fn refresh_tree(
     // Its tokens are a creature's own, read live, so the pages read the points the scripts left (`Attributes.34`, `35`,
     // `36`) and the attributes as each assignment changes them (AttributeAdjuster observes `Attributes.<n>.Total`).
     tree.chargen_creature = if tree.front_end == 1 { view(w.hero()) } else { None };
-    if tree.module_name != w.module_name {
-        tree.module_name.clone_from(&w.module_name);
+    let module_name = paragon_core::gui_external_get_current_module_name(w);
+    if tree.module_name != module_name {
+        tree.module_name = module_name;
     }
     let controlled = paragon_core::controlled(w);
     tree.in_camp = paragon_core::in_camp(w);
@@ -2693,16 +2694,15 @@ impl Host for Hook {
                     ExternalValue::Bool(crate::ui::requirements::ignore_item_requirements(item))
                 })
             }
-            // The module's name (GuiExternal::GetCurrentModuleName 0x0051EE10, registered by GuiCommands 0x005228E0): module +0x230 as a
-            // string, null with no module. Character creation's first page shows its backgrounds box only in the campaign's
-            // module (CharGen.as MakeNewCharacter: `== "single player"`, DAConstants.DAO_MODULE_NAME).
+            // The module's name (GuiExternal::GetCurrentModuleName 0x0051EE10, core's
+            // `gui_external_get_current_module_name`, read into the tree): module +0x230 as a string, null with no module.
+            // Character creation's first page shows its backgrounds box only in the campaign's module (CharGen.as
+            // MakeNewCharacter: `== "single player"`, DAConstants.DAO_MODULE_NAME).
             "GetCurrentModuleName" => {
                 let tree = self.tree.lock().unwrap();
-                if tree.module_name.is_empty() {
-                    ExternalValue::Null
-                } else {
-                    ExternalValue::String(tree.module_name.clone())
-                }
+                tree.module_name
+                    .clone()
+                    .map_or(ExternalValue::Null, ExternalValue::String)
             }
             // The level-up's ability of a list member (a token path; `GuiExternal::GetAbilityAttributes` 0x00714570): [ID, UseType, Icon, GUIType, PrereqAbilityID,
             // DisplayState], which the bridge puts in `_root.ReturnedAbilityAttributes` as the engine does.

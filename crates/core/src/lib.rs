@@ -209,10 +209,11 @@ pub use interface::chains::{
     handle_message_hide_ability_header_message, handle_message_show_ability_header_message,
 };
 pub use interface::gui::{
-    GUI_FS_COMMAND_ADVANCE_FRAME_DT, GUI_MOVIE_TIME_SCALE, GUI_OPENED, gui_closed, gui_external_get_number,
-    gui_external_get_value, gui_fs_command_advance_frame, gui_fs_command_get_num_2da_rows,
-    gui_fs_command_get_tlk_string, gui_fs_command_set_time_scale, gui_fs_command_set_value, gui_fs_command_stop_movie,
-    gui_movie_set_time_scale, gui_opened, movie_record_step_dt,
+    GUI_FS_COMMAND_ADVANCE_FRAME_DT, GUI_MOVIE_TIME_SCALE, GUI_OPENED, gui_closed,
+    gui_external_get_current_module_name, gui_external_get_number, gui_external_get_value,
+    gui_fs_command_advance_frame, gui_fs_command_get_num_2da_rows, gui_fs_command_get_tlk_string,
+    gui_fs_command_set_time_scale, gui_fs_command_set_value, gui_fs_command_stop_movie, gui_movie_set_time_scale,
+    gui_opened, movie_record_step_dt,
 };
 pub use interface::levelup::{
     ATTRIBUTE_POINTS, ATTRIBUTES, CHARGEN_ASSIGN_ABILITIES, CHARGEN_ASSIGN_ATTRIBUTES, CHARGEN_END, Points,

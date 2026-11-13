@@ -244,8 +244,9 @@ pub struct Tree {
     pub chargen_import: bool,
     /// The creature being made, as `CharGenCreature` (the hero, read from the world while creation is up).
     pub chargen_creature: Option<Member>,
-    /// The module's name (module +0x230), which `GetCurrentModuleName` answers (gui.rs).
-    pub module_name: String,
+    /// What `GetCurrentModuleName` answers (gui.rs): the module's name (module +0x230), none with no module (core's
+    /// `gui_external_get_current_module_name`).
+    pub module_name: Option<String>,
     /// `GameModeController.CurrentGameMode`: the game's mode, which the movies read as its `GM_*` number.
     pub game_mode: paragon_core::GameMode,
     /// `SaveLoad.SavingEnabled` (the proxy's attribute +0x5C, `screens::saving_enabled`): the main menu greys Save without it.

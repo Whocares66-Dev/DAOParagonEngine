@@ -203,6 +203,16 @@ pub fn gui_external_get_value(
     find(path?)
 }
 
+/// `GuiExternal::GetCurrentModuleName` 0x0051EE10 (registered by `GuiCommands` 0x005228E0; its arguments unread): with
+/// the app (`g_clientExoApp` 0x00C327EC, 0x0051EE39; always there in Paragon) and a module
+/// (`CClientExoApp::GetModule` 0x005D4FC0, `TEST EAX,EAX` 0x0051EE46), the module's name
+/// (`CCModule::ForScript_GetName` 0x0051B370, module +0x230, [`crate::World::module_name`]) as a wide string to the movie
+/// (GFx type 5, 0x0051EE84), even an empty one; with no module, null (GFx type 1, 0x0051EEEC). `None` answered is null.
+pub fn gui_external_get_current_module_name(world: &crate::World) -> Option<String> {
+    world.get(world.module())?;
+    Some(world.module_name.clone())
+}
+
 /// `GUI::MovieRecord::Step` 0x0051ADA0: the time a movie is advanced by, the frame's dt times the movie's time scale
 /// (`FLD` of +0x30 at 0x0051AE23, `FMUL` at 0x0051AE26), stored as a float (0x0051AE35).
 pub fn movie_record_step_dt(dt: f32, time_scale: f32) -> f32 {
@@ -212,6 +222,50 @@ pub fn movie_record_step_dt(dt: f32, time_scale: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x0051EE10: with a module (0x0051EE46) the answer is its name (`ForScript_GetName` 0x0051B370, module +0x230),
+    /// a string (type 5, 0x0051EE84).
+    #[test]
+    fn get_current_module_name_answers_the_modules_name() {
+        let mut w = crate::World::default();
+        w.module_name = "single player".into();
+        assert_eq!(
+            gui_external_get_current_module_name(&w),
+            Some("single player".to_owned())
+        );
+    }
+
+    /// 0x0051EE10: an empty name is still a string, not null: nothing tests the name between 0x0051EE60 and the type-5
+    /// store at 0x0051EE84.
+    #[test]
+    fn get_current_module_name_answers_an_empty_name_as_a_string() {
+        let mut w = crate::World::default();
+        w.module_name = String::new();
+        assert_eq!(gui_external_get_current_module_name(&w), Some(String::new()));
+    }
+
+    /// 0x0051EE10: with no module (`GetModule` 0x005D4FC0 null, the jump at 0x0051EE48) the answer is null (type 1,
+    /// 0x0051EEEC), whatever name the world still holds.
+    #[test]
+    fn get_current_module_name_without_a_module_is_null() {
+        let mut w = crate::World::default();
+        w.module_name = "single player".into();
+        let module = w.module();
+        w.destroy(module);
+        assert_eq!(gui_external_get_current_module_name(&w), None);
+    }
+
+    /// 0x0051EE10: the name is copied as the module holds it (`ForScript_GetName` 0x0051B370's copy, 0x004C2510), its
+    /// case and spaces kept; nothing folds or trims it.
+    #[test]
+    fn get_current_module_name_keeps_the_names_text() {
+        let mut w = crate::World::default();
+        w.module_name = " Single Player ".into();
+        assert_eq!(
+            gui_external_get_current_module_name(&w),
+            Some(" Single Player ".to_owned())
+        );
+    }
 
     /// A talk table of plain strings: id 7 is "Seven", id 0 is "Zero", id 255 is "Hex", id u32::MAX is "Max".
     fn talk(id: u32) -> Option<String> {
