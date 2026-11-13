@@ -63,6 +63,10 @@ const HELD_BAND: f32 = 0.02;
 /// same constant).
 const UNIT_SCALE: f64 = 3.051_850_947_599_719_2e-5;
 
+/// `PhysicsCloth::GetBoundingSphere`'s halving of the bounds' min + max for the centre: the double at 0x00AE70F8
+/// (read at 0x008307FC).
+const BOUNDS_HALF: f32 = 0.5;
+
 /// The generator of `RandomFloatInRange` and the gust directions: MSVC's `rand` on its own stream ([0x00C32238],
 /// 0x00586770), never seeded in the game; the seed is inferred.
 #[derive(Resource, Debug, Clone)]
@@ -488,7 +492,7 @@ fn simulate_cloth(
                 let (low, high) = places
                     .iter()
                     .fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
-                (low + high) * 0.5
+                (low + high) * BOUNDS_HALF
             };
             cloth.far = !is_near(eye_game - centre);
         }
