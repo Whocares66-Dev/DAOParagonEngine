@@ -111,6 +111,14 @@ pub fn physics_object_get_groups_mask(phy: &[u8], mmh: &[u8]) -> u32 {
 /// compare.
 const SHAPE_TYPE_FIRST: i32 = 1;
 
+/// A box's MMHShapeType: the second entry (0x0058A53C) of the jump table the switch at 0x0058A30F goes through, the
+/// case that reads the dimensions 0x17B7.
+const SHAPE_TYPE_BOX: i32 = 2;
+
+/// A capsule's MMHShapeType: the table's third entry (0x0058A540), the case at 0x0058A36B that reads the radius and
+/// the height.
+const SHAPE_TYPE_CAPSULE: i32 = 3;
+
 /// How far above [`SHAPE_TYPE_FIRST`] a kept MMHShapeType may be: the 4 of the unsigned compare at 0x0058A306, so
 /// the last kept is 5, a mesh's.
 const SHAPE_TYPE_SPAN: u32 = 4;
@@ -136,9 +144,9 @@ fn read_phy_shape(raw: &ffi::dl_shape, node: String) -> Option<PhysicsShape> {
     Some(PhysicsShape {
         node,
         kind: match raw.kind {
-            1 => ShapeKind::Sphere,
-            2 => ShapeKind::Box,
-            3 => ShapeKind::Capsule,
+            SHAPE_TYPE_FIRST => ShapeKind::Sphere,
+            SHAPE_TYPE_BOX => ShapeKind::Box,
+            SHAPE_TYPE_CAPSULE => ShapeKind::Capsule,
             _ => ShapeKind::Other,
         },
         position: raw.position,
