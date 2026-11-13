@@ -937,17 +937,49 @@ mod tests {
         assert!((slope_factor([0.0, -1.0, 0.0], [0.0, 1.0, 0.0]) - 0.35).abs() < 1e-6);
     }
 
-    /// 0x00821A40: one of {4, 1, 6} and neither 3.
+    /// 0x00821A40: group 4 (table entry 0, 0x00B270E8) on either side, neither in 3, collides.
     #[test]
-    fn a_pair_of_actors_collides_by_the_group_table() {
+    fn a_pair_with_a_controller_group_collides() {
         assert!(actors_collide(4, 4));
         assert!(actors_collide(4, 5));
+        assert!(actors_collide(0, 4));
+    }
+
+    /// 0x00821A40: groups 1 and 6 (table entries 1 and 2) collide from either side of the pair.
+    #[test]
+    fn a_pair_with_a_particle_group_collides_from_either_side() {
+        assert!(actors_collide(1, 5));
         assert!(actors_collide(5, 1));
         assert!(actors_collide(6, 0));
+        assert!(actors_collide(0, 6));
+        assert!(actors_collide(1, 6));
+    }
+
+    /// 0x00821A40: the loop runs out (0x00821A9B) when neither group is in {4, 1, 6}: the pair is filtered.
+    #[test]
+    fn a_pair_with_no_group_in_the_table_is_filtered() {
         assert!(!actors_collide(5, 5));
         assert!(!actors_collide(0, 2));
+        assert!(!actors_collide(0, 0));
+        assert!(!actors_collide(7, 2));
+    }
+
+    /// 0x00821A40: group 3 on either side filters the pair, whatever the other is (0x00821A82, 0x00821A88).
+    #[test]
+    fn group_three_on_either_side_filters_the_pair() {
         assert!(!actors_collide(4, 3));
+        assert!(!actors_collide(3, 4));
         assert!(!actors_collide(3, 1));
+        assert!(!actors_collide(6, 3));
+        assert!(!actors_collide(3, 3));
+    }
+
+    /// 0x00821A40: the groups compare as 16-bit words (MOVZX AX, CMP SI/DX): 0xFFFF is no table entry.
+    #[test]
+    fn groups_compare_as_sixteen_bit_words() {
+        assert!(!actors_collide(-1, -1));
+        assert!(actors_collide(-1, 4));
+        assert!(!actors_collide(-1, 3));
     }
 
     /// A drive steps along its desired direction by the speed times the frame, with no waypoint to reach or stop at (a one-metre
