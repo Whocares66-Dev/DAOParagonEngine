@@ -1,6 +1,7 @@
 """Tests of port.py's and packet.py's own rules: where a Rust file's tests begin, which fn holds a citation, and which
 answers are sent back."""
 import argparse
+import os
 import tempfile
 import threading
 import time
@@ -112,6 +113,20 @@ class Rules(unittest.TestCase):
         self.assertEqual(port.subject("F", "0x1", again, fallback), "F 0x1: Tests pin its name, the same each call")
         for bad in ("I added seven ResizeEntries tests to the mod tests", "", "x" * (port.SUBJECT + 1), "Tests for my port of the resize"):
             self.assertTrue(port.subject("F", "0x1", {"commit": bad}, fallback).endswith(": " + fallback), bad)
+
+    def test_a_functions_home_is_the_file_that_cites_it_most_and_a_file_of_tests_only_when_no_other_does(self):
+        with tempfile.TemporaryDirectory() as d:
+            for path, text in (("crates/core/src/interface.rs", "/// See 0x0047DAC0.\n"),
+                               ("crates/core/src/interface/functions.rs", "/// 0x0047DAC0\nfn a() {}\n// 0x0047DAC0, slot\n"),
+                               ("crates/core/src/interface/tests.rs", "// 0x0047DAC0\n" * 5 + "// 0x00401000\n")):
+                os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
+                with open(os.path.join(d, path), "w") as f:
+                    f.write(text)
+            port.sh("git", "init", "-q", cwd=d)
+            port.sh("git", "add", "-A", cwd=d)
+            self.assertEqual(port.home_file("0x0047DAC0", d), "crates/core/src/interface/functions.rs")
+            self.assertEqual(port.home_file("0x00401000", d), "crates/core/src/interface/tests.rs")
+            self.assertIsNone(port.home_file("0x00402000", d))
 
     def test_a_commit_body_is_the_contract_and_what_was_left(self):
         a = {"commit": "", "contract": [{"behaviour": "A count of zero\n  clears the rows.", "test": "t"}],

@@ -465,9 +465,15 @@ NEXT = """Your next function is in the same Rust file as the last: you know this
 
 
 def home_file(addr, repo):
-    """The Rust file that stands for an exe function: the first that cites it, or None when it is not ported."""
-    fns, loose = pk.rust(addr, repo)
-    return (fns or loose or [(None,)])[0][0]
+    """The Rust file that stands for an exe function: the one that cites it on the most lines, files of tests aside
+    unless no other cites it, or None when it is not ported. The first file to cite it was often a neighbour's doc
+    (0x0047DAC0's was interface.rs, its code in interface/functions.rs, so two batches changed that file at once and
+    the gate skipped three commits). Over 185 ports whose function was cited beforehand, all the code a port changed
+    lay in this file for 112, in the first citing file for 92; no rule of one file holds the rest."""
+    hits = sh("git", "grep", "-c", "-I", "-i", "-E", "0x0*%X\\b" % int(addr, 16), "--", "crates", cwd=repo)[1].split()
+    counts = [(path, int(n)) for path, n in (h.rsplit(":", 1) for h in hits)]
+    code = [c for c in counts if not re.search(r"(^|/)tests\.rs$|/tests/", c[0])]
+    return max(code or counts, key=lambda c: c[1])[0] if counts else None
 
 
 def agent_batch(addrs, name, model, st):
