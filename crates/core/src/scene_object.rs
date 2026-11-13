@@ -222,6 +222,43 @@ pub fn remove_remote_material<M: PartialEq>(laid: &mut Option<M>, effects: Optio
     true
 }
 
+/// One dependency on an object's list of those bound to it (the vector at +0x25C from the `this`
+/// `Object::OnObjectAttached` 0x00549970 is given), as that function reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dependent<O> {
+    /// Its virtual at +0x18 answers 1 (0x005499C9): an `ObjectAttachDependency` (vftable 0x00AF8354) does; a
+    /// `NodeAttachDependency` (0x00AF837C) and the base `Dependency` (0x00AF832C) answer 0.
+    pub object_attach: bool,
+    /// The object it attaches (+0x2C, 0x005499CF).
+    pub child: O,
+}
+
+/// `GraphicsStructures::Object::OnObjectAttached` (0x00549970): an object is told that `child` was attached to it
+/// (`ObjectAttachDependency::OnAttached` 0x00568C90, for a dependency `Object::AttachToObjectNode` 0x0054D860 has just
+/// made), and answers the remote material it is to lay on itself, the one `ApplyRemoteMaterial` 0x00546350 is called
+/// with at 0x005499ED; None where that call is not made. `remote` is the child's own remote material (its +0x2F4 once
+/// the pointer is moved back 8), `dependents` the object's dependents.
+///
+/// Nothing is laid with no child (null, 0x00549980, or null once moved, 0x00549988), with a child that has no remote
+/// material (0x00549996), or when no dependent is an object attach (0x005499CB) whose child is this one (0x005499D2).
+/// There is no Priority test: the material is laid over whatever is laid.
+///
+/// Left to Rust's slice: `Core::GetVectorRange` 0x005D2480 (0x005499AA), which only gives the vector's two ends. The
+/// exe's scan goes on past a match (0x005499D9) with nothing but the flag in BL to show for it, so `any` answers the
+/// same. The `ADD ECX, -0x8` at 0x005499EA moves `this` between the object's bases for the call.
+pub fn on_object_attached<O: PartialEq, M>(
+    child: Option<&O>,
+    remote: Option<M>,
+    dependents: &[Dependent<O>],
+) -> Option<M> {
+    let child = child?;
+    let remote = remote?;
+    dependents
+        .iter()
+        .any(|d| d.object_attach && d.child == *child)
+        .then_some(remote)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -658,5 +695,101 @@ mod tests {
         assert_eq!(laid, Some(2));
         assert!(remove_remote_material(&mut laid, Some(&2)));
         assert_eq!(laid, None);
+    }
+
+    /// A dependent of an owner: an object attach or not, of `child`.
+    fn dependent(object_attach: bool, child: u32) -> Dependent<u32> {
+        Dependent { object_attach, child }
+    }
+
+    /// 0x00549980, 0x00549988: with no child nothing is laid, whatever the dependents and the material given.
+    #[test]
+    fn on_object_attached_without_a_child_lays_nothing() {
+        assert_eq!(
+            on_object_attached::<u32, &str>(None, Some("rim"), &[dependent(true, 5)]),
+            None
+        );
+        assert_eq!(on_object_attached::<u32, &str>(None, Some("rim"), &[]), None);
+        assert_eq!(on_object_attached::<u32, &str>(None, None, &[dependent(true, 5)]), None);
+    }
+
+    /// 0x00549996: a child with no remote material lays nothing, though the owner's object attach holds it.
+    #[test]
+    fn on_object_attached_of_a_child_without_a_remote_material_lays_nothing() {
+        assert_eq!(
+            on_object_attached::<u32, &str>(Some(&5), None, &[dependent(true, 5)]),
+            None
+        );
+    }
+
+    /// 0x005499B9, 0x005499D2: no dependents, or none whose child is this one, lays nothing.
+    #[test]
+    fn on_object_attached_with_no_dependent_of_the_child_lays_nothing() {
+        assert_eq!(on_object_attached(Some(&5), Some("rim"), &[]), None);
+        assert_eq!(
+            on_object_attached(Some(&5), Some("rim"), &[dependent(true, 4), dependent(true, 6)]),
+            None
+        );
+    }
+
+    /// 0x005499CB: a dependent that is not an object attach (a node attach, the base kind) does not count, though it
+    /// holds the child.
+    #[test]
+    fn on_object_attached_by_a_dependent_that_is_no_object_attach_lays_nothing() {
+        assert_eq!(on_object_attached(Some(&5), Some("rim"), &[dependent(false, 5)]), None);
+        assert_eq!(
+            on_object_attached(Some(&5), Some("rim"), &[dependent(false, 5), dependent(false, 5)]),
+            None
+        );
+    }
+
+    /// 0x005499ED: the child's own remote material is the one laid, wherever its object attach is on the list.
+    #[test]
+    fn on_object_attached_lays_the_childs_remote_material() {
+        assert_eq!(
+            on_object_attached(Some(&5), Some("rim"), &[dependent(true, 5)]),
+            Some("rim")
+        );
+        let first = [dependent(true, 5), dependent(false, 5), dependent(true, 6)];
+        assert_eq!(on_object_attached(Some(&5), Some("rim"), &first), Some("rim"));
+        let last = [dependent(true, 6), dependent(false, 5), dependent(true, 5)];
+        assert_eq!(on_object_attached(Some(&5), Some("glow"), &last), Some("glow"));
+        // Two object attaches of the child lay it all the same: the scan runs to the list's end (0x005499D9).
+        let twice = [dependent(true, 5), dependent(true, 5)];
+        assert_eq!(on_object_attached(Some(&5), Some("rim"), &twice), Some("rim"));
+    }
+
+    /// 0x005499CB and 0x005499D2 test one record: an object attach of another child and a dependent of this child
+    /// that is no object attach do not add up.
+    #[test]
+    fn on_object_attached_needs_both_on_one_dependent() {
+        assert_eq!(
+            on_object_attached(Some(&5), Some("rim"), &[dependent(true, 6), dependent(false, 5)]),
+            None
+        );
+        assert_eq!(
+            on_object_attached(Some(&5), Some("rim"), &[dependent(false, 5), dependent(true, 6)]),
+            None
+        );
+    }
+
+    /// With `ApplyRemoteMaterial` (0x00546350) and `RemoveRemoteMaterial` (0x00546490): there is no Priority test, so
+    /// an attach lays over the material laid; the effect replaced then takes nothing off, and the one attached does.
+    #[test]
+    fn on_object_attached_lays_over_the_material_laid() {
+        let mut laid = Some(1);
+        if let Some(material) = on_object_attached(Some(&5), Some(2), &[dependent(true, 5)]) {
+            laid = Some(material);
+        }
+        assert_eq!(laid, Some(2));
+        assert!(!remove_remote_material(&mut laid, Some(&1)));
+        assert!(remove_remote_material(&mut laid, Some(&2)));
+        assert_eq!(laid, None);
+        // An attach that lays nothing leaves the one laid.
+        let mut kept = Some(1);
+        if let Some(material) = on_object_attached(Some(&5), Some(2), &[dependent(false, 5)]) {
+            kept = Some(material);
+        }
+        assert_eq!(kept, Some(1));
     }
 }

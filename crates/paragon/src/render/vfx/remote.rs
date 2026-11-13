@@ -64,8 +64,19 @@ pub(crate) fn remote_materials(
         // (0x007A00A0: flag set) lays another's only where its Priority is strictly above this one's.
         if !e.remote_attached {
             e.remote_attached = true;
-            if c.lays {
-                laid.insert(c.owner, c.entity);
+            // The owner is told of the effect attached to it (slot 79, 0x00549970). Only the crust attach
+            // (0x00543BD0) attaches an effect's object to the owner's GOB by an `ObjectAttachDependency`; here a
+            // remote material is named by its effect.
+            let dependents = crust_attached(&e.asset).then_some(paragon_core::scene_object::Dependent {
+                object_attach: true,
+                child: c.entity,
+            });
+            if let Some(effect) = paragon_core::scene_object::on_object_attached(
+                Some(&c.entity),
+                e.remote.map(|_| c.entity),
+                dependents.as_slice(),
+            ) {
+                laid.insert(c.owner, effect);
             }
             if e.key.is_some() {
                 select_top_effect_visual(&list, c.owner, c.priority, &mut laid);
