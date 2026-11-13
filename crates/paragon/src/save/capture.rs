@@ -3036,6 +3036,84 @@ mod tests {
         );
     }
 
+    /// `audio_area` with its sounds region made a reverb region (kind 3, `CCTriggerAudioReverb`) of preset `reverb`, and the
+    /// area's structs as the audio host lays itself over `saved`.
+    fn saved_reverb_region(reverb: &str, saved: Vec<SavedTrigger>) -> Vec<SavedTrigger> {
+        let mut area = audio_area();
+        let t = &mut area.triggers[0];
+        t.kind = 3;
+        t.class = 3;
+        t.sounds.clear();
+        t.reverb = reverb.into();
+        t.placed.active = false;
+        t.geometry = vec![[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 4.0, 0.0]];
+        let mut host = bevy::ecs::world::World::new();
+        host.insert_resource(crate::world::level::AreaToShow(Some(area)));
+        let now = AudioNow::of(&host).expect("an area is shown");
+        let mut area = SavedArea {
+            tag: "tst100ar_audio".into(),
+            triggers: saved,
+            ..Default::default()
+        };
+        now.apply(&mut area);
+        area.triggers
+    }
+
+    /// `CCTriggerAudioReverb::SaveToStruct` (0x0079A450) writes the plain trigger's struct first (`CCTrigger::SaveToStruct`
+    /// 0x00799E10, 0x0079A459) and then the preset (16108, 0x0079A46C): a reverb region the audio host alone holds is saved
+    /// with a trigger's fields, its tag, place, orientation, Active flag and points, and its preset.
+    #[test]
+    fn a_reverb_region_saves_a_triggers_fields_and_its_preset() {
+        let triggers = saved_reverb_region("cave", Vec::new());
+        let t = triggers
+            .iter()
+            .find(|t| t.tag == "sounds_region")
+            .expect("the reverb region is saved");
+        assert_eq!(t.kind, "TRAR");
+        assert_eq!(t.position, [10.0, 10.0, 0.0]);
+        assert_eq!(t.orientation, [0.0, 0.0, 0.0, 1.0]);
+        assert!(!t.active);
+        assert_eq!(t.geometry, [[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 4.0, 0.0]]);
+        assert_eq!(t.reverb.as_deref(), Some("cave"));
+    }
+
+    /// The base writer's fields of a trigger the script world saved stay as they are, and the preset written after them
+    /// (0x0079A465, the region's +0x510 as it is now) replaces the one an earlier save held.
+    #[test]
+    fn a_reverb_regions_current_preset_is_written_over_its_trigger_struct() {
+        let before = SavedTrigger {
+            id: 0x7F00_0001,
+            kind: "TRGR".into(),
+            tag: "sounds_region".into(),
+            position: [10.0, 10.0, 0.0],
+            event_script: "trg_region".into(),
+            active: true,
+            reverb: Some("cave".into()),
+            ..Default::default()
+        };
+        let triggers = saved_reverb_region("hall", vec![before]);
+        assert_eq!(triggers.len(), 1, "the region is the trigger already saved");
+        let t = &triggers[0];
+        assert_eq!(
+            (t.id, t.event_script.as_str(), t.active),
+            (0x7F00_0001, "trg_region", true)
+        );
+        assert_eq!(t.kind, "TRAR");
+        assert_eq!(t.reverb.as_deref(), Some("hall"));
+    }
+
+    /// A sounds region's writer (`CCTriggerAudioVolume::SaveToStruct` 0x0079A600) calls the reverb region's first, so its
+    /// struct carries the preset (16108) as well as its sound list (16111).
+    #[test]
+    fn a_sounds_region_carries_its_reverb_preset() {
+        let region = saved_sounds_region(vec![daolib_sys::AreaSound {
+            tag: "in_region".into(),
+            ..Default::default()
+        }]);
+        assert_eq!(region.reverb.as_deref(), Some("cave"));
+        assert_eq!(region.sounds.len(), 1);
+    }
+
     /// A region with no sound objects resizes the list to 0 and writes nothing into it (0x00799BC9 skips the loop).
     #[test]
     fn a_sounds_region_without_sounds_saves_an_empty_list() {
