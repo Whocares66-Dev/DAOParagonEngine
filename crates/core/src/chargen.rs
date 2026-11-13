@@ -891,6 +891,28 @@ mod tests {
         assert_eq!(select.events(), vec![vec![1, 0], vec![2, 1]]);
     }
 
+    /// GUICharGen registers its specialization handler (0x00736B80) for `CharGenSelectSpecializationMessage`
+    /// (`RegisterHandler_CharGenSelectSpecializationMessage` 0x00737BD0): the message `<creature> <specialization> <update>`
+    /// reaches the specialization's choice, which raises the specialization's event once, with the specialization alone,
+    /// and raises nothing for specialization 0.
+    #[test]
+    fn the_specialization_message_reaches_the_specialization_handler() {
+        assert_eq!(
+            SelectKind::from_name("CharGenSelectSpecialization"),
+            Some(SelectKind::Specialization)
+        );
+        let select = Select::parse(SelectKind::Specialization, &["1", "3", "0"]);
+        assert_eq!(select.kind.event(), CHARGEN_SPECIALIZATION);
+        assert_eq!(select.new, 3);
+        assert!(!select.update);
+        assert_eq!(select.events(), vec![vec![3]]);
+        assert!(
+            Select::parse(SelectKind::Specialization, &["1", "0", "0"])
+                .events()
+                .is_empty()
+        );
+    }
+
     /// Creation's reset (`ResetForCharGen` 0x0069E120) leaves a game with only a fresh hero: the old hero (0x0069E141 not
     /// taken), the pool's followers and what they own (`DestroyParty` 0x0069DDA0: a pool id with no creature, the hero
     /// already deleted, is passed over, 0x0069DE55; each follower's own areas of effect deleted before it, 0x0069DE70,
