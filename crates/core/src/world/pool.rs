@@ -325,6 +325,42 @@ mod tests {
         assert!(!w.get_pool_available(id));
     }
 
+    /// `CreaturePoolRef::Ensure` (0x0069FCC0): a creature without a pool reference gets one, named as given and available
+    /// (`CreaturePool::CreaturePool` 0x0069F870 writes 1 at +0x1C).
+    #[test]
+    fn ensure_pool_ref_makes_a_named_available_reference() {
+        let mut w = World::default();
+        let id = w.add(ObjectType::Creature, "hurlock", "hurlock", 0, [0.0; 3]);
+        assert_eq!(w.get(id).unwrap().creature.pool, None);
+        w.ensure_pool_ref(id, "arl101cr_undead.utc");
+        assert_eq!(
+            w.get(id).unwrap().creature.pool,
+            Some(PoolRef {
+                name: "arl101cr_undead.utc".to_owned(),
+                available: true
+            })
+        );
+    }
+
+    /// `CreaturePoolRef::Ensure` (0x0069FCC0): a creature that has a pool reference keeps it (the JNZ at 0x0069FCE7): another
+    /// name does not replace its name, and an unavailable reference is not made available again.
+    #[test]
+    fn ensure_pool_ref_keeps_an_existing_reference() {
+        let mut w = World::default();
+        let id = w.add(ObjectType::Creature, "hurlock", "hurlock", 0, [0.0; 3]);
+        w.ensure_pool_ref(id, "hurlock");
+        w.set_pool_available(id, false);
+        w.ensure_pool_ref(id, "genlock");
+        assert_eq!(
+            w.get(id).unwrap().creature.pool,
+            Some(PoolRef {
+                name: "hurlock".to_owned(),
+                available: false
+            })
+        );
+        assert!(!w.get_pool_available(id));
+    }
+
     /// A creature made unavailable is skipped by `CCArea::CreateObject`'s loop (0x00687830, `GetAvailable` 0x0069E310) and one made
     /// available again is found: the byte `SetAvailable` writes is the one the pool reads.
     #[test]
