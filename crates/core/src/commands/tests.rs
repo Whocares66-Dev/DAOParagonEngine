@@ -819,6 +819,77 @@ fn events_locations_resources_and_scripts() {
     assert_eq!(w.get(c).unwrap().script, "a");
 }
 
+/// SetEventLocation (0x006585F0) of `position` at `index` on the event `ev`, through `CDataArrays::SetVector` 0x00A5A9B0:
+/// the event it answers.
+fn set_event_vector(w: &mut World, c: u32, ev: Value, index: i32, position: [f32; 3]) -> Value {
+    let area = w.get(c).unwrap().area;
+    let l = Functions::new(w).keep_location(Location {
+        area,
+        position,
+        facing: 0.0,
+        orientation: None,
+    });
+    call(w, c, SET_EVENT_LOCATION, &[ev, I(index), l]).remove(0)
+}
+
+/// The positions an event keeps, in order.
+fn event_vectors(w: &World, ev: &Value) -> Vec<[f32; 3]> {
+    event(w, ev).locations.iter().map(|l| l.position).collect()
+}
+
+/// An event with no vectors yet, its creator `c`.
+fn vectorless_event(w: &mut World, c: u32) -> Value {
+    let mut e = EventData::new(1001);
+    e.creator = c;
+    Functions::new(w).event_value(e)
+}
+
+/// SetVector on an object with no vector array makes one and stores into it (0x00A5A9DD-0x00A5AA12).
+#[test]
+fn set_vector_makes_the_array_on_the_first_set() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let ev = vectorless_event(&mut w, c);
+    assert!(event_vectors(&w, &ev).is_empty());
+    let ev = set_event_vector(&mut w, c, ev, 0, [1.0, 2.0, 3.0]);
+    assert_eq!(event_vectors(&w, &ev), [[1.0, 2.0, 3.0]]);
+    let got = call(&mut w, c, GET_EVENT_LOCATION, &[ev, I(0)]).remove(0);
+    assert_eq!(location(&w, &got).position, [1.0, 2.0, 3.0]);
+}
+
+/// An index inside the array replaces the vector there alone, the size kept (0x00A5AA1F JC, the store at 0x00A5AA3C).
+#[test]
+fn set_vector_replaces_inside_the_array() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let ev = vectorless_event(&mut w, c);
+    let ev = set_event_vector(&mut w, c, ev, 0, [1.0, 1.0, 1.0]);
+    let ev = set_event_vector(&mut w, c, ev, 1, [2.0, 2.0, 2.0]);
+    let ev = set_event_vector(&mut w, c, ev, 2, [3.0, 3.0, 3.0]);
+    let ev = set_event_vector(&mut w, c, ev, 1, [9.0, 8.0, 7.0]);
+    assert_eq!(
+        event_vectors(&w, &ev),
+        [[1.0, 1.0, 1.0], [9.0, 8.0, 7.0], [3.0, 3.0, 3.0]]
+    );
+}
+
+/// An index at or past the end grows the array to index + 1, the vectors before it kept (SetSize(index + 1) at
+/// 0x00A5AA28), and stores at the index.
+#[test]
+fn set_vector_grows_to_the_index_past_the_end() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let ev = vectorless_event(&mut w, c);
+    let ev = set_event_vector(&mut w, c, ev, 0, [1.0, 2.0, 3.0]);
+    let ev = set_event_vector(&mut w, c, ev, 1, [4.0, 5.0, 6.0]);
+    let v = event_vectors(&w, &ev);
+    assert_eq!(v, [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
+    let ev = set_event_vector(&mut w, c, ev, 3, [7.0, 8.0, 9.0]);
+    let v = event_vectors(&w, &ev);
+    assert_eq!(v.len(), 4);
+    assert_eq!((v[0], v[1], v[3]), ([1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]));
+}
+
 /// What GetEventResource answers for an event holding `name` alone: the name where
 /// `ECResMan::IsValidResourceName` 0x004C55F0 (non-strict, the PUSH 0 at 0x00659137) takes it, else empty.
 fn event_resource(name: &str) -> String {
