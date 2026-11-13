@@ -167,7 +167,8 @@ fn render_target<'a>(name: &'a str, target: &RenderTarget) -> frame_target::Rend
     frame_target::RenderTarget {
         name,
         shared: target.flags & paragon_core::frame_effects::TARGET_SHARED != 0,
-        own_texture: target.flags & (paragon_core::frame_effects::TARGET_FORMAT | paragon_core::frame_effects::TARGET_DEPTH)
+        own_texture: target.flags
+            & (paragon_core::frame_effects::TARGET_FORMAT | paragon_core::frame_effects::TARGET_DEPTH)
             != 0,
     }
 }
