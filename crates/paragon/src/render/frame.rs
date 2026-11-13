@@ -47,7 +47,7 @@
 //! core's `RenderTarget` (FBRenderTargetResource::ParseAttribute 0x00461640): its width and height are `parse_size`'s,
 //! and of its flags only the sharing and whether it has a format or depth of its own are acted on, by name, below:
 //! Create 0x00461C00 and AdoptShared 0x00461B30 reuse a registered shared target, and give an unshared one each
-//! instance's own texture (`fb_render_target_resource_create`). Every shipped target is shared and A8R8G8B8 (the depth
+//! load's own texture (`paragon_core::frame_target`, through `file_read` and `loaded`). Every shipped target is shared and A8R8G8B8 (the depth
 //! one, R32F, is not driven), so a target's format is the frame's.
 //!
 //! INFERRED (#169): an effect required stays on once loaded (nothing Paragon runs disables its dependents, 0x0045FAE0);
@@ -61,12 +61,13 @@ use bevy::render::RenderApp;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
 use daolib_sys::{
     AreaGrade, BindSubject, FrameEffect, FrameEffectEvent, FrameEffectFile, FrameEffectInstruction,
-    FrameEffectResourceKind, Index,
+    FrameEffectResource, FrameEffectResourceKind, Index,
 };
 use paragon_core::frame_effects::RenderTarget;
 pub(crate) use paragon_core::frame_effects::{
     Runtime, engine_value, fb_eclipse_resource_set_attribute, float_default, parse_size, sort_by_layer,
 };
+use paragon_core::frame_target::{self, Created, SharedTargets};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -160,32 +161,67 @@ pub(crate) struct TargetSize {
     pub own_texture: bool,
 }
 
-/// What FBRenderTargetResource::Create 0x00461C00 puts between an unshared target's name and its count (0xAE7BC4).
-const ANONYMOUS_SUFFIX: &str = "_FBE";
+/// A target resource as FBRenderTargetResource::Create 0x00461C00 reads it: its name and the flags its attributes set
+/// (ParseAttribute 0x00461640).
+fn render_target<'a>(name: &'a str, target: &RenderTarget) -> frame_target::RenderTarget<'a> {
+    frame_target::RenderTarget {
+        name,
+        shared: target.flags & paragon_core::frame_effects::TARGET_SHARED != 0,
+        own_texture: target.flags & (paragon_core::frame_effects::TARGET_FORMAT | paragon_core::frame_effects::TARGET_DEPTH)
+            != 0,
+    }
+}
 
-/// FBRenderTargetResource::Create 0x00461C00's count of the textures it makes (s_anonymousCount, 0x00C1EDAC), each
-/// unshared target's texture named by its name, `_FBE` and the count (0x00461C98-0x00461CD0).
-static ANONYMOUS_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// A file's effects as its builder leaves them, and of them the one a load by `name` takes. Each target is put through
+/// FBRenderTargetResource::Create 0x00461C00 as it is read, effect by effect in the file's order, which registers the
+/// shared ones made; a target Create refuses ends the file there (`SharedTargets::effects_created`, OnEndElement
+/// 0x00469CC0), its effect and those after it not there.
+fn file_read(
+    name: &str,
+    mut effects: Vec<FrameEffectFile>,
+    shared_targets: &mut SharedTargets,
+) -> Option<Arc<Program>> {
+    let created = shared_targets.effects_created(effects.iter().map(|e| {
+        e.resources
+            .iter()
+            .filter(|r| r.kind == FrameEffectResourceKind::RenderTarget)
+            .map(|r| render_target(&r.id, &RenderTarget::from_attributes(&r.attributes)))
+    }));
+    if let Some(refused) = effects.get(created) {
+        warn!(
+            "{name}.ffx.xml: a target of {} has no format or depth and no shared target to adopt: read to there",
+            refused.id
+        );
+    }
+    effects.truncate(created);
+    effects
+        .iter()
+        .find(|e| e.id.eq_ignore_ascii_case(name))
+        .or_else(|| effects.first())
+        .map(|e| Arc::new(compile(e)))
+}
 
-/// FBRenderTargetResource::Create 0x00461C00, for a loaded instance's targets: a shared one whose name is registered
-/// adopts the registered target (AdoptShared 0x00461B30 at 0x00461C54) and one not yet registered registers its own
-/// (RegisterSharedTarget 0x00458E50 at 0x00461DCD), so a shared target is the frame's one of that name; an unshared one
-/// makes a texture of its own (0x00461D03), never registered, so each instance draws into its own. The instance's
-/// program is its own copy, each unshared target renamed to its own texture's name throughout.
-fn fb_render_target_resource_create(program: Arc<Program>) -> Arc<Program> {
+/// A load's own copy of a program read. The engine reads the file anew at each load (LoadEffectFile 0x0045F1D0 makes a
+/// builder each time, 0x0045F28C), so FBRenderTargetResource::Create 0x00461C00 runs for each load's own resources: a
+/// shared target is the one registered under its name at the file's reading (adopted at 0x00461C54), and an unshared
+/// one, never registered (0x00461DC6), makes a texture of its own (0x00461D03), which only that load's instance draws
+/// into and reads. The copy has each unshared target renamed to its own texture's name throughout.
+fn loaded(program: Arc<Program>, shared_targets: &mut SharedTargets) -> Arc<Program> {
     if program.targets.iter().all(|t| t.shared) {
         return program;
     }
     let mut own = Arc::unwrap_or_clone(program);
-    let renamed: HashMap<Arc<str>, Arc<str>> = own
-        .targets
-        .iter()
-        .filter(|t| !t.shared)
-        .map(|t| {
-            let count = ANONYMOUS_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            (t.name.clone(), format!("{}{ANONYMOUS_SUFFIX}{count}", t.name).into())
-        })
-        .collect();
+    let mut renamed: HashMap<Arc<str>, Arc<str>> = HashMap::new();
+    for target in own.targets.iter().filter(|t| !t.shared) {
+        let created = shared_targets.fb_render_target_resource_create(&frame_target::RenderTarget {
+            name: &target.name,
+            shared: target.shared,
+            own_texture: target.own_texture,
+        });
+        if let Created::Made(texture) = created {
+            renamed.insert(target.name.clone(), texture.into());
+        }
+    }
     let rename = |name: &mut Arc<str>| {
         if let Some(to) = renamed.get(name) {
             *name = to.clone();
@@ -311,7 +347,6 @@ pub(crate) struct Instance {
 
 impl Instance {
     fn new(program: Arc<Program>, owner: Owner) -> Self {
-        let program = fb_render_target_resource_create(program);
         Self {
             floats: program
                 .floats
@@ -443,6 +478,9 @@ const UPDATE_RELEASE: u8 = 0b10;
 pub struct FrameEffects {
     install: Option<Arc<Index>>,
     library: HashMap<String, Option<Arc<Program>>>,
+    /// The shared targets registered by name and the count of the textures made (0x00C1EA80, 0x00C1EDAC):
+    /// FBRenderTargetResource::Create 0x00461C00's.
+    shared_targets: SharedTargets,
     first: Vec<Instance>,
     area: Vec<Instance>,
     last: Vec<Instance>,
@@ -473,6 +511,7 @@ impl Default for FrameEffects {
         Self {
             install: None,
             library: HashMap::new(),
+            shared_targets: SharedTargets::default(),
             first: Vec::new(),
             area: Vec::new(),
             last: Vec::new(),
@@ -515,14 +554,13 @@ pub(crate) fn compile(file: &FrameEffectFile) -> Program {
             // (0x0045D9D0).
             FrameEffectResourceKind::RenderTarget => {
                 let target = RenderTarget::from_attributes(&resource.attributes);
+                let created = render_target(&resource.id, &target);
                 targets.push(TargetSize {
                     name: resource.id.as_str().into(),
+                    shared: created.shared,
+                    own_texture: created.own_texture,
                     width: target.width,
                     height: target.height,
-                    shared: target.flags & paragon_core::frame_effects::TARGET_SHARED != 0,
-                    own_texture: target.flags
-                        & (paragon_core::frame_effects::TARGET_FORMAT | paragon_core::frame_effects::TARGET_DEPTH)
-                        != 0,
                 });
             }
             _ => {}
@@ -702,58 +740,30 @@ pub(crate) struct FramePlan {
 }
 
 impl FrameEffects {
+    /// An effect loaded by its file's name, for one instance: the file is read once and kept (`file_read`), and each load
+    /// has its own unshared targets (`loaded`).
     fn program(&mut self, name: &str) -> Option<Arc<Program>> {
         let key = name.to_ascii_lowercase();
-        if let Some(found) = self.library.get(&key) {
-            return found.clone();
-        }
-        let loaded = self.install.as_ref().and_then(|install| {
-            let read = install
-                .read_shipped(&format!("{name}.ffx.xml"))
-                .and_then(|bytes| daolib_sys::read_frame_effects(&bytes));
-            match read {
-                Ok(effects) => effects
-                    .iter()
-                    .find(|e| e.id.eq_ignore_ascii_case(name))
-                    .or_else(|| effects.first())
-                    .map(|e| Arc::new(compile(e))),
-                Err(e) => {
-                    warn!("{name}.ffx.xml: {e}");
-                    None
+        let read = if let Some(found) = self.library.get(&key) {
+            found.clone()
+        } else {
+            let shared_targets = &mut self.shared_targets;
+            let read = self.install.as_ref().and_then(|install| {
+                let read = install
+                    .read_shipped(&format!("{name}.ffx.xml"))
+                    .and_then(|bytes| daolib_sys::read_frame_effects(&bytes));
+                match read {
+                    Ok(effects) => file_read(name, effects, shared_targets),
+                    Err(e) => {
+                        warn!("{name}.ffx.xml: {e}");
+                        None
+                    }
                 }
-            }
-        });
-        let loaded = loaded.filter(|program| self.creates_every_target(program));
-        self.library.insert(key, loaded.clone());
-        loaded
-    }
-
-    /// FBRenderTargetResource::Create 0x00461C00 for each of a file's targets as it is read: a shared target whose name
-    /// is registered adopts it (0x00461C3C-0x00461C54), by an effect loaded before or a target before it in the same file;
-    /// any other is created only with a texture of its own to make (`own_texture`, 0x00461C5E), and returns false
-    /// otherwise (0x00461C64). A target not created fails the file (OnEndElement 0x00469CC0 pushes the error state for a
-    /// resource whose created byte +0x28 is clear), so no effect of it loads.
-    pub(crate) fn creates_every_target(&self, program: &Program) -> bool {
-        let registered = |name: &Arc<str>, before: &[TargetSize]| {
-            before.iter().any(|t| t.shared && t.name == *name)
-                || self
-                    .library
-                    .values()
-                    .flatten()
-                    .any(|p| p.targets.iter().any(|t| t.shared && t.name == *name))
+            });
+            self.library.insert(key, read.clone());
+            read
         };
-        let refused = program
-            .targets
-            .iter()
-            .enumerate()
-            .find(|(at, t)| !t.own_texture && !(t.shared && registered(&t.name, &program.targets[..*at])));
-        if let Some((_, target)) = refused {
-            warn!(
-                "{}: target {} has no format or depth and no shared target to adopt: not loaded",
-                program.id, target.name
-            );
-        }
-        refused.is_none()
+        read.map(|program| loaded(program, &mut self.shared_targets))
     }
 
     /// What a program requires, loaded into the first list once (0x004578D0 → 0x004574DF, re-sorted at 0x00457571), and on.
@@ -2514,135 +2524,203 @@ mod tests {
     /// An effect `id` of one render target T, sized 4 by 4 with the extra attributes `attributes`, that copies the back
     /// buffer into T at EndFrame.
     fn target_effect(id: &str, attributes: &str) -> Arc<Program> {
-        program(&format!(
+        Arc::new(compile(&target_effect_file(id, "T", attributes)))
+    }
+
+    /// The file of an effect `id` of one render target `target`, sized 4 by 4 with the extra attributes `attributes`,
+    /// that copies the back buffer into it at EndFrame.
+    fn target_effect_file(id: &str, target: &str, attributes: &str) -> FrameEffectFile {
+        let text = format!(
             r#"<Effect id="{id}" layer="0" minlod="0">
                 <resources>
-                    <target id="T" width="4" height="4" {attributes}/>
+                    <target id="{target}" width="4" height="4" {attributes}/>
                 </resources>
                 <implementation>
                     <stage id="s" event="EndFrame">
                         <filter id="f">
-                            copy backbuffer to T
+                            copy backbuffer to {target}
                         </filter>
                     </stage>
                 </implementation>
             </Effect>"#
-        ))
+        );
+        read_frame_effects(text.as_bytes()).expect("read").remove(0)
     }
 
-    /// FrameEffects holding `loaded` as effects read before, under their ids.
-    fn loaded_before(loaded: &[Arc<Program>]) -> FrameEffects {
-        let mut effects = FrameEffects::default();
-        for program in loaded {
-            effects.library.insert(program.id.clone(), Some(program.clone()));
+    /// The attributes of a shared target with a format.
+    const SHARED_MADE: &str = r#"format="A8R8G8B8" shared="true""#;
+
+    /// Create 0x00461C00, as the file's builder calls it: a target not created (0x00461C64) leaves +0x28 clear, and
+    /// OnEndElement 0x00469CC0 goes to error state 10 (0x00469E22, 0x00469E2C), which reads nothing more. The refused
+    /// target's effect and those after it are not there, whichever is asked for, and the ones before it are.
+    #[test]
+    fn create_0x00461c00_a_target_refused_ends_its_file() {
+        let file = || {
+            vec![
+                target_effect_file("a", "One", r#"format="A8R8G8B8""#),
+                target_effect_file("b", "Two", ""),
+                target_effect_file("c", "Three", SHARED_MADE),
+            ]
+        };
+        for asked in ["a", "b", "c"] {
+            let mut shared = SharedTargets::default();
+            let read = file_read(asked, file(), &mut shared).expect("the first effect is there");
+            assert_eq!(read.id, "a", "{asked}");
+            assert!(!shared.is_registered("Three"));
         }
-        effects
+        // With the refused target first nothing of the file is there.
+        let mut shared = SharedTargets::default();
+        let refused_first = vec![
+            target_effect_file("b", "Two", ""),
+            target_effect_file("a", "One", SHARED_MADE),
+        ];
+        assert!(file_read("a", refused_first, &mut shared).is_none());
+        assert!(!shared.is_registered("One"));
     }
 
-    /// The target names a plan of `programs`' instances, one each, makes, and the names their copies go into.
-    fn targets_and_copies(programs: &[Arc<Program>]) -> (Vec<Arc<str>>, Vec<Surface>) {
+    /// Create 0x00461C00: every shared target made while a file is read is registered at once (RegisterSharedTarget
+    /// 0x00458E50 at 0x00461DCD), in every effect of the file and not only the one asked for, so a shared target with
+    /// nothing to make, in a later effect or a later file, is created by adopting it (0x00461C54) and its effect is there.
+    #[test]
+    fn create_0x00461c00_a_file_registers_the_shared_targets_of_all_its_effects() {
+        let mut shared = SharedTargets::default();
+        let bare = r#"shared="true""#;
+        // Alone, the bare shared target is refused.
+        assert!(
+            file_read(
+                "b",
+                vec![target_effect_file("b", "S", bare)],
+                &mut SharedTargets::default()
+            )
+            .is_none()
+        );
+        let file = vec![
+            target_effect_file("a", "S", SHARED_MADE),
+            target_effect_file("b", "S", bare),
+        ];
+        let read = file_read("b", file, &mut shared).expect("adopted");
+        assert_eq!(read.id, "b");
+        assert!(shared.is_registered("S"));
+        // A later file's.
+        let later = file_read("c", vec![target_effect_file("c", "S", bare)], &mut shared).expect("adopted");
+        assert_eq!(later.id, "c");
+        assert!(later.targets[0].shared && !later.targets[0].own_texture);
+        assert_eq!(later.targets[0].name.as_ref(), "S");
+    }
+
+    /// Create 0x00461C00: an unshared target makes a new texture at each load (CreateRenderTarget at 0x00461D03, named
+    /// with "_FBE" 0x00AE7BC4 and the count 0x00C1EDAC) and is never registered (0x00461DC6), so two loads of one effect
+    /// and a load of another effect naming the same target draw into three textures, each load's own steps naming its
+    /// own. `shared` other than "true" leaves a target unshared.
+    #[test]
+    fn create_0x00461c00_gives_each_load_its_own_unshared_target() {
         let mut effects = FrameEffects::default();
-        for program in programs {
-            effects.first.push(Instance::new(program.clone(), Owner::Game));
+        effects
+            .library
+            .insert("a".to_owned(), Some(target_effect("a", r#"format="A8R8G8B8""#)));
+        effects.library.insert(
+            "b".to_owned(),
+            Some(target_effect("b", r#"format="A8R8G8B8" shared="yes""#)),
+        );
+        for name in ["a", "a", "b"] {
+            let program = effects.program(name).expect("in the library");
+            effects.first.push(Instance::new(program, Owner::Game));
         }
         let plan = effects.plan();
-        let names = plan.targets.iter().map(|t| t.name.clone()).collect();
-        (names, copied_into(&plan).into_iter().cloned().collect())
-    }
-
-    /// Create 0x00461C00: a shared target whose name is registered adopts it (0x00461C3C-0x00461C54): two effects
-    /// naming shared T make one target named T, which both copy into.
-    #[test]
-    fn create_0x00461c00_adopts_a_registered_shared_target() {
-        let first = target_effect("a", r#"format="A8R8G8B8" shared="true""#);
-        let second = target_effect("b", r#"format="A8R8G8B8" shared="true""#);
-        let (names, copies) = targets_and_copies(&[first, second]);
-        assert_eq!(names, [Arc::<str>::from("T")]);
-        assert_eq!(copies, [Surface::Target("T".into()), Surface::Target("T".into())]);
-    }
-
-    /// Create 0x00461C00: a shared target not yet registered makes its texture and registers it under its name
-    /// (RegisterSharedTarget 0x00458E50 at 0x00461DCD), so a later shared one of that name, even with nothing to make a
-    /// texture of, is created by adopting it. `shared` matches "true" in any case (ParseAttribute 0x00461640).
-    #[test]
-    fn create_0x00461c00_registers_a_new_shared_target_under_its_name() {
-        let first = target_effect("a", r#"format="A8R8G8B8" shared="True""#);
-        assert!(first.targets[0].shared);
-        let (names, _) = targets_and_copies(std::slice::from_ref(&first));
-        assert_eq!(names, [Arc::<str>::from("T")]);
-        let later = target_effect("b", r#"shared="TRUE""#);
-        assert!(loaded_before(&[first]).creates_every_target(&later));
-    }
-
-    /// Create 0x00461C00: an unshared target is never looked up or registered (0x00461C34, 0x00461DC2): each instance,
-    /// of one program or of two, makes its own texture (named with "_FBE", 0xAE7BC4, and a count) and copies into it.
-    /// `shared` other than "true" leaves a target unshared.
-    #[test]
-    fn create_0x00461c00_gives_each_instance_its_own_unshared_target() {
-        let one = target_effect("a", r#"format="A8R8G8B8""#);
-        let other = target_effect("b", r#"format="A8R8G8B8" shared="yes""#);
-        assert!(!other.targets[0].shared);
-        let (names, copies) = targets_and_copies(&[one.clone(), one, other]);
+        let names: Vec<Arc<str>> = plan.targets.iter().map(|t| t.name.clone()).collect();
         assert_eq!(names.len(), 3);
         for name in &names {
-            assert!(name.starts_with(&format!("T{ANONYMOUS_SUFFIX}")), "{name}");
+            assert!(
+                name.starts_with(&format!("T{}", paragon_core::frame_target::ANONYMOUS_SUFFIX)),
+                "{name}"
+            );
         }
         assert!(names[0] != names[1] && names[1] != names[2] && names[0] != names[2]);
         let into: Vec<Surface> = names.iter().map(|n| Surface::Target(n.clone())).collect();
-        assert_eq!(copies, into);
-        // An unshared target registers nothing a later shared one could adopt.
-        let unshared = target_effect("c", r#"format="A8R8G8B8""#);
-        assert!(!loaded_before(&[unshared]).creates_every_target(&target_effect("d", r#"shared="true""#)));
+        assert_eq!(copied_into(&plan).into_iter().cloned().collect::<Vec<_>>(), into);
+        // The program read keeps the file's name for the next load.
+        assert_eq!(
+            effects.library["a"].as_ref().expect("kept").targets[0].name.as_ref(),
+            "T"
+        );
     }
 
-    /// Create 0x00461C00: a target adopting nothing is created only with a format (flag 1) or a depth (flag 2), the test
-    /// at 0x00461C5E; without either Create returns false (0x00461C64) and the file's effect does not load (OnEndElement
-    /// 0x00469CC0).
+    /// Create 0x00461C00: a shared target is the one registered under its name (adopted at 0x00461C54) at every load, so
+    /// two loads of an effect and another effect naming it draw into the one target of that name.
     #[test]
-    fn create_0x00461c00_creates_a_target_only_with_a_format_or_a_depth() {
-        let effects = FrameEffects::default();
-        for attributes in [
-            r#"format="A8R8G8B8""#,
-            r#"depth="d24x8""#,
-            r#"depth="d24s8""#,
-            r#"format="R32F" shared="true""#,
-        ] {
-            assert!(
-                effects.creates_every_target(&target_effect("a", attributes)),
-                "{attributes}"
-            );
+    fn create_0x00461c00_keeps_one_shared_target_across_loads() {
+        let mut effects = FrameEffects::default();
+        effects
+            .library
+            .insert("a".to_owned(), Some(target_effect("a", SHARED_MADE)));
+        effects
+            .library
+            .insert("b".to_owned(), Some(target_effect("b", SHARED_MADE)));
+        for name in ["a", "a", "b"] {
+            let program = effects.program(name).expect("in the library");
+            effects.first.push(Instance::new(program, Owner::Game));
         }
-        for attributes in ["", r#"shared="true""#, r#"autoclear="0 0 0 0""#] {
-            assert!(
-                !effects.creates_every_target(&target_effect("a", attributes)),
-                "{attributes}"
-            );
-        }
+        let plan = effects.plan();
+        let names: Vec<&str> = plan.targets.iter().map(|t| t.name.as_ref()).collect();
+        assert_eq!(names, ["T"]);
+        assert_eq!(copied_into(&plan), [&Surface::Target("T".into()); 3]);
     }
 
-    /// Create 0x00461C00: depth="backbuffer" sets flag 4 (ParseAttribute 0x00461640), outside the mask of 3 tested at
-    /// 0x00461C5E, so alone it creates nothing and the file does not load; with a format the target is created.
+    /// Create 0x00461C00: a load's unshared target is its own texture wherever the effect names it: as what a draw goes
+    /// into, as a draw's texture and as a size read, and as a copy's source; a shared target beside it keeps its name.
     #[test]
-    fn create_0x00461c00_does_not_create_for_a_back_buffer_depth() {
-        let effects = FrameEffects::default();
-        for attributes in [r#"depth="backbuffer""#, r#"depth="BackBuffer""#] {
-            assert!(
-                !effects.creates_every_target(&target_effect("a", attributes)),
-                "{attributes}"
-            );
-        }
-        assert!(effects.creates_every_target(&target_effect("a", r#"depth="backbuffer" format="A8R8G8B8""#)));
-    }
-
-    /// Create 0x00461C00: the registered name is looked for (0x00461C34-0x00461C54) before the format test (0x00461C5E):
-    /// a shared target with neither format nor depth loads when its name was registered by an effect read before, and
-    /// not otherwise.
-    #[test]
-    fn create_0x00461c00_adopts_before_testing_for_a_format() {
-        let bare = target_effect("b", r#"shared="true""#);
-        let registered = target_effect("a", r#"format="A8R8G8B8" shared="true""#);
-        assert!(loaded_before(&[registered]).creates_every_target(&bare));
-        assert!(!FrameEffects::default().creates_every_target(&bare));
+    fn create_0x00461c00_names_a_loads_own_texture_wherever_the_target_is_named() {
+        let target = |name: &str, shared: bool| TargetSize {
+            name: name.into(),
+            width: "4".to_owned(),
+            height: "4".to_owned(),
+            shared,
+            own_texture: true,
+        };
+        let read = Program {
+            targets: vec![target("Own", false), target("Common", true)],
+            steps: vec![
+                Step::Draw(Draw {
+                    semantic: 0,
+                    into: Surface::Target("Own".into()),
+                    inputs: [Texture::Target("Own".into()), Texture::Target("Common".into())],
+                    values: vec![
+                        Source::TargetSize("Own".into(), false),
+                        Source::TargetSize("Common".into(), true),
+                    ],
+                }),
+                Step::Copy {
+                    source: Surface::Target("Own".into()),
+                    destination: Surface::Target("Common".into()),
+                },
+            ],
+            ..Arc::into_inner(named("x", 0, 0, false)).expect("one holder")
+        };
+        let mut shared = SharedTargets::default();
+        let own = loaded(Arc::new(read), &mut shared);
+        let texture = own.targets[0].name.clone();
+        assert_ne!(texture.as_ref(), "Own");
+        assert_eq!(own.targets[1].name.as_ref(), "Common");
+        assert_eq!(
+            own.steps,
+            [
+                Step::Draw(Draw {
+                    semantic: 0,
+                    into: Surface::Target(texture.clone()),
+                    inputs: [Texture::Target(texture.clone()), Texture::Target("Common".into())],
+                    values: vec![
+                        Source::TargetSize(texture.clone(), false),
+                        Source::TargetSize("Common".into(), true),
+                    ],
+                }),
+                Step::Copy {
+                    source: Surface::Target(texture),
+                    destination: Surface::Target("Common".into()),
+                },
+            ]
+        );
+        // The unshared target registered nothing.
+        assert!(!shared.is_registered("Own"));
     }
 
     /// An effect "e" whose resources are `lines`.

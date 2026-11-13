@@ -38,6 +38,7 @@ pub mod ec_string;
 mod effects;
 pub mod emitter;
 pub mod end_shared;
+pub mod frame_target;
 pub mod geodesic;
 pub mod grid_cell;
 pub mod idle_twitch;
