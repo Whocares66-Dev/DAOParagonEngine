@@ -550,6 +550,28 @@ mod tests {
         );
     }
 
+    /// `StartDraggingMessage::GetName` 0x0060A160: the name is the wide string at 0xB0297C, "StartDraggingMessage", the
+    /// class's name with its `Message`, not the movie's `GUI.StartDragging`, and not its neighbour's.
+    #[test]
+    fn start_dragging_message_get_name_is_the_class_name() {
+        let class = find("GUI.StartDragging").unwrap();
+        assert_eq!(class.name, "StartDraggingMessage");
+        assert_ne!(class.name, "GUI.StartDragging");
+        assert_ne!(class.name, "StartDragging");
+        assert_ne!(class.name, find("GUI.StopDragging").unwrap().name);
+    }
+
+    /// `StartDraggingMessage::GetName` 0x0060A160: every call returns the one static at 0xC3359C (0x0060A1B7), built once,
+    /// and it names the class back: looking the name up finds the same entry.
+    #[test]
+    fn start_dragging_message_get_name_is_one_name() {
+        let first = find("GUI.StartDragging").unwrap().name;
+        let second = find("StartDraggingMessage").unwrap().name;
+        assert!(std::ptr::eq(first, second));
+        assert!(std::ptr::eq(find(first).unwrap(), find("GUI.StartDragging").unwrap()));
+        assert_eq!(GUI_MESSAGES.iter().filter(|m| m.name == first).count(), 1);
+    }
+
     #[test]
     fn a_binding_makes_only_the_callback_of_the_guis_own() {
         assert!(bindable("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet"));
