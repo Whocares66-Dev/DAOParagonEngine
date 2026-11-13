@@ -324,6 +324,19 @@ mod tests {
         assert!(def(Screen::Inventory).on_close.is_some() && def(Screen::Inventory).on_show.is_none());
     }
 
+    /// The journal's `Close` (0x00707CB0) runs as its screen goes, after the base close (0x00707CD6) has taken it down.
+    #[test]
+    fn the_journal_runs_its_close_when_its_screen_goes() {
+        let row = SCENES.iter().position(|d| d.screen == Screen::Journal).unwrap();
+        let mut was = vec![false; SCENES.len()];
+        let mut now = was.clone();
+        now[row] = true;
+        edges(&mut was, &now);
+        now[row] = false;
+        assert_eq!(edges(&mut was, &now), (vec![row], vec![]));
+        assert!(def(Screen::Journal).on_close.is_some());
+    }
+
     #[test]
     fn a_movie_names_its_scene_and_the_two_that_share_abilities_give_the_first() {
         assert_eq!(of_movie("optionsmenu"), Screen::Options);

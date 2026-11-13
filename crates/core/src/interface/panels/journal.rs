@@ -269,6 +269,78 @@ mod tests {
         assert_eq!(shown_codex_group(5, "old text 99"), "5");
     }
 
+    /// A scene with every one of its thirteen attributes set to something not empty.
+    fn filled() -> Scene {
+        Scene {
+            notification_quest: "q".into(),
+            notification_quest_group: "qg".into(),
+            notification_quest_is_completed: true,
+            notification_codex: "c".into(),
+            notification_codex_group: "4".into(),
+            last_selected_quest: "lq".into(),
+            last_selected_quest_group: "lqg".into(),
+            last_selected_completed_quest: "lc".into(),
+            last_selected_completed_quest_group: "lcg".into(),
+            last_selected_codex: "lx".into(),
+            last_selected_codex_group: 6,
+            notification_open_prc_tab: true,
+            notification_content_id: "id".into(),
+        }
+    }
+
+    /// `Close` (0x00707CB0) sets `NotificationCodex` (+0x120) to the empty text.
+    #[test]
+    fn close_empties_the_codex_notice() {
+        let mut s = filled();
+        s.close();
+        assert_eq!(s.get(&["NotificationCodex"]).as_deref(), Some(""));
+    }
+
+    /// `Close` (0x00707CB0) sets `NotificationQuest` (+0xC0) to the empty text.
+    #[test]
+    fn close_empties_the_quest_notice() {
+        let mut s = filled();
+        s.close();
+        assert_eq!(s.get(&["NotificationQuest"]).as_deref(), Some(""));
+    }
+
+    /// `Close` (0x00707CB0) sets `NotificationContentID` (+0x258) to the empty text.
+    #[test]
+    fn close_empties_the_content_id_notice() {
+        let mut s = filled();
+        s.close();
+        assert_eq!(s.get(&["NotificationContentID"]).as_deref(), Some(""));
+    }
+
+    /// `Close` (0x00707CB0) writes only those three: the groups, the completed flag, the PRC tab and every `LastSelected*` stay.
+    #[test]
+    fn close_keeps_every_other_attribute() {
+        let mut s = filled();
+        s.close();
+        let expected = Scene {
+            notification_quest: String::new(),
+            notification_codex: String::new(),
+            notification_content_id: String::new(),
+            ..filled()
+        };
+        assert_eq!(s, expected);
+    }
+
+    /// A close then a show (0x00707CB0, 0x00708280): the notices' groups are worked out again from the emptied notices.
+    #[test]
+    fn a_show_after_close_finds_no_notice_group() {
+        let journal = crate::Journal {
+            active: vec![entry("q", "", "g")],
+            ..Default::default()
+        };
+        let mut s = Scene::default();
+        s.go_to_quest("q".into(), false);
+        s.close();
+        s.on_show(&journal, &[]);
+        assert_eq!(s.notification_quest_group, "");
+        assert_eq!(s.notification_codex_group, "0");
+    }
+
     /// Each GoTo clears the others' notices (0x00707DB0, 0x00707E30, 0x00707EA0).
     #[test]
     fn each_notice_clears_the_others() {
