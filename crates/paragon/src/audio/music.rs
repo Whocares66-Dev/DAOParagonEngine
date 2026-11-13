@@ -25,7 +25,9 @@ use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use paragon_core::GameMode;
 pub(crate) use paragon_core::audio::{PlayTrack, play_track};
-use paragon_core::audio::{set_track_clears_hand_back as clears_hand_back, set_track_is_repeat as is_repeat};
+use paragon_core::audio::{
+    SetTheme, set_theme, set_track_clears_hand_back as clears_hand_back, set_track_is_repeat as is_repeat,
+};
 use std::collections::HashSet;
 
 /// The seconds of combat after a conversation, a cutscene or the interface before its track.
@@ -78,7 +80,8 @@ struct Playing {
 /// The music machine.
 #[derive(Resource, Default)]
 pub struct Music {
-    /// The theme as named by the area, `music/Mage Origin`, and its project and group.
+    /// The theme as the area or the menu wrote its name (the controller's +0x1C: `music\Mage Origin`, `music/_menu`), and
+    /// its project and group.
     theme: Option<String>,
     project: String,
     group: String,
@@ -124,16 +127,10 @@ impl Plugin for MusicPlugin {
     }
 }
 
-fn normalise(preset: &str) -> Option<(String, String, String)> {
-    let name = preset.replace('\\', "/");
-    let (project, group) = name.split_once('/')?;
-    Some((name.clone(), project.to_owned(), group.to_owned()))
-}
-
 /// The area shown sets the theme (section 2) and the regions that set the state; leaving the old
 /// area sets the state to 0 (section 5) and leaves the theme playing: the load's reset turns the old area's sounds and music
 /// off with `CCArea::SetSoundsAndMusicActive(false)`, whose music part is `MusicController::SetIntensity(0, 0)` alone
-/// (0x0067C1F6), no stop of the theme.
+/// (0x0067C1F6), no stop of the theme. An area with no preset stops it as it is shown (`Music::ask_theme`).
 fn area_theme(shown: Res<crate::world::level::AreaToShow>, mut music: ResMut<Music>, mut mixer: ResMut<Mixer>) {
     if !shown.is_changed() {
         return;
@@ -171,32 +168,17 @@ fn area_theme(shown: Res<crate::world::level::AreaToShow>, mut music: ResMut<Mus
             ),
         })
         .collect();
-    // An empty preset has no '/': the previous theme plays on (section 7).
-    let Some((name, project, group)) = normalise(&area.music_preset) else {
-        info!("music: area {} names no theme; the last plays on", area.tag);
-        return;
-    };
-    if music.theme.as_deref() == Some(name.as_str()) {
-        info!("music: area {} keeps the theme {name}", area.tag);
-        return;
-    }
-    info!("music: area {} sets the theme {name}", area.tag);
-    music.set_theme(name, project, group, &mut mixer);
+    // `CCArea::SetSoundsAndMusicActive(true)` hands the area's preset as it is to `MusicController::SetTheme` (0x0067C201).
+    info!("music: area {} asks the theme {:?}", area.tag, area.music_preset);
+    music.ask_theme(&area.music_preset, &mut mixer);
 }
 
 fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, mut mixer: ResMut<Mixer>) {
     for c in reader.read() {
         match c {
-            // The same name as the theme playing changes nothing (0x004C0DE0's exact compare); a name with no `/` is
-            // refused (0x005C0E20).
             MusicCommand::Theme(preset) => {
-                let Some((name, project, group)) = normalise(preset) else {
-                    continue;
-                };
-                if music.theme.as_deref() != Some(name.as_str()) {
-                    info!("music: the theme {name} asked");
-                    music.set_theme(name, project, group, &mut mixer);
-                }
+                info!("music: the theme {preset:?} asked");
+                music.ask_theme(preset, &mut mixer);
             }
             MusicCommand::State(n) => {
                 info!("music: state {n} asked");
@@ -404,10 +386,52 @@ impl Music {
         p.voice.filter(|&v| mixer.alive(v)).map(|_| p.name.as_str())
     }
 
-    /// A new theme (section 2): the old track fades out over its own fade, and the mode's track is applied again at the
-    /// next update (+0x54 = -1).
+    /// `MusicController::SetTheme` (0x005BB510) with a name as it is written, an area's preset or the menu's: core's
+    /// `set_theme` on the name kept. An empty name stops the theme and keeps its name, so the same theme asked for next
+    /// is the one kept and stays silent until the mode asks for a track; the name kept changes nothing; a name the
+    /// content refuses has the mode's track applied again (+0x54 = -1, 0x005BB5EE) and nothing else; one it takes is
+    /// the theme from here.
+    fn ask_theme(&mut self, name: &str, mixer: &mut Mixer) {
+        match set_theme(self.theme.as_deref(), name) {
+            SetTheme::Stop => self.stop_theme(mixer),
+            SetTheme::Same => {}
+            SetTheme::Refused => self.mode_seen = GameMode::Invalid,
+            SetTheme::Taken { project, group } => self.set_theme(name.to_owned(), project, group, mixer),
+        }
+    }
+
+    /// `MusicController::StopTheme` (0x005B7080), as `SetTheme` calls it with 0 (0x005BB60D): nothing with no theme set
+    /// yet (+0x58 null, 0x005B708E), else the wrapper's stop (0x005B6DA0, `MusicThemeWrapper::Stop` in the exe's ledger;
+    /// its code is not at hand, and `CMusicThemeContent_FMOD::Stop` 0x005C1010 is taken as its target: the content's one
+    /// stop, of the one argument `StopTheme` passes on). That stops the theme's events, not at once (`StopAllEvents(0)`
+    /// 0x005C1015, FMOD's `Event::stop(false)` 0x005BFEB7: over their own fade), forgets the track asked for (+0xD8,
+    /// 0x005C102F) and leaves the content stopped (+0x128 = 1) with its theme still loaded, where a track asked for
+    /// starts as it does while one plays (`Update` 0x005C4B10, cases 1 and 8 together).
+    ///
+    /// A stopped track that hands back to `main` (+0x15C) still does: the content's update, in the stopped state too,
+    /// asks `main` once that track's event sounds no more. Here it is asked at the stop, not at the fade's end.
+    fn stop_theme(&mut self, mixer: &mut Mixer) {
+        if self.theme.is_none() {
+            return;
+        }
+        self.wanted = None;
+        if let Some(p) = self.playing.take() {
+            if let Some(v) = p.voice {
+                mixer.fade_out(v, p.event.event().fade_out_ms as f32 / 1000.0);
+                self.fading.push(v);
+            }
+            if p.return_to_main {
+                self.wanted = Some(("main".into(), false));
+            }
+        }
+    }
+
+    /// A theme the content takes (`CMusicThemeContent_FMOD::SetTheme` 0x005C0E20, section 2): the old track fades out
+    /// over its own fade, and the mode's track is applied again at the next update (+0x54 = -1). The content changes
+    /// nothing where the name, each `\` a `/`, is its theme's already (0x005C0EE1): the track plays on.
     fn set_theme(&mut self, name: String, project: String, group: String, mixer: &mut Mixer) {
-        if let Some(p) = self.playing.take()
+        if (self.project != project || self.group != group)
+            && let Some(p) = self.playing.take()
             && let Some(v) = p.voice
         {
             mixer.fade_out(v, p.event.event().fade_out_ms as f32 / 1000.0);
@@ -608,6 +632,69 @@ mod tests {
         // Forced and `death` change which flag the playing track has, not what is asked for.
         m.set_track("death", false, false);
         assert_eq!(m.wanted, Some(("death".to_owned(), false)));
+    }
+
+    fn mixer() -> Mixer {
+        Mixer::new(std::sync::Arc::new(crate::audio::soundbank::SoundBank::new(
+            std::path::Path::new("."),
+        )))
+    }
+
+    // MusicController::SetTheme 0x005BB5D2 and 0x005BB5EE: a theme taken is kept as it is written (+0x1C) and the mode's
+    // track is applied again (+0x54 = -1); its project and group are the content's (0x005C0F2E, 0x005C0F5D).
+    #[test]
+    fn a_theme_taken_is_kept_as_written_and_the_modes_track_is_due_again() {
+        let (mut m, mut mx) = (Music::default(), mixer());
+        m.mode_seen = GameMode::Explore;
+        m.ask_theme("music\\town", &mut mx);
+        assert_eq!(m.theme.as_deref(), Some("music\\town"));
+        assert_eq!((m.project.as_str(), m.group.as_str()), ("music", "town"));
+        assert_eq!(m.mode_seen, GameMode::Invalid);
+        // The same name again (0x005BB5A5): nothing, the mode not due again.
+        m.mode_seen = GameMode::Explore;
+        m.ask_theme("music\\town", &mut mx);
+        assert_eq!(m.mode_seen, GameMode::Explore);
+    }
+
+    // 0x005BB60B: an empty name stops the theme (StopTheme 0x005B7080; the content's Stop forgets the track asked for,
+    // 0x005C102F) and writes neither the kept name (+0x1C) nor the mode applied (+0x54), so the same theme asked for
+    // next changes nothing (0x005BB5A5).
+    #[test]
+    fn an_empty_theme_name_stops_the_theme_and_keeps_its_name() {
+        let (mut m, mut mx) = (Music::default(), mixer());
+        m.ask_theme("music/town", &mut mx);
+        m.mode_seen = GameMode::Explore;
+        m.set_track("combat", false, false);
+        m.ask_theme("", &mut mx);
+        assert_eq!(m.wanted, None);
+        assert!(m.playing.is_none());
+        assert_eq!(m.theme.as_deref(), Some("music/town"));
+        assert_eq!(m.mode_seen, GameMode::Explore);
+        m.ask_theme("music/town", &mut mx);
+        assert_eq!(m.mode_seen, GameMode::Explore);
+    }
+
+    // StopTheme 0x005B708E: with no theme set yet (+0x58 null) the stop does nothing.
+    #[test]
+    fn an_empty_theme_name_before_any_theme_does_nothing() {
+        let (mut m, mut mx) = (Music::default(), mixer());
+        m.set_track("combat", false, false);
+        m.ask_theme("", &mut mx);
+        assert_eq!(m.theme, None);
+        assert_eq!(m.wanted, Some(("combat".to_owned(), false)));
+    }
+
+    // JZ at 0x005BB5BB then 0x005BB5EE: a name the content refuses leaves the kept name and has the mode's track applied
+    // again (+0x54 = -1).
+    #[test]
+    fn a_theme_name_refused_keeps_the_theme_and_the_modes_track_is_due_again() {
+        let (mut m, mut mx) = (Music::default(), mixer());
+        m.ask_theme("music/town", &mut mx);
+        m.mode_seen = GameMode::Explore;
+        m.ask_theme("camp", &mut mx);
+        assert_eq!(m.theme.as_deref(), Some("music/town"));
+        assert_eq!((m.project.as_str(), m.group.as_str()), ("music", "town"));
+        assert_eq!(m.mode_seen, GameMode::Invalid);
     }
 
     /// The music regions of an area made from a whole save holding one music region (class 5) with the given music fields,
