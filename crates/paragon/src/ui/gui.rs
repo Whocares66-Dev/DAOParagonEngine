@@ -2001,6 +2001,53 @@ fn number_text(value: f64, float: bool) -> String {
     }
 }
 
+/// The next unsigned int a wide string stream reads, `basic_istream<wchar_t>::operator>>(unsigned int&)` 0x00454190 as the
+/// fscommands' argument streams use it: blanks skipped, a sign and decimal digits up to the first other character (a
+/// minus negating, as `_Stoulx` does), `rest` left after them. No digits or a number past an unsigned int fails, the
+/// value left as it was; the caller's stream reads nothing more after a failure.
+fn read_unsigned(rest: &mut &str) -> Option<u32> {
+    let s = rest.trim_start();
+    let (negative, s) = match s.as_bytes().first() {
+        Some(b'-') => (true, &s[1..]),
+        Some(b'+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    if end == 0 {
+        return None;
+    }
+    let value = s[..end]
+        .bytes()
+        .try_fold(0u32, |n, d| n.checked_mul(10)?.checked_add(u32::from(d - b'0')))?;
+    *rest = &s[end..];
+    Some(if negative { value.wrapping_neg() } else { value })
+}
+
+/// `GuiFSCommand::HasAbilityPreRequisites` 0x00715E10, "<creature> <ability>": whether the creature could take the ability
+/// (`CCCreatureStats::IsAbilityAvailable` 0x0071BEF0, [`paragon_core::ability_open`]), the boolean the movie gets back
+/// (0x00715F1A); no such creature, no answer (0x00715EE6). Both are read in turn from one stream (0x00715EBD, 0x00715ECF):
+/// a creature that does not read keeps its 0xFFFFFFFF, no creature, and fails the stream, and an ability that does not
+/// read keeps its 0 (0x00715ECB).
+pub(crate) fn has_ability_pre_requisites(tree: &Tree, data: &dyn paragon_core::Data, args: &str) -> Option<bool> {
+    let mut rest = args;
+    let creature = read_unsigned(&mut rest)?;
+    let ability = read_unsigned(&mut rest).unwrap_or(0) as i32;
+    let m = tree
+        .members
+        .iter()
+        .chain(tree.chargen_creature.iter())
+        .find(|m| m.id == creature)?;
+    let level = m.attributes.get(&15).map_or(0.0, |a| a.1);
+    let base = |p: i32| m.bases.get(&p).map_or(0.0, |b| b.0);
+    Some(paragon_core::ability_open(
+        data,
+        level,
+        |a| m.abilities.contains(&a),
+        base,
+        ability,
+    ))
+}
+
 /// The engine's side of a movie.
 struct Hook {
     install: Arc<daolib_sys::Index>,
@@ -2153,21 +2200,10 @@ impl Host for Hook {
                 let has = self.tree.lock().unwrap().achievements.contains(args);
                 Some(ExternalValue::Bool(has).into())
             }
-            // "<creature> <ability>" (HasAbilityPreRequisites 0x00715E10): `CCCreatureStats::IsAbilityAvailable` (0x0071BEF0), the
-            // script crate's rule; no such creature, no answer.
+            // "<creature> <ability>" (HasAbilityPreRequisites 0x00715E10): [`has_ability_pre_requisites`].
             "HasAbilityPreRequisites" => {
-                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
-                let (&creature, ability) = (n.first()?, n.get(1).copied().unwrap_or(0) as i32);
-                let tree = self.tree.lock().unwrap();
-                let m = tree
-                    .members
-                    .iter()
-                    .chain(tree.chargen_creature.iter())
-                    .find(|m| i64::from(m.id) == creature)?;
                 let data = crate::scripting::install_data::InstallData::new(&self.install, Some(&self.talks));
-                let level = m.attributes.get(&15).map_or(0.0, |a| a.1);
-                let base = |p: i32| m.bases.get(&p).map_or(0.0, |b| b.0);
-                let open = paragon_core::ability_open(&data, level, |a| m.abilities.contains(&a), base, ability);
+                let open = has_ability_pre_requisites(&self.tree.lock().unwrap(), &data, args)?;
                 Some(ExternalValue::Bool(open).into())
             }
             // "<ability>" (FirstPrereqOf 0x00715F70): `GuiAbilityRecords::FindPrereqRoot(id, 20)` 0x0062CD20, the base of the
@@ -6642,5 +6678,135 @@ mod tests {
         pop_full_screens(&mut t);
         assert_eq!(t.finishing, [Screen::Store]);
         assert!(!t.closing);
+    }
+
+    /// Fixture: abi_base (table 1) as `ability_open` reads it: (row, column) to the integer.
+    struct AbiBase(HashMap<(i32, &'static str), i32>);
+
+    impl paragon_core::Data for AbiBase {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
+            (table == 1)
+                .then(|| {
+                    self.0
+                        .iter()
+                        .find(|((r, c), _)| *r == row && *c == column)
+                        .map(|(_, v)| *v)
+                })
+                .flatten()
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// Fixture rows: ability 0 open to all; 10 needs level 5; 11 needs ability 10; 12 needs attribute 1 at base 20.
+    fn abi_base() -> AbiBase {
+        AbiBase(HashMap::from([
+            ((0, "AbilityType"), 0),
+            ((10, "AbilityType"), 0),
+            ((10, "PrereqLevel"), 5),
+            ((11, "AbilityType"), 0),
+            ((11, "PrereqAbility"), 10),
+            ((12, "AbilityType"), 0),
+            ((12, "PrereqAttribute"), 1),
+            ((12, "PrereqAttValue"), 20),
+        ]))
+    }
+
+    /// A member of id 7 at the level given (property 15's total).
+    fn party_of(level: f32) -> Tree {
+        let mut m = Member {
+            id: 7,
+            ..Member::default()
+        };
+        m.attributes.insert(15, (-1.0, level));
+        Tree {
+            members: vec![m],
+            ..Tree::default()
+        }
+    }
+
+    /// 0x00715E10: an existing creature's reply is the boolean `IsAbilityAvailable` (0x0071BEF0) answers.
+    #[test]
+    fn has_ability_pre_requisites_0x00715e10_answers_whether_the_ability_is_available() {
+        let d = abi_base();
+        assert_eq!(has_ability_pre_requisites(&party_of(5.0), &d, "7 10"), Some(true));
+        assert_eq!(has_ability_pre_requisites(&party_of(4.0), &d, "7 10"), Some(false));
+    }
+
+    /// 0x00715EE6: `GetCreatureById` null, no reply set.
+    #[test]
+    fn has_ability_pre_requisites_0x00715e10_no_creature_no_answer() {
+        assert_eq!(has_ability_pre_requisites(&party_of(5.0), &abi_base(), "8 10"), None);
+    }
+
+    /// 0x00715EB1: a creature that does not read keeps 0xFFFFFFFF, no creature; a later number is not taken for it.
+    #[test]
+    fn has_ability_pre_requisites_0x00715e10_unreadable_creature_no_answer() {
+        assert_eq!(has_ability_pre_requisites(&party_of(5.0), &abi_base(), "x 7 10"), None);
+        assert_eq!(has_ability_pre_requisites(&party_of(5.0), &abi_base(), ""), None);
+    }
+
+    /// 0x00715ECB: an ability that is missing or does not read is 0.
+    #[test]
+    fn has_ability_pre_requisites_0x00715e10_unread_ability_is_zero() {
+        let d = abi_base();
+        assert_eq!(has_ability_pre_requisites(&party_of(1.0), &d, "7"), Some(true));
+        assert_eq!(has_ability_pre_requisites(&party_of(1.0), &d, "7 abc"), Some(true));
+        // Without a row 0 the same reads answer false: it is ability 0 that was asked.
+        let mut none = abi_base();
+        none.0.remove(&(0, "AbilityType"));
+        assert_eq!(has_ability_pre_requisites(&party_of(1.0), &none, "7 abc"), Some(false));
+    }
+
+    /// 0x00454190: blanks skipped, the digits up to the first other character.
+    #[test]
+    fn has_ability_pre_requisites_0x00715e10_reads_numbers_as_a_stream() {
+        let d = abi_base();
+        assert_eq!(
+            has_ability_pre_requisites(&party_of(5.0), &d, "  7   10xyz"),
+            Some(true)
+        );
+        assert_eq!(has_ability_pre_requisites(&party_of(4.0), &d, "7 10xyz"), Some(false));
+    }
+
+    /// The prerequisite ability is the creature's own (0x0071BEF0's +0x168 test).
+    #[test]
+    fn has_ability_pre_requisites_0x00715e10_prereq_ability_is_the_creatures() {
+        let d = abi_base();
+        let mut t = party_of(1.0);
+        assert_eq!(has_ability_pre_requisites(&t, &d, "7 11"), Some(false));
+        t.members[0].abilities.add_ability(10);
+        assert_eq!(has_ability_pre_requisites(&t, &d, "7 11"), Some(true));
+    }
+
+    /// The attribute is tested at its base, not its total (0x0071BEF0's +0x188: 0x0071A230's +0x58).
+    #[test]
+    fn has_ability_pre_requisites_0x00715e10_attribute_at_its_base() {
+        let d = abi_base();
+        let mut t = party_of(1.0);
+        t.members[0].attributes.insert(1, (-1.0, 30.0));
+        t.members[0].bases.insert(1, (19.0, 11.0));
+        assert_eq!(has_ability_pre_requisites(&t, &d, "7 12"), Some(false));
+        t.members[0].bases.insert(1, (20.0, 0.0));
+        assert_eq!(has_ability_pre_requisites(&t, &d, "7 12"), Some(true));
+    }
+
+    /// The character generator's creature is a creature `GetCreatureById` finds too.
+    #[test]
+    fn has_ability_pre_requisites_0x00715e10_finds_the_chargen_creature() {
+        let mut m = Member {
+            id: 9,
+            ..Member::default()
+        };
+        m.attributes.insert(15, (-1.0, 5.0));
+        let t = Tree {
+            chargen_creature: Some(m),
+            ..Tree::default()
+        };
+        assert_eq!(has_ability_pre_requisites(&t, &abi_base(), "9 10"), Some(true));
     }
 }
