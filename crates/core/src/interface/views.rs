@@ -780,6 +780,41 @@ mod tests {
         assert_eq!(super::drag_data_default("NoSuchField"), None);
     }
 
+    /// Deleting a DragData through its second base (0x0060E690 to 0x0060E820) destroys every attribute (~DragData 0x0060E6C0):
+    /// nothing of one drag outlives it, so the next drag's fields read as the constructor leaves them (0x0060DD80).
+    #[test]
+    fn a_deleted_drag_leaves_no_field_to_the_next() {
+        let strings = [
+            "DragImage",
+            "ItemTag",
+            "RefTemplate",
+            "DragSource",
+            "OnPickupCallback",
+            "OnValidDropCallback",
+            "OnInvalidDropCallback",
+            "DragAbortAttribute",
+        ];
+        let numbers = [
+            "AbilityID",
+            "ObjectID",
+            "StackSize",
+            "InfiniteStock",
+            "OwnedByStore",
+            "OwnedByBook",
+            "OwnedByInventory",
+            "OwnedByQuickbar",
+            "Indestructible",
+        ];
+        for _drag in 0..2 {
+            for field in strings {
+                assert_eq!(super::drag_data_default(field), Some(""), "{field}");
+            }
+            for field in numbers {
+                assert_eq!(super::drag_data_default(field), Some("0"), "{field}");
+            }
+        }
+    }
+
     use super::*;
 
     /// A float attribute reads as the engine's `stringstream << float` writes it (String::FromFloat 0x00458520): six
