@@ -173,4 +173,34 @@ mod tests {
         assert!(!a.remove(&8));
         assert_eq!(a, before);
     }
+
+    /// `FindOrAppend` (0x0076B540): a value `VectorIndexOf` (0x0063C4B0) does not find is `push_back`ed (0x006F1340), after
+    /// those already held, which keep their order.
+    #[test]
+    fn find_or_append_appends_a_value_not_held_after_the_rest() {
+        let mut a: Abilities = [300, 100].into_iter().collect();
+        assert!(a.add_ability(200));
+        assert_eq!(a.iter().copied().collect::<Vec<_>>(), [300, 100, 200]);
+    }
+
+    /// A value already held (`JNZ 0x0076B551`) is not pushed again: the vector keeps its length and order, the value its
+    /// place (not moved to the end).
+    #[test]
+    fn find_or_append_leaves_a_held_value_in_its_place() {
+        let mut a: Abilities = [300, 100, 200].into_iter().collect();
+        assert!(!a.add_ability(300));
+        assert_eq!(a.len(), 3);
+        assert_eq!(a.iter().copied().collect::<Vec<_>>(), [300, 100, 200]);
+    }
+
+    /// Adds of distinct values, some repeated, from an empty vector (the begin-null branch 0x0076B55B), build it in the
+    /// order of each value's first arrival, each held once.
+    #[test]
+    fn find_or_append_builds_in_first_arrival_order_each_once() {
+        let mut a = Abilities::default();
+        for x in [5, 3, 5, 9, 3, 1, 9] {
+            a.add_ability(x);
+        }
+        assert_eq!(a.iter().copied().collect::<Vec<_>>(), [5, 3, 9, 1]);
+    }
 }
