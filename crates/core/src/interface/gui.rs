@@ -356,20 +356,37 @@ mod tests {
     /// One string argument: the attribute the path names answers its text (slot +0x30, 0x0051ED12) as a string.
     #[test]
     fn get_value_0x0051ec60_answers_the_named_attributes_text() {
-        let answer = gui_external_get_value(1, Some("GUI.Name"), |_| Some("Alistair".to_owned()));
+        let answer = gui_external_get_value(GUI_EXTERNAL_GET_VALUE_ARGS, Some("GUI.Name"), |_| {
+            Some("Alistair".to_owned())
+        });
         assert_eq!(answer.as_deref(), Some("Alistair"));
+    }
+
+    /// An attribute whose text is empty answers an empty string, not null: only a missing attribute (the pointer tested,
+    /// 0x0051ECE0 to 0x0051ECEA) is null.
+    #[test]
+    fn get_value_0x0051ec60_answers_an_empty_text_as_an_empty_string() {
+        let answer = gui_external_get_value(GUI_EXTERNAL_GET_VALUE_ARGS, Some("GUI.Name"), |_| Some(String::new()));
+        assert_eq!(answer.as_deref(), Some(""));
     }
 
     /// A path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051ECE2/0x0051ECEA) answers null.
     #[test]
     fn get_value_0x0051ec60_answers_null_for_a_path_naming_no_attribute() {
-        assert_eq!(gui_external_get_value(1, Some("GUI.Nothing"), |_| None), None);
+        assert_eq!(
+            gui_external_get_value(GUI_EXTERNAL_GET_VALUE_ARGS, Some("GUI.Nothing"), |_| None),
+            None
+        );
     }
 
     /// Any count but one (0x0051EC8B) answers null without a lookup, even with the first argument a string.
     #[test]
     fn get_value_0x0051ec60_answers_null_without_a_lookup_for_any_count_but_one() {
-        for (count, path) in [(0, None), (2, Some("GUI.Name")), (3, Some("GUI.Name"))] {
+        for (count, path) in [
+            (0, None),
+            (GUI_EXTERNAL_GET_VALUE_ARGS + 1, Some("GUI.Name")),
+            (GUI_EXTERNAL_GET_VALUE_ARGS + 2, Some("GUI.Name")),
+        ] {
             let mut looked = false;
             let answer = gui_external_get_value(count, path, |_| {
                 looked = true;
@@ -384,7 +401,7 @@ mod tests {
     #[test]
     fn get_value_0x0051ec60_answers_null_without_a_lookup_for_an_argument_not_a_string() {
         let mut looked = false;
-        let answer = gui_external_get_value(1, None, |_| {
+        let answer = gui_external_get_value(GUI_EXTERNAL_GET_VALUE_ARGS, None, |_| {
             looked = true;
             Some("x".to_owned())
         });
@@ -397,7 +414,7 @@ mod tests {
     fn get_value_0x0051ec60_looks_up_the_whole_path_unchanged() {
         for path in ["GUI.SelectedChar.Name", " GUI.Name ", ""] {
             let mut asked = None;
-            gui_external_get_value(1, Some(path), |p| {
+            gui_external_get_value(GUI_EXTERNAL_GET_VALUE_ARGS, Some(path), |p| {
                 asked = Some(p.to_owned());
                 None
             });
