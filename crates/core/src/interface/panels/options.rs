@@ -810,6 +810,31 @@ mod tests {
         assert!(!o.commit().contains("DifficultyLevel"));
     }
 
+    /// `GetStartupMovie` (0x006DBFE0): an index in the list gives that entry's name, and `PlayStartupMovies` (0x006DC730)
+    /// asks for them in index order, whatever the order of the file's lines.
+    #[test]
+    fn each_startup_index_gives_its_own_name_in_index_order() {
+        let o = game("[Movies]\n2=c.bik\n0=a.bik\n1=b.bik\n");
+        assert_eq!(o.startup_movies(), ["a.bik", "b.bik", "c.bik"]);
+    }
+
+    /// An index past the list's end gives the empty name (0x006DC025), which is not queued: a key past the list is no movie,
+    /// and no list at all is no movies.
+    #[test]
+    fn a_startup_index_past_the_list_gives_nothing() {
+        let o = game("[Movies]\n0=a.bik\n10=x.bik\n");
+        assert_eq!(o.startup_movies(), ["a.bik"]);
+        assert!(game("[GameOptions]\nDifficultyLevel=2\n").startup_movies().is_empty());
+    }
+
+    /// `PlayStartupMovies` (0x006DC730) queues only a name whose length is not 0: an empty or unset entry, and one the load
+    /// read as `(UNASSIGNED)`, is left out, and the names after it still play.
+    #[test]
+    fn an_empty_startup_entry_is_skipped_and_the_rest_play() {
+        let o = game(&format!("[Movies]\n0=\n1={UNASSIGNED}\n3=d.bik\n9=e.bik\n"));
+        assert_eq!(o.startup_movies(), ["d.bik", "e.bik"]);
+    }
+
     #[test]
     fn cancel_puts_back_what_ok_kept() {
         let mut o = options();
