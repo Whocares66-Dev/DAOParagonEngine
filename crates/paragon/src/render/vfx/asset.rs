@@ -333,13 +333,22 @@ impl EffectLibrary {
         };
         let model = model.to_ascii_lowercase();
         let mut file = String::new();
-        // Each attempt asks the manager for the blueprint of the name cut before its `.mmh` (0x00579EB0), whose file is
-        // that name's `.mmh`.
+        let crust = row.crust;
+        let read = |file: &str| install.read(file).and_then(|b| Effect::parse(&b));
         let mut effect = paragon_core::model_node::create_model_node(&model, |name| {
-            paragon_core::model_node::create_crust_object_direct(name, |blueprint| {
-                file = format!("{blueprint}{}", paragon_core::model_node::MODEL_EXTENSION);
-                install.read(&file).and_then(|b| Effect::parse(&b))
-            })
+            // Only a crust row's model is a crust object (`AnimBaseVFX::LoadModel`'s test at 0x00A67884): each attempt
+            // asks the manager for the blueprint of the name cut before its `.mmh` (0x00579EB0), whose file is that
+            // name with the extension added back (`LoadObjectBlueprint` 0x0057A6F0). Any other row's model is read by
+            // the name as given.
+            if crust {
+                paragon_core::model_node::create_crust_object_direct(name, |blueprint| {
+                    file = format!("{blueprint}{}", paragon_core::model_node::CRUST_NAME_EXTENSION);
+                    read(&file)
+                })
+            } else {
+                file = name.to_owned();
+                read(name)
+            }
         })
         .map_err(|e| format!("{file}: {e}"))?;
         halve_age_map_scales(&mut effect);

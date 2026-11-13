@@ -28,7 +28,9 @@ pub const CRUST_NAME_EXTENSION: &str = ".mmh";
 /// [`CRUST_NAME_EXTENSION`] (the `find` at 0x00579F4D from 0, the `substr(0, at)` at 0x00579F63 where it is there), so
 /// a name with the extension and one without ask for the same blueprint; `blueprint` is the manager's lookup of that
 /// name (slot 0x94, CALL at 0x00579F99) and, where it has none (the test at 0x00579F9B), its load (slot 0x9C, CALL at
-/// 0x00579FBF), whose nothing is the function's (0x00579FDE).
+/// 0x00579FBF), whose nothing is the function's (0x00579FDE). Only a crust row's model comes here
+/// (`AnimBaseVFX::LoadModel` 0x00A67860 tests the row's crust flag at 0x00A67884 and takes any other row's model to
+/// `AnimModelLods::LoadModel` 0x00A68B30, which never asks for a crust object).
 ///
 /// Left: the test of the crust's target (none, at 0x00579F0B, or its slot 0x6C answering 0, at 0x00579F2B, which
 /// make nothing) is the drawing's crust-hook test (render/vfx/start.rs), and the blueprint's `InstantiateAsCrust`
