@@ -683,6 +683,47 @@ mod tests {
         assert!(!shows_an_effect(&world, holder));
     }
 
+    /// `Stub::GetDword_0x34` (0x00A53690) gives the effect's animation as it is: `QueueExecuteEffect` (0x00695F20) puts it at
+    /// an INSTANT effect's ExecuteEffect int 1, beside its priority at int 2.
+    #[test]
+    fn get_dword_0x34_0x00a53690_puts_the_animation_at_the_commands_int_1() {
+        /// Fixture: the feign death's kind (priority 997).
+        const KIND: i32 = 1041;
+        /// Fixture: the animation.
+        const ANIMATION: i32 = 250;
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "", 0, [0.0; 3]);
+        let e = EffectData {
+            duration_type: DURATION_INSTANT,
+            ..effect(1, KIND, ANIMATION)
+        };
+        let priority = animation_priority(&e);
+        world.get_mut(c).unwrap().effects.push(e);
+        assert!(update_execute_effect(&mut world, c));
+        let o = world.get(c).unwrap();
+        let command = o.commands.iter().find(|q| q.kind == EXECUTE_EFFECT).unwrap();
+        assert_eq!(command.ints[1], ANIMATION);
+        assert_eq!(command.ints[2], priority);
+    }
+
+    /// `CGameEffect::GetAnimationPriority` (0x00A65380) reads the animation through 0x00A53690: an effect of a type above
+    /// the native ones with animation 0 has priority 0 whatever it stores, so it is no top and queues no ExecuteEffect.
+    #[test]
+    fn get_dword_0x34_0x00a53690_no_animation_gives_priority_0() {
+        /// Fixture: the feign death's kind (priority 997).
+        const KIND: i32 = 1041;
+        assert!(KIND > LAST_NATIVE);
+        let e = effect(1, KIND, 0);
+        assert!(e.priority > 0);
+        assert_eq!(animation_priority(&e), 0);
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "", 0, [0.0; 3]);
+        world.get_mut(c).unwrap().effects.push(e);
+        assert!(top_animation_effect(world.get(c).unwrap()).is_none());
+        assert!(!update_execute_effect(&mut world, c));
+        assert!(!world.get(c).unwrap().commands.iter().any(|q| q.kind == EXECUTE_EFFECT));
+    }
+
     /// `General::SafePointer::Get` (0x004621C0) only reads: the effects and their order are as they were after it.
     #[test]
     fn safe_pointer_get_0x004621c0_changes_nothing() {
