@@ -34,6 +34,9 @@ pub(crate) struct WorldShape {
     b: Vec3,
     radius: f32,
     half: Vec3,
+    /// The shape's turn's columns, its local x, y and z in the level (`getGlobalOrientation` +0x48): a box's surface
+    /// normals (0x0081D284).
+    axes: Mat3,
     volume: f32,
 }
 
@@ -606,6 +609,7 @@ pub(crate) fn simulate_emitters(
                     b: at.transform_point3(Vec3::new(0.0, s.height * 0.5, 0.0)),
                     radius: s.radius * at.matrix3.y_axis.length(),
                     half: Vec3::ZERO,
+                    axes: Mat3::from(at.matrix3),
                     volume: s.volume,
                 },
                 _ => WorldShape {
@@ -614,6 +618,7 @@ pub(crate) fn simulate_emitters(
                     b: Vec3::from(at.translation),
                     radius: s.radius * at.matrix3.y_axis.length(),
                     half: Vec3::from_array(s.dimensions),
+                    axes: Mat3::from(at.matrix3),
                     volume: s.volume,
                 },
             })

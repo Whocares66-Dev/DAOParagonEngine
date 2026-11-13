@@ -1,15 +1,28 @@
 //! How a model node finds the physics actor that follows it (`Physics::PhysicsObject::FindActorByLooseName`, 0x008398F0,
 //! which `AttachPhysicsActors` calls with the node's own name, `ObjectNode` +0x64, as it is, no case folded), and the random
-//! point inside one of an actor's shapes the emitters are born at (`Physics::GetRandomPointInShape`, 0x0081CE60).
+//! point inside one of an actor's shapes, or on its surface with the normal there, the emitters are born at
+//! (`Physics::GetRandomPointInShape`, 0x0081CE60; `Physics::GetRandomPointAndNormalInShape`, 0x0081D190).
 
 /// A shape as PhysX's world getters give the samplers: a sphere's centre and radius (`getWorldSphere`, slot +0xa4), a box's
-/// centre and half extents, axis-aligned (`getGlobalPosition` +0x44, `getDimensions` +0xa0: the box's turn is not read), a
+/// centre and half extents, axis-aligned (`getGlobalPosition` +0x44, `getDimensions` +0xa0), with the columns of its turn
+/// (`getGlobalOrientation` +0x48: its local x, y and z in the world), which only the surface sampler's normals read, a
 /// capsule's segment ends and radius (`getWorldCapsule`, +0xb0); any other shape (a convex, a mesh) is `Other`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WorldShape {
-    Sphere { centre: [f32; 3], radius: f32 },
-    Box { centre: [f32; 3], half: [f32; 3] },
-    Capsule { p0: [f32; 3], p1: [f32; 3], radius: f32 },
+    Sphere {
+        centre: [f32; 3],
+        radius: f32,
+    },
+    Box {
+        centre: [f32; 3],
+        half: [f32; 3],
+        axes: [[f32; 3]; 3],
+    },
+    Capsule {
+        p0: [f32; 3],
+        p1: [f32; 3],
+        radius: f32,
+    },
     Other,
 }
 
@@ -17,8 +30,12 @@ pub enum WorldShape {
 const BOX_SIGNED_SCALE: f64 = 6.103_701_889_514_923e-5;
 /// What the box's draws are centred by (`FLD1` at 0x0081CF74).
 const BOX_SIGNED_SHIFT: f64 = 1.0;
-/// `RandomUnitFloat`'s scale to [0, 1] (the double at 0x00AF7EB0, `FMUL` at 0x0053DF14): 1/32767 as a float, widened.
+/// `RandomUnitFloat`'s scale to [0, 1] (the double at 0x00AF7EB0, `FMUL` at 0x0053DF14, and the surface sampler's
+/// capsule's, `FLD` at 0x0081D6DC): 1/32767 as a float, widened.
 const UNIT_SCALE: f64 = 3.051_850_944_757_461_5e-5;
+/// Where the surface sampler's capsule clamps the point's place along its segment from above (the double at 0x00ADE218,
+/// `FCOMP` at 0x0081D842).
+const SEGMENT_PLACE_MAX: f64 = 1.0;
 
 /// `Physics::GetRandomPointInShape` (0x0081CE60): a point inside a shape, in world space. `draw` gives the next 15 bits of
 /// the generator (MSVC's `rand`): the exe draws the box from its own `s_randomSeed` (0x00C398A0) and the sphere and capsule
@@ -37,7 +54,7 @@ pub fn get_random_point_in_shape(
 ) -> [f32; 3] {
     let unit = |r: u32| (f64::from(r) * UNIT_SCALE) as f32;
     match *shape {
-        WorldShape::Box { centre, half } => {
+        WorldShape::Box { centre, half, .. } => {
             let (first, second, third) = (draw(), draw(), draw());
             let signed = |r: u32| (f64::from(r) * BOX_SIGNED_SCALE - BOX_SIGNED_SHIFT) as f32;
             let s = [signed(third), signed(second), signed(first)];
@@ -56,6 +73,102 @@ pub fn get_random_point_in_shape(
             std::array::from_fn(|i| centre[i] + d[i] * h)
         }
         WorldShape::Other => [0.0; 3],
+    }
+}
+
+/// `Physics::GetRandomPointAndNormalInShape` (0x0081D190): a point on a shape's surface and the surface's normal there, in
+/// world space. `draw` and `direction` are as [`get_random_point_in_shape`]'s (the exe draws both the box and the capsule
+/// from `s_randomSeed`, 0x00C398A0, inline); only the capsule and the sphere ask for a direction.
+/// - A box (0x0081D34F-0x0081D5F7): three draws; the first modulo 6 picks the face, the second and third are signed as the
+///   inside sampler's are (`r * 2/32767 - 1`, rounded to a float). The face's axis (x for faces 0 and 1, y for 2 and 3, z
+///   for 4 and 5) is the centre's less the half extent on an even face and plus it on an odd one; the other two axes, in
+///   order, are their half extents times the second and the third draw, plus the centre. The point is axis-aligned, but the
+///   normal is the box's own turned axis (`getGlobalOrientation`'s column), normalised, and negated on an even face.
+/// - A capsule (0x0081D60D-0x0081D9AB): u, then h = a second unit draw times the radius, then a direction;
+///   x = `p0 * u + p1 * (1 - u)` plus the direction times h. With a segment of no length (its float length `<= 0`, or NaN)
+///   x is the point and the normal is x less p0, normalised. Otherwise the closest place k on the segment to x (its
+///   parameter clamped to 0 and 1) gives the normal n, x less k normalised; x is pushed out to `k + n * radius` where it is
+///   nearer k than the radius, and kept where it is at the radius or farther.
+/// - A sphere (0x0081D9BF-0x0081DA62): the centre plus the direction times the radius; the normal is that point less the
+///   centre, normalised.
+/// - Any other shape (0x0081DA65): the origin, with the normal unit z, and no draw. (A null shape writes the same at
+///   0x0081D1D7 and 0x0081D205, then reads through it at 0x0081D21A.)
+///
+/// Each normalisation is `Vector3::Normalized` (0x00451A30, [`crate::angle::normalized`]): (1, 0, 0) for one too short.
+pub fn get_random_point_and_normal_in_shape(
+    shape: &WorldShape,
+    mut draw: impl FnMut() -> u32,
+    direction: impl FnOnce() -> [f32; 3],
+) -> ([f32; 3], [f32; 3]) {
+    use crate::angle::{UNIT_Z, normalized};
+    let sub = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| a[i] - b[i]) };
+    // The squared length summed x, y, z on the x87 stack and rounded to a float, then `_CIsqrt` rounded to a float
+    // (0x0081D67D-0x0081D69A, 0x0081D8CE-0x0081D8F0).
+    let float_length = |v: [f32; 3]| -> f32 {
+        let [x, y, z] = v.map(f64::from);
+        let squared = (x * x + y * y + z * z) as f32;
+        f64::from(squared).sqrt() as f32
+    };
+    match *shape {
+        WorldShape::Box { centre, half, axes } => {
+            let first = draw();
+            let signed = |r: u32| f64::from((f64::from(r) * BOX_SIGNED_SCALE - BOX_SIGNED_SHIFT) as f32);
+            let s = signed(draw());
+            let t = signed(draw());
+            let face = first % 6; // the multiply by 0xAAAAAAAB at 0x0081D3B1, then the jump table at 0x0081D3DD
+            let axis = (face / 2) as usize;
+            let even = face % 2 == 0;
+            let [c, h] = [centre, half].map(|v| v.map(f64::from));
+            let mut point = [0.0f32; 3];
+            point[axis] = if even { c[axis] - h[axis] } else { c[axis] + h[axis] } as f32;
+            let others = (0..3).filter(|&i| i != axis);
+            for (i, k) in others.zip([s, t]) {
+                point[i] = (h[i] * k + c[i]) as f32;
+            }
+            let n = normalized(axes[axis]);
+            (point, if even { n.map(|v| -v) } else { n })
+        }
+        WorldShape::Capsule { p0: a, p1: b, radius } => {
+            let segment = float_length(sub(b, a)); // the SUBPS at 0x0081D666
+            let unit = |r: u32| (f64::from(r) * UNIT_SCALE) as f32;
+            let u = unit(draw());
+            let h = unit(draw()) * radius;
+            let w = 1.0 - u;
+            let d = direction(); // CALL 0x00A3C9E0 at 0x0081D767
+            let x: [f32; 3] = std::array::from_fn(|i| (a[i] * u + b[i] * w) + d[i] * h);
+            if !(segment > 0.0) {
+                // `TEST AH, 0x41` at 0x0081D7BB: a NaN length takes this way too.
+                return (x, normalized(sub(x, a)));
+            }
+            // The segment and x's offsets on the x87 stack, unrounded (0x0081D7C4-0x0081D813); the place is their dot over
+            // the float length squared, rounded to a float (0x0081D81D).
+            let [a64, b64, x64] = [a, b, x].map(|v| v.map(f64::from));
+            let span: [f64; 3] = std::array::from_fn(|i| b64[i] - a64[i]);
+            let dot = (x64[0] - a64[0]) * span[0] + (x64[1] - a64[1]) * span[1] + (x64[2] - a64[2]) * span[2];
+            let length = f64::from(segment);
+            let place = f64::from((dot / (length * length)) as f32);
+            let place = if place > SEGMENT_PLACE_MAX {
+                SEGMENT_PLACE_MAX
+            } else if place > 0.0 {
+                place
+            } else {
+                0.0
+            };
+            let k: [f32; 3] = std::array::from_fn(|i| (a64[i] + span[i] * place) as f32);
+            let off = sub(x, k);
+            let n = normalized(off); // CALL 0x00451A30 at 0x0081D8B7
+            if radius > float_length(off) {
+                (std::array::from_fn(|i| n[i] * radius + k[i]), n)
+            } else {
+                (x, n)
+            }
+        }
+        WorldShape::Sphere { centre, radius } => {
+            let d = direction(); // CALL 0x00A3C9E0 at 0x0081DA05
+            let point: [f32; 3] = std::array::from_fn(|i| centre[i] + radius * d[i]);
+            (point, normalized(sub(point, centre)))
+        }
+        WorldShape::Other => ([0.0; 3], UNIT_Z),
     }
 }
 
@@ -153,6 +266,7 @@ mod tests {
         let shape = WorldShape::Box {
             centre: [10.0, 20.0, 30.0],
             half: [1.0, 2.0, 3.0],
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         };
         let (high, _, _) = sample(shape, &[32767; 3], [0.0; 3]);
         assert!(near(high, [11.0, 22.0, 33.0]), "{high:?}");
@@ -166,6 +280,7 @@ mod tests {
         let shape = WorldShape::Box {
             centre: [0.0; 3],
             half: [1.0; 3],
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         };
         let (p, taken, _) = sample(shape, &[0, 8192, 32767], [0.0; 3]);
         assert_eq!(taken, 3);
@@ -180,6 +295,7 @@ mod tests {
         let shape = WorldShape::Box {
             centre: [0.0; 3],
             half: [4.0, 4.0, 4.0],
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         };
         let (p, _, _) = sample(shape, &[1, 16384, 32767], [0.0; 3]);
         assert_eq!(p, [signed(32767) * 4.0, signed(16384) * 4.0, signed(1) * 4.0]);
@@ -194,6 +310,7 @@ mod tests {
         let shape = WorldShape::Box {
             centre: [0.0; 3],
             half: [1.0; 3],
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         };
         let (_, _, asked) = sample(shape, &[5, 6, 7], [1.0, 0.0, 0.0]);
         assert_eq!(asked, 0);
@@ -267,6 +384,7 @@ mod tests {
         let shape = WorldShape::Box {
             centre: [-50.0, 0.0, 50.0],
             half: [1.0; 3],
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         };
         let (p, _, _) = sample(shape, &[0, 0, 0], [0.0; 3]);
         assert_eq!(p, [-51.0, -1.0, 49.0]);
@@ -293,8 +411,338 @@ mod tests {
         let boxed = WorldShape::Box {
             centre: [0.0; 3],
             half: [1.0; 3],
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         };
         get_random_point_in_shape(&boxed, || 7, || table.random_vertex(&mut seed));
+        assert_eq!(seed, before);
+    }
+
+    const IDENTITY: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+    /// Runs the surface sampler on `draws` given in order, with a fixed `dir`: the point, the normal, how many draws it took
+    /// and how many directions it asked for.
+    fn surface(shape: WorldShape, draws: &[u32], dir: [f32; 3]) -> ([f32; 3], [f32; 3], usize, usize) {
+        let taken = Cell::new(0);
+        let asked = Cell::new(0);
+        let (p, n) = get_random_point_and_normal_in_shape(
+            &shape,
+            || {
+                let r = draws[taken.get()];
+                taken.set(taken.get() + 1);
+                r
+            },
+            || {
+                asked.set(asked.get() + 1);
+                dir
+            },
+        );
+        (p, n, taken.get(), asked.get())
+    }
+
+    /// half * signed(r) + centre, worked wide and rounded once, as the x87 does.
+    fn spread(half: f32, r: u32, centre: f32) -> f32 {
+        (f64::from(half) * f64::from(signed(r)) + f64::from(centre)) as f32
+    }
+
+    fn a_box(axes: [[f32; 3]; 3]) -> WorldShape {
+        WorldShape::Box {
+            centre: [10.0, 20.0, 30.0],
+            half: [1.0, 2.0, 3.0],
+            axes,
+        }
+    }
+
+    /// The first draw modulo 6 is the face (-x, +x, -y, +y, -z, +z); the box takes exactly three draws, the second and the
+    /// third signed as r * 2/32767 - 1.
+    #[test]
+    fn a_boxs_first_draw_modulo_six_picks_the_face_and_the_others_are_signed() {
+        let faces = [
+            [-1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, -1.0],
+            [0.0, 0.0, 1.0],
+        ];
+        let shape = WorldShape::Box {
+            centre: [0.0; 3],
+            half: [1.0, 2.0, 3.0],
+            axes: IDENTITY,
+        };
+        for r in 0..18u32 {
+            let (_, n, taken, _) = surface(shape, &[r, 0, 0], [0.0; 3]);
+            assert_eq!(taken, 3);
+            assert_eq!(n, faces[(r % 6) as usize], "draw {r}");
+        }
+        let (p, _, _, _) = surface(shape, &[1, 0, 32767], [0.0; 3]);
+        assert_eq!(p, [1.0, spread(2.0, 0, 0.0), spread(3.0, 32767, 0.0)]);
+        assert_eq!(p[1], -2.0);
+        assert!((p[2] - 3.0).abs() <= 1e-5);
+        assert_eq!(signed(16384), (16384.0 * BOX_SIGNED_SCALE - BOX_SIGNED_SHIFT) as f32);
+    }
+
+    /// Faces 0 and 1: x at the centre less and plus half.x; y by the second draw, z by the third.
+    #[test]
+    fn a_boxs_x_faces_put_x_at_the_half_extent_and_spread_y_and_z() {
+        let shape = a_box(IDENTITY);
+        let (p, _, _, _) = surface(shape, &[0, 8192, 16384], [0.0; 3]);
+        assert_eq!(p, [9.0, spread(2.0, 8192, 20.0), spread(3.0, 16384, 30.0)]);
+        let (p, _, _, _) = surface(shape, &[1, 8192, 16384], [0.0; 3]);
+        assert_eq!(p, [11.0, spread(2.0, 8192, 20.0), spread(3.0, 16384, 30.0)]);
+    }
+
+    /// Faces 2 and 3: y at the centre less and plus half.y; x by the second draw, z by the third.
+    #[test]
+    fn a_boxs_y_faces_put_y_at_the_half_extent_and_spread_x_and_z() {
+        let shape = a_box(IDENTITY);
+        let (p, _, _, _) = surface(shape, &[2, 8192, 16384], [0.0; 3]);
+        assert_eq!(p, [spread(1.0, 8192, 10.0), 18.0, spread(3.0, 16384, 30.0)]);
+        let (p, _, _, _) = surface(shape, &[3, 8192, 16384], [0.0; 3]);
+        assert_eq!(p, [spread(1.0, 8192, 10.0), 22.0, spread(3.0, 16384, 30.0)]);
+    }
+
+    /// Faces 4 and 5: z at the centre less and plus half.z; x by the second draw, y by the third.
+    #[test]
+    fn a_boxs_z_faces_put_z_at_the_half_extent_and_spread_x_and_y() {
+        let shape = a_box(IDENTITY);
+        let (p, _, _, _) = surface(shape, &[4, 8192, 16384], [0.0; 3]);
+        assert_eq!(p, [spread(1.0, 8192, 10.0), spread(2.0, 16384, 20.0), 27.0]);
+        let (p, _, _, _) = surface(shape, &[5, 8192, 16384], [0.0; 3]);
+        assert_eq!(p, [spread(1.0, 8192, 10.0), spread(2.0, 16384, 20.0), 33.0]);
+    }
+
+    /// A turned box's point is the same as an unturned one's: the turn never moves it.
+    #[test]
+    fn a_boxs_surface_point_is_axis_aligned() {
+        let turned = [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+        for face in 0..6 {
+            let draws = [face, 1000, 30000];
+            let (p, _, _, _) = surface(a_box(turned), &draws, [0.0; 3]);
+            let (q, _, _, _) = surface(a_box(IDENTITY), &draws, [0.0; 3]);
+            assert_eq!(p, q, "face {face}");
+        }
+    }
+
+    /// The normal is the box's turned axis for the face, normalised, negated on the even faces.
+    #[test]
+    fn a_boxs_normal_is_its_turned_axis_normalised_and_negated_on_even_faces() {
+        // A quarter turn about z, scaled by 2: local x is world +y, local y world -x.
+        let turned = [[0.0, 2.0, 0.0], [-2.0, 0.0, 0.0], [0.0, 0.0, 2.0]];
+        let expected = [
+            [0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0],
+            [0.0, 0.0, 1.0],
+        ];
+        for face in 0..6u32 {
+            let (_, n, _, _) = surface(a_box(turned), &[face, 0, 0], [0.0; 3]);
+            assert_eq!(n, expected[face as usize], "face {face}");
+        }
+    }
+
+    /// A box asks for no geodesic direction.
+    #[test]
+    fn a_boxs_surface_draws_no_direction() {
+        let (_, _, _, asked) = surface(a_box(IDENTITY), &[3, 4, 5], [1.0, 0.0, 0.0]);
+        assert_eq!(asked, 0);
+    }
+
+    /// A capsule draws u, then v, then one direction: x = p0 * u + p1 * (1 - u) + dir * (v * radius). With p0 = p1 the
+    /// point is x itself, so v's place shows; along a real segment, u sets where x lies.
+    #[test]
+    fn a_capsule_draws_u_then_v_then_a_direction() {
+        let c = [1.0, 2.0, 3.0];
+        let degenerate = WorldShape::Capsule {
+            p0: c,
+            p1: c,
+            radius: 2.0,
+        };
+        let dir = [0.0, 0.0, 1.0];
+        let (p, _, taken, asked) = surface(degenerate, &[8192, 16384], dir);
+        assert_eq!((taken, asked), (2, 1));
+        let (u, h) = (unit(8192), unit(16384) * 2.0);
+        let x: [f32; 3] = std::array::from_fn(|i| (c[i] * u + c[i] * (1.0 - u)) + dir[i] * h);
+        assert_eq!(p, x);
+        let shape = WorldShape::Capsule {
+            p0: [0.0; 3],
+            p1: [0.0, 0.0, 10.0],
+            radius: 1.0,
+        };
+        let (p, n, _, _) = surface(shape, &[8192, 16384], [1.0, 0.0, 0.0]);
+        assert!(near(p, [1.0, 0.0, 10.0 * (1.0 - unit(8192))]), "{p:?}");
+        assert!(near(n, [1.0, 0.0, 0.0]), "{n:?}");
+    }
+
+    /// A segment of no length: the point is x, the normal x less p0 normalised.
+    #[test]
+    fn a_capsule_of_no_length_gives_x_and_its_way_from_p0() {
+        let c = [1.0, 2.0, 3.0];
+        let shape = WorldShape::Capsule {
+            p0: c,
+            p1: c,
+            radius: 2.0,
+        };
+        let (p, n, _, _) = surface(shape, &[0, 16384], [0.0, 0.6, 0.8]);
+        assert!(
+            near(p, [1.0, 2.0 + 0.6 * unit(16384) * 2.0, 3.0 + 0.8 * unit(16384) * 2.0]),
+            "{p:?}"
+        );
+        assert!(near(n, [0.0, 0.6, 0.8]), "{n:?}");
+    }
+
+    /// The closest place on the segment is clamped to its ends: a draw past p1 is pushed out from p1 itself, one past p0
+    /// from p0; the normal is x less that place, normalised.
+    #[test]
+    fn a_capsules_closest_place_is_clamped_to_its_ends() {
+        let shape = WorldShape::Capsule {
+            p0: [0.0; 3],
+            p1: [0.0, 0.0, 10.0],
+            radius: 1.0,
+        };
+        // u = 0: x is p1 plus the direction times h, past the end.
+        let (p, n, _, _) = surface(shape, &[0, 16384], [0.0, 0.0, 1.0]);
+        let end = (10.0 * SEGMENT_PLACE_MAX) as f32;
+        assert!(near(n, [0.0, 0.0, 1.0]), "{n:?}");
+        assert!(near(p, [0.0, 0.0, end + 1.0]), "{p:?}");
+        // u = 1: x is p0 less the direction times h, before the start.
+        let (p, n, _, _) = surface(shape, &[32767, 16384], [0.0, 0.0, -1.0]);
+        assert!(near(n, [0.0, 0.0, -1.0]), "{n:?}");
+        assert!(near(p, [0.0, 0.0, -1.0]), "{p:?}");
+        // Past the end and off to the side: the normal leans from p1, not straight out from the axis.
+        let (_, n, _, _) = surface(shape, &[0, 32767], [0.6, 0.0, 0.8]);
+        assert!(near(n, [0.6, 0.0, 0.8]), "{n:?}");
+    }
+
+    /// Nearer the segment than the radius, x is pushed out to the radius; at the radius or farther (a capsule of no radius
+    /// puts x on its segment, 0 from it) x stays where it is.
+    #[test]
+    fn a_capsules_point_is_pushed_out_only_when_inside_the_radius() {
+        let shape = WorldShape::Capsule {
+            p0: [0.0; 3],
+            p1: [0.0, 0.0, 10.0],
+            radius: 2.0,
+        };
+        for v in [8192, 16384, 32000] {
+            let (p, n, _, _) = surface(shape, &[16384, v], [0.0, 1.0, 0.0]);
+            assert!(near(p, [0.0, 2.0, 10.0 * (1.0 - unit(16384))]), "{p:?}");
+            assert!(near(n, [0.0, 1.0, 0.0]), "{n:?}");
+        }
+        let thin = WorldShape::Capsule {
+            p0: [0.0; 3],
+            p1: [0.0, 0.0, 10.0],
+            radius: 0.0,
+        };
+        let (p, n, _, _) = surface(thin, &[16384, 32767], [0.0, 1.0, 0.0]);
+        let u = unit(16384);
+        assert_eq!(p, [0.0, 0.0, 10.0 * (1.0 - u)]);
+        assert_eq!(n, [1.0, 0.0, 0.0]);
+    }
+
+    /// A sphere: one direction, no draw; the point is centre + dir * radius, the normal that point less the centre,
+    /// normalised: a negative radius turns it inward.
+    #[test]
+    fn a_spheres_surface_point_is_its_centre_plus_the_direction_times_the_radius() {
+        let shape = WorldShape::Sphere {
+            centre: [1.0, 2.0, 3.0],
+            radius: 2.0,
+        };
+        let (p, n, taken, asked) = surface(shape, &[], [0.0, 0.0, 1.0]);
+        assert_eq!((taken, asked), (0, 1));
+        assert_eq!(p, [1.0, 2.0, 5.0]);
+        assert_eq!(n, [0.0, 0.0, 1.0]);
+        let inward = WorldShape::Sphere {
+            centre: [1.0, 2.0, 3.0],
+            radius: -2.0,
+        };
+        let (p, n, _, _) = surface(inward, &[], [0.0, 0.0, 1.0]);
+        assert_eq!(p, [1.0, 2.0, 1.0]);
+        assert_eq!(n, [0.0, 0.0, -1.0]);
+    }
+
+    /// Any other shape is the origin with the normal unit z, and draws nothing.
+    #[test]
+    fn another_shapes_surface_is_the_origin_facing_unit_z() {
+        let (p, n, taken, asked) = surface(WorldShape::Other, &[], [1.0, 1.0, 1.0]);
+        assert_eq!((p, n, taken, asked), ([0.0; 3], crate::angle::UNIT_Z, 0, 0));
+        assert_eq!(n, [0.0, 0.0, 1.0]);
+    }
+
+    /// Every normal is `Vector3::Normalized`'s: one whose squared length is at most 1e-6 is (1, 0, 0), as a sphere of no
+    /// radius and a box whose turn is too short give.
+    #[test]
+    fn a_too_short_normal_is_unit_x() {
+        let shape = WorldShape::Sphere {
+            centre: [4.0, 5.0, 6.0],
+            radius: 0.0,
+        };
+        let (p, n, _, _) = surface(shape, &[], [0.0, 1.0, 0.0]);
+        assert_eq!((p, n), ([4.0, 5.0, 6.0], [1.0, 0.0, 0.0]));
+        let short = crate::angle::NO_DIRECTION_SQUARED.sqrt() * 0.5;
+        let tiny = [[0.0, short, 0.0], [0.0, 0.0, short], [short, 0.0, 0.0]];
+        let (_, n, _, _) = surface(a_box(tiny), &[1, 0, 0], [0.0; 3]);
+        assert_eq!(n, [1.0, 0.0, 0.0]);
+        let (_, n, _, _) = surface(a_box(tiny), &[0, 0, 0], [0.0; 3]);
+        assert_eq!(n, [-1.0, 0.0, 0.0]);
+    }
+
+    /// The points are in the shape's world space: about a far-off centre or segment, never at the origin.
+    #[test]
+    fn the_surface_point_is_in_the_shapes_world_space() {
+        let sphere = WorldShape::Sphere {
+            centre: [100.0, 200.0, 300.0],
+            radius: 1.0,
+        };
+        let (p, _, _, _) = surface(sphere, &[], [1.0, 0.0, 0.0]);
+        assert_eq!(p, [101.0, 200.0, 300.0]);
+        let boxed = WorldShape::Box {
+            centre: [-50.0, 0.0, 50.0],
+            half: [1.0; 3],
+            axes: IDENTITY,
+        };
+        let (p, _, _, _) = surface(boxed, &[5, 0, 0], [0.0; 3]);
+        assert_eq!(p, [-51.0, -1.0, 51.0]);
+        let capsule = WorldShape::Capsule {
+            p0: [100.0, 0.0, 0.0],
+            p1: [100.0, 0.0, 10.0],
+            radius: 1.0,
+        };
+        let (p, _, _, _) = surface(capsule, &[16384, 100], [0.0, -1.0, 0.0]);
+        assert!(near(p, [100.0, -1.0, 10.0 * (1.0 - unit(16384))]), "{p:?}");
+    }
+
+    /// With the geodesic sphere's own vertices (0x00A3C9E0), a sphere's surface point is a radius from the centre with
+    /// the vertex as its normal, and the vertex generator moves once a point for spheres and capsules; a box and another
+    /// shape leave it where it was.
+    #[test]
+    fn the_geodesic_vertex_moves_once_for_spheres_and_capsules_only() {
+        let table = crate::geodesic::get_geodesic_sphere();
+        let mut seed = 0u32;
+        let sphere = WorldShape::Sphere {
+            centre: [5.0, 5.0, 5.0],
+            radius: 3.0,
+        };
+        for _ in 0..8 {
+            let before = seed;
+            let (p, n) = get_random_point_and_normal_in_shape(&sphere, || 0, || table.random_vertex(&mut seed));
+            assert_eq!(seed, before.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3));
+            let d: [f32; 3] = std::array::from_fn(|i| p[i] - 5.0);
+            let r = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            assert!((r - 3.0).abs() <= 1e-4, "{r}");
+            assert!(near(n, d.map(|v| v / 3.0)), "{n:?}");
+        }
+        let capsule = WorldShape::Capsule {
+            p0: [0.0; 3],
+            p1: [0.0, 0.0, 1.0],
+            radius: 0.5,
+        };
+        let before = seed;
+        get_random_point_and_normal_in_shape(&capsule, || 100, || table.random_vertex(&mut seed));
+        assert_eq!(seed, before.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3));
+        let before = seed;
+        get_random_point_and_normal_in_shape(&a_box(IDENTITY), || 7, || table.random_vertex(&mut seed));
+        get_random_point_and_normal_in_shape(&WorldShape::Other, || 7, || table.random_vertex(&mut seed));
         assert_eq!(seed, before);
     }
 }
