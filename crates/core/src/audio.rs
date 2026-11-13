@@ -1122,6 +1122,91 @@ mod tests {
         assert!(s.ai_update_plays(GameMode::Explore));
     }
 
+    /// An object the tick would start: active, not playing, in the world, with an instance.
+    fn startable() -> SoundObjectState {
+        SoundObjectState {
+            active: true,
+            playing: false,
+            in_world: true,
+            has_instance: true,
+        }
+    }
+
+    // 0x007C215A: an object not Active is never started.
+    #[test]
+    fn the_sound_object_tick_starts_nothing_inactive() {
+        let s = SoundObjectState {
+            active: false,
+            ..startable()
+        };
+        assert!(!s.ai_update_plays(GameMode::Explore));
+        assert!(!s.ai_update_plays(GameMode::Combat));
+    }
+
+    // 0x007C2163: an object already playing is not started again.
+    #[test]
+    fn the_sound_object_tick_does_not_restart_a_playing_object() {
+        let s = SoundObjectState {
+            playing: true,
+            ..startable()
+        };
+        assert!(!s.ai_update_plays(GameMode::Explore));
+    }
+
+    // 0x007C216C: an object out of the world is not started.
+    #[test]
+    fn the_sound_object_tick_does_not_start_an_object_out_of_the_world() {
+        let s = SoundObjectState {
+            in_world: false,
+            ..startable()
+        };
+        assert!(!s.ai_update_plays(GameMode::Explore));
+    }
+
+    // 0x007C2173: only the mode 9, Loading, holds the tick back; every other mode lets it start the object.
+    #[test]
+    fn the_sound_object_tick_waits_out_only_a_load() {
+        let s = startable();
+        assert!(!s.ai_update_plays(GameMode::Loading));
+        for mode in [
+            GameMode::Invalid,
+            GameMode::Explore,
+            GameMode::Combat,
+            GameMode::Dead,
+            GameMode::Gui,
+            GameMode::Dialog,
+            GameMode::Cutscene,
+            GameMode::FlyCam,
+            GameMode::Fixed,
+            GameMode::Pregame,
+            GameMode::Movie,
+            GameMode::CharGen,
+            GameMode::PartyPicker,
+        ] {
+            assert!(s.ai_update_plays(mode), "{mode:?}");
+        }
+    }
+
+    // 0x007C217B calls PlaySoundObject 0x007C20F0: with an instance the playing flag is set, so the next tick starts
+    // nothing; without one nothing changes and the next tick tries again. Active and in-world stay.
+    #[test]
+    fn the_sound_object_ticks_start_is_the_scripts_play() {
+        let mut s = startable();
+        assert!(s.ai_update_plays(GameMode::Explore));
+        assert!(s.play_sound_object());
+        assert!(s.playing && s.active && s.in_world);
+        assert!(!s.ai_update_plays(GameMode::Explore));
+
+        let mut s = SoundObjectState {
+            has_instance: false,
+            ..startable()
+        };
+        assert!(s.ai_update_plays(GameMode::Explore));
+        assert!(!s.play_sound_object());
+        assert!(!s.playing && s.active && s.in_world);
+        assert!(s.ai_update_plays(GameMode::Explore));
+    }
+
     // Play 0x007C20F0 and Stop 0x007C1FF0 keep the playing flag (+0x4A1) apart from Active (+0x4A0): a script's play
     // does not make the object active, and an active object a script stopped is started again by the tick.
     #[test]
