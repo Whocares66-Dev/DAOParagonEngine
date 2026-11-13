@@ -8415,6 +8415,30 @@ mod volume_sampler_tests {
 }
 
 #[cfg(test)]
+mod set_max_anisotropy_tests {
+    use super::{Addressing, picture_sampler};
+    use bevy::image::{ImageAddressMode, ImageSampler};
+
+    /// D3DGraphicsDriver::SetMaxAnisotropy (slot 94, 0x0086B510) has no caller, so the driver's +0x10C stays at the 1 of
+    /// the constructor (0x0086BAD5) and every sampler is reset to it (0x0086FD5E): a picture's sampler has a maximum
+    /// anisotropy of 1, however it is addressed.
+    #[test]
+    fn every_picture_sampler_keeps_the_constructors_anisotropy_of_one() {
+        for (addressing, mode) in [
+            (Addressing::Wrap, ImageAddressMode::Repeat),
+            (Addressing::Clamp, ImageAddressMode::ClampToEdge),
+        ] {
+            let ImageSampler::Descriptor(sampler) = picture_sampler(addressing) else {
+                panic!("a picture has its own sampler");
+            };
+            assert_eq!(sampler.anisotropy_clamp, 1);
+            assert_eq!(sampler.address_mode_u, mode);
+            assert_eq!(sampler.address_mode_v, mode);
+        }
+    }
+}
+
+#[cfg(test)]
 mod tattoo_tint_tests {
     use super::tattoo_colours;
     use bevy::prelude::Vec4;
