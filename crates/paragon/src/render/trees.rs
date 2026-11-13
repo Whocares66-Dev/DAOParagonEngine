@@ -2414,6 +2414,177 @@ mod tests {
         );
     }
 
+    /// Distinct meshes for a part's levels: `Some` where `drawn`, a missing mesh where not.
+    fn meshes(assets: &mut Assets<Mesh>, drawn: &[bool]) -> Vec<Option<Handle<Mesh>>> {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::mesh::PrimitiveTopology;
+        drawn
+            .iter()
+            .map(|d| {
+                d.then(|| {
+                    assets.add(Mesh::new(
+                        PrimitiveTopology::TriangleList,
+                        RenderAssetUsages::RENDER_WORLD,
+                    ))
+                })
+            })
+            .collect()
+    }
+
+    /// A tree whose one GetLodValues sample is `values`, with the given parts' meshes.
+    fn tree(
+        values: LodValues,
+        branches: Vec<Option<Handle<Mesh>>>,
+        fronds: Vec<Option<Handle<Mesh>>>,
+    ) -> super::TreeLevels {
+        super::TreeLevels {
+            lods: vec![values],
+            branches,
+            fronds,
+            leaves: Vec::new(),
+            leaf_meshes: Vec::new(),
+            billboard: None,
+            cut_away: false,
+        }
+    }
+
+    #[test]
+    fn leaves_draw_each_leaf_level_with_its_own_alpha() {
+        // Kinds 4 and 8 go to DrawLeafInstance (0x0052DE10): each of the two leaf levels draws its own mesh with its
+        // own alpha reference, cards and leaf meshes alike.
+        use super::{LodSlot, TreeLevels};
+        let mut assets = Assets::<Mesh>::default();
+        let leaves = meshes(&mut assets, &[true, true, true]);
+        let solid = meshes(&mut assets, &[true, true, true]);
+        let values = LodValues {
+            leaves: [2, 0],
+            leaf_alphas: [100.0, 200.0],
+            ..LodValues::default()
+        };
+        let levels = TreeLevels {
+            leaves: leaves.clone(),
+            leaf_meshes: solid.clone(),
+            ..tree(values, Vec::new(), Vec::new())
+        };
+        for (k, at, alpha) in [(0, 2, 100.0), (1, 0, 200.0)] {
+            let (mesh, value) = levels.part(LodSlot::Leaf(k), 1.0).expect("a leaf level is drawn");
+            assert_eq!(Some(mesh), leaves[at].as_ref());
+            assert_eq!(value, super::draw_leaf_instance_alpha_ref(alpha) / super::ALPHA_REF_SCALE as f32);
+            let (mesh, value) = levels
+                .part(LodSlot::LeafMesh(k), 1.0)
+                .expect("a leaf mesh level is drawn");
+            assert_eq!(Some(mesh), solid[at].as_ref());
+            assert_eq!(value, super::draw_leaf_instance_alpha_ref(alpha) / super::ALPHA_REF_SCALE as f32);
+        }
+    }
+
+    #[test]
+    fn no_geometry_draws_nothing() {
+        // With no current geometry (+0xBA0 0) the instance's part is not drawn.
+        use super::LodSlot;
+        let levels = tree(sample(0, 84.0, 0.0), Vec::new(), Vec::new());
+        assert!(levels.part(LodSlot::Branch, 1.0).is_none());
+        assert!(levels.part(LodSlot::Frond, 1.0).is_none());
+    }
+
+    #[test]
+    fn level_past_the_last_draws_the_last() {
+        // GetKindLod's level, clamped to count - 1 (0x00530CAC); the fronds' is SetLod's, GetLodValues' less one,
+        // 0 at least (0x0052CDBC).
+        use super::LodSlot;
+        let mut assets = Assets::<Mesh>::default();
+        let branches = meshes(&mut assets, &[true, true, true]);
+        let fronds = meshes(&mut assets, &[true, true, true]);
+        for (branch, frond, want_branch, want_frond) in [(1, 2, 1, 1), (5, 9, 2, 2), (0, 0, 0, 0), (2, 1, 2, 0)] {
+            let values = LodValues {
+                branch,
+                frond,
+                ..LodValues::default()
+            };
+            let levels = tree(values, branches.clone(), fronds.clone());
+            let (mesh, _) = levels.part(LodSlot::Branch, 1.0).expect("the branch is drawn");
+            assert_eq!(Some(mesh), branches[want_branch].as_ref());
+            let (mesh, _) = levels.part(LodSlot::Frond, 1.0).expect("the frond is drawn");
+            assert_eq!(Some(mesh), fronds[want_frond].as_ref());
+        }
+    }
+
+    #[test]
+    fn negative_level_or_missing_mesh_draws_nothing() {
+        // A level below 0 (0x00530CC6) is not drawn, nor a null mesh at the level (0x00530CDA).
+        use super::LodSlot;
+        let mut assets = Assets::<Mesh>::default();
+        let branches = meshes(&mut assets, &[true, false]);
+        let levels = tree(sample(-1, 84.0, 0.0), branches.clone(), Vec::new());
+        assert!(levels.part(LodSlot::Branch, 1.0).is_none());
+        let levels = tree(sample(1, 84.0, 0.0), branches.clone(), Vec::new());
+        assert!(levels.part(LodSlot::Branch, 1.0).is_none());
+        let levels = tree(sample(0, 84.0, 0.0), branches, Vec::new());
+        assert!(levels.part(LodSlot::Branch, 1.0).is_some());
+    }
+
+    #[test]
+    fn frond_alpha_reference_is_the_stored_float_times_255_truncated() {
+        // State 9 is GetKindLod's alpha / 255 stored as a float (0x0052CEC0), × 255 (0x00AF6EA8), chopped (0x00530D53).
+        use super::{ALPHA_REF_SCALE, LodSlot};
+        let mut assets = Assets::<Mesh>::default();
+        let fronds = meshes(&mut assets, &[true]);
+        let reference = |alpha: f32| {
+            let values = LodValues {
+                frond: 1,
+                frond_alpha: alpha,
+                ..LodValues::default()
+            };
+            let levels = tree(values, Vec::new(), fronds.clone());
+            let (_, value) = levels.part(LodSlot::Frond, 1.0).expect("the frond is drawn");
+            value
+        };
+        assert_eq!(reference(126.5), 126.0 / ALPHA_REF_SCALE as f32);
+        assert_eq!(reference(126.99), 126.0 / ALPHA_REF_SCALE as f32);
+        let mut short = 0;
+        for byte in 0..=255u32 {
+            let stored = (f64::from(byte) / ALPHA_REF_SCALE) as f32;
+            let want = if f64::from(stored) * ALPHA_REF_SCALE < f64::from(byte) {
+                short += 1;
+                byte - 1
+            } else {
+                byte
+            };
+            assert_eq!(reference(byte as f32), want as f32 / ALPHA_REF_SCALE as f32, "alpha {byte}");
+        }
+        // Some bytes' floats fall short of them, and those give the byte below.
+        assert!(short > 0);
+    }
+
+    #[test]
+    fn branches_are_not_cut_by_an_alpha_reference() {
+        // Kind 1 sets no state 9 (only kind 2 does, 0x00530D2D): the branch material is not alpha tested, the fronds'
+        // is, by the instance's reference.
+        use super::{OPAQUE_ALPHA, TreeAssets, tree_materials};
+        use crate::render::material::{DaoTree, TreePart};
+        use crate::render::render_path::{AreaLook, Vanilla};
+        let mut meshes = Assets::<Mesh>::default();
+        let mut trees = Assets::<DaoTree>::default();
+        let mut image = |_: &str, _: bool| None;
+        let mut assets = TreeAssets {
+            meshes: &mut meshes,
+            trees: &mut trees,
+            image: &mut image,
+            flat_normal: Handle::default(),
+            wind: Handle::default(),
+        };
+        let look = AreaLook::default();
+        let mut cut = |part| {
+            let made = tree_materials(part, "", "", Vec4::ONE, None, [0.0, 0.0], &look, &mut assets);
+            let Vanilla::Tree(handle) = made.vanilla else {
+                panic!("a tree material")
+            };
+            assets.trees.get(&handle).expect("the material").params.variant.y
+        };
+        assert_eq!(cut(TreePart::Branch), 0.0);
+        assert_eq!(cut(TreePart::Frond), OPAQUE_ALPHA);
+    }
+
     #[test]
     fn billboard_vertices_take_the_instance_fade() {
         // 0x0052CE50 writes the instance's fade (+0x70) unchanged into v1.w of all four of the quad's vertices: the
