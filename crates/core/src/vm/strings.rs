@@ -130,9 +130,12 @@ fn is_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r')
 }
 
-/// The sign, value and overflow of a number as the CRT's integer parsers read it with base 0: `0x` or `0X` hex, else a
-/// leading `0` octal, else decimal, as far as digits go.
-fn crt_integer(s: &str) -> (bool, u64, bool) {
+/// The base `atol` (0x008E53AC) passes the CRT's `strtol` (0x008E53AC pushes 0xA).
+const ATOL_BASE: u32 = 10;
+
+/// The sign, value and overflow of a number as the CRT's integer parsers read it: with base 0, `0x` or `0X` hex, else a
+/// leading `0` octal, else decimal; with base 10, decimal; as far as digits go.
+fn crt_integer(s: &str, base: u32) -> (bool, u64, bool) {
     let s = s.trim_start_matches(is_space);
     let (negative, s) = match s.chars().next() {
         Some('-') => (true, &s[1..]),
@@ -140,6 +143,7 @@ fn crt_integer(s: &str) -> (bool, u64, bool) {
         _ => (false, s),
     };
     let (radix, digits) = match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        _ if base != 0 => (base, s),
         Some(rest) => (16, rest),
         None if s.starts_with('0') => (8, s),
         None => (10, s),
@@ -161,7 +165,17 @@ fn crt_integer(s: &str) -> (bool, u64, bool) {
 /// handler, 0x0064F510): blanks, a sign, the base from the prefix, read as far as digits go; 0 for none, the type's end
 /// where it overflows (a 32-bit `long`). Nothing reports a parse error.
 pub fn wcstol(s: &str) -> i32 {
-    let (negative, value, overflow) = crt_integer(s);
+    long(crt_integer(s, 0))
+}
+
+/// `atol` (0x008E53AC, the `atoi` the exe's GUI commands call): `strtol(s, NULL, 10)` (0x008E5CAC): blanks, a sign,
+/// decimal digits as far as they go; 0 for none, the type's end where it overflows (a 32-bit `long`).
+pub fn atol(s: &str) -> i32 {
+    long(crt_integer(s, ATOL_BASE))
+}
+
+/// A parsed sign, value and overflow as a 32-bit `long`, clamped to its ends as `strtol` and `wcstol` do.
+fn long((negative, value, overflow): (bool, u64, bool)) -> i32 {
     if negative {
         if overflow || value > 1 << 31 {
             i32::MIN
@@ -179,7 +193,7 @@ pub fn wcstol(s: &str) -> i32 {
 /// and a minus sign negates the value modulo 2^32 (the CRT's).
 #[allow(dead_code)] // no caller is ported yet: the exe's callers of WideToLong are in other batches
 pub(crate) fn wcstoul(s: &str) -> u32 {
-    let (negative, value, overflow) = crt_integer(s);
+    let (negative, value, overflow) = crt_integer(s, 0);
     if overflow || value > u64::from(u32::MAX) {
         u32::MAX
     } else if negative {
@@ -504,6 +518,36 @@ mod tests {
 
     fn s(t: &str) -> Op {
         Op::Const(text(t))
+    }
+
+    /// `atol` (0x008E53AC, `strtol` base 10), as `ListTacticItems` 0x00714770 reads its argument: blanks, a sign,
+    /// decimal digits as far as they go, the rest ignored; no digits is 0. Base 10: no hex or octal prefix.
+    #[test]
+    fn atol_reads_leading_decimal_digits_of_the_whole_string() {
+        assert_eq!(atol("3"), 3);
+        assert_eq!(atol("  \t-12"), -12);
+        assert_eq!(atol("+7"), 7);
+        assert_eq!(atol("5abc"), 5);
+        assert_eq!(atol("3.7"), 3);
+        assert_eq!(atol("1e2"), 1);
+        assert_eq!(atol("4 9"), 4);
+        assert_eq!(atol("x 5"), 0);
+        assert_eq!(atol(""), 0);
+        assert_eq!(atol("-"), 0);
+        assert_eq!(atol("0x10"), 0);
+        assert_eq!(atol("010"), 10);
+        assert_eq!(atol("09"), 9);
+    }
+
+    /// `atol` clamps past a 32-bit long, as `strtol` does: `LONG_MAX`, or `LONG_MIN` for a negative, never wrapped.
+    #[test]
+    fn atol_clamps_past_the_long_range() {
+        assert_eq!(atol("2147483647"), i32::MAX);
+        assert_eq!(atol("2147483648"), i32::MAX);
+        assert_eq!(atol("99999999999999999999999"), i32::MAX);
+        assert_eq!(atol("-2147483648"), i32::MIN);
+        assert_eq!(atol("-2147483649"), i32::MIN);
+        assert_eq!(atol("-99999999999999999999999"), i32::MIN);
     }
 
     /// The math commands keep the exe's quirks scripts were written against: sqrt and log answer 0.0 off their

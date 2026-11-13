@@ -1122,6 +1122,53 @@ mod tests {
         assert_eq!(offered(TARGET_ENEMY), vec![40, 70]);
     }
 
+    /// `ListTacticItems` 0x00714770: the items `ListItems` lists for the target type `atol` reads from the argument.
+    fn list_tactic_items(party_items: &[(u32, i32)], argument: &str) -> Vec<i32> {
+        let tables = Tables::default();
+        let ability = |a: i32| -> AbilityColumns { (4, a, 0, 1, 0) };
+        Lists {
+            ability: &ability,
+            tables: &tables,
+            members: &[],
+            pool: &[],
+            hero: 0,
+            party_items,
+        }
+        .items(crate::atol(argument))
+    }
+
+    /// 0x00714770 sets every id `ListItems` collects (count = (end - begin) >> 2, from index 0), in the inventory's order.
+    #[test]
+    fn list_tactic_items_answers_every_id_in_the_inventory_order() {
+        let party_items = [(70, 7), (40, 4), (10, 1), (20, 2), (50, 4)];
+        assert_eq!(
+            list_tactic_items(&party_items, &TARGET_ENEMY.to_string()),
+            vec![70, 40, 50]
+        );
+        assert_eq!(list_tactic_items(&party_items, &TARGET_SELF.to_string()), vec![70, 10]);
+    }
+
+    /// 0x00714770 with nothing listed still answers: an empty array (count 0, 0x007147DE), not a missing value.
+    #[test]
+    fn list_tactic_items_answers_empty_when_nothing_is_listed() {
+        assert_eq!(list_tactic_items(&[], &TARGET_ENEMY.to_string()), Vec::<i32>::new());
+        assert_eq!(
+            list_tactic_items(&[(10, 1), (0, 0)], &TARGET_ENEMY.to_string()),
+            Vec::<i32>::new()
+        );
+    }
+
+    /// 0x00714770 gives `ListItems` `atol` of the whole argument: trailing text after the digits is ignored, and an
+    /// argument that does not start with a number is target type 0 (any other: bit 2), whatever follows.
+    #[test]
+    fn list_tactic_items_reads_the_target_type_with_atol() {
+        let party_items = [(10, 1), (20, 2), (40, 4)];
+        assert_eq!(list_tactic_items(&party_items, &format!("{TARGET_ENEMY}abc")), vec![40]);
+        assert_eq!(list_tactic_items(&party_items, &format!(" {TARGET_SELF}.9")), vec![10]);
+        assert_eq!(list_tactic_items(&party_items, &format!("{TARGET_SELF}e1")), vec![10]);
+        assert_eq!(list_tactic_items(&party_items, &format!("x {TARGET_ENEMY}")), vec![20]);
+    }
+
     #[test]
     fn any_other_target_type_maps_to_bit_2() {
         for target in [0, 2, 4, 5, -1, i32::MIN, i32::MAX] {

@@ -292,7 +292,7 @@ pub use vm::events::{
 pub use vm::functions::{Functions, NO_PERM_DEATH_CLEAR, arity_of};
 pub use vm::list_scripts::list_scripts_of;
 pub use vm::machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
-pub use vm::strings::wcstol;
+pub use vm::strings::{atol, wcstol};
 pub use vm::value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::NO_MODEL;
 pub use world::area as area_rules;

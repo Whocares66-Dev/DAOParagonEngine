@@ -2358,7 +2358,9 @@ impl Host for Hook {
                     "ListTacticActions" => (lists.actions(creature, at(1) as i32, at(2) as i32), None),
                     "ListTacticAbilities" => (lists.abilities(creature, at(1) as i32, at(2) as i32), None),
                     "ListTacticModalAbilities" => (lists.modal_abilities(creature), None),
-                    _ => (lists.items(at(0) as i32), None),
+                    // `GuiFSCommand::ListTacticItems` 0x00714770: `atol` of the whole argument (0x007147AE), the
+                    // target type `ListItems` (0x007AF6C0) is given; the ids set as `_root.fsc_retval`'s int array.
+                    _ => (lists.items(paragon_core::atol(args)), None),
                 };
                 drop(tree);
                 self.log(format!("{name} {args} -> {a:?} {b:?}"));
