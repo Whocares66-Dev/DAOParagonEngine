@@ -226,6 +226,8 @@ pub struct Stage {
     camera: PaperdollCamera,
     /// `UpdateCamera` is due: a `Paperdoll.SetCameraPreset` came, or the screen has just opened.
     recamera: bool,
+    /// A `Paperdoll.UpdatePortrait` came (0x007BC6C0) and the portrait studio has not answered it yet.
+    pub(crate) reportrait: bool,
     /// The figure's turn about the vertical by the buttons and the drag, degrees, after its first turn.
     pub yaw: f32,
     mark: Vec3,
@@ -246,6 +248,7 @@ impl Default for Stage {
             preset: 0,
             camera: PaperdollCamera::default(),
             recamera: true,
+            reportrait: false,
             yaw: 0.0,
             mark: MARK,
             first: first_turn(MARK_TURN),
@@ -298,9 +301,9 @@ impl Stage {
                 let pitch = numbers.get(1).copied().unwrap_or(0.0);
                 self.camera.rotate(self.preset, pitch);
             }
-            // The figure's portrait is made when the figure is (portrait.rs, which photographs a figure made again): the
-            // engine's handler (0x007BC6C0) hands the figure's head morph to UpdatePortrait and nothing else.
-            "UpdatePortrait" => {}
+            // `HandleMessage_UpdatePortraitMessage` (0x007BC6C0) renders the paper creature's portrait again: portrait.rs's
+            // studio answers it (`chargen::handle_message_update_portrait_message`).
+            "UpdatePortrait" => self.reportrait = true,
             _ => return false,
         }
         true
@@ -677,6 +680,21 @@ mod tests {
         let mut stage = Stage::default();
         assert!(stage.message("Paperdoll.SetCameraPreset 1", 0.0));
         assert!(stage.message("Paperdoll.SetCameraPreset 0", 0.0));
+    }
+
+    /// `HandleMessage_UpdatePortraitMessage` 0x007BC6C0: `MOV AL,1` at 0x007BC792 on every path, and the render asked for
+    /// (0x007BC74C) is the studio's to answer.
+    #[test]
+    fn an_update_portrait_message_is_always_handled() {
+        let mut stage = Stage::default();
+        assert!(!stage.reportrait);
+        assert!(stage.message("Paperdoll.UpdatePortrait", 0.0));
+        assert!(stage.reportrait, "the portrait is asked for");
+        assert!(
+            stage.message("Paperdoll.UpdatePortrait", 0.0),
+            "again, with one already asked for"
+        );
+        assert!(stage.reportrait);
     }
 
     fn mark() -> Vec3 {

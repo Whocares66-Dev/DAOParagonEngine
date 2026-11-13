@@ -447,6 +447,7 @@ fn ask(
     meshes: Query<(), With<Mesh3d>>,
     mut figures: Local<HashMap<u32, (Entity, Option<Entity>, usize)>>,
     mut last_moves: Local<Vec<(u8, f32)>>,
+    stage: Option<ResMut<crate::ui::stage::Stage>>,
 ) {
     // A model rebuilt (the figure made again, its meshes made again: an appearance or equipment change, a new area's
     // figure) is photographed again, as the engine's model rebuild (0x006BDC70) ends in Render(1, 1, 1) where the creature
@@ -495,8 +496,16 @@ fn ask(
         subjects
     };
     // Character creation's paperdoll, while it is up (a figure of its own, the portrait circle of its pages).
-    if paper.iter().next().is_some() && tree.0.lock().unwrap().front_end == 1 {
+    let paper_up = paper.iter().next().is_some() && tree.0.lock().unwrap().front_end == 1;
+    if paper_up {
         members.push((PAPERDOLL, "paperdoll".into()));
+    }
+    // `Paperdoll.UpdatePortrait` (0x007BC6C0): the paper creature's portrait is rendered again, where there is one.
+    if let Some(mut stage) = stage
+        && stage.reportrait
+        && paragon_core::chargen::handle_message_update_portrait_message(&mut stage.reportrait, paper_up)
+    {
+        studio.asked.remove(&PAPERDOLL);
     }
     // A portrait slider moved: the paper creature's portrait is rendered again (each SetPortrait* ends in
     // CCCreature::RenderPortrait).

@@ -462,6 +462,22 @@ pub fn handle_message_char_gen_select_appearance_and_sound_set(
     steps
 }
 
+/// `GUI::GUIPaperdoll::HandleMessage_UpdatePortraitMessage` (0x007BC6C0): where the paperdoll has a creature (+0x5C, the
+/// test at 0x007BC6FF), its model's head morph is lent to the creature's portrait renderer (creature +0x7B0, its handle at
+/// +0x1E4, 0x007BC73E), `CCCreature::UpdatePortrait` (0x006AE2D0, at 0x007BC74C) renders the creature's portrait again,
+/// changed or not (`PortraitRenderer::Render(1, 1, 1)`, no test before it), and the handle is emptied (0x007BC77C). With
+/// no creature nothing is rendered and the message is spent all the same. `due` is the message come and not yet answered
+/// (the app's studio answers it on its next pass, where the exe renders inside the handler): it is taken, and the answer
+/// is whether the paper creature's portrait is to be rendered again.
+///
+/// Left: the handler's other gate, the paperdoll's byte +0xD9 (0x007BC6E6), is the constructor's 1 (0x007BFF0E) and is
+/// cleared on one paperdoll alone, the one `UpdateCharGenScreenshot` makes for itself (0x007C032B); no such paperdoll is
+/// kept here, so the gate always passes. The morph lent and taken back is the exe's way to the model's head for a
+/// renderer that draws from the creature: the app's portrait figure is made from the paperdoll's own look.
+pub fn handle_message_update_portrait_message(due: &mut bool, has_creature: bool) -> bool {
+    std::mem::take(due) && has_creature
+}
+
 /// The screen's first events, in its order: the choices of gender, race, class and background.
 pub const CHOICES: [i32; 5] = [
     CHARGEN_START,
@@ -1220,6 +1236,47 @@ pub fn create_hero_from_chargen(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x007BC74C: with a creature on the paperdoll (+0x5C, past the test at 0x007BC6FF) the handler calls
+    /// `CCCreature::UpdatePortrait`, which renders its portrait.
+    #[test]
+    fn an_update_portrait_renders_the_paper_creatures_portrait_again() {
+        let mut due = true;
+        assert!(handle_message_update_portrait_message(&mut due, true));
+    }
+
+    /// 0x007BC6FF: with no creature the handler jumps to its end, and the message is gone: a creature that comes later
+    /// is not rendered for it.
+    #[test]
+    fn an_update_portrait_without_a_paper_creature_renders_nothing_and_is_spent() {
+        let mut due = true;
+        assert!(!handle_message_update_portrait_message(&mut due, false));
+        assert!(!due, "the message is spent");
+        assert!(
+            !handle_message_update_portrait_message(&mut due, true),
+            "the creature come later is not rendered for the old message"
+        );
+    }
+
+    /// `UpdatePortrait` (0x006AE2D0) renders on every call (`Render(1, 1, 1)` at 0x006AE347, no test of a change): one
+    /// render a message, a second message a second render, and none without a message.
+    #[test]
+    fn each_update_portrait_renders_once_and_none_renders_without_one() {
+        let mut due = false;
+        assert!(
+            !handle_message_update_portrait_message(&mut due, true),
+            "no message, no render"
+        );
+        for _ in 0..2 {
+            due = true;
+            assert!(handle_message_update_portrait_message(&mut due, true));
+            assert!(!due);
+            assert!(
+                !handle_message_update_portrait_message(&mut due, true),
+                "one render a message"
+            );
+        }
+    }
 
     /// A world with a hero at an appearance row, filed as a party member, whose sound set is not its default.
     fn world_with_hero(row: i32) -> (crate::World, u32) {
