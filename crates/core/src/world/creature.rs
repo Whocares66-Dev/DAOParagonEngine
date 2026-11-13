@@ -662,9 +662,9 @@ impl Functions<'_> {
                 && (!perceived || seen.contains(&o.id))
         };
         // GetNearestObjects (0x006849C0): the area's list sorted by x, the source found in it (0x00684AEE and 0x00684B02: none, no result),
-        // the source first at distance 0 with include_self when it passes the filter, then the list walked outward in the
-        // order +1, -1, +2, -2 ... from the source's index. An id already held is skipped, an id the world no longer has is
-        // skipped, and an object that fails the filter is skipped without a stop test.
+        // the source first at distance 0 with include_self when it passes the filter, then the list walked outward from the
+        // source's index. An id already held is skipped, an id the world no longer has is skipped, and an object that fails the
+        // filter is skipped without a stop test.
         let sorted = area_by_x(self.world, area);
         let Some(start) = sorted.iter().position(|&id| id == from) else {
             return Vec::new();
@@ -674,59 +674,12 @@ impl Functions<'_> {
         if include_self && self.world.get(from).is_some_and(passes) {
             found.insert(0, (0.0, from));
         }
-        // The offsets from the source's index go 1, -1, -2, 2, 3, -3, -4, 4 ... (0x00684D71-0x00684DA3: it flips side while the
-        // offset's parity is the side's, else steps outward, and only outward once a side has ended, as
-        // `area_index::nearest_objects` walks them from 0x00684DD0); an offset below the list's start ends the left side and
-        // goes to the same offset on the right (0x00684B8F), one past its end ends the right side and goes to the same on the
-        // left (0x00684BB7).
-        let (mut left_done, mut right_done) = (false, false);
-        let mut offset: i64 = 1;
-        while !(left_done && right_done) {
-            let index = offset + start as i64;
-            if index < 0 {
-                offset = offset.abs();
-                left_done = true;
-                continue;
-            }
-            if index >= sorted.len() as i64 {
-                offset = -offset.abs();
-                right_done = true;
-                continue;
-            }
-            let id = sorted[index as usize];
-            let mut next = offset;
-            if let Some(o) = self
-                .world
-                .get(id)
-                .filter(|o| !found.iter().any(|&(_, f)| f == id) && passes(o))
-            {
-                let dx = o.position[0] - at[0];
-                let d = o.position.iter().zip(at).map(|(p, q)| (p - q) * (p - q)).sum::<f32>();
-                // 0x00684CAD: once `count` are held and this object's x offset alone is farther than the count-th held, the
-                // side ends after this object, which is still inserted: more than `count` can be held.
-                if found.len() >= wanted && found[wanted - 1].0 < dx * dx {
-                    if offset < 1 {
-                        left_done = true;
-                        next = offset.abs();
-                    } else {
-                        right_done = true;
-                        next = -offset.abs();
-                    }
-                }
-                // 0x00684D2F: inserted before the first held distance greater than its own, so after any equal.
-                let place = found.iter().position(|&(e, _)| e > d).unwrap_or(found.len());
-                found.insert(place, (d, id));
-            }
-            // 0x00684D71-0x00684DA3: outward on the same side when the offset's parity differs from its side or a side has
-            // ended, else the other side at the same distance.
-            let side_positive = next > 0;
-            let odd = next.abs() & 1 == 1;
-            offset = if odd != side_positive || left_done || right_done {
-                next + next.signum()
-            } else {
-                -next
-            };
-        }
+        // The walk from the source's index (0x00684D71-0x00684DA3, one code with 0x00684DD0's: `area_index::walk_nearest`),
+        // the ends of the list at 0x00684B8F and 0x00684BB7, the stop test at 0x00684CAD, the insertion at 0x00684D2F.
+        let world = &*self.world;
+        let found = crate::area_index::walk_nearest(&sorted, start, at, wanted, found, |id| {
+            world.get(id).filter(|o| passes(o)).map(|o| o.position)
+        });
         // The caller (the command's handler, 0x00671828) keeps the first `count` of the list given.
         found
             .into_iter()

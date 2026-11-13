@@ -5921,8 +5921,8 @@ mod tests {
 /// The world's objects as a load and a save meet them: a placeable's saved roll, a creature's gore.
 #[cfg(test)]
 mod object_rule_tests {
-    use crate::test_support::world;
     use crate::ObjectType;
+    use crate::test_support::world;
 
     /// `CCObject::SaveToStruct` (0x00697EE0): a model's orientation (`AnimBase::GetOrientation` 0x00A5CD00, called at 0x00697F57) where the
     /// holder answers one, else yaw and elevation of +0x130 with no roll (0x00697F5E..0x00697F81). A placeable with no model keeps no roll.

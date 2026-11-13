@@ -74,10 +74,38 @@ pub fn nearest_objects(
     info: impl Fn(u32) -> Option<Spatial>,
     x_of: impl Fn(u32) -> Option<f32>,
 ) -> Vec<u32> {
-    let mut out: Vec<(f32, u32)> = Vec::new();
     let Some(start) = find_index_by_x(sorted, at[0], x_of) else {
         return Vec::new();
     };
+    let wanted = |id: u32| {
+        info(id)
+            .filter(|s| mask & (1u32 << ((s.kind as u32).wrapping_sub(1) % u32::BITS)) != 0)
+            .map(|s| s.pos)
+    };
+    walk_nearest(sorted, start, at, count, Vec::new(), wanted)
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect()
+}
+
+/// The outward walk of `GetNearestObjectsToLocation` (0x00684DD0, 0x006850A0-0x006850CA) and `GetNearestObjects` (0x006849C0,
+/// 0x00684D71-0x00684DA3), one code: from `start` in the X-sorted list (the index itself never visited) by an offset that goes 1,
+/// -1, -2, 2, 3, -3, -4, 4 ... (it flips side while the offset's parity is the side's, else steps outward; once a side has ended
+/// it only steps outward on the other). An offset below the list's start ends the left side and goes to the same offset to the
+/// right (0x00684ED9, 0x00684B8F), one past its end ends the right side and goes to the same to the left (0x00684F01,
+/// 0x00684BB7). An id already in `held` is skipped (0x00684F33), one `wanted` gives nothing for is stepped past. Of a wanted
+/// object, at `wanted`'s position, once `count` are held and its X offset squared is above the `count`th's squared distance, its
+/// side ends (0x00684CAD; the object is still inserted, so more than `count` can come back), and it is inserted by its squared
+/// distance in three axes, after those at the same distance (0x00684D2F). `held` is what the result begins with (the source
+/// itself at distance 0, for `GetNearestObjects` with include-self); the result is (squared distance, id), nearest first.
+pub fn walk_nearest(
+    sorted: &[u32],
+    start: usize,
+    at: [f32; 3],
+    count: usize,
+    mut out: Vec<(f32, u32)>,
+    wanted: impl Fn(u32) -> Option<[f32; 3]>,
+) -> Vec<(f32, u32)> {
     let (mut left_done, mut right_done) = (false, false);
     let mut offset: i64 = 1;
     while !(left_done && right_done) {
@@ -95,11 +123,10 @@ pub fn nearest_objects(
         let id = sorted[index as usize];
         let mut next = offset;
         if !out.iter().any(|&(_, o)| o == id)
-            && let Some(s) = info(id)
-            && mask & (1u32 << ((s.kind as u32).wrapping_sub(1) % u32::BITS)) != 0
+            && let Some(pos) = wanted(id)
         {
             let [ax, ay, az] = at;
-            let [px, py, pz] = s.pos;
+            let [px, py, pz] = pos;
             let (dx, dy, dz) = (px - ax, py - ay, pz - az);
             let d = dx * dx + dy * dy + dz * dz;
             if out.len() >= count && count > 0 && f64::from(out[count - 1].0) < f64::from(dx) * f64::from(dx) {
@@ -124,7 +151,7 @@ pub fn nearest_objects(
             -next
         };
     }
-    out.into_iter().map(|(_, id)| id).collect()
+    out
 }
 
 /// Whether an object of `importance` (0 or 1) passes an area's filter (`CCArea::ImportanceFilterMatches` 0x0067A170): an area at
