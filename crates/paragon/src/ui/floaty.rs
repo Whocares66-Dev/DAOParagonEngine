@@ -449,8 +449,13 @@ pub(crate) struct FloatyLayer {
 
 impl FloatyLayer {
     /// `AddFloaty` (0x0063E530): the next id, the floaty made (`GUIFloatyLayer::CreateFloaty` 0x0063E4A0: the pool of its kind,
-    /// 1 to 6, the kind stored at +0x28; any other kind makes none) and its create queued (`Init(1, owner, id)`).
+    /// 1 to 6, the kind stored at +0x28; any other kind makes none) and its create queued (`Init(1, owner, id)`), then filed
+    /// by its id (0x004DB640). An owner whose id (+0x4) is OBJECT_INVALID gets none and 0, the counter left as it was
+    /// (0x0063E547).
     fn add_floaty(&mut self, owner: u32, kind: Kind) -> u32 {
+        if owner == paragon_core::OBJECT_INVALID {
+            return 0;
+        }
         self.next += 1;
         let id = self.next;
         self.floaties.insert(id, Floaty::new(owner, kind));
@@ -1586,6 +1591,76 @@ mod tests {
         }
         assert_eq!(layer.floaties.values().filter(|f| f.kind == Kind::Icon).count(), 500);
         assert_eq!(layer.batch.create_ids.len(), 500);
+    }
+
+    /// 0x0063E547-0x0063E54A, 0x0063E5A5: an owner whose id is OBJECT_INVALID gets 0 and no floaty, no create queued.
+    #[test]
+    fn add_floaty_0x0063e530_an_invalid_owner_gets_none_and_0() {
+        let mut layer = FloatyLayer::default();
+        for kind in KINDS {
+            assert_eq!(layer.add_floaty(paragon_core::OBJECT_INVALID, kind), 0);
+        }
+        assert!(layer.floaties.is_empty());
+        assert!(layer.batch.is_empty());
+    }
+
+    /// 0x0063E550 is past the owner check: a refused owner leaves the counter as it was.
+    #[test]
+    fn add_floaty_0x0063e530_a_refused_owner_leaves_the_counter() {
+        let mut layer = FloatyLayer::default();
+        assert_eq!(layer.add_floaty(1, Kind::Icon), 1);
+        layer.add_floaty(paragon_core::OBJECT_INVALID, Kind::Icon);
+        layer.add_floaty(paragon_core::OBJECT_INVALID, Kind::Stats);
+        assert_eq!(layer.add_floaty(2, Kind::Icon), 2);
+    }
+
+    /// 0x0063E550, 0x0063E566: ids come from one pre-incremented counter, the first 1, each one above the last, never reused
+    /// once a floaty goes.
+    #[test]
+    fn add_floaty_0x0063e530_ids_go_up_by_one_from_1() {
+        let mut layer = FloatyLayer::default();
+        let ids: Vec<u32> = [Kind::Stats, Kind::Icon, Kind::Offscreen]
+            .iter()
+            .enumerate()
+            .map(|(i, &k)| layer.add_floaty(i as u32 + 1, k))
+            .collect();
+        assert_eq!(ids, [1, 2, 3]);
+        layer.remove_floaty(3);
+        assert_eq!(layer.add_floaty(1, Kind::Offscreen), 4);
+    }
+
+    /// 0x0063E571, 0x0063E578-0x0063E591: the floaty is filed under the id given back, carrying its owner and kind.
+    #[test]
+    fn add_floaty_0x0063e530_the_floaty_is_filed_under_its_id() {
+        let mut layer = FloatyLayer::default();
+        let a = layer.add_floaty(7, Kind::Stats);
+        let b = layer.add_floaty(9, Kind::Icon);
+        assert_eq!((layer.floaties[&a].owner, layer.floaties[&a].kind), (7, Kind::Stats));
+        assert_eq!((layer.floaties[&b].owner, layer.floaties[&b].kind), (9, Kind::Icon));
+        assert_eq!(layer.floaties.len(), 2);
+    }
+
+    /// 0x0063E570-0x0063E576: `Init(1, owner, id)` queues the create with the id and the kind's symbol, the kind less one.
+    #[test]
+    fn add_floaty_0x0063e530_the_create_is_queued_with_its_symbol() {
+        let mut layer = FloatyLayer::default();
+        let a = layer.add_floaty(1, Kind::Offscreen);
+        let b = layer.add_floaty(1, Kind::Stats);
+        assert_eq!(layer.batch.create_ids, [a, b]);
+        assert_eq!(layer.batch.create_symbols, [4, 0]);
+    }
+
+    /// `AddMessageFloaty` (0x0063FAF0) on AddFloaty's 0: no message is set for an invalid owner, nothing queued.
+    #[test]
+    fn add_floaty_0x0063e530_a_message_for_an_invalid_owner_is_not_made() {
+        let mut layer = FloatyLayer::default();
+        assert!(
+            layer
+                .add_message_floaty(paragon_core::OBJECT_INVALID, "a", 0, WHITE, 0.5, None)
+                .is_none()
+        );
+        assert!(layer.batch.is_empty());
+        assert_eq!(layer.add_floaty(1, Kind::Message), 1);
     }
 
     /// Gives `owner` `n` plain message floaties (style 0), each made.
