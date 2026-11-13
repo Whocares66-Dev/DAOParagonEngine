@@ -918,20 +918,39 @@ pub fn seconds_to_days(seconds: f32) -> i32 {
     days
 }
 
-/// A calendar date and time as the world timer's milliseconds (`EC::WorldTimer::SetDateTime` 0x00A35E80): the day number
-/// (`DayNumber` 0x00A35C40: 12 months of 28 days, 336 a year; a year above 32,000 counts as 1340, a month outside 1 to 12 as
-/// 6, and a day outside 1 to 28 adds nothing) times a day, plus [`milliseconds_of_day`] (0x00A35C90).
-pub const fn date_time_ms(year: u32, month: u32, day: u32, hour: u32, minute: u32, second: u32, ms: i32) -> i64 {
-    let mut days = if year < 0x7D01 { year * 336 } else { 0x6DEC0 } as i64;
-    days += if month.wrapping_sub(1) < 12 {
-        (month - 1) * 28
+/// The highest year `DayNumber` counts (`CMP EAX,0x7d00 / JA` at 0x00A35C44).
+const DAY_NUMBER_LAST_YEAR: u32 = 0x7D00;
+/// The days a year has (`IMUL EAX,EAX,0x150` at 0x00A35C4B).
+const DAYS_PER_YEAR: i32 = 0x150;
+/// The days a year past the last counts as, 1340 years' (`MOV EAX,0x6dec0` at 0x00A35C53).
+const DAYS_OF_A_YEAR_PAST_THE_LAST: i32 = 0x6DEC0;
+/// The months a year has, less one (`CMP EDX,0xb / JA` at 0x00A35C5F).
+const LAST_MONTH_INDEX: u32 = 0xB;
+/// The days a month has (the `x8 - 1, x4` of 0x00A35C67-0x00A35C70), and the days less one a day may count
+/// (`CMP EDX,0x1b / JA` at 0x00A35C81).
+const DAYS_PER_MONTH: i32 = 28;
+const LAST_DAY_INDEX: u32 = 0x1B;
+/// The days a month outside 1 to 12 counts as, month 6's (`ADD EAX,0x8c` at 0x00A35C75).
+const DAYS_OF_A_MONTH_OUT_OF_RANGE: i32 = 0x8C;
+
+/// `EC::WorldTimer::DayNumber` (0x00A35C40): the world timer's day of a calendar date, 12 months of 28 days and 336 a year.
+/// A year above 32,000 counts as 1340, a month outside 1 to 12 as 6, and a day outside 1 to 28 adds nothing (the tests are
+/// unsigned, so 0 is outside).
+pub const fn day_number(year: u32, month: u32, day: u32) -> i32 {
+    let mut days = if year > DAY_NUMBER_LAST_YEAR {
+        DAYS_OF_A_YEAR_PAST_THE_LAST
     } else {
-        0x8C
-    } as i64;
-    if day.wrapping_sub(1) < 28 {
-        days += day as i64 - 1;
+        year as i32 * DAYS_PER_YEAR
+    };
+    days += if month.wrapping_sub(1) > LAST_MONTH_INDEX {
+        DAYS_OF_A_MONTH_OUT_OF_RANGE
+    } else {
+        (month as i32 - 1) * DAYS_PER_MONTH
+    };
+    if day.wrapping_sub(1) <= LAST_DAY_INDEX {
+        days += day as i32 - 1;
     }
-    days * DAY_MS + milliseconds_of_day(hour, minute, second, ms) as i64
+    days
 }
 
 /// The milliseconds of a minute (`IMUL 0xEA60` at 0x00A35C9F and 0x00A35CB6).
@@ -963,7 +982,10 @@ const LAST_SECOND: u32 = 0x3B;
 /// 59 and a second above 59 as 56 s; `ms` is added as it is. The sum is the exe's 32-bit one, wrapping.
 pub const fn milliseconds_of_day(hour: u32, minute: u32, second: u32, ms: i32) -> i32 {
     let mut of_day = if hour <= LAST_HOUR {
-        HOUR_LENGTH.minutes_per_hour.wrapping_mul(hour as i32).wrapping_mul(MINUTE_MS)
+        HOUR_LENGTH
+            .minutes_per_hour
+            .wrapping_mul(hour as i32)
+            .wrapping_mul(MINUTE_MS)
     } else {
         HOUR_LENGTH.minutes_per_hour.wrapping_mul(HOUR_OVER_MS)
     };
@@ -980,9 +1002,28 @@ pub const fn milliseconds_of_day(hour: u32, minute: u32, second: u32, ms: i32) -
     of_day.wrapping_add(ms)
 }
 
-/// The timer a new game starts at: the constructor's `SetDate` (year 1340, month 6, day 1, 23:59:56), which `WorldTime`
-/// reads as day 450,381 and 3,296,000 ms.
-const NEW_GAME_TIMER_MS: f64 = date_time_ms(1340, 6, 1, 23, 59, 56, 0) as f64;
+/// A calendar date and time as the world timer's total milliseconds: [`day_number`] days of [`DAY_MS`] and
+/// [`milliseconds_of_day`] at the constructor's hour, the time `EC::WorldTimer::SetDateTime` (0x00A35E80) sets.
+pub const fn date_time_ms(year: u32, month: u32, day: u32, hour: u32, minute: u32, second: u32, ms: i32) -> i64 {
+    day_number(year, month, day) as i64 * DAY_MS + milliseconds_of_day(hour, minute, second, ms) as i64
+}
+
+/// The date and time the constructor (`EC::WorldTimer::WorldTimer` 0x00A35F30) passes `SetDateTime`: year 1340
+/// (`PUSH 0x53c` at 0x00A35F96), month 6 (`PUSH 0x6` at 0x00A35F91), day 1 (`PUSH 0x1` at 0x00A35F88), 23:59:56 (`PUSH 0x17`,
+/// `PUSH 0x3b`, `PUSH 0x38` at 0x00A35F86, 0x00A35F84, 0x00A35F82) and 0 ms (`PUSH 0x0` at 0x00A35F80).
+const NEW_GAME_DATE: (u32, u32, u32) = (0x53C, 6, 1);
+const NEW_GAME_TIME: (u32, u32, u32, i32) = (0x17, 0x3B, 0x38, 0);
+
+/// The timer a new game starts at: the constructor's date, which `WorldTime` reads as day 450,381 and 3,296,000 ms.
+const NEW_GAME_TIMER_MS: f64 = date_time_ms(
+    NEW_GAME_DATE.0,
+    NEW_GAME_DATE.1,
+    NEW_GAME_DATE.2,
+    NEW_GAME_TIME.0,
+    NEW_GAME_TIME.1,
+    NEW_GAME_TIME.2,
+    NEW_GAME_TIME.3,
+) as f64;
 
 /// The microseconds in a millisecond by which `SetWorldTime` (0x00A35A80) divides the timer's running total (`__alldiv` by
 /// 1,000) before setting the offsets.
@@ -1037,9 +1078,8 @@ impl ObjectTimer {
 /// (#428). A load from the menu then sets the save's time (`WorldTimer::Load` 0x00A36010), and an object timer last
 /// stamped at the menu gives the whole gap on its next update.
 pub fn world_timer(world: &mut World, clock_us: i64) {
-    let date = NEW_GAME_TIMER_MS as i64;
-    let (day, ms) = (date.div_euclid(DAY_MS) as i32, date.rem_euclid(DAY_MS) as i32);
-    world.set_timer(day, ms);
+    let ((year, month, day), (hour, minute, second, ms)) = (NEW_GAME_DATE, NEW_GAME_TIME);
+    world.set_date_time(year, month, day, hour, minute, second, ms);
     world.timer_offset_ms -= (clock_us / TIMER_US_PER_MS) as f64;
 }
 
@@ -3181,6 +3221,17 @@ impl World {
         self.play_zero = self.now - played - clock.fract();
     }
 
+    /// `EC::WorldTimer::SetDateTime` (0x00A35E80): the world timer set to a calendar date and time, as `SetWorldTime`
+    /// (0x00A35A80) with the date's [`day_number`] and the time's [`milliseconds_of_day`] (at the timer's minutes per
+    /// hour), the two passed as they come, the milliseconds not reduced to a day. A frozen timer keeps that pair as its
+    /// reading. `SetWorldTime`'s flag to `Advance` (0x00A35A10) the running total first is the host's clock here, which
+    /// `now` already is.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_date_time(&mut self, year: u32, month: u32, day: u32, hour: u32, minute: u32, second: u32, ms: i32) {
+        let of_day = milliseconds_of_day(hour, minute, second, ms);
+        self.set_timer(day_number(year, month, day), of_day);
+    }
+
     /// `WorldTimer::SetWorldTime` (0x00A35A80): the offsets are the given time less the running total; a frozen timer's kept
     /// reading is the given time too.
     fn set_timer(&mut self, day: i32, time_ms: i32) {
@@ -4183,6 +4234,109 @@ mod tests {
         // One day's seconds and a second more: a day is taken off, a second's milliseconds remain.
         assert_eq!(seconds_to_days(7_201.0), 1);
         assert_eq!(seconds_to_day_milliseconds(7_201.0), 1_000);
+    }
+
+    /// The world timer `World::set_date_time` leaves, read at `now` 0.
+    fn timer_at_date(year: u32, month: u32, day: u32, hour: u32, minute: u32, second: u32, ms: i32) -> (i32, i32) {
+        let mut w = World {
+            now: 0.0,
+            ..World::default()
+        };
+        w.set_date_time(year, month, day, hour, minute, second, ms);
+        w.world_timer()
+    }
+
+    /// `SetDateTime` (0x00A35E80) sets the timer to `DayNumber`'s day: year x 336 + (month - 1) x 28 + day - 1.
+    #[test]
+    fn set_date_time_0x00a35e80_sets_the_dates_day_number() {
+        assert_eq!(day_number(0, 1, 1), 0);
+        assert_eq!(day_number(2, 3, 4), 2 * DAYS_PER_YEAR + 2 * DAYS_PER_MONTH + 3);
+        assert_eq!(day_number(2, 3, 4), 731);
+        assert_eq!(day_number(10, 12, 28), 3_695);
+        assert_eq!(timer_at_date(2, 3, 4, 0, 0, 0, 0), (731, 0));
+        assert_eq!(timer_at_date(1340, 6, 1, 0, 0, 0, 0), (450_380, 0));
+    }
+
+    /// `DayNumber` (0x00A35C40): a year above 32,000 counts as 1340, a month outside 1..12 (0 too) as 6, a day outside 1..28
+    /// adds nothing.
+    #[test]
+    fn set_date_time_0x00a35e80_counts_a_date_out_of_range_as_the_exe_does() {
+        assert_eq!(day_number(32_000, 1, 1), 32_000 * 336);
+        assert_eq!(day_number(32_001, 1, 1), 1340 * 336);
+        assert_eq!(day_number(u32::MAX, 1, 1), DAYS_OF_A_YEAR_PAST_THE_LAST);
+        assert_eq!(day_number(0, 0, 1), 5 * 28);
+        assert_eq!(day_number(0, 13, 1), 5 * 28);
+        assert_eq!(day_number(0, 12, 1), 11 * 28);
+        assert_eq!(day_number(0, 1, 0), 0);
+        assert_eq!(day_number(0, 1, 29), 0);
+        assert_eq!(day_number(0, 1, 28), 27);
+        assert_eq!(timer_at_date(40_000, 13, 30, 0, 0, 0, 0), (450_380, 0));
+    }
+
+    /// `MillisecondsOfDay` (0x00A35C90): hour x minutes-per-hour x 60,000 + minute x 60,000 + second x 1,000 + ms; at 5
+    /// minutes an hour is 300,000 ms and 24 of them a day.
+    #[test]
+    fn set_date_time_0x00a35e80_sets_the_times_milliseconds_of_day() {
+        assert_eq!(milliseconds_of_day(0, 0, 0, 0), 0);
+        assert_eq!(milliseconds_of_day(1, 0, 0, 0), 300_000);
+        assert_eq!(
+            milliseconds_of_day(2, 3, 4, 5),
+            2 * 300_000 + 3 * MINUTE_MS + 4 * SECOND_MS + 5
+        );
+        assert_eq!(milliseconds_of_day(2, 3, 4, 5), 784_005);
+        assert_eq!(i64::from(milliseconds_of_day(1, 0, 0, 0)) * 24, DAY_MS);
+        assert_eq!(timer_at_date(0, 1, 1, 2, 3, 4, 5), (0, 784_005));
+        assert_eq!(timer_at_date(0, 1, 2, 0, 0, 0, 0), (1, 0));
+    }
+
+    /// `MillisecondsOfDay` (0x00A35C90): an hour above 23 counts as 23, a minute above 59 as 59, a second above 59 as 56 s,
+    /// and the ms are added either way.
+    #[test]
+    fn set_date_time_0x00a35e80_counts_a_time_out_of_range_as_the_exe_does() {
+        assert_eq!(milliseconds_of_day(24, 0, 0, 0), milliseconds_of_day(23, 0, 0, 0));
+        assert_eq!(milliseconds_of_day(24, 0, 0, 0), 6_900_000);
+        assert_eq!(milliseconds_of_day(0, 60, 0, 0), 59 * 60_000);
+        assert_eq!(milliseconds_of_day(0, 0, 60, 0), 56_000);
+        assert_eq!(milliseconds_of_day(0, 0, 59, 0), 59_000);
+        assert_eq!(milliseconds_of_day(0, 0, 60, 7), 56_007);
+        assert_eq!(milliseconds_of_day(0, 0, 1, -7), 993);
+    }
+
+    /// `SetDateTime` (0x00A35E80) passes the day and the milliseconds as they come: a time past the day's length runs into
+    /// the next day, and a frozen timer let go reads the same.
+    #[test]
+    fn set_date_time_0x00a35e80_does_not_reduce_the_milliseconds_to_a_day() {
+        assert_eq!(milliseconds_of_day(23, 59, 59, 0), 10_499_000);
+        assert_eq!(timer_at_date(0, 1, 1, 23, 59, 59, 0), (1, 3_299_000));
+        let mut w = World {
+            now: 0.0,
+            ..World::default()
+        };
+        w.set_held(true);
+        w.set_date_time(0, 1, 1, 23, 59, 59, 0);
+        w.set_held(false);
+        assert_eq!(
+            w.world_timer(),
+            (1, 3_299_000),
+            "set while frozen, let go at the date's time"
+        );
+    }
+
+    /// The constructor (0x00A35F30) sets 1340, month 6, day 1, 23:59:56: day 450,380 and 10,496,000 ms, read as day
+    /// 450,381 and 3,296,000 ms, less the machine's clock.
+    #[test]
+    fn set_date_time_0x00a35e80_from_the_constructor_starts_the_new_game_date() {
+        assert_eq!(day_number(NEW_GAME_DATE.0, NEW_GAME_DATE.1, NEW_GAME_DATE.2), 450_380);
+        let (hour, minute, second, ms) = NEW_GAME_TIME;
+        assert_eq!(milliseconds_of_day(hour, minute, second, ms), 10_496_000);
+        let mut w = World {
+            now: 0.0,
+            ..World::default()
+        };
+        world_timer(&mut w, 0);
+        assert_eq!(w.world_timer(), (450_381, 3_296_000));
+        world_timer(&mut w, 1_000_000);
+        assert_eq!(w.world_timer(), (450_381, 3_295_000), "less the machine's clock");
     }
 
     /// `SetDateTime` (0x00A35E80) counts an hour as the minutes per hour the constructor set: 24 hours make the day.
@@ -5190,13 +5344,6 @@ mod tests {
         );
     }
 
-    /// `EC::WorldTimer::DayNumber` (0x00A35C40) as `SetDateTime` (0x00A35E80) counts it: the date at midnight, in days.
-    fn day_number(year: u32, month: u32, day: u32) -> i64 {
-        let ms = date_time_ms(year, month, day, 0, 0, 0, 0);
-        assert_eq!(ms % DAY_MS, 0, "midnight is a whole day");
-        ms / DAY_MS
-    }
-
     /// A year up to 32,000 counts 336 days (the IMUL by 0x150 at 0x00A35C4B, the bound at 0x00A35C44).
     #[test]
     fn day_number_0x00a35c40_counts_336_days_a_year_up_to_32000() {
@@ -5268,7 +5415,10 @@ mod tests {
     #[test]
     fn milliseconds_of_day_0x00a35c90_counts_an_hour_as_minutes_per_hour_minutes() {
         assert_eq!(milliseconds_of_day(0, 0, 0, 0), 0);
-        assert_eq!(milliseconds_of_day(1, 0, 0, 0), HOUR_LENGTH.minutes_per_hour * MINUTE_MS);
+        assert_eq!(
+            milliseconds_of_day(1, 0, 0, 0),
+            HOUR_LENGTH.minutes_per_hour * MINUTE_MS
+        );
         assert_eq!(milliseconds_of_day(1, 0, 0, 0), 300_000);
         assert_eq!(milliseconds_of_day(23, 0, 0, 0), 6_900_000);
     }
