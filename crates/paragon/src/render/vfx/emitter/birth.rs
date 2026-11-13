@@ -88,14 +88,16 @@ fn spawn_volume_sphere_sample(
     (n * r, as_direction(n))
 }
 
-/// The draw's scale to [0, 2] before the cylinder's height is centred (the double 2/32767 at 0x00AF7EB8, `FMUL` at 0x0053E580).
-const CYLINDER_SIGNED_SCALE: f64 = 6.103_701_895_199_438_5e-5;
+/// The draw's scale to [0, 2] before the cylinder's height is centred (the double at 0x00AF7EB8, `FMUL` at 0x0053E580): it
+/// holds 2/32767 as a float, widened, a little under the double 2/32767.
+const CYLINDER_SIGNED_SCALE: f64 = 6.103_701_889_514_923e-5;
 /// What the height's draw is centred by (the double 1.0 at 0x00ADE218, `FSUB` at 0x0053E586).
 const CYLINDER_SIGNED_SHIFT: f64 = 1.0;
 /// The share of the length the height spans each way (the double 0.5 at 0x00AE70F8, `FMUL` at 0x0053E597).
 const CYLINDER_HALF: f64 = 0.5;
-/// A draw's scale to [0, 1] (the double 1/32767 at 0x00AF7EB0, loaded at 0x0053E5A1).
-const CYLINDER_UNIT_SCALE: f64 = 1.0 / 32767.0;
+/// A draw's scale to [0, 1] (the double at 0x00AF7EB0, loaded at 0x0053E5A1): it holds 1/32767 as a float, widened, a little
+/// under the double 1/32767.
+const CYLINDER_UNIT_SCALE: f64 = 3.051_850_944_757_461_5e-5;
 /// Pi as a float, held as a double (0x00AF14C8, `FMUL` at 0x0053E60A): the turn about the axis is 2u times it.
 const CYLINDER_PI: f64 = 3.141_592_741_012_573_2;
 
@@ -600,10 +602,32 @@ mod tests {
         (s >> 16) & 0x7FFF
     }
 
-    /// The cylinder's angle for a draw: 2u * pi, u = rand / 32767 as a float (0x0053E5D9-0x0053E60A).
+    /// The cylinder's angle for a draw: (u + u) * pi, u = the draw scaled and rounded to a float (0x0053E5D9-0x0053E610).
     fn cylinder_angle(raw: u32) -> f32 {
         let u = (f64::from(raw) * CYLINDER_UNIT_SCALE) as f32;
-        (f64::from(u) * 2.0 * CYLINDER_PI) as f32
+        (f64::from(u + u) * CYLINDER_PI) as f32
+    }
+
+    /// 0x0053E5FC-0x0053E610: the angle is the last draw's u, doubled, times the double at 0x00AF14C8, which holds pi's
+    /// float; about a unit z axis the normal is (cos, sin, 0) of it, and within the radius's draw comes before it.
+    #[test]
+    fn the_cylinders_angle_is_the_last_draw_doubled_times_pis_float() {
+        assert_eq!(CYLINDER_PI, f64::from(std::f32::consts::PI), "pi's float, widened");
+        let z = [0.0, 0.0, 1.0];
+        for seed in [13u32, 2024, 0x5A5A_1234] {
+            let mut expected = Lcg(seed);
+            expected.raw();
+            let theta = cylinder_angle(expected.raw());
+            let (_, n) = sample_volume(&cylinder(z, false, true, false), &mut Lcg(seed));
+            assert!((n - Vec3::new(theta.cos(), theta.sin(), 0.0)).length() < 1e-5, "{n}");
+            let theta = cylinder_angle(expected.raw());
+            let (_, n) = sample_volume(&cylinder(z, true, true, false), &mut Lcg(seed));
+            assert!((n - Vec3::new(theta.cos(), theta.sin(), 0.0)).length() < 1e-5, "{n}");
+        }
+        // The greatest draw is a whole turn of pi's float, back at the start.
+        assert_eq!(cylinder_angle(32767), std::f32::consts::TAU);
+        let (_, n) = sample_volume(&cylinder(z, false, true, false), &mut Lcg(before(before(0x7FFF_0000))));
+        assert!((n - Vec3::X).length() < 1e-5, "{n}");
     }
 
     /// 0x0053E549-0x0053E5E4: the height and the angle are two draws; within, the radius's draw comes between them.
@@ -623,9 +647,16 @@ mod tests {
         }
     }
 
-    /// 0x0053E577-0x0053E59D: the height is (rand * 2/32767 - 1) * length * 0.5, from -length/2 to +length/2.
+    /// 0x0053E577-0x0053E59D: the height is (rand * the double at 0x00AF7EB8 - 1) * length * 0.5, from -length/2 to
+    /// +length/2; that double holds 2/32767 as a float.
     #[test]
     fn the_cylinders_first_draw_is_its_height_across_the_length() {
+        assert_eq!(
+            CYLINDER_SIGNED_SCALE,
+            f64::from((2.0f64 / 32767.0) as f32),
+            "the float, widened"
+        );
+        assert!(CYLINDER_SIGNED_SCALE < 2.0 / 32767.0, "under the double 2/32767");
         let v = cylinder([0.0, 0.0, 1.0], false, true, false);
         let (p, _) = sample_volume(&v, &mut Lcg(before(0x0000_1234)));
         assert_eq!(p.z, -2.0, "a draw of 0 is the bottom");
@@ -641,9 +672,16 @@ mod tests {
         }
     }
 
-    /// 0x0053E5A9-0x0053E5D5: on the side the point is at the radius; within, the radius times a second draw's u.
+    /// 0x0053E5A1-0x0053E5D5: on the side the point is at the radius; within, the radius times a second draw's u, the draw
+    /// times the double at 0x00AF7EB0, which holds 1/32767 as a float.
     #[test]
     fn within_the_cylinder_a_second_draw_scales_the_radius() {
+        assert_eq!(
+            CYLINDER_UNIT_SCALE,
+            f64::from((1.0f64 / 32767.0) as f32),
+            "the float, widened"
+        );
+        assert!(CYLINDER_UNIT_SCALE < 1.0 / 32767.0, "under the double 1/32767");
         for seed in [5u32, 600, 0x1357_9BDF] {
             let (p, _) = sample_volume(&cylinder([0.0, 0.0, 1.0], false, true, false), &mut Lcg(seed));
             assert!((p.truncate().length() - 2.0).abs() < 1e-5, "{p}");
@@ -671,6 +709,7 @@ mod tests {
             ([0.0, 0.0, -3.0], Vec3::X),
             ([1.0, 0.0, 0.0], Vec3::Y),
             ([0.0, 3.0, 0.0], Vec3::NEG_X),
+            ([3.0, 4.0, 7.0], Vec3::new(-0.8, 0.6, 0.0)),
         ] {
             let (_, got) = sample_volume(&cylinder(axis, false, true, false), &mut unturned());
             assert!((got - n).length() < 1e-6, "{axis:?}: {got}");
@@ -743,30 +782,46 @@ mod tests {
         }
     }
 
-    /// 0x0053E752-0x0053E77F: without NormalsAsDirection the cylinder's normal is unit z, inverted or not.
+    /// 0x0053E71F, 0x0053E752-0x0053E77F: without NormalsAsDirection the cylinder's normal is unit z, inverted or not, within
+    /// or not; the flags are read after every draw, so the point and the draws are as with it.
     #[test]
     fn without_normals_as_direction_the_cylinders_normal_is_unit_z() {
         for invert in [false, true] {
-            for axis in [[1.0, 0.0, 0.0], [0.3, 0.4, 0.5]] {
-                let (_, n) = sample_volume(&cylinder(axis, false, false, invert), &mut Lcg(4242));
-                assert_eq!(n, Vec3::Z);
+            for within in [false, true] {
+                for axis in [[1.0, 0.0, 0.0], [0.3, 0.4, 0.5]] {
+                    let (mut plain, mut directed) = (Lcg(4242), Lcg(4242));
+                    let (p, n) = sample_volume(&cylinder(axis, within, false, invert), &mut plain);
+                    let (q, _) = sample_volume(&cylinder(axis, within, true, false), &mut directed);
+                    assert_eq!(n, Vec3::Z);
+                    assert_eq!(p, q);
+                    assert_eq!(plain.0, directed.0);
+                }
             }
         }
     }
 
-    /// 0x0053E71F-0x0053E746: with NormalsAsDirection the normal is n, out from the axis; inverted, -n; the point is the same.
+    /// 0x0053E6C2-0x0053E6C5, 0x0053E71F-0x0053E725: with NormalsAsDirection and no invert the normal is the unit n, out
+    /// from the axis.
+    #[test]
+    fn with_normals_as_direction_the_cylinders_normal_points_out_from_the_axis() {
+        for seed in [21u32, 909, 0x1111_2222] {
+            let (p, n) = sample_volume(&cylinder([0.0, 0.0, 1.0], false, true, false), &mut Lcg(seed));
+            assert!((n.length() - 1.0).abs() < 1e-5, "{n}");
+            assert_eq!(n.z, 0.0);
+            assert!((p.truncate() / 2.0 - n.truncate()).length() < 1e-5, "{p} {n}");
+        }
+    }
+
+    /// 0x0053E727-0x0053E746: with NormalsAsDirection and InvertNormals the normal is -n; the point is the same.
     #[test]
     fn the_cylinders_inverted_normal_is_negated_and_the_point_kept() {
-        let axis = [0.0, 0.0, 1.0];
-        for seed in [31337u32, 8, 0x7777_0001] {
-            let (p, n) = sample_volume(&cylinder(axis, false, true, false), &mut Lcg(seed));
-            let (q, m) = sample_volume(&cylinder(axis, false, true, true), &mut Lcg(seed));
-            assert_eq!(p, q);
-            assert_eq!(m, -n);
-            assert!(
-                (p.truncate() / 2.0 - n.truncate()).length() < 1e-5,
-                "n points out from the axis"
-            );
+        for axis in [[0.0, 0.0, 1.0], [1.0, 2.0, 2.0]] {
+            for seed in [31337u32, 8, 0x7777_0001] {
+                let (p, n) = sample_volume(&cylinder(axis, false, true, false), &mut Lcg(seed));
+                let (q, m) = sample_volume(&cylinder(axis, false, true, true), &mut Lcg(seed));
+                assert_eq!(p, q);
+                assert_eq!(m, -n);
+            }
         }
     }
 
