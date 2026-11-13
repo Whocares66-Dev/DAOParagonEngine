@@ -4800,6 +4800,57 @@ mod tests {
         assert!(!w.hostile(1, 2));
     }
 
+    /// `HostilityRow::Load` (0x0064BD20) takes the row's group from 0x4043 (0x0064BD53) and adds every group of the list
+    /// 0x4044 to it (`AddHostileGroup` at 0x0064BD80): each is hostile to the row's group, either way round.
+    #[test]
+    fn hostility_row_load_0x0064bd20_adds_every_listed_group_to_the_rows_group() {
+        let mut w = World::default();
+        w.restore_hostility(&[(12, vec![1, 4, 9])]);
+        for lower in [1, 4, 9] {
+            assert!(w.hostile(12, lower), "{lower} loaded");
+            assert!(w.hostile(lower, 12), "{lower} loaded, asked the other way");
+        }
+        assert!(!w.hostile(12, 5));
+    }
+
+    /// A row without the list 0x4044, or with it empty, adds nothing (0x0064BD5F, the zero count at 0x0064BD71): its
+    /// group is hostile to none.
+    #[test]
+    fn hostility_row_load_0x0064bd20_with_no_list_adds_nothing() {
+        let mut w = World::default();
+        w.restore_hostility(&[(12, Vec::new())]);
+        for other in [0, 1, 2, 11, 13] {
+            assert!(!w.hostile(12, other), "{other}");
+        }
+    }
+
+    /// The list is added element by element in its order (0x0064BD73 to 0x0064BD8A), each by `AddHostileGroup`: out of
+    /// order or repeated, every group is held once, so one not-hostile set takes a repeated one out.
+    #[test]
+    fn hostility_row_load_0x0064bd20_holds_an_unordered_list_with_repeats_once_each() {
+        let mut w = World::default();
+        w.restore_hostility(&[(12, vec![9, 4, 9, 1, 4])]);
+        for lower in [1, 4, 9] {
+            assert!(w.hostile(12, lower), "{lower} loaded");
+        }
+        w.set_hostile(12, 9, false);
+        assert!(!w.hostile(12, 9));
+        assert!(w.hostile(12, 4));
+        assert!(w.hostile(12, 1));
+    }
+
+    /// Each saved row is loaded into its own new row (`GroupHostility::Load` 0x0064C310): what one row lists is hostile
+    /// to its group alone, not to another row's.
+    #[test]
+    fn hostility_row_load_0x0064bd20_loads_each_row_on_its_own() {
+        let mut w = World::default();
+        w.restore_hostility(&[(10, vec![3]), (20, vec![5])]);
+        assert!(w.hostile(10, 3));
+        assert!(w.hostile(20, 5));
+        assert!(!w.hostile(20, 3));
+        assert!(!w.hostile(10, 5));
+    }
+
     /// GameModeDialog's slot 11 (0x00561A60) answers its +0x2BC, clear while the conversation runs, and its slots 10 and 12
     /// are false (0x005C5E80), so the controller's take (0x00640C60) takes nothing: a stack mode's request waits on the
     /// stack and an unforced base request is filed in the base slot, the mode staying 4.
