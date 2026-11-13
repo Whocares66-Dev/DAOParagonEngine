@@ -472,6 +472,60 @@ mod tests {
         assert!(!drag.beginning);
     }
 
+    /// A StartDragging message as a movie sends it, and its copy.
+    fn start_dragging_and_its_clone(x: f64, y: f64) -> (String, String) {
+        let message = from_values(&[
+            Value::String("GUI.StartDragging".into()),
+            Value::Number(x),
+            Value::Number(y),
+        ])
+        .unwrap();
+        let clone = message.clone();
+        (message, clone)
+    }
+
+    /// The message's two floats, as its fields read them.
+    fn floats(message: &str) -> (f32, f32) {
+        let mut words = message.split_whitespace().skip(1);
+        let mut next = || words.next().unwrap().parse::<f32>().unwrap();
+        (next(), next())
+    }
+
+    /// `StartDraggingMessage::Clone` 0x0060A0D0: the copy is a StartDraggingMessage (vtable 0xB021F8 set over `Message`'s at
+    /// 0x0060A117), a kind of `Message`.
+    #[test]
+    fn start_dragging_message_clone_is_the_same_class() {
+        let (message, clone) = start_dragging_and_its_clone(1.5, 2.0);
+        let class = find(name_of(&clone)).unwrap();
+        assert_eq!(class.name, "StartDraggingMessage");
+        assert!(std::ptr::eq(class, find(name_of(&message)).unwrap()));
+        assert!(!std::ptr::eq(class, find("GUI.StopDragging").unwrap()));
+    }
+
+    /// `StartDraggingMessage::Clone` 0x0060A0D0: the first float (+4) is copied unchanged (0x0060A11D), a value a float holds
+    /// only to its width included.
+    #[test]
+    fn start_dragging_message_clone_keeps_the_first_float() {
+        let (message, clone) = start_dragging_and_its_clone(0.1, 7.0);
+        assert_eq!(floats(&clone).0, floats(&message).0);
+        assert_eq!(floats(&clone).0, 0.1_f32);
+        let (message, clone) = start_dragging_and_its_clone(-123.456, 0.0);
+        assert_eq!(floats(&clone).0, floats(&message).0);
+        assert_eq!(floats(&clone).0, -123.456_f32);
+    }
+
+    /// `StartDraggingMessage::Clone` 0x0060A0D0: the second float (+8) is copied unchanged (0x0060A125), and not swapped with
+    /// the first.
+    #[test]
+    fn start_dragging_message_clone_keeps_the_second_float() {
+        let (message, clone) = start_dragging_and_its_clone(7.0, 0.3);
+        assert_eq!(floats(&clone).1, floats(&message).1);
+        assert_eq!(floats(&clone), (7.0, 0.3_f32));
+        let (message, clone) = start_dragging_and_its_clone(0.0, 1e-7);
+        assert_eq!(floats(&clone).1, floats(&message).1);
+        assert_eq!(floats(&clone), (0.0, 1e-7_f32));
+    }
+
     #[test]
     fn a_binding_makes_only_the_callback_of_the_guis_own() {
         assert!(bindable("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet"));
