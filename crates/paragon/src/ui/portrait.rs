@@ -56,6 +56,9 @@ use std::sync::{Arc, Mutex};
 /// The render layer the portrait camera sees (the creature is on it as well as layer 0).
 const LAYER: usize = 1;
 const SIZE: u32 = 146;
+/// The portrait's scene keeps its alpha: `Setup` sets the scene's flag (`ISceneInstance` +0x8C, 0x007F41A4), so each
+/// blended pass's alpha is the larger of the pixel's and the target's (`Draw::apply_state`, 0x004FBFF0).
+const KEEPS_ALPHA: bool = true;
 /// The engine makes a portrait at once (CCCreature::UpdatePortrait 0x006AE2D0 calls PortraitRenderer::Render 0x007F46E0 and
 /// returns), so a member is never seen without one. Here the copy is drawn by Bevy, which compiles the pipelines a new view
 /// or a new material needs in the background and draws nothing with them meanwhile: the picture is read once the copy has
@@ -617,8 +620,9 @@ fn make(
                 let mut entity = commands.entity(d);
                 entity.insert(RenderLayers::layer(LAYER));
                 if let Ok(MeshMaterial3d(handle)) = materials.get(d)
-                    && let Some(material) = characters.get(handle).cloned()
+                    && let Some(mut material) = characters.get(handle).cloned()
                 {
+                    material.state = material.state.apply_state(KEEPS_ALPHA);
                     let own = characters.add(material);
                     entity.insert(MeshMaterial3d(own.clone()));
                     current.materials.push(own);
@@ -1062,6 +1066,35 @@ pub(crate) fn aim(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PortraitRenderer::Setup sets the scene's flag (0x007F41A4), so the figure's blended passes keep the larger alpha:
+    /// a hair pass blending SRCALPHA over INVSRCALPHA blends its alpha ONE and ONE by MAX in the portrait.
+    #[test]
+    fn the_portrait_scene_keeps_its_alpha() {
+        use crate::render::state::Draw;
+        use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction};
+        let hair = Draw {
+            depth_test: true,
+            depth_write: false,
+            depth_compare: CompareFunction::GreaterEqual,
+            cull: None,
+            blend: Some(BlendState::ALPHA_BLENDING),
+            color_write_mask: 15,
+            depth_bias: 0,
+            slope_bias: 0,
+            alpha_test: None,
+        };
+        let blend = hair.apply_state(KEEPS_ALPHA).blend.expect("blended");
+        assert_eq!(
+            blend.alpha,
+            BlendComponent {
+                src_factor: BlendFactor::One,
+                dst_factor: BlendFactor::One,
+                operation: BlendOperation::Max,
+            }
+        );
+        assert_eq!(blend.color, BlendState::ALPHA_BLENDING.color);
+    }
 
     /// The appearance page's portrait sliders write the paper creature's portrait settings (SetPortrait*, 0x007FF310 to
     /// 0x007FF4E0): a slider moved changes its own field of the camera and no other, and the sideways one reaches the camera

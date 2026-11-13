@@ -40,6 +40,13 @@ const SRC_BLEND_ALPHA: usize = 48;
 const DEST_BLEND_ALPHA: usize = 49;
 const BLEND_OP_ALPHA: usize = 50;
 
+/// SRCBLENDALPHA in a scene that keeps its alpha: BLEND_ONE (`ApplyState`, 0x004FC28F).
+const KEPT_ALPHA_SRC_BLEND: u32 = 9;
+/// DESTBLENDALPHA in a scene that keeps its alpha: BLEND_ONE (`ApplyState`, 0x004FC29F).
+const KEPT_ALPHA_DEST_BLEND: u32 = 9;
+/// BLENDOPALPHA in a scene that keeps its alpha: BLENDOP_MAX (`ApplyState`, 0x004FC27F).
+const KEPT_ALPHA_BLEND_OP: u32 = 50;
+
 /// ALPHATESTENABLE's test: the pixel passes where its alpha, in 0 to 255, compares to the reference by the function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AlphaTest {
@@ -147,6 +154,35 @@ impl Draw {
                 ..faded
             },
         }
+    }
+
+    /// `Graphics::MaterialStateManager::ApplyState` (0x004FBFF0), its last step: in a scene whose alpha is kept, the
+    /// pass's alpha is blended on its own, ONE and ONE by MAX, whatever the pass's state says (SEPARATEALPHABLENDENABLE
+    /// 1, BLENDOPALPHA, SRCBLENDALPHA, DESTBLENDALPHA at 0x004FC267-0x004FC2A5, set after the state's values and the
+    /// defaults), so the target's alpha is the larger of the pixel's and the one already there. The flag is the scene's
+    /// (`ISceneInstance` +0x8C), which `DrawScene` (0x00537E20) gives the manager (+0x5F0) while the scene draws and
+    /// takes back after; `PortraitRenderer::Setup` sets it on the portrait's scene (0x007F41A4). Only a pass that
+    /// blends changes: with ALPHABLENDENABLE off Direct3D 9 blends nothing, alpha included.
+    ///
+    /// The rest of the function is the module's (see its doc): the state's values over the defaults are
+    /// `sta::Effective`'s, and the samplers are the `Image`'s. Left out: the skip of a state already applied
+    /// (0x004FC066-0x004FC0A6, which the flag turns off, 0x004FC04E-0x004FC058) and the record of which values differ
+    /// from the defaults (+0x94, +0x5E8) only save device calls, and a pipeline here holds its whole `Draw`; and the
+    /// four values are not put back when the scene ends, so the engine's next scene blends its alpha the same way until
+    /// a state names them, which only the frame buffer's alpha, never read, would show.
+    pub fn apply_state(self, keeps_alpha: bool) -> Self {
+        let blend = match self.blend {
+            Some(blend) if keeps_alpha => Some(BlendState {
+                alpha: BlendComponent {
+                    src_factor: blend_factor(KEPT_ALPHA_SRC_BLEND),
+                    dst_factor: blend_factor(KEPT_ALPHA_DEST_BLEND),
+                    operation: blend_operation(KEPT_ALPHA_BLEND_OP),
+                },
+                ..blend
+            }),
+            blend => blend,
+        };
+        Self { blend, ..self }
     }
 
     /// The `AlphaMode` Bevy chooses the render phase by: blended where the state blends, else opaque. A test is the
@@ -484,6 +520,164 @@ mod tests {
     fn parse_device_state_name_0x004f93b0_names_51_device_states() {
         assert_eq!(STATE_COUNT, 51);
         assert_eq!(BLEND_OP_ALPHA, STATE_COUNT - 1);
+    }
+
+    /// The alpha a scene that keeps its alpha blends by (0x004FC267-0x004FC2A5): ONE and ONE by MAX.
+    const KEPT: BlendComponent = BlendComponent {
+        src_factor: BlendFactor::One,
+        dst_factor: BlendFactor::One,
+        operation: BlendOperation::Max,
+    };
+
+    /// SRCALPHA over INVSRCALPHA, ADD.
+    const OVER: BlendComponent = BlendComponent {
+        src_factor: BlendFactor::SrcAlpha,
+        dst_factor: BlendFactor::OneMinusSrcAlpha,
+        operation: BlendOperation::Add,
+    };
+
+    fn over() -> Draw {
+        draw(&state(&[(ALPHA_BLEND_ENABLE, 1), (SRC_BLEND, 12), (DEST_BLEND, 13)]))
+    }
+
+    /// A pass is drawn under its state's values and the defaults for the rest: a state naming only CULL_NONE tests and
+    /// writes depth, less-equal, and does not blend.
+    #[test]
+    fn a_state_naming_only_the_cull_takes_the_defaults_for_the_rest() {
+        let d = draw(&state(&[(CULL_MODE, 23)]));
+        assert_eq!(d.cull, None);
+        assert_eq!(
+            (
+                d.depth_test,
+                d.depth_write,
+                d.depth_compare,
+                d.blend,
+                d.color_write_mask
+            ),
+            (true, true, CompareFunction::GreaterEqual, None, 15)
+        );
+        assert_eq!((d.depth_bias, d.slope_bias, d.alpha_test), (0, 0, None));
+    }
+
+    /// A pass never inherits from the one before: after a blended pass with no depth write, a state naming only the
+    /// cull is drawn as if nothing came before it, kept alpha or not.
+    #[test]
+    fn a_pass_does_not_inherit_from_the_pass_before() {
+        let alone = draw(&state(&[(CULL_MODE, 24)])).apply_state(true);
+        let before = draw(&state(&[
+            (ALPHA_BLEND_ENABLE, 1),
+            (SRC_BLEND, 12),
+            (DEST_BLEND, 13),
+            (Z_WRITE_ENABLE, 0),
+            (CULL_MODE, 23),
+        ]))
+        .apply_state(true);
+        assert_eq!(before.blend.expect("blended").alpha, KEPT);
+        let after = draw(&state(&[(CULL_MODE, 24)])).apply_state(true);
+        assert_eq!(after, alone);
+        assert_eq!(
+            (after.blend, after.depth_write, after.cull),
+            (None, true, Some(Face::Back))
+        );
+    }
+
+    /// In a scene that keeps its alpha a blended pass's alpha is ONE and ONE by MAX, in place of the alpha factors its
+    /// state gives, separate or not.
+    #[test]
+    fn a_scene_that_keeps_its_alpha_blends_the_alpha_one_and_one_by_max() {
+        let separate = draw(&state(&[
+            (ALPHA_BLEND_ENABLE, 1),
+            (SRC_BLEND, 12),
+            (DEST_BLEND, 13),
+            (SEPARATE_ALPHA_BLEND_ENABLE, 1),
+            (SRC_BLEND_ALPHA, 8),
+            (DEST_BLEND_ALPHA, 13),
+            (BLEND_OP_ALPHA, 47),
+        ]));
+        for pass in [over(), separate] {
+            assert_eq!(pass.apply_state(true).blend.expect("blended").alpha, KEPT);
+        }
+    }
+
+    /// The kept alpha leaves the colour's blend, and everything but the blend, as the state has it.
+    #[test]
+    fn a_scene_that_keeps_its_alpha_keeps_the_colour_blend() {
+        let pass = draw(&state(&[
+            (ALPHA_BLEND_ENABLE, 1),
+            (SRC_BLEND, 12),
+            (DEST_BLEND, 13),
+            (BLEND_OP, 47),
+            (Z_WRITE_ENABLE, 0),
+            (CULL_MODE, 23),
+        ]));
+        let kept = pass.apply_state(true);
+        assert_eq!(
+            kept.blend.expect("blended").color,
+            BlendComponent {
+                operation: BlendOperation::Subtract,
+                ..OVER
+            }
+        );
+        assert_eq!(
+            Draw {
+                blend: pass.blend,
+                ..kept
+            },
+            pass
+        );
+    }
+
+    /// The kept alpha does not turn blending on: with ALPHABLENDENABLE off the pass is as its state has it.
+    #[test]
+    fn a_scene_that_keeps_its_alpha_leaves_an_unblended_pass_unblended() {
+        let pass = draw(&state(&[(ALPHA_BLEND_ENABLE, 0), (SRC_BLEND, 12), (DEST_BLEND, 13)]));
+        let kept = pass.apply_state(true);
+        assert_eq!(kept.blend, None);
+        assert_eq!(kept, pass);
+        assert!(matches!(kept.alpha_mode(), AlphaMode::Opaque));
+    }
+
+    /// Without the flag the pass is drawn as its state has it: the alpha takes the colour's factors, or its own where
+    /// SEPARATEALPHABLENDENABLE is on.
+    #[test]
+    fn a_scene_that_does_not_keep_its_alpha_draws_the_state_as_it_is() {
+        let shared = over();
+        assert_eq!(shared.apply_state(false), shared);
+        assert_eq!(shared.apply_state(false).blend.unwrap().alpha, OVER);
+        let separate = draw(&state(&[
+            (ALPHA_BLEND_ENABLE, 1),
+            (SRC_BLEND, 12),
+            (DEST_BLEND, 13),
+            (SEPARATE_ALPHA_BLEND_ENABLE, 1),
+            (SRC_BLEND_ALPHA, 9),
+            (DEST_BLEND_ALPHA, 8),
+        ]));
+        let alpha = separate.apply_state(false).blend.unwrap().alpha;
+        assert_eq!(
+            (alpha.src_factor, alpha.dst_factor, alpha.operation),
+            (BlendFactor::One, BlendFactor::Zero, BlendOperation::Add)
+        );
+    }
+
+    /// The kept alpha is the last thing set, after a fade's override of the pass's state: colour SRCALPHA over
+    /// INVSRCALPHA, alpha ONE and ONE by MAX.
+    #[test]
+    fn the_kept_alpha_overrides_a_fade() {
+        let opaque = draw(&state(&[(Z_ENABLE, 1), (Z_WRITE_ENABLE, 1)]));
+        let blend = opaque
+            .faded(FadeMode::Model)
+            .apply_state(true)
+            .blend
+            .expect("faded blends");
+        assert_eq!((blend.color, blend.alpha), (OVER, KEPT));
+    }
+
+    /// The kept alpha reaches the pipeline: the target's blend has the state's colour and the MAX alpha.
+    #[test]
+    fn the_kept_alpha_keeps_the_pass_in_the_blended_phase() {
+        let kept = over().apply_state(true);
+        assert!(matches!(kept.alpha_mode(), AlphaMode::Blend));
+        assert_eq!(kept.apply_state(true), kept);
     }
 
     /// CULL_CW removes Bevy's back faces and CULL_CCW its front faces.
