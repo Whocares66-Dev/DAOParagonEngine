@@ -547,8 +547,9 @@ fn a_missing_float_field_is_not_found() {
     assert_eq!(interact_radii(None, None), (None, None));
 }
 
-/// A field of the label whose type is not 8 is not read (0x00A370E8, 0x00A370EB): the default with found 0, for an Int
-/// or a Dword holding a float's bits and for a Double alike.
+/// A field of the label whose type is other than 8 takes the branch to the default (`CMP dword ptr [EAX], 0x8` and
+/// `JNZ`, 0x00A370E8 and 0x00A370EB): the default with found 0, for an Int or a Dword holding a float's bits and for a
+/// Double alike.
 #[test]
 fn a_field_of_another_type_is_not_read_as_a_float() {
     let float = Some((GFF3_FLOAT, 3.0f32.to_bits()));
