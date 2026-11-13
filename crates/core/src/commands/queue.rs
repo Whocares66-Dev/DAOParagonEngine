@@ -1054,8 +1054,10 @@ mod commands_tests {
         use crate::Value::{Float as F, Int as I, Object as O};
         let (mut w, _) = world();
         let hero = w.hero();
+        // The creature's own ability: its entry is the one under the empty tag, which the short calls pass.
+        w.get_mut(hero).unwrap().abilities.add_ability(1);
         assert_eq!(call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(1), F(5.0)]), []);
-        assert_eq!(call(&mut w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(1)]), [F(0.0)]);
+        assert_eq!(call(&mut w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(1)]), [F(5.0)]);
     }
 
     /// `AddCommand` (0x0066E0E0, command 533): only a front of exactly 1 queues at the front (`0073ce93`, QueueCommand's

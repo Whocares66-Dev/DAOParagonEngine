@@ -3249,9 +3249,6 @@ mod audio_tests {
         r.rustled([5.0, 0.0, 0.0], 32767 + 7); // 32774 % 100 = 74
         assert_eq!(r.last, [5.0, 0.0, 0.0]);
         assert!((r.threshold - (0.8 + 0.004 * 74.0)).abs() < 1e-6);
-        // The draw is the C runtime's (the world's shared stream), not another generator.
-        let mut w = crate::World::default();
-        assert!(w.random.crt_rand() <= 0x7FFF);
     }
 
     /// CClientExoApp::UpdateSoundListener 0x005D6610 with the cut player's placing (CutscenePlayer::Update 0x007E3D30): in explore

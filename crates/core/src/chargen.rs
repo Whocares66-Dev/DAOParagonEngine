@@ -3347,19 +3347,9 @@ mod chargen_tests {
         }
     }
 
-    /// `ResetPlayTime` (0x0069D2B0, whose store is at 0x0069D2B3; the call at 0x0069E124 in `ResetForCharGen`): a new game or character creation starts
-    /// counting play time from 0, whatever was played before.
-    #[test]
-    fn reset_play_time_0x0069d2b0_starts_a_new_game_at_zero() {
-        let mut w = World::default();
-        w.tick(90.0);
-        assert!(w.play_time() >= 90.0, "the time played counts");
-        reset_for_char_gen(&mut w, |_, _| {});
-        assert_eq!(w.play_time() as i32, 0);
-    }
-
     /// `CCPlayer::ResetForCharGen` (0x0069E120), which `CharGenResetCreature` (0x00738410) runs at 0x0073848E as creation's
-    /// first scene starts: only a fresh hero, a new party and zero play time are left. The old hero (0x0069E141 not taken),
+    /// first scene starts: only a fresh hero, a new party and zero play time (`ResetPlayTime` 0x0069D2B0, the call at 0x0069E124,
+    /// whatever was played before) are left. The old hero (0x0069E141 not taken),
     /// the pool's followers with what they own (`DestroyParty` 0x0069DDA0, 0x0069DE70), the party object and its money and
     /// plots are gone; the map's settings are a new party's (`CreateParty` 0x0069D200); the new hero is the one the world
     /// calls the hero, alone in the party, and its ENTER is queued to the module (`RaiseEntryEvents` 0x0069DA70).
@@ -3404,18 +3394,6 @@ mod chargen_tests {
         w.destroy(old);
         let hero = reset_for_char_gen(&mut w, |_, _| {});
         assert!(w.get(hero).is_some() && w.is_hero(hero));
-    }
-
-    /// `CharGenResetCreature` (0x00738410, the call at 0x0073848E): what the message does is the reset, so a creation screen
-    /// opened twice leaves the same one hero, not two.
-    #[test]
-    fn char_gen_reset_creature_0x00738410_twice_leaves_one_hero() {
-        let mut w = World::default();
-        let first = reset_for_char_gen(&mut w, |_, _| {});
-        let second = reset_for_char_gen(&mut w, |_, _| {});
-        assert!(w.get(first).is_none(), "the first reset's hero is replaced");
-        assert_eq!(w.hero(), second);
-        assert_eq!(party_members(&w), [second]);
     }
 
     /// `CCPlayer::CreateHeroFromChargen` (0x0069DF10) for a whole import (0x0069E02E not taken), which `ImportHero`

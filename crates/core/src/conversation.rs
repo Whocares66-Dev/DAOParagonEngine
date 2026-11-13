@@ -2440,6 +2440,11 @@ mod conversation_tests {
         world.interface.tutorials.enabled = true;
         world.begin_loading(7);
         assert!(!world.interface.tutorials.enabled);
+        // The load's kind 3 leaves them as they are (0x007114D1 taken to 0x00711510).
+        world.switch_mode(crate::GameMode::Explore, true);
+        assert!(world.interface.tutorials.enabled);
+        world.begin_loading(3);
+        assert!(world.interface.tutorials.enabled);
     }
 
     /// `ScriptCommand::CLEARAMBIENTDIALOGS` (0x006510F0) asks the ambient manager's `Clear(id, id == -1, 1)` (0x006FF8E0) and answers

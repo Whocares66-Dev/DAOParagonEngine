@@ -805,8 +805,8 @@ mod ability_animation_tests {
         assert!(combat_trees_replay(None, Some("humanoid")));
     }
 
-    /// 0x006A7F97: both body overlay slots are asked again at 3.0 with `CCCreature` +0xB29 (the combat flag `SetCombatSpeed`
-    /// 0x00A631D0 writes) set, which gives each 0: a woman in armour and a man through slot 1 lose their overlay in combat.
+    /// 0x006A7FA8 and 0x006A7FB9: both body overlay slots are asked again at 3.0 after 0x006A7F97 (`SetCombatSpeed` 0x00A631D0) with
+    /// `CCCreature` +0xB29 (the combat flag it writes) set, which gives each 0: a woman in armour and a man through slot 1 lose their overlay in combat.
     #[test]
     fn set_combat_trees_asks_the_body_overlay_again_0x006a7f97() {
         let armour = |flag_b29: bool| Slot0 {
@@ -997,7 +997,7 @@ mod weapon_tree_tests {
         assert!(!names(&set).contains(&"WS"));
     }
 
-    /// 0x006A6[1470] `LoadAppearanceTree`: a woman's tree is the `_fem` one where the install has it, in the column's place.
+    /// 0x006A1470 `LoadAppearanceTree`: a woman's tree is the `_fem` one where the install has it, in the column's place.
     #[test]
     fn load_appearance_tree_takes_the_female_tree_0x006a1470() {
         let a = AppearanceTrees::of(&data(), HUMAN);
