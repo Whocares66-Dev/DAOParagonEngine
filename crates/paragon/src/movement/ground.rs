@@ -1771,6 +1771,55 @@ mod tests {
         assert!(ground.walk_line(start, near, 0.3, grid.clearance));
     }
 
+    /// An empty scene but for one thin post, 2 cm square and 2 m tall from z 0, standing at `at`: a tree's box (the tree
+    /// mask 0x01001020 shares 0x20 with the walk line's 0x24).
+    fn post(at: [f32; 2]) -> Ground {
+        let g = scene(&[]);
+        let added = g.add_trees(&[daolib_sys::TreeActor {
+            objects: Arc::new(vec![daolib_sys::TreeObject {
+                kind: 2,
+                position: [0.0, 0.0, 1.0],
+                dimensions: [0.01, 0.01, 1.0],
+                angles: [0.0; 3],
+            }]),
+            at: [at[0], at[1], 0.0],
+            yaw: 0.0,
+            scale: 1.0,
+        }]);
+        assert_eq!(added, 1);
+        g
+    }
+
+    /// `Vector3::DivideScalar` (0x004D47E0) by WalkLine's 2.0 (0x00AE1998) multiplies by the float reciprocal 0.5, exactly
+    /// a half: the side lines run exactly `radius` / 2 to either side, so a post there blocks the walk and one just beyond
+    /// it, or at the whole radius, does not.
+    #[test]
+    fn divide_scalar_puts_walk_lines_sides_half_the_radius_out() {
+        let (from, to) = (Vec3::ZERO, Vec3::new(0.0, 20.0, 0.0));
+        let walks = |x: f32| post([x, 10.0]).walk_line(from, to, 1.0, 1.0);
+        assert!(walks(5.0), "a post far aside");
+        assert!(!walks(0.5), "on the side at radius / 2");
+        assert!(!walks(-0.5), "on the other side at -radius / 2");
+        assert!(walks(0.55), "just beyond the half");
+        assert!(walks(-0.55));
+        assert!(walks(1.0), "at the whole radius");
+    }
+
+    /// 0x004D47E0 scales x, y and z each by the same reciprocal: the side offset keeps the unit perpendicular's direction,
+    /// its length the radius halved, on a diagonal as on an axis; only the three lines are tested, nothing between them.
+    #[test]
+    fn divide_scalar_keeps_the_side_offsets_direction() {
+        let (from, to) = (Vec3::ZERO, Vec3::new(10.0, 10.0, 0.0));
+        let walks = |x: f32, y: f32| post([x, y]).walk_line(from, to, 2.0, 1.0);
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        // (-dy, dx) of the unit direction, times 2, halved: (-0.7071, 0.7071) and its negation.
+        assert!(!walks(5.0, 5.0), "the middle line");
+        assert!(!walks(5.0 - h, 5.0 + h), "the left side line");
+        assert!(!walks(5.0 + h, 5.0 - h), "the right side line");
+        assert!(walks(5.0 - h / 2.0, 5.0 + h / 2.0), "between the middle and a side");
+        assert!(walks(5.0 - 2.0 * h, 5.0 + 2.0 * h), "at the whole radius");
+    }
+
     /// A walk recorded in the game (Eluvian's `creature` position polled while an `order` move runs; a JSON list of
     /// [seconds, x, y, z]) walked again here over the same xy from the same first z, by the ray and by a capsule, and the
     /// z of each compared with the game's (#72). `PARAGON_TRACK` names the file, `PARAGON_TRACK_LEVEL` the level, and
