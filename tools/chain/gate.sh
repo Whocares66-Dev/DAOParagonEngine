@@ -83,7 +83,7 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     if [ "$FIX" = 1 ] && [ $fail = 0 ] && [ -n "$(git diff --name-only "$base" -- crates)" ]; then
         build check -p paragon --all-targets --no-default-features --features remote > "$log/app.log" 2>&1
         rc=$?; say "app compiles (no Ruffle, remote on, all targets)" $rc
-        [ $rc = 0 ] || sed 's/\x1b\[[0-9;]*m//g' "$log/app.log" | grep -E "panicked|FAILED|^error" | cut -c1-160 | head -10
+        [ $rc = 0 ] || sed 's/\x1b\[[0-9;]*m//g' "$log/app.log" | grep -E "panicked|FAILED|^error|^ +-->" | cut -c1-160 | head -16  # each error with where it is: the blame reads the file
     fi
 }
 
@@ -170,7 +170,7 @@ gate_one() {  # <commit>...: one gate over these commits
     # (their check's app step), so it is not built a second time here.
     { build clippy -p daolib-sys --all-targets -- -D warnings && build test --workspace --features paragon/remote; } > scratch/gate/tests.log 2>&1
     say "workspace clippy and tests" $?
-    [ $fail = 0 ] || sed 's/\x1b\[[0-9;]*m//g' scratch/gate/tests.log | grep -E "panicked|FAILED|^error" | cut -c1-160 | head -10
+    [ $fail = 0 ] || sed 's/\x1b\[[0-9;]*m//g' scratch/gate/tests.log | grep -E "panicked|FAILED|^error|^ +-->" | cut -c1-160 | head -16  # each error with where it is: the blame reads the file
     fi
     { git log --format=%B "$B"..HEAD; git log -p --format= "$B"..HEAD | grep -aE '^\+'; } > scratch/gate/outgoing.txt
     python "$HOME/.claude/hooks/pii_guard.py" --check scratch/gate/outgoing.txt > scratch/gate/pii.log 2>&1
