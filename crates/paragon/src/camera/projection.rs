@@ -660,6 +660,43 @@ mod tests {
         assert_eq!((stretched.to.y, stretched.to.z), (plain.to.y, plain.to.z));
     }
 
+    /// `SceneCamera::ScreenPointToRay` (0x00537870) hands the pixel to `UnprojectScreenPoint` as given: the picture's
+    /// centre lies on the camera's axis, at minus the near and minus the far plane.
+    #[test]
+    fn screen_point_to_ray_casts_the_centre_pixel_down_the_axis() {
+        let centre = unprojected(SCREEN * 0.5, 1.0, PICK_PLANES);
+        assert!(close(centre.from, Vec3::new(0.0, 0.0, -BUILT_NEAR)));
+        assert!(close(centre.to, Vec3::new(0.0, 0.0, -BUILT_FAR)));
+    }
+
+    /// `SceneCamera::ScreenPointToRay` (0x00537870) casts between the planes the camera holds now: a new far moves only the
+    /// far point, a new near only the near one.
+    #[test]
+    fn screen_point_to_ray_casts_between_the_planes_stored_now() {
+        let pixel = Vec2::new(650.0, 120.0);
+        let first = unprojected(pixel, 1.0, PICK_PLANES);
+        let far = unprojected(
+            pixel,
+            1.0,
+            SceneClip {
+                far: 250.0,
+                ..PICK_PLANES
+            },
+        );
+        assert_eq!(far.from, first.from);
+        assert_eq!(far.to.z, -250.0);
+        let near = unprojected(
+            pixel,
+            1.0,
+            SceneClip {
+                near: 2.0,
+                ..PICK_PLANES
+            },
+        );
+        assert_eq!(near.to, first.to);
+        assert_eq!(near.from.z, -2.0);
+    }
+
     /// `UnprojectScreenPoint` (0x00A26359 to 0x00A26395, the float at 0x00AE7BD8): a near distance of exactly 0 is 0.1 and
     /// so is a far one of exactly 0, each on its own; any other distance is the one stored.
     #[test]
