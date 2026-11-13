@@ -381,6 +381,63 @@ mod tests {
         assert_eq!(all.iter().map(|i| i.group_size).collect::<Vec<_>>(), [1, 2, 1]);
     }
 
+    /// The view's map as its constructor (0x007FAEB0) fills it: each tab's key to its filter.
+    #[test]
+    fn a_tabs_key_picks_its_filter() {
+        assert_eq!(ItemFilter::from_key(1), ItemFilter::Weapons);
+        assert_eq!(ItemFilter::from_key(2), ItemFilter::Armour);
+        assert_eq!(ItemFilter::from_key(3), ItemFilter::Accessories);
+        assert_eq!(ItemFilter::from_key(4), ItemFilter::Other);
+        assert_eq!(ItemFilter::from_key(5), ItemFilter::Crafting);
+        assert_eq!(ItemFilter::from_key(6), ItemFilter::Plot);
+        assert_eq!(ItemFilter::from_key(7), ItemFilter::BuybackSellback);
+    }
+
+    /// Key 0 is ItemFilterAll (0x007FAEB0): every item, whatever it is.
+    #[test]
+    fn key_zero_accepts_every_item() {
+        let filter = ItemFilter::from_key(0);
+        let odd = ItemView {
+            id: 1,
+            slots: 0x1E00,
+            plot: true,
+            store_flag: 1,
+            tag: "gen_im_cft_x".into(),
+            ..Default::default()
+        };
+        assert!(filter.accepts(&odd));
+        assert!(filter.accepts(&item(2, 0)));
+    }
+
+    /// A key the map does not hold finds the null filter its lookup inserts (0x004DFE40): the list shows every item.
+    #[test]
+    fn an_unknown_key_lists_every_item() {
+        for key in [-1, 8, 100] {
+            assert_eq!(ItemFilter::from_key(key), ItemFilter::All);
+            assert_eq!(
+                ids(&refresh(armoury(), ItemFilter::from_key(key), &[], 2, false)),
+                [3, 2, 1]
+            );
+        }
+    }
+
+    /// The filter picked is set and the list rebuilt at once (SetFilter, 0x007FBBE5): the plot tab's list is the plot items,
+    /// sorted and grouped as the location's.
+    #[test]
+    fn a_tabs_key_rebuilds_the_list_with_its_filter() {
+        let plot = |id, name: &str, group| ItemView {
+            id,
+            plot: true,
+            name: name.into(),
+            stacking_group: group,
+            ..Default::default()
+        };
+        let items = vec![plot(1, "b", 3), plot(2, "b", 3), item(3, 0), plot(4, "a", 0)];
+        let out = refresh(items, ItemFilter::from_key(6), &[], 1, false);
+        assert_eq!(ids(&out), [4, 2]);
+        assert_eq!(out.iter().map(|i| i.group_size).collect::<Vec<_>>(), [1, 2]);
+    }
+
     #[test]
     fn the_buy_back_tab_lists_anything_with_a_trade_state() {
         // ItemFilterBuybackSellback::Accept 0x0080E120: item +0x5C0 non-zero, whichever list it is.
