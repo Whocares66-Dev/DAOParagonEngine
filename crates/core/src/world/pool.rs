@@ -66,7 +66,7 @@ const MASK_GROWTH_FACTOR: u32 = 2; // 0x004C6A8F
 
 /// `Crc32Wide` (0x004CA9A0): the standard CRC-32 (the table at 0x00AF07E0 starts 0, 0x77073096) over the characters' two bytes each,
 /// low byte first, which `StringMap` hashes its keys with.
-fn crc_32_wide(key: &[u16]) -> u32 {
+pub(crate) fn crc_32_wide(key: &[u16]) -> u32 {
     let mut crc = CRC_START;
     for byte in key.iter().flat_map(|c| c.to_le_bytes()) {
         crc ^= u32::from(byte);

@@ -539,6 +539,54 @@ pub fn read_meta_gender(
         .unwrap_or_default()
 }
 
+/// The backgrounds' names' table (m2da_base 210), the second `HeroInfo::ReadMetaBackground` asks `GdaStore::FindTable`
+/// for (`PUSH 0xd2` at 0x006CC7B4).
+pub const BACKGROUND_NAMES_TABLE: i32 = 0xD2;
+
+/// The hash of the name of the races' `Label` column, the immediate `HeroInfo::ReadMetaBackground` hands the races'
+/// string getter (`PUSH 0xb49ca166` at 0x006CC7E7).
+pub const RACE_LABEL_HASH: u32 = 0xB49C_A166;
+
+/// `HeroInfo::ReadMetaBackground` (0x006CC6A0): a hero's `Background` is the text of the string the backgrounds' names'
+/// table ([`BACKGROUND_NAMES_TABLE`]) names at the row whose ID is the `.das.met`'s background (its field 0x41A6, read
+/// as a dword with 0 as the default, 0x006CC761 to 0x006CC793), `background` here, in the column named as the race is
+/// labelled: the races' table ([`RACES_TABLE`], `PUSH 0x5` at 0x006CC7A1) gives its `Label` ([`RACE_LABEL_HASH`]) at the row whose ID is the
+/// `.das.met`'s race (field 0x41A5, 0x006CC72E to 0x006CC75C), `race` here, by its string getter by row ID and column
+/// hash (its slot +0x20, `CALL EDX` at 0x006CC7FA); the label has its A to Z lowered (`String::ToLowerAscii`
+/// 0x004C3970, at 0x006CC809) and its UTF-16 text hashed (`Crc32Wide` 0x004CA9A0 through 0x004C1150, at 0x006CC820),
+/// and that hash is the column the names' table's int getter (its slot +0x28, `CALL EDX` at 0x006CC82C) is asked for.
+/// The background is first made the empty string (0x006CC6DC to 0x006CC71B) and stays so where the install lacks
+/// either table (`JZ` at 0x006CC7C2 and 0x006CC7CA), the race has no label (`JZ` at 0x006CC7FE) or the names' table
+/// has no such row or cell (`JZ` at 0x006CC846); else it is the string of the id the getter wrote (0x006CC848 to
+/// 0x006CC861). `label`: the string getter and `name`: the int getter, each by table, row ID and column hash;
+/// `string`: the talk table's text of an id.
+///
+/// Left: the exe keeps the string's id in the LocString (0x004D1C70, 0x00401E90) for the interface to resolve, where
+/// the hero list here holds the text itself, the empty string where the talk table has none. The fields are read from
+/// the GFF through its template view (0x004D54D0, 0x004D5230, 0x004E4300), here by the native `Meta::parse`. The table
+/// store's global (0x00C1D090) and `FindTable` loading a worksheet on first use (0x004DF580), both tables before
+/// either is tested, are the host's tables. The SEH frame, the security cookies and the strings' constructor and
+/// destructors (0x004C0D90, 0x004C0DB0) are the compiler's.
+pub fn read_meta_background(
+    race: i32,
+    background: i32,
+    label: impl Fn(i32, i32, u32) -> Option<String>,
+    name: impl Fn(i32, i32, u32) -> Option<u32>,
+    string: impl Fn(u32) -> Option<String>,
+) -> String {
+    label(RACES_TABLE, race, RACE_LABEL_HASH)
+        .and_then(|label| {
+            let lowered: Vec<u16> = label.to_ascii_lowercase().encode_utf16().collect();
+            name(
+                BACKGROUND_NAMES_TABLE,
+                background,
+                crate::world::pool::crc_32_wide(&lowered),
+            )
+        })
+        .and_then(string)
+        .unwrap_or_default()
+}
+
 impl HeroEntry {
     pub fn field(&self, rest: &[&str]) -> Option<String> {
         Some(match rest {
@@ -1269,6 +1317,136 @@ mod tests {
     #[test]
     fn read_meta_gender_0x006cc570_is_empty_where_the_string_has_no_text() {
         assert_eq!(read_meta_gender(2, |_, _, _| Some(701), gender_text), "");
+    }
+
+    /// A races' table of one row, ID 4, whose `Label` is "Name", as the table's string getter by row ID and column hash
+    /// answers it. The label is a column's name whose hash the exe itself holds: `Name` is 0xB22D0123 (0x006CC647).
+    fn race_label(table: i32, row: i32, column: u32) -> Option<String> {
+        (table == RACES_TABLE && row == 4 && column == RACE_LABEL_HASH).then(|| "Name".to_owned())
+    }
+
+    /// A backgrounds' names' table of one row, ID 6, whose cell in the column named `name` is string 800.
+    fn background_name(table: i32, row: i32, column: u32) -> Option<u32> {
+        (table == BACKGROUND_NAMES_TABLE && row == 6 && column == GENDER_NAME_HASH).then_some(800)
+    }
+
+    /// A talk table of string 800 alone.
+    fn background_text(id: u32) -> Option<String> {
+        (id == 800).then(|| "Dalish Elf".to_owned())
+    }
+
+    /// The column the names' table is asked for when the race's label is `label`.
+    fn background_column(label: &str) -> u32 {
+        let asked = std::cell::Cell::new(None);
+        read_meta_background(
+            4,
+            6,
+            |_, _, _| Some(label.to_owned()),
+            |_, _, column| {
+                asked.set(Some(column));
+                None
+            },
+            |_| None,
+        );
+        asked.get().expect("the names' table is asked")
+    }
+
+    /// `HeroInfo::ReadMetaBackground` (0x006CC6A0) asks the races' table (5, 0x006CC7A1) for the row whose ID is the
+    /// `.das.met`'s race (0x006CC7D9) in the column of hash 0xB49CA166 (0x006CC7E7), once.
+    #[test]
+    fn read_meta_background_0x006cc6a0_asks_the_races_table_for_the_metas_race_and_the_label_column() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        read_meta_background(
+            4,
+            6,
+            |table, row, column| {
+                asked.borrow_mut().push((table, row, column));
+                None
+            },
+            |_, _, _| None,
+            |_| None,
+        );
+        assert_eq!(*asked.borrow(), [(5, 4, 0xB49C_A166)]);
+        assert_eq!((RACES_TABLE, RACE_LABEL_HASH), (5, 0xB49C_A166));
+    }
+
+    /// The names' table (210, 0x006CC7B4) is asked for the row whose ID is the `.das.met`'s background (`PUSH EBX` at
+    /// 0x006CC829) in the column whose hash is the CRC-32 of the label's UTF-16 text (0x006CC820), once: a race labelled
+    /// `name` asks for the column whose hash the exe holds for `Name`, and one labelled `label` for 0xB49CA166.
+    #[test]
+    fn read_meta_background_0x006cc6a0_asks_the_names_table_for_the_metas_background_in_the_labels_column() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        read_meta_background(
+            4,
+            6,
+            |_, _, _| Some("name".to_owned()),
+            |table, row, column| {
+                asked.borrow_mut().push((table, row, column));
+                None
+            },
+            |_| None,
+        );
+        assert_eq!(*asked.borrow(), [(210, 6, 0xB22D_0123)]);
+        assert_eq!(BACKGROUND_NAMES_TABLE, 210);
+        assert_eq!(background_column("label"), 0xB49C_A166);
+    }
+
+    /// The label is lowered before it is hashed (`String::ToLowerAscii` 0x004C3970 at 0x006CC809), A to Z alone
+    /// (`CMP AX, 0x19` at 0x004C39FE): any ASCII case names one column, and no other letter is folded.
+    #[test]
+    fn read_meta_background_0x006cc6a0_lowers_the_labels_a_to_z_alone() {
+        for label in ["name", "Name", "NAME", "nAmE"] {
+            assert_eq!(background_column(label), GENDER_NAME_HASH, "{label}");
+        }
+        assert_ne!(background_column("É"), background_column("é"));
+        // The hash is of the whole text as it stands: nothing is trimmed.
+        assert_ne!(background_column("name "), GENDER_NAME_HASH);
+    }
+
+    /// The id the names' table's getter writes becomes the hero's background's string (0x006CC848 to 0x006CC861): the
+    /// list shows its text.
+    #[test]
+    fn read_meta_background_0x006cc6a0_is_the_string_the_names_cell_names() {
+        assert_eq!(
+            read_meta_background(4, 6, race_label, background_name, background_text),
+            "Dalish Elf"
+        );
+        let entry = HeroEntry {
+            background: read_meta_background(4, 6, race_label, background_name, background_text),
+            ..Default::default()
+        };
+        assert_eq!(entry.field(&["Background"]).as_deref(), Some("Dalish Elf"));
+        // An id the talk table has no text for gives a string with no text.
+        assert_eq!(
+            read_meta_background(4, 6, race_label, |_, _, _| Some(801), background_text),
+            ""
+        );
+    }
+
+    /// A race with no label (`JZ` at 0x006CC7FE) leaves the background the empty string it was first made (0x006CC6DC):
+    /// the names' table is not asked and no string is looked up.
+    #[test]
+    fn read_meta_background_0x006cc6a0_is_empty_where_the_race_has_no_label() {
+        let no_name = |_: i32, _: i32, _: u32| -> Option<u32> { panic!("no cell is asked for without a label") };
+        let no_string = |_: u32| -> Option<String> { panic!("no string is looked up without a label") };
+        assert_eq!(read_meta_background(5, 6, race_label, no_name, no_string), "");
+        // A `.das.met` without the field reads 0 (0x006CC73F), a row like any other.
+        assert_eq!(read_meta_background(0, 6, race_label, no_name, no_string), "");
+        // No races' table at all (`JZ` at 0x006CC7C2).
+        assert_eq!(read_meta_background(4, 6, |_, _, _| None, no_name, no_string), "");
+    }
+
+    /// With no such row or cell in the names' table (`JZ` at 0x006CC846), or no names' table (`JZ` at 0x006CC7CA), the
+    /// background stays empty and no string is looked up.
+    #[test]
+    fn read_meta_background_0x006cc6a0_is_empty_where_the_names_table_has_no_such_cell() {
+        let no_string = |_: u32| -> Option<String> { panic!("no string is looked up without a cell") };
+        assert_eq!(read_meta_background(4, 7, race_label, background_name, no_string), "");
+        assert_eq!(read_meta_background(4, 0, race_label, background_name, no_string), "");
+        assert_eq!(read_meta_background(4, 6, race_label, |_, _, _| None, no_string), "");
+        // A label naming a column the table lacks finds no cell.
+        let other = |_: i32, _: i32, _: u32| Some("Label".to_owned());
+        assert_eq!(read_meta_background(4, 6, other, background_name, no_string), "");
     }
 
     /// The name read is assigned over the destination (wstring operator= at 0x006CC0EB): the Name is the meta's text alone,

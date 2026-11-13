@@ -282,15 +282,22 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
                     },
                     |id| talks.string(id),
                 ),
-                // The background's name is in the column of the race's Label, as the hero list's 0x006CC6A0 reads it
-                // (table 5's Label of the .met's race, then that column of background_names, 210).
-                background: install
-                    .worksheet_cell(5, meta.race, "Label")
-                    .ok()
-                    .and_then(|race| install.worksheet_cell(210, meta.background, race.text()?).ok())
-                    .and_then(|c| c.number())
-                    .and_then(|n| talks.string(n as u32))
-                    .unwrap_or_default(),
+                // `ReadMetaBackground` (0x006CC6A0): background_names' cell at the `.das.met`'s background (16806), in the
+                // column the races' `Label` of the `.das.met`'s race (16805) names, by the tables' getters by row ID and
+                // column hash.
+                background: paragon_core::views::read_meta_background(
+                    meta.race,
+                    meta.background,
+                    |table, row, column| {
+                        let cell = install.worksheet_cell_hashed(table, row, column).ok()?;
+                        cell.text().map(str::to_owned)
+                    },
+                    |table, row, column| {
+                        let cell = install.worksheet_cell_hashed(table, row, column).ok()?;
+                        cell.number().map(|n| n as u32)
+                    },
+                    |id| talks.string(id),
+                ),
                 class: row_name(3, meta.class, "NameStrRef"),
                 class_id: newest.as_ref().map_or(0, |e| e.class_id),
                 level: newest.as_ref().map_or(0, |e| e.level),
