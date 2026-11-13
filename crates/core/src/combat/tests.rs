@@ -980,7 +980,7 @@ fn refresh_item_setup(row: impl FnOnce(u32) -> Tactic) -> (World, u32, u32) {
         o.item.as_mut().unwrap().ability = 11;
     }
     let t = row(i);
-    *w.get_mut(c).unwrap().creature.tactics.get_mut(&1).unwrap() = t;
+    w.get_mut(c).unwrap().creature.tactics.insert(1, t);
     (w, c, i)
 }
 

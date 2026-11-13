@@ -966,7 +966,11 @@ mod tests {
             use_type: USE_TYPE_MODE,
             ..Row::default()
         });
-        let members = [member_with(7, &[12, 13, 30]), member_with(8, &[12, 13, 40]), member_with(9, &[])];
+        let members = [
+            member_with(7, &[12, 13, 30]),
+            member_with(8, &[12, 13, 40]),
+            member_with(9, &[]),
+        ];
         let lists = modal_lists(&modal_columns, &tables, &members);
         for (id, offered) in [(7, true), (8, false), (9, false), (10, false)] {
             assert_eq!(!lists.modal_abilities(id).is_empty(), offered, "creature {id}");
