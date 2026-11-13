@@ -409,9 +409,19 @@ pub struct SaveView {
     pub files: Vec<SaveEntry>,
     /// `SaveLoad.OpenSlot`: the next free slot, 0 where there is none.
     pub open_slot: i32,
+    /// `SaveLoad.ImportItemIssues` (`SaveLoadProxy` +0x170, a bool attribute with observer notice registered by that name in
+    /// `SaveLoadProxy::SaveLoadProxy` 0x006D2230, false at first, 0x006D23C9): an item of a hero imported in character
+    /// creation could not be made from its template (`ItemLocation::LoadItemList` 0x007626C0, the call at 0x00762880).
+    pub import_item_issues: bool,
 }
 
 impl SaveView {
+    /// `SaveLoadProxy::SetFlag_0x170` (0x006CBA90): ImportItemIssues (+0x170) takes `value` (0x006CBAA2), then the attribute
+    /// tells its observers (vtable slot +0x24, 0x006CBAAB), whose notice is the movie's reading of `SaveLoad.ImportItemIssues`.
+    pub fn set_flag_0x170(&mut self, value: bool) {
+        self.import_item_issues = value;
+    }
+
     /// `SaveLoadProxy::ResetForPregame` (0x006D0720), the start menu's hero choice once the list is made again: CurrentHero
     /// (+0xBC) and CurrentHeroDir (+0xE4) are both emptied first (`Attribute<ECString>::Set` through slot 0x54, 0x006D077C
     /// and 0x006D07BA), then the list's first hero becomes the current one, its name and its folder (0x006D086F). An empty
@@ -817,6 +827,21 @@ mod tests {
     }
 
     use super::*;
+
+    /// `SaveLoadProxy::SetFlag_0x170` (0x006CBA90) stores its argument in ImportItemIssues (+0x170, the write at 0x006CBAA2),
+    /// true or false whatever the flag held, and the value stays until the next call.
+    #[test]
+    fn save_load_proxy_set_flag_0x170_0x006cba90_stores_the_value_given() {
+        let mut v = SaveView::default();
+        v.set_flag_0x170(true);
+        assert!(v.import_item_issues);
+        v.set_flag_0x170(true);
+        assert!(v.import_item_issues, "setting it again keeps it set");
+        v.set_flag_0x170(false);
+        assert!(!v.import_item_issues, "false clears a set flag");
+        v.set_flag_0x170(false);
+        assert!(!v.import_item_issues);
+    }
 
     /// A float attribute reads as the engine's `stringstream << float` writes it (String::FromFloat 0x00458520): six
     /// significant digits, no padding, whole numbers bare, an exponent only far from one.

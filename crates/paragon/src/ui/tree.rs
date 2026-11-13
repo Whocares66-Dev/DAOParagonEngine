@@ -816,6 +816,7 @@ impl Tree {
                 // set together (`ResetForPregame` 0x006D0720, `ImportHeroFromSave` 0x006D1850).
                 ["CurrentHero"] | ["CurrentHeroDir"] => Some(self.saves.hero.clone()),
                 ["SavingEnabled"] => Some(u8::from(self.saving_enabled).to_string()),
+                ["ImportItemIssues"] => Some(u8::from(self.saves.import_item_issues).to_string()),
                 // The lists' notices: their string forms (the screens rebuild when they change).
                 ["SaveFileList"] => Some(
                     self.saves
@@ -1890,6 +1891,19 @@ mod tests {
         t.saves.hero = FOLDER.into();
         assert_eq!(t.get("SaveLoad.CurrentHero").as_deref(), Some(FOLDER));
         assert_eq!(t.get("SaveLoad.CurrentHeroDir").as_deref(), Some(FOLDER));
+    }
+
+    /// `SaveLoadProxy::SetFlag_0x170` (0x006CBA90): ImportItemIssues, the attribute the constructor (0x006D2230) registers
+    /// by that name at 0x006D26CF, false at first (0x006D23C9), reads what the setter stored once it tells the observers
+    /// (slot +0x24 at 0x006CBAAB).
+    #[test]
+    fn save_load_proxy_set_flag_0x170_0x006cba90_the_movie_reads_import_item_issues() {
+        let mut t = tree();
+        assert_eq!(t.get("SaveLoad.ImportItemIssues").as_deref(), Some("0"));
+        t.saves.set_flag_0x170(true);
+        assert_eq!(t.get("SaveLoad.ImportItemIssues").as_deref(), Some("1"));
+        t.saves.set_flag_0x170(false);
+        assert_eq!(t.get("SaveLoad.ImportItemIssues").as_deref(), Some("0"));
     }
 
     #[test]
