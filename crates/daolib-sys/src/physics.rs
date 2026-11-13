@@ -585,6 +585,116 @@ mod tests {
         );
     }
 
+    /// The one shape of a file of one capsule with the given fields of its own and of its type's struct.
+    fn capsule_with(own: Fields, kind: Fields) -> PhysicsShape {
+        let mut fields = vec![(TYPE, V::U32(3))];
+        fields.extend(own);
+        let shapes = physics_shapes(&phy(&[(fields, Some(kind))]));
+        assert_eq!(shapes.len(), 1);
+        shapes.into_iter().next().expect("the capsule")
+    }
+
+    /// Whether two quaternions are one turn (either sign).
+    fn same_turn(got: [f32; 4], want: [f32; 4]) -> bool {
+        let dot: f32 = got.iter().zip(want).map(|(a, b)| a * b).sum();
+        (dot.abs() - 1.0).abs() < 1e-5
+    }
+
+    fn near(got: [f32; 3], want: [f32; 3]) -> bool {
+        got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-5)
+    }
+
+    /// `CapsuleShapePrototype` 0x005AF440: the prototype `SetShapeType` 0x005AF600 makes for type 3 is of shape type
+    /// 3 (the push at 0x005AF490), a capsule, and no other type's is.
+    #[test]
+    fn capsule_shape_prototype_is_of_the_capsule_kind() {
+        assert_eq!(capsule_with(vec![], vec![]).kind, ShapeKind::Capsule);
+        for other in [1, 2, 4, 5] {
+            let shapes = physics_shapes(&phy(&[typed(other, vec![])]));
+            assert_eq!(shapes.len(), 1);
+            assert_ne!(shapes[0].kind, ShapeKind::Capsule, "type {other}");
+        }
+    }
+
+    /// `CapsuleShapePrototype` 0x005AF440: the capsule's inner frame is turned -pi/2 about +x (the axis (1, 0, 0) of
+    /// 0x005AF44C-0x005AF45D, the angle at 0x00AF6F68, `FromAxisAngle` 0x004CBC40), so under a file rotation of none
+    /// the shape's turn is (-sin(pi/4), 0, 0, cos(pi/4)): PhysX's capsule, along its own y, stands along the file's z.
+    /// A sphere's and a box's prototypes have no such turn.
+    #[test]
+    fn capsule_shape_prototype_turns_the_capsule_a_quarter_back_about_x() {
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let capsule = capsule_with(vec![], vec![(RADIUS, V::F32(0.25)), (HEIGHT, V::F32(1.5))]);
+        assert!(
+            same_turn(capsule.rotation, [-half, 0.0, 0.0, half]),
+            "{:?}",
+            capsule.rotation
+        );
+        // Not the turn the other way: the x of the quaternion has the sign against its w.
+        assert!(
+            capsule.rotation[0] * capsule.rotation[3] < 0.0,
+            "{:?}",
+            capsule.rotation
+        );
+        for other in [1, 2] {
+            let shapes = physics_shapes(&phy(&[typed(other, vec![])]));
+            assert!(same_turn(shapes[0].rotation, [0.0, 0.0, 0.0, 1.0]), "type {other}");
+        }
+    }
+
+    /// `CapsuleShapePrototype` 0x005AF440 with its setters: the inner position has x and y 0 (0x005AF465-0x005AF469)
+    /// and, once `SetShapeRadius` 0x005AF750 and `SetShapeHeight` 0x005AF7E0 have run, z radius + height / 2: under a
+    /// file rotation of none the capsule's centre is that far up z from the file's position.
+    #[test]
+    fn capsule_shape_prototype_stands_the_capsule_on_the_files_position() {
+        let capsule = capsule_with(
+            vec![(POSITION, V::Floats(T_VECTOR4, vec![1.5, -2.0, 3.25, 1.0]))],
+            vec![(RADIUS, V::F32(0.25)), (HEIGHT, V::F32(1.5))],
+        );
+        assert!(near(capsule.position, [1.5, -2.0, 4.25]), "{:?}", capsule.position);
+        // The same fields on a sphere leave it at the file's position.
+        let sphere = sphere_with(vec![(POSITION, V::Floats(T_VECTOR4, vec![1.5, -2.0, 3.25, 1.0]))]);
+        assert!(near(sphere.position, [1.5, -2.0, 3.25]), "{:?}", sphere.position);
+    }
+
+    /// The constructor's own radius 1, height 1 and inner z 1.5 (0x005AF49B, 0x005AF4A7, 0x005AF46D) never stand:
+    /// `ReadPHYShape`'s capsule case hands both setters the file's value or 0 (0x0058A36B-0x0058A3B9), so a capsule
+    /// whose type struct has neither is of radius 0 and height 0 at the file's position, and one with the radius
+    /// alone is that radius up.
+    #[test]
+    fn capsule_shape_prototype_defaults_give_way_to_the_files_radius_and_height() {
+        let position = || (POSITION, V::Floats(T_VECTOR4, vec![1.0, 2.0, 3.0, 1.0]));
+        let bare = capsule_with(vec![position()], vec![]);
+        assert_eq!((bare.radius, bare.height), (0.0, 0.0));
+        assert!(near(bare.position, [1.0, 2.0, 3.0]), "{:?}", bare.position);
+        let radius = capsule_with(vec![position()], vec![(RADIUS, V::F32(0.5))]);
+        assert_eq!((radius.radius, radius.height), (0.5, 0.0));
+        assert!(near(radius.position, [1.0, 2.0, 3.5]), "{:?}", radius.position);
+        let height = capsule_with(vec![position()], vec![(HEIGHT, V::F32(3.0))]);
+        assert_eq!((height.radius, height.height), (0.0, 3.0));
+        assert!(near(height.position, [1.0, 2.0, 4.5]), "{:?}", height.position);
+    }
+
+    /// `ShapePrototype::GetLocalPose` 0x0081B420 puts the capsule's inner frame inside the file's pose, the inner
+    /// first: under a file turn of +pi/2 about x the two turns cancel and the inner (0, 0, radius + height / 2) is
+    /// turned to -y of the file's position, which itself is not turned.
+    #[test]
+    fn capsule_shape_prototype_frame_is_inside_the_files_pose() {
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let capsule = capsule_with(
+            vec![
+                (POSITION, V::Floats(T_VECTOR4, vec![1.0, 2.0, 3.0, 1.0])),
+                (ROTATION, V::Floats(T_QUATERNION, vec![half, 0.0, 0.0, half])),
+            ],
+            vec![(RADIUS, V::F32(0.25)), (HEIGHT, V::F32(1.5))],
+        );
+        assert!(
+            same_turn(capsule.rotation, [0.0, 0.0, 0.0, 1.0]),
+            "{:?}",
+            capsule.rotation
+        );
+        assert!(near(capsule.position, [1.0, 1.0, 3.0]), "{:?}", capsule.position);
+    }
+
     /// `ReadPHYShape` 0x00589DB0, 0x0058A489-0x0058A4D3: a mesh's (type 5) cooked stream is its type struct's byte
     /// list 0x17BD, handed whole to the shape (slot 0x70) before it is added: the placeable's collision has the
     /// stream's two triangles, and the shape is kept with its mask.
