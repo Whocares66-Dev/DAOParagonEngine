@@ -24,7 +24,8 @@ class GateTrain(unittest.TestCase):
             fake = os.path.join(d, "fake.sh")
             with open(fake, "w", newline="\n") as f:
                 f.write(FAKE)
-            env = dict(os.environ, GATE_QUEUE=queue.replace("\\", "/"), GATE_ONCE=fake.replace("\\", "/"))
+            env = dict(os.environ, GATE_QUEUE=queue.replace("\\", "/"), GATE_ONCE=fake.replace("\\", "/"),
+                       DAOLIB_REPO=os.path.join(d, "no-daolib"))  # no DAOLib to move: no pin bump
             out = subprocess.run([shutil.which("bash"), os.path.join(HERE, "gate.sh"), "train"], env=env, capture_output=True,
                                  text=True).stdout
             pushed = open(os.path.join(d, "pushed")).read().split()

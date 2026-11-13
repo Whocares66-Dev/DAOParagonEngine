@@ -275,6 +275,21 @@ train)
         while grep -qx "$((g + 1))" "$done_file-lines"; do g=$((g + 1)); done
         echo "$g" > "$done_file.tmp" && mv "$done_file.tmp" "$done_file"  # only the runner writes it
     }
+    # DAOLib's pushed master, when it has moved from the pin, is a bump committed onto master and gated first (urgent).
+    git -C "$GATE_WORKTREE" -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch -q origin 2>/dev/null
+    pin=$(git -C "$GATE_WORKTREE" show origin/master:native/daolib.rev 2>/dev/null | tr -d '[:space:]')
+    git -C "$DAOLIB_REPO" fetch -q origin "+refs/remotes/origin/master:refs/remotes/daolib-pushed/master" 2>/dev/null
+    new=$(git -C "$DAOLIB_REPO" rev-parse -q --verify refs/remotes/daolib-pushed/master)
+    if [ -n "$pin" ] && [ -n "$new" ] && [ "$new" != "$pin" ] && ! pending | grep -q " urgent-daolib-"; then
+        idx="$logs/bump.index"; rm -f "$idx"
+        blob=$(echo "$new" | git -C "$GATE_WORKTREE" hash-object -w --stdin)
+        GIT_INDEX_FILE="$idx" git -C "$GATE_WORKTREE" read-tree origin/master
+        GIT_INDEX_FILE="$idx" git -C "$GATE_WORKTREE" update-index --cacheinfo "100644,$blob,native/daolib.rev"
+        bump=$({ echo "DAOLib ${pin:0:8} to ${new:0:8}"; echo; git -C "$DAOLIB_REPO" log --oneline "$pin..$new"; } |
+            git -C "$GATE_WORKTREE" commit-tree "$(GIT_INDEX_FILE="$idx" git -C "$GATE_WORKTREE" write-tree)" -p origin/master)
+        echo "urgent-daolib-${new:0:8} $bump" >> "$GATE_QUEUE"
+    fi
+    ls -dt C:/project/native-build/core-* 2>/dev/null | tail -n +4 | xargs -r rm -rf  # the newest three cores kept
     while [ -n "$(pending)" ]; do
         pending > "$logs/train.txt"
         python "$CHAIN/train_pick.py" lane "$logs/train.txt" > "$logs/try.txt"
