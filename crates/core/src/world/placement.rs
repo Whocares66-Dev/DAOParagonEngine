@@ -933,6 +933,19 @@ mod tests {
         assert_eq!(kinds(&mut w, trigger), [crate::combat::aoe::EXIT]);
     }
 
+    /// 0x004D4EB0's FUCOMPP sets C3 for -0 against +0: a place differing only in the sign of its zero components is equal,
+    /// so without force set_position returns at once: the +0 place is kept as it was and the stale set is not refreshed.
+    #[test]
+    fn a_place_differing_only_in_the_sign_of_a_zero_is_equal_so_set_position_does_nothing() {
+        let (mut w, trigger, c) = plate(OUTSIDE, true);
+        Functions::new(&mut w).set_position(c, [5.0, -0.0, -0.0], false);
+        let at = w.get(c).unwrap().position;
+        assert_eq!(at[1].to_bits(), 0.0f32.to_bits(), "the +0 kept, the -0 not stored");
+        assert_eq!(at[2].to_bits(), 0.0f32.to_bits());
+        assert_eq!(regions(&w, c), [trigger], "the handler did not run");
+        assert!(kinds(&mut w, trigger).is_empty());
+    }
+
     /// 0x00695549-0x00695554: with force the compare is skipped (JNZ 0x0069556A): a place equal to its own is stored and the
     /// handler runs, refreshing a stale set.
     #[test]
