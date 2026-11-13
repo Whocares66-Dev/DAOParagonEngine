@@ -849,6 +849,90 @@ mod tests {
     /// Fixture: a language the install may have a map image for.
     const FIXTURE_LANGUAGE: &str = "fr-fr";
 
+    use super::{Leg, travel};
+    use crate::scripting::ScriptWorld;
+    use crate::ui::gui::SharedTree;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// `EVENT_TYPE_POSTLOADEXIT`: the area load's event that step 7 holds.
+    const POSTLOADEXIT: i32 = 39;
+
+    /// An area load come to its step 7 (its POSTLOADEXIT queued, nothing before it) with the world map its screen and up, a
+    /// leg under way, and the world map's movie's last answers to `GetTravelling` and `GetAnimating` (`None`: no movie).
+    /// Runs the poll (`travel`) once and gives whether the load then holds its POSTLOADEXIT, and whether
+    /// `WorldMap.AreaLoadedNotify` was sent.
+    fn poll(motion: Option<(bool, bool)>) -> (bool, bool) {
+        let mut script = paragon_core::World::default();
+        let mut e = paragon_core::EventData::new(POSTLOADEXIT);
+        e.target = script.module();
+        let at = script.now;
+        script.queue(paragon_core::Queued {
+            at,
+            event: e,
+            script: None,
+        });
+        script.set_world_map_load_screen(true);
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.0.lock().unwrap();
+            t.map_movie = motion.is_some();
+            t.map_leg = Leg::Sent;
+            t.map_motion = motion;
+        }
+        let mut world = bevy::ecs::world::World::new();
+        world.insert_resource(tree.clone());
+        world.insert_resource(ScriptWorld(script));
+        world.run_system_once(travel).unwrap();
+        let notified = tree
+            .0
+            .lock()
+            .unwrap()
+            .invokes
+            .iter()
+            .any(|c| c.movie == "worldmap" && c.object == "WorldMap" && c.method == "AreaLoadedNotify");
+        // The load's step 7 then: POSTLOADEXIT, the one event queued, is held while the poll answers not done.
+        let mut script = world.remove_resource::<ScriptWorld>().unwrap().0;
+        let held = script.next_due().is_none();
+        (held, notified)
+    }
+
+    /// 0x0072EDC0: no movie named "WorldMap" (FindMovie null, 0x0072EE26) answers done (1): the load is not held and nothing
+    /// is invoked.
+    #[test]
+    fn poll_travel_done_0x0072edc0_with_no_movie_is_done() {
+        let (held, notified) = poll(None);
+        assert!(!held);
+        assert!(!notified);
+    }
+
+    /// 0x0072EDC0: a movie not travelling (GetTravelling false, 0x0072EE70) answers done whatever GetAnimating says, and
+    /// AreaLoadedNotify is not sent.
+    #[test]
+    fn poll_travel_done_0x0072edc0_not_travelling_is_done() {
+        for animating in [false, true] {
+            let (held, notified) = poll(Some((false, animating)));
+            assert!(!held, "animating {animating}");
+            assert!(!notified, "animating {animating}");
+        }
+    }
+
+    /// 0x0072EDC0: travelling and animating answers not done (0, 0x0072EE8B): the load holds and nothing is invoked.
+    #[test]
+    fn poll_travel_done_0x0072edc0_travelling_and_animating_holds_the_load() {
+        let (held, notified) = poll(Some((true, true)));
+        assert!(held);
+        assert!(!notified);
+    }
+
+    /// 0x0072EDC0: travelling and no longer animating invokes `WorldMap.AreaLoadedNotify` (0x0072EE86) and still answers not
+    /// done: the load holds that poll.
+    #[test]
+    fn poll_travel_done_0x0072edc0_travelling_not_animating_notifies_and_holds() {
+        let (held, notified) = poll(Some((true, false)));
+        assert!(notified);
+        assert!(held);
+    }
+
     #[test]
     fn map_object_load_from_resource_names_the_image_by_the_client_language() {
         assert_eq!(map_image_name("map_a", FIXTURE_LANGUAGE, |_| true), "map_a_fr-fr.dds");
