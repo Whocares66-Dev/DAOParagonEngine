@@ -14,7 +14,7 @@
 //! mml_fOpacityMultiplier on the character materials, blended.
 
 use super::Scene;
-use crate::creature::body_shapes::{BodyShapes, body_shapes};
+use crate::creature::body_shapes::{BODY_MASK, BodyShapes, body_shapes};
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use bevy::math::Affine3A;
@@ -89,6 +89,33 @@ fn within(shape: &daolib_sys::PhysicsShape, at: Affine3A, point: Vec3, reach: f3
     geometry.overlaps_sphere(point.to_array(), reach)
 }
 
+/// `Physics::PhysicsScene::OverlapSphere` (0x0082E980): the shapes the sphere meets, as `hits`, and whether there was
+/// any. The list is emptied first (0x0082EA49); then every shape whose groups have a bit of `mask` (the filter pushed
+/// at 0x0082EA4E-0x0082EA64: both constants the mask, the three ops AND) and whose solid the sphere meets, tested on
+/// the shape itself (0x0082EA8C-0x0082EAA9), gives one hit carrying its actor's object (the hit's +0x28, 0x0081C970),
+/// so an object is named once for each of its shapes met (the loop at 0x0082EAE0).
+///
+/// Left: the exe's scene holds the level's and the placeables' shapes too, and a body's convex or mesh shape; here
+/// only the posed bodies given are asked (`shapes`: each with its object and its pose), for those others live behind
+/// the native collision scene, which has no sphere overlap that names what it met. A hit's mask, owner, room id and
+/// sound material (+0x20, +0x24, +0x34, +0x38) are read by no caller (0x006C4130 reads the +0x28 alone) and are not
+/// kept.
+pub fn overlap_sphere<'a, O>(
+    hits: &mut Vec<O>,
+    shapes: impl IntoIterator<Item = (O, &'a daolib_sys::PhysicsShape, Affine3A)>,
+    centre: Vec3,
+    radius: f32,
+    mask: u32,
+) -> bool {
+    hits.clear();
+    for (object, shape, at) in shapes {
+        if shape.mask & mask != 0 && within(shape, at, centre, radius) {
+            hits.push(object);
+        }
+    }
+    !hits.is_empty()
+}
+
 /// 0x006C4130: the creatures within 0.25 m of the camera faded to 0.05, the rest back to 1, at 5 a second.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn fade_near(
@@ -116,6 +143,7 @@ pub(super) fn fade_near(
         && let Ok(root) = roots.single()
     {
         let to_level = root.affine().inverse();
+        let mut bodies = Vec::new();
         for (figure, of, shapes) in &figures {
             let entity = of.0;
             if !objects.contains(entity) {
@@ -127,14 +155,16 @@ pub(super) fn fade_near(
                 commands.entity(figure).try_insert(BodyShapes(bound));
                 continue;
             };
-            let touched = shapes.0.iter().any(|(node, local, shape)| {
-                globals
-                    .get(*node)
-                    .is_ok_and(|g| within(shape, to_level * g.affine() * *local, eye, NEAR_RADIUS))
-            });
-            if touched {
-                near.set_near_fade_target(NEAR_ALPHA, Some(entity));
+            for (node, local, shape) in &shapes.0 {
+                if let Ok(g) = globals.get(*node) {
+                    bodies.push((entity, shape, to_level * g.affine() * *local));
+                }
             }
+        }
+        let mut hits = Vec::new();
+        overlap_sphere(&mut hits, bodies, eye, NEAR_RADIUS, BODY_MASK);
+        for entity in hits {
+            near.set_near_fade_target(NEAR_ALPHA, Some(entity));
         }
     }
     let step = NEAR_SPEED * time.delta_secs().min(MANAGER_STEP);
@@ -251,6 +281,128 @@ mod tests {
         assert_eq!(near.alphas[&object(4)], (0.75, NEAR_ALPHA));
         assert_eq!(near.alphas[&object(5)], (1.0, NEAR_ALPHA));
     }
+
+    /// A body shape of the kind given under the groups given: radius 0.4, a capsule's cylinder 2 long, a box's
+    /// half-extents (1, 0.5, 0.25).
+    fn body(kind: daolib_sys::ShapeKind, mask: u32) -> daolib_sys::PhysicsShape {
+        daolib_sys::PhysicsShape {
+            node: "Chest".into(),
+            kind,
+            position: [0.0; 3],
+            rotation: Quat::IDENTITY.to_array(),
+            dimensions: [1.0, 0.5, 0.25],
+            radius: 0.4,
+            height: 2.0,
+            allow_emitter_spawn: false,
+            volume: 0.0,
+            mask,
+        }
+    }
+
+    /// The exe's query is exact on the shape (its last argument 1 at 0x0082EA8C), not on its bounds: a capsule turned
+    /// an eighth about z is met beside its spine and not in the empty corner of its bounding box.
+    #[test]
+    fn a_shape_is_hit_where_the_sphere_meets_its_posed_solid_and_not_within_its_bounds_alone() {
+        let capsule = body(daolib_sys::ShapeKind::Capsule, 2);
+        let at = Affine3A::from_rotation_z(std::f32::consts::FRAC_PI_4);
+        let mut hits = Vec::new();
+        // The spine runs from (0.707, -0.707, 0) to (-0.707, 0.707, 0); the bounds reach 1.107 on x and y.
+        assert!(overlap_sphere(
+            &mut hits,
+            [(7, &capsule, at)],
+            Vec3::new(0.4, 0.4, 0.0),
+            0.25,
+            2
+        ));
+        assert_eq!(hits, [7]);
+        assert!(!overlap_sphere(
+            &mut hits,
+            [(7, &capsule, at)],
+            Vec3::new(0.9, 0.9, 0.0),
+            0.25,
+            2
+        ));
+        // Along the spine past its end: 0.4 of the cap and 0.25 of the sphere reach 1.65 from the centre.
+        let along = Vec3::new(-1.0, 1.0, 0.0).normalize();
+        assert!(overlap_sphere(&mut hits, [(7, &capsule, at)], along * 1.6, 0.25, 2));
+        assert!(!overlap_sphere(&mut hits, [(7, &capsule, at)], along * 1.7, 0.25, 2));
+    }
+
+    /// The filter of 0x0082EA4E-0x0082EA64: a shape is met only when its groups have a bit of the mask.
+    #[test]
+    fn only_a_shape_with_a_bit_of_the_mask_is_hit() {
+        let at = Affine3A::IDENTITY;
+        let creature = body(daolib_sys::ShapeKind::Sphere, 0x0100_0002);
+        let placeable = body(daolib_sys::ShapeKind::Sphere, 0x4);
+        let every = body(daolib_sys::ShapeKind::Sphere, u32::MAX);
+        let mut hits = Vec::new();
+        let all = [(1, &creature, at), (2, &placeable, at), (3, &every, at)];
+        assert!(overlap_sphere(&mut hits, all, Vec3::ZERO, 0.25, 2));
+        assert_eq!(hits, [1, 3]);
+        assert!(overlap_sphere(&mut hits, all, Vec3::ZERO, 0.25, 0x4));
+        assert_eq!(hits, [2, 3]);
+        assert!(!overlap_sphere(&mut hits, [(2, &placeable, at)], Vec3::ZERO, 0.25, 2));
+        assert!(!overlap_sphere(&mut hits, all, Vec3::ZERO, 0.25, 0));
+    }
+
+    /// Each hit carries its shape's actor's object id (+0x28, 0x0082EB77): the object touched is named, no other.
+    #[test]
+    fn a_hit_names_the_object_of_the_shape_met() {
+        let sphere = body(daolib_sys::ShapeKind::Sphere, 2);
+        let near_one = Affine3A::from_translation(Vec3::new(0.5, 0.0, 0.0));
+        let far_one = Affine3A::from_translation(Vec3::new(5.0, 0.0, 0.0));
+        let both = [(11, &sphere, far_one), (12, &sphere, near_one)];
+        let mut hits = Vec::new();
+        assert!(overlap_sphere(&mut hits, both, Vec3::ZERO, 0.25, 2));
+        assert_eq!(hits, [12]);
+        assert!(overlap_sphere(&mut hits, both, Vec3::new(5.5, 0.0, 0.0), 0.25, 2));
+        assert_eq!(hits, [11]);
+    }
+
+    /// The loop at 0x0082EAE0 pushes a hit for every shape met: two shapes of one object give its id twice, and the
+    /// caller's target for it (0x006C41F8) is the same however often it is given.
+    #[test]
+    fn each_shape_met_gives_a_hit_so_an_object_is_named_once_a_shape() {
+        let capsule = body(daolib_sys::ShapeKind::Capsule, 2);
+        let cube = body(daolib_sys::ShapeKind::Box, 2);
+        let sphere = body(daolib_sys::ShapeKind::Sphere, 2);
+        let at = Affine3A::IDENTITY;
+        let away = Affine3A::from_translation(Vec3::new(0.0, 0.0, 9.0));
+        let mut hits = Vec::new();
+        let shapes = [(4, &capsule, at), (4, &cube, at), (4, &sphere, away), (5, &sphere, at)];
+        assert!(overlap_sphere(&mut hits, shapes, Vec3::ZERO, 0.25, 2));
+        assert_eq!(hits, [4, 4, 5]);
+        let mut near = NearFade::default();
+        for hit in hits {
+            near.set_near_fade_target(NEAR_ALPHA, Some(object(hit)));
+        }
+        assert_eq!(near.alphas.len(), 2);
+        assert_eq!(near.alphas[&object(4)], (1.0, NEAR_ALPHA));
+        assert_eq!(near.alphas[&object(5)], (1.0, NEAR_ALPHA));
+    }
+
+    /// The list is cleared before the query (0x0082EA49) and the answer is whether it holds any hit
+    /// (0x0082EBBC-0x0082EBDC).
+    #[test]
+    fn nothing_met_empties_the_list_and_answers_false() {
+        let sphere = body(daolib_sys::ShapeKind::Sphere, 2);
+        let at = Affine3A::IDENTITY;
+        let mut hits = vec![99];
+        assert!(!overlap_sphere(
+            &mut hits,
+            [(1, &sphere, at)],
+            Vec3::new(0.0, 0.0, 3.0),
+            0.25,
+            2
+        ));
+        assert!(hits.is_empty());
+        let mut hits = vec![99];
+        assert!(overlap_sphere(&mut hits, [(1, &sphere, at)], Vec3::ZERO, 0.25, 2));
+        assert_eq!(hits, [1]);
+        let none: [(u32, &daolib_sys::PhysicsShape, Affine3A); 0] = [];
+        assert!(!overlap_sphere(&mut hits, none, Vec3::ZERO, 0.25, 2));
+        assert!(hits.is_empty());
+    }
 }
 
 #[cfg(test)]
@@ -270,7 +422,6 @@ mod geometry_tests {
         near.alphas.remove(&creature);
         assert!(!near.is_faded_object(creature));
     }
-    use crate::creature::body_shapes::BODY_MASK;
 
     fn shape(kind: daolib_sys::ShapeKind) -> daolib_sys::PhysicsShape {
         daolib_sys::PhysicsShape {
