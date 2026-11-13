@@ -2796,6 +2796,115 @@ mod tests {
         assert_eq!(app.world().resource::<FrameEffects>().first[0].time, 0.75);
     }
 
+    /// Start (event 0, through Run 0x004600B0 from SetEnabled 0x0045FA10) puts `effect_time` to 0 (0x0045EFD2).
+    #[test]
+    fn start_puts_effect_time_to_zero() {
+        let mut effects = FrameEffects::default();
+        effects.first.push(Instance::new(named("x", 0, 0, false), Owner::Game));
+        effects.begin_frame(3.0, false);
+        effects.set_enabled((List::First, 0), false);
+        assert_eq!(effects.first[0].time, 3.0);
+        effects.set_enabled((List::First, 0), true);
+        assert_eq!(effects.first[0].time, 0.0);
+        effects.begin_frame(0.5, false);
+        assert_eq!(effects.first[0].time, 0.5);
+    }
+
+    /// `effect_time` keeps adding, unclamped and unwrapped, until a Start.
+    #[test]
+    fn effect_time_counts_without_bound() {
+        let mut effects = FrameEffects::default();
+        effects.first.push(Instance::new(named("x", 0, 0, false), Owner::Game));
+        for _ in 0..1000 {
+            effects.begin_frame(10.0, false);
+        }
+        assert_eq!(effects.first[0].time, 10000.0);
+    }
+
+    /// BeginFrame adds onto the current value (0x0045EF9C): a time written directly (ScreenFade 0x0064C420) counts on
+    /// from it.
+    #[test]
+    fn a_written_effect_time_counts_on() {
+        let mut effects = FrameEffects::default();
+        effects.first.push(Instance::new(named("x", 0, 0, false), Owner::Game));
+        effects.begin_frame(5.0, false);
+        effects.first[0].set_value("Time", 1.0);
+        effects.begin_frame(0.25, false);
+        assert_eq!(effects.first[0].time, 1.25);
+    }
+
+    /// Only an effect that runs gets BeginFrame (Run 0x004600B0): a disabled one's time holds, and one whose minlod is above
+    /// the detail.
+    #[test]
+    fn effect_time_holds_where_the_effect_does_not_run() {
+        let mut effects = FrameEffects::default();
+        effects
+            .first
+            .push(Instance::new(named("off", 0, 0, false), Owner::Game));
+        effects
+            .first
+            .push(Instance::new(named("high", 0, 3, false), Owner::Game));
+        effects.detail = 2;
+        effects.set_enabled((List::First, 0), false);
+        effects.begin_frame(1.0, false);
+        assert_eq!(effects.first[0].time, 0.0);
+        assert_eq!(effects.first[1].time, 0.0);
+        effects.set_enabled((List::First, 1), false);
+        effects.set_enabled((List::First, 1), true);
+        effects.begin_frame(1.0, false);
+        assert_eq!(effects.first[1].time, 0.0);
+    }
+
+    /// backbuffer_width and backbuffer_height are the frame's own size (the driver's mode, 0x0045EF17, 0x0045EF68).
+    #[test]
+    fn the_back_buffer_size_is_the_frames() {
+        let effects = FrameEffects::default();
+        let i = Instance::new(named("x", 0, 0, false), Owner::Game);
+        let mut out = Vec::new();
+        effects.value_of(&i, &Source::Runtime(Runtime::BackBufferWidth), &mut out);
+        effects.value_of(&i, &Source::Runtime(Runtime::BackBufferHeight), &mut out);
+        assert_eq!(out, vec![PlannedValue::Width, PlannedValue::Height]);
+    }
+
+    /// scene_focalplane is the scene's focal plane (0x00BF2200, 0x0045EFB2).
+    #[test]
+    fn scene_focalplane_is_the_scenes() {
+        let effects = FrameEffects::default();
+        let i = Instance::new(named("x", 0, 0, false), Owner::Game);
+        let mut out = Vec::new();
+        effects.value_of(&i, &Source::Runtime(Runtime::FocalPlane), &mut out);
+        assert_eq!(out, vec![PlannedValue::Literal(crate::render::dof::FOCAL_PLANE)]);
+    }
+
+    /// Start resets only `effect_time` (0x0045EFCD tests kind 2): the size and focal plane stay what they are.
+    #[test]
+    fn start_resets_only_effect_time() {
+        let mut effects = FrameEffects::default();
+        effects.first.push(Instance::new(named("x", 0, 0, false), Owner::Game));
+        effects.begin_frame(2.0, false);
+        effects.set_enabled((List::First, 0), false);
+        effects.set_enabled((List::First, 0), true);
+        let i = &effects.first[0];
+        let mut out = Vec::new();
+        for runtime in [
+            Runtime::BackBufferWidth,
+            Runtime::BackBufferHeight,
+            Runtime::FocalPlane,
+            Runtime::EffectTime,
+        ] {
+            effects.value_of(i, &Source::Runtime(runtime), &mut out);
+        }
+        assert_eq!(
+            out,
+            vec![
+                PlannedValue::Width,
+                PlannedValue::Height,
+                PlannedValue::Literal(crate::render::dof::FOCAL_PLANE),
+                PlannedValue::Literal(0.0),
+            ]
+        );
+    }
+
     /// The three lists run in the exe's order whatever the layers (0x00456E70).
     #[test]
     fn the_lists_order() {
