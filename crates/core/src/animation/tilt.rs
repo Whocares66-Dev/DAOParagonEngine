@@ -377,6 +377,59 @@ mod tests {
         assert_eq!(target(behind_missed, p, at, 0.0, WIDE, 1), (0.0, 0.0));
     }
 
+    /// The height the probes are raised by is the creature's `GetHeight(0)` (slot 0x1B0, 0x006A7603 to 0x006A7617): its
+    /// appearance's Height, Height_F for a female, 1.8 where the row has none (0x00AFEBA0); the space is `PersonalSpace` (slot
+    /// 0x9C, 0x006A76D4): the row's PerSpace, 0.6 where it has none (0x00AF7618).
+    #[test]
+    fn the_probes_take_the_creatures_own_height_and_personal_space() {
+        use crate::world::{ObjectType, World};
+        struct Rows;
+        impl crate::world::game::Data for Rows {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+                match (table, column, row) {
+                    (crate::tables::TABLE_APPEARANCE, "Height", 1) => Some(1.75),
+                    (crate::tables::TABLE_APPEARANCE, "Height_F", 1) => Some(1.5),
+                    (crate::tables::TABLE_APPEARANCE, "PerSpace", 1) => Some(0.25),
+                    _ => None,
+                }
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let mut w = World::default();
+        let area = w.module();
+        let data: Option<&dyn crate::world::game::Data> = Some(&Rows);
+        let probes = |w: &World, id: u32| {
+            let p = Params {
+                space: crate::per_space_of(data, w.get(id).unwrap().appearance),
+                height: crate::get_height(w, data, id, true),
+                ..Params::default()
+            };
+            let asked = RefCell::new(Vec::new());
+            let probe = |a: [f32; 3]| {
+                asked.borrow_mut().push(a);
+                Some([0.0, 0.0, 1.0])
+            };
+            target(probe, p, [0.0, 0.0, 2.0], 0.0, WIDE, 1);
+            asked.into_inner()
+        };
+        let man = w.add(ObjectType::Creature, "man", "man", area, [0.0; 3]);
+        w.get_mut(man).unwrap().appearance = 1;
+        assert_eq!(probes(&w, man), [[0.0, 0.25, 3.75], [0.0, -0.25, 3.75]]);
+        let woman = w.add(ObjectType::Creature, "woman", "woman", area, [0.0; 3]);
+        w.get_mut(woman).unwrap().appearance = 1;
+        w.get_mut(woman).unwrap().state.insert("gender", 2);
+        assert_eq!(probes(&w, woman), [[0.0, 0.25, 3.5], [0.0, -0.25, 3.5]]);
+        let bare = w.add(ObjectType::Creature, "bare", "bare", area, [0.0; 3]);
+        w.get_mut(bare).unwrap().appearance = 99;
+        let r = crate::APPEARANCE_RADIUS;
+        assert_eq!(probes(&w, bare), [[0.0, r, 2.0 + 1.8], [0.0, -r, 2.0 + 1.8]]);
+    }
+
     /// A precision other than 0 or 1 is level and probes nothing (0x006A76C4).
     #[test]
     fn another_precision_is_level() {

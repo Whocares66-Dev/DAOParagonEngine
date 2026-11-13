@@ -39,6 +39,10 @@ use paragon_core::animation::tilt::{Params, Tilt, limits_of, rate};
 /// apr_base's worksheet.
 const APPEARANCES: i32 = 2;
 
+/// An appearance's height where its row gives none: the float at 0x00AFEBA0 that `CAppearance::SizeFromAprBase` (0x00748A40)
+/// seeds the height with at 0x00748A51.
+const DEFAULT_HEIGHT: f32 = 1.8;
+
 pub struct TiltPlugin;
 
 impl Plugin for TiltPlugin {
@@ -81,7 +85,10 @@ impl Default for Body {
     }
 }
 
-fn params(install: &daolib_sys::Index, row: i32) -> Params {
+/// The appearance row's tilt limits and precision (the appearance cache's +0xA8, +0xAC, +0xB0, 0x006A7570), with its personal
+/// space (`CCCreature::PersonalSpace` 0x006A21A0, the calls at 0x006A76D4 and 0x006A771E: [`paragon_core::per_space_of`]). The
+/// height is the creature's own, by its gender's column, and is set where the target is found ([`height`]).
+fn params(install: &daolib_sys::Index, data: &InstallData, row: i32) -> Params {
     let cell = |column: &str| {
         install
             .worksheet_cell(APPEARANCES, row, column)
@@ -93,8 +100,22 @@ fn params(install: &daolib_sys::Index, row: i32) -> Params {
         pitch: cell("TerrainFollowPitch"),
         roll: cell("TerrainFollowRoll"),
         precision: cell("TerrainFollowPrecision") as i32,
-        space: cell("PerSpace"),
-        height: cell("Height"),
+        space: paragon_core::per_space_of(Some(data), row),
+        height: 0.0,
+    }
+}
+
+/// How far above the creature the precision-1 rays start: its `GetHeight(0)` (slot 0x1B0, `CCCreature::GetHeight` 0x006A1A30,
+/// the call at 0x006A7615 with the 0 pushed at 0x006A7603), [`paragon_core::get_height`]: its appearance's `Height`, or
+/// `Height_F` for a female, 1.8 where the row has none. A drawn creature that is no object of the script world has no gender
+/// to read: the row's `Height` over the same default.
+fn height(world: &paragon_core::World, data: &InstallData, object: Option<u32>, row: i32) -> f32 {
+    use paragon_core::Data;
+    match object {
+        Some(id) if world.get(id).is_some() => paragon_core::get_height(world, Some(data), id, true),
+        _ => data
+            .m2da_float(APPEARANCES, "Height", row, "")
+            .unwrap_or(DEFAULT_HEIGHT),
     }
 }
 
@@ -128,6 +149,7 @@ fn tilt(
             Option<&ClipSet>,
             Option<&crate::creature::update_gate::UpdateGate>,
             Option<&crate::creature::root_motion::RootMotion>,
+            Option<&crate::scripting::ScriptObject>,
         ),
         Without<Body>,
     >,
@@ -144,7 +166,7 @@ fn tilt(
     };
     let frame_dt = time.delta_secs();
     for (mut at, mut body, parent) in &mut bodies {
-        let Ok((place, drawn, walker, clips, gate, root_motion)) = creatures.get(parent.parent()) else {
+        let Ok((place, drawn, walker, clips, gate, root_motion, object)) = creatures.get(parent.parent()) else {
             continue;
         };
         // The marks the creature's setters make (0x006AA884, 0x006B60F1, 0x006A019C), taken as they are seen: a play of an
@@ -173,7 +195,9 @@ fn tilt(
         let lying = clips
             .and_then(ClipSet::row)
             .is_some_and(|row| state_of(row) == paragon_core::animation::rows::STATE_LYING);
-        let p = *known.entry(drawn.0).or_insert_with(|| params(&install.0, drawn.0));
+        let p = *known
+            .entry(drawn.0)
+            .or_insert_with(|| params(&install.0, &data, drawn.0));
         let rate = rate(
             walker.is_some_and(|w| w.speed > 0.01),
             walker.is_some_and(|w| w.running),
@@ -187,7 +211,15 @@ fn tilt(
             if limits == (0.0, 0.0) {
                 (0.0, 0.0)
             } else {
-                target(&ground, p, place.translation, yaw, limits, precision)
+                let height = height(&world.0, &data, object.map(|o| o.0), drawn.0);
+                target(
+                    &ground,
+                    Params { height, ..p },
+                    place.translation,
+                    yaw,
+                    limits,
+                    precision,
+                )
             }
         });
         if let Some((pitch, roll)) = moved {
