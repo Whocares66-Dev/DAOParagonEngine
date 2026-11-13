@@ -803,6 +803,90 @@ mod tests {
         assert!(f.placement_overlaps(hero, [20.0; 3]));
     }
 
+    /// A host whose level shapes and controllers answer as given: the overlap test's two kinds of shape.
+    struct Shapes {
+        statics: bool,
+        controllers: bool,
+    }
+    impl crate::world::game::Data for Shapes {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn capsule_overlaps(&self, _: [f32; 3], _: f32, _: f32, _: f32) -> Option<bool> {
+            Some(self.statics)
+        }
+        fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {
+            Some(self.controllers)
+        }
+    }
+
+    /// GetActorObjectId (0x0081C970) gives -1 for an actor with no owner (0x0081C9A1), so the mover's id on the exclusion
+    /// list never removes a level shape: a static the capsule meets counts even for a mover alone in its area.
+    #[test]
+    fn a_static_shape_has_no_owner_so_the_movers_exclusion_never_removes_it() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().active = true;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Shapes {
+            statics: true,
+            controllers: false,
+        });
+        assert!(f.placement_overlaps(hero, [0.0; 3]));
+        f.data = Some(&Shapes {
+            statics: false,
+            controllers: false,
+        });
+        assert!(!f.placement_overlaps(hero, [0.0; 3]));
+    }
+
+    /// GetActorObjectId (0x0081C970) gives an owned actor its owner's id (0x0081C99A, or the attribute 0x0081C995): another
+    /// creature's controller is reported under that creature's id, not the mover's, so it counts where it stands.
+    #[test]
+    fn another_creatures_controller_is_its_own_id_and_counts() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        let area = world.get(hero).unwrap().area;
+        world.get_mut(hero).unwrap().active = true;
+        let other = world.add(ObjectType::Creature, "other", "other", area, [3.0, 0.0, 0.0]);
+        world.get_mut(other).unwrap().active = true;
+        let f = Functions::new(&mut world);
+        assert!(f.placement_overlaps(hero, [3.0, 0.0, 0.0]));
+        assert!(!f.placement_overlaps(hero, [9.0, 0.0, 0.0]));
+    }
+
+    /// OverlapCapsule's report (0x008276B0) skips a shape whose GetActorObjectId (0x0081C970) is on the exclusion list
+    /// 0x006B1600 fills with the mover's id: the mover's own controller never counts, wherever it stands, even under a host
+    /// that says every pair of controllers overlaps; another's at the same place still does.
+    #[test]
+    fn the_movers_own_controller_never_counts_wherever_it_stands() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        let area = world.get(hero).unwrap().area;
+        world.get_mut(hero).unwrap().active = true;
+        let all = Shapes {
+            statics: false,
+            controllers: true,
+        };
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&all);
+        assert!(!f.placement_overlaps(hero, [0.0; 3]));
+        let here = f.world.get(hero).unwrap().position;
+        assert!(!f.placement_overlaps(hero, here));
+        drop(f);
+        let other = world.add(ObjectType::Creature, "other", "other", area, [0.0; 3]);
+        world.get_mut(other).unwrap().active = true;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&all);
+        assert!(f.placement_overlaps(hero, [0.0; 3]));
+    }
+
     /// CreatePhysicsController's SnapToGround(1) skips the overlap test: a spot that overlaps nothing but is not safe
     /// (the void) is left by a forced snap and kept by the unforced one.
     #[test]
