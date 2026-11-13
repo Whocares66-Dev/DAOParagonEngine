@@ -1251,16 +1251,17 @@ fn shapes() {
         [Value::Array(_, e)] => e.iter().filter_map(Value::object).collect::<Vec<_>>(),
         _ => panic!("{v:?}"),
     };
+    // The area's list in x order; these all stand at x 0, the newest first.
     assert_eq!(
         ids(run(&mut world, at, shape(SHAPE_SPHERE, 5.0, 0.0, 0))),
-        [at, south, north]
+        [north, south, at]
     );
-    assert_eq!(ids(run(&mut world, at, shape(SHAPE_SPHERE, 5.0, 0.0, 1))), [at, south]);
+    assert_eq!(ids(run(&mut world, at, shape(SHAPE_SPHERE, 5.0, 0.0, 1))), [south, at]);
     assert_eq!(
         ids(run(&mut world, at, shape(SHAPE_CONE, 60.0, 30.0, 0))),
-        [at, south, far]
+        [far, south, at]
     );
-    assert_eq!(ids(run(&mut world, at, shape(SHAPE_CONE, 60.0, 10.0, 0))), [at, south]);
+    assert_eq!(ids(run(&mut world, at, shape(SHAPE_CONE, 60.0, 10.0, 0))), [south, at]);
     // FilterObjectsInShape over the area's objects (GetObjectsInArea), of placeables.
     let filter = vec![
         int(0),
@@ -1286,6 +1287,293 @@ fn shapes() {
         },
     ];
     assert_eq!(ids(run(&mut world, at, filter)), [thing]);
+}
+
+/// GetObjectsInShape, or FilterObjectsInShape over `among`, at Location(area, (x, y, 0), facing) with the kind mask, the
+/// shape, fA, fB, fC and bExcludeDead: the ids of the array it answers.
+fn objects_in_shape(
+    world: &mut World,
+    among: Option<&[u32]>,
+    (kind, shape): (i32, i32),
+    (area, x, y, facing): (u32, f32, f32, f32),
+    [a, b, c]: [f32; 3],
+    dead: i32,
+) -> Vec<u32> {
+    let mut ops = vec![int(dead), float(c), float(b), float(a)];
+    ops.extend(location(area, x, y, facing));
+    ops.extend([int(shape), int(kind)]);
+    if let Some(ids) = among {
+        ops.push(Op::Const(Value::Array(
+            OBJECTS,
+            ids.iter().map(|&i| Value::Object(i)).collect(),
+        )));
+    }
+    ops.push(Op::Action {
+        command: if among.is_some() {
+            FILTER_OBJECTS_IN_SHAPE
+        } else {
+            GET_OBJECTS_IN_SHAPE
+        },
+        args: 7 + u8::from(among.is_some()),
+    });
+    let caller = world.module();
+    match &run(world, caller, ops)[..] {
+        [Value::Array(_, e)] => e.iter().filter_map(Value::object).collect(),
+        v => panic!("{v:?}"),
+    }
+}
+
+/// Fixture: the type mask of placeables (`OBJECT_TYPE_PLACEABLE`).
+const PLACEABLES: i32 = 512;
+/// Fixture: the type mask of creatures (`OBJECT_TYPE_CREATURE`).
+const CREATURES: i32 = 32;
+/// Fixture: the type mask of items (`OBJECT_TYPE_ITEM`).
+const ITEMS: i32 = 64;
+
+/// 0x00670EB0: GetObjectsInShape walks the location's area's list (+0x690) in x order, equal x the newest first; an
+/// object of another area is never taken, though it stands in the shape.
+#[test]
+fn objects_in_shape_walks_the_areas_list_in_x_order() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let other = area_with(&mut world);
+    let three = world.add(ObjectType::Placeable, "a", "a", area, [3.0, 0.0, 0.0]);
+    let one = world.add(ObjectType::Placeable, "b", "b", area, [1.0, 0.0, 0.0]);
+    let two = world.add(ObjectType::Placeable, "c", "c", area, [2.0, 0.0, 0.0]);
+    let one_later = world.add(ObjectType::Placeable, "d", "d", area, [1.0, 1.0, 0.0]);
+    let _away = world.add(ObjectType::Placeable, "e", "e", other, [0.0; 3]);
+    let found = objects_in_shape(
+        &mut world,
+        None,
+        (PLACEABLES, SHAPE_SPHERE),
+        (area, 0.0, 0.0, 0.0),
+        [10.0, 0.0, 0.0],
+        0,
+    );
+    assert_eq!(found, [one_later, one, two, three]);
+}
+
+/// 0x00670EB0: GetObjectsInShape at a location whose area is no area answers nothing.
+#[test]
+fn objects_in_shape_of_no_area_is_empty() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let thing = world.add(ObjectType::Placeable, "a", "a", area, [0.0; 3]);
+    let shape = (PLACEABLES, SHAPE_SPHERE);
+    assert!(
+        objects_in_shape(
+            &mut world,
+            None,
+            shape,
+            (OBJECT_INVALID, 0.0, 0.0, 0.0),
+            [10.0, 0.0, 0.0],
+            0
+        )
+        .is_empty()
+    );
+    assert!(objects_in_shape(&mut world, None, shape, (thing, 0.0, 0.0, 0.0), [10.0, 0.0, 0.0], 0).is_empty());
+}
+
+/// 0x00670EB0: FilterObjectsInShape keeps the array's order and repeats, whatever area each is in, with no area asked.
+#[test]
+fn filter_objects_in_shape_keeps_the_arrays_order_in_any_area() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let other = area_with(&mut world);
+    let a = world.add(ObjectType::Placeable, "a", "a", area, [1.0, 0.0, 0.0]);
+    let b = world.add(ObjectType::Placeable, "b", "b", other, [-1.0, 0.0, 0.0]);
+    let among = [b, a, b];
+    let found = objects_in_shape(
+        &mut world,
+        Some(&among),
+        (PLACEABLES, SHAPE_SPHERE),
+        (OBJECT_INVALID, 0.0, 0.0, 0.0),
+        [10.0, 0.0, 0.0],
+        0,
+    );
+    assert_eq!(found, [b, a, b]);
+}
+
+/// 0x00670EB0: an id naming no object is left out.
+#[test]
+fn filter_objects_in_shape_leaves_out_an_id_of_nothing() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let a = world.add(ObjectType::Placeable, "a", "a", area, [0.0; 3]);
+    let among = [a, 0x7FFF_0000, a];
+    let found = objects_in_shape(
+        &mut world,
+        Some(&among),
+        (PLACEABLES, SHAPE_SPHERE),
+        (area, 0.0, 0.0, 0.0),
+        [10.0, 0.0, 0.0],
+        0,
+    );
+    assert_eq!(found, [a, a]);
+}
+
+/// 0x00670EB0: an inactive object is left out.
+#[test]
+fn objects_in_shape_leaves_out_the_inactive() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let on = world.add(ObjectType::Placeable, "a", "a", area, [0.0; 3]);
+    let off = world.add(ObjectType::Placeable, "b", "b", area, [1.0, 0.0, 0.0]);
+    world.get_mut(off).unwrap().active = false;
+    let found = objects_in_shape(
+        &mut world,
+        None,
+        (PLACEABLES, SHAPE_SPHERE),
+        (area, 0.0, 0.0, 0.0),
+        [10.0, 0.0, 0.0],
+        0,
+    );
+    assert_eq!(found, [on]);
+}
+
+/// 0x00670EB0: only objects whose type bit is in the mask are kept.
+#[test]
+fn objects_in_shape_keeps_the_types_of_the_mask() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let placeable = world.add(ObjectType::Placeable, "a", "a", area, [0.0; 3]);
+    let creature = world.add(ObjectType::Creature, "b", "b", area, [1.0, 0.0, 0.0]);
+    let at = (area, 0.0, 0.0, 0.0);
+    let kind = |world: &mut World, mask| objects_in_shape(world, None, (mask, SHAPE_SPHERE), at, [10.0, 0.0, 0.0], 0);
+    assert_eq!(kind(&mut world, PLACEABLES), [placeable]);
+    assert_eq!(kind(&mut world, CREATURES), [creature]);
+    assert_eq!(kind(&mut world, PLACEABLES | CREATURES), [placeable, creature]);
+    assert!(kind(&mut world, ITEMS).is_empty());
+}
+
+/// 0x00670EB0: bExcludeDead leaves out any object at or below 0 health (`ForScript_IsDead` 0x00695300): a dead creature,
+/// a placeable with no health, an item; without it they are kept.
+#[test]
+fn objects_in_shape_excludes_whatever_is_dead() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let dead = world.add(ObjectType::Creature, "a", "a", area, [0.0; 3]);
+    let living = world.add(ObjectType::Creature, "b", "b", area, [1.0, 0.0, 0.0]);
+    let broken = world.add(ObjectType::Placeable, "c", "c", area, [2.0, 0.0, 0.0]);
+    let whole = world.add(ObjectType::Placeable, "d", "d", area, [3.0, 0.0, 0.0]);
+    let item = world.add(ObjectType::Item, "e", "e", area, [4.0, 0.0, 0.0]);
+    world.set_dead_for_test(dead, true);
+    world.set_dead_for_test(living, false);
+    world.get_mut(whole).unwrap().state.insert("health", 5);
+    let mask = (CREATURES | PLACEABLES | ITEMS, SHAPE_SPHERE);
+    let at = (area, 0.0, 0.0, 0.0);
+    assert_eq!(
+        objects_in_shape(&mut world, None, mask, at, [10.0, 0.0, 0.0], 1),
+        [living, whole]
+    );
+    assert_eq!(
+        objects_in_shape(&mut world, None, mask, at, [10.0, 0.0, 0.0], 0),
+        [dead, living, broken, whole, item]
+    );
+}
+
+/// 0x00670EB0 to 0x004EB340: a sphere of radius fA about the location's position, on the ground, the bound kept.
+#[test]
+fn objects_in_shape_sphere_is_fa_about_the_location_on_the_ground() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let edge = world.add(ObjectType::Placeable, "a", "a", area, [5.0, 2.0, 0.0]);
+    let _beyond = world.add(ObjectType::Placeable, "b", "b", area, [5.1, 2.0, 0.0]);
+    let high = world.add(ObjectType::Placeable, "c", "c", area, [0.0, 3.0, 40.0]);
+    let found = objects_in_shape(
+        &mut world,
+        None,
+        (PLACEABLES, SHAPE_SPHERE),
+        (area, 0.0, 2.0, 0.0),
+        [5.0, 0.0, 0.0],
+        0,
+    );
+    assert_eq!(found, [high, edge]);
+}
+
+/// 0x00670EB0 to 0x004EB3B0: a cone at the location along its facing's vector, fA its width, fB its length.
+#[test]
+fn objects_in_shape_cone_is_fa_wide_and_fb_long_along_the_location() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let off_axis = world.add(ObjectType::Placeable, "a", "a", area, [-5.0, 2.0, 0.0]);
+    let ahead = world.add(ObjectType::Placeable, "b", "b", area, [-5.0, 0.0, 0.0]);
+    let far = world.add(ObjectType::Placeable, "c", "c", area, [-11.0, 0.0, 0.0]);
+    let _behind = world.add(ObjectType::Placeable, "d", "d", area, [5.0, 0.0, 0.0]);
+    // Facing 90: west, along -x. Equal x come newest first.
+    let west = (area, 0.0, 0.0, 90.0);
+    let cone = (PLACEABLES, SHAPE_CONE);
+    assert_eq!(
+        objects_in_shape(&mut world, None, cone, west, [60.0, 10.0, 0.0], 0),
+        [ahead, off_axis]
+    );
+    assert_eq!(
+        objects_in_shape(&mut world, None, cone, west, [10.0, 60.0, 0.0], 0),
+        [far, ahead]
+    );
+}
+
+/// 0x00670EB0: a shape other than sphere or cone keeps nothing.
+#[test]
+fn objects_in_shape_of_another_shape_keeps_nothing() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let _a = world.add(ObjectType::Placeable, "a", "a", area, [0.0; 3]);
+    for shape in [0, 3] {
+        let found = objects_in_shape(
+            &mut world,
+            None,
+            (PLACEABLES, shape),
+            (area, 0.0, 0.0, 0.0),
+            [10.0, 10.0, 10.0],
+            0,
+        );
+        assert!(found.is_empty());
+    }
+}
+
+/// 0x00670EB0: fC is read by neither shape.
+#[test]
+fn objects_in_shape_reads_no_fc() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let a = world.add(ObjectType::Placeable, "a", "a", area, [-3.0, 0.0, 0.0]);
+    for shape in [SHAPE_SPHERE, SHAPE_CONE] {
+        for c in [0.0, -1.0, 1000.0] {
+            let found = objects_in_shape(
+                &mut world,
+                None,
+                (PLACEABLES, shape),
+                (area, 0.0, 0.0, 90.0),
+                [60.0, 10.0, c],
+                0,
+            );
+            assert_eq!(found, [a], "{shape} {c}");
+        }
+    }
+}
+
+/// 0x00670EB0: the answer is an object array, empty when nothing is kept.
+#[test]
+fn objects_in_shape_answers_an_object_array_even_empty() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let mut ops = vec![int(0), float(0.0), float(0.0), float(1.0)];
+    ops.extend(location(area, 0.0, 0.0, 0.0));
+    ops.extend([
+        int(SHAPE_SPHERE),
+        int(PLACEABLES),
+        Op::Action {
+            command: GET_OBJECTS_IN_SHAPE,
+            args: 7,
+        },
+    ]);
+    let caller = world.module();
+    let got = run(&mut world, caller, ops);
+    assert!(
+        matches!(&got[..], [Value::Array(k, e)] if *k == OBJECTS && e.is_empty()),
+        "{got:?}"
+    );
 }
 
 /// GetObjectsInArea (`GetObjectsInAreaOrAOE` 0x00672CC0, command 0x2C3): with no tag the area's own list, +0x690, in x order, an

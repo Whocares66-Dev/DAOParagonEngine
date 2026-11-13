@@ -187,9 +187,16 @@ pub(super) fn kind_of(bit: i32) -> Option<ObjectType> {
 }
 
 impl Functions<'_> {
-    /// The objects of a type in a shape, in id order: of `among` if given, else of the world.
+    /// `ScriptCommand::FilterOrGetObjectsInShape` (0x00670EB0): the objects of `among` (FilterObjectsInShape, the array
+    /// given, in its order, repeats kept, whatever area each is in: the location's area is not asked) or, with none
+    /// (GetObjectsInShape), of the location's area's list (+0x690, in its x order, [`crate::world::creature::area_by_x`];
+    /// none where the location's area is no area, `GetAreaById` 0x00671040) that are in the shape. An id is kept when it
+    /// names an object (`GetObjectById` 0x006710B5), active (slot 0x6C of +0x70, 0x006710CD), of the type mask
+    /// (`IsOfTypeMask` 0x006710DE), with `exclude_dead` not dead (`ForScript_IsDead` 0x00695300, any object whose health
+    /// is at or below 0: [`crate::world::World::is_dead`]), and in the shape ([`in_shape`], the object's personal space its
+    /// slot 39, 0x9C).
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn in_shape(
+    pub(super) fn filter_or_get_objects_in_shape(
         &self,
         among: Option<Vec<u32>>,
         kind: i32,
@@ -199,20 +206,15 @@ impl Functions<'_> {
         b: f32,
         exclude_dead: bool,
     ) -> Vec<Value> {
-        // GetObjectsInShape walks the location's area's objects (area +0x690); FilterObjectsInShape the array given,
-        // whatever area each is in (0x00670EB0: GetAreaById is asked only without an array).
-        let any_area = among.is_some();
-        let mut ids = among.unwrap_or_else(|| {
-            let mut ids = self.world.ids();
-            ids.sort_unstable();
-            ids
+        let mut ids = among.unwrap_or_else(|| match self.world.get(l.area) {
+            Some(area) if area.kind == ObjectType::Area => crate::world::creature::area_by_x(self.world, l.area),
+            _ => Vec::new(),
         });
         ids.retain(|&id| {
             self.world.get(id).is_some_and(|o| {
-                (any_area || o.area == l.area)
-                    && o.active
+                o.active
                     && o.kind.bit() & kind != 0
-                    && !(exclude_dead && self.world.creature_dead(id))
+                    && !(exclude_dead && self.world.is_dead(id))
                     && in_shape(
                         o.position,
                         crate::combat::attack::space_of_target(self, id),

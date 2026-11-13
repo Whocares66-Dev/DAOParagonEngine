@@ -835,7 +835,7 @@ impl Functions<'_> {
                 let b = m.pop_float()?;
                 m.pop_float()?; // fC: no shape here uses it
                 let exclude_dead = m.pop_int()? != 0;
-                let found = self.in_shape(among, kind, shape, &l, a, b, exclude_dead);
+                let found = self.filter_or_get_objects_in_shape(among, kind, shape, &l, a, b, exclude_dead);
                 m.push(Value::Array(OBJECTS, found));
             }
             CHECK_LINE_OF_SIGHT_OBJECT => {
