@@ -1072,8 +1072,9 @@ fn cut_alpha(cutoff: f32) -> f32 {
 /// cards and leaf meshes, whose pixel shaders write their alpha by it, show as ghosts: each kind's draw turns on its
 /// material's fade override (`SetMaterialOpacity` mode 2, 0x00534D86 and on), which `SpeedTreeModel::CreateMaterials`
 /// (0x0052D870) gave all four, the branch's too, blending SRCALPHA over INVSRCALPHA with no depth write (render/state.rs's
-/// `FadeMode::Tree`, whatever SPT_Branch.sta says). The billboards do not read it and are not in the list. INFERRED
-/// (#169): that the multiplier dims the draw.
+/// `FadeMode::Tree`, whatever SPT_Branch.sta says). The billboards are not faded: `DrawFadedInstances` selects only kinds
+/// 1, 2, 4 and 8 (`SelectKind` 0x0052DD60 at 0x00534D63, 0x00534D9F, 0x00534DDB, 0x00534E17), and CreateMaterials
+/// overrides only those four materials. INFERRED (#169): that the multiplier dims the draw.
 fn tree_cut_fade(
     cutoff: Res<crate::camera::cutoff::SceneCutoff>,
     added: Query<(), Added<TreeLod>>,
