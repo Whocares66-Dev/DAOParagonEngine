@@ -454,6 +454,43 @@ mod tests {
         assert_ne!(scene_flags("popuplayer"), 0);
     }
 
+    /// `GUIWorldMap::GUIWorldMap` (0x0072ECE0) builds its scene from the name and file "WorldMap" (0x00B153A4, pushed at
+    /// 0x0072ED0A and 0x0072ED18): the world map's movie has its own flags and b, not the 0 of a movie no scene is built from.
+    #[test]
+    fn gui_world_map_0x0072ece0_is_the_worldmap_movies_scene() {
+        assert_ne!(scene_flags("worldmap"), 0);
+        assert_ne!(scene_b("worldmap"), 0);
+        assert_eq!(scene_flags("nosuchmovie"), 0);
+        assert_eq!(scene_b("nosuchmovie"), 0);
+    }
+
+    /// 0x0072ECE0 passes flags 0x10 (0x0072ED2E): the loading flag alone, so the world map runs while the loading task runs
+    /// (it is the screen of a travel's load) and is not modal.
+    #[test]
+    fn gui_world_map_0x0072ece0_flags_are_the_loading_flag_alone() {
+        assert_eq!(scene_flags("worldmap"), FLAG_LOADING);
+        assert_eq!(scene_flags("worldmap") & FLAG_MODAL, 0);
+        assert!(runs_in_load(true, scene_flags("worldmap")));
+        assert!(runs_in_load(false, scene_flags("worldmap")));
+    }
+
+    /// 0x0072ECE0 passes b 8 (0x0072ED30): the show (0x00A55820) puts the book's backing up, and neither switches the
+    /// world off nor plays the click.
+    #[test]
+    fn gui_world_map_0x0072ece0_b_is_the_book_bit_alone() {
+        assert_eq!(scene_b("worldmap"), SCENE_B_BOOK);
+        assert_eq!(scene_b("worldmap") & SCENE_B_WORLD_OFF, 0);
+        assert_eq!(scene_b("worldmap") & SCENE_B_CLICK, 0);
+    }
+
+    /// 0x0072ECE0's b has no outro bit, so `GUIScene`'s Close (0x00A55910, from `GUIWorldMap::Close` 0x0072EF40) closes the
+    /// screen at once and the movie is finished, which sends WorldMapClosed: unlike a loading screen with an outro.
+    #[test]
+    fn gui_world_map_0x0072ece0_has_no_outro_so_every_close_finishes_it() {
+        assert_eq!(scene_b("worldmap") & SCENE_B_OUTRO, 0);
+        assert_ne!(scene_b("load_town") & SCENE_B_OUTRO, 0);
+    }
+
     /// 0x00A55A70, the JNZ at 0x00A55A7E taken: an attribute that is not the scene's "Cached" brings no lookup, no read
     /// of the attribute and no call.
     #[test]
