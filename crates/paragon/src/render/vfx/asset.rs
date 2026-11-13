@@ -273,15 +273,12 @@ impl EffectLibrary {
         if model.is_empty() {
             return Err("its row names no model".into());
         }
-        let file = if model.ends_with(".mmh") {
-            model.clone()
-        } else {
-            format!("{model}.mmh")
-        };
-        let mut effect = install
-            .read(&file)
-            .and_then(|b| Effect::parse(&b))
-            .map_err(|e| format!("{file}: {e}"))?;
+        let mut file = String::new();
+        let mut effect = paragon_core::model_node::create_model_node(&model, |name| {
+            file = name.to_owned();
+            install.read(name).and_then(|b| Effect::parse(&b))
+        })
+        .map_err(|e| format!("{file}: {e}"))?;
         halve_age_map_scales(&mut effect);
         let tree = format!("{}.anb", row.tree.trim().to_ascii_lowercase());
         let phases = PHASES.map(|animation| {
