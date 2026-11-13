@@ -257,8 +257,8 @@ pub(crate) struct EmitterSim {
     pub(crate) previous: Option<(Affine3A, Affine3A)>,
     /// A ribbon's own state, made at its first step.
     pub(crate) ribbon: Option<Ribbon>,
-    /// Its distance fade (+0x4F4), 1 at first: a second from shown to gone.
-    pub(crate) fade: f32,
+    /// Its distance fade: a second from shown to gone.
+    pub(crate) fade: DistanceFade,
     /// The shapes its particles are born on, in the level's space this frame, and each one's carry of the births
     /// not yet whole (0x005420F0's per-record accumulator).
     pub(crate) shapes: Vec<WorldShape>,
@@ -302,7 +302,7 @@ impl EmitterSim {
             armed: false,
             previous: None,
             ribbon: None,
-            fade: 1.0,
+            fade: DistanceFade::default(),
             shapes: Vec::new(),
             shares: Vec::new(),
             mesh_entity: Entity::PLACEHOLDER,
@@ -541,21 +541,26 @@ pub(crate) fn simulate_emitters(
             );
             sim.previous = Some((now, frame));
             let at = Vec3::from(now.translation);
-            // The distance fade (0x00467380): toward 1 within its LOD's distance of the eye, toward
-            // 0 past it, at most 0.1 a frame (a second whole); at 0 it is hidden. The driver restarts the direction each
-            // frame (FadeIn 0x0053DCD0, FadeOut 0x0053DCB0), so the emitter's own step (UpdateDistanceFade 0x0053F070) is
-            // this one move.
+            // The distance fade (UpdateEmitters 0x00467380): the fade first moves by the frame's seconds, at most 0.1, the
+            // way the frame before turned it (UpdateDistanceFade 0x0053F070, called at 0x00467420); then it is turned toward
+            // 1 within its LOD's distance of the eye (FadeIn 0x0053DCD0, 0x0046748E) and toward 0 past it (FadeOut
+            // 0x0053DCB0, 0x00467576).
             // The level's distances are set by SetGraphicsDetailLevel, which the start-up and a changed option both call.
             let reach = lod_distances
                 .get(emitter.lod as usize)
                 .or(lod_distances.last())
                 .copied()
                 .unwrap_or_default();
-            sim.fade = distance_fade(sim.fade, at.distance_squared(eye.at) < reach * reach, real_step);
+            sim.fade.update_distance_fade(real_step.min(MOST_STEP));
+            if at.distance_squared(eye.at) < reach * reach {
+                sim.fade.fade_in();
+            } else {
+                sim.fade.fade_out();
+            }
             // The cutoff's walk (0x004670C0) sets the emitter nodes' opacity (+0x4E0) to the scene's cutoff for an owner with
             // Object flag bit 8; at 0 they are drawn at 0 (DAOLib dev/CAMERA.md, "The cutoff").
             let cut = emitter_cutoff_opacity(effect.cut_away, cutoff.shown);
-            let opacity = effect.opacity * sim.fade * cut;
+            let opacity = effect.opacity * sim.fade.amount * cut;
             draw_splats(sim, emitter, &mut *meshes, &mut visibility);
             let material = asset.materials.get(sim.item).and_then(Option::as_ref);
             if let Some(VfxMaterial::Mesh(chunks, base)) = material {
@@ -580,7 +585,8 @@ pub(crate) fn simulate_emitters(
             // 0x00550D80) over a bigger particle: the one `fill` below.
             let tangents = matches!(material, Some(VfxMaterial::Distortion(_)));
             // A cleared emit bit skips the fill, so nothing of the emitter draws (0x00553C69, render's filled byte 0x0055012A).
-            let filled = if emit && sim.fade > 0.0 && cut > 0.0 {
+            // An emitter faded out is hidden until it is turned back in (node flag 0x400, UpdateDistanceFade 0x0053F070).
+            let filled = if emit && !sim.fade.hidden && cut > 0.0 {
                 fill(sim, emitter, &eye, at, effect.scale, opacity, tangents, budget, meshes)
             } else {
                 None
@@ -673,12 +679,78 @@ pub(crate) fn life_share(p: &Particle) -> f32 {
     }
 }
 
-/// An emitter's distance fade (+0x4F4) after a frame of `real_step` seconds (at most `MOST_STEP`): up toward 1 within its
-/// LOD's reach (FadeIn 0x0053DCD0), down toward 0 past it (FadeOut 0x0053DCB0: only while it is above 0), ending at
-/// exactly 0 or 1 (UpdateDistanceFade 0x0053F070).
-fn distance_fade(fade: f32, within: bool, real_step: f32) -> f32 {
-    let toward = if within { 1.0 } else { -1.0 };
-    (fade + toward * real_step.min(MOST_STEP)).clamp(0.0, 1.0)
+/// The fade's direction while it fades in (the `FLD1` FadeIn stores, 0x0053DCD0).
+const FADING_IN: f32 = 1.0;
+
+/// The fade's direction while it fades out (the float at 0x00AE2E00, stored by FadeOut at 0x0053DCC5).
+const FADING_OUT: f32 = -1.0;
+
+/// The fade at its full (the `FLD1` at 0x0053F0A6), which is also its start (0x00542010).
+const FULL_FADE: f32 = 1.0;
+
+/// An emitter's distance fade: its amount (+0x4F4), its direction (+0x4F8) and whether the emitter is hidden for it (the
+/// node's flag 0x400). The constructor (0x00541E00) starts it full and still (0x00542024, 0x00542037), and shown
+/// (0x00541E77).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DistanceFade {
+    pub(crate) amount: f32,
+    direction: f32,
+    pub(crate) hidden: bool,
+}
+
+impl Default for DistanceFade {
+    fn default() -> Self {
+        Self {
+            amount: FULL_FADE,
+            direction: 0.0,
+            hidden: false,
+        }
+    }
+}
+
+impl DistanceFade {
+    /// `GraphicsStructures::ObjectNodeEmitter::FadeIn` (0x0053DCD0): turned toward full while below it.
+    pub(crate) fn fade_in(&mut self) {
+        if self.amount < FULL_FADE {
+            self.direction = FADING_IN;
+        }
+    }
+
+    /// `GraphicsStructures::ObjectNodeEmitter::FadeOut` (0x0053DCB0): turned toward 0 while above it.
+    pub(crate) fn fade_out(&mut self) {
+        if self.amount > 0.0 {
+            self.direction = FADING_OUT;
+        }
+    }
+
+    /// `GraphicsStructures::ObjectNodeEmitter::UpdateDistanceFade` (0x0053F070): `dt` seconds of the fade the way it is
+    /// turned. Fading in, the emitter is shown, the fade gains `dt` while below full, and at full or past it it is set to
+    /// full and is still. Fading out, it loses `dt` while above 0, and at 0 or below it is set to 0, is still and the
+    /// emitter is hidden. Still, nothing changes.
+    ///
+    /// Left: the exe passes a changed flag word on to Umbra's culler (SyncUmbraProperties 0x0053AD40, at 0x0053F09F and
+    /// 0x0053F143). Paragon has no Umbra: `simulate_emitters` reads `hidden` each frame to fill and show the mesh.
+    pub(crate) fn update_distance_fade(&mut self, dt: f32) {
+        if self.direction > 0.0 {
+            self.hidden = false;
+            if self.amount < FULL_FADE {
+                self.amount += dt;
+            }
+            if self.amount >= FULL_FADE {
+                self.direction = 0.0;
+                self.amount = FULL_FADE;
+            }
+        } else if self.direction < 0.0 {
+            if self.amount > 0.0 {
+                self.amount -= dt;
+            }
+            if self.amount <= 0.0 {
+                self.direction = 0.0;
+                self.amount = 0.0;
+                self.hidden = true;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -720,18 +792,31 @@ mod tests {
         assert_eq!(emitter_cutoff_opacity(true, fade.shown), 1.0);
     }
 
+    /// A fade of `amount`, turned `direction`, shown.
+    fn fade_at(amount: f32, direction: f32) -> DistanceFade {
+        DistanceFade {
+            amount,
+            direction,
+            hidden: false,
+        }
+    }
+
     #[test]
     fn an_emitter_past_its_reach_fades_out_by_the_frame_step() {
-        assert_eq!(distance_fade(1.0, false, 0.0625), 0.9375);
-        assert_eq!(distance_fade(0.5, false, 0.03125), 0.46875);
-        // A long frame moves it by the engine's longest step alone.
-        assert_eq!(distance_fade(1.0, false, 2.0), 1.0 - MOST_STEP);
+        let mut fade = fade_at(1.0, 0.0);
+        fade.fade_out();
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade, fade_at(0.9375, FADING_OUT));
+        fade.update_distance_fade(0.03125);
+        assert_eq!(fade, fade_at(0.90625, FADING_OUT));
     }
 
     #[test]
     fn an_emitter_past_its_reach_already_faded_out_stays_at_0() {
-        assert_eq!(distance_fade(0.0, false, 0.0625), 0.0);
-        assert_eq!(distance_fade(0.0, false, 2.0), 0.0);
+        let mut fade = fade_at(0.0, 0.0);
+        fade.fade_out();
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade, fade_at(0.0, 0.0));
     }
 
     /// The generator state whose next state is `next` (0x343FD is odd, so it has an inverse mod 2^32).
@@ -785,45 +870,161 @@ mod tests {
 
     #[test]
     fn an_emitter_within_its_reach_fades_in_by_the_frame_step() {
-        assert_eq!(distance_fade(0.0, true, 0.0625), 0.0625);
-        assert_eq!(distance_fade(0.5, true, 0.03125), 0.53125);
-        // A long frame moves it by the engine's longest step alone.
-        assert_eq!(distance_fade(0.0, true, 2.0), MOST_STEP);
+        let mut fade = fade_at(0.0, 0.0);
+        fade.fade_in();
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade, fade_at(0.0625, FADING_IN));
+        fade.update_distance_fade(0.03125);
+        assert_eq!(fade, fade_at(0.09375, FADING_IN));
     }
 
     #[test]
     fn an_emitter_within_its_reach_already_faded_in_stays_at_1() {
-        assert_eq!(distance_fade(1.0, true, 0.0625), 1.0);
-        assert_eq!(distance_fade(1.0, true, 2.0), 1.0);
-    }
-
-    #[test]
-    fn a_faded_out_emitter_fading_in_is_drawn_after_one_update() {
-        // Hidden at 0; the update that turns it in also adds its step, so the draw gate (fade above 0) opens at once.
-        let faded = distance_fade(0.015625, false, 0.0625);
-        assert_eq!(faded, 0.0);
-        assert!(distance_fade(faded, true, 0.0625) > 0.0);
-        assert!(distance_fade(faded, true, 0.001) > 0.0);
+        let mut fade = fade_at(1.0, 0.0);
+        fade.fade_in();
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade, fade_at(1.0, 0.0));
     }
 
     #[test]
     fn a_fade_in_past_1_ends_at_exactly_1() {
-        assert_eq!(distance_fade(0.984375, true, 0.0625), 1.0);
+        let mut fade = fade_at(0.984375, FADING_IN);
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade, fade_at(1.0, 0.0));
         // Then it is let back out from 1, not from above it.
-        assert_eq!(
-            distance_fade(distance_fade(0.984375, true, 0.0625), false, 0.0625),
-            0.9375
-        );
+        fade.fade_out();
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade.amount, 0.9375);
     }
 
     #[test]
     fn a_fade_out_past_0_ends_at_exactly_0() {
-        assert_eq!(distance_fade(0.015625, false, 0.0625), 0.0);
+        let mut fade = fade_at(0.015625, FADING_OUT);
+        fade.update_distance_fade(0.0625);
+        assert_eq!((fade.amount, fade.direction), (0.0, 0.0));
         // Then it is let back in from 0, not from below it.
+        fade.fade_in();
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade.amount, 0.0625);
+    }
+
+    /// A fade of `amount`, turned `direction`, hidden.
+    fn hidden_at(amount: f32, direction: f32) -> DistanceFade {
+        DistanceFade {
+            hidden: true,
+            ..fade_at(amount, direction)
+        }
+    }
+
+    #[test]
+    fn a_fade_turned_in_gains_the_step_below_full() {
+        let mut fade = fade_at(0.25, FADING_IN);
+        fade.update_distance_fade(0.5);
+        assert_eq!(fade, fade_at(0.75, FADING_IN));
+    }
+
+    #[test]
+    fn a_fade_turned_in_stops_at_full_and_is_still() {
+        let mut fade = fade_at(0.75, FADING_IN);
+        fade.update_distance_fade(0.5);
+        assert_eq!(fade, fade_at(FULL_FADE, 0.0), "past full it is full");
+        let mut fade = fade_at(0.5, FADING_IN);
+        fade.update_distance_fade(0.5);
+        assert_eq!(fade, fade_at(FULL_FADE, 0.0), "at full exactly");
+        let mut fade = fade_at(FULL_FADE, FADING_IN);
+        fade.update_distance_fade(0.25);
+        assert_eq!(fade, fade_at(FULL_FADE, 0.0), "already full, it gains nothing");
+    }
+
+    #[test]
+    fn a_fade_turned_in_shows_the_emitter_on_every_step() {
+        let mut fade = hidden_at(0.0, FADING_IN);
+        fade.update_distance_fade(0.25);
+        assert_eq!(fade, fade_at(0.25, FADING_IN));
+        let mut fade = hidden_at(FULL_FADE, FADING_IN);
+        fade.update_distance_fade(0.25);
+        assert_eq!(fade, fade_at(FULL_FADE, 0.0), "shown even when already full");
+        let mut fade = hidden_at(0.0, FADING_IN);
+        fade.update_distance_fade(0.0);
+        assert_eq!(fade, fade_at(0.0, FADING_IN), "shown with no time gone");
+    }
+
+    #[test]
+    fn a_fade_turned_out_loses_the_step_above_zero() {
+        let mut fade = fade_at(0.75, FADING_OUT);
+        fade.update_distance_fade(0.5);
+        assert_eq!(fade, fade_at(0.25, FADING_OUT), "still shown and still turned out");
+    }
+
+    #[test]
+    fn a_fade_turned_out_stops_at_zero_still_and_hidden() {
+        let mut fade = fade_at(0.25, FADING_OUT);
+        fade.update_distance_fade(0.5);
+        assert_eq!(fade, hidden_at(0.0, 0.0), "past 0 it is 0");
+        let mut fade = fade_at(0.5, FADING_OUT);
+        fade.update_distance_fade(0.5);
+        assert_eq!(fade, hidden_at(0.0, 0.0), "at 0 exactly");
+        let mut fade = fade_at(0.0, FADING_OUT);
+        fade.update_distance_fade(0.25);
         assert_eq!(
-            distance_fade(distance_fade(0.015625, false, 0.0625), true, 0.0625),
-            0.0625
+            fade,
+            hidden_at(0.0, 0.0),
+            "already at 0, it loses nothing and is hidden"
         );
+    }
+
+    #[test]
+    fn a_still_fade_changes_nothing() {
+        for fade in [
+            fade_at(0.5, 0.0),
+            fade_at(0.0, 0.0),
+            fade_at(FULL_FADE, 0.0),
+            hidden_at(0.0, 0.0),
+            hidden_at(0.5, 0.0),
+        ] {
+            let mut stepped = fade;
+            stepped.update_distance_fade(0.25);
+            assert_eq!(stepped, fade);
+        }
+    }
+
+    #[test]
+    fn each_frame_steps_the_way_the_frame_before_turned_the_fade() {
+        // UpdateEmitters steps, then turns (0x00467420 before 0x0046748E or 0x00467576).
+        let mut fade = DistanceFade::default();
+        assert_eq!(fade, fade_at(FULL_FADE, 0.0), "a new emitter is full, still and shown");
+        // Frame 1, far: the step finds it still, then it is turned out.
+        fade.update_distance_fade(0.25);
+        fade.fade_out();
+        assert_eq!(
+            fade,
+            fade_at(FULL_FADE, FADING_OUT),
+            "not moved on the frame it is turned"
+        );
+        // Frame 2, near: the step follows frame 1's turn, then it is turned in.
+        fade.update_distance_fade(0.25);
+        fade.fade_in();
+        assert_eq!(fade, fade_at(0.75, FADING_IN));
+        // Frame 3, near: it gains, stops at full, and a fade in leaves it still.
+        fade.update_distance_fade(0.25);
+        fade.fade_in();
+        assert_eq!(fade, fade_at(FULL_FADE, 0.0));
+    }
+
+    #[test]
+    fn a_hidden_emitter_stays_hidden_until_the_step_after_it_is_turned_in() {
+        // Faded out: hidden and still, so a fade out no longer turns it (FadeOut 0x0053DCB0 needs a fade above 0).
+        let mut fade = fade_at(0.25, FADING_OUT);
+        fade.update_distance_fade(0.25);
+        fade.fade_out();
+        assert_eq!(fade, hidden_at(0.0, 0.0));
+        // The frame it comes near: the step finds it still, so it is hidden yet; then it is turned in.
+        fade.update_distance_fade(0.25);
+        fade.fade_in();
+        assert_eq!(fade, hidden_at(0.0, FADING_IN));
+        // The next frame's step shows it.
+        fade.update_distance_fade(0.25);
+        assert_eq!(fade, fade_at(0.25, FADING_IN));
     }
 
     #[test]

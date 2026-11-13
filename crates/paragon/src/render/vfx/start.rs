@@ -6,7 +6,7 @@ use crate::creature::model_parts::{CrustHook, PhysicsPart};
 use crate::render::material::ATTRIBUTE_VFX_FRAME;
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::{EffectAsset, EffectLibrary};
-use crate::render::vfx::emitter::{EmitterSim, Live};
+use crate::render::vfx::emitter::{DistanceFade, EmitterSim, Live};
 use crate::render::vfx::lights::LightSim;
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use crate::render::vfx::playing::{
@@ -950,7 +950,7 @@ pub(crate) fn spawn_effect(
                 armed: false,
                 previous: None,
                 ribbon: None,
-                fade: 1.0,
+                fade: DistanceFade::default(),
                 shapes: Vec::new(),
                 shares: Vec::new(),
                 chunky: Vec::new(),
