@@ -606,6 +606,24 @@ impl Wind {
         }
     }
 
+    /// `SpeedTreeWorld::CreateWindProxy` 0x00536570: a new wind proxy of the world at `position`
+    /// ([`WindProxy::new`], 0x0052E630 at 0x0053658A: one `rand()` drawn), which picks its instance of the world's wind
+    /// (`winds`, the instances at +0x4, none when `SetWind` 0x005329C0 stored none) at once ([`WindProxy::update_wind`],
+    /// 0x0052D0E0 at 0x0053659B) and is then appended to the world's proxies (`proxies`, the vector at +0xC,
+    /// `push_back` at 0x005365A8). The world keeps it; what is returned is where (the exe returns the proxy itself,
+    /// 0x005365AE). A failed allocation (0x00536580) is not modelled.
+    pub fn create_wind_proxy(
+        winds: Option<&[Self]>,
+        proxies: &mut Vec<WindProxy>,
+        position: [f32; 3],
+        rand: &mut dyn FnMut() -> u32,
+    ) -> usize {
+        let mut proxy = WindProxy::new(position, rand);
+        proxy.update_wind(winds);
+        proxies.push(proxy);
+        proxies.len() - 1
+    }
+
     /// `WindInstance::WindInstance` 0x00A572E0 with its counts set: everything 0, the matrices [`DEFAULT_MATRIX`].
     fn at_rest(parameters: WindParameters) -> Self {
         // `SetMatrixAndLeafAngleCounts` 0x00A56B10 and `SetNumWindMatricesAndLeafAngles` 0x00A571F0: 1 to 7 matrices, at least one leaf angle.
@@ -2925,5 +2943,106 @@ mod tests {
         ];
         Wind::update_wind_proxies(Some(&winds), &mut proxies);
         assert_eq!(proxies.map(|p| p.wind), [Some(2), Some(2)]);
+    }
+
+    /// The new proxy is at the position given (`WindProxy::WindProxy` 0x0052E630 passed it at 0x00536586).
+    #[test]
+    fn create_wind_proxy_0x00536570_keeps_the_position() {
+        let winds = Wind::create(5);
+        let mut proxies = Vec::new();
+        let at = Wind::create_wind_proxy(Some(&winds), &mut proxies, [-4.5, 0.25, 1e6], &mut || 7);
+        assert_eq!(proxies[at].position, [-4.5, 0.25, 1e6]);
+    }
+
+    /// One `rand()` of the shared stream is drawn, and the fraction is it over 32767.
+    #[test]
+    fn create_wind_proxy_0x00536570_draws_the_crt_stream_once() {
+        let winds = Wind::create(5);
+        let mut stream = crate::random::Randoms::default();
+        let mut other = stream;
+        let want = other.crt_rand();
+        let mut proxies = Vec::new();
+        let at = Wind::create_wind_proxy(Some(&winds), &mut proxies, [0.0; 3], &mut || stream.crt_rand());
+        assert_eq!(stream, other, "one draw");
+        assert_eq!(proxies[at].fraction, (f64::from(want) / WIND_PROXY_RAND_SCALE) as f32);
+    }
+
+    /// The proxy has already picked by its fraction (`UpdateWind` 0x0052D0E0 at 0x0053659B), not none as
+    /// `WindProxy::WindProxy` leaves it.
+    #[test]
+    fn create_wind_proxy_0x00536570_picks_at_once() {
+        let winds = Wind::create(5);
+        let mut proxies = Vec::new();
+        for draw in [0u32, 16384, 32767, 13000] {
+            let at = Wind::create_wind_proxy(Some(&winds), &mut proxies, [0.0; 3], &mut || draw);
+            let fraction = (f64::from(draw) / WIND_PROXY_RAND_SCALE) as f32;
+            assert_eq!(proxies[at].wind, picked(&winds, fraction));
+        }
+        let got: Vec<_> = proxies.iter().map(|p| p.wind).collect();
+        assert_eq!(got, [Some(0), Some(2), Some(4), Some(1)]);
+    }
+
+    /// The pick is the instance of the world's wind its fraction reads.
+    #[test]
+    fn create_wind_proxy_0x00536570_the_pick_is_the_loaded_instance() {
+        let mut winds = Wind::create(5);
+        winds[4].set_strength_and_direction(0.5, [0.0, 0.0, 1.0], true);
+        let mut proxies = Vec::new();
+        let at = Wind::create_wind_proxy(Some(&winds), &mut proxies, [0.0; 3], &mut || 32767);
+        let index = proxies[at].wind.unwrap();
+        assert_eq!(winds[index].strength_and_direction(), (0.5, [0.0, 0.0, 1.0]));
+    }
+
+    /// Without a wind, or with one of no instances, the new proxy picks none, and is still kept.
+    #[test]
+    fn create_wind_proxy_0x00536570_without_a_wind_picks_none() {
+        let mut proxies = Vec::new();
+        let at = Wind::create_wind_proxy(None, &mut proxies, [0.0; 3], &mut || 100);
+        assert_eq!(proxies[at].wind, None);
+        let at = Wind::create_wind_proxy(Some(&[]), &mut proxies, [0.0; 3], &mut || 100);
+        assert_eq!(proxies[at].wind, None);
+        assert_eq!(proxies.len(), 2);
+    }
+
+    /// The proxy goes on the end of the world's proxies (`push_back` at 0x005365A8), those there left as they were.
+    #[test]
+    fn create_wind_proxy_0x00536570_appends_to_the_proxies() {
+        let winds = Wind::create(5);
+        let earlier = [
+            WindProxy {
+                wind: Some(3),
+                ..proxy(0.1)
+            },
+            proxy(0.9),
+        ];
+        let mut proxies = earlier.to_vec();
+        Wind::create_wind_proxy(Some(&winds), &mut proxies, [5.0, 6.0, 7.0], &mut || 0);
+        assert_eq!(proxies.len(), 3);
+        assert_eq!(proxies[..2], earlier);
+        assert_eq!(proxies[2].position, [5.0, 6.0, 7.0]);
+        assert_eq!(proxies[2].wind, Some(0));
+    }
+
+    /// What is returned finds the new proxy among the world's: the last.
+    #[test]
+    fn create_wind_proxy_0x00536570_returns_the_new_proxy() {
+        let winds = Wind::create(5);
+        let mut proxies = vec![proxy(0.2), proxy(0.4)];
+        let at = Wind::create_wind_proxy(Some(&winds), &mut proxies, [9.0, 8.0, 7.0], &mut || 32767);
+        assert_eq!(at, 2);
+        assert_eq!(proxies[at].position, [9.0, 8.0, 7.0]);
+        assert_eq!(proxies[at].fraction, 1.0);
+    }
+
+    /// A later `UpdateWindProxies` 0x005324E0 re-picks the made proxy with the rest, by the same fraction.
+    #[test]
+    fn create_wind_proxy_0x00536570_is_re_picked_by_update_wind_proxies() {
+        let five = Wind::create(5);
+        let two = Wind::create(2);
+        let mut proxies = Vec::new();
+        let at = Wind::create_wind_proxy(Some(&five), &mut proxies, [0.0; 3], &mut || 32767);
+        assert_eq!(proxies[at].wind, Some(4));
+        Wind::update_wind_proxies(Some(&two), &mut proxies);
+        assert_eq!(proxies[at].wind, Some(1));
     }
 }
