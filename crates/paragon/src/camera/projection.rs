@@ -557,4 +557,53 @@ mod tests {
         app.update();
         assert_eq!(planes(&app, camera), (0.25, 4000.0));
     }
+
+    /// `ICameraInternal::GetNear` (0x00465750, FLD [ECX+0x130]) through `SceneClip`.
+    fn get_near(app: &App) -> f32 {
+        app.world().resource::<SceneClip>().near
+    }
+
+    /// 0x00465750: the near plane read back is the one `SetNearFar` (0x00465670) stored, unclamped and unreplaced, even 0
+    /// or one past the far plane.
+    #[test]
+    fn get_near_reads_back_the_near_plane_as_set() {
+        let (mut app, _) = clip_app();
+        for near in [0.25, 0.0, 5000.0] {
+            set_near_far(&mut app, near, 4000.0);
+            app.update();
+            assert_eq!(get_near(&app), near);
+        }
+    }
+
+    /// 0x00465750: before any other set, the near plane is the area's (0x0040AE60 through `SetNearFar`).
+    #[test]
+    fn get_near_starts_at_the_area_near_plane() {
+        let (mut app, camera) = clip_app();
+        assert_eq!(get_near(&app), AREA_NEAR);
+        app.update();
+        assert_eq!(get_near(&app), AREA_NEAR);
+        assert_eq!(planes(&app, camera).0, AREA_NEAR);
+    }
+
+    /// 0x00465750 is a load and a return: reading the near plane does not mark the projection dirty (+0x30), so a projection
+    /// changed since is not rebuilt, and the far plane stays as set.
+    #[test]
+    fn get_near_changes_nothing() {
+        let (mut app, camera) = clip_app();
+        set_near_far(&mut app, 0.5, 300.0);
+        app.update();
+        if let Some(mut projection) = app.world_mut().get_mut::<Projection>(camera) {
+            if let Projection::Perspective(p) = projection.as_mut() {
+                p.near = 2.0;
+                p.far = 3.0;
+            }
+        }
+        assert_eq!(get_near(&app), 0.5);
+        app.update();
+        assert_eq!(planes(&app, camera), (2.0, 3.0));
+        assert_eq!(
+            *app.world().resource::<SceneClip>(),
+            SceneClip { near: 0.5, far: 300.0 }
+        );
+    }
 }
