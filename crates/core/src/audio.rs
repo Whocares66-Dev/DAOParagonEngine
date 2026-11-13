@@ -1144,4 +1144,33 @@ mod tests {
         assert_eq!(limited_fade_out_ms(true, true, 34), 34);
         assert_eq!(limited_fade_out_ms(false, false, 34), 34);
     }
+
+    // LessByDistance 0x005B6180: `a` goes before `b` only when its distance is strictly less, so the nearer instance
+    // ranks first wherever it sits in the group, and two at the same distance keep the group's order.
+    #[test]
+    fn the_nearer_instance_ranks_first_and_equal_distances_keep_the_group_order() {
+        let mut far = limited(5.0, false);
+        far.max_playbacks = 1;
+        let mut near = limited(3.0, false);
+        near.max_playbacks = 1;
+        assert_eq!(
+            update_playback_limits(&[far, near], [0.0; 3]),
+            vec![LimitOrder::Start(1)]
+        );
+        assert_eq!(
+            update_playback_limits(&[near, far], [0.0; 3]),
+            vec![LimitOrder::Start(0)]
+        );
+        // Same distance on either side of the listener: the first in the group is the nth, the second is past the limit.
+        let mut other = limited(-5.0, false);
+        other.max_playbacks = 1;
+        assert_eq!(
+            update_playback_limits(&[far, other], [0.0; 3]),
+            vec![LimitOrder::Start(0)]
+        );
+        assert_eq!(
+            update_playback_limits(&[other, far], [0.0; 3]),
+            vec![LimitOrder::Start(0)]
+        );
+    }
 }
