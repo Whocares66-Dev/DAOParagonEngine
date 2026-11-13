@@ -466,6 +466,12 @@ impl MaterialObject {
             .find(|r| r.name.eq_ignore_ascii_case("mml_tLightmap"))
     }
 
+    /// `MaterialObjectInstance::HasTextureParameters` (0x004F2990): whether the object declares any texture, its
+    /// declarations (`GetDeclaredTextures` 0x004FE910, the vector at +0x10C) not empty (0x004F29A6 to 0x004F29AA).
+    fn has_texture_parameters(&self) -> bool {
+        !self.texture_requests.is_empty()
+    }
+
     /// The object as an instance holding parameters of its own gives them to its pass: the instance's vectors and
     /// floats before the object's (`apply_pass_parameters`, a request taken by its kind and name), the textures being
     /// read from `own` where they are bound. The object's parameters are text with no kind, so a kind is told by its
@@ -541,8 +547,10 @@ impl MaterialObject {
 
 /// The lightmap a room model's mesh node takes: `ApplyLightmapsOrTextureVariant` (0x00573380, DAOLib dev/MATERIALS.md,
 /// "The atlas against the variant"). A model whose atlas list is not empty takes the atlas, whatever its variant: the
-/// first record naming the node (0x00548860), the record's file on `mml_tLightmap` with its four floats, and a node no
-/// record names is left alone. Only with the list empty does `EnvModelInstanceID` apply (`SetTextureVariant`
+/// first record naming the node (`Object::ApplyLightmapRecords` 0x00548860), the record's file on `mml_tLightmap` with
+/// its four floats, and a node no record names is left alone. A node whose material object declares no texture
+/// (`textured` false: `HasTextureParameters` 0x004F2990 is false, JZ 0x00548980 at 0x00548903) is left alone whatever
+/// the records name: its record is not looked for. Only with the list empty does `EnvModelInstanceID` apply (`SetTextureVariant`
 /// 0x005459E0, name 0x0055AB10): a node whose material has the RequiresID lightmap texture (`request`, its
 /// `AddTextureRequest` 0x00500DF0 record) gets the request's base + the id + its MMHID + the request's extension
 /// (0x004F63CE to 0x004F63F1: `LM` + the id + its MMHID + `.dds` for the shipped `LM.dds`). Never both. The variant sets no offset and scale (`ApplyTextureVariant` 0x0055AB10 only calls
@@ -555,9 +563,10 @@ fn choose_lightmap(
     instance_id: &str,
     mmhid: &str,
     request: Option<&TextureRequest>,
+    textured: bool,
 ) -> Option<LightmapPart> {
     if !parts.is_empty() {
-        return parts.iter().find(|p| p.part == mmhid).cloned();
+        return parts.iter().find(|p| textured && p.part == mmhid).cloned();
     }
     request.filter(|_| !instance_id.is_empty()).map(|request| LightmapPart {
         part: mmhid.to_owned(),
@@ -1475,7 +1484,7 @@ impl Loader<'_> {
 
     /// The lightmap of a room model's mesh node ([`choose_lightmap`]).
     fn room_lightmap(&mut self, placed: &daolib_sys::Placed, mesh: &daolib_sys::MeshRef) -> Option<LightmapPart> {
-        let object = if placed.parts.is_empty() && !placed.instance_id.is_empty() {
+        let object = if !placed.parts.is_empty() || !placed.instance_id.is_empty() {
             let lower = mesh.material.to_ascii_lowercase();
             let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
             self.object(&key)
@@ -1483,7 +1492,8 @@ impl Loader<'_> {
             None
         };
         let request = object.as_ref().and_then(|o| o.lightmap_request());
-        choose_lightmap(&placed.parts, &placed.instance_id, &mesh.part, request)
+        let textured = object.as_ref().is_some_and(|o| o.has_texture_parameters());
+        choose_lightmap(&placed.parts, &placed.instance_id, &mesh.part, request, textured)
     }
 
     /// A mesh node's material.
@@ -8186,27 +8196,102 @@ mod lightmap_choice_tests {
     #[test]
     fn a_models_atlas_wins_over_its_variant() {
         let parts = [atlas("a"), atlas("b")];
-        let got = choose_lightmap(&parts, "Inst_0", "b", Some(&lm())).unwrap();
+        let got = choose_lightmap(&parts, "Inst_0", "b", Some(&lm()), true).unwrap();
         assert_eq!(got.atlas, "lm_atlas.dds");
         assert_eq!(got.offset_scale, [0.25, 0.5, 0.125, 0.25]);
     }
 
     #[test]
     fn a_node_no_atlas_record_names_is_left_alone_even_with_a_variant() {
-        assert!(choose_lightmap(&[atlas("a")], "Inst_0", "other", Some(&lm())).is_none());
+        assert!(choose_lightmap(&[atlas("a")], "Inst_0", "other", Some(&lm()), true).is_none());
     }
 
     #[test]
     fn the_variant_names_its_file_from_the_id_and_the_node() {
-        let got = choose_lightmap(&[], "Brc201d_ri_0", "_z", Some(&lm())).unwrap();
+        let got = choose_lightmap(&[], "Brc201d_ri_0", "_z", Some(&lm()), true).unwrap();
         assert_eq!(got.atlas, "LMBrc201d_ri_0_z.dds");
         assert_eq!(got.offset_scale, [0.0, 0.0, 1.0, 1.0]);
     }
 
     #[test]
     fn the_variant_needs_an_id_and_a_material_that_requests_a_lightmap() {
-        assert!(choose_lightmap(&[], "", "_z", Some(&lm())).is_none());
-        assert!(choose_lightmap(&[], "Brc201d_ri_0", "_z", None).is_none());
+        assert!(choose_lightmap(&[], "", "_z", Some(&lm()), true).is_none());
+        assert!(choose_lightmap(&[], "Brc201d_ri_0", "_z", None, false).is_none());
+    }
+
+    fn record(part: &str, atlas: &str, offset_scale: [f32; 4]) -> LightmapPart {
+        LightmapPart {
+            part: part.to_owned(),
+            atlas: atlas.to_owned(),
+            offset_scale,
+        }
+    }
+
+    /// `ApplyLightmapRecords` 0x00548860 does nothing with no records (0x00548878): with no variant either, the node keeps
+    /// its own material.
+    #[test]
+    fn apply_lightmap_records_0x00548860_no_records_leave_the_node_alone() {
+        assert!(choose_lightmap(&[], "", "a", Some(&lm()), true).is_none());
+    }
+
+    /// A mesh node whose material object declares no texture (`HasTextureParameters` 0x004F2990 false) takes no record,
+    /// even one of its exact name (JZ at 0x00548903).
+    #[test]
+    fn apply_lightmap_records_0x00548860_a_material_that_declares_no_texture_takes_no_record() {
+        let records = [record("a", "one.dds", [0.25, 0.5, 0.125, 0.25])];
+        assert!(choose_lightmap(&records, "", "a", None, false).is_none());
+        assert!(choose_lightmap(&records, "Inst_0", "a", None, false).is_none());
+    }
+
+    /// The first record of the mesh's name, in list order, is the one taken; a later one of that name is not (the walk
+    /// from begin, 0x00548920 to 0x00548959).
+    #[test]
+    fn apply_lightmap_records_0x00548860_the_first_record_of_the_name_is_taken() {
+        let records = [
+            record("b", "zero.dds", [0.0; 4]),
+            record("a", "one.dds", [0.1, 0.2, 0.3, 0.4]),
+            record("a", "two.dds", [0.5, 0.6, 0.7, 0.8]),
+        ];
+        let got = choose_lightmap(&records, "", "a", None, true).unwrap();
+        assert_eq!(got.atlas, "one.dds");
+        assert_eq!(got.offset_scale, [0.1, 0.2, 0.3, 0.4]);
+    }
+
+    /// The name is compared with case (`std::operator==` 0x004C0DE0): a record that differs only in case is not the node's.
+    #[test]
+    fn apply_lightmap_records_0x00548860_a_name_differing_in_case_does_not_match() {
+        let records = [record("Mesh_A", "one.dds", [0.1, 0.2, 0.3, 0.4])];
+        assert!(choose_lightmap(&records, "", "mesh_a", None, true).is_none());
+        assert!(choose_lightmap(&records, "", "Mesh_A", None, true).is_some());
+    }
+
+    /// A mesh node that no record names is left alone, even when the model has an id: the records win over the variant.
+    #[test]
+    fn apply_lightmap_records_0x00548860_a_node_no_record_names_is_left_alone() {
+        let records = [record("a", "one.dds", [0.1, 0.2, 0.3, 0.4])];
+        assert!(choose_lightmap(&records, "", "b", None, true).is_none());
+        assert!(choose_lightmap(&records, "Inst_0", "b", Some(&lm()), true).is_none());
+    }
+
+    /// The matched record gives both its file (+0x4, `OverrideTextures` 0x00559D60) and its four floats (+0x1C,
+    /// `SetLightmapOffsetAndScale` 0x00559D70), not the material's default [0, 0, 1, 1].
+    #[test]
+    fn apply_lightmap_records_0x00548860_the_record_gives_its_file_and_its_offset_and_scale() {
+        let records = [record("a", "one.dds", [0.1, 0.2, 0.3, 0.4])];
+        let got = choose_lightmap(&records, "", "a", None, true).unwrap();
+        assert_eq!(got.atlas, "one.dds");
+        assert_eq!(got.offset_scale, [0.1, 0.2, 0.3, 0.4]);
+    }
+
+    /// Each mesh node is matched on its own against the whole list (the record walk restarts at begin, 0x0054890C).
+    #[test]
+    fn apply_lightmap_records_0x00548860_each_node_takes_its_own_record() {
+        let records = [
+            record("a", "one.dds", [0.1, 0.2, 0.3, 0.4]),
+            record("b", "two.dds", [0.5, 0.6, 0.7, 0.8]),
+        ];
+        assert_eq!(choose_lightmap(&records, "", "b", None, true).unwrap().atlas, "two.dds");
+        assert_eq!(choose_lightmap(&records, "", "a", None, true).unwrap().atlas, "one.dds");
     }
 }
 
