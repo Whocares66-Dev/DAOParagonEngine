@@ -77,15 +77,12 @@ impl Randoms {
     pub fn from_entropy() -> Self {
         use std::hash::{BuildHasher, Hasher};
         let mut randoms = Self::default();
-        for (i, &(k, _, s)) in COMPONENTS.iter().enumerate() {
+        let seeds = std::array::from_fn(|i| {
             let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
             hasher.write_usize(i);
-            let seed = hasher.finish() as u32;
-            if seed > 1 << (k - s) {
-                randoms.words[i] = seed;
-            }
-        }
-        randoms.next_word();
+            hasher.finish() as u32
+        });
+        randoms.seed(seeds);
         let clock = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_secs() as u32);
@@ -138,6 +135,19 @@ impl Randoms {
     pub fn random_wait_ms(&mut self) -> i32 {
         self.wait = self.wait.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT); // 0x00A62AEB, 0x00A62AF1
         (((self.wait >> LCG_SHIFT) & LCG_MASK) % (WAIT_MAX_MS - WAIT_MIN_MS) + WAIT_MIN_MS) as i32
+    }
+
+    /// `RandomGenerator::Seed` (0x004E70F0): each seed replaces its word only when it is above its component's
+    /// minimum, `1 << (k - s)` (an unsigned `JBE` keeps the word at or below it), and then the generator steps once,
+    /// its value dropped. The masks and right shifts it also sets are [`COMPONENTS`]' own, and the seeded flag it
+    /// raises (+0x60) nothing here reads.
+    pub fn seed(&mut self, seeds: [u32; 4]) {
+        for ((word, seed), &(k, _, s)) in self.words.iter_mut().zip(seeds).zip(&COMPONENTS) {
+            if seed > 1 << (k - s) {
+                *word = seed;
+            }
+        }
+        self.next_word();
     }
 
     /// `Random`'s next 32-bit value (`RandomGenerator::Next`, 0x004E7050): the four components' XOR.
@@ -304,5 +314,96 @@ mod tests {
         let mut a = Randoms::default();
         let mut b = Randoms::default();
         assert!((0..100).all(|_| a.next_word() == b.next_word()));
+    }
+
+    /// Each component's minimum seed, `1 << (k - s)` (`RandomGenerator::Seed` 0x004E7162 to 0x004E71AD).
+    fn minimums() -> [u32; 4] {
+        COMPONENTS.map(|(k, _, s)| 1 << (k - s))
+    }
+
+    /// The first value drawn after `Seed` left these words: Seed's own step (0x004E71BC), then the draw's.
+    fn first_after_seed(words: [u32; 4]) -> u32 {
+        let twice: Vec<u32> = words
+            .iter()
+            .zip(COMPONENTS)
+            .map(|(&z, c)| component_step(component_step(z, c), c))
+            .collect();
+        twice[0] ^ twice[1] ^ twice[2] ^ twice[3]
+    }
+
+    /// A seed above its component's minimum (2^11, 2^17, 2^21, 2^10) takes its word's place.
+    #[test]
+    fn a_seed_above_its_minimum_replaces_its_word() {
+        assert_eq!(minimums(), [1 << 11, 1 << 17, 1 << 21, 1 << 10]);
+        let seeds = minimums().map(|m| m + 1);
+        let mut r = Randoms::default();
+        r.seed(seeds);
+        assert_eq!(r.next_word(), first_after_seed(seeds));
+        let seeds = [0xDEAD_BEEF, 0x8000_0000, 0xFFFF_FFFF, 0x1234_5678];
+        let mut r = Randoms::default();
+        r.seed(seeds);
+        assert_eq!(r.next_word(), first_after_seed(seeds));
+    }
+
+    /// A seed at or below its minimum, the minimum itself or 0 among them, leaves its word as it was (the unsigned
+    /// `JBE` at 0x004E7175, 0x004E7188, 0x004E71A0 and 0x004E71B5).
+    #[test]
+    fn a_seed_at_or_below_its_minimum_keeps_the_word() {
+        for seeds in [minimums(), [0; 4], minimums().map(|m| m - 1), [1; 4]] {
+            let mut r = Randoms::default();
+            r.seed(seeds);
+            assert_eq!(r.next_word(), first_after_seed(WORDS_LAUNCH), "seeds {seeds:x?}");
+        }
+    }
+
+    /// Each seed is judged against its own component's minimum: a seed of 2^12 is above word 0's minimum (2^11) and
+    /// word 3's (2^10) but not word 1's (2^17) or word 2's (2^21), and one refused seed leaves the others kept.
+    #[test]
+    fn each_seed_is_judged_by_its_own_component() {
+        let mut r = Randoms::default();
+        r.seed([1 << 12; 4]);
+        assert_eq!(
+            r.next_word(),
+            first_after_seed([1 << 12, WORDS_LAUNCH[1], WORDS_LAUNCH[2], 1 << 12])
+        );
+        let mut r = Randoms::default();
+        r.seed([0, 0x7777_7777, 0, 0x5555_5555]);
+        assert_eq!(
+            r.next_word(),
+            first_after_seed([WORDS_LAUNCH[0], 0x7777_7777, WORDS_LAUNCH[2], 0x5555_5555])
+        );
+    }
+
+    /// Seed steps the generator once and drops the value (0x004E71BC): with every seed refused, the first draw after it
+    /// is the launch words' second value, not their first.
+    #[test]
+    fn seeding_steps_the_generator_once() {
+        let mut stream = Randoms::default();
+        let first = stream.next_word();
+        let second = stream.next_word();
+        let mut seeded = Randoms::default();
+        seeded.seed([0; 4]);
+        let drawn = seeded.next_word();
+        assert_eq!(drawn, second);
+        assert_ne!(drawn, first);
+    }
+
+    /// Seed sets the parameters Next steps by, the mask all ones << (32 - k) and the right shift k - s: the stream after
+    /// seeding goes on by them, draw after draw.
+    #[test]
+    fn the_stream_after_seeding_steps_by_the_seeded_masks_and_shifts() {
+        let seeds = [0x0BAD_F00D, 0xCAFE_BABE, 0x0F0F_0F0F, 0xFEDC_BA98];
+        let mut r = Randoms::default();
+        r.seed(seeds);
+        let mut words = seeds;
+        for (z, &c) in words.iter_mut().zip(&COMPONENTS) {
+            *z = component_step(*z, c);
+        }
+        for _ in 0..1000 {
+            for (z, &c) in words.iter_mut().zip(&COMPONENTS) {
+                *z = component_step(*z, c);
+            }
+            assert_eq!(r.next_word(), words[0] ^ words[1] ^ words[2] ^ words[3]);
+        }
     }
 }
