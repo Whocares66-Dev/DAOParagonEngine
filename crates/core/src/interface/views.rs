@@ -559,6 +559,29 @@ impl Invoke {
             argument: None,
         }
     }
+
+    /// Whether the call is a stop of its movie: a posted `StopMovieMessage` (`GuiFSCommand::StopMovie` 0x0051CBF0), which
+    /// carries the movie's name alone and waits here as `_root.FinishSceneFromGame` with no argument, the call
+    /// `StopMovie` 0x00511940 ends in.
+    pub fn is_stop_movie(&self) -> bool {
+        self.object == "_root" && self.method == "FinishSceneFromGame" && self.argument.is_none()
+    }
+}
+
+/// `GUI::ScaleformManager::HandleMessage_StopMovieMessage` 0x00511A50: the message's name (its +4) is given to `StopMovie`
+/// 0x00511940 (the call at 0x00511A58), and the message is answered handled (AL 1 at 0x00511A5D) whether or not a movie
+/// was stopped.
+///
+/// `loaded` is the names of the manager's movies, hidden ones too, in its order. The answer's first part is the place in
+/// it of the movie to stop: the first whose name is the message's exactly (`FindMovie` 0x00511730, the compare at
+/// 0x00511785), none when no loaded movie has the name, and then the stop is dropped: it does not wait for a movie of
+/// that name to be loaded (0x00511952). The second part is the handler's answer.
+///
+/// Not here: the message pointer on the stack and `RET 0x4` (0x00511A5F) are the message registry's calling convention.
+/// Paragon's posted stop is an entry of the tree's `invokes` ([`Invoke::is_stop_movie`]) that carries the name itself, so
+/// there is no `+4` to add (0x00511A54).
+pub fn handle_message_stop_movie_message(name: &str, loaded: &[&str]) -> (Option<usize>, bool) {
+    (loaded.iter().position(|movie| *movie == name), true)
 }
 
 /// The object of PlayOutro's call into a movie: the `_root` of the path `_root.PlayScene` (the ASCII string at 0x00AF5510,
@@ -2221,6 +2244,58 @@ mod tests {
         empty.stop(false);
         empty.settle(None);
         assert_eq!(empty.end, None);
+    }
+
+    /// `HandleMessage_StopMovieMessage` 0x00511A50 gives the message's name to `StopMovie` (0x00511A54-0x00511A58): the
+    /// loaded movie of that name is the one stopped.
+    #[test]
+    fn handle_message_stop_movie_message_stops_the_movie_the_message_names() {
+        let loaded = ["tooltips", "load_town", "quickbar"];
+        assert_eq!(handle_message_stop_movie_message("load_town", &loaded).0, Some(1));
+        assert_eq!(handle_message_stop_movie_message("quickbar", &loaded).0, Some(2));
+        assert_eq!(handle_message_stop_movie_message("tooltips", &loaded).0, Some(0));
+    }
+
+    /// 0x00511A50 through `FindMovie` 0x00511730: the first movie in the manager's order whose name is equal is the one
+    /// (0x0051178C), and the compare is exact (0x00511785): another case, a prefix or an added extension finds none.
+    #[test]
+    fn handle_message_stop_movie_message_finds_the_first_exact_name() {
+        let loaded = ["load_town", "load_light", "load_town"];
+        assert_eq!(handle_message_stop_movie_message("load_town", &loaded).0, Some(0));
+        for near in ["Load_Town", "load", "load_town.gfx", "load_town ", ""] {
+            assert_eq!(handle_message_stop_movie_message(near, &loaded).0, None, "{near:?}");
+        }
+    }
+
+    /// 0x00511A50 with no loaded movie of the name: `StopMovie` 0x00511940 does nothing (the branch at 0x00511952), so no
+    /// movie is stopped, with movies loaded or none.
+    #[test]
+    fn handle_message_stop_movie_message_stops_nothing_without_the_movie() {
+        assert_eq!(
+            handle_message_stop_movie_message("load_town", &["tooltips", "quickbar"]).0,
+            None
+        );
+        assert_eq!(handle_message_stop_movie_message("load_town", &[]).0, None);
+    }
+
+    /// 0x00511A50 answers handled (AL 1 at 0x00511A5D) whether a movie was found or not.
+    #[test]
+    fn handle_message_stop_movie_message_is_always_handled() {
+        assert!(handle_message_stop_movie_message("load_town", &["load_town"]).1);
+        assert!(handle_message_stop_movie_message("load_town", &["tooltips"]).1);
+        assert!(handle_message_stop_movie_message("", &[]).1);
+    }
+
+    /// The posted stop 0x00511A50 takes is the call `StopMovie` 0x00511940 ends in, `_root.FinishSceneFromGame` with no
+    /// argument: an `InvokeCallbackMessage`'s call (one string argument, 0x0060EDC1) or another method is not a stop.
+    #[test]
+    fn handle_message_stop_movie_message_takes_only_posted_stops() {
+        assert!(Invoke::new("load_town", "_root", "FinishSceneFromGame").is_stop_movie());
+        assert!(!Invoke::new("load_town", "_root", "PlayOutro").is_stop_movie());
+        assert!(!Invoke::new("load_town", "Map", "FinishSceneFromGame").is_stop_movie());
+        let mut callback = Invoke::new("load_town", "_root", "FinishSceneFromGame");
+        callback.argument = Some("1".into());
+        assert!(!callback.is_stop_movie());
     }
 
     /// `HandleMessage_StopDraggingMessage` 0x0060F5E0 sets `GUI.Dragging` false (slot +0x54 of +0x194 called with 0,

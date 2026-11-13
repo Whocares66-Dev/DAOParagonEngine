@@ -3421,11 +3421,9 @@ fn drive(
             t.invokes = rest;
             mine
         };
-        let stopped = calls
-            .iter()
-            .any(|c| c.object == "_root" && c.method == "FinishSceneFromGame" && c.argument.is_none());
+        let stopped = calls.iter().any(Invoke::is_stop_movie);
         for call in calls {
-            if call.object == "_root" && call.method == "FinishSceneFromGame" && call.argument.is_none() {
+            if call.is_stop_movie() {
                 continue;
             }
             let args: Vec<_> = call.argument.into_iter().map(ExternalValue::String).collect();
@@ -3660,6 +3658,25 @@ fn drive(
                 gui.invoke(&call.object, &call.method, &args);
             }
             None => debug!("gui: no movie {} for {}.{}", call.movie, call.object, call.method),
+        }
+    }
+    // The posted stops the loop above has left (`HandleMessage_StopMovieMessage` 0x00511A50, delivered in the GUI update
+    // after the movies' step): each stops the loaded movie of its name, hidden or not, and is dropped with none loaded.
+    let stops = {
+        let mut t = tree.0.lock().unwrap();
+        let (stops, rest): (Vec<Invoke>, Vec<Invoke>) = std::mem::take(&mut t.invokes)
+            .into_iter()
+            .partition(Invoke::is_stop_movie);
+        t.invokes = rest;
+        stops
+    };
+    for stop in stops {
+        let loaded: Vec<usize> = (0..movies.0.len()).filter(|i| movies.0[*i].gui.is_some()).collect();
+        let names: Vec<&str> = loaded.iter().map(|i| movies.0[*i].name.as_str()).collect();
+        let (found, _handled) = paragon_core::views::handle_message_stop_movie_message(&stop.movie, &names);
+        match found {
+            Some(at) => stop_movie(&mut movies.0[loaded[at]]),
+            None => debug!("gui: no movie {} to stop", stop.movie),
         }
     }
     scripted(&mut movies);
