@@ -1044,6 +1044,96 @@ mod tests {
         assert_eq!(mask[(128 * MASK + 130) * 4 + 3], 128);
     }
 
+    /// The lit pixels of a mask, as (x, y).
+    fn lit(mask: &[u8]) -> Vec<(f64, f64)> {
+        (0..MASK * MASK)
+            .filter(|i| mask[i * 4 + 3] != 0)
+            .map(|i| ((i % MASK) as f64, (i / MASK) as f64))
+            .collect()
+    }
+
+    /// 0x007C9CBF-0x007C9CC6: a cell is stamped only when IsCellExplored (0x007C9A00) says so; every lit pixel lies within the
+    /// one explored cell's stamp.
+    #[test]
+    fn only_explored_cells_are_stamped() {
+        // 360 m wide: 60 by 60 cells, the quad 64 pixels on a side. (180, 180) is the cell (30, 30), pixel (128, 128).
+        let mut g = Grid::new(0.0, 0.0, 360.0, 360.0);
+        assert!(g.mark_position(180.0, 180.0));
+        let mask = g.mask(&[255; 16], 4, 4);
+        let lit = lit(&mask);
+        assert!(!lit.is_empty());
+        let reach = 64.0 * std::f64::consts::SQRT_2 / 2.0 + 1.0;
+        assert!(lit.iter().all(|(x, y)| (x - 128.0).hypot(y - 128.0) <= reach));
+        // The unexplored cell (10, 10), pixel (42.7, 213.3), is not stamped.
+        assert_eq!(mask[(213 * MASK + 43) * 4 + 3], 0);
+    }
+
+    /// 0x007C9C6D-0x007C9C78: the brush scale the operation holds (0x007C9D70: the radius over the width, doubled twice and
+    /// widened) sizes every stamp: a quad of RADIUS / width * 2 * 2 * 1.25 clip units, half that of the mask's side.
+    #[test]
+    fn the_stamp_is_sized_by_the_brush_scale_of_the_width() {
+        for width in [180.0_f32, 360.0] {
+            let mut g = Grid::new(0.0, 0.0, width, width);
+            assert!(g.mark_position(width / 2.0, width / 2.0));
+            let side = f64::from(RADIUS) / f64::from(width)
+                * BRUSH_DOUBLE
+                * BRUSH_DOUBLE
+                * BRUSH_SPREAD
+                * (MASK as f64 / CLIP_SCALE);
+            let area = lit(&g.mask(&[255; 16], 4, 4)).len() as f64;
+            assert!(
+                (area - side * side).abs() < side * side * 0.03,
+                "{width}: {area} against {}",
+                side * side
+            );
+        }
+    }
+
+    /// 0x007C9C9E-0x007C9D06: both indices run from 0 to below the grid's counts, so the first cell and the last are stamped.
+    #[test]
+    fn the_first_and_last_cells_are_stamped() {
+        // 1800 m: 300 by 300 cells, the quad 12.8 pixels on a side. The cell (0, 0) is at pixel (0, 256), the cell (299, 299)
+        // at (254.1, 0.9).
+        let mut first = Grid::new(0.0, 0.0, 1800.0, 1800.0);
+        assert!(first.mark_position(0.0, 0.0));
+        let mut last = Grid::new(0.0, 0.0, 1800.0, 1800.0);
+        assert!(last.mark_position(1794.0, 1794.0));
+        assert!(last.is_set((299, 299)));
+        let mut both = last.clone();
+        assert!(both.mark_position(0.0, 0.0));
+        let (low, high) = ((254 * MASK + 2) * 4 + 3, (MASK + 254) * 4 + 3);
+        let (first, last, both) = (
+            first.mask(&[255; 16], 4, 4),
+            last.mask(&[255; 16], 4, 4),
+            both.mask(&[255; 16], 4, 4),
+        );
+        assert_eq!((first[low], first[high]), (255, 0));
+        assert_eq!((last[low], last[high]), (0, 255));
+        assert_eq!((both[low], both[high]), (255, 255));
+    }
+
+    /// The MAX blend 0x0072F110 sets: two stamps together are, pixel by pixel, the larger of each drawn alone, whichever cell
+    /// is visited first.
+    #[test]
+    fn two_stamps_are_the_larger_of_each_alone() {
+        let brush: Vec<u8> = (0..64).map(|i| (i * 4) as u8).collect();
+        // 180 m wide: the cells (15, 15) and (16, 15) overlap by most of their 128 pixels.
+        let one = |x: f32| {
+            let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
+            assert!(g.mark_position(x, 90.0));
+            g.mask(&brush, 8, 8)
+        };
+        let (a, b) = (one(90.0), one(96.0));
+        let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
+        assert!(g.mark_position(96.0, 90.0));
+        assert!(g.mark_position(90.0, 90.0));
+        let both = g.mask(&brush, 8, 8);
+        assert!(a.iter().zip(&b).any(|(x, y)| *x != 0 && *y != 0 && x != y));
+        for i in 0..MASK * MASK {
+            assert_eq!(both[i * 4 + 3], a[i * 4 + 3].max(b[i * 4 + 3]), "pixel {i}");
+        }
+    }
+
     #[test]
     fn the_mask_is_clear_where_nothing_was_explored_and_filled_at_a_cell() {
         let mut g = forest();
