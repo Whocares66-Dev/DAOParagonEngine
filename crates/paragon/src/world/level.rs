@@ -4099,7 +4099,7 @@ pub fn apply_morph_vertices(places: &HashMap<String, Vec<[f32; 4]>>, node: &str,
     let mut morphed = original.clone();
     morphed.insert_attribute(
         Mesh::ATTRIBUTE_POSITION,
-        places.iter().map(|p| [p[0], p[1], p[2]]).collect::<Vec<_>>(),
+        places.iter().map(|&[x, y, z, _]| [x, y, z]).collect::<Vec<_>>(),
     );
     Some(morphed)
 }
