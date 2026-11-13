@@ -5196,6 +5196,24 @@ pub(crate) struct Cx<'a> {
 /// A message a movie sent (`<path>.<name> <arguments>`) answered by the handler that has it, True where one did. Run as the movie
 /// sends it (a hook, [`Lend`]) or, for one sent where nothing was lent, with the frame's messages (`actions`). What needs the
 /// Bevy side (the paperdoll's stage, the aim, the dialogue's input) is not here and is queued.
+/// The external drag's messages, as `DragonAgeGUISystem` registers them: `StartDraggingMessage` to its handler 0x0060F3D0
+/// (`RegisterHandler_StartDraggingMessage` 0x0060F9A0) and `StopDraggingMessage` to 0x0060F5E0. `GUI.Dragging` is set or
+/// cleared; the movies' side (Tooltips told, the front movie recorded and told) is done in the movie loop, where the pointer
+/// is. True where the message was one of them.
+pub(crate) fn drag_message(message: &str, tree: &SharedTree) -> bool {
+    match message.split_whitespace().next() {
+        Some("GUI.StartDragging" | "StartDragging") => {
+            tree.0.lock().unwrap().drag.start();
+            true
+        }
+        Some("GUI.StopDragging" | "StopDragging") => {
+            tree.0.lock().unwrap().drag.stop();
+            true
+        }
+        _ => false,
+    }
+}
+
 fn dispatch(cx: &mut Cx, message: &str) -> bool {
     let Cx {
         tree,
@@ -5240,18 +5258,8 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
         tree.0.lock().unwrap().cursor_asks.push(name);
         return true;
     }
-    // `StartDragging` / `StopDragging` (DragonAgeGUISystem, 0x0060F3D0, 0x0060F5E0): `GUI.Dragging` set or cleared; the movies'
-    // side (Tooltips told, the front movie recorded and told) is done in the movie loop, where the pointer is.
-    match message.split_whitespace().next() {
-        Some("GUI.StartDragging" | "StartDragging") => {
-            tree.0.lock().unwrap().drag.start();
-            return true;
-        }
-        Some("GUI.StopDragging" | "StopDragging") => {
-            tree.0.lock().unwrap().drag.stop();
-            return true;
-        }
-        _ => {}
+    if drag_message(message, tree) {
+        return true;
     }
     if chargen_message(message, chargen, tree, world, install, cache, talks) {
         // The pages read the hero's lists in the same call that asks for them (SkillsScene's list, and
@@ -5701,6 +5709,28 @@ fn specialisation_open(w: &paragon_core::World, data: &crate::scripting::install
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    /// `RegisterHandler_StartDraggingMessage` 0x0060F9A0: `StartDraggingMessage` is registered to
+    /// `HandleMessage_StartDraggingMessage` 0x0060F3D0 (stored at 0x0060F9BF, registered at 0x0060FA25), so the message is
+    /// handled and the external drag begins: `GUI.Dragging` set and the host asked to begin.
+    #[test]
+    fn register_handler_start_dragging_message_0x0060f9a0_routes_the_message_to_its_handler() {
+        let tree = SharedTree::default();
+        assert!(drag_message("GUI.StartDragging 1.5 2", &tree));
+        let drag = tree.0.lock().unwrap().drag.clone();
+        assert!(drag.active, "GUI.Dragging set");
+        assert!(drag.beginning, "the host asked to begin");
+        assert!(!drag.ending);
+    }
+
+    /// 0x0060F9A0 registers the handler for `StartDraggingMessage` alone: another message is not routed to it.
+    #[test]
+    fn register_handler_start_dragging_message_0x0060f9a0_routes_no_other_message() {
+        let tree = SharedTree::default();
+        assert!(!drag_message("GUI.StartDraggingX 1 2", &tree));
+        assert!(!drag_message("GUI.SetCursor hand2", &tree));
+        assert!(!tree.0.lock().unwrap().drag.active);
+    }
 
     /// `CCCreatureStats::SetRacialType` (0x00719EB0): the race's `Name` string id gives `RaceName` its text (empty where the
     /// talk table has none); a race with no row or cell gives the text "Failed race name lookup!".
