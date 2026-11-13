@@ -737,6 +737,75 @@ mod tests {
         assert_eq!(budget.percentage[1], 100);
     }
 
+    /// `Unlock` 0x00562500: asked past the pool (`JA` at 0x00562536), the share is size * 100 / asked, rounded down
+    /// (0x00562543-0x00562548).
+    #[test]
+    fn unlock_over_the_pool_shares_its_size_over_the_asks_rounded_down() {
+        let mut budget = QuadBudget::default();
+        for _ in 0..65 {
+            budget.allocate(0, 256);
+        }
+        budget.next_frame();
+        assert_eq!(budget.percentage[0], POOL_QUADS[0] * 100 / (65 * 256));
+        assert_eq!(budget.percentage[0], 98);
+    }
+
+    /// `Unlock` 0x00562538: asks up to the pool's size, exactly its size, or none at all, give the whole share.
+    #[test]
+    fn unlock_at_or_under_the_pool_gives_the_whole_share() {
+        let mut budget = QuadBudget::default();
+        for _ in 0..19 {
+            budget.allocate(1, 256);
+        }
+        budget.allocate(1, POOL_QUADS[1] - 19 * 256);
+        budget.next_frame();
+        assert_eq!(budget.percentage[1], 100, "exactly the pool");
+        for _ in 0..20 {
+            budget.allocate(1, 256);
+        }
+        budget.next_frame();
+        assert!(budget.percentage[1] < 100);
+        budget.next_frame();
+        assert_eq!(budget.percentage[1], 100, "a frame of no asks");
+    }
+
+    /// `Unlock` reads the whole frame's asks (+0x34), refused ones too, before `Reset` 0x00562560 clears them; the next
+    /// frame's grants take the share, and its own asks alone make the share after it.
+    #[test]
+    fn unlock_counts_the_frames_refused_asks_and_reset_begins_them_again() {
+        let mut budget = QuadBudget::default();
+        for _ in 0..19 {
+            assert_eq!(budget.allocate(1, 256), Some(256));
+        }
+        // Refused past the pool's end, but asked (Allocate adds the ask at 0x00562570 before its end test).
+        assert_eq!(budget.allocate(1, 256), None);
+        assert_eq!(budget.allocate(1, 256), None);
+        // Over the most a draw: refused before it is counted.
+        assert_eq!(budget.allocate(1, MOST_QUADS_A_DRAW + 1), None);
+        assert_eq!(
+            budget.percentage[1], 100,
+            "this frame's grants keep the last frame's share"
+        );
+        budget.next_frame();
+        assert_eq!(budget.percentage[1], POOL_QUADS[1] * 100 / (21 * 256));
+        assert_eq!(budget.allocate(1, 100), Some(100 * budget.percentage[1] / 100));
+        budget.next_frame();
+        assert_eq!(budget.percentage[1], 100, "the last frame's asks were begun again");
+    }
+
+    /// Each pool's share comes from its own size and asks.
+    #[test]
+    fn unlock_shares_each_pool_by_its_own_asks() {
+        let mut budget = QuadBudget::default();
+        for _ in 0..21 {
+            budget.allocate(1, 256);
+            budget.allocate(0, 256);
+        }
+        budget.next_frame();
+        assert_eq!(budget.percentage[0], 100, "21 * 256 is within 0x3FFF");
+        assert_eq!(budget.percentage[1], POOL_QUADS[1] * 100 / (21 * 256));
+    }
+
     /// A newborn particle at `at`, moving with `velocity`, its angle `angle` and its node's turned unit x and y `axes`.
     fn newborn(at: Vec3, velocity: Vec3, angle: f32, axes: (Vec3, Vec3)) -> Particle {
         Particle {
