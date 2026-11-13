@@ -65,6 +65,184 @@ pub fn parse_size(text: &str, width: u32, height: u32) -> u32 {
     }
 }
 
+/// A target's flag (+0x4C) for a `format` attribute (0x00461695).
+pub const TARGET_FORMAT: u32 = 0x1;
+/// A target's flag for a `depth` attribute of a depth buffer of its own (0x004616E8).
+pub const TARGET_DEPTH: u32 = 0x2;
+/// A target's flag for `depth="backbuffer"`, the back buffer's depth (0x004616DF).
+pub const TARGET_BACKBUFFER_DEPTH: u32 = 0x4;
+/// A target's flag for `shared="true"` (0x00461777).
+pub const TARGET_SHARED: u32 = 0x10;
+/// A target's flag for `width="backbuffer_width"` exactly (0x00461719).
+pub const TARGET_BACKBUFFER_WIDTH: u32 = 0x20;
+/// A target's flag for `height="backbuffer_height"` exactly (0x0046174A).
+pub const TARGET_BACKBUFFER_HEIGHT: u32 = 0x40;
+/// A target's flag for an `autoclear` attribute (0x004617B1).
+pub const TARGET_AUTOCLEAR: u32 = 0x80;
+/// A target's depth format (+0x50) as the constructor's InitFields sets it (0x0045DD85).
+pub const DEPTH_FORMAT_DEFAULT: u32 = 0x1B;
+/// The depth format a `depth` attribute sets for any word but `d24x8` (0x004616B6, `EAX + 0x1C` with EAX 0).
+pub const DEPTH_FORMAT: u32 = 0x1C;
+/// The depth format `depth="d24x8"` sets (0x004616C5).
+pub const DEPTH_FORMAT_D24X8: u32 = 0x1D;
+/// A surface's format (+0x3C) before a `format` attribute, and for a word not listed (ReadBackBufferSize 0x0045DA0F,
+/// SetAttribute 0x0045DBF0).
+pub const FORMAT_DEFAULT: u32 = 3;
+
+/// A surface's format by its file's word, matched without regard to case (IFBGenericSurfaceResource::SetAttribute
+/// 0x0045DBF0); any other word is [`FORMAT_DEFAULT`].
+const FORMATS: [(&str, u32); 9] = [
+    ("a16b16g16r16", 0xB),
+    ("a16b16g16r16f", 0x21),
+    ("a32b32g32r32f", 0x24),
+    ("g16r16", 0x9),
+    ("g16r16f", 0x20),
+    ("g32r32f", 0x23),
+    ("r32f", 0x22),
+    ("r8g8b8", 0x2),
+    ("l8", 0xC),
+];
+
+/// A render target's resource as its file's attributes leave it (FBRenderTargetResource, 0x78 bytes).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderTarget {
+    /// The width as the file writes it (+0x2C, which ParseSize 0x0045DA20 fills at parse; Paragon parses it each frame
+    /// with [`parse_size`]). The back buffer's to begin with (ReadBackBufferSize 0x0045D9D0).
+    pub width: String,
+    /// The height, as the width (+0x30).
+    pub height: String,
+    /// +0x3C.
+    pub format: u32,
+    /// +0x4C: the `TARGET_` flags.
+    pub flags: u32,
+    /// +0x50.
+    pub depth_format: u32,
+    /// +0x60..+0x6C: the autoclear colour, the origin (0, 0, 0, 1) to begin with (the constructor 0x00458620,
+    /// Math::Vector4f::GetOrigin at 0x004586AB).
+    pub clear: [f32; 4],
+}
+
+impl Default for RenderTarget {
+    /// The constructor's (0x00458620) and its InitFields' (0x0045DD80).
+    fn default() -> Self {
+        Self {
+            width: "backbuffer_width".to_owned(),
+            height: "backbuffer_height".to_owned(),
+            format: FORMAT_DEFAULT,
+            flags: 0,
+            depth_format: DEPTH_FORMAT_DEFAULT,
+            clear: [0.0, 0.0, 0.0, 1.0],
+        }
+    }
+}
+
+impl RenderTarget {
+    /// A target's resource from its attributes in the file's order (each through
+    /// [`Self::fb_render_target_resource_parse_attribute`]).
+    pub fn from_attributes(attributes: &[(String, String)]) -> Self {
+        let mut target = Self::default();
+        for (name, value) in attributes {
+            target.fb_render_target_resource_parse_attribute(name, value);
+        }
+        target
+    }
+
+    /// One attribute of a target (FBRenderTargetResource::ParseAttribute 0x00461640), names and words matched without
+    /// regard to case. The surface's own first ([`Self::ifb_generic_surface_resource_set_attribute`]), then: `format` sets
+    /// [`TARGET_FORMAT`]; `depth` sets the depth format ([`DEPTH_FORMAT_D24X8`] for `d24x8`, else [`DEPTH_FORMAT`]) and
+    /// [`TARGET_BACKBUFFER_DEPTH`] for `backbuffer`, else [`TARGET_DEPTH`]; `width` of `backbuffer_width` and `height` of
+    /// `backbuffer_height` set their flags; `shared` of `true` sets [`TARGET_SHARED`]; `autoclear` sets
+    /// [`TARGET_AUTOCLEAR`] and reads up to four numbers into the clear colour by a wide stream's `>> float` (0x00454300),
+    /// the first that fails leaving it and those after it as they were.
+    /// Left: `properties` (ApplyProperties 0x0045EC30), which copies a registered shared target's size and format at
+    /// parse, where Paragon's targets are registered as they are drawn (frame_draw.rs).
+    pub fn fb_render_target_resource_parse_attribute(&mut self, name: &str, value: &str) {
+        self.ifb_generic_surface_resource_set_attribute(name, value);
+        let is = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+        if is(name, "format") {
+            self.flags |= TARGET_FORMAT;
+        } else if is(name, "depth") {
+            self.depth_format = if is(value, "d24x8") {
+                DEPTH_FORMAT_D24X8
+            } else {
+                DEPTH_FORMAT
+            };
+            self.flags |= if is(value, "backbuffer") {
+                TARGET_BACKBUFFER_DEPTH
+            } else {
+                TARGET_DEPTH
+            };
+        } else if is(name, "width") {
+            if is(value, "backbuffer_width") {
+                self.flags |= TARGET_BACKBUFFER_WIDTH;
+            }
+        } else if is(name, "height") {
+            if is(value, "backbuffer_height") {
+                self.flags |= TARGET_BACKBUFFER_HEIGHT;
+            }
+        } else if is(name, "shared") && is(value, "true") {
+            self.flags |= TARGET_SHARED;
+        } else if is(name, "autoclear") {
+            self.flags |= TARGET_AUTOCLEAR;
+            // 0x004617DA-0x0046180C: while the stream is not at its end and the slot is within +0x6C.
+            let mut rest = value;
+            for slot in &mut self.clear {
+                match read_float(&mut rest) {
+                    Some(v) => *slot = v,
+                    None => break,
+                }
+            }
+        }
+    }
+
+    /// A surface's own attributes (IFBGenericSurfaceResource::SetAttribute 0x0045DBF0): `width` and `height` set the
+    /// size as written, `format` the format by [`FORMATS`]; each sets anew, so the last decides.
+    fn ifb_generic_surface_resource_set_attribute(&mut self, name: &str, value: &str) {
+        if name.eq_ignore_ascii_case("width") {
+            self.width = value.to_owned();
+        } else if name.eq_ignore_ascii_case("height") {
+            self.height = value.to_owned();
+        } else if name.eq_ignore_ascii_case("format") {
+            self.format = FORMATS
+                .iter()
+                .find(|(word, _)| value.eq_ignore_ascii_case(word))
+                .map_or(FORMAT_DEFAULT, |&(_, format)| format);
+        }
+    }
+}
+
+/// The next float a wide string stream reads, `basic_istream<wchar_t>::operator>>(float&)` 0x00454300 (the MSVC
+/// `num_get`): C white space skipped, then a sign, digits, a point and digits, and an exponent with its sign and digits;
+/// no digit before the exponent, or an exponent with none, fails, and the stream reads nothing after a failure. `rest`
+/// is left after the number.
+fn read_float(rest: &mut &str) -> Option<f32> {
+    let s = rest.trim_start_matches([' ', '\t', '\n', '\x0B', '\x0C', '\r']);
+    let b = s.as_bytes();
+    let digits = |from: usize| from + b[from..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let mut at = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+    let whole = digits(at);
+    let mut seen = whole > at;
+    at = whole;
+    if b.get(at) == Some(&b'.') {
+        let fraction = digits(at + 1);
+        seen |= fraction > at + 1;
+        at = fraction;
+    }
+    if !seen {
+        return None;
+    }
+    if matches!(b.get(at), Some(b'e' | b'E')) {
+        let sign = at + 1 + usize::from(matches!(b.get(at + 1), Some(b'+' | b'-')));
+        at = digits(sign);
+        if at == sign {
+            return None;
+        }
+    }
+    let value = s[..at].parse().ok()?;
+    *rest = &s[at..];
+    Some(value)
+}
+
 /// A runtime resource's value by the file's word (0x0045DF70).
 pub fn runtime_of(value: &str) -> Option<Runtime> {
     match value.to_ascii_lowercase().as_str() {
@@ -184,6 +362,217 @@ mod tests {
         let mut list = [("a", 5), ("b", 1), ("c", 5), ("d", 3), ("e", 1)];
         sort_by_layer(&mut list, |e| e.1);
         assert_eq!(list.map(|e| e.0), ["e", "b", "d", "c", "a"]);
+    }
+
+    fn target(attributes: &[(&str, &str)]) -> RenderTarget {
+        let owned: Vec<(String, String)> = attributes.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
+        RenderTarget::from_attributes(&owned)
+    }
+
+    /// The constructor 0x00458620, its InitFields 0x0045DD80 and ReadBackBufferSize 0x0045D9D0: back buffer size, format
+    /// 3, no flags, depth format 0x1B, clear the origin (0, 0, 0, 1).
+    #[test]
+    fn a_target_with_no_attributes_keeps_the_constructors_state() {
+        let t = target(&[]);
+        assert_eq!(parse_size(&t.width, 800, 600), 800);
+        assert_eq!(parse_size(&t.height, 800, 600), 600);
+        assert_eq!(t.format, FORMAT_DEFAULT);
+        assert_eq!(t.flags, 0);
+        assert_eq!(t.depth_format, DEPTH_FORMAT_DEFAULT);
+        assert_eq!(t.clear, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(t, RenderTarget::default());
+    }
+
+    /// SetAttribute 0x0045DBF0 sets the size anew for each width and height, so the last decides.
+    #[test]
+    fn the_last_width_and_height_decide() {
+        let t = target(&[("width", "256"), ("height", "64"), ("WIDTH", "128"), ("Height", "32")]);
+        assert_eq!(t.width, "128");
+        assert_eq!(t.height, "32");
+    }
+
+    /// SetAttribute 0x0045DBF0's format words, matched without regard to case; any other word is 3.
+    #[test]
+    fn a_format_word_sets_its_format() {
+        let cases = [
+            ("a16b16g16r16", 0xB),
+            ("A16B16G16R16F", 0x21),
+            ("a32b32g32r32f", 0x24),
+            ("g16r16", 0x9),
+            ("g16r16f", 0x20),
+            ("g32r32f", 0x23),
+            ("R32F", 0x22),
+            ("r8g8b8", 0x2),
+            ("l8", 0xC),
+            ("a8r8g8b8", FORMAT_DEFAULT),
+            ("nonsense", FORMAT_DEFAULT),
+        ];
+        for (word, format) in cases {
+            assert_eq!(target(&[("format", word)]).format, format, "{word}");
+        }
+        // A later unknown word sets 3 again, it does not keep the earlier one.
+        assert_eq!(target(&[("format", "r32f"), ("format", "x")]).format, FORMAT_DEFAULT);
+    }
+
+    /// 0x00461695: a format attribute sets flag 0x1 whatever its word.
+    #[test]
+    fn a_format_attribute_sets_the_format_flag() {
+        assert_eq!(target(&[("format", "r32f")]).flags, TARGET_FORMAT);
+        assert_eq!(target(&[("Format", "nonsense")]).flags, TARGET_FORMAT);
+        assert_eq!(target(&[("format", "")]).flags, TARGET_FORMAT);
+    }
+
+    /// 0x004616B6-0x004616D0: d24x8 is 0x1D, any other depth word 0x1C.
+    #[test]
+    fn a_depth_attribute_sets_the_depth_format() {
+        assert_eq!(target(&[("depth", "d24x8")]).depth_format, DEPTH_FORMAT_D24X8);
+        assert_eq!(target(&[("depth", "D24X8")]).depth_format, DEPTH_FORMAT_D24X8);
+        assert_eq!(target(&[("depth", "d24s8")]).depth_format, DEPTH_FORMAT);
+        assert_eq!(target(&[("depth", "backbuffer")]).depth_format, DEPTH_FORMAT);
+        assert_eq!(target(&[("depth", "d24x8"), ("depth", "x")]).depth_format, DEPTH_FORMAT);
+    }
+
+    /// 0x004616DF / 0x004616E8: backbuffer is the back buffer's depth (0x4), any other word, d24x8 too, a depth of its own (0x2).
+    #[test]
+    fn a_depth_attribute_sets_its_depth_flag() {
+        assert_eq!(target(&[("depth", "BACKBUFFER")]).flags, TARGET_BACKBUFFER_DEPTH);
+        assert_eq!(target(&[("depth", "d24x8")]).flags, TARGET_DEPTH);
+        assert_eq!(target(&[("depth", "")]).flags, TARGET_DEPTH);
+    }
+
+    /// 0x00461703-0x00461719: only the whole word backbuffer_width sets 0x20.
+    #[test]
+    fn a_back_buffer_width_sets_its_flag() {
+        assert_eq!(target(&[("width", "BackBuffer_Width")]).flags, TARGET_BACKBUFFER_WIDTH);
+        assert_eq!(target(&[("width", "backbuffer_width/2")]).flags, 0);
+        assert_eq!(target(&[("width", "256")]).flags, 0);
+        assert_eq!(target(&[("width", "backbuffer_height")]).flags, 0);
+    }
+
+    /// 0x00461734-0x0046174A: only the whole word backbuffer_height sets 0x40.
+    #[test]
+    fn a_back_buffer_height_sets_its_flag() {
+        assert_eq!(
+            target(&[("height", "BACKBUFFER_HEIGHT")]).flags,
+            TARGET_BACKBUFFER_HEIGHT
+        );
+        assert_eq!(target(&[("height", "backbuffer_height*2")]).flags, 0);
+        assert_eq!(target(&[("height", "backbuffer_width")]).flags, 0);
+    }
+
+    /// 0x00461765-0x00461777: shared="true" sets 0x10, any other word nothing.
+    #[test]
+    fn shared_true_sets_the_shared_flag() {
+        assert_eq!(target(&[("shared", "TRUE")]).flags, TARGET_SHARED);
+        assert_eq!(target(&[("shared", "false")]).flags, 0);
+        assert_eq!(target(&[("shared", "1")]).flags, 0);
+        assert_eq!(target(&[("shared", "false")]), RenderTarget::default());
+    }
+
+    /// 0x004617B1: autoclear sets 0x80 even when its text reads no number, which leaves the clear as it was.
+    #[test]
+    fn autoclear_sets_its_flag_even_with_no_number() {
+        let t = target(&[("autoclear", "")]);
+        assert_eq!(t.flags, TARGET_AUTOCLEAR);
+        assert_eq!(t.clear, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(target(&[("autoclear", "none")]).flags, TARGET_AUTOCLEAR);
+    }
+
+    /// 0x004617D1-0x0046180C: up to four floats as a stream reads them, white space skipped, signs, points and
+    /// exponents taken.
+    #[test]
+    fn autoclear_reads_four_floats_into_the_clear() {
+        assert_eq!(
+            target(&[("autoclear", "0.5 0.5 0.5 0.705")]).clear,
+            [0.5, 0.5, 0.5, 0.705]
+        );
+        assert_eq!(
+            target(&[("autoclear", " \t-0.25\n+.5 2e1 1.5E-1 ")]).clear,
+            [-0.25, 0.5, 20.0, 0.15]
+        );
+        // A number ends at the first other character, and the next read starts there.
+        assert_eq!(target(&[("autoclear", "1.5x 2")]).clear, [1.5, 0.0, 0.0, 1.0]);
+    }
+
+    /// 0x004617F0: a failed read leaves its slot and every one after it; no fifth number is read.
+    #[test]
+    fn autoclear_stops_at_the_first_failed_read() {
+        assert_eq!(target(&[("autoclear", "0.25")]).clear, [0.25, 0.0, 0.0, 1.0]);
+        assert_eq!(target(&[("autoclear", "0.25 x 0.5 0.5")]).clear, [0.25, 0.0, 0.0, 1.0]);
+        // An exponent with no digit fails the read.
+        assert_eq!(target(&[("autoclear", "0.25 1e 0.5")]).clear, [0.25, 0.0, 0.0, 1.0]);
+        assert_eq!(target(&[("autoclear", ". 0.5")]).clear, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(target(&[("autoclear", "1 2 3 4 5")]).clear, [1.0, 2.0, 3.0, 4.0]);
+        // A second autoclear reads over the first, keeping what it does not reach.
+        assert_eq!(
+            target(&[("autoclear", "1 2 3 4"), ("autoclear", "9")]).clear,
+            [9.0, 2.0, 3.0, 4.0]
+        );
+    }
+
+    /// _wcsicmp 0x008E687B: names and words are matched without regard to case.
+    #[test]
+    fn names_and_words_are_matched_without_regard_to_case() {
+        let t = target(&[("DEPTH", "BackBuffer"), ("Shared", "True"), ("AutoClear", "1 1 1 1")]);
+        assert_eq!(t.flags, TARGET_BACKBUFFER_DEPTH | TARGET_SHARED | TARGET_AUTOCLEAR);
+        assert_eq!(t.clear, [1.0; 4]);
+    }
+
+    /// Each attribute ORs into +0x4C and none clears it.
+    #[test]
+    fn flags_build_up_across_attributes() {
+        let t = target(&[
+            ("width", "backbuffer_width"),
+            ("height", "backbuffer_height"),
+            ("format", "a8r8g8b8"),
+            ("depth", "d24x8"),
+            ("depth", "backbuffer"),
+            ("shared", "true"),
+            ("shared", "false"),
+            ("width", "256"),
+            ("autoclear", "0 0 0 0"),
+        ]);
+        assert_eq!(
+            t.flags,
+            TARGET_BACKBUFFER_WIDTH
+                | TARGET_BACKBUFFER_HEIGHT
+                | TARGET_FORMAT
+                | TARGET_DEPTH
+                | TARGET_BACKBUFFER_DEPTH
+                | TARGET_SHARED
+                | TARGET_AUTOCLEAR
+        );
+        assert_eq!(t.width, "256");
+    }
+
+    /// 0x004617AF: any other name changes nothing.
+    #[test]
+    fn another_attribute_changes_nothing() {
+        let t = target(&[
+            ("id", "Mask"),
+            ("value", "backbuffer_width"),
+            ("expose", "true"),
+            ("clear", "1 1 1 1"),
+        ]);
+        assert_eq!(t, RenderTarget::default());
+    }
+
+    /// The method is called per attribute on the one target: parsing one at a time is the file's fold.
+    #[test]
+    fn one_attribute_at_a_time_is_the_files_fold() {
+        let mut t = RenderTarget::default();
+        t.fb_render_target_resource_parse_attribute("width", "backbuffer_width/2");
+        t.fb_render_target_resource_parse_attribute("format", "r32f");
+        t.fb_render_target_resource_parse_attribute("autoclear", "0.5");
+        assert_eq!(
+            t,
+            target(&[
+                ("width", "backbuffer_width/2"),
+                ("format", "r32f"),
+                ("autoclear", "0.5")
+            ])
+        );
+        assert_eq!(parse_size(&t.width, 800, 600), 400);
     }
 
     #[test]

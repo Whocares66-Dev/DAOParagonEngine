@@ -43,8 +43,9 @@
 //! parsers: ParseFBEffectEvent 0x00455980, FBParseCopy 0x00460A40 (its filter word is read and no shipped file copies
 //! across sizes, so a copy here is a same-size texture copy), FBParseBind 0x00460CE0, FBParseDump 0x00461190,
 //! FBParseFilterLine 0x00461570, and the XML builder's StartResourceElement 0x00469980, OnCharacterData 0x00469BA0,
-//! OnEndElement 0x00469CC0, ReadElementAttributes 0x00469E60 and OnStartElement 0x0046A1C0. A target's attributes
-//! (FBRenderTargetResource::ParseAttribute 0x00461640) are `parse_size`'s and the sharing by name below: Create
+//! OnEndElement 0x00469CC0, ReadElementAttributes 0x00469E60 and OnStartElement 0x0046A1C0. A target's attributes are
+//! core's `RenderTarget` (FBRenderTargetResource::ParseAttribute 0x00461640): its width and height are `parse_size`'s,
+//! and of its flags, depth and clear only the sharing is acted on, by name, below: Create
 //! 0x00461C00 and AdoptShared 0x00461B30 reuse a registered shared target, which every shipped target is. Every shipped
 //! target is A8R8G8B8 (the depth one, R32F, is not driven), so a target's format is the frame's.
 //!
@@ -61,6 +62,7 @@ use daolib_sys::{
     AreaGrade, BindSubject, FrameEffect, FrameEffectEvent, FrameEffectFile, FrameEffectInstruction,
     FrameEffectResourceKind, Index,
 };
+use paragon_core::frame_effects::RenderTarget;
 pub(crate) use paragon_core::frame_effects::{
     Runtime, engine_value, fb_eclipse_resource_set_attribute, float_default, parse_size, sort_by_layer,
 };
@@ -435,12 +437,16 @@ pub(crate) fn compile(file: &FrameEffectFile) -> Program {
                 let mut next = || parts.next().unwrap_or(0.0);
                 vectors.push((resource.id.clone(), Vec4::new(next(), next(), next(), next())));
             }
-            // A target with no size is the back buffer's (0x0045D9D0).
-            FrameEffectResourceKind::RenderTarget => targets.push(TargetSize {
-                name: resource.id.as_str().into(),
-                width: resource.attribute("width").unwrap_or("backbuffer_width").to_owned(),
-                height: resource.attribute("height").unwrap_or("backbuffer_height").to_owned(),
-            }),
+            // A target's attributes as ParseAttribute 0x00461640 reads them; one with no size is the back buffer's
+            // (0x0045D9D0).
+            FrameEffectResourceKind::RenderTarget => {
+                let target = RenderTarget::from_attributes(&resource.attributes);
+                targets.push(TargetSize {
+                    name: resource.id.as_str().into(),
+                    width: target.width,
+                    height: target.height,
+                });
+            }
             _ => {}
         }
     }
