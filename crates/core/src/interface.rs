@@ -665,3 +665,9 @@ impl Default for Interface {
 /// The creature local SetPhysicsController writes: the engine's well-known script variable 11, key {0, 0xB} (DAOLib
 /// dev/COMBAT.md, "CREATURE_SPAWN_DEAD and PHYSICS_DISABLED in the engine").
 pub const PHYSICS_DISABLED: &str = "PHYSICS_DISABLED";
+
+/// The module local the console's runscript writes: the engine's well-known script variable 15. `Console::Command_RunScript`
+/// (0x006D8130) builds the key {0, 0xF} (0x006D83DD, 0x006D83E5) for its `ForScript_SetLocalString` (DAOLib dev/COMBAT.md,
+/// "CREATURE_SPAWN_DEAD and PHYSICS_DISABLED in the engine": the names registered at 0x004E85D8 to 0x004E8700, id 15
+/// `RUNSCRIPT_VAR`).
+pub const RUNSCRIPT_VAR: &str = "RUNSCRIPT_VAR";

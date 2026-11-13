@@ -1,5 +1,6 @@
 //! The console's commands (`DEBUG_ConsoleCommand`).
 
+use crate::interface::RUNSCRIPT_VAR;
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 
@@ -96,10 +97,21 @@ impl Functions<'_> {
             // at once (`CVirtualMachine::RunScript` 0x00A31E70 at 0x006D8409) on the controlled creature
             // (`[[app+0xD0]+0x5C]`, valid when not -1), with no event, and the answer is "Success" (0x00ADE42C) whatever
             // the run did. With no module (0x005D4FC0) it answers "FAILURE" (0x00B03B0C), which a running script never
-            // meets. Not done: the text after the script's name is set as a module local string (0x00703E30 at
-            // 0x006D83ED) [I: the variable's name was not read].
+            // meets. Before the run, the text after the script's name is written to the module's local string
+            // `RUNSCRIPT_VAR` (`ForScript_SetLocalString` 0x00703E30 at 0x006D83ED, on the module's table +0x394):
+            // the argument from the first character that is not whitespace (0x004C10C0 at 0x006D8356) after the
+            // name's end, to the argument's end (0x006D8371), "" (0x00ADEF14 at 0x006D839A) where there is none; with
+            // no whitespace in the argument the search starts at 0 (0x006D833F), so the text is the whole argument,
+            // the name itself. The write's create flag is 0 (0x006D83D1; `FindOrCreateVariable` 0x00703BF0 adds a
+            // record only with it set), so only a module that already has the variable takes it, marked changed
+            // (the flag 1 at 0x006D83CF, the record's +0x10).
             "runscript" => {
-                let name = rest.split_once(SPACE).map_or(rest, |(name, _)| name);
+                let name_end = rest.find(SPACE);
+                let name = &rest[..name_end.unwrap_or(rest.len())];
+                let from = name_end.unwrap_or(0);
+                let text = rest[from..]
+                    .find(|c| !SPACE.contains(&c))
+                    .map_or("", |k| &rest[from + k..]);
                 let caller = crate::party::controlled(self.world);
                 let found = self
                     .scripts
@@ -108,6 +120,14 @@ impl Functions<'_> {
                 match found {
                     None => "Failure: No such script".to_owned(),
                     Some((script, scripts)) => {
+                        let module = self.world.module();
+                        if let Some(module) = self
+                            .world
+                            .get_mut(module)
+                            .filter(|module| module.locals.strings.contains_key(RUNSCRIPT_VAR))
+                        {
+                            module.locals.strings.insert(RUNSCRIPT_VAR.to_owned(), text.to_owned());
+                        }
                         let mut inner = Functions {
                             world: &mut *self.world,
                             log: Vec::new(),
@@ -131,5 +151,219 @@ impl Functions<'_> {
             self.log.push(format!("console: {line}: {answer}"));
         }
         Ok(answer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RUNSCRIPT_VAR;
+    use crate::vm::commands::{DEBUG_CONSOLE_COMMAND, GET_LOCAL_STRING, GET_MODULE, PRINT_OBJECT, PRINT_STRING};
+    use crate::vm::functions::Functions;
+    use crate::vm::machine::{Machine, Op, Script};
+    use crate::vm::value::{OBJECT_INVALID, Value};
+    use crate::world::{LocalKind, World};
+    use std::sync::Arc;
+
+    fn text(s: &str) -> Op {
+        Op::Const(Value::String(Arc::from(s)))
+    }
+
+    /// The one script there is, `echo`: it prints the module's local string RUNSCRIPT_VAR as it reads it, then the object
+    /// it runs on.
+    struct Echo;
+
+    impl crate::vm::events::Scripts for Echo {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            (name == "echo").then(|| {
+                Arc::new(Script::assemble(
+                    "echo",
+                    vec![
+                        Op::Const(Value::Int(0)),
+                        text(RUNSCRIPT_VAR),
+                        Op::Action {
+                            command: GET_MODULE,
+                            args: 0,
+                        },
+                        Op::Action {
+                            command: GET_LOCAL_STRING,
+                            args: 2,
+                        },
+                        Op::Action {
+                            command: PRINT_STRING,
+                            args: 2,
+                        },
+                        Op::Const(Value::Int(0)),
+                        Op::SelfObject,
+                        Op::Action {
+                            command: PRINT_OBJECT,
+                            args: 2,
+                        },
+                        Op::Retn,
+                    ],
+                ))
+            })
+        }
+    }
+
+    /// A world whose module has RUNSCRIPT_VAR as its template declares it, holding "old".
+    fn world_with_the_variable() -> World {
+        let mut world = World::default();
+        let module = world.module();
+        world
+            .get_mut(module)
+            .unwrap()
+            .locals
+            .strings
+            .declare(RUNSCRIPT_VAR.to_owned(), "old".to_owned());
+        world
+    }
+
+    /// The line given to DEBUG_ConsoleCommand by a script: the answer, and what `echo` printed (none where it did not run).
+    fn console(world: &mut World, line: &str) -> (String, Vec<String>) {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                text(line),
+                Op::Action {
+                    command: DEBUG_CONSOLE_COMMAND,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut echo = Echo;
+        let mut functions = Functions::new(world);
+        functions.scripts = Some(&mut echo);
+        let mut machine = Machine::default();
+        machine.run(&script, &mut functions).unwrap();
+        let Some(Value::String(answer)) = machine.stack().first() else {
+            panic!("no answer: {:?}", machine.stack());
+        };
+        let mut log = functions.log;
+        // The console's own line of the answer is the last.
+        log.pop();
+        (answer.to_string(), log)
+    }
+
+    fn variable(world: &World) -> Option<String> {
+        world
+            .get(world.module())
+            .unwrap()
+            .locals
+            .strings
+            .get(RUNSCRIPT_VAR)
+            .cloned()
+    }
+
+    /// 0x006D8130: the script's name is the argument up to its first space, tab or newline (0x004C1090 with 0x00AF029C at
+    /// 0x006D8204, the substr at 0x006D821C), the whole argument with none (0x006D8246).
+    #[test]
+    fn command_run_script_0x006d8130_names_the_script_by_the_argument_up_to_its_first_whitespace() {
+        let mut world = World::default();
+        for line in [
+            "runscript echo",
+            "runscript echo more",
+            "runscript echo\tmore",
+            "runscript echo\nmore",
+        ] {
+            let (answer, log) = console(&mut world, line);
+            assert_eq!(answer, "Success", "{line:?}");
+            assert_eq!(log.len(), 2, "{line:?}");
+        }
+        // Anything else before the whitespace is part of the name.
+        assert_eq!(
+            console(&mut world, "runscript echo.ncs more").0,
+            "Failure: No such script"
+        );
+        assert_eq!(console(&mut world, "runscript echo,more").0, "Failure: No such script");
+    }
+
+    /// 0x006D8130: "<name>.ncs" not found (0x006D8277) answers "Failure: No such script" (0x00B11444 at 0x006D82BB) before
+    /// the write and the run: nothing runs and the module's variable keeps its value, unchanged.
+    #[test]
+    fn command_run_script_0x006d8130_answers_no_such_script_and_writes_nothing() {
+        let mut world = world_with_the_variable();
+        let (answer, log) = console(&mut world, "runscript howl at the moon");
+        assert_eq!(answer, "Failure: No such script");
+        assert!(log.is_empty(), "{log:?}");
+        assert_eq!(variable(&world).as_deref(), Some("old"));
+        let module = world.get(world.module()).unwrap();
+        assert!(!module.locals.is_changed(LocalKind::Text, RUNSCRIPT_VAR));
+    }
+
+    /// 0x006D8130: the script found is run at once (0x006D8409) on the controlled creature ([[app+0xD0]+0x5C], 0x006D83B4)
+    /// and the answer is "Success" (0x00ADE42C at 0x006D8458).
+    #[test]
+    fn command_run_script_0x006d8130_runs_the_script_on_the_controlled_creature_and_answers_success() {
+        let mut world = World::default();
+        let controlled = crate::party::controlled(&world);
+        assert_ne!(controlled, OBJECT_INVALID);
+        let (answer, log) = console(&mut world, "runscript echo");
+        assert_eq!(answer, "Success");
+        assert_eq!(log.last(), Some(&format!("{controlled:x}")));
+    }
+
+    /// 0x006D8130: before the run (0x006D83ED, then 0x006D8409) the module's RUNSCRIPT_VAR (key {0, 0xF}) is set to the
+    /// argument from the first character that is not whitespace after the name (0x004C10C0 at 0x006D8356) to the
+    /// argument's end (0x006D8371): the script reads the new text.
+    #[test]
+    fn command_run_script_0x006d8130_sets_runscript_var_to_the_text_after_the_name_before_the_run() {
+        let mut world = world_with_the_variable();
+        let (answer, log) = console(&mut world, "runscript echo \t\n 12  gold\tcoins ");
+        assert_eq!(answer, "Success");
+        assert_eq!(log[0], "12  gold\tcoins ");
+        assert_eq!(variable(&world).as_deref(), Some("12  gold\tcoins "));
+    }
+
+    /// 0x006D8130: with only whitespace after the name the text is "" (0x00ADEF14 at 0x006D839A, from 0x006D835E).
+    #[test]
+    fn command_run_script_0x006d8130_sets_runscript_var_empty_when_only_whitespace_follows_the_name() {
+        let mut world = world_with_the_variable();
+        let (answer, log) = console(&mut world, "runscript echo \t ");
+        assert_eq!(answer, "Success");
+        assert_eq!(log[0], "");
+        assert_eq!(variable(&world).as_deref(), Some(""));
+    }
+
+    /// 0x006D8130: with no whitespace in the argument the search for the text starts at 0 (`XOR ESI,ESI` at 0x006D833F),
+    /// so the text is the whole argument, the script's name.
+    #[test]
+    fn command_run_script_0x006d8130_sets_runscript_var_to_the_name_when_the_argument_has_no_whitespace() {
+        let mut world = world_with_the_variable();
+        let (answer, log) = console(&mut world, "runscript echo");
+        assert_eq!(answer, "Success");
+        assert_eq!(log[0], "echo");
+        assert_eq!(variable(&world).as_deref(), Some("echo"));
+    }
+
+    /// 0x006D8130 with `FindOrCreateVariable` 0x00703BF0: the write's create flag is 0 (0x006D83D1), so a module without
+    /// the variable stays without it, the script running all the same; one that has it takes the text marked changed
+    /// (the flag 1 at 0x006D83CF, the record's +0x10 at 0x00703E5C).
+    #[test]
+    fn command_run_script_0x006d8130_writes_runscript_var_only_where_the_module_has_it_and_marks_it_changed() {
+        let mut world = World::default();
+        let (answer, log) = console(&mut world, "runscript echo 12");
+        assert_eq!(answer, "Success");
+        assert_eq!(log[0], "");
+        assert_eq!(variable(&world), None);
+
+        let mut world = world_with_the_variable();
+        let module = world.module();
+        assert!(
+            !world
+                .get(module)
+                .unwrap()
+                .locals
+                .is_changed(LocalKind::Text, RUNSCRIPT_VAR)
+        );
+        assert_eq!(console(&mut world, "runscript echo 12").0, "Success");
+        assert_eq!(variable(&world).as_deref(), Some("12"));
+        assert!(
+            world
+                .get(module)
+                .unwrap()
+                .locals
+                .is_changed(LocalKind::Text, RUNSCRIPT_VAR)
+        );
     }
 }
