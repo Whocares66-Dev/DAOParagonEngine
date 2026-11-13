@@ -1,35 +1,33 @@
 //! The game's plots, for the scripts (paragon-core's plots.rs): every `.plo` the install has,
-//! read by core (plot::PlotOf) once, on the first plot asked for, and found by GUID (as the
-//! scripts' plt_* constants and the conversations name a plot) or by resref, with or without
-//! its "plt_". The plots are the game's files and never change while it runs. A plot's flag is read and set here
-//! as the engine does for a conversation's conditions and actions.
+//! read by core (plot::PlotOf) once, on the first plot asked for, keyed by GUID as the files give it, and found as
+//! `PlotManager::FindPlot` finds one (paragon_core::find_plot: the GUID, else the resref, each exact). The plots are the
+//! game's files and never change while it runs. A plot's flag is read and set here as the engine does for a conversation's
+//! conditions and actions.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 use super::ScriptCache;
 use bevy::log::{info, warn};
 use paragon_core::{PlotData, PlotFlagData};
 
-static PLOTS: OnceLock<HashMap<String, Arc<PlotData>>> = OnceLock::new();
+static PLOTS: OnceLock<BTreeMap<String, Arc<PlotData>>> = OnceLock::new();
 
-/// A plot by its GUID or resref, without case; none for a plot the install doesn't have (or
-/// has only in an add-in it can't read).
+/// A plot by its GUID or resref, as `PlotManager::FindPlot` (0x0075E850) finds it; none for a plot the install doesn't have
+/// (or has only in an add-in it can't read).
 pub fn plot(install: &daolib_sys::Index, name: &str) -> Option<Arc<PlotData>> {
     let plots = PLOTS.get_or_init(|| read(install));
-    let name = name.to_ascii_lowercase();
-    let name = name.strip_suffix(".plo").unwrap_or(&name);
-    plots.get(name).cloned()
+    paragon_core::find_plot(plots, name).cloned()
 }
 
-fn read(install: &daolib_sys::Index) -> HashMap<String, Arc<PlotData>> {
+fn read(install: &daolib_sys::Index) -> BTreeMap<String, Arc<PlotData>> {
     let mut names: Vec<String> = install
         .names()
         .filter(|n| n.to_ascii_lowercase().ends_with(".plo"))
         .collect();
     names.sort();
     names.dedup();
-    let mut plots = HashMap::new();
+    let mut plots = BTreeMap::new();
     let mut unread = 0;
     for name in &names {
         let plot = match install.read(name).and_then(|b| daolib_sys::Plot::parse(&b)) {
@@ -45,9 +43,7 @@ fn read(install: &daolib_sys::Index) -> HashMap<String, Arc<PlotData>> {
         };
         // `PlotManager::LoadPlotResources` (0x0075DB80, 0x0075DEC1): a plot whose key the map holds already is taken again only
         // by the resource named for it, its resref and ".plo" (no case); any other copy is skipped.
-        if plots.contains_key(&plot.guid.to_ascii_lowercase())
-            && !name.eq_ignore_ascii_case(&format!("{}.plo", plot.resref))
-        {
+        if plots.contains_key(&plot.guid) && !name.eq_ignore_ascii_case(&format!("{}.plo", plot.resref)) {
             continue;
         }
         let data = Arc::new(PlotData {
@@ -73,10 +69,7 @@ fn read(install: &daolib_sys::Index) -> HashMap<String, Arc<PlotData>> {
                 })
                 .collect(),
         });
-        let resref = plot.resref.to_ascii_lowercase();
-        plots.insert(plot.guid.to_ascii_lowercase(), data.clone());
-        plots.insert(format!("plt_{resref}"), data.clone());
-        plots.insert(resref, data);
+        plots.insert(plot.guid.clone(), data);
     }
     info!("plots: {} read, {unread} not readable", names.len() - unread);
     plots
@@ -88,13 +81,8 @@ pub fn all(install: &daolib_sys::Index) -> &'static [Arc<PlotData>] {
     ALL.get_or_init(|| sorted(PLOTS.get_or_init(|| read(install))))
 }
 
-fn sorted(plots: &HashMap<String, Arc<PlotData>>) -> Vec<Arc<PlotData>> {
-    let mut seen = std::collections::HashSet::new();
-    let mut out: Vec<Arc<PlotData>> = plots
-        .values()
-        .filter(|p| seen.insert(p.guid.to_ascii_lowercase()))
-        .cloned()
-        .collect();
+fn sorted(plots: &BTreeMap<String, Arc<PlotData>>) -> Vec<Arc<PlotData>> {
+    let mut out: Vec<Arc<PlotData>> = plots.values().cloned().collect();
     out.sort_by(|a, b| (a.entry_type, a.priority, &a.resref).cmp(&(b.entry_type, b.priority, &b.resref)));
     out
 }

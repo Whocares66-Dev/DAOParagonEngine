@@ -333,7 +333,9 @@ pub use world::placement::{
 pub use world::plots::PLOT_GROUP_TYPE;
 pub use world::plots::read_from_save as read_journal_from_save;
 pub use world::plots::stored as plot_stored;
-pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT, root_plot_of};
+pub use world::plots::{
+    FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT, find_plot, root_plot_of,
+};
 pub use world::properties::TreeOrder;
 pub use world::properties::{
     health_of, heroic_properties_saved, is_own_property, load_property_rows, party_properties_saved, property,

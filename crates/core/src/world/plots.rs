@@ -11,6 +11,7 @@
 //! The plots come from the host by GUID or resref (`Data::plot`); a plot the host doesn't know, or a
 //! flag its plot doesn't define, is never set (0x0075F7E0), and reads as whatever a save left for it.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::vm::events::EventData;
@@ -33,6 +34,14 @@ const PLOT_TYPES: i32 = 108;
 /// How deep plot scripts may ask one another (a script asking its own defined flag with the
 /// script called would never end; script.ldf warns of it).
 const DEPTH: u32 = 16;
+
+/// `PlotManager::FindPlot` (0x0075E850): the plot manager's entry for `key`, its plots keyed by GUID as their files give it
+/// (`LoadPlotResources` 0x0075DB80 keys each by field 0x32CF, read as it is). First the key itself, compared exactly (the
+/// map's find, 0x0075E893); where no GUID is the key, the first plot in the map's order whose resref (field 3) equals the key
+/// exactly, case included (`std::operator==` at 0x0075E980); none else. No case is folded and no "plt_" or ".plo" taken off.
+pub fn find_plot<'a>(plots: &'a BTreeMap<String, Arc<PlotData>>, key: &str) -> Option<&'a Arc<PlotData>> {
+    plots.get(key).or_else(|| plots.values().find(|p| p.resref == key))
+}
 
 /// [`Functions::root_plot`] over any finder of plots (the host's, `PlotManager::FindPlot`): what the journal's map pins read
 /// (`Journal::RebuildPlotDestinations` 0x006F20E0 calls 0x0075F160 and 0x0075EE60 for each GUID).
@@ -827,6 +836,76 @@ mod tests {
     use std::collections::HashMap;
 
     const GUID: &str = "7F0D8B7B630644D3BB8DC50023550AB7";
+
+    /// `PlotManager::FindPlot` (0x0075E850) over a manager keyed by GUID as the files give it.
+    mod find {
+        use super::*;
+
+        /// A manager of the plots (GUID, resref), each keyed by its GUID.
+        fn manager(plots: &[(&str, &str)]) -> BTreeMap<String, Arc<PlotData>> {
+            plots
+                .iter()
+                .map(|&(guid, resref)| {
+                    let p = PlotData {
+                        guid: guid.into(),
+                        resref: resref.into(),
+                        ..PlotData::default()
+                    };
+                    (guid.to_string(), Arc::new(p))
+                })
+                .collect()
+        }
+
+        fn found(plots: &BTreeMap<String, Arc<PlotData>>, key: &str) -> Option<String> {
+            find_plot(plots, key).map(|p| p.guid.clone())
+        }
+
+        /// The key that is a plot's GUID finds that plot (the hash_map find, 0x0075E893).
+        #[test]
+        fn a_guid_finds_its_plot() {
+            let m = manager(&[("AAAA", "aaa_plot"), ("BBBB", "bbb_plot")]);
+            assert_eq!(found(&m, "BBBB").as_deref(), Some("BBBB"));
+            assert_eq!(found(&m, "AAAA").as_deref(), Some("AAAA"));
+        }
+
+        /// A key that is no GUID but a plot's resref finds that plot (the walk's field-3 compare, 0x0075E980).
+        #[test]
+        fn a_resref_finds_its_plot_where_no_guid_is_the_key() {
+            let m = manager(&[("AAAA", "aaa_plot"), ("BBBB", "bbb_plot")]);
+            assert_eq!(found(&m, "bbb_plot").as_deref(), Some("BBBB"));
+            assert_eq!(found(&m, "aaa_plot").as_deref(), Some("AAAA"));
+        }
+
+        /// The GUID lookup is first: a key that is one plot's GUID and another's resref finds the GUID's plot (0x0075E8A9).
+        #[test]
+        fn the_guid_match_wins_over_a_resref_match() {
+            let m = manager(&[("AAAA", "shared"), ("shared", "bbb_plot")]);
+            assert_eq!(found(&m, "shared").as_deref(), Some("shared"));
+        }
+
+        /// Both compares are exact: another case, a "plt_" before or a ".plo" after finds nothing (0x0075E893, 0x0075E980).
+        #[test]
+        fn the_compares_are_exact_with_case_and_no_affixes() {
+            let m = manager(&[("7F0D8B7B", "aaa_plot")]);
+            assert_eq!(found(&m, "7f0d8b7b"), None);
+            assert_eq!(found(&m, "AAA_PLOT"), None);
+            assert_eq!(found(&m, "plt_aaa_plot"), None);
+            assert_eq!(found(&m, "aaa_plot.plo"), None);
+            assert_eq!(found(&m, "aaa_plot").as_deref(), Some("7F0D8B7B"));
+        }
+
+        /// A key that is no plot's GUID or resref, the empty one too, finds none; an empty manager finds none for any key
+        /// (0x0075E879, 0x0075E9C1).
+        #[test]
+        fn nothing_matching_finds_no_plot() {
+            let m = manager(&[("AAAA", "aaa_plot")]);
+            assert_eq!(found(&m, "other"), None);
+            assert_eq!(found(&m, ""), None);
+            let empty = manager(&[]);
+            assert_eq!(found(&empty, "AAAA"), None);
+            assert_eq!(found(&empty, ""), None);
+        }
+    }
 
     /// The quest alerts `SetPlotFlag` raises (paragon-alert.md, "The cases"; 0x0075FEF6 to 0x00760106).
     mod alerts {
