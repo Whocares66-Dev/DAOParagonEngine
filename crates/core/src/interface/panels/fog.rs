@@ -441,6 +441,45 @@ mod tests {
         );
     }
 
+    /// 0x007C96C5-0x007C96CC: a cell's index is y * W + x, row 0 first; (0, 1) follows (W - 1, 0).
+    #[test]
+    fn cells_are_numbered_row_by_row_from_the_bottom() {
+        // 60 by 30 m: 10 by 5 cells, 51 bits in 7 bytes.
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        // (0, 6) is the cell (0, 1): index 10, byte 1, bit 2.
+        assert!(g.mark_position(0.0, 6.0));
+        assert_eq!(g.bytes(), &[0, 0x04, 0, 0, 0, 0, 0]);
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        // Index 9, byte 1, bit 1: the cell (9, 0), the last of row 0.
+        assert!(g.load(&[0, 0x02, 0, 0, 0, 0, 0]));
+        assert!(g.is_set((9, 0)));
+        assert!(!g.is_set((0, 1)) && !g.is_set((1, 0)));
+    }
+
+    /// 0x007C96D4-0x007C96DA: a cell's byte is its index over 8.
+    #[test]
+    fn eight_cells_share_a_byte() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.load(&[0xFF, 0, 0, 0, 0, 0, 0]));
+        assert!((0..8).all(|x| g.is_set((x, 0))));
+        assert!(!g.is_set((8, 0)));
+        assert_eq!(g.count(), 8);
+    }
+
+    /// 0x007C96DD-0x007C96EB: a cell's bit is its index modulo 8, lowest first.
+    #[test]
+    fn the_lowest_bit_is_the_first_cell() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.load(&[0x01, 0, 0, 0, 0, 0, 0]));
+        assert!(g.is_set((0, 0)) && !g.is_set((7, 0)));
+        assert!(g.load(&[0x80, 0, 0, 0, 0, 0, 0]));
+        assert!(g.is_set((7, 0)) && !g.is_set((0, 0)));
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        // (42, 0) is the cell (7, 0).
+        assert!(g.mark_position(42.0, 0.0));
+        assert_eq!(g.bytes()[0], 0x80);
+    }
+
     /// 0x007C9698, 0x007C969F: a cell with a coordinate below zero is outside, even with every bit set.
     #[test]
     fn a_cell_below_zero_is_not_in_the_grid() {
