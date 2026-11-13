@@ -52,7 +52,9 @@ const BUTTON_COLUMNS: [&str; 4] = ["Button1", "Button2", "Button3", "Button4"];
 /// The `popups` table (m2da_base's ID).
 const POPUPS: i32 = 207;
 
-pub(crate) use paragon_core::panels::popup::{gate, needs_gui_mode, reset_popup, shows_pending, unset};
+pub(crate) use paragon_core::panels::popup::{
+    PendingShown, gate, reset_popup, show_pending_dialog_box, shows_pending, unset,
+};
 /// Whether the box's text resolves: the talk table has its string id (`LocString::Resolve` sets +0x25 only then), an
 /// empty text included.
 fn resolves(id: i32, talks: &Talks) -> bool {
@@ -63,28 +65,36 @@ fn resolves(id: i32, talks: &Talks) -> bool {
 /// by the popup movie, which takes the pointer and the keys until a button is pressed.
 pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, install: Res<Install>, talks: Res<Talks>) {
     let mut t = tree.0.lock().unwrap();
+    // A box whose text does not resolve is refused as it is asked for (0x00606BD0), before the one-box gate: it never waits.
+    world.0.interface.popups.retain(|p| {
+        let ok = resolves(p.message, &talks);
+        if !ok {
+            info!("gui: popup {} has no text: not shown", p.message);
+        }
+        ok
+    });
     let dropped = gate(&mut world.0.interface.popups, t.popup);
     if dropped > 0 {
         debug!("gui: {dropped} popups dropped: one is up or waiting");
     }
     let mode = world.0.interface.game_mode;
-    if world.0.interface.popups.is_empty() || t.popup || t.front_end != 2 || !shows_pending(mode) {
+    if t.popup || t.front_end != 2 || !shows_pending(mode) {
         return;
     }
-    let p = world.0.interface.popups.remove(0);
+    let Some(PendingShown {
+        shown: p,
+        switch_to_gui,
+    }) = show_pending_dialog_box(&mut world.0.interface.popups, &mut t.popup, mode)
+    else {
+        return;
+    };
     let text = |id: i32| {
         u32::try_from(id)
             .ok()
             .and_then(|id| talks.string(id))
             .unwrap_or_default()
     };
-    if !resolves(p.message, &talks) {
-        info!("gui: popup {} has no text: not shown", p.message);
-        return;
-    }
-    // Only a box that will be shown switches the mode: the refusal (0x00606BD0) changes nothing, and no button would ever
-    // end a mode entered for a box that is not there.
-    t.popup_gui = needs_gui_mode(mode);
+    t.popup_gui = switch_to_gui;
     // The row's labels up to the first without text (0x00709280 stops counting there), numbered by their column (1 to 4).
     // A box the engine builds itself (`PopupData`) has its one button's label and callback set (LoadGameFromSlot 0x005DA500).
     let buttons: Vec<(i32, String)> = match &p.notice {
@@ -135,7 +145,6 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
         );
     }
     info!("gui: popup {} (row {}): {:?}", p.message, p.kind, text(p.message));
-    t.popup = true;
     t.invokes.push(crate::ui::tree::Invoke::new(
         "popuplayer",
         "PopupLayer",

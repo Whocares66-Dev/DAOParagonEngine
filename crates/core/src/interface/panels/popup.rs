@@ -24,6 +24,30 @@ pub fn needs_gui_mode(mode: GameMode) -> bool {
     !matches!(mode, Gui | Pregame | CharGen | Dead)
 }
 
+/// A waiting box taken to be shown by [`show_pending_dialog_box`].
+#[derive(Debug, PartialEq, Eq)]
+pub struct PendingShown<T> {
+    /// The box, for the show (`ShowDialogBoxMessage`, sent at 0x0060BB2A).
+    pub shown: T,
+    /// The mode was none of those [`needs_gui_mode`] spares: the show switches to the GUI mode with PopupLayer its screen
+    /// (`SetGameMode(3)` 0x0060BAEA, `GameModeGUI::SetScreen(0x1E)` 0x0060BB06).
+    pub switch_to_gui: bool,
+}
+
+/// `GUI::DragonAgeGUISystem::ShowPendingDialogBox` (0x0060BA80): with a box waiting (+0x1F9) it is no longer waiting but up
+/// (+0x1FA), and shown, switching to the GUI mode first from a mode that needs it; with none, nothing (false).
+pub fn show_pending_dialog_box<T>(waiting: &mut Vec<T>, up: &mut bool, mode: GameMode) -> Option<PendingShown<T>> {
+    if waiting.is_empty() {
+        return None;
+    }
+    let shown = waiting.remove(0);
+    *up = true;
+    Some(PendingShown {
+        shown,
+        switch_to_gui: needs_gui_mode(mode),
+    })
+}
+
 /// The attributes `ResetPopup` (0x00708C70) sets, each with the value it gives.
 pub const ATTRIBUTES: [(&str, &str); 23] = [
     ("DialogBoxText", ""),
@@ -97,6 +121,68 @@ mod tests {
         assert_eq!(asked, [1]);
         gate(&mut asked, true);
         assert!(asked.is_empty());
+    }
+
+    /// 0x0060BAA7: with no box waiting nothing changes and the answer is false.
+    #[test]
+    fn with_no_box_waiting_nothing_is_shown() {
+        let mut waiting: Vec<u32> = Vec::new();
+        let mut up = false;
+        assert_eq!(show_pending_dialog_box(&mut waiting, &mut up, GameMode::Explore), None);
+        assert!(!up);
+        assert!(waiting.is_empty());
+    }
+
+    /// 0x0060BAB5-0x0060BABB, 0x0060BB2A: the waiting box is no longer waiting, is up, and is the one shown.
+    #[test]
+    fn the_waiting_box_goes_up_and_is_shown() {
+        let mut waiting = vec![7];
+        let mut up = false;
+        let shown = show_pending_dialog_box(&mut waiting, &mut up, GameMode::Gui).expect("shown");
+        assert_eq!(shown.shown, 7);
+        assert!(up);
+        assert!(waiting.is_empty());
+        // Shown once: a second call has nothing waiting.
+        assert_eq!(show_pending_dialog_box(&mut waiting, &mut up, GameMode::Gui), None);
+        assert!(up);
+    }
+
+    /// 0x0060BAD0-0x0060BB06: from explore and combat (and any mode but 3, 8, 11, 2) the show switches to the GUI mode.
+    #[test]
+    fn a_box_shown_from_the_world_switches_to_the_gui_mode() {
+        for mode in [GameMode::Explore, GameMode::Combat, GameMode::Dialog, GameMode::Loading] {
+            let mut up = false;
+            let shown = show_pending_dialog_box(&mut vec![1], &mut up, mode).expect("shown");
+            assert!(shown.switch_to_gui, "{mode:?}");
+            assert!(up, "{mode:?}");
+        }
+    }
+
+    /// 0x0060BAD3/D8/DD/E2: in the GUI, pregame, creation and dead modes there is no switch, and the box is still shown.
+    #[test]
+    fn a_box_shown_in_the_gui_pregame_creation_or_dead_mode_switches_nothing() {
+        for mode in [GameMode::Gui, GameMode::Pregame, GameMode::CharGen, GameMode::Dead] {
+            let mut up = false;
+            let shown = show_pending_dialog_box(&mut vec![1], &mut up, mode).expect("shown");
+            assert!(!shown.switch_to_gui, "{mode:?}");
+            assert_eq!(shown.shown, 1);
+            assert!(up, "{mode:?}");
+        }
+    }
+
+    /// With the gate (0x00606BD0) before it: of several asked for, one waits and is shown; nothing comes over one up.
+    #[test]
+    fn of_several_asked_for_only_the_first_is_shown() {
+        let mut waiting = vec![1, 2, 3];
+        let mut up = false;
+        gate(&mut waiting, up);
+        assert_eq!(
+            show_pending_dialog_box(&mut waiting, &mut up, GameMode::Explore).map(|s| s.shown),
+            Some(1)
+        );
+        waiting.push(4);
+        gate(&mut waiting, up);
+        assert_eq!(show_pending_dialog_box(&mut waiting, &mut up, GameMode::Explore), None);
     }
 
     #[test]
