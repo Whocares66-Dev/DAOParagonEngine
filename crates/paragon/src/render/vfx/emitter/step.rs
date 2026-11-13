@@ -186,21 +186,27 @@ pub(crate) fn step_emitter_over(
         0.0
     };
     let mut landed: Vec<Vec3> = Vec::new();
-    // A sprite's facing after its step (`UpdateOrientation` 0x0057C7B0, from the three sprite updates 0x005528E0,
-    // 0x005523E0 and 0x00584C20): after the spin and angle, by the step's turn 2 pi * spin * dt. A mesh particle's is its
-    // own (MeshParticle::Update 0x005AC5E0).
+    // A sprite's spin, angle and facing after its step (`UpdateOrientation` 0x0057C7B0, from the sprite updates
+    // 0x005528E0, 0x005523E0, 0x00584C20 and 0x00584FC0). A mesh particle's spin is its own (MeshParticle::Update
+    // 0x005AC5E0), and it has no facing.
     let sprite = emitter.mesh_particle_model.is_empty();
+    let spin_acceleration = live.spin_acceleration;
     let orient = |p: &mut Particle| {
         if sprite {
             sprite_particle_update_orientation(
                 emitter.orientation_behavior,
+                spin_acceleration,
+                h,
                 eye,
                 p.position.to_array(),
                 p.velocity.to_array(),
-                p.angle,
-                p.spin * h * std::f32::consts::TAU,
+                &mut p.spin,
+                &mut p.angle,
                 &mut p.axes,
             );
+        } else {
+            p.spin += spin_acceleration * h;
+            p.angle += p.spin * h * std::f32::consts::TAU;
         }
     };
     let mut moving = |p: &mut Particle, random: &mut Lcg| {
@@ -215,7 +221,7 @@ pub(crate) fn step_emitter_over(
         // (group 6, the one group that reports a contact) lands there, 0.01 off the surface (0x00554280), and goes
         // (0x0055248A); the rest bounce until they age out.
         // The orientation updates after it (UpdateFromPhysics, then UpdateOrientation 0x0057C7B0, from 0x005523E0): the
-        // spin and angle below run for it too.
+        // spin and angle step for it too (`orient`).
         if let Some(material) = register_physics(emitter.is_physics_emitter, emitter.bounciness, emitter.friction) {
             'body: {
                 // The blueprint's gravity value (+0x358) is only a switch: the actor's creation (the call after 0x005541A9) tests it
@@ -256,8 +262,6 @@ pub(crate) fn step_emitter_over(
                 // The material's static friction has no part in this swept response.
                 p.body = tangent * (1.0 - material.dynamic_friction).clamp(0.0, 1.0) - n * along * material.restitution;
             }
-            p.spin += live.spin_acceleration * h;
-            p.angle += p.spin * h * std::f32::consts::TAU;
             orient(p);
             return;
         }
@@ -313,8 +317,6 @@ pub(crate) fn step_emitter_over(
                 random,
             ));
         }
-        p.spin += live.spin_acceleration * h;
-        p.angle += p.spin * h * std::f32::consts::TAU;
         orient(p);
     };
     // The splats age before the particles move (UpdateSplats 0x005411B0, the first call of 0x005523E0 and 0x005528E0): one

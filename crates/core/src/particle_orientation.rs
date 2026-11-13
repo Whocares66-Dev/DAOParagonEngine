@@ -113,29 +113,57 @@ pub fn sprite_particle_init_orientation(
     }
 }
 
-/// `GraphicsStructures::SpriteParticle::UpdateOrientation` (0x0057C7B0), its axes after the step's spin and angle (the
-/// caller's): `angle` the particle's angle (+0x70) after it, `turn` the step's 2 pi * spin * dt. By the facing,
-/// - 0: A = -up and B = right (0x0057C840-0x0057C873); at an angle of exactly 0 that is all (0x0057C87E), else
-///   N = -forward and A and B are turned about it by the angle (0x0057C884-0x0057C8DA) and made unit (`NormalizedPair`
-///   0x0057BDF0, 0x0057C8EC);
-/// - 1 and 2: at a turn of exactly 0 nothing (0x0057C910), else A and B turned about N by the turn and made unit
-///   (0x0057C916-0x0057C94A);
-/// - 3 and 4: D the velocity made unit (`Vector3::Normalized` 0x0057BEC0, unguarded) or the world's z (0x0057C94C-0x0057C980).
-///   At a turn of exactly 0 (the turn worked again, 0x0057C984-0x0057C9A3) A and B are NormalizedPair(-D, (-D) x (P - eye))
-///   and N is left (0x0057CA69-0x0057CAE5). Else A and B are turned about N by the turn (0x0057C9A9-0x0057C9E2), N becomes
-///   D x (D x forward) (`Vector3::Cross` 0x00451AF0 twice, 0x0057CA02, 0x0057CA12), A and B are turned by the quaternion
-///   from the old N to the new (`Quaternion::FromTo` 0x004EDF80, `RotateVector` 0x004CB6D0, 0x0057CA22-0x0057CA5C), and
-///   made unit (0x0057C8EC);
-/// - any other: nothing (0x0057C833).
+/// The float at 0x00BF8BF0 (`s_twoPi`) turning a spin's revolutions a second into radians (0x0057C81D, 0x0057C98A).
+pub const TWO_PI: f32 = std::f32::consts::TAU;
+
+/// `GraphicsStructures::SpriteParticle::UpdateOrientation` (0x0057C7B0), after its movement spread
+/// (`ApplyMovementSpread` 0x0057C340, the caller's here: called first, for a spread x or y, params +0x44 and +0x48, not
+/// exactly 0, 0x0057C7D6-0x0057C7E8):
+/// - the spin (+0x2C, revolutions a second) gains the spin's acceleration (params +0x34) times `dt` when that
+///   acceleration is not exactly 0 (0x0057C7FC-0x0057C80E), stored once;
+/// - the step's turn is spin * `dt` * [`TWO_PI`], added on the x87 stack to the angle (+0x70), stored once
+///   (0x0057C811-0x0057C82A); the facings take the turn as a float (0x0057C8FF, and worked again at 0x0057C984-0x0057C990);
+/// - then the axes by the facing (params +0x4):
+///   - 0: A = -up and B = right (0x0057C840-0x0057C873); at an angle of exactly 0 that is all (0x0057C87E), else
+///     N = -forward and A and B are turned about it by the whole angle (0x0057C884-0x0057C8DA) and made unit
+///     (`NormalizedPair` 0x0057BDF0, 0x0057C8EC);
+///   - 1 and 2: at a turn of exactly 0 nothing (0x0057C910), else A and B turned about N by the turn and made unit
+///     (0x0057C916-0x0057C94A);
+///   - 3 and 4: D the velocity made unit (`Vector3::Normalized` 0x0057BEC0, unguarded) or the world's z
+///     (0x0057C94C-0x0057C980). At a turn of exactly 0 (0x0057C9A3) A and B are NormalizedPair(-D, (-D) x (P - eye)) and N
+///     is left (0x0057CA69-0x0057CAE5). Else A and B are turned about N by the turn (0x0057C9A9-0x0057C9E2), N becomes
+///     D x (D x forward), not made unit (`Vector3::Cross` 0x00451AF0 twice, 0x0057CA02, 0x0057CA12, stored at 0x0057CA3D),
+///     A and B are turned by the quaternion from the old N to the new (`Quaternion::FromTo` 0x004EDF80, `RotateVector`
+///     0x004CB6D0, 0x0057CA22-0x0057CA5C), and made unit (0x0057C8EC);
+///   - any other: nothing (0x0057C833).
+///
+/// A NaN angle or turn is not 0 (`TEST AH, 0x44` / `JNP`). The particle's byte +0x74, which skips the spread
+/// (0x0057C7CC), is written by no spawn (0x00552AF0, 0x005525B0, 0x00584A90) and is not kept. The reciprocal square
+/// roots of `Normalized` and `NormalizedPair` (`RSQRTSS` 0x0057BEF1, `RSQRTPS` 0x0057BE58) are the processor's 12-bit
+/// estimates there, exact here.
+#[allow(clippy::too_many_arguments)]
 pub fn sprite_particle_update_orientation(
     facing: u32,
+    spin_acceleration: f32,
+    dt: f32,
     eye: &Eye,
     position: [f32; 3],
     velocity: [f32; 3],
-    angle: f32,
-    turn: f32,
+    spin: &mut f32,
+    angle: &mut f32,
     axes: &mut Axes,
 ) {
+    if spin_acceleration != 0.0 {
+        *spin = (f64::from(spin_acceleration) * f64::from(dt) + f64::from(*spin)) as f32;
+    }
+    let step = f64::from(*spin) * f64::from(dt) * f64::from(TWO_PI);
+    *angle = (f64::from(*angle) + step) as f32;
+    update_axes(facing, eye, position, velocity, *angle, step as f32, axes);
+}
+
+/// The axes' part of `SpriteParticle::UpdateOrientation` (0x0057C7B0, from 0x0057C82D): `angle` the particle's angle
+/// after the step, `turn` the step's turn as a float.
+fn update_axes(facing: u32, eye: &Eye, position: [f32; 3], velocity: [f32; 3], angle: f32, turn: f32, axes: &mut Axes) {
     match facing {
         0 => {
             axes.a = neg(eye.up);
@@ -203,10 +231,81 @@ mod tests {
         }
     }
 
-    fn update(facing: u32, position: [f32; 3], velocity: [f32; 3], angle: f32, turn: f32, axes: Axes) -> Axes {
-        let mut axes = axes;
-        sprite_particle_update_orientation(facing, &eye(), position, velocity, angle, turn, &mut axes);
-        axes
+    /// The step every test here takes, in seconds.
+    const DT: f32 = 0.5;
+
+    /// The step's turn as the exe stores it for the facings: spin * dt * twoPi, rounded once.
+    fn turn_of(spin: f32, dt: f32) -> f32 {
+        (f64::from(spin) * f64::from(dt) * f64::from(TWO_PI)) as f32
+    }
+
+    /// A particle after one step: its axes, spin and angle, and the turn the step made.
+    struct Stepped {
+        axes: Axes,
+        spin: f32,
+        angle: f32,
+        turn: f32,
+    }
+
+    /// One step of [`DT`] with no spin acceleration, from the angle `angle` at the spin `spin`.
+    fn update(facing: u32, position: [f32; 3], velocity: [f32; 3], angle: f32, spin: f32, axes: Axes) -> Stepped {
+        accelerated(facing, position, velocity, angle, spin, 0.0, axes)
+    }
+
+    /// One step of [`DT`] with the spin acceleration `acceleration`.
+    fn accelerated(
+        facing: u32,
+        position: [f32; 3],
+        velocity: [f32; 3],
+        angle: f32,
+        spin: f32,
+        acceleration: f32,
+        axes: Axes,
+    ) -> Stepped {
+        let (mut axes, mut spin, mut angle) = (axes, spin, angle);
+        sprite_particle_update_orientation(
+            facing,
+            acceleration,
+            DT,
+            &eye(),
+            position,
+            velocity,
+            &mut spin,
+            &mut angle,
+            &mut axes,
+        );
+        Stepped {
+            axes,
+            spin,
+            angle,
+            turn: turn_of(spin, DT),
+        }
+    }
+
+    /// 0x0057C7FC-0x0057C80E: the spin gains acceleration * dt; an acceleration of exactly 0 leaves it, a -0 spin's sign
+    /// with it.
+    #[test]
+    fn the_spin_gains_the_acceleration_times_dt_unless_it_is_0() {
+        let at = [4.0, 2.0, 2.0];
+        let v = [1.0, 0.0, 0.0];
+        assert_eq!(accelerated(9, at, v, 0.0, 1.0, 2.0, junk()).spin, 2.0);
+        assert_eq!(accelerated(9, at, v, 0.0, 1.5, 0.0, junk()).spin, 1.5);
+        assert_eq!(accelerated(9, at, v, 0.0, 1.5, -0.0, junk()).spin, 1.5);
+        let kept = accelerated(9, at, v, 0.0, -0.0, 0.0, junk()).spin;
+        assert_eq!(kept.to_bits(), (-0.0f32).to_bits());
+    }
+
+    /// 0x0057C811-0x0057C82A: the angle gains spin * dt * twoPi, the spin the one after its acceleration, whatever the
+    /// facing.
+    #[test]
+    fn the_angle_gains_the_turn_of_the_accelerated_spin_for_every_facing() {
+        for facing in [0, 1, 2, FACING_VELOCITY, FACING_WORLD_Z_AXIS, 7] {
+            let r = accelerated(facing, [4.0, 2.0, 2.0], [0.0, 0.0, 3.0], 0.25, 1.0, 2.0, junk());
+            assert_eq!(r.spin, 2.0, "facing {facing}");
+            let want = (f64::from(0.25f32) + 2.0 * f64::from(DT) * f64::from(TWO_PI)) as f32;
+            assert_eq!(r.angle, want, "facing {facing}");
+        }
+        assert_eq!(TWO_PI, std::f32::consts::TAU);
     }
 
     fn length(v: [f32; 3]) -> f32 {
@@ -229,7 +328,9 @@ mod tests {
     /// and leaves N.
     #[test]
     fn facing_0_at_angle_0_is_minus_up_and_right_unscaled_and_keeps_n() {
-        let axes = update(0, [4.0, 2.0, 2.0], [1.0, 0.0, 0.0], 0.0, 0.3, junk());
+        let r = update(0, [4.0, 2.0, 2.0], [1.0, 0.0, 0.0], 0.0, 0.0, junk());
+        assert_eq!(r.angle, 0.0);
+        let axes = r.axes;
         assert_eq!(axes.a, [-0.0, -0.0, -2.0]);
         assert_eq!(axes.b, [1.0, 0.0, 0.0]);
         assert_eq!(axes.normal, junk().normal);
@@ -240,35 +341,45 @@ mod tests {
     #[test]
     fn facing_0_turns_about_minus_forward_by_the_whole_angle_and_makes_unit() {
         let e = eye();
-        let axes = update(0, [4.0, 2.0, 2.0], [1.0, 0.0, 0.0], 0.7, 0.01, junk());
+        let r = update(0, [4.0, 2.0, 2.0], [1.0, 0.0, 0.0], 0.7, 0.05, junk());
+        let (axes, angle) = (r.axes, r.angle);
+        assert!(
+            (angle - (0.7 + r.turn)).abs() < 1e-5 && r.turn > 0.1,
+            "{angle} {}",
+            r.turn
+        );
         assert_eq!(axes.normal, [-0.0, -1.0, -0.0]);
         let n = [0.0, -1.0, 0.0];
         let want = normalized_pair(
-            rotate_about_axis([0.0, 0.0, -2.0], n, 0.7),
-            rotate_about_axis(e.right, n, 0.7),
+            rotate_about_axis([0.0, 0.0, -2.0], n, angle),
+            rotate_about_axis(e.right, n, angle),
         );
-        assert!(near(axes.a, want.0) && near(axes.b, want.1), "{axes:?}");
-        // -z turned 0.7 about -y, right-handed.
-        assert!(near(axes.a, [0.7f32.sin(), 0.0, -(0.7f32.cos())]), "{:?}", axes.a);
+        assert_eq!((axes.a, axes.b), want);
+        // -z turned by the angle about -y, right-handed.
+        assert!(near(axes.a, [angle.sin(), 0.0, -angle.cos()]), "{:?}", axes.a);
         assert!((length(axes.a) - 1.0).abs() < 1e-5);
     }
 
-    /// The angle test is `!= 0` (0x0057C87E): a NaN angle turns, and the axes are NaN.
+    /// The tests against 0 are `TEST AH, 0x44` / `JNP` (0x0057C87E, 0x0057C910, 0x0057C9A3): a NaN angle (facing 0) or
+    /// turn (the others) is not 0, so the axes are turned, to NaN; facing 0 has set N = -forward.
     #[test]
-    fn facing_0_with_a_nan_angle_turns_to_nan() {
-        let axes = update(0, [0.0; 3], [1.0, 0.0, 0.0], f32::NAN, 0.0, junk());
-        assert!(is_nan(axes.a) && is_nan(axes.b));
+    fn a_nan_angle_or_turn_turns_the_axes_to_nan() {
+        let r = update(0, [0.0; 3], [1.0, 0.0, 0.0], f32::NAN, 0.0, junk());
+        assert!(is_nan(r.axes.a) && is_nan(r.axes.b));
+        assert_eq!(r.axes.normal, [-0.0, -1.0, -0.0]);
+        for facing in [1, 2, FACING_VELOCITY, FACING_WORLD_Z_AXIS] {
+            let r = update(facing, [4.0, 2.0, 2.0], [1.0, 0.0, 0.0], 0.0, f32::NAN, junk());
+            assert!(is_nan(r.axes.a) && is_nan(r.axes.b), "facing {facing}");
+        }
     }
 
     /// 0x0057C910: facings 1 and 2 at a turn of exactly 0 leave A, B and N as they were, not made unit.
     #[test]
     fn facings_1_and_2_at_turn_0_leave_the_axes() {
         for facing in [1, 2] {
-            assert_eq!(
-                update(facing, [0.0; 3], [1.0, 0.0, 0.0], 2.0, 0.0, junk()),
-                junk(),
-                "facing {facing}"
-            );
+            let r = update(facing, [0.0; 3], [1.0, 0.0, 0.0], 2.0, 0.0, junk());
+            assert_eq!(r.axes, junk(), "facing {facing}");
+            assert_eq!(r.angle, 2.0);
         }
     }
 
@@ -282,25 +393,36 @@ mod tests {
             normal: UNIT_Z,
         };
         for facing in [1, 2] {
-            let once = update(facing, [0.0; 3], [1.0, 0.0, 0.0], 100.0, 0.5, start);
-            assert!(near(once.a, [0.5f32.cos(), 0.5f32.sin(), 0.0]), "{:?}", once.a);
-            assert!(near(once.b, [-(0.5f32.sin()), 0.5f32.cos(), 0.0]), "{:?}", once.b);
+            let r = update(facing, [0.0; 3], [1.0, 0.0, 0.0], 100.0, 0.25, start);
+            let (once, t) = (r.axes, r.turn);
+            assert_eq!(
+                (once.a, once.b),
+                normalized_pair(
+                    rotate_about_axis(start.a, UNIT_Z, t),
+                    rotate_about_axis(start.b, UNIT_Z, t)
+                ),
+                "facing {facing}"
+            );
+            assert!(near(once.a, [t.cos(), t.sin(), 0.0]), "{:?}", once.a);
+            assert!(near(once.b, [-t.sin(), t.cos(), 0.0]), "{:?}", once.b);
             assert_eq!(once.normal, UNIT_Z);
-            let twice = update(facing, [0.0; 3], [1.0, 0.0, 0.0], 100.0, 0.5, once);
-            assert!(near(twice.a, [1.0f32.cos(), 1.0f32.sin(), 0.0]), "{:?}", twice.a);
+            let twice = update(facing, [0.0; 3], [1.0, 0.0, 0.0], r.angle, 0.25, once).axes;
+            assert!(near(twice.a, [(2.0 * t).cos(), (2.0 * t).sin(), 0.0]), "{:?}", twice.a);
         }
     }
 
-    /// InitOrientation (0x0057C520) then UpdateOrientation: a facing-2 particle born at angle 0 and turned 0.4 lies where
-    /// one born at 0.4 lies.
+    /// InitOrientation (0x0057C520) then UpdateOrientation: a facing-2 particle born at angle 0 and stepped lies where
+    /// one born at the angle it then has lies.
     #[test]
     fn a_turn_after_birth_matches_a_birth_at_that_angle() {
         let node = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], UNIT_Z];
         let mut born = Axes::default();
         sprite_particle_init_orientation(2, &eye(), [0.0; 3], [1.0, 0.0, 0.0], node, 0.0, &mut born);
-        let turned = update(2, [0.0; 3], [1.0, 0.0, 0.0], 0.4, 0.4, born);
+        let r = update(2, [0.0; 3], [1.0, 0.0, 0.0], 0.0, 0.125, born);
+        assert_eq!(r.angle, r.turn);
+        let turned = r.axes;
         let mut at = Axes::default();
-        sprite_particle_init_orientation(2, &eye(), [0.0; 3], [1.0, 0.0, 0.0], node, 0.4, &mut at);
+        sprite_particle_init_orientation(2, &eye(), [0.0; 3], [1.0, 0.0, 0.0], node, r.angle, &mut at);
         assert!(near(turned.a, at.a) && near(turned.b, at.b), "{turned:?} {at:?}");
     }
 
@@ -308,23 +430,28 @@ mod tests {
     #[test]
     fn facings_3_and_4_take_d_from_the_velocity_or_world_z() {
         let at = [4.0, 2.0, 2.0];
-        let three = update(3, at, [0.0, 0.0, 5.0], 0.0, 0.0, junk());
+        let three = update(FACING_VELOCITY, at, [0.0, 0.0, 5.0], 0.0, 0.0, junk()).axes;
         assert!(near(three.a, [0.0, 0.0, -1.0]), "{:?}", three.a);
-        let sideways = update(3, at, [5.0, 0.0, 0.0], 0.0, 0.0, junk());
+        let sideways = update(FACING_VELOCITY, at, [5.0, 0.0, 0.0], 0.0, 0.0, junk()).axes;
         assert!(near(sideways.a, [-1.0, 0.0, 0.0]), "{:?}", sideways.a);
-        let four = update(4, at, [5.0, 0.0, 0.0], 0.0, 0.0, junk());
+        let four = update(FACING_WORLD_Z_AXIS, at, [5.0, 0.0, 0.0], 0.0, 0.0, junk()).axes;
         assert!(near(four.a, [0.0, 0.0, -1.0]), "{:?}", four.a);
+        // Facing 4 does not read the velocity: none at all is no NaN.
+        let still = update(FACING_WORLD_Z_AXIS, at, [0.0; 3], 0.0, 0.0, junk()).axes;
+        assert_eq!((still.a, still.b), (four.a, four.b));
     }
 
     /// 0x0057CA69-0x0057CAE5: at a turn of exactly 0, (A, B) = NormalizedPair(-D, (-D) x (P - eye)), N untouched.
     #[test]
     fn facings_3_and_4_at_turn_0_face_the_way_from_the_eye_and_keep_n() {
         // P - eye = (3, 7, 0); (-z) x (3, 7, 0) = (7, -3, 0).
-        let axes = update(4, [4.0, 2.0, 2.0], [1.0, 0.0, 0.0], 1.0, 0.0, junk());
         let k = 1.0 / 58.0f32.sqrt();
-        assert!(near(axes.a, [0.0, 0.0, -1.0]), "{:?}", axes.a);
-        assert!(near(axes.b, [7.0 * k, -3.0 * k, 0.0]), "{:?}", axes.b);
-        assert_eq!(axes.normal, junk().normal);
+        for facing in [FACING_VELOCITY, FACING_WORLD_Z_AXIS] {
+            let axes = update(facing, [4.0, 2.0, 2.0], [0.0, 0.0, 3.0], 1.0, 0.0, junk()).axes;
+            assert!(near(axes.a, [0.0, 0.0, -1.0]), "facing {facing}: {:?}", axes.a);
+            assert!(near(axes.b, [7.0 * k, -3.0 * k, 0.0]), "facing {facing}: {:?}", axes.b);
+            assert_eq!(axes.normal, junk().normal, "facing {facing}");
+        }
     }
 
     /// 0x0057C9A9-0x0057CA64: at a nonzero turn A and B turn about the old N, N becomes D x (D x forward), and A and B
@@ -336,15 +463,21 @@ mod tests {
             b: [0.0, 1.0, 0.0],
             normal: UNIT_Z,
         };
-        let axes = update(4, [4.0, 2.0, 2.0], [1.0, 0.0, 0.0], 1.0, 0.3, start);
+        let r = update(FACING_WORLD_Z_AXIS, [4.0, 2.0, 2.0], [1.0, 0.0, 0.0], 1.0, 0.1, start);
+        let (axes, t) = (r.axes, r.turn);
         // z x (z x y) = z x (-x) = -y.
+        assert_eq!(axes.normal, cross(UNIT_Z, cross(UNIT_Z, eye().forward)));
         assert!(near(axes.normal, [0.0, -1.0, 0.0]), "{:?}", axes.normal);
         let q = Quat::from_to(UNIT_Z, axes.normal);
         let want = normalized_pair(
-            q.rotate(rotate_about_axis(start.a, UNIT_Z, 0.3)),
-            q.rotate(rotate_about_axis(start.b, UNIT_Z, 0.3)),
+            q.rotate(rotate_about_axis(start.a, UNIT_Z, t)),
+            q.rotate(rotate_about_axis(start.b, UNIT_Z, t)),
         );
         assert_eq!((axes.a, axes.b), want);
+        // The new normal is stored as crossed, not made unit (0x0057CA3D): a velocity off the forward's square leaves
+        // it shorter than 1.
+        let slant = update(FACING_VELOCITY, [0.0; 3], [0.0, 0.6, 0.8], 0.0, 0.1, start).axes;
+        assert!((length(slant.normal) - 0.8).abs() < 1e-5, "{:?}", slant.normal);
         // Across the new normal, and unit.
         assert!(dot(axes.a, axes.normal).abs() < 1e-5 && dot(axes.b, axes.normal).abs() < 1e-5);
         assert!((length(axes.a) - 1.0).abs() < 1e-5 && (length(axes.b) - 1.0).abs() < 1e-5);
@@ -361,13 +494,14 @@ mod tests {
             b: [0.0, 0.0, 1.0],
             normal: [0.0, 1.0, 0.0],
         };
-        let axes = update(3, [0.0; 3], [0.0, 3.0, 0.0], 1.0, 0.2, start);
+        let r = update(FACING_VELOCITY, [0.0; 3], [0.0, 3.0, 0.0], 1.0, 0.1, start);
+        let (axes, t) = (r.axes, r.turn);
         assert_eq!(length(axes.normal), 0.0);
         assert_eq!(normalized_or_x_axis(axes.normal), [1.0, 0.0, 0.0]);
         let q = Quat::from_to([0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
         let want = normalized_pair(
-            q.rotate(rotate_about_axis(start.a, start.normal, 0.2)),
-            q.rotate(rotate_about_axis(start.b, start.normal, 0.2)),
+            q.rotate(rotate_about_axis(start.a, start.normal, t)),
+            q.rotate(rotate_about_axis(start.b, start.normal, t)),
         );
         assert_eq!((axes.a, axes.b), want);
     }
@@ -376,27 +510,29 @@ mod tests {
     /// gives NaN axes.
     #[test]
     fn a_zero_vector_made_unit_is_nan() {
-        let still = update(3, [4.0, 2.0, 2.0], [0.0; 3], 0.0, 0.0, junk());
+        let still = update(FACING_VELOCITY, [4.0, 2.0, 2.0], [0.0; 3], 0.0, 0.0, junk()).axes;
         assert!(is_nan(still.a));
         let zero = Axes {
             normal: UNIT_Z,
             ..Axes::default()
         };
-        let spun = update(1, [0.0; 3], [1.0, 0.0, 0.0], 0.0, 0.5, zero);
+        let spun = update(1, [0.0; 3], [1.0, 0.0, 0.0], 0.0, 0.25, zero).axes;
         assert!(is_nan(spun.a) && is_nan(spun.b));
+        // Unturned they stay zero.
+        assert_eq!(update(1, [0.0; 3], [1.0, 0.0, 0.0], 0.0, 0.0, zero).axes, zero);
         let (a, b) = normalized_pair([0.0; 3], [0.0, 2.0, 0.0]);
         assert!(is_nan(a));
         assert_eq!(b, [0.0, 1.0, 0.0]);
     }
 
-    /// A facing above 4 changes no axis (JA 0x0057CAF6 at 0x0057C833).
+    /// A facing above 4 changes no axis (JA 0x0057CAF6 at 0x0057C833); its spin and angle have stepped all the same.
     #[test]
-    fn a_facing_above_4_changes_nothing() {
-        for facing in [5, 9] {
-            assert_eq!(
-                update(facing, [4.0, 2.0, 2.0], [1.0, 0.0, 0.0], 1.0, 0.5, junk()),
-                junk()
-            );
+    fn a_facing_above_4_changes_no_axis_but_spins() {
+        for facing in [FACING_WORLD_Z_AXIS + 1, 9] {
+            let r = accelerated(facing, [4.0, 2.0, 2.0], [1.0, 0.0, 0.0], 0.0, 1.0, 1.0, junk());
+            assert_eq!(r.axes, junk());
+            assert_eq!(r.spin, 1.5);
+            assert_eq!(r.angle, turn_of(1.5, DT));
         }
     }
 }
