@@ -78,7 +78,7 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
         debug!("gui: {dropped} popups dropped: one is up or waiting");
     }
     let mode = world.0.interface.game_mode;
-    if t.popup || t.front_end != crate::ui::tree::FRONT_END_GAME || !shows_pending(mode) {
+    if world.0.interface.popups.is_empty() || t.popup || t.front_end != 2 || !shows_pending(mode) {
         return;
     }
     let Some(PendingShown {

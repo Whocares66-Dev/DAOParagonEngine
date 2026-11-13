@@ -100,10 +100,6 @@ impl Screen {
     }
 }
 
-/// [`Tree::front_end`] in the game itself, past the start menu, creation and the opening. Paragon's own state (no exe value):
-/// the exe tells these apart by its game mode object, not by a number.
-pub const FRONT_END_GAME: u8 = 2;
-
 #[derive(Default)]
 pub struct Tree {
     /// The last menu of the ring shown ([`Tree::remember_ring`]).
@@ -211,7 +207,6 @@ pub struct Tree {
     pub keys: std::collections::HashMap<String, [String; 2]>,
     /// The front end: 0 the start menu, 1 character creation, 2 the game, 3 a new game's opening (the menu's New Game loaded
     /// the module, whose start plays the intro and then StartCharGen opens creation; creation's end is the game).
-    /// See [`FRONT_END_GAME`].
     pub front_end: u8,
     /// New Game's `LoadModule` asked for the module's load (gui::front_end takes it).
     pub module_asked: bool,
