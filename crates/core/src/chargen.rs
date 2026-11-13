@@ -188,6 +188,24 @@ pub enum SelectStep {
     LoadHeadPreset,
 }
 
+/// A `<creature> <a> <b>` message's three dwords (message +4, +8, +0xC), each 0 where it is missing or not a number. The
+/// creature is read whole (one above i32's range) or as its bits (a negative one).
+fn creature_and_two(tokens: &[&str]) -> (u32, i32, i32) {
+    let mut words = tokens.iter();
+    let creature = words
+        .next()
+        .and_then(|t| {
+            t.parse::<u32>()
+                .ok()
+                .or_else(|| t.parse::<i32>().ok().map(|n| n as u32))
+        })
+        .unwrap_or(0);
+    let mut n = || words.next().and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
+    let a = n();
+    let b = n();
+    (creature, a, b)
+}
+
 /// A `CharGenAssignAttribute` message as the movie sends it, `<creature> <attribute> <points>` (message +4, +8, +0xC). A
 /// missing number is 0; the points are negative for a refund.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,16 +219,12 @@ pub struct AssignAttribute {
 impl AssignAttribute {
     /// The message's arguments (the text after its name, split at spaces).
     pub fn parse(tokens: &[&str]) -> Self {
-        let n = |i: usize| tokens.get(i).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
-        // A dword passed on unchanged (`MOV EAX,[EBX+4]` 0x007FCDF7 to `SetObject` 0x007FCE07): read whole or as its bits.
-        let creature = tokens
-            .first()
-            .and_then(|t| t.parse::<u32>().ok())
-            .unwrap_or(n(0) as u32);
+        // The creature is a dword passed on unchanged (`MOV EAX,[EBX+4]` 0x007FCDF7 to `SetObject` 0x007FCE07).
+        let (creature, attribute, points) = creature_and_two(tokens);
         Self {
             creature,
-            attribute: n(1),
-            points: n(2),
+            attribute,
+            points,
         }
     }
 
@@ -241,16 +255,12 @@ pub struct AssignAbility {
 impl AssignAbility {
     /// The message's arguments (the text after its name, split at spaces).
     pub fn parse(tokens: &[&str]) -> Self {
-        let n = |i: usize| tokens.get(i).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
-        // A dword passed on unchanged (`MOV EAX,[EBX+4]` 0x007FCEE2 to `SetObject` 0x007FCEF2): read whole or as its bits.
-        let creature = tokens
-            .first()
-            .and_then(|t| t.parse::<u32>().ok())
-            .unwrap_or(n(0) as u32);
+        // The creature is a dword passed on unchanged (`MOV EAX,[EBX+4]` 0x007FCEE2 to `SetObject` 0x007FCEF2).
+        let (creature, ability, specialization) = creature_and_two(tokens);
         Self {
             creature,
-            ability: n(1),
-            specialization: n(2),
+            ability,
+            specialization,
         }
     }
 
