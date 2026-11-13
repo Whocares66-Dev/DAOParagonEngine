@@ -4524,6 +4524,83 @@ mod tests {
         assert_eq!(kinds(&w), [2, 3, 1, 4]);
     }
 
+    /// `AddEventLater` (0x00649FA0) walks the list from the back (`ECStack::Top` 0x00469870, then `GetPrev` 0x006AD400) and puts
+    /// the new event right after the first whose time is strictly earlier (`CompareTimes` answering -1, 0x0064A0A0, the insert
+    /// at 0x0064A0B6), not by a search of a sorted list: in a queue a save left out of order the first earlier event found
+    /// from the back is the one it follows.
+    #[test]
+    fn add_event_later_0x00649fa0_goes_after_the_first_earlier_event_from_the_back() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.add_event_delta_time(to, 0, 2000, EventData::new(1), None);
+        w.add_event_delta_time(to, 0, 3000, EventData::new(2), None);
+        w.add_event_delta_time(to, 0, 1000, EventData::new(3), None);
+        w.add_event_delta_time(to, 0, 2500, EventData::new(4), None);
+        assert_eq!(kinds(&w), [3, 1, 4, 2]);
+
+        let mut w = World::default();
+        let to = w.hero();
+        w.queue_restored(to, restored(1, 5.0));
+        w.queue_restored(to, restored(2, 1.0));
+        w.queue_restored(to, restored(3, 4.0));
+        w.now = 2.5;
+        w.add_event_delta_time(to, 0, 500, EventData::new(4), None);
+        assert_eq!(
+            kinds(&w),
+            [1, 2, 4, 3],
+            "after the first earlier one from the back, the later one before it passed by"
+        );
+    }
+
+    /// An event of the same time is not earlier (`CompareTimes` answers 0, the walk goes on back): the new event goes in
+    /// front of every one due with it, those `AddEventNow` put there included, so events due together come out newest first.
+    #[test]
+    fn add_event_later_0x00649fa0_goes_before_the_events_of_its_time() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.queue_restored(to, restored(5, 0.2));
+        w.now = 1.0;
+        w.add_event_delta_time(to, 0, 0, EventData::new(6), None);
+        w.now = 0.5;
+        w.add_event_delta_time(to, 0, 500, EventData::new(1), None);
+        w.add_event_delta_time(to, 0, 500, EventData::new(2), None);
+        assert_eq!(kinds(&w), [5, 2, 1, 6]);
+    }
+
+    /// With no event earlier than it (an empty list, `CMP byte [ESP+0x24], BL; JZ` at 0x0064A042, or a walk past the front)
+    /// the new event goes in front of all (0x0073CCD0 at 0x0064A0DF, the node linked before the head's first).
+    #[test]
+    fn add_event_later_0x00649fa0_goes_to_the_front_where_none_is_earlier() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.add_event_delta_time(to, 0, 3000, EventData::new(1), None);
+        assert_eq!(kinds(&w), [1]);
+        w.queue_restored(to, restored(2, 5.0));
+        w.now = 2.0;
+        w.add_event_delta_time(to, 0, 1000, EventData::new(3), None);
+        assert_eq!(kinds(&w), [3, 1, 2]);
+    }
+
+    /// Times compare as `CompareTimes` (0x00A35BE0) compares the (day, ms) pairs, day first: an event late in a day is earlier
+    /// than one early in the next, and one later in the next day is not earlier.
+    #[test]
+    fn add_event_later_0x00649fa0_compares_the_day_first() {
+        let mut w = World::default();
+        let to = w.hero();
+        let day = f64::from(DAY_SECONDS);
+        // Day 1 at 100 ms.
+        w.add_event_delta_time(to, 1, 100, EventData::new(1), None);
+        // Day 0 at the day's last second: in front of it.
+        w.now = day - 2.0;
+        w.add_event_delta_time(to, 0, 1000, EventData::new(2), None);
+        // Day 1 at 50 ms: after the day before's, in front of day 1's 100 ms.
+        w.now = day;
+        w.add_event_delta_time(to, 0, 50, EventData::new(3), None);
+        // Day 1 at 200 ms: behind it.
+        w.add_event_delta_time(to, 0, 200, EventData::new(4), None);
+        assert_eq!(kinds(&w), [2, 3, 1, 4]);
+    }
+
     /// GameModeDialog's slot 11 (0x00561A60) answers its +0x2BC, clear while the conversation runs, and its slots 10 and 12
     /// are false (0x005C5E80), so the controller's take (0x00640C60) takes nothing: a stack mode's request waits on the
     /// stack and an unforced base request is filed in the base slot, the mode staying 4.
