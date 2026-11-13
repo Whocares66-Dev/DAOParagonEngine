@@ -305,9 +305,22 @@ fn decibel_factor(db: f32) -> Option<f32> {
     if db > 0.0 || db.is_nan() {
         return None;
     }
+    Some(decibels_to_gain(db))
+}
+
+/// `Audio::DecibelsToGain` (0x005B6110): the double 10 (0x00AE7D48) to the power db / 20 (the double 0x00AFEBA8, the
+/// quotient stored as a float), rounded to a float (pow 0x008E8C50); a gain at or below the float 0.001 (0x00AE7110,
+/// `TEST AH,0x41`) is 0, one above 1 (`FLD1; FCOM; TEST AH,5`) is 1. NaN fails both tests and comes back as it is.
+pub fn decibels_to_gain(db: f32) -> f32 {
     let exponent = (f64::from(db) / DECIBELS_PER_DECADE) as f32;
-    let f = DECIBEL_BASE.powf(f64::from(exponent)) as f32;
-    Some(if f <= SILENT_FACTOR { 0.0 } else { f })
+    let gain = DECIBEL_BASE.powf(f64::from(exponent)) as f32;
+    if gain <= SILENT_FACTOR {
+        0.0
+    } else if gain > 1.0 {
+        1.0
+    } else {
+        gain
+    }
 }
 
 /// The double 10 at 0x00AE7D48: the base `CreateEventInstance` raises to a decibel value over 20 (0x007C25DF).
@@ -3024,5 +3037,42 @@ mod tests {
             12.0 + PANNABLE_MARGIN
         );
         assert_eq!(audio_volume_radius([1.0, 1.0, 1.0], &[]), PANNABLE_MARGIN);
+    }
+
+    // 0x005B6110: between the floors the gain is 10^(dB/20), the exponent dB / 20 taken in doubles.
+    #[test]
+    fn decibels_to_gain_is_ten_to_the_twentieth_of_the_decibels() {
+        assert!((decibels_to_gain(-6.0) - 0.501_187).abs() < 1e-6);
+        assert!((decibels_to_gain(-20.0) - 0.1).abs() < 1e-7);
+        assert!((decibels_to_gain(-40.0) - 0.01).abs() < 1e-8);
+    }
+
+    // 0x005B6149: a gain at or below the float 0.001 (0x00AE7110) is 0, so -60 dB and quieter are silent.
+    #[test]
+    fn decibels_to_gain_silences_a_gain_at_or_below_a_thousandth() {
+        for db in [-60.0, -61.0, -80.0, -200.0, f32::NEG_INFINITY] {
+            assert_eq!(decibels_to_gain(db), 0.0, "{db}");
+        }
+        assert!(decibels_to_gain(-59.9) > SILENT_FACTOR);
+    }
+
+    // 0x005B615D: a gain above 1 is 1, so a positive dB never amplifies.
+    #[test]
+    fn decibels_to_gain_caps_a_positive_decibel_at_one() {
+        for db in [0.001, 6.0, 60.0, f32::INFINITY] {
+            assert_eq!(decibels_to_gain(db), 1.0, "{db}");
+        }
+    }
+
+    #[test]
+    fn decibels_to_gain_of_zero_decibels_is_one() {
+        assert_eq!(decibels_to_gain(0.0), 1.0);
+        assert_eq!(decibels_to_gain(-0.0), 1.0);
+    }
+
+    // 0x005B614C, 0x005B6166: NaN is unordered, fails both tests and comes back.
+    #[test]
+    fn decibels_to_gain_passes_nan_through() {
+        assert!(decibels_to_gain(f32::NAN).is_nan());
     }
 }

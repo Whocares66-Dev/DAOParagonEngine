@@ -686,10 +686,11 @@ impl Mixer {
         self.fade_out(id, 0.0);
     }
 
-    /// Scales a voice's gain by decibels (`SoundEventInstance::SetVolume` 0x005B9450: the gain of the dB, `DecibelsToGain`).
+    /// Scales a voice's gain by decibels (`SoundEventInstance::SetVolume` 0x005B9450: the gain of the dB, `DecibelsToGain`
+    /// 0x005B6110, so never above 1).
     pub fn add_decibels(&mut self, id: VoiceId, db: f32) {
         if let Some(e) = self.voices.get_mut(&id) {
-            e.spec.gain *= 10f32.powf(db / 20.0);
+            e.spec.gain *= paragon_core::audio::decibels_to_gain(db);
         }
     }
 
@@ -831,8 +832,8 @@ const VOICE_CATEGORIES: [&str; 6] = [
     "hespith_duck",
 ];
 
-/// A slider's gain (0x005B61B0, 0x005B6110): above 9.99 0 dB, below 0.01 -60 dB, else (10 - x) x -3 dB; 10^(dB/20), which at
-/// or below 0.001 (-60 dB) is silence.
+/// A slider's gain (0x005B61B0, 0x005B6110): above 9.99 0 dB, below 0.01 -60 dB, else (10 - x) x -3 dB; that dB's gain
+/// (`paragon_core::audio::decibels_to_gain`), which at or below 0.001 (-60 dB) is silence.
 fn slider_gain(x: f32) -> f32 {
     let db = if x > 9.99 {
         0.0
@@ -841,7 +842,7 @@ fn slider_gain(x: f32) -> f32 {
     } else {
         (10.0 - x) * -3.0
     };
-    if db <= -60.0 { 0.0 } else { 10f32.powf(db / 20.0) }
+    paragon_core::audio::decibels_to_gain(db)
 }
 
 /// The options' volumes (`AudioOptions`): each category's gain, -60 dB (silence) where its sounds are disabled.

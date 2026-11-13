@@ -39,8 +39,8 @@ struct Order {
     gain: f32,
 }
 
-/// The `#duck:` orders of an event's parameters (0x005B9750): the fields ×0.001 to seconds, the dB to a gain clamped to
-/// 0 at or below 0.001 and to 1 at or above 1 (0x005B6110).
+/// The `#duck:` orders of an event's parameters (0x005B9750): the fields ×0.001 to seconds, the dB to a gain by
+/// `Audio::DecibelsToGain` (0x005B6110, `paragon_core::audio::decibels_to_gain`).
 fn orders(event: &EventRef) -> Vec<Order> {
     event.event().parameters.iter().filter_map(|p| parse(&p.name)).collect()
 }
@@ -50,14 +50,7 @@ fn parse(name: &str) -> Option<Order> {
     let fields: Vec<&str> = order.split(',').map(str::trim).collect();
     let number = |i: usize| fields.get(i).and_then(|f| f.parse::<f32>().ok());
     let db = number(4)?;
-    let g = 10f32.powf(db / 20.0);
-    let gain = if g <= 0.001 {
-        0.0
-    } else if g >= 1.0 {
-        1.0
-    } else {
-        g
-    };
+    let gain = paragon_core::audio::decibels_to_gain(db);
     Some(Order {
         category: fields.first()?.to_ascii_lowercase(), // empty: every category (0x005C3A90)
         attack: number(1)? * 0.001,
@@ -298,6 +291,8 @@ mod tests {
         assert!((o.gain - 0.501_187).abs() < 1e-4);
         assert_eq!(parse("#duck:ambient,500,0,1000,-60").unwrap().gain, 0.0);
         assert_eq!(parse("#duck:ambient,500,0,1000,0").unwrap().gain, 1.0);
+        // A positive dB is capped at 1 by DecibelsToGain (0x005B6110): a duck never boosts.
+        assert_eq!(parse("#duck:ambient,500,0,1000,6").unwrap().gain, 1.0);
         assert!(parse("#music:bhm_mage_end").is_none());
     }
 
