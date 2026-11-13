@@ -819,7 +819,12 @@ mod tests {
     fn get_tattoo_count_is_zero_only_for_a_list_never_built() {
         let label = |id: u32| id.to_string();
         let mut c = config();
-        c.lists.retain(|(kind, _, _)| kind != "tattoos");
+        // What `Load` leaves of a config with no tattoos read: the list's one empty entry (0x008024B4 to 0x00802810).
+        for (kind, _, names) in &mut c.lists {
+            if kind == "tattoos" {
+                *names = vec![String::new()];
+            }
+        }
         let s = sliders(&c, 1, 1, 4, None, &[], 0.0, &label);
         let tattoo = s.iter().find(|s| s.id == 0x22).unwrap();
         assert!((tattoo.max - 4.001).abs() < 1e-5);
