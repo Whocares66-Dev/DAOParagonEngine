@@ -194,9 +194,10 @@ pub(crate) fn light_meshes(
     light_kind(&mut commands, &characters, &mut character_materials, &figures);
 }
 
-/// The best of `lamps` for a body of that centre and size (Bevy's space), as its dynamic registers: none where no lamp
-/// reaches it, its registers then zero (`LightState::Fill` 0x0046B260, 0x0046B4FA-0x0046B53E).
-pub(crate) fn best_light(lamps: &[Lamp], centre: Vec3, size: f32) -> Option<[Vec4; 2]> {
+/// The lamp a body of that centre and bounding radius `size` (Bevy's space) takes: of those that reach it, a marked one
+/// (`ObjectNodeLight::MarkPriority` 0x0053CC30's mark, ranked first by `LightList::LightBefore` 0x00461EB0) before any
+/// other, then the best score.
+fn best_lamp(lamps: &[Lamp], centre: Vec3, size: f32) -> Option<&Lamp> {
     lamps
         .iter()
         .filter_map(|l| {
@@ -205,7 +206,13 @@ pub(crate) fn best_light(lamps: &[Lamp], centre: Vec3, size: f32) -> Option<[Vec
             (d < reach).then_some(((l.marked, reach - d), l))
         })
         .max_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.total_cmp(&b.0.1)))
-        .map(|(_, l)| l.registers())
+        .map(|(_, l)| l)
+}
+
+/// The best of `lamps` for a body of that centre and size (Bevy's space), as its dynamic registers: none where no lamp
+/// reaches it, its registers then zero (`LightState::Fill` 0x0046B260, 0x0046B4FA-0x0046B53E).
+pub(crate) fn best_light(lamps: &[Lamp], centre: Vec3, size: f32) -> Option<[Vec4; 2]> {
+    best_lamp(lamps, centre, size).map(Lamp::registers)
 }
 
 /// The best lamp of `lamps` for each mesh of a material, given as its dynamic light.
@@ -503,5 +510,99 @@ mod tests {
         let seen: Vec<f32> = (0..200).map(|_| light.tick(0.016, &mut seed)).collect();
         assert!(seen.iter().all(|v| (0.7 - 1e-4..=1.3 + 1e-4).contains(v)));
         assert!(seen.windows(2).any(|w| w[0] != w[1]));
+    }
+
+    fn lamp(marked: bool, x: f32) -> Lamp {
+        let mut light = sim(0.0);
+        light.radius = 10.0;
+        Lamp::of(&light, marked, Vec3::new(x, 0.0, 0.0), 1.0)
+    }
+
+    /// `ObjectNodeLight::MarkPriority` (0x0053CC30): a marked light is chosen before any unmarked one whatever their scores
+    /// (the mark is what `LightList::LightBefore` 0x00461EB0 ranks first); out of reach it is not chosen; among the unmarked
+    /// the best score wins.
+    #[test]
+    fn mark_priority_0x0053cc30_a_marked_lamp_is_chosen_before_a_better_scored_one() {
+        let lamps = [lamp(false, 1.0), lamp(true, 8.0), lamp(false, 0.5)];
+        let best = best_lamp(&lamps, Vec3::ZERO, 0.0).unwrap();
+        assert!(best.marked);
+        assert_eq!(best.at.x, 8.0);
+        let lamps = [lamp(false, 1.0), lamp(true, 30.0)];
+        assert!(!best_lamp(&lamps, Vec3::ZERO, 0.0).unwrap().marked);
+        let lamps = [lamp(false, 4.0), lamp(false, 1.0)];
+        assert_eq!(best_lamp(&lamps, Vec3::ZERO, 0.0).unwrap().at.x, 1.0);
+    }
+
+    /// `MarkPriority` (0x0053CC30) stores only the mark byte: the light's colour, radius and intensity stay as they were.
+    #[test]
+    fn mark_priority_0x0053cc30_changes_nothing_else_on_the_light() {
+        let mut light = sim(0.0);
+        light.intensity = 2.0;
+        light.apply_cut(&CutLight::default(), &[]);
+        assert_eq!((light.colour, light.radius, light.intensity), (Vec4::ONE, 5.0, 2.0));
+    }
+
+    /// `ObjectNodePointLight::SetRadius` (0x0053D0E0): an unbound light takes the cutscene's radius as given, with no clamp
+    /// or check (0x0053D104).
+    #[test]
+    fn set_radius_0x0053d0e0_unbound_takes_the_cutscenes_radius() {
+        for value in [7.25, 0.0, -2.0, 1000.0] {
+            let mut light = sim(0.0);
+            let cut = CutLight {
+                radius: Some(value),
+                ..CutLight::default()
+            };
+            light.apply_cut(&cut, &[]);
+            assert_eq!(light.radius, value);
+        }
+    }
+
+    /// `SetRadius` (0x0053D0E0) writes the same float a clip's radius channel drives: while the channel is bound, its next
+    /// evaluation writes it again, so the clip's radius shows.
+    #[test]
+    fn set_radius_0x0053d0e0_bound_shows_the_clips_radius() {
+        let mut light = sim(0.0);
+        let cut = CutLight {
+            radius: Some(9.0),
+            ..CutLight::default()
+        };
+        let bound = [(0, tag::LIGHT_RADIUS)];
+        for _ in 0..2 {
+            drive_lights(
+                std::slice::from_mut(&mut light),
+                0,
+                tag::LIGHT_RADIUS,
+                [3.0, 0.0, 0.0, 0.0],
+            );
+            light.apply_cut(&cut, &bound);
+            assert_eq!(light.radius, 3.0);
+        }
+    }
+
+    /// `SetRadius` (0x0053D0E0) stores the radius alone: a colour channel bound on the item keeps colour and intensity.
+    #[test]
+    fn set_radius_0x0053d0e0_writes_only_the_radius() {
+        let mut light = sim(0.0);
+        light.intensity = 2.0;
+        light.colour = Vec4::new(0.5, 0.5, 0.5, 1.0);
+        let cut = CutLight {
+            radius: Some(8.0),
+            ..CutLight::default()
+        };
+        light.apply_cut(&cut, &[(0, tag::LIGHT_COLOUR)]);
+        assert_eq!(light.radius, 8.0);
+        assert_eq!((light.colour, light.intensity), (Vec4::new(0.5, 0.5, 0.5, 1.0), 2.0));
+    }
+
+    /// `SetRadius` (0x0053D0E0): a radius channel bound on another item does not hold this light's radius.
+    #[test]
+    fn set_radius_0x0053d0e0_ignores_a_channel_bound_on_another_item() {
+        let mut light = sim(0.0);
+        let cut = CutLight {
+            radius: Some(8.0),
+            ..CutLight::default()
+        };
+        light.apply_cut(&cut, &[(1, tag::LIGHT_RADIUS)]);
+        assert_eq!(light.radius, 8.0);
     }
 }
