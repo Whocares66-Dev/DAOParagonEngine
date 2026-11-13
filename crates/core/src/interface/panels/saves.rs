@@ -378,4 +378,133 @@ mod tests {
         assert!(!import_enabled_after_refresh(false, 1));
         assert!(!import_enabled_after_refresh(false, 3));
     }
+
+    fn rows(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+        rows.iter().map(|(m, o)| ((*m).into(), (*o).into())).collect()
+    }
+
+    /// `RefreshHeroes` (0x006CFB60, the module-list test after 0x006D0075): a hero whose newest save's module list holds the
+    /// module being played is left out of the import, and one whose list does not stays. With no ModuleOverrides table (the
+    /// install without add-ins: `GdaStore::FindTableByName` 0x004E0590 answers none) this test alone decides.
+    #[test]
+    fn refresh_heroes_0x006cfb60_leaves_out_a_hero_whose_modules_hold_the_current_one() {
+        assert!(import_leaves_out("single player;", "SP;", Some("single player"), None));
+        assert!(!import_leaves_out(
+            "dao_prc_ep_1;",
+            "ep1_;",
+            Some("single player"),
+            None
+        ));
+    }
+
+    /// `RefreshHeroes` (0x006CFB60, 0x006D0075's guard): with no module loaded the list is not narrowed by the module test, and a
+    /// save with no module list at all (`HasField(0x41A9)` false, 0x006CFD27) is always kept.
+    #[test]
+    fn refresh_heroes_0x006cfb60_keeps_a_hero_with_no_module_list_or_no_module_played() {
+        assert!(!import_leaves_out("single player;", "SP;", None, None));
+        assert!(!import_leaves_out("", "", Some("single player"), None));
+    }
+
+    /// `RefreshHeroes` (0x006CFB60 at 0x006D0040): a module that has a row in the ModuleOverrides table is judged by its
+    /// overrides alone: the hero stays only where each of its save's overrides is one the row allows, whatever its module list
+    /// says (a row's list is split at ',' and trimmed, the save's at ';', so spaces and empty pieces do not matter).
+    #[test]
+    fn refresh_heroes_0x006cfb60_judges_a_module_with_a_row_by_its_overrides() {
+        let table = rows(&[("OTHER", "x_"), (" DAO_PRC_DRK ", "drk_, dao_")]);
+        let current = Some("DAO_PRC_DRK");
+        assert!(import_leaves_out("single player;", "SP;", current, Some(&table)));
+        assert!(import_leaves_out("DAO_PRC_DRK;", "drk_;SP;", current, Some(&table)));
+        assert!(!import_leaves_out(
+            "single player;",
+            "drk_;dao_;;",
+            current,
+            Some(&table)
+        ));
+        // A module with no row falls back to the module list (0x006D0075).
+        assert!(import_leaves_out(
+            "single player;",
+            "SP;",
+            Some("single player"),
+            Some(&table)
+        ));
+    }
+
+    /// `HandleMessage_RefreshHeroesForImportMessage` (0x006D08A0): a list with no hero in it turns the creation screen's import
+    /// off (its ImportEnabled, +0xC8, set to 0 through the vtable's +0x54); one with heroes leaves the screen as it was.
+    #[test]
+    fn refresh_heroes_for_import_0x006d08a0_turns_import_off_for_an_empty_list() {
+        assert!(!import_enabled_after_refresh(true, 0));
+        assert!(import_enabled_after_refresh(true, 2));
+        assert!(!import_enabled_after_refresh(false, 2));
+    }
+
+    /// `SaveLoadProxy::SetMode` 0x006D1A50 (branches 0x006D1A7A, 0x006D1A86, 0x006D1AA4): the save and load modes list the saves
+    /// again, mode 0 empties them, a mode that is neither does nothing; the story text is read for the load mode alone
+    /// (`AddSaveFileInfo` 0x006CF8FF).
+    #[test]
+    fn set_mode_0x006d1a50_refreshes_for_save_and_load_clears_for_zero_and_ignores_the_rest() {
+        use crate::panels::saves::{ModeEffect, mode_effect, story_listed};
+        assert_eq!(mode_effect(1), ModeEffect::Refresh);
+        assert_eq!(mode_effect(2), ModeEffect::Refresh);
+        assert_eq!(mode_effect(0), ModeEffect::Clear);
+        assert_eq!(mode_effect(3), ModeEffect::Nothing);
+        assert_eq!(mode_effect(-1), ModeEffect::Nothing);
+        assert!(story_listed(2) && !story_listed(1) && !story_listed(0));
+    }
+
+    /// `GetModuleListWithCurrent` (0x0062A3B0): the module played is added once, after a separator where the list lacks one; a list
+    /// that already holds the name (anywhere in it) is answered as it is, and an empty one gives the name alone.
+    #[test]
+    fn get_module_list_with_current_0x0062a3b0_adds_the_module_once() {
+        let mut list = String::new();
+        assert_eq!(
+            get_module_list_with_current(&mut list, "single player"),
+            "single player;"
+        );
+        let mut list = "dao_prc_ep_1;".to_owned();
+        assert_eq!(
+            get_module_list_with_current(&mut list, "single player"),
+            "dao_prc_ep_1;single player;"
+        );
+        let mut list = "dao_prc_ep_1".to_owned();
+        assert_eq!(
+            get_module_list_with_current(&mut list, "single player"),
+            "dao_prc_ep_1;single player;"
+        );
+        assert_eq!(
+            list, "dao_prc_ep_1;",
+            "the separator is stored back into the hero's list"
+        );
+        let mut list = "single player;".to_owned();
+        assert_eq!(
+            get_module_list_with_current(&mut list, "single player"),
+            "single player;"
+        );
+    }
+
+    /// `GetModuleOverrideListWithCurrent` (0x0062A560): a module with no tag answers the stored list as it is; with a tag, the tag and
+    /// a separator are added on every call, an empty list giving the tag alone, a tag already in it not looked for.
+    #[test]
+    fn get_module_override_list_with_current_0x0062a560_adds_the_tag_every_time() {
+        let mut list = "ep1".to_owned();
+        assert_eq!(get_module_override_list_with_current(&mut list, ""), "ep1");
+        assert_eq!(list, "ep1", "no tag: nothing is stored back");
+        let mut list = String::new();
+        assert_eq!(get_module_override_list_with_current(&mut list, "SP"), "SP;");
+        let mut list = "SP;".to_owned();
+        assert_eq!(get_module_override_list_with_current(&mut list, "SP"), "SP;SP;");
+        let mut list = "ep1".to_owned();
+        assert_eq!(get_module_override_list_with_current(&mut list, "SP"), "ep1;SP;");
+        assert_eq!(list, "ep1;", "the separator is stored back into the hero's list");
+    }
+
+    /// 0x0062A560's tag: "SP" for the single-player module, a ModuleOverrides row's tag (the last matching row, its name trimmed,
+    /// compared without regard to case) for another, empty for a module with neither.
+    #[test]
+    fn get_module_override_list_with_current_0x0062a560_finds_the_modules_tag() {
+        assert_eq!(module_override_tag("Single Player", None), "SP");
+        let table = rows(&[(" DAO_PRC_DRK ", "drk"), ("dao_prc_drk", "drk2"), ("other", "x")]);
+        assert_eq!(module_override_tag("dao_prc_drk", Some(&table)), "drk2");
+        assert_eq!(module_override_tag("none", Some(&table)), "");
+    }
 }

@@ -666,3 +666,30 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::Value::{Int as I, Object as O, String as S};
+    use crate::script_commands::COUNT_ITEMS_BY_TAG;
+    use crate::test_support::{call, creature, world};
+    use crate::{ItemData, ItemTemplate, ObjectType};
+
+    /// 0x006A2EB7: the tag is matched exactly, by `std::operator==`.
+    #[test]
+    fn count_items_by_tag_0x006a2ea0_matches_the_tag_exactly() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let item = w.add(ObjectType::Item, "Foo", "foo", c, [0.0; 3]);
+        let mut data = ItemData::of(&ItemTemplate {
+            base_item: 1,
+            stack: 1,
+            ..Default::default()
+        });
+        data.owner = c;
+        w.get_mut(item).unwrap().item = Some(data);
+        let pack = w.pack_of(c);
+        w.get_mut(pack).unwrap().inventory.push(item);
+        assert_eq!(call(&mut w, c, COUNT_ITEMS_BY_TAG, &[O(c), S("Foo".into())]), [I(1)]);
+        assert_eq!(call(&mut w, c, COUNT_ITEMS_BY_TAG, &[O(c), S("foo".into())]), [I(0)]);
+    }
+}

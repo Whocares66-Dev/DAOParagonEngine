@@ -5644,4 +5644,220 @@ mod tests {
         w.switch_mode(GameMode::Explore, true);
         assert_eq!(w.interface.game_mode, GameMode::Combat);
     }
+
+    /// Fixture: plain events as a save holds them, each (id, caller, target, due), in the order read.
+    const FIRST_EVENT: (i32, u32, u32, f64) = (6, 1, 2, 5.0);
+
+    /// Fixture: a second plain event, of an id `ReadFromSave` has no case for.
+    const SECOND_EVENT: (i32, u32, u32, f64) = (17, 3, 4, 6.0);
+
+    /// Fixture: the item's use of its stack (id 0x10), due before the test's clock.
+    const ITEM_USE_EVENT: (i32, u32, u32, f64) = (0x10, 5, 6, 7.0);
+
+    /// Fixture: a plain event of an id `ReadFromSave` has no case for.
+    const UNMODELLED_EVENT: (i32, u32, u32, f64) = (99, 7, 8, 8.0);
+
+    /// Fixture: a destroy a save holds, as the rows above are (id 0xB, `DestroyObject`'s).
+    const SAVED_DESTROY: (i32, u32, u32, f64) = (crate::destroy::DESTROY_EVENT, 9, 10, 9.0);
+
+    /// `AIMaster::WriteEventQueue` (0x0064A9D0) writes each event of the queue whatever its type, but `CAIEvent::ReadFromSave`
+    /// (0x0079C0C0) keeps a plain record only for the types of its switch at 0x0079C0F0 (6, 7, 0xB, 0xC, 0xD, 0x10, 0x1B):
+    /// another is deleted on load (0x0064ABBF). The kept ones stay with their caller and target, in the order read, until
+    /// due.
+    #[test]
+    fn read_from_save_0x0079c0c0_keeps_the_switchs_types_in_the_order_read() {
+        let mut w = crate::World::default();
+        let read = [
+            FIRST_EVENT,
+            SECOND_EVENT,
+            ITEM_USE_EVENT,
+            UNMODELLED_EVENT,
+            SAVED_DESTROY,
+        ];
+        let kept: Vec<bool> = read
+            .iter()
+            .map(|&(id, caller, target, at)| w.restore_plain_event(id, caller, target, at))
+            .collect();
+        assert_eq!(kept, [true, false, true, false, true]);
+        let queued = |w: &crate::World| {
+            w.pending_events()
+                .into_iter()
+                .map(|(to, q)| (q.event.kind, q.event.creator, to, q.at))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            queued(&w),
+            [FIRST_EVENT, ITEM_USE_EVENT, SAVED_DESTROY],
+            "in the order read, a destroy like the rest"
+        );
+        /// Fixture: a clock past the first event's due time and before the item's.
+        const CLOCK: f64 = 6.5;
+        w.now = CLOCK;
+        w.stack_uses_due();
+        let ids: Vec<_> = queued(&w).iter().map(|e| e.0).collect();
+        assert_eq!(
+            ids,
+            [ITEM_USE_EVENT.0, SAVED_DESTROY.0],
+            "due ones are delivered and freed"
+        );
+        assert!(w.next_due().is_none(), "a plain event is handed to no script");
+    }
+
+    /// `PlotManager::WriteToSave` (0x0075CE00): the plots are listed in the order the manager's list holds them (the order they
+    /// were made, not by key), and a plot whose words are all zero is listed like the rest.
+    #[test]
+    fn plot_manager_write_to_save_0x0075ce00_lists_every_plot_in_the_order_made() {
+        let mut w = crate::World::default();
+        w.set_plot_flag("zz-plot", 3, true);
+        w.set_plot_flag("aa-plot", 1, true);
+        w.set_plot_flag("mm-plot", 2, true);
+        // Cleared again: the plot stays in the list, with zero words.
+        w.set_plot_flag("aa-plot", 1, false);
+        // A plot set again keeps its place.
+        w.set_plot_flag("zz-plot", 4, true);
+        let keys: Vec<String> = w.plots_stored().into_iter().map(|(k, _)| k).collect();
+        assert_eq!(keys, ["zz-plot", "aa-plot", "mm-plot"]);
+        assert_eq!(w.plots_stored()[1].1, [0; 4]);
+    }
+
+    /// The variable writer (0x00705A70) writes the variables whose changed byte is set, and every `SetLocal*` that stores sets it
+    /// (the setters' flag argument 1, 0x0065685C): a variable set to the value it already had is changed, one never set is not.
+    #[test]
+    fn script_var_table_writer_0x00705a70_a_set_local_marks_the_variable_changed() {
+        use crate::{LocalKind, Value};
+        use std::sync::Arc;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().locals.ints.declare("DECLARED".into(), 5);
+        w.get_mut(hero).unwrap().locals.ints.declare("UNTOUCHED".into(), 1);
+        let args = |name: &str, v: i32| [Value::Object(hero), Value::String(Arc::from(name)), Value::Int(v)];
+        // SetLocalInt (64) to the declared value itself.
+        crate::test_support::call(
+            &mut w,
+            hero,
+            crate::script_commands::SET_LOCAL_INT,
+            &args("DECLARED", 5),
+        );
+        let locals = &w.get(hero).unwrap().locals;
+        assert!(locals.is_changed(LocalKind::Int, "DECLARED"));
+        assert!(!locals.is_changed(LocalKind::Int, "UNTOUCHED"));
+        assert!(!locals.is_changed(LocalKind::Float, "DECLARED"), "by kind");
+    }
+
+    /// ScriptBackend::ForScript_GetPlayTime 0x0069D340 after a load: the load's `ResetPlayTime` (0x0069D2B0) samples the clock's whole
+    /// seconds, so the time played is the save's total plus the whole seconds the clock has passed since, not the truncated difference:
+    /// loaded at 120.4 s, 121.2 s is 1 whole second on (121 - 120), where the difference of 0.8 s would have given none.
+    #[test]
+    fn get_play_time_0x0069d340_counts_the_clocks_whole_seconds_from_the_load() {
+        /// Fixture: the world's clock when the save is loaded.
+        const LOADED_AT: f64 = 120.4;
+        /// Fixture: a second later, in the next whole second.
+        const LATER: f64 = 121.2;
+        /// Fixture: the save's time played, seconds.
+        const PLAYED: f64 = 100.0;
+        /// Fixture: the save's world day and time of day.
+        const DAY_AND_TIME: (i32, i32) = (450_280, 5_610_030);
+        let mut w = crate::World {
+            now: LOADED_AT,
+            ..crate::World::default()
+        };
+        w.set_clocks(DAY_AND_TIME.0, DAY_AND_TIME.1, PLAYED);
+        assert_eq!(w.play_time().floor(), PLAYED);
+        w.now = LATER;
+        assert_eq!(w.play_time().floor(), PLAYED + 1.0);
+    }
+
+    /// Fixture: a plot group's resref, and a second one.
+    const GROUP: &str = "cir_plot_group";
+
+    const OTHER_GROUP: &str = "arl_plot_group";
+
+    fn grouped(resref: &str, group: &str) -> crate::JournalEntry {
+        crate::JournalEntry {
+            resref: resref.into(),
+            group: group.into(),
+            ..Default::default()
+        }
+    }
+
+    /// `PlotGroup::AssignIdIfUnset` (0x006EB5C0, from `Journal::UpdateEntry` at 0x006F5200): a group made unset (0xFFFF, 0x006EC4D2) takes
+    /// the next id when a quest is first filed under it, from `g_plotGroupLastId` (0xFFFF to start, so the first is 0), and keeps it.
+    #[test]
+    fn assign_id_if_unset_0x006eb5c0_numbers_groups_in_the_order_first_filed() {
+        let mut w = crate::World::default();
+        w.journal.add_plot_group(GROUP);
+        w.journal.add_plot_group(OTHER_GROUP);
+        assert_eq!(w.journal.groups[0].priority, crate::PLOT_GROUP_UNSET);
+        let mut f = crate::Functions::new(&mut w);
+        f.file_entry(grouped("second_quest", OTHER_GROUP));
+        f.file_entry(grouped("first_quest", GROUP));
+        f.file_entry(grouped("third_quest", OTHER_GROUP));
+        let ids: Vec<u16> = w.journal.groups.iter().map(|g| g.priority).collect();
+        assert_eq!(ids, [1, 0]);
+    }
+
+    /// `PlotGroup::PlotGroup` (0x006EC420): a group is made open in both lists (0x006EC4A8, 0x006EC4BD), which a save then writes.
+    #[test]
+    fn plot_group_0x006ec420_starts_open_in_both_lists_and_unset() {
+        let mut journal = crate::Journal::default();
+        let g = journal.add_plot_group(GROUP);
+        assert!(g.open_in_current && g.open_in_completed);
+        assert_eq!(g.priority, crate::PLOT_GROUP_UNSET);
+    }
+
+    /// `Journal::ReadFromSave` (0x006F7290): the GROU list's priorities raise `g_plotGroupLastId` to the highest (0x006F7486; an unset
+    /// one never does), so a group first filed after the load comes after every saved one.
+    #[test]
+    fn journal_read_from_save_0x006f7290_raises_the_group_id_to_the_highest_saved() {
+        /// Fixture: the priority a save gave the first group.
+        const SAVED_HIGH: u16 = 7;
+        /// Fixture: the priority a save gave the second group.
+        const SAVED_LOW: u16 = 3;
+        let mut w = crate::World::default();
+        w.journal.read_plot_group_from_save(GROUP, SAVED_HIGH, false, true);
+        w.journal.read_plot_group_from_save(OTHER_GROUP, SAVED_LOW, true, false);
+        w.journal
+            .read_plot_group_from_save("unset_group", crate::PLOT_GROUP_UNSET, true, true);
+        assert_eq!(w.journal.plot_group_last_id, SAVED_HIGH);
+        w.journal.add_plot_group("new_group");
+        let mut f = crate::Functions::new(&mut w);
+        f.file_entry(grouped("new_quest", "new_group"));
+        let new = w.journal.groups.iter().find(|g| g.resref == "new_group").unwrap();
+        assert_eq!(new.priority, SAVED_HIGH + 1);
+    }
+
+    /// `Journal::ReadFromSave` (0x006F7290) replays the conversation records from the oldest, skipping one with no lines (0x006F803D),
+    /// a reply by `AddPlayerConversationLine` and any other line by `AddConversationLine` (0x006F80B7).
+    #[test]
+    fn journal_read_from_save_0x006f7290_replays_conversations_skipping_empty_ones() {
+        /// Fixture: a speaker's name strref.
+        const SPEAKER: u32 = 100;
+        /// Fixture: a line's strref.
+        const LINE: u32 = 200;
+        /// Fixture: a reply's strref.
+        const REPLY: u32 = 300;
+        let saved = vec![
+            vec![[SPEAKER, LINE, 0], [0, REPLY, 1]],
+            Vec::new(),
+            vec![[SPEAKER, REPLY, 0]],
+        ];
+        let mut journal = crate::Journal::default();
+        journal.read_conversations_from_save(&saved);
+        assert_eq!(
+            journal.conversations,
+            [vec![[SPEAKER, LINE, 0], [0, REPLY, 1]], vec![[SPEAKER, REPLY, 0]]]
+        );
+    }
+
+    /// `Journal::ReadFromSave` (0x006F7290) puts the saved story text (0x407F) back as the journal's (0x006F8211 on), where a save of it
+    /// (`Journal::WriteToSave` 0x006ED770) takes the current one.
+    #[test]
+    fn journal_read_from_save_0x006f7290_restores_the_story_text() {
+        /// Fixture: the saved story text's string id.
+        const STORY: u32 = 345_678;
+        let mut w = crate::World::default();
+        let mut f = crate::Functions::new(&mut w);
+        crate::read_journal_from_save(&mut f, Vec::new(), Vec::new(), Vec::new(), STORY, "");
+        assert_eq!(w.interface.story_text, STORY);
+    }
 }

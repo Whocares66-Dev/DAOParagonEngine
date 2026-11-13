@@ -316,4 +316,22 @@ mod tests {
         assert_eq!(hero_preset(Some(1), None), "dm_cps_p01.mop");
         assert_eq!(hero_preset(None, Some(1)), "");
     }
+
+    /// `CAppearance::SaveToStruct` (0x00748E90): the heraldry list is the seven `GetSlotHeraldry` bytes (0x00748FD2), a slot nothing wrote
+    /// holding 0xFF (`LoadFromStruct` 0x0074A890); the gore is `GetCreatureGoreLevel`'s (0x00748F24: 0 with the client's gore option
+    /// off).
+    #[test]
+    fn appearance_save_to_struct_0x00748e90_writes_the_slots_heraldry_and_the_gore_the_option_allows() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
+        w.get_mut(c).unwrap().creature.slot_looks.set_slot_heraldry(3, 5);
+        assert_eq!(
+            w.get(c).unwrap().creature.slot_looks.saved_heraldry(),
+            [0xFF, 0xFF, 0xFF, 5, 0xFF, 0xFF, 0xFF]
+        );
+        w.get_mut(c).unwrap().gore = 0.75;
+        assert_eq!(w.gore_level(c), 0.75);
+        w.interface.show_gore = false;
+        assert_eq!(w.gore_level(c), 0.0, "the option off: 0");
+    }
 }

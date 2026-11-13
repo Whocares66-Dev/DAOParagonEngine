@@ -266,4 +266,40 @@ mod tests {
     fn a_vector_with_no_length_normalises_to_the_x_axis() {
         assert_eq!(normalized_xyz([0.0, 0.0, 0.0, 0.0]), [1.0, 0.0, 0.0, 0.0]);
     }
+
+    /// ChooseForMoving 0x00464560 at graphics detail 0 (0x0046471D) with a black figure sun (0x00464758, 0x00464766,
+    /// 0x00464774) and more than one static lamp (0x00464743): the second lamp's colour is the sun and its direction runs from
+    /// the lamp to the mesh's centre. The colour is the lamp's own (`ObjectNodeLight::Color` 0x0053CD90 multiplies by an effect's tint
+    /// only for a node that uses one, 0x0053CD97; a layout lamp has none).
+    #[test]
+    fn choose_for_moving_0x00464560_at_detail_zero_the_second_lamp_is_the_sun() {
+        let lamps = [([0.0; 3], [9.0; 3]), ([0.0, 0.0, 10.0], [1.0, 0.5, 0.25])];
+        let (direction, colour) = low_detail_sun(0, [0.0; 3], &lamps, [0.0, 0.0, 0.0]).expect("a sun");
+        assert_eq!(colour, [1.0, 0.5, 0.25]);
+        assert_eq!(direction, [0.0, 0.0, -1.0]);
+    }
+
+    /// 0x00464560: any other detail (0x00464724), a list of one or none (0x00464732, 0x00464743) and a sun that is not black
+    /// (0x00464758, 0x00464766, 0x00464774) leave the sun alone.
+    #[test]
+    fn choose_for_moving_0x00464560_leaves_the_sun_unless_all_three_hold() {
+        let lamps = [([0.0; 3], [9.0; 3]), ([0.0, 0.0, 10.0], [1.0; 3])];
+        assert!(low_detail_sun(1, [0.0; 3], &lamps, [0.0; 3]).is_none());
+        assert!(low_detail_sun(0, [0.0; 3], &lamps[..1], [0.0; 3]).is_none());
+        assert!(low_detail_sun(0, [0.0; 3], &[], [0.0; 3]).is_none());
+        for sun in [[0.1, 0.0, 0.0], [0.0, 0.1, 0.0], [0.0, 0.0, 0.1]] {
+            assert!(low_detail_sun(0, sun, &lamps, [0.0; 3]).is_none());
+        }
+    }
+
+    /// 0x00464560 a mesh within 0.001 of the lamp on every axis (0x00464809, 0x0046482C, 0x0046484D) is lit from straight along
+    /// +y; one that differs by more on any axis takes the normalised difference.
+    #[test]
+    fn choose_for_moving_0x00464560_a_mesh_at_the_lamp_is_lit_along_y() {
+        let lamps = [([0.0; 3], [1.0; 3]), ([1.0, 2.0, 3.0], [1.0; 3])];
+        let (at, _) = low_detail_sun(0, [0.0; 3], &lamps, [1.0005, 2.0, 3.0005]).expect("a sun");
+        assert_eq!(at, [0.0, 1.0, 0.0]);
+        let (off, _) = low_detail_sun(0, [0.0; 3], &lamps, [1.0 + 0.002, 2.0, 3.0]).expect("a sun");
+        assert!((off[0] - 1.0).abs() < 1e-6 && off[1] == 0.0 && off[2] == 0.0);
+    }
 }

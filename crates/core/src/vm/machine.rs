@@ -1488,4 +1488,71 @@ mod tests {
         m.pop_cells(2).unwrap();
         assert!(m.stack().is_empty());
     }
+
+    /// A host with no commands that takes every delay, for the machine's settling after a run.
+    #[derive(Default)]
+    struct Plain;
+
+    fn run_plain(ops: Vec<Op>) -> (Result<(), crate::Error>, Vec<Value>) {
+        let mut machine = Machine::default();
+        let mut host = Plain;
+        let result = machine.run(&Arc::new(Script::assemble("t", ops)), &mut host);
+        (result, machine.stack().to_vec())
+    }
+
+    /// `RunLoadedScript` (0x00A31D00, 0x00A31DFA): a run that failed leaves the stack at its size when the run began.
+    #[test]
+    fn run_loaded_script_0x00a31dfa_cuts_the_stack_of_a_failed_run() {
+        let (result, stack) = run_plain(vec![
+            Op::Const(Value::Int(7)),
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 0,
+            },
+            Op::Retn,
+        ]);
+        assert!(result.is_err());
+        assert!(stack.is_empty());
+        // A run that went well keeps what it left: the answer.
+        let (result, stack) = run_plain(vec![Op::Const(Value::Int(7)), Op::Retn]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [Value::Int(7)]);
+    }
+
+    /// `RunLoadedScript` (0x00A31D00, 0x00A31DB9): the depth it compares is the call depth (JSR and RETN, 0x00A30A6E and 0x00A30A26),
+    /// not the base pointer SAVEBP moves, so a run that saves a base pointer and returns is balanced and keeps its stack.
+    #[test]
+    fn run_loaded_script_0x00a31db9_balance_is_the_call_depth() {
+        let (result, stack) = run_plain(vec![Op::SaveBp, Op::Retn]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [Value::Int(0)]);
+    }
+
+    /// `RunLoadedScript` (0x00A31D00, 0x00A31E2C): after a delay the implementer took (the byte at +0x1758 cleared, 0x00A31AF4)
+    /// the stack goes back to its starting size.
+    #[test]
+    fn run_loaded_script_0x00a31e2c_cuts_the_stack_after_a_delay() {
+        let (result, stack) = run_plain(vec![
+            Op::Const(Value::Int(7)),
+            Op::StoreState {
+                resume: 10,
+                bp: 0,
+                sp: 0,
+            },
+            Op::Const(Value::Float(1.0)),
+            Op::WaitFor,
+            Op::Retn,
+        ]);
+        assert!(result.is_ok());
+        assert!(stack.is_empty());
+    }
+
+    impl Host for Plain {
+        fn call(&mut self, _: &mut Machine, command: u16, _: u8) -> Result<(), String> {
+            Err(format!("command {command}"))
+        }
+        fn wait_for(&mut self, _: f32, _: SavedState) -> Result<(), String> {
+            Ok(())
+        }
+    }
 }

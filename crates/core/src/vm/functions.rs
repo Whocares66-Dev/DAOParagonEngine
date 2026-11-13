@@ -1080,6 +1080,8 @@ pub(crate) fn leading_int(s: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Value::{Float as F, Int as I, Object as O};
+    use crate::script_commands::CHAR_GEN_CLEAR_ABILITY_LIST;
     use crate::vm::commands::{
         ADD_COMMAND, COMMAND_MOVE_TO_LOCATION, COMMAND_PLAY_ANIMATION, COMMAND_WAIT, DELAY_EVENT,
         DEPRECATED_EXECUTE_SCRIPT, EVENT as EVENT_COMMAND, GET_COMMAND_QUEUE_SIZE, GET_CURRENT_EVENT,
@@ -2968,5 +2970,632 @@ mod tests {
         assert_eq!(world.get(c).unwrap().locals.ints["KNOWN"], 7);
         set("NEW", None, &mut world);
         assert_eq!(world.get(c).unwrap().locals.ints["NEW"], 7);
+    }
+
+    #[test]
+    fn chargen_clear_ability_list_0x0066a0d0_takes_kind_zero_for_one_argument() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let out = crate::test_support::call(&mut w, hero, CHAR_GEN_CLEAR_ABILITY_LIST, &[Value::Object(hero)]);
+        assert!(out.is_empty(), "{out:?}");
+    }
+
+    mod script_command_arguments {
+        use crate::Value::{self, Float as F, Int as I, Object as O};
+        use crate::script_commands::{
+            COMMAND_DEATH_BLOW, GET_ABILITY_LIST, GET_COMMAND_OBJECT, GET_CREATURES_IN_MELEE_RING,
+            GET_ITEMS_IN_INVENTORY, GET_NEAREST_OBJECT_TO_LOCATION, GET_OBJECTS_IN_AREA, GET_TEAM,
+            LOCATION as LOCATION_COMMAND, SET_COMMAND_OBJECT, VECTOR,
+        };
+        use crate::test_support::{call, creature, world};
+        use crate::{Functions, Machine, Op, Script};
+        use std::sync::Arc;
+
+        const OBJECT_TYPE_CREATURE: i32 = 32;
+
+        const OBJECT_INVALID_ID: u32 = crate::OBJECT_INVALID;
+
+        const TEAM: i32 = 7;
+
+        fn ids(v: &[Value]) -> Vec<u32> {
+            match v {
+                [Value::Array(_, items)] => items
+                    .iter()
+                    .map(|i| if let O(o) = i { *o } else { panic!("not an object") })
+                    .collect(),
+                other => panic!("not one array: {other:?}"),
+            }
+        }
+
+        /// GetTeam 0x0066E570: the type is popped only for more than 1 argument (0x0066E5D6), else creature, and only the module's
+        /// current area's team is listed (0x0066E638 CurrentArea, CCArea::GetTeam).
+        #[test]
+        fn get_team_0x0066e570_defaults_to_creatures_in_the_current_area() {
+            let (mut w, area) = world();
+            let other = w.add(crate::ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+            let here = creature(&mut w, area, 0, [0.0; 3]);
+            let there = creature(&mut w, other, 0, [0.0; 3]);
+            for c in [here, there] {
+                w.get_mut(c).unwrap().state.insert("team", TEAM);
+            }
+            let hero = w.hero();
+            assert_eq!(ids(&call(&mut w, hero, GET_TEAM, &[I(TEAM)])), [here]);
+            assert_eq!(
+                ids(&call(&mut w, hero, GET_TEAM, &[I(TEAM), I(OBJECT_TYPE_CREATURE)])),
+                [here]
+            );
+        }
+
+        /// CommandDeathBlow 0x0066E860: a third argument is an object that replaces the target (0x0066E8DF).
+        #[test]
+        fn command_death_blow_0x0066e860_pops_the_optional_replacing_target() {
+            let (mut w, area) = world();
+            let a = creature(&mut w, area, 0, [0.0; 3]);
+            let b = creature(&mut w, area, 0, [0.0; 3]);
+            let hero = w.hero();
+            let got = call(&mut w, hero, COMMAND_DEATH_BLOW, &[O(a), I(1), O(b)]);
+            assert_eq!(got.len(), 1, "the command alone is left");
+            let target = call(&mut w, hero, GET_COMMAND_OBJECT, &[got[0].clone(), I(0)]);
+            assert_eq!(target, [O(b)]);
+        }
+
+        /// SetCommandObject 0x0066EFC0: a negative index clears the objects and returns the command (0x0066F03D).
+        #[test]
+        fn set_command_object_0x0066efc0_negative_index_clears_and_returns_the_command() {
+            let (mut w, area) = world();
+            let a = creature(&mut w, area, 0, [0.0; 3]);
+            let hero = w.hero();
+            let cmd = call(&mut w, hero, COMMAND_DEATH_BLOW, &[O(a), I(0)]).remove(0);
+            let back = call(&mut w, hero, SET_COMMAND_OBJECT, &[cmd, O(a), I(-1)]).remove(0);
+            assert!(matches!(back, Value::Engine(_)), "the command is returned");
+            assert_eq!(
+                call(&mut w, hero, GET_COMMAND_OBJECT, &[back, I(0)]),
+                [O(OBJECT_INVALID_ID)]
+            );
+        }
+
+        /// GetCreaturesInMeleeRing 0x006712F0: the ring is popped for more than 4 arguments alone (0x006713A1), and the hostile
+        /// filter runs for a flag of exactly 1 (0x0067143E).
+        #[test]
+        fn get_creatures_in_melee_ring_0x006712f0_ring_is_optional() {
+            let (mut w, area) = world();
+            let a = creature(&mut w, area, 0, [0.0; 3]);
+            let got = call(&mut w, a, GET_CREATURES_IN_MELEE_RING, &[O(a), F(0.0), F(360.0), I(2)]);
+            assert!(matches!(got.as_slice(), [Value::Array(_, _)]));
+        }
+
+        /// GetItemsInInventory 0x00672410: bIgnorePlotItems is popped for more than 4 arguments alone (0x006724F7).
+        #[test]
+        fn get_items_in_inventory_0x00672410_plot_flag_is_optional() {
+            let (mut w, area) = world();
+            let a = creature(&mut w, area, 0, [0.0; 3]);
+            let got = call(
+                &mut w,
+                a,
+                GET_ITEMS_IN_INVENTORY,
+                &[O(a), I(0), I(0), Value::String(Arc::from(""))],
+            );
+            assert!(matches!(got.as_slice(), [Value::Array(_, _)]));
+        }
+
+        /// GetObjectsInArea 0x00672CC0: the tag is popped for more than 1 argument alone (0x00672D3A).
+        #[test]
+        fn get_objects_in_area_0x00672cc0_tag_is_optional() {
+            let (mut w, area) = world();
+            let a = creature(&mut w, area, 0, [0.0; 3]);
+            let got = call(&mut w, a, GET_OBJECTS_IN_AREA, &[O(area)]);
+            assert!(ids(&got).contains(&a));
+        }
+
+        /// GetNearestObjectToLocation 0x00671510: a count of 0 is 1, and the ids are cut to the count (0x006716AB, 0x00671845).
+        #[test]
+        fn get_nearest_object_to_location_0x00671510_count_is_at_least_one_and_cuts() {
+            let (mut w, area) = world();
+            for x in [1.0, 2.0, 3.0] {
+                creature(&mut w, area, 0, [x, 0.0, 0.0]);
+            }
+            let hero = w.hero();
+            for count in [0, 1] {
+                // Vector, then Location(area, vector, 0.0), then the command, in one script: the handles live in its stack.
+                let ops = vec![
+                    Op::Const(I(count)),
+                    Op::Const(I(OBJECT_TYPE_CREATURE)),
+                    Op::Const(F(0.0)),
+                    Op::Const(F(0.0)),
+                    Op::Const(F(0.0)),
+                    Op::Const(F(0.0)),
+                    Op::Action {
+                        command: VECTOR,
+                        args: 3,
+                    },
+                    Op::Const(O(area)),
+                    Op::Action {
+                        command: LOCATION_COMMAND,
+                        args: 3,
+                    },
+                    Op::Action {
+                        command: GET_NEAREST_OBJECT_TO_LOCATION,
+                        args: 3,
+                    },
+                    Op::Retn,
+                ];
+                let mut machine = Machine::default();
+                machine.caller = hero;
+                machine
+                    .run(&Arc::new(Script::assemble("test", ops)), &mut Functions::new(&mut w))
+                    .unwrap();
+                let got = machine.stack().to_vec();
+                assert_eq!(ids(&got).len(), 1, "count {count}");
+            }
+        }
+
+        /// GetAbilityList 0x00673080: a creature without party data (GetStats 0, 0x00673144) gives an empty list.
+        #[test]
+        fn get_ability_list_0x00673080_needs_party_data() {
+            let (mut w, area) = world();
+            let a = creature(&mut w, area, 0, [0.0; 3]);
+            w.get_mut(a).unwrap().abilities.extend([10]);
+            let got = call(&mut w, a, GET_ABILITY_LIST, &[O(a), I(0), I(0)]);
+            assert!(matches!(got.as_slice(), [Value::Array(_, items)] if items.is_empty()));
+        }
+    }
+
+    /// `SetPlotActionCooldown` (0x00665B20, command 861): the script name is popped only for more than four arguments
+    /// (`00665bbd CMP argc,5`), so a call of four leaves the stack as it found it, where a fifth pop would run it dry.
+    #[test]
+    fn set_plot_action_cooldown_0x00665b20_pops_its_script_only_for_five() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        assert_eq!(
+            crate::test_support::call(&mut w, hero, 861, &[I(1), F(5.0), I(0), O(hero)]),
+            []
+        );
+        assert_eq!(
+            crate::test_support::call(
+                &mut w,
+                hero,
+                861,
+                &[I(1), F(5.0), I(0), O(hero), Value::String("s".into())]
+            ),
+            []
+        );
+    }
+
+    mod script_sweep2 {
+        use crate::Value::{Float as F, Int as I, Object as O, String as S};
+        use crate::script_commands::{
+            ADD_NON_PARTY_FOLLOWER, DELAY_EVENT, EFFECT as EFFECT_COMMAND, EVENT as EVENT_COMMAND, GET_AI_LEVEL,
+            GET_ARRAY_SIZE, GET_COMMAND_BY_INDEX, GET_COMMAND_IS_PLAYER_ISSUED, GET_EFFECT_CREATOR, GET_EVENT_LOCATION,
+            GET_FACING_FROM_LOCATION, GET_M2DA_FLOAT, GET_M2DA_INT, GET_M2DA_STRING, GET_OBJECT_TYPE, GET_RES_REF,
+            REMOVE_NON_PARTY_FOLLOWER, SET_CREATURE_GENDER, SET_GAME_COMPLETION_PERCENTAGE, SPAWN_BODY_BAG,
+            SWITCH_WEAPON_SET,
+        };
+        use crate::test_support::{call, creature, events, world};
+        use crate::{
+            CommandData, Data, Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, WAIT, World,
+            queue_player_command,
+        };
+        use std::sync::Arc;
+
+        fn s(t: &str) -> crate::Value {
+            S(Arc::from(t))
+        }
+
+        /// A 2DA host that answers only a lookup with no file name.
+        struct Unnamed;
+
+        impl Data for Unnamed {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, file: &str) -> Option<i32> {
+                file.is_empty().then_some(7)
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, file: &str) -> Option<f32> {
+                file.is_empty().then_some(2.5)
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, file: &str) -> Option<String> {
+                file.is_empty().then(|| "x".to_string())
+            }
+            fn ini_value(&self, _: &str, _: &str) -> Option<String> {
+                None
+            }
+        }
+
+        /// A script command called with fewer arguments than script.ldf declares, over a host that has tables.
+        fn call_with_data(w: &mut World, command: u16, args: &[crate::Value]) -> Vec<crate::Value> {
+            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+            ops.push(Op::Action {
+                command,
+                args: args.len() as u8,
+            });
+            ops.push(Op::Retn);
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            let mut f = Functions::new(w);
+            f.data = Some(&Unnamed);
+            machine.run(&script, &mut f).unwrap();
+            machine.stack().to_vec()
+        }
+
+        /// `RemoveNonPartyFollower` (0x00631E00, command 352): an id in the list leaves it and has UpdateAILevel run (0x00631E60); an
+        /// id not in the list does nothing at all (0x00631E19).
+        #[test]
+        fn remove_non_party_follower_0x00631e00_acts_only_on_a_listed_id() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let listed = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+            let other = creature(&mut w, area, 0, [4.0, 0.0, 0.0]);
+            assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(listed)]), [I(1)]);
+            let before = w.get(other).unwrap().state.clone();
+            call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(other)]);
+            assert_eq!(w.get(other).unwrap().state, before, "not in the list: no effect");
+            assert_eq!(w.party_state.non_party, [listed]);
+            call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(listed)]);
+            assert!(w.party_state.non_party.is_empty());
+        }
+
+        /// `DelayEvent` (0x00657F30, command 128): an object id that is not a live game object queues nothing (0x00657FFA).
+        #[test]
+        fn delay_event_0x00657f30_drops_an_event_for_no_object() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let event = call(&mut w, hero, EVENT_COMMAND, &[I(5)])[0].clone();
+            call(
+                &mut w,
+                hero,
+                DELAY_EVENT,
+                &[F(0.0), O(OBJECT_INVALID), event.clone(), s("")],
+            );
+            assert!(events(&mut w).is_empty());
+            call(&mut w, hero, DELAY_EVENT, &[F(0.0), O(hero), event, s("")]);
+            assert_eq!(events(&mut w).len(), 1);
+        }
+
+        /// `Effect` (0x0065C460, command 19): the effect's creator is the caller where it is a game object, else -1 (0x0065C510);
+        /// GetEffectCreator is command 612.
+        #[test]
+        fn effect_0x0065c460_takes_its_creator_from_a_caller_that_exists() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let e = call(&mut w, hero, EFFECT_COMMAND, &[I(1)])[0].clone();
+            assert_eq!(call(&mut w, hero, GET_EFFECT_CREATOR, &[e]), [O(hero)]);
+            let e = call(&mut w, 0x12345, EFFECT_COMMAND, &[I(1)])[0].clone();
+            assert_eq!(call(&mut w, hero, GET_EFFECT_CREATOR, &[e]), [O(OBJECT_INVALID)]);
+        }
+
+        /// `GetObjectType` (0x00659470, command 207) and `GetResRef` (0x006594E0, command 208): the party is not found by the object
+        /// array, so type 0 and no resref.
+        #[test]
+        fn get_object_type_0x00659470_does_not_find_the_party() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let party = w.party();
+            assert_eq!(call(&mut w, hero, GET_OBJECT_TYPE, &[O(party)]), [I(0)]);
+            assert_eq!(call(&mut w, hero, GET_RES_REF, &[O(party)]), [s("")]);
+            assert_ne!(call(&mut w, hero, GET_OBJECT_TYPE, &[O(hero)]), [I(0)]);
+        }
+
+        /// `SwitchWeaponSet` (0x0065CCC0, command 273): a set below the count is switched to, -1 is the other of the two, any other
+        /// number changes nothing (0x0065CCFF).
+        #[test]
+        fn switch_weapon_set_0x0065ccc0_ignores_a_set_out_of_range() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let c = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+            let set = |w: &World| w.get(c).unwrap().state.get("weapon_set").copied().unwrap_or(0);
+            call(&mut w, hero, SWITCH_WEAPON_SET, &[O(c), I(2)]);
+            assert_eq!(set(&w), 0);
+            call(&mut w, hero, SWITCH_WEAPON_SET, &[O(c), I(-5)]);
+            assert_eq!(set(&w), 0);
+            call(&mut w, hero, SWITCH_WEAPON_SET, &[O(c), I(-1)]);
+            assert_eq!(set(&w), 1);
+            call(&mut w, hero, SWITCH_WEAPON_SET, &[O(c), I(0)]);
+            assert_eq!(set(&w), 0);
+        }
+
+        /// `GetArraySize` (0x006608F0, command 708): a value that is not an array has size 0 (0x006609AD).
+        #[test]
+        fn get_array_size_0x006608f0_answers_0_for_a_non_array() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            assert_eq!(call(&mut w, hero, GET_ARRAY_SIZE, &[I(3)]), [I(0)]);
+        }
+
+        /// `SetCreatureGender` (0x0065A470, command 264): the stored gender is 1 where the number is not 1 to 3 (0x0065A554).
+        #[test]
+        fn set_creature_gender_0x0065a470_stores_1_for_a_number_out_of_range() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let c = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+            call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(9)]);
+            assert_eq!(w.get(c).unwrap().state.get("gender"), Some(&1));
+            call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(2)]);
+            assert_eq!(w.get(c).unwrap().state.get("gender"), Some(&2));
+            call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(0)]);
+            assert_eq!(w.get(c).unwrap().state.get("gender"), Some(&1));
+        }
+
+        /// `SetGameCompletionPercentage` (0x0073BF80, command 844): a NaN is 0 (0x0073BF8D); the rest is clamped to 0..100.
+        #[test]
+        fn set_game_completion_percentage_0x0073bf80_takes_nan_as_0() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            call(&mut w, hero, SET_GAME_COMPLETION_PERCENTAGE, &[F(f32::NAN)]);
+            assert_eq!(w.interface.completion, 0.0);
+            call(&mut w, hero, SET_GAME_COMPLETION_PERCENTAGE, &[F(150.0)]);
+            assert_eq!(w.interface.completion, 100.0);
+        }
+
+        /// `GetCommandIsPlayerIssued` (0x00651090, command 628): the command's player flag, which `QueuePlayerCommand` sets (0x0073D060).
+        #[test]
+        fn get_command_is_player_issued_0x00651090_reads_the_commands_flag() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let c = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+            let order = CommandData {
+                kind: WAIT,
+                ..CommandData::default()
+            };
+            assert!(queue_player_command(&mut Functions::new(&mut w), c, order, false));
+            let current = call(&mut w, hero, GET_COMMAND_BY_INDEX, &[O(c), I(0)])[0].clone();
+            assert_eq!(call(&mut w, hero, GET_COMMAND_IS_PLAYER_ISSUED, &[current]), [I(1)]);
+        }
+
+        /// `GetAILevel` (0x00659DE0, command 221): -1 where no object is found (0x00659E08).
+        #[test]
+        fn get_ai_level_0x00659de0_answers_minus_1_for_no_object() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            assert_eq!(call(&mut w, hero, GET_AI_LEVEL, &[O(0x12345)]), [I(-1)]);
+        }
+
+        /// `GetEventLocation` (0x00658470, command 131): the event's orientation is the empty one, which `GetFacingFromLocation`
+        /// (command 463) reads back as -90 (0x00658577).
+        #[test]
+        fn get_event_location_0x00658470_gives_the_empty_orientation() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let event = call(&mut w, hero, EVENT_COMMAND, &[I(5)])[0].clone();
+            let location = call(&mut w, hero, GET_EVENT_LOCATION, &[event, I(0)])[0].clone();
+            assert_eq!(call(&mut w, hero, GET_FACING_FROM_LOCATION, &[location]), [F(-90.0)]);
+        }
+
+        /// `GetM2DAInt`, `GetM2DAFloat`, `GetM2DAString` (0x006544F0, 0x006547C0, 0x00653EF0): the file name is popped only for more
+        /// than 3 arguments, else it is empty (`CMP argc,3 / JLE`), and the call with the short count runs; SpawnBodyBag's bForce
+        /// likewise for more than 1 (0x0065E3D6).
+        #[test]
+        fn get_m2da_0x006544f0_takes_an_empty_file_name_from_a_short_call() {
+            let (mut w, area) = world();
+            assert_eq!(call_with_data(&mut w, GET_M2DA_INT, &[I(1), s("A"), I(2)]), [I(7)]);
+            assert_eq!(call_with_data(&mut w, GET_M2DA_FLOAT, &[I(1), s("A"), I(2)]), [F(2.5)]);
+            assert_eq!(call_with_data(&mut w, GET_M2DA_STRING, &[I(1), s("A"), I(2)]), [s("x")]);
+            assert_eq!(
+                call_with_data(&mut w, GET_M2DA_INT, &[I(1), s("A"), I(2), s("named")]),
+                [I(0)]
+            );
+            let c = w.add(ObjectType::Creature, "c", "c", area, [1.0, 0.0, 0.0]);
+            let hero = w.hero();
+            assert!(call(&mut w, hero, SPAWN_BODY_BAG, &[O(c)]).is_empty());
+        }
+    }
+
+    mod script_commands_scr6 {
+        use crate::script_commands::{
+            ADD_TO_PARTY, DISPLAY_PORTRAIT_MESSAGE, DO_AREA_TRANSITION, EFFECT_AREA_OF_EFFECT, GET_PLOT_GUID,
+            SAVE_GAME_POST_CAMPAIGN, SET_DEATH_HINT, SET_LOAD_HINT, SET_OBJECT_ACTIVE, SET_PARTY_LEADER,
+        };
+        use crate::{Data, EngineData, Functions, Machine, Op, PlotData, Script, Value, World};
+        use std::sync::Arc;
+
+        fn string(text: &str) -> Value {
+            Value::String(Arc::from(text))
+        }
+
+        /// A host with one plot and a few hint table rows.
+        struct Host;
+
+        impl Data for Host {
+            fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+                let (guid, resref) = ("0123456789ABCDEF0123456789ABCDEF", "plt_test");
+                (plot.eq_ignore_ascii_case(resref) || plot == guid).then(|| {
+                    Arc::new(PlotData {
+                        guid: guid.into(),
+                        resref: resref.into(),
+                        ..PlotData::default()
+                    })
+                })
+            }
+
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+
+            fn hint_strref(&self, table: i32, row: i32) -> Option<u32> {
+                matches!((table, row), (206, 3) | (205, 7) | (272, 2)).then_some(1000 + row as u32)
+            }
+        }
+
+        fn call_with_host(w: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
+            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+            ops.push(Op::Action {
+                command,
+                args: args.len() as u8,
+            });
+            ops.push(Op::Retn);
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            let mut f = Functions::new(w);
+            f.data = Some(&Host);
+            machine.run(&script, &mut f).unwrap();
+            machine.stack().to_vec()
+        }
+
+        /// ScriptCommand::DOAREATRANSITION 0x0065F5F0: the module's areas are asked (0x0065F6F9, `ForScript_DoAreaTransition`); an
+        /// area the module has is requested with the calling object's id kept (0x0065F6A7, ArrivalPoint+0x7C), the answer 1; any other
+        /// tag answers 0 and requests nothing.
+        #[test]
+        fn do_area_transition_0x0065f5f0_asks_the_module_and_keeps_the_caller() {
+            let (mut w, _) = crate::test_support::world();
+            let hero = w.hero();
+            let stack =
+                crate::test_support::call(&mut w, hero, DO_AREA_TRANSITION, &[string("nowhere"), string("start")]);
+            assert_eq!(stack, [Value::Int(0)]);
+            assert!(w.area_transition.is_none());
+            let stack = crate::test_support::call(&mut w, hero, DO_AREA_TRANSITION, &[string("A"), string("start")]);
+            assert_eq!(stack, [Value::Int(1)]);
+            assert_eq!(w.area_transition, Some(("A".into(), "start".into())));
+            assert_eq!(w.area_transition_caller, hero);
+        }
+
+        /// ScriptCommand::GETPLOTGUID 0x0065FE60: the plot is found by its resref alone, in the case given (0x0065FEFF,
+        /// `ForScript_GetPlotGUID` 0x0075CB30); a GUID or another case answers "".
+        #[test]
+        fn get_plot_guid_0x0065fe60_matches_the_resref_exactly() {
+            let (mut w, _) = crate::test_support::world();
+            let guid = "0123456789ABCDEF0123456789ABCDEF";
+            assert_eq!(
+                call_with_host(&mut w, GET_PLOT_GUID, &[string("plt_test")]),
+                [string(guid)]
+            );
+            assert_eq!(
+                call_with_host(&mut w, GET_PLOT_GUID, &[string("PLT_TEST")]),
+                [string("")]
+            );
+            assert_eq!(call_with_host(&mut w, GET_PLOT_GUID, &[string(guid)]), [string("")]);
+        }
+
+        /// ScriptCommand::SETDEATHHINT 0x00660DC0: the row is looked up at the call, the table 205 where one argument is given
+        /// (0x00660E25); a row not found sets no hint and leaves the earlier one.
+        #[test]
+        fn set_death_hint_0x00660dc0_resolves_at_the_call_and_keeps_the_last_found() {
+            let (mut w, _) = crate::test_support::world();
+            call_with_host(&mut w, SET_DEATH_HINT, &[Value::Int(7)]);
+            assert_eq!(w.interface.death_hint, Some(1007));
+            call_with_host(&mut w, SET_DEATH_HINT, &[Value::Int(2), Value::Int(272)]);
+            assert_eq!(w.interface.death_hint, Some(1002));
+            call_with_host(&mut w, SET_DEATH_HINT, &[Value::Int(99), Value::Int(272)]);
+            assert_eq!(w.interface.death_hint, Some(1002));
+        }
+
+        /// ScriptCommand::SETLOADHINT 0x00660EE0: as the death hint, resolved at the call; a lookup that fails leaves the earlier
+        /// hint (0x00660F8A, 0x00660FA6: returns before `ForScript_SetLoadHint`).
+        #[test]
+        fn set_load_hint_0x00660ee0_keeps_the_hint_a_failed_lookup_would_replace() {
+            let (mut w, _) = crate::test_support::world();
+            call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(3), Value::Int(206)]);
+            assert_eq!(w.interface.load_hint, Some(1003));
+            call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(4), Value::Int(206)]);
+            assert_eq!(w.interface.load_hint, Some(1003));
+        }
+
+        /// ScriptCommand::SAVEGAMEPOSTCAMPAIGN 0x00660BE0: pops nothing and sends the save proxy a SaveGameMessage of kind 3, which
+        /// the host takes once.
+        #[test]
+        fn save_game_post_campaign_0x00660be0_asks_the_host_for_the_kind_3_save_once() {
+            let (mut w, _) = crate::test_support::world();
+            let hero = w.hero();
+            assert!(crate::test_support::call(&mut w, hero, SAVE_GAME_POST_CAMPAIGN, &[]).is_empty());
+            assert!(crate::take_post_campaign_save(&mut w));
+            assert!(!crate::take_post_campaign_save(&mut w));
+        }
+
+        /// ScriptCommand::DISPLAYPORTRAITMESSAGE 0x00661F40: an InvokeCallbackMessage for the Portraits movie, its argument
+        /// "<object id> <colour> <text>" (0x00662050).
+        #[test]
+        fn display_portrait_message_0x00661f40_calls_the_portraits_movie() {
+            let (mut w, _) = crate::test_support::world();
+            let hero = w.hero();
+            crate::test_support::call(
+                &mut w,
+                hero,
+                DISPLAY_PORTRAIT_MESSAGE,
+                &[Value::Object(hero), string("Hello"), Value::Int(5)],
+            );
+            let call = &w.interface.movie_calls[0];
+            assert_eq!(
+                (call.movie.as_str(), call.object.as_str(), call.method.as_str()),
+                ("portraits", "SharedLibrary.Portrait", "DisplayPortraitMessage")
+            );
+            assert_eq!(call.argument, Some(format!("{hero} 5 Hello")));
+        }
+
+        /// ScriptCommand::SETACTIVE 0x006618B0: deactivating an active creature with an animation queues a PlayAnimation command and
+        /// marks the deactivation pending and the creature non-interactive (0x00661AA8); it is inactive only when that command ends.
+        /// A plain deactivation goes at once.
+        #[test]
+        fn set_active_0x006618b0_queues_the_animated_deactivation() {
+            let (mut w, area) = crate::test_support::world();
+            let hero = w.hero();
+            let c = crate::test_support::creature(&mut w, area, 1, [0.0; 3]);
+            w.get_mut(c).unwrap().active = true;
+            crate::test_support::call(
+                &mut w,
+                hero,
+                SET_OBJECT_ACTIVE,
+                &[Value::Object(c), Value::Int(0), Value::Int(5), Value::Int(0)],
+            );
+            let o = w.get(c).unwrap();
+            assert!(o.deactivating && o.active);
+            assert_eq!(o.state.get("interactive"), Some(&0));
+            assert_eq!(o.commands.front().map(|x| x.kind), Some(crate::PLAY_ANIMATION));
+            assert!(!o.is_active());
+            let d = crate::test_support::creature(&mut w, area, 1, [0.0; 3]);
+            w.get_mut(d).unwrap().active = true;
+            crate::test_support::call(
+                &mut w,
+                hero,
+                SET_OBJECT_ACTIVE,
+                &[Value::Object(d), Value::Int(0), Value::Int(0), Value::Int(0)],
+            );
+            assert!(!w.get(d).unwrap().active);
+        }
+
+        /// ScriptCommand::EFFECTAREAOFEFFECT 0x00662610: the script's name is lower-cased before its ".ncs" is cut (0x0066271C); the
+        /// third argument is popped for more than two arguments alone (0x006626CC); the creator is the caller where it is an object
+        /// (0x006627B9).
+        #[test]
+        fn effect_area_of_effect_0x00662610_lowercases_the_script_and_takes_two_arguments() {
+            let (mut w, _) = crate::test_support::world();
+            let hero = w.hero();
+            let stack = crate::test_support::call(
+                &mut w,
+                hero,
+                EFFECT_AREA_OF_EFFECT,
+                &[Value::Int(3), Value::Resource("My_Script.NCS".into())],
+            );
+            let Some(Value::Engine(e)) = stack.first() else {
+                panic!("{stack:?}")
+            };
+            let Some(EngineData::Effect(effect)) = w.engine(e.id) else {
+                panic!("no effect")
+            };
+            assert_eq!(effect.strings, ["my_script"]);
+            assert_eq!(effect.creator, hero);
+        }
+
+        /// ScriptCommand::SETPARTYLEADER 0x00661320: the leader is moved to the head of the active party's stored list at the call
+        /// (ForScript_SetPartyLeader 0x00636180, 0x00636216), where it is in it and not first; the order then stays, as it was left
+        /// (the talk table's gender, 0x0066135A, follows the new leader).
+        #[test]
+        fn set_party_leader_0x00661320_reorders_the_active_party_once() {
+            let (mut w, area) = crate::test_support::world();
+            let hero = w.hero();
+            let a = crate::test_support::creature(&mut w, area, 1, [0.0; 3]);
+            let b = crate::test_support::creature(&mut w, area, 1, [0.0; 3]);
+            for c in [a, b] {
+                crate::test_support::call(&mut w, hero, ADD_TO_PARTY, &[Value::Object(c), Value::Object(hero)]);
+            }
+            assert_eq!(crate::members_in_order(&w), [hero, a, b]);
+            crate::test_support::call(&mut w, hero, SET_PARTY_LEADER, &[Value::Object(a)]);
+            crate::test_support::call(&mut w, hero, SET_PARTY_LEADER, &[Value::Object(b)]);
+            // A stays where B's move left it, second: the order is stored, not rebuilt from the leader.
+            assert_eq!(crate::members_in_order(&w), [b, a, hero]);
+        }
     }
 }

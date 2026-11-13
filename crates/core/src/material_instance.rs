@@ -264,6 +264,88 @@ mod tests {
         let lm = request("n", "Lm.DDS", false);
         assert_eq!((lm.base.as_str(), lm.extension.as_str()), ("Lm", ".DDS"));
     }
+
+    /// MaterialObjectInstance::SetMaterialObject 0x004F49B0: a valid material object is taken as given (0x004F49EC), an
+    /// invalid one is replaced by the default material object (Default_Miss01.mao, 0x004F6F30's name).
+    #[test]
+    fn set_material_object_0x004f49b0_replaces_an_invalid_object_by_the_default() {
+        assert_eq!(set_material_object("fvi_brickwall2.mao", true), "fvi_brickwall2.mao");
+        assert_eq!(
+            set_material_object("fvi_brickwall2.mao", false),
+            DEFAULT_MATERIAL_OBJECT
+        );
+        assert_eq!(DEFAULT_MATERIAL_OBJECT, "Default_Miss01.mao");
+    }
+
+    /// SetMaterialObject 0x004F49B0 and MaterialObjectInstance::Render 0x004F5840: the object is kept whenever its material
+    /// is valid, whether or not its own semantic is (the other semantics keep the material valid); an object kept with an
+    /// invalid own semantic draws nothing, and one replaced by the default draws the default's own semantic.
+    #[test]
+    fn set_material_object_0x004f49b0_keeps_an_object_whose_own_semantic_is_invalid_in_a_valid_material() {
+        // The material is valid (another semantic is), the object's own is not: kept, and drawn as nothing.
+        assert_eq!(set_material_object("a.mao", true), "a.mao");
+        assert!(!instance_draws(false));
+        // The own semantic valid: drawn.
+        assert!(instance_draws(true));
+        // No valid semantic at all: replaced, whatever the object's own says.
+        assert_eq!(set_material_object("a.mao", false), DEFAULT_MATERIAL_OBJECT);
+    }
+
+    /// MaterialObjectInstance::ApplyPassParameters 0x004F3340 (the pass block's choice by index, 0x004F334F with no block vector and
+    /// 0x004F335F with an index past it, is the exe's own storage: values are returned here, not written into a block): nothing is applied while the instance is not enabled
+    /// (0x004F3347); a request is given the instance's own value (0x004F339A, 0x004F3050) and the object's only where the
+    /// instance has none (0x004F33A1, 0x004FF7A0); a request neither has is left out; an empty pass applies nothing
+    /// (0x004F3392) and the loop ends after the last request (0x004F33BB).
+    #[test]
+    fn apply_pass_parameters_0x004f3340_the_instance_value_wins_over_the_objects() {
+        let requests = ["tint", "gloss", "glow"];
+        let instance = |r: &&str| (*r == "tint").then_some("1 0 0 1");
+        let object = |r: &&str| match *r {
+            "tint" => Some("0 0 1 1"),
+            "gloss" => Some("0.5"),
+            _ => None,
+        };
+        assert!(apply_pass_parameters(false, &requests, instance, object).is_empty());
+        let given = apply_pass_parameters(true, &requests, instance, object);
+        assert_eq!(given, [(&"tint", "1 0 0 1"), (&"gloss", "0.5")]);
+        let none: [&str; 0] = [];
+        assert!(apply_pass_parameters(true, &none, instance, object).is_empty());
+    }
+
+    /// MaterialObjectManager::Load 0x004F72D0 reads "X.mao.xml" before "X.mao" (0x004F7470, 0x004F7485): the name is made a .mao one when
+    /// it is shorter than 4 characters (0x004F735C) or does not end in ".mao" (0x004F738F, case-insensitive).
+    #[test]
+    fn load_0x004f72d0_looks_for_the_xml_copy_before_the_plain_one() {
+        let both = |n: &str| matches!(n, "fvi_wall.mao.xml" | "fvi_wall.mao");
+        assert_eq!(
+            material_object_resource("fvi_wall", both).as_deref(),
+            Some("fvi_wall.mao.xml")
+        );
+        assert_eq!(
+            material_object_resource("fvi_wall.mao", both).as_deref(),
+            Some("fvi_wall.mao.xml")
+        );
+        let upper = |n: &str| n == "FVI_WALL.MAO";
+        assert_eq!(
+            material_object_resource("FVI_WALL.MAO", upper).as_deref(),
+            Some("FVI_WALL.MAO")
+        );
+        let plain = |n: &str| n == "fvi_wall.mao";
+        assert_eq!(
+            material_object_resource("fvi_wall", plain).as_deref(),
+            Some("fvi_wall.mao")
+        );
+        assert_eq!(
+            material_object_resource("ab", |n| n == "ab.mao").as_deref(),
+            Some("ab.mao")
+        );
+    }
+
+    /// 0x004F72D0 neither resource found (0x004F74FF): nothing is read, the object is null and `GetObject` takes the default.
+    #[test]
+    fn load_0x004f72d0_finds_nothing_when_neither_resource_exists() {
+        assert_eq!(material_object_resource("fvi_wall", |_| false), None);
+    }
 }
 
 #[cfg(test)]
