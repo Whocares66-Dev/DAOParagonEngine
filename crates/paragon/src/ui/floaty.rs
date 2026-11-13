@@ -1728,6 +1728,100 @@ mod tests {
         assert!(layer.add_message_floaty(1, "x", 0, WHITE, 0.5, None).is_none());
     }
 
+    /// 0x0063FAF5-0x0063FB0E: a description is refused while the owner has one, and nothing is made or queued.
+    #[test]
+    fn add_message_floaty_0x0063faf0_a_second_description_is_refused() {
+        let mut layer = FloatyLayer::default();
+        layer
+            .add_message_floaty(1, "a", STYLE_DESCRIPTION, WHITE, 0.5, None)
+            .unwrap();
+        let before = layer.batch.clone();
+        assert_eq!(
+            layer.add_message_floaty(1, "b", STYLE_DESCRIPTION, WHITE, 0.5, None),
+            None
+        );
+        assert_eq!(layer.floaties.len(), 1);
+        assert_eq!(layer.batch, before);
+    }
+
+    /// 0x0063FB00: only a description is checked for the owner's description; any other style is still made.
+    #[test]
+    fn add_message_floaty_0x0063faf0_other_styles_pass_the_owners_description() {
+        let mut layer = FloatyLayer::default();
+        layer
+            .add_message_floaty(1, "a", STYLE_DESCRIPTION, WHITE, 0.5, None)
+            .unwrap();
+        for style in [0, STYLE_HIT, STYLE_CRITICAL, STYLE_AMBIENT, 5] {
+            assert!(
+                layer.add_message_floaty(1, "b", style, WHITE, 0.5, None).is_some(),
+                "{style}"
+            );
+        }
+    }
+
+    /// 0x0063FB15-0x0063FB22: six of the owner's messages refuse a seventh of any style, a description too; another owner
+    /// is still given one.
+    #[test]
+    fn add_message_floaty_0x0063faf0_a_seventh_message_is_refused() {
+        let mut layer = FloatyLayer::default();
+        messages(&mut layer, 1, MESSAGES_PER_OWNER);
+        for style in [0, STYLE_HIT, STYLE_CRITICAL, STYLE_AMBIENT, STYLE_DESCRIPTION] {
+            assert_eq!(
+                layer.add_message_floaty(1, "x", style, WHITE, 0.5, None),
+                None,
+                "{style}"
+            );
+        }
+        assert_eq!(layer.floaties.len(), MESSAGES_PER_OWNER);
+        assert!(layer.add_message_floaty(2, "x", 0, WHITE, 0.5, None).is_some());
+    }
+
+    /// AddFloaty (0x0063FB29) is past both checks: a refused message spends no id.
+    #[test]
+    fn add_message_floaty_0x0063faf0_a_refused_message_spends_no_id() {
+        let mut layer = FloatyLayer::default();
+        let a = layer
+            .add_message_floaty(1, "a", STYLE_DESCRIPTION, WHITE, 0.5, None)
+            .unwrap();
+        assert!(
+            layer
+                .add_message_floaty(1, "b", STYLE_DESCRIPTION, WHITE, 0.5, None)
+                .is_none()
+        );
+        messages(&mut layer, 1, MESSAGES_PER_OWNER - 1);
+        assert!(layer.add_message_floaty(1, "c", 0, WHITE, 0.5, None).is_none());
+        let next = layer.add_message_floaty(2, "d", 0, WHITE, 0.5, None).unwrap();
+        assert_eq!(next, a + MESSAGES_PER_OWNER as u32);
+    }
+
+    /// 0x0063FB24-0x0063FB29, 0x0063FB60: the message made is a message floaty of its owner, filed under the id returned.
+    #[test]
+    fn add_message_floaty_0x0063faf0_the_message_is_the_owners_message_floaty() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(9, "PlotGiver");
+        let id = layer.add_message_floaty(7, "x", 0, WHITE, 0.5, None).unwrap();
+        assert_eq!(
+            (layer.floaties[&id].owner, layer.floaties[&id].kind),
+            (7, Kind::Message)
+        );
+        assert_eq!(layer.batch.create_ids.last(), Some(&id));
+        assert_eq!(layer.batch.create_symbols.last(), Some(&Kind::Message.symbol()));
+    }
+
+    /// 0x0063FB46-0x0063FB5E: the message is set with the text, style, colour and duration passed, queued under its id.
+    #[test]
+    fn add_message_floaty_0x0063faf0_the_message_is_set_with_what_was_passed() {
+        let mut layer = FloatyLayer::default();
+        let id = layer.add_message_floaty(3, "Hello", 0, 0x12_3456, 1.5, None).unwrap();
+        let b = &layer.batch;
+        assert_eq!(b.message_ids, [id]);
+        assert_eq!(b.message_strings, ["Hello"]);
+        assert_eq!(b.message_styles, [0]);
+        assert_eq!(b.message_colours, [0x12_3456]);
+        assert_eq!(b.message_durations, [1.5]);
+        assert_eq!(layer.floaties[&id].style, 0);
+    }
+
     /// 0x006A52C0, 0x00764B20: a creature's action bar is one floaty for its life, and its movie is told the progress when the
     /// frame's update finds it changed, not the frame the floaty is made.
     #[test]
