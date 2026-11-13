@@ -82,7 +82,9 @@ or out-of-range memory, x87 width) is not listed at all. Change no file in this 
 work, calling public functions only: one test for each item, and a test for each interaction with the functions it
 calls or is called by that is easy to get wrong. A test already there that is wrong is corrected to what the exe does;
 one that pins nothing the function promises is deleted. Each test says what the exe does, whatever your port does.
-Where the source names a value, a test uses that constant; a test's own values are plain. Answer with the same
+Where the source names a value, a test uses that constant; a test's own values are plain. A test makes its own data:
+you cannot open the game's files, so no test asserts what one of them holds, and a function that cannot be tested
+without that is answered `cannot`, saying so. Answer with the same
 `contract`, each item now naming its test fn, and with `commit`: your whole change (port and tests) as one line of the
 project's history, at most {subject} characters, saying what Paragon now does, or what the tests now pin where you
 changed no code. The script puts the function's name and address in front of it, so give neither. Present tense, no
