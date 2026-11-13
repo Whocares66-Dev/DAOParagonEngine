@@ -72,7 +72,9 @@ second copy of state, no parallel path. crates/core is plain Rust without Bevy. 
 in snake case, its doc gives the function's name and address, and every number you add is a const whose doc gives the
 exe address holding it. Rust that already does what the function does stays exactly as it is. Write no tests in this
 stage. Answer `changed` if you changed code, `same` if Paragon already did all of it, or `cannot` with the addresses you
-need in `needs` when the functions' code does not settle something. Leave `contract`, `left` and `commit` empty.""",
+need in `needs` when the functions' code does not settle something. Also `cannot`, saying what is needed, when the
+port needs native code (native/ or DAOLib: you cannot build it, so declare no extern function that is not there) or a
+new dependency between crates. Leave `contract`, `left` and `commit` empty.""",
     "contract": """STAGE: CONTRACT. From the exe function's code, extract its contract: what it promises its callers, one
 behaviour an item, in `contract` (leave each item's `test` empty for now). What is only an accident of how the exe is
 built is incidental: list each in `left`, with its instruction's address and the reason, which cites code (an exe
@@ -126,12 +128,18 @@ B: {ub}
 ENVIRONMENT = re.compile(r"failed to run custom build command|linking with `[^`]+` failed")
 
 
+def fails_by_itself(out):
+    """Whether a build's failure is the machine's and no agent's: a build script, or a link, but for a link that lacks a
+    symbol, which is the batch's own code declaring a native function the shim does not have."""
+    return bool(ENVIRONMENT.search(out)) and "undefined symbol" not in out
+
+
 def cargo(*args, cwd, env):
     """Cargo through the worktree's tools/build.ps1, which gives every build its priority, job limit and job object. A
-    build script or a link that fails is the machine's fault and no agent's: the run stops, with the build's own words
-    (two batches once spent every pass on one, and the linker's message was never kept)."""
+    build that fails by itself stops the run, with the build's own words (two batches once spent every pass on one, and
+    the linker's message was never kept)."""
     rc, out = sh("pwsh", "-NoProfile", "-File", os.path.join("tools", "build.ps1"), *args, cwd=cwd, env=env)
-    if ENVIRONMENT.search(out) and not STOP:
+    if fails_by_itself(out) and not STOP:
         STOP.append("the build fails by itself, not by the batch's code, in %s:\n%s" % (cwd, "\n".join(
             l for l in out.splitlines() if re.search(r"^error|= note|rust-lld|panicked|LNK\d", l))[-2500:]))
     return rc, out
@@ -353,20 +361,30 @@ def names(wt, r, why):
     return any(n and re.search(r"\b%s\b" % re.escape(n), why) for n in test_names(r["answer"])) or any(f in why for f in files_of(diff_of(wt, r)))
 
 
+# The crates whose clippy and tests the batch's check runs itself, each with its package and its test targets: the two
+# the gate runs clippy over (gate.sh). The shim's bindings are here since trains 183311 and 185258 were the first to see
+# a batch's lint there, a native function it declared that the shim does not have, and a test that fails over the
+# install. The app's build, and so its tests' run, stays the train's.
+CHECKED = {"crates/core/": ("paragon-core", ("--lib",)), "crates/daolib-sys/": ("daolib-sys", ("--lib", "--tests"))}
+
+
 def run_tests(wt, env, tests):
-    """The named tests run, and only those (the whole suite is the train's): None, or what fails. A test in the core
-    crate is run here and must be seen to pass; a test anywhere else cannot be run without building the app, so the
+    """The named tests run, and only those (the whole suite is the train's): None, or what fails. A test in a crate
+    the check runs (CHECKED) must be seen to pass; a test anywhere else cannot be run without building the app, so the
     app is type-checked with its tests (once for the batch) and the test runs in the train."""
     tests = sorted({t for t in tests if re.fullmatch(r"\w+", t)})
-    core = [t for t in tests if sh("git", "grep", "-q", "-E", r"fn %s\b" % t, "--", "crates/core", cwd=wt)[0] == 0]
-    if core:
-        rc, out = cargo("test", "-p", "paragon-core", "--lib", "--", *core, cwd=wt, env=env)
-        unseen = [t for t in core if not re.search(r"\b%s \.\.\. ok" % re.escape(t), out)]
-        if rc or unseen:
-            return "the batch's tests fail (cargo test -p paragon-core --lib -- <them>):\n" + "\n".join(
-                [l for l in out.splitlines() if re.search(r"^error|panicked|assertion|^\s+(left|right):|FAILED|^\s+-->|test result", l)]
-                + ["did not run: " + t for t in unseen if not rc])[-4000:]
-    if len(core) < len(tests):
+    ran = set()
+    for folder, (package, targets) in CHECKED.items():
+        mine = [t for t in tests if sh("git", "grep", "-q", "-E", r"fn %s\b" % t, "--", folder, cwd=wt)[0] == 0]
+        ran.update(mine)
+        if mine:
+            rc, out = cargo("test", "-p", package, *targets, "--", *mine, cwd=wt, env=env)
+            unseen = [t for t in mine if not re.search(r"\b%s \.\.\. ok" % re.escape(t), out)]
+            if rc or unseen:
+                return "the batch's tests fail (cargo test -p %s %s -- <them>):\n" % (package, " ".join(targets)) + "\n".join(
+                    [l for l in out.splitlines() if re.search(r"^error|panicked|assertion|^\s+(left|right):|FAILED|^\s+-->|test result|undefined symbol", l)]
+                    + ["did not run: " + t for t in unseen if not rc])[-4000:]
+    if ran != set(tests):
         rc, out = cargo("check", "-p", "paragon", "--tests", cwd=wt, env=env)
         if rc:
             return "the app's tests do not type-check (cargo check -p paragon --tests):\n" + "\n".join(
@@ -374,26 +392,28 @@ def run_tests(wt, env, tests):
     return None
 
 
-CLIPPY = ("clippy", "-p", "paragon-core", "--all-targets", "--", "-D", "warnings")  # the gate's own core clippy (gate.sh)
-
-
 def batch_check(wt, env, log, tests, since):
-    """The batch's one check, on the worktree as committed: the lint over everything it adds, the core crate's clippy as
-    the gate runs it (the agents only type-check, and the first train failed on two lints in their tests), and the tests
-    the batch added. `since` is where the batch began. None, or what fails."""
+    """The batch's one check, on the worktree as committed: the lint over everything it adds, clippy as the gate runs it
+    over the core crate and any other of CHECKED the batch changes (the agents only type-check, and the first train
+    failed on two lints in their tests), and the tests the batch added. `since` is where the batch began. None, or what
+    fails."""
     diff = sh("git", "diff", since, "HEAD", cwd=wt)[1]
     with open(log + ".diff", "w", encoding="utf-8") as f:
         f.write(diff)
     rc, out = sh(sys.executable, os.path.join(HERE, "lint.py"), log + ".diff", "--tree", wt, cwd=wt)
     if rc:
         return "the lint flags:\n" + out[-4000:]
+    packages = [p for folder, (p, _) in CHECKED.items() if p == "paragon-core" or any(f.startswith(folder) for f in files_of(diff))]
     # What clippy can fix itself it fixes, as a commit of the batch; an agent sees only what needs judgement.
-    cargo("clippy", "-p", "paragon-core", "--all-targets", "--fix", "--allow-dirty", "--allow-staged", cwd=wt, env=env)
+    for p in packages:
+        cargo("clippy", "-p", p, "--all-targets", "--fix", "--allow-dirty", "--allow-staged", cwd=wt, env=env)
     commit(wt, env, "the batch's clippy fixes")
-    rc, out = cargo(*CLIPPY, cwd=wt, env=env)
-    if rc:
-        return "clippy fails (cargo %s):\n" % " ".join(CLIPPY) + "\n".join(
-            l for l in out.splitlines() if re.search(r"^(error|warning)|^\s+-->", l))[-4000:]
+    for p in packages:
+        clippy = ("clippy", "-p", p, "--all-targets", "--", "-D", "warnings")
+        rc, out = cargo(*clippy, cwd=wt, env=env)
+        if rc:
+            return "clippy fails (cargo %s):\n" % " ".join(clippy) + "\n".join(
+                l for l in out.splitlines() if re.search(r"^(error|warning)|^\s+-->", l))[-4000:]
     return run_tests(wt, env, tests)
 
 

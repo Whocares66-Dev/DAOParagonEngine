@@ -55,10 +55,12 @@ class Rules(unittest.TestCase):
         shown = packet.strip("007e6ac3: FMUL ST1\n007e6acd: FMUL float ptr [ESI + 0x46c]\n0081143f: FSUB ST0,ST1\n007e6ad3: FADDP")
         self.assertEqual([("not shown" in l) for l in shown.splitlines()], [True, False, False, False])
 
-    def test_a_failed_link_or_build_script_is_the_builds_own_fault_and_a_type_error_is_not(self):
-        self.assertTrue(port.ENVIRONMENT.search("error: linking with `rust-lld.exe` failed: exit code: 1"))
-        self.assertTrue(port.ENVIRONMENT.search("error: failed to run custom build command for `daolib-sys v0.1.0`"))
-        self.assertIsNone(port.ENVIRONMENT.search("error[E0308]: mismatched types\n  --> crates/core/src/x.rs:3:5"))
+    def test_a_failed_link_or_build_script_is_the_builds_own_fault_and_a_type_error_or_a_missing_symbol_is_not(self):
+        link = "error: linking with `rust-lld.exe` failed: exit code: 1"
+        self.assertTrue(port.fails_by_itself(link))
+        self.assertTrue(port.fails_by_itself("error: failed to run custom build command for `daolib-sys v0.1.0`"))
+        self.assertFalse(port.fails_by_itself("error[E0308]: mismatched types\n  --> crates/core/src/x.rs:3:5"))
+        self.assertFalse(port.fails_by_itself(link + "\n  = note: rust-lld: error: undefined symbol: dl_angle_to_sphere_edge_degrees"))
 
     def test_a_commit_subject_is_the_agents_line_only_in_the_form_asked_for(self):
         fallback = "its contract pinned by tests; the code already matched"
