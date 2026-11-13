@@ -1629,8 +1629,8 @@ fn death_kills_and_hands_the_death_on() {
             due: Some(1.0 + DEATH_DELAY)
         }]
     );
-    // An unsync death (int 1 is 0): Die, 0x005CA740's fallback with no table.
-    assert_eq!(death_shown(&world, victim), Some((250, false)));
+    // An unsync death (int 1 is 0) with no tables at all: 0x005CA740 answers 0 (`g_rules` null, 0x005CA751), not Die.
+    assert_eq!(death_shown(&world, victim), Some((0, false)));
     // Left to the default: DEATH runs on the creature's script after DEATH_DELAY, the killer
     // its creator; no effect is current in it.
     world.now = 2.9;
@@ -1709,14 +1709,15 @@ fn a_death_with_no_clip_is_due_at_the_next_tick() {
     assert_eq!(expire(&mut world), ["4", "-1", "-1", "-1", "1"]);
 }
 
-/// Table 102's row 3 (React 321) and table 103's row 1 (React 250): the death animations 0x005CA740 reads.
+/// Table 102's row 3 (React 321, CastAnim 107) and table 103's row 1 (React 260): the death animations 0x005CA740 reads.
 struct DeathRows;
 
 impl crate::world::game::Data for DeathRows {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
         match (table, column, row) {
             (102, "React", 3) => Some(321),
-            (103, "React", 1) => Some(250),
+            (102, "CastAnim", 3) => Some(107),
+            (103, "React", 1) => Some(260),
             _ => None,
         }
     }
@@ -1729,9 +1730,10 @@ impl crate::world::game::Data for DeathRows {
 }
 
 /// A deathblow's kill (0x00745E10 at 0x007461C3-0x00746234): a death effect on the target at the blow's start, its
-/// creator the attacker, its ints the row and 1, its animation the row's React and a sync death; the APPLY_EFFECT run
-/// and the target dead, its death handed on with the attacker its killer. A second is passed over (0x007A1920); with
-/// no row, ints 1 and 0, Die and an unsync death (engine int 3 set).
+/// creator the attacker, its ints the row and 1, its animation the row's sync React (not its CastAnim: the cast byte 0 at
+/// 0x007A134A) and a sync death; the APPLY_EFFECT run and the target dead, its death handed on with the attacker its killer.
+/// A second is passed over (0x007A1920); with no row, ints 1 and 0, table 103's React at row 1 and an unsync death (engine
+/// int 3 set).
 #[test]
 fn a_deathblow_kills_at_its_start_with_a_sync_death_effect() {
     let mut world = World::default();
@@ -1774,9 +1776,9 @@ fn a_deathblow_kills_at_its_start_with_a_sync_death_effect() {
     let e = &world.get(plain).unwrap().effects[0];
     assert_eq!(
         (e.ints.clone(), e.animation, e.engine.ints.get(3)),
-        (vec![1, 0], 250, Some(&1))
+        (vec![1, 0], 260, Some(&1))
     );
-    assert_eq!(death_shown(&world, plain), Some((250, false)));
+    assert_eq!(death_shown(&world, plain), Some((260, false)));
     assert!(world.is_dead(plain));
     // A death effect kept from before the handler set engine int 3 (an older save): unsync by its int 1.
     let kept = creature(&mut world, "keeper");

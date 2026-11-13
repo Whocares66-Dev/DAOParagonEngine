@@ -2,7 +2,7 @@
 //! visual effects.
 
 use super::animation::{DEATH_PRIORITY, PARALYZE_FLAGS, PARALYZE_PRIORITY, TYPE_PARALYZE};
-use super::death::{TYPE_SIMULATE_DEATH, death_animation};
+use super::death::{TYPE_SIMULATE_DEATH, get_death_animation};
 use super::manager::{EffectFilter, Test};
 use super::{
     DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData, LAST_NATIVE,
@@ -463,7 +463,7 @@ impl Functions<'_> {
             // 1, which sub-action 51 (0x007AAC10) reads to tell it from a deathblow's sync death.
             let row = e.ints.first().copied().unwrap_or(0);
             let unsync = e.ints.get(1).copied().unwrap_or(0) == 0;
-            e.animation = death_animation(self.data, row, unsync);
+            e.animation = get_death_animation(self.data, row, unsync, false); // CALL 0x005CA740 at 0x007A134E
             if unsync {
                 put(&mut e.engine.ints, 3, 0, 1);
             }

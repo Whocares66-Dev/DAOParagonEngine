@@ -108,23 +108,33 @@ pub fn finish_death(functions: &mut Functions<'_>, creature: u32) {
     }
 }
 
-/// The death animation tables: 103 `UnsyncDeathAnimations`, 102 `SyncDeathAnimations` (`React` the dying creature's row).
-const TABLE_UNSYNC_DEATH: i32 = 103;
-/// anim_base's Die, the death's animation where its table has no row (0x005CA740's fallback).
-const DIE_ANIMATION: i32 = 250;
+/// The death animation tables: 102 `SyncDeathAnimations` (`ADD EAX, 0x66` at 0x005CA75F), and 103 `UnsyncDeathAnimations`
+/// one past it (the unsync byte's `SETNZ` added, 0x005CA75C).
+const TABLE_SYNC_DEATH_BASE: i32 = 0x66;
+/// anim_base's Die, the death's animation where its table has no cell or a 0 (`MOV EAX, 0xfa` at 0x005CA79A).
+const DIE_ANIMATION: i32 = 0xFA;
+/// The column a death animation is read from without the cast byte: the dying creature's `React` (the hash 0x2855ABEC,
+/// `ADD ECX` at 0x005CA783).
+const REACT_COLUMN: &str = "React";
+/// The column with the cast byte set: the killer's `CastAnim` (the hash 0x2855ABEC + 0xD0FE5E09 = 0xF95409F5, `AND ECX` at
+/// 0x005CA77D).
+const CAST_COLUMN: &str = "CastAnim";
 
-/// A death effect's animation (+0x34), as the type-7 apply handler (0x007A12E0) has it from 0x005CA740(row, unsync): the `React`
-/// of table 103 (unsync) or 102 (sync, a deathblow's) at the row, 250 where there is none (DAOLib dev/COMBAT.md, "The
-/// animation: Die, then Dead held").
-pub(super) fn death_animation(data: Option<&dyn crate::world::game::Data>, row: i32, unsync: bool) -> i32 {
-    let table = if unsync {
-        TABLE_UNSYNC_DEATH
-    } else {
-        crate::combat::attack::TABLE_SYNC_DEATH
+/// `GdaTables::GetDeathAnimation` (0x005CA740): the int at `row` of table 103 `UnsyncDeathAnimations` (`unsync`) or 102
+/// `SyncDeathAnimations`, in the column `CastAnim` (`cast`, the deathblow's killer: `Commands::DeathblowStart` 0x00745E10) or
+/// `React` (the dying creature: the type-7 apply handler 0x007A12E0, DAOLib dev/COMBAT.md, "The animation: Die, then Dead
+/// held"). A missing table or cell reads 0 (the out word zeroed at 0x005CA748), and a 0 is Die (250); any other value, a
+/// negative one too, is the answer. With no tables at all (`g_rules` null, the early return at 0x005CA751) it is 0.
+pub fn get_death_animation(data: Option<&dyn crate::world::game::Data>, row: i32, unsync: bool, cast: bool) -> i32 {
+    let Some(data) = data else {
+        return 0;
     };
-    data.and_then(|d| d.m2da_int(table, "React", row, ""))
-        .filter(|&a| a > 0)
-        .unwrap_or(DIE_ANIMATION)
+    let table = TABLE_SYNC_DEATH_BASE + i32::from(unsync);
+    let column = if cast { CAST_COLUMN } else { REACT_COLUMN };
+    match data.m2da_int(table, column, row, "").unwrap_or(0) {
+        0 => DIE_ANIMATION,
+        animation => animation,
+    }
 }
 
 /// A creature's death effect as sub-action 51 (0x007AAC10) plays it: its animation (+0x34) and whether it is a sync death (a
@@ -472,5 +482,99 @@ impl Functions<'_> {
                 .insert((crate::combat::HEALTH, crate::combat::CURRENT), 0.0);
         }
         self.health_changed(creature, false, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DIE_ANIMATION, TABLE_SYNC_DEATH_BASE, get_death_animation};
+    use crate::combat::attack::TABLE_SYNC_DEATH;
+    use crate::world::game::Data;
+
+    /// Int cells by (table, column, row); any other reads none.
+    struct Cells(Vec<(i32, &'static str, i32, i32)>);
+
+    impl Data for Cells {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            self.0
+                .iter()
+                .find(|c| (c.0, c.1, c.2) == (table, column, row))
+                .map(|c| c.3)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    const UNSYNC: i32 = TABLE_SYNC_DEATH_BASE + 1;
+
+    /// With no tables at all (`g_rules` null), 0x005CA740 returns 0 at once (0x005CA751), not Die.
+    #[test]
+    fn no_tables_answers_0() {
+        for (unsync, cast) in [(false, false), (true, false), (false, true), (true, true)] {
+            assert_eq!(get_death_animation(None, 3, unsync, cast), 0);
+        }
+    }
+
+    /// The table is 0x66 + the unsync byte (0x005CA75C..0x005CA762): 102 sync, 103 unsync.
+    #[test]
+    fn unsync_reads_table_103_and_sync_table_102() {
+        assert_eq!(TABLE_SYNC_DEATH_BASE, TABLE_SYNC_DEATH);
+        let cells = Cells(vec![(TABLE_SYNC_DEATH, "React", 3, 321), (UNSYNC, "React", 3, 260)]);
+        assert_eq!(get_death_animation(Some(&cells), 3, false, false), 321);
+        assert_eq!(get_death_animation(Some(&cells), 3, true, false), 260);
+    }
+
+    /// The cast byte picks the column (0x005CA775..0x005CA789): set, CastAnim (0xF95409F5); clear, React (0x2855ABEC). In
+    /// either table.
+    #[test]
+    fn the_cast_byte_reads_cast_anim_else_react() {
+        let cells = Cells(vec![
+            (TABLE_SYNC_DEATH, "React", 3, 321),
+            (TABLE_SYNC_DEATH, "CastAnim", 3, 107),
+            (UNSYNC, "React", 3, 260),
+            (UNSYNC, "CastAnim", 3, 108),
+        ]);
+        assert_eq!(get_death_animation(Some(&cells), 3, false, true), 107);
+        assert_eq!(get_death_animation(Some(&cells), 3, false, false), 321);
+        assert_eq!(get_death_animation(Some(&cells), 3, true, true), 108);
+        assert_eq!(get_death_animation(Some(&cells), 3, true, false), 260);
+    }
+
+    /// Only a 0 is replaced (`TEST EAX, EAX` at 0x005CA796): any other cell, a negative one too, is the answer.
+    #[test]
+    fn a_non_zero_cell_is_the_answer_negative_too() {
+        let cells = Cells(vec![(UNSYNC, "React", 1, 5), (UNSYNC, "React", 2, -4)]);
+        assert_eq!(get_death_animation(Some(&cells), 1, true, false), 5);
+        assert_eq!(get_death_animation(Some(&cells), 2, true, false), -4);
+    }
+
+    /// A 0 cell, a row or column with no cell, or no such table (FindTable null, the JZ at 0x005CA76A) is Die (0x005CA79A).
+    #[test]
+    fn a_zero_or_missing_cell_or_table_is_die() {
+        let cells = Cells(vec![(UNSYNC, "React", 1, 0), (UNSYNC, "CastAnim", 2, 9)]);
+        assert_eq!(get_death_animation(Some(&cells), 1, true, false), DIE_ANIMATION);
+        assert_eq!(get_death_animation(Some(&cells), 2, true, false), DIE_ANIMATION);
+        assert_eq!(get_death_animation(Some(&cells), 7, true, false), DIE_ANIMATION);
+        assert_eq!(get_death_animation(Some(&cells), 1, false, false), DIE_ANIMATION);
+        assert_eq!(
+            get_death_animation(Some(&Cells(Vec::new())), 1, false, true),
+            DIE_ANIMATION
+        );
+    }
+
+    /// The deathblow's cast (`Commands::DeathblowStart`, 0x0074630A..0x0074630F: row, 0, 1) is the sync table's CastAnim, and
+    /// Die where the row has none, never its React.
+    #[test]
+    fn a_deathblows_cast_is_the_sync_cast_anim_else_die() {
+        let cells = Cells(vec![
+            (TABLE_SYNC_DEATH, "CastAnim", 3, 107),
+            (TABLE_SYNC_DEATH, "React", 4, 321),
+        ]);
+        assert_eq!(get_death_animation(Some(&cells), 3, false, true), 107);
+        assert_eq!(get_death_animation(Some(&cells), 4, false, true), DIE_ANIMATION);
     }
 }

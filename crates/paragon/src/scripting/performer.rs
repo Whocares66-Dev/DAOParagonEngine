@@ -640,7 +640,7 @@ pub(super) fn evade(mut world: ResMut<ScriptWorld>, mut creatures: Query<(&Scrip
     }
 }
 
-use paragon_core::performing::{DEATHBLOW_DEFAULT_CAST, TABLE_SYNC_DEATH};
+use paragon_core::performing::DEATHBLOW_DEFAULT_CAST;
 
 /// CommandDeathBlow (type 38, on the attacker alone: the scripts queue it at the front after SetAttackResult 4, combat_h.nss:957),
 /// its start handler 0x00745E10 (DAOLib dev/ANIMATION.md, "The deathblow", and the Deathblow entry above it; lib-agent-2,
@@ -685,7 +685,6 @@ pub(super) fn deathblow(
         Entity,
     )>,
 ) {
-    use paragon_core::Data;
     let now = creature_clock(&world);
     let data = InstallData::new(&install.0, None);
     // The deathblows begun this frame: attacker, its command and the target.
@@ -793,9 +792,10 @@ pub(super) fn deathblow(
                 paragon_core::deathblow_bind(f, attacker, v, placement, attacker_apr, target_apr)
             })
         });
-        // The cast (0x007462FE-0x00746317): the row's CastAnim, else 107; with no victim it is played all the same.
+        // The cast (0x007462FE-0x00746317): the row's sync CastAnim (`GetDeathAnimation(row, 0, 1)`, Die where it has none),
+        // else 107; with no victim it is played all the same.
         let cast = if row > 0 {
-            data.m2da_int(TABLE_SYNC_DEATH, "CastAnim", row, "").unwrap_or(0)
+            paragon_core::get_death_animation(Some(&data), row, false, true)
         } else {
             DEATHBLOW_DEFAULT_CAST
         };
