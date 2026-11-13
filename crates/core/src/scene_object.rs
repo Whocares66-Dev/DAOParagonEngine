@@ -14,6 +14,8 @@
 //!   the other half of the object's own, and hand it to `ApplyTintColor` (0x005452C0) for every mesh node.
 //! - `Object::ComputeBoundsFromMeshNodes` (0x00549140): the box of the mesh nodes that have bounds, each box moved by its
 //!   node's world translation and by minus the object's place; none gives zeros.
+//! - `Object::SetUniformScale` (0x00545330): a scale other than the one held is kept, and the object's box is made again
+//!   as its model's box times that scale.
 
 /// The object's flag 1: shown (SCENE.md; 0x00543B40's proxy and the node flag read it).
 pub const SHOWN: u32 = 0x1;
@@ -198,6 +200,47 @@ pub fn bounds_from_mesh_nodes(place: [f32; 3], nodes: &[NodeBox]) -> ([f32; 3], 
         }
     }
     (min, max)
+}
+
+/// The uniform scale an object is made with: `Object::Object` 0x0054F990 stores 1.0 (`FLD1` at 0x0054FA46, the store at
+/// 0x0054FA49) in the float `SetUniformScale` 0x00545330 compares and writes (its +0x54).
+pub const NEW_OBJECT_SCALE: f32 = 1.0;
+
+/// The factor `SetUniformScale` 0x00545330 gives a box corner's w beside the scale on x, y and z: the `FLD1` at
+/// 0x005453BD (0x00545464 for the other corner).
+const CORNER_W_FACTOR: f32 = 1.0;
+
+/// `GraphicsStructures::Object::SetUniformScale` (0x00545330): the object is given one scale for its three axes. `held`
+/// is the object's scale (+0x54), `model_box` the least and greatest corners of its model's box, four floats each (the
+/// model resource's +0xE0 and +0xF0, reached through the object's pointer at +0x38).
+///
+/// A scale equal to the one held changes nothing and answers None (the compare at 0x00545345, the leave at 0x0054534E);
+/// a NaN is equal to nothing, so it is stored like any other. Else the scale is held (0x00545357) and the object's own
+/// box is made again from the model's, not from the box it had: each corner times (scale, scale, scale, 1), lane by lane
+/// (`MULPS`, 0x005453C8 and 0x0054546F), then over its w (`NormalizeW` 0x004D4650, [`crate::light::normalize_w`]). The
+/// answer is that box, least corner then greatest (the object's +0x138 and +0x148, 0x005454A1 and 0x005453FC). So the
+/// box follows the scale given, never the product of the scales given one after another.
+///
+/// Some is also the exe's word that the object changed: it then sets its two dirty bytes (+0xE4 and +0xE5, 0x0054551D
+/// and 0x00545524), and an object that has a scene instance (+0x248, 0x005454AE) detaches it from its node, takes it
+/// out of its scene (`ISceneInstance::RemoveObject` 0x005395B0), deletes it and makes it again in the same scene
+/// (slot +0xB8 with 1 and the scene, 0x0054551B). Those are left to Bevy in the app: a changed `Transform` is its
+/// dirty mark, and its own bounds and visibility stand where the scene instance does.
+///
+/// Left as the compiler's: the corners' float-by-float copies through the stack before each multiply (0x00545361 to
+/// 0x005453A5, 0x00545408 to 0x0054544C), `SafePointer::Get` 0x004621C0 called once for each corner, and the second
+/// null test of +0x248 (0x005454DB), which is the pointer's move to its second base and cannot fail after 0x005454AE.
+pub fn set_uniform_scale(held: &mut f32, scale: f32, model_box: ([f32; 4], [f32; 4])) -> Option<([f32; 4], [f32; 4])> {
+    if scale == *held {
+        return None;
+    }
+    *held = scale;
+    let corner =
+        |c: [f32; 4]| crate::light::normalize_w([c[0] * scale, c[1] * scale, c[2] * scale, c[3] * CORNER_W_FACTOR]);
+    // The greatest corner is made first (0x005453F0), then the least (0x00545497); neither reads the other.
+    let greatest = corner(model_box.1);
+    let least = corner(model_box.0);
+    Some((least, greatest))
 }
 
 /// `GraphicsStructures::Object::RemoveRemoteMaterial` (0x00546490): an effect takes its remote material off the object,
@@ -1192,5 +1235,94 @@ mod tests {
     #[test]
     fn add_effect_to_scene_with_no_scene_at_all_adds_to_none() {
         assert_eq!(add_effect_to_scene::<u32>(None, None, None), None);
+    }
+
+    /// A model's box for the `SetUniformScale` tests: its least and greatest corners, each a point (w = 1).
+    const MODEL_BOX: ([f32; 4], [f32; 4]) = ([-1.0, -2.0, -4.0, 1.0], [1.0, 3.0, 5.0, 1.0]);
+
+    /// 0x00545345, 0x0054534E: a scale equal to the one held leaves the function at once: the scale stays and no box is
+    /// made.
+    #[test]
+    fn set_uniform_scale_0x00545330_does_nothing_for_the_scale_held() {
+        let mut held = 2.5;
+        assert_eq!(set_uniform_scale(&mut held, 2.5, MODEL_BOX), None);
+        assert_eq!(held, 2.5);
+    }
+
+    /// 0x00545357: a scale other than the one held is stored as the object's.
+    #[test]
+    fn set_uniform_scale_0x00545330_holds_a_different_scale() {
+        let mut held = 2.5;
+        assert!(set_uniform_scale(&mut held, 0.5, MODEL_BOX).is_some());
+        assert_eq!(held, 0.5);
+    }
+
+    /// 0x005453C8, 0x0054546F: the object's box is the model's, x, y and z of each corner times the scale: the least
+    /// corner (the model's +0xE0) to +0x138 and the greatest (+0xF0) to +0x148.
+    #[test]
+    fn set_uniform_scale_0x00545330_scales_the_models_box() {
+        let mut held = NEW_OBJECT_SCALE;
+        let made = set_uniform_scale(&mut held, 2.0, MODEL_BOX);
+        assert_eq!(made, Some(([-2.0, -4.0, -8.0, 1.0], [2.0, 6.0, 10.0, 1.0])));
+    }
+
+    /// The box is read from the model each time (0x00545361, 0x00545408), not from the object's own: two scales one
+    /// after the other give the model's box times the last, not times their product.
+    #[test]
+    fn set_uniform_scale_0x00545330_makes_the_box_from_the_model_each_time() {
+        let mut held = NEW_OBJECT_SCALE;
+        set_uniform_scale(&mut held, 2.0, MODEL_BOX);
+        let made = set_uniform_scale(&mut held, 4.0, MODEL_BOX);
+        assert_eq!(made, Some(([-4.0, -8.0, -16.0, 1.0], [4.0, 12.0, 20.0, 1.0])));
+        assert_eq!(held, 4.0);
+    }
+
+    /// 0x005453BD, 0x00545464: a corner's w is multiplied by 1, not by the scale, and the corner is then put over its w
+    /// (`NormalizeW` 0x004D4650 at 0x005453F0 and 0x00545497): a w of 2 halves the scaled corner and comes out 1.
+    #[test]
+    fn set_uniform_scale_0x00545330_keeps_w_from_the_scale_and_divides_by_it() {
+        let mut held = NEW_OBJECT_SCALE;
+        let made = set_uniform_scale(&mut held, 4.0, ([-1.0, -2.0, -4.0, 2.0], [1.0, 3.0, 5.0, 2.0]));
+        assert_eq!(made, Some(([-2.0, -4.0, -8.0, 1.0], [2.0, 6.0, 10.0, 1.0])));
+    }
+
+    /// With `NormalizeW` (0x004D4650): a corner whose w is 0 is not divided (the compare with the 0 at 0x00B190A4), so
+    /// it comes out scaled with its w still 0.
+    #[test]
+    fn set_uniform_scale_0x00545330_leaves_a_corner_of_no_w_undivided() {
+        let mut held = NEW_OBJECT_SCALE;
+        let made = set_uniform_scale(&mut held, 2.0, ([-1.0, -2.0, -4.0, 0.0], [1.0, 3.0, 5.0, 0.0]));
+        assert_eq!(made, Some(([-2.0, -4.0, -8.0, 0.0], [2.0, 6.0, 10.0, 0.0])));
+    }
+
+    /// An object is made with scale 1 (`Object::Object`'s store at 0x0054FA49): setting 1 on a new object is the
+    /// unchanged case, and any other scale is a change.
+    #[test]
+    fn set_uniform_scale_0x00545330_on_a_new_object() {
+        let mut held = NEW_OBJECT_SCALE;
+        assert_eq!(set_uniform_scale(&mut held, 1.0, MODEL_BOX), None);
+        assert_eq!(held, 1.0);
+        assert!(set_uniform_scale(&mut held, 1.5, MODEL_BOX).is_some());
+        assert_eq!(held, 1.5);
+    }
+
+    /// 0x0054534E: an unordered compare is not the equal one, so a NaN scale is stored and the box made again, and once
+    /// more when a NaN is given to an object that holds one.
+    #[test]
+    fn set_uniform_scale_0x00545330_takes_a_nan_as_a_change() {
+        let mut held = NEW_OBJECT_SCALE;
+        let made = set_uniform_scale(&mut held, f32::NAN, MODEL_BOX).expect("a change");
+        assert!(held.is_nan());
+        assert!(made.0[0].is_nan() && made.1[0].is_nan());
+        assert!(set_uniform_scale(&mut held, f32::NAN, MODEL_BOX).is_some());
+    }
+
+    /// A zero scale is a scale like another: the box closes on the object's origin, its corners' w still 1.
+    #[test]
+    fn set_uniform_scale_0x00545330_takes_a_scale_of_zero() {
+        let mut held = NEW_OBJECT_SCALE;
+        let made = set_uniform_scale(&mut held, 0.0, MODEL_BOX);
+        assert_eq!(made, Some(([0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0])));
+        assert_eq!(held, 0.0);
     }
 }
