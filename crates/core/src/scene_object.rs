@@ -27,6 +27,9 @@ pub const PROXY_ONLY: u32 = 0x4000;
 /// The object's flag 0x80000: new or swapped, which `TakeNewOrSwappedFlag` tests (0x00542A81) and takes off (0x00542A88,
 /// the mask 0xFFF7FFFF).
 pub const NEW_OR_SWAPPED: u32 = 0x8_0000;
+/// The object's flag 0x20: seen, the bit Umbra's visible set puts on each frame and the animation task reads before it
+/// poses (`Object::IsVisible`, slot 0x94). `UpdateAnimationNow` sets it itself (PUSH 0x20 at 0x0054960F).
+pub const VISIBLE: u32 = 0x20;
 /// A renderable node's own flag word's bit 0x200: hidden (the object's flags 1 and 2 decide it).
 pub const NODE_HIDDEN: u32 = 0x200;
 
@@ -108,6 +111,25 @@ impl ObjectFlags {
         }
         self.0 &= !NEW_OR_SWAPPED;
         true
+    }
+
+    /// `GraphicsStructures::Object::UpdateAnimationNow` (0x00549600, slot +0xC of the object's vtable at 0x00AF85DC): the
+    /// object is marked seen ([`VISIBLE`], by `SetFlagBits` through slot +0x9C of the interface at +8, so `OnFlagsChanged`
+    /// is asked as for any set), and its animation is then run at once. Returns what the set asks of the nodes and the
+    /// proxy: nothing, as the seen bit is none of the three `OnFlagsChanged` reads, whatever the word held.
+    ///
+    /// The word is all of the function that is state here. After the set the exe takes the object's animation task (slot
+    /// +8, `GetAnimationTask` 0x0054F660, the pointer at +0x2A4) and calls the task's slot +8 with 0.0 (FLDZ at
+    /// 0x0054961C): `Animation::AnimationTask::Execute` (0x008154D0; INFERRED, the task's vtable 0x00B26784 was not read,
+    /// its three functions lie in that order and `Execute` alone takes the one argument, which it does not read). With
+    /// the bit just set `Execute`'s `IsVisible` is true, so the clip lists, the pose and the bounds are made with the
+    /// weights and the controllers, by the manager's own frame time. Then `InvalidateDependencies` (0x00548E50) marks
+    /// the object (+0xED) and clears the byte +0x28 of every entry of its two lists (+0x1F8, +0x264). LEFT: both are the
+    /// renderer's, Bevy's animation systems and transform propagation, which run every frame for every figure
+    /// (creature/pose_gate.rs holds the pose of one unseen); no caller of this slot is ported, so nothing asks for a run
+    /// out of turn.
+    pub fn update_animation_now(&mut self) -> FlagsChanged {
+        self.set_flag_bits(VISIBLE)
     }
 }
 
@@ -370,6 +392,68 @@ mod tests {
         assert_eq!(f.get_flags(), SHOWN | VISIBLE);
         f.clear_flag_bits(VISIBLE);
         assert!(!f.is_visible());
+        assert_eq!(f.get_flags(), SHOWN);
+    }
+
+    /// `UpdateAnimationNow` (0x00549600) turns the seen bit on, whatever the word held (PUSH 0x20 at 0x0054960F).
+    #[test]
+    fn update_animation_now_0x00549600_marks_the_object_seen() {
+        for start in [0, SHOWN, SHOWN | SUPPRESSED, 0x8000_0100] {
+            let mut f = ObjectFlags(start);
+            f.update_animation_now();
+            assert_eq!(f.get_flags() & VISIBLE, 0x20, "from {start:#x}");
+        }
+    }
+
+    /// The bit is ORed in (0x00549648): every other bit of the word stays, named or not.
+    #[test]
+    fn update_animation_now_0x00549600_keeps_the_other_bits() {
+        let mut f = ObjectFlags(0x8000_0100 | SHOWN | SUPPRESSED | PROXY_ONLY);
+        f.update_animation_now();
+        assert_eq!(f.get_flags(), 0x8000_0100 | SHOWN | SUPPRESSED | PROXY_ONLY | 0x20);
+    }
+
+    /// `OnFlagsChanged` is asked with the old word (0x00549659) and the seen bit is none of those it reads: nothing is
+    /// asked of the nodes or the proxy, whatever the shown, suppressed and proxy bits are.
+    #[test]
+    fn update_animation_now_0x00549600_asks_nothing_of_nodes_or_proxy() {
+        let quiet = FlagsChanged {
+            nodes_hidden: None,
+            sync_proxy: false,
+        };
+        for start in [0, SHOWN, SUPPRESSED, SHOWN | SUPPRESSED, PROXY_ONLY, SHOWN | PROXY_ONLY] {
+            let mut f = ObjectFlags(start);
+            assert_eq!(f.update_animation_now(), quiet, "from {start:#x}");
+        }
+    }
+
+    /// On an object already seen the word does not change and the answer is still the empty one (0x00549640 does not test
+    /// for a change).
+    #[test]
+    fn update_animation_now_0x00549600_twice_is_the_same_as_once() {
+        let mut f = ObjectFlags(SHOWN);
+        f.update_animation_now();
+        let once = f;
+        let again = f.update_animation_now();
+        assert_eq!(f, once);
+        assert_eq!(
+            again,
+            FlagsChanged {
+                nodes_hidden: None,
+                sync_proxy: false
+            }
+        );
+    }
+
+    /// The seen bit is the word's own: `ClearFlagBits` (0x00549660) takes it off again, as the draw's clear does each
+    /// frame, and that too asks nothing of the nodes.
+    #[test]
+    fn update_animation_now_0x00549600_sets_the_bit_clear_flag_bits_takes_off() {
+        let mut f = ObjectFlags(SHOWN);
+        f.update_animation_now();
+        let cleared = f.clear_flag_bits(VISIBLE).expect("the word changed");
+        assert_eq!(cleared.nodes_hidden, None);
+        assert!(!cleared.sync_proxy);
         assert_eq!(f.get_flags(), SHOWN);
     }
 
