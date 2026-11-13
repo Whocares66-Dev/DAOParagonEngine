@@ -282,7 +282,9 @@ impl Instance {
             };
             let from = other.floats[there].get_value();
             if (from - self.floats[at].value).abs() > RAMP_LEAST {
-                self.floats[at].ramp = Some(Ramp {
+                // FloatRamp::Begin 0x0045E0C0: it runs only for a duration above 0 (0x0045E0E5); else it stops at its
+                // end, the value.
+                self.floats[at].ramp = (duration > 0.0).then_some(Ramp {
                     from,
                     duration,
                     elapsed: 0.0,
@@ -1989,6 +1991,122 @@ mod tests {
         effects.begin_frame(1.0, false);
         assert_eq!(effects.area[0].get("Value"), 2.0);
         assert!(effects.area[0].floats[0].ramp.is_none());
+    }
+
+    /// An instance of an effect named "x" with one float, `Value`, set to `value`.
+    fn holding(value: f32) -> Instance {
+        let mut i = Instance::new(named("x", 0, 0, false), Owner::Game);
+        i.set_value("Value", value);
+        i
+    }
+
+    /// BlendFrom 0x0045EDC0: values apart by more than 1e-6 (0x00AE7714) start a ramp from the other's value to this one's
+    /// over the duration (FloatRamp::Begin 0x0045E0C0).
+    #[test]
+    fn a_blend_ramps_from_the_others_value_to_this_ones() {
+        let mut effects = FrameEffects::default();
+        let mut this = holding(3.0);
+        this.blend_from(&holding(1.0), 2.0);
+        assert_eq!(this.get("Value"), 1.0);
+        effects.area = vec![this];
+        effects.begin_frame(1.0, false);
+        assert!((effects.area[0].get("Value") - 2.0).abs() < 1e-6);
+        effects.begin_frame(1.0, false);
+        assert_eq!(effects.area[0].get("Value"), 3.0);
+    }
+
+    /// Values within 1e-6 start nothing (0x0045EDFD), and a ramp already running keeps on.
+    #[test]
+    fn a_blend_within_the_least_changes_nothing() {
+        let mut this = holding(2.0);
+        this.blend_from(&holding(2.0 + RAMP_LEAST / 2.0), 2.0);
+        assert!(this.floats[0].ramp.is_none());
+        assert_eq!(this.get("Value"), 2.0);
+        this.blend_from(&holding(0.0), 2.0);
+        this.floats[0].ramp.as_mut().expect("ramp").elapsed = 1.0;
+        this.blend_from(&holding(2.0), 2.0);
+        let ramp = this.floats[0].ramp.expect("still running");
+        assert_eq!((ramp.from, ramp.elapsed), (0.0, 1.0));
+        assert_eq!(this.get("Value"), 1.0);
+    }
+
+    /// The other's value is its current one (GetValue 0x0045EDB0): partway along its ramp, not the ramp's end.
+    #[test]
+    fn a_blend_starts_from_the_others_current_value() {
+        let mut other = holding(3.0);
+        other.floats[0].ramp = Some(Ramp {
+            from: 1.0,
+            duration: 2.0,
+            elapsed: 1.0,
+        });
+        let mut this = holding(5.0);
+        this.blend_from(&other, 2.0);
+        assert_eq!(this.get("Value"), 2.0);
+        assert_eq!(this.floats[0].ramp.expect("ramp").from, 2.0);
+    }
+
+    /// This float's own value (+0x2C) is compared, not its current one: an other equal to its end starts nothing while
+    /// it ramps.
+    #[test]
+    fn a_blend_compares_this_ones_own_value() {
+        let mut this = holding(4.0);
+        this.floats[0].ramp = Some(Ramp {
+            from: 0.0,
+            duration: 2.0,
+            elapsed: 1.0,
+        });
+        assert_eq!(this.get("Value"), 2.0);
+        this.blend_from(&holding(4.0), 2.0);
+        assert_eq!(this.floats[0].ramp.expect("ramp").from, 0.0);
+        assert_eq!(this.get("Value"), 2.0);
+    }
+
+    /// An other with no float of this name blends nothing (0x0045EDC7, 0x0045EDCF: no resource, or not a float).
+    #[test]
+    fn a_blend_from_no_float_changes_nothing() {
+        let other = Instance::new(
+            Arc::new(Program {
+                floats: vec![FloatResource {
+                    name: "Other".to_owned(),
+                    value: 9.0,
+                }],
+                vectors: vec![("Value".to_owned(), Vec4::splat(9.0))],
+                ..(*named("x", 0, 0, false)).clone()
+            }),
+            Owner::Game,
+        );
+        let mut this = holding(3.0);
+        this.blend_from(&other, 2.0);
+        assert!(this.floats[0].ramp.is_none());
+        assert_eq!(this.get("Value"), 3.0);
+    }
+
+    /// FloatRamp::Begin 0x0045E0C0 runs a ramp only for a duration above 0 (0x0045E0E5): else the value is this one's at
+    /// once and a running ramp stops.
+    #[test]
+    fn a_blend_of_no_duration_sets_the_value_at_once() {
+        for duration in [0.0, -1.0] {
+            let mut this = holding(3.0);
+            this.blend_from(&holding(1.0), duration);
+            assert!(this.floats[0].ramp.is_none());
+            assert_eq!(this.get("Value"), 3.0);
+            this.blend_from(&holding(1.0), 2.0);
+            assert_eq!(this.get("Value"), 1.0);
+            this.blend_from(&holding(1.0), duration);
+            assert!(this.floats[0].ramp.is_none());
+            assert_eq!(this.get("Value"), 3.0);
+        }
+    }
+
+    /// A blend leaves this float's own value (+0x2C): the ramp ends at it.
+    #[test]
+    fn a_blend_keeps_this_ones_own_value() {
+        let mut this = holding(3.0);
+        this.blend_from(&holding(-4.0), 2.0);
+        assert_eq!(this.floats[0].value, 3.0);
+        assert_eq!(this.get("Value"), -4.0);
+        this.floats[0].ramp.as_mut().expect("ramp").elapsed = 2.0;
+        assert_eq!(this.get("Value"), 3.0);
     }
 
     /// SetAreaColorCurve 0x00458990: a curve the install has is loaded under the area's own name (0x004589BB).
