@@ -826,13 +826,56 @@ pub enum EngineData {
 pub const NO_MODEL: &str = "no_model";
 
 /// Every object, by id; the engine structures the scripts hold, by handle; the events waiting.
+/// The real minutes a game hour lasts, the only count the world timer is ever given: the constructor's argument to
+/// `SetMinutesPerHour` (`PUSH 0x5` at 0x00A35F5D in `EC::WorldTimer::WorldTimer` 0x00A35F30).
+pub const MINUTES_PER_HOUR: u8 = 5;
+
+/// The milliseconds a day has per minute of a game hour, 1,440,000 (`IMUL EAX,EAX,0x15f900` at 0x00A35E6A).
+const DAY_MS_PER_HOUR_MINUTE: i32 = 0x15F900;
+
+/// The seconds a day has per minute of a game hour, 1,440 (`IMUL EDX,EDX,0x5a0` at 0x00A35E70).
+const DAY_SECONDS_PER_HOUR_MINUTE: i32 = 0x5A0;
+
+/// The minutes an hour has when it is given none (`MOV dword ptr [ECX+0x48],0x1` at 0x00A35E5E).
+const MINUTES_PER_HOUR_AT_LEAST: i32 = 1;
+
+/// The world timer's hour and day lengths (`WorldTimer` +0x48, +0x4C and +0x50).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HourLength {
+    /// The real minutes a game hour lasts (+0x48), never 0.
+    pub minutes_per_hour: i32,
+    /// A day in milliseconds (+0x4C).
+    pub day_ms: i32,
+    /// A day in seconds (+0x50).
+    pub day_seconds: i32,
+}
+
+/// `EC::WorldTimer::SetMinutesPerHour` (0x00A35E50): a game hour of `minutes` real minutes, 0 counting as 1, and the day's
+/// length from it: the minutes times 1,440,000 milliseconds and times 1,440 seconds.
+pub const fn set_minutes_per_hour(minutes: u8) -> HourLength {
+    let minutes_per_hour = if minutes == 0 {
+        MINUTES_PER_HOUR_AT_LEAST
+    } else {
+        minutes as i32
+    };
+    HourLength {
+        minutes_per_hour,
+        day_ms: minutes_per_hour * DAY_MS_PER_HOUR_MINUTE,
+        day_seconds: minutes_per_hour * DAY_SECONDS_PER_HOUR_MINUTE,
+    }
+}
+
+/// The world timer's hour as its constructor sets it (`EC::WorldTimer::WorldTimer` 0x00A35F30, CALL 0x00A35F73), the only
+/// time it is set.
+pub const HOUR_LENGTH: HourLength = set_minutes_per_hour(MINUTES_PER_HOUR);
+
 /// A day of the world timer in milliseconds: 5 x 1,440,000, set only by the constructor (`WorldTimer` +0x4C; DAOLib
 /// dev/SAVES.md; the constructor 0x00A35F30, through `SetMinutesPerHour` 0x00A35E50). One game hour is 5 minutes.
-pub const DAY_MS: i64 = 7_200_000;
+pub const DAY_MS: i64 = HOUR_LENGTH.day_ms as i64;
 
 /// A day of the world timer in seconds: the minutes an hour has (5, `SetMinutesPerHour` 0x00A35E50) times 1,440 (`WorldTimer`
 /// +0x50, the float the two conversions below divide by).
-pub const DAY_SECONDS: f32 = 7_200.0;
+pub const DAY_SECONDS: f32 = HOUR_LENGTH.day_seconds as f32;
 
 /// The milliseconds of a second the timer's conversions multiply by (the double 1000.0 at 0x00AEBC00).
 const SECOND_MS_F: f64 = 1000.0;
@@ -891,10 +934,6 @@ pub const fn date_time_ms(year: u32, month: u32, day: u32, hour: u32, minute: u3
     days * DAY_MS + milliseconds_of_day(hour, minute, second, ms) as i64
 }
 
-/// The minutes a world-timer hour has (`WorldTimer` +0x48, read at 0x00A35C97; 5, set by the constructor 0x00A35F30 through
-/// `SetMinutesPerHour` 0x00A35E50).
-const MINUTES_PER_HOUR: i32 = 5;
-
 /// The milliseconds of a minute (`IMUL 0xEA60` at 0x00A35C9F and 0x00A35CB6).
 const MINUTE_MS: i32 = 60_000;
 
@@ -924,9 +963,9 @@ const LAST_SECOND: u32 = 0x3B;
 /// 59 and a second above 59 as 56 s; `ms` is added as it is. The sum is the exe's 32-bit one, wrapping.
 pub const fn milliseconds_of_day(hour: u32, minute: u32, second: u32, ms: i32) -> i32 {
     let mut of_day = if hour <= LAST_HOUR {
-        MINUTES_PER_HOUR.wrapping_mul(hour as i32).wrapping_mul(MINUTE_MS)
+        HOUR_LENGTH.minutes_per_hour.wrapping_mul(hour as i32).wrapping_mul(MINUTE_MS)
     } else {
-        MINUTES_PER_HOUR.wrapping_mul(HOUR_OVER_MS)
+        HOUR_LENGTH.minutes_per_hour.wrapping_mul(HOUR_OVER_MS)
     };
     of_day = of_day.wrapping_add(if minute <= LAST_MINUTE {
         (minute as i32).wrapping_mul(MINUTE_MS)
@@ -4098,6 +4137,63 @@ mod id_pool_tests {
 mod tests {
     use super::*;
 
+    /// `SetMinutesPerHour` (0x00A35E50) keeps a nonzero count as the hour's minutes (+0x48).
+    #[test]
+    fn set_minutes_per_hour_0x00a35e50_keeps_a_nonzero_count() {
+        assert_eq!(set_minutes_per_hour(5).minutes_per_hour, 5);
+        assert_eq!(set_minutes_per_hour(1).minutes_per_hour, 1);
+        assert_eq!(set_minutes_per_hour(255).minutes_per_hour, 255);
+    }
+
+    /// `SetMinutesPerHour` (0x00A35E50) keeps 0 as 1 (0x00A35E5E), and the day's lengths are one minute's.
+    #[test]
+    fn set_minutes_per_hour_0x00a35e50_counts_zero_as_one() {
+        assert_eq!(set_minutes_per_hour(0), set_minutes_per_hour(1));
+        assert_eq!(set_minutes_per_hour(0).minutes_per_hour, MINUTES_PER_HOUR_AT_LEAST);
+        assert_eq!(set_minutes_per_hour(0).day_ms, 1_440_000);
+        assert_eq!(set_minutes_per_hour(0).day_seconds, 1_440);
+    }
+
+    /// `SetMinutesPerHour` (0x00A35E50): a day in milliseconds (+0x4C) is the minutes times 1,440,000.
+    #[test]
+    fn set_minutes_per_hour_0x00a35e50_day_ms_is_minutes_times_1440000() {
+        assert_eq!(set_minutes_per_hour(1).day_ms, DAY_MS_PER_HOUR_MINUTE);
+        assert_eq!(set_minutes_per_hour(3).day_ms, 4_320_000);
+        assert_eq!(set_minutes_per_hour(255).day_ms, 367_200_000);
+    }
+
+    /// `SetMinutesPerHour` (0x00A35E50): a day in seconds (+0x50) is the minutes times 1,440.
+    #[test]
+    fn set_minutes_per_hour_0x00a35e50_day_seconds_is_minutes_times_1440() {
+        assert_eq!(set_minutes_per_hour(1).day_seconds, DAY_SECONDS_PER_HOUR_MINUTE);
+        assert_eq!(set_minutes_per_hour(3).day_seconds, 4_320);
+        assert_eq!(set_minutes_per_hour(255).day_seconds, 367_200);
+    }
+
+    /// The constructor (0x00A35F30) calls `SetMinutesPerHour` with 5: a day of 7,200,000 ms and 7,200 s, the lengths
+    /// every world-timer conversion uses.
+    #[test]
+    fn set_minutes_per_hour_0x00a35e50_from_the_constructor_gives_the_timers_day() {
+        assert_eq!(MINUTES_PER_HOUR, 5);
+        assert_eq!(HOUR_LENGTH, set_minutes_per_hour(MINUTES_PER_HOUR));
+        assert_eq!(HOUR_LENGTH.day_ms, 7_200_000);
+        assert_eq!(HOUR_LENGTH.day_seconds, 7_200);
+        assert_eq!(DAY_MS, 7_200_000);
+        assert_eq!(DAY_SECONDS, 7_200.0);
+        // One day's seconds and a second more: a day is taken off, a second's milliseconds remain.
+        assert_eq!(seconds_to_days(7_201.0), 1);
+        assert_eq!(seconds_to_day_milliseconds(7_201.0), 1_000);
+    }
+
+    /// `SetDateTime` (0x00A35E80) counts an hour as the minutes per hour the constructor set: 24 hours make the day.
+    #[test]
+    fn set_minutes_per_hour_0x00a35e50_sets_the_hour_set_date_time_counts() {
+        let midnight = date_time_ms(0, 1, 1, 0, 0, 0, 0);
+        assert_eq!(date_time_ms(0, 1, 1, 1, 0, 0, 0) - midnight, 300_000);
+        assert_eq!((date_time_ms(0, 1, 1, 1, 0, 0, 0) - midnight) * 24, DAY_MS);
+        assert_eq!(date_time_ms(0, 1, 2, 0, 0, 0, 0) - midnight, DAY_MS);
+    }
+
     /// The kinds of the events waiting, front first.
     fn kinds(w: &World) -> Vec<i32> {
         w.pending_events().iter().map(|(_, q)| q.event.kind).collect()
@@ -5172,7 +5268,7 @@ mod tests {
     #[test]
     fn milliseconds_of_day_0x00a35c90_counts_an_hour_as_minutes_per_hour_minutes() {
         assert_eq!(milliseconds_of_day(0, 0, 0, 0), 0);
-        assert_eq!(milliseconds_of_day(1, 0, 0, 0), MINUTES_PER_HOUR * MINUTE_MS);
+        assert_eq!(milliseconds_of_day(1, 0, 0, 0), HOUR_LENGTH.minutes_per_hour * MINUTE_MS);
         assert_eq!(milliseconds_of_day(1, 0, 0, 0), 300_000);
         assert_eq!(milliseconds_of_day(23, 0, 0, 0), 6_900_000);
     }
