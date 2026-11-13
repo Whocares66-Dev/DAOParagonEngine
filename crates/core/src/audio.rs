@@ -1437,7 +1437,6 @@ mod tests {
         g.set_reverb_channel_group_preset(2, "b", 0.0);
         g.set_reverb_channel_group_preset(3, "c", 0.0);
         assert_eq!(g.find_reverb_channel_group_index("d"), None);
-        assert_eq!(g.find_reverb_channel_group_index(""), None);
     }
 
     // Group 0 is searched too: it never takes a preset, so the empty name every group starts with finds index 0.
