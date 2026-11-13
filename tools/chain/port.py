@@ -366,9 +366,22 @@ def code_changed(wt, r):
     return False
 
 
-def names(wt, r, why):
-    """Whether a failure's text names a function's work: one of its contract's tests, or a file its commits touch."""
-    return any(n and re.search(r"\b%s\b" % re.escape(n), why) for n in test_names(r["answer"])) or any(f in why for f in files_of(diff_of(wt, r)))
+def owners(wt, done, why):
+    """The functions a failure is given to, the most exact way that finds any: those whose contract's tests it names;
+    those whose commits last changed a line it names (`path:line`, by git blame); those whose commits touch a file it
+    names; all of them. Five functions in one file were each sent the lint's report of one function's two lines, round
+    after round, and one answered `cannot` at its fifth (0x00A35C90)."""
+    by_test = [r for r in done if any(n and re.search(r"\b%s\b" % re.escape(n), why) for n in test_names(r["answer"]))]
+    if by_test:
+        return by_test
+    text = why.replace("\\", "/")
+    whose = {c: i for i, r in enumerate(done) for c in r["commits"]}
+    by_line = set()
+    for path, line in set(re.findall(r"(crates/[\w./-]+\.rs):(\d+)", text)):
+        blamed = sh("git", "blame", "-l", "-s", "-L", "%s,%s" % (line, line), "HEAD", "--", path, cwd=wt)[1].split(" ")[0].lstrip("^")
+        if blamed in whose:
+            by_line.add(whose[blamed])
+    return [done[i] for i in sorted(by_line)] or [r for r in done if any(f in text for f in files_of(diff_of(wt, r)))] or done
 
 
 # The crates whose clippy and tests the batch's check runs itself, each with its package and its test targets: the two
@@ -435,15 +448,14 @@ def batch_check(wt, env, log, tests, since):
 
 
 def settle(wt, env, results, model, log, since):
-    """The batch checked once, and what fails given to the functions it names (to all that changed something, when it
-    names none), each agent fixing its own in its own session; twice, then what still fails marks those functions."""
+    """The batch checked once, and what fails given to the functions it is theirs to fix (`owners`), each agent fixing
+    its own in its own session; twice, then what still fails marks those functions."""
     for attempt in range(3):
         why = batch_check(wt, env, log, [t for r in results.values() for t in test_names(r["answer"])], since)
         if not why or STOP:  # passed, or the run is stopping (a limit, a build that fails by itself): no agent is asked
             return
         done = [r for r in results.values() if r["commits"]]
-        hit = [r for r in done if names(wt, r, why)] or done
-        for r in hit:
+        for r in owners(wt, done, why):
             if attempt == 2 or not r["session"]:
                 r["failed"] = why
                 continue

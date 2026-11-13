@@ -109,6 +109,33 @@ class Rules(unittest.TestCase):
         self.assertTrue(st["why"]["0x1"]["differs"])
         self.assertEqual(st["why"]["0x1"]["failed"], [True, False])
 
+    def test_a_failure_goes_to_the_function_whose_commit_wrote_the_line_it_names(self):
+        with tempfile.TemporaryDirectory() as d:
+            git = lambda *a: port.sh("git", "-c", "user.name=t", "-c", "user.email=t@t", *a, cwd=d)[1].strip()
+            path = os.path.join(d, "crates", "core", "src", "world.rs")
+            os.makedirs(os.path.dirname(path))
+
+            def commit(text):
+                with open(path, "a", newline="\n") as f:
+                    f.write(text)
+                git("add", "-A")
+                git("commit", "-q", "-m", "c")
+                return git("rev-parse", "HEAD")
+
+            git("init", "-q")
+            commit("fn there_before() {}\n")
+            a = {"commits": [commit("fn a() {}\n")], "answer": {"contract": [{"test": "a_keeps_its_rule"}]}}
+            b = {"commits": [commit("fn b() { let n = 24; }\n")], "answer": {"contract": [{"test": "b_keeps_its_rule"}]}}
+            done = [a, b]
+            lint = "the lint flags:\ncrates/core/src/world.rs:3\tNUMBER\tfn b() { let n = 24; }\n1 flagged"
+            self.assertEqual(port.owners(d, done, lint), [b])  # the line is b's, though a's commit is in the file too
+            clippy = "clippy fails:\nerror: needless\n  --> crates\\core\\src\\world.rs:2:1"
+            self.assertEqual(port.owners(d, done, clippy), [a])
+            # A line neither wrote: both changed the file. A file neither changed: all. A named test: its function alone.
+            self.assertEqual(port.owners(d, done, "panicked at crates/core/src/world.rs:1:1"), [a, b])
+            self.assertEqual(port.owners(d, done, "panicked at crates/core/tests/items.rs:9:5"), [a, b])
+            self.assertEqual(port.owners(d, done, "test tests::a_keeps_its_rule ... FAILED\ncrates/core/src/world.rs:3"), [a])
+
     def test_a_failed_link_or_build_script_is_the_builds_own_fault_but_for_a_symbol_the_batch_declared(self):
         link = "error: linking with `rust-lld.exe` failed: exit code: 1"
         declared = lambda symbol: symbol == "dl_angle_to_sphere_edge_degrees"  # what the worktree's Rust names
