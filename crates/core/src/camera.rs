@@ -326,6 +326,10 @@ pub fn read_input_pan(left: bool, right: bool, up: bool, down: bool) -> [f32; 2]
 /// the act button held outside the tactical view: 0x007EE15E skips the zoom); else the zoom-in key held (input 23)
 /// MouseZoomSensitivity x dt x 5 (0x007EE1E7, 5.0 at 0x00B02CD0), else the zoom-out key (24) as much the other way
 /// (0x007EE220), else the wheel's notches gathered (+0x44, 0x007EE245). A held key leaves the wheel out.
+///
+/// Left: the tactical view's zoom by the drag (0x007EE1B0, the y rate negated into the zoom) needs vertical mickeys in
+/// that view, which only input 13 gives (0x007EDFD1) and only with input 15 up; input 15 is bound to the act button
+/// with any modifiers (input/tables.rs), so it is down throughout the drag.
 pub fn read_input_zoom(
     wheel: f32,
     zoom_in: bool,
@@ -366,6 +370,12 @@ pub fn read_input_edge_pan(
 
 /// An orbit rate from a frame's mickeys (`CameraControllerBase::ReadInput` 0x007EDC60, 0x007EE0D6-0x007EE18F): the whole
 /// mickeys x MouseSensitivity x 0.04 (0x00B24560) x 0.05 (0x00AF70B0) / dt, clamped to [-20, 20] (0x00B24558).
+///
+/// Left: the pad's branch (0x007EE0A8, 0x007EE0B8: inputs 7 and 8, `ControlCameraYaw` and `ControlCameraZoom`, cubed
+/// through the gains at 0x00C11C28 and 0x00C11C2C in place of the mouse and the keys) is never taken, Paragon reading no
+/// pad, so both inputs are 0; nor is it for a frame of 1e-6 s or less (0x007EE0C7, 0x00B24554), the host's dt being at
+/// least 1e-4 (explore.rs `controls`). The byte +0x59 goes with it: here only the pad's zoom sets it (0x007EDDA2), so
+/// its clears (0x007EE269, 0x007EE511) change nothing.
 pub fn read_input_rate(mickeys: f32, sensitivity: f32, dt: f32) -> f32 {
     (mickeys.round() * MICKEY * sensitivity / dt).clamp(-ORBIT_RATE_MAX, ORBIT_RATE_MAX)
 }
@@ -2305,15 +2315,19 @@ mod tests {
         assert_eq!(read_input_edge_pan([0.0; 2], true, false, corner), [-1.0, 1.0]);
     }
 
-    /// `ReadInput`'s edge (0x007EE515-0x007EE662): not with the edge panning off, nor with the middle button held, nor with no
-    /// cursor (nothing then).
+    /// `ReadInput`'s edge (0x007EE55E, 0x007EE571): not with the edge panning off, nor with the middle button held.
     #[test]
-    fn the_screens_edge_pans_only_on_with_the_middle_button_up_and_a_cursor() {
+    fn the_screens_edge_pans_only_on_with_the_middle_button_up() {
         let size = [800.0, 400.0];
         let left = Some(([0.0, 200.0], size));
         assert_eq!(read_input_edge_pan([0.0; 2], true, false, left), [-1.0, 0.0]);
         assert_eq!(read_input_edge_pan([0.0; 2], false, false, left), [0.0; 2]);
         assert_eq!(read_input_edge_pan([0.0; 2], true, true, left), [0.0; 2]);
+    }
+
+    /// `ReadInput`'s edge (0x007EE662): with no cursor the pan is nothing.
+    #[test]
+    fn the_screens_edge_pans_nothing_with_no_cursor() {
         assert_eq!(read_input_edge_pan([0.0; 2], true, false, None), [0.0; 2]);
     }
 
@@ -2439,15 +2453,22 @@ mod tests {
         assert_eq!(game.trail, Trail::default());
     }
 
-    /// `ReadInput` (0x007EE482-0x007EE50F): the inverts negate the turn and the tilt; then Home adds 0.4 to the tilt, else
-    /// End takes it away, after the invert.
+    /// `ReadInput` (0x007EE497, 0x007EE4B9): InvertXAxis negates the turn's rate, InvertYAxis the tilt's, each alone.
     #[test]
-    fn read_input_inverts_then_adds_the_tilt_keys() {
+    fn read_input_inverts_the_turn_and_the_tilt() {
+        assert_eq!(read_input_tilt([1.0, 2.0], [false, false], false, false), [1.0, 2.0]);
         assert_eq!(read_input_tilt([1.0, 2.0], [true, false], false, false), [-1.0, 2.0]);
         assert_eq!(read_input_tilt([1.0, 2.0], [false, true], false, false), [1.0, -2.0]);
+        assert_eq!(read_input_tilt([1.0, 2.0], [true, true], false, false), [-1.0, -2.0]);
+    }
+
+    /// `ReadInput` (0x007EE4C3-0x007EE50F): Home adds 0.4 to the tilt, else End takes it away, Home winning with both; after
+    /// the invert, which the keys' part is not turned by.
+    #[test]
+    fn read_input_adds_the_tilt_keys_after_the_invert() {
         assert_eq!(
-            read_input_tilt([0.0, 2.0], [false, true], true, false),
-            [0.0, -2.0 + TILT_KEY_RATE]
+            read_input_tilt([0.0, 2.0], [false, false], true, false),
+            [0.0, 2.0 + TILT_KEY_RATE]
         );
         assert_eq!(
             read_input_tilt([0.0, 2.0], [false, false], false, true),
@@ -2456,6 +2477,14 @@ mod tests {
         assert_eq!(
             read_input_tilt([0.0, 0.0], [false, false], true, true),
             [0.0, TILT_KEY_RATE]
+        );
+        assert_eq!(
+            read_input_tilt([0.0, 2.0], [false, true], true, false),
+            [0.0, -2.0 + TILT_KEY_RATE]
+        );
+        assert_eq!(
+            read_input_tilt([0.0, 0.0], [false, true], false, true),
+            [0.0, -TILT_KEY_RATE]
         );
     }
 
