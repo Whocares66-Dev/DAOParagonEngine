@@ -122,8 +122,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x004FC2C0,Graphics::MaterialStateManager::SetState,changed,False,False,b2-1113-034759-28440,2.41,5.5
 0x00500DF0,Graphics::MaterialObject::AddTextureRequest,changed,True,False,b2-1112-234550-10424,4.33,12.9
 0x00503140,Graphics::Material::FindSemanticByName,changed,True,True,b2-1112-155009-33992,2.13,9.5
+0x00503520,Graphics::Material::AddSemantic,cannot,False,False,b2-1113-141332-18144,1.87,4.8
 0x00509870,Graphics::MaterialInternalParamTemp::SetUsage,cannot,False,False,b1-1113-033001-28440,1.43,2.8
 0x00509FB0,Graphics::MaterialEffectParamTemp::Build,changed,True,False,b5-1113-103051-30288,3.15,8.9
+0x0050F0B0,Graphics::MaterialArtVector4f::GetType,cannot,False,False,b2-1113-141332-18144,1.32,2.8
 0x00511990,GUI::ScaleformManager::HideMovie,changed,True,False,b4-1113-114857-18144,3.23,12.6
 0x005119F0,GUI::ScaleformManager::PlayOutro,changed,True,False,b6-1113-110440-18144,2.15,6.5
 0x00511A50,GUI::ScaleformManager::HandleMessage_StopMovieMessage,changed,True,False,b4-1113-114857-18144,2.86,10.6
@@ -153,6 +155,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0051C420,GuiFSCommand::SetCursor,changed,True,True,b1-1113-024740-28440,1.63,4.5
 0x0051C4B0,GuiFSCommand::GetNum2DARows,changed,True,True,b4-1113-135334-18144,2.14,11.8
 0x0051C760,GuiExternal::FilterKeyboardInput,changed,True,True,b4-1113-135334-18144,2.26,11.5
+0x0051C800,GuiExternal::SendMessage,changed,True,False,b4-1113-135334-18144,3.39,12.1
 0x0051CBF0,GuiFSCommand::StopMovie,changed,True,True,b4-1113-135334-18144,1.64,8.4
 0x0051D4B0,GuiFSCommand::FormatFloat,changed,True,True,b6-1113-091408-17176,1.27,7.9
 0x0051D620,ExpandDesignerTag,changed,True,False,b1-1113-132805-18144,3.79,12.2
@@ -243,6 +246,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00543BD0,GraphicsStructures::Object::AttachEffectObject,changed,True,False,b1-1113-101504-17176,6.2,14.6
 0x00543E70,GraphicsStructures::Object::CacheSoundMaterial,cannot,False,False,b3-1112-233836-10424,1.99,6.0
 0x00544CB0,ECBase::ECDynArray<?>::At,changed,False,True,b4-1112-184847-48028,4.74,3.7
+0x00545330,GraphicsStructures::Object::SetUniformScale,changed,True,False,b2-1113-141332-18144,2.74,7.3
+0x005459E0,GraphicsStructures::Object::SetTextureVariant,changed,True,False,b2-1113-141332-18144,3.08,11.1
 0x00546490,GraphicsStructures::Object::RemoveRemoteMaterial,changed,True,False,b1-1113-094829-17176,1.76,5.0
 0x00546650,GraphicsStructures::Object::SetEnvModelCutAwayOverride,changed,True,False,b5-1113-021815-40724,2.07,4.5
 0x00546700,GraphicsStructures::Object::SetVariationTint,changed,True,False,b6-1113-000457-10424,6.04,12.8

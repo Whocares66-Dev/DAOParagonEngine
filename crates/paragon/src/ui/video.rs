@@ -773,6 +773,7 @@ mod tests {
         movies.set_crop_to_fill(false);
         assert!(!movies.crop_to_fill());
         assert_eq!(quad((200.0, 100.0), (100, 100), movies.crop_to_fill()), (100.0, 100.0));
+        assert_eq!(quad((100.0, 200.0), (100, 100), movies.crop_to_fill()), (100.0, 100.0));
     }
 
     /// The store touches only the flag: no movie is opened, closed or skipped by it; `OpenMovie` 0x00469120 is the only
