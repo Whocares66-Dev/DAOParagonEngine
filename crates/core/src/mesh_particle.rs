@@ -122,6 +122,10 @@ pub fn mesh_particle_update_spin_and_movement_spread(
 /// The float 1e-6 at 0x00AFDD34: the distance to the target from which the pull runs along it (0x005AC86C).
 pub const MESH_PARTICLE_NEAR: f32 = 1e-6;
 
+/// The float 1e-6 at 0x00AFDD34 as the carry reads it (0x005AC605): the step a particle's carry with its emitter's frame
+/// needs more than.
+pub const MESH_PARTICLE_CARRY_STEP: f32 = 1e-6;
+
 /// The double 0.5 at 0x00AE70F8: the half of the step's change the position also takes (0x005AC6B5).
 pub const MESH_PARTICLE_HALF: f64 = 0.5;
 
@@ -146,8 +150,18 @@ pub struct MeshParticleTarget {
     pub kill_when_hit: bool,
 }
 
+/// Whether `MeshParticle::Update` (0x005AC5E0) first carries the particle with its emitter's frame (0x005AC618-0x005AC697:
+/// the position less the previous translation, turned by the previous rotation's conjugate and the rotation now, plus
+/// the translation now; the velocity turned the same): with the update context's inheritance byte (+0x40, 0x005AC5F5)
+/// and a `dt` over [`MESH_PARTICLE_CARRY_STEP`] (`FCOMP` / `TEST AH, 0x5` / `JP` at 0x005AC60B-0x005AC612: at or under
+/// it, or a NaN, none). The carry itself is the emitter step's, one affine move for sprites and mesh particles alike,
+/// where the exe turns each vector by `Quaternion::RotateVector` (0x004CB6D0) four times.
+pub fn mesh_particle_update_carries(inherits: bool, dt: f32) -> bool {
+    inherits && dt > MESH_PARTICLE_CARRY_STEP
+}
+
 /// `MeshParticle::Update` (0x005AC5E0) from 0x005AC69A, after the carry with the emitter's frame (0x005AC5F5-0x005AC697,
-/// the emitter's step): `acceleration` (params +0x24) along the velocity and `world_acceleration` (+0xA0) into the
+/// the emitter's step, gated by [`mesh_particle_update_carries`]): `acceleration` (params +0x24) along the velocity and `world_acceleration` (+0xA0) into the
 /// velocity, the position moved by the new velocity and half the change, then the fall (`gravity`, +0x28) between the
 /// age less `dt` and the age, then the pull toward the target and its hit test.
 pub fn mesh_particle_update(
@@ -194,13 +208,15 @@ pub fn mesh_particle_update(
     let d: [f32; 3] = std::array::from_fn(|i| target.position[i] - position[i]);
     let [dx, dy, dz] = d.map(f64::from);
     let distance = ((dx * dx + dy * dy + dz * dz) as f32).sqrt();
-    // 0x005AC86C-0x005AC8B9: past 1e-6 (a NaN falls to the velocity) the pull runs along d times the float
-    // reciprocal of the distance; nearer, along the velocity normalised (CALL 0x00451A30 at 0x005AC889).
-    let direction = if distance >= MESH_PARTICLE_NEAR {
+    // 0x005AC86C-0x005AC8B9: nearer than 1e-6 the pull runs along the velocity normalised (CALL 0x00451A30 at
+    // 0x005AC889); from it on (and for a NaN, `TEST AH, 0x5` / `JP` at 0x005AC87C) along d times the float reciprocal
+    // of the distance.
+    let near = distance < MESH_PARTICLE_NEAR;
+    let direction = if near {
+        normalized(*velocity)
+    } else {
         let k = 1.0 / distance;
         d.map(|c| k * c)
-    } else {
-        normalized(*velocity)
     };
     // 0x005AC8BE-0x005AC912: radius -1 pulls by the attraction, else only within the radius (not at it), falling off
     // linearly to it, all on the x87 and rounded once; either times dt.
@@ -618,6 +634,35 @@ mod tests {
             radius,
             kill_when_hit,
         })
+    }
+
+    /// 0x005AC5F5-0x005AC612: the carry needs the inheritance byte and a dt over 1e-6; at 1e-6 there is none.
+    #[test]
+    fn the_carry_needs_inheritance_and_a_step_over_its_least() {
+        assert!(mesh_particle_update_carries(true, 0.5));
+        assert!(mesh_particle_update_carries(true, MESH_PARTICLE_CARRY_STEP * 2.0));
+        assert!(!mesh_particle_update_carries(true, MESH_PARTICLE_CARRY_STEP));
+        assert!(!mesh_particle_update_carries(true, 0.0));
+        assert!(!mesh_particle_update_carries(false, 0.5));
+    }
+
+    /// 0x005AC974 compares the speed's step with the distance taken before the pull (0x005AC868), not what the pull left.
+    #[test]
+    fn the_hit_reads_the_distance_from_before_the_pull() {
+        // Moved to 0.5, the target 1 m on; pulled 0.75 m, 0.25 m left; the step of 0.5 m passes that but not the 1 m.
+        let (p, v, age) = step(
+            [0.0; 3],
+            [4.0, 0.0, 0.0],
+            0.5,
+            0.0,
+            [0.0; 3],
+            0.0,
+            aim([1.5, 0.0, 0.0], 6.0, MESH_PARTICLE_EVERYWHERE, true),
+            0.125,
+        );
+        assert_eq!(p, [1.25, 0.0, 0.0]);
+        assert_eq!(v, [4.0, 0.0, 0.0]);
+        assert_eq!(age, 0.5);
     }
 
     /// 0x005AC69A-0x005AC762: v' = (v + v a dt) + A dt, the two additions in that order.

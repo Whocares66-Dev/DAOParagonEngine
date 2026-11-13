@@ -11,7 +11,8 @@ use bevy::prelude::*;
 use daolib_sys::Emitter;
 use paragon_core::emitter::{SpawnRates, apply_movement_spread, compute_spawn_count, on_contact, register_physics};
 use paragon_core::mesh_particle::{
-    MeshParticleTarget, mesh_particle_update, mesh_particle_update_spin_and_movement_spread,
+    MeshParticleTarget, mesh_particle_update, mesh_particle_update_carries,
+    mesh_particle_update_spin_and_movement_spread,
 };
 use paragon_core::particle_orientation::{Axes, Eye, sprite_particle_update_orientation};
 use paragon_core::particle_pull::target_pull_direction;
@@ -146,8 +147,16 @@ pub(crate) fn step_emitter_over(
             uv_count: -1,
         });
     }
-    // Carried with the frame (0x00542440, 0x0053EBC0): p = R_now R_prev^-1 (p - prev) + now.
-    if emitter.particle_inheritance != 0 && !emitter.inherit_velocity_instead_of_pos {
+    // Carried with the frame (0x00542440, 0x0053EBC0): p = R_now R_prev^-1 (p - prev) + now. A mesh particle's carry is
+    // its own update's first work, and only on a step over 1e-6 s (MeshParticle::Update 0x005AC5F5-0x005AC612).
+    let sprite = emitter.mesh_particle_model.is_empty();
+    let inherits = emitter.particle_inheritance != 0 && !emitter.inherit_velocity_instead_of_pos;
+    let carries = if sprite {
+        inherits
+    } else {
+        mesh_particle_update_carries(inherits, h)
+    };
+    if carries {
         let carry = frame * previous_frame.inverse();
         for p in &mut sim.particles {
             p.position = carry.transform_point3(p.position);
@@ -190,9 +199,8 @@ pub(crate) fn step_emitter_over(
     };
     let mut landed: Vec<Vec3> = Vec::new();
     // A sprite's spin, angle and facing after its step (`UpdateOrientation` 0x0057C7B0, from the sprite updates
-    // 0x005528E0, 0x005523E0, 0x00584C20 and 0x00584FC0). A mesh particle's spin is its own (MeshParticle::Update
-    // 0x005AC5E0), and it has no facing.
-    let sprite = emitter.mesh_particle_model.is_empty();
+    // 0x005528E0, 0x005523E0, 0x00584C20 and 0x00584FC0). A mesh particle's spin is its own
+    // (UpdateSpinAndMovementSpread 0x005ACCE0), and it has no facing.
     let spin_acceleration = live.spin_acceleration;
     let orient = |p: &mut Particle| {
         if sprite {
@@ -3281,6 +3289,49 @@ mod tests {
         let p = sim.particles[0];
         assert!(p.velocity.distance(Vec3::Y) < 1e-5, "{}", p.velocity);
         assert!(p.position.distance(Vec3::new(5.0, 1.5, 0.0)) < 1e-5, "{}", p.position);
+    }
+
+    /// MeshParticle::Update 0x005AC5FF-0x005AC612: no carry without inheritance, nor on a step of 1e-6 s or less; the
+    /// particle still moves by its own velocity.
+    #[test]
+    fn a_mesh_particle_is_not_carried_without_inheritance_or_on_a_tiny_step() {
+        let carried = |inheritance: u32, h: f32| {
+            let emitter = Emitter {
+                life: 10.0,
+                mesh_particle_model: "mesh".to_string(),
+                particle_inheritance: inheritance,
+                ..Emitter::default()
+            };
+            let mut sim = EmitterSim::bare(&emitter);
+            sim.particles = vec![mesh_particle(Vec3::X, Vec3::X, 0.0)];
+            let a = Affine3A::IDENTITY;
+            let frame = Affine3A::from_rotation_translation(
+                Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                Vec3::new(5.0, 0.0, 0.0),
+            );
+            step_emitter(
+                &mut sim,
+                &emitter,
+                h,
+                a,
+                a,
+                a,
+                frame,
+                None,
+                false,
+                None,
+                1.0,
+                &Eye::default(),
+                &mut Lcg::default(),
+            );
+            sim.particles[0]
+        };
+        let p = carried(0, 0.5);
+        assert_eq!(p.velocity, Vec3::X);
+        assert!(p.position.distance(Vec3::new(1.5, 0.0, 0.0)) < 1e-5, "{}", p.position);
+        let p = carried(1, paragon_core::mesh_particle::MESH_PARTICLE_CARRY_STEP);
+        assert_eq!(p.velocity, Vec3::X);
+        assert!(p.position.distance(Vec3::X) < 1e-5, "{}", p.position);
     }
 
     /// UpdateSpinAndMovementSpread 0x005ACCE0 calls ApplyMovementSpread only with a spread in x or y (0x005ACCF4-0x005ACD06):
