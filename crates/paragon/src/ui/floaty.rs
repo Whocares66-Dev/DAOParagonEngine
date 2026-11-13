@@ -2272,6 +2272,35 @@ mod tests {
         );
     }
 
+    /// 0x007645F2-0x007645F7: a message floaty is of kind 2, and a lookup by that kind finds it.
+    #[test]
+    fn message_floaty_is_kind_0x007645f0_a_message_floaty_is_kind_2() {
+        assert_eq!(Kind::Message as i32, 2);
+        let mut layer = FloatyLayer::default();
+        let id = layer.add_message_floaty(7, "a", 0, WHITE, 0.5, None).unwrap();
+        assert_eq!(layer.find(7, Kind::Message), Some(id));
+        assert_eq!(layer.floaties[&id].kind, Kind::Message);
+    }
+
+    /// 0x007645F7: a message floaty is of no other kind: no lookup by another kind finds it, and a damage signal does
+    /// not take it for the owner's arrow.
+    #[test]
+    fn message_floaty_is_kind_0x007645f0_a_message_floaty_is_no_other_kind() {
+        let mut layer = FloatyLayer::default();
+        let message = layer.add_message_floaty(7, "a", 0, WHITE, 0.5, None).unwrap();
+        for kind in [Kind::Stats, Kind::Icon, Kind::ActionBar, Kind::Offscreen] {
+            assert_eq!(layer.find(7, kind), None, "{kind:?}");
+        }
+        let lifetime = layer.floaties[&message].lifetime;
+        layer.signal_damage(7, true);
+        let arrow = layer.find(7, Kind::Offscreen).unwrap();
+        assert_ne!(arrow, message);
+        assert_eq!(
+            layer.floaties[&message].lifetime, lifetime,
+            "the message floaty is not signalled"
+        );
+    }
+
     /// A world with `n` creatures in area 1, their ids.
     fn area_creatures(w: &mut paragon_core::World, n: usize) -> Vec<u32> {
         (0..n)
