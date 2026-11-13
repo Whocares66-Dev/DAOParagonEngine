@@ -78,8 +78,6 @@ pub mod strafe;
 pub mod swing;
 pub mod sync;
 mod tables;
-#[cfg(test)]
-pub(crate) mod test_support;
 pub mod time_scale;
 pub mod traps;
 pub mod tree_lod;
