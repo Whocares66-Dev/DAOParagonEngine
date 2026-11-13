@@ -2292,6 +2292,51 @@ mod tests {
         assert_eq!(layer.floaties[&id].lifetime, 0.75);
     }
 
+    /// 0x007647D0-0x007647D9: a destroyed floaty files its own id, the one its create was queued with, in the destroy
+    /// batch the movie is given.
+    #[test]
+    fn floaty_queue_destroy_0x007647d0_files_the_floatys_own_id() {
+        let mut layer = FloatyLayer::default();
+        layer.add_floaty(1, Kind::Icon);
+        let id = layer.add_floaty(2, Kind::Stats);
+        assert_eq!(layer.batch.create_ids.last(), Some(&id));
+        layer.remove_floaty(id);
+        assert_eq!(layer.batch.destroy_ids, [id]);
+    }
+
+    /// 0x007647D9: the id is appended: what the batch held is kept and several destroys queue in their order.
+    #[test]
+    fn floaty_queue_destroy_0x007647d0_appends_in_destroy_order() {
+        let mut layer = FloatyLayer::default();
+        let a = layer.add_floaty(1, Kind::Icon);
+        let b = layer.add_floaty(2, Kind::Stats);
+        let c = layer.add_floaty(3, Kind::Offscreen);
+        layer.remove_floaty(c);
+        layer.remove_floaty(a);
+        layer.remove_floaty(b);
+        assert_eq!(layer.batch.destroy_ids, [c, a, b]);
+    }
+
+    /// 0x007647D0-0x007647DE: a destroy writes the destroy list alone: no create, show, update or kind data is queued.
+    #[test]
+    fn floaty_queue_destroy_0x007647d0_writes_only_the_destroy_list() {
+        let mut layer = FloatyLayer::default();
+        let id = layer.add_floaty(1, Kind::Icon);
+        let before = layer.batch.clone();
+        layer.remove_floaty(id);
+        let after = &layer.batch;
+        assert_eq!(after.destroy_ids, [id]);
+        assert_eq!(after.create_ids, before.create_ids);
+        assert_eq!(after.create_symbols, before.create_symbols);
+        assert_eq!(after.show_ids, before.show_ids);
+        assert_eq!(after.update_ids, before.update_ids);
+        assert_eq!(after.update_values, before.update_values);
+        assert_eq!(after.icon_ids, before.icon_ids);
+        assert_eq!(after.offscreen_ids, before.offscreen_ids);
+        assert_eq!(after.stats_ids, before.stats_ids);
+        assert_eq!(after.message_ids, before.message_ids);
+    }
+
     /// The icon floaties of an owner, in id order.
     fn icons_of(layer: &FloatyLayer, owner: u32) -> Vec<u32> {
         layer
