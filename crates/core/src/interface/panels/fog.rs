@@ -1,6 +1,8 @@
 //! The area map's fog of war (issue #19): the explored grid, the mask picture the map movie erases the map with. Moved from the app's
 //! ui/fog.rs (#392), whose head says what was taken from where; the app keeps the map notes on their objects.
 
+use crate::animation::quat::Quat;
+
 /// A cell's side in metres (the double at 0xB1B7C0).
 const CELL: f64 = 6.0;
 /// The mask's side in pixels (`GUIMap`'s builder, 0x0072F5D0).
@@ -155,7 +157,7 @@ impl Grid {
     /// The mask the movie is given (`GUIMap::Begin` 0x0072F110 to `End`, the stamps by 0x007C9C60): 256 by 256 RGBA cleared to
     /// zero, each set cell's brush added with the larger alpha, black. A brush is `width * height` alpha bytes, row by row from
     /// the top. The quad is `180 / (width of the rectangle)` clip units on a side (90 m) for both axes (the scale of
-    /// 0x007C9D70), rotated by `rand() % 360` degrees after `srand` of the bits of `x * 10 + y` of its place in clip units
+    /// 0x007C9D70), turned counter-clockwise by `rand() % 360` degrees ([`stamp_turn`]) after `srand` of the bits of `x * 10 + y` of its place in clip units
     /// (0x0072F040), centred on the cell's lower left corner (0x007C9700), north up.
     pub fn mask(&self, brush: &[u8], brush_w: usize, brush_h: usize) -> Vec<u8> {
         let mut rgba = vec![0u8; MASK * MASK * 4];
@@ -187,15 +189,17 @@ impl Grid {
                 }
                 let (u, v) = (ix as f64 / self.w as f64, iy as f64 / self.h as f64);
                 let (clip_x, clip_y) = (2.0 * u - 1.0, 2.0 * v - 1.0);
-                let angle = f64::from(stamp_angle(clip_x as f32, clip_y as f32)).to_radians();
-                let (sin, cos) = angle.sin_cos();
+                // The turn back from the quad to the brush: the inverse of the stamp's (0x0072F040).
+                let back = stamp_turn(clip_x as f32, clip_y as f32).inverse();
                 let (cx, cy) = ((clip_x + 1.0) / 2.0 * MASK as f64, (1.0 - clip_y) / 2.0 * MASK as f64);
                 let (px, py) = (cx.round() as i64, cy.round() as i64);
                 for y in (py - reach).max(0)..(py + reach + 1).min(MASK as i64) {
                     for x in (px - reach).max(0)..(px + reach + 1).min(MASK as i64) {
-                        // The pixel's offset from the centre, turned back by the stamp's angle, in brush units.
-                        let (dx, dy) = (x as f64 + 0.5 - cx, y as f64 + 0.5 - cy);
-                        let (bx, by) = ((dx * cos + dy * sin) / side + 0.5, (-dx * sin + dy * cos) / side + 0.5);
+                        // The pixel's offset from the centre in clip space (y up), turned back by the stamp's turn, in brush
+                        // units; the brush's rows run down from its top, at clip +y.
+                        let (dx, dy) = (x as f64 + 0.5 - cx, cy - (y as f64 + 0.5));
+                        let [ux, uy, _] = back.rotate([dx as f32, dy as f32, 0.0]);
+                        let (bx, by) = (f64::from(ux) / side + 0.5, -f64::from(uy) / side + 0.5);
                         if !(0.0..1.0).contains(&bx) || !(0.0..1.0).contains(&by) {
                             continue;
                         }
@@ -254,6 +258,14 @@ pub fn stamp_angle(x: f32, y: f32) -> u32 {
     let seed = ((f64::from(x) * 10.0 + f64::from(y)) as f32).to_bits();
     let next = seed.wrapping_mul(0x0003_43FD).wrapping_add(0x0026_9EC3);
     ((next >> 16) & 0x7FFF) % 360
+}
+
+/// The turn of a stamp (`GUI::GUIMap::StampBrush` 0x0072F040): `Quaternion::FromYawPitchRoll` (0x004EE200) of the
+/// [`stamp_angle`] as the yaw in degrees (the remainder loaded as an int and stored as a float, 0x0072F0AB), pitch and roll
+/// zero: counter-clockwise about +z in clip space, y up. `FromQuaternionTranslationScale` (0x004D3E30) puts it in the brush
+/// quad's matrix as rotation times scale, the scale (s, s, 0) from `GUIMap+0xC4`, then the place as the translation.
+pub fn stamp_turn(x: f32, y: f32) -> Quat {
+    Quat::from_yaw_pitch_roll(stamp_angle(x, y) as f32, 0.0, 0.0)
 }
 
 #[cfg(test)]
@@ -335,7 +347,111 @@ mod tests {
     fn the_stamp_angle_is_the_crts() {
         // srand(0): the generator's first draw is 38, the CRT's known value after srand(0) (seed 0x269EC3 >> 16 = 38).
         assert_eq!(stamp_angle(0.0, 0.0), 38);
-        assert!(stamp_angle(0.25, -0.5) < 360);
+        // Whole degrees, 0 to 359, wherever the place.
+        for i in -20..=20 {
+            for j in -20..=20 {
+                assert!(stamp_angle(i as f32 / 20.0, j as f32 / 20.0) < 360);
+            }
+        }
+    }
+
+    /// 0x0072F077-0x0072F08B: srand is given the float's bits, not the float truncated to an integer.
+    #[test]
+    fn the_seed_is_the_bits_of_x_times_10_plus_y() {
+        // 0.25 * 10 - 0.5 = 2.0, bits 0x40000000: 0x40269EC3 >> 16 & 0x7FFF = 38; srand(2) would draw 45.
+        assert_eq!(stamp_angle(0.25, -0.5), 38);
+        // 0.1 * 10 = 1.0, bits 0x3F800000: 0x41A69EC3 >> 16 = 16806, % 360 = 246; srand(1) would draw 41.
+        assert_eq!(stamp_angle(0.1, 0.0), 246);
+    }
+
+    /// The seed is set on every call: a place's angle is always its own, and places whose x * 10 + y are the same float share it.
+    #[test]
+    fn a_place_always_gets_the_same_angle() {
+        assert_eq!(stamp_angle(0.3, 0.7), stamp_angle(0.3, 0.7));
+        assert_eq!(stamp_angle(0.1, 0.0), stamp_angle(0.0, 1.0));
+        let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
+        g.mark_position(90.0, 90.0);
+        g.mark_position(30.0, 120.0);
+        assert_eq!(g.mask(&[255; 16], 4, 4), g.mask(&[255; 16], 4, 4));
+    }
+
+    /// 0x004EE200 called with (angle, 0, 0): a yaw about +z, degrees turned to radians by the exe's factor, no pitch or roll.
+    #[test]
+    fn the_turn_is_a_yaw_of_the_angle_in_the_exes_degrees() {
+        let a = stamp_angle(0.25, -0.5);
+        let turn = stamp_turn(0.25, -0.5);
+        assert_eq!(turn, Quat::from_yaw_pitch_roll(a as f32, 0.0, 0.0));
+        assert_eq!(turn, Quat::from_rotation_z(crate::angle::degrees_to_radians(a as f32)));
+        let r = f64::from(crate::angle::degrees_to_radians(a as f32));
+        let [x, y, z] = turn.rotate([1.0, 0.0, 0.0]);
+        assert!((f64::from(x) - r.cos()).abs() < 1e-6 && (f64::from(y) - r.sin()).abs() < 1e-6 && z.abs() < 1e-6);
+    }
+
+    /// The quad turns counter-clockwise in clip space (y up): the brush's right side lands at (cos a, sin a) from the centre,
+    /// which on the mask (y down) is up and to the right for a = 38.
+    #[test]
+    fn the_stamp_turns_counter_clockwise_on_the_map() {
+        // A 180 m wide map: the quad is 180 / 180 clip units, 128 pixels, on a side; the cell at (90, 90) is centred at clip
+        // (0, 0), pixel (128, 128), and its angle is 38.
+        let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
+        g.mark_position(90.0, 90.0);
+        assert_eq!(stamp_angle(0.0, 0.0), 38);
+        // Opaque only in the brush's two rightmost columns of 8.
+        let brush: Vec<u8> = (0..64).map(|i| if i % 8 >= 6 { 255 } else { 0 }).collect();
+        let mask = g.mask(&brush, 8, 8);
+        let a = f64::from(crate::angle::degrees_to_radians(38.0));
+        let at = |angle: f64| {
+            let (x, y) = (128.0 + 0.4 * 128.0 * angle.cos(), 128.0 - 0.4 * 128.0 * angle.sin());
+            mask[(y.floor() as usize * MASK + x.floor() as usize) * 4 + 3]
+        };
+        assert_eq!(at(a), 255);
+        // Turned the other way, or the far side: clear.
+        assert_eq!(at(-a), 0);
+        assert_eq!(at(a + std::f64::consts::PI), 0);
+    }
+
+    /// 0x004D3E30 with the scale (s, s, 0) and the place as the translation: the quad is square on the mask whatever the
+    /// rectangle's height, side 180 / width clip units, centred on the place.
+    #[test]
+    fn the_stamp_is_square_and_centred_on_its_place() {
+        // 180 by 90 m: the quad is 128 pixels on a side for both axes; its area stays 128 * 128 whatever its turn.
+        let mut g = Grid::new(0.0, 0.0, 180.0, 90.0);
+        g.mark_position(90.0, 45.0);
+        let mask = g.mask(&[255; 16], 4, 4);
+        let lit: Vec<(f64, f64)> = (0..MASK * MASK)
+            .filter(|i| mask[i * 4 + 3] == 255)
+            .map(|i| ((i % MASK) as f64 + 0.5, (i / MASK) as f64 + 0.5))
+            .collect();
+        let area = lit.len() as f64;
+        assert!((area - 128.0 * 128.0).abs() < 128.0 * 128.0 * 0.03, "{area}");
+        // The cell (15, 8) of 30 by 15: clip (0, 16 / 15 - 1), pixel (128, (1 - 1 / 15) / 2 * 256).
+        let (cx, cy) = (
+            lit.iter().map(|p| p.0).sum::<f64>() / area,
+            lit.iter().map(|p| p.1).sum::<f64>() / area,
+        );
+        assert!(
+            (cx - 128.0).abs() < 1.0 && (cy - (1.0 - 1.0 / 15.0) / 2.0 * 256.0).abs() < 1.0,
+            "{cx} {cy}"
+        );
+    }
+
+    /// No brush, no stamp (the flag at GUIMap+0xC0 off): the mask stays clear whatever is explored.
+    #[test]
+    fn nothing_is_stamped_without_a_brush() {
+        let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
+        g.mark_position(90.0, 90.0);
+        assert!(g.mask(&[], 0, 0).iter().all(|b| *b == 0));
+    }
+
+    /// Each set cell is drawn once, overlapping stamps keeping the larger alpha: two half-alpha stamps that overlap stay half.
+    #[test]
+    fn overlapping_stamps_keep_the_larger_alpha() {
+        let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
+        g.mark_position(90.0, 90.0);
+        g.mark_position(96.0, 90.0);
+        let mask = g.mask(&[128; 16], 4, 4);
+        assert!(mask.chunks(4).all(|p| p[3] == 0 || p[3] == 128));
+        assert_eq!(mask[(128 * MASK + 130) * 4 + 3], 128);
     }
 
     #[test]
