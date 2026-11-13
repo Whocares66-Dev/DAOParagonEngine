@@ -110,6 +110,15 @@ impl Observers {
         id
     }
 
+    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: the observer held under `label` (any one's, a batch observer's "_cb" and id
+    /// too) is dropped, from the label's map and the id's (0x0051ABA0, 0x0051ABA8), so it is told nothing more and its id and
+    /// label are free; a label not held does nothing.
+    fn remove_token_observer(&mut self, label: &str) {
+        if let Some(at) = self.list.iter().position(|o| o.label.as_deref() == Some(label)) {
+            self.list.remove(at);
+        }
+    }
+
     fn add(&mut self, id: i64, path: String, delay: f32) {
         // `AddTokenObserverWithID` 0x0051A4A0: an id held keeps its observer, delay and wait, takes the new path (the delay argument
         // is ignored, 0x0051A59D) and refreshes, so its value is told again; a new id is registered under the label "_cb" and
@@ -198,6 +207,12 @@ struct Fs(Rc<Shared>);
 impl FsCommandProvider for Fs {
     fn on_fs_command(&self, command: &str, args: &str) -> bool {
         self.0.commands.borrow_mut().push(format!("{command}({args})"));
+        // `GuiFSCommand::RemoveTokenObserver` 0x0051B570: the movie's own, its argument the label (0x0051B59C); it answers
+        // nothing, `fsc_retval` left as it is.
+        if command == "RemoveTokenObserver" {
+            self.0.observers.borrow_mut().remove_token_observer(args);
+            return true;
+        }
         let answer = match self.0.host.borrow_mut().as_mut() {
             Some(host) => host.fscommand(command, args),
             None => None,
@@ -1319,6 +1334,97 @@ mod observer_tests {
         let o = &mut observers.list[0];
         assert_eq!(o.last, None);
         assert!(o.due(0.0));
+    }
+
+    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: the observer under the label is dropped, so no round tells it anything.
+    #[test]
+    fn remove_token_observer_0x0051ab70_drops_the_observer_under_the_label() {
+        let mut observers = Observers::default();
+        let id = observers.legacy(Some("a".into()), "A.B");
+        observers.remove_token_observer("a");
+        assert!(observers.list.iter().all(|o| o.id != id));
+        assert!(observers.list.is_empty());
+    }
+
+    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: its id is erased too (the id map +0x84, 0x0051ABA0): an observer added
+    /// later under that id is a new one, with the new path and nothing told yet.
+    #[test]
+    fn remove_token_observer_0x0051ab70_frees_the_id() {
+        let mut observers = Observers::default();
+        let id = observers.legacy(Some("a".into()), "A.B");
+        observers.list[0].last = Some("x".into());
+        observers.remove_token_observer("a");
+        observers.add(id, "C.D".into(), 0.0);
+        assert_eq!(observers.list.len(), 1);
+        assert_eq!(observers.list[0].path, "C.D");
+        assert_eq!(observers.list[0].last, None);
+        assert_eq!(observers.list[0].label, Some(tokens::batch_label(id)));
+    }
+
+    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: its label is erased (0x0051ABA8): `AddTokenObserver` with it makes a new
+    /// observer, with the next id and the new path.
+    #[test]
+    fn remove_token_observer_0x0051ab70_frees_the_label() {
+        let mut observers = Observers::default();
+        let a = observers.legacy(Some("a".into()), "A.B");
+        observers.remove_token_observer("a");
+        let b = observers.legacy(Some("a".into()), "C.D");
+        assert_eq!(b, a - 1);
+        assert_eq!(observers.list.len(), 1);
+        assert_eq!(observers.list[0].path, "C.D");
+    }
+
+    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: a label not held (`FindOrDefault` 0x00680000 gives the null default,
+    /// 0x0051AB89) does nothing.
+    #[test]
+    fn remove_token_observer_0x0051ab70_does_nothing_for_a_label_not_held() {
+        let mut observers = Observers::default();
+        observers.remove_token_observer("a");
+        assert!(observers.list.is_empty());
+        let id = observers.legacy(Some("a".into()), "A.B");
+        observers.remove_token_observer("b");
+        observers.remove_token_observer("A");
+        assert_eq!(observers.list.len(), 1);
+        assert_eq!(observers.list[0].id, id);
+    }
+
+    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: only the observer under the label goes; the others keep their places.
+    #[test]
+    fn remove_token_observer_0x0051ab70_keeps_the_others() {
+        let mut observers = Observers::default();
+        let a = observers.legacy(Some("a".into()), "A.B");
+        let b = observers.legacy(Some("b".into()), "C.D");
+        let c = observers.legacy(Some("c".into()), "E.F");
+        observers.remove_token_observer("b");
+        let ids: Vec<i64> = observers.list.iter().map(|o| o.id).collect();
+        assert_eq!(ids, [a, c]);
+        assert_ne!(a, b);
+    }
+
+    /// `GuiMovie::RemoveTokenObserver` 0x0051AB70 looks in the label map `AddTokenObserverWithID` 0x0051A4A0 puts a batch
+    /// observer in under "_cb" and its id (0x0051A550): that label removes it.
+    #[test]
+    fn remove_token_observer_0x0051ab70_removes_a_batch_observer_by_its_label() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 0.0);
+        observers.add(6, "C.D".into(), 0.0);
+        observers.remove_token_observer(&tokens::batch_label(5));
+        let ids: Vec<i64> = observers.list.iter().map(|o| o.id).collect();
+        assert_eq!(ids, [6]);
+    }
+
+    /// `GuiFSCommand::RemoveTokenObserver` 0x0051B570: the movie's fscommand passes its argument as the label (0x0051B59C) and
+    /// sets no `fsc_retval`.
+    #[test]
+    fn remove_token_observer_0x0051ab70_is_the_movies_fscommand() {
+        let shared = Rc::new(Shared::default());
+        let id = shared.observers.borrow_mut().legacy(Some("a".into()), "A.B");
+        shared.observers.borrow_mut().legacy(Some("b".into()), "C.D");
+        *shared.retval.borrow_mut() = Some(Value::Number(1.0));
+        assert!(Fs(shared.clone()).on_fs_command("RemoveTokenObserver", "a"));
+        assert!(shared.observers.borrow().list.iter().all(|o| o.id != id));
+        assert_eq!(shared.observers.borrow().list.len(), 1);
+        assert_eq!(*shared.retval.borrow(), Some(Value::Number(1.0)));
     }
 
     /// `GuiMovie::HasTokenObserver` 0x00519340: with no observers held (the map's size 0, 0x00519346) no label is held, so
