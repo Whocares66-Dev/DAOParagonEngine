@@ -690,6 +690,80 @@ mod tests {
         assert!(!rig.is_position_blending());
     }
 
+    /// `RemoveBehaviour` (0x006C3960) takes out the record of the kind (+0, 0x006C39D5) and the key (+4, 0x006C39AB) asked.
+    #[test]
+    fn remove_behaviour_takes_out_the_record_of_that_kind_and_key() {
+        let mut rig = Rig::default();
+        rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
+        rig.add_behaviour(LOOK_AT, LOOK_AT_KEY);
+        rig.remove_behaviour(LOOK_AT, LOOK_AT_KEY);
+        assert!(!rig.has_behaviour(LOOK_AT, LOOK_AT_KEY));
+        assert_eq!(rig.behaviours().len(), 1);
+        rig.remove_behaviour(POSITION_BLEND, POSITION_KEY);
+        assert!(rig.behaviours().is_empty());
+    }
+
+    /// Records of only the key or only the kind stay (0x006C39AE, 0x006C39D7), in their order by key.
+    #[test]
+    fn remove_behaviour_keeps_the_others_in_order() {
+        let mut rig = Rig::default();
+        rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
+        rig.add_behaviour(LOOK_AT, LOOK_AT_KEY);
+        rig.add_behaviour(ORBIT, 2);
+        rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
+        rig.remove_behaviour(ORBIT, POSITION_KEY);
+        rig.remove_behaviour(POSITION_BLEND, 2);
+        assert_eq!(rig.behaviours().len(), 4);
+        rig.remove_behaviour(ORBIT, 2);
+        let left: Vec<(u32, i32)> = rig.behaviours().iter().map(|b| (b.kind, b.key)).collect();
+        assert_eq!(
+            left,
+            [
+                (POSITION_BLEND, POSITION_KEY),
+                (LOOK_AT, LOOK_AT_KEY),
+                (SCALAR_BLEND, FOV_KEY)
+            ]
+        );
+    }
+
+    /// No match, or an empty list (0x006C3977, 0x006C3987): nothing changes.
+    #[test]
+    fn remove_behaviour_with_no_match_changes_nothing() {
+        let mut rig = Rig::default();
+        rig.remove_behaviour(LOOK_AT, LOOK_AT_KEY);
+        assert!(rig.behaviours().is_empty());
+        rig.set_fov(30.0, 2.0, 1);
+        rig.add_behaviour(ORBIT, 2);
+        let before = rig.behaviours().to_vec();
+        rig.remove_behaviour(CUTSCENE_CAMERA, 2);
+        rig.remove_behaviour(SCALAR_BLEND, 2);
+        assert_eq!(rig.behaviours(), &before[..]);
+    }
+
+    /// The index goes on by 1 after a removal too (0x006C3A16): of two matches side by side the second, moved into the
+    /// emptied place, is not looked at and stays; matches apart are all taken out.
+    #[test]
+    fn remove_behaviour_passes_over_the_match_after_one_it_removes() {
+        // A kind past 5 excludes nothing, so two of it under one key sit side by side.
+        let mut rig = Rig::default();
+        rig.add_behaviour(6, POSITION_KEY);
+        rig.add_behaviour(6, POSITION_KEY);
+        assert_eq!(rig.behaviours().len(), 2);
+        rig.remove_behaviour(6, POSITION_KEY);
+        assert_eq!(rig.behaviours().len(), 1);
+        assert!(rig.has_behaviour(6, POSITION_KEY));
+        // The orbit (mask 3) and the scalar blend (mask 4) do not exclude each other: orbit, scalar, orbit under one key.
+        let mut rig = Rig::default();
+        rig.add_behaviour(ORBIT, 5);
+        rig.add_behaviour(SCALAR_BLEND, 5);
+        rig.add_behaviour(ORBIT, 5);
+        let kinds: Vec<u32> = rig.behaviours().iter().map(|b| b.kind).collect();
+        assert_eq!(kinds, [ORBIT, SCALAR_BLEND, ORBIT]);
+        rig.remove_behaviour(ORBIT, 5);
+        let kinds: Vec<u32> = rig.behaviours().iter().map(|b| b.kind).collect();
+        assert_eq!(kinds, [SCALAR_BLEND]);
+    }
+
     /// `CameraRigBehaviour::CameraRigBehaviour` (0x006C23F0) clears every record the pool hands out: a new record holds no
     /// data, also where it takes the place of a filled one under its key, and running it moves nothing.
     #[test]
