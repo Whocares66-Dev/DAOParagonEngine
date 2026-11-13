@@ -715,12 +715,14 @@ impl Functions<'_> {
             // PREGAME's place, but only `-autologin` or command.ini writes it (0x00404B10), so a normal game always
             // takes the PREGAME path (game_modes.md "Byte and pending module"); the telemetry is not sent. The
             // credits' scene and the main menu are the host's.
+            // StackPopInteger at 0x0066A5E9 (a cell that is no int fails the command with -639, 0x0066A5F2).
             let credits = m.pop_int()? != 0;
-            self.world.interface.end_credits_music = credits;
-            self.world.interface.pregame_scene = if credits { 62 } else { -1 };
+            self.world.interface.end_credits_music = credits; // 0x0066A61D
+            // ToggleGamePause's flag follows the unpause.
             self.world.interface.paused = false;
-            // Filed, not switched: ReturnToStartMenu asks (`GameModeController::SetGameMode`, the CALL at 0x005DD51F).
-            self.world.interface.set_game_mode(GameMode::Pregame, false); // CALL 0x005DD51F
+            // `ReturnToStartMenu(credits)`, the CALL at 0x0066A633: unpaused through SetPaused, the pregame scene, and GM_PREGAME
+            // filed, not switched (the controller's update takes it).
+            self.world.return_to_start_menu(credits); // CALL 0x0066A633
             self.log.push(if credits {
                 "gui: start menu, credits first".to_owned()
             } else {
