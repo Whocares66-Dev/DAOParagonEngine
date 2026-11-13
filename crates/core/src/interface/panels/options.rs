@@ -1022,6 +1022,71 @@ mod tests {
         assert_eq!(o.number("VideoOptions.AntialiasingLevel"), 2.0);
     }
 
+    /// `GUIOptions::Close` (0x0072EC00, `RevertAll` 0x005E5F60 copying every group back from the saved options): every value
+    /// changed while the screen was up is the show's again, in each group, and one set that the show did not have is gone.
+    #[test]
+    fn close_0x0072ec00_puts_every_option_back_to_the_shows() {
+        let mut o = options();
+        o.set("GameOptions.DifficultyLevel", "3");
+        o.backup();
+        o.set("GameOptions.DifficultyLevel", "0");
+        o.set("GameOptions.ShowGore", "0");
+        o.set("VideoOptions.UseVSync", "0");
+        o.set("AudioOptions.MusicVolume", "7");
+        o.set("Nothing.Here", "1");
+        o.revert();
+        assert_eq!(o.difficulty(), 3);
+        assert_eq!(
+            o.get(&["GameOptions", "ShowGore"]).as_deref(),
+            Some(start("GameOptions.ShowGore"))
+        );
+        assert_eq!(
+            o.get(&["VideoOptions", "UseVSync"]),
+            options().get(&["VideoOptions", "UseVSync"])
+        );
+        assert_eq!(
+            o.get(&["AudioOptions", "MusicVolume"]).as_deref(),
+            Some(start("AudioOptions.MusicVolume"))
+        );
+        assert_eq!(o.get(&["Nothing", "Here"]), None);
+        assert_eq!(o.resolution(), (1920, 1200));
+    }
+
+    /// The close's copy of the video group rebuilds the choices (`CopyTabFrom` 0x005E49C0, group 4 ->
+    /// `BuildResolutionChoices` 0x005E40F0): a resolution or anti-aliasing choice not applied is dropped, the screen reads the
+    /// current options' places again, and an OK after the close applies nothing of it.
+    #[test]
+    fn close_0x0072ec00_drops_a_choice_not_applied() {
+        let mut o = options();
+        o.set("VideoOptions.AntialiasingLevel", "4");
+        o.commit();
+        let resolution = place_of(&o, (1920, 1200));
+        let level = SAMPLES.iter().position(|&s| s == 4).unwrap().to_string();
+        o.backup();
+        o.set(SCREEN_RES_INDEX, "0");
+        o.set(ANTIALIAS_INDEX, "0");
+        o.revert();
+        assert_eq!(o.get(&[SCREEN_RES_INDEX]), Some(resolution));
+        assert_eq!(o.get(&[ANTIALIAS_INDEX]), Some(level));
+        o.commit();
+        assert_eq!(o.resolution(), (1920, 1200));
+        assert_eq!(o.number("VideoOptions.AntialiasingLevel"), 4.0);
+    }
+
+    /// A second close with nothing changed between (`RevertAll` 0x005E5F60 copying the same saved values again) changes no
+    /// value: the options are as the first close left them.
+    #[test]
+    fn close_0x0072ec00_twice_changes_nothing_the_second_time() {
+        let mut o = options();
+        o.backup();
+        o.set("GameOptions.DifficultyLevel", "0");
+        o.set(SCREEN_RES_INDEX, "0");
+        assert!(o.revert() > 0);
+        let first = (o.difficulty(), o.get(&[SCREEN_RES_INDEX]), o.resolution());
+        assert_eq!(o.revert(), 0);
+        assert_eq!((o.difficulty(), o.get(&[SCREEN_RES_INDEX]), o.resolution()), first);
+    }
+
     #[test]
     fn cancel_puts_back_what_ok_kept() {
         let mut o = options();

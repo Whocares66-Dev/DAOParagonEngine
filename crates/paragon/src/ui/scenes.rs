@@ -324,6 +324,26 @@ mod tests {
         assert!(def(Screen::Inventory).on_close.is_some() && def(Screen::Inventory).on_show.is_none());
     }
 
+    /// `GUIOptions::Close` (0x0072EC00): however the options screen goes (a Tab to another screen here), its revert is the
+    /// Options row's close hook, told as the screen goes, the generic close being the screen taken down (the tail jump at
+    /// 0x0072EC11 to `GUIScene::Close` 0x00A55910).
+    #[test]
+    fn close_0x0072ec00_reverts_whenever_the_options_screen_goes() {
+        let row = |screen| SCENES.iter().position(|d| d.screen == screen).unwrap();
+        let mut was = vec![false; SCENES.len()];
+        let mut now = was.clone();
+        now[row(Screen::Options)] = true;
+        edges(&mut was, &now);
+        now[row(Screen::Options)] = false;
+        now[row(Screen::Journal)] = true;
+        let (gone, _) = edges(&mut was, &now);
+        assert_eq!(gone, vec![row(Screen::Options)]);
+        assert_eq!(
+            def(Screen::Options).on_close.map(|h| h as usize),
+            Some(crate::ui::options_menu::close as Hook as usize)
+        );
+    }
+
     /// The journal's `Close` (0x00707CB0) runs as its screen goes, after the base close (0x00707CD6) has taken it down.
     #[test]
     fn the_journal_runs_its_close_when_its_screen_goes() {
