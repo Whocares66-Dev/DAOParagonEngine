@@ -590,6 +590,60 @@ mod tests {
         assert!(ItemFilter::Other.accepts(&plain));
     }
 
+    /// `ItemFilterOther::Accept` (0x0080E0C0): any bit of 0xD9EF7 refuses the item, crafting tag or not.
+    #[test]
+    fn the_other_tab_refuses_a_mask_with_an_equipment_slot() {
+        for mask in [
+            1,
+            2,
+            4,
+            0x10,
+            0x80,
+            0x200,
+            0x1000,
+            0x8000,
+            0x10000,
+            0x40000,
+            0x80000,
+            0x8 | 0x10,
+        ] {
+            assert!(!ItemFilter::Other.accepts(&slotted(mask)), "{mask:#x}");
+            let crafting = ItemView {
+                slots: mask,
+                ..tagged("gen_im_cft_x")
+            };
+            assert!(!ItemFilter::Other.accepts(&crafting), "{mask:#x}");
+        }
+    }
+
+    /// No bit of 0xD9EF7 and no crafting tag: an empty mask or bits outside it alone are other items.
+    #[test]
+    fn the_other_tab_accepts_an_untagged_item_without_those_slots() {
+        for mask in [
+            0,
+            0x8,
+            0x100,
+            0x2000,
+            0x4000,
+            0x20000,
+            0x8 | 0x100 | 0x2000 | 0x4000 | 0x20000,
+        ] {
+            assert!(ItemFilter::Other.accepts(&slotted(mask)), "{mask:#x}");
+        }
+    }
+
+    /// The other tab reads the mask and the tag alone: plot and trade state change nothing.
+    #[test]
+    fn the_other_tab_tests_only_the_mask_and_tag() {
+        let odd = |slots| ItemView {
+            plot: true,
+            store_flag: 2,
+            ..slotted(slots)
+        };
+        assert!(ItemFilter::Other.accepts(&odd(0)));
+        assert!(!ItemFilter::Other.accepts(&odd(1)));
+    }
+
     #[test]
     fn the_buy_back_tab_lists_anything_with_a_trade_state() {
         // ItemFilterBuybackSellback::Accept 0x0080E120: item +0x5C0 non-zero, whichever list it is.
