@@ -20,6 +20,8 @@
 //! through the instance's vtable (0x00B593C0 is `CSpeedTreeWind::Advance`, 0x00B593E0 `GetLeafAngleMatrix`): nothing in the exe's
 //! own code calls them directly.
 
+use crate::angle::normalized;
+
 /// The area's wind as `LoadWinds` is given it (core's `wind::WindOf`, `dl_wind_read`): strength, direction, the gusts'
 /// strengths, the frequency a second, the gusts' durations.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -133,11 +135,6 @@ pub struct Smoother {
 }
 
 impl Smoother {
-    fn set(&mut self, v: f32) {
-        self.target = v;
-        self.value = v;
-    }
-
     /// `Smoother::Advance` 0x00A56140: one step toward the target, `dt` clamped to at most 1 (a NaN kept, 0x00A5614D). With
     /// a limit of 0 the step is taken as it is and not remembered (0x00A5617F). Otherwise a step no larger than the last
     /// (or unordered against it, 0x00A561A9), an interval not above 0 (0x00A561B8) or a last interval not above 0
@@ -338,30 +335,19 @@ pub struct Wind {
 }
 
 impl Wind {
-    /// A wind at rest, its strength and direction set (`SetStrengthAndDirection` 0x00A56450 with `all`: the smoothers'
-    /// targets and values together; the direction is normalised, and the strength clamped to 0 to 1).
+    /// A wind at rest, its strength and direction set by [`Wind::set_strength_and_direction`] with `all`, as `LoadWnd`
+    /// 0x00A57680 sets them (0x00A57807).
     pub fn new(parameters: WindParameters, direction: [f32; 3]) -> Self {
-        let length = direction.iter().map(|d| d * d).sum::<f32>().sqrt();
-        let unit = if length == 0.0 {
-            [0.0; 3]
-        } else {
-            direction.map(|d| d / length)
-        };
-        let mut strength = Smoother::default();
-        strength.set(parameters.strength.clamp(0.0, 1.0));
-        let mut smoothers = [Smoother::default(); 3];
-        for (s, d) in smoothers.iter_mut().zip(unit) {
-            s.set(d);
-        }
         // `SetMatrixAndLeafAngleCounts` 0x00A56B10 and `SetNumWindMatricesAndLeafAngles` 0x00A571F0: 1 to 7 matrices, at least one leaf angle.
         let n = parameters.matrices.clamp(1, 7);
         let leaves = parameters.leaf_angles.max(1);
-        Self {
+        let strength = parameters.strength;
+        let mut wind = Self {
             time: 0.0,
             gust: 0.0,
             gust_end: 0.0,
-            strength,
-            direction: smoothers,
+            strength: Smoother::default(),
+            direction: [Smoother::default(); 3],
             branch_x: Oscillation::new(n),
             branch_y: Oscillation::new(n),
             rocking: Oscillation::new(leaves),
@@ -371,6 +357,26 @@ impl Wind {
             phase: 0.0,
             leaf_matrices: vec![IDENTITY; leaves],
             parameters,
+        };
+        wind.set_strength_and_direction(strength, direction, true);
+        wind
+    }
+
+    /// `SetStrengthAndDirection` 0x00A56450: the strength clamped to 0 to 1 (above 1 is 1, below 0 is 0, a NaN kept:
+    /// 0x00A56467, 0x00A5647D) becomes the wind's (+0x34) and its strength smoother's target (+0x44); the direction,
+    /// [`normalized`] (`Vector3::Normalized` 0x00451A30 at 0x00A56498, so one too short is (1, 0, 0)), the direction
+    /// smoothers' targets (+0x54, +0x64, +0x74). With `all` the smoothers' values (+0x48, +0x58, +0x68, +0x78) take
+    /// them too, so the wind is there at once; without, it moves toward them as it advances.
+    pub fn set_strength_and_direction(&mut self, strength: f32, direction: [f32; 3], all: bool) {
+        let strength = strength.clamp(0.0, 1.0);
+        self.parameters.strength = strength;
+        let unit = normalized(direction);
+        let smoothers = std::iter::once(&mut self.strength).chain(&mut self.direction);
+        for (smoother, v) in smoothers.zip([strength, unit[0], unit[1], unit[2]]) {
+            smoother.target = v;
+            if all {
+                smoother.value = v;
+            }
         }
     }
 
@@ -1285,6 +1291,128 @@ mod tests {
         for (i, v) in again.iter().enumerate() {
             assert_eq!(*v, oscillation_value(i, 3, 6.0, 30.0), "angle {i}");
         }
+    }
+
+    /// A wind of strength 1 blowing along x, its smoothers of the given response with no acceleration limit (so an
+    /// advance of 1 second at response 1 takes each value to its target), gusts of 0 to 1 at the given frequency.
+    fn settable_wind(response: f32, gust_frequency: f32) -> Wind {
+        let area = AreaWind::from_values(&[1.0, 1.0, 0.0, 0.0, 0.0, 1.0, gust_frequency, 2.0, 5.0]);
+        let parameters = WindParameters {
+            response,
+            limit: 0.0,
+            ..WindParameters::text_defaults(&area)
+        };
+        Wind::new(parameters, area.direction)
+    }
+
+    /// `SetStrengthAndDirection` 0x00A56450, 0x00A56467 to 0x00A56487: above 1 is 1, below 0 is 0, between is kept,
+    /// and a NaN (unordered, neither branch taken) is kept.
+    #[test]
+    fn set_strength_and_direction_clamps_the_strength_to_0_to_1() {
+        let mut wind = settable_wind(1.0, 0.0);
+        for (given, kept) in [(2.0, 1.0), (1.0, 1.0), (-0.5, 0.0), (0.0, 0.0), (0.3, 0.3)] {
+            wind.set_strength_and_direction(given, [1.0, 0.0, 0.0], true);
+            assert_eq!(wind.strength_and_direction().0, kept, "strength {given}");
+        }
+        wind.set_strength_and_direction(f32::NAN, [1.0, 0.0, 0.0], true);
+        assert!(wind.strength_and_direction().0.is_nan());
+    }
+
+    /// 0x00A56490: the clamped strength is the wind's own (+0x34), the base `WindInstance::Advance` 0x00A56BC0 adds the
+    /// gust to and scales the gust by: 0.25 with a full gust (max 1, `rand()` 32767) of 1 * 0.25 makes a target of 0.5,
+    /// where the strength the wind was made with (1) would make 1.
+    #[test]
+    fn set_strength_and_direction_sets_the_strength_advance_builds_on() {
+        let mut wind = settable_wind(1.0, 2.0);
+        wind.set_strength_and_direction(0.25, [1.0, 0.0, 0.0], false);
+        wind.advance(1.0, &mut no_rand, None);
+        assert_eq!(wind.strength_and_direction().0, 0.5);
+    }
+
+    /// 0x00A56498, `Vector3::Normalized` 0x00451A30: the direction is made unit length (multiplied by the float
+    /// reciprocal of its length), and one whose squared length is 1e-6 or less is (1, 0, 0), not zero.
+    #[test]
+    fn set_strength_and_direction_normalises_the_direction() {
+        let mut wind = settable_wind(1.0, 0.0);
+        wind.set_strength_and_direction(0.5, [3.0, 4.0, 0.0], true);
+        let k = 1.0 / 5.0_f32;
+        assert_eq!(wind.strength_and_direction().1, [k * 3.0, k * 4.0, 0.0]);
+        wind.set_strength_and_direction(0.5, [0.0, 0.0, -4.0], true);
+        assert_eq!(wind.strength_and_direction().1, [0.0, 0.0, -1.0]);
+        wind.set_strength_and_direction(0.5, [0.0, 0.0, 0.0], true);
+        assert_eq!(wind.strength_and_direction().1, [1.0, 0.0, 0.0]);
+        wind.set_strength_and_direction(0.5, [0.0, 5e-4, 0.0], true);
+        assert_eq!(
+            wind.strength_and_direction().1,
+            [1.0, 0.0, 0.0],
+            "squared length 2.5e-7"
+        );
+    }
+
+    /// `LoadWnd` 0x00A57680 sets a new wind with `all` (0x00A57807): a wind made with a zero direction and a strength
+    /// above 1 is at strength 1 along (1, 0, 0) at once.
+    #[test]
+    fn a_new_wind_has_its_strength_and_direction_set_with_all() {
+        let area = AreaWind::from_values(&[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 5.0]);
+        let parameters = WindParameters {
+            strength: 2.0,
+            ..WindParameters::text_defaults(&area)
+        };
+        let wind = Wind::new(parameters, [0.0; 3]);
+        assert_eq!(wind.strength_and_direction(), (1.0, [1.0, 0.0, 0.0]));
+    }
+
+    /// 0x00A5666D to 0x00A5667C: with `all` or without, the smoothers' targets (+0x44, +0x54, +0x64, +0x74) take the
+    /// strength and unit direction, so an advance that takes each value to its target lands on them.
+    #[test]
+    fn set_strength_and_direction_sets_the_targets_with_all_or_without() {
+        for all in [false, true] {
+            let mut wind = settable_wind(1.0, 0.0);
+            wind.set_strength_and_direction(0.5, [0.0, 2.0, 0.0], all);
+            wind.advance(1.0, &mut no_rand, None);
+            assert_eq!(wind.strength_and_direction(), (0.5, [0.0, 1.0, 0.0]), "all {all}");
+        }
+    }
+
+    /// 0x00A56681 to 0x00A56692: with `all` the smoothers' values (+0x48, +0x58, +0x68, +0x78) take them too, so the
+    /// wind gives them at once, and an advance toward the same targets keeps them.
+    #[test]
+    fn set_strength_and_direction_with_all_sets_the_values_at_once() {
+        let mut wind = settable_wind(0.5, 0.0);
+        wind.set_strength_and_direction(0.5, [0.0, 0.0, 3.0], true);
+        assert_eq!(wind.strength_and_direction(), (0.5, [0.0, 0.0, 1.0]));
+        wind.advance(1.0, &mut no_rand, None);
+        assert_eq!(wind.strength_and_direction(), (0.5, [0.0, 0.0, 1.0]));
+    }
+
+    /// JZ at 0x00A5667F: without `all` the values stay as they were, and an advance at response 0.5 moves them half
+    /// way to the new targets.
+    #[test]
+    fn set_strength_and_direction_without_all_leaves_the_values_to_follow() {
+        let mut wind = settable_wind(0.5, 0.0);
+        wind.set_strength_and_direction(0.5, [0.0, 1.0, 0.0], false);
+        assert_eq!(wind.strength_and_direction(), (1.0, [1.0, 0.0, 0.0]));
+        wind.advance(1.0, &mut no_rand, None);
+        assert_eq!(wind.strength_and_direction(), (0.75, [0.5, 0.5, 0.0]));
+    }
+
+    /// 0x00A56450 to 0x00A566B2 writes only the strength and the smoothers: the phase accumulator, the wind matrices and
+    /// the leaf angles are as the last advance left them.
+    #[test]
+    fn set_strength_and_direction_leaves_the_rest_of_the_wind() {
+        let mut wind = settable_wind(0.5, 0.0);
+        wind.advance(0.5, &mut no_rand, None);
+        wind.advance(1.0, &mut no_rand, None);
+        let elapsed = wind.get_elapsed_time();
+        let matrix = *wind.get_wind_matrix(0).unwrap();
+        let mut rock = [0.0; 8];
+        assert!(wind.get_rock_angles(&mut rock));
+        wind.set_strength_and_direction(0.1, [0.0, 1.0, 0.0], true);
+        assert_eq!(wind.get_elapsed_time(), elapsed);
+        assert_eq!(*wind.get_wind_matrix(0).unwrap(), matrix);
+        let mut after = [0.0; 8];
+        assert!(wind.get_rock_angles(&mut after));
+        assert_eq!(after, rock);
     }
 
     /// `WindInstance::Advance` 0x00A56BC0 fills the leaf rocking with the interval and the strength raised to the leaf
