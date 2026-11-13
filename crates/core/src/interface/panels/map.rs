@@ -66,10 +66,17 @@ impl AreaMap {
     /// is the one taken off, over Bottom - Top, +0x50C), each times the area's map size (+0x578, +0x57C). That size
     /// is `pixels`: `CCArea::SetCurrent` (0x006880E0) writes +0x578 and +0x57C as the area's two fractions (+0x54C, +0x55C: `width`
     /// and `height`) times the map texture's width and height (0x00688273, 0x00688282).
+    ///
+    /// The two differences and their quotient are worked unrounded (x87, 0x0060CAA9-0x0060CAAF) and the quotient rounded to a
+    /// float (0x0060CAB1) before the float product with the size.
     pub fn world_to_map_position(&self, x: f32, y: f32) -> (f32, f32) {
+        let fraction = |v: f32, from: f32, to: f32| {
+            let from = f64::from(from);
+            ((f64::from(v) - from) / (f64::from(to) - from)) as f32
+        };
         (
-            (x - self.left) / (self.right - self.left) * self.pixels.0,
-            (y - self.top) / (self.bottom - self.top) * self.pixels.1,
+            fraction(x, self.left, self.right) * self.pixels.0,
+            fraction(y, self.top, self.bottom) * self.pixels.1,
         )
     }
 }
@@ -493,13 +500,55 @@ mod framing_tests {
         }
     }
 
-    /// The picture's top is the world's Top: north (+y) goes up the picture, so a place at Top is at pixel 0.
+    /// 0x0060CA9A-0x0060CABD: x is (x - Left) / (Right - Left) times the map's width in pixels (+0x578).
     #[test]
-    fn the_map_runs_from_the_left_and_down_from_the_top() {
+    fn x_runs_from_left_to_right_across_the_maps_width() {
+        let m = AreaMap {
+            pixels: (400.0, 900.0),
+            ..map()
+        };
+        assert_eq!(m.world_to_map_position(100.0, 150.0).0, 0.0);
+        assert_eq!(m.world_to_map_position(300.0, 150.0).0, 400.0);
+        assert_eq!(m.world_to_map_position(150.0, 150.0).0, 100.0);
+    }
+
+    /// 0x0060CABF-0x0060CADF: y is (y - Top) / (Bottom - Top) times the map's height (+0x57C): Top at pixel 0, north up the picture.
+    #[test]
+    fn y_runs_down_from_the_top_across_the_maps_height() {
+        let m = AreaMap {
+            pixels: (900.0, 400.0),
+            ..map()
+        };
+        assert_eq!(m.world_to_map_position(200.0, 250.0).1, 0.0);
+        assert_eq!(m.world_to_map_position(200.0, 50.0).1, 400.0);
+        assert_eq!(m.world_to_map_position(200.0, 200.0).1, 100.0);
+    }
+
+    /// FSTP float at 0x0060CAB1 and 0x0060CAD1: the fraction is a float before the size multiplies it. 1/3 as a float times 5
+    /// is the float above 5/3, where 5/3 itself rounds to the float below.
+    #[test]
+    fn the_fraction_is_rounded_to_a_float_before_the_size() {
+        let m = AreaMap {
+            left: 0.0,
+            right: 3.0,
+            top: 0.0,
+            bottom: 3.0,
+            pixels: (5.0, 5.0),
+            ..map()
+        };
+        let (x, y) = m.world_to_map_position(1.0, 1.0);
+        assert_eq!(x, (1.0f32 / 3.0) * 5.0);
+        assert_eq!(x, 1.666_666_75);
+        assert_ne!(x, 5.0f32 / 3.0);
+        assert_eq!(y, x);
+    }
+
+    /// No branch in 0x0060CA10: places outside the rectangle go on past the picture's edges, not clamped.
+    #[test]
+    fn places_outside_the_rectangle_are_not_clamped() {
         let m = map();
-        assert_eq!(m.world_to_map_position(100.0, 250.0), (0.0, 0.0));
-        assert_eq!(m.world_to_map_position(300.0, 50.0), (400.0, 400.0));
-        assert_eq!(m.world_to_map_position(200.0, 150.0), (200.0, 200.0));
+        assert_eq!(m.world_to_map_position(-100.0, 450.0), (-400.0, -400.0));
+        assert_eq!(m.world_to_map_position(500.0, -150.0), (800.0, 800.0));
     }
 
     /// The camera icon turns by the way the camera looks (read in the running game: looking along -x gives 90, along +x -90,
