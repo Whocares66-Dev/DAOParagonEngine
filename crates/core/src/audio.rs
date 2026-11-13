@@ -569,8 +569,12 @@ pub fn update_playback_limits(group: &mut [LimitedVoice], listener: [f32; 3]) ->
     let mut limit = 0;
     let mut by_distance: Vec<(f32, LimitedVoice)> = Vec::with_capacity(group.len());
     for v in group.iter() {
-        let d = [v.at[0] - listener[0], v.at[1] - listener[1], v.at[2] - listener[2]].map(f64::from);
-        let squared = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) as f32;
+        let squared =
+            v.at.iter()
+                .zip(listener)
+                .map(|(&a, l)| f64::from(a - l))
+                .map(|d| d * d)
+                .sum::<f64>() as f32;
         by_distance.push((squared.sqrt(), *v));
         if v.max_playbacks > 0 {
             limit = v.max_playbacks;
