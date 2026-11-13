@@ -222,6 +222,11 @@ pub struct Walker {
     /// at each call, so cut only while it runs in state 2 out of combat); kept in the other states, where the anim input still
     /// multiplies the speed by it (`PushAnimInput` 0x00A63520). None: not yet computed, 1.
     pub slope: Option<f32>,
+    /// The height of the position the anim controller's last input held (`MovementAnimController::SetInput` 0x00A6B180 keeps
+    /// the input it replaces at +0x80, its z at +0x88), which `ComputeMoveFlags` (0x00A6A0B0) compares this frame's with for
+    /// bit 0x40. None before the first input: the controller's first frame is compared with itself (its constructor's value
+    /// is not read).
+    pub anim_z: Option<f32>,
     /// The movement tree's weights as the animation has them (`paragon_core::movement::MoveWeights`: each moves toward the
     /// controller's target at 4 a second). Mode 8 (a stop) sets no weights, so they stand through it; they are zeroed once the
     /// tree has faded in idle (`DeactivateWhenFaded` 0x00A69DF0 -> `ZeroTreeWeights` 0x00A69CF0; also `HardStop`, `SetCombat` and

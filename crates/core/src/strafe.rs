@@ -124,14 +124,16 @@ pub struct Strafe {
     pub right: bool,
 }
 
-/// `ComputeMoveFlags`' strafing branch: `angle` the degrees between the move direction and the facing
-/// (`Vector::AngleBetween`), `cross_z` the z of their cross product (move direction x facing).
+/// `ComputeMoveFlags`' strafing branch (0x00A6A14C..0x00A6A21C, [`crate::movement::compute_move_flags`]): `angle` the degrees
+/// between the move direction and the facing (`Vector3::AngleBetween`), `cross_z` the z of their cross product (move
+/// direction x facing). Every test is the exe's as its `FCOM` falls: an angle that is not under 89 nor over 91 (a NaN too)
+/// is the dead zone, and a side whose z is not under 0 (a NaN too, 0x00A6A209) is the right.
 pub fn strafe(angle: f32, cross_z: f32) -> Strafe {
     let (mut forward, mut backward) = (false, false);
     let s = if angle < 89.0 {
         forward = true;
         if angle >= 1.0 { (90.0 - angle) / 90.0 } else { 1.0 }
-    } else if angle <= 91.0 {
+    } else if !(angle > 91.0) {
         0.0
     } else {
         backward = true;
@@ -143,7 +145,7 @@ pub fn strafe(angle: f32, cross_z: f32) -> Strafe {
         backward,
         s,
         left: sided && cross_z < 0.0,
-        right: sided && cross_z >= 0.0,
+        right: sided && !(cross_z < 0.0),
     }
 }
 

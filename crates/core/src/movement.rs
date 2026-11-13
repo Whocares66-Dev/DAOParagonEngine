@@ -384,35 +384,115 @@ impl MoveWeights {
     }
 }
 
-/// The anim controller's reading of the controller's state (`MovementAnimController::ComputeMoveFlags` 0x00A6A0B0, with no
-/// move target: its strafe bits come with `+0x6F`, the combat strafe, which `walk.rs` has its own for). The inputs are the
-/// move direction (+0xF0), the desired facing (+0x100), the creature's facing (+0x110) and the speed (+0x134, the controller's
-/// speed times its slope factor).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MoveFlags {
-    /// Bit 1: moving forward (speed above 0, the move direction against the desired facing not at or under 0).
-    pub forward: bool,
-    /// Bit 2: moving backward (the same, at or under 0): `walkb` and `pausewalkb` (row 86), which Paragon has no tree
-    /// node for.
-    pub backward: bool,
-    /// Bits 4 and 8: the desired facing is not (to within the float's dot of 1.0) the creature's facing, a left or right
-    /// turn by the cross product's sign. The run's lean is asked only while one is set, and its controller reset while
-    /// none is (0x00A6B7A0, 0x00A69BD0).
-    pub turning: bool,
+/// What the anim controller's input holds when it reads its flags (`MovementAnimController::SetInput` 0x00A6B180, filled by
+/// `MovementController::PushAnimInput` 0x00A63520): this frame's and the last frame's position heights (+0xE8 and +0x88, the
+/// z of the input's position and of the input `SetInput` kept), the move direction (+0xF0, the controller's +0x80), the
+/// desired facing (+0x100, +0x90), the creature's facing (+0x110, +0xA0), the speed (+0x134, the controller's speed times its
+/// slope factor) and whether the combat strafe reads it (+0x6F: the anim controller's +0x6C with the controller's move
+/// target, +0xF8).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MoveInput {
+    pub move_direction: [f32; 3],
+    pub desired_facing: [f32; 3],
+    pub facing: [f32; 3],
+    pub speed: f32,
+    pub z: f32,
+    pub previous_z: f32,
+    pub strafing: bool,
 }
 
-pub fn move_flags(move_direction: [f32; 2], desired_facing: [f32; 2], facing: [f32; 2], speed: f32) -> MoveFlags {
-    let dot = |a: [f32; 2], b: [f32; 2]| a[0] * b[0] + a[1] * b[1];
-    let mut flags = MoveFlags {
-        turning: dot(desired_facing, facing) < 1.0,
-        ..MoveFlags::default()
-    };
-    if speed > 0.0 {
-        if dot(move_direction, desired_facing) <= 0.0 {
-            flags.backward = true;
-        } else {
-            flags.forward = true;
+/// How far the input's height must move between two frames for bit 0x40 (the float at 0x00B59AB8, compared at 0x00A6A287).
+pub const HEIGHT_CHANGE: f32 = 1e-6;
+
+/// The anim controller's flags (`MovementAnimController::ComputeMoveFlags` 0x00A6A0B0, its +0x40 for `Update` 0x00A6BF00,
+/// which moves on bits 1, 2, 0x10 and 0x20) and the strafe's weight it leaves at +0x4C.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MoveFlags {
+    /// Bit 1: moving forward. Without the strafe the move direction against the desired facing is above 0; with it the angle
+    /// between the move direction and the facing is under 89 degrees.
+    pub forward: bool,
+    /// Bit 2: moving backward. Without the strafe that dot is not above 0 (`walkb` and `pausewalkb`, row 86, which Paragon
+    /// has no tree node for); with it the angle is over 91 degrees.
+    pub backward: bool,
+    /// Bit 4: the desired facing is not the facing (their dot under 1.0) and lies counter-clockwise of it (the z of
+    /// facing x desired above 0).
+    pub turn_left: bool,
+    /// Bit 8: the desired facing is not the facing and that z is not above 0.
+    pub turn_right: bool,
+    /// Bit 0x10: strafing between 1 and 179 degrees with the z of move direction x facing under 0.
+    pub strafe_left: bool,
+    /// Bit 0x20: the same with that z not under 0.
+    pub strafe_right: bool,
+    /// Bit 0x40: moving without the strafe, the input's height moved more than [`HEIGHT_CHANGE`] since the last input.
+    pub height_changed: bool,
+    /// +0x4C: the strafe's forward or backward leaf weight (`s`, [`crate::strafe::strafe`]); 1 unless the strafe set it.
+    pub strafe_weight: f32,
+}
+
+impl MoveFlags {
+    /// Either turn bit (4 or 8): the run's lean is asked only while one is set, and its controller reset while none is
+    /// (0x00A6B7A0, 0x00A69BD0).
+    pub fn turning(&self) -> bool {
+        self.turn_left || self.turn_right
+    }
+
+    /// The strafe's reading as `UpdateStrafeWeights` (0x00A6B9B0, [`crate::strafe::weights`]) takes it.
+    pub fn strafe(&self) -> crate::strafe::Strafe {
+        crate::strafe::Strafe {
+            forward: self.forward,
+            backward: self.backward,
+            s: self.strafe_weight,
+            left: self.strafe_left,
+            right: self.strafe_right,
         }
+    }
+}
+
+/// `MovementAnimController::ComputeMoveFlags` (0x00A6A0B0):
+/// - The turn bits whatever the speed: where the dot of the facing and the desired facing (y, x, then z) is under 1.0, bit 4
+///   for a z of facing x desired above 0, else bit 8 (0x00A6A0BD..0x00A6A127). The strafe's weight is set to 1 (0x00A6A12E).
+/// - Nothing more unless the speed is above 0 (0x00A6A131, so not for a NaN).
+/// - Without the strafe: bit 1 where the move direction's dot with the desired facing is above 0, else bit 2; and bit 0x40
+///   where the height moved (0x00A6A22A..0x00A6A294).
+/// - With it: the angle between the move direction and the facing (`Vector3::AngleBetween` 0x004D4C90) and the z of their
+///   cross product (`Vector3::Cross` 0x00451AF0) read by [`crate::strafe::strafe`] (0x00A6A14C..0x00A6A21C).
+pub fn compute_move_flags(input: &MoveInput) -> MoveFlags {
+    use crate::angle::{angle_between, cross, dot3};
+    let mut flags = MoveFlags {
+        forward: false,
+        backward: false,
+        turn_left: false,
+        turn_right: false,
+        strafe_left: false,
+        strafe_right: false,
+        height_changed: false,
+        strafe_weight: 1.0,
+    };
+    if dot3(input.facing, input.desired_facing) < 1.0 {
+        if cross(input.facing, input.desired_facing)[2] > 0.0 {
+            flags.turn_left = true;
+        } else {
+            flags.turn_right = true;
+        }
+    }
+    if !(0.0 < input.speed) {
+        return flags;
+    }
+    if input.strafing {
+        let angle = angle_between(input.move_direction, input.facing);
+        let st = crate::strafe::strafe(angle, cross(input.move_direction, input.facing)[2]);
+        flags.forward = st.forward;
+        flags.backward = st.backward;
+        flags.strafe_weight = st.s;
+        flags.strafe_left = st.left;
+        flags.strafe_right = st.right;
+    } else {
+        if 0.0 < dot3(input.move_direction, input.desired_facing) {
+            flags.forward = true;
+        } else {
+            flags.backward = true;
+        }
+        flags.height_changed = (input.previous_z - input.z).abs() > HEIGHT_CHANGE;
     }
     flags
 }
@@ -1457,24 +1537,145 @@ mod tests {
         assert_eq!(w.left, 0.5);
     }
 
-    /// 0x00A6A0B0: the turn bits are on while the desired facing is not the facing (the dot under 1.0), forward and backward
-    /// by the move direction against the desired facing, and only with a speed.
+    fn move_input(m: [f32; 3], d: [f32; 3], f: [f32; 3], speed: f32, strafing: bool) -> MoveInput {
+        MoveInput {
+            move_direction: m,
+            desired_facing: d,
+            facing: f,
+            speed,
+            strafing,
+            ..MoveInput::default()
+        }
+    }
+
+    const UP: [f32; 3] = [0.0, 1.0, 0.0];
+
+    /// 0x00A6A0BD..0x00A6A127: a desired facing off the facing (their dot under 1.0) sets bit 4 for a z of facing x desired
+    /// above 0, else bit 8; at the facing, or a NaN, neither; whatever the speed.
     #[test]
-    fn the_move_flags_read_the_facing_the_way_and_the_speed() {
-        let flags = move_flags([0.0, 1.0], [0.0, 1.0], [0.0, 1.0], 3.5);
+    fn the_turn_bits_read_the_side_of_the_desired_facing_whatever_the_speed() {
+        for speed in [3.5, 0.0] {
+            let left = compute_move_flags(&move_input(UP, [-1.0, 0.0, 0.0], UP, speed, false));
+            assert!(left.turn_left && !left.turn_right && left.turning());
+            let right = compute_move_flags(&move_input(UP, [1.0, 0.0, 0.0], UP, speed, false));
+            assert!(right.turn_right && !right.turn_left);
+        }
+        // Straight behind: the z is 0, not above it: bit 8.
+        let behind = compute_move_flags(&move_input(UP, [0.0, -1.0, 0.0], UP, 1.0, false));
+        assert!(behind.turn_right && !behind.turn_left);
+        let faced = compute_move_flags(&move_input(UP, UP, UP, 1.0, false));
+        assert!(!faced.turning());
+        let nan = compute_move_flags(&move_input(UP, [f32::NAN, 0.0, 0.0], UP, 1.0, false));
+        assert!(!nan.turning());
+    }
+
+    /// 0x00A6A12E: the strafe's weight is 1 unless the strafe sets it, a call with no speed included.
+    #[test]
+    fn the_strafe_weight_is_one_unless_the_strafe_sets_it() {
         assert_eq!(
-            flags,
-            MoveFlags {
-                forward: true,
-                backward: false,
-                turning: false
-            }
+            compute_move_flags(&move_input(UP, UP, UP, 3.0, false)).strafe_weight,
+            1.0
         );
-        let turning = move_flags([0.0, 1.0], [0.0, 1.0], [1.0, 0.0], 3.5);
-        assert!(turning.turning && turning.forward);
-        assert!(move_flags([0.0, -1.0], [0.0, 1.0], [0.0, 1.0], 1.0).backward);
-        let still = move_flags([0.0, 1.0], [0.0, 1.0], [1.0, 0.0], 0.0);
-        assert!(still.turning && !still.forward && !still.backward);
+        assert_eq!(
+            compute_move_flags(&move_input([1.0, 0.0, 0.0], UP, UP, 0.0, true)).strafe_weight,
+            1.0
+        );
+        assert_eq!(
+            compute_move_flags(&move_input([1.0, 0.0, 0.0], UP, UP, 3.0, true)).strafe_weight,
+            0.0
+        );
+    }
+
+    /// 0x00A6A131: with no speed above 0 (none, under 0, NaN) only the turn bits are read.
+    #[test]
+    fn without_a_speed_only_the_turn_bits_are_set() {
+        for speed in [0.0, -1.0, f32::NAN] {
+            for strafing in [false, true] {
+                let mut input = move_input([1.0, 1.0, 0.0], [1.0, 0.0, 0.0], UP, speed, strafing);
+                input.previous_z = 5.0;
+                let f = compute_move_flags(&input);
+                assert!(f.turn_right, "{speed} {strafing}");
+                assert!(!f.forward && !f.backward && !f.strafe_left && !f.strafe_right && !f.height_changed);
+            }
+        }
+    }
+
+    /// 0x00A6A22A..0x00A6A266: without the strafe, bit 1 where the move direction's dot with the desired facing is above 0,
+    /// else bit 2 (a dot of 0 or a NaN too).
+    #[test]
+    fn without_the_strafe_forward_and_backward_are_the_way_against_the_desired_facing() {
+        let ahead = compute_move_flags(&move_input(UP, UP, UP, 1.0, false));
+        assert!(ahead.forward && !ahead.backward);
+        let across = compute_move_flags(&move_input([1.0, 0.0, 0.0], UP, UP, 1.0, false));
+        assert!(across.backward && !across.forward, "a dot of 0 is backward");
+        let back = compute_move_flags(&move_input([0.0, -1.0, 0.0], UP, UP, 1.0, false));
+        assert!(back.backward);
+        let nan = compute_move_flags(&move_input([f32::NAN, 0.0, 0.0], UP, UP, 1.0, false));
+        assert!(nan.backward && !nan.forward);
+    }
+
+    /// 0x00A6A269..0x00A6A294: without the strafe, bit 0x40 where the height moved more than [`HEIGHT_CHANGE`] since the last
+    /// input; exactly that much does not.
+    #[test]
+    fn a_height_moved_past_the_tolerance_sets_bit_0x40() {
+        let at = |previous_z: f32| {
+            let mut input = move_input(UP, UP, UP, 1.0, false);
+            input.previous_z = previous_z;
+            compute_move_flags(&input).height_changed
+        };
+        assert!(at(2e-6));
+        assert!(at(-0.5));
+        assert!(!at(HEIGHT_CHANGE));
+        assert!(!at(0.0));
+    }
+
+    /// 0x00A6A163..0x00A6A1D0: with the strafe the angle between the move direction and the facing reads the bits and the
+    /// weight: forward under 89 degrees ((90 - angle) / 90 from 1 degree, else 1), none from 89 to 91 (a NaN too, weight 0),
+    /// backward over 91 ((angle - 90) / 90 to 179, else 1). `UpdateStrafeWeights` takes the reading as it is.
+    #[test]
+    fn the_strafe_reads_the_angle_between_the_way_and_the_facing() {
+        let ahead = compute_move_flags(&move_input(UP, UP, UP, 1.0, true));
+        assert!(ahead.forward && !ahead.backward && ahead.strafe_weight == 1.0);
+        assert_eq!(crate::strafe::weights(ahead.strafe()), [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let back = compute_move_flags(&move_input([0.0, -1.0, 0.0], UP, UP, 1.0, true));
+        assert!(back.backward && !back.forward && back.strafe_weight == 1.0);
+        let side = compute_move_flags(&move_input([1.0, 0.0, 0.0], UP, UP, 1.0, true));
+        assert!(!side.forward && !side.backward && side.strafe_weight == 0.0);
+        let slant = compute_move_flags(&move_input([1.0, 1.0, 0.0], UP, UP, 1.0, true));
+        let angle = crate::angle::angle_between([1.0, 1.0, 0.0], UP);
+        assert!(slant.forward && slant.strafe_weight == (90.0 - angle) / 90.0);
+        // The branch's edges, as `strafe` reads them.
+        use crate::strafe::strafe;
+        assert!(strafe(88.9, 1.0).forward && !strafe(89.0, 1.0).forward);
+        assert_eq!(strafe(0.5, 1.0).s, 1.0);
+        assert!(!strafe(91.0, 1.0).backward && strafe(91.1, 1.0).backward);
+        assert_eq!(strafe(179.5, 1.0).s, 1.0);
+        let nan = strafe(f32::NAN, 1.0);
+        assert!(!nan.forward && !nan.backward && nan.s == 0.0);
+    }
+
+    /// 0x00A6A1D3..0x00A6A21C: strictly between 1 and 179 degrees the side is bit 0x10 for a z of way x facing under 0, else
+    /// bit 0x20 (a NaN too); at the ends none.
+    #[test]
+    fn the_strafe_side_is_the_cross_products_sign_inside_the_ends() {
+        let right = compute_move_flags(&move_input([1.0, 1.0, 0.0], UP, UP, 1.0, true));
+        assert!(right.strafe_right && !right.strafe_left);
+        let left = compute_move_flags(&move_input([-1.0, 1.0, 0.0], UP, UP, 1.0, true));
+        assert!(left.strafe_left && !left.strafe_right);
+        let ahead = compute_move_flags(&move_input(UP, UP, UP, 1.0, true));
+        assert!(!ahead.strafe_left && !ahead.strafe_right);
+        use crate::strafe::strafe;
+        assert!(strafe(90.0, f32::NAN).right && !strafe(90.0, f32::NAN).left);
+        assert!(!strafe(1.0, -1.0).left && !strafe(179.0, 1.0).right);
+    }
+
+    /// 0x00A6A146: the strafe reads neither the desired facing for forward and backward nor the height.
+    #[test]
+    fn the_strafe_reads_neither_the_desired_facing_nor_the_height() {
+        let mut input = move_input(UP, [0.0, -1.0, 0.0], UP, 1.0, true);
+        input.previous_z = 3.0;
+        let f = compute_move_flags(&input);
+        assert!(f.forward && !f.backward && !f.height_changed);
     }
 
     /// The walk and run cycles' rate: below, between and above the two speeds.

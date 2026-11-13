@@ -17,8 +17,8 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use paragon_core::SafeSearch;
 use paragon_core::movement::{
-    aim_along_path, controller_ms, follow_path, is_run_speed, move_flags, move_rate, ms_seconds, step_length,
-    update_speed,
+    MoveInput, aim_along_path, compute_move_flags, controller_ms, follow_path, is_run_speed, move_rate, ms_seconds,
+    step_length, update_speed,
 };
 use std::sync::{Arc, RwLock};
 
@@ -1367,22 +1367,29 @@ fn walk(
             let heading = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
             // Out of combat: its run is its exploring stance's (a creature with no commands has no combat).
             let exploring = !combat;
-            // The move flags (`ComputeMoveFlags` 0x00A6A0B0): the turn bits are on while the desired facing is not the facing.
-            let flags = move_flags(
-                walker.move_dir.to_array(),
-                walker.desired_facing.to_array(),
-                heading.to_array(),
-                anim_speed,
-            );
+            // The move flags (`ComputeMoveFlags` 0x00A6A0B0) of the anim controller's input (`PushAnimInput` 0x00A63520): the
+            // turn bits are on while the desired facing is not the facing; the strafe's bits and weight come with a move target
+            // in combat (+0x6F).
+            let z = at.translation.z;
+            let flags = compute_move_flags(&MoveInput {
+                move_direction: walker.move_dir.extend(0.0).to_array(),
+                desired_facing: walker.desired_facing.extend(0.0).to_array(),
+                facing: heading.extend(0.0).to_array(),
+                speed: anim_speed,
+                z,
+                previous_z: walker.anim_z.unwrap_or(z),
+                strafing: strafe.is_some(),
+            });
+            walker.anim_z = Some(z);
             // `ComputeRunLean` (0x00A6A9A0) asks the controller only while the turn bits are set (`UpdateMotionWeights`
             // 0x00A6B7A0), out of combat, with both lean clips, at the run speed (`IsRunSpeed` 0x00A69C70 of the animation's
             // speed, the slope's cut included) and no strafe bit (set only in combat, 0x00A6A0B0); otherwise the lean is 0.
             let leaning =
-                exploring && flags.turning && walker.run_lean.is_some() && is_run_speed(anim_speed, walker.run_speed);
+                exploring && flags.turning() && walker.run_lean.is_some() && is_run_speed(anim_speed, walker.run_speed);
             // `SetRunLeanWeights` (0x00A69BD0), run for a forward move out of combat, resets the controller (heading, lean and
             // rate forgotten) whenever the turn bits are clear; the lean is also reset on entering idle and stop (EnterIdle
             // 0x00A6ABF0, 0x00A6AD50).
-            if flags.forward && exploring && !flags.turning {
+            if flags.forward && exploring && !flags.turning() {
                 walker.lean.reset();
             }
             let lean = if leaning { walker.lean.update(dt, heading) } else { 0.0 };
@@ -1462,17 +1469,9 @@ fn walk(
                 }
             }
             if let Some(set) = walker.strafe {
-                let face = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
-                let mover = way.normalize_or_zero();
-                let (angle, cross) = if mover == Vec2::ZERO {
-                    (0.0, 0.0)
-                } else {
-                    (
-                        mover.dot(face).clamp(-1.0, 1.0).acos().to_degrees(),
-                        mover.x * face.y - mover.y * face.x,
-                    )
-                };
-                let weights = paragon_core::strafe::weights(paragon_core::strafe::strafe(angle, cross));
+                // `UpdateStrafeWeights` (0x00A6B9B0) reads the flags' strafe bits and weight (`ComputeMoveFlags` 0x00A6A0B0: the
+                // angle between the move direction, +0xF0, and the facing).
+                let weights = paragon_core::strafe::weights(flags.strafe());
                 let strafe_rate = walker.speed / set.clip_speed.max(0.01);
                 if strafing && let Some(clips) = transitions.as_deref_mut() {
                     // The first leaf is the main clip: the others weigh against it (`ClipSet`'s shares).
