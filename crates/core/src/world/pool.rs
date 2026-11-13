@@ -378,4 +378,49 @@ mod tests {
         w.set_pool_available(first, true);
         assert_eq!(w.first_available_pooled(0, "hurlock"), Some(first));
     }
+
+    fn creature(w: &mut World) -> u32 {
+        let area = w.add(ObjectType::Area, "area", "area", w.module(), [0.0; 3]);
+        w.add(ObjectType::Creature, "ghoul", "ghoul", area, [1.0, 1.0, 0.0])
+    }
+
+    /// `CreaturePool::CreaturePool` (0x0069F870) copies the name it is given into the reference (0x0069F8AC), unchanged.
+    #[test]
+    fn a_new_pool_reference_holds_the_name_given() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.ensure_pool_ref(c, "arl101cr_Undead.utc");
+        let pool = w.get(c).unwrap().creature.pool.as_ref().unwrap();
+        assert_eq!(pool.name, "arl101cr_Undead.utc");
+    }
+
+    /// `CreaturePool::CreaturePool` (0x0069F870) sets the available byte (+0x1C) to 1 (0x0069F8B1).
+    #[test]
+    fn a_new_pool_reference_is_available() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        assert!(!w.get_pool_available(c), "no reference yet");
+        w.ensure_pool_ref(c, "ghoul");
+        assert!(w.get_pool_available(c));
+        assert!(w.get(c).unwrap().creature.pool.as_ref().unwrap().available);
+    }
+
+    /// `CreaturePoolRef::Ensure` (0x0069FCC0) builds a fresh reference only where there is none: an existing one keeps its
+    /// name and its availability.
+    #[test]
+    fn ensuring_an_existing_pool_reference_keeps_it() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.ensure_pool_ref(c, "ghoul");
+        w.set_pool_available(c, false);
+        w.ensure_pool_ref(c, "wolf");
+        let pool = w.get(c).unwrap().creature.pool.as_ref().unwrap();
+        assert_eq!(
+            pool,
+            &PoolRef {
+                name: "ghoul".to_owned(),
+                available: false
+            }
+        );
+    }
 }
