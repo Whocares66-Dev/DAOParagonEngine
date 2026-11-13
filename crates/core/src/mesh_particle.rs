@@ -76,10 +76,10 @@ mod tests {
     /// and on a NaN (unordered, the `jp` taken) the vector is scaled, so a NaN stays one.
     #[test]
     fn normalized_or_x_axis_scales_a_nan_and_gives_x_only_for_a_short_vector() {
-        assert_eq!(normalized_or_x_axis([0.0, 0.0009, 0.0]), [1.0, 0.0, 0.0]);
+        let least = NORMALIZE_MIN_LENGTH_SQUARED.sqrt();
+        assert_eq!(normalized_or_x_axis([0.0, least * 0.9, 0.0]), [1.0, 0.0, 0.0]);
         assert_eq!(normalized_or_x_axis([0.0; 3]), [1.0, 0.0, 0.0]);
-        assert!(NORMALIZE_MIN_LENGTH_SQUARED > 0.0009 * 0.0009);
-        assert!(near(normalized_or_x_axis([0.0, 0.002, 0.0]), [0.0, 1.0, 0.0]));
+        assert!(near(normalized_or_x_axis([0.0, least * 2.0, 0.0]), [0.0, 1.0, 0.0]));
         let nan = normalized_or_x_axis([f32::NAN, 1.0, 0.0]);
         assert!(nan.iter().all(|c| c.is_nan()), "{nan:?}");
     }
