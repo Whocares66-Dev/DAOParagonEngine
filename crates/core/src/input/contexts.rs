@@ -96,6 +96,25 @@ pub fn apply(modes: &mut InputModes, command: ContextCommand) {
     }
 }
 
+/// `GUI::ScaleformManager::SetKeyboardFilter` (0x005110F0)'s input group, for the filter it is given: an empty one (its
+/// length +0x14 zero, 0x0051111B) pops `GUITextInput` (`Pop` 0x0088F8B0 at 0x00511143), any other pushes it (`Push`
+/// 0x00890D40 at 0x0051116B), by name, as `ActivateContext` and `DeactivateContext` do. The filter is then stored
+/// (0x00511188), whichever it was.
+pub fn set_keyboard_filter(filter: &str) -> ContextCommand {
+    let group = Group::GUITextInput.name().to_owned();
+    if filter.is_empty() {
+        ContextCommand::Deactivate(group)
+    } else {
+        ContextCommand::Activate(group)
+    }
+}
+
+/// `GuiExternal::FilterKeyboardInput` (0x0051C760): with exactly one argument (0x0051C78F) its string is the keyboard
+/// filter, given to [`set_keyboard_filter`]; the filter to store and the group's command. Any other count, nothing.
+pub fn filter_keyboard_input(arg_count: usize, filter: &str) -> Option<(String, ContextCommand)> {
+    (arg_count == 1).then(|| (filter.to_owned(), set_keyboard_filter(filter)))
+}
+
 /// A game mode's group (each mode's Enter, 0x00890CA0 with its class's name); none for loading and the invalid mode.
 pub fn mode_group(mode: GameMode, level_up: bool) -> Option<Group> {
     Some(match mode {
@@ -486,5 +505,77 @@ mod tests {
         let modes = run(InputModes::default(), &commands);
         assert!(!modes.allows_text("OpenMenuMessage"));
         assert!(!modes.allows_text("CloseMenuMessage"));
+    }
+
+    /// A text `GUITextInput` allows (tables.rs's rules), so whether the group is on can be read through the gate.
+    const TEXT_INPUT_TEXT: &str = "CursorMovedMessage";
+
+    /// `FilterKeyboardInput` with this many arguments and this filter, its command applied to the gate.
+    fn filter(modes: InputModes, count: usize, text: &str) -> (Option<String>, InputModes) {
+        match filter_keyboard_input(count, text) {
+            Some((stored, command)) => (Some(stored), apply(modes, vec![command])),
+            None => (None, modes),
+        }
+    }
+
+    /// 0x0051C78F: one argument, and its string is the filter stored (0x00511188), as given.
+    #[test]
+    fn filter_keyboard_input_with_one_argument_stores_its_string_as_the_filter() {
+        let (stored, _) = filter(InputModes::default(), 1, "<>:\"/\\|?* ");
+        assert_eq!(stored.as_deref(), Some("<>:\"/\\|?* "));
+    }
+
+    /// JNZ 0x0051C798: no argument or more than one, nothing stored and no group pushed or popped.
+    #[test]
+    fn filter_keyboard_input_with_other_than_one_argument_changes_nothing() {
+        for count in [0, 2, 3] {
+            assert_eq!(filter_keyboard_input(count, "abc"), None);
+            assert_eq!(filter_keyboard_input(count, ""), None);
+        }
+        // The group a filter pushed stays on through a call with two arguments and an empty filter.
+        let (_, modes) = filter(InputModes::default(), 1, "abc");
+        let (stored, modes) = filter(modes, 2, "");
+        assert_eq!(stored, None);
+        assert!(modes.allows_text(TEXT_INPUT_TEXT));
+    }
+
+    /// 0x0051111B, 0x0051116B: a filter with characters pushes `GUITextInput` into the set.
+    #[test]
+    fn filter_keyboard_input_with_a_filter_pushes_gui_text_input() {
+        let modes = InputModes::default();
+        assert!(!modes.allows_text(TEXT_INPUT_TEXT));
+        let (_, modes) = filter(modes, 1, "abc");
+        assert!(modes.allows_text(TEXT_INPUT_TEXT));
+        assert_eq!(
+            set_keyboard_filter("abc"),
+            ContextCommand::Activate(Group::GUITextInput.name().to_owned())
+        );
+    }
+
+    /// 0x0051111B, 0x00511143: an empty filter pops `GUITextInput` and is stored, so nothing is refused.
+    #[test]
+    fn filter_keyboard_input_with_an_empty_filter_pops_gui_text_input_and_clears_the_filter() {
+        let (_, modes) = filter(InputModes::default(), 1, "abc");
+        let (stored, modes) = filter(modes, 1, "");
+        assert_eq!(stored.as_deref(), Some(""));
+        assert!(!modes.allows_text(TEXT_INPUT_TEXT));
+        assert_eq!(
+            set_keyboard_filter(""),
+            ContextCommand::Deactivate(Group::GUITextInput.name().to_owned())
+        );
+    }
+
+    /// `Push` 0x00890D40 adds to a set and `Pop` 0x0088F8B0 removes from it: two filters in a row, then one empty, leave
+    /// the group off; an empty filter with the group off pops nothing else.
+    #[test]
+    fn filter_keyboard_input_pushes_once_however_many_filters_and_one_empty_pops_it() {
+        let (_, modes) = filter(InputModes::default(), 1, "abc");
+        let (_, modes) = filter(modes, 1, "xyz");
+        let (_, modes) = filter(modes, 1, "");
+        assert!(!modes.allows_text(TEXT_INPUT_TEXT));
+        let modes = run(modes, &MENU_ON);
+        let (_, after) = filter(modes, 1, "");
+        assert!(after.allows_text("OpenMenuMessage"));
+        assert!(!after.allows_text(TEXT_INPUT_TEXT));
     }
 }

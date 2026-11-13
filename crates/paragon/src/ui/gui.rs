@@ -2592,9 +2592,14 @@ impl Host for Hook {
                 }
             }
             // The characters the front movie's text field refuses (the popups' name entry): `GuiExternal::FilterKeyboardInput`
-            // 0x0051C760, one string argument, to `ScaleformManager::SetKeyboardFilter`.
+            // 0x0051C760: with exactly one argument (0x0051C78F), its string to `ScaleformManager::SetKeyboardFilter` 0x005110F0,
+            // which pushes the text field's input group for a filter and pops it for none; any other count changes nothing.
             "FilterKeyboardInput" => {
-                self.tree.lock().unwrap().illegal = path.to_owned();
+                if let Some((filter, command)) = paragon_core::input::contexts::filter_keyboard_input(args.len(), path)
+                {
+                    self.contexts.send(command);
+                    self.tree.lock().unwrap().illegal = filter;
+                }
                 ExternalValue::Undefined
             }
             "CanLevelUpFromCharacterSheet" => {
