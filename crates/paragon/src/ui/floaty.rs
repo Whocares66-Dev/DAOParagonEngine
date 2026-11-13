@@ -1741,20 +1741,105 @@ mod tests {
         assert_eq!(gone.destroy_ids, [id]);
     }
 
-    /// 0x0063FCF0: one icon an owner, a new id each time, "" only removing.
+    /// The icon floaties of an owner, in id order.
+    fn icons_of(layer: &FloatyLayer, owner: u32) -> Vec<u32> {
+        layer
+            .floaties
+            .iter()
+            .filter(|(_, f)| f.owner == owner && f.kind == Kind::Icon)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// 0x0063FCF0: the owner's icon is removed first (RemoveFloaty 0x0063DD00 at 0x0063FDE4): hidden and destroyed.
     #[test]
-    fn an_icon_is_replaced_and_removed() {
+    fn show_floaty_icon_0x0063fcf0_removes_the_owners_icon() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        let first = layer.find(5, Kind::Icon).unwrap();
+        layer.pass(0.1, &Still { shows: true });
+        layer.show_floaty_icon(5, "PlotGiver");
+        assert!(!layer.floaties.contains_key(&first));
+        let batch = layer.pass(0.1, &Still { shows: true });
+        assert!(batch.hide_ids.contains(&first));
+        assert_eq!(batch.destroy_ids, [first]);
+    }
+
+    /// 0x0063FCF0 stops at the first icon of the owner in id order (the jump to 0x0063FDE9 after the removal): of two, the
+    /// lower id goes and the higher stays.
+    #[test]
+    fn show_floaty_icon_0x0063fcf0_removes_only_the_lowest_id_icon() {
+        let mut layer = FloatyLayer::default();
+        let low = layer.add_floaty(5, Kind::Icon);
+        let high = layer.add_floaty(5, Kind::Icon);
+        layer.pass(0.1, &Still { shows: true });
+        layer.show_floaty_icon(5, "");
+        assert_eq!(icons_of(&layer, 5), [high]);
+        let batch = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(batch.destroy_ids, [low]);
+    }
+
+    /// Only an icon (IsKind 3 at 0x0063FD7A) of this owner (the compare at 0x0063FD49) is removed: the owner's message and
+    /// another owner's icon stay.
+    #[test]
+    fn show_floaty_icon_0x0063fcf0_leaves_other_kinds_and_owners() {
+        let mut layer = FloatyLayer::default();
+        let message = layer
+            .add_message_floaty(5, "Hello", STYLE_DESCRIPTION, 0xFFFFFF, 2.0, None)
+            .unwrap();
+        layer.show_floaty_icon(6, "PlotGiver");
+        let other = layer.find(6, Kind::Icon).unwrap();
+        layer.pass(0.1, &Still { shows: true });
+        layer.show_floaty_icon(5, "");
+        assert!(layer.floaties.contains_key(&message));
+        assert_eq!(icons_of(&layer, 6), [other]);
+        let batch = layer.pass(0.1, &Still { shows: true });
+        assert!(!batch.destroy_ids.contains(&message) && !batch.destroy_ids.contains(&other));
+    }
+
+    /// A name makes an icon floaty (AddFloaty(owner, 3) at 0x0063FDFC) with a new id every call, its name queued under
+    /// that id (SetIcon 0x007651F0 through vtable +0x18).
+    #[test]
+    fn show_floaty_icon_0x0063fcf0_makes_a_new_icon_each_call() {
         let mut layer = FloatyLayer::default();
         layer.show_floaty_icon(5, "PlotGiver");
         let first = layer.find(5, Kind::Icon).unwrap();
         layer.show_floaty_icon(5, "PlotGiver");
         let second = layer.find(5, Kind::Icon).unwrap();
         assert_ne!(first, second);
+        assert_eq!(icons_of(&layer, 5), [second]);
+        let batch = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(batch.create_ids, [first, second]);
+        assert_eq!(batch.create_symbols, [Kind::Icon.symbol(), Kind::Icon.symbol()]);
+        assert_eq!(batch.icon_ids, [first, second]);
+        assert_eq!(batch.icon_names, ["PlotGiver", "PlotGiver"]);
+    }
+
+    /// An empty name (length tested at 0x0063FDED) only removes: no floaty made, no name queued.
+    #[test]
+    fn show_floaty_icon_0x0063fcf0_an_empty_name_only_removes() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        let first = layer.find(5, Kind::Icon).unwrap();
+        layer.pass(0.1, &Still { shows: true });
         layer.show_floaty_icon(5, "");
         assert_eq!(layer.find(5, Kind::Icon), None);
         let batch = layer.pass(0.1, &Still { shows: true });
-        assert_eq!(batch.icon_names, ["PlotGiver", "PlotGiver"]);
-        assert_eq!(batch.destroy_ids, [first, second]);
+        assert_eq!(batch.destroy_ids, [first]);
+        assert!(batch.create_ids.is_empty());
+        assert!(batch.icon_ids.is_empty() && batch.icon_names.is_empty());
+    }
+
+    /// No icon to remove (an empty layer, 0x0063FD06): nothing destroyed, the icon still made.
+    #[test]
+    fn show_floaty_icon_0x0063fcf0_without_an_icon_only_adds() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        let id = layer.find(5, Kind::Icon).unwrap();
+        let batch = layer.pass(0.1, &Still { shows: true });
+        assert!(batch.destroy_ids.is_empty());
+        assert_eq!(batch.icon_ids, [id]);
+        assert_eq!(batch.icon_names, ["PlotGiver"]);
     }
 
     /// 0x006960C0: the line from inside the view to a point beyond its right side crosses that side; a point inside crosses
