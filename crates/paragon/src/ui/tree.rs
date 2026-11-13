@@ -1641,6 +1641,18 @@ mod tests {
         assert_eq!(tree.toggle_main_interface(), HudCall::Hide);
     }
 
+    /// `GUIJournal`'s constructor (0x007083F0) registers the object as "GUIJournal" (0xB15DB8, `SetObject` 0x005C6650): its
+    /// members are read under that name, the new scene's as it made them.
+    #[test]
+    fn gui_journal_0x007083f0_is_reached_as_gui_journal() {
+        let mut tree = Tree::default();
+        assert_eq!(tree.get("GUIJournal.NotificationQuest").as_deref(), Some(""));
+        assert_eq!(tree.get("GUIJournal.LastSelectedCodexGroup").as_deref(), Some("0"));
+        assert_eq!(tree.get("GUIJournal.NotificationOpenPRCTab").as_deref(), Some("0"));
+        tree.journal_scene.go_to_codex("c".into());
+        assert_eq!(tree.get("GUIJournal.NotificationCodex").as_deref(), Some("c"));
+    }
+
     use super::*;
     use paragon_core::panels::item_list::{ItemFilter, refresh};
 

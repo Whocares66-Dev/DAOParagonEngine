@@ -661,4 +661,59 @@ mod tests {
         assert!(!s.notification_open_prc_tab);
         assert_eq!(s.notification_content_id, "");
     }
+
+    /// The constructor's ten string members, in the order it names them (0x00708732 to 0x00708BEE).
+    const TEXT_MEMBERS: [&str; 10] = [
+        "NotificationQuest",
+        "NotificationQuestGroup",
+        "NotificationCodex",
+        "NotificationCodexGroup",
+        "LastSelectedQuest",
+        "LastSelectedQuestGroup",
+        "LastSelectedCompletedQuest",
+        "LastSelectedCompletedQuestGroup",
+        "LastSelectedCodex",
+        "NotificationContentID",
+    ];
+
+    /// The constructor (0x007083F0) makes the ten strings empty, the two bools false (BL, 0x00708508, 0x0070867A) and
+    /// `LastSelectedCodexGroup` the int 0 (EBX, 0x00708666).
+    #[test]
+    fn gui_journal_0x007083f0_starts_empty_false_and_zero() {
+        let s = Scene::default();
+        for name in TEXT_MEMBERS {
+            assert_eq!(s.get(&[name]).as_deref(), Some(""), "{name}");
+        }
+        assert!(!s.notification_quest_is_completed);
+        assert!(!s.notification_open_prc_tab);
+        assert_eq!(s.get(&["NotificationQuestIsCompleted"]).as_deref(), Some("0"));
+        assert_eq!(s.get(&["NotificationOpenPRCTab"]).as_deref(), Some("0"));
+        assert_eq!(s.last_selected_codex_group, 0);
+        assert_eq!(s.get(&["LastSelectedCodexGroup"]).as_deref(), Some("0"));
+    }
+
+    /// The constructor (0x007083F0) names its thirteen members (slots +0xC and +0x14 on +0x1C): each is set and read back by
+    /// its name; a name it did not give finds nothing and sets nothing.
+    #[test]
+    fn gui_journal_0x007083f0_names_its_thirteen_members() {
+        let mut s = Scene::default();
+        for name in TEXT_MEMBERS {
+            assert!(s.set(name, &format!("v{name}")), "{name}");
+        }
+        assert!(s.set("NotificationQuestIsCompleted", "1"));
+        assert!(s.set("NotificationOpenPRCTab", "1"));
+        assert!(s.set("LastSelectedCodexGroup", "7"));
+        for name in TEXT_MEMBERS {
+            assert_eq!(s.get(&[name]), Some(format!("v{name}")), "{name}");
+        }
+        assert!(s.notification_quest_is_completed && s.notification_open_prc_tab);
+        assert_eq!(s.notification_quest, "vNotificationQuest");
+        assert_eq!(s.notification_content_id, "vNotificationContentID");
+        assert_eq!(s.last_selected_codex_group, 7);
+        assert_eq!(s.get(&["LastSelectedCodexGroup"]).as_deref(), Some("7"));
+        let before = s.clone();
+        assert!(!s.set("NotAMember", "x"));
+        assert_eq!(s, before);
+        assert_eq!(s.get(&["NotAMember"]), None);
+    }
 }

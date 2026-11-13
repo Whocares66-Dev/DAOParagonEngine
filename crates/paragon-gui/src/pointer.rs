@@ -407,6 +407,13 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
+    /// `GUIJournal`'s constructor (0x007083F0) passes `b` 0xA (0x00708443): the click and the book's backing, nothing else.
+    #[test]
+    fn gui_journal_0x007083f0_scene_b_is_click_and_book() {
+        assert_eq!(scene_b("journal"), SCENE_B_CLICK | SCENE_B_BOOK);
+        assert_eq!(scene_b("journal") & (SCENE_B_WORLD_OFF | SCENE_B_OUTRO), 0);
+    }
+
     /// 0x00A55A70, the JNZ at 0x00A55A7E taken: an attribute that is not the scene's "Cached" brings no lookup, no read
     /// of the attribute and no call.
     #[test]

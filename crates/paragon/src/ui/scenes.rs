@@ -355,4 +355,16 @@ mod tests {
         assert_eq!(def(Screen::Inventory).id, 8);
         assert_eq!(def(Screen::SpellsTalents).id, 10);
     }
+
+    /// `GUIJournal`'s constructor (0x007083F0) gives the scene the name "Journal" (0xB02464) and the movie "journal"
+    /// (0xB15DD0), its `b` with the book bit (0xA, 0x00708443).
+    #[test]
+    fn gui_journal_0x007083f0_is_the_journal_scene_of_the_journal_movie() {
+        let d = def(Screen::Journal);
+        assert_eq!(d.name, "Journal");
+        assert_eq!(d.movie, "journal");
+        assert_eq!(named("Journal"), Some(Screen::Journal));
+        assert_eq!(of_movie("journal"), Screen::Journal);
+        assert!(d.book);
+    }
 }
