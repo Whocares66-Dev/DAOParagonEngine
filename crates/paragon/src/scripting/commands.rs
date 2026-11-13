@@ -1538,21 +1538,51 @@ pub(crate) fn carry_out(
             world.0.complete(object.0, SUCCESSFUL);
             continue;
         }
-        // A flight (`Commands::FlyStart` 0x00742C30: sub-action 47, commands.md): done once at the place and facing. Stand-in: put
-        // there at once, the fly animations not read; its end (`Commands::FlyEnd` 0x00747330, `EnableControllerCollision`) not ported.
+        // A flight (`Commands::FlyStart` 0x00742C30: sub-action 47, commands.md). Its sub-action (`CSSubActionHandler::Fly`
+        // 0x007A2B60, `paragon_core::carry_out::fly_at`) fails a place further than 30 m on the ground, or one with no straight
+        // way where the command's flag 0 is clear (-4); at the place and facing it it is done. Stand-in for the flight it plays
+        // (sub-action 37 of the clip, placed onto the point and facing): put there at once, the fly clips not read; its end
+        // (`Commands::FlyEnd` 0x00747330, `EnableControllerCollision`) not ported.
         if command.kind == FLY {
-            // 0x00742C60: a non-creature owner (slot 0x10's cast null) answers 0 and is not moved.
+            // 0x00742C60: a non-creature owner (slot 0x10's cast null) answers 0, adds no sub-action and is not moved.
             let is_creature = world
                 .0
                 .get(object.0)
                 .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature);
+            let mut answer = SUCCESSFUL;
             if let (true, Some(l)) = (is_creature, command.location) {
-                at.translation = Vec3::from_array(l.position);
-                walker.facing = l.facing.to_radians();
-                at.rotation = Quat::from_rotation_z(walker.facing);
-                walker.stop_movement(true);
+                let mover = super::route::mover_of(&install.0, &world.0, object.0);
+                let walks = |from: [f32; 3], to: [f32; 3]| {
+                    // `CanWalkStraight` (0x00A46710) with flags 1 and 1 (PUSH 1, PUSH 1 at 0x007A2D40): the creature stamps and the
+                    // placeable counter not minded. No grid: nothing stands in the way.
+                    grid.as_deref().is_none_or(|g| {
+                        g.0.direct_flagged(Vec2::new(from[0], from[1]), Vec2::new(to[0], to[1]), mover, true, true)
+                    })
+                };
+                let skip_walk_test = command.flags.first().copied().unwrap_or(false);
+                // The clips are not read (the stand-in plays none): the plain flight or turn, which a teleport stands for.
+                let flight = paragon_core::carry_out::fly_at(
+                    &world.0,
+                    object.0,
+                    &l,
+                    skip_walk_test,
+                    mover.size,
+                    &walks,
+                    &|_| false,
+                    &|_| None,
+                );
+                match flight {
+                    paragon_core::carry_out::Fly::Failed(code) => answer = code,
+                    paragon_core::carry_out::Fly::Done => {}
+                    paragon_core::carry_out::Fly::Play { .. } => {
+                        at.translation = Vec3::from_array(l.position);
+                        walker.facing = l.facing.to_radians();
+                        at.rotation = Quat::from_rotation_z(walker.facing);
+                        walker.stop_movement(true);
+                    }
+                }
             }
-            world.0.complete(object.0, SUCCESSFUL);
+            world.0.complete(object.0, answer);
             continue;
         }
         // A move through several places (`Commands::MoveToPointsStart` 0x007457C0: sub-action 52, 0x007A9BD0), its first run now

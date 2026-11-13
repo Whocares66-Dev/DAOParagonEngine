@@ -381,6 +381,60 @@ pub fn fly(
     }
 }
 
+/// The answer `CSSubActionHandler::Fly` gives an owner that is not a creature (slot 0x10's cast null, 0x007A2BA3): `OR EAX, -1`
+/// at 0x007A3075.
+pub const FLY_NOT_A_CREATURE: i32 = -1;
+
+/// `CSSubActionHandler::Fly` (sub-action 47, 0x007A2B60) of `creature` toward `place`, the command's location as `FlyStart`
+/// (0x00742C30) copies it into the sub-action: vector 0 the point, vector 1 the orientation ([`Location::vector`]). A creature
+/// missing from the world, or an object that is not one, answers [`FLY_NOT_A_CREATURE`]. Otherwise the inputs of [`fly`]:
+///
+/// - the distance on the ground: the creature's position less the point (`SUBPS` at 0x007A2BFF), its x and y squared and
+///   summed, its z multiplied out as `0 * 0` (`FLDZ; FMUL` at 0x007A2C1A), the sum's square root (`_CIsqrt` at 0x007A2C28);
+/// - `to_facing`, the orientation's bearing (`ToAngle` at 0x007A2BEA, [`crate::angle::to_angle`]);
+/// - the angle, `SignedAngleBetween` (0x004D4D10, at 0x007A2C8D) of the flat direction of that bearing, (sin -a, cos -a, 0)
+///   with a in radians by the double 0x00AF14C0 rounded to a float (0x007A2C4F to 0x007A2C89), against the creature's
+///   orientation vector (+0x130);
+/// - the straight-walk test, asked only where the data's flag 0 (`skip_walk_test`, `CommandFly`'s second int) is clear
+///   (0x007A2D19): `walks(from, to)` is `Pathfinding::World::CanWalkStraight` (0x00A46710, flags 1 and 1) from the creature's
+///   position to the point;
+/// - `personal_space`, the creature's slot 0x9C (`CCCreature::PersonalSpace` 0x006A21A0), and the clips (`has_clip`,
+///   `clip_events`), the host's.
+#[allow(clippy::too_many_arguments)]
+pub fn fly_at(
+    world: &World,
+    creature: u32,
+    place: &crate::Location,
+    skip_walk_test: bool,
+    personal_space: f32,
+    walks: &dyn Fn([f32; 3], [f32; 3]) -> bool,
+    has_clip: &dyn Fn(i32) -> bool,
+    clip_events: &dyn Fn(i32) -> Option<FlyClip>,
+) -> Fly {
+    let Some(o) = world.get(creature).filter(|o| o.kind == crate::ObjectType::Creature) else {
+        return Fly::Failed(FLY_NOT_A_CREATURE); // 0x007A3075
+    };
+    let point = place.position;
+    let to_facing = crate::angle::to_angle(place.vector()); // CALL 0x004EE570 at 0x007A2BEA
+    let (dx, dy) = (o.position[0] - point[0], o.position[1] - point[1]);
+    let distance = (dx * dx + dy * dy + 0.0 * 0.0).sqrt(); // 0x007A2C12 to 0x007A2C28
+    let radians = (-f64::from(to_facing) * crate::angle::RADIANS_PER_DEGREE) as f32; // FCHS, FMUL double [0x00AF14C0]
+    let (sin, cos) = radians.sin_cos(); // FSINCOS at 0x007A2C5D
+    let angle = crate::angle::signed_angle_between([sin, cos, 0.0], o.orientation); // CALL 0x004D4D10 at 0x007A2C8D
+    let walk_test = !skip_walk_test; // CALL 0x00A5A280 (GetFlag(0)) at 0x007A2D19
+    let straight = walk_test && walks(o.position, point); // CALL 0x00A46710 at 0x007A2D84
+    fly(
+        distance,
+        angle,
+        to_facing,
+        personal_space,
+        walk_test,
+        straight,
+        has_clip,
+        clip_events,
+    )
+}
+
 /// What `CSSubActionHandler::RemoveTemporaryTrees` (sub-action 5, 0x007A2110) asks of a creature's animation trees.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TreeChange {
@@ -1042,6 +1096,280 @@ mod tests {
             ..sub(SUBACTION_MOVE_POINTS, 0, 0)
         };
         assert_eq!(resume_of(&of(MOVE_TO_POINTS), &[points]), Resume::Waypoint(2));
+    }
+
+    /// A creature at `at` whose orientation vector is `facing`, in a world of its own.
+    fn flyer(at: [f32; 3], facing: [f32; 3]) -> (World, u32) {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), at);
+        let o = w.get_mut(c).unwrap();
+        o.position = at;
+        o.orientation = facing;
+        (w, c)
+    }
+
+    /// A place at `position` with the bearing `facing` (degrees).
+    fn place(position: [f32; 3], facing: f32) -> crate::Location {
+        crate::Location {
+            position,
+            facing,
+            orientation: None,
+            ..crate::Location::default()
+        }
+    }
+
+    /// `fly_at` with the walk test answered by `walks`, every turn clip had and no clip events.
+    fn fly_with(
+        w: &World,
+        c: u32,
+        to: &crate::Location,
+        skip_walk_test: bool,
+        personal_space: f32,
+        walks: bool,
+    ) -> Fly {
+        fly_at(
+            w,
+            c,
+            to,
+            skip_walk_test,
+            personal_space,
+            &|_, _| walks,
+            &|_| true,
+            &|_| None,
+        )
+    }
+
+    fn clip_and_facing(f: Fly) -> (i32, f32) {
+        match f {
+            Fly::Play { clip, facing, .. } => (clip, facing),
+            other => panic!("a flight plays, not {other:?}"),
+        }
+    }
+
+    /// 0x007A2BA3: an owner whose creature cast is null answers -1 (0x007A3075), as does an id with no object.
+    #[test]
+    fn fly_answers_minus_one_for_an_owner_not_a_creature() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+        let to = place([5.0, 0.0, 0.0], 0.0);
+        assert_eq!(fly_with(&w, p, &to, true, 1.0, true), Fly::Failed(FLY_NOT_A_CREATURE));
+        assert_eq!(
+            fly_with(&w, 999_999, &to, true, 1.0, true),
+            Fly::Failed(FLY_NOT_A_CREATURE)
+        );
+    }
+
+    /// The distance is on the ground (z multiplied out as 0 * 0 at 0x007A2C1A): a creature 5 m above the point, facing its
+    /// bearing, is there; one at (3, 4) and 100 m up is 5 m off, within a personal space of 6 and beyond one of 4.
+    #[test]
+    fn fly_measures_the_distance_on_the_ground() {
+        let (w, c) = flyer([0.0, 0.0, 5.0], [0.0, 1.0, 0.0]);
+        assert_eq!(fly_with(&w, c, &place([0.0; 3], 0.0), true, 1.0, true), Fly::Done);
+        let (w, c) = flyer([3.0, 4.0, 100.0], [0.0, 1.0, 0.0]);
+        let to = place([0.0; 3], 0.0);
+        assert_eq!(clip_and_facing(fly_with(&w, c, &to, true, 4.0, true)).0, FLY_TURN_CLIP);
+        assert_eq!(
+            clip_and_facing(fly_with(&w, c, &to, true, 6.0, true)).0,
+            0x172,
+            "5 m is within 6"
+        );
+    }
+
+    /// At the point and facing the bearing: done, 1, before any test (0x007A2C96 to 0x007A2CC7): a refused straight walk with
+    /// flag 0 clear does not fail it.
+    #[test]
+    fn fly_is_done_at_the_point_facing_the_bearing_before_the_walk_test() {
+        let (w, c) = flyer([2.0, 3.0, 0.0], [0.0, 1.0, 0.0]);
+        assert_eq!(
+            fly_with(&w, c, &place([2.0, 3.0, 0.0], 0.0), false, 1.0, false),
+            Fly::Done
+        );
+    }
+
+    /// At the point but turned away from the bearing (the angle not under 1e-6): not done, the turn in place plays.
+    #[test]
+    fn fly_at_the_point_turned_away_turns() {
+        let (w, c) = flyer([0.0; 3], [-1.0, 0.0, 0.0]);
+        let (clip, facing) = clip_and_facing(fly_with(&w, c, &place([0.0; 3], 0.0), true, 1.0, true));
+        assert_eq!((clip, facing), (0x120, 90.0));
+    }
+
+    /// Past s_flyMaxDistance (30 m, 0x00C0F6AC) on the ground: -4. Exactly 30 m is flown, with the flight's clip.
+    #[test]
+    fn fly_fails_past_its_range_and_flies_at_it() {
+        let (w, c) = flyer([0.0; 3], [0.0, 1.0, 0.0]);
+        assert_eq!(
+            fly_with(&w, c, &place([0.0, 31.0, 0.0], 0.0), true, 1.0, true),
+            Fly::Failed(-4)
+        );
+        assert_eq!(
+            fly(FLY_MAX_DISTANCE + 0.5, 0.0, 0.0, 1.0, false, false, &|_| true, &|_| {
+                None
+            }),
+            Fly::Failed(-4)
+        );
+        let at_range = fly_with(&w, c, &place([FLY_MAX_DISTANCE, 0.0, 0.0], 0.0), true, 1.0, true);
+        assert_eq!(clip_and_facing(at_range), (FLY_CLIP, 0.0));
+    }
+
+    /// With the data's flag 0 clear (0x007A2D19), no straight walk from the creature to the point fails with -4; the test is
+    /// asked from the creature's position to the point. With flag 0 set it is not asked.
+    #[test]
+    fn fly_asks_the_straight_walk_only_with_flag_0_clear() {
+        let (w, c) = flyer([1.0, 2.0, 3.0], [0.0, 1.0, 0.0]);
+        let to = place([1.0, 12.0, 0.0], 0.0);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let refuse = |a: [f32; 3], b: [f32; 3]| {
+            asked.borrow_mut().push((a, b));
+            false
+        };
+        let failed = fly_at(&w, c, &to, false, 1.0, &refuse, &|_| true, &|_| None);
+        assert_eq!(failed, Fly::Failed(-4));
+        assert_eq!(asked.borrow().as_slice(), [([1.0, 2.0, 3.0], [1.0, 12.0, 0.0])]);
+        asked.borrow_mut().clear();
+        let flown = fly_at(&w, c, &to, true, 1.0, &refuse, &|_| true, &|_| None);
+        assert_eq!(clip_and_facing(flown), (FLY_TURN_CLIP, 0.0));
+        assert!(asked.borrow().is_empty(), "flag 0 set: no walk test");
+        assert_eq!(clip_and_facing(fly_with(&w, c, &to, false, 1.0, true)).0, FLY_TURN_CLIP);
+    }
+
+    /// At s_flyTurnMaxDistance (15 m, 0x00C0F6A8) or further the clip is the flight's (252), whatever the angle and the
+    /// personal space, and the facing the bearing.
+    #[test]
+    fn fly_from_15_m_plays_the_flight() {
+        let any = |_: i32| true;
+        let none = |_: i32| None;
+        for distance in [FLY_TURN_MAX_DISTANCE, 20.0] {
+            let f = fly(distance, 100.0, 10.0, 50.0, false, false, &any, &none);
+            assert_eq!(clip_and_facing(f), (FLY_CLIP, 10.0), "at {distance} m");
+        }
+    }
+
+    /// Under 15 m but not under the personal space (slot 0x9C, 0x007A2DC2): the turn in place (251), the bearing unturned.
+    #[test]
+    fn fly_beyond_the_personal_space_plays_the_plain_turn() {
+        let any = |_: i32| true;
+        let none = |_: i32| None;
+        for distance in [2.0, 10.0] {
+            let f = fly(distance, 100.0, 10.0, 2.0, false, false, &any, &none);
+            assert_eq!(clip_and_facing(f), (FLY_TURN_CLIP, 10.0), "at {distance} m");
+        }
+    }
+
+    /// Within the personal space the turn is by the angle (s_flySmallTurnMaxDegrees 45, s_flyMediumTurnMaxDegrees 120): the
+    /// edges as the compares at 0x007A2DD1 to 0x007A2F34 take them, 0 with the negatives, 45 and 120 with the middle band.
+    #[test]
+    fn fly_turns_by_the_angle_band() {
+        let any = |_: i32| true;
+        let none = |_: i32| None;
+        let small = FLY_SMALL_TURN_DEGREES;
+        let medium = FLY_MEDIUM_TURN_DEGREES;
+        for (angle, clip, turn) in [
+            (10.0, 0x171, 30.0),
+            (small, 0x120, 90.0),
+            (medium, 0x120, 90.0),
+            (medium + 1.0, 0x16F, 180.0),
+            (0.0, 0x172, -30.0),
+            (-10.0, 0x172, -30.0),
+            (-small, 0x121, -90.0),
+            (-medium, 0x121, -90.0),
+            (-medium - 1.0, 0x170, -180.0),
+        ] {
+            let f = fly(0.5, angle, 10.0, 1.0, false, false, &any, &none);
+            assert_eq!(clip_and_facing(f), (clip, 10.0 + turn), "at {angle} degrees");
+        }
+    }
+
+    /// A turn clip the creature lacks (`HasAnimation` 0x00694E70) leaves the plain turn and the bearing; the clip asked is the band's.
+    #[test]
+    fn fly_without_the_turn_clip_plays_the_plain_turn() {
+        let asked = std::cell::Cell::new(0);
+        let lacks = |c: i32| {
+            asked.set(c);
+            false
+        };
+        let f = fly(0.5, 130.0, 10.0, 1.0, false, false, &lacks, &|_| None);
+        assert_eq!(clip_and_facing(f), (FLY_TURN_CLIP, 10.0));
+        assert_eq!(asked.get(), 0x16F);
+    }
+
+    /// The angle is the creature's orientation against the bearing's flat direction, counter-clockwise positive: facing 90
+    /// degrees left of the bearing turns by the positive clip, right of it by the negative.
+    #[test]
+    fn fly_reads_the_angle_counter_clockwise_from_the_bearing() {
+        let to = place([0.0; 3], 0.0);
+        let (w, c) = flyer([0.0; 3], [-1.0, 0.0, 0.0]);
+        assert_eq!(clip_and_facing(fly_with(&w, c, &to, true, 1.0, true)), (0x120, 90.0));
+        let (w, c) = flyer([0.0; 3], [1.0, 0.0, 0.0]);
+        assert_eq!(clip_and_facing(fly_with(&w, c, &to, true, 1.0, true)), (0x121, -90.0));
+        // The bearing is the place's: facing 90 (toward -x), a creature facing +y is 90 degrees right of it.
+        let (w, c) = flyer([0.0; 3], [0.0, 1.0, 0.0]);
+        let (clip, _) = clip_and_facing(fly_with(&w, c, &place([0.0; 3], 90.0), true, 1.0, true));
+        assert_eq!(clip, 0x121);
+    }
+
+    /// The controller collision goes off where the clip has no node or no event 35 (0x007A2F72 to 0x007A2F86), and stays with one.
+    #[test]
+    fn fly_switches_collision_off_without_event_35() {
+        let any = |_: i32| true;
+        let no_collision = |events: Option<FlyClip>| match fly(20.0, 0.0, 0.0, 1.0, false, false, &any, &|_| events) {
+            Fly::Play { no_collision, .. } => no_collision,
+            other => panic!("a flight plays, not {other:?}"),
+        };
+        let clip = |collision_ms| FlyClip {
+            collision_ms,
+            impact_ms: -1,
+            length_ms: 1000,
+        };
+        assert!(no_collision(None));
+        assert!(no_collision(Some(clip(-1))));
+        assert!(!no_collision(Some(clip(100))));
+    }
+
+    /// The impact fraction is event 36's time over the clip's length where the event is there and the length above 0
+    /// (0x007A2FB0 to 0x007A2FC5), else s_flyDefaultEventFraction (0.7, 0x00C0F6B0).
+    #[test]
+    fn fly_takes_the_impact_fraction_from_event_36() {
+        let any = |_: i32| true;
+        let fraction = |events: Option<FlyClip>| match fly(20.0, 0.0, 0.0, 1.0, false, false, &any, &|_| events) {
+            Fly::Play { fraction, .. } => fraction,
+            other => panic!("a flight plays, not {other:?}"),
+        };
+        let clip = |impact_ms, length_ms| FlyClip {
+            collision_ms: 0,
+            impact_ms,
+            length_ms,
+        };
+        assert_eq!(fraction(Some(clip(300, 1000))), 0.3);
+        assert_eq!(fraction(Some(clip(-1, 1000))), FLY_DEFAULT_EVENT_FRACTION);
+        assert_eq!(fraction(Some(clip(300, 0))), FLY_DEFAULT_EVENT_FRACTION);
+        assert_eq!(fraction(None), FLY_DEFAULT_EVENT_FRACTION);
+    }
+
+    /// A flight that plays answers with its sub-action 37's data: the clip, the facing and the fraction, the clip's events
+    /// read for the clip chosen.
+    #[test]
+    fn fly_plays_the_chosen_clip_with_its_facing_and_fraction() {
+        let asked = std::cell::Cell::new(0);
+        let events = |c: i32| {
+            asked.set(c);
+            Some(FlyClip {
+                collision_ms: 10,
+                impact_ms: 250,
+                length_ms: 1000,
+            })
+        };
+        let f = fly(0.5, 10.0, 20.0, 1.0, false, false, &|_| true, &events);
+        assert_eq!(
+            f,
+            Fly::Play {
+                clip: 0x171,
+                facing: 50.0,
+                fraction: 0.25,
+                no_collision: false,
+            }
+        );
+        assert_eq!(asked.get(), 0x171);
     }
 }
 
