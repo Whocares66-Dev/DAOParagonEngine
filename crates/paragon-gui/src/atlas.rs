@@ -38,11 +38,13 @@ impl AtlasReader {
     /// gives them.
     pub fn read_sheet(&mut self, text: &str) {
         for tag in text.split('<').skip(1) {
-            let tag = tag.split('>').next().unwrap_or(tag);
             if tag.starts_with(['/', '?', '!']) {
                 continue;
             }
-            let end = tag.find(|c: char| c.is_whitespace() || c == '/').unwrap_or(tag.len());
+            // The tag ends at the first `>` outside a quoted value: [`attributes`] stops there, a `>` inside a value stays.
+            let end = tag
+                .find(|c: char| c.is_whitespace() || c == '/' || c == '>')
+                .unwrap_or(tag.len());
             self.start_element(&tag[..end], &attributes(&tag[end..]));
         }
     }
@@ -84,7 +86,7 @@ fn attributes(mut rest: &str) -> HashMap<String, String> {
         rest = rest.trim_start();
         let Some(eq) = rest.find('=') else { break };
         let name = rest[..eq].trim();
-        if name.is_empty() || name.contains(|c: char| c.is_whitespace() || c == '/') {
+        if name.is_empty() || name.contains(|c: char| c.is_whitespace() || c == '/' || c == '>') {
             break;
         }
         let after = rest[eq + 1..].trim_start();
@@ -135,7 +137,7 @@ fn decode(value: &str) -> String {
 
 /// Four numbers as `ScaleformAtlasReader::StartElement` 0x00526E80 reads them, a wide string stream's `>> float` four times
 /// into zeros (0x00526F8A): each skips white space and reads a sign, digits, a point, digits, an exponent; one that reads no
-/// digit fails and leaves its number, and every one after it, 0.
+/// digit, or an exponent with no digit, fails and leaves its number, and every one after it, 0.
 fn stream_floats(text: &str) -> [f32; 4] {
     let mut out = [0.0; 4];
     let mut rest = text;
@@ -155,16 +157,13 @@ fn stream_floats(text: &str) -> [f32; 4] {
         if !seen {
             break;
         }
-        let mantissa = at;
         if matches!(b.get(at), Some(b'e' | b'E')) {
             let sign = at + 1 + usize::from(matches!(b.get(at + 1), Some(b'+' | b'-')));
-            let exponent = digits(sign);
-            at = exponent;
-            if exponent == sign {
-                // An exponent with no digit is taken from the stream and adds nothing.
-                *slot = rest[..mantissa].parse().unwrap_or(0.0);
-                rest = &rest[at..];
-                continue;
+            at = digits(sign);
+            if at == sign {
+                // An exponent with no digit: the library's reader has taken the `e` and gives up the whole number, so the
+                // read fails (the MSVC `num_get`, not in the exe's named code; no sheet of the game writes one).
+                break;
             }
         }
         *slot = rest[..at].parse().unwrap_or(0.0);
@@ -613,11 +612,26 @@ mod tests {
         assert_eq!(r.entry("gap").unwrap().1, [1.0, 0.0, 0.0, 0.0]);
     }
 
-    /// `>> float` takes a token's numeric prefix; the read of what follows fails.
+    /// `>> float` takes the number at the front and stops where its characters end; the read of what follows fails. A sign,
+    /// a leading or trailing point and an exponent with digits are the number's.
     #[test]
     fn a_read_takes_the_numeric_prefix_only() {
-        let r = read(&[r#"<SourceTexture Name="a" OffsetAndScale="0.5x 1 1 1"/>"#]);
+        let r = read(&[r#"<SourceTexture Name="a" OffsetAndScale="0.5x 1 1 1"/>
+            <SourceTexture Name="comma" OffsetAndScale="0.5,0.25 1 1"/>
+            <SourceTexture Name="forms" OffsetAndScale="-.5 +2. 1e1 2.5e-1"/>"#]);
         assert_eq!(r.entry("a").unwrap().1, [0.5, 0.0, 0.0, 0.0]);
+        assert_eq!(r.entry("comma").unwrap().1, [0.5, 0.0, 0.0, 0.0]);
+        assert_eq!(r.entry("forms").unwrap().1, [-0.5, 2.0, 10.0, 0.25]);
+    }
+
+    /// The library's float reader takes the `e` and, with no digit after it, gives up the whole number: that read fails,
+    /// its number stays 0 and so does every one after it.
+    #[test]
+    fn an_exponent_with_no_digit_fails_the_read() {
+        let r = read(&[r#"<SourceTexture Name="first" OffsetAndScale="1e 2 3 4"/>
+            <SourceTexture Name="second" OffsetAndScale="1 2e+ 3 4"/>"#]);
+        assert_eq!(r.entry("first").unwrap().1, [0.0; 4]);
+        assert_eq!(r.entry("second").unwrap().1, [1.0, 0.0, 0.0, 0.0]);
     }
 
     /// 0x004C0E10: the element names are matched exactly; others do nothing, a closing tag included.
@@ -634,11 +648,16 @@ mod tests {
         assert_eq!(r.entry("c"), Some(("x.dds", [1.0; 4])));
     }
 
-    /// The parser hands StartElement each attribute whole and decoded: `Name` is not found inside another attribute's name.
+    /// The parser hands StartElement each attribute whole and decoded: `Name` is not found inside another attribute's name,
+    /// an entity is its character, and a `>` inside a quoted value is the value's and does not end the tag.
     #[test]
     fn an_attribute_is_matched_by_its_whole_name() {
-        let r = read(&[r#"<SourceTexture SourceName="wrong" Name='r&amp;d' OffsetAndScale="1 1 1 1"/>"#]);
+        let r = read(&[
+            r#"<SourceTexture SourceName="wrong" Name='r&amp;d' OffsetAndScale="1 1 1 1"/>
+            <SourceTexture Name="a>b" OffsetAndScale="1 2 3 4"/>"#,
+        ]);
         assert!(r.entry("wrong").is_none());
-        assert!(r.entry("r&d").is_some());
+        assert_eq!(r.entry("r&d").unwrap().1, [1.0; 4]);
+        assert_eq!(r.entry("a>b").unwrap().1, [1.0, 2.0, 3.0, 4.0]);
     }
 }
