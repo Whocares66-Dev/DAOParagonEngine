@@ -304,6 +304,20 @@ pub struct CutEffect {
     pub vectors: Vec<(String, usize, f32)>,
 }
 
+/// `FrameBufferEffects::BlendValuesFrom` 0x00456EE0: each effect of the list, in order, eases its floats over `t` from the
+/// other list's effect of its name, found as `FrameBufferEffects::Find` 0x00456CA0 finds it (the first whose name equals
+/// it without regard to case); an effect the other list lacks is left as it is.
+fn blend_values_from(list: &mut [Instance], other: &[Instance], t: f32) {
+    for instance in list {
+        if let Some(from) = other
+            .iter()
+            .find(|o| o.program.id.eq_ignore_ascii_case(&instance.program.id))
+        {
+            instance.blend_from(from, t);
+        }
+    }
+}
+
 /// ScreenFade's state +0x10 for off (`SetBlurState` 0x0064C420 mode 2).
 const BLUR_OFF: u8 = 2;
 
@@ -755,11 +769,7 @@ impl FrameEffects {
         sort_by_layer(&mut area, |i| i.program.layer);
         let old = std::mem::replace(&mut self.area, area);
         self.apply_grade(grade);
-        for instance in &mut self.area {
-            if let Some(from) = old.iter().find(|o| o.program.id == instance.program.id) {
-                instance.blend_from(from, AREA_BLEND_SECONDS);
-            }
-        }
+        blend_values_from(&mut self.area, &old, AREA_BLEND_SECONDS);
     }
 
     /// The area's row of areadata.gda over its list's da_hsvmatrix, where it has one (0x0067AFD0): an area's list without
@@ -1579,10 +1589,10 @@ mod tests {
         let mut effects = FrameEffects::default();
         let p = named("da_bloom", 10, 0, false);
         effects.area = vec![Instance::new(p.clone(), Owner::Game)];
-        let mut new = Instance::new(p, Owner::Game);
-        new.set_value("Value", 2.0);
-        new.blend_from(&effects.area[0], AREA_BLEND_SECONDS);
-        effects.area = vec![new];
+        let mut new = vec![Instance::new(p, Owner::Game)];
+        new[0].set_value("Value", 2.0);
+        blend_values_from(&mut new, &effects.area, AREA_BLEND_SECONDS);
+        effects.area = new;
         assert_eq!(effects.area[0].get("Value"), 1.0);
         effects.begin_frame(1.0, false);
         assert!((effects.area[0].get("Value") - 1.5).abs() < 1e-6);
@@ -1593,6 +1603,87 @@ mod tests {
         effects.begin_frame(1.0, false);
         assert_eq!(effects.area[0].get("Value"), 2.0);
         assert!(effects.area[0].floats[0].ramp.is_none());
+    }
+
+    /// An instance of an effect named `id` whose float `Value` is `value`.
+    fn valued(id: &str, value: f32) -> Instance {
+        let mut i = Instance::new(named(id, 0, 0, false), Owner::Game);
+        i.set_value("Value", value);
+        i
+    }
+
+    /// The ramp an instance's `Value` runs, as (from, duration), if any.
+    fn ramp_of(i: &Instance) -> Option<(f32, f32)> {
+        i.floats[0].ramp.as_ref().map(|r| (r.from, r.duration))
+    }
+
+    /// BlendValuesFrom 0x00456EE0: each effect of the list blends from the other list's effect of its name (Find at
+    /// 0x00456F39), over the time given (0x00456F42, BlendFrom 0x00456F4E), whatever the other list's order.
+    #[test]
+    fn blend_values_from_0x00456ee0_blends_each_effect_from_the_other_lists_of_its_name_over_t() {
+        let mut list = vec![valued("da_bloom", 2.0), valued("da_fade", 3.0)];
+        let other = vec![valued("da_fade", 5.0), valued("da_bloom", 1.0)];
+        blend_values_from(&mut list, &other, 0.75);
+        assert_eq!(ramp_of(&list[0]), Some((1.0, 0.75)));
+        assert_eq!(ramp_of(&list[1]), Some((5.0, 0.75)));
+        assert_eq!(list[0].get("Value"), 1.0, "a ramp starts at the other's value");
+        assert_eq!(list[1].get("Value"), 5.0);
+    }
+
+    /// Find 0x00456CA0 compares the names by EqualsNoCase 0x004C0A50.
+    #[test]
+    fn blend_values_from_0x00456ee0_matches_names_without_regard_to_case() {
+        let mut list = vec![valued("DA_Bloom", 2.0)];
+        let other = vec![valued("da_bloom", 1.0)];
+        blend_values_from(&mut list, &other, 2.0);
+        assert_eq!(ramp_of(&list[0]), Some((1.0, 2.0)));
+    }
+
+    /// Find 0x00456CA0 returns at its first match (0x00456D11).
+    #[test]
+    fn blend_values_from_0x00456ee0_takes_the_first_same_named_effect_of_the_other_list() {
+        let mut list = vec![valued("da_bloom", 2.0)];
+        let other = vec![valued("da_bloom", 1.0), valued("DA_BLOOM", 4.0)];
+        blend_values_from(&mut list, &other, 2.0);
+        assert_eq!(ramp_of(&list[0]), Some((1.0, 2.0)));
+    }
+
+    /// Find finding nothing skips BlendFrom (JZ 0x00456F40): the effect keeps its value, with no ramp.
+    #[test]
+    fn blend_values_from_0x00456ee0_leaves_an_effect_the_other_list_lacks() {
+        let mut list = vec![valued("da_bloom", 2.0), valued("da_fade", 3.0)];
+        let other = vec![valued("da_fade", 5.0)];
+        blend_values_from(&mut list, &other, 2.0);
+        assert_eq!(ramp_of(&list[0]), None);
+        assert_eq!(list[0].get("Value"), 2.0);
+        assert_eq!(
+            ramp_of(&list[1]),
+            Some((5.0, 2.0)),
+            "the effect after it is still visited"
+        );
+    }
+
+    /// BlendFrom is called on this list's effect (ECX at 0x00456F47) with the other's as its argument: the other list is
+    /// only read.
+    #[test]
+    fn blend_values_from_0x00456ee0_leaves_the_other_list_as_it_was() {
+        let mut list = vec![valued("da_bloom", 2.0)];
+        let other = vec![valued("da_bloom", 1.0)];
+        blend_values_from(&mut list, &other, 2.0);
+        assert_eq!(ramp_of(&other[0]), None);
+        assert_eq!(other[0].get("Value"), 1.0);
+    }
+
+    /// An empty list walks nothing (0x00456F2E), and an empty other list finds nothing (0x00456D0A).
+    #[test]
+    fn blend_values_from_0x00456ee0_blends_nothing_with_an_empty_list() {
+        let mut list = vec![valued("da_bloom", 2.0)];
+        blend_values_from(&mut list, &[], 2.0);
+        assert_eq!(ramp_of(&list[0]), None);
+        assert_eq!(list[0].get("Value"), 2.0);
+        let mut empty: Vec<Instance> = Vec::new();
+        blend_values_from(&mut empty, &[valued("da_bloom", 1.0)], 2.0);
+        assert!(empty.is_empty());
     }
 
     /// `effect_time` while on; ScreenFade's three states (0x0064C420), a second open starting its time over only through the off state.
