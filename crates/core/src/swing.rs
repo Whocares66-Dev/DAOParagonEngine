@@ -610,6 +610,66 @@ mod tests {
 
     use super::*;
 
+    fn row(wield: u32, result: u32, animation: i32) -> AnimRow {
+        AnimRow {
+            wield,
+            result,
+            animation,
+        }
+    }
+
+    /// `UnpackKey` (0x00A3A2E0) reads back from a row's packed key the very fields `PackKey` (0x00A3A340) packed into it, so
+    /// every row is found under the hands and result it was loaded with.
+    #[test]
+    fn a_row_is_found_under_the_hands_and_result_it_was_loaded_with() {
+        let t = CombatAnimTable::new(vec![
+            row(1, 1, 10),
+            row(2, 3, 11),
+            row(3, 9, 12),
+            row(0, 4, 13),
+            row(2, 9, 14),
+        ]);
+        assert_eq!(t.animations_for(1, 1), [10]);
+        assert_eq!(t.animations_for(2, 3), [11]);
+        assert_eq!(t.animations_for(3, 9), [14, 12]);
+        assert_eq!(t.animations_for(0, 4), [13]);
+    }
+
+    /// `Load` (0x00A3B5F4) tests the hands read back by `UnpackKey` as a subset of the key's: one hand's row is found under
+    /// both hands, both hands' row not under one, a row of no hands under any key.
+    #[test]
+    fn a_rows_hands_are_found_under_any_key_that_holds_them_all() {
+        let t = CombatAnimTable::new(vec![row(1, 1, 10), row(3, 1, 11), row(0, 1, 12), row(2, 1, 13)]);
+        assert_eq!(t.animations_for(3, 1), [12, 10, 13, 11]);
+        assert_eq!(t.animations_for(1, 1), [12, 10]);
+        assert_eq!(t.animations_for(2, 1), [12, 13]);
+        assert_eq!(t.animations_for(0, 1), [12]);
+    }
+
+    /// `Load` (0x00A3B5FB) compares the result read back by `UnpackKey` exactly: a hit's row is not found under a miss or a
+    /// backstab, though their bits hold its bit.
+    #[test]
+    fn a_rows_result_must_be_the_keys_exactly() {
+        let t = CombatAnimTable::new(vec![row(1, 1, 10), row(1, 3, 11), row(1, 9, 12)]);
+        assert_eq!(t.animations_for(1, 1), [10]);
+        assert_eq!(t.animations_for(1, 3), [11]);
+        assert_eq!(t.animations_for(1, 9), [12]);
+        assert!(t.animations_for(1, 8).is_empty());
+    }
+
+    /// `UnpackKey` masks each field to its own width (0x00A3A303, 0x00A3A31F), so the result's bits never read as hands nor
+    /// the hands' as a result: rows that differ only in which field holds a value are found apart.
+    #[test]
+    fn a_keys_fields_do_not_leak_into_each_other() {
+        let t = CombatAnimTable::new(vec![row(1, 2, 10), row(2, 1, 11), row(3, 3, 12), row(0, 3, 13)]);
+        assert_eq!(t.animations_for(1, 2), [10]);
+        assert_eq!(t.animations_for(2, 1), [11]);
+        assert!(t.animations_for(2, 2).is_empty());
+        assert!(t.animations_for(1, 1).is_empty());
+        assert_eq!(t.animations_for(3, 3), [13, 12]);
+        assert_eq!(t.animations_for(0, 3), [13]);
+    }
+
     #[test]
     fn the_aim_cone_is_67_and_a_half_degrees_from_the_facing() {
         // Facing +y, as a walker's atan2(-x, y) of 0 is.
