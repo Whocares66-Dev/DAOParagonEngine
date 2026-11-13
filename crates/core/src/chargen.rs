@@ -283,6 +283,68 @@ impl AssignAbility {
     }
 }
 
+/// A `CharGenSelectAppearanceAndSoundSet` message as the movie sends it, `<creature> <n> <sound set>` (message +4, +8,
+/// +0xC); the +8 dword is not read. A missing creature is 0, a missing set empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectAppearanceAndSoundSet {
+    /// The creature the screen works on (message +4), passed on as it is as the event's object 0 (`MOV EAX,[EBX+4]`
+    /// 0x00736E86 to `SetObject` 0x00736E96).
+    pub creature: u32,
+    /// The sound set's name (the string at message +0xC, `ADD EBX,0xC` 0x00736E9B to `SetString` 0x00736EAA).
+    pub sound_set: String,
+}
+
+/// One step of [`handle_message_char_gen_select_appearance_and_sound_set`], in order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AppearanceAndSoundSetStep {
+    /// The event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80 at 0x00736EC0).
+    DeliverNow(crate::EventData),
+    /// The screen's paperdoll writes the paper creature's portrait record to the save
+    /// (`GUIPaperdoll::SavePortraitSettingsToPlayerChar` 0x007FECF0 at 0x00736ECF, [`PortraitRecord::save_portrait_settings_to_player_char`]).
+    SavePortraitSettingsToPlayerChar,
+    /// Then commits the head (`GUIPaperdoll::CommitHeadMorph` 0x00803000 at 0x00736EDA, [`commit_head_morph`]).
+    CommitHeadMorph,
+}
+
+impl SelectAppearanceAndSoundSet {
+    /// The message's arguments (the text after its name, split at spaces).
+    pub fn parse(tokens: &[&str]) -> Self {
+        let (creature, _, _) = creature_and_two(tokens);
+        Self {
+            creature,
+            sound_set: tokens.get(2).map(|t| (*t).to_owned()).unwrap_or_default(),
+        }
+    }
+}
+
+/// `GUI::GUICharGen::HandleMessage_CharGenSelectAppearanceAndSoundSetMessage` (0x00736E10): the voice page's choice. The
+/// module is the one `GetModule` (0x005D4FC0) gives, or OBJECT_INVALID where there is none (`OR EDI,0xFFFFFFFF` at
+/// 0x00736E3D, the test at 0x00736E45); with or without one, a SELECT_SOUNDSET event ([`CHARGEN_VOICE`], `[event+0x20] =
+/// 0x30` at 0x00736EA3) from it to it (event +0x24 the module at 0x00736E83, `DeliverNow(module, module, 10, event)`),
+/// object 0 the message's creature and string 0 its set, is delivered at once. Then, only where the screen has a
+/// paperdoll (+0x110, 0x00736ECB), the portrait is saved and the head committed. The message is always handled (`MOV
+/// AL,1` at 0x00736EDF).
+pub fn handle_message_char_gen_select_appearance_and_sound_set(
+    world: &crate::World,
+    message: &SelectAppearanceAndSoundSet,
+    paperdoll: bool,
+) -> Vec<AppearanceAndSoundSetStep> {
+    let module = Some(world.module())
+        .filter(|m| world.get(*m).is_some())
+        .unwrap_or(crate::vm::value::OBJECT_INVALID);
+    let mut e = crate::EventData::new(CHARGEN_VOICE);
+    e.creator = module;
+    e.target = module;
+    e.objects = vec![message.creature];
+    e.strings = vec![message.sound_set.clone()];
+    let mut steps = vec![AppearanceAndSoundSetStep::DeliverNow(e)];
+    if paperdoll {
+        steps.push(AppearanceAndSoundSetStep::SavePortraitSettingsToPlayerChar);
+        steps.push(AppearanceAndSoundSetStep::CommitHeadMorph);
+    }
+    steps
+}
+
 /// The screen's first events, in its order: the choices of gender, race, class and background.
 pub const CHOICES: [i32; 5] = [
     CHARGEN_START,
@@ -1983,6 +2045,123 @@ mod tests {
         w.destroy(module);
         let assign = AssignAbility::parse(&["130", "5", "0"]);
         assert_eq!(assign.handle_message(&w), None);
+    }
+
+    fn voice_event(steps: &[AppearanceAndSoundSetStep]) -> &crate::EventData {
+        match steps.first() {
+            Some(AppearanceAndSoundSetStep::DeliverNow(e)) => e,
+            other => panic!("the first step is not the event: {other:?}"),
+        }
+    }
+
+    /// 0x00736E10: one SELECT_SOUNDSET event (`[event+0x20] = 0x30` at 0x00736EA3), delivered first (0x00736EC0),
+    /// paperdoll or not, and only one.
+    #[test]
+    fn the_voice_choice_delivers_one_select_soundset_first() {
+        let w = crate::World::default();
+        let m = SelectAppearanceAndSoundSet::parse(&["130", "0", "pc_f_a"]);
+        for paperdoll in [false, true] {
+            let steps = handle_message_char_gen_select_appearance_and_sound_set(&w, &m, paperdoll);
+            assert_eq!(voice_event(&steps).kind, CHARGEN_VOICE);
+            assert_eq!(CHARGEN_VOICE, 0x30);
+            let events = steps
+                .iter()
+                .filter(|s| matches!(s, AppearanceAndSoundSetStep::DeliverNow(_)))
+                .count();
+            assert_eq!(events, 1);
+        }
+    }
+
+    /// 0x00736E10: the event goes from the module to the module (`PUSH EDI` twice at 0x00736EBE, EDI the module).
+    #[test]
+    fn the_voice_choice_goes_from_the_module_to_the_module() {
+        let w = crate::World::default();
+        let m = SelectAppearanceAndSoundSet::parse(&["130", "0", "pc_f_a"]);
+        let steps = handle_message_char_gen_select_appearance_and_sound_set(&w, &m, true);
+        let e = voice_event(&steps);
+        assert_eq!((e.creator, e.target), (w.module(), w.module()));
+    }
+
+    /// 0x00736E10: with no module (0x00736E47) the event is still made and delivered, from and to OBJECT_INVALID
+    /// (`OR EDI,0xFFFFFFFF` at 0x00736E3D).
+    #[test]
+    fn the_voice_choice_without_a_module_goes_to_object_invalid() {
+        let mut w = crate::World::default();
+        let module = w.module();
+        w.destroy(module);
+        let m = SelectAppearanceAndSoundSet::parse(&["130", "0", "pc_f_a"]);
+        let steps = handle_message_char_gen_select_appearance_and_sound_set(&w, &m, true);
+        let e = voice_event(&steps);
+        assert_eq!(e.kind, CHARGEN_VOICE);
+        assert_eq!(
+            (e.creator, e.target),
+            (crate::vm::value::OBJECT_INVALID, crate::vm::value::OBJECT_INVALID)
+        );
+    }
+
+    /// 0x00736E10: object 0 is the message's creature (+4, 0x00736E86 to `SetObject(0)` 0x00736E96), not the hero, and
+    /// an id above i32's range or a negative one is passed on as its bits.
+    #[test]
+    fn the_voice_choice_is_for_the_messages_creature() {
+        let w = crate::World::default();
+        let e = |tokens: &[&str]| {
+            let m = SelectAppearanceAndSoundSet::parse(tokens);
+            voice_event(&handle_message_char_gen_select_appearance_and_sound_set(&w, &m, false)).clone()
+        };
+        let one = e(&["130", "0", "pc_f_a"]);
+        assert_eq!(one.objects, vec![130]);
+        let other = w.hero().wrapping_add(1).to_string();
+        assert_eq!(e(&[&other, "0", "x"]).objects, vec![w.hero().wrapping_add(1)]);
+        assert_eq!(e(&["4294967295", "0", "x"]).objects, vec![0xFFFF_FFFF]);
+        assert_eq!(e(&["-2", "0", "x"]).objects, vec![0xFFFF_FFFE]);
+    }
+
+    /// 0x00736E10: string 0 is the message's string (+0xC, 0x00736E9B to `SetString(0)` 0x00736EAA) and the event has
+    /// no ints: the +8 dword is never read.
+    #[test]
+    fn the_voice_choice_carries_the_set_and_no_ints() {
+        let w = crate::World::default();
+        for second in ["0", "7"] {
+            let m = SelectAppearanceAndSoundSet::parse(&["130", second, "pc_m_b"]);
+            let steps = handle_message_char_gen_select_appearance_and_sound_set(&w, &m, false);
+            let e = voice_event(&steps);
+            assert_eq!(e.strings, vec!["pc_m_b".to_owned()]);
+            assert!(e.ints.is_empty());
+        }
+    }
+
+    /// 0x00736E10: with a paperdoll (+0x110, 0x00736ECB) the event is followed by the portrait's save (0x00736ECF) and
+    /// then the head's commit (0x00736EDA); with none the event is the only step.
+    #[test]
+    fn the_voice_choice_saves_the_portrait_then_commits_the_head_with_a_paperdoll() {
+        let w = crate::World::default();
+        let m = SelectAppearanceAndSoundSet::parse(&["130", "0", "pc_f_a"]);
+        let steps = handle_message_char_gen_select_appearance_and_sound_set(&w, &m, true);
+        assert_eq!(steps.len(), 3);
+        assert_eq!(
+            steps[1..],
+            [
+                AppearanceAndSoundSetStep::SavePortraitSettingsToPlayerChar,
+                AppearanceAndSoundSetStep::CommitHeadMorph
+            ]
+        );
+        let alone = handle_message_char_gen_select_appearance_and_sound_set(&w, &m, false);
+        assert_eq!(alone.len(), 1);
+        assert!(matches!(alone[0], AppearanceAndSoundSetStep::DeliverNow(_)));
+    }
+
+    /// 0x00736E10: the message is always handled (`MOV AL,1` at 0x00736EDF): with no module and no paperdoll it still
+    /// has its event delivered.
+    #[test]
+    fn the_voice_choice_is_always_handled() {
+        let mut w = crate::World::default();
+        let module = w.module();
+        w.destroy(module);
+        let m = SelectAppearanceAndSoundSet::parse(&[]);
+        let steps = handle_message_char_gen_select_appearance_and_sound_set(&w, &m, false);
+        let e = voice_event(&steps);
+        assert_eq!(e.objects, vec![0]);
+        assert_eq!(e.strings, vec![String::new()]);
     }
 
     /// 0x007FCE60: with a module the event is ASSIGN_ABILITIES (`[event+0x20] = 0x33`, 0x007FCEF7).

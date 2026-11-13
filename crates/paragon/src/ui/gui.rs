@@ -4131,23 +4131,41 @@ fn chargen_message(
                 warn!("character creation: event {kind}: {e}");
             }
         }
-        // `CharGenSelectAppearanceAndSoundSet <creature> 0 <sound set>` (0x00736E10): SELECT_SOUNDSET, string 0 the set.
-        // Then the screen's paperdoll commits the head (`CommitHeadMorph` 0x00803000 at 0x00736EDA): the paper creature
-        // is the hero's figure (stage.rs) and the paperdoll's hero the world's.
+        // `CharGenSelectAppearanceAndSoundSet <creature> 0 <sound set>` (0x00736E10,
+        // `handle_message_char_gen_select_appearance_and_sound_set`): SELECT_SOUNDSET at once on the module, object 0 the
+        // message's creature, string 0 the set; then the screen's paperdoll (always there) saves the portrait and commits
+        // the head (`CommitHeadMorph` 0x00803000 at 0x00736EDA): the paper creature is the hero's figure (stage.rs) and
+        // the paperdoll's hero the world's. The portrait's save (0x007FECF0) writes the save's hero record, which a game
+        // made at creation has none of (a new game lets the `LoadedGame` go, savegame.rs), so it writes nothing.
         "GUICharGen.CharGenSelectAppearanceAndSoundSet" => {
-            let set = tokens.get(2).map(|t| (*t).to_owned()).unwrap_or_default();
             drop(tree);
-            chargen_strings_event(world, install, cache, talks, 48, vec![set]);
-            let hero = world.0.hero();
-            let hero = world.0.get(hero).map(|_| hero);
-            crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                crate::creature::character::commit_head_morph(
-                    f,
-                    hero.is_some(),
-                    || make_appearance_head(state, &mut shared.0.lock().unwrap(), install, talks),
-                    hero,
-                );
-            });
+            let message = paragon_core::chargen::SelectAppearanceAndSoundSet::parse(&tokens);
+            let steps = paragon_core::chargen::handle_message_char_gen_select_appearance_and_sound_set(
+                &world.0, &message, true,
+            );
+            for step in steps {
+                match step {
+                    paragon_core::chargen::AppearanceAndSoundSetStep::DeliverNow(event) => {
+                        let (kind, target) = (event.kind, event.target);
+                        if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), target, event) {
+                            warn!("character creation: event {kind}: {e}");
+                        }
+                    }
+                    paragon_core::chargen::AppearanceAndSoundSetStep::SavePortraitSettingsToPlayerChar => {}
+                    paragon_core::chargen::AppearanceAndSoundSetStep::CommitHeadMorph => {
+                        let hero = world.0.hero();
+                        let hero = world.0.get(hero).map(|_| hero);
+                        crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+                            crate::creature::character::commit_head_morph(
+                                f,
+                                hero.is_some(),
+                                || make_appearance_head(state, &mut shared.0.lock().unwrap(), install, talks),
+                                hero,
+                            );
+                        });
+                    }
+                }
+            }
         }
         // `CharGenSelectName <creature>` (0x00736F00): SELECT_NAME, string 0 the name the screen keeps
         // (`GUICharGen.TempCharName`, which the movie writes first), or "Hero" (0x00B1B250) where it is empty.
