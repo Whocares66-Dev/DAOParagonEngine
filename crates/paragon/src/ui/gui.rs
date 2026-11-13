@@ -2038,6 +2038,60 @@ pub(crate) fn gui_fs_command_quit_game(tree: &mut Tree) {
     tree.quit = true;
 }
 
+/// `GuiFSCommand::SetValue` 0x0051BD40 and `SetValueUnicode` 0x0051F6E0: the path up to the first space, the rest the
+/// value (with no space both the whole argument; core's `gui_fs_command_set_value`), set on the attribute (nothing for a
+/// path the tree lacks); nothing is answered. What a player's or party's attribute needs on the main thread is the
+/// message returned (`message`).
+pub(crate) fn gui_fs_command_set_value(tree: &mut Tree, args: &str) -> Option<String> {
+    let (path, value) = paragon_core::gui_fs_command_set_value(args);
+    // A number attribute takes NaN (a layout not yet made) as 0.
+    let value = if value == "NaN" { "0" } else { value };
+    // The tactics screen's rows are the creature's own (gui_tactics.rs), written through.
+    if let Some(rest) = path.strip_prefix("GUI.SelectedChar.Tactics.") {
+        let rest: Vec<&str> = rest.split('.').collect();
+        let selected = tree.selected;
+        let id = tree.members.get(selected).map(|m| m.id);
+        if let Some(t) = tree.members.get_mut(selected).and_then(|m| m.tactics.as_mut())
+            && crate::ui::tactics::set(t, &rest, value)
+        {
+            tree.tactics_written = id;
+            return None;
+        }
+    }
+    if matches!(path, "Player.MapZoom" | "Player.LegendVisible") {
+        // The player's attributes (CCPlayer +0x64 and +0x74, saved as 16295 and 16296), which the map's
+        // movie sets (Map.as), set on the main thread (`message`) and read back through the tree.
+        if path == "Player.MapZoom" {
+            tree.map_zoom = value.parse().unwrap_or(tree.map_zoom);
+        } else {
+            tree.legend_visible = matches!(value, "true" | "1");
+        }
+        return Some(format!("{path} {value}"));
+    }
+    if matches!(path, "Party.QuickbarLocked" | "Party.QuickbarExpandValue") {
+        // The party's attributes (CCParty +0x94 and +0xB4, saved as 16292 and 16310), set on the main
+        // thread (`message`) and read back through the tree.
+        if path == "Party.QuickbarLocked" {
+            tree.quickbar_locked = matches!(value, "true" | "1");
+        } else {
+            tree.quickbar_expand = value.parse().unwrap_or(0.0);
+        }
+        return Some(format!("{path} {value}"));
+    }
+    if path == "Party.HoldPositions" {
+        // The party's own value, set on the main thread (`message`), read back through the tree.
+        tree.hold = matches!(value, "true" | "1");
+        return Some(format!("Party.HoldPositions {value}"));
+    }
+    if let Some(name) = path.strip_prefix("GUIJournal.") {
+        // The scene's own attributes; a name it has not is the engine's missing path, which takes nothing.
+        tree.journal_scene.set(name, value);
+    } else if !crate::ui::approval::set(&mut tree.alerts, path, value) {
+        tree.written.insert(path.to_owned(), value.to_owned());
+    }
+    None
+}
+
 /// The engine's side of a movie.
 struct Hook {
     install: Arc<daolib_sys::Index>,
@@ -2333,56 +2387,13 @@ impl Host for Hook {
             // `GuiFSCommand::GetNumMembers` 0x0051BE40: the attribute's child count (for a path the tree lacks the exe sets no answer and the movie keeps its preset; here 0).
             "GetNumMembers" => Some(ExternalValue::Number(self.tree.lock().unwrap().count(args.trim()) as f64).into()),
             // `GuiFSCommand::SetValue` 0x0051BD40 and `SetValueUnicode` 0x0051F6E0: the path up to the first space, the rest the
-            // value, set on the attribute (nothing for a path the tree lacks).
+            // value (with no space both the whole argument; core's `gui_fs_command_set_value`), set on the attribute
+            // (nothing for a path the tree lacks; [`gui_fs_command_set_value`]).
             "SetValue" | "SetValueUnicode" => {
-                if let Some((path, value)) = args.split_once(' ') {
-                    debug!("gui {}: {name} {path} = {value}", self.movie);
-                    // A number attribute takes NaN (a layout not yet made) as 0.
-                    let value = if value == "NaN" { "0" } else { value };
-                    let mut tree = self.tree.lock().unwrap();
-                    // The tactics screen's rows are the creature's own (gui_tactics.rs), written through.
-                    if let Some(rest) = path.strip_prefix("GUI.SelectedChar.Tactics.") {
-                        let rest: Vec<&str> = rest.split('.').collect();
-                        let selected = tree.selected;
-                        let id = tree.members.get(selected).map(|m| m.id);
-                        if let Some(t) = tree.members.get_mut(selected).and_then(|m| m.tactics.as_mut())
-                            && crate::ui::tactics::set(t, &rest, value)
-                        {
-                            tree.tactics_written = id;
-                            return None;
-                        }
-                    }
-                    if matches!(path, "Player.MapZoom" | "Player.LegendVisible") {
-                        // The player's attributes (CCPlayer +0x64 and +0x74, saved as 16295 and 16296), which the map's
-                        // movie sets (Map.as), set on the main thread (`message`) and read back through the tree.
-                        if path == "Player.MapZoom" {
-                            tree.map_zoom = value.parse().unwrap_or(tree.map_zoom);
-                        } else {
-                            tree.legend_visible = matches!(value, "true" | "1");
-                        }
-                        self.messages.lock().unwrap().push(format!("{path} {value}"));
-                    } else if matches!(path, "Party.QuickbarLocked" | "Party.QuickbarExpandValue") {
-                        // The party's attributes (CCParty +0x94 and +0xB4, saved as 16292 and 16310), set on the main
-                        // thread (`message`) and read back through the tree.
-                        if path == "Party.QuickbarLocked" {
-                            tree.quickbar_locked = matches!(value, "true" | "1");
-                        } else {
-                            tree.quickbar_expand = value.parse().unwrap_or(0.0);
-                        }
-                        self.messages.lock().unwrap().push(format!("{path} {value}"));
-                    } else if path == "Party.HoldPositions" {
-                        // The party's own value, set on the main thread (`message`), read back through the tree.
-                        tree.hold = matches!(value, "true" | "1");
-                        self.messages
-                            .lock()
-                            .unwrap()
-                            .push(format!("Party.HoldPositions {value}"));
-                    } else if let Some(name) = path.strip_prefix("GUIJournal.") {
-                        // The scene's own attributes; a name it has not is the engine's missing path, which takes nothing.
-                        tree.journal_scene.set(name, value);
-                    } else if !crate::ui::approval::set(&mut tree.alerts, path, value) {
-                        tree.written.insert(path.to_owned(), value.to_owned());
-                    }
+                debug!("gui {}: {name} {args}", self.movie);
+                let message = gui_fs_command_set_value(&mut self.tree.lock().unwrap(), args);
+                if let Some(message) = message {
+                    self.messages.lock().unwrap().push(message);
                 }
                 None
             }
@@ -5963,6 +5974,50 @@ mod tests {
         assert!(t.quit);
         assert_eq!(t.written.get("GUI.X").map(String::as_str), Some("1"));
         assert_eq!(t.front_end, 2);
+    }
+
+    /// `GuiFSCommand::SetValue` 0x0051BD40 sets the attribute the path names from the value's text (slot +0x28,
+    /// 0x0051BDED): the tree reads it back.
+    #[test]
+    fn set_value_0x0051bd40_sets_the_attribute_from_the_value() {
+        let mut t = Tree::default();
+        assert_eq!(gui_fs_command_set_value(&mut t, "GUI.X Two Words"), None);
+        assert_eq!(t.get("GUI.X").as_deref(), Some("Two Words"));
+        assert_eq!(
+            gui_fs_command_set_value(&mut t, "GUIJournal.LastSelectedQuest q1"),
+            None
+        );
+        assert_eq!(t.get("GUIJournal.LastSelectedQuest").as_deref(), Some("q1"));
+    }
+
+    /// With no space the path and the value are both the whole argument (npos + 1 wraps to 0, 0x0051BDA7).
+    #[test]
+    fn set_value_0x0051bd40_with_no_space_sets_the_whole_argument_on_itself() {
+        let mut t = Tree::default();
+        assert_eq!(gui_fs_command_set_value(&mut t, "GUI.X"), None);
+        assert_eq!(t.get("GUI.X").as_deref(), Some("GUI.X"));
+    }
+
+    /// A path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051BDD6 to 0x0051BDDF) takes nothing.
+    #[test]
+    fn set_value_0x0051bd40_a_missing_attribute_takes_nothing() {
+        let mut t = Tree::default();
+        let before = t.journal_scene.clone();
+        assert_eq!(gui_fs_command_set_value(&mut t, "GUIJournal.NoSuch 1"), None);
+        assert_eq!(t.journal_scene, before);
+        assert_eq!(t.get("GUIJournal.NoSuch"), None);
+        assert!(t.written.is_empty());
+    }
+
+    /// SetValue answers nothing and touches only the attribute named: no other attribute changes.
+    #[test]
+    fn set_value_0x0051bd40_answers_nothing_and_touches_nothing_else() {
+        let mut t = Tree::default();
+        t.written.insert("GUI.Y".into(), "2".into());
+        assert_eq!(gui_fs_command_set_value(&mut t, "GUI.X 1"), None);
+        assert_eq!(t.written.len(), 2);
+        assert_eq!(t.get("GUI.Y").as_deref(), Some("2"));
+        assert!(!t.quit);
     }
 
     /// 0x0060C670 sets the container flag (0x0060C6B3): the inventory opens as the view of the message's object.

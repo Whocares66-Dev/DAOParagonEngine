@@ -63,3 +63,59 @@ pub fn gui_opened(f: &mut Functions<'_>, scene: i32, container: bool) -> bool {
 pub fn gui_closed(world: &mut crate::world::World, scene: i32) {
     world.interface.gui_shown.remove(&scene);
 }
+
+/// The character `SetValue`'s argument is cut at (`PUSH 0x20` at 0x0051BD7F, `std::wstring::find` from 0).
+const SET_VALUE_SEPARATOR: char = '\u{20}';
+
+/// `GuiFSCommand::SetValue` 0x0051BD40, a movie's "<attribute path> <value>": the path whose attribute is set and the
+/// text it is set from. The argument is not trimmed: it is cut at its first space (0x0051BD8D); the path is the text
+/// before it (`substr(0, pos)`, 0x0051BDA0) and the value all after it (`substr(pos + 1)`, 0x0051BDB9). With no space the
+/// find answers npos: the path is the whole argument, and npos + 1 wraps to 0, so the value is the whole argument too.
+/// The attribute (`TokenManager::Get` then `Find`) is set through its own slot +0x28 only where it is neither null nor
+/// the null attribute (0x0051BDD6 to 0x0051BDED): a path the tree lacks takes nothing.
+pub fn gui_fs_command_set_value(args: &str) -> (&str, &str) {
+    args.split_once(SET_VALUE_SEPARATOR).unwrap_or((args, args))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `GuiFSCommand::SetValue` 0x0051BD40 cuts at the first space (find of 0x20 from 0, 0x0051BD8D): the path before it,
+    /// the value all of what follows (`substr(pos + 1)`, 0x0051BDB9), later spaces and all.
+    #[test]
+    fn set_value_0x0051bd40_cuts_at_the_first_space() {
+        assert_eq!(gui_fs_command_set_value("GUI.X 1"), ("GUI.X", "1"));
+        assert_eq!(
+            gui_fs_command_set_value("GUI.Name Two Words "),
+            ("GUI.Name", "Two Words ")
+        );
+        assert_eq!(gui_fs_command_set_value("GUI.X  1"), ("GUI.X", " 1"));
+        let cut = format!("GUI.Y{SET_VALUE_SEPARATOR}2");
+        assert_eq!(gui_fs_command_set_value(&cut), ("GUI.Y", "2"));
+        // A tab is not the cut: with no space the whole argument is both.
+        assert_eq!(gui_fs_command_set_value("GUI.X\t1"), ("GUI.X\t1", "GUI.X\t1"));
+    }
+
+    /// The argument is not trimmed: a leading space is the first space (position 0), so the path is empty and the value
+    /// the rest.
+    #[test]
+    fn set_value_0x0051bd40_does_not_trim_a_leading_space() {
+        assert_eq!(gui_fs_command_set_value(" GUI.X 1"), ("", "GUI.X 1"));
+        assert_eq!(gui_fs_command_set_value(" "), ("", ""));
+    }
+
+    /// With no space the find answers npos: the path is the whole argument (`substr(0, npos)`), and npos + 1 wraps to 0
+    /// (0x0051BDA7), so the value is the whole argument too.
+    #[test]
+    fn set_value_0x0051bd40_with_no_space_takes_the_whole_argument_as_path_and_value() {
+        assert_eq!(gui_fs_command_set_value("GUI.X"), ("GUI.X", "GUI.X"));
+        assert_eq!(gui_fs_command_set_value(""), ("", ""));
+    }
+
+    /// A space that ends the argument gives the path before it and an empty value.
+    #[test]
+    fn set_value_0x0051bd40_with_a_trailing_space_gives_an_empty_value() {
+        assert_eq!(gui_fs_command_set_value("GUI.X "), ("GUI.X", ""));
+    }
+}
