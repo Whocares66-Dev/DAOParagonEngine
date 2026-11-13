@@ -123,10 +123,19 @@ pub fn name_of(message: &str) -> &str {
     message.split_whitespace().next().unwrap_or("")
 }
 
-/// A number as an int field reads it: cut toward zero (`_ftol`, 0x005271E0). Rust's cast saturates where the x87's would give
-/// the indefinite value, which nothing sends.
+/// What `CVTTSD2SI` gives for a number with no `i32` cut toward zero (NaN, an infinity, or out of range): the integer
+/// indefinite, 0x80000000 (`_ftol2_sse` 0x008E34F0, at 0x008E3505).
+pub const INT_INDEFINITE: i32 = i32::MIN;
+
+/// A number as an int field reads it (`Messages::GFxValueDataStream::ReadInt32` 0x005271E0): the value's double cut toward
+/// zero by `_ftol2_sse` 0x008E34F0 (`CVTTSD2SI`), [`INT_INDEFINITE`] where the cut is no `i32`.
 pub fn int(v: f64) -> i32 {
-    v as i32
+    // The cut fits exactly when the double is above -2^31 - 1 and below 2^31; NaN fails both.
+    if v > -2_147_483_649.0 && v < 2_147_483_648.0 {
+        v as i32
+    } else {
+        INT_INDEFINITE
+    }
 }
 
 /// A number as an unsigned field reads it: cut toward zero, the low word of the 64 bits (0x00527210), so -1 is 0xFFFFFFFF.
@@ -207,6 +216,69 @@ mod tests {
         assert_eq!(set_cursor_name("SetCursor standard").as_deref(), Some("standard"));
         assert_eq!(set_cursor_name("GUI.SetCursorMessage").as_deref(), Some(""));
         assert_eq!(set_cursor_name("GUI.StartDragging 1 2"), None);
+    }
+
+    /// `Messages::GFxValueDataStream::ReadInt32` 0x005271E0 cuts the value's double toward zero (`CVTTSD2SI`, 0x008E3505),
+    /// the `i32` limits kept.
+    #[test]
+    fn read_int32_0x005271e0_cuts_toward_zero() {
+        assert_eq!(int(2.9), 2);
+        assert_eq!(int(-2.9), -2);
+        assert_eq!(int(-0.5), 0);
+        assert_eq!(int(0.0), 0);
+        assert_eq!(int(2147483647.9), i32::MAX);
+        assert_eq!(int(-2147483648.9), i32::MIN);
+        let sent = from_values(&[Value::String("GUI.ShowCharGenGUIMessage".into()), Value::Number(-7.75)]).unwrap();
+        assert_eq!(sent, "GUI.ShowCharGenGUIMessage -7");
+    }
+
+    /// `Messages::GFxValueDataStream::ReadInt32` 0x005271E0: a number with no `i32` cut gives `CVTTSD2SI`'s integer
+    /// indefinite, 0x80000000, not the nearest limit.
+    #[test]
+    fn read_int32_0x005271e0_gives_the_indefinite_out_of_range() {
+        for v in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            2147483648.0,
+            3e9,
+            -2147483649.0,
+            -1e12,
+        ] {
+            assert_eq!(int(v), INT_INDEFINITE, "{v}");
+        }
+        assert_eq!(INT_INDEFINITE as u32, 0x8000_0000);
+        let sent = from_values(&[Value::String("GUI.ShowCharGenGUIMessage".into()), Value::Number(5e9)]).unwrap();
+        assert_eq!(sent, "GUI.ShowCharGenGUIMessage -2147483648");
+    }
+
+    /// `Messages::GFxValueDataStream::ReadInt32` 0x005271E0 past the last value (JNC 0x00527204) writes nothing: the field
+    /// keeps its default, so the message's text carries no value for it.
+    #[test]
+    fn read_int32_0x005271e0_past_the_last_value_leaves_the_field() {
+        let sent = from_values(&[Value::String("GUI.ShowCharGenGUIMessage".into())]).unwrap();
+        assert_eq!(sent, "GUI.ShowCharGenGUIMessage");
+        let sent = from_values(&[
+            Value::String("GUI.UpdateFloatyLayerStageSize".into()),
+            Value::Number(640.0),
+        ])
+        .unwrap();
+        assert_eq!(sent, "GUI.UpdateFloatyLayerStageSize 640");
+    }
+
+    /// `Messages::GFxValueDataStream::ReadInt32` 0x005271E0 consumes one value a read (0x00527200): two int fields take the
+    /// first two values in order, and a third is not read.
+    #[test]
+    fn read_int32_0x005271e0_takes_one_value_a_field_in_order() {
+        let n = Value::Number;
+        let sent = from_values(&[
+            Value::String("GUI.UpdateFloatyLayerStageSize".into()),
+            n(1280.4),
+            n(720.6),
+            n(9.0),
+        ])
+        .unwrap();
+        assert_eq!(sent, "GUI.UpdateFloatyLayerStageSize 1280 720");
     }
 
     /// The seven names `GUI::RegisterMessageFactories` 0x00526430 files (0x00526454-0x0052658F), in its order.
