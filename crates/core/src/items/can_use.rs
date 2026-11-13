@@ -798,6 +798,18 @@ mod tests {
         assert_eq!(answer(&d, &item(2, vec![], 0), None), "1;Requires: 12;1;Requires: 10;");
     }
 
+    /// 0x007158E2: with no `itemprps` table no restriction is listed; the jump lands on the slot test (0x00715BB7), which
+    /// is still answered.
+    #[test]
+    fn get_item_requirements_0x00715440_without_the_itemprps_table_lists_no_restriction() {
+        let mut d = sheets();
+        d.rows.remove(&ITEM_PROPERTIES);
+        let staff = item(3, vec![500, 501], 0x10);
+        assert_eq!(answer(&d, &staff, None), "");
+        let dog = member("dog", &[]);
+        assert_eq!(answer(&d, &staff, Some((&dog, true))), CANNOT_EQUIP_ON_CREATURE);
+    }
+
     /// 0x00715640 (`MeetsItemRequirement` 0x006ACEB0): a creature of the pool meets a requirement with a total of at least
     /// the value, or below 1e-6; one outside the pool always.
     #[test]
