@@ -680,7 +680,7 @@ pub(crate) struct MovieNode(pub(crate) String);
 
 /// Movies that are up only while the engine has their screen open (a scene shown, hidden again): the inventory's, for the
 /// loot panel, while a container is.
-fn screen_open(name: &str, tree: &Tree) -> bool {
+pub(crate) fn screen_open(name: &str, tree: &Tree) -> bool {
     if tree.interface_hidden && MAIN_INTERFACE.contains(&name) {
         return false;
     }

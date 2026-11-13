@@ -443,6 +443,8 @@ pub(crate) struct FloatyLayer {
     /// The plot icon each object was last given (`UpdatePlotMarker`), and the area they were given in.
     plot: HashMap<u32, String>,
     plot_area: Option<u32>,
+    /// Whether the layer's scene was up at the last update, so its show ([`FloatyLayer::on_show`]) is seen once.
+    scene_up: bool,
     /// Each bark's line and its message floaty.
     barks: HashMap<Entity, (u32, Option<u32>)>,
 }
@@ -1043,7 +1045,7 @@ fn update(
     if !world.0.interface.game_mode.floaty_layer_updates() {
         return;
     }
-    let (ready, stage, options) = {
+    let (ready, stage, options, scene_up) = {
         let t = tree.0.lock().unwrap();
         let on = |key: &str| t.options.get(&["GameOptions", key]).as_deref() != Some("0");
         let options = Choices {
@@ -1052,7 +1054,12 @@ fn update(
             plot_assist: on("PlotAssist"),
             subtitles: t.options.subtitles(),
         };
-        (t.floaty_ready, t.floaty_stage, options)
+        (
+            t.floaty_ready,
+            t.floaty_stage,
+            options,
+            crate::ui::gui::screen_open("floatylayer", &t),
+        )
     };
     let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
         return;
@@ -1111,6 +1118,11 @@ fn update(
         room_level: cutoff.rooms(),
         ground: ground.as_deref(),
     };
+    // The layer's scene shown (`ShowScene(0x2F)` by `ShowHud` 0x00606CA0, or its open): its `OnShow` (0x00725200).
+    if scene_up && !layer.scene_up {
+        layer.on_show(frame.w, frame.area, |o, id| frame.plot_icon(o, id, options.plot_assist));
+    }
+    layer.scene_up = scene_up;
     requests_taken(&mut layer, &frame, &options, requests);
     // +0x42D: `UpdateHighlightedObject` (0x0070D6E0, from the explore update at 0x00713071) gives `SetHighlighted` (slot 0x1AC) 1 on
     // the cursor object (+0xCC), 0 on the one before.
@@ -1202,8 +1214,8 @@ fn requests_taken(layer: &mut FloatyLayer, f: &Frame, options: &Choices, request
 ///   the world, within 60 m and 50 m of the camera (0x0074CA20).
 /// - Each party member's arrow (0x00637793, 0x0063793D).
 /// - A plot icon (0x006979A0) for an object in the world, with PlotAssist on, not in the party: `PlotDestination` for a
-///   destination, else `PlotGiver` for a giver, else none; given again where it changes, and to all as the area does (the
-///   layer's `OnShow` 0x00725200).
+///   destination, else `PlotGiver` for a giver, else none ([`plot_icon`]); given again where it changes, and to all as the
+///   area does and as the layer is shown ([`FloatyLayer::on_show`] 0x00725200).
 fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, highlighted: Option<u32>, options: &Choices) {
     let w = f.w;
     // Gone, or out of the world: its floaties go (`~CCObject`).
@@ -1274,22 +1286,7 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, highlighted: O
             layer.ensure_bar(id);
         }
         // The plot icon.
-        let icon = if in_world && plot_assist && !f.members.contains(&id) {
-            let destination = w
-                .interface
-                .plot_destinations
-                .iter()
-                .any(|(tag, _)| tag.eq_ignore_ascii_case(&o.tag));
-            if destination {
-                "PlotDestination"
-            } else if o.state.get("plot_giver").copied().unwrap_or(0) != 0 {
-                "PlotGiver"
-            } else {
-                ""
-            }
-        } else {
-            ""
-        };
+        let icon = f.plot_icon(o, id, plot_assist);
         if layer.plot.get(&id).map(String::as_str) != Some(icon) {
             if !(icon.is_empty() && !layer.plot.contains_key(&id)) {
                 layer.show_floaty_icon(id, icon);
@@ -1304,6 +1301,66 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, highlighted: O
     }
     for m in joined {
         layer.set_offscreen_indicator_floaty(m, true);
+    }
+}
+
+/// The icon `CCObject::UpdatePlotMarker` (0x006979A0) gives an object: none unless it is in the world (+0x1AC, 0x006979E0),
+/// PlotAssist is on (0x00697A05) and it is not in the party (0x00697A2C); then `PlotDestination` for a destination (+0x259,
+/// 0x00697A2E), else `PlotGiver` for a giver (+0x25A, 0x00697A3D).
+fn plot_icon(in_world: bool, plot_assist: bool, in_party: bool, destination: bool, giver: bool) -> &'static str {
+    if !(in_world && plot_assist && !in_party) {
+        ""
+    } else if destination {
+        "PlotDestination"
+    } else if giver {
+        "PlotGiver"
+    } else {
+        ""
+    }
+}
+
+impl Frame<'_> {
+    /// [`plot_icon`] of an object as this frame has it: a destination by its tag in the journal's plot destinations, a giver
+    /// by its `plot_giver`.
+    fn plot_icon(&self, o: &paragon_core::Object, id: u32, plot_assist: bool) -> &'static str {
+        let destination = self
+            .w
+            .interface
+            .plot_destinations
+            .iter()
+            .any(|(tag, _)| tag.eq_ignore_ascii_case(&o.tag));
+        let giver = o.state.get("plot_giver").copied().unwrap_or(0) != 0;
+        plot_icon(
+            self.in_world(o),
+            plot_assist,
+            self.members.contains(&id),
+            destination,
+            giver,
+        )
+    }
+}
+
+impl FloatyLayer {
+    /// `GUI::GUIFloatyLayer::OnShow` (0x00725200): as the layer's scene is shown, every object of the controlled creature's
+    /// area (its list +0x690, `GetControlledCreatureArea` 0x005D6B30) is given its plot marker again (slot 0x18C,
+    /// `UpdatePlotMarker` 0x006979A0 into `ShowFloatyIcon`): its icon removed and, where `icon` gives it one, made anew. The
+    /// objects are the creatures and placeables of the area, the ones [`markers`] gives icons.
+    fn on_show(
+        &mut self,
+        w: &paragon_core::World,
+        area: Option<u32>,
+        icon: impl Fn(&paragon_core::Object, u32) -> &'static str,
+    ) {
+        for id in w.ids() {
+            let Some(o) = w.get(id) else { continue };
+            if !matches!(o.kind, ObjectType::Creature | ObjectType::Placeable) || Some(o.area) != area {
+                continue;
+            }
+            let icon = icon(o, id);
+            self.show_floaty_icon(id, icon);
+            self.plot.insert(id, icon.to_owned());
+        }
+        self.plot_area = area;
     }
 }
 
@@ -2173,6 +2230,104 @@ mod tests {
             .filter(|(_, f)| f.owner == owner && f.kind == Kind::Icon)
             .map(|(id, _)| *id)
             .collect()
+    }
+
+    /// A world with `n` creatures in area 1, their ids.
+    fn area_creatures(w: &mut paragon_core::World, n: usize) -> Vec<u32> {
+        (0..n)
+            .map(|i| w.add(ObjectType::Creature, &format!("c{i}"), "", 1, [0.0; 3]))
+            .collect()
+    }
+
+    /// 0x00725250-0x00725284 into `ShowFloatyIcon`: an object that has its icon has it remade at the show, the old one
+    /// hidden and destroyed and a new one under a new id, queued with its name, though the icon is the same.
+    #[test]
+    fn on_show_0x00725200_an_icon_is_remade_under_a_new_id() {
+        let mut w = paragon_core::World::default();
+        let c = area_creatures(&mut w, 1)[0];
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(c, "PlotGiver");
+        let old = icons_of(&layer, c);
+        layer.batch = Batch::default();
+        layer.on_show(&w, Some(1), |_, _| "PlotGiver");
+        let new = icons_of(&layer, c);
+        assert_eq!(new.len(), 1);
+        assert_ne!(new, old);
+        assert_eq!(layer.batch.hide_ids, old);
+        assert_eq!(layer.batch.destroy_ids, old);
+        assert_eq!(layer.batch.create_ids, new);
+        assert_eq!(layer.batch.icon_ids, new);
+        assert_eq!(layer.batch.icon_names, ["PlotGiver"]);
+    }
+
+    /// UpdatePlotMarker's empty string (0x006979EF-0x00697A2C) into `ShowFloatyIcon`: an object that should have none loses
+    /// the icon it had and is given none.
+    #[test]
+    fn on_show_0x00725200_an_object_without_an_icon_loses_its_own() {
+        let mut w = paragon_core::World::default();
+        let c = area_creatures(&mut w, 1)[0];
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(c, "PlotDestination");
+        let old = icons_of(&layer, c);
+        layer.batch = Batch::default();
+        layer.on_show(&w, Some(1), |_, _| "");
+        assert!(icons_of(&layer, c).is_empty());
+        assert_eq!(layer.batch.destroy_ids, old);
+        assert!(layer.batch.create_ids.is_empty());
+    }
+
+    /// 0x006979E0-0x00697A44: none out of the world, with PlotAssist off or in the party; else a destination's
+    /// `PlotDestination` over a giver's `PlotGiver`; neither none.
+    #[test]
+    fn on_show_0x00725200_a_destination_wins_over_a_giver() {
+        assert_eq!(plot_icon(true, true, false, true, true), "PlotDestination");
+        assert_eq!(plot_icon(true, true, false, true, false), "PlotDestination");
+        assert_eq!(plot_icon(true, true, false, false, true), "PlotGiver");
+        assert_eq!(plot_icon(true, true, false, false, false), "");
+        assert_eq!(plot_icon(false, true, false, true, true), "", "not in the world");
+        assert_eq!(plot_icon(true, false, false, true, true), "", "PlotAssist off");
+        assert_eq!(plot_icon(true, true, true, true, true), "", "in the party");
+    }
+
+    /// 0x0072522F-0x00725239: only the controlled creature's area's objects are given their markers: another area's keep
+    /// their icons and are given none.
+    #[test]
+    fn on_show_0x00725200_other_areas_objects_are_left_alone() {
+        let mut w = paragon_core::World::default();
+        let here = area_creatures(&mut w, 1)[0];
+        let there = w.add(ObjectType::Creature, "far", "", 2, [0.0; 3]);
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(there, "PlotGiver");
+        let kept = icons_of(&layer, there);
+        layer.on_show(&w, Some(1), |_, _| "PlotGiver");
+        assert_eq!(icons_of(&layer, there), kept);
+        assert_eq!(icons_of(&layer, here).len(), 1);
+        assert!(!layer.batch.destroy_ids.iter().any(|id| kept.contains(id)));
+    }
+
+    /// 0x00725250-0x00725289: the walk goes to the list's end, so every object of the area is given its marker at one show.
+    #[test]
+    fn on_show_0x00725200_every_object_of_the_area_is_given_its_marker() {
+        let mut w = paragon_core::World::default();
+        let all = area_creatures(&mut w, 4);
+        let placeable = w.add(ObjectType::Placeable, "chest", "", 1, [0.0; 3]);
+        let mut layer = FloatyLayer::default();
+        layer.on_show(&w, Some(1), |_, _| "PlotGiver");
+        for id in all.iter().chain([&placeable]) {
+            assert_eq!(icons_of(&layer, *id).len(), 1, "{id}");
+        }
+    }
+
+    /// The show leaves the markers' record as it gave it: the next frame's markers find each icon unchanged and do not make
+    /// it a second time.
+    #[test]
+    fn on_show_0x00725200_the_markers_record_what_it_gave() {
+        let mut w = paragon_core::World::default();
+        let c = area_creatures(&mut w, 1)[0];
+        let mut layer = FloatyLayer::default();
+        layer.on_show(&w, Some(1), |_, _| "PlotGiver");
+        assert_eq!(layer.plot.get(&c).map(String::as_str), Some("PlotGiver"));
+        assert_eq!(layer.plot_area, Some(1));
     }
 
     /// 0x0063FCF0: the owner's icon is removed first (RemoveFloaty 0x0063DD00 at 0x0063FDE4): hidden and destroyed.
