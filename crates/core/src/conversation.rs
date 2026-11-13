@@ -1100,9 +1100,29 @@ pub fn bark_tick(e: &mut BarkEntry, dt: f32, ready: bool, speaker_voice: Option<
     }
 }
 
+/// A bark line's timer with no voice: `CAmbientDialogManager::PlayLine` (0x006FE4A0) stores 7.0 at 0x006FE501.
+pub const BARK_SECONDS: f32 = 7.0;
+/// A bark line's timer once its voice has started: `PlayVoice` succeeded, 2.0 is stored at 0x006FE72E. The line then
+/// stays as long as the voice sounds (`Update` 0x006FF570: HasVoice, IsVoiceFinished), not by the timer.
+pub const VOICED_BARK_SECONDS: f32 = 2.0;
+
+/// How long a bark's line stays before the manager asks its speaker's voice (`PlayLine` 0x006FE4A0): 2 s where its voice
+/// started, 7 s where none did.
+pub fn bark_seconds(voiced: bool) -> f32 {
+    if voiced { VOICED_BARK_SECONDS } else { BARK_SECONDS }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `CAmbientDialogManager::PlayLine` (0x006FE4A0): 7.0 at the line's start (0x006FE501), 2.0 once its voice started
+    /// (0x006FE72E); the voice's own length is waited on by the update, not put in the timer.
+    #[test]
+    fn play_line_0x006fe4a0_times_a_bark_two_seconds_voiced_and_seven_without() {
+        assert_eq!(bark_seconds(false), BARK_SECONDS);
+        assert_eq!(bark_seconds(true), VOICED_BARK_SECONDS);
+    }
     use crate::world::ObjectType;
 
     /// `CAmbientDialogManager::Update` (0x006FF570) drains its restore queue with `SwapRemoveAt(0)` (0x0071D580, called at

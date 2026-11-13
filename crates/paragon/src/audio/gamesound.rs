@@ -12,6 +12,7 @@ use crate::audio::soundbank::{Repeat, SoundBank, parts};
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use paragon_core::SoundRequest;
+use paragon_core::sound_set::disables_2da_probabilities;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -19,7 +20,7 @@ pub struct GameSoundPlugin(pub PathBuf);
 
 /// The manager's settings (`sound_settings.gda`, `Settings::Load` 0x005B5F20), read once the install is open.
 fn read_sound_settings(install: Res<crate::world::level::Install>, mut mixer: ResMut<Mixer>) {
-    mixer.settings = crate::audio::mixer::SoundSettings::read(&install.0);
+    mixer.settings = crate::audio::mixer::read_sound_settings(&install.0);
 }
 
 impl Plugin for GameSoundPlugin {
@@ -231,12 +232,6 @@ fn load_sound_set(bank: &crate::audio::soundbank::SoundBank, set: &str) -> bool 
     )
 }
 
-/// `SetSoundSet`'s test (0x006BD1EB) of what `LoadSoundSet` gave: the creature's flag (+0x969) is raised only for a property
-/// found and equal to 1; none found (no project, no such group property: 0x005B80F3 not taken) or any other value is not.
-fn disables_2da_probabilities(property: Option<i32>) -> bool {
-    property == Some(1)
-}
-
 /// The events a script started, by their paths, for StopSound.
 #[derive(Resource, Default)]
 struct Started(Vec<(String, VoiceId)>);
@@ -272,10 +267,8 @@ fn voice_music(mut speaks: MessageReader<Speak>, mixer: Res<Mixer>, mut music: M
     let _phase = daolib_sys::profile::phase("sys gamesound::voice_music");
     for s in speaks.read() {
         let name = s.clip.name.trim_end_matches(".wav");
-        let Some((bank, line)) = name.split_once('/') else {
-            continue;
-        };
-        let Some(event) = mixer.bank.event(&format!("{bank}/VO/{line}")) else {
+        let Some(event) = paragon_core::audio::voice_event_path(&s.clip.name).and_then(|path| mixer.bank.event(&path))
+        else {
             continue;
         };
         for order in music_orders(&event) {
@@ -576,23 +569,5 @@ fn script_requests(
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod sound_set_tests {
-    use super::disables_2da_probabilities;
-
-    /// `SoundManager::LoadSoundSet` 0x005B80B0 (the lookup at 0x005B80F3, the property's getter called at 0x005B8109) and
-    /// `SetSoundSet` 0x006BD1EB: only a found property of 1 raises the creature's flag.
-    #[test]
-    fn load_sound_set_0x005b80b0_raises_the_flag_only_for_a_found_property_of_one() {
-        assert!(disables_2da_probabilities(Some(1)));
-        assert!(!disables_2da_probabilities(Some(0)));
-        assert!(!disables_2da_probabilities(Some(2)));
-        assert!(
-            !disables_2da_probabilities(None),
-            "no project or property: the value is never written"
-        );
     }
 }

@@ -24,6 +24,8 @@ use crate::audio::soundbank::{EventRef, Part, Repeat, parts};
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use paragon_core::GameMode;
+pub(crate) use paragon_core::audio::{PlayTrack, play_track};
+use paragon_core::audio::{set_track_clears_hand_back as clears_hand_back, set_track_is_repeat as is_repeat};
 use std::collections::HashSet;
 
 /// The seconds of combat after a conversation, a cutscene or the interface before its track.
@@ -319,38 +321,6 @@ fn regions(
     music.inside = now;
 }
 
-/// What `MusicController::PlayTrack` (0x005B70C0) does with a track asked for by name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PlayTrack {
-    /// There is no theme (+0x58 null, 0x005B70C8): nothing is stored or played.
-    Refused,
-    /// A delay of 0 or less (0x005B70D9): `SetTrack` at once.
-    Now,
-    /// A delay above 0: the name, the delay and the hand-back byte are stored (+0x5C, +0x7C, +0x78) for the controller's update.
-    After,
-}
-
-pub(crate) fn play_track(theme: bool, delay: f32) -> PlayTrack {
-    if !theme {
-        PlayTrack::Refused
-    } else if delay <= 0.0 {
-        PlayTrack::Now
-    } else {
-        PlayTrack::After
-    }
-}
-
-/// The guard of `SetTrack` (0x005BFDF0): nothing is asked for yet (+0xD8 empty), the track playing is the one named (+0xA0,
-/// compared as written) and its state is 8, playing (+0x128).
-fn is_repeat(asked_for: bool, current: Option<&str>, playing: bool, name: &str) -> bool {
-    !asked_for && current == Some(name) && playing
-}
-
-/// `SetTrack` clears the hand-back flag (+0x15C) when it is forced or the track is `death` (0x005BFE3F).
-fn clears_hand_back(force: bool, name: &str) -> bool {
-    force || name == "death"
-}
-
 /// The track by the game mode (section 3).
 fn mode_track(world: Res<ScriptWorld>, mut music: ResMut<Music>) {
     if music.theme.is_none() {
@@ -626,41 +596,6 @@ fn follow_state(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // MusicController::PlayTrack 0x005B70C0: no theme (0x005B70C8) refuses; a delay of 0 or less (0x005B70D9) is at once;
-    // above 0 it waits.
-    #[test]
-    fn a_track_asked_for_is_refused_without_a_theme_at_once_without_a_delay_else_after_it() {
-        assert_eq!(play_track(false, 0.0), PlayTrack::Refused);
-        assert_eq!(play_track(false, 5.0), PlayTrack::Refused);
-        assert_eq!(play_track(true, 0.0), PlayTrack::Now);
-        assert_eq!(play_track(true, -1.0), PlayTrack::Now);
-        assert_eq!(play_track(true, 0.5), PlayTrack::After);
-    }
-
-    // SetTrack 0x005BFDF0: 0x005BFE0D nothing asked for (the pending name is empty), 0x005BFE1D the same track (compared as
-    // written), 0x005BFE26 state 8: it returns only with all three.
-    #[test]
-    fn a_repeat_of_the_playing_track_is_ignored_only_with_nothing_else_asked_for() {
-        assert!(is_repeat(false, Some("main"), true, "main"));
-        // Another track is asked for: the repeat replaces it.
-        assert!(!is_repeat(true, Some("main"), true, "main"));
-        // The state is not 8.
-        assert!(!is_repeat(false, Some("main"), false, "main"));
-        // A different track, none playing, a name differing in case.
-        assert!(!is_repeat(false, Some("main"), true, "combat"));
-        assert!(!is_repeat(false, None, true, "main"));
-        assert!(!is_repeat(false, Some("main"), true, "Main"));
-    }
-
-    // SetTrack 0x005BFE2D and 0x005BFE3D then 0x005BFE3F: the hand-back flag is cleared when forced or for `death`.
-    #[test]
-    fn the_hand_back_flag_is_cleared_by_force_and_by_death() {
-        assert!(clears_hand_back(true, "main"));
-        assert!(clears_hand_back(false, "death"));
-        assert!(!clears_hand_back(false, "main"));
-        assert!(!clears_hand_back(false, "Death"));
-    }
 
     // 0x005BFE5C: a track asked for replaces the one asked for before, with its own flag (+0x15D); and with no theme the
     // controller's PlayTrack never reached it.

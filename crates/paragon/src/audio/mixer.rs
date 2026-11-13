@@ -29,7 +29,8 @@ use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use daolib_sys::FevEnvelope;
 use paragon_core::GameMode;
-use paragon_core::audio::scale_after_cutscene;
+pub use paragon_core::audio::SoundSettings;
+use paragon_core::audio::{pause_names, scale_after_cutscene, slider_gain, voice_category_gain};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -401,86 +402,31 @@ pub fn pause_orders(event: &EventRef) -> Vec<String> {
     pause_names(event.event().parameters.iter().map(|p| p.name.as_str()))
 }
 
-fn pause_names<'a>(parameters: impl Iterator<Item = &'a str>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for name in parameters {
-        if let Some(order) = name.strip_prefix("#pause:") {
-            let category = order.split(',').next().unwrap_or("").trim();
-            if !category.is_empty() && !out.iter().any(|c| c == category) {
-                out.push(category.to_owned());
-            }
-        }
-    }
-    out
-}
-
 /// The least fade-out of any event (`sound_settings` row 5, "force minimum fadeout", hard-coded as 34 ms in `Load`).
 pub const MIN_FADE_OUT: f32 = 0.034;
 
 /// The categories whose voices `sound_settings` row 1 limits (the manager's recount; lower case).
 const AMBIENT_VO: [&str; 3] = ["voambient", "voambient_ss", "crambient_ss"];
 
-/// The sound settings the manager reads from `sound_settings.gda` (table 273, column `Value`) at its start: `Settings::Load`
-/// 0x005B5F20 reads rows 0, 1, 9, 14, 15, 17 and 20 into the manager's +0x28 block and no others (DAOLib dev/AUDIO.md section
-/// 4: rows 2 to 4 and 7 to 9 are marked "NOT IMPLEMENTED" and never read). Those this mixer uses are kept; a row the table
-/// lacks is none, as no setting.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct SoundSettings {
-    /// Row 0, "Stealth Ducking" (the manager's +0x28): a stealthed creature's footsteps and movement foley, in dB
-    /// (`SetStealthEnabled` 0x006A2400 sets the creature's four movement emitters' volume to it).
-    pub stealth_db: Option<f32>,
-    /// Row 1, "Max ambient Soundset VO playback" (+0x34, as an int by `ftol`): the resolver (0x005BA66C..0x005BA691) applies it
-    /// only when it is 0 or more.
-    pub ambient_vo_limit: Option<usize>,
-    /// `internal_soundsettings.gda` (table 274) row 1, "Virtual Channels" (+0x44, read by the same loader): the event system's
-    /// maxchannels at `EventSystem::init`, FMOD's bound on the sounds playing at once.
-    pub virtual_channels: Option<usize>,
-    /// Row 14, "Sound radius multiplier for conversations" (+0x2C): what a cutscene's sound's max distance is widened by
-    /// (`SoundEventInstance::Start` 0x005BAC80, [`paragon_core::audio::cutscene_start`]).
-    pub conversation_scale: Option<f32>,
-    /// Row 17 (+0x38): the share of the way from the controlled creature to the camera the listener stands
-    /// (`SoundManager::SetListenerPosition` 0x005B6390, DAOLib dev/AUDIO.md, "The sound manager's forwarders").
-    pub listener_blend: Option<f32>,
-}
-
-impl SoundSettings {
-    /// The rows' `Value`s (`stealth_row`, `vo_row`) as the loader takes them.
-    pub fn from_values(
-        stealth_row: Option<f64>,
-        vo_row: Option<f64>,
-        virtual_channels_row: Option<f64>,
-        conversation_row: Option<f64>,
-        listener_row: Option<f64>,
-    ) -> Self {
-        Self {
-            listener_blend: listener_row.map(|v| v as f32),
-            conversation_scale: conversation_row.map(|v| v as f32),
-            virtual_channels: virtual_channels_row.and_then(|v| usize::try_from(v as i64).ok()),
-            stealth_db: stealth_row.map(|v| v as f32),
-            ambient_vo_limit: vo_row.map(|v| v as i32).and_then(|n| usize::try_from(n).ok()),
-        }
-    }
-
-    /// The settings of an install's `sound_settings` table.
-    pub fn read(install: &daolib_sys::Index) -> Self {
-        // Settings::Load 0x005B5F20 reads sound_settings (table 273, rows 0 and 1 here).
-        const TABLE: i32 = 273;
-        // 0x005B5F20's second table.
-        const INTERNAL_TABLE: i32 = 274;
-        let value = |row: i32| {
-            install
-                .worksheet_cell(TABLE, row, "Value")
-                .ok()
-                .and_then(|c| c.number())
-        };
-        // Row 1, the virtual channels (0x005B5F20).
-        let channels = install
-            .worksheet_cell(INTERNAL_TABLE, 1, "Value")
+/// The settings of an install's `sound_settings` table ([`SoundSettings`]).
+pub fn read_sound_settings(install: &daolib_sys::Index) -> SoundSettings {
+    // Settings::Load 0x005B5F20 reads sound_settings (table 273, rows 0 and 1 here).
+    const TABLE: i32 = 273;
+    // 0x005B5F20's second table.
+    const INTERNAL_TABLE: i32 = 274;
+    let value = |row: i32| {
+        install
+            .worksheet_cell(TABLE, row, "Value")
             .ok()
-            .and_then(|c| c.number());
-        // Row 14 into +0x2C and row 17 into +0x38 (`SoundManager::LoadSoundSettings` 0x005B5F20).
-        Self::from_values(value(0), value(1), channels, value(14), value(17))
-    }
+            .and_then(|c| c.number())
+    };
+    // Row 1, the virtual channels (0x005B5F20).
+    let channels = install
+        .worksheet_cell(INTERNAL_TABLE, 1, "Value")
+        .ok()
+        .and_then(|c| c.number());
+    // Row 14 into +0x2C and row 17 into +0x38 (`SoundManager::LoadSoundSettings` 0x005B5F20).
+    SoundSettings::from_values(value(0), value(1), channels, value(14), value(17))
 }
 
 impl Mixer {
@@ -557,10 +503,9 @@ impl Mixer {
         let State::Live(l) = &self.voices.get(&id)?.state else {
             return None;
         };
-        let at = (l.age + l.start - l.lead).max(0.0);
-        let at = if l.seconds > 0.0 { at % l.seconds } else { at };
-        // `Channel::getPosition(.., FMOD_TIMEUNIT_MS)` (0x005BF2FE) answers milliseconds.
-        Some(Duration::from_secs_f32(at).as_millis() as u32)
+        Some(paragon_core::audio::voice_position_ms(
+            l.age, l.start, l.lead, l.seconds,
+        ))
     }
 
     /// Whether a category is held: paused itself or under a paused parent.
@@ -817,34 +762,6 @@ fn track_mode(world: Option<Res<crate::scripting::ScriptWorld>>, mut mixer: ResM
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DriveSet;
 
-/// The categories the options' voice volume sets (ApplyVolumeOptions 0x005BC2F0; the table at 0x00BF9820 and the two named
-/// after it), in lower case as a voice's is. The function names every category of `audio_categories.fev` that sits directly
-/// under `master` (the effects' footsteps, movement, gui, combat, vfx, placeables, ambient, vfxambient, unducked, cutscene,
-/// amb_oneshots and dog_main, and the music's through the music controller; the file holds no other), and the three
-/// categories beneath those ([`paragon_core::audio::parent_category`]) take the volume of the one they sit under, as
-/// FMOD's category volumes multiply down the tree.
-const VOICE_CATEGORIES: [&str; 6] = [
-    "voconversation",
-    "voambient",
-    "voambient_ss",
-    "vonarration",
-    "crambient_ss",
-    "hespith_duck",
-];
-
-/// A slider's gain (0x005B61B0, 0x005B6110): above 9.99 0 dB, below 0.01 -60 dB, else (10 - x) x -3 dB; that dB's gain
-/// (`paragon_core::audio::decibels_to_gain`), which at or below 0.001 (-60 dB) is silence.
-fn slider_gain(x: f32) -> f32 {
-    let db = if x > 9.99 {
-        0.0
-    } else if x < 0.01 {
-        -60.0
-    } else {
-        (10.0 - x) * -3.0
-    };
-    paragon_core::audio::decibels_to_gain(db)
-}
-
 /// The options' volumes (`AudioOptions`): each category's gain, -60 dB (silence) where its sounds are disabled.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct Volumes {
@@ -879,15 +796,10 @@ impl Volumes {
         }
     }
 
-    /// The gain of a voice of a category: the music's its own, a spoken one's the dialogue's, the rest the effects'.
+    /// The gain of a voice of a category: the music's its own, a spoken one's the dialogue's, the rest the effects'
+    /// ([`voice_category_gain`]).
     fn of(&self, music: bool, category: &str) -> f32 {
-        if music {
-            self.music
-        } else if VOICE_CATEGORIES.contains(&paragon_core::audio::parent_category(category).unwrap_or(category)) {
-            self.dialog
-        } else {
-            self.effects
-        }
+        voice_category_gain(music, category, self.music, self.dialog, self.effects)
     }
 }
 
@@ -1097,17 +1009,14 @@ fn drive(
 }
 
 /// The reverb instance a voice sends to ([`NO_SEND`] for none), by `ApplyReverbInstance` (0x005C1B40) and
-/// `SetEventReverbInstance` (0x005BE6A0): core's [`reverb_send`](paragon_core::audio::reverb_send). The dry flag (+0xCC) is
-/// set when the event's parent group is named `gui`, `music` or `master` (`Play`, compared as whole strings), and for a
-/// voice of the music (whose events are made with their reverb wet at -60 dB, DAOLib dev/AUDIO.md, "Music": the same silence).
+/// `SetEventReverbInstance` (0x005BE6A0): core's [`reverb_send`](paragon_core::audio::reverb_send) with its dry flag
+/// ([`paragon_core::audio::reverb_dry`]).
 /// An event with `audio_cat` in its path keeps its authored sends (0x005C1B40 returns before `SetEventReverbInstance`): the
 /// events of that project, `audio_categories.fev`, are the ducks and pauses of the categories and hold no wave to send, so
 /// there is nothing to send here.
 fn send_of(path: &str, preset: &str, music: bool, groups: &paragon_core::audio::ReverbGroups) -> u32 {
     use paragon_core::audio::{ReverbSend, reverb_send};
-    let parent = path.rsplit('/').nth(1).unwrap_or("");
-    let dry = music || matches!(parent, "gui" | "music" | "master");
-    match reverb_send(path, preset, dry, groups) {
+    match reverb_send(path, preset, paragon_core::audio::reverb_dry(path, music), groups) {
         ReverbSend::Instance(i) => u32::from(i),
         ReverbSend::Authored | ReverbSend::Dry => NO_SEND,
     }
@@ -1166,82 +1075,6 @@ fn reverb_buses(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The settings loader's rows 0, 1, 14 and 17: the stealth volume, the conversation scale and the listener's share as
-    /// read; the ambient VO limit as an int, applied only from 0 up; no row, no setting (so no limit).
-    #[test]
-    fn the_sound_settings_are_the_tables_rows() {
-        /// Fixture: row 0's stealth volume, dB.
-        const STEALTH_DB: f32 = -12.0;
-        /// Fixture: row 1's ambient VO limit.
-        const VO_LIMIT: usize = 5;
-        /// Fixture: internal row 1's virtual channels.
-        const CHANNELS: usize = 384;
-        /// Fixture: row 14's conversation scale.
-        const CONVERSATION: f32 = 1.8;
-        /// Fixture: row 17's listener share.
-        const LISTENER: f32 = 0.17;
-        /// Fixture: a negative ambient VO limit, which sets none.
-        const NO_LIMIT: f64 = -1.0;
-        /// Fixture: a fractional ambient VO limit, and the int it is cut to.
-        const FRACTIONAL: (f64, usize) = (4.9, 4);
-        let s = SoundSettings::from_values(
-            Some(f64::from(STEALTH_DB)),
-            Some(VO_LIMIT as f64),
-            Some(CHANNELS as f64),
-            Some(f64::from(CONVERSATION)),
-            Some(f64::from(LISTENER)),
-        );
-        assert_eq!(s.conversation_scale, Some(CONVERSATION));
-        assert_eq!(s.listener_blend, Some(LISTENER));
-        assert_eq!((s.stealth_db, s.ambient_vo_limit), (Some(STEALTH_DB), Some(VO_LIMIT)));
-        assert_eq!(s.virtual_channels, Some(CHANNELS));
-        assert_eq!(
-            SoundSettings::from_values(None, Some(NO_LIMIT), None, None, None),
-            SoundSettings::default()
-        );
-        assert_eq!(
-            SoundSettings::from_values(None, Some(FRACTIONAL.0), None, None, None).ambient_vo_limit,
-            Some(FRACTIONAL.1)
-        );
-    }
-
-    #[test]
-    fn a_slider_is_three_decibels_a_step_silent_at_its_foot() {
-        assert_eq!(slider_gain(10.0), 1.0);
-        assert_eq!(slider_gain(9.995), 1.0);
-        assert!((slider_gain(5.0) - 10f32.powf(-0.75)).abs() < 1e-6);
-        assert_eq!(slider_gain(0.0), 0.0);
-        assert!((slider_gain(1.0) - 10f32.powf(-27.0 / 20.0)).abs() < 1e-6);
-        assert!(slider_gain(0.01) > 0.0);
-    }
-
-    #[test]
-    fn a_voice_takes_the_volume_of_its_category() {
-        let v = Volumes {
-            effects: 0.1,
-            music: 0.2,
-            dialog: 0.3,
-        };
-        assert_eq!(v.of(true, "music"), 0.2);
-        assert_eq!(v.of(false, "voambient"), 0.3);
-        assert_eq!(v.of(false, "hespith_duck"), 0.3);
-        assert_eq!(v.of(false, "footsteps"), 0.1);
-    }
-
-    // ApplyVolumeOptions sets the voice volume on `CRambient_ss`; `rat_ambient` sits under it, so its voices take
-    // that volume, while `vfxamb_combat` and `dog_ambient` take their parents' effects volume.
-    #[test]
-    fn apply_volume_options_reaches_the_categories_beneath_those_it_names() {
-        let v = Volumes {
-            effects: 1.0,
-            music: 0.0,
-            dialog: -1.0,
-        };
-        assert_eq!(v.of(false, "rat_ambient"), v.dialog);
-        assert_eq!(v.of(false, "vfxamb_combat"), v.effects);
-        assert_eq!(v.of(false, "dog_ambient"), v.effects);
-    }
 
     fn clip(samples: Vec<i16>, channels: u16, start: usize, lead: usize, looping: bool) -> Clip {
         let controls = Arc::new(Controls::default());

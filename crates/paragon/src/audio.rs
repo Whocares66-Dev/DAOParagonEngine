@@ -273,17 +273,7 @@ impl Voices {
     }
 }
 
-/// A bark line's timer with no voice: `CAmbientDialogManager::PlayLine` (0x006FE4A0) stores 7.0 at 0x006FE501.
-const BARK_SECONDS: f32 = 7.0;
-/// A bark line's timer once its voice has started: `PlayVoice` succeeded, 2.0 is stored at 0x006FE72E. The line then
-/// stays as long as the voice sounds (`Update` 0x006FF570: HasVoice, IsVoiceFinished), not by the timer.
-const VOICED_BARK_SECONDS: f32 = 2.0;
-
-/// How long a bark's line stays before the manager asks its speaker's voice (`PlayLine` 0x006FE4A0): 2 s where its voice
-/// started, 7 s where none did.
-pub fn bark_seconds(voiced: bool) -> f32 {
-    if voiced { VOICED_BARK_SECONDS } else { BARK_SECONDS }
-}
+pub use paragon_core::conversation::bark_seconds;
 
 /// Who a voice belongs to: the conversation playing, or a bark (its entity). A slot holds one
 /// voice; a new one replaces it.
@@ -355,11 +345,7 @@ pub struct MixerVoice {
     pub speaker: Option<u32>,
 }
 
-/// The voice event of a clip, `<bank>/VO/<line>` for the clip `<bank>/<line>.wav`.
-fn voice_event_path(clip: &str) -> Option<String> {
-    let (bank, line) = clip.trim_end_matches(".wav").split_once('/')?;
-    Some(format!("{bank}/VO/{line}"))
-}
+use paragon_core::audio::voice_event_path;
 
 pub struct SoundPlugin;
 
@@ -511,9 +497,10 @@ pub(crate) fn speak(
     }
 }
 
-/// Where a speaker's voice is heard from: its position plus (0, 0, 1.8) (`PlayVO` 0x00A5DC05).
+/// Where a speaker's voice is heard from: its position plus (0, 0, 1.8) (`PlayVO` 0x00A5DC05,
+/// [`paragon_core::audio::emitter_at`]).
 fn emitter_at(position: Vec3) -> Vec3 {
-    position + Vec3::Z * crate::audio::creature_sound::VOICE_EMITTER_HEIGHT
+    Vec3::from_array(paragon_core::audio::emitter_at(position.to_array()))
 }
 
 /// The emitter follows its speaker: `AnimBase`'s position setters (0x00A5CD50, 0x00A5CDF0) store the object's position plus
@@ -577,30 +564,6 @@ fn hush_orphans(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // PlayVO 0x00A5DA60 plays the event `<bank>/VO/<strref>_m` of a clip `<bank>/<strref>_m.wav`.
-    #[test]
-    fn a_clips_voice_event_is_its_banks_vo_group() {
-        assert_eq!(
-            voice_event_path("bhm100_jowan/36451_m.wav").as_deref(),
-            Some("bhm100_jowan/VO/36451_m")
-        );
-        assert_eq!(voice_event_path("36667_m (tone)"), None);
-    }
-
-    // PlayVO 0x00A5DC05: the emitter is 1.8 m above the speaker (the double at 0x00AFEBA0), in the game's z.
-    #[test]
-    fn a_voices_emitter_sits_1_8_metres_above_its_speaker() {
-        assert_eq!(emitter_at(Vec3::new(1.0, 2.0, 3.0)), Vec3::new(1.0, 2.0, 4.8));
-    }
-
-    /// `CAmbientDialogManager::PlayLine` (0x006FE4A0): 7.0 at the line's start (0x006FE501), 2.0 once its voice started
-    /// (0x006FE72E); the voice's own length is waited on by the update, not put in the timer.
-    #[test]
-    fn play_line_0x006fe4a0_times_a_bark_two_seconds_voiced_and_seven_without() {
-        assert_eq!(bark_seconds(false), BARK_SECONDS);
-        assert_eq!(bark_seconds(true), VOICED_BARK_SECONDS);
-    }
 
     #[test]
     fn a_tone_plays_as_long_as_it_says_and_starts_and_ends_quiet() {

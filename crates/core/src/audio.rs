@@ -473,6 +473,80 @@ impl MusicVolumeTrigger {
     }
 }
 
+// --- The music controller's track (MusicController::PlayTrack 0x005B70C0, SetTrack 0x005BFDF0) -------------------------
+
+/// What `MusicController::PlayTrack` (0x005B70C0) does with a track asked for by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayTrack {
+    /// There is no theme (+0x58 null, 0x005B70C8): nothing is stored or played.
+    Refused,
+    /// A delay of 0 or less (0x005B70D9): `SetTrack` at once.
+    Now,
+    /// A delay above 0: the name, the delay and the hand-back byte are stored (+0x5C, +0x7C, +0x78) for the controller's update.
+    After,
+}
+
+pub fn play_track(theme: bool, delay: f32) -> PlayTrack {
+    if !theme {
+        PlayTrack::Refused
+    } else if delay <= 0.0 {
+        PlayTrack::Now
+    } else {
+        PlayTrack::After
+    }
+}
+
+/// The guard of `SetTrack` (0x005BFDF0): nothing is asked for yet (+0xD8 empty), the track playing is the one named (+0xA0,
+/// compared as written) and its state is 8, playing (+0x128).
+pub fn set_track_is_repeat(asked_for: bool, current: Option<&str>, playing: bool, name: &str) -> bool {
+    !asked_for && current == Some(name) && playing
+}
+
+/// `SetTrack` clears the hand-back flag (+0x15C) when it is forced or the track is `death` (0x005BFE3F).
+pub fn set_track_clears_hand_back(force: bool, name: &str) -> bool {
+    force || name == "death"
+}
+
+#[cfg(test)]
+mod music_tests {
+    use super::*;
+
+    // MusicController::PlayTrack 0x005B70C0: no theme (0x005B70C8) refuses; a delay of 0 or less (0x005B70D9) is at once;
+    // above 0 it waits.
+    #[test]
+    fn a_track_asked_for_is_refused_without_a_theme_at_once_without_a_delay_else_after_it() {
+        assert_eq!(play_track(false, 0.0), PlayTrack::Refused);
+        assert_eq!(play_track(false, 5.0), PlayTrack::Refused);
+        assert_eq!(play_track(true, 0.0), PlayTrack::Now);
+        assert_eq!(play_track(true, -1.0), PlayTrack::Now);
+        assert_eq!(play_track(true, 0.5), PlayTrack::After);
+    }
+
+    // SetTrack 0x005BFDF0: 0x005BFE0D nothing asked for (the pending name is empty), 0x005BFE1D the same track (compared as
+    // written), 0x005BFE26 state 8: it returns only with all three.
+    #[test]
+    fn a_repeat_of_the_playing_track_is_ignored_only_with_nothing_else_asked_for() {
+        assert!(set_track_is_repeat(false, Some("main"), true, "main"));
+        // Another track is asked for: the repeat replaces it.
+        assert!(!set_track_is_repeat(true, Some("main"), true, "main"));
+        // The state is not 8.
+        assert!(!set_track_is_repeat(false, Some("main"), false, "main"));
+        // A different track, none playing, a name differing in case.
+        assert!(!set_track_is_repeat(false, Some("main"), true, "combat"));
+        assert!(!set_track_is_repeat(false, None, true, "main"));
+        assert!(!set_track_is_repeat(false, Some("main"), true, "Main"));
+    }
+
+    // SetTrack 0x005BFE2D and 0x005BFE3D then 0x005BFE3F: the hand-back flag is cleared when forced or for `death`.
+    #[test]
+    fn the_hand_back_flag_is_cleared_by_force_and_by_death() {
+        assert!(set_track_clears_hand_back(true, "main"));
+        assert!(set_track_clears_hand_back(false, "death"));
+        assert!(!set_track_clears_hand_back(false, "main"));
+        assert!(!set_track_clears_hand_back(false, "Death"));
+    }
+}
+
 // --- The listener's reverb (CCTriggerAudioReverb, Type 3, and the sounds region, Type 4) -----------------------------
 
 /// The seconds a trigger's change of preset cross-fades (the fade `time` of -1 becomes 0.33, 0x00AFF1C8).
@@ -718,6 +792,14 @@ pub enum ReverbSend {
     Dry,
     /// Wet into exactly this FMOD reverb instance (0 to 2).
     Instance(u8),
+}
+
+/// The dry flag (+0xCC) [`reverb_send`] takes: set when the event's parent group is named `gui`, `music` or `master` (`Play`,
+/// compared as whole strings), and for a voice of the music (whose events are made with their reverb wet at -60 dB, DAOLib
+/// dev/AUDIO.md, "Music": the same silence).
+pub fn reverb_dry(path: &str, music: bool) -> bool {
+    let parent = path.rsplit('/').nth(1).unwrap_or("");
+    music || matches!(parent, "gui" | "music" | "master")
 }
 
 /// `ApplyReverbInstance` (0x005C1B40) and `SetEventReverbInstance` (0x005BE6A0). The instance is the index of the group
@@ -1020,6 +1102,1640 @@ pub fn party_picker_categories(from: GameMode, to: GameMode) -> Option<(&'static
         (false, true) => Some((&PARTY_PICKER_CATEGORIES, true)),
         (true, false) => Some((&PARTY_PICKER_CATEGORIES, false)),
         _ => None,
+    }
+}
+
+// --- The creature's movement sounds (the animation-event handler 0x006B6290, SetSoundMaterials 0x006A0910) ---------------
+
+/// A foot's steps are more than this many milliseconds apart by `GetTickCount` (the creature's animation-event handler
+/// 0x006B6290, event 0xD: `last < now - 0x230` for each of the two timestamps +0x940, +0x944, set only when the sound
+/// played). It is a literal of the exe: `sound_settings` rows 3 (560) and 4 (260) say the same and are never read ("NOT
+/// IMPLEMENTED YET", Settings::Load 0x005B5F20 reads rows 0, 1, 9, 14, 15, 17 and 20 only).
+pub const STEP_GAP_MS: u32 = 0x230;
+/// The foley's (event 0x10, timestamp +0x964: `last < now - 0x104`; the slot toggle +0x968 flips with the stamp).
+pub const FOLEY_GAP_MS: u32 = 0x104;
+
+/// The handler's gate (0x006B6290): a sound is let through when its last was before `now - gap`, in `GetTickCount`'s
+/// wrapping milliseconds (the unsigned compare: a clock below the gap wraps and lets it through).
+pub fn gap_passed(last: u32, now: u32, gap: u32) -> bool {
+    last < now.wrapping_sub(gap)
+}
+
+/// The armour material values the sound tables have rows for (AUDIO.md 8.2); the rest is Flesh (16).
+pub fn clamp_armour(v: i32) -> i32 {
+    if matches!(v, 10..=13 | 16..=18 | 23..=25) {
+        v
+    } else {
+        16
+    }
+}
+
+#[cfg(test)]
+mod movement_sound_tests {
+    use super::*;
+
+    /// 0x006B6290: a step passes when the foot's last was before now - 560 ms (foley 260); a clock below the gap wraps and
+    /// lets the first through; a step 560 ms after the last is not past it (the compare is strict).
+    #[test]
+    fn a_step_and_a_foley_are_gated_by_the_exes_literal_gaps() {
+        assert_eq!((STEP_GAP_MS, FOLEY_GAP_MS), (560, 260));
+        assert!(gap_passed(0, 100, STEP_GAP_MS));
+        assert!(!gap_passed(1000, 1560, STEP_GAP_MS));
+        assert!(gap_passed(1000, 1561, STEP_GAP_MS));
+        assert!(!gap_passed(1000, 1260, FOLEY_GAP_MS));
+        assert!(gap_passed(1000, 1261, FOLEY_GAP_MS));
+    }
+
+    #[test]
+    fn an_armour_material_the_tables_have_no_row_for_is_flesh() {
+        for v in [10, 13, 16, 18, 23, 25] {
+            assert_eq!(clamp_armour(v), v);
+        }
+        for v in [0, 9, 14, 15, 19, 22, 26, 99] {
+            assert_eq!(clamp_armour(v), 16);
+        }
+    }
+}
+
+// --- A clip's sounds (AnimBase::ReleaseClipAttachments 0x00A60260, 0x00A603C0) -------------------------------------------
+
+/// A clip's name: its file's, without the extension.
+pub fn clip_name(file: &str) -> std::sync::Arc<str> {
+    std::sync::Arc::from(file.strip_suffix(".ani").unwrap_or(file))
+}
+
+/// The sounds kept under `name` leave `attached`, in the order they were kept: `ReleaseClipAttachments` stops each handle of
+/// the key and erases it.
+pub fn release_named<V>(attached: &mut Vec<(std::sync::Arc<str>, V)>, name: &str) -> Vec<V> {
+    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(attached).into_iter().partition(|(n, _)| &**n == name);
+    *attached = kept;
+    gone.into_iter().map(|(_, v)| v).collect()
+}
+
+#[cfg(test)]
+mod clip_sound_tests {
+    use super::*;
+
+    // AnimBase::KeepClipEventHandle 0x00A60260 files a sound under its clip's name and ReleaseClipAttachments 0x00A603C0 stops
+    // those of the name it is given, so a sound kept by one clip is not let go with another's.
+    #[test]
+    fn a_clip_let_go_releases_only_the_sounds_kept_under_its_name() {
+        let walk: std::sync::Arc<str> = clip_name("mh_walk.ani");
+        let idle: std::sync::Arc<str> = clip_name("mh_idle");
+        assert_eq!(&*walk, "mh_walk");
+        let mut attached = vec![(walk.clone(), 1), (idle.clone(), 2), (walk.clone(), 3)];
+        assert_eq!(release_named(&mut attached, "mh_walk"), vec![1, 3]);
+        assert_eq!(attached, vec![(idle, 2)]);
+        assert!(release_named(&mut attached, "mh_walk").is_empty());
+    }
+}
+
+// --- The mixer's settings, orders and options --------------------------------------------------------------------------
+
+/// The sound settings the manager reads from `sound_settings.gda` (table 273, column `Value`) at its start: `Settings::Load`
+/// 0x005B5F20 reads rows 0, 1, 9, 14, 15, 17 and 20 into the manager's +0x28 block and no others (DAOLib dev/AUDIO.md section
+/// 4: rows 2 to 4 and 7 to 9 are marked "NOT IMPLEMENTED" and never read). Those this mixer uses are kept; a row the table
+/// lacks is none, as no setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SoundSettings {
+    /// Row 0, "Stealth Ducking" (the manager's +0x28): a stealthed creature's footsteps and movement foley, in dB
+    /// (`SetStealthEnabled` 0x006A2400 sets the creature's four movement emitters' volume to it).
+    pub stealth_db: Option<f32>,
+    /// Row 1, "Max ambient Soundset VO playback" (+0x34, as an int by `ftol`): the resolver (0x005BA66C..0x005BA691) applies it
+    /// only when it is 0 or more.
+    pub ambient_vo_limit: Option<usize>,
+    /// `internal_soundsettings.gda` (table 274) row 1, "Virtual Channels" (+0x44, read by the same loader): the event system's
+    /// maxchannels at `EventSystem::init`, FMOD's bound on the sounds playing at once.
+    pub virtual_channels: Option<usize>,
+    /// Row 14, "Sound radius multiplier for conversations" (+0x2C): what a cutscene's sound's max distance is widened by
+    /// (`SoundEventInstance::Start` 0x005BAC80, [`cutscene_start`]).
+    pub conversation_scale: Option<f32>,
+    /// Row 17 (+0x38): the share of the way from the controlled creature to the camera the listener stands
+    /// (`SoundManager::SetListenerPosition` 0x005B6390, DAOLib dev/AUDIO.md, "The sound manager's forwarders").
+    pub listener_blend: Option<f32>,
+}
+
+impl SoundSettings {
+    /// The rows' `Value`s (`stealth_row`, `vo_row`) as the loader takes them.
+    pub fn from_values(
+        stealth_row: Option<f64>,
+        vo_row: Option<f64>,
+        virtual_channels_row: Option<f64>,
+        conversation_row: Option<f64>,
+        listener_row: Option<f64>,
+    ) -> Self {
+        Self {
+            listener_blend: listener_row.map(|v| v as f32),
+            conversation_scale: conversation_row.map(|v| v as f32),
+            virtual_channels: virtual_channels_row.and_then(|v| usize::try_from(v as i64).ok()),
+            stealth_db: stealth_row.map(|v| v as f32),
+            ambient_vo_limit: vo_row.map(|v| v as i32).and_then(|n| usize::try_from(n).ok()),
+        }
+    }
+}
+
+/// The categories a `#pause:` order names in an event's parameter names (`SoundEventInstance::Start` 0x005B9170 and `OnStop`
+/// 0x005B9250 pause and give back each; 0x005B9750 parses them): each order's first field, trimmed, once.
+pub fn pause_names<'a>(parameters: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in parameters {
+        if let Some(order) = name.strip_prefix("#pause:") {
+            let category = order.split(',').next().unwrap_or("").trim();
+            if !category.is_empty() && !out.iter().any(|c| c == category) {
+                out.push(category.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// The categories the options' voice volume sets (ApplyVolumeOptions 0x005BC2F0; the table at 0x00BF9820 and the two named
+/// after it), in lower case as a voice's is. The function names every category of `audio_categories.fev` that sits directly
+/// under `master` (the effects' footsteps, movement, gui, combat, vfx, placeables, ambient, vfxambient, unducked, cutscene,
+/// amb_oneshots and dog_main, and the music's through the music controller; the file holds no other), and the three
+/// categories beneath those ([`parent_category`]) take the volume of the one they sit under, as
+/// FMOD's category volumes multiply down the tree.
+pub const VOICE_CATEGORIES: [&str; 6] = [
+    "voconversation",
+    "voambient",
+    "voambient_ss",
+    "vonarration",
+    "crambient_ss",
+    "hespith_duck",
+];
+
+/// A slider's gain (0x005B61B0, 0x005B6110): above 9.99 0 dB, below 0.01 -60 dB, else (10 - x) x -3 dB; that dB's gain
+/// ([`decibels_to_gain`]), which at or below 0.001 (-60 dB) is silence.
+pub fn slider_gain(x: f32) -> f32 {
+    let db = if x > 9.99 {
+        0.0
+    } else if x < 0.01 {
+        -60.0
+    } else {
+        (10.0 - x) * -3.0
+    };
+    decibels_to_gain(db)
+}
+
+/// The gain of a voice of a category under the options' volumes (`AudioOptions`): the music's its own, a spoken one's the
+/// dialogue's ([`VOICE_CATEGORIES`], or the one it sits under), the rest the effects'.
+pub fn voice_category_gain(music: bool, category: &str, music_gain: f32, dialog_gain: f32, effects_gain: f32) -> f32 {
+    if music {
+        music_gain
+    } else if VOICE_CATEGORIES.contains(&parent_category(category).unwrap_or(category)) {
+        dialog_gain
+    } else {
+        effects_gain
+    }
+}
+
+/// Where a voice is, in ms, as `GetChannelGroupPositionMs` (0x005BF2C0) answers for its one-channel group: its age plus its
+/// start less its lead, not below 0, wrapped in its wave's seconds where it has any;
+/// `Channel::getPosition(.., FMOD_TIMEUNIT_MS)` (0x005BF2FE) answers milliseconds.
+pub fn voice_position_ms(age: f32, start: f32, lead: f32, seconds: f32) -> u32 {
+    let at = (age + start - lead).max(0.0);
+    let at = if seconds > 0.0 { at % seconds } else { at };
+    std::time::Duration::from_secs_f32(at).as_millis() as u32
+}
+
+#[cfg(test)]
+mod mixer_tests {
+    use super::*;
+
+    /// The settings loader's rows 0, 1, 14 and 17: the stealth volume, the conversation scale and the listener's share as
+    /// read; the ambient VO limit as an int, applied only from 0 up; no row, no setting (so no limit).
+    #[test]
+    fn the_sound_settings_are_the_tables_rows() {
+        /// Fixture: row 0's stealth volume, dB.
+        const STEALTH_DB: f32 = -12.0;
+        /// Fixture: row 1's ambient VO limit.
+        const VO_LIMIT: usize = 5;
+        /// Fixture: internal row 1's virtual channels.
+        const CHANNELS: usize = 384;
+        /// Fixture: row 14's conversation scale.
+        const CONVERSATION: f32 = 1.8;
+        /// Fixture: row 17's listener share.
+        const LISTENER: f32 = 0.17;
+        /// Fixture: a negative ambient VO limit, which sets none.
+        const NO_LIMIT: f64 = -1.0;
+        /// Fixture: a fractional ambient VO limit, and the int it is cut to.
+        const FRACTIONAL: (f64, usize) = (4.9, 4);
+        let s = SoundSettings::from_values(
+            Some(f64::from(STEALTH_DB)),
+            Some(VO_LIMIT as f64),
+            Some(CHANNELS as f64),
+            Some(f64::from(CONVERSATION)),
+            Some(f64::from(LISTENER)),
+        );
+        assert_eq!(s.conversation_scale, Some(CONVERSATION));
+        assert_eq!(s.listener_blend, Some(LISTENER));
+        assert_eq!((s.stealth_db, s.ambient_vo_limit), (Some(STEALTH_DB), Some(VO_LIMIT)));
+        assert_eq!(s.virtual_channels, Some(CHANNELS));
+        assert_eq!(
+            SoundSettings::from_values(None, Some(NO_LIMIT), None, None, None),
+            SoundSettings::default()
+        );
+        assert_eq!(
+            SoundSettings::from_values(None, Some(FRACTIONAL.0), None, None, None).ambient_vo_limit,
+            Some(FRACTIONAL.1)
+        );
+    }
+
+    #[test]
+    fn a_slider_is_three_decibels_a_step_silent_at_its_foot() {
+        assert_eq!(slider_gain(10.0), 1.0);
+        assert_eq!(slider_gain(9.995), 1.0);
+        assert!((slider_gain(5.0) - 10f32.powf(-0.75)).abs() < 1e-6);
+        assert_eq!(slider_gain(0.0), 0.0);
+        assert!((slider_gain(1.0) - 10f32.powf(-27.0 / 20.0)).abs() < 1e-6);
+        assert!(slider_gain(0.01) > 0.0);
+    }
+
+    #[test]
+    fn a_voice_takes_the_volume_of_its_category() {
+        let of = |music, category| voice_category_gain(music, category, 0.2, 0.3, 0.1);
+        assert_eq!(of(true, "music"), 0.2);
+        assert_eq!(of(false, "voambient"), 0.3);
+        assert_eq!(of(false, "hespith_duck"), 0.3);
+        assert_eq!(of(false, "footsteps"), 0.1);
+    }
+
+    // ApplyVolumeOptions sets the voice volume on `CRambient_ss`; `rat_ambient` sits under it, so its voices take
+    // that volume, while `vfxamb_combat` and `dog_ambient` take their parents' effects volume.
+    #[test]
+    fn apply_volume_options_reaches_the_categories_beneath_those_it_names() {
+        let (effects, music, dialog) = (1.0, 0.0, -1.0);
+        let of = |category| voice_category_gain(false, category, music, dialog, effects);
+        assert_eq!(of("rat_ambient"), dialog);
+        assert_eq!(of("vfxamb_combat"), effects);
+        assert_eq!(of("dog_ambient"), effects);
+    }
+
+    // 0x005B9750: each `#pause:` order's first field, trimmed, once; the other orders are not pauses.
+    #[test]
+    fn a_pause_order_names_its_category_once() {
+        let names = pause_names(
+            [
+                "#pause:music, 0",
+                "#duck:music,1,2,3,-6",
+                "#pause: music",
+                "#pause:ambient",
+                "#pause:",
+            ]
+            .into_iter(),
+        );
+        assert_eq!(names, vec!["music".to_owned(), "ambient".to_owned()]);
+    }
+
+    // `Play` 0x005BE6A0's dry flag: the parent group `gui`, `music` or `master`, or the music's own voice.
+    #[test]
+    fn gui_music_and_master_groups_and_the_musics_voice_are_dry() {
+        assert!(!reverb_dry("bhm100/amb/wind", false));
+        assert!(reverb_dry("glo_gui/gui/click", false));
+        assert!(reverb_dry("x/music/theme", false));
+        assert!(reverb_dry("x/master/y", false));
+        assert!(reverb_dry("a/b/c", true));
+    }
+
+    // GetChannelGroupPositionMs 0x005BF2C0 for the one-channel group: the age from its start, wrapped in the wave.
+    #[test]
+    fn a_voices_position_is_its_age_from_its_start_wrapped_in_its_wave() {
+        assert_eq!(voice_position_ms(0.5, 1.0, 0.0, 4.0), 1500);
+        assert_eq!(voice_position_ms(3.5, 1.0, 0.0, 4.0), 500);
+        assert_eq!(voice_position_ms(0.0, 0.0, 1.0, 0.0), 0);
+        assert_eq!(voice_position_ms(2.0, 0.0, 0.5, 0.0), 1500);
+    }
+}
+
+// --- Occlusion (SoundManager::TestOcclusion 0x005B7220, SoundEventInstance::SmoothOcclusion 0x005B6EB0, SoundOcclusionCache::Query 0x00A2C700) ---
+//
+// The engine casts a ray from the listener to the event itself (`World::CollectRayHits` 0x00648BD0 under mask 0x1024,
+// every shape met) and folds the shapes' factors into a direct occlusion in 0 to 1, which it smooths at 1.2 per second
+// and hands to FMOD. The host casts the ray and reads the tables; these are the fold, the test and the smoothing.
+
+/// How fast the applied occlusion follows its target, per second (the double at 0x00AFEBC0; `sound_settings` row 2 says the
+/// same and the loader skips it).
+const SPEED: f64 = 1.2;
+/// At its start a sound farther than this times its farthest distance is not tested (the double at 0x00AFEBD0).
+const START_REACH: f64 = 1.25;
+/// The modulus of the roll, `rand() % 100` (0x005B7378).
+pub const ROLL_MODULUS: i32 = 0x64;
+/// `TestOcclusion::s_testPercent` (0x00BF981C holds 100): a roll of `rand() % 100` above it is not cast for.
+const TEST_PERCENT: i32 = 100;
+/// Within this of the listener the occlusion is 0 (0x00AF70B0).
+const NEAR: f32 = 0.05;
+/// A static hit within this of an earlier one's `reach` is full occlusion (0x00AE7104).
+const CLOSE: f32 = 0.5;
+
+/// Whether an event of this category (lower case) is occludable: `Load` (0x005BAB98..0x005BABBC) clears the flag for the
+/// conversation and narration voices, which are heard as spoken to the player.
+pub fn occludable_category(category: &str) -> bool {
+    !matches!(category, "voconversation" | "vonarration")
+}
+
+/// A shape the ray met, as `Query` kinds it from the shape's mask (bit 0x4 first, then 0x1000, then 0x20).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Occluder {
+    /// A placeable, with its `placeable_types` `OcclusionFactor` (the object's +0x674; 0 for none).
+    Placeable(f32),
+    /// A tree (mask bit 0x1000) with its hit's edge angle in degrees (record +0x30).
+    Tree { angle: f32 },
+    /// The level's static geometry, with the length of the hit's position vector (`Query` takes the square root of the
+    /// squared position at hit +0x08..0x10, 0x00A2CA2E.., not of the offset from the ray's start: the exe's own distance).
+    ///
+    /// Its factor is the hit's edge angle over 45 (`RaycastReportAll::onHit` 0x00828400 writes it for a sphere, box and
+    /// capsule; a box's is capped at 45), times the surface's `LowOcclusionFactor` x 0.01 (`sound_geometry_mat_types`
+    /// row at hit +0x38) when that row is read (0x00A2CA7E..0x00A2CAB0).
+    Static { reach: f32, angle: f32, low: Option<f32> },
+    /// Any other shape.
+    Other,
+}
+
+/// The direct occlusion of the shapes a ray met, in the order met: `occ + (1 - occ) f` for each shape's factor f,
+/// stopping once it reaches 1. A static shape within half a metre of an earlier static one's reach is f = 1 (the exe's
+/// own test, whatever its intent); else its factor is its edge angle over 45, scaled by the surface's row.
+pub fn direct_occlusion(hits: &[Occluder]) -> f32 {
+    let mut occlusion = 0.0f32;
+    let mut reaches: Vec<f32> = Vec::new();
+    for hit in hits {
+        let f = match *hit {
+            Occluder::Placeable(f) => f,
+            Occluder::Tree { angle } => angle / 45.0,
+            Occluder::Static { reach, angle, low } => {
+                let near = reaches.iter().any(|r| (reach - r).abs() < CLOSE);
+                reaches.push(reach);
+                if near {
+                    1.0
+                } else {
+                    low.map_or(angle / 45.0, |low| low * 0.01 * (angle / 45.0))
+                }
+            }
+            Occluder::Other => 0.0,
+        };
+        occlusion += (1.0 - occlusion) * f;
+        if occlusion >= 1.0 {
+            return 1.0;
+        }
+    }
+    occlusion
+}
+
+/// What `SoundManager::TestOcclusion` (0x005B7220) decided for a sound this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// Nothing is changed (a gate, the reach at the start, an inaudible sound, the roll).
+    Return,
+    /// The ray is of no length: both occlusions are 0 with no ray cast (0x005B7370).
+    Clear,
+    /// The ray is cast through `SoundOcclusionCache::Query` (0x00A2C700).
+    Query,
+}
+
+/// What the test reads of a sound.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TestInputs {
+    /// How far the sound is from the listener for the start's reach test: its position itself when it is head-relative.
+    pub start_distance: f32,
+    /// The instance's max distance (+0x10).
+    pub max: f32,
+    /// The event's audibility (`GetInfo`'s first output, 0x005B72F9).
+    pub audibility: f32,
+    /// The direct occlusion FMOD holds for the event now (`GetOcclusion`, 0x005B7306).
+    pub occlusion: f32,
+    /// The length of the ray from the listener to the sound's position (0x005B7370).
+    pub ray_length: f32,
+    /// The roll `rand() % 100` (0x005B7385).
+    pub roll: i32,
+}
+
+/// One sound's occlusion: the target the last test gave and the value applied (the instance's +0x24 and +0x2C).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OcclusionState {
+    target: f32,
+    applied: f32,
+    /// The next test snaps instead of gliding: set at the start and after a test was skipped (+0xC1).
+    snap: bool,
+    /// No frame has run yet: the sound is at its start (0x005BAC80's test, which has a reach limit).
+    fresh: bool,
+}
+
+impl Default for OcclusionState {
+    fn default() -> Self {
+        Self {
+            target: 0.0,
+            applied: 0.0,
+            snap: true,
+            fresh: true,
+        }
+    }
+}
+
+impl OcclusionState {
+    /// The occlusion applied to the voice.
+    pub fn applied(&self) -> f32 {
+        self.applied
+    }
+
+    /// Whether this is the sound's first test, taken as it starts; asking ends it (the exe's start call, 0x005BAC80, is the
+    /// one with `atStart` set).
+    pub fn take_start(&mut self) -> bool {
+        std::mem::take(&mut self.fresh)
+    }
+
+    /// `SoundManager::TestOcclusion` (0x005B7220) past its gates (the manager's occlusion switch, the instance's occludable
+    /// byte, the mode, the instance being 3-D: the caller's). At its start a sound beyond 1.25 times its max distance is not
+    /// tested (0x005B72BF, the double at 0x00AFEBD0). Later one the event reports inaudible, whose occlusion is not 1.0,
+    /// is not tested and snaps at its next test (0x005B730A, 0x005B72F9, 0x005B7306); at its start it is. A ray of no
+    /// length (0.05 or less, 0x005B7370) gives occlusion 0; else the roll against `s_testPercent` (0x005B7385) lets the
+    /// ray be cast or not.
+    pub fn test_occlusion(&mut self, at_start: bool, i: &TestInputs) -> Verdict {
+        if at_start && f64::from(i.max) * START_REACH < f64::from(i.start_distance) {
+            return Verdict::Return;
+        }
+        if i.audibility <= 0.0 && i.occlusion != 1.0 && !at_start {
+            self.snap = true;
+            return Verdict::Return;
+        }
+        if f64::from(i.ray_length) <= f64::from(NEAR) {
+            Verdict::Clear
+        } else if TEST_PERCENT < i.roll {
+            Verdict::Return
+        } else {
+            Verdict::Query
+        }
+    }
+
+    /// The end of a test that gave a direct occlusion (0x005B73C7): it is the target; when the snap is set the applied value
+    /// goes onto it (`SmoothOcclusion(-1.0)`, 0x00AE2E00) and the flag is cleared.
+    pub fn store(&mut self, direct: f32) {
+        self.target = direct;
+        if self.snap {
+            self.smooth_occlusion(-1.0);
+            self.snap = false;
+        }
+    }
+
+    /// `SoundEventInstance::SmoothOcclusion` (0x005B6EB0), run for every instance each frame before its test. The applied value
+    /// (+0x2C) equal to the target (+0x24) returns at once (0x005B6EBD, `JNP` to the `RET` at 0x005B6F53, past everything
+    /// below). Otherwise: with `dt` above 0 (0x005B6ED2: `dt` of 0 or less, or not a number, jumps to the snap) it moves toward
+    /// the target by `dt` x 1.2 per second (0x00AFEBC0) and stays there unless it passed it (0x005B6F05, 0x005B6F27); else it
+    /// is the target (0x005B6F2D). Then the reverb part (0x005B6F33: +0x30 = +0x28, `SetOcclusion`) runs; the reverb
+    /// occlusion is 0 on every path that writes it (0x005B7370, `Query`'s flag), so it has nothing to apply here and the
+    /// voice takes the direct value alone.
+    pub fn smooth_occlusion(&mut self, dt: f32) {
+        if self.applied == self.target {
+            return;
+        }
+        if 0.0 < dt {
+            let step = f64::from(dt) * SPEED;
+            if self.applied <= self.target {
+                self.applied = (step + f64::from(self.applied)) as f32;
+                if self.applied <= self.target {
+                    return;
+                }
+            } else {
+                self.applied = (f64::from(self.applied) - step) as f32;
+                if self.target <= self.applied {
+                    return;
+                }
+            }
+        }
+        self.applied = self.target;
+    }
+}
+
+/// The gates of `SoundManager::TestOcclusion` (0x005B7220), each a return that leaves the instance alone: the manager's
+/// occlusion switch (+0x55, 0x005B7235), the instance's occludable byte (+0xBD, 0x005B7242), the mode not being the party
+/// picker's (0x005B724C: 0xC) and the instance being 3-D (+0x18 equal to 1, 0x005B7256).
+pub fn occlusion_passes_gates(enabled: bool, occludable: bool, mode: GameMode, spatial: bool) -> bool {
+    enabled && occludable && mode != GameMode::PartyPicker && spatial
+}
+
+/// The ends of the ray `SoundOcclusionCache::Query` casts: from its first argument, the sound's position, to its second, the
+/// listener's (0x00A2C852: `World::CollectRayHits` from = the sound, to = the listener; the caller 0x005B7220 passes them so).
+pub fn occlusion_ray_ends(sound: [f32; 3], listener: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    (sound, listener)
+}
+
+#[cfg(test)]
+mod occlusion_tests {
+    use super::*;
+
+    #[test]
+    fn shapes_fold_as_one_minus_the_product_of_what_is_left() {
+        assert_eq!(direct_occlusion(&[]), 0.0);
+        let two = direct_occlusion(&[Occluder::Placeable(0.5), Occluder::Placeable(0.5)]);
+        assert!((two - 0.75).abs() < 1e-6);
+        assert_eq!(
+            direct_occlusion(&[Occluder::Placeable(1.0), Occluder::Placeable(0.5)]),
+            1.0
+        );
+    }
+
+    #[test]
+    fn a_wall_occludes_by_its_edge_angle_over_45_and_its_surface() {
+        let wall = |reach, angle, low| Occluder::Static { reach, angle, low };
+        assert_eq!(direct_occlusion(&[wall(10.0, 22.5, None)]), 0.5);
+        // Stone's row is 100 per cent, wood's 40.
+        assert!((direct_occlusion(&[wall(10.0, 45.0, Some(40.0))]) - 0.4).abs() < 1e-6);
+        assert_eq!(direct_occlusion(&[Occluder::Tree { angle: 45.0 }]), 1.0);
+        // The test is on the length of the hit's position, not on the ray: reaches 0.3 apart are full occlusion.
+        assert_eq!(direct_occlusion(&[wall(10.0, 0.0, None), wall(10.3, 0.0, None)]), 1.0);
+        assert_eq!(direct_occlusion(&[wall(10.0, 0.0, None), wall(14.0, 0.0, None)]), 0.0);
+        assert_eq!(direct_occlusion(&[Occluder::Other]), 0.0);
+    }
+
+    fn inputs() -> TestInputs {
+        TestInputs {
+            start_distance: 10.0,
+            max: 20.0,
+            audibility: 1.0,
+            occlusion: 0.0,
+            ray_length: 10.0,
+            roll: 0,
+        }
+    }
+
+    // 0x005B6EB0 SmoothOcclusion: 0x005B6EBD nothing at the target (it returns before the reverb part); 0x005B6ED2 dt not above 0
+    // snaps; 0x005B6EE1 which way; the step 1.2 a second (0x00AFEBC0); 0x005B6F05 and 0x005B6F27 stay where it stopped short;
+    // 0x005B6F33 the reverb part, whose value is always 0.
+    #[test]
+    fn the_applied_value_glides_at_1_2_a_second_without_overshoot_and_snaps_for_no_time() {
+        let mut s = OcclusionState::default();
+        s.store(0.8);
+        assert_eq!(s.applied(), 0.8, "the first test snaps");
+        s.store(0.0);
+        assert_eq!(s.applied(), 0.8, "a test after it only sets the target");
+        s.smooth_occlusion(0.25);
+        assert!((s.applied() - 0.5).abs() < 1e-6);
+        s.smooth_occlusion(1.0);
+        assert_eq!(s.applied(), 0.0, "no overshoot");
+        s.smooth_occlusion(1.0);
+        assert_eq!(s.applied(), 0.0, "at the target nothing moves");
+        s.store(1.0);
+        s.smooth_occlusion(0.25);
+        assert!((s.applied() - 0.3).abs() < 1e-6, "rising");
+        s.smooth_occlusion(0.0);
+        assert_eq!(s.applied(), 1.0, "no time snaps");
+    }
+
+    // 0x005B7261 and 0x005B72BF: the start's reach test, 1.25 times the max distance, the double at 0x00AFEBD0.
+    #[test]
+    fn at_its_start_a_sound_beyond_1_25_times_its_max_distance_is_not_tested() {
+        let mut s = OcclusionState::default();
+        let far = TestInputs {
+            start_distance: 25.5,
+            ..inputs()
+        };
+        assert_eq!(s.test_occlusion(true, &far), Verdict::Return);
+        let edge = TestInputs {
+            start_distance: 25.0,
+            ..inputs()
+        };
+        assert_eq!(s.test_occlusion(true, &edge), Verdict::Query);
+        // Later frames have no reach test (0x005B7261: not at the start goes on).
+        assert_eq!(s.test_occlusion(false, &far), Verdict::Query);
+    }
+
+    // 0x005B72F9, 0x005B7306 and 0x005B730A: an inaudible sound is not tested later unless fully occluded, and then it snaps;
+    // at its start it is tested all the same.
+    #[test]
+    fn an_inaudible_sound_is_tested_at_its_start_and_later_only_when_fully_occluded() {
+        let mut s = OcclusionState::default();
+        s.store(0.4);
+        let quiet = TestInputs {
+            audibility: 0.0,
+            ..inputs()
+        };
+        assert_eq!(
+            s.test_occlusion(true, &quiet),
+            Verdict::Query,
+            "0x005B730A: at the start it goes on"
+        );
+        assert_eq!(s.test_occlusion(false, &quiet), Verdict::Return);
+        // The snap flag is set, so the next test's answer lands at once.
+        s.store(0.9);
+        assert_eq!(s.applied(), 0.9);
+        // 0x005B7306: the occlusion FMOD holds is what is compared, and at 1.0 the sound is tested to come out.
+        let shut = TestInputs {
+            occlusion: 1.0,
+            ..quiet
+        };
+        assert_eq!(s.test_occlusion(false, &shut), Verdict::Query);
+        // 0x005B72F9: an audible one is tested.
+        assert_eq!(s.test_occlusion(false, &inputs()), Verdict::Query);
+        // The stored target is not what is compared: a target of 1.0 with the applied value below it is still skipped.
+        let mut t = OcclusionState::default();
+        t.store(0.2);
+        t.store(1.0);
+        let gliding = TestInputs {
+            audibility: 0.0,
+            occlusion: t.applied(),
+            ..inputs()
+        };
+        assert_eq!(t.test_occlusion(false, &gliding), Verdict::Return);
+    }
+
+    // 0x005B7370 and 0x005B7385: a ray of 0.05 or less is occlusion 0 with no cast; else the roll against s_testPercent
+    // (0x00BF981C, 100) lets it be cast.
+    #[test]
+    fn a_ray_of_no_length_clears_and_the_roll_decides_the_cast() {
+        let mut s = OcclusionState::default();
+        let near = TestInputs {
+            ray_length: 0.05,
+            ..inputs()
+        };
+        assert_eq!(s.test_occlusion(false, &near), Verdict::Clear);
+        let past = TestInputs {
+            ray_length: 0.051,
+            ..inputs()
+        };
+        assert_eq!(s.test_occlusion(false, &past), Verdict::Query);
+        let rolled_99 = TestInputs { roll: 99, ..inputs() };
+        assert_eq!(s.test_occlusion(false, &rolled_99), Verdict::Query);
+        let over = TestInputs { roll: 101, ..inputs() };
+        assert_eq!(
+            s.test_occlusion(false, &over),
+            Verdict::Return,
+            "a roll above s_testPercent is not cast for"
+        );
+    }
+
+    // 0x005B73C7: the snap flag is read when the result is stored, and cleared.
+    #[test]
+    fn the_snap_flag_is_cleared_once_a_result_lands() {
+        let mut s = OcclusionState::default();
+        s.store(0.5);
+        assert_eq!(s.applied(), 0.5);
+        s.store(0.0);
+        assert_eq!(
+            s.applied(),
+            0.5,
+            "0x005B73C7: the flag is clear, the result only becomes the target"
+        );
+        assert!(s.take_start());
+        assert!(!s.take_start(), "the start is taken once");
+    }
+
+    // 0x005B7235, 0x005B7242, 0x005B724C, 0x005B7256: the gates, each a return that touches nothing.
+    #[test]
+    fn the_four_gates_each_leave_the_sound_alone() {
+        assert!(occlusion_passes_gates(true, true, GameMode::Explore, true));
+        assert!(
+            !occlusion_passes_gates(false, true, GameMode::Explore, true),
+            "0x005B7235"
+        );
+        assert!(
+            !occlusion_passes_gates(true, false, GameMode::Explore, true),
+            "0x005B7242"
+        );
+        assert!(
+            !occlusion_passes_gates(true, true, GameMode::PartyPicker, true),
+            "0x005B724C"
+        );
+        assert!(
+            !occlusion_passes_gates(true, true, GameMode::Explore, false),
+            "0x005B7256"
+        );
+    }
+
+    // SoundOcclusionCache::Query 0x00A2C700, the fold of what the ray met. 0x00A2C74E and 0x00A2C773: with no area there is no
+    // ray and the occlusion is 0 (an empty list here); 0x00A2C863 and 0x00A2C898: no hits, 0; 0x00A2C8BA and 0x00A2C8C6 are the
+    // hit vector's bounds (Rust's slices). The cache of eight rays (0x00A2C79B, 0x00A2C7AE, 0x00A2C7BF, 0x00A2C7CC, 0x00A2C7FB,
+    // 0x00A2C80F, 0x00A2C81A, 0x00A2CB11) only hands back the value an earlier cast of the same two points gave, which the
+    // fold gives again from the same hits. 0x00A2C8E0, 0x00A2C8F3 and 0x00A2C904: a placeable's factor, 0 for no object or one
+    // that is not a placeable; 0x00A2C926: a tree's angle over 45; 0x00A2C93B: a static shape, else 0. 0x00A2C9AF, 0x00A2C9B3,
+    // 0x00A2C9C3, 0x00A2C9ED, 0x00A2C9FD, 0x00A2CA0C, 0x00A2CA20 and 0x00A2CA35: the list of earlier static lengths and the
+    // 0.5 test; 0x00A2CA58: near gives 1; 0x00A2CA7E and 0x00A2CA96: the surface row scales the angle where it is read.
+    // 0x00A2CACF, 0x00A2CAE5 and 0x00A2CAF6: the walk stops at 1 and answers 1.
+    #[test]
+    fn the_query_folds_what_the_ray_meets_and_the_same_hits_give_the_same_answer() {
+        assert_eq!(direct_occlusion(&[]), 0.0);
+        let hits = [
+            Occluder::Placeable(0.0),
+            Occluder::Tree { angle: 22.5 },
+            Occluder::Static {
+                reach: 3.0,
+                angle: 45.0,
+                low: Some(50.0),
+            },
+            Occluder::Other,
+        ];
+        let once = direct_occlusion(&hits);
+        assert_eq!(once, direct_occlusion(&hits), "what the cache would give back");
+        // 0.5 from the tree, then half of what is left from the wall.
+        assert!((once - 0.75).abs() < 1e-6);
+        // A static hit near an earlier one is 1 and ends the walk, whatever follows.
+        let near = [
+            Occluder::Static {
+                reach: 3.0,
+                angle: 0.0,
+                low: None,
+            },
+            Occluder::Static {
+                reach: 3.4,
+                angle: 0.0,
+                low: None,
+            },
+            Occluder::Placeable(0.2),
+        ];
+        assert_eq!(direct_occlusion(&near), 1.0);
+    }
+
+    // 0x00A2C852: CollectRayHits(from = the sound, to = the listener), not the other way.
+    #[test]
+    fn the_ray_runs_from_the_sound_to_the_listener() {
+        let (from, to) = occlusion_ray_ends([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]);
+        assert_eq!(from, [1.0, 2.0, 3.0]);
+        assert_eq!(to, [4.0, 5.0, 6.0]);
+    }
+}
+
+// --- A line's voice (AnimBase::PlayVO 0x00A5DA60) -------------------------------------------------------------------------
+
+/// The metres above a speaker's position that its voice's emitter sits (`PlayVO` 0x00A5DA60 places it at the object's position
+/// plus (0, 0, 1.8), the double at 0x00AFEBA0, again whenever the position changes: 0x00A5CD50, 0x00A5CDF0).
+pub const VOICE_EMITTER_HEIGHT: f32 = 1.8;
+
+/// The voice event of a clip, `<bank>/VO/<line>` for the clip `<bank>/<line>.wav`.
+pub fn voice_event_path(clip: &str) -> Option<String> {
+    let (bank, line) = clip.trim_end_matches(".wav").split_once('/')?;
+    Some(format!("{bank}/VO/{line}"))
+}
+
+/// Where a speaker's voice is heard from: its position plus (0, 0, 1.8) (`PlayVO` 0x00A5DC05), in the game's z.
+pub fn emitter_at(position: [f32; 3]) -> [f32; 3] {
+    [position[0], position[1], position[2] + VOICE_EMITTER_HEIGHT]
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+
+    // PlayVO 0x00A5DA60 plays the event `<bank>/VO/<strref>_m` of a clip `<bank>/<strref>_m.wav`.
+    #[test]
+    fn a_clips_voice_event_is_its_banks_vo_group() {
+        assert_eq!(
+            voice_event_path("bhm100_jowan/36451_m.wav").as_deref(),
+            Some("bhm100_jowan/VO/36451_m")
+        );
+        assert_eq!(voice_event_path("36667_m (tone)"), None);
+    }
+
+    // PlayVO 0x00A5DC05: the emitter is 1.8 m above the speaker (the double at 0x00AFEBA0), in the game's z.
+    #[test]
+    fn a_voices_emitter_sits_1_8_metres_above_its_speaker() {
+        assert_eq!(emitter_at([1.0, 2.0, 3.0]), [1.0, 2.0, 4.8]);
+    }
+}
+
+// --- The ducking (SoundDuck 0x005B6270, SoundManager::UpdateDucking 0x005BD220, MusicController::UpdateDucks 0x005BCCD0) ---
+//
+// A duck is an order in an event's parameter names, `#duck:<category>,<attack ms>,<hold ms>,<release ms>,<dB>`, taken
+// as the event's instance is made; while the event plays its category's gain goes down to 10^(dB/20) over the attack
+// (1 - (1 - G)·t/A), holds there while the event plays and for the hold after it stops, then comes back over the
+// release (G + (1 - G)·t/R); starting the event again (`SoundDuck::OnStart` 0x005B6240) goes back to the attack from 0
+// only from the release or the end: in the attack it goes on, in the hold it holds on from 0. Of several ducks on a
+// category the smallest gain wins (0x005C3A80). The host says which sources play (the engine's events by the mode and the
+// pause, the music's, the voices'); [`Ducking`] keeps their envelopes by the host's key.
+
+/// One `#duck:` order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DuckOrder {
+    pub category: String,
+    pub attack: f32,
+    pub hold: f32,
+    pub release: f32,
+    pub gain: f32,
+}
+
+/// A `#duck:` order of an event's parameter name (0x005B9750): the fields ×0.001 to seconds, the dB to a gain by
+/// `Audio::DecibelsToGain` (0x005B6110, [`decibels_to_gain`]).
+pub fn parse_duck_order(name: &str) -> Option<DuckOrder> {
+    let order = name.strip_prefix("#duck:")?;
+    let fields: Vec<&str> = order.split(',').map(str::trim).collect();
+    let number = |i: usize| fields.get(i).and_then(|f| f.parse::<f32>().ok());
+    let db = number(4)?;
+    let gain = decibels_to_gain(db);
+    Some(DuckOrder {
+        category: fields.first()?.to_ascii_lowercase(), // empty: every category (0x005C3A90)
+        attack: number(1)? * 0.001,
+        hold: number(2)? * 0.001,
+        release: number(3)? * 0.001,
+        gain,
+    })
+}
+
+/// A duck's stage (+0x40; the exe's idle stage 0 is not kept: a duck is made and started at once).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DuckStage {
+    Attack,
+    /// Held at the gain; the hold is counted only once the event has stopped.
+    Hold,
+    Release,
+    /// Released (the exe's stage 4): over until the event starts again.
+    Finished,
+}
+
+/// An order's envelope (0x005B6270).
+#[derive(Clone, Debug)]
+pub struct DuckEnvelope {
+    pub order: DuckOrder,
+    pub stage: DuckStage,
+    /// The stage's timer (+0x34).
+    t: f32,
+    /// The event has stopped (+0x44): set by `SoundDuck::OnStop` (0x005B6230, called from `SoundEventInstance::OnStop`
+    /// at 0x005B9295), cleared by `OnStart`.
+    stopped: bool,
+    /// The gain it gives now (+0x38).
+    gain: f32,
+}
+
+impl DuckEnvelope {
+    pub fn new(order: DuckOrder) -> Self {
+        Self {
+            order,
+            stage: DuckStage::Attack,
+            t: 0.0,
+            stopped: false,
+            gain: 1.0,
+        }
+    }
+
+    /// `SoundDuck::OnStart` (0x005B6240): the stopped flag is cleared and the timer zeroed unless it is attacking (0x005B624A); a
+    /// release or a finished duck goes to the attack (0x005B6254, 0x005B6258, 0x005B625D), a hold stays a hold.
+    pub fn on_start(&mut self) {
+        self.stopped = false;
+        if self.stage != DuckStage::Attack {
+            self.t = 0.0;
+        }
+        self.stage = match self.stage {
+            DuckStage::Attack | DuckStage::Release | DuckStage::Finished => DuckStage::Attack,
+            DuckStage::Hold => DuckStage::Hold,
+        };
+    }
+
+    /// Steps it by dt with the event playing or not (not playing: `SoundDuck::OnStop` 0x005B6230 has set the stopped
+    /// flag); its gain now, or none once released.
+    pub fn step(&mut self, dt: f32, playing: bool) -> Option<f32> {
+        if !playing {
+            self.stopped = true;
+        }
+        self.update(dt);
+        (self.stage != DuckStage::Finished).then_some(self.gain)
+    }
+
+    /// `SoundDuck::Update` (0x005B6270): one step of the stage's timer, at most one change of stage, the timer zeroed by
+    /// each; true as the release ends.
+    /// - the attack (0x005B6327): gain 1 - (1 - G)·t/A; past the attack (t > A, 0x005B6363) it holds at G from 0;
+    /// - the hold (0x005B62EE): its timer runs only once the event has stopped; at the hold (t >= H, 0x005B6311) the
+    ///   release begins from 0, the gain still G;
+    /// - the release (0x005B628A): gain G + (1 - G)·t/R; past the release (t > R, 0x005B62CF) it is over at gain 1
+    ///   (0x005B62D8);
+    /// - over: nothing.
+    pub fn update(&mut self, dt: f32) -> bool {
+        let o = &self.order;
+        match self.stage {
+            DuckStage::Attack => {
+                self.t += dt;
+                self.gain = 1.0 - self.t * (1.0 - o.gain) / o.attack;
+                if o.attack < self.t {
+                    self.stage = DuckStage::Hold;
+                    self.gain = o.gain;
+                    self.t = 0.0;
+                }
+                false
+            }
+            DuckStage::Hold => {
+                if self.stopped {
+                    self.t += dt;
+                    if o.hold <= self.t {
+                        self.stage = DuckStage::Release;
+                        self.t = 0.0;
+                    }
+                }
+                false
+            }
+            DuckStage::Release => {
+                self.t += dt;
+                self.gain = o.gain + self.t * (1.0 - o.gain) / o.release;
+                if o.release < self.t {
+                    self.stage = DuckStage::Finished;
+                    self.gain = 1.0;
+                    return true;
+                }
+                false
+            }
+            DuckStage::Finished => false,
+        }
+    }
+}
+
+/// The explore music's ducking event (the string at 0x00AFEDB8).
+pub const ON_EXPLORE_MUSIC: &str = "audio_categories/ducking/OnExploreMusic";
+/// The combat music's ducking event (the string at 0x00AFEE08).
+pub const ON_COMBAT_MUSIC: &str = "audio_categories/ducking/OnCombatMusic";
+/// The explore track's name (the string at 0x00AFEBD8).
+pub const MAIN_TRACK: &str = "main";
+/// The combat track's name (the string at 0x00AFED3C).
+pub const COMBAT_TRACK: &str = "combat";
+
+/// The music controller's ducking: the track it last saw sounding (+0x93 whether a theme played, +0x00 its track's name)
+/// and the instances of the ducking events playing, each by its own number: the music's own, and the game modes'
+/// ([`Ducking::update_ducking`]), which the manager plays and stops the same way.
+#[derive(Default, Debug)]
+pub struct MusicDucks {
+    pub track: Option<String>,
+    pub instances: Vec<(u32, &'static str)>,
+    next: u32,
+}
+
+impl MusicDucks {
+    /// `MusicController::UpdateDucks` (0x005BCCD0): nothing unless the track sounding, or whether one does, has changed
+    /// (0x005BCD2F, 0x005BCD3E). Then with `main` sounding `OnExploreMusic` plays and `OnCombatMusic` stops, with `combat`
+    /// the other way round, but only while the music's options gain (+0x84) is above 0 (0x005BCD69, 0x005BCDE9): at or
+    /// below it neither changes. With another track, or none sounding, both stop. The track is kept either way (0x005BCF19).
+    pub fn update_ducks(&mut self, track: Option<&str>, music_gain: f32) {
+        if self.track.as_deref() == track {
+            return;
+        }
+        match track {
+            Some(MAIN_TRACK) if music_gain > 0.0 => {
+                self.play_sound(ON_EXPLORE_MUSIC);
+                self.stop_sound(ON_COMBAT_MUSIC);
+            }
+            Some(COMBAT_TRACK) if music_gain > 0.0 => {
+                self.play_sound(ON_COMBAT_MUSIC);
+                self.stop_sound(ON_EXPLORE_MUSIC);
+            }
+            Some(MAIN_TRACK | COMBAT_TRACK) => {}
+            _ => {
+                self.stop_sound(ON_COMBAT_MUSIC);
+                self.stop_sound(ON_EXPLORE_MUSIC);
+            }
+        }
+        self.track = track.map(str::to_owned);
+    }
+
+    /// `ForScript_PlaySound` (0x005BC7F0): a new instance every time, with its own ducks, even while another of the event
+    /// plays.
+    pub fn play_sound(&mut self, path: &'static str) {
+        self.instances.push((self.next, path));
+        self.next += 1;
+    }
+
+    /// `ForScript_StopSound` (0x005BA100): every instance of the event stops.
+    pub fn stop_sound(&mut self, path: &str) {
+        self.instances.retain(|&(_, p)| p != path);
+    }
+
+    /// The paths of the instances playing, in the order they were played.
+    pub fn playing(&self) -> Vec<&'static str> {
+        self.instances.iter().map(|&(_, p)| p).collect()
+    }
+}
+
+/// The event played through the death mode (the string at 0x00AFEFB0).
+pub const ON_DEATH: &str = "audio_categories/ducking/OnDeath";
+/// The event played through a conversation and a cutscene, one for both (the string at 0x00AFEFF8).
+pub const ON_CUTSCENE: &str = "audio_categories/ducking/OnCutscene";
+/// The event played through a load (the string at 0x00AFEF60).
+pub const ON_GAME_LOADING: &str = "audio_categories/ducking/OnGameLoading";
+/// The pause's ducking event (`CClientExoApp::SetPaused` 0x005D6740).
+pub const ON_GAME_PAUSE: &str = "audio_categories/ducking/OnGamePause";
+
+/// The ducks running, by their source (the host's key: an engine event by its path, a music instance by its number, a
+/// voice), each with its envelopes.
+#[derive(Debug)]
+pub struct Ducking<K> {
+    running: std::collections::HashMap<K, (bool, Vec<DuckEnvelope>)>,
+    pub music: MusicDucks,
+    /// The mode `update_ducking` last ran with (+0x60, the manager's mode before this frame's: 0x005BD8C5); before any, the
+    /// mode the mixer's own starts at.
+    last_mode: GameMode,
+}
+
+impl<K> Default for Ducking<K> {
+    fn default() -> Self {
+        Self {
+            running: std::collections::HashMap::new(),
+            music: MusicDucks::default(),
+            last_mode: GameMode::default(),
+        }
+    }
+}
+
+impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
+    /// `SoundManager::UpdateDucking` (0x005BD220), with the frame's mode (+0x5C), the music's track sounding and its options
+    /// gain. Only as the mode changes from the last frame's (+0x60, 0x005BD265):
+    /// - the mode entered plays its event (the table at 0x005BD618): `OnDeath` for death (2, 0x005BD30D), `OnCutscene` for a
+    ///   conversation (4) unless it comes from a cutscene (0x005BD286) and for a cutscene (5) unless it comes from a
+    ///   conversation (0x005BD2CB), `OnGameLoading` for a load (9, 0x005BD33E); no other mode has one;
+    /// - then the mode left stops its own (the table at 0x005BD638): `OnDeath` (0x005BD3FF), `OnCutscene` unless the other
+    ///   of the two is entered (0x005BD39C, 0x005BD3CF), `OnGameLoading` (0x005BD433).
+    ///
+    /// A play is a new instance with its own ducks (`ForScript_PlaySound` 0x005BC7F0), a stop ends every instance of the
+    /// event (`ForScript_StopSound` 0x005BA100), whose ducks then hold and release on their own. Then, every frame, the
+    /// music's ducks ([`MusicDucks::update_ducks`], 0x005BD481). The rest of the frame is [`Ducking::step`].
+    ///
+    /// Left: the `CategoryDucking` events (0x005BD486..0x005BD52C), each of the map at +0xF4 started while its count is
+    /// above 0 and stopped otherwise. The map is filled by 0x005BCF60 (called from `SoundManager::Initialize` at
+    /// 0x005BD79A), which is outside this port, and nothing here holds that map or a category's count of instances.
+    pub fn update_ducking(&mut self, mode: GameMode, track: Option<&str>, music_gain: f32) {
+        let last = std::mem::replace(&mut self.last_mode, mode);
+        if last != mode {
+            let entered = match mode {
+                GameMode::Dead => Some(ON_DEATH),
+                GameMode::Dialog if last != GameMode::Cutscene => Some(ON_CUTSCENE),
+                GameMode::Cutscene if last != GameMode::Dialog => Some(ON_CUTSCENE),
+                GameMode::Loading => Some(ON_GAME_LOADING),
+                _ => None,
+            };
+            if let Some(path) = entered {
+                self.music.play_sound(path);
+            }
+            let left = match last {
+                GameMode::Dead => Some(ON_DEATH),
+                GameMode::Dialog if mode != GameMode::Cutscene => Some(ON_CUTSCENE),
+                GameMode::Cutscene if mode != GameMode::Dialog => Some(ON_CUTSCENE),
+                GameMode::Loading => Some(ON_GAME_LOADING),
+                _ => None,
+            };
+            if let Some(path) = left {
+                self.music.stop_sound(path);
+            }
+        }
+        self.music.update_ducks(track, music_gain);
+    }
+
+    /// Whether the source has ducks (playing, or released and kept for its next start).
+    pub fn is_running(&self, source: &K) -> bool {
+        self.running.contains_key(source)
+    }
+
+    /// Whether the source's event was playing at the last step.
+    pub fn is_playing(&self, source: &K) -> bool {
+        self.running.get(source).is_some_and(|(playing, _)| *playing)
+    }
+
+    /// A source started (again): its orders from its event, the attack from 0 (0x005B9170 → 0x005B6240). A duck the event
+    /// already made is restarted by `OnStart`; else the orders are made as the instance is (`orders`, asked only then).
+    /// How many envelopes it has.
+    pub fn start(&mut self, source: K, orders: impl FnOnce() -> Vec<DuckOrder>) -> usize {
+        let envelopes: Vec<DuckEnvelope> = match self.running.remove(&source) {
+            Some((_, mut old)) if !old.is_empty() => {
+                old.iter_mut().for_each(DuckEnvelope::on_start);
+                old
+            }
+            _ => orders().into_iter().map(DuckEnvelope::new).collect(),
+        };
+        let count = envelopes.len();
+        self.running.insert(source, (true, envelopes));
+        count
+    }
+
+    /// The end of `SoundManager::UpdateDucking` (0x005BD52E..0x005BD5D2): every category's duck back to 1 (`SetCategory` of
+    /// the empty name with gain 1, 0x005BD56C), then each instance's ducks updated by dt
+    /// (`SoundEventInstance::UpdateDucks` 0x005B90E0, called at 0x005BD5C8), the sources in `on` playing and the others
+    /// stopped; of several ducks on a category the smallest gain wins (0x005C3A80). The frame's gains by category.
+    pub fn step(&mut self, on: &[K], dt: f32) -> std::collections::HashMap<String, f32> {
+        let mut gains: std::collections::HashMap<String, f32> = std::collections::HashMap::new();
+        self.running.retain(|source, (playing, envelopes)| {
+            *playing = on.contains(source);
+            let still = *playing;
+            // A released duck stays (its stage 4) for the event's next start to revive.
+            for e in envelopes.iter_mut() {
+                if let Some(g) = e.step(dt, still) {
+                    let slot = gains.entry(e.order.category.clone()).or_insert(1.0);
+                    *slot = slot.min(g);
+                }
+            }
+            still || envelopes.iter().any(|e| e.stage != DuckStage::Finished)
+        });
+        gains
+    }
+}
+
+/// The pause's ducking event (`CClientExoApp::SetPaused` 0x005D6740): `OnGamePause` while paused in explore, combat, death,
+/// conversation or cutscene. The game modes' own are [`Ducking::update_ducking`]'s.
+pub fn ducking_engine_events(mode: GameMode, paused: bool) -> Vec<&'static str> {
+    let mut on = Vec::new();
+    if paused
+        && matches!(
+            mode,
+            GameMode::Explore | GameMode::Combat | GameMode::Dead | GameMode::Dialog | GameMode::Cutscene
+        )
+    {
+        on.push(ON_GAME_PAUSE);
+    }
+    on
+}
+
+#[cfg(test)]
+mod ducking_tests {
+    use super::*;
+
+    #[test]
+    fn an_order_reads_as_the_engine_parses_it() {
+        let o = parse_duck_order("#duck:music, 1000,0,2000,-6").unwrap();
+        assert_eq!(o.category, "music");
+        assert!((o.attack - 1.0).abs() < 1e-6 && o.hold == 0.0 && (o.release - 2.0).abs() < 1e-6);
+        assert!((o.gain - 0.501_187).abs() < 1e-4);
+        assert_eq!(parse_duck_order("#duck:ambient,500,0,1000,-60").unwrap().gain, 0.0);
+        assert_eq!(parse_duck_order("#duck:ambient,500,0,1000,0").unwrap().gain, 1.0);
+        // A positive dB is capped at 1 by DecibelsToGain (0x005B6110): a duck never boosts.
+        assert_eq!(parse_duck_order("#duck:ambient,500,0,1000,6").unwrap().gain, 1.0);
+        assert!(parse_duck_order("#music:bhm_mage_end").is_none());
+    }
+
+    /// An envelope of attack A, hold H, release R (seconds) down to gain G.
+    fn envelope(attack: f32, hold: f32, release: f32, gain: f32) -> DuckEnvelope {
+        DuckEnvelope::new(DuckOrder {
+            category: "music".into(),
+            attack,
+            hold,
+            release,
+            gain,
+        })
+    }
+
+    /// An envelope taken to its release's start (timer 0) by its own updates.
+    fn released(attack: f32, hold: f32, release: f32, gain: f32) -> DuckEnvelope {
+        let mut e = envelope(attack, hold, release, gain);
+        e.step(attack + 1.0, false);
+        e.step(hold + 1.0, false);
+        assert_eq!((e.stage, e.t), (DuckStage::Release, 0.0));
+        e
+    }
+
+    // 0x005B6327..0x005B634D: t += dt, gain = 1 - t·(1 - G)/A.
+    #[test]
+    fn the_attack_lowers_the_gain_from_1_by_its_timer() {
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        assert_eq!(e.step(0.25, true), Some(0.875));
+        assert_eq!(e.step(0.25, true), Some(0.75));
+        assert_eq!((e.stage, e.t), (DuckStage::Attack, 0.5));
+    }
+
+    // 0x005B635F..0x005B6366: the attack ends only when the timer is strictly past it.
+    #[test]
+    fn the_attack_ends_only_strictly_past_its_length() {
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        assert_eq!(e.step(1.0, true), Some(0.5));
+        assert_eq!((e.stage, e.t), (DuckStage::Attack, 1.0));
+        e.step(0.25, true);
+        assert_eq!(e.stage, DuckStage::Hold);
+    }
+
+    // 0x005B6368..0x005B6380: into the hold at exactly G, the timer zeroed, nothing carried over, no further stage.
+    #[test]
+    fn the_attack_ends_into_the_hold_at_the_gain_from_0() {
+        let mut e = envelope(1.0, 0.0, 2.0, 0.5);
+        e.stopped = true;
+        // Far past the attack and a zero hold: still only the hold on this update.
+        assert!(!e.update(5.0));
+        assert_eq!((e.stage, e.t, e.gain), (DuckStage::Hold, 0.0, 0.5));
+    }
+
+    // 0x005B62EE..0x005B62F2: with the stopped flag clear the hold does nothing.
+    #[test]
+    fn the_hold_waits_while_the_event_plays() {
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        e.step(2.0, true);
+        for _ in 0..4 {
+            assert_eq!(e.step(10.0, true), Some(0.5));
+        }
+        assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.0));
+    }
+
+    // 0x005B62F8..0x005B6322: stopped, the hold counts; at t >= H (equality too) the release begins from 0, gain still G.
+    #[test]
+    fn the_hold_counts_once_stopped_and_releases_at_its_length() {
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        e.step(2.0, true);
+        assert_eq!(e.step(0.25, false), Some(0.5));
+        assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.25));
+        assert_eq!(e.step(0.25, false), Some(0.5));
+        assert_eq!((e.stage, e.t), (DuckStage::Release, 0.0));
+    }
+
+    // 0x005B6327 reads no stopped flag: a stop in the attack lets it end, then the hold counts from 0.
+    #[test]
+    fn a_stop_in_the_attack_does_not_cut_it_short() {
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        assert_eq!(e.step(0.5, false), Some(0.75));
+        assert_eq!(e.stage, DuckStage::Attack);
+        assert_eq!(e.step(0.75, false), Some(0.5));
+        assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.0));
+        e.step(0.25, false);
+        assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.25));
+        e.step(0.25, false);
+        assert_eq!(e.stage, DuckStage::Release);
+    }
+
+    // 0x005B628A..0x005B62B5: t += dt, gain = G + t·(1 - G)/R.
+    #[test]
+    fn the_release_raises_the_gain_from_g_by_its_timer() {
+        let mut e = released(1.0, 0.5, 2.0, 0.5);
+        assert_eq!(e.step(0.5, false), Some(0.625));
+        assert_eq!(e.step(1.0, false), Some(0.875));
+        assert_eq!((e.stage, e.t), (DuckStage::Release, 1.5));
+    }
+
+    // 0x005B62C5..0x005B62EB: over only strictly past the release, at gain 1, and that update alone returns true.
+    #[test]
+    fn the_release_ends_strictly_past_its_length_at_gain_1_returning_true() {
+        let mut e = released(1.0, 0.5, 2.0, 0.5);
+        assert!(!e.update(2.0));
+        assert_eq!((e.stage, e.gain), (DuckStage::Release, 1.0));
+        assert!(e.update(0.25));
+        assert_eq!((e.stage, e.gain), (DuckStage::Finished, 1.0));
+        assert_eq!(e.step(0.0, false), None);
+    }
+
+    // 0x005B6322, 0x005B6380: the attack's and the hold's ends, and every other update, return false.
+    #[test]
+    fn only_the_release_end_returns_true() {
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        e.stopped = true;
+        assert!(!e.update(0.5));
+        assert!(!e.update(1.0)); // into the hold
+        assert_eq!(e.stage, DuckStage::Hold);
+        assert!(!e.update(0.25));
+        assert!(!e.update(0.25)); // into the release
+        assert_eq!(e.stage, DuckStage::Release);
+        assert!(!e.update(1.0));
+        assert!(e.update(1.5));
+    }
+
+    // 0x005B6284 → 0x005B6380: a finished duck does nothing.
+    #[test]
+    fn a_finished_duck_does_nothing() {
+        let mut e = released(1.0, 0.5, 2.0, 0.5);
+        assert!(e.update(3.0));
+        let t = e.t;
+        for _ in 0..3 {
+            assert!(!e.update(5.0));
+            assert_eq!((e.stage, e.t, e.gain), (DuckStage::Finished, t, 1.0));
+            assert_eq!(e.step(5.0, false), None);
+        }
+    }
+
+    // 0x005B6363 (t > A), 0x005B6311 (t >= H), 0x005B62CF (t > R) with zero lengths.
+    #[test]
+    fn zero_lengths_pass_on_the_next_update() {
+        let mut e = envelope(0.0, 0.0, 0.0, 0.5);
+        assert_eq!(e.step(0.01, true), Some(0.5));
+        assert_eq!(e.stage, DuckStage::Hold);
+        // A zero hold: the stopped update with dt 0 starts the release.
+        assert_eq!(e.step(0.0, false), Some(0.5));
+        assert_eq!(e.stage, DuckStage::Release);
+        assert!(e.update(0.01));
+        assert_eq!(e.stage, DuckStage::Finished);
+    }
+
+    // OnStart 0x005B6240 then Update: from the release or the end the attack runs again from 0.
+    #[test]
+    fn a_restart_from_the_release_attacks_again_from_1() {
+        let mut e = released(1.0, 0.5, 2.0, 0.5);
+        e.step(1.0, false);
+        e.on_start();
+        assert_eq!(e.step(0.5, true), Some(0.75));
+        assert_eq!((e.stage, e.t, e.stopped), (DuckStage::Attack, 0.5, false));
+        // Finished, then started: the same.
+        let mut e = released(1.0, 0.5, 2.0, 0.5);
+        e.step(3.0, false);
+        assert_eq!(e.stage, DuckStage::Finished);
+        e.on_start();
+        assert_eq!(e.step(0.5, true), Some(0.75));
+    }
+
+    // SoundDuck::OnStart 0x005B6240: 0x005B624A the timer is kept in the attack and zeroed otherwise; 0x005B6254 a release,
+    // 0x005B6258 an idle and 0x005B625D a finished duck go to the attack; a hold stays a hold.
+    #[test]
+    fn a_restart_goes_back_to_the_attack_only_from_the_release_or_the_end() {
+        let mut e = DuckEnvelope::new(parse_duck_order("#duck:music,1000,500,1000,-60").unwrap());
+        // In the attack: the timer and the level go on.
+        e.step(0.5, true);
+        e.on_start();
+        assert_eq!((e.stage, e.t), (DuckStage::Attack, 0.5));
+        assert!((e.step(0.0, true).unwrap() - 0.5).abs() < 1e-5);
+        // In the hold: held at the ducked level, the timer zeroed, not back up to 1.
+        e.step(1.0, true);
+        assert_eq!(e.stage, DuckStage::Hold);
+        e.step(0.25, true);
+        e.on_start();
+        assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.0));
+        assert_eq!(e.step(0.0, true), Some(0.0));
+        // In the hold after it stopped (the stopped flag set): the flag is cleared, so it holds while the event plays.
+        e.step(0.25, false);
+        assert!(e.stage == DuckStage::Hold && e.stopped);
+        e.on_start();
+        assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.0));
+        // In the release: the timer is zeroed and the attack begins again.
+        e.step(0.0, false);
+        e.step(0.6, false);
+        assert_eq!(e.stage, DuckStage::Release);
+        e.on_start();
+        assert_eq!((e.stage, e.t), (DuckStage::Attack, 0.0));
+        // Finished: the attack again (the attack, the hold and the release each take an update).
+        e.step(10.0, false);
+        e.step(10.0, false);
+        assert_eq!(e.step(10.0, false), None);
+        assert_eq!(e.stage, DuckStage::Finished);
+        e.on_start();
+        assert_eq!((e.stage, e.t), (DuckStage::Attack, 0.0));
+    }
+
+    /// The music's ducks after these updates, from none sounding.
+    fn music_after(updates: &[(Option<&str>, f32)]) -> MusicDucks {
+        let mut m = MusicDucks::default();
+        for &(track, gain) in updates {
+            m.update_ducks(track, gain);
+        }
+        m
+    }
+
+    // 0x005BCD2F..0x005BCD45 → 0x005BCF12: no change of the track, nothing played or stopped, whatever the gain.
+    #[test]
+    fn an_unchanged_track_plays_and_stops_nothing() {
+        let mut m = music_after(&[(Some(MAIN_TRACK), 1.0)]);
+        let before = m.instances.clone();
+        m.update_ducks(Some(MAIN_TRACK), 1.0);
+        m.update_ducks(Some(MAIN_TRACK), 0.0);
+        assert_eq!(m.instances, before);
+        // Nothing sounding, staying so: nothing.
+        let mut m = MusicDucks::default();
+        m.update_ducks(None, 1.0);
+        assert!(m.playing().is_empty());
+    }
+
+    // 0x005BCD4B..0x005BCDC6, 0x005BCE91: to `main` with the gain above 0, explore plays and combat stops.
+    #[test]
+    fn main_plays_the_explore_duck_and_stops_the_combat_one() {
+        let m = music_after(&[(Some(COMBAT_TRACK), 1.0), (Some(MAIN_TRACK), 0.5)]);
+        assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC]);
+    }
+
+    // 0x005BCDCB..0x005BCE46, 0x005BCE91: to `combat` with the gain above 0, combat plays and explore stops.
+    #[test]
+    fn combat_plays_the_combat_duck_and_stops_the_explore_one() {
+        let m = music_after(&[(Some(MAIN_TRACK), 1.0), (Some(COMBAT_TRACK), 0.5)]);
+        assert_eq!(m.playing(), vec![ON_COMBAT_MUSIC]);
+    }
+
+    // 0x005BCD74, 0x005BCDF4 → 0x005BCEAA: at a gain at or below 0 neither changes; what was on stays on.
+    #[test]
+    fn at_no_music_gain_main_or_combat_changes_neither() {
+        let m = music_after(&[(Some(MAIN_TRACK), 1.0), (Some(COMBAT_TRACK), 0.0)]);
+        assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC]);
+        let m = music_after(&[(Some(COMBAT_TRACK), 1.0), (Some(MAIN_TRACK), -1.0)]);
+        assert_eq!(m.playing(), vec![ON_COMBAT_MUSIC]);
+        let m = music_after(&[(Some(MAIN_TRACK), 0.0)]);
+        assert!(m.playing().is_empty());
+    }
+
+    // 0x005BCF19, 0x005BCF26: the track is kept even when the gain held the events; a later gain starts nothing.
+    #[test]
+    fn the_track_is_kept_so_a_later_gain_starts_no_duck() {
+        let m = music_after(&[(Some(MAIN_TRACK), 0.0), (Some(MAIN_TRACK), 1.0)]);
+        assert_eq!(m.track.as_deref(), Some(MAIN_TRACK));
+        assert!(m.playing().is_empty());
+    }
+
+    // 0x005BCE48..0x005BCEA5: another track sounding stops both.
+    #[test]
+    fn another_track_stops_both() {
+        let m = music_after(&[(Some(MAIN_TRACK), 1.0), (Some("bhm_jowan_mage"), 1.0)]);
+        assert!(m.playing().is_empty());
+        let m = music_after(&[(Some(COMBAT_TRACK), 1.0), (Some("bhm_jowan_mage"), 0.0)]);
+        assert!(m.playing().is_empty());
+    }
+
+    // 0x005BCD61, 0x005BCDE1 → 0x005BCEB0: the theme no longer sounding stops both, whatever the gain.
+    #[test]
+    fn the_theme_stopping_stops_both() {
+        let m = music_after(&[(Some(MAIN_TRACK), 1.0), (None, 1.0)]);
+        assert!(m.playing().is_empty());
+        let m = music_after(&[(Some(COMBAT_TRACK), 1.0), (None, 0.0)]);
+        assert!(m.playing().is_empty());
+        assert_eq!(m.track, None);
+    }
+
+    // std::operator== 0x004C0E10 against 0x00AFEBD8 and 0x00AFED3C: exact, case and all.
+    #[test]
+    fn the_track_names_are_compared_exactly() {
+        let m = music_after(&[(Some(MAIN_TRACK), 1.0), (Some("Main"), 1.0)]);
+        assert!(m.playing().is_empty());
+        let m = music_after(&[(Some("COMBAT"), 1.0)]);
+        assert!(m.playing().is_empty());
+    }
+
+    // ForScript_PlaySound 0x005BC7F0 makes a new instance (its ducks fresh, 0x005BA530, 0x005BAC80) at each change.
+    #[test]
+    fn each_switch_plays_a_new_instance() {
+        let mut m = music_after(&[(Some(MAIN_TRACK), 1.0)]);
+        let first = m.instances.clone();
+        m.update_ducks(Some(COMBAT_TRACK), 1.0);
+        m.update_ducks(Some(MAIN_TRACK), 1.0);
+        assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC]);
+        assert_ne!(m.instances, first);
+    }
+
+    // A replay while the event still plays adds a second instance; ForScript_StopSound 0x005BA100 stops every one.
+    #[test]
+    fn a_replay_while_playing_adds_an_instance_and_a_stop_ends_all() {
+        let mut m = music_after(&[
+            (Some(MAIN_TRACK), 1.0),
+            (Some(COMBAT_TRACK), 0.0),
+            (Some(MAIN_TRACK), 1.0),
+        ]);
+        assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC, ON_EXPLORE_MUSIC]);
+        assert_ne!(m.instances[0].0, m.instances[1].0);
+        m.update_ducks(None, 1.0);
+        assert!(m.playing().is_empty());
+    }
+
+    /// A test's source: a music instance by its number and path.
+    type Source = (u32, &'static str);
+
+    /// The ducking after these modes, one frame each, no music sounding.
+    fn ducking_after(modes: &[GameMode]) -> Ducking<Source> {
+        let mut d = Ducking::default();
+        for &mode in modes {
+            d.update_ducking(mode, None, 1.0);
+        }
+        d
+    }
+
+    // 0x005BD265: the mode unchanged plays and stops nothing; the instance playing stays the same one.
+    #[test]
+    fn an_unchanged_mode_plays_and_stops_nothing() {
+        let mut d = ducking_after(&[GameMode::Dead]);
+        let before = d.music.instances.clone();
+        assert_eq!(d.music.playing(), vec![ON_DEATH]);
+        d.update_ducking(GameMode::Dead, None, 1.0);
+        d.update_ducking(GameMode::Dead, None, 1.0);
+        assert_eq!(d.music.instances, before);
+        let mut d = ducking_after(&[GameMode::Combat, GameMode::Combat]);
+        assert!(d.music.playing().is_empty());
+        d.update_ducking(GameMode::Combat, None, 1.0);
+        assert!(d.music.playing().is_empty());
+    }
+
+    // 0x005BD30D plays OnDeath entering mode 2, 0x005BD3FF stops it leaving.
+    #[test]
+    fn death_plays_on_death_and_leaving_it_stops_it() {
+        let mut d = ducking_after(&[GameMode::Combat, GameMode::Dead]);
+        assert_eq!(d.music.playing(), vec![ON_DEATH]);
+        d.update_ducking(GameMode::Explore, None, 1.0);
+        assert!(d.music.playing().is_empty());
+    }
+
+    // 0x005BD286, 0x005BD2CB play OnCutscene entering 4 or 5; 0x005BD39C, 0x005BD3CF stop it leaving them.
+    #[test]
+    fn a_conversation_or_a_cutscene_plays_on_cutscene_and_leaving_stops_it() {
+        for mode in [GameMode::Dialog, GameMode::Cutscene] {
+            let mut d = ducking_after(&[mode]);
+            assert_eq!(d.music.playing(), vec![ON_CUTSCENE], "{mode:?}");
+            d.update_ducking(GameMode::Explore, None, 1.0);
+            assert!(d.music.playing().is_empty(), "{mode:?}");
+        }
+    }
+
+    // 0x005BD288, 0x005BD2CD, 0x005BD39F, 0x005BD3D2: between a conversation and a cutscene OnCutscene is neither played nor
+    // stopped: the same instance runs on, either way.
+    #[test]
+    fn on_cutscene_runs_on_between_a_conversation_and_a_cutscene() {
+        let mut d = ducking_after(&[GameMode::Dialog]);
+        let first = d.music.instances.clone();
+        d.update_ducking(GameMode::Cutscene, None, 1.0);
+        assert_eq!(d.music.instances, first);
+        d.update_ducking(GameMode::Dialog, None, 1.0);
+        assert_eq!(d.music.instances, first);
+        d.update_ducking(GameMode::Combat, None, 1.0);
+        assert!(d.music.playing().is_empty());
+    }
+
+    // 0x005BD33E plays OnGameLoading entering 9, 0x005BD433 stops it leaving.
+    #[test]
+    fn loading_plays_on_game_loading_and_leaving_it_stops_it() {
+        let mut d = ducking_after(&[GameMode::Loading]);
+        assert_eq!(d.music.playing(), vec![ON_GAME_LOADING]);
+        d.update_ducking(GameMode::Explore, None, 1.0);
+        assert!(d.music.playing().is_empty());
+    }
+
+    // The jump tables at 0x005BD618 and 0x005BD638, and 0x005BD279, 0x005BD38F for modes outside 2..9: no other mode has one.
+    #[test]
+    fn no_other_mode_has_a_ducking_event() {
+        let others = [
+            GameMode::Invalid,
+            GameMode::Explore,
+            GameMode::Combat,
+            GameMode::Gui,
+            GameMode::FlyCam,
+            GameMode::Fixed,
+            GameMode::Pregame,
+            GameMode::Movie,
+            GameMode::CharGen,
+            GameMode::PartyPicker,
+        ];
+        let mut d: Ducking<Source> = Ducking::default();
+        for mode in others.into_iter().chain(others.into_iter().rev()) {
+            d.update_ducking(mode, None, 1.0);
+            assert!(d.music.playing().is_empty(), "{mode:?}");
+        }
+    }
+
+    // 0x005BD27F then 0x005BD395 in the one call: the mode entered plays its own and the mode left stops its own.
+    #[test]
+    fn a_change_between_two_modes_with_events_plays_one_and_stops_the_other() {
+        let d = ducking_after(&[GameMode::Dead, GameMode::Loading]);
+        assert_eq!(d.music.playing(), vec![ON_GAME_LOADING]);
+        let d = ducking_after(&[GameMode::Loading, GameMode::Cutscene]);
+        assert_eq!(d.music.playing(), vec![ON_CUTSCENE]);
+        let d = ducking_after(&[GameMode::Dialog, GameMode::Dead]);
+        assert_eq!(d.music.playing(), vec![ON_DEATH]);
+    }
+
+    // ForScript_PlaySound 0x005BC7F0 makes a new instance at each entry, its ducks its own: the earlier instance's, stopped
+    // by ForScript_StopSound 0x005BA100, release on beside the new one's attack, not restarted by it.
+    #[test]
+    fn a_mode_entered_again_plays_a_new_instance_beside_the_old_ones_release() {
+        let mut d = ducking_after(&[GameMode::Dead]);
+        let (first, path) = d.music.instances[0];
+        d.update_ducking(GameMode::Explore, None, 1.0);
+        d.update_ducking(GameMode::Dead, None, 1.0);
+        assert_eq!(d.music.playing(), vec![ON_DEATH]);
+        let (second, _) = d.music.instances[0];
+        assert_ne!(second, first);
+        // The old instance's duck in its release, the new one's fresh.
+        let (old, new) = ((first, path), (second, path));
+        d.running.insert(old, (false, vec![released(1.0, 0.0, 2.0, 0.5)]));
+        d.running.insert(new, (true, vec![envelope(1.0, 0.0, 2.0, 0.0)]));
+        // Release 0.5 + 0.5·0.5/2 = 0.625; attack 1 - 0.5·1/1 = 0.5: each on its own timer, the smaller heard.
+        let gains = d.step(std::slice::from_ref(&new), 0.5);
+        assert_eq!(gains.get("music"), Some(&0.5));
+        // 0.75 s on: the release at 0.5 + 1.25·0.5/2 = 0.8125, still running; the attack is over, held at 0.
+        let gains = d.step(&[new], 0.75);
+        assert_eq!(gains.get("music"), Some(&0.0));
+        assert_eq!(d.running.len(), 2);
+    }
+
+    // 0x005BD481: MusicController::UpdateDucks runs every frame, the mode changed or not, after the mode's events.
+    #[test]
+    fn the_music_ducks_update_every_frame_after_the_modes() {
+        let mut d = ducking_after(&[GameMode::Explore]);
+        d.update_ducking(GameMode::Explore, Some(MAIN_TRACK), 1.0);
+        assert_eq!(d.music.playing(), vec![ON_EXPLORE_MUSIC]);
+        d.update_ducking(GameMode::Dead, Some(COMBAT_TRACK), 1.0);
+        assert_eq!(d.music.playing(), vec![ON_DEATH, ON_COMBAT_MUSIC]);
+        // A stop of a mode's event leaves the music's alone.
+        d.update_ducking(GameMode::Explore, Some(COMBAT_TRACK), 1.0);
+        assert_eq!(d.music.playing(), vec![ON_COMBAT_MUSIC]);
+    }
+
+    // 0x005BD52E..0x005BD5D2: every category back to 1, then each instance's ducks updated by dt, the smallest winning; a
+    // category whose ducks are all over has none, so it is back at 1.
+    #[test]
+    fn each_frame_the_gains_come_only_from_the_ducks_stepped() {
+        let mut d: Ducking<Source> = Ducking::default();
+        let (a, b) = ((0, ON_DEATH), (1, ON_CUTSCENE));
+        d.running.insert(a, (true, vec![envelope(1.0, 0.0, 1.0, 0.5)]));
+        d.running.insert(b, (true, vec![envelope(1.0, 0.0, 1.0, 0.0)]));
+        let gains = d.step(&[a, b], 0.5);
+        assert_eq!(gains.get("music"), Some(&0.5), "the smaller of 0.75 and 0.5");
+        // Both stopped: past the attack, through the hold, into the release, past it.
+        d.step(&[], 1.0);
+        d.step(&[], 0.0);
+        d.step(&[], 0.0);
+        let gains = d.step(&[], 2.0);
+        assert_eq!(gains.get("music"), None);
+        assert!(d.running.is_empty());
+    }
+
+    // 0x005B9170 → 0x005B6240: a source started again revives its own ducks by OnStart; a new one takes its event's orders.
+    #[test]
+    fn a_start_revives_the_ducks_kept_and_makes_new_ones_from_the_orders() {
+        let mut d: Ducking<Source> = Ducking::default();
+        let orders = || vec![parse_duck_order("#duck:music,1000,0,1000,-60").unwrap()];
+        assert_eq!(d.start((0, ON_DEATH), orders), 1);
+        assert!(d.is_running(&(0, ON_DEATH)) && d.is_playing(&(0, ON_DEATH)));
+        d.step(&[], 1.5);
+        assert!(d.is_running(&(0, ON_DEATH)) && !d.is_playing(&(0, ON_DEATH)));
+        // Revived in its hold: it holds on at its gain, the orders not asked again.
+        assert_eq!(d.start((0, ON_DEATH), || panic!("asked")), 1);
+        assert_eq!(d.step(&[(0, ON_DEATH)], 0.5).get("music"), Some(&0.0));
+    }
+
+    // `CClientExoApp::SetPaused` 0x005D6740's event, not the modes': those are `update_ducking`'s.
+    #[test]
+    fn the_modes_choose_the_engine_events() {
+        assert!(ducking_engine_events(GameMode::Dialog, false).is_empty());
+        assert!(ducking_engine_events(GameMode::Explore, true).contains(&ON_GAME_PAUSE));
+        assert!(ducking_engine_events(GameMode::Gui, true).is_empty());
+        assert!(ducking_engine_events(GameMode::Combat, false).is_empty());
     }
 }
 

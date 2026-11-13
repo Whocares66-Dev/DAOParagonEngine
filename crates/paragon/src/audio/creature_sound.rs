@@ -25,6 +25,9 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::Index;
 use paragon_core::animation::character::slot_of_inventory_slot;
+pub use paragon_core::audio::clip_name;
+use paragon_core::audio::release_named;
+use paragon_core::audio::{FOLEY_GAP_MS, STEP_GAP_MS, clamp_armour, gap_passed};
 use std::sync::Arc;
 
 /// The animation event ids that make a sound (events.gda; AUDIO.md 8.2).
@@ -72,19 +75,6 @@ impl NamedClips<'_> {
         self.names.insert(&handle, file);
         handle
     }
-}
-
-/// A clip's name: its file's, without the extension.
-pub fn clip_name(file: &str) -> Arc<str> {
-    Arc::from(file.strip_suffix(".ani").unwrap_or(file))
-}
-
-/// The sounds kept under `name` leave `attached`, in the order they were kept: `ReleaseClipAttachments` stops each handle of
-/// the key and erases it.
-fn release_named(attached: &mut Vec<(Arc<str>, VoiceId)>, name: &str) -> Vec<VoiceId> {
-    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(attached).into_iter().partition(|(n, _)| &**n == name);
-    *attached = kept;
-    gone.into_iter().map(|(_, v)| v).collect()
 }
 
 /// A projectile's sounds, a ranged attack's arrow or an ability's bolt (CProjectile, DAOLib dev/EFFECTS.md "prj_base"):
@@ -207,15 +197,6 @@ pub struct Materials {
     pub armour: i32,
     pub right: i32,
     pub left: i32,
-}
-
-/// The armour material values the sound tables have rows for (AUDIO.md 8.2); the rest is Flesh (16).
-fn clamp_armour(v: i32) -> i32 {
-    if matches!(v, 10..=13 | 16..=18 | 23..=25) {
-        v
-    } else {
-        16
-    }
 }
 
 /// The footstep type and the size `SetSoundMaterials` (0x006A0910) gives a creature whose apr_base row lacks the cell: the default
@@ -421,10 +402,6 @@ pub fn start_event(
     started
 }
 
-/// The metres above a speaker's position that its voice's emitter sits (`PlayVO` 0x00A5DA60 places it at the object's position
-/// plus (0, 0, 1.8), the double at 0x00AFEBA0, again whenever the position changes: 0x00A5CD50, 0x00A5CDF0).
-pub const VOICE_EMITTER_HEIGHT: f32 = 1.8;
-
 /// A line's voice as `PlayVO` plays it (0x00A5DA60): the voice event `path` (`<bank>/VO/<strref>_m`) through the mixer, at
 /// `at` when the event is 3-D (VOconversation and VOambient: mode 0x04080010; VOnarration, 0x00180008, is 2-D), with the
 /// event's own volume, category, fade-out and rolloff. The start passes no cutscene scale (0x00A5DCFB: 0), and nothing refuses
@@ -522,20 +499,6 @@ fn stop_all_sounds(mut stops: MessageReader<StopAllSounds>, mut mixer: ResMut<Mi
 /// The fade of a sound stopped by its clip (`StopEvent` 0x005BE650: event property 0x25, the fade-out, set to 400 ms before
 /// `Event::stop`; `sound_settings` row 6).
 const CLIP_RELEASE_FADE: f32 = 0.4;
-
-/// A foot's steps are more than this many milliseconds apart by `GetTickCount` (the creature's animation-event handler
-/// 0x006B6290, event 0xD: `last < now - 0x230` for each of the two timestamps +0x940, +0x944, set only when the sound
-/// played). It is a literal of the exe: `sound_settings` rows 3 (560) and 4 (260) say the same and are never read ("NOT
-/// IMPLEMENTED YET", Settings::Load 0x005B5F20 reads rows 0, 1, 9, 14, 15, 17 and 20 only).
-const STEP_GAP_MS: u32 = 0x230;
-/// The foley's (event 0x10, timestamp +0x964: `last < now - 0x104`; the slot toggle +0x968 flips with the stamp).
-const FOLEY_GAP_MS: u32 = 0x104;
-
-/// The handler's gate (0x006B6290): a sound is let through when its last was before `now - gap`, in `GetTickCount`'s
-/// wrapping milliseconds (the unsigned compare: a clock below the gap wraps and lets it through).
-fn gap_passed(last: u32, now: u32, gap: u32) -> bool {
-    last < now.wrapping_sub(gap)
-}
 
 pub struct CreatureSoundPlugin;
 
@@ -1093,19 +1056,6 @@ fn projectile_sounds(
 mod tests {
     use super::*;
 
-    // AnimBase::KeepClipEventHandle 0x00A60260 files a sound under its clip's name and ReleaseClipAttachments 0x00A603C0 stops
-    // those of the name it is given, so a sound kept by one clip is not let go with another's.
-    #[test]
-    fn a_clip_let_go_releases_only_the_sounds_kept_under_its_name() {
-        let walk: Arc<str> = clip_name("mh_walk.ani");
-        let idle: Arc<str> = clip_name("mh_idle");
-        assert_eq!(&*walk, "mh_walk");
-        let mut attached = vec![(walk.clone(), 1), (idle.clone(), 2), (walk.clone(), 3)];
-        assert_eq!(release_named(&mut attached, "mh_walk"), vec![1, 3]);
-        assert_eq!(attached, vec![(idle, 2)]);
-        assert!(release_named(&mut attached, "mh_walk").is_empty());
-    }
-
     // Object::GetWorldBoundingBoxCorners 0x00543010 reads the model's cached box: a node moved after it was kept moves nothing.
     #[test]
     fn a_models_centre_is_kept_and_a_node_moved_later_does_not_shift_it() {
@@ -1145,18 +1095,6 @@ mod tests {
         assert_eq!(model_centre(&root, []), None);
     }
 
-    /// 0x006B6290: a step passes when the foot's last was before now - 560 ms (foley 260); a clock below the gap wraps and
-    /// lets the first through; a step 560 ms after the last is not past it (the compare is strict).
-    #[test]
-    fn a_step_and_a_foley_are_gated_by_the_exes_literal_gaps() {
-        assert_eq!((STEP_GAP_MS, FOLEY_GAP_MS), (560, 260));
-        assert!(gap_passed(0, 100, STEP_GAP_MS));
-        assert!(!gap_passed(1000, 1560, STEP_GAP_MS));
-        assert!(gap_passed(1000, 1561, STEP_GAP_MS));
-        assert!(!gap_passed(1000, 1260, FOLEY_GAP_MS));
-        assert!(gap_passed(1000, 1261, FOLEY_GAP_MS));
-    }
-
     /// The movement state byte the walk/run parameter ramps by (0x006AD8F0): 1 walking, 2 running, 0 standing.
     #[test]
     fn the_sound_state_is_the_controllers() {
@@ -1172,16 +1110,6 @@ mod tests {
         assert_eq!(w.sound_state(), 3);
         w.motion = Motion::Turning;
         assert_eq!(w.sound_state(), 4);
-    }
-
-    #[test]
-    fn an_armour_material_the_tables_have_no_row_for_is_flesh() {
-        for v in [10, 13, 16, 18, 23, 25] {
-            assert_eq!(clamp_armour(v), v);
-        }
-        for v in [0, 9, 14, 15, 19, 22, 26, 99] {
-            assert_eq!(clamp_armour(v), 16);
-        }
     }
 
     /// The tables a footstep, a hit and an interface click read, over this machine's install: a human

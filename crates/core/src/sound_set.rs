@@ -131,6 +131,30 @@ pub fn choose_line(
     (roll <= p).then_some(line)
 }
 
+/// `SetSoundSet`'s test (0x006BD1EB) of what `LoadSoundSet` gave: the creature's flag (+0x969) is raised only for a property
+/// found and equal to 1; none found (no project, no such group property: 0x005B80F3 not taken) or any other value is not.
+pub fn disables_2da_probabilities(property: Option<i32>) -> bool {
+    property == Some(1)
+}
+
+#[cfg(test)]
+mod load_tests {
+    use super::*;
+
+    /// `SoundManager::LoadSoundSet` 0x005B80B0 (the lookup at 0x005B80F3, the property's getter called at 0x005B8109) and
+    /// `SetSoundSet` 0x006BD1EB: only a found property of 1 raises the creature's flag.
+    #[test]
+    fn load_sound_set_0x005b80b0_raises_the_flag_only_for_a_found_property_of_one() {
+        assert!(disables_2da_probabilities(Some(1)));
+        assert!(!disables_2da_probabilities(Some(0)));
+        assert!(!disables_2da_probabilities(Some(2)));
+        assert!(
+            !disables_2da_probabilities(None),
+            "no project or property: the value is never written"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
