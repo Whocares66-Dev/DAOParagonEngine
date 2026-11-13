@@ -461,6 +461,14 @@ impl Bounds {
     }
 }
 
+/// `Renderer::ShadowMaps::Partition::ComputeLightSpaceBounds` (0x004534A0): the slice's hull, the box of its eight
+/// corners (level frame) taken through the sun's frame `axes` (the light's view rows at 0x00C1E830, 0x00453509): x and y
+/// their least and greatest, z their range toward the sun. The exe stores z's greatest with the mins (+0x288) and its
+/// least with the maxes (+0x298), and AddSphere (0x00452570) reads it so; here min and max are true.
+fn compute_light_space_bounds(axes: &[Vec3; 3], corners: &[Vec3; 8]) -> Bounds {
+    Bounds::of(&corners.map(|p| Vec3::new(axes[0].dot(p), axes[1].dot(p), axes[2].dot(p))))
+}
+
 /// The casters' box before any sphere (`BuildLightSpaceHull` 0x00453680: inverted extremes of 1e33).
 const EMPTY: Bounds = Bounds {
     min: Vec3::splat(1.0e33),
@@ -592,8 +600,7 @@ fn fit(
                 // The slice's hull in the sun's frame (`ComputeLightSpaceBounds` 0x004534A0: the box of the slice's eight corners
                 // through the light's view), and the light camera about its centre (0x00452F90).
                 let to_sun = |p: Vec3| Vec3::new(axes[0].dot(p), axes[1].dot(p), axes[2].dot(p));
-                let sun_corners = corners.map(to_sun);
-                let hull = Bounds::of(&sun_corners);
+                let hull = compute_light_space_bounds(&axes, &corners);
                 let margin = ((hull.max.z - hull.min.z) * NEAR_MARGIN).abs();
                 let forward = level_from_world.transform_vector3(Vec3::from(eye.forward()));
                 let eye_at = level_from_world.transform_point3(eye.translation());
@@ -1004,6 +1011,65 @@ mod tests {
         assert_ne!(first[0], first[1], "the two maps' bounds differ");
         app.update();
         assert_eq!(maps_of(&app, sun, view), first);
+    }
+
+    /// Fixture: a slice's eight corners, a box from (0, -2, -1) to (4, 2, 1) in the level.
+    fn slice_corners() -> [Vec3; 8] {
+        let (lo, hi) = (Vec3::new(0.0, -2.0, -1.0), Vec3::new(4.0, 2.0, 1.0));
+        std::array::from_fn(|i| {
+            Vec3::new(
+                if i & 1 == 0 { lo.x } else { hi.x },
+                if i & 2 == 0 { lo.y } else { hi.y },
+                if i & 4 == 0 { lo.z } else { hi.z },
+            )
+        })
+    }
+
+    /// `ComputeLightSpaceBounds` (0x004534A0): the hull is the corners' box in the sun's frame (the light's view rows,
+    /// 0x00C1E830), not in the level's: a slanted sun gives the box of the corners' dot products with its rows.
+    #[test]
+    fn the_hull_is_the_corners_box_in_the_suns_frame() {
+        let axes = sun_axes(Vec3::new(1.0, 1.0, -2.0));
+        let corners = slice_corners();
+        let hull = compute_light_space_bounds(&axes, &corners);
+        for (axis, row) in axes.iter().enumerate() {
+            let dots = corners.map(|c| row.dot(c));
+            let least = dots.iter().copied().fold(f32::MAX, f32::min);
+            let most = dots.iter().copied().fold(f32::MIN, f32::max);
+            assert_eq!((hull.min[axis], hull.max[axis]), (least, most), "axis {axis}");
+        }
+        let level_box = Bounds::of(&corners);
+        assert_ne!(
+            hull.max.x - hull.min.x,
+            level_box.max.x - level_box.min.x,
+            "not the level's box"
+        );
+    }
+
+    /// 0x00453535 to 0x00453593: x and y are the corners' own extremes, and a caster's x and y are held in them
+    /// (AddSphere 0x00452570).
+    #[test]
+    fn the_hull_holds_the_casters_x_and_y() {
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+        let hull = compute_light_space_bounds(&axes, &slice_corners());
+        assert_eq!((hull.min.x, hull.max.x, hull.min.y, hull.max.y), (0.0, 4.0, -2.0, 2.0));
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &hull, 0.0, Vec3::new(3.0, 1.0, 0.0), 2.0);
+        assert_eq!((box_.min.x, box_.max.x, box_.min.y, box_.max.y), (1.0, 4.0, -1.0, 2.0));
+    }
+
+    /// 0x00453597 to 0x004535BF: z is the corners' range toward the sun (greatest at +0x288, least at +0x298). The caster
+    /// box's sun side is capped at the greatest plus the margin (AddSphere 0x0045276E), its far side held at the least
+    /// (0x004527E6).
+    #[test]
+    fn the_hulls_depth_caps_the_casters_sides() {
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+        let hull = compute_light_space_bounds(&axes, &slice_corners());
+        assert_eq!((hull.min.z, hull.max.z), (-1.0, 1.0));
+        let margin = (hull.max.z - hull.min.z) * NEAR_MARGIN;
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &hull, margin, Vec3::new(2.0, 0.0, 0.0), 20.0);
+        assert_eq!((box_.min.z, box_.max.z), (-1.0, 1.0 + margin));
     }
 
     /// `Partition::SetUmbraCameraParameters` (0x00451790): the light's camera sees a square image, the map's size (the
