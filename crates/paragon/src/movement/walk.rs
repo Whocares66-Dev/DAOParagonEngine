@@ -1379,16 +1379,7 @@ fn walk(
             // speed, Walk the rest): a run that drops to a walk (state 2 to 1) slows at 8 m/s^2 and its run cycle fades out over
             // the slowdown, the walk's fading in, not a pop. In combat the tree's one run leaf takes all (blend 1) whatever the
             // flag, which the old rule kept.
-            let blended =
-                walker.walk.is_some() && walker.run.is_some() && walker.walk != walker.run && (run || !combat);
-            let run_weight = if blended || run { blend } else { 1.0 };
-            // The run's lean into a turn (creature/lean.rs; 0x00A6A9A0, 0x00A6B7A0): while running forward, out of combat
-            // and unstrafed, at the run's speed, its weights `runf` 1 - |lean| and the lean's side |lean|, under the run's
-            // own weight (the tree's `Run` over them: inferred, #169); not turning, the controller reset. The walk is
-            // weighed by 1 - |lean| too.
             let heading = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
-            // Out of combat: its run is its exploring stance's (a creature with no commands has no combat).
-            let exploring = !combat;
             // The move flags (`ComputeMoveFlags` 0x00A6A0B0) of the anim controller's input (`PushAnimInput` 0x00A63520): the
             // turn bits are on while the desired facing is not the facing; the strafe's bits and weight come with a move target
             // in combat (+0x6F).
@@ -1403,19 +1394,44 @@ fn walk(
                 strafing: strafe.is_some(),
             });
             walker.anim_z = z;
-            // `ComputeRunLean` (0x00A6A9A0) asks the controller only while the turn bits are set (`UpdateMotionWeights`
-            // 0x00A6B7A0), out of combat, with both lean clips, at the run speed (`IsRunSpeed` 0x00A69C70 of the animation's
-            // speed, the slope's cut included) and no strafe bit (set only in combat, 0x00A6A0B0); otherwise the lean is 0.
-            let leaning =
-                exploring && flags.turning() && walker.run_lean.is_some() && is_run_speed(anim_speed, walker.run_speed);
-            // `SetRunLeanWeights` (0x00A69BD0), run for a forward move out of combat, resets the controller (heading, lean and
-            // rate forgotten) whenever the turn bits are clear; the lean is also reset on entering idle and stop (EnterIdle
-            // 0x00A6ABF0, 0x00A6AD50).
-            if flags.forward && exploring && !flags.turning() {
+            // `UpdateMotionWeights` (0x00A6B7A0, `crate::creature::motion::update_motion_weights`): `paramRun` the run blend of
+            // the speed and the flags (0 while backward); for a forward move out of combat `walkf` and `runf` 1 - |lean| and the
+            // lean's sides, under the run's own weight (the tree's `Run` over them: inferred, #169). `ComputeRunLean`
+            // (0x00A6A9A0) answers with the lean controller only with both lean clips at the run speed (`IsRunSpeed` 0x00A69C70
+            // of the animation's speed, the slope's cut included), else 0; the lean is also reset on entering idle and stop
+            // (EnterIdle 0x00A6ABF0, 0x00A6AD50).
+            let lean_asked = walker.run_lean.is_some() && is_run_speed(anim_speed, walker.run_speed);
+            let (walk_speed, run_speed) = (walker.walk_speed, walker.run_speed);
+            let set = crate::creature::motion::update_motion_weights(
+                &flags,
+                combat,
+                anim_speed,
+                walk_speed,
+                run_speed,
+                || {
+                    if lean_asked {
+                        walker.lean.update(dt, heading)
+                    } else {
+                        0.0
+                    }
+                },
+            );
+            if set.reset_lean {
                 walker.lean.reset();
             }
-            let lean = if leaning { walker.lean.update(dt, heading) } else { 0.0 };
-            let (straight, left, right) = crate::creature::lean::Lean::weights(lean);
+            // In combat the tree's one run leaf takes all (blend 1) whatever the flag; a creature with a walk alone walks.
+            let blended =
+                walker.walk.is_some() && walker.run.is_some() && walker.walk != walker.run && (run || !combat);
+            let run_weight = if flags.backward || blended || run { set.run } else { 1.0 };
+            // A weight not set this frame stands where it was (a move not forward sets no `runf`; one in combat no lean).
+            let kept = walker.weights.unwrap_or(paragon_core::movement::MoveWeights {
+                run: 0.0,
+                straight: 1.0,
+                left: 0.0,
+                right: 0.0,
+            });
+            let straight = set.run_forward.unwrap_or(kept.straight);
+            let (left, right) = set.run_lean.unwrap_or((kept.left, kept.right));
             // The weights go to those targets at 4 a second (`SetNodeWeight`'s blend 4.0, 0x00ADEF1C): a lean collapsing or a
             // run dropping to a walk fades over the quarter second, its clip playing on while it has weight. A creature not
             // walking has none, and the next walk begins at its targets.
