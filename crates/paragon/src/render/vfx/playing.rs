@@ -144,15 +144,21 @@ pub(crate) fn next_phase(effect: &VisualEffect, from: usize, stopping: bool) -> 
 /// `CCVisualEffect::AdvancePhase` (0x007EAC30) asked from outside the update: an unstarted effect ([`VisualEffect::hold`], the
 /// exe's phase 0) starts at the first phase its tree has, the cast among them (`SetPhase(1)` at 0x007EAC40, then 2, 3, 4); a
 /// started one goes on to the first later phase it has. The phase's clip plays from its start (`PlayPhaseAnimation`
-/// 0x007E9950), the one left stopped outright. Which phase a tree without one gets is [`next_phase`]'s.
+/// 0x007E9950), the cast's and the impact's left stopped outright (`StopPhaseAnimation` 0x007EAC68, 0x007EACA0, 0x007EACE5,
+/// 0x007EACF1); the duration's, left for the cessation, fades out (`FadeOutPhaseAnimation` 0x007EACFD). Which phase a tree
+/// without one gets is [`next_phase`]'s.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub(crate) fn advance_phase(effect: &mut VisualEffect) {
-    let from = if std::mem::take(&mut effect.hold) {
-        CAST
-    } else {
-        effect.phase + 1
-    };
+    let held = std::mem::take(&mut effect.hold);
+    let in_duration = !held && effect.phase == DURATION;
+    let from = if held { CAST } else { effect.phase + 1 };
     effect.phase = next_phase(effect, from, false);
+    if in_duration && effect.phase == CESSATION && effect.asset.phases[DURATION].is_some() {
+        effect.leaving = Some(Leaving {
+            time: effect.time,
+            weight: effect.weight,
+        });
+    }
     effect.time = 0.0;
     effect.weight = 0.0;
 }
@@ -710,6 +716,144 @@ mod tests {
         start_held_effect(&mut e);
         advance_phase(&mut e);
         assert_eq!(e.phase, DURATION);
+    }
+
+    /// A started effect of `phases` in `from` (at 0.7 s, weight 0.5), advanced once: the phase it enters.
+    fn advanced(phases: [Option<PhaseClip>; 4], from: usize) -> VisualEffect {
+        let mut e = playing(phases, from, false);
+        advance_phase(&mut e);
+        e
+    }
+
+    /// AdvancePhase 0x007EAC30 from phase 0: SetPhase(1) succeeding at 0x007EAC40, the cast.
+    #[test]
+    fn advance_phase_starts_an_unstarted_effect_at_its_cast() {
+        let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], DURATION, true);
+        advance_phase(&mut e);
+        assert_eq!(e.phase, CAST);
+    }
+
+    /// From phase 0 without a cast: SetPhase(2), (3), (4) in turn (0x007EAC54, 0x007EAC8C, 0x007EACD1), the first that
+    /// succeeds.
+    #[test]
+    fn advance_phase_starts_a_castless_effect_at_its_first_phase() {
+        let unstarted = |phases| {
+            let mut e = playing(phases, CAST, true);
+            advance_phase(&mut e);
+            e.phase
+        };
+        assert_eq!(unstarted([None, clip(1.0), clip(2.0), clip(0.5)]), IMPACT);
+        assert_eq!(unstarted([None, None, clip(2.0), clip(0.5)]), DURATION);
+        assert_eq!(unstarted([None, None, None, clip(0.5)]), CESSATION);
+    }
+
+    /// From the cast (phase 1, 0x007EAC4F): the impact, else the duration, else the cessation, else done (0x007EAD0F).
+    #[test]
+    fn advance_phase_from_the_cast_goes_to_the_next_phase_its_tree_has() {
+        assert_eq!(
+            advanced([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST).phase,
+            IMPACT
+        );
+        assert_eq!(advanced([clip(1.0), None, clip(2.0), clip(0.5)], CAST).phase, DURATION);
+        assert_eq!(advanced([clip(1.0), None, None, clip(0.5)], CAST).phase, CESSATION);
+        assert_eq!(advanced([clip(1.0), None, None, None], CAST).phase, DONE);
+    }
+
+    /// From the impact (phase 2, 0x007EAC87): the duration, else the cessation, else done; never the cast again.
+    #[test]
+    fn advance_phase_from_the_impact_goes_to_the_next_phase_its_tree_has() {
+        assert_eq!(
+            advanced([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], IMPACT).phase,
+            DURATION
+        );
+        assert_eq!(
+            advanced([clip(1.0), clip(1.0), None, clip(0.5)], IMPACT).phase,
+            CESSATION
+        );
+        assert_eq!(advanced([clip(1.0), clip(1.0), None, None], IMPACT).phase, DONE);
+    }
+
+    /// From the duration (phase 3, 0x007EACC7): the cessation, else done.
+    #[test]
+    fn advance_phase_from_the_duration_goes_to_the_cessation_or_done() {
+        assert_eq!(
+            advanced([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], DURATION).phase,
+            CESSATION
+        );
+        assert_eq!(advanced([clip(1.0), clip(1.0), clip(2.0), None], DURATION).phase, DONE);
+    }
+
+    /// From the cessation (phase 4): no SetPhase is tried (0x007EACBE-0x007EACCF), the effect is done (0x007EAD0F).
+    #[test]
+    fn advance_phase_from_the_cessation_is_done() {
+        assert_eq!(
+            advanced([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CESSATION).phase,
+            DONE
+        );
+    }
+
+    /// From done (phase 5): it stays done.
+    #[test]
+    fn advance_phase_keeps_a_done_effect_done() {
+        assert_eq!(advanced([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], DONE).phase, DONE);
+    }
+
+    /// StopPhaseAnimation(500, 502) (0x007EAC68, 0x007EACA0, 0x007EACAC, 0x007EACE5, 0x007EACF1): the cast's and the
+    /// impact's clips stop outright, nothing of them left fading, whichever phase is entered.
+    #[test]
+    fn advance_phase_stops_the_cast_and_impact_outright() {
+        for (phases, from) in [
+            ([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST),
+            ([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], IMPACT),
+            ([clip(1.0), None, None, clip(0.5)], CAST),
+            ([clip(1.0), clip(1.0), None, clip(0.5)], IMPACT),
+        ] {
+            assert!(advanced(phases, from).leaving.is_none());
+        }
+    }
+
+    /// FadeOutPhaseAnimation(501) 0x007EACFD: the duration's clip, left for the cessation, fades from the time and weight it
+    /// had.
+    #[test]
+    fn advance_phase_fades_the_duration_into_the_cessation() {
+        let e = advanced([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], DURATION);
+        let leaving = e.leaving.as_ref().expect("the duration fades");
+        assert_eq!((leaving.time, leaving.weight), (0.7, 0.5));
+    }
+
+    /// The fade is the update's: SetWeightById(501, 0, 3.0) 0x007E99DF, the duration's weight falling at the blend rate a
+    /// frame while the cessation's rises.
+    #[test]
+    fn the_duration_left_by_advance_phase_fades_at_the_blend_rate() {
+        let (mut world, entity) = world_playing([None, None, clip(2.0), clip(5.0)], DURATION, 0.5);
+        advance_phase(&mut world.get_mut::<VisualEffect>(entity).unwrap());
+        step_clocks(&mut world);
+        frame(&mut world);
+        let e = effect_of(&world, entity);
+        assert_eq!(e.phase, CESSATION);
+        assert_eq!(e.weight, BLEND_RATE * STEP);
+        let leaving = e.leaving.as_ref().expect("the duration still fades");
+        assert_eq!((leaving.time, leaving.weight), (0.7 + STEP, 0.5 - BLEND_RATE * STEP));
+    }
+
+    /// SetPhase 0x007EAB50 to PlayPhaseAnimation 0x007E9950: the phase entered plays its clip from its start, from no
+    /// weight.
+    #[test]
+    fn advance_phase_plays_the_phase_entered_from_its_start() {
+        for from in [CAST, IMPACT, DURATION] {
+            let e = advanced([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], from);
+            assert_eq!((e.time, e.weight), (0.0, 0.0));
+        }
+    }
+
+    /// 0x007EAD19: the phase entered is the effect's (+0x444), and it is started from then on.
+    #[test]
+    fn advance_phase_leaves_the_effect_started_in_the_phase_entered() {
+        let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST, true);
+        advance_phase(&mut e);
+        assert!(!e.hold);
+        advance_phase(&mut e);
+        assert_eq!(e.phase, IMPACT);
     }
 
     /// A clip 2 s long keying each of `channels` (item, tag) with one key.
