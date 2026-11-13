@@ -2204,6 +2204,55 @@ mod tests {
         );
     }
 
+    /// Each step's draw: its semantic's name and the surface it is drawn into.
+    fn draws(program: &Program) -> Vec<(&'static str, Surface)> {
+        program
+            .steps
+            .iter()
+            .map(|s| match s {
+                Step::Draw(d) => (SEMANTICS[d.semantic].name, d.into.clone()),
+                Step::Copy { .. } => panic!("a draw was planned"),
+            })
+            .collect()
+    }
+
+    /// FBIRunSemantic::Execute 0x0045D890: a valid run draws its semantic once over the quad (0x0045D8A1) into the
+    /// target bound before it. The call that follows on a newly bound target (0x0045D8B9) lands on 0x004137C0, which
+    /// only returns true: the draw is the run's whole step.
+    #[test]
+    fn fbi_run_semantic_execute_0x0045d890_draws_the_semantic_once_into_the_bound_target() {
+        let program = binding(&["bind One at 0"]);
+        assert_eq!(
+            draws(&program),
+            [("GenerateAppliedLightMask", Surface::Target("One".into()))]
+        );
+    }
+
+    /// 0x0045D897: a run that is not valid (its semantic missing, 0x0045D850) draws nothing, and the runs round it
+    /// draw as they would without it.
+    #[test]
+    fn fbi_run_semantic_execute_0x0045d890_draws_nothing_for_a_run_of_no_semantic() {
+        let program = binding(&[
+            "bind One at 0\n                    run semantic NoSuchSemantic\n                    bind Two at 0\n                    run semantic NoSuchSemantic",
+        ]);
+        assert_eq!(
+            draws(&program),
+            [("GenerateAppliedLightMask", Surface::Target("Two".into()))]
+        );
+    }
+
+    /// Only the first run after a bind holds the pending target (ParseRunInstruction 0x004610A0 clears it), and it
+    /// changes nothing: a second run draws into the same target, and a run after another bind into that one.
+    #[test]
+    fn fbi_run_semantic_execute_0x0045d890_each_run_draws_into_the_target_bound_last() {
+        let program = binding(&[
+            "bind One at 0\n                    run semantic GenerateAppliedLightMask\n                    run semantic GenerateAppliedLightMask\n                    bind Two at 0",
+        ]);
+        let one = ("GenerateAppliedLightMask", Surface::Target("One".into()));
+        let two = ("GenerateAppliedLightMask", Surface::Target("Two".into()));
+        assert_eq!(draws(&program), [one.clone(), one, two]);
+    }
+
     /// An effect whose targets are given by `targets`, the lines of its resources.
     fn sized(targets: &str) -> Arc<Program> {
         program(&format!(
