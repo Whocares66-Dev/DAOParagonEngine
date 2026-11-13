@@ -897,4 +897,122 @@ mod tests {
             rig.orientation
         );
     }
+
+    fn kinds_and_keys(rig: &Rig) -> Vec<(u32, i32)> {
+        rig.behaviours().iter().map(|b| (b.kind, b.key)).collect()
+    }
+
+    /// `AddBehaviour` (0x006C4430) on an empty list appends (0x006C4468) and answers size - 1 (0x006C45CE): 0.
+    #[test]
+    fn add_behaviour_to_an_empty_list_is_its_only_record_at_0() {
+        let mut rig = Rig::default();
+        assert_eq!(rig.add_behaviour(ORBIT, 2), 0);
+        assert_eq!(kinds_and_keys(&rig), [(ORBIT, 2)]);
+    }
+
+    /// Past every key, none equal, the record is appended and the answer is the old length (0x006C458F, 0x006C45D7).
+    #[test]
+    fn add_behaviour_past_every_key_goes_last() {
+        let mut rig = Rig::default();
+        rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
+        rig.add_behaviour(LOOK_AT, LOOK_AT_KEY);
+        rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
+        assert_eq!(rig.add_behaviour(CUTSCENE_CAMERA, 5), 3);
+        assert_eq!(
+            kinds_and_keys(&rig),
+            [
+                (POSITION_BLEND, POSITION_KEY),
+                (LOOK_AT, LOOK_AT_KEY),
+                (SCALAR_BLEND, FOV_KEY),
+                (CUTSCENE_CAMERA, 5)
+            ]
+        );
+    }
+
+    /// The record goes before the first of a greater key, the keys compared signed (JG at 0x006C44C3), and the answer is
+    /// that index.
+    #[test]
+    fn add_behaviour_goes_before_the_first_greater_key_signed() {
+        let mut rig = Rig::default();
+        rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
+        rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
+        assert_eq!(rig.add_behaviour(LOOK_AT, LOOK_AT_KEY), 1);
+        assert_eq!(rig.add_behaviour(ORBIT, -1), 0);
+        assert_eq!(
+            kinds_and_keys(&rig),
+            [
+                (ORBIT, -1),
+                (POSITION_BLEND, POSITION_KEY),
+                (LOOK_AT, LOOK_AT_KEY),
+                (SCALAR_BLEND, FOV_KEY)
+            ]
+        );
+    }
+
+    /// At the first record of its key whose kind's mask meets the new kind's (0x006C44FA), that record is removed
+    /// (0x006C4529) and the new one put at its index: the length stays.
+    #[test]
+    fn add_behaviour_replaces_a_record_of_its_key_whose_mask_meets() {
+        let mut rig = Rig::default();
+        rig.add_behaviour(ORBIT, POSITION_KEY);
+        rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
+        assert_eq!(rig.add_behaviour(POSITION_BLEND, POSITION_KEY), 0);
+        assert_eq!(
+            kinds_and_keys(&rig),
+            [(POSITION_BLEND, POSITION_KEY), (SCALAR_BLEND, FOV_KEY)]
+        );
+        // Its own kind always meets itself.
+        assert_eq!(rig.add_behaviour(SCALAR_BLEND, FOV_KEY), 1);
+        assert_eq!(
+            kinds_and_keys(&rig),
+            [(POSITION_BLEND, POSITION_KEY), (SCALAR_BLEND, FOV_KEY)]
+        );
+    }
+
+    /// Masks that do not meet (0x006C4501) keep both: the new record goes before the old one at its index.
+    #[test]
+    fn add_behaviour_keeps_a_record_of_its_key_whose_mask_does_not_meet() {
+        let mut rig = Rig::default();
+        rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
+        rig.add_behaviour(LOOK_AT, LOOK_AT_KEY);
+        assert_eq!(rig.add_behaviour(ROTATION_BLEND, POSITION_KEY), 0);
+        assert_eq!(
+            kinds_and_keys(&rig),
+            [
+                (ROTATION_BLEND, POSITION_KEY),
+                (POSITION_BLEND, POSITION_KEY),
+                (LOOK_AT, LOOK_AT_KEY)
+            ]
+        );
+    }
+
+    /// Only the first record of the key is weighed (the return at 0x006C454B): a later one of that key stays even when its
+    /// mask meets the new kind's.
+    #[test]
+    fn add_behaviour_weighs_only_the_first_record_of_its_key() {
+        let mut rig = Rig::default();
+        rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
+        rig.add_behaviour(ROTATION_BLEND, POSITION_KEY);
+        // The orbit's mask (3) meets the rotation blend's (2) and the position blend's (1); only the first goes.
+        assert_eq!(rig.add_behaviour(ORBIT, POSITION_KEY), 0);
+        assert_eq!(
+            kinds_and_keys(&rig),
+            [(ORBIT, POSITION_KEY), (POSITION_BLEND, POSITION_KEY)]
+        );
+    }
+
+    /// Adding a record touches only the list: the place, the orientation and the field of view stay.
+    #[test]
+    fn add_behaviour_leaves_the_camera_where_it_is() {
+        let mut rig = Rig::default();
+        rig.place = [1.0, 2.0, 3.0, 0.0];
+        rig.blended = [4.0, 5.0, 6.0, 0.0];
+        rig.orientation = Quat::from_rotation_z(0.5);
+        rig.fov = 45.0;
+        let before = (rig.place, rig.blended, rig.orientation, rig.fov);
+        rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
+        rig.add_behaviour(ORBIT, POSITION_KEY);
+        rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
+        assert_eq!((rig.place, rig.blended, rig.orientation, rig.fov), before);
+    }
 }
