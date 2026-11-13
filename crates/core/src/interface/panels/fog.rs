@@ -863,6 +863,21 @@ mod tests {
         assert_eq!(g.bytes(), &[0xFF, 0x09, 0xA0, 0, 0, 0, 0x04]);
     }
 
+    /// 0x007C9A2F-0x007C9A3D: a cell in the grid reads its own bit alone, whatever the rest of its byte holds.
+    #[test]
+    fn a_cell_reads_only_its_own_bit() {
+        // 60 by 30 m: 10 by 5 cells. Byte 1 holds the indices 8 to 15: (8, 0), (9, 0), then (0, 1) to (5, 1).
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        // Every bit of byte 1 but bit 3, the index 11, the cell (1, 1).
+        assert!(g.load(&[0, 0xF7, 0, 0, 0, 0, 0]));
+        assert!(!g.is_set((1, 1)));
+        assert!(g.is_set((0, 1)) && g.is_set((2, 1)) && g.is_set((9, 0)));
+        // Only bit 3: the cell (1, 1) alone.
+        assert!(g.load(&[0, 0x08, 0, 0, 0, 0, 0]));
+        assert!(g.is_set((1, 1)));
+        assert!(!g.is_set((0, 1)) && !g.is_set((2, 1)));
+    }
+
     /// The mask's alpha where a point of the brush quad (in its own units, y up) lands, for the one stamp of a 180 m wide map
     /// explored at (90, 90): clip (0, 0), pixel (128, 128), 128 pixels on a side, turned by 38 degrees.
     fn stamped(brush: &[u8], w: usize, h: usize, (qx, qy): (f64, f64)) -> u8 {
