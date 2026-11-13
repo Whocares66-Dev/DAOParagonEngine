@@ -157,6 +157,7 @@ def slot(name, at):
     """The slot's worktree clean at a commit (where its batch begins, or where a stopped batch had got to), with its
     build folder and cargo home: (worktree, env)."""
     wt, target, home = (SLOTS + p + name for p in ("", "t", "h"))
+    cold = not os.path.isdir(target)
     if not os.path.isdir(wt):
         sh("git", "-C", REPO, "worktree", "add", "--detach", wt, base())
     if not os.path.isdir(home):  # the crates are the machine's own, by junction; only the lock file is the slot's
@@ -168,8 +169,14 @@ def slot(name, at):
     sh("git", "clean", "-fdq", cwd=wt)
     # Incremental and without sccache (the two exclude each other): the one crate is checked again after each small edit,
     # and it has no dependencies to cache. build.ps1's defaults are for whole builds.
-    return wt, dict(os.environ, CARGO_TARGET_DIR=target, CARGO_HOME=home, CARGO_NET_OFFLINE="true", CARGO_INCREMENTAL="1",
-                    PARAGON_NO_SCCACHE="1")
+    env = dict(os.environ, CARGO_TARGET_DIR=target, CARGO_HOME=home, CARGO_NET_OFFLINE="true", CARGO_INCREMENTAL="1",
+               PARAGON_NO_SCCACHE="1")
+    if cold:
+        # The app's first type-check in a new build folder is ten minutes (9m40s measured, 7 to 34 s after an edit),
+        # which is the agents' limit for one command: twelve agent calls were cut off in theirs and waited on it in
+        # loops, one for 35 minutes. So the script does that one, before any agent.
+        cargo("check", "-p", "paragon", "--tests", cwd=wt, env=env)
+    return wt, env
 
 
 def ask(prompt, wt, env, model, log, session=None, schema=SCHEMA):
