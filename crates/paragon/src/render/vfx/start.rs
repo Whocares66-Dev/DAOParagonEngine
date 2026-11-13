@@ -1142,7 +1142,8 @@ pub(crate) fn spawn_effect(
         anchor: None,
         remote: asset_remote,
     };
-    effect.phase = next_phase(&effect, 0, false);
+    // `VfxManager::FinishPlacement`'s `AdvancePhase` (CALL 0x0079DA7B) from no phase: the first phase the tree has.
+    effect.phase = next_phase(&effect, crate::render::vfx::playing::CAST, false);
     effect
 }
 
