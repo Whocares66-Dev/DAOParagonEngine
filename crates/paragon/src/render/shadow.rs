@@ -749,4 +749,32 @@ mod tests {
         assert!((at(Vec3::new(0.0, -2.0, 4.0)) - Vec3::new(-1.0, -1.0, 1.0)).length() < 1e-5);
         assert!((at(Vec3::new(2.0, 1.0, 2.0)) - Vec3::new(1.0, 1.0, 0.0)).length() < 1e-5);
     }
+
+    /// `Partition::SetUmbraCameraParameters` (0x00451790): the light's camera sees a square image, the map's size (the
+    /// descriptor's +4) a side both ways (pushed twice, 0x004517AB and 0x004517AC). So one texel is the same either way:
+    /// the box's longer side over the map's size, whether the box is wide or tall, 512 at levels 1 and 2 and 1024 at 3.
+    #[test]
+    fn the_light_cameras_image_is_square_at_the_maps_size() {
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+        let wide = Fitted {
+            min: Vec3::new(0.0, 0.0, 0.0),
+            max: Vec3::new(4.0, 2.0, 1.0),
+            cast: true,
+        };
+        let tall = Fitted {
+            min: Vec3::new(0.0, 0.0, 0.0),
+            max: Vec3::new(2.0, 4.0, 1.0),
+            cast: true,
+        };
+        for (level, side) in [(1, 512), (2, 512), (3, 1024)] {
+            let mut maps = ShadowMaps::at_start(&Default::default());
+            maps.set_graphics_detail_level(level);
+            let size = Quality(maps).maps().expect("maps at a level above 0").size;
+            assert_eq!(size, side, "level {level}");
+            for fitted in [&wide, &tall] {
+                let c = cascade_of(&axes, Mat4::IDENTITY, fitted, size as f32);
+                assert_eq!(c.texel_size, 4.0 / side as f32, "level {level}");
+            }
+        }
+    }
 }
