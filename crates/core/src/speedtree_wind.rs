@@ -93,10 +93,13 @@ pub struct WindParameters {
 impl WindParameters {
     /// The text `LoadWinds` 0x005369C0 builds (6 matrices, 8 leaf angles, response 0.4, limit 0.01, bend 35, exponents
     /// 2, the oscillations of its four lines), with the area's wind as it gives it to the DLL: the strength, and
-    /// `SetGusting(min, max(min, max2), frequency, durationMin, max(durationMin, durationMax))`.
+    /// `SetGusting(min, max(min, max2), frequency, durationMin, max(durationMin, durationMax))`. Each of those two is
+    /// the max unless it is below its min (FCOMPP, TEST AH,5 and JP at 0x00536BA8 and 0x00536BC3): equal values and an
+    /// unordered pair (a NaN in either) give the max as the area has it.
     pub fn text_defaults(area: &AreaWind) -> Self {
         let [gust_min, gust_max] = area.gust_strength;
         let [duration_min, duration_max] = area.gust_duration;
+        let at_least = |min: f32, max: f32| if max < min { min } else { max };
         Self {
             matrices: 6,
             leaf_angles: 8,
@@ -105,8 +108,8 @@ impl WindParameters {
             max_bend_angle: 35.0,
             branch_exponent: 2.0,
             leaf_exponent: 2.0,
-            gust_strength: [gust_min, gust_max.max(gust_min)],
-            gust_duration: [duration_min, duration_max.max(duration_min)],
+            gust_strength: [gust_min, at_least(gust_min, gust_max)],
+            gust_duration: [duration_min, at_least(duration_min, duration_max)],
             gust_frequency: area.gust_frequency,
             branch_x: OscillationParameters::new(0.3, 3.0, 6.0, 3.0),
             branch_y: OscillationParameters::new(0.1, 4.0, 8.0, 4.0),
@@ -480,6 +483,15 @@ mod tests {
         assert_eq!(WindParameters::text_defaults(&above).gust_strength, [0.3, 0.7]);
         let equal = AreaWind::from_values(&[0.5, 1.0, 0.0, 0.0, 0.4, 0.4, 0.0, 2.0, 5.0]);
         assert_eq!(WindParameters::text_defaults(&equal).gust_strength, [0.4, 0.4]);
+        // Unordered (FCOMPP sets C0 and C2, so JP at 0x00536BCA takes the maximum): the maximum as the area has it.
+        let nan_max = AreaWind::from_values(&[0.5, 1.0, 0.0, 0.0, 0.4, f32::NAN, 0.0, 2.0, 5.0]);
+        let p = WindParameters::text_defaults(&nan_max);
+        assert_eq!(p.gust_strength[0], 0.4);
+        assert!(p.gust_strength[1].is_nan());
+        let nan_min = AreaWind::from_values(&[0.5, 1.0, 0.0, 0.0, f32::NAN, 0.9, 0.0, 2.0, 5.0]);
+        let p = WindParameters::text_defaults(&nan_min);
+        assert!(p.gust_strength[0].is_nan());
+        assert_eq!(p.gust_strength[1], 0.9);
     }
 
     /// `SetGusting`'s last two (0x00536BA2 to 0x00536BB9): the area's minimum duration, and its maximum unless that is
@@ -490,6 +502,17 @@ mod tests {
         assert_eq!(WindParameters::text_defaults(&below).gust_duration, [4.0, 4.0]);
         let above = AreaWind::from_values(&[0.5, 1.0, 0.0, 0.0, 0.25, 1.0, 0.0, 1.0, 4.0]);
         assert_eq!(WindParameters::text_defaults(&above).gust_duration, [1.0, 4.0]);
+        let equal = AreaWind::from_values(&[0.5, 1.0, 0.0, 0.0, 0.25, 1.0, 0.0, 3.0, 3.0]);
+        assert_eq!(WindParameters::text_defaults(&equal).gust_duration, [3.0, 3.0]);
+        // Unordered (FCOMPP sets C0 and C2, so JP at 0x00536BAF takes the maximum): the maximum as the area has it.
+        let nan_max = AreaWind::from_values(&[0.5, 1.0, 0.0, 0.0, 0.25, 1.0, 0.0, 3.0, f32::NAN]);
+        let p = WindParameters::text_defaults(&nan_max);
+        assert_eq!(p.gust_duration[0], 3.0);
+        assert!(p.gust_duration[1].is_nan());
+        let nan_min = AreaWind::from_values(&[0.5, 1.0, 0.0, 0.0, 0.25, 1.0, 0.0, f32::NAN, 4.0]);
+        let p = WindParameters::text_defaults(&nan_min);
+        assert!(p.gust_duration[0].is_nan());
+        assert_eq!(p.gust_duration[1], 4.0);
     }
 
     /// `SetGusting`'s frequency is the area's (+0x24), and the text's own gust lines (0.25 to 1, 2 to 5 s, 0.00166667)
