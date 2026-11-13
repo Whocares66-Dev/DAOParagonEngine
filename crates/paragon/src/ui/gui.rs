@@ -6160,6 +6160,47 @@ mod tests {
         assert_eq!(tree.0.lock().unwrap().bookback, crate::ui::tree::BookBack::default());
     }
 
+    /// `GUIBookback::RegisterClass` (0x00717560) ends in RegisterMessageHandlers (0x0071759D): once the class is
+    /// registered, each of the book's four messages is taken by its handler.
+    #[test]
+    fn register_class_0x00717560_leaves_the_four_messages_routed() {
+        let tree = book_tree();
+        let world = ScriptWorld::default();
+        assert!(book_message("GUIBookback.ShowBookContents", &tree, &world));
+        assert!(book_message("GUIBookback.ShowBookFront", &tree, &world));
+        {
+            let t = tree.0.lock().unwrap();
+            assert!(t.bookback.show_contents);
+            assert!(t.bookback.front_up);
+        }
+        assert!(book_message("GUIBookback.HideBookFront", &tree, &world));
+        assert!(!tree.0.lock().unwrap().bookback.front_up);
+        tree.0.lock().unwrap().bookback.back_up = true;
+        assert!(book_message("GUIBookback.HideBookBack", &tree, &world));
+        assert!(!tree.0.lock().unwrap().bookback.back_up);
+    }
+
+    /// The registration is done once (s_classInfo checked at 0x00717580): a message sent again goes to the same one
+    /// handler, and leaves the book as the first one did.
+    #[test]
+    fn register_class_0x00717560_registers_each_handler_once() {
+        let once = book_tree();
+        let twice = book_tree();
+        let world = ScriptWorld::default();
+        for name in ["GUIBookback.ShowBookContents", "GUIBookback.ShowBookFront"] {
+            assert!(book_message(name, &once, &world));
+            assert!(book_message(name, &twice, &world));
+            assert!(book_message(name, &twice, &world));
+        }
+        assert_eq!(once.0.lock().unwrap().bookback, twice.0.lock().unwrap().bookback);
+        for name in ["GUIBookback.HideBookFront", "GUIBookback.HideBookBack"] {
+            assert!(book_message(name, &once, &world));
+            assert!(book_message(name, &twice, &world));
+            assert!(book_message(name, &twice, &world));
+        }
+        assert_eq!(once.0.lock().unwrap().bookback, twice.0.lock().unwrap().bookback);
+    }
+
     /// `Gui_Get2DACellAsString` 0x0051C580: a float column's cell is written with `%f` (0x0051C603), an int's in decimal.
     #[test]
     fn gui_get_2da_cell_as_string_writes_a_float_with_six_decimals() {
