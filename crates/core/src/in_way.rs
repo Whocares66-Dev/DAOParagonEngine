@@ -158,6 +158,32 @@ fn normalized(a: [f32; 3]) -> [f32; 3] {
     }
 }
 
+/// The point of the line through `a` and `b` nearest `p`: `Geometry::ProjectOnLine` (0x004EE610), t not clamped.
+/// `a` + t * (`b` - `a`) with t = (`p` - `a`) . (`b` - `a`) / |`b` - `a`|², 0 where that length is 0 (the `FUCOM` at
+/// 0x004EE6AE; a NaN divides).
+pub fn project_on_line(a: [f32; 3], b: [f32; 3], p: [f32; 3]) -> [f32; 3] {
+    let ([ax, ay, az], [bx, by, bz], [px, py, pz]) = (a, b, p);
+    // b - a by SUBPS (0x004EE654).
+    let (abx, aby, abz) = (bx - ax, by - ay, bz - az);
+    let wide = |v: f32| f64::from(v);
+    // Each square stored as a float (0x004EE67C, 0x004EE68A, 0x004EE69A), summed y² + x² then + z² on the x87 stack and
+    // stored (0x004EE6A6): the sums wider than a float, done in f64 here.
+    let square = |v: f32| wide(v * v);
+    let len2 = ((square(aby) + square(abx)) + square(abz)) as f32;
+    let t = if len2 != 0.0 {
+        // p - a by SUBPS (0x004EE6BF).
+        let (apx, apy, apz) = (px - ax, py - ay, pz - az);
+        // The products and sums kept on the x87 stack, the dot stored as a float (0x004EE6DD), then divided (0x004EE6E5)
+        // and stored (0x004EE6E9).
+        let dot = (wide(apy) * wide(aby) + wide(abx) * wide(apx) + wide(abz) * wide(apz)) as f32;
+        dot / len2
+    } else {
+        len2
+    };
+    // Each t * (b - a) stored as a float (0x004EE700-0x004EE710), added to `a` by ADDPS (0x004EE719).
+    [ax + t * abx, ay + t * aby, az + t * abz]
+}
+
 /// The probe (0x007A3810's head, 0x007A3854-0x007A38C7): the walker's place moved along `delta`'s 3-D direction by
 /// its length in x and y (0x00679FB0), at most [`PROBE_REACH`]; so the probe's z moves too (DAOLib 1e13674).
 pub fn probe(at: [f32; 3], delta: [f32; 3]) -> [f32; 3] {
@@ -320,13 +346,7 @@ fn push(
     let Some((there, area, facing)) = f.world.get(b).map(|o| (o.position, o.area, o.facing())) else {
         return false;
     };
-    let line = sub(probe, at);
-    let t = if dot(line, line) != 0.0 {
-        dot(line, sub(there, at)) / dot(line, line)
-    } else {
-        0.0
-    };
-    let p = add(at, scale(line, t));
+    let p = project_on_line(at, probe, there);
     let away = normalized(add(normalized(sub(there, p)), normalized(sub(there, at))));
     let spaces = crate::combat::attack::per_space(f, mover) + crate::combat::attack::per_space(f, b);
     let spot = add(p, scale(away, spaces));
@@ -746,6 +766,82 @@ mod tests {
         assert!(
             (spot[0] - want[0]).abs() < 1e-5 && (spot[1] - want[1]).abs() < 1e-5,
             "{spot:?} {want:?}"
+        );
+    }
+
+    #[test]
+    fn a_point_projects_to_the_foot_of_its_perpendicular_on_the_line() {
+        assert_eq!(
+            project_on_line([0.0; 3], [2.0, 0.0, 0.0], [1.0, 3.0, 0.0]),
+            [1.0, 0.0, 0.0]
+        );
+        assert_eq!(
+            project_on_line([1.0, 1.0, 1.0], [1.0, 1.0, 3.0], [4.0, 5.0, 2.0]),
+            [1.0, 1.0, 2.0]
+        );
+        // A point on the line comes back as itself.
+        assert_eq!(
+            project_on_line([0.0; 3], [2.0, 0.0, 0.0], [0.5, 0.0, 0.0]),
+            [0.5, 0.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn the_projection_runs_past_either_end_of_the_segment() {
+        assert_eq!(
+            project_on_line([0.0; 3], [2.0, 0.0, 0.0], [5.0, 1.0, 0.0]),
+            [5.0, 0.0, 0.0]
+        );
+        assert_eq!(
+            project_on_line([0.0; 3], [2.0, 0.0, 0.0], [-3.0, 2.0, 0.0]),
+            [-3.0, 0.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn a_line_of_no_length_projects_everything_onto_its_start() {
+        assert_eq!(
+            project_on_line([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [7.0, 8.0, 9.0]),
+            [1.0, 2.0, 3.0]
+        );
+    }
+
+    #[test]
+    fn a_nan_length_divides_rather_than_falling_back_to_the_start() {
+        // |b - a|² is NaN: the zero test fails, t = NaN, and x (whose direction is 1) is NaN, not a's 0.
+        let p = project_on_line([0.0; 3], [1.0, f32::NAN, 0.0], [1.0, 0.0, 0.0]);
+        assert!(p[0].is_nan(), "{p:?}");
+    }
+
+    #[test]
+    fn a_push_on_a_walker_whose_probe_is_its_place_goes_straight_away_from_the_walker() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().active = true;
+        let one = member(&mut world, [0.3, 0.4, 0.0]);
+        crate::party::restore_selected(&mut world, hero, hero);
+        let tables = Tables(std::cell::Cell::new(0.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        // The line has no length: the projection is the walker's place, and the spot both personal spaces (0.7) from it
+        // along (0.6, 0.8).
+        let at = [0.0; 3];
+        assert_eq!(
+            judge(&mut f, hero, at, at, &[one], false, &|_, _| false),
+            Verdict::Clear
+        );
+        let spot = world
+            .get(one)
+            .unwrap()
+            .commands
+            .front()
+            .unwrap()
+            .location
+            .unwrap()
+            .position;
+        assert!(
+            (spot[0] - 0.42).abs() < 1e-5 && (spot[1] - 0.56).abs() < 1e-5 && spot[2] == 0.0,
+            "{spot:?}"
         );
     }
 
