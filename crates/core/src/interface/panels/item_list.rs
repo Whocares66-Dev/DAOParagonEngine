@@ -476,6 +476,48 @@ mod tests {
         assert!(!ItemFilter::Weapons.accepts(&odd(0)));
     }
 
+    /// `ItemFilterArmour::Accept` (0x0080E030): any bit of 0xC80F0 (chest, head, boots, gloves, Shale's chest, the dog's
+    /// warpaint and collar) in the EquippableSlots mask, whatever else it holds, even the off hand.
+    #[test]
+    fn the_armour_filter_accepts_any_armour_slot() {
+        for mask in [
+            0x10,
+            0x20,
+            0x40,
+            0x80,
+            0x8000,
+            0x40000,
+            0x80000,
+            0x10 | 2,
+            0x80 | 1,
+            0x40000 | 0x200,
+        ] {
+            assert!(ItemFilter::Armour.accepts(&slotted(mask)), "{mask:#x}");
+        }
+    }
+
+    /// A mask of the off hand alone (2), a shield, is armour (0x0080E050).
+    #[test]
+    fn the_armour_filter_accepts_the_off_hand_alone() {
+        assert!(ItemFilter::Armour.accepts(&slotted(2)));
+    }
+
+    /// The off hand with any other slot outside 0xC80F0 is not the off hand alone: refused.
+    #[test]
+    fn the_armour_filter_refuses_the_off_hand_with_other_slots() {
+        for mask in [2 | 1, 2 | 4, 2 | 0x200, 2 | 0x10000] {
+            assert!(!ItemFilter::Armour.accepts(&slotted(mask)), "{mask:#x}");
+        }
+    }
+
+    /// No bit of 0xC80F0 and not exactly 2: weapons, accessories or an empty mask are not armour (0x0080E055).
+    #[test]
+    fn the_armour_filter_refuses_other_masks() {
+        for mask in [0, 1, 4, 0x200, 0x1000, 0x10000, 0x20000] {
+            assert!(!ItemFilter::Armour.accepts(&slotted(mask)), "{mask:#x}");
+        }
+    }
+
     #[test]
     fn the_buy_back_tab_lists_anything_with_a_trade_state() {
         // ItemFilterBuybackSellback::Accept 0x0080E120: item +0x5C0 non-zero, whichever list it is.
