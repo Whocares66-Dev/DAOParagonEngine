@@ -58,9 +58,20 @@ impl ItemFilter {
     }
 }
 
-/// `ItemFilter::IsCraftingItem` (0x0080E090): the tag has `_im_cft` first at its character 3 (string 0xB26568).
+/// The crafting items' tag mark, the wide string at 0xB26568 that 0x0080E096 pushes.
+const CRAFTING_TAG_MARK: &str = "_im_cft";
+
+/// Where the mark's first occurrence must be, in the tag's UTF-16 units (0x0080E0A8 `CMP EAX, 3`).
+const CRAFTING_TAG_MARK_AT: usize = 3;
+
+/// `ItemFilter::IsCraftingItem` (0x0080E090): the tag's (item +0xB8) first `_im_cft`, found case-sensitively from its
+/// start (`ECString::Find` 0x004C0FB0, its search 0x004C03F0), is at its wide character 3 (as in `gen_im_cft_...`).
+/// The tag is a wide string and Find answers an index in its 16-bit units, so what stands before the mark is counted
+/// in UTF-16 units, not bytes.
 fn is_crafting_item(item: &ItemView) -> bool {
-    item.tag.get(3..).is_some_and(|t| t.starts_with("_im_cft"))
+    item.tag
+        .find(CRAFTING_TAG_MARK)
+        .is_some_and(|at| item.tag[..at].encode_utf16().count() == CRAFTING_TAG_MARK_AT)
 }
 
 /// The entry an item makes is `Entry::Entry(item, count)` (0x007F8800), from the build at 0x007FB8E2; a tab's choice is
@@ -572,6 +583,16 @@ mod tests {
     fn the_crafting_match_is_case_sensitive() {
         for tag in ["gen_IM_CFT_x", "gen_Im_cft", "GEN_IM_CFT"] {
             assert!(!ItemFilter::Crafting.accepts(&tagged(tag)), "{tag}");
+        }
+    }
+
+    /// Find's index counts the tag's wide characters (0x004C0437, 0x004C0455), not its bytes: "é" is one character
+    /// before the mark.
+    #[test]
+    fn the_im_cft_position_counts_wide_characters() {
+        assert!(!ItemFilter::Crafting.accepts(&tagged("a\u{e9}_im_cft")));
+        for tag in ["a\u{e9}b_im_cft", "\u{e9}\u{e9}\u{e9}_im_cft_x"] {
+            assert!(ItemFilter::Crafting.accepts(&tagged(tag)), "{tag}");
         }
     }
 
