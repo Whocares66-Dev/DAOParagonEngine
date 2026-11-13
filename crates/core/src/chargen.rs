@@ -515,6 +515,64 @@ pub fn preset_index(heads: &[String], name: &str) -> Option<usize> {
     heads.iter().position(|h| h == name)
 }
 
+/// A character file's first four bytes, `GFF ` (the dword compared at 0x007B42EC).
+pub const CHAR_FILE_MAGIC: [u8; 4] = 0x2046_4647u32.to_le_bytes();
+/// A character file's next four bytes, its version `V4.0` (the dword compared at 0x007B42F8).
+pub const CHAR_FILE_VERSION: [u8; 4] = 0x302E_3456u32.to_le_bytes();
+/// The size a character file must be longer than (`CMP ESI,0x1C; JBE` at 0x007B42E3).
+pub const CHAR_FILE_HEADER_SIZE: usize = 0x1C;
+
+/// What `LoadHeadFromCharFile` (0x007B4210) does to the paperdoll's head editor, for the host to carry out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CharFileHead {
+    /// The paperdoll has no paper creature (its +0x5C attribute, 0x007B425A): nothing is done, the editor not even reset.
+    Untouched,
+    /// The editor is reset (`ResetMorphEditor` 0x00808040, 0x007B4292) and nothing follows: the file is not found
+    /// (0x007B42BD), has no data (0x007B42DD), is no longer than the header (0x007B42E6) or is not headed `GFF V4.0`
+    /// (0x007B42F2, 0x007B42FF). The Preset slider stays where it was and the head is not built again.
+    Reset,
+    /// The editor is reset, then in this order: the file's head recipe (its struct 0x3D0F4) is loaded as a preset's file
+    /// is (`LoadHeadPresetFile(.., false)` 0x00809F50, 0x007B432E); the Preset slider (+0x298) is set to `preset_at`,
+    /// where there is one (0x007B43F2; none leaves it where it was); the sliders are read back from the recipe
+    /// (`ReadSlidersFromRecipe` 0x00805F20, 0x007B43FA); their own targets are taken out (`KeepNonSliderTargets`
+    /// 0x0080AB30, 0x007B4401); the head is built and put on the paper creature at once, not queued
+    /// (`BuildAndApplyHeadMorph(0)` 0x00809D50, 0x007B440A).
+    Loaded { preset_at: Option<usize> },
+}
+
+/// `GUIPaperdoll::LoadHeadFromCharFile` (0x007B4210): a seeded character's head, from its character file, put on the
+/// paper creature. `paper_creature` is whether the paperdoll has one (+0x5C), `file` the file's bytes as the resources
+/// give them (`Resources::Find` 0x004D5BA0 with the name; none where it is not found), `preset` the file's preset name
+/// (its field 0x3D0FD, "" where it has none: the default given at 0x007B433C) and `heads` the hero's race and gender's
+/// head presets (`CharGenMorphConfig`'s list at `GetHeroRaceGenderIndex` + 1, 0x007B4377). The slider's place is the
+/// first entry equal to the name ([`preset_index`]: the loop leaves at its first match, 0x007B43CB), and the head is
+/// loaded from the file whether or not the name is listed.
+///
+/// Left to the host, as for `LoadHeadPreset` (0x0080AC50), which makes the same two calls: before the reset the paper
+/// creature's model object (`GetModelObject` 0x006958D0) has its slot 0xCC called (0x007B428E), and after the build the
+/// paperdoll's object at +0x2D0, where there is one, has its slot 1 called (0x007B441E). Neither object's class is
+/// read, so what the two do is not known.
+pub fn load_head_from_char_file(
+    paper_creature: bool,
+    file: Option<&[u8]>,
+    preset: &str,
+    heads: &[String],
+) -> CharFileHead {
+    if !paper_creature {
+        return CharFileHead::Untouched;
+    }
+    let is_char_file = |data: &[u8]| {
+        data.len() > CHAR_FILE_HEADER_SIZE && data[0..4] == CHAR_FILE_MAGIC && data[4..8] == CHAR_FILE_VERSION
+    };
+    if file.is_some_and(is_char_file) {
+        CharFileHead::Loaded {
+            preset_at: preset_index(heads, preset),
+        }
+    } else {
+        CharFileHead::Reset
+    }
+}
+
 /// The name the Preset slider stands on, for the file (`WriteCharFile`): the list's entry at the slider's value rounded to
 /// the nearest whole number (an even one on a tie, as the FPU's), and "" where the value is outside the list.
 pub fn preset_name(heads: &[String], slider: f32) -> &str {
@@ -863,6 +921,126 @@ mod tests {
         assert_eq!(preset_name(&heads, 1.6), "C");
         assert_eq!(preset_name(&heads, 7.0), "");
         assert_eq!(preset_name(&heads, -1.0), "");
+    }
+
+    /// A character file `LoadHeadFromCharFile` takes: headed `GFF V4.0` and one byte longer than the header.
+    fn char_file() -> Vec<u8> {
+        let mut data = [CHAR_FILE_MAGIC, CHAR_FILE_VERSION].concat();
+        data.resize(CHAR_FILE_HEADER_SIZE + 1, 0);
+        data
+    }
+
+    fn head_list() -> Vec<String> {
+        ["A", "B", "C"].map(String::from).to_vec()
+    }
+
+    /// `LoadHeadFromCharFile` (0x007B4210): with no paper creature (0x007B425A) nothing is done, whatever the file.
+    #[test]
+    fn no_paper_creature_leaves_the_head_untouched() {
+        let file = char_file();
+        let heads = head_list();
+        assert_eq!(
+            load_head_from_char_file(false, Some(&file), "B", &heads),
+            CharFileHead::Untouched
+        );
+        assert_eq!(
+            load_head_from_char_file(false, None, "B", &heads),
+            CharFileHead::Untouched
+        );
+    }
+
+    /// 0x007B4210: with a paper creature the editor is reset first (0x007B4292), so a file not found (0x007B42BD) or with
+    /// no data (0x007B42DD) leaves the head reset and nothing more.
+    #[test]
+    fn a_missing_or_empty_char_file_only_resets_the_head() {
+        let heads = head_list();
+        assert_eq!(load_head_from_char_file(true, None, "B", &heads), CharFileHead::Reset);
+        assert_eq!(
+            load_head_from_char_file(true, Some(&[]), "B", &heads),
+            CharFileHead::Reset
+        );
+    }
+
+    /// 0x007B4210: a file loads only when longer than 0x1C bytes (0x007B42E6: exactly 0x1C is refused) and headed `GFF `
+    /// (0x007B42EC) then `V4.0` (0x007B42F8); any other is only a reset.
+    #[test]
+    fn only_a_gff_v4_char_file_longer_than_its_header_loads() {
+        assert_eq!(CHAR_FILE_HEADER_SIZE, 0x1C);
+        assert_eq!(&CHAR_FILE_MAGIC, b"GFF ");
+        assert_eq!(&CHAR_FILE_VERSION, b"V4.0");
+        let heads = head_list();
+        let good = char_file();
+        assert!(matches!(
+            load_head_from_char_file(true, Some(&good), "B", &heads),
+            CharFileHead::Loaded { .. }
+        ));
+        assert_eq!(
+            load_head_from_char_file(true, Some(&good[..CHAR_FILE_HEADER_SIZE]), "B", &heads),
+            CharFileHead::Reset
+        );
+        let mut magic = good.clone();
+        magic[3] = b'2';
+        assert_eq!(
+            load_head_from_char_file(true, Some(&magic), "B", &heads),
+            CharFileHead::Reset
+        );
+        let mut version = good.clone();
+        version[4..8].copy_from_slice(b"V3.2");
+        assert_eq!(
+            load_head_from_char_file(true, Some(&version), "B", &heads),
+            CharFileHead::Reset
+        );
+    }
+
+    /// 0x007B4210: the Preset slider goes to the first entry of the race and gender's list equal to the file's preset name
+    /// (the loop leaves at 0x007B43CB), so a name listed twice gives its first place; the match is exact, case and all.
+    #[test]
+    fn the_char_files_preset_puts_the_slider_at_its_first_place() {
+        let file = char_file();
+        assert_eq!(
+            load_head_from_char_file(true, Some(&file), "C", &head_list()),
+            CharFileHead::Loaded { preset_at: Some(2) }
+        );
+        let twice: Vec<String> = ["A", "B", "B"].map(String::from).to_vec();
+        assert_eq!(
+            load_head_from_char_file(true, Some(&file), "B", &twice),
+            CharFileHead::Loaded { preset_at: Some(1) }
+        );
+        assert_eq!(
+            load_head_from_char_file(true, Some(&file), "b", &twice),
+            CharFileHead::Loaded { preset_at: None }
+        );
+    }
+
+    /// 0x007B4210: a preset name not in the list leaves the slider where it was (0x007B43DE skips the store at
+    /// 0x007B43F2), an empty list included (0x007B438A).
+    #[test]
+    fn an_unlisted_char_file_preset_leaves_the_slider() {
+        let file = char_file();
+        assert_eq!(
+            load_head_from_char_file(true, Some(&file), "Z", &head_list()),
+            CharFileHead::Loaded { preset_at: None }
+        );
+        assert_eq!(
+            load_head_from_char_file(true, Some(&file), "A", &[]),
+            CharFileHead::Loaded { preset_at: None }
+        );
+    }
+
+    /// 0x007B4210: a valid file's head is loaded whether or not its preset name is listed (0x007B432E, then 0x007B43FA to
+    /// 0x007B440A follow either way), a file with no preset name ("") included.
+    #[test]
+    fn a_valid_char_file_loads_its_head_listed_or_not() {
+        let file = char_file();
+        for name in ["B", "Z", ""] {
+            assert!(
+                matches!(
+                    load_head_from_char_file(true, Some(&file), name, &head_list()),
+                    CharFileHead::Loaded { .. }
+                ),
+                "preset {name:?}"
+            );
+        }
     }
 
     /// A save's portrait is overwritten by the paper creature's, only if the save has one (0x007FECF0).
