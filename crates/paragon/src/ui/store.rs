@@ -122,7 +122,10 @@ pub(crate) fn message(
         }
         // `SetItemListFilterMessage` (GUIStore's handler 0x00729A00): both views (the party's backpack and the store's) take the
         // tab's key as their filter (`FilteredGroupedItemView::SetFilterByKey`); the tree's one category stands for both.
-        "GUIStore.SetItemListFilter" => tree.0.lock().unwrap().category = n.first().copied().unwrap_or(0) as i32,
+        "GUIStore.SetItemListFilter" => {
+            let key = n.first().copied().unwrap_or(0) as i32;
+            return handle_message_set_item_list_filter_message(&mut tree.0.lock().unwrap(), key);
+        }
         // GUIStore's `SetBackpackSortMessage` handler (0x00729A70): the party's sort (`CCParty::SetBackpackSort` 0x00630380).
         "GUIStore.SetBackpackSort" | "GUIStore.SetSort" => {
             let sort = n.first().copied().unwrap_or(0) as i32;
@@ -135,6 +138,15 @@ pub(crate) fn message(
         }
         _ => return false,
     }
+    true
+}
+
+/// `GUI::GUIStore::HandleMessage_SetItemListFilterMessage` 0x00729A00: the tab's key (the message's +4) is the filter of
+/// both views, the party's backpack (+0xC0) and the store's (+0xD0), by `FilteredGroupedItemView::SetFilterByKey`
+/// (0x007FBBD0); the tree's one category stands for both, and both lists are rebuilt from it. Always handled (AL = 1 at
+/// 0x00729A63).
+pub(crate) fn handle_message_set_item_list_filter_message(t: &mut crate::ui::tree::Tree, key: i32) -> bool {
+    t.category = key;
     true
 }
 
@@ -160,6 +172,76 @@ mod tests {
         let invoke = flash_full_overlay();
         assert_eq!(invoke.method, "FlashFullOverlay");
         assert_eq!(invoke.argument.as_deref(), Some(""));
+    }
+
+    use paragon_core::panels::item_list::{ItemFilter, refresh};
+
+    /// Two swords (slot mask 1, the main hand) and a shield (mask 2, the off hand alone).
+    fn armoury() -> Vec<crate::ui::tree::ItemView> {
+        let with = |id, slots| crate::ui::tree::ItemView {
+            id,
+            slots,
+            ..Default::default()
+        };
+        vec![with(1, 1), with(2, 2), with(3, 1)]
+    }
+
+    /// A list as the screen builds it from the tree's one category (gui.rs, the backpack's and the store's).
+    fn listed(t: &crate::ui::tree::Tree) -> Vec<u32> {
+        refresh(armoury(), ItemFilter::from_key(t.category), &[], 0, false)
+            .iter()
+            .map(|i| i.id)
+            .collect::<Vec<_>>()
+    }
+
+    /// 0x00729A63: AL = 1 on every path; the message is handled.
+    #[test]
+    fn set_item_list_filter_is_always_handled() {
+        let mut t = crate::ui::tree::Tree::default();
+        assert!(handle_message_set_item_list_filter_message(&mut t, 1));
+        assert!(handle_message_set_item_list_filter_message(&mut t, 0));
+        assert!(handle_message_set_item_list_filter_message(&mut t, 42));
+    }
+
+    /// 0x00729A1A..0x00729A27: the key is the backpack view's filter; its list holds only what that filter accepts.
+    #[test]
+    fn set_item_list_filter_filters_the_backpack_by_the_key() {
+        let mut t = crate::ui::tree::Tree::default();
+        handle_message_set_item_list_filter_message(&mut t, 2);
+        assert_eq!(ItemFilter::from_key(t.category), ItemFilter::Armour);
+        assert_eq!(listed(&t), [2]);
+    }
+
+    /// 0x00729A46..0x00729A53: the same key is the store view's filter, the same filter as the backpack's.
+    #[test]
+    fn set_item_list_filter_gives_the_store_the_backpacks_filter() {
+        let mut t = crate::ui::tree::Tree::default();
+        handle_message_set_item_list_filter_message(&mut t, 1);
+        // One category is read by both lists: the store's filter is the backpack's.
+        assert_eq!(ItemFilter::from_key(t.category), ItemFilter::Weapons);
+        let mut ids = listed(&t);
+        ids.sort();
+        assert_eq!(ids, [1, 3]);
+    }
+
+    /// SetFilterByKey's lookup (0x004DFE40) inserts a null filter for an unknown key: every item is listed again.
+    #[test]
+    fn set_item_list_filter_with_an_unknown_key_lists_everything() {
+        let mut t = crate::ui::tree::Tree::default();
+        handle_message_set_item_list_filter_message(&mut t, 2);
+        handle_message_set_item_list_filter_message(&mut t, 42);
+        assert_eq!(ItemFilter::from_key(t.category), ItemFilter::All);
+        assert_eq!(listed(&t).len(), 3);
+    }
+
+    /// The filter is set, not combined: the last tab chosen is the one shown.
+    #[test]
+    fn set_item_list_filter_replaces_the_earlier_key() {
+        let mut t = crate::ui::tree::Tree::default();
+        handle_message_set_item_list_filter_message(&mut t, 1);
+        handle_message_set_item_list_filter_message(&mut t, 2);
+        assert_eq!(t.category, 2);
+        assert_eq!(listed(&t), [2]);
     }
 
     /// The item split's invokes queued on the tree.
