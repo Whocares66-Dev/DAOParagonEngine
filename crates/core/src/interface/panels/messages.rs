@@ -421,6 +421,16 @@ mod tests {
         assert!(find("GUI.NoSuchThing").is_none());
     }
 
+    /// `GUI::SetCursorMessage::InitType` 0x00525ED0 files SetCursorMessage's class under `Messages::Message` (0x00525EE3): it is
+    /// one of the GUI system's own messages, found by its name with or without its `Message` and its path.
+    #[test]
+    fn set_cursor_message_is_one_of_the_guis_messages() {
+        assert!(SYSTEM_MESSAGES.iter().any(|m| m.name == "SetCursorMessage"));
+        for name in ["SetCursorMessage", "SetCursor", "GUI.SetCursorMessage", "GUI.SetCursor"] {
+            assert_eq!(find(name).unwrap().name, "SetCursorMessage", "{name}");
+        }
+    }
+
     #[test]
     fn a_binding_makes_only_the_callback_of_the_guis_own() {
         assert!(bindable("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet"));
