@@ -782,9 +782,12 @@ impl FrameEffects {
     }
 
     /// A material's EffectParameter at its load (MaterialEffectParamTemp::Build 0x00509FB0): the effect it names queued
-    /// into the first list if not there, and switched on, with what it requires.
+    /// into the first list if not there, and switched on, with what it requires. One already there is switched on too
+    /// (SetEnabled(true) at 0x0050A015 follows either way), so one a release had switched off rises again.
     fn load_named_by_material(&mut self, name: &str) {
-        if self.first.iter().any(|i| i.program.id.eq_ignore_ascii_case(name)) {
+        // FindFrameBufferEffect 0x00456E60: the first list (0x00C1EAB0), by name without regard to case.
+        if let Some(at) = self.first.iter().position(|i| i.program.id.eq_ignore_ascii_case(name)) {
+            self.set_enabled((List::First, at), true);
             return;
         }
         if let Some(program) = self.program(name) {
@@ -2435,6 +2438,77 @@ mod tests {
         assert_eq!(plan.steps.len(), 1);
         assert_eq!(plan.targets.len(), 1);
         assert_eq!(plan.targets[0].name.as_ref(), "BackBufferCopy");
+    }
+
+    /// Effects whose library holds `required` and `named_one`, which requires it, both available.
+    fn library_with_requirement() -> FrameEffects {
+        let mut effects = FrameEffects::default();
+        let required = named("required", 1, 0, true);
+        let named_one = Program {
+            requires: vec!["required".to_owned()],
+            ..Arc::into_inner(named("named", 2, 0, true)).expect("one holder")
+        };
+        effects.library.insert("required".to_owned(), Some(required));
+        effects.library.insert("named".to_owned(), Some(Arc::new(named_one)));
+        effects
+    }
+
+    /// MaterialEffectParamTemp::Build 0x00509FB0: an effect not in the first list (FindFrameBufferEffect 0x00456E60
+    /// returns 0) is loaded there by the request (0x00457AA0, 0x004578D0) with what it requires, and is on.
+    #[test]
+    fn build_0x00509fb0_loads_a_missing_effect_with_its_requirements_on() {
+        let mut effects = library_with_requirement();
+        effects.load_named_by_material("named");
+        let ids: Vec<&str> = effects.first.iter().map(|i| i.program.id.as_str()).collect();
+        assert_eq!(ids, ["required", "named"]);
+        assert!(effects.first.iter().all(|i| i.enabled));
+        assert!(effects.area.is_empty() && effects.last.is_empty());
+    }
+
+    /// The first list is searched without regard to case (Find 0x00456CA0): the name in another case adds no copy.
+    #[test]
+    fn build_0x00509fb0_finds_the_effect_in_any_case() {
+        let mut effects = library_with_requirement();
+        effects.load_named_by_material("named");
+        effects.load_named_by_material("NAMED");
+        effects.load_named_by_material("Named");
+        let ids: Vec<&str> = effects.first.iter().map(|i| i.program.id.as_str()).collect();
+        assert_eq!(ids, ["required", "named"]);
+    }
+
+    /// SetEnabled(true) at 0x0050A015 follows a found effect too: one switched off rises again, its time restarted
+    /// (0x0045FA10's Start) and its requirement switched back on (UpdateDependencies(1)).
+    #[test]
+    fn build_0x00509fb0_switches_a_found_effect_back_on() {
+        let mut effects = library_with_requirement();
+        effects.load_named_by_material("named");
+        for instance in &mut effects.first {
+            instance.enabled = false;
+            instance.time = 5.0;
+        }
+        effects.load_named_by_material("named");
+        assert_eq!(effects.first.len(), 2);
+        let named = effects.first.iter().find(|i| i.program.id == "named").expect("named");
+        assert!(named.enabled);
+        assert_eq!(named.time, 0.0);
+        let required = effects
+            .first
+            .iter()
+            .find(|i| i.program.id == "required")
+            .expect("required");
+        assert!(required.enabled);
+    }
+
+    /// SetEnabled(true) on an effect already on changes nothing (0x0045FA10 returns on an unchanged byte): its time runs on.
+    #[test]
+    fn build_0x00509fb0_leaves_a_found_effect_already_on() {
+        let mut effects = library_with_requirement();
+        effects.load_named_by_material("named");
+        for instance in &mut effects.first {
+            instance.time = 5.0;
+        }
+        effects.load_named_by_material("named");
+        assert!(effects.first.iter().all(|i| i.enabled && i.time == 5.0));
     }
 
     /// An effect copying into a target `name` sized `width` by `height`.
