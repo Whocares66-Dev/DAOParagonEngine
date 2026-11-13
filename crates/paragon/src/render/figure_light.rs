@@ -190,6 +190,39 @@ pub(crate) fn nearest_probe(
         .map(|(_, i)| i)
 }
 
+/// The irradiance of a state with no probe: `Math::Matrix4x4f::GetZero`'s (0x004D33C0) zero matrix, thrice
+/// (0x0046B859-0x0046B8F2).
+const NO_IRRADIANCE: [f32; 48] = [0.0; 48];
+
+/// A held light's register colour in `LightState::Fill` (0x0046B260, 0x0046B47A-0x0046B4DB and 0x0046B5FF-0x0046B660):
+/// its rgb (`ObjectNodeLight::Color` 0x0053CD90) times `factor`, the flicker (+0x1BC) times the intensity (+0x1B4), times
+/// its slot's fade weight (`LightSlot::Weight` 0x0046A470).
+pub(crate) fn fill_colour(rgb: Vec3, factor: f32, weight: f32) -> Vec3 {
+    rgb * factor * weight
+}
+
+/// `LightState::Fill` (0x0046B260): a figure mesh's light registers from its state. Each held static light `given[i]`
+/// takes position and reach register i and colour register i, and the registers past them are zeroed
+/// (0x0046B67F-0x0046B6CA); the irradiance is the probe's, or zero with no probe (0x0046B80F); the cube returned is the
+/// probe's, or `black` (default_blackcubemap, 0x0046B824). The ambient register is left as the material gave it: the
+/// state's ambient group, added to it at 0x0046B349, is never chosen for a figure (0x00465587).
+pub(crate) fn fill(
+    params: &mut crate::render::material::DaoCharacterParams,
+    given: &[crate::render::material::PointLight],
+    irradiance: Option<&[f32; 48]>,
+    cube: Option<&Handle<Image>>,
+    black: &Handle<Image>,
+) -> Handle<Image> {
+    params.light_position_reach = [Vec4::ZERO; 4];
+    params.light_color = [Vec4::ZERO; 4];
+    params.set_lights(given);
+    let irradiance = irradiance.unwrap_or(&NO_IRRADIANCE);
+    for (row, v) in params.irradiance.iter_mut().zip(irradiance.as_chunks::<4>().0) {
+        *row = Vec4::from_array(*v);
+    }
+    cube.unwrap_or(black).clone()
+}
+
 /// A figure mesh's light state: its static group (+0x10), as the engine's LightState keeps it (core's `LightGroup`: the
 /// held lights, their fades and the rule that chooses them, `LightList::ChooseFor` 0x00463E40).
 #[derive(Component)]
@@ -366,8 +399,8 @@ fn light_figures(
                 Some(crate::render::material::PointLight {
                     position: root.transform_point(lamp.at),
                     reach: lamp.radius,
-                    // rgb times the flicker (+0x1BC) times the intensity (1) times the fade (0x0046B482-0x0046B4E2).
-                    colour: lamp.colour * factors.get(LampSlot::Fill(slot.id)) * slot.weight(),
+                    // A layout lamp's intensity is 1: the factor is its flicker alone.
+                    colour: fill_colour(lamp.colour, factors.get(LampSlot::Fill(slot.id)), slot.weight()),
                 })
             })
             .collect();
@@ -416,25 +449,15 @@ fn light_figures(
                 continue;
             };
             let mut params = material.params.clone();
-            params.light_position_reach = [Vec4::ZERO; 4];
-            params.light_color = [Vec4::ZERO; 4];
-            params.set_lights(&given);
+            let cube = Some(fill(
+                &mut params,
+                &given,
+                probe.and_then(|i| lights.probes.get(i)).map(|p| &p.irradiance),
+                probe.and_then(|i| lights.probe_cubes.get(i)),
+                &lights.black_cube,
+            ));
             params.sun_color = sun;
             params.sun_direction = sun_direction;
-            // A state that has no probe takes zero matrices and the black cube (0x0046B80F-0x0046B8F9), where it
-            // would otherwise keep the last probe's.
-            let irradiance = probe
-                .and_then(|i| lights.probes.get(i))
-                .map_or([0.0; 48], |p| p.irradiance);
-            for (row, v) in params.irradiance.iter_mut().zip(irradiance.as_chunks::<4>().0) {
-                *row = Vec4::from_array(*v);
-            }
-            let cube = Some(
-                probe
-                    .and_then(|i| lights.probe_cubes.get(i))
-                    .unwrap_or(&lights.black_cube)
-                    .clone(),
-            );
             let changed = params.light_position_reach != material.params.light_position_reach
                 || params.light_color != material.params.light_color
                 || params.misc != material.params.misc
@@ -520,5 +543,115 @@ mod tests {
         let held: Vec<usize> = lit.statics.slots().iter().map(|slot| slot.id).collect();
         assert_eq!(held.len(), STATIC_LIGHTS);
         assert_eq!(held, [0, 1, 2]);
+    }
+
+    use crate::render::material::{DaoCharacterParams, PointLight};
+
+    fn light(x: f32, reach: f32, colour: Vec3) -> PointLight {
+        PointLight {
+            position: Vec3::new(x, 2.0, 3.0),
+            reach,
+            colour,
+        }
+    }
+
+    fn cube(n: u128) -> Handle<Image> {
+        Handle::from(bevy::asset::uuid::Uuid::from_u128(n))
+    }
+
+    /// 0x0046B349: the ambient register is the ambient given plus the held ambient lights', and a figure holds none.
+    #[test]
+    fn fill_0x0046b260_keeps_the_given_ambient() {
+        let mut params = DaoCharacterParams::default();
+        params.ambient = Vec4::new(0.1, 0.2, 0.3, 0.0);
+        fill(&mut params, &[light(1.0, 5.0, Vec3::ONE)], None, None, &cube(1));
+        assert_eq!(params.ambient.truncate(), Vec3::new(0.1, 0.2, 0.3));
+    }
+
+    /// 0x0046B5D6-0x0046B5F7: held static light i gives position register i its place and its reach.
+    #[test]
+    fn fill_0x0046b260_puts_each_static_light_place_and_reach_in_its_register() {
+        let mut params = DaoCharacterParams::default();
+        fill(
+            &mut params,
+            &[light(1.0, 5.0, Vec3::ONE), light(4.0, 7.0, Vec3::ONE)],
+            None,
+            None,
+            &cube(1),
+        );
+        assert_eq!(params.light_position_reach[0], Vec4::new(1.0, 2.0, 3.0, 5.0));
+        assert_eq!(params.light_position_reach[1], Vec4::new(4.0, 2.0, 3.0, 7.0));
+    }
+
+    /// 0x0046B5FF-0x0046B660: the colour register is rgb times flicker times intensity times the fade weight; a lamp
+    /// a quarter-second fade has half run out of gives half its colour.
+    #[test]
+    fn fill_0x0046b260_scales_a_static_colour_by_its_fade() {
+        let mut group = LightGroup::new(STATIC_LIGHTS);
+        let lamp = |score| Candidate {
+            id: 0,
+            version: 0,
+            score,
+            marked: false,
+        };
+        group.choose_for(&[lamp(1.0)], true, 0.0);
+        group.choose_for(&[lamp(0.0)], false, 0.0);
+        group.choose_for(&[lamp(0.0)], false, 0.5 / FADE_RATE);
+        let weight = group.slots()[0].weight();
+        assert_eq!(weight, 0.5);
+        let colour = fill_colour(Vec3::new(2.0, 4.0, 6.0), 1.0, weight);
+        let mut params = DaoCharacterParams::default();
+        fill(&mut params, &[light(1.0, 5.0, colour)], None, None, &cube(1));
+        assert_eq!(params.light_color[0].truncate(), Vec3::new(1.0, 2.0, 3.0));
+    }
+
+    /// 0x0046B67F-0x0046B6CA: the static registers past those held are zeroed, whatever they held before.
+    #[test]
+    fn fill_0x0046b260_zeroes_the_registers_past_the_held_lights() {
+        let mut params = DaoCharacterParams::default();
+        let three = [
+            light(1.0, 5.0, Vec3::ONE),
+            light(2.0, 5.0, Vec3::ONE),
+            light(3.0, 5.0, Vec3::ONE),
+        ];
+        fill(&mut params, &three, None, None, &cube(1));
+        fill(&mut params, &three[..1], None, None, &cube(1));
+        for i in 1..STATIC_LIGHTS {
+            assert_eq!(params.light_position_reach[i], Vec4::ZERO);
+            assert_eq!(params.light_color[i].truncate(), Vec3::ZERO);
+        }
+    }
+
+    /// 0x0046B47A-0x0046B4DB: an effect light's colour is its rgb times its flicker times its intensity times its weight.
+    #[test]
+    fn fill_0x0046b260_scales_a_light_by_flicker_intensity_and_weight() {
+        let (flicker, intensity) = (0.5, 3.0);
+        assert_eq!(
+            fill_colour(Vec3::new(1.0, 2.0, 4.0), flicker * intensity, 0.25),
+            Vec3::new(0.375, 0.75, 1.5)
+        );
+        assert_eq!(fill_colour(Vec3::ONE, 1.0, 0.0), Vec3::ZERO);
+    }
+
+    /// 0x0046B758-0x0046B803: a held probe gives its cube and its red, green and blue irradiance matrices.
+    #[test]
+    fn fill_0x0046b260_takes_the_held_probe_cube_and_irradiance() {
+        let mut params = DaoCharacterParams::default();
+        let irradiance: [f32; 48] = std::array::from_fn(|i| i as f32);
+        let given = fill(&mut params, &[], Some(&irradiance), Some(&cube(2)), &cube(1));
+        assert_eq!(given, cube(2));
+        assert_eq!(params.irradiance[0], Vec4::new(0.0, 1.0, 2.0, 3.0));
+        assert_eq!(params.irradiance[11], Vec4::new(44.0, 45.0, 46.0, 47.0));
+    }
+
+    /// 0x0046B80F-0x0046B8F9: with no probe held, a state that showed one takes zero matrices and the black cube.
+    #[test]
+    fn fill_0x0046b260_without_a_probe_takes_zero_and_the_black_cube() {
+        let mut params = DaoCharacterParams::default();
+        let irradiance = [1.0; 48];
+        fill(&mut params, &[], Some(&irradiance), Some(&cube(2)), &cube(1));
+        let given = fill(&mut params, &[], None, None, &cube(1));
+        assert_eq!(given, cube(1));
+        assert!(params.irradiance.iter().all(|row| *row == Vec4::ZERO));
     }
 }
