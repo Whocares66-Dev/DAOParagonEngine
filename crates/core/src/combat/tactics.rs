@@ -117,12 +117,13 @@ pub struct TacticsData {
 const CUSTOM_SLOTS: usize = 3;
 
 /// A creature's tactics, as the exe has them: none unless it is in the party's pool (`PartyTactics::Of` 0x007AD0D0: the creature by
-/// id, its +0xC00 attribute, null for no creature or none made).
+/// id, its +0xC00 attribute, null for no creature or none made). `GetCreatureById` (0x005D58C0) answers only an object
+/// whose kind is creature (the type byte +0x14 compared at 0x005D58EF), so any other object has none.
 pub fn tactics_of(world: &World, o: u32) -> Option<TacticsData> {
     if !crate::party::in_pool(world, o) {
         return None;
     }
-    let c = &world.get(o)?.creature;
+    let c = &world.get(o).filter(|c| c.kind == ObjectType::Creature)?.creature;
     Some(TacticsData {
         enabled: !c.party_ai_off,
         dirty: c.tactic_dirty,

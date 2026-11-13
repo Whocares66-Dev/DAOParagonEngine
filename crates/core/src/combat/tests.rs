@@ -1082,6 +1082,66 @@ fn refresh_item_a_use_item_row_with_no_item_is_unchanged() {
     assert_eq!(refreshed(&mut w, c), kept);
 }
 
+/// `PartyTactics::Of` (0x007AD0D0): an id naming no object has no tactics.
+#[test]
+fn tactics_of_no_object_is_none() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c)
+        .unwrap()
+        .state
+        .insert("follower_state", crate::party::AVAILABLE);
+    w.destroy(c);
+    assert_eq!(tactics_of(&w, c), None);
+    assert_eq!(tactics_of(&w, OBJECT_INVALID), None);
+}
+
+/// `PartyTactics::Of` (0x007AD0D0) over `GetCreatureById` (0x005D58C0): an object not a creature has none, even with a
+/// follower state stored on it.
+#[test]
+fn tactics_of_a_non_creature_is_none() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let i = item(&mut w, c, true);
+    w.get_mut(i)
+        .unwrap()
+        .state
+        .insert("follower_state", crate::party::AVAILABLE);
+    assert!(crate::party::in_pool(&w, i));
+    assert_eq!(tactics_of(&w, i), None);
+}
+
+/// `PartyTactics::Of` (0x007AD0D0): a creature of the pool has its own tactics (+0xC00).
+#[test]
+fn tactics_of_a_pool_creature_is_its_own() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let other = creature(&mut w);
+    for o in [c, other] {
+        w.get_mut(o)
+            .unwrap()
+            .state
+            .insert("follower_state", crate::party::AVAILABLE);
+    }
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(2), I(0)]);
+    call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(2), I(1), I(3), I(5), I(4), I(6)]);
+    call(&mut w, other, SET_NUM_TACTICS, &[O(other), I(1), I(0)]);
+    let t = tactics_of(&w, c).unwrap();
+    assert_eq!(t.entries.len(), 2);
+    let e = &t.entries[1];
+    assert_eq!((e.target_type, e.condition, e.command, e.param), (3, 5, 4, 6));
+    assert_eq!(tactics_of(&w, other).unwrap().entries.len(), 1);
+}
+
+/// `PartyTactics::Of` (0x007AD0D0): a creature outside the pool has no tactics object (+0xC00 null).
+#[test]
+fn tactics_of_a_creature_outside_the_pool_is_none() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert!(!crate::party::in_pool(&w, c));
+    assert_eq!(tactics_of(&w, c), None);
+}
+
 /// `PartyTactics::RefreshAllItems` (0x007AD070): every row is refreshed by its own rule in one call.
 #[test]
 fn refresh_all_items_refreshes_every_row() {
