@@ -763,6 +763,24 @@ pub fn reset_for_char_gen(world: &mut crate::World, load_template: impl FnOnce(&
     hero
 }
 
+/// `GUI::DragonAgeGUISystem::HandleMessage_SetSoundSetMessage` (0x0060B9C0): the voice page's pick. Unhandled (false,
+/// 0x0060BA0C) where the scene is not the creation screen (the `GUICharGen` cast at 0x0060B9D8) or its paperdoll has no
+/// creature (+0x110's +0x5C attribute, 0x0060B9F4). Else the paper creature is given the message's string (+4) whole,
+/// an empty one too, through `ForScript_SetSoundSet(name, 0)` (0x006BD0E0 at 0x0060BA02), not as its default, and the
+/// message is handled (0x0060BA07).
+pub fn handle_message_set_sound_set(
+    world: &mut crate::World,
+    chargen_screen: bool,
+    paper_creature: Option<u32>,
+    name: &str,
+) -> bool {
+    let Some(creature) = paper_creature.filter(|_| chargen_screen) else {
+        return false;
+    };
+    crate::set_sound_set(world, creature, name, false);
+    true
+}
+
 /// script.ldf's `EVENT_TYPE_IMPORT_HERO`, which a whole import queues to the module (`CreateHeroFromChargen` 0x0069DF10
 /// stores it at 0x0069E0C4).
 pub const IMPORT_HERO: i32 = 0x35;
@@ -2271,6 +2289,69 @@ mod tests {
         w.destroy(old);
         let hero = reset_for_char_gen(&mut w, |_, _| {});
         assert!(w.get(hero).is_some_and(|_| w.is_hero(hero)));
+    }
+
+    fn default_set(w: &crate::World, creature: u32) -> Option<String> {
+        w.get(creature)
+            .and_then(|x| x.strings.get(crate::DEFAULT_SOUND_SET).cloned())
+    }
+
+    /// Off the creation screen (the GUICharGen cast fails, 0x0060B9E2) the message is unhandled and no set changes.
+    #[test]
+    fn set_sound_set_off_the_creation_screen_is_unhandled() {
+        let mut w = crate::World::default();
+        let hero = w.hero();
+        assert!(!handle_message_set_sound_set(&mut w, false, Some(hero), "voice"));
+        assert_eq!(crate::sound_set(&w, hero), "");
+        assert!(w.sound_set_loads.is_empty());
+    }
+
+    /// With no paper creature (0x0060B9F4) the message is unhandled.
+    #[test]
+    fn set_sound_set_with_no_paper_creature_is_unhandled() {
+        let mut w = crate::World::default();
+        let hero = w.hero();
+        assert!(!handle_message_set_sound_set(&mut w, true, None, "voice"));
+        assert_eq!(crate::sound_set(&w, hero), "");
+        assert!(w.sound_set_loads.is_empty());
+    }
+
+    /// The paper creature gets the set, not as its default (`ForScript_SetSoundSet(name, 0)` at 0x0060BA02), and the
+    /// set's project is loaded.
+    #[test]
+    fn set_sound_set_gives_the_paper_creature_the_set_not_as_default() {
+        let mut w = crate::World::default();
+        let hero = w.hero();
+        crate::set_sound_set(&mut w, hero, "old", true);
+        w.sound_set_loads.clear();
+        assert!(handle_message_set_sound_set(&mut w, true, Some(hero), "voice"));
+        assert_eq!(crate::sound_set(&w, hero), "voice");
+        assert_eq!(default_set(&w, hero).as_deref(), Some("old"));
+        assert_eq!(w.sound_set_loads, [(hero, "voice".to_owned())]);
+    }
+
+    /// The message's string goes through as given, an empty one too: it replaces the set, and loads nothing (0x006BD173).
+    #[test]
+    fn set_sound_set_passes_an_empty_name() {
+        let mut w = crate::World::default();
+        let hero = w.hero();
+        crate::set_sound_set(&mut w, hero, "voice", false);
+        w.sound_set_loads.clear();
+        assert!(handle_message_set_sound_set(&mut w, true, Some(hero), ""));
+        assert_eq!(crate::sound_set(&w, hero), "");
+        assert!(w.sound_set_loads.is_empty());
+    }
+
+    /// The message is handled (0x0060BA07) even when the name is the creature's set already, which SetSoundSet skips.
+    #[test]
+    fn set_sound_set_of_the_same_set_is_still_handled() {
+        let mut w = crate::World::default();
+        let hero = w.hero();
+        crate::set_sound_set(&mut w, hero, "voice", false);
+        w.sound_set_loads.clear();
+        assert!(handle_message_set_sound_set(&mut w, true, Some(hero), "voice"));
+        assert_eq!(crate::sound_set(&w, hero), "voice");
+        assert!(w.sound_set_loads.is_empty(), "an equal name loads nothing again");
     }
 
     fn saved() -> SavedHero {

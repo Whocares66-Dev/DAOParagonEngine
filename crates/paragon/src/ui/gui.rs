@@ -4056,13 +4056,14 @@ fn chargen_message(
         // own set is the script's, from CharGenSelectAppearanceAndSoundSet's event below. The paper creature (the paperdoll's
         // +0x5C attribute, +0x110 of the screen) is the hero, which the screen gives it with
         // `GUIPaperdoll::Refresh(hero, ...)` at 0x007384C4 and 0x00738785 (below; CHARGEN.md lists the callers).
-        "GUI.SetSoundSet" | "GUI.TestSoundSet" if tree.front_end != 1 => return false,
+        // The message's string (+4) is the set's name whole; with no paper creature the message is unhandled.
         "GUI.SetSoundSet" => {
-            if let Some(set) = tokens.first() {
-                let hero = world.0.hero();
-                paragon_core::set_sound_set(&mut world.0, hero, set, false);
-            }
+            let hero = world.0.hero();
+            let paper = world.0.get(hero).is_some().then_some(hero);
+            let screen = tree.front_end == 1;
+            return paragon_core::chargen::handle_message_set_sound_set(&mut world.0, screen, paper, args.trim());
         }
+        "GUI.TestSoundSet" if tree.front_end != 1 => return false,
         "GUI.TestSoundSet" => {
             if let Some(entry) = tokens.first().and_then(|t| t.parse::<i32>().ok()) {
                 let creature = world.0.hero();
