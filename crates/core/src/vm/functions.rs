@@ -488,11 +488,9 @@ impl Host for Functions<'_> {
         // CampaignCIFPackagesList (+0x84, filled by LoadModuleResources 0x005FCE80 at 0x005FD8E1; core's
         // Campaign::packages), NOT from the add-ins (GetPRCEnabled 828 is the add-in test). Single Player lists none,
         // so it answers 0 there.
+        // The handler pops the one string whatever the call's count (StackPopString at 0x006657F9; no argc is read).
         if command == IS_PACKAGE_LOADED {
             let name = m.pop_string()?;
-            for _ in 1..args {
-                m.pop()?;
-            }
             m.push(Value::Int(self.world.is_package_loaded(&name).into()));
             return Ok(());
         }
@@ -1263,6 +1261,72 @@ mod tests {
         let c = world.add(ObjectType::Creature, "MixedCase", "r", world.module(), [0.0; 3]);
         assert_eq!(get_tag(&mut world, Value::Object(c)).unwrap(), string("MixedCase"));
         assert!(get_tag(&mut world, Value::Int(1)).is_err());
+    }
+
+    /// Runs the ops then `IsPackageLoaded` with `args` arguments, the world's package list `packages`; the stack left.
+    fn is_package_loaded(
+        packages: &[&str],
+        mut ops: Vec<Op>,
+        args: u8,
+    ) -> Result<Vec<Value>, crate::vm::machine::Error> {
+        let mut world = World::default();
+        world.set_packages(packages.iter().map(|p| (*p).to_owned()));
+        ops.push(Op::Action {
+            command: IS_PACKAGE_LOADED,
+            args,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(&mut world))?;
+        Ok(machine.stack().to_vec())
+    }
+
+    /// ISPACKAGELOADED 0x006657B0: a listed package pushes 1 (0x00665837, 0x00665841).
+    #[test]
+    fn is_package_loaded_0x006657b0_a_listed_package_pushes_1() {
+        let stack = is_package_loaded(&["alpha", "beta"], vec![s("beta")], 1).unwrap();
+        assert_eq!(stack, [Value::Int(1)]);
+    }
+
+    /// A name not listed, or any name with no list, pushes 0 (ESI zeroed at 0x006657F2).
+    #[test]
+    fn is_package_loaded_0x006657b0_an_unlisted_name_pushes_0() {
+        assert_eq!(
+            is_package_loaded(&["alpha"], vec![s("gamma")], 1).unwrap(),
+            [Value::Int(0)]
+        );
+        assert_eq!(is_package_loaded(&[], vec![s("alpha")], 1).unwrap(), [Value::Int(0)]);
+        assert_eq!(is_package_loaded(&[], vec![s("")], 1).unwrap(), [Value::Int(0)]);
+    }
+
+    /// The name is matched as IsPackageLoaded (0x005FBC10) matches it: in any ASCII case, whole.
+    #[test]
+    fn is_package_loaded_0x006657b0_matches_in_any_ascii_case() {
+        assert_eq!(
+            is_package_loaded(&["Core_EP1"], vec![s("CORE_ep1")], 1).unwrap(),
+            [Value::Int(1)]
+        );
+        assert_eq!(
+            is_package_loaded(&["Core_EP1"], vec![s("core")], 1).unwrap(),
+            [Value::Int(0)]
+        );
+    }
+
+    /// One string popped whatever the count (0x006657F9, no argc read), one int pushed: what lay under it stays.
+    #[test]
+    fn is_package_loaded_0x006657b0_pops_one_string_and_pushes_one_int() {
+        let ops = vec![Op::Const(Value::Int(7)), s("other"), s("alpha")];
+        let stack = is_package_loaded(&["alpha"], ops.clone(), 1).unwrap();
+        assert_eq!(stack, [Value::Int(7), Value::String(Arc::from("other")), Value::Int(1)]);
+        let stack = is_package_loaded(&["alpha"], ops, 2).unwrap();
+        assert_eq!(stack, [Value::Int(7), Value::String(Arc::from("other")), Value::Int(1)]);
+    }
+
+    /// A top of stack that is not a string fails the pop (0x00665800, -639 at 0x00665813) and pushes nothing.
+    #[test]
+    fn is_package_loaded_0x006657b0_a_non_string_fails() {
+        assert!(is_package_loaded(&["alpha"], vec![Op::Const(Value::Int(1))], 1).is_err());
     }
 
     #[test]
