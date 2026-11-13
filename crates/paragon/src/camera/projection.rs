@@ -558,22 +558,184 @@ mod tests {
         assert_eq!(blend(&mut app), 0.75);
     }
 
-    /// A pixel's near and far points project back onto that pixel, and the corner pixel's far point is on the far plane's
-    /// edge; a zero plane is 0.1.
+    /// Fixture: the planes the pick's tests cast between.
+    const PICK_PLANES: SceneClip = SceneClip {
+        near: BUILT_NEAR,
+        far: BUILT_FAR,
+    };
+
+    /// Fixture: [`screen_camera`] with a target of [`SCREEN`] pixels at a scale of 1, so a pixel has a place in its viewport.
+    fn pick_camera() -> (Camera, GlobalTransform) {
+        let (mut camera, eye) = screen_camera();
+        camera.computed.target_info = Some(bevy::camera::RenderTargetInfo {
+            physical_size: SCREEN.as_uvec2(),
+            scale_factor: 1.0,
+        });
+        (camera, eye)
+    }
+
+    /// Fixture: the segment `UnprojectScreenPoint` gives for `pixel`, from a camera at the origin looking down -z.
+    fn unprojected(pixel: Vec2, factor: f32, planes: SceneClip) -> Segment {
+        let (camera, eye) = pick_camera();
+        cursor_segment(&camera, &eye, pixel, factor, planes).expect("the pixel is in the viewport")
+    }
+
+    /// Fixture: `a` is `b` to within a ten-thousandth of `b`'s size (of 1 for a short `b`).
+    fn close(a: Vec3, b: Vec3) -> bool {
+        (a - b).length() <= 1e-4 * b.length().max(1.0)
+    }
+
+    /// Fixture: the tangent of half [`screen_camera`]'s vertical angle.
+    fn pick_half() -> f32 {
+        (SCREEN_FOV * 0.5).tan()
+    }
+
+    /// `UnprojectScreenPoint` (0x00A2632C to 0x00A26355): the pixel's x is 2 * (x / width - 0.5), so the viewport's left
+    /// edge is -1, its centre 0 and its right edge 1, times the point's half width.
     #[test]
-    fn the_pick_segment_runs_from_the_near_plane_to_the_far_one() {
-        let (fov, aspect, factor) = (60f32.to_radians(), 16.0 / 9.0, 1.0);
-        let m = projection(fov, aspect, factor, AREA_NEAR, AREA_FAR);
-        for ndc in [Vec2::ZERO, Vec2::new(0.5, -0.25), Vec2::new(-1.0, 1.0)] {
-            let (near, far) = camera_space(fov, aspect, factor, AREA_NEAR, AREA_FAR, ndc);
-            assert!((near.z + AREA_NEAR).abs() < 1e-6 && (far.z + AREA_FAR).abs() < 1e-3);
-            for p in [near, far] {
+    fn unproject_maps_the_pixels_x_across_the_width_to_minus_one_to_one() {
+        let wide = BUILT_NEAR * pick_half() * SCREEN.x / SCREEN.y;
+        let x = |px: f32| unprojected(Vec2::new(px, 300.0), 1.0, PICK_PLANES).from.x;
+        assert!((x(0.0) + wide).abs() < 1e-5);
+        assert!(x(400.0).abs() < 1e-6);
+        assert!((x(800.0) - wide).abs() < 1e-5);
+        assert!((x(600.0) - wide * 0.5).abs() < 1e-5);
+        assert!((x(200.0) + wide * 0.5).abs() < 1e-5);
+    }
+
+    /// `UnprojectScreenPoint` (0x00A262EA to 0x00A26328): the pixel's y is 2 * ((1 - y / height) - 0.5), flipped: the
+    /// viewport's top is +1, its centre 0 and its bottom -1, times the point's half height.
+    #[test]
+    fn unproject_maps_the_pixels_y_down_the_height_to_one_to_minus_one() {
+        let high = BUILT_NEAR * pick_half();
+        let y = |py: f32| unprojected(Vec2::new(400.0, py), 1.0, PICK_PLANES).from.y;
+        assert!((y(0.0) - high).abs() < 1e-5);
+        assert!(y(300.0).abs() < 1e-6);
+        assert!((y(600.0) + high).abs() < 1e-5);
+        assert!((y(150.0) - high * 0.5).abs() < 1e-5);
+        assert!((y(450.0) + high * 0.5).abs() < 1e-5);
+    }
+
+    /// `UnprojectScreenPoint` (FCHS at 0x00A263F0 and 0x00A26463): in the camera's space the near point's z is minus the
+    /// near distance and the far point's minus the far one, whatever the pixel.
+    #[test]
+    fn unproject_puts_the_points_at_minus_the_near_and_minus_the_far() {
+        for pixel in [Vec2::new(400.0, 300.0), Vec2::new(0.0, 0.0), Vec2::new(650.0, 420.0)] {
+            let cast = unprojected(pixel, 1.0, PICK_PLANES);
+            assert_eq!(cast.from.z, -BUILT_NEAR);
+            assert_eq!(cast.to.z, -BUILT_FAR);
+        }
+        let area = unprojected(Vec2::new(100.0, 500.0), 1.0, SceneClip::default());
+        assert_eq!(area.from.z, -AREA_NEAR);
+        assert_eq!(area.to.z, -AREA_FAR);
+    }
+
+    /// `UnprojectScreenPoint` (0x00A26399 to 0x00A263ED, 0x00A263F5 to 0x00A26460): a point's y is the pixel's y times
+    /// its plane's distance times the tangent of half the stored angle, the whole vertical one.
+    #[test]
+    fn unproject_scales_y_by_the_distance_times_the_tangent_of_half_the_angle() {
+        let top = unprojected(Vec2::new(400.0, 0.0), 1.0, PICK_PLANES);
+        assert!((top.from.y - BUILT_NEAR * pick_half()).abs() < 1e-5);
+        assert!((top.to.y - BUILT_FAR * pick_half()).abs() < 1e-2);
+        // The factor is the aspect's alone: y is the same under it.
+        let stretched = unprojected(Vec2::new(400.0, 0.0), 1.25, PICK_PLANES);
+        assert_eq!(stretched.from.y, top.from.y);
+        assert_eq!(stretched.to.y, top.to.y);
+    }
+
+    /// `UnprojectScreenPoint` (0x00A263C5 to 0x00A263E7, 0x00A26438 to 0x00A2645A): a point's x is the pixel's x times the
+    /// distance times the tangent, times the aspect (+0x144) and the aspect-correction factor (`GetAspectCorrection`
+    /// 0x00A25AA0): the factor widens x and touches neither y nor z.
+    #[test]
+    fn unproject_scales_x_by_the_aspect_and_the_correction_factor() {
+        let aspect = SCREEN.x / SCREEN.y;
+        let corner = Vec2::new(800.0, 0.0);
+        let plain = unprojected(corner, 1.0, PICK_PLANES);
+        assert!((plain.from.x - BUILT_NEAR * pick_half() * aspect).abs() < 1e-5);
+        assert!((plain.to.x - BUILT_FAR * pick_half() * aspect).abs() < 1e-2);
+        let stretched = unprojected(corner, 1.25, PICK_PLANES);
+        assert!((stretched.from.x - plain.from.x * 1.25).abs() < 1e-5);
+        assert!((stretched.to.x - plain.to.x * 1.25).abs() < 1e-2);
+        assert_eq!((stretched.from.y, stretched.from.z), (plain.from.y, plain.from.z));
+        assert_eq!((stretched.to.y, stretched.to.z), (plain.to.y, plain.to.z));
+    }
+
+    /// `UnprojectScreenPoint` (0x00A26359 to 0x00A26395, the float at 0x00AE7BD8): a near distance of exactly 0 is 0.1 and
+    /// so is a far one of exactly 0, each on its own; any other distance is the one stored.
+    #[test]
+    fn unproject_takes_a_zero_plane_as_a_tenth() {
+        let top = Vec2::new(400.0, 0.0);
+        let planes = |near: f32, far: f32| unprojected(top, 1.0, SceneClip { near, far });
+        let both = planes(0.0, 0.0);
+        assert_eq!((both.from.z, both.to.z), (-0.1, -0.1));
+        assert!((both.from.y - 0.1 * pick_half()).abs() < 1e-6);
+        assert_eq!(both.from, both.to);
+        let near_only = planes(0.0, BUILT_FAR);
+        assert_eq!((near_only.from.z, near_only.to.z), (-0.1, -BUILT_FAR));
+        let far_only = planes(BUILT_NEAR, 0.0);
+        assert_eq!((far_only.from.z, far_only.to.z), (-BUILT_NEAR, -0.1));
+        // Only an exact zero: a small distance stands.
+        let small = planes(0.01, 0.05);
+        assert_eq!((small.from.z, small.to.z), (-0.01, -0.05));
+    }
+
+    /// `UnprojectScreenPoint` (0x00A26468 to 0x00A264B3, 0x00A264B6 to 0x00A2650E): each point leaves as a position (w 1)
+    /// through the camera's world matrix (+0xC0, `MultiplyVector4` 0x004D3730), its rotation and its translation both.
+    #[test]
+    fn unproject_gives_both_points_in_the_world() {
+        let (camera, _) = pick_camera();
+        let pixel = Vec2::new(650.0, 120.0);
+        let local = unprojected(pixel, 1.0, PICK_PLANES);
+        // Moved only: the points move with the eye.
+        let moved = GlobalTransform::from(Transform::from_xyz(10.0, -20.0, 30.0));
+        let cast = cursor_segment(&camera, &moved, pixel, 1.0, PICK_PLANES).unwrap();
+        assert!(close(cast.from, local.from + Vec3::new(10.0, -20.0, 30.0)));
+        assert!(close(cast.to, local.to + Vec3::new(10.0, -20.0, 30.0)));
+        // Turned a quarter about y and moved: the camera's -z is the world's -x, its x the world's -z.
+        let turn = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        let at = Vec3::new(3.0, 4.0, 5.0);
+        let turned = GlobalTransform::from(Transform::from_translation(at).with_rotation(turn));
+        let cast = cursor_segment(&camera, &turned, pixel, 1.0, PICK_PLANES).unwrap();
+        let world = |p: Vec3| Vec3::new(p.z, p.y, -p.x) + at;
+        assert!(close(cast.from, world(local.from)));
+        assert!(close(cast.to, world(local.to)));
+        // The centre pixel's near point is the near distance ahead of the eye.
+        let centre = cursor_segment(&camera, &turned, Vec2::new(400.0, 300.0), 1.0, PICK_PLANES).unwrap();
+        assert!(close(centre.from, at + Vec3::new(-BUILT_NEAR, 0.0, 0.0)));
+    }
+
+    /// `UnprojectScreenPoint`: the far point is the near one scaled from the eye by far over near (the same pixel pair and
+    /// tangent times each distance, 0x00A263B7 and 0x00A26419), so the segment lies on the pixel's ray from the eye; the
+    /// centre pixel's is the camera's forward axis.
+    #[test]
+    fn unproject_casts_along_the_pixels_ray_from_the_eye() {
+        for pixel in [Vec2::new(0.0, 0.0), Vec2::new(650.0, 120.0), Vec2::new(90.0, 555.0)] {
+            let cast = unprojected(pixel, 1.25, PICK_PLANES);
+            assert!(close(cast.to, cast.from * (BUILT_FAR / BUILT_NEAR)));
+        }
+        let centre = unprojected(Vec2::new(400.0, 300.0), 1.0, PICK_PLANES);
+        assert!(close(centre.from, Vec3::new(0.0, 0.0, -BUILT_NEAR)));
+        assert!(close(centre.to, Vec3::new(0.0, 0.0, -BUILT_FAR)));
+        let ray = centre.ray().expect("the segment has a length");
+        assert!(close(*ray.direction, Vec3::NEG_Z));
+    }
+
+    /// `UnprojectScreenPoint` against `BuildProjection` (0x00A25AD0): a pixel's near and far points, through the game's
+    /// projection of the same angle, aspect, factor and planes, land back on that pixel, at depth 0 and depth 1.
+    #[test]
+    fn unprojected_points_project_back_onto_their_pixel() {
+        let factor = 1.25;
+        let m = projection(SCREEN_FOV, SCREEN.x / SCREEN.y, factor, BUILT_NEAR, BUILT_FAR);
+        for pixel in [Vec2::new(400.0, 300.0), Vec2::new(600.0, 375.0), Vec2::new(0.0, 0.0)] {
+            let ndc = Vec2::new(pixel.x / SCREEN.x * 2.0 - 1.0, 1.0 - pixel.y / SCREEN.y * 2.0);
+            let cast = unprojected(pixel, factor, PICK_PLANES);
+            for (p, depth) in [(cast.from, 0.0), (cast.to, 1.0)] {
                 let clip = m * p.extend(1.0);
-                assert!((clip.x / clip.w - ndc.x).abs() < 1e-4 && (clip.y / clip.w - ndc.y).abs() < 1e-4);
+                assert!((clip.x / clip.w - ndc.x).abs() < 1e-4, "{pixel}");
+                assert!((clip.y / clip.w - ndc.y).abs() < 1e-4, "{pixel}");
+                assert!((clip.z / clip.w - depth).abs() < 1e-4, "{pixel}");
             }
         }
-        let (near, far) = camera_space(fov, aspect, factor, 0.0, 0.0, Vec2::ZERO);
-        assert_eq!((near.z, far.z), (-0.1, -0.1));
     }
 
     /// Fixture: `IsObjectOnScreen`'s client, pixels.
