@@ -455,6 +455,65 @@ mod tests {
         assert_eq!(s, expected);
     }
 
+    /// `GoToJournalPRCTab` (0x00707EA0) empties `NotificationQuest` (+0xC0).
+    #[test]
+    fn go_to_journal_prc_tab_empties_the_quest_notice() {
+        let mut s = filled();
+        s.go_to_journal_prc_tab("dlc".into());
+        assert_eq!(s.get(&["NotificationQuest"]).as_deref(), Some(""));
+    }
+
+    /// `GoToJournalPRCTab` (0x00707EA0) empties `NotificationCodex` (+0x120).
+    #[test]
+    fn go_to_journal_prc_tab_empties_the_codex_notice() {
+        let mut s = filled();
+        s.go_to_journal_prc_tab("dlc".into());
+        assert_eq!(s.get(&["NotificationCodex"]).as_deref(), Some(""));
+    }
+
+    /// `GoToJournalPRCTab` (0x00707EA0) sets `NotificationQuestIsCompleted` (+0x110) to 0.
+    #[test]
+    fn go_to_journal_prc_tab_clears_the_completed_flag() {
+        let mut s = filled();
+        s.go_to_journal_prc_tab("dlc".into());
+        assert_eq!(s.get(&["NotificationQuestIsCompleted"]).as_deref(), Some("0"));
+    }
+
+    /// `GoToJournalPRCTab` (0x00707EA0) sets `NotificationOpenPRCTab` (+0x248) to 1, from a scene where it was 0.
+    #[test]
+    fn go_to_journal_prc_tab_opens_the_prc_tab() {
+        let mut s = Scene::default();
+        s.go_to_journal_prc_tab("dlc".into());
+        assert_eq!(s.get(&["NotificationOpenPRCTab"]).as_deref(), Some("1"));
+    }
+
+    /// `GoToJournalPRCTab` (0x00707EA0) sets `NotificationContentID` (+0x258) to the id given, the caller's own argument
+    /// passed on by the tail jump (0x00707F05); an empty id is set as empty.
+    #[test]
+    fn go_to_journal_prc_tab_sets_the_content_id_given() {
+        let mut s = filled();
+        s.go_to_journal_prc_tab("dlc".into());
+        assert_eq!(s.get(&["NotificationContentID"]).as_deref(), Some("dlc"));
+        s.go_to_journal_prc_tab(String::new());
+        assert_eq!(s.get(&["NotificationContentID"]).as_deref(), Some(""));
+    }
+
+    /// `GoToJournalPRCTab` (0x00707EA0) writes only its five attributes: the groups and every `LastSelected*` stay.
+    #[test]
+    fn go_to_journal_prc_tab_keeps_every_other_attribute() {
+        let mut s = filled();
+        s.go_to_journal_prc_tab("dlc".into());
+        let expected = Scene {
+            notification_quest: String::new(),
+            notification_quest_is_completed: false,
+            notification_codex: String::new(),
+            notification_open_prc_tab: true,
+            notification_content_id: "dlc".into(),
+            ..filled()
+        };
+        assert_eq!(s, expected);
+    }
+
     /// Each GoTo clears the others' notices (0x00707DB0, 0x00707E30, 0x00707EA0).
     #[test]
     fn each_notice_clears_the_others() {
