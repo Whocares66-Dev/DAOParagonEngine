@@ -214,7 +214,7 @@ impl Functions<'_> {
         // so a simulated death of this very effect counts in `HasSimulateDeath` as the exe's list still has it (0x007A09B0).
         super::apply::remove_effect_tail(self.world, holder, &e);
         if e.kind == super::TYPE_DEATH {
-            self.restart_innate_visuals(holder);
+            self.restart_innate_visuals(holder, events);
         }
         if e.kind == super::TYPE_AOE
             && let Some(&aoe) = e.objects.first()

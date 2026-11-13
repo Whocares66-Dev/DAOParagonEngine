@@ -2295,11 +2295,14 @@ fn remove_effect_by_id_0x007a1740_spares_the_protected_durations() {
     assert_eq!(left, [EQUIPPED_ID, INNATE_ID, DEATH_ID]);
 }
 
-/// The death effect's removal (0x007A1410) applies each valid innate visual effect again: a revived creature has its
-/// crust back; an invalid one is not applied again.
+/// The death effect's removal (0x007A1410) applies again only the effects its three matchers take (0x007A1460..0x007A14BC):
+/// duration type 5, type 4, not invalid. A revived creature has its crust back; an invalid innate visual, a visual of another
+/// duration type and an innate effect of another type (2, its visual made by its own handler with the loot shimmer on) are
+/// not applied again.
 #[test]
 fn the_deaths_removal_restarts_the_valid_innate_visual_effects() {
     let mut world = World::default();
+    world.interface.loot_shimmer = true;
     let c = creature(&mut world, "");
     let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1);
     vfx.ints = vec![77];
@@ -2309,14 +2312,112 @@ fn the_deaths_removal_restarts_the_valid_innate_visual_effects() {
     stale.invalid = true;
     let mut other = held(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0, c, 3);
     other.visual_stopped = true;
+    let mut shimmer = held(2, DURATION_INNATE, 0, c, 5);
+    shimmer.ints = vec![78];
+    shimmer.visual_stopped = true;
     let death = held(TYPE_DEATH, DURATION_DEATH, 0, c, 4);
-    world.get_mut(c).unwrap().effects = vec![vfx, stale, other, death];
+    world.get_mut(c).unwrap().effects = vec![vfx, stale, other, shimmer, death];
     Functions::new(&mut world).remove_effect(c, 4);
     let o = world.get(c).unwrap();
     let state: Vec<_> = o.effects.iter().map(|e| (e.id, e.visual_stopped)).collect();
-    assert_eq!(state, [(1, false), (2, true), (3, true)]);
+    assert_eq!(state, [(1, false), (2, true), (3, true), (5, true)]);
     assert_eq!(o.effects[0].engine.ints.get(2), Some(&77));
     assert_eq!(world.applied_visuals, [(c, 1, 77)]);
+}
+
+/// The death effect's removal raises its REMOVE_EFFECT on the holder's script (CALL 0x007A0840 at 0x007A1442), the effect
+/// reading invalid in it (`GetHasEffects` on itself 0, the death its only effect: EndEffect set +0x48 first, 0x007A0AA7). It
+/// comes before the crust is applied again (the walk at 0x007A14CE): both are done by the removal's return.
+#[test]
+fn the_deaths_removal_raises_its_remove_effect_then_restarts_the_crust() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let death = held(TYPE_DEATH, DURATION_DEATH, 0, c, 4);
+    world.get_mut(c).unwrap().effects = vec![death];
+    let mut scripts = table();
+    let mut f = Functions::new(&mut world);
+    f.scripts = Some(&mut scripts);
+    f.remove_effect(c, 4);
+    let log = f.log;
+    assert_eq!(log.len(), 5, "one event: {log:?}");
+    assert_eq!(
+        (log[0].as_str(), log[1].as_str(), log[3].as_str(), log[4].as_str()),
+        (
+            EVENT_REMOVE.to_string().as_str(),
+            TYPE_DEATH.to_string().as_str(),
+            "4",
+            "0"
+        )
+    );
+    assert!(world.get(c).unwrap().effects.is_empty());
+    // With the crust held, the same removal makes its visual again after the event.
+    let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1);
+    crust.ints = vec![77];
+    crust.visual_stopped = true;
+    world.get_mut(c).unwrap().effects = vec![crust, held(TYPE_DEATH, DURATION_DEATH, 0, c, 6)];
+    let mut f = Functions::new(&mut world);
+    f.scripts = Some(&mut scripts);
+    f.remove_effect(c, 6);
+    assert_eq!(
+        f.log.first().map(String::as_str),
+        Some(EVENT_REMOVE.to_string().as_str())
+    );
+    assert_eq!(world.applied_visuals, [(c, 1, 77)]);
+}
+
+/// A quiet removal (`RemoveAllEffectsAndDropQuiet` 0x007A16F0, the holder's events byte off) runs the death's handler with no
+/// REMOVE_EFFECT (RaiseRemoveEffect tests +4, 0x007A0852).
+#[test]
+fn a_quiet_removal_of_a_death_raises_no_remove_effect() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    world.get_mut(c).unwrap().effects = vec![held(TYPE_DEATH, DURATION_DEATH, 0, c, 4)];
+    let mut scripts = table();
+    let mut f = Functions::new(&mut world);
+    f.scripts = Some(&mut scripts);
+    f.remove_all_effects_and_drop_quiet(c);
+    assert!(f.log.is_empty());
+    assert!(world.get(c).unwrap().effects.is_empty());
+}
+
+/// The handler's walk applies the crust with the holder's events byte as it stands (0x007A0E30 reads +4): in a quiet removal
+/// the crust is made again and no event is raised, neither the death's REMOVE_EFFECT nor any APPLY_EFFECT.
+#[test]
+fn a_quiet_removal_restarts_the_crust_with_the_events_off() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1);
+    crust.ints = vec![77];
+    crust.visual_stopped = true;
+    world.get_mut(c).unwrap().effects = vec![held(TYPE_DEATH, DURATION_DEATH, 0, c, 4), crust];
+    let mut scripts = table();
+    let mut f = Functions::new(&mut world);
+    f.scripts = Some(&mut scripts);
+    f.remove_all_effects_and_drop_quiet(c);
+    assert!(f.log.is_empty(), "no event: {:?}", f.log);
+    assert_eq!(world.applied_visuals, [(c, 1, 77)]);
+}
+
+/// The death's handler run for a death that stays (`RemoveAllEffectsKeep` 0x007A15E0, callback 0x007A0C50): the death still
+/// valid and on top, the walk's apply makes no innate visual (`HasTopDeathEffect` 0x0079F4A0 at 0x007A00CF), and with the
+/// events byte off no REMOVE_EFFECT is raised.
+#[test]
+fn a_kept_deaths_handler_makes_no_crust_under_the_death() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1);
+    crust.ints = vec![77];
+    crust.visual_stopped = true;
+    world.get_mut(c).unwrap().effects = vec![crust, held(TYPE_DEATH, DURATION_DEATH, 0, c, 4)];
+    let mut scripts = table();
+    let mut f = Functions::new(&mut world);
+    f.scripts = Some(&mut scripts);
+    f.remove_all_effects_keep(c);
+    assert!(f.log.is_empty());
+    let o = world.get(c).unwrap();
+    assert_eq!(o.effects.len(), 2);
+    assert!(o.effects[0].visual_stopped && !o.effects[1].invalid);
+    assert!(world.applied_visuals.is_empty());
 }
 
 /// GetEffectsFlags adds the appearance's base flags (0x006A9000; the column DefaultEffectFlags, 0x00748434), for a

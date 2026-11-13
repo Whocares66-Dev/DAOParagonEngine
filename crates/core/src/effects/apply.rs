@@ -684,7 +684,7 @@ impl Functions<'_> {
         // first (above), so the "dead" refusal 0x0079F4A0 does not hold. The handler raises REMOVE_EFFECT first, then
         // restarts the visuals. The apply 0x007A0E30 of each starts it (0x007A00A0 makes the visual, its handle at +0x74): here that is `start_visual` and a new `applied_visuals` entry for the host.
         if e.kind == TYPE_DEATH {
-            self.restart_innate_visuals(holder);
+            self.restart_innate_visuals(holder, events);
         }
         // EFFECT_TYPE_AOE's remove handler (0x007A0520, from the manager's table at 0x007A1840; DAOLib
         // dev/script_commands/aoe.md) asks the area of effect its apply made, the effect's object 0, to be destroyed.
@@ -705,15 +705,18 @@ impl Functions<'_> {
         }
     }
 
-    /// The death effect's removal putting a creature's crust back (0x007A1410): each valid innate visual effect applied
-    /// again, by its walk over the effects of duration type 5 and type 4 that are not invalid, with the apply 0x007A0E30 as the callback
-    /// ([`apply_listed_effect`]: a visual stopped by the death's apply is made again, 0x007A00A0).
-    pub(super) fn restart_innate_visuals(&mut self, holder: u32) {
+    /// The death effect's removal putting a creature's crust back (`EffectsManager::RemoveDeathEffectHandler` 0x007A1410, after
+    /// its REMOVE_EFFECT, [`Self::raise_remove_effect`]): each valid innate visual effect applied again, by its walk over the
+    /// effects of duration type 5 and type 4 that are not invalid (the matchers pushed at 0x007A1460..0x007A14BC), with the
+    /// apply 0x007A0E30 as the callback (PUSH at 0x007A14C1; [`apply_listed_effect`]: a visual stopped by the death's apply is
+    /// made again, 0x007A00A0). The apply reads the holder's events byte (`events`, +4) as any apply does: a quiet removal's
+    /// (0x007A16F0) leaves it off for the walk too.
+    pub(super) fn restart_innate_visuals(&mut self, holder: u32, events: bool) {
         let filter = EffectFilter::default()
             .require(Test::DurationType(DURATION_INNATE))
             .require(Test::Type(TYPE_VISUAL_EFFECT))
             .require(Test::Invalid(false));
-        self.for_each_matching_effect(holder, &filter, super::manager::Callback::Apply, true);
+        self.for_each_matching_effect(holder, &filter, super::manager::Callback::Apply, events);
     }
 
     /// The apply's sync rules (`crate::sync::refusal`, 0x007A0E30 at 0x007A0F21..0x007A10FA), before the APPLY_EFFECT:
