@@ -488,6 +488,31 @@ mod tests {
         c
     }
 
+    /// `0070cbab LEA ECX,[ESI+0x4e8] / CALL 0x00838210`: the primary kind reads the creature's cached IsHostile byte as it was
+    /// last stored, not the groups' hostility now: a change of the groups' matrix is not seen until the byte is cached again,
+    /// and the read itself stores nothing.
+    #[test]
+    fn the_primary_click_reads_the_cached_hostile_byte_as_stored() {
+        let (mut w, hero) = party_of_one();
+        let hero_group = w.get(hero).unwrap().state.get("group").copied().unwrap_or(-1);
+        let foe = creature(&mut w, "foe", hero_group + 1);
+        w.set_hostile(hero_group, hero_group + 1, true);
+        recache(&mut w);
+        let host = host();
+        w.set_hostile(hero_group, hero_group + 1, false);
+        for _ in 0..2 {
+            assert_eq!(
+                get_primary_action_kind(&w, &host, foe),
+                KIND_ATTACK,
+                "the byte still says hostile"
+            );
+        }
+        assert!(is_hostile(&w, foe));
+        recache(&mut w);
+        assert_ne!(get_primary_action_kind(&w, &host, foe), KIND_ATTACK);
+        assert!(!is_hostile(&w, foe));
+    }
+
     /// A click on an enemy attacks, on one who talks talks, on the controlled creature itself does nothing (0x0070CAD0).
     #[test]
     fn the_primary_click_attacks_a_hostile_and_talks_to_a_speaker() {

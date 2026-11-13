@@ -410,6 +410,26 @@ fn abilities_available_counted_removed_and_conditioned() {
     assert_eq!(kind(&mut w, p, 7), [I(0)]);
 }
 
+/// GetCreatureGoreLevel (0x0065D5D0) reads the gore option through the bool attribute getter 0x00838210 (`MOV AL, [ECX+0xC]`):
+/// with the option off a creature's gore answers 0.0, with it on its own gore, and the read changes neither the option nor
+/// the creature's gore.
+#[test]
+fn the_gore_option_off_answers_no_gore_and_the_read_changes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    call(&mut w, c, SET_CREATURE_GORE_LEVEL, &[O(c), F(0.5)]);
+    assert!(w.interface.show_gore, "on by default, as the game's");
+    assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(c)]), [F(0.5)]);
+    w.interface.show_gore = false;
+    for _ in 0..2 {
+        assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(c)]), [F(0.0)]);
+    }
+    assert!(!w.interface.show_gore);
+    assert_eq!(w.get(c).unwrap().gore, 0.5, "the creature keeps its gore");
+    w.interface.show_gore = true;
+    assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(c)]), [F(0.5)]);
+}
+
 #[test]
 fn appearance_gender_race_gore_and_death_effect() {
     let mut w = World::default();
