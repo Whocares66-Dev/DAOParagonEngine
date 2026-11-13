@@ -1352,6 +1352,38 @@ mod tests {
         assert_eq!(slider_value(&pose, 0x36), Some(-0.04));
     }
 
+    /// GetPortraitExpression (0x007FE9C0) returns the record's expression (+0x7C) as stored (0x007FE9D5): no rounding, no
+    /// clamp, no scale, no sign change.
+    #[test]
+    fn the_expression_slider_reads_the_record_as_stored() {
+        for e in [2.75, 0.0, -1.5, 65505.0] {
+            let mut pose = Pose::DEFAULT;
+            pose.expression = e;
+            assert_eq!(slider_value(&pose, 0x39), Some(e));
+        }
+    }
+
+    /// The Expression getter (0x007FE9C0) reads the +0x7C that its setter writes: a value moved in reads back unchanged, and
+    /// moving any other portrait slider leaves it as it was.
+    #[test]
+    fn the_expression_slider_reads_back_what_its_setter_wrote() {
+        let mut pose = Pose::DEFAULT;
+        apply_moves(&mut pose, &[(0x39, 3.25)]);
+        assert_eq!(slider_value(&pose, 0x39), Some(3.25));
+        apply_moves(
+            &mut pose,
+            &[
+                (0x32, 9.0),
+                (0x33, 1.0),
+                (0x34, 2.0),
+                (0x35, 3.0),
+                (0x36, 4.0),
+                (0x38, 5.0),
+            ],
+        );
+        assert_eq!(slider_value(&pose, 0x39), Some(3.25));
+    }
+
     /// A table of rows (appearance, override), each row its own index.
     fn table(
         rows: &[(Option<i32>, &str)],
