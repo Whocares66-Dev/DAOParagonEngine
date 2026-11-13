@@ -159,6 +159,21 @@ pub fn skip_to_state_loop(rows: &StateRows, current: i32, effect: i32) -> i32 {
     at
 }
 
+/// Frames a figure goes unseen before it is let go unposed.
+pub const POSE_GATE_GRACE: u8 = 2;
+
+/// The app's pose gate (creature/pose_gate.rs; a rule of Paragon's own, no exe address): what a gate does this
+/// frame, from whether the figure was seen: the frames unseen so far, and whether it holds (true),
+/// lets go (false) or changes nothing (none).
+pub fn pose_gate_step(unseen: u8, seen: bool, held: bool) -> (u8, Option<bool>) {
+    if seen {
+        (0, held.then_some(false))
+    } else {
+        let unseen = unseen.saturating_add(1);
+        (unseen, (unseen >= POSE_GATE_GRACE && !held).then_some(true))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +265,16 @@ mod tests {
         let rows = StateRows { loops: &never, ..rows };
         assert_eq!(skip_to_state_loop(&rows, 10, 10), 15);
         assert_eq!(first_looping_row(&rows, 10), 15);
+    }
+
+    /// A figure is held after two frames unseen, let go the frame it is seen, and nothing changes in between.
+    #[test]
+    fn a_figure_is_held_after_two_unseen_frames_and_let_go_when_seen() {
+        assert_eq!(pose_gate_step(0, false, false), (1, None));
+        assert_eq!(pose_gate_step(1, false, false), (2, Some(true)));
+        assert_eq!(pose_gate_step(2, false, true), (3, None));
+        assert_eq!(pose_gate_step(7, true, true), (0, Some(false)));
+        assert_eq!(pose_gate_step(0, true, false), (0, None));
     }
 }
 

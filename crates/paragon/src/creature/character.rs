@@ -8,7 +8,8 @@
 //! HeadMorph), filtered here by what the helmet leaves.
 
 use daolib_sys::{CreatureInt, CreatureText, Index, Look, LookItem, Morph, Resolved};
-use paragon_core::animation::character::hero_preset;
+use paragon_core::animation::character::{hero_preset, load_slot_tints};
+pub use paragon_core::model_node::{LodUndrawn, model_file_for_level};
 
 /// What a character is drawn with.
 #[derive(Debug, Default)]
@@ -39,51 +40,8 @@ pub struct CharacterParts {
     /// What could not be resolved, for the log.
     pub notes: Vec<String>,
     /// The model names its holder draws nothing for at a level of detail (`AnimBase` +0x168, four lists by level,
-    /// each 0x10 apart): [`CharacterParts::add_lod_model_name`] fills them, [`lod_file`] asks them.
+    /// each 0x10 apart): [`LodUndrawn::add_lod_model_name`] fills them, [`lod_file`] asks them.
     pub lod_undrawn: LodUndrawn,
-}
-
-/// A model holder's names by the level of detail they are not drawn at (`AnimBase` +0x168: a `StringList` for each of
-/// the four levels, `LEA EAX,[EAX+ECX+0x168]` at 0x00A67BF8 with the level `SHL 4`). Names are kept without their
-/// file's level ("_0"), as the engine's part names are (`CAppearance::PartModelName` 0x0074AB40 cuts it).
-#[derive(Clone, Debug, Default)]
-pub struct LodUndrawn([Vec<String>; 4]);
-
-impl LodUndrawn {
-    /// Whether the level's list holds the name: `StringList::Contains` (0x004C5B30), which compares with case. A level
-    /// past 3 has no list (`CMP ESI,0x3; JA` at 0x00A67BEC).
-    fn contains(&self, name: &str, lod: usize) -> bool {
-        self.0.get(lod).is_some_and(|names| names.iter().any(|n| n == name))
-    }
-}
-
-/// The head model slots `BuildAppearanceModel` (0x006C0DE0) leaves undrawn at the lower levels: `PUSH 0x1` at
-/// 0x006C11CF and `PUSH 0x5` at 0x006C11F9, the eyes and the lashes of `CAppearance::HeadModels` (0x0074B010).
-pub const LOD_UNDRAWN_HEAD_SLOTS: [usize; 2] = [1, 5];
-
-/// The levels of detail those slots are not drawn at: `PUSH 0x2` at 0x006C11CD and `PUSH 0x3` at 0x006C11E2.
-pub const LOD_UNDRAWN_LEVELS: [usize; 2] = [2, 3];
-
-impl CharacterParts {
-    /// `AnimBase::AddLodModelName` (0x00A60B30): the name joins the level's list of names not drawn there, once
-    /// (0x0054B380 pushes it where the list does not hold it).
-    pub fn add_lod_model_name(&mut self, name: &str, lod: usize) {
-        let name = name.strip_suffix("_0").unwrap_or(name);
-        if !self.lod_undrawn.contains(name, lod) {
-            self.lod_undrawn.0[lod].push(name.to_owned());
-        }
-    }
-
-    /// A head part at its slot of the head's models (`CAppearance::HeadModels` 0x0074B010): the eyes and the lashes
-    /// are not drawn at levels 2 and 3, as `BuildAppearanceModel` (0x006C0DE0) tells the holder for an appearance
-    /// with a head of parts (model kinds 4 and 8) before it loads the models.
-    pub fn head_part(&mut self, slot: usize, name: &str) {
-        if LOD_UNDRAWN_HEAD_SLOTS.contains(&slot) {
-            for lod in LOD_UNDRAWN_LEVELS {
-                self.add_lod_model_name(name, lod);
-            }
-        }
-    }
 }
 
 /// A weapon or shield and its two places: the node it hangs from sheathed and the one it is held
@@ -179,34 +137,6 @@ fn model_file(install: &Index, name: &str) -> Option<String> {
 /// last two).
 pub fn lod_file(install: &Index, undrawn: &LodUndrawn, at_lod0: &str, lod: usize) -> Option<String> {
     model_file_for_level(undrawn, at_lod0, lod, |file| install.has(file))
-}
-
-/// [`lod_file`]'s rule over what the resource manager has (`ECResMan::ResMan::HasResource` 0x004C5E40, asked each
-/// `.mmh` name).
-pub fn model_file_for_level(
-    undrawn: &LodUndrawn,
-    at_lod0: &str,
-    lod: usize,
-    has: impl Fn(&str) -> bool,
-) -> Option<String> {
-    const ORDER: [[usize; 4]; 4] = [[0, 1, 2, 3], [1, 0, 2, 3], [2, 1, 0, 3], [3, 2, 1, 0]];
-    let name = at_lod0.strip_suffix("_0").unwrap_or(at_lod0);
-    if name.is_empty() || undrawn.contains(name, lod) {
-        return None;
-    }
-    let file = ORDER
-        .get(lod)?
-        .iter()
-        .map(|k| format!("{name}_{k}"))
-        .find(|file| has(&format!("{file}.mmh")))
-        .unwrap_or_else(|| {
-            if has(&format!("{name}.mmh")) {
-                name.to_owned()
-            } else {
-                format!("{name}_0")
-            }
-        });
-    Some(file)
 }
 
 /// The models a creature's template (`.utc`, no extension) is drawn with.
@@ -371,9 +301,7 @@ pub fn template_look(install: &Index, utc: &str, equipment: Vec<LookItem>) -> Op
     })
 }
 
-/// m2da_base's numbers of the tint override, material type and heraldry tables.
-const TINT_OVERRIDE: i32 = 87;
-const MATERIAL_TYPES: i32 = 89;
+/// m2da_base's number of the heraldry table.
 const HERALDRY: i32 = 99;
 
 /// A text cell of a merged table, none where it is empty.
@@ -383,36 +311,6 @@ fn text_cell(install: &Index, table: i32, row: i32, column: &str) -> Option<Stri
         .ok()
         .and_then(|c| c.text().map(str::to_owned))
         .filter(|t| !t.is_empty())
-}
-
-/// `TintFile::LoadMaterialTypeTint` (0x00749AE0): the tint file an item's material type gives its slot, `file` being
-/// a table's TintFile cell for a row. None for row 0 (0x00749AE4), else the cell of the row of materialtypes
-/// ([`MATERIAL_TYPES`], pushed at 0x00749AF2), whatever its sign; none where the cell is empty
-/// (`LoadFromGdaRowAndMerge` 0x007499B0 at 0x00749A17).
-pub fn load_material_type_tint(row: i32, file: impl Fn(i32, i32) -> Option<String>) -> Option<String> {
-    (row != 0)
-        .then(|| file(MATERIAL_TYPES, row))
-        .flatten()
-        .filter(|f| !f.is_empty())
-}
-
-/// `TintFile::LoadTintOverride` (0x00749B10): the tint file an item's tint override gives its slot, `file` being a
-/// table's TintFile cell for a row. None for row 0 (0x00749B14), else the cell of the row of tint_override
-/// ([`TINT_OVERRIDE`], pushed at 0x00749B22), whatever its sign; none where the cell is empty
-/// (`LoadFromGdaRowAndMerge` 0x007499B0 at 0x00749A17).
-pub fn load_tint_override(row: i32, file: impl Fn(i32, i32) -> Option<String>) -> Option<String> {
-    (row != 0)
-        .then(|| file(TINT_OVERRIDE, row))
-        .flatten()
-        .filter(|f| !f.is_empty())
-}
-
-/// `CAppearance::LoadSlotTints` (0x00749BE0): the tint file a slot's item is coloured with. The material's
-/// ([`load_material_type_tint`]) first, then the override's ([`load_tint_override`]) over it;
-/// both copy all of the colours (`TintBlock::CopyColors` 0x007481A0), so the override's file, where it has one, is the
-/// one used. Cailan's armour is `tint_override_kcc`'s.
-pub fn load_slot_tints(material: i32, tint_override: i32, file: impl Fn(i32, i32) -> Option<String>) -> Option<String> {
-    load_tint_override(tint_override, &file).or_else(|| load_material_type_tint(material, &file))
 }
 
 fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
@@ -516,7 +414,7 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
         ];
         for (slot, (name, keep)) in resolved.head_models.iter().zip(kept).enumerate() {
             if keep && let Some(found) = model(name, &mut parts) {
-                parts.head_part(slot, &found);
+                parts.lod_undrawn.head_part(slot, &found);
                 parts.pieces.push(found);
             }
         }
@@ -715,7 +613,7 @@ fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) 
                     })
                     .collect();
                 for (slot, part) in &slots {
-                    parts.head_part(*slot, part);
+                    parts.lod_undrawn.head_part(*slot, part);
                 }
                 morph.parts = slots.into_iter().map(|(_, part)| part).collect();
                 parts.head = Some(morph);
@@ -728,136 +626,6 @@ fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The file `model_file_for_level` answers with these `.mmh` files there and nothing on the holder's lists.
-    fn level_file(there: &[&str], name: &str, lod: usize) -> Option<String> {
-        model_file_for_level(&LodUndrawn::default(), name, lod, |file| there.contains(&file))
-    }
-
-    /// The lists of a holder told these names are not drawn at these levels.
-    fn undrawn(names: &[(&str, usize)]) -> LodUndrawn {
-        let mut parts = CharacterParts::default();
-        for (name, lod) in names {
-            parts.add_lod_model_name(name, *lod);
-        }
-        parts.lod_undrawn
-    }
-
-    /// 0x00A67C03: an empty name has no file, whatever is there.
-    #[test]
-    fn an_empty_name_has_no_file_at_any_level() {
-        for lod in 0..4 {
-            assert_eq!(level_file(&[".mmh", "_0.mmh", "_2.mmh", "_3.mmh"], "", lod), None);
-        }
-    }
-
-    /// 0x00A67C14: a name on the level's list has no file there, its files being there or not.
-    #[test]
-    fn a_name_on_the_levels_list_has_no_file() {
-        let lists = undrawn(&[("eyes", 2), ("eyes", 3)]);
-        let has = |file: &str| ["eyes_0.mmh", "eyes_2.mmh", "eyes_3.mmh"].contains(&file);
-        assert_eq!(model_file_for_level(&lists, "eyes", 2, has), None);
-        assert_eq!(model_file_for_level(&lists, "eyes", 3, has), None);
-        assert_eq!(model_file_for_level(&lists, "eyes", 3, |_| false), None);
-    }
-
-    /// The lists are one a level (+0x168 + level * 0x10): a name on another level's list is answered.
-    #[test]
-    fn a_list_refuses_at_its_own_level_only() {
-        let lists = undrawn(&[("eyes", 2)]);
-        let has = |file: &str| file == "eyes_0.mmh";
-        assert_eq!(model_file_for_level(&lists, "eyes", 0, has).as_deref(), Some("eyes_0"));
-        assert_eq!(model_file_for_level(&lists, "eyes", 3, has).as_deref(), Some("eyes_0"));
-        assert_eq!(model_file_for_level(&lists, "eyes", 2, has), None);
-    }
-
-    /// `StringList::Contains` (0x004C5B30) compares whole names with case.
-    #[test]
-    fn a_list_matches_the_whole_name_with_case() {
-        let lists = undrawn(&[("eyes", 2)]);
-        let has = |file: &str| file.ends_with("_0.mmh");
-        assert_eq!(model_file_for_level(&lists, "Eyes", 2, has).as_deref(), Some("Eyes_0"));
-        assert_eq!(
-            model_file_for_level(&lists, "eyesa", 2, has).as_deref(),
-            Some("eyesa_0")
-        );
-        assert_eq!(model_file_for_level(&lists, "eye", 2, has).as_deref(), Some("eye_0"));
-    }
-
-    /// The loop at 0x00A67C33 over the level's row of g_modelLodOrder (0x00B03B98): the first file there in the row's order.
-    #[test]
-    fn the_first_file_of_the_levels_row_is_taken() {
-        let rows = [[0, 1, 2, 3], [1, 0, 2, 3], [2, 1, 0, 3], [3, 2, 1, 0]];
-        for (lod, row) in rows.iter().enumerate() {
-            // With the row's first `gone` files missing, the next of the row is the one taken.
-            for gone in 0..4 {
-                let there: Vec<String> = row[gone..].iter().map(|k| format!("body_{k}.mmh")).collect();
-                let there: Vec<&str> = there.iter().map(String::as_str).chain(["body.mmh"]).collect();
-                assert_eq!(
-                    level_file(&there, "body", lod),
-                    Some(format!("body_{}", row[gone])),
-                    "level {lod}, the row's first {gone} missing"
-                );
-            }
-        }
-    }
-
-    /// 0x00A67C84: with no file of any level, the name alone where its file is there.
-    #[test]
-    fn the_bare_file_is_taken_where_no_levels_file_is_there() {
-        for lod in 0..4 {
-            assert_eq!(level_file(&["body.mmh"], "body", lod).as_deref(), Some("body"));
-        }
-    }
-
-    /// 0x00A67CAB: with no file at all, the name with level 0's suffix.
-    #[test]
-    fn level_0s_name_is_answered_where_no_file_is_there() {
-        for lod in 0..4 {
-            assert_eq!(level_file(&[], "body", lod).as_deref(), Some("body_0"));
-        }
-    }
-
-    /// 0x00A67CBB: the answer has no `.mmh`.
-    #[test]
-    fn the_answer_is_without_its_extension() {
-        for there in [&["body_2.mmh"][..], &["body.mmh"], &[]] {
-            let file = level_file(there, "body", 2).expect("a file");
-            assert!(!file.ends_with(".mmh"), "{file}");
-        }
-    }
-
-    /// The file a part is drawn with at 0, as Paragon passes it, is the engine's name with "_0": the other levels'
-    /// files are the name's, and the lists hold names (`CAppearance::PartModelName` 0x0074AB40 cuts the level).
-    #[test]
-    fn level_0s_file_stands_for_its_name() {
-        assert_eq!(
-            level_file(&["body_0.mmh", "body_3.mmh"], "body_0", 3).as_deref(),
-            Some("body_3")
-        );
-        let lists = undrawn(&[("eyes_0", 2)]);
-        assert_eq!(model_file_for_level(&lists, "eyes_0", 2, |_| true), None);
-        assert_eq!(model_file_for_level(&lists, "eyes", 2, |_| true), None);
-    }
-
-    /// `BuildAppearanceModel` (0x006C0DE0) lists the head's eyes and lashes (slots 1 and 5) at levels 2 and 3 and no
-    /// other head part, so they alone lose their file there.
-    #[test]
-    fn a_heads_eyes_and_lashes_are_not_drawn_at_the_lower_levels() {
-        assert_eq!((LOD_UNDRAWN_HEAD_SLOTS, LOD_UNDRAWN_LEVELS), ([1, 5], [2, 3]));
-        let mut parts = CharacterParts::default();
-        let names = ["face_0", "eyes_0", "hair_0", "beard_0", "", "lashes_0"];
-        for (slot, name) in names.iter().enumerate() {
-            parts.head_part(slot, name);
-        }
-        for (slot, name) in names.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
-            for lod in [0, 2, 3] {
-                let file = model_file_for_level(&parts.lod_undrawn, name, lod, |_| true);
-                let undrawn = LOD_UNDRAWN_HEAD_SLOTS.contains(&slot) && LOD_UNDRAWN_LEVELS.contains(&lod);
-                assert_eq!(file.is_none(), undrawn, "{name} at {lod}");
-            }
-        }
-    }
 
     /// What is worn is the item objects': a save's material over the template's, and ammunition with no template at all.
     #[test]
@@ -975,110 +743,6 @@ mod tests {
         };
         let parts = assemble(&install, "camp_bodahn").expect("assembled");
         assert!(parts.head.as_ref().is_some_and(|m| !m.parts.is_empty()), "{parts:?}");
-    }
-
-    /// A table of TintFile cells: (table, row, file).
-    fn tint_cells(cells: &[(i32, i32, &str)]) -> impl Fn(i32, i32) -> Option<String> {
-        let cells: Vec<(i32, i32, String)> = cells.iter().map(|(t, r, f)| (*t, *r, f.to_string())).collect();
-        move |table, row| {
-            cells
-                .iter()
-                .find(|(t, r, _)| (*t, *r) == (table, row))
-                .map(|(_, _, f)| f.clone())
-        }
-    }
-
-    /// 0x00749AE4: a material row of 0 is not looked up, whatever row 0 of materialtypes holds.
-    #[test]
-    fn a_material_row_of_0_gives_no_tint() {
-        let looked = std::cell::Cell::new(false);
-        let file = |_: i32, _: i32| {
-            looked.set(true);
-            Some("t_row0.tnt".to_owned())
-        };
-        assert_eq!(load_material_type_tint(0, file), None);
-        assert!(!looked.get(), "row 0 was looked up");
-    }
-
-    /// 0x00749AF2: any other row, a negative one too, is looked up in materialtypes and its file is the slot's.
-    #[test]
-    fn a_material_row_other_than_0_is_looked_up_in_materialtypes() {
-        let file = tint_cells(&[
-            (MATERIAL_TYPES, 5, "t_iron.tnt"),
-            (MATERIAL_TYPES, -3, "t_neg.tnt"),
-            (TINT_OVERRIDE, 5, "t_wrong.tnt"),
-        ]);
-        assert_eq!(load_material_type_tint(5, &file).as_deref(), Some("t_iron.tnt"));
-        assert_eq!(load_material_type_tint(-3, &file).as_deref(), Some("t_neg.tnt"));
-        assert_eq!(load_material_type_tint(6, &file), None);
-    }
-
-    /// 0x00749A17: a row whose cell is empty gives no tint.
-    #[test]
-    fn an_empty_material_cell_gives_no_tint() {
-        let file = tint_cells(&[(MATERIAL_TYPES, 5, "")]);
-        assert_eq!(load_material_type_tint(5, &file), None);
-        assert_eq!(load_slot_tints(5, 0, &file), None);
-    }
-
-    /// LoadSlotTints (0x00749BE0) applies the material's tint first and the override's over it, each copying all colours
-    /// (CopyColors 0x007481A0): the override's file wins where it has one, the material's stands where it has none.
-    #[test]
-    fn a_tint_override_replaces_the_materials_tint() {
-        let file = tint_cells(&[
-            (MATERIAL_TYPES, 5, "t_iron.tnt"),
-            (TINT_OVERRIDE, 7, "t_kcc.tnt"),
-            (TINT_OVERRIDE, 8, ""),
-        ]);
-        assert_eq!(load_slot_tints(5, 7, &file).as_deref(), Some("t_kcc.tnt"));
-        assert_eq!(load_slot_tints(0, 7, &file).as_deref(), Some("t_kcc.tnt"));
-        assert_eq!(load_slot_tints(5, 0, &file).as_deref(), Some("t_iron.tnt"));
-        assert_eq!(load_slot_tints(5, 8, &file).as_deref(), Some("t_iron.tnt"));
-        assert_eq!(load_slot_tints(5, 9, &file).as_deref(), Some("t_iron.tnt"));
-        assert_eq!(load_slot_tints(0, 0, &file), None);
-    }
-
-    /// 0x00749B14: a tint-override row of 0 is not looked up, whatever row 0 of tint_override holds; the material's
-    /// tint stands.
-    #[test]
-    fn a_tint_override_row_of_0_gives_no_tint() {
-        let looked = std::cell::Cell::new(false);
-        let file = |table: i32, row: i32| {
-            if table == TINT_OVERRIDE {
-                looked.set(true);
-                return Some("t_row0.tnt".to_owned());
-            }
-            ((table, row) == (MATERIAL_TYPES, 5)).then(|| "t_iron.tnt".to_owned())
-        };
-        assert_eq!(load_tint_override(0, &file), None);
-        assert_eq!(load_slot_tints(5, 0, &file).as_deref(), Some("t_iron.tnt"));
-        assert!(!looked.get(), "row 0 was looked up");
-    }
-
-    /// 0x00749B22: any other row, a negative one too, is looked up in tint_override and its file is the slot's.
-    #[test]
-    fn a_tint_override_row_other_than_0_is_looked_up_in_tint_override() {
-        let file = tint_cells(&[
-            (TINT_OVERRIDE, 7, "t_kcc.tnt"),
-            (TINT_OVERRIDE, -2, "t_neg.tnt"),
-            (MATERIAL_TYPES, 7, "t_wrong.tnt"),
-            (MATERIAL_TYPES, 5, "t_iron.tnt"),
-        ]);
-        assert_eq!(load_tint_override(7, &file).as_deref(), Some("t_kcc.tnt"));
-        assert_eq!(load_tint_override(-2, &file).as_deref(), Some("t_neg.tnt"));
-        assert_eq!(load_tint_override(8, &file), None);
-        assert_eq!(load_slot_tints(5, -2, &file).as_deref(), Some("t_neg.tnt"));
-    }
-
-    /// 0x00749A17: an override row whose cell is empty or missing gives nothing, and the material's tint stands.
-    #[test]
-    fn an_empty_tint_override_cell_leaves_the_materials_tint() {
-        let file = tint_cells(&[(TINT_OVERRIDE, 7, ""), (MATERIAL_TYPES, 5, "t_iron.tnt")]);
-        assert_eq!(load_tint_override(7, &file), None);
-        assert_eq!(load_tint_override(9, &file), None);
-        assert_eq!(load_slot_tints(5, 7, &file).as_deref(), Some("t_iron.tnt"));
-        assert_eq!(load_slot_tints(5, 9, &file).as_deref(), Some("t_iron.tnt"));
-        assert_eq!(load_slot_tints(0, 7, &file), None);
     }
 
     /// The tests below share the one made head (MADE_HEAD): each holds this while it makes heads.

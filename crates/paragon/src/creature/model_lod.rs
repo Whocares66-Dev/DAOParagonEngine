@@ -35,6 +35,7 @@
 
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
+pub use paragon_core::model_node::{CLONE_UNAVAILABLE_LEVELS, level_bit, lod_of_band, lod_of_band_unavailable};
 
 pub struct ModelLodPlugin;
 
@@ -45,11 +46,6 @@ impl Plugin for ModelLodPlugin {
             show_lod.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
         );
     }
-}
-
-/// The bit of a level of detail in a mesh's mask.
-pub const fn level_bit(lod: usize) -> u8 {
-    1 << lod
 }
 
 /// A creature's meshes, each with the levels of detail it is drawn at, and the level drawn now: a component of its figure
@@ -109,33 +105,6 @@ impl ModelLods {
     }
 }
 
-/// The level of detail a band draws (AnimBase slot 0x44, 0x00A5D5D0): its row of g_modelLodOrder, the first level not
-/// unavailable, level 1 always unavailable (0x00A5CB10's `| 2`); no band is band 0's row (0x00617020).
-pub fn lod_of_band(band: Option<i32>) -> usize {
-    lod_of_band_unavailable(band, 0)
-}
-
-/// The levels `CCObject::SetUnavailableLevels` (0x00695220 -> `AnimBase::SetUnavailableLevels` 0x00A5CAE0) gives the clone the
-/// book's paperdoll draws (`GUIPaperdoll::RefreshPaperCreature` 0x007B8600: `PUSH 0xE` at 0x007B86B3, CALL 0x00695220 at
-/// 0x007B86BE) and the portrait renderer's (`PortraitRenderer::Setup` 0x007F3E20: `PUSH 0xE` at 0x007F4005, CALL at 0x007F4009):
-/// levels 1, 2 and 3 unavailable, so the clone draws level 0 whatever its band.
-pub const CLONE_UNAVAILABLE_LEVELS: u8 = 0xE;
-
-/// The level of detail a band draws with a holder's unavailable levels (`mask`, holder +0x15C, set by `SetUnavailableLevels`):
-/// the first level of the band's row not unavailable. Level 1 is always unavailable (0x00A5CB10's `| 2`).
-pub fn lod_of_band_unavailable(band: Option<i32>, mask: u8) -> usize {
-    const ORDER: [[usize; 4]; 4] = [[0, 1, 2, 3], [1, 0, 2, 3], [2, 1, 0, 3], [3, 2, 1, 0]];
-    let unavailable: u8 = level_bit(1) | mask;
-    let row = band
-        .and_then(|b| usize::try_from(b).ok())
-        .filter(|&b| b < 4)
-        .unwrap_or(0);
-    ORDER[row]
-        .into_iter()
-        .find(|&lod| unavailable & level_bit(lod) == 0)
-        .unwrap_or(row)
-}
-
 /// Shows each creature's meshes of the level its band draws and hides the rest, where the level changed. A change after the
 /// first is the exe's model of another level taking over (`AnimModelLods::ActivatePendingModel` 0x00A68910 ->
 /// `AnimBase::OnModelActivated` 0x00A5D660 in mode 1), which calls back `CCCreature::OnModelLoaded` (0x006C04C0,
@@ -180,52 +149,6 @@ fn show_lod(
     }
     for object in swapped {
         paragon_core::on_model_loaded(&mut world.0, object, paragon_core::MODEL_LEVEL_SWAPPED); // CALL [+0x160] at 0x00A5D6A7
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_band_draws_its_level_and_never_level_1() {
-        assert_eq!(lod_of_band(None), 0);
-        assert_eq!(lod_of_band(Some(0)), 0);
-        assert_eq!(lod_of_band(Some(1)), 0);
-        assert_eq!(lod_of_band(Some(2)), 2);
-        assert_eq!(lod_of_band(Some(3)), 3);
-        assert_eq!(lod_of_band(Some(-1)), 0);
-    }
-
-    /// `CCObject::SetUnavailableLevels(0xE)` (0x00695220, the JZ at 0x0069522D not taken): a clone draws level 0 in every band.
-    #[test]
-    fn set_unavailable_levels_of_a_clone_draw_level_0_in_every_band() {
-        /// Fixture: every band a figure can be in (none, then 0 to 3).
-        const BANDS: [Option<i32>; 5] = [None, Some(0), Some(1), Some(2), Some(3)];
-        for band in BANDS {
-            assert_eq!(lod_of_band_unavailable(band, CLONE_UNAVAILABLE_LEVELS), 0);
-        }
-        /// Fixture: a band whose own level is available when nothing is masked.
-        const MID_BAND: i32 = 2;
-        assert_eq!(lod_of_band_unavailable(Some(MID_BAND), 0), MID_BAND as usize);
-    }
-
-    /// A cut actor's lod -1 (`ForceModelLevel` 0x007CD160: 0xF) leaves no level free, so the band's choice takes the band
-    /// itself (0x00A5D5D0), level 1 included; a lod of 2 draws level 2 in every band.
-    #[test]
-    fn lod_level_from_band_0x00a5d5d0_with_a_forced_level() {
-        /// Fixture: every band a figure can be in.
-        const BANDS: [i32; 4] = [0, 1, 2, 3];
-        let none_free = paragon_core::forced_unavailable_levels(-1);
-        for band in BANDS {
-            assert_eq!(lod_of_band_unavailable(Some(band), none_free), band as usize);
-        }
-        /// Fixture: a cut actor's lod 2.
-        const LOD_2: i32 = 2;
-        let only_2 = paragon_core::forced_unavailable_levels(LOD_2);
-        for band in BANDS {
-            assert_eq!(lod_of_band_unavailable(Some(band), only_2), LOD_2 as usize);
-        }
     }
 }
 

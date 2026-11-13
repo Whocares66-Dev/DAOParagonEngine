@@ -24,9 +24,7 @@ use crate::creature::figure::FigureOf;
 use bevy::animation::{AnimatedBy, AnimationPlayer};
 use bevy::app::{AnimationSystems, PostUpdate};
 use bevy::prelude::*;
-
-/// Frames a figure goes unseen before it is let go unposed.
-const GRACE: u8 = 2;
+use paragon_core::animation::pose_gate_step;
 
 /// A figure's pose state: a component of the figure's entity (figure.rs: it holds the figure's bones and meshes).
 #[derive(Component, Default)]
@@ -54,17 +52,6 @@ impl Plugin for PoseGatePlugin {
                 .before(bevy::animation::animate_targets)
                 .in_set(AnimationSystems),
         );
-    }
-}
-
-/// What a gate does this frame, from whether the figure was seen: the frames unseen so far, and whether it holds (true),
-/// lets go (false) or changes nothing (none).
-fn step(unseen: u8, seen: bool, held: bool) -> (u8, Option<bool>) {
-    if seen {
-        (0, held.then_some(false))
-    } else {
-        let unseen = unseen.saturating_add(1);
-        (unseen, (unseen >= GRACE && !held).then_some(true))
     }
 }
 
@@ -96,7 +83,7 @@ fn gate_poses(
         }
         let seen = gate.meshes.iter().any(|&e| meshes.get(e).is_ok_and(|v| v.get()));
         let held = !gate.held.is_empty();
-        let (unseen, change) = step(gate.unseen, seen, held);
+        let (unseen, change) = pose_gate_step(gate.unseen, seen, held);
         gate.unseen = unseen;
         match change {
             Some(true) => {
@@ -123,16 +110,6 @@ fn gate_poses(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A figure is held after two frames unseen, let go the frame it is seen, and nothing changes in between.
-    #[test]
-    fn a_figure_is_held_after_two_unseen_frames_and_let_go_when_seen() {
-        assert_eq!(step(0, false, false), (1, None));
-        assert_eq!(step(1, false, false), (2, Some(true)));
-        assert_eq!(step(2, false, true), (3, None));
-        assert_eq!(step(7, true, true), (0, Some(false)));
-        assert_eq!(step(0, true, false), (0, None));
-    }
 
     use bevy::animation::{AnimationClip, AnimationPlugin, AnimationTargetId};
     use bevy::time::TimeUpdateStrategy;

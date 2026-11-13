@@ -60,7 +60,7 @@ const WEAPON_SLOTS: [i32; 3] = [SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO];
 /// The m2da tables items read: bitm_base, materialtypes, itemstatdefines, itemstats,
 /// materialrules, itemprps (DAOLib dev/gda_tables.csv).
 pub(crate) const BITM_BASE: i32 = 6;
-const MATERIAL_TYPES: i32 = 89;
+pub const MATERIAL_TYPES: i32 = 89;
 const ITEM_STAT_DEFINES: i32 = 109;
 const ITEM_STATS: i32 = 110;
 const MATERIAL_RULES: i32 = 159;

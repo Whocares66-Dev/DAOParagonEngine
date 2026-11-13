@@ -1,6 +1,8 @@
 //! A model made by its name, with or without its extension (`Eclipse::IGraphicsInternal::CreateModelNode`, 0x005275C0:
 //! the graphics interface's slot 0x88, which makes a crust model over a target through the structures manager's
-//! `CreateCrustObject` 0x005733C0, or `CreateCrustObjectDirect` 0x00579EB0 on the streaming thread), as a pure rule.
+//! `CreateCrustObject` 0x005733C0, or `CreateCrustObjectDirect` 0x00579EB0 on the streaming thread), as a pure rule; and
+//! a model's levels of detail: the file each level is drawn with, the names a holder leaves undrawn at a level, and the
+//! level a band draws (moved from the app's creature/character.rs and creature/model_lod.rs, #392).
 
 /// What the second attempt adds to the name (the wide string at 0x00AF6C70).
 pub const MODEL_EXTENSION: &str = ".mmh";
@@ -14,6 +16,109 @@ pub const MODEL_EXTENSION: &str = ".mmh";
 /// unchanged and are `create`'s own.
 pub fn create_model_node<T, E>(name: &str, mut create: impl FnMut(&str) -> Result<T, E>) -> Result<T, E> {
     create(name).or_else(|_| create(&format!("{name}{MODEL_EXTENSION}")))
+}
+
+/// g_modelLodOrder (0x00B03B98): for each level of detail, the levels tried in order for a model's file (`AnimBase`
+/// 0x00A67C33) and for the level a band draws (0x00A5D5D0).
+pub const MODEL_LOD_ORDER: [[usize; 4]; 4] = [[0, 1, 2, 3], [1, 0, 2, 3], [2, 1, 0, 3], [3, 2, 1, 0]];
+
+/// The bit of a level of detail in a mesh's mask.
+pub const fn level_bit(lod: usize) -> u8 {
+    1 << lod
+}
+
+/// The head model slots `BuildAppearanceModel` (0x006C0DE0) leaves undrawn at the lower levels: `PUSH 0x1` at
+/// 0x006C11CF and `PUSH 0x5` at 0x006C11F9, the eyes and the lashes of `CAppearance::HeadModels` (0x0074B010).
+pub const LOD_UNDRAWN_HEAD_SLOTS: [usize; 2] = [1, 5];
+
+/// The levels of detail those slots are not drawn at: `PUSH 0x2` at 0x006C11CD and `PUSH 0x3` at 0x006C11E2.
+pub const LOD_UNDRAWN_LEVELS: [usize; 2] = [2, 3];
+
+/// A model holder's names by the level of detail they are not drawn at (`AnimBase` +0x168: a `StringList` for each of
+/// the four levels, `LEA EAX,[EAX+ECX+0x168]` at 0x00A67BF8 with the level `SHL 4`). Names are kept without their
+/// file's level ("_0"), as the engine's part names are (`CAppearance::PartModelName` 0x0074AB40 cuts it).
+#[derive(Clone, Debug, Default)]
+pub struct LodUndrawn([Vec<String>; 4]);
+
+impl LodUndrawn {
+    /// Whether the level's list holds the name: `StringList::Contains` (0x004C5B30), which compares with case. A level
+    /// past 3 has no list (`CMP ESI,0x3; JA` at 0x00A67BEC).
+    fn contains(&self, name: &str, lod: usize) -> bool {
+        self.0.get(lod).is_some_and(|names| names.iter().any(|n| n == name))
+    }
+
+    /// `AnimBase::AddLodModelName` (0x00A60B30): the name joins the level's list of names not drawn there, once
+    /// (0x0054B380 pushes it where the list does not hold it).
+    pub fn add_lod_model_name(&mut self, name: &str, lod: usize) {
+        let name = name.strip_suffix("_0").unwrap_or(name);
+        if !self.contains(name, lod) {
+            self.0[lod].push(name.to_owned());
+        }
+    }
+
+    /// A head part at its slot of the head's models (`CAppearance::HeadModels` 0x0074B010): the eyes and the lashes
+    /// are not drawn at levels 2 and 3, as `BuildAppearanceModel` (0x006C0DE0) tells the holder for an appearance
+    /// with a head of parts (model kinds 4 and 8) before it loads the models.
+    pub fn head_part(&mut self, slot: usize, name: &str) {
+        if LOD_UNDRAWN_HEAD_SLOTS.contains(&slot) {
+            for lod in LOD_UNDRAWN_LEVELS {
+                self.add_lod_model_name(name, lod);
+            }
+        }
+    }
+}
+
+/// [`lod_file`]'s rule over what the resource manager has (`ECResMan::ResMan::HasResource` 0x004C5E40, asked each
+/// `.mmh` name).
+pub fn model_file_for_level(
+    undrawn: &LodUndrawn,
+    at_lod0: &str,
+    lod: usize,
+    has: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let name = at_lod0.strip_suffix("_0").unwrap_or(at_lod0);
+    if name.is_empty() || undrawn.contains(name, lod) {
+        return None;
+    }
+    let file = MODEL_LOD_ORDER
+        .get(lod)?
+        .iter()
+        .map(|k| format!("{name}_{k}"))
+        .find(|file| has(&format!("{file}.mmh")))
+        .unwrap_or_else(|| {
+            if has(&format!("{name}.mmh")) {
+                name.to_owned()
+            } else {
+                format!("{name}_0")
+            }
+        });
+    Some(file)
+}
+
+/// The level of detail a band draws (AnimBase slot 0x44, 0x00A5D5D0): its row of g_modelLodOrder, the first level not
+/// unavailable, level 1 always unavailable (0x00A5CB10's `| 2`); no band is band 0's row (0x00617020).
+pub fn lod_of_band(band: Option<i32>) -> usize {
+    lod_of_band_unavailable(band, 0)
+}
+
+/// The levels `CCObject::SetUnavailableLevels` (0x00695220 -> `AnimBase::SetUnavailableLevels` 0x00A5CAE0) gives the clone the
+/// book's paperdoll draws (`GUIPaperdoll::RefreshPaperCreature` 0x007B8600: `PUSH 0xE` at 0x007B86B3, CALL 0x00695220 at
+/// 0x007B86BE) and the portrait renderer's (`PortraitRenderer::Setup` 0x007F3E20: `PUSH 0xE` at 0x007F4005, CALL at 0x007F4009):
+/// levels 1, 2 and 3 unavailable, so the clone draws level 0 whatever its band.
+pub const CLONE_UNAVAILABLE_LEVELS: u8 = 0xE;
+
+/// The level of detail a band draws with a holder's unavailable levels (`mask`, holder +0x15C, set by `SetUnavailableLevels`):
+/// the first level of the band's row not unavailable. Level 1 is always unavailable (0x00A5CB10's `| 2`).
+pub fn lod_of_band_unavailable(band: Option<i32>, mask: u8) -> usize {
+    let unavailable: u8 = level_bit(1) | mask;
+    let row = band
+        .and_then(|b| usize::try_from(b).ok())
+        .filter(|&b| b < 4)
+        .unwrap_or(0);
+    MODEL_LOD_ORDER[row]
+        .into_iter()
+        .find(|&lod| unavailable & level_bit(lod) == 0)
+        .unwrap_or(row)
 }
 
 #[cfg(test)]
@@ -59,5 +164,176 @@ mod tests {
         let made = create_model_node("nothing", maker(&["other.mmh"], &mut asked));
         assert_eq!(made, Err("no nothing.mmh".to_owned()));
         assert_eq!(asked, ["nothing", "nothing.mmh"]);
+    }
+
+    /// The file `model_file_for_level` answers with these `.mmh` files there and nothing on the holder's lists.
+    fn level_file(there: &[&str], name: &str, lod: usize) -> Option<String> {
+        model_file_for_level(&LodUndrawn::default(), name, lod, |file| there.contains(&file))
+    }
+
+    /// The lists of a holder told these names are not drawn at these levels.
+    fn undrawn(names: &[(&str, usize)]) -> LodUndrawn {
+        let mut lists = LodUndrawn::default();
+        for (name, lod) in names {
+            lists.add_lod_model_name(name, *lod);
+        }
+        lists
+    }
+
+    /// 0x00A67C03: an empty name has no file, whatever is there.
+    #[test]
+    fn an_empty_name_has_no_file_at_any_level() {
+        for lod in 0..4 {
+            assert_eq!(level_file(&[".mmh", "_0.mmh", "_2.mmh", "_3.mmh"], "", lod), None);
+        }
+    }
+
+    /// 0x00A67C14: a name on the level's list has no file there, its files being there or not.
+    #[test]
+    fn a_name_on_the_levels_list_has_no_file() {
+        let lists = undrawn(&[("eyes", 2), ("eyes", 3)]);
+        let has = |file: &str| ["eyes_0.mmh", "eyes_2.mmh", "eyes_3.mmh"].contains(&file);
+        assert_eq!(model_file_for_level(&lists, "eyes", 2, has), None);
+        assert_eq!(model_file_for_level(&lists, "eyes", 3, has), None);
+        assert_eq!(model_file_for_level(&lists, "eyes", 3, |_| false), None);
+    }
+
+    /// The lists are one a level (+0x168 + level * 0x10): a name on another level's list is answered.
+    #[test]
+    fn a_list_refuses_at_its_own_level_only() {
+        let lists = undrawn(&[("eyes", 2)]);
+        let has = |file: &str| file == "eyes_0.mmh";
+        assert_eq!(model_file_for_level(&lists, "eyes", 0, has).as_deref(), Some("eyes_0"));
+        assert_eq!(model_file_for_level(&lists, "eyes", 3, has).as_deref(), Some("eyes_0"));
+        assert_eq!(model_file_for_level(&lists, "eyes", 2, has), None);
+    }
+
+    /// `StringList::Contains` (0x004C5B30) compares whole names with case.
+    #[test]
+    fn a_list_matches_the_whole_name_with_case() {
+        let lists = undrawn(&[("eyes", 2)]);
+        let has = |file: &str| file.ends_with("_0.mmh");
+        assert_eq!(model_file_for_level(&lists, "Eyes", 2, has).as_deref(), Some("Eyes_0"));
+        assert_eq!(
+            model_file_for_level(&lists, "eyesa", 2, has).as_deref(),
+            Some("eyesa_0")
+        );
+        assert_eq!(model_file_for_level(&lists, "eye", 2, has).as_deref(), Some("eye_0"));
+    }
+
+    /// The loop at 0x00A67C33 over the level's row of g_modelLodOrder (0x00B03B98): the first file there in the row's order.
+    #[test]
+    fn the_first_file_of_the_levels_row_is_taken() {
+        let rows = [[0, 1, 2, 3], [1, 0, 2, 3], [2, 1, 0, 3], [3, 2, 1, 0]];
+        for (lod, row) in rows.iter().enumerate() {
+            // With the row's first `gone` files missing, the next of the row is the one taken.
+            for gone in 0..4 {
+                let there: Vec<String> = row[gone..].iter().map(|k| format!("body_{k}.mmh")).collect();
+                let there: Vec<&str> = there.iter().map(String::as_str).chain(["body.mmh"]).collect();
+                assert_eq!(
+                    level_file(&there, "body", lod),
+                    Some(format!("body_{}", row[gone])),
+                    "level {lod}, the row's first {gone} missing"
+                );
+            }
+        }
+    }
+
+    /// 0x00A67C84: with no file of any level, the name alone where its file is there.
+    #[test]
+    fn the_bare_file_is_taken_where_no_levels_file_is_there() {
+        for lod in 0..4 {
+            assert_eq!(level_file(&["body.mmh"], "body", lod).as_deref(), Some("body"));
+        }
+    }
+
+    /// 0x00A67CAB: with no file at all, the name with level 0's suffix.
+    #[test]
+    fn level_0s_name_is_answered_where_no_file_is_there() {
+        for lod in 0..4 {
+            assert_eq!(level_file(&[], "body", lod).as_deref(), Some("body_0"));
+        }
+    }
+
+    /// 0x00A67CBB: the answer has no `.mmh`.
+    #[test]
+    fn the_answer_is_without_its_extension() {
+        for there in [&["body_2.mmh"][..], &["body.mmh"], &[]] {
+            let file = level_file(there, "body", 2).expect("a file");
+            assert!(!file.ends_with(".mmh"), "{file}");
+        }
+    }
+
+    /// The file a part is drawn with at 0, as Paragon passes it, is the engine's name with "_0": the other levels'
+    /// files are the name's, and the lists hold names (`CAppearance::PartModelName` 0x0074AB40 cuts the level).
+    #[test]
+    fn level_0s_file_stands_for_its_name() {
+        assert_eq!(
+            level_file(&["body_0.mmh", "body_3.mmh"], "body_0", 3).as_deref(),
+            Some("body_3")
+        );
+        let lists = undrawn(&[("eyes_0", 2)]);
+        assert_eq!(model_file_for_level(&lists, "eyes_0", 2, |_| true), None);
+        assert_eq!(model_file_for_level(&lists, "eyes", 2, |_| true), None);
+    }
+
+    /// `BuildAppearanceModel` (0x006C0DE0) lists the head's eyes and lashes (slots 1 and 5) at levels 2 and 3 and no
+    /// other head part, so they alone lose their file there.
+    #[test]
+    fn a_heads_eyes_and_lashes_are_not_drawn_at_the_lower_levels() {
+        assert_eq!((LOD_UNDRAWN_HEAD_SLOTS, LOD_UNDRAWN_LEVELS), ([1, 5], [2, 3]));
+        let mut lists = LodUndrawn::default();
+        let names = ["face_0", "eyes_0", "hair_0", "beard_0", "", "lashes_0"];
+        for (slot, name) in names.iter().enumerate() {
+            lists.head_part(slot, name);
+        }
+        for (slot, name) in names.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
+            for lod in [0, 2, 3] {
+                let file = model_file_for_level(&lists, name, lod, |_| true);
+                let undrawn = LOD_UNDRAWN_HEAD_SLOTS.contains(&slot) && LOD_UNDRAWN_LEVELS.contains(&lod);
+                assert_eq!(file.is_none(), undrawn, "{name} at {lod}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_band_draws_its_level_and_never_level_1() {
+        assert_eq!(lod_of_band(None), 0);
+        assert_eq!(lod_of_band(Some(0)), 0);
+        assert_eq!(lod_of_band(Some(1)), 0);
+        assert_eq!(lod_of_band(Some(2)), 2);
+        assert_eq!(lod_of_band(Some(3)), 3);
+        assert_eq!(lod_of_band(Some(-1)), 0);
+    }
+
+    /// `CCObject::SetUnavailableLevels(0xE)` (0x00695220, the JZ at 0x0069522D not taken): a clone draws level 0 in every band.
+    #[test]
+    fn set_unavailable_levels_of_a_clone_draw_level_0_in_every_band() {
+        /// Fixture: every band a figure can be in (none, then 0 to 3).
+        const BANDS: [Option<i32>; 5] = [None, Some(0), Some(1), Some(2), Some(3)];
+        for band in BANDS {
+            assert_eq!(lod_of_band_unavailable(band, CLONE_UNAVAILABLE_LEVELS), 0);
+        }
+        /// Fixture: a band whose own level is available when nothing is masked.
+        const MID_BAND: i32 = 2;
+        assert_eq!(lod_of_band_unavailable(Some(MID_BAND), 0), MID_BAND as usize);
+    }
+
+    /// A cut actor's lod -1 (`ForceModelLevel` 0x007CD160: 0xF) leaves no level free, so the band's choice takes the band
+    /// itself (0x00A5D5D0), level 1 included; a lod of 2 draws level 2 in every band.
+    #[test]
+    fn lod_level_from_band_0x00a5d5d0_with_a_forced_level() {
+        /// Fixture: every band a figure can be in.
+        const BANDS: [i32; 4] = [0, 1, 2, 3];
+        let none_free = crate::forced_unavailable_levels(-1);
+        for band in BANDS {
+            assert_eq!(lod_of_band_unavailable(Some(band), none_free), band as usize);
+        }
+        /// Fixture: a cut actor's lod 2.
+        const LOD_2: i32 = 2;
+        let only_2 = crate::forced_unavailable_levels(LOD_2);
+        for band in BANDS {
+            assert_eq!(lod_of_band_unavailable(Some(band), only_2), LOD_2 as usize);
+        }
     }
 }

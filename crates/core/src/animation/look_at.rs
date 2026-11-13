@@ -1194,6 +1194,44 @@ impl Glance {
     }
 }
 
+/// The dt `LookAt::Update` (0x006CAD80) applies an aimed automatic look-at with when its owner's model is above level of
+/// detail 2, so it reaches neutral at once (0x006CADE8).
+pub const FAR_SNAP_SECONDS: f32 = 9999.0;
+
+/// What a creature's look-at does this frame before its target is chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LookStep {
+    /// Nothing runs: the parts stay where they are.
+    Hold,
+    /// Applied toward neutral for [`FAR_SNAP_SECONDS`].
+    Snap,
+    /// Applied with no target: the aim eases to neutral.
+    Neutral,
+    /// The look-at runs and chooses its target.
+    Run,
+}
+
+/// `CCCreature::UpdateLookAt` (0x0069EAF0) and the head of `LookAt::Update` (0x006CAD80), in the exe's order. The creature's
+/// updating byte (+0x76C) is tested first, and with it zero nothing runs at all (the JZ at 0x0069EAFA, before
+/// `LookAt::Update` is called at 0x0069EB16). Then a dead owner returns at once (0x006CADD3). An owner whose model is above
+/// level of detail 2 is applied to neutral at once if it is automatic and aimed, else left (0x006CADE8). Returning (mode 2)
+/// makes no placement, decision or candidate (they are in the mode 1 block, 0x006CADFD), so it applies toward neutral.
+pub fn update_look_at(updating: bool, dead: bool, far: bool, automatic_aimed: bool, returning: bool) -> LookStep {
+    if !updating || dead {
+        LookStep::Hold
+    } else if far {
+        if automatic_aimed {
+            LookStep::Snap
+        } else {
+            LookStep::Hold
+        }
+    } else if returning {
+        LookStep::Neutral
+    } else {
+        LookStep::Run
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1953,6 +1991,20 @@ mod tests {
         );
         assert_eq!(g.acquire(false, &globals, &mut rng), None);
         assert_eq!(g.multiplier, k);
+    }
+
+    /// `CCCreature::UpdateLookAt` (0x0069EAF0) tests the updating byte (+0x76C) before anything `LookAt::Update` does (the JZ at
+    /// 0x0069EAFA): with it off, a far, aimed or returning look-at is left as it is, where before the far one snapped and the
+    /// returning one eased to neutral.
+    #[test]
+    fn update_look_at_0x0069eaf0_tests_the_updating_byte_first() {
+        assert_eq!(update_look_at(false, false, true, true, false), LookStep::Hold);
+        assert_eq!(update_look_at(false, false, false, false, true), LookStep::Hold);
+        assert_eq!(update_look_at(true, false, true, true, false), LookStep::Snap);
+        assert_eq!(update_look_at(true, false, true, false, false), LookStep::Hold);
+        assert_eq!(update_look_at(true, true, false, false, true), LookStep::Hold);
+        assert_eq!(update_look_at(true, false, false, false, true), LookStep::Neutral);
+        assert_eq!(update_look_at(true, false, false, false, false), LookStep::Run);
     }
 }
 

@@ -277,6 +277,138 @@ pub fn ease_zoom(zoom: &mut f32, speed: &mut f32, goal: f32, dt: f32) {
     }
 }
 
+/// What the platform does to the window's cursor clip: `ClipCursor` of the client area (winit's Confined) or
+/// `ClipCursor(NULL)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CursorClip {
+    Confined,
+    None,
+}
+
+/// The platform's cursor clip state (`Eclipse::PlatformWin32`): `full_screen`, the +0x5F byte that `CreateMainWindow`
+/// (0x00416760, 0x00416854) copies from the client options' +0x410, `VideoOptions.FullScreen` (its name given at
+/// `CClientOptions::CClientOptions` 0x005E7DD0); `clipped`, the +0x5D byte that `ClipCursorToWindow` (0x00413900) sets and
+/// `UnclipCursor` (0x004139A0) clears. The cursor held by the orbit (the platform's +0x5E, set by slot 13 0x00414630) is
+/// the camera's `cursor_held`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Platform {
+    pub full_screen: bool,
+    pub clipped: bool,
+}
+
+impl Platform {
+    /// `Eclipse::PlatformWin32::ClipCursorToWindow` (0x00413900, the platform's vtable +0x2C): the cursor clipped to the
+    /// window's client area (the window's rect less half the width's border on each side and below, and the client's height
+    /// above that, 0x00413927-0x00413959: winit's Confined), unless the cursor is held, when the clip is kept for the
+    /// hold's release in place of being applied (+0x5E, 0x0041395B: +0x34 to +0x40 written). The clip is marked set
+    /// either way (+0x5D). The grab mode to apply, if any.
+    pub fn clip_cursor_to_window(&mut self, held: bool) -> Option<CursorClip> {
+        self.clipped = true;
+        (!held).then_some(CursorClip::Confined)
+    }
+
+    /// `Eclipse::PlatformWin32::UnclipCursor` (0x004139A0, the platform's vtable +0x30): a clip of the platform's own (+0x5D)
+    /// is let go (`ClipCursor(NULL)`) unless the cursor is held (+0x5E), and marked gone either way; with none, nothing. The
+    /// grab mode to apply, if any.
+    pub fn unclip_cursor(&mut self, held: bool) -> Option<CursorClip> {
+        if !self.clipped {
+            return None;
+        }
+        self.clipped = false;
+        (!held).then_some(CursorClip::None)
+    }
+
+    /// The cursor's part of `PumpMessages` (0x004147B0): the window's clip made again each frame when the platform is full
+    /// screen (+0x5F set: vtable +0x2C, [`Self::clip_cursor_to_window`]), let go when it is not (+0x30,
+    /// [`Self::unclip_cursor`]), 0x004147CB-0x004147DD.
+    pub fn pump_cursor(&mut self, held: bool) -> Option<CursorClip> {
+        if self.full_screen {
+            self.clip_cursor_to_window(held)
+        } else {
+            self.unclip_cursor(held)
+        }
+    }
+
+    /// The cursor's part of `Eclipse::PlatformWin32::OnWindowMessage` (0x00414970), the window procedure, for `message`.
+    /// `held` is the orbit's hold (+0x5E), let go here when the window is deactivated. The grab mode to apply, if any.
+    ///
+    /// - WM_MOVE (3), WM_SIZE (5) and WM_SETFOCUS (7): the cursor clipped to the window when full screen (+0x5F, vtable
+    ///   +0x2C, 0x00414B70-0x00414B81), else nothing. WM_CREATE (1) shares the case and does nothing: it comes from
+    ///   inside `MakeWindow`, before `CreateMainWindow` copies the option to +0x5F (0x00416854).
+    /// - WM_ACTIVATE (6) to active: the same, the client options being there (0x00414A47-0x00414A5D, always here).
+    /// - WM_ACTIVATE to inactive (wParam 0): the hold let go (vtable +0x38, `ReleaseCursor` 0x00414700, 0x00414A1D),
+    ///   then the platform's clip let go (+0x30, `UnclipCursor` 0x004139A0, 0x00414A26).
+    /// - WM_KILLFOCUS (8): the platform's clip let go (+0x30, 0x00414B8A).
+    pub fn on_window_message(&mut self, message: WindowMessage, held: &mut bool) -> Option<CursorClip> {
+        match message {
+            WindowMessage::Move | WindowMessage::Size | WindowMessage::SetFocus | WindowMessage::Activate(true) => {
+                self.full_screen.then(|| self.clip_cursor_to_window(*held)).flatten()
+            }
+            WindowMessage::Activate(false) => {
+                // ReleaseCursor gives back the clip kept for the hold, or none (0x00414709-0x00414717), and shows the
+                // cursor; UnclipCursor, the hold gone, then lets go of the platform's own clip.
+                let released = std::mem::take(held);
+                self.unclip_cursor(false).or(released.then_some(CursorClip::None))
+            }
+            WindowMessage::KillFocus => self.unclip_cursor(*held),
+        }
+    }
+}
+
+/// The window messages whose handling in `OnWindowMessage` (0x00414970) touches the cursor's clip
+/// ([`Platform::on_window_message`]). The rest of the window procedure:
+///
+/// - WM_MOUSEMOVE (0x200) and WM_MOUSELEAVE (0x2A3), the cursor point kept on the raw input device:
+///   the app's `input::bindings::held_cursor_point`.
+/// - WM_ACTIVATEAPP (0x1C)'s active byte (+0x61, 0x00414B4E, 0x00414B65): the app's `audio::audio_device::AppActive`.
+/// - Bevy's and winit's, which own the window procedure here: WM_KEYDOWN and WM_KEYUP queued as key events
+///   (`QueueKeyEvent` 0x00414860; Bevy's key messages, input/bindings.rs), WM_CHAR's characters other than 0 added to
+///   the typed ones (0x00414D9F-0x00414DB3; Bevy's key text, `paragon_gui::keys::typed_characters`), the mouse captured
+///   from the left button's press to its release (0x00414F82, 0x00414FB1), the cursor known to be in the client area
+///   (+0x9C and the device's +0x178, set at WM_NCHITTEST's first client hit 0x00414A81-0x00414AC0 with the leave
+///   tracked, cleared at WM_MOUSELEAVE: the window's cursor being there), the device's +0x29 set on activation
+///   (0x00414A43), for which `PollKeyboard` (0x0087FCF0) drops that poll's keys and releases the held ones (Bevy
+///   releases them as the focus goes), WM_DESTROY's `PostQuitMessage(0)` (0x004149F5; Bevy's exit when the window is
+///   closed), and `DefWindowProcW` for the rest.
+///
+/// Left, each for its reason:
+///
+/// - The developer console (WM_CHAR 0x00414C90-0x00414D95: the character at 0x00AF02C0 pushes the "Console" input
+///   mode and sets the game's +0x1EE, every character goes to the console's slot +0xC, Enter or a newline pops the
+///   mode, and an open console keeps the characters from the typed ones; WM_KEYDOWN 0x00414C19-0x00414C3D: the up
+///   and down arrows to its slot +0x18). All of WM_CHAR's part is behind the game's +0x270 byte, which only the
+///   command line's option at 0x00ADEB3C sets (`ProcessCommandLineOption` 0x00404B10, 0x00404F56); Paragon takes no
+///   such option and has no console object ([`crate::interface::console`] runs its commands only), so the
+///   console is never open and every character other than 0 is a typed one.
+/// - Alt+Enter (WM_SYSKEYUP 0x105 with VK_RETURN, 0x00414E76-0x00414EE4): `VideoOptions.FullScreen` (+0x410) turned
+///   over and `CommitOptionsMessage` sent to the client options. Paragon's window is always windowed and no change of
+///   the mode is applied (the app's ui/options.rs), so turning the option over would only confine the cursor
+///   ([`Platform::full_screen`]) in a window that stays one.
+/// - The print-screen key's hot key (`RegisterHotKey` on activation, 0x00414B48, dropped on deactivation, 0x00414B5F;
+///   WM_HOTKEY 0x312 the press of key 0xB7, 0x00415019-0x004150B6, and WM_KEYUP with VK_SNAPSHOT its release,
+///   0x00414DD4-0x00414E4E, both through `SetPendingEvent` 0x00413840): a system hot key is a native call Paragon
+///   does not make; the key's press and release are Bevy's, as every key's.
+/// - WM_SYSCOMMAND's SC_KEYMENU (0xF100) swallowed (0x00414F6B) and WM_ERASEBKGND (0x14) swallowed while the game's
+///   +0x1F0 is set (0x00414B9A): winit's window procedure, which Paragon cannot reach without native code.
+/// - WM_NCHITTEST's first client hit also sets the window class's cursor (`SetCursor` of +0x90, 0x00414A9E) and asks
+///   for the "standard" one (slot +0x3C, `SetCursorByName` 0x00415490, 0x00414AE3): input/cursor.rs asks for the
+///   frame's cursor every frame, which the exe's modes do too, so the one set here lasts no longer than the frame.
+/// - WM_COPYDATA (0x4A) of type 1, the content installer's completion handed to
+///   `OnlineFeatures::HandleContentInstallerComplete` (0x004790D0): Paragon has no content installer to send it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowMessage {
+    /// WM_MOVE (3).
+    Move,
+    /// WM_SIZE (5).
+    Size,
+    /// WM_ACTIVATE (6): active (wParam not 0) or not.
+    Activate(bool),
+    /// WM_SETFOCUS (7).
+    SetFocus,
+    /// WM_KILLFOCUS (8).
+    KillFocus,
+}
+
 /// The edge of the client area's left and top, under which `GetCursorEdge` reads -1 (`CMP [ESP+4], 0x0; JG` at
 /// 0x004139ED and 0x00413A1F: a coordinate under 1).
 const CURSOR_EDGE_NEAR: i32 = 1;
@@ -3604,6 +3736,193 @@ mod tests {
         assert!(!view.keeps_in_view([0.0; 2], right, &watched), "along the right");
         let both = [forward[0] + right[0], forward[1] + right[1]];
         assert!(!view.keeps_in_view([0.0; 2], both, &watched), "partly along the right");
+    }
+
+    use super::{CursorClip, Platform, WindowMessage};
+
+    fn platform(full_screen: bool, clipped: bool) -> Platform {
+        Platform { full_screen, clipped }
+    }
+
+    /// Full screen (+0x5F set): `PumpMessages` (0x004147D5) calls vtable +0x2C, `ClipCursorToWindow` 0x00413900, which
+    /// clips the cursor to the window's client area (0x0041398E) and marks the clip (+0x5D, 0x00413995).
+    #[test]
+    fn full_screen_confines_the_cursor_to_the_window_each_frame() {
+        let mut p = platform(true, false);
+        assert_eq!(p.pump_cursor(false), Some(CursorClip::Confined));
+        assert!(p.clipped);
+        // Every frame again, not only the first.
+        assert_eq!(p.pump_cursor(false), Some(CursorClip::Confined));
+        assert!(p.clipped);
+    }
+
+    /// With the cursor held (+0x5E), `ClipCursorToWindow` keeps the rect for the hold's release (0x00413971) and applies
+    /// no clip, but still marks it (+0x5D, 0x0041397E).
+    #[test]
+    fn full_screen_with_the_cursor_held_applies_no_clip_but_marks_it() {
+        let mut p = platform(true, false);
+        assert_eq!(p.pump_cursor(true), None);
+        assert!(p.clipped);
+    }
+
+    /// Not full screen: vtable +0x30, `UnclipCursor` 0x004139A0, lets go of the platform's own clip (`ClipCursor(NULL)`)
+    /// and clears the mark.
+    #[test]
+    fn windowed_lets_go_of_the_platforms_clip() {
+        let mut p = platform(false, true);
+        assert_eq!(p.pump_cursor(false), Some(CursorClip::None));
+        assert!(!p.clipped);
+    }
+
+    /// Not full screen, the cursor held: `UnclipCursor` releases nothing (the `CMP [+0x5E]` skips `ClipCursor`), so the
+    /// orbit's lock stays, but the mark is cleared.
+    #[test]
+    fn windowed_with_the_cursor_held_keeps_the_hold_and_clears_the_mark() {
+        let mut p = platform(false, true);
+        assert_eq!(p.pump_cursor(true), None);
+        assert!(!p.clipped);
+    }
+
+    /// Not full screen and nothing clipped by the platform: `UnclipCursor` does nothing, so a frame does not touch the
+    /// cursor's grab (a grab made elsewhere is not released).
+    #[test]
+    fn windowed_with_nothing_clipped_leaves_the_cursor_alone() {
+        let mut p = platform(false, false);
+        assert_eq!(p.pump_cursor(false), None);
+        assert_eq!(p.pump_cursor(true), None);
+        assert!(!p.clipped);
+    }
+
+    /// The hold and the clip together: a clip marked during a hold is applied on the first frame after the hold ends, and
+    /// a windowed frame after a full-screen clip lets it go once only.
+    #[test]
+    fn a_clip_marked_while_held_is_applied_once_the_hold_ends() {
+        let mut p = platform(true, false);
+        assert_eq!(p.pump_cursor(true), None);
+        assert_eq!(p.pump_cursor(false), Some(CursorClip::Confined));
+        p.full_screen = false;
+        assert_eq!(p.pump_cursor(false), Some(CursorClip::None));
+        assert_eq!(p.pump_cursor(false), None);
+    }
+
+    /// WM_MOVE, WM_SIZE and WM_SETFOCUS on a full-screen platform: vtable +0x2C (0x00414B70-0x00414B81), the cursor
+    /// confined to the window and the clip marked; held, the clip marked but not applied.
+    #[test]
+    fn move_size_and_set_focus_clip_the_cursor_when_full_screen() {
+        for message in [WindowMessage::Move, WindowMessage::Size, WindowMessage::SetFocus] {
+            let mut p = platform(true, false);
+            let mut held = false;
+            assert_eq!(
+                p.on_window_message(message, &mut held),
+                Some(CursorClip::Confined),
+                "{message:?}"
+            );
+            assert!(p.clipped, "{message:?}");
+            let mut p = platform(true, false);
+            let mut held = true;
+            assert_eq!(p.on_window_message(message, &mut held), None, "{message:?}");
+            assert!(p.clipped && held, "{message:?}");
+        }
+    }
+
+    /// The same messages on a windowed platform: 0x00414B74 returns at once, nothing clipped or let go.
+    #[test]
+    fn move_size_and_set_focus_do_nothing_when_windowed() {
+        for message in [WindowMessage::Move, WindowMessage::Size, WindowMessage::SetFocus] {
+            for clipped in [false, true] {
+                let mut p = platform(false, clipped);
+                let mut held = false;
+                assert_eq!(p.on_window_message(message, &mut held), None, "{message:?}");
+                assert_eq!(p, platform(false, clipped), "{message:?}");
+            }
+        }
+    }
+
+    /// WM_ACTIVATE to active: full screen, vtable +0x2C (0x00414A5D); windowed, nothing (0x00414A54).
+    #[test]
+    fn activation_clips_the_cursor_only_when_full_screen() {
+        let mut p = platform(true, false);
+        let mut held = false;
+        assert_eq!(
+            p.on_window_message(WindowMessage::Activate(true), &mut held),
+            Some(CursorClip::Confined)
+        );
+        assert!(p.clipped);
+        let mut p = platform(false, false);
+        assert_eq!(p.on_window_message(WindowMessage::Activate(true), &mut held), None);
+        assert!(!p.clipped);
+        // Activation never ends a hold.
+        let mut p = platform(true, false);
+        let mut held = true;
+        assert_eq!(p.on_window_message(WindowMessage::Activate(true), &mut held), None);
+        assert!(held && p.clipped);
+    }
+
+    /// WM_ACTIVATE to inactive: ReleaseCursor (+0x38, 0x00414A1D) ends the hold, then UnclipCursor (+0x30, 0x00414A26),
+    /// the hold gone, lets go of the platform's clip: the cursor free and both marks cleared.
+    #[test]
+    fn deactivation_ends_the_hold_then_lets_go_of_the_clip() {
+        for (full_screen, clipped) in [(true, true), (false, true), (true, false), (false, false)] {
+            let mut p = platform(full_screen, clipped);
+            let mut held = true;
+            assert_eq!(
+                p.on_window_message(WindowMessage::Activate(false), &mut held),
+                Some(CursorClip::None)
+            );
+            assert!(!held && !p.clipped);
+            assert_eq!(p.full_screen, full_screen, "the option is not touched");
+        }
+        // Not held but clipped: the clip alone let go.
+        let mut p = platform(true, true);
+        let mut held = false;
+        assert_eq!(
+            p.on_window_message(WindowMessage::Activate(false), &mut held),
+            Some(CursorClip::None)
+        );
+        assert!(!p.clipped);
+    }
+
+    /// WM_ACTIVATE to inactive with nothing held and nothing clipped: ReleaseCursor's +0x5E test (0x00414703) and
+    /// UnclipCursor's +0x5D test both do nothing, so the grab is left as it is.
+    #[test]
+    fn deactivation_with_nothing_held_or_clipped_leaves_the_cursor_alone() {
+        for full_screen in [false, true] {
+            let mut p = platform(full_screen, false);
+            let mut held = false;
+            assert_eq!(p.on_window_message(WindowMessage::Activate(false), &mut held), None);
+            assert_eq!(p, platform(full_screen, false));
+        }
+    }
+
+    /// WM_KILLFOCUS: +0x30 alone (0x00414B8A): the clip mark cleared, the clip let go unless held, the hold kept.
+    #[test]
+    fn kill_focus_lets_go_of_the_clip_but_not_the_hold() {
+        let mut p = platform(true, true);
+        let mut held = false;
+        assert_eq!(
+            p.on_window_message(WindowMessage::KillFocus, &mut held),
+            Some(CursorClip::None)
+        );
+        assert!(!p.clipped);
+        let mut p = platform(true, true);
+        let mut held = true;
+        assert_eq!(p.on_window_message(WindowMessage::KillFocus, &mut held), None);
+        assert!(held && !p.clipped);
+        let mut p = platform(true, false);
+        let mut held = false;
+        assert_eq!(p.on_window_message(WindowMessage::KillFocus, &mut held), None);
+    }
+
+    /// A deactivation does not stop the frame's clip: on full screen, the next `PumpMessages` (0x004147B0) clips again.
+    #[test]
+    fn the_next_full_screen_frame_clips_again_after_a_deactivation() {
+        let mut p = platform(true, true);
+        let mut held = true;
+        p.on_window_message(WindowMessage::Activate(false), &mut held);
+        p.on_window_message(WindowMessage::KillFocus, &mut held);
+        assert!(!p.clipped);
+        assert_eq!(p.pump_cursor(held), Some(CursorClip::Confined));
+        assert!(p.clipped);
     }
 }
 

@@ -241,6 +241,41 @@ pub fn hero_preset(race: Option<i32>, gender: Option<i32>) -> String {
     format!("{race}{gender}_cps_p01.mop")
 }
 
+/// m2da_base's number of the tint override table.
+pub const TINT_OVERRIDE: i32 = 87;
+/// m2da_base's number of the material types table.
+pub use crate::items::MATERIAL_TYPES;
+
+/// `TintFile::LoadMaterialTypeTint` (0x00749AE0): the tint file an item's material type gives its slot, `file` being
+/// a table's TintFile cell for a row. None for row 0 (0x00749AE4), else the cell of the row of materialtypes
+/// ([`MATERIAL_TYPES`], pushed at 0x00749AF2), whatever its sign; none where the cell is empty
+/// (`LoadFromGdaRowAndMerge` 0x007499B0 at 0x00749A17).
+pub fn load_material_type_tint(row: i32, file: impl Fn(i32, i32) -> Option<String>) -> Option<String> {
+    (row != 0)
+        .then(|| file(MATERIAL_TYPES, row))
+        .flatten()
+        .filter(|f| !f.is_empty())
+}
+
+/// `TintFile::LoadTintOverride` (0x00749B10): the tint file an item's tint override gives its slot, `file` being a
+/// table's TintFile cell for a row. None for row 0 (0x00749B14), else the cell of the row of tint_override
+/// ([`TINT_OVERRIDE`], pushed at 0x00749B22), whatever its sign; none where the cell is empty
+/// (`LoadFromGdaRowAndMerge` 0x007499B0 at 0x00749A17).
+pub fn load_tint_override(row: i32, file: impl Fn(i32, i32) -> Option<String>) -> Option<String> {
+    (row != 0)
+        .then(|| file(TINT_OVERRIDE, row))
+        .flatten()
+        .filter(|f| !f.is_empty())
+}
+
+/// `CAppearance::LoadSlotTints` (0x00749BE0): the tint file a slot's item is coloured with. The material's
+/// ([`load_material_type_tint`]) first, then the override's ([`load_tint_override`]) over it;
+/// both copy all of the colours (`TintBlock::CopyColors` 0x007481A0), so the override's file, where it has one, is the
+/// one used. Cailan's armour is `tint_override_kcc`'s.
+pub fn load_slot_tints(material: i32, tint_override: i32, file: impl Fn(i32, i32) -> Option<String>) -> Option<String> {
+    load_tint_override(tint_override, &file).or_else(|| load_material_type_tint(material, &file))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,5 +368,109 @@ mod tests {
         assert_eq!(w.gore_level(c), 0.75);
         w.interface.show_gore = false;
         assert_eq!(w.gore_level(c), 0.0, "the option off: 0");
+    }
+
+    /// A table of TintFile cells: (table, row, file).
+    fn tint_cells(cells: &[(i32, i32, &str)]) -> impl Fn(i32, i32) -> Option<String> {
+        let cells: Vec<(i32, i32, String)> = cells.iter().map(|(t, r, f)| (*t, *r, f.to_string())).collect();
+        move |table, row| {
+            cells
+                .iter()
+                .find(|(t, r, _)| (*t, *r) == (table, row))
+                .map(|(_, _, f)| f.clone())
+        }
+    }
+
+    /// 0x00749AE4: a material row of 0 is not looked up, whatever row 0 of materialtypes holds.
+    #[test]
+    fn a_material_row_of_0_gives_no_tint() {
+        let looked = std::cell::Cell::new(false);
+        let file = |_: i32, _: i32| {
+            looked.set(true);
+            Some("t_row0.tnt".to_owned())
+        };
+        assert_eq!(load_material_type_tint(0, file), None);
+        assert!(!looked.get(), "row 0 was looked up");
+    }
+
+    /// 0x00749AF2: any other row, a negative one too, is looked up in materialtypes and its file is the slot's.
+    #[test]
+    fn a_material_row_other_than_0_is_looked_up_in_materialtypes() {
+        let file = tint_cells(&[
+            (MATERIAL_TYPES, 5, "t_iron.tnt"),
+            (MATERIAL_TYPES, -3, "t_neg.tnt"),
+            (TINT_OVERRIDE, 5, "t_wrong.tnt"),
+        ]);
+        assert_eq!(load_material_type_tint(5, &file).as_deref(), Some("t_iron.tnt"));
+        assert_eq!(load_material_type_tint(-3, &file).as_deref(), Some("t_neg.tnt"));
+        assert_eq!(load_material_type_tint(6, &file), None);
+    }
+
+    /// 0x00749A17: a row whose cell is empty gives no tint.
+    #[test]
+    fn an_empty_material_cell_gives_no_tint() {
+        let file = tint_cells(&[(MATERIAL_TYPES, 5, "")]);
+        assert_eq!(load_material_type_tint(5, &file), None);
+        assert_eq!(load_slot_tints(5, 0, &file), None);
+    }
+
+    /// LoadSlotTints (0x00749BE0) applies the material's tint first and the override's over it, each copying all colours
+    /// (CopyColors 0x007481A0): the override's file wins where it has one, the material's stands where it has none.
+    #[test]
+    fn a_tint_override_replaces_the_materials_tint() {
+        let file = tint_cells(&[
+            (MATERIAL_TYPES, 5, "t_iron.tnt"),
+            (TINT_OVERRIDE, 7, "t_kcc.tnt"),
+            (TINT_OVERRIDE, 8, ""),
+        ]);
+        assert_eq!(load_slot_tints(5, 7, &file).as_deref(), Some("t_kcc.tnt"));
+        assert_eq!(load_slot_tints(0, 7, &file).as_deref(), Some("t_kcc.tnt"));
+        assert_eq!(load_slot_tints(5, 0, &file).as_deref(), Some("t_iron.tnt"));
+        assert_eq!(load_slot_tints(5, 8, &file).as_deref(), Some("t_iron.tnt"));
+        assert_eq!(load_slot_tints(5, 9, &file).as_deref(), Some("t_iron.tnt"));
+        assert_eq!(load_slot_tints(0, 0, &file), None);
+    }
+
+    /// 0x00749B14: a tint-override row of 0 is not looked up, whatever row 0 of tint_override holds; the material's
+    /// tint stands.
+    #[test]
+    fn a_tint_override_row_of_0_gives_no_tint() {
+        let looked = std::cell::Cell::new(false);
+        let file = |table: i32, row: i32| {
+            if table == TINT_OVERRIDE {
+                looked.set(true);
+                return Some("t_row0.tnt".to_owned());
+            }
+            ((table, row) == (MATERIAL_TYPES, 5)).then(|| "t_iron.tnt".to_owned())
+        };
+        assert_eq!(load_tint_override(0, file), None);
+        assert_eq!(load_slot_tints(5, 0, file).as_deref(), Some("t_iron.tnt"));
+        assert!(!looked.get(), "row 0 was looked up");
+    }
+
+    /// 0x00749B22: any other row, a negative one too, is looked up in tint_override and its file is the slot's.
+    #[test]
+    fn a_tint_override_row_other_than_0_is_looked_up_in_tint_override() {
+        let file = tint_cells(&[
+            (TINT_OVERRIDE, 7, "t_kcc.tnt"),
+            (TINT_OVERRIDE, -2, "t_neg.tnt"),
+            (MATERIAL_TYPES, 7, "t_wrong.tnt"),
+            (MATERIAL_TYPES, 5, "t_iron.tnt"),
+        ]);
+        assert_eq!(load_tint_override(7, &file).as_deref(), Some("t_kcc.tnt"));
+        assert_eq!(load_tint_override(-2, &file).as_deref(), Some("t_neg.tnt"));
+        assert_eq!(load_tint_override(8, &file), None);
+        assert_eq!(load_slot_tints(5, -2, &file).as_deref(), Some("t_neg.tnt"));
+    }
+
+    /// 0x00749A17: an override row whose cell is empty or missing gives nothing, and the material's tint stands.
+    #[test]
+    fn an_empty_tint_override_cell_leaves_the_materials_tint() {
+        let file = tint_cells(&[(TINT_OVERRIDE, 7, ""), (MATERIAL_TYPES, 5, "t_iron.tnt")]);
+        assert_eq!(load_tint_override(7, &file), None);
+        assert_eq!(load_tint_override(9, &file), None);
+        assert_eq!(load_slot_tints(5, 7, &file).as_deref(), Some("t_iron.tnt"));
+        assert_eq!(load_slot_tints(5, 9, &file).as_deref(), Some("t_iron.tnt"));
+        assert_eq!(load_slot_tints(0, 7, &file), None);
     }
 }

@@ -160,9 +160,9 @@ pub struct Walker {
     pub run_speed: f32,
     pub run_clip_speed: f32,
     /// Its run's lean clips, left and right (anim_base rows 66 runleanl and 65 runleanr), where its trees have both,
-    /// and its lean into a turn (creature/lean.rs).
+    /// and its lean into a turn (core movement::motion).
     pub run_lean: Option<(AnimationNodeIndex, AnimationNodeIndex)>,
-    pub lean: crate::creature::lean::Lean,
+    pub lean: paragon_core::movement::motion::Lean,
     pub running: bool,
     pub speed: f32,
     pub facing: f32,

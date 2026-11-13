@@ -1114,9 +1114,10 @@ fn walk(
         // 0x00A6A7E0; the blend is Run = speed / Game_RunSpeed past the walk speed, 1 in combat, 0x00A69B50).
         let combat =
             performer.is_some_and(|p| p.exploring.as_ref().and_then(|s| s.run).map(|(node, _)| node) != walker.run);
-        let blend = crate::creature::motion::run_blend(anim_speed, walker.walk_speed, walker.run_speed, combat, false);
-        walker.run_dominant =
-            crate::creature::motion::motion_class(moving, false, blend) == crate::creature::motion::MotionClass::Run;
+        let blend =
+            paragon_core::movement::motion::run_blend(anim_speed, walker.walk_speed, walker.run_speed, combat, false);
+        walker.run_dominant = paragon_core::movement::motion::motion_class(moving, false, blend)
+            == paragon_core::movement::motion::MotionClass::Run;
 
         // The step along the way, toward its next waypoint: the movement controller's target for the frame, which the
         // creature's controller then moves it toward (0x006B6880); the stop's band tested first (`FollowPath`), against
@@ -1395,7 +1396,7 @@ fn walk(
                 strafing: strafe.is_some(),
             });
             walker.anim_z = z;
-            // `UpdateMotionWeights` (0x00A6B7A0, `crate::creature::motion::update_motion_weights`): `paramRun` the run blend of
+            // `UpdateMotionWeights` (0x00A6B7A0, `paragon_core::movement::motion::update_motion_weights`): `paramRun` the run blend of
             // the speed and the flags (0 while backward); for a forward move out of combat `walkf` and `runf` 1 - |lean| and the
             // lean's sides, each set by name beside `paramRun` (Paragon's shares weigh the lean's by the run's weight).
             // `ComputeRunLean` (0x00A6A9A0) answers with the lean controller only with both lean clips at the run speed (`IsRunSpeed` 0x00A69C70
@@ -1403,7 +1404,7 @@ fn walk(
             // (EnterIdle 0x00A6ABF0, 0x00A6AD50).
             let lean_asked = walker.run_lean.is_some() && is_run_speed(anim_speed, walker.run_speed);
             let (walk_speed, run_speed) = (walker.walk_speed, walker.run_speed);
-            let set = crate::creature::motion::update_motion_weights(
+            let set = paragon_core::movement::motion::update_motion_weights(
                 &flags,
                 combat,
                 anim_speed,
@@ -1411,7 +1412,7 @@ fn walk(
                 run_speed,
                 || {
                     if lean_asked {
-                        walker.lean.update(dt, heading)
+                        walker.lean.update(dt, heading.to_array())
                     } else {
                         0.0
                     }

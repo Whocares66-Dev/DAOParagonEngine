@@ -4,6 +4,7 @@
 //! the answer back; what comes from PhysX or the walk grid (a sweep's hit, a path) comes in as values it fills.
 
 pub mod controller;
+pub mod motion;
 
 use crate::vm::functions::Functions;
 use crate::world::ObjectType;
@@ -953,6 +954,14 @@ pub enum Motion {
     Stopping,
     /// 4: a standing turn toward its desired facing.
     Turning,
+}
+
+/// The yaw (degrees) at or under which a clip does not turn: the float at 0x00B58C98 `HasGobYaw` compares against (0x00A3953A).
+pub const GOB_YAW_EPSILON: f32 = 1e-6;
+
+/// The comparison of `HasGobYaw` on a sampled rotation (x, y, z, w): its yaw's absolute value above the epsilon (0x00A39540).
+pub fn rotation_turns([x, y, z, w]: [f32; 4]) -> bool {
+    crate::animation::quat::Quat::from_xyzw(x, y, z, w).yaw().abs() > GOB_YAW_EPSILON
 }
 
 /// The anim controller's mode while a stop clip plays (`MovementAnimController` +0x54 against 8, `GetTransitionClipId` 0x00A69BA0).
@@ -2128,6 +2137,19 @@ mod tests {
         assert_eq!(advance_waypoint(3, 4), None);
         assert_eq!(advance_waypoint(0, 0), None);
         assert_eq!(advance_waypoint(0, 1), None);
+    }
+
+    /// `HasGobYaw` (0x00A394F0): a rotation sampled at the clip's length that is not a yaw (identity, or a pitch alone) is no turn;
+    /// a quarter turn about z is one, whatever the first key was.
+    #[test]
+    fn has_gob_yaw_tests_the_absolute_rotation_at_the_length() {
+        let half = std::f32::consts::FRAC_PI_4.sin_cos();
+        assert!(!rotation_turns([0.0, 0.0, 0.0, 1.0]));
+        assert!(
+            !rotation_turns([half.0, 0.0, 0.0, half.1]),
+            "a pitch about x is not a yaw"
+        );
+        assert!(rotation_turns([0.0, 0.0, half.0, half.1]));
     }
 }
 
