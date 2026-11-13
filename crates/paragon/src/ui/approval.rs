@@ -101,7 +101,7 @@ pub fn refresh(
         tree.alerts.add_approval_change(follower, name(follower), amount);
     }
     if items_received {
-        tree.alerts.items_received();
+        tree.alerts.add_items_received(); // 0x00629620
     }
     for (creature, set) in level_ups {
         tree.alerts.set_level_up(creature, set);

@@ -417,13 +417,13 @@ impl Alerts {
         self.notify_uber();
     }
 
-    /// The items-received alert: one at a time, the movie showing it until it has played it in.
-    pub fn items_received(&mut self) {
+    /// `Notifications::AddItemsReceived` (0x00629620): only when there is no type 3 alert (`FindByType(3)` 0x00628500), a new
+    /// one with its type set and nothing else (`ObjectID` left 0xFFFFFFFF as `Alert::Alert` makes it), the list notified
+    /// (its slot 0x24, 0x0062967E). Its loading-mode test (GM_LOADING 9, 0x0062962F) is made where the add raises it
+    /// (`add_item`, `Interface::items_alert`), in the mode of the add.
+    pub fn add_items_received(&mut self) {
         if !self.list.iter().any(|a| a.kind == ALERT_ITEMS_RECEIVED) {
-            self.list.push(AlertView {
-                object: 0,
-                ..AlertView::of(ALERT_ITEMS_RECEIVED)
-            });
+            self.list.push(AlertView::of(ALERT_ITEMS_RECEIVED));
             self.notify();
         }
     }
@@ -1324,5 +1324,68 @@ mod tests {
             assert_eq!(get(&[], &alerts, &[list, "0", "Amount"]), None);
             assert_eq!(get(&[], &alerts, &[list, "0", "type"]), None);
         }
+    }
+
+    /// `AddItemsReceived` (0x00629620) with no type 3 alert: one new alert pushed at the end of `Alerts` (0x0062966E) and
+    /// the list notified (0x0062967E).
+    #[test]
+    fn items_received_adds_one_alert_and_notifies_the_list() {
+        let mut alerts = Alerts::default();
+        let digest = get(&[], &alerts, &["Alerts"]);
+        alerts.add_items_received();
+        assert_eq!(alerts.list.len(), 1);
+        assert_eq!(alerts.list[0].kind, ALERT_ITEMS_RECEIVED);
+        assert_ne!(get(&[], &alerts, &["Alerts"]), digest, "the list notified");
+    }
+
+    /// The new alert has only its type set (slot 0x54 with 3, 0x0062965B): the rest as `Alert::Alert` leaves it, `New` 1
+    /// and `ObjectID` 0xFFFFFFFF.
+    #[test]
+    fn the_items_received_alert_is_a_fresh_record_of_type_3() {
+        let mut alerts = Alerts::default();
+        alerts.add_items_received();
+        let field = |f: &'static str| get(&[], &alerts, &["Alerts", "0", f]);
+        assert_eq!(field("Type").as_deref(), Some("3"));
+        assert_eq!(field("New").as_deref(), Some("1"));
+        assert_eq!(field("ObjectID").as_deref(), Some("4294967295"));
+        assert_eq!(field("IntegerArg").as_deref(), Some("0"));
+        assert_eq!(field("WasUber").as_deref(), Some("0"));
+        assert_eq!(field("CustomText").as_deref(), Some(""));
+        assert_eq!(field("QuestResRef").as_deref(), Some(""));
+    }
+
+    /// With a type 3 alert anywhere in the list (`FindByType(3)` 0x00628500 not -1, the JNZ at 0x00629640): nothing, not
+    /// a second alert, not the first made new again, no notice. Once it is hidden, the next makes a new one.
+    #[test]
+    fn a_second_items_received_while_one_is_up_does_nothing() {
+        let mut alerts = Alerts::default();
+        alerts.add_items_received();
+        alerts.add_money(GameMode::Explore, 4);
+        assert!(set(&mut alerts, "Party.Alerts.0.New", "0"));
+        let digest = get(&[], &alerts, &["Alerts"]);
+        alerts.add_items_received();
+        assert_eq!(alerts.list.len(), 2);
+        assert_eq!(get(&[], &alerts, &["Alerts"]), digest, "no notice");
+        assert_eq!(get(&[], &alerts, &["Alerts", "0", "New"]).as_deref(), Some("0"));
+        alerts.hide(ALERT_ITEMS_RECEIVED);
+        alerts.add_items_received();
+        assert_eq!(alerts.list.len(), 2);
+        assert_eq!(alerts.list[1].kind, ALERT_ITEMS_RECEIVED);
+        assert!(alerts.list[1].new);
+    }
+
+    /// Other alerts are left as they are, and the new type 3 alert goes after them (push_back, 0x0062966E).
+    #[test]
+    fn items_received_goes_after_the_other_alerts_and_leaves_them() {
+        let mut alerts = Alerts::default();
+        alerts.add_money(GameMode::Explore, 9);
+        alerts.add_tactics_slot_alert(5, 2);
+        let before = alerts.list.clone();
+        alerts.add_items_received();
+        assert_eq!(alerts.list.len(), 3);
+        for (a, b) in before.iter().zip(&alerts.list) {
+            assert_eq!((a.kind, a.object, a.amount, a.new), (b.kind, b.object, b.amount, b.new));
+        }
+        assert_eq!(alerts.list[2].kind, ALERT_ITEMS_RECEIVED);
     }
 }
