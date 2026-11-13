@@ -3759,7 +3759,7 @@ pub(crate) struct CharGenState {
     race: i32,
     class: i32,
     background: i32,
-    /// chargenmorphcfg.xml's lists (the appearance sliders' ranges), read once.
+    /// chargenmorphcfg.xml's lists (the appearance sliders' ranges), read once in the run ([`char_gen_morph_config_get`]).
     morph_config: Option<daolib_sys::MorphConfig>,
     /// The head preset the sliders stand on: the Preset slider's value as the paperdoll keeps it (+0x298, 0x0080ACA8), whose
     /// whole part is its place in the race and gender's `heads` (0x0080AC50), and its file.
@@ -3771,6 +3771,35 @@ pub(crate) struct CharGenState {
     head_made: Option<(f32, Vec<(u8, f32)>)>,
 }
 
+/// The file `GUI::CharGenMorphConfig::Get` loads (the string at 0x00B258D8, `CharGenMorphCfg.xml`, pushed at
+/// 0x00804337), as the install's index names it: resources are found by name in any case, the index's names in lower.
+const CHAR_GEN_MORPH_CFG: &str = "chargenmorphcfg.xml";
+
+/// `GUI::CharGenMorphConfig::Get` (0x008042D0): the one morph config, loaded the first time it is asked for and never
+/// again. `slot` is the exe's static instance (0x00C39318) with its loaded flag (0x00C39310, tested at 0x0080432E and set
+/// at 0x00804369 after `Load` 0x00802290, whatever the load found): empty, it is made from `read`'s bytes of
+/// [`CHAR_GEN_MORPH_CFG`] (none where the file is not found, `Load` then leaving each list its empty entry); filled, it
+/// is given as it is and `read` is not called. The instance's construction under its guard (0x00C39558, 0x00802CD0) and
+/// its destructor's `atexit` (0x0080431E) are the slot's own storage.
+fn char_gen_morph_config_get(
+    slot: &mut Option<daolib_sys::MorphConfig>,
+    read: impl FnOnce(&str) -> Vec<u8>,
+) -> &daolib_sys::MorphConfig {
+    slot.get_or_insert_with(|| daolib_sys::MorphConfig::load(&read(CHAR_GEN_MORPH_CFG)))
+}
+
+impl CharGenState {
+    /// A new character creation's state: everything given so far let go but the morph config, which is the process's
+    /// and not the creation's (`GUI::CharGenMorphConfig::Get` 0x008042D0 keeps it in a static and loads it once, its
+    /// flag at 0x00C39310 never cleared).
+    fn restart(&mut self) {
+        *self = Self {
+            morph_config: self.morph_config.take(),
+            ..Self::default()
+        };
+    }
+}
+
 /// The appearance page's groups and sliders made again for the race and gender chosen (GUIPaperdoll builds them for the
 /// hero's, 0x0080ADA0), their first values read back from the head preset at `state.preset_at` (0x0080AC50,
 /// gui_appearance.rs). The movie's values written for the old ones are let go.
@@ -3778,15 +3807,12 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
     if state.race == 0 {
         return;
     }
-    if state.morph_config.is_none() {
-        // `Load` (0x00802290) makes the lists whether or not the file is found: with none, each only its empty entry.
-        let bytes = install.read("chargenmorphcfg.xml").unwrap_or_else(|e| {
-            warn!("character creation: chargenmorphcfg.xml: {e}");
+    let config = char_gen_morph_config_get(&mut state.morph_config, |name| {
+        install.read(name).unwrap_or_else(|e| {
+            warn!("character creation: {name}: {e}");
             Vec::new()
-        });
-        state.morph_config = Some(daolib_sys::MorphConfig::load(&bytes));
-    }
-    let Some(config) = &state.morph_config else { return };
+        })
+    });
     let gender = if state.gender == 2 { 2 } else { 1 };
     state.preset = crate::ui::appearance::preset(config, state.race, gender, state.preset_at)
         .and_then(|name| install.read(&name.to_ascii_lowercase()).ok())
@@ -5312,7 +5338,7 @@ fn front_end(
             Some((_, 0)) if t.front_end == 3 => {
                 t.front_end = 1;
                 t.chargen_import = world.0.interface.chargen_import_enabled;
-                *state = CharGenState::default();
+                state.restart();
                 crate::creature::character::make_head(None);
                 state.gender = 1;
                 info!("front end: character creation");
@@ -7241,5 +7267,87 @@ mod tests {
         let d = Line { from: 100, to: 103 };
         assert_eq!(first_prereq_of(&d, "2147483648"), 2_147_483_648);
         assert_eq!(first_prereq_of(&d, "-1"), u32::MAX);
+    }
+
+    /// A morph config file with one skin of the name given.
+    fn morph_cfg(skin: &str) -> Vec<u8> {
+        format!(r#"<morph_config><skins><resource name="{skin}"/></skins></morph_config>"#).into_bytes()
+    }
+
+    /// `GUI::CharGenMorphConfig::Get` (0x008042D0): the first ask loads the file of the name at 0x00B258D8
+    /// (`CharGenMorphCfg.xml`, pushed at 0x00804337, `Load` at 0x00804353) and gives the config loaded (0x0080436F).
+    #[test]
+    fn char_gen_morph_config_get_loads_the_named_file_on_the_first_ask() {
+        let mut slot = None;
+        let mut asked = Vec::new();
+        let config = char_gen_morph_config_get(&mut slot, |name| {
+            asked.push(name.to_owned());
+            morph_cfg("first")
+        });
+        assert_eq!(config.list("skins", 0), ["first".to_owned()]);
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].eq_ignore_ascii_case("CharGenMorphCfg.xml"));
+        assert_eq!(asked[0], CHAR_GEN_MORPH_CFG);
+    }
+
+    /// `Get` (0x008042D0): with the loaded flag set (0x00C39310, tested at 0x0080432E) the load is jumped over
+    /// (0x00804335), so a later ask gives what was loaded and the file is not read again, whatever it now holds.
+    #[test]
+    fn char_gen_morph_config_get_loads_only_once() {
+        let mut slot = None;
+        char_gen_morph_config_get(&mut slot, |_| morph_cfg("first"));
+        let mut read_again = false;
+        let config = char_gen_morph_config_get(&mut slot, |_| {
+            read_again = true;
+            morph_cfg("second")
+        });
+        assert_eq!(config.list("skins", 0), ["first".to_owned()]);
+        assert!(!read_again);
+    }
+
+    /// `Get` (0x008042D0): the flag is set after `Load` whatever it found (0x00804369), so with no file the config is
+    /// `Load`'s lists of one empty entry (0x00802290) and the file is not tried again.
+    #[test]
+    fn char_gen_morph_config_get_counts_a_missing_file_as_loaded() {
+        let mut slot = None;
+        let config = char_gen_morph_config_get(&mut slot, |_| Vec::new());
+        assert_eq!(config.list("skins", 0), [String::new()]);
+        assert_eq!(config.list("heads", 0), [String::new()]);
+        assert!(config.list("beards", 0).is_empty());
+        let mut read_again = false;
+        let config = char_gen_morph_config_get(&mut slot, |_| {
+            read_again = true;
+            morph_cfg("late")
+        });
+        assert_eq!(config.list("skins", 0), [String::new()]);
+        assert!(!read_again);
+    }
+
+    /// `Get`'s instance and flag are statics (0x00C39318, 0x00C39310) nothing clears: a new character creation lets go
+    /// of what the last one was given and keeps the config loaded, which is not read again.
+    #[test]
+    fn a_new_character_creation_keeps_the_morph_config_loaded() {
+        let mut state = CharGenState::default();
+        char_gen_morph_config_get(&mut state.morph_config, |_| morph_cfg("first"));
+        state.race = 2;
+        state.gender = 2;
+        state.class = 3;
+        state.background = 4;
+        state.preset_at = 1.5;
+        state.preset = vec![1, 2, 3];
+        state.head_made = Some((1.5, vec![(0x28, 1.5)]));
+        state.restart();
+        assert_eq!((state.race, state.gender, state.class, state.background), (0, 0, 0, 0));
+        assert_eq!(state.preset_at, 0.0);
+        assert!(state.preset.is_empty());
+        assert!(state.loaded.is_empty());
+        assert!(state.head_made.is_none());
+        let mut read_again = false;
+        let config = char_gen_morph_config_get(&mut state.morph_config, |_| {
+            read_again = true;
+            morph_cfg("second")
+        });
+        assert_eq!(config.list("skins", 0), ["first".to_owned()]);
+        assert!(!read_again);
     }
 }
