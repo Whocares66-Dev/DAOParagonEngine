@@ -351,6 +351,35 @@ mod tests {
         assert_eq!(s.current(), 0.4);
     }
 
+    /// 0x00745DF0 pushes the creature's id (0x00745DFB): from then its calls go through, and an earlier holder's still do.
+    #[test]
+    fn taking_hold_lets_the_creature_set_the_scale() {
+        let mut s = TimeScale::default();
+        s.acquire(4);
+        s.set_time_scale(0.5, 0.0, Some(5));
+        assert_eq!(s.current(), 1.0, "5 holds nothing yet");
+        s.acquire(5);
+        s.set_time_scale(0.5, 0.0, Some(5));
+        assert_eq!(s.current(), 0.5);
+        s.set_time_scale(0.4, 0.0, Some(4));
+        assert_eq!(s.current(), 0.4, "4 still holds it");
+    }
+
+    /// 0x00745DF0 only pushes: the scale stays as it is, and a ramp under way runs on to its scale.
+    #[test]
+    fn taking_hold_leaves_the_scale_and_its_ramp() {
+        let mut s = TimeScale::default();
+        s.acquire(1);
+        s.set_time_scale(0.5, 0.1, Some(1));
+        s.advance(0.05);
+        s.acquire(2);
+        assert!((s.current() - 0.75).abs() < 1e-5);
+        s.advance(10.0);
+        assert!((s.current() - 0.5).abs() < 1e-6);
+        s.acquire(3);
+        assert!((s.current() - 0.5).abs() < 1e-6);
+    }
+
     /// The ramp eases between the scales and ends on the asked one, never past it.
     #[test]
     fn the_ramp_eases_to_the_asked_scale() {
