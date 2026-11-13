@@ -135,6 +135,72 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The profile holds the whole state (0x0048A663 SaveProfile on the root): every name, every id and every count, and the
+    /// same state makes the same file whatever order it was earned in.
+    #[test]
+    fn the_profile_holds_the_whole_state_in_one_order() {
+        let dir = temp("whole");
+        let (first, second) = (dir.join("a.json"), dir.join("b.json"));
+        let mut ui = Interface::default();
+        ui.achievement_names.insert("ACH_B".into());
+        ui.achievement_names.insert("ACH_A".into());
+        ui.achievements.insert(7);
+        ui.achievements.insert(2);
+        ui.achievement_counts.insert(7, 4);
+        ui.achievement_counts.insert(2, 1);
+        let mut other = Interface::default();
+        other.achievement_names.insert("ACH_A".into());
+        other.achievement_names.insert("ACH_B".into());
+        other.achievements.insert(2);
+        other.achievements.insert(7);
+        other.achievement_counts.insert(2, 1);
+        other.achievement_counts.insert(7, 4);
+        OwnProfile::of(&ui).write(&first).expect("written");
+        OwnProfile::of(&other).write(&second).expect("written");
+        assert_eq!(std::fs::read(&first).unwrap(), std::fs::read(&second).unwrap());
+        let read = OwnProfile::read(&first).expect("read");
+        assert_eq!(read.names, ["ACH_A", "ACH_B"]);
+        assert_eq!(read.ids, [2, 7]);
+        assert_eq!(read.counts, [(2, 1), (7, 4)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// No profile yet: one is made holding the state (0x0048A0F2 the open fails, 0x0048A4A4 CREATE_ALWAYS), folders and all.
+    #[test]
+    fn a_missing_profile_is_created() {
+        let dir = temp("create");
+        let path = dir.join("deeper").join("Profile.json");
+        assert!(OwnProfile::read(&path).is_none());
+        let mut ui = Interface::default();
+        ui.achievement_names.insert("ACH_A".into());
+        ui.achievements.insert(5);
+        OwnProfile::of(&ui).write(&path).expect("created");
+        assert_eq!(OwnProfile::read(&path), Some(OwnProfile::of(&ui)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A profile there is replaced by the state, not joined with it (0x0048A551: the root rewritten, the whole file written
+    /// at 0x0048A709): what the state no longer has is gone from the file.
+    #[test]
+    fn an_existing_profile_is_replaced_not_merged() {
+        let dir = temp("replace");
+        let path = dir.join("Profile.json");
+        let mut ui = Interface::default();
+        ui.achievement_names.insert("ACH_OLD".into());
+        ui.achievements.insert(1);
+        ui.achievement_counts.insert(1, 3);
+        OwnProfile::of(&ui).write(&path).expect("written");
+        let mut now = Interface::default();
+        now.achievement_names.insert("ACH_NEW".into());
+        now.achievements.insert(2);
+        OwnProfile::of(&now).write(&path).expect("rewritten");
+        let read = OwnProfile::read(&path).expect("read");
+        assert_eq!(read.names, ["ACH_NEW"]);
+        assert_eq!(read.ids, [2]);
+        assert!(read.counts.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A missing or unreadable file is no profile (the original's seeds the world), and never an error that stops a start;
     /// a file with fewer keys (an older Paragon's) reads with the rest empty.
     #[test]
