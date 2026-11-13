@@ -111,8 +111,9 @@ impl CombatAnimTable {
     /// them do (`AND` at 0x00A3AF5F; no columns, so the third field's, read); a value is the getter's int kept as the key's
     /// unsigned bits (0x00A3AF8D), a negative one too.
     ///
-    /// Left: the exe adds a 0 for a column that does not read (the slot cleared at 0x00A3AF25) and still answers false;
-    /// `Load` drops the row on that answer (0x00A3B3B7) before any value is used, so here there are no values at all.
+    /// Left: the exe clears the value's slot before each call of the getter (0x00A3AF25) and appends the slot whatever the
+    /// getter answers, so a column whose getter answers false adds a 0 while the function answers false; `Load` drops the
+    /// row on that answer (0x00A3B3B7) before any value is used, so here there are no values at all.
     pub fn read_row_columns<const N: usize>(
         data: &dyn crate::world::game::Data,
         row: i32,
