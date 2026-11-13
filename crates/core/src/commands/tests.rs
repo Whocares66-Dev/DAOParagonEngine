@@ -2042,3 +2042,52 @@ fn get_flag_past_the_array_is_zero_and_grows_nothing() {
     assert_eq!(c.flags, before);
     assert!(c.flag(FLAG_RUN));
 }
+
+/// `CDataArrays::SetFlag` (0x00A5B890): the flag written reads back (0x00A5B938 stores it at the index).
+#[test]
+fn set_flag_0x00a5b890_the_value_written_reads_back() {
+    let mut c = CommandData::default();
+    c.set_flag(2, true);
+    assert!(c.flag(2));
+    c.set_flag(2, false);
+    assert!(!c.flag(2));
+}
+
+/// `CDataArrays::SetFlag` (0x00A5B890): an index inside the list is not resized (JC at 0x00A5B909) and only that entry
+/// changes.
+#[test]
+fn set_flag_0x00a5b890_an_index_inside_the_list_changes_only_that_entry() {
+    let mut c = CommandData {
+        flags: vec![true, false, true, false],
+        ..Default::default()
+    };
+    c.set_flag(1, true);
+    assert_eq!(c.flags, vec![true, true, true, false]);
+    c.set_flag(0, false);
+    assert_eq!(c.flags, vec![false, true, true, false]);
+}
+
+/// `CDataArrays::SetFlag` (0x00A5B890): an index at or past the end resizes the list to index+1 (0x00A5B90B), keeping
+/// the entries there and zeroing the new ones before the index.
+#[test]
+fn set_flag_0x00a5b890_an_index_past_the_end_grows_the_list_to_it_with_zeros() {
+    let mut c = CommandData {
+        flags: vec![true, true],
+        ..Default::default()
+    };
+    c.set_flag(5, true);
+    assert_eq!(c.flags, vec![true, true, false, false, false, true]);
+    // At the end exactly: one entry more.
+    c.set_flag(6, false);
+    assert_eq!(c.flags, vec![true, true, false, false, false, true, false]);
+}
+
+/// `CDataArrays::SetFlag` (0x00A5B890): a command with no flag list gets an empty one (0x00A5B8BB), then the resize, so
+/// a first write leaves index+1 entries, all zero but the one written.
+#[test]
+fn set_flag_0x00a5b890_a_first_write_makes_the_list_up_to_the_index() {
+    let mut c = CommandData::default();
+    assert!(c.flags.is_empty());
+    c.set_flag(FLAG_REGOAL, true);
+    assert_eq!(c.flags, vec![false, false, false, true]);
+}
