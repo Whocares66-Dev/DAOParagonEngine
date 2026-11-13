@@ -4009,32 +4009,25 @@ fn chargen_message(
         // branch would only leave the start menu with no way into a game. Should it be taken, the message goes to its handler.
         "LoadModule" => {
             if tree.front_end == 0 {
+                use paragon_core::panels::messages::{LoadModuleStep, SINGLE_PLAYER_MODULE, load_module};
                 let (movie, module) = args.split_once(' ').unwrap_or((args, ""));
-                match paragon_core::panels::messages::load_module(movie, module.trim(), |_| false) {
-                    paragon_core::panels::messages::LoadModuleStep::PushGuiScreen(screen) => {
+                let module = match load_module(movie, module.trim(), |_| false) {
+                    LoadModuleStep::PushGuiScreen(screen) => {
                         drop(tree);
                         // The message sent, 0x004D20C0 at 0x0051BA27.
-                        return screen_message(
-                            &format!("PushGUIScreenMessage {screen}"),
-                            shared,
-                            world,
-                            install,
-                            cache,
-                            talks,
-                        );
+                        let push = format!("PushGUIScreenMessage {screen}");
+                        return screen_message(&push, shared, world, install, cache, talks);
                     }
-                    paragon_core::panels::messages::LoadModuleStep::Load(module)
-                        if module.eq_ignore_ascii_case(paragon_core::panels::messages::SINGLE_PLAYER_MODULE) =>
-                    {
-                        tree.front_end = 3;
-                        tree.module_asked = true;
-                        tree.pushed.clear();
-                        tree.screen = Screen::None;
-                        info!("front end: new game, the module loaded");
-                    }
-                    paragon_core::panels::messages::LoadModuleStep::Load(module) => {
-                        warn!("front end: no campaign {module} but the single player one");
-                    }
+                    LoadModuleStep::Load(module) => module,
+                };
+                if module.eq_ignore_ascii_case(SINGLE_PLAYER_MODULE) {
+                    tree.front_end = 3;
+                    tree.module_asked = true;
+                    tree.pushed.clear();
+                    tree.screen = Screen::None;
+                    info!("front end: new game, the module loaded");
+                } else {
+                    warn!("front end: no campaign {module} but the single player one");
                 }
             }
         }

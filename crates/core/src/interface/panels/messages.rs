@@ -250,8 +250,10 @@ pub enum LoadModuleStep {
 /// `AddInsManager::IsEnabled` 0x005EF260, asked only then, 0x0051B9BA) pushes [`NEW_GAME_SCREEN`] and loads nothing
 /// (the jump at 0x0051BA78 passes the load). Every other command loads the module as it was named (0x0051BAFE).
 ///
-/// That the first argument is the sending movie's name is inferred [I] from the string it is compared with being the one
-/// the start menu's scene is made with; the command's dispatcher is not among this function's callers on record.
+/// The first argument is what the command's movie view answers from its virtual at +0xAC
+/// (`ScaleformManager::DispatchFSCommand` 0x00510980, the call at 0x0051098F), handed on unchanged to the command's
+/// function (`GuiCommands::DispatchFSCommand` 0x0051F5F0, the call at 0x0051F637), which copies it as a wide string
+/// (0x0051B95A) and compares it with the movie's name the start menu's scene is made with: the movie's name.
 ///
 /// Not kept: the online telemetry ('GAME' 0x47414D45, 'POCM' 0x4D434F50 and the module, `ForScript_SendOnlineTelemetry`
 /// 0x0047D4D0 at 0x0051BAC0), sent before the load for the start menu's movie and for the movie named at 0x00AF5904
