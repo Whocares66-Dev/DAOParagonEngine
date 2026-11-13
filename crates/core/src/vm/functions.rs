@@ -96,6 +96,7 @@ use crate::vm::commands::{
     SET_PARTY_PLOT_FLAG,
     SET_PLOT_ACTION_COOLDOWN,
     SET_WORLD_MAP_LOCATION_STATUS,
+    SHOW_START_MENU,
     SIGNAL_EVENT,
     SPAWN_BODY_BAG,
     STRING_TO_INT,
@@ -379,6 +380,10 @@ const GET_TEAM_DEFAULT_TYPE: i32 = 6;
 /// The argument count from which its handler 0x00665B20 pops the script name (`00665bbd CMP argc,5 / JL`, 5).
 const PLOT_ACTION_COOLDOWN_SCRIPT_ARGS: u8 = 5;
 
+/// The argument count from which `ScriptCommand::SHOWSTARTMENU` 0x0066A5A0 pops bShowCredits (`0066a5cf CMP argc,0 /
+/// 0066a5dc JLE`: more than 0, so 1).
+const SHOW_START_MENU_CREDITS_ARGS: u8 = 1;
+
 impl Host for Functions<'_> {
     fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         // The commands whose handlers pop their last argument only where the instruction carries it, else take it as the
@@ -458,6 +463,9 @@ impl Host for Functions<'_> {
             // SetPlotActionCooldown 861 (0x00665B20): the script name is popped for more than 4 arguments alone
             // (`CMP argc,5 / JL` at 0x00665BBD), else it stays empty.
             SET_PLOT_ACTION_COOLDOWN if args < PLOT_ACTION_COOLDOWN_SCRIPT_ARGS => Some(Value::String(Arc::from(""))),
+            // SHOWSTARTMENU 0x0066A5A0: bShowCredits is popped for 1 or more arguments alone (`CMP argc,0 / JLE` at
+            // 0x0066A5DC), else it stays 0 (0x0066A5D4).
+            SHOW_START_MENU if args < SHOW_START_MENU_CREDITS_ARGS => Some(Value::Int(0)),
             _ => None,
         };
         let args = if let Some(default) = default {

@@ -460,7 +460,7 @@ fn flycam_hidden_and_the_start_menu() {
     world.switch_mode(GameMode::FlyCam, true);
     let (_, stack) = run(&mut world, mode);
     assert_eq!(stack, [Value::Int(6)]);
-    world.interface.paused = true;
+    world.set_paused(true);
     let (log, _) = run(
         &mut world,
         vec![
@@ -473,7 +473,7 @@ fn flycam_hidden_and_the_start_menu() {
         ],
     );
     assert_eq!(log, ["gui: start menu, credits first"]);
-    assert!(!world.interface.paused);
+    assert!(!world.paused(), "ReturnToStartMenu's SetPaused(0, 0), 0x005DD34A");
     assert_eq!(
         world.interface.game_mode,
         GameMode::FlyCam,
@@ -499,19 +499,15 @@ fn flycam_hidden_and_the_start_menu() {
     assert_eq!(world.interface.pregame_scene, -1);
 }
 
-/// ShowStartMenu(bShowCredits), its one argument pushed.
-fn show_start_menu(world: &mut World, credits: Value) -> Result<Vec<Value>, String> {
-    let script = Arc::new(Script::assemble(
-        "test",
-        vec![
-            Op::Const(credits),
-            Op::Action {
-                command: SHOW_START_MENU,
-                args: 1,
-            },
-            Op::Retn,
-        ],
-    ));
+/// ShowStartMenu with the given cells pushed and `args` as the instruction's count: the stack left, or the run's error.
+fn show_start_menu(world: &mut World, pushed: Vec<Op>, args: u8) -> Result<Vec<Value>, String> {
+    let mut ops = pushed;
+    ops.push(Op::Action {
+        command: SHOW_START_MENU,
+        args,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     let mut functions = Functions::new(world);
     machine
@@ -520,17 +516,39 @@ fn show_start_menu(world: &mut World, credits: Value) -> Result<Vec<Value>, Stri
         .map_err(|e| e.to_string())
 }
 
-/// `ScriptCommand::SHOWSTARTMENU` 0x0066A5A0: bShowCredits non-zero sets the music's end-credits byte (0x0066A61D) and
-/// the pregame scene 62 (ReturnToStartMenu 0x005DD310 with 1); zero clears the byte and asks for -1.
+/// `ScriptCommand::SHOWSTARTMENU` 0x0066A5A0: bShowCredits non-zero (any, SETNZ at 0x0066A61A) sets the music's end-credits
+/// byte (0x0066A61D) and the pregame scene 62 (ReturnToStartMenu 0x005DD310 with 1, the CALL at 0x0066A633).
 #[test]
 fn showstartmenu_0x0066a5a0_credits_set_the_music_byte_and_scene_62() {
     let mut world = World::default();
-    show_start_menu(&mut world, Value::Int(5)).unwrap();
+    show_start_menu(&mut world, vec![int(5)], 1).unwrap();
     assert!(world.interface.end_credits_music);
     assert_eq!(world.interface.pregame_scene, 62);
-    show_start_menu(&mut world, Value::Int(0)).unwrap();
+}
+
+/// 0x0066A61D: bShowCredits 0 clears the byte an earlier credits call set, and the scene asked for is -1, none.
+#[test]
+fn showstartmenu_0x0066a5a0_no_credits_clear_the_music_byte_and_the_scene() {
+    let mut world = World::default();
+    show_start_menu(&mut world, vec![int(1)], 1).unwrap();
+    show_start_menu(&mut world, vec![int(0)], 1).unwrap();
     assert!(!world.interface.end_credits_music);
     assert_eq!(world.interface.pregame_scene, -1);
+}
+
+/// `CMP argc,0 / JLE` at 0x0066A5DC, the local zeroed at 0x0066A5D4: with no argument nothing is popped (the caller's cell
+/// below stays) and the call is one with FALSE.
+#[test]
+fn showstartmenu_0x0066a5a0_no_argument_is_without_credits_and_pops_nothing() {
+    let mut world = World::default();
+    world.switch_mode(GameMode::Explore, true);
+    world.interface.end_credits_music = true;
+    let stack = show_start_menu(&mut world, vec![int(7)], 0).unwrap();
+    assert_eq!(stack, [Value::Int(7)]);
+    assert!(!world.interface.end_credits_music);
+    assert_eq!(world.interface.pregame_scene, -1);
+    world.tick(world.now);
+    assert_eq!(world.interface.game_mode, GameMode::Pregame);
 }
 
 /// GM_PREGAME is asked for unforced and only filed (0x005DD51F): the mode is unchanged until the controller's update.
@@ -538,7 +556,7 @@ fn showstartmenu_0x0066a5a0_credits_set_the_music_byte_and_scene_62() {
 fn showstartmenu_0x0066a5a0_files_pregame_for_the_controllers_update() {
     let mut world = World::default();
     world.switch_mode(GameMode::Explore, true);
-    show_start_menu(&mut world, Value::Int(0)).unwrap();
+    show_start_menu(&mut world, vec![int(0)], 1).unwrap();
     assert_eq!(world.interface.game_mode, GameMode::Explore);
     world.tick(world.now);
     assert_eq!(world.interface.game_mode, GameMode::Pregame);
@@ -550,20 +568,22 @@ fn showstartmenu_0x0066a5a0_unpauses_the_game() {
     let mut world = World::default();
     assert!(world.set_paused(true));
     assert!(world.paused());
-    show_start_menu(&mut world, Value::Int(1)).unwrap();
+    show_start_menu(&mut world, vec![int(1)], 1).unwrap();
     assert!(!world.paused());
 }
 
-/// SetPaused's rule holds: with a training mode on the unpause is refused and the game stays paused, but the start
-/// menu is asked for all the same.
+/// SetPaused's rule holds and the command writes no pause state of its own: with a training mode on the unpause is refused,
+/// the game stays paused and ToggleGamePause's flag is as it was, but the start menu is asked for all the same.
 #[test]
 fn showstartmenu_0x0066a5a0_a_training_mode_keeps_the_pause() {
     let mut world = World::default();
     world.switch_mode(GameMode::Explore, true);
     assert!(world.set_paused(true));
+    world.interface.paused = true;
     world.interface.training_mode = 1;
-    show_start_menu(&mut world, Value::Int(0)).unwrap();
+    show_start_menu(&mut world, vec![int(0)], 1).unwrap();
     assert!(world.paused());
+    assert!(world.interface.paused);
     world.tick(world.now);
     assert_eq!(world.interface.game_mode, GameMode::Pregame);
 }
@@ -575,7 +595,7 @@ fn showstartmenu_0x0066a5a0_a_non_int_fails_with_nothing_changed() {
     world.switch_mode(GameMode::Explore, true);
     assert!(world.set_paused(true));
     let scene = world.interface.pregame_scene;
-    assert!(show_start_menu(&mut world, Value::String(Arc::from("1"))).is_err());
+    assert!(show_start_menu(&mut world, vec![s("1")], 1).is_err());
     assert!(!world.interface.end_credits_music);
     assert_eq!(world.interface.pregame_scene, scene);
     assert!(world.paused());
@@ -583,11 +603,15 @@ fn showstartmenu_0x0066a5a0_a_non_int_fails_with_nothing_changed() {
     assert_eq!(world.interface.game_mode, GameMode::Explore);
 }
 
-/// It pushes nothing (the return 0 at 0x0066A771 is the command's status).
+/// It pushes nothing (the return 0 at 0x0066A771 is the command's status): the script goes on, the cell below the argument
+/// untouched.
 #[test]
 fn showstartmenu_0x0066a5a0_pushes_nothing() {
     let mut world = World::default();
-    assert_eq!(show_start_menu(&mut world, Value::Int(1)).unwrap(), []);
+    assert_eq!(
+        show_start_menu(&mut world, vec![int(9), int(1)], 1).unwrap(),
+        [Value::Int(9)]
+    );
 }
 
 /// abi_base's row 500 as an item ability (AbilityType 4).
