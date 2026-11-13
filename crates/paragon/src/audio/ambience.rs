@@ -11,7 +11,8 @@
 //! `MaxDistanceMult` is above 0: volume times 10^(Volume/20) (Volume 0 or less), pitch added,
 //! fade-in and fade-out replaced, both distances times the multiplier. A sounds region's sounds
 //! are heard from the listener's own place while it is inside the region and from the nearest
-//! point of its outline otherwise (the pannable object's tick, 0x007C2EE0).
+//! point of its outline otherwise, moved there about every 0.06 s once the listener has moved
+//! (the pannable object's tick, 0x007C2EE0, core's `Pannable::ai_update`).
 //!
 //! Each object keeps the reverb preset of its place ([`reverb_preset_at`]), as the engine's does (0x007C2122, object
 //! +0x460). Nothing sounds it yet: the reverb itself is FMOD's, its channel groups and DSP, with the area's three presets
@@ -24,7 +25,11 @@ use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, Part, Repeat, parts, rand};
 use bevy::prelude::*;
 use daolib_sys::AreaSound;
-use paragon_core::audio::{EventProperties, InWorldOrder, SoundObjectFields, SoundObjectState};
+use paragon_core::GameMode;
+use paragon_core::audio::{
+    EventProperties, InWorldOrder, Pannable, PannableOrder, PannableRegion, SoundObjectFields, SoundObjectState,
+    audio_volume_radius,
+};
 
 struct Run {
     part: Part,
@@ -34,11 +39,27 @@ struct Run {
     done: bool,
 }
 
+/// The sounds region a pannable object belongs to (`CCTriggerAudioVolume`, the object's +0x4B8).
+struct Region {
+    /// Its outline on the ground, which `inside` tests.
+    outline: Vec<Vec2>,
+    /// Its corners in the world, x, y and z (+0x490).
+    corners: Vec<[f32; 3]>,
+    /// Its place (+0x120).
+    at: [f32; 3],
+    /// Its radius (+0x530, core's `audio_volume_radius`).
+    radius: f32,
+}
+
 struct Object {
     sound: AreaSound,
     event: Option<EventRef>,
-    /// A sounds region's outline.
-    region: Option<Vec<Vec2>>,
+    /// A sounds region's: its region, and the pannable's own state (+0x4C0, +0x4D0).
+    region: Option<Region>,
+    pannable: Pannable,
+    /// Where its event is heard from, the game's space (Z up): its own place (`CreateEventInstance` 0x007C23D0 sets +0x120)
+    /// until a pannable's tick moves it.
+    heard: Vec3,
     /// The reverb preset of its place.
     reverb: String,
     runs: Vec<Run>,
@@ -68,31 +89,37 @@ impl Object {
         self.started = state.playing;
     }
 
-    /// Where the object is heard from, the game's space (Z up).
-    fn heard_from(&self, listener: &Listener) -> Vec3 {
-        let Some(outline) = &self.region else {
-            return Vec3::from_array(self.sound.at);
-        };
-        let here = listener.at.truncate();
-        if inside(here, outline) {
-            return listener.at;
-        }
-        let mut best = (f32::MAX, here);
-        for i in 0..outline.len() {
-            let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
-            let ab = b - a;
-            let t = if ab.length_squared() > 0.0 {
-                ((here - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let p = a + ab * t;
-            let d = p.distance_squared(here);
-            if d < best.0 {
-                best = (d, p);
+    /// A sounds region's object's tick (`CCSoundObjectPannable::AIUpdate` 0x007C2EE0, core's `Pannable::ai_update`): moves
+    /// where its event is heard from. Its `Set3DOrientation` has nothing to turn: the pannable's cone never attenuates
+    /// (outside volume 1, 0x007C2750) and the mixer has no cones.
+    fn pannable_ai_update(
+        &mut self,
+        seconds: f32,
+        mode: GameMode,
+        listener: &Listener,
+        max_distance: f32,
+        rand: impl FnOnce() -> u32,
+    ) {
+        let Some(region) = &self.region else { return };
+        let order = self.pannable.ai_update(
+            seconds,
+            mode,
+            listener.at.to_array(),
+            PannableRegion {
+                at: region.at,
+                radius: region.radius,
+                outline: &region.corners,
+            },
+            max_distance,
+            inside(listener.at.truncate(), &region.outline),
+            rand,
+        );
+        match order {
+            Some(PannableOrder::Position(at) | PannableOrder::Panned { position: at, .. }) => {
+                self.heard = Vec3::from_array(at);
             }
+            None => {}
         }
-        best.1.extend(listener.at.z)
     }
 
     /// The farthest the event is heard, metres.
@@ -287,7 +314,7 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
         }
     }
     let mut objects = Vec::new();
-    let mut add = |sound: &AreaSound, region: Option<(usize, Vec<Vec2>)>| {
+    let mut add = |sound: &AreaSound, region: Option<(usize, Region)>| {
         let event = (!sound.event.is_empty())
             .then(|| mixer.bank.event(&sound.event))
             .flatten();
@@ -306,7 +333,9 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
             sound: sound.clone(),
             event,
             trigger: region.as_ref().map(|(i, _)| *i),
-            region: region.map(|(_, outline)| outline),
+            region: region.map(|(_, region)| region),
+            pannable: Pannable::default(),
+            heard: Vec3::from_array(sound.at),
             reverb,
             runs: Vec::new(),
             started: false,
@@ -316,8 +345,21 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
         add(s, None);
     }
     for (i, t) in area.triggers.iter().enumerate().filter(|(_, t)| t.kind == 4) {
+        // Its corners as the outline places them (its place added, not turned), with their heights.
+        let at = t.placed.at.to_array();
+        let corners: Vec<[f32; 3]> = t
+            .geometry
+            .iter()
+            .map(|p| [at[0] + p[0], at[1] + p[1], at[2] + p[2]])
+            .collect();
+        let region = || Region {
+            outline: t.outline.clone(),
+            radius: audio_volume_radius(at, &corners),
+            corners: corners.clone(),
+            at,
+        };
         for s in &t.sounds {
-            add(s, Some((i, t.outline.clone())));
+            add(s, Some((i, region())));
         }
     }
     info!(
@@ -337,7 +379,7 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
 fn play_sounds(
     time: Res<Time>,
     listener: Res<Listener>,
-    world: Res<crate::scripting::ScriptWorld>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
     mut ambience: ResMut<Ambience>,
     mut mixer: ResMut<Mixer>,
 ) {
@@ -346,12 +388,16 @@ fn play_sounds(
     if !listener.placed {
         return;
     }
-    ambience.clock += time.delta_secs();
+    let seconds = time.delta_secs();
+    ambience.clock += seconds;
     let now = ambience.clock;
     let mut playing = ambience.playing();
     for o in &mut ambience.objects {
         let Some(event) = o.event.clone() else { continue };
-        let at = o.heard_from(&listener);
+        // A sounds region's object is placed by its own tick, the C runtime's rand() drawn for its timer.
+        let range = o.range();
+        o.pannable_ai_update(seconds, mixer.mode, &listener, range, || world.0.random.crt_rand());
+        let at = o.heard;
         let d = at.distance(listener.at);
         // Sounding is the event's, FMOD's: an active object, or one a script played (PlaySoundObject leaves Active
         // alone), within the event's range.
@@ -581,6 +627,8 @@ mod tests {
             },
             event: None,
             region: None,
+            pannable: Pannable::default(),
+            heard: Vec3::ZERO,
             reverb: String::new(),
             runs: Vec::new(),
             trigger,
