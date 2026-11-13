@@ -9,7 +9,7 @@ use crate::render::vfx::emitter::{EmitterSim, Lcg, Particle, Ribbon, is_ribbon, 
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
-use paragon_core::emitter::{SpawnRates, compute_spawn_count, register_physics};
+use paragon_core::emitter::{SpawnRates, compute_spawn_count, on_contact, register_physics};
 use paragon_core::particle_pull::target_pull_direction;
 
 /// A sprite emitter's most particles: its index buffer's 256 quads (0x00552AFE).
@@ -200,7 +200,8 @@ pub(crate) fn step_emitter_over(
                 if emitter.can_particles_splat
                     && ground.is_some_and(|g| g.particle_touches(p.position.to_array(), radius))
                 {
-                    landed.push(p.position);
+                    // Touching where it starts: its normal up (as `Ground::particle_sweep` takes a touch at the start).
+                    landed.push(landing(p.position, Vec3::Z, radius));
                     p.age = -1.0;
                     break 'body;
                 }
@@ -213,7 +214,7 @@ pub(crate) fn step_emitter_over(
                 let n = Vec3::from_array(normal);
                 let centre = Vec3::from_array(centre);
                 if emitter.can_particles_splat {
-                    landed.push(centre - n * radius + n * 0.01);
+                    landed.push(landing(centre, n, radius));
                     p.age = -1.0;
                     break 'body;
                 }
@@ -438,6 +439,14 @@ pub(crate) fn step_emitter_over(
 #[cfg(test)]
 mod tests {
     use super::*;
+/// Where a physics particle of radius `radius` touching with its centre at `centre` lands (OnContact 0x00554280): its
+/// touch, the centre less the radius along the touch's `outward` normal, put off along the contact's reversed normal,
+/// the contact's normal taken as pointing into the surface, the touch's own reversed (`Ground::particle_sweep`).
+pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
+    let contact = centre - outward * radius;
+    Vec3::from(on_contact(contact.to_array(), (-outward).to_array()))
+}
+
 
     /// FillQuadsStandardVertex 0x00551450, SetActorRadius at 0x00551908: the sphere's radius is the larger half-extent
     /// with the object's scale once, though the quad's corners take it twice.
@@ -2486,5 +2495,35 @@ mod tests {
         assert_eq!(uv_after(0), (10, Some(2)));
         assert_eq!(uv_after(MOST_LINKED - 5), (MOST_LINKED, Some(2)));
         assert_eq!(uv_after(MOST_LINKED), (MOST_LINKED, Some(2)));
+    }
+
+    /// `OnContact` 0x00554280 marks the particle (+0x75, 0x0055428D), and the emitter's next particle update removes it
+    /// (0x00552482-0x0055248A): a landed physics particle, aged -1 here, is gone after the next step.
+    #[test]
+    fn on_contact_a_landed_particle_goes_at_the_next_update() {
+        let mut landed = tagged(0.01, true);
+        landed.position = Vec3::new(1.0, 2.0, 3.0);
+        let sim = physics_step(&physics_emitter(), vec![landed, tagged(0.02, false)], STEP);
+        let tags: Vec<f32> = sim.particles.iter().map(|p| p.inv_life).collect();
+        assert_eq!(tags, vec![0.02]);
+    }
+
+    /// `OnContact` 0x00554280: a particle touching where it starts lands 0.01 above the touch below its centre, the
+    /// touch's normal up.
+    #[test]
+    fn on_contact_a_start_touch_lands_off_the_touch_below_the_centre() {
+        let at = landing(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, 0.5);
+        assert_eq!(at, Vec3::from(on_contact([1.0, 2.0, 2.5], [0.0, 0.0, -1.0])));
+        assert!((at.z - 2.51).abs() < 1e-6, "{}", at.z);
+        assert_eq!((at.x, at.y), (1.0, 2.0));
+    }
+
+    /// `OnContact` 0x00554280: a swept particle lands 0.01 off its touch point along the touch's outward normal.
+    #[test]
+    fn on_contact_a_swept_touch_lands_off_the_touch_along_its_normal() {
+        let at = landing(Vec3::new(2.0, 0.0, 0.0), Vec3::X, 0.25);
+        assert_eq!(at, Vec3::from(on_contact([1.75, 0.0, 0.0], [-1.0, 0.0, 0.0])));
+        assert!((at.x - 1.76).abs() < 1e-6, "{}", at.x);
+        assert_eq!((at.y, at.z), (0.0, 0.0));
     }
 }

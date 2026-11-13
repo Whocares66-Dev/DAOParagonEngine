@@ -164,9 +164,54 @@ pub fn register_physics(is_physics_emitter: bool, bounciness: f32, friction: f32
     })
 }
 
+/// How far off the contact a landed physics particle is put, along the reversed contact normal (the double at 0x00AE7FF0,
+/// 0x005543E6).
+const CONTACT_OFFSET: f64 = 0.01;
+
+/// `GraphicsStructures::PhysicsSpriteParticle::OnContact` (0x00554280): where a physics particle that touched something
+/// lands, which its splat is spawned at (SpawnSplat 0x005405E0 reads the particle's place alone). It is the contact
+/// point plus the reversed contact `normal` times 0.01, each product rounded to a float (0x005543DB-0x00554413). The
+/// particle is also marked to splat (+0x75) and turned to face the reversed normal, though it is removed before it is
+/// drawn again.
+pub fn on_contact(point: [f32; 3], normal: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| point[i] + (f64::from(-normal[i]) * CONTACT_OFFSET) as f32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `OnContact` 0x00554280 (0x005543DB-0x00554413): the particle goes at the contact point plus the reversed normal
+    /// times 0.01.
+    #[test]
+    fn on_contact_puts_the_particle_off_the_point_against_the_normal() {
+        assert_eq!(
+            on_contact([1.0, 2.0, 3.0], [0.0, 0.0, -1.0]),
+            [1.0, 2.0, 3.0 + 0.01_f32]
+        );
+        assert_eq!(on_contact([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]), [-0.01, 0.0, 0.0]);
+    }
+
+    /// `OnContact` 0x00554280 (0x005543E6-0x00554407): each component of the offset is the reversed normal's times the
+    /// double 0.01, rounded to a float, then added to the point.
+    #[test]
+    fn on_contact_rounds_each_offset_part_to_a_float_before_adding() {
+        let normal = [-0.3_f32, -0.7, -0.9];
+        let point = [10.0_f32, -20.0, 0.5];
+        let expected: [f32; 3] = std::array::from_fn(|i| point[i] + (f64::from(-normal[i]) * CONTACT_OFFSET) as f32);
+        assert_eq!(on_contact(point, normal), expected);
+        // The double's product, not the float 0.01's.
+        assert_eq!(
+            on_contact([0.0; 3], [-0.3, 0.0, 0.0])[0],
+            (0.3_f32 as f64 * CONTACT_OFFSET) as f32
+        );
+    }
+
+    /// `OnContact` 0x00554280: a zero normal leaves the particle on the contact point.
+    #[test]
+    fn on_contact_with_no_normal_stays_on_the_point() {
+        assert_eq!(on_contact([4.0, 5.0, 6.0], [0.0; 3]), [4.0, 5.0, 6.0]);
+    }
 
     /// The draws given in order, and how many of each were made.
     #[derive(Default)]
