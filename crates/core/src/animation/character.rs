@@ -297,6 +297,19 @@ mod tests {
         }
     }
 
+    /// `Object::SetRootNodeScale` 0x00542FE0 copies the scale as it is to the root node's +0x110 (0x00543001): x, y and z each
+    /// their own axis, none swapped, none shared.
+    #[test]
+    fn set_root_node_scale_0x00542fe0_keeps_each_axis_its_own() {
+        let row = |c: &str| match c {
+            "ModelScaleX" => Some(2.0),
+            "ModelScaleY" => Some(3.0),
+            "ModelScaleZ" => Some(4.0),
+            _ => None,
+        };
+        assert_eq!(model_scale(row), Some([2.0, 3.0, 4.0]));
+    }
+
     #[test]
     fn the_hero_preset_is_the_races_and_genders() {
         assert_eq!(hero_preset(Some(3), Some(2)), "hf_cps_p01.mop");

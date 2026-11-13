@@ -8177,6 +8177,51 @@ mod size_from_apr_base_tests {
 }
 
 #[cfg(test)]
+mod set_root_node_scale_tests {
+    use bevy::prelude::*;
+    use bevy::transform::TransformPlugin;
+    use paragon_core::animation::character::model_scale;
+
+    /// A creature's body node at a row's scale with a hook node under it, as `spawn_creature` spawns them; the hook's
+    /// global transform once propagated.
+    fn hook_under_root(cell: impl Fn(&str) -> Option<f32>) -> GlobalTransform {
+        let mut app = App::new();
+        app.add_plugins(TransformPlugin);
+        let scale = model_scale(cell).map_or(Vec3::ONE, Vec3::from_array);
+        let root = app.world_mut().spawn(Transform::from_scale(scale)).id();
+        let hook = app
+            .world_mut()
+            .spawn((Transform::from_xyz(1.0, 1.0, 1.0), ChildOf(root)))
+            .id();
+        app.update();
+        *app.world().get::<GlobalTransform>(hook).unwrap()
+    }
+
+    /// `Object::SetRootNodeScale` 0x00542FE0 stores the scale on the root node and marks it dirty (0x00542FEF, 0x00542FF5), so
+    /// a node under the root, a hook a weapon or effect hangs from, is scaled with it, its place under the root too.
+    #[test]
+    fn set_root_node_scale_0x00542fe0_scales_every_node_under_the_root() {
+        let at = hook_under_root(|c| match c {
+            "ModelScaleX" => Some(2.0),
+            "ModelScaleY" => Some(3.0),
+            "ModelScaleZ" => Some(4.0),
+            _ => None,
+        });
+        assert!(at.scale().abs_diff_eq(Vec3::new(2.0, 3.0, 4.0), 1e-6));
+        assert!(at.translation().abs_diff_eq(Vec3::new(2.0, 3.0, 4.0), 1e-6));
+    }
+
+    /// With no scale stored (ApplyModelScale 0x006A13C0 not reaching slot 0x7C, or SetRootNodeScale 0x00542FE0 with no root at
+    /// 0x00542FEB), the model is left as it was: the nodes under the root at unit scale.
+    #[test]
+    fn set_root_node_scale_0x00542fe0_not_called_leaves_the_model_unscaled() {
+        let at = hook_under_root(|_| None);
+        assert!(at.scale().abs_diff_eq(Vec3::ONE, 1e-6));
+        assert!(at.translation().abs_diff_eq(Vec3::ONE, 1e-6));
+    }
+}
+
+#[cfg(test)]
 mod set_state_tests {
     use super::Walker;
     use crate::movement::transition::Motion;
