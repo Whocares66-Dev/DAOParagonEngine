@@ -2984,4 +2984,40 @@ mod tests {
         world.get_mut(attacker).unwrap().appearance = 1;
         assert!(!wanted(&mut world, 0.0), "no turn attacks");
     }
+
+    /// A placeable at (5, 6, 7) whose model's crust nodes are `nodes`, in the model's order.
+    fn placeable_with(nodes: Vec<(i32, [f32; 3])>) -> crate::world::Object {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let lever = world.add(ObjectType::Placeable, "lever", "lever", area, [5.0, 6.0, 7.0]);
+        let mut o = world.get(lever).unwrap().clone();
+        o.creature.crust_nodes = nodes;
+        o
+    }
+
+    /// `Object::FindCrustHookNode` (0x00547D20) answers the first node of the hook's array (`At(0)`, 0x00547D4B): with two
+    /// nodes of hook 1, the first in the model's order is the one found.
+    #[test]
+    fn find_crust_hook_node_answers_the_first_node_of_the_hook() {
+        let o = placeable_with(vec![(1, [1.0, 2.0, 3.0]), (1, [9.0, 9.0, 9.0])]);
+        assert_eq!(placeable_strike_point(&o), [1.0, 2.0, 3.0]);
+    }
+
+    /// `Object::FindCrustHookNode` (0x00547D20) answers null where the hook has no node (0x00547D57): with no crust nodes at
+    /// all (the map null, 0x00547D28) the strike point is the placeable's place.
+    #[test]
+    fn find_crust_hook_node_answers_nothing_without_a_node_of_the_hook() {
+        let o = placeable_with(Vec::new());
+        assert_eq!(placeable_strike_point(&o), [5.0, 6.0, 7.0]);
+    }
+
+    /// `Object::FindCrustHookNode` (0x00547D20) reads only the asked hook's slot (`FindSlot` 0x00562E00): nodes of other hooks,
+    /// even ahead of it in the model's order, are never answered, and with only those the answer is none.
+    #[test]
+    fn find_crust_hook_node_never_answers_another_hooks_node() {
+        let o = placeable_with(vec![(4, [9.0, 9.0, 9.0]), (1, [1.0, 2.0, 3.0])]);
+        assert_eq!(placeable_strike_point(&o), [1.0, 2.0, 3.0]);
+        let o = placeable_with(vec![(4, [9.0, 9.0, 9.0]), (2, [8.0, 8.0, 8.0])]);
+        assert_eq!(placeable_strike_point(&o), [5.0, 6.0, 7.0]);
+    }
 }
