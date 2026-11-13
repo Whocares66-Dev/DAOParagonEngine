@@ -96,15 +96,15 @@ pub(crate) fn remote_materials(
         wanted.insert(
             owner,
             (
-                [
-                    Vec4::new(r.tint[0], r.tint[1], r.tint[2], 1.0),
-                    Vec4::new(r.alpha, r.falloff, if r.invert { 1.0 } else { 0.0 }, 1.0),
-                ],
+                crate::render::material::provide_remote_material_params(Some(&r), None),
                 decal,
             ),
         );
     }
-    let none = ([Vec4::ONE, Vec4::new(0.0, 1.0, 0.0, 1.0)], defaults.white.clone());
+    let none = (
+        crate::render::material::provide_remote_material_params(None, None),
+        defaults.white.clone(),
+    );
     let mut set = |owner: Entity, (rmp, decal): &([Vec4; 2], Handle<Image>)| {
         for e in std::iter::once(owner).chain(children.iter_descendants(owner)) {
             let bound = handles.get(e).ok().map(|h| &h.0);

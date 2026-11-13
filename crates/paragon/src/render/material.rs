@@ -1310,7 +1310,7 @@ impl Default for DaoCharacterParams {
                 Vec4::new(0.10, 0.15, 0.0, 0.0),
             ],
             // The provider's values with no remote material (0x004F8F50).
-            rmp: [Vec4::ONE, Vec4::new(0.0, 1.0, 0.0, 1.0)],
+            rmp: provide_remote_material_params(None, None),
             // Eye.mat's default.
             eye: Vec4::new(30.0, 0.75, 75.0, 0.75),
             // Face.mat's defaults: none.
@@ -1320,6 +1320,48 @@ impl Default for DaoCharacterParams {
             alpha_test: Vec4::ZERO,
         }
     }
+}
+
+/// The tint and the owner's colour with no remote material, or no owner (0x004F8FC7, 0x004F8FFA): white.
+pub const REMOTE_NO_COLOUR: Vec4 = Vec4::ONE;
+/// The alpha with no remote material (0x004F9017): none.
+pub const REMOTE_NO_ALPHA: f32 = 0.0;
+/// The fresnel falloff with no remote material (0x004F901F).
+pub const REMOTE_NO_FALLOFF: f32 = 1.0;
+/// The inverted fresnel's value when set (0x004F905F); clear is 0 (0x004F9063).
+pub const REMOTE_INVERTED: f32 = 1.0;
+/// The second vector's w, always (0x004F91EC).
+pub const REMOTE_SECOND_W: f32 = 1.0;
+
+/// `Graphics::ProvideRemoteMaterialParams` 0x004F8F50: mml_vRMPSettings for the drawn figure's remote material (the
+/// drawn node's +0x154, +0x2F8). The first vector is the material's tint times its owner's colour (the owner's +0x2D4;
+/// white without an owner, 0x004F9030), but its w is the owner colour's w, not the tint's (0x004F914D). The second is
+/// (alpha +0x34, fresnel falloff +0x2C, inverted fresnel +0x30 as 1 or 0, 1). With no remote material it is
+/// (1, 1, 1, 1), (0, 1, 0, 1). The owner's colour is not read when there is no remote material.
+pub fn provide_remote_material_params(
+    remote: Option<&daolib_sys::RemoteMaterial>,
+    owner_colour: Option<Vec4>,
+) -> [Vec4; 2] {
+    let (tint, owner, alpha, falloff, inverted) = match remote {
+        Some(r) => (
+            Vec4::from_array(r.tint),
+            owner_colour.unwrap_or(REMOTE_NO_COLOUR),
+            r.alpha,
+            r.falloff,
+            if r.invert { REMOTE_INVERTED } else { 0.0 },
+        ),
+        None => (
+            REMOTE_NO_COLOUR,
+            REMOTE_NO_COLOUR,
+            REMOTE_NO_ALPHA,
+            REMOTE_NO_FALLOFF,
+            0.0,
+        ),
+    };
+    [
+        (tint.truncate() * owner.truncate()).extend(owner.w),
+        Vec4::new(alpha, falloff, inverted, REMOTE_SECOND_W),
+    ]
 }
 
 impl DaoCharacterParams {
@@ -2191,5 +2233,83 @@ mod static_instance_tests {
         add_static_instance(StaticInstance::default(), Vec::new());
         assert_eq!(instance_buffer().buffer_size(), before);
         assert_eq!(before as usize % StaticInstance::BYTES, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use daolib_sys::RemoteMaterial;
+
+    fn remote(tint: [f32; 4], falloff: f32, invert: bool, alpha: f32) -> RemoteMaterial {
+        RemoteMaterial {
+            tint,
+            falloff,
+            invert,
+            alpha,
+        }
+    }
+
+    /// No remote material: (1, 1, 1, 1), then (0, 1, 0, 1).
+    #[test]
+    fn no_remote_material_gives_white_and_no_alpha() {
+        let [first, second] = provide_remote_material_params(None, None);
+        assert_eq!(first, REMOTE_NO_COLOUR);
+        assert_eq!(
+            second,
+            Vec4::new(REMOTE_NO_ALPHA, REMOTE_NO_FALLOFF, 0.0, REMOTE_SECOND_W)
+        );
+        assert_eq!(second, Vec4::new(0.0, 1.0, 0.0, 1.0));
+    }
+
+    /// The owner's colour is read only through the remote material: with none, a colour given is ignored.
+    #[test]
+    fn no_remote_material_ignores_an_owner_colour() {
+        assert_eq!(
+            provide_remote_material_params(None, Some(Vec4::new(0.5, 0.25, 2.0, 0.1))),
+            provide_remote_material_params(None, None)
+        );
+    }
+
+    /// The tint's x, y and z, each times the owner colour's.
+    #[test]
+    fn the_tint_is_multiplied_by_the_owner_colour() {
+        let r = remote([0.5, 2.0, 0.25, 0.75], 3.0, false, 0.5);
+        let [first, _] = provide_remote_material_params(Some(&r), Some(Vec4::new(2.0, 0.5, 4.0, 0.3)));
+        assert_eq!(first.truncate(), Vec3::new(1.0, 1.0, 1.0));
+    }
+
+    /// The first vector's w is the owner colour's; the tint's own w is never used.
+    #[test]
+    fn the_first_w_is_the_owner_colours_not_the_tints() {
+        let r = remote([0.5, 0.5, 0.5, 0.75], 3.0, false, 0.5);
+        let [first, _] = provide_remote_material_params(Some(&r), Some(Vec4::new(1.0, 1.0, 1.0, 0.3)));
+        assert_eq!(first.w, 0.3);
+    }
+
+    /// No owner: its colour is white, so the tint's x, y and z with w 1, whatever the tint's w.
+    #[test]
+    fn no_owner_is_white() {
+        let r = remote([0.2, 0.4, 0.6, 0.0], 3.0, false, 0.5);
+        let [first, _] = provide_remote_material_params(Some(&r), None);
+        assert_eq!(first, Vec4::new(0.2, 0.4, 0.6, 1.0));
+    }
+
+    /// The second vector: alpha, falloff, the inverted fresnel as 1 or 0, then 1.
+    #[test]
+    fn the_second_is_alpha_falloff_inverted_and_one() {
+        let [_, plain] = provide_remote_material_params(Some(&remote([1.0; 4], 3.0, false, 0.5)), None);
+        assert_eq!(plain, Vec4::new(0.5, 3.0, 0.0, REMOTE_SECOND_W));
+        let [_, inverted] = provide_remote_material_params(Some(&remote([1.0; 4], 2.5, true, 0.25)), None);
+        assert_eq!(inverted, Vec4::new(0.25, 2.5, REMOTE_INVERTED, REMOTE_SECOND_W));
+    }
+
+    /// A character material starts with the pair the provider uploads with no remote material.
+    #[test]
+    fn a_character_material_starts_with_no_remote_material() {
+        assert_eq!(
+            DaoCharacterParams::default().rmp,
+            provide_remote_material_params(None, None)
+        );
     }
 }
