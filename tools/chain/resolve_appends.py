@@ -6,19 +6,24 @@ Then both sides are kept, ours first (a Rust side that opens more braces than it
 other side). A base with any text is an edit on one side or both, and exits 1 for a person: keeping both would quietly
 restore the old line beside the new one.
 
-Only test files (crates/*/tests/*.rs, a tests.rs) and dev/ledger_notes.csv and dev/inferences.csv are resolved at all; any other file exits 2
-and nothing is touched. The ledger is re-sorted, and an address with two different rows exits 1; the inference register
-(dev/inferences.csv) is merged by inferences.normalise: one row per file and statement, sorted."""
+Only tests and dev/ledger_notes.csv are resolved at all: a test file (crates/*/tests/*.rs, a tests.rs), and in any other
+Rust file under crates the conflicts inside its test module, where two batches each added their function's tests; one
+in the code above it exits 1. Any other file exits 2 and nothing is touched. The ledger is re-sorted, and an address
+with two different rows exits 1."""
 import os
 import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from port import split_tests
+
 files = sys.argv[1:]
-CSVS = ("dev/ledger_notes.csv", "dev/inferences.csv")
+LEDGER = "dev/ledger_notes.csv"
 TEST = re.compile(r"^crates/[^/]+/tests/.*\.rs$|(^|/)tests\.rs$")
-if not files or not all(TEST.search(f) or f in CSVS for f in files):
-    print("not resolvable here: %s" % " ".join(f for f in files if not (TEST.search(f) or f in CSVS)))
+SOURCE = re.compile(r"^crates/.*\.rs$")
+if not files or not all(SOURCE.search(f) or f == LEDGER for f in files):
+    print("not resolvable here: %s" % " ".join(f for f in files if not (SOURCE.search(f) or f == LEDGER)))
     sys.exit(2)
 PAT = re.compile(r"^<<<<<<< [^\n]*\r?\n(.*?)^\|\|\|\|\|\|\| [^\n]*\r?\n(.*?)^=======\r?\n(.*?)^>>>>>>> [^\n]*\r?\n",
                  re.S | re.M)
@@ -33,6 +38,11 @@ for rel in files:
     if edits:
         print("%s: %d conflict(s) change or delete existing lines; a person resolves them" % (rel, len(edits)))
         sys.exit(1)
+    if rel != LEDGER and not TEST.search(rel):
+        code = [m for m in PAT.finditer(s) if not split_tests(s[:m.start()].replace("\r\n", "\n"))[1]]
+        if code:
+            print("%s: %d conflict(s) in its code, above its test module; a person resolves them" % (rel, len(code)))
+            sys.exit(1)
 
     def both(m, rel=rel, nl=nl):
         ours, theirs = m.group(1), m.group(3)
@@ -44,7 +54,7 @@ for rel in files:
     if re.search(r"^(<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)", s, re.M):
         print("unresolved markers left in", rel)
         sys.exit(1)
-    if rel == "dev/ledger_notes.csv":
+    if rel == LEDGER:
         lines = s.split(nl)
         head, body = lines[0], sorted({l for l in lines[1:] if l}, key=lambda l: l.split(",", 1)[0].lower())
         addrs = [l.split(",", 1)[0].lower() for l in body]
@@ -53,13 +63,6 @@ for rel in files:
             print("ledger: two different rows for %s; a person merges them" % ", ".join(dups))
             sys.exit(1)
         s = nl.join([head] + body) + nl
-    if rel == "dev/inferences.csv":
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        import inferences
-        by_key = {}
-        for r in inferences.parse(s):
-            by_key[inferences.key(r["file"], r["statement"])] = r
-        s = inferences.render(list(by_key.values()))
     texts[rel] = s
 for rel, s in texts.items():  # nothing is written unless every file resolves
     with open(rel + ".tmp", "w", encoding="utf-8", newline="") as f:
