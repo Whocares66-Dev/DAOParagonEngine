@@ -211,6 +211,14 @@ impl Lists<'_> {
         self.targets(crate::atol(args) as u32)
     }
 
+    /// `GuiFSCommand::ListTacticBaseConditions` 0x00714A00, "<target type>": the target type `atoi` reads from the whole
+    /// argument (0x00714A3E, [`crate::atol`]: the leading number only, clamped to a long, 0 for none), given to
+    /// `ListBaseConditions` (0x007AF570, [`Self::base_conditions`]); the base conditions are set as `_root.fsc_retval`'s
+    /// int array (0x00714A86), an empty list as an empty array.
+    pub fn list_tactic_base_conditions(&self, args: &str) -> Vec<i32> {
+        self.base_conditions(crate::atol(args))
+    }
+
     /// 0x007AF570: each base condition (139) the follower AI may use, valid for the target's type (ValidForTarget & 140
     /// Type) and with at least one condition (0x007AEB50).
     pub fn base_conditions(&self, target: i32) -> Vec<i32> {
@@ -1451,6 +1459,142 @@ mod tests {
     #[test]
     fn list_tactic_targets_answers_empty_arrays_when_nothing_is_listed() {
         assert_eq!(list_tactic_targets(false, "7"), (Vec::new(), Vec::new()));
+    }
+
+    /// Target types (140) for `ListTacticBaseConditions`, each with its own Type mask: 4, 0, 40, -3 and the long's ends,
+    /// and 5, which no base condition is valid for.
+    const BASES_TARGET: i32 = 4;
+    const BASES_TARGET_TIMES_TEN: i32 = 40;
+    const BASES_TARGET_NEGATIVE: i32 = -3;
+    const BASES_TARGET_UNSERVED: i32 = 5;
+
+    /// The target types above and their base conditions (139): for 4, 21, 26 and 20 in that row order, plus 27 (no
+    /// condition) and 28 (not for the follower AI); for 0 22, i32::MAX 23, i32::MIN 24, -3 25, 40 29. Every base but 27
+    /// has one condition (137), shown on Self.
+    fn base_condition_tables() -> Tables {
+        let target = |id, mask| Row {
+            id,
+            follower_ai: 1,
+            mask,
+            ..Row::default()
+        };
+        let base = |id, mask, follower_ai| Row {
+            id,
+            follower_ai,
+            mask,
+            ..Row::default()
+        };
+        let condition = |id, base| Row {
+            id,
+            follower_ai: 1,
+            base,
+            show_on_self: true,
+            ..Row::default()
+        };
+        Tables {
+            targets: vec![
+                target(BASES_TARGET, 2),
+                target(0, 1),
+                target(i32::MAX, 4),
+                target(i32::MIN, 8),
+                target(BASES_TARGET_NEGATIVE, 16),
+                target(BASES_TARGET_TIMES_TEN, 32),
+                target(BASES_TARGET_UNSERVED, 64),
+            ],
+            bases: vec![
+                base(21, 2, 1),
+                base(22, 1, 1),
+                base(23, 4, 1),
+                base(24, 8, 1),
+                base(25, 16, 1),
+                base(26, 2, 1),
+                base(27, 2, 1),
+                base(28, 2, 0),
+                base(29, 32, 1),
+                base(20, 2, 1),
+            ],
+            conditions: [20, 21, 22, 23, 24, 25, 26, 28, 29]
+                .into_iter()
+                .map(|b| condition(100 + b, b))
+                .collect(),
+            ..Tables::default()
+        }
+    }
+
+    /// `Lists` over [`base_condition_tables`], given to `f`.
+    fn with_base_condition_lists<T>(f: impl FnOnce(&Lists) -> T) -> T {
+        let tables = base_condition_tables();
+        let ability = |a| ability_columns(a);
+        f(&Lists {
+            ability: &ability,
+            tables: &tables,
+            members: &[],
+            pool: &[],
+            hero: 0,
+            party_items: &[],
+        })
+    }
+
+    /// `ListTacticBaseConditions` 0x00714A00 over [`base_condition_tables`], given its argument.
+    fn list_tactic_base_conditions(args: &str) -> Vec<i32> {
+        with_base_condition_lists(|l| l.list_tactic_base_conditions(args))
+    }
+
+    /// 0x00714A00 gives `ListBaseConditions` `atoi` of the whole argument (0x00714A3E): blanks and a sign, then the
+    /// leading decimal digits only, so trailing text, a fraction or an exponent is ignored; no number is target type 0.
+    #[test]
+    fn list_tactic_base_conditions_reads_the_target_type_with_atoi() {
+        let for_4 = vec![21, 26, 20];
+        assert_eq!(list_tactic_base_conditions("4"), for_4);
+        assert_eq!(list_tactic_base_conditions("  +4abc"), for_4);
+        assert_eq!(list_tactic_base_conditions("4.9"), for_4);
+        assert_eq!(list_tactic_base_conditions("4e1"), for_4, "4, not 40");
+        assert_eq!(list_tactic_base_conditions("4 40"), for_4, "the first number only");
+        assert_eq!(list_tactic_base_conditions("40"), vec![29]);
+        assert_eq!(list_tactic_base_conditions(""), vec![22]);
+        assert_eq!(list_tactic_base_conditions("x 4"), vec![22]);
+        assert_eq!(list_tactic_base_conditions("-x"), vec![22]);
+    }
+
+    /// `atoi` clamps a number past a long to its ends rather than wrapping it, and a negative one is the signed target
+    /// type itself.
+    #[test]
+    fn list_tactic_base_conditions_clamps_a_long_and_keeps_a_negative() {
+        assert_eq!(list_tactic_base_conditions("99999999999"), vec![23]);
+        assert_eq!(list_tactic_base_conditions("2147483647"), vec![23]);
+        assert_eq!(list_tactic_base_conditions("-99999999999"), vec![24]);
+        assert_eq!(list_tactic_base_conditions("-2147483648"), vec![24]);
+        assert_eq!(list_tactic_base_conditions("-3"), vec![25]);
+    }
+
+    /// `_root.fsc_retval` is what `ListBaseConditions` (0x007AF570) gives for the target type, in its row order: those
+    /// valid for the target's type, for the follower AI and with a condition (27 and 28 are not).
+    #[test]
+    fn list_tactic_base_conditions_answers_what_list_base_conditions_gives_in_order() {
+        with_base_condition_lists(|l| {
+            for (args, target) in [
+                ("4", BASES_TARGET),
+                ("0", 0),
+                ("-3", BASES_TARGET_NEGATIVE),
+                ("40", BASES_TARGET_TIMES_TEN),
+            ] {
+                assert_eq!(l.list_tactic_base_conditions(args), l.base_conditions(target), "{args}");
+            }
+        });
+        let got = list_tactic_base_conditions(&BASES_TARGET.to_string());
+        assert_eq!(got, vec![21, 26, 20]);
+        assert!(!got.contains(&27) && !got.contains(&28));
+    }
+
+    /// With nothing listed (a target type no table row has, or one no base condition is valid for) the answer is still
+    /// set, as an empty array (0x00714A70), not left missing.
+    #[test]
+    fn list_tactic_base_conditions_answers_an_empty_array_when_nothing_is_listed() {
+        assert_eq!(list_tactic_base_conditions("7"), Vec::<i32>::new());
+        assert_eq!(
+            list_tactic_base_conditions(&BASES_TARGET_UNSERVED.to_string()),
+            Vec::<i32>::new()
+        );
     }
 
     #[test]
