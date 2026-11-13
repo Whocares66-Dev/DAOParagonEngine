@@ -316,6 +316,82 @@ mod tests {
         assert_eq!(out[3..], [1, 12, 13, 12, 4, 14, 12, 14, 13, 13, 14, 6]);
     }
 
+    /// The golden ratio the exe computes: sqrt(5) as a double stored to a float, + 1.0 and * 0.5 in double, stored
+    /// to a float (0x00A3CD9B-0x00A3CDC3).
+    fn exe_golden_ratio() -> f32 {
+        let s = 5.0f64.sqrt() as f32;
+        ((s as f64 + 1.0) * 0.5) as f32
+    }
+
+    #[test]
+    fn the_golden_ratio_is_sqrt5_plus_1_halved() {
+        let g = exe_golden_ratio();
+        let s = GeodesicSphere::new(0);
+        assert_eq!(s.vertices()[0], crate::angle::normalized([0.0, 1.0, g]));
+    }
+
+    #[test]
+    fn with_no_levels_the_sphere_is_the_12_normalised_icosahedron_vertices_in_order() {
+        let g = exe_golden_ratio();
+        let expected = [
+            [0.0, 1.0, g],
+            [0.0, 1.0, -g],
+            [0.0, -1.0, g],
+            [0.0, -1.0, -g],
+            [1.0, g, 0.0],
+            [1.0, -g, 0.0],
+            [-1.0, g, 0.0],
+            [-1.0, -g, 0.0],
+            [g, 0.0, 1.0],
+            [g, 0.0, -1.0],
+            [-g, 0.0, 1.0],
+            [-g, 0.0, -1.0],
+        ]
+        .map(crate::angle::normalized);
+        assert_eq!(GeodesicSphere::new(0).vertices(), &expected[..]);
+    }
+
+    #[test]
+    fn the_icosahedron_vertices_are_unit_vectors() {
+        for v in GeodesicSphere::new(0).vertices() {
+            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            assert!((l - 1.0).abs() < 1e-6);
+        }
+    }
+
+    /// Every triangle of `faces`, in order, cut once into `sphere`; the faces it makes.
+    fn cut_all(sphere: &mut GeodesicSphere, faces: &[u32]) -> Vec<u32> {
+        let mut out = Vec::new();
+        for t in faces.chunks(3) {
+            sphere.subdivide_triangle(t[0], t[1], t[2], &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn one_level_cuts_the_index_tables_faces_in_order() {
+        let mut s = GeodesicSphere::new(0);
+        let made = cut_all(&mut s, &FACES);
+        assert_eq!(made.len(), 240);
+        assert_eq!(GeodesicSphere::new(1).vertices(), s.vertices());
+    }
+
+    #[test]
+    fn a_later_level_cuts_only_the_faces_the_level_before_made() {
+        let mut s = GeodesicSphere::new(0);
+        let level1 = cut_all(&mut s, &FACES);
+        cut_all(&mut s, &level1);
+        assert_eq!(s.vertices().len(), 162);
+        assert_eq!(GeodesicSphere::new(2).vertices(), s.vertices());
+        // Three levels: the 240 faces cut again into 960, never the earlier lists.
+        let mut t = GeodesicSphere::new(0);
+        let a = cut_all(&mut t, &FACES);
+        let b = cut_all(&mut t, &a);
+        cut_all(&mut t, &b);
+        assert_eq!(GeodesicSphere::new(3).vertices(), t.vertices());
+        assert_eq!(t.vertices().len(), 642);
+    }
+
     #[test]
     fn a_random_direction_is_an_entry_of_the_shared_table() {
         let table = get_geodesic_sphere().vertices();
