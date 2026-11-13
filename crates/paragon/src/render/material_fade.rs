@@ -73,7 +73,9 @@ impl FadeAssets<'_> {
     /// overrides. A cutoff's opacity is the original's times `alpha`, and at 1 its materials are given back (or, where
     /// something else has since given it others, those set back to the original's opacity and blending). A model's is
     /// [`apply_model_opacity`]'s: the opacity itself, and at its end the multiplier 1 and the pass's own state (the
-    /// original given back when that is what it has).
+    /// original given back when that is what it has), on a mesh never faded too: `End` (0x004F3200) writes 1 through the
+    /// instance's parameter where it has one (`GetFloatParameter` 0x004F2FD0), and a multiplier other than 1 is one its
+    /// material gave it.
     pub(crate) fn set(
         &mut self,
         commands: &mut Commands,
@@ -91,7 +93,16 @@ impl FadeAssets<'_> {
             _ => (!(alpha >= 1.0)).then_some(alpha),
         };
         let Some(alpha) = alpha else {
-            let Some(faded) = faded else { return };
+            let Some(faded) = faded else {
+                // `End` (0x00A61493) is run on every mesh, faded before or not: one whose multiplier is not the one it
+                // leaves is given it on a copy of its own, the material being shared.
+                if !self.ends_as_original(materials, mode) {
+                    let original = materials.clone();
+                    *materials = self.own(&original);
+                    self.write(materials, &original, None, mode);
+                }
+                return;
+            };
             if same(materials, &faded.own) && self.ends_as_original(&faded.original, mode) {
                 *materials = faded.original.clone();
             } else {
@@ -104,22 +115,7 @@ impl FadeAssets<'_> {
             Some(f) => f.original.clone(),
             None => {
                 let original = materials.clone();
-                let own = PathMaterials {
-                    vanilla: match &original.vanilla {
-                        Vanilla::Static(h) => self
-                            .statics
-                            .get(h)
-                            .cloned()
-                            .map_or(original.vanilla.clone(), |m| Vanilla::Static(self.statics.add(m))),
-                        Vanilla::Character(h) => self
-                            .characters
-                            .get(h)
-                            .cloned()
-                            .map_or(original.vanilla.clone(), |m| Vanilla::Character(self.characters.add(m))),
-                        other => other.clone(),
-                    },
-                    instance: original.instance,
-                };
+                let own = self.own(&original);
                 *materials = own.clone();
                 commands.entity(entity).try_insert(CameraFaded {
                     original: original.clone(),
@@ -129,6 +125,26 @@ impl FadeAssets<'_> {
             }
         };
         self.write(materials, &original, Some(alpha), mode);
+    }
+
+    /// Copies of `original`'s materials, a mesh's own to write.
+    fn own(&mut self, original: &PathMaterials) -> PathMaterials {
+        PathMaterials {
+            vanilla: match &original.vanilla {
+                Vanilla::Static(h) => self
+                    .statics
+                    .get(h)
+                    .cloned()
+                    .map_or(original.vanilla.clone(), |m| Vanilla::Static(self.statics.add(m))),
+                Vanilla::Character(h) => self
+                    .characters
+                    .get(h)
+                    .cloned()
+                    .map_or(original.vanilla.clone(), |m| Vanilla::Character(self.characters.add(m))),
+                other => other.clone(),
+            },
+            instance: original.instance,
+        }
     }
 
     /// Whether the fade's end leaves the original's materials as they are: a cutoff's always, a model's when the original's
@@ -368,6 +384,37 @@ mod tests {
         let part = mesh(&mut world, &material);
         fade(&mut world, part, 1.0, FadeMode::Model);
         assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
+    }
+
+    /// End's write of 1.0 (0x004F3289) over a multiplier already 1 changes nothing: a mesh never faded whose material is
+    /// at 1 keeps the material it shares, unblended, and is not marked faded; a NaN given does the same.
+    #[test]
+    fn a_mesh_never_faded_already_at_one_keeps_its_shared_material() {
+        for given in [MODEL_OPACITY_FULL, 3.0, f32::NAN] {
+            let mut world = world();
+            let material = material(&mut world, 1.0);
+            let part = mesh(&mut world, &material);
+            fade(&mut world, part, given, FadeMode::Model);
+            assert_eq!(handle(&world, part), material);
+            assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
+            assert!(world.get::<CameraFaded>(part).is_none());
+        }
+    }
+
+    /// The end on a mesh never faded writes its own instance only (slot 0x18, 0x00A6148B): the material it shares with
+    /// others keeps its 0.5, and a fade after it is the opacity itself again, blended.
+    #[test]
+    fn the_end_on_a_mesh_never_faded_leaves_the_shared_material_and_fades_again() {
+        let mut world = world();
+        let material = material(&mut world, 0.5);
+        let part = mesh(&mut world, &material);
+        fade(&mut world, part, 1.0, FadeMode::Model);
+        assert_eq!(own(&world, &material), 0.5);
+        fade(&mut world, part, 0.25, FadeMode::Model);
+        assert_eq!(drawn(&world, part), (0.25, pass().faded(FadeMode::Model)));
+        fade(&mut world, part, 1.0, FadeMode::Model);
+        assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
+        assert_eq!(own(&world, &material), 0.5);
     }
 
     /// A NaN is not clamped (unordered FCOM at 0x00A612D5) and takes the end (unordered FCOMP at 0x00A61346).
