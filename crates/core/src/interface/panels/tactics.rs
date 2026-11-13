@@ -136,6 +136,8 @@ const BIT_ENEMY: i32 = 4; // 0x007AC000
 const BIT_OTHER: i32 = 2; // 0x007AC000
 /// The creature `ListTacticAbilities` asks for when its argument has no number: the preset 0xFFFFFFFF (0x0071504F).
 pub const LIST_TACTIC_ABILITIES_NO_CREATURE: u32 = 0xFFFF_FFFF;
+/// The character `ListTacticConditions` splits its argument at, its first one only: a space, 0x20 (0x00714B65).
+pub const LIST_TACTIC_CONDITIONS_SEPARATOR: char = ' ';
 /// `IsCommandValid`'s "no item" (0x007B00FE compares the item with -1).
 const NO_ITEM: i32 = -1;
 
@@ -217,6 +219,21 @@ impl Lists<'_> {
     /// int array (0x00714A86), an empty list as an empty array.
     pub fn list_tactic_base_conditions(&self, args: &str) -> Vec<i32> {
         self.base_conditions(crate::atol(args))
+    }
+
+    /// `GuiFSCommand::ListTacticConditions` 0x00714AF0, "<base> <target>": the argument split at its first space
+    /// ([`LIST_TACTIC_CONDITIONS_SEPARATOR`], `wstring::find` 0x00714B73): the base is what comes before it, the target
+    /// type what comes after, each read with `ForScript_StringToInt` (0x00714B92, 0x00714BC2, [`crate::wcstol`]: base
+    /// from the prefix, the leading number only, clamped to a long, 0 for none). With no space `find` answers npos, so
+    /// both are the whole argument (substr(0, npos), substr(npos + 1 = 0)). Given to `ListConditions` (0x007AEB50,
+    /// [`Self::conditions`]); the conditions are set as `_root.fsc_retval`'s int array (0x00714C22), their creature ids
+    /// as `_root.fsc_retval2`'s (0x00714C72), each empty list as an empty array.
+    pub fn list_tactic_conditions(&self, args: &str) -> (Vec<i32>, Vec<i32>) {
+        let (base, target) = match args.find(LIST_TACTIC_CONDITIONS_SEPARATOR) {
+            Some(at) => (&args[..at], &args[at + LIST_TACTIC_CONDITIONS_SEPARATOR.len_utf8()..]),
+            None => (args, args),
+        };
+        self.conditions(crate::wcstol(base), crate::wcstol(target))
     }
 
     /// 0x007AF570: each base condition (139) the follower AI may use, valid for the target's type (ValidForTarget & 140
@@ -1595,6 +1612,155 @@ mod tests {
             list_tactic_base_conditions(&BASES_TARGET_UNSERVED.to_string()),
             Vec::<i32>::new()
         );
+    }
+
+    /// The hero of [`list_tactic_conditions`]' pool, which per-follower conditions pass over.
+    const CONDITIONS_HERO: u32 = 100;
+
+    /// Conditions (137) for `ListTacticConditions`, each base telling Self (target 1) from any other target: per base
+    /// one shown on Self and one not. Base 0: 1, 2; 1: 10, 11; 3: 30, 31; 4: 40, 41; 8 (010): 80, 81; 16 (0x10): 160,
+    /// 161; i32::MAX: 70, 71; i32::MIN: 72. Base 9: 91, then 90 per follower; base 5 only 50, not for the follower AI;
+    /// base 6 only 60, not shown on Self.
+    fn condition_tables() -> Tables {
+        let row = |id, base, show_on_self| Row {
+            id,
+            follower_ai: 1,
+            base,
+            show_on_self,
+            ..Row::default()
+        };
+        let mut conditions = Vec::new();
+        for (base, shown, not) in [
+            (0, 1, 2),
+            (1, 10, 11),
+            (3, 30, 31),
+            (4, 40, 41),
+            (8, 80, 81),
+            (16, 160, 161),
+        ] {
+            conditions.push(row(shown, base, true));
+            conditions.push(row(not, base, false));
+        }
+        conditions.push(row(70, i32::MAX, true));
+        conditions.push(row(71, i32::MAX, false));
+        conditions.push(row(72, i32::MIN, true));
+        conditions.push(row(91, 9, true));
+        conditions.push(Row {
+            per_follower: true,
+            ..row(90, 9, true)
+        });
+        conditions.push(Row {
+            follower_ai: 0,
+            ..row(50, 5, true)
+        });
+        conditions.push(row(60, 6, false));
+        Tables {
+            conditions,
+            ..Tables::default()
+        }
+    }
+
+    /// `Lists` over [`condition_tables`] with a pool of the hero, 7 and 8, given to `f`.
+    fn with_condition_lists<T>(f: impl FnOnce(&Lists) -> T) -> T {
+        let tables = condition_tables();
+        let ability = |a| ability_columns(a);
+        let pool = [(CONDITIONS_HERO, String::new()), (7, String::new()), (8, String::new())];
+        f(&Lists {
+            ability: &ability,
+            tables: &tables,
+            members: &[],
+            pool: &pool,
+            hero: CONDITIONS_HERO,
+            party_items: &[],
+        })
+    }
+
+    /// `ListTacticConditions` 0x00714AF0 over [`condition_tables`], given its argument: the conditions only.
+    fn list_tactic_conditions(args: &str) -> Vec<i32> {
+        with_condition_lists(|l| l.list_tactic_conditions(args).0)
+    }
+
+    /// 0x00714AF0 splits at the first space (0x20) only: the base before it, the target after it, where a later space
+    /// ends the target's number; a tab splits nothing.
+    #[test]
+    fn list_tactic_conditions_splits_at_the_first_space() {
+        let sep = LIST_TACTIC_CONDITIONS_SEPARATOR;
+        assert_eq!(list_tactic_conditions(&format!("3{sep}1")), vec![30]);
+        assert_eq!(list_tactic_conditions("3 2"), vec![30, 31]);
+        assert_eq!(list_tactic_conditions("1 3"), vec![10, 11], "base 1, target 3");
+        assert_eq!(
+            list_tactic_conditions("3 1 9"),
+            vec![30],
+            "the target's text \"1 9\" reads 1"
+        );
+        assert_eq!(
+            list_tactic_conditions("3\t1"),
+            vec![30, 31],
+            "no space: base and target both 3"
+        );
+    }
+
+    /// With no space `find` answers npos: base and target are both the whole argument. A space last leaves the target
+    /// empty (0), a space first the base.
+    #[test]
+    fn list_tactic_conditions_reads_both_from_the_whole_argument_with_no_space() {
+        assert_eq!(list_tactic_conditions("1"), vec![10], "base 1, target 1 (Self)");
+        assert_eq!(list_tactic_conditions("3"), vec![30, 31]);
+        assert_eq!(list_tactic_conditions(""), vec![1, 2], "base 0, target 0");
+        assert_eq!(list_tactic_conditions("1 "), vec![10, 11], "base 1, target 0");
+        assert_eq!(list_tactic_conditions(" 1"), vec![1], "base 0, target 1");
+    }
+
+    /// Each number is read by `wcstol` with base 0 (0x004C0950): the prefix picks the base, the leading number only,
+    /// 0 for none, clamped to a long.
+    #[test]
+    fn list_tactic_conditions_reads_each_number_with_wcstol_base_0() {
+        assert_eq!(list_tactic_conditions("0x10 1"), vec![160]);
+        assert_eq!(list_tactic_conditions("010 1"), vec![80]);
+        assert_eq!(list_tactic_conditions("4abc 1"), vec![40]);
+        assert_eq!(list_tactic_conditions("+4 1"), vec![40]);
+        assert_eq!(list_tactic_conditions("3  1"), vec![30], "the target's blank skipped");
+        assert_eq!(list_tactic_conditions("x 1"), vec![1]);
+        assert_eq!(list_tactic_conditions("3 0x1"), vec![30]);
+        assert_eq!(list_tactic_conditions("3 01"), vec![30]);
+        assert_eq!(list_tactic_conditions("3 1.9"), vec![30]);
+        assert_eq!(list_tactic_conditions("99999999999 2"), vec![70, 71]);
+        assert_eq!(list_tactic_conditions("2147483647 2"), vec![70, 71]);
+        assert_eq!(list_tactic_conditions("-99999999999 2"), vec![72]);
+    }
+
+    /// `ListConditions` (0x007AEB50) is given the base first and the target type second.
+    #[test]
+    fn list_tactic_conditions_gives_list_conditions_the_base_then_the_target() {
+        with_condition_lists(|l| {
+            for (args, base, target) in [("3 1", 3, 1), ("1 3", 1, 3), ("16 1", 16, 1), ("1 16", 1, 16)] {
+                assert_eq!(l.list_tactic_conditions(args), l.conditions(base, target), "{args}");
+            }
+        });
+    }
+
+    /// `_root.fsc_retval` is the condition list in row order, `_root.fsc_retval2` its creature ids: -1 for one not per
+    /// follower, each pool member but the hero for one that is.
+    #[test]
+    fn list_tactic_conditions_answers_conditions_and_their_creature_ids() {
+        let got = with_condition_lists(|l| l.list_tactic_conditions("9 2"));
+        assert_eq!(got, (vec![91, 90, 90], vec![-1, 7, 8]));
+        assert!(!got.1.contains(&(CONDITIONS_HERO as i32)));
+        assert_eq!(
+            with_condition_lists(|l| l.list_tactic_conditions("6 2")),
+            (vec![60], vec![-1])
+        );
+    }
+
+    /// With nothing listed both answers are still set, as empty arrays (0x00714C0C, 0x00714C5C).
+    #[test]
+    fn list_tactic_conditions_answers_empty_arrays_when_nothing_is_listed() {
+        let none = (Vec::<i32>::new(), Vec::<i32>::new());
+        with_condition_lists(|l| {
+            assert_eq!(l.list_tactic_conditions("5 2"), none, "not for the follower AI");
+            assert_eq!(l.list_tactic_conditions("6 1"), none, "not shown on Self");
+            assert_eq!(l.list_tactic_conditions("77 2"), none, "no such base");
+        });
     }
 
     #[test]

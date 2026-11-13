@@ -2360,8 +2360,10 @@ impl Host for Hook {
                     }
                     // `GuiFSCommand::ListTacticBaseConditions` 0x00714A00: the base conditions as `_root.fsc_retval`.
                     "ListTacticBaseConditions" => (lists.list_tactic_base_conditions(args), None),
+                    // `GuiFSCommand::ListTacticConditions` 0x00714AF0: conditions as `_root.fsc_retval`, ids as
+                    // `fsc_retval2`.
                     "ListTacticConditions" => {
-                        let (c, ids) = lists.conditions(at(0) as i32, at(1) as i32);
+                        let (c, ids) = lists.list_tactic_conditions(args);
                         (c, Some(ids))
                     }
                     "ListTacticActions" => (lists.actions(creature, at(1) as i32, at(2) as i32), None),
