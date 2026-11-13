@@ -342,4 +342,17 @@ mod tests {
         assert_eq!(d.apply_date_time_format("[mm] at [mm]", p), "04 at 04");
         assert_eq!(d.apply_date_time_format("no tokens", p), "no tokens");
     }
+
+    /// `FormatElapsedTime` 0x0061FDB0 (branch 0x0061FDED), the time played the save list shows (`ReadMetaTimePlayed` 0x006CC040
+    /// passes the dword as it is): a count of zero or less gives 0:00:00, a negative one (a corrupt or edited save) no negative parts.
+    #[test]
+    fn format_elapsed_time_0x0061fdb0_gives_zero_for_a_count_of_zero_or_less() {
+        let dates = crate::panels::datetime::Dates {
+            elapsed: "[hh]:[mm]:[ss]".into(),
+            ..Default::default()
+        };
+        assert_eq!(dates.format_elapsed_time(3725), "1:02:05");
+        assert_eq!(dates.format_elapsed_time(0), "0:00:00");
+        assert_eq!(dates.format_elapsed_time(-65), "0:00:00");
+    }
 }
