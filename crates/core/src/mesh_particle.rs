@@ -57,7 +57,9 @@ pub fn mesh_particle_apply_movement_spread(
     draw: &mut impl FnMut() -> u32,
 ) {
     let chance = (f64::from(draw()) * MESH_PARTICLE_UNIT_SCALE) as f32;
-    if !(chance <= delay * dt) {
+    // At or under the delay's share runs; over it, or a NaN, does not.
+    let runs = chance <= delay * dt;
+    if !runs {
         return;
     }
     let product_difference =
