@@ -657,4 +657,30 @@ mod tests {
             assert_eq!(class.fields, Some(&[Field::Bool][..]));
         }
     }
+
+    /// `StopDraggingMessage::InitType` (0x0060A270) makes the class a `Messages::Message` (its parent at 0x00BFB5A8 set to
+    /// 0xBF0C2C): it is one of the GUI's own messages, found by its name and read with its fields like the rest.
+    #[test]
+    fn a_stop_dragging_message_is_one_of_the_guis_messages() {
+        assert!(GUI_MESSAGES.iter().any(|m| m.name == "StopDraggingMessage"));
+        let class = find("GUI.StopDraggingMessage").unwrap();
+        assert_eq!(class.name, "StopDraggingMessage");
+        assert!(std::ptr::eq(class, find("StopDragging").unwrap()));
+        assert!(!class.bindable);
+        assert_eq!(
+            from_values(&[Value::String("GUI.StopDragging".into()), Value::Bool(true)]).as_deref(),
+            Some("GUI.StopDragging 1")
+        );
+    }
+
+    /// `StopDraggingMessage::InitType` (0x0060A270) sets the parent only the first time (guard bit 1 of 0x00C335BC): asking for
+    /// the class again gives the same class, unchanged.
+    #[test]
+    fn a_stop_dragging_messages_class_is_the_same_each_time() {
+        let first = find("GUI.StopDragging").unwrap();
+        let again = find("GUI.StopDragging").unwrap();
+        assert!(std::ptr::eq(first, again));
+        assert_eq!(again.name, "StopDraggingMessage");
+        assert_eq!(again.fields, Some(&[Field::Bool][..]));
+    }
 }
