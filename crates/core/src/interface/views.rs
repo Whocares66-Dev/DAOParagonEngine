@@ -928,6 +928,36 @@ mod tests {
         assert!(!std::mem::needs_drop::<BookBack>());
     }
 
+    /// `GUIBookback::GetClassInfo` (0x00717210) returns the same single record (0x00C082EC) on every call, from any
+    /// bookback. That record belongs to the bookback and to no other scene.
+    #[test]
+    fn every_bookback_is_of_the_one_bookback_class() {
+        use std::any::{Any, TypeId};
+        let shown = {
+            let mut b = BookBack::default();
+            b.book_shown();
+            b
+        };
+        let fresh = BookBack::default();
+        assert_eq!(shown.type_id(), fresh.type_id());
+        assert_eq!(shown.type_id(), TypeId::of::<BookBack>());
+        assert_ne!(TypeId::of::<BookBack>(), TypeId::of::<SaveView>());
+        assert_ne!(TypeId::of::<BookBack>(), TypeId::of::<ConversationView>());
+    }
+
+    /// `GUIBookback::GetClassInfo` (0x00717210) names `GUIScene::GetClassInfo` (0x00619AF0) as its parent, so a bookback is
+    /// a scene. It is shown and hidden as a scene (scene 0x3B): a book screen puts it up, and the movie's `HideBookBack`
+    /// (0x00717120) takes it down once the book has gone.
+    #[test]
+    fn a_bookback_is_a_scene_shown_and_hidden_as_one() {
+        let mut b = BookBack::default();
+        assert!(!b.back_up);
+        b.book_shown();
+        assert!(b.back_up);
+        b.hide_book_back(false);
+        assert!(!b.back_up);
+    }
+
     /// A drag ends by telling the movie it began over (0x0060F5E0), whether or not the pointer is over it still, and a drag
     /// that began with no movie up and ends with none tells no one.
     #[test]
