@@ -494,6 +494,122 @@ mod tests {
         assert!((sim.particles[0].age - 0.3).abs() < 1e-6);
     }
 
+    /// One step of a ribbon at rest, its emit bit clear unless `emit`.
+    fn ribbon_step(
+        sim: &mut EmitterSim,
+        emitter: &Emitter,
+        emit: bool,
+        from: Affine3A,
+        to: Affine3A,
+        random: &mut Lcg,
+    ) {
+        step_emitter(
+            sim,
+            emitter,
+            0.1,
+            from,
+            to,
+            from,
+            to,
+            Quat::IDENTITY,
+            None,
+            emit,
+            None,
+            1.0,
+            random,
+        );
+    }
+
+    fn linked(random_start: bool) -> Emitter {
+        Emitter {
+            link_particles_together: true,
+            flipbook_random_start_frame: random_start,
+            life: 100.0,
+            ..Emitter::default()
+        }
+    }
+
+    /// ObjectNodeEmitterSpriteLinked 0x00586090, 0x00586109: a new ribbon's UV counter (+0x528) is -1, so its first
+    /// joint takes UV row 0 (the counter moves on before the birth).
+    #[test]
+    fn object_node_emitter_sprite_linked_starts_its_uv_counter_at_minus_one() {
+        let emitter = linked(false);
+        let a = Affine3A::IDENTITY;
+        let mut sim = EmitterSim::bare(&emitter);
+        ribbon_step(&mut sim, &emitter, false, a, a, &mut Lcg::default());
+        assert_eq!(sim.ribbon.unwrap().uv_count, -1);
+
+        let emitter = Emitter {
+            birth_rate_per_meter: true,
+            birth_rate: 1.0,
+            uv_distribution_size: 4,
+            ..linked(false)
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        let to = Affine3A::from_translation(Vec3::new(1.0, 0.0, 0.0));
+        ribbon_step(&mut sim, &emitter, true, a, to, &mut Lcg::default());
+        assert_eq!(sim.particles.len(), 1);
+        assert_eq!(sim.ribbon.unwrap().uv_count, 0);
+    }
+
+    /// ObjectNodeEmitterSpriteLinked 0x00586090, 0x0058612B and 0x00586161: with the blueprint's random start frame
+    /// (+0x203) clear, the ribbon's frame (+0x52C) is 0 and nothing is drawn.
+    #[test]
+    fn object_node_emitter_sprite_linked_starts_at_frame_zero_without_a_random_start() {
+        let emitter = linked(false);
+        let a = Affine3A::IDENTITY;
+        let mut sim = EmitterSim::bare(&emitter);
+        let mut random = Lcg::default();
+        ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
+        assert_eq!(sim.ribbon.unwrap().frame, 0.0);
+        assert_eq!(random.0, Lcg::default().0);
+    }
+
+    /// ObjectNodeEmitterSpriteLinked 0x00586090, 0x00586134-0x0058616B: with a random start frame the ribbon's frame is
+    /// one draw, s = s x 0x343FD + 0x269EC3, (s >> 16) & 0x7FFF, times 1 / 32767 (the double at 0x00AF7EB0).
+    #[test]
+    fn object_node_emitter_sprite_linked_draws_its_start_frame_over_32767() {
+        let emitter = linked(true);
+        let a = Affine3A::IDENTITY;
+        let mut sim = EmitterSim::bare(&emitter);
+        let mut random = Lcg(7);
+        ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
+        let s = 7u32.wrapping_mul(0x343FD).wrapping_add(0x269EC3);
+        assert_eq!(random.0, s);
+        let drawn = ((s >> 16) & 0x7FFF) as f32 / 32767.0;
+        assert_eq!(sim.ribbon.unwrap().frame, drawn);
+        assert!((0.0..=1.0).contains(&drawn));
+    }
+
+    /// ObjectNodeEmitterSpriteLinked 0x00586090: the start frame is drawn once, when the ribbon is made; later steps draw
+    /// none for it and keep it (with no flipbook type the frame does not move).
+    #[test]
+    fn object_node_emitter_sprite_linked_draws_its_start_frame_once() {
+        let emitter = linked(true);
+        let a = Affine3A::IDENTITY;
+        let mut sim = EmitterSim::bare(&emitter);
+        let mut random = Lcg(7);
+        ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
+        let frame = sim.ribbon.unwrap().frame;
+        let after_one = random.0;
+        ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
+        ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
+        assert_eq!(sim.ribbon.unwrap().frame, frame);
+        assert_eq!(random.0, after_one);
+    }
+
+    /// ObjectNodeEmitterSpriteLinked 0x00586090, 0x005860F5 and 0x005860FF: a new ribbon's ring is empty (head and
+    /// count 0): it holds no joints until it births.
+    #[test]
+    fn object_node_emitter_sprite_linked_starts_with_no_joints() {
+        let emitter = linked(true);
+        let a = Affine3A::IDENTITY;
+        let mut sim = EmitterSim::bare(&emitter);
+        ribbon_step(&mut sim, &emitter, false, a, a, &mut Lcg::default());
+        assert!(sim.ribbon.is_some());
+        assert!(sim.particles.is_empty());
+    }
+
     #[test]
     fn a_target_pulls_with_a_falloff_and_a_hit_kills() {
         let emitter = Emitter {
