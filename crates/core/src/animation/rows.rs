@@ -24,10 +24,16 @@ pub fn get_anim_replacement(data: &dyn Data, row: i32) -> i32 {
     data.m2da_int(TABLE_ANIMATIONS, "Replacement", row, "").unwrap_or(0)
 }
 
-/// `GdaTables::GetAnimNameOrEmpty` (0x005CB810, over `GetAnimName`): the row's `AnimName`, empty where it has none. The name
+/// The characters `GdaTables::LoadAnimNames` (0x005CB4F0) trims off each `AnimName` before keeping it (`ECString::Trim`
+/// at 0x005CB5C2 with the set at 0x00ADEE0C): a space and a tab.
+pub const ANIM_NAME_TRIM: [char; 2] = [' ', '\t'];
+
+/// `GdaTables::GetAnimNameOrEmpty` (0x005CB810, over `GetAnimName` 0x005CB720): the row's `AnimName` (column 0x7A398AF9) as
+/// `LoadAnimNames` (0x005CB4F0) keeps it, trimmed of [`ANIM_NAME_TRIM`] at both ends; empty where the row has none. The name
 /// a `SetCurrentAnimation` (0x00A5FCC0) keeps for the clip, and what a PlayAnimation tests to take a row as valid.
 pub fn name_or_empty(data: &dyn Data, row: i32) -> String {
     data.m2da_string(TABLE_ANIMATIONS, "AnimName", row, "")
+        .map(|name| name.trim_matches(ANIM_NAME_TRIM).to_owned())
         .unwrap_or_default()
 }
 
@@ -70,8 +76,15 @@ mod tests {
         fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
             None
         }
-        fn m2da_string(&self, _: i32, _: &str, row: i32, _: &str) -> Option<String> {
-            (row == 250).then(|| "die".into())
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            match (table, column, row) {
+                (TABLE_ANIMATIONS, "AnimName", 250) => Some("die".into()),
+                (TABLE_ANIMATIONS, "AnimName", 251) => Some(" \tDie Slow \t".into()),
+                (TABLE_ANIMATIONS, "AnimName", 252) => Some(" \t ".into()),
+                (TABLE_ANIMATIONS, "AnimName", 253) => Some("\ndie\n".into()),
+                (1, "AnimName", 140) => Some("other".into()),
+                _ => None,
+            }
         }
     }
 
@@ -114,6 +127,36 @@ mod tests {
         // A creature (Stub::ReturnThis 0x0079AF30) lacking the same row does take its replacement, the row masked to 16 bits.
         assert_eq!(play_target(&Rows, 100, true, |r| r == 110), Some(110));
         assert_eq!(play_target(&Rows, 0x1_0064, true, |r| r == 110), Some(110));
+    }
+
+    /// GetAnimNameOrEmpty (0x005CB810) answers the row's AnimName from the Animations table.
+    #[test]
+    fn a_row_answers_its_anim_name() {
+        assert_eq!(name_or_empty(&Rows, 250), "die");
+    }
+
+    /// The name is trimmed of spaces and tabs at both ends only (0x005CB5C2 with the set at 0x00ADEE0C); inner spaces and
+    /// case are kept, and no other whitespace is trimmed.
+    #[test]
+    fn the_anim_name_is_trimmed_of_spaces_and_tabs_only() {
+        assert_eq!(ANIM_NAME_TRIM, [' ', '\t']);
+        assert_eq!(name_or_empty(&Rows, 251), "Die Slow");
+        assert_eq!(name_or_empty(&Rows, 253), "\ndie\n");
+    }
+
+    /// A row the table lacks, a row with no AnimName, or a name only another table has answers empty (0x005CB73A).
+    #[test]
+    fn a_missing_anim_name_answers_empty() {
+        assert_eq!(name_or_empty(&Rows, 9999), "", "row the table lacks");
+        assert_eq!(name_or_empty(&Rows, 100), "", "row with no name");
+        assert_eq!(name_or_empty(&Rows, 140), "", "only table 1 has it");
+    }
+
+    /// The found flag is dropped (0x005CB815): a name of only spaces and tabs answers the same as no row.
+    #[test]
+    fn a_blank_anim_name_answers_like_no_row() {
+        assert_eq!(name_or_empty(&Rows, 252), name_or_empty(&Rows, 9999));
+        assert_eq!(name_or_empty(&Rows, 252), "");
     }
 
     /// GetAnimState (0x005CA710) answers the row's State cell from the Animations table, a stored 0 as 0.

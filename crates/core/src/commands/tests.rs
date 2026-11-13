@@ -846,8 +846,15 @@ impl crate::world::game::Data for Tables {
         None
     }
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-        (table == TABLE_ANIMATIONS && column == "AnimName" && matches!(row, 640 | 650 | 652 | 654 | 660))
-            .then(|| format!("anim{row}"))
+        if table != TABLE_ANIMATIONS || column != "AnimName" {
+            return None;
+        }
+        match row {
+            640 | 650 | 652 | 654 | 660 => Some(format!("anim{row}")),
+            670 => Some(" \t ".into()),
+            672 => Some(" anim672\t".into()),
+            _ => None,
+        }
     }
 }
 
@@ -1078,6 +1085,18 @@ fn steps(ints: [i32; 4], length: &dyn Fn(i32) -> f32) -> (Vec<(Option<i32>, f32)
         }
         assert!(runs.len() < 10);
     }
+}
+
+/// A PlayAnimation's row is valid by its AnimName as `GetAnimNameOrEmpty` (0x005CB810) answers it, trimmed of spaces and
+/// tabs: a name of only those is no row and the command fails with INVALID_DATA at once; a padded name plays.
+#[test]
+fn a_play_animation_with_a_blank_name_is_invalid_and_a_padded_one_plays() {
+    let length = |a: i32| if a == 672 { 1.0 } else { 0.0 };
+    assert_eq!(steps([670, 1, 0, 1], &length), (vec![], INVALID_DATA, None));
+    assert_eq!(
+        steps([672, 1, 0, 1], &length),
+        (vec![(Some(672), 1.0)], SUCCESSFUL, None)
+    );
 }
 
 /// A PlayAnimation's set-up, and only it, drops the creature's walk (`CCCreature::DropWalk` 0x006A2A20 at 0x007A4636 in
