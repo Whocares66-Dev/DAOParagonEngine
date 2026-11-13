@@ -270,4 +270,51 @@ mod tests {
         hero_folders(&mut names);
         assert_eq!(names, ["Leliana", "lyna"]);
     }
+
+    fn split(list: &str, separator: char) -> Vec<&str> {
+        pieces(list, separator).collect()
+    }
+
+    /// `ECString::Split` 0x004C4C20: the pieces between the delimiters, in order, the delimiters in none.
+    #[test]
+    fn split_gives_the_pieces_between_the_delimiters_in_order() {
+        assert_eq!(split("a,bc,d", ','), ["a", "bc", "d"]);
+    }
+
+    /// 0x004C4C61: a piece is pushed only when start < the delimiter's index, so no empty piece is kept.
+    #[test]
+    fn split_keeps_no_empty_piece() {
+        assert_eq!(split(",a,,b,", ','), ["a", "b"]);
+    }
+
+    /// 0x004C4CAF: the rest after the last delimiter is the last piece when not empty; no delimiter keeps the string
+    /// whole, and an empty string gives nothing.
+    #[test]
+    fn split_keeps_the_rest_after_the_last_delimiter() {
+        assert_eq!(split("a,b", ','), ["a", "b"]);
+        assert_eq!(split("abc", ','), ["abc"]);
+        assert!(split("", ',').is_empty());
+    }
+
+    /// A string of delimiters only gives nothing.
+    #[test]
+    fn split_of_delimiters_only_gives_nothing() {
+        assert!(split(",,,", ',').is_empty());
+    }
+
+    /// 0x004C0600: a delimiter matches unit for unit, and the pieces are not trimmed.
+    #[test]
+    fn split_matches_exactly_and_trims_nothing() {
+        assert_eq!(split(" a ; b ", ';'), [" a ", " b "]);
+        assert_eq!(split("a;b", ','), ["a;b"]);
+    }
+
+    /// `RefreshHeroes` 0x006CFB60 on Split's pieces: an empty override between two ';' is no override, so it cannot
+    /// leave the hero out; an override not allowed still does.
+    #[test]
+    fn an_empty_override_between_separators_leaves_no_hero_out() {
+        let table = [("m".to_string(), "SP,X".to_string())];
+        assert!(!import_leaves_out("single player;", ";SP;;X;", Some("m"), Some(&table)));
+        assert!(import_leaves_out("single player;", ";SP;;Y;", Some("m"), Some(&table)));
+    }
 }
