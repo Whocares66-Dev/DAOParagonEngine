@@ -207,7 +207,7 @@ pub(crate) fn wcstoul(s: &str) -> u32 {
 /// sign, digits with a point and an `e`, `E`, `d` or `D` exponent (the CRT's, 0x0064F82B) are read as far as they go; no
 /// digits gives 0, trailing junk is ignored, the C locale's point. Open, on #169: whether this CRT reads an `inf` or `nan`
 /// word. Left: its 25-digit mantissa and the 80-bit rounding before the float (dev/ledger_notes.csv, 0x0064f830).
-pub(crate) fn wcstod_f32(s: &str) -> f32 {
+pub fn wcstod_f32(s: &str) -> f32 {
     let s = s.trim_start_matches(is_space);
     let b = s.as_bytes();
     let mut end = usize::from(matches!(b.first(), Some(b'+' | b'-')));

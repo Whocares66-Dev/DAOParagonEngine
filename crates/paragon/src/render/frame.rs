@@ -508,10 +508,11 @@ fn engine_value(name: &str) -> Option<Runtime> {
 /// The width a float resource's range must pass for its `value` to be clamped to it (0x00AE7714, compared at 0x0045DE2E).
 const RANGE_LEAST: f32 = 1e-6;
 
-/// The C runtime's number at the start of `text`, as `__wtof` 0x008E19CD and `swscanf`'s `%f` (0x008E6A43) read it: C
-/// white space skipped, then a sign, digits with at most one point (at least one digit), and an exponent only when digits
-/// follow its `e`. No `inf`, `nan` or hex. The number's text and what follows it; None where no number starts.
-fn leading_number(text: &str) -> Option<(&str, &str)> {
+/// One `%f` of the C runtime's `swscanf` (0x008E6A43, as SetAttribute 0x0045DDE0 reads a range at 0x0045DF61): C white
+/// space skipped, then a sign and digits with at most one point, and None where no digit is. An `e` or `E` after them is
+/// taken from the text with its sign and whatever digits follow, and with no digits it adds nothing to the number
+/// (`2e 3` is 2, then 3). No `d` exponent, `inf` or `nan`. The number, a double made a float, and the text after it.
+fn scan_f32(text: &str) -> Option<(f32, &str)> {
     let text = text.trim_start_matches([' ', '\t', '\n', '\x0B', '\x0C', '\r']);
     let bytes = text.as_bytes();
     let digits = |from: usize| bytes[from..].iter().take_while(|b| b.is_ascii_digit()).count();
@@ -526,34 +527,39 @@ fn leading_number(text: &str) -> Option<(&str, &str)> {
     if whole + fraction == 0 {
         return None;
     }
+    let mut number = end;
     if matches!(bytes.get(end), Some(b'e' | b'E')) {
         let sign = usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
         let exponent = digits(end + 1 + sign);
+        end += 1 + sign + exponent;
         if exponent > 0 {
-            end += 1 + sign + exponent;
+            number = end;
         }
     }
-    Some(text.split_at(end))
+    Some((text[..number].parse::<f64>().unwrap_or(0.0) as f32, &text[end..]))
 }
 
 /// A float resource's value as its file's attributes set it, in the file's order (FBFloat32Resource::SetAttribute
-/// 0x0045DDE0): `range` read by `swscanf(.., "%f %f", low, high)` (0x0045DF5B), each bound kept where its number is
-/// missing and the second unread when the first is; `value` by `__wtof` (0 where no number starts, a double made a
+/// 0x0045DDE0): `range` read by `swscanf(.., "%f %f", low, high)` (0x0045DF5B, see [`scan_f32`]), each bound kept where
+/// its number is missing and the second unread when the first is; `value` by `__wtof` 0x008E19CD (the C runtime's string
+/// to double, [`paragon_core::wcstod_f32`]: 0 where no number starts, an `e`, `E`, `d` or `D` exponent, a double made a
 /// float), clamped to the range as it stands then unless that is no wider than 1e-6 (or not a number). A range written
-/// after its value, as every shipped file does, clamps nothing. `expose` and `animatable` are the editor's and change no
-/// value.
+/// after its value, as every shipped file does, clamps nothing. Left: the dirty byte +0x28 (0x0045DE49), which has the
+/// exe upload the value again, where Paragon's instances hold their floats themselves; and `expose` (+0x29 and +0x8,
+/// 0x0045DED6) and `animatable` (+0x2A, 0x0045DF34), the toolset's flags, which change no value and which nothing in
+/// Paragon reads.
 fn float_default(attributes: &[(String, String)]) -> f32 {
     let (mut low, mut high, mut result) = (0.0f32, 0.0f32, 0.0f32);
     for (name, text) in attributes {
         if name.eq_ignore_ascii_case("range") {
-            if let Some((first, rest)) = leading_number(text) {
-                low = first.parse().unwrap_or(low);
-                if let Some((second, _)) = leading_number(rest) {
-                    high = second.parse().unwrap_or(high);
+            if let Some((first, rest)) = scan_f32(text) {
+                low = first;
+                if let Some((second, _)) = scan_f32(rest) {
+                    high = second;
                 }
             }
         } else if name.eq_ignore_ascii_case("value") {
-            let value = leading_number(text).map_or(0.0, |(n, _)| n.parse::<f64>().unwrap_or(0.0)) as f32;
+            let value = paragon_core::wcstod_f32(text);
             // 0x0045DE36: no clamp where the width is below, at or unordered with the least.
             result = if (low - high).abs().partial_cmp(&RANGE_LEAST) != Some(std::cmp::Ordering::Greater) {
                 value
@@ -1828,8 +1834,7 @@ mod tests {
         assert_eq!(default_of(&[("range", "1e40 1e40"), ("value", "5")]), 5.0);
     }
 
-    /// `value` is read as __wtof 0x008E19CD reads it: white space skipped, the leading number, 0 where none starts; no
-    /// `inf` or `nan`.
+    /// `value` is read as __wtof 0x008E19CD reads it: white space skipped, the leading number, 0 where none starts.
     #[test]
     fn a_value_is_read_as_wtof_reads_it() {
         assert_eq!(default_of(&[("value", "  1.5f")]), 1.5);
@@ -1837,9 +1842,15 @@ mod tests {
         assert_eq!(default_of(&[("value", "3e")]), 3.0);
         assert_eq!(default_of(&[("value", ".5")]), 0.5);
         assert_eq!(default_of(&[("value", "abc")]), 0.0);
-        assert_eq!(default_of(&[("value", "inf")]), 0.0);
-        assert_eq!(default_of(&[("value", "nan")]), 0.0);
         assert_eq!(default_of(&[("value", "")]), 0.0);
+    }
+
+    /// In a `value`, `d` and `D` mark an exponent as `e` does: __wtof (0x0045DE03) is the C runtime's string to double.
+    #[test]
+    fn a_value_takes_a_d_exponent() {
+        assert_eq!(default_of(&[("value", "2d1")]), 20.0);
+        assert_eq!(default_of(&[("value", "5D-1")]), 0.5);
+        assert_eq!(default_of(&[("value", "2d")]), 2.0);
     }
 
     /// __wtof's double is stored as a float (FSTP float at 0x0045DE08).
@@ -1849,8 +1860,8 @@ mod tests {
         assert_eq!(default_of(&[("value", "1e300")]), f32::INFINITY);
     }
 
-    /// `range` is read by swscanf "%f %f" (0x0045DF61): an unreadable first number leaves both ends, a missing second
-    /// sets only the low end, and the second may follow the first with no space.
+    /// `range` is read by swscanf "%f %f" (0x0045DF61): an unreadable first number leaves both ends, and a missing or
+    /// unreadable second sets only the low end.
     #[test]
     fn a_range_is_read_as_swscanf_reads_it() {
         // Both ends kept: 1 3 still clamps.
@@ -1858,9 +1869,25 @@ mod tests {
         // Only the low end set: 0 and 3.
         assert_eq!(default_of(&[("range", "1 3"), ("range", "0"), ("value", "-1")]), 0.0);
         assert_eq!(default_of(&[("range", "1 3"), ("range", "0 x"), ("value", "9")]), 3.0);
+    }
+
+    /// Each %f of a `range` reads on from where the last stopped, needing no blank between, and an `e` with no digits
+    /// after it is taken from the text and adds nothing to the number (swscanf 0x008E6A43, called at 0x0045DF61).
+    #[test]
+    fn a_range_reads_on_from_each_number() {
         // "1-2" is 1 and -2: a value of 0 is at or below 1.
         assert_eq!(default_of(&[("range", "1-2"), ("value", "0")]), 1.0);
         assert_eq!(default_of(&[("range", "1-2"), ("value", "5")]), -2.0);
+        // "2e 3" is 2 and 3.
+        assert_eq!(default_of(&[("range", "2e 3"), ("value", "9")]), 3.0);
+        assert_eq!(default_of(&[("range", "2e 3"), ("value", "0")]), 2.0);
+        // An exponent with its digits is the number's.
+        assert_eq!(default_of(&[("range", "1e1 2e1"), ("value", "50")]), 20.0);
+        // A `d` is no exponent to %f: the second number fails on it, and the high end stays.
+        assert_eq!(
+            default_of(&[("range", "1 4"), ("range", "2d1 9"), ("value", "50")]),
+            4.0
+        );
     }
 
     /// A later range replaces an earlier one, and a later value an earlier one, clamped to the range then.
@@ -1886,6 +1913,17 @@ mod tests {
                 ("other", "7"),
             ]),
             1.5
+        );
+        // Nor the range: the value read after them is still clamped to 0..2.
+        assert_eq!(
+            default_of(&[
+                ("range", "0 2"),
+                ("expose", "5 6"),
+                ("animatable", "5 6"),
+                ("slider", "5 6"),
+                ("value", "9"),
+            ]),
+            2.0
         );
     }
 
