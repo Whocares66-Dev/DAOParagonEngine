@@ -376,4 +376,29 @@ mod tests {
         let negative = FILE.replace("fLiteral = 0.25", "fLiteral = -0.25");
         assert!(read_frame_effects(negative.as_bytes()).expect("read").is_empty());
     }
+
+    /// The builder's destructor (0x004698E0) tears down the list it holds its effects in, and only that list
+    /// (0x004698E9 to std::list's _Tidy). The effects are copied out before the shim frees its builder, so what a reader
+    /// holds survives that free. Dropping one reader's effects leaves another reader's effects whole.
+    #[test]
+    fn destroying_the_builder_frees_its_effects_and_only_its_own() {
+        let first = read_frame_effects(FILE.as_bytes()).expect("read");
+        let second = read_frame_effects(FILE.as_bytes()).expect("read");
+        let kept = first[0].clone();
+        drop(first);
+        for e in [&second[0], &kept] {
+            assert_eq!(e.id, "da_test");
+            assert_eq!(e.requires, ["da_copybackbuffer"]);
+            assert_eq!(e.resources.len(), 3);
+            assert_eq!(e.stages.len(), 1);
+            assert_eq!(e.stages[0].filters.len(), 2);
+            assert_eq!(e.stages[0].filters[0].instructions.len(), 7);
+            assert_eq!(e.stages[0].filters[1].instructions.len(), 1);
+        }
+        drop(second);
+        assert_eq!(
+            kept.resource("Half").and_then(|r| r.attribute("format")),
+            Some("A8R8G8B8")
+        );
+    }
 }
