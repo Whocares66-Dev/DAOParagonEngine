@@ -2093,6 +2093,42 @@ mod tests {
         assert_eq!(log, ["1001a_core".to_owned(), format!("{area:x}"), "after".to_owned()]);
     }
 
+    /// `Resources::Find` (0x004D5BA0) gives back the resource a name the install has, loaded (FindNoWait, WaitLoaded, the
+    /// copy, 0x004D5C26-0x004D5C64): the script it names runs, and the caller goes on.
+    #[test]
+    fn resources_find_gives_back_a_script_the_install_has() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let mut scripts = table(&["b_core"]);
+        let log = handle_then_print(&mut world, &mut scripts, area, "b_core");
+        assert_eq!(log, ["1001b_core".to_owned(), format!("{area:x}"), "after".to_owned()]);
+    }
+
+    /// An empty name finds nothing (FindNoWait 0x004D5A5D): with OBJECT_SELF's own script empty, nothing runs, nothing is
+    /// missed, and the caller goes on.
+    #[test]
+    fn resources_find_finds_nothing_for_an_empty_name() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let mut scripts = table(&["a_core"]);
+        let log = handle_then_print(&mut world, &mut scripts, area, "");
+        assert_eq!(log, ["after".to_owned()]);
+    }
+
+    /// A name the install does not have finds nothing (a null handle, WaitLoaded skipped at 0x004D5C4A): nothing runs and
+    /// the caller goes on.
+    #[test]
+    fn resources_find_finds_nothing_for_a_name_the_install_lacks() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let mut scripts = table(&["a_core"]);
+        let log = handle_then_print(&mut world, &mut scripts, area, "b_core");
+        assert_eq!(
+            log,
+            [format!("no script b_core for event 1001 of {area}"), "after".to_owned()]
+        );
+    }
+
     /// engineevents.gda: rules_core for APPLY_EFFECT (33), as the shipped table has it.
     struct EngineEvents;
 
