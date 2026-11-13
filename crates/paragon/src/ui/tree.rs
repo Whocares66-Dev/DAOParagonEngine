@@ -2065,6 +2065,76 @@ mod tests {
         assert_eq!(t.get("GUI.DebugMoviesUnderMouse").as_deref(), Some("0"));
     }
 
+    /// A Tattoo slider (0x22) at the given value, as the creation page lists it.
+    fn tattoo_slider(value: f32) -> crate::ui::appearance::Slider {
+        crate::ui::appearance::Slider {
+            id: 0x22,
+            name: String::new(),
+            group: 1,
+            value,
+            stored: value,
+            min: 0.0,
+            max: 4.0,
+            integral: true,
+        }
+    }
+
+    /// `GUIPaperdoll::RegisterTokens` (0x007BD030) files the paperdoll as the token `Paperdoll` (SetObject at 0x007BD099):
+    /// the names it gives read under that root, and a name it did not give reads nothing.
+    #[test]
+    fn register_tokens_0x007bd030_files_the_paperdoll_as_paperdoll() {
+        let mut t = Tree::default();
+        t.paperdoll.camera_mode = 1;
+        assert_eq!(t.get("Paperdoll.CameraMode").as_deref(), Some("1"));
+        assert_eq!(t.get("Paperdoll.Rotation"), None);
+        assert_eq!(t.get("GUIPaperdoll.CameraMode"), None);
+    }
+
+    /// `Paperdoll.CameraMode` is the paperdoll's +0x144 (0x007BD15B): the preset its camera is in, 0 the body until one is
+    /// set, and what was last set after.
+    #[test]
+    fn register_tokens_0x007bd030_camera_mode_reads_the_preset() {
+        let mut t = Tree::default();
+        assert_eq!(t.get("Paperdoll.CameraMode").as_deref(), Some("0"));
+        t.paperdoll.camera_mode = 1;
+        assert_eq!(t.get("Paperdoll.CameraMode").as_deref(), Some("1"));
+        t.paperdoll.camera_mode = 0;
+        assert_eq!(t.get("Paperdoll.CameraMode").as_deref(), Some("0"));
+    }
+
+    /// `Paperdoll.PaperCreature` is the paper creature (+0x5C, 0x007BD0FC): its portrait and its portrait's tint read
+    /// through it; no portrait made reads nothing.
+    #[test]
+    fn register_tokens_0x007bd030_paper_creature_reads_its_portrait() {
+        let mut t = Tree::default();
+        assert_eq!(t.get("Paperdoll.PaperCreature.Portrait"), None);
+        t.paperdoll.portrait = Some("head".into());
+        t.paperdoll.tint = 3;
+        assert_eq!(t.get("Paperdoll.PaperCreature.Portrait").as_deref(), Some("head"));
+        assert_eq!(
+            t.get("Paperdoll.PaperCreature.PortraitProperties.PortraitTint")
+                .as_deref(),
+            Some("3")
+        );
+    }
+
+    /// `Paperdoll.HasTattoo` is the paperdoll's +0x154 (0x007BD21F), which SetTattoo (0x008039B0) makes `value != 0`: the
+    /// Tattoo slider's value as the movie last wrote it, else as listed.
+    #[test]
+    fn register_tokens_0x007bd030_has_tattoo_is_the_tattoo_value_not_zero() {
+        let mut t = Tree::default();
+        t.appearance.sliders = vec![tattoo_slider(0.0)];
+        assert_eq!(t.get("Paperdoll.HasTattoo").as_deref(), Some("0"));
+        t.appearance.sliders = vec![tattoo_slider(2.0)];
+        assert_eq!(t.get("Paperdoll.HasTattoo").as_deref(), Some("1"));
+        t.written
+            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "0".into());
+        assert_eq!(t.get("Paperdoll.HasTattoo").as_deref(), Some("0"));
+        t.written
+            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "1".into());
+        assert_eq!(t.get("Paperdoll.HasTattoo").as_deref(), Some("1"));
+    }
+
     fn tree() -> Tree {
         let mut m = Member {
             id: 4,

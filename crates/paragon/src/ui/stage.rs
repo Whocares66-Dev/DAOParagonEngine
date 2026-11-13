@@ -724,6 +724,20 @@ mod tests {
         assert!(stage.reportrait);
     }
 
+    /// `GUIPaperdoll::RegisterTokens` (0x007BD030) registers the SetCameraPresetMessage factory (0x007BBD40 at 0x007BD269),
+    /// so the movie's `Paperdoll.SetCameraPreset <n>` is taken and its handler (0x007B49B0) puts the camera in preset n:
+    /// the head's, then the body's again.
+    #[test]
+    fn register_tokens_0x007bd030_set_camera_preset_is_taken() {
+        let mut stage = Stage::default();
+        assert_eq!(stage.preset, 0);
+        assert!(stage.message("Paperdoll.SetCameraPreset 1", 0.0));
+        assert_eq!(stage.preset, 1);
+        assert!(stage.message("Paperdoll.SetCameraPreset 0", 0.0));
+        assert_eq!(stage.preset, 0);
+        assert!(!stage.message("Paperdoll.SetCameraPresetNot 1", 0.0));
+    }
+
     fn mark() -> Vec3 {
         Vec3::new(1.0, 2.0, 0.5)
     }
