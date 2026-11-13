@@ -268,11 +268,12 @@ pub struct Picks {
 impl Picks {
     /// `CharGenAssignAttribute <creature> <attribute> <points>` as the paperdoll takes it (`HandleMessage_CharGenAssignAttribute`
     /// 0x007B70C0): the points are added to the attribute's (negative for a refund) and an entry that comes to 0 is erased;
-    /// an attribute not there yet is inserted with the points as given, even 0.
+    /// an attribute not there yet is inserted with the points as given, even 0. The sum is a 32-bit add that wraps
+    /// (`ADD EDX,[ESI+0x10]` 0x007B7139).
     pub fn assign_attribute(&mut self, attribute: u32, points: i32) {
         match self.attributes.get_mut(&attribute) {
             Some(total) => {
-                *total += points;
+                *total = total.wrapping_add(points);
                 if *total == 0 {
                     self.attributes.remove(&attribute);
                 }
@@ -1511,6 +1512,78 @@ mod tests {
             assert_eq!(s.kind, SelectKind::Background);
             assert!(s.handle_message(9, true).is_empty());
         }
+    }
+
+    /// `HandleMessage_CharGenAssignAttribute` (0x007B70C0): an attribute not kept yet is inserted with the message's
+    /// points as they are (0x005195F0 at 0x007B7100), a negative or a zero amount too: only an existing entry's total is
+    /// tested for 0.
+    #[test]
+    fn a_new_attribute_is_inserted_with_its_points_as_given() {
+        let mut picks = Picks::default();
+        picks.assign_attribute(3, 2);
+        picks.assign_attribute(5, -1);
+        picks.assign_attribute(6, 0);
+        assert_eq!(picks.attributes().collect::<Vec<_>>(), [(3, 2), (5, -1), (6, 0)]);
+    }
+
+    /// 0x007B70C0: a kept attribute's points are added to (0x007B7139), a negative amount taking points back.
+    #[test]
+    fn a_kept_attribute_adds_the_points() {
+        let mut picks = Picks::default();
+        picks.assign_attribute(3, 2);
+        picks.assign_attribute(3, 3);
+        assert_eq!(picks.attributes().collect::<Vec<_>>(), [(3, 5)]);
+        picks.assign_attribute(3, -1);
+        assert_eq!(picks.attributes().collect::<Vec<_>>(), [(3, 4)]);
+    }
+
+    /// 0x007B70C0: a kept attribute whose total comes to exactly 0 is erased (0x007B7149, 0x0050B600 at 0x007B7158); one
+    /// that does not stays, even below 0. A kept 0 given 0 more is erased.
+    #[test]
+    fn a_kept_attribute_that_comes_to_zero_is_erased() {
+        let mut picks = Picks::default();
+        picks.assign_attribute(3, 2);
+        picks.assign_attribute(3, -2);
+        assert_eq!(picks.attributes().count(), 0);
+        picks.assign_attribute(4, 1);
+        picks.assign_attribute(4, -3);
+        assert_eq!(picks.attributes().collect::<Vec<_>>(), [(4, -2)]);
+        picks.assign_attribute(6, 0);
+        picks.assign_attribute(6, 0);
+        assert_eq!(picks.attributes().collect::<Vec<_>>(), [(4, -2)]);
+    }
+
+    /// 0x007B70C0: the sum is a 32-bit add that wraps (`ADD EDX,[ESI+0x10]` 0x007B7139); a wrap to 0 erases the entry.
+    #[test]
+    fn the_attribute_sum_wraps() {
+        let mut picks = Picks::default();
+        picks.assign_attribute(3, i32::MAX);
+        picks.assign_attribute(3, 1);
+        assert_eq!(picks.attributes().collect::<Vec<_>>(), [(3, i32::MIN)]);
+        picks.assign_attribute(3, i32::MIN);
+        assert_eq!(picks.attributes().count(), 0);
+    }
+
+    /// 0x007B70C0: the map (+0xDC, a `std::map<unsigned int, int>`) lists the attributes by id, unsigned, whatever order
+    /// they were spent in: an id with its top bit set comes after the small ones.
+    #[test]
+    fn attributes_are_listed_by_unsigned_id() {
+        let mut picks = Picks::default();
+        picks.assign_attribute(u32::MAX, 1);
+        picks.assign_attribute(6, 1);
+        picks.assign_attribute(1, 1);
+        assert_eq!(picks.attributes().map(|a| a.0).collect::<Vec<_>>(), [1, 6, u32::MAX]);
+    }
+
+    /// 0x007B70C0: every message is taken (AL = 1 at 0x007B7107 and 0x007B7160): the attribute is recorded whether it was
+    /// new or kept, and one assignment touches no other attribute.
+    #[test]
+    fn every_attribute_assignment_is_taken() {
+        let mut picks = Picks::default();
+        picks.assign_attribute(2, 1);
+        picks.assign_attribute(4, 1);
+        picks.assign_attribute(2, 1);
+        assert_eq!(picks.attributes().collect::<Vec<_>>(), [(2, 2), (4, 1)]);
     }
 
     /// Creation's reset (`ResetForCharGen` 0x0069E120) leaves a game with only a fresh hero: the old hero (0x0069E141 not
