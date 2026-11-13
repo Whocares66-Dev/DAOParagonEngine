@@ -6785,7 +6785,7 @@ impl MorphConfigReader {
 fn morph_config_text(bytes: &[u8]) -> String {
     let utf16 = |little: bool, body: &[u8]| {
         let units: Vec<u16> = body
-            .chunks_exact(2)
+            .chunks_exact(size_of::<u16>())
             .map(|p| {
                 if little {
                     u16::from_le_bytes([p[0], p[1]])
@@ -6796,15 +6796,36 @@ fn morph_config_text(bytes: &[u8]) -> String {
             .collect();
         String::from_utf16_lossy(&units)
     };
+    if let Some(rest) = bytes.strip_prefix(&UTF16_LE_MARK) {
+        return utf16(true, rest);
+    }
+    if let Some(rest) = bytes.strip_prefix(&UTF16_BE_MARK) {
+        return utf16(false, rest);
+    }
+    if let Some(rest) = bytes.strip_prefix(&UTF8_MARK) {
+        return String::from_utf8_lossy(rest).into_owned();
+    }
     match bytes {
-        [0xFF, 0xFE, rest @ ..] => utf16(true, rest),
-        [0xFE, 0xFF, rest @ ..] => utf16(false, rest),
-        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
         [_, 0, ..] => utf16(true, bytes),
         [0, _, ..] => utf16(false, bytes),
         _ => String::from_utf8_lossy(bytes).into_owned(),
     }
 }
+
+/// The byte order mark of a little-endian UTF-16 text. The exe's parser is made with no encoding named (the null
+/// pushed at 0x008514F8), so it takes the encoding from the text's first bytes; the mark itself is Unicode's, in
+/// the parser's code and not at an address of the game's.
+const UTF16_LE_MARK: [u8; 2] = [0xFF, 0xFE];
+
+/// The byte order mark of a big-endian UTF-16 text (see [`UTF16_LE_MARK`]; the parser made at 0x008514FC reads it).
+const UTF16_BE_MARK: [u8; 2] = [0xFE, 0xFF];
+
+/// The mark a UTF-8 text may begin with (see [`UTF16_LE_MARK`]; the parser made at 0x008514FC passes over it).
+const UTF8_MARK: [u8; 3] = [0xEF, 0xBB, 0xBF];
+
+/// The base of a `&#xN;` character reference's digits, XML's own; the parser made at 0x008514FC reads the reference
+/// before `StartElementCallback` (0x00802260) is given the attribute.
+const XML_HEX_RADIX: u32 = 16;
 
 /// An XML attribute value or text with its references read (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&#N;`, `&#xN;`).
 fn xml_unescape(raw: &str) -> String {
@@ -6824,7 +6845,7 @@ fn xml_unescape(raw: &str) -> String {
             _ => entity
                 .strip_prefix("#x")
                 .or_else(|| entity.strip_prefix("#X"))
-                .map(|h| u32::from_str_radix(h, 16))
+                .map(|h| u32::from_str_radix(h, XML_HEX_RADIX))
                 .or_else(|| entity.strip_prefix('#').map(str::parse::<u32>))
                 .and_then(|n| n.ok())
                 .and_then(char::from_u32),
@@ -7149,7 +7170,7 @@ mod morph_config_tests {
     }
 
     /// `HandleElement` (0x00800B20) takes `morph_config` as the root only when no element is open (0x00801B99): one inside
-    /// a list is no root, so a list inside it is not read, and its closing tag returns to the list around it.
+    /// a list is no root, so a list inside it is pushed as 0x16 (0x00801BCD) and its resources add nothing, and its closing tag returns to the list around it.
     #[test]
     fn morph_config_is_the_root_only_when_nothing_is_open() {
         let config = MorphConfig::parse(
@@ -7169,7 +7190,7 @@ mod morph_config_tests {
     }
 
     /// An element `HandleElement` (0x00800B20) does not take is still one open element (0x16, 0x00801BCD): a resource
-    /// inside it is not read as the list's or the race's around it, and a race inside it is not taken.
+    /// inside it is pushed as 0x16 too and adds nothing to the list or the race around it, and so is a race inside it.
     #[test]
     fn what_is_inside_an_element_not_taken_is_not_read() {
         let config = MorphConfig::parse(
