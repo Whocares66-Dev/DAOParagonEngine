@@ -162,9 +162,13 @@ pub(crate) fn script_dialog_result(message: &str) -> Option<Vec<i64>> {
     Some(args.split_whitespace().filter_map(|a| a.parse().ok()).collect())
 }
 
-/// The owner's place among the callback's numbers (`<row> <button> <owner>`, ShowPopup 0x00663810): the message's +0xC, which
-/// the handler reads as the event's object 0 (0x00709937..0x0070993B).
-const OWNER_ARG: usize = 2;
+/// The message's first number (the box's row): read at +0x4 (`MOV ECX, [EDI + 0x4]` at 0x00709957).
+const FIRST_FIELD: usize = 0x4;
+/// The message's owner: read at +0xC as the event's object 0 (`MOV EAX, [EDI + 0xc]` at 0x0070993B).
+const OWNER_FIELD: usize = 0xC;
+/// The owner's place among the callback's numbers (`<row> <button> <owner>`, ShowPopup 0x00663810): its field's distance
+/// from the row's, in the message's 4-byte fields.
+const OWNER_ARG: usize = (OWNER_FIELD - FIRST_FIELD) / size_of::<i32>();
 
 /// A script box's button: the box is down and the module told at once (EVENT_TYPE_POPUP_RESULT, run on the module as the
 /// engine's handler does).
