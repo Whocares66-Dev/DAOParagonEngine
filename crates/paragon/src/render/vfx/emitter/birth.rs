@@ -89,10 +89,12 @@ fn spawn_volume_sphere_sample(
 }
 
 /// The draw's scale to [0, 2] before the cylinder's height is centred (the double at 0x00AF7EB8, `FMUL` at 0x0053E580): it
-/// holds 2/32767 as a float, widened, a little under the double 2/32767.
-const CYLINDER_SIGNED_SCALE: f64 = 6.103_701_889_514_923e-5;
-/// What the height's draw is centred by (the double 1.0 at 0x00ADE218, `FSUB` at 0x0053E586).
-const CYLINDER_SIGNED_SHIFT: f64 = 1.0;
+/// holds 2/32767 as a float, widened, a little under the double 2/32767. The birth's spreads and speed are scaled by it
+/// too (`FMUL` at 0x0053FB46, 0x0053FBFE and 0x0053FC77).
+const SIGNED_SCALE: f64 = 6.103_701_889_514_923e-5;
+/// What the height's draw is centred by (the double 1.0 at 0x00ADE218, `FSUB` at 0x0053E586), and the birth's draws
+/// (`FSUB` at 0x0053FB4C, 0x0053FC04 and 0x0053FC7D).
+const SIGNED_SHIFT: f64 = 1.0;
 /// The share of the length the height spans each way (the double 0.5 at 0x00AE70F8, `FMUL` at 0x0053E597).
 const CYLINDER_HALF: f64 = 0.5;
 /// A draw's scale to [0, 1] (the double at 0x00AF7EB0, loaded at 0x0053E5A1): it holds 1/32767 as a float, widened, a little
@@ -114,7 +116,7 @@ fn spawn_volume_cylinder_sample(
 ) -> (Vec3, Vec3) {
     use paragon_core::angle;
     let axis = v.cylinder_axis;
-    let s = (f64::from(random.raw()) * CYLINDER_SIGNED_SCALE - CYLINDER_SIGNED_SHIFT) as f32;
+    let s = (f64::from(random.raw()) * SIGNED_SCALE - SIGNED_SHIFT) as f32;
     let h = (f64::from(s) * f64::from(v.cylinder_length) * CYLINDER_HALF) as f32;
     let mut r = v.radius;
     if v.within {
@@ -316,14 +318,10 @@ fn vertex_normal(v: &daolib_sys::SpawnVolume, vertex: usize) -> Vec3 {
     sum.normalize_or(Vec3::X)
 }
 
-/// A birth draw's scale to [0, 2] (the double 2/32767 at 0x00AF7EB8, `FMUL` at 0x0053FB46, 0x0053FBFE and 0x0053FC77).
-const BIRTH_SIGNED_SCALE: f64 = 6.103_701_895_199_438_5e-5;
-/// What a birth draw is centred by (the double 1.0 at 0x00ADE218, `FSUB` at 0x0053FB4C, 0x0053FC04 and 0x0053FC7D).
-const BIRTH_SIGNED_SHIFT: f64 = 1.0;
-
-/// A draw in [-1, 1] as the birth makes it: rand * 2/32767 - 1, rounded to a float.
+/// A draw in [-1, 1] as the birth makes it (0x0053FB37-0x0053FB52, 0x0053FBEF-0x0053FC0A, 0x0053FC73-0x0053FC83): rand
+/// times the double at 0x00AF7EB8, less the double at 0x00ADE218, rounded to a float. They are the cylinder's doubles.
 fn birth_signed(random: &mut Lcg) -> f32 {
-    (f64::from(random.raw()) * BIRTH_SIGNED_SCALE - BIRTH_SIGNED_SHIFT) as f32
+    (f64::from(random.raw()) * SIGNED_SCALE - SIGNED_SHIFT) as f32
 }
 
 /// `GraphicsStructures::ObjectNodeEmitter::Birth` (0x0053F980): a particle's place and velocity.
@@ -335,10 +333,14 @@ fn birth_signed(random: &mut Lcg) -> f32 {
 /// - SpawnDirectionTracksTarget (+0x131 bit 0x80): the direction is replaced by (target (+0x380) - place) normalised
 ///   (`Vector3::Normalized` 0x00451A30, (1, 0, 0) for one at the place).
 /// - The spreads, X then Y, each unless exactly 0 (a NaN spreads, `TEST AH, 0x44`/`JNP` at 0x0053FAE7, 0x0053FB9F): a draw s,
-///   the angle the float s * spread, about the node's turned unit x, then y (`Vector3::RotateAboutAxis` 0x0053DFA0).
+///   the angle the float s * spread, about the node's turned unit x, then y (`Vector3::RotateAboutAxis` 0x0053DFA0,
+///   `paragon_core::angle::rotate_about_axis`).
+/// - Left as Paragon has them: the node's orientation (+0x490) is the turn of its matrix `now`, and its turned unit x and y
+///   the matrix's normalised columns, the same turn for a matrix of rotation and scale; the draws are the emitters' own
+///   `Lcg`, not the exe's shared stream (0x00C31994), in the same order and number; the vectors' w lanes are not kept.
 /// - The speed, a draw always: the float s * SpeedRange (+0x350) + Speed (+0x34C), the direction times it.
-/// - InheritVelocityInsteadOfPos (+0x131 bit 0x08): plus the frame's move over the step (`DivideScalar` 0x004D47E0), the
-///   caller's `inherited`.
+/// - InheritVelocityInsteadOfPos (+0x131 bit 0x08): plus the frame's move times the step's float reciprocal
+///   (`DivideScalar` 0x004D47E0, `paragon_core::angle::divide_scalar`), the caller's `inherited`.
 #[allow(clippy::too_many_arguments)]
 fn object_node_emitter_birth(
     emitter: &Emitter,
@@ -361,14 +363,19 @@ fn object_node_emitter_birth(
         (None, Some((p, d))) => (p, d),
         (None, None) => (at, now.transform_vector3(Vec3::Z)),
     };
+    use paragon_core::angle::{normalized, rotate_about_axis};
     let mut direction = aim.map_or(direction, |target| {
-        Vec3::from_array(paragon_core::angle::normalized((target - position).to_array()))
+        Vec3::from_array(normalized((target - position).to_array()))
     });
+    let mut spread = |direction: Vec3, axis: Vec3, by: f32| {
+        let angle = birth_signed(random) * by;
+        Vec3::from_array(rotate_about_axis(direction.to_array(), axis.to_array(), angle))
+    };
     if live.spawn_spread.x != 0.0 {
-        direction = Quat::from_axis_angle(x_axis, birth_signed(random) * live.spawn_spread.x) * direction;
+        direction = spread(direction, x_axis, live.spawn_spread.x);
     }
     if live.spawn_spread.y != 0.0 {
-        direction = Quat::from_axis_angle(y_axis, birth_signed(random) * live.spawn_spread.y) * direction;
+        direction = spread(direction, y_axis, live.spawn_spread.y);
     }
     // `FMUL` then `FADD` on the x87 stack, stored once (0x0053FC87-0x0053FC97).
     let speed = (f64::from(birth_signed(random)) * f64::from(live.speed_range) + f64::from(live.speed)) as f32;
@@ -651,12 +658,8 @@ mod tests {
     /// +length/2; that double holds 2/32767 as a float.
     #[test]
     fn the_cylinders_first_draw_is_its_height_across_the_length() {
-        assert_eq!(
-            CYLINDER_SIGNED_SCALE,
-            f64::from((2.0f64 / 32767.0) as f32),
-            "the float, widened"
-        );
-        assert!(CYLINDER_SIGNED_SCALE < 2.0 / 32767.0, "under the double 2/32767");
+        assert_eq!(SIGNED_SCALE, f64::from((2.0f64 / 32767.0) as f32), "the float, widened");
+        assert!(SIGNED_SCALE < 2.0 / 32767.0, "under the double 2/32767");
         let v = cylinder([0.0, 0.0, 1.0], false, true, false);
         let (p, _) = sample_volume(&v, &mut Lcg(before(0x0000_1234)));
         assert_eq!(p.z, -2.0, "a draw of 0 is the bottom");
@@ -664,7 +667,7 @@ mod tests {
         assert_eq!(p.z, 2.0, "a draw of 32767 is the top");
         for seed in [3u32, 4096, 0x0BAD_CAFE] {
             let raw = draw_of(Lcg(seed).0.wrapping_mul(0x343FD).wrapping_add(0x269EC3));
-            let s = (f64::from(raw) * CYLINDER_SIGNED_SCALE - CYLINDER_SIGNED_SHIFT) as f32;
+            let s = (f64::from(raw) * SIGNED_SCALE - SIGNED_SHIFT) as f32;
             let h = (f64::from(s) * 4.0 * CYLINDER_HALF) as f32;
             let (p, _) = sample_volume(&v, &mut Lcg(seed));
             assert_eq!(p.z, h);
@@ -768,7 +771,7 @@ mod tests {
         for seed in [11u32, 222, 0x0F0F_F0F0] {
             for within in [false, true] {
                 let mut expected = Lcg(seed);
-                let s = (f64::from(expected.raw()) * CYLINDER_SIGNED_SCALE - CYLINDER_SIGNED_SHIFT) as f32;
+                let s = (f64::from(expected.raw()) * SIGNED_SCALE - SIGNED_SHIFT) as f32;
                 let h = (f64::from(s) * 4.0 * CYLINDER_HALF) as f32;
                 let r = if within {
                     2.0 * (f64::from(expected.raw()) * CYLINDER_UNIT_SCALE) as f32
@@ -1248,7 +1251,7 @@ mod tests {
 
     /// The birth's draw: rand * 2/32767 - 1 as a float.
     fn signed_of(random: &mut Lcg) -> f32 {
-        (f64::from(random.raw()) * BIRTH_SIGNED_SCALE - BIRTH_SIGNED_SHIFT) as f32
+        (f64::from(random.raw()) * SIGNED_SCALE - SIGNED_SHIFT) as f32
     }
 
     /// 0x0053F9C4-0x0053FA58: with a volume, its sample through the node's matrix, the normal turned by its rotation
@@ -1285,10 +1288,9 @@ mod tests {
         }
     }
 
-    /// 0x0053FA5A-0x0053FA95: with no volume, the place given and the direction given, or else the node's z column, not
-    /// normalised (a w of 0 is divided by as 1, 0x004D4650).
+    /// 0x0053FA5A-0x0053FA6B: with no volume, the place given and the direction given, whatever the node's matrix.
     #[test]
-    fn without_a_volume_the_direction_is_the_given_one_or_the_nodes_unnormalised_z() {
+    fn without_a_volume_the_given_place_and_direction_are_taken() {
         let e = emitting(1.5, 0.0, None);
         let (p, v) = born(
             &e,
@@ -1299,7 +1301,14 @@ mod tests {
             &mut Lcg(5),
         );
         assert_eq!(p, Vec3::new(7.0, 8.0, 9.0));
-        assert!((v - Vec3::X * 1.5).length() < 1e-6, "{v}");
+        assert_eq!(v, Vec3::X * 1.5);
+    }
+
+    /// 0x0053FA72-0x0053FA95: with no volume and no direction given, the node's z column, not normalised (a w of 0 is
+    /// divided by as 1, 0x004D4650).
+    #[test]
+    fn without_a_direction_the_nodes_z_is_taken_unnormalised() {
+        let e = emitting(1.5, 0.0, None);
         let (p, v) = born(&e, None, turned_node(), None, Vec3::ZERO, &mut Lcg(5));
         assert_eq!(p, Vec3::new(-5.0, 0.0, 5.0), "the place on the move");
         assert!(
@@ -1372,8 +1381,29 @@ mod tests {
             assert_eq!(random.0, expected.0, "the spread's draw and the speed's");
             let want = Vec3::new(0.0, -a.sin(), a.cos());
             assert!((v - want).length() < 1e-5, "{v} against {want}");
+            let exact = paragon_core::angle::rotate_about_axis([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], a);
+            assert_eq!(v.to_array(), exact, "by RotateAboutAxis (0x0053DFA0), the speed 1");
         }
-        e.1.spawn_spread = Vec2::ZERO;
+    }
+
+    /// 0x0053FADA-0x0053FAEA, 0x0053FB97-0x0053FBA2: a spread of exactly 0 draws nothing and turns nothing; a NaN spreads.
+    #[test]
+    fn a_zero_spread_draws_nothing_and_a_nan_one_spreads() {
+        let mut e = emitting(1.0, 0.0, None);
+        let mut random = Lcg(2);
+        let (_, v) = born(
+            &e,
+            Some((Vec3::ZERO, Vec3::Z)),
+            Affine3A::IDENTITY,
+            None,
+            Vec3::ZERO,
+            &mut random,
+        );
+        assert_eq!(v, Vec3::Z, "not turned");
+        let mut once = Lcg(2);
+        once.raw();
+        assert_eq!(random.0, once.0, "the speed's draw alone");
+        e.1.spawn_spread = Vec2::new(0.0, -0.0);
         let mut random = Lcg(2);
         born(
             &e,
@@ -1383,9 +1413,7 @@ mod tests {
             Vec3::ZERO,
             &mut random,
         );
-        let mut once = Lcg(2);
-        once.raw();
-        assert_eq!(random.0, once.0, "a spread of 0 draws nothing");
+        assert_eq!(random.0, once.0, "a spread of -0 is 0 too");
         e.1.spawn_spread = Vec2::new(f32::NAN, 0.0);
         let mut random = Lcg(2);
         born(
@@ -1438,6 +1466,43 @@ mod tests {
         );
         let want = Vec3::new(b.cos(), b.sin(), 0.0);
         assert!((v - want).length() < 1e-5, "{v} against {want}");
+    }
+
+    /// 0x0053FC73-0x0053FC83: a signed draw is rand times the double at 0x00AF7EB8 less 1, as a float: -1 for a draw of 0, 1
+    /// for 32767. Seen through a speed of 0 +- 1 along z.
+    #[test]
+    fn the_births_signed_draw_spans_minus_one_to_one() {
+        let e = emitting(0.0, 1.0, None);
+        let speed_at = |state: u32| {
+            let given = Some((Vec3::ZERO, Vec3::Z));
+            born(&e, given, Affine3A::IDENTITY, None, Vec3::ZERO, &mut Lcg(before(state)))
+                .1
+                .z
+        };
+        assert_eq!(speed_at(0), -1.0);
+        assert_eq!(speed_at(0x7FFF_0000), 1.0);
+        assert_eq!(
+            speed_at(0x1234_0000),
+            (f64::from(0x1234u32) * SIGNED_SCALE - SIGNED_SHIFT) as f32
+        );
+    }
+
+    /// 0x0053FD0B, 0x0053FD23: the place written out is the first branch's; the target, the spreads, the speed and the
+    /// inheritance never move it.
+    #[test]
+    fn the_place_is_kept_through_the_direction_rules() {
+        let mut e = emitting(2.0, 1.0, None);
+        e.1.spawn_spread = Vec2::new(0.5, 0.25);
+        let place = Vec3::new(-1.0, 4.0, 2.0);
+        let (p, _) = born(
+            &e,
+            Some((place, Vec3::Y)),
+            turned_node(),
+            Some(Vec3::splat(9.0)),
+            Vec3::ONE,
+            &mut Lcg(7),
+        );
+        assert_eq!(p, place);
     }
 
     /// 0x0053FC4C-0x0053FCB3: the speed is s * range + speed, one draw always, the direction times it.

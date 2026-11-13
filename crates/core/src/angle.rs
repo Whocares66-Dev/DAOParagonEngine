@@ -345,6 +345,35 @@ pub fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [ay * bz - az * by, az * bx - ax * bz, by * ax - bx * ay]
 }
 
+/// `Vector3::DivideScalar` (0x004D47E0): `v` times the reciprocal of `s`, the reciprocal rounded to a float first
+/// (`FDIVRP` at 0x004D47EE, stored at 0x004D47F0); not a division of each component.
+pub fn divide_scalar(v: [f32; 3], s: f32) -> [f32; 3] {
+    let k = 1.0 / s;
+    v.map(|c| c * k)
+}
+
+/// `Vector3::RotateAboutAxis` (0x0053DFA0): `v` turned by `angle` radians about `axis`, right-handed, by the matrix
+/// c I + (1 - c) a a^T + s [a]x. The axis is taken as given, not normalised. The sine and cosine of the float angle are
+/// each rounded to a float (`FSINCOS` at 0x0053DFB7, stored at 0x0053DFBD and 0x0053DFC3), and 1 - c too (0x0053DFD9); the
+/// products and sums after stay in the x87's width, in the exe's order, and each component is rounded to a float once
+/// (0x0053E031, 0x0053E06A, 0x0053E0A9).
+pub fn rotate_about_axis(v: [f32; 3], axis: [f32; 3], angle: f32) -> [f32; 3] {
+    let (s, c) = f64::from(angle).sin_cos();
+    let (s, c) = (f64::from(s as f32), f64::from(c as f32));
+    let k = f64::from((1.0 - c) as f32);
+    let [ax, ay, az] = axis.map(f64::from);
+    let [vx, vy, vz] = v.map(f64::from);
+    let xk = ax * k;
+    let (xy, xz, yz) = (ay * xk, xk * az, ay * k * az);
+    let (xs, ys, zs) = (s * ax, ay * s, az * s);
+    let diagonal = |a: f64| (a * a - 1.0) * k + 1.0;
+    [
+        (diagonal(ax) * vx + (xy - zs) * vy + (ys + xz) * vz) as f32,
+        ((xy + zs) * vx + diagonal(ay) * vy + (yz - xs) * vz) as f32,
+        ((yz + xs) * vy + (xz - ys) * vx + diagonal(az) * vz) as f32,
+    ]
+}
+
 /// `Vector3::Dot3` (0x008D8B60): y*y' + x*x' summed first, then z*z', rounded to a float.
 pub fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
     let ([ax, ay, az], [bx, by, bz]) = (a, b);
@@ -418,6 +447,53 @@ pub fn degrees_to_radians(degrees: f32) -> f32 {
 #[cfg(test)]
 mod exe_vector_tests {
     use super::*;
+
+    /// 0x0053DFA0: the right-handed turn c v + (1 - c)(a.v) a + s (a x v) about the axis as given; the cosine and 1 - c are
+    /// rounded to floats, so a float quarter turn (cosine -4.4e-8, 1 - c rounding to 1) lands exactly on the axis.
+    #[test]
+    fn rotate_about_axis_is_the_right_handed_rodrigues_turn() {
+        let quarter = std::f32::consts::FRAC_PI_2;
+        assert_eq!(
+            rotate_about_axis([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], quarter),
+            [0.0, 0.0, 1.0],
+            "+y to +z about +x"
+        );
+        assert_eq!(
+            rotate_about_axis([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], quarter),
+            [0.0, 1.0, 0.0],
+            "+x to +y about +z"
+        );
+        assert_eq!(
+            rotate_about_axis([0.3, -0.2, 0.9], [0.6, 0.0, 0.8], 0.0),
+            [0.3, -0.2, 0.9],
+            "no turn"
+        );
+        assert_eq!(
+            rotate_about_axis([1.0, 0.0, 0.0], [0.0, 0.0, 2.0], quarter),
+            [0.0, 2.0, 0.0],
+            "the axis is not normalised"
+        );
+        let (v, a, angle) = ([0.3f32, -0.2, 0.9], [0.6f32, 0.0, 0.8], 0.7f32);
+        let (s, c) = (f64::from(angle).sin(), f64::from(angle).cos());
+        let [vx, vy, vz] = v.map(f64::from);
+        let [ax, ay, az] = a.map(f64::from);
+        let dot = ax * vx + ay * vy + az * vz;
+        let x = [ay * vz - az * vy, az * vx - ax * vz, ax * vy - ay * vx];
+        let got = rotate_about_axis(v, a, angle);
+        for i in 0..3 {
+            let want = c * [vx, vy, vz][i] + (1.0 - c) * dot * [ax, ay, az][i] + s * x[i];
+            assert!((f64::from(got[i]) - want).abs() < 1e-6, "{got:?} {want}");
+        }
+    }
+
+    /// 0x004D47E0: the vector times the float reciprocal of the scalar, which is not each component divided.
+    #[test]
+    fn divide_scalar_multiplies_by_the_float_reciprocal() {
+        let k = 1.0 / 3.0_f32;
+        assert_eq!(divide_scalar([10.0, -7.0, 0.1], 3.0), [10.0 * k, -7.0 * k, 0.1 * k]);
+        assert_ne!(divide_scalar([10.0, 0.0, 0.0], 3.0)[0], 10.0 / 3.0_f32);
+        assert_eq!(divide_scalar([2.0, 4.0, 8.0], 0.5), [4.0, 8.0, 16.0]);
+    }
 
     /// 0x00451A30: a squared length of 1e-6 or less (zero included) gives (1, 0, 0); longer is scaled to unit length.
     #[test]
