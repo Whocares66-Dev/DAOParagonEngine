@@ -1068,11 +1068,12 @@ fn cut_alpha(cutoff: f32) -> f32 {
 /// Dims the trees the cutoff keeps out of the first forest's draw (0x005333D0): the game collects them (`Cull`
 /// 0x00536200, the list 0x00C316F8) and draws them in the main view's FadingSpeedTrees group
 /// (`SOSMRenderFadedSpeedTrees::Execute` 0x0046F590 -> `DrawFadedInstances` 0x00534CF0, far to near, kinds 1, 2, 4, 8)
-/// with `g_fAlphaMultiplier` [`cut_alpha`] and the material in the transparent class, so the fronds and leaf cards,
-/// whose pixel shaders write their alpha by it, show as ghosts. The branches write it too but their state does not
-/// blend (SPT_Branch.sta), so they stay opaque; the billboards do not read it and are not in the list. INFERRED (#169):
-/// that the multiplier dims the draw, and that the branch stays opaque. The cutoff's tree and tile fade modes
-/// (render/state.rs's FadeMode, not landed) would be chosen here.
+/// with `g_fAlphaMultiplier` [`cut_alpha`] and the material in the transparent class, so the branches, fronds, leaf
+/// cards and leaf meshes, whose pixel shaders write their alpha by it, show as ghosts: each kind's draw turns on its
+/// material's fade override (`SetMaterialOpacity` mode 2, 0x00534D86 and on), which `SpeedTreeModel::CreateMaterials`
+/// (0x0052D870) gave all four, the branch's too, blending SRCALPHA over INVSRCALPHA with no depth write (render/state.rs's
+/// `FadeMode::Tree`, whatever SPT_Branch.sta says). The billboards do not read it and are not in the list. INFERRED
+/// (#169): that the multiplier dims the draw.
 fn tree_cut_fade(
     cutoff: Res<crate::camera::cutoff::SceneCutoff>,
     added: Query<(), Added<TreeLod>>,
@@ -1084,7 +1085,12 @@ fn tree_cut_fade(
     }
     let alpha = cut_alpha(cutoff.0);
     for (lod, materials) in &trees {
-        if !lod.levels.cut_away || !matches!(lod.slot, LodSlot::Frond | LodSlot::Leaf(_) | LodSlot::LeafMesh(_)) {
+        if !lod.levels.cut_away
+            || !matches!(
+                lod.slot,
+                LodSlot::Branch | LodSlot::Frond | LodSlot::Leaf(_) | LodSlot::LeafMesh(_)
+            )
+        {
             continue;
         }
         if let Vanilla::Tree(handle) = &materials.vanilla
@@ -1730,6 +1736,145 @@ mod tests {
         assert_eq!(lod_distances(0.1, 0), (15.0, 35.0));
         assert_eq!(lod_distances(99.0, 0), (20.0, 120.0));
         assert_eq!(lod_distances(99.0, 2), (40.0, 240.0));
+    }
+
+    /// A tree's parts in the given slots, each with a material of its own at `variant.w` 1, under the cutoff `cutoff`.
+    fn cut_tree(cutoff: f32, cut_away: bool, slots: &[super::LodSlot]) -> (World, Vec<Entity>) {
+        use super::{DaoTree, LodSlot, PathMaterials, TreeLevels, TreeLod, TreePart, Vanilla};
+        let mut world = World::new();
+        world.insert_resource(crate::camera::cutoff::SceneCutoff(cutoff));
+        world.init_resource::<Assets<DaoTree>>();
+        let levels = std::sync::Arc::new(TreeLevels {
+            lods: Vec::new(),
+            branches: Vec::new(),
+            fronds: Vec::new(),
+            leaves: Vec::new(),
+            leaf_meshes: Vec::new(),
+            billboard: None,
+            cut_away,
+        });
+        let mut parts = Vec::new();
+        for &slot in slots {
+            let part = match slot {
+                LodSlot::Branch => TreePart::Branch,
+                LodSlot::Frond => TreePart::Frond,
+                LodSlot::Leaf(_) => TreePart::Leaf,
+                LodSlot::LeafMesh(_) => TreePart::LeafMesh,
+                LodSlot::Billboard => TreePart::Billboard,
+            };
+            let mut material = DaoTree {
+                params: default(),
+                diffuse: default(),
+                normal_map: default(),
+                wind: default(),
+            };
+            material.params.variant.x = part as u8 as f32;
+            let handle = world.resource_mut::<Assets<DaoTree>>().add(material);
+            parts.push(
+                world
+                    .spawn((
+                        TreeLod {
+                            near2: 0.0,
+                            far2: 0.0,
+                            wind: 0,
+                            slot,
+                            levels: levels.clone(),
+                        },
+                        PathMaterials {
+                            vanilla: Vanilla::Tree(handle),
+                            instance: None,
+                        },
+                    ))
+                    .id(),
+            );
+        }
+        (world, parts)
+    }
+
+    /// g_fAlphaMultiplier each part's material is drawn at after the cut fade.
+    fn faded_alpha(world: &mut World, parts: &[Entity]) -> Vec<f32> {
+        use bevy::ecs::system::RunSystemOnce;
+        world.run_system_once(super::tree_cut_fade).unwrap();
+        parts
+            .iter()
+            .map(|&p| match &world.get::<super::PathMaterials>(p).unwrap().vanilla {
+                super::Vanilla::Tree(h) => {
+                    world
+                        .resource::<Assets<super::DaoTree>>()
+                        .get(h)
+                        .unwrap()
+                        .params
+                        .variant
+                        .w
+                }
+                _ => panic!("a tree material"),
+            })
+            .collect()
+    }
+
+    /// CreateMaterials (0x0052D870) makes one material for each of the four parts (SPT_Branch, SPT_Fronds,
+    /// SPT_LeafCards, SPT_LeafMeshes) and gives each the mode-2 override, which `DrawFadedInstances` (0x00534CF0) turns
+    /// on for kinds 1, 2, 4 and 8: every part of a cut-away tree is drawn at the cut alpha, its branches too.
+    #[test]
+    fn create_materials_0x0052d870_every_part_of_a_cut_away_tree_fades_the_branch_too() {
+        use super::LodSlot;
+        let slots = [
+            LodSlot::Branch,
+            LodSlot::Frond,
+            LodSlot::Leaf(0),
+            LodSlot::Leaf(1),
+            LodSlot::LeafMesh(0),
+            LodSlot::LeafMesh(1),
+        ];
+        let (mut world, parts) = cut_tree(0.5, true, &slots);
+        assert_eq!(faded_alpha(&mut world, &parts), vec![0.5; slots.len()]);
+    }
+
+    /// The faded branch takes the same floor as the rest (`UpdateAlphaMultiplier` 0x0052CC60, 0.12 at 0x00AF6E98):
+    /// the override is the same on all four materials.
+    #[test]
+    fn create_materials_0x0052d870_the_branch_fades_to_the_same_floor_as_the_leaves() {
+        use super::{LodSlot, cut_alpha};
+        let (mut world, parts) = cut_tree(0.0, true, &[LodSlot::Branch, LodSlot::Frond]);
+        assert_eq!(faded_alpha(&mut world, &parts), vec![cut_alpha(0.0); 2]);
+    }
+
+    /// Only the faded draw turns the override on: a tree that is not cut away, and a cut-away tree while the cutoff is
+    /// 1, keep g_fAlphaMultiplier 1 on every part, so each is drawn under its own state.
+    #[test]
+    fn create_materials_0x0052d870_outside_the_faded_draw_every_part_keeps_alpha_one() {
+        use super::LodSlot;
+        let slots = [LodSlot::Branch, LodSlot::Frond, LodSlot::Leaf(0), LodSlot::LeafMesh(0)];
+        let (mut world, parts) = cut_tree(0.5, false, &slots);
+        assert_eq!(faded_alpha(&mut world, &parts), vec![1.0; 4]);
+        let (mut world, parts) = cut_tree(1.0, true, &slots);
+        assert_eq!(faded_alpha(&mut world, &parts), vec![1.0; 4]);
+    }
+
+    /// The billboards are none of the four materials CreateMaterials overrides, and not a kind `DrawFadedInstances`
+    /// draws: a cut-away tree's billboard is not faded.
+    #[test]
+    fn create_materials_0x0052d870_the_billboard_has_no_fade_override() {
+        use super::LodSlot;
+        let (mut world, parts) = cut_tree(0.5, true, &[LodSlot::Billboard, LodSlot::Branch]);
+        assert_eq!(faded_alpha(&mut world, &parts), vec![1.0, 0.5]);
+    }
+
+    /// A part whose material was not made (0x0052D8F0, 0x0052D9C8, 0x0052DA89, 0x0052DBBB: no material, no override)
+    /// is given no fade, and the others of the tree are faded as before.
+    #[test]
+    fn create_materials_0x0052d870_a_part_without_a_material_gets_no_override() {
+        use super::{LodSlot, PathMaterials, Vanilla};
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut world, parts) = cut_tree(0.5, true, &[LodSlot::Branch, LodSlot::Frond]);
+        let missing = match &world.get::<PathMaterials>(parts[0]).unwrap().vanilla {
+            Vanilla::Tree(h) => h.clone(),
+            _ => unreachable!(),
+        };
+        world.resource_mut::<Assets<super::DaoTree>>().remove(&missing);
+        world.run_system_once(super::tree_cut_fade).unwrap();
+        assert!(world.resource::<Assets<super::DaoTree>>().get(&missing).is_none());
+        assert_eq!(faded_alpha(&mut world, &parts[1..]), vec![0.5]);
     }
 
     #[test]

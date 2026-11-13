@@ -108,14 +108,16 @@ pub struct Draw {
 /// Who fades a model, and so which render state the fade overrides its first pass with (`MaterialStateOverride`'s mode,
 /// 0x004F4D20; the callers' `AddState` calls). Every mode blends SRCALPHA over INVSRCALPHA and is entered only from idle;
 /// the exact-0 skip is the instance's own rule (`MaterialObjectInstance::Render`, 0x004F5840), not the mode's.
-// The tree and tile modes have no caller yet: Paragon's trees fade their own way (trees.rs) and a tile is not faded.
+// The tile mode has no caller yet: a tile is not faded. The trees' pipeline holds no `Draw` and takes the tree mode's
+// blend and depth write on its own (material.rs's DaoTree).
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FadeMode {
     /// Mode 0: the roof cutoff (`EclipseUmbraScene::ApplyCutoffToMesh`, 0x00466930; states 0x004669C5-0x004669F6): the
     /// depth write is left as the pass has it.
     Cutoff,
-    /// Mode 2: SpeedTree materials (`SpeedTreeModel::CreateMaterials`, 0x0052D870): depth write off.
+    /// Mode 2: SpeedTree materials (`SpeedTreeModel::CreateMaterials`, 0x0052D870: on the leaf cards', the leaf meshes',
+    /// the fronds' and the branches' alike, 0x0052DBFA-0x0052DCF9): depth write off.
     Tree,
     /// Mode 4: a creature's or a model's opacity (`AnimBase::ApplyModelOpacity`, 0x00A61280; states 0x00A613B1-0x00A613CB),
     /// the near fade's and a corpse's: depth write left as it is.
@@ -125,31 +127,44 @@ pub enum FadeMode {
     Tile { biased: bool },
 }
 
-impl Draw {
-    /// The state the pass is drawn under while a model is faded by `mode`: the pass's own, with the blend, and the depth
-    /// state the mode sets (see [`FadeMode`]). Modes 1 and 3 have no user.
-    pub fn faded(self, mode: FadeMode) -> Self {
+impl FadeMode {
+    /// The blend every mode installs (ALPHABLENDENABLE 1, SRCBLEND SRCALPHA, DESTBLEND INVSRCALPHA): the alpha by the
+    /// same factors, as Direct3D 9 blends it without SEPARATEALPHABLENDENABLE.
+    pub fn blend(self) -> BlendState {
         let factor = BlendComponent {
             src_factor: BlendFactor::SrcAlpha,
             dst_factor: BlendFactor::OneMinusSrcAlpha,
             operation: BlendOperation::Add,
         };
+        BlendState {
+            color: factor,
+            alpha: factor,
+        }
+    }
+
+    /// The depth write while faded by the mode, of a pass that writes it or not: the tree's and the tile's off
+    /// (ZWRITEENABLE 0), the others the pass's.
+    pub fn depth_write(self, pass: bool) -> bool {
+        match self {
+            FadeMode::Cutoff | FadeMode::Model => pass,
+            FadeMode::Tree | FadeMode::Tile { .. } => false,
+        }
+    }
+}
+
+impl Draw {
+    /// The state the pass is drawn under while a model is faded by `mode`: the pass's own, with the blend, and the depth
+    /// state the mode sets (see [`FadeMode`]). Modes 1 and 3 have no user.
+    pub fn faded(self, mode: FadeMode) -> Self {
         let faded = Self {
-            blend: Some(BlendState {
-                color: factor,
-                alpha: factor,
-            }),
+            blend: Some(mode.blend()),
+            depth_write: mode.depth_write(self.depth_write),
             ..self
         };
         match mode {
-            FadeMode::Cutoff | FadeMode::Model => faded,
-            FadeMode::Tree => Self {
-                depth_write: false,
-                ..faded
-            },
+            FadeMode::Cutoff | FadeMode::Model | FadeMode::Tree => faded,
             FadeMode::Tile { biased } => Self {
                 depth_test: true,
-                depth_write: false,
                 depth_bias: if biased { (-0.00001f32).to_bits() } else { 0 },
                 ..faded
             },
@@ -428,6 +443,44 @@ mod tests {
         assert!(
             written.depth_write,
             "a pass that writes depth keeps writing it under the roof's fade"
+        );
+    }
+
+    /// CreateMaterials (0x0052D870) gives mode 2 ALPHABLENDENABLE 1, SRCBLEND SRCALPHA, DESTBLEND INVSRCALPHA
+    /// (0x0052DC0F-0x0052DC25), and no separate alpha blend: the alpha blends by the same factors, added.
+    #[test]
+    fn create_materials_0x0052d870_mode_2_blends_srcalpha_over_invsrcalpha() {
+        let blend = FadeMode::Tree.blend();
+        assert_eq!((blend.color, blend.alpha), (OVER, OVER));
+        let unblended = draw(&state(&[(ALPHA_BLEND_ENABLE, 0), (SRC_BLEND, 9), (DEST_BLEND, 8)]));
+        assert_eq!(unblended.faded(FadeMode::Tree).blend, Some(blend));
+        let other = draw(&state(&[(ALPHA_BLEND_ENABLE, 1), (SRC_BLEND, 9), (DEST_BLEND, 9)]));
+        assert_eq!(other.faded(FadeMode::Tree).blend, Some(blend));
+    }
+
+    /// Mode 2's ZWRITEENABLE 0 (0x0052DC30): a pass that writes depth does not while faded; the depth test, its compare,
+    /// the cull and the alpha test are the pass's (the override names no other state).
+    #[test]
+    fn create_materials_0x0052d870_mode_2_turns_the_depth_write_off_and_leaves_the_rest() {
+        assert!(!FadeMode::Tree.depth_write(true) && !FadeMode::Tree.depth_write(false));
+        let pass = draw(&state(&[
+            (Z_ENABLE, 1),
+            (Z_WRITE_ENABLE, 1),
+            (Z_FUNC, 32),
+            (CULL_MODE, 23),
+            (ALPHA_TEST_ENABLE, 1),
+            (ALPHA_FUNC, 30),
+            (ALPHA_REF, 84),
+        ]));
+        let faded = pass.faded(FadeMode::Tree);
+        assert!(!faded.depth_write);
+        assert_eq!(
+            Draw {
+                depth_write: pass.depth_write,
+                blend: pass.blend,
+                ..faded
+            },
+            pass
         );
     }
 

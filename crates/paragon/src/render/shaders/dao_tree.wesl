@@ -415,7 +415,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let fogged = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
         colour = material.fog_colour.rgb + fogged * (colour - material.fog_colour.rgb);
     }
-    // The branch writes g_fAlphaMultiplier (1) as its alpha; fronds and cards the texture's by it.
-    let alpha = select(decal.a * material.variant.w, 1.0, part == 0u);
+    // The branch writes g_fAlphaMultiplier as its alpha (1 but in the faded draw); fronds and cards the texture's by it.
+    let alpha = select(decal.a * material.variant.w, material.variant.w, part == 0u);
     return vec4<f32>(colour, alpha);
 }

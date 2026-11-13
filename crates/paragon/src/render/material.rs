@@ -1856,7 +1856,7 @@ pub struct DaoTreeParams {
     pub fog: Vec4,
     /// x the part, as [`TreePart`]; y above 0 where the part is cut by the alpha test (its reference is each
     /// instance's, by its MeshTag: trees.rs's tree_levels); w g_fAlphaMultiplier, 1 but for a cut-away tree's
-    /// fronds and leaves while the roofs fade.
+    /// parts while the roofs fade.
     pub variant: Vec4,
     /// The 360° billboard's width and height (the tree's units), its number of images and their cross-fade
     /// (token 75005, spt_billboards0.vsh's v2.x).
@@ -1969,7 +1969,7 @@ impl Material for DaoTree {
     }
 
     /// Cut out, not blended: the SpeedTree states test the alpha. Blended while the roofs' fade dims a cut-away
-    /// tree's fronds and leaves (`variant.w` below 1, g_fAlphaMultiplier: trees.rs's tree_cut_fade).
+    /// tree's parts (`variant.w` below 1, g_fAlphaMultiplier: trees.rs's tree_cut_fade), under the tree mode's state.
     fn alpha_mode(&self) -> AlphaMode {
         if self.params.variant.w < 1.0 {
             AlphaMode::Blend
@@ -2016,16 +2016,30 @@ impl Material for DaoTree {
         if key.bind_group_data.two_sided {
             descriptor.primitive.cull_mode = None;
         }
+        // The faded draw (`DrawFadedInstances` 0x00534CF0) turns on the override `SpeedTreeModel::CreateMaterials`
+        // (0x0052D870) gave each of the four materials: mode 2's blend over the pass and no depth write.
+        if key.bind_group_data.faded {
+            let mode = crate::render::state::FadeMode::Tree;
+            if let Some(depth) = descriptor.depth_stencil.as_mut() {
+                depth.depth_write_enabled = Some(mode.depth_write(depth.depth_write_enabled.unwrap_or(true)));
+            }
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                for target in fragment.targets.iter_mut().flatten() {
+                    target.blend = Some(mode.blend());
+                }
+            }
+        }
         Ok(())
     }
 }
 
-/// What [`DaoTree`]'s pipeline is keyed by: whether its part is seen from both sides.
+/// What [`DaoTree`]'s pipeline is keyed by: whether its part is seen from both sides, and whether it is faded.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(C)]
 pub struct DaoTreeKey {
     two_sided: bool,
     leaf_mesh: bool,
+    faded: bool,
 }
 
 impl From<&DaoTree> for DaoTreeKey {
@@ -2033,7 +2047,59 @@ impl From<&DaoTree> for DaoTreeKey {
         Self {
             two_sided: material.params.variant.x != TreePart::Branch as u8 as f32,
             leaf_mesh: material.params.variant.x == TreePart::LeafMesh as u8 as f32,
+            faded: material.params.variant.w < 1.0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DaoTree, DaoTreeKey, TreePart};
+    use bevy::prelude::*;
+
+    fn tree(part: TreePart, alpha_multiplier: f32) -> DaoTree {
+        let mut material = DaoTree {
+            params: default(),
+            diffuse: default(),
+            normal_map: default(),
+            wind: default(),
+        };
+        material.params.variant.x = part as u8 as f32;
+        material.params.variant.w = alpha_multiplier;
+        material
+    }
+
+    const FOUR: [TreePart; 4] = [TreePart::Branch, TreePart::Frond, TreePart::Leaf, TreePart::LeafMesh];
+
+    /// CreateMaterials (0x0052D870) gives all four materials the same mode-2 override: in the faded draw each part,
+    /// the branch too, is blended and its pipeline keyed as faded.
+    #[test]
+    fn create_materials_0x0052d870_all_four_materials_take_the_same_override() {
+        for part in FOUR {
+            let faded = tree(part, 0.5);
+            assert!(DaoTreeKey::from(&faded).faded, "{part:?}");
+            assert!(matches!(faded.alpha_mode(), AlphaMode::Blend), "{part:?}");
+        }
+    }
+
+    /// Outside the faded draw the override is off: the branch is opaque and not keyed as faded, the fronds and leaves
+    /// cut by their alpha test, none blended.
+    #[test]
+    fn create_materials_0x0052d870_outside_the_faded_draw_each_part_has_its_own_state() {
+        for part in FOUR {
+            let own = tree(part, 1.0);
+            assert!(!DaoTreeKey::from(&own).faded, "{part:?}");
+            assert!(!matches!(own.alpha_mode(), AlphaMode::Blend), "{part:?}");
+        }
+        assert!(matches!(tree(TreePart::Branch, 1.0).alpha_mode(), AlphaMode::Opaque));
+    }
+
+    /// The override changes the blend and the depth write, not the cull: a faded branch is still culled, a faded frond
+    /// still two-sided.
+    #[test]
+    fn create_materials_0x0052d870_the_override_leaves_the_cull() {
+        assert!(!DaoTreeKey::from(&tree(TreePart::Branch, 0.5)).two_sided);
+        assert!(DaoTreeKey::from(&tree(TreePart::Frond, 0.5)).two_sided);
     }
 }
 
