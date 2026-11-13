@@ -938,7 +938,8 @@ mod tests {
     }
 
     /// CreatePhysicsEmitter 0x00560E10: the physics maker builds a physics sprite node whatever the mesh particle model
-    /// (+0x2C0 is not read; 0x00560E3E tests only +0x130 bit 0x20): a physics emitter with a model is no mesh emitter,
+    /// (its only branch on the node kind is `TEST byte ptr [ESI + 0x130], 0x20` at 0x00560E3E, choosing 0x005601A0 or
+    /// 0x00560200, both physics sprite nodes): a physics emitter with a model is no mesh emitter,
     /// while a standard one with the same model is.
     #[test]
     fn create_physics_emitter_0x00560e10_a_mesh_model_makes_no_mesh_emitter() {
