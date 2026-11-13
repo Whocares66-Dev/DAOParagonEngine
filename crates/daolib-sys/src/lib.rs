@@ -7360,6 +7360,62 @@ mod morph_config_tests {
         assert_eq!(entries(&config, "hair_cuts", 3), [""]);
     }
 
+    /// `StartElementCallback` (0x00802260) hands every opening tag to `HandleElement` (0x00800B20) once, in the text's
+    /// order, a self-closed one as one written open and closed: the resources' entries keep the file's order whichever
+    /// way each is written.
+    #[test]
+    fn every_opening_tag_is_handed_on_once_in_order() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <heads>
+                    <dwarf_male>
+                        <resource name="a"/>
+                        <resource name="b"></resource>
+                        <resource name="c" />
+                        <resource name="d"></resource>
+                    </dwarf_male>
+                </heads>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "heads", 2), ["a", "b", "c", "d"]);
+    }
+
+    /// `StartElementCallback` (0x00802260) hands on the tag's attributes as the parser read them, character references
+    /// read and either quote taken: a resource's `name` is found after any other attributes, its value as written.
+    #[test]
+    fn the_name_is_found_after_other_attributes_its_references_read() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <skins>
+                    <resource label="x" cut = '1' name="a&amp;b"/>
+                    <resource other='y' name = 'c&#100;&lt;'/>
+                </skins>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "skins", 0), ["a&b", "cd<"]);
+    }
+
+    /// `HandleElement` (0x00800B20) searches the attributes up to the parser's count of those written in the tag
+    /// (`XML_GetSpecifiedAttributeCount` 0x008528C0, called at 0x00802268): a resource with none written finds no
+    /// `name`, even where a doctype gives `name` a default.
+    #[test]
+    fn a_resource_with_no_attribute_written_adds_no_entry_whatever_the_doctype() {
+        let config = MorphConfig::parse(
+            br#"<!DOCTYPE morph_config [<!ATTLIST resource name CDATA "dflt">]>
+            <morph_config>
+                <skins>
+                    <resource name="a"/>
+                    <resource/>
+                    <resource name="b"/>
+                </skins>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "skins", 0), ["a", "b"]);
+    }
+
     /// `~CharGenMorphConfig` (0x007FFC10) releases every list the config holds: the lists for all and each race's and
     /// gender's heads, hairs and beards. A config read after one is gone holds its own file's entries alone, none of
     /// the earlier one's, in any list for any race and gender.
