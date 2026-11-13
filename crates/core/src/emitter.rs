@@ -23,7 +23,7 @@ pub struct SpawnRates {
 }
 
 /// `RandomSignedUnitFloat`'s scale, 2 / 32767 (the double at 0x00AF7EB8, multiplied at 0x0053DF54).
-const SIGNED_UNIT_SCALE: f64 = 2.0 / 32767.0;
+const SIGNED_UNIT_SCALE: f64 = 6.103_701_895_199_438e-5;
 /// `RandomSignedUnitFloat`'s offset (the double at 0x00ADE218, taken off at 0x0053DF5A).
 const SIGNED_UNIT_OFFSET: f64 = 1.0;
 /// `RandomUnitFloat`'s scale, 1 / 32767 (the double at 0x00AF7EB0, multiplied at 0x0053DF14).
