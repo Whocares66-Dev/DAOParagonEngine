@@ -2613,6 +2613,38 @@ mod acting_places {
             Vec3::new(5.0, 6.0, 7.0)
         );
     }
+
+    /// A model's crust node is placed where its world matrix's translation column puts it (`GetWorldTranslation`
+    /// 0x0055DDF0 reads +0x6C, +0x7C, +0x8C), not at its local offset from its parent.
+    #[test]
+    fn a_crust_node_is_placed_at_its_world_translation() {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>()
+            .add_message::<crate::render::vfx::PlaceTeleport>()
+            .add_systems(Update, places_to_world);
+        let id = {
+            let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+            let area = w.add(ObjectType::Area, "area", "area", w.module(), [0.0; 3]);
+            w.add(ObjectType::Creature, "c", "c", area, [0.0; 3])
+        };
+        let creature = app
+            .world_mut()
+            .spawn((
+                ScriptObject(id),
+                Transform::from_xyz(1.0, 2.0, 3.0),
+                GlobalTransform::from_xyz(1.0, 2.0, 3.0),
+            ))
+            .id();
+        app.world_mut().spawn((
+            ChildOf(creature),
+            crate::creature::model_parts::CrustHook(3),
+            Transform::from_xyz(4.0, 5.0, 6.0),
+            GlobalTransform::from_xyz(5.0, 7.0, 9.0),
+        ));
+        app.update();
+        let w = &app.world().resource::<ScriptWorld>().0;
+        assert_eq!(w.get(id).unwrap().creature.crust_nodes, vec![(3, [5.0, 7.0, 9.0])]);
+    }
 }
 
 #[cfg(test)]
