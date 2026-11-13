@@ -54,6 +54,15 @@ pub fn controller_ms(seconds: f32) -> i32 {
     (seconds * 1000.0) as i32
 }
 
+/// The seconds in a millisecond as the controller multiplies by them: the double at 0x00AE7118, which holds 0.001f.
+pub const SECONDS_PER_MS: f32 = 0.001;
+
+/// `MovementController::StepLength` (0x00A63100): the speed (+0xE0) times the frame's whole milliseconds (`FIMUL`) times
+/// [`SECONDS_PER_MS`], rounded to a float once (0x00A63110).
+pub fn step_length(speed: f32, ms: i32) -> f32 {
+    (f64::from(speed) * f64::from(ms) * f64::from(SECONDS_PER_MS)) as f32
+}
+
 /// The seconds of `ms` as the controller takes them: `ms` x 0.001 (the double 0x00AE7118, 0.001f).
 pub fn ms_seconds(ms: i32) -> f32 {
     // 0x00A63100 (`StepLength`) and 0x00A635D0 (`UpdateSpeed`) multiply by the double [0x00AE7118] (0.001f).
@@ -294,6 +303,54 @@ pub fn advance_along_path(
         (1.0 - a) * previous[1] + a * aim[1],
     ]);
     advance
+}
+
+/// What a frame of `MovementController::FollowPath` (0x00A64350) stepped.
+#[derive(Debug, PartialEq)]
+pub struct Followed {
+    /// The frame's target (the input's position, written back at 0x00A64476).
+    pub position: [f32; 2],
+    /// The waypoint was passed (`AdvanceAlongPath` moved the index on).
+    pub passed: bool,
+    /// The controller's move direction (+0x80): `Vector3::Normalized` of the follower's direction (0x00A64479).
+    pub move_dir: [f32; 2],
+    /// The desired facing given to `SetDesiredFacing` (0x00A638B0): the direction to the move target where the controller
+    /// has one (+0xF8, `DirectionToTarget` 0x00A63770), else the follower's direction as it came, not normalised again.
+    pub desired_facing: [f32; 2],
+    /// `AdvanceAlongPath` answered done: the controller goes to state 3 (0x00A644BC).
+    pub arrived: bool,
+}
+
+/// `MovementController::FollowPath` (0x00A64350) once its distance and step are known. `remaining` is `DistanceToEnd`
+/// (0x00A63E80, +0xE8), taken before the speed is updated; the stop band (state 3 where it is under the stop clip's counted
+/// travel plus 1e-6, 0x00A643D5) is the caller's and does not keep the frame from stepping. Only while `remaining` is above 0
+/// (0x00A643EB, so not for 0 or a NaN) does the controller step: `step` is `StepLength` ([`step_length`]) times the slope
+/// factor (`SlopeFactor` 0x00A63450), the rest as [`advance_along_path`] takes it; `target_direction` is
+/// `DirectionToTarget`'s ground part where the controller has a move target. None: nothing stepped, no direction and no
+/// facing set, no arrival; `TurnTowardMovement` (0x00A63B20) runs either way.
+#[allow(clippy::too_many_arguments)]
+pub fn follow_path(
+    remaining: f32,
+    here: [f32; 2],
+    path: &[[f32; 2]],
+    next: usize,
+    stop_radius: f32,
+    step: f32,
+    previous: [f32; 2],
+    fresh: bool,
+    target_direction: Option<[f32; 2]>,
+) -> Option<Followed> {
+    if !(0.0 < remaining) {
+        return None;
+    }
+    let advance = advance_along_path(here, path, next, stop_radius, step, previous, fresh);
+    Some(Followed {
+        position: advance.position,
+        passed: advance.passed,
+        move_dir: normalized_2d(advance.direction),
+        desired_facing: target_direction.unwrap_or(advance.direction),
+        arrived: advance.done,
+    })
 }
 
 /// How fast a movement tree node's weight goes to the one set, per second (`MovementAnimController` +0x50, 4.0 at 0x00ADEF1C once
@@ -1237,6 +1294,101 @@ mod tests {
         assert_eq!(on.direction, [1.0, 0.0]);
         let none = advance_along_path([0.0, 0.0], &[[0.0, 0.0], [0.0, 5.0]], 1, 0.0, 0.0, [0.0, 0.0], false);
         assert_eq!(none.direction, [1.0, 0.0]);
+    }
+
+    /// 0x00A63100: `StepLength` is the speed times the whole milliseconds times 0.001, rounded to a float once; the slope
+    /// factor scales it before the follower takes it (0x00A64441..0x00A64460).
+    #[test]
+    fn the_step_is_the_speed_by_whole_milliseconds_then_the_slope() {
+        let expected = (3.5_f64 * 16.0 * f64::from(SECONDS_PER_MS)) as f32;
+        assert_eq!(step_length(3.5, 16), expected);
+        assert_eq!(step_length(3.5, 0), 0.0);
+        let step = step_length(3.5, 16) * 0.5;
+        let path = [[0.0, 0.0], [0.0, 10.0]];
+        let f = follow_path(10.0, [0.0, 0.0], &path, 1, 0.0, step, [0.0, 1.0], false, None).unwrap();
+        assert_eq!(f.position, [0.0, step]);
+    }
+
+    /// 0x00A643EB: the controller steps only while the distance left is above 0; at 0, under it or NaN nothing is stepped,
+    /// no direction or facing set, and nothing arrives.
+    #[test]
+    fn the_follower_steps_only_while_a_distance_is_left() {
+        let path = [[0.0, 0.0], [0.0, 10.0]];
+        for remaining in [0.0, -1.0, f32::NAN] {
+            assert_eq!(
+                follow_path(remaining, [0.0, 0.0], &path, 1, 0.0, 0.1, [0.0, 1.0], false, None),
+                None
+            );
+        }
+        assert!(follow_path(1e-3, [0.0, 0.0], &path, 1, 0.0, 0.1, [0.0, 1.0], false, None).is_some());
+    }
+
+    /// 0x00A64479..0x00A64484: the move direction is `Normalized` of the follower's direction; the desired facing without a
+    /// move target is that direction as it came.
+    #[test]
+    fn the_move_direction_is_the_followers_normalised_again() {
+        let path = [[0.0, 0.0], [0.0, 10.0]];
+        let f = follow_path(10.0, [0.0, 0.0], &path, 1, 0.0, 0.05, [1.0, 0.0], false, None).unwrap();
+        let a = advance_along_path([0.0, 0.0], &path, 1, 0.0, 0.05, [1.0, 0.0], false);
+        assert_eq!(f.desired_facing, a.direction);
+        let [x, y, _] = crate::angle::normalized([a.direction[0], a.direction[1], 0.0]);
+        assert_eq!(f.move_dir, [x, y]);
+    }
+
+    /// 0x00A6448B..0x00A644AF: with a move target the desired facing is the direction to it; the move direction is still the
+    /// follower's.
+    #[test]
+    fn a_move_target_takes_the_desired_facing_not_the_move_direction() {
+        let path = [[0.0, 0.0], [0.0, 10.0]];
+        let free = follow_path(10.0, [0.0, 0.0], &path, 1, 0.0, 0.05, [0.0, 1.0], false, None).unwrap();
+        let aimed = follow_path(
+            10.0,
+            [0.0, 0.0],
+            &path,
+            1,
+            0.0,
+            0.05,
+            [0.0, 1.0],
+            false,
+            Some([0.0, -1.0]),
+        )
+        .unwrap();
+        assert_eq!(aimed.desired_facing, [0.0, -1.0]);
+        assert_eq!(aimed.move_dir, free.move_dir);
+        assert_eq!(aimed.position, free.position);
+    }
+
+    /// 0x00A644B4..0x00A644BC: the follower's done alone arrives, a waypoint passed or not.
+    #[test]
+    fn the_followers_done_arrives_whether_or_not_a_waypoint_was_passed() {
+        let path = [[0.0, 0.0], [1.0, 0.0]];
+        let reached = follow_path(0.05, [0.95, 0.0], &path, 1, 0.0, 0.1, [1.0, 0.0], false, None).unwrap();
+        assert!(reached.arrived && reached.passed);
+        let at_count = follow_path(0.05, [0.95, 0.0], &path, 2, 0.0, 0.1, [1.0, 0.0], false, None).unwrap();
+        assert!(at_count.arrived && !at_count.passed);
+        let going = follow_path(
+            10.0,
+            [0.0, 0.0],
+            &[[0.0, 0.0], [10.0, 0.0]],
+            1,
+            0.0,
+            0.1,
+            [1.0, 0.0],
+            false,
+            None,
+        )
+        .unwrap();
+        assert!(!going.arrived);
+    }
+
+    /// 0x00A64476: the follower's position is the frame's target.
+    #[test]
+    fn the_followers_position_is_the_frames_target() {
+        let path = [[0.0, 0.0], [3.0, 4.0], [6.0, 4.0]];
+        let f = follow_path(7.0, [0.0, 0.0], &path, 1, 0.0, 1.0, [1.0, 0.0], false, None).unwrap();
+        let a = advance_along_path([0.0, 0.0], &path, 1, 0.0, 1.0, [1.0, 0.0], false);
+        assert_eq!(f.position, a.position);
+        assert!(!f.passed);
     }
 
     /// 0x00A635D0: a start clip gives the target at once; a ramp takes `ms` x 0.008 m/s of speed, up or down, and does not pass

@@ -17,7 +17,8 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use paragon_core::SafeSearch;
 use paragon_core::movement::{
-    advance_along_path, aim_along_path, controller_ms, is_run_speed, move_flags, move_rate, ms_seconds, update_speed,
+    aim_along_path, controller_ms, follow_path, is_run_speed, move_flags, move_rate, ms_seconds, step_length,
+    update_speed,
 };
 use std::sync::{Arc, RwLock};
 
@@ -1114,28 +1115,46 @@ fn walk(
                 // along the desired direction; no waypoint is reached, and what the step meets (a wall, a creature) is the
                 // capsule controller's below.
                 Some(direction) => (step_position(here, direction, walker.speed * slope, dt), false),
-                // `FollowPath` (0x00A64350): `AdvanceAlongPath` (0x00A63F40) steps along the path and gives the move direction,
-                // blended into the last one, which is stored (+0x7C) and made the desired facing (`SetDesiredFacing`
-                // 0x00A638B0). A path new to the follower (its first call) takes its aim whole.
+                // `FollowPath` (0x00A64350, core's `follow_path`): while there is a distance left, `AdvanceAlongPath`
+                // (0x00A63F40) steps along the path by `StepLength` times the slope factor and gives the direction, blended
+                // into the last one; its normalised copy is the move direction (+0x80), and the desired facing
+                // (`SetDesiredFacing` 0x00A638B0) is the direction to the move target where the controller has one
+                // (`DirectionToTarget` 0x00A63770), else the direction. A path new to the follower (its first call) takes its
+                // aim whole.
                 None => {
                     let first = walker.path.first().copied();
                     let fresh = walker.followed != first;
-                    walker.followed = first;
-                    let advance = advance_along_path(
+                    let from = at.translation.to_array();
+                    let target_direction = walker.move_target.and_then(|target| {
+                        let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
+                        paragon_core::strafe::aim_point(&f, target, from).map(|p| {
+                            let [x, y, _] =
+                                paragon_core::angle::normalized([p[0] - from[0], p[1] - from[1], p[2] - from[2]]);
+                            [x, y]
+                        })
+                    });
+                    match follow_path(
+                        distance_to_end(&walker, at.translation),
                         here.to_array(),
                         &points,
                         walker.next,
                         // The path's stop radius (`MovementPath` +0x90): no writer is known, the exe's object is not cleared
                         // (core's `aim_along_path`).
                         0.0,
-                        walker.speed * dt * slope,
+                        step_length(walker.speed, ms) * slope,
                         walker.move_dir.to_array(),
                         fresh || walker.move_dir == Vec2::ZERO,
-                    );
-                    walker.move_dir = Vec2::from(advance.direction);
-                    walker.desired_facing = walker.move_dir;
-                    arrived = advance.done;
-                    (Vec2::from(advance.position), advance.passed)
+                        target_direction,
+                    ) {
+                        Some(followed) => {
+                            walker.followed = first;
+                            walker.move_dir = Vec2::from(followed.move_dir);
+                            walker.desired_facing = Vec2::from(followed.desired_facing);
+                            arrived = followed.arrived;
+                            (Vec2::from(followed.position), followed.passed)
+                        }
+                        None => (here, false),
+                    }
                 }
             }
         } else {
@@ -1145,8 +1164,8 @@ fn walk(
             let remaining = distance_to_end(&walker, at.translation);
             let stop = clip_of(stop_row_of(&walker));
             let travel = stop.as_ref().map_or(0.0, |(_, _, t)| t.travel);
-            let arrives = reaches && arrived;
-            if in_stop_band(remaining, travel) || arrives {
+            // `AdvanceAlongPath`'s done alone sets state 3 (0x00A644B4), whether or not a waypoint was passed.
+            if in_stop_band(remaining, travel) || arrived {
                 // State 3: the path done, speed 0, the heading kept for the fast turn. A start clip under way is let end
                 // first while it is locked (its event 23, `MvmtLock`, until its 24 keeps mode 4 from the stop, `UpdateNoMotion`
                 // 0x00A6BCC0); one not locked is cut for the stop below.
