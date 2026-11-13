@@ -405,11 +405,30 @@ mod tests {
         assert!(matches!(draw(&state(&[])).alpha_mode(), AlphaMode::Opaque));
     }
 
-    /// ParseDeviceStateName (0x004F93B0) puts DS_ZENABLE at 0, DS_ZWRITEENABLE 3, DS_ALPHATESTENABLE 4, DS_SRCBLEND 5,
-    /// DS_DESTBLEND 6, DS_CULLMODE 7, DS_ZFUNC 8, DS_ALPHAREF 9, DS_ALPHAFUNC 10, DS_ALPHABLENDENABLE 11: a state DAOLib
-    /// fills at those indices is read as those states.
+    /// ParseDeviceStateName (0x004F93B0) gives the other 33 names the indices 1, 2, 12 to 31, 34, 36 to 45 (DS_FILLMODE,
+    /// DS_SHADEMODE, the fog, stencil, clip and multisample states, DS_SCISSORTESTENABLE, the CCW stencil states, the
+    /// further colour write masks, DS_BLENDFACTOR, DS_SRGBWRITEENABLE): a state set there is none of the ones a pass's
+    /// pipeline is read from.
     #[test]
-    fn parse_device_state_name_0x004f93b0_reads_the_first_states_at_the_engines_indices() {
+    fn parse_device_state_name_0x004f93b0_keeps_the_other_names_off_the_indices_read() {
+        let others: Vec<(usize, u32)> = [1, 2]
+            .into_iter()
+            .chain(12..=31)
+            .chain([34])
+            .chain(36..=45)
+            .map(|at| (at, 1))
+            .collect();
+        assert_eq!(others.len(), 33);
+        assert_eq!(draw(&state(&others)), draw(&state(&[])));
+    }
+
+    /// ParseDeviceStateName (0x004F93B0) puts DS_ZENABLE at 0, DS_ZWRITEENABLE 3, DS_ALPHATESTENABLE 4, DS_SRCBLEND 5,
+    /// DS_DESTBLEND 6, DS_CULLMODE 7, DS_ZFUNC 8, DS_ALPHAREF 9, DS_ALPHAFUNC 10, DS_ALPHABLENDENABLE 11,
+    /// DS_COLORWRITEMASK 32, DS_BLENDOP 33, DS_SLOPESCALEDEPTHBIAS 35, DS_DEPTHBIAS 46, DS_SEPARATEALPHABLENDENABLE 47,
+    /// DS_SRCBLENDALPHA 48, DS_DESTBLENDALPHA 49, DS_BLENDOPALPHA 50: a state DAOLib fills at those indices is read as
+    /// those states.
+    #[test]
+    fn parse_device_state_name_0x004f93b0_reads_the_states_at_the_engines_indices() {
         let d = draw(&state(&[
             (0, 0),
             (3, 0),
@@ -421,6 +440,14 @@ mod tests {
             (9, 127),
             (10, 30),
             (11, 1),
+            (32, 1),
+            (33, 47),
+            (35, 2.0f32.to_bits()),
+            (46, 0.5f32.to_bits()),
+            (47, 1),
+            (48, 9),
+            (49, 8),
+            (50, 50),
         ]));
         assert!(!d.depth_test, "DS_ZENABLE is 0");
         assert!(!d.depth_write, "DS_ZWRITEENABLE is 3");
@@ -441,27 +468,9 @@ mod tests {
             }),
             "DS_ALPHATESTENABLE 4, DS_ALPHAREF 9, DS_ALPHAFUNC 10"
         );
-    }
-
-    /// ParseDeviceStateName (0x004F93B0) puts DS_COLORWRITEMASK at 32, DS_BLENDOP 33, DS_SLOPESCALEDEPTHBIAS 35,
-    /// DS_DEPTHBIAS 46, DS_SEPARATEALPHABLENDENABLE 47, DS_SRCBLENDALPHA 48, DS_DESTBLENDALPHA 49, DS_BLENDOPALPHA 50.
-    #[test]
-    fn parse_device_state_name_0x004f93b0_reads_the_later_states_at_the_engines_indices() {
-        let d = draw(&state(&[
-            (11, 1),
-            (32, 1),
-            (33, 47),
-            (35, 2.0f32.to_bits()),
-            (46, 0.5f32.to_bits()),
-            (47, 1),
-            (48, 9),
-            (49, 8),
-            (50, 50),
-        ]));
         assert_eq!(d.color_write_mask, 1, "DS_COLORWRITEMASK is 32");
         assert_eq!(f32::from_bits(d.slope_bias), 2.0, "DS_SLOPESCALEDEPTHBIAS is 35");
         assert_eq!(f32::from_bits(d.depth_bias), 0.5, "DS_DEPTHBIAS is 46");
-        let blend = d.blend.unwrap();
         assert_eq!(blend.color.operation, BlendOperation::Subtract, "DS_BLENDOP is 33");
         assert_eq!(
             (blend.alpha.src_factor, blend.alpha.dst_factor, blend.alpha.operation),
