@@ -1412,9 +1412,10 @@ fn tree_materials(
 
 #[cfg(test)]
 mod tests {
-    use super::{Baked, LodValues, WIND_LEAF_ANGLES, leaf_mesh, lod_distances, lod_size};
+    use super::{Baked, LodSlot, LodValues, TreeLevels, WIND_LEAF_ANGLES, leaf_mesh, lod_distances, lod_size};
     use crate::render::material::{ATTRIBUTE_TREE_LEAF, ATTRIBUTE_TREE_WIND};
-    use bevy::mesh::{Indices, MeshVertexAttribute, VertexAttributeValues};
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, MeshVertexAttribute, PrimitiveTopology, VertexAttributeValues};
     use bevy::prelude::*;
     use paragon_core::angle::RADIANS_PER_DEGREE;
 
@@ -1883,5 +1884,161 @@ mod tests {
         assert_eq!(LodValues::at(&samples, 0.7), samples[2]);
         assert_eq!(LodValues::at(&samples, 1.0), samples[3]);
         assert_eq!(LodValues::at(&[], 0.5), LodValues::default());
+    }
+
+    /// A tree of three meshes for each part and one GetLodValues sample, which every level above 0 gives.
+    fn levels(values: LodValues) -> (TreeLevels, Assets<Mesh>) {
+        let mut assets = Assets::<Mesh>::default();
+        let three = |assets: &mut Assets<Mesh>| -> Vec<Option<Handle<Mesh>>> {
+            (0..3)
+                .map(|_| {
+                    Some(assets.add(Mesh::new(
+                        PrimitiveTopology::TriangleList,
+                        RenderAssetUsages::RENDER_WORLD,
+                    )))
+                })
+                .collect()
+        };
+        let tree = TreeLevels {
+            lods: vec![values],
+            branches: three(&mut assets),
+            fronds: three(&mut assets),
+            leaves: three(&mut assets),
+            leaf_meshes: three(&mut assets),
+            billboard: Some(assets.add(Mesh::new(
+                PrimitiveTopology::TriangleList,
+                RenderAssetUsages::RENDER_WORLD,
+            ))),
+            cut_away: false,
+        };
+        (tree, assets)
+    }
+
+    /// 0x0052CD6D..0x0052CD7E: at a level of 0 or below the billboard is drawn wholly in, whatever GetLodValues'
+    /// fade.
+    #[test]
+    fn at_zero_or_below_the_billboard_is_drawn_at_fade_1() {
+        let (tree, _assets) = levels(LodValues::default());
+        let billboard = tree.billboard.as_ref().unwrap();
+        assert_eq!(tree.part(LodSlot::Billboard, 0.0), Some((billboard, 1.0)));
+        assert_eq!(tree.part(LodSlot::Billboard, -0.5), Some((billboard, 1.0)));
+        // Above 0 GetLodValues' fade of 0 holds: not drawn.
+        assert_eq!(tree.part(LodSlot::Billboard, 0.5), None);
+    }
+
+    /// 0x0052CE1A..0x0052CE3A: above 0 the fade is GetLodValues', and the billboard is drawn only where it is above 0.
+    #[test]
+    fn above_zero_the_billboard_takes_the_fade_and_is_drawn_only_above_0() {
+        let fade = |f: f32| {
+            let (tree, _assets) = levels(LodValues {
+                billboard_fade: f,
+                ..LodValues::default()
+            });
+            tree.part(LodSlot::Billboard, 0.5).map(|(_, f)| f)
+        };
+        assert_eq!(fade(0.4), Some(0.4));
+        assert_eq!(fade(1.0), Some(1.0));
+        assert_eq!(fade(0.0), None);
+        assert_eq!(fade(-0.25), None);
+    }
+
+    /// 0x0052CDBC..0x0052CDD7: the fronds' level is one less than GetLodValues', 0 at least.
+    #[test]
+    fn the_frond_level_is_one_less_and_0_at_least() {
+        for (given, drawn) in [(2, 1), (1, 0), (0, 0), (-3, 0)] {
+            let (tree, _assets) = levels(LodValues {
+                frond: given,
+                ..LodValues::default()
+            });
+            let (mesh, _) = tree
+                .part(LodSlot::Frond, 0.5)
+                .expect("a frond level of 0 or more is drawn");
+            assert_eq!(Some(mesh), tree.fronds[drawn].as_ref(), "GetLodValues' {given}");
+        }
+    }
+
+    /// 0x0052CDAE, 0x0052CDCC: the branches' level and alpha are GetLodValues' own.
+    #[test]
+    fn the_branch_level_and_alpha_are_get_lod_values_own() {
+        let (tree, _assets) = levels(LodValues {
+            branch: 1,
+            branch_alpha: 120.0,
+            ..LodValues::default()
+        });
+        assert_eq!(
+            tree.part(LodSlot::Branch, 0.5),
+            Some((tree.branches[1].as_ref().unwrap(), 120.0 / 255.0))
+        );
+    }
+
+    /// 0x0052CDBF: the fronds' alpha is GetLodValues' own, stored whatever the leaf levels.
+    #[test]
+    fn the_frond_alpha_is_get_lod_values_own_whatever_the_leaves() {
+        let (tree, _assets) = levels(LodValues {
+            frond: 1,
+            frond_alpha: 200.0,
+            leaves: [-1, -1],
+            leaf_alphas: [90.0, 90.0],
+            ..LodValues::default()
+        });
+        assert_eq!(
+            tree.part(LodSlot::Frond, 0.5),
+            Some((tree.fronds[0].as_ref().unwrap(), 200.0 / 255.0))
+        );
+    }
+
+    /// 0x0052CDDA..0x0052CE14: a negative leaf level is -1, not drawn; one of 0 or more is kept with its own alpha,
+    /// each of the two on its own.
+    #[test]
+    fn a_negative_leaf_level_is_not_drawn_and_another_keeps_its_alpha() {
+        let (tree, _assets) = levels(LodValues {
+            leaves: [-2, 0],
+            leaf_alphas: [90.0, 150.0],
+            ..LodValues::default()
+        });
+        assert_eq!(tree.part(LodSlot::Leaf(0), 0.5), None);
+        assert_eq!(tree.part(LodSlot::LeafMesh(0), 0.5), None);
+        assert_eq!(
+            tree.part(LodSlot::Leaf(1), 0.5),
+            Some((tree.leaves[0].as_ref().unwrap(), 150.0 / 255.0))
+        );
+        assert_eq!(
+            tree.part(LodSlot::LeafMesh(1), 0.5),
+            Some((tree.leaf_meshes[0].as_ref().unwrap(), 150.0 / 255.0))
+        );
+        let (swapped, _assets) = levels(LodValues {
+            leaves: [2, -1],
+            leaf_alphas: [90.0, 150.0],
+            ..LodValues::default()
+        });
+        assert_eq!(
+            swapped.part(LodSlot::Leaf(0), 0.5),
+            Some((swapped.leaves[2].as_ref().unwrap(), 90.0 / 255.0))
+        );
+        assert_eq!(swapped.part(LodSlot::Leaf(1), 0.5), None);
+    }
+
+    /// 0x0052CD78 with its caller 0x00536010: at a level of 0 the billboard alone is drawn; the geometry, whose levels
+    /// SetLod leaves as they were, is not, nor anywhere below 0.001.
+    #[test]
+    fn at_zero_the_geometry_is_not_drawn_beside_the_billboard() {
+        let (tree, _assets) = levels(LodValues {
+            branch: 0,
+            frond: 1,
+            leaves: [0, 0],
+            ..LodValues::default()
+        });
+        for level in [0.0, 0.0005] {
+            for slot in [
+                LodSlot::Branch,
+                LodSlot::Frond,
+                LodSlot::Leaf(0),
+                LodSlot::Leaf(1),
+                LodSlot::LeafMesh(0),
+            ] {
+                assert_eq!(tree.part(slot, level), None, "{slot:?} at {level}");
+            }
+        }
+        assert!(tree.part(LodSlot::Branch, 0.001).is_some());
     }
 }
