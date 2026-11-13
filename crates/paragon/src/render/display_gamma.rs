@@ -106,4 +106,34 @@ mod tests {
         assert_eq!(gamma_of_slider(1.0), 3.0);
         assert!(gamma_of_slider(0.25) < 1.0);
     }
+
+    /// The ramp on the game's camera after a frame, as 1 / gamma; none where the picture is left as it is.
+    fn ramp_after_a_frame(app: &mut App, camera: Entity) -> Option<f32> {
+        app.update();
+        app.world().get::<DisplayGamma>(camera).map(|g| g.inverse_gamma)
+    }
+
+    /// `EclipseGame::Update` (0x00412EE5 to 0x00412F1B): a changed gamma option is applied in the frame, with brightness 0
+    /// and contrast 0 the ramp being the power 1 / `GetGamma` (0x005DDB00) alone, and each later change is applied in its
+    /// turn; the gamma 1 of the default slider is the identity ramp, the picture as it is.
+    #[test]
+    fn a_changed_gamma_option_is_applied_in_the_frame_and_gamma_one_leaves_the_picture() {
+        let mut app = App::new();
+        app.init_resource::<GammaOption>()
+            .add_systems(Update, give_cameras_the_ramp);
+        let camera = app.world_mut().spawn(PathCamera).id();
+        // The default: gamma 1, no ramp.
+        assert_eq!(ramp_after_a_frame(&mut app, camera), None);
+        // The slider at its top is gamma 3.
+        app.world_mut().resource_mut::<GammaOption>().0 = gamma_of_slider(1.0);
+        assert_eq!(ramp_after_a_frame(&mut app, camera), Some(1.0 / 3.0));
+        // Unchanged, the ramp stands.
+        assert_eq!(ramp_after_a_frame(&mut app, camera), Some(1.0 / 3.0));
+        // The slider at its bottom is gamma 0.5.
+        app.world_mut().resource_mut::<GammaOption>().0 = gamma_of_slider(0.0);
+        assert_eq!(ramp_after_a_frame(&mut app, camera), Some(2.0));
+        // Back at the default the picture is as it is.
+        app.world_mut().resource_mut::<GammaOption>().0 = gamma_of_slider(0.5);
+        assert_eq!(ramp_after_a_frame(&mut app, camera), None);
+    }
 }
