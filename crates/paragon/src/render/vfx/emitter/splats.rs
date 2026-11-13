@@ -215,4 +215,84 @@ mod tests {
         update_splats(&mut records, &splat, 0.1);
         assert!(records.is_empty());
     }
+
+    /// A 2 by 2 splat living 1 second.
+    fn small_splat() -> daolib_sys::Splat {
+        daolib_sys::Splat {
+            width: 1.0,
+            height: 1.0,
+            samples_width: 2,
+            samples_height: 2,
+            life: 1.0,
+            ..Default::default()
+        }
+    }
+
+    /// Where each record was laid: its first vertex's x, the particle's x less half the width.
+    fn places(records: &[SplatRecord]) -> Vec<f32> {
+        records
+            .iter()
+            .map(|r| (r.vertices[0].0.x * 2.0).round() / 2.0)
+            .collect()
+    }
+
+    /// A splat spawned at x = `x`, with no turn (orientation range 0) and no ground.
+    fn spawn_at(records: &mut Vec<SplatRecord>, splat: &daolib_sys::Splat, x: f32, random: &mut Lcg) {
+        spawn_splat(records, splat, Vec3::new(x, 0.0, 0.0), None, random);
+    }
+
+    #[test]
+    fn a_full_pool_drops_a_further_splat_and_keeps_its_live_ones() {
+        let (splat, mut random) = (small_splat(), Lcg::default());
+        let mut records = Vec::new();
+        for x in 0..MOST_SPLATS {
+            spawn_at(&mut records, &splat, x as f32 * 10.0, &mut random);
+        }
+        let before = places(&records);
+        spawn_at(&mut records, &splat, 100.0, &mut random);
+        assert_eq!(records.len(), MOST_SPLATS);
+        assert_eq!(places(&records), before);
+    }
+
+    #[test]
+    fn a_pool_with_room_keeps_a_new_splat() {
+        let (splat, mut random) = (small_splat(), Lcg::default());
+        let mut records = Vec::new();
+        for n in 1..=MOST_SPLATS {
+            spawn_at(&mut records, &splat, 0.0, &mut random);
+            assert_eq!(records.len(), n);
+        }
+    }
+
+    #[test]
+    fn a_new_splat_comes_after_every_live_one() {
+        let (splat, mut random) = (small_splat(), Lcg::default());
+        let mut records = Vec::new();
+        for x in [10.0, 20.0, 30.0] {
+            spawn_at(&mut records, &splat, x, &mut random);
+        }
+        assert_eq!(places(&records), [9.5, 19.5, 29.5]);
+    }
+
+    #[test]
+    fn a_dead_splats_slot_is_taken_again_after_the_survivors() {
+        let (splat, mut random) = (small_splat(), Lcg::default());
+        let mut records = Vec::new();
+        for x in [10.0, 20.0, 30.0] {
+            spawn_at(&mut records, &splat, x, &mut random);
+        }
+        update_splats(&mut records, &splat, 0.6);
+        for x in [40.0, 50.0] {
+            spawn_at(&mut records, &splat, x, &mut random);
+        }
+        assert_eq!(records.len(), MOST_SPLATS);
+        // The first three pass their life; the last two live on.
+        update_splats(&mut records, &splat, 0.5);
+        assert_eq!(places(&records), [39.5, 49.5]);
+        for x in [60.0, 70.0, 80.0, 90.0] {
+            spawn_at(&mut records, &splat, x, &mut random);
+        }
+        assert_eq!(records.len(), MOST_SPLATS);
+        assert_eq!(places(&records), [39.5, 49.5, 59.5, 69.5, 79.5]);
+    }
 }
