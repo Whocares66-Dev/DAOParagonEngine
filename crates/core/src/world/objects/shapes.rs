@@ -133,19 +133,37 @@ fn in_cone(q: [f32; 3], space: f32, l: &Location, angle: f32, length: f32) -> bo
 }
 
 /// 0x004EB240: whether a circle of `radius` at `q` touches the segment from `p` to `end`: either end strictly inside it,
-/// or the foot of `q` on the segment (0x004EAF10: its share of the way from 0 to the whole, both ends kept) at most
-/// `radius` from it. On the ground (the segment's z is the apex's, so the dot product's z term is nothing).
+/// or the foot of `q` on the segment ([`foot_on_segment`]) at most `radius` from it. The segment's end is at the apex's
+/// height (the edge's direction, `Vector::FromAngle`, is on the ground).
 fn touches_edge(p: [f32; 3], end: [f32; 2], q: [f32; 3], radius: f32) -> bool {
     let r2 = radius * radius;
     let (wx, wy) = (q[0] - p[0], q[1] - p[1]);
-    let (dx, dy) = (end[0] - p[0], end[1] - p[1]);
     if wx * wx + wy * wy < r2 || (end[0] - q[0]).powi(2) + (end[1] - q[1]).powi(2) < r2 {
         return true;
     }
-    let whole = dx * dx + dy * dy;
-    let along = wx * dx + wy * dy;
-    let (fx, fy) = ((along / whole) * dx - wx, (along / whole) * dy - wy);
-    along >= 0.0 && along <= whole && fx * fx + fy * fy <= r2
+    let (within, squared) = foot_on_segment(q, p, [end[0], end[1], p[2]]);
+    within && squared <= r2
+}
+
+/// `Geometry::FootOnSegment` (0x004EAF10): the foot of `q` on the line from `p` to `end`, as whether it lies on the segment
+/// (ends included) and its squared distance from `q` on the ground. The differences `end - p` and `q - p` are taken in
+/// single precision (`SUBPS`, 0x004EAF28 and 0x004EAF39). On the x87 stack, where the products are exact: the whole,
+/// dy² + dx² plus 0² (`FLDZ`, 0x004EAF48), stored as a float (0x004EAF5F); the dot product, y·y' + x·x' summed first, then
+/// z·z', stored as a float (0x004EAF7F); their quotient stored as a float (0x004EAF93), and each of its products with
+/// `end - p` stored as a float (0x004EAFA1 to 0x004EAFB5), less `q - p` in single precision (`SUBPS`, 0x004EAFBE). The
+/// squared distance is fy² + fx² plus the 0², stored as a float (0x004EAFDA). On the segment when 0 is at most the dot
+/// product (0x004EAFDC to 0x004EAFE5) and the dot product at most the whole (`FCOMPP`, 0x004EAFE7 to 0x004EAFEE): a NaN is
+/// off it.
+pub(crate) fn foot_on_segment(q: [f32; 3], p: [f32; 3], end: [f32; 3]) -> (bool, f32) {
+    let [dx, dy, dz] = [end[0] - p[0], end[1] - p[1], end[2] - p[2]];
+    let [wx, wy, wz] = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+    let wide = |a: f32, b: f32| f64::from(a) * f64::from(b);
+    let whole = (wide(dy, dy) + wide(dx, dx)) as f32;
+    let along = (wide(wy, dy) + wide(wx, dx) + wide(dz, wz)) as f32;
+    let share = along / whole;
+    let (fx, fy) = (share * dx - wx, share * dy - wy);
+    let squared = (wide(fy, fy) + wide(fx, fx)) as f32;
+    (along >= 0.0 && along <= whole, squared)
 }
 
 /// An object type's `OBJECT_TYPE_*` bit back to its kind, for `CreateObject`.

@@ -2,8 +2,8 @@
 
 use super::functions::{ITEM_PROPERTY, OBJECTS, PLAYER, SAFE_POSITION_REACH, get_plot_summary};
 use super::plot_actions::PlotActions;
-use super::shapes::in_shape;
 use super::shapes::{SHAPE_CONE, SHAPE_SPHERE, STEALTH_RADIUS};
+use super::shapes::{foot_on_segment, in_shape};
 use super::*;
 use crate::combat::perception::rebuild_creature_trees;
 use crate::commands::Location;
@@ -1006,6 +1006,84 @@ fn the_shapes_as_the_exe_measures_them() {
     assert!(in_shape([5.0, 0.0, 0.0], 0.0, SHAPE_CONE, &east, 60.0, 10.0));
     assert!(!in_shape([0.0, 5.0, 0.0], 0.0, SHAPE_CONE, &east, 60.0, 10.0));
     assert!(!in_shape([0.0, 5.0, 0.0], 0.0, 3, &l, 60.0, 10.0));
+}
+
+/// 0x004EAF10: a foot strictly inside the segment is on it, at the perpendicular's squared length on the ground.
+#[test]
+fn foot_on_segment_inside_is_on_it_at_the_perpendicular() {
+    assert_eq!(foot_on_segment([1.0, 2.0, 0.0], [0.0; 3], [4.0, 0.0, 0.0]), (true, 4.0));
+}
+
+/// 0x004EAF10: both ends are kept (a dot product of 0, and one equal to the squared length).
+#[test]
+fn foot_on_segment_keeps_both_ends() {
+    assert_eq!(foot_on_segment([0.0, 3.0, 0.0], [0.0; 3], [4.0, 0.0, 0.0]), (true, 9.0));
+    assert_eq!(foot_on_segment([4.0, 3.0, 0.0], [0.0; 3], [4.0, 0.0, 0.0]), (true, 9.0));
+}
+
+/// 0x004EAF10: a foot before the start or past the end is off, its distance to the foot on the line still given.
+#[test]
+fn foot_on_segment_off_either_end_still_gives_the_distance() {
+    assert_eq!(
+        foot_on_segment([-1.0, 2.0, 0.0], [0.0; 3], [4.0, 0.0, 0.0]),
+        (false, 4.0)
+    );
+    assert_eq!(
+        foot_on_segment([5.0, 2.0, 0.0], [0.0; 3], [4.0, 0.0, 0.0]),
+        (false, 4.0)
+    );
+}
+
+/// 0x004EAF10: the length and the distance are on the ground, the dot product takes z: a rise of 4 against a height of 3
+/// puts the foot at the end (4 + 12 = 16, the ground length's square), a height of 4 past it.
+#[test]
+fn foot_on_segment_dot_product_takes_z_the_lengths_do_not() {
+    assert_eq!(
+        foot_on_segment([1.0, 2.0, 3.0], [0.0; 3], [4.0, 0.0, 4.0]),
+        (true, 13.0)
+    );
+    assert_eq!(
+        foot_on_segment([1.0, 2.0, 4.0], [0.0; 3], [4.0, 0.0, 4.0]),
+        (false, 20.0)
+    );
+}
+
+/// 0x004EAF10: a NaN dot product is off the segment, as is an infinite height against no rise (0 times infinity).
+#[test]
+fn foot_on_segment_nan_is_off() {
+    let (on, squared) = foot_on_segment([1.0, 2.0, f32::NAN], [0.0; 3], [4.0, 0.0, 1.0]);
+    assert!(!on && squared.is_nan());
+    let (on, squared) = foot_on_segment([1.0, 2.0, f32::INFINITY], [0.0; 3], [4.0, 0.0, 0.0]);
+    assert!(!on && squared.is_nan());
+}
+
+/// 0x004EAF10: a segment of no length is on (0 <= 0 <= 0), its distance NaN (the share 0/0).
+#[test]
+fn foot_on_segment_of_no_length_is_on_with_no_distance() {
+    let (on, squared) = foot_on_segment([3.0, 4.0, 5.0], [1.0; 3], [1.0; 3]);
+    assert!(on && squared.is_nan());
+}
+
+/// 0x004EB3B0 through 0x004EB240 to 0x004EAF10: a cone's edges are at the apex's height, so an object's height adds nothing
+/// to the foot's dot product, unless infinite (0 times infinity): then its space touching an edge does not take it.
+#[test]
+fn cone_edge_touch_reads_the_objects_height_only_when_infinite() {
+    let l = Location {
+        area: 1,
+        position: [0.0; 3],
+        facing: 0.0,
+        orientation: None,
+    };
+    let (s, c) = 32.0f32.to_radians().sin_cos();
+    assert!(in_shape([5.0 * s, 5.0 * c, 40.0], 0.35, SHAPE_CONE, &l, 60.0, 10.0));
+    assert!(!in_shape(
+        [5.0 * s, 5.0 * c, f32::INFINITY],
+        0.35,
+        SHAPE_CONE,
+        &l,
+        60.0,
+        10.0
+    ));
 }
 
 #[test]
