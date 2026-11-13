@@ -24,52 +24,170 @@ pub struct Atlases {
     registered: Option<Arc<std::sync::Mutex<HashMap<String, Image>>>>,
 }
 
-fn attr<'t>(tag: &'t str, name: &str) -> Option<&'t str> {
-    let key = format!("{name}=\"");
-    let from = tag.find(&key)? + key.len();
-    let to = tag[from..].find('"')?;
-    Some(&tag[from..from + to])
+/// The reader of the atlases' sheets (`ScaleformAtlasReader`): the atlas a picture is on, and every picture read so far.
+#[derive(Default)]
+pub struct AtlasReader {
+    /// The last `AtlasTexture` read, of any sheet before (the engine keeps the picture's index into the atlases' list, the
+    /// list's length less one; empty, index -1, before any).
+    atlas: String,
+    entries: HashMap<String, Entry>,
 }
 
-fn numbers<const N: usize, T: std::str::FromStr + Copy + Default>(text: &str) -> Option<[T; N]> {
-    let mut out = [T::default(); N];
-    let mut it = text.split_whitespace();
-    for slot in &mut out {
-        *slot = it.next()?.parse().ok()?;
+impl AtlasReader {
+    /// A sheet's text: [`AtlasReader::start_element`] for each element that opens, its attributes decoded as the XML parser
+    /// gives them.
+    pub fn read_sheet(&mut self, text: &str) {
+        for tag in text.split('<').skip(1) {
+            let tag = tag.split('>').next().unwrap_or(tag);
+            if tag.starts_with(['/', '?', '!']) {
+                continue;
+            }
+            let end = tag.find(|c: char| c.is_whitespace() || c == '/').unwrap_or(tag.len());
+            self.start_element(&tag[..end], &attributes(&tag[end..]));
+        }
     }
-    Some(out)
+
+    /// `ScaleformAtlasReader::StartElement` 0x00526E80. `AtlasTexture` makes its `Name` the atlas the pictures after it are
+    /// on. `SourceTexture` files its `Name` with that atlas and its `OffsetAndScale`, four numbers read as a stream reads
+    /// them (all 0, and those after the first that does not read stay 0); the first filed under a name stays (the insert
+    /// 0x00526830 returns the existing node on an equal key, 0x00526DAC). An attribute missing is empty
+    /// (`StringMap::FindOrDefault` 0x00680000), so a picture with no name is filed under "". Any other element is
+    /// nothing. The names are matched exactly; the atlas is kept lower case, the case Paragon reads its file by.
+    pub fn start_element(&mut self, element: &str, attributes: &HashMap<String, String>) {
+        let get = |key: &str| attributes.get(key).map_or("", String::as_str);
+        match element {
+            "AtlasTexture" => self.atlas = get("Name").to_ascii_lowercase(),
+            "SourceTexture" => {
+                let rect = stream_floats(get("OffsetAndScale"));
+                let atlas = self.atlas.clone();
+                self.entries
+                    .entry(get("Name").to_owned())
+                    .or_insert(Entry { atlas, rect });
+            }
+            _ => {}
+        }
+    }
+
+    /// The atlas a picture is on (empty when none was read before it) and its rectangle, by its name exactly.
+    pub fn entry(&self, name: &str) -> Option<(&str, [f32; 4])> {
+        self.entries.get(name).map(|e| (e.atlas.as_str(), e.rect))
+    }
+}
+
+/// An element's attributes after its name, each value decoded (the five named entities and character references, and a
+/// tab, line feed or carriage return made a space, as an XML parser gives an attribute).
+fn attributes(mut rest: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    loop {
+        rest = rest.trim_start();
+        let Some(eq) = rest.find('=') else { break };
+        let name = rest[..eq].trim();
+        if name.is_empty() || name.contains(|c: char| c.is_whitespace() || c == '/') {
+            break;
+        }
+        let after = rest[eq + 1..].trim_start();
+        let Some(quote) = after.chars().next().filter(|c| *c == '"' || *c == '\'') else {
+            break;
+        };
+        let Some(len) = after[1..].find(quote) else { break };
+        out.entry(name.to_owned()).or_insert_with(|| decode(&after[1..1 + len]));
+        rest = &after[len + 2..];
+    }
+    out
+}
+
+fn decode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(at) = rest.find(['&', '\t', '\n', '\r']) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if !rest.starts_with('&') {
+            out.push(' ');
+            rest = &rest[1..];
+            continue;
+        }
+        let reference = rest.find(';').map(|end| (&rest[1..end], end));
+        let character = reference.and_then(|(r, _)| match r {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => r
+                .strip_prefix("#x")
+                .map(|h| u32::from_str_radix(h, 16))
+                .or_else(|| r.strip_prefix('#').map(str::parse))
+                .and_then(Result::ok)
+                .and_then(char::from_u32),
+        });
+        match (character, reference) {
+            (Some(c), Some((_, end))) => {
+                out.push(c);
+                rest = &rest[end + 1..];
+            }
+            _ => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Four numbers as `ScaleformAtlasReader::StartElement` 0x00526E80 reads them, a wide string stream's `>> float` four times
+/// into zeros (0x00526F8A): each skips white space and reads a sign, digits, a point, digits, an exponent; one that reads no
+/// digit fails and leaves its number, and every one after it, 0.
+fn stream_floats(text: &str) -> [f32; 4] {
+    let mut out = [0.0; 4];
+    let mut rest = text;
+    for slot in &mut out {
+        rest = rest.trim_start();
+        let b = rest.as_bytes();
+        let digits = |from: usize| from + b[from..].iter().take_while(|c| c.is_ascii_digit()).count();
+        let mut at = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+        let whole = digits(at);
+        let mut seen = whole > at;
+        at = whole;
+        if b.get(at) == Some(&b'.') {
+            let fraction = digits(at + 1);
+            seen |= fraction > at + 1;
+            at = fraction;
+        }
+        if !seen {
+            break;
+        }
+        let mantissa = at;
+        if matches!(b.get(at), Some(b'e' | b'E')) {
+            let sign = at + 1 + usize::from(matches!(b.get(at + 1), Some(b'+' | b'-')));
+            let exponent = digits(sign);
+            at = exponent;
+            if exponent == sign {
+                // An exponent with no digit is taken from the stream and adds nothing.
+                *slot = rest[..mantissa].parse().unwrap_or(0.0);
+                rest = &rest[at..];
+                continue;
+            }
+        }
+        *slot = rest[..at].parse().unwrap_or(0.0);
+        rest = &rest[at..];
+    }
+    out
 }
 
 impl Atlases {
     pub fn new(index: Arc<Index>) -> Self {
-        let names = load_order(index.names());
-        // The name exactly as the sheet writes it, and the first definition of a name stays (the insert 0x00526830 returns the
-        // existing node on an equal key, 0x00526DAC).
-        let mut entries = HashMap::new();
-        for name in names {
+        // One reader for every sheet, as the engine's: its atlases' list (the manager's vector, +0x38) is not reset between
+        // them.
+        let mut reader = AtlasReader::default();
+        for name in load_order(index.names()) {
             let Ok(bytes) = index.read(&name) else { continue };
-            let text = String::from_utf8_lossy(&bytes);
-            let mut atlas = String::new();
-            for tag in text.split('<').skip(1) {
-                if tag.starts_with("AtlasTexture ") {
-                    atlas = attr(tag, "Name").unwrap_or_default().to_ascii_lowercase();
-                } else if tag.starts_with("SourceTexture ") {
-                    let (Some(n), Some(r)) = (attr(tag, "Name"), attr(tag, "OffsetAndScale")) else {
-                        continue;
-                    };
-                    let Some(rect) = numbers::<4, f32>(r) else {
-                        continue;
-                    };
-                    entries.entry(n.to_owned()).or_insert(Entry {
-                        atlas: atlas.clone(),
-                        rect,
-                    });
-                }
-            }
+            reader.read_sheet(&String::from_utf8_lossy(&bytes));
         }
         Self {
             index,
-            entries: Arc::new(entries),
+            entries: Arc::new(reader.entries),
             decoded: HashMap::new(),
             registered: None,
         }
@@ -420,5 +538,110 @@ mod tests {
     #[test]
     fn an_unmarked_xml_is_not_loaded() {
         assert!(order(&["other.xml", "at_l.xml", "atlas.xml"]).is_empty());
+    }
+
+    fn read(sheets: &[&str]) -> AtlasReader {
+        let mut reader = AtlasReader::default();
+        for sheet in sheets {
+            reader.read_sheet(sheet);
+        }
+        reader
+    }
+
+    /// 0x00526EF2: an `AtlasTexture` is the atlas of the pictures after it.
+    #[test]
+    fn an_atlas_texture_is_the_atlas_of_the_pictures_after_it() {
+        let r = read(&[r#"<Atlas>
+            <AtlasTexture Name="one.dds"/>
+            <SourceTexture Name="a" OffsetAndScale="0 0 1 1"/>
+            <AtlasTexture Name="two.dds"/>
+            <SourceTexture Name="b" OffsetAndScale="0 0 1 1"/>
+        </Atlas>"#]);
+        assert_eq!(r.entry("a").unwrap().0, "one.dds");
+        assert_eq!(r.entry("b").unwrap().0, "two.dds");
+    }
+
+    /// The atlases' list (+0x38) outlives a sheet: a picture before a sheet's first `AtlasTexture` is on the previous sheet's last.
+    #[test]
+    fn the_atlas_carries_over_to_the_next_sheet() {
+        let r = read(&[
+            r#"<AtlasTexture Name="first.dds"/><AtlasTexture Name="last.dds"/>"#,
+            r#"<SourceTexture Name="early" OffsetAndScale="0 0 1 1"/>"#,
+        ]);
+        assert_eq!(r.entry("early").unwrap().0, "last.dds");
+    }
+
+    /// 0x00526FAE: before any `AtlasTexture` the index is -1, no atlas.
+    #[test]
+    fn a_picture_before_any_atlas_has_none() {
+        let r = read(&[r#"<SourceTexture Name="a" OffsetAndScale="0 0 1 1"/>"#]);
+        assert_eq!(r.entry("a").unwrap().0, "");
+    }
+
+    /// 0x00526FDA..0x00527034: a picture is filed by its name with the four numbers in order.
+    #[test]
+    fn a_source_texture_is_filed_with_its_four_numbers() {
+        let r = read(&[
+            r#"<AtlasTexture Name="x.dds"/><SourceTexture Name="Pic.dds" OffsetAndScale="0.125 0.25 0.5 0.75"/>"#,
+        ]);
+        assert_eq!(r.entry("Pic.dds"), Some(("x.dds", [0.125, 0.25, 0.5, 0.75])));
+        assert_eq!(r.entry("pic.dds"), None);
+    }
+
+    /// 0x00526830 keeps the node already there on an equal name: the first picture stays, even across sheets.
+    #[test]
+    fn the_first_picture_of_a_name_stays() {
+        let r = read(&[
+            r#"<AtlasTexture Name="one.dds"/><SourceTexture Name="a" OffsetAndScale="1 1 1 1"/>"#,
+            r#"<AtlasTexture Name="two.dds"/><SourceTexture Name="a" OffsetAndScale="2 2 2 2"/>"#,
+        ]);
+        assert_eq!(r.entry("a"), Some(("one.dds", [1.0; 4])));
+    }
+
+    /// FindOrDefault 0x00680000: a missing attribute is empty; no name files under "", no atlas name empties the atlas.
+    #[test]
+    fn a_missing_attribute_is_empty() {
+        let r = read(&[r#"<AtlasTexture Name="x.dds"/><AtlasTexture/><SourceTexture OffsetAndScale="1 2 3 4"/>"#]);
+        assert_eq!(r.entry(""), Some(("", [1.0, 2.0, 3.0, 4.0])));
+    }
+
+    /// 0x00526F8A: the numbers start 0 and a failed read leaves it and those after 0; no OffsetAndScale is all 0.
+    #[test]
+    fn numbers_not_read_stay_zero() {
+        let r = read(&[r#"<SourceTexture Name="none"/>
+            <SourceTexture Name="two" OffsetAndScale="  0.5   0.25 "/>
+            <SourceTexture Name="gap" OffsetAndScale="1 - 3 4"/>"#]);
+        assert_eq!(r.entry("none").unwrap().1, [0.0; 4]);
+        assert_eq!(r.entry("two").unwrap().1, [0.5, 0.25, 0.0, 0.0]);
+        assert_eq!(r.entry("gap").unwrap().1, [1.0, 0.0, 0.0, 0.0]);
+    }
+
+    /// `>> float` takes a token's numeric prefix; the read of what follows fails.
+    #[test]
+    fn a_read_takes_the_numeric_prefix_only() {
+        let r = read(&[r#"<SourceTexture Name="a" OffsetAndScale="0.5x 1 1 1"/>"#]);
+        assert_eq!(r.entry("a").unwrap().1, [0.5, 0.0, 0.0, 0.0]);
+    }
+
+    /// 0x004C0E10: the element names are matched exactly; others do nothing, a closing tag included.
+    #[test]
+    fn only_the_exact_element_names_count() {
+        let r = read(&[r#"<AtlasTexture Name="x.dds"/>
+            <atlastexture Name="lower.dds"/>
+            <sourcetexture Name="a" OffsetAndScale="1 1 1 1"/>
+            <SourceTextures Name="b" OffsetAndScale="1 1 1 1"/>
+            <SourceTexture
+                Name="c" OffsetAndScale="1 1 1 1"></SourceTexture>"#]);
+        assert_eq!(r.entry("a"), None);
+        assert_eq!(r.entry("b"), None);
+        assert_eq!(r.entry("c"), Some(("x.dds", [1.0; 4])));
+    }
+
+    /// The parser hands StartElement each attribute whole and decoded: `Name` is not found inside another attribute's name.
+    #[test]
+    fn an_attribute_is_matched_by_its_whole_name() {
+        let r = read(&[r#"<SourceTexture SourceName="wrong" Name='r&amp;d' OffsetAndScale="1 1 1 1"/>"#]);
+        assert!(r.entry("wrong").is_none());
+        assert!(r.entry("r&d").is_some());
     }
 }
