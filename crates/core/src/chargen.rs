@@ -1586,6 +1586,74 @@ mod tests {
         assert_eq!(picks.attributes().collect::<Vec<_>>(), [(2, 2), (4, 1)]);
     }
 
+    /// `HandleMessage_CharGenAssignAbility` (0x007B8900): a negative id (JGE at 0x007B890D not taken) takes back the
+    /// ability its negation names (NEG 0x007B890F, `VectorRemoveValue` 0x004E9640).
+    #[test]
+    fn a_negative_ability_takes_it_back() {
+        let mut picks = Picks::default();
+        picks.assign_ability(12);
+        picks.assign_ability(-12);
+        assert!(picks.abilities().is_empty());
+    }
+
+    /// 0x007B8900: the removal is `std::remove` then `erase` (0x004E9640): the others keep their order, and taking back one
+    /// never taken changes nothing.
+    #[test]
+    fn taking_an_ability_back_keeps_the_others_in_order() {
+        let mut picks = Picks::default();
+        for a in [5, 7, 9] {
+            picks.assign_ability(a);
+        }
+        picks.assign_ability(-7);
+        assert_eq!(picks.abilities(), [5, 9]);
+        picks.assign_ability(-8);
+        assert_eq!(picks.abilities(), [5, 9]);
+    }
+
+    /// 0x007B8900: a positive id is pushed only where the list does not hold it yet (`VectorContains` 0x008663A0 at
+    /// 0x007B8935, `push_back` at 0x007B8941): each once, in the order first taken.
+    #[test]
+    fn an_ability_is_kept_once_in_the_order_taken() {
+        let mut picks = Picks::default();
+        for a in [9, 5, 9, 7, 5] {
+            picks.assign_ability(a);
+        }
+        assert_eq!(picks.abilities(), [9, 5, 7]);
+        picks.assign_ability(-5);
+        picks.assign_ability(5);
+        assert_eq!(picks.abilities(), [9, 7, 5], "taken again, it goes last");
+    }
+
+    /// 0x007B8900: 0 is not negative (JGE at 0x007B890D taken), so it is added like any other id, once.
+    #[test]
+    fn ability_zero_is_added() {
+        let mut picks = Picks::default();
+        picks.assign_ability(0);
+        picks.assign_ability(0);
+        assert_eq!(picks.abilities(), [0]);
+    }
+
+    /// 0x007B8900: i32::MIN negates to itself (NEG at 0x007B890F), so 0x80000000 is the dword taken back.
+    #[test]
+    fn the_most_negative_ability_takes_back_its_bits() {
+        let mut picks = Picks::default();
+        picks.assign_ability(7);
+        picks.assign_ability(i32::MIN);
+        assert_eq!(picks.abilities(), [7]);
+        assert!(!picks.abilities().contains(&0x8000_0000));
+    }
+
+    /// 0x007B8900: every message is taken (AL = 1 at 0x007B8925 and 0x007B8947), whatever its kind (+0xC, never read):
+    /// the ability alone decides.
+    #[test]
+    fn every_ability_assignment_is_taken() {
+        let mut picks = Picks::default();
+        picks.assign_ability(3);
+        picks.assign_ability(-4);
+        picks.assign_ability(4);
+        assert_eq!(picks.abilities(), [3, 4]);
+    }
+
     /// `CharData::CharData` (0x007B7A60): a new record's gender is 0, the byte attribute at +0x58 built from a zero byte
     /// (0x007B7ABF, 0x007B7AC3).
     #[test]
