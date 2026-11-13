@@ -7059,6 +7059,25 @@ mod morph_config_tests {
         assert_eq!(entries(&config, "heads", 0), ["a", "b"]);
     }
 
+    /// `HandleElement` (0x00800B20) finds a hair's `cut` by `LookupKeyword` (0x007FFD70) too (0x00801D40): `CUT` is found
+    /// as `cut` is, and of `cut` and `CUT` on one hair the one written first gives the cuts.
+    #[test]
+    fn a_hairs_cut_is_found_in_any_case_the_first_written() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <hairs>
+                    <elf_female>
+                        <resource name="a" CUT="01"/>
+                        <resource Cut="2" NAME="b" cut="34"/>
+                    </elf_female>
+                </hairs>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "hairs", 5), ["a", "a", "b"]);
+        assert_eq!(entries(&config, "hair_cuts", 5), ["0", "1", "2"]);
+    }
+
     /// `HandleElement` (0x00800B20) matches element names in any case (`String::EqualsNoCase` 0x00851E00): the root, a
     /// list, a race and a resource in capitals or mixed case read as their lower-case forms.
     #[test]
