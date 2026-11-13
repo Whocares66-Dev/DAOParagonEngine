@@ -55,6 +55,22 @@ pub enum SoundRequest {
     },
 }
 
+/// The character `PlayGUISound`'s argument is cut at (`PUSH 0x20` at 0x0051BBA0, `std::wstring::find` from 0).
+const PLAY_GUI_SOUND_SEPARATOR: char = '\u{20}';
+
+/// `GuiFSCommand::PlayGUISound` 0x0051BB60, a movie's "<row of sound_gui> <column>": the row and the column it hands
+/// `GUI::GUIManager::PlayGUISound` (0x00522C30), which is always called. The argument is not trimmed: it is cut at its
+/// first space (0x0051BBAE); the row is the text before it as `ForScript_StringToInt` reads it (`wcstol` base 0,
+/// 0x004C0950: leading blanks skipped, the base from the prefix, the rest ignored, 0 for no digits), and the column the
+/// text after it (`substr(pos + 1)`, 0x0051BBE5). With no space the find answers npos: the row is read from the whole
+/// argument, and npos + 1 wraps to 0, so the column is the whole argument too.
+pub fn gui_fs_command_play_gui_sound(args: &str) -> (i32, &str) {
+    match args.split_once(PLAY_GUI_SOUND_SEPARATOR) {
+        Some((row, column)) => (crate::vm::strings::wcstol(row), column),
+        None => (crate::vm::strings::wcstol(args), args),
+    }
+}
+
 /// A sound object's Active (+0x4A0, the template's `Active`, saved) and playing (+0x4A1) flags,
 /// keys in its `Object.state`. Active is taken as 1 where the host gives none.
 pub const SOUND_ACTIVE: &str = "sound_active";
@@ -174,5 +190,60 @@ impl Functions<'_> {
         }
         self.world.interface.sounds.extend(queue);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `GuiFSCommand::PlayGUISound` 0x0051BB60 cuts at the first space (0x0051BBAE): the row before it, the column all of
+    /// what follows (`substr(pos + 1)`, 0x0051BBE5), later spaces and all.
+    #[test]
+    fn play_gui_sound_0x0051bb60_cuts_at_the_first_space() {
+        assert_eq!(gui_fs_command_play_gui_sound("43 Click"), (43, "Click"));
+        assert_eq!(gui_fs_command_play_gui_sound("7 Click Two "), (7, "Click Two "));
+        assert_eq!(gui_fs_command_play_gui_sound("7  Click"), (7, " Click"));
+        let cut = format!("5{PLAY_GUI_SOUND_SEPARATOR}Open");
+        assert_eq!(gui_fs_command_play_gui_sound(&cut), (5, "Open"));
+        // A tab is not the cut: the row reads up to it, the column is the whole argument (no space).
+        assert_eq!(gui_fs_command_play_gui_sound("5\tOpen"), (5, "5\tOpen"));
+    }
+
+    /// The row is `ForScript_StringToInt`'s (0x004C0950, `wcstol` base 0): the base from the prefix, a sign, the rest
+    /// ignored, 0 for no digits; the command is handed on all the same.
+    #[test]
+    fn play_gui_sound_0x0051bb60_reads_the_row_as_wcstol_base_0() {
+        assert_eq!(gui_fs_command_play_gui_sound("0x10 Click"), (16, "Click"));
+        assert_eq!(gui_fs_command_play_gui_sound("010 Click"), (8, "Click"));
+        assert_eq!(gui_fs_command_play_gui_sound("-3 Click"), (-3, "Click"));
+        assert_eq!(gui_fs_command_play_gui_sound("12z Click"), (12, "Click"));
+        assert_eq!(gui_fs_command_play_gui_sound("abc Click"), (0, "Click"));
+    }
+
+    /// The argument is not trimmed first: a leading space is the first space (position 0), so the row is read from the
+    /// empty text (0) and the column is the rest.
+    #[test]
+    fn play_gui_sound_0x0051bb60_does_not_trim_the_argument() {
+        assert_eq!(gui_fs_command_play_gui_sound(" 43 Click"), (0, "43 Click"));
+        assert_eq!(gui_fs_command_play_gui_sound("43 "), (43, ""));
+    }
+
+    /// No space: `find` answers npos, the row is read from the whole argument and npos + 1 wraps to 0 (0x0051BBD6), so
+    /// the column is the whole argument too.
+    #[test]
+    fn play_gui_sound_0x0051bb60_without_a_space_uses_the_whole_argument_for_both() {
+        assert_eq!(gui_fs_command_play_gui_sound("43"), (43, "43"));
+        assert_eq!(gui_fs_command_play_gui_sound("Click"), (0, "Click"));
+        assert_eq!(gui_fs_command_play_gui_sound(""), (0, ""));
+    }
+
+    /// `GUIManager::PlayGUISound` (0x00522C30) is called on every path (0x0051BBFC): every argument gives a row and a
+    /// column, a negative row included (the callee is what drops it).
+    #[test]
+    fn play_gui_sound_0x0051bb60_always_hands_a_row_and_column_on() {
+        assert_eq!(gui_fs_command_play_gui_sound("-1 Click"), (-1, "Click"));
+        assert_eq!(gui_fs_command_play_gui_sound(" "), (0, ""));
+        assert_eq!(gui_fs_command_play_gui_sound("  "), (0, " "));
     }
 }
