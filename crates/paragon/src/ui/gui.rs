@@ -3710,6 +3710,7 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
     let gender = if state.gender == 2 { 2 } else { 1 };
     state.preset = crate::ui::appearance::preset(config, state.race, gender, state.preset_at)
         .and_then(|name| install.read(&name.to_ascii_lowercase()).ok())
+        .filter(|file| crate::ui::appearance::load_head_preset_by_name(Some(file)).is_some())
         .unwrap_or_default();
     state.loaded =
         crate::ui::appearance::loaded_edits(install, &state.preset, state.race, gender, state.background, config);

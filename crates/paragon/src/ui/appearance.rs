@@ -56,8 +56,8 @@ const TATTOO_PARAMETERS: &str = "mml_vTattooParameters";
 /// `HM_CPS_P01.mop`; core's [`load_head_preset`], 0x0080AC50, takes the entry at the slider's value cut to a whole number,
 /// none past the list's end or below 0). The slider's setter is `SetHeadPreset` (0x0080AD80:
 /// `LoadHeadPreset(value, true, true)`), its getter `GetHeadPreset` (0x007FDBF0: the value at +0x298); the file is taken as
-/// `LoadHeadPresetByName` (0x0080AB80) does: found by name, and used only if it is a GFF4 file of more than 0x1C bytes
-/// (HeadPreset::parse refuses any other).
+/// `LoadHeadPresetByName` (0x0080AB80) does: found by name, and used only if it is a `GFF V4.0` file of more than 0x1C
+/// bytes (core's [`load_head_preset_by_name`]; any other leaves no preset).
 pub fn preset(config: &MorphConfig, race: i32, gender: i32, at: f32) -> Option<String> {
     let name = load_head_preset(at, config.list("heads", race_gender(race, gender)));
     (!name.is_empty()).then(|| name.to_owned())

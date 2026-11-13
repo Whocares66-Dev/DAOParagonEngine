@@ -119,6 +119,23 @@ pub fn load_head_preset(preset: f32, heads: &[String]) -> &str {
     heads.get(at as usize).map_or("", String::as_str)
 }
 
+/// A head preset file's first four bytes, `GFF ` (the dword compared at 0x0080ABF3).
+pub const HEAD_PRESET_MAGIC: [u8; 4] = 0x2046_4647u32.to_le_bytes();
+/// A head preset file's next four bytes, its version `V4.0` (the dword compared at 0x0080ABFB).
+pub const HEAD_PRESET_VERSION: [u8; 4] = 0x302E_3456u32.to_le_bytes();
+/// The size a head preset file must be longer than (`CMP ESI,0x1C; JBE` at 0x0080ABEE).
+pub const HEAD_PRESET_HEADER_SIZE: usize = 0x1C;
+
+/// `GUI::GUIPaperdoll::LoadHeadPresetByName` (0x0080AB80): the file found by the preset's name (`Resources::Find`
+/// 0x004D5BA0; `file` none where it is not found) is loaded (`LoadHeadPresetFile(root, true)` 0x00809F50, from the file's
+/// root struct) only if it has data (0x0080ABEC), is longer than its header (0x0080ABF1) and is headed `GFF V4.0`
+/// (0x0080ABF9, 0x0080AC02); any other leaves the editor as it was. The file given back is the one to load.
+pub fn load_head_preset_by_name(file: Option<&[u8]>) -> Option<&[u8]> {
+    file.filter(|data| {
+        data.len() > HEAD_PRESET_HEADER_SIZE && data[0..4] == HEAD_PRESET_MAGIC && data[4..8] == HEAD_PRESET_VERSION
+    })
+}
+
 /// Each morph slider's targets, as 0x00808510 weighs them: the models its negative half moves and its positive half's (the
 /// eyes' sliders move the face's, the eyes' and the lashes' meshes alike).
 pub const PAIRS: [(u8, &[&str], &[&str]); 29] = [
@@ -846,6 +863,72 @@ mod tests {
         assert_eq!(components(&tattoo_list(0, 0, &config)), [0, 0, 1, 2, 3]);
         assert_eq!(components(&tattoo_list(2, 1, &config)[..5]), [0, 2, 3, 0, 1]);
         assert_eq!(components(&tattoo_list(1, 2, &config)[..2]), [0, 3]);
+    }
+
+    /// A file headed `GFF V4.0` of `len` bytes (at least 8), the rest given by `fill`.
+    fn gff(len: usize, fill: u8) -> Vec<u8> {
+        let mut data = vec![fill; len];
+        data[0..4].copy_from_slice(&HEAD_PRESET_MAGIC);
+        data[4..8].copy_from_slice(&HEAD_PRESET_VERSION);
+        data
+    }
+
+    /// 0x0080AB80: a name that finds no file (JZ 0x0080ABD0) loads nothing.
+    #[test]
+    fn load_head_preset_by_name_loads_nothing_when_no_file_is_found() {
+        assert_eq!(load_head_preset_by_name(None), None);
+    }
+
+    /// 0x0080AB80: a file with no data (JZ 0x0080ABEC) loads nothing.
+    #[test]
+    fn load_head_preset_by_name_loads_nothing_from_an_empty_file() {
+        assert_eq!(load_head_preset_by_name(Some(&[])), None);
+    }
+
+    /// 0x0080AB80: a file no longer than its header (CMP ESI,0x1C; JBE 0x0080ABEE) loads nothing, headed GFF V4.0 or not;
+    /// one byte more passes.
+    #[test]
+    fn load_head_preset_by_name_needs_more_than_the_header() {
+        assert_eq!(HEAD_PRESET_HEADER_SIZE, 0x1C);
+        assert_eq!(load_head_preset_by_name(Some(&gff(HEAD_PRESET_HEADER_SIZE, 0))), None);
+        assert_eq!(load_head_preset_by_name(Some(&gff(8, 0))), None);
+        assert_eq!(load_head_preset_by_name(Some(b"GFF ")), None);
+        let one_more = gff(HEAD_PRESET_HEADER_SIZE + 1, 0);
+        assert_eq!(load_head_preset_by_name(Some(&one_more)), Some(one_more.as_slice()));
+    }
+
+    /// 0x0080AB80: the first dword must be 0x20464647, `GFF ` (0x0080ABF3).
+    #[test]
+    fn load_head_preset_by_name_needs_the_gff_magic() {
+        assert_eq!(HEAD_PRESET_MAGIC, *b"GFF ");
+        let mut data = gff(0x40, 0);
+        data[0..4].copy_from_slice(b"GFF4");
+        assert_eq!(load_head_preset_by_name(Some(&data)), None);
+        data[0..4].copy_from_slice(b"gff ");
+        assert_eq!(load_head_preset_by_name(Some(&data)), None);
+    }
+
+    /// 0x0080AB80: the second dword must be 0x302E3456, `V4.0` (0x0080ABFB): a GFF V3.2 or V4.1 file loads nothing.
+    #[test]
+    fn load_head_preset_by_name_needs_version_4_0() {
+        assert_eq!(HEAD_PRESET_VERSION, *b"V4.0");
+        let mut data = gff(0x40, 0);
+        data[4..8].copy_from_slice(b"V3.2");
+        assert_eq!(load_head_preset_by_name(Some(&data)), None);
+        data[4..8].copy_from_slice(b"V4.1");
+        assert_eq!(load_head_preset_by_name(Some(&data)), None);
+    }
+
+    /// 0x0080AB80: a file that passes is loaded as it is (its root struct to LoadHeadPresetFile, 0x0080AC1B); nothing past
+    /// the first eight bytes is looked at, the platform and file type included.
+    #[test]
+    fn load_head_preset_by_name_loads_any_gff_v4_0_file_past_the_header() {
+        let mut data = gff(0x30, 0xAB);
+        data[8..12].copy_from_slice(b"X360");
+        data[12..16].copy_from_slice(b"NOPE");
+        assert_eq!(load_head_preset_by_name(Some(&data)), Some(data.as_slice()));
+        let zeros = gff(0x30, 0);
+        assert_eq!(load_head_preset_by_name(Some(&zeros)), Some(zeros.as_slice()));
     }
 
     fn heads() -> Vec<String> {
