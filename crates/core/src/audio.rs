@@ -1224,25 +1224,23 @@ mod tests {
         far.max_playbacks = 1;
         let mut near = limited(3.0, false);
         near.max_playbacks = 1;
-        assert_eq!(
-            update_playback_limits(&mut [far, near], [0.0; 3]),
-            vec![LimitOrder::Start(0)]
-        );
-        assert_eq!(
-            update_playback_limits(&mut [near, far], [0.0; 3]),
-            vec![LimitOrder::Start(0)]
-        );
-        // Same distance on either side of the listener: the first in the group is the nth, the second is past the limit.
+        // The nearer comes first whichever order the group had; the farther, 2 m beyond it, is past the limit of 1.
+        for mut group in [[far, near], [near, far]] {
+            assert_eq!(
+                update_playback_limits(&mut group, [0.0; 3]),
+                vec![LimitOrder::Stop(1), LimitOrder::Start(0)]
+            );
+            assert_eq!(group, [near, far]);
+        }
+        // Same distance on either side of the listener: neither is less, so the group's order stands, and the second,
+        // 0 m beyond the first, is not stopped.
         let mut other = limited(-5.0, false);
         other.max_playbacks = 1;
-        assert_eq!(
-            update_playback_limits(&mut [far, other], [0.0; 3]),
-            vec![LimitOrder::Start(0)]
-        );
-        assert_eq!(
-            update_playback_limits(&mut [other, far], [0.0; 3]),
-            vec![LimitOrder::Start(0)]
-        );
+        for (a, b) in [(far, other), (other, far)] {
+            let mut group = [a, b];
+            assert_eq!(update_playback_limits(&mut group, [0.0; 3]), vec![LimitOrder::Start(0)]);
+            assert_eq!(group, [a, b]);
+        }
     }
 
     fn at(p: [f32; 3], max_playbacks: i32, playing: bool) -> LimitedVoice {
