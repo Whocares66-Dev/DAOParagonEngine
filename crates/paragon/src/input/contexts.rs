@@ -42,7 +42,7 @@ pub enum ContextCommand {
     Enable(String, String),
     /// `BlockGameMessage` (0x0051C2A0): the group and the text it stops.
     Block(String, String),
-    /// `BlockGameMessagesByDefault` (0x0051C390).
+    /// `BlockGameMessagesByDefault` (0x0051C390): the group, made if there is none, stops every text it does not allow.
     BlockByDefault(String),
 }
 
@@ -92,8 +92,8 @@ impl ContextCommands {
 }
 
 /// The movies' commands applied, in the order they came. A name no group has is dropped by all but `CreateContext`,
-/// the two messages', `EnableGameMessage` and `BlockGameMessage`, which make it, and `PushContext` and `PopContext`, whose
-/// stack holds names.
+/// the three messages', `EnableGameMessage`, `BlockGameMessage` and `BlockGameMessagesByDefault`, which make it, and
+/// `PushContext` and `PopContext`, whose stack holds names.
 pub fn interface(commands: Res<ContextCommands>, mut modes: ResMut<InputModes>) {
     let commands = std::mem::take(&mut *commands.0.lock().unwrap());
     for command in commands {
@@ -122,10 +122,11 @@ pub fn interface(commands: Res<ContextCommands>, mut modes: ResMut<InputModes>) 
                 let g = modes.create(&name);
                 modes.bar_text(g, &text);
             }
+            // `InputModes::Group` (0x00890C60) ends in the map's `operator[]` (0x008909D0), which makes a name no
+            // group has (0x00890A3F to 0x00890A73); the flag is then set on the new group (0x0051C3E9).
             ContextCommand::BlockByDefault(name) => {
-                if let Some(g) = modes.named(&name) {
-                    modes.block_game_messages_by_default(g);
-                }
+                let g = modes.create(&name);
+                modes.block_game_messages_by_default(g);
             }
         }
     }
@@ -403,6 +404,83 @@ mod tests {
 
     /// Fixture: a tutorial session's number.
     const SESSION: i32 = 3;
+
+    /// The movies' commands applied to the gate as [`interface`] applies them at a frame's start.
+    fn apply(modes: InputModes, commands: Vec<ContextCommand>) -> InputModes {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let sent = ContextCommands::default();
+        for command in commands {
+            sent.send(command);
+        }
+        world.insert_resource(sent);
+        world.insert_resource(modes);
+        world.run_system_once(interface).unwrap();
+        world.remove_resource::<InputModes>().unwrap()
+    }
+
+    fn block_by_default(name: &str) -> ContextCommand {
+        ContextCommand::parse("BlockGameMessagesByDefault", name).unwrap()
+    }
+
+    /// 0x0051C3E9 sets the named group's byte +0: once it is on, the texts it allows still pass and every other text is
+    /// barred, even one another group on allows.
+    #[test]
+    fn block_game_messages_by_default_bars_every_text_the_group_does_not_allow() {
+        let mut modes = InputModes::default();
+        let a = modes.create("A");
+        let b = modes.create("B");
+        modes.allow_text(a, "X");
+        modes.allow_text(b, "Y");
+        modes.push(a);
+        modes.push(b);
+        assert!(modes.allows_text("X"));
+        assert!(modes.allows_text("Y"));
+        let modes = apply(modes, vec![block_by_default("A")]);
+        assert!(modes.allows_text("X"));
+        assert!(!modes.allows_text("Y"));
+    }
+
+    /// `InputModes::Group` (0x00890C60) ends in the map's `operator[]` (0x008909D0, the insert 0x00890A3F to
+    /// 0x00890A73): a name no group has is made, empty, with the byte set, so it bars every text once it is on.
+    #[test]
+    fn block_game_messages_by_default_makes_a_group_no_name_has() {
+        let mut modes = InputModes::default();
+        assert_eq!(modes.named("New"), None);
+        let b = modes.create("B");
+        modes.allow_text(b, "Y");
+        modes.push(b);
+        let mut modes = apply(modes, vec![block_by_default("New")]);
+        let new = modes.named("New").expect("the group is made");
+        // Made, not put on.
+        assert!(modes.allows_text("Y"));
+        modes.push(new);
+        assert!(!modes.allows_text("Y"));
+    }
+
+    /// Only byte +0 is written: the group's allowed and barred texts, the other groups' rules and which groups are on
+    /// stay as they were (a group not on still bars nothing).
+    #[test]
+    fn block_game_messages_by_default_keeps_the_other_rules_and_what_is_on() {
+        let mut modes = InputModes::default();
+        let a = modes.create("A");
+        let b = modes.create("B");
+        modes.allow_text(a, "X");
+        modes.allow_text(a, "Z");
+        modes.bar_text(a, "Z");
+        modes.allow_text(b, "Y");
+        modes.push(b);
+        let mut modes = apply(modes, vec![block_by_default("A")]);
+        assert_eq!(modes.named("A"), Some(a));
+        // "A" is not on, and "B" bars no more than before.
+        assert!(modes.allows_text("Y"));
+        assert!(!modes.allows_text("W"));
+        modes.pop(b);
+        assert!(!modes.allows_text("Y"));
+        modes.push(a);
+        assert!(modes.allows_text("X"));
+        assert!(!modes.allows_text("Z"));
+    }
 
     /// The tutorial's input group follows `SetTrainingMode`: pushed when a session begins in explore or combat and when explore or
     /// combat is entered while it is set, never in another mode, popped when the session ends.
