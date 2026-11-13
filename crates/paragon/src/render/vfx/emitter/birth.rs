@@ -126,6 +126,52 @@ fn spawn_volume_cylinder_sample(
     (Vec3::from_array(axis) * h + n * r, as_direction(n))
 }
 
+/// A draw's scale to [0, 1] for the box's corner shares (the double 1/32767 at 0x00AF7EB0, loaded at 0x0053E7D3).
+const BOX_UNIT_SCALE: f64 = 1.0 / 32767.0;
+/// The faces a surface point is drawn among (rand % 6: `MUL` by 0xAAAAAAAB, `SHR` 2, times 6, at 0x0053E871-0x0053E880).
+const BOX_FACES: u32 = 6;
+/// The axes a point within takes its normal's from (rand % 3: `MUL` by 0xAAAAAAAB, `SHR` 1, times 3, at 0x0053E9E5-0x0053E9F1).
+const BOX_AXES: u32 = 3;
+
+/// `GraphicsStructures::SpawnVolumeBox::Sample` (0x0053E790): three draws place the point between the corners (+0x10 min,
+/// +0x20 max; min + (max - min) * u, u = rand / 32767 as a float). Five draws always: the fourth picks a face rand % 6 (each
+/// alike, whatever its area: -x, +x, -y, +y, -z, +z), and on the surface the point is moved onto it and the normal is its
+/// outward unit (`Vector3::UnitX` 0x00451960, `UnitY` 0x004EDE20, `UnitZ` 0x0057C4F0); the invert is ignored there. Within,
+/// the fifth picks an axis rand % 3, and the normal is that axis's unit toward its nearer face (+ when max - p <= p - min,
+/// or unordered), negated when inverted. Without NormalsAsDirection the normal is unit z.
+fn spawn_volume_box_sample(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) {
+    let (min, max) = (Vec3::from_array(v.box_min), Vec3::from_array(v.box_max));
+    let mut p = Vec3::ZERO;
+    for axis in 0..3 {
+        let u = (f64::from(random.raw()) * BOX_UNIT_SCALE) as f32;
+        p[axis] = ((f64::from(max[axis]) - f64::from(min[axis])) * f64::from(u) + f64::from(min[axis])) as f32;
+    }
+    let face = random.raw() % BOX_FACES;
+    let mut normal = Vec3::Z;
+    if !v.within {
+        let axis = (face / 2) as usize;
+        let high = face % 2 == 1;
+        p[axis] = if high { max[axis] } else { min[axis] };
+        normal = Vec3::ZERO;
+        normal[axis] = if high { 1.0 } else { -1.0 };
+    }
+    let pick = random.raw();
+    if !v.normals_as_direction {
+        return (p, Vec3::Z);
+    }
+    if !v.within {
+        return (p, normal);
+    }
+    let axis = (pick % BOX_AXES) as usize;
+    // `FCOMPP` then `TEST AH, 0x41` (0x0053EA0D, 0x0053EA64, 0x0053EAAD): + unless max - p is above p - min.
+    // The differences are taken on the x87 stack, unrounded.
+    let (lo, at, hi) = (f64::from(min[axis]), f64::from(p[axis]), f64::from(max[axis]));
+    let toward_max = !(hi - at > at - lo);
+    let mut n = Vec3::ZERO;
+    n[axis] = if toward_max { 1.0 } else { -1.0 };
+    (p, if v.invert_normals { -n } else { n })
+}
+
 /// A point of an emitter's spawn volume and its normal, in the emitter's space, as each shape's
 /// sampler draws them (slot 2, called from 0x00560010; lib-agent-2's reading): none of them is
 /// uniform over its volume or surface, and the formulas are kept so. u is in [0, 1], s in
@@ -139,43 +185,7 @@ fn sample_volume(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) 
     match v.kind {
         1 => spawn_volume_sphere_sample(v, random, as_direction),
         2 => spawn_volume_cylinder_sample(v, random, as_direction),
-        // The box (0x0053E790): a point within, or on a face drawn rand % 6 (each face alike,
-        // whatever its area); within, the normal is the nearer face of a random axis.
-        3 => {
-            let (min, max) = (Vec3::from_array(v.box_min), Vec3::from_array(v.box_max));
-            let mut p = Vec3::new(
-                min.x + (max.x - min.x) * random.u(),
-                min.y + (max.y - min.y) * random.u(),
-                min.z + (max.z - min.z) * random.u(),
-            );
-            let mut face = Vec3::Z;
-            // Five draws always (0x0053E7B0-0x0053E83A): the face's even within.
-            let f = random.raw() % 6;
-            if !v.within {
-                let axis = (f / 2) as usize;
-                let high = f % 2 == 1;
-                p[axis] = if high { max[axis] } else { min[axis] };
-                face = Vec3::ZERO;
-                face[axis] = if high { 1.0 } else { -1.0 };
-            }
-            let k = random.raw();
-            let normal = if !v.normals_as_direction {
-                Vec3::Z
-            } else if !v.within {
-                // The invert is ignored on the surface, as read.
-                face
-            } else {
-                let axis = (k % 3) as usize;
-                let mut n = Vec3::ZERO;
-                n[axis] = if max[axis] - p[axis] <= p[axis] - min[axis] {
-                    1.0
-                } else {
-                    -1.0
-                };
-                if v.invert_normals { -n } else { n }
-            };
-            (p, normal)
-        }
+        3 => spawn_volume_box_sample(v, random),
         // A mesh (0x0053F440), its own points: within, a point between two of them (the last never
         // picked); on its surface, a triangle drawn rand % T, at three draws' weights.
         _ => {
@@ -650,6 +660,187 @@ mod tests {
                 (p.truncate() / 2.0 - n.truncate()).length() < 1e-5,
                 "n points out from the axis"
             );
+        }
+    }
+
+    fn boxed(within: bool, as_direction: bool, invert: bool) -> daolib_sys::SpawnVolume {
+        daolib_sys::SpawnVolume {
+            kind: 3,
+            within,
+            normals_as_direction: as_direction,
+            invert_normals: invert,
+            box_min: [-1.0, -2.0, -3.0],
+            box_max: [1.0, 4.0, 3.0],
+            ..Default::default()
+        }
+    }
+
+    /// A generator `steps` steps before the state `s`, so its `steps`-th draw is `s`'s.
+    fn rewound(s: u32, steps: usize) -> Lcg {
+        Lcg((0..steps).fold(s, |s, _| before(s)))
+    }
+
+    /// The point the box's first three draws give: min + (max - min) * u, u = rand / 32767 as a float (0x0053E7CF-0x0053E866).
+    fn box_point(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> Vec3 {
+        let mut p = Vec3::ZERO;
+        for axis in 0..3 {
+            let u = (f64::from(random.raw()) * BOX_UNIT_SCALE) as f32;
+            let (lo, hi) = (f64::from(v.box_min[axis]), f64::from(v.box_max[axis]));
+            p[axis] = ((hi - lo) * f64::from(u) + lo) as f32;
+        }
+        p
+    }
+
+    fn flag_sets() -> impl Iterator<Item = (bool, bool, bool)> {
+        (0..8).map(|i| (i & 1 != 0, i & 2 != 0, i & 4 != 0))
+    }
+
+    /// 0x0053E799-0x0053E83A, 0x0053E9B4: five draws, whatever the flags.
+    #[test]
+    fn the_box_always_draws_five_times() {
+        for seed in [1u32, 321, 0xFEED_BEEF] {
+            let mut expected = Lcg(seed);
+            (0..5).for_each(|_| {
+                expected.raw();
+            });
+            for (within, as_direction, invert) in flag_sets() {
+                let mut random = Lcg(seed);
+                sample_volume(&boxed(within, as_direction, invert), &mut random);
+                assert_eq!(
+                    random.0, expected.0,
+                    "within {within}, as direction {as_direction}, invert {invert}"
+                );
+            }
+        }
+    }
+
+    /// 0x0053E7CF-0x0053E866: each coordinate is min + (max - min) * u of its own draw, x first; 0 is min, 32767 max.
+    #[test]
+    fn the_boxs_three_draws_place_the_point_between_its_corners() {
+        let v = boxed(true, true, false);
+        for seed in [2u32, 4000, 0x0ACE_0FBA] {
+            let want = box_point(&v, &mut Lcg(seed));
+            let (p, _) = sample_volume(&v, &mut Lcg(seed));
+            assert_eq!(p, want);
+            for axis in 0..3 {
+                assert!(v.box_min[axis] <= p[axis] && p[axis] <= v.box_max[axis], "{p}");
+            }
+        }
+        let (p, _) = sample_volume(&v, &mut rewound(0x0000_1234, 1));
+        assert_eq!(p.x, -1.0, "a draw of 0 is the min");
+        let (p, _) = sample_volume(&v, &mut rewound(0x7FFF_0000, 1));
+        assert_eq!(p.x, 1.0, "a draw of 32767 is the max");
+        let (p, _) = sample_volume(&v, &mut rewound(0x7FFF_0000, 2));
+        assert_eq!(p.y, 4.0);
+        let (p, _) = sample_volume(&v, &mut rewound(0x0000_0000, 3));
+        assert_eq!(p.z, -3.0);
+    }
+
+    /// 0x0053E871-0x0053E96B: on the surface the fourth draw % 6 is the face, -x, +x, -y, +y, -z, +z, the point set on it
+    /// (the other coordinates the draws') and the normal its outward unit (`UnitX` 0x00451960, `UnitY` 0x004EDE20, `UnitZ`
+    /// 0x0057C4F0).
+    #[test]
+    fn on_the_boxs_surface_the_fourth_draw_picks_the_face_in_order() {
+        let v = boxed(false, true, false);
+        let faces = [
+            (0, -1.0, Vec3::NEG_X),
+            (0, 1.0, Vec3::X),
+            (1, -2.0, Vec3::NEG_Y),
+            (1, 4.0, Vec3::Y),
+            (2, -3.0, Vec3::NEG_Z),
+            (2, 3.0, Vec3::Z),
+        ];
+        for draw in [0u32, 1, 2, 3, 4, 5, 6, 11, 32767] {
+            let (axis, bound, normal) = faces[(draw % BOX_FACES) as usize];
+            let state = (draw << 16) | 0x0000_9876;
+            let mut drawn = rewound(state, 4);
+            let inside = box_point(&v, &mut Lcg(drawn.0));
+            let (p, n) = sample_volume(&v, &mut drawn);
+            assert_eq!(n, normal, "draw {draw}");
+            for k in 0..3 {
+                assert_eq!(p[k], if k == axis { bound } else { inside[k] }, "draw {draw}, axis {k}");
+            }
+        }
+    }
+
+    /// 0x0053E9DB: on the surface the invert is not applied: the face's outward normal either way.
+    #[test]
+    fn on_the_boxs_surface_the_invert_is_ignored() {
+        for seed in [6u32, 66, 0x6666_6666, 0x1234_0000] {
+            let (p, n) = sample_volume(&boxed(false, true, false), &mut Lcg(seed));
+            let (q, m) = sample_volume(&boxed(false, true, true), &mut Lcg(seed));
+            assert_eq!((p, n), (q, m));
+        }
+    }
+
+    /// 0x0053E848: within, the face draw is taken but the point stays where the three draws put it.
+    #[test]
+    fn within_the_box_the_face_draw_moves_nothing() {
+        let v = boxed(true, true, false);
+        for draw in 0u32..6 {
+            let mut drawn = rewound((draw << 16) | 0x0000_4321, 4);
+            let inside = box_point(&v, &mut Lcg(drawn.0));
+            let (p, _) = sample_volume(&v, &mut drawn);
+            assert_eq!(p, inside, "face draw {draw}");
+        }
+    }
+
+    /// 0x0053E9E5-0x0053EAED: within, the fifth draw % 3 is the axis, and the normal its unit toward the nearer face: + when
+    /// max - p <= p - min (a tie, or an unordered NaN, is +).
+    #[test]
+    fn within_the_box_the_fifth_draw_picks_the_axis_toward_the_nearer_face() {
+        let v = boxed(true, true, false);
+        for draw in [0u32, 1, 2, 3, 4, 5, 32767] {
+            for low in [0x0000_0000u32, 0x0000_ABCD, 0x0000_FFFF] {
+                let axis = (draw % BOX_AXES) as usize;
+                let (p, n) = sample_volume(&v, &mut rewound((draw << 16) | low, 5));
+                let mut want = Vec3::ZERO;
+                want[axis] = if v.box_max[axis] - p[axis] <= p[axis] - v.box_min[axis] {
+                    1.0
+                } else {
+                    -1.0
+                };
+                assert_eq!(n, want, "draw {draw}, point {p}");
+            }
+        }
+        let mut v_low = boxed(true, true, false);
+        v_low.box_min = [-1.0, 0.0, 0.0];
+        v_low.box_max = [1.0, 0.0, 0.0];
+        // A flat box on y and z: there p - min = max - p = 0, a tie, so +.
+        for (draw, n) in [(1u32, Vec3::Y), (2, Vec3::Z)] {
+            let (_, got) = sample_volume(&v_low, &mut rewound(draw << 16, 5));
+            assert_eq!(got, n, "a tie is +");
+        }
+        // An unordered comparison (a NaN corner) is + too.
+        let mut v_nan = boxed(true, true, false);
+        v_nan.box_min[0] = f32::NAN;
+        let (_, got) = sample_volume(&v_nan, &mut rewound(0, 5));
+        assert_eq!(got, Vec3::X);
+    }
+
+    /// 0x0053EAF0-0x0053EB18: within, the invert negates the axis normal; the point is the same.
+    #[test]
+    fn within_the_box_the_invert_negates_the_axis_normal() {
+        for seed in [8u32, 88, 0x8888_0008] {
+            let (p, n) = sample_volume(&boxed(true, true, false), &mut Lcg(seed));
+            let (q, m) = sample_volume(&boxed(true, true, true), &mut Lcg(seed));
+            assert_eq!(p, q);
+            assert_eq!(m, -n);
+            assert_eq!(n.abs().max_element(), 1.0);
+        }
+    }
+
+    /// 0x0053EB24-0x0053EB54: without NormalsAsDirection the normal is unit z, within or not, inverted or not, and the point
+    /// is as with it.
+    #[test]
+    fn without_normals_as_direction_the_boxs_normal_is_unit_z() {
+        for seed in [10u32, 1010, 0x0000_0000, 0x5555_AAAA] {
+            for (within, _, invert) in flag_sets() {
+                let (p, n) = sample_volume(&boxed(within, false, invert), &mut Lcg(seed));
+                let (q, _) = sample_volume(&boxed(within, true, invert), &mut Lcg(seed));
+                assert_eq!(n, Vec3::Z);
+                assert_eq!(p, q);
+            }
         }
     }
 
