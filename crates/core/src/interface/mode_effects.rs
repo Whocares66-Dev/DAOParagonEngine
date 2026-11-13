@@ -818,6 +818,28 @@ mod tests {
         assert!(!enter.unpause_animations);
     }
 
+    /// `CharGen::ReleaseRims` (0x007B1880) is the tail of character creation's leave (0x00719746, then the JMP at 0x007BC81E):
+    /// no argument, no result, only the resource manager's hold on the creation archives given back (0x007B18D5). So the
+    /// leave answers by the pause rule alone (0x0071972E to 0x00719741) and the mode is as it was, for creation and the
+    /// level-up alike.
+    #[test]
+    fn releasing_the_creation_rims_adds_nothing_to_the_leave() {
+        for level_up in [false, true] {
+            for was_paused in [false, true] {
+                let mut mode = CharGenMode {
+                    level_up,
+                    ..Default::default()
+                };
+                mode.enter(was_paused);
+                let entered = mode;
+                for paused_now in [false, true] {
+                    assert_eq!(mode.leave(paused_now), paused_now && !was_paused);
+                    assert_eq!(mode, entered);
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_party_picker_opens_when_the_cover_is_ready_or_after_two_seconds() {
         let mut picker = PartyPickerPhase::entered();
