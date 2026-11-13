@@ -228,6 +228,51 @@ impl AssignAttribute {
     }
 }
 
+/// A `CharGenAssignAbility` message as the movie sends it, `<creature> <ability> <specialization>` (message +4, +8, +0xC).
+/// A missing number is 0; the ability is negative where it is taken back, and int 1 is 0 for a skill, talent or spell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AssignAbility {
+    /// The creature the screen works on (message +4), passed on as it is as the event's object 0.
+    pub creature: u32,
+    pub ability: i32,
+    pub specialization: i32,
+}
+
+impl AssignAbility {
+    /// The message's arguments (the text after its name, split at spaces).
+    pub fn parse(tokens: &[&str]) -> Self {
+        let n = |i: usize| tokens.get(i).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
+        // A dword passed on unchanged (`MOV EAX,[EBX+4]` 0x007FCEE2 to `SetObject` 0x007FCEF2): read whole or as its bits.
+        let creature = tokens
+            .first()
+            .and_then(|t| t.parse::<u32>().ok())
+            .unwrap_or(n(0) as u32);
+        Self {
+            creature,
+            ability: n(1),
+            specialization: n(2),
+        }
+    }
+
+    /// `GUICharGenBase::HandleMessage_CharGenAssignAbilityMessage` (0x007FCE60). With no module (`GetModule` null,
+    /// 0x007FCE99, or no app, 0x007FCE8C) nothing is raised and the message is not handled (`XOR AL,AL` 0x007FCF44):
+    /// `None`. Else one ASSIGN_ABILITIES event (`[event+0x20] = 0x33`, 0x007FCEF7) from the module to the module, object 0
+    /// the message's creature (0x007FCEF2), int 0 the ability (0x007FCF06) and int 1 the specialization flag (0x007FCF13),
+    /// delivered at once (`AIMaster::DeliverNow(module, module, 10, event)` 0x007FCF28); the message is handled
+    /// (`MOV AL,1` 0x007FCF2D).
+    pub fn handle_message(&self, module: u32) -> Option<crate::EventData> {
+        if module == crate::OBJECT_INVALID {
+            return None;
+        }
+        let mut e = crate::EventData::new(crate::CHARGEN_ASSIGN_ABILITIES);
+        e.creator = module;
+        e.target = module;
+        e.objects = vec![self.creature];
+        e.ints = vec![self.ability, self.specialization];
+        Some(e)
+    }
+}
+
 /// The screen's first events, in its order: the choices of gender, race, class and background.
 pub const CHOICES: [i32; 5] = [
     CHARGEN_START,
@@ -1634,6 +1679,79 @@ mod tests {
         assert_eq!(e.objects, vec![0]);
         assert_eq!(e.ints, vec![0, 0]);
         let partial = AssignAttribute::parse(&["130", "x"]).handle_message(9);
+        assert_eq!(partial.ints, vec![0, 0]);
+    }
+
+    /// 0x007FCE60: with no module (0x007FCE8C, 0x007FCE99) nothing is raised and the message is not handled
+    /// (`XOR AL,AL` 0x007FCF44).
+    #[test]
+    fn an_ability_assignment_without_a_module_raises_nothing() {
+        let assign = AssignAbility::parse(&["130", "5", "0"]);
+        assert_eq!(assign.handle_message(crate::OBJECT_INVALID), None);
+    }
+
+    /// 0x007FCE60: with a module the event is ASSIGN_ABILITIES (`[event+0x20] = 0x33`, 0x007FCEF7).
+    #[test]
+    fn an_ability_assignment_raises_assign_abilities() {
+        let e = AssignAbility::parse(&["130", "5", "0"]).handle_message(9).unwrap();
+        assert_eq!(e.kind, crate::CHARGEN_ASSIGN_ABILITIES);
+    }
+
+    /// 0x007FCE60: the event is from the module to the module (`DeliverNow(module, module, 10, …)`, 0x007FCF28).
+    #[test]
+    fn an_ability_assignment_goes_from_the_module_to_the_module() {
+        let e = AssignAbility::parse(&["130", "5", "0"]).handle_message(9).unwrap();
+        assert_eq!((e.creator, e.target), (9, 9));
+    }
+
+    /// 0x007FCE60: object 0 is the message's creature (+4, 0x007FCEE2 to `SetObject(0)` 0x007FCEF2), not the hero, and
+    /// an id above i32's range or a negative one is passed on as its bits.
+    #[test]
+    fn an_ability_assignment_is_for_the_messages_creature() {
+        let e = AssignAbility::parse(&["130", "5", "0"]).handle_message(9).unwrap();
+        assert_eq!(e.objects, vec![130]);
+        let big = AssignAbility::parse(&["4294967295", "5", "0"])
+            .handle_message(9)
+            .unwrap();
+        assert_eq!(big.objects, vec![u32::MAX]);
+        let negative = AssignAbility::parse(&["-2", "5", "0"]).handle_message(9).unwrap();
+        assert_eq!(negative.objects, vec![(-2i32) as u32]);
+    }
+
+    /// 0x007FCE60: int 0 is the ability (+8, 0x007FCF06) and int 1 the specialization flag (+0xC, 0x007FCF13), as given:
+    /// a negative ability (taken back) and a zero one are passed on unchecked.
+    #[test]
+    fn an_ability_assignment_carries_the_ability_then_the_flag() {
+        let e = AssignAbility::parse(&["130", "5", "1"]).handle_message(9).unwrap();
+        assert_eq!(e.ints, vec![5, 1]);
+        let back = AssignAbility::parse(&["130", "-5", "0"]).handle_message(9).unwrap();
+        assert_eq!(back.ints, vec![-5, 0]);
+        let zero = AssignAbility::parse(&["130", "0", "0"]).handle_message(9).unwrap();
+        assert_eq!(zero.ints, vec![0, 0]);
+    }
+
+    /// 0x007FCE60: the event carries one object (0x007FCEF2) and no strings: nothing else is set on it.
+    #[test]
+    fn an_ability_assignment_carries_one_object_and_no_strings() {
+        let e = AssignAbility::parse(&["130", "5", "1"]).handle_message(9).unwrap();
+        assert!(e.strings.is_empty());
+        let mut want = crate::EventData::new(crate::CHARGEN_ASSIGN_ABILITIES);
+        want.creator = 9;
+        want.target = 9;
+        want.objects = vec![130];
+        want.ints = vec![5, 1];
+        assert_eq!(e, want);
+    }
+
+    /// 0x007FCE60: with a module every message is handled (`MOV AL,1` 0x007FCF2D, no branch on its contents): even one
+    /// missing its numbers raises its event, the missing ones 0.
+    #[test]
+    fn every_ability_assignment_with_a_module_raises_its_event() {
+        let e = AssignAbility::parse(&[]).handle_message(9).unwrap();
+        assert_eq!(e.kind, crate::CHARGEN_ASSIGN_ABILITIES);
+        assert_eq!(e.objects, vec![0]);
+        assert_eq!(e.ints, vec![0, 0]);
+        let partial = AssignAbility::parse(&["130", "x"]).handle_message(9).unwrap();
         assert_eq!(partial.ints, vec![0, 0]);
     }
 

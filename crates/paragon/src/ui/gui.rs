@@ -32,7 +32,7 @@ use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::window::PrimaryWindow;
 use daolib_sys::{Creature, Item, ItemLoc, ItemText, Placeable, PlaceableLoc, Store};
 use paragon_core::GameMode;
-use paragon_core::chargen::{AssignAttribute, Select, SelectKind, SelectStep};
+use paragon_core::chargen::{AssignAbility, AssignAttribute, Select, SelectKind, SelectStep};
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
 use paragon_gui::keys::{self, RawKey};
@@ -4181,17 +4181,21 @@ fn chargen_message(
                 warn!("character creation: event {kind}: {e}");
             }
         }
-        // `CharGenAssignAbility <creature> <ability> <specialization>` (0x007FCE60): ASSIGN_ABILITIES, the ability
-        // negative where it is taken back; int 1 is 0 for a skill, talent or spell. The paperdoll keeps the abilities for
-        // the character file (0x007B8900).
+        // `CharGenAssignAbility <creature> <ability> <specialization>` (0x007FCE60, `AssignAbility::handle_message`):
+        // ASSIGN_ABILITIES at once on the module with the message's creature as object 0, the ability negative where it is
+        // taken back; with no module nothing is raised and the message is not handled. The paperdoll keeps the abilities
+        // for the character file (0x007B8900).
         "GUICharGen.CharGenAssignAbility" => {
-            if let (Some(a), Some(kind)) = (
-                tokens.get(1).and_then(|t| t.parse::<i32>().ok()),
-                tokens.get(2).and_then(|t| t.parse::<i32>().ok()),
-            ) {
-                drop(tree);
-                state.picks.assign_ability(a);
-                chargen_event(world, install, cache, talks, 51, vec![a, kind]);
+            drop(tree);
+            let assign = AssignAbility::parse(&tokens);
+            state.picks.assign_ability(assign.ability);
+            let module = world.0.module();
+            let Some(event) = assign.handle_message(module) else {
+                return false;
+            };
+            let kind = event.kind;
+            if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, event) {
+                warn!("character creation: event {kind}: {e}");
             }
         }
         // `CharGenSelectAppearanceAndSoundSet <creature> 0 <sound set>` (0x00736E10): SELECT_SOUNDSET, string 0 the set.
