@@ -6664,6 +6664,58 @@ impl MorphConfig {
 }
 
 #[cfg(test)]
+mod morph_config_tests {
+    use super::MorphConfig;
+
+    fn entries(config: &MorphConfig, kind: &str, race_gender: u8) -> Vec<String> {
+        config.list(kind, race_gender).to_vec()
+    }
+
+    /// `HandleEndElement` (0x007FF990): a closing tag pops the innermost open element, so the elements after it are read
+    /// against its parent again. After `</human_male>` a sibling `human_female` is read under `heads` (a race element is
+    /// taken only under a list, 0x00800B20); after `</heads>`, `hair_colors` is read under `morph_config` (a list for all
+    /// is taken only under the root, 6).
+    #[test]
+    fn a_closing_tag_returns_to_the_parent_element() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <heads>
+                    <human_male><resource name="a"/></human_male>
+                    <human_female><resource name="b"/></human_female>
+                </heads>
+                <hair_colors><resource name="c"/></hair_colors>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "heads", 0), ["a"]);
+        assert_eq!(entries(&config, "heads", 1), ["b"]);
+        assert_eq!(entries(&config, "hair_colors", 0), ["c"]);
+    }
+
+    /// `HandleEndElement` (0x007FF990) pops one element whatever closes: an element `HandleElement` does not know still
+    /// pushes one (0x16, when nothing else was pushed), so its closing tag pops only it and the list it sits in is still
+    /// the open one. The resource after it is the list's, and the list after the list is read under the root.
+    #[test]
+    fn a_closing_tag_pops_only_the_innermost_element() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <heads>
+                    <human_male>
+                        <resource name="a"/>
+                        <unknown><other/></unknown>
+                        <resource name="b"/>
+                    </human_male>
+                </heads>
+                <skins><resource name="s"/></skins>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "heads", 0), ["a", "b"]);
+        assert_eq!(entries(&config, "skins", 0), ["s"]);
+    }
+}
+
+#[cfg(test)]
 mod read_error_tests {
     use super::{Error, ffi, last_error};
 
