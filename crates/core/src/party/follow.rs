@@ -846,21 +846,104 @@ mod tests {
         assert!((away - want).abs() < 1e-3, "{away} vs {want}");
     }
 
-    /// The catch-up (0x00760460): a follower out of combat more than 2 m from the leader and off the screen runs
-    /// (distance - 2) / 2.5 m/s faster; none on the screen, within 2 m, or in combat; and a plan clears them (0x00760C60).
+    /// `SetCatchUp` (0x00760460, 0x007604F2-0x0076050A): a follower out of combat, more than 2 m from the leader and off
+    /// the screen runs (distance - 2) / 2.5 m/s faster; the leader need not stand at the origin.
     #[test]
-    fn a_follower_off_the_screen_catches_up_by_its_distance() {
-        let (mut w, f) = party(2, [0.0, -12.0, 0.0]);
+    fn set_catch_up_0x00760460_gives_a_far_follower_off_the_screen_distance_less_2_over_2_5() {
+        let (mut w, f) = party(1, [5.0, -7.0, 0.0]);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().position = [5.0, 5.0, 0.0];
+        set_catch_up(&mut w, hero, f[0]);
+        let want = (12.0 - CATCH_UP_FROM) / CATCH_UP_PER;
+        assert!((w.party_state.catch_up[&f[0]] - want).abs() < 1e-5);
+        assert!((w.party_state.catch_up[&f[0]] - 4.0).abs() < 1e-5);
+    }
+
+    /// `SetCatchUp` (0x00760483-0x007604BD): the distance is 3-D, the height counting: 3, 0, 4 away is 5 m, not 3.
+    #[test]
+    fn set_catch_up_0x00760460_measures_the_distance_in_3d() {
+        let (mut w, f) = party(1, [3.0, 0.0, 4.0]);
         let hero = w.hero();
         set_catch_up(&mut w, hero, f[0]);
-        assert!((w.party_state.catch_up[&f[0]] - (12.0 - 2.0) / 2.5).abs() < 1e-5);
-        w.party_state.catch_up.clear();
+        assert!((w.party_state.catch_up[&f[0]] - (5.0 - 2.0) / 2.5).abs() < 1e-5);
+        // Only the height apart: 3 m up is still more than 2 m.
+        let (mut w, f) = party(1, [0.0, 0.0, 3.0]);
+        let hero = w.hero();
+        set_catch_up(&mut w, hero, f[0]);
+        assert!((w.party_state.catch_up[&f[0]] - (3.0 - 2.0) / 2.5).abs() < 1e-5);
+    }
+
+    /// `SetCatchUp` (0x0076046D-0x0076047A): a follower whose combat state is non-zero, whatever its value, gets none.
+    #[test]
+    fn set_catch_up_0x00760460_gives_a_follower_in_combat_none() {
+        for state in [1, 2] {
+            let (mut w, f) = party(1, [0.0, -12.0, 0.0]);
+            let hero = w.hero();
+            w.get_mut(f[0]).unwrap().state.insert("combat_state", state);
+            set_catch_up(&mut w, hero, f[0]);
+            assert!(w.party_state.catch_up.is_empty(), "combat state {state}");
+        }
+    }
+
+    /// `SetCatchUp` (FCOMP 0x007604D4, JP 0x007604DD): only more than 2 m catches up; exactly 2 m, or nearer, gets none.
+    #[test]
+    fn set_catch_up_0x00760460_gives_a_follower_within_2_m_none() {
+        for y in [-2.0, -1.9, 0.0] {
+            let (mut w, f) = party(1, [0.0, y, 0.0]);
+            let hero = w.hero();
+            set_catch_up(&mut w, hero, f[0]);
+            assert!(w.party_state.catch_up.is_empty(), "{y}");
+        }
+        let (mut w, f) = party(1, [0.0, -2.5, 0.0]);
+        let hero = w.hero();
+        set_catch_up(&mut w, hero, f[0]);
+        assert!((w.party_state.catch_up[&f[0]] - 0.5 / 2.5).abs() < 1e-5);
+    }
+
+    /// `SetCatchUp` (`IsObjectOnScreen` 0x007C4D20 called on the follower, JNZ 0x007604F0): a follower on the screen gets
+    /// none; the leader's being on the screen does not matter.
+    #[test]
+    fn set_catch_up_0x00760460_asks_whether_the_follower_is_on_the_screen() {
+        let (mut w, f) = party(1, [0.0, -12.0, 0.0]);
+        let hero = w.hero();
         w.party_state.on_screen.insert(f[0]);
         set_catch_up(&mut w, hero, f[0]);
-        assert!(w.party_state.catch_up.is_empty(), "on the screen");
-        w.get_mut(f[1]).unwrap().position = [0.0, -1.9, 0.0];
-        set_catch_up(&mut w, hero, f[1]);
-        assert!(w.party_state.catch_up.is_empty(), "within 2 m");
+        assert!(w.party_state.catch_up.is_empty(), "the follower on the screen");
+        let (mut w, f) = party(1, [0.0, -12.0, 0.0]);
+        let hero = w.hero();
+        w.party_state.on_screen.insert(hero);
+        set_catch_up(&mut w, hero, f[0]);
+        assert!(
+            (w.party_state.catch_up[&f[0]] - 4.0).abs() < 1e-5,
+            "only the leader on the screen"
+        );
+    }
+
+    /// `SetCatchUp` (every early exit to 0x00760510): where it writes nothing, a catch-up the follower had is kept.
+    #[test]
+    fn set_catch_up_0x00760460_leaves_an_earlier_catch_up_where_it_gives_none() {
+        let (mut w, f) = party(3, [0.0, -12.0, 0.0]);
+        let hero = w.hero();
+        w.party_state.on_screen.insert(f[0]);
+        w.get_mut(f[1]).unwrap().position = [0.0, -1.0, 0.0];
+        w.get_mut(f[2]).unwrap().state.insert("combat_state", 1);
+        for &o in &f {
+            w.party_state.catch_up.insert(o, 7.0);
+            set_catch_up(&mut w, hero, o);
+            assert_eq!(w.party_state.catch_up[&o], 7.0);
+        }
+    }
+
+    /// `SetCatchUp` (the one store, [follower+0xB0C] at 0x0076050A): the leader's catch-up is left as it was.
+    #[test]
+    fn set_catch_up_0x00760460_writes_only_the_followers_catch_up() {
+        let (mut w, f) = party(1, [0.0, -12.0, 0.0]);
+        let hero = w.hero();
+        w.party_state.catch_up.insert(hero, 3.0);
+        set_catch_up(&mut w, hero, f[0]);
+        assert_eq!(w.party_state.catch_up[&hero], 3.0);
+        assert!((w.party_state.catch_up[&f[0]] - 4.0).abs() < 1e-5);
+        assert_eq!(w.party_state.catch_up.len(), 2);
     }
 
     /// The party update is the controlled creature's own update's (`CCCreature::Update` 0x006BE4B0, its statue block,
