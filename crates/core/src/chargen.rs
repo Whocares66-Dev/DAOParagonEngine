@@ -855,6 +855,18 @@ mod tests {
         );
     }
 
+    /// GUICharGen registers its gender handler (0x00736760) for `CharGenSelectGenderMessage`
+    /// (`RegisterHandler_CharGenSelectGenderMessage` 0x007379C0): the message reaches the gender's choice, which raises
+    /// the gender's event with the new value.
+    #[test]
+    fn the_gender_message_reaches_the_gender_handler() {
+        assert_eq!(SelectKind::from_name("CharGenSelectGender"), Some(SelectKind::Gender));
+        let select = Select::parse(SelectKind::Gender, &["1", "1", "2", "0"]);
+        assert_eq!(select.kind.event(), CHARGEN_GENDER);
+        assert_eq!(select.new, 2);
+        assert_eq!(select.events(), vec![vec![2]]);
+    }
+
     /// Creation's reset (`ResetForCharGen` 0x0069E120) leaves a game with only a fresh hero: the old hero (0x0069E141 not
     /// taken), the pool's followers and what they own (`DestroyParty` 0x0069DDA0: a pool id with no creature, the hero
     /// already deleted, is passed over, 0x0069DE55; each follower's own areas of effect deleted before it, 0x0069DE70,
