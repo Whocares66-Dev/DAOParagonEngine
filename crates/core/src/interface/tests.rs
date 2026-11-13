@@ -3310,7 +3310,7 @@ fn offline_increment(world: &mut World, table: &OfflineAchievements, id: i32, by
 /// A table of 401 rows, one more than the initialiser reads: each row's id its index, but the last row's as given, and
 /// each row's name "ACH_" and its index.
 fn one_row_too_many(last_id: i32) -> OfflineAchievements {
-    let rows = super::functions::MAX_ACHIEVEMENT_ROWS;
+    let rows = super::functions::MAX_ACHIEVEMENTS;
     OfflineAchievements(Some(
         (0..=rows)
             .map(|i| (if i == rows { last_id } else { i }, format!("ACH_{i}"), Some(1)))
@@ -3336,7 +3336,7 @@ fn offline_achievements_without_a_table_have_no_record() {
 /// them gives no record, so neither its id nor its name unlocks anything, while the last row read does.
 #[test]
 fn offline_achievements_read_the_first_400_rows_only() {
-    let rows = super::functions::MAX_ACHIEVEMENT_ROWS;
+    let rows = super::functions::MAX_ACHIEVEMENTS;
     let table = one_row_too_many(rows);
     let mut world = World::default();
     offline_achievement_command(&mut world, &table, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(rows)]);

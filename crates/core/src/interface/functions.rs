@@ -46,12 +46,13 @@ pub(crate) const ACHIEVEMENTS: i32 = 268;
 /// The classes table (`classes.gda`, table 3).
 const CLASSES: i32 = 3;
 
-/// The most rows of the achievements table the initialiser reads (`CMP EDI, 0x190` at 0x00486BE8; a longer table's count
-/// is set to it at 0x00486C8C).
-pub(super) const MAX_ACHIEVEMENT_ROWS: i32 = 400;
+/// The most achievements the initialiser takes from the table, the exe's own limit and no cell of the table (`CMP EDI,
+/// 0x190` at 0x00486BE8; a longer table's count is set to it at 0x00486C8C).
+pub(super) const MAX_ACHIEVEMENTS: i32 = 400;
 /// The target of a record whose row's `UnlockedAt` is below 0 (the dword stored at 0x0048749B).
 pub(super) const NO_ACHIEVEMENT_TARGET: i32 = -1;
-/// The `UnlockedAt` a row starts from, kept where its cell does not read (the local set at 0x00486E40).
+/// The `UnlockedAt` the rows start from, kept where the table has no such cell (the local set at 0x00486E40, which the
+/// getter called at 0x00486F92 writes over).
 const FIRST_ACHIEVEMENT_TARGET: i32 = 1;
 
 /// `OnlineFeatures::InitializeOfflineAchievements` (0x00486B80): the `ID`s of the rows of achievements.gda the online
@@ -62,16 +63,17 @@ const FIRST_ACHIEVEMENT_TARGET: i32 = 1;
 /// is also what a second run does for a record already made (0x00487385: the unlocked byte and the count are kept).
 ///
 /// Left as it was, each for code the facts store does not hold:
-/// - a row whose `GroupID` (0x781B98A7) does not read gets no record (0x00486EB3), and one whose `UnlockedAt` does not
-///   read takes the row before's (the local is set once, 0x00486E40, and never again): both rest on what the table's
-///   getters by row id answer for a cell (`M2DA::GetStringByRowId` 0x004EBD80, `M2DA::GetIntByRowId` 0x004EBE20);
+/// - a row for whose `GroupID` (0x781B98A7) the getter answers false gets no record (`JZ` at 0x00486EB3), and one whose
+///   `UnlockedAt` the getter leaves unwritten takes the row before's (the local is set once, 0x00486E40, and never
+///   again): both rest on what the table's getters by row id answer for a cell (`M2DA::GetStringByRowId` 0x004EBD80,
+///   `M2DA::GetIntByRowId` 0x004EBE20);
 /// - a row with an id of 400 or more (0x004870A1) or a name of 32 characters or more (0x004870AF) keeps its name and the
 ///   target its record was constructed with, as does an id no row has: that target is the constructor's
 ///   (`OnlineFeatures::Achievement::Achievement` 0x00474290, through the resize 0x00485770), taken here as 1;
 /// - the record's texts, icon, points and flags and the sorted list (+0x6F00, `std::_Sort` 0x00481B50) are the
 ///   achievements screen's, which Paragon does not have.
 fn initialize_offline_achievements(data: &dyn crate::world::game::Data) -> Option<Vec<i32>> {
-    let rows = data.m2da_rows(ACHIEVEMENTS, "")?.min(MAX_ACHIEVEMENT_ROWS);
+    let rows = data.m2da_rows(ACHIEVEMENTS, "")?.min(MAX_ACHIEVEMENTS);
     Some(
         (0..rows)
             .filter_map(|i| data.m2da_row_id(ACHIEVEMENTS, i, ""))
@@ -84,7 +86,7 @@ fn initialize_offline_achievements(data: &dyn crate::world::game::Data) -> Optio
 fn achievement_name(data: &dyn crate::world::game::Data, id: i32) -> Option<String> {
     let unread = data
         .m2da_rows(ACHIEVEMENTS, "")
-        .is_some_and(|rows| rows > MAX_ACHIEVEMENT_ROWS)
+        .is_some_and(|rows| rows > MAX_ACHIEVEMENTS)
         && initialize_offline_achievements(data).is_some_and(|ids| !ids.contains(&id));
     if unread {
         return None;
