@@ -326,4 +326,57 @@ mod tests {
         assert_eq!(listed[0].id, 1);
         assert_eq!(listed[0].product, "poultice.uti");
     }
+
+    /// A world with a hero, the given known recipes, and in the backpack all recipe 1 needs (1 elfroot, 2 flasks, a trigger).
+    fn stocked(recipes: Vec<i32>) -> (World, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let hero = world.add(ObjectType::Creature, "hero", "hero", area, [0.0; 3]);
+        world.recipes = recipes;
+        (world, hero)
+    }
+
+    fn stock(f: &mut Functions<'_>) {
+        give(f, "elfroot", 1);
+        give(f, "flask", 2);
+        give(f, "trigger", 1);
+    }
+
+    /// 0x0073FD60 searches the whole list: a recipe known after others (here last) is found, and the craft goes on.
+    #[test]
+    fn a_recipe_known_anywhere_in_the_list_is_crafted() {
+        let (mut world, hero) = stocked(vec![5, 9, 1]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Tables);
+        stock(&mut f);
+        assert!(craft_item(&mut f, 1, hero));
+        assert_eq!(f.backpack_count("poultice"), 1);
+        assert_eq!(f.backpack_count("elfroot"), 0);
+    }
+
+    /// 0x0073FD60 finds no equal element: a recipe in the table but not known makes nothing and takes nothing (0x0073FE00).
+    #[test]
+    fn a_recipe_not_in_the_known_list_makes_nothing() {
+        let (mut world, hero) = stocked(vec![2, 5]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Tables);
+        stock(&mut f);
+        assert!(!craft_item(&mut f, 1, hero));
+        assert_eq!(f.backpack_count("poultice"), 0);
+        assert_eq!(f.backpack_count("elfroot"), 1);
+        assert_eq!(f.backpack_count("flask"), 2);
+        assert_eq!(f.backpack_count("trigger"), 1);
+    }
+
+    /// 0x0073FD60 over an empty list (begin == end) is false: with no known recipe nothing is made.
+    #[test]
+    fn with_no_known_recipe_nothing_is_made() {
+        let (mut world, hero) = stocked(Vec::new());
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Tables);
+        stock(&mut f);
+        assert!(!craft_item(&mut f, 1, hero));
+        assert_eq!(f.backpack_count("poultice"), 0);
+        assert_eq!(f.backpack_count("flask"), 2);
+    }
 }
