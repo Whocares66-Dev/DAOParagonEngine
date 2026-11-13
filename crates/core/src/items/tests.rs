@@ -3630,6 +3630,85 @@ fn read_entry_fields_0x00753710_serves_a_stores_stock() {
     );
 }
 
+// `Stub::GetDword_0xE8` (0x0069A0D0): the item holder's slot 2 (the holder at +0x70), its +0xE8, the item's +0x158: the
+// object's own effect record, the one the apply adds to and GetItemVisualEffectsIDs (0x00673BE0) lists.
+
+/// The boots from the tables, made in the creature's backpack.
+fn backpack_boots(w: &mut World, data: &Tables, c: u32) -> u32 {
+    let made = call(
+        w,
+        data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("boots.uti"), O(c), I(1), s(""), I(0), I(1)],
+    );
+    let [O(boots)] = made[..] else { panic!("{made:?}") };
+    boots
+}
+
+/// The ids GetItemVisualEffectsIDs answers for an object.
+fn listed_vfx_ids(w: &mut World, data: &Tables, c: u32, item: u32) -> Vec<Value> {
+    let got = call(w, data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(item)]);
+    let [Value::Array(0x40, ids)] = &got[..] else {
+        panic!("{got:?}")
+    };
+    ids.clone()
+}
+
+/// The record GetItemVisualEffectsIDs reads is the one AddItemVisualEffect writes into: the effect added is listed, by the
+/// id it was given (not the row).
+#[test]
+fn get_dword_0xe8_0x0069a0d0_lists_the_effect_the_apply_added() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = backpack_boots(&mut w, &data, c);
+    assert!(listed_vfx_ids(&mut w, &data, c, boots).is_empty());
+    call(&mut w, &data, c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(77)]);
+    let id = w.get(boots).unwrap().effects[0].id;
+    assert_eq!(listed_vfx_ids(&mut w, &data, c, boots), [I(id)]);
+}
+
+/// The record is the item's own wherever it is: an effect added in the backpack is listed the same once the item is worn,
+/// and one added while worn is listed the same once it is back in the backpack.
+#[test]
+fn get_dword_0xe8_0x0069a0d0_reads_the_items_own_record_worn_or_stored() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = backpack_boots(&mut w, &data, c);
+    call(&mut w, &data, c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(77)]);
+    let stored = w.get(boots).unwrap().effects[0].id;
+    assert_eq!(
+        call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(255), I(-1)]),
+        [I(1)]
+    );
+    assert_eq!(listed_vfx_ids(&mut w, &data, c, boots), [I(stored)]);
+    call(&mut w, &data, c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(78)]);
+    let worn = w.get(boots).unwrap().effects[1].id;
+    assert_eq!(listed_vfx_ids(&mut w, &data, c, boots), [I(stored), I(worn)]);
+    call(&mut w, &data, c, UNEQUIP_ITEM, &[O(c), O(boots)]);
+    assert_eq!(listed_vfx_ids(&mut w, &data, c, boots), [I(stored), I(worn)]);
+}
+
+/// The record is the item's, not its wearer's: a visual effect on the creature wearing the item is not listed for the item,
+/// and the item's own is not the creature's.
+#[test]
+fn get_dword_0xe8_0x0069a0d0_is_not_the_wearers_record() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = backpack_boots(&mut w, &data, c);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(255), I(-1)]);
+    call(&mut w, &data, c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(77)]);
+    let own = w.get(boots).unwrap().effects[0].clone();
+    let mut on_wearer = own.clone();
+    on_wearer.id = own.id + 1000;
+    w.get_mut(c).unwrap().effects.push(on_wearer);
+    assert_eq!(listed_vfx_ids(&mut w, &data, c, boots), [I(own.id)]);
+    assert!(!w.get(c).unwrap().effects.iter().any(|e| e.id == own.id));
+}
+
 // `Stub::NoOp` (0x005BDCF0): the item's virtual slot +0x64, a bare `RET`, called last by the item's setters, its stack's
 // use and its entry reader. It changes nothing: what the caller set is all there is.
 
