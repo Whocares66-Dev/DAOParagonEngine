@@ -1545,6 +1545,71 @@ mod tests {
         assert!(has_description_floaty(&mut layer, 1));
     }
 
+    /// Gives `owner` `n` plain message floaties (style 0), each made.
+    fn messages(layer: &mut FloatyLayer, owner: u32, n: usize) {
+        for i in 0..n {
+            layer
+                .add_message_floaty(owner, &i.to_string(), 0, WHITE, 0.5, None)
+                .unwrap();
+        }
+    }
+
+    /// 0x0063C44C-0x0063C461, through `AddMessageFloaty`'s `CMP EAX, 6` (0x0063FB1F): each of the object's messages counts
+    /// once, so one short of six still takes a message and six take none.
+    #[test]
+    fn count_floaties_of_kind_0x0063c3f0_counts_the_objects_messages() {
+        let mut layer = FloatyLayer::default();
+        messages(&mut layer, 1, MESSAGES_PER_OWNER - 1);
+        assert!(layer.add_message_floaty(1, "x", 0, WHITE, 0.5, None).is_some());
+        assert!(layer.add_message_floaty(1, "y", 0, WHITE, 0.5, None).is_none());
+        let mine = layer
+            .floaties
+            .values()
+            .filter(|f| f.owner == 1 && f.kind == Kind::Message)
+            .count();
+        assert_eq!(mine, MESSAGES_PER_OWNER);
+    }
+
+    /// 0x0063C44C: another object's messages are not counted.
+    #[test]
+    fn count_floaties_of_kind_0x0063c3f0_another_objects_floaties_do_not_count() {
+        let mut layer = FloatyLayer::default();
+        messages(&mut layer, 2, MESSAGES_PER_OWNER);
+        assert!(layer.add_message_floaty(2, "x", 0, WHITE, 0.5, None).is_none());
+        assert!(layer.add_message_floaty(1, "x", 0, WHITE, 0.5, None).is_some());
+    }
+
+    /// 0x0063C45B-0x0063C45F with kind 2 (0x0063FB15): the object's floaties of other kinds are not messages and do not count.
+    #[test]
+    fn count_floaties_of_kind_0x0063c3f0_other_kinds_do_not_count() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(1, "PlotGiver");
+        layer.ensure_bar(1);
+        messages(&mut layer, 1, MESSAGES_PER_OWNER - 1);
+        assert!(layer.add_message_floaty(1, "x", 0, WHITE, 0.5, None).is_some());
+        assert!(layer.add_message_floaty(1, "y", 0, WHITE, 0.5, None).is_none());
+    }
+
+    /// 0x0063C3F8-0x0063C407: with no floaties the count is 0, and a message is taken.
+    #[test]
+    fn count_floaties_of_kind_0x0063c3f0_an_empty_layer_counts_none() {
+        let mut layer = FloatyLayer::default();
+        assert!(layer.add_message_floaty(1, "x", 0, WHITE, 0.5, None).is_some());
+    }
+
+    /// 0x0063C46E-0x0063C48D: every floaty is walked, so the object's messages are counted among others' floaties.
+    #[test]
+    fn count_floaties_of_kind_0x0063c3f0_every_floaty_is_walked() {
+        let mut layer = FloatyLayer::default();
+        for i in 0..MESSAGES_PER_OWNER {
+            messages(&mut layer, 2, 1);
+            layer.show_floaty_icon(3 + i as u32, "PlotGiver");
+            messages(&mut layer, 1, 1);
+        }
+        messages(&mut layer, 4, 1);
+        assert!(layer.add_message_floaty(1, "x", 0, WHITE, 0.5, None).is_none());
+    }
+
     /// 0x006A52C0, 0x00764B20: a creature's action bar is one floaty for its life, and its movie is told the progress when the
     /// frame's update finds it changed, not the frame the floaty is made.
     #[test]
