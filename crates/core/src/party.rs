@@ -1019,7 +1019,7 @@ pub fn get_delta_milliseconds(delta: f32) -> i32 {
 /// past the state test the exe runs the branches whatever the delta (0x00695B45), so a fade whose target is reached settles
 /// on it, the alpha moving by nothing.
 fn step_fade(scene: &mut Scene, dt: f32, game_dt: f32, target: f32) {
-    let dt = get_delta_milliseconds(dt) as f32 / 1000.0;
+    let dt = get_delta_milliseconds(dt) as f32 / MS_PER_SECOND as f32;
     if scene.settled {
         // Out of the scene: the object's clock does not run there (Paragon's own count, [`Scene::away`]).
         if scene.alpha <= 0.0 {

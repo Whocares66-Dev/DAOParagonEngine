@@ -713,6 +713,10 @@ pub const OBJECT_BAND_COST: f32 = 1.0;
 /// for bands 0 and 2, 0 for band 1 (`FLDZ` at 0x006942FC and 0x00691E92). Band 3 has none (0x00618528).
 pub const BAND_CAP: [f32; 3] = [10.0, 0.0, 10.0];
 
+/// The outermost band, which has no cap: the band `UpdateObjectBand` (0x00618A90) puts an object beyond band 2's outer edge
+/// in (`PutInBand(.., 3, ..)`), and the one `PutInBand` (0x006184E0) takes any object in (`CMP EBX, 0x3` at 0x00618528).
+pub const FAR_BAND: i32 = 3;
+
 /// What a band pass needs of the frame.
 #[derive(Clone, Copy, Debug)]
 pub struct PassContext {
@@ -796,7 +800,7 @@ impl LodManager {
                 continue;
             }
             if c.distance > mid + crate::party::BAND_HYSTERESIS {
-                self.put_in_band(world, c.id, c.distance, 3, cx);
+                self.put_in_band(world, c.id, c.distance, FAR_BAND, cx);
             } else if c.class == 0 && cx.explore {
                 self.put_in_band(world, c.id, c.distance, 0, cx);
             } else {
@@ -861,7 +865,7 @@ impl LodManager {
             let i = band as usize;
             let before = self.tallies[i];
             self.tallies[i] = OBJECT_BAND_COST + before;
-            if i == 3 || self.tallies[i] <= BAND_CAP[i] {
+            if band == FAR_BAND || self.tallies[i] <= BAND_CAP[i] {
                 break;
             }
             self.tallies[i] = before;
