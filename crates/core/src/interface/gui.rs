@@ -103,9 +103,9 @@ pub fn gui_fs_command_set_time_scale(args: &str) -> f32 {
     gui_movie_set_time_scale(crate::vm::strings::wcstod_f32(args))
 }
 
-/// The rows a table answers when `GdaStore::FindTable` finds none: the count's local is zeroed (0x0051C506) and the call
-/// of its slot +0x14 skipped (`JZ` at 0x0051C51D).
-const GET_NUM_2DA_ROWS_NO_TABLE: i32 = 0;
+/// The count `GetNum2DARows` answers when `GdaStore::FindTable` finds no table: the count's local is zeroed (0x0051C506)
+/// and the call of its slot +0x14 skipped (`JZ` at 0x0051C51D). Code's own value, not one read from a table.
+const MISSING_TABLE_COUNT: i32 = 0;
 
 /// `GuiFSCommand::GetNum2DARows` 0x0051C4B0, a movie's "<table>": the whole argument made a wide string (0x0051C4ED) and
 /// read by `ForScript_StringToInt` (0x0051C50E, `wcstol` base 0: leading blanks skipped, the base from the prefix, the
@@ -114,7 +114,7 @@ const GET_NUM_2DA_ROWS_NO_TABLE: i32 = 0;
 /// 0x0051C52C, the return value's type 3 at 0x0051C53B, `SetFSCommandReturnValue` 0x0051C543). `rows` is the table's
 /// row count, none where there is no table.
 pub fn gui_fs_command_get_num_2da_rows(args: &str, rows: impl FnOnce(i32) -> Option<usize>) -> f64 {
-    let count = rows(crate::vm::strings::wcstol(args)).map_or(GET_NUM_2DA_ROWS_NO_TABLE, |n| n as i32);
+    let count = rows(crate::vm::strings::wcstol(args)).map_or(MISSING_TABLE_COUNT, |n| n as i32);
     f64::from(count)
 }
 
@@ -182,7 +182,7 @@ mod tests {
     fn get_num_2da_rows_0x0051c4b0_answers_0_with_no_table() {
         assert_eq!(
             gui_fs_command_get_num_2da_rows("7", |_| None),
-            f64::from(GET_NUM_2DA_ROWS_NO_TABLE)
+            f64::from(MISSING_TABLE_COUNT)
         );
         assert_eq!(gui_fs_command_get_num_2da_rows("junk", |_| None), 0.0);
     }
