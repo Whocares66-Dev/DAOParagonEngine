@@ -2650,6 +2650,22 @@ impl Host for Hook {
                 paragon_core::gui_external_get_value(args.len(), string, |path| self.tree_value(name, path))
                     .map_or(ExternalValue::Null, ExternalValue::String)
             }
+            // `GuiExternal::ReplaceDesignerTags` 0x0051F2F0 ([`crate::ui::tree::Tree::gui_external_replace_designer_tags`]):
+            // the first argument's string through ReplaceDesignerTags (0x0051F110), answered as a string; without a string
+            // first argument, no answer.
+            "ReplaceDesignerTags" => {
+                let first = match args.first() {
+                    Some(ExternalValue::String(p)) => Some(p.as_str()),
+                    _ => None,
+                };
+                let text = self
+                    .tree
+                    .lock()
+                    .unwrap()
+                    .gui_external_replace_designer_tags(first, &self.tags, |id| self.talks.string(id));
+                self.log(format!("external ReplaceDesignerTags {args:?} -> {text:?}"));
+                text.map_or(ExternalValue::Undefined, ExternalValue::String)
+            }
             // The characters the front movie's text field refuses (the popups' name entry): `GuiExternal::FilterKeyboardInput`
             // 0x0051C760: with exactly one argument (0x0051C78F), its string to `ScaleformManager::SetKeyboardFilter` 0x005110F0,
             // which pushes the text field's input group for a filter and pops it for none; any other count changes nothing.

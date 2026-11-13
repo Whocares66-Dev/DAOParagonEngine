@@ -1102,6 +1102,20 @@ impl Tree {
         text
     }
 
+    /// `GuiExternal::ReplaceDesignerTags` 0x0051F2F0: the first argument's string (its value, +8, read at 0x0051F325 with
+    /// no count or type test; nothing else of the arguments is read), decoded from UTF-8 (0x0090ED00), through
+    /// [`Tree::replace_designer_tags`] (0x0051F110), answered as a wide string (GFx type 5, 0x0051F3A2) even when empty.
+    /// `first` is the first argument's string, `None` when it is not one: the exe then reads whatever lies there as a
+    /// string pointer, and here there is no answer.
+    pub fn gui_external_replace_designer_tags(
+        &self,
+        first: Option<&str>,
+        rows: &[(String, String)],
+        string: impl Fn(u32) -> Option<String>,
+    ) -> Option<String> {
+        Some(self.replace_designer_tags(first?, rows, string))
+    }
+
     /// What one `<Name/>` stands for, if the engine knows it.
     fn designer_token(&self, tag: &str, string: &impl Fn(u32) -> Option<String>) -> Option<String> {
         // `ExpandDesignerTag` (0x0051D620): with no party every tag is copied back unchanged before the switch (0x0051D667).
@@ -2601,6 +2615,57 @@ mod tests {
         ] {
             assert_eq!(t.replace_designer_tags(tag, &[], words), tag);
         }
+    }
+
+    /// `GuiExternal::ReplaceDesignerTags` 0x0051F2F0: the first argument's string (+8, 0x0051F325) goes through
+    /// ReplaceDesignerTags (0x0051F375 → 0x0051F110): the dialog_tags rows first, then the tags the engine knows.
+    #[test]
+    fn gui_external_replace_designer_tags_0x0051f2f0_answers_the_replaced_text() {
+        let t = named_tree();
+        let rows = tag_rows(&[("<emp>", "<b>"), ("<hero>", "<FirstName/>")]);
+        assert_eq!(
+            t.gui_external_replace_designer_tags(Some("<emp><hero></emp> and <DogName/>"), &rows, |_| None),
+            Some("<b>Ana</emp> and Rex".to_owned())
+        );
+    }
+
+    /// 0x0051F2F0: the answer is a string (type 5, 0x0051F3A2) even when empty: nothing tests the text's length before
+    /// the SetReturnValue call (0x0051F3B9).
+    #[test]
+    fn gui_external_replace_designer_tags_0x0051f2f0_answers_an_empty_text_as_a_string() {
+        let mut t = named_tree();
+        assert_eq!(
+            t.gui_external_replace_designer_tags(Some(""), &[], |_| None),
+            Some(String::new())
+        );
+        t.names.dog = String::new();
+        assert_eq!(
+            t.gui_external_replace_designer_tags(Some("<DogName/>"), &[], |_| None),
+            Some(String::new())
+        );
+    }
+
+    /// 0x0051F2F0: a text with nothing to replace comes back as it was, its non-ASCII characters whole (the UTF-8 decoded
+    /// in full: GetLength 0x0090EDA0 and DecodeString 0x0090ED00, both with length -1).
+    #[test]
+    fn gui_external_replace_designer_tags_0x0051f2f0_keeps_a_plain_text() {
+        let t = named_tree();
+        let rows = tag_rows(&[("<emp>", "<b>")]);
+        assert_eq!(
+            t.gui_external_replace_designer_tags(Some("Ça va, ß \u{1F600} > ok"), &rows, |_| None),
+            Some("Ça va, ß \u{1F600} > ok".to_owned())
+        );
+    }
+
+    /// 0x0051F2F0: a tag the engine does not know stays as it was (0x0051F110's write-back, 0x0051F294) while the known
+    /// tags beside it are expanded.
+    #[test]
+    fn gui_external_replace_designer_tags_0x0051f2f0_leaves_an_unknown_tag_beside_known_ones() {
+        let t = named_tree();
+        assert_eq!(
+            t.gui_external_replace_designer_tags(Some("<Nope/> <LastName/> <font size='9'>"), &[], |_| None),
+            Some("<Nope/> Cousland <font size='9'>".to_owned())
+        );
     }
 
     #[test]
