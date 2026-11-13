@@ -748,6 +748,30 @@ mod tests {
         assert_eq!(t.animations_for(3, 1), [10, 20, 30, 40]);
     }
 
+    /// `ComputeColumnWidths` (0x00A3AE10) makes a field of no columns 0 bits wide (0x00A3AE23): TargetResult, given none,
+    /// takes no room in the key, so the hands sit right above the result.
+    #[test]
+    fn a_field_of_no_columns_takes_no_room_in_the_key() {
+        let t = CombatAnimTable::new(vec![row(1, 3, 10)]);
+        assert_eq!(t.pack_key(1, 2), 0b110);
+        assert_eq!(t.pack_key(0, 3), 0b11);
+    }
+
+    /// A field of one column is as wide as that column (0x00A3AECB), which follows its largest value: a result of 4 widens
+    /// the result field to 3 bits and moves the hands up; a hands value of 2 widens the hands field so a key can hold it.
+    #[test]
+    fn a_fields_width_is_its_columns_and_follows_the_largest_value() {
+        let narrow = CombatAnimTable::new(vec![row(0, 1, 10), row(1, 3, 11)]);
+        assert_eq!(narrow.pack_key(1, 0), 0b100);
+        let wide = CombatAnimTable::new(vec![row(0, 1, 10), row(1, 3, 11), row(1, 4, 12)]);
+        assert_eq!(wide.pack_key(1, 0), 0b1000);
+        // Hands 2 do not fit a hands field 1 bit wide, so they find nothing; a row of hands 2 widens it, and they find the
+        // no-hands row.
+        assert!(narrow.animations_for(2, 1).is_empty());
+        let both = CombatAnimTable::new(vec![row(0, 1, 10), row(1, 3, 11), row(2, 3, 12)]);
+        assert_eq!(both.animations_for(2, 1), [10]);
+    }
+
     #[test]
     fn the_aim_cone_is_67_and_a_half_degrees_from_the_facing() {
         // Facing +y, as a walker's atan2(-x, y) of 0 is.
