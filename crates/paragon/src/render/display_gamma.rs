@@ -36,7 +36,7 @@ impl Default for GammaOption {
 }
 
 /// The ramp on a camera, present only while the gamma is not 1.
-#[derive(Component, ExtractComponent, Clone, Copy, PartialEq, ShaderType, Default)]
+#[derive(Component, ExtractComponent, Clone, Copy, PartialEq, ShaderType, Default, Debug)]
 #[extract_app(RenderApp)]
 pub struct DisplayGamma {
     /// 1 / gamma.
@@ -73,8 +73,9 @@ impl Plugin for DisplayGammaPlugin {
     }
 }
 
-/// The ramp on the game's camera, while the gamma is not 1.
-fn give_cameras_the_ramp(
+/// The ramp on the game's camera, while the gamma is not 1: what `D3DGraphicsDriver::SetGammaRamp` (0x00869C30) hands
+/// the device, which keeps it on the whole presented picture until it is set again; with no camera (no device) nothing.
+pub fn give_cameras_the_ramp(
     option: Res<GammaOption>,
     cameras: Query<(Entity, Option<&DisplayGamma>), With<PathCamera>>,
     mut commands: Commands,
@@ -135,5 +136,83 @@ mod tests {
         // Back at the default the picture is as it is.
         app.world_mut().resource_mut::<GammaOption>().0 = gamma_of_slider(0.5);
         assert_eq!(ramp_after_a_frame(&mut app, camera), None);
+    }
+
+    use bevy::ecs::system::RunSystemOnce;
+
+    fn world_with(gamma: f32) -> World {
+        let mut world = World::new();
+        world.insert_resource(GammaOption(gamma));
+        world
+    }
+
+    fn run(world: &mut World) {
+        world.run_system_once(give_cameras_the_ramp).unwrap();
+    }
+
+    fn ramps(world: &mut World) -> Vec<DisplayGamma> {
+        world.query::<&DisplayGamma>().iter(world).copied().collect()
+    }
+
+    #[test]
+    fn with_no_device_nothing_is_set() {
+        // SetGammaRamp: device at +0x100 null skips the call.
+        let mut world = world_with(2.0);
+        let other = world.spawn_empty().id();
+        run(&mut world);
+        assert!(ramps(&mut world).is_empty());
+        assert!(world.get::<DisplayGamma>(other).is_none());
+    }
+
+    #[test]
+    fn the_ramp_is_handed_to_the_device_as_given() {
+        let mut world = world_with(2.0);
+        let camera = world.spawn(PathCamera).id();
+        run(&mut world);
+        assert_eq!(
+            world.get::<DisplayGamma>(camera).copied(),
+            Some(DisplayGamma { inverse_gamma: 0.5 })
+        );
+    }
+
+    #[test]
+    fn the_three_channels_go_through_the_one_ramp_uncalibrated() {
+        // The caller passes one table for red, green and blue; the device shows ramp[i] >> 8 (flags 0, no calibration).
+        let shader = include_str!("shaders/dao_display_gamma.wesl");
+        assert!(shader.contains("pow(byte / 255.0, vec3<f32>(gamma.inverse_gamma)) * 65535.0"));
+        assert!(shader.contains("floor(ramp / 256.0) / 255.0"));
+    }
+
+    #[test]
+    fn gamma_one_is_the_identity_so_no_pass_is_made() {
+        // 65535 * i / 255 = 257 * i, and 257 * i >> 8 = i.
+        for i in 0u32..=255 {
+            assert_eq!((65535 * i / 255) >> 8, i);
+        }
+        let mut world = world_with(1.0);
+        world.spawn(PathCamera);
+        run(&mut world);
+        assert!(ramps(&mut world).is_empty());
+    }
+
+    #[test]
+    fn the_ramp_stays_until_it_is_set_again() {
+        let mut world = world_with(2.0);
+        let camera = world.spawn(PathCamera).id();
+        run(&mut world);
+        run(&mut world);
+        assert_eq!(
+            world.get::<DisplayGamma>(camera).copied(),
+            Some(DisplayGamma { inverse_gamma: 0.5 })
+        );
+        world.insert_resource(GammaOption(0.5));
+        run(&mut world);
+        assert_eq!(
+            world.get::<DisplayGamma>(camera).copied(),
+            Some(DisplayGamma { inverse_gamma: 2.0 })
+        );
+        world.insert_resource(GammaOption(1.0));
+        run(&mut world);
+        assert!(world.get::<DisplayGamma>(camera).is_none());
     }
 }
