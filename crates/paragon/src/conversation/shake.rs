@@ -23,6 +23,20 @@ const DT: f64 = 0.009_999_999_776_482_582;
 /// The double holding pi's float (0x00AF14C8), which the cosine interpolation multiplies by.
 const PI: f64 = 3.141_592_741_012_573_2;
 
+/// The double 0.5 (0x00AE70F8) the cosine interpolation halves `1 - cos` by (0x00A3C0E7).
+const HALF: f64 = 0.5;
+
+/// `CutsceneShake_CosineInterpolate` (0x00A3C0C0): the value `x` of the way from `a` to `b`, eased by a half cosine: the weight
+/// (1 - cos(x pi)) / 2 on `b`, one less it on `a`. The angle `x pi` is stored as a float before `_CIcos` (0x00A3C0CA) and the cosine
+/// as a float after it (0x00A3C0D7); the weight and the blend stay on the x87 stack, and only the result is stored as a float
+/// (0x00A3C0FB). `x` is not clamped: outside 0 to 1 the cosine simply goes on.
+pub fn cutscene_shake_cosine_interpolate(a: f32, b: f32, x: f32) -> f32 {
+    let angle = (f64::from(x) * PI) as f32;
+    let cosine = f64::from(angle).cos() as f32;
+    let weight = (1.0 - f64::from(cosine)) * HALF;
+    (weight * f64::from(b) + f64::from(a) * (1.0 - weight)) as f32
+}
+
 /// The CRT's `rand()`.
 struct Rand(u32);
 
@@ -98,8 +112,7 @@ fn fractal(
             let t = (k as f64 * DT) as f32;
             let index = (f64::from(t) / f64::from(period)) as usize;
             let fraction = (t - index as f32 * period) / period;
-            let f = ((1.0 - (f64::from(fraction) * PI).cos()) / 2.0) as f32;
-            let value = coarse[index] * (1.0 - f) + coarse[index + 1] * f;
+            let value = cutscene_shake_cosine_interpolate(coarse[index], coarse[index + 1], fraction);
             *out += value * amplitude;
         }
     }
@@ -253,6 +266,67 @@ mod tests {
                 correlated[at]
             );
         }
+    }
+
+    /// At x = 0 the cosine is 1 and the weight on the second value 0: the first value comes back whole.
+    #[test]
+    fn the_interpolation_at_zero_is_the_first_value() {
+        assert_eq!(cutscene_shake_cosine_interpolate(3.0, -7.0, 0.0), 3.0);
+    }
+
+    /// At x = 1 the angle is pi's float, whose cosine stored as a float is -1: the weight is 1 and the second value comes back.
+    #[test]
+    fn the_interpolation_at_one_is_the_second_value() {
+        assert_eq!(cutscene_shake_cosine_interpolate(3.0, -7.0, 1.0), -7.0);
+    }
+
+    /// At x = 0.5 the weights are a half each (to what pi's float leaves): the mean of the two.
+    #[test]
+    fn the_interpolation_at_a_half_is_the_mean() {
+        let got = cutscene_shake_cosine_interpolate(2.0, 4.0, 0.5);
+        assert!((got - 3.0).abs() < 1e-6, "{got}");
+    }
+
+    /// The ease is a half cosine: a quarter of the way the weight is (1 - cos(pi / 4)) / 2, not a quarter.
+    #[test]
+    fn the_interpolation_eases_by_a_half_cosine_not_linearly() {
+        let got = cutscene_shake_cosine_interpolate(0.0, 1.0, 0.25);
+        assert!((got - 0.146_446_6).abs() < 1e-6, "{got}");
+        // The weight on the first is one less the weight on the second.
+        let back = cutscene_shake_cosine_interpolate(1.0, 0.0, 0.25);
+        assert!((back - 0.853_553_4).abs() < 1e-6, "{back}");
+    }
+
+    /// x is not clamped: past 1 the cosine goes on, back to the first value at 2 through the mean at 1.5.
+    #[test]
+    fn the_interpolation_does_not_clamp_x() {
+        assert_eq!(cutscene_shake_cosine_interpolate(3.0, -7.0, 2.0), 3.0);
+        let got = cutscene_shake_cosine_interpolate(2.0, 4.0, 1.5);
+        assert!((got - 3.0).abs() < 1e-5, "{got}");
+    }
+
+    /// The angle is stored as a float before the cosine (0x00A3C0CA). At x = 3 x 2^22 the product with pi's float is the whole
+    /// number 39530385, which a float holds only to a multiple of 4: the cosine is taken of 39530384, a radian less, about 0.100033
+    /// past a whole turn, so the weight is about 0.0025. The unrounded angle would give about 0.2732.
+    #[test]
+    fn the_interpolation_takes_the_cosine_of_the_angle_as_a_float() {
+        let got = cutscene_shake_cosine_interpolate(0.0, 1.0, 12_582_912.0);
+        assert!((got - 0.002_499_6).abs() < 1e-4, "{got}");
+    }
+
+    /// The fractal noise reads its coarse values through the interpolation: a sample on a coarse value's own time is that value
+    /// (x = 0), and one between two of them lies between them. One octave at 1 Hz over 2 s: coarse values at 0 s and 1 s.
+    #[test]
+    fn the_fractal_noise_reads_its_coarse_values_by_the_interpolation() {
+        let table = noise(2.0, 7, 1.0, 1, false, 0.0, 0.0, 0.0).expect("smooth");
+        let mut rand = Rand(7);
+        let octave_seed = rand.rand() as u32;
+        rand.srand(octave_seed);
+        let coarse = white(&mut rand, 4);
+        assert_eq!(table[0], coarse[0]);
+        let fraction = (0.25f64 * 100.0 * DT) as f32;
+        let want = cutscene_shake_cosine_interpolate(coarse[0], coarse[1], fraction);
+        assert!((table[25] - want).abs() < 1e-6, "{} against {want}", table[25]);
     }
 
     /// A read samples the table at trunc(local / 0.01), and past its end the last sample.
