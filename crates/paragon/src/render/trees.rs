@@ -1015,6 +1015,17 @@ fn still_wind() -> Image {
 /// (`ShadowMaps::Update` 0x00453A26); here it is the area's sun, which `LoadTrees` (0x005C8BEB) sets. Rounded as the
 /// exe rounds it: L.y D.y + L.x D.x + 0 stored as a float (0x0053105B), plus 1, times [`BILLBOARD_WEIGHT_HALF`] stored as
 /// a float (0x0053106F), taken from 1 (0x00531073).
+///
+/// The rest of `UpdateShaderConstants` and where it is: g_vLeafAngleScalars (0x00531387) is `tree_materials`'
+/// `leaf_scalars`; `UpdateAlphaMultiplier` (0x00531231) is [`cut_alpha`]; the light's direction and colour (0x00530DC1)
+/// are set once per material from the area's sun. Left: the eye's azimuth (0x00530F8D..0x00530FDB), which
+/// dao_tree.wesl's `eye_angles` works out and uses only by its sine and cosine, so the wrap into [0, 2 pi) changes
+/// nothing; the irradiance constants (`GetShaderMatrices` 0x00530DE8), there being no light probe for trees; and the
+/// constants made of SpeedTreeRT.DLL's data that the baker does not write and the spt_* shaders dao_tree.wesl ports do
+/// not read: each part's diffuse scale (0x00530DF9..0x00530F4B, 0x00531307..0x00531364), the material ambient and
+/// diffuse colours (0x00530E92, 0x00530F03, 0x0053126F..0x00531302), the leaf lighting adjustment (0x00531238) and the
+/// billboards' normals, binormals and tangents (0x00531087..0x0053122B), whose place the billboard quad's own frame
+/// takes.
 fn billboard_weight(toward_sun: Vec3, forward: Vec3) -> f32 {
     let dot = (f64::from(toward_sun.y) * f64::from(forward.y) + f64::from(toward_sun.x) * f64::from(forward.x)) as f32;
     let half = ((f64::from(dot) + 1.0) * BILLBOARD_WEIGHT_HALF) as f32;
