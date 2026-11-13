@@ -312,9 +312,10 @@ pub(crate) fn step_emitter(
             let along_z = now.transform_vector3(Vec3::Z).normalize_or(Vec3::Z);
             (p, if a.use_normal { n } else { along_z })
         });
-        // InheritVelocityInsteadOfPos: the frame's move over the step (0x0053FCB8-0x0053FD11; the post-load clears the
-        // flag with no inheritance, 0x00561EA4). That the divisor, the graphics singleton's +0x3C, is the step is inferred;
-        // `Vector3::DivideScalar` (0x004D47E0) multiplies by its reciprocal rounded to a float.
+        // InheritVelocityInsteadOfPos: the node's move (+0x470 less +0x480) over the float at the graphics singleton's
+        // +0x3C (0x00C31650, read at 0x0053FCC1-0x0053FCC7), for which the step `h` is passed (0x0053FCB8-0x0053FD11; the
+        // post-load clears the flag with no inheritance, 0x00561EA4). `Vector3::DivideScalar` (0x004D47E0) multiplies by
+        // the divisor's reciprocal rounded to a float.
         let inherited = if emitter.inherit_velocity_instead_of_pos && emitter.particle_inheritance != 0 {
             let moved = Vec3::from(frame.translation) - Vec3::from(previous_frame.translation);
             Vec3::from_array(paragon_core::angle::divide_scalar(moved.to_array(), h))
