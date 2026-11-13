@@ -1246,6 +1246,42 @@ mod tests {
         assert_eq!(flat.portrait, [0.0; 7]);
     }
 
+    /// `GetPortraitBackground` (0x007FE9A0): the record's +0x6C float as it is held (0x007FE9B7), with no rounding,
+    /// clamping or default, so the character file's background is the record's own, fractions and signs kept.
+    #[test]
+    fn the_portrait_background_is_read_back_as_held() {
+        for held in [2.75, -3.5, 0.0, 1000.25] {
+            let portrait = PortraitRecord {
+                background: held,
+                ..PortraitRecord::default()
+            };
+            assert_eq!(portrait.to_list()[5], held);
+            let written = CharData::for_writing(Some(written_hero()), true, &Picks::default(), &portrait, "").unwrap();
+            assert_eq!(written.portrait[5], held);
+        }
+    }
+
+    /// 0x007FE9A0: only +0x6C is read. The other fields never come back as the background, and the background never
+    /// lands in their places.
+    #[test]
+    fn the_portrait_background_is_its_own_field_alone() {
+        let others = PortraitRecord {
+            pitch: 1.0,
+            yaw: 2.0,
+            distance: 3.0,
+            move_h: 4.0,
+            move_v: 5.0,
+            background: 0.0,
+            expression: 7.0,
+        };
+        assert_eq!(others.to_list()[5], 0.0);
+        let alone = PortraitRecord {
+            background: 6.0,
+            ..PortraitRecord::default()
+        };
+        assert_eq!(alone.to_list(), [0.0, 0.0, 0.0, 0.0, 0.0, 6.0, 0.0]);
+    }
+
     /// The preset's name is the list's entry at the slider's value with its fraction cut off, not rounded (the FPU set
     /// to chop at 0x007BFB34), and the written record carries that name as given.
     #[test]
