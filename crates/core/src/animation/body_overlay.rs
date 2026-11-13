@@ -28,18 +28,20 @@ pub struct WeightRequests {
 
 impl WeightRequests {
     /// The weight the requests give together: the largest mode-1 weight (0 if none) times each mode-2 weight (floored at 0),
-    /// clamped to 0..=1 (`Apply` 0x007F4A50).
+    /// clamped to 0..=1 (`Apply` 0x007F4A50). A NaN weight counts as 0 either way, and so does a product that is NaN (an
+    /// infinite weight times 0) or not above 0: the clamp's 0 is always +0.
     pub fn combined(&self) -> f32 {
         let mut largest = 0.0f32;
         let mut scale = 1.0f32;
         for &(weight, mode) in &self.slots {
             match mode {
                 MODE_MAX if largest < weight => largest = weight,
-                MODE_SCALE => scale *= weight.max(0.0),
+                MODE_SCALE => scale *= if 0.0 < weight { weight } else { 0.0 },
                 _ => {}
             }
         }
-        (scale * largest).clamp(0.0, 1.0)
+        let product = scale * largest;
+        if 0.0 < product { product.min(1.0) } else { 0.0 }
     }
 
     /// `AnimWeightRequests::SetRequest` (0x007F4D10): file `weight` and `mode` under `slot` (the list grows to hold it) and
@@ -127,41 +129,125 @@ pub fn slot1_weight(human: bool, male: bool, flag_b29: bool, global_14: f32) -> 
 mod tests {
     use super::*;
 
-    /// The overlay's weight is the strongest raise, scaled down by every scaler, never past 1 or below 0; the first apply
-    /// adds the clip and later ones only move its weight (Apply 0x007F4A50).
-    #[test]
-    fn requests_combine_to_one_clamped_weight() {
+    fn requests(slots: &[(i32, f32)]) -> WeightRequests {
         let mut r = WeightRequests::default();
-        assert_eq!(r.set_request(0, MODE_MAX, 0.4, 0.3, false), None);
-        let first = r.set_request(2, MODE_MAX, 0.8, 0.3, true);
-        assert_eq!(
-            first,
-            Some(Applied::AddClip {
-                weight: 0.8,
-                blend: 0.3
-            })
-        );
-        r.clip_added(true);
-        let w = |a: Option<Applied>| match a {
-            Some(Applied::SetWeight { weight, .. }) => weight,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(w(r.set_request(1, MODE_SCALE, 0.5, -1.0, true)), 0.4);
-        assert_eq!(w(r.set_request(1, MODE_SCALE, -3.0, -1.0, true)), 0.0);
-        assert_eq!(w(r.set_request(1, MODE_SCALE, 9.0, -1.0, true)), 1.0);
-        assert_eq!(w(r.set_request(7, 5, 9.0, -1.0, true)), 1.0);
+        for (i, &(mode, weight)) in slots.iter().enumerate() {
+            r.set_request(i, mode, weight, 0.0, false);
+        }
+        r
     }
 
-    /// A clip that failed to be added is added again at the next apply.
+    /// Without an animation object Apply does nothing: no clip added, no weight set (0x007F4A56).
+    #[test]
+    fn without_an_animation_object_nothing_is_applied() {
+        let mut r = WeightRequests::default();
+        assert_eq!(r.set_request(0, MODE_MAX, 0.4, 0.3, false), None);
+        r.clip_added(true);
+        assert_eq!(r.set_request(0, MODE_MAX, 0.4, 0.3, false), None);
+    }
+
+    /// No request, or no mode-1 request, gives the weight 0 (0x007F4A5F).
+    #[test]
+    fn no_raise_gives_weight_zero() {
+        assert_eq!(WeightRequests::default().combined().to_bits(), 0.0f32.to_bits());
+        assert_eq!(requests(&[(MODE_SCALE, 0.5)]).combined().to_bits(), 0.0f32.to_bits());
+    }
+
+    /// The largest mode-1 weight wins; a negative or NaN one never does (0x007F4AD0).
+    #[test]
+    fn the_largest_raise_wins() {
+        assert_eq!(
+            requests(&[(MODE_MAX, 0.4), (MODE_MAX, 0.8), (MODE_MAX, 0.6)]).combined(),
+            0.8
+        );
+        assert_eq!(requests(&[(MODE_MAX, 0.3), (MODE_MAX, f32::NAN)]).combined(), 0.3);
+        assert_eq!(requests(&[(MODE_MAX, -0.5)]).combined().to_bits(), 0.0f32.to_bits());
+    }
+
+    /// Each mode-2 weight scales the result, one not above 0 (NaN too) scaling it to 0 (0x007F4B57).
+    #[test]
+    fn each_scaler_multiplies_floored_at_zero() {
+        assert_eq!(
+            requests(&[(MODE_MAX, 0.8), (MODE_SCALE, 0.5), (MODE_SCALE, 0.5)]).combined(),
+            0.2
+        );
+        assert_eq!(
+            requests(&[(MODE_MAX, 0.8), (MODE_SCALE, -3.0)]).combined().to_bits(),
+            0.0f32.to_bits()
+        );
+        assert_eq!(
+            requests(&[(MODE_MAX, 0.8), (MODE_SCALE, -0.0)]).combined().to_bits(),
+            0.0f32.to_bits()
+        );
+        assert_eq!(
+            requests(&[(MODE_MAX, 0.8), (MODE_SCALE, f32::NAN)])
+                .combined()
+                .to_bits(),
+            0.0f32.to_bits()
+        );
+    }
+
+    /// A slot of any other mode is stored and never counted (0x007F4B38).
+    #[test]
+    fn other_modes_are_not_counted() {
+        assert_eq!(
+            requests(&[(MODE_MAX, 0.5), (0, 0.9), (5, 0.1), (3, 0.0)]).combined(),
+            0.5
+        );
+    }
+
+    /// The product is clamped to 0..=1, anything not above 0 (NaN included) giving +0 (0x007F4B9D).
+    #[test]
+    fn the_product_is_clamped_to_unit() {
+        assert_eq!(requests(&[(MODE_MAX, 0.8), (MODE_SCALE, 9.0)]).combined(), 1.0);
+        assert_eq!(requests(&[(MODE_MAX, 1.0)]).combined(), 1.0);
+        assert_eq!(requests(&[(MODE_MAX, 0.25)]).combined(), 0.25);
+        let nan = requests(&[(MODE_MAX, f32::INFINITY), (MODE_SCALE, 0.0)]).combined();
+        assert_eq!(nan.to_bits(), 0.0f32.to_bits());
+    }
+
+    /// Until the clip is added, each apply asks to add it with the weight and blend; a failed add is tried again
+    /// (0x007F4C03).
     #[test]
     fn a_clip_not_added_is_tried_again() {
         let mut r = WeightRequests::default();
-        r.set_request(0, MODE_MAX, 0.1, 0.0, true);
+        assert_eq!(
+            r.set_request(0, MODE_MAX, 0.4, 0.3, true),
+            Some(Applied::AddClip {
+                weight: 0.4,
+                blend: 0.3
+            })
+        );
         r.clip_added(false);
-        assert!(matches!(
-            r.set_request(0, MODE_MAX, 0.1, 0.0, true),
-            Some(Applied::AddClip { .. })
-        ));
+        assert_eq!(
+            r.set_request(1, MODE_MAX, 0.6, 0.05, true),
+            Some(Applied::AddClip {
+                weight: 0.6,
+                blend: 0.05
+            })
+        );
+    }
+
+    /// Once added, every apply only moves the clip's weight, with the blend given, and the clip stays added (0x007F4BE8).
+    #[test]
+    fn an_added_clip_only_has_its_weight_set() {
+        let mut r = WeightRequests::default();
+        r.set_request(0, MODE_MAX, 0.8, 0.3, true);
+        r.clip_added(true);
+        assert_eq!(
+            r.set_request(1, MODE_SCALE, 0.5, -1.0, true),
+            Some(Applied::SetWeight {
+                weight: 0.4,
+                blend: -1.0
+            })
+        );
+        assert_eq!(
+            r.set_request(1, MODE_SCALE, 0.0, 3.0, true),
+            Some(Applied::SetWeight {
+                weight: 0.0,
+                blend: 3.0
+            })
+        );
     }
 
     /// Heavier chest armour gives a human female a larger overlay; none or +0xB29 gives none (0x006A6D90).
