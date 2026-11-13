@@ -1638,6 +1638,18 @@ pub(crate) fn controller_move(
     let mut slide = walker.slide;
     let stepped = ground.controller_step(start.to_array(), [next.x, next.y], capsule, &others, &mut slide, dt);
     walker.slide = slide;
+    // `CCCreature::SyncPositionFromController` (0x006B2220) reads nothing back while the creature's manual placement is set
+    // (+0x420, the JNZ at 0x006B2240): `UpdateController` (0x006B6880) has moved the capsule all the same (it tests only
+    // +0x770), so the creature stays where it is and its capsule where it went.
+    let manual = f.world.get(object).is_some_and(|o| {
+        o.state
+            .get(paragon_core::movement::MANUAL_PLACEMENT)
+            .is_some_and(|v| *v != 0)
+    });
+    if manual {
+        walker.capsule = Some((at, Vec3::from_array(stepped.feet)));
+        return at;
+    }
     if stepped.grounded {
         Vec3::from_array(stepped.feet)
     } else {
@@ -1765,6 +1777,161 @@ mod physics_tests {
             "another, and no mover"
         );
         assert!(ray_clear(None, &probe(Some(NEAR_FEET), None), at), "the mover alone");
+    }
+
+    /// Fixture: how far a test's step goes along x.
+    const STEP: f32 = 0.3;
+    /// Fixture: a test's frame.
+    const FRAME: f32 = 1.0 / 30.0;
+    /// Fixture: how high a falling creature starts.
+    const START_Z: f32 = 5.0;
+    /// Fixture: the ground's z the host answers.
+    const GROUND_Z: f32 = 2.0;
+
+    /// A scene with a floor whose top is z 0, 40 m square about the origin (a tree's box, which the walk's mask meets),
+    /// or none.
+    fn floor(with: bool) -> crate::movement::ground::Ground {
+        let g = crate::movement::ground::Ground::empty();
+        if with {
+            let added = g.add_trees(&[daolib_sys::TreeActor {
+                objects: std::sync::Arc::new(vec![daolib_sys::TreeObject {
+                    kind: 2,
+                    position: [0.0, 0.0, -0.5],
+                    dimensions: [20.0, 20.0, 0.5],
+                    angles: [0.0; 3],
+                }]),
+                at: [0.0; 3],
+                yaw: 0.0,
+                scale: 1.0,
+            }]);
+            assert_eq!(added, 1);
+        }
+        g
+    }
+
+    /// A world with one creature in an area, at `at`.
+    fn one_creature(at: [f32; 3]) -> (crate::scripting::ScriptWorld, u32) {
+        let mut w = paragon_core::World::default();
+        let area = w.add(paragon_core::ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let id = w.add(paragon_core::ObjectType::Creature, "c", "c", area, at);
+        (crate::scripting::ScriptWorld(w), id)
+    }
+
+    /// A host whose ground is at [`GROUND_Z`] everywhere, and nothing overlaps.
+    struct Ground2;
+    impl paragon_core::Data for Ground2 {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn ground_height(&self, _: [f32; 3]) -> Option<f32> {
+            Some(GROUND_Z)
+        }
+    }
+
+    /// `CCCreature::SyncPositionFromController` (0x006B2220): with its manual placement set (+0x420, 0x006B2240) the creature
+    /// is not placed from its controller and stays exactly where it was, while `UpdateController` (0x006B6880, which tests only
+    /// +0x770) has moved the capsule; the next step goes on from the capsule.
+    #[test]
+    fn sync_position_from_controller_leaves_a_manually_placed_creature() {
+        let ground = floor(true);
+        let at = Vec3::ZERO;
+        let (mut script, id) = one_creature(at.to_array());
+        script
+            .0
+            .get_mut(id)
+            .unwrap()
+            .state
+            .insert(paragon_core::movement::MANUAL_PLACEMENT, 1);
+        let mut walker = Walker::default();
+        let positions = std::collections::HashMap::new();
+        let mut step = |to: f32, walker: &mut Walker| {
+            controller_move(
+                &ground,
+                &mut script,
+                None,
+                id,
+                &positions,
+                at,
+                Vec2::new(to, 0.0),
+                walker,
+                FRAME,
+            )
+        };
+        assert_eq!(step(STEP, &mut walker), at, "the creature does not move");
+        let (was, capsule) = walker.capsule.expect("the capsule apart from the creature");
+        assert_eq!(was, at);
+        assert!((capsule.x - STEP).abs() < 0.01, "the capsule moved: {capsule:?}");
+        assert_eq!(step(2.0 * STEP, &mut walker), at);
+        let (_, capsule) = walker.capsule.expect("still apart");
+        assert!(
+            (capsule.x - 2.0 * STEP).abs() < 0.01,
+            "on from where it was: {capsule:?}"
+        );
+    }
+
+    /// 0x006B2220 where the capsule touched ground below (slot 0x38, IsCollidingDown: byte +0xC, flag bit 4 of `Move`
+    /// 0x00838240): the creature takes the capsule's place, its feet the centre less +0x784, standing on the floor; nothing
+    /// is kept apart.
+    #[test]
+    fn sync_position_from_controller_places_a_grounded_creature_at_its_capsule() {
+        let ground = floor(true);
+        let at = Vec3::ZERO;
+        let (mut script, id) = one_creature(at.to_array());
+        let mut walker = Walker::default();
+        let placed = controller_move(
+            &ground,
+            &mut script,
+            None,
+            id,
+            &std::collections::HashMap::new(),
+            at,
+            Vec2::new(STEP, 0.0),
+            &mut walker,
+            FRAME,
+        );
+        assert!((placed.x - STEP).abs() < 0.01 && placed.y.abs() < 0.01, "{placed:?}");
+        assert!(
+            placed.z > -0.01 && placed.z < crate::movement::ground::controller::SKIN + 0.01,
+            "on the floor: {placed:?}"
+        );
+        assert!(walker.capsule.is_none());
+    }
+
+    /// 0x006B2220 where the capsule touched nothing below (0x006B22B3..0x006B22DF): the creature takes the capsule's x and y
+    /// with its own z (+0x128), not the capsule's, which fell; then `SnapToGround(0)` (0x006B1790) puts the capsule on the
+    /// ground's z (its slot 0x1C) and the creature too only where its capsule overlaps something there, which nothing does.
+    #[test]
+    fn sync_position_from_controller_keeps_a_falling_creatures_z_and_snaps_its_capsule() {
+        let ground = floor(false);
+        let at = Vec3::new(0.0, 0.0, START_Z);
+        let (mut script, id) = one_creature(at.to_array());
+        let mut walker = Walker::default();
+        let placed = controller_move(
+            &ground,
+            &mut script,
+            Some(&Ground2),
+            id,
+            &std::collections::HashMap::new(),
+            at,
+            Vec2::new(STEP, 0.0),
+            &mut walker,
+            FRAME,
+        );
+        assert!((placed.x - STEP).abs() < 0.01 && placed.y.abs() < 0.01, "{placed:?}");
+        assert_eq!(placed.z, START_Z, "its own z, not the capsule's");
+        let (was, capsule) = walker.capsule.expect("the capsule snapped apart");
+        assert_eq!(was, placed);
+        assert_eq!(
+            capsule,
+            Vec3::new(placed.x, placed.y, GROUND_Z),
+            "the capsule on the ground"
+        );
     }
 }
 

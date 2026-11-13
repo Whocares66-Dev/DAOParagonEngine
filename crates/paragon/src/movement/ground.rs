@@ -304,6 +304,22 @@ impl Ground {
         }
     }
 
+    /// An empty scene for a test to put its own shapes in: no level, no rooms, no install, the SDK controller.
+    #[cfg(test)]
+    pub(crate) fn empty() -> Self {
+        Ground(Arc::new(GroundScene {
+            sdk_controller: true,
+            collision: RwLock::new(Collision::new()),
+            chunked: false,
+            sees: HashMap::default(),
+            index: HashMap::default(),
+            connects: HashMap::default(),
+            rooms: Mutex::default(),
+            install: None,
+            owners: Mutex::default(),
+        }))
+    }
+
     /// The placeables' scene [`Ground::read`] made last, for a level with no static physics.
     pub fn placeables_only() -> Option<PlaceablesOnly> {
         PLACEABLES_ONLY.read().ok().and_then(|g| g.clone()).map(PlaceablesOnly)
