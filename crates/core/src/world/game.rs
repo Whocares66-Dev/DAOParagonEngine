@@ -290,6 +290,11 @@ pub trait Data {
     fn m2da_float_hashed(&self, _table: i32, _column_hash: i32, _row: i32) -> Option<f32> {
         None
     }
+    /// A string cell by its column's hashed name (the GDA table's string getter, slot +0x20, given the hash; as
+    /// `GuiFSCommand::GetItemRequirements` 0x00715440 reads a `Label`).
+    fn m2da_string_hashed(&self, _table: i32, _column_hash: i32, _row: i32) -> Option<String> {
+        None
+    }
     /// How many columns a table has, its ID column too (`GetM2DAColumns`).
     fn m2da_columns(&self, _table: i32) -> Option<i32> {
         None

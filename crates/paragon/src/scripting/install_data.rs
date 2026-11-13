@@ -515,6 +515,14 @@ impl paragon_core::Data for InstallData<'_> {
             .map(|n| n as f32)
     }
 
+    fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
+        self.install
+            .worksheet_cell_hashed(table, row, column_hash as u32)
+            .ok()?
+            .text()
+            .map(str::to_owned)
+    }
+
     fn m2da_columns(&self, table: i32) -> Option<i32> {
         i32::try_from(self.install.worksheet_columns(table).ok()?.len()).ok()
     }

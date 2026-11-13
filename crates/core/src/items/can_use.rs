@@ -254,6 +254,131 @@ impl Functions<'_> {
     }
 }
 
+/// `properties` (GDA table 0x62, the immediate at 0x0071569C), whose rows name a requirement's property.
+pub const PROPERTIES: i32 = 98;
+/// "Requires", the head of a requirement's line (the string id at 0x00715543).
+pub const REQUIRES: i32 = 0x5213A;
+/// `properties.NameStrID`'s hash (0x007156BB).
+pub const PROPERTY_NAME: u32 = 0xAFEA_8EFB;
+/// `properties.Label`'s hash, for a property with no name (0x007156EE).
+pub const PROPERTY_LABEL: u32 = 0x1F87_2A59;
+/// `itemprps.IPType`'s hash (0x00715937).
+pub const ITEM_PROPERTY_TYPE: u32 = 0x4FE5_E973;
+/// `itemprps`' name column's hash, a restriction's text (0x00715995).
+pub const ITEM_PROPERTY_NAME: u32 = 0xB133_F6F9;
+/// `itemprps`' label column's hash, for a restriction with no name (0x007159EF).
+pub const ITEM_PROPERTY_LABEL: u32 = 0xB49C_A166;
+/// The line `GetItemRequirements` ends with for a creature that has no slot the item goes in (the wide string at
+/// 0x00B16B08, appended at 0x00715BD6).
+pub const CANNOT_EQUIP_ON_CREATURE: &str = "0;CANNOT_EQUIP_ON_CREATURE;";
+
+/// The creature `GuiFSCommand::GetItemRequirements` (0x00715440) is asked for: the party member, whether it is of its
+/// party's pool (as `MeetsItemRequirement` 0x006ACEB0 asks), and the answer of a restriction's script by the property
+/// (`MeetsItemPropertyCondition` 0x006ACF60).
+pub struct RequirementsCreature<'a> {
+    pub member: &'a crate::views::Member,
+    pub in_pool: bool,
+    pub condition: &'a dyn Fn(i32) -> bool,
+}
+
+/// `GuiFSCommand::GetItemRequirements` 0x00715440's ids: the item, then the creature, each read in turn from one wide
+/// stream by `operator>>(unsigned int&)` ([`read_unsigned`], 0x00715518 and 0x0071552D) and preset 0xFFFFFFFF
+/// (0x00715501), no object, where it reads nothing; after a failed read the stream reads nothing more.
+pub fn get_item_requirements_ids(args: &str) -> (u32, u32) {
+    let mut rest = args;
+    let item = read_unsigned(&mut rest);
+    let creature = item.and_then(|_| read_unsigned(&mut rest));
+    (item.unwrap_or(u32::MAX), creature.unwrap_or(u32::MAX))
+}
+
+/// `GuiFSCommand::GetItemRequirements` (0x00715440): the answer for an item, `<ok>;<text>;` for each line.
+///
+/// Unless the item ignores requirements (0x00755E50), each of its base item's requirements with a property (0x0071562E),
+/// as [`item_requirement`] gives it for the creature: "Requires" (0x5213A), ": ", the value truncated (0x00715652), then
+/// where there is a `properties` table (0x007156A7) " " and the property's name, or " ?(" its label ")" with none; its ok
+/// 1 with no creature, else [`meets_item_requirement`]. Then each property of `IPType` [`RESTRICTION`] (0x00715949): its
+/// name, or "?(" its label ")"; its ok 1 with no creature (0x00715AB5), else the script's. Last, for a creature, an item
+/// with equippable slots none of which it has ([`slot_fits`], 0x00715BB7..0x00715BE2) adds [`CANNOT_EQUIP_ON_CREATURE`].
+/// No item (`GetItemById` 0x005D5870 none, 0x007155D8) is the empty answer.
+pub fn get_item_requirements(
+    d: &dyn Data,
+    item: Option<&crate::views::ItemView>,
+    creature: Option<RequirementsCreature<'_>>,
+) -> String {
+    let Some(item) = item else {
+        return String::new();
+    };
+    let total = |p: i32| {
+        creature
+            .as_ref()
+            .and_then(|c| c.member.attributes.get(&p))
+            .map_or(0.0, |a| a.1)
+    };
+    let mut out = String::new();
+    if !item.properties.contains(&IGNORE_REQUIREMENTS) {
+        let names = d.m2da_rows(PROPERTIES, "").is_some(); // GdaStore::FindTable(0x62), 0x0071569E
+        let requires = d.string(REQUIRES).unwrap_or_default();
+        for index in 0..requirement_count(d, item.base_item) {
+            let (property, value) = match &creature {
+                Some(c) => {
+                    let has = |a: i32| c.member.abilities.contains(&a);
+                    item_requirement(d, item.base_item, item.material, index, Some((&has, &total)))
+                }
+                None => item_requirement(d, item.base_item, item.material, index, None),
+            };
+            if property == 0 {
+                continue;
+            }
+            let ok = creature
+                .as_ref()
+                .is_none_or(|c| meets_item_requirement(total(property), value, c.in_pool));
+            let mut text = format!("{requires}: {}", value as i32);
+            if names {
+                match d
+                    .m2da_int_hashed(PROPERTIES, PROPERTY_NAME as i32, property)
+                    .unwrap_or(0)
+                {
+                    0 => {
+                        let label = d
+                            .m2da_string_hashed(PROPERTIES, PROPERTY_LABEL as i32, property)
+                            .unwrap_or_default();
+                        text += &format!(" ?({label})");
+                    }
+                    name => text += &format!(" {}", d.string(name).unwrap_or_default()),
+                }
+            }
+            out += &format!("{};{text};", u8::from(ok));
+        }
+    }
+    if d.m2da_rows(ITEM_PROPERTIES, "").is_some() {
+        for &property in &item.properties {
+            if d.m2da_int_hashed(ITEM_PROPERTIES, ITEM_PROPERTY_TYPE as i32, property) != Some(RESTRICTION) {
+                continue;
+            }
+            let text = match d
+                .m2da_int_hashed(ITEM_PROPERTIES, ITEM_PROPERTY_NAME as i32, property)
+                .unwrap_or(0)
+            {
+                0 => {
+                    let label = d
+                        .m2da_string_hashed(ITEM_PROPERTIES, ITEM_PROPERTY_LABEL as i32, property)
+                        .unwrap_or_default();
+                    format!("?({label})")
+                }
+                name => d.string(name).unwrap_or_default(),
+            };
+            let ok = creature.as_ref().is_none_or(|c| (c.condition)(property));
+            out += &format!("{};{text};", u8::from(ok));
+        }
+    }
+    if let Some(c) = &creature
+        && !slot_fits(item.slots, available_slots(d, &c.member.tag))
+    {
+        out += CANNOT_EQUIP_ON_CREATURE;
+    }
+    out
+}
+
 /// A creature's place held for an item's use, at the pending step of an item ability (`CSSubActionHandler::UseAbilityPending`
 /// 0x007A8600, 0x007A8715..0x007A8790): the item must be the creature's own, or the party's where the creature is active in the
 /// party; and the stack not used in full by others, or the creature already among them; then the place is made if it is not
@@ -504,6 +629,262 @@ mod tests {
         let negative = format!("-{} -{}", creature.wrapping_neg(), item.wrapping_neg());
         assert_eq!(ask(&mut world, &negative), Some(true));
         assert_eq!(ask(&mut world, &format!("-1 {item}")), None);
+    }
+
+    /// Tables for `GetItemRequirements` (0x00715440): cells by name and by hashed column, the tables there, the talk table.
+    #[derive(Default)]
+    struct Sheets {
+        ints: std::collections::HashMap<(i32, &'static str, i32), i32>,
+        floats: std::collections::HashMap<(i32, &'static str, i32), f32>,
+        strings: std::collections::HashMap<(i32, &'static str, i32), String>,
+        hashed_ints: std::collections::HashMap<(i32, u32, i32), i32>,
+        hashed_strings: std::collections::HashMap<(i32, u32, i32), String>,
+        rows: std::collections::HashMap<i32, Vec<i32>>,
+        talk: std::collections::HashMap<i32, String>,
+    }
+
+    impl Data for Sheets {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            self.ints
+                .iter()
+                .find(|((t, c, r), _)| (*t, *c, *r) == (table, column, row))
+                .map(|(_, v)| *v)
+        }
+
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            self.floats
+                .iter()
+                .find(|((t, c, r), _)| (*t, *c, *r) == (table, column, row))
+                .map(|(_, v)| *v)
+        }
+
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            self.strings
+                .iter()
+                .find(|((t, c, r), _)| (*t, *c, *r) == (table, column, row))
+                .map(|(_, v)| v.clone())
+        }
+
+        fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
+            self.hashed_ints.get(&(table, column_hash as u32, row)).copied()
+        }
+
+        fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
+            self.hashed_strings.get(&(table, column_hash as u32, row)).cloned()
+        }
+
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            self.rows.get(&table).map(|r| r.len() as i32)
+        }
+
+        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+            self.rows.get(&table)?.get(index as usize).copied()
+        }
+
+        fn string(&self, id: i32) -> Option<String> {
+            self.talk.get(&id).cloned()
+        }
+    }
+
+    /// Base item 2 asks 12.9 strength (property 1) and 10 dexterity (property 2); `properties` names strength (string
+    /// 100) and magic (101), dexterity only by its label; restriction 500 is named (string 200), 501 only labelled, 502 is
+    /// of another type; `equipmentlayout` gives every creature slots 0xFF and the tag "dog" 0x100 alone.
+    fn sheets() -> Sheets {
+        let mut s = Sheets::default();
+        s.ints.insert((BITM_BASE, "ReqProp1", 2), 1);
+        s.ints.insert((BITM_BASE, "ReqProp2", 2), 2);
+        s.floats.insert((BITM_BASE, "ReqProp1Val", 2), 12.9);
+        s.floats.insert((BITM_BASE, "ReqProp2Val", 2), 10.0);
+        s.rows.insert(PROPERTIES, vec![1, 2, 4]);
+        s.hashed_ints.insert((PROPERTIES, PROPERTY_NAME, 1), 100);
+        s.hashed_ints.insert((PROPERTIES, PROPERTY_NAME, 4), 101);
+        s.hashed_strings.insert((PROPERTIES, PROPERTY_LABEL, 2), "Dex".into());
+        s.rows.insert(ITEM_PROPERTIES, vec![500, 501, 502]);
+        s.hashed_ints
+            .insert((ITEM_PROPERTIES, ITEM_PROPERTY_TYPE, 500), RESTRICTION);
+        s.hashed_ints
+            .insert((ITEM_PROPERTIES, ITEM_PROPERTY_TYPE, 501), RESTRICTION);
+        s.hashed_ints.insert((ITEM_PROPERTIES, ITEM_PROPERTY_TYPE, 502), 1);
+        s.hashed_ints.insert((ITEM_PROPERTIES, ITEM_PROPERTY_NAME, 500), 200);
+        s.hashed_strings
+            .insert((ITEM_PROPERTIES, ITEM_PROPERTY_LABEL, 501), "Lbl".into());
+        s.rows.insert(EQUIPMENT_LAYOUT, vec![0, 1]);
+        s.strings.insert((EQUIPMENT_LAYOUT, "Tag", 0), "DEFAULT".into());
+        s.strings.insert((EQUIPMENT_LAYOUT, "Tag", 1), "dog".into());
+        s.ints.insert((EQUIPMENT_LAYOUT, "AvailableEquipmentSlots", 0), 0xFF);
+        s.ints.insert((EQUIPMENT_LAYOUT, "AvailableEquipmentSlots", 1), 0x100);
+        s.talk.insert(REQUIRES, "Requires".into());
+        s.talk.insert(100, "Strength".into());
+        s.talk.insert(101, "Magic".into());
+        s.talk.insert(200, "Mages only".into());
+        s
+    }
+
+    fn item(base_item: i32, properties: Vec<i32>, slots: i32) -> crate::views::ItemView {
+        crate::views::ItemView {
+            base_item,
+            properties,
+            slots,
+            ..Default::default()
+        }
+    }
+
+    /// A member with the tag and its properties' totals.
+    fn member(tag: &str, totals: &[(i32, f32)]) -> crate::views::Member {
+        crate::views::Member {
+            tag: tag.into(),
+            attributes: totals.iter().map(|&(p, t)| (p, (-1.0, t))).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn answer(d: &Sheets, item: &crate::views::ItemView, creature: Option<(&crate::views::Member, bool)>) -> String {
+        let condition = |p: i32| p == 500;
+        let creature = creature.map(|(member, in_pool)| RequirementsCreature {
+            member,
+            in_pool,
+            condition: &condition,
+        });
+        get_item_requirements(d, Some(item), creature)
+    }
+
+    /// 0x00715518, 0x0071552D: the item is read first, then the creature, as unsigned numbers; each left 0xFFFFFFFF
+    /// (0x00715501) where nothing is read, and after a failed read the creature is not read.
+    #[test]
+    fn get_item_requirements_0x00715440_reads_the_item_then_the_creature() {
+        assert_eq!(get_item_requirements_ids("5 7"), (5, 7));
+        assert_eq!(get_item_requirements_ids("  5\t7x"), (5, 7));
+        assert_eq!(get_item_requirements_ids("5"), (5, u32::MAX));
+        assert_eq!(get_item_requirements_ids("5 abc"), (5, u32::MAX));
+        assert_eq!(get_item_requirements_ids("abc 7"), (u32::MAX, u32::MAX));
+        assert_eq!(get_item_requirements_ids(""), (u32::MAX, u32::MAX));
+        assert_eq!(get_item_requirements_ids("-1 7"), (u32::MAX, 7));
+    }
+
+    /// 0x007155D8: no item answers the empty string, with a creature or without.
+    #[test]
+    fn get_item_requirements_0x00715440_without_an_item_answers_nothing() {
+        let d = sheets();
+        let m = member("hero", &[]);
+        let condition = |_: i32| false;
+        let creature = RequirementsCreature {
+            member: &m,
+            in_pool: true,
+            condition: &condition,
+        };
+        assert_eq!(get_item_requirements(&d, None, Some(creature)), "");
+        assert_eq!(get_item_requirements(&d, None, None), "");
+    }
+
+    /// 0x0071562E..0x0071584F: each requirement, in order, is "<ok>;Requires: <value truncated> <name>;", a property with no
+    /// name its label in " ?(...)"; with no creature every one is met.
+    #[test]
+    fn get_item_requirements_0x00715440_lists_each_requirement_named_or_labelled() {
+        let d = sheets();
+        assert_eq!(
+            answer(&d, &item(2, vec![], 0), None),
+            "1;Requires: 12 Strength;1;Requires: 10 ?(Dex);"
+        );
+        // A base item with no requirement adds nothing.
+        assert_eq!(answer(&d, &item(3, vec![], 0), None), "");
+    }
+
+    /// 0x007156A7: with no `properties` table a requirement's line ends at its value.
+    #[test]
+    fn get_item_requirements_0x00715440_without_the_properties_table_names_nothing() {
+        let mut d = sheets();
+        d.rows.remove(&PROPERTIES);
+        assert_eq!(answer(&d, &item(2, vec![], 0), None), "1;Requires: 12;1;Requires: 10;");
+    }
+
+    /// 0x00715640 (`MeetsItemRequirement` 0x006ACEB0): a creature of the pool meets a requirement with a total of at least
+    /// the value, or below 1e-6; one outside the pool always.
+    #[test]
+    fn get_item_requirements_0x00715440_a_requirement_is_met_as_meets_item_requirement_says() {
+        let d = sheets();
+        let sword = item(2, vec![], 0);
+        let short = member("hero", &[(1, 12.0), (2, 9.0)]);
+        assert_eq!(
+            answer(&d, &sword, Some((&short, true))),
+            "0;Requires: 12 Strength;0;Requires: 10 ?(Dex);"
+        );
+        let enough = member("hero", &[(1, 12.9), (2, 10.0)]);
+        assert_eq!(
+            answer(&d, &sword, Some((&enough, true))),
+            "1;Requires: 12 Strength;1;Requires: 10 ?(Dex);"
+        );
+        let none = member("hero", &[]);
+        assert_eq!(
+            answer(&d, &sword, Some((&none, true))),
+            "1;Requires: 12 Strength;1;Requires: 10 ?(Dex);"
+        );
+        assert_eq!(
+            answer(&d, &sword, Some((&short, false))),
+            "1;Requires: 12 Strength;1;Requires: 10 ?(Dex);"
+        );
+    }
+
+    /// 0x00715625 (`GetRequirement` 0x00755270 given the creature): with Combat Magic and more magic than strength the
+    /// strength requirement is read, named and met as magic.
+    #[test]
+    fn get_item_requirements_0x00715440_reads_strength_as_magic_for_combat_magic() {
+        let d = sheets();
+        let sword = item(2, vec![], 0);
+        let mut mage = member("hero", &[(1, 5.0), (2, 10.0), (4, 20.0)]);
+        mage.abilities.add_ability(COMBAT_MAGIC);
+        assert_eq!(
+            answer(&d, &sword, Some((&mage, true))),
+            "1;Requires: 12 Magic;1;Requires: 10 ?(Dex);"
+        );
+        let plain = member("hero", &[(1, 5.0), (2, 10.0), (4, 20.0)]);
+        assert_eq!(
+            answer(&d, &sword, Some((&plain, true))),
+            "0;Requires: 12 Strength;1;Requires: 10 ?(Dex);"
+        );
+    }
+
+    /// 0x00715949..0x00715B33: each property of IPType 3, in the item's order, is "<ok>;<name>;" or "<ok>;?(<label>);"; its
+    /// ok 1 with no creature, else the restriction's script's; other properties add nothing.
+    #[test]
+    fn get_item_requirements_0x00715440_lists_each_restriction_with_its_script_answer() {
+        let d = sheets();
+        let staff = item(3, vec![502, 501, 500], 0);
+        assert_eq!(answer(&d, &staff, None), "1;?(Lbl);1;Mages only;");
+        let m = member("hero", &[]);
+        assert_eq!(answer(&d, &staff, Some((&m, true))), "0;?(Lbl);1;Mages only;");
+    }
+
+    /// 0x007155E7: an item that ignores requirements lists none of them, but still its restrictions and the slot test.
+    #[test]
+    fn get_item_requirements_0x00715440_ignoring_requirements_keeps_restrictions_and_the_slot_test() {
+        let d = sheets();
+        let sword = item(2, vec![IGNORE_REQUIREMENTS, 500], 0x10);
+        assert_eq!(answer(&d, &sword, None), "1;Mages only;");
+        let dog = member("dog", &[]);
+        assert_eq!(
+            answer(&d, &sword, Some((&dog, true))),
+            format!("1;Mages only;{CANNOT_EQUIP_ON_CREATURE}")
+        );
+    }
+
+    /// 0x00715BB7..0x00715BE2: a creature with none of the item's equippable slots gets "0;CANNOT_EQUIP_ON_CREATURE;" last;
+    /// an item with no slot, a creature with one of them, or no creature, nothing.
+    #[test]
+    fn get_item_requirements_0x00715440_ends_with_cannot_equip_where_no_slot_fits() {
+        let d = sheets();
+        let armour = item(2, vec![], 0x10);
+        let dog = member("dog", &[(1, 20.0), (2, 20.0)]);
+        let hero = member("hero", &[(1, 20.0), (2, 20.0)]);
+        assert_eq!(
+            answer(&d, &armour, Some((&dog, true))),
+            "1;Requires: 12 Strength;1;Requires: 10 ?(Dex);0;CANNOT_EQUIP_ON_CREATURE;"
+        );
+        assert_eq!(
+            answer(&d, &armour, Some((&hero, true))),
+            "1;Requires: 12 Strength;1;Requires: 10 ?(Dex);"
+        );
+        assert_eq!(answer(&d, &item(3, vec![], 0), Some((&dog, true))), "");
+        assert_eq!(answer(&d, &item(3, vec![], 0x10), None), "");
     }
 
     /// 0x005D58C0: any creature of the world is asked, in the party or not.

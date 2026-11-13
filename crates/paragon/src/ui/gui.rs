@@ -2307,14 +2307,15 @@ impl Host for Hook {
                 })??;
                 Some(ExternalValue::Number(f64::from(u8::from(can))).into())
             }
-            // "<item> <creature>" (0x00715440): requirements.rs. An item that is not there answers the empty string.
+            // "<item> <creature>" (0x00715440): requirements.rs. An item that is not there answers the empty string. Both ids
+            // come in turn from one wide stringstream's `operator>>` (`read_unsigned`, 0x00715518 and 0x0071552D), each preset
+            // 0xFFFFFFFF (0x00715501), which is no object; after a failed read nothing more is read.
             "GetItemRequirements" => {
-                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
-                let item = *n.first()? as u32;
-                let creature = n.get(1).copied().unwrap_or(-1);
+                let (item, creature) = paragon_core::get_item_requirements_ids(args);
+                let creature = i64::from(creature);
                 let tree = self.tree.lock().unwrap();
                 let answer = crate::ui::requirements::answer(&tree, &self.install, &self.talks, item, creature);
-                Some(ExternalValue::String(answer.unwrap_or_default()).into())
+                Some(ExternalValue::String(answer).into())
             }
             // "<ability>": whether abi_base has the row (the crafting screen hides its runes' tab without Awakening's
             // RUNECRAFTING, 410000). `GuiExternal::AbilityExists` 0x0051D130 answers the number 1 or 0 by whether
