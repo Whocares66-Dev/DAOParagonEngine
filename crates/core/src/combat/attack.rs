@@ -1448,10 +1448,6 @@ pub fn combat_humanoid_look(f: &Functions<'_>, appearance: i32) -> bool {
 /// What [`deathblow_choice`] answers where the start handler refuses (the weapon class test): no kill, no clip.
 pub const DEATHBLOW_REFUSED: i32 = -1;
 
-/// anim_base's column the start reads of the target's playing animation (`GdaTables::GetAnimState` 0x005CA710, the hash
-/// 0xE991BD51): a state of 1 sends the automatic choice to the plain death (0x00745F8F).
-const ANIM_STATE_HASH: u32 = 0xE991_BD51;
-
 /// A deathblow's start as `Commands::DeathblowStart` (0x00745E10) decides it: the row of table 102 its attacker plays (0: the
 /// attacker plays animation 107 and a victim dies table 103's plain row 1; [`DEATHBLOW_REFUSED`]: nothing at all), the
 /// placement, and the creature it kills.
@@ -1541,7 +1537,8 @@ pub fn deathblow_choice(
     if crate::effects::has_top_death_effect(o, false) {
         return choice(0, 0, None, "the target is under a death effect".into());
     }
-    if target_playing.is_some_and(|a| data.m2da_int_hashed(0, ANIM_STATE_HASH as i32, a) == Some(1)) {
+    // `GetAnimState` (0x005CA710) of the target's playing animation: a state of 1 sends the choice to the plain death (0x00745F8F).
+    if target_playing.is_some_and(|a| crate::animation::rows::is_lying(data, a)) {
         return choice(0, 0, victim, "the target's animation is of state 1".into());
     }
     // The target's apr_base row: the script world's, else the host's (a template with no Appearance field leaves the world's at 0).

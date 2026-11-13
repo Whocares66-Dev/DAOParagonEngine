@@ -304,6 +304,11 @@ mod tests {
 
     impl crate::world::game::Data for Rows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (0, "State", 99) => return Some(1),
+                (0, "State", 98) => return Some(2),
+                _ => {}
+            }
             let one = i32::from(matches!(column, "PiercingType" | "WeaponWield"));
             (table == crate::combat::attack::TABLE_SYNC_DEATH && row == 1).then_some(one)
         }
@@ -313,9 +318,6 @@ mod tests {
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             (table == crate::tables::TABLE_APPEARANCE && column == "CombatModelTree" && row == 1)
                 .then(|| "combat_humanoid".into())
-        }
-        fn m2da_int_hashed(&self, table: i32, _: i32, row: i32) -> Option<i32> {
-            (table == 0 && row == 99).then_some(1)
         }
     }
 
@@ -356,6 +358,19 @@ mod tests {
         assert_eq!(choose(Some((ATTACK, true)), 5, None, false).row, 5);
         // A playing animation of anim_base state 1 is the plain death too (0x00745F92).
         assert_eq!(choose(None, 0, Some(99), false).row, 0);
+    }
+
+    /// Only a playing animation whose anim_base State (GetAnimState 0x005CA710) is 1 sends the automatic choice to the plain
+    /// death (0x00745F8F): a State of 2, a row with no State (-1), or no animation playing gets the looked-up row.
+    #[test]
+    fn only_a_playing_animation_of_state_one_gives_the_plain_death() {
+        let lying = choose(None, 0, Some(99), false);
+        assert_eq!((lying.row, lying.victim.is_some()), (0, true));
+        for playing in [Some(98), Some(97), None] {
+            assert_eq!(choose(None, 0, playing, false).row, 1, "{playing:?}");
+        }
+        // A script's row skips the test (0x00745F00).
+        assert_eq!(choose(None, 5, Some(99), false).row, 5);
     }
 
     /// With no target creature (none by that id, or the attacker itself: 0x00745EDB, 0x00745F4E) the row is looked up with

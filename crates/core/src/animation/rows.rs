@@ -62,6 +62,8 @@ mod tests {
                 (TABLE_ANIMATIONS, "Replacement", 110) => Some(120),
                 (TABLE_ANIMATIONS, "Replacement", 130) => Some(0),
                 (1, "Replacement", 140) => Some(150),
+                (TABLE_ANIMATIONS, "State", 260) => Some(-1),
+                (1, "State", 140) => Some(1),
                 _ => None,
             }
         }
@@ -112,6 +114,37 @@ mod tests {
         // A creature (Stub::ReturnThis 0x0079AF30) lacking the same row does take its replacement, the row masked to 16 bits.
         assert_eq!(play_target(&Rows, 100, true, |r| r == 110), Some(110));
         assert_eq!(play_target(&Rows, 0x1_0064, true, |r| r == 110), Some(110));
+    }
+
+    /// GetAnimState (0x005CA710) answers the row's State cell from the Animations table, a stored 0 as 0.
+    #[test]
+    fn a_row_answers_its_state_cell() {
+        assert_eq!(get_anim_state(&Rows, 250), STATE_LYING);
+        assert_eq!(get_anim_state(&Rows, 1), 0);
+    }
+
+    /// A row with no State, a row the table lacks, or a cell only another table has answers -1 (0x005CA735).
+    #[test]
+    fn a_missing_state_answers_minus_one() {
+        assert_eq!(get_anim_state(&Rows, 100), -1, "row without the cell");
+        assert_eq!(get_anim_state(&Rows, 9999), -1, "row the table lacks");
+        assert_eq!(get_anim_state(&Rows, 140), -1, "only table 1 has it");
+        assert!(!is_lying(&Rows, 140));
+    }
+
+    /// A stored State of -1 answers -1, the same as none.
+    #[test]
+    fn a_stored_minus_one_state_answers_like_none() {
+        assert_eq!(get_anim_state(&Rows, 260), get_anim_state(&Rows, 9999));
+        assert_eq!(get_anim_state(&Rows, 260), -1);
+    }
+
+    /// The row is looked up as given, not masked (0x005CA71E pushes it unchanged).
+    #[test]
+    fn the_state_row_is_looked_up_unmasked() {
+        assert_eq!(get_anim_state(&Rows, 0x1_0000 | 250), -1);
+        assert!(!is_lying(&Rows, 0x1_0000 | 250));
+        assert!(is_lying(&Rows, 250));
     }
 
     /// GetAnimReplacement (0x005CA6E0) answers the row's Replacement cell from the Animations table (table 0).
