@@ -781,6 +781,29 @@ pub fn read_unsigned(rest: &mut &str) -> Option<u32> {
     Some(if negative { value.wrapping_neg() } else { value })
 }
 
+/// The next int a wide string stream reads, `basic_istream<wchar_t>::operator>>(int&)` 0x004110F0 as the fscommands'
+/// argument streams use it: blanks skipped, a sign and decimal digits up to the first other character, `rest` left after
+/// them. No digits or a number past an int (`_Stolx`'s range) fails, the value left as it was; the caller's stream reads
+/// nothing more after a failure.
+pub fn read_int(rest: &mut &str) -> Option<i32> {
+    let s = rest.trim_start();
+    let (negative, s) = match s.as_bytes().first() {
+        Some(b'-') => (true, &s[1..]),
+        Some(b'+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    let magnitude: u64 = s[..end].parse().ok()?;
+    let value = i32::try_from(if negative {
+        -(magnitude as i128)
+    } else {
+        magnitude as i128
+    })
+    .ok()?;
+    *rest = &s[end..];
+    Some(value)
+}
+
 /// `IsAbilityAvailable`'s tests (0x0071BEF0, [`Functions::ability_available`]) over a creature's level, what it has and its
 /// attributes' bases.
 pub fn ability_open(

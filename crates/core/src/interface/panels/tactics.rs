@@ -134,6 +134,8 @@ const TARGET_ENEMY: i32 = 3; // 0x007AC000
 const BIT_SELF: i32 = 1;
 const BIT_ENEMY: i32 = 4; // 0x007AC000
 const BIT_OTHER: i32 = 2; // 0x007AC000
+/// The creature `ListTacticAbilities` asks for when its argument has no number: the preset 0xFFFFFFFF (0x0071504F).
+pub const LIST_TACTIC_ABILITIES_NO_CREATURE: u32 = 0xFFFF_FFFF;
 /// `IsCommandValid`'s "no item" (0x007B00FE compares the item with -1).
 const NO_ITEM: i32 = -1;
 
@@ -281,6 +283,27 @@ impl Lists<'_> {
                 use_type == 4 && show != 0 && (!filter || aoe != 0)
             })
             .collect()
+    }
+
+    /// `GuiFSCommand::ListTacticAbilities` 0x00714FD0, "<creature> <target> <base>": the abilities `ListAbilities`
+    /// (0x007AED50, [`Self::abilities`]) offers, the ids the movie gets as `_root.fsc_retval`'s int array. The three are
+    /// read in turn from one wide stringstream, the creature as an unsigned int (0x00715057, [`crate::read_unsigned`]),
+    /// the others as ints (0x0071506D, 0x00715083, [`crate::read_int`]); one that finds no number keeps its preset and
+    /// the stream reads nothing more: the creature [`LIST_TACTIC_ABILITIES_NO_CREATURE`], the target and base 0.
+    pub fn list_tactic_abilities(&self, args: &str) -> Vec<i32> {
+        let mut rest = args;
+        let mut creature = LIST_TACTIC_ABILITIES_NO_CREATURE;
+        let (mut target, mut base) = (0, 0);
+        if let Some(c) = crate::read_unsigned(&mut rest) {
+            creature = c;
+            if let Some(t) = crate::read_int(&mut rest) {
+                target = t;
+                if let Some(b) = crate::read_int(&mut rest) {
+                    base = b;
+                }
+            }
+        }
+        self.abilities(creature, target, base)
     }
 
     /// 0x007AEF50: the creature's abilities whose UseType is 2 (a mode) and ShowInTactics is set.
@@ -692,6 +715,145 @@ mod tests {
             party_items: &[],
         };
         lists.abilities(CREATURE, target, base)
+    }
+
+    /// `ListTacticAbilities` 0x00714FD0 over the fixture's tables and these members, given its argument.
+    fn list_tactic_abilities(members: &[Member], args: &str) -> Vec<i32> {
+        let tables = tables();
+        let ability = |a| ability_columns(a);
+        Lists {
+            ability: &ability,
+            tables: &tables,
+            members,
+            pool: &[],
+            hero: 0,
+            party_items: &[],
+        }
+        .list_tactic_abilities(args)
+    }
+
+    /// 0x00714FD0 reads "<creature> <target> <base>" in turn from one stream: blanks skipped before each, a sign and
+    /// decimal digits up to the first other character.
+    #[test]
+    fn list_tactic_abilities_reads_creature_target_and_base_in_turn() {
+        let members = [member(&[1, 2, 3])];
+        assert_eq!(
+            list_tactic_abilities(&members, &format!("{CREATURE} 1 {FILTERING_BASE}")),
+            [2]
+        );
+        assert_eq!(
+            list_tactic_abilities(&members, &format!("  {CREATURE}\t1   {FILTERING_BASE}")),
+            [2]
+        );
+        assert_eq!(
+            list_tactic_abilities(&members, &format!("+{CREATURE} -1 +{FILTERING_BASE}junk")),
+            [2]
+        );
+        assert_eq!(
+            list_tactic_abilities(&members, &format!("{CREATURE} 1 {PLAIN_BASE}")),
+            [1, 2, 3]
+        );
+    }
+
+    /// 0x00714FD0: a value whose read finds no number keeps its preset, the creature 0xFFFFFFFF (0x0071504F), the target
+    /// and base 0.
+    #[test]
+    fn list_tactic_abilities_keeps_the_presets_without_numbers() {
+        let preset = Member {
+            id: LIST_TACTIC_ABILITIES_NO_CREATURE,
+            ..member(&[1, 2, 3])
+        };
+        assert_eq!(list_tactic_abilities(&[preset.clone()], ""), [1, 2, 3]);
+        assert_eq!(list_tactic_abilities(&[preset], "x"), [1, 2, 3]);
+        assert!(list_tactic_abilities(&[member(&[1, 2, 3])], "").is_empty());
+        assert_eq!(
+            list_tactic_abilities(&[member(&[1, 2, 3])], &CREATURE.to_string()),
+            [1, 2, 3]
+        );
+    }
+
+    /// 0x00714FD0: after a failed read the stream reads nothing more; a number that follows is not taken.
+    #[test]
+    fn list_tactic_abilities_reads_nothing_after_a_failure() {
+        let members = [member(&[1, 2, 3])];
+        assert_eq!(
+            list_tactic_abilities(&members, &format!("{CREATURE} x {FILTERING_BASE}")),
+            [1, 2, 3]
+        );
+        assert_eq!(
+            list_tactic_abilities(&members, &format!("{CREATURE} 1.5 {FILTERING_BASE}")),
+            [1, 2, 3]
+        );
+        assert!(list_tactic_abilities(&members, &format!("x {CREATURE} 1 {FILTERING_BASE}")).is_empty());
+    }
+
+    /// 0x00714FD0: an int read past the int range fails (0x004110F0), not wrapped; the unsigned creature read negates a
+    /// minus modulo 2^32 (0x00454190) and fails past the unsigned range.
+    #[test]
+    fn list_tactic_abilities_fails_ints_past_their_range_and_wraps_a_negative_creature() {
+        let members = [member(&[1, 2, 3])];
+        // 2^32 + 10 would wrap to the filtering base.
+        assert_eq!(
+            list_tactic_abilities(&members, &format!("{CREATURE} 1 4294967306")),
+            [1, 2, 3]
+        );
+        assert_eq!(
+            list_tactic_abilities(&members, &format!("{CREATURE} 4294967297 {FILTERING_BASE}")),
+            [1, 2, 3]
+        );
+        assert_eq!(
+            list_tactic_abilities(&members, &format!("{CREATURE} -2147483649 {FILTERING_BASE}")),
+            [1, 2, 3]
+        );
+        assert_eq!(
+            list_tactic_abilities(&members, &format!("{CREATURE} -2147483648 {FILTERING_BASE}")),
+            [2]
+        );
+        assert_eq!(
+            list_tactic_abilities(
+                &members,
+                &format!("-{} 1 {FILTERING_BASE}", (1u64 << 32) - u64::from(CREATURE))
+            ),
+            [2]
+        );
+        let preset = Member {
+            id: LIST_TACTIC_ABILITIES_NO_CREATURE,
+            ..member(&[1, 2, 3])
+        };
+        assert_eq!(list_tactic_abilities(&[preset.clone()], "-1"), [1, 2, 3]);
+        assert_eq!(
+            list_tactic_abilities(&[preset], &format!("4294967296 1 {FILTERING_BASE}")),
+            [1, 2, 3]
+        );
+    }
+
+    /// 0x00714FD0 gives `ListAbilities` (0x007150AF) the creature, target and base in that order, and answers every id it
+    /// lists in its order (talents, spells, skills).
+    #[test]
+    fn list_tactic_abilities_answers_list_abilities_in_order() {
+        let members = [member(&[3, 2, 1])];
+        assert_eq!(list_tactic_abilities(&members, &format!("{CREATURE} 1 0")), [1, 2, 3]);
+        assert_eq!(
+            list_tactic_abilities(&members, &format!("{CREATURE} {FILTERING_BASE} 1")),
+            [1, 2, 3]
+        );
+        assert_eq!(
+            list_tactic_abilities(&members, &format!("{CREATURE} 1 {FILTERING_BASE}")),
+            [2]
+        );
+    }
+
+    /// 0x00714FD0 with nothing listed still answers an empty array (count 0, 0x007150DA).
+    #[test]
+    fn list_tactic_abilities_answers_empty_when_nothing_is_listed() {
+        assert_eq!(
+            list_tactic_abilities(&[], &format!("{CREATURE} 1 0")),
+            Vec::<i32>::new()
+        );
+        assert_eq!(
+            list_tactic_abilities(&[member(&[1, 3])], &format!("{CREATURE} 1 {FILTERING_BASE}")),
+            Vec::<i32>::new()
+        );
     }
 
     /// 0x007AED6E: no creature for the id, nothing listed (the false of 0x007AED62).
