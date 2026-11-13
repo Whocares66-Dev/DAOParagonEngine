@@ -644,6 +644,52 @@ mod tests {
         }
     }
 
+    /// `IsPositionBlending` (0x006C3240) is `HasBehaviour` (0x006C29F0) of kind 0 under key 0: true exactly while that record
+    /// is in the list.
+    #[test]
+    fn position_blending_is_a_position_blend_in_the_list() {
+        let mut rig = Rig::default();
+        assert!(!rig.is_position_blending());
+        rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
+        assert!(rig.is_position_blending());
+        rig.remove_behaviour(POSITION_BLEND, POSITION_KEY);
+        assert!(!rig.is_position_blending());
+    }
+
+    /// No other record counts: other kinds under key 0, other kinds under other keys.
+    #[test]
+    fn position_blending_counts_no_other_record() {
+        let mut rig = Rig::default();
+        rig.add_behaviour(ROTATION_BLEND, POSITION_KEY);
+        rig.add_behaviour(LOOK_AT, LOOK_AT_KEY);
+        rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
+        rig.add_behaviour(CUTSCENE_CAMERA, 5);
+        assert!(!rig.is_position_blending());
+        let mut orbit = Rig::default();
+        orbit.add_behaviour(ORBIT, POSITION_KEY);
+        assert!(!orbit.is_position_blending());
+    }
+
+    /// A timed `SetPosition` (0x006C45F0) starts a position blend; one with no seconds or under 1e-6 m starts none; the
+    /// blend's end (`UpdatePositionBlend` 0x006C2580 answering over) takes it out of the list.
+    #[test]
+    fn position_blending_follows_a_timed_move() {
+        let mut rig = Rig::default();
+        rig.set_position([2.0, 0.0, 0.0, 0.0], 0.0, 0);
+        assert!(!rig.is_position_blending());
+        rig.set_position([2.0, 0.0, 0.0, 0.0], 1.0, 0);
+        assert!(!rig.is_position_blending());
+        rig.set_position([2.0, 1.0, 0.0, 0.0], 0.5, 0);
+        assert!(rig.is_position_blending());
+        rig.update_blends(0.1);
+        assert!(rig.is_position_blending());
+        for _ in 0..10 {
+            rig.update_blends(0.1);
+        }
+        assert_eq!(rig.place, [2.0, 1.0, 0.0, 0.0]);
+        assert!(!rig.is_position_blending());
+    }
+
     /// `CameraRigBehaviour::CameraRigBehaviour` (0x006C23F0) clears every record the pool hands out: a new record holds no
     /// data, also where it takes the place of a filled one under its key, and running it moves nothing.
     #[test]
