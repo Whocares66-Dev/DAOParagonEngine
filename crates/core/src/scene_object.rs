@@ -325,6 +325,33 @@ pub fn attach_effect_object<'a>(names: impl IntoIterator<Item = &'a str>) -> Opt
         .position(|name| name.eq_ignore_ascii_case(EFFECT_OBJECT_NODE))
 }
 
+/// `VfxManager::AddEffectToScene` (0x0079D410): the scene a visual effect is added to, or none, where the effect is not
+/// added and its placement fails (`VfxManager::FinishPlacement` 0x0079D9F0 then removes it, 0x0079DA2F).
+///
+/// `current` is the scene shown (the graphics' slot +0x24, CALL 0x0079D41D), the choice where nothing below replaces it.
+/// `crust_target` is given where the effect has a crust target (0x0079D42B): the scene that target is in (its slot
+/// +0xA4, CALL 0x0079D438), taken whole, so a target in no scene leaves the effect in none and its owner is not asked.
+/// `owner` is given where the effect has no crust target and its owner (+0x450) is a game object drawn by a model
+/// (`CClientExoApp::GetGameObjectById` 0x005D5840 at 0x0079D451): the scene that model is in, taken whole as well: a
+/// creature's from its animated model (`AnimBase::GetSceneInstance` 0x00A5CBA0, CALL 0x0079D482), any other object's
+/// from its model's +0x62C (0x0079D49D). An effect with no owner (-1, 0x0079D447), with one that is no game object (an
+/// area: 0x0079D45A) or with one that has no model (0x0079D47E, 0x0079D492) keeps the current scene.
+///
+/// Left: the scene's own add (the effect's slot +0x104, CALL 0x0079D4B3) is the caller's, which spawns the effect in
+/// the scene answered. The owner's slots +0x18 and +0x8 are each called twice (0x0079D463 and 0x0079D470, 0x0079D48E
+/// and 0x0079D49B): the same getter answering the same object. The -8 on the crust target (0x0079D42D) is its
+/// interface's offset in its object.
+pub fn add_effect_to_scene<S>(
+    current: Option<S>,
+    crust_target: Option<Option<S>>,
+    owner: Option<Option<S>>,
+) -> Option<S> {
+    match (crust_target, owner) {
+        (Some(scene), _) | (None, Some(scene)) => scene,
+        (None, None) => current,
+    }
+}
+
 /// `GraphicsStructures::CrustHookMap::HasSameNodeCounts` (0x00562E50): whether `CrustHookMap::AttachObject` (0x00562FE0,
 /// CALL 0x00563025) may pair this map's crust nodes with the other's. `own` is the hook id of each crust node this map
 /// holds and `other` of each the other map holds, one entry per node, as `CrustHookMap::AddNode` (0x00563450) files a
@@ -1123,5 +1150,47 @@ mod tests {
             kept = Some(material);
         }
         assert_eq!(kept, Some(1));
+    }
+
+    /// 0x0079D447, 0x0079D45A: an effect with no crust target and no owner that is a game object with a model (none,
+    /// or an area) is added to the scene shown (0x0079D41D).
+    #[test]
+    fn add_effect_to_scene_without_target_or_owner_takes_the_scene_shown() {
+        assert_eq!(add_effect_to_scene(Some(1), None, None), Some(1));
+    }
+
+    /// 0x0079D438: a crust target's scene is the one taken, whatever is shown and wherever the owner is.
+    #[test]
+    fn add_effect_to_scene_takes_the_crust_targets_scene_over_every_other() {
+        assert_eq!(add_effect_to_scene(Some(1), Some(Some(2)), Some(Some(3))), Some(2));
+        assert_eq!(add_effect_to_scene(Some(1), Some(Some(2)), None), Some(2));
+        assert_eq!(add_effect_to_scene(None, Some(Some(2)), None), Some(2));
+    }
+
+    /// 0x0079D43A-0x0079D43C: a crust target in no scene leaves the effect in none; the jump passes the owner's
+    /// branch and the shown scene is already written over.
+    #[test]
+    fn add_effect_to_scene_with_a_crust_target_in_no_scene_adds_to_none() {
+        assert_eq!(add_effect_to_scene(Some(1), Some(None), Some(Some(3))), None);
+        assert_eq!(add_effect_to_scene(Some(1), Some(None), None), None);
+    }
+
+    /// 0x0079D482, 0x0079D49D: with no crust target, the owner's model's scene is taken, not the one shown.
+    #[test]
+    fn add_effect_to_scene_takes_the_owners_scene_over_the_one_shown() {
+        assert_eq!(add_effect_to_scene(Some(1), None, Some(Some(3))), Some(3));
+        assert_eq!(add_effect_to_scene(None, None, Some(Some(3))), Some(3));
+    }
+
+    /// 0x0079D487, 0x0079D49D: an owner whose model is in no scene leaves the effect in none, though a scene is shown.
+    #[test]
+    fn add_effect_to_scene_with_an_owner_in_no_scene_adds_to_none() {
+        assert_eq!(add_effect_to_scene(Some(1), None, Some(None)), None);
+    }
+
+    /// 0x0079D4A4-0x0079D4BD: with no scene shown and none from a target or an owner the effect is not added.
+    #[test]
+    fn add_effect_to_scene_with_no_scene_at_all_adds_to_none() {
+        assert_eq!(add_effect_to_scene::<u32>(None, None, None), None);
     }
 }

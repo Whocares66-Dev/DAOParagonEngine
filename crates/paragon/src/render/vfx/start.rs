@@ -655,6 +655,19 @@ pub(crate) fn start_effects(
         if at_location && asset.row.crust {
             continue;
         }
+        // The scene the effect is added to (`VfxManager::AddEffectToScene` 0x0079D410). The level is the one scene
+        // drawn, so the scene shown and the scene of any model drawn are its root; an area is no game object, so an
+        // effect at a location has no owner here; a crust row's target is its owner's drawn model (the maker
+        // 0x0079E8A0 asks the owner's slot 0x10C for it).
+        let owner_scene = drawn.get(&object).map(|_| level_root);
+        let scene = paragon_core::scene_object::add_effect_to_scene(
+            Some(level_root),
+            asset.row.crust.then_some(owner_scene),
+            (!at_location).then_some(owner_scene),
+        );
+        let Some(level_root) = scene else {
+            continue;
+        };
         // Any other row the area holds is made at its location, an anchor of its own under the level's root, in world
         // space (0x0079D410: under the area's scene, the location's position and orientation; no hook).
         let anchor = at_location.then(|| {
