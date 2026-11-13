@@ -6849,4 +6849,29 @@ mod load_material_tests {
         assert_eq!(drawn_as(&materials, "static.mat"), first);
         assert!(materials.has_definition("STATIC.MAT"));
     }
+
+    /// GetMaterial (0x004F8370) answers the default material's own name, in any case, with the default itself: it is
+    /// not asked for again when its name is compared without regard to case (0x004F8444, JNZ 0x004F844B).
+    #[test]
+    fn get_material_0x004f8370_the_default_name_in_any_case_is_the_default_itself() {
+        let Some(materials) = materials() else { return };
+        let default = drawn_as(&materials, DEFAULT_MATERIAL);
+        assert_eq!(drawn_as(&materials, &DEFAULT_MATERIAL.to_uppercase()), default);
+        assert_eq!(drawn_as(&materials, &DEFAULT_MATERIAL.to_lowercase()), default);
+    }
+
+    /// GetMaterial (0x004F8370) keeps only a material that loads (LoadMaterial adds it at 0x004F831E): a name that
+    /// loads nothing is answered with the default every time, and asking for it changes nothing a held name draws.
+    #[test]
+    fn get_material_0x004f8370_a_name_that_loads_nothing_is_the_default_each_time() {
+        let Some(materials) = materials() else { return };
+        let default = drawn_as(&materials, DEFAULT_MATERIAL);
+        let held = drawn_as(&materials, STATIC);
+        for _ in 0..2 {
+            assert_eq!(drawn_as(&materials, "NoSuchMaterial.mat"), default);
+            assert_eq!(drawn_as(&materials, "NOSUCHMATERIAL.MAT"), default);
+        }
+        assert_eq!(drawn_as(&materials, STATIC), held);
+        assert!(!materials.has_definition("NoSuchMaterial.mat"));
+    }
 }
