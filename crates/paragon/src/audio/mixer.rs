@@ -1427,6 +1427,60 @@ mod tests {
         assert!(crate::audio::creature_sound::start_voice(&mut m, &l, "none/VO/1_m", Vec3::ZERO, "").is_none());
     }
 
+    /// An app that runs the mixer's frame over `m`, as the game does.
+    fn driven(m: Mixer) -> App {
+        let mut app = App::new();
+        app.init_resource::<Time<Real>>()
+            .init_resource::<Listener>()
+            .init_resource::<Volumes>()
+            .init_resource::<Assets<Clip>>()
+            .insert_resource(m)
+            .add_systems(Update, drive);
+        app
+    }
+
+    // SoundEventInstance::IsPlaying 0x005B6560..0x005B6564, 0x005B6570: an instance with no content (+0x70 null) answers false
+    // and asks nothing. Here the instance without content is an id that holds no voice of the mixer.
+    #[test]
+    fn an_instance_with_no_content_is_not_playing() {
+        let mut m = test_mixer();
+        assert!(!m.alive(0), "nothing was started");
+        // A start that takes no voice (sound off) gives its instance no content.
+        m.off = true;
+        let silent = test_voice(&mut m, "vfx");
+        assert!(!m.alive(silent), "0x005B6570: XOR AL, AL");
+        m.off = false;
+        let started = test_voice(&mut m, "vfx");
+        assert!(!m.alive(silent), "another instance's content is not its own");
+        assert!(!m.alive(started + 1), "an id not given yet");
+    }
+
+    // SoundEventInstance::IsPlaying 0x005B6566..0x005B656E: an instance with content answers what its content's slot +0x10
+    // says, unchanged: true while its event plays, false once it has ended; each instance for its own content alone. The
+    // event here ends as the mixer's frame finds its wave does not load (the bank is not there).
+    #[test]
+    fn an_instance_with_content_plays_until_its_event_ends() {
+        let mut m = test_mixer();
+        let id = test_voice(&mut m, "vfx");
+        assert!(m.alive(id), "started: the event plays");
+        let mut app = driven(m);
+        for _ in 0..5000 {
+            app.update();
+            if !app.world().resource::<Mixer>().alive(id) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            !app.world().resource::<Mixer>().alive(id),
+            "ended: the event no longer plays"
+        );
+        let other = test_voice(&mut app.world_mut().resource_mut::<Mixer>(), "vfx");
+        let m = app.world().resource::<Mixer>();
+        assert!(m.alive(other), "each instance answers for its own event");
+        assert!(!m.alive(id), "and the ended one stays ended");
+    }
+
     // GetChannelGroupPositionMs 0x005BF2C0 for this mixer's one-channel group; none before the voice sounds (no channel).
     #[test]
     fn a_voice_answers_its_position_in_ms_wrapped_in_its_wave() {
