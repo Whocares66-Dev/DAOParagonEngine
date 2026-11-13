@@ -674,4 +674,134 @@ mod tests {
         m.set_track("death", false, false);
         assert_eq!(m.wanted, Some(("death".to_owned(), false)));
     }
+
+    /// The music regions of an area made from a whole save holding one music region (class 5) with the given music fields,
+    /// as the area shown gives them to the music: the save's load (`overlay_area`) and then `area_theme`.
+    fn regions_loaded(music: Option<daolib_sys::save::SavedMusic>) -> Vec<Region> {
+        use bevy::ecs::system::RunSystemOnce;
+        let saved = daolib_sys::save::SavedArea {
+            whole: true,
+            triggers: vec![daolib_sys::save::SavedTrigger {
+                tag: "music_region".into(),
+                position: [10.0, 20.0, 0.0],
+                orientation: [0.0, 0.0, 0.0, 1.0],
+                active: true,
+                trigger_type: Some(5),
+                geometry: vec![[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]],
+                music,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut area = crate::world::area::Area::default();
+        crate::save::savegame::overlay_area(&mut area, &saved, 1);
+        let mut world = World::new();
+        world.insert_resource(crate::world::level::AreaToShow(Some(area)));
+        world.insert_resource(Music::default());
+        world.insert_resource(Mixer::new(std::sync::Arc::new(
+            crate::audio::soundbank::SoundBank::new(std::path::Path::new(".")),
+        )));
+        world.run_system_once(area_theme).expect("the system runs");
+        std::mem::take(&mut world.resource_mut::<Music>().regions)
+    }
+
+    // CCTriggerAudioMusicVolume::LoadFromStruct 0x0079AAA0: 16113 (`PUSH 0x3ef1` at 0x0079AABC) is stored at +0x510, the
+    // enter state, and 16114 (`PUSH 0x3ef2` at 0x0079AAD5) at +0x514, the exit state.
+    #[test]
+    fn a_saved_music_region_takes_its_states_each_from_its_own_field() {
+        let regions = regions_loaded(Some(daolib_sys::save::SavedMusic {
+            enter_state: 4,
+            exit_state: 2,
+            enter_delay_s: 0.0,
+            exit_delay_s: 0.0,
+        }));
+        assert_eq!(regions.len(), 1);
+        let t = regions[0].trigger;
+        assert_eq!((t.enter_state, t.exit_state), (4, 2));
+    }
+
+    // 0x0079AAA0: 16115 (`PUSH 0x3ef3` at 0x0079AAFA) is stored as the float it is at +0x518, the enter delay, and 16116
+    // (`PUSH 0x3ef4` at 0x0079AB1D) at +0x51C, the exit delay (`FSTP float` at 0x0079AB0C and 0x0079AB29): seconds, with
+    // none of the .are's milliseconds, so a delay under a millisecond stays.
+    #[test]
+    fn a_saved_music_region_takes_its_delays_as_the_saves_floats_in_seconds() {
+        let regions = regions_loaded(Some(daolib_sys::save::SavedMusic {
+            enter_state: 0,
+            exit_state: 0,
+            enter_delay_s: 1.5,
+            exit_delay_s: 0.000_25,
+        }));
+        let mut t = regions[0].trigger;
+        assert_eq!(t.enter_delay_s.to_bits(), 1.5_f32.to_bits());
+        assert_eq!(t.exit_delay_s.to_bits(), 0.000_25_f32.to_bits());
+        // Each delay goes with its own state's order.
+        assert_eq!(t.enter(true).map(|o| o.delay_s), Some(1.5));
+        assert_eq!(t.leave(true, GameMode::Explore).map(|o| o.delay_s), Some(0.000_25));
+    }
+
+    // 0x0079AAA0: each read's default is 0 (`MOV dword ptr [ESP + 0x14],0x0` at 0x0079AAC3 and 0x0079AAE2, `FLDZ` at
+    // 0x0079AAEF and 0x0079AB12), so a field the save lacks loads as 0, each apart from the others.
+    #[test]
+    fn a_music_field_the_save_lacks_loads_as_zero() {
+        // None of the four: all 0.
+        let regions = regions_loaded(None);
+        assert_eq!(regions.len(), 1);
+        let t = regions[0].trigger;
+        assert_eq!((t.enter_state, t.exit_state), (0, 0));
+        assert_eq!((t.enter_delay_s.to_bits(), t.exit_delay_s.to_bits()), (0, 0));
+        // The exit state alone: the other three are 0.
+        let regions = regions_loaded(Some(daolib_sys::save::SavedMusic {
+            exit_state: 6,
+            ..Default::default()
+        }));
+        let t = regions[0].trigger;
+        assert_eq!((t.enter_state, t.exit_state), (0, 6));
+        assert_eq!((t.enter_delay_s.to_bits(), t.exit_delay_s.to_bits()), (0, 0));
+        // The enter delay alone.
+        let regions = regions_loaded(Some(daolib_sys::save::SavedMusic {
+            enter_delay_s: 2.0,
+            ..Default::default()
+        }));
+        let t = regions[0].trigger;
+        assert_eq!(
+            (t.enter_state, t.exit_state, t.enter_delay_s, t.exit_delay_s),
+            (0, 0, 2.0, 0.0)
+        );
+    }
+
+    // 0x0079AAB2: `CCTrigger::LoadFromStruct` 0x0079A7E0 runs first on the same struct, so the region has the saved
+    // trigger's tag and its outline, each saved point plus its place, beside its music fields.
+    #[test]
+    fn a_saved_music_region_keeps_the_base_triggers_outline_and_tag() {
+        let regions = regions_loaded(Some(daolib_sys::save::SavedMusic {
+            enter_state: 4,
+            ..Default::default()
+        }));
+        let r = &regions[0];
+        assert_eq!(r.tag, "music_region");
+        assert_eq!(
+            r.outline,
+            [Vec2::new(9.0, 19.0), Vec2::new(11.0, 19.0), Vec2::new(10.0, 21.0)]
+        );
+        assert_eq!(r.trigger.enter_state, 4);
+    }
+
+    // 0x0079AAA0 writes +0x510 to +0x51C and not the inside byte (+0x520): a region just loaded is not held, so a state set
+    // on it by tag (0x00799350) is stored and asks nothing until the party enters.
+    #[test]
+    fn a_music_region_just_loaded_from_a_save_is_not_held() {
+        let regions = regions_loaded(Some(daolib_sys::save::SavedMusic {
+            enter_state: 4,
+            exit_state: 2,
+            enter_delay_s: 1.5,
+            exit_delay_s: 0.25,
+        }));
+        let mut t = regions[0].trigger;
+        assert!(!t.inside);
+        assert_eq!(t.set_state(7), None);
+        assert_eq!(
+            t.enter(true),
+            Some(paragon_core::audio::MusicStateOrder { state: 7, delay_s: 1.5 })
+        );
+    }
 }
