@@ -35,7 +35,7 @@
 //! start is the explore controller's focus plus its pivot offset (0x006960C0: slots 0x30 and 0x34). Not
 //! ported: the icons' and action bars' line of sight (`World::IsRayClear`, mask 0x3024) and room test, a placeable's room
 //! test on a room level (`CCParty::IsObjectInMemberRoom`), the action bar (kind 4: what writes its record, +0xB64, is not
-//! read), the stats flag 8 (`ClassHasMana`; the movie does not read it).
+//! read).
 
 use crate::conversation::dialogue::Talks;
 use crate::render::glow::ObjectGlow;
@@ -121,22 +121,6 @@ pub(crate) struct Stats {
     pub current: i32,
     pub total: i32,
     pub rank: i32,
-}
-
-/// A creature's stats flags (0x00764EB0-0x0076500D): 1 the name; 2 the health bar, for one hostile, in the party or in
-/// combat; 16 dead, 32 hostile, 64 in the party (8, the class's mana, is not set here: the movie does not read it).
-pub(crate) fn stats_flags(hostile: bool, in_party: bool, in_combat: bool, dead: bool) -> i32 {
-    let mut flags = if hostile || in_party || in_combat { 3 } else { 1 };
-    if in_party {
-        flags += 0x40;
-    }
-    if dead {
-        flags += 0x10;
-    }
-    if hostile {
-        flags += 0x20;
-    }
-    flags
 }
 
 /// What a frame's floaties need of the world and the camera, for the layer's update.
@@ -960,22 +944,24 @@ impl Scene for Frame<'_> {
 
     fn stats(&self, owner: u32) -> Stats {
         let name = self.names.get(&owner).cloned().unwrap_or_default();
-        let Some(o) = self.w.get(owner).filter(|o| o.kind == ObjectType::Creature) else {
-            return Stats {
-                flags: 1,
-                name,
-                ..default()
-            };
+        let creature = self.w.get(owner).is_some_and(|o| o.kind == ObjectType::Creature);
+        // The stats' +0x6C, cla_ BUsesMana at the class (property 27's base), as gui.rs's `Stats.ClassHasMana`.
+        let class_has_mana = creature && {
+            let data = crate::scripting::install_data::InstallData::new(self.install, None);
+            paragon_core::uses_mana(Some(&data), paragon_core::property(self.w, owner, 27, 2) as i32)
         };
-        let in_party = self.members.contains(&owner);
-        let hostile = self.hostile(owner);
-        let in_combat = o.state.get("combat_state").copied() == Some(1);
+        let n = paragon_core::floaty_stats::stats_floaty_numbers(
+            self.w,
+            owner,
+            self.members.contains(&owner),
+            class_has_mana,
+        );
         Stats {
-            flags: stats_flags(hostile, in_party, in_combat, self.w.creature_dead(owner)),
+            flags: n.flags,
             name,
-            current: paragon_core::property(self.w, owner, 7, 3) as i32,
-            total: paragon_core::property(self.w, owner, 7, 1) as i32,
-            rank: o.state.get("rank").copied().unwrap_or(0),
+            current: n.current,
+            total: n.total,
+            rank: n.rank,
         }
     }
 
@@ -1460,6 +1446,131 @@ mod tests {
                 held: false,
             })
         }
+    }
+
+    /// A scene whose owners' stats are what the test sets, the rest as [`Still`]'s.
+    struct Plate {
+        still: Still,
+        stats: std::cell::RefCell<Stats>,
+    }
+
+    impl Plate {
+        fn new(shows: bool) -> Self {
+            Self {
+                still: Still { shows },
+                stats: std::cell::RefCell::new(Stats {
+                    flags: 1,
+                    name: "Ser Gilmore".into(),
+                    current: 30,
+                    total: 60,
+                    rank: 1,
+                }),
+            }
+        }
+        fn set(&self, f: impl FnOnce(&mut Stats)) {
+            f(&mut self.stats.borrow_mut());
+        }
+    }
+
+    impl Scene for Plate {
+        fn place(&self, owner: u32) -> Option<Vec3> {
+            self.still.place(owner)
+        }
+        fn world_to_stage(&self, at: Vec3) -> Option<(f32, f32, bool)> {
+            self.still.world_to_stage(at)
+        }
+        fn distance(&self, at: Vec3) -> f32 {
+            self.still.distance(at)
+        }
+        fn mode_shows(&self) -> bool {
+            true
+        }
+        fn stats(&self, _owner: u32) -> Stats {
+            self.stats.borrow().clone()
+        }
+        fn arrow(&self, owner: u32) -> Option<(i32, bool, (i32, i32))> {
+            self.still.arrow(owner)
+        }
+        fn progress(&self, owner: u32) -> Option<SubActionProgress> {
+            self.still.progress(owner)
+        }
+    }
+
+    /// A stats plate for owner 4, past the frame it was made in; its id.
+    fn plate(layer: &mut FloatyLayer, scene: &Plate) -> u32 {
+        layer.set_stats_floaty(4, true);
+        layer.pass(0.1, scene);
+        layer.stats[&4]
+    }
+
+    /// 0x00765041-0x0076506F: sent at the first update (the stored flags start at 0), then only when the flags, the
+    /// current or total health or the rank differ from the last sent; never for the name alone.
+    #[test]
+    fn stats_floaty_update_0x00764e40_sent_only_when_a_number_changes() {
+        let mut layer = FloatyLayer::default();
+        let scene = Plate::new(true);
+        let id = plate(&mut layer, &scene);
+        assert_eq!(layer.pass(0.1, &scene).stats_ids, [id], "the first update sends");
+        assert!(layer.pass(0.1, &scene).stats_ids.is_empty(), "nothing changed");
+        scene.set(|s| s.name = "Duncan".into());
+        assert!(layer.pass(0.1, &scene).stats_ids.is_empty(), "the name alone");
+        let changes: [fn(&mut Stats); 4] = [|s| s.flags = 3, |s| s.current = 29, |s| s.total = 61, |s| s.rank = 2];
+        for change in changes {
+            scene.set(change);
+            assert_eq!(layer.pass(0.1, &scene).stats_ids, [id]);
+            assert!(layer.pass(0.1, &scene).stats_ids.is_empty(), "stored once sent");
+        }
+        scene.set(|s| s.rank = 1);
+        assert_eq!(
+            layer.pass(0.1, &scene).stats_ids,
+            [id],
+            "back to an older value is a change"
+        );
+    }
+
+    /// 0x0076507B-0x007650DB: a send fills the six lists in step: the id, the flags, the name, the healths, the rank.
+    #[test]
+    fn stats_floaty_update_0x00764e40_a_send_fills_the_six_lists_in_step() {
+        let mut layer = FloatyLayer::default();
+        let scene = Plate::new(true);
+        let id = plate(&mut layer, &scene);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.stats_ids, [id]);
+        assert_eq!(b.stats_flags, [1]);
+        assert_eq!(b.stats_names, ["Ser Gilmore"]);
+        assert_eq!(b.stats_current, [30]);
+        assert_eq!(b.stats_total, [60]);
+        assert_eq!(b.stats_ranks, [1]);
+    }
+
+    /// 0x00764E81-0x00764E9B: the name is read at each update, so a send carries the name as it is now, even one changed
+    /// while nothing was sent.
+    #[test]
+    fn stats_floaty_update_0x00764e40_a_send_carries_the_name_as_it_is_now() {
+        let mut layer = FloatyLayer::default();
+        let scene = Plate::new(true);
+        plate(&mut layer, &scene);
+        layer.pass(0.1, &scene);
+        scene.set(|s| s.name = "Duncan".into());
+        layer.pass(0.1, &scene);
+        scene.set(|s| s.current = 10);
+        assert_eq!(layer.pass(0.1, &scene).stats_names, ["Duncan"]);
+    }
+
+    /// 0x00764E7C: the stats are sent after the base update whether or not the plate shows: a hidden plate whose numbers
+    /// change still sends them, and stays hidden.
+    #[test]
+    fn stats_floaty_update_0x00764e40_a_hidden_plate_still_sends() {
+        let mut layer = FloatyLayer::default();
+        let scene = Plate::new(false);
+        let id = plate(&mut layer, &scene);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.stats_ids, [id]);
+        assert!(b.show_ids.is_empty());
+        scene.set(|s| s.current = 5);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.stats_current, [5]);
+        assert!(b.show_ids.is_empty());
     }
 
     /// 0x0063BFA0: full size to 5 m, two thirds from 30 m, linear between; the alpha always 1 (0x0063C020).
@@ -2123,15 +2234,6 @@ mod tests {
         assert_eq!(off.hide_ids, [layer.stats[&4]]);
         layer.set_stats_floaty(4, false);
         assert!(layer.floaties.is_empty());
-    }
-
-    /// 0x00764EB0-0x0076500D.
-    #[test]
-    fn stats_flags_as_the_engine_sets_them() {
-        assert_eq!(stats_flags(false, false, false, false), 1);
-        assert_eq!(stats_flags(true, false, false, false), 3 | 0x20);
-        assert_eq!(stats_flags(false, true, false, false), 3 | 0x40);
-        assert_eq!(stats_flags(false, false, true, true), 3 | 0x10);
     }
 
     /// 0x0063FB80 / 0x00764760 / 0x00765210: a damage signal makes the damager's arrow for 2 s, renewed by the next; it
