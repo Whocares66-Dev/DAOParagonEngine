@@ -253,18 +253,18 @@ pub(crate) fn end(commands: &mut Commands, entity: Entity) {
     }
 }
 
-/// A burst event's arming (`TriggerEmitterBurst`, 0x00549800: byte +0x410 of the EmitType-1 emitters, every one for an empty
-/// name, else the one named).
-fn arm_bursts(emitters: &mut [EmitterSim], is_burst: impl Fn(usize) -> bool, target: Option<usize>) {
-    for sim in emitters {
-        if is_burst(sim.item) && target.is_none_or(|t| t == sim.item) {
-            sim.armed = true;
-        }
+/// A burst event's arming: the emitters core's `trigger_emitter_burst` (0x00549800) picks by their emit type and their
+/// item's name are armed (their +0x410).
+fn arm_bursts(emitters: &mut [EmitterSim], asset: &EffectAsset, name: &str) {
+    let items = &asset.effect.items;
+    let named = emitters.iter().map(|sim| {
+        let item = &items[sim.item];
+        (item.emitter.as_ref().map_or(0, |e| e.kind), item.name.as_str())
+    });
+    let armed: Vec<usize> = paragon_core::scene_object::trigger_emitter_burst(named, name).collect();
+    for at in armed {
+        emitters[at].armed = true;
     }
-}
-
-fn is_burst(asset: &EffectAsset, item: usize) -> bool {
-    asset.effect.items[item].emitter.as_ref().is_some_and(|e| e.kind == 1)
 }
 
 /// Moves each effect's phase on by the frame's step and puts its clip's values on its nodes and
@@ -315,7 +315,7 @@ pub(crate) fn advance_effects(
         }
         let before = effect.time;
         effect.time += step;
-        let mut fired: Vec<Option<usize>> = Vec::new();
+        let mut fired: Vec<&str> = Vec::new();
         if let Some(clip) = &asset.phases[effect.phase]
             && step > 0.0
         {
@@ -324,7 +324,7 @@ pub(crate) fn advance_effects(
                 clip.events
                     .iter()
                     .filter(|(at, _)| *at > before && *at <= effect.time || (before == 0.0 && *at == 0.0))
-                    .map(|(_, item)| *item),
+                    .map(|(_, name)| name.as_str()),
             );
         }
         if let Some(clip) = &asset.phases[effect.phase]
@@ -335,7 +335,12 @@ pub(crate) fn advance_effects(
                 // The duration loops; the events at its start fire again.
                 effect.time -= clip.length;
                 let t = effect.time;
-                fired.extend(clip.events.iter().filter(|(at, _)| *at <= t).map(|(_, item)| *item));
+                fired.extend(
+                    clip.events
+                        .iter()
+                        .filter(|(at, _)| *at <= t)
+                        .map(|(_, name)| name.as_str()),
+                );
             } else {
                 // The clips a phase leaves behind stop outright (0x007EAC30); its own starts at the blend rate.
                 let (phase, stopping) = (effect.phase, effect.stopping);
@@ -351,8 +356,8 @@ pub(crate) fn advance_effects(
                 }
             }
         }
-        for target in fired {
-            arm_bursts(&mut effect.emitters, |item| is_burst(&asset, item), target);
+        for name in fired {
+            arm_bursts(&mut effect.emitters, &asset, name);
         }
         // The active clips, heaviest last as the tree's list has them: the cessation over the fading duration.
         let mut active: Vec<(&PhaseClip, f32, f32)> = Vec::with_capacity(2);
@@ -555,36 +560,6 @@ mod tests {
         assert!(impact_only(&asset([None, clip(1.0), clip(0.0), None])));
         assert!(!impact_only(&asset([None, clip(1.0), clip(2.0), None])));
         assert!(!impact_only(&asset([None, None, None, None])));
-    }
-
-    /// TriggerEmitterBurst (0x00549800): no text arms every burst emitter, a name only its own, and an emitter that is no
-    /// burst never.
-    #[test]
-    fn a_burst_event_with_no_name_arms_every_burst_emitter() {
-        let emitter = daolib_sys::Emitter {
-            kind: 1,
-            ..Default::default()
-        };
-        let sims = || -> Vec<EmitterSim> {
-            (0..3)
-                .map(|item| {
-                    let mut sim = EmitterSim::bare(&emitter);
-                    sim.item = item;
-                    sim
-                })
-                .collect()
-        };
-        let armed = |sims: &[EmitterSim]| sims.iter().map(|s| s.armed).collect::<Vec<_>>();
-        let burst = |item: usize| item != 2;
-        let mut all = sims();
-        arm_bursts(&mut all, burst, None);
-        assert_eq!(armed(&all), [true, true, false]);
-        let mut one = sims();
-        arm_bursts(&mut one, burst, Some(1));
-        assert_eq!(armed(&one), [false, true, false]);
-        let mut not_a_burst = sims();
-        arm_bursts(&mut not_a_burst, burst, Some(2));
-        assert_eq!(armed(&not_a_burst), [false; 3]);
     }
 
     /// FitDurationToVisual: every branch of 0x0079FA70.

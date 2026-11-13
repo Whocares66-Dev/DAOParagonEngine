@@ -114,9 +114,9 @@ pub(crate) struct PhaseClip {
     /// as none.
     pub(crate) seconds: f32,
     pub(crate) channels: Vec<Channel>,
-    /// (seconds, the item of the emitter an event 16 names).
-    /// Event 16's bursts: when, and which emitter (the item) or none for every burst emitter (an event with no text).
-    pub(crate) events: Vec<(f32, Option<usize>)>,
+    /// Event 16's bursts: when, and the emitter name the event's text gives (empty: every burst emitter), matched as it
+    /// fires (`trigger_emitter_burst`).
+    pub(crate) events: Vec<(f32, String)>,
 }
 
 impl PhaseClip {
@@ -470,18 +470,7 @@ fn phase_clip(install: &daolib_sys::Index, effect: &Effect, file: &str) -> Resul
         .unwrap_or_default()
         .into_iter()
         .filter(|e| e.id == 16)
-        .filter_map(|e| {
-            // TriggerEmitterBurst (0x00549800): an empty name arms every burst emitter; a name, those it matches without
-            // case, so an event naming no emitter arms none.
-            if e.text.is_empty() {
-                return Some((e.time as f32, None));
-            }
-            let item = effect
-                .items
-                .iter()
-                .position(|i| i.emitter.is_some() && i.name.eq_ignore_ascii_case(&e.text))?;
-            Some((e.time as f32, Some(item)))
-        })
+        .map(|e| (e.time as f32, e.text))
         .collect();
     Ok(PhaseClip {
         length: clip.length.max(1e-3),

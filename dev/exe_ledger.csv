@@ -13970,7 +13970,7 @@ Rendering,0x00549640,7924,GraphicsStructures::Object::SetFlagBits,ported,crates/
 Rendering,0x00549660,7925,GraphicsStructures::Object::ClearFlagBits,ported,crates/core/src/scene_object.rs,yes,
 Rendering,0x00549690,7926,GraphicsStructures::Object::ReleaseDependents,not-needed,,yes,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 Rendering,0x00549740,7927,GraphicsStructures::Object::RebindDependents,replaced,,yes,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
-Rendering,0x00549800,7928,GraphicsStructures::Object::TriggerEmitterBurst,ported,crates/paragon/src/render/vfx/asset.rs,yes,
+Rendering,0x00549800,7928,GraphicsStructures::Object::TriggerEmitterBurst,ported,crates/core/src/scene_object.rs,yes,
 Rendering,0x00549970,7929,GraphicsStructures::Object::OnObjectAttached,ported,crates/paragon/src/render/vfx/remote.rs,yes,
 Rendering,0x00549b80,7935,GraphicsStructures::Object::GetBounds,ported,crates/paragon/src/scripting/install_data.rs,yes,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 Rendering,0x00549d80,7936,GraphicsStructures::Object::GetAnimationNodeClipName,replaced,,yes,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
