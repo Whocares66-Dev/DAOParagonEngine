@@ -41,6 +41,21 @@ impl NearFade {
     pub fn is_faded_object(&self, entity: Entity) -> bool {
         self.alphas.contains_key(&entity)
     }
+
+    /// `CameraRig::SetNearFadeTarget` (0x006C3C80): the target the object's alpha moves toward, written in the rig's fade
+    /// list (`this + 0xA8`, by 0x005007F0, which adds the object when the list has not got it). With no object (the exe's
+    /// id of -1) every object the list holds is given the target, and none is added. An object added starts from the
+    /// alpha it has, 1 (the exe keeps the alpha on the object, +0x194; here it is beside the target).
+    pub fn set_near_fade_target(&mut self, target: f32, object: Option<Entity>) {
+        match object {
+            Some(entity) => self.alphas.entry(entity).or_insert((1.0, 1.0)).1 = target,
+            None => {
+                for held in self.alphas.values_mut() {
+                    held.1 = target;
+                }
+            }
+        }
+    }
 }
 
 /// Whether a posed body overlaps the camera sphere (0x006C4130 over 0x0082E980), through CPU PhysX (#306).
@@ -94,9 +109,7 @@ pub(super) fn fade_near(
     mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,
     mut assets: FadeAssets,
 ) {
-    for target in near.alphas.values_mut() {
-        target.1 = 1.0;
-    }
+    near.set_near_fade_target(1.0, None);
     let eye = game.eye_and_focus().map(|(eye, _)| eye);
     if let Some(eye) = eye
         && !scene.on()
@@ -120,7 +133,7 @@ pub(super) fn fade_near(
                     .is_ok_and(|g| within(shape, to_level * g.affine() * *local, eye, NEAR_RADIUS))
             });
             if touched {
-                near.alphas.entry(entity).or_insert((1.0, 1.0)).1 = NEAR_ALPHA;
+                near.set_near_fade_target(NEAR_ALPHA, Some(entity));
             }
         }
     }
@@ -159,6 +172,84 @@ pub(super) fn fade_near(
     }
     for entity in done {
         near.alphas.remove(&entity);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn object(index: u32) -> Entity {
+        Entity::from_raw_u32(index).unwrap()
+    }
+
+    /// A list holding the objects given, each with its (alpha, target).
+    fn holding(held: &[(u32, (f32, f32))]) -> NearFade {
+        let mut near = NearFade::default();
+        for &(index, pair) in held {
+            near.alphas.insert(object(index), pair);
+        }
+        near
+    }
+
+    #[test]
+    fn a_held_object_is_given_the_target_and_keeps_its_alpha() {
+        let mut near = holding(&[(3, (0.5, 1.0))]);
+        near.set_near_fade_target(0.25, Some(object(3)));
+        assert_eq!(near.alphas[&object(3)], (0.5, 0.25));
+        assert_eq!(near.alphas.len(), 1);
+    }
+
+    #[test]
+    fn an_object_not_held_is_added_with_the_target_at_alpha_one() {
+        let mut near = NearFade::default();
+        assert!(!near.is_faded_object(object(3)));
+        near.set_near_fade_target(0.25, Some(object(3)));
+        assert!(near.is_faded_object(object(3)));
+        assert_eq!(near.alphas[&object(3)], (1.0, 0.25));
+    }
+
+    #[test]
+    fn a_target_for_one_object_leaves_the_others() {
+        let mut near = holding(&[(3, (0.5, 1.0)), (4, (0.75, 0.5))]);
+        near.set_near_fade_target(0.25, Some(object(3)));
+        assert_eq!(near.alphas[&object(4)], (0.75, 0.5));
+        near.set_near_fade_target(0.125, Some(object(9)));
+        assert_eq!(near.alphas[&object(3)], (0.5, 0.25));
+        assert_eq!(near.alphas[&object(4)], (0.75, 0.5));
+    }
+
+    #[test]
+    fn with_no_object_every_held_object_is_given_the_target() {
+        let mut near = holding(&[(3, (0.5, 0.25)), (4, (0.75, 0.5)), (5, (1.0, 1.0))]);
+        near.set_near_fade_target(0.125, None);
+        assert_eq!(near.alphas[&object(3)], (0.5, 0.125));
+        assert_eq!(near.alphas[&object(4)], (0.75, 0.125));
+        assert_eq!(near.alphas[&object(5)], (1.0, 0.125));
+    }
+
+    #[test]
+    fn with_no_object_none_is_added() {
+        let mut near = NearFade::default();
+        near.set_near_fade_target(0.125, None);
+        assert!(near.alphas.is_empty());
+        let mut near = holding(&[(3, (0.5, 0.25)), (4, (0.75, 0.5))]);
+        near.set_near_fade_target(0.125, None);
+        assert_eq!(near.alphas.len(), 2);
+        assert!(near.is_faded_object(object(3)) && near.is_faded_object(object(4)));
+    }
+
+    /// `CameraRig::FadeNearbyObjects` (0x006C4130): all back to 1 (0x006C416A), then what touches the camera to 0.05
+    /// (0x006C41F8), so only an object no longer touching is left heading back to 1.
+    #[test]
+    fn the_reset_then_the_near_target_leaves_only_the_touching_object_fading() {
+        let mut near = holding(&[(3, (0.5, NEAR_ALPHA)), (4, (0.75, NEAR_ALPHA))]);
+        near.set_near_fade_target(1.0, None);
+        near.set_near_fade_target(NEAR_ALPHA, Some(object(4)));
+        near.set_near_fade_target(NEAR_ALPHA, Some(object(5)));
+        assert_eq!(near.alphas[&object(3)], (0.5, 1.0));
+        assert_eq!(near.alphas[&object(4)], (0.75, NEAR_ALPHA));
+        assert_eq!(near.alphas[&object(5)], (1.0, NEAR_ALPHA));
     }
 }
 
