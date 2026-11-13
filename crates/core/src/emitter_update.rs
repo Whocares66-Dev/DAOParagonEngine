@@ -51,7 +51,8 @@ pub fn resolve_target_node<S: AsRef<str>>(
 /// Whether a sprite emitter's update runs this frame (0x00552D00-0x00552D57). An emitter updated only when seen (blueprint
 /// +0x131 bit 2) whose object was not seen runs nothing (0x00552D44), and neither does one whose opacity (+0x4E0) is 0 or
 /// less, or a NaN (`FCOM` with 0, `TEST AH, 0x5; JP` at 0x00552D57: skipped where 0 is not below it): no motion frames, no
-/// ageing, no births. The exe writes the float at +0x398 as 0 then (0x0055349C); its use is not read.
+/// ageing, no births. The exe then writes 0 to the float at +0x398 (`FSTP float ptr [ESI + 0x398]`, 0x0055349C), which
+/// this function never reads back; Paragon keeps no such float.
 pub fn update_runs(update_only_when_visible: bool, seen: bool, opacity: f32) -> bool {
     (seen || !update_only_when_visible) && opacity > 0.0
 }
