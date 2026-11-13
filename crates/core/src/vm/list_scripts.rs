@@ -318,4 +318,74 @@ mod tests {
         let names: Vec<&str> = ran.iter().filter(|r| r.2 == 0x50).map(|r| r.0.as_str()).collect();
         assert_eq!(names, ["mem000_additem", "only_two"]);
     }
+
+    /// A world of one list ("list_one", area `a`) and the shared stage (in a list of its own name), every area scripted
+    /// with "area_script", the table's "any" row running `rec`; and a loader delivering an area's load events (40, 38,
+    /// 39) and answering what ran.
+    fn with_stage() -> (World, u32, u32, Scripted, Table) {
+        let mut world = World::default();
+        world.module_name = SINGLE_PLAYER.into();
+        let a = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        world.get_mut(a).unwrap().list = "list_one".into();
+        let stage = world.add(ObjectType::Area, SHARED_STAGE, SHARED_STAGE, 0, [0.0; 3]);
+        world.get_mut(stage).unwrap().list = SHARED_STAGE.into();
+        for area in [a, stage] {
+            world.get_mut(area).unwrap().script = "area_script".into();
+        }
+        crate::party::join_new_game(&mut world);
+        let rec = Arc::new(Script::assemble("rec", vec![Op::Retn]));
+        let scripts = Scripted(
+            ["area_script", "rec"]
+                .into_iter()
+                .map(|n| (n.to_owned(), rec.clone()))
+                .collect(),
+        );
+        let table = Table(vec![(1, "any".into(), "rec".into())]);
+        (world, a, stage, scripts, table)
+    }
+
+    fn load_area(world: &mut World, area: u32, scripts: &mut Scripted, table: &Table) -> Vec<(String, u32, i32)> {
+        world.enter(area);
+        for kind in [40, 38, 39] {
+            queue(world, area, kind);
+        }
+        crate::vm::events::dispatch(world, scripts, Some(table))
+            .ran
+            .into_iter()
+            .map(|(name, by, kind, r)| {
+                assert!(r.is_ok());
+                (name, by, kind)
+            })
+            .collect()
+    }
+
+    /// 0x00707346, 0x007073FD: the stage is an area like any other, loaded under its name: its own script gets its
+    /// load events, in order.
+    #[test]
+    fn the_shared_stage_is_an_area_whose_script_gets_its_load_events() {
+        let (mut world, _, stage, mut scripts, table) = with_stage();
+        let ran = load_area(&mut world, stage, &mut scripts, &table);
+        let area = |k| ("area_script".to_owned(), stage, k);
+        assert_eq!(ran, [area(40), area(38), area(39)]);
+    }
+
+    /// 0x00707346 builds a `CCArea`, not a `CSAreaList` (0x006FBE50): the stage makes no list, runs no list scripts,
+    /// and the list the party came from stays the current one, so going back to it runs nothing again.
+    #[test]
+    fn the_shared_stage_makes_no_list_and_leaves_the_current_one() {
+        let (mut world, a, stage, mut scripts, table) = with_stage();
+        let listed = |ran: &[(String, u32, i32)]| ran.iter().filter(|r| r.2 == LOG_TYPE).count();
+        assert_eq!(listed(&load_area(&mut world, a, &mut scripts, &table)), 1);
+        assert_eq!(listed(&load_area(&mut world, stage, &mut scripts, &table)), 0);
+        assert_eq!(listed(&load_area(&mut world, a, &mut scripts, &table)), 0);
+    }
+
+    /// The stage entered first, before any list: nothing runs there, and the first list entered after is still new.
+    #[test]
+    fn a_stage_entered_before_any_list_runs_nothing_and_the_first_list_still_runs_its_scripts() {
+        let (mut world, a, stage, mut scripts, table) = with_stage();
+        let listed = |ran: &[(String, u32, i32)]| ran.iter().filter(|r| r.2 == LOG_TYPE).count();
+        assert_eq!(listed(&load_area(&mut world, stage, &mut scripts, &table)), 0);
+        assert_eq!(listed(&load_area(&mut world, a, &mut scripts, &table)), 1);
+    }
 }
