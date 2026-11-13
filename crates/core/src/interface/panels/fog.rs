@@ -12,6 +12,9 @@ pub const MASK: usize = 256;
 /// (1/2, 1/2) with z 0, white, and texture (u, v) = (x + 1/2, y + 1/2): the brush's first row (v = 0) along the quad's -y
 /// edge, its first column along -x.
 const QUAD_HALF: f64 = 0.5;
+/// Where a mask pixel is sampled, half a pixel in from its corner: Paragon's CPU raster standing in for the GPU's draw of the
+/// brush quad (`StampBrush`'s render call at 0x0072F0F7), which holds no such number in the exe.
+const PIXEL_CENTRE: f64 = 0.5;
 /// The double 2.0 at 0x00AE7108 `CellToClip` (0x007C9700) doubles a cell's fraction of the rectangle by.
 const CLIP_SCALE: f64 = 2.0;
 /// The minimap's radius, 36 m (the global 0xC38DF0), and the distance from an explored cell within which an object shows on the
@@ -217,7 +220,7 @@ impl Grid {
                         // The pixel's offset from the centre in clip space (y up), turned back by the stamp's turn, in the
                         // quad's own units, then its texture coordinate: u = x + 1/2, v = y + 1/2 ([`QUAD_HALF`]), so the
                         // brush's first row is the quad's -y edge.
-                        let (dx, dy) = (x as f64 + 0.5 - cx, cy - (y as f64 + 0.5));
+                        let (dx, dy) = (x as f64 + PIXEL_CENTRE - cx, cy - (y as f64 + PIXEL_CENTRE));
                         let [ux, uy, _] = back.rotate([dx as f32, dy as f32, 0.0]);
                         let (bx, by) = (f64::from(ux) / side + QUAD_HALF, f64::from(uy) / side + QUAD_HALF);
                         if !(0.0..1.0).contains(&bx) || !(0.0..1.0).contains(&by) {
