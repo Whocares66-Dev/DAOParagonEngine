@@ -7531,6 +7531,35 @@ mod morph_config_tests {
         }
     }
 
+    /// The constructor (0x00802CD0) makes every list empty: a file of one head for one race gives that race that head
+    /// alone, and every other list only what `Load`'s tail puts in (an empty name, a cut 0, no beard).
+    #[test]
+    fn a_new_config_holds_only_what_its_file_gives() {
+        let config = MorphConfig::load(
+            br#"<morph_config><heads><dwarf_female><resource name="h"/></dwarf_female></heads></morph_config>"#,
+        );
+        assert_eq!(entries(&config, "heads", 3), ["h"]);
+        for race_gender in 0..6u8 {
+            if race_gender != 3 {
+                assert_eq!(entries(&config, "heads", race_gender), [""]);
+            }
+            assert_eq!(entries(&config, "hairs", race_gender), [""]);
+            assert_eq!(entries(&config, "hair_cuts", race_gender), ["0"]);
+            assert!(entries(&config, "beards", race_gender).is_empty());
+        }
+        for kind in MorphConfig::FOR_ALL {
+            assert_eq!(entries(&config, kind, 0), [""], "{kind}");
+        }
+    }
+
+    /// The constructor (0x00802CFA) starts the element stack empty, so a `morph_config` written first is read with
+    /// nothing open and taken as the root: the lists in it are read.
+    #[test]
+    fn the_first_morph_config_is_the_root() {
+        let config = MorphConfig::load(br#"<morph_config><skins><resource name="s"/></skins></morph_config>"#);
+        assert_eq!(entries(&config, "skins", 0), ["s"]);
+    }
+
     /// `Load` does not look at the parser's answer (0x0080233B): a text with no `morph_config` root is still a config,
     /// its lists filled; a text that goes wrong partway keeps what was read before the fault.
     #[test]
