@@ -431,6 +431,23 @@ mod tests {
         }
     }
 
+    /// `GUI::StartDraggingMessage::CreateDefault` 0x00607EA0 makes the message with its two floats at 0.0 (0x00607EE3-0x00607EEE):
+    /// made from its bare name it is still a StartDragging message, its fields the two floats, and values that are not numbers
+    /// read as those zeros.
+    #[test]
+    fn a_start_dragging_message_made_without_values_holds_zeros() {
+        let made = from_values(&[Value::String("GUI.StartDraggingMessage".into())]).unwrap();
+        assert_eq!(made, "GUI.StartDraggingMessage");
+        let class = find(name_of(&made)).unwrap();
+        assert_eq!(class.name, "StartDraggingMessage");
+        assert_eq!(class.fields, Some(&[Field::Float, Field::Float][..]));
+        assert_eq!(
+            from_values(&[Value::String("GUI.StartDragging".into()), Value::Other, Value::Other]).as_deref(),
+            Some("GUI.StartDragging 0 0")
+        );
+        assert_eq!(set_cursor_name(&made), None);
+    }
+
     #[test]
     fn a_binding_makes_only_the_callback_of_the_guis_own() {
         assert!(bindable("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet"));
