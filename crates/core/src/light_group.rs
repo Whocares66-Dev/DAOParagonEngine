@@ -412,4 +412,175 @@ mod tests {
             "the weight it had reached fading out"
         );
     }
+
+    fn lamp(id: usize, version: u8, score: f32) -> Candidate {
+        Candidate {
+            id,
+            version,
+            score,
+            marked: false,
+        }
+    }
+
+    fn ids(group: &LightGroup) -> Vec<usize> {
+        group.slots().iter().map(|s| s.id).collect()
+    }
+
+    /// LightList::ChooseFor 0x00463E40, the count taken (0x00463FF7, 0x00464002): every candidate is sorted by LightBefore
+    /// (lower version first, 0x00463FA9 and on) and the ones scoring above 0 are counted over all of them, so the head of the sorted
+    /// list that many long is taken, a lower-version lamp that scores nothing before a scoring one of a higher version
+    /// (0x00463FF9 counts the scoring over all of them; the scoring and counting loops, 0x00463F65, 0x00464002, 0x0046415D, go over every candidate; the take is 0x00464058's order:
+    /// the advance first, then the choice).
+    #[test]
+    fn choose_for_0x00463e40_takes_as_many_from_the_sorted_head_as_score_above_zero() {
+        let mut group = LightGroup::new(3);
+        group.choose_for(&[lamp(0, 1, 5.0), lamp(1, 0, 0.0), lamp(2, 0, 2.0)], false, 0.0);
+        // Sorted: 2 (v0, 2.0), 1 (v0, 0.0), 0 (v1, 5.0); two score, so two are taken: 2 and 1.
+        assert_eq!(ids(&group), [2, 1]);
+    }
+
+    /// 0x00463E40 an empty candidate list clears the group at once (0x00463E55, 0x00463E63, 0x00463E7B, 0x00463E87: no vector, or
+    /// none in it), with no fade out.
+    #[test]
+    fn choose_for_0x00463e40_an_empty_list_clears_the_group_at_once() {
+        let mut group = LightGroup::new(3);
+        group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+        group.choose_for(&[], false, 0.016);
+        assert!(group.slots().is_empty());
+    }
+
+    /// 0x00463E40, the group's capacity (0x0046403A: the count taken is held to +0x4; 0x00464113: a newcomer needs a free slot).
+    #[test]
+    fn choose_for_0x00463e40_holds_the_group_to_its_capacity() {
+        let mut group = LightGroup::new(2);
+        group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0), lamp(2, 0, 1.0)], false, 0.0);
+        assert_eq!(ids(&group), [0, 1]);
+    }
+
+    /// 0x00463E40 a newcomer fades in only when this call's advance freed a slot (0x0046411A: freed <= 0 leaves the fade off;
+    /// 0x00464121: force; 0x0046412D: marked): the first choice and a lamp that takes a free slot appear at full strength.
+    #[test]
+    fn choose_for_0x00463e40_a_newcomer_into_a_free_slot_appears_at_full_strength() {
+        let mut group = LightGroup::new(3);
+        group.choose_for(&[lamp(0, 0, 3.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0)], false, 0.016);
+        assert!(group.slots().iter().all(|s| s.fade == Fade::Full && s.weight() == 1.0));
+    }
+
+    /// 0x00463E40 a slot not chosen fades out (0x004641AA, 0x004641AF) holding its place; the advance at the start of the
+    /// next call (0x0046404E, run before the choice: 0x00464058) counts the time; the fades it starts are not advanced in the call that
+    /// starts them (0x004641E1, 0x004641E8: only a forced or marked choice advances at its end). A fade out past a quarter second drops the slot, and a
+    /// newcomer that takes the place that call fades in (0x0046411A taken the other way).
+    #[test]
+    fn choose_for_0x00463e40_a_dropped_light_fades_out_and_its_place_goes_to_a_newcomer_fading_in() {
+        let mut group = LightGroup::new(1);
+        group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 1.0)], false, 0.0);
+        assert_eq!(ids(&group), [0]);
+        // 1 now outscores 0: 0 turns to fade out this call, and 1 finds no free place.
+        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 3.0)], false, 0.1);
+        assert_eq!(group.slots().len(), 1);
+        assert_eq!(group.slots()[0].fade, Fade::Out);
+        // The advance at the start of the next call runs the fade to 0.2 s, still short of a quarter second.
+        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 3.0)], false, 0.2);
+        assert_eq!(ids(&group), [0]);
+        // Then to 0.4 s: it ends, the place is freed, 1 takes it fading in.
+        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 3.0)], false, 0.2);
+        assert_eq!(ids(&group), [1]);
+        assert_eq!(group.slots()[0].fade, Fade::In);
+        assert_eq!(group.slots()[0].weight(), 0.0);
+    }
+
+    /// 0x00463E40 a held slot (0x004640F9: the same light as the candidate) fading out that is chosen again turns to fade in
+    /// (0x00464192) and runs on from where it was:
+    /// SetFadeState 0x0046A430 gives it the quarter second less the time it had run.
+    #[test]
+    fn choose_for_0x00463e40_a_light_chosen_again_while_fading_out_fades_back_in_from_where_it_was() {
+        let mut group = LightGroup::new(2);
+        group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 0.0)], false, 0.0);
+        assert_eq!(group.slots()[1].fade, Fade::Out);
+        group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 0.0)], false, 0.1);
+        let before = group.slots()[1].weight();
+        assert!((before - 0.6).abs() < 1e-5);
+        group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0)], false, 0.0);
+        let slot = group.slots()[1];
+        assert_eq!(slot.fade, Fade::In);
+        assert!(
+            (slot.weight() - before).abs() < 1e-5,
+            "the weight goes on from {before}: {slot:?}"
+        );
+    }
+
+    /// 0x00463E40 a forced choice (0x0046404E: the at-once flag) clears the group and ends every fade at once: the lights
+    /// taken are full and nothing fades.
+    #[test]
+    fn choose_for_0x00463e40_a_forced_choice_is_at_once() {
+        let mut group = LightGroup::new(2);
+        group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0)], false, 0.0);
+        group.choose_for(&[lamp(2, 0, 3.0), lamp(3, 0, 2.0)], true, 0.016);
+        assert_eq!(ids(&group), [2, 3]);
+        assert!(group.slots().iter().all(|s| s.fade == Fade::Full));
+    }
+
+    /// 0x00463E40 a marked first candidate (0x00464017) takes the cleared, at-once path with no advance before it.
+    #[test]
+    fn choose_for_0x00463e40_a_marked_light_clears_the_group() {
+        let mut group = LightGroup::new(2);
+        group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0)], false, 0.0);
+        let mut marked = lamp(2, 0, 1.0);
+        marked.marked = true;
+        group.choose_for(&[lamp(0, 0, 3.0), marked], false, 0.016);
+        assert_eq!(ids(&group), [2, 0]);
+        assert!(group.slots().iter().all(|s| s.fade == Fade::Full));
+    }
+
+    /// 0x00463E40 a lone candidate takes no sort (0x00463F94) and is taken when its score is above 0 (0x00463F86) and not when it is
+    /// not.
+    #[test]
+    fn choose_for_0x00463e40_a_lone_candidate_is_taken_when_it_scores() {
+        let mut group = LightGroup::new(3);
+        group.choose_for(&[lamp(0, 0, 0.0)], false, 0.0);
+        assert!(group.slots().is_empty());
+        group.choose_for(&[lamp(0, 0, 0.5)], false, 0.0);
+        assert_eq!(ids(&group), [0]);
+    }
+
+    /// LightList::AdvanceFades 0x0046AD90: a fade in that has run exactly a quarter second is still a fade in, one past it ends
+    /// (0x0046AE1D: the test is strict, 0.25 < time), becomes full (0x0046AE26) and its time is set back to 0 (0x0046AE2A).
+    #[test]
+    fn advance_fades_0x0046ad90_a_fade_in_ends_past_a_quarter_second_with_its_time_reset() {
+        // One place: its light is dropped, fades out, and the call that ends the fade gives the place to a newcomer fading in.
+        let mut group = LightGroup::new(1);
+        group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 0.0), lamp(1, 0, 1.0)], false, 0.0);
+        assert_eq!(group.slots()[0].fade, Fade::Out);
+        group.choose_for(&[lamp(0, 0, 0.0), lamp(1, 0, 1.0)], false, 0.3);
+        assert_eq!(ids(&group), [1]);
+        assert_eq!(group.slots()[0].fade, Fade::In);
+        assert_eq!(group.advance_fades(false, 0.25), 0);
+        assert_eq!(group.slots()[0].fade, Fade::In);
+        group.advance_fades(false, 0.001);
+        assert_eq!((group.slots()[0].fade, group.slots()[0].time), (Fade::Full, 0.0));
+    }
+
+    /// 0x0046AD90 the force flag (0x0046AE10) ends every fade at once whatever its time: a fade in becomes full, a fade out drops its
+    /// slot and is counted, and a slot that is full is left alone (0x0046ADF6), as is its time; a group nothing re-chose is advanced
+    /// on its own (0x0046ADE4, through `AdvanceLightGroupFades` 0x00461F20).
+    #[test]
+    fn advance_fades_0x0046ad90_forced_ends_every_fade() {
+        let mut group = LightGroup::new(2);
+        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 1.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 0.0)], false, 0.0);
+        assert_eq!(group.slots()[1].fade, Fade::Out);
+        assert_eq!(group.advance_fades(true, 0.0), 1);
+        assert_eq!(ids(&group), [0]);
+        assert_eq!(group.slots()[0].fade, Fade::Full);
+        assert_eq!(group.advance_fades(true, 5.0), 0);
+    }
+
+    /// 0x0046AD90 an empty group has nothing to advance (0x0046AD98, 0x0046ADA2).
+    #[test]
+    fn advance_fades_0x0046ad90_an_empty_group_frees_nothing() {
+        assert_eq!(LightGroup::new(3).advance_fades(false, 1.0), 0);
+    }
 }

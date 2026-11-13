@@ -14,6 +14,8 @@
 //! instructions by hand, for tests.
 
 pub mod angle;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub use angle::wrap_degrees;
 pub mod ai_slice;
 pub mod approach;
