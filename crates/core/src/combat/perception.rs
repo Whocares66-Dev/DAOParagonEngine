@@ -2265,6 +2265,29 @@ mod tests {
         }
     }
 
+    /// 0x00478290 hands the tracking test (0x006B87DD) a party member's Attributes[15] float as it is, its Level
+    /// total, and `_ftol` (0x008E34F0) truncates it before the compare with the threshold (0x006B87EE): at Survival 1 and
+    /// the leader's level 10 (threshold 8), a member of total 8.9 is tracked and one of 9.0 is not; the read changes
+    /// no total.
+    #[test]
+    fn a_members_level_total_is_read_as_is_and_truncated() {
+        for (level, tracked) in [(8.9, true), (9.0, false)] {
+            let (mut w, _hero, member) = tracking_world([40.0, 0.0, 0.0], level);
+            w.get_mut(member)
+                .unwrap()
+                .state
+                .insert("follower_state", crate::party::ACTIVE);
+            hero_has(&mut w, 10.0, &[100_051]);
+            assert_eq!(survival(&w).detect, 8);
+            perceive(&mut w, BLIND);
+            assert_eq!(tracked_by_party(&w, member), tracked, "{level}");
+            assert_eq!(
+                crate::world::properties::property(&w, member, ATTRIBUTE_LEVEL, crate::world::properties::TOTAL),
+                level
+            );
+        }
+    }
+
     #[test]
     fn sense_darkspawn_tracks_race_7_at_42_6_m() {
         let (mut w, hero, ogre) = tracking_world([40.0, 0.0, 0.0], 30.0);
