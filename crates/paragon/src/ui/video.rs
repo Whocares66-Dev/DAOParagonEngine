@@ -680,14 +680,29 @@ mod start_tests {
         app
     }
 
-    /// With no start-up list the game goes straight to the start menu, unpaused first (`ReturnToStartMenu(0)` 0x005DD310,
-    /// `SetPaused(0, 0)` at 0x005DD34A): GM_PREGAME, whose enter clears `FirstRun`.
+    /// With no start-up list (`PlayStartupMovies` 0x006DC730 answers false: nothing queued) the game goes straight to the start
+    /// menu (`PlayStartupMoviesOrReturnToStartMenu` 0x005DD5A0, the CALL at 0x005DD5EA): `ReturnToStartMenu(0)` 0x005DD310,
+    /// unpaused first (`SetPaused(0, 0)` at 0x005DD34A), then GM_PREGAME filed unforced with the scene -1, no credits
+    /// (0x005DD4F4), and no movie mode asked for.
     #[test]
     fn no_list_goes_to_the_start_menu_unpaused() {
         let mut app = app();
         app.world_mut().resource_mut::<ScriptWorld>().0.set_paused(true);
+        let before = app.world().resource::<ScriptWorld>().0.interface.game_mode;
         start_with(app.world_mut(), Vec::new());
-        // Filed (0x005DD51F); the controller's update takes it (0x00641F9A).
+        {
+            let world = &app.world().resource::<ScriptWorld>().0;
+            assert!(!world.paused(), "unpaused before the request");
+            assert_eq!(world.interface.pregame_scene, -1);
+            assert_eq!(world.interface.game_mode, before, "filed, not switched (0x005DD51F)");
+            assert_eq!(world.interface.mode_requests.len(), 1);
+            assert_eq!(world.interface.mode_requests[0].mode, GameMode::Pregame);
+            assert!(!world.interface.mode_requests[0].force);
+            assert!(!world.interface.movie.active);
+        }
+        assert!(app.world().resource::<Movies>().queue.is_empty());
+        assert!(!app.world().resource::<Movies>().to_start_menu);
+        // The controller's update takes it (0x00641F9A).
         app.world_mut().resource_mut::<ScriptWorld>().0.tick(0.0);
         let world = &app.world().resource::<ScriptWorld>().0;
         assert_eq!(world.interface.game_mode, GameMode::Pregame);
@@ -696,10 +711,22 @@ mod start_tests {
 
     /// The list is played in the movie mode (mode 10 asked for at the start) and ends at the start menu, once
     /// (`GameModeMovie::Finish` 0x006DC040 clears +0x14 as it calls `ReturnToStartMenu(0)`).
+    /// `PlayStartupMoviesOrReturnToStartMenu` (0x005DD5A0) returns with no start menu asked for when `PlayStartupMovies` answers
+    /// true (the JNZ at 0x005DD5E4): the names queued in their order (0x006DC7E7) and mode 10 filed (`ForScript_PlayMovie`,
+    /// 0x006DC835), not GM_PREGAME.
     #[test]
     fn the_list_is_asked_in_mode_ten_and_marks_its_end_for_the_start_menu() {
         let mut app = app();
         start_with(app.world_mut(), vec!["a.bik".into(), "b.bik".into()]);
+        {
+            let world = &app.world().resource::<ScriptWorld>().0;
+            assert!(
+                world.interface.mode_requests.iter().all(|r| r.mode == GameMode::Movie),
+                "no start menu asked for now"
+            );
+            assert_eq!(world.interface.mode_requests.len(), 1);
+            assert!(world.interface.movie.active, "+0x84 set (0x006DC713)");
+        }
         // Filed (0x006DC6D0); the controller's update takes it (0x00641F9A).
         app.world_mut().resource_mut::<ScriptWorld>().0.tick(0.0);
         assert_eq!(
@@ -707,7 +734,8 @@ mod start_tests {
             GameMode::Movie
         );
         let movies = app.world().resource::<Movies>();
-        assert_eq!(movies.queue.len(), 2);
+        let names: Vec<&str> = movies.queue.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["a.bik", "b.bik"]);
         assert!(movies.queue.iter().all(|r| r.origin == Origin::Startup));
         assert!(movies.to_start_menu);
     }
