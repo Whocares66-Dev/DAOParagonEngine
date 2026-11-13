@@ -57,15 +57,16 @@ impl GeodesicSphere {
         for _ in 0..levels {
             let mut cut = Vec::with_capacity(faces.len() * 4);
             for t in faces.as_chunks::<3>().0 {
-                sphere.subdivide(t[0], t[1], t[2], &mut cut);
+                sphere.subdivide_triangle(t[0], t[1], t[2], &mut cut);
             }
             faces = cut;
         }
         sphere
     }
 
-    /// 0x00A3CAF0: the midpoints of (i0, i1), (i0, i2) and (i2, i1), and four triangles.
-    fn subdivide(&mut self, i0: u32, i1: u32, i2: u32, out: &mut Vec<u32>) {
+    /// `GeodesicSphere::SubdivideTriangle` (0x00A3CAF0): the midpoints of (i0, i1), (i0, i2) and (i2, i1), and four
+    /// triangles appended to `out`.
+    pub fn subdivide_triangle(&mut self, i0: u32, i1: u32, i2: u32, out: &mut Vec<u32>) {
         let mid = |s: &mut Self, a: u32, b: u32| {
             let (a, b) = (s.vertices[a as usize], s.vertices[b as usize]);
             s.add_unique_vertex([
@@ -255,6 +256,64 @@ mod tests {
                 assert!((0..3).any(|k| (a[k] - b[k]).abs() >= SAME_VERTEX));
             }
         }
+    }
+
+    fn half_sum(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+        [
+            a[0] * 0.5 + b[0] * 0.5,
+            a[1] * 0.5 + b[1] * 0.5,
+            a[2] * 0.5 + b[2] * 0.5,
+        ]
+    }
+
+    #[test]
+    fn an_edge_midpoint_is_the_half_sum_pushed_to_the_sphere() {
+        let mut s = GeodesicSphere::new(0);
+        let v = s.vertices().to_vec();
+        let mut out = Vec::new();
+        s.subdivide_triangle(1, 4, 6, &mut out);
+        assert_eq!(s.vertices()[12], crate::angle::normalized(half_sum(v[1], v[4])));
+        assert_eq!(s.vertices()[13], crate::angle::normalized(half_sum(v[1], v[6])));
+        assert_eq!(s.vertices()[14], crate::angle::normalized(half_sum(v[6], v[4])));
+        let m = s.vertices()[12];
+        assert!(((m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn midpoints_are_added_01_then_02_then_21_and_a_shared_edge_adds_nothing() {
+        let mut s = GeodesicSphere::new(0);
+        let mut out = Vec::new();
+        s.subdivide_triangle(1, 4, 6, &mut out);
+        assert_eq!(s.vertices().len(), 15);
+        // The same triangle again: every midpoint is already there.
+        let mut again = Vec::new();
+        s.subdivide_triangle(1, 4, 6, &mut again);
+        assert_eq!(again, out);
+        assert_eq!(s.vertices().len(), 15);
+        // A neighbour sharing the edge 6-4: (0, 6) is 15, (0, 4) is 16, (4, 6) is the earlier 14.
+        let mut next = Vec::new();
+        s.subdivide_triangle(0, 6, 4, &mut next);
+        assert_eq!(s.vertices().len(), 17);
+        assert_eq!(next, [0, 15, 16, 15, 6, 14, 15, 14, 16, 16, 14, 4]);
+    }
+
+    #[test]
+    fn the_four_triangles_are_the_three_corners_then_the_middle() {
+        let mut s = GeodesicSphere::new(0);
+        let mut out = Vec::new();
+        s.subdivide_triangle(1, 4, 6, &mut out);
+        // m01 = 12, m02 = 13, m21 = 14.
+        assert_eq!(out, [1, 12, 13, 12, 4, 14, 12, 14, 13, 13, 14, 6]);
+    }
+
+    #[test]
+    fn the_output_is_appended_to() {
+        let mut s = GeodesicSphere::new(0);
+        let mut out = vec![7, 8, 9];
+        s.subdivide_triangle(1, 4, 6, &mut out);
+        assert_eq!(out.len(), 15);
+        assert_eq!(out[..3], [7, 8, 9]);
+        assert_eq!(out[3..], [1, 12, 13, 12, 4, 14, 12, 14, 13, 13, 14, 6]);
     }
 
     #[test]
