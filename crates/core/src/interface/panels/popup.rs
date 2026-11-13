@@ -83,6 +83,42 @@ pub fn reset_popup(written: &mut std::collections::HashMap<String, String>) {
     }
 }
 
+/// A box's buttons (`PopupData`'s four labels at +0x28 and four callbacks at +0xC8): the count stops at 4
+/// (`CMP EBX, 0x4` at 0x007092A7).
+pub const BUTTONS: usize = 4;
+
+/// What a box fills the layer with (`PopupData`, its texts resolved): the message (+0x0), the buttons' labels (+0x28 on,
+/// 0x28 apart) and callbacks (+0xC8 on, 0x1C apart), whether it has an input field (+0x138) and the field's text (+0x13C).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PopupData {
+    pub message: String,
+    pub labels: [String; BUTTONS],
+    pub callbacks: [String; BUTTONS],
+    pub input: bool,
+    pub input_text: String,
+}
+
+/// `GUI::GUIPopupLayer::SetPopupData` (0x00709280): the layer reset ([`reset_popup`]), then `NumButtons` the labels before
+/// the first empty one, and the message, all four labels and callbacks (an empty one's too, past the count), `InputBox`
+/// and `InputText` written from the box.
+pub fn set_popup_data(written: &mut std::collections::HashMap<String, String>, data: &PopupData) {
+    reset_popup(written);
+    let buttons = data.labels.iter().take_while(|l| !l.is_empty()).count();
+    let mut set = |name: &str, value: String| {
+        written.insert(format!("GUIPopupLayer.{name}"), value);
+    };
+    set("NumButtons", buttons.to_string());
+    set("DialogBoxText", data.message.clone());
+    for (i, label) in data.labels.iter().enumerate() {
+        set(&format!("Label{i}"), label.clone());
+    }
+    for (i, callback) in data.callbacks.iter().enumerate() {
+        set(&format!("Callback{i}"), callback.clone());
+    }
+    set("InputBox", u8::from(data.input).to_string());
+    set("InputText", data.input_text.clone());
+}
+
 /// What an attribute of the layer answers before anything writes it (the constructor 0x00709C30: strings empty, numbers 0, the
 /// stack's id -1); none for a name it does not have.
 pub fn unset(name: &str) -> Option<String> {
@@ -206,6 +242,113 @@ mod tests {
             assert!(written.contains_key(&format!("GUIPopupLayer.{name}")), "{name}");
         }
         assert!(!written.contains_key("GUIPopupLayer.NoSuch"));
+    }
+
+    /// A box with the given labels, its callbacks named after their place.
+    fn boxed(labels: [&str; BUTTONS]) -> PopupData {
+        PopupData {
+            message: "Leave?".into(),
+            labels: labels.map(String::from),
+            callbacks: ["c0", "c1", "c2", "c3"].map(String::from),
+            input: false,
+            input_text: String::new(),
+        }
+    }
+
+    fn get<'a>(written: &'a std::collections::HashMap<String, String>, name: &str) -> &'a str {
+        &written[&format!("GUIPopupLayer.{name}")]
+    }
+
+    /// 0x00709286: ResetPopup first, so what the box does not set is back to its reset value.
+    #[test]
+    fn setting_a_box_resets_what_it_does_not_set() {
+        let mut written = filled();
+        set_popup_data(&mut written, &boxed(["Yes", "", "", ""]));
+        for (name, value) in ATTRIBUTES {
+            if ["DialogBoxText", "NumButtons", "InputBox", "InputText"].contains(&name)
+                || name.starts_with("Label")
+                || name.starts_with("Callback")
+            {
+                continue;
+            }
+            assert_eq!(get(&written, name), value, "{name}");
+        }
+    }
+
+    /// 0x0070929F: the count ends at the first label without text.
+    #[test]
+    fn the_buttons_counted_end_at_the_first_empty_label() {
+        let mut written = std::collections::HashMap::new();
+        set_popup_data(&mut written, &boxed(["Yes", "No", "", "Maybe"]));
+        assert_eq!(get(&written, "NumButtons"), "2");
+    }
+
+    /// 0x007092A7: the count stops at four.
+    #[test]
+    fn four_labels_count_four_buttons() {
+        let mut written = std::collections::HashMap::new();
+        set_popup_data(&mut written, &boxed(["a", "b", "c", "d"]));
+        assert_eq!(get(&written, "NumButtons"), BUTTONS.to_string());
+    }
+
+    /// 0x0070929F before the first increment: an empty first label counts none.
+    #[test]
+    fn an_empty_first_label_counts_no_buttons() {
+        let mut written = filled();
+        set_popup_data(&mut written, &boxed(["", "No", "Maybe", "Later"]));
+        assert_eq!(get(&written, "NumButtons"), "0");
+    }
+
+    /// 0x007092D9: DialogBoxText is the box's message.
+    #[test]
+    fn the_message_is_the_dialog_box_text() {
+        let mut written = filled();
+        set_popup_data(&mut written, &boxed(["Yes", "", "", ""]));
+        assert_eq!(get(&written, "DialogBoxText"), "Leave?");
+    }
+
+    /// 0x007092F7-0x00709354: all four labels are written, one past the count too.
+    #[test]
+    fn every_label_is_written_past_the_count() {
+        let mut written = filled();
+        set_popup_data(&mut written, &boxed(["Yes", "No", "", "Maybe"]));
+        assert_eq!(get(&written, "Label0"), "Yes");
+        assert_eq!(get(&written, "Label1"), "No");
+        assert_eq!(get(&written, "Label2"), "");
+        assert_eq!(get(&written, "Label3"), "Maybe");
+    }
+
+    /// 0x0070936C-0x007093B4: all four callbacks are written whatever the count.
+    #[test]
+    fn every_callback_is_written_whatever_the_count() {
+        let mut written = filled();
+        set_popup_data(&mut written, &boxed(["Yes", "", "", ""]));
+        for i in 0..BUTTONS {
+            assert_eq!(get(&written, &format!("Callback{i}")), format!("c{i}"));
+        }
+    }
+
+    /// 0x007093B6: InputBox is the box's flag, 0 or 1.
+    #[test]
+    fn the_input_flag_is_the_input_box() {
+        let mut written = std::collections::HashMap::new();
+        let mut data = boxed(["Yes", "", "", ""]);
+        data.input = true;
+        set_popup_data(&mut written, &data);
+        assert_eq!(get(&written, "InputBox"), "1");
+        data.input = false;
+        set_popup_data(&mut written, &data);
+        assert_eq!(get(&written, "InputBox"), "0");
+    }
+
+    /// 0x007093EA: InputText is the box's input text.
+    #[test]
+    fn the_input_text_is_written() {
+        let mut written = filled();
+        let mut data = boxed(["Yes", "", "", ""]);
+        data.input_text = "Alistair".into();
+        set_popup_data(&mut written, &data);
+        assert_eq!(get(&written, "InputText"), "Alistair");
     }
 
     /// 0x00709CDD-0x00709FA6: the constructor makes every text attribute empty.

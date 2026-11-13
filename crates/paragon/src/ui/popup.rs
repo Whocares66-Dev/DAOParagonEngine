@@ -45,17 +45,17 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
-use paragon_core::panels::popup::{OWNER_ARG, SCRIPT_DIALOG_RESULT, resolves, script_dialog_result};
+use paragon_core::panels::popup::{
+    BUTTONS, OWNER_ARG, PopupData, SCRIPT_DIALOG_RESULT, resolves, script_dialog_result, set_popup_data,
+};
 
 /// A box's button columns in its popups row, in order.
-const BUTTON_COLUMNS: [&str; 4] = ["Button1", "Button2", "Button3", "Button4"];
+const BUTTON_COLUMNS: [&str; BUTTONS] = ["Button1", "Button2", "Button3", "Button4"];
 
 /// The `popups` table (m2da_base's ID).
 const POPUPS: i32 = 207;
 
-pub(crate) use paragon_core::panels::popup::{
-    PendingShown, gate, reset_popup, show_pending_dialog_box, shows_pending, unset,
-};
+pub(crate) use paragon_core::panels::popup::{PendingShown, gate, show_pending_dialog_box, shows_pending, unset};
 
 /// The script box waiting, shown when no box is up and the mode runs the pending box: written under `GUIPopupLayer` and shown
 /// by the popup movie, which takes the pointer and the keys until a button is pressed.
@@ -91,55 +91,46 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
             .unwrap_or_default()
     };
     t.popup_gui = switch_to_gui;
-    // The row's labels up to the first without text (0x00709280 stops counting there), numbered by their column (1 to 4).
-    // A box the engine builds itself (`PopupData`) has its one button's label and callback set (LoadGameFromSlot 0x005DA500).
-    let buttons: Vec<(i32, String)> = match &p.notice {
-        Some(n) => vec![(1, text(n.label))],
-        None => (1..)
-            .zip(BUTTON_COLUMNS)
-            .map_while(|(i, column)| {
-                let label = install
-                    .0
-                    .worksheet_cell(POPUPS, p.kind, column)
-                    .ok()
-                    .and_then(|c| c.number())
-                    .filter(|n| *n > 0.0)?;
-                Some((i, text(label as i32))).filter(|(_, label)| !label.is_empty())
-            })
-            .collect(),
-    };
+    // A script's box has the row's four labels, each column's, and a callback for each, numbered by its column (1 to 4);
+    // the layer counts the labels up to the first without text (0x00709280). A box the engine builds itself (`PopupData`)
+    // has its one button's label and callback set (LoadGameFromSlot 0x005DA500).
     let owner = if p.owner == paragon_core::OBJECT_INVALID {
         -1
     } else {
         i64::from(p.owner)
     };
-    let w = &mut t.written;
-    reset_popup(w);
-    let mut set = |path: &str, value: String| {
-        w.insert(format!("GUIPopupLayer.{path}"), value);
-    };
-    set("DialogBoxText", text(p.message));
-    set("InputBox", u8::from(p.input).to_string());
-    set(
-        "InputText",
-        if p.default_input > 0 {
+    let mut data = PopupData {
+        message: text(p.message),
+        input: p.input,
+        input_text: if p.default_input > 0 {
             text(p.default_input)
         } else {
             String::new()
         },
-    );
-    set("Filter", "1".into());
-    set("NumButtons", buttons.len().to_string());
-    for (i, (column, label)) in buttons.iter().enumerate() {
-        set(&format!("Label{i}"), label.clone());
-        set(
-            &format!("Callback{i}"),
-            match &p.notice {
-                Some(n) => n.callback.clone(),
-                None => format!("{SCRIPT_DIALOG_RESULT} {} {column} {owner}", p.kind),
-            },
-        );
+        ..PopupData::default()
+    };
+    match &p.notice {
+        Some(n) => {
+            data.labels[0] = text(n.label);
+            data.callbacks[0] = n.callback.clone();
+        }
+        None => {
+            for (i, column) in BUTTON_COLUMNS.iter().enumerate() {
+                data.labels[i] = install
+                    .0
+                    .worksheet_cell(POPUPS, p.kind, column)
+                    .ok()
+                    .and_then(|c| c.number())
+                    .filter(|n| *n > 0.0)
+                    .map(|label| text(label as i32))
+                    .unwrap_or_default();
+                data.callbacks[i] = format!("{SCRIPT_DIALOG_RESULT} {} {} {owner}", p.kind, i + 1);
+            }
+        }
     }
+    let w = &mut t.written;
+    set_popup_data(w, &data);
+    w.insert("GUIPopupLayer.Filter".into(), "1".into());
     info!("gui: popup {} (row {}): {:?}", p.message, p.kind, text(p.message));
     t.invokes.push(crate::ui::tree::Invoke::new(
         "popuplayer",
