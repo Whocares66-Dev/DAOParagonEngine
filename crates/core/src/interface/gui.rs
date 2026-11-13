@@ -128,6 +128,21 @@ pub fn gui_fs_command_stop_movie<'a>(movie: &'a str, args: &'a str) -> &'a str {
     if args.is_empty() { movie } else { args }
 }
 
+/// The character `GetTlkString`'s argument is cut at (`PUSH 0x20` at 0x0051EB31, `std::wstring::find` from 0).
+const GET_TLK_STRING_SEPARATOR: char = '\u{20}';
+
+/// `GuiFSCommand::GetTlkString` 0x0051EAE0, a movie's "<string id> ...": the whole argument made a wide string
+/// (0x0051EB2A), cut at its first space (0x0051EB42), the text before it (`substr(0, pos)`, 0x0051EB55; the whole argument
+/// with no space, npos) read by `String::WideToLong` (0x0051EB64, [`wcstoul`](crate::vm::strings::wcstoul) base 0: blanks
+/// skipped, the base from the prefix, junk after ignored, 0 for no digits). The text after the space is taken
+/// (0x0051EB8B) but never read. A `LocString` of the id (0x0051EB9D) is resolved through the talk table (`string`); its text
+/// (`GetText` 0x0051EBAE) is answered where it resolved (`EnsureResolved` 0x0051EBB9), else the empty string
+/// (`DAT_00ADEF14`, 0x0051EBE8), always as a wide string (the return value's type 5, 0x0051EBF3).
+pub fn gui_fs_command_get_tlk_string(args: &str, string: impl FnOnce(u32) -> Option<String>) -> String {
+    let id = args.split_once(GET_TLK_STRING_SEPARATOR).map_or(args, |(id, _)| id);
+    string(crate::vm::strings::wcstoul(id)).unwrap_or_default()
+}
+
 /// How many `AdvanceFrame`s a movie is stepped by: its count (`GuiMovie` +0x104) is compared with 2 (`CMP` at 0x0051CCE5)
 /// and the step taken only below it (`JGE` at 0x0051CCEC).
 const GUI_MOVIE_MAX_ADVANCE_FRAMES: i32 = 2;
@@ -177,6 +192,101 @@ pub fn movie_record_step_dt(dt: f32, time_scale: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A talk table of plain strings: id 7 is "Seven", id 0 is "Zero", id 255 is "Hex", id u32::MAX is "Max".
+    fn talk(id: u32) -> Option<String> {
+        match id {
+            0 => Some("Zero".into()),
+            7 => Some("Seven".into()),
+            8 => Some("Eight".into()),
+            255 => Some("Hex".into()),
+            u32::MAX => Some("Max".into()),
+            _ => None,
+        }
+    }
+
+    /// The id read, with the talk table's text for it.
+    fn asked(args: &str) -> (Option<u32>, String) {
+        let mut id = None;
+        let text = gui_fs_command_get_tlk_string(args, |i| {
+            id = Some(i);
+            talk(i)
+        });
+        (id, text)
+    }
+
+    /// The exe cuts at the first space (0x0051EB42): only what is before it is the id; what follows changes nothing.
+    #[test]
+    fn get_tlk_string_0x0051eae0_reads_the_id_before_the_first_space() {
+        assert_eq!(asked("7 fallback text"), (Some(7), "Seven".into()));
+        assert_eq!(asked("7 8"), (Some(7), "Seven".into()));
+        assert_eq!(
+            asked(&format!("7{GET_TLK_STRING_SEPARATOR}255 0")),
+            (Some(7), "Seven".into())
+        );
+        assert_eq!(asked("7 "), (Some(7), "Seven".into()));
+    }
+
+    /// With no space the whole argument is the id's text (substr(0, npos), 0x0051EB55).
+    #[test]
+    fn get_tlk_string_0x0051eae0_with_no_space_reads_the_whole_argument() {
+        assert_eq!(asked("7"), (Some(7), "Seven".into()));
+        assert_eq!(asked("255"), (Some(255), "Hex".into()));
+    }
+
+    /// The id is String::WideToLong's (wcstoul base 0, 0x0051EB64): blanks other than the space skipped, prefixes set the
+    /// base, junk after the digits ignored, a minus wraps, overflow is u32::MAX. Only a space cuts: a tab does not.
+    #[test]
+    fn get_tlk_string_0x0051eae0_reads_the_id_as_wcstoul_base_0() {
+        assert_eq!(asked("\t7"), (Some(7), "Seven".into()));
+        assert_eq!(asked("0xff"), (Some(255), "Hex".into()));
+        assert_eq!(asked("0377"), (Some(255), "Hex".into()));
+        assert_eq!(asked("010"), (Some(8), "Eight".into()));
+        assert_eq!(asked("7abc"), (Some(7), "Seven".into()));
+        assert_eq!(asked("7\tthen"), (Some(7), "Seven".into()));
+        assert_eq!(asked("-1"), (Some(u32::MAX), "Max".into()));
+        assert_eq!(asked("99999999999"), (Some(u32::MAX), "Max".into()));
+    }
+
+    /// No digits before the space is id 0, still looked up: a leading space cuts an empty id.
+    #[test]
+    fn get_tlk_string_0x0051eae0_reads_no_digits_as_id_0() {
+        assert_eq!(asked(" 7"), (Some(0), "Zero".into()));
+        assert_eq!(asked(""), (Some(0), "Zero".into()));
+        assert_eq!(asked("abc 7"), (Some(0), "Zero".into()));
+    }
+
+    /// An id the table has answers its text (GetText 0x0051EBAE, resolved).
+    #[test]
+    fn get_tlk_string_0x0051eae0_answers_the_tables_text() {
+        assert_eq!(gui_fs_command_get_tlk_string("7", talk), "Seven");
+        assert_eq!(
+            gui_fs_command_get_tlk_string("12 x", |_| Some("Anything".into())),
+            "Anything"
+        );
+        assert_eq!(gui_fs_command_get_tlk_string("12", |_| Some(String::new())), "");
+    }
+
+    /// An id the table lacks answers the empty string (DAT_00ADEF14, 0x0051EBE8), never the text after the space.
+    #[test]
+    fn get_tlk_string_0x0051eae0_answers_empty_for_an_id_the_table_lacks() {
+        assert_eq!(gui_fs_command_get_tlk_string("12 Fallback", talk), "");
+        assert_eq!(gui_fs_command_get_tlk_string("12", talk), "");
+        assert_eq!(gui_fs_command_get_tlk_string("7 x", |_| None), "");
+    }
+
+    /// The answer is always made (type 5, 0x0051EBF3): the table is asked exactly once, whatever the argument.
+    #[test]
+    fn get_tlk_string_0x0051eae0_always_answers_after_one_lookup() {
+        for args in ["", " ", "x", "7", "7 8 9", "  ", "-", "0x"] {
+            let mut asks = 0;
+            let _text: String = gui_fs_command_get_tlk_string(args, |i| {
+                asks += 1;
+                talk(i)
+            });
+            assert_eq!(asks, 1, "{args:?}");
+        }
+    }
 
     /// One string argument: the attribute the path names answers its number (slot +0x34, 0x0051D073), looked up by that
     /// path (`Find` 0x005C6E80).

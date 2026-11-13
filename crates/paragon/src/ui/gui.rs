@@ -2226,12 +2226,14 @@ impl Hook {
 impl Host for Hook {
     fn fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
         match name {
-            // "<id> <fallback>": the talk table's string (GuiFSCommand::GetTlkString 0x0051EAE0: the id up to the first space,
-            // the rest the fallback an unresolved id answers).
+            // "<id> ...": the talk table's string, empty for an id it lacks (`GuiFSCommand::GetTlkString` 0x0051EAE0, core's
+            // `gui_fs_command_get_tlk_string`: the id up to the first space, the rest unread).
             "GetTlkString" => {
-                let id: u32 = args.split_whitespace().next()?.parse().ok()?;
-                let fallback = args.split_once(' ').map_or("", |(_, f)| f);
-                let text = self.talks.string(id).unwrap_or_else(|| fallback.to_owned());
+                let mut id = 0;
+                let text = paragon_core::gui_fs_command_get_tlk_string(args, |i| {
+                    id = i;
+                    self.talks.string(i)
+                });
                 // The options movie's labels of what Paragon does not act on say so.
                 let text = if self.movie == "optionsmenu" {
                     paragon_core::panels::options::annotate(id, text)
