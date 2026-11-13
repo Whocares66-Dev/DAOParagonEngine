@@ -535,6 +535,61 @@ mod tests {
         }
     }
 
+    fn tagged(tag: &str) -> ItemView {
+        ItemView {
+            id: 1,
+            tag: tag.into(),
+            ..Default::default()
+        }
+    }
+
+    /// `ItemFilter::IsCraftingItem` (0x0080E090): the first `_im_cft` (0xB26568) of the tag starts at its character 3.
+    #[test]
+    fn a_tag_with_im_cft_at_character_3_is_a_crafting_item() {
+        for tag in ["gen_im_cft_x", "abc_im_cft", "xyz_im_cft_im_cft"] {
+            assert!(ItemFilter::Crafting.accepts(&tagged(tag)), "{tag}");
+        }
+    }
+
+    /// `_im_cft` elsewhere than character 3 is not where Find must return 3.
+    #[test]
+    fn im_cft_at_another_character_is_not_a_crafting_item() {
+        for tag in ["_im_cft", "a_im_cft", "ab_im_cft", "abcd_im_cft", "gen_wpn_im_cft"] {
+            assert!(!ItemFilter::Crafting.accepts(&tagged(tag)), "{tag}");
+        }
+    }
+
+    /// No `_im_cft` at all, an empty tag or one too short to hold it at character 3: not crafting.
+    #[test]
+    fn a_tag_without_im_cft_is_not_a_crafting_item() {
+        for tag in ["", "gen", "gen_im_cf", "gen_im_wpn_x", "gen_im_c"] {
+            assert!(!ItemFilter::Crafting.accepts(&tagged(tag)), "{tag}");
+        }
+    }
+
+    /// Find compares characters exactly (0x004C03F0): another case does not match.
+    #[test]
+    fn the_crafting_match_is_case_sensitive() {
+        for tag in ["gen_IM_CFT_x", "gen_Im_cft", "GEN_IM_CFT"] {
+            assert!(!ItemFilter::Crafting.accepts(&tagged(tag)), "{tag}");
+        }
+    }
+
+    /// `ItemFilterOther::Accept` (0x0080E0C0) refuses a crafting item even with no slot of 0xD9EF7, and takes the
+    /// same item untagged.
+    #[test]
+    fn the_other_tab_refuses_crafting_items_the_crafting_tab_lists() {
+        let crafting = ItemView {
+            slots: 0,
+            ..tagged("gen_im_cft_x")
+        };
+        assert!(ItemFilter::Crafting.accepts(&crafting));
+        assert!(!ItemFilter::Other.accepts(&crafting));
+        let plain = tagged("gen_im_misc");
+        assert!(!ItemFilter::Crafting.accepts(&plain));
+        assert!(ItemFilter::Other.accepts(&plain));
+    }
+
     #[test]
     fn the_buy_back_tab_lists_anything_with_a_trade_state() {
         // ItemFilterBuybackSellback::Accept 0x0080E120: item +0x5C0 non-zero, whichever list it is.
