@@ -488,6 +488,10 @@ fn runtime_of(value: &str) -> Option<Runtime> {
 /// A runtime resource's value as its file's attributes set it (FBEclipseResource::SetAttribute 0x0045DF70): each `value`
 /// attribute (name matched without regard to case) sets it anew, to its word's runtime value or to none (4, 0x0045DF94),
 /// so the last one decides. `expose` and `range` set the editor's flag and a range nothing reads, and change no value.
+/// The method is the runtime resource's own (it writes its own +0x2C), so compile asks it of a `<runtime>` resource only:
+/// a target's attributes go to FBRenderTargetResource::ParseAttribute 0x00461640, which has no such words.
+/// Left: the dirty byte +0x28 (0x0045DFFC), since a runtime source is read fresh each frame; `expose`'s +0x29 and +0x8
+/// (0x0045E02D) and `range`'s +0x34/+0x38 (0x0045E065), which nothing in Paragon reads.
 fn fb_eclipse_resource_set_attribute(attributes: &[(String, String)]) -> Option<Runtime> {
     attributes
         .iter()
@@ -639,6 +643,7 @@ pub(crate) fn compile(file: &FrameEffectFile) -> Program {
                         Source::Vector(at)
                     } else if let Some(runtime) = file
                         .resource(resource)
+                        .filter(|r| r.kind == FrameEffectResourceKind::Runtime)
                         .and_then(|r| fb_eclipse_resource_set_attribute(&r.attributes))
                     {
                         Source::Runtime(runtime)
@@ -2009,6 +2014,53 @@ mod tests {
             Some(Runtime::EffectTime)
         );
         assert_eq!(runtime_from(&[("range", "0 1"), ("expose", "false")]), None);
+    }
+
+    /// The source the bloom's blur takes for fWindowWidth, its WindowWidth resource's attributes and kind as given.
+    fn window_width_source(attributes: &str, kind: Option<FrameEffectResourceKind>) -> Source {
+        let text = BLOOM.replace(r#"value="backbuffer_width""#, attributes);
+        let mut file = read_frame_effects(text.as_bytes()).expect("read").remove(0);
+        if let Some(kind) = kind {
+            let resource = file.resources.iter_mut().find(|r| r.id == "WindowWidth");
+            resource.expect("resource").kind = kind;
+        }
+        let program = compile(&file);
+        let Step::Draw(blur) = &program.steps[1] else { panic!() };
+        blur.values[1].clone()
+    }
+
+    /// A parameter bound to a runtime resource takes the value its last `value` names, and none where the word is
+    /// unknown (kind 4, 0x0045DF94).
+    #[test]
+    fn a_parameter_takes_its_runtime_resources_last_value() {
+        assert_eq!(
+            window_width_source(r#"value="effect_time""#, None),
+            Source::Runtime(Runtime::EffectTime)
+        );
+        assert_eq!(
+            window_width_source(r#"value="backbuffer_width" expose="true" range="0 1""#, None),
+            Source::Runtime(Runtime::BackBufferWidth)
+        );
+        assert_eq!(window_width_source(r#"value="frame_time""#, None), Source::Literal(0.0));
+    }
+
+    /// The kind is the runtime resource's own (+0x2C of the object the method is called on, 0x0045DF7C): a resource of
+    /// another kind with the same word is no runtime source.
+    #[test]
+    fn only_a_runtime_resource_names_a_runtime_value() {
+        let words = r#"value="backbuffer_width""#;
+        assert_eq!(
+            window_width_source(words, None),
+            Source::Runtime(Runtime::BackBufferWidth)
+        );
+        assert_eq!(
+            window_width_source(words, Some(FrameEffectResourceKind::BackBuffer)),
+            Source::Literal(0.0)
+        );
+        assert_eq!(
+            window_width_source(words, Some(FrameEffectResourceKind::RenderTarget)),
+            Source::Literal(0.0)
+        );
     }
 
     /// A file's float resource starts its instance at the value its attributes give, in the file's order (compile, then
