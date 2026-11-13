@@ -2,8 +2,8 @@
 
 use super::functions::{ITEM_PROPERTY, OBJECTS, PLAYER, SAFE_POSITION_REACH, get_plot_summary};
 use super::plot_actions::PlotActions;
+use super::shapes::{CONE_WIDEST, foot_on_segment, in_cone_2d, in_shape};
 use super::shapes::{SHAPE_CONE, SHAPE_SPHERE, STEALTH_RADIUS};
-use super::shapes::{foot_on_segment, in_shape};
 use super::*;
 use crate::combat::perception::rebuild_creature_trees;
 use crate::commands::Location;
@@ -1084,6 +1084,135 @@ fn cone_edge_touch_reads_the_objects_height_only_when_infinite() {
         60.0,
         10.0
     ));
+}
+
+/// Fixture: a cone's apex.
+const APEX: [f32; 3] = [0.0; 3];
+/// Fixture: along +y, the bearing 0.
+const NORTH: [f32; 3] = [0.0, 1.0, 0.0];
+
+/// 0x004EB3B0: a width below 0, above 180 or NaN holds nothing; 0 and 180 are taken.
+#[test]
+fn in_cone_2d_takes_widths_from_0_to_180_only() {
+    let ahead = [0.0, 5.0, 0.0];
+    assert!(!in_cone_2d(ahead, 0.0, APEX, NORTH, -1.0, 10.0));
+    assert!(!in_cone_2d(ahead, 0.0, APEX, NORTH, CONE_WIDEST + 1.0, 10.0));
+    assert!(!in_cone_2d(ahead, 0.0, APEX, NORTH, f32::NAN, 10.0));
+    assert!(in_cone_2d(ahead, 0.0, APEX, NORTH, 0.0, 10.0));
+    assert!(in_cone_2d(ahead, 0.0, APEX, NORTH, CONE_WIDEST, 10.0));
+}
+
+/// 0x004EB3B0: in reach when within the length plus the space of the apex, the bound kept.
+#[test]
+fn in_cone_2d_reach_is_length_plus_space_bound_kept() {
+    assert!(in_cone_2d([0.0, 10.5, 0.0], 0.5, APEX, NORTH, 60.0, 10.0));
+    assert!(!in_cone_2d([0.0, 10.6, 0.0], 0.5, APEX, NORTH, 60.0, 10.0));
+}
+
+/// 0x004EB3B0: a centre strictly between the edges is in with no space; the left edge is at the bearing plus the half.
+#[test]
+fn in_cone_2d_takes_a_centre_between_its_edges() {
+    let at = |degrees: f32| {
+        let (s, c) = degrees.to_radians().sin_cos();
+        [-5.0 * s, 5.0 * c, 0.0]
+    };
+    assert!(in_cone_2d(at(0.0), 0.0, APEX, NORTH, 60.0, 10.0));
+    assert!(in_cone_2d(at(20.0), 0.0, APEX, NORTH, 60.0, 10.0));
+    assert!(in_cone_2d(at(-20.0), 0.0, APEX, NORTH, 60.0, 10.0));
+    assert!(!in_cone_2d(at(40.0), 0.0, APEX, NORTH, 60.0, 10.0));
+    assert!(!in_cone_2d(at(-40.0), 0.0, APEX, NORTH, 60.0, 10.0));
+    // Along +x (the bearing -90).
+    assert!(in_cone_2d([5.0, 0.0, 0.0], 0.0, APEX, [1.0, 0.0, 0.0], 60.0, 10.0));
+    assert!(!in_cone_2d([0.0, 5.0, 0.0], 0.0, APEX, [1.0, 0.0, 0.0], 60.0, 10.0));
+}
+
+/// 0x004EB3B0: the bearing is ToAngle of the vector as given: its length and height do not matter, a zero vector bears 0.
+#[test]
+fn in_cone_2d_bears_along_the_vector_as_given() {
+    assert!(in_cone_2d([5.0, 0.0, 0.0], 0.0, APEX, [3.0, 0.0, 0.0], 60.0, 10.0));
+    assert!(in_cone_2d([0.0, 5.0, 0.0], 0.0, APEX, [0.0, 7.0, 2.0], 60.0, 10.0));
+    assert!(in_cone_2d([0.0, 5.0, 0.0], 0.0, APEX, [0.0; 3], 60.0, 10.0));
+    assert!(!in_cone_2d([0.0, -5.0, 0.0], 0.0, APEX, [0.0; 3], 60.0, 10.0));
+}
+
+/// 0x004EB3B0 through 0x004EB240: a centre outside the edges is in by its space meeting one, out without.
+#[test]
+fn in_cone_2d_takes_a_space_meeting_an_edge() {
+    // 2 degrees outside the 30-degree edge at 5 m: about 0.17 from it.
+    let (s, c) = 32.0f32.to_radians().sin_cos();
+    let beside = [-5.0 * s, 5.0 * c, 0.0];
+    assert!(in_cone_2d(beside, 0.2, APEX, NORTH, 60.0, 10.0));
+    assert!(!in_cone_2d(beside, 0.1, APEX, NORTH, 60.0, 10.0));
+    assert!(!in_cone_2d(beside, 0.0, APEX, NORTH, 60.0, 10.0));
+}
+
+/// 0x004EB3B0: a centre on an edge's line within its length is in with no space (the foot is the centre, 0 away), at
+/// its far end too.
+#[test]
+fn in_cone_2d_takes_a_centre_on_an_edge() {
+    assert!(in_cone_2d([0.0, 5.0, 0.0], 0.0, APEX, NORTH, 0.0, 10.0));
+    assert!(in_cone_2d([0.0, 10.0, 0.0], 0.0, APEX, NORTH, 0.0, 10.0));
+}
+
+/// 0x004EB3B0: behind the apex only a circle with the apex strictly inside it is in.
+#[test]
+fn in_cone_2d_behind_the_apex_only_by_reaching_past_it() {
+    assert!(in_cone_2d([0.0, -0.3, 0.0], 0.35, APEX, NORTH, 60.0, 10.0));
+    assert!(!in_cone_2d([0.0, -0.35, 0.0], 0.35, APEX, NORTH, 60.0, 10.0));
+    assert!(!in_cone_2d([0.0, -0.5, 0.0], 0.35, APEX, NORTH, 60.0, 10.0));
+}
+
+/// 0x004EB3B0: a width of 0 is a line: beside it is in only by the space.
+#[test]
+fn in_cone_2d_of_no_width_is_a_line() {
+    assert!(!in_cone_2d([1.0, 5.0, 0.0], 0.0, APEX, NORTH, 0.0, 10.0));
+    assert!(!in_cone_2d([1.0, 5.0, 0.0], 0.5, APEX, NORTH, 0.0, 10.0));
+    assert!(in_cone_2d([1.0, 5.0, 0.0], 1.0, APEX, NORTH, 0.0, 10.0));
+}
+
+/// 0x004EB3B0: the widest cone is the half-disc in front of the apex.
+#[test]
+fn in_cone_2d_widest_is_the_half_disc_ahead() {
+    assert!(in_cone_2d([9.0, 1.0, 0.0], 0.0, APEX, NORTH, CONE_WIDEST, 10.0));
+    assert!(in_cone_2d([-9.0, 1.0, 0.0], 0.0, APEX, NORTH, CONE_WIDEST, 10.0));
+    assert!(!in_cone_2d([9.0, -1.0, 0.0], 0.0, APEX, NORTH, CONE_WIDEST, 10.0));
+    assert!(!in_cone_2d([0.0, -5.0, 0.0], 0.0, APEX, NORTH, CONE_WIDEST, 10.0));
+}
+
+/// 0x004EB3B0: heights do not count while finite; an infinite one makes the edge's foot NaN, so a circle in only by
+/// touching an edge is out, while a centre between the edges is still in.
+#[test]
+fn in_cone_2d_reads_heights_only_when_infinite() {
+    let (s, c) = 32.0f32.to_radians().sin_cos();
+    let low = [0.0, 0.0, -3.0];
+    assert!(in_cone_2d([-5.0 * s, 5.0 * c, 40.0], 0.35, low, NORTH, 60.0, 10.0));
+    assert!(!in_cone_2d(
+        [-5.0 * s, 5.0 * c, f32::INFINITY],
+        0.35,
+        low,
+        NORTH,
+        60.0,
+        10.0
+    ));
+    assert!(in_cone_2d([0.0, 5.0, f32::INFINITY], 0.0, low, NORTH, 60.0, 10.0));
+}
+
+/// 0x00670EB0 to 0x004EB3B0: a location with no vector bears along its facing's (turned to a vector and back).
+#[test]
+fn in_shape_cone_bears_along_the_locations_vector() {
+    let west = Location {
+        area: 1,
+        position: [0.0; 3],
+        facing: 90.0,
+        orientation: None,
+    };
+    assert!(in_shape([-5.0, 0.0, 0.0], 0.0, SHAPE_CONE, &west, 60.0, 10.0));
+    assert!(!in_shape([5.0, 0.0, 0.0], 0.0, SHAPE_CONE, &west, 60.0, 10.0));
+    let south = Location {
+        orientation: Some([0.0, -2.0, 0.0]),
+        ..west
+    };
+    assert!(in_shape([0.0, -5.0, 0.0], 0.0, SHAPE_CONE, &south, 60.0, 10.0));
 }
 
 #[test]

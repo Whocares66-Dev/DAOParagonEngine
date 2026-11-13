@@ -34,11 +34,19 @@ fn ability_radius(data: Option<&dyn crate::world::game::Data>, ability: i32) -> 
     }
 }
 
-/// An engine angle's direction on the ground: the orientation (-sin a, cos a), `Vector::FromAngle` 0x004EAE30.
-pub(crate) fn direction(facing: f32) -> [f32; 2] {
-    let (s, c) = facing.to_radians().sin_cos();
-    [-s, c]
+/// An engine angle's direction on the ground, `Vector3::FromAngle` (0x004EAE30): the angle negated (`FCHS`) times the double
+/// [`crate::angle::RADIANS_PER_DEGREE`], rounded to a float (0x004EAE4F); its sine and cosine (`FSINCOS`) each rounded to a
+/// float, as (sin, cos, 0): (-sin a, cos a, 0).
+pub(crate) fn direction(facing: f32) -> [f32; 3] {
+    let radians = f64::from((-f64::from(facing) * crate::angle::RADIANS_PER_DEGREE) as f32);
+    [radians.sin() as f32, radians.cos() as f32, 0.0]
 }
+
+/// The widest cone `Geometry::InCone2D` takes, in degrees: the float at 0x00AF14D0.
+pub(crate) const CONE_WIDEST: f32 = 180.0;
+
+/// The double at 0x00AE70F8 `Geometry::InCone2D` halves a cone's width by (0x004EB41A).
+const CONE_HALF: f64 = 0.5;
 
 /// The engine angle along a direction on the ground, -180 to 180: `Vector::ToAngle` 0x004EE570, atan2(-x, y).
 pub(super) fn facing_along(x: f32, y: f32) -> f32 {
@@ -87,12 +95,12 @@ pub(crate) fn apply_facing(
 
 /// Whether an object at `at` with personal space `space` is in a shape at a location (`FilterOrGetObjectsInShape`,
 /// 0x00670EB0, its test at 0x00671101; DAOLib dev/script_commands/get_nearest.md, 8cc56dc): a sphere (0x004EB340, the
-/// object's slot 39 its space) or a cone (0x004EB3B0); any other shape holds nothing. Measured on the ground alone: z
-/// is not read. Whether the object is active, of the type and (with bExcludeDead) living is the caller's.
+/// object's slot 39 its space) or a cone ([`in_cone_2d`] along the location's orientation vector); any other shape holds
+/// nothing. Measured on the ground. Whether the object is active, of the type and (with bExcludeDead) living is the caller's.
 pub(super) fn in_shape(at: [f32; 3], space: f32, shape: i32, l: &Location, a: f32, b: f32) -> bool {
     match shape {
         SHAPE_SPHERE => within(at, space, l.position, a),
-        SHAPE_CONE => in_cone(at, space, l, a, b),
+        SHAPE_CONE => in_cone_2d(at, space, l.position, l.vector(), a, b),
         _ => false,
     }
 }
@@ -102,46 +110,48 @@ fn within(at: [f32; 3], space: f32, centre: [f32; 3], reach: f32) -> bool {
     crate::angle::within_radius_2d([at[0], at[1]], space, [centre[0], centre[1]], reach)
 }
 
-/// The cone (0x004EB3B0): `angle` its whole width in degrees, refused outside 0 to 180 (the float 180 at 0x00AF14D0),
-/// `length` its reach from the location's position, along the location's orientation (`Vector::ToAngle`, 0x004EE570).
-/// The object is in when it is within `length` plus its space of the apex (0x004EB340) and either its centre lies
-/// strictly between the two edges, or its space touches an edge (0x004EB240): the edges run `length` from the apex at
-/// the orientation's angle plus and minus half the width (`Vector::FromAngle`, 0x004EAE30; the half by the double 0.5
-/// at 0x00AE70F8).
-fn in_cone(q: [f32; 3], space: f32, l: &Location, angle: f32, length: f32) -> bool {
-    if !(0.0..=180.0).contains(&angle) || !within(q, space, l.position, length) {
+/// `Geometry::InCone2D` (0x004EB3B0): whether a circle of `space` about `q` is in the cone from `apex` along `orientation`,
+/// `angle` its whole width in degrees and `length` its reach. Refused for a width below 0, above [`CONE_WIDEST`] or NaN
+/// (0x004EB3C9, 0x004EB3DD), and unless the circle is within `length` of the apex ([`crate::angle::within_radius_2d`],
+/// 0x004EB3F9). The bearing is [`crate::angle::to_angle`] of `orientation` as given (0x004EB40A), the half width the
+/// width times [`CONE_HALF`] rounded to a float; the edges run `length` from the apex ([`direction`], each product with
+/// `length` rounded to a float, added to the apex in single precision: `ADDPS`), the left at the half plus the bearing,
+/// the right at the bearing less the half, each angle rounded to a float. In when the centre lies strictly on the inner
+/// side of both edges, each cross product worked on the x87 stack (the right edge's first, 0x004EB4B6 to 0x004EB4F1; the
+/// left's at 0x004EB4F3 to 0x004EB517; a NaN is not in), else when the circle meets the left edge, then the right
+/// ([`touches_edge`], 0x004EB531 and 0x004EB54B).
+pub fn in_cone_2d(q: [f32; 3], space: f32, apex: [f32; 3], orientation: [f32; 3], angle: f32, length: f32) -> bool {
+    if !(0.0..=CONE_WIDEST).contains(&angle) || !within(q, space, apex, length) {
         return false;
     }
-    let p = l.position;
-    let heading = match l.orientation {
-        Some(o) => facing_along(o[0], o[1]),
-        None => l.facing,
-    };
-    let half = angle * 0.5;
+    let p = apex;
+    let heading = crate::angle::to_angle(orientation);
+    let half = (f64::from(angle) * CONE_HALF) as f32;
     let edge = |a: f32| {
         let d = direction(a);
-        [p[0] + length * d[0], p[1] + length * d[1]]
+        [p[0] + length * d[0], p[1] + length * d[1], p[2] + length * d[2]]
     };
     // The edges by get_nearest.md's names: Lft at the angle plus the half, Rgt minus.
-    let (left, right) = (edge(heading + half), edge(heading - half));
-    if (p[1] - right[1]) * (q[0] - right[0]) - (p[0] - right[0]) * (q[1] - right[1]) > 0.0
-        && (left[1] - p[1]) * (q[0] - p[0]) - (left[0] - p[0]) * (q[1] - p[1]) > 0.0
-    {
+    let (left, right) = (edge(half + heading), edge(heading - half));
+    let w = f64::from;
+    let inside_right =
+        (w(p[1]) - w(right[1])) * (w(q[0]) - w(right[0])) - (w(p[0]) - w(right[0])) * (w(q[1]) - w(right[1]));
+    let inside_left = (w(q[0]) - w(p[0])) * (w(left[1]) - w(p[1])) - (w(left[0]) - w(p[0])) * (w(q[1]) - w(p[1]));
+    if inside_right > 0.0 && inside_left > 0.0 {
         return true;
     }
     touches_edge(p, left, q, space) || touches_edge(p, right, q, space)
 }
 
 /// 0x004EB240: whether a circle of `radius` at `q` touches the segment from `p` to `end`: either end strictly inside it,
-/// or the foot of `q` on the segment ([`foot_on_segment`]) at most `radius` from it. The segment's end is at the apex's
-/// height (the edge's direction, `Vector::FromAngle`, is on the ground).
-fn touches_edge(p: [f32; 3], end: [f32; 2], q: [f32; 3], radius: f32) -> bool {
+/// or the foot of `q` on the segment ([`foot_on_segment`]) at most `radius` from it.
+fn touches_edge(p: [f32; 3], end: [f32; 3], q: [f32; 3], radius: f32) -> bool {
     let r2 = radius * radius;
     let (wx, wy) = (q[0] - p[0], q[1] - p[1]);
     if wx * wx + wy * wy < r2 || (end[0] - q[0]).powi(2) + (end[1] - q[1]).powi(2) < r2 {
         return true;
     }
-    let (within, squared) = foot_on_segment(q, p, [end[0], end[1], p[2]]);
+    let (within, squared) = foot_on_segment(q, p, end);
     within && squared <= r2
 }
 

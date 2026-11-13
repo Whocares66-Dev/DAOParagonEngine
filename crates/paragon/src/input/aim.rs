@@ -61,7 +61,7 @@
 //! Open on #169: `g_selectedTarget` taken as none (Paragon has no target-cycling keys); BeginTargeting's option test (ClientOptions +0x614, which shows
 //! "Target Required" instead) taken as off; 0x0071A1A0's answer taken as the creature's switched-on modes
 //! (`creature.modal`); +0x4E8 as hostile to the controlled creature and slot 0x1D0 as dead, as glow.rs takes them; the
-//! pick's point on an object taken as the object's position; 0x004EB240 taken as a segment meeting a circle; the cone's
+//! pick's point on an object taken as the object's position; the cone's
 //! point brought within range along the 3-D line to the caster (0x00451A30 is `Vector3::Normalized`, read: the line's direction
 //! is that of the two points); the room's creature query taken as
 //! every creature of the area within the radius and 5 m; the explore context's `Pre_Selection` (0x4B) taken as not held
@@ -850,9 +850,14 @@ fn update_aim(
                 // (0x006A21A0) and `Stub::ReturnZeroFloat` (0x0083A430): every other kind's radius is 0.
                 let radius = if creature { size_of(o, &mut spaces) } else { 0.0 };
                 let hit = match (aim.shape, mark.direction) {
-                    (Shape::Cone, Some(back)) => {
-                        in_cone(place, radius, mark.at.truncate(), -back, aim.size, aim.length)
-                    }
+                    (Shape::Cone, Some(back)) => paragon_core::in_cone_2d(
+                        o.position,
+                        radius,
+                        mark.at.to_array(),
+                        (-back).extend(0.0).to_array(),
+                        aim.size,
+                        aim.length,
+                    ),
                     _ => discs_meet(place, radius, mark.at.truncate(), aim.size),
                 };
                 if hit {
@@ -874,31 +879,6 @@ fn update_aim(
 /// 0x004EB340 (`paragon_core::angle::within_radius_2d`): two discs on the ground meet.
 fn discs_meet(a: Vec2, ra: f32, b: Vec2, rb: f32) -> bool {
     paragon_core::angle::within_radius_2d(a.to_array(), ra, b.to_array(), rb)
-}
-
-/// 0x004EB3B0: a disc (`p`, `r`) and a cone from `apex` along `direction`, `angle` degrees wide and `length` long: the
-/// disc within the cone's length and strictly between its edges, or meeting either edge.
-fn in_cone(p: Vec2, r: f32, apex: Vec2, direction: Vec2, angle: f32, length: f32) -> bool {
-    if !(0.0..=180.0).contains(&angle) || !discs_meet(p, r, apex, length) {
-        return false;
-    }
-    let half = (angle * 0.5).to_radians();
-    let left = apex + Vec2::from_angle(half).rotate(direction) * length;
-    let right = apex + Vec2::from_angle(-half).rotate(direction) * length;
-    let to = p - apex;
-    let between = (left - apex).perp_dot(to) < 0.0 && (right - apex).perp_dot(to) > 0.0;
-    between || segment_meets(apex, left, p, r) || segment_meets(apex, right, p, r)
-}
-
-/// 0x004EB240 (INFERRED): the segment `a`-`b` comes within `r` of `p`.
-fn segment_meets(a: Vec2, b: Vec2, p: Vec2, r: f32) -> bool {
-    let ab = b - a;
-    let t = if ab.length_squared() > 0.0 {
-        ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    (a + ab * t).distance_squared(p) <= r * r
 }
 
 /// The cursor's name while aiming (0x0070F600, 0x0070F7F0-0x007100E6), the pointer not over the interface: the shape's
@@ -979,12 +959,13 @@ mod tests {
     /// A cone 35 degrees wide and 10 long along +x: ahead inside, beside and behind not, a large disc at its edge met.
     #[test]
     fn a_cone_takes_what_is_between_its_edges_or_meets_them() {
-        let (apex, along) = (Vec2::ZERO, Vec2::X);
-        assert!(in_cone(Vec2::new(5.0, 0.5), 0.0, apex, along, 35.0, 10.0));
-        assert!(!in_cone(Vec2::new(5.0, 3.0), 0.0, apex, along, 35.0, 10.0));
-        assert!(!in_cone(Vec2::new(-5.0, 0.0), 0.0, apex, along, 35.0, 10.0));
-        assert!(!in_cone(Vec2::new(11.0, 0.0), 0.0, apex, along, 35.0, 10.0));
-        assert!(in_cone(Vec2::new(5.0, 3.0), 1.5, apex, along, 35.0, 10.0));
+        let (apex, along) = ([0.0; 3], [1.0, 0.0, 0.0]);
+        let in_cone = |q: [f32; 3], r: f32| paragon_core::in_cone_2d(q, r, apex, along, 35.0, 10.0);
+        assert!(in_cone([5.0, 0.5, 0.0], 0.0));
+        assert!(!in_cone([5.0, 3.0, 0.0], 0.0));
+        assert!(!in_cone([-5.0, 0.0, 0.0], 0.0));
+        assert!(!in_cone([11.0, 0.0, 0.0], 0.0));
+        assert!(in_cone([5.0, 3.0, 0.0], 1.5));
     }
 
     /// Fixture: where the test's placeable stands.
