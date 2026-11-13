@@ -171,6 +171,71 @@ impl WindParameters {
     }
 }
 
+/// The root struct of a .wnd as `LoadWnd` 0x00A57680 reads it: each field looked up by its id
+/// (`TemplateView::FindFieldById` 0x004D5230 on the root struct's template, `ImageView::GetRootStructReader`
+/// 0x004D5360) and read at its offset whatever its type. Each answers none when the struct has no field of that id,
+/// and `LoadWnd` then takes the default it passes.
+pub trait WndFields {
+    /// `StructReader::ReadFloat` 0x004EBF70.
+    fn float(&self, id: u32) -> Option<f32>;
+    /// `StructReader::ReadByte` 0x004EBFC0.
+    fn byte(&self, id: u32) -> Option<u8>;
+    /// `StructReader::ReadFloatVector3` 0x00587F20.
+    fn vector3(&self, id: u32) -> Option<[f32; 3]>;
+    /// `StructReader::ReadFloatVector4` 0x0057E6E0.
+    fn vector4(&self, id: u32) -> Option<[f32; 4]>;
+}
+
+/// A .wnd's first dword, `GFF ` (compared at 0x00A57723).
+const WND_MAGIC: u32 = 0x2046_4647;
+/// A .wnd's second dword, `V4.0` (compared at 0x00A5772B).
+const WND_VERSION: u32 = 0x302E_3456;
+/// The size a .wnd must be above (compared at 0x00A5771E).
+const WND_HEADER_SIZE: usize = 0x1C;
+/// The field `WndStrength` (pushed at 0x00A5776F).
+const WND_STRENGTH: u32 = 0x55F3;
+/// The field `WndDirection` (pushed at 0x00A577AB).
+const WND_DIRECTION: u32 = 0x55F4;
+/// The field of the gusts' least strength (pushed at 0x00A5780E).
+const WND_GUST_STRENGTH_MIN: u32 = 0x55FA;
+/// The field of the gusts' greatest strength (pushed at 0x00A57841).
+const WND_GUST_STRENGTH_MAX: u32 = 0x55FB;
+/// The field of the gusts' least duration (pushed at 0x00A57874).
+const WND_GUST_DURATION_MIN: u32 = 0x55FC;
+/// The field of the gusts' greatest duration (pushed at 0x00A578A7).
+const WND_GUST_DURATION_MAX: u32 = 0x55FD;
+/// The field of the gusts a minute (pushed at 0x00A578DE).
+const WND_GUST_FREQUENCY: u32 = 0xE92;
+/// The float at 0x00B593F4: the gusts a minute of a .wnd without the field (loaded at 0x00A578D8).
+const WND_GUST_FREQUENCY_DEFAULT: f32 = 9.96;
+/// The double at 0x00B03BF8: what the gusts a minute are divided by (0x00A5790B).
+const SECONDS_PER_MINUTE: f64 = 60.0;
+/// The field of the wind matrices' count, a byte (pushed at 0x00A57952).
+const WND_MATRICES: u32 = 0x5604;
+/// The field of the leaf angles' count, a byte (pushed at 0x00A57987).
+const WND_LEAF_ANGLES: u32 = 0x5605;
+/// The field of the smoothers' response (pushed at 0x00A579BF).
+const WND_RESPONSE: u32 = 0x5606;
+/// The field of the smoothers' acceleration limit (pushed at 0x00A579F4).
+const WND_LIMIT: u32 = 0x5607;
+/// The field of the max bend angle (pushed at 0x00A57A40).
+const WND_MAX_BEND_ANGLE: u32 = 0x5608;
+/// The field of the branch exponent (pushed at 0x00A57A82).
+const WND_BRANCH_EXPONENT: u32 = 0x5609;
+/// The field of the leaf exponent (pushed at 0x00A57AB5).
+const WND_LEAF_EXPONENT: u32 = 0x560A;
+/// The field of the branches' oscillation about X (pushed at 0x00A57B0E).
+const WND_BRANCH_X: u32 = 0x560B;
+/// The field of the branches' oscillation about Y (pushed at 0x00A57B79).
+const WND_BRANCH_Y: u32 = 0x560C;
+/// The field of the leaves' rocking (pushed at 0x00A57BE4).
+const WND_LEAF_ROCKING: u32 = 0x560D;
+/// The field of the leaves' rustling (pushed at 0x00A57C4F).
+const WND_LEAF_RUSTLING: u32 = 0x560E;
+/// An oscillation's vector when the .wnd has no such field: (0, 0, 0, 1), FLDZ three times and FLD1 (0x00A57AFF to
+/// 0x00A57B22, and the same before each of the other three reads).
+const WND_OSCILLATION_DEFAULT: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+
 /// A value that follows its target with a response, its acceleration limited (`Smoother::Advance` 0x00A56140).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Smoother {
@@ -442,6 +507,106 @@ impl Wind {
             leaf_matrices: vec![DEFAULT_MATRIX; leaves],
             parameters,
         }
+    }
+
+    /// What the wind advances by, its owner's (`CSpeedTreeWind` +0x4 to +0x8C).
+    pub fn parameters(&self) -> &WindParameters {
+        &self.parameters
+    }
+
+    /// `CSpeedTreeWind::SetNumWindMatricesAndLeafAngles` 0x00A571F0 on a wind that exists: the counts, 1 to 7 matrices
+    /// (0x00A571FC, 0x00A57208) and at least one leaf angle (0x00A57216), become the owner's (+0x2C, +0x30), and
+    /// `WindInstance::SetMatrixAndLeafAngleCounts` 0x00A56B10 frees and makes anew the wind matrices (+0x88) and the
+    /// two branch oscillations' values (+0x18, +0x24), that many, and the two leaf oscillations' values (+0x30,
+    /// +0x3C) and the leaf angle matrices (+0x90), as many as the leaf angles: every matrix [`DEFAULT_MATRIX`], every
+    /// value 0 as [`Wind::at_rest`] has them. The oscillations' phases (+0x14, +0x20, +0x2C, +0x38) are not touched.
+    fn set_num_wind_matrices_and_leaf_angles(&mut self, matrices: i32, leaf_angles: i32) {
+        let n = matrices.clamp(1, 7) as usize;
+        let leaves = leaf_angles.max(1) as usize;
+        self.parameters.matrices = n;
+        self.parameters.leaf_angles = leaves;
+        self.matrices = vec![DEFAULT_MATRIX; n];
+        self.branch_x.values = vec![0.0; n];
+        self.branch_y.values = vec![0.0; n];
+        self.rocking.values = vec![0.0; leaves];
+        self.rustling.values = vec![0.0; leaves];
+        self.leaf_matrices = vec![DEFAULT_MATRIX; leaves];
+    }
+
+    /// `CSpeedTreeWind::LoadWnd` 0x00A57680: loads a .wnd into a wind, every instance of it (`winds`, what
+    /// [`Wind::create`] made). `data` is the resource's bytes, none when there is none (0x00A576D9); it must be more
+    /// than 0x1C bytes and begin `GFF V4.0` (0x00A5771C to 0x00A57732). Otherwise nothing is read, the wind is as it
+    /// was and the answer is false. `fields` gives the reader of the file's root struct, asked only for a file taken.
+    /// Then, a float the file lacks being 0 and a byte 0 unless said:
+    /// - `WndStrength` (0x55F3) and `WndDirection` (0x55F4, a vector3), the direction [`normalized`] (0x00A577E6), go
+    ///   to [`Wind::set_strength_and_direction`] with `all` (0x00A57807), which normalises it once more;
+    /// - the gusts' strength, least and greatest (0x55FA, 0x55FB to +0x10, +0x14: `Stub::SetFloatPair_0x10` 0x005BDE60),
+    ///   their duration (0x55FC, 0x55FD to +0x18, +0x1C: `SetGustDurationMinMax` 0x00A55D40) and their frequency
+    ///   (+0x20, `Stub::SetFloat_0x20` 0x00A55D60): field 0xE92, the gusts a minute, 9.96 when the file lacks it,
+    ///   divided by the double 60 and cut to a float (0x00A5790B, 0x00A57916). None is reordered or clamped;
+    /// - the counts (0x5604, 0x5605), bytes taken as signed (MOVSX at 0x00A579B0 and 0x00A579B3), through
+    ///   `SetNumWindMatricesAndLeafAngles` 0x00A571F0 (0x00A579BA);
+    /// - the response and limit (0x5606, 0x5607: `SetResponseAndLimit` 0x00A55CF0), the max bend angle (0x5608:
+    ///   `SetMaxBendAngle` 0x00A55D10), the branch and leaf exponents (0x5609, 0x560A to +0x24, +0x28:
+    ///   `Stub::SetFloat2_0x24` 0x00A55D20);
+    /// - the four oscillations (0x560B to 0x560E), each a vector4 of (low amplitude, low speed, high amplitude, high
+    ///   speed): the setters (0x00A55D70, 0x00A55D90, 0x00A55DB0, 0x00A55DD0) are given elements 0, 2, 1, 3
+    ///   (0x00A57B41 to 0x00A57B62) for the owner's amplitudes then speeds. (0, 0, 0, 1) when the file lacks one.
+    ///
+    /// A [`Wind`] is the exe's owner and one instance together, so each of `winds` takes the owner's parameters.
+    /// Left: the cloth's block (fields 0x560F to 0x5619 into +0x90 to +0xCC, 0x00A57CAB to 0x00A57F40), which
+    /// [`WindParameters`] does not hold: the cloth reads its own from the .wnd (`daolib_sys::wind_cloth_read`). The
+    /// resource's finding and release (`Resources::Find` 0x004D5BA0, 0x004D5890) are the caller's, who has the bytes.
+    pub fn load_wnd<F: WndFields>(winds: &mut [Self], data: Option<&[u8]>, fields: impl FnOnce(&[u8]) -> F) -> bool {
+        let Some(data) = data else {
+            return false;
+        };
+        if data.len() <= WND_HEADER_SIZE
+            || data[0..4] != WND_MAGIC.to_le_bytes()
+            || data[4..8] != WND_VERSION.to_le_bytes()
+        {
+            return false;
+        }
+        let root = fields(data);
+        let float = |id| root.float(id).unwrap_or(0.0);
+        // A byte is a signed char to the counts.
+        let count = |id| i32::from(root.byte(id).unwrap_or(0) as i8);
+        let oscillation = |id| {
+            let [la, ls, ha, hs] = root.vector4(id).unwrap_or(WND_OSCILLATION_DEFAULT);
+            OscillationParameters::new(la, ls, ha, hs)
+        };
+        let strength = float(WND_STRENGTH);
+        let direction = normalized(root.vector3(WND_DIRECTION).unwrap_or([0.0; 3]));
+        let gust_strength = [float(WND_GUST_STRENGTH_MIN), float(WND_GUST_STRENGTH_MAX)];
+        let gust_duration = [float(WND_GUST_DURATION_MIN), float(WND_GUST_DURATION_MAX)];
+        let per_minute = root.float(WND_GUST_FREQUENCY).unwrap_or(WND_GUST_FREQUENCY_DEFAULT);
+        let gust_frequency = (f64::from(per_minute) / SECONDS_PER_MINUTE) as f32;
+        let (matrices, leaf_angles) = (count(WND_MATRICES), count(WND_LEAF_ANGLES));
+        let (response, limit) = (float(WND_RESPONSE), float(WND_LIMIT));
+        let max_bend_angle = float(WND_MAX_BEND_ANGLE);
+        let (branch_exponent, leaf_exponent) = (float(WND_BRANCH_EXPONENT), float(WND_LEAF_EXPONENT));
+        let branch_x = oscillation(WND_BRANCH_X);
+        let branch_y = oscillation(WND_BRANCH_Y);
+        let leaf_rocking = oscillation(WND_LEAF_ROCKING);
+        let leaf_rustling = oscillation(WND_LEAF_RUSTLING);
+        for wind in winds {
+            wind.set_strength_and_direction(strength, direction, true);
+            wind.set_num_wind_matrices_and_leaf_angles(matrices, leaf_angles);
+            let p = &mut wind.parameters;
+            p.gust_strength = gust_strength;
+            p.gust_duration = gust_duration;
+            p.gust_frequency = gust_frequency;
+            p.response = response;
+            p.limit = limit;
+            p.max_bend_angle = max_bend_angle;
+            p.branch_exponent = branch_exponent;
+            p.leaf_exponent = leaf_exponent;
+            p.branch_x = branch_x;
+            p.branch_y = branch_y;
+            p.leaf_rocking = leaf_rocking;
+            p.leaf_rustling = leaf_rustling;
+        }
+        true
     }
 
     /// `SetStrengthAndDirection` 0x00A56450: the strength clamped to 0 to 1 (above 1 is 1, below 0 is 0, a NaN kept:
@@ -1299,6 +1464,291 @@ mod tests {
         for (i, v) in again.iter().enumerate() {
             assert_eq!(*v, oscillation_value(i, 3, 6.0, 3.0), "angle {i}");
         }
+    }
+
+    /// A .wnd's root struct: floats (one for a float, three or four for a vector) and bytes by field id.
+    #[derive(Default)]
+    struct Wnd {
+        floats: std::collections::HashMap<u32, Vec<f32>>,
+        bytes: std::collections::HashMap<u32, u8>,
+    }
+
+    impl Wnd {
+        fn with(mut self, id: u32, v: &[f32]) -> Self {
+            self.floats.insert(id, v.to_vec());
+            self
+        }
+
+        fn with_byte(mut self, id: u32, b: u8) -> Self {
+            self.bytes.insert(id, b);
+            self
+        }
+    }
+
+    impl WndFields for Wnd {
+        fn float(&self, id: u32) -> Option<f32> {
+            self.floats.get(&id).map(|v| v[0])
+        }
+        fn byte(&self, id: u32) -> Option<u8> {
+            self.bytes.get(&id).copied()
+        }
+        fn vector3(&self, id: u32) -> Option<[f32; 3]> {
+            self.floats.get(&id).map(|v| [v[0], v[1], v[2]])
+        }
+        fn vector4(&self, id: u32) -> Option<[f32; 4]> {
+            self.floats.get(&id).map(|v| [v[0], v[1], v[2], v[3]])
+        }
+    }
+
+    /// A file of 0x1D bytes headed `GFF V4.0`, the least `LoadWnd` takes.
+    fn wnd_file() -> Vec<u8> {
+        let mut data = b"GFF V4.0".to_vec();
+        data.resize(0x1D, 0);
+        data
+    }
+
+    /// Two created winds with `wnd` loaded into them.
+    fn loaded(wnd: Wnd) -> Vec<Wind> {
+        let mut winds = Wind::create(2);
+        assert!(Wind::load_wnd(&mut winds, Some(&wnd_file()), |_| wnd));
+        winds
+    }
+
+    /// `LoadWnd` 0x00A57680 (0x00A576D9): no resource answers false and the wind is as `Create` left it.
+    #[test]
+    fn load_wnd_without_a_resource_loads_nothing() {
+        let mut winds = Wind::create(1);
+        assert!(!Wind::load_wnd(&mut winds, None, |_| -> Wnd { panic!("read") }));
+        assert_eq!(winds[0].parameters(), Wind::create(1)[0].parameters());
+        assert_eq!(winds[0].strength_and_direction(), (0.0, [0.0; 3]));
+    }
+
+    /// 0x00A5771E to 0x00A57732: more than 0x1C bytes headed `GFF ` then `V4.0`, or false and nothing read.
+    #[test]
+    fn load_wnd_takes_only_a_gff_v4_file_longer_than_its_header() {
+        assert_eq!(
+            (WND_MAGIC.to_le_bytes(), WND_VERSION.to_le_bytes()),
+            (*b"GFF ", *b"V4.0")
+        );
+        let mut short = wnd_file();
+        short.truncate(WND_HEADER_SIZE);
+        let mut magic = wnd_file();
+        magic[0] = b'X';
+        let mut version = wnd_file();
+        version[5] = b'3';
+        for data in [short, magic, version] {
+            let mut winds = Wind::create(1);
+            assert!(!Wind::load_wnd(&mut winds, Some(&data), |_| -> Wnd { panic!("read") }));
+            assert_eq!(winds[0].parameters(), Wind::create(1)[0].parameters());
+            assert_eq!(winds[0].strength_and_direction(), (0.0, [0.0; 3]));
+        }
+        let mut winds = Wind::create(1);
+        assert!(Wind::load_wnd(&mut winds, Some(&wnd_file()), |_| Wnd::default()));
+    }
+
+    /// 0x00A577E6 and 0x00A57807: the strength and direction are set with `all`, the direction normalised twice (here
+    /// and in `SetStrengthAndDirection` 0x00A56450), the strength clamped; absent, 0 and (1, 0, 0).
+    #[test]
+    fn load_wnd_sets_the_strength_and_direction_at_once() {
+        let winds = loaded(
+            Wnd::default()
+                .with(WND_STRENGTH, &[0.5])
+                .with(WND_DIRECTION, &[0.0, 3.0, 4.0]),
+        );
+        let twice = normalized(normalized([0.0, 3.0, 4.0]));
+        assert_eq!(winds[0].strength_and_direction(), (0.5, twice));
+        assert_eq!(winds[0].parameters().strength, 0.5);
+        let winds = loaded(Wnd::default().with(WND_STRENGTH, &[2.0]));
+        assert_eq!(winds[0].strength_and_direction(), (1.0, [1.0, 0.0, 0.0]));
+        assert_eq!(winds[0].parameters().strength, 1.0);
+        let winds = loaded(Wnd::default());
+        assert_eq!(winds[0].strength_and_direction(), (0.0, [1.0, 0.0, 0.0]));
+    }
+
+    /// 0x00A57929 and `SetGustDurationMinMax` 0x00A55D40 (0x00A57940): the gusts' strength and duration, least and
+    /// greatest as read, none reordered; absent, 0.
+    #[test]
+    fn load_wnd_reads_the_gusts_as_they_are() {
+        let winds = loaded(
+            Wnd::default()
+                .with(WND_GUST_STRENGTH_MIN, &[0.7])
+                .with(WND_GUST_STRENGTH_MAX, &[0.3])
+                .with(WND_GUST_DURATION_MIN, &[2.0])
+                .with(WND_GUST_DURATION_MAX, &[1.0]),
+        );
+        assert_eq!(winds[0].parameters().gust_strength, [0.7, 0.3]);
+        assert_eq!(winds[0].parameters().gust_duration, [2.0, 1.0]);
+        let winds = loaded(Wnd::default());
+        let p = winds[0].parameters();
+        assert_eq!((p.gust_strength, p.gust_duration), ([0.0; 2], [0.0; 2]));
+    }
+
+    /// 0x00A578D8 to 0x00A5794D: the gusts a minute (9.96 at 0x00B593F4 when absent) over the double 60 (0x00B03BF8).
+    #[test]
+    fn load_wnd_takes_the_gusts_a_minute_over_60() {
+        let winds = loaded(Wnd::default().with(WND_GUST_FREQUENCY, &[30.0]));
+        assert_eq!(winds[0].parameters().gust_frequency, 0.5);
+        let winds = loaded(Wnd::default());
+        assert_eq!((WND_GUST_FREQUENCY_DEFAULT, SECONDS_PER_MINUTE), (9.96, 60.0));
+        let expected = (f64::from(WND_GUST_FREQUENCY_DEFAULT) / SECONDS_PER_MINUTE) as f32;
+        assert_eq!(winds[0].parameters().gust_frequency, expected);
+    }
+
+    /// 0x00A579B0 and `SetNumWindMatricesAndLeafAngles` 0x00A571F0: signed bytes, 1 to 7 matrices and at least one leaf
+    /// angle, the instance resized to default matrices and zero angles.
+    #[test]
+    fn load_wnd_sets_the_counts_from_signed_bytes() {
+        let counts = |matrices: u8, leaves: u8| {
+            let winds = loaded(
+                Wnd::default()
+                    .with_byte(WND_MATRICES, matrices)
+                    .with_byte(WND_LEAF_ANGLES, leaves),
+            );
+            let p = winds[0].parameters();
+            (p.matrices, p.leaf_angles)
+        };
+        assert_eq!(counts(3, 5), (3, 5));
+        assert_eq!(counts(9, 20), (7, 20));
+        assert_eq!(counts(200, 200), (1, 1), "200 is -56");
+        assert_eq!(counts(0, 0), (1, 1));
+        let winds = loaded(Wnd::default());
+        assert_eq!(
+            (winds[0].parameters().matrices, winds[0].parameters().leaf_angles),
+            (1, 1)
+        );
+        // A wind that has advanced has its matrices and angles made anew.
+        let mut winds = Wind::create(1);
+        winds[0].advance(1.0, &mut no_rand, None);
+        let wnd = Wnd::default().with_byte(WND_MATRICES, 2).with_byte(WND_LEAF_ANGLES, 3);
+        assert!(Wind::load_wnd(&mut winds, Some(&wnd_file()), |_| wnd));
+        assert_eq!(winds[0].get_wind_matrix(0), Some(&DEFAULT_MATRIX));
+        assert_eq!(winds[0].get_wind_matrix(1), Some(&DEFAULT_MATRIX));
+        assert!(winds[0].get_wind_matrix(2).is_none());
+        let (mut rock, mut rustle) = ([9.0; 3], [9.0; 3]);
+        assert!(winds[0].get_rock_angles(&mut rock) && winds[0].get_rustle_angles(&mut rustle));
+        assert_eq!((rock, rustle), ([0.0; 3], [0.0; 3]));
+    }
+
+    /// `SetResponseAndLimit` 0x00A55CF0 (0x00A57A39) and `SetMaxBendAngle` 0x00A55D10 (0x00A57A7B): fields 0x5606,
+    /// 0x5607 and 0x5608; absent, 0.
+    #[test]
+    fn load_wnd_reads_the_response_limit_and_bend() {
+        let winds = loaded(
+            Wnd::default()
+                .with(WND_RESPONSE, &[0.5])
+                .with(WND_LIMIT, &[0.25])
+                .with(WND_MAX_BEND_ANGLE, &[20.0]),
+        );
+        let p = winds[0].parameters();
+        assert_eq!((p.response, p.limit, p.max_bend_angle), (0.5, 0.25, 20.0));
+        let winds = loaded(Wnd::default());
+        let p = winds[0].parameters();
+        assert_eq!((p.response, p.limit, p.max_bend_angle), (0.0, 0.0, 0.0));
+    }
+
+    /// 0x00A57AFA: the branch exponent is 0x5609 and the leaf exponent 0x560A, in that order; absent, 0.
+    #[test]
+    fn load_wnd_reads_the_branch_then_leaf_exponent() {
+        let winds = loaded(
+            Wnd::default()
+                .with(WND_BRANCH_EXPONENT, &[3.0])
+                .with(WND_LEAF_EXPONENT, &[5.0]),
+        );
+        let p = winds[0].parameters();
+        assert_eq!((p.branch_exponent, p.leaf_exponent), (3.0, 5.0));
+        let winds = loaded(Wnd::default());
+        let p = winds[0].parameters();
+        assert_eq!((p.branch_exponent, p.leaf_exponent), (0.0, 0.0));
+    }
+
+    /// 0x00A57B41 to 0x00A57CA6: each oscillation's vector4 is (low amplitude, low speed, high amplitude, high speed),
+    /// the setters taking elements 0, 2, 1, 3; absent, (0, 0, 0, 1).
+    #[test]
+    fn load_wnd_reads_each_oscillation_in_order() {
+        let winds = loaded(
+            Wnd::default()
+                .with(WND_BRANCH_X, &[1.0, 2.0, 3.0, 4.0])
+                .with(WND_BRANCH_Y, &[5.0, 6.0, 7.0, 8.0])
+                .with(WND_LEAF_ROCKING, &[9.0, 10.0, 11.0, 12.0])
+                .with(WND_LEAF_RUSTLING, &[13.0, 14.0, 15.0, 16.0]),
+        );
+        let o = |la, ls, ha, hs| OscillationParameters {
+            low_amplitude: la,
+            low_speed: ls,
+            high_amplitude: ha,
+            high_speed: hs,
+        };
+        let p = winds[0].parameters();
+        assert_eq!(p.branch_x, o(1.0, 2.0, 3.0, 4.0));
+        assert_eq!(p.branch_y, o(5.0, 6.0, 7.0, 8.0));
+        assert_eq!(p.leaf_rocking, o(9.0, 10.0, 11.0, 12.0));
+        assert_eq!(p.leaf_rustling, o(13.0, 14.0, 15.0, 16.0));
+        let winds = loaded(Wnd::default());
+        let p = winds[0].parameters();
+        for v in [p.branch_x, p.branch_y, p.leaf_rocking, p.leaf_rustling] {
+            assert_eq!(v, o(0.0, 0.0, 0.0, 1.0));
+        }
+    }
+
+    /// Every instance takes the file's values (`SetStrengthAndDirection` 0x00A56450 and
+    /// `SetNumWindMatricesAndLeafAngles` 0x00A571F0 walk them all; the rest is the owner's, which all share).
+    #[test]
+    fn load_wnd_loads_every_instance() {
+        let mut winds = Wind::create(5);
+        let wnd = Wnd::default()
+            .with(WND_STRENGTH, &[0.25])
+            .with(WND_DIRECTION, &[0.0, 2.0, 0.0])
+            .with(WND_RESPONSE, &[0.5])
+            .with(WND_LEAF_RUSTLING, &[1.0, 2.0, 3.0, 4.0])
+            .with_byte(WND_MATRICES, 4)
+            .with_byte(WND_LEAF_ANGLES, 2);
+        assert!(Wind::load_wnd(&mut winds, Some(&wnd_file()), |_| wnd));
+        assert_eq!(winds.len(), 5);
+        for wind in &winds {
+            assert_eq!(wind.strength_and_direction(), (0.25, [0.0, 1.0, 0.0]));
+            assert_eq!(wind.parameters(), winds[0].parameters());
+            assert_eq!(wind.parameters().response, 0.5);
+            assert_eq!(wind.parameters().leaf_rustling.high_speed, 4.0);
+            assert!(wind.get_wind_matrix(3).is_some() && wind.get_wind_matrix(4).is_none());
+            assert!(wind.get_rock_angles(&mut [0.0; 2]));
+        }
+    }
+
+    /// 0x00A57807 before 0x00A579BA: the counts' resize leaves the smoothers the load set.
+    #[test]
+    fn load_wnd_keeps_the_strength_and_direction_through_the_resize() {
+        let winds = loaded(
+            Wnd::default()
+                .with(WND_STRENGTH, &[0.5])
+                .with(WND_DIRECTION, &[0.0, 0.0, 2.0])
+                .with_byte(WND_MATRICES, 6)
+                .with_byte(WND_LEAF_ANGLES, 8),
+        );
+        assert_eq!(winds[0].strength_and_direction(), (0.5, [0.0, 0.0, 1.0]));
+        assert!(winds[0].get_wind_matrix(5).is_some());
+    }
+
+    /// `SetMatrixAndLeafAngleCounts` 0x00A56B10 frees the oscillations' values (+0x18, +0x24, +0x30, +0x3C), not their
+    /// phases: a wind loaded again goes on from its phase, so a rocking of speed 1 and amplitude 1 is at phase 2 after
+    /// a second before the load and a second after.
+    #[test]
+    fn load_wnd_again_keeps_the_oscillations_phases() {
+        let wnd = || {
+            Wnd::default()
+                .with(WND_STRENGTH, &[0.5])
+                .with(WND_LEAF_ROCKING, &[1.0, 1.0, 1.0, 1.0])
+                .with_byte(WND_LEAF_ANGLES, 1)
+        };
+        let mut winds = Wind::create(1);
+        assert!(Wind::load_wnd(&mut winds, Some(&wnd_file()), |_| wnd()));
+        winds[0].advance(1.0, &mut no_rand, None);
+        assert!(Wind::load_wnd(&mut winds, Some(&wnd_file()), |_| wnd()));
+        let mut rock = [9.0];
+        assert!(winds[0].get_rock_angles(&mut rock));
+        assert_eq!(rock, [0.0], "the values are new");
+        winds[0].advance(2.0, &mut no_rand, None);
+        assert!(winds[0].get_rock_angles(&mut rock));
+        assert_eq!(rock[0], oscillation_value(0, 1, 2.0, 1.0));
     }
 
     /// `CSpeedTreeWind::Create` 0x00A57610: exactly `count` instances (0x00A57564 to 0x00A575B4), none for 0
