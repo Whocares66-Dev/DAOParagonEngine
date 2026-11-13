@@ -2968,6 +2968,11 @@ const WEAPON_PARTS: i32 = 91;
 /// `AttachNode` names for the row (0x007D3D2F: table 0x5B, column 0x90028895). A target without the node attaches nothing. Unlink
 /// (also Reset and the end of the action) detaches it: the model goes back under the parent it had.
 ///
+/// `AttachToObjectNode` keeps the model's dependency on the same node of the same target (0x0054D950) and only then leaves its
+/// emitters be; a new attachment, or one moved to another node of the target (the old dependency detached and deleted,
+/// 0x0054D928), has every emitter's motion frames reset once the model is in place (`UpdateMotionFrames(1)`, 0x0054DA2C), so
+/// no particle is born along the jump to the node: a [`crate::render::vfx::PlaceTeleport`] of the model.
+///
 /// The engine's state-5 branch, which writes the node's pose into the actor's own place and orientation (0x007D3EAA..0x007D3F90,
 /// its test at 0x007D3EEF), never runs: the player enters state 5 only behind +0x99 bit 4 (0x007E3FA3), which none of its
 /// writers sets.
@@ -2982,6 +2987,7 @@ fn drive_links(
     parents: Query<&ChildOf>,
     mut transforms: Query<&mut Transform>,
     mut active: Local<HashMap<Entity, (Option<Entity>, Entity)>>,
+    mut teleports: MessageWriter<crate::render::vfx::PlaceTeleport>,
 ) {
     let mut wanted: Vec<(Entity, Entity, Option<(Vec3, Quat)>)> = Vec::new();
     if let Some(playing) = cutscenes.playing.as_ref() {
@@ -3002,27 +3008,21 @@ fn drive_links(
             else {
                 continue;
             };
-            let node = if link.node == -1 {
-                Some(target)
-            } else if link.crust {
-                children
-                    .iter_descendants(target)
-                    .find(|e| hooks.get(*e).is_ok_and(|h| i32::from(h.0) == link.node))
-            } else {
-                let name = install
-                    .0
-                    .worksheet_cell(WEAPON_PARTS, link.node, "AttachNode")
-                    .ok()
-                    .and_then(|c| c.text().map(|t| t.trim().to_owned()))
-                    .unwrap_or_default();
-                if name.is_empty() {
-                    Some(target)
-                } else {
-                    children
-                        .iter_descendants(target)
-                        .find(|e| names.get(*e).is_ok_and(|n| n.as_str().eq_ignore_ascii_case(&name)))
-                }
-            };
+            let node = link_node(
+                &link,
+                target,
+                children.iter_descendants(target),
+                |e| hooks.get(e).ok().map(|h| i32::from(h.0)),
+                |e, name| names.get(e).is_ok_and(|n| n.as_str().eq_ignore_ascii_case(name)),
+                |row| {
+                    install
+                        .0
+                        .worksheet_cell(WEAPON_PARTS, row, "AttachNode")
+                        .ok()
+                        .and_then(|c| c.text().map(|t| t.trim().to_owned()))
+                        .unwrap_or_default()
+                },
+            );
             if let Some(node) = node {
                 wanted.push((entity, node, link.offset));
             }
@@ -3039,23 +3039,89 @@ fn drive_links(
         false
     });
     for (entity, node, offset) in wanted {
-        match active.get_mut(&entity) {
-            Some((_, at)) if *at == node => {}
-            Some((_, at)) => {
-                *at = node;
-                commands.entity(entity).try_insert(ChildOf(node));
-            }
-            None => {
-                active.insert(entity, (parents.get(entity).ok().map(ChildOf::parent), node));
-                commands.entity(entity).try_insert(ChildOf(node));
-            }
+        let parent = parents.get(entity).ok().map(ChildOf::parent);
+        let (attachment, (translation, rotation)) = attach_to_object_node(&mut active, entity, node, parent, offset);
+        if attachment != Attachment::Kept {
+            commands.entity(entity).try_insert(ChildOf(node));
+        }
+        if attachment.resets_motion_frames() {
+            teleports.write(crate::render::vfx::PlaceTeleport(entity));
         }
         if let Ok(mut at) = transforms.get_mut(entity) {
-            let (translation, rotation) = offset.unwrap_or((Vec3::ZERO, Quat::IDENTITY));
             at.translation = translation;
             at.rotation = rotation;
         }
     }
+}
+
+/// The node of `target` (its `descendants`) a link hangs its model on (0x007D3CF0): the target itself for `NodeID` -1 or an
+/// empty `AttachNode` (`attach_node` of the row), the first descendant whose crust hook is the id for a crust link, else the
+/// first named as the row's `AttachNode` (`named`, in any case). None where the target has no such node: then
+/// `Object::AttachToObjectNode` (0x0054D860) attaches nothing (its test of the node at 0x0054D898).
+fn link_node(
+    link: &Link,
+    target: Entity,
+    descendants: impl IntoIterator<Item = Entity>,
+    hook: impl Fn(Entity) -> Option<i32>,
+    named: impl Fn(Entity, &str) -> bool,
+    attach_node: impl FnOnce(i32) -> String,
+) -> Option<Entity> {
+    if link.node == -1 {
+        return Some(target);
+    }
+    let mut descendants = descendants.into_iter();
+    if link.crust {
+        return descendants.find(|e| hook(*e) == Some(link.node));
+    }
+    let name = attach_node(link.node);
+    if name.is_empty() {
+        return Some(target);
+    }
+    descendants.find(|e| named(*e, &name))
+}
+
+/// What `Object::AttachToObjectNode` (0x0054D860) does with a model's attach dependency on its target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Attachment {
+    /// The dependency on the same node of the target is kept (0x0054D950).
+    Kept,
+    /// The dependency on another node of the target is detached and deleted (0x0054D928..0x0054D94C) and a new one made.
+    Moved,
+    /// A new dependency is made, there being none (0x0054D973..0x0054D9CB).
+    Made,
+}
+
+impl Attachment {
+    /// Whether the model's emitters have their motion frames reset (`UpdateMotionFrames(1)`, skipped when the dependency was
+    /// kept: 0x0054DA2C).
+    fn resets_motion_frames(self) -> bool {
+        self != Self::Kept
+    }
+}
+
+/// `Object::AttachToObjectNode` (0x0054D860) of the model `entity` on `node`: the links held (each model's parent before it
+/// was linked, which Unlink puts back, and the node it hangs on) take the node, and the answer is what became of the model's
+/// dependency and the local place it is given on the node: the offset translation and rotation, else none (the dependency's
+/// own, the model on its node). `parent` is the model's parent now, kept only for a new link.
+fn attach_to_object_node(
+    active: &mut HashMap<Entity, (Option<Entity>, Entity)>,
+    entity: Entity,
+    node: Entity,
+    parent: Option<Entity>,
+    offset: Option<(Vec3, Quat)>,
+) -> (Attachment, (Vec3, Quat)) {
+    let attachment = match active.get_mut(&entity) {
+        Some((_, at)) if *at == node => Attachment::Kept,
+        Some((_, at)) => {
+            *at = node;
+            Attachment::Moved
+        }
+        None => {
+            active.insert(entity, (parent, node));
+            Attachment::Made
+        }
+    };
+    (attachment, offset.unwrap_or((Vec3::ZERO, Quat::IDENTITY)))
 }
 
 /// The weapons of the creatures a cut has bound, hung where the cut says. A bound creature's weapons go to their sheathed
@@ -6133,5 +6199,157 @@ mod tests {
                 .is_some_and(|p| p.clock.ended)
         );
         assert_eq!(stops(&mut app).1, 0);
+    }
+
+    /// Fixture: a link's `NodeID` that names no node in particular, the target's default node.
+    const DEFAULT_NODE: i32 = -1;
+    /// Fixture: a crust hook id or a `weaponparts.gda` row.
+    const NODE_ID: i32 = 3;
+
+    fn link_of(node: i32, crust: bool) -> Link {
+        Link {
+            target: 1,
+            node,
+            crust,
+            offset: None,
+        }
+    }
+
+    /// `Object::AttachToObjectNode` (0x0054D860) attaches nothing to a target without the node (0x0054D898: a null node returns
+    /// false): a crust link whose hook the target lacks, or a bone the row names that it lacks, finds no node.
+    #[test]
+    fn attach_to_object_node_0x0054d860_attaches_nothing_without_the_node() {
+        let mut world = World::new();
+        let target = world.spawn_empty().id();
+        let bone = world.spawn_empty().id();
+        let no_hook = |_| None;
+        let no_name = |_, _: &str| false;
+        assert_eq!(
+            link_node(&link_of(NODE_ID, true), target, [bone], no_hook, no_name, |_| {
+                String::new()
+            }),
+            None,
+            "a crust link with no hook of its id attaches nothing"
+        );
+        assert_eq!(
+            link_node(&link_of(NODE_ID, false), target, [bone], no_hook, no_name, |_| "Prop01"
+                .into()),
+            None,
+            "a bone the target does not have attaches nothing"
+        );
+        assert_eq!(
+            link_node(
+                &link_of(NODE_ID, true),
+                target,
+                [bone],
+                |e| (e == bone).then_some(NODE_ID),
+                no_name,
+                |_| String::new()
+            ),
+            Some(bone),
+            "the crust hook of the id is the node"
+        );
+        assert_eq!(
+            link_node(
+                &link_of(NODE_ID, false),
+                target,
+                [bone],
+                no_hook,
+                |e, n| e == bone && n.eq_ignore_ascii_case("prop01"),
+                |_| "Prop01".into()
+            ),
+            Some(bone),
+            "the bone the row names is the node, in any case"
+        );
+        assert_eq!(
+            link_node(&link_of(DEFAULT_NODE, false), target, [bone], no_hook, no_name, |_| {
+                "Prop01".into()
+            }),
+            Some(target),
+            "NodeID -1 is the target's default node"
+        );
+    }
+
+    /// `Object::AttachToObjectNode` (0x0054D860): the dependency on the same node of the same target is kept (0x0054D950), and
+    /// the model's emitters keep their motion frames (0x0054DA2C skips `UpdateMotionFrames`).
+    #[test]
+    fn attach_to_object_node_0x0054d860_keeps_the_dependency_on_the_same_node() {
+        let mut world = World::new();
+        let model = world.spawn_empty().id();
+        let node = world.spawn_empty().id();
+        let parent = world.spawn_empty().id();
+        let mut active = HashMap::default();
+        assert_eq!(
+            attach_to_object_node(&mut active, model, node, Some(parent), None).0,
+            Attachment::Made
+        );
+        let (kept, _) = attach_to_object_node(&mut active, model, node, Some(node), None);
+        assert_eq!(kept, Attachment::Kept);
+        assert!(!kept.resets_motion_frames());
+        assert_eq!(
+            active.get(&model),
+            Some(&(Some(parent), node)),
+            "the parent it had before the link stays the one Unlink puts back"
+        );
+    }
+
+    /// `Object::AttachToObjectNode` (0x0054D860): a dependency on another node of the target is detached and deleted
+    /// (0x0054D928..0x0054D94C) and a new one made on the node asked for, whose emitters' motion frames are reset (0x0054DA2C).
+    #[test]
+    fn attach_to_object_node_0x0054d860_moves_the_model_to_another_node() {
+        let mut world = World::new();
+        let model = world.spawn_empty().id();
+        let first = world.spawn_empty().id();
+        let second = world.spawn_empty().id();
+        let parent = world.spawn_empty().id();
+        let mut active = HashMap::default();
+        attach_to_object_node(&mut active, model, first, Some(parent), None);
+        let (moved, _) = attach_to_object_node(&mut active, model, second, Some(first), None);
+        assert_eq!(moved, Attachment::Moved);
+        assert!(moved.resets_motion_frames());
+        assert_eq!(
+            active.get(&model),
+            Some(&(Some(parent), second)),
+            "one dependency, on the new node; the old one is gone"
+        );
+        assert_eq!(active.len(), 1);
+    }
+
+    /// `Object::AttachToObjectNode` (0x0054D860) with no dependency: a new one is made (0x0054D973..0x0054D9CB) and the attach
+    /// succeeds (0x0054DAA4: true), its emitters' motion frames reset (`UpdateMotionFrames(1)`, 0x0054DA2C).
+    #[test]
+    fn attach_to_object_node_0x0054d860_makes_a_dependency_where_there_is_none() {
+        let mut world = World::new();
+        let model = world.spawn_empty().id();
+        let node = world.spawn_empty().id();
+        let mut active = HashMap::default();
+        let (made, _) = attach_to_object_node(&mut active, model, node, None, None);
+        assert_eq!(made, Attachment::Made);
+        assert!(made.resets_motion_frames());
+        assert_eq!(active.get(&model), Some(&(None, node)));
+    }
+
+    /// `Object::AttachToObjectNode` (0x0054D860): the offset translation and rotation given (`SetOffsetTranslation` 0x00542EA0,
+    /// `SetOffsetRotation` 0x00542ED0) are the model's place on its node; with none, the model sits on the node.
+    #[test]
+    fn attach_to_object_node_0x0054d860_places_the_model_by_its_offset() {
+        let mut world = World::new();
+        let model = world.spawn_empty().id();
+        let node = world.spawn_empty().id();
+        let offset = (Vec3::new(1.0, 2.0, 3.0), Quat::from_rotation_z(0.5));
+        let mut active = HashMap::default();
+        assert_eq!(
+            attach_to_object_node(&mut active, model, node, None, Some(offset)).1,
+            offset
+        );
+        assert_eq!(
+            attach_to_object_node(&mut HashMap::default(), model, node, None, None).1,
+            (Vec3::ZERO, Quat::IDENTITY)
+        );
+        assert_eq!(
+            attach_to_object_node(&mut active, model, node, None, Some(offset)).1,
+            offset,
+            "a kept dependency takes the offset given again"
+        );
     }
 }
