@@ -586,14 +586,28 @@ mod tests {
         }
     }
 
-    /// Find's index counts the tag's wide characters (0x004C0437, 0x004C0455), not its bytes: "é" is one character
-    /// before the mark.
+    /// Find's index counts the tag's UTF-16 units (0x004C0437, 0x004C0455), not its bytes: "é" is one unit before the
+    /// mark.
     #[test]
     fn the_im_cft_position_counts_wide_characters() {
         assert!(!ItemFilter::Crafting.accepts(&tagged("a\u{e9}_im_cft")));
         for tag in ["a\u{e9}b_im_cft", "\u{e9}\u{e9}\u{e9}_im_cft_x"] {
             assert!(ItemFilter::Crafting.accepts(&tagged(tag)), "{tag}");
         }
+        // A character beyond the BMP is two units: with one more character the mark is at unit 3, with two more at
+        // unit 4 though only three characters stand before it.
+        assert!(ItemFilter::Crafting.accepts(&tagged(&format!("\u{1F600}a{CRAFTING_TAG_MARK}"))));
+        assert!(!ItemFilter::Crafting.accepts(&tagged(&format!("\u{1F600}ab{CRAFTING_TAG_MARK}"))));
+    }
+
+    /// Find answers the mark's first occurrence alone: one at unit 3 is a crafting item whatever follows, and one at
+    /// unit 0 is not, though another follows it.
+    #[test]
+    fn only_the_first_im_cft_is_compared_with_3() {
+        let m = CRAFTING_TAG_MARK;
+        assert!(ItemFilter::Crafting.accepts(&tagged(&format!("abc{m}{m}x{m}"))));
+        assert!(!ItemFilter::Crafting.accepts(&tagged(&format!("{m}{m}"))));
+        assert!(!ItemFilter::Crafting.accepts(&tagged(&format!("{m}abc{m}"))));
     }
 
     /// `ItemFilterOther::Accept` (0x0080E0C0) refuses a crafting item even with no slot of 0xD9EF7, and takes the
