@@ -134,10 +134,7 @@ fn console_commands_answer_as_the_exe_registers_them() {
         f.console_command("RefreshModuleResources").unwrap(),
         "Module Resources Refreshed"
     );
-    assert_eq!(f.console_command("addrecipe").unwrap(), "AddRecipe [recipe ID]");
     assert_eq!(f.console_command("addrecipe 12").unwrap(), "Added recipe 12");
-    assert_eq!(f.console_command("AddRecipe 12").unwrap(), "Added recipe 12");
-    assert_eq!(f.world.recipes, [12]);
     let mut bark = Bark;
     f.scripts = Some(&mut bark);
     assert_eq!(f.console_command("runscript howl").unwrap(), "Failure: No such script");
@@ -148,6 +145,67 @@ fn console_commands_answer_as_the_exe_registers_them() {
     f.log.clear();
     assert_eq!(f.console_command("runscript bark loudly").unwrap(), "Success");
     assert_eq!(f.log, ["barked", "console: runscript bark loudly: Success"]);
+}
+
+/// Console::AddRecipe (0x00616C70): with no argument (0x004C0E80 against "") the answer is its usage and nothing is
+/// learnt; whitespace alone after the word is no argument (the console's Execute 0x008426AF).
+#[test]
+fn addrecipe_with_no_argument_answers_its_usage_and_learns_nothing() {
+    let mut world = World::default();
+    let mut f = Functions::new(&mut world);
+    assert_eq!(f.console_command("addrecipe").unwrap(), "AddRecipe [recipe ID]");
+    assert_eq!(f.console_command("addrecipe   ").unwrap(), "AddRecipe [recipe ID]");
+    assert!(f.world.recipes.is_empty());
+}
+
+/// Console::AddRecipe (0x00616C70): with no party (GetParty 0x005D57C0 null, 0x00616D20) the answer is the usage even
+/// with an id, and nothing is learnt.
+#[test]
+fn addrecipe_with_no_party_answers_its_usage_and_learns_nothing() {
+    let mut world = World::default();
+    let party = world.party();
+    world.destroy(party);
+    let mut f = Functions::new(&mut world);
+    assert_eq!(f.console_command("addrecipe 12").unwrap(), "AddRecipe [recipe ID]");
+    assert!(f.world.recipes.is_empty());
+}
+
+/// Console::AddRecipe (0x00616C70): the id is the argument's leading int as wcstol with base 0 reads it
+/// (ForScript_StringToInt 0x004C0950): the base from the prefix, a sign, the rest ignored, 0 for no digits; the answer
+/// gives it in decimal.
+#[test]
+fn addrecipe_learns_the_arguments_leading_int_as_wcstol_reads_it() {
+    let mut world = World::default();
+    let mut f = Functions::new(&mut world);
+    assert_eq!(f.console_command("addrecipe 0x10").unwrap(), "Added recipe 16");
+    assert_eq!(f.console_command("addrecipe 010").unwrap(), "Added recipe 8");
+    assert_eq!(f.console_command("addrecipe -3z").unwrap(), "Added recipe -3");
+    assert_eq!(f.console_command("addrecipe 7 9").unwrap(), "Added recipe 7");
+    assert_eq!(f.console_command("addrecipe abc").unwrap(), "Added recipe 0");
+    assert_eq!(f.world.recipes, [16, 8, -3, 7, 0]);
+}
+
+/// Console::AddRecipe (0x00616C70) through `Inventory::LearnRecipe` (0x007408B0): an id the party's list has, however
+/// learnt, is not appended again (0x00768B80), yet the answer is still "Added recipe"; ids keep the order learnt.
+#[test]
+fn addrecipe_appends_an_id_once_in_the_order_learnt_and_answers_added_regardless() {
+    let mut world = World::default();
+    world.recipes = vec![5];
+    let mut f = Functions::new(&mut world);
+    assert_eq!(f.console_command("addrecipe 12").unwrap(), "Added recipe 12");
+    assert_eq!(f.console_command("addrecipe 5").unwrap(), "Added recipe 5");
+    assert_eq!(f.console_command("addrecipe 12").unwrap(), "Added recipe 12");
+    assert_eq!(f.world.recipes, [5, 12]);
+}
+
+/// Console::AddRecipe (0x00616C70) is reached by its word in any case (the console's Execute lower-cases it).
+#[test]
+fn addrecipe_is_reached_by_its_word_in_any_case() {
+    let mut world = World::default();
+    let mut f = Functions::new(&mut world);
+    assert_eq!(f.console_command("AddRecipe 12").unwrap(), "Added recipe 12");
+    assert_eq!(f.console_command("ADDRECIPE 7").unwrap(), "Added recipe 7");
+    assert_eq!(f.world.recipes, [12, 7]);
 }
 
 #[test]
