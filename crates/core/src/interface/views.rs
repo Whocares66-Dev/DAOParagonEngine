@@ -826,8 +826,9 @@ mod tests {
         }
     }
 
-    /// Destroying a DragData (`scalar_deleting_destructor` 0x0060E820, also reached through its interface's thunk 0x0060E6B0)
-    /// ends the whole object: no field a drag set outlives it, so every field of the next one reads as the constructor
+    /// Destroying a DragData (`~DragData` 0x0060E6C0, which ends its 17 attributes and its SmartObject base 0x005C5B30,
+    /// through `scalar_deleting_destructor` 0x0060E820, also reached through its interface's thunk 0x0060E6B0) ends the
+    /// whole object: no field a drag set outlives it, so every field of the next one reads as the constructor
     /// 0x0060DD80 leaves it, however many drags came before.
     #[test]
     fn a_destroyed_drag_data_leaves_no_field_behind() {
