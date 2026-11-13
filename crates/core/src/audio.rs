@@ -394,7 +394,7 @@ impl ReverbGroups {
     /// 0x005C0CE7).
     pub fn fade_progress(&self, group: usize) -> Option<f32> {
         let remaining = *self.remaining.get(group)?;
-        (remaining > 0.0).then(|| 1.0 - remaining)
+        (remaining > 0.0).then_some(1.0 - remaining)
     }
 
     /// `FindReverbChannelGroupIndex` (0x005C18C0): the first group whose name equals `name` exactly, from group 0.
