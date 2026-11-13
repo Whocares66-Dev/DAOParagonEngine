@@ -1641,6 +1641,19 @@ mod tests {
         assert_eq!(tree.get("GUIBookback.ShowBlack").as_deref(), Some("0"));
     }
 
+    /// `GUIBookback::SetShowContents` (0x00716A20) sets the attribute the movie reads: `GUIBookback.ShowContents` reads 1
+    /// after true and 0 after false, and ShowBlack is not moved by it.
+    #[test]
+    fn set_show_contents_0x00716a20_is_what_the_movie_reads() {
+        let mut tree = Tree::default();
+        assert_eq!(tree.get("GUIBookback.ShowContents").as_deref(), Some("0"));
+        tree.bookback.show_contents = true;
+        assert_eq!(tree.get("GUIBookback.ShowContents").as_deref(), Some("1"));
+        assert_eq!(tree.get("GUIBookback.ShowBlack").as_deref(), Some("0"));
+        tree.bookback.show_contents = false;
+        assert_eq!(tree.get("GUIBookback.ShowContents").as_deref(), Some("0"));
+    }
+
     /// The interface key hides the main interface on its first press (the constructor leaves +0x1F8 at 1) and shows it on the next;
     /// every press alternates, whatever the screens do.
     #[test]

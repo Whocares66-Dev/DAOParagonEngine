@@ -1784,6 +1784,71 @@ mod tests {
         }
     }
 
+    /// `GUIBookback::SetShowContents` (0x00716A20) sets ShowContents (+0xC0) to the value given, whatever it held: on and
+    /// off, and the same value twice keeps it.
+    #[test]
+    fn set_show_contents_0x00716a20_sets_the_value_given() {
+        let mut b = BookBack::default();
+        assert!(!b.show_contents, "false from the constructor 0x007178B0");
+        for value in [true, true, false, false, true] {
+            b.show_contents = value;
+            assert_eq!(b.show_contents, value);
+        }
+    }
+
+    /// SetShowContents (0x00716A20) touches +0xC0 alone: ShowBlack and the two book scenes stay as they were.
+    #[test]
+    fn set_show_contents_0x00716a20_changes_nothing_else() {
+        for (black, front, back) in [
+            (false, false, false),
+            (true, true, true),
+            (true, false, true),
+            (false, true, false),
+        ] {
+            let mut b = BookBack {
+                show_contents: false,
+                show_black: black,
+                front_up: front,
+                back_up: back,
+            };
+            b.show_contents = true;
+            assert_eq!(
+                b,
+                BookBack {
+                    show_contents: true,
+                    show_black: black,
+                    front_up: front,
+                    back_up: back,
+                }
+            );
+            b.show_contents = false;
+            assert_eq!((b.show_black, b.front_up, b.back_up), (black, front, back));
+        }
+    }
+
+    /// Its caller `SetShowBookBack(false)` (0x0060B1A0) calls it with false: the contents go, ShowBlack and the scenes stay.
+    #[test]
+    fn set_show_contents_0x00716a20_false_from_the_books_going() {
+        let mut b = BookBack {
+            show_contents: true,
+            show_black: true,
+            front_up: true,
+            back_up: true,
+        };
+        b.book_hidden();
+        assert_eq!(
+            b,
+            BookBack {
+                show_contents: false,
+                show_black: true,
+                front_up: true,
+                back_up: true,
+            }
+        );
+        b.book_hidden();
+        assert!(!b.show_contents, "false again stays false");
+    }
+
     /// A drag ends by telling the movie it began over (0x0060F5E0), whether or not the pointer is over it still, and a drag
     /// that began with no movie up and ends with none tells no one.
     #[test]
