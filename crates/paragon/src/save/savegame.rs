@@ -3041,6 +3041,130 @@ mod tests {
         assert!(area.triggers[0].sounds.is_empty());
     }
 
+    /// The file area (with its one sound object, "file_sound") loaded from a whole save holding these sound objects.
+    fn area_with_saved_sounds(sounds: Vec<daolib_sys::save::SavedSound>) -> Area {
+        let mut area = file_area();
+        let saved = daolib_sys::save::SavedArea {
+            whole: true,
+            sound_objects: sounds,
+            ..Default::default()
+        };
+        overlay_area(&mut area, &saved, 1);
+        area
+    }
+
+    /// A saved sound object sits at its own saved position (0x4207-0x4209 stored at +0x120..+0x128, 0x007C2CCD to
+    /// 0x007C2D03), over what the object's base load gave it.
+    #[test]
+    fn a_saved_sound_object_sits_at_its_saved_position() {
+        let at = |p| daolib_sys::save::SavedSound {
+            position: p,
+            ..sound_named("a")
+        };
+        let area = area_with_saved_sounds(vec![at([1.0, 2.0, 3.0]), at([-4.0, 5.5, 0.25])]);
+        let at: Vec<[f32; 3]> = area.sounds.iter().map(|s| s.at).collect();
+        assert_eq!(at, [[1.0, 2.0, 3.0], [-4.0, 5.5, 0.25]]);
+    }
+
+    /// A saved sound object's orientation is its four saved floats, w as saved (0x420A-0x420D at +0x130..+0x13C, 0x007C2D1E
+    /// to 0x007C2D6F): nothing normalises or rebuilds it.
+    #[test]
+    fn a_saved_sound_objects_orientation_is_its_four_saved_floats() {
+        let sound = daolib_sys::save::SavedSound {
+            orientation: [0.1, 0.2, 0.3, 0.4],
+            ..sound_named("a")
+        };
+        let area = area_with_saved_sounds(vec![sound]);
+        assert_eq!(area.sounds[0].turn, [0.1, 0.2, 0.3, 0.4]);
+    }
+
+    /// A saved sound object's Active is the saved flag (0x4205 as a bool, 0x007C2C73 to 0x007C2C84), not reset by the load:
+    /// one switched off stays off, one on stays on.
+    #[test]
+    fn a_saved_sound_objects_active_is_as_saved() {
+        let active = |a| daolib_sys::save::SavedSound {
+            active: a,
+            ..sound_named("a")
+        };
+        let area = area_with_saved_sounds(vec![active(false), active(true)]);
+        let flags: Vec<bool> = area.sounds.iter().map(|s| s.active).collect();
+        assert_eq!(flags, [false, true]);
+    }
+
+    /// A saved sound object's tag (SoundTag 0x4204) and event (SoundName 0x4206) are the saved strings (0x007C2C2F to
+    /// 0x007C2CA2), the two kept apart.
+    #[test]
+    fn a_saved_sound_objects_tag_and_event_are_as_saved() {
+        let sound = daolib_sys::save::SavedSound {
+            tag: "amb_fire".into(),
+            ..sound_named("amb/fire_loop")
+        };
+        let area = area_with_saved_sounds(vec![sound]);
+        let s = &area.sounds[0];
+        assert_eq!((s.tag.as_str(), s.event.as_str()), ("amb_fire", "amb/fire_loop"));
+    }
+
+    /// A saved sound object keeps its volume and pitch (0x420E, 0x420F), its fades in ms (0x4210, 0x4211), its priority
+    /// (0x4216) and whether it is occludable (0x4217), as saved (0x007C2D85 to 0x007C2E85), and its saved object id.
+    #[test]
+    fn a_saved_sound_object_keeps_its_saved_playback_fields() {
+        let sound = daolib_sys::save::SavedSound {
+            id: 0x7F00_0020,
+            volume: -12.0,
+            pitch: 0.5,
+            fade_in_ms: 250,
+            fade_out_ms: 1000,
+            priority: 3,
+            occludable: true,
+            ..sound_named("a")
+        };
+        let area = area_with_saved_sounds(vec![sound]);
+        let s = &area.sounds[0];
+        assert_eq!(s.id, 0x7F00_0020);
+        assert_eq!(
+            (s.volume, s.pitch, s.fade_in_ms, s.fade_out_ms),
+            (-12.0, 0.5, 250, 1000)
+        );
+        assert_eq!((s.priority, s.occludable), (3, true));
+    }
+
+    /// The four optional fields (MaxDistanceMult, ConeInside, ConeOutside, ConeVolume: 0x4212-0x4215) are read from the save
+    /// with no check of whether it holds them (0x007C2DF1 to 0x007C2E47), so all four count as present (bits 0 to 3), zeros
+    /// too.
+    #[test]
+    fn a_saved_sound_objects_cone_fields_are_always_taken() {
+        let sound = daolib_sys::save::SavedSound {
+            max_distance_mult: 2.0,
+            cone_inside: 45.0,
+            cone_outside: 0.0,
+            cone_volume: -9.0,
+            ..sound_named("a")
+        };
+        let area = area_with_saved_sounds(vec![sound]);
+        let s = &area.sounds[0];
+        assert_eq!(
+            (s.max_distance_mult, s.cone_inside, s.cone_outside, s.cone_volume),
+            (2.0, 45.0, 0.0, -9.0)
+        );
+        assert_eq!(s.present, 0x0F);
+    }
+
+    /// The load never fails (its answer ORed with 1, 0x007C2C28): every saved sound object is made, in the saved order.
+    #[test]
+    fn every_saved_sound_object_is_made_in_order() {
+        let area = area_with_saved_sounds(vec![sound_named("a"), sound_named("b"), sound_named("c")]);
+        let events: Vec<&str> = area.sounds.iter().map(|s| s.event.as_str()).collect();
+        assert_eq!(events, ["a", "b", "c"]);
+    }
+
+    /// An area with a saved struct takes its sound objects from the save alone, an empty list too (`CCArea::ReadSoundList`
+    /// 0x0067DA40: 0x0067DAC7 passes on the field and 0x0067DB87 jumps past the .are's SoundList): the file's do not stand in.
+    #[test]
+    fn a_whole_save_with_no_sound_objects_has_none() {
+        let area = area_with_saved_sounds(Vec::new());
+        assert!(area.sounds.is_empty());
+    }
+
     /// What a save keeps of a trigger its object does not hold comes back from its own save: the class and the points survive
     /// a capture and a load (capture.rs `area_of`, `overlay_area`; 16112 and 16101).
     #[test]
