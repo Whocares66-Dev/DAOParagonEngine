@@ -5,6 +5,7 @@
 
 use crate::vm::functions::Functions;
 use crate::world::ObjectType;
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
 /// How fast a mover's speed eases toward the speed it wants, metres a second a second (0x00A635D0:
@@ -237,7 +238,7 @@ pub fn aim_along_path(
         };
     }
     // 0x00A641EB: `step < distance` failing (a NaN step too) takes the waypoint.
-    if !(step < distance) {
+    if step.partial_cmp(&distance) != Some(Ordering::Less) {
         let advanced = advance_waypoint(next, n);
         return Advance {
             position: wp,
@@ -246,7 +247,7 @@ pub fn aim_along_path(
             done: advanced.is_none(),
         };
     }
-    if !(distance > 0.0) {
+    if distance.partial_cmp(&0.0) != Some(Ordering::Greater) {
         return Advance {
             position: here,
             direction: previous,
@@ -340,7 +341,7 @@ pub fn follow_path(
     fresh: bool,
     target_direction: Option<[f32; 2]>,
 ) -> Option<Followed> {
-    if !(0.0 < remaining) {
+    if remaining.partial_cmp(&0.0) != Some(Ordering::Greater) {
         return None;
     }
     let advance = advance_along_path(here, path, next, stop_radius, step, previous, fresh);
@@ -476,7 +477,7 @@ pub fn compute_move_flags(input: &MoveInput) -> MoveFlags {
             flags.turn_right = true;
         }
     }
-    if !(0.0 < input.speed) {
+    if input.speed.partial_cmp(&0.0) != Some(Ordering::Greater) {
         return flags;
     }
     if input.strafing {

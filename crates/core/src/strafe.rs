@@ -147,7 +147,7 @@ pub fn strafe(angle: f32, cross_z: f32) -> Strafe {
         } else {
             1.0
         }
-    } else if !(angle > STRAFE_BACKWARD_OVER) {
+    } else if angle.partial_cmp(&STRAFE_BACKWARD_OVER) != Some(std::cmp::Ordering::Greater) {
         0.0
     } else {
         backward = true;
@@ -163,7 +163,7 @@ pub fn strafe(angle: f32, cross_z: f32) -> Strafe {
         backward,
         s,
         left: sided && cross_z < 0.0,
-        right: sided && !(cross_z < 0.0),
+        right: sided && cross_z.partial_cmp(&0.0) != Some(std::cmp::Ordering::Less),
     }
 }
 
