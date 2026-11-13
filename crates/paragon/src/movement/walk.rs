@@ -7,8 +7,9 @@
 use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::{GadTotals, RootMotion};
 use crate::movement::transition::{
-    ClipMotions, Held, Kind, Motion, MvmtLock, SetOffset, SetTransition, TURN_ANGLE, fast_turn, in_stop_band,
-    start_row, start_translation_scale, stop_translation_scale, turn_between, turn_rate, turn_row, turn_yaw_scale,
+    ClipMotions, Held, Kind, Motion, MvmtLock, SetOffset, SetTransition, TURN_ANGLE, fast_turn, start_row,
+    start_translation_scale, stop_clip_travel_left, stop_translation_scale, stop_trigger_guard, turn_between,
+    turn_rate, turn_row, turn_yaw_scale,
 };
 use crate::movement::walkgrid::WalkGrid;
 use crate::world::level::{ClipTree, Install, LevelName, Walker};
@@ -17,8 +18,8 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use paragon_core::SafeSearch;
 use paragon_core::movement::{
-    MoveInput, aim_along_path, compute_move_flags, controller_ms, follow_path, is_run_speed, move_rate, ms_seconds,
-    step_length, update_speed,
+    FollowPathInput, MoveInput, aim_along_path, compute_move_flags, controller_ms, follow_path, is_run_speed,
+    move_rate, ms_seconds, step_length, update_speed,
 };
 use std::sync::{Arc, RwLock};
 
@@ -1061,6 +1062,17 @@ fn walk(
         // controller's Update (0x00A644E0) calls FollowPath, which calls UpdateSpeed (0x00A635D0), only with a path
         // point, so the speed it had is kept and the new path goes on from it, not from a standstill.
         let starting = walker.held.is_some_and(|h| h.kind == Kind::Start);
+        // `FollowPath` (0x00A64350) asks its anim controller (+0x74: a creature with an animation player) for the stop's guard
+        // (`StopTriggerGuard` 0x00A6ACF0) and the stop clip's travel left (`StopClipTravelLeft` 0x00A636B0) before it calls
+        // `UpdateSpeed`, so with the speed the last frame left.
+        let following = moving && walker.motion == Motion::Moving && drive.is_none();
+        let (guard, travel_left) = match (following, install.as_deref(), player.as_deref()) {
+            (true, Some(install), Some(anim)) => (
+                Some(stop_trigger_guard(&install.0, tree, in_combat, &walker)),
+                stop_clip_travel_left(&install.0, tree, in_combat, &walker, Some(anim)),
+            ),
+            _ => (None, 0.0),
+        };
         if walker.motion != Motion::Moving {
             walker.speed = 0.0;
         } else if moving {
@@ -1078,6 +1090,7 @@ fn walk(
         // `StepPosition` 0x00A63D50) is the ground's slope under its facing, its step and the speed the animation is given times
         // it. The factor is reset to 1 at each call and cut only in state 2 out of combat; a frame the controller does not step
         // in leaves the last (`PushAnimInput` 0x00A63520 multiplies the speed by it whatever the state).
+        let slope_kept = walker.slope;
         if moving && walker.motion == Motion::Moving {
             let factor = if walker.running && performer.is_none_or(|p| !p.in_combat()) {
                 let normal = ground
@@ -1107,7 +1120,7 @@ fn walk(
         // The step along the way, toward its next waypoint: the movement controller's target for the frame, which the
         // creature's controller then moves it toward (0x006B6880); the stop's band tested first (`FollowPath`), against
         // the straight distance left before the step.
-        let mut arrived = false;
+        let mut stopped = false;
         let (next, reaches) = if moving && walker.motion == Motion::Moving {
             match drive {
                 // `StepPosition` (0x00A63D50): the position moves by `StepLength` (0x00A63100: speed x the frame's ms x 0.001)
@@ -1115,12 +1128,12 @@ fn walk(
                 // along the desired direction; no waypoint is reached, and what the step meets (a wall, a creature) is the
                 // capsule controller's below.
                 Some(direction) => (step_position(here, direction, walker.speed * slope, dt), false),
-                // `FollowPath` (0x00A64350, core's `follow_path`): while there is a distance left, `AdvanceAlongPath`
-                // (0x00A63F40) steps along the path by `StepLength` times the slope factor and gives the direction, blended
-                // into the last one; its normalised copy is the move direction (+0x80), and the desired facing
-                // (`SetDesiredFacing` 0x00A638B0) is the direction to the move target where the controller has one
-                // (`DirectionToTarget` 0x00A63770), else the direction. A path new to the follower (its first call) takes its
-                // aim whole.
+                // `FollowPath` (0x00A64350, core's `follow_path`): the stop's band first; then, while there is a distance left,
+                // `AdvanceAlongPath` (0x00A63F40) steps along the path by `StepLength` times the slope factor and gives the
+                // direction, blended into the last one; its normalised copy is the move direction (+0x80), and the desired
+                // facing is `SetDesiredFacing`'s (0x00A638B0) of the direction to the move target where the controller has one
+                // (`DirectionToTarget` 0x00A63770), else of the direction. A path new to the follower (its first call, which
+                // only a frame that steps makes) takes its aim whole.
                 None => {
                     let first = walker.path.first().copied();
                     let fresh = walker.followed != first;
@@ -1129,31 +1142,40 @@ fn walk(
                         let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
                         paragon_core::strafe::aim_point(&f, target, from).map(|[px, py, pz]| {
                             let [fx, fy, fz] = from;
-                            let [x, y, _] = paragon_core::angle::normalized([px - fx, py - fy, pz - fz]);
-                            [x, y]
+                            paragon_core::angle::normalized([px - fx, py - fy, pz - fz])
                         })
                     });
-                    match follow_path(
-                        distance_to_end(&walker, at.translation),
-                        here.to_array(),
-                        &points,
-                        walker.next,
+                    let follow = follow_path(FollowPathInput {
+                        remaining: distance_to_end(&walker, at.translation),
+                        guard,
+                        travel_left,
+                        here: here.to_array(),
+                        path: &points,
+                        next: walker.next,
                         // The path's stop radius (`MovementPath` +0x90): no writer is known, the exe's object is not cleared
                         // (core's `aim_along_path`).
-                        0.0,
-                        step_length(walker.speed, ms) * slope,
-                        walker.move_dir.to_array(),
-                        fresh || walker.move_dir == Vec2::ZERO,
+                        stop_radius: 0.0,
+                        step: step_length(walker.speed, ms),
+                        slope,
+                        previous: walker.move_dir.to_array(),
+                        fresh: fresh || walker.move_dir == Vec2::ZERO,
                         target_direction,
-                    ) {
+                    });
+                    stopped = follow.stop;
+                    match follow.step {
                         Some(followed) => {
                             walker.followed = first;
                             walker.move_dir = Vec2::from(followed.move_dir);
                             walker.desired_facing = Vec2::from(followed.desired_facing);
-                            arrived = followed.arrived;
+                            // `SlopeFactor` (0x00A63450) leaves 1 on the frame the band stopped the controller.
+                            walker.slope = Some(followed.slope);
                             (Vec2::from(followed.position), followed.passed)
                         }
-                        None => (here, false),
+                        // `SlopeFactor` is not called: the factor of the last frame that stepped stays.
+                        None => {
+                            walker.slope = slope_kept;
+                            (here, false)
+                        }
                     }
                 }
             }
@@ -1163,9 +1185,9 @@ fn walk(
         if moving && walker.motion == Motion::Moving && drive.is_none() {
             let remaining = distance_to_end(&walker, at.translation);
             let stop = clip_of(stop_row_of(&walker));
-            let travel = stop.as_ref().map_or(0.0, |(_, _, t)| t.travel);
-            // `AdvanceAlongPath`'s done alone sets state 3 (0x00A644B4), whether or not a waypoint was passed.
-            if in_stop_band(remaining, travel) || arrived {
+            // `SetState(3)`: by the stop's band (0x00A643E6) or by `AdvanceAlongPath`'s done (0x00A644B4), whether or not a
+            // waypoint was passed.
+            if stopped {
                 // State 3: the path done, speed 0, the heading kept for the fast turn. A start clip under way is let end
                 // first while it is locked (its event 23, `MvmtLock`, until its 24 keeps mode 4 from the stop, `UpdateNoMotion`
                 // 0x00A6BCC0); one not locked is cut for the stop below.

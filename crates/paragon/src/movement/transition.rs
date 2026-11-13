@@ -110,18 +110,18 @@ const STOP_TRAVEL_FLOOR: f32 = 0.25;
 /// The tolerance of the controller's comparisons (double 0x00AE09B0).
 const EPSILON: f32 = 1e-6;
 
-/// The stop's band (`FollowPath` 0x00A64350): with `remaining` the straight distance to the path's last point
-/// (`DistanceToEnd` 0x00A63E80) and `travel` the stop clip's whole gob travel (`StopClipTravelLeft` 0x00A636B0), the
-/// controller stops (state 3) when the remaining distance is under the travel; the travel is counted only while a
-/// quarter of it is under the remaining distance (`StopTriggerGuard` 0x00A6ACF0, 0.25 the double 0x00AE7FE8), else it
-/// is 0 and only arrival stops it. For a human's run stops (0.0958 m) the band is 0.024 to 0.096 m.
-pub fn in_stop_band(remaining: f32, travel: f32) -> bool {
-    let counted = if STOP_TRAVEL_FLOOR * travel < remaining {
-        travel
-    } else {
-        0.0
-    };
-    remaining < counted + EPSILON
+/// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0) for a creature with an anim controller: a quarter (the double
+/// 0x00AE7FE8) of the length of the end translation (the clip node's +0x20) of the clip the chooser names
+/// ([`travel_query_row`]), 0 with no such clip; a creature in combat has none (the combat trees' `Transition` node is empty).
+/// `FollowPath` (0x00A64350, `paragon_core::movement::follow_path`) counts the stop clip's travel left
+/// ([`stop_clip_travel_left`]) only while this is under the distance left, so for a human's run stops (0.0958 m) the stop's
+/// band is 0.024 to 0.096 m.
+pub fn stop_trigger_guard(install: &Index, tree: Option<&ClipTree>, in_combat: bool, walker: &Walker) -> f32 {
+    let end = tree.filter(|_| !in_combat).and_then(|tree| {
+        let file = install.anim_clip(tree.appearance, tree.gender, travel_query_row(walker)?)?;
+        crate::creature::root_motion::gad(install, &file)
+    });
+    end.map_or(0.0, |gad| STOP_TRAVEL_FLOOR * Vec3::from_array(gad.travel()).length())
 }
 
 /// The stop clip's translation scale (`EnterStop` 0x00A6AD50): with nothing less than 0 left (`0 > remaining` or NaN
@@ -352,21 +352,6 @@ mod tests {
     const FIXTURE_TRAVEL: f32 = 0.0958;
     /// Fixture: a distance left before the stop that is behind the creature, metres.
     const FIXTURE_BEHIND: f32 = -0.1;
-
-    /// A human's run stop travels 0.0958 m: the band is a quarter of that to the whole.
-    #[test]
-    fn the_stop_band_is_a_quarter_to_the_whole_travel() {
-        let travel = 0.0958;
-        assert!(!in_stop_band(0.2, travel));
-        assert!(!in_stop_band(0.097, travel));
-        assert!(in_stop_band(0.095, travel));
-        assert!(in_stop_band(0.03, travel));
-        // Under a quarter the travel is not counted: only arrival stops it.
-        assert!(!in_stop_band(0.02, travel));
-        // No stop clip: only arrival.
-        assert!(!in_stop_band(0.01, 0.0));
-        assert!(in_stop_band(0.0, 0.0));
-    }
 
     #[test]
     fn the_start_clip_goes_by_the_angle() {

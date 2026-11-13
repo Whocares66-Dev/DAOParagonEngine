@@ -306,7 +306,43 @@ pub fn advance_along_path(
     advance
 }
 
-/// What a frame of `MovementController::FollowPath` (0x00A64350) stepped.
+/// The tolerance the stop's band adds to the stop clip's travel left: the double at 0x00AE09B0, added at 0x00A643D5.
+pub const STOP_BAND_EPSILON: f64 = 1e-6;
+
+/// What a frame of `MovementController::FollowPath` (0x00A64350) is given: the controller's values, and its anim
+/// controller's, as they stand where the function reads them.
+#[derive(Clone, Copy, Debug)]
+pub struct FollowPathInput<'a> {
+    /// `DistanceToEnd` (0x00A63E80), which the function keeps at +0xE8 (0x00A64373).
+    pub remaining: f32,
+    /// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0); none where the controller has no anim controller (+0x74
+    /// clear, 0x00A6436B).
+    pub guard: Option<f32>,
+    /// `StopClipTravelLeft` (0x00A636B0) as it stands before `UpdateSpeed` (0x00A635D0) runs, so of the speed the last frame
+    /// left; counted only where the guard is under the distance left.
+    pub travel_left: f32,
+    /// The creature's position (the controller input's +0).
+    pub here: [f32; 2],
+    /// The path's points over the ground, as [`advance_along_path`] takes them.
+    pub path: &'a [[f32; 2]],
+    /// The path's next waypoint.
+    pub next: usize,
+    /// The path's stop radius (+0x90).
+    pub stop_radius: f32,
+    /// `StepLength` (0x00A63100, [`step_length`]) of the speed `UpdateSpeed` has just set.
+    pub step: f32,
+    /// The factor `SlopeFactor` (0x00A63450, [`slope_factor`]) finds while the controller is in state 2 out of combat, 1
+    /// otherwise.
+    pub slope: f32,
+    /// The move direction (+0x80) the follower blends its aim into.
+    pub previous: [f32; 2],
+    /// The path is new to the follower ([`advance_along_path`]).
+    pub fresh: bool,
+    /// `DirectionToTarget` (0x00A63770) where the controller has a move target (+0xF8).
+    pub target_direction: Option<[f32; 3]>,
+}
+
+/// The step a frame of `MovementController::FollowPath` (0x00A64350) took.
 #[derive(Debug, PartialEq)]
 pub struct Followed {
     /// The frame's target (the input's position, written back at 0x00A64476).
@@ -315,43 +351,76 @@ pub struct Followed {
     pub passed: bool,
     /// The controller's move direction (+0x80): `Vector3::Normalized` of the follower's direction (0x00A64479).
     pub move_dir: [f32; 2],
-    /// The desired facing given to `SetDesiredFacing` (0x00A638B0): the direction to the move target where the controller
-    /// has one (+0xF8, `DirectionToTarget` 0x00A63770), else the follower's direction as it came, not normalised again.
+    /// The desired facing `SetDesiredFacing` (0x00A638B0, [`desired_facing_along`]) keeps (+0x90) of the direction to the
+    /// move target where the controller has one, else of the follower's direction: zero where it keeps none.
     pub desired_facing: [f32; 2],
-    /// `AdvanceAlongPath` answered done: the controller goes to state 3 (0x00A644BC).
-    pub arrived: bool,
+    /// The slope factor `SlopeFactor` left at +0xD8: the input's, or 1 on the frame the band stopped the controller.
+    pub slope: f32,
 }
 
-/// `MovementController::FollowPath` (0x00A64350) once its distance and step are known. `remaining` is `DistanceToEnd`
-/// (0x00A63E80, +0xE8), taken before the speed is updated; the stop band (state 3 where it is under the stop clip's counted
-/// travel plus 1e-6, 0x00A643D5) is the caller's and does not keep the frame from stepping. Only while `remaining` is above 0
-/// (0x00A643EB, so not for 0 or a NaN) does the controller step: `step` is `StepLength` ([`step_length`]) times the slope
-/// factor (`SlopeFactor` 0x00A63450), the rest as [`advance_along_path`] takes it; `target_direction` is
-/// `DirectionToTarget`'s ground part where the controller has a move target. None: nothing stepped, no direction and no
-/// facing set, no arrival; `TurnTowardMovement` (0x00A63B20) runs either way.
-#[allow(clippy::too_many_arguments)]
-pub fn follow_path(
-    remaining: f32,
-    here: [f32; 2],
-    path: &[[f32; 2]],
-    next: usize,
-    stop_radius: f32,
-    step: f32,
-    previous: [f32; 2],
-    fresh: bool,
-    target_direction: Option<[f32; 2]>,
-) -> Option<Followed> {
+/// What a frame of `MovementController::FollowPath` (0x00A64350) did.
+#[derive(Debug, PartialEq)]
+pub struct FollowPath {
+    /// `SetState(3)` was called: by the stop's band (0x00A643E6) or by the follower's answer that the path is done
+    /// (0x00A644BC).
+    pub stop: bool,
+    /// The step; none where the distance left is not above 0 (0x00A643F8): nothing moves, the move direction, the desired
+    /// facing and the slope factor stay, and the path stays new to the follower.
+    pub step: Option<Followed>,
+}
+
+/// `MovementController::FollowPath` (0x00A64350), a frame of a controller that follows a path:
+/// - the stop clip's travel left is counted only with an anim controller whose `StopTriggerGuard` is under the distance
+///   left (0x00A6438D: a guard equal, over or NaN counts none), else it is 0; the controller stops (state 3) where the
+///   distance left is under that travel plus [`STOP_BAND_EPSILON`] (0x00A643D5..0x00A643E6), and the frame goes on;
+/// - only with a distance left above 0 (0x00A643EB..0x00A643F8: not 0, not NaN) does it step: `AdvanceAlongPath`
+///   (0x00A63F40) by the step times the slope factor, which `SlopeFactor` (0x00A63450) finds only in state 2, so it is 1
+///   on the frame the band has just stopped the controller (0x00A6345F); the position is the frame's target; the move
+///   direction is the follower's direction normalised again (0x00A64479); the desired facing is `SetDesiredFacing`'s of
+///   the direction to the move target, or of the follower's direction (0x00A6448B..0x00A644AF); and a path the follower
+///   answers done stops the controller too (0x00A644B4).
+///
+/// Left to the caller: `UpdateSpeed` (0x00A643B7) and `StepLength` (0x00A643C2), whose result is `step`; the ground normal
+/// copied to +0xB0 (0x00A6442F) for `SlopeFactor`, whose factor is `slope`; what `SetState(3)` does (0x00A63800);
+/// `SetDesiredFacing`'s state 4, which it enters only from state 0, never a follower's; and `TurnTowardMovement`
+/// (0x00A644C4), run after it whatever happened. The follower's output is the stack copy of the input's facing
+/// (0x00A64453), which a path with no points would leave as the move direction: such a path has no distance left, so
+/// it does not step.
+pub fn follow_path(input: FollowPathInput<'_>) -> FollowPath {
+    let remaining = input.remaining;
+    let counted = match input.guard {
+        Some(guard) if guard < remaining => input.travel_left,
+        _ => 0.0,
+    };
+    let banded = f64::from(remaining) < f64::from(counted) + STOP_BAND_EPSILON;
     if remaining.partial_cmp(&0.0) != Some(Ordering::Greater) {
-        return None;
+        return FollowPath {
+            stop: banded,
+            step: None,
+        };
     }
-    let advance = advance_along_path(here, path, next, stop_radius, step, previous, fresh);
-    Some(Followed {
-        position: advance.position,
-        passed: advance.passed,
-        move_dir: normalized_2d(advance.direction),
-        desired_facing: target_direction.unwrap_or(advance.direction),
-        arrived: advance.done,
-    })
+    let slope = if banded { 1.0 } else { input.slope };
+    let advance = advance_along_path(
+        input.here,
+        input.path,
+        input.next,
+        input.stop_radius,
+        input.step * slope,
+        input.previous,
+        input.fresh,
+    );
+    let [dx, dy] = advance.direction;
+    let [fx, fy, _] = desired_facing_along(input.target_direction.unwrap_or([dx, dy, 0.0])).unwrap_or([0.0; 3]);
+    FollowPath {
+        stop: banded || advance.done,
+        step: Some(Followed {
+            position: advance.position,
+            passed: advance.passed,
+            move_dir: normalized_2d(advance.direction),
+            desired_facing: [fx, fy],
+            slope,
+        }),
+    }
 }
 
 /// How fast a movement tree node's weight goes to the one set, per second (`MovementAnimController` +0x50, 4.0 at 0x00ADEF1C once
@@ -1379,99 +1448,201 @@ mod tests {
         assert_eq!(none.direction, [1.0, 0.0]);
     }
 
-    /// 0x00A63100: `StepLength` is the speed times the whole milliseconds times 0.001, rounded to a float once; the slope
-    /// factor scales it before the follower takes it (0x00A64441..0x00A64460).
-    #[test]
-    fn the_step_is_the_speed_by_whole_milliseconds_then_the_slope() {
-        let expected = (3.5_f64 * 16.0 * f64::from(SECONDS_PER_MS)) as f32;
-        assert_eq!(step_length(3.5, 16), expected);
-        assert_eq!(step_length(3.5, 0), 0.0);
-        let step = step_length(3.5, 16) * 0.5;
-        let path = [[0.0, 0.0], [0.0, 10.0]];
-        let f = follow_path(10.0, [0.0, 0.0], &path, 1, 0.0, step, [0.0, 1.0], false, None).unwrap();
-        assert_eq!(f.position, [0.0, step]);
-    }
+    const STRAIGHT: [[f32; 2]; 2] = [[0.0, 0.0], [0.0, 10.0]];
 
-    /// 0x00A643EB: the controller steps only while the distance left is above 0; at 0, under it or NaN nothing is stepped,
-    /// no direction or facing set, and nothing arrives.
-    #[test]
-    fn the_follower_steps_only_while_a_distance_is_left() {
-        let path = [[0.0, 0.0], [0.0, 10.0]];
-        for remaining in [0.0, -1.0, f32::NAN] {
-            assert_eq!(
-                follow_path(remaining, [0.0, 0.0], &path, 1, 0.0, 0.1, [0.0, 1.0], false, None),
-                None
-            );
+    /// A frame of `FollowPath` on `path` from the origin with `remaining` left: no anim controller, a step of 0.1 uncut,
+    /// heading +y, no move target.
+    fn follow_input(path: &[[f32; 2]], remaining: f32) -> FollowPathInput<'_> {
+        FollowPathInput {
+            remaining,
+            guard: None,
+            travel_left: 0.0,
+            here: [0.0, 0.0],
+            path,
+            next: 1,
+            stop_radius: 0.0,
+            step: 0.1,
+            slope: 1.0,
+            previous: [0.0, 1.0],
+            fresh: false,
+            target_direction: None,
         }
-        assert!(follow_path(1e-3, [0.0, 0.0], &path, 1, 0.0, 0.1, [0.0, 1.0], false, None).is_some());
     }
 
-    /// 0x00A64479..0x00A64484: the move direction is `Normalized` of the follower's direction; the desired facing without a
-    /// move target is that direction as it came.
-    #[test]
-    fn the_move_direction_is_the_followers_normalised_again() {
-        let path = [[0.0, 0.0], [0.0, 10.0]];
-        let f = follow_path(10.0, [0.0, 0.0], &path, 1, 0.0, 0.05, [1.0, 0.0], false, None).unwrap();
-        let a = advance_along_path([0.0, 0.0], &path, 1, 0.0, 0.05, [1.0, 0.0], false);
-        assert_eq!(f.desired_facing, a.direction);
-        let [x, y, _] = crate::angle::normalized([a.direction[0], a.direction[1], 0.0]);
-        assert_eq!(f.move_dir, [x, y]);
+    fn near(a: [f32; 2], b: [f32; 2]) -> bool {
+        (a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5
     }
 
-    /// 0x00A6448B..0x00A644AF: with a move target the desired facing is the direction to it; the move direction is still the
-    /// follower's.
+    /// 0x00A6436B, 0x00A6438D: the travel left counts only with an anim controller whose guard is under the distance left.
     #[test]
-    fn a_move_target_takes_the_desired_facing_not_the_move_direction() {
-        let path = [[0.0, 0.0], [0.0, 10.0]];
-        let free = follow_path(10.0, [0.0, 0.0], &path, 1, 0.0, 0.05, [0.0, 1.0], false, None).unwrap();
-        let aimed = follow_path(
-            10.0,
-            [0.0, 0.0],
-            &path,
-            1,
-            0.0,
-            0.05,
-            [0.0, 1.0],
-            false,
-            Some([0.0, -1.0]),
-        )
-        .unwrap();
-        assert_eq!(aimed.desired_facing, [0.0, -1.0]);
-        assert_eq!(aimed.move_dir, free.move_dir);
-        assert_eq!(aimed.position, free.position);
+    fn the_travel_counts_only_under_an_anim_controllers_guard() {
+        let band = |guard: Option<f32>| {
+            follow_path(FollowPathInput {
+                guard,
+                travel_left: 0.1,
+                ..follow_input(&STRAIGHT, 0.05)
+            })
+            .stop
+        };
+        assert!(band(Some(0.02)));
+        assert!(!band(None), "no anim controller");
+        assert!(!band(Some(0.05)), "a guard equal to the distance");
+        assert!(!band(Some(0.06)), "a guard over it");
+        assert!(!band(Some(f32::NAN)), "a NaN guard");
     }
 
-    /// 0x00A644B4..0x00A644BC: the follower's done alone arrives, a waypoint passed or not.
+    /// 0x00A643D5: under the counted travel plus 1e-6 the controller stops; at or over it, or NaN, not by the band.
     #[test]
-    fn the_followers_done_arrives_whether_or_not_a_waypoint_was_passed() {
-        let path = [[0.0, 0.0], [1.0, 0.0]];
-        let reached = follow_path(0.05, [0.95, 0.0], &path, 1, 0.0, 0.1, [1.0, 0.0], false, None).unwrap();
-        assert!(reached.arrived && reached.passed);
-        let at_count = follow_path(0.05, [0.95, 0.0], &path, 2, 0.0, 0.1, [1.0, 0.0], false, None).unwrap();
-        assert!(at_count.arrived && !at_count.passed);
-        let going = follow_path(
-            10.0,
-            [0.0, 0.0],
-            &[[0.0, 0.0], [10.0, 0.0]],
-            1,
-            0.0,
-            0.1,
-            [1.0, 0.0],
-            false,
-            None,
-        )
-        .unwrap();
-        assert!(!going.arrived);
+    fn the_band_stops_under_the_travel_left_plus_a_millionth() {
+        let at = |remaining: f32| {
+            follow_path(FollowPathInput {
+                guard: Some(0.01),
+                travel_left: 0.1,
+                ..follow_input(&STRAIGHT, remaining)
+            })
+            .stop
+        };
+        assert!(at(0.09));
+        assert!(at(0.1), "0.1 is under 0.1 + 1e-6");
+        assert!(!at(0.100_002));
+        assert!(!at(0.2));
+        assert!(!at(f32::NAN));
+        // Nothing counted: only a distance under the tolerance itself.
+        assert!(follow_path(follow_input(&STRAIGHT, (STOP_BAND_EPSILON / 2.0) as f32)).stop);
+        assert!(!follow_path(follow_input(&STRAIGHT, (STOP_BAND_EPSILON * 2.0) as f32)).stop);
     }
 
-    /// 0x00A64476: the follower's position is the frame's target.
+    /// 0x00A643F8: with no distance left above 0 nothing steps; the band's stop still applies.
     #[test]
-    fn the_followers_position_is_the_frames_target() {
+    fn no_distance_left_steps_nothing() {
+        let zero = follow_path(follow_input(&STRAIGHT, 0.0));
+        assert_eq!(zero.step, None);
+        assert!(zero.stop);
+        let behind = follow_path(follow_input(&STRAIGHT, -1.0));
+        assert_eq!(behind.step, None);
+        assert!(behind.stop);
+        let nan = follow_path(follow_input(&STRAIGHT, f32::NAN));
+        assert_eq!(nan.step, None);
+        assert!(!nan.stop);
+        assert!(follow_path(follow_input(&STRAIGHT, 0.001)).step.is_some());
+    }
+
+    /// 0x00A63100, 0x00A64441: the follower steps by StepLength (speed x whole ms x 0.001) times the slope factor, which is
+    /// the factor kept.
+    #[test]
+    fn the_follower_steps_by_the_step_length_times_the_slope() {
+        assert!((step_length(3.5, 16) - 0.056).abs() < 1e-7);
+        assert_eq!(step_length(3.5, 0), 0.0);
+        assert!((f64::from(SECONDS_PER_MS) - 0.001).abs() < 1e-9);
+        let f = follow_path(FollowPathInput {
+            step: step_length(2.0, 50),
+            slope: 0.5,
+            ..follow_input(&STRAIGHT, 10.0)
+        });
+        let step = f.step.unwrap();
+        assert!(near(step.position, [0.0, 0.05]), "{:?}", step.position);
+        assert_eq!(step.slope, 0.5);
+        assert!(!f.stop);
+    }
+
+    /// 0x00A6345F: the band's stop comes before SlopeFactor, which finds state 3: the step is not cut and the factor is 1.
+    #[test]
+    fn the_band_frame_steps_uncut_by_the_slope() {
+        let f = follow_path(FollowPathInput {
+            guard: Some(0.0),
+            travel_left: 1.0,
+            slope: 0.5,
+            ..follow_input(&STRAIGHT, 0.5)
+        });
+        assert!(f.stop);
+        let step = f.step.unwrap();
+        assert!(near(step.position, [0.0, 0.1]), "{:?}", step.position);
+        assert_eq!(step.slope, 1.0);
+    }
+
+    /// 0x00A64476: the frame's target and the waypoint passed are the follower's.
+    #[test]
+    fn the_frames_target_is_the_followers() {
         let path = [[0.0, 0.0], [3.0, 4.0], [6.0, 4.0]];
-        let f = follow_path(7.0, [0.0, 0.0], &path, 1, 0.0, 1.0, [1.0, 0.0], false, None).unwrap();
+        let f = follow_path(FollowPathInput {
+            step: 1.0,
+            previous: [1.0, 0.0],
+            ..follow_input(&path, 7.0)
+        });
         let a = advance_along_path([0.0, 0.0], &path, 1, 0.0, 1.0, [1.0, 0.0], false);
-        assert_eq!(f.position, a.position);
-        assert!(!f.passed);
+        let step = f.step.unwrap();
+        assert_eq!(step.position, a.position);
+        assert_eq!(step.passed, a.passed);
+        assert!(near(step.position, [0.6, 0.8]), "{:?}", step.position);
+        assert!(!f.stop);
+    }
+
+    /// 0x00A64479..0x00A64484: the move direction is Normalized of the follower's answer, a move target or not.
+    #[test]
+    fn the_move_direction_is_the_followers_answer_normalised() {
+        let input = FollowPathInput {
+            previous: [1.0, 0.0],
+            ..follow_input(&STRAIGHT, 10.0)
+        };
+        let a = advance_along_path([0.0, 0.0], &STRAIGHT, 1, 0.0, 0.1, [1.0, 0.0], false);
+        let [x, y, _] = crate::angle::normalized([a.direction[0], a.direction[1], 0.0]);
+        let own = follow_path(input).step.unwrap();
+        assert_eq!(own.move_dir, [x, y]);
+        assert!((own.move_dir[0].hypot(own.move_dir[1]) - 1.0).abs() < 1e-6);
+        assert!(
+            own.move_dir[0] > 0.0 && own.move_dir[1] > 0.0,
+            "blended: {:?}",
+            own.move_dir
+        );
+        let aimed = follow_path(FollowPathInput {
+            target_direction: Some([-1.0, 0.0, 0.0]),
+            ..input
+        });
+        assert_eq!(aimed.step.unwrap().move_dir, own.move_dir);
+    }
+
+    /// 0x00A6448B..0x00A644AF: the desired facing is SetDesiredFacing's of the move target's direction, else of the follower's.
+    #[test]
+    fn the_desired_facing_is_set_desired_facings_of_the_target_or_the_follower() {
+        let own = follow_path(follow_input(&STRAIGHT, 10.0)).step.unwrap();
+        assert!(near(own.desired_facing, [0.0, 1.0]), "{:?}", own.desired_facing);
+        let facing = |target: [f32; 3]| {
+            follow_path(FollowPathInput {
+                target_direction: Some(target),
+                ..follow_input(&STRAIGHT, 10.0)
+            })
+            .step
+            .unwrap()
+            .desired_facing
+        };
+        assert!(near(facing([-1.0, 0.0, 0.0]), [-1.0, 0.0]));
+        // A target higher up: the ground part, normalised.
+        let half = 0.5_f32.sqrt();
+        assert!(near(facing([0.6, -0.6, 0.53]), [half, -half]));
+        // Straight up: Normalized of a zero ground part is +x.
+        assert_eq!(facing([0.0, 0.0, 1.0]), [1.0, 0.0]);
+        // Too short in 3-D: cleared.
+        assert_eq!(facing([0.0, 0.0, 0.0]), [0.0, 0.0]);
+    }
+
+    /// 0x00A644B4..0x00A644BC: the follower's done stops the controller, the band apart, a waypoint passed or not.
+    #[test]
+    fn a_path_answered_done_stops_the_controller() {
+        let path = [[0.0, 0.0], [1.0, 0.0]];
+        let at = |next: usize| {
+            follow_path(FollowPathInput {
+                here: [0.95, 0.0],
+                next,
+                previous: [1.0, 0.0],
+                ..follow_input(&path, 0.05)
+            })
+        };
+        let reached = at(1);
+        assert!(reached.stop && reached.step.unwrap().passed);
+        let at_count = at(2);
+        assert!(at_count.stop && !at_count.step.unwrap().passed);
+        let going = follow_path(follow_input(&STRAIGHT, 10.0));
+        assert!(!going.stop && going.step.is_some());
     }
 
     /// 0x00A635D0: a start clip gives the target at once; a ramp takes `ms` x 0.008 m/s of speed, up or down, and does not pass
