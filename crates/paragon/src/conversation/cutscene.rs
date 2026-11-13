@@ -86,7 +86,7 @@ use bevy::prelude::*;
 use daolib_sys::{ConversationLine, Cutscene, CutsceneAction, CutsceneActor};
 
 use paragon_core::animation::quat::Quat as CoreQuat;
-use paragon_core::cutscene::{self as rules, ActionKind, DEFAULT_FPS, HENCHMAN_TARGET, NEAR};
+use paragon_core::cutscene::{self as rules, ActionKind, DEFAULT_FPS, HENCHMAN_TARGET, NEAR, release_rows};
 /// The field of view of a camera with no CameraFOV, in degrees (a conversation's camera's, 0x0068D74E).
 const DEFAULT_FOV: f32 = 40.0;
 /// An actor's height with no appearance (0x00B0F44C), and what the lift counts from.
@@ -564,18 +564,6 @@ pub struct CutHidden;
 /// A creature a cutscene let go, its pause and its walker's facing to be given back (`settle`).
 #[derive(Component)]
 pub(crate) struct Released;
-
-/// The rows a release (`Conversation::ReleaseLookAt` 0x007F2800, core's `release_look_at`) has the creature play, in order:
-/// its current row applied again at once (`ReapplyCurrentAnimation` 0x00A5FDA0: the pause where the release made it current,
-/// else the row it had, `before` where known, else `now`, the row it plays now), then the row `ReplayEffectAnimation` asks.
-fn release_rows(shown: paragon_core::conversation::ReleaseShown, before: Option<i32>, now: i32) -> Vec<i32> {
-    let current = if shown.pause {
-        paragon_core::performing::PAUSE_ROW
-    } else {
-        before.unwrap_or(now)
-    };
-    std::iter::once(current).chain(shown.replay).collect()
-}
 
 /// An action's curve at a time; 0 for a curve it lacks.
 fn sample(action: &CutsceneAction, curve: usize, time: f32) -> f32 {
@@ -4022,25 +4010,6 @@ mod tests {
         assert!(!held(OFF_HAND_SLOT).of_hands(MAIN_ONLY));
     }
 
-    /// `ReapplyCurrentAnimation` (0x00A5FDA0) after the ambient choice (`test al, 1` at 0x007F298A): a release that made the
-    /// pause current reapplies the pause; one that handed the creature to its ambient behaviour reapplies the row it had (the
-    /// row it plays now where that is not known); `ReplayEffectAnimation`'s row follows either way.
-    #[test]
-    fn a_release_reapplies_the_pause_or_the_row_it_had() {
-        use paragon_core::conversation::ReleaseShown;
-        let pause_row = paragon_core::performing::PAUSE_ROW;
-        let pause = ReleaseShown {
-            pause: true,
-            replay: Some(3),
-        };
-        let ambient = ReleaseShown {
-            pause: false,
-            replay: None,
-        };
-        assert_eq!(release_rows(pause, Some(640), 7), [pause_row, 3]);
-        assert_eq!(release_rows(ambient, Some(640), 7), [640]);
-        assert_eq!(release_rows(ambient, None, 7), [7]);
-    }
     use daolib_sys::{CurveVertex, CutsceneCurve};
 
     /// `CutscenePlayer::Load` (0x007E219C: the range squared into the override; 0x007E2117: the level frame effects' byte stored) and

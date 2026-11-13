@@ -88,7 +88,7 @@ mod vm;
 mod world;
 pub mod world_update;
 
-pub use ai_slice::{MS_PER_SECOND, secs_of_ms};
+pub use ai_slice::{MS_PER_SECOND, get_microseconds, secs_of_ms};
 pub use chanters::{ChanterBoard, ChanterEntry};
 pub use combat::CastRecord;
 pub use combat::abilities::{Abilities, SKILL as SKILL_ABILITY, SPELL as SPELL_ABILITY, TALENT as TALENT_ABILITY};

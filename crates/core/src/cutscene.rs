@@ -3,6 +3,8 @@
 //! No engine in it; the app (crates/paragon/src/conversation/cutscene.rs) keeps the actors' models, the camera and the
 //! systems, and should call these in place of its own copies (the wiring is in the batch report).
 
+pub mod shake;
+
 // Ledger: the exe functions ported or covered by this module, by address (the doc comments cite them where they are used).
 // 0x007ccf90 Bezier::DerivativeAt
 // 0x007cd0a0 CutscenePlayer::ResolveTag
@@ -1294,6 +1296,18 @@ pub fn follower_pose_step(
     }
 }
 
+/// The rows a release (`Conversation::ReleaseLookAt` 0x007F2800, [`crate::conversation::release_look_at`]) has the creature play, in order:
+/// its current row applied again at once (`ReapplyCurrentAnimation` 0x00A5FDA0: the pause where the release made it current,
+/// else the row it had, `before` where known, else `now`, the row it plays now), then the row `ReplayEffectAnimation` asks.
+pub fn release_rows(shown: crate::conversation::ReleaseShown, before: Option<i32>, now: i32) -> Vec<i32> {
+    let current = if shown.pause {
+        crate::performing::PAUSE_ROW
+    } else {
+        before.unwrap_or(now)
+    };
+    std::iter::once(current).chain(shown.replay).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2334,5 +2348,25 @@ mod cutscene_tests {
         assert!((reach.update(near) - (RANGE + near)).abs() < SLACK);
         reach.set_detail_far(CREATED_REACHES.1);
         assert_eq!(reach.update(near), CREATED_REACHES.1);
+    }
+
+    /// `ReapplyCurrentAnimation` (0x00A5FDA0) after the ambient choice (`test al, 1` at 0x007F298A): a release that made the
+    /// pause current reapplies the pause; one that handed the creature to its ambient behaviour reapplies the row it had (the
+    /// row it plays now where that is not known); `ReplayEffectAnimation`'s row follows either way.
+    #[test]
+    fn a_release_reapplies_the_pause_or_the_row_it_had() {
+        use crate::conversation::ReleaseShown;
+        let pause_row = crate::performing::PAUSE_ROW;
+        let pause = ReleaseShown {
+            pause: true,
+            replay: Some(3),
+        };
+        let ambient = ReleaseShown {
+            pause: false,
+            replay: None,
+        };
+        assert_eq!(super::release_rows(pause, Some(640), 7), [pause_row, 3]);
+        assert_eq!(super::release_rows(ambient, Some(640), 7), [640]);
+        assert_eq!(super::release_rows(ambient, None, 7), [7]);
     }
 }

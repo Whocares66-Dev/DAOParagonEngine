@@ -647,6 +647,20 @@ pub fn run_pass(
     }
 }
 
+/// `EngineServices::GetMicroseconds` (0x004BFF40) from what the counter calls gave: the count times 1,000,000 over the
+/// frequency, 0 where either call failed (`None`) or the frequency is 0.
+pub fn get_microseconds(read: Option<(i64, i64)>) -> i64 {
+    match read {
+        Some((count, frequency)) if frequency != 0 => {
+            (i128::from(count) * US_PER_SECOND / i128::from(frequency)) as i64
+        }
+        _ => 0,
+    }
+}
+
+/// The microseconds in a second the counter is scaled by (0x004BFF40).
+pub const US_PER_SECOND: i128 = 1_000_000;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1215,5 +1229,14 @@ mod tests {
             }
         }
         assert!(gaps.iter().all(|g| *g <= 2), "{gaps:?}");
+    }
+
+    /// `EngineServices::GetMicroseconds` (0x004BFF40), as `Clock::Microseconds` (0x004BFFF0) returns it: 0 where the counter
+    /// or its frequency cannot be read; the count scaled to microseconds where they can.
+    #[test]
+    fn clock_microseconds_0x004bfff0_is_0_when_the_counter_cannot_be_read() {
+        assert_eq!(get_microseconds(None), 0);
+        assert_eq!(get_microseconds(Some((5, 0))), 0);
+        assert_eq!(get_microseconds(Some((30, 10))), 3 * US_PER_SECOND as i64);
     }
 }
