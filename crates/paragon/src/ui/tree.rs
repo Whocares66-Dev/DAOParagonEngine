@@ -1627,6 +1627,90 @@ mod tests {
     }
 
     use super::*;
+    use paragon_core::panels::item_list::{ItemFilter, refresh};
+
+    /// The backpack list `Refresh` (0x007FB570) makes of `items`, each entry built by `Entry::Entry` (0x007F8800).
+    fn backpack(items: Vec<ItemView>) -> Tree {
+        Tree {
+            backpack_items: refresh(items, ItemFilter::All, &[], 2, false),
+            ..Tree::default()
+        }
+    }
+
+    fn stacked(id: u32, group: i32) -> ItemView {
+        ItemView {
+            id,
+            stacking_group: group,
+            ..Default::default()
+        }
+    }
+
+    /// `Entry::Entry` (0x007F8800) builds its `Item` member (+0x58, 0x0060C110) from the item it is given and
+    /// registers it under "Item" (0x007F88C2): the entry's `Item` path reads that item.
+    #[test]
+    fn an_entrys_item_is_the_item_it_was_built_for() {
+        let tree = backpack(vec![stacked(11, 0)]);
+        assert_eq!(
+            tree.get("GUIInventory.PartyBackpackView.0.Item.ID").as_deref(),
+            Some("11")
+        );
+        assert_eq!(tree.get("GUIStore.PartyBackpackView.0.Item.ID").as_deref(), Some("11"));
+    }
+
+    /// `Entry::Entry` (0x007F8800) builds its `GroupSize` member (+0x68, 0x00403510) from the count `Refresh` passes:
+    /// one for an item alone, one more for each item folded into its group.
+    #[test]
+    fn an_entrys_group_size_is_the_count_it_was_built_with() {
+        let tree = backpack(vec![stacked(1, 7), stacked(2, 7), stacked(3, 7), stacked(4, 0)]);
+        let sizes: Vec<_> = (0..tree.backpack_items.len())
+            .map(|n| {
+                let id = tree
+                    .get(&format!("GUIInventory.PartyBackpackView.{n}.Item.ID"))
+                    .unwrap();
+                let size = tree
+                    .get(&format!("GUIInventory.PartyBackpackView.{n}.GroupSize"))
+                    .unwrap();
+                (id, size)
+            })
+            .collect();
+        assert_eq!(sizes.len(), 2);
+        assert!(sizes.contains(&("4".into(), "1".into())));
+        assert!(sizes.contains(&("3".into(), "3".into())));
+        assert_eq!(
+            tree.get("GUIStore.PartyBackpackView.0.GroupSize"),
+            tree.get("GUIInventory.PartyBackpackView.0.GroupSize")
+        );
+    }
+
+    /// `Entry::Entry` (0x007F8800) builds its `AbilityInstance` member (+0x78, 0x00498650) from the 0 stored at
+    /// 0x007F8879: a null pointer, read as 0, whatever the item.
+    #[test]
+    fn an_entrys_ability_instance_is_null() {
+        let tree = backpack(vec![stacked(5, 0), stacked(6, 9)]);
+        for n in 0..2 {
+            assert_eq!(
+                tree.get(&format!("GUIInventory.PartyBackpackView.{n}.AbilityInstance"))
+                    .as_deref(),
+                Some("0")
+            );
+            assert_eq!(
+                tree.get(&format!("GUIStore.PartyBackpackView.{n}.AbilityInstance"))
+                    .as_deref(),
+                Some("0")
+            );
+        }
+    }
+
+    /// `Entry::Entry` (0x007F8800) registers exactly three members, Item, GroupSize and AbilityInstance (0x007F88AF,
+    /// 0x007F890D, 0x007F8969): any other name below an entry, or an entry past the list, finds nothing.
+    #[test]
+    fn an_entry_has_only_its_three_members() {
+        let tree = backpack(vec![stacked(5, 0)]);
+        assert_eq!(tree.get("GUIInventory.PartyBackpackView.0.Count"), None);
+        assert_eq!(tree.get("GUIStore.PartyBackpackView.0.StackSize"), None);
+        assert_eq!(tree.get("GUIInventory.PartyBackpackView.1.GroupSize"), None);
+        assert_eq!(tree.get("GUIInventory.PartyBackpackView.1.AbilityInstance"), None);
+    }
 
     /// FormatFloat is GetNumberFormatW's: half away from zero on the decimal text, thousands grouped.
     #[test]
