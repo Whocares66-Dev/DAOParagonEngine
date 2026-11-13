@@ -40,6 +40,8 @@ const PUSH_REACH: f32 = 5.0;
 const FLAG_PUSHED: usize = 9;
 /// A follow move's flag 12 (0x0069EFE4): its only reader is 0x007A3810 (0x007A39F4).
 pub const FLAG_FOLLOW: usize = 12;
+/// The discriminant's 4 in b² - 4ac (the double 0x00AF0C88, 0x004EE809).
+const DISCRIMINANT_FOUR: f64 = 4.0;
 /// commands.gda's add behaviour 2, a hard clear: the push's override (0x006AC1F2).
 const HARD_CLEAR: i32 = 2;
 
@@ -191,21 +193,37 @@ pub fn probe(at: [f32; 3], delta: [f32; 3]) -> [f32; 3] {
     add(at, scale(normalized(delta), d))
 }
 
-/// How many points of the segment `a`-`b` lie on the sphere about `centre` (0x004EE730): the quadratic's roots with t in
-/// [0, 1].
-fn segment_meets_sphere(centre: [f32; 3], r: f32, a: [f32; 3], b: [f32; 3]) -> usize {
-    let d = sub(b, a);
-    let m = sub(a, centre);
-    let qa = dot(d, d);
-    let qb = 2.0 * dot(m, d);
-    let qc = dot(m, m) - r * r;
-    let disc = qb * qb - 4.0 * qa * qc;
+/// How many points of the segment `a`-`b` lie on the sphere about `centre`: `Geometry::SegmentSphereIntersections`
+/// (0x004EE730), the roots t of |`a` + t (`b` - `a`) - `centre`|² = r² with t in [0, 1] (a NaN in neither). A
+/// discriminant of exactly 0 counts its one root once; one under 0, or NaN, none. The points it writes are not kept:
+/// its one caller (`CCArea::CreaturesInTheWay` 0x0073F230) reads only the count.
+pub fn segment_meets_sphere(centre: [f32; 3], r: f32, a: [f32; 3], b: [f32; 3]) -> usize {
+    let wide = |v: f32| f64::from(v);
+    // b - a and a - centre by SUBPS (0x004EE74D, 0x004EE762).
+    let [dx, dy, dz] = sub(b, a);
+    let [mx, my, mz] = sub(a, centre);
+    // Each product and sum kept on the x87 stack (the sums wider than a float, done in f64 here), each dot stored as a
+    // float: d.d (0x004EE796), m.d (0x004EE7BA), m.m (0x004EE7E7).
+    let qa = ((wide(dy) * wide(dy) + wide(dx) * wide(dx)) + wide(dz) * wide(dz)) as f32;
+    let md = ((wide(my) * wide(dy) + wide(mx) * wide(dx)) + wide(mz) * wide(dz)) as f32;
+    let qb = md + md;
+    let mm = ((wide(my) * wide(my) + wide(mx) * wide(mx)) + wide(mz) * wide(mz)) as f32;
+    // m.m - r², r² unrounded (0x004EE7F3), stored (0x004EE7F7).
+    let qc = (wide(mm) - wide(r) * wide(r)) as f32;
+    // b² - (a c) 4, b² unrounded, stored (0x004EE813).
+    let disc = (wide(qb) * wide(qb) - wide(qa) * wide(qc) * DISCRIMINANT_FOUR) as f32;
+    let two_qa = wide(qa) + wide(qa);
     let within = |t: f32| (0.0..=1.0).contains(&t);
     if disc == 0.0 {
-        usize::from(within(-qb / (2.0 * qa)))
+        // -b / 2a stored (0x004EE83A).
+        usize::from(within((-wide(qb) / two_qa) as f32))
     } else if disc > 0.0 {
-        let s = disc.sqrt();
-        usize::from(within((s - qb) / (2.0 * qa))) + usize::from(within((-qb - s) / (2.0 * qa)))
+        // _CIsqrt's root stored as a float (0x004EE8B1); each root's numerator unrounded, the root stored (0x004EE8CD,
+        // 0x004EE930).
+        let s = wide(disc.sqrt());
+        let far = ((s - wide(qb)) / two_qa) as f32;
+        let near = ((-wide(qb) - s) / two_qa) as f32;
+        usize::from(within(far)) + usize::from(within(near))
     } else {
         0
     }
@@ -811,6 +829,61 @@ mod tests {
         // |b - a|² is NaN: the zero test fails, t = NaN, and x (whose direction is 1) is NaN, not a's 0.
         let p = project_on_line([0.0; 3], [1.0, f32::NAN, 0.0], [1.0, 0.0, 0.0]);
         assert!(p[0].is_nan(), "{p:?}");
+    }
+
+    const O: [f32; 3] = [0.0; 3];
+
+    #[test]
+    fn a_segment_through_the_sphere_meets_it_twice() {
+        assert_eq!(segment_meets_sphere(O, 1.0, [-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]), 2);
+    }
+
+    #[test]
+    fn a_segment_from_inside_to_outside_meets_it_once_either_way() {
+        assert_eq!(segment_meets_sphere(O, 1.0, [0.0; 3], [2.0, 0.0, 0.0]), 1);
+        assert_eq!(segment_meets_sphere(O, 1.0, [2.0, 0.0, 0.0], [0.0; 3]), 1);
+    }
+
+    #[test]
+    fn roots_off_the_segment_do_not_count() {
+        // Wholly inside.
+        assert_eq!(segment_meets_sphere(O, 1.0, [-0.5, 0.0, 0.0], [0.5, 0.0, 0.0]), 0);
+        // The line crosses only before a, or only beyond b.
+        assert_eq!(segment_meets_sphere(O, 1.0, [2.0, 0.0, 0.0], [3.0, 0.0, 0.0]), 0);
+        assert_eq!(segment_meets_sphere(O, 1.0, [-3.0, 0.0, 0.0], [-2.0, 0.0, 0.0]), 0);
+    }
+
+    #[test]
+    fn a_line_that_misses_meets_it_nowhere() {
+        assert_eq!(segment_meets_sphere(O, 1.0, [-2.0, 2.0, 0.0], [2.0, 2.0, 0.0]), 0);
+    }
+
+    #[test]
+    fn a_tangent_counts_once_where_its_touch_is_on_the_segment() {
+        assert_eq!(segment_meets_sphere(O, 1.0, [-2.0, 1.0, 0.0], [2.0, 1.0, 0.0]), 1);
+        // The touch at t = -1, before a.
+        assert_eq!(segment_meets_sphere(O, 1.0, [1.0, 1.0, 0.0], [2.0, 1.0, 0.0]), 0);
+    }
+
+    #[test]
+    fn the_segment_ends_are_on_it() {
+        // a on the sphere: t = 0 counts (the other root, t = -2, does not).
+        assert_eq!(segment_meets_sphere(O, 1.0, [1.0, 0.0, 0.0], [3.0, 0.0, 0.0]), 1);
+        // b on the sphere: t = 1 counts (the other, t = 2, does not).
+        assert_eq!(segment_meets_sphere(O, 1.0, [3.0, 0.0, 0.0], [1.0, 0.0, 0.0]), 1);
+        // Both: t = 0 and t = 1.
+        assert_eq!(segment_meets_sphere(O, 1.0, [-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]), 2);
+    }
+
+    #[test]
+    fn a_segment_of_no_length_meets_nothing_even_on_or_in_the_sphere() {
+        assert_eq!(segment_meets_sphere(O, 1.0, [0.0; 3], [0.0; 3]), 0);
+        assert_eq!(segment_meets_sphere(O, 1.0, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]), 0);
+    }
+
+    #[test]
+    fn a_nan_discriminant_meets_nothing() {
+        assert_eq!(segment_meets_sphere(O, f32::NAN, [-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]), 0);
     }
 
     #[test]
