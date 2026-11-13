@@ -504,4 +504,26 @@ mod tests {
             "a cursor outside the pool's range is not taken"
         );
     }
+
+    /// `GetNearestObjectsToLocation` (0x00684DD0): the walk's offsets go 1, -1, -2, 2, 3 ... from the index where X falls (that
+    /// index itself never visited); the object that trips a side's stop rule is still inserted, and the side's end then skips the
+    /// offset the other side was owed (0x006850A0-0x006850CA), so more than `count` come back.
+    #[test]
+    fn get_nearest_objects_to_location_0x00684dd0_walks_one_minus_one_minus_two_and_inserts_the_stopper() {
+        use crate::area_index::{Spatial, nearest_objects};
+        let sorted: Vec<u32> = (0..10).collect();
+        let info = |id: u32| {
+            Some(Spatial {
+                kind: 1,
+                pos: [id as f32, 0.0, 0.0],
+            })
+        };
+        let x_of = |id: u32| Some(id as f32);
+        // X 4.5 falls at index 5: offset 1 is id 6, -1 is id 4, -2 is id 3 (stopper on the left), then 3 skips id 7 for id 8.
+        let got = nearest_objects(&sorted, [4.5, 0.0, 0.0], 1, 1, info, x_of);
+        assert_eq!(got, [4, 6, 3, 8]);
+        // A kind the mask lacks is stepped past without tripping the stop rule.
+        let got = nearest_objects(&sorted, [4.5, 0.0, 0.0], 2, 1, info, x_of);
+        assert!(got.is_empty());
+    }
 }

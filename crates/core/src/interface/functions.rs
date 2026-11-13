@@ -1468,6 +1468,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use crate::Value;
+    use crate::Value::Int as I;
     use crate::script_commands::SET_ZOOM_LEVEL;
 
     #[test]
@@ -1478,5 +1479,30 @@ mod tests {
         assert_eq!(w.interface.camera_zoom, Some(-1.0));
         crate::test_support::call(&mut w, hero, SET_ZOOM_LEVEL, &[Value::Float(0.75)]);
         assert_eq!(w.interface.camera_zoom, Some(0.5));
+    }
+
+    /// `BeginTrainingStep` (0x00663760, command 843): the event argument is popped only for more than 2 arguments
+    /// (`006637a2 JLE`), else it is 0, so a call with the step and the event alone leaves the stack as it found it.
+    #[test]
+    fn begin_training_step_0x00663760_pops_its_third_argument_only_for_three() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        assert_eq!(crate::test_support::call(&mut w, hero, 843, &[I(4), I(7)]), []);
+        let waiting = w.interface.tutorials.waiting.unwrap();
+        assert_eq!((waiting.step, waiting.kind, waiting.event), (4, 7, None));
+        crate::test_support::call(&mut w, hero, 843, &[I(4), I(7), I(9)]);
+        assert_eq!(w.interface.tutorials.waiting.unwrap().event, Some(9));
+    }
+
+    /// `HighlightGuiElement` (0x00663D30, command 848): the argument is popped only for more than 1 argument (`00663d5e JLE`),
+    /// else it is 0.
+    #[test]
+    fn highlight_gui_element_0x00663d30_pops_its_argument_only_for_two() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        assert_eq!(crate::test_support::call(&mut w, hero, 848, &[I(2)]), []);
+        assert_eq!(w.interface.gui_highlights[2], Some(0));
+        crate::test_support::call(&mut w, hero, 848, &[I(3), I(5)]);
+        assert_eq!(w.interface.gui_highlights[3], Some(5));
     }
 }

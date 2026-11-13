@@ -1080,6 +1080,7 @@ pub(crate) fn leading_int(s: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Value::{Float as F, Int as I, Object as O};
     use crate::script_commands::CHAR_GEN_CLEAR_ABILITY_LIST;
     use crate::vm::commands::{
         ADD_COMMAND, COMMAND_MOVE_TO_LOCATION, COMMAND_PLAY_ANIMATION, COMMAND_WAIT, DELAY_EVENT,
@@ -3137,5 +3138,26 @@ mod tests {
             let got = call(&mut w, a, GET_ABILITY_LIST, &[O(a), I(0), I(0)]);
             assert!(matches!(got.as_slice(), [Value::Array(_, items)] if items.is_empty()));
         }
+    }
+
+    /// `SetPlotActionCooldown` (0x00665B20, command 861): the script name is popped only for more than four arguments
+    /// (`00665bbd CMP argc,5`), so a call of four leaves the stack as it found it, where a fifth pop would run it dry.
+    #[test]
+    fn set_plot_action_cooldown_0x00665b20_pops_its_script_only_for_five() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        assert_eq!(
+            crate::test_support::call(&mut w, hero, 861, &[I(1), F(5.0), I(0), O(hero)]),
+            []
+        );
+        assert_eq!(
+            crate::test_support::call(
+                &mut w,
+                hero,
+                861,
+                &[I(1), F(5.0), I(0), O(hero), Value::String("s".into())]
+            ),
+            []
+        );
     }
 }

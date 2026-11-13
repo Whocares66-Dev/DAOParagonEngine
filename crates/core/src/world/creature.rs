@@ -1494,6 +1494,7 @@ pub fn appearance_has_turn_attacks(data: &dyn crate::world::game::Data, appearan
 
 #[cfg(test)]
 mod tests {
+    use crate::OBJECT_INVALID;
     use crate::combat::tests::call;
     use crate::script_commands::GET_ITEM_IN_EQUIP_SLOT;
     use crate::vm::commands::{
@@ -2190,6 +2191,43 @@ mod tests {
             &[Value::Int(0), Value::Object(hero)],
         );
         assert_eq!(out.len(), 1, "no extra pop: {out:?}");
+    }
+
+    /// `GetNearestObjects` (0x006849C0, command 433): objects at one distance come back in the scan's order, the list sorted by
+    /// x walked outward from the source +1, -1, +2 ... and a tie going after the equal (0x00684D2F), not by id. The list's own order
+    /// puts an object that joined later before an equal x (`FindObjectIndexByX` 0x0067CD00, 0x0067CD83), so the hero (inactive, in
+    /// the list all the same, which joined first and stands at x 0) follows the source and the walk's first step is onto it.
+    #[test]
+    fn get_nearest_objects_0x00684d2f_orders_ties_by_the_walk() {
+        let (mut w, area) = crate::test_support::world();
+        let hero = w.hero();
+        let left = crate::test_support::creature(&mut w, area, 0, [-1.0, 0.0, 0.0]); // the lower id, the lower x
+        let source = crate::test_support::creature(&mut w, area, 0, [0.0, 0.0, 0.0]);
+        let right = crate::test_support::creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let found = crate::test_support::call(&mut w, hero, 433, &[O(source), I(-1), I(5), I(0), I(0), I(0)]);
+        let [Value::Array(_, ids)] = &found[..] else {
+            panic!("{found:?}")
+        };
+        assert_eq!(ids, &[O(left), O(right)]);
+        // 0x00671828: the caller keeps the first `count`.
+        let found = crate::test_support::call(&mut w, hero, 433, &[O(source), I(-1), I(1), I(0), I(0), I(0)]);
+        let [Value::Array(_, ids)] = &found[..] else {
+            panic!("{found:?}")
+        };
+        assert_eq!(ids, &[O(left)]);
+    }
+
+    /// `GetNearestObjects` (0x006849C0, 0x00684AEE): a source that is not in the area's list gives an empty result.
+    #[test]
+    fn get_nearest_objects_0x00684aee_needs_the_source_in_the_area() {
+        let (mut w, area) = crate::test_support::world();
+        let hero = w.hero();
+        crate::test_support::creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let found = crate::test_support::call(&mut w, hero, 433, &[O(OBJECT_INVALID), I(-1), I(5), I(0), I(0), I(0)]);
+        let [Value::Array(_, ids)] = &found[..] else {
+            panic!("{found:?}")
+        };
+        assert!(ids.is_empty());
     }
 }
 

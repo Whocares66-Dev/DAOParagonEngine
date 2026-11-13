@@ -1056,7 +1056,6 @@ fn update(
 #[cfg(test)]
 mod tests {
     use crate::interface::GameMode;
-    use crate::script_commands::GET_PERCEIVED_CREATURE_LIST;
     use crate::vm::commands::{
         ADD_ABILITY, GET_CURRENT_EVENT, GET_EVENT_OBJECT, GET_EVENT_TYPE, GET_GROUP_HOSTILITY, INT_TO_STRING,
         IS_PARTY_PERCEIVING_HOSTILES, IS_PERCEIVING, PRINT_STRING, SET_GROUP_HOSTILITY, SET_GROUP_ID,
@@ -2742,30 +2741,6 @@ mod tests {
         }
     }
 
-    /// `ForScript_GetPerceivedCreatureList` (0x006B3330, script command 169): the filter is 0 (every perceived creature, ascending) or
-    /// 1 (the hostile ones); any other value answers an empty array (0x006B33C4).
-    #[test]
-    fn get_perceived_creature_list_0x006b3330_answers_nothing_for_a_filter_other_than_0_or_1() {
-        let (mut w, area) = crate::test_support::world();
-        let hero = w.hero();
-        let other = crate::test_support::creature(&mut w, area, 5, [2.0, 0.0, 0.0]);
-        w.get_mut(hero).unwrap().creature.perceived.push(other);
-        let count = |w: &mut World, filter: i32| match crate::test_support::call(
-            w,
-            hero,
-            GET_PERCEIVED_CREATURE_LIST,
-            &[O(hero), I(filter)],
-        )
-        .as_slice()
-        {
-            [crate::Value::Array(_, items)] => items.len(),
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(count(&mut w, 0), 1);
-        assert_eq!(count(&mut w, 2), 0);
-        assert_eq!(count(&mut w, -1), 0);
-    }
-
     /// `CCCreature::QueuePerceivedOfGroup` 0x006B8470: the pending list takes an id by `push_back` (0x006B84CF) with no check for
     /// one already there, so two changes of the groups' hostility before the creature's update announce it twice.
     #[test]
@@ -2781,5 +2756,24 @@ mod tests {
             .filter(|e| e.0 == me && e.1 == APPEAR && e.2 == foe)
             .count();
         assert_eq!(appears, 2);
+    }
+
+    /// `ForScript_GetPerceivedCreatureList` (0x006B3330, command 169): a filter other than 0 and 1 answers nothing (0x006B33C4),
+    /// and every id of the set is pushed, one the world no longer has too (0x006B33CD).
+    #[test]
+    fn get_perceived_creature_list_0x006b33c4_takes_only_filters_0_and_1() {
+        let (mut w, area) = crate::test_support::world();
+        let hero = w.hero();
+        let seer = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
+        let seen = crate::test_support::creature(&mut w, area, 0, [2.0, 0.0, 0.0]);
+        let gone = 0x7777;
+        w.get_mut(seer).unwrap().creature.perceived = vec![gone, seen];
+        let list = |w: &mut World, filter| match &crate::test_support::call(w, hero, 169, &[O(seer), I(filter)])[..] {
+            [crate::Value::Array(_, ids)] => ids.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(list(&mut w, 0), [O(seen), O(gone)]);
+        assert_eq!(list(&mut w, 2), []);
+        assert_eq!(list(&mut w, -1), []);
     }
 }
