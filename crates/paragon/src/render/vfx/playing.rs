@@ -485,6 +485,11 @@ mod tests {
         let mut a = asset([None, None, None, None]);
         a.effect.items = items;
         let n = a.effect.items.len();
+        // The effect's own entities, made as a world makes them: its nodes, its root and the object it is on.
+        let mut world = World::new();
+        let nodes: Vec<Entity> = (0..n).map(|_| world.spawn_empty().id()).collect();
+        let root = world.spawn_empty().id();
+        let owner = world.spawn_empty().id();
         VisualEffect {
             asset: Arc::new(a),
             phase: DURATION,
@@ -501,13 +506,13 @@ mod tests {
             held: false,
             hold: false,
             stopping: false,
-            nodes: vec![Entity::PLACEHOLDER; n],
+            nodes,
             extra_nodes: Vec::new(),
             rest: vec![Transform::IDENTITY; n],
-            root: Entity::PLACEHOLDER,
+            root,
             emitters: Vec::new(),
             step: 0.0,
-            owner: Entity::PLACEHOLDER,
+            owner,
             scale: 1.0,
             opacity: 1.0,
             cut_away: false,
