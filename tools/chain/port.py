@@ -197,6 +197,19 @@ def slot(name, at):
     return wt, env
 
 
+def cut_short(last, tail):
+    """Why a call that gave no answer is the service's doing and not the agent's word, or None: a usage limit, or an
+    error of the API (`last` is the call's result event, `tail` the end of its log). Such a call stops the run. Taken
+    for an agent's `cannot`, sixteen minutes of 403s at a lapsed login wrote thirteen functions off as `cannot`."""
+    if last.get("structured_output"):
+        return None
+    if USAGE_LIMIT.search(tail):
+        return "a usage limit was hit"
+    if last.get("terminal_reason") == "api_error" or last.get("api_error_status"):
+        return "the agents cannot be reached (API error %s): %s" % (last.get("api_error_status"), " ".join(str(last.get("result")).split())[:160])
+    return None
+
+
 def ask(prompt, wt, env, model, log, session=None, schema=SCHEMA):
     """One message to an agent on a worktree, in a new session or the one given: (answer, cost, turns, minutes, session).
     The message and every event of the run go to `log` (stream-json); with no answer, a port's is `cannot`."""
@@ -220,8 +233,9 @@ def ask(prompt, wt, env, model, log, session=None, schema=SCHEMA):
     for line in open(log, encoding="utf-8", errors="replace"):
         if line.startswith("{") and '"type":"result"' in line.replace(" ", ""):
             last = json.loads(line)
-    if not last.get("structured_output") and USAGE_LIMIT.search(open(log, encoding="utf-8", errors="replace").read()[-4000:]):
-        STOP.append("a usage limit was hit")
+    why = cut_short(last, open(log, encoding="utf-8", errors="replace").read()[-4000:])
+    if why:
+        STOP.append(why)
     answer = last.get("structured_output") or {"verdict": "cannot", "summary": "no answer (exit %s)" % rc, "commit": "",
                                                 "contract": [], "left": [], "needs": [], "equivalent": False, "keep": "neither",
                                                 "differences": ["the comparison gave no answer (exit %s)" % rc]}

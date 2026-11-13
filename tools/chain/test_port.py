@@ -46,6 +46,14 @@ class Rules(unittest.TestCase):
         self.assertIsNone(packet.enclosing_fn(["//! Cites 0x007FB570.", "//! And 0x007CAB80."], 0))
         self.assertIsNone(packet.enclosing_fn(["fn a() {", "}", "// after 0x007FB570"], 2))
 
+    def test_a_call_the_service_refused_stops_the_run_and_is_not_the_agents_cannot(self):
+        refused = {"subtype": "success", "is_error": True, "api_error_status": 403, "terminal_reason": "api_error",
+                   "result": "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare"}  # as it was logged
+        self.assertIn("API error 403", port.cut_short(refused, ""))
+        self.assertEqual(port.cut_short({}, "You've hit your 5-hour limit"), "a usage limit was hit")
+        self.assertIsNone(port.cut_short({"structured_output": {"verdict": "cannot"}}, ""))  # the agent's own word
+        self.assertIsNone(port.cut_short({}, ""))  # no answer and no error: a killed or stalled call, as before
+
     def test_an_answer_that_says_it_did_not_read_is_caught(self):
         for said in ("I did not read the rest of the load path", "slot +0x1cc, which I did not resolve", "unverified",
                      "so I have not confirmed", "I did not check whether any shipped file has that"):
