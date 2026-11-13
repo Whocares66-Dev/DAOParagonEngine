@@ -75,24 +75,28 @@ const TABLE_AREA_DATA: i32 = 225;
 /// `GUIInventory::HandleMessage_ClearNewlyAcquiredFlagMessage` (0x00731B70): the item's NewlyAcquired off (0x00731BC3), and,
 /// where it is in one of the party inventory's two lists, the same of every item of that list with the same
 /// `StackingGroupID` (+0x600) as its own: the backpack's (the inventory's +0x8, 0x00731BF5) or the plot items' (+0x18,
-/// 0x00731C9D). An item anywhere else (worn, in the money's location, elsewhere) is the only one cleared, and an id that is
+/// 0x00731C9D). The list an item is in is [`inventory::InventoryList::of`]'s, plot before copper (`Inventory::FindLocationFor`
+/// 0x0073F710). An item anywhere else (worn, in the money's location, elsewhere) is the only one cleared, and an id that is
 /// not an item's (`GetItemById` 0x005D5870) clears nothing.
+///
+/// Left: the handled answer (AL = 1, 0x00731D41), which Paragon's caller gives itself; the `ItemIteratorHandle` (0x00731C07),
+/// the exe's way of walking a list; and the group's compare as 32 bits (0x00731C4D), the same as the f32's `==` for the
+/// whole numbers the groups are.
 pub fn clear_newly_acquired(world: &mut World, item: u32) {
+    use inventory::InventoryList;
     let Some(i) = world.get(item).and_then(|o| o.item.as_ref()) else {
         return;
     };
-    // The party inventory's list an item is in: Some(false) the backpack's, Some(true) the plot items'; None the money's.
-    let list = |i: &ItemData| (i.base_item != loot::COPPER).then_some(i.plot);
-    let (group, own_list) = (i.props.stacking_group, list(i));
+    let (group, own_list) = (i.props.stacking_group, InventoryList::of(i));
     let party = world.party();
-    let in_party_lists = i.owner == party && own_list.is_some();
+    let in_party_lists = i.owner == party && own_list != InventoryList::Money;
     let mut ids = vec![item];
     if in_party_lists {
         ids.extend(world.backpack(party).iter().copied());
     }
     for id in ids {
         if let Some(i) = world.get_mut(id).and_then(|o| o.item.as_mut())
-            && (id == item || (list(i) == own_list && i.props.stacking_group == group))
+            && (id == item || (InventoryList::of(i) == own_list && i.props.stacking_group == group))
         {
             i.newly_acquired = false;
         }

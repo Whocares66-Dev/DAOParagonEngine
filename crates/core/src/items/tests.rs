@@ -2762,23 +2762,48 @@ fn clearing_newly_acquired_in_the_backpack_clears_its_group_there() {
     assert!(marked(&w, items[2]));
 }
 
-/// In the plot items' list (+0x18, 0x00731C9D): the group is cleared among the plot items alone, and from the backpack the
-/// plot items of the same group are left.
+/// In the plot items' list (the party inventory's +0x18, 0x00731C9B): every plot item of its StackingGroupID (0x00731CF5)
+/// is cleared (0x00731D1B), one of another group is not.
+#[test]
+fn clearing_newly_acquired_among_the_plot_items_clears_its_group_there() {
+    let (mut w, _, items) = marked_party_items(3);
+    for &i in &items {
+        item_data(&mut w, i).plot = true;
+    }
+    item_data(&mut w, items[2]).props.stacking_group = 2.0;
+    clear_newly_acquired(&mut w, items[0]);
+    assert!(!marked(&w, items[0]) && !marked(&w, items[1]));
+    assert!(marked(&w, items[2]));
+}
+
+/// Only the item's own list is walked (0x00731BF5, 0x00731C9D): a plot item's clear leaves the backpack's items of its group,
+/// a backpack item's leaves the plot items'. The list is `Inventory::FindLocationFor`'s (0x0073F710), which tests the plot
+/// flag (0x0073F714) before copper (0x0073F739): a plot item of copper's base item is among the plot items.
 #[test]
 fn clearing_newly_acquired_keeps_to_the_items_own_list() {
-    let (mut w, _, items) = marked_party_items(4);
+    let (mut w, _, items) = marked_party_items(5);
     item_data(&mut w, items[2]).plot = true;
     item_data(&mut w, items[3]).plot = true;
+    let plot_copper = item_data(&mut w, items[4]);
+    plot_copper.plot = true;
+    plot_copper.base_item = loot::COPPER;
     clear_newly_acquired(&mut w, items[2]);
     assert!(!marked(&w, items[2]) && !marked(&w, items[3]));
+    assert!(
+        !marked(&w, items[4]),
+        "a plot item of copper's base item is a plot item"
+    );
     assert!(marked(&w, items[0]) && marked(&w, items[1]));
+    // Marked again, the plot items stay marked for a backpack item's clear.
+    for &i in &items[2..] {
+        item_data(&mut w, i).newly_acquired = true;
+    }
     clear_newly_acquired(&mut w, items[0]);
-    assert!(!marked(&w, items[1]));
-    // Marked again, the plot item stays marked for a backpack item's clear.
-    item_data(&mut w, items[3]).newly_acquired = true;
-    item_data(&mut w, items[1]).newly_acquired = true;
-    clear_newly_acquired(&mut w, items[1]);
-    assert!(marked(&w, items[3]));
+    assert!(!marked(&w, items[0]) && !marked(&w, items[1]));
+    assert!(items[2..].iter().all(|&i| marked(&w, i)));
+    // The plot item of copper's base item clears its group among the plot items.
+    clear_newly_acquired(&mut w, items[4]);
+    assert!(items[2..].iter().all(|&i| !marked(&w, i)));
 }
 
 /// Neither list (0x00731C9D to the end): a worn item, or copper in the money's location, clears itself alone.

@@ -736,6 +736,27 @@ impl ItemRecords<'_> {
     }
 }
 
+/// Which of an `Inventory`'s three locations holds an item (`Inventory::FindLocationFor` 0x0073F710): a plot item (+0x2C4
+/// set, 0x0073F714) the PlotItems (+0x18), else copper (0x0073F739) the Money (+0x28), any other the Backpack (+0x8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InventoryList {
+    Backpack,
+    PlotItems,
+    Money,
+}
+
+impl InventoryList {
+    pub(crate) fn of(item: &ItemData) -> Self {
+        if item.plot {
+            Self::PlotItems
+        } else if item.base_item == COPPER {
+            Self::Money
+        } else {
+            Self::Backpack
+        }
+    }
+}
+
 /// The entries of one list location (`ListItemLocation`, 0x007CA5E0's `this`) an arriving item is placed among: the backpack's,
 /// the plot items' (an `Inventory` keeps them apart, +0x18; copper is the money's) or a repository's, in list order.
 pub(crate) struct ListItemLocation<'a> {
@@ -747,7 +768,7 @@ impl<'a> ListItemLocation<'a> {
     /// The list of `to` that `item` goes to: in an `Inventory` the location of the item's kind (`Inventory::FindLocationFor`
     /// 0x0073F710), a repository's only list otherwise.
     pub(crate) fn of(records: ItemRecords<'a>, to: u32, item: u32) -> Self {
-        let kind = |e: u32| records.item(e).map(|i| (!i.plot && i.base_item != COPPER, i.plot));
+        let kind = |e: u32| records.item(e).map(InventoryList::of);
         let apart = records.world.is_inventory(to);
         let want = kind(item);
         let entries = records
