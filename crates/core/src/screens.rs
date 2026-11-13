@@ -700,4 +700,130 @@ mod tests {
         let e = module_presave_event(&w).expect("a controlled creature");
         assert_eq!((e.kind, e.creator, e.target), (MODULE_PRESAVE, a, w.module()));
     }
+
+    /// Scripts by name, from a table.
+    struct Table(std::collections::HashMap<String, std::sync::Arc<crate::vm::machine::Script>>);
+
+    impl crate::vm::events::Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::vm::machine::Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    /// A module script printing its event's type, then its creator.
+    fn module_printer() -> Table {
+        use crate::vm::commands::{
+            GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_TYPE, INT_TO_STRING, PRINT_OBJECT, PRINT_STRING,
+        };
+        use crate::vm::machine::{Op, Script};
+        use crate::vm::value::Value;
+        let event = |command| Op::Action { command, args: 1 };
+        let script = Script::assemble(
+            "module_core",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                event(GET_EVENT_TYPE),
+                Op::Action {
+                    command: INT_TO_STRING,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
+                Op::Const(Value::Int(0)),
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                event(GET_EVENT_CREATOR),
+                Op::Action {
+                    command: PRINT_OBJECT,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        );
+        Table(
+            [("module_core".to_owned(), std::sync::Arc::new(script))]
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    /// A world whose module runs `module_core`, with a creature `a` controlled (not the hero).
+    fn presave_world() -> (World, u32) {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
+        assert!(crate::party::set_selection(&mut w, a, false));
+        let module = w.module();
+        w.get_mut(module).unwrap().script = "module_core".into();
+        (w, a)
+    }
+
+    /// What the module's script printed, whether the event was raised, and the events left queued.
+    fn raise(w: &mut World) -> (Vec<String>, bool, usize) {
+        let mut scripts = module_printer();
+        let mut f = crate::vm::functions::Functions::new(w);
+        f.scripts = Some(&mut scripts);
+        let raised = raise_module_presave(&mut f);
+        let log = std::mem::take(&mut f.log);
+        drop(f);
+        (log, raised, w.queue_len())
+    }
+
+    /// 0x005D6CA9 and 0x005D6CCE..0x005D6CEF: event 62 goes to the module, and DeliverNow (0x0064AD80 -> ProcessEvent
+    /// 0x0064A8C0) runs the module's script inside the call: it has printed when the call returns, nothing is left queued.
+    #[test]
+    fn presave_runs_the_modules_script_with_event_62_at_once() {
+        let (mut w, _) = presave_world();
+        let before = w.queue_len();
+        let (log, raised, queued) = raise(&mut w);
+        assert!(raised);
+        assert_eq!(
+            log.first().map(String::as_str),
+            Some(MODULE_PRESAVE.to_string().as_str())
+        );
+        assert_eq!(queued, before);
+    }
+
+    /// 0x005D6CB0..0x005D6CB5: the event's creator (+4) is the controlled creature's id, not the hero's.
+    #[test]
+    fn presave_creator_is_the_controlled_creature_not_the_hero() {
+        let (mut w, a) = presave_world();
+        assert_ne!(a, w.hero());
+        let (log, _, _) = raise(&mut w);
+        assert_eq!(log, [MODULE_PRESAVE.to_string(), format!("{a:x}")]);
+    }
+
+    /// 0x005D6C73: no controlled creature (GetControlledCreature 0x0069D2E0 null) raises nothing.
+    #[test]
+    fn presave_without_a_controlled_creature_raises_nothing() {
+        let (mut w, _) = presave_world();
+        w.party_state.selection.clear();
+        let before = w.queue_len();
+        let (log, raised, queued) = raise(&mut w);
+        assert!(!raised);
+        assert!(log.is_empty());
+        assert_eq!(queued, before);
+    }
+
+    /// 0x005D6CCA: no module (GetModule 0x005D4FC0 returns 0) raises nothing.
+    #[test]
+    fn presave_without_a_module_raises_nothing() {
+        let (mut w, _) = presave_world();
+        let module = w.module();
+        w.destroy(module);
+        let before = w.queue_len();
+        let (log, raised, queued) = raise(&mut w);
+        assert!(!raised);
+        assert!(log.is_empty());
+        assert_eq!(queued, before);
+    }
 }
