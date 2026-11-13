@@ -800,13 +800,19 @@ pub struct PendingTurn {
 /// (ints 1 and 1, objects the owner and the target, as [`attack_pending`]'s) and the owner's command result (+0x3D4, what
 /// `SetCommandResult` last left, not reset here) must be 1, else -1. Then the turn: the direction to the target's strike point,
 /// its side against the owner's right (facing x up) picking the clip (right 179, left 180), and the facing the perpendicular to
-/// it that `ToAngle` reads (`atan2(-x, -y)`).
+/// it that `ToAngle` reads (`atan2(-x, y)`).
+///
+/// The turn reads the owner's place (+0x120) and orientation vector (+0x130) after the script has run (0x007A35BB, 0x007A35D1).
+/// The direction (strike point - place) is `Vector3::Normalized`'s, (1, 0, 0) when it is too short (0x007A35FC); the right is
+/// `Cross(+0x130, UnitZ)` of the raw vector (0x007A35DD), so an upright vector has no right. A `Dot3` of the two over 0
+/// (0x007A3614 `FLDZ; FCOMP`, `TEST AH, 0x5; JP`) picks 179 and `Cross(UnitZ, d)`; zero, less or NaN picks 180 and
+/// `Cross(d, UnitZ)` (0x007A363B).
 pub fn attack_pending_turn(f: &mut Functions<'_>, owner: u32, target: u32) -> Result<PendingTurn, i32> {
+    use crate::angle::{UNIT_Z, cross, dot3, normalized, to_angle};
     use crate::world::ObjectType;
-    let Some(o) = f.world.get(owner).filter(|o| o.kind == ObjectType::Creature) else {
+    if f.world.get(owner).is_none_or(|o| o.kind != ObjectType::Creature) {
         return Err(-3);
-    };
-    let (here, facing) = (o.position, o.facing().to_radians());
+    }
     let flags = crate::effects::effects_flags(f.world, f.data, owner);
     if flags & (FLAG_SWING_DISABLED | FLAG_TURN_DISABLED) != 0 {
         return Err(crate::combat::ability::DISABLED);
@@ -822,24 +828,25 @@ pub fn attack_pending_turn(f: &mut Functions<'_>, owner: u32, target: u32) -> Re
     if let Err(error) = f.run_on_object(owner, e) {
         f.log.push(format!("COMMAND_PENDING of {owner}: {error}"));
     }
-    if f.world.get(owner).map(|o| o.command_result) != Some(1) {
+    let Some((here, orientation)) = f
+        .world
+        .get(owner)
+        .filter(|o| o.command_result == 1)
+        .map(|o| (o.position, o.orientation))
+    else {
         return Err(FAILED);
-    }
+    };
     let aim = crate::combat::melee_ring::striking_point(f, target, here);
-    let d: [f32; 3] = std::array::from_fn(|i| aim[i] - here[i]);
-    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    let d = if len > 0.0 { d.map(|v| v / len) } else { d };
-    // The owner's right: its facing vector (-sin, cos, 0) crossed with up.
-    let forward = [-facing.sin(), facing.cos()];
-    let right = [forward[1], -forward[0]];
-    let (clip, out) = if d[0] * right[0] + d[1] * right[1] <= 0.0 {
-        (PENDING_TURN_LEFT, [d[1], -d[0]]) // d x up
+    let d = normalized(std::array::from_fn(|i| aim[i] - here[i]));
+    let right = cross(orientation, UNIT_Z);
+    let (clip, out) = if dot3(d, right) > 0.0 {
+        (PENDING_TURN_RIGHT, cross(UNIT_Z, d))
     } else {
-        (PENDING_TURN_RIGHT, [-d[1], d[0]]) // up x d
+        (PENDING_TURN_LEFT, cross(d, UNIT_Z))
     };
     Ok(PendingTurn {
         clip,
-        facing: (-out[0]).atan2(-out[1]).to_degrees(),
+        facing: to_angle(out),
     })
 }
 
@@ -1065,7 +1072,7 @@ pub fn swing_lunge(
     if length <= 0.0 {
         return Ok(None);
     }
-    // The facing vector (+0x130) of the world's facing, as `attack_pending_turn` reads it: (-sin, cos, 0).
+    // The facing vector (+0x130) of the world's facing: (-sin, cos, 0).
     let forward = [-facing.sin(), facing.cos(), 0.0];
     let cosine = (0..3)
         .map(|i| forward[i] * way[i] / length)
@@ -3019,5 +3026,343 @@ mod tests {
         assert_eq!(placeable_strike_point(&o), [1.0, 2.0, 3.0]);
         let o = placeable_with(vec![(4, [9.0, 9.0, 9.0]), (2, [8.0, 8.0, 8.0])]);
         assert_eq!(placeable_strike_point(&o), [5.0, 6.0, 7.0]);
+    }
+
+    /// The current event stored on OBJECT_SELF as locals: ints 0 and 1 as "i0" and "i1", objects 0 and 1 as "o0" and "o1",
+    /// the creator as "creator" and the type as "kind" (GetCurrentEvent 108, GetEventInteger 113, GetEventObject 117,
+    /// GetEventCreator 109, GetEventType 111, SetLocalInt 64, SetLocalObject 73); then `tail`.
+    fn pending_turn_recorder(tail: Vec<Op>) -> Arc<Script> {
+        use crate::vm::commands::{
+            GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_LOCAL_INT,
+            SET_LOCAL_OBJECT,
+        };
+        let event = || Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        };
+        let store = |ops: &mut Vec<Op>, name: &str, set: u16| {
+            ops.push(Op::Const(Value::String(name.into())));
+            ops.push(Op::SelfObject);
+            ops.push(Op::Action { command: set, args: 3 });
+        };
+        let mut ops = Vec::new();
+        for i in 0..2 {
+            ops.push(Op::Const(Value::Int(i)));
+            ops.push(event());
+            ops.push(Op::Action {
+                command: GET_EVENT_INTEGER,
+                args: 2,
+            });
+            store(&mut ops, &format!("i{i}"), SET_LOCAL_INT);
+            ops.push(Op::Const(Value::Int(i)));
+            ops.push(event());
+            ops.push(Op::Action {
+                command: GET_EVENT_OBJECT,
+                args: 2,
+            });
+            store(&mut ops, &format!("o{i}"), SET_LOCAL_OBJECT);
+        }
+        ops.push(event());
+        ops.push(Op::Action {
+            command: GET_EVENT_CREATOR,
+            args: 1,
+        });
+        store(&mut ops, "creator", SET_LOCAL_OBJECT);
+        ops.push(event());
+        ops.push(Op::Action {
+            command: GET_EVENT_TYPE,
+            args: 1,
+        });
+        store(&mut ops, "kind", SET_LOCAL_INT);
+        ops.extend(tail);
+        ops.push(Op::Retn);
+        Arc::new(Script::assemble("owner_core", ops))
+    }
+
+    /// SetCommandResult(OBJECT_SELF, result) (716).
+    fn command_result(result: i32) -> Vec<Op> {
+        vec![
+            Op::Const(Value::Int(result)),
+            Op::SelfObject,
+            Op::Action {
+                command: crate::vm::commands::SET_COMMAND_RESULT,
+                args: 2,
+            },
+        ]
+    }
+
+    /// An owner creature at the origin with the orientation vector +y (its right +x), whose script records COMMAND_PENDING
+    /// and then runs `tail`; a creature target at `at`.
+    fn turn_scene(at: [f32; 3], tail: Vec<Op>) -> (World, Table, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let owner = world.add(ObjectType::Creature, "owner", "owner", area, [0.0; 3]);
+        let target = world.add(ObjectType::Creature, "target", "target", area, at);
+        let o = world.get_mut(owner).unwrap();
+        o.script = "owner_core".into();
+        o.orientation = [0.0, 1.0, 0.0];
+        o.command_result = 0;
+        let scripts = Table(HashMap::from([("owner_core".to_owned(), pending_turn_recorder(tail))]));
+        (world, scripts, owner, target)
+    }
+
+    fn turn(world: &mut World, scripts: &mut Table, owner: u32, target: u32) -> Result<PendingTurn, i32> {
+        let mut f = Functions::new(world);
+        f.scripts = Some(scripts);
+        attack_pending_turn(&mut f, owner, target)
+    }
+
+    /// Whether COMMAND_PENDING ran on `o`'s script (the recorder stores the event's type).
+    fn pending_ran(world: &World, o: u32) -> bool {
+        world.get(o).unwrap().locals.ints.contains_key("kind")
+    }
+
+    fn close(turned: PendingTurn, clip: i32, facing: f32) {
+        assert_eq!(turned.clip, clip, "{turned:?}");
+        assert!((turned.facing - facing).abs() < 1e-3, "{turned:?}, wanted {facing}");
+    }
+
+    /// 0x007A347B: an owner that is not a creature (slot +0x10 null) answers -3 and runs no event.
+    #[test]
+    fn a_pending_turn_of_an_owner_not_a_creature_is_minus_three_without_an_event() {
+        let (mut world, mut scripts, _, target) = turn_scene([2.0, 0.0, 0.0], command_result(1));
+        let area = world.get(target).unwrap().area;
+        let post = world.add(ObjectType::Placeable, "post", "post", area, [0.0; 3]);
+        world.get_mut(post).unwrap().script = "owner_core".into();
+        assert_eq!(turn(&mut world, &mut scripts, post, target), Err(-3));
+        assert!(!pending_ran(&world, post));
+        assert_eq!(turn(&mut world, &mut scripts, 9999, target), Err(-3), "no owner at all");
+    }
+
+    /// 0x007A34A1 (bit 4) and 0x007A34C6 (bit 2): an owner that may not swing or may not turn answers -8, before the target is
+    /// looked up and before any event.
+    #[test]
+    fn a_pending_turn_of_an_owner_that_cannot_swing_or_turn_is_minus_eight_first() {
+        for flags in [FLAG_SWING_DISABLED, FLAG_TURN_DISABLED] {
+            let (mut world, mut scripts, owner, target) = turn_scene([2.0, 0.0, 0.0], command_result(1));
+            world.get_mut(owner).unwrap().effects.push(EffectData {
+                flags,
+                ..EffectData::default()
+            });
+            assert_eq!(
+                turn(&mut world, &mut scripts, owner, target),
+                Err(crate::combat::ability::DISABLED)
+            );
+            world.destroy(target);
+            assert_eq!(
+                turn(&mut world, &mut scripts, owner, target),
+                Err(crate::combat::ability::DISABLED),
+                "the flags are tested before the target"
+            );
+            assert!(!pending_ran(&world, owner));
+        }
+    }
+
+    /// 0x007A34E9: a target that is gone answers -7, and no event runs.
+    #[test]
+    fn a_pending_turn_at_a_target_gone_is_minus_seven_without_an_event() {
+        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 0.0, 0.0], command_result(1));
+        world.destroy(target);
+        assert_eq!(turn(&mut world, &mut scripts, owner, target), Err(TARGET_DESTROYED));
+        assert!(!pending_ran(&world, owner));
+    }
+
+    /// 0x007A353D-0x007A3590: COMMAND_PENDING (35) runs on the owner's script, its creator the owner, ints 1 and 1, objects the
+    /// owner and the target.
+    #[test]
+    fn a_pending_turn_runs_command_pending_with_ints_one_one_and_owner_then_target() {
+        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 0.0, 0.0], command_result(1));
+        assert!(turn(&mut world, &mut scripts, owner, target).is_ok());
+        let locals = &world.get(owner).unwrap().locals;
+        assert_eq!(locals.ints.get("kind"), Some(&COMMAND_PENDING));
+        assert_eq!(
+            (locals.ints.get("i0"), locals.ints.get("i1")),
+            (Some(&crate::commands::ATTACK), Some(&1))
+        );
+        assert_eq!(
+            (locals.objects.get("o0"), locals.objects.get("o1")),
+            (Some(&owner), Some(&target))
+        );
+        assert_eq!(locals.objects.get("creator"), Some(&owner));
+    }
+
+    /// 0x007A3595: after the event the command result (+0x3D4) must be 1, else -1. The function does not reset it, so a 1 left
+    /// from before and not changed by the script passes.
+    #[test]
+    fn a_pending_turn_fails_minus_one_unless_the_command_result_is_one_and_never_resets_it() {
+        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 0.0, 0.0], command_result(0));
+        world.get_mut(owner).unwrap().command_result = 1;
+        assert_eq!(
+            turn(&mut world, &mut scripts, owner, target),
+            Err(FAILED),
+            "the script answers 0"
+        );
+        assert!(pending_ran(&world, owner));
+        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 0.0, 0.0], Vec::new());
+        assert_eq!(
+            turn(&mut world, &mut scripts, owner, target),
+            Err(FAILED),
+            "0 left, none set"
+        );
+        world.get_mut(owner).unwrap().command_result = 1;
+        assert!(
+            turn(&mut world, &mut scripts, owner, target).is_ok(),
+            "1 left, none set"
+        );
+        assert_eq!(world.get(owner).unwrap().command_result, 1);
+        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 0.0, 0.0], command_result(2));
+        assert_eq!(
+            turn(&mut world, &mut scripts, owner, target),
+            Err(FAILED),
+            "only 1 passes"
+        );
+    }
+
+    /// 0x007A35BB, 0x007A35D1: the owner's place and orientation vector are read after the script has run, so a script that
+    /// turns the owner turns the side it strikes to.
+    #[test]
+    fn a_pending_turn_reads_the_owner_as_its_script_left_it() {
+        // SetFacing(OBJECT_SELF, 180, FALSE): the engine angle 180, facing -y, its right -x.
+        let mut tail = vec![
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Float(180.0)),
+            Op::SelfObject,
+            Op::Action {
+                command: crate::vm::commands::SET_FACING,
+                args: 3,
+            },
+        ];
+        tail.extend(command_result(1));
+        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 0.0, 0.0], tail);
+        let turned = turn(&mut world, &mut scripts, owner, target).unwrap();
+        assert_eq!(
+            turned.clip, PENDING_TURN_LEFT,
+            "the target is on the right of +y but the left of -y"
+        );
+    }
+
+    /// 0x007A3614-0x007A3650: a target on the owner's right (Dot3 of the direction and Cross(+0x130, UnitZ) over 0) picks 179
+    /// and the facing ToAngle(Cross(UnitZ, d)), here 45 degrees for a target ahead and to the right.
+    #[test]
+    fn a_pending_turn_at_a_target_on_the_right_plays_179_and_faces_up_cross_the_direction() {
+        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 2.0, 0.0], command_result(1));
+        let turned = turn(&mut world, &mut scripts, owner, target).unwrap();
+        close(turned, PENDING_TURN_RIGHT, 45.0);
+        // Cross(UnitZ, d) is d turned a quarter counter-clockwise: (-k, k), whose ToAngle atan2(k, k) is 45.
+        let k = std::f32::consts::FRAC_1_SQRT_2;
+        assert_eq!(
+            turned.facing,
+            crate::angle::to_angle(crate::angle::cross(crate::angle::UNIT_Z, [k, k, 0.0]))
+        );
+    }
+
+    /// 0x007A363B: a target on the left (the Dot3 under 0) picks 180 and the facing ToAngle(Cross(d, UnitZ)), here -45 degrees
+    /// for a target ahead and to the left.
+    #[test]
+    fn a_pending_turn_at_a_target_on_the_left_plays_180_and_faces_the_direction_cross_up() {
+        let (mut world, mut scripts, owner, target) = turn_scene([-2.0, 2.0, 0.0], command_result(1));
+        close(
+            turn(&mut world, &mut scripts, owner, target).unwrap(),
+            PENDING_TURN_LEFT,
+            -45.0,
+        );
+        // Behind and to the left: d (-k, -k), Cross(d, UnitZ) (-k, k), 45 degrees.
+        let (mut world, mut scripts, owner, target) = turn_scene([-2.0, -2.0, 0.0], command_result(1));
+        close(
+            turn(&mut world, &mut scripts, owner, target).unwrap(),
+            PENDING_TURN_LEFT,
+            45.0,
+        );
+    }
+
+    /// 0x004EE570: the facing is ToAngle's atan2(-x, y) of the perpendicular in degrees, not atan2(-x, -y): a target straight to
+    /// the right turns to 0 (+y), not 180; one behind and to the right, d (k, -k) and Cross(UnitZ, d) (k, k), to -45, not -135.
+    #[test]
+    fn a_pending_turns_facing_is_to_angle_atan2_of_minus_x_and_y() {
+        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 0.0, 0.0], command_result(1));
+        close(
+            turn(&mut world, &mut scripts, owner, target).unwrap(),
+            PENDING_TURN_RIGHT,
+            0.0,
+        );
+        let (mut world, mut scripts, owner, target) = turn_scene([2.0, -2.0, 0.0], command_result(1));
+        close(
+            turn(&mut world, &mut scripts, owner, target).unwrap(),
+            PENDING_TURN_RIGHT,
+            -45.0,
+        );
+    }
+
+    /// 0x007A361F `TEST AH, 0x5; JP`: a Dot3 of exactly 0, a target straight ahead, is not over 0 and picks 180, the facing
+    /// ToAngle(Cross((0, 1, 0), UnitZ)) = ToAngle((1, 0, 0)) = -90.
+    #[test]
+    fn a_pending_turn_at_a_target_straight_ahead_plays_180() {
+        let (mut world, mut scripts, owner, target) = turn_scene([0.0, 2.0, 0.0], command_result(1));
+        close(
+            turn(&mut world, &mut scripts, owner, target).unwrap(),
+            PENDING_TURN_LEFT,
+            -90.0,
+        );
+    }
+
+    /// 0x007A35FC `Vector3::Normalized` (0x00451A30): a strike point on the owner's place gives the direction (1, 0, 0), not
+    /// none, which is on the right of +y: 179, the facing ToAngle((0, 1, 0)) = 0.
+    #[test]
+    fn a_pending_turn_at_a_strike_point_on_the_owner_takes_the_direction_plus_x() {
+        let (mut world, mut scripts, owner, target) = turn_scene([0.0, 0.0, 0.0], command_result(1));
+        close(
+            turn(&mut world, &mut scripts, owner, target).unwrap(),
+            PENDING_TURN_RIGHT,
+            0.0,
+        );
+        // Facing -x, the right is (0, 1, 0) and (1, 0, 0) is straight behind: a Dot3 of 0, so 180.
+        world.get_mut(owner).unwrap().orientation = [-1.0, 0.0, 0.0];
+        world.get_mut(owner).unwrap().command_result = 1;
+        assert_eq!(
+            turn(&mut world, &mut scripts, owner, target).unwrap().clip,
+            PENDING_TURN_LEFT
+        );
+    }
+
+    /// 0x007A35DD: the right is Cross(+0x130, UnitZ) of the raw vector: an upright one has none, so the Dot3 is 0 and the clip
+    /// 180 even for a target to the side; a long or tilted vector keeps its side.
+    #[test]
+    fn a_pending_turn_of_an_owner_with_an_upright_orientation_plays_180() {
+        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 2.0, 0.0], command_result(1));
+        world.get_mut(owner).unwrap().orientation = [0.0, 0.0, 1.0];
+        // d (k, k) on the right of +y, but no right: Cross(d, UnitZ) (k, -k), ToAngle -135.
+        close(
+            turn(&mut world, &mut scripts, owner, target).unwrap(),
+            PENDING_TURN_LEFT,
+            -135.0,
+        );
+        world.get_mut(owner).unwrap().orientation = [0.0, 3.0, 0.5];
+        assert_eq!(
+            turn(&mut world, &mut scripts, owner, target).unwrap().clip,
+            PENDING_TURN_RIGHT
+        );
+    }
+
+    /// 0x007A35C9 (the target's slot 0x74, its strike point): a placeable is struck at its crust hook 1, not its place, so a
+    /// door placed on the right whose hook is on the left is turned to on the left.
+    #[test]
+    fn a_pending_turn_aims_at_the_targets_strike_point_not_its_place() {
+        let (mut world, mut scripts, owner, _) = turn_scene([2.0, 0.0, 0.0], command_result(1));
+        let area = world.get(owner).unwrap().area;
+        let door = world.add(ObjectType::Placeable, "door", "door", area, [2.0, 0.0, 0.0]);
+        world.get_mut(door).unwrap().creature.crust_nodes = vec![(1, [-2.0, 2.0, 0.0])];
+        close(
+            turn(&mut world, &mut scripts, owner, door).unwrap(),
+            PENDING_TURN_LEFT,
+            -45.0,
+        );
+    }
+
+    /// 0x007A36B7: the turn's sub-action 37 takes float 1 from the float 0.25 at 0x00AFF3E8; its int 0 is the clip, 0xB3 for the
+    /// right and 0xB4 for the left (0x007A3629, 0x007A363B).
+    #[test]
+    fn a_pending_turns_sub_action_rows_and_share_are_the_exes() {
+        assert_eq!(PENDING_TURN_BLEND, 0.25);
+        assert_eq!((PENDING_TURN_RIGHT, PENDING_TURN_LEFT), (179, 180));
     }
 }

@@ -242,6 +242,23 @@ pub fn normalized(v: [f32; 3]) -> [f32; 3] {
     [k * v[0], k * v[1], k * v[2]]
 }
 
+/// `Vector3::UnitZ` (0x0057C4F0): the static (0, 0, 1) at 0x00C1EED0, written on first use.
+pub const UNIT_Z: [f32; 3] = [0.0, 0.0, 1.0];
+
+/// `Vector3::Cross` (0x00451AF0): `a` x `b`, each component a float product difference.
+pub fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        b[1] * a[0] - b[0] * a[1],
+    ]
+}
+
+/// `Vector3::Dot3` (0x008D8B60): y*y' + x*x' summed first, then z*z', rounded to a float.
+pub fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[1] * b[1] + a[0] * b[0] + a[2] * b[2]
+}
+
 /// `Quaternion::GetYAxis` (0x004CBD30): +Y turned by the quaternion (x, y, z, w), not normalized first:
 /// (2(xy - wz), 1 - 2(x² + z²), 2(zy + xw)). The loaders give an object this as its orientation vector
 /// (`CCObject::ReadFields` 0x0069AC75, `LoadFromStruct` 0x00698F84, `LoadPlacementFromStruct` 0x00697BD2): tilted where the
