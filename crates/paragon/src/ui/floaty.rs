@@ -2360,6 +2360,34 @@ mod tests {
         assert_eq!(layer.floaties[&icon].kind, Kind::Icon);
     }
 
+    /// 0x00764642-0x00764647: an action-bar floaty is of kind 4, and a lookup by that kind finds it.
+    #[test]
+    fn action_bar_floaty_is_kind_0x00764640_an_action_bar_floaty_is_kind_4() {
+        assert_eq!(Kind::ActionBar as i32, 4);
+        let mut layer = FloatyLayer::default();
+        layer.ensure_bar(7);
+        let id = layer.bars[&7];
+        assert_eq!(layer.find(7, Kind::ActionBar), Some(id));
+        assert_eq!(layer.floaties[&id].kind, Kind::ActionBar);
+    }
+
+    /// 0x00764647: an action-bar floaty is of no other kind: no lookup by another kind finds it, it counts as none of
+    /// the owner's messages, and a damage signal does not take it for the owner's arrow.
+    #[test]
+    fn action_bar_floaty_is_kind_0x00764640_an_action_bar_floaty_is_no_other_kind() {
+        let mut layer = FloatyLayer::default();
+        layer.ensure_bar(7);
+        let bar = layer.bars[&7];
+        for kind in [Kind::Stats, Kind::Message, Kind::Icon, Kind::Offscreen] {
+            assert_eq!(layer.find(7, kind), None, "{kind:?}");
+        }
+        messages(&mut layer, 7, MESSAGES_PER_OWNER);
+        assert!(layer.add_message_floaty(7, "x", 0, WHITE, 0.5, None).is_none());
+        layer.signal_damage(7, true);
+        assert_ne!(layer.find(7, Kind::Offscreen).unwrap(), bar);
+        assert_eq!(layer.floaties[&bar].kind, Kind::ActionBar);
+    }
+
     /// A world with `n` creatures in area 1, their ids.
     fn area_creatures(w: &mut paragon_core::World, n: usize) -> Vec<u32> {
         (0..n)
