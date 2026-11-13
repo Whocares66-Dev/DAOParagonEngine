@@ -305,14 +305,22 @@ pub struct CutEffect {
 }
 
 /// `FrameBufferEffects::BlendValuesFrom` 0x00456EE0: each effect of the list, in order, eases its floats over `t` from the
-/// other list's effect of its name, found as `FrameBufferEffects::Find` 0x00456CA0 finds it (the first whose name equals
-/// it without regard to case); an effect the other list lacks is left as it is.
+/// effect `FrameBufferEffects::Find` 0x00456CA0 gives in the other list (the first whose name equals its own without
+/// regard to case); an effect the other list lacks is left as it is. `FrameBufferEffect::BlendFrom` 0x0045F8A0 then blends
+/// only when the two names are exactly equal (`std::operator==` at 0x0045F8C1), so a first match that differs in case
+/// blends nothing, though an exact one follows it.
+///
+/// Left: the return on a null `other` (0x00456EE5), the game's state before any area's list was made current
+/// (`CCArea::SelectFrameBufferEffects` 0x0067E350); here that is an empty `other`, which blends nothing either.
 fn blend_values_from(list: &mut [Instance], other: &[Instance], t: f32) {
     for instance in list {
-        if let Some(from) = other
+        let Some(from) = other
             .iter()
             .find(|o| o.program.id.eq_ignore_ascii_case(&instance.program.id))
-        {
+        else {
+            continue;
+        };
+        if from.program.id == instance.program.id {
             instance.blend_from(from, t);
         }
     }
@@ -1801,18 +1809,30 @@ mod tests {
         assert_eq!(list[1].get("Value"), 5.0);
     }
 
-    /// Find 0x00456CA0 compares the names by EqualsNoCase 0x004C0A50.
+    /// Find 0x00456CA0 compares the names by EqualsNoCase 0x004C0A50 and gives its first match, but BlendFrom 0x0045F8A0
+    /// wants the names exactly equal (std::operator== at 0x0045F8C1, out at 0x0045F8C8): a first match differing in case
+    /// blends nothing, though an exact one follows it.
     #[test]
-    fn blend_values_from_0x00456ee0_matches_names_without_regard_to_case() {
-        let mut list = vec![valued("DA_Bloom", 2.0)];
-        let other = vec![valued("da_bloom", 1.0)];
+    fn blend_values_from_0x00456ee0_a_first_match_differing_in_case_blends_nothing() {
+        let mut list = vec![valued("da_bloom", 2.0)];
+        let other = vec![valued("DA_BLOOM", 3.0), valued("da_bloom", 5.0)];
         blend_values_from(&mut list, &other, 2.0);
-        assert_eq!(ramp_of(&list[0]), Some((1.0, 2.0)));
+        assert_eq!(ramp_of(&list[0]), None);
+        assert_eq!(list[0].get("Value"), 2.0);
+        let mut lone = vec![valued("DA_Bloom", 2.0)];
+        blend_values_from(&mut lone, &[valued("da_bloom", 1.0)], 2.0);
+        assert_eq!(ramp_of(&lone[0]), None, "the only match, in another case");
+        assert_eq!(lone[0].get("Value"), 2.0);
     }
 
-    /// Find 0x00456CA0 returns at its first match (0x00456D11).
+    /// Find 0x00456CA0 returns at its first match (0x00456D11): of two of the name, and of an exact one before one in
+    /// another case.
     #[test]
     fn blend_values_from_0x00456ee0_takes_the_first_same_named_effect_of_the_other_list() {
+        let mut list = vec![valued("da_bloom", 2.0)];
+        let other = vec![valued("da_bloom", 1.0), valued("da_bloom", 5.0)];
+        blend_values_from(&mut list, &other, 2.0);
+        assert_eq!(ramp_of(&list[0]), Some((1.0, 2.0)));
         let mut list = vec![valued("da_bloom", 2.0)];
         let other = vec![valued("da_bloom", 1.0), valued("DA_BLOOM", 4.0)];
         blend_values_from(&mut list, &other, 2.0);
