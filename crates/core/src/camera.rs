@@ -3323,6 +3323,82 @@ mod tests {
         assert!(!view.on_screen(&frame, at(-1.5, 200.0), [0.0; 2]), "x -1.5");
         assert!(view.on_screen(&frame, at(400.0, -0.5), [0.0; 2]), "y -0.5");
         assert!(!view.on_screen(&frame, at(400.0, -1.5), [0.0; 2]), "y -1.5");
+        // Not rounded: a quarter pixel short of the right or bottom edge is the last whole pixel, inside.
+        assert!(view.on_screen(&frame, at(799.75, 200.0), [0.0; 2]), "x 799.75");
+        assert!(!view.on_screen(&frame, at(800.25, 200.0), [0.0; 2]), "x 800.25");
+        assert!(view.on_screen(&frame, at(400.0, 399.75), [0.0; 2]), "y 399.75");
+        assert!(!view.on_screen(&frame, at(400.0, 400.25), [0.0; 2]), "y 400.25");
+    }
+
+    /// One metre ahead of [`screen_view`] at the pixel (`px`, `py`), y down.
+    fn screen_point(view: &View, px: f32, py: f32) -> [f32; 3] {
+        let half = (view.fov / 2.0).tan();
+        [(px / 400.0 - 1.0) * half * 2.0, 1.0, (1.0 - py / 200.0) * half]
+    }
+
+    /// `ProjectToScreenInt` (0x00465700) gives the whole pixel of the camera's own projection (`ProjectToScreen` through
+    /// the vtable at 0x0046571A): the margin test (0x0070A9B0) sees the projected pixel, so a point a quarter pixel past a
+    /// margin is on the screen and one a quarter pixel short of it is not, on each side.
+    #[test]
+    fn on_screen_tests_the_whole_pixel_the_camera_projects() {
+        let (view, frame) = screen_view();
+        let margin = [250.0, 100.0];
+        assert!(
+            view.on_screen(&frame, screen_point(&view, 250.25, 200.0), margin),
+            "x 250.25"
+        );
+        assert!(
+            !view.on_screen(&frame, screen_point(&view, 249.75, 200.0), margin),
+            "x 249.75"
+        );
+        assert!(
+            view.on_screen(&frame, screen_point(&view, 549.75, 200.0), margin),
+            "x 549.75"
+        );
+        assert!(
+            !view.on_screen(&frame, screen_point(&view, 550.25, 200.0), margin),
+            "x 550.25"
+        );
+        assert!(
+            view.on_screen(&frame, screen_point(&view, 400.0, 100.25), margin),
+            "y 100.25"
+        );
+        assert!(
+            !view.on_screen(&frame, screen_point(&view, 400.0, 99.75), margin),
+            "y 99.75"
+        );
+        assert!(
+            view.on_screen(&frame, screen_point(&view, 400.0, 299.75), margin),
+            "y 299.75"
+        );
+        assert!(
+            !view.on_screen(&frame, screen_point(&view, 400.0, 300.25), margin),
+            "y 300.25"
+        );
+    }
+
+    /// `ProjectToScreenInt` (0x00465700) cuts x from the projection's first output (0x0046571C) and y from its second
+    /// (0x00465725), each on its own: on the 800 by 400 client a pixel at x 799 is inside though 799 is past the height,
+    /// and one at y 399 is inside with x anywhere across the width.
+    #[test]
+    fn on_screen_takes_x_and_y_each_from_its_own_axis() {
+        let (view, frame) = screen_view();
+        assert!(
+            view.on_screen(&frame, screen_point(&view, 799.5, 10.0), [0.0; 2]),
+            "(799.5, 10)"
+        );
+        assert!(
+            view.on_screen(&frame, screen_point(&view, 10.0, 399.5), [0.0; 2]),
+            "(10, 399.5)"
+        );
+        assert!(
+            view.on_screen(&frame, screen_point(&view, 600.0, 399.5), [0.0; 2]),
+            "(600, 399.5)"
+        );
+        assert!(
+            !view.on_screen(&frame, screen_point(&view, 10.0, 600.0), [0.0; 2]),
+            "(10, 600)"
+        );
     }
 
     /// `KeepInView` (0x00770BB0) gives the selected members a quarter of the width only when the move projects
