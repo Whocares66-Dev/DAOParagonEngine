@@ -732,6 +732,22 @@ mod tests {
         assert!(t.animations_for(4, 1).is_empty());
     }
 
+    /// `Load` (0x00A3B240) splits only the TargetResult field (`SplitKey` 0x00A3AD20), which has no column, so it splits into
+    /// nothing and its comparison leaves every row fitting: rows of the same hands and result, whatever else they hold, are
+    /// all found under their key, in the table's order.
+    #[test]
+    fn rows_are_told_apart_by_their_hands_and_result_alone() {
+        let t = CombatAnimTable::new(vec![
+            row(1, 1, 10),
+            row(2, 1, 40),
+            row(1, 1, 20),
+            row(1, 3, 50),
+            row(1, 1, 30),
+        ]);
+        assert_eq!(t.animations_for(1, 1), [10, 20, 30]);
+        assert_eq!(t.animations_for(3, 1), [10, 20, 30, 40]);
+    }
+
     #[test]
     fn the_aim_cone_is_67_and_a_half_degrees_from_the_facing() {
         // Facing +y, as a walker's atan2(-x, y) of 0 is.
