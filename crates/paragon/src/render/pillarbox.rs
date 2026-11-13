@@ -76,6 +76,8 @@ pub struct Pillarbox {
     camera: Option<Rectangle>,
     /// The interface's rectangle (ScaleformRenderer +0x24..+0x34), when it isn't given the whole window.
     interface: Option<Rectangle>,
+    /// The camera's aspect (PerspectiveCamera +0x144), once it has been given a viewport with a size.
+    aspect: Option<f32>,
 }
 
 impl Pillarbox {
@@ -94,6 +96,9 @@ impl Pillarbox {
         }
         self.in_mode = in_mode;
         self.window = window;
+        // Each of the three gives the camera its viewport through 0x00A25A10; the same one again changes nothing.
+        let (width, height) = self.camera.map_or(window, |r| (r.width, r.height));
+        self.set_viewport(width, height);
     }
 
     /// The interface's rectangle in a window of `window`'s size: `(x, (width, height))`. ResizeView 0x005111B0 takes it
@@ -103,11 +108,23 @@ impl Pillarbox {
         self.interface.map_or((0, window), |r| (r.x, (r.width, r.height)))
     }
 
-    /// The camera's aspect in a window of aspect `window`. A cut's and a conversation's fields of view divide by it
-    /// (slot 7 of the camera, 0x007CDCEE), and 0x00A25A10 sets it from the camera's viewport.
-    pub fn aspect(&self, window: f32) -> f32 {
-        self.camera
-            .map_or(window, |r| r.width as f32 / (r.height as f32).max(1.0))
+    /// `Renderer::PerspectiveCamera::SetViewport` (0x00A25A10): a viewport with no width or no height is not taken, and
+    /// the camera keeps the aspect it had (0x00A25A19, 0x00A25A21); any other gives it its width over its height, the
+    /// two whole numbers divided and rounded once (0x00A25A36..0x00A25A42).
+    ///
+    /// The rectangle itself (ICameraInternal::SetViewport 0x004655B0, at 0x00A25A31) is Bevy's `Camera::viewport`,
+    /// which `follow_modes` sets; the projection's dirty flag (+0x30, 0x00A25A3A) has no counterpart, the cut's and
+    /// the conversation's cameras writing their field of view from the aspect every frame.
+    fn set_viewport(&mut self, width: u32, height: u32) {
+        if width != 0 && height != 0 {
+            self.aspect = Some((f64::from(width) / f64::from(height)) as f32);
+        }
+    }
+
+    /// The camera's aspect (PerspectiveCamera +0x144) as `set_viewport` last gave it; none until the window has had a
+    /// size. A cut's and a conversation's fields of view divide by it (slot 7 of the camera, 0x007CDCEE).
+    pub fn aspect(&self) -> Option<f32> {
+        self.aspect
     }
 }
 
@@ -253,9 +270,9 @@ mod tests {
     fn entering_gives_the_camera_the_rectangle_s_aspect() {
         let mut p = Pillarbox::default();
         p.step(false, (2560, 1080));
-        assert_eq!(p.aspect(2560.0 / 1080.0), 2560.0 / 1080.0);
+        assert_eq!(p.aspect(), Some(2560.0 / 1080.0));
         p.step(true, (2560, 1080));
-        assert_eq!(p.aspect(2560.0 / 1080.0), 1920.0 / 1080.0);
+        assert_eq!(p.aspect(), Some(1920.0 / 1080.0));
     }
 
     #[test]
@@ -264,7 +281,7 @@ mod tests {
         p.step(true, (3440, 1440));
         let r = rectangle(3440, 1440).unwrap();
         assert_eq!(p.interface((3440, 1440)), (r.x, (r.width, r.height)));
-        assert_eq!(p.aspect(3440.0 / 1440.0), r.width as f32 / r.height as f32);
+        assert_eq!(p.aspect(), Some(r.width as f32 / r.height as f32));
     }
 
     #[test]
@@ -280,9 +297,9 @@ mod tests {
     fn leaving_gives_the_camera_the_whole_window() {
         let mut p = Pillarbox::default();
         p.step(true, (2560, 1080));
-        assert_eq!(p.aspect(2560.0 / 1080.0), 1920.0 / 1080.0);
+        assert_eq!(p.aspect(), Some(1920.0 / 1080.0));
         p.step(false, (2560, 1080));
-        assert_eq!(p.aspect(2560.0 / 1080.0), 2560.0 / 1080.0);
+        assert_eq!(p.aspect(), Some(2560.0 / 1080.0));
     }
 
     #[test]
@@ -315,7 +332,7 @@ mod tests {
         p.step(false, (3440, 1440));
         p.step(true, (3440, 1440));
         assert_eq!(p.interface((3440, 1440)), (440, (2560, 1440)));
-        assert_eq!(p.aspect(3440.0 / 1440.0), 2560.0 / 1440.0);
+        assert_eq!(p.aspect(), Some(2560.0 / 1440.0));
     }
 
     #[test]
@@ -324,24 +341,24 @@ mod tests {
         p.step(true, (1920, 1080));
         p.step(false, (1920, 1080));
         assert_eq!(p.interface((1920, 1080)), (0, (1920, 1080)));
-        assert_eq!(p.aspect(1920.0 / 1080.0), 1920.0 / 1080.0);
+        assert_eq!(p.aspect(), Some(1920.0 / 1080.0));
         // Never entered at all.
         let mut q = Pillarbox::default();
         q.step(false, (2560, 1080));
         assert_eq!(q.interface((2560, 1080)), (0, (2560, 1080)));
-        assert_eq!(q.aspect(2560.0 / 1080.0), 2560.0 / 1080.0);
+        assert_eq!(q.aspect(), Some(2560.0 / 1080.0));
     }
 
     #[test]
     fn a_resize_gives_the_camera_the_whole_new_window() {
         let mut p = Pillarbox::default();
         p.step(true, (2560, 1080));
-        assert_eq!(p.aspect(2560.0 / 1080.0), 1920.0 / 1080.0);
+        assert_eq!(p.aspect(), Some(1920.0 / 1080.0));
         p.step(true, (2600, 1080));
-        assert_eq!(p.aspect(2600.0 / 1080.0), 2600.0 / 1080.0);
+        assert_eq!(p.aspect(), Some(2600.0 / 1080.0));
         // And stays the window's while the mode goes on.
         p.step(true, (2600, 1080));
-        assert_eq!(p.aspect(2600.0 / 1080.0), 2600.0 / 1080.0);
+        assert_eq!(p.aspect(), Some(2600.0 / 1080.0));
     }
 
     #[test]
@@ -356,7 +373,7 @@ mod tests {
         q.step(false, (1920, 1080));
         q.step(true, (3440, 1440));
         assert_eq!(q.interface((3440, 1440)), (440, (2560, 1440)));
-        assert_eq!(q.aspect(3440.0 / 1440.0), 2560.0 / 1440.0);
+        assert_eq!(q.aspect(), Some(2560.0 / 1440.0));
     }
 
     #[test]
@@ -376,46 +393,53 @@ mod tests {
         p.step(true, (2600, 1080));
         p.step(false, (2600, 1080));
         assert_eq!(p.interface((2600, 1080)), (0, (2600, 1080)));
-        assert_eq!(p.aspect(2600.0 / 1080.0), 2600.0 / 1080.0);
+        assert_eq!(p.aspect(), Some(2600.0 / 1080.0));
     }
 
     #[test]
     fn the_camera_s_aspect_is_its_viewport_s_width_over_its_height_rounded_once() {
         let mut p = Pillarbox::default();
-        p.step(true, (1366, 768));
-        assert_eq!(p.aspect(1366.0 / 768.0), (1365f64 / 768f64) as f32);
-        p.step(true, (3440, 1440));
-        assert_eq!(p.aspect((3440f64 / 1440f64) as f32), (3440f64 / 1440f64) as f32);
-    }
-
-    #[test]
-    fn the_aspect_is_the_new_one_from_the_step_the_viewport_is_set() {
-        let mut p = Pillarbox::default();
-        p.step(false, (2560, 1080));
-        assert_eq!(p.aspect(2560.0 / 1080.0), 2560.0 / 1080.0);
-        p.step(true, (2560, 1080));
-        assert_eq!(p.aspect(2560.0 / 1080.0), 1920.0 / 1080.0);
-        p.step(false, (2560, 1080));
-        assert_eq!(p.aspect(2560.0 / 1080.0), 2560.0 / 1080.0);
-    }
-
-    #[test]
-    fn a_zero_size_viewport_is_never_given_the_camera() {
-        let mut p = Pillarbox::default();
-        p.step(true, (1920, 0));
-        assert_eq!(p.aspect(1.5), 1.5);
-        // The smallest wider window still has a viewport of some size: 2x1 is 1 wide, from 1.
-        assert_eq!(
-            rectangle(2, 1),
-            Some(Rectangle {
-                x: 1,
-                width: 1,
-                height: 1
-            })
-        );
+        p.step(false, (1600, 1000));
+        assert_eq!(p.aspect(), Some(1.6));
+        // The whole window's while there is no pillarbox.
+        p.step(false, (3440, 1440));
+        assert_eq!(p.aspect(), Some((3440f64 / 1440f64) as f32));
+        // The rectangle's while there is one: 1365 wide in a 1366x768 window.
         let mut q = Pillarbox::default();
-        q.step(true, (2, 1));
-        assert_eq!(q.aspect(2.0), 1.0);
+        q.step(true, (1366, 768));
+        assert_eq!(q.aspect(), Some((1365f64 / 768f64) as f32));
+    }
+
+    #[test]
+    fn a_viewport_with_no_width_keeps_the_camera_s_aspect() {
+        let mut p = Pillarbox::default();
+        p.step(false, (1600, 1000));
+        p.step(false, (0, 1000));
+        assert_eq!(p.aspect(), Some(1.6));
+    }
+
+    #[test]
+    fn a_viewport_with_no_height_keeps_the_camera_s_aspect() {
+        let mut p = Pillarbox::default();
+        p.step(false, (1600, 1000));
+        p.step(false, (1600, 0));
+        assert_eq!(p.aspect(), Some(1.6));
+    }
+
+    #[test]
+    fn a_window_gone_to_no_size_keeps_the_last_aspect_until_it_has_one_again() {
+        let mut p = Pillarbox::default();
+        p.step(true, (2560, 1080));
+        assert_eq!(p.aspect(), Some(1920.0 / 1080.0));
+        // Minimised inside the mode: the resize's whole window has no height.
+        p.step(true, (2560, 0));
+        assert_eq!(p.aspect(), Some(1920.0 / 1080.0));
+        // Left while still minimised: the whole window given back has none either.
+        p.step(false, (2560, 0));
+        assert_eq!(p.aspect(), Some(1920.0 / 1080.0));
+        // Restored: the window's.
+        p.step(false, (2560, 1080));
+        assert_eq!(p.aspect(), Some(2560.0 / 1080.0));
     }
 
     #[test]

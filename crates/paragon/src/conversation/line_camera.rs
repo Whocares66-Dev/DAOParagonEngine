@@ -48,7 +48,6 @@ pub(crate) fn dialogue_view(
     rig: Res<crate::camera::CameraRig>,
     mut pose: ResMut<crate::camera::CameraPose>,
     mut origin: ResMut<LodOrigin>,
-    windows: Query<&Window>,
     pillarbox: Res<crate::render::pillarbox::Pillarbox>,
     mut hidden: Local<Option<Entity>>,
 ) {
@@ -109,11 +108,9 @@ pub(crate) fn dialogue_view(
     );
     let (from, look) = (Vec3::from_array(from), Vec3::from_array(look));
     origin.0 = dialogue.current_line().map(|(file, line, ..)| (file, line, from));
-    let aspect = windows
-        .iter()
-        .next()
-        .map_or(16.0 / 9.0, |w| w.width() / w.height().max(1.0));
-    let fov = paragon_core::staging::dialogue_fov(pillarbox.aspect(aspect)).to_radians();
+    // No window with a size yet: nothing is drawn, and the camera has no aspect to divide by.
+    let Some(aspect) = pillarbox.aspect() else { return };
+    let fov = paragon_core::staging::dialogue_fov(aspect).to_radians();
     if *rig == crate::camera::CameraRig::Line {
         pose.set(
             Transform::from_translation(to_bevy(from)).looking_to(to_bevy(look), Vec3::Y),

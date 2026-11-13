@@ -83,7 +83,6 @@ use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use daolib_sys::{ConversationLine, Cutscene, CutsceneAction, CutsceneActor};
 
 use paragon_core::animation::quat::Quat as CoreQuat;
@@ -3909,12 +3908,11 @@ fn show_subtitle(
 
 /// The cut's camera on the scene's: the game's frame turned to Bevy's (a camera looking along its
 /// +y with +z up, Bevy's along -z with +y up), unsmoothed; its field of view the cut's over the
-/// screen's aspect, as the vertical one. The camera and field of view it found are given back at
+/// camera's aspect (render/pillarbox.rs), as the vertical one. The camera and field of view it found are given back at
 /// once after (0x00692450, DAOLib dev/CAMERA.md; the camera rig keeps what it found, camera/rig.rs). It writes the
 /// camera's pose when the cut's rig holds the camera.
 fn drive_camera(
     cutscenes: Res<Cutscenes>,
-    windows: Query<&Window, With<PrimaryWindow>>,
     pillarbox: Res<crate::render::pillarbox::Pillarbox>,
     rig: Res<crate::camera::CameraRig>,
     mut pose: ResMut<crate::camera::CameraPose>,
@@ -3925,15 +3923,13 @@ fn drive_camera(
     if *rig != crate::camera::CameraRig::Cut {
         return;
     }
-    let aspect = windows
-        .single()
-        .map(|w| w.width() / w.height().max(1.0))
-        .unwrap_or(16.0 / 9.0);
+    // No window with a size yet: nothing is drawn, and the camera has no aspect to divide by.
+    let Some(aspect) = pillarbox.aspect() else { return };
     let forward = crate::coords::to_bevy(turn * Vec3::Y);
     let up = crate::coords::to_bevy(turn * Vec3::Z);
     pose.set(
         Transform::from_translation(crate::coords::to_bevy(eye)).looking_to(forward, up),
-        (fov / pillarbox.aspect(aspect)).to_radians(),
+        (fov / aspect).to_radians(),
     );
 }
 
