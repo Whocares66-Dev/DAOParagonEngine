@@ -313,6 +313,7 @@ train)
         pending > "$logs/train.txt"
         python "$CHAIN/train_pick.py" lane "$logs/train.txt" > "$logs/try.txt"
         blamed=""
+        : > "$logs/suspect.txt"  # the lines of the last failed train not gated since: the failure is among them
         while :; do
             k=$(wc -l < "$logs/try.txt")
             names=$(cut -d' ' -f2 "$logs/try.txt" | tr '\n' ' ')
@@ -324,16 +325,24 @@ train)
             # No result at all is the gate itself failing (a script or machine fault), not a batch: stop, drop nothing.
             [ -n "$res" ] || { echo "the gate gave no result: train stopped, queue kept"; exit 1; }
             if [ "$res" = PUSHED ] || [ "$res" = "NOTHING TO GATE" ] || [ "$k" = 1 ]; then
-                [ "$k" = 1 ] && [ "$res" != PUSHED ] && echo "  failing batch: $names(taken off the queue)"
                 mark "$logs/try.txt"
+                if [ "$k" = 1 ] && [ "$res" != PUSHED ]; then echo "  failing batch: $names(taken off the queue)"; break; fi
+                # A half that passes leaves the failure in the other: that is gated next, by itself. Mixed with what
+                # was queued meanwhile, one failing line left alone by its train's first half took four more trains
+                # to find (015925 to 021839).
+                grep -v -x -F -f "$logs/try.txt" "$logs/suspect.txt" > "$logs/rest.txt"; mv "$logs/rest.txt" "$logs/try.txt"
+                : > "$logs/suspect.txt"
+                [ -s "$logs/try.txt" ] && continue
                 break
             fi
+            cp "$logs/try.txt" "$logs/suspect.txt"
             # The batch whose files the errors name is dropped and the rest gated once; else the first half is tried.
             if [ -z "$blamed" ] && python "$CHAIN/train_pick.py" blame "$log" "$logs/try.txt" > "$logs/blamed.txt" && [ -s "$logs/blamed.txt" ]; then
                 blamed=1
                 echo "  failing batch: $(cut -d' ' -f2 "$logs/blamed.txt") (its files are in the errors; taken off the queue)"
                 mark "$logs/blamed.txt"
                 grep -v -x -F -f "$logs/blamed.txt" "$logs/try.txt" > "$logs/rest.txt"; mv "$logs/rest.txt" "$logs/try.txt"
+                : > "$logs/suspect.txt"
                 continue
             fi
             blamed=1

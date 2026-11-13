@@ -36,6 +36,23 @@ class GateTrain(unittest.TestCase):
             self.assertEqual(open(queue + ".done").read().strip(), "7", "every line gated")
             self.assertLess(runs, 7, "fewer builds than one at a time")
 
+    def test_what_a_passing_half_leaves_is_gated_by_itself_before_anything_queued_meanwhile(self):
+        with tempfile.TemporaryDirectory() as d:
+            queue = os.path.join(d, "queue.txt")
+            with open(queue, "w", newline="\n") as f:
+                f.write("a c1\nb c2\nc bad3\n")
+            fake = os.path.join(d, "fake.sh")
+            with open(fake, "w", newline="\n") as f:  # a line is queued while the first train runs, and each try is noted
+                f.write('[ -f "$(dirname "$GATE_QUEUE")/runs" ] || echo "d c4" >> "$GATE_QUEUE"\n'
+                        'echo "$@" >> "$(dirname "$GATE_QUEUE")/tried"\n' + FAKE)
+            env = dict(os.environ, GATE_QUEUE=queue.replace("\\", "/"), GATE_ONCE=fake.replace("\\", "/"),
+                       DAOLIB_REPO=os.path.join(d, "no-daolib"))
+            out = subprocess.run([shutil.which("bash"), os.path.join(HERE, "gate.sh"), "train"], env=env, capture_output=True,
+                                 text=True).stdout
+            tried = open(os.path.join(d, "tried")).read().splitlines()
+            self.assertEqual(tried, ["c1 c2 bad3", "c1 c2", "bad3", "c4"], out)
+            self.assertIn("failing batch: c", out)
+
 
 if __name__ == "__main__":
     unittest.main()
