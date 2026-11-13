@@ -4723,6 +4723,83 @@ mod tests {
         assert!(!w.hostile(3, 10));
     }
 
+    /// `AddHostileGroup` (0x0064BC00) lists the group whether it goes before a held one (InsertAt 0x0064BCEC) or after
+    /// them all (push_back 0x0064BCFA): hostile, asked either way round.
+    #[test]
+    fn add_hostile_group_0x0064bc00_lists_the_group_before_or_after_the_rest() {
+        let mut w = World::default();
+        w.restore_hostility(&[(10, vec![5])]);
+        w.set_hostile(10, 3, true);
+        w.set_hostile(7, 10, true);
+        for lower in [3, 5, 7] {
+            assert!(w.hostile(10, lower), "{lower} added");
+            assert!(w.hostile(lower, 10), "{lower} added, asked the other way");
+        }
+    }
+
+    /// A row with no list, or an empty one, gets a list and the group (0x0064BC2E, then push_back at 0x0064BCFA).
+    #[test]
+    fn add_hostile_group_0x0064bc00_starts_a_row_with_none() {
+        let mut w = World::default();
+        w.restore_hostility(&[(10, Vec::new())]);
+        w.set_hostile(10, 3, true);
+        assert!(w.hostile(10, 3));
+        w.set_hostile(30, 20, true);
+        assert!(w.hostile(20, 30));
+        assert!(w.hostile(30, 20));
+    }
+
+    /// A group already listed is left as it is (the match at 0x0064BCB2 leaves at 0x0064BCDF): still hostile, and one
+    /// `RemoveHostileGroup` (0x0064BB10) takes it out, no second copy left behind.
+    #[test]
+    fn add_hostile_group_0x0064bc00_adds_a_held_group_once() {
+        let mut w = World::default();
+        w.restore_hostility(&[(10, vec![3, 3])]);
+        w.set_hostile(10, 3, true);
+        w.set_hostile(3, 10, true);
+        assert!(w.hostile(10, 3));
+        w.set_hostile(10, 3, false);
+        assert!(!w.hostile(10, 3));
+        assert!(!w.hostile(3, 10));
+    }
+
+    /// Each group goes to its sorted place (0x0064BCD8) whatever order a save lists them in (`HostilityRow::Load` 0x0064BD80)
+    /// or scripts set them, so `FindGroupIndex`'s binary search (0x0064B5B0) finds every one.
+    #[test]
+    fn add_hostile_group_0x0064bc00_holds_groups_added_in_any_order() {
+        let mut w = World::default();
+        w.restore_hostility(&[(20, vec![9, 2, 15, 4, 11, 0])]);
+        for lower in [0, 2, 4, 9, 11, 15] {
+            assert!(w.hostile(20, lower), "{lower} loaded");
+        }
+        for lower in [8, 1, 6] {
+            w.set_hostile(30, lower, true);
+        }
+        for lower in [1, 6, 8] {
+            assert!(w.hostile(lower, 30), "{lower} set");
+        }
+        assert!(!w.hostile(30, 7));
+    }
+
+    /// Only the one entry is inserted: the row's other groups, other rows and module_core's MODULE_LOAD pairs (GROUP_HOSTILE
+    /// 1 with 0 and with 2) are as they were.
+    #[test]
+    fn add_hostile_group_0x0064bc00_changes_nothing_else() {
+        let mut w = World::default();
+        w.set_hostile(10, 3, true);
+        assert!(w.hostile(0, 1));
+        assert!(w.hostile(1, 2));
+        assert!(!w.hostile(10, 4));
+        assert!(!w.hostile(11, 3));
+        w.restore_hostility(&[(10, vec![5]), (20, vec![5])]);
+        w.set_hostile(10, 3, true);
+        assert!(w.hostile(10, 5));
+        assert!(w.hostile(20, 5));
+        assert!(!w.hostile(20, 3));
+        assert!(!w.hostile(0, 1));
+        assert!(!w.hostile(1, 2));
+    }
+
     /// GameModeDialog's slot 11 (0x00561A60) answers its +0x2BC, clear while the conversation runs, and its slots 10 and 12
     /// are false (0x005C5E80), so the controller's take (0x00640C60) takes nothing: a stack mode's request waits on the
     /// stack and an unforced base request is filed in the base slot, the mode staying 4.
