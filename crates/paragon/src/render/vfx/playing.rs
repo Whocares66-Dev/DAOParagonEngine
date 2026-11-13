@@ -100,6 +100,9 @@ pub struct VisualEffect {
     /// node (0x0054B760; inferred, see `simulate_emitters`).
     /// Then by copy (see `extra_nodes`).
     pub(crate) bones: Vec<Vec<Option<String>>>,
+    /// The shapes a non-crust effect's type-4 emitters are born on: those of the actor its owner follows, bound once at the
+    /// effect's start (`bind_emitters_to_followed_actor_shapes`, start.rs, 0x00548A70).
+    pub(crate) followed: Vec<BoundShape>,
     /// The place an effect at a location is made at (its owner, gone with it): see [`LocationAnchor`].
     pub(crate) anchor: Option<Entity>,
     /// Its remote material's live values: the model's, as its clips' channels 33 to 35 write them (RemoteMaterialTintColor,

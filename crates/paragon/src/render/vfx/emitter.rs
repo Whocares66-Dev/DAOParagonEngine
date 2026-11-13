@@ -388,6 +388,23 @@ pub(crate) fn presimulate_emitter(
     }
 }
 
+/// The shapes an emitter with an attachment and no spawn volume is born on this frame, None where its binding stays as it
+/// was (see `simulate_emitters`): any type but 4 the owner's own; type 4 a crust effect's bone's (`crust_bone`, 0x0054B760),
+/// else the shapes of the actor the owner follows (`followed`, `BindEmittersToFollowedActorShapes` 0x00548A70, every type-4
+/// emitter of the effect, 0x00548BD6), none of those leaving it as it was.
+pub(crate) fn attachment_shapes(
+    emitter: &Emitter,
+    owner: &[WorldShape],
+    crust_bone: impl FnOnce() -> Option<Vec<WorldShape>>,
+    followed: &[WorldShape],
+) -> Option<Vec<WorldShape>> {
+    let a = emitter.attachment.filter(|_| emitter.spawn_volume.is_none())?;
+    if a.kind != crate::render::vfx::start::FOLLOWED_ACTOR_ATTACHMENT {
+        return Some(owner.to_vec());
+    }
+    crust_bone().or_else(|| (!followed.is_empty()).then(|| followed.to_vec()))
+}
+
 /// Each emitter's step and its quads, after the frame's transforms are propagated: particles in
 /// the level's space, the emitter's place read from its node.
 #[allow(clippy::too_many_arguments)]
@@ -480,30 +497,33 @@ pub(crate) fn simulate_emitters(
             })
         };
         let world_shapes: Vec<WorldShape> = effect.shapes.iter().filter_map(world_shape).collect();
+        let followed_shapes: Vec<WorldShape> = effect.followed.iter().filter_map(world_shape).collect();
         let seen = effect_seen(effect, frusta.single().ok(), &globals);
         for sim in &mut effect.emitters {
             let item = &asset.effect.items[sim.item];
             let Some(emitter) = item.emitter.as_ref() else { continue };
-            // Type 1 is the owner's own shapes. Type 4 binds by two routes: an item in hand takes the shapes of the skeleton
-            // parent of the node it is attached to (0x00548A70: the first ObjectAttachDependency's node's parent's physics
-            // actor; lib-agent-2's emat4 note), not ported; a crust effect's takes those of the parent bone of its owner's
+            // Type 1 is the owner's own shapes. Type 4 binds by two routes: a non-crust effect's takes the shapes of the
+            // skeleton parent of the node its owner is attached to (0x00548A70: the first ObjectAttachDependency's node's
+            // parent's physics actor; lib-agent-2's emat4 note), so an item in hand's are born over its hand's bone
+            // (`followed`, start.rs); a crust effect's takes those of the parent bone of its owner's
             // hook node (0x0054B760, called from BindEmittersToPhysics 0x0054DD80 before its emitter loop; render-39), so the
             // fire, ice and stealth crusts are born over the body part's shapes. That the owner's bones carry live actors is
             // inferred (`bones`, start.rs); a bone with no spawn shape binds nothing and the emitter emits at its node (hooks
             // 2, 3, 4 and 9's parents; 5, 19, 20, 22 and 23's are unread).
-            if let Some(a) = emitter.attachment.filter(|_| emitter.spawn_volume.is_none()) {
-                if a.kind != 4 {
-                    sim.shapes.clone_from(&world_shapes);
-                    sim.shares.resize(sim.shapes.len(), 0.0);
-                } else if let Some(Some(bone)) = effect.bones.get(sim.item).and_then(|b| b.get(sim.copy)) {
-                    sim.shapes = effect
+            let crust_bone = || {
+                let bone = effect.bones.get(sim.item)?.get(sim.copy)?.as_ref()?;
+                Some(
+                    effect
                         .shapes
                         .iter()
                         .filter(|b| b.shape.node.eq_ignore_ascii_case(bone))
                         .filter_map(world_shape)
-                        .collect();
-                    sim.shares.resize(sim.shapes.len(), 0.0);
-                }
+                        .collect(),
+                )
+            };
+            if let Some(shapes) = attachment_shapes(emitter, &world_shapes, crust_bone, &followed_shapes) {
+                sim.shapes = shapes;
+                sim.shares.resize(sim.shapes.len(), 0.0);
             }
             let Some(node) = node_of(&effect.nodes, &effect.extra_nodes, sim.item, sim.copy) else {
                 continue;
@@ -831,6 +851,72 @@ mod tests {
             direction,
             hidden: false,
         }
+    }
+
+    /// A sphere at `x` of volume 1.
+    fn world_sphere(x: f32) -> WorldShape {
+        WorldShape {
+            kind: daolib_sys::ShapeKind::Sphere,
+            a: Vec3::new(x, 0.0, 0.0),
+            b: Vec3::new(x, 0.0, 0.0),
+            radius: 1.0,
+            half: Vec3::ZERO,
+            volume: 1.0,
+        }
+    }
+
+    fn attached(kind: u32) -> Emitter {
+        Emitter {
+            attachment: Some(daolib_sys::Attachment {
+                kind,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn places(shapes: Option<Vec<WorldShape>>) -> Option<Vec<f32>> {
+        shapes.map(|s| s.iter().map(|w| w.a.x).collect())
+    }
+
+    /// 0x00548B66-0x00548C0E: every type-4 emitter of a non-crust effect is born on the followed actor's shapes.
+    #[test]
+    fn bind_emitters_to_followed_actor_shapes_binds_every_type_4_emitter() {
+        let owner = [world_sphere(1.0)];
+        let followed = [world_sphere(2.0), world_sphere(3.0)];
+        let emitter = attached(crate::render::vfx::start::FOLLOWED_ACTOR_ATTACHMENT);
+        for _ in 0..2 {
+            assert_eq!(
+                places(attachment_shapes(&emitter, &owner, || None, &followed)),
+                Some(vec![2.0, 3.0])
+            );
+        }
+    }
+
+    /// 0x00548BD6: an emitter whose attachment is not type 4 is not bound to the followed actor: it keeps the owner's own.
+    #[test]
+    fn bind_emitters_to_followed_actor_shapes_leaves_other_types_their_owners_shapes() {
+        let owner = [world_sphere(1.0)];
+        let followed = [world_sphere(2.0)];
+        assert_eq!(
+            places(attachment_shapes(&attached(1), &owner, || None, &followed)),
+            Some(vec![1.0])
+        );
+    }
+
+    /// 0x0054DE56 then 0x0054DF0C: a crust effect's type-4 emitters take their bone's shapes (the followed route binds
+    /// none for an effect with a crust map, 0x00548A95); with neither, an emitter's binding is left as it was.
+    #[test]
+    fn bind_emitters_to_followed_actor_shapes_yields_to_the_crust_route() {
+        let emitter = attached(crate::render::vfx::start::FOLLOWED_ACTOR_ATTACHMENT);
+        assert_eq!(
+            places(attachment_shapes(&emitter, &[], || Some(vec![world_sphere(5.0)]), &[])),
+            Some(vec![5.0])
+        );
+        assert_eq!(
+            places(attachment_shapes(&emitter, &[world_sphere(1.0)], || None, &[])),
+            None
+        );
     }
 
     #[test]

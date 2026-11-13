@@ -159,6 +159,52 @@ fn bind_shapes(
     by_node.into_values().flatten().collect()
 }
 
+/// The attachment type bound to the actor the owner follows (`CMP dword ptr [ESI], 0x4` at 0x00548BD6).
+pub(crate) const FOLLOWED_ACTOR_ATTACHMENT: u32 = 4;
+
+/// `Object::BindEmittersToFollowedActorShapes` (0x00548A70): the shapes a non-crust effect's type-4 emitters are born on.
+/// An effect with a crust map binds none here (0x00548A95; its type-4 emitters are the crust route's, [`hook_bones`]). Else
+/// the effect follows its owner (its first dependency's target, 0x00548AC8), and the owner's first attach dependency with
+/// a node (slot 0x18, true for an `ObjectAttachDependency`, 0x00548B32; the node at +8, 0x00548B3C) is Bevy's hierarchy: the
+/// node is the owner's parent (`parent`), on the object it follows (the nearest ancestor that `is_object`). The actor bound
+/// is the node's +0x170's (0x00548B49), which is taken, as the crust route takes it, to be the node's parent bone's, so the
+/// shapes are those of the followed object's own parts (`bind`, [`bind_shapes`]) that the bone carries (`name`, compared
+/// without case) and that allow emitter spawn (`BindToPhysicsShapes` 0x00542166); a weapon in hand is born over its hand's
+/// bone. Every type-4 emitter of the effect binds them (0x00548BD6); an owner attached to nothing (the level's own objects)
+/// binds none, and none bound is the exe's false.
+pub(crate) fn bind_emitters_to_followed_actor_shapes(
+    crust: bool,
+    items: &[daolib_sys::EffectItem],
+    owner: Entity,
+    parent: impl Fn(Entity) -> Option<Entity>,
+    is_object: impl Fn(Entity) -> bool,
+    name: impl Fn(Entity) -> Option<String>,
+    bind: impl FnOnce(Entity) -> Vec<BoundShape>,
+) -> Vec<BoundShape> {
+    let type4 = items.iter().any(|i| {
+        i.emitter
+            .as_ref()
+            .is_some_and(|e| e.attachment.is_some_and(|a| a.kind == FOLLOWED_ACTOR_ATTACHMENT))
+    });
+    if crust || !type4 {
+        return Vec::new();
+    }
+    let Some(node) = parent(owner) else {
+        return Vec::new();
+    };
+    let Some(bone) = parent(node) else {
+        return Vec::new();
+    };
+    let followed = std::iter::successors(Some(bone), |&e| parent(e)).find(|&e| is_object(e));
+    let (Some(followed), Some(bone)) = (followed, name(bone)) else {
+        return Vec::new();
+    };
+    bind(followed)
+        .into_iter()
+        .filter(|b| b.shape.allow_emitter_spawn && b.shape.node.eq_ignore_ascii_case(&bone))
+        .collect()
+}
+
 /// By item and then by copy, the bone a crust effect's type-4 emitters are born on (0x0054B760): the parent of the owner's
 /// hook node that the copy is paired with (the copy's own, as [`spawn_effect`] pairs them), by its name in lower case.
 fn hook_bones(
@@ -595,6 +641,15 @@ pub(crate) fn start_effects(
         {
             effect.shapes = bind_shapes(&install.0, owner, is_item, &children, &physics);
             effect.bones = hook_bones(&effect.asset, &owner_hooks, &physics.parents, &physics.names);
+            effect.followed = bind_emitters_to_followed_actor_shapes(
+                crust,
+                &effect.asset.effect.items,
+                owner,
+                |e| physics.parents.get(e).ok().map(ChildOf::parent),
+                |e| objects.contains(e),
+                |e| physics.names.get(e).ok().map(|n| n.as_str().to_owned()),
+                |followed| bind_shapes(&install.0, followed, false, &children, &physics),
+            );
             debug!(
                 "vfx {row} on {object}: {} shapes bound (item {is_item})",
                 effect.shapes.len()
@@ -990,6 +1045,7 @@ pub(crate) fn spawn_effect(
         step: 0.0,
         shapes: Vec::new(),
         bones: Vec::new(),
+        followed: Vec::new(),
         anchor: None,
         remote: asset_remote,
     };
@@ -1129,6 +1185,167 @@ mod tests {
         stopped.visual_stopped = true;
         world.get_mut(c).unwrap().effects = vec![shown, stopped];
         assert_eq!(super::held_pictures(&world, c), [(1, i64::from(ROW))]);
+    }
+
+    /// Fixture: a creature with a hand bone, the hand's attach node under it, and a weapon held at the node.
+    const CREATURE: u32 = 1;
+    const BONE: u32 = 2;
+    const NODE: u32 = 3;
+    const HELD: u32 = 4;
+    /// Fixture: the hand bone's name, and another bone's.
+    const BONE_NAME: &str = "RHand";
+    const OTHER_BONE: &str = "Chest1";
+
+    fn entity(n: u32) -> Entity {
+        Entity::from_raw_u32(n).unwrap()
+    }
+
+    /// Fixture: the hierarchy creature > bone > node > held weapon.
+    fn parent_of(e: Entity) -> Option<Entity> {
+        [(HELD, NODE), (NODE, BONE), (BONE, CREATURE)]
+            .iter()
+            .find(|&&(child, _)| entity(child) == e)
+            .map(|&(_, p)| entity(p))
+    }
+
+    fn name_of(e: Entity) -> Option<String> {
+        (e == entity(BONE)).then(|| BONE_NAME.to_owned())
+    }
+
+    fn is_creature(e: Entity) -> bool {
+        e == entity(CREATURE)
+    }
+
+    fn shape(node: &str, allow: bool) -> BoundShape {
+        BoundShape {
+            node: entity(BONE),
+            local: Affine3A::IDENTITY,
+            shape: daolib_sys::PhysicsShape {
+                node: node.to_owned(),
+                kind: daolib_sys::ShapeKind::Sphere,
+                position: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                dimensions: [0.0; 3],
+                radius: 1.0,
+                height: 0.0,
+                allow_emitter_spawn: allow,
+                volume: 1.0,
+                mask: 0,
+            },
+        }
+    }
+
+    /// An effect with one emitter of the attachment type `kind`.
+    fn emitting(kind: u32) -> Vec<EffectItem> {
+        vec![EffectItem {
+            emitter: Some(daolib_sys::Emitter {
+                attachment: Some(daolib_sys::Attachment {
+                    kind,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }]
+    }
+
+    /// The followed object's shapes, as `bind_shapes` gives them: one on the hand bone, one elsewhere.
+    fn creature_shapes() -> Vec<BoundShape> {
+        vec![shape(BONE_NAME, true), shape(OTHER_BONE, true)]
+    }
+
+    fn bound(crust: bool, items: &[EffectItem], owner: u32, shapes: Vec<BoundShape>) -> Vec<String> {
+        bind_emitters_to_followed_actor_shapes(crust, items, entity(owner), parent_of, is_creature, name_of, |o| {
+            assert_eq!(o, entity(CREATURE), "the shapes bound are the followed object's");
+            shapes
+        })
+        .into_iter()
+        .map(|b| b.shape.node)
+        .collect()
+    }
+
+    /// 0x00548A91-0x00548A95: an effect with a crust map binds nothing by this route.
+    #[test]
+    fn bind_emitters_to_followed_actor_shapes_binds_nothing_for_a_crust_effect() {
+        let items = emitting(FOLLOWED_ACTOR_ATTACHMENT);
+        assert!(bound(true, &items, HELD, creature_shapes()).is_empty());
+    }
+
+    /// 0x00548A9B-0x00548AB3: an effect on nothing attached (no dependency) binds nothing.
+    #[test]
+    fn bind_emitters_to_followed_actor_shapes_binds_nothing_without_a_dependency() {
+        let items = emitting(FOLLOWED_ACTOR_ATTACHMENT);
+        assert!(bound(false, &items, CREATURE, creature_shapes()).is_empty());
+    }
+
+    /// 0x00548AC1-0x00548AC8: the effect follows its owner, so the owner's attachment is the one read: a weapon held at
+    /// the hand's node binds the creature's shapes, not the weapon's.
+    #[test]
+    fn bind_emitters_to_followed_actor_shapes_follows_the_owners_attachment() {
+        let items = emitting(FOLLOWED_ACTOR_ATTACHMENT);
+        assert_eq!(bound(false, &items, HELD, creature_shapes()), [BONE_NAME]);
+    }
+
+    /// 0x00548B32-0x00548B43, 0x00548C18: the first attach dependency with a node is the one used; the object followed is
+    /// the nearest one above the node, the search going no further.
+    #[test]
+    fn bind_emitters_to_followed_actor_shapes_uses_the_first_attach_dependency() {
+        let items = emitting(FOLLOWED_ACTOR_ATTACHMENT);
+        let nearest = |e: Entity| e == entity(CREATURE) || e == entity(BONE);
+        let mut asked = None;
+        bind_emitters_to_followed_actor_shapes(false, &items, entity(HELD), parent_of, nearest, name_of, |o| {
+            asked = Some(o);
+            Vec::new()
+        });
+        assert_eq!(asked, Some(entity(BONE)));
+    }
+
+    /// 0x00548B49-0x00548B62: the actor is the one at the node's +0x170, the node's parent bone's: only the shapes on that
+    /// bone, compared without case.
+    #[test]
+    fn bind_emitters_to_followed_actor_shapes_binds_the_nodes_bone_shapes() {
+        let items = emitting(FOLLOWED_ACTOR_ATTACHMENT);
+        let shapes = vec![shape(&BONE_NAME.to_ascii_lowercase(), true), shape(OTHER_BONE, true)];
+        assert_eq!(bound(false, &items, HELD, shapes), [BONE_NAME.to_ascii_lowercase()]);
+    }
+
+    /// BindToPhysicsShapes 0x00542166: a shape whose allow-emitter-spawn flag is clear is not bound.
+    #[test]
+    fn bind_emitters_to_followed_actor_shapes_binds_only_spawn_shapes() {
+        let items = emitting(FOLLOWED_ACTOR_ATTACHMENT);
+        let shapes = vec![shape(BONE_NAME, false), shape(BONE_NAME, true)];
+        assert_eq!(bound(false, &items, HELD, shapes).len(), 1);
+        assert!(bound(false, &items, HELD, vec![shape(BONE_NAME, false)]).is_empty());
+    }
+
+    /// 0x00548BD6: only type-4 attachments are bound by this route; an effect with none binds nothing.
+    #[test]
+    fn bind_emitters_to_followed_actor_shapes_binds_only_type_4() {
+        assert!(bound(false, &emitting(1), HELD, creature_shapes()).is_empty());
+    }
+
+    /// 0x00548B4F-0x00548B55: a node with no actor (no bone above it to name) binds nothing, and nothing bound is false.
+    #[test]
+    fn bind_emitters_to_followed_actor_shapes_binds_nothing_for_a_node_with_no_actor() {
+        let items = emitting(FOLLOWED_ACTOR_ATTACHMENT);
+        let shapes = bind_emitters_to_followed_actor_shapes(
+            false,
+            &items,
+            entity(HELD),
+            parent_of,
+            is_creature,
+            |_| None,
+            |_| creature_shapes(),
+        );
+        assert!(shapes.is_empty());
+    }
+
+    /// 0x00548BF1: the result is true when any shape is bound: shapes bound where the bone carries one, none where it does not.
+    #[test]
+    fn bind_emitters_to_followed_actor_shapes_is_true_when_a_shape_binds() {
+        let items = emitting(FOLLOWED_ACTOR_ATTACHMENT);
+        assert!(!bound(false, &items, HELD, creature_shapes()).is_empty());
+        assert!(bound(false, &items, HELD, vec![shape(OTHER_BONE, true)]).is_empty());
     }
 
     #[test]
