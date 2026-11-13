@@ -1545,6 +1545,49 @@ mod tests {
     /// Fixture: a release speed in progress.
     const FIXTURE_RELEASE: f32 = 3.0;
 
+    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
+    }
+
+    /// `Vector3::FromSpherical` (0x004D4990): no angle from straight above is straight up, whatever the yaw (z = r cos p,
+    /// x and y each carrying sin p).
+    #[test]
+    fn from_spherical_at_no_angle_from_above_is_straight_up() {
+        for yaw in [0.0, 1.0, 2.5, -3.0] {
+            let at = super::scale(super::orbit_direction(yaw, 0.0), 7.0);
+            assert!(near(at, [0.0, 0.0, 7.0]), "{yaw}: {at:?}");
+        }
+    }
+
+    /// `Vector3::FromSpherical` (0x004D4990): a quarter turn from above at no yaw lies on +x at the radius.
+    #[test]
+    fn from_spherical_at_a_quarter_turn_and_no_yaw_is_on_plus_x() {
+        let at = super::scale(super::orbit_direction(0.0, std::f32::consts::FRAC_PI_2), 3.0);
+        assert!(near(at, [3.0, 0.0, 0.0]), "{at:?}");
+    }
+
+    /// `Vector3::FromSpherical` (0x004D4990): the yaw turns the place from +x toward +y.
+    #[test]
+    fn from_spherical_yaw_turns_from_plus_x_toward_plus_y() {
+        let q = std::f32::consts::FRAC_PI_2;
+        let at = super::scale(super::orbit_direction(q, q), 3.0);
+        assert!(near(at, [0.0, 3.0, 0.0]), "{at:?}");
+    }
+
+    /// `Vector3::FromSpherical` (0x004D4990): r (sin p cos y, sin p sin y, cos p), its length the radius.
+    #[test]
+    fn from_spherical_is_r_times_the_unit_direction() {
+        let (yaw, pitch, r) = (0.7f32, 1.1f32, 5.0f32);
+        let at = super::scale(super::orbit_direction(yaw, pitch), r);
+        let want = [
+            r * pitch.sin() * yaw.cos(),
+            r * pitch.sin() * yaw.sin(),
+            r * pitch.cos(),
+        ];
+        assert!(near(at, want), "{at:?} {want:?}");
+        assert!((super::length(at) - r).abs() < 1e-5, "{at:?}");
+    }
+
     /// `CameraRig::ClearPullIn` (0x006C2350) zeroes the pull and its release speed.
     #[test]
     fn clear_pull_in_zeroes_the_pull_and_the_release() {
