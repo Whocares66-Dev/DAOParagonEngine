@@ -421,7 +421,6 @@ pub mod ffi {
         pub useable: i32,
     }
     pub type Morph = Opaque;
-    pub type MorphConfig = Opaque;
     pub type HeadPreset = Opaque;
     pub type TableRow = Opaque;
 
@@ -1256,16 +1255,6 @@ pub mod ffi {
         pub fn dl_morph_parse(data: *const u8, len: usize) -> *mut Morph;
         pub fn dl_morph_write(morph: *const Morph, name: *const c_char, base: *const u8, len: usize) -> *mut Bytes;
         pub fn dl_morph_free(morph: *mut Morph);
-        pub fn dl_morph_config_parse(data: *const u8, len: usize) -> *mut MorphConfig;
-        pub fn dl_morph_config_free(config: *mut MorphConfig);
-        pub fn dl_morph_config_entry(
-            config: *const MorphConfig,
-            kind: *const c_char,
-            race_gender: i32,
-            at: u32,
-            name: *mut c_char,
-            capacity: usize,
-        ) -> i64;
         pub fn dl_morph_tint_count(morph: *const Morph) -> u32;
         pub fn dl_morph_tint(morph: *const Morph, at: u32) -> *const c_char;
         pub fn dl_morph_part_count(morph: *const Morph) -> u32;
@@ -6576,15 +6565,14 @@ impl HeadPreset {
     }
 }
 
-/// What character creation's appearance scene offers, as `chargenmorphcfg.xml` lists it (core's
-/// preset::ReadMorphConfig): the head presets, hairs, beards, colours, tattoos and skins, whose counts are
-/// the appearance sliders' ranges.
+/// What character creation's appearance scene offers, as `chargenmorphcfg.xml` lists it: the head presets, hairs,
+/// beards, colours, tattoos and skins, whose counts are the appearance sliders' ranges.
 ///
 /// The engine's `GUI::CharGenMorphConfig` (GOG): `Get` 0x008042D0 loads the file once into a global (`Load` 0x00802290, the
 /// parser's `StartElementCallback` 0x00802260 and `EndElementCallback` 0x007FFA60 over `HandleElement` 0x00800B20, which
 /// reads each `resource`'s `name` by `LookupKeyword` 0x007FFD70, a case-folded key search, and pops the element in
-/// `HandleEndElement` 0x007FF990). A hair's `cut` makes one entry per digit 0 to 4 (core's HairChoices), a hair with none
-/// one entry; after the load every list but the beards has at least one entry, an empty name (`Load`'s tail): [`list`]
+/// `HandleEndElement` 0x007FF990), read here as it reads it ([`MorphConfig::parse`]). A hair's `cut` makes one entry per
+/// digit 0 to 4, a hair with an empty one one entry and no cut; after the load every list but the beards has at least one entry, an empty name (`Load`'s tail): [`list`]
 /// answers so. Its constructor and destructor (0x00802CD0, 0x007FFC10) are the lists' storage.
 #[derive(Clone, Debug, Default)]
 pub struct MorphConfig {
@@ -6612,42 +6600,51 @@ impl MorphConfig {
         "skins",
     ];
 
+    /// The race elements in `HandleElement`'s order (0x00800B20): each one's kind is its place, which is the race and
+    /// gender its lists are kept under (human_male 0 at 0x00800E43 to elf_female 5 at 0x00801247).
+    pub const RACES: [&str; 6] = [
+        "human_male",
+        "human_female",
+        "dwarf_male",
+        "dwarf_female",
+        "elf_male",
+        "elf_female",
+    ];
+
+    /// The file's text as `chargenmorphcfg.xml` is read (`Load` 0x00802290), its lists made as `HandleElement`
+    /// (0x00800B20) makes them for each opening tag and `HandleEndElement` (0x007FF990) unmakes them for each closing one.
+    /// No `morph_config` root read at all is an error (nothing to offer the sliders).
     pub fn parse(text: &[u8]) -> Result<Self> {
-        let raw = unsafe { ffi::dl_morph_config_parse(text.as_ptr(), text.len()) };
-        if raw.is_null() {
-            return Err(last_error());
+        let text = morph_config_text(text);
+        let mut reader = MorphConfigReader::default();
+        xml_elements(&text, &mut reader)?;
+        if !reader.rooted {
+            return Err(Error("no <morph_config> in the text".into()));
         }
-        let entries = |kind: &str, race_gender: i32| -> Option<Vec<String>> {
-            let k = c_text(kind).ok()?;
-            let mut buf = vec![0 as c_char; 256];
-            let n = unsafe { ffi::dl_morph_config_entry(raw, k.as_ptr(), race_gender, 0, buf.as_mut_ptr(), 0) };
-            (n >= 0).then(|| {
-                (0..n as u32)
-                    .map(|at| {
-                        unsafe {
-                            ffi::dl_morph_config_entry(raw, k.as_ptr(), race_gender, at, buf.as_mut_ptr(), buf.len())
-                        };
-                        unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }
-                            .to_string_lossy()
-                            .into_owned()
-                    })
-                    .collect()
-            })
-        };
         let mut lists = Vec::new();
-        for kind in Self::BY_RACE {
-            for race_gender in 0..6u8 {
-                if let Some(names) = entries(kind, i32::from(race_gender)) {
-                    lists.push((kind.to_owned(), Some(race_gender), names));
-                }
-            }
+        for race_gender in 0..6u8 {
+            let r = usize::from(race_gender);
+            lists.push((
+                "heads".to_owned(),
+                Some(race_gender),
+                std::mem::take(&mut reader.heads[r]),
+            ));
+            lists.push((
+                "hairs".to_owned(),
+                Some(race_gender),
+                std::mem::take(&mut reader.hairs[r]),
+            ));
+            let cuts = reader.cuts[r].iter().map(u32::to_string).collect();
+            lists.push(("hair_cuts".to_owned(), Some(race_gender), cuts));
+            lists.push((
+                "beards".to_owned(),
+                Some(race_gender),
+                std::mem::take(&mut reader.beards[r]),
+            ));
         }
-        for kind in Self::FOR_ALL {
-            if let Some(names) = entries(kind, -1) {
-                lists.push((kind.to_owned(), None, names));
-            }
+        for (kind, names) in Self::FOR_ALL.into_iter().zip(reader.for_all) {
+            lists.push((kind.to_owned(), None, names));
         }
-        unsafe { ffi::dl_morph_config_free(raw) };
         Ok(Self { lists })
     }
 
@@ -6662,6 +6659,259 @@ impl MorphConfig {
             .filter(|names| !names.is_empty())
             .unwrap_or(if kind == "beards" { &[] } else { &NONE })
     }
+}
+
+/// The root element's kind on `HandleElement`'s element stack: pushed for `morph_config` when the stack is empty (0x00801BA0).
+const MORPH_ROOT: u32 = 6;
+/// A `resource`'s kind (0x00800D10).
+const MORPH_RESOURCE: u32 = 7;
+/// `heads`' kind (0x00801AAF), the first of the lists (the bound `CMP 0x8` at 0x00800C89).
+const MORPH_HEADS: u32 = 8;
+/// `hairs`' kind (0x00801A1F).
+const MORPH_HAIRS: u32 = 9;
+/// `beards`' kind (0x00801983).
+const MORPH_BEARDS: u32 = 10;
+/// `hair_colors`' kind (0x008018E8), the first list for all; the others follow in [`MorphConfig::FOR_ALL`]'s order to
+/// `skins`' (0x008012E3).
+const MORPH_FOR_ALL: u32 = 0xB;
+/// The last list's kind, `skins`' (the bound `CMP 0x15` at 0x00800CB4).
+const MORPH_LAST_LIST: u32 = 0x15;
+/// The last race's kind, `elf_female`'s (the bound `CMP 0x5` at 0x00800D07).
+const MORPH_LAST_RACE: u32 = 5;
+/// What an element that pushed nothing else pushes, so its closing tag pops only it (0x00801BCD).
+const MORPH_OTHER: u32 = 0x16;
+/// The lowest and highest digit of a hair's cut that makes a hair (0x00801DFD `CMP 0x30`, 0x00801E14 `CMP 0x34`).
+const MORPH_CUT_DIGITS: std::ops::RangeInclusive<char> = '0'..='4';
+
+/// What `GUI::CharGenMorphConfig` holds as it reads (its constructor 0x00802CD0): the element stack (+0x0), each race's
+/// heads (+0x10), hairs (+0x70), hairs' cuts (+0xD0) and beards (+0x130), and the lists for all (+0x190 to +0x230).
+#[derive(Default)]
+struct MorphConfigReader {
+    stack: Vec<u32>,
+    rooted: bool,
+    heads: [Vec<String>; 6],
+    hairs: [Vec<String>; 6],
+    cuts: [Vec<u32>; 6],
+    beards: [Vec<String>; 6],
+    for_all: [Vec<String>; 11],
+}
+
+/// `GUI::CharGenMorphConfig::LookupKeyword` (0x007FFD70): the value of the first attribute whose name is `key` in any case
+/// (`String::EqualsNoCase` 0x00851E00), none where no attribute is.
+fn lookup_keyword<'a>(attributes: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    attributes
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(key))
+        .map(|(_, value)| value.as_str())
+}
+
+impl MorphConfigReader {
+    /// `GUI::CharGenMorphConfig::HandleElement` (0x00800B20): an opening tag, its element's kind pushed where it may stand
+    /// (a resource under a race or a list, a race under a list, a list under the root, the root first), else the
+    /// placeholder; a resource's `name` then put in the list it stands in.
+    fn handle_element(&mut self, name: &str, attributes: &[(String, String)]) {
+        let before = self.stack.len();
+        let top = self.stack.last().copied();
+        let is = |keyword: &str| name.eq_ignore_ascii_case(keyword);
+        let is_list = |k: u32| (MORPH_HEADS..=MORPH_LAST_LIST).contains(&k);
+        let kind = if is("resource") {
+            top.filter(|&t| t <= MORPH_LAST_RACE || is_list(t))
+                .map(|_| MORPH_RESOURCE)
+        } else if let Some(race) = MorphConfig::RACES.iter().position(|r| is(r)) {
+            top.filter(|&t| is_list(t)).map(|_| race as u32)
+        } else {
+            let list = ["heads", "hairs", "beards"]
+                .iter()
+                .position(|l| is(l))
+                .map(|i| MORPH_HEADS + i as u32)
+                .or_else(|| {
+                    MorphConfig::FOR_ALL
+                        .iter()
+                        .position(|l| is(l))
+                        .map(|i| MORPH_FOR_ALL + i as u32)
+                });
+            list.filter(|_| top == Some(MORPH_ROOT))
+        };
+        if let Some(kind) = kind {
+            self.stack.push(kind);
+        }
+        if is("morph_config") && self.stack.is_empty() {
+            self.stack.push(MORPH_ROOT);
+            self.rooted = true;
+        }
+        if self.stack.len() == before {
+            self.stack.push(MORPH_OTHER);
+        }
+        if self.stack.last() != Some(&MORPH_RESOURCE) {
+            return;
+        }
+        let Some(value) = lookup_keyword(attributes, "name") else {
+            return;
+        };
+        let n = self.stack.len();
+        let parent = self.stack[n - 2];
+        if parent <= MORPH_LAST_RACE {
+            let race = parent as usize;
+            match self.stack[n - 3] {
+                MORPH_HEADS => self.heads[race].push(value.to_owned()),
+                MORPH_BEARDS => self.beards[race].push(value.to_owned()),
+                MORPH_HAIRS => {
+                    let cut = lookup_keyword(attributes, "cut").unwrap_or_default();
+                    if cut.is_empty() {
+                        self.hairs[race].push(value.to_owned());
+                    }
+                    for digit in cut.chars().filter(|c| MORPH_CUT_DIGITS.contains(c)) {
+                        self.hairs[race].push(value.to_owned());
+                        self.cuts[race].push(u32::from(digit) - u32::from('0'));
+                    }
+                }
+                _ => {}
+            }
+        } else if (MORPH_FOR_ALL..=MORPH_LAST_LIST).contains(&parent) {
+            self.for_all[(parent - MORPH_FOR_ALL) as usize].push(value.to_owned());
+        }
+    }
+
+    /// `GUI::CharGenMorphConfig::HandleEndElement` (0x007FF990): a closing tag pops the innermost element, if any.
+    fn handle_end_element(&mut self) {
+        self.stack.pop();
+    }
+}
+
+/// `chargenmorphcfg.xml`'s bytes as text: UTF-16 by its byte order mark (or a NUL after its first byte), else UTF-8 (its
+/// mark dropped).
+fn morph_config_text(bytes: &[u8]) -> String {
+    let utf16 = |little: bool, body: &[u8]| {
+        let units: Vec<u16> = body
+            .chunks_exact(2)
+            .map(|p| {
+                if little {
+                    u16::from_le_bytes([p[0], p[1]])
+                } else {
+                    u16::from_be_bytes([p[0], p[1]])
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => utf16(true, rest),
+        [0xFE, 0xFF, rest @ ..] => utf16(false, rest),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        [_, 0, ..] => utf16(true, bytes),
+        [0, _, ..] => utf16(false, bytes),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// An XML attribute value or text with its references read (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&#N;`, `&#xN;`).
+fn xml_unescape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let Some(end) = rest.find(';') else { break };
+        let entity = &rest[1..end];
+        let c = match entity {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => entity
+                .strip_prefix("#x")
+                .or_else(|| entity.strip_prefix("#X"))
+                .map(|h| u32::from_str_radix(h, 16))
+                .or_else(|| entity.strip_prefix('#').map(str::parse::<u32>))
+                .and_then(|n| n.ok())
+                .and_then(char::from_u32),
+        };
+        match c {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The elements of an XML text in order, each opening tag (its name and attributes) handed to the reader's
+/// `handle_element` and each closing one (a self-closed element's too) to its `handle_end_element`, as the exe's parser
+/// calls `StartElementCallback` (0x00802260) and `EndElementCallback` (0x007FFA60). Declarations, comments, doctypes and
+/// CDATA are passed over; text is not an element.
+fn xml_elements(text: &str, reader: &mut MorphConfigReader) -> Result<()> {
+    let bad = |what: &str| Error(format!("chargenmorphcfg.xml: {what}"));
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        rest = &rest[at..];
+        let skip = |rest: &str, close: &str| rest.find(close).map(|e| e + close.len());
+        if rest.starts_with("<?") {
+            rest = &rest[skip(rest, "?>").ok_or_else(|| bad("an unclosed declaration"))?..];
+            continue;
+        }
+        if rest.starts_with("<!--") {
+            rest = &rest[skip(rest, "-->").ok_or_else(|| bad("an unclosed comment"))?..];
+            continue;
+        }
+        if rest.starts_with("<![CDATA[") {
+            rest = &rest[skip(rest, "]]>").ok_or_else(|| bad("an unclosed CDATA section"))?..];
+            continue;
+        }
+        if rest.starts_with("<!") {
+            rest = &rest[skip(rest, ">").ok_or_else(|| bad("an unclosed doctype"))?..];
+            continue;
+        }
+        if let Some(tail) = rest.strip_prefix("</") {
+            let end = tail.find('>').ok_or_else(|| bad("an unclosed closing tag"))?;
+            reader.handle_end_element();
+            rest = &tail[end + 1..];
+            continue;
+        }
+        // An opening tag: its name, then its attributes (name = "value" or 'value') to `>` or `/>`.
+        let mut s = &rest[1..];
+        let name_end = s
+            .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
+            .ok_or_else(|| bad("an unclosed tag"))?;
+        let name = &s[..name_end];
+        if name.is_empty() {
+            return Err(bad("a tag without a name"));
+        }
+        s = &s[name_end..];
+        let mut attributes = Vec::new();
+        let closed = loop {
+            s = s.trim_start();
+            if let Some(after) = s.strip_prefix("/>") {
+                s = after;
+                break true;
+            }
+            if let Some(after) = s.strip_prefix('>') {
+                s = after;
+                break false;
+            }
+            let eq = s.find('=').ok_or_else(|| bad("an attribute without a value"))?;
+            let key = s[..eq].trim();
+            let value = s[eq + 1..].trim_start();
+            let quote = value.chars().next().filter(|q| *q == '"' || *q == '\'');
+            let quote = quote.ok_or_else(|| bad("an attribute value without quotes"))?;
+            let body = &value[1..];
+            let close = body.find(quote).ok_or_else(|| bad("an unclosed attribute value"))?;
+            attributes.push((key.to_owned(), xml_unescape(&body[..close])));
+            s = &body[close + 1..];
+        };
+        reader.handle_element(name, &attributes);
+        if closed {
+            reader.handle_end_element();
+        }
+        rest = s;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
