@@ -867,9 +867,7 @@ pub fn seconds_to_days(seconds: f32) -> i32 {
 
 /// A calendar date and time as the world timer's milliseconds (`EC::WorldTimer::SetDateTime` 0x00A35E80): the day number
 /// (`DayNumber` 0x00A35C40: 12 months of 28 days, 336 a year; a year above 32,000 counts as 1340, a month outside 1 to 12 as
-/// 6, and a day outside 1 to 28 adds nothing) times a day, plus the milliseconds of the day (`MillisecondsOfDay` 0x00A35C90:
-/// the hour counts minutes-per-hour (5) x 60,000 ms and the minute 60,000 ms, as the exe has them; an hour above 23 counts
-/// as 23, a minute above 59 as 59 and a second above 59 as 56 s).
+/// 6, and a day outside 1 to 28 adds nothing) times a day, plus [`milliseconds_of_day`] (0x00A35C90).
 pub const fn date_time_ms(year: u32, month: u32, day: u32, hour: u32, minute: u32, second: u32, ms: i32) -> i64 {
     let mut days = if year < 0x7D01 { year * 336 } else { 0x6DEC0 } as i64;
     days += if month.wrapping_sub(1) < 12 {
@@ -880,19 +878,48 @@ pub const fn date_time_ms(year: u32, month: u32, day: u32, hour: u32, minute: u3
     if day.wrapping_sub(1) < 28 {
         days += day as i64 - 1;
     }
-    let minutes_per_hour = 5i64;
+    days * DAY_MS + milliseconds_of_day(hour, minute, second, ms) as i64
+}
+
+/// The minutes a world-timer hour has (`WorldTimer` +0x48, read at 0x00A35C97; 5, set by the constructor 0x00A35F30 through
+/// `SetMinutesPerHour` 0x00A35E50).
+const MINUTES_PER_HOUR: i32 = 5;
+
+/// The milliseconds of a minute (`IMUL 0xEA60` at 0x00A35C9F and 0x00A35CB6).
+const MINUTE_MS: i32 = 60_000;
+
+/// An hour above 23, counted as 23 hours of 60,000 ms each times the minutes an hour has (`IMUL 0x150EA0` at 0x00A35CA7).
+const HOUR_OVER_MS: i32 = 0x15_0EA0;
+
+/// A minute above 59, counted as 59 minutes (`ADD 0x360420` at 0x00A35CC0).
+const MINUTE_OVER_MS: i32 = 0x36_0420;
+
+/// The milliseconds of a second (`IMUL 0x3E8` at 0x00A35CCE).
+const SECOND_MS: i32 = 1000;
+
+/// A second above 59, counted as 56 s (`ADD 0xDAC0` at 0x00A35CE3).
+const SECOND_OVER_MS: i32 = 56_000;
+
+/// The milliseconds into a day of a time (`EC::WorldTimer::MillisecondsOfDay` 0x00A35C90): the hour counts the minutes an
+/// hour has (5) x 60,000 ms and the minute 60,000 ms, as the exe has them; an hour above 23 counts as 23, a minute above 59 as
+/// 59 and a second above 59 as 56 s; `ms` is added as it is. The sum is the exe's 32-bit one, wrapping.
+pub const fn milliseconds_of_day(hour: u32, minute: u32, second: u32, ms: i32) -> i32 {
     let mut of_day = if hour < 24 {
-        minutes_per_hour * hour as i64 * 60_000
+        MINUTES_PER_HOUR.wrapping_mul(hour as i32).wrapping_mul(MINUTE_MS)
     } else {
-        minutes_per_hour * 0x150EA0
+        MINUTES_PER_HOUR.wrapping_mul(HOUR_OVER_MS)
     };
-    of_day += if minute < 60 { minute as i64 * 60_000 } else { 0x36_0420 };
-    of_day += if second < 60 {
-        second as i64 * 1000 + ms as i64
+    of_day = of_day.wrapping_add(if minute < 60 {
+        (minute as i32).wrapping_mul(MINUTE_MS)
     } else {
-        56_000 + ms as i64
-    };
-    days * DAY_MS + of_day
+        MINUTE_OVER_MS
+    });
+    of_day = of_day.wrapping_add(if second < 60 {
+        (second as i32).wrapping_mul(SECOND_MS)
+    } else {
+        SECOND_OVER_MS
+    });
+    of_day.wrapping_add(ms)
 }
 
 /// The timer a new game starts at: the constructor's `SetDate` (year 1340, month 6, day 1, 23:59:56), which `WorldTime`
@@ -4871,6 +4898,87 @@ mod tests {
         assert_eq!(
             date_time_ms(3, 4, 5, 1, 0, 0, 7),
             (3 * 336 + 3 * 28 + 4) * DAY_MS + 300_000 + 7
+        );
+    }
+
+    /// An hour below 24 adds hour x the minutes an hour has x 60,000 ms (0x00A35C9C, 0x00A35C9F).
+    #[test]
+    fn milliseconds_of_day_0x00a35c90_counts_an_hour_as_minutes_per_hour_minutes() {
+        assert_eq!(milliseconds_of_day(0, 0, 0, 0), 0);
+        assert_eq!(milliseconds_of_day(1, 0, 0, 0), MINUTES_PER_HOUR * MINUTE_MS);
+        assert_eq!(milliseconds_of_day(1, 0, 0, 0), 300_000);
+        assert_eq!(milliseconds_of_day(23, 0, 0, 0), 6_900_000);
+    }
+
+    /// An hour of 24 or more counts as hour 23 (0x00A35CA7).
+    #[test]
+    fn milliseconds_of_day_0x00a35c90_counts_an_hour_above_23_as_23() {
+        for hour in [24, 25, 1000, u32::MAX] {
+            assert_eq!(milliseconds_of_day(hour, 0, 0, 0), 6_900_000, "hour {hour}");
+            assert_eq!(
+                milliseconds_of_day(hour, 0, 0, 0),
+                milliseconds_of_day(23, 0, 0, 0),
+                "hour {hour}"
+            );
+        }
+    }
+
+    /// A minute below 60 adds 60,000 ms each (0x00A35CB6).
+    #[test]
+    fn milliseconds_of_day_0x00a35c90_adds_60000_ms_a_minute() {
+        assert_eq!(milliseconds_of_day(0, 1, 0, 0), 60_000);
+        assert_eq!(milliseconds_of_day(0, 59, 0, 0), 3_540_000);
+    }
+
+    /// A minute of 60 or more counts as minute 59 (0x00A35CC0).
+    #[test]
+    fn milliseconds_of_day_0x00a35c90_counts_a_minute_above_59_as_59() {
+        for minute in [60, 61, 1000, u32::MAX] {
+            assert_eq!(milliseconds_of_day(0, minute, 0, 0), 3_540_000, "minute {minute}");
+        }
+    }
+
+    /// A second below 60 adds 1,000 ms each (0x00A35CCE).
+    #[test]
+    fn milliseconds_of_day_0x00a35c90_adds_1000_ms_a_second() {
+        assert_eq!(milliseconds_of_day(0, 0, 1, 0), 1000);
+        assert_eq!(milliseconds_of_day(0, 0, 59, 0), 59_000);
+    }
+
+    /// A second of 60 or more counts as 56 s, not 59 (0x00A35CE3): less than second 59.
+    #[test]
+    fn milliseconds_of_day_0x00a35c90_counts_a_second_above_59_as_56() {
+        for second in [60, 61, 1000, u32::MAX] {
+            assert_eq!(milliseconds_of_day(0, 0, second, 0), 56_000, "second {second}");
+        }
+        assert!(milliseconds_of_day(0, 0, 60, 0) < milliseconds_of_day(0, 0, 59, 0));
+    }
+
+    /// The parts and the milliseconds, signed, add as 32-bit and wrap (0x00A35CDA, 0x00A35CE8).
+    #[test]
+    fn milliseconds_of_day_0x00a35c90_adds_ms_signed_and_wraps() {
+        assert_eq!(milliseconds_of_day(1, 2, 3, 4), 300_000 + 120_000 + 3000 + 4);
+        assert_eq!(milliseconds_of_day(99, 99, 99, 5), 6_900_000 + 3_540_000 + 56_000 + 5);
+        assert_eq!(milliseconds_of_day(0, 0, 1, -1500), -500);
+        assert_eq!(milliseconds_of_day(0, 0, 0, i32::MAX), i32::MAX);
+        assert_eq!(milliseconds_of_day(0, 0, 1, i32::MAX), i32::MIN + 999);
+        assert_eq!(
+            milliseconds_of_day(23, 59, 59, i32::MAX),
+            i32::MAX.wrapping_add(6_900_000 + 3_540_000 + 59_000)
+        );
+    }
+
+    /// `SetDateTime` (0x00A35E80) puts the time of day after the date's whole days; a negative time of day takes from them.
+    #[test]
+    fn milliseconds_of_day_0x00a35c90_follows_the_days_in_set_date_time() {
+        assert_eq!(
+            date_time_ms(1340, 6, 1, 23, 59, 56, 0),
+            450_380 * DAY_MS + i64::from(milliseconds_of_day(23, 59, 56, 0))
+        );
+        assert_eq!(date_time_ms(0, 1, 2, 0, 0, 0, -1), DAY_MS - 1);
+        assert_eq!(
+            date_time_ms(0, 1, 1, 24, 60, 60, 7),
+            i64::from(6_900_000 + 3_540_000 + 56_000 + 7)
         );
     }
 
