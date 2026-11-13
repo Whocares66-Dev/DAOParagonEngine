@@ -9,7 +9,7 @@
 //! stack, or this one among them. The places are made at an item ability's pending step and let go at its end (below).
 
 use super::{BITM_BASE, ITEM_PROPERTIES, MATERIAL_RULES, MATERIAL_TYPES};
-use crate::combat::TOTAL;
+use crate::combat::{TOTAL, read_unsigned};
 use crate::vm::events::{EventData, run_event};
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
@@ -237,6 +237,20 @@ impl Functions<'_> {
                 .item(item)
                 .is_some_and(|i| stack_free_to(i.stack, &i.reservations, creature))
     }
+
+    /// `GuiFSCommand::CreatureCanUseItem` 0x00715180, the interface's "<creature> <item>": [`Self::can_use_item`], the number
+    /// 1 or 0 the movie gets back (type 3, the byte widened, 0x0071527D..0x00715297). Both ids come in turn from one wide
+    /// stringstream's `operator>>` ([`read_unsigned`], 0x00715230 and 0x00715246), each preset 0xFFFFFFFF (0x00715228 and
+    /// 0x0071523E), which is no object, so an id not read finds nothing. The creature is any creature of the world
+    /// (`CClientExoApp::GetCreatureById` 0x005D58C0), the item any item (`GetItemById` 0x005D5870); either missing, no
+    /// answer (0x0071526F, 0x00715273).
+    pub fn creature_can_use_item(&mut self, args: &str) -> Option<bool> {
+        let mut rest = args;
+        let creature = read_unsigned(&mut rest)?;
+        let item = read_unsigned(&mut rest)?;
+        let creature_there = self.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature);
+        (creature_there && self.item(item).is_some()).then(|| self.can_use_item(creature, item))
+    }
 }
 
 /// A creature's place held for an item's use, at the pending step of an item ability (`CSSubActionHandler::UseAbilityPending`
@@ -412,5 +426,92 @@ mod tests {
         assert!(!reserve_for_use(&mut world, other, item));
         release_for_use(&mut world, hero, item);
         assert!(reserve_for_use(&mut world, other, item));
+    }
+
+    /// A world with a creature outside the party and an item of no owner, ready to use (no tables: nothing asked of them).
+    fn creature_and_item() -> (crate::world::World, u32, u32) {
+        let mut world = crate::world::World::default();
+        let creature = world.add(ObjectType::Creature, "stranger", "", OBJECT_INVALID, [0.0; 3]);
+        let item = world.add(ObjectType::Item, "sword", "", OBJECT_INVALID, [0.0; 3]);
+        world.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&Default::default()));
+        (world, creature, item)
+    }
+
+    /// `CreatureCanUseItem` 0x00715180 asked of the world.
+    fn ask(world: &mut crate::world::World, args: &str) -> Option<bool> {
+        Functions::new(world).creature_can_use_item(args)
+    }
+
+    /// 0x00715230, 0x00715246: the creature is read first, the item second; swapped, the item is taken for the creature and
+    /// nothing is found.
+    #[test]
+    fn creature_can_use_item_0x00715180_reads_the_creature_then_the_item() {
+        let (mut world, creature, item) = creature_and_item();
+        assert_eq!(ask(&mut world, &format!("{creature} {item}")), Some(true));
+        assert_eq!(ask(&mut world, &format!("{item} {creature}")), None);
+    }
+
+    /// 0x00715278..0x0071529B: with both there, the answer is `ForScript_CanUseItem`'s, false as well as true (a damaged item
+    /// is refused, 0x006AE8B0).
+    #[test]
+    fn creature_can_use_item_0x00715180_answers_can_use_item() {
+        let (mut world, creature, item) = creature_and_item();
+        assert_eq!(ask(&mut world, &format!("{creature} {item}")), Some(true));
+        world.get_mut(item).unwrap().item.as_mut().unwrap().damaged = true;
+        assert_eq!(ask(&mut world, &format!("{creature} {item}")), Some(false));
+    }
+
+    /// 0x0071526F: an id that is no creature (none, or an object of another type, 0x005D58C0) answers nothing.
+    #[test]
+    fn creature_can_use_item_0x00715180_without_a_creature_answers_nothing() {
+        let (mut world, _, item) = creature_and_item();
+        let placeable = world.add(ObjectType::Placeable, "p", "", OBJECT_INVALID, [0.0; 3]);
+        assert_eq!(ask(&mut world, &format!("999999 {item}")), None);
+        assert_eq!(ask(&mut world, &format!("{placeable} {item}")), None);
+    }
+
+    /// 0x00715273: an id that is no item (none, or an object that holds no item, 0x005D5870) answers nothing, even where
+    /// the creature is there.
+    #[test]
+    fn creature_can_use_item_0x00715180_without_an_item_answers_nothing() {
+        let (mut world, creature, _) = creature_and_item();
+        let placeable = world.add(ObjectType::Placeable, "p", "", OBJECT_INVALID, [0.0; 3]);
+        assert_eq!(ask(&mut world, &format!("{creature} 999999")), None);
+        assert_eq!(ask(&mut world, &format!("{creature} {placeable}")), None);
+        assert_eq!(ask(&mut world, &format!("{creature} {creature}")), None);
+    }
+
+    /// 0x00715228, 0x0071523E: an id not read stays 0xFFFFFFFF, no object; after a failed read the stream reads nothing
+    /// more, so a later number is not taken for either id.
+    #[test]
+    fn creature_can_use_item_0x00715180_an_unread_id_answers_nothing() {
+        let (mut world, creature, item) = creature_and_item();
+        assert_eq!(ask(&mut world, ""), None);
+        assert_eq!(ask(&mut world, &format!("{creature}")), None);
+        assert_eq!(ask(&mut world, &format!("{creature} abc {item}")), None);
+        assert_eq!(ask(&mut world, &format!("abc {creature} {item}")), None);
+        assert_eq!(ask(&mut world, &format!("{OBJECT_INVALID} {item}")), None);
+    }
+
+    /// 0x00454190: blanks are skipped, a number ends at its first non-digit, and a minus wraps modulo 2^32 ("-1" is
+    /// 0xFFFFFFFF, no object).
+    #[test]
+    fn creature_can_use_item_0x00715180_reads_as_the_unsigned_stream_does() {
+        let (mut world, creature, item) = creature_and_item();
+        assert_eq!(ask(&mut world, &format!(" \t{creature}  \t{item} ")), Some(true));
+        assert_eq!(ask(&mut world, &format!("{creature} {item}xyz")), Some(true));
+        let negative = format!("-{} -{}", creature.wrapping_neg(), item.wrapping_neg());
+        assert_eq!(ask(&mut world, &negative), Some(true));
+        assert_eq!(ask(&mut world, &format!("-1 {item}")), None);
+    }
+
+    /// 0x005D58C0: any creature of the world is asked, in the party or not.
+    #[test]
+    fn creature_can_use_item_0x00715180_answers_a_creature_outside_the_party() {
+        let (mut world, creature, item) = creature_and_item();
+        assert!(!crate::party::in_party(&world, creature));
+        assert_eq!(ask(&mut world, &format!("{creature} {item}")), Some(true));
+        let hero = world.hero();
+        assert_eq!(ask(&mut world, &format!("{hero} {item}")), Some(true));
     }
 }

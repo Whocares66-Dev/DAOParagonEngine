@@ -2265,14 +2265,19 @@ impl Host for Hook {
                 let data = crate::scripting::install_data::InstallData::new(&self.install, Some(&self.talks));
                 Some(ExternalValue::Number(f64::from(first_prereq_of(&data, args))).into())
             }
-            // "<creature> <item>" (CreatureCanUseItem 0x00715180 → `CCCreature::ForScript_CanUseItem` 0x006AE8B0): requirements.rs.
+            // "<creature> <item>": `GuiFSCommand::CreatureCanUseItem` 0x00715180, asked of the world's creature and item
+            // (`paragon_core::Functions::creature_can_use_item`), the number 1 or 0; either missing, no answer.
             "CreatureCanUseItem" => {
-                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
-                let (creature, item) = (*n.first()?, *n.get(1)? as u32);
-                let tree = self.tree.lock().unwrap();
-                let can =
-                    crate::ui::requirements::creature_can_use_item(&tree, &self.install, &self.talks, item, creature);
-                Some(ExternalValue::Bool(can).into())
+                let can = self.lend.with(|lent| {
+                    crate::scripting::with_functions(
+                        &mut lent.world,
+                        &self.install,
+                        &mut lent.cache,
+                        Some(&self.talks),
+                        |f| f.creature_can_use_item(args),
+                    )
+                })??;
+                Some(ExternalValue::Number(f64::from(u8::from(can))).into())
             }
             // "<item> <creature>" (0x00715440): requirements.rs. An item that is not there answers the empty string.
             "GetItemRequirements" => {

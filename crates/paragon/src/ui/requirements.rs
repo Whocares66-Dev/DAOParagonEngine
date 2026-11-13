@@ -47,39 +47,6 @@ fn total(member: &Member, property: i32) -> f32 {
     member.attributes.get(&property).map_or(0.0, |a| a.1)
 }
 
-/// `CreatureCanUseItem` (0x00715180 → `CCCreature::ForScript_CanUseItem` 0x006AE8B0), from what the screens hold: the script crate's
-/// steps ([`paragon_core::Functions`]' `creature_can_use_item`), a restriction's script answered ahead by [`conditions`] (the
-/// exe asks at each call; one not yet asked fails). False for no such item or creature.
-pub fn creature_can_use_item(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature: i64) -> bool {
-    let (Some(item), Some(member)) = (
-        tree.item(item),
-        tree.members.iter().find(|m| i64::from(m.id) == creature),
-    ) else {
-        return false;
-    };
-    if item.damaged || (paragon_core::has_item_ability(item.ability) && member.quickbar_locked_out) {
-        return false;
-    }
-    let data = InstallData::new(install, Some(talks));
-    let in_pool = tree.pool.iter().any(|(id, _)| *id == member.id);
-    if !ignore_item_requirements(item) {
-        for index in 0..paragon_core::requirement_count(&data, item.base_item) {
-            let (property, value) = requirement(&data, item, index, Some(member));
-            if !paragon_core::meets_item_requirement(total(member, property), value, in_pool) {
-                return false;
-            }
-        }
-    }
-    item.properties.iter().all(|&property| {
-        hashed(install, ITEM_PROPERTIES, property, 0x4FE5_E973).unwrap_or(0.0) as i32 != paragon_core::RESTRICTION
-            || tree
-                .item_conditions
-                .get(&(member.id, item.id, property))
-                .copied()
-                .unwrap_or(false)
-    })
-}
-
 /// A requirement's line: "Requires" (0x5213A), ": " (0x00B16B50, narrow, widened by 0x004C4140), the value truncated (0x008E34F0), then
 /// " " and the property's `NameStrID` (0xAFEA8EFB, format 0x00AF0CA4), or " ?(" and its `Label` (0x1F872A59, 0x00B16B48) and ")" for
 /// a property with none.
