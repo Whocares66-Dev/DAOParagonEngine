@@ -390,10 +390,12 @@ pub fn set_catch_up(world: &mut World, leader: u32, follower: u32) {
     if combat_state(world, follower) != 0 {
         return;
     }
-    let d = ((l.position[0] - o.position[0]).powi(2)
-        + (l.position[1] - o.position[1]).powi(2)
-        + (l.position[2] - o.position[2]).powi(2))
-    .sqrt();
+    // The difference in single precision (`SUBPS`, 0x00760491), its squares summed on the x87 stack unrounded, x² + y²
+    // then + z² (0x007604A5-0x007604B3), the sum stored as a float (0x007604B5) before its root (`_CIsqrt` 0x008E6240),
+    // itself stored as a float (0x007604C2), as `distance_2d` takes its two.
+    let [dx, dy, dz] = [0, 1, 2].map(|i| f64::from(l.position[i] - o.position[i]));
+    let sum = (dx * dx + dy * dy + dz * dz) as f32;
+    let d = f64::from(sum).sqrt() as f32;
     if d > CATCH_UP_FROM && !world.party_state.on_screen.contains(&follower) {
         world
             .party_state
@@ -869,16 +871,46 @@ mod tests {
     }
 
     /// `SetCatchUp` (0x00760460, 0x007604F2-0x0076050A): a follower out of combat, more than 2 m from the leader and off
-    /// the screen runs (distance - 2) / 2.5 m/s faster; the leader need not stand at the origin.
+    /// the screen runs (distance - 2) / 2.5 m/s faster, the float stored over the catch-up it had; the leader need not
+    /// stand at the origin.
     #[test]
     fn set_catch_up_0x00760460_gives_a_far_follower_off_the_screen_distance_less_2_over_2_5() {
         let (mut w, f) = party(1, [5.0, -7.0, 0.0]);
         let hero = w.hero();
         w.get_mut(hero).unwrap().position = [5.0, 5.0, 0.0];
+        w.party_state.catch_up.insert(f[0], 9.0);
         set_catch_up(&mut w, hero, f[0]);
         let want = (12.0 - CATCH_UP_FROM) / CATCH_UP_PER;
-        assert!((w.party_state.catch_up[&f[0]] - want).abs() < 1e-5);
-        assert!((w.party_state.catch_up[&f[0]] - 4.0).abs() < 1e-5);
+        assert_eq!(w.party_state.catch_up.get(&f[0]), Some(&want));
+        assert_eq!(want, 4.0);
+    }
+
+    /// `SetCatchUp` (TEST EAX,EAX 0x00760473, JZ 0x00760475): a follower with no combat data is out of combat and
+    /// catches up.
+    #[test]
+    fn set_catch_up_0x00760460_takes_a_follower_without_combat_data_as_out_of_combat() {
+        let (mut w, f) = party(1, [0.0, -7.0, 0.0]);
+        let hero = w.hero();
+        assert!(!w.get(f[0]).unwrap().state.contains_key("combat_state"));
+        set_catch_up(&mut w, hero, f[0]);
+        assert_eq!(w.party_state.catch_up.get(&f[0]), Some(&2.0));
+    }
+
+    /// `SetCatchUp` (FSTP 0x007604B5, FSTP 0x007604C2): the exact sum of the squares is rounded to a float once, then its
+    /// root. Each coordinate is 2 + 1701 * 2^-22, whose square loses 1701² * 2^-44 as a float; the three lost parts make
+    /// the sum one float higher (12 + 5104 * 2^-20), whose root is 14532442 * 2^-22, where squares and partial sums each
+    /// rounded give 14532441 * 2^-22.
+    #[test]
+    fn set_catch_up_0x00760460_rounds_the_sum_of_the_squares_once_then_the_root() {
+        let a = 2.0f32 + 1701.0 / 4_194_304.0;
+        let (mut w, f) = party(1, [a, a, a]);
+        let hero = w.hero();
+        set_catch_up(&mut w, hero, f[0]);
+        let d = 14_532_442.0f32 / 4_194_304.0;
+        let want = (d - CATCH_UP_FROM) / CATCH_UP_PER;
+        assert_eq!(w.party_state.catch_up.get(&f[0]), Some(&want));
+        let rounded_each = 14_532_441.0f32 / 4_194_304.0;
+        assert_ne!(want, (rounded_each - CATCH_UP_FROM) / CATCH_UP_PER);
     }
 
     /// `SetCatchUp` (0x00760483-0x007604BD): the distance is 3-D, the height counting: 3, 0, 4 away is 5 m, not 3.
@@ -1085,7 +1117,7 @@ mod tests {
     /// `SetCatchUp` (0x0076046D-0x0076047A): a follower whose combat state is non-zero, whatever its value, gets none.
     #[test]
     fn set_catch_up_0x00760460_gives_a_follower_in_combat_none() {
-        for state in [1, 2] {
+        for state in [1, 2, -1] {
             let (mut w, f) = party(1, [0.0, -12.0, 0.0]);
             let hero = w.hero();
             w.get_mut(f[0]).unwrap().state.insert("combat_state", state);
@@ -1094,14 +1126,21 @@ mod tests {
         }
     }
 
-    /// `SetCatchUp` (FCOMP 0x007604D4, JP 0x007604DD): only more than 2 m catches up; exactly 2 m, or nearer, gets none.
+    /// `SetCatchUp` (FCOMP 0x007604D4, TEST AH,5 0x007604DA, JP 0x007604DD): only more than 2 m catches up; exactly
+    /// 2 m, nearer, or a distance that is no number gets none.
     #[test]
     fn set_catch_up_0x00760460_gives_a_follower_within_2_m_none() {
-        for y in [-2.0, -1.9, 0.0] {
-            let (mut w, f) = party(1, [0.0, y, 0.0]);
+        for at in [
+            [0.0, -CATCH_UP_FROM, 0.0],
+            [0.0, 0.0, CATCH_UP_FROM],
+            [0.0, -1.9, 0.0],
+            [0.0, 0.0, 0.0],
+            [f32::NAN, 0.0, 0.0],
+        ] {
+            let (mut w, f) = party(1, at);
             let hero = w.hero();
             set_catch_up(&mut w, hero, f[0]);
-            assert!(w.party_state.catch_up.is_empty(), "{y}");
+            assert!(w.party_state.catch_up.is_empty(), "{at:?}");
         }
         let (mut w, f) = party(1, [0.0, -2.5, 0.0]);
         let hero = w.hero();
@@ -1143,11 +1182,13 @@ mod tests {
         }
     }
 
-    /// `SetCatchUp` (the one store, [follower+0xB0C] at 0x0076050A): the leader's catch-up is left as it was.
+    /// `SetCatchUp` (the leader's position alone read, 0x00760480-0x0076048A; the one store, [follower+0xB0C] at
+    /// 0x0076050A): the leader's combat state does not matter, and its catch-up is left as it was.
     #[test]
     fn set_catch_up_0x00760460_writes_only_the_followers_catch_up() {
         let (mut w, f) = party(1, [0.0, -12.0, 0.0]);
         let hero = w.hero();
+        w.get_mut(hero).unwrap().state.insert("combat_state", 1);
         w.party_state.catch_up.insert(hero, 3.0);
         set_catch_up(&mut w, hero, f[0]);
         assert_eq!(w.party_state.catch_up[&hero], 3.0);
