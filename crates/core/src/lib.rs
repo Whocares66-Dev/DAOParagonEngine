@@ -66,6 +66,7 @@ pub use items::{clear_newly_acquired, get_inventory_size};
 pub mod conversation;
 pub mod cutscene;
 pub mod floaty_stats;
+pub mod frame_effects;
 pub mod scene_object;
 pub mod screens;
 pub mod screenshot;

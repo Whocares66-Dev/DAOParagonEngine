@@ -4,6 +4,9 @@
 //! The exe refreshes the factor only when a camera is applied (`Renderer::ApplyCamera` 0x004597D0 and
 //! `ResolveVisibilityAndDraw` 0x00467050 call it with the frame's camera), so it keeps its last value across a frame
 //! that applies none, a camera of kind 3 (the exe returns at 0x0052E90D), and while a movie is captured.
+//!
+//! With it, an instance's level-of-detail distances, the parts' alpha reference, the cut trees' alpha, the billboards'
+//! light weight and the wind slot's tag (moved from the app's render/trees.rs, #392).
 
 use crate::GameMode;
 
@@ -68,6 +71,127 @@ impl TreeLodFactor {
             let factor = (capped * f64::from(self.detail)) as f32;
             factor * factor
         };
+    }
+}
+
+/// The double at 0x00AF6EA8 (255): `GetKindLod` (0x0052CE80) divides a part's GetLodValues alpha by it and the draws
+/// (0x0052DE10, 0x00530C20) multiply it back by it to the renderer's alpha reference, a byte.
+pub const ALPHA_REF_SCALE: f64 = 255.0;
+
+/// `SpeedTreeModel::DrawLeafInstance` (0x0052DE10; `DrawInstance` 0x00530C20 the same for the branches and fronds): the
+/// alpha reference (render state 9) a part is drawn with, from its GetLodValues alpha. `GetKindLod` (0x0052CEA2) stores
+/// alpha / 255 as a float; the draw multiplies that by 255 (0x0052DE94) and stores it as an integer with the control
+/// word set to truncate (0x0052DEA3 `OR 0xC00`, 0x0052DEB0 `FISTP`).
+pub fn draw_leaf_instance_alpha_ref(alpha: f32) -> f32 {
+    let stored = (f64::from(alpha) / ALPHA_REF_SCALE) as f32;
+    (f64::from(stored) * ALPHA_REF_SCALE).trunc() as f32
+}
+
+/// The MeshTag's low 16 bits: the alpha reference or billboard fade, 0 to 1, in 1/65535 (a byte's alpha is whole
+/// there: 65535 = 255 x 257).
+pub fn lod_tag(value: f32) -> u32 {
+    (value.clamp(0.0, 1.0) * 65535.0).round() as u32
+}
+
+/// The MeshTag's bits 16 to 21 for an instance's wind: which of the five winds it takes (`k` = the counter 0x00C31868
+/// post-incremented, mod 5, in the constructor 0x00531D00 at 0x00531DEE) and the offset g_fWindMatrixOffset (the
+/// instance's `rand() % 100`, +0x68, 0x005CBFB7; the matrix is picked by (index + offset) mod 6, so only its remainder
+/// is kept).
+pub fn wind_tag(k: u32, offset: u32) -> u32 {
+    ((k % 5) << 16) | ((offset % 6) << 19)
+}
+
+/// MSVC's `rand()` after `srand(seed)`, the `n`th value (1-based): the generator 0x00531E33 seeds with the time.
+pub fn msvc_rand(seed: u32, n: u32) -> u32 {
+    let mut state = seed;
+    let mut value = 0;
+    for _ in 0..n {
+        state = state.wrapping_mul(214_013).wrapping_add(2_531_011);
+        value = (state >> 16) & 0x7fff;
+    }
+    value
+}
+
+/// The offset every instance of an area takes (DAOLib dev/TREES.md 5): each constructor calls `srand(time)` and draws
+/// once, and `BuildTreeForests` (0x005CBFB7) draws the next, `% 100`, so it is the second value of the generator seeded
+/// by the second, one for all instances made in it.
+pub fn wind_offset(seconds: u32) -> u32 {
+    msvc_rand(seconds, 2) % 100
+}
+
+/// The billboards' light-versus-camera weight, g_vLightDiffuse.w (`UpdateShaderConstants` 0x00530DB0,
+/// 0x00530FE1..0x00531077): (1 - (L.x D.x + L.y D.y)) / 2, L the trees' light direction toward the sun and D the
+/// camera's direction, both in the game's axes, only x and y used and neither normalised. 0 looking along the horizontal
+/// pull toward the sun, 1 looking away. INFERRED (#169): that D is the camera's forward direction (the library's
+/// `GetCamera(position, direction)`). The game's L follows the shadow light while the shadow maps update
+/// (`ShadowMaps::Update` 0x00453A26); here it is the area's sun, which `LoadTrees` (0x005C8BEB) sets. Rounded as the
+/// exe rounds it: L.y D.y + L.x D.x + 0 stored as a float (0x0053105B), plus 1, times [`BILLBOARD_WEIGHT_HALF`] stored as
+/// a float (0x0053106F), taken from 1 (0x00531073).
+///
+/// The rest of `UpdateShaderConstants` and where it is: g_vLeafAngleScalars (0x00531387) is `tree_materials`'
+/// `leaf_scalars`; `UpdateAlphaMultiplier` (0x00531231) is [`cut_alpha`]; the light's direction and colour (0x00530DC1)
+/// are set once per material from the area's sun. Left: the eye's azimuth (0x00530F8D..0x00530FDB), which
+/// dao_tree.wesl's `eye_angles` works out and uses only by its sine and cosine, so the wrap into [0, 2 pi) changes
+/// nothing; the irradiance constants (`GetShaderMatrices` 0x00530DE8), there being no light probe for trees; and the
+/// constants made of SpeedTreeRT.DLL's data that the baker does not write and dao_tree.wesl's material has no field
+/// for: each part's diffuse scale (0x00530DF9..0x00530F4B, 0x00531307..0x00531364), the material ambient and
+/// diffuse colours (0x00530E92, 0x00530F03, 0x0053126F..0x00531302), the leaf lighting adjustment (0x00531238) and the
+/// billboards' normals, binormals and tangents (0x00531087..0x0053122B), whose place the billboard quad's own frame
+/// takes.
+pub fn billboard_weight(toward_sun: [f32; 3], forward: [f32; 3]) -> f32 {
+    let dot =
+        (f64::from(toward_sun[1]) * f64::from(forward[1]) + f64::from(toward_sun[0]) * f64::from(forward[0])) as f32;
+    let half = ((f64::from(dot) + 1.0) * BILLBOARD_WEIGHT_HALF) as f32;
+    1.0 - half
+}
+
+/// The double 0.5 at 0x00AE70F8 `UpdateShaderConstants` (0x00531069) halves the billboards' 1 + L.D by.
+pub const BILLBOARD_WEIGHT_HALF: f64 = 0.5;
+
+/// The alpha multiplier of a tree with collision objects while the roofs fade (`UpdateAlphaMultiplier` 0x0052CC60:
+/// max(cutoff 0x00BF73FC, 0.12 at 0x00AF6E98), for a model whose +0x1BC has bit 0x40000000, 0x0052CC84..0x0052CD3D).
+pub fn cut_alpha(cutoff: f32) -> f32 {
+    cutoff.max(0.12)
+}
+
+/// An instance's size for its levels of detail: the length of half its box times its scale
+/// (UpdateBoundingSphere 0x0052E360 stores it at +0x110, which SetLodDistances reads at 0x0052E263; not the
+/// .spt's size token, which is 100 for grass whose box is a few metres).
+pub fn lod_size(half_extent: [f32; 3], scale: f32) -> f32 {
+    let [x, y, z] = half_extent.map(|c| c * scale);
+    (x * x + y * y + z * z).sqrt()
+}
+
+/// An instance's near and far, between which its level of detail goes from 1 to 0 (0x0052E260):
+/// its size ([`lod_size`]), between 2 and 30, takes near from 15 to 20 m and far from 35 to 120 m,
+/// each times its draw distance's factor (near 0x00AF6E50: 1, 1.5, 2, 0.001; far 0x00AF6E60: 1,
+/// 1.5, 2, 0.004). The graphics detail's factor is not in them: it is in [`TreeLodFactor`]'s squared factor.
+pub fn lod_distances(size: f32, draw_distance: i32) -> (f32, f32) {
+    let (near_factor, far_factor) = match draw_distance {
+        1 => (1.5, 1.5),
+        2 => (2.0, 2.0),
+        3 => (0.001, 0.004),
+        _ => (1.0, 1.0),
+    };
+    let t = (size.clamp(2.0, 30.0) - 2.0) / 28.0;
+    (
+        // Near: between the least 15 and the most 20 (0x00BF73E0, 0x00BF73E4) by the size (0x0052E260), times the draw
+        // distance's factor (0x00AF6E50).
+        (15.0 + (20.0 - 15.0) * t) * near_factor,
+        // Far: between 35 and 120 (0x00BF73E8, 0x00BF73EC), times its factor (0x00AF6E60).
+        (35.0 + (120.0 - 35.0) * t) * far_factor,
+    )
+}
+
+/// The factor SetCameraAndLodFactor (0x0052E8F0) squares into near² and far² (0x00BF73F8) in the game modes 0 and 1,
+/// which SetGraphicsDetailLevel (0x00458EB0) sets by VideoOptions.GraphicsDetailLevel: 0.5, 1, 1.2, 1.5
+/// ([`TreeLodFactor::detail`]). Other modes also multiply by min(3, 60° / fov), in the host's `apply_tree_camera`.
+pub fn lod_factor(detail: i32) -> f32 {
+    match detail.clamp(0, 3) {
+        0 => 0.5,
+        1 => 1.0,
+        2 => 1.2,
+        _ => 1.5,
     }
 }
 
@@ -156,5 +280,80 @@ mod tests {
         lod.set_camera_and_lod_factor(Some(0.2), GameMode::Explore);
         assert_eq!(lod.squared, 2.25);
         assert_eq!(TreeLodFactor::default().squared, 1.0);
+    }
+
+    #[test]
+    fn lod_size_is_the_scaled_half_diagonal() {
+        // A box 6 x 8 x 0 across scaled by 0.5: half (3, 4, 0) x 0.5 has length 2.5, in the clamp's range.
+        let size = lod_size([3.0, 4.0, 0.0], 0.5);
+        assert!((size - 2.5).abs() < 1e-6);
+        // Below 2 the near and far are the least (15 and 35 m), above 30 the most (20 and 120).
+        assert_eq!(lod_distances(0.1, 0), (15.0, 35.0));
+        assert_eq!(lod_distances(99.0, 0), (20.0, 120.0));
+        assert_eq!(lod_distances(99.0, 2), (40.0, 240.0));
+    }
+
+    #[test]
+    fn cut_alpha_is_the_cutoff_at_least_0_12() {
+        assert_eq!(cut_alpha(0.0), 0.12);
+        assert_eq!(cut_alpha(0.5), 0.5);
+    }
+
+    /// 0x0053103C..0x00531077: 1 - f32((f32(L.y D.y + L.x D.x + 0) + 1) * 0.5), each float store where the exe has one.
+    #[test]
+    fn the_billboard_weight_is_rounded_as_the_exe_rounds_it() {
+        let (l, d) = ([0.3f32, 0.7, 0.0], [0.11f32, -0.9, 0.0]);
+        let dot = (f64::from(l[1]) * f64::from(d[1]) + f64::from(l[0]) * f64::from(d[0])) as f32;
+        let half = ((f64::from(dot) + 1.0) * BILLBOARD_WEIGHT_HALF) as f32;
+        assert_eq!(billboard_weight(l, d).to_bits(), (1.0 - half).to_bits());
+        // A dot so small that 1 + it is 1 as a float: the weight is a half exactly.
+        assert_eq!(billboard_weight([1e-9, 0.0, 0.0], [1.0, 0.0, 0.0]), 0.5);
+    }
+
+    /// 0x0053100D..0x00531024, 0x00531055: the exe copies x and y of both directions with z set to 0 (FLDZ), and adds
+    /// 0 x 0 for the z term.
+    #[test]
+    fn the_billboard_weight_reads_only_x_and_y() {
+        let flat = billboard_weight([0.6, 0.0, 0.0], [0.5, 0.0, 0.0]);
+        assert_eq!(billboard_weight([0.6, 0.0, 0.8], [0.5, 0.0, -0.9]), flat);
+        // Straight up and straight down: no x or y, a half.
+        assert_eq!(billboard_weight([0.0, 0.0, 1.0], [0.0, 0.0, -1.0]), 0.5);
+    }
+
+    /// 0x00530FEB, 0x00531028, 0x00531037: the normalised copies are not what the product reads; lengths count.
+    #[test]
+    fn the_billboard_weight_does_not_normalise() {
+        // A light of length 0.5 along x, looked along: 1 - (0.5 + 1) / 2.
+        assert_eq!(billboard_weight([0.5, 0.0, 0.0], [1.0, 0.0, 0.0]), 0.25);
+        // A light with z, whose x and y are short of 1: (0.6, 0) . (1, 0) = 0.6, not 1.
+        assert_eq!(billboard_weight([0.6, 0.0, 0.8], [1.0, 0.0, 0.0]), 1.0 - 0.8);
+        // Both long: 2 x 2 = 4, 1 - 2.5.
+        assert_eq!(billboard_weight([2.0, 0.0, 0.0], [2.0, 0.0, 0.0]), -1.5);
+    }
+
+    /// Looking along the light's horizontal pull: 0, against it: 1, across: a half.
+    #[test]
+    fn the_billboard_weight_is_0_along_1_against_a_half_across() {
+        let sun = [1.0f32, 0.0, 0.0];
+        assert_eq!(billboard_weight(sun, sun), 0.0);
+        assert_eq!(billboard_weight(sun, sun.map(|c| -c)), 1.0);
+        assert_eq!(billboard_weight(sun, [0.0, 1.0, 0.0]), 0.5);
+        assert_eq!(billboard_weight([0.0, 1.0, 0.0], [0.0, -1.0, 0.0]), 1.0);
+    }
+
+    /// MSVC's generator after srand(1): 41, 18467, 6334; the area's offset is its second value mod 100. A byte's alpha
+    /// survives the tag's 16 bits whole; the wind's bits sit above them.
+    #[test]
+    fn wind_tag_offset_and_generator() {
+        assert_eq!(msvc_rand(1, 1), 41);
+        assert_eq!(msvc_rand(1, 2), 18467);
+        assert_eq!(msvc_rand(1, 3), 6334);
+        assert_eq!(wind_offset(1), 18467 % 100);
+        for byte in 0..=255u32 {
+            let tag = lod_tag(byte as f32 / 255.0) | wind_tag(7, 13);
+            assert_eq!((tag & 0xffff) as f32 / 65535.0 * 255.0, byte as f32);
+            assert_eq!((tag >> 16) & 7, 2); // 7 % 5
+            assert_eq!((tag >> 19) & 7, 1); // 13 % 6
+        }
     }
 }

@@ -1,5 +1,7 @@
 //! A material object instance's rules (`Graphics::MaterialObjectInstance`): the material object an instance takes
-//! (`SetMaterialObject` 0x004F49B0) and the values its pass is given (`ApplyPassParameters` 0x004F3340).
+//! (`SetMaterialObject` 0x004F49B0) and the values its pass is given (`ApplyPassParameters` 0x004F3340); and the shader
+//! families the host's materials draw a pass's pixel shader with, and the draw groups' order (moved from the app's
+//! render/material.rs, #392).
 
 /// The material object an invalid one is replaced by: `MaterialObjectManager::GetDefaultMaterialName` (0x004F6F30), the
 /// string `FUN_00ACF000` makes at start-up.
@@ -170,6 +172,132 @@ pub fn add_texture_request(
         extension: extension.to_owned(),
         substitute,
     });
+}
+
+/// The game draws in the groups of `dadefaultsub.sub.xml` (packages/core/data/subqueuefiles.erf; core's SubmissionProgram,
+/// DAOLib #293; dev/EFFECTS.md, "The draw order"), in the order the file lists them: among them the sky dome (`SkyDome`,
+/// the clouds' draw among it), the water (`WaterPlanes`: "render water planes before everything else transparent"), and
+/// `TransparentGeometry`, the emitters and the transparent class sorted farthest first. Bevy sorts its one transparent
+/// phase by each mesh's view depth plus the material's bias (the sort key, `Transparent3d`'s distance), so a material is
+/// given a bias of its group's distance in groups from `TransparentGeometry`, `GROUP_STEP` a group, past any depth a level
+/// has: a water plane's middle can lie behind the camera (the Fade's, 1000 m square, put it after the anvil's fire and over
+/// the flames, #212). `group` is the group the program puts the material in, the one that claims it
+/// ([`daolib_sys::Materials::draw_group`]; a `keep copy` class draws it in an earlier group too) among `groups`
+/// ([`daolib_sys::Materials::draw_groups`]); 0 where it is in none or the program has no `TransparentGeometry`.
+pub fn order_bias(groups: &[String], group: Option<usize>) -> f32 {
+    let Some(transparent) = groups.iter().position(|g| g == "TransparentGeometry") else {
+        return 0.0;
+    };
+    group.map_or(0.0, |g| (g as f32 - transparent as f32) * GROUP_STEP)
+}
+
+/// The bias a group takes, per group from `TransparentGeometry` (see [`order_bias`]).
+pub const GROUP_STEP: f32 = 1.0e5;
+
+/// The pixel shader whose family draws a given one: an SM2_ shader whose listing does the same arithmetic as its
+/// shader model 3 twin (the constants and the instruction kinds compared, 2026-11-03; SM2 spells a `lrp`, an `abs` or a
+/// `mov` where SM3 has another form) is drawn by the twin's family. INFERRED (#169) for the water pair's specular
+/// guard, where SM3 has one `cmp` more than SM2, and for the vertex shaders' sameness, which is not compared.
+pub fn family_shader(pixel_shader: &str) -> &str {
+    const TWINS: &[&str] = &[
+        "black.psh",
+        "vista3.psh",
+        "sky.psh",
+        "clouds.psh",
+        "water0.psh",
+        "water0nospec.psh",
+        "waterflowing0.psh",
+        "lava0.psh",
+        "vfxchunky0.psh",
+        "reticle.psh",
+        "reticletint.psh",
+        "vfx0_addv.psh",
+        "vfx0_addv_alt.psh",
+        "vfx0_alt.psh",
+        "vfx0_atm.psh",
+        "vfx0_dba.psh",
+        "vfx0_volumetexture.psh",
+        "vfx0_vt_addv.psh",
+    ];
+    match pixel_shader.strip_prefix("sm2_") {
+        Some(rest) if TWINS.contains(&rest) => rest,
+        _ => pixel_shader,
+    }
+}
+
+/// [`DaoCharacterParams::variant`]'s x for HairAlpha.mat's hair cards (Hair0.psh).
+pub const HAIR_VARIANT: u8 = 3;
+
+/// [`DaoCharacterParams::variant`]'s x for Eye.mat's eyeball (Eye0.psh) and its lashes (Eyelash0.psh).
+pub const EYE_VARIANT: u8 = 6;
+
+pub const EYELASH_VARIANT: u8 = 7;
+
+/// [`DaoCharacterParams::variant`]'s x for HairAlpha.mat's LOD2 and LOD3 semantics (Hair2.vsh with Hair2.psh,
+/// Character.sta: opaque), a head's lower hair (model_lod.rs).
+pub const HAIR2_VARIANT: u8 = 8;
+
+/// [`DaoCharacterParams::variant`]'s x for Cloth.mat's Cloth1.psh with Cloth1.vsh (DAOElgaraShaders out-asm cloth1.vsh.fxo
+/// and cloth1.psh.fxo, fxc /dumpbin, read 2026-10-24), on a level's banners, flags and tent cloth: Ch1 (variant 5)'s four
+/// tints with the vertex's normal in place of the normal map (as Ch2), a heraldry map (smpHeraldry, s6) under the colour.
+/// DAMshOpqe2S.sta and, for the Blend semantic, DAMshNorm2S.sta: both cull nothing.
+pub const CLOTH_VARIANT: u8 = 9;
+
+/// [`DaoCharacterParams::variant`]'s x for the `multnt` shaders (Ch1MulTnt.psh and its Ch2, Alph and Em twins; listing of
+/// ch1multnt.psh from the install's shaders.erf, read against ch1notnt.psh and ch1.psh): Ch1ArmTnt's skin and tinted colours
+/// multiplied on the texture, `decal x skin x (1 + (tinted - 1) x (w.r + w.g + w.b))`, and Ch1's four-channel tinted highlight.
+pub const MULTNT_VARIANT: u8 = 10;
+
+/// Which of the game's character shaders draws a pixel shader (in lower case): 0 Ch1ArmTnt, 1 Ch1NoTnt, 5 Ch1
+/// (LerpedTint: helmets, weapons), 10 Ch1MulTnt. Each comes also as its Ch1Alph twin, which differs only in taking the
+/// decal's alpha times the opacity as its alpha (Ch1AlphArmTnt.psh against Ch1ArmTnt.psh), and as its Em twin, which adds the
+/// emissive mask as light (`character_emissive`); the four tints with `em`, `alph`, and both (`ch1alphemmultnt.psh`) are
+/// the install's. Each Ch2 shader is its Ch1 one's (`character_ch2`).
+pub fn character_variant(pixel_shader: &str) -> Option<u8> {
+    match pixel_shader {
+        // Weapon1 (Weapon.mat) is Ch1 with a heraldry texture under the albedo (lerped to it by its alpha, the
+        // highlight by the same) and an emissive mask added to the lit colour (weapon1.psh.asm lines 188-196):
+        // the emissive mask by `character_emissive`, the heraldry in the noise slot (`dao_character.wesl`).
+        "weapon1.psh" => return Some(5),
+        "cloth1.psh" => return Some(CLOTH_VARIANT),
+        _ => {}
+    }
+    let name = pixel_shader.strip_suffix(".psh")?;
+    let rest = name.strip_prefix("ch1").or_else(|| name.strip_prefix("ch2"))?;
+    let rest = rest.strip_prefix("alph").unwrap_or(rest);
+    let rest = rest.strip_prefix("em").unwrap_or(rest);
+    match rest {
+        "armtnt" => Some(0),
+        "notnt" => Some(1),
+        "" => Some(5),
+        "multnt" => Some(MULTNT_VARIANT),
+        _ => None,
+    }
+}
+
+/// Whether a character pixel shader reads the emissive mask (smpEmissiveMask, s4) and adds it to the lit colour as light:
+/// the `em` variants of Ch1, Ch2 and Weapon1 (DAOElgaraShaders' survey of Character.mat: `D * albedo + emissive`, then the
+/// highlights).
+pub fn character_emissive(pixel_shader: &str) -> bool {
+    ["ch1em", "ch2em", "ch1alphem", "ch2alphem"]
+        .iter()
+        .any(|prefix| pixel_shader.starts_with(prefix))
+        || pixel_shader == "weapon1.psh"
+}
+
+/// Whether a character pixel shader writes the decal's alpha times the opacity (a Ch1Alph or Ch2Alph one), where the
+/// others write the opacity alone; whether it is blended is its state's.
+pub fn writes_decal_alpha(pixel_shader: &str) -> bool {
+    pixel_shader.starts_with("ch1alph") || pixel_shader.starts_with("ch2alph")
+}
+
+/// Whether a character pixel shader is of the Ch2 family, which Char2.vsh feeds (Character.mat's L2 and L3 semantics, a
+/// part's lower models: model_lod.rs). Each is its Ch1 twin with the normal map's lines taken out and the vertex's
+/// normal, normalised, in their place (DAOElgaraShaders build/scratch/materials/listings: ch2armtnt.psh.asm against
+/// ch1armtnt.psh.asm, and every other pair of the sixteen, differ in nothing else once the registers are set aside;
+/// read 2026-10-23).
+pub fn character_ch2(pixel_shader: &str) -> bool {
+    pixel_shader.starts_with("ch2")
 }
 
 #[cfg(test)]
@@ -429,5 +557,58 @@ mod apply_material_params_tests {
         apply_material_params(Some(&node()), Some(&mut instance), false);
         apply_material_params(Some(&node()), Some(&mut instance), true);
         assert_eq!(instance, had);
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    fn groups() -> Vec<String> {
+        ["SkyDome", "WaterPlanes", "TransparentGeometry", "Overlay"]
+            .map(String::from)
+            .to_vec()
+    }
+
+    /// A group sorts by its distance in groups from TransparentGeometry, before it or after; a material no group takes
+    /// takes no bias.
+    #[test]
+    fn an_earlier_group_is_biased_by_its_distance_from_the_transparent_geometry() {
+        let groups = groups();
+        assert_eq!(order_bias(&groups, Some(0)), -2.0 * GROUP_STEP);
+        assert_eq!(order_bias(&groups, Some(1)), -GROUP_STEP);
+        assert_eq!(order_bias(&groups, Some(2)), 0.0);
+        assert_eq!(order_bias(&groups, Some(3)), GROUP_STEP);
+        assert_eq!(order_bias(&groups, None), 0.0);
+        assert_eq!(order_bias(&[], Some(0)), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod character_shader_tests {
+    use super::*;
+
+    /// The install's character pixel shaders by family: every Ch1 and Ch2 name with its tint, `alph` and `em` parts.
+    #[test]
+    fn the_character_shaders_are_told_apart() {
+        for (name, variant, emissive, alpha) in [
+            ("ch1armtnt.psh", 0, false, false),
+            ("ch2alphemarmtnt.psh", 0, true, true),
+            ("ch1notnt.psh", 1, false, false),
+            ("ch1alphemnotnt.psh", 1, true, true),
+            ("ch1.psh", 5, false, false),
+            ("ch1em.psh", 5, true, false),
+            ("ch2alphem.psh", 5, true, true),
+            ("ch1multnt.psh", MULTNT_VARIANT, false, false),
+            ("ch1alphmultnt.psh", MULTNT_VARIANT, false, true),
+            ("ch2emmultnt.psh", MULTNT_VARIANT, true, false),
+            ("ch1alphemmultnt.psh", MULTNT_VARIANT, true, true),
+        ] {
+            assert_eq!(character_variant(name), Some(variant), "{name}");
+            assert_eq!(character_emissive(name), emissive, "{name}");
+            assert_eq!(writes_decal_alpha(name), alpha, "{name}");
+        }
+        assert_eq!(character_variant("ch1multnt_vl.psh"), None);
+        assert_eq!(character_variant("eye0.psh"), None);
     }
 }
