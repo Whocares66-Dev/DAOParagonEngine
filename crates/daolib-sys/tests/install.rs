@@ -455,32 +455,57 @@ fn an_area_objects_own_fields() {
 /// A GFF V3.2 `.are` with one creature and one placeable, each with its TemplateResRef alone (DAOLib's
 /// tests/files_builder.h's Gff3 laid out by hand): the structs, fields, labels, field data, field indices and lists.
 fn bare_are() -> Vec<u8> {
+    are_with_interact_radius(None, None)
+}
+
+/// The GFF3 field type of a FLOAT, the only one CResGFF::ReadFieldFLOAT reads (`CMP dword ptr [EAX], 0x8`, 0x00A370E8).
+const GFF3_FLOAT: u32 = 8;
+
+/// `bare_are` with an InteractRadius field in the creature's struct, the placeable's, both or neither: each one's field
+/// type and the 32-bit data word the field holds in place.
+fn are_with_interact_radius(creature: Option<(u32, u32)>, placeable: Option<(u32, u32)>) -> Vec<u8> {
     let le = |out: &mut Vec<u8>, v: &[u32]| v.iter().for_each(|v| out.extend(v.to_le_bytes()));
     let (mut data, mut fields, mut structs) = (Vec::new(), Vec::new(), Vec::new());
     for name in ["gen00fl_dog", "genip_chest"] {
         data.push(name.len() as u8);
         data.extend(name.bytes());
     }
-    // Fields: 0 CreatureList, 1 PlaceableList (lists at 0 and 8), 2 and 3 TemplateResRef (11) at 0 and 12.
+    // Fields: 0 CreatureList, 1 PlaceableList (lists at 0 and 8), 2 and 3 TemplateResRef (11) at 0 and 12, and after
+    // them each InteractRadius there is (label 3).
     le(&mut fields, &[15, 0, 0, 15, 1, 8, 11, 2, 0, 11, 2, 12]);
-    // Structs: the top (its two fields by the indices at 0), the creature (4) and the placeable (9).
-    le(&mut structs, &[u32::MAX, 0, 2, 4, 2, 1, 9, 3, 1]);
+    let mut field_count = 4u32;
+    // The top's two fields by the indices at 0.
+    let mut indices = Vec::new();
+    le(&mut indices, &[0, 1]);
+    // Structs: the top, the creature (4) and the placeable (9). A struct of one field names it; one of two names where
+    // its fields' indices are.
+    le(&mut structs, &[u32::MAX, 0, 2]);
+    for (id, template, radius) in [(4u32, 2u32, creature), (9, 3, placeable)] {
+        match radius {
+            Some((kind, word)) => {
+                le(&mut fields, &[kind, 3, word]);
+                let at = indices.len() as u32;
+                le(&mut indices, &[template, field_count]);
+                le(&mut structs, &[id, at, 2]);
+                field_count += 1;
+            }
+            None => le(&mut structs, &[id, template, 1]),
+        }
+    }
     let mut labels = Vec::new();
-    for label in ["CreatureList", "PlaceableList", "TemplateResRef"] {
+    for label in ["CreatureList", "PlaceableList", "TemplateResRef", "InteractRadius"] {
         let mut l = label.as_bytes().to_vec();
         l.resize(16, 0);
         labels.extend(l);
     }
-    let mut indices = Vec::new();
-    le(&mut indices, &[0, 1]);
     let mut lists = Vec::new();
     le(&mut lists, &[1, 1, 1, 2]);
     let mut out = b"ARE V3.2".to_vec();
     let mut at = 56u32;
     for (part, count) in [
         (&structs, 3),
-        (&fields, 4),
-        (&labels, 3),
+        (&fields, field_count),
+        (&labels, 4),
         (&data, data.len() as u32),
         (&indices, indices.len() as u32),
         (&lists, lists.len() as u32),
@@ -492,6 +517,59 @@ fn bare_are() -> Vec<u8> {
         out.extend(part);
     }
     out
+}
+
+/// The InteractRadius of the creature and of the placeable of an `are_with_interact_radius`.
+fn interact_radii(creature: Option<(u32, u32)>, placeable: Option<(u32, u32)>) -> (Option<f32>, Option<f32>) {
+    let area = daolib_sys::Area::parse(&are_with_interact_radius(creature, placeable)).expect("parse the .are");
+    (
+        area.creatures[0].fields.interact_radius,
+        area.placeables[0].fields.interact_radius,
+    )
+}
+
+/// CResGFF::ReadFieldFLOAT (0x00A370C0) gives a type-8 field's data word as a float with found 1 (0x00A370E8 to
+/// 0x00A370FE): the instance's InteractRadius is the word's bits, whatever they are.
+#[test]
+fn a_float_field_reads_as_its_data_word() {
+    let (creature, placeable) = interact_radii(Some((GFF3_FLOAT, 1.5f32.to_bits())), Some((GFF3_FLOAT, 0x8000_0000)));
+    assert_eq!(creature.map(f32::to_bits), Some(1.5f32.to_bits()));
+    assert_eq!(placeable.map(f32::to_bits), Some(0x8000_0000), "-0 as stored, not 0");
+}
+
+/// A struct without the field gives the default with found 0 (GetStructField's null, 0x00A370E4): an instance lacking
+/// InteractRadius has none, and the field of the area's other instance is not its own.
+#[test]
+fn a_missing_float_field_is_not_found() {
+    let float = Some((GFF3_FLOAT, 2.25f32.to_bits()));
+    assert_eq!(interact_radii(float, None), (Some(2.25), None));
+    assert_eq!(interact_radii(None, float), (None, Some(2.25)));
+    assert_eq!(interact_radii(None, None), (None, None));
+}
+
+/// A field of the label whose type is not 8 is not read (0x00A370E8, 0x00A370EB): the default with found 0, for an Int
+/// or a Dword holding a float's bits and for a Double alike.
+#[test]
+fn a_field_of_another_type_is_not_read_as_a_float() {
+    let float = Some((GFF3_FLOAT, 3.0f32.to_bits()));
+    // BYTE 0, CHAR 1, WORD 2, SHORT 3, DWORD 4 and INT 5 hold their value in place.
+    for kind in [0, 1, 2, 3, 4, 5] {
+        let other = Some((kind, 1.5f32.to_bits()));
+        assert_eq!(interact_radii(other, float), (None, Some(3.0)), "type {kind}");
+        assert_eq!(interact_radii(float, other), (Some(3.0), None), "type {kind}");
+    }
+    // DWORD64 6, INT64 7 and DOUBLE 9 hold an offset into the field data, 0 here.
+    for kind in [6, 7, 9] {
+        assert_eq!(interact_radii(Some((kind, 0)), float), (None, Some(3.0)), "type {kind}");
+    }
+}
+
+/// Found is 1 with a type-8 field's value whatever the value (0x00A370F1) and 0 only with the default (0x00A37110): a
+/// Float of 0 is found, and is told from no field and from an Int of 0.
+#[test]
+fn a_float_field_of_zero_is_found() {
+    assert_eq!(interact_radii(Some((GFF3_FLOAT, 0)), None), (Some(0.0), None));
+    assert_eq!(interact_radii(Some((5, 0)), Some((GFF3_FLOAT, 0))), (None, Some(0.0)));
 }
 
 /// An instance without its own fields has none (DAOLib cc9b742, #263): the shim marks none present, so the template's
