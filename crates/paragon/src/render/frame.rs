@@ -187,6 +187,27 @@ struct Ramp {
     elapsed: f32,
 }
 
+impl Ramp {
+    /// FloatRamp::Advance 0x0045F080: while the time is short of the duration, `dt` is added and held at the duration
+    /// (0x0045F0B7); the ramp ends once the time over the duration is 1 or more (0x0045F0DB). A ramp not running forward
+    /// (no duration, or its time not short of it) is left. Whether it still runs.
+    fn advance(&mut self, dt: f32) -> bool {
+        let short = self.duration > 0.0 && self.elapsed < self.duration;
+        if !short {
+            return true;
+        }
+        self.elapsed += dt;
+        if self.duration < self.elapsed {
+            self.elapsed = self.duration;
+        }
+        // An unordered time keeps it running (0x0045F0DB's parity jump).
+        matches!(
+            (self.elapsed / self.duration).partial_cmp(&1.0),
+            Some(std::cmp::Ordering::Less) | None
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Float {
     value: f32,
@@ -1146,11 +1167,10 @@ impl FrameEffects {
             for instance in list.iter_mut().filter(|i| Self::runs(on, detail, i)) {
                 instance.time += real;
                 for float in &mut instance.floats {
-                    if let Some(ramp) = float.ramp.as_mut() {
-                        ramp.elapsed += real;
-                        if ramp.elapsed >= ramp.duration {
-                            float.ramp = None;
-                        }
+                    if let Some(ramp) = float.ramp.as_mut()
+                        && !ramp.advance(real)
+                    {
+                        float.ramp = None;
                     }
                 }
             }
@@ -2107,6 +2127,76 @@ mod tests {
         assert_eq!(this.get("Value"), -4.0);
         this.floats[0].ramp.as_mut().expect("ramp").elapsed = 2.0;
         assert_eq!(this.get("Value"), 3.0);
+    }
+
+    fn ramp(from: f32, duration: f32, elapsed: f32) -> Ramp {
+        Ramp {
+            from,
+            duration,
+            elapsed,
+        }
+    }
+
+    /// FloatRamp::Advance 0x0045F080: dt is added to the time, and the value is from + (to - from) * time / duration.
+    #[test]
+    fn a_ramp_advances_linearly() {
+        let mut float = Float {
+            value: 10.0,
+            ramp: Some(ramp(2.0, 4.0, 0.0)),
+        };
+        assert!(float.ramp.as_mut().expect("ramp").advance(1.0));
+        assert_eq!(float.ramp.expect("ramp").elapsed, 1.0);
+        assert_eq!(float.get_value(), 4.0);
+        assert!(float.ramp.as_mut().expect("ramp").advance(1.0));
+        assert_eq!(float.get_value(), 6.0);
+    }
+
+    /// The time is held at the duration (0x0045F0B7): a dt past the end does not overshoot, and the ramp ends.
+    #[test]
+    fn a_ramp_holds_its_time_at_the_duration() {
+        let mut r = ramp(0.0, 2.0, 1.5);
+        assert!(!r.advance(5.0));
+        assert_eq!(r.elapsed, 2.0);
+        let float = Float {
+            value: 8.0,
+            ramp: Some(r),
+        };
+        assert_eq!(float.get_value(), 8.0);
+    }
+
+    /// The ramp ends once time / duration is 1 or more (0x0045F0DB); the float then reads its own value (GetValue
+    /// 0x0045EDB0), through begin_frame.
+    #[test]
+    fn a_ramp_ends_at_a_ratio_of_one() {
+        let mut r = ramp(0.0, 2.0, 1.0);
+        assert!(!r.advance(1.0));
+        let mut r = ramp(0.0, 2.0, 1.0);
+        assert!(r.advance(0.5));
+        let mut effects = FrameEffects::default();
+        let mut i = holding(5.0);
+        i.floats[0].ramp = Some(ramp(1.0, 2.0, 1.0));
+        effects.first.push(i);
+        effects.begin_frame(1.0, false);
+        assert!(effects.first[0].floats[0].ramp.is_none());
+        assert_eq!(effects.first[0].get("Value"), 5.0);
+    }
+
+    /// A ramp with no duration above 0, or a time not short of it, is left as it is (0x0045F08A, 0x0045F099).
+    #[test]
+    fn a_ramp_not_running_forward_does_not_move() {
+        for (duration, elapsed) in [(0.0, 0.0), (-1.0, 0.0), (2.0, 2.0), (2.0, 3.0)] {
+            let mut r = ramp(0.0, duration, elapsed);
+            assert!(r.advance(1.0));
+            assert_eq!(r.elapsed, elapsed);
+        }
+    }
+
+    /// A ratio that is not a number does not end the ramp (0x0045F0DB's parity jump).
+    #[test]
+    fn an_unordered_ratio_keeps_the_ramp() {
+        let mut r = ramp(0.0, 2.0, 0.0);
+        assert!(r.advance(f32::NAN));
+        assert!(r.elapsed.is_nan());
     }
 
     /// SetAreaColorCurve 0x00458990: a curve the install has is loaded under the area's own name (0x004589BB).
