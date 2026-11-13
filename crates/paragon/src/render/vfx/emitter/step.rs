@@ -10,7 +10,7 @@ use bevy::math::Affine3A;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
 use paragon_core::emitter::{SpawnRates, apply_movement_spread, compute_spawn_count, on_contact, register_physics};
-use paragon_core::mesh_particle::{MeshParticleTarget, mesh_particle_update};
+use paragon_core::mesh_particle::{MeshParticleTarget, mesh_particle_apply_movement_spread, mesh_particle_update};
 use paragon_core::particle_orientation::{Axes, Eye, sprite_particle_update_orientation};
 use paragon_core::particle_pull::target_pull_direction;
 
@@ -320,12 +320,27 @@ pub(crate) fn step_emitter_over(
                 }
             }
         }
-        // The velocity turned now and then by the movement spread, first in UpdateOrientation (0x0057C7B0), for a spread
-        // other than 0 (ApplyMovementSpread 0x0057C340; a mesh particle's, the same motion: MeshParticle::Update 0x005AC5E0,
-        // ApplyMovementSpread 0x005ACB00, UpdateSpinAndMovementSpread 0x005ACCE0). It turns about the particle's axes as
-        // its last orientation left them (+0x40, +0x50, +0x60, before this step's spin): A then B; for a facing along its
-        // velocity or the world's Z, its normal then B; for any other facing, zero axes (0x0057C3C4).
-        if live.movement_spread.x != 0.0 || live.movement_spread.y != 0.0 {
+        // The velocity turned now and then by the movement spread, before the spin, and only with a spread in x or y.
+        // A mesh particle's is UpdateSpinAndMovementSpread's (0x005ACCF4-0x005ACD06), about the camera's forward x v and
+        // v x that (ApplyMovementSpread 0x005ACB00). A sprite's is UpdateOrientation's first work (0x0057C340,
+        // 0x0057C7CC-0x0057C7E8), about the particle's axes as its last orientation left them (+0x40, +0x50, +0x60):
+        // A then B; for a facing along its velocity or the world's Z, its normal then B; for any other, zero axes
+        // (0x0057C3C4).
+        let spreads = live.movement_spread.x != 0.0 || live.movement_spread.y != 0.0;
+        if !sprite {
+            if spreads {
+                let mut velocity = p.velocity.to_array();
+                mesh_particle_apply_movement_spread(
+                    &mut velocity,
+                    eye.forward,
+                    live.movement_spread.to_array(),
+                    live.movement_delay,
+                    h,
+                    &mut || random.raw(),
+                );
+                p.velocity = Vec3::from_array(velocity);
+            }
+        } else if spreads {
             let Axes { a, b, normal } = p.axes;
             let (first, second) = match SPREAD_FIRST_AXIS.get(emitter.orientation_behavior as usize) {
                 Some(SpreadAxis::A) => (a, b),
@@ -3254,6 +3269,51 @@ mod tests {
         let p = sim.particles[0];
         assert!(p.velocity.distance(Vec3::Y) < 1e-5, "{}", p.velocity);
         assert!(p.position.distance(Vec3::new(5.0, 1.5, 0.0)) < 1e-5, "{}", p.position);
+    }
+
+    /// UpdateSpinAndMovementSpread 0x005ACCE0 calls ApplyMovementSpread only with a spread in x or y (0x005ACCF4-0x005ACD06):
+    /// with both 0 a mesh particle draws nothing, however often the delay asks; with one, its draws are made.
+    #[test]
+    fn a_mesh_particle_spreads_only_with_a_spread_in_x_or_y() {
+        let mut emitter = Emitter {
+            life: 10.0,
+            mesh_particle_model: "mesh".to_string(),
+            inv_movement_spread_update_delay: 1000.0,
+            ..Emitter::default()
+        };
+        let a = Affine3A::IDENTITY;
+        let eye = Eye {
+            forward: [0.0, 1.0, 0.0],
+            ..Eye::default()
+        };
+        let run = |emitter: &Emitter| {
+            let mut sim = EmitterSim::bare(emitter);
+            sim.particles = vec![mesh_particle(Vec3::ZERO, Vec3::Z, 0.0)];
+            let mut random = Lcg::default();
+            step_emitter(
+                &mut sim,
+                emitter,
+                0.1,
+                a,
+                a,
+                a,
+                a,
+                None,
+                true,
+                None,
+                1.0,
+                &eye,
+                &mut random,
+            );
+            (sim.particles[0].velocity, random.0)
+        };
+        let (v, seed) = run(&emitter);
+        assert_eq!(seed, Lcg::default().0, "no draw");
+        assert_eq!(v, Vec3::Z);
+        emitter.movement_spread_x = 30.0;
+        let (v, seed) = run(&emitter);
+        assert_ne!(seed, Lcg::default().0, "the spread draws");
+        assert_ne!(v, Vec3::Z);
     }
 
     /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80 ages the particle before MeshParticle::Update, whose fall

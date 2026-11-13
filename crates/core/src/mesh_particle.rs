@@ -26,8 +26,61 @@ pub fn get_orientation(velocity: Vec3, up_axis: Vec3, roll_axis: Vec3, angle: f3
     turn * Quat::from_axis_angle(roll_axis, angle)
 }
 
+use crate::angle::{normalized, rotate_about_axis};
 
-use crate::angle::normalized;
+/// The double at 0x00AF7EB0 (`FMUL` at 0x005ACB38): 1/32767 as a float, widened; a draw's scale to [0, 1].
+pub const MESH_PARTICLE_UNIT_SCALE: f64 = 3.051_850_944_757_461_5e-5;
+
+/// The double at 0x00AF7EB8 (`FMUL` at 0x005ACC2B, 0x005ACC9C): 2/32767 as a float, widened; a draw's scale to [0, 2].
+pub const MESH_PARTICLE_SIGNED_SCALE: f64 = 6.103_701_889_514_923e-5;
+
+/// The double 1.0 at 0x00ADE218 (`FSUB` at 0x005ACC31, 0x005ACCA2) centring a draw on 0.
+pub const MESH_PARTICLE_SIGNED_SHIFT: f64 = 1.0;
+
+/// `GraphicsStructures::MeshParticle::ApplyMovementSpread` (0x005ACB00): now and then, the velocity turned by a random
+/// share of the spreads. `draw` gives the next 15 bits of the mesh particles' stream (MSVC's `rand`, 0x00C323A4).
+/// - A first draw times [`MESH_PARTICLE_UNIT_SCALE`], as a float, against the delay (params +0x4C) times `dt`, as a float:
+///   only at or under it does the rest run (`FCOMPP` / `TEST AH, 0x1` at 0x005ACB54; a NaN does not).
+/// - Two axes from the velocity before any turn: c1 = forward x v (the update context's +0x10, the camera's forward),
+///   then c2 = v x c1, each component a product difference on the x87 rounded to a float (0x005ACB61-0x005ACBE9); not
+///   made unit.
+/// - With the spread in x (params +0x44) not exactly 0 (a NaN is not, `TEST AH, 0x44` / `JNP` at 0x005ACBFD): a draw,
+///   s = rand x [`MESH_PARTICLE_SIGNED_SCALE`] - [`MESH_PARTICLE_SIGNED_SHIFT`] as a float, and v turned about c1 by
+///   s x spread (`RotateAboutAxis` 0x0053DFA0, at 0x005ACC50).
+/// - Then the same for the spread in y (+0x48) about c2 (0x005ACC64-0x005ACCCC), turning the turned v.
+pub fn mesh_particle_apply_movement_spread(
+    velocity: &mut [f32; 3],
+    forward: [f32; 3],
+    spread: [f32; 2],
+    delay: f32,
+    dt: f32,
+    draw: &mut impl FnMut() -> u32,
+) {
+    let chance = (f64::from(draw()) * MESH_PARTICLE_UNIT_SCALE) as f32;
+    if !(chance <= delay * dt) {
+        return;
+    }
+    let product_difference =
+        |a: f32, b: f32, c: f32, d: f32| (f64::from(a) * f64::from(b) - f64::from(c) * f64::from(d)) as f32;
+    let [vx, vy, vz] = *velocity;
+    let [ox, oy, oz] = forward;
+    let c1 = [
+        product_difference(oy, vz, oz, vy),
+        product_difference(vx, oz, vz, ox),
+        product_difference(vy, ox, vx, oy),
+    ];
+    let c2 = [
+        product_difference(vy, c1[2], vz, c1[1]),
+        product_difference(vz, c1[0], vx, c1[2]),
+        product_difference(vx, c1[1], vy, c1[0]),
+    ];
+    for (spread, axis) in [(spread[0], c1), (spread[1], c2)] {
+        if spread != 0.0 {
+            let s = (f64::from(draw()) * MESH_PARTICLE_SIGNED_SCALE - MESH_PARTICLE_SIGNED_SHIFT) as f32;
+            *velocity = rotate_about_axis(*velocity, axis, s * spread);
+        }
+    }
+}
 
 /// The float 1e-6 at 0x00AFDD34: the distance to the target from which the pull runs along it (0x005AC86C).
 pub const MESH_PARTICLE_NEAR: f32 = 1e-6;
@@ -308,6 +361,94 @@ mod tests {
         let (mut p, mut v, mut a) = (position, velocity, age);
         mesh_particle_update(&mut p, &mut v, &mut a, acceleration, world, gravity, target, dt);
         (p, v, a)
+    }
+
+    /// One spread of `velocity` under the camera's `forward`, the draws given in turn: the velocity after and how many were
+    /// drawn.
+    fn spread_with(
+        velocity: [f32; 3],
+        forward: [f32; 3],
+        spread: [f32; 2],
+        delay: f32,
+        dt: f32,
+        draws: &[u32],
+    ) -> ([f32; 3], usize) {
+        let mut v = velocity;
+        let mut used = 0;
+        mesh_particle_apply_movement_spread(&mut v, forward, spread, delay, dt, &mut || {
+            used += 1;
+            draws[used - 1]
+        });
+        (v, used)
+    }
+
+    /// The turn's share for a draw: rand x [`MESH_PARTICLE_SIGNED_SCALE`] - [`MESH_PARTICLE_SIGNED_SHIFT`] as a float.
+    fn share(draw: u32) -> f32 {
+        (f64::from(draw) * MESH_PARTICLE_SIGNED_SCALE - MESH_PARTICLE_SIGNED_SHIFT) as f32
+    }
+
+    /// 0x005ACB09-0x005ACB5B: the first draw x [`MESH_PARTICLE_UNIT_SCALE`] at or under delay x dt runs the spread; over it
+    /// the velocity is left, that one draw made. A delay of 0 still passes a draw of 0.
+    #[test]
+    fn the_spread_runs_when_its_draw_is_at_or_under_the_delay_times_dt() {
+        let v = [2.0, 0.0, 0.0];
+        let forward = [0.0, 0.0, 1.0];
+        let under = (0.5 / MESH_PARTICLE_UNIT_SCALE) as u32;
+        assert!(((f64::from(under) * MESH_PARTICLE_UNIT_SCALE) as f32) <= 0.5);
+        assert!(((f64::from(under + 1) * MESH_PARTICLE_UNIT_SCALE) as f32) > 0.5);
+        let (turned, used) = spread_with(v, forward, [1.0, 0.0], 1.0, 0.5, &[under, 0]);
+        assert_eq!(used, 2);
+        assert_ne!(turned, v);
+        assert_eq!(spread_with(v, forward, [1.0, 0.0], 1.0, 0.5, &[under + 1, 0]), (v, 1));
+        assert_eq!(spread_with(v, forward, [1.0, 0.0], 0.0, 0.5, &[0, 0]).1, 2);
+        assert_eq!(spread_with(v, forward, [1.0, 0.0], 0.0, 0.5, &[1, 0]), (v, 1));
+    }
+
+    /// 0x005ACB61-0x005ACBE9: c1 = forward x v and c2 = v x c1, from the unturned v, neither made unit: v = (2, 0, 0) under
+    /// forward +z gives c1 = (0, 2, 0) and c2 = (0, 0, 4).
+    #[test]
+    fn the_axes_are_forward_cross_v_and_v_cross_that_not_made_unit() {
+        let v = [2.0, 0.0, 0.0];
+        let forward = [0.0, 0.0, 1.0];
+        let (x, _) = spread_with(v, forward, [0.5, 0.0], 1.0, 1.0, &[0, 30000]);
+        assert_eq!(x, rotate_about_axis(v, [0.0, 2.0, 0.0], share(30000) * 0.5));
+        let (y, _) = spread_with(v, forward, [0.0, 0.5], 1.0, 1.0, &[0, 30000]);
+        assert_eq!(y, rotate_about_axis(v, [0.0, 0.0, 4.0], share(30000) * 0.5));
+    }
+
+    /// 0x005ACBEE-0x005ACC61: with spread x not 0, one draw's share s and v turned about c1 by s x spread x.
+    #[test]
+    fn the_x_spread_turns_about_c1_by_its_drawn_share() {
+        let v = [1.0, 0.0, 0.0];
+        let forward = [0.0, 0.0, 1.0];
+        for draw in [0, 9000, 32767] {
+            let (x, used) = spread_with(v, forward, [0.25, 0.0], 1.0, 1.0, &[0, draw]);
+            assert_eq!(used, 2);
+            assert_eq!(x, rotate_about_axis(v, [0.0, 1.0, 0.0], share(draw) * 0.25));
+        }
+        assert_eq!(share(0), -1.0);
+    }
+
+    /// 0x005ACC64-0x005ACCCC: spread y's own draw turns the already turned v, about c2 made from the unturned v.
+    #[test]
+    fn the_y_spread_turns_the_turned_velocity_about_the_unturned_c2() {
+        let v = [1.0, 0.0, 0.0];
+        let forward = [0.0, 0.0, 1.0];
+        let (both, used) = spread_with(v, forward, [0.5, 0.75], 1.0, 1.0, &[0, 5000, 25000]);
+        assert_eq!(used, 3);
+        let first = rotate_about_axis(v, [0.0, 1.0, 0.0], share(5000) * 0.5);
+        assert_eq!(both, rotate_about_axis(first, [0.0, 0.0, 1.0], share(25000) * 0.75));
+    }
+
+    /// 0x005ACBFD, 0x005ACC6E: a spread of exactly 0 draws nothing and turns nothing; a NaN one is not 0 and turns.
+    #[test]
+    fn a_zero_spread_draws_nothing_and_a_nan_one_turns() {
+        let v = [1.0, 0.0, 0.0];
+        let forward = [0.0, 0.0, 1.0];
+        assert_eq!(spread_with(v, forward, [0.0, 0.0], 1.0, 1.0, &[0]), (v, 1));
+        let (nan, used) = spread_with(v, forward, [f32::NAN, 0.0], 1.0, 1.0, &[0, 100]);
+        assert_eq!(used, 2);
+        assert!(nan.iter().any(|c| c.is_nan()));
     }
 
     /// A target at `position`, its pull `attraction` within `radius`, killing on a hit or not.
