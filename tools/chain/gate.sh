@@ -30,13 +30,14 @@ fail=0
 say() { if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 # What failed, from a build's or a test run's log on stdin: each error with where it is, each failed test and where it
 # panicked, and for a test binary that died, how (its exit code, the thread whose stack overflowed). The blame reads the
-# files named here, so a warning's place is left out: the app's standing warnings named files of batches that had
-# failed nothing (train 225707 listed seven such files beside the two that failed).
+# tests and files named here, so a warning's place is left out: the app's standing warnings named files of batches that
+# had failed nothing (train 225707 listed seven such files beside the two that failed). A line is kept to 300
+# characters: at 160 a long test's panic line lost the file it ends with (train 041128).
 failures() {
     sed 's/\x1b\[[0-9;]*m//g' | awk '
         match($0, /\(exit code: [^)]*\)/) {print "the test binary died " substr($0, RSTART, RLENGTH); next}
         /has overflowed its stack/ {print; next}
-        /^error/ {e = 1; print; next} /^warning/ {e = 0; next} /^ +-->/ {if (e) print; next} /panicked|FAILED/' | cut -c1-160 | head -16
+        /^error/ {e = 1; print; next} /^warning/ {e = 0; next} /^ +-->/ {if (e) print; next} /panicked|FAILED/' | cut -c1-300 | head -24
 }
 
 checks() {  # <base> <log dir>: the checks over the working tree against base
@@ -336,13 +337,14 @@ train)
                 break
             fi
             cp "$logs/try.txt" "$logs/suspect.txt"
-            # The batch whose files the errors name is dropped and the rest gated once; else the first half is tried.
+            # The batches whose files the errors name are dropped and the rest gated once; else the first half is tried.
             if [ -z "$blamed" ] && python "$CHAIN/train_pick.py" blame "$log" "$logs/try.txt" > "$logs/blamed.txt" && [ -s "$logs/blamed.txt" ]; then
                 blamed=1
-                echo "  failing batch: $(cut -d' ' -f2 "$logs/blamed.txt") (its files are in the errors; taken off the queue)"
+                echo "  failing batch: $(cut -d' ' -f2 "$logs/blamed.txt" | tr '\n' ' ')(its files are in the errors; taken off the queue)"
                 mark "$logs/blamed.txt"
                 grep -v -x -F -f "$logs/blamed.txt" "$logs/try.txt" > "$logs/rest.txt"; mv "$logs/rest.txt" "$logs/try.txt"
                 : > "$logs/suspect.txt"
+                [ -s "$logs/try.txt" ] || break  # every line of the train was named: nothing is left of it to gate
                 continue
             fi
             blamed=1

@@ -30,17 +30,34 @@ class Blame(unittest.TestCase):
 
     def test_names_the_one_batch_whose_file_the_errors_name(self):
         log = "error[E0061]: ...\n --> crates\\paragon\\src\\ui\\hud.rs:12:5\n"
-        self.assertEqual(train_pick.blame(log, self.rows, files), ["2", "port-b", "c3"])
+        self.assertEqual(train_pick.blame(log, self.rows, files), [["2", "port-b", "c3"]])
 
     def test_a_file_named_while_picking_is_not_an_error(self):
         log = ("SKIPPED c9 (conflict: crates/core/src/world.rs )\nPASS fmt\nFAIL workspace clippy and tests\n"
                "thread 't' panicked at crates\\paragon\\src\\ui\\hud.rs:6937:13:\n")
-        self.assertEqual(train_pick.blame(log, self.rows, files), ["2", "port-b", "c3"])
+        self.assertEqual(train_pick.blame(log, self.rows, files), [["2", "port-b", "c3"]])
 
-    def test_names_none_when_no_batch_or_several_match(self):
-        self.assertIsNone(train_pick.blame("FAIL tools tests\n", self.rows, files))
+    def test_names_each_batch_that_failed_in_a_file_of_its_own(self):
         both = "crates/core/src/world.rs:1\ncrates/paragon/src/ui/hud.rs:2\n"
-        self.assertIsNone(train_pick.blame(both, self.rows, files))
+        self.assertEqual(train_pick.blame(both, self.rows, files), self.rows)
+
+    def test_a_failing_test_is_put_on_the_batch_that_added_it_whoever_else_changed_its_file(self):
+        rows = self.rows + [["3", "port-c", "c5"]]
+        shared = dict(FILES, c5=["crates/paragon/src/ui/hud.rs"]).get  # c3 and c5 both change hud.rs
+        added = {"c1": {"world_keeps_its_rule"}, "c3": {"hud_shows_the_bar"}, "c5": {"hud_hides_the_bar"}}
+        log = ("FAIL workspace clippy and tests\ntest ui::hud::tests::hud_hides_the_bar ... FAILED\n"
+               "test world::tests::world_keeps_its_rule ... FAILED\n"
+               "thread 'ui::hud::tests::hud_hides_the_bar' (1) panicked at crates\\paragon\\src\\ui\\hud.rs:9:5:\n")
+        self.assertEqual(train_pick.blame(log, rows, shared, lambda c: added[c]), [rows[0], rows[2]])
+        # A failing test no batch of the train added was there before: the files decide, and here two share the file.
+        old = "FAIL workspace clippy and tests\ntest ui::hud::tests::there_before ... FAILED\npanicked at crates\\paragon\\src\\ui\\hud.rs:9:5:\n"
+        self.assertEqual(train_pick.blame(old, rows, shared, lambda c: added[c]), [])
+
+    def test_names_none_when_no_batch_is_named_or_two_changed_a_named_file(self):
+        self.assertEqual(train_pick.blame("FAIL tools tests\n", self.rows, files), [])
+        rows = self.rows + [["3", "port-c", "c5"]]  # c5 changes hud.rs too: which of the two broke it is not known
+        shared = dict(FILES, c5=["crates/paragon/src/ui/hud.rs"]).get
+        self.assertEqual(train_pick.blame("crates/core/src/world.rs:1\ncrates/paragon/src/ui/hud.rs:2\n", rows, shared), [])
 
 
 class Output(unittest.TestCase):

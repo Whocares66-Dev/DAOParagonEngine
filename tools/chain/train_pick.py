@@ -1,13 +1,13 @@
 """What the gate runner gates next, and which batch a failed train's errors name (gate.sh train).
 
   train_pick.py lane <pending>        the lines to gate now: a tool-only or urgent line alone, else all of them
-  train_pick.py blame <log> <tried>   the one line whose files the log's errors name, or nothing
+  train_pick.py blame <log> <tried>   the lines whose files the log's errors name, each file one line's alone, or nothing
 
 A pending file holds "<line number> <name> <commit>..." per line. A line is tool-only when every commit touches only
 tools/chain or .claude/skills: it needs no cargo build and cannot affect a code batch, so it goes first, alone (train
 102844: four proven port batches were rebuilt because one tool test failed). An `urgent-*` line (a master repair, a pin
-bump) goes first too. A failed train is put on the batch whose files the errors name; bisecting is for when no batch, or
-several, are named (2026-11-12: two trains bisected for 40 minutes each over one bad batch)."""
+bump) goes first too. A failed train is put on the batches whose files the errors name; bisecting is for when no batch
+is named, or two share a named file (2026-11-12: two trains bisected for 40 minutes each over one bad batch)."""
 import os
 import re
 import subprocess
@@ -37,13 +37,29 @@ def lane(rows, files=files_of):
     return rows
 
 
-def blame(log_text, rows, files=files_of):
-    """The one row whose commits touch a file the errors name, or None when none or several do. The errors are what
-    follows the first FAIL: the picking before it names files too (a skipped commit's conflict, the tools a train
-    changes), and train 173242, where one test failed, read those as errors and blamed no batch."""
-    named = {p.replace("\\", "/") for p in ERROR_PATH.findall(log_text[max(log_text.find("\nFAIL "), 0):])}
-    hit = [row for row in rows if named & {p for c in row[2:] for p in files(c)}]
-    return hit[0] if len(hit) == 1 else None
+def tests_of(commit):
+    """The names of the fns a commit adds, from the gate's worktree: its tests among them."""
+    r = subprocess.run(["git", "-C", os.environ.get("GATE_WORKTREE", "."), "show", "--format=", "-U0", commit],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return set(re.findall(r"^\+\s*(?:pub(?:\([^)]*\))? +)?fn (\w+)", r.stdout, re.M)) if r.returncode == 0 else set()
+
+
+def blame(log_text, rows, files=files_of, tests=tests_of):
+    """The rows a failed train is put on, or none (the bisect's to find). Where tests failed and each failing test was
+    added by one row of the train, those rows: three batches each failed a test of its own in train 041128, and for want
+    of a single name the train was bisected. Otherwise the rows whose commits touch a file the errors name, where each
+    such file is one row's alone. The errors are what follows the first FAIL: the picking before it names files too (a
+    skipped commit's conflict, the tools a train changes), and train 173242, where one test failed, read those as
+    errors and blamed no batch."""
+    errors = log_text[max(log_text.find("\nFAIL "), 0):]
+    failed = {name.split("::")[-1] for name in re.findall(r"^test (\S+) \.\.\. FAILED", errors, re.M)}
+    added = [(row, failed & {t for c in row[2:] for t in tests(c)}) for row in rows] if failed else []
+    if failed and all(sum(t in mine for _, mine in added) == 1 for t in failed):
+        return [row for row, mine in added if mine]
+    named = {p.replace("\\", "/") for p in ERROR_PATH.findall(errors)}
+    touched = [(row, named & {p for c in row[2:] for p in files(c)}) for row in rows]
+    shared = any(a & b for i, (_, a) in enumerate(touched) for _, b in touched[i + 1:])
+    return [] if shared else [row for row, hit in touched if hit]
 
 
 if __name__ == "__main__":
@@ -53,6 +69,5 @@ if __name__ == "__main__":
     if sys.argv[1] == "lane":
         print("\n".join(" ".join(r) for r in lane(lines(sys.argv[2]))))
     elif sys.argv[1] == "blame":
-        row = blame(open(sys.argv[2], encoding="utf-8", errors="replace").read(), lines(sys.argv[3]))
-        if row:
+        for row in blame(open(sys.argv[2], encoding="utf-8", errors="replace").read(), lines(sys.argv[3])):
             print(" ".join(row))
