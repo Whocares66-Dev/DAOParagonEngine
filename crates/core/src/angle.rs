@@ -444,23 +444,6 @@ pub fn degrees_to_radians(degrees: f32) -> f32 {
     (f64::from(degrees) * RADIANS_PER_DEGREE) as f32
 }
 
-/// `Vector3::RotateAboutAxis` (0x0053DFA0): `v` times the rotation matrix of `angle` radians about `axis`, the axis as
-/// given, not made unit: `cos I + sin [k]x + (1 - cos) k k^T` with its diagonal as `(k^2 - 1)(1 - cos) + 1`, so a zero
-/// axis scales by the cosine. The cosine, the sine and `1 - cos` are stored as floats (0x0053DFBD-0x0053DFD9), the rest
-/// carried on the x87 to each component's store.
-pub fn rotate_about_axis(v: [f32; 3], axis: [f32; 3], angle: f32) -> [f32; 3] {
-    let (sin, cos) = f64::from(angle).sin_cos();
-    let (s, c) = (f64::from(sin as f32), cos as f32);
-    let t = f64::from((1.0 - f64::from(c)) as f32);
-    let [kx, ky, kz] = axis.map(f64::from);
-    let [vx, vy, vz] = v.map(f64::from);
-    [
-        ((ky * s + kz * t * kx) * vz + (ky * t * kx - s * kz) * vy + ((kx * kx - 1.0) * t + 1.0) * vx) as f32,
-        ((ky * t * kz - kx * s) * vz + ((ky * ky - 1.0) * t + 1.0) * vy + (s * kz + ky * t * kx) * vx) as f32,
-        ((kz * t * kx - ky * s) * vx + (kx * s + ky * t * kz) * vy + ((kz * kz - 1.0) * t + 1.0) * vz) as f32,
-    ]
-}
-
 #[cfg(test)]
 mod exe_vector_tests {
     use super::*;

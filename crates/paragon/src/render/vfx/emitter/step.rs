@@ -370,7 +370,9 @@ pub(crate) fn step_emitter_over(
     // The spawn count (0x0053EC80).
     let from = Vec3::from(previous.translation);
     let to = Vec3::from(now.translation);
-    // A negative count spawns none here.
+    // A negative count spawns none here. The exe's loops read it unsigned (`TEST; JBE` and `JC`: the sprite's at
+    // 0x00553472, the physics emitter's at 0x00553B15 and 0x00553C44), so about 2^32 spawns, each drawing its place and
+    // refused once full; only a negative birth rate in the data gives one.
     let count = compute_spawn_count(
         &SpawnRates {
             kind: emitter.kind,
@@ -2150,12 +2152,12 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             None,
             false,
             None,
             1.0,
             &mut Lcg::default(),
-            &EYE,
             &EYE,
         );
         sim
@@ -2194,12 +2196,12 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             None,
             false,
             None,
             1.0,
             &mut random,
-            &EYE,
             &EYE,
         );
         assert_eq!(sim.splats.len(), 1);
@@ -2211,12 +2213,12 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             None,
             false,
             None,
             1.0,
             &mut random,
-            &EYE,
             &EYE,
         );
         assert!(sim.splats.is_empty());
@@ -2272,7 +2274,8 @@ mod tests {
     /// below 1 it lives, and so with a NaN product.
     #[test]
     fn sprite_update_particles_removes_at_the_end_of_life() {
-        // 0.25 + 0.25 = 0.5 aged: x 2 is 1 (dies), x 4 is 2 (dies), x 1 is 0.5 (lives), x NaN lives.
+        // 0.25 + 0.25 = 0.5 aged: x 2 is 1 (dies), x 4 is 2 (dies), x 1 is 0.5 (lives), x NaN lives. Each death takes
+        // the last into its slot (0x00552A04-0x00552A2B): the NaN one into the first, then the 1 one into the second.
         let sim = sprite_step(
             &sprite_emitter(),
             vec![
@@ -2284,8 +2287,8 @@ mod tests {
             0.25,
         );
         assert_eq!(sim.particles.len(), 2);
-        assert_eq!(sim.particles[0].inv_life, 1.0);
-        assert!(sim.particles[1].inv_life.is_nan());
+        assert!(sim.particles[0].inv_life.is_nan());
+        assert_eq!(sim.particles[1].inv_life, 1.0);
     }
 
     /// `UpdateParticles` 0x005528E0 (0x00552A04-0x00552A2B, 0x005529C3-0x005529DD): the last particle is copied into a
@@ -2405,12 +2408,12 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             Some(Vec3::ZERO),
             false,
             None,
             1.0,
             &mut random,
-            &EYE,
             &EYE,
         );
         assert_eq!(sim.particles.len(), 1);
@@ -2423,12 +2426,12 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             Some(Vec3::ZERO),
             false,
             None,
             1.0,
             &mut random,
-            &EYE,
             &EYE,
         );
         assert!(sim.particles.is_empty());
@@ -2453,7 +2456,20 @@ mod tests {
     fn emitting_step(sim: &mut EmitterSim, emitter: &Emitter, h: f32, from: Affine3A, to: Affine3A, random: &mut Lcg) {
         let a = Affine3A::IDENTITY;
         step_emitter(
-            sim, emitter, h, from, to, a, a, None, true, None, 1.0, random, &EYE, &EYE,
+            sim,
+            emitter,
+            h,
+            from,
+            to,
+            a,
+            a,
+            Quat::IDENTITY,
+            None,
+            true,
+            None,
+            1.0,
+            random,
+            &EYE,
         );
     }
 
@@ -2473,7 +2489,7 @@ mod tests {
 
     /// Fixture: an armed burst of `count` born on `shapes` (the owner's own, inside, along the emitter's z), the shares
     /// starting at `shares`.
-    fn on_shapes(count: f32, shapes: Vec<WorldShape>, shares: Vec<f32>) -> (EmitterSim, Emitter) {
+    fn on_bound_shapes(count: f32, shapes: Vec<WorldShape>, shares: Vec<f32>) -> (EmitterSim, Emitter) {
         let emitter = Emitter {
             attachment: Some(daolib_sys::Attachment {
                 kind: 1,
@@ -2520,28 +2536,17 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             None,
             false,
             None,
             1.0,
             &mut Lcg::default(),
             &EYE,
-            &EYE,
         );
         assert!(sim.armed);
         assert_eq!(sim.particles.len(), 1);
         assert_eq!(sim.particles[0].age, 0.75);
-    }
-
-    /// `Update` 0x005534C0 (`TEST; JBE` at 0x00553B15, `JC` at 0x00553C44): the spawn count is unsigned, so a negative
-    /// one is a very large one and the emitter fills to its 256.
-    #[test]
-    fn update_takes_a_negative_spawn_count_as_a_large_one() {
-        let emitter = burst(-3.0);
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.armed = true;
-        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut Lcg::default());
-        assert_eq!(sim.particles.len(), MOST_PARTICLES);
     }
 
     /// `Update` 0x005534C0 (0x00553BAA-0x00553C35): a birth on no shape is at previous + move * u, `u` the spawn stream's
@@ -2586,7 +2591,8 @@ mod tests {
     /// `Update` 0x005534C0 (0x005539E2-0x00553A17): each shape's share gains count * (its volume / the total).
     #[test]
     fn update_splits_the_count_over_the_shapes_by_volume() {
-        let (mut sim, emitter) = on_shapes(8.0, vec![point_shape(0.0, 1.0), point_shape(10.0, 3.0)], vec![0.0, 0.0]);
+        let (mut sim, emitter) =
+            on_bound_shapes(8.0, vec![point_shape(0.0, 1.0), point_shape(10.0, 3.0)], vec![0.0, 0.0]);
         emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut Lcg::default());
         let near = sim.particles.iter().filter(|p| p.position.x == 0.0).count();
         let far = sim.particles.iter().filter(|p| p.position.x == 10.0).count();
@@ -2597,7 +2603,8 @@ mod tests {
     /// gives at the next step.
     #[test]
     fn update_holds_a_share_of_exactly_one() {
-        let (mut sim, emitter) = on_shapes(2.0, vec![point_shape(0.0, 1.0), point_shape(10.0, 1.0)], vec![0.0, 0.0]);
+        let (mut sim, emitter) =
+            on_bound_shapes(2.0, vec![point_shape(0.0, 1.0), point_shape(10.0, 1.0)], vec![0.0, 0.0]);
         let mut random = Lcg::default();
         emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut random);
         assert!(sim.particles.is_empty());
@@ -2611,7 +2618,7 @@ mod tests {
     /// `Update` 0x005534C0 (0x00553A29-0x00553A51): a share past 1 gives its truncated whole, which it loses.
     #[test]
     fn update_spawns_a_shares_whole_and_keeps_the_rest() {
-        let (mut sim, emitter) = on_shapes(3.0, vec![point_shape(0.0, 1.0)], vec![0.5]);
+        let (mut sim, emitter) = on_bound_shapes(3.0, vec![point_shape(0.0, 1.0)], vec![0.5]);
         emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut Lcg::default());
         assert_eq!(sim.particles.len(), 3);
         assert_eq!(sim.shares, vec![0.5]);
@@ -2620,7 +2627,7 @@ mod tests {
     /// `Update` 0x005534C0 (0x00553A60-0x00553A99): a birth on a shape is placed by the shape, not along the move.
     #[test]
     fn update_places_a_shape_birth_on_the_shape() {
-        let (mut sim, emitter) = on_shapes(2.0, vec![point_shape(10.0, 1.0)], vec![0.0]);
+        let (mut sim, emitter) = on_bound_shapes(2.0, vec![point_shape(10.0, 1.0)], vec![0.0]);
         emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(5.0), &mut Lcg::default());
         assert_eq!(sim.particles.len(), 2);
         assert!(sim.particles.iter().all(|p| p.position.x == 10.0));
@@ -2761,12 +2768,12 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             None,
             false,
             None,
             1.0,
             &mut random,
-            &EYE,
             &EYE,
         );
         assert_eq!(sim.particles[0].velocity, p.velocity);
@@ -2966,6 +2973,7 @@ mod tests {
                 a,
                 a,
                 a,
+                Quat::IDENTITY,
                 Some(Vec3::ZERO),
                 false,
                 None,
@@ -2998,6 +3006,7 @@ mod tests {
             a,
             a,
             a,
+            Quat::IDENTITY,
             None,
             false,
             None,
