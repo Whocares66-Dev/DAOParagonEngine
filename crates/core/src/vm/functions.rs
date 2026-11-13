@@ -2437,6 +2437,77 @@ mod tests {
         assert_eq!(call(&mut world, v, 3), [1, 2, 0, 9]);
     }
 
+    /// SetEventFloat (0x006508F0, through `CDataArrays::SetFloat` 0x00A5B7D0) of `value` at `index` on `ev`: the event it
+    /// answers, and its floats.
+    fn set_event_float(w: &mut World, ev: Value, index: i32, value: f32) -> (Value, Vec<f32>) {
+        let out = crate::combat::tests::call(w, 0, SET_EVENT_FLOAT, &[ev, Value::Int(index), Value::Float(value)]);
+        let ev = out[0].clone();
+        let floats = match ev {
+            Value::Engine(Engine { id, .. }) => match w.engine(id) {
+                Some(EngineData::Event(e)) => e.floats.clone(),
+                other => panic!("{other:?}"),
+            },
+            ref other => panic!("{other:?}"),
+        };
+        (ev, floats)
+    }
+
+    /// GetEventFloat (0x00650860) of `ev` at `index`.
+    fn get_event_float(w: &mut World, ev: &Value, index: i32) -> Value {
+        crate::combat::tests::call(w, 0, GET_EVENT_FLOAT, &[ev.clone(), Value::Int(index)]).remove(0)
+    }
+
+    /// SetFloat on a holder with no float list makes one and stores into it (0x00A5B7F5-0x00A5B82A).
+    #[test]
+    fn set_float_makes_the_list_on_the_first_set() {
+        let mut world = World::default();
+        let ev = Functions::new(&mut world).event_value(EventData::new(5));
+        let (ev, floats) = set_event_float(&mut world, ev, 0, 1.5);
+        assert_eq!(floats, [1.5]);
+        assert_eq!(get_event_float(&mut world, &ev, 0), Value::Float(1.5));
+    }
+
+    /// An index inside the list replaces the float there alone, the size kept (0x00A5B849 JC, the store at 0x00A5B878).
+    #[test]
+    fn set_float_replaces_inside_the_list() {
+        let mut world = World::default();
+        let mut e = EventData::new(5);
+        e.floats = vec![1.0, 2.0, 3.0];
+        let ev = Functions::new(&mut world).event_value(e);
+        let (_, floats) = set_event_float(&mut world, ev, 1, 9.5);
+        assert_eq!(floats, [1.0, 9.5, 3.0]);
+    }
+
+    /// An index at or past the end grows the list to index + 1, the floats before it kept and the new slots between 0.0
+    /// (the resize at 0x00A5B84F), and stores at the index.
+    #[test]
+    fn set_float_grows_to_the_index_with_zeros() {
+        let mut world = World::default();
+        let mut e = EventData::new(5);
+        e.floats = vec![1.0, 2.0];
+        let ev = Functions::new(&mut world).event_value(e);
+        let (ev, floats) = set_event_float(&mut world, ev, 2, 3.0);
+        assert_eq!(floats, [1.0, 2.0, 3.0]);
+        let (ev, floats) = set_event_float(&mut world, ev, 5, 6.0);
+        assert_eq!(floats, [1.0, 2.0, 3.0, 0.0, 0.0, 6.0]);
+        assert_eq!(get_event_float(&mut world, &ev, 4), Value::Float(0.0));
+    }
+
+    /// Index -1 resizes the list to 0 (index + 1 wraps, 0x00A5B84B) and the float goes to the dummy (0x00A5B86F): the list is
+    /// empty, and every index reads back 0.0.
+    #[test]
+    fn set_float_at_minus_one_empties_the_list_and_loses_the_float() {
+        let mut world = World::default();
+        let mut e = EventData::new(5);
+        e.floats = vec![1.0, 2.0];
+        let ev = Functions::new(&mut world).event_value(e);
+        let (ev, floats) = set_event_float(&mut world, ev, -1, 7.0);
+        assert!(floats.is_empty());
+        for i in [-1, 0, 1] {
+            assert_eq!(get_event_float(&mut world, &ev, i), Value::Float(0.0));
+        }
+    }
+
     #[test]
     fn conversions() {
         assert_eq!(leading_int("  -42abc"), -42);
