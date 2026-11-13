@@ -132,10 +132,28 @@ pub(crate) fn show(
         });
     } else {
         t.credits_text = None;
-        if std::mem::take(&mut t.end_credits) {
-            music.write(MusicCommand::Theme("music/_menu".into()));
-        } else {
-            music.write(track("main"));
+        music.write(end_credits_music(&mut t));
+    }
+}
+
+/// The theme the credits' end puts back after the end-of-game credits (the wide string at 0x00AFED94, pushed at 0x005BBB2F).
+pub(crate) const END_CREDITS_THEME: &str = "music/_menu";
+
+/// The track the credits' end asks for otherwise (the wide string at 0x00AFEBD8, pushed at 0x005BBB82).
+pub(crate) const END_CREDITS_TRACK: &str = "main";
+
+/// `MusicController::EndCreditsMusic` (0x005BBB00), run by the credits' hide (`GUICredits::Close` 0x0071F620): with the
+/// end-of-game credits flag (+0x94, the tree's `end_credits`) the theme `music/_menu` (SetTheme 0x005BB510, false) and the
+/// flag cleared (0x005BBB64); else the track `main` in the theme playing (SetTrack 0x005B6D40 with 0, 0: no hand-back, at
+/// once), which the music refuses when no theme is set (+0x58 null, 0x005BBB80; `music::play_track`).
+pub(crate) fn end_credits_music(t: &mut crate::ui::tree::Tree) -> MusicCommand {
+    if std::mem::take(&mut t.end_credits) {
+        MusicCommand::Theme(END_CREDITS_THEME.into())
+    } else {
+        MusicCommand::Track {
+            name: END_CREDITS_TRACK.into(),
+            return_to_main: false,
+            delay: 0.0,
         }
     }
 }
@@ -231,6 +249,63 @@ mod tests {
         assert_eq!(t.credits_name, FIXTURE_ADDIN_FILE);
         assert!(t.credits_chargen);
         assert!(t.up(Screen::Credits));
+    }
+
+    /// EndCreditsMusic with +0x94 set: the theme `music/_menu`, and no track (it returns at 0x005BBB7B).
+    #[test]
+    fn the_credits_end_after_the_game_sets_the_menu_theme() {
+        let mut t = crate::ui::tree::Tree::default();
+        t.end_credits = true;
+        match end_credits_music(&mut t) {
+            MusicCommand::Theme(name) => assert_eq!(name, END_CREDITS_THEME),
+            other => panic!("expected the theme, got {other:?}"),
+        }
+    }
+
+    /// EndCreditsMusic clears +0x94 (0x005BBB64): a second close of the credits asks for the track `main`.
+    #[test]
+    fn the_credits_end_clears_the_end_of_game_flag_so_the_next_end_plays_main() {
+        let mut t = crate::ui::tree::Tree::default();
+        t.end_credits = true;
+        end_credits_music(&mut t);
+        assert!(!t.end_credits);
+        assert!(matches!(
+            end_credits_music(&mut t),
+            MusicCommand::Track { ref name, .. } if name == END_CREDITS_TRACK
+        ));
+    }
+
+    /// EndCreditsMusic without +0x94: SetTrack(`main`, 0, 0), at once and with no hand-back; no theme is set, and the
+    /// flag stays clear.
+    #[test]
+    fn the_credits_end_without_the_flag_asks_for_main_at_once_without_hand_back() {
+        let mut t = crate::ui::tree::Tree::default();
+        match end_credits_music(&mut t) {
+            MusicCommand::Track {
+                name,
+                return_to_main,
+                delay,
+            } => {
+                assert_eq!(name, END_CREDITS_TRACK);
+                assert!(!return_to_main);
+                assert_eq!(delay, 0.0);
+            }
+            other => panic!("expected the track, got {other:?}"),
+        }
+        assert!(!t.end_credits);
+    }
+
+    /// EndCreditsMusic reads only +0x94: the chargen flag (+0x95, which the credits' start reads) changes nothing at the
+    /// end and is left as it is.
+    #[test]
+    fn the_credits_end_ignores_the_chargen_flag() {
+        let mut t = crate::ui::tree::Tree::default();
+        t.credits_chargen = true;
+        assert!(matches!(
+            end_credits_music(&mut t),
+            MusicCommand::Track { ref name, .. } if name == END_CREDITS_TRACK
+        ));
+        assert!(t.credits_chargen);
     }
 
     /// With one entry the movie calls ShowCredits(0): the base file, no chargen music; before a refresh, or past the
