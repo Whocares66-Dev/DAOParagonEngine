@@ -483,6 +483,16 @@ impl Tree {
         self.finished = false;
     }
 
+    /// The screen Tab or Shift+Tab shows (`HandleMessage_CycleFullScreenGUIRightMessage` 0x00611890,
+    /// `HandleMessage_CycleFullScreenGUILeftMessage` 0x006117B0): only while exactly one full-screen GUI is up (the stack
+    /// +0x1E8 holds one id, 0x006117CC) and it is in the ring, the next or previous of [`CYCLE`]; else none, nothing to do.
+    pub fn cycle_full_screen_gui(&self, right: bool) -> Option<Screen> {
+        if !self.pushed.is_empty() {
+            return None;
+        }
+        self.screen.cycled(right)
+    }
+
     /// The last menu of the ring shown (`ShowAndPushScene`, 0x00610CE0: the id is kept at +0x1D0 when it is in the ring at
     /// +0x1D4, whether it was shown or pushed); a `DisplayLastFullScreenGUIMessage` shows it again.
     pub fn remember_ring(&mut self, screen: Screen) {
@@ -1869,6 +1879,68 @@ mod tests {
         for s in CYCLE {
             assert_eq!(Screen::named(s.name()), Some(s));
         }
+    }
+
+    /// HandleMessage_CycleFullScreenGUILeftMessage (0x006117B0): with one screen of the ring up, the one before it in the
+    /// ring is shown, ring[(n + i - 1) mod n] (0x00611832-0x00611838).
+    #[test]
+    fn cycle_full_screen_gui_left_0x006117b0_shows_the_ring_screen_before() {
+        let mut t = Tree::default();
+        for i in 1..CYCLE.len() {
+            t.show_screen(CYCLE[i]);
+            assert_eq!(t.cycle_full_screen_gui(false), Some(CYCLE[i - 1]), "{:?}", CYCLE[i]);
+        }
+        t.show_screen(Screen::Map);
+        assert_eq!(t.cycle_full_screen_gui(false), Some(Screen::Journal));
+    }
+
+    /// 0x006117B0: back from the ring's first screen wraps to its last (the n - 1 added before the mod, 0x00611832).
+    #[test]
+    fn cycle_full_screen_gui_left_0x006117b0_wraps_from_the_first_to_the_last() {
+        let mut t = Tree::default();
+        t.show_screen(CYCLE[0]);
+        assert_eq!(t.cycle_full_screen_gui(false), Some(CYCLE[CYCLE.len() - 1]));
+        assert_eq!(CYCLE[0], Screen::CharacterRecord);
+        assert_eq!(CYCLE[CYCLE.len() - 1], Screen::MainMenu);
+    }
+
+    /// 0x006117B0: with no full-screen GUI up, or more than one (a screen pushed over another), nothing cycles
+    /// (0x006117BB, 0x006117CF).
+    #[test]
+    fn cycle_full_screen_gui_left_0x006117b0_needs_exactly_one_screen_up() {
+        let mut t = Tree::default();
+        t.hide_all();
+        assert_eq!(t.cycle_full_screen_gui(false), None);
+        t.show_screen(Screen::Journal);
+        t.pushed.push(Screen::Inventory);
+        assert_eq!(t.cycle_full_screen_gui(false), None);
+        t.pushed.clear();
+        assert_eq!(t.cycle_full_screen_gui(false), Some(Screen::Inventory));
+    }
+
+    /// 0x006117B0: a full-screen GUI not in the ring does not cycle (VectorIndexOf -1, 0x0061180E).
+    #[test]
+    fn cycle_full_screen_gui_left_0x006117b0_leaves_a_screen_not_in_the_ring() {
+        let mut t = Tree::default();
+        for screen in [Screen::Skills, Screen::SpellsTalents] {
+            assert!(!CYCLE.contains(&screen));
+            t.show_screen(screen);
+            assert_eq!(t.cycle_full_screen_gui(false), None, "{screen:?}");
+        }
+    }
+
+    /// 0x006117B0 shows the screen by ShowOnlyFullScreen (0x00611740): every full screen popped, then it shown, so it is
+    /// the one screen up, and a second Shift+Tab steps on from it.
+    #[test]
+    fn cycle_full_screen_gui_left_0x006117b0_shows_the_screen_alone() {
+        let mut t = Tree::default();
+        t.show_screen(Screen::Inventory);
+        let next = t.cycle_full_screen_gui(false).unwrap();
+        t.show_screen(next);
+        assert_eq!(t.screen, Screen::CharacterRecord);
+        assert!(t.pushed.is_empty());
+        assert_eq!(t.top(), Screen::CharacterRecord);
+        assert_eq!(t.cycle_full_screen_gui(false), Some(Screen::MainMenu));
     }
 
     /// `GUISystem::GUISystem` 0x00524240 files `TestString` in the GUI node (0x005244B1-0x00524500), made from "Default"

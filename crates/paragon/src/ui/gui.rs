@@ -4395,13 +4395,7 @@ fn screen_message(
             );
         }
         "CycleFullScreenGUIRightMessage" | "CycleFullScreenGUILeftMessage" => {
-            let next = {
-                let t = tree.0.lock().unwrap();
-                t.pushed
-                    .is_empty()
-                    .then(|| t.screen.cycled(name.contains("Right")))
-                    .flatten()
-            };
+            let next = tree.0.lock().unwrap().cycle_full_screen_gui(name.contains("Right"));
             if let Some(next) = next {
                 return screen_message(
                     &format!("SetFullScreenGUI {}", next.name()),
