@@ -64,6 +64,12 @@ pub fn node_flags_after(node: u32, hidden: bool) -> (u32, bool) {
 pub struct ObjectFlags(pub u32);
 
 impl ObjectFlags {
+    /// `GraphicsStructures::Object::GetFlags` (0x0054F850): the whole flag word, as it stands (the same word `SetFlagBits`
+    /// and `ClearFlagBits` change).
+    pub const fn get_flags(&self) -> u32 {
+        self.0
+    }
+
     /// `SetFlagBits` (0x00549640): the bits on, and what to do (always asked, as the exe calls it whether or not the word
     /// changed; the answer is then empty).
     pub fn set_flag_bits(&mut self, mask: u32) -> FlagsChanged {
@@ -171,6 +177,29 @@ mod tests {
                 sync_proxy: false
             }
         );
+    }
+
+    /// `GetFlags` (0x0054F850) gives the whole word, unmasked, bits Paragon does not name included, and reading it
+    /// changes nothing.
+    #[test]
+    fn get_flags_returns_the_whole_word() {
+        let f = ObjectFlags(0x8000_4023);
+        assert_eq!(f.get_flags(), 0x8000_4023);
+        assert_eq!(f.get_flags(), 0x8000_4023);
+        assert_eq!(f, ObjectFlags(0x8000_4023));
+    }
+
+    /// The word `GetFlags` (0x0054F850) reads is the one `SetFlagBits` (0x00549640) ORs into and `ClearFlagBits`
+    /// (0x00549660) takes bits from (all at +0x258).
+    #[test]
+    fn get_flags_reads_the_word_set_and_clear_change() {
+        let mut f = ObjectFlags(0x100);
+        f.set_flag_bits(SHOWN | PROXY_ONLY);
+        assert_eq!(f.get_flags(), 0x100 | SHOWN | PROXY_ONLY);
+        f.clear_flag_bits(SHOWN);
+        assert_eq!(f.get_flags(), 0x100 | PROXY_ONLY);
+        f.clear_flag_bits(SUPPRESSED);
+        assert_eq!(f.get_flags(), 0x100 | PROXY_ONLY);
     }
 
     /// A node is synced with Umbra only when the verdict changes its flag word (0x005489A0).
