@@ -50,8 +50,8 @@ pub enum ContextCommand {
 impl ContextCommand {
     /// The fscommand of this name with its argument (`"<context> <message text>"` for the two messages', the text
     /// keeping its spaces), if it is one of these.
-    pub fn parse(name: &str, args: &str) -> Option<Self> {
-        let args = args.trim();
+    pub fn parse(name: &str, raw: &str) -> Option<Self> {
+        let args = raw.trim();
         let split = || args.split_once(' ').map(|(g, t)| (g.to_owned(), t.trim().to_owned()));
         Some(match name {
             "CreateContext" => Self::Create(args.to_owned()),
@@ -59,11 +59,22 @@ impl ContextCommand {
             "PopContext" => Self::Pop(args.to_owned()),
             "ActivateContext" => Self::Activate(args.to_owned()),
             "DeactivateContext" => Self::Deactivate(args.to_owned()),
-            "EnableGameMessage" => split().map(|(g, t)| Self::Enable(g, t))?,
+            "EnableGameMessage" => {
+                let (group, text) = Self::group_and_text(raw);
+                Self::Enable(group, text)
+            }
             "BlockGameMessage" => split().map(|(g, t)| Self::Block(g, t))?,
             "BlockGameMessagesByDefault" => Self::BlockByDefault(args.to_owned()),
             _ => return None,
         })
+    }
+
+    /// `EnableGameMessage`'s (0x0051C1B0) split of its argument, untrimmed: the group is what comes before the first
+    /// space (`wstring::find` 0x0051C1FD), the text all after it. With no space the find gives npos, so the group is
+    /// the whole argument and, npos + 1 wrapping to 0, so is the text.
+    fn group_and_text(args: &str) -> (String, String) {
+        let (group, text) = args.split_once(' ').unwrap_or((args, args));
+        (group.to_owned(), text.to_owned())
     }
 }
 
@@ -78,7 +89,8 @@ impl ContextCommands {
     }
 }
 
-/// The movies' commands applied, in the order they came. A name no group has is dropped by all but `CreateContext`.
+/// The movies' commands applied, in the order they came. A name no group has is dropped by all but `CreateContext`
+/// and `EnableGameMessage`, which make it.
 pub fn interface(commands: Res<ContextCommands>, mut modes: ResMut<InputModes>) {
     let commands = std::mem::take(&mut *commands.0.lock().unwrap());
     for command in commands {
@@ -105,10 +117,11 @@ pub fn interface(commands: Res<ContextCommands>, mut modes: ResMut<InputModes>) 
                     modes.pop(g);
                 }
             }
+            // `InputModes::Group` (0x00890C60) reaches the group through `GroupAt` (0x008909D0), the map's `operator[]`:
+            // a name no group has is made one.
             ContextCommand::Enable(name, text) => {
-                if let Some(g) = modes.named(&name) {
-                    modes.allow_text(g, &text);
-                }
+                let g = modes.create(&name);
+                modes.allow_text(g, &text);
             }
             ContextCommand::Block(name, text) => {
                 if let Some(g) = modes.named(&name) {
@@ -524,5 +537,86 @@ mod tests {
             ],
         );
         assert!(modes.allows_text("OpenMenuMessage"));
+    }
+
+    #[test]
+    fn enable_game_message_lets_the_text_through_its_group() {
+        let modes = run(
+            InputModes::default(),
+            &[
+                ("CreateContext", "MenuContext"),
+                ("EnableGameMessage", "MenuContext SelectResponseMessage 3"),
+                ("ActivateContext", "MenuContext"),
+            ],
+        );
+        assert!(modes.allows_text("SelectResponseMessage 3"));
+        assert!(!modes.allows_text("SelectResponseMessage 4"));
+    }
+
+    #[test]
+    fn enable_game_message_splits_at_the_first_space_untrimmed() {
+        let enable = |args| ContextCommand::parse("EnableGameMessage", args);
+        assert_eq!(
+            enable("MenuContext SelectResponseMessage 3"),
+            Some(ContextCommand::Enable(
+                "MenuContext".into(),
+                "SelectResponseMessage 3".into()
+            ))
+        );
+        assert_eq!(
+            enable("MenuContext  OpenMenuMessage "),
+            Some(ContextCommand::Enable("MenuContext".into(), " OpenMenuMessage ".into()))
+        );
+        assert_eq!(
+            enable(" MenuContext OpenMenuMessage"),
+            Some(ContextCommand::Enable("".into(), "MenuContext OpenMenuMessage".into()))
+        );
+    }
+
+    #[test]
+    fn enable_game_message_without_a_space_names_group_and_text_alike() {
+        assert_eq!(
+            ContextCommand::parse("EnableGameMessage", "OpenMenuMessage"),
+            Some(ContextCommand::Enable(
+                "OpenMenuMessage".into(),
+                "OpenMenuMessage".into()
+            ))
+        );
+        let modes = run(
+            InputModes::default(),
+            &[
+                ("EnableGameMessage", "OpenMenuMessage"),
+                ("ActivateContext", "OpenMenuMessage"),
+            ],
+        );
+        assert!(modes.allows_text("OpenMenuMessage"));
+    }
+
+    #[test]
+    fn enable_game_message_makes_a_group_for_an_unknown_name() {
+        let modes = run(
+            InputModes::default(),
+            &[("EnableGameMessage", "MenuContext OpenMenuMessage")],
+        );
+        assert!(modes.named("MenuContext").is_some());
+        assert!(!modes.allows_text("OpenMenuMessage"));
+        let modes = run(modes, &[("ActivateContext", "MenuContext")]);
+        assert!(modes.allows_text("OpenMenuMessage"));
+    }
+
+    #[test]
+    fn enable_game_message_again_keeps_the_groups_rules() {
+        let modes = run(
+            InputModes::default(),
+            &[
+                ("CreateContext", "MenuContext"),
+                ("EnableGameMessage", "MenuContext OpenMenuMessage"),
+                ("EnableGameMessage", "MenuContext CloseMenuMessage"),
+                ("EnableGameMessage", "MenuContext OpenMenuMessage"),
+                ("ActivateContext", "MenuContext"),
+            ],
+        );
+        assert!(modes.allows_text("OpenMenuMessage"));
+        assert!(modes.allows_text("CloseMenuMessage"));
     }
 }
