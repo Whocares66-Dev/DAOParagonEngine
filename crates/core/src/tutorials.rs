@@ -171,11 +171,15 @@ impl Default for TutorialControl {
 
 impl World {
     /// `GUI::GUIMainMenu::OnShow` (0x0072E130), the Escape menu's show, its part in the world: the module's tutorial control
-    /// (+0x498) has `Tutorials.Enabled` turned off (`SetEnabled(0)`, 0x0072E169), whatever the game mode. The exe asks for a
-    /// module and its control first (0x0072E139, 0x0072E14D); a world here always has both. The host's: the HUD's hide (the
-    /// menu's +0xB8, slot +0x74, 0x0072E179) and the scene's own show (`GUIScene::OnShow`, 0x0072E17E).
+    /// (+0x498) has `Tutorials.Enabled` turned off (`SetEnabled(0)`, 0x0072E169), whatever the game mode. With no module
+    /// (`GetModule` 0x005D4FC0 null, the jump at 0x0072E140) the flag is left as it was. The control's own null test
+    /// (0x0072E14D) is left: the control here is a value of the world's interface, always there. The host's: the HUD's hide
+    /// (the menu's +0xB8, slot +0x74, 0x0072E179), done with or without a module, and the scene's own show
+    /// (`GUIScene::OnShow`, 0x0072E17E).
     pub fn gui_main_menu_on_show(&mut self) {
-        self.interface.tutorials.enabled = false;
+        if self.get(self.module()).is_some() {
+            self.interface.tutorials.enabled = false;
+        }
     }
 }
 
@@ -277,10 +281,9 @@ impl TutorialControl {
             self.enabled = true;
         } else if (old == GameMode::Explore && new != GameMode::Gui && (new != GameMode::Loading || answer != 3))
             || old == GameMode::Gui
-            || new == GameMode::Pregame
         {
-            // Leaving explore (not into the GUI mode; into loading only unless the call answers 3), leaving the GUI mode (0x007188C0),
-            // the start menu (GM_PREGAME, 8). The Escape menu's show is [`World::gui_main_menu_on_show`].
+            // Leaving explore (not into the GUI mode; into loading only unless the call answers 3), leaving the GUI mode
+            // (0x007188C0). `SetEnabled`'s only other caller is the Escape menu's show ([`World::gui_main_menu_on_show`]).
             self.enabled = false;
         }
     }
@@ -520,7 +523,7 @@ mod tests {
         world.switch_mode(GameMode::Gui, false);
         world.switch_mode(GameMode::Explore, false);
         assert!(enabled(&world));
-        // The start menu.
+        // Explore left for the start menu.
         world.switch_mode(GameMode::Pregame, false);
         assert!(!enabled(&world));
     }
@@ -571,6 +574,63 @@ mod tests {
         assert_eq!(world.interface.tutorials.entries.len(), 1);
         world.leave_gui_mode();
         assert_eq!(world.interface.game_mode, GameMode::Explore);
+        assert!(world.interface.tutorials.enabled);
+    }
+
+    /// `GUIMainMenu::OnShow` 0x0072E130 with no module (`GetModule` null, the jump at 0x0072E140 past `SetEnabled`): the
+    /// tutorials are left as they were.
+    #[test]
+    fn with_no_module_the_escape_menus_show_leaves_the_tutorials() {
+        let mut world = World::default();
+        world.switch_mode(GameMode::Combat, false);
+        assert!(world.interface.tutorials.enabled);
+        let module = world.module();
+        world.destroy(module);
+        assert!(world.get(module).is_none());
+        world.gui_main_menu_on_show();
+        assert!(world.interface.tutorials.enabled);
+    }
+
+    /// `GUIMainMenu::OnShow` 0x0072E130 writes only the enabled flag (`SetEnabled` 0x00692E60: the control's +0x74): the
+    /// pages, the control's pause and the training step stay, and a second show changes nothing.
+    #[test]
+    fn the_escape_menus_show_touches_only_the_enabled_flag() {
+        let mut world = World::default();
+        world.switch_mode(GameMode::Combat, false);
+        let waiting = Some(Waiting {
+            step: 2,
+            kind: 5,
+            event: None,
+        });
+        {
+            let t = &mut world.interface.tutorials;
+            t.entries = vec![page(1, "x"), page(2, "y")];
+            t.paused = true;
+            t.waiting = waiting;
+        }
+        let (show, unpause) = (world.interface.tutorials.show, world.interface.tutorials.unpause);
+        for _ in 0..2 {
+            world.gui_main_menu_on_show();
+            let t = &world.interface.tutorials;
+            assert!(!t.enabled);
+            assert_eq!(titles(t), [1, 2]);
+            assert!(t.paused);
+            assert_eq!(t.waiting, waiting);
+            assert_eq!((t.show, t.unpause), (show, unpause));
+        }
+        assert_eq!(world.interface.game_mode, GameMode::Combat);
+    }
+
+    /// Entering the pregame mode is not a tutorial switch-off of its own: `SetEnabled` 0x00692E60 is called by explore's
+    /// enter and leave, the GUI mode's leave and the Escape menu's show (0x0072E130, which reads no mode), so combat left for
+    /// the start menu keeps the flag.
+    #[test]
+    fn combat_left_for_the_start_menu_keeps_the_tutorials_flag() {
+        let mut world = World::default();
+        world.switch_mode(GameMode::Combat, false);
+        assert!(world.interface.tutorials.enabled);
+        world.switch_mode(GameMode::Pregame, false);
+        assert_eq!(world.interface.game_mode, GameMode::Pregame);
         assert!(world.interface.tutorials.enabled);
     }
 
