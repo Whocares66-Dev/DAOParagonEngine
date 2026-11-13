@@ -45,8 +45,8 @@ pub struct ModelEffect(pub String);
 pub struct RoomEffect {
     pub model: String,
     pub scale: f32,
-    /// The record's user params (EnvModelUserParamList): the emitters that name one take its value as their
-    /// colour (lib-agent-2's flames note, 0x005413E0: mml_vUserColorMultiplier).
+    /// The record's user params (EnvModelUserParamList): an emitter that names one has its material's
+    /// mml_vUserColorMultiplier set to its value (0x005413E0, `paragon_core::object_node::set_user_parameters`).
     pub params: Vec<(String, [f32; 4])>,
     /// Its EnvModelCutAwayOverride is 2: the slot 0x148 call (0x00546650) set its owner's Object flag bit 8 (+0x258),
     /// so the area's cutoff writes its emitters' opacity (+0x4E0; DAOLib dev/CAMERA.md, "Object flag 8").
@@ -320,16 +320,24 @@ pub(crate) fn start_effects(
         // take it as the object's own (twice, as read).
         effect.scale = room.scale;
         effect.cut_away = room.cut_away;
-        for sim in &mut effect.emitters {
-            let name = &effect.asset.effect.items[sim.item]
-                .emitter
-                .as_ref()
-                .map(|e| e.user_param_name.clone());
-            if let Some(name) = name.as_ref().filter(|n| !n.is_empty())
-                && let Some((_, value)) = room.params.iter().find(|(n, _)| n.eq_ignore_ascii_case(name))
+        // Each emitter's material given the record's user parameter it names (ObjectNodeEmitter::SetUserParameters,
+        // 0x005413E0); an emitter is spawned only with a material, its instance.
+        for sim in &effect.emitters {
+            let (Some(emitter), Some(Some(material))) = (
+                effect.asset.effect.items[sim.item].emitter.as_ref(),
+                effect.asset.materials.get(sim.item),
+            ) else {
+                continue;
+            };
+            let Some(value) =
+                paragon_core::object_node::set_user_parameters(&emitter.user_param_name, true, &room.params)
+            else {
+                continue;
+            };
+            if let VfxMaterial::Sprite(handle) =
+                library.with_user_colour(&mut assets, material, Vec4::from_array(*value))
             {
-                sim.live.colour *= Vec4::from_array(*value);
-                sim.rest.colour *= Vec4::from_array(*value);
+                commands.entity(sim.mesh_entity).insert(MeshMaterial3d(handle));
             }
         }
         effect.held = true;

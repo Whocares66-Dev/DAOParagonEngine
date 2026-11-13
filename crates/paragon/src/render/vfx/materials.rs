@@ -81,6 +81,33 @@ impl EffectLibrary {
         )
     }
 
+    /// An emitter's material with its `mml_vUserColorMultiplier` set to `value` (`SetParameter` 0x004F3F40 from
+    /// `ObjectNodeEmitter::SetUserParameters` 0x005413E0, [`paragon_core::object_node::set_user_parameters`]), in place
+    /// of its own. A sprite family's is a copy of `material` made once per value (kept with the library's materials, so
+    /// the area's fog reaches it); the distortion's draws no such parameter, and a mesh emitter's particles are not drawn
+    /// with the node's instance (their batch overrides the material by its name, 0x0058346E), so both are as they were.
+    pub(crate) fn with_user_colour(
+        &mut self,
+        assets: &mut VfxAssets,
+        material: &VfxMaterial,
+        value: Vec4,
+    ) -> VfxMaterial {
+        let VfxMaterial::Sprite(base) = material else {
+            return material.clone();
+        };
+        let key = format!("{:?}/user {:?}", base.id(), value.to_array().map(f32::to_bits));
+        if let Some(Some(found)) = self.materials.get(&key) {
+            return found.clone();
+        }
+        let Some(mut made) = assets.materials.get(base).cloned() else {
+            return material.clone();
+        };
+        made.params.user_colour = value;
+        let made = VfxMaterial::Sprite(assets.materials.add(made));
+        self.materials.insert(key, Some(made.clone()));
+        made
+    }
+
     /// A weapon trail's material (trails.rs): its node's material object, drawn by its first pass, of the sprite
     /// families (Weapontrail.mat's Pass 0: VFX0.vsh and VFX0.psh under DAEmtNorm2SC.sta, SRCALPHA and INVSRCALPHA);
     /// none where that pass is not one of them.
