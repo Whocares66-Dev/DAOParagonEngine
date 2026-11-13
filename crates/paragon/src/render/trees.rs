@@ -1012,10 +1012,17 @@ fn still_wind() -> Image {
 /// camera's direction, both in the game's axes, only x and y used and neither normalised. 0 looking along the horizontal
 /// pull toward the sun, 1 looking away. INFERRED (#169): that D is the camera's forward direction (the library's
 /// `GetCamera(position, direction)`). The game's L follows the shadow light while the shadow maps update
-/// (`ShadowMaps::Update` 0x00453A26); here it is the area's sun, which `LoadTrees` (0x005C8BEB) sets.
+/// (`ShadowMaps::Update` 0x00453A26); here it is the area's sun, which `LoadTrees` (0x005C8BEB) sets. Rounded as the
+/// exe rounds it: L.y D.y + L.x D.x + 0 stored as a float (0x0053105B), plus 1, times [`BILLBOARD_WEIGHT_HALF`] stored as
+/// a float (0x0053106F), taken from 1 (0x00531073).
 fn billboard_weight(toward_sun: Vec3, forward: Vec3) -> f32 {
-    (1.0 - (toward_sun.x * forward.x + toward_sun.y * forward.y)) / 2.0
+    let dot = (f64::from(toward_sun.y) * f64::from(forward.y) + f64::from(toward_sun.x) * f64::from(forward.x)) as f32;
+    let half = ((f64::from(dot) + 1.0) * BILLBOARD_WEIGHT_HALF) as f32;
+    1.0 - half
 }
+
+/// The double 0.5 at 0x00AE70F8 `UpdateShaderConstants` (0x00531069) halves the billboards' 1 + L.D by.
+const BILLBOARD_WEIGHT_HALF: f64 = 0.5;
 
 /// Writes [`billboard_weight`] into each billboard material's `sun_color.w`, once a frame as the game does.
 fn tree_billboard_light(cameras: Query<&GlobalTransform, With<PathCamera>>, mut materials: ResMut<Assets<DaoTree>>) {
@@ -1713,15 +1720,96 @@ mod tests {
     }
 
     #[test]
-    fn cut_alpha_and_billboard_weight() {
-        use super::{billboard_weight, cut_alpha};
+    fn cut_alpha_is_the_cutoff_at_least_0_12() {
+        use super::cut_alpha;
         assert_eq!(cut_alpha(0.0), 0.12);
         assert_eq!(cut_alpha(0.5), 0.5);
-        // Looking along the pull toward the sun: 0, away from it: 1, across: a half.
+    }
+
+    /// 0x0053103C..0x00531077: 1 - f32((f32(L.y D.y + L.x D.x + 0) + 1) * 0.5), each float store where the exe has one.
+    #[test]
+    fn the_billboard_weight_is_rounded_as_the_exe_rounds_it() {
+        use super::{BILLBOARD_WEIGHT_HALF, billboard_weight};
+        let (l, d) = (Vec3::new(0.3, 0.7, 0.0), Vec3::new(0.11, -0.9, 0.0));
+        let dot = (f64::from(l.y) * f64::from(d.y) + f64::from(l.x) * f64::from(d.x)) as f32;
+        let half = ((f64::from(dot) + 1.0) * BILLBOARD_WEIGHT_HALF) as f32;
+        assert_eq!(billboard_weight(l, d).to_bits(), (1.0 - half).to_bits());
+        // A dot so small that 1 + it is 1 as a float: the weight is a half exactly.
+        assert_eq!(billboard_weight(Vec3::new(1e-9, 0.0, 0.0), Vec3::X), 0.5);
+    }
+
+    /// 0x0053100D..0x00531024, 0x00531055: the z of both directions are not read.
+    #[test]
+    fn the_billboard_weight_reads_only_x_and_y() {
+        use super::billboard_weight;
+        let flat = billboard_weight(Vec3::new(0.6, 0.0, 0.0), Vec3::new(0.5, 0.0, 0.0));
+        assert_eq!(
+            billboard_weight(Vec3::new(0.6, 0.0, 0.8), Vec3::new(0.5, 0.0, -0.9)),
+            flat
+        );
+        // Straight up and straight down: no x or y, a half.
+        assert_eq!(billboard_weight(Vec3::Z, Vec3::NEG_Z), 0.5);
+    }
+
+    /// 0x00530FEB, 0x00531028, 0x00531037: the normalised copies are not what the product reads; lengths count.
+    #[test]
+    fn the_billboard_weight_does_not_normalise() {
+        use super::billboard_weight;
+        // A light of length 0.5 along x, looked along: 1 - (0.5 + 1) / 2.
+        assert_eq!(billboard_weight(Vec3::new(0.5, 0.0, 0.0), Vec3::X), 0.25);
+        // A light with z, whose x and y are short of 1: (0.6, 0) . (1, 0) = 0.6, not 1.
+        assert_eq!(billboard_weight(Vec3::new(0.6, 0.0, 0.8), Vec3::X), 1.0 - 0.8);
+        // Both long: 2 x 2 = 4, 1 - 2.5.
+        assert_eq!(
+            billboard_weight(Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)),
+            -1.5
+        );
+    }
+
+    /// Looking along the light's horizontal pull: 0, against it: 1, across: a half.
+    #[test]
+    fn the_billboard_weight_is_0_along_1_against_a_half_across() {
+        use super::billboard_weight;
         let sun = Vec3::new(1.0, 0.0, 0.0);
         assert_eq!(billboard_weight(sun, sun), 0.0);
         assert_eq!(billboard_weight(sun, -sun), 1.0);
         assert_eq!(billboard_weight(sun, Vec3::Y), 0.5);
+        assert_eq!(billboard_weight(Vec3::Y, Vec3::NEG_Y), 1.0);
+    }
+
+    /// 0x0053136A..0x00531387: g_vLeafAngleScalars is (rock, rustle, 0, 0).
+    #[test]
+    fn the_leaf_angle_scalars_are_rock_rustle_0_0() {
+        use super::{TreeAssets, tree_materials};
+        use crate::render::material::{DaoTree, TreePart};
+        use crate::render::render_path::{AreaLook, Vanilla};
+        let mut meshes = Assets::<Mesh>::default();
+        let mut trees = Assets::<DaoTree>::default();
+        let mut image = |_: &str, _: bool| None;
+        let assets = TreeAssets {
+            meshes: &mut meshes,
+            trees: &mut trees,
+            image: &mut image,
+            flat_normal: Handle::default(),
+            wind: Handle::default(),
+        };
+        let materials = tree_materials(
+            TreePart::Leaf,
+            "",
+            "",
+            Vec4::ONE,
+            None,
+            [0.4, 1.5],
+            &AreaLook::default(),
+            &mut { assets },
+        );
+        let Vanilla::Tree(handle) = materials.vanilla else {
+            panic!("not a tree material");
+        };
+        assert_eq!(
+            trees.get(&handle).unwrap().params.leaf_scalars,
+            Vec4::new(0.4, 1.5, 0.0, 0.0)
+        );
     }
 
     #[test]
