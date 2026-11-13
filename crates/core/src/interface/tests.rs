@@ -3245,3 +3245,197 @@ fn update_online_statistic_takes_five_arguments_and_returns_nothing() {
     let (stack, _) = update_online_statistic("STAT", 1, 7, 1.5, "text");
     assert_eq!(stack, [Value::Int(42), Value::Int(43)]);
 }
+
+/// An achievements table of the tests of `OnlineFeatures::InitializeOfflineAchievements` (0x00486B80): its rows in order,
+/// each its `ID`, its `AchievementID` and its `UnlockedAt`; `None` for no table at all.
+struct OfflineAchievements(Option<Vec<(i32, String, Option<i32>)>>);
+
+impl OfflineAchievements {
+    fn rows(rows: &[(i32, &str, Option<i32>)]) -> Self {
+        Self(Some(
+            rows.iter().map(|&(id, name, at)| (id, name.to_owned(), at)).collect(),
+        ))
+    }
+    fn row(&self, table: i32, id: i32) -> Option<&(i32, String, Option<i32>)> {
+        self.0.as_ref().filter(|_| table == 268)?.iter().find(|r| r.0 == id)
+    }
+}
+
+impl crate::world::game::Data for OfflineAchievements {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        self.row(table, row).filter(|_| column == "UnlockedAt")?.2
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        self.row(table, row)
+            .filter(|_| column == "AchievementID")
+            .map(|r| r.1.clone())
+    }
+    fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+        self.0.as_ref().filter(|_| table == 268).map(|rows| rows.len() as i32)
+    }
+    fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+        let rows = self.0.as_ref().filter(|_| table == 268)?;
+        rows.get(usize::try_from(index).ok()?).map(|r| r.0)
+    }
+}
+
+/// Runs one achievement command with its arguments (pushed last first) against the table; what it left on the stack.
+fn offline_achievement_command(
+    world: &mut World,
+    table: &OfflineAchievements,
+    command: u16,
+    arguments: Vec<Op>,
+) -> Vec<Value> {
+    let mut functions = Functions::new(world);
+    functions.data = Some(table);
+    let args = arguments.len() as _;
+    let mut ops = arguments;
+    ops.push(Op::Action { command, args });
+    ops.push(Op::Retn);
+    let mut machine = Machine::default();
+    machine
+        .run(&Arc::new(Script::assemble("test", ops)), &mut functions)
+        .unwrap();
+    machine.stack().to_vec()
+}
+
+/// `IncrementAchievementCountByID(id, by)` against the table: its answer.
+fn offline_increment(world: &mut World, table: &OfflineAchievements, id: i32, by: i32) -> Vec<Value> {
+    offline_achievement_command(world, table, INCREMENT_ACHIEVEMENT_COUNT_BY_ID, vec![int(by), int(id)])
+}
+
+/// A table of 401 rows, one more than the initialiser reads: each row's id its index, but the last row's as given, and
+/// each row's name "ACH_" and its index.
+fn one_row_too_many(last_id: i32) -> OfflineAchievements {
+    let rows = super::functions::MAX_ACHIEVEMENT_ROWS;
+    OfflineAchievements(Some(
+        (0..=rows)
+            .map(|i| (if i == rows { last_id } else { i }, format!("ACH_{i}"), Some(1)))
+            .collect(),
+    ))
+}
+
+/// With no achievements table nothing is made (`GdaStore::FindTable` answers null, `JZ` at 0x00486BD7): no id has a record
+/// and no name finds one.
+#[test]
+fn offline_achievements_without_a_table_have_no_record() {
+    let table = OfflineAchievements(None);
+    let mut world = World::default();
+    assert_eq!(offline_increment(&mut world, &table, 0, 1), [Value::Int(0)]);
+    offline_achievement_command(&mut world, &table, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(0)]);
+    offline_achievement_command(&mut world, &table, UNLOCK_ACHIEVEMENT, vec![s("ACH_0")]);
+    assert!(world.interface.achievement_counts.is_empty());
+    assert!(world.interface.achievements.is_empty());
+    assert!(world.interface.achievement_names.is_empty());
+}
+
+/// Only the first 400 rows are read (`CMP EDI, 0x190` at 0x00486BE8, the count set to 400 at 0x00486C8C): the row after
+/// them gives no record, so neither its id nor its name unlocks anything, while the last row read does.
+#[test]
+fn offline_achievements_read_the_first_400_rows_only() {
+    let rows = super::functions::MAX_ACHIEVEMENT_ROWS;
+    let table = one_row_too_many(rows);
+    let mut world = World::default();
+    offline_achievement_command(&mut world, &table, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(rows)]);
+    let late = format!("ACH_{rows}");
+    offline_achievement_command(&mut world, &table, UNLOCK_ACHIEVEMENT, vec![s(&late)]);
+    assert!(world.interface.achievements.is_empty(), "the 401st row has no record");
+    assert!(world.interface.achievement_names.is_empty());
+    offline_achievement_command(&mut world, &table, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(rows - 1)]);
+    assert!(
+        world.interface.achievements.contains(&(rows - 1)),
+        "the 400th row has one"
+    );
+}
+
+/// The array of records runs from 0 to the largest id of the rows read (0x00486CD5, resized to it plus one at 0x00486DCF):
+/// an id below it that no row has still has a record, which counts; an id above it has none.
+#[test]
+fn offline_achievements_have_a_record_for_every_id_up_to_the_largest() {
+    let table = OfflineAchievements::rows(&[(6, "ACH_F", Some(1)), (2, "ACH_B", Some(1))]);
+    let mut world = World::default();
+    offline_increment(&mut world, &table, 4, 1);
+    assert!(
+        world.interface.achievement_counts.contains_key(&4),
+        "an id with no row counts"
+    );
+    assert_eq!(offline_increment(&mut world, &table, 7, 1), [Value::Int(0)]);
+    assert!(
+        !world.interface.achievement_counts.contains_key(&7),
+        "none above the largest"
+    );
+}
+
+/// A row past the first 400 does not raise the largest id (the loop at 0x00486CBC runs to the capped count): an id between
+/// the largest of the rows read and that row's id has no record.
+#[test]
+fn offline_achievements_take_the_largest_id_from_the_rows_read() {
+    let table = one_row_too_many(900);
+    let mut world = World::default();
+    assert_eq!(offline_increment(&mut world, &table, 500, 1), [Value::Int(0)]);
+    assert!(world.interface.achievement_counts.is_empty());
+}
+
+/// The largest id is never below 0 (the running largest starts at 0, `XOR EBX, EBX` at 0x00486CA8, and only a larger id
+/// replaces it, 0x00486CD5), so the array always has the record of id 0: with no rows, and with negative ids alone.
+#[test]
+fn offline_achievements_always_have_the_record_of_id_0() {
+    for table in [
+        OfflineAchievements::rows(&[]),
+        OfflineAchievements::rows(&[(-3, "ACH_NEG", Some(1))]),
+    ] {
+        let mut world = World::default();
+        offline_increment(&mut world, &table, 0, 1);
+        assert!(world.interface.achievement_counts.contains_key(&0));
+        assert_eq!(offline_increment(&mut world, &table, 1, 1), [Value::Int(0)]);
+        assert!(!world.interface.achievement_counts.contains_key(&1));
+    }
+}
+
+/// A row's record sits at its `ID` with its `AchievementID` as its name (0x00486FFD, 0x00487041), whatever the rows' order:
+/// the id unlocks the record of that name, and the name the record of that id.
+#[test]
+fn offline_achievements_place_a_rows_record_at_its_id_with_its_name() {
+    let table = OfflineAchievements::rows(&[(9, "ACH_NINE", Some(1)), (3, "ACH_THREE", Some(1))]);
+    let mut world = World::default();
+    offline_achievement_command(&mut world, &table, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(3)]);
+    assert!(world.interface.achievement_names.contains("ACH_THREE"));
+    assert!(!world.interface.achievement_names.contains("ACH_NINE"));
+    offline_achievement_command(&mut world, &table, UNLOCK_ACHIEVEMENT, vec![s("ACH_NINE")]);
+    assert!(world.interface.achievements.contains(&9));
+}
+
+/// An `UnlockedAt` of 0 or more is the record's target (stored at 0x004873C6): the count unlocks on reaching it and stops
+/// there (`ForScript_IncrementAchievementCountByID` 0x0047EB30).
+#[test]
+fn offline_achievements_take_unlocked_at_as_the_target() {
+    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(3))]);
+    let mut world = World::default();
+    let mut answers = Vec::new();
+    for _ in 0..3 {
+        answers.extend(offline_increment(&mut world, &table, 2, 2));
+    }
+    assert_eq!(answers, [Value::Int(0), Value::Int(1), Value::Int(0)]);
+    assert_eq!(world.interface.achievement_counts[&2], 3);
+}
+
+/// An `UnlockedAt` below 0, whatever its value, gives the target -1 (`JL` at 0x00487092, stored at 0x0048749B): a count
+/// below -1 does not unlock, and one that reaches -1 unlocks and is held at -1.
+#[test]
+fn offline_achievements_take_a_negative_unlocked_at_as_a_target_of_minus_one() {
+    let none = super::functions::NO_ACHIEVEMENT_TARGET;
+    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(-7))]);
+    let mut world = World::default();
+    assert_eq!(
+        offline_increment(&mut world, &table, 2, -5),
+        [Value::Int(0)],
+        "-5 is below -1"
+    );
+    assert_eq!(world.interface.achievement_counts[&2], -5);
+    assert_eq!(offline_increment(&mut world, &table, 2, 9), [Value::Int(1)]);
+    assert_eq!(world.interface.achievement_counts[&2], none);
+    assert!(world.interface.achievements.contains(&2));
+}
