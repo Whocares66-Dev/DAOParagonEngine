@@ -469,7 +469,8 @@ pub fn compute_move_flags(input: &MoveInput) -> MoveFlags {
         strafe_weight: 1.0,
     };
     if dot3(input.facing, input.desired_facing) < 1.0 {
-        if cross(input.facing, input.desired_facing)[2] > 0.0 {
+        let [_, _, turn_z] = cross(input.facing, input.desired_facing);
+        if turn_z > 0.0 {
             flags.turn_left = true;
         } else {
             flags.turn_right = true;
@@ -480,7 +481,8 @@ pub fn compute_move_flags(input: &MoveInput) -> MoveFlags {
     }
     if input.strafing {
         let angle = angle_between(input.move_direction, input.facing);
-        let st = crate::strafe::strafe(angle, cross(input.move_direction, input.facing)[2]);
+        let [_, _, side_z] = cross(input.move_direction, input.facing);
+        let st = crate::strafe::strafe(angle, side_z);
         flags.forward = st.forward;
         flags.backward = st.backward;
         flags.strafe_weight = st.s;

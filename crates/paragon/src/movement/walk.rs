@@ -1127,9 +1127,9 @@ fn walk(
                     let from = at.translation.to_array();
                     let target_direction = walker.move_target.and_then(|target| {
                         let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
-                        paragon_core::strafe::aim_point(&f, target, from).map(|p| {
-                            let [x, y, _] =
-                                paragon_core::angle::normalized([p[0] - from[0], p[1] - from[1], p[2] - from[2]]);
+                        paragon_core::strafe::aim_point(&f, target, from).map(|[px, py, pz]| {
+                            let [fx, fy, fz] = from;
+                            let [x, y, _] = paragon_core::angle::normalized([px - fx, py - fy, pz - fz]);
                             [x, y]
                         })
                     });
@@ -1377,10 +1377,10 @@ fn walk(
                 facing: heading.extend(0.0).to_array(),
                 speed: anim_speed,
                 z,
-                previous_z: walker.anim_z.unwrap_or(z),
+                previous_z: walker.anim_z,
                 strafing: strafe.is_some(),
             });
-            walker.anim_z = Some(z);
+            walker.anim_z = z;
             // `ComputeRunLean` (0x00A6A9A0) asks the controller only while the turn bits are set (`UpdateMotionWeights`
             // 0x00A6B7A0), out of combat, with both lean clips, at the run speed (`IsRunSpeed` 0x00A69C70 of the animation's
             // speed, the slope's cut included) and no strafe bit (set only in combat, 0x00A6A0B0); otherwise the lean is 0.
