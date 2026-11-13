@@ -77,3 +77,68 @@ pub fn deliver_tokens(pending: &mut Pending, mut round: impl FnMut(&[i64], &[Str
     *pending = Pending::default();
     delivered
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pending ids and values, in order, as one delivery round gives them.
+    fn given(pending: &mut Pending) -> (Vec<i64>, Vec<String>) {
+        let mut seen = (Vec::new(), Vec::new());
+        deliver_tokens(pending, |ids, values, _| {
+            seen.0.extend_from_slice(ids);
+            seen.1.extend_from_slice(values);
+        });
+        seen
+    }
+
+    #[test]
+    fn a_new_id_appends_its_value_after_those_queued() {
+        let mut pending = Pending::default();
+        pending.queue_token_value(7, "a".into());
+        pending.queue_token_value(3, "b".into());
+        assert_eq!(pending.len(), 2);
+        assert_eq!(
+            given(&mut pending),
+            (vec![7, 3], vec!["a".to_string(), "b".to_string()])
+        );
+    }
+
+    #[test]
+    fn a_pending_id_has_its_value_overwritten_without_growing() {
+        let mut pending = Pending::default();
+        pending.queue_token_value(5, "old".into());
+        pending.queue_token_value(5, "new".into());
+        assert_eq!(pending.len(), 1);
+        assert_eq!(given(&mut pending), (vec![5], vec!["new".to_string()]));
+    }
+
+    #[test]
+    fn an_overwrite_keeps_the_order_first_queued() {
+        let mut pending = Pending::default();
+        pending.queue_token_value(1, "a".into());
+        pending.queue_token_value(2, "b".into());
+        pending.queue_token_value(3, "c".into());
+        pending.queue_token_value(1, "z".into());
+        assert_eq!(pending.len(), 3);
+        assert_eq!(
+            given(&mut pending),
+            (vec![1, 2, 3], vec!["z".to_string(), "b".to_string(), "c".to_string()])
+        );
+    }
+
+    /// A callback that queues a new value for an id already pending overwrites it in place, so the count does not
+    /// change and no further round runs (`DeliverTokens` 0x00519B00 compares the counts).
+    #[test]
+    fn an_overwrite_during_delivery_runs_no_further_round() {
+        let mut pending = Pending::default();
+        pending.queue_token_value(4, "a".into());
+        let mut rounds = 0;
+        let delivered = deliver_tokens(&mut pending, |_, _, pending| {
+            rounds += 1;
+            pending.queue_token_value(4, "b".into());
+        });
+        assert_eq!((rounds, delivered), (1, 1));
+        assert!(pending.is_empty());
+    }
+}
