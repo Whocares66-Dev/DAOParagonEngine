@@ -74,6 +74,19 @@ impl Randoms {
     /// The state a launch begins with: `RandomFloat` as ever, `Random`'s words seeded from entropy. The exe folds
     /// uninitialised stack, the performance counter and the system record into four words (0x004E7510); here the
     /// operating system's, and a word too small for its component (`Seed`'s test, `1 << (k - s)`) keeps the fixed one.
+    ///
+    /// `RandomGenerator::RandomGenerator` (0x004E7510): the fixed words and the components ([`WORDS_LAUNCH`],
+    /// [`COMPONENTS`]), then four seeds to `Seed` in order (0x004E76BD-0x004E76C3), which steps once. Left as they
+    /// are, none of them something a caller can tell from this:
+    /// - where the seeds come from (`AddSystemEntropy` 0x004E7490 at 0x004E75DB, `GenerateEntropyString` 0x004E7250 at
+    ///   0x004E75E9, the first dword of each 4-character piece of its 16-character string, 0x004E7616-0x004E76AE):
+    ///   they differ every launch, so only their freshness is the rule. The code of neither is at hand, and
+    ///   `GenerateEntropyString` calls `Next`, so the word a refused seed leaves in the exe may be a stepped one
+    ///   rather than the fixed one kept here: one launch's word of an unpredictable stream either way;
+    /// - the pool at +0x64 and its count at +0x68 (0x004E75CA-0x004E75D8), the performance counter at +0x70..+0x8C
+    ///   and the tick count at +0x90 (0x004E76DB-0x004E7709): the entropy functions' own, which `Next` and `Seed`
+    ///   never read;
+    /// - the seeded flag at +0x60 (cleared at 0x004E7558), which nothing here reads.
     pub fn from_entropy() -> Self {
         use std::hash::{BuildHasher, Hasher};
         let mut randoms = Self::default();
@@ -404,6 +417,65 @@ mod tests {
                 *z = component_step(*z, c);
             }
             assert_eq!(r.next_word(), words[0] ^ words[1] ^ words[2] ^ words[3]);
+        }
+    }
+
+    /// The constructor's fixed words before any seed (0x004E755B to 0x004E756F): the state a default generator holds,
+    /// whose first value is the XOR of their first steps.
+    #[test]
+    fn construction_begins_from_the_fixed_words() {
+        assert_eq!(WORDS_LAUNCH, [0x1745_D12D, 0x2492_48ED, 0x3333_32F9, 0x383E_F9FA]);
+        let stepped: Vec<u32> = WORDS_LAUNCH
+            .iter()
+            .zip([(31, 6, 20), (29, 2, 12), (28, 13, 7), (25, 3, 15)])
+            .map(|(&z, c)| component_step(z, c))
+            .collect();
+        assert_eq!(
+            Randoms::default().next_word(),
+            stepped[0] ^ stepped[1] ^ stepped[2] ^ stepped[3]
+        );
+    }
+
+    /// The constructor's components (0x004E7576 to 0x004E75C3): degrees 31/29/28/25 at +0x30, left shifts 6/2/13/3 at
+    /// +0x40 and shifts 20/12/7/15 at +0x50, in word order.
+    #[test]
+    fn construction_fixes_the_four_components() {
+        assert_eq!(COMPONENTS.map(|(k, _, _)| k), [31, 29, 28, 25]);
+        assert_eq!(COMPONENTS.map(|(_, q, _)| q), [6, 2, 13, 3]);
+        assert_eq!(COMPONENTS.map(|(_, _, s)| s), [20, 12, 7, 15]);
+    }
+
+    /// The four seed words go to `Seed` in word order (the pushes at 0x004E76BD to 0x004E76C0, the first piece's word
+    /// last): each lands on its own word, and the generator is left one step past them, so the first draw after
+    /// construction is the second step. Swapping two seeds gives another stream.
+    #[test]
+    fn construction_seeds_the_words_in_order_and_is_left_one_step_past_them() {
+        let seeds = [0x1111_1111, 0x2222_2222, 0x3333_3333, 0x4444_4444];
+        let mut r = Randoms::default();
+        r.seed(seeds);
+        let drawn = r.next_word();
+        assert_eq!(drawn, first_after_seed(seeds));
+        assert_ne!(drawn, first_after_seed([seeds[3], seeds[2], seeds[1], seeds[0]]));
+        let once: Vec<u32> = seeds
+            .iter()
+            .zip(COMPONENTS)
+            .map(|(&z, c)| component_step(z, c))
+            .collect();
+        assert_ne!(drawn, once[0] ^ once[1] ^ once[2] ^ once[3]);
+    }
+
+    /// The seeds are fresh entropy at each construction (0x004E75DB, 0x004E75E9): two launches' streams differ, and
+    /// neither is the stream of the fixed words, seeded or not.
+    #[test]
+    fn construction_seeds_from_fresh_entropy_each_launch() {
+        let draws = |mut r: Randoms| -> Vec<u32> { (0..4).map(|_| r.next_word()).collect() };
+        let (a, b) = (draws(Randoms::from_entropy()), draws(Randoms::from_entropy()));
+        assert_ne!(a, b);
+        let mut refused = Randoms::default();
+        refused.seed([0; 4]);
+        for fixed in [draws(Randoms::default()), draws(refused)] {
+            assert_ne!(a, fixed);
+            assert_ne!(b, fixed);
         }
     }
 }
