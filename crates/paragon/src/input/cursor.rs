@@ -6,7 +6,7 @@
 //!   files are 32 x 32, 8 bits a pixel with an AND mask, each with its hotspot.
 //! - **The set** (`PlatformWin32` slot 15, 0x00415490, reached through `GUISystem` slot 0x110, 0x00523960): the name
 //!   given, ".cur" put on, its handle from the map, `SetCursor` only when it differs from the last; nothing while the
-//!   orbit holds the cursor (+0x5A, camera.rs). An empty name is the interface's own cursor, `GUISystem` +0x104, which
+//!   orbit holds the cursor (+0x5E, camera.rs) or the pointer is outside the client area (+0x9C). An empty name is the interface's own cursor, `GUISystem` +0x104, which
 //!   its constructor makes "standard" (0x00524379) and `ScaleformManager::Update` (0x00516760) writes each frame through
 //!   slot 0x114 (`SetDefaultCursorName` 0x005239B0, `DragonAgeGUISystem`'s 0x0060BBC0): [`interface_default`].
 //! - **The modes' own**: the base `GameMode::UpdateCursorShape` (0x00694800: the loading, GUI, character creation, party
@@ -130,11 +130,38 @@ const NAMES: [&str; 69] = [
 /// The interface's own cursor (`GUISystem` +0x104, "standard" from its constructor, 0x00524379).
 pub const STANDARD: &str = "standard";
 
-/// The loaded cursors by their lower-case names (Windows' file names are not case-sensitive), and the name last set.
+/// The loaded cursors by their lower-case names without the ".cur" (Windows' file names are not case-sensitive), and the
+/// one last set (the platform's +0x90, the handle `SetCursor` was last given; none at first, 0x00416969).
 #[derive(Resource, Default)]
 struct Cursors {
     by_name: HashMap<String, CustomCursorImage>,
     current: String,
+}
+
+/// The cursor files' extension, put on a name not already ending in it (the string at 0x00AE0218, compared with the
+/// name's last four characters at 0x004154FB and appended at 0x0041552E).
+const CUR: &str = ".cur";
+
+impl Cursors {
+    /// `Eclipse::PlatformWin32::SetCursorByName` 0x00415490 (`PlatformWin32` slot 15): nothing unless the pointer is in
+    /// the window's client area (`in_client`, +0x9C) and the orbit does not hold the cursor (`held`, +0x5E). The name is
+    /// lower-cased (0x004C3970), ".cur" put on unless its last four characters are already ".cur" (0x004C0E80 is
+    /// "differs"), and its cursor looked up among those loaded; one not loaded is the map's default, a null handle
+    /// (`NamedWStringMap`'s +0x28, 0 from the constructor at 0x00416964), which is passed over, as is the cursor last
+    /// set. Any other is set and remembered: the cursor to give the window.
+    fn set_cursor_by_name(&mut self, name: &str, in_client: bool, held: bool) -> Option<CustomCursorImage> {
+        if !in_client || held {
+            return None;
+        }
+        let lower = name.to_ascii_lowercase();
+        let key = lower.strip_suffix(CUR).unwrap_or(&lower);
+        let image = self.by_name.get(key)?.clone();
+        if key == self.current {
+            return None;
+        }
+        self.current = key.to_owned();
+        Some(image)
+    }
 }
 
 /// `GameModeExplore::ClearCursorLookTarget` (0x0070BF00), which on forgetting a remembered look target sets the GUI system's cursor to
@@ -461,20 +488,19 @@ fn choose(
     });
     // The look target cleared before the mode's ask (`ClearCursorLookTarget` 0x0070BF00, from the explore mode's update, enter and leave).
     let reset = resets.read().map(|_| Request::Name(STANDARD.to_owned()));
+    // The platform's +0x9C: the pointer is in the window's client area (set on its WM_SETCURSOR over the client,
+    // 0x00414AA4, cleared on WM_MOUSELEAVE, 0x00414FC6). Its +0x5E: the orbit holds the cursor (0x00414630).
+    let in_client = windows.iter().any(|(_, window)| window.cursor_position().is_some());
+    let held = camera.as_ref().is_some_and(|c| c.cursor_held);
     for request in reset.chain(asked).chain(request) {
         let name = match request {
             Request::Name(name) => set_cursor(&name, &over.cursor).to_owned(),
             Request::Interface => set_cursor("", &over.cursor).to_owned(),
         };
-        if name == cursors.current {
-            continue;
-        }
-        let Some(image) = cursors.by_name.get(&name.to_ascii_lowercase()).cloned() else {
-            // A name with no cursor (a table's empty cell): the set passes over a null handle, leaving the last.
+        let Some(image) = cursors.set_cursor_by_name(&name, in_client, held) else {
             continue;
         };
         debug!("cursor {name}");
-        cursors.current = name;
         for (window, _) in &windows {
             commands
                 .entity(window)
@@ -542,6 +568,114 @@ mod tests {
 
     fn s(v: &str) -> String {
         v.to_owned()
+    }
+
+    /// Two loaded cursors, told apart by their hotspots: "standard" (1, 1) and "hand" (2, 2).
+    fn two_cursors() -> Cursors {
+        let mut cursors = Cursors::default();
+        for (name, spot) in [(STANDARD, 1), ("hand", 2)] {
+            cursors.by_name.insert(
+                s(name),
+                CustomCursorImage {
+                    hotspot: (spot, spot),
+                    ..default()
+                },
+            );
+        }
+        cursors
+    }
+
+    /// The hotspot of the cursor `SetCursorByName` sets for `name` in the client area with the cursor free; None for none.
+    fn set(cursors: &mut Cursors, name: &str) -> Option<(u16, u16)> {
+        cursors.set_cursor_by_name(name, true, false).map(|c| c.hotspot)
+    }
+
+    /// 0x00415490: with the pointer outside the client area (+0x9C clear, 0x004154C3) nothing is set and the last cursor
+    /// stays, so setting it again inside is still passed over.
+    #[test]
+    fn set_cursor_by_name_0x00415490_sets_nothing_outside_the_client_area() {
+        let mut cursors = two_cursors();
+        assert_eq!(set(&mut cursors, STANDARD), Some((1, 1)));
+        assert!(cursors.set_cursor_by_name("hand", false, false).is_none());
+        assert_eq!(set(&mut cursors, STANDARD), None);
+        assert_eq!(set(&mut cursors, "hand"), Some((2, 2)));
+    }
+
+    /// 0x00415490: while the orbit holds the cursor (+0x5E, 0x004154D4) nothing is set and the last cursor stays.
+    #[test]
+    fn set_cursor_by_name_0x00415490_sets_nothing_while_the_orbit_holds_the_cursor() {
+        let mut cursors = two_cursors();
+        assert_eq!(set(&mut cursors, STANDARD), Some((1, 1)));
+        assert!(cursors.set_cursor_by_name("hand", true, true).is_none());
+        assert_eq!(set(&mut cursors, STANDARD), None);
+        assert_eq!(set(&mut cursors, "hand"), Some((2, 2)));
+    }
+
+    /// 0x00415490 lower-cases the name (0x004C3970) before its lookup.
+    #[test]
+    fn set_cursor_by_name_0x00415490_matches_the_name_in_any_case() {
+        let mut cursors = two_cursors();
+        assert_eq!(set(&mut cursors, "STANDARD"), Some((1, 1)));
+        assert_eq!(set(&mut cursors, "HaNd"), Some((2, 2)));
+    }
+
+    /// 0x00415490 puts ".cur" (0x00AE0218) on only a name whose last four characters differ from it (0x004C0E80), so a
+    /// name given with it, in any case, finds the same cursor.
+    #[test]
+    fn set_cursor_by_name_0x00415490_takes_a_name_ending_in_cur_as_it_is() {
+        let mut cursors = two_cursors();
+        assert_eq!(set(&mut cursors, &format!("hand{CUR}")), Some((2, 2)));
+        assert_eq!(set(&mut cursors, "Standard.CUR"), Some((1, 1)));
+        assert_eq!(set(&mut cursors, &format!("hand{CUR}{CUR}")), None);
+    }
+
+    /// 0x00415490: a name not loaded finds the map's null default (0x006003E0, +0x28 zeroed at 0x00416964): nothing set,
+    /// the last cursor kept.
+    #[test]
+    fn set_cursor_by_name_0x00415490_passes_over_a_name_with_no_cursor() {
+        let mut cursors = two_cursors();
+        assert_eq!(set(&mut cursors, "hand"), Some((2, 2)));
+        assert_eq!(set(&mut cursors, "invalid_move"), None);
+        assert_eq!(set(&mut cursors, ""), None);
+        assert_eq!(set(&mut cursors, "hand"), None);
+    }
+
+    /// 0x00415490 compares the cursor found with the last set (+0x90, 0x00415546), not the names: the same cursor written
+    /// otherwise is passed over.
+    #[test]
+    fn set_cursor_by_name_0x00415490_passes_over_the_cursor_last_set() {
+        let mut cursors = two_cursors();
+        assert_eq!(set(&mut cursors, "hand"), Some((2, 2)));
+        assert_eq!(set(&mut cursors, "hand"), None);
+        assert_eq!(set(&mut cursors, "HAND"), None);
+        assert_eq!(set(&mut cursors, "Hand.cur"), None);
+    }
+
+    /// 0x00415490 sets a loaded cursor differing from the last (0x0041554F) and remembers it (0x00415555).
+    #[test]
+    fn set_cursor_by_name_0x00415490_sets_and_remembers_a_different_cursor() {
+        let mut cursors = two_cursors();
+        assert_eq!(set(&mut cursors, "hand"), Some((2, 2)));
+        assert_eq!(set(&mut cursors, STANDARD), Some((1, 1)));
+        assert_eq!(set(&mut cursors, "hand"), Some((2, 2)));
+        assert_eq!(set(&mut cursors, "hand"), None);
+    }
+
+    /// No cursor is set at first (+0x90 zeroed at 0x00416969): the first set of any loaded cursor applies.
+    #[test]
+    fn set_cursor_by_name_0x00415490_applies_the_first_cursor() {
+        assert_eq!(set(&mut two_cursors(), STANDARD), Some((1, 1)));
+        assert_eq!(set(&mut two_cursors(), "hand"), Some((2, 2)));
+    }
+
+    /// `GUISystem::SetCursor` 0x00523960 into 0x00415490: the empty name is the interface's cursor, set as that name; an
+    /// interface cursor left empty reaches the set as the empty name, which no cursor has.
+    #[test]
+    fn set_cursor_by_name_0x00415490_sets_the_interface_cursor_for_the_empty_name() {
+        let mut cursors = two_cursors();
+        assert_eq!(set(&mut cursors, set_cursor("", "Hand")), Some((2, 2)));
+        assert_eq!(set(&mut cursors, set_cursor("", "")), None);
+        assert_eq!(set(&mut cursors, set_cursor("", STANDARD)), Some((1, 1)));
     }
 
     /// `GUISystem::SetCursor` 0x00523960 hands a name that is not empty to the platform's set as it was given (0x005239A6):
