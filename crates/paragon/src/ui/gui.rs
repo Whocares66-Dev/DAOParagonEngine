@@ -2042,6 +2042,19 @@ pub(crate) fn gui_fs_command_quit_game(tree: &mut Tree) {
     tree.quit = true;
 }
 
+/// `GuiExternal::SendMessage` 0x0051C800: with a value and the first a string (0x0051C829, 0x0051C832), the message
+/// `BuildSendMessage` makes of them (0x0051C83B; messages.rs `from_values`), if it makes one (0x0051C855, 0x0051C859), is
+/// handed to `send` before the call returns (`Messages::Send` 0x004D20C0 at 0x0051C85D, which runs the handler inside the
+/// call); the function is void, so nothing is answered. Left: the release of the exe's message (0x0051C87C; the text is
+/// dropped here), and `BuildSendMessage`'s token for the path before the last dot (0x00524EEB..0x00524F08: no message
+/// without a token and its target), which Paragon's handlers do not have: they take their target from the text.
+pub(crate) fn gui_external_send_message(args: &[ExternalValue], send: impl FnOnce(&str)) -> ExternalValue {
+    if let Some(message) = crate::ui::messages::from_values(args) {
+        send(&message);
+    }
+    ExternalValue::Undefined
+}
+
 /// `GuiFSCommand::SetValue` 0x0051BD40 and `SetValueUnicode` 0x0051F6E0: the path up to the first space, the rest the
 /// value (with no space both the whole argument; core's `gui_fs_command_set_value`), set on the attribute (nothing for a
 /// path the tree lacks); nothing is answered. What a player's or party's attribute needs on the main thread is the
@@ -2148,6 +2161,40 @@ impl Hook {
     fn log(&self, line: String) {
         debug!("gui {}: {line}", self.movie);
         self.calls.lock().unwrap().push(line);
+    }
+
+    /// A movie's message sent (`Messages::Send` 0x004D20C0), by the fscommand's text or `GuiExternal::SendMessage`'s
+    /// values (0x0051C800) made into the same text.
+    fn send_message(&mut self, message: &str) {
+        // The tactics screen's own messages, taken as they are sent: the movie reads the rows straight after.
+        crate::ui::tactics::make(&mut self.tactics, &self.install);
+        if crate::ui::tactics::hook_message(
+            &mut self.tree.lock().unwrap(),
+            &self.tactics,
+            Some(&self.install),
+            message,
+        ) {
+            return;
+        }
+        // Answered as it is sent, as the engine's `Messages::Send` is: the movie reads the result on its next line.
+        let tree = SharedTree(self.tree.clone());
+        let handled = self.lend.with(|lent| {
+            dispatch(
+                &mut Cx {
+                    tree: &tree,
+                    world: &mut lent.world,
+                    install: &self.install,
+                    cache: &mut lent.cache,
+                    talks: &self.talks,
+                    job: &mut lent.job,
+                    chargen: &mut lent.chargen,
+                },
+                message,
+            )
+        });
+        if handled != Some(true) {
+            self.messages.lock().unwrap().push(message.to_owned());
+        }
     }
 }
 
@@ -2464,35 +2511,7 @@ impl Host for Hook {
             }
             "SendMessage" => {
                 info!("gui {}: SendMessage {args}", self.movie);
-                // The tactics screen's own messages, taken as they are sent: the movie reads the rows straight after.
-                crate::ui::tactics::make(&mut self.tactics, &self.install);
-                if crate::ui::tactics::hook_message(
-                    &mut self.tree.lock().unwrap(),
-                    &self.tactics,
-                    Some(&self.install),
-                    args,
-                ) {
-                    return None;
-                }
-                // Answered as it is sent, as the engine's `Messages::Send` is: the movie reads the result on its next line.
-                let tree = SharedTree(self.tree.clone());
-                let handled = self.lend.with(|lent| {
-                    dispatch(
-                        &mut Cx {
-                            tree: &tree,
-                            world: &mut lent.world,
-                            install: &self.install,
-                            cache: &mut lent.cache,
-                            talks: &self.talks,
-                            job: &mut lent.job,
-                            chargen: &mut lent.chargen,
-                        },
-                        args,
-                    )
-                });
-                if handled != Some(true) {
-                    self.messages.lock().unwrap().push(args.to_owned());
-                }
+                self.send_message(args);
                 None
             }
             // "<row of sound_gui> <column>": the interface's sound (`GuiFSCommand::PlayGUISound` 0x0051BB60, core's
@@ -2561,14 +2580,14 @@ impl Host for Hook {
             _ => "",
         };
         match name {
-            // The typed route (`ExternalCommands.SendMessageValues`, GuiExternal::SendMessage 0x0051C800, 0x0051C83B), as the text the
-            // handlers take (messages.rs). No shipped movie calls it.
+            // The typed route (`ExternalCommands.SendMessageValues`, [`gui_external_send_message`]): the message the values
+            // make is sent as the fscommand's is, answered as it is sent. No shipped movie calls it.
             "SendMessage" => {
-                if let Some(message) = crate::ui::messages::from_values(args) {
-                    info!("gui {}: SendMessage (values) {message}", self.movie);
-                    self.messages.lock().unwrap().push(message);
-                }
-                ExternalValue::Undefined
+                let movie = self.movie.clone();
+                gui_external_send_message(args, |message| {
+                    info!("gui {movie}: SendMessage (values) {message}");
+                    self.send_message(message);
+                })
             }
             "GetValue" | "GetString" | "GetNumber" => {
                 let mut tree = self.tree.lock().unwrap();
@@ -5967,6 +5986,45 @@ fn specialisation_open(w: &paragon_core::World, data: &crate::scripting::install
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `GuiExternal::SendMessage` 0x0051C800 sends the message it builds inside the call (`Messages::Send` 0x004D20C0 at
+    /// 0x0051C85D, before the RET): the send has run, once, with the message's text, when the call answers.
+    #[test]
+    fn gui_external_send_message_0x0051c800_sends_the_built_message_once_before_it_returns() {
+        let mut sent = Vec::new();
+        let args = [
+            ExternalValue::String("GUI.GoToCodex".into()),
+            ExternalValue::String("a".into()),
+        ];
+        gui_external_send_message(&args, |m| sent.push(m.to_owned()));
+        assert_eq!(sent, ["GUI.GoToCodex a"]);
+    }
+
+    /// With no message built (no values, 0x0051C829; a first value not a string, 0x0051C832) `Messages::Send` is not
+    /// called (the JZs at 0x0051C855 and 0x0051C859).
+    #[test]
+    fn gui_external_send_message_0x0051c800_sends_nothing_where_no_message_is_built() {
+        let mut sent = 0;
+        gui_external_send_message(&[], |_| sent += 1);
+        gui_external_send_message(&[ExternalValue::Number(1.0)], |_| sent += 1);
+        gui_external_send_message(
+            &[ExternalValue::Bool(true), ExternalValue::String("GUI.GoToCodex".into())],
+            |_| sent += 1,
+        );
+        assert_eq!(sent, 0);
+    }
+
+    /// `GuiExternal::SendMessage` 0x0051C800 is void (nothing answered up to the RET at 0x0051C88D), whether it sends or
+    /// not.
+    #[test]
+    fn gui_external_send_message_0x0051c800_answers_nothing() {
+        let answer = gui_external_send_message(&[ExternalValue::String("GUI.GoToCodex".into())], |_| {});
+        assert!(matches!(answer, ExternalValue::Undefined));
+        let answer = gui_external_send_message(&[], |_| {});
+        assert!(matches!(answer, ExternalValue::Undefined));
+        let answer = gui_external_send_message(&[ExternalValue::Number(1.0)], |_| {});
+        assert!(matches!(answer, ExternalValue::Undefined));
+    }
 
     /// A world with the hero, a chest (placeable) and a store, none of them opened.
     fn containers() -> (paragon_core::World, u32, u32, u32) {
