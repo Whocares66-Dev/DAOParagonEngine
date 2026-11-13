@@ -219,15 +219,15 @@ pub(crate) fn static_portrait<R: Copy>(
 }
 
 /// The portrait expression clip of a male figure: anim_base 677 (`MOV EBP, 0x2A5`, 0x007F48D3).
-pub(crate) const EXPRESSION_CLIP_MALE: u32 = 0x2A5;
+pub(crate) const EXPRESSION_CLIP_MALE: i32 = 0x2A5;
 /// The portrait expression clip of a female figure (gender 2): anim_base 678 (`MOV EBP, 0x2A6`, 0x007F48E1).
-pub(crate) const EXPRESSION_CLIP_FEMALE: u32 = 0x2A6;
+pub(crate) const EXPRESSION_CLIP_FEMALE: i32 = 0x2A6;
 /// The gender byte that takes the female clip (`CMP AL, 0x2`, 0x007F48DD).
-pub(crate) const GENDER_FEMALE: u8 = 2;
+pub(crate) const GENDER_FEMALE: i32 = 2;
 
 /// The expression clip Render (0x007F46E0) poses a figure of `gender` by (0x007F48D3-0x007F48E1): the female one for gender 2,
 /// the male one for any other.
-pub(crate) fn expression_clip(gender: u8) -> u32 {
+pub(crate) fn expression_clip(gender: i32) -> i32 {
     if gender == GENDER_FEMALE {
         EXPRESSION_CLIP_FEMALE
     } else {
@@ -578,16 +578,16 @@ fn make(
             objects.iter().any(|(_, o)| o.0 == member)
         }
     };
-    let who = |member: u32| -> (String, i32, bool) {
+    let who = |member: u32| -> (String, i32, i32) {
         if member == PAPERDOLL {
             let p = paper.iter().next().map(|(_, p)| (p.appearance, p.gender));
-            ("paperdoll".into(), p.map_or(0, |p| p.0), p.is_some_and(|p| p.1 == 2))
+            ("paperdoll".into(), p.map_or(0, |p| p.0), p.map_or(0, |p| p.1))
         } else {
             let o = world.0.get(member);
             (
                 o.map_or_else(String::new, |o| o.tag.clone()),
                 o.map_or(0, |o| o.appearance),
-                o.and_then(|o| o.state.get("gender").copied()) == Some(2),
+                o.and_then(|o| o.state.get("gender").copied()).unwrap_or(0),
             )
         }
     };
@@ -741,7 +741,8 @@ fn make(
         studio.asked.remove(&member);
         return;
     }
-    let (tag, appearance, female) = who(member);
+    let (tag, appearance, gender) = who(member);
+    let female = gender == GENDER_FEMALE;
     let record = loaded.as_ref().and_then(|l| l.save.hero.portrait);
     let (mut pose, _) = row_of(&install.0, &tag, appearance, record);
     if member == PAPERDOLL {
@@ -782,11 +783,7 @@ fn make(
     // the clip behind it by the name pattern if the table's row has no file).
     let clip = install
         .0
-        .anim_clip(
-            appearance,
-            if female { 2 } else { 1 },
-            expression_clip(if female { GENDER_FEMALE } else { 1 }) as i32,
-        )
+        .anim_clip(appearance, gender, expression_clip(gender))
         .or_else(|| Some(format!("default.{}_exp.ani", if female { "hf" } else { "hm" })))
         .and_then(|file| install.0.read(&file).ok())
         .and_then(|b| Clip::parse(&b).ok());
@@ -1382,7 +1379,8 @@ mod tests {
         assert_eq!(static_portrait(&rows, &app, &over, 0).as_deref(), Some("portrait_00"));
     }
 
-    /// A row whose Appearance cell is not read (no number) never matches (the cell read's result must be 1, 0x007F47C4).
+    /// A row whose Appearance cell read (slot +0x48, 0x007F47C2) does not return 1 is passed over (`CMP AL, 0x1`, `JNZ`,
+    /// 0x007F47C4), and the search goes on to the next row.
     #[test]
     fn a_row_with_no_appearance_never_matches() {
         let (rows, app, over) = table(&[(None, ""), (None, "portrait_x"), (Some(5), "portrait_05")]);
