@@ -414,6 +414,14 @@ mod tests {
         assert_eq!(scene_b("journal") & (SCENE_B_WORLD_OFF | SCENE_B_OUTRO), 0);
     }
 
+    /// `GUIPopupLayer::GUIPopupLayer` (0x00709C30) builds its scene with b 0 and flags 0x20 (0x00709C82-0x00709C9B): modal,
+    /// none of the show's switches.
+    #[test]
+    fn the_popup_layer_is_a_modal_scene_with_no_show_switches() {
+        assert_eq!(scene_flags("popuplayer"), FLAG_MODAL);
+        assert_eq!(scene_b("popuplayer"), 0);
+    }
+
     /// 0x00A55A70, the JNZ at 0x00A55A7E taken: an attribute that is not the scene's "Cached" brings no lookup, no read
     /// of the attribute and no call.
     #[test]

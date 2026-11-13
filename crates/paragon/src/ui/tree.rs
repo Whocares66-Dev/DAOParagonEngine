@@ -2071,6 +2071,22 @@ mod tests {
         );
     }
 
+    /// `GUIPopupLayer::GUIPopupLayer` (0x00709C30) sets the layer under its GUIPopupLayer token (0x0070A045): its attributes
+    /// answer by that path, not by the scene's own name.
+    #[test]
+    fn the_popup_layers_attributes_answer_under_its_token() {
+        let t = tree();
+        for (name, value) in paragon_core::panels::popup::ATTRIBUTES {
+            assert_eq!(
+                t.get(&format!("GUIPopupLayer.{name}")).as_deref(),
+                Some(value),
+                "{name}"
+            );
+        }
+        assert_eq!(t.get("PopupLayer.DialogBoxText"), None);
+        assert_eq!(t.get("GUIPopupLayer.NoSuch"), None);
+    }
+
     /// The book's switches answer as they are set, and the layer's unwritten attributes as ResetPopup leaves them (0x00708C70).
     #[test]
     fn the_scenes_answer_their_attributes() {

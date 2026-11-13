@@ -177,6 +177,40 @@ mod tests {
         assert!(!written.contains_key("GUIPopupLayer.NoSuch"));
     }
 
+    /// 0x00709CDD-0x00709FA6: the constructor makes every text attribute empty.
+    #[test]
+    fn a_new_layers_texts_are_empty() {
+        for name in TEXTS {
+            assert_eq!(unset(name).as_deref(), Some(""), "{name}");
+        }
+    }
+
+    /// 0x00709D06-0x00709FDC: the constructor makes every number but ItemStack 0.
+    #[test]
+    fn a_new_layers_numbers_are_zero() {
+        for name in NUMBERS {
+            assert_eq!(unset(name).as_deref(), Some("0"), "{name}");
+        }
+    }
+
+    /// 0x00709FEC: a new layer's ItemStack is -1, read as an unsigned id.
+    #[test]
+    fn a_new_layers_stack_is_no_object() {
+        assert_eq!(unset("ItemStack"), Some(u32::MAX.to_string()));
+    }
+
+    /// 0x0070A070-0x0070A957: the 23 names, and no others, are the layer's.
+    #[test]
+    fn a_new_layer_has_its_23_attributes_only() {
+        assert_eq!(ATTRIBUTES.len(), 23);
+        for name in TEXTS.iter().chain(NUMBERS.iter()).chain(["ItemStack"].iter()) {
+            assert!(unset(name).is_some(), "{name}");
+        }
+        for name in ["NoSuch", "PopupLayer", "ScriptDialogResult", "dialogboxtext", ""] {
+            assert_eq!(unset(name), None, "{name}");
+        }
+    }
+
     /// The reset leaves the layer as the constructor (0x00709C30) does: an unwritten attribute reads what a reset one holds.
     #[test]
     fn an_unwritten_attribute_reads_as_a_reset_one() {

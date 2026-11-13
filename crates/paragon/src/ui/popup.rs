@@ -140,7 +140,7 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
             &format!("Callback{i}"),
             match &p.notice {
                 Some(n) => n.callback.clone(),
-                None => format!("GUIPopupLayer.ScriptDialogResult {} {column} {owner}", p.kind),
+                None => format!("{SCRIPT_DIALOG_RESULT} {} {column} {owner}", p.kind),
             },
         );
     }
@@ -150,6 +150,16 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
         "PopupLayer",
         "ShowDialogBoxFromGame",
     ));
+}
+
+/// The message text the layer registers (`RegisterText<ScriptDialogResultMessage>` at 0x0070A988, under the layer's
+/// GUIPopupLayer token), as the movie's buttons send it.
+pub(crate) const SCRIPT_DIALOG_RESULT: &str = "GUIPopupLayer.ScriptDialogResult";
+
+/// A ScriptDialogResult text's numbers (row, button, owner); none for any other text, which is not the layer's.
+pub(crate) fn script_dialog_result(message: &str) -> Option<Vec<i64>> {
+    let args = message.strip_prefix(SCRIPT_DIALOG_RESULT)?;
+    Some(args.split_whitespace().filter_map(|a| a.parse().ok()).collect())
 }
 
 /// A script box's button: the box is down and the module told at once (EVENT_TYPE_POPUP_RESULT, run on the module as the
@@ -162,10 +172,9 @@ pub(crate) fn message(
     cache: &mut crate::scripting::ScriptCache,
     talks: &Talks,
 ) -> bool {
-    let Some(args) = message.strip_prefix("GUIPopupLayer.ScriptDialogResult") else {
+    let Some(n) = script_dialog_result(message) else {
         return false;
     };
-    let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
     let input = {
         let mut t = tree.0.lock().unwrap();
         // The handler (0x007098C0) sends DialogBoxClosedMessage.
@@ -200,5 +209,15 @@ mod tests {
         let talks = Talks::default();
         assert!(!resolves(-1, &talks));
         assert!(!resolves(1, &talks));
+    }
+
+    /// 0x0070A988: the layer registers ScriptDialogResultMessage, so the button's text reaches its handler with its numbers;
+    /// any other text is not the layer's.
+    #[test]
+    fn the_layer_takes_its_script_dialog_result_text() {
+        let text = format!("{SCRIPT_DIALOG_RESULT} 1 2 -1");
+        assert_eq!(script_dialog_result(&text), Some(vec![1, 2, -1]));
+        assert_eq!(script_dialog_result("GUIPopupLayer.Other 1 2 -1"), None);
+        assert_eq!(script_dialog_result("PopupLayer.ShowDialogBoxFromGame"), None);
     }
 }
