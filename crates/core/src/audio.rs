@@ -555,29 +555,35 @@ const LIMIT_START_SLACK: f64 = 2.0;
 /// square root never gives). With no maximum playbacks above 0 in the group the limit is 0: every instance is past it
 /// and the threshold distance 0.
 ///
-/// `group` is ordered as the engine's vector; the orders are for indices of it. The sort is the exe's own `std::sort`
-/// (`std::_Sort` 0x007C51D0, [`crate::msvc_sort`]), so which of two instances at exactly the same distance is
-/// nearer is the exe's: the group's order up to 32 instances, the introsort's beyond.
-pub fn update_playback_limits(group: &[LimitedVoice], listener: [f32; 3]) -> Vec<LimitOrder> {
+/// `group` is the engine's vector of the event's instances, and is left sorted nearest first, as the exe sorts its
+/// vector in place (so the next pass starts from this order); the orders are for indices of the sorted group. The sort
+/// is the exe's own `std::sort` (`std::_Sort` 0x007C51D0, [`crate::msvc_sort`]), so which of two instances at exactly
+/// the same distance is nearer is the exe's: the group's order up to 32 instances, the introsort's beyond. The distance
+/// (instance +0xC4) is the square root of the squared offsets summed at the x87's double precision (0x005BC0E3..0x005BC0FD)
+/// and stored as a float (0x005BC0FF) before `_CIsqrt`.
+pub fn update_playback_limits(group: &mut [LimitedVoice], listener: [f32; 3]) -> Vec<LimitOrder> {
     let mut limit = 0;
-    let mut by_distance: Vec<(f32, usize)> = Vec::with_capacity(group.len());
-    for (i, v) in group.iter().enumerate() {
-        let d = [v.at[0] - listener[0], v.at[1] - listener[1], v.at[2] - listener[2]];
-        by_distance.push(((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt(), i));
+    let mut by_distance: Vec<(f32, LimitedVoice)> = Vec::with_capacity(group.len());
+    for v in group.iter() {
+        let d = [v.at[0] - listener[0], v.at[1] - listener[1], v.at[2] - listener[2]].map(f64::from);
+        let squared = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) as f32;
+        by_distance.push((squared.sqrt(), *v));
         if v.max_playbacks > 0 {
             limit = v.max_playbacks;
         }
     }
     crate::msvc_sort::sort(&mut by_distance, |a, b| a.0 < b.0);
+    for (slot, &(_, v)) in group.iter_mut().zip(&by_distance) {
+        *slot = v;
+    }
     let nth = if limit > 0 && (limit as usize) <= by_distance.len() {
         by_distance[limit as usize - 1].0
     } else {
         0.0
     };
     let mut orders = Vec::new();
-    for (rank, &(distance, i)) in by_distance.iter().enumerate().rev() {
-        let v = &group[i];
-        if rank as i64 >= i64::from(limit) {
+    for (i, &(distance, v)) in by_distance.iter().enumerate().rev() {
+        if i as i64 >= i64::from(limit) {
             if !v.stopped && distance - nth > LIMIT_STOP_MARGIN && v.valid {
                 orders.push(LimitOrder::Stop(i));
             }
@@ -1108,23 +1114,24 @@ mod tests {
     // ones are stopped, and a near one that was stopped by the limit starts again once it is among the nearest.
     #[test]
     fn only_the_nearest_instances_of_an_event_sound_and_a_near_one_restarts() {
-        let group = [
+        let mut group = [
             limited(30.0, true),
             limited(2.0, true),
             limited(10.0, true),
             limited(4.0, false),
         ];
-        let orders = update_playback_limits(&group, [0.0; 3]);
-        // The 10 m and 30 m instances are past the limit of 2 (the 4 m one is second); the 10 m is 6 m beyond it.
+        let orders = update_playback_limits(&mut group, [0.0; 3]);
+        // Sorted in place: 2, 4, 10, 30 m. The 10 m and 30 m instances are past the limit of 2 (the 4 m one is second);
+        // the 10 m is 6 m beyond it.
         assert!(
-            orders.contains(&LimitOrder::Stop(0)) && orders.contains(&LimitOrder::Stop(2)),
+            orders.contains(&LimitOrder::Stop(3)) && orders.contains(&LimitOrder::Stop(2)),
             "{orders:?}"
         );
-        assert!(orders.contains(&LimitOrder::Start(3)), "{orders:?}");
+        assert!(orders.contains(&LimitOrder::Start(1)), "{orders:?}");
         assert!(
             !orders
                 .iter()
-                .any(|o| matches!(o, LimitOrder::Stop(1) | LimitOrder::Stop(3))),
+                .any(|o| matches!(o, LimitOrder::Stop(0) | LimitOrder::Stop(1))),
             "{orders:?}"
         );
     }
@@ -1134,12 +1141,12 @@ mod tests {
     fn a_limit_never_touches_what_was_stopped_on_purpose_or_ties_within_half_a_metre() {
         let mut far = limited(30.0, true);
         far.stopped = true;
-        let group = [limited(1.0, true), limited(2.0, true), far, limited(2.3, true)];
-        assert!(update_playback_limits(&group, [0.0; 3]).is_empty());
+        let mut group = [limited(1.0, true), limited(2.0, true), far, limited(2.3, true)];
+        assert!(update_playback_limits(&mut group, [0.0; 3]).is_empty());
         // A stopped near instance is not restarted either.
         let mut near = limited(1.0, false);
         near.stopped = true;
-        assert!(update_playback_limits(&[near], [0.0; 3]).is_empty());
+        assert!(update_playback_limits(&mut [near], [0.0; 3]).is_empty());
         assert_eq!(limited_fade_out_ms(true, false, 34), 100);
         assert_eq!(limited_fade_out_ms(true, true, 34), 34);
         assert_eq!(limited_fade_out_ms(false, false, 34), 34);
@@ -1154,22 +1161,231 @@ mod tests {
         let mut near = limited(3.0, false);
         near.max_playbacks = 1;
         assert_eq!(
-            update_playback_limits(&[far, near], [0.0; 3]),
-            vec![LimitOrder::Start(1)]
+            update_playback_limits(&mut [far, near], [0.0; 3]),
+            vec![LimitOrder::Start(0)]
         );
         assert_eq!(
-            update_playback_limits(&[near, far], [0.0; 3]),
+            update_playback_limits(&mut [near, far], [0.0; 3]),
             vec![LimitOrder::Start(0)]
         );
         // Same distance on either side of the listener: the first in the group is the nth, the second is past the limit.
         let mut other = limited(-5.0, false);
         other.max_playbacks = 1;
         assert_eq!(
-            update_playback_limits(&[far, other], [0.0; 3]),
+            update_playback_limits(&mut [far, other], [0.0; 3]),
             vec![LimitOrder::Start(0)]
         );
         assert_eq!(
-            update_playback_limits(&[other, far], [0.0; 3]),
+            update_playback_limits(&mut [other, far], [0.0; 3]),
+            vec![LimitOrder::Start(0)]
+        );
+    }
+
+    fn at(p: [f32; 3], max_playbacks: i32, playing: bool) -> LimitedVoice {
+        LimitedVoice {
+            at: p,
+            max_distance: 20.0,
+            max_playbacks,
+            playing,
+            valid: true,
+            stopped: false,
+        }
+    }
+
+    // UpdatePlaybackLimits 0x005BBFF0: the distance is from the listener's position, in three dimensions. Seen from the
+    // listener (1, 2, 3) the instances are 4 m and 5 m away, so the farther one is more than 0.5 m beyond the nth and
+    // stops; seen from the origin they would be 7.35 m and 7.81 m, under 0.5 m apart, and none would.
+    #[test]
+    fn the_distance_is_from_the_listener_in_three_dimensions() {
+        let near = at([1.0, 2.0, 7.0], 1, true);
+        let far = at([4.0, 6.0, 3.0], 1, true);
+        let mut group = [far, near];
+        assert_eq!(
+            update_playback_limits(&mut group, [1.0, 2.0, 3.0]),
+            vec![LimitOrder::Stop(1)]
+        );
+        assert_eq!(group, [near, far]);
+        assert!(update_playback_limits(&mut [far, near], [0.0; 3]).is_empty());
+    }
+
+    // The exe sorts the group's own vector, nearest first, and leaves it so: the next pass starts from that order.
+    // Instances at the same distance keep the order they had.
+    #[test]
+    fn the_group_is_left_sorted_nearest_first_and_ties_keep_their_order() {
+        let mut group = [
+            limited(30.0, true),
+            limited(2.0, true),
+            limited(10.0, true),
+            limited(4.0, true),
+        ];
+        update_playback_limits(&mut group, [0.0; 3]);
+        assert_eq!(group.map(|v| v.at[0]), [2.0, 4.0, 10.0, 30.0]);
+        let (a, b) = (limited(5.0, true), limited(-5.0, true));
+        let mut tie = [a, b];
+        update_playback_limits(&mut tie, [0.0; 3]);
+        assert_eq!(tie, [a, b]);
+        let mut tie = [b, a];
+        update_playback_limits(&mut tie, [0.0; 3]);
+        assert_eq!(tie, [b, a]);
+        // The sorted group is what the next pass takes, and it stays as it is.
+        let mut again = group;
+        update_playback_limits(&mut again, [0.0; 3]);
+        assert_eq!(again, group);
+    }
+
+    // The limit is the max playbacks of the last instance above 0 in the group's order before it is sorted.
+    #[test]
+    fn the_limit_is_the_last_positive_max_playbacks_before_the_sort() {
+        // In the vector's order: 3 (at 1 m), 1 (at 2 m), 0 and -1: the limit is 1, and all but the nearest stop.
+        let mut group = [
+            at([1.0, 0.0, 0.0], 3, true),
+            at([2.0, 0.0, 0.0], 1, true),
+            at([3.0, 0.0, 0.0], 0, true),
+            at([4.0, 0.0, 0.0], -1, true),
+        ];
+        assert_eq!(
+            update_playback_limits(&mut group, [0.0; 3]),
+            vec![LimitOrder::Stop(3), LimitOrder::Stop(2), LimitOrder::Stop(1)]
+        );
+        // Before the sort the 3 is last (the sorted group would end on the 1): with a limit of 3 none is past it.
+        assert!(
+            update_playback_limits(
+                &mut [at([2.0, 0.0, 0.0], 1, true), at([1.0, 0.0, 0.0], 3, true)],
+                [0.0; 3]
+            )
+            .is_empty()
+        );
+    }
+
+    // With no max playbacks above 0 the limit is 0: every instance is past it, measured from 0 m.
+    #[test]
+    fn without_a_positive_max_playbacks_every_instance_is_past_a_limit_of_nought() {
+        let mut group = [at([0.3, 0.0, 0.0], 0, true), at([1.0, 0.0, 0.0], 0, true)];
+        assert_eq!(update_playback_limits(&mut group, [0.0; 3]), vec![LimitOrder::Stop(1)]);
+        // Not playing and near, but past a limit of 0: not started.
+        assert!(update_playback_limits(&mut [at([0.1, 0.0, 0.0], 0, false)], [0.0; 3]).is_empty());
+    }
+
+    // The reference distance is the limit-th nearest's; with a limit above the group's size nothing is past it.
+    #[test]
+    fn the_reference_distance_is_the_limit_th_nearest_instance() {
+        let mut group = [
+            at([1.0, 0.0, 0.0], 2, true),
+            at([3.0, 0.0, 0.0], 2, true),
+            at([3.0 + LIMIT_STOP_MARGIN, 0.0, 0.0], 2, true),
+            at([3.6, 0.0, 0.0], 2, true),
+        ];
+        assert_eq!(update_playback_limits(&mut group, [0.0; 3]), vec![LimitOrder::Stop(3)]);
+        let mut few = [at([1.0, 0.0, 0.0], 5, true), at([30.0, 0.0, 0.0], 5, true)];
+        assert!(update_playback_limits(&mut few, [0.0; 3]).is_empty());
+    }
+
+    // Past the limit an instance is stopped only when it is more than 0.5 m beyond the nth (exactly 0.5 m is left), not
+    // stopped on purpose, and valid (IsValid 0x005B6580: it has an event to stop).
+    #[test]
+    fn past_the_limit_only_a_valid_instance_beyond_the_margin_is_stopped() {
+        let nth = at([2.0, 0.0, 0.0], 1, true);
+        let edge = at([2.0 + LIMIT_STOP_MARGIN, 0.0, 0.0], 1, true);
+        assert!(update_playback_limits(&mut [nth, edge], [0.0; 3]).is_empty());
+        let beyond = at([3.0, 0.0, 0.0], 1, true);
+        assert_eq!(
+            update_playback_limits(&mut [nth, beyond], [0.0; 3]),
+            vec![LimitOrder::Stop(1)]
+        );
+        let mut invalid = beyond;
+        invalid.valid = false;
+        assert!(update_playback_limits(&mut [nth, invalid], [0.0; 3]).is_empty());
+        let mut kept = beyond;
+        kept.stopped = true;
+        assert!(update_playback_limits(&mut [nth, kept], [0.0; 3]).is_empty());
+        // Not playing does not spare it: a stop goes to every valid one past the limit.
+        let mut silent = beyond;
+        silent.playing = false;
+        assert_eq!(
+            update_playback_limits(&mut [nth, silent], [0.0; 3]),
+            vec![LimitOrder::Stop(1)]
+        );
+    }
+
+    // A stop by the limits clears the instance's +0xC0 again, so it is not "stopped on purpose": once it is among the
+    // nearest again (and not playing) the next pass starts it.
+    #[test]
+    fn an_instance_the_limit_stopped_is_started_again_once_it_is_near() {
+        let mut group = [at([1.0, 0.0, 0.0], 1, true), at([5.0, 0.0, 0.0], 1, true)];
+        assert_eq!(update_playback_limits(&mut group, [0.0; 3]), vec![LimitOrder::Stop(1)]);
+        group[1].playing = false;
+        assert!(!group[1].stopped);
+        // The listener walks over to it: it is now the nearest, and the other one is 4 m beyond it.
+        assert_eq!(
+            update_playback_limits(&mut group, [5.0, 0.0, 0.0]),
+            vec![LimitOrder::Stop(1), LimitOrder::Start(0)]
+        );
+        assert_eq!(group[0].at, [5.0, 0.0, 0.0]);
+    }
+
+    // Within the limit an instance not playing (IsPlaying 0x005B6560 with 0) is started when strictly nearer than its
+    // maximum distance times 1.1 plus 2 m.
+    #[test]
+    fn within_the_limit_a_silent_instance_starts_only_inside_its_widened_maximum_distance() {
+        let mut v = at([LIMIT_START_SLACK as f32, 0.0, 0.0], 1, false);
+        v.max_distance = 0.0;
+        assert!(update_playback_limits(&mut [v], [0.0; 3]).is_empty());
+        v.at = [1.9, 0.0, 0.0];
+        assert_eq!(update_playback_limits(&mut [v], [0.0; 3]), vec![LimitOrder::Start(0)]);
+        v.max_distance = 10.0;
+        v.at = [12.9, 0.0, 0.0];
+        assert_eq!(update_playback_limits(&mut [v], [0.0; 3]), vec![LimitOrder::Start(0)]);
+        v.at = [13.1, 0.0, 0.0];
+        assert!(update_playback_limits(&mut [v], [0.0; 3]).is_empty());
+    }
+
+    // A playing instance within the limit is left as it is, however far it is.
+    #[test]
+    fn a_playing_instance_within_the_limit_is_left_alone() {
+        let mut group = [at([1.0, 0.0, 0.0], 2, true), at([500.0, 0.0, 0.0], 2, true)];
+        assert!(update_playback_limits(&mut group, [0.0; 3]).is_empty());
+    }
+
+    // An instance stopped on purpose (+0xC0) is neither stopped past the limit nor started within it.
+    #[test]
+    fn the_limits_never_touch_an_instance_stopped_on_purpose() {
+        let mut near = at([1.0, 0.0, 0.0], 1, false);
+        near.stopped = true;
+        let mut far = at([30.0, 0.0, 0.0], 1, true);
+        far.stopped = true;
+        assert!(update_playback_limits(&mut [far, near], [0.0; 3]).is_empty());
+    }
+
+    // The pass walks the sorted group from the farthest to the nearest, and its orders come in that order.
+    #[test]
+    fn the_orders_come_from_the_farthest_instance_to_the_nearest() {
+        let mut group = [
+            at([20.0, 0.0, 0.0], 2, true),
+            at([1.0, 0.0, 0.0], 2, false),
+            at([30.0, 0.0, 0.0], 2, true),
+            at([2.0, 0.0, 0.0], 2, false),
+            at([10.0, 0.0, 0.0], 2, true),
+        ];
+        assert_eq!(
+            update_playback_limits(&mut group, [0.0; 3]),
+            vec![
+                LimitOrder::Stop(4),
+                LimitOrder::Stop(3),
+                LimitOrder::Stop(2),
+                LimitOrder::Start(1),
+                LimitOrder::Start(0),
+            ]
+        );
+    }
+
+    // Each event name's group is limited on its own: one event's instances do not count against another's.
+    #[test]
+    fn each_event_group_is_limited_on_its_own() {
+        let mut first = [at([1.0, 0.0, 0.0], 1, true), at([5.0, 0.0, 0.0], 1, true)];
+        let mut second = [at([3.0, 0.0, 0.0], 1, false)];
+        assert_eq!(update_playback_limits(&mut first, [0.0; 3]), vec![LimitOrder::Stop(1)]);
+        assert_eq!(
+            update_playback_limits(&mut second, [0.0; 3]),
             vec![LimitOrder::Start(0)]
         );
     }
