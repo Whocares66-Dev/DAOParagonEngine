@@ -93,7 +93,7 @@ impl Plugin for FramePlugin {
             Update,
             script_effects.after(sync_area).after(crate::frame::WorldPassSet),
         )
-        .add_systems(PostUpdate, (keep_near, tick));
+        .add_systems(PostUpdate, (cache_frame_parameters, tick));
     }
 }
 
@@ -369,6 +369,9 @@ pub struct FrameEffects {
     /// ApplicationTime (`g_graphics+0x40`): seconds from the start, held while paused.
     application_time: f64,
     pub(crate) near: f32,
+    /// `scene_focalplane` (g_sceneFocalPlane 0x00BF2200): the scene camera's far plane as last cached
+    /// ([`cache_frame_parameters`]), kept as it was in a frame with no camera.
+    pub(crate) focal_plane: f32,
     /// ScreenFade's state +0x10: 0 in, 1 out, 2 off.
     book_state: u8,
     pub(crate) curve: Handle<Image>,
@@ -388,6 +391,7 @@ impl Default for FrameEffects {
             area_enabled: true,
             application_time: 0.0,
             near: 0.15,
+            focal_plane: crate::render::dof::FOCAL_PLANE,
             book_state: BLUR_OFF,
             curve: Handle::default(),
             default_curve: Handle::default(),
@@ -1131,7 +1135,7 @@ impl FrameEffects {
                 return;
             }
             Source::Runtime(Runtime::EffectTime) => instance.time,
-            Source::Runtime(Runtime::FocalPlane) => crate::render::dof::FOCAL_PLANE,
+            Source::Runtime(Runtime::FocalPlane) => self.focal_plane,
             Source::Runtime(Runtime::ApplicationTime) => self.application_time as f32,
             Source::Runtime(Runtime::CameraNear) => self.near,
         };
@@ -1309,14 +1313,20 @@ fn script_effects(mut script: ResMut<crate::scripting::ScriptWorld>, effects: Op
     }
 }
 
-/// The camera's near plane, which turns the depth buffer's depth into a distance (dof.rs).
-fn keep_near(cameras: Query<&Projection, With<GameFrameEffects>>, effects: Option<ResMut<FrameEffects>>) {
+/// `Renderer::CacheFrameParameters` (0x00455D50), each frame: the scene camera's far plane (its slot +0x40, 0x00455D6F)
+/// to `scene_focalplane` (0x00BF2200), left as it was with no camera (0x00455D66). Its effect delta time
+/// (`g_graphics+0x3C` to 0x00C1E8B8) is the real frame time [`tick`] passes. Paragon also keeps the camera's near
+/// plane, which turns the depth buffer's depth into a distance (dof.rs).
+fn cache_frame_parameters(cameras: Query<&Projection, With<GameFrameEffects>>, effects: Option<ResMut<FrameEffects>>) {
     let Some(mut effects) = effects else { return };
     for projection in &cameras {
-        if let Projection::Perspective(p) = projection
-            && effects.near != p.near
-        {
-            effects.near = p.near;
+        if let Projection::Perspective(p) = projection {
+            if effects.near != p.near {
+                effects.near = p.near;
+            }
+            if effects.focal_plane != p.far {
+                effects.focal_plane = p.far;
+            }
         }
     }
 }
@@ -1977,6 +1987,88 @@ mod tests {
         effects.begin_frame(1.0, true);
         assert_eq!(effects.application_time, 1.0);
         assert_eq!(effects.first[0].time, 2.0);
+    }
+
+    /// An app with the frame effects, one effect in the first list, both frame systems and a real clock stepping `step`
+    /// seconds a frame.
+    fn frame_app(step: f32) -> App {
+        let mut app = App::new();
+        let mut effects = FrameEffects::default();
+        effects.first.push(Instance::new(named("x", 0, 0, false), Owner::Game));
+        let mut real = Time::<Real>::default();
+        real.update_with_duration(std::time::Duration::ZERO);
+        real.update_with_duration(std::time::Duration::from_secs_f32(step));
+        app.insert_resource(effects)
+            .insert_resource(real)
+            .init_resource::<Time<Virtual>>()
+            .add_systems(Update, (cache_frame_parameters, tick));
+        app
+    }
+
+    fn scene_camera(app: &mut App, far: f32) -> Entity {
+        app.world_mut()
+            .spawn((
+                Projection::Perspective(PerspectiveProjection {
+                    near: 0.5,
+                    far,
+                    ..default()
+                }),
+                GameFrameEffects,
+            ))
+            .id()
+    }
+
+    /// The `scene_focalplane` an effect is given now.
+    fn focal_plane(app: &App) -> f32 {
+        let effects = app.world().resource::<FrameEffects>();
+        let mut out = Vec::new();
+        effects.value_of(&effects.first[0], &Source::Runtime(Runtime::FocalPlane), &mut out);
+        let [PlannedValue::Literal(value)] = out[..] else {
+            panic!("{out:?}")
+        };
+        value
+    }
+
+    /// 0x00455D6F-0x00455D71: each frame, `scene_focalplane` is the scene camera's far plane as it is that frame.
+    #[test]
+    fn renderer_cache_frame_parameters_0x00455d50_gives_the_effects_the_scene_cameras_far_plane() {
+        let mut app = frame_app(0.25);
+        let camera = scene_camera(&mut app, 300.0);
+        app.update();
+        assert_eq!(focal_plane(&app), 300.0);
+        let mut projection = app.world_mut().get_mut::<Projection>(camera).expect("camera");
+        if let Projection::Perspective(p) = projection.as_mut() {
+            p.far = 500.0;
+        }
+        app.update();
+        assert_eq!(focal_plane(&app), 500.0);
+    }
+
+    /// 0x00455D66: with no scene camera, `scene_focalplane` is not written: the last camera's far plane stands.
+    #[test]
+    fn renderer_cache_frame_parameters_0x00455d50_keeps_the_focal_plane_with_no_camera() {
+        let mut app = frame_app(0.25);
+        let camera = scene_camera(&mut app, 300.0);
+        app.update();
+        app.world_mut().despawn(camera);
+        app.update();
+        app.update();
+        assert_eq!(focal_plane(&app), 300.0);
+    }
+
+    /// 0x00455D7D-0x00455D80 and 0x00455D8D-0x00455D90: the effect delta time is the frame's real time with a camera and
+    /// without, and an effect's own time advances by it (0x0045EEE0).
+    #[test]
+    fn renderer_cache_frame_parameters_0x00455d50_steps_the_effects_by_the_frame_time_with_and_without_a_camera() {
+        let mut app = frame_app(0.25);
+        app.update();
+        assert_eq!(app.world().resource::<FrameEffects>().first[0].time, 0.25);
+        let camera = scene_camera(&mut app, 300.0);
+        app.update();
+        assert_eq!(app.world().resource::<FrameEffects>().first[0].time, 0.5);
+        app.world_mut().despawn(camera);
+        app.update();
+        assert_eq!(app.world().resource::<FrameEffects>().first[0].time, 0.75);
     }
 
     /// The three lists run in the exe's order whatever the layers (0x00456E70).

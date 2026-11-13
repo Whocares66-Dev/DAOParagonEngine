@@ -15,10 +15,11 @@
 //! Paragon's distance is the pre-pass-drawn case, the same as AntialiasingLevel 0 (#419).
 //!
 //! `scene_focalplane`, what the distance is clamped to, is the scene camera's far plane, copied each frame (0x0045EEE0
-//! from 0x00455D50; lib-agent-2's reading, 2026-10-20): `FOCAL_PLANE`.
+//! from 0x00455D50; lib-agent-2's reading, 2026-10-20): `FrameEffects::focal_plane` (frame.rs's
+//! `cache_frame_parameters`), `FOCAL_PLANE` before a camera has given it.
 
-/// `scene_focalplane` (the distance the scene's second target is saturated to): the scene camera's far plane, which
-/// 0x00455D50 sets each frame and 0x0045EEE0 hands the effect (4000, Paragon's camera's far plane too).
+/// `scene_focalplane` (the distance the scene's second target is saturated to) before the first frame with a camera:
+/// the area camera's far plane (`AREA_FAR`), which 0x00455D50 then copies each frame and 0x0045EEE0 hands the effect.
 pub const FOCAL_PLANE: f32 = 4000.0;
 
 /// The dialogue's own da_dof, on a conversation's line with no cut: GameModeDialog's constructor (0x0068FA70) copies the
