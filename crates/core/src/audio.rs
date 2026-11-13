@@ -1261,6 +1261,30 @@ mod tests {
         assert!(!s.has_instance);
     }
 
+    // ReadFields 0x007C21C0 reads Active with the object's own Active as the default (0x007C21FF) and hands it to SetActive
+    // (0x007C2221). A new object is active and not playing, with no event yet (constructor 0x007C1F10: +0x4A0 = 1 at
+    // 0x007C1FAE, +0x4A1 = 0): an Active of 1 (or none) changes nothing, an Active of 0 leaves it inactive and not playing,
+    // and the area's tick then starts only the active one.
+    #[test]
+    fn reading_active_into_a_new_sound_object_plays_nothing_and_inactive_stays_silent() {
+        let new = || SoundObjectState {
+            active: true,
+            ..Default::default()
+        };
+        let mut on = new();
+        assert_eq!(on.set_active(true), None);
+        assert_eq!((on.active, on.playing), (true, false));
+        let mut off = new();
+        assert_eq!(off.set_active(false), Some(ActiveOrder::Stop));
+        assert_eq!((off.active, off.playing), (false, false));
+        for s in [&mut on, &mut off] {
+            assert_eq!(s.set_in_world(true), InWorldOrder::MakeEvent);
+            s.has_instance = true;
+        }
+        assert!(on.ai_update_plays(GameMode::Explore));
+        assert!(!off.ai_update_plays(GameMode::Explore));
+    }
+
     // 0x007C2099: the in-world flag (+0x4A2) is stored before either branch, with or without an instance.
     #[test]
     fn the_in_world_setter_always_stores_the_flag() {

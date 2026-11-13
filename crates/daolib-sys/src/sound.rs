@@ -866,7 +866,78 @@ impl Fsb {
 
 #[cfg(test)]
 mod tests {
-    use super::AreaSound;
+    use super::{AreaSound, dl_sound_object};
+
+    /// `CCSoundObject::ReadFields` (0x007C21C0): each field of the struct lands in the object as read: Volume, Pitch,
+    /// MaxDistanceMult and the cones as floats, FadeIn, FadeOut and Priority as ints, the Sound string as the event.
+    #[test]
+    fn a_sound_objects_fields_are_kept_as_the_struct_gives_them() {
+        let raw = dl_sound_object {
+            active: 1,
+            volume: -6.0,
+            pitch: 0.5,
+            fade_in: 250,
+            fade_out: 1500,
+            max_distance_mult: 2.0,
+            cone_inside: 30.0,
+            cone_outside: 90.0,
+            cone_volume: -12.0,
+            present: 0b1111,
+            priority: 3,
+            occludable: 1,
+            ..Default::default()
+        };
+        let s = AreaSound::from_raw("amb/birds".into(), "birds".into(), &raw);
+        assert_eq!(s.event, "amb/birds");
+        assert_eq!(s.tag, "birds");
+        assert!(s.active);
+        assert_eq!((s.volume, s.pitch), (-6.0, 0.5));
+        assert_eq!((s.fade_in_ms, s.fade_out_ms), (250, 1500));
+        assert_eq!(s.max_distance_mult, 2.0);
+        assert_eq!((s.cone_inside, s.cone_outside, s.cone_volume), (30.0, 90.0, -12.0));
+        assert_eq!(s.present, 0b1111);
+        assert_eq!(s.priority, 3);
+        assert!(s.occludable);
+    }
+
+    /// Active and Occludable are ints whose any nonzero value is true (`TEST EAX,EAX; SETNZ` at 0x007C2219 and
+    /// 0x007C239E); 0 is false.
+    #[test]
+    fn active_and_occludable_are_any_nonzero_int() {
+        let on = AreaSound::from_raw(
+            String::new(),
+            String::new(),
+            &dl_sound_object {
+                active: 7,
+                occludable: -1,
+                ..Default::default()
+            },
+        );
+        assert!(on.active && on.occludable);
+        let off = AreaSound::from_raw(String::new(), String::new(), &dl_sound_object::default());
+        assert!(!off.active && !off.occludable);
+    }
+
+    /// A struct without the fields reads every number as 0 (the defaults pushed at 0x007C2288-0x007C2384: FLDZ for the
+    /// floats, 0 for the ints), Occludable false over the constructor's 1, and the Sound string empty (0x007C2226): no
+    /// event, nothing present.
+    #[test]
+    fn a_struct_without_the_fields_reads_them_as_zero() {
+        let s = AreaSound::from_raw(
+            String::new(),
+            String::new(),
+            &dl_sound_object {
+                active: 1,
+                ..Default::default()
+            },
+        );
+        assert!(s.event.is_empty());
+        assert_eq!((s.volume, s.pitch, s.max_distance_mult), (0.0, 0.0, 0.0));
+        assert_eq!((s.cone_inside, s.cone_outside, s.cone_volume), (0.0, 0.0, 0.0));
+        assert_eq!((s.fade_in_ms, s.fade_out_ms, s.priority), (0, 0, 0));
+        assert_eq!(s.present, 0);
+        assert!(!s.occludable);
+    }
 
     /// An area's sound object takes the id its SoundList entry carries (`CCArea::ReadSoundList` 0x0067DA40 passes `ObjectId` to the
     /// object's constructor), so a new game's objects keep their ids; an entry without one (core's -1) has none to give.
