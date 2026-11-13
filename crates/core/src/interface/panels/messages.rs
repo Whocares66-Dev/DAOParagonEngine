@@ -526,6 +526,30 @@ mod tests {
         assert_eq!(floats(&clone), (0.0, 1e-7_f32));
     }
 
+    /// `StartDraggingMessage::InitType` 0x0060A140: the class's parent is `Message` (0x0060A153 stores 0xBF0C2C at
+    /// 0x00BFB5A0): one of the GUI's messages, with its two floats.
+    #[test]
+    fn start_dragging_message_init_type_parent_is_message() {
+        let class = find("StartDraggingMessage").unwrap();
+        assert_eq!(class.name, "StartDraggingMessage");
+        assert_eq!(class.fields, Some(&[Field::Float, Field::Float][..]));
+        assert!(GUI_MESSAGES.iter().any(|m| std::ptr::eq(m, class)));
+        assert!(!SYSTEM_MESSAGES.iter().any(|m| m.name == class.name));
+    }
+
+    /// `StartDraggingMessage::InitType` 0x0060A140: a second run skips the store (0x0060A14B): the class is the same single
+    /// entry each time it is looked up.
+    #[test]
+    fn start_dragging_message_init_type_runs_once() {
+        let first = find("GUI.StartDragging").unwrap();
+        let second = find("GUI.StartDragging").unwrap();
+        assert!(std::ptr::eq(first, second));
+        assert_eq!(
+            GUI_MESSAGES.iter().filter(|m| m.name == "StartDraggingMessage").count(),
+            1
+        );
+    }
+
     #[test]
     fn a_binding_makes_only_the_callback_of_the_guis_own() {
         assert!(bindable("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet"));
