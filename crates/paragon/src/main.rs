@@ -346,18 +346,7 @@ fn main() -> AppExit {
                 ..default()
             })
             .set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: format!("Paragon - {level}"),
-                    resolution: window_size().into(),
-                    // The game's PresentationInterval (`Options::vsync`): Fifo waits for the refresh, as DEFAULT does;
-                    // IMMEDIATE is Bevy's AutoNoVsync.
-                    present_mode: if ui::options::load().vsync() {
-                        bevy::window::PresentMode::Fifo
-                    } else {
-                        bevy::window::PresentMode::AutoNoVsync
-                    },
-                    ..default()
-                }),
+                primary_window: Some(create_main_window(window_size(), ui::options::load().vsync())),
                 ..default()
             }),
     )
@@ -575,6 +564,34 @@ fn main() -> AppExit {
     .run()
 }
 
+/// The main window's title, the string at 0x00AE0758: `Eclipse::PlatformWin32::CreateMainWindow` sets it with
+/// `SetWindowTextW` (0x004168AD) once the window is made. The class name at 0x00AE0034, "DragonAge", which
+/// `MakeWindow` (0x00413B10) creates the window with, is not what the title bar is left showing.
+const MAIN_WINDOW_TITLE: &str = "Dragon Age";
+
+/// `Eclipse::PlatformWin32::CreateMainWindow` (0x00416760): the main window, its client area `size` (the client options'
+/// ResolutionWidth +0x420 by ResolutionHeight +0x430, the width given first, 0x00416814-0x00416824; `window_size`) and
+/// its title [`MAIN_WINDOW_TITLE`]. `vsync` is the game's PresentationInterval (`Options::vsync`): Fifo waits for the
+/// refresh, as DEFAULT does; IMMEDIATE is Bevy's AutoNoVsync.
+///
+/// Left to Bevy and winit, which make the window: the Win32 class registered once (+0x5C, 0x00416794-0x004167FC), the
+/// handle and the size kept on the platform (+0x48, +0x50, +0x54), and the false returned when the class or the window
+/// cannot be made (0x004167F5). The options' +0x410 byte copied to the platform's +0x5F (0x00416854) has no reader in
+/// Paragon. The cursors the exe loads next (`LoadCursors` 0x004158C0, at 0x004168B5) are input/cursor.rs's Startup
+/// system, which needs no window handle.
+pub fn create_main_window(size: UVec2, vsync: bool) -> Window {
+    Window {
+        title: MAIN_WINDOW_TITLE.into(),
+        resolution: size.into(),
+        present_mode: if vsync {
+            bevy::window::PresentMode::Fifo
+        } else {
+            bevy::window::PresentMode::AutoNoVsync
+        },
+        ..default()
+    }
+}
+
 /// PARAGON_SIZE="w,h", else the game's: DragonAge.ini's resolution (ui::options::Options::resolution, 0x00416760). The
 /// interface is drawn unscaled against the window (NoScale) from 1024 by 768 up, and scaled down below that as the
 /// engine's view is (paragon_gui::player::view_scale); measured the same as the game's at 1280 by 800 and 1920 by 1080
@@ -663,5 +680,31 @@ fn screenshot_and_quit(
             exit.write(AppExit::Success);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `CreateMainWindow` (0x00416760) makes the client area the resolution, the width first and the height second
+    /// (MakeWindow 0x00413B10's arguments, pushed at 0x00416821 and 0x00416819).
+    #[test]
+    fn the_main_window_is_the_resolution_width_by_height() {
+        let w = create_main_window(UVec2::new(1600, 900), true);
+        assert_eq!((w.resolution.width(), w.resolution.height()), (1600.0, 900.0));
+        // The width is not taken for the height, nor the other way round.
+        let w = create_main_window(UVec2::new(700, 1000), false);
+        assert_eq!((w.resolution.width(), w.resolution.height()), (700.0, 1000.0));
+    }
+
+    /// Its title is the string at 0x00AE0758 (`SetWindowTextW` at 0x004168AD), "Dragon Age", not the class name
+    /// "DragonAge" (0x00AE0034) that CreateWindowExW was given; whatever the size or the vsync.
+    #[test]
+    fn the_main_windows_title_is_dragon_age() {
+        let w = create_main_window(UVec2::new(1024, 768), false);
+        assert_eq!(w.title, MAIN_WINDOW_TITLE);
+        assert_eq!(w.title, "Dragon Age");
+        assert_eq!(create_main_window(UVec2::new(1600, 900), true).title, MAIN_WINDOW_TITLE);
     }
 }
