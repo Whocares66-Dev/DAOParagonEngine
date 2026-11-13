@@ -2005,6 +2005,26 @@ mod tests {
         assert_eq!(t.cycle_full_screen_gui(true), Some(Screen::Map));
     }
 
+    /// `GUIMain::GUIMain` (0x00733320) makes its one attribute, MinimapDistance, from the float s_defaultMinimapDistance
+    /// (0x00B1A72C, 36.0, 0x007333D4) and files it under that name (0x00733480): read before any write, it is 36; no other
+    /// name under GUIMain is made.
+    #[test]
+    fn gui_main_0x00733320_minimap_distance_starts_at_its_default() {
+        let t = Tree::default();
+        assert_eq!(t.get("GUIMain.MinimapDistance").as_deref(), Some("36"));
+        assert_eq!(t.get("GUIMain.minimapdistance"), None);
+        assert_eq!(t.get("GUIMain.MinimapZoom"), None);
+    }
+
+    /// 0x00733320's attribute keeps its own value (an `Attribute<float, …, InternalStorage>`, 0x005DDB90): a write to it
+    /// is what is read after.
+    #[test]
+    fn gui_main_0x00733320_minimap_distance_reads_back_a_write() {
+        let mut t = Tree::default();
+        t.written.insert("GUIMain.MinimapDistance".into(), "50".into());
+        assert_eq!(t.get("GUIMain.MinimapDistance").as_deref(), Some("50"));
+    }
+
     /// `GUISystem::GUISystem` 0x00524240 files `TestString` in the GUI node (0x005244B1-0x00524500), made from "Default"
     /// (0x00AE75C0, 0x005242CB); a write to it is what is read after.
     #[test]

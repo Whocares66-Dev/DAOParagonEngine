@@ -127,6 +127,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00515A70,GUI::ScaleformManager::LoadAtlasDescriptors,changed,True,True,b4-1113-004741-46964,2.67,6.5
 0x00519340,GuiMovie::HasTokenObserver,changed,True,True,b6-1113-005748-46964,0.73,7.0
 0x00519AA0,GuiMovie::QueueTokenValue,changed,True,True,b1-1113-005838-46964,0.73,4.7
+0x0051A040,GuiMovie::GuiMovie,changed,True,False,b1-1113-132805-18144,2.53,10.0
 0x0051A3C0,GuiMovie::AddTokenObserver,changed,True,True,b6-1113-005748-46964,1.0,3.7
 0x0051A5D0,GuiMovie::BindRenderTargetImage,changed,True,False,b6-1113-005748-46964,3.17,9.2
 0x0051AB70,GuiMovie::RemoveTokenObserver,changed,True,False,b6-1113-005748-46964,1.8,8.3
@@ -519,6 +520,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0070A9B0,Rect::ContainsPointWithMargin,changed,True,False,b1-1112-204903-10424,14.67,11.5
 0x007141F0,GuiExternal::GetItemAttributes,changed,True,False,b6-1112-215604-10424,4.27,10.2
 0x00714770,GuiFSCommand::ListTacticItems,changed,True,True,b3-1112-213322-10424,2.96,10.2
+0x00714860,GuiFSCommand::ListTacticTargets,changed,True,True,b2-1113-132448-18144,1.39,8.8
+0x00714A00,GuiFSCommand::ListTacticBaseConditions,changed,True,True,b2-1113-132448-18144,1.14,8.8
+0x00714AF0,GuiFSCommand::ListTacticConditions,changed,True,True,b2-1113-132448-18144,1.79,11.9
+0x00714D30,GuiFSCommand::ListTacticModalAbilities,changed,True,True,b2-1113-132448-18144,1.45,10.4
+0x00714E20,GuiFSCommand::ListTacticActions,changed,True,True,b2-1113-132448-18144,2.18,10.9
 0x00714FD0,GuiFSCommand::ListTacticAbilities,changed,True,True,b3-1112-213322-10424,2.11,7.2
 0x00715180,GuiFSCommand::CreatureCanUseItem,changed,True,False,b1-1113-002858-46964,4.16,10.1
 0x00715E10,GuiFSCommand::HasAbilityPreRequisites,changed,True,False,b2-1112-182430-48028,6.89,22.5
@@ -564,6 +570,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0072F5D0,GUI::GUIMap::CreateMaskResources,changed,True,True,b3-1112-203227-10424,4.53,5.3
 0x0072FD10,GUI::GUISkills::GUISkills,changed,True,True,b5-1113-110832-18144,1.57,6.9
 0x00730080,GUI::GUISpellsTalents::GUISpellsTalents,changed,False,True,b5-1113-110832-18144,0.72,3.0
+0x00730490,GUI::GUIItemUpgrade::GUIItemUpgrade,changed,False,True,b1-1113-141207-18144,1.64,4.4
 0x007315E0,GUI::GUIInventory::Close,changed,True,False,b2-1112-221055-10424,6.33,8.7
 0x007319E0,GUI::GUIInventory::HandleMessage_SelectedGUICharacterChangedMessage,cannot,False,False,b6-1112-171641-48472,2.61,5.4
 0x00731B70,GUI::GUIInventory::HandleMessage_ClearNewlyAcquiredFlagMessage,changed,True,False,b2-1112-221055-10424,5.97,7.8
@@ -615,6 +622,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00764B20,ActionBarFloaty::Update,changed,True,False,b3-1112-180823-48028,1.96,9.6
 0x00764C60,DebugWorldSpaceTextFloaty::Init,changed,True,True,b5-1113-125952-18144,0.53,3.6
 0x00764E40,StatsFloaty::Update,changed,True,False,b5-1113-125952-18144,6.6,25.1
+0x00765120,MessageFloaty::SetMessage,changed,True,True,b5-1113-135420-18144,1.28,5.3
+0x007651F0,IconFloaty::SetIcon,changed,True,True,b5-1113-135420-18144,0.47,3.4
+0x00765210,OffscreenIndicatorFloaty::Update,changed,True,False,b5-1113-135420-18144,4.13,13.6
 0x00765400,PartyPickerEntry::EndEffect,failed,True,False,b4-1113-091419-17176,5.39,17.7
 0x00765880,PartyPickerEntry::Update,changed,False,True,b3-1113-120723-18144,1.17,4.6
 0x00768B80,"ECBase::ECDynArray<SmartData::Attribute<unsigned int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::IndexOf",changed,False,True,b3-1112-215101-10424,0.83,2.3
@@ -666,6 +676,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007BB3A0,GUI::GUIPaperdoll::HandleMessage_UpdatePaperDollFromSeededCharacterMessage,changed,True,True,b5-1112-190750-48028,3.64,6.0
 0x007BC600,GUI::GUIPaperdoll::BindToMovie,changed,False,True,b3-1113-120723-18144,1.56,7.8
 0x007BC6C0,GUI::GUIPaperdoll::HandleMessage_UpdatePortraitMessage,changed,True,False,b3-1113-124808-18144,2.86,13.2
+0x007BD030,GUI::GUIPaperdoll::RegisterTokens,changed,False,True,b1-1113-141207-18144,2.08,7.4
 0x007BE490,GUI::GUIPaperdoll::WriteCharFile,changed,True,False,b5-1112-190750-48028,4.2,4.3
 0x007C11D0,GUI::GUIPaperdoll::CommandCreateMorph::Execute,changed,True,False,b4-1113-110947-18144,4.24,13.3
 0x007C1390,GUI::GUIPaperdoll::CommandApplyMorph::Execute,changed,True,False,b3-1113-124808-18144,6.02,19.8
@@ -686,6 +697,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007C9700,ExploredAreaMap::CellToClip,cannot,True,True,b3-1112-203227-10424,2.96,4.2
 0x007C9740,MapExploredGrid::WorldToCell,changed,True,False,b3-1112-210602-10424,1.84,6.4
 0x007C9800,MapExploredGrid::CellToWorld,changed,True,True,b3-1112-210602-10424,0.77,3.7
+0x007C9890,ExploredAreaMap::ExploredAreaMap,changed,False,True,b5-1113-135420-18144,1.1,4.1
 0x007C99C0,ExploredAreaMap::MarkCell,changed,False,True,b3-1112-210602-10424,0.46,1.9
 0x007C9A00,ExploredAreaMap::IsCellExplored,changed,False,True,b3-1112-210602-10424,0.43,1.6
 0x007C9A50,ExploredAreaMap::NoExploredCellNear,changed,True,True,b3-1112-210602-10424,1.71,6.9
@@ -729,6 +741,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007FF310,GUI::GUIPaperdoll::SetPortraitLookUpDown,changed,False,True,b6-1113-130027-18144,1.06,6.9
 0x007FF350,GUI::GUIPaperdoll::SetPortraitTurnLeftRight,changed,False,True,b6-1113-130027-18144,0.51,3.9
 0x007FF390,GUI::GUIPaperdoll::SetPortraitCameraDistance,changed,False,True,b6-1113-130027-18144,0.52,3.7
+0x007FF3D0,GUI::GUIPaperdoll::SetPortraitMoveLeftRight,changed,False,True,b6-1113-132710-18144,0.81,4.0
+0x007FF410,GUI::GUIPaperdoll::SetPortraitMoveUpDown,changed,False,True,b6-1113-132710-18144,0.55,3.8
+0x007FF4E0,GUI::GUIPaperdoll::SetPortraitExpression,changed,False,True,b6-1113-132710-18144,0.84,6.5
 0x007FF970,GUI::GUIPaperdoll::GetTattooCount,changed,False,True,b4-1112-201614-10424,0.73,2.3
 0x007FF990,GUI::CharGenMorphConfig::HandleEndElement,changed,True,False,b2-1112-234550-10424,1.32,4.0
 0x007FFA60,GUI::CharGenMorphConfig::EndElementCallback,changed,True,False,b2-1113-004446-46964,5.73,8.6
