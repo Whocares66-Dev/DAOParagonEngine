@@ -3257,7 +3257,7 @@ fn drive(
             let _span = bevy::log::info_span!("gui tick").entered();
             // The movie's advance is the dt times its time scale (`MovieRecord::Step`'s `FMUL` of +0x30, 0x0051AE26).
             let scaled = paragon_core::movie_record_step_dt(dt, *movie.time_scale.lock().unwrap());
-            gui.tick(f64::from(scaled) * 1000.0);
+            gui.tick(f64::from(scaled) * f64::from(paragon_core::MS_PER_SECOND));
         }
         if !gui.is_ready() {
             continue;
