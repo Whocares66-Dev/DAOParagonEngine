@@ -466,7 +466,8 @@ impl Bounds {
 /// their least and greatest, z their range toward the sun. The exe stores z's greatest with the mins (+0x288) and its
 /// least with the maxes (+0x298), and AddSphere (0x00452570) reads it so; here min and max are true.
 fn compute_light_space_bounds(axes: &[Vec3; 3], corners: &[Vec3; 8]) -> Bounds {
-    Bounds::of(&corners.map(|p| Vec3::new(axes[0].dot(p), axes[1].dot(p), axes[2].dot(p))))
+    let [across, up, toward_sun] = axes;
+    Bounds::of(&corners.map(|p| Vec3::new(across.dot(p), up.dot(p), toward_sun.dot(p))))
 }
 
 /// The casters' box before any sphere (`BuildLightSpaceHull` 0x00453680: inverted extremes of 1e33).
