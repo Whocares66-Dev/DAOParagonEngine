@@ -454,4 +454,76 @@ mod tests {
         assert!(!seen(at_pixel(Vec2::new(800.25, 300.0), 10.0), NO_MARGIN));
         assert!(!seen(at_pixel(Vec2::new(400.0, 600.25), 10.0), NO_MARGIN));
     }
+
+    /// Fixture: the scene camera with Bevy's default perspective, and [`apply_clip`] run each update.
+    fn clip_app() -> (App, Entity) {
+        let mut app = App::new();
+        app.init_resource::<SceneClip>().add_systems(Update, apply_clip);
+        let camera = app
+            .world_mut()
+            .spawn((
+                crate::render::render_path::PathCamera,
+                Projection::Perspective(PerspectiveProjection::default()),
+            ))
+            .id();
+        (app, camera)
+    }
+
+    /// `ICameraInternal::SetNearFar` (0x00465670, both planes in one call) through `SceneClip`.
+    fn set_near_far(app: &mut App, near: f32, far: f32) {
+        *app.world_mut().resource_mut::<SceneClip>() = SceneClip { near, far };
+    }
+
+    fn planes(app: &App, camera: Entity) -> (f32, f32) {
+        match app.world().get::<Projection>(camera) {
+            Some(Projection::Perspective(p)) => (p.near, p.far),
+            _ => panic!("the scene camera's projection is perspective"),
+        }
+    }
+
+    /// 0x00465670 (FLD [ESP+4], FSTP [ECX+0x130]): the near plane is the first argument as given, unclamped, even 0 or one
+    /// past the far plane.
+    #[test]
+    fn set_near_far_takes_the_near_plane_as_given() {
+        let (mut app, camera) = clip_app();
+        for near in [0.25, 0.0, 5000.0] {
+            set_near_far(&mut app, near, 4000.0);
+            app.update();
+            assert_eq!(planes(&app, camera).0, near);
+        }
+    }
+
+    /// 0x00465670 (FLD [ESP+8], FSTP [ECX+0x134]): the far plane is the second argument as given, unclamped, even 0 or one
+    /// nearer than the near plane.
+    #[test]
+    fn set_near_far_takes_the_far_plane_as_given() {
+        let (mut app, camera) = clip_app();
+        for far in [100.0, 0.0, 0.1] {
+            set_near_far(&mut app, 1.0, far);
+            app.update();
+            assert_eq!(planes(&app, camera), (1.0, far));
+        }
+    }
+
+    /// 0x00465674 (MOV byte [ECX+0x30], 1): every call marks the projection dirty, so the camera is rebuilt with the planes
+    /// set, from the area's at the start, and again on a call with the same planes as the last.
+    #[test]
+    fn set_near_far_marks_the_projection_to_be_rebuilt() {
+        let (mut app, camera) = clip_app();
+        app.update();
+        assert_eq!(planes(&app, camera), (AREA_NEAR, AREA_FAR));
+        set_near_far(&mut app, 0.25, 4000.0);
+        app.update();
+        assert_eq!(planes(&app, camera), (0.25, 4000.0));
+        // The projection changed behind the planes' back: a call with the same planes still rebuilds it.
+        if let Some(mut projection) = app.world_mut().get_mut::<Projection>(camera) {
+            if let Projection::Perspective(p) = projection.as_mut() {
+                p.near = 2.0;
+                p.far = 3.0;
+            }
+        }
+        set_near_far(&mut app, 0.25, 4000.0);
+        app.update();
+        assert_eq!(planes(&app, camera), (0.25, 4000.0));
+    }
 }
