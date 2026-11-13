@@ -792,6 +792,11 @@ impl Host for Functions<'_> {
                                 .pool
                                 .as_ref()
                                 .map_or_else(|| o.resref.clone(), |p| p.name.clone())
+                        } else if matches!(o.kind, ObjectType::Party | ObjectType::Map) {
+                            // GetTag (0x006596A0): an object with no slot 0x18 (0x00659730) has its tag read by its type
+                            // byte alone, an area's (4, +0x180), the module's (3, +0x24C) or a pin's (0x11, +0x130); any other,
+                            // the party and a world map, leaves the empty string (`JNZ 0x0065978f` at 0x0065976F).
+                            String::new()
                         } else {
                             o.tag.clone()
                         }
@@ -1149,6 +1154,115 @@ mod tests {
         machine.run(&script, &mut functions).unwrap();
         assert_eq!(functions.log, ["3", "bhm100cr_templar"]);
         assert_eq!(world.get(templar).unwrap().locals.ints["AMBIENT_SYSTEM_STATE"], 3);
+    }
+
+    /// Runs `GetTag(object)` and answers the stack it leaves.
+    fn get_tag(world: &mut World, object: Value) -> Result<Vec<Value>, crate::vm::machine::Error> {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(object),
+                Op::Action {
+                    command: GET_TAG,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(world))?;
+        Ok(machine.stack().to_vec())
+    }
+
+    fn string(t: &str) -> Vec<Value> {
+        vec![Value::String(Arc::from(t))]
+    }
+
+    /// GetTag 0x006596A0: an object through slot 0x18 answers its tag (+0xB8, 0x0065973B), as stored.
+    #[test]
+    fn get_tag_0x006596a0_an_object_answers_its_tag() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        for kind in [
+            ObjectType::Creature,
+            ObjectType::Placeable,
+            ObjectType::Item,
+            ObjectType::Waypoint,
+        ] {
+            let o = world.add(kind, "Gate_Guard", "res", area, [0.0; 3]);
+            assert_eq!(
+                get_tag(&mut world, Value::Object(o)).unwrap(),
+                string("Gate_Guard"),
+                "{kind:?}"
+            );
+        }
+    }
+
+    /// An area (type byte 4) answers its tag (+0x180, 0x00659752).
+    #[test]
+    fn get_tag_0x006596a0_an_area_answers_its_tag() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "camp_area", "camp", world.module(), [0.0; 3]);
+        assert_eq!(get_tag(&mut world, Value::Object(area)).unwrap(), string("camp_area"));
+    }
+
+    /// The module (type byte 3) answers its tag (+0x24C, 0x00659766).
+    #[test]
+    fn get_tag_0x006596a0_the_module_answers_its_tag() {
+        let mut world = World::default();
+        let module = world.module();
+        world.get_mut(module).unwrap().tag = "my_module".into();
+        assert_eq!(get_tag(&mut world, Value::Object(module)).unwrap(), string("my_module"));
+    }
+
+    /// A world map's pin (type byte 0x11) answers its tag (+0x130, 0x0065977A).
+    #[test]
+    fn get_tag_0x006596a0_a_map_pin_answers_its_tag() {
+        let mut world = World::default();
+        let pin = world.add(
+            ObjectType::MapPatch,
+            "pin_lothering",
+            "pin_lothering",
+            world.module(),
+            [0.0; 3],
+        );
+        assert_eq!(
+            get_tag(&mut world, Value::Object(pin)).unwrap(),
+            string("pin_lothering")
+        );
+    }
+
+    /// The party (no slot 0x18, none of the type bytes 4, 3, 0x11) answers the empty string (0x0065976F), whatever it holds.
+    #[test]
+    fn get_tag_0x006596a0_the_party_answers_empty() {
+        let mut world = World::default();
+        let party = world.add(ObjectType::Party, "party_tag", "party_tag", OBJECT_INVALID, [0.0; 3]);
+        assert_eq!(get_tag(&mut world, Value::Object(party)).unwrap(), string(""));
+    }
+
+    /// A world map (OBJECT_TYPE_MAP, no slot 0x18, type 19) answers the empty string (0x0065976F), not its tag.
+    #[test]
+    fn get_tag_0x006596a0_a_world_map_answers_empty() {
+        let mut world = World::default();
+        let map = world.add(ObjectType::Map, "wm_wow", "wm_wow", world.module(), [0.0; 3]);
+        assert_eq!(get_tag(&mut world, Value::Object(map)).unwrap(), string(""));
+    }
+
+    /// An id that names no object (0x00659723) answers the empty string, OBJECT_INVALID too.
+    #[test]
+    fn get_tag_0x006596a0_no_object_answers_empty() {
+        let mut world = World::default();
+        assert_eq!(get_tag(&mut world, Value::Object(OBJECT_INVALID)).unwrap(), string(""));
+        assert_eq!(get_tag(&mut world, Value::Object(0x7777)).unwrap(), string(""));
+    }
+
+    /// One object popped, one string pushed (0x006596EB, 0x0065979A), nothing else left; a non-object argument fails the pop.
+    #[test]
+    fn get_tag_0x006596a0_pops_one_object_and_pushes_one_string() {
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "MixedCase", "r", world.module(), [0.0; 3]);
+        assert_eq!(get_tag(&mut world, Value::Object(c)).unwrap(), string("MixedCase"));
+        assert!(get_tag(&mut world, Value::Int(1)).is_err());
     }
 
     #[test]
