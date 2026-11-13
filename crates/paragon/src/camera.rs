@@ -23,6 +23,7 @@ mod tactical;
 mod zoom;
 
 use bevy::prelude::*;
+pub(crate) use orbit::release_cursor;
 pub use rig::{CameraPose, CameraRig};
 
 use paragon_core::camera::{Camera as CameraState, RESET_PITCH};

@@ -24,6 +24,12 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 /// The window's cursor hidden and clipped where it is while the orbit lasts, and given back after (PlatformWin32 slots
 /// 13 and 14, 0x00414630 and 0x00414700; winit's Locked is the same 1 x 1 clip at the cursor's place).
+/// `Eclipse::PlatformWin32::ReleaseCursor` (slot 14, 0x00414700): the hold let go, the cursor shown and free again; nothing
+/// when it is not held (+0x5E, 0x00414703).
+pub(crate) fn release_cursor(game: &mut GameCamera, cursor: &mut Query<&mut CursorOptions, With<PrimaryWindow>>) {
+    hold_cursor(game, false, cursor);
+}
+
 pub(super) fn hold_cursor(
     game: &mut GameCamera,
     hold: bool,

@@ -354,7 +354,7 @@ fn main() -> AppExit {
     )
     .add_plugins(GpuDiagnostics)
     .insert_resource(Platform::from_options(&ui::options::load()))
-    .add_systems(First, pump_messages)
+    .add_systems(First, (on_window_message, pump_messages).chain())
     .add_plugins(render::distortion_mask::DistortionMaskPlugin)
     .add_plugins((
         FreeCameraPlugin,
@@ -647,6 +647,98 @@ impl Platform {
             self.unclip_cursor(held)
         }
     }
+
+    /// The cursor's part of `Eclipse::PlatformWin32::OnWindowMessage` (0x00414970), the window procedure, for `message`.
+    /// `held` is the orbit's hold (+0x5E), let go here when the window is deactivated. The grab mode to apply, if any.
+    ///
+    /// - WM_MOVE (3), WM_SIZE (5) and WM_SETFOCUS (7): the cursor clipped to the window when full screen (+0x5F, vtable
+    ///   +0x2C, 0x00414B70-0x00414B81), else nothing.
+    /// - WM_ACTIVATE (6) to active: the same, the client options being there (0x00414A47-0x00414A5D, always here).
+    /// - WM_ACTIVATE to inactive (wParam 0): the hold let go (vtable +0x38, `ReleaseCursor` 0x00414700, 0x00414A1D),
+    ///   then the platform's clip let go (+0x30, `UnclipCursor` 0x004139A0, 0x00414A26).
+    /// - WM_KILLFOCUS (8): the platform's clip let go (+0x30, 0x00414B8A).
+    pub fn on_window_message(&mut self, message: WindowMessage, held: &mut bool) -> Option<CursorGrabMode> {
+        match message {
+            WindowMessage::Move | WindowMessage::Size | WindowMessage::SetFocus | WindowMessage::Activate(true) => {
+                self.full_screen.then(|| self.clip_cursor_to_window(*held)).flatten()
+            }
+            WindowMessage::Activate(false) => {
+                // ReleaseCursor gives back the clip kept for the hold, or none (0x00414709-0x00414717), and shows the
+                // cursor; UnclipCursor, the hold gone, then lets go of the platform's own clip.
+                let released = std::mem::take(held);
+                self.unclip_cursor(false).or(released.then_some(CursorGrabMode::None))
+            }
+            WindowMessage::KillFocus => self.unclip_cursor(*held),
+        }
+    }
+}
+
+/// The window messages whose handling in `OnWindowMessage` (0x00414970) touches the cursor ([`Platform::on_window_message`]).
+/// The rest of the window procedure is winit's and Bevy's: the keys, the typed characters, the mouse's place and buttons
+/// (queued into the raw input device there, Bevy's input messages here), the mouse's capture, the cursor's entering and
+/// leaving the client area, WM_DESTROY's quit, and WM_ACTIVATEAPP's active byte (+0x61, [`audio::audio_device::AppActive`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowMessage {
+    /// WM_MOVE (3).
+    Move,
+    /// WM_SIZE (5).
+    Size,
+    /// WM_ACTIVATE (6): active (wParam not 0) or not.
+    Activate(bool),
+    /// WM_SETFOCUS (7).
+    SetFocus,
+    /// WM_KILLFOCUS (8).
+    KillFocus,
+}
+
+/// `Eclipse::PlatformWin32::OnWindowMessage` (0x00414970), the cursor's part ([`Platform::on_window_message`]) for the
+/// primary window's messages as Bevy reports them: a move or a resize, and a focus change, which winit has from WM_ACTIVATE
+/// then WM_SETFOCUS or WM_KILLFOCUS. A hold let go is the orbit's ([`camera::release_cursor`]).
+fn on_window_message(
+    (mut moved, mut resized, mut focused): (
+        MessageReader<bevy::window::WindowMoved>,
+        MessageReader<bevy::window::WindowResized>,
+        MessageReader<bevy::window::WindowFocused>,
+    ),
+    mut platform: ResMut<Platform>,
+    mut camera: Option<ResMut<camera::GameCamera>>,
+    mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
+    primary: Query<Entity, With<PrimaryWindow>>,
+) {
+    let mut messages = Vec::new();
+    messages.extend(moved.read().map(|m| (m.window, WindowMessage::Move)));
+    messages.extend(resized.read().map(|m| (m.window, WindowMessage::Size)));
+    for m in focused.read() {
+        if m.focused {
+            messages.extend([
+                (m.window, WindowMessage::Activate(true)),
+                (m.window, WindowMessage::SetFocus),
+            ]);
+        } else {
+            messages.extend([
+                (m.window, WindowMessage::Activate(false)),
+                (m.window, WindowMessage::KillFocus),
+            ]);
+        }
+    }
+    for (window, message) in messages {
+        if !primary.contains(window) {
+            continue;
+        }
+        let mut held = camera.as_ref().is_some_and(|c| c.cursor_held);
+        let mode = platform.on_window_message(message, &mut held);
+        if let Some(game) = camera.as_mut().filter(|c| c.cursor_held && !held) {
+            camera::release_cursor(game, &mut cursor);
+        }
+        let Some(mode) = mode else {
+            continue;
+        };
+        for mut options in &mut cursor {
+            if options.grab_mode != mode {
+                options.grab_mode = mode;
+            }
+        }
+    }
 }
 
 /// `Eclipse::PlatformWin32::PumpMessages` (0x004147B0), the frame's first act: the cursor's clip ([`Platform::pump_cursor`])
@@ -839,6 +931,168 @@ mod tests {
         p.full_screen = false;
         assert_eq!(p.pump_cursor(false), Some(CursorGrabMode::None));
         assert_eq!(p.pump_cursor(false), None);
+    }
+
+    /// WM_MOVE, WM_SIZE and WM_SETFOCUS on a full-screen platform: vtable +0x2C (0x00414B70-0x00414B81), the cursor
+    /// confined to the window and the clip marked; held, the clip marked but not applied.
+    #[test]
+    fn move_size_and_set_focus_clip_the_cursor_when_full_screen() {
+        for message in [WindowMessage::Move, WindowMessage::Size, WindowMessage::SetFocus] {
+            let mut p = platform(true, false);
+            let mut held = false;
+            assert_eq!(
+                p.on_window_message(message, &mut held),
+                Some(CursorGrabMode::Confined),
+                "{message:?}"
+            );
+            assert!(p.clipped, "{message:?}");
+            let mut p = platform(true, false);
+            let mut held = true;
+            assert_eq!(p.on_window_message(message, &mut held), None, "{message:?}");
+            assert!(p.clipped && held, "{message:?}");
+        }
+    }
+
+    /// The same messages on a windowed platform: 0x00414B74 returns at once, nothing clipped or let go.
+    #[test]
+    fn move_size_and_set_focus_do_nothing_when_windowed() {
+        for message in [WindowMessage::Move, WindowMessage::Size, WindowMessage::SetFocus] {
+            for clipped in [false, true] {
+                let mut p = platform(false, clipped);
+                let mut held = false;
+                assert_eq!(p.on_window_message(message, &mut held), None, "{message:?}");
+                assert_eq!(p, platform(false, clipped), "{message:?}");
+            }
+        }
+    }
+
+    /// WM_ACTIVATE to active: full screen, vtable +0x2C (0x00414A5D); windowed, nothing (0x00414A54).
+    #[test]
+    fn activation_clips_the_cursor_only_when_full_screen() {
+        let mut p = platform(true, false);
+        let mut held = false;
+        assert_eq!(
+            p.on_window_message(WindowMessage::Activate(true), &mut held),
+            Some(CursorGrabMode::Confined)
+        );
+        assert!(p.clipped);
+        let mut p = platform(false, false);
+        assert_eq!(p.on_window_message(WindowMessage::Activate(true), &mut held), None);
+        assert!(!p.clipped);
+        // Activation never ends a hold.
+        let mut p = platform(true, false);
+        let mut held = true;
+        assert_eq!(p.on_window_message(WindowMessage::Activate(true), &mut held), None);
+        assert!(held && p.clipped);
+    }
+
+    /// WM_ACTIVATE to inactive: ReleaseCursor (+0x38, 0x00414A1D) ends the hold, then UnclipCursor (+0x30, 0x00414A26),
+    /// the hold gone, lets go of the platform's clip: the cursor free and both marks cleared.
+    #[test]
+    fn deactivation_ends_the_hold_then_lets_go_of_the_clip() {
+        for (full_screen, clipped) in [(true, true), (false, true), (true, false), (false, false)] {
+            let mut p = platform(full_screen, clipped);
+            let mut held = true;
+            assert_eq!(
+                p.on_window_message(WindowMessage::Activate(false), &mut held),
+                Some(CursorGrabMode::None)
+            );
+            assert!(!held && !p.clipped);
+            assert_eq!(p.full_screen, full_screen, "the option is not touched");
+        }
+        // Not held but clipped: the clip alone let go.
+        let mut p = platform(true, true);
+        let mut held = false;
+        assert_eq!(
+            p.on_window_message(WindowMessage::Activate(false), &mut held),
+            Some(CursorGrabMode::None)
+        );
+        assert!(!p.clipped);
+    }
+
+    /// WM_ACTIVATE to inactive with nothing held and nothing clipped: ReleaseCursor's +0x5E test (0x00414703) and
+    /// UnclipCursor's +0x5D test both do nothing, so the grab is left as it is.
+    #[test]
+    fn deactivation_with_nothing_held_or_clipped_leaves_the_cursor_alone() {
+        for full_screen in [false, true] {
+            let mut p = platform(full_screen, false);
+            let mut held = false;
+            assert_eq!(p.on_window_message(WindowMessage::Activate(false), &mut held), None);
+            assert_eq!(p, platform(full_screen, false));
+        }
+    }
+
+    /// WM_KILLFOCUS: +0x30 alone (0x00414B8A): the clip mark cleared, the clip let go unless held, the hold kept.
+    #[test]
+    fn kill_focus_lets_go_of_the_clip_but_not_the_hold() {
+        let mut p = platform(true, true);
+        let mut held = false;
+        assert_eq!(
+            p.on_window_message(WindowMessage::KillFocus, &mut held),
+            Some(CursorGrabMode::None)
+        );
+        assert!(!p.clipped);
+        let mut p = platform(true, true);
+        let mut held = true;
+        assert_eq!(p.on_window_message(WindowMessage::KillFocus, &mut held), None);
+        assert!(held && !p.clipped);
+        let mut p = platform(true, false);
+        let mut held = false;
+        assert_eq!(p.on_window_message(WindowMessage::KillFocus, &mut held), None);
+    }
+
+    /// A deactivation does not stop the frame's clip: on full screen, the next `PumpMessages` (0x004147B0) clips again.
+    #[test]
+    fn the_next_full_screen_frame_clips_again_after_a_deactivation() {
+        let mut p = platform(true, true);
+        let mut held = true;
+        p.on_window_message(WindowMessage::Activate(false), &mut held);
+        p.on_window_message(WindowMessage::KillFocus, &mut held);
+        assert!(!p.clipped);
+        assert_eq!(p.pump_cursor(held), Some(CursorGrabMode::Confined));
+        assert!(p.clipped);
+    }
+
+    /// The system: the primary window's focus lost (WM_ACTIVATE inactive then WM_KILLFOCUS) ends the orbit's hold through
+    /// ReleaseCursor (0x00414700: the cursor shown) and frees the cursor; a focus gained on full screen confines it.
+    #[test]
+    fn a_focus_loss_ends_the_orbits_hold_and_shows_the_cursor() {
+        let mut app = App::new();
+        app.add_message::<bevy::window::WindowMoved>()
+            .add_message::<bevy::window::WindowResized>()
+            .add_message::<bevy::window::WindowFocused>()
+            .insert_resource(platform(true, true))
+            .insert_resource(camera::GameCamera::default())
+            .add_systems(Update, on_window_message);
+        app.world_mut().resource_mut::<camera::GameCamera>().cursor_held = true;
+        let window = app
+            .world_mut()
+            .spawn((
+                Window::default(),
+                CursorOptions {
+                    visible: false,
+                    grab_mode: CursorGrabMode::Locked,
+                    ..default()
+                },
+                PrimaryWindow,
+            ))
+            .id();
+        app.world_mut()
+            .write_message(bevy::window::WindowFocused { window, focused: false });
+        app.update();
+        assert!(!app.world().resource::<camera::GameCamera>().cursor_held);
+        let options = app.world().get::<CursorOptions>(window).unwrap();
+        assert!(options.visible);
+        assert_eq!(options.grab_mode, CursorGrabMode::None);
+        assert!(!app.world().resource::<Platform>().clipped);
+        app.world_mut()
+            .write_message(bevy::window::WindowFocused { window, focused: true });
+        app.update();
+        assert_eq!(
+            app.world().get::<CursorOptions>(window).unwrap().grab_mode,
+            CursorGrabMode::Confined
+        );
+        assert!(app.world().resource::<Platform>().clipped);
     }
 
     /// `CreateMainWindow` (0x00416760) makes the client area the resolution, the width first and the height second

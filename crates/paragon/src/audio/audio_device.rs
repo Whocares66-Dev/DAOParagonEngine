@@ -185,7 +185,7 @@ fn cleanup_finished<T: Asset + Decodable>(
 }
 
 /// Whether the application is the foreground one: the one source of truth for it. Vanilla keeps it as the platform's
-/// +0x5D byte (set by WM_ACTIVATEAPP, `Eclipse::PlatformWin32::OnWindowMessage` 0x00414970 case 0x1C, read by
+/// +0x61 byte (set by WM_ACTIVATEAPP, 0x00414B4E and 0x00414B65, `Eclipse::PlatformWin32::OnWindowMessage` 0x00414970 case 0x1C, read by
 /// `IsWindowActive` 0x004169A0); here the window's focus, which Bevy reports.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppActive(pub bool);
@@ -290,6 +290,26 @@ mod tests {
         app.world_mut().resource_mut::<AppActive>().0 = true;
         app.update();
         assert!(!app.world().get::<AudioSink>(e).unwrap().is_muted());
+    }
+
+    /// WM_ACTIVATEAPP sets the active byte +0x61 to wParam != 0 (0x00414B4E, 0x00414B65), the byte `IsWindowActive`
+    /// (0x004169A0) answers: here the window's focus into [`AppActive`], each change taken, starting active.
+    #[test]
+    fn the_active_byte_follows_activation() {
+        let mut app = App::new();
+        app.add_message::<bevy::window::WindowFocused>()
+            .init_resource::<AppActive>()
+            .add_systems(Update, track_focus);
+        assert_eq!(*app.world().resource::<AppActive>(), AppActive(true));
+        let window = app.world_mut().spawn_empty().id();
+        app.world_mut()
+            .write_message(bevy::window::WindowFocused { window, focused: false });
+        app.update();
+        assert_eq!(*app.world().resource::<AppActive>(), AppActive(false));
+        app.world_mut()
+            .write_message(bevy::window::WindowFocused { window, focused: true });
+        app.update();
+        assert_eq!(*app.world().resource::<AppActive>(), AppActive(true));
     }
 
     /// A lost device drops every sink (so each sound plays again on the new stream) and clears the flag.
