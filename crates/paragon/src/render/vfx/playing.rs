@@ -581,4 +581,94 @@ mod tests {
         assert_eq!(fitted_duration(&looping, TEMPORARY, 0.2), Some((TEMPORARY, 0.0)));
         assert_eq!(fitted_duration(&flash, TEMPORARY, 10.0), Some((TEMPORARY, 0.5)));
     }
+
+    /// An effect of `phases` in `phase` at 0.7 s and weight 0.5, placed held (+0x448 3) or not.
+    fn playing(phases: [Option<PhaseClip>; 4], phase: usize, hold: bool) -> VisualEffect {
+        VisualEffect {
+            asset: Arc::new(asset(phases)),
+            phase,
+            presimulate: 0.0,
+            time: 0.7,
+            weight: 0.5,
+            leaving: None,
+            bound: Vec::new(),
+            stop_after: None,
+            removed: false,
+            remote_attached: false,
+            remote_removed: false,
+            key: None,
+            held: false,
+            hold,
+            stopping: false,
+            nodes: Vec::new(),
+            extra_nodes: Vec::new(),
+            rest: Vec::new(),
+            root: Entity::PLACEHOLDER,
+            emitters: Vec::new(),
+            step: 0.0,
+            owner: Entity::PLACEHOLDER,
+            scale: 1.0,
+            opacity: 1.0,
+            cut_away: false,
+            lights: Vec::new(),
+            shapes: Vec::new(),
+            bones: Vec::new(),
+            anchor: None,
+            remote: None,
+        }
+    }
+
+    /// StartHeldEffect 0x0079D810: a held effect in its cast phase is advanced (0x0079D832) to the impact, its clip from its start.
+    #[test]
+    fn a_held_cast_moves_on_to_its_impact() {
+        let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST, true);
+        start_held_effect(&mut e);
+        assert_eq!(e.phase, IMPACT);
+        assert_eq!(e.time, 0.0);
+    }
+
+    /// AdvancePhase 0x007EAC30 from the cast skips the phases the tree lacks: no impact, so the duration.
+    #[test]
+    fn a_held_cast_skips_the_phases_its_tree_lacks() {
+        let mut e = playing([clip(1.0), None, clip(2.0), clip(0.5)], CAST, true);
+        start_held_effect(&mut e);
+        assert_eq!(e.phase, DURATION);
+        let mut e = playing([clip(1.0), None, None, clip(0.5)], CAST, true);
+        start_held_effect(&mut e);
+        assert_eq!(e.phase, CESSATION);
+    }
+
+    /// A held cast with no later phase is taken to done (0x007EAD0F writes phase 5).
+    #[test]
+    fn a_held_cast_with_nothing_after_is_done() {
+        let mut e = playing([clip(1.0), None, None, None], CAST, true);
+        start_held_effect(&mut e);
+        assert_eq!(e.phase, DONE);
+    }
+
+    /// A held effect past its cast is left as it is (0x0079D82E).
+    #[test]
+    fn a_held_effect_past_its_cast_is_left_alone() {
+        let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], DURATION, true);
+        start_held_effect(&mut e);
+        assert_eq!((e.phase, e.time, e.weight), (DURATION, 0.7, 0.5));
+    }
+
+    /// A second start finds the effect past phase 0 and does nothing more (0x0079D827).
+    #[test]
+    fn a_second_start_moves_it_no_further() {
+        let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST, true);
+        start_held_effect(&mut e);
+        e.time = 0.3;
+        start_held_effect(&mut e);
+        assert_eq!((e.phase, e.time), (IMPACT, 0.3));
+    }
+
+    /// An effect not placed held only gets mode 2 (0x0079D83A): its phase does not move.
+    #[test]
+    fn an_effect_not_held_keeps_its_phase() {
+        let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST, false);
+        start_held_effect(&mut e);
+        assert_eq!((e.phase, e.time, e.weight), (CAST, 0.7, 0.5));
+    }
 }
