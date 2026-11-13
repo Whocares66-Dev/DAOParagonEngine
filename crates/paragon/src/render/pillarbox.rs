@@ -80,7 +80,7 @@ pub struct Pillarbox {
 
 impl Pillarbox {
     /// The modes and the window, this frame.
-    fn step(&mut self, in_mode: bool, window: (u32, u32)) {
+    pub fn step(&mut self, in_mode: bool, window: (u32, u32)) {
         if in_mode != self.in_mode {
             self.camera = in_mode.then(|| rectangle(window.0, window.1)).flatten();
             self.interface = self.camera;
@@ -202,20 +202,38 @@ mod tests {
 
     #[test]
     fn none_at_sixteen_nine_or_narrower() {
-        for (w, h) in [
-            (1920, 1080),
-            (2560, 1440),
-            (1280, 720),
-            (1920, 1200),
-            (1024, 768),
-            (1920, 0),
-        ] {
+        for (w, h) in [(1920, 1080), (2560, 1440), (1280, 720), (1920, 1200), (1024, 768)] {
             assert_eq!(rectangle(w, h), None, "{w}x{h}");
         }
+        // One pixel past 16:9 is wider: the whole 16:9 width, from 0.
+        assert_eq!(
+            rectangle(1921, 1080),
+            Some(Rectangle {
+                x: 0,
+                width: 1920,
+                height: 1080
+            })
+        );
     }
 
     #[test]
-    fn a_wider_window_is_centred() {
+    fn none_at_zero_height() {
+        assert_eq!(rectangle(1920, 0), None);
+        let mut p = Pillarbox::default();
+        p.step(true, (1920, 0));
+        assert_eq!(p.interface((1920, 0)), (0, (1920, 0)));
+    }
+
+    #[test]
+    fn a_wider_window_gets_its_full_height_and_the_height_s_sixteen_ninths_truncated() {
+        assert_eq!(rectangle(2560, 1080).map(|r| (r.width, r.height)), Some((1920, 1080)));
+        // 768 * 16 / 9 is 1365.33.
+        assert_eq!(rectangle(1366, 768).map(|r| (r.width, r.height)), Some((1365, 768)));
+        assert_eq!(rectangle(3440, 1440).map(|r| (r.width, r.height)), Some((2560, 1440)));
+    }
+
+    #[test]
+    fn a_wider_window_is_centred_by_halving_each_part() {
         assert_eq!(
             rectangle(2560, 1080),
             Some(Rectangle {
@@ -224,10 +242,38 @@ mod tests {
                 height: 1080
             })
         );
-        // 3440x1440: 2560 wide, from 440.
         assert_eq!(rectangle(3440, 1440).map(|r| (r.x, r.width)), Some((440, 2560)));
-        // The height's 16/9 truncated: 1366x768 is 1365.33, 1365 wide; its half 682, the window's 683.
+        // The window's half 683, the box's 682: from 1, not from (1366 - 1365) / 2 = 0.
         assert_eq!(rectangle(1366, 768).map(|r| (r.x, r.width)), Some((1, 1365)));
+        // An odd window: 2561 >> 1 is 1280, less the box's 960.
+        assert_eq!(rectangle(2561, 1080).map(|r| (r.x, r.width)), Some((320, 1920)));
+    }
+
+    #[test]
+    fn entering_gives_the_camera_the_rectangle_s_aspect() {
+        let mut p = Pillarbox::default();
+        p.step(false, (2560, 1080));
+        assert_eq!(p.aspect(2560.0 / 1080.0), 2560.0 / 1080.0);
+        p.step(true, (2560, 1080));
+        assert_eq!(p.aspect(2560.0 / 1080.0), 1920.0 / 1080.0);
+    }
+
+    #[test]
+    fn entering_gives_the_interface_the_same_rectangle() {
+        let mut p = Pillarbox::default();
+        p.step(true, (3440, 1440));
+        let r = rectangle(3440, 1440).unwrap();
+        assert_eq!(p.interface((3440, 1440)), (r.x, (r.width, r.height)));
+        assert_eq!(p.aspect(3440.0 / 1440.0), r.width as f32 / r.height as f32);
+    }
+
+    #[test]
+    fn the_interface_is_laid_out_in_the_rectangle_from_the_frame_it_is_entered() {
+        // The movies' views take `interface` every frame (gui.rs), so they lie in the rectangle as soon as it is set.
+        let mut p = Pillarbox::default();
+        assert_eq!(p.interface((1366, 768)), (0, (1366, 768)));
+        p.step(true, (1366, 768));
+        assert_eq!(p.interface((1366, 768)), (1, (1365, 768)));
     }
 
     #[test]
