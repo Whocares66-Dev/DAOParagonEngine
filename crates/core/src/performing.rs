@@ -1069,6 +1069,64 @@ mod tests {
         assert_eq!(next_animation(None, GESTURE_ROW, &AnimRows), None);
     }
 
+    /// Rows for `GetAnimTransitionTo` (0x005CA6B0): TransitionTo cells, a row with other columns only, and other tables'
+    /// TransitionTo cells that must not be read.
+    struct TransitionRows;
+
+    impl Data for TransitionRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
+            match (table, column, row) {
+                (TABLE_ANIMATIONS, "TransitionTo", 10) => Some(11),
+                (TABLE_ANIMATIONS, "TransitionTo", 12) => Some(-3),
+                (TABLE_ANIMATIONS, "TransitionTo", 13) => Some(0x10005),
+                (TABLE_ANIMATIONS, "Replacement" | "State" | "Type", 20) => Some(21),
+                (TABLE_ANIMATIONS, "TransitionTo", 30) => Some(0),
+                (t, "TransitionTo", 20 | 30) if t != TABLE_ANIMATIONS => Some(99),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// `GdaTables::GetAnimTransitionTo` (0x005CA6B0): a read cell is returned as it is, whatever its value (0x005CA6D4).
+    #[test]
+    fn get_anim_transition_to_0x005ca6b0_gives_the_cell_as_it_is() {
+        assert_eq!(row_transition(&TransitionRows, 10), 11);
+        assert_eq!(row_transition(&TransitionRows, 12), -3);
+        assert_eq!(row_transition(&TransitionRows, 13), 0x10005);
+    }
+
+    /// No TransitionTo cell, or no such row, gives 0 (0x005CA6D9).
+    #[test]
+    fn get_anim_transition_to_0x005ca6b0_without_a_cell_is_zero() {
+        assert_eq!(row_transition(&TransitionRows, 20), 0);
+        assert_eq!(row_transition(&TransitionRows, 999), 0);
+        assert_eq!(row_transition(&TransitionRows, 0), 0);
+    }
+
+    /// Only the Animations table's (worksheet 0, PUSH 0 at 0x005CA6C9) TransitionTo column (0xFFC372E7) is read: the row's
+    /// other columns and another table's TransitionTo do not answer.
+    #[test]
+    fn get_anim_transition_to_0x005ca6b0_reads_only_the_animations_transition_to() {
+        assert_eq!(row_transition(&TransitionRows, 20), 0);
+        assert_eq!(row_transition(&TransitionRows, 30), 0);
+    }
+
+    /// The full cell goes to `SetNextAnimationIfNotLooping` (0x00A5F480), which keeps its low word (0x00A5F49F): the mask is
+    /// the caller's, not `GetAnimTransitionTo`'s.
+    #[test]
+    fn the_transition_cell_is_masked_by_its_caller_not_by_get_anim_transition_to() {
+        assert_eq!(row_transition(&TransitionRows, 13), 0x10005);
+        assert_eq!(next_animation(None, 13, &TransitionRows), Some(5));
+        // A 0 cell keeps the next the caller found.
+        assert_eq!(next_animation(Some(7), 30, &TransitionRows), Some(7));
+    }
+
     /// A creature that has switched to two weapons lands off-hand blows with off-hand rows: the mask follows its weapon style now
     /// (`GetSwingResults` 0x006A40D0), so an off-hand-only hit asks for the off hand's rows, and any other style takes any row.
     #[test]
