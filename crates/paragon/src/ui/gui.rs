@@ -2093,6 +2093,32 @@ pub(crate) fn gui_fs_command_set_value(tree: &mut Tree, args: &str) -> Option<St
     None
 }
 
+/// A new movie's cursor: `GuiMovie::GuiMovie` 0x0051A040 makes +0xE4 the string L"standard" (0x00AE01F0, pushed at
+/// 0x0051A15C).
+pub(crate) const GUI_MOVIE_CURSOR: &str = "standard";
+
+/// `GuiMovie::GuiMovie` 0x0051A040, the record `OpenMovie` 0x00514B10 makes around a view it has just made. The movie's
+/// cursor (+0xE4) starts as [`GUI_MOVIE_CURSOR`] (0x0051A15C), whatever a movie of that name closed before had asked for,
+/// and the view is told three things before its first frame, in this order: `_root.Filename`, the movie's name as a string
+/// (0x0051A24E), then `_root.OriginalStageWidth` and `_root.OriginalStageHeight` as numbers (0x0051A28D, 0x0051A2AF),
+/// the movie's own stage size, which `OpenMovie` reads from the movie's definition (0x00514BAA, 0x00514BB9), not the
+/// window's. The answer is those three, for the view's making.
+///
+/// Left to Rust and to what Paragon already has: the view's reference count (0x0051A091, 0x0051A2C7), which `Movie::gui`
+/// owns; the fields only other functions read (0x0051A098..0x0051A0C3, 0x0051A109, 0x0051A17A..0x0051A186) and the empty
+/// containers (0x0051A0C6..0x0051A157); the screen-sized render target of a movie whose flags have bit 0 (0x0051A1C6),
+/// where every movie here draws into its own image of the view's size (`Movie::image`); the view's user data and the
+/// call after it (0x0051A1FD, 0x0051A207), for which `Hook` carries the movie's name; and the name's narrowing
+/// (0x0051A212).
+pub(crate) fn gui_movie(tree: &mut Tree, name: &str, stage: (u32, u32)) -> [(String, InitValue); 3] {
+    tree.cursors.insert(name.to_owned(), GUI_MOVIE_CURSOR.to_owned());
+    [
+        ("_root.Filename".to_owned(), InitValue::Str(name.to_owned())),
+        ("_root.OriginalStageWidth".to_owned(), InitValue::Int(stage.0 as i32)),
+        ("_root.OriginalStageHeight".to_owned(), InitValue::Int(stage.1 as i32)),
+    ]
+}
+
 /// The engine's side of a movie.
 struct Hook {
     install: Arc<daolib_sys::Index>,
@@ -3156,10 +3182,9 @@ fn drive(
                 // authored size (`_root.OriginalStageWidth`, from its header); the layouts are made against the window.
                 let own = gfx::stage_size(&swf).unwrap_or((1024, 768));
                 movie_size = own;
-                let init = [
-                    ("_root.OriginalStageWidth".to_owned(), InitValue::Int(own.0 as i32)),
-                    ("_root.OriginalStageHeight".to_owned(), InitValue::Int(own.1 as i32)),
-                ];
+                // `gui_movie` (0x0051A040) gives it its own name too (the engine's record name, which a message box's callbacks
+                // name the movie by) and starts its cursor again.
+                let init = gui_movie(&mut tree.0.lock().unwrap(), &movie.name, own);
                 let _device_phase = daolib_sys::profile::phase("gui Gui::on_device");
                 let mut gui = Gui::on_device(
                     device,
@@ -3250,8 +3275,6 @@ fn drive(
             }
             // As the engine shows a screen: `_root.StartSceneFromGame()` (the movie asks for its platform, sets
             // `GUISystem.RunningInGame` and begins), then the layouts, against the stage's size.
-            // The movie's own name (the engine's record name, which a message box's callbacks name the movie by).
-            gui.set_variable("_root.Filename", ExternalValue::String(movie.name.clone()));
             // `GUIScene::OnShow` (0x00A55820) plays the interface sound row 2, "Click" (the book opening), for a scene whose `b`
             // has bit 2 (the test at 0x00A55883): `pointer::scene_b`, the character record, the journal, the map, the store and
             // the skills' and spells' `abilities` (b = 10), the saving screen (b = 6) and the achievement popup (b = 2). Closing a screen resets `started`, so it is
@@ -3625,7 +3648,12 @@ fn drive(
     // The default cursor (`ScaleformManager::Update` 0x00516760): the capture movie's, else the topmost one under the pointer's.
     {
         let mut t = tree.0.lock().unwrap();
-        let cursor_of = |m: &Movie| t.cursors.get(&m.name).map_or("standard", String::as_str).to_owned();
+        let cursor_of = |m: &Movie| {
+            t.cursors
+                .get(&m.name)
+                .map_or(GUI_MOVIE_CURSOR, String::as_str)
+                .to_owned()
+        };
         let live = |m: &&Movie| m.gui.is_some();
         let of = |at: Option<usize>| at.and_then(|i| movies.0.get(i)).filter(live).map(cursor_of);
         let capture = of(raw.pointer.capture);
@@ -6730,6 +6758,83 @@ mod tests {
         let () = gui_fs_command_set_cursor(&mut tree, "quickbar", "Hand");
         assert!(tree.written.is_empty());
         assert!(tree.invokes.is_empty());
+        assert_eq!(tree.cursors.len(), 1);
+    }
+
+    /// What `gui_movie` gives `path`, by its kind: a string's text or a number's digits.
+    fn init_of(init: &[(String, InitValue)], path: &str) -> String {
+        match &init.iter().find(|(p, _)| p == path).expect(path).1 {
+            InitValue::Str(s) => format!("str {s}"),
+            InitValue::Int(n) => format!("num {n}"),
+            InitValue::Bool(b) => format!("bool {b}"),
+        }
+    }
+
+    /// 0x0051A040 makes a new movie's cursor (+0xE4) "standard" (0x0051A15C): a movie made again does not keep what the
+    /// one before it asked for, and no other movie's cursor is touched.
+    #[test]
+    fn gui_movie_0x0051a040_starts_the_movies_cursor_standard() {
+        let mut tree = Tree::default();
+        assert_eq!(GUI_MOVIE_CURSOR, "standard");
+        gui_movie(&mut tree, "quickbar", (800, 600));
+        assert_eq!(tree.cursors["quickbar"], "standard");
+        gui_fs_command_set_cursor(&mut tree, "quickbar", "Hand");
+        gui_fs_command_set_cursor(&mut tree, "inventory", "ibeam");
+        gui_movie(&mut tree, "quickbar", (800, 600));
+        assert_eq!(tree.cursors["quickbar"], "standard");
+        assert_eq!(tree.cursors["inventory"], "ibeam");
+    }
+
+    /// 0x0051A040 gives the view three variables and no more, in order: Filename (0x0051A24E), OriginalStageWidth
+    /// (0x0051A28D), OriginalStageHeight (0x0051A2AF).
+    #[test]
+    fn gui_movie_0x0051a040_sets_filename_then_width_then_height() {
+        let mut tree = Tree::default();
+        let paths: Vec<String> = gui_movie(&mut tree, "x", (1, 2)).into_iter().map(|(p, _)| p).collect();
+        assert_eq!(
+            paths,
+            [
+                "_root.Filename",
+                "_root.OriginalStageWidth",
+                "_root.OriginalStageHeight"
+            ]
+        );
+    }
+
+    /// 0x0051A040 sets `_root.Filename` to the movie's own name, as a string (type 4 at 0x0051A246).
+    #[test]
+    fn gui_movie_0x0051a040_names_the_movie_in_root_filename() {
+        let mut tree = Tree::default();
+        let init = gui_movie(&mut tree, "inventory", (800, 600));
+        assert_eq!(init_of(&init, "_root.Filename"), "str inventory");
+        let init = gui_movie(&mut tree, "load_town", (800, 600));
+        assert_eq!(init_of(&init, "_root.Filename"), "str load_town");
+    }
+
+    /// 0x0051A040 sets `_root.OriginalStageWidth` and `_root.OriginalStageHeight` as numbers (type 3, 0x0051A27E and
+    /// 0x0051A2A0): the width and height it was passed, the movie's own stage size (`OpenMovie` 0x00514BAA, 0x00514BB9),
+    /// not swapped.
+    #[test]
+    fn gui_movie_0x0051a040_gives_the_movies_own_stage_size() {
+        let mut tree = Tree::default();
+        let init = gui_movie(&mut tree, "inventory", (1024, 768));
+        assert_eq!(init_of(&init, "_root.OriginalStageWidth"), "num 1024");
+        assert_eq!(init_of(&init, "_root.OriginalStageHeight"), "num 768");
+        let init = gui_movie(&mut tree, "inventory", (300, 900));
+        assert_eq!(init_of(&init, "_root.OriginalStageWidth"), "num 300");
+        assert_eq!(init_of(&init, "_root.OriginalStageHeight"), "num 900");
+    }
+
+    /// A movie's `SetCursor` fscommand (0x0051C420) replaces the cursor 0x0051A040 gave it, and an empty argument stays
+    /// empty instead of going back to "standard".
+    #[test]
+    fn gui_movie_0x0051a040_cursor_gives_way_to_set_cursor() {
+        let mut tree = Tree::default();
+        gui_movie(&mut tree, "quickbar", (800, 600));
+        gui_fs_command_set_cursor(&mut tree, "quickbar", "Hand");
+        assert_eq!(tree.cursors["quickbar"], "Hand");
+        gui_fs_command_set_cursor(&mut tree, "quickbar", "");
+        assert_eq!(tree.cursors["quickbar"], "");
         assert_eq!(tree.cursors.len(), 1);
     }
 
