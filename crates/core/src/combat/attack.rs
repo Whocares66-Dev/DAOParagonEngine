@@ -2240,6 +2240,29 @@ mod tests {
         assert!((stop.stuck[0] - (3.0 + 1.25)).abs() < 1e-6);
     }
 
+    /// The axis is the model's rotation as `UpdateFlying` (0x007E9170) last set it, before the stopping step: a falling shot is
+    /// moved on along the heading it flew the step in with, not along the velocity that gravity has bent during the step.
+    #[test]
+    fn compute_stuck_position_takes_the_heading_the_model_had_going_into_the_step() {
+        let flight = Flight { length: 2.0, ..trap() };
+        let aim = [30.0, 0.0, 0.0];
+        let mut arrow = launched([0.0; 3], &flight, aim);
+        let clear = arrow.update(&flight, 0.1, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| None);
+        assert_eq!(clear, (None, false));
+        let before = arrow.heading();
+        let (stop, _) = arrow.update(&flight, 0.1, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| {
+            Some(([5.0, 0.0, 1.0], Struck::Wall { surface: None }))
+        });
+        let stop = stop.expect("stopped");
+        let bent = arrow.velocity.map(|v| v / arrow.speed());
+        assert!(
+            (bent[2] - before[2]).abs() > 1e-3,
+            "gravity bent the step: {before:?} {bent:?}"
+        );
+        let want: [f32; 3] = std::array::from_fn(|i| [5.0, 0.0, 1.0][i] + before[i] * 1.5);
+        assert_eq!(stop.stuck, want);
+    }
+
     /// A model of length 0 sits at the hit point itself, whatever the roll.
     #[test]
     fn compute_stuck_position_with_no_length_stays_at_the_hit_point() {
