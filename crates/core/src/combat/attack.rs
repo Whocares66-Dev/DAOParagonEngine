@@ -2160,12 +2160,8 @@ mod tests {
         // Along a slanted axis each component moves by its share.
         let (stop, arrow, _) = stopped_at(2.0, [3.0, 4.0, 0.0], [1.0, 1.0, 1.0], 0);
         let h = arrow.heading();
-        for i in 0..3 {
-            assert!(
-                (stop.stuck[i] - (stop.point[i] + h[i] * 1.5)).abs() < 1e-6,
-                "{:?}",
-                stop.stuck
-            );
+        for ((s, p), h) in stop.stuck.iter().zip(stop.point).zip(h) {
+            assert!((s - (p + h * 1.5)).abs() < 1e-6, "{:?}", stop.stuck);
         }
     }
 
