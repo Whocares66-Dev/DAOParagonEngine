@@ -1987,6 +1987,25 @@ pub fn emitter_at(position: [f32; 3]) -> [f32; 3] {
     [position[0], position[1], position[2] + VOICE_EMITTER_HEIGHT]
 }
 
+/// Where `AnimBase::PlayVoice` (0x00A5DA60) puts a model's voice's emitter as it is made: a model whose voice-at-listener
+/// byte (+0x1A8, tested at 0x00A5DBD7) is set has it at the listener's position (`SoundManager::GetListenerPosition`
+/// 0x005B5E70, CALL at 0x00A5DBEC), any other at its own position plus (0, 0, 1.8) ([`emitter_at`]). The byte is set on a
+/// paperdoll's paper creature alone ([`crate::chargen::paper_creature_voice_at_listener`]).
+pub fn play_voice_emitter(position: [f32; 3], voice_at_listener: bool, listener: [f32; 3]) -> [f32; 3] {
+    if voice_at_listener {
+        listener
+    } else {
+        emitter_at(position)
+    }
+}
+
+/// Whether a voice's emitter follows its model as it moves: `AnimBase`'s position setters store the new position plus 1.8
+/// in the emitter only where the voice-at-listener byte (+0x1A8) is clear (0x00A5CD85 in 0x00A5CD50, the same test in
+/// 0x00A5CDF0).
+pub fn voice_follows_model(voice_at_listener: bool) -> bool {
+    !voice_at_listener
+}
+
 #[cfg(test)]
 mod voice_tests {
     use super::*;
@@ -2866,6 +2885,33 @@ mod tests {
     const NEAR_SILENT: f32 = 0.1;
     /// Fixture: a gain between the two.
     const HALF: f32 = 0.5;
+
+    // AnimBase::PlayVoice 0x00A5DBD7: a model with the voice-at-listener byte (+0x1A8) set has its voice's emitter at the
+    // listener's position (GetListenerPosition 0x005B5E70 at 0x00A5DBEC), not at its own.
+    #[test]
+    fn a_voice_at_the_listener_is_put_where_the_listener_is() {
+        assert_eq!(
+            play_voice_emitter([1.0, 2.0, 3.0], true, [4.0, 5.0, 6.0]),
+            [4.0, 5.0, 6.0]
+        );
+    }
+
+    // PlayVoice 0x00A5DBF4 on: with the byte clear the emitter is the model's position plus (0, 0, 1.8), whatever the
+    // listener's.
+    #[test]
+    fn a_voice_not_at_the_listener_is_above_its_speaker() {
+        assert_eq!(
+            play_voice_emitter([1.0, 2.0, 3.0], false, [4.0, 5.0, 6.0]),
+            [1.0, 2.0, 3.0 + VOICE_EMITTER_HEIGHT]
+        );
+    }
+
+    // AnimBase::SetPosition 0x00A5CD85: the emitter is moved with the model only while the byte is clear.
+    #[test]
+    fn a_voice_follows_its_model_only_when_not_at_the_listener() {
+        assert!(!voice_follows_model(true));
+        assert!(voice_follows_model(false));
+    }
 
     // CContentRenderer_FMOD::SetCategory 0x005C3A80: a named duck reaches the category and its direct children (0x005C3BF7),
     // not its parent or other categories; an empty name reaches every category (0x005C3A90).

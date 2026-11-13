@@ -343,6 +343,10 @@ pub struct SpokenClip(pub String);
 pub struct MixerVoice {
     pub voices: Vec<crate::audio::mixer::VoiceId>,
     pub speaker: Option<u32>,
+    /// Whether it was put at the listener, its speaker's model's voice-at-listener byte set
+    /// ([`paragon_core::chargen::paper_creature_voice_at_listener`]): it then follows no one
+    /// ([`paragon_core::audio::voice_follows_model`]).
+    pub at_listener: bool,
 }
 
 use paragon_core::audio::voice_event_path;
@@ -387,8 +391,14 @@ pub(crate) fn speak(
     mut mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
     listener: Option<Res<crate::audio::mixer::Listener>>,
     speakers: Query<(&crate::scripting::ScriptObject, &GlobalTransform)>,
+    (world, paper): (
+        Option<Res<crate::scripting::ScriptWorld>>,
+        Query<(), With<crate::world::level::Paperdoll>>,
+    ),
 ) {
     let _phase = daolib_sys::profile::phase("sys audio::speak");
+    // The paper creature, the hero (gui.rs's `GUI.TestSoundSet`), while character creation's paperdoll has its figure made.
+    let paper_creature = world.filter(|_| !paper.is_empty()).map(|w| w.0.hero());
     let dialog = volumes.map_or(1.0, |v| v.dialog);
     // The voices of each slot, those spawned this frame too (not yet in the query).
     let mut voices: Vec<(VoiceSlot, Entity, Vec<crate::audio::mixer::VoiceId>)> = playing
@@ -457,12 +467,18 @@ pub(crate) fn speak(
             (mixer.as_mut(), listener.as_ref(), voice_event_path(&s.clip.name))
         {
             // `PlayVoice` 0x00A5DA60 places the emitter at `GetPosition` (0x00A5D9B0) + (0, 0, 1.8); a speaker with no model
-            // gives (0, 0, 0), so its voice is 3-D at (0, 0, 1.8). The AnimBase's `voiceAtListener` flag (+0x1A8) is never set.
-            let at = emitter_at(
-                s.speaker
-                    .and_then(|o| speakers.iter().find(|(so, _)| so.0 == o))
-                    .map_or(Vec3::ZERO, |(_, g)| crate::audio::mixer::to_game(g.translation())),
-            );
+            // gives (0, 0, 0), so its voice is 3-D at (0, 0, 1.8). The paper creature's model has its `voiceAtListener` byte
+            // (+0x1A8) set (`CommandApplyMorph::Execute` 0x007C1390 at 0x007C1492), so its voice is at the listener.
+            let at_listener = paragon_core::chargen::paper_creature_voice_at_listener(s.speaker, paper_creature);
+            let position = s
+                .speaker
+                .and_then(|o| speakers.iter().find(|(so, _)| so.0 == o))
+                .map_or(Vec3::ZERO, |(_, g)| crate::audio::mixer::to_game(g.translation()));
+            let at = Vec3::from_array(paragon_core::audio::play_voice_emitter(
+                position.to_array(),
+                at_listener,
+                listener.at.to_array(),
+            ));
             // `PlayVoice`, from a line, a sound set's voice (CALL 0x0069FF54) or an ambient line (CALL 0x006FE71B).
             let started = crate::audio::creature_sound::start_voice(mixer, listener, &path, at, &s.reverb); // CALL 0x0068E916
             if let Some(ids) = started {
@@ -472,6 +488,7 @@ pub(crate) fn speak(
                     MixerVoice {
                         voices: ids.clone(),
                         speaker: s.speaker,
+                        at_listener,
                     },
                 ));
                 voices.push((s.slot, entity.id(), ids));
@@ -512,6 +529,10 @@ fn follow_speakers(
 ) {
     let Some(mut mixer) = mixer else { return };
     for voice in &voices {
+        // But for a voice put at the listener (the +0x1A8 test at 0x00A5CD85).
+        if !paragon_core::audio::voice_follows_model(voice.at_listener) {
+            continue;
+        }
         let Some(object) = voice.speaker else { continue };
         let Some((_, g)) = speakers.iter().find(|(so, _)| so.0 == object) else {
             continue;

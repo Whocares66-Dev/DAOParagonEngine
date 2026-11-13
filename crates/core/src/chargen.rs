@@ -1145,6 +1145,46 @@ pub fn handle_message_set_sound_set(
     true
 }
 
+/// The paperdoll's camera mode (its +0x144 attribute, which `UpdateCamera` 0x007B38A0 sets to its preset) that is the head's:
+/// the 1 `CommandApplyMorph::Execute` compares it with (`CMP EAX,0x1` at 0x007C14AC).
+pub const HEAD_CAMERA_MODE: i32 = 1;
+
+/// `GUI::GUIPaperdoll::CommandApplyMorph::Execute` (0x007C1390), the second of the two commands a moved appearance slider
+/// queues (`QueueMorphUpdate` 0x00802BF0): the paper creature's figure made again with the head the first command built.
+/// True where the figure's weapons are then hidden: the remade figure's models come shown, and only in the head's camera
+/// mode ([`HEAD_CAMERA_MODE`], 0x007C14AC) are those wielded in appearance slots 3 and 4 hidden again
+/// (`SetModelParts3And4Flag(false)` 0x007B2D80 at 0x007C14B5); in the whole body's they stay shown.
+///
+/// Its other steps, and where Paragon does each:
+/// - the pending morph lent to the paper creature's appearance (+0x7B0's +0x1E4, 0x007C1400), the figure made again from
+///   it (`RefreshPaperCreature` 0x007B8600 at 0x007C1419), the morph taken back (0x007C144A) and the pending one let go
+///   (0x007C1499): the app's stage makes the figure anew from the hero's look, its head with it, whenever it changes;
+/// - the paper creature's sound set, copied before the figure is made again (+0x96C, 0x007C13D7) and given back after, not
+///   as its default (`ForScript_SetSoundSet(set, 0)` 0x006BD0E0 at 0x007C1471), since making the figure takes the default
+///   up again: Paragon's figure is made apart from the creature, whose set nothing touches then;
+/// - the model's voice-at-listener byte set (0x007C1492), the remade model's as the first one's was:
+///   [`paper_creature_voice_at_listener`];
+/// - in the paperdoll's mode 1 (+0x140, 0x007C14BD), the figure put at the paperdoll's place (+0x130, the model's slot
+///   0x14) and orientation (+0x120, slot 0x1C), `RefreshPaperCreature` having left it at the origin (0x007B874E): the
+///   stage's figure is made at its mark and turn.
+///
+/// Left: the chargen screenshot rendered again where the command is the paperdoll's latest (its +8 against the
+/// paperdoll's +0x2F4, 0x007C1512; `UpdateCharGenScreenshot` 0x007C0190 at 0x007C1517), a second paperdoll drawn into a
+/// render target of its own, which Paragon does not have.
+pub fn command_apply_morph_execute(camera_mode: i32) -> bool {
+    camera_mode == HEAD_CAMERA_MODE
+}
+
+/// Part of `GUI::GUIPaperdoll::CommandApplyMorph::Execute` (0x007C1390): the voice-at-listener byte of the paper creature's
+/// model (+0x1A8 of the `AnimBase` its +0x70 slot 0x60 answers, as `CCObject::GetModelObject` 0x006958D0 reaches it), set to
+/// 1 at 0x007C1492 once the figure is made again, as the command that first makes the paper creature sets it
+/// (`CommandCreateCreature::Execute` 0x007C0BF0). So a voice is at the listener ([`crate::audio::play_voice_emitter`]) where
+/// its speaker is the paper creature; `paper_creature` is none where the paperdoll has no figure made, and no other model
+/// has the byte.
+pub fn paper_creature_voice_at_listener(speaker: Option<u32>, paper_creature: Option<u32>) -> bool {
+    speaker.is_some() && speaker == paper_creature
+}
+
 /// script.ldf's `EVENT_TYPE_IMPORT_HERO`, which a whole import queues to the module (`CreateHeroFromChargen` 0x0069DF10
 /// stores it at 0x0069E0C4).
 pub const IMPORT_HERO: i32 = 0x35;
@@ -1289,6 +1329,62 @@ mod tests {
         h.strings
             .insert(crate::world::creature::DEFAULT_SOUND_SET, "ss_default".into());
         (world, hero)
+    }
+
+    // CommandApplyMorph::Execute 0x007C14AC: in the head's camera mode the remade figure's weapons are hidden
+    // (SetModelParts3And4Flag(false) at 0x007C14B5).
+    #[test]
+    fn a_figure_made_again_in_the_head_mode_has_its_weapons_hidden() {
+        assert!(command_apply_morph_execute(HEAD_CAMERA_MODE));
+    }
+
+    // 0x007C14AF: any other mode skips the call, the whole body's (0) and a value past the head's alike.
+    #[test]
+    fn a_figure_made_again_in_another_mode_keeps_its_weapons_shown() {
+        assert!(!command_apply_morph_execute(0));
+        assert!(!command_apply_morph_execute(2));
+        assert!(!command_apply_morph_execute(-1));
+    }
+
+    // 0x007C14AC: `CMP EAX,0x1`.
+    #[test]
+    fn the_head_camera_mode_is_1() {
+        assert_eq!(HEAD_CAMERA_MODE, 1);
+        assert!(command_apply_morph_execute(1));
+    }
+
+    // 0x007C1492: the paper creature's model has its voice-at-listener byte set.
+    #[test]
+    fn the_paper_creatures_voice_is_at_the_listener() {
+        assert!(paper_creature_voice_at_listener(Some(7), Some(7)));
+    }
+
+    // The byte is set on the paper creature's model alone: another speaker, a voice with no speaker, and any voice while no
+    // figure is made (the command has not run) are not at the listener.
+    #[test]
+    fn no_other_voice_is_at_the_listener() {
+        assert!(!paper_creature_voice_at_listener(Some(8), Some(7)));
+        assert!(!paper_creature_voice_at_listener(None, Some(7)));
+        assert!(!paper_creature_voice_at_listener(Some(7), None));
+        assert!(!paper_creature_voice_at_listener(None, None));
+    }
+
+    // Execute's byte as PlayVoice (0x00A5DBD7) and SetPosition (0x00A5CD85) read it: the paper creature's voice is put at
+    // the listener and stays there; another's is above its speaker and follows it.
+    #[test]
+    fn the_paper_creatures_voice_is_put_at_the_listener_and_stays_there() {
+        let paper = paper_creature_voice_at_listener(Some(7), Some(7));
+        assert_eq!(
+            crate::audio::play_voice_emitter([1.0, 2.0, 3.0], paper, [4.0, 5.0, 6.0]),
+            [4.0, 5.0, 6.0]
+        );
+        assert!(!crate::audio::voice_follows_model(paper));
+        let other = paper_creature_voice_at_listener(Some(8), Some(7));
+        assert_eq!(
+            crate::audio::play_voice_emitter([1.0, 2.0, 3.0], other, [4.0, 5.0, 6.0]),
+            [1.0, 2.0, 3.0 + crate::audio::VOICE_EMITTER_HEIGHT]
+        );
+        assert!(crate::audio::voice_follows_model(other));
     }
 
     /// Whether the hero was given its appearance again (LOD class 1, 0x006C1551) and whether as a changed one (its stuck

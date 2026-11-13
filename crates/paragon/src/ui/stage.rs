@@ -486,13 +486,24 @@ fn keep_figure(
     ));
 }
 
-/// The weapons of a figure just drawn are hidden: character creation's paperdoll (mode 1) clears the object flag bit 0 of
-/// the models wielded in appearance slots 3 and 4 (`GUIPaperdoll::SetModelParts3And4Flag(false)`, 0x007B2D80, called by
-/// `UpdateCamera` 0x007B38A0 and the command that makes the creature, 0x007C1390), and `Object::OnFlagsChanged`
-/// (0x005489A0) then sets every renderable node's hidden flag 0x200 (paragon-core's `scene_object`). The exe tests the
-/// creature's animation-base flag 2 first (0x007B2D80: `AnimBaseWield`'s constructor 0x00A66880 sets it, as the head and parts kinds' do; the
-/// creation figure is a hero, a parts-kind model, so it is always set).
+/// `GUIPaperdoll::SetModelParts3And4Flag(false)` (0x007B2D80): the object flag bit 0 cleared of the models wielded in
+/// appearance slots 3 and 4, and `Object::OnFlagsChanged` (0x005489A0) then sets every renderable node's hidden flag 0x200
+/// (paragon-core's `scene_object`). The exe tests the creature's animation-base flag 2 first (`AnimBaseWield`'s constructor
+/// 0x00A66880 sets it, as the head and parts kinds' do; the creation figure is a hero, a parts-kind model, so it is always
+/// set). Nothing calls it with true: the weapons are shown again only by the figure made anew.
+fn set_model_parts_3_and_4_hidden(wielded: &crate::world::level::Weapons, commands: &mut Commands) {
+    for w in wielded.0.iter().filter(|w| matches!(w.slot, 3 | 4)) {
+        commands.entity(w.holder).insert(Visibility::Hidden);
+    }
+}
+
+/// The weapons of a figure just drawn are hidden where the paperdoll's camera mode is the head's, and left shown in the
+/// whole body's: `CommandApplyMorph::Execute` (0x007C1390, [`paragon_core::chargen::command_apply_morph_execute`]) calls
+/// `SetModelParts3And4Flag(false)` at 0x007C14B5 once the figure is made again, in that mode alone. The command that first
+/// makes the creature (0x007C0BF0) comes to the same: in creation it runs `UpdateCamera(1)` in that mode and nothing in
+/// the other. A figure standing as the head's preset is taken has them hidden by `UpdateCamera` itself (`camera`).
 fn hide_wielded(
+    stage: Res<Stage>,
     weapons: Query<
         (&crate::world::level::Weapons, &crate::creature::figure::FigureOf),
         Added<crate::world::level::Weapons>,
@@ -500,13 +511,14 @@ fn hide_wielded(
     figures: Query<(), With<Paperdoll>>,
     mut commands: Commands,
 ) {
+    if !paragon_core::chargen::command_apply_morph_execute(i32::from(stage.preset)) {
+        return;
+    }
     for (wielded, of) in &weapons {
         if figures.get(of.0).is_err() {
             continue;
         }
-        for w in wielded.0.iter().filter(|w| matches!(w.slot, 3 | 4)) {
-            commands.entity(w.holder).insert(Visibility::Hidden);
-        }
+        set_model_parts_3_and_4_hidden(wielded, &mut commands);
     }
 }
 
@@ -602,12 +614,23 @@ fn camera(
     named: Query<(&Name, &GlobalTransform)>,
     rig: Res<crate::camera::CameraRig>,
     mut pose: ResMut<crate::camera::CameraPose>,
+    weapons: Query<(&crate::world::level::Weapons, &crate::creature::figure::FigureOf)>,
+    mut commands: Commands,
 ) {
     if !open(&tree) {
         return;
     }
     if stage.recamera {
         stage.recamera = false;
+        // `UpdateCamera` for a preset other than the whole body's ends in `SetModelParts3And4Flag(false)` (0x007B38A0's
+        // `preset == 0` else branch): the figure's weapons as they stand are hidden.
+        if stage.preset != 0 {
+            for (wielded, of) in &weapons {
+                if figures.contains(of.0) {
+                    set_model_parts_3_and_4_hidden(wielded, &mut commands);
+                }
+            }
+        }
         // The head bone's place in the game's frame (Bevy's (x, y, z) is the game's (x, z, -y)).
         let head = figures.iter().find_map(|figure| {
             children.iter_descendants(figure).find_map(|d| {
