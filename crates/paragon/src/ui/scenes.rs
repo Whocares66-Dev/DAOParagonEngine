@@ -367,4 +367,23 @@ mod tests {
         assert_eq!(of_movie("journal"), Screen::Journal);
         assert!(d.book);
     }
+
+    /// `GUISkills::GUISkills` (0x0072FD10) names the scene "Skills" (0xB1750C, pushed at 0x0072FD4A), the name the toggle
+    /// and set messages give.
+    #[test]
+    fn gui_skills_0x0072fd10_is_the_scene_named_skills() {
+        assert_eq!(def(Screen::Skills).name, "Skills");
+        assert_eq!(named("Skills"), Some(Screen::Skills));
+        assert_eq!(named("skills"), None);
+    }
+
+    /// `GUISkills::GUISkills` (0x0072FD10) gives the file "skills" (0xB1A0D0, 0x0072FD3C), which the install has not; its
+    /// show (0x0072FBB0) replaces it with `abilities`, the movie the spells' scene shares, so no `skills` movie names it.
+    #[test]
+    fn gui_skills_0x0072fd10_plays_the_abilities_movie_not_skills() {
+        assert_eq!(def(Screen::Skills).movie, "abilities");
+        assert_eq!(def(Screen::Skills).movie, def(Screen::SpellsTalents).movie);
+        assert_eq!(of_movie("skills"), Screen::None);
+        assert!(def(Screen::Skills).book);
+    }
 }

@@ -3216,8 +3216,8 @@ fn drive(
             // The movie's own name (the engine's record name, which a message box's callbacks name the movie by).
             gui.set_variable("_root.Filename", ExternalValue::String(movie.name.clone()));
             // `GUIScene::OnShow` (0x00A55820) plays the interface sound row 2, "Click" (the book opening), for a scene whose `b`
-            // has bit 2 (the test at 0x00A55883): `pointer::scene_b`, the character record, the journal, the map and the store
-            // (b = 10), the saving screen (b = 6) and the achievement popup (b = 2). Closing a screen resets `started`, so it is
+            // has bit 2 (the test at 0x00A55883): `pointer::scene_b`, the character record, the journal, the map, the store and
+            // the skills' and spells' `abilities` (b = 10), the saving screen (b = 6) and the achievement popup (b = 2). Closing a screen resets `started`, so it is
             // every show of the scene, as the exe's.
             if pointer::scene_b(&movie.name) & pointer::SCENE_B_CLICK != 0 {
                 sounds.push(2, "Click");

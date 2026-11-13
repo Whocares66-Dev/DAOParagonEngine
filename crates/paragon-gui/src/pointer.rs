@@ -67,7 +67,9 @@ pub fn scene_flags(movie: &str) -> u8 {
     match movie {
         "load_town" | "worldmap" | "load_light" | "load_custom" => FLAG_LOADING,
         "guiscreenshots" | "guicommunityfeatures" => 0x22,
-        "spellstalents" | "skills" => 0x04,
+        // GUISkills (0x0072FD10, the PUSH 0x4 at 0x0072FD60) and GUISpellsTalents (0x00730080, 0x007300D0): their show gives
+        // both scenes the movie `abilities` (0x0072FBB0, 0x0072FF10).
+        "abilities" => 0x04,
         "mainmenu" | "popuplayer" | "savescreen" | "login" | "loginconnecting" | "purchaseconfirm"
         | "loginnewaccount" | "prccontentmanager" | "loginviewtos" | "contentinstalling" | "itemexamine"
         | "purchasingcontent" | "credits" | "newgame" => FLAG_MODAL,
@@ -84,12 +86,14 @@ pub const SCENE_B_CLICK: u8 = 2;
 pub const SCENE_B_BOOK: u8 = 8;
 
 /// A scene's `b` (`GUIScene(name, filename, layer, b, flags)`, +0xA0, which the scene's show reads, constants above; DAOLib
-/// dev/GUI.md "Table of the 61 scenes"), by the scene's movie: the character record, journal, map and store 0xA (book and click),
+/// dev/GUI.md "Table of the 61 scenes"), by the scene's movie: the character record, journal, map and store 0xA (book and click), as
+/// are the skills' and the spells' scenes on their shared movie `abilities` (GUISkills 0x0072FD10, the PUSH 0xA at 0x0072FD62;
+/// GUISpellsTalents 0x00730080, 0x007300D2),
 /// the saving screen 6 (click and outro), the achievement popup 2, the inventory, level-up, crafting, tactics and the world map 8,
 /// the loading screens 5 (`load_town`), 1 (`load_light`, `load_custom`) and 4 (`load_fade`). Every other movie is 0.
 pub fn scene_b(movie: &str) -> u8 {
     match movie {
-        "characterrecord" | "journal" | "map" | "store" | "skills" | "spellstalents" => SCENE_B_CLICK | SCENE_B_BOOK,
+        "characterrecord" | "journal" | "map" | "store" | "abilities" => SCENE_B_CLICK | SCENE_B_BOOK,
         "savescreen" => SCENE_B_CLICK | SCENE_B_OUTRO,
         "guiachievementunlocked" => SCENE_B_CLICK,
         "inventory" | "levelup" | "crafting" | "tactics" | "worldmap" => SCENE_B_BOOK,
@@ -446,6 +450,26 @@ mod tests {
     fn gui_journal_0x007083f0_scene_b_is_click_and_book() {
         assert_eq!(scene_b("journal"), SCENE_B_CLICK | SCENE_B_BOOK);
         assert_eq!(scene_b("journal") & (SCENE_B_WORLD_OFF | SCENE_B_OUTRO), 0);
+    }
+
+    /// `GUISkills::GUISkills` (0x0072FD10) passes b 0xA (0x0072FD62): the click and the book's backing, no world switch and
+    /// no outro. The scene plays the movie `abilities` its show gives it (0x0072FBB0), so that movie carries the b; the file
+    /// the constructor names, `skills`, is never a movie and has none.
+    #[test]
+    fn gui_skills_0x0072fd10_b_is_click_and_book_on_the_abilities_movie() {
+        assert_eq!(scene_b("abilities"), SCENE_B_CLICK | SCENE_B_BOOK);
+        assert_eq!(scene_b("abilities") & (SCENE_B_WORLD_OFF | SCENE_B_OUTRO), 0);
+        assert_eq!(scene_b("skills"), 0);
+    }
+
+    /// `GUISkills::GUISkills` (0x0072FD10) passes flags 4 (0x0072FD60): not modal, and not run while the loading task runs.
+    #[test]
+    fn gui_skills_0x0072fd10_flags_are_4_not_modal_not_loading() {
+        assert_eq!(scene_flags("abilities"), 4);
+        assert_eq!(scene_flags("abilities") & (FLAG_MODAL | FLAG_LOADING), 0);
+        assert!(!runs_in_load(true, scene_flags("abilities")));
+        assert!(runs_in_load(false, scene_flags("abilities")));
+        assert_eq!(scene_flags("skills"), 0);
     }
 
     /// `GUIPopupLayer::GUIPopupLayer` (0x00709C30) builds its scene with b 0 and flags 0x20 (0x00709C82-0x00709C9B): modal,
