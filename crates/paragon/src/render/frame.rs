@@ -2645,6 +2645,152 @@ mod tests {
         assert!(!FrameEffects::default().creates_every_target(&bare));
     }
 
+    /// An effect "e" whose resources are `lines`.
+    fn resource_file(lines: &str) -> String {
+        format!(
+            r#"<Effect id="e" layer="0" minlod="0">
+                <resources>
+                    {lines}
+                </resources>
+                <implementation>
+                    <stage id="s" event="EndFrame">
+                    </stage>
+                </implementation>
+            </Effect>"#
+        )
+    }
+
+    /// The effect `lines` make, or None where it does not load.
+    fn read_resources(lines: &str) -> Option<FrameEffectFile> {
+        read_frame_effects(resource_file(lines).as_bytes())
+            .ok()
+            .and_then(|effects| effects.into_iter().next())
+    }
+
+    /// StartResourceElement 0x00469980: a resource whose first attribute is not `id` (0x004699D8) pushes the error state
+    /// (0x004699E4-0x00469A01), and the effect does not load; `id` matches in any case.
+    #[test]
+    fn start_resource_element_0x00469980_needs_id_first() {
+        assert!(read_resources(r#"<float id="F" value="1"/>"#).is_some());
+        assert!(read_resources(r#"<float ID="F" value="1"/>"#).is_some());
+        for line in [
+            r#"<float value="1" id="F"/>"#,
+            r#"<target width="4" id="T" format="A8R8G8B8"/>"#,
+            r#"<float name="F"/>"#,
+            "<float/>",
+        ] {
+            assert!(read_resources(line).is_none(), "{line}");
+        }
+    }
+
+    /// StartResourceElement 0x00469980: the element's name, in any case, picks the kind CreateFrameBufferResource
+    /// 0x00461990 makes under the id (target 0, float 3, vector4f 4, runtime 5, backbuffer 1).
+    #[test]
+    fn start_resource_element_0x00469980_makes_the_kind_its_element_names() {
+        let file = read_resources(
+            r#"<TARGET id="T" format="A8R8G8B8"/>
+            <Float id="F" value="1"/>
+            <vector4F id="V" value="1 2 3 4"/>
+            <Runtime id="R" value="backbuffer_width"/>
+            <BackBuffer id="B" index="1"/>"#,
+        )
+        .expect("loads");
+        let kinds: Vec<(&str, FrameEffectResourceKind)> =
+            file.resources.iter().map(|r| (r.id.as_str(), r.kind)).collect();
+        assert_eq!(
+            kinds,
+            [
+                ("T", FrameEffectResourceKind::RenderTarget),
+                ("F", FrameEffectResourceKind::Float),
+                ("V", FrameEffectResourceKind::Vector4f),
+                ("R", FrameEffectResourceKind::Runtime),
+                ("B", FrameEffectResourceKind::BackBuffer),
+            ]
+        );
+    }
+
+    /// StartResourceElement 0x00469980: any other element in the resources pushes the error state (0x00469B87), and the
+    /// effect does not load.
+    #[test]
+    fn start_resource_element_0x00469980_refuses_an_unknown_element() {
+        for line in [
+            r#"<texture id="X"/>"#,
+            r#"<integer id="X" value="1"/>"#,
+            r#"<targets id="X"/>"#,
+        ] {
+            assert!(read_resources(line).is_none(), "{line}");
+        }
+    }
+
+    /// StartResourceElement 0x00469980: every attribute after the id goes to the resource, in order (vtable slot 0 at
+    /// 0x00469A43-0x00469A5E), and the id is none of them: a float's value and a target's size and sharing come from
+    /// them.
+    #[test]
+    fn start_resource_element_0x00469980_gives_the_resource_the_attributes_after_its_id() {
+        let file = read_resources(
+            r#"<target id="T" width="8" height="2" format="A8R8G8B8" shared="true"/>
+            <float id="F" value="0.25" range="0 1"/>"#,
+        )
+        .expect("loads");
+        let names: Vec<Vec<&str>> = file
+            .resources
+            .iter()
+            .map(|r| r.attributes.iter().map(|(n, _)| n.as_str()).collect())
+            .collect();
+        assert_eq!(
+            names,
+            [vec!["width", "height", "format", "shared"], vec!["value", "range"]]
+        );
+        let program = compile(&file);
+        assert_eq!(
+            program.targets,
+            [TargetSize {
+                name: "T".into(),
+                width: "8".to_owned(),
+                height: "2".to_owned(),
+                shared: true,
+                own_texture: true,
+            }]
+        );
+        assert_eq!(program.floats[0].value, 0.25);
+    }
+
+    /// StartResourceElement 0x00469980: `requires` in any case with `effectid` second (0x00469AE6) and a value queues
+    /// the effect it names (QueueFBEffectRequest 0x00457AA0), and makes no resource.
+    #[test]
+    fn start_resource_element_0x00469980_queues_a_required_effect() {
+        let file = read_resources(
+            r#"<requires id="r" effectid="da_copybackbuffer"/>
+            <REQUIRES id="s" EffectId="da_other"/>"#,
+        )
+        .expect("loads");
+        assert_eq!(file.requires, ["da_copybackbuffer", "da_other"]);
+        assert!(file.resources.is_empty());
+        assert_eq!(compile(&file).requires, ["da_copybackbuffer", "da_other"]);
+    }
+
+    /// StartResourceElement 0x00469980: a `requires` whose second attribute is not `effectid` pushes the error state
+    /// (0x00469B52), and the effect does not load.
+    #[test]
+    fn start_resource_element_0x00469980_refuses_a_requires_without_effectid_second() {
+        for line in [
+            r#"<requires id="r" effect="da_copybackbuffer"/>"#,
+            r#"<requires id="r" layer="1" effectid="da_copybackbuffer"/>"#,
+            r#"<requires effectid="da_copybackbuffer" id="r"/>"#,
+        ] {
+            assert!(read_resources(line).is_none(), "{line}");
+        }
+    }
+
+    /// StartResourceElement 0x00469980: CreateFrameBufferResource 0x00461990 makes a back buffer resource at index 1,
+    /// so one with no `index` is at 1; one given keeps its own.
+    #[test]
+    fn start_resource_element_0x00469980_makes_a_back_buffer_at_index_1() {
+        let file = read_resources(r#"<backbuffer id="B"/><backbuffer id="C" index="2"/>"#).expect("loads");
+        let indices: Vec<i32> = file.resources.iter().map(|r| r.index).collect();
+        assert_eq!(indices, [1, 2]);
+    }
+
     /// The copies a plan makes, as their destinations.
     fn copied_into(plan: &FramePlan) -> Vec<&Surface> {
         plan.steps
