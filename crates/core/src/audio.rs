@@ -250,7 +250,9 @@ impl Pannable {
         }
         let step = rand() % PANNABLE_JITTER_STEPS;
         self.timer = (f64::from(step) * PANNABLE_JITTER_STEP_S - PANNABLE_JITTER_OFFSET_S) as f32;
-        if !(PANNABLE_MIN_MOVE < moved) {
+        // 0x007C3070: `FLD 0.25; FCOMP moved; TEST AH,5; JP` places only for 0.25 < moved (a NaN move does not).
+        let moved_enough = PANNABLE_MIN_MOVE < moved;
+        if !moved_enough {
             return None;
         }
         self.listener_at = listener;
