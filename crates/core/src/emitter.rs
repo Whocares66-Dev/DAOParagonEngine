@@ -85,7 +85,7 @@ pub fn compute_spawn_count(
         } else {
             0.0
         };
-        *carry = length + *carry;
+        *carry += length;
         let r = drawn(draws.signed_unit()) as f32;
         // 0x0053ED2E: 0 or less, or NaN, spawns nothing and keeps the carry.
         if !(r > 0.0) {
