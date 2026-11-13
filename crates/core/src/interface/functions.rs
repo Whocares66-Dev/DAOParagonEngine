@@ -1234,8 +1234,17 @@ impl Functions<'_> {
             }
             // SetCheatUsedFlag 0x00665890 (ForScript_SetCheatUsedFlag 0x00643570: the save's version struct's field 0x3E87 set to 1 when the struct has it). Kept here; the host's save writer is to write it (the VERS struct's cheat byte).
             SET_CHEAT_USED_FLAG => ui.cheat_used = true,
-            // ToggleGamePause 0x0066A7A0: handler (DAOLib dev/script_commands)
-            TOGGLE_GAME_PAUSE => ui.paused = m.pop_int()? != 0,
+            // ToggleGamePause (0x0066A7A0): `SetPaused(bPause != 0, 0)` (0x0066A7EB, 0x0066A7F8) when the top cell is an int;
+            // a pop that fails (`StackPopInteger` 0x00A2F3C0 answers 0 and pops nothing for a cell that is no int, or an empty
+            // stack: `JNZ` at 0x0066A7B2 not taken) does not fail the command but toggles, `SetPaused(!paused, 0)` (the pause
+            // byte read at 0x0066A7C2, `SETZ` at 0x0066A7C9). Either way it answers 0, a training mode's refusal included.
+            TOGGLE_GAME_PAUSE => {
+                let paused = match m.stack().last().and_then(Value::int) {
+                    Some(_) => m.pop_int()? != 0, // StackPopInteger, CALL 0x0066A7AB
+                    None => !self.world.paused(), // CALL 0x00838210 at 0x0066A7C2
+                };
+                self.world.set_paused(paused); // CALL 0x005D6740
+            }
             // GetTime: the timer's running total in seconds (the scripts' AI timers count seconds). A load leaves it
             // alone (`WorldTimer::Load` sets the day and ms offsets, not the total: DAOLib dev/SAVES.md).
             // GetTime 0x00653C50: handler (DAOLib dev/script_commands)

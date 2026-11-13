@@ -20,7 +20,7 @@ use crate::vm::commands::{
     SET_QUICKSLOT_BAR, SET_SOUND_SET, SET_STORY_PLOT, SET_TOURNAMENT_SCOREBOARD_ENTRY, SET_TRAINING_MODE,
     SET_ZOOM_LEVEL, SHOW_AREA_UNLOCKED_NOTIFICATION, SHOW_DEATH_SCREEN, SHOW_FLOATY_ICON, SHOW_PARTY_PICKER_GUI,
     SHOW_POPUP, SHOW_SPEC_UNLOCKED_NOTIFICATION, SHOW_START_MENU, SHOW_TUTORIAL, SIGNAL_DAMAGE, START_CHAR_GEN,
-    STOP_SOUND, UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID, UPDATE_ONLINE_STATISTIC,
+    STOP_SOUND, TOGGLE_GAME_PAUSE, UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID, UPDATE_ONLINE_STATISTIC,
 };
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
@@ -610,6 +610,87 @@ fn showstartmenu_0x0066a5a0_pushes_nothing() {
     let mut world = World::default();
     assert_eq!(
         show_start_menu(&mut world, vec![int(9), int(1)], 1).unwrap(),
+        [Value::Int(9)]
+    );
+}
+
+/// ToggleGamePause with the given cells pushed (one argument, as script.ldf declares it): the stack left, or the run's error.
+fn toggle_game_pause(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, String> {
+    let mut ops = pushed;
+    ops.push(Op::Action {
+        command: TOGGLE_GAME_PAUSE,
+        args: 1,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(world);
+    machine
+        .run(&script, &mut functions)
+        .map(|_| machine.stack().to_vec())
+        .map_err(|e| e.to_string())
+}
+
+/// `ScriptCommand::TOGGLEGAMEPAUSE` 0x0066A7A0: an int that is not 0 pauses the game, SetPaused(1, 0) at 0x0066A7EB, whatever
+/// its value.
+#[test]
+fn togglegamepause_0x0066a7a0_a_non_zero_int_pauses() {
+    let mut world = World::default();
+    toggle_game_pause(&mut world, vec![int(5)]).unwrap();
+    assert!(world.paused());
+    toggle_game_pause(&mut world, vec![int(1)]).unwrap();
+    assert!(world.paused(), "an int sets, it does not toggle");
+}
+
+/// 0x0066A7F8: an int of 0 unpauses, SetPaused(0, 0); a game already unpaused stays so.
+#[test]
+fn togglegamepause_0x0066a7a0_zero_unpauses() {
+    let mut world = World::default();
+    assert!(world.set_paused(true));
+    toggle_game_pause(&mut world, vec![int(0)]).unwrap();
+    assert!(!world.paused());
+    toggle_game_pause(&mut world, vec![int(0)]).unwrap();
+    assert!(!world.paused());
+}
+
+/// StackPopInteger (0x00A2F3C0) answers 0 and pops nothing for a top cell that is no int: the command does not fail but
+/// toggles the pause (SETZ at 0x0066A7C9 on the byte read at 0x0066A7C2), the cell left where it was.
+#[test]
+fn togglegamepause_0x0066a7a0_no_int_on_top_toggles_and_pops_nothing() {
+    let mut world = World::default();
+    let stack = toggle_game_pause(&mut world, vec![s("x")]).unwrap();
+    assert_eq!(stack, [Value::String(Arc::from("x"))]);
+    assert!(world.paused());
+    let stack = toggle_game_pause(&mut world, vec![Op::Const(Value::Float(1.0))]).unwrap();
+    assert_eq!(stack, [Value::Float(1.0)]);
+    assert!(!world.paused());
+}
+
+/// byPlayer is 0 on every path (0x0066A7BB, 0x0066A7E5), so a training mode refuses the unpause (SetPaused 0x005D6780):
+/// neither an int 0 nor a toggle of a paused game unpauses it, and the command answers 0 all the same. A pause goes through.
+#[test]
+fn togglegamepause_0x0066a7a0_a_training_mode_refuses_its_unpause() {
+    let mut world = World::default();
+    world.interface.training_mode = 1;
+    toggle_game_pause(&mut world, vec![int(1)]).unwrap();
+    assert!(world.paused());
+    toggle_game_pause(&mut world, vec![int(0)]).unwrap();
+    assert!(world.paused());
+    toggle_game_pause(&mut world, vec![s("x")]).unwrap();
+    assert!(world.paused());
+}
+
+/// XOR EAX,EAX before each RET (0x0066A7D5, 0x0066A7F0, 0x0066A7FD): it pushes nothing and the script goes on, the cell
+/// below the argument untouched.
+#[test]
+fn togglegamepause_0x0066a7a0_pushes_nothing() {
+    let mut world = World::default();
+    assert_eq!(
+        toggle_game_pause(&mut world, vec![int(9), int(1)]).unwrap(),
+        [Value::Int(9)]
+    );
+    assert_eq!(
+        toggle_game_pause(&mut world, vec![int(9), int(0)]).unwrap(),
         [Value::Int(9)]
     );
 }
