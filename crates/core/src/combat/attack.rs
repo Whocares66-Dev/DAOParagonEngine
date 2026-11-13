@@ -2587,6 +2587,49 @@ mod tests {
         assert!((reach(&f, attacker, door) - 1.55).abs() < 1e-6);
     }
 
+    /// `CCObject`'s slot 39 (`Stub::ReturnZeroFloat` 0x0083A430, `fldz`) answers 0.0 for an object of any kind but a
+    /// creature, whatever appearance it carries: only `CCCreature::PersonalSpace` (0x006A21A0) reads apr_base. The sum
+    /// `PersonalSpaces` (0x00695320) is then the attacker's space alone, where a creature target adds its own.
+    #[test]
+    fn a_non_creatures_personal_space_is_zero() {
+        let (mut world, _, attacker, target) = fight(1, 0);
+        world.get_mut(target).unwrap().appearance = 9;
+        let area = world.get(attacker).unwrap().area;
+        let others: Vec<u32> = [
+            ObjectType::Item,
+            ObjectType::Trigger,
+            ObjectType::Placeable,
+            ObjectType::Waypoint,
+        ]
+        .into_iter()
+        .map(|kind| {
+            let o = world.add(kind, "o", "o", area, [1.0, 0.0, 0.0]);
+            world.get_mut(o).unwrap().appearance = 9;
+            o
+        })
+        .collect();
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Wolves);
+        for o in others {
+            assert_eq!(ranged_spaces(&f, attacker, o), 0.35);
+        }
+        assert!((ranged_spaces(&f, attacker, target) - 0.8).abs() < 1e-6);
+    }
+
+    /// Slot 39 of a non-creature (0x0083A430: `fldz; ret`) reads and writes no memory: the object asked is as it was, and
+    /// asking twice answers the same.
+    #[test]
+    fn a_non_creatures_personal_space_changes_nothing() {
+        let (mut world, _, attacker, _) = fight(1, 0);
+        let area = world.get(attacker).unwrap().area;
+        let door = world.add(ObjectType::Placeable, "d", "d", area, [1.0, 0.0, 0.0]);
+        let before = format!("{:?}", world.get(door).unwrap());
+        let f = Functions::new(&mut world);
+        let first = ranged_spaces(&f, attacker, door);
+        assert_eq!(ranged_spaces(&f, attacker, door), first);
+        assert_eq!(format!("{:?}", f.world.get(door).unwrap()), before);
+    }
+
     /// The swing's first-run failures (0x007A87C0) answer -1 at once, before the scripts run: a dead attacker, a target
     /// out of striking reach (0x007A88A9), more than 60 degrees of elevation (0x007A88FE), no line of sight (0x007A8913); a dead
     /// target is -7 first (0x007A8899; one gone, 0x007A888A, the same). After the scripts, hands that both read 0 fail
