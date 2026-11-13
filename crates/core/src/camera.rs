@@ -260,8 +260,29 @@ pub fn ease_zoom(zoom: &mut f32, speed: &mut f32, goal: f32, dt: f32) {
     }
 }
 
-/// Where the screen's edge pans (ReadInput 0x007EE515, over `PlatformWin32::GetCursorEdge` 0x004139C0: the cursor's client
-/// point, x under 1 is -1 and from the width less 1 is 1, y likewise, in the back buffer's pixels): x -1 within the pixels of the left edge, 1 of the right; y 1 of the
+/// The edge of the client area's left and top, under which `GetCursorEdge` reads -1 (`CMP [ESP+4], 0x0; JG` at
+/// 0x004139ED and 0x00413A1F: a coordinate under 1).
+const CURSOR_EDGE_NEAR: i32 = 1;
+/// What `GetCursorEdge` takes off the back buffer's width and height for the right and bottom edge (`SUB EAX, 0x1` at
+/// 0x00413A13 and 0x00413A43).
+const CURSOR_EDGE_FAR: i32 = 1;
+
+/// `Eclipse::PlatformWin32::GetCursorEdge` (0x004139C0): which edge of the window the cursor is at, from its client point
+/// (`GetCursorPos` then `ScreenToClient` on the window +0x48; `None`, the exe's false, where either fails). Each axis is
+/// -1 under 1, 1 from the back buffer's width (graphics slot 0x40) or height (slot 0x3C) less 1, else 0: [x, y], y down.
+pub fn get_cursor_edge(client: Option<[i32; 2]>, back_buffer: [i32; 2]) -> Option<[i32; 2]> {
+    let edge = |v: i32, size: i32| {
+        if v < CURSOR_EDGE_NEAR {
+            -1
+        } else {
+            i32::from(v >= size - CURSOR_EDGE_FAR)
+        }
+    };
+    client.map(|[x, y]| [edge(x, back_buffer[0]), edge(y, back_buffer[1])])
+}
+
+/// Where the screen's edge pans (ReadInput 0x007EE515-0x007EE5D6, its own test of the cursor against the client
+/// rectangle, not `GetCursorEdge`): x -1 within the pixels of the left edge, 1 of the right; y 1 of the
 /// top, -1 of the bottom (in the window's physical pixels, as the game's client rectangle).
 pub fn edge_pan(at: [f32; 2], size: [f32; 2]) -> [f32; 2] {
     let near = |v: f32, max: f32| {
@@ -1947,6 +1968,55 @@ mod tests {
         assert_eq!(edge_pan([1.0, 1.0], size), [0.0; 2]);
         assert_eq!(edge_pan([1918.0, 1078.0], size), [0.0; 2]);
         assert_eq!(edge_pan([0.0, 0.0], size), [-1.0, 1.0]);
+    }
+
+    /// GetCursorEdge (0x004139C0): no client point (GetCursorPos or ScreenToClient failed) is false, no edge.
+    #[test]
+    fn no_cursor_point_reads_no_edge() {
+        assert_eq!(get_cursor_edge(None, [1920, 1080]), None);
+    }
+
+    /// GetCursorEdge: x under 1 (0 or off the left) is -1.
+    #[test]
+    fn cursor_x_under_one_is_the_left_edge() {
+        assert_eq!(get_cursor_edge(Some([0, 500]), [1920, 1080]), Some([-1, 0]));
+        assert_eq!(get_cursor_edge(Some([-40, 500]), [1920, 1080]), Some([-1, 0]));
+        assert_eq!(get_cursor_edge(Some([1, 500]), [1920, 1080]), Some([0, 0]));
+    }
+
+    /// GetCursorEdge: x from the back buffer's width less 1 (slot 0x40), on or past it, is 1; under it 0.
+    #[test]
+    fn cursor_x_from_width_less_one_is_the_right_edge() {
+        assert_eq!(get_cursor_edge(Some([1919, 500]), [1920, 1080]), Some([1, 0]));
+        assert_eq!(get_cursor_edge(Some([2500, 500]), [1920, 1080]), Some([1, 0]));
+        assert_eq!(get_cursor_edge(Some([1918, 500]), [1920, 1080]), Some([0, 0]));
+    }
+
+    /// GetCursorEdge: y under 1 is -1 (the top: y counts down).
+    #[test]
+    fn cursor_y_under_one_is_the_top_edge() {
+        assert_eq!(get_cursor_edge(Some([900, 0]), [1920, 1080]), Some([0, -1]));
+        assert_eq!(get_cursor_edge(Some([900, -3]), [1920, 1080]), Some([0, -1]));
+        assert_eq!(get_cursor_edge(Some([900, 1]), [1920, 1080]), Some([0, 0]));
+    }
+
+    /// GetCursorEdge: y from the back buffer's height less 1 (slot 0x3C) is 1 (the bottom); under it 0.
+    #[test]
+    fn cursor_y_from_height_less_one_is_the_bottom_edge() {
+        assert_eq!(get_cursor_edge(Some([900, 1079]), [1920, 1080]), Some([0, 1]));
+        assert_eq!(get_cursor_edge(Some([900, 1300]), [1920, 1080]), Some([0, 1]));
+        assert_eq!(get_cursor_edge(Some([900, 1078]), [1920, 1080]), Some([0, 0]));
+    }
+
+    /// GetCursorEdge: each axis on its own, x against the width and y against the height (a corner is both; a point
+    /// past the height but inside the width is not a right edge).
+    #[test]
+    fn cursor_axes_are_judged_apart() {
+        assert_eq!(get_cursor_edge(Some([0, 0]), [800, 600]), Some([-1, -1]));
+        assert_eq!(get_cursor_edge(Some([799, 599]), [800, 600]), Some([1, 1]));
+        assert_eq!(get_cursor_edge(Some([0, 599]), [800, 600]), Some([-1, 1]));
+        assert_eq!(get_cursor_edge(Some([700, 300]), [800, 600]), Some([0, 0]));
+        assert_eq!(get_cursor_edge(Some([300, 700]), [800, 600]), Some([0, 1]));
     }
 
     /// The pull-in (#151) with a wall: the camera is pulled toward the pivot at 15 m/s while the ray is clear, never
