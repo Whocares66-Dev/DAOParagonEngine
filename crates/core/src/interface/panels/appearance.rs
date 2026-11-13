@@ -437,6 +437,27 @@ pub fn set_tattoo_intensity(tattoo: f32, tattoos: &[TattooEntry]) -> Option<i32>
 /// the code writes four.)
 pub const TATTOO_TINT_SLOTS: [u32; 4] = [6, 7, 8, 9];
 
+/// `GUI::GUIPaperdoll::SetTattooColor` (0x00804F60): the tint the TattooColor slider's value (`value`, kept by the caller at
+/// +0x284, 0x00804F7F) picks from `tattoo_colors` (`CharGenMorphConfig`'s list at +0x210), which goes into each of
+/// [`TATTOO_TINT_SLOTS`] (`wstring::operator=` 0x004C2AB0 at 0x0080501C, 0x008050A8, 0x00805134, 0x008051C0) before a head
+/// update is queued (`QueueMorphUpdate` 0x00802BF0 at 0x008051C7).
+///
+/// The place is the value cut to a whole number, not rounded (the control word's rounding bits set to truncate, 0x00804F72,
+/// for the `FISTP` at 0x00804F89), its low dword (0x00804F8D) compared with the list's count unsigned (`JNC` 0x00804FC6): a
+/// negative value or one past the end, or an empty list (0x00804FAA), gives the empty name (`ECDynArray<ECString>::s_default`,
+/// 0x00804FD9).
+pub fn set_tattoo_color(value: f32, colors: &[String]) -> &str {
+    let cut = value.trunc();
+    // The f32 range of i64: [-2^63, 2^63); outside it, or NaN, the integer indefinite.
+    let whole = if cut >= i64::MIN as f32 && cut < -(i64::MIN as f32) {
+        cut as i64
+    } else {
+        FISTP_INDEFINITE
+    };
+    let at = whole as u32;
+    colors.get(at as usize).map_or("", String::as_str)
+}
+
 /// A morph slider's two scales for a race and gender (0x007FDD00): the weight of its negative half's end and of its
 /// positive half's, 1 and 1 where the exe has none. The elf man's (4) falls through to the elf woman's for an id it does not
 /// list, as the exe's switch does.
@@ -1053,6 +1074,68 @@ mod tests {
         // A value past the 64-bit integers is the indefinite too, and 2^32's low dword is 0.
         assert_eq!(set_tattoo_intensity(1e20, &list), Some(10));
         assert_eq!(set_tattoo_intensity(4_294_967_296.0, &list), Some(10));
+    }
+
+    /// A tattoo colour list of plain names C0, C1, ... by place.
+    fn colors(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("C{i}")).collect()
+    }
+
+    /// 0x00804F72: the control word truncates for the FISTP, so the value is cut, not rounded.
+    #[test]
+    fn set_tattoo_color_cuts_the_value_not_rounds() {
+        let list = colors(4);
+        assert_eq!(set_tattoo_color(1.6, &list), "C1");
+        assert_eq!(set_tattoo_color(2.99, &list), "C2");
+    }
+
+    #[test]
+    fn set_tattoo_color_a_whole_value_picks_its_entry() {
+        let list = colors(4);
+        assert_eq!(set_tattoo_color(0.0, &list), "C0");
+        assert_eq!(set_tattoo_color(3.0, &list), "C3");
+    }
+
+    /// `JNC` 0x00804FC6: at or past the count is `s_default`, the empty name.
+    #[test]
+    fn set_tattoo_color_past_the_end_is_empty() {
+        let list = colors(4);
+        assert_eq!(set_tattoo_color(4.0, &list), "");
+        assert_eq!(set_tattoo_color(100.0, &list), "");
+    }
+
+    /// The low dword of a negative whole number, compared unsigned, is past any count; above -1 the cut is 0.
+    #[test]
+    fn set_tattoo_color_negative_is_empty_and_above_minus_one_is_the_first() {
+        let list = colors(4);
+        assert_eq!(set_tattoo_color(-1.0, &list), "");
+        assert_eq!(set_tattoo_color(-5.5, &list), "");
+        assert_eq!(set_tattoo_color(-0.5, &list), "C0");
+    }
+
+    /// The integer indefinite's low dword is 0; 2^32's too.
+    #[test]
+    fn set_tattoo_color_nan_and_out_of_range_are_entry_zero() {
+        let list = colors(4);
+        assert_eq!(set_tattoo_color(f32::NAN, &list), "C0");
+        assert_eq!(set_tattoo_color(1e20, &list), "C0");
+        assert_eq!(set_tattoo_color(-1e20, &list), "C0");
+        assert_eq!(set_tattoo_color(4_294_967_296.0, &list), "C0");
+    }
+
+    /// 0x00804FAA: an empty list gives `s_default`.
+    #[test]
+    fn set_tattoo_color_with_an_empty_list_is_empty() {
+        assert_eq!(set_tattoo_color(0.0, &[]), "");
+        assert_eq!(set_tattoo_color(2.0, &[]), "");
+    }
+
+    /// The four writes at +0xA8, +0xC4, +0xE0 and +0xFC of the tints, 0x1C each: slots 6 to 9.
+    #[test]
+    fn set_tattoo_color_fills_tint_slots_six_to_nine() {
+        let offsets = [0xA8u32, 0xC4, 0xE0, 0xFC];
+        let slots: Vec<u32> = offsets.iter().map(|o| o / 0x1C).collect();
+        assert_eq!(TATTOO_TINT_SLOTS.to_vec(), slots);
     }
 
     /// `BuildMorphRecipe` 0x00809980 (0x00809C1E): only a target holding more than 0.001 either way is taken out by a beard.

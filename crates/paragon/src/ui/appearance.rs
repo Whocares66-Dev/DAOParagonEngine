@@ -320,10 +320,12 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
             9 => p.set_value(face, mask, 1, v),
             0x2F => p.set_value(face, mask, 2, v),
             0x31 => p.set_value(face, mask, 0, v),
-            // The tattoo colour: its entry of `tattoo_colors` into four tint slots (SetTattooColor 0x00804F60).
+            // The tattoo colour: its entry of `tattoo_colors`, the value cut not rounded, into four tint slots (core's
+            // set_tattoo_color, SetTattooColor 0x00804F60).
             0x23 => {
+                let colour = set_tattoo_color(v, config.list("tattoo_colors", rg));
                 for slot in TATTOO_TINT_SLOTS {
-                    p.set_tint(slot, &entry("tattoo_colors", v));
+                    p.set_tint(slot, colour);
                 }
             }
             _ => {}
