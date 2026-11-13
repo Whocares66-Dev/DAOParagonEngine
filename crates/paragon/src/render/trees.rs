@@ -2413,4 +2413,29 @@ mod tests {
             Some(254.0 / ALPHA_REF_SCALE as f32)
         );
     }
+
+    #[test]
+    fn billboard_vertices_take_the_instance_fade() {
+        // 0x0052CE50 writes the instance's fade (+0x70) unchanged into v1.w of all four of the quad's vertices: the
+        // billboard part gives that fade, and the instance's tag, which every vertex reads, carries it.
+        use super::{LodSlot, TreeLevels, lod_tag};
+        let levels = TreeLevels {
+            lods: vec![sample(0, 84.0, 0.5), sample(0, 84.0, 0.25)],
+            branches: Vec::new(),
+            fronds: Vec::new(),
+            leaves: Vec::new(),
+            leaf_meshes: Vec::new(),
+            billboard: Some(Handle::default()),
+            cut_away: false,
+        };
+        for level in [0.25, 0.375, 0.5] {
+            let fade = LodValues::at(&levels.lods, level).billboard_fade;
+            let (_, value) = levels
+                .part(LodSlot::Billboard, level)
+                .expect("a fading billboard is drawn");
+            assert_eq!(value, fade);
+            let carried = (lod_tag(value) & 0xffff) as f32 / 65535.0;
+            assert!((carried - fade).abs() <= 0.5 / 65535.0);
+        }
+    }
 }
