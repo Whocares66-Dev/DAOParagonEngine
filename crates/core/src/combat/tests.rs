@@ -146,14 +146,103 @@ fn call_abi(world: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
     machine.stack().to_vec()
 }
 
-/// A talent line's root is where its prerequisites end (`FindPrereqRoot` 0x0062CD20), and the step limit stops a long line short.
+/// abi_base (table 1) and guitypes (table 111) for `FindPrereqRoot` (0x0062CD20): a line 12 -> 11 -> 10 (the root); 13 whose
+/// prerequisite 99 has no row; 14 under 10 whose GUIType 7 has no guitypes row (so no record); 15 under 14; and a long line
+/// 200..=225, each under the one before, 200 the root. Only GUIType 20 has a guitypes row.
+struct PrereqLines;
+
+impl crate::world::game::Data for PrereqLines {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        if table == 111 {
+            return (column == "CombatTraining" && row == 20).then_some(0);
+        }
+        if table != 1 {
+            return None;
+        }
+        let (gui, prereq) = match row {
+            10 => (20, 0),
+            11 => (20, 10),
+            12 => (20, 11),
+            13 => (20, 99),
+            14 => (7, 10),
+            15 => (20, 14),
+            200 => (20, 0),
+            201..=225 => (20, row - 1),
+            _ => return None,
+        };
+        match column {
+            "GUIType" => Some(gui),
+            "PrereqAbility" => Some(prereq),
+            _ => Some(0),
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// An ability `Find` (0x0062C730) has no record for is answered itself, whatever the steps (0x0062CD30).
 #[test]
-fn prereq_root_is_the_base_of_a_line_within_its_steps() {
-    let d = AbilityRows;
-    assert_eq!(prereq_root(&d, 112, 20), 110);
-    assert_eq!(prereq_root(&d, 110, 20), 110);
-    assert_eq!(prereq_root(&d, 112, 1), 111);
-    assert_eq!(prereq_root(&d, 112, 0), 112);
+fn prereq_root_of_an_ability_without_a_record_is_itself() {
+    assert_eq!(prereq_root(&PrereqLines, 99, 20), 99);
+    assert_eq!(prereq_root(&PrereqLines, 99, 0), 99);
+}
+
+/// No steps: the ability itself, its prerequisite not followed (0x0062CD38).
+#[test]
+fn prereq_root_with_no_steps_is_the_ability() {
+    assert_eq!(prereq_root(&PrereqLines, 12, 0), 12);
+}
+
+/// A record whose PrereqAbility (+0x168) is 0 is its own root (0x0062CD4B).
+#[test]
+fn prereq_root_of_an_ability_without_a_prerequisite_is_itself() {
+    assert_eq!(prereq_root(&PrereqLines, 10, 20), 10);
+}
+
+/// With steps enough the line is followed to the ability whose PrereqAbility is 0.
+#[test]
+fn prereq_root_follows_the_line_to_its_root() {
+    assert_eq!(prereq_root(&PrereqLines, 12, 20), 10);
+    assert_eq!(prereq_root(&PrereqLines, 12, 2), 10);
+}
+
+/// Each prerequisite followed takes a step (0x0062CD4F); out of steps, the last id reached is answered, though it has a
+/// prerequisite of its own.
+#[test]
+fn prereq_root_out_of_steps_answers_the_last_id_reached() {
+    assert_eq!(prereq_root(&PrereqLines, 12, 1), 11);
+}
+
+/// A prerequisite with no record ends the line at that prerequisite, not at the ability before it (0x0062CD62).
+#[test]
+fn prereq_root_stops_at_a_prerequisite_without_a_record() {
+    assert_eq!(prereq_root(&PrereqLines, 13, 20), 99);
+    assert_eq!(prereq_root(&PrereqLines, 15, 20), 14);
+}
+
+/// An abi_base row whose GUIType has no guitypes row has no record (`Find`'s `CRules::GetBool(0x6f, ...)` fails): its
+/// prerequisite is not followed.
+#[test]
+fn prereq_root_does_not_follow_a_row_whose_gui_type_has_no_guitypes_row() {
+    assert_eq!(prereq_root(&PrereqLines, 14, 20), 14);
+}
+
+/// A negative step count is only counted down and tested against 0 (0x0062CD4F, 0x0062CD38): the line is followed to its root.
+#[test]
+fn prereq_root_with_negative_steps_follows_the_whole_line() {
+    assert_eq!(prereq_root(&PrereqLines, 12, -1), 10);
+    assert_eq!(prereq_root(&PrereqLines, 225, -1), 200);
+}
+
+/// `GuiFSCommand::FirstPrereqOf` (0x00715F70) asks with 20 steps: a line longer than that answers the id 20 steps up.
+#[test]
+fn prereq_root_with_first_prereq_of_steps_stops_a_long_line_short() {
+    assert_eq!(prereq_root(&PrereqLines, 225, 20), 205);
+    assert_eq!(prereq_root(&PrereqLines, 220, 20), 200);
 }
 
 /// The class condition as 0x0071C310 reads: each class's own bit, its own string, and only the three classes.

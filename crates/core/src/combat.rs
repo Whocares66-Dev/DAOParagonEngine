@@ -785,20 +785,33 @@ pub fn ability_open(
 }
 
 /// `GuiAbilityRecords::FindPrereqRoot` (0x0062CD20, `__cdecl`; `GuiFSCommand::FirstPrereqOf` 0x00715F70 calls it with 20 steps): the base
-/// of an ability's line. While the ability has a record (`Find` 0x0062C730) and steps remain, it follows the record's +0x168
-/// PrereqAbility; it answers the id where that is 0, or the last id reached when the steps or the records run out. A row with no
-/// PrereqAbility cell is the same as a 0 there, so no record and a record without a prerequisite answer alike.
+/// of an ability's line. While the ability has a record ([`gui_ability_record_exists`], `Find` 0x0062C730) and steps remain, it
+/// follows the record's +0x168 PrereqAbility; it answers the id where that is 0, or the last id reached when the steps or the
+/// records run out (a prerequisite with no record is answered itself). The steps are counted down only to 0 (`SUB EBX, 1` at
+/// 0x0062CD4F, tested for 0 at 0x0062CD38), so a negative count is a count that wraps.
 pub fn prereq_root(d: &dyn crate::world::game::Data, mut ability: u32, mut steps: i32) -> u32 {
-    while steps != 0 {
+    while steps != 0 && gui_ability_record_exists(d, ability as i32) {
         let parent = d.m2da_int(1, "PrereqAbility", ability as i32, "").unwrap_or(0);
         if parent == 0 {
             break;
         }
         ability = parent as u32;
-        steps -= 1;
+        steps = steps.wrapping_sub(1);
     }
     ability
 }
+
+/// Whether `GuiAbilityRecords::Find` (0x0062C730) finds a record for an ability: its map's, else one it makes when each cell it
+/// reads reads, the abi_base row's (table 1) and its GUIType's guitypes CombatTraining (`CRules::GetBool(0x6f, GUIType,
+/// 0x9c01305e)`). A row there has each of abi_base's columns, so the row and its GUIType's guitypes row decide it.
+fn gui_ability_record_exists(d: &dyn crate::world::game::Data, ability: i32) -> bool {
+    d.m2da_int(1, "GUIType", ability, "")
+        .is_some_and(|gui| d.m2da_int(GUI_TYPES_TABLE, "CombatTraining", gui, "").is_some())
+}
+
+/// guitypes, the table (0x6F) whose CombatTraining `GuiAbilityRecords::Find` reads for an ability's GUIType (`PUSH 0x6f` before
+/// its `CRules::GetBool`, 0x0062C730).
+const GUI_TYPES_TABLE: i32 = 0x6F;
 
 /// The ability tree's depth of an ability, the record's +0x1F8 (0x0062DB40, called by 0x0062E050 with depth 1 for a root): 1 for
 /// a root (PrereqAbility 0), else the PrereqAbility's depth, plus one unless that parent is a GUIType 12 row (0x0062DC64).
