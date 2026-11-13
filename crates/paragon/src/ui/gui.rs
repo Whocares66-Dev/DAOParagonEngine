@@ -3812,22 +3812,16 @@ fn make_appearance_head(state: &mut CharGenState, t: &mut Tree, install: &daolib
         Err(e) => warn!("character creation: the head: {e}"),
     }
     t.appearance.beard = beard;
-    state.head_made = Some(key);
     // A beard sets the mouth's, the cheeks', the chin's and the jaw's sliders to 0 in the editor (0x00809980's setters),
-    // which the movie is shown (seen in the game: they stay 0 when the beard is taken off again).
-    if beard {
-        let rg = crate::ui::appearance::race_gender(state.race, gender);
-        let Tree {
-            appearance, written, ..
-        } = t;
-        for (at, s) in appearance.sliders.iter_mut().enumerate() {
-            if crate::ui::appearance::BEARD_ZEROED.contains(&s.id) {
-                s.stored = crate::ui::appearance::weight(rg, s.id, 0.0);
-                s.value = 0.0;
-                written.remove(&format!("GUICharGen.AppearanceSliders.{at}.Value"));
-            }
-        }
-    }
+    // which the movie is shown (seen in the game: they stay 0 when the beard is taken off again). The build's own setters
+    // ask for no other head (`CommandCreateMorph::Execute` 0x007C11D0's building byte): the head stands made from the
+    // sliders as they are left.
+    let rg = crate::ui::appearance::race_gender(state.race, gender);
+    let Tree {
+        appearance, written, ..
+    } = t;
+    let left = crate::ui::appearance::command_create_morph_execute(&mut appearance.sliders, written, rg, beard);
+    state.head_made = Some((key.0, left));
 }
 
 /// The party member a right click on a portrait is for: the portrait's rollover made it the cursor's target

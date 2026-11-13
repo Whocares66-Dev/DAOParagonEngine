@@ -931,6 +931,37 @@ pub fn moved(sliders: &[Slider], written: &std::collections::HashMap<String, Str
         .collect()
 }
 
+/// `GUI::GUIPaperdoll::CommandCreateMorph::Execute` (0x007C11D0): what the head's build leaves of the editor, and the moved
+/// sliders the head then stands made from. The command builds the recipe (`BuildMorphRecipe` 0x00809980 at 0x007C130E) with
+/// the paperdoll's building byte (+0xD8) set before it (0x007C12F5) and cleared after it (0x007C1316), and
+/// `QueueMorphUpdate` (0x00802BF0) queues nothing while that byte is set (0x00802BF7). So the setters the build calls with a
+/// `beard` (0 into each of [`BEARD_ZEROED`], `SetMouthHeight` 0x00803300 and the like: the weight of 0 kept, the movie shown
+/// 0) change the editor without asking for another head: the head just built stays until a slider is moved again. The
+/// list given back is [`moved`] after those setters, which the host keeps as what its head is made from.
+///
+/// Left to the host, which composes on the spot where the exe hands a task to a thread: the request and the task made and
+/// queued (0x007C1286 to 0x007C133A), the started byte (+0x4) and the hand-over of the composed head once the request is
+/// done (0x007C1218 to 0x007C1243), and the dropping of a command whose figure (+0x14 against the paperdoll's +0x58) or
+/// generation (+0x8 against +0x2F0) is no longer the paperdoll's (0x007C11FA to 0x007C1374): with no queue no command
+/// outlives the state it was made for.
+pub fn command_create_morph_execute(
+    sliders: &mut [Slider],
+    written: &mut std::collections::HashMap<String, String>,
+    rg: u8,
+    beard: bool,
+) -> Vec<(u8, f32)> {
+    if beard {
+        for (at, s) in sliders.iter_mut().enumerate() {
+            if BEARD_ZEROED.contains(&s.id) {
+                s.stored = weight(rg, s.id, 0.0);
+                s.value = 0.0;
+                written.remove(&format!("GUICharGen.AppearanceSliders.{at}.Value"));
+            }
+        }
+    }
+    moved(sliders, written)
+}
+
 /// A list's entry at a slider's value, "" past its end.
 pub fn entry_of(list: &[String], at: f32) -> String {
     list.get(at.round().max(0.0) as usize).cloned().unwrap_or_default()
@@ -1934,5 +1965,100 @@ mod tests {
         assert_eq!(load_head_preset(4_294_967_296.0, &h), "p0");
         // -2^32 is 0xFFFFFFFF_00000000: low dword 0.
         assert_eq!(load_head_preset(-4_294_967_296.0, &h), "p0");
+    }
+
+    /// A slider the build finds: shown 0.5, kept 0.25.
+    fn built_slider(id: u8) -> Slider {
+        Slider {
+            id,
+            name: String::new(),
+            group: 0,
+            value: 0.5,
+            stored: 0.25,
+            min: -1.0,
+            max: 1.0,
+            integral: false,
+        }
+    }
+
+    /// Every slider a beard zeroes, then the eye spacing (4) and the beard (0x2A): none of the last two is zeroed.
+    fn build_sliders() -> Vec<Slider> {
+        BEARD_ZEROED
+            .iter()
+            .copied()
+            .chain([4, BEARD_SLIDER])
+            .map(built_slider)
+            .collect()
+    }
+
+    fn value_path(at: usize) -> String {
+        format!("GUICharGen.AppearanceSliders.{at}.Value")
+    }
+
+    /// The movie's values: every slider written as moved to -0.75.
+    fn all_written(sliders: &[Slider]) -> std::collections::HashMap<String, String> {
+        (0..sliders.len())
+            .map(|at| (value_path(at), "-0.75".to_string()))
+            .collect()
+    }
+
+    /// 0x007C130E: the build's setters with a beard put 0 into each of the thirteen mouth, cheek, chin and jaw sliders (the
+    /// weight of 0 kept, 0 shown, the movie's value let go) and into no other.
+    #[test]
+    fn command_create_morph_execute_beard_zeroes_the_thirteen_sliders() {
+        let rg = 0;
+        let mut sliders = build_sliders();
+        let mut written = all_written(&sliders);
+        command_create_morph_execute(&mut sliders, &mut written, rg, true);
+        for (at, s) in sliders.iter().enumerate() {
+            if BEARD_ZEROED.contains(&s.id) {
+                assert_eq!(s.value, 0.0, "slider {:#x}", s.id);
+                assert_eq!(s.stored, weight(rg, s.id, 0.0), "slider {:#x}", s.id);
+                assert!(!written.contains_key(&value_path(at)), "slider {:#x}", s.id);
+            } else {
+                assert_eq!(*s, built_slider(s.id));
+                assert_eq!(written.get(&value_path(at)).map(String::as_str), Some("-0.75"));
+            }
+        }
+    }
+
+    /// 0x007C12F5, 0x007C1316 and 0x00802BF7: the building byte keeps the build's own setters from queueing another head,
+    /// so the head stands made from the sliders as the build left them: no zeroed slider is in the list, and the moved
+    /// sliders read again are that list.
+    #[test]
+    fn command_create_morph_execute_beard_setters_ask_for_no_other_head() {
+        let mut sliders = build_sliders();
+        let mut written = all_written(&sliders);
+        let before = moved(&sliders, &written);
+        assert!(before.iter().any(|(id, _)| BEARD_ZEROED.contains(id)));
+        let made = command_create_morph_execute(&mut sliders, &mut written, 0, true);
+        assert!(made.iter().all(|(id, _)| !BEARD_ZEROED.contains(id)));
+        assert_eq!(moved(&sliders, &written), made);
+    }
+
+    /// 0x007C130E: with no beard the build's setters are not called: no slider and no written value changes, and the head
+    /// stands made from the moved sliders as they were.
+    #[test]
+    fn command_create_morph_execute_without_a_beard_changes_nothing() {
+        let mut sliders = build_sliders();
+        let mut written = all_written(&sliders);
+        let before = moved(&sliders, &written);
+        let made = command_create_morph_execute(&mut sliders, &mut written, 0, false);
+        assert_eq!(sliders, build_sliders());
+        assert_eq!(written, all_written(&sliders));
+        assert_eq!(made, before);
+        assert_eq!(made.len(), sliders.len());
+    }
+
+    /// 0x007C130E: a slider the movie moved that the beard does not zero stays in what the head is made from, with its
+    /// value, so only a later move of it asks for a new head.
+    #[test]
+    fn command_create_morph_execute_keeps_the_other_moved_sliders() {
+        let mut sliders = build_sliders();
+        let mut written = all_written(&sliders);
+        let made = command_create_morph_execute(&mut sliders, &mut written, 0, true);
+        assert_eq!(made, vec![(4, -0.75), (BEARD_SLIDER, -0.75)]);
+        written.insert(value_path(BEARD_ZEROED.len()), "0.3".to_string());
+        assert_ne!(moved(&sliders, &written), made);
     }
 }
