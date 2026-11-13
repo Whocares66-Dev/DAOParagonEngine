@@ -1742,6 +1742,48 @@ mod tests {
         assert_eq!((e.show_contents, e.show_black), (true, true));
     }
 
+    /// `GUIBookback::SetShowBlack` (0x00716A00) sets ShowBlack (+0xD0) to the value given, whatever it held: on and off,
+    /// and the same value twice keeps it.
+    #[test]
+    fn set_show_black_0x00716a00_sets_the_value_given() {
+        let mut b = BookBack::default();
+        assert!(!b.show_black, "false from the constructor 0x007178B0");
+        for value in [true, true, false, false, true] {
+            b.show_black = value;
+            assert_eq!(b.show_black, value);
+        }
+    }
+
+    /// SetShowBlack (0x00716A00) touches +0xD0 alone: ShowContents and the two book scenes stay as they were.
+    #[test]
+    fn set_show_black_0x00716a00_changes_nothing_else() {
+        for (contents, front, back) in [
+            (false, false, false),
+            (true, true, true),
+            (true, false, true),
+            (false, true, false),
+        ] {
+            let mut b = BookBack {
+                show_contents: contents,
+                show_black: false,
+                front_up: front,
+                back_up: back,
+            };
+            b.show_black = true;
+            assert_eq!(
+                b,
+                BookBack {
+                    show_contents: contents,
+                    show_black: true,
+                    front_up: front,
+                    back_up: back,
+                }
+            );
+            b.show_black = false;
+            assert_eq!((b.show_contents, b.front_up, b.back_up), (contents, front, back));
+        }
+    }
+
     /// A drag ends by telling the movie it began over (0x0060F5E0), whether or not the pointer is over it still, and a drag
     /// that began with no movie up and ends with none tells no one.
     #[test]
