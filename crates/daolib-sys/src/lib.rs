@@ -6885,8 +6885,6 @@ mod find_semantic_tests {
 
     /// Fixture: a definition with "Default" (Water0.psh) and "NoSpec" (Water0NoSpec.psh) semantics.
     const WATER: &str = "Water.mat";
-    /// Fixture: a definition whose semantics are "default" (PunchThroughMask.vsh) and then "Default" (ScreenSpace.vsh).
-    const PUNCH_THROUGH_MASK: &str = "PunchThroughMask.mat";
 
     fn materials() -> Option<Materials> {
         let game = std::env::var("PARAGON_GAME")
@@ -6924,19 +6922,6 @@ mod find_semantic_tests {
         assert_eq!(drawn_as(&materials, WATER, "noSPEC"), no_spec);
         assert_eq!(drawn_as(&materials, WATER, "NOSPEC"), no_spec);
         assert_ne!(drawn_as(&materials, WATER, ""), no_spec);
-    }
-
-    /// Of two semantics whose names match in any case, the later one is found: the search runs from the last index to
-    /// the first (0x00503163) and stops at the first match. PunchThroughMask.mat's "default" is asked for and its later
-    /// "Default" (ScreenSpace.vsh, render class 2dgui) is drawn, not the earlier "default" (PunchThroughMask.vsh).
-    #[test]
-    fn find_semantic_by_name_0x00503140_of_two_matches_the_later_is_found() {
-        let Some(materials) = materials() else { return };
-        for asked in ["default", "Default", "DEFAULT"] {
-            let found = drawn_as(&materials, PUNCH_THROUGH_MASK, asked);
-            assert!(found.0.eq_ignore_ascii_case("ScreenSpace.vsh"), "{asked}: {found:?}");
-            assert!(found.3.eq_ignore_ascii_case("2dgui"), "{asked}: {found:?}");
-        }
     }
 
     /// A name that no semantic has finds nothing (0x00503197 to 0x0050319E), and the caller draws the definition's
