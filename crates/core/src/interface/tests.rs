@@ -2427,6 +2427,139 @@ fn an_achievement_unlocked_by_id_is_had_by_name_and_the_other_way() {
     assert_eq!(by_id(9), [Value::Int(0)], "a row with no name has no record");
 }
 
+/// The achievements table of the `UnlockAchievementByIndex` (0x0047DAC0) tests: row 7 named `ACH_A`, row 9 with an empty
+/// name, no row 8; so the records run from 0 to 9, 8 the default one (no name) and none past 9. `UnlockedAt` is empty (1).
+struct AchievementRows;
+impl crate::world::game::Data for AchievementRows {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        let name = match row {
+            7 => "ACH_A",
+            9 => "",
+            _ => return None,
+        };
+        (table == super::functions::ACHIEVEMENTS && column == "AchievementID").then(|| name.to_owned())
+    }
+    fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+        (table == super::functions::ACHIEVEMENTS).then_some(2)
+    }
+    fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+        (table == super::functions::ACHIEVEMENTS)
+            .then(|| [7, 9].get(index as usize).copied())
+            .flatten()
+    }
+}
+
+/// Runs one command with its arguments over the achievements table above; the stack it leaves.
+fn achievement_command(world: &mut World, command: u16, args: Vec<Op>) -> Vec<Value> {
+    let mut functions = Functions::new(world);
+    functions.data = Some(&AchievementRows);
+    let n = args.len() as u8;
+    let mut ops: Vec<Op> = args.into_iter().rev().collect();
+    ops.push(Op::Action { command, args: n });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.run(&script, &mut functions).unwrap();
+    machine.stack().to_vec()
+}
+
+/// GetHasAchievementByID's answer for an id.
+fn has_achievement_by_id(world: &mut World, id: i32) -> Vec<Value> {
+    achievement_command(world, GET_HAS_ACHIEVEMENT_BY_ID, vec![int(id)])
+}
+
+/// A record with a name is unlocked (+0x10C, 0x0047DB69), had by id and by name alike.
+#[test]
+fn unlock_achievement_by_index_unlocks_a_named_record() {
+    let mut world = World::default();
+    achievement_command(&mut world, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(7)]);
+    assert_eq!(has_achievement_by_id(&mut world, 7), [Value::Int(1)]);
+    assert_eq!(
+        achievement_command(&mut world, GET_HAS_ACHIEVEMENT, vec![s("ACH_A")]),
+        [Value::Int(1)]
+    );
+}
+
+/// A record whose name is empty (+0x14 == 0, 0x0047DB53) stays locked: one whose row names nothing, and the default record
+/// of an id with no row below the largest.
+#[test]
+fn unlock_achievement_by_index_leaves_a_nameless_record_locked() {
+    let mut world = World::default();
+    achievement_command(&mut world, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(9)]);
+    achievement_command(&mut world, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(8)]);
+    assert_eq!(has_achievement_by_id(&mut world, 9), [Value::Int(0)]);
+    assert_eq!(has_achievement_by_id(&mut world, 8), [Value::Int(0)]);
+    assert!(world.interface.achievements.is_empty());
+    assert!(world.interface.achievement_names.is_empty());
+}
+
+/// An id at or past the records' count, or negative (compared unsigned, 0x0047DB29), unlocks nothing.
+#[test]
+fn unlock_achievement_by_index_past_the_records_does_nothing() {
+    let mut world = World::default();
+    for id in [10, 11, -1] {
+        achievement_command(&mut world, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(id)]);
+    }
+    assert!(world.interface.achievements.is_empty());
+    assert!(world.interface.achievement_names.is_empty());
+    assert!(world.interface.achievement_counts.is_empty());
+}
+
+/// A record already unlocked (0x0047DB3E) stays as it is: unlocked again, still had once, by id and by name.
+#[test]
+fn unlock_achievement_by_index_leaves_an_unlocked_record_as_it_is() {
+    let mut world = World::default();
+    achievement_command(&mut world, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(7)]);
+    achievement_command(&mut world, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(7)]);
+    assert_eq!(has_achievement_by_id(&mut world, 7), [Value::Int(1)]);
+    assert_eq!(world.interface.achievements.len(), 1);
+    assert_eq!(world.interface.achievement_names.len(), 1);
+}
+
+/// IncrementAchievementCountByID (0x0047EB30) answers TRUE where the record was locked before its call (+0x10C read at
+/// 0x0047EB79), even when the unlock refuses a record with no name: that record stays locked and answers TRUE again.
+#[test]
+fn an_increment_on_a_nameless_record_answers_true_each_time_and_it_stays_locked() {
+    let mut world = World::default();
+    for id in [8, 9] {
+        for _ in 0..2 {
+            assert_eq!(
+                achievement_command(&mut world, INCREMENT_ACHIEVEMENT_COUNT_BY_ID, vec![int(id), int(1)]),
+                [Value::Int(1)],
+                "record {id}"
+            );
+        }
+        assert_eq!(has_achievement_by_id(&mut world, id), [Value::Int(0)], "record {id}");
+    }
+}
+
+/// A record UnlockAchievementByID unlocked is no longer locked for IncrementAchievementCountByID: reaching its target
+/// answers FALSE (0x0047EBD8).
+#[test]
+fn an_increment_on_a_record_unlocked_by_id_answers_false() {
+    let mut world = World::default();
+    achievement_command(&mut world, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(7)]);
+    assert_eq!(
+        achievement_command(&mut world, INCREMENT_ACHIEVEMENT_COUNT_BY_ID, vec![int(7), int(1)]),
+        [Value::Int(0)]
+    );
+    assert_eq!(has_achievement_by_id(&mut world, 7), [Value::Int(1)]);
+}
+
+/// UnlockAchievementByID (0x00651CB0) drops the unlock's answer: the script gets nothing back.
+#[test]
+fn unlock_achievement_by_id_pushes_nothing() {
+    let mut world = World::default();
+    assert!(achievement_command(&mut world, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(7)]).is_empty());
+    assert!(achievement_command(&mut world, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(9)]).is_empty());
+}
+
 /// A specialization unlocked raises a notification of its own kind with the class row's name and icon, an area unlocked one
 /// with the name and image as given (`ForScript_ShowSpecUnlockedNotification` 0x00628E10, `ForScript_ShowAreaUnlockedNotification`
 /// 0x00629360); neither is dropped as "nothing yet".

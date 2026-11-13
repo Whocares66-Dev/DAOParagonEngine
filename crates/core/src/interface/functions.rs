@@ -41,7 +41,7 @@ use crate::world::ObjectType;
 use std::sync::Arc;
 
 /// The achievements table (`achievements.gda`, table 268, 0x10C).
-const ACHIEVEMENTS: i32 = 268;
+pub(crate) const ACHIEVEMENTS: i32 = 268;
 /// The classes table (`classes.gda`, table 3).
 const CLASSES: i32 = 3;
 
@@ -49,6 +49,24 @@ const CLASSES: i32 = 3;
 fn achievement_name(data: &dyn crate::world::game::Data, id: i32) -> Option<String> {
     data.m2da_string(ACHIEVEMENTS, "AchievementID", id, "")
         .filter(|n| !n.is_empty())
+}
+
+/// `OnlineFeatures::UnlockAchievementByIndex` (0x0047DAC0): the record of the id is unlocked (+0x10C, with its name) when
+/// it has one (an id below the records' count, 0x0047DB29) whose name is not empty (+0x14, the name's length, 0x0047DB4F);
+/// any other id, or a record already unlocked (0x0047DB37), is left as it is. The sending to the online service and its
+/// telemetry (`SendOnlineRecords` 0x00474770, `ForScript_SendOnlineTelemetry` 0x0047D4D0) and the answer, which both callers
+/// drop, are not kept. With no tables the id alone is kept.
+fn unlock_achievement_by_index(ui: &mut super::Interface, data: Option<&dyn crate::world::game::Data>, id: i32) {
+    match data {
+        None => {
+            ui.achievements.insert(id);
+        }
+        Some(d) => {
+            if let Some(name) = achievement_name(d, id) {
+                ui.unlock_achievement(id, name);
+            }
+        }
+    }
 }
 
 /// The row whose `AchievementID` is the name (compared exactly, 0x0047D7C0), the first of equals.
@@ -1086,19 +1104,10 @@ impl Functions<'_> {
                 m.push(Value::Int(v));
             }
             // UnlockAchievementByID 0x00651BE0 (0x0047DAC0): one record serves the id and the name, the table's row and its
-            // `AchievementID`; a row with no name has no record and cannot unlock. With no tables the id alone is kept.
+            // `AchievementID`; a row with no name cannot unlock (`unlock_achievement_by_index`).
             UNLOCK_ACHIEVEMENT_BY_ID => {
                 let id = m.pop_int()?;
-                match self.data {
-                    None => {
-                        ui.achievements.insert(id);
-                    }
-                    Some(d) => {
-                        if let Some(name) = achievement_name(d, id) {
-                            ui.unlock_achievement(id, name);
-                        }
-                    }
-                }
+                unlock_achievement_by_index(ui, self.data, id); // CALL 0x0047DAC0 at 0x00651CB0
             }
             GET_HAS_ACHIEVEMENT_BY_ID => {
                 let id = m.pop_int()?;
@@ -1132,10 +1141,13 @@ impl Functions<'_> {
                         match threshold.flatten() {
                             Some(t) if *count >= t => {
                                 *count = t;
-                                match self.data.and_then(|d| achievement_name(d, id)) {
-                                    Some(name) => ui.unlock_achievement(id, name),
-                                    None => ui.achievements.insert(id),
+                                // TRUE where the record was not unlocked before (+0x10C read at 0x0047EB79), whether or
+                                // not the unlock takes (a record with no name stays locked and answers TRUE again).
+                                let was_locked = !ui.achievements.contains(&id);
+                                if was_locked {
+                                    unlock_achievement_by_index(ui, self.data, id); // CALL 0x0047DAC0 at 0x0047EBDF
                                 }
+                                was_locked
                             }
                             _ => false,
                         }
