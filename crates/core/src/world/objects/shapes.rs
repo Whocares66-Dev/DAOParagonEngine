@@ -318,7 +318,7 @@ impl Functions<'_> {
                     .enumerate()
                     .filter(|&(k, _)| !ally[k])
                     .map(|(_, &m)| found[m].1)
-                    .fold([0.0f32; 3], |s, p| [s[0] + p[0], s[1] + p[1], s[2] + p[2]]);
+                    .fold([0.0; 3], |s, p| [s[0] + p[0], s[1] + p[1], s[2] + p[2]]);
                 let n = (members.len() - ally.iter().filter(|&&a| a).count()) as f32;
                 Location {
                     area,
