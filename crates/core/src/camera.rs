@@ -145,9 +145,6 @@ fn len2(a: [f32; 2]) -> f32 {
 fn len2_sq(a: [f32; 2]) -> f32 {
     a[0] * a[0] + a[1] * a[1]
 }
-fn dot2(a: [f32; 2], b: [f32; 2]) -> f32 {
-    a[0] * b[0] + a[1] * b[1]
-}
 fn truncate(a: [f32; 3]) -> [f32; 2] {
     [a[0], a[1]]
 }
@@ -1092,7 +1089,8 @@ impl View {
     /// width and height (`IsHostileTargetInCentre` 0x00770A10) and every selected member inside a quarter of the width if the
     /// creature moved along the camera's right, of the height if along its forward. Otherwise (the first test failing, or the
     /// second) it holds only where the creature is off the screen.
-    /// The test of a move along an axis is its dot being non-zero, as `Vector3::ProjectOnto` (0x0076EA20) being non-zero.
+    /// The test of a move along an axis is the length of its projection on the axis (`Vector3::ProjectOnto` 0x0076EA20, the
+    /// move's z 0) being above 0 (0x00770C7A..0x00770CBE).
     pub fn keeps_in_view(&self, focus: [f32; 2], moved: [f32; 2], watched: &Watched) -> bool {
         let view = self.camera(focus);
         let margins = |fraction: f32| [(self.size[0] * fraction).trunc(), (self.size[1] * fraction).trunc()];
@@ -1104,17 +1102,11 @@ impl View {
         {
             let (forward, right) = (flat_forward(self.yaw), flat_right(self.yaw));
             let quarter = margins(SELECTED_MARGIN);
+            let along =
+                |axis: [f32; 2]| length(crate::angle::project_onto(extend(moved, 0.0), extend(axis, 0.0))) > 0.0;
             let margin = [
-                if dot2(moved, right).abs() > 0.0 {
-                    quarter[0]
-                } else {
-                    0.0
-                },
-                if dot2(moved, forward).abs() > 0.0 {
-                    quarter[1]
-                } else {
-                    0.0
-                },
+                if along(right) { quarter[0] } else { 0.0 },
+                if along(forward) { quarter[1] } else { 0.0 },
             ];
             if watched
                 .members
@@ -2818,5 +2810,39 @@ mod tests {
         assert!(!view.on_screen(&frame, at(0.5, 0.0), margin), "x 600");
         assert!(view.on_screen(&frame, at(0.0, 0.5), margin), "y 100");
         assert!(!view.on_screen(&frame, at(0.0, -0.5), margin), "y 300");
+    }
+
+    /// `KeepInView` (0x00770BB0) gives the selected members a quarter of the width only when the move projects
+    /// (`Vector3::ProjectOnto` 0x0076EA20, 0x00770C7A) onto the camera's right with a length above 0: a move along the
+    /// forward alone leaves a member in the outer quarter of the width holding the view, one with any part along the right
+    /// does not, and so the creature on the screen makes the view follow.
+    #[test]
+    fn only_a_move_projecting_onto_the_right_narrows_the_selected_members_width() {
+        let view = tactical_view([0.0; 3]);
+        let frame = view.camera([0.0; 2]);
+        let quarter = [
+            (view.size[0] * SELECTED_MARGIN).trunc(),
+            (view.size[1] * SELECTED_MARGIN).trunc(),
+        ];
+        let member = (0..400)
+            .map(|i| [0.0, i as f32 * 0.25, 0.0])
+            .find(|&p| {
+                view.on_screen(&frame, p, [0.0, quarter[1]]) && !view.on_screen(&frame, p, [quarter[0], quarter[1]])
+            })
+            .expect("a point on the screen in the outer quarter of the width");
+        let watched = Watched {
+            members: vec![(member, true)],
+            spaces: vec![MEMBER_SPACE],
+            hostile_targets: vec![[0.0; 3]],
+        };
+        let (forward, right) = (flat_forward(view.yaw), flat_right(view.yaw));
+        assert!(
+            view.keeps_in_view([0.0; 2], forward, &watched),
+            "along the forward only"
+        );
+        assert!(view.keeps_in_view([0.0; 2], [0.0; 2], &watched), "no move");
+        assert!(!view.keeps_in_view([0.0; 2], right, &watched), "along the right");
+        let both = [forward[0] + right[0], forward[1] + right[1]];
+        assert!(!view.keeps_in_view([0.0; 2], both, &watched), "partly along the right");
     }
 }

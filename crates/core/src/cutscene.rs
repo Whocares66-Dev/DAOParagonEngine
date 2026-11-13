@@ -1887,10 +1887,8 @@ pub fn apply_look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -
     let [bx, by, bz] = p.place_b;
     let v = [bx - px, by - py, bz - pz];
     let forward = crate::angle::y_axis(orientation.to_array());
-    let dot: f32 = v.iter().zip(forward).map(|(a, b)| a * b).sum();
-    let norm: f32 = forward.iter().map(|a| a * a).sum();
-    let k = dot / norm;
-    let horizontal = (k * forward[0]).hypot(k * forward[1]);
+    let [hx, hy, _] = crate::angle::project_onto(v, forward);
+    let horizontal = hx.hypot(hy);
     let vertical = p.height_b - LOOK_AT_HEIGHT + p.ground_delta_b - lift;
     let angle = (vertical / horizontal).atan();
     let right = orientation.rotate([1.0, 0.0, 0.0]);

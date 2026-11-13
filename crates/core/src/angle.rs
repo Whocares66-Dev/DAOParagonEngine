@@ -269,6 +269,15 @@ pub fn within_radius_2d(a: [f32; 2], ra: f32, b: [f32; 2], rb: f32) -> bool {
     f64::from(squared) <= reach * reach
 }
 
+/// `Vector3::ProjectOnto` (0x0076EA20): `a` projected on `b`, `b` scaled by a.b / b.b. The dot is summed y then x then z
+/// (0x0076EA30..0x0076EA46) and the squared length of `b` z last (0x0076EA50..0x0076EA5E), each rounded to a float, and the
+/// quotient (0x0076EA66) rounded to a float before it scales each of `b`'s components (0x0076EA6E..0x0076EA87). No test of
+/// `b`'s length: a zero `b` gives 0/0, NaN.
+pub fn project_onto(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    let k = dot3(a, b) / squared_length(b);
+    [k * b[0], k * b[1], k * b[2]]
+}
+
 /// `Quaternion::GetYAxis` (0x004CBD30): +Y turned by the quaternion (x, y, z, w), not normalized first:
 /// (2(xy - wz), 1 - 2(x² + z²), 2(zy + xw)). The loaders give an object this as its orientation vector
 /// (`CCObject::ReadFields` 0x0069AC75, `LoadFromStruct` 0x00698F84, `LoadPlacementFromStruct` 0x00697BD2): tilted where the
@@ -422,5 +431,45 @@ mod exe_vector_tests {
     fn negative_radii_reach_as_far_as_positive_ones() {
         assert!(within_radius_2d([0.0, 0.0], -1.0, [2.0, 0.0], -1.0));
         assert!(!within_radius_2d([0.0, 0.0], -1.0, [2.5, 0.0], -1.0));
+    }
+
+    /// `Vector3::ProjectOnto` (0x0076EA20): b scaled by a.b / b.b, each component k times b's (0x0076EA6E..0x0076EA87).
+    #[test]
+    fn project_onto_scales_b_by_the_dot_over_its_squared_length() {
+        assert_eq!(project_onto([2.0, 3.0, 7.0], [1.0, 1.0, 0.0]), [2.5, 2.5, 0.0]);
+        assert_eq!(project_onto([1.0, 0.0, 0.0], [2.0, 0.0, 0.0]), [1.0, 0.0, 0.0]);
+    }
+
+    /// 0x0076EA20: the projection on b and on any multiple of it, of either sign, is the same vector.
+    #[test]
+    fn project_onto_does_not_depend_on_bs_length() {
+        let a = [2.0, 3.0, 7.0];
+        assert_eq!(project_onto(a, [4.0, 4.0, 0.0]), [2.5, 2.5, 0.0]);
+        assert_eq!(project_onto(a, [-2.0, -2.0, 0.0]), [2.5, 2.5, 0.0]);
+    }
+
+    /// 0x0076EA20: a perpendicular to b projects to the zero vector.
+    #[test]
+    fn project_onto_of_a_perpendicular_is_zero() {
+        assert_eq!(project_onto([1.0, -1.0, 5.0], [1.0, 1.0, 0.0]), [0.0; 3]);
+    }
+
+    /// 0x0076EA20: a pointing away from b gives a negative factor, the result along -b.
+    #[test]
+    fn project_onto_keeps_the_sign_of_the_dot() {
+        assert_eq!(project_onto([-3.0, -3.0, 0.0], [1.0, 1.0, 0.0]), [-3.0, -3.0, 0.0]);
+    }
+
+    /// 0x0076EA20: z is in the dot (0x0076EA3C..0x0076EA43) and in b.b (0x0076EA5C): a's z moves the result along a b with a z.
+    #[test]
+    fn project_onto_counts_the_z_in_both_sums() {
+        assert_eq!(project_onto([0.0, 2.0, 4.0], [0.0, 1.0, 1.0]), [0.0, 3.0, 3.0]);
+        assert_eq!(project_onto([0.0, 2.0, 0.0], [0.0, 1.0, 1.0]), [0.0, 1.0, 1.0]);
+    }
+
+    /// 0x0076EA20: no guard on b: a zero b is 0/0 at the FDIV (0x0076EA66), every component NaN.
+    #[test]
+    fn project_onto_a_zero_vector_is_nan() {
+        assert!(project_onto([1.0, 2.0, 3.0], [0.0; 3]).iter().all(|c| c.is_nan()));
     }
 }
