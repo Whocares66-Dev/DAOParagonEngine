@@ -1193,4 +1193,87 @@ mod tests {
             Some("GUI.NoSuchThing 2.5 1")
         );
     }
+
+    /// `RegisterText<GUI.InvokeCallbackMessage>` 0x00611960 files the class in the text registry: a message named for it,
+    /// with its path or without its `Message`, is that class, and its values are read as its three strings.
+    #[test]
+    fn register_text_invoke_callback_message_0x00611960_files_the_class() {
+        for form in [
+            "GUI.InvokeCallbackMessage",
+            "InvokeCallbackMessage",
+            "GUI.InvokeCallback",
+            "A.B.InvokeCallback",
+        ] {
+            assert_eq!(find(form).map(|m| m.name), Some("InvokeCallbackMessage"), "{form}");
+        }
+        assert_eq!(
+            find("GUI.InvokeCallbackMessage").and_then(|m| m.fields),
+            Some(&[Field::Text, Field::Text, Field::Text][..])
+        );
+        assert_eq!(
+            from_values(&[
+                Value::String("GUI.InvokeCallbackMessage".into()),
+                Value::String("a".into()),
+                Value::String("b".into()),
+                Value::String("c".into()),
+                Value::String("d".into()),
+            ])
+            .as_deref(),
+            Some("GUI.InvokeCallbackMessage a b c")
+        );
+    }
+
+    /// The key is `Crc32Wide` 0x004CA9A0 of the whole UTF-16 name (0x0061199E), case kept: another case, a prefix or a
+    /// longer name is not the class.
+    #[test]
+    fn register_text_invoke_callback_message_0x00611960_keys_the_whole_name_case_kept() {
+        for name in [
+            "GUI.invokecallbackmessage",
+            "GUI.INVOKECALLBACK",
+            "GUI.InvokeCallbackmessage",
+            "GUI.InvokeCall",
+            "GUI.InvokeCallbackMessageX",
+            "GUI.XInvokeCallback",
+        ] {
+            assert!(find(name).is_none(), "{name}");
+        }
+    }
+
+    /// The entry's factory is `GUI::InvokeCallbackMessage::Create` 0x0060C380 (0x006119AF, stored at 0x006119DC): the name
+    /// makes that class's fields, strings, and no other class's (a number in a string field reads empty, not as its text).
+    #[test]
+    fn register_text_invoke_callback_message_0x00611960_makes_that_class() {
+        assert_eq!(
+            from_values(&[
+                Value::String("GUI.InvokeCallback".into()),
+                Value::Number(2.5),
+                Value::Bool(true),
+                Value::String("x".into()),
+            ])
+            .as_deref(),
+            Some("GUI.InvokeCallback   x")
+        );
+    }
+
+    /// The entry keeps the name it was filed under (0x004C2510, assigned at 0x004C2AB0): the class found gives back
+    /// `InvokeCallbackMessage`.
+    #[test]
+    fn register_text_invoke_callback_message_0x00611960_keeps_the_name() {
+        assert_eq!(find("GUI.InvokeCallback").unwrap().name, "InvokeCallbackMessage");
+        assert_eq!(GUI_MESSAGES[0].name, "InvokeCallbackMessage");
+    }
+
+    /// The entry is written into the one slot `operator[]` 0x00488AC0 gives for the key: the name is filed once, and every
+    /// form of it is the same class.
+    #[test]
+    fn register_text_invoke_callback_message_0x00611960_files_one_slot() {
+        let filed = GUI_MESSAGES
+            .iter()
+            .chain(&SYSTEM_MESSAGES)
+            .filter(|m| m.name == "InvokeCallbackMessage")
+            .count();
+        assert_eq!(filed, 1);
+        let a = find("GUI.InvokeCallbackMessage").unwrap();
+        assert!(std::ptr::eq(a, find("InvokeCallback").unwrap()));
+    }
 }
