@@ -6875,3 +6875,80 @@ mod load_material_tests {
         assert!(!materials.has_definition("NoSuchMaterial.mat"));
     }
 }
+
+#[cfg(test)]
+mod find_semantic_tests {
+    //! `Material::FindSemanticByName` (0x00503140), the search [`Materials::pass`] makes for an object's semantic
+    //! (core's `Definition::SemanticNamed`). They read the install's materials.erf and pass where there is none.
+    use super::{Materials, Pass};
+    use std::path::PathBuf;
+
+    /// Fixture: a definition with "Default" (Water0.psh) and "NoSpec" (Water0NoSpec.psh) semantics.
+    const WATER: &str = "Water.mat";
+    /// Fixture: a definition whose semantics are "default" (PunchThroughMask.vsh) and then "Default" (ScreenSpace.vsh).
+    const PUNCH_THROUGH_MASK: &str = "PunchThroughMask.mat";
+
+    fn materials() -> Option<Materials> {
+        let game = std::env::var("PARAGON_GAME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
+        game.join("bin_ship")
+            .exists()
+            .then(|| Materials::open(&game).expect("materials.erf"))
+    }
+
+    fn drawn(pass: &Pass) -> (String, String, String, String) {
+        (
+            pass.vertex_shader.clone(),
+            pass.pixel_shader.clone(),
+            pass.state.clone(),
+            pass.render_class.clone(),
+        )
+    }
+
+    fn drawn_as(materials: &Materials, definition: &str, semantic: &str) -> (String, String, String, String) {
+        drawn(
+            &materials
+                .pass(definition, semantic)
+                .unwrap_or_else(|e| panic!("{definition} {semantic}: {e:?}")),
+        )
+    }
+
+    /// A semantic is found by its name in any case (`EqualsNoCase` 0x004C0A50 at 0x0050318E): "noSPEC" and "NOSPEC"
+    /// are Water.mat's NoSpec, not its default.
+    #[test]
+    fn find_semantic_by_name_0x00503140_matches_the_name_in_any_case() {
+        let Some(materials) = materials() else { return };
+        let no_spec = drawn_as(&materials, WATER, "NoSpec");
+        assert!(no_spec.1.eq_ignore_ascii_case("Water0NoSpec.psh"), "{no_spec:?}");
+        assert_eq!(drawn_as(&materials, WATER, "noSPEC"), no_spec);
+        assert_eq!(drawn_as(&materials, WATER, "NOSPEC"), no_spec);
+        assert_ne!(drawn_as(&materials, WATER, ""), no_spec);
+    }
+
+    /// Of two semantics whose names match in any case, the later one is found: the search runs from the last index to
+    /// the first (0x00503163) and stops at the first match. PunchThroughMask.mat's "default" is asked for and its later
+    /// "Default" (ScreenSpace.vsh, render class 2dgui) is drawn, not the earlier "default" (PunchThroughMask.vsh).
+    #[test]
+    fn find_semantic_by_name_0x00503140_of_two_matches_the_later_is_found() {
+        let Some(materials) = materials() else { return };
+        for asked in ["default", "Default", "DEFAULT"] {
+            let found = drawn_as(&materials, PUNCH_THROUGH_MASK, asked);
+            assert!(found.0.eq_ignore_ascii_case("ScreenSpace.vsh"), "{asked}: {found:?}");
+            assert!(found.3.eq_ignore_ascii_case("2dgui"), "{asked}: {found:?}");
+        }
+    }
+
+    /// A name that no semantic has finds nothing (0x00503197 to 0x0050319E), and the caller draws the definition's
+    /// default in its place (0x00507BB2): Water.mat's Default, not its NoSpec or any other.
+    #[test]
+    fn find_semantic_by_name_0x00503140_a_name_no_semantic_has_finds_nothing() {
+        let Some(materials) = materials() else { return };
+        let default = drawn_as(&materials, WATER, "");
+        assert_eq!(drawn_as(&materials, WATER, "NoSuchSemantic"), default);
+        assert_eq!(drawn_as(&materials, WATER, "NoSpe"), default);
+        assert_eq!(drawn_as(&materials, WATER, "NoSpecX"), default);
+        assert_eq!(drawn_as(&materials, WATER, "Default"), default);
+        assert_ne!(drawn_as(&materials, WATER, "NoSpec"), default);
+    }
+}
