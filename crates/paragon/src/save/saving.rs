@@ -348,4 +348,69 @@ mod tests {
         assert!(!counted(&mut count, false, 0.25));
         assert!(counted(&mut count, false, 0.01));
     }
+
+    /// An app in explore with a save's resources and no install (the module's presave runs no script without one).
+    fn app_world() -> World {
+        let mut world = World::new();
+        let mut script = paragon_core::World::default();
+        script.interface.game_mode = GameMode::Explore;
+        world.insert_resource(ScriptWorld(script));
+        world.insert_resource(crate::scripting::ScriptCache::default());
+        world.insert_resource(Saving::default());
+        world.insert_resource(Time::<Real>::default());
+        world.insert_resource(Time::<Virtual>::default());
+        world
+    }
+
+    fn what(kind: i32) -> SaveAsk {
+        SaveAsk {
+            kind,
+            file: "slot".into(),
+            name: "a name".into(),
+        }
+    }
+
+    /// 0x005D8004 before 0x005D8056: the presave runs while the save has not begun. BeginSave only files the request
+    /// (SetGameMode 0x005D5E90 -> 0x006414A0): no loading mode and no pause inside the call.
+    #[test]
+    fn a_save_asked_has_not_begun_when_the_call_returns() {
+        let mut world = app_world();
+        assert!(ask_ignoring_gate(&mut world, what(0)));
+        let w = &world.resource::<ScriptWorld>().0;
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert!(!world.resource::<Time<Virtual>>().is_paused());
+        assert_eq!(world.resource::<Saving>().asked, Some(what(0)));
+    }
+
+    /// 0x005D803A..0x005D8056: the request is the loading mode (9) with a save (kind 3), carrying the slot, the kind and
+    /// the name, forced; the controller's take enters it.
+    #[test]
+    fn the_take_enters_the_loading_mode_with_a_save_request() {
+        let mut world = app_world();
+        assert!(ask_ignoring_gate(&mut world, what(1)));
+        run(&mut world);
+        let w = &world.resource::<ScriptWorld>().0;
+        assert_eq!(w.interface.game_mode, GameMode::Loading);
+        assert_eq!(w.interface.loading_kind, SAVING);
+        assert!(world.resource::<Saving>().asked.is_none());
+        assert!(world.resource::<Saving>().busy(), "the save runs with what was asked");
+        assert!(world.resource::<Time<Virtual>>().is_paused());
+    }
+
+    /// No branch on the kind (0x005D7FC0..0x005D805B) and the answer is always true (MOV AL, 1 at 0x005D805B): a manual, an
+    /// auto and a quick save are asked alike.
+    #[test]
+    fn every_kind_of_save_is_asked_alike() {
+        for kind in [0, 1, 2] {
+            let mut world = app_world();
+            assert!(ask_ignoring_gate(&mut world, what(kind)), "kind {kind}");
+            assert_eq!(world.resource::<Saving>().asked, Some(what(kind)));
+            run(&mut world);
+            assert_eq!(
+                world.resource::<ScriptWorld>().0.interface.loading_kind,
+                SAVING,
+                "kind {kind}"
+            );
+        }
+    }
 }
