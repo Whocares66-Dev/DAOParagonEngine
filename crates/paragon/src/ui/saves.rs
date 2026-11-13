@@ -515,7 +515,7 @@ pub fn message(
             // SetMode: modes 1 and 2 choose the hero and list again, mode 0 empties the list, another does nothing.
             match paragon_core::panels::saves::mode_effect(mode) {
                 paragon_core::panels::saves::ModeEffect::Refresh => refresh(tree, world, install, talks, Choose::Hero),
-                paragon_core::panels::saves::ModeEffect::Clear => clear_saves(&mut tree.0.lock().unwrap()),
+                paragon_core::panels::saves::ModeEffect::Clear => tree.0.lock().unwrap().saves.clear_saves(),
                 paragon_core::panels::saves::ModeEffect::Nothing => {}
             }
         }
@@ -868,16 +868,10 @@ pub fn into_game(world: &mut World) {
 /// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of the world
 /// they were over: the loot panel's container, the store, the party picker, the Chanter's board.
 /// The save and load screen's close (GUISaveLoad::Close 0x0072DFB0): SaveLoadProxy::SetMode(0), which sets the mode to 0
-/// and the four selections to -1 and empties the save list (0x006CF4E3-0x006CF541). Paragon keeps no selection of its
-/// own (the movie does), so the mode and the list.
+/// and the open slot to -1 and empties the save list ([`paragon_core::views::SaveView::gui_save_load_close`]). The proxy
+/// the exe reaches through its global (0x0072DFB5) is the tree's `saves`.
 pub(crate) fn save_load_close(cx: &mut crate::ui::gui::Cx) {
-    clear_saves(&mut cx.tree.0.lock().unwrap());
-}
-
-/// SetMode's mode 0: the mode 0 and the list emptied.
-fn clear_saves(t: &mut crate::ui::tree::Tree) {
-    t.saves.mode = 0;
-    t.saves.files.clear();
+    cx.tree.0.lock().unwrap().saves.gui_save_load_close();
 }
 
 /// The inventory's close (GUIInventory::Close 0x007317B9-0x0073189E; #351's gui-28, reconciled): each active member whose

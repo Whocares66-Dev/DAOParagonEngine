@@ -201,6 +201,9 @@ pub enum ModeEffect {
     Nothing,
 }
 
+/// The mode of neither screen, which the screen's close sets (`PUSH 0x0` at 0x0072DFC0 in `GUISaveLoad::Close` 0x0072DFB0;
+/// `TEST EAX, EAX` at 0x006D1AA2 in SetMode).
+pub const MODE_NONE: i32 = 0;
 /// The save screen's mode (`CMP EAX, 1` at 0x006D1A83).
 pub const MODE_SAVE: i32 = 1;
 /// The load screen's mode (`CMP EAX, 2` at 0x006D1A77 in SetMode 0x006D1A50 and at 0x006CF8FC in `AddSaveFileInfo` 0x006CF550).
@@ -211,7 +214,7 @@ pub const MODE_LOAD: i32 = 2;
 pub fn mode_effect(mode: i32) -> ModeEffect {
     match mode {
         MODE_LOAD | MODE_SAVE => ModeEffect::Refresh,
-        0 => ModeEffect::Clear,
+        MODE_NONE => ModeEffect::Clear,
         _ => ModeEffect::Nothing,
     }
 }

@@ -416,6 +416,8 @@ pub struct SaveView {
     pub heroes: Vec<HeroEntry>,
     pub files: Vec<SaveEntry>,
     /// `SaveLoad.OpenSlot`: the next free slot, 0 where there is none.
+    /// `SaveLoadProxy` +0x6C (the attribute the constructor 0x006D2230 registers by that name, 0x006D2437), -1 once the saves
+    /// are cleared ([`SaveView::clear_saves`]).
     pub open_slot: i32,
     /// `SaveLoad.ImportItemIssues` (`SaveLoadProxy` +0x170, a bool attribute with observer notice registered by that name in
     /// `SaveLoadProxy::SaveLoadProxy` 0x006D2230, false at first, 0x006D23C9): an item of a hero imported in character
@@ -424,6 +426,28 @@ pub struct SaveView {
 }
 
 impl SaveView {
+    /// The open slot of a cleared list (`PUSH -0x1` at 0x006CF4EC).
+    pub const CLEARED_SLOT: i32 = -1;
+
+    /// `GUI::GUISaveLoad::Close` 0x0072DFB0, the save and load screen's close after the scene's own (`GUIScene::Close`
+    /// 0x00A55910, the scene hooks' work): `SaveLoadProxy::SetMode(0)` (0x006D1A50, the call at 0x0072DFC2), which stores
+    /// the mode (0x006D1A65) and, the mode being 0, clears the saves (0x006D1AA4 not taken, [`SaveView::clear_saves`]). The
+    /// hero chosen and the hero list are not touched. The mode attribute's notice to its observers (slot +0x24,
+    /// 0x006D1A6E) is the movie's reading of `SaveLoad.Mode`.
+    pub fn gui_save_load_close(&mut self) {
+        self.mode = crate::panels::saves::MODE_NONE;
+        self.clear_saves();
+    }
+
+    /// `SaveLoadProxy::ClearSaves` 0x006CF4E0: the open slot (+0x6C) is set to [`SaveView::CLEARED_SLOT`] (0x006CF4EC) and
+    /// the save list (+0x134) is emptied (`DestroyAll` 0x006CF534), whose notice (slot +0x24, 0x006CF541) is the movie's
+    /// reading of `SaveLoad.SaveFileList`. The three slot attributes beside it (+0x7C, +0x8C, +0x9C, set at 0x006CF4F9,
+    /// 0x006CF50C and 0x006CF51F) have no name the movie reads and are not kept here.
+    pub fn clear_saves(&mut self) {
+        self.open_slot = Self::CLEARED_SLOT;
+        self.files.clear();
+    }
+
     /// `SaveLoadProxy::SetFlag_0x170` (0x006CBA90): ImportItemIssues (+0x170) takes `value` (0x006CBAA2), then the attribute
     /// tells its observers (vtable slot +0x24, 0x006CBAAB), whose notice is the movie's reading of `SaveLoad.ImportItemIssues`.
     pub fn set_flag_0x170(&mut self, value: bool) {
@@ -1743,6 +1767,98 @@ mod tests {
         };
         v.reset_for_pregame();
         assert_eq!(v.hero, "Surana");
+    }
+
+    /// A save and load screen as it stands open: the mode given, a hero chosen, two heroes and two saves listed, a free slot
+    /// named.
+    fn open_save_load(mode: i32) -> SaveView {
+        SaveView {
+            mode,
+            hero: "Surana".into(),
+            heroes: vec![new_hero("Surana"), new_hero("Tabris")],
+            files: vec![SaveEntry::default(), SaveEntry::default()],
+            open_slot: 3,
+            import_item_issues: true,
+        }
+    }
+
+    /// `GUISaveLoad::Close` 0x0072DFB0 calls `SaveLoadProxy::SetMode` with 0 (`PUSH 0x0` at 0x0072DFC0, stored at
+    /// 0x006D1A65): the mode is 0 after, from the save mode and from the load mode.
+    #[test]
+    fn gui_save_load_close_0x0072dfb0_sets_the_mode_to_0() {
+        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
+        assert_eq!(MODE_NONE, 0);
+        for mode in [MODE_SAVE, MODE_LOAD] {
+            let mut v = open_save_load(mode);
+            v.gui_save_load_close();
+            assert_eq!(v.mode, MODE_NONE);
+        }
+    }
+
+    /// Mode 0 is SetMode's clear (0x006D1AA4 not taken, `ClearSaves` 0x006CF4E0, `DestroyAll` at 0x006CF534), not its
+    /// refresh: the save list is empty after and none is made again.
+    #[test]
+    fn gui_save_load_close_0x0072dfb0_empties_the_save_list() {
+        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE, ModeEffect, mode_effect};
+        assert_eq!(mode_effect(MODE_NONE), ModeEffect::Clear);
+        for mode in [MODE_SAVE, MODE_LOAD] {
+            let mut v = open_save_load(mode);
+            v.gui_save_load_close();
+            assert!(v.files.is_empty());
+        }
+    }
+
+    /// ClearSaves sets OpenSlot (+0x6C) to -1 (`PUSH -0x1` at 0x006CF4EC), whatever free slot it named, and none where it
+    /// named none (0).
+    #[test]
+    fn gui_save_load_close_0x0072dfb0_sets_the_open_slot_to_minus_1() {
+        assert_eq!(SaveView::CLEARED_SLOT, -1);
+        for open_slot in [3, 0, 500] {
+            let mut v = open_save_load(crate::panels::saves::MODE_SAVE);
+            v.open_slot = open_slot;
+            v.gui_save_load_close();
+            assert_eq!(v.open_slot, SaveView::CLEARED_SLOT);
+        }
+    }
+
+    /// SetMode(0) runs neither ChooseHero nor RefreshSaves (0x006D1A88-0x006D1A91 skipped) and ClearSaves writes the slot
+    /// attributes and the list alone: the hero chosen, the hero list and ImportItemIssues stay as they were.
+    #[test]
+    fn gui_save_load_close_0x0072dfb0_keeps_the_hero_the_hero_list_and_import_item_issues() {
+        let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
+        v.gui_save_load_close();
+        assert_eq!(v.hero, "Surana");
+        assert_eq!(
+            v.heroes.iter().map(|h| h.folder.as_str()).collect::<Vec<_>>(),
+            ["Surana", "Tabris"]
+        );
+        assert!(v.import_item_issues);
+    }
+
+    /// A close of a screen already closed changes nothing more: SetMode(0) again leaves the mode 0, the list empty and the
+    /// open slot -1.
+    #[test]
+    fn gui_save_load_close_0x0072dfb0_twice_is_as_once() {
+        let mut v = open_save_load(crate::panels::saves::MODE_SAVE);
+        v.gui_save_load_close();
+        v.gui_save_load_close();
+        assert_eq!(v.mode, crate::panels::saves::MODE_NONE);
+        assert!(v.files.is_empty());
+        assert_eq!(v.open_slot, SaveView::CLEARED_SLOT);
+        assert_eq!(v.hero, "Surana");
+    }
+
+    /// `SaveLoadProxy::ClearSaves` 0x006CF4E0 on its own, as SetMode calls it once the mode is stored (0x006D1AA8) and as
+    /// the mode message's handler does (0x006D1C40): it does not write the mode (+0xAC), only the open slot and the list.
+    #[test]
+    fn clear_saves_0x006cf4e0_leaves_the_mode_to_its_caller() {
+        let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
+        v.clear_saves();
+        assert_eq!(v.mode, crate::panels::saves::MODE_LOAD);
+        assert!(v.files.is_empty());
+        assert_eq!(v.open_slot, SaveView::CLEARED_SLOT);
+        assert_eq!(v.hero, "Surana");
+        assert_eq!(v.heroes.len(), 2);
     }
 
     /// Level and ClassID are int attributes built from a zeroed local (0x006CCFA7, 0x006CD028): both read 0.
