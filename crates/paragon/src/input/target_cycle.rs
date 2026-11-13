@@ -168,10 +168,10 @@ pub fn cycle(
             interactive
         };
         let position = at.translation();
-        let viewport = camera.world_to_viewport(eye, position).ok();
         let size = camera.logical_viewport_size();
+        // `IsObjectOnScreen` (0x007C4D20) of the place, no offset or margins (0x0070BFF0, 0x0070EF77, 0x0070EFFD).
         let on_screen =
-            matches!((viewport, size), (Some(p), Some(s)) if p.x >= 0.0 && p.y >= 0.0 && p.x < s.x && p.y < s.y);
+            size.is_some_and(|s| crate::camera::projection::is_object_on_screen(camera, eye, s, position, [0.0; 2]));
         candidates.push(Candidate {
             id,
             // `World::ObjectScreenX` (0x007C4EB0): the camera's integer projection of the place (slot 0x48, CALL 0x007C4F1D),

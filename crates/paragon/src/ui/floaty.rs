@@ -802,13 +802,9 @@ impl View {
         crate::camera::projection::project_to_screen(&self.camera, &self.eye, self.size, at) // CALL 0x0063C0FB
     }
 
-    /// `IsObjectOnScreen` (0x007C4D20) of a game place, no offset or margins: in front, and its whole pixel (the integer
-    /// projection 0x00465700 truncates) inside the client rectangle.
+    /// `IsObjectOnScreen` (0x007C4D20) of a game place, no offset or margins.
     fn on_screen(&self, game: Vec3) -> bool {
-        self.pixel(self.bevy(game)).is_some_and(|(p, front)| {
-            let (x, y) = (p.x as i32, p.y as i32);
-            front && (0..self.size.x as i32).contains(&x) && (0..self.size.y as i32).contains(&y)
-        })
+        crate::camera::projection::is_object_on_screen(&self.camera, &self.eye, self.size, self.bevy(game), [0.0; 2])
     }
 
     /// `GetOffscreenIndicatorPosition` (0x006960C0): the place projected, or, where the line to it from a point ahead of

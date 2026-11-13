@@ -229,15 +229,17 @@ fn follow_party(
     if !pass.turn.party_update() {
         return;
     }
-    // `IsObjectOnScreen` (0x007C4D20), for the catch-up: INFERRED (#169), the creature's chest point inside the game camera's
-    // view (the engine's own test of its bounds is not read).
-    let view = camera.iter().find(|(c, _)| c.is_active);
+    // `IsObjectOnScreen` (0x007C4D20), for the catch-up: `SetCatchUp` asks it of the creature's place itself, no offset or
+    // margins (0x007604DF-0x007604E6).
+    let view = camera
+        .iter()
+        .find(|(c, _)| c.is_active)
+        .and_then(|(c, eye)| Some((c, eye, c.physical_viewport_size()?.as_vec2())));
     world.0.party_state.on_screen = walkers
         .iter()
         .filter(|(_, _, _, global)| {
-            view.is_some_and(|(c, eye)| {
-                c.world_to_ndc(eye, global.translation() + Vec3::Y)
-                    .is_some_and(|ndc| ndc.x.abs() <= 1.0 && ndc.y.abs() <= 1.0 && (0.0..=1.0).contains(&ndc.z))
+            view.is_some_and(|(c, eye, size)| {
+                crate::camera::projection::is_object_on_screen(c, eye, size, global.translation(), [0.0; 2])
             })
         })
         .map(|(object, ..)| object.0)

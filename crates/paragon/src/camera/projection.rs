@@ -184,9 +184,10 @@ pub fn cursor_segment(
 use paragon_core::camera::NDC_HALF;
 
 /// The camera's projection (`ICameraInternal::ProjectToScreen` 0x00465BB0): the picture's pixel of a point in Bevy's space,
-/// y down, the viewport's offset not added, and whether it is in front (clip z past the near plane; Bevy's reversed depth
-/// puts that at z <= 1). It does not say whether the pixel is inside the picture. `size` is the picture's size in pixels.
-/// None only where the point has no projection at all (Bevy's NaN), not for a point behind the camera.
+/// y down, the viewport's offset not added, and whether it is in front (clip z at or past the near plane, never behind the
+/// camera; Bevy's reversed depth puts that at 0 < z <= 1). It does not say whether the pixel is inside the picture. `size`
+/// is the picture's size in pixels. None only where the point has no projection at all (Bevy's NaN), not for a point behind
+/// the camera, whose pixel is still given.
 pub(crate) fn project_to_screen(camera: &Camera, eye: &GlobalTransform, size: Vec2, at: Vec3) -> Option<(Vec2, bool)> {
     let ndc = camera.world_to_ndc(eye, at)?;
     // x = (ndc.x * 0.5 + 0.5) * width, y = (0.5 - ndc.y * 0.5) * height (the viewport's slots 0x14 and 0x18).
@@ -195,8 +196,35 @@ pub(crate) fn project_to_screen(camera: &Camera, eye: &GlobalTransform, size: Ve
         (NDC_HALF - ndc.y * NDC_HALF) * size.y,
     );
     // 0x0063C0A0: onScreen is z >= 0 in the game's depth (0 at the near plane, no upper bound: a point past
-    // the far plane counts). Bevy's depth is reversed and infinite, 1 at the near plane, so that is z <= 1.
-    Some((px, ndc.z <= 1.0))
+    // the far plane counts), tested on the clip z before the divide by w (FLDZ / FCOMP at 0x00465C5A, the divide at
+    // 0x00465C79), so a point behind the camera is never in front. Bevy's depth is reversed and infinite, near / distance:
+    // 1 at the near plane, toward 0 far off and negative behind, so that is 0 < z <= 1.
+    Some((px, ndc.z > 0.0 && ndc.z <= 1.0))
+}
+
+/// `World::IsObjectOnScreen` (0x007C4D20) for the host's own camera: the point `at` in Bevy's space (the object's place
+/// +0x120, with the caller's offset added where it gives one, 0x007C4D61) is in front ([`project_to_screen`], the flag
+/// tested at 0x007C4DD2) and its whole pixel (`ProjectToScreenInt` 0x00465700 truncates each axis toward zero) inside the
+/// client rectangle of `size` from (0, 0), `margin` pixels in from each side (`Rect::ContainsPointWithMargin` 0x0070A9B0 at
+/// 0x007C4E04). The explore camera's own asks go through core's `View::on_screen`, the same rule on its own frame.
+///
+/// Left: the null-object check (0x007C4D31), since every caller here holds the place it asks about.
+pub(crate) fn is_object_on_screen(
+    camera: &Camera,
+    eye: &GlobalTransform,
+    size: Vec2,
+    at: Vec3,
+    margin: [f32; 2],
+) -> bool {
+    project_to_screen(camera, eye, size, at).is_some_and(|(pixel, front)| {
+        front
+            && paragon_core::camera::contains_point_with_margin(
+                [0.0; 2],
+                size.trunc().into(),
+                pixel.trunc().into(),
+                margin,
+            )
+    })
 }
 
 #[cfg(test)]
@@ -323,5 +351,107 @@ mod tests {
         }
         let (near, far) = camera_space(fov, aspect, factor, 0.0, 0.0, Vec2::ZERO);
         assert_eq!((near.z, far.z), (-0.1, -0.1));
+    }
+
+    /// Fixture: `IsObjectOnScreen`'s client, pixels.
+    const SCREEN: Vec2 = Vec2::new(800.0, 600.0);
+    /// Fixture: the camera's vertical field of view, radians.
+    const SCREEN_FOV: f32 = 1.0;
+    /// Fixture: no margins, as most of the exe's callers ask.
+    const NO_MARGIN: [f32; 2] = [0.0; 2];
+
+    /// Fixture: Bevy's camera as the game's is set up (reversed, infinite, the area's near plane), at the origin looking
+    /// down -z, y up.
+    fn screen_camera() -> (Camera, GlobalTransform) {
+        let mut camera = Camera::default();
+        #[allow(deprecated)] // Bevy's own camera projection: reversed, infinite.
+        let clip_from_view = Mat4::perspective_infinite_reverse_rh(SCREEN_FOV, SCREEN.x / SCREEN.y, AREA_NEAR);
+        camera.computed.clip_from_view = clip_from_view;
+        (camera, GlobalTransform::IDENTITY)
+    }
+
+    /// Fixture: the point `d` metres ahead of [`screen_camera`] drawn at the pixel `pixel` (y down).
+    fn at_pixel(pixel: Vec2, d: f32) -> Vec3 {
+        let t = (SCREEN_FOV / 2.0).tan();
+        Vec3::new(
+            (pixel.x / SCREEN.x * 2.0 - 1.0) * d * t * SCREEN.x / SCREEN.y,
+            (1.0 - pixel.y / SCREEN.y * 2.0) * d * t,
+            -d,
+        )
+    }
+
+    fn seen(at: Vec3, margin: [f32; 2]) -> bool {
+        let (camera, eye) = screen_camera();
+        is_object_on_screen(&camera, &eye, SCREEN, at, margin)
+    }
+
+    /// `IsObjectOnScreen` (0x007C4D20): with no offset the point tested is the place itself (JZ at 0x007C4D57), so a place
+    /// just below the client is off it; with an offset it is the place plus the offset (ADDPS at 0x007C4D61), so the same
+    /// place with a metre up added is on.
+    #[test]
+    fn is_object_on_screen_tests_the_place_itself() {
+        let place = at_pixel(Vec2::new(400.0, 600.25), 10.0);
+        assert!(!seen(place, NO_MARGIN));
+        assert!(seen(place + Vec3::Y, NO_MARGIN));
+    }
+
+    /// 0x007C4D20: a point behind the camera is never on the screen, though its mirrored pixel is inside the client (the
+    /// in-front flag is the clip z before the divide, `ProjectToScreen` 0x00465C5A; clear, it returns false at 0x007C4DD2).
+    #[test]
+    fn is_object_on_screen_is_false_behind_the_camera() {
+        let ahead = at_pixel(Vec2::new(300.0, 200.0), 5.0);
+        assert!(seen(ahead, NO_MARGIN));
+        assert!(!seen(-ahead, NO_MARGIN));
+        assert!(!seen(Vec3::new(0.0, 0.0, 5.0), NO_MARGIN));
+    }
+
+    /// 0x007C4D20: in front counts from the near plane: the centre on the near plane itself is on the screen (clip z 0,
+    /// 0x00465C62), a point ahead of the eye but nearer than it is not.
+    #[test]
+    fn is_object_on_screen_counts_from_the_near_plane() {
+        assert!(seen(Vec3::new(0.0, 0.0, -AREA_NEAR), NO_MARGIN));
+        assert!(!seen(Vec3::new(0.0, 0.0, -AREA_NEAR / 2.0), NO_MARGIN));
+    }
+
+    /// 0x007C4D20: no far bound (the flag at 0x00465C5A has none): a point past the far plane whose pixel is inside is on
+    /// the screen.
+    #[test]
+    fn is_object_on_screen_has_no_far_bound() {
+        assert!(seen(at_pixel(Vec2::new(400.0, 300.0), AREA_FAR * 10.0), NO_MARGIN));
+    }
+
+    /// 0x007C4D20: the pixel is truncated toward zero (`ProjectToScreenInt` 0x00465700, `_ftol2_sse` 0x008E34F0): a quarter
+    /// pixel left of or above the client is pixel 0 and on it; a pixel and a quarter off is not.
+    #[test]
+    fn is_object_on_screen_truncates_the_pixel_toward_zero() {
+        assert!(seen(at_pixel(Vec2::new(-0.25, 300.0), 10.0), NO_MARGIN));
+        assert!(seen(at_pixel(Vec2::new(400.0, -0.25), 10.0), NO_MARGIN));
+        assert!(!seen(at_pixel(Vec2::new(-1.25, 300.0), 10.0), NO_MARGIN));
+        assert!(!seen(at_pixel(Vec2::new(400.0, -1.25), 10.0), NO_MARGIN));
+    }
+
+    /// 0x007C4D20 (`Rect::ContainsPointWithMargin` 0x0070A9B0 at 0x007C4E04, on the client from (0, 0)): the whole pixel
+    /// from the margin on, up to short of the size less it, each axis with its own margin, y down from the top.
+    #[test]
+    fn is_object_on_screen_keeps_the_margins_off_each_side() {
+        let margin = [10.0, 20.0];
+        assert!(seen(at_pixel(Vec2::new(10.25, 300.0), 10.0), margin));
+        assert!(!seen(at_pixel(Vec2::new(9.75, 300.0), 10.0), margin));
+        assert!(seen(at_pixel(Vec2::new(789.75, 300.0), 10.0), margin));
+        assert!(!seen(at_pixel(Vec2::new(790.25, 300.0), 10.0), margin));
+        assert!(seen(at_pixel(Vec2::new(400.0, 20.25), 10.0), margin));
+        assert!(!seen(at_pixel(Vec2::new(400.0, 19.75), 10.0), margin));
+        assert!(seen(at_pixel(Vec2::new(400.0, 579.75), 10.0), margin));
+        assert!(!seen(at_pixel(Vec2::new(400.0, 580.25), 10.0), margin));
+    }
+
+    /// 0x007C4D20 as `SetCatchUp` and the target candidates ask it (no offset, no margins: 0x007604DF, 0x0070BFF0,
+    /// 0x0070EF77, 0x0070EFFD): the whole client, its left and top pixels in, its right and bottom edges out.
+    #[test]
+    fn is_object_on_screen_without_margins_is_the_whole_client() {
+        assert!(seen(at_pixel(Vec2::new(0.25, 0.25), 10.0), NO_MARGIN));
+        assert!(seen(at_pixel(Vec2::new(799.75, 599.75), 10.0), NO_MARGIN));
+        assert!(!seen(at_pixel(Vec2::new(800.25, 300.0), 10.0), NO_MARGIN));
+        assert!(!seen(at_pixel(Vec2::new(400.0, 600.25), 10.0), NO_MARGIN));
     }
 }
