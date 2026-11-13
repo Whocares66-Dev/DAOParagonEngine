@@ -221,7 +221,8 @@ impl Rig {
     }
 
     /// `StartLookAt` (0x006C4A00): with no object (-1) and no focus the look-at is removed; else its record (kind 3, key 1)
-    /// is made with the object and the offset, and the focus if one is given (kept as it was otherwise).
+    /// is made with the object and the offset, and the focus if one is given. The record is a new one (`AddBehaviour` drops
+    /// the look-at it replaces), so with no focus it is the zero `CameraRigBehaviour::CameraRigBehaviour` (0x006C23F0) left.
     pub fn start_look_at(&mut self, object: u32, offset: [f32; 4], focus: Option<[f32; 4]>) {
         if object == u32::MAX && focus.is_none() {
             self.remove_behaviour(LOOK_AT, LOOK_AT_KEY);
@@ -582,5 +583,79 @@ mod tests {
             assert!(t < seconds + 0.05);
         }
         assert!(t > seconds - 0.05);
+    }
+
+    /// `CameraRigBehaviour::CameraRigBehaviour` (0x006C23F0) clears every record the pool hands out: a new record holds no
+    /// data, also where it takes the place of a filled one under its key, and running it moves nothing.
+    #[test]
+    fn a_new_record_holds_nothing_of_the_one_before() {
+        let mut rig = Rig::default();
+        let at = rig.add_behaviour(ORBIT, 2);
+        assert_eq!(rig.behaviours()[at].data, Data::Other);
+        rig.set_fov(30.0, 2.0, 1);
+        let at = rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
+        assert_eq!(
+            rig.behaviours()[at],
+            Behaviour {
+                kind: SCALAR_BLEND,
+                key: FOV_KEY,
+                data: Data::Other
+            }
+        );
+        assert_eq!(rig.behaviours().iter().filter(|b| b.key == FOV_KEY).count(), 1);
+        rig.fov = 50.0;
+        rig.place = [1.0, 2.0, 3.0, 0.0];
+        rig.update_blends(0.1);
+        assert_eq!(
+            (rig.fov, rig.place, rig.orientation),
+            (50.0, [1.0, 2.0, 3.0, 0.0], Quat::IDENTITY)
+        );
+    }
+
+    /// The rotation blend's end (+0x60) and start (+0x70) begin as the unit quaternion, w = 1 at +0x6C and +0x7C (0x006C242C,
+    /// 0x006C242F), with no progress: a blend from the rig's first orientation to that quaternion starts and stays on it.
+    #[test]
+    fn a_new_rotation_blend_starts_on_the_unit_quaternion() {
+        let mut rig = Rig::default();
+        rig.set_orientation(Quat::IDENTITY, 1.0, true);
+        let Some(Behaviour {
+            data: Data::Rotation { to, from, progress, .. },
+            ..
+        }) = rig.find_behaviour(ROTATION_BLEND, POSITION_KEY).copied()
+        else {
+            panic!("no rotation blend")
+        };
+        assert_eq!((to, from, progress), (Quat::IDENTITY, Quat::IDENTITY, 0.0));
+        for _ in 0..5 {
+            rig.update_blends(0.1);
+            assert!(rig.orientation.dot(Quat::IDENTITY) > 0.999_99, "{:?}", rig.orientation);
+        }
+    }
+
+    /// The look-at's focus (+0x20) is written by `StartLookAt` (0x006C4A00) only when one is given (0x006C4A9A); else it is
+    /// the zero of the new record (0x006C23FD), also when it replaces a look-at that had a focus.
+    #[test]
+    fn a_look_at_given_no_focus_has_the_zero_focus() {
+        let mut rig = Rig::default();
+        rig.start_look_at(u32::MAX, [0.0; 4], Some([4.0, 5.0, 6.0, 0.0]));
+        rig.start_look_at(9, [0.0; 4], None);
+        let Some(Behaviour {
+            data: Data::LookAt(look),
+            ..
+        }) = rig.find_behaviour(LOOK_AT, LOOK_AT_KEY).copied()
+        else {
+            panic!("no look-at")
+        };
+        assert_eq!(&look.focus[..3], &[0.0, 0.0, 0.0]);
+        assert_eq!(rig.behaviours().len(), 1);
+        // With no object found the aim is at that focus: from (0, -1, 0) it looks along +y, bearing 0 and no elevation, the
+        // unit orientation.
+        rig.place = [0.0, -1.0, 0.0, 0.0];
+        rig.update_blends(0.1);
+        assert!(
+            rig.orientation.dot(Quat::IDENTITY).abs() > 0.999_99,
+            "{:?}",
+            rig.orientation
+        );
     }
 }
