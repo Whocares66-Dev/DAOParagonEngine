@@ -90,6 +90,35 @@ pub fn race_gender(race: i32, gender: i32) -> u8 {
     }
 }
 
+/// What `FISTP qword` gives for a value outside the 64-bit integers or NaN, the integer indefinite (0x0080ACE6), whose
+/// low dword `LoadHeadPreset` keeps (0x0080ACEA) is 0.
+const FISTP_INDEFINITE: i64 = i64::MIN;
+
+/// `GUI::GUIPaperdoll::LoadHeadPreset` (0x0080AC50): the head preset's name the Preset slider's value (`preset`, kept at
+/// +0x298 at 0x0080ACA8) picks from the hero's race and gender's `heads` (`CharGenMorphConfig`'s list at
+/// `GetHeroRaceGenderIndex` + 1, 0x0080ACD4). The value is cut to a whole number, not rounded (the control word's rounding
+/// bits set to truncate, 0x0080ACCB, for the `FISTP` at 0x0080ACE6), its low dword taken (0x0080ACEA) and compared with the
+/// list's count unsigned (`JNC` 0x0080AD0E): a negative value or one past the end, or an empty list (0x0080ACF2), gives the
+/// empty name (`ECDynArray<ECString>::s_default`, 0x0080AD21).
+///
+/// The rest of the load is the host's, in the exe's order: the editor reset (`ResetMorphEditor` 0x00808040), the preset loaded
+/// by that name (`LoadHeadPresetByName` 0x0080AB80), the sliders read back (`ReadSlidersFromRecipe` 0x00805F20) and their
+/// own targets taken out (`KeepNonSliderTargets` 0x0080AB30), then with `refresh` the head queued (`QueueMorphUpdate`
+/// 0x00802BF0) when `queue` is set, else built at once (`BuildAndApplyHeadMorph(1)` 0x00809D50). Before the reset, with
+/// `refresh` and not `queue`, the paper creature's model object has its slot 0xCC called (0x0080AC99), and last the
+/// paperdoll's object at +0x2D0, where there is one, its slot 1 (0x0080AD6A); neither class is read.
+pub fn load_head_preset(preset: f32, heads: &[String]) -> &str {
+    let cut = preset.trunc();
+    // The f32 range of i64: [-2^63, 2^63).
+    let whole = if cut >= i64::MIN as f32 && cut < -(i64::MIN as f32) {
+        cut as i64
+    } else {
+        FISTP_INDEFINITE
+    };
+    let at = whole as u32;
+    heads.get(at as usize).map_or("", String::as_str)
+}
+
 /// Each morph slider's targets, as 0x00808510 weighs them: the models its negative half moves and its positive half's (the
 /// eyes' sliders move the face's, the eyes' and the lashes' meshes alike).
 pub const PAIRS: [(u8, &[&str], &[&str]); 29] = [
@@ -624,5 +653,82 @@ mod tests {
         assert_eq!(tattoo_list(0, 0, &[]).len(), 1);
         assert!(default_tattoo(2, 1) && default_tattoo(1, 2));
         assert!(!default_tattoo(2, 2) && !default_tattoo(3, 1));
+    }
+
+    fn heads() -> Vec<String> {
+        ["p0", "p1", "p2"].iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// 0x0080AC50: the value is cut to a whole number under a truncating control word (0x0080ACCB, FISTP 0x0080ACE6), not
+    /// rounded: 1.7 picks entry 1, 0.9 entry 0.
+    #[test]
+    fn load_head_preset_cuts_the_value_not_rounds_it() {
+        let h = heads();
+        assert_eq!(load_head_preset(1.7, &h), "p1");
+        assert_eq!(load_head_preset(0.9, &h), "p0");
+        assert_eq!(load_head_preset(2.5, &h), "p2");
+    }
+
+    /// 0x0080AC50: a whole value inside the list picks that entry (0x0080AD1C).
+    #[test]
+    fn load_head_preset_picks_the_entry_at_a_whole_value() {
+        let h = heads();
+        assert_eq!(load_head_preset(0.0, &h), "p0");
+        assert_eq!(load_head_preset(1.0, &h), "p1");
+        assert_eq!(load_head_preset(2.0, &h), "p2");
+    }
+
+    /// 0x0080AC50: a whole part at or past the count gives the empty name (JNC 0x0080AD0E -> s_default 0x0080AD21).
+    #[test]
+    fn load_head_preset_past_the_end_gives_the_empty_name() {
+        let h = heads();
+        assert_eq!(load_head_preset(3.0, &h), "");
+        assert_eq!(load_head_preset(3.9, &h), "");
+        assert_eq!(load_head_preset(100.0, &h), "");
+    }
+
+    /// 0x0080AC50: a negative whole part is compared unsigned (0x0080ACEA, 0x0080AD0E), so it gives the empty name, not entry 0.
+    #[test]
+    fn load_head_preset_below_minus_one_gives_the_empty_name() {
+        let h = heads();
+        assert_eq!(load_head_preset(-1.0, &h), "");
+        assert_eq!(load_head_preset(-2.5, &h), "");
+    }
+
+    /// 0x0080AC50: a value between -1 and 0 cuts to 0 and picks the first entry (0x0080ACE6).
+    #[test]
+    fn load_head_preset_between_minus_one_and_zero_picks_the_first() {
+        let h = heads();
+        assert_eq!(load_head_preset(-0.5, &h), "p0");
+        assert_eq!(load_head_preset(-0.999, &h), "p0");
+    }
+
+    /// 0x0080AC50: an empty list gives the empty name whatever the value (0x0080ACF2).
+    #[test]
+    fn load_head_preset_with_no_heads_gives_the_empty_name() {
+        for v in [0.0, 1.0, -0.5, f32::NAN] {
+            assert_eq!(load_head_preset(v, &[]), "");
+        }
+    }
+
+    /// 0x0080AC50: NaN or a value outside the 64-bit integers stores the integer indefinite (FISTP 0x0080ACE6), whose low
+    /// dword (0x0080ACEA) 0 picks the first entry.
+    #[test]
+    fn load_head_preset_out_of_range_picks_the_first() {
+        let h = heads();
+        assert_eq!(load_head_preset(f32::NAN, &h), "p0");
+        assert_eq!(load_head_preset(f32::INFINITY, &h), "p0");
+        assert_eq!(load_head_preset(f32::NEG_INFINITY, &h), "p0");
+        assert_eq!(load_head_preset(1.0e30, &h), "p0");
+        assert_eq!(load_head_preset(-1.0e30, &h), "p0");
+    }
+
+    /// 0x0080AC50: only the low dword of the 64-bit whole number is compared (0x0080ACEA): 2^32 picks entry 0.
+    #[test]
+    fn load_head_preset_keeps_the_low_dword() {
+        let h = heads();
+        assert_eq!(load_head_preset(4_294_967_296.0, &h), "p0");
+        // -2^32 is 0xFFFFFFFF_00000000: low dword 0.
+        assert_eq!(load_head_preset(-4_294_967_296.0, &h), "p0");
     }
 }

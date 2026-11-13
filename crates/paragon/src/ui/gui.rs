@@ -3677,14 +3677,14 @@ pub(crate) struct CharGenState {
     background: i32,
     /// chargenmorphcfg.xml's lists (the appearance sliders' ranges), read once.
     morph_config: Option<daolib_sys::MorphConfig>,
-    /// The head preset the sliders stand on: its place in the race and gender's `heads` (the Preset slider's value) and its
-    /// file.
-    preset_at: usize,
+    /// The head preset the sliders stand on: the Preset slider's value as the paperdoll keeps it (+0x298, 0x0080ACA8), whose
+    /// whole part is its place in the race and gender's `heads` (0x0080AC50), and its file.
+    preset_at: f32,
     preset: Vec<u8>,
     /// What the editor's reset and the preset's load add to it (appearance::loaded_edits), made as the preset is loaded.
     loaded: Vec<crate::ui::appearance::Edit>,
     /// What the head was last made from (the preset and the sliders moved), so that it is made again only on a change.
-    head_made: Option<(usize, Vec<(u8, f32)>)>,
+    head_made: Option<(f32, Vec<(u8, f32)>)>,
 }
 
 /// The appearance page's groups and sliders made again for the race and gender chosen (GUIPaperdoll builds them for the
@@ -3762,7 +3762,8 @@ fn appearance_head(tree: Res<SharedTree>, install: Res<Install>, talks: Res<Talk
     let moved = |t: &Tree| crate::ui::appearance::moved(&t.appearance.sliders, &t.written);
     let mut now = moved(&t);
     if let Some(&(_, at)) = now.iter().find(|(id, _)| *id == 0x28) {
-        state.preset_at = at.round().max(0.0) as usize;
+        // `SetHeadPreset` (0x0080AD80) gives the value as the movie sets it to `LoadHeadPreset`, which keeps it (+0x298).
+        state.preset_at = at;
         appearance_sliders(&mut state, &mut t, &install.0, &talks);
         now = moved(&t);
     }
@@ -3940,7 +3941,7 @@ fn chargen_message(
                 }
                 SelectStep::RebuildPaperCreature(_) => {}
                 SelectStep::LoadHeadPreset => {
-                    state.preset_at = 0;
+                    state.preset_at = 0.0;
                     appearance_sliders(state, &mut shared.0.lock().unwrap(), install, talks);
                 }
             }
@@ -3999,7 +4000,7 @@ fn chargen_message(
         "GUICharGen.CharGenStartAppearanceScene" => {
             crate::creature::character::clear_player_char_morph();
             if tokens.first() == Some(&"1") && tokens.get(1).is_none_or(|seeded| *seeded == "0") {
-                state.preset_at = 0;
+                state.preset_at = 0.0;
             }
             appearance_sliders(state, &mut tree, install, talks);
         }
@@ -4016,7 +4017,7 @@ fn chargen_message(
                 crate::ui::stage::dress_as_default_player(w, install, hero);
             });
             tree.chargen_creature = None;
-            state.preset_at = 0;
+            state.preset_at = 0.0;
             appearance_sliders(state, &mut tree, install, talks);
             info!("character creation: the hero made again ({hero})");
         }

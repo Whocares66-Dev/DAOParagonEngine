@@ -52,17 +52,20 @@ const EXPRESSION_MAX: f32 = 0.133_333_34;
 const TATTOO_MASK: &str = "mml_tTattooMask";
 const TATTOO_PARAMETERS: &str = "mml_vTattooParameters";
 
-/// The head preset a race and gender is offered at a place of the Preset slider (the config's `heads`, the first
-/// `HM_CPS_P01.mop`; 0x0080AC50 takes the entry at the slider's value). The slider's setter is `SetHeadPreset` (0x0080AD80:
+/// The head preset a race and gender is offered at a value of the Preset slider (the config's `heads`, the first
+/// `HM_CPS_P01.mop`; core's [`load_head_preset`], 0x0080AC50, takes the entry at the slider's value cut to a whole number,
+/// none past the list's end or below 0). The slider's setter is `SetHeadPreset` (0x0080AD80:
 /// `LoadHeadPreset(value, true, true)`), its getter `GetHeadPreset` (0x007FDBF0: the value at +0x298); the file is taken as
 /// `LoadHeadPresetByName` (0x0080AB80) does: found by name, and used only if it is a GFF4 file of more than 0x1C bytes
 /// (HeadPreset::parse refuses any other).
-pub fn preset(config: &MorphConfig, race: i32, gender: i32, at: usize) -> Option<String> {
-    config.list("heads", race_gender(race, gender)).get(at).cloned()
+pub fn preset(config: &MorphConfig, race: i32, gender: i32, at: f32) -> Option<String> {
+    let name = load_head_preset(at, config.list("heads", race_gender(race, gender)));
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// The sliders the engine builds for a race and gender (0x0080ADA0), their first values read back from the head preset
-/// (`preset` composed, `models` its targets; 0x00805F20) at place `at` of the Preset slider.
+/// (`preset` composed, `models` its targets; 0x00805F20) at value `at` of the Preset slider (+0x298, which its getter
+/// `GetHeadPreset` 0x007FDBF0 returns as kept).
 pub fn sliders(
     config: &MorphConfig,
     race: i32,
@@ -70,7 +73,7 @@ pub fn sliders(
     background: i32,
     preset: Option<&Morph>,
     models: &[(String, f32)],
-    at: usize,
+    at: f32,
     name: &dyn Fn(u32) -> String,
 ) -> Vec<Slider> {
     let rg = race_gender(race, gender);
@@ -204,7 +207,7 @@ pub fn sliders(
             s.stored = weight(rg, s.id, 0.0);
             s.value = 0.0;
         } else if s.id == 0x28 {
-            s.stored = at as f32;
+            s.stored = at;
             s.value = s.stored;
         } else if let Some(stored) = read.iter().find(|(id, _)| *id == s.id).map(|(_, w)| *w) {
             s.stored = stored;
@@ -768,21 +771,43 @@ mod tests {
     fn the_sets_by_race_and_gender() {
         let label = |id: u32| id.to_string();
         let c = config();
-        let human_male = sliders(&c, 3, 1, 5, None, &[], 0, &label);
+        let human_male = sliders(&c, 3, 1, 5, None, &[], 0.0, &label);
         assert_eq!(human_male.len(), 51);
         assert_eq!(human_male[7].name, "374705"); // Beard
         assert_eq!(human_male[8].name, "374706"); // Hair / Beard Color
         assert!((human_male[3].max - 8.001).abs() < 1e-5);
-        assert_eq!(sliders(&c, 3, 2, 5, None, &[], 0, &label).len(), 55);
-        let elf = sliders(&c, 2, 1, 3, None, &[], 0, &label);
+        assert_eq!(sliders(&c, 3, 2, 5, None, &[], 0.0, &label).len(), 55);
+        let elf = sliders(&c, 2, 1, 3, None, &[], 0.0, &label);
         assert_eq!(elf.len(), 49);
         assert_eq!(elf[7].name, "374707"); // Hair Color
         assert_eq!(elf[9].name, "374711"); // Eyebrow Color
-        assert_eq!(sliders(&c, 1, 1, 4, None, &[], 0, &label).len(), 51);
+        assert_eq!(sliders(&c, 1, 1, 4, None, &[], 0.0, &label).len(), 51);
         // The tattoo slider runs to its list's count less 0.999: a Dalish elf's 17 entries, not the config's 9.
-        let dalish = sliders(&c, 2, 1, 1, None, &[], 0, &label);
+        let dalish = sliders(&c, 2, 1, 1, None, &[], 0.0, &label);
         assert!((dalish[3].max - 16.001).abs() < 1e-4);
         // The portrait expression's top: GetPortraitExpressionMax (0x007FDC90) returns 0.13333334.
         assert_eq!(dalish.last().unwrap().max, EXPRESSION_MAX);
+    }
+
+    /// `LoadHeadPreset` 0x0080AC50 keeps the slider's value as given (+0x298 at 0x0080ACA8), which `GetHeadPreset`
+    /// (0x007FDBF0) reads back: the Preset slider stands at 1.7, not 2 or 1.
+    #[test]
+    fn load_head_preset_keeps_the_value_unrounded() {
+        let label = |id: u32| id.to_string();
+        let s = sliders(&config(), 3, 1, 5, None, &[], 1.7, &label);
+        let p = s.iter().find(|s| s.id == 0x28).unwrap();
+        assert_eq!(p.stored, 1.7);
+        assert_eq!(p.value, 1.7);
+    }
+
+    /// `LoadHeadPreset` 0x0080AC50 through `preset`: the hero's race and gender's list, the value cut (1.7 the second), and
+    /// the empty name of a value past the end or below -1 (0x0080AD21) is no file to load.
+    #[test]
+    fn load_head_preset_names_the_file_to_load() {
+        let c = config();
+        assert_eq!(preset(&c, 3, 1, 1.7).as_deref(), Some("e1"));
+        assert_eq!(preset(&c, 3, 1, 9.0), None);
+        assert_eq!(preset(&c, 3, 1, -1.0), None);
+        assert_eq!(preset(&c, 3, 1, -0.5).as_deref(), Some("e0"));
     }
 }
