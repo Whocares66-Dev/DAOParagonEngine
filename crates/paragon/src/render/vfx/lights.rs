@@ -377,6 +377,48 @@ mod tests {
     }
 
     #[test]
+    fn set_intensity_stores_even_when_a_clip_holds_radius_and_colour() {
+        let mut light = sim(0.0);
+        let cut = CutLight {
+            intensity: Some(3.0),
+            ..CutLight::default()
+        };
+        light.apply_cut(&cut, &[(0, 24), (0, 25)]);
+        assert_eq!(light.intensity, 3.0);
+    }
+
+    #[test]
+    fn set_intensity_touches_nothing_else_on_the_light() {
+        let mut light = sim(0.3);
+        light.tint = Vec4::new(0.5, 0.5, 0.5, 1.0);
+        let cut = CutLight {
+            intensity: Some(4.0),
+            ..CutLight::default()
+        };
+        light.apply_cut(&cut, &[]);
+        assert_eq!(light.intensity, 4.0);
+        assert_eq!((light.item, light.copy, light.domain), (0, 0, 0));
+        assert_eq!(light.radius, 5.0);
+        assert_eq!(light.colour, Vec4::ONE);
+        assert_eq!(light.tint, Vec4::new(0.5, 0.5, 0.5, 1.0));
+        assert_eq!(light.wave, (0.3, 0.075, 0.025));
+        assert!(light.flicker.is_none());
+    }
+
+    #[test]
+    fn set_intensity_keeps_the_value_as_given() {
+        for value in [0.0, -2.5, 1000.0, 0.125] {
+            let mut light = sim(0.0);
+            let cut = CutLight {
+                intensity: Some(value),
+                ..CutLight::default()
+            };
+            light.apply_cut(&cut, &[]);
+            assert_eq!(light.intensity, value);
+        }
+    }
+
+    #[test]
     fn a_light_with_variation_flickers_within_it() {
         let mut seed = RandomWaveSeed(0);
         let mut light = sim(0.3);
