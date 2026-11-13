@@ -472,6 +472,27 @@ mod tests {
         assert_eq!(scene_flags("skills"), 0);
     }
 
+    /// `GUISpellsTalents::GUISpellsTalents` (0x00730080) passes b 0xA (0x007300D2), as GUISkills does (0x0072FD62): the
+    /// click and the book's backing on the `abilities` movie its show gives it (0x0072FF10), no world switch, no outro.
+    /// Its constructor names no file (0xADEF14, the empty string), which carries no b.
+    #[test]
+    fn gui_spells_talents_0x00730080_b_is_click_and_book_on_the_abilities_movie() {
+        assert_eq!(scene_b("abilities"), SCENE_B_CLICK | SCENE_B_BOOK);
+        assert_eq!(scene_b("abilities") & (SCENE_B_WORLD_OFF | SCENE_B_OUTRO), 0);
+        assert_eq!(scene_b(""), 0);
+        assert_eq!(scene_b("spellstalents"), 0);
+    }
+
+    /// `GUISpellsTalents::GUISpellsTalents` (0x00730080) passes flags 4 (0x007300D0): not modal, not run in a load.
+    #[test]
+    fn gui_spells_talents_0x00730080_flags_are_4_not_modal_not_loading() {
+        assert_eq!(scene_flags("abilities"), 4);
+        assert_eq!(scene_flags("abilities") & (FLAG_MODAL | FLAG_LOADING), 0);
+        assert!(!runs_in_load(true, scene_flags("abilities")));
+        assert!(runs_in_load(false, scene_flags("abilities")));
+        assert_eq!(scene_flags(""), 0);
+    }
+
     /// `GUIPopupLayer::GUIPopupLayer` (0x00709C30) builds its scene with b 0 and flags 0x20 (0x00709C82-0x00709C9B): modal,
     /// none of the show's switches.
     #[test]

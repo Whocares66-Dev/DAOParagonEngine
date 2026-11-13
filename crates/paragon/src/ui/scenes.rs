@@ -386,4 +386,22 @@ mod tests {
         assert_eq!(of_movie("skills"), Screen::None);
         assert!(def(Screen::Skills).book);
     }
+
+    /// `GUISpellsTalents::GUISpellsTalents` (0x00730080) names the scene "SpellsTalents" (0xB1A1AC, pushed at 0x007300BA).
+    #[test]
+    fn gui_spells_talents_0x00730080_is_the_scene_named_spells_talents() {
+        assert_eq!(def(Screen::SpellsTalents).name, "SpellsTalents");
+        assert_eq!(named("SpellsTalents"), Some(Screen::SpellsTalents));
+        assert_eq!(named("spellstalents"), None);
+    }
+
+    /// `GUISpellsTalents::GUISpellsTalents` (0x00730080) gives no file (the empty string 0xADEF14, 0x007300AC); its show
+    /// (0x0072FF10) gives it `abilities`, which names the Skills scene first, and an empty name names no scene.
+    #[test]
+    fn gui_spells_talents_0x00730080_plays_abilities_from_its_show_and_no_file_of_its_own() {
+        assert_eq!(def(Screen::SpellsTalents).movie, "abilities");
+        assert_eq!(of_movie("abilities"), Screen::Skills);
+        assert_eq!(of_movie(""), Screen::None);
+        assert!(def(Screen::SpellsTalents).book);
+    }
 }
