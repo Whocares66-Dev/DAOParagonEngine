@@ -5,6 +5,9 @@ use crate::animation::quat::Quat;
 
 /// A cell's side in metres (the double at 0xB1B7C0).
 const CELL: f64 = 6.0;
+/// The double 0.5 at 0x00AE70F8 `MapExploredGrid::WorldToCell` (0x007C9740) adds to a place's cells before truncating them
+/// (loaded at 0x007C977C).
+const CELL_ROUND: f64 = 0.5;
 /// The mask's side in pixels (`GUIMap`'s builder, 0x0072F5D0).
 pub const MASK: usize = 256;
 /// The brush quad's half side in its own units (`GUI::GUIMap::CreateMaskResources` 0x0072F5D0: the floats -0.5 at 0x00AE7100
@@ -79,14 +82,26 @@ impl Grid {
         true
     }
 
-    /// The cell of a place (0x007C9740): the fraction of the rectangle times the cell count, rounded to the nearest, kept from
-    /// 0 to W (and H): the cell at the top edge is outside the grid.
+    /// `MapExploredGrid::WorldToCell` (0x007C9740), the cell of a place: on each axis the place's fraction of the rectangle,
+    /// rounded to a float (the stores at 0x007C975E and 0x007C9770), times the cell count plus [`CELL_ROUND`], truncated by
+    /// `_ftol2_sse` (0x008E34F0: the sum stored as a double, then `CVTTSD2SI`, so a NaN or a sum past the int range is the
+    /// indefinite 0x80000000), then kept from 0 (the `SETLE`/`AND` at 0x007C978B and 0x007C97C5) to W and H (0x007C9797,
+    /// 0x007C97D1): the cell at the top edge is outside the grid, and a place too far past it for an int is cell 0.
     fn cell(&self, x: f32, y: f32) -> (i64, i64) {
-        let fx = (f64::from(x) - self.min.0) / (self.max.0 - self.min.0);
-        let fy = (f64::from(y) - self.min.1) / (self.max.1 - self.min.1);
-        let ix = ((fx * self.w as f64 + 0.5) as i64).clamp(0, self.w as i64);
-        let iy = ((fy * self.h as f64 + 0.5) as i64).clamp(0, self.h as i64);
-        (ix, iy)
+        let axis = |p: f32, min: f64, max: f64, n: usize| {
+            let fraction = ((f64::from(p) - min) / (max - min)) as f32;
+            let sum = f64::from(fraction) * n as f64 + CELL_ROUND;
+            let truncated = if (-2_147_483_648.0..2_147_483_648.0).contains(&sum) {
+                sum as i32
+            } else {
+                i32::MIN
+            };
+            i64::from(truncated.max(0).min(n as i32))
+        };
+        (
+            axis(x, self.min.0, self.max.0, self.w),
+            axis(y, self.min.1, self.max.1, self.h),
+        )
     }
 
     /// Whether a cell is in the grid (`IsCellInGrid`, 0x007C9690): both coordinates from 0 below the width and the height.
@@ -669,6 +684,97 @@ mod tests {
         assert_eq!(g.count(), 2);
         g.set_all(true);
         assert!((0..10).all(|x| (0..5).all(|y| g.is_set((x, y)))));
+    }
+
+    /// 0x007C9747-0x007C9770: x is over the rectangle's width and W, y over its height and H, each on its own.
+    #[test]
+    fn each_axis_of_a_place_is_over_its_own_side_and_count() {
+        // 60 by 30 m: 10 by 5 cells. Half way across is cell 5 of 10; half way up, 3 of 5 (2.5 rounded up).
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(30.0, 0.0));
+        assert!(g.is_set((5, 0)));
+        assert!(g.mark_position(0.0, 15.0));
+        assert!(g.is_set((0, 3)));
+        // Both at once: the same cells' columns and rows.
+        assert!(g.mark_position(30.0, 15.0));
+        assert!(g.is_set((5, 3)));
+        assert_eq!(g.count(), 3);
+    }
+
+    /// 0x007C9774-0x007C9786: the fraction times the count plus [`CELL_ROUND`], truncated: the nearest whole cell.
+    #[test]
+    fn a_place_goes_to_the_nearest_whole_cell() {
+        // 60 by 30 m: 10 by 5 cells of 6 m. 2.9 m is 0.48 of a cell, cell 0; 3.5 m is 0.58, cell 1.
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(2.9, 0.0));
+        assert!(g.is_set((0, 0)));
+        assert!(g.mark_position(3.5, 0.0));
+        assert!(g.is_set((1, 0)));
+        // 8.9 m is 1.48 cells, still cell 1: nothing new.
+        let mut h = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(h.mark_position(8.9, 0.0));
+        assert!(h.is_set((1, 0)) && h.count() == 1);
+    }
+
+    /// 0x007C975E: the fraction is stored as a float before it is multiplied by the count. 201326592 m wide is 2^25 cells,
+    /// where a float fraction near 0.75 steps by 2 cells: 150994960 m is 0.75 + 1/(3 * 2^22) of the width, 25165827.17 cells
+    /// unrounded, but the float fraction is 0.75 + 2^-24, 25165826 cells.
+    #[test]
+    fn the_fraction_is_a_float_before_it_is_times_the_count() {
+        let mut g = Grid::new(0.0, 0.0, 201_326_592.0, 6.0);
+        assert_eq!((g.w, g.h), (1 << 25, 1));
+        assert!(g.mark_position(150_994_960.0, 0.0));
+        assert!(g.is_set((25_165_826, 0)));
+        assert!(!g.is_set((25_165_827, 0)));
+        assert_eq!(g.count(), 1);
+    }
+
+    /// 0x007C978B-0x007C9795, 0x007C97C5-0x007C97CF: a cell below 0 is 0, so a place left of or below the rectangle marks
+    /// the first column or row.
+    #[test]
+    fn a_place_before_the_rectangle_is_cell_0() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(-100.0, 12.0));
+        assert!(g.is_set((0, 2)));
+        assert!(g.mark_position(12.0, -100.0));
+        assert!(g.is_set((2, 0)));
+        assert!(g.mark_position(-100.0, -100.0));
+        assert!(g.is_set((0, 0)));
+        assert_eq!(g.count(), 3);
+    }
+
+    /// 0x007C9797-0x007C97A9, 0x007C97D1-0x007C97EE: a cell is at most W (H), one past the last; a place in the last half
+    /// cell or past the far edges marks nothing.
+    #[test]
+    fn a_place_at_or_past_the_far_edge_is_cell_w_or_h() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        // 56 m is 9.33 cells: the last column.
+        assert!(g.mark_position(56.0, 0.0));
+        assert!(g.is_set((9, 0)));
+        // 57.5 m is 9.58 cells, cell 10; 1000 m is cell 10 too, kept there.
+        assert!(!g.mark_position(57.5, 0.0));
+        assert!(!g.mark_position(1000.0, 6.0));
+        assert!(!g.mark_position(0.0, 1000.0));
+        assert_eq!(g.count(), 1);
+    }
+
+    /// `_ftol2_sse` (0x008E3505, `CVTTSD2SI`): a sum past the int range is 0x80000000, which the lower limit makes 0, so a
+    /// place that far past the right edge marks the first column, not nothing.
+    #[test]
+    fn a_place_too_far_for_an_int_is_cell_0() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        // 1e9 m is 1.7e8 cells, in range: cell 10, outside.
+        assert!(!g.mark_position(1.0e9, 0.0));
+        assert_eq!(g.count(), 0);
+        // 3e10 m is 5e9 cells, past 2^31: cell 0.
+        assert!(g.mark_position(3.0e10, 0.0));
+        assert!(g.is_set((0, 0)));
+        // The same on y: (12, 3e10) is the cell (2, 0).
+        assert!(g.mark_position(12.0, 3.0e10));
+        assert!(g.is_set((2, 0)));
+        assert!(g.mark_position(3.0e10, 12.0));
+        assert!(g.is_set((0, 2)));
+        assert_eq!(g.count(), 3);
     }
 
     /// The mask's alpha where a point of the brush quad (in its own units, y up) lands, for the one stamp of a 180 m wide map
