@@ -100,6 +100,7 @@ use crate::vm::commands::{
     SIGNAL_EVENT,
     SPAWN_BODY_BAG,
     STRING_TO_INT,
+    WORLD_MAP_START_TRAVELLING,
 };
 use std::sync::Arc;
 
@@ -466,6 +467,9 @@ impl Host for Functions<'_> {
             // SHOWSTARTMENU 0x0066A5A0: bShowCredits is popped for 1 or more arguments alone (`CMP argc,0 / JLE` at
             // 0x0066A5DC), else it stays 0 (0x0066A5D4).
             SHOW_START_MENU if args < SHOW_START_MENU_CREDITS_ARGS => Some(Value::Int(0)),
+            // WorldMapStartTravelling 696 (`ScriptCommand::WORLDMAPSTARTTRAVELLING` 0x00665060): the source pin is popped for
+            // more than 2 arguments alone (`006650ff CMP argc,2 / JLE`), else it stays -1 (set at 0x00665104), no pin.
+            WORLD_MAP_START_TRAVELLING if args <= 2 => Some(Value::Object(OBJECT_INVALID)),
             _ => None,
         };
         let args = if let Some(default) = default {

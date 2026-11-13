@@ -860,6 +860,10 @@ impl Functions<'_> {
                     p.name = u32::try_from(id).unwrap_or(NO_STRING);
                 }
             }
+            // WorldMapStartTravelling 0x00665060: the area and waypoint strings, then the source pin (-1 when the call has two
+            // arguments, its default put in `Functions::call`); a failed pop fails the script (-639). The pin is taken by id as a
+            // map location (`GetMapLocationById` 0x005D5A50: a type 17 object, else none, `build_route`'s pin test), and
+            // `WorldMap::StartTravelling` 0x00700990 runs with them.
             WORLD_MAP_START_TRAVELLING => {
                 let area: Arc<str> = m.pop_string()?;
                 let waypoint: Arc<str> = m.pop_string()?;
@@ -1338,6 +1342,155 @@ mod tests {
         assert!(w.world_map_pre_transition());
         assert!(w.interface.world_map.travelling);
         assert!(w.take_due_events_for_test().is_empty() && w.area_transition.is_none());
+    }
+
+    /// The world ready for `WorldMapStartTravelling`: the primary map set, the party at the camp, Redcliffe the destination.
+    /// Gives the world, the map, the camp, Lothering and Redcliffe.
+    fn ready_to_travel() -> (World, u32, u32, u32, u32) {
+        let (mut w, map, camp, lothering) = world();
+        let redcliffe = w.by_tag("wml_wow_redcliffe", 0).unwrap();
+        let wm = &mut w.interface.world_map;
+        wm.primary = map;
+        wm.maps.get_mut(&map).unwrap().player = camp;
+        wm.travel.destination = redcliffe;
+        (w, map, camp, lothering, redcliffe)
+    }
+
+    /// Runs `WorldMapStartTravelling` with `args` arguments, the cells given bottom first (the last is the first popped),
+    /// and gives whether the script ran to its end.
+    fn start_travelling(w: &mut World, cells: Vec<Value>, args: u8) -> bool {
+        let mut ops: Vec<Op> = cells.into_iter().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: WORLD_MAP_START_TRAVELLING,
+            args,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut f = Functions::new(w);
+        let mut m = Machine::default();
+        m.run(&script, &mut f).is_ok()
+    }
+
+    fn points(v: &[(i32, i32)]) -> Vec<(f32, f32)> {
+        v.iter().map(|&(x, y)| (x as f32, y as f32)).collect()
+    }
+
+    /// The route from the camp to Redcliffe by Lothering, as the trails of `def` give it.
+    const CAMP_TO_REDCLIFFE: [(i32, i32); 5] = [(1, 1), (2, 2), (3, 3), (8, 8), (9, 9)];
+
+    /// 0x00665060: the first string popped (0x006650B8) is the area, the second (0x006650F0) the waypoint, given to
+    /// StartTravelling in that order (0x00665149, 0x0066514D), which stores them as the travel's.
+    #[test]
+    fn world_map_start_travelling_0x00665060_pops_the_area_then_the_waypoint() {
+        let (mut w, ..) = ready_to_travel();
+        let cells = vec![
+            Value::Object(OBJECT_INVALID),
+            Value::String("wp_start".into()),
+            Value::String("ran100ar".into()),
+        ];
+        assert!(start_travelling(&mut w, cells, 3));
+        let travel = &w.interface.world_map.travel;
+        assert_eq!(travel.area, "ran100ar");
+        assert_eq!(travel.waypoint, "wp_start");
+    }
+
+    /// 0x00665060: with two arguments (`CMP argc,2 / JLE` at 0x006650FF) no third cell is popped and the pin is -1
+    /// (0x00665104): the route starts from the map's player pin.
+    #[test]
+    fn world_map_start_travelling_0x00665060_with_two_arguments_starts_from_the_players_pin() {
+        let (mut w, map, ..) = ready_to_travel();
+        let cells = vec![Value::String("".into()), Value::String("".into())];
+        assert!(start_travelling(&mut w, cells, 2), "two arguments are a whole call");
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.travel.state, 2);
+        assert!(wm.open);
+        assert_eq!(wm.maps[&map].after, points(&CAMP_TO_REDCLIFFE));
+        assert!(wm.maps[&map].before.is_empty());
+    }
+
+    /// 0x00665060: a third argument is popped (0x00665119) and, a pin (GetMapLocationById 0x005D5A50, type 17), the route
+    /// starts from it, not from the player's pin.
+    #[test]
+    fn world_map_start_travelling_0x00665060_starts_from_the_pin_given() {
+        let (mut w, map, _, lothering, _) = ready_to_travel();
+        let cells = vec![
+            Value::Object(lothering),
+            Value::String("".into()),
+            Value::String("".into()),
+        ];
+        assert!(start_travelling(&mut w, cells, 3));
+        let m = &w.interface.world_map.maps[&map];
+        assert_eq!(m.after, points(&[(8, 8), (9, 9)]));
+    }
+
+    /// 0x00665060: an id that is no pin, a map's (type 19) or no object's, gives no location (0x005D5A92 returns null), and
+    /// the route starts from the player's pin as with none.
+    #[test]
+    fn world_map_start_travelling_0x00665060_an_id_not_a_pin_starts_from_the_players_pin() {
+        for not_a_pin in [None, Some(12345)] {
+            let (mut w, map, ..) = ready_to_travel();
+            let id = not_a_pin.unwrap_or(map);
+            let cells = vec![Value::Object(id), Value::String("".into()), Value::String("".into())];
+            assert!(start_travelling(&mut w, cells, 3));
+            assert_eq!(
+                w.interface.world_map.maps[&map].after,
+                points(&CAMP_TO_REDCLIFFE),
+                "{id}"
+            );
+        }
+    }
+
+    /// 0x00665060: a failed pop, of either string or of the object of a three-argument call, fails the script (-0x27F at
+    /// 0x006650DF) before StartTravelling: the travel's strings and state stay and the map is not opened.
+    #[test]
+    fn world_map_start_travelling_0x00665060_a_failed_pop_travels_nowhere() {
+        let calls = [
+            // The area is an int.
+            vec![Value::Object(OBJECT_INVALID), Value::String("wp".into()), Value::Int(1)],
+            // The waypoint is an int.
+            vec![
+                Value::Object(OBJECT_INVALID),
+                Value::Int(1),
+                Value::String("ran100ar".into()),
+            ],
+            // The pin is an int.
+            vec![
+                Value::Int(1),
+                Value::String("wp".into()),
+                Value::String("ran100ar".into()),
+            ],
+        ];
+        for cells in calls {
+            let (mut w, map, ..) = ready_to_travel();
+            assert!(!start_travelling(&mut w, cells.clone(), 3), "{cells:?}");
+            let wm = &w.interface.world_map;
+            assert_eq!(wm.travel.state, 0, "{cells:?}");
+            assert!(wm.travel.area.is_empty() && wm.travel.waypoint.is_empty(), "{cells:?}");
+            assert!(!wm.open, "{cells:?}");
+            assert!(wm.maps[&map].after.is_empty(), "{cells:?}");
+        }
+    }
+
+    /// 0x00665060 → StartTravelling 0x00700990: both strings non-empty make an encounter (state 1, +0xDC and +0xF8 at
+    /// 0x007009B5..0x007009C5); either empty, state 2 to the destination; the map is opened either way.
+    #[test]
+    fn world_map_start_travelling_0x00665060_an_encounter_needs_both_strings() {
+        for (area, waypoint, state) in [("ran100ar", "wp", 1), ("ran100ar", "", 2), ("", "wp", 2), ("", "", 2)] {
+            let (mut w, map, ..) = ready_to_travel();
+            let cells = vec![
+                Value::Object(OBJECT_INVALID),
+                Value::String(waypoint.into()),
+                Value::String(area.into()),
+            ];
+            assert!(start_travelling(&mut w, cells, 3));
+            let wm = &w.interface.world_map;
+            assert_eq!(wm.travel.state, state, "{area:?} {waypoint:?}");
+            assert!(wm.open);
+            // An encounter splits the route at it; a straight travel leaves it whole.
+            let m = &wm.maps[&map];
+            assert_eq!(m.before.len() + m.after.len(), CAMP_TO_REDCLIFFE.len());
+            assert_eq!(m.before.is_empty(), state == 2, "{area:?} {waypoint:?}");
+        }
     }
 
     fn straight_travel(w: &mut World, area: &str, waypoint: &str) {
