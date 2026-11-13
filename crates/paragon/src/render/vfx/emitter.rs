@@ -40,6 +40,9 @@ pub(crate) struct WorldShape {
 /// A presimulation's step (0x00AF8A3C).
 const PRESIMULATE_STEP: f32 = 0.0666;
 
+/// 2 / 32767, the double at 0x00AF7EB8 a signed draw's 15 bits are scaled by (0x0053DF54).
+const SIGNED_SCALE: f64 = 6.103_701_895_199_438e-5;
+
 /// MSVC's `rand` (`s = s * 0x343FD + 0x269EC3; r = (s >> 16) & 0x7FFF`), which every emitter
 /// shares, never seeded (0x0053DF30): the distributions match the game's, not the sequence.
 #[derive(Resource)]
@@ -62,9 +65,9 @@ impl Lcg {
         self.next() / 32768.0
     }
 
-    /// In [-1, 1].
+    /// `RandomSignedUnitFloat` (0x0053DF30): one draw in [-1, 1], `r * 2 / 32767 - 1` in doubles, rounded once to a float.
     fn signed(&mut self) -> f32 {
-        self.next() / 32767.0 * 2.0 - 1.0
+        (f64::from(self.raw()) * SIGNED_SCALE - 1.0) as f32
     }
 
     /// In [0, 1], as the spawn volumes and the ribbon draw it (rand / 32767).
@@ -729,6 +732,55 @@ mod tests {
     fn an_emitter_past_its_reach_already_faded_out_stays_at_0() {
         assert_eq!(distance_fade(0.0, false, 0.0625), 0.0);
         assert_eq!(distance_fade(0.0, false, 2.0), 0.0);
+    }
+
+    /// The generator state whose next state is `next` (0x343FD is odd, so it has an inverse mod 2^32).
+    fn state_before(next: u32) -> Lcg {
+        let mut inverse: u32 = 0x343FD;
+        for _ in 0..5 {
+            inverse = inverse.wrapping_mul(2u32.wrapping_sub(0x343FD_u32.wrapping_mul(inverse)));
+        }
+        Lcg(next.wrapping_sub(0x269EC3).wrapping_mul(inverse))
+    }
+
+    #[test]
+    fn a_signed_draw_advances_the_shared_state_once() {
+        let mut random = Lcg(0);
+        random.signed();
+        assert_eq!(random.0, 0x269EC3);
+        random.signed();
+        assert_eq!(random.0, 0x269EC3_u32.wrapping_mul(0x343FD).wrapping_add(0x269EC3));
+        // The state wraps.
+        let mut random = Lcg(u32::MAX);
+        random.signed();
+        assert_eq!(random.0, u32::MAX.wrapping_mul(0x343FD).wrapping_add(0x269EC3));
+    }
+
+    #[test]
+    fn a_signed_draw_scales_bits_16_to_30_in_doubles_and_rounds_once() {
+        // From 0 the state is 0x269EC3: its draw is 0x26.
+        assert_eq!(Lcg(0).signed(), (38.0 * SIGNED_SCALE - 1.0) as f32);
+        // Bit 31 is not drawn: 0x8123_0000 draws 0x0123.
+        assert_eq!(state_before(0x8123_0000).signed(), (291.0 * SIGNED_SCALE - 1.0) as f32);
+        // The low 16 bits are not drawn.
+        assert_eq!(
+            state_before(0x4000_FFFF).signed(),
+            (16384.0 * SIGNED_SCALE - 1.0) as f32
+        );
+        for r in [1_u32, 7, 12345, 16383, 32766] {
+            assert_eq!(
+                state_before(r << 16).signed(),
+                (f64::from(r) * SIGNED_SCALE - 1.0) as f32
+            );
+        }
+    }
+
+    #[test]
+    fn a_signed_draw_spans_minus_1_to_1() {
+        assert_eq!(state_before(0).signed(), -1.0);
+        assert_eq!(state_before(0x8000_0000).signed(), -1.0);
+        assert_eq!(state_before(0x7FFF_0000).signed(), 1.0);
+        assert_eq!(state_before(u32::MAX).signed(), 1.0);
     }
 
     #[test]
