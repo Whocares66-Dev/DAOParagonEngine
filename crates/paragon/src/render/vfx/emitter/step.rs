@@ -49,6 +49,11 @@ pub(crate) fn actor_radius_scale(tangents: bool, scale: f32) -> f32 {
 /// 0x0057BF30; a ribbon's 0x00584C20), then the step's births (0x0053EC80; 0x00552AF0, a
 /// ribbon's 0x00584A90). `orientation` is the emitter's object's (`Object::GetOrientation` 0x0054F720), which an
 /// object-space world axis acceleration is turned by.
+///
+/// A mesh emitter's step is `ObjectNodeEmitterMesh<MeshParticle>::Update` 0x00583F80's: the same ageing and swap-last
+/// kill (0x00584340-0x005843D1), motion (0x005843EC, 0x0058440A), spawn count (0x00584451) and births, on the move at a
+/// draw over 32767 (0x00584610-0x005846B0) or on the bound shapes by volume (0x005844A3-0x005845EE), but with no world
+/// axis acceleration and its frame moved only with a flipbook type (below). Its emit bit and gate are the caller's.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn step_emitter(
     sim: &mut EmitterSim,
@@ -94,12 +99,20 @@ pub(crate) fn step_emitter(
     // An object-space acceleration (+0x3C0, the flag +0x331 bit 0x20) is turned each step by the object's orientation alone,
     // no scale, into +0x3D0 (0x00553074-0x005530BE: `Object::GetOrientation` 0x0054F720, `Quaternion::RotateVector`
     // 0x004CB6D0).
-    let acceleration = if emitter.object_space_acceleration {
+    // A mesh emitter's update (`ObjectNodeEmitterMesh<MeshParticle>::Update` 0x00583F80) writes no +0x3D0: its particles'
+    // update reads it (`MeshParticle::Update` 0x005AC5E0, params +0xA0 with the params at +0x330, 0x005843DB) as the node's
+    // constructor left it, 0 (`EmitterParameters` 0x0053E280, 0x0053E2C0), the maker copying the blueprint's into +0x3C0
+    // alone (0x00560AEC). That a clip's world axis acceleration channel writes +0x3C0 too, not +0x3D0, is inferred.
+    let mesh = crate::render::vfx::emitter::is_mesh_emitter(emitter);
+    let acceleration = if mesh {
+        Vec3::ZERO
+    } else if emitter.object_space_acceleration {
         orientation * live.world_acceleration
     } else {
         live.world_acceleration
     };
-    // A particle's flipbook moves on only with a flipbook type (0x00552400, 0x00552904): none leaves its frame.
+    // A particle's flipbook moves on only with a flipbook type (0x00552400, 0x00552904; a mesh particle's
+    // 0x005842D6, after its update at 0x0058440F): none leaves its frame.
     let fps_step = if emitter.flipbook_type != 0 {
         emitter.flipbook_frames_per_second * h / (emitter.flipbook_rows.max(1) * emitter.flipbook_columns.max(1)) as f32
     } else {
@@ -355,7 +368,7 @@ pub(crate) fn step_emitter(
             random,
         );
         // A mesh particle's roll axis, turned by the emitter's rotation at its birth (`InitRoll` 0x005AC9A0).
-        if crate::render::vfx::emitter::is_mesh_emitter(emitter) {
+        if mesh {
             let rotation = now.to_scale_rotation_translation().1;
             p.axes.0 = rotation * Vec3::from_array(emitter.mesh_roll_axis);
         }
@@ -882,6 +895,163 @@ mod tests {
             expected.raw();
         }
         assert_eq!(random.0, expected.0);
+    }
+
+    /// A mesh emitter (a mesh particle model, not physics) living long.
+    fn mesh(emitter: Emitter) -> Emitter {
+        Emitter {
+            mesh_particle_model: "chunk.mmh".to_owned(),
+            life: 100.0,
+            ..emitter
+        }
+    }
+
+    fn mesh_step(sim: &mut EmitterSim, emitter: &Emitter, h: f32, from: Affine3A, to: Affine3A, random: &mut Lcg) {
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            sim,
+            emitter,
+            h,
+            from,
+            to,
+            a,
+            a,
+            Quat::IDENTITY,
+            None,
+            true,
+            None,
+            1.0,
+            random,
+        );
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584344-0x00584355: an age of 0 or more takes the step;
+    /// a negative age does not, and dies (0x0058435B).
+    #[test]
+    fn object_node_emitter_mesh_update_ages_only_an_age_of_zero_or_more() {
+        let emitter = mesh(Emitter::default());
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.particles = vec![resting(0.0), resting(-1.0)];
+        let a = Affine3A::IDENTITY;
+        mesh_step(&mut sim, &emitter, 0.25, a, a, &mut Lcg::default());
+        assert_eq!(sim.particles.len(), 1);
+        assert_eq!(sim.particles[0].age, 0.25);
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584358-0x005843D1: a particle dies at age times inverse
+    /// life of 1 or more; the last takes its slot and, the index stepped back (0x005843C9), is updated in the same pass.
+    #[test]
+    fn object_node_emitter_mesh_update_kills_by_swapping_in_the_last() {
+        let emitter = mesh(Emitter::default());
+        let mut sim = EmitterSim::bare(&emitter);
+        let mut dying = resting(0.95);
+        dying.inv_life = 1.0;
+        let mut kept = resting(0.2);
+        kept.size = 2.0;
+        sim.particles = vec![dying, resting(0.1), kept];
+        let a = Affine3A::IDENTITY;
+        mesh_step(&mut sim, &emitter, 0.1, a, a, &mut Lcg::default());
+        assert_eq!(sim.particles.len(), 2);
+        assert_eq!(sim.particles[0].size, 2.0);
+        assert!((sim.particles[0].age - 0.3).abs() < 1e-6);
+        assert!((sim.particles[1].age - 0.2).abs() < 1e-6);
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80: the update never writes +0x3D0, which `MeshParticle::Update`
+    /// reads as its world axis acceleration (params +0xA0, 0x005843DB), so it stays the constructor's 0 (0x0053E2C0):
+    /// a mesh particle gains no velocity from the blueprint's, object space or not; a sprite's does.
+    #[test]
+    fn object_node_emitter_mesh_update_takes_no_world_axis_acceleration() {
+        for object_space in [false, true] {
+            let sprite = Emitter {
+                world_axis_acceleration: [1.0, 0.0, 0.0],
+                object_space_acceleration: object_space,
+                life: 100.0,
+                ..Emitter::default()
+            };
+            let meshed = mesh(sprite.clone());
+            let a = Affine3A::IDENTITY;
+            let mut sim = EmitterSim::bare(&meshed);
+            sim.particles.push(resting(0.0));
+            mesh_step(&mut sim, &meshed, 0.5, a, a, &mut Lcg::default());
+            assert_eq!(sim.particles[0].velocity, Vec3::ZERO);
+            let mut sim = EmitterSim::bare(&sprite);
+            sim.particles.push(resting(0.0));
+            mesh_step(&mut sim, &sprite, 0.5, a, a, &mut Lcg::default());
+            assert!((sim.particles[0].velocity.x - 0.5).abs() < 1e-6);
+        }
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x005842D6-0x00584317 and 0x0058440F: a mesh particle's
+    /// frame moves by fps * step / (rows * columns) only with a flipbook type (+0x200); with none it stays.
+    #[test]
+    fn object_node_emitter_mesh_update_moves_the_frame_only_with_a_flipbook_type() {
+        let framed = |flipbook_type: u32| {
+            let emitter = mesh(Emitter {
+                flipbook_type,
+                flipbook_frames_per_second: 8.0,
+                flipbook_rows: 2,
+                flipbook_columns: 2,
+                ..Emitter::default()
+            });
+            let mut sim = EmitterSim::bare(&emitter);
+            sim.particles.push(resting(0.0));
+            let a = Affine3A::IDENTITY;
+            mesh_step(&mut sim, &emitter, 0.5, a, a, &mut Lcg::default());
+            sim.particles[0].frame
+        };
+        assert_eq!(framed(0), 0.0);
+        assert_eq!(framed(1), 1.0);
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80: the particle loop (0x00584330-0x00584420) runs before the
+    /// spawn count (0x00584451), so one born in the step has not aged in it.
+    #[test]
+    fn object_node_emitter_mesh_update_ages_before_it_births() {
+        let emitter = mesh(Emitter {
+            birth_rate: 10.0,
+            ..Emitter::default()
+        });
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.particles.push(resting(0.0));
+        let a = Affine3A::IDENTITY;
+        mesh_step(&mut sim, &emitter, 0.1, a, a, &mut Lcg::default());
+        assert_eq!(sim.particles.len(), 2);
+        assert!((sim.particles[0].age - 0.1).abs() < 1e-6);
+        assert_eq!(sim.particles[1].age, 0.0);
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584610-0x005846A8: unbound, each birth is at previous +
+    /// draw / 32767 * (current - previous), the draw the step's first (the double at 0x00AF7EB0).
+    #[test]
+    fn object_node_emitter_mesh_update_births_at_a_draw_of_the_move() {
+        let emitter = mesh(Emitter {
+            birth_rate: 10.0,
+            ..Emitter::default()
+        });
+        let mut sim = EmitterSim::bare(&emitter);
+        let from = Affine3A::from_translation(Vec3::new(10.0, 0.0, 0.0));
+        let to = Affine3A::from_translation(Vec3::new(1010.0, 0.0, 0.0));
+        mesh_step(&mut sim, &emitter, 0.1, from, to, &mut Lcg::default());
+        // The first draw of a state of 1: 41.
+        assert_eq!(sim.particles.len(), 1);
+        assert_eq!(sim.particles[0].position.x, 10.0 + 1000.0 * (41.0 / 32767.0));
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x0058451C-0x0058457A: bound, each shape's share takes
+    /// count * volume / total and births only above 1 (`FLD1; FCOMPP` at 0x00584545), so a share of exactly 1 waits.
+    #[test]
+    fn object_node_emitter_mesh_update_shares_births_by_volume_and_waits_at_one() {
+        let (emitter, mut sim) = on_shapes(&[1.0, 3.0]);
+        let emitter = mesh(emitter);
+        let mut random = Lcg::default();
+        let a = Affine3A::IDENTITY;
+        mesh_step(&mut sim, &emitter, 0.1, a, a, &mut random);
+        assert_eq!(sim.particles.len(), 3);
+        assert_eq!(sim.shares, [1.0, 0.0]);
+        mesh_step(&mut sim, &emitter, 0.1, a, a, &mut random);
+        assert_eq!(sim.particles.len(), 8);
+        assert_eq!(sim.shares, [0.0, 0.0]);
     }
 
     #[test]

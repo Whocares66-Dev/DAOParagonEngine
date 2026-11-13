@@ -1654,6 +1654,77 @@ mod tests {
         }
     }
 
+    /// A mesh emitter: a mesh particle model, not physics.
+    fn meshed(emitter: Emitter) -> Emitter {
+        Emitter {
+            mesh_particle_model: "chunk.mmh".to_owned(),
+            ..emitter
+        }
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80 with (1, T), 0x00584008-0x00584024: trunc(T / 0.0666) steps
+    /// of 0.0666 s, with no minimum of one: a time below one step runs none.
+    #[test]
+    fn object_node_emitter_mesh_update_presimulates_whole_steps_with_no_minimum() {
+        let emitter = meshed(Emitter {
+            life: 100.0,
+            ..Emitter::default()
+        });
+        for (time, steps) in [(0.01, 0.0), (0.2, 3.0), (1.0, 15.0)] {
+            let mut sim = EmitterSim::bare(&emitter);
+            sim.particles.push(Particle {
+                position: Vec3::ZERO,
+                velocity: Vec3::ZERO,
+                body: Vec3::ZERO,
+                age: 0.0,
+                inv_life: 0.01,
+                size: 1.0,
+                spin: 0.0,
+                angle: 0.0,
+                frame: 0.0,
+                axes: (Vec3::X, Vec3::Y),
+            });
+            let a = Affine3A::IDENTITY;
+            presimulate_emitter(
+                &mut sim,
+                &emitter,
+                time,
+                true,
+                a,
+                a,
+                Quat::IDENTITY,
+                None,
+                None,
+                1.0,
+                &mut Lcg::default(),
+            );
+            let age = sim.particles[0].age;
+            assert!((age - steps * PRESIMULATE_STEP).abs() < 1e-5, "time {time}: age {age}");
+        }
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80: no visibility, opacity or emit-bit test before its work
+    /// (0x00583F91 on; ComputeSpawnCount at 0x00584451 with no emit bit read), so unseen where it is updated only when
+    /// seen and at opacity 0 a mesh emitter still ages and births.
+    #[test]
+    fn object_node_emitter_mesh_update_has_no_gate() {
+        let emitter = meshed(Emitter {
+            update_only_when_visible: true,
+            ..emitting()
+        });
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.previous = Some((at(0.0), at(0.0)));
+        let unseen = UpdateInput {
+            chunky: true,
+            seen: false,
+            ..input(0.0, 0.5, at(0.0))
+        };
+        update(&mut sim, &emitter, unseen, None, 1.0, &mut Lcg::default());
+        assert_eq!(sim.particles.len(), 5);
+        update(&mut sim, &emitter, unseen, None, 1.0, &mut Lcg::default());
+        assert!((sim.particles[0].age - 0.5).abs() < 1e-6);
+    }
+
     fn at(x: f32) -> Affine3A {
         Affine3A::from_translation(Vec3::new(x, 0.0, 0.0))
     }
