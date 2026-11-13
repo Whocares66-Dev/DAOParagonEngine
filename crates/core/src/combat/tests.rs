@@ -1721,3 +1721,106 @@ fn tactics_slots_and_abilities_tell_the_party_when_asked() {
         "given outside the pool, with no banner"
     );
 }
+
+/// A creature of group 5, as `IsCreatureHostileToGroup`'s tests use it.
+fn creature_of_group_5(w: &mut World) -> u32 {
+    let c = creature(w);
+    w.get_mut(c).unwrap().state.insert("group", 5);
+    c
+}
+
+/// `AIMaster::IsCreatureHostileToGroup` (0x0064B9E0): a creature that is not there (a null pointer, 0x0064B9E5) is hostile
+/// to no group, whatever the matrix holds.
+#[test]
+fn a_missing_creature_is_hostile_to_no_group() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_hostile(0, 1, true);
+    assert!(!crate::combat::hostile_to_group(&w, 1, c + 1000));
+    assert!(!crate::combat::hostile_to_group(&w, 0, c + 1000));
+}
+
+/// 0x0064B9FE: a creature is never hostile to its own group (+0x3C0), and that return comes before the override test at
+/// 0x0064BA2B, so not even an override of 1 makes it so.
+#[test]
+fn a_creature_is_never_hostile_to_its_own_group_even_overridden() {
+    let mut w = World::default();
+    let c = creature_of_group_5(&mut w);
+    assert!(!crate::combat::hostile_to_group(&w, 5, c));
+    call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(1)]);
+    assert!(
+        !crate::combat::hostile_to_group(&w, 5, c),
+        "the own-group return precedes the override"
+    );
+    assert!(
+        crate::combat::hostile_to_group(&w, 6, c),
+        "the override answers any other group"
+    );
+}
+
+/// Without an override the matrix answers for the pair whichever side is higher: the row of the higher group
+/// (FindHostilityRow, 0x0064BA12) asked about the lower (IsHostileTo, 0x0064BA24).
+#[test]
+fn a_creature_takes_the_matrix_for_a_group_above_or_below_its_own() {
+    let mut w = World::default();
+    let c = creature_of_group_5(&mut w);
+    w.set_hostile(3, 5, true);
+    w.set_hostile(5, 9, true);
+    assert!(
+        crate::combat::hostile_to_group(&w, 3, c),
+        "a lower group: row 5 lists 3"
+    );
+    assert!(
+        crate::combat::hostile_to_group(&w, 9, c),
+        "a higher group: row 9 lists 5"
+    );
+    w.set_hostile(9, 5, false);
+    assert!(!crate::combat::hostile_to_group(&w, 9, c));
+    assert!(crate::combat::hostile_to_group(&w, 3, c));
+}
+
+/// With no row for the higher group (FindHostilityRow null, 0x0064BA19) the answer stays the starting 0 (0x0064B9FC): a pair
+/// the matrix does not hold is not hostile. A row lists only lower groups, so after a load row 5 listing 7 is never asked
+/// about the pair (5, 7); row 7 listing 5 is.
+#[test]
+fn a_pair_the_matrix_lacks_is_not_hostile() {
+    let mut w = World::default();
+    let c = creature_of_group_5(&mut w);
+    assert!(!crate::combat::hostile_to_group(&w, 7, c));
+    assert!(!crate::combat::hostile_to_group(&w, 2, c));
+    w.restore_hostility(&[(5, vec![7]), (7, vec![2])]);
+    assert!(!crate::combat::hostile_to_group(&w, 7, c));
+    w.restore_hostility(&[(7, vec![5])]);
+    assert!(crate::combat::hostile_to_group(&w, 7, c));
+}
+
+/// A reaction override (+0x3B8 set, 0x0064BA2B) replaces the matrix's answer with its value (+0x3BC, 0x0064BA34) both ways:
+/// 0 against a hostile pair, 1 against a peaceful one, and the matrix again once ResetReaction takes it off.
+#[test]
+fn a_reaction_override_replaces_the_matrix_either_way() {
+    let mut w = World::default();
+    let c = creature_of_group_5(&mut w);
+    w.set_hostile(3, 5, true);
+    call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(0)]);
+    assert!(!crate::combat::hostile_to_group(&w, 3, c), "0 beats a hostile matrix");
+    call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(1)]);
+    assert!(crate::combat::hostile_to_group(&w, 4, c), "1 beats a peaceful matrix");
+    assert!(crate::combat::hostile_to_group(&w, 3, c));
+    call(&mut w, c, crate::vm::commands::RESET_REACTION, &[O(c)]);
+    assert!(!crate::combat::hostile_to_group(&w, 4, c), "the matrix again");
+    assert!(crate::combat::hostile_to_group(&w, 3, c));
+}
+
+/// The override's whole dword is returned (0x0064BA34) and the one caller (0x006B8470) tests it `== 1`: any other value is
+/// not hostile, even to a group the matrix holds hostile.
+#[test]
+fn only_an_override_of_one_is_hostile() {
+    let mut w = World::default();
+    let c = creature_of_group_5(&mut w);
+    w.set_hostile(3, 5, true);
+    for v in [2, -1, 256] {
+        call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(v)]);
+        assert!(!crate::combat::hostile_to_group(&w, 3, c), "override {v}");
+        assert!(!crate::combat::hostile_to_group(&w, 4, c), "override {v}");
+    }
+}
