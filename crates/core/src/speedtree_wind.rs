@@ -439,6 +439,81 @@ mod tests {
         32767
     }
 
+    /// `LoadWinds` 0x005369C0's text: 6 matrices and 8 leaf angles, response 0.4 and limit 0.01, bend 35, exponents 2,
+    /// and the four oscillations as (low amplitude, low speed, high amplitude, high speed).
+    #[test]
+    fn load_winds_loads_the_exes_text() {
+        let area = AreaWind::from_values(&[0.5, 1.0, 0.0, 0.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
+        let p = WindParameters::text_defaults(&area);
+        assert_eq!((p.matrices, p.leaf_angles), (6, 8));
+        assert_eq!((p.response, p.limit), (0.4, 0.01));
+        assert_eq!(p.max_bend_angle, 35.0);
+        assert_eq!((p.branch_exponent, p.leaf_exponent), (2.0, 2.0));
+        let four = |o: OscillationParameters| [o.low_amplitude, o.low_speed, o.high_amplitude, o.high_speed];
+        assert_eq!(four(p.branch_x), [0.3, 3.0, 6.0, 3.0]);
+        assert_eq!(four(p.branch_y), [0.1, 4.0, 8.0, 4.0]);
+        assert_eq!(four(p.leaf_rocking), [1.0, 2.0, 2.0, 10.0]);
+        assert_eq!(four(p.leaf_rustling), [3.0, 1.0, 2.0, 20.0]);
+    }
+
+    /// `SetWindStrengthAndDirection(+0x10, +0x0, +0x4, +0x8)` (0x00536B9D): the area's strength and direction, in the
+    /// order `wind_read` gives them (strength first, then x, y, z).
+    #[test]
+    fn load_winds_gives_the_areas_strength_and_direction() {
+        let area = AreaWind::from_values(&[0.6, 0.0, 2.0, 0.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
+        assert_eq!(area.strength, 0.6);
+        assert_eq!(area.direction, [0.0, 2.0, 0.0]);
+        let p = WindParameters::text_defaults(&area);
+        assert_eq!(p.strength, 0.6);
+        let (strength, direction) = Wind::new(p, area.direction).strength_and_direction();
+        assert_eq!(strength, 0.6);
+        assert_eq!(direction, [0.0, 1.0, 0.0]);
+    }
+
+    /// `SetGusting`'s first two (0x00536BBD to 0x00536BD4): the area's minimum, and its maximum unless that is below
+    /// the minimum, when the minimum stands for it.
+    #[test]
+    fn load_winds_raises_a_gust_strength_maximum_to_its_minimum() {
+        let below = AreaWind::from_values(&[0.5, 1.0, 0.0, 0.0, 0.7, 0.3, 0.0, 2.0, 5.0]);
+        assert_eq!(WindParameters::text_defaults(&below).gust_strength, [0.7, 0.7]);
+        let above = AreaWind::from_values(&[0.5, 1.0, 0.0, 0.0, 0.3, 0.7, 0.0, 2.0, 5.0]);
+        assert_eq!(WindParameters::text_defaults(&above).gust_strength, [0.3, 0.7]);
+        let equal = AreaWind::from_values(&[0.5, 1.0, 0.0, 0.0, 0.4, 0.4, 0.0, 2.0, 5.0]);
+        assert_eq!(WindParameters::text_defaults(&equal).gust_strength, [0.4, 0.4]);
+    }
+
+    /// `SetGusting`'s last two (0x00536BA2 to 0x00536BB9): the area's minimum duration, and its maximum unless that is
+    /// below the minimum, when the minimum stands for it.
+    #[test]
+    fn load_winds_raises_a_gust_duration_maximum_to_its_minimum() {
+        let below = AreaWind::from_values(&[0.5, 1.0, 0.0, 0.0, 0.25, 1.0, 0.0, 4.0, 1.0]);
+        assert_eq!(WindParameters::text_defaults(&below).gust_duration, [4.0, 4.0]);
+        let above = AreaWind::from_values(&[0.5, 1.0, 0.0, 0.0, 0.25, 1.0, 0.0, 1.0, 4.0]);
+        assert_eq!(WindParameters::text_defaults(&above).gust_duration, [1.0, 4.0]);
+    }
+
+    /// `SetGusting`'s frequency is the area's (+0x24), and the text's own gust lines (0.25 to 1, 2 to 5 s, 0.00166667)
+    /// are replaced: none of them survives.
+    #[test]
+    fn load_winds_replaces_the_texts_gusts_with_the_areas() {
+        let area = AreaWind::from_values(&[0.5, 1.0, 0.0, 0.0, 0.5, 0.8, 0.1, 1.0, 3.0]);
+        let p = WindParameters::text_defaults(&area);
+        assert_eq!(p.gust_frequency, 0.1);
+        assert_eq!(p.gust_strength, [0.5, 0.8]);
+        assert_eq!(p.gust_duration, [1.0, 3.0]);
+    }
+
+    /// The loop of five (0x00536B0F to 0x00536C0F) gives every tree wind the same text and the same area settings: one
+    /// area makes one set of parameters, whichever wind it is for.
+    #[test]
+    fn load_winds_gives_every_tree_wind_the_same_settings() {
+        let area = AreaWind::from_values(&[0.3, 0.0, 0.0, 1.0, 0.2, 0.9, 0.05, 1.5, 2.5]);
+        let first = WindParameters::text_defaults(&area);
+        for _ in 1..5 {
+            assert_eq!(WindParameters::text_defaults(&area), first);
+        }
+    }
+
     #[test]
     fn matrices_are_counted_as_the_exe_counts_them() {
         let area = AreaWind::from_values(&[0.0, 0.0, 1.0, 0.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
