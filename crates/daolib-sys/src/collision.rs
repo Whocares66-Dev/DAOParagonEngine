@@ -422,3 +422,17 @@ impl Collision {
         hits.into_iter().take(n as usize).map(Hit::from).collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Collision;
+
+    /// `PhysicsActor::GetGroupsMask` 0x0081E6C0: with no actor and no shape the OR is never taken and the answer is the
+    /// zeroed accumulator (0x0081E6CB), 0.
+    #[test]
+    fn physics_actor_get_groups_mask_of_no_shapes_is_zero() {
+        let scene = Collision::new();
+        assert_eq!(scene.prop_own_mask(0), 0);
+        assert_eq!(scene.prop_own_mask(7), 0);
+    }
+}

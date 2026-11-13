@@ -1384,3 +1384,86 @@ fn the_add_in_records_are_the_lists_count_and_each_is_named() {
         "an item with no name: {records:?}"
     );
 }
+
+/// Placeables of the install whose shapes are all primitives and carry at least two different masks, with their shapes:
+/// the ones whose groups masks an OR can tell apart from any single shape's.
+fn placeables_of_mixed_masks(index: &Index, wanted: usize) -> Vec<(String, Vec<u8>, Vec<daolib_sys::PhysicsShape>)> {
+    let mut names: Vec<String> = index
+        .names()
+        .filter(|n| n.starts_with("plc_") && n.ends_with(".phy"))
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let phy = index.read(&name).ok()?;
+            let shapes = daolib_sys::physics_shapes(&phy);
+            let primitive = shapes.iter().all(|s| s.kind != daolib_sys::ShapeKind::Other);
+            let mixed = shapes.iter().any(|s| s.mask != shapes[0].mask);
+            (!shapes.is_empty() && primitive && mixed).then_some((name, phy, shapes))
+        })
+        .take(wanted)
+        .collect()
+}
+
+/// `PhysicsActor::GetGroupsMask` 0x0081E6C0: the OR of bits0 of every shape's groups mask, over all the actor's shapes,
+/// and bits0 alone (the first dword of each shape's NxGroupsMask, 0x0081E755). A placeable whose shapes have different
+/// masks gives each of their bits and no other.
+#[test]
+fn physics_actor_get_groups_mask_ors_every_shapes_bits0() {
+    let Some(index) = index() else { return };
+    let found = placeables_of_mixed_masks(index, 12);
+    assert!(!found.is_empty(), "the install has placeables of mixed masks");
+    for (name, phy, shapes) in found {
+        let mut scene = daolib_sys::Collision::new();
+        let prop = scene
+            .add_prop(&phy, &[], [0.0; 3], [0.0, 0.0, 0.0, 1.0])
+            .unwrap_or_else(|| panic!("{name}'s shapes"));
+        let or = shapes.iter().fold(0, |m, s| m | s.mask);
+        let mask = scene.prop_own_mask(prop);
+        assert_eq!(mask, or, "{name}: {shapes:?}");
+        assert!(
+            shapes.iter().all(|s| s.mask != mask),
+            "{name}: the OR is more than any one shape's"
+        );
+    }
+}
+
+/// `PhysicsActor::GetGroupsMask` 0x0081E6C0 only reads: asking it twice gives the same, and the shapes keep their own
+/// masks, so a capsule of the masks it answers still meets the placeable after.
+#[test]
+fn physics_actor_get_groups_mask_changes_no_shape() {
+    let Some(index) = index() else { return };
+    let phy = index.read("plc_fadob04_0.phy").expect("the scarecrow's shapes");
+    let mut scene = daolib_sys::Collision::new();
+    let at = [0.0f32, 0.0, 0.0];
+    let prop = scene.add_prop(&phy, &[], at, [0.0, 0.0, 0.0, 1.0]).expect("shapes");
+    let first = scene.prop_own_mask(prop);
+    assert_ne!(first, 0);
+    assert_eq!(scene.prop_own_mask(prop), first);
+    assert!(
+        scene.overlaps_capsule(at, 0.02, 0.0, 0.5, first),
+        "the shapes still met by their own masks"
+    );
+}
+
+/// The door's use of `PhysicsActor::GetGroupsMask` 0x0081E6C0: the OR of the shapes' own masks is kept at the
+/// placeable's +0x6D8, so a mask written over every shape after (`PhysicsActor::SetGroupsMask` 0x0081E5F0, an open
+/// door's 1) leaves the kept OR as it was, and writing that OR back makes the shapes met by it again.
+#[test]
+fn physics_actor_get_groups_mask_is_kept_across_a_written_mask() {
+    let Some(index) = index() else { return };
+    let phy = index.read("plc_fadob04_0.phy").expect("the scarecrow's shapes");
+    let mut scene = daolib_sys::Collision::new();
+    let at = [0.0f32, 0.0, 0.0];
+    let prop = scene.add_prop(&phy, &[], at, [0.0, 0.0, 0.0, 1.0]).expect("shapes");
+    let own = scene.prop_own_mask(prop);
+    scene.set_prop_mask(prop, 1);
+    assert_eq!(scene.prop_own_mask(prop), own);
+    assert!(
+        !scene.overlaps_capsule(at, 0.02, 0.0, 0.5, own & !1),
+        "the written mask stands on every shape"
+    );
+    scene.set_prop_mask(prop, own);
+    assert!(scene.overlaps_capsule(at, 0.02, 0.0, 0.5, own));
+}
