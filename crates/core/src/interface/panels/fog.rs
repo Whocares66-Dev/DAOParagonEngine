@@ -183,7 +183,9 @@ impl Grid {
         if self.w == 0 || self.h == 0 || brush.len() < brush_w * brush_h || brush_w == 0 || brush_h == 0 {
             return rgba;
         }
-        let side = 180.0 / (self.max.0 - self.min.0) * MASK as f64 / 2.0;
+        // The brush scale is a float (`GUIMap+0xC4`, read at 0x0072F05A).
+        let scale = (180.0 / (self.max.0 - self.min.0)) as f32;
+        let side = f64::from(scale) * MASK as f64 / 2.0;
         let reach = (side * std::f64::consts::SQRT_2 / 2.0).ceil() as i64 + 1;
         let sample = |u: f64, v: f64| -> f64 {
             // Bilinear, clamped at the edge, with the texel centres half a texel in.
@@ -207,20 +209,23 @@ impl Grid {
                     continue;
                 }
                 let (clip_x, clip_y) = self.cell_to_clip((ix, iy));
-                // The turn back from the quad to the brush: the inverse of the stamp's (0x0072F040).
-                let back = stamp_turn(clip_x, clip_y).inverse();
-                let (clip_x, clip_y) = (f64::from(clip_x), f64::from(clip_y));
+                // The quad's matrix (0x0072F040), which the pixels are taken back through to the brush.
+                let [[m00, m01, clip_x], [m10, m11, clip_y]] =
+                    stamp_brush([clip_x, clip_y], scale).map(|row| row.map(f64::from));
+                let det = m00 * m11 - m01 * m10;
                 let (cx, cy) = ((clip_x + 1.0) / 2.0 * MASK as f64, (1.0 - clip_y) / 2.0 * MASK as f64);
                 let (px, py) = (cx.round() as i64, cy.round() as i64);
                 for y in (py - reach).max(0)..(py + reach + 1).min(MASK as i64) {
                     for x in (px - reach).max(0)..(px + reach + 1).min(MASK as i64) {
-                        // The pixel's offset from the centre in clip space (y up), turned back by the stamp's turn, in the
-                        // quad's own units, then its texture coordinate: u = x + 1/2, v = y + 1/2 ([`QUAD_HALF`]), so the
+                        // The pixel's offset from the centre in clip units (y up), taken back through the stamp's matrix into
+                        // the quad's own units, then its texture coordinate: u = x + 1/2, v = y + 1/2 ([`QUAD_HALF`]), so the
                         // brush's first row is the quad's -y edge. A pixel is sampled at its whole coordinates, as the
                         // Direct3D 9 draw of 0x0072F0F7 rasterises (the viewport's 0 to 256 maps clip -1 to 1).
-                        let (dx, dy) = (x as f64 - cx, cy - y as f64);
-                        let [ux, uy, _] = back.rotate([dx as f32, dy as f32, 0.0]);
-                        let (bx, by) = (f64::from(ux) / side + QUAD_HALF, f64::from(uy) / side + QUAD_HALF);
+                        let (dx, dy) = ((x as f64 - cx) * 2.0 / MASK as f64, (cy - y as f64) * 2.0 / MASK as f64);
+                        let (bx, by) = (
+                            (m11 * dx - m01 * dy) / det + QUAD_HALF,
+                            (m00 * dy - m10 * dx) / det + QUAD_HALF,
+                        );
                         if !(0.0..1.0).contains(&bx) || !(0.0..1.0).contains(&by) {
                             continue;
                         }
@@ -287,6 +292,43 @@ pub fn stamp_angle(x: f32, y: f32) -> u32 {
 /// quad's matrix as rotation times scale, the scale (s, s, 0) from `GUIMap+0xC4`, then the place as the translation.
 pub fn stamp_turn(x: f32, y: f32) -> Quat {
     Quat::from_yaw_pitch_roll(stamp_angle(x, y) as f32, 0.0, 0.0)
+}
+
+/// The double 2.0 at 0x00AE7108 `Math::Matrix4x4f::FromQuaternionTranslationScale` (0x004D3E30) doubles the quaternion's
+/// products by (loaded at 0x004D3EA8).
+const MATRIX_TWO: f64 = 2.0;
+
+/// `GUI::GUIMap::StampBrush` (0x0072F040): the matrix the brush quad is drawn with into the mask, of a place in clip units
+/// and the brush scale (the float at `GUIMap+0xC4`, read twice at 0x0072F05A and 0x0072F067 as the scale (s, s, 0)). The turn
+/// is [`stamp_turn`] of the place, and `Math::Matrix4x4f::FromQuaternionTranslationScale` (0x004D3E30, called at 0x0072F0D4)
+/// makes the matrix of it, the place and the scale: here its rows of x and y, each the turn's two columns times the scale
+/// and then the place. The squares are rounded to floats (the stores at 0x004D3E60 to 0x004D3E83), the doubled products are
+/// not, and each element is rounded to a float as it is stored.
+///
+/// Left out: the matrix's z row and column, which the scale's zero (0x0072F071) clears and a flat mask has no use for, and
+/// the place's z. The draw itself (slot +0x8 of the brush material `GUIMap+0xD8`, called at 0x0072F0F7 with the quad +0xD4
+/// and the render context +0xE4 that holds the matrix at +0x80) is [`Grid::mask`]'s raster, and the test of the flag at
+/// `GUIMap+0xC0` (0x0072F04C, nothing drawn outside `BeginMaskRender` to `EndMaskRender`) has no case here: `Grid::mask` is
+/// that whole span.
+pub fn stamp_brush(pos: [f32; 2], scale: f32) -> [[f32; 3]; 2] {
+    let Quat { x, y, z, w } = stamp_turn(pos[0], pos[1]);
+    let scale = f64::from(scale);
+    let [xx, yy, zz, ww] = [x * x, y * y, z * z, w * w].map(f64::from);
+    let [x, y, z, w] = [x, y, z, w].map(f64::from);
+    let w2 = w * MATRIX_TWO;
+    let xy2 = x * MATRIX_TWO * y;
+    [
+        [
+            ((xx + ww - yy - zz) * scale) as f32,
+            ((xy2 - z * w2) * scale) as f32,
+            pos[0],
+        ],
+        [
+            ((z * w2 + xy2) * scale) as f32,
+            ((ww - xx + yy - zz) * scale) as f32,
+            pos[1],
+        ],
+    ]
 }
 
 #[cfg(test)]
@@ -406,6 +448,49 @@ mod tests {
         let r = f64::from(crate::angle::degrees_to_radians(a as f32));
         let [x, y, z] = turn.rotate([1.0, 0.0, 0.0]);
         assert!((f64::from(x) - r.cos()).abs() < 1e-6 && (f64::from(y) - r.sin()).abs() < 1e-6 && z.abs() < 1e-6);
+    }
+
+    fn close(a: f32, b: f64) -> bool {
+        (f64::from(a) - b).abs() < 1e-6
+    }
+
+    /// 0x0072F0B7 then 0x0072F0D4: the matrix's x row is (cos, -sin) and its y row (sin, cos) of the place's angle.
+    #[test]
+    fn the_brush_matrix_turns_counter_clockwise_by_the_stamp_angle() {
+        // The place (0, 0) turns by 38 degrees, the place (1, 0) (seed bits of 10.0, 0x41200000: the draw 15558) by 78.
+        for (place, degrees) in [([0.0, 0.0], 38.0_f32), ([1.0, 0.0], 78.0)] {
+            assert_eq!(stamp_angle(place[0], place[1]) as f32, degrees);
+            let (sin, cos) = f64::from(crate::angle::degrees_to_radians(degrees)).sin_cos();
+            let [[m00, m01, _], [m10, m11, _]] = stamp_brush(place, 1.0);
+            assert!(close(m00, cos) && close(m01, -sin), "{m00} {m01}");
+            assert!(close(m10, sin) && close(m11, cos), "{m10} {m11}");
+        }
+    }
+
+    /// 0x0072F05A and 0x0072F067: the one float at GUIMap+0xC4 scales x and y alike, so each axis of the quad is that long.
+    #[test]
+    fn the_brush_matrix_is_scaled_alike_on_both_axes() {
+        let one = stamp_brush([0.25, -0.5], 1.0);
+        let third = stamp_brush([0.25, -0.5], 0.3);
+        for row in 0..2 {
+            for col in 0..2 {
+                assert!(close(third[row][col], f64::from(one[row][col]) * f64::from(0.3_f32)));
+            }
+        }
+        let [[m00, m01, _], [m10, m11, _]] = third;
+        assert!(close(m00.hypot(m10), f64::from(0.3_f32)) && close(m01.hypot(m11), f64::from(0.3_f32)));
+        // No turn is lost to the scale: the columns stay at right angles.
+        assert!(close(m00 * m01 + m10 * m11, 0.0));
+    }
+
+    /// 0x0072F0C7: the place is the matrix's translation as it was given, whatever the scale and the turn.
+    #[test]
+    fn the_brush_matrix_is_centred_on_its_place() {
+        let [[_, _, tx], [_, _, ty]] = stamp_brush([0.25, -0.5], 0.3);
+        assert_eq!((tx, ty), (0.25, -0.5));
+        let place = [-1.0 / 3.0, 0.7];
+        let [[_, _, tx], [_, _, ty]] = stamp_brush(place, 2.0);
+        assert_eq!([tx, ty], place);
     }
 
     /// The quad turns counter-clockwise in clip space (y up): the brush's right side lands at (cos a, sin a) from the centre,
@@ -650,7 +735,7 @@ mod tests {
         assert_eq!(stamped(&[200; 16], 4, 4, (0.2, -0.3)), 200);
     }
 
-    /// No brush, no stamp (the flag at GUIMap+0xC0 off): the mask stays clear whatever is explored.
+    /// No brush, no stamp: the mask stays clear whatever is explored.
     #[test]
     fn nothing_is_stamped_without_a_brush() {
         let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
