@@ -1086,6 +1086,54 @@ mod tests {
         assert_eq!(t.enter_state, 4);
     }
 
+    // 0x00799350: the state is stored (+0x510) whether or not the trigger is held.
+    #[test]
+    fn setting_a_music_triggers_state_always_stores_the_enter_state() {
+        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
+        t.set_state(7);
+        assert_eq!(t.enter_state, 7);
+        t.enter(true);
+        t.set_state(9);
+        assert_eq!(t.enter_state, 9);
+    }
+
+    // 0x00799361: with the inside byte clear, no music change is asked and the byte stays clear.
+    #[test]
+    fn setting_the_state_of_a_trigger_not_held_asks_no_music() {
+        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
+        assert_eq!(t.set_state(7), None);
+        assert!(!t.inside);
+    }
+
+    // 0x0079936B-0x00799373: with the inside byte set, the enter slot runs with controlled = 1: the new state after the
+    // enter delay (+0x518), and the byte stays set.
+    #[test]
+    fn setting_the_state_of_a_held_trigger_asks_the_new_state_after_the_enter_delay() {
+        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
+        t.enter(true);
+        assert_eq!(t.set_state(7), Some(MusicStateOrder { state: 7, delay_s: 0.5 }));
+        assert!(t.inside);
+    }
+
+    // 0x00799350 writes only +0x510 (and OnEnter +0x520): the exit state and the delays stay, so a leave still asks the
+    // exit state after the exit delay and a later enter the new state.
+    #[test]
+    fn setting_the_state_leaves_the_exit_state_and_the_delays() {
+        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
+        t.enter(true);
+        t.set_state(7);
+        assert_eq!(
+            t.leave(true, GameMode::Explore),
+            Some(MusicStateOrder {
+                state: 1,
+                delay_s: 0.25
+            })
+        );
+        assert_eq!(t.set_state(8), None);
+        assert_eq!(t.enter(true), Some(MusicStateOrder { state: 8, delay_s: 0.5 }));
+        assert_eq!((t.exit_state, t.enter_delay_s, t.exit_delay_s), (1, 0.5, 0.25));
+    }
+
     // The listener's reverb is a stack by entry: the most recently entered region still occupied wins; the area's
     // preset returns when none is left; a destroyed region sets nothing.
     #[test]
