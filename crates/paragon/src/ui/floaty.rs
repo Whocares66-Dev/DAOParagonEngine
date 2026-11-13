@@ -2418,6 +2418,29 @@ mod tests {
         assert_eq!(layer.floaties[&arrow].kind, Kind::Offscreen);
     }
 
+    /// 0x007646E2-0x007646E7: kind 6 is the debug text's alone: every kind Paragon makes has its own number, 1 to 5,
+    /// and none is 6.
+    #[test]
+    fn debug_world_space_text_floaty_is_kind_0x007646e0_kind_6_is_the_debug_texts_alone() {
+        let numbers: Vec<i32> = KINDS.iter().map(|&k| k as i32).collect();
+        assert_eq!(numbers, [1, 2, 3, 4, 5]);
+        assert!(!numbers.contains(&6));
+    }
+
+    /// 0x007646E7: kinds 1 to 5 are not the debug text's: a floaty of each made in one owner's layer is found by its own
+    /// kind alone, so no floaty of those kinds stands for kind 6.
+    #[test]
+    fn debug_world_space_text_floaty_is_kind_0x007646e0_the_debug_text_is_no_other_kind() {
+        let mut layer = FloatyLayer::default();
+        let ids: Vec<u32> = KINDS.iter().map(|&k| layer.add_floaty(7, k)).collect();
+        for (&kind, &id) in KINDS.iter().zip(&ids) {
+            assert_eq!(layer.find(7, kind), Some(id), "{kind:?}");
+            assert_eq!(layer.floaties[&id].kind as i32, kind as i32);
+            assert_ne!(layer.floaties[&id].kind as i32, 6);
+        }
+        assert_eq!(layer.floaties.len(), KINDS.len());
+    }
+
     /// A world with `n` creatures in area 1, their ids.
     fn area_creatures(w: &mut paragon_core::World, n: usize) -> Vec<u32> {
         (0..n)
