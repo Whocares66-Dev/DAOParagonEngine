@@ -509,13 +509,65 @@ mod tests {
         assert_eq!([out[3], out[7], out[11], out[15]], [255, 255, 0, 0]);
     }
 
+    /// 0x007C9E0D-0x007C9E1A: explored fills all W * H / 8 + 1 bytes with 0xFF, the last byte's spare bits too.
     #[test]
-    fn set_all_fills_or_clears_every_byte() {
-        let mut g = forest();
+    fn filling_explored_sets_every_byte_and_cell() {
+        // 60 by 30 m: 10 by 5 cells, 51 bits in 7 bytes.
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
         g.set_all(true);
-        assert!(g.bytes().iter().all(|b| *b == 0xFF));
+        assert_eq!(g.bytes(), &[0xFF; 7]);
+        assert_eq!(g.count(), 7 * 8);
+        assert!((0..10).all(|x| (0..5).all(|y| g.is_set((x, y)))));
+    }
+
+    /// 0x007C9E10: a zero flag fills every byte with 0.
+    #[test]
+    fn filling_unexplored_clears_every_byte() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        g.set_all(true);
         g.set_all(false);
+        assert_eq!(g.bytes(), &[0; 7]);
         assert_eq!(g.count(), 0);
+        assert!(!(0..10).any(|x| (0..5).any(|y| g.is_set((x, y)))));
+    }
+
+    /// 0x007C9E1A: a memset, so whatever the grid held is replaced, not OR-ed into.
+    #[test]
+    fn the_fill_replaces_the_bits() {
+        let mixed = [0xA5, 0x01, 0, 0x80, 0x3C, 0, 0x04];
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.load(&mixed));
+        g.set_all(false);
+        assert_eq!(g.bytes(), &[0; 7]);
+        assert!(g.load(&mixed));
+        g.set_all(true);
+        assert_eq!(g.bytes(), &[0xFF; 7]);
+    }
+
+    /// Only the bits (+0x10) are written: the last cell marked stays, so MarkPosition (0x007C9D20) still skips it after.
+    #[test]
+    fn the_fill_keeps_the_last_marked_cell() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(30.0, 12.0));
+        g.set_all(false);
+        assert!(!g.mark_position(30.0, 12.0));
+        assert!(!g.is_set((5, 2)));
+        // Another cell is marked as ever.
+        assert!(g.mark_position(36.0, 12.0));
+        assert!(g.is_set((6, 2)));
+    }
+
+    /// 0x007C9E24: the mask is repainted from the filled bits: stamped all over after explored, clear after unexplored.
+    #[test]
+    fn the_mask_follows_the_fill() {
+        // 1800 m: 300 by 300 cells under a 256 pixel mask, each stamp 12.8 pixels on a side.
+        let mut g = Grid::new(0.0, 0.0, 1800.0, 1800.0);
+        assert!(g.mark_position(900.0, 900.0));
+        g.set_all(true);
+        let mask = g.mask(&[255; 16], 4, 4);
+        assert!(mask.chunks(4).all(|p| p[3] == 255));
+        g.set_all(false);
+        assert!(g.mask(&[255; 16], 4, 4).iter().all(|b| *b == 0));
     }
 
     #[test]
