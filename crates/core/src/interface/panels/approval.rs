@@ -981,6 +981,62 @@ mod tests {
         assert_eq!(alerts.uber.len(), 1);
     }
 
+    /// `AddOfferAlert` 0x00629ABF: in the loading mode, nothing made and nothing notified.
+    #[test]
+    fn no_offer_alert_while_loading() {
+        let mut alerts = Alerts::default();
+        alerts.add_plain_alert(GameMode::Loading, ALERT_OFFER);
+        assert!(alerts.list.is_empty());
+        assert_eq!(alerts.notified, 0);
+    }
+
+    /// `AddOfferAlert` 0x00629AD2 to 0x00629B0E: none there, a new type 9 alert appended as `Alert::Alert` leaves it, notified.
+    #[test]
+    fn an_offer_alert_is_appended_new() {
+        let mut alerts = Alerts::default();
+        alerts.add_plain_alert(GameMode::Explore, ALERT_OFFER);
+        assert_eq!(alerts.list.len(), 1);
+        assert_eq!(alerts.notified, 1);
+        let read = |f: &'static str| get(&[], &alerts, &["Alerts", "0", f]);
+        assert_eq!(read("Type").as_deref(), Some("9"));
+        assert_eq!(read("New").as_deref(), Some("1"));
+        assert_eq!(read("ObjectID").as_deref(), Some("4294967295"));
+        assert_eq!(read("IntegerArg").as_deref(), Some("0"));
+    }
+
+    /// `AddOfferAlert` 0x00629AD0: an offer alert there, played or not, and nothing is made, changed or notified.
+    #[test]
+    fn a_second_offer_alert_does_nothing() {
+        let mut alerts = Alerts::default();
+        alerts.add_plain_alert(GameMode::Explore, ALERT_OFFER);
+        alerts.add_plain_alert(GameMode::Explore, ALERT_OFFER);
+        assert_eq!((alerts.list.len(), alerts.notified), (1, 1));
+        assert!(set(&mut alerts, "Party.Alerts.0.New", "0"));
+        alerts.add_plain_alert(GameMode::Explore, ALERT_OFFER);
+        assert_eq!((alerts.list.len(), alerts.notified), (1, 1));
+        assert!(!alerts.list[0].new);
+    }
+
+    /// `FindByType` 0x0062854C compares the type alone: other alerts do not stop the offer's, appended behind them.
+    #[test]
+    fn an_offer_alert_goes_behind_other_types() {
+        let mut alerts = Alerts::default();
+        alerts.add_approval_change(7, "A".into(), 2);
+        alerts.add_plain_alert(GameMode::Explore, ALERT_CONNECTION_LOST);
+        alerts.add_plain_alert(GameMode::Explore, ALERT_OFFER);
+        let kinds: Vec<_> = alerts.list.iter().map(|a| a.kind).collect();
+        assert_eq!(kinds, [ALERT_APPROVAL, ALERT_CONNECTION_LOST, ALERT_OFFER]);
+    }
+
+    /// `AddOfferAlert` notifies `Alerts` (+0x68) alone; `UberAlerts` untouched.
+    #[test]
+    fn an_offer_alert_leaves_uber_alerts_alone() {
+        let mut alerts = Alerts::default();
+        alerts.add_plain_alert(GameMode::Explore, ALERT_OFFER);
+        assert!(alerts.uber.is_empty());
+        assert_eq!(alerts.uber_notified, 0);
+    }
+
     /// A list holding one new record of a type, read as the movie reads `Party.Alerts.0.<member>`.
     fn new_record(kind: i32) -> Alerts {
         let mut alerts = Alerts::default();
