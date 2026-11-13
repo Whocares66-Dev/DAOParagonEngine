@@ -680,6 +680,48 @@ mod tests {
         assert_eq!(kept.apply_state(true), kept);
     }
 
+    /// SetState (0x004FC2C0) on the state already set changes nothing (0x004FBB33-0x004FBB71, 0x004FC066-0x004FC0A6),
+    /// and set after any other state it comes to the same values: the same state draws the same, twice running or
+    /// after a pass that names other things.
+    #[test]
+    fn set_state_0x004fc2c0_the_same_state_draws_the_same_whatever_came_before() {
+        let set = [
+            (ALPHA_BLEND_ENABLE, 1),
+            (SRC_BLEND, 12),
+            (DEST_BLEND, 13),
+            (CULL_MODE, 23),
+        ];
+        for keeps_alpha in [false, true] {
+            let first = draw(&state(&set)).apply_state(keeps_alpha);
+            assert_eq!(draw(&state(&set)).apply_state(keeps_alpha), first);
+            let other = draw(&state(&[(Z_ENABLE, 0), (CULL_MODE, 24), (COLOR_WRITE_MASK, 0)])).apply_state(keeps_alpha);
+            assert_ne!(other, first);
+            assert_eq!(draw(&state(&set)).apply_state(keeps_alpha), first);
+        }
+    }
+
+    /// SetState (0x004FC2C0) ends with ApplyState's kept-alpha step (0x004FC25E-0x004FC2A5), after BeginState and the
+    /// restore of the defaults: a state set after one that names its own alpha blend keeps its own colour blend and
+    /// blends its alpha ONE and ONE by MAX, and without the flag takes nothing of the alpha blend named before it.
+    #[test]
+    fn set_state_0x004fc2c0_ends_with_the_kept_alpha_whatever_the_pass_before_named() {
+        let before = [
+            (ALPHA_BLEND_ENABLE, 1),
+            (SRC_BLEND, 9),
+            (DEST_BLEND, 8),
+            (SEPARATE_ALPHA_BLEND_ENABLE, 1),
+            (SRC_BLEND_ALPHA, 8),
+            (DEST_BLEND_ALPHA, 9),
+            (BLEND_OP_ALPHA, 47),
+        ];
+        let _kept_before = draw(&state(&before)).apply_state(true);
+        let kept = over().apply_state(true).blend.expect("blended");
+        assert_eq!((kept.color, kept.alpha), (OVER, KEPT));
+        let _plain_before = draw(&state(&before)).apply_state(false);
+        let plain = over().apply_state(false).blend.expect("blended");
+        assert_eq!((plain.color, plain.alpha), (OVER, OVER));
+    }
+
     /// CULL_CW removes Bevy's back faces and CULL_CCW its front faces.
     #[test]
     fn the_cull_maps_to_the_face() {
