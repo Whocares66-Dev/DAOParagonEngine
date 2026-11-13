@@ -484,7 +484,7 @@ impl Host for Functions<'_> {
         };
         // COMMAND_ISPACKAGELOADED, registered by the exe but not in script.ldf: pops the package's name and pushes
         // whether it is loaded (0x006657B0 → 0x005FBC10 on the ModuleResourceManager, `[app+0xC0]`; DAOLib
-        // dev/script_commands/item_prop.md): whether the name, in any case, is in the RUNNING CAMPAIGN's .cif
+        // dev/script_commands/item_prop.md): whether the name, in any ASCII case, is in the RUNNING CAMPAIGN's .cif
         // CampaignCIFPackagesList (+0x84, filled by LoadModuleResources 0x005FCE80 at 0x005FD8E1; core's
         // Campaign::packages), NOT from the add-ins (GetPRCEnabled 828 is the add-in test). Single Player lists none,
         // so it answers 0 there.
@@ -493,7 +493,7 @@ impl Host for Functions<'_> {
             for _ in 1..args {
                 m.pop()?;
             }
-            m.push(Value::Int(self.world.package_loaded(&name).into()));
+            m.push(Value::Int(self.world.is_package_loaded(&name).into()));
             return Ok(());
         }
         // COMMAND_REQUESTTARGET (`ScriptCommand::REQUESTTARGET` 0x00664840; its only caller is vgk400ar_siege_ext_a, twice): pops an int
