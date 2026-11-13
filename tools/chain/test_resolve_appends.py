@@ -64,6 +64,12 @@ class ResolveAppends(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(text, BASE[:-2] + (TEST_OF % "ours_added")[:-2] + TEST_OF % "theirs_added")
 
+    def test_two_batches_fixtures_of_one_name_are_left_for_a_person(self):
+        with_fixture = lambda name: BASE[:-2] + "\n    const LIST: u32 = 1;\n" + TEST_OF % name
+        code, text = picked(with_fixture("ours_added"), with_fixture("theirs_added"))
+        self.assertEqual(code, 1)  # kept, the two LISTs would not compile
+        self.assertIn("<<<<<<< ", text)
+
     def test_two_additions_to_a_files_code_are_left_for_a_person(self):
         with_fn = lambda name: BASE.replace("\n#[cfg(test)]", "\npub fn %s() {}\n\n#[cfg(test)]" % name)
         code, text = picked(with_fn("ours_added"), with_fn("theirs_added"))
