@@ -356,11 +356,25 @@ mod tests {
         }
     }
 
-    /// `ICameraInternal::GetFar` (0x00465760) gives back the stored far plane as it is, no clamp and no default: the area's
-    /// until one is set, then exactly the one set, a zero included. The scene camera's projection is given that value.
+    /// The area camera's far plane, before any other is stored, is the one its creation sets (0x0040AE60 through
+    /// `SceneCamera::SetNearFar` 0x00537780): 4000, and the near plane is the area's.
+    #[test]
+    fn the_area_cameras_far_plane_is_4000_until_another_is_stored() {
+        assert_eq!(AREA_FAR, 4000.0);
+        assert_eq!(
+            SceneClip::default(),
+            SceneClip {
+                near: AREA_NEAR,
+                far: AREA_FAR
+            }
+        );
+    }
+
+    /// `SceneCamera::GetFar` (0x005377C0), forwarding to `ICameraInternal::GetFar` (0x00465760), gives back the stored far
+    /// plane as it is, no clamp and no default: the area's until one is set, then exactly the one set, a zero included.
+    /// The scene camera's projection is given that value.
     #[test]
     fn the_far_plane_read_back_is_the_one_stored() {
-        assert_eq!(SceneClip::default().far, AREA_FAR);
         let mut app = App::new();
         app.init_resource::<SceneClip>().add_systems(Update, apply_clip);
         let camera = app
