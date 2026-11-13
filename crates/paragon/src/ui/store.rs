@@ -130,18 +130,23 @@ pub(crate) fn message(
             tree.0.lock().unwrap().sort = sort;
         }
         // The item split's box (the store's how-many, a stack's split): written under GUIPopupLayer by the movie that asked.
-        // `HandleMessage_ShowItemSplitDialogMessage` 0x0060B960: the popup layer up, then `PopupLayer.ShowItemSplitDialogFromGame`.
         "GUI.ShowItemSplitDialog" => {
-            let mut t = tree.0.lock().unwrap();
-            t.popup = true;
-            t.invokes.push(crate::ui::tree::Invoke::new(
-                "popuplayer",
-                "PopupLayer",
-                "ShowItemSplitDialogFromGame",
-            ));
+            return handle_message_show_item_split_dialog_message(&mut tree.0.lock().unwrap());
         }
         _ => return false,
     }
+    true
+}
+
+/// `GUI::DragonAgeGUISystem::HandleMessage_ShowItemSplitDialogMessage` 0x0060B960: the popup layer up (shown only if it is
+/// not), then `PopupLayer.ShowItemSplitDialogFromGame` on its movie. Always handled (AL = 1 at 0x0060B9B0).
+pub(crate) fn handle_message_show_item_split_dialog_message(t: &mut crate::ui::tree::Tree) -> bool {
+    t.popup = true;
+    t.invokes.push(crate::ui::tree::Invoke::new(
+        "popuplayer",
+        "PopupLayer",
+        "ShowItemSplitDialogFromGame",
+    ));
     true
 }
 
@@ -155,5 +160,52 @@ mod tests {
         let invoke = flash_full_overlay();
         assert_eq!(invoke.method, "FlashFullOverlay");
         assert_eq!(invoke.argument.as_deref(), Some(""));
+    }
+
+    /// The item split's invokes queued on the tree.
+    fn split_invokes(t: &crate::ui::tree::Tree) -> usize {
+        t.invokes
+            .iter()
+            .filter(|i| {
+                i.movie == "popuplayer" && i.object == "PopupLayer" && i.method == "ShowItemSplitDialogFromGame"
+            })
+            .count()
+    }
+
+    /// 0x0060B9B0: AL = 1 on every path; the message is handled.
+    #[test]
+    fn show_item_split_dialog_is_always_handled() {
+        let mut t = crate::ui::tree::Tree::default();
+        assert!(handle_message_show_item_split_dialog_message(&mut t));
+        assert!(handle_message_show_item_split_dialog_message(&mut t));
+    }
+
+    /// 0x0060B973..0x0060B983: the popup layer (Scene 0x1E) is shown when it is not up.
+    #[test]
+    fn show_item_split_dialog_brings_the_popup_layer_up() {
+        let mut t = crate::ui::tree::Tree::default();
+        assert!(!t.popup);
+        handle_message_show_item_split_dialog_message(&mut t);
+        assert!(t.popup);
+    }
+
+    /// 0x0060B99D..0x0060B9AA: one `PopupLayer.ShowItemSplitDialogFromGame` on the popup layer's movie, no argument.
+    #[test]
+    fn show_item_split_dialog_invokes_the_popup_layer_once_without_argument() {
+        let mut t = crate::ui::tree::Tree::default();
+        handle_message_show_item_split_dialog_message(&mut t);
+        assert_eq!(t.invokes.len(), 1);
+        assert_eq!(split_invokes(&t), 1);
+        assert_eq!(t.invokes[0].argument, None);
+    }
+
+    /// 0x0060B97A: a popup layer already up is not shown again; it stays up and the movie is still invoked once.
+    #[test]
+    fn show_item_split_dialog_over_an_up_popup_layer_keeps_it_up_and_invokes_once() {
+        let mut t = crate::ui::tree::Tree::default();
+        t.popup = true;
+        handle_message_show_item_split_dialog_message(&mut t);
+        assert!(t.popup);
+        assert_eq!(split_invokes(&t), 1);
     }
 }
