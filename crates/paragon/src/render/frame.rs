@@ -2636,8 +2636,8 @@ mod tests {
     }
 
     /// FBParseBind 0x00460CE0: `at N` after a target sets the slot to _wtoi(N) (0x00460E6D), so a word that is no number
-    /// is slot 0; "at" matches in any case (0x00460E31), and an `at` after the slot is not read (state 3 reads only
-    /// "viewport", 0x00460E81).
+    /// is slot 0; "at" matches in any case (0x00460E31). After the slot the state is 3 (0x00460E77), which compares each
+    /// word to "viewport" alone (0x00460E81), so a second `at N` leaves the slot as it is.
     #[test]
     fn fb_parse_bind_0x00460ce0_reads_the_slot_after_at() {
         for (line, slot) in [
@@ -2651,7 +2651,8 @@ mod tests {
     }
 
     /// FBParseBind 0x00460CE0: a back buffer resource (kind 1) binds at its own index (+0x2C, 0x00460DA2), here 1, and
-    /// goes to state 3 (0x00460DA5): an `at N` after it is not read, a viewport after it is.
+    /// goes to state 3 (0x00460DA5), which compares each word to "viewport" alone (0x00460E81): an `at N` after it
+    /// leaves the slot as it is, and `viewport stored` sets mode 2.
     #[test]
     fn fb_parse_bind_0x00460ce0_binds_a_back_buffer_resource_at_its_own_index() {
         assert_eq!(the_bind("bind Depth"), (resource("Depth"), 1, 0));
