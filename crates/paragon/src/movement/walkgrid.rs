@@ -3486,6 +3486,32 @@ pub(crate) mod tests {
         assert_eq!(g.placeable_counter(4, 4), 0);
     }
 
+    /// `LookAheadApproach` (0x00A62C90) tests its lines with `CanWalkStraightInArea` (0x00A46760) flags 1, 1: a creature's stamp
+    /// (kind 6 for class 0) and the placeable counter do not block the line, a wall (kind 7, kind 8 and up) does.
+    #[test]
+    fn the_look_aheads_straight_walk_ignores_stamps_and_the_counter_but_not_walls() {
+        let mut g = make(vec![0u8; 100], 10);
+        let (a, b) = (g.centre(4, 1).truncate(), g.centre(4, 8).truncate());
+        let class0 = Mover {
+            size: 0.5,
+            class: 0,
+            budget: None,
+        };
+        let look_ahead = |g: &WalkGrid| g.direct_flagged(a, b, class0, true, true);
+        g.set_kind(4, 4, 6);
+        assert!(!g.direct(a, b, class0));
+        assert!(look_ahead(&g), "a stamp does not block");
+        g.set_kind(4, 4, 0);
+        g.add_counter(4, 4);
+        assert!(!g.direct(a, b, class0));
+        assert!(look_ahead(&g), "the counter is not asked");
+        g.remove_counter(4, 4);
+        g.set_kind(4, 4, 7);
+        assert!(!look_ahead(&g), "kind 7 blocks");
+        g.set_kind(4, 4, 8);
+        assert!(!look_ahead(&g), "kind 8 blocks");
+    }
+
     /// Fixture: the counter of a cell two traps counted.
     const BOTH_COUNTED: u8 = 2;
     /// Fixture: a trap placeable's id.

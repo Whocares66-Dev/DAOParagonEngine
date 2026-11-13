@@ -660,6 +660,86 @@ mod tests {
         assert_eq!(path, vec![five()[0], target]);
     }
 
+    /// `LookAheadApproach` (0x00A62C90) scans from the end and stops at the first blocked waypoint (0x00A62D38 JZ): the target goes
+    /// after the earliest of the clear run, here a waypoint past the next one, and the waypoints after it are dropped.
+    #[test]
+    fn the_look_ahead_stops_at_the_first_blocked_waypoint_from_the_end() {
+        let mut path = vec![
+            [0.0, 0.0, 0.0],
+            [0.0, 0.5, 0.0],
+            [0.0, 4.0, 0.0],
+            [6.0, 4.0, 0.0],
+            [6.0, 0.0, 0.0],
+        ];
+        let target = [7.0, 0.0, 0.0];
+        assert!(look_ahead_approach(
+            &mut path,
+            1,
+            [0.0, 5.0, 0.0],
+            target,
+            LOOK_AHEAD_BUDGET,
+            walled,
+            || 0.0
+        ));
+        assert_eq!(path, vec![[0.0, 0.0, 0.0], [0.0, 0.5, 0.0], [0.0, 4.0, 0.0], target]);
+    }
+
+    /// `LookAheadApproach` (0x00A62C90): only the last waypoint clear, the index after it is the path's length, and
+    /// `SetWaypointAndTruncate` (0x00A483CB JGE to push_back) appends the target, dropping nothing.
+    #[test]
+    fn the_look_ahead_appends_the_target_where_only_the_last_waypoint_sees_it() {
+        let mut path = detour();
+        let last = [6.0, 0.0, 0.0];
+        let target = [7.0, 0.0, 0.0];
+        assert!(look_ahead_approach(
+            &mut path,
+            1,
+            [0.0; 3],
+            target,
+            LOOK_AHEAD_BUDGET,
+            |a, _| a == last,
+            || 0.0
+        ));
+        let mut expected = detour();
+        expected.push(target);
+        assert_eq!(path, expected);
+    }
+
+    /// `LookAheadApproach` (0x00A62C90) reads its timer after a clear waypoint is kept, and stops once the time is at the budget,
+    /// equal included (0x00A62D4C FCOMPP; `TEST AH,0x41; JNP`); under it the scan goes on.
+    #[test]
+    fn the_look_ahead_stops_at_a_time_equal_to_its_budget() {
+        let target = [7.0, 0.0, 0.0];
+        let mut path = detour();
+        assert!(look_ahead_approach(
+            &mut path,
+            1,
+            [0.0, 5.0, 0.0],
+            target,
+            LOOK_AHEAD_BUDGET,
+            walled,
+            || LOOK_AHEAD_BUDGET
+        ));
+        let mut expected = detour();
+        expected.push(target);
+        assert_eq!(path, expected, "the last waypoint kept, the scan stopped there");
+        let mut path = detour();
+        assert!(look_ahead_approach(
+            &mut path,
+            1,
+            [0.0, 5.0, 0.0],
+            target,
+            LOOK_AHEAD_BUDGET,
+            walled,
+            || LOOK_AHEAD_BUDGET * 0.5
+        ));
+        assert_eq!(
+            path,
+            vec![[0.0, 0.0, 0.0], target],
+            "under the budget the scan reaches the next waypoint"
+        );
+    }
+
     /// `Path::SetWaypointAndTruncate` (0x00A483A0) given an index at the path's end appends the value (push_back at
     /// 0x00A4842F) and keeps every waypoint: the budget is spent after the last waypoint is tried, so the target goes after
     /// it.
