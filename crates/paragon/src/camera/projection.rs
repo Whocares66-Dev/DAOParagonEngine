@@ -243,21 +243,117 @@ mod tests {
         assert!((stretched - (16.0 / 9.0) / (4.0 / 3.0)).abs() < 1e-4);
     }
 
-    /// The built matrix takes the near plane to depth 0 and the far one to 1, and divides only the x term by the aspect and
-    /// the factor (the angle is the vertical one).
+    /// Fixture: a vertical field of view, radians.
+    const BUILT_FOV: f32 = 1.2;
+    /// Fixture: a viewport's aspect.
+    const BUILT_ASPECT: f32 = 1.6;
+    /// Fixture: the planes.
+    const BUILT_NEAR: f32 = 0.5;
+    const BUILT_FAR: f32 = 128.5;
+
+    /// Fixture: the built matrix's element at `row`, `column` (column vectors).
+    fn built(m: Mat4, row: usize, column: usize) -> f32 {
+        m.col(column)[row]
+    }
+
+    /// `PerspectiveFovRH` (0x004D3A60 to 0x004D3AA7): m11 is the cotangent of half the angle, which is the whole vertical
+    /// one; neither the aspect nor the factor nor the planes touch it.
     #[test]
-    fn the_projection_is_right_handed_with_depth_zero_to_one() {
-        let (fov, aspect, factor) = (60f32.to_radians(), 16.0 / 9.0, 1.25);
-        let m = projection(fov, aspect, factor, AREA_NEAR, AREA_FAR);
-        let near = m * Vec4::new(0.0, 0.0, -AREA_NEAR, 1.0);
-        let far = m * Vec4::new(0.0, 0.0, -AREA_FAR, 1.0);
+    fn the_projections_m11_is_the_cotangent_of_half_the_vertical_angle() {
+        let cot = 1.0 / (BUILT_FOV * 0.5).tan();
+        assert_eq!(
+            built(projection(BUILT_FOV, BUILT_ASPECT, 1.0, BUILT_NEAR, BUILT_FAR), 1, 1),
+            cot
+        );
+        assert_eq!(built(projection(BUILT_FOV, 2.0, 1.25, 1.0, 10.0), 1, 1), cot);
+        // A quarter turn's half is 45 degrees: a cotangent of 1.
+        let quarter = built(
+            projection(std::f32::consts::FRAC_PI_2, 1.0, 1.0, BUILT_NEAR, BUILT_FAR),
+            1,
+            1,
+        );
+        assert!((quarter - 1.0).abs() < 1e-6);
+        // A point at the top of the view lands on y = 1.
+        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.0, BUILT_NEAR, BUILT_FAR);
+        let top = m * Vec4::new(0.0, 10.0 * (BUILT_FOV * 0.5).tan(), -10.0, 1.0);
+        assert!((top.y / top.w - 1.0).abs() < 1e-5);
+    }
+
+    /// `PerspectiveFovRH` (0x004D3A9F): m00 is the cotangent over the aspect it is passed, which `BuildProjection`
+    /// (0x00A25AF7) makes the viewport's aspect times the pixel-aspect factor.
+    #[test]
+    fn the_projections_m00_is_the_cotangent_over_the_aspect_times_the_factor() {
+        let cot = 1.0 / (BUILT_FOV * 0.5).tan();
+        assert_eq!(
+            built(projection(BUILT_FOV, BUILT_ASPECT, 1.0, BUILT_NEAR, BUILT_FAR), 0, 0),
+            cot / BUILT_ASPECT
+        );
+        assert_eq!(built(projection(BUILT_FOV, 1.0, 1.0, BUILT_NEAR, BUILT_FAR), 0, 0), cot);
+        // The factor multiplies the aspect: 1.5 x 2 is an aspect of 3.
+        assert_eq!(
+            built(projection(BUILT_FOV, 1.5, 2.0, BUILT_NEAR, BUILT_FAR), 0, 0),
+            cot / 3.0
+        );
+        assert_eq!(
+            projection(BUILT_FOV, 1.5, 2.0, BUILT_NEAR, BUILT_FAR),
+            projection(BUILT_FOV, 3.0, 1.0, BUILT_NEAR, BUILT_FAR)
+        );
+        // A point at the right of the view lands on x = 1.
+        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.25, BUILT_NEAR, BUILT_FAR);
+        let right = m * Vec4::new(10.0 * (BUILT_FOV * 0.5).tan() * BUILT_ASPECT * 1.25, 0.0, -10.0, 1.0);
+        assert!((right.x / right.w - 1.0).abs() < 1e-5);
+    }
+
+    /// `PerspectiveFovRH` (0x004D3AB6 to 0x004D3ABC): m22 is far / (near - far), which with m23 takes the near plane to
+    /// depth 0 and the far one to 1.
+    #[test]
+    fn the_projections_m22_is_the_far_plane_over_near_less_far() {
+        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.0, BUILT_NEAR, BUILT_FAR);
+        assert_eq!(built(m, 2, 2), BUILT_FAR / (BUILT_NEAR - BUILT_FAR));
+        assert_eq!(built(projection(BUILT_FOV, BUILT_ASPECT, 1.0, 1.0, 5.0), 2, 2), -1.25);
+        let near = m * Vec4::new(0.0, 0.0, -BUILT_NEAR, 1.0);
+        let far = m * Vec4::new(0.0, 0.0, -BUILT_FAR, 1.0);
         assert!((near.z / near.w).abs() < 1e-5);
         assert!((far.z / far.w - 1.0).abs() < 1e-5);
-        assert_eq!(near.w, AREA_NEAR);
-        let top = m * Vec4::new(0.0, 10.0 * (fov / 2.0).tan(), -10.0, 1.0);
-        assert!((top.y / top.w - 1.0).abs() < 1e-5);
-        let right = m * Vec4::new(10.0 * (fov / 2.0).tan() * aspect * factor, 0.0, -10.0, 1.0);
-        assert!((right.x / right.w - 1.0).abs() < 1e-5);
+        // The area's own planes.
+        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.0, AREA_NEAR, AREA_FAR);
+        assert_eq!(built(m, 2, 2), AREA_FAR / (AREA_NEAR - AREA_FAR));
+    }
+
+    /// `PerspectiveFovRH` (0x004D3AC8 to 0x004D3ACC): the element at row 2, column 3 is near x far / (near - far).
+    #[test]
+    fn the_projections_m23_is_near_times_far_over_near_less_far() {
+        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.0, BUILT_NEAR, BUILT_FAR);
+        assert_eq!(built(m, 2, 3), BUILT_NEAR * BUILT_FAR / (BUILT_NEAR - BUILT_FAR));
+        assert_eq!(built(projection(BUILT_FOV, BUILT_ASPECT, 1.0, 1.0, 5.0), 2, 3), -1.25);
+        assert_eq!(built(projection(BUILT_FOV, BUILT_ASPECT, 1.0, 2.0, 6.0), 2, 3), -3.0);
+    }
+
+    /// `PerspectiveFovRH` (0x004D3ABF to 0x004D3AC5, the float at 0x00AE2E00): the element at row 3, column 2 is -1, so
+    /// the clip w is the distance ahead, down -z.
+    #[test]
+    fn the_projections_m32_is_minus_one() {
+        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.25, BUILT_NEAR, BUILT_FAR);
+        assert_eq!(built(m, 3, 2), -1.0);
+        assert_eq!((m * Vec4::new(3.0, -4.0, -7.0, 1.0)).w, 7.0);
+        assert_eq!((m * Vec4::new(0.0, 0.0, -BUILT_NEAR, 1.0)).w, BUILT_NEAR);
+    }
+
+    /// `PerspectiveFovRH` (the 0x40-byte memset, 0x004D3A86 to 0x004D3A91): the five elements it writes aside, the matrix
+    /// is zeros, the last one (row 3, column 3) included.
+    #[test]
+    fn the_projections_other_elements_are_zero() {
+        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.25, BUILT_NEAR, BUILT_FAR);
+        let written = [(0, 0), (1, 1), (2, 2), (2, 3), (3, 2)];
+        for row in 0..4 {
+            for column in 0..4 {
+                if written.contains(&(row, column)) {
+                    assert_ne!(built(m, row, column), 0.0, "{row}, {column}");
+                } else {
+                    assert_eq!(built(m, row, column), 0.0, "{row}, {column}");
+                }
+            }
+        }
     }
 
     /// `ICameraInternal::GetFar` (0x00465760) gives back the stored far plane as it is, no clamp and no default: the area's
