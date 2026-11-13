@@ -1006,6 +1006,143 @@ mod tests {
         assert_eq!(v.heroes[1].name, "Surana");
     }
 
+    /// The 11 attribute names `HeroInfo::HeroInfo` (0x006CCF30) registers, in its order (0x006CD187 to 0x006CD555).
+    const HERO_INFO_NAMES: [&str; 11] = [
+        "Level",
+        "Name",
+        "Class",
+        "ClassID",
+        "Race",
+        "Gender",
+        "Background",
+        "LastPlayed",
+        "TimePlayed",
+        "LastLocation",
+        "Screenshot",
+    ];
+
+    fn new_hero(folder: &str) -> HeroEntry {
+        HeroEntry {
+            folder: folder.into(),
+            ..Default::default()
+        }
+    }
+
+    /// `HeroInfo::HeroInfo` (0x006CCF30) copies the folder it is given into +0x98 (0x006CCFE3), the key choosing the hero
+    /// makes current (`ResetForPregame` 0x006D086F), and leaves Name empty: only AddHero fills it afterwards.
+    #[test]
+    fn hero_info_0x006ccf30_keeps_the_folder_given() {
+        let entry = new_hero("Surana");
+        assert_eq!(entry.folder, "Surana");
+        assert_eq!(
+            entry.field(&["Name"]).as_deref(),
+            Some(""),
+            "the folder is not the name"
+        );
+        let mut v = SaveView {
+            heroes: vec![entry],
+            ..Default::default()
+        };
+        v.reset_for_pregame();
+        assert_eq!(v.hero, "Surana");
+    }
+
+    /// Level and ClassID are int attributes built from a zeroed local (0x006CCFA7, 0x006CD028): both read 0.
+    #[test]
+    fn hero_info_0x006ccf30_starts_level_and_class_id_at_zero() {
+        let entry = new_hero("Surana");
+        assert_eq!(entry.field(&["Level"]).as_deref(), Some("0"));
+        assert_eq!(entry.field(&["ClassID"]).as_deref(), Some("0"));
+    }
+
+    /// Name, LastPlayed, TimePlayed, Screenshot and LastLocation are ECString attributes built from empty wstrings
+    /// (0x006CCFC5, 0x006CD0BF, 0x006CD0E7, 0x006CD10F, 0x006CD137).
+    #[test]
+    fn hero_info_0x006ccf30_starts_its_strings_empty() {
+        let entry = new_hero("Surana");
+        for name in ["Name", "LastPlayed", "TimePlayed", "Screenshot", "LastLocation"] {
+            assert_eq!(entry.field(&[name]).as_deref(), Some(""), "{name}");
+        }
+    }
+
+    /// Class, Race, Gender and Background are TlkString attributes built from default LocStrings (0x006CD002, 0x006CD047,
+    /// 0x006CD06F, 0x006CD097): empty.
+    #[test]
+    fn hero_info_0x006ccf30_starts_its_tlk_strings_empty() {
+        let entry = new_hero("Surana");
+        for name in ["Class", "Race", "Gender", "Background"] {
+            assert_eq!(entry.field(&[name]).as_deref(), Some(""), "{name}");
+        }
+    }
+
+    /// Exactly the 11 names are registered (0x006CD187 to 0x006CD555); any other, or one in another case, finds nothing.
+    #[test]
+    fn hero_info_0x006ccf30_answers_exactly_its_eleven_names() {
+        let entry = new_hero("Surana");
+        for name in HERO_INFO_NAMES {
+            assert!(entry.field(&[name]).is_some(), "{name}");
+        }
+        for name in ["name", "LEVEL", "Location", "Area", "Slot", "Story", ""] {
+            assert_eq!(entry.field(&[name]), None, "{name}");
+        }
+        assert_eq!(entry.field(&[]), None);
+        assert_eq!(entry.field(&["Name", "Name"]), None, "a member has no members");
+    }
+
+    /// Each name reads its own member: LastLocation +0x20C (0x006CD4DA) and Screenshot +0x1E4 (0x006CD539) are not swapped
+    /// though stored the other way round; LastPlayed +0x194, TimePlayed +0x1BC; the ints read as decimal text.
+    #[test]
+    fn hero_info_0x006ccf30_maps_each_name_to_its_own_field() {
+        let entry = HeroEntry {
+            name: "n".into(),
+            folder: "f".into(),
+            race: "r".into(),
+            gender: "g".into(),
+            background: "b".into(),
+            class: "c".into(),
+            class_id: 3,
+            level: 12,
+            time_played: "tp".into(),
+            last_played: "lp".into(),
+            location: "loc".into(),
+            screenshot: "shot".into(),
+        };
+        let expected = [
+            ("Level", "12"),
+            ("Name", "n"),
+            ("Class", "c"),
+            ("ClassID", "3"),
+            ("Race", "r"),
+            ("Gender", "g"),
+            ("Background", "b"),
+            ("LastPlayed", "lp"),
+            ("TimePlayed", "tp"),
+            ("LastLocation", "loc"),
+            ("Screenshot", "shot"),
+        ];
+        for (name, value) in expected {
+            assert_eq!(entry.field(&[name]).as_deref(), Some(value), "{name}");
+        }
+        let negative = HeroEntry {
+            level: -1,
+            ..new_hero("f")
+        };
+        assert_eq!(negative.field(&["Level"]).as_deref(), Some("-1"));
+    }
+
+    /// The folder (+0x98) is a plain wstring, not registered (0x006CCFE3): no name reads it, not even one like a folder's.
+    #[test]
+    fn hero_info_0x006ccf30_registers_no_name_for_the_folder() {
+        let entry = new_hero("UniqueFolder");
+        for name in HERO_INFO_NAMES
+            .iter()
+            .copied()
+            .chain(["Folder", "Dir", "CurrentHeroDir"])
+        {
+            assert_ne!(entry.field(&[name]).as_deref(), Some("UniqueFolder"), "{name}");
+        }
+    }
+
     /// `SaveLoadProxy::SetFlag_0x170` (0x006CBA90) stores its argument in ImportItemIssues (+0x170, the write at 0x006CBAA2),
     /// true or false whatever the flag held, and the value stays until the next call.
     #[test]
