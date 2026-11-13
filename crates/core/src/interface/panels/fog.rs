@@ -441,6 +441,45 @@ mod tests {
         );
     }
 
+    /// 0x007C9698, 0x007C969F: a cell with a coordinate below zero is outside, even with every bit set.
+    #[test]
+    fn a_cell_below_zero_is_not_in_the_grid() {
+        // 60 by 30 m: 10 by 5 cells.
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        g.set_all(true);
+        assert!(!g.is_set((-1, 0)));
+        assert!(!g.is_set((0, -1)));
+        assert!(!g.is_set((-1, -1)));
+    }
+
+    /// 0x007C96A4, 0x007C96A9: a cell at or past the width or the height is outside, though its bit index lands on a bit of
+    /// the grid's own bytes; a place on the right edge marks nothing.
+    #[test]
+    fn a_cell_at_the_width_or_height_is_not_in_the_grid() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert_eq!((g.w, g.h), (10, 5));
+        // (60, 12) is the cell (10, 2): its index 30 is the cell (0, 3)'s.
+        assert!(!g.mark_position(60.0, 12.0));
+        assert_eq!(g.count(), 0);
+        assert!(!g.is_set((0, 3)));
+        g.set_all(true);
+        assert!(!g.is_set((10, 0)));
+        assert!(!g.is_set((0, 5)));
+        assert!(!g.is_set((10, 5)));
+    }
+
+    /// 0x007C96AB: every cell from (0, 0) to (W - 1, H - 1) is inside; the corners mark and read as explored.
+    #[test]
+    fn the_corner_cells_are_in_the_grid() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(0.0, 0.0));
+        assert!(g.mark_position(54.0, 24.0));
+        assert!(g.is_set((0, 0)) && g.is_set((9, 4)));
+        assert_eq!(g.count(), 2);
+        g.set_all(true);
+        assert!((0..10).all(|x| (0..5).all(|y| g.is_set((x, y)))));
+    }
+
     /// The mask's alpha where a point of the brush quad (in its own units, y up) lands, for the one stamp of a 180 m wide map
     /// explored at (90, 90): clip (0, 0), pixel (128, 128), 128 pixels on a side, turned by 38 degrees.
     fn stamped(brush: &[u8], w: usize, h: usize, (qx, qy): (f64, f64)) -> u8 {
