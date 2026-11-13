@@ -585,6 +585,65 @@ mod tests {
         assert!(t > seconds - 0.05);
     }
 
+    /// `HasBehaviour` (0x006C29F0) answers true for a record of the kind (+0, 0x006C2A66) and the key (+4, 0x006C2A3A) asked;
+    /// `IsPositionBlending` (0x006C3240) asks it for the position blend under its key.
+    #[test]
+    fn has_behaviour_finds_a_record_of_that_kind_and_key() {
+        let mut rig = Rig::default();
+        rig.add_behaviour(LOOK_AT, LOOK_AT_KEY);
+        assert!(rig.has_behaviour(LOOK_AT, LOOK_AT_KEY));
+        assert!(!rig.is_position_blending());
+        rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
+        assert!(rig.has_behaviour(POSITION_BLEND, POSITION_KEY));
+        assert!(rig.is_position_blending());
+    }
+
+    /// A record of the key but another kind, or of the kind under another key, is passed by (0x006C2A3D, 0x006C2A68): with
+    /// none that has both the answer is false (0x006C2A7B).
+    #[test]
+    fn has_behaviour_needs_both_the_kind_and_the_key() {
+        let mut rig = Rig::default();
+        rig.add_behaviour(ORBIT, 2);
+        rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
+        assert!(!rig.has_behaviour(ORBIT, FOV_KEY));
+        assert!(!rig.has_behaviour(SCALAR_BLEND, 2));
+        assert!(!rig.has_behaviour(LOOK_AT, 2));
+        assert!(!rig.has_behaviour(ORBIT, 7));
+        // A rotation blend under the position blend's key is not a position blend.
+        rig.add_behaviour(ROTATION_BLEND, POSITION_KEY);
+        assert!(!rig.is_position_blending());
+    }
+
+    /// An empty list answers false: never filled (0x006C2A08) or emptied (0x006C2A17).
+    #[test]
+    fn has_behaviour_of_an_empty_list_is_false() {
+        let mut rig = Rig::default();
+        assert!(!rig.has_behaviour(POSITION_BLEND, POSITION_KEY));
+        rig.add_behaviour(LOOK_AT, LOOK_AT_KEY);
+        rig.release_all_behaviours();
+        assert!(!rig.has_behaviour(LOOK_AT, LOOK_AT_KEY));
+        rig.add_behaviour(ORBIT, 2);
+        rig.remove_behaviour(ORBIT, 2);
+        assert!(!rig.has_behaviour(ORBIT, 2));
+    }
+
+    /// The walk goes over the whole list (0x006C29FE to 0x006C2A6A), so a record is found at any place: first, between and
+    /// last, after records of lower keys.
+    #[test]
+    fn has_behaviour_searches_the_whole_list() {
+        let mut rig = Rig::default();
+        rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
+        rig.add_behaviour(ORBIT, 2);
+        rig.add_behaviour(LOOK_AT, LOOK_AT_KEY);
+        rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
+        rig.add_behaviour(CUTSCENE_CAMERA, 9);
+        let keys: Vec<i32> = rig.behaviours().iter().map(|b| b.key).collect();
+        assert_eq!(keys, [POSITION_KEY, LOOK_AT_KEY, 2, FOV_KEY, 9]);
+        for b in rig.behaviours().to_vec() {
+            assert!(rig.has_behaviour(b.kind, b.key), "{b:?}");
+        }
+    }
+
     /// `CameraRigBehaviour::CameraRigBehaviour` (0x006C23F0) clears every record the pool hands out: a new record holds no
     /// data, also where it takes the place of a filled one under its key, and running it moves nothing.
     #[test]
