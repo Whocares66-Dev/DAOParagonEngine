@@ -136,6 +136,8 @@ const BIT_ENEMY: i32 = 4; // 0x007AC000
 const BIT_OTHER: i32 = 2; // 0x007AC000
 /// The creature `ListTacticAbilities` asks for when its argument has no number: the preset 0xFFFFFFFF (0x0071504F).
 pub const LIST_TACTIC_ABILITIES_NO_CREATURE: u32 = 0xFFFF_FFFF;
+/// The creature `ListTacticActions` asks for when its argument has no number: the preset 0xFFFFFFFF (0x00714E9F).
+pub const LIST_TACTIC_ACTIONS_NO_CREATURE: u32 = 0xFFFF_FFFF;
 /// The character `ListTacticConditions` splits its argument at, its first one only: a space, 0x20 (0x00714B65).
 pub const LIST_TACTIC_CONDITIONS_SEPARATOR: char = ' ';
 /// `IsCommandValid`'s "no item" (0x007B00FE compares the item with -1).
@@ -294,6 +296,28 @@ impl Lists<'_> {
             })
             .map(|r| r.id)
             .collect()
+    }
+
+    /// `GuiFSCommand::ListTacticActions` 0x00714E20, "<creature> <target> <base>": the command types `ListCommands`
+    /// (0x007AFE80, [`Self::actions`]) offers, the ids the movie gets as `_root.fsc_retval`'s int array (0x00714F42),
+    /// an empty list as an empty array. The three are read in turn from one wide stringstream, the creature as an
+    /// unsigned int (0x00714EA7, [`crate::read_unsigned`]), the target and base as ints (0x00714EBD, 0x00714ED3,
+    /// [`crate::read_int`]); one that finds no number keeps its preset and the stream reads nothing more: the creature
+    /// [`LIST_TACTIC_ACTIONS_NO_CREATURE`], the target and base 0 (0x00714EB5, 0x00714ECB).
+    pub fn list_tactic_actions(&self, args: &str) -> Vec<i32> {
+        let mut rest = args;
+        let mut creature = LIST_TACTIC_ACTIONS_NO_CREATURE;
+        let (mut target, mut base) = (0, 0);
+        if let Some(c) = crate::read_unsigned(&mut rest) {
+            creature = c;
+            if let Some(t) = crate::read_int(&mut rest) {
+                target = t;
+                if let Some(b) = crate::read_int(&mut rest) {
+                    base = b;
+                }
+            }
+        }
+        self.actions(creature, target, base)
     }
 
     /// 0x007AED50: the creature's abilities whose UseType is 4 and ShowInTactics is set; with a base condition whose
@@ -893,6 +917,204 @@ mod tests {
         );
         assert_eq!(
             list_tactic_abilities(&[member(&[1, 3])], &format!("{CREATURE} 1 {FILTERING_BASE}")),
+            Vec::<i32>::new()
+        );
+    }
+
+    /// Fixture command types (141), in row order: a mode command (UseType 2), one used everywhere (UseType 0), an ability
+    /// command (UseType 4), one valid only for target bit 2, one of UseType 3 (never offered), one not for the AI.
+    const MODE_COMMAND: i32 = 30;
+    const ALWAYS_COMMAND: i32 = 10;
+    const ABILITY_COMMAND: i32 = 20;
+    const OTHER_ONLY_COMMAND: i32 = 40;
+    const NEVER_COMMAND: i32 = 50;
+    const NOT_AI_COMMAND: i32 = 60;
+    /// Fixture target types (140): 0 with mask 2 (so the preset target is seen), 1 with mask 1, 2 with mask 2, and 3 with
+    /// mask 8, which no command is valid for.
+    const NO_COMMAND_TARGET: i32 = 3;
+
+    /// The fixture's tables with target and command types; the creature's ability 1 (UseType 4, no AOE) offers the
+    /// ability command except under the filtering base, its ability 5 (UseType 2) the mode command.
+    fn action_tables() -> Tables {
+        let mut t = tables();
+        t.targets = [(0, 2), (1, 1), (2, 2), (NO_COMMAND_TARGET, 8)]
+            .into_iter()
+            .map(|(id, mask)| Row {
+                id,
+                mask,
+                ..Row::default()
+            })
+            .collect();
+        t.commands = [
+            (MODE_COMMAND, 1, 7, 2),
+            (ALWAYS_COMMAND, 1, 7, 0),
+            (ABILITY_COMMAND, 1, 7, 4),
+            (OTHER_ONLY_COMMAND, 1, 2, 0),
+            (NEVER_COMMAND, 1, 7, 3),
+            (NOT_AI_COMMAND, 0, 7, 0),
+        ]
+        .into_iter()
+        .map(|(id, follower_ai, mask, use_type)| Row {
+            id,
+            follower_ai,
+            mask,
+            use_type,
+            ..Row::default()
+        })
+        .collect();
+        t
+    }
+
+    /// `ListTacticActions` 0x00714E20 over the action tables and these members, given its argument.
+    fn list_tactic_actions(members: &[Member], args: &str) -> Vec<i32> {
+        let tables = action_tables();
+        let ability = |a| ability_columns(a);
+        Lists {
+            ability: &ability,
+            tables: &tables,
+            members,
+            pool: &[],
+            hero: 0,
+            party_items: &[],
+        }
+        .list_tactic_actions(args)
+    }
+
+    /// The creature with an ability command's ability (1) and a mode (5).
+    fn acting() -> [Member; 1] {
+        [member(&[1, 5])]
+    }
+
+    /// 0x00714E20 reads "<creature> <target> <base>" in turn from one stream: blanks skipped before each, a sign and
+    /// decimal digits up to the first other character.
+    #[test]
+    fn list_tactic_actions_reads_creature_target_and_base_in_turn() {
+        let all = [MODE_COMMAND, ALWAYS_COMMAND, ABILITY_COMMAND, OTHER_ONLY_COMMAND];
+        let filtered = [MODE_COMMAND, ALWAYS_COMMAND, OTHER_ONLY_COMMAND];
+        assert_eq!(list_tactic_actions(&acting(), &format!("{CREATURE} 2 0")), all);
+        assert_eq!(list_tactic_actions(&acting(), &format!("  {CREATURE}\t2   0")), all);
+        assert_eq!(
+            list_tactic_actions(&acting(), &format!("+{CREATURE} +2 +{FILTERING_BASE}junk")),
+            filtered
+        );
+        assert_eq!(
+            list_tactic_actions(&acting(), &format!("{CREATURE} 2 {FILTERING_BASE}")),
+            filtered
+        );
+        assert_eq!(
+            list_tactic_actions(&acting(), &format!("{CREATURE} 1 0")),
+            [MODE_COMMAND, ALWAYS_COMMAND, ABILITY_COMMAND]
+        );
+    }
+
+    /// 0x00714E20: a value whose read finds no number keeps its preset, the creature 0xFFFFFFFF (0x00714E9F), the target
+    /// (0x00714EB5) and base (0x00714ECB) 0.
+    #[test]
+    fn list_tactic_actions_keeps_the_presets_without_numbers() {
+        let all = [MODE_COMMAND, ALWAYS_COMMAND, ABILITY_COMMAND, OTHER_ONLY_COMMAND];
+        let preset = Member {
+            id: LIST_TACTIC_ACTIONS_NO_CREATURE,
+            ..member(&[1, 5])
+        };
+        assert_eq!(list_tactic_actions(std::slice::from_ref(&preset), ""), all);
+        assert_eq!(list_tactic_actions(std::slice::from_ref(&preset), "x"), all);
+        assert_eq!(list_tactic_actions(&acting(), ""), [ALWAYS_COMMAND, OTHER_ONLY_COMMAND]);
+        assert_eq!(list_tactic_actions(&acting(), &CREATURE.to_string()), all);
+        assert_eq!(list_tactic_actions(&acting(), &format!("{CREATURE} 2")), all);
+    }
+
+    /// 0x00714E20: after a failed read the stream reads nothing more; a number that follows is not taken.
+    #[test]
+    fn list_tactic_actions_reads_nothing_after_a_failure() {
+        let all = [MODE_COMMAND, ALWAYS_COMMAND, ABILITY_COMMAND, OTHER_ONLY_COMMAND];
+        // Target 1 would drop the target-2-only command; the filtering base the ability command.
+        assert_eq!(list_tactic_actions(&acting(), &format!("{CREATURE} x 1")), all);
+        assert_eq!(
+            list_tactic_actions(&acting(), &format!("{CREATURE} 2.5 {FILTERING_BASE}")),
+            all
+        );
+        assert_eq!(
+            list_tactic_actions(&acting(), &format!("x {CREATURE} 2 0")),
+            [ALWAYS_COMMAND, OTHER_ONLY_COMMAND]
+        );
+    }
+
+    /// 0x00714E20: an int read past the int range fails (0x004110F0), not wrapped; the unsigned creature read negates a
+    /// minus modulo 2^32 (0x00454190) and fails past the unsigned range.
+    #[test]
+    fn list_tactic_actions_fails_ints_past_their_range_and_wraps_a_negative_creature() {
+        let all = [MODE_COMMAND, ALWAYS_COMMAND, ABILITY_COMMAND, OTHER_ONLY_COMMAND];
+        let on_self = [MODE_COMMAND, ALWAYS_COMMAND, ABILITY_COMMAND];
+        // 2^32 + 1 would wrap to target 1.
+        assert_eq!(list_tactic_actions(&acting(), &format!("{CREATURE} 4294967297 0")), all);
+        assert_eq!(
+            list_tactic_actions(&acting(), &format!("{CREATURE} -2147483649 0")),
+            all
+        );
+        // 2^32 + 10 would wrap to the filtering base.
+        assert_eq!(
+            list_tactic_actions(&acting(), &format!("{CREATURE} 1 4294967306")),
+            on_self
+        );
+        assert_eq!(
+            list_tactic_actions(&acting(), &format!("{CREATURE} 1 -2147483648")),
+            on_self
+        );
+        assert_eq!(
+            list_tactic_actions(&acting(), &format!("-{} 1 0", (1u64 << 32) - u64::from(CREATURE))),
+            on_self
+        );
+        let preset = Member {
+            id: LIST_TACTIC_ACTIONS_NO_CREATURE,
+            ..member(&[1, 5])
+        };
+        assert_eq!(list_tactic_actions(std::slice::from_ref(&preset), "-1 1 0"), on_self);
+        // Past an unsigned int: the creature and target keep their presets (target 0, mask 2), not creature 0, target 1.
+        assert_eq!(list_tactic_actions(&[preset], "4294967296 1 0"), all);
+    }
+
+    /// 0x00714E20 gives `ListCommands` (0x00714EFF) the creature, target and base in that order, and answers every id it
+    /// lists in the command table's row order.
+    #[test]
+    fn list_tactic_actions_answers_list_commands_in_order() {
+        assert_eq!(
+            list_tactic_actions(&acting(), &format!("{CREATURE} 1 {FILTERING_BASE}")),
+            [MODE_COMMAND, ALWAYS_COMMAND]
+        );
+        // The base where the target goes: no such target type.
+        assert!(list_tactic_actions(&acting(), &format!("{CREATURE} {FILTERING_BASE} 1")).is_empty());
+        // Another creature: no ability or mode, so neither command that uses one.
+        assert_eq!(
+            list_tactic_actions(&acting(), &format!("{} 1 0", CREATURE + 1)),
+            [ALWAYS_COMMAND]
+        );
+        let only_mode = [member(&[5])];
+        assert_eq!(
+            list_tactic_actions(&only_mode, &format!("{CREATURE} 1 0")),
+            [MODE_COMMAND, ALWAYS_COMMAND]
+        );
+        let only_ability = [member(&[1])];
+        assert_eq!(
+            list_tactic_actions(&only_ability, &format!("{CREATURE} 1 0")),
+            [ALWAYS_COMMAND, ABILITY_COMMAND]
+        );
+        let none_listed = [NEVER_COMMAND, NOT_AI_COMMAND];
+        assert!(
+            list_tactic_actions(&acting(), &format!("{CREATURE} 2 0"))
+                .iter()
+                .all(|c| !none_listed.contains(c))
+        );
+    }
+
+    /// 0x00714E20 with nothing listed still answers an empty array (count 0, 0x00714F2A/0x00714F2C).
+    #[test]
+    fn list_tactic_actions_answers_empty_when_nothing_is_listed() {
+        assert_eq!(
+            list_tactic_actions(&acting(), &format!("{CREATURE} 9 0")),
+            Vec::<i32>::new()
+        );
+        assert_eq!(
+            list_tactic_actions(&acting(), &format!("{CREATURE} {NO_COMMAND_TARGET} 0")),
             Vec::<i32>::new()
         );
     }

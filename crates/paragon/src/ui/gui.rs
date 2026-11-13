@@ -2336,11 +2336,6 @@ impl Host for Hook {
             | "ListTacticModalAbilities"
             | "ListTacticItems" => {
                 crate::ui::tactics::make(&mut self.tactics, &self.install);
-                let n: Vec<i64> = args
-                    .split_whitespace()
-                    .filter_map(|a| a.parse::<f64>().ok().map(|v| v as i64))
-                    .collect();
-                let at = |i: usize| n.get(i).copied().unwrap_or(0);
                 let tree = self.tree.lock().unwrap();
                 let ability = |a| crate::ui::tactics::ability_columns(&self.tactics, &self.install, a);
                 let lists = crate::ui::tactics::Lists {
@@ -2351,7 +2346,6 @@ impl Host for Hook {
                     hero: tree.hero,
                     party_items: &tree.party_items,
                 };
-                let creature = at(0) as u32;
                 let (a, b) = match name {
                     // `GuiFSCommand::ListTacticTargets` 0x00714860: target types as `_root.fsc_retval`, ids as `fsc_retval2`.
                     "ListTacticTargets" => {
@@ -2366,7 +2360,8 @@ impl Host for Hook {
                         let (c, ids) = lists.list_tactic_conditions(args);
                         (c, Some(ids))
                     }
-                    "ListTacticActions" => (lists.actions(creature, at(1) as i32, at(2) as i32), None),
+                    // `GuiFSCommand::ListTacticActions` 0x00714E20: the command types as `_root.fsc_retval`.
+                    "ListTacticActions" => (lists.list_tactic_actions(args), None),
                     "ListTacticAbilities" => (lists.list_tactic_abilities(args), None),
                     // `GuiFSCommand::ListTacticModalAbilities` 0x00714D30: the modes as `_root.fsc_retval`.
                     "ListTacticModalAbilities" => (lists.list_tactic_modal_abilities(args), None),
