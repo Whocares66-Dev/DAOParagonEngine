@@ -320,8 +320,12 @@ pub const MODEL_LOADED: i32 = 0;
 /// `OnModelLoaded`'s `CMP EAX, 0x1` (0x006C0635).
 pub const MODEL_LEVEL_SWAPPED: i32 = 1;
 
-/// `CCCreature::OnModelLoaded` (0x006C04C0), the callback `BuildModel` (0x006BDC70) hangs on a combat humanoid's model
-/// (0x006BDD8E) and `OnModelActivated` calls through `OnModelLoadedCallback` (0x006C13B0, `GetCreatureById`: a creature alone).
+/// `CCCreature::OnModelLoaded` (0x006C04C0), the callback `SetAppearance` (0x006C1400) hangs on every creature's model
+/// (0x006C1565; `BuildModel` 0x006BDC70 hangs it again for a combat humanoid, 0x006BDD8E) and `OnModelActivated` calls through
+/// `OnModelLoadedCallback` (0x006C13B0, `GetCreatureById`: a creature alone). A creature is made with its appearance waiting
+/// (`OnCreated` 0x006C2010 -> `LoadAppearance(appearance, struct, 0, 1)` at 0x006C20CD, +0x7BC set at 0x006C1625), so the first
+/// mode's whole body runs once for each creature at its load; the cut-offs for no model (0x006C0513) and no appearance waiting
+/// (0x006C053E) belong to the deferred load, which Paragon does not have.
 ///
 /// - [`MODEL_LOADED`]: the model's place, facing and head parts, the build of the appearance waiting (+0x7BC), the melee rings
 ///   (0x006AC2A0) and the model's shown state (slot 0x140 with `IsActive`) are the host's. Each mode in the stats' list is told to

@@ -138,10 +138,9 @@ pub fn lod_of_band_unavailable(band: Option<i32>, mask: u8) -> usize {
 /// Shows each creature's meshes of the level its band draws and hides the rest, where the level changed. A change after the
 /// first is the exe's model of another level taking over (`AnimModelLods::ActivatePendingModel` 0x00A68910 ->
 /// `AnimBase::OnModelActivated` 0x00A5D660 in mode 1), which calls back `CCCreature::OnModelLoaded` (0x006C04C0,
-/// [`paragon_core::on_model_loaded`]) where `BuildModel` hung the callback, a combat humanoid's model (0x006BDD61).
+/// [`paragon_core::on_model_loaded`]): `SetAppearance` (0x006C1400) hangs the callback on every creature's model (0x006C1565).
 fn show_lod(
     mut world: ResMut<ScriptWorld>,
-    install: Option<Res<crate::world::level::Install>>,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut ModelLods)>,
     objects: Query<&ScriptObject>,
     mut visibility: Query<&mut Visibility>,
@@ -178,14 +177,8 @@ fn show_lod(
             }
         }
     }
-    let Some(install) = install else { return };
     for object in swapped {
-        crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-            // The callback BuildModel hangs on a combat humanoid's model alone (0x006BDD61 to 0x006BDD8E).
-            if paragon_core::combat_humanoid(f, object) {
-                paragon_core::on_model_loaded(f.world, object, paragon_core::MODEL_LEVEL_SWAPPED); // CALL [+0x160] at 0x00A5D6A7
-            }
-        });
+        paragon_core::on_model_loaded(&mut world.0, object, paragon_core::MODEL_LEVEL_SWAPPED); // CALL [+0x160] at 0x00A5D6A7
     }
 }
 
