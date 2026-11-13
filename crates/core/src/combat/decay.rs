@@ -17,9 +17,19 @@ pub const FADE_MS: f64 = 2000.0;
 pub const STEP_LEFT_MS: f64 = 1500.0;
 /// `[0x00C021C4]`'s default: the time from death to decay.
 pub const TOTAL_MS: f64 = 60000.0;
-/// The corpses allowed to wait to fade: `CorpseLimit` (0x007C4BD0) maps GraphicsDetailLevel (0 to 3) to 5, 10,
-/// 15 or 20. Paragon has no such option; the game's default, 3, gives 20.
-pub const DEFAULT_LIMIT: usize = 20;
+/// `GetCorpseLimit`'s answers for GraphicsDetailLevel 0 to 3 (0x007C4BF0, 0x007C4BF9, 0x007C4C02, 0x007C4C0B; the jump
+/// table at 0x007C4C14).
+const CORPSE_LIMITS: [usize; 4] = [5, 10, 15, 20];
+
+/// `CClientOptions::GetCorpseLimit` (0x007C4BD0): the most corpses that may wait to fade, by the graphics detail
+/// (`VideoOptions.GraphicsDetailLevel`, the ClientOptions attribute at +0x4F0): 5, 10, 15 or 20 for 0 to 3, and 0 for
+/// any other level (the unsigned `CMP EAX, 3; JA` at 0x007C4BE7 to `ESI`, cleared at 0x007C4BDD), a negative one included.
+pub fn get_corpse_limit(graphics_detail_level: i32) -> usize {
+    usize::try_from(graphics_detail_level)
+        .ok()
+        .and_then(|level| CORPSE_LIMITS.get(level).copied())
+        .unwrap_or(0)
+}
 /// With no body bag, a corpse waits this long dead (0x3A98) before the step runs.
 const NO_BAG_WAIT_MS: f64 = 15000.0;
 
@@ -28,8 +38,6 @@ const NO_BAG_WAIT_MS: f64 = 15000.0;
 pub struct Decays {
     /// Milliseconds from death to decay (saved by the game as SavegameCreatureTimeBeforeDecay).
     pub total_ms: f64,
-    /// The most corpses that may wait: with more waiting, a corpse updated is cut to delay 0.
-    pub limit: usize,
     /// Every decayable corpse not yet fading (the engine's list at 0x00C3552C).
     pending: Vec<u32>,
 }
@@ -38,7 +46,6 @@ impl Default for Decays {
     fn default() -> Self {
         Self {
             total_ms: TOTAL_MS,
-            limit: DEFAULT_LIMIT,
             pending: Vec::new(),
         }
     }
@@ -265,7 +272,8 @@ fn decay_by(f: &mut Functions<'_>, id: u32, seconds: f32) {
     if !decayable(f, id) {
         return;
     }
-    if f.world.decay.pending.len() > f.world.decay.limit {
+    // With more corpses waiting than `GetCorpseLimit` allows (CALL 0x006BC6D0, `JBE` 0x006BC6D7), this one is cut to delay 0.
+    if f.world.decay.pending.len() > get_corpse_limit(f.world.interface.graphics_detail_level) {
         set_decay_delay(f.world, id, 0.0);
     }
     let total = f.world.decay.total_ms;
@@ -373,13 +381,14 @@ mod tests {
     #[test]
     fn a_corpse_of_a_gone_object_does_not_count_toward_the_limit() {
         let mut w = World::default();
-        let gone: Vec<u32> = (0..5).map(|_| corpse(&mut w, 0)).collect();
+        let gone: Vec<u32> = (0..7).map(|_| corpse(&mut w, 0)).collect();
         run(&mut w, 1.0, 1);
-        assert_eq!(w.decay.pending.len(), 5);
+        assert_eq!(w.decay.pending.len(), 7);
         for &g in &gone {
             w.destroy(g);
         }
-        w.decay.limit = 2;
+        // Graphics detail 0: a limit of 5 (GetCorpseLimit 0x007C4BD0), under the 7 gone.
+        w.interface.graphics_detail_level = 0;
         let fresh = corpse(&mut w, 0);
         run(&mut w, 1.0, 1);
         // Only the fresh corpse waits; it is not cut to delay 0 and nothing is queued for its destroy.
@@ -418,8 +427,9 @@ mod tests {
     #[test]
     fn too_many_corpses_cut_the_delay_to_nothing() {
         let mut w = World::default();
-        w.decay.limit = 2;
-        let all: Vec<u32> = (0..5).map(|_| corpse(&mut w, 0)).collect();
+        // Graphics detail 0: a limit of 5 (GetCorpseLimit 0x007C4BD0).
+        w.interface.graphics_detail_level = 0;
+        let all: Vec<u32> = (0..8).map(|_| corpse(&mut w, 0)).collect();
         // The first update fills the pending list; the corpses seen over the limit are cut.
         run(&mut w, 1.0, 1);
         let cut = all
@@ -515,6 +525,80 @@ mod tests {
         );
         assert!(w.get(c).unwrap().creature.decay.delay_set);
         assert!(!w.get(other).unwrap().creature.decay.delay_set);
+    }
+
+    /// `GetCorpseLimit` (0x007C4BD0): GraphicsDetailLevel 0 gives 5 (0x007C4BF0).
+    #[test]
+    fn get_corpse_limit_gives_5_at_detail_0() {
+        assert_eq!(get_corpse_limit(0), 5);
+    }
+
+    /// `GetCorpseLimit` (0x007C4BD0): GraphicsDetailLevel 1 gives 10 (0x007C4BF9).
+    #[test]
+    fn get_corpse_limit_gives_10_at_detail_1() {
+        assert_eq!(get_corpse_limit(1), 10);
+    }
+
+    /// `GetCorpseLimit` (0x007C4BD0): GraphicsDetailLevel 2 gives 15 (0x007C4C02).
+    #[test]
+    fn get_corpse_limit_gives_15_at_detail_2() {
+        assert_eq!(get_corpse_limit(2), 15);
+    }
+
+    /// `GetCorpseLimit` (0x007C4BD0): GraphicsDetailLevel 3, the default, gives 20 (0x007C4C0B).
+    #[test]
+    fn get_corpse_limit_gives_20_at_the_default_detail_3() {
+        assert_eq!(World::default().interface.graphics_detail_level, 3);
+        assert_eq!(get_corpse_limit(3), 20);
+    }
+
+    /// `GetCorpseLimit` (0x007C4BD0): a level above 3 takes the `JA` (0x007C4BE7) to ESI as cleared (0x007C4BDD): 0.
+    #[test]
+    fn get_corpse_limit_gives_0_above_detail_3() {
+        assert_eq!(get_corpse_limit(4), 0);
+        assert_eq!(get_corpse_limit(100), 0);
+        assert_eq!(get_corpse_limit(i32::MAX), 0);
+    }
+
+    /// `GetCorpseLimit` (0x007C4BD0): the compare is unsigned (`JA` 0x007C4BE7), so a negative level is above 3: 0.
+    #[test]
+    fn get_corpse_limit_gives_0_for_a_negative_detail() {
+        assert_eq!(get_corpse_limit(-1), 0);
+        assert_eq!(get_corpse_limit(i32::MIN), 0);
+    }
+
+    /// `UpdateCorpseDecay` (0x006BC670) asks `GetCorpseLimit` at each compare (CALL 0x006BC6D0): the option as it is now
+    /// decides. 7 corpses wait uncut at detail 3 (20); once the detail drops to 0 (5), the next update cuts corpses while
+    /// more than 5 wait: 2, each cut one fading and leaving the list.
+    #[test]
+    fn the_corpse_limit_follows_the_graphics_detail_as_it_changes() {
+        let mut w = World::default();
+        let all: Vec<u32> = (0..7).map(|_| corpse(&mut w, 0)).collect();
+        let cut = |w: &World| {
+            all.iter()
+                .filter(|&&c| w.get(c).unwrap().creature.decay.delay_set)
+                .count()
+        };
+        run(&mut w, 1.0, 2);
+        assert_eq!((w.decay.pending.len(), cut(&w)), (7, 0));
+        w.interface.graphics_detail_level = 0;
+        run(&mut w, 1.0, 1);
+        assert_eq!((w.decay.pending.len(), cut(&w)), (5, 2));
+    }
+
+    /// `UpdateCorpseDecay` (0x006BC6D7, `JBE`): a corpse is cut only with more waiting than the limit, not as many. At
+    /// detail 0 (5), of 7 new corpses the first 6 see at most 5 waiting and are kept; only the 7th sees 6 and is cut.
+    #[test]
+    fn a_corpse_is_cut_only_with_more_waiting_than_the_limit() {
+        let mut w = World::default();
+        w.interface.graphics_detail_level = 0;
+        let all: Vec<u32> = (0..7).map(|_| corpse(&mut w, 0)).collect();
+        run(&mut w, 1.0, 1);
+        let cut = all
+            .iter()
+            .filter(|&&c| w.get(c).unwrap().creature.decay.delay_set)
+            .count();
+        assert_eq!((cut, w.decay.pending.len()), (1, 6));
     }
 
     /// Fixture: an appearance the test's data gives the DecayBehaviour that decays (3).

@@ -1853,7 +1853,7 @@ fn object_json(world: &World, id: u32) -> Value {
             .collect::<Vec<_>>(),
         "money": script.get(script.pack_of(o.id)).and_then(|p| p.state.get("money")).copied().unwrap_or(0),
         // The corpse decay (paragon-core's decay.rs): ms since death, whether the step ran, the fade alpha.
-        "decay": json!({ "deadMs": o.creature.decay.dead_ms, "stepped": o.creature.decay.stepped, "fade": o.creature.decay.fade, "destroyAt": paragon_core::destroy::due_at(&script, o.id), "totalMs": script.decay.total_ms, "limit": script.decay.limit }),
+        "decay": json!({ "deadMs": o.creature.decay.dead_ms, "stepped": o.creature.decay.stepped, "fade": o.creature.decay.fade, "destroyAt": paragon_core::destroy::due_at(&script, o.id), "totalMs": script.decay.total_ms, "limit": paragon_core::get_corpse_limit(script.interface.graphics_detail_level) }),
         "maxInventory": script.max_slots(o.id),
         "sharedInventory": script.pack_of(o.id) != o.id,
         "item": o.item.as_ref().map(|i| json!({ "owner": i.owner, "baseItem": i.base_item, "material": i.material, "stack": i.stack })),

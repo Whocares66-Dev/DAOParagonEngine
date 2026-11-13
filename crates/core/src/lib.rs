@@ -115,7 +115,7 @@ pub use combat::attack::{
     turn_attack_wanted, turn_goal,
 };
 pub use combat::deathblow::deathblow_bind;
-pub use combat::decay::{CorpseDecay, Decays, corpse_fade, decay_corpse_hidden, decay_corpses_shown};
+pub use combat::decay::{CorpseDecay, Decays, corpse_fade, decay_corpse_hidden, decay_corpses_shown, get_corpse_limit};
 pub use combat::melee_ring::{
     RingAnchor, RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place,
     place_covered_by_circle, point_in_triangle, refresh_melee_ring as refresh_melee_rings, ring_facing,

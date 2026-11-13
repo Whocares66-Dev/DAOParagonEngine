@@ -85,7 +85,8 @@ fn has_top_death_effect_answers_no_for_an_invalid_top() {
 #[test]
 fn update_corpse_decay_leaves_a_revived_creature_on_the_pending_list() {
     let (mut w, area) = world();
-    w.decay.limit = 0;
+    // A graphics detail outside 0 to 3 gives `GetCorpseLimit` (0x007C4BD0) its 0.
+    w.interface.graphics_detail_level = 4;
     let revived = corpse(&mut w, area, vec![death_effect(true, false)]);
     run(&mut w, 1.0, 1);
     set_health(&mut w, revived, 5.0);
