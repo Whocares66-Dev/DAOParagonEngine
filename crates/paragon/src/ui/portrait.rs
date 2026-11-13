@@ -1280,6 +1280,44 @@ mod tests {
         assert_eq!(pose.distance, 1.25);
     }
 
+    /// GetPortraitMoveLeftRight (0x007FE960) returns the record's left / right move (+0x64) as stored (0x007FE975), not the
+    /// value Render gives the camera, which is that move times -1.0 (0x007F49C9): a record's move framed into a camera reads
+    /// back with its own sign.
+    #[test]
+    fn the_move_left_right_slider_reads_the_record_not_the_camera() {
+        for h in [0.007, 0.0, -0.02, 65505.0] {
+            let record = daolib_sys::save::SavedPortrait {
+                position_h: h,
+                ..Default::default()
+            };
+            let mut pose = Pose::DEFAULT;
+            pose.x = record_camera(&record).4;
+            assert_eq!(pose.x, -h, "the camera takes the move the other way");
+            assert_eq!(slider_value(&pose, 0x35), Some(h));
+        }
+    }
+
+    /// The Move Left / Right getter (0x007FE960) reads the +0x64 that its setter (0x007FF3D0) writes: a value moved in reads
+    /// back unchanged with its sign, and moving any other portrait slider leaves it as it was.
+    #[test]
+    fn the_move_left_right_slider_reads_back_what_its_setter_wrote() {
+        let mut pose = Pose::DEFAULT;
+        apply_moves(&mut pose, &[(0x35, -0.03)]);
+        assert_eq!(slider_value(&pose, 0x35), Some(-0.03));
+        apply_moves(
+            &mut pose,
+            &[
+                (0x32, 9.0),
+                (0x33, 1.0),
+                (0x34, 2.0),
+                (0x36, 4.0),
+                (0x38, 5.0),
+                (0x39, 6.0),
+            ],
+        );
+        assert_eq!(slider_value(&pose, 0x35), Some(-0.03));
+    }
+
     /// A table of rows (appearance, override), each row its own index.
     fn table(
         rows: &[(Option<i32>, &str)],
