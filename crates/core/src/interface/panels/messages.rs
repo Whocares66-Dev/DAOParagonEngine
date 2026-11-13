@@ -388,6 +388,24 @@ mod tests {
         assert!(class.name.ends_with("Message"));
     }
 
+    /// `GUISystem::RegisterHandler_SetCursorMessage` 0x00523D50 registers the GUI system's handler (0x00523940, stored at
+    /// 0x00523D6F) for the `SetCursorMessage` class (0x00523DBD): that class, named with or without its path or its
+    /// `Message`, is the GUI system's to handle, with its cursor name; a message of any other class is not.
+    #[test]
+    fn register_handler_set_cursor_message_0x00523d50_takes_the_class_and_no_other() {
+        assert_eq!(set_cursor_name("GUI.SetCursorMessage hand2").as_deref(), Some("hand2"));
+        assert_eq!(set_cursor_name("SetCursorMessage hand2").as_deref(), Some("hand2"));
+        assert_eq!(set_cursor_name("GUI.SetCursor hand2").as_deref(), Some("hand2"));
+        assert_eq!(
+            set_cursor_name("GUI.SetCursorMessage   pickup  ").as_deref(),
+            Some("pickup")
+        );
+        assert_eq!(set_cursor_name("GUI.SetCursorMessage").as_deref(), Some(""));
+        assert_eq!(set_cursor_name("GUI.SetCursorMessageX hand2"), None);
+        assert_eq!(set_cursor_name("GUI.StartDragging hand2"), None);
+        assert_eq!(set_cursor_name("GUI.InvokeCallbackMessage SetCursorMessage"), None);
+    }
+
     /// `GFxValueDataStream::ReadBool` 0x005270F0 copies the payload's first byte: a number sent for a bool field is its bits' low byte.
     #[test]
     fn a_bool_field_takes_the_first_payload_byte_of_a_number() {
