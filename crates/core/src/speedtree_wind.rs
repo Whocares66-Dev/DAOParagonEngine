@@ -1135,6 +1135,71 @@ mod tests {
         assert!(wind.strength_and_direction().0 > 0.2);
     }
 
+    /// A full strength wind along +y whose branches sway only about the bend's axis: matrix m is
+    /// `RotateAxis(bend + branch_y[m], -1, 0, 0)` (the X sway still, its rotation the identity).
+    fn swaying_wind() -> (Wind, OscillationParameters) {
+        let area = AreaWind::from_values(&[1.0, 0.0, 1.0, 0.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
+        let sway = OscillationParameters {
+            low_amplitude: 4.0,
+            high_amplitude: 4.0,
+            low_speed: 1.0,
+            high_speed: 1.0,
+        };
+        let parameters = WindParameters {
+            branch_x: OscillationParameters {
+                low_amplitude: 0.0,
+                high_amplitude: 0.0,
+                ..sway
+            },
+            branch_y: sway,
+            ..WindParameters::text_defaults(&area)
+        };
+        (Wind::new(parameters, area.direction), sway)
+    }
+
+    /// `GetWindMatrix` 0x00A56380: below the count (+0x8C), the matrix at that index (+0x88 + index * 64).
+    #[test]
+    fn get_wind_matrix_gives_the_matrix_at_the_index() {
+        let (mut wind, sway) = swaying_wind();
+        wind.advance(0.5, &mut no_rand, None);
+        let mut branch_y = Oscillation::new(6);
+        branch_y.fill(&sway, 0.5, 1.0);
+        for (m, y) in branch_y.values.iter().enumerate() {
+            let want = rotate_axis(35.0 + y, -1.0, 0.0, 0.0);
+            assert_eq!(wind.get_wind_matrix(m), Some(&want), "matrix {m}");
+        }
+        assert_ne!(wind.get_wind_matrix(0), wind.get_wind_matrix(1));
+    }
+
+    /// 0x00A56384 to 0x00A5638C: an index at or past the count (compared unsigned) gives none; count - 1 is the last.
+    #[test]
+    fn get_wind_matrix_gives_none_at_or_past_the_count() {
+        let (mut wind, _) = swaying_wind();
+        wind.advance(0.5, &mut no_rand, None);
+        assert!(wind.get_wind_matrix(5).is_some());
+        assert!(wind.get_wind_matrix(6).is_none());
+        assert!(wind.get_wind_matrix(7).is_none());
+        assert!(wind.get_wind_matrix(usize::MAX).is_none());
+    }
+
+    /// 0x00A56380 to 0x00A56399 only reads: the matrix is the one stored, as the last advance left it (the identity
+    /// before any), the same storage each call.
+    #[test]
+    fn get_wind_matrix_gives_the_stored_matrix() {
+        let (mut wind, _) = swaying_wind();
+        assert_eq!(wind.get_wind_matrix(2), Some(&IDENTITY));
+        wind.advance(0.5, &mut no_rand, None);
+        let first = *wind.get_wind_matrix(2).unwrap();
+        assert_ne!(first, IDENTITY);
+        assert!(std::ptr::eq(
+            wind.get_wind_matrix(2).unwrap(),
+            wind.get_wind_matrix(2).unwrap()
+        ));
+        assert_eq!(wind.get_wind_matrix(2), Some(&first));
+        wind.advance(1.0, &mut no_rand, None);
+        assert_ne!(wind.get_wind_matrix(2), Some(&first));
+    }
+
     /// What the DLL's own `CSpeedWind` gave through tools/spt_bake (--wind 0.6 0.8 0.5 0.1 0.25 1 0 2 5, wind 0, no
     /// gusts) at 16.7 s, sample 500 of the 30 Hz table, matrix 0 (first three rows). The matrices agree with this port
     /// to a thousandth once the smoothers have settled; the transient differs and the leaf angles do not (the DLL's
