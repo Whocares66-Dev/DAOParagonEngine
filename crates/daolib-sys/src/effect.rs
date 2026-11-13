@@ -62,10 +62,13 @@ const SOUND_CESSATION_COLUMNS: [u32; 3] = [0x896C_1D4F, 0xBB9B_D79B, 0x6697_4335
 /// `VisualEffectCache::VisualEffectEntry::LoadRow` (0x007E9E00), its sounds' volumes and pitches: each of the row's
 /// three sounds, the impact's (0x007E9F00), the duration's (0x007E9F54) and the cessation's (0x007E9F9F), has its
 /// volume and its pitch read only when its name was read and is not empty (`TEST AL, AL` and the length's `CMP` at
-/// 0x007E9F16, 0x007E9F6A and 0x007E9FB8), the name as written: one of only spaces is a name. A value the loader
-/// does not read is `None`: the exe's entry keeps what it held, which nothing settles here (an entry is reused from
-/// the cache's queue, `TwoDimArrayCache::GetEntry` 0x004E1140), and `PlayPhaseSound` (0x007EA220) plays no sound
-/// without a name.
+/// 0x007E9F16, 0x007E9F6A and 0x007E9FB8), the name as written: one of only spaces is a name. The float getter
+/// (`M2DA::GetFloatByRowId` 0x004EBDD0, the table's slot +0x24) answers false and writes nothing where the table has
+/// no row of the ID or no column of the hash (`C2DASource::FindRowAndColumn` 0x004EBBF0, `JZ` at 0x004EBDF0), and
+/// the loader drops its answer, so each of the two values is read or skipped on its own. A value skipped is `None`:
+/// the exe's entry keeps what it held (an entry is reused from the cache's queue as it is,
+/// `TwoDimArrayCache::GetEntry` 0x004E1140), and `PlayPhaseSound` (0x007EA220) plays no impact or cessation sound
+/// without a name (0x007EA32A, 0x007EA487).
 ///
 /// Left to core's `effect::RowOf`, which [`Index::effect_row`] takes the rest of the row from, the same cells of
 /// the same table: PauseAnimate (0x007E9E9E), CrustEffect (0x007E9EB4), FixedOrientation (0x007E9ECA), BlendTreeName
@@ -78,8 +81,13 @@ const SOUND_CESSATION_COLUMNS: [u32; 3] = [0x896C_1D4F, 0xBB9B_D79B, 0x6697_4335
 /// Left: the byte at the entry's +0x0C, set when any of three int cells is above 0 (0x007E9E74 to 0x007E9E96), their
 /// columns' hashes 0xBB94F826, 0xB7C35E1B and 0xADBB18BD (0x007E9E30, 0x007E9E53, 0x007E9E6A). The game's vfx_base
 /// has no column of those hashes (DAOLib dev/gda_schema.csv lists table 8's), so the getter writes none and the byte
-/// is 0 in every row; no reader of it is known. The exe's string and float getters (the table's slots +0x20 and
-/// +0x24) were not read: a name is taken from a text cell and a number from a number cell, what those columns hold.
+/// is 0 in every row; no reader of it is known.
+///
+/// Left: what the getters answer for a cell of another type than they ask for, a name column holding a number or a
+/// volume or pitch column holding text. The game's vfx_base holds text in the three name columns and floats in the
+/// six others (DAOLib dev/gda_schema.csv, table 8), so no row of it reaches that; here such a cell is skipped. It
+/// rests on `M2DA::GetStringByRowId` (0x004EBD80, slot +0x20) and `M2DA::GetFloatByIndices` (0x004EC370, called at
+/// 0x004EBE08), code the facts store does not hold.
 pub fn load_row(cells: &Row, out: &mut EffectRow) {
     let levels = |[name, volume, pitch]: [u32; 3]| {
         let named = cells.hashed(name).and_then(Cell::text).is_some_and(|n| !n.is_empty());
