@@ -55,12 +55,17 @@ class Rules(unittest.TestCase):
         shown = packet.strip("007e6ac3: FMUL ST1\n007e6acd: FMUL float ptr [ESI + 0x46c]\n0081143f: FSUB ST0,ST1\n007e6ad3: FADDP")
         self.assertEqual([("not shown" in l) for l in shown.splitlines()], [True, False, False, False])
 
-    def test_a_failed_link_or_build_script_is_the_builds_own_fault_and_a_type_error_or_a_missing_symbol_is_not(self):
+    def test_a_failed_link_or_build_script_is_the_builds_own_fault_but_for_a_symbol_the_batch_declared(self):
         link = "error: linking with `rust-lld.exe` failed: exit code: 1"
-        self.assertTrue(port.fails_by_itself(link))
-        self.assertTrue(port.fails_by_itself("error: failed to run custom build command for `daolib-sys v0.1.0`"))
-        self.assertFalse(port.fails_by_itself("error[E0308]: mismatched types\n  --> crates/core/src/x.rs:3:5"))
-        self.assertFalse(port.fails_by_itself(link + "\n  = note: rust-lld: error: undefined symbol: dl_angle_to_sphere_edge_degrees"))
+        declared = lambda symbol: symbol == "dl_angle_to_sphere_edge_degrees"  # what the worktree's Rust names
+        self.assertTrue(port.fails_by_itself(link, declared))
+        self.assertTrue(port.fails_by_itself("error: failed to run custom build command for `daolib-sys v0.1.0`", declared))
+        self.assertFalse(port.fails_by_itself("error[E0308]: mismatched types\n  --> crates/core/src/x.rs:3:5", declared))
+        self.assertFalse(port.fails_by_itself(link + "\n  = note: rust-lld: error: undefined symbol: dl_angle_to_sphere_edge_degrees", declared))
+        # A killed build's corrupt incremental cache: the machine's, alone or beside a declared one.
+        cache = "\n  = note: rust-lld: error: undefined symbol: anon.3f9c2d1e8a7b6c5d.14.llvm.9182736455463728190"
+        self.assertTrue(port.fails_by_itself(link + cache, declared))
+        self.assertTrue(port.fails_by_itself(link + cache + "\nrust-lld: error: undefined symbol: dl_angle_to_sphere_edge_degrees", declared))
 
     def test_a_commit_subject_is_the_agents_line_only_in_the_form_asked_for(self):
         fallback = "its contract pinned by tests; the code already matched"

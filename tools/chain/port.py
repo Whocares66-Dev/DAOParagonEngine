@@ -15,6 +15,7 @@ import itertools
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -128,18 +129,27 @@ B: {ub}
 ENVIRONMENT = re.compile(r"failed to run custom build command|linking with `[^`]+` failed")
 
 
-def fails_by_itself(out):
-    """Whether a build's failure is the machine's and no agent's: a build script, or a link, but for a link that lacks a
-    symbol, which is the batch's own code declaring a native function the shim does not have."""
-    return bool(ENVIRONMENT.search(out)) and "undefined symbol" not in out
+def fails_by_itself(out, declared):
+    """Whether a build's failure is the machine's and no agent's: a build script, or a link. One link is the batch's own:
+    every symbol it lacks is a name the worktree's Rust declares (`declared(name)`), a native function the shim does not
+    have. A link lacking any other symbol is the machine's (anon.<hash>.llvm.<hash>: a build was killed and left its
+    incremental cache corrupt; taken for the batch's, that cost batch b2-1112-185855 all five functions)."""
+    lacks = re.findall(r"undefined symbol: (\S+)", out)
+    return bool(ENVIRONMENT.search(out)) and not (lacks and all(declared(s) for s in lacks))
 
 
 def cargo(*args, cwd, env):
     """Cargo through the worktree's tools/build.ps1, which gives every build its priority, job limit and job object. A
-    build that fails by itself stops the run, with the build's own words (two batches once spent every pass on one, and
-    the linker's message was never kept)."""
-    rc, out = sh("pwsh", "-NoProfile", "-File", os.path.join("tools", "build.ps1"), *args, cwd=cwd, env=env)
-    if fails_by_itself(out) and not STOP:
+    link that fails by itself is tried once more without the build folder's incremental cache, which a killed build
+    leaves corrupt. A build that still fails by itself stops the run, with the build's own words (two batches once
+    spent every pass on one, and the linker's message was never kept)."""
+    build = lambda: sh("pwsh", "-NoProfile", "-File", os.path.join("tools", "build.ps1"), *args, cwd=cwd, env=env)
+    declared = lambda s: re.fullmatch(r"\w+", s) and sh("git", "grep", "-q", "-w", "-F", s, "--", "crates", cwd=cwd)[0] == 0
+    rc, out = build()
+    if fails_by_itself(out, declared) and "linking with" in out and env.get("CARGO_TARGET_DIR"):
+        shutil.rmtree(os.path.join(env["CARGO_TARGET_DIR"], "debug", "incremental"), ignore_errors=True)
+        rc, out = build()
+    if fails_by_itself(out, declared) and not STOP:
         STOP.append("the build fails by itself, not by the batch's code, in %s:\n%s" % (cwd, "\n".join(
             l for l in out.splitlines() if re.search(r"^error|= note|rust-lld|panicked|LNK\d", l))[-2500:]))
     return rc, out
