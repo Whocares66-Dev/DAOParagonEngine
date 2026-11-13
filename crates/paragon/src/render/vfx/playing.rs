@@ -858,6 +858,60 @@ mod tests {
         }
     }
 
+    /// A frame's step for the phase-clip tests: 1/16 s, under the most step and exact in binary.
+    const STEP: f32 = 0.0625;
+
+    /// The clocks moved on by [`STEP`], kept for every frame after.
+    fn step_clocks(world: &mut World) {
+        world
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_secs_f32(STEP));
+    }
+
+    /// An effect at 0.7 s and weight 0.5 in its impact, moved on to its duration (SetPhase 0x007EAB50 through AdvancePhase
+    /// 0x007EAC30), then `frames` frames of [`STEP`].
+    fn entered_duration(frames: usize) -> VisualEffect {
+        let (mut world, entity) = world_playing([None, clip(1.0), clip(5.0), None], IMPACT, 0.5);
+        advance_phase(&mut world.get_mut::<VisualEffect>(entity).unwrap());
+        step_clocks(&mut world);
+        for _ in 0..frames {
+            frame(&mut world);
+        }
+        let mut e = world.entity_mut(entity);
+        let e = e.take::<VisualEffect>().expect("the effect plays on");
+        assert_eq!(e.phase, DURATION);
+        e
+    }
+
+    /// PlayPhaseAnimation 0x007E9950: the phase's clip plays from its start (offset 0.0, 0x007E9980) and from no weight,
+    /// whatever the clip before had.
+    #[test]
+    fn a_phase_clip_plays_from_its_start() {
+        let e = entered_duration(0);
+        assert_eq!((e.time, e.weight), (0.0, 0.0));
+    }
+
+    /// 0x007E995F: the clip fades in at the blend rate (the float 3.0 at 0x00AE7130), by the rate times each step.
+    #[test]
+    fn a_phase_clip_fades_in_at_the_blend_rate() {
+        assert_eq!(entered_duration(1).weight, BLEND_RATE * STEP);
+        assert_eq!(entered_duration(2).weight, 2.0 * BLEND_RATE * STEP);
+    }
+
+    /// 0x007E997A: the fade-in's target weight is 1, reached and kept.
+    #[test]
+    fn a_phase_clip_fades_in_to_full_weight() {
+        assert_eq!(entered_duration(6).weight, 1.0);
+        assert_eq!(entered_duration(20).weight, 1.0);
+    }
+
+    /// 0x007E997C: the clip's speed is 1, its time the steps taken.
+    #[test]
+    fn a_phase_clip_plays_at_speed_one() {
+        assert_eq!(entered_duration(1).time, STEP);
+        assert_eq!(entered_duration(10).time, 10.0 * STEP);
+    }
+
     /// AcquireTrackRow 0x0054D380: an object with no exports (0x0054D398, 0x0054D3B5) has nothing bound; its clips
     /// carry no channel an export names.
     #[test]
