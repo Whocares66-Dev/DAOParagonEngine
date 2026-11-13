@@ -458,8 +458,10 @@ mod tests {
 
     #[test]
     fn an_insert_below_the_size_goes_at_that_index_and_moves_the_rest_up() {
-        let mut t = TutorialControl::default();
-        t.entries = vec![page(1, "a"), page(2, "a"), page(3, "b"), page(4, "c")];
+        let mut t = TutorialControl {
+            entries: vec![page(1, "a"), page(2, "a"), page(3, "b"), page(4, "c")],
+            ..TutorialControl::default()
+        };
         // The first entry of another codex than "a" is at index 2: the new one goes there.
         t.add_tutorial(page(5, "a"), GameMode::Explore);
         assert_eq!(titles(&t), [1, 2, 5, 3, 4]);
@@ -474,8 +476,10 @@ mod tests {
 
     #[test]
     fn with_every_entry_of_the_same_codex_the_add_goes_last() {
-        let mut t = TutorialControl::default();
-        t.entries = vec![page(1, "a"), page(2, "a"), page(3, "a")];
+        let mut t = TutorialControl {
+            entries: vec![page(1, "a"), page(2, "a"), page(3, "a")],
+            ..TutorialControl::default()
+        };
         t.add_tutorial(page(4, "a"), GameMode::Explore);
         assert_eq!(titles(&t), [1, 2, 3, 4]);
     }
