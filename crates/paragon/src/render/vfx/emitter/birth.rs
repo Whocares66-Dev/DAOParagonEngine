@@ -89,7 +89,7 @@ fn spawn_volume_sphere_sample(
 }
 
 /// The draw's scale to [0, 2] before the cylinder's height is centred (the double 2/32767 at 0x00AF7EB8, `FMUL` at 0x0053E580).
-const CYLINDER_SIGNED_SCALE: f64 = 2.0 / 32767.0;
+const CYLINDER_SIGNED_SCALE: f64 = 6.103_701_895_199_438_5e-5;
 /// What the height's draw is centred by (the double 1.0 at 0x00ADE218, `FSUB` at 0x0053E586).
 const CYLINDER_SIGNED_SHIFT: f64 = 1.0;
 /// The share of the length the height spans each way (the double 0.5 at 0x00AE70F8, `FMUL` at 0x0053E597).
@@ -119,7 +119,8 @@ fn spawn_volume_cylinder_sample(
         r *= (f64::from(random.raw()) * CYLINDER_UNIT_SCALE) as f32;
     }
     let u = (f64::from(random.raw()) * CYLINDER_UNIT_SCALE) as f32;
-    let theta = (f64::from(u) * 2.0 * CYLINDER_PI) as f32;
+    // `FADD ST0, ST0` (0x0053E608): the draw doubled, then times pi.
+    let theta = (f64::from(u + u) * CYLINDER_PI) as f32;
     let across = angle::normalized(angle::cross(angle::UNIT_Z, axis));
     let turn = paragon_core::animation::quat::Quat::from_axis_angle(axis, theta);
     let n = Vec3::from_array(angle::normalized(turn.rotate(across)));
@@ -128,10 +129,24 @@ fn spawn_volume_cylinder_sample(
 
 /// A draw's scale to [0, 1] for the box's corner shares (the double 1/32767 at 0x00AF7EB0, loaded at 0x0053E7D3).
 const BOX_UNIT_SCALE: f64 = 1.0 / 32767.0;
-/// The faces a surface point is drawn among (rand % 6: `MUL` by 0xAAAAAAAB, `SHR` 2, times 6, at 0x0053E871-0x0053E880).
-const BOX_FACES: u32 = 6;
-/// The axes a point within takes its normal's from (rand % 3: `MUL` by 0xAAAAAAAB, `SHR` 1, times 3, at 0x0053E9E5-0x0053E9F1).
-const BOX_AXES: u32 = 3;
+/// The reciprocal the box divides its draws by a third with (`MOV EAX, 0xaaaaaaab` at 0x0053E871 and 0x0053E9E5): the high
+/// word of a draw times it is two thirds of the draw.
+const BOX_THIRDS: u64 = 0xAAAA_AAAB;
+
+/// The face a draw picks, the draw's remainder by six as 0x0053E871-0x0053E880 takes it: the high word of the product
+/// shifted right by 2 is the sixth, which tripled and doubled (`LEA EDX, [EDX + EDX*0x2]`, `ADD EDX, EDX`) is taken off.
+fn box_face_of(draw: u32) -> u32 {
+    let sixth = ((u64::from(draw) * BOX_THIRDS) >> u32::BITS) as u32 >> 2; // `SHR EDX, 0x2` at 0x0053E878
+    let half = sixth + sixth + sixth;
+    draw - (half + half)
+}
+
+/// The axis a draw picks, the draw's remainder by three as 0x0053E9E5-0x0053E9F1 takes it: the high word shifted right by 1
+/// is the third, which tripled (`LEA EAX, [EDX + EDX*0x2]`) is taken off.
+fn box_axis_of(draw: u32) -> u32 {
+    let third = ((u64::from(draw) * BOX_THIRDS) >> u32::BITS) as u32 >> 1;
+    draw - (third + third + third)
+}
 
 /// `GraphicsStructures::SpawnVolumeBox::Sample` (0x0053E790): three draws place the point between the corners (+0x10 min,
 /// +0x20 max; min + (max - min) * u, u = rand / 32767 as a float). Five draws always: the fourth picks a face rand % 6 (each
@@ -146,14 +161,39 @@ fn spawn_volume_box_sample(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Ve
         let u = (f64::from(random.raw()) * BOX_UNIT_SCALE) as f32;
         p[axis] = ((f64::from(max[axis]) - f64::from(min[axis])) * f64::from(u) + f64::from(min[axis])) as f32;
     }
-    let face = random.raw() % BOX_FACES;
+    let face = box_face_of(random.raw());
     let mut normal = Vec3::Z;
     if !v.within {
-        let axis = (face / 2) as usize;
-        let high = face % 2 == 1;
-        p[axis] = if high { max[axis] } else { min[axis] };
-        normal = Vec3::ZERO;
-        normal[axis] = if high { 1.0 } else { -1.0 };
+        // The jump table at 0x0053E88B (`CMP ECX, 0x4`, `JA` to +z at 0x0053E968).
+        normal = match face {
+            0 => {
+                p.x = min.x;
+                Vec3::NEG_X
+            }
+            1 => {
+                p.x = max.x;
+                Vec3::X
+            }
+            // 0x0053E8E2, case 2 of 0x0053E88B
+            2 => {
+                p.y = min.y;
+                Vec3::NEG_Y
+            }
+            // 0x0053E919, case 3 of 0x0053E88B
+            3 => {
+                p.y = max.y;
+                Vec3::Y
+            }
+            // 0x0053E934, case 4 of 0x0053E88B
+            4 => {
+                p.z = min.z;
+                Vec3::NEG_Z
+            }
+            _ => {
+                p.z = max.z;
+                Vec3::Z
+            }
+        };
     }
     let pick = random.raw();
     if !v.normals_as_direction {
@@ -162,13 +202,16 @@ fn spawn_volume_box_sample(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Ve
     if !v.within {
         return (p, normal);
     }
-    let axis = (pick % BOX_AXES) as usize;
+    // `SUB ECX, 0x0` and `SUB ECX, 0x1` (0x0053E9F3, 0x0053E9FC): x, y, else z.
+    let (lo, at, hi, unit) = match box_axis_of(pick) {
+        0 => (min.x, p.x, max.x, Vec3::X),
+        1 => (min.y, p.y, max.y, Vec3::Y),
+        _ => (min.z, p.z, max.z, Vec3::Z),
+    };
     // `FCOMPP` then `TEST AH, 0x41` (0x0053EA0D, 0x0053EA64, 0x0053EAAD): + unless max - p is above p - min.
     // The differences are taken on the x87 stack, unrounded.
-    let (lo, at, hi) = (f64::from(min[axis]), f64::from(p[axis]), f64::from(max[axis]));
-    let toward_max = !(hi - at > at - lo);
-    let mut n = Vec3::ZERO;
-    n[axis] = if toward_max { 1.0 } else { -1.0 };
+    let (lo, at, hi) = (f64::from(lo), f64::from(at), f64::from(hi));
+    let n = if !(hi - at > at - lo) { unit } else { -unit };
     (p, if v.invert_normals { -n } else { n })
 }
 
@@ -220,29 +263,23 @@ fn spawn_volume_mesh_sample(
         let direction = Vec3::from_array(paragon_core::angle::normalized((a - b).to_array()));
         return (b * t + a * (1.0 - t), as_direction(direction));
     }
-    let triangles = v.indices.len() / 3;
-    if triangles == 0 {
+    // Whole triples only (the byte span over 6, `IMUL` by 0x2AAAAAAB at 0x0053F5C7).
+    let triangles: &[[u16; 3]] = v.indices.as_chunks().0;
+    if triangles.is_empty() {
         return (Vec3::ZERO, Vec3::Z);
     }
-    let tri = (random.raw() as usize) % triangles;
+    let tri = triangles[(random.raw() as usize) % triangles.len()];
     let (r1, r2, r3) = (unit(random), unit(random), unit(random));
     // The sum is taken on the x87 stack (w2 + w1, then + w3) and only its reciprocal stored as a float (0x0053F765-0x0053F781);
     // three zero draws give an infinite reciprocal and NaN weights, as there.
     let inverse = (1.0 / (f64::from(r2) + f64::from(r1) + f64::from(r3))) as f32;
     let (r1, r2, r3) = (r1 * inverse, r2 * inverse, r3 * inverse);
-    let at = |k: usize| {
-        points
-            .get(usize::from(v.indices[tri * 3 + k]))
-            .map_or(Vec3::ZERO, |p| Vec3::from_array(*p))
-    };
-    // The vertex normals it weighs are the post-load's (0x00561E30, 0x00561F3B-0x0056220A: the normalised sum
-    // of the unit normals of the triangles at each vertex, (1, 0, 0) for a degenerate one; the cross's sign is
-    // inferred). Vanilla's mesh volumes all leave NormalsAsDirection off, so only a mod's take this.
-    let normal = |k: usize| vertex_normal(v, usize::from(v.indices[tri * 3 + k]));
-    (
-        at(0) * r1 + at(1) * r2 + at(2) * r3,
-        as_direction(normal(0) * r1 + normal(1) * r2 + normal(2) * r3),
-    )
+    let [a, b, c] = tri.map(|i| points.get(usize::from(i)).map_or(Vec3::ZERO, |p| Vec3::from_array(*p)));
+    // The vertex normals it weighs are the post-load's (0x00561E30, 0x00561F3B-0x0056220A: the normalised sum of the unit
+    // normals of the triangles at each vertex, (1, 0, 0) for a degenerate one). Vanilla's mesh volumes all leave
+    // NormalsAsDirection off, so only a mod's take this.
+    let [na, nb, nc] = tri.map(|i| vertex_normal(v, usize::from(i)));
+    (a * r1 + b * r2 + c * r3, as_direction(na * r1 + nb * r2 + nc * r3))
 }
 
 /// A mesh volume's vertex normal, as the blueprint's post-load fills them (0x00561E30).
@@ -268,7 +305,7 @@ fn vertex_normal(v: &daolib_sys::SpawnVolume, vertex: usize) -> Vec3 {
 }
 
 /// A birth draw's scale to [0, 2] (the double 2/32767 at 0x00AF7EB8, `FMUL` at 0x0053FB46, 0x0053FBFE and 0x0053FC77).
-const BIRTH_SIGNED_SCALE: f64 = 2.0 / 32767.0;
+const BIRTH_SIGNED_SCALE: f64 = 6.103_701_895_199_438_5e-5;
 /// What a birth draw is centred by (the double 1.0 at 0x00ADE218, `FSUB` at 0x0053FB4C, 0x0053FC04 and 0x0053FC7D).
 const BIRTH_SIGNED_SHIFT: f64 = 1.0;
 
@@ -282,7 +319,7 @@ fn birth_signed(random: &mut Lcg) -> f32 {
 ///   matrix (+0x60, `MultiplyVector4` 0x004D3730 of (p, 1) over its w, 0x004D4650), its normal turned by the node's
 ///   orientation (+0x490, `Quaternion::RotateVector` 0x004CB6D0). Else the place given, and the direction given (here an
 ///   owner's shape's) or the matrix times (0, 0, 1, 0), not normalised (0x0053FA72-0x0053FA95): a scaled model's particles
-///   fly the faster. That the matrix at +0x60 holds the scale is inferred (0x0055E9D0 makes the node's world with it).
+///   fly the faster. The matrix at +0x60 is the node's world, scale and all (0x0055E9D0 makes the node's world with it).
 /// - SpawnDirectionTracksTarget (+0x131 bit 0x80): the direction is replaced by (target (+0x380) - place) normalised
 ///   (`Vector3::Normalized` 0x00451A30, (1, 0, 0) for one at the place).
 /// - The spreads, X then Y, each unless exactly 0 (a NaN spreads, `TEST AH, 0x44`/`JNP` at 0x0053FAE7, 0x0053FB9F): a draw s,
@@ -811,7 +848,7 @@ mod tests {
             (2, 3.0, Vec3::Z),
         ];
         for draw in [0u32, 1, 2, 3, 4, 5, 6, 11, 32767] {
-            let (axis, bound, normal) = faces[(draw % BOX_FACES) as usize];
+            let (axis, bound, normal) = faces[(draw % 6) as usize];
             let state = (draw << 16) | 0x0000_9876;
             let mut drawn = rewound(state, 4);
             let inside = box_point(&v, &mut Lcg(drawn.0));
@@ -852,7 +889,7 @@ mod tests {
         let v = boxed(true, true, false);
         for draw in [0u32, 1, 2, 3, 4, 5, 32767] {
             for low in [0x0000_0000u32, 0x0000_ABCD, 0x0000_FFFF] {
-                let axis = (draw % BOX_AXES) as usize;
+                let axis = (draw % 3) as usize;
                 let (p, n) = sample_volume(&v, &mut rewound((draw << 16) | low, 5));
                 let mut want = Vec3::ZERO;
                 want[axis] = if v.box_max[axis] - p[axis] <= p[axis] - v.box_min[axis] {
