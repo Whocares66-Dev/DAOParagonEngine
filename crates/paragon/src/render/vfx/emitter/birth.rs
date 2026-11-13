@@ -225,12 +225,22 @@ fn sample_volume(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) 
         (true, false) => n,
         (true, true) => -n,
     };
-    match v.kind {
-        1 => spawn_volume_sphere_sample(v, random, as_direction),
-        2 => spawn_volume_cylinder_sample(v, random, as_direction),
-        3 => spawn_volume_box_sample(v, random),
-        _ => spawn_volume_mesh_sample(v, random, as_direction),
+    // The volume's class is the one `ReadSpawnVolume` (0x00590740) made from its type byte, taking 1 off it in turn (`SUB EAX,
+    // 0x1` at 0x00590999, 0x005909AA and 0x005909B3, each `JZ` to a class): a sphere, then a cylinder, then a box; any other
+    // type is a mesh.
+    let mut rest = v.kind.wrapping_sub(1);
+    if rest == 0 {
+        return spawn_volume_sphere_sample(v, random, as_direction);
     }
+    rest = rest.wrapping_sub(1);
+    if rest == 0 {
+        return spawn_volume_cylinder_sample(v, random, as_direction);
+    }
+    rest = rest.wrapping_sub(1);
+    if rest == 0 {
+        return spawn_volume_box_sample(v, random);
+    }
+    spawn_volume_mesh_sample(v, random, as_direction)
 }
 
 /// A draw's scale to [0, 1] for the mesh's weights (the double 1/32767 at 0x00AF7EB0, `FMUL` at 0x0053F4F2 and loaded at
