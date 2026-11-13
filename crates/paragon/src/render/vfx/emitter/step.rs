@@ -164,12 +164,19 @@ pub(crate) fn step_emitter_over(
     } else {
         live.world_acceleration
     };
-    // A particle's flipbook moves on only with a flipbook type (0x00552400, 0x00552904; a mesh particle's
-    // 0x005842D6, after its update at 0x0058440F): none leaves its frame. The divisor is the rows times the columns as
-    // they are (0x0055290D-0x0055293A), unclamped: a sheet with none divides by 0.
+    // A particle's flipbook moves on only with a flipbook type (0x00552400, 0x00552904; a mesh particle's 0x005842D6,
+    // after its update at 0x0058440F): none leaves its frame. The divisor is the rows times the columns as they are, a 32
+    // bit product (0x0055290D-0x0055293A; the physics emitter's, 0x00552409-0x00552436), unclamped: a sheet with none
+    // divides by 0.
+    let particle_fps_step = if emitter.flipbook_type != 0 {
+        emitter.flipbook_frames_per_second * h / emitter.flipbook_rows.wrapping_mul(emitter.flipbook_columns) as f32
+    } else {
+        0.0
+    };
+    // A ribbon's one frame is not stepped by `UpdateParticles` (0x00584C20 has no flipbook step): its divisor stays
+    // clamped to a cell.
     let fps_step = if emitter.flipbook_type != 0 {
-        emitter.flipbook_frames_per_second * h
-            / (u64::from(emitter.flipbook_rows) * u64::from(emitter.flipbook_columns)) as f32
+        emitter.flipbook_frames_per_second * h / (emitter.flipbook_rows.max(1) * emitter.flipbook_columns.max(1)) as f32
     } else {
         0.0
     };
@@ -332,7 +339,7 @@ pub(crate) fn step_emitter_over(
                 limit -= 1;
                 continue;
             }
-            p.frame += fps_step;
+            p.frame += particle_fps_step;
             moving(p, random);
             i += 1;
         }
@@ -2204,16 +2211,29 @@ mod tests {
         assert!(sim.splats.is_empty());
     }
 
-    /// `UpdateParticles` 0x005528E0 (0x0055296A-0x0055297F): an age of 0 or more, 0 included, grows by the step.
+    /// `UpdateParticles` 0x005528E0 (0x0055296A-0x0055297F): an age of 0 or more, 0 and -0 included, grows by the step.
     #[test]
     fn sprite_update_particles_ages_from_zero() {
         let sim = sprite_step(
             &sprite_emitter(),
-            vec![sprite(0.01, 0.0, 0.0), sprite(0.01, 0.5, 0.0)],
+            vec![sprite(0.01, 0.0, 0.0), sprite(0.01, 0.5, 0.0), sprite(0.01, -0.0, 0.0)],
             0.25,
         );
         let ages: Vec<f32> = sim.particles.iter().map(|p| p.age).collect();
-        assert_eq!(ages, vec![0.25, 0.75]);
+        assert_eq!(ages, vec![0.25, 0.75, 0.25]);
+    }
+
+    /// `UpdateParticles` 0x005528E0 (the JZ at 0x00552A10): a removed particle that is the last one is dropped alone,
+    /// the others staying in their slots.
+    #[test]
+    fn sprite_update_particles_drops_a_dead_last_alone() {
+        let sim = sprite_step(
+            &sprite_emitter(),
+            vec![sprite(0.01, 0.0, 0.0), sprite(0.02, 0.0, 0.0), sprite(0.03, -1.0, 0.0)],
+            0.25,
+        );
+        let tags: Vec<f32> = sim.particles.iter().map(|p| p.inv_life).collect();
+        assert_eq!(tags, vec![0.01, 0.02]);
     }
 
     /// `UpdateParticles` 0x005528E0 (0x00552976, 0x005529EF, 0x00552A02): a NaN age neither grows nor kills, every test
@@ -2335,13 +2355,19 @@ mod tests {
     }
 
     /// `UpdateParticles` 0x005528E0 (0x00552925-0x0055293A): the divisor is the rows times the columns unclamped, so a
-    /// sheet with no rows divides by 0.
+    /// sheet with no rows or no columns divides by 0: infinite with frames a second above 0, NaN with none.
     #[test]
     fn sprite_update_particles_divides_by_the_raw_cell_count() {
         let sim = sprite_step(&sprite_flipbook(1, 0, 4), vec![sprite(0.01, 0.0, 0.0)], 0.5);
         assert_eq!(sim.particles[0].frame, f32::INFINITY);
         let sim = sprite_step(&sprite_flipbook(1, 3, 0), vec![sprite(0.01, 0.0, 0.0)], 0.5);
         assert_eq!(sim.particles[0].frame, f32::INFINITY);
+        let still = Emitter {
+            flipbook_frames_per_second: 0.0,
+            ..sprite_flipbook(1, 0, 0)
+        };
+        let sim = sprite_step(&still, vec![sprite(0.01, 0.0, 0.0)], 0.5);
+        assert!(sim.particles[0].frame.is_nan());
     }
 
     /// `UpdateParticles` 0x005528E0: the death test (0x005529E7) comes before `SpriteParticle::Update` (0x00552A49), so a
