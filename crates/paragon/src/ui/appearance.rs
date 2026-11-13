@@ -331,7 +331,7 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
     }
     // The tattoo (SetTattoo 0x008039B0, SetTattooIntensity 0x00803C80): the old one's component back to 0, the new one's
     // mask in, and where it has a mask its component takes the intensity; an intensity alone goes to the standing tattoo's
-    // component, from the first above 0.
+    // component where the Tattoo slider stands at a tattoo (core's set_tattoo_intensity).
     if moved(0x22).is_some() || moved(0x24).is_some() {
         let at = |v: f32| {
             tattoos
@@ -351,12 +351,12 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
             p.set_texture(face, TATTOO_MASK, &tattoo.mask);
         }
         let intensity_goes = if moved(0x22).is_some() {
-            !tattoo.mask.is_empty()
+            (!tattoo.mask.is_empty()).then_some(tattoo.component)
         } else {
-            now >= 1e-6
+            set_tattoo_intensity(now, &tattoos)
         };
-        if intensity_goes {
-            p.set_value(face, TATTOO_PARAMETERS, tattoo.component, intensity);
+        if let Some(component) = intensity_goes {
+            p.set_value(face, TATTOO_PARAMETERS, component, intensity);
         }
     }
     // A beard takes the jaw and chin shapes out (0x00809980): each target the head holds above 0.001 either way (0x00809C1E) is

@@ -396,6 +396,42 @@ pub fn default_tattoo(racial_type: i32, background: i32) -> bool {
     (background == 1 && racial_type == RACIAL_ELF) || (background == 2 && racial_type == RACIAL_DWARF)
 }
 
+/// The Tattoo slider's value at and above which a tattoo is worn, for its intensity (the float at 0x00B24D80 that
+/// `SetTattooIntensity` compares with +0x280 at 0x00803CB7).
+pub const TATTOO_WORN_THRESHOLD: f32 = 1e-6;
+
+/// The component of the tattoo list's default entry (`DAT_00C3955C` + 0x1C, the entry `SetTattooIntensity` takes for a place
+/// past the list's end, 0x00803D2F), a static zero-filled.
+pub const TATTOO_DEFAULT_COMPONENT: i32 = 0;
+
+/// `GUI::GUIPaperdoll::SetTattooIntensity` (0x00803C80): the intensity, kept by the caller (+0x288 at 0x00803CAB), goes to
+/// the component of FaceM1's [`TATTOO_PARAMETERS`] (`SetMorphMaterialFloat` 0x008029A0 at 0x00803D77) of the tattoo the
+/// Tattoo slider's value (`tattoo`, +0x280) stands at, and a head update is queued (`QueueMorphUpdate` 0x00802BF0) -- only
+/// where the value is not below [`TATTOO_WORN_THRESHOLD`] (`TEST AH,0x41` at 0x00803CBF: equal or unordered goes on) and
+/// the list has an entry (0x00803CD0, 0x00803CE1); else none (nothing written, nothing queued).
+///
+/// The place is the value cut to a whole number, not rounded (the control word's rounding bits set to truncate, 0x00803CFC,
+/// for the `FISTP` at 0x00803D0B), its low dword (0x00803D0F) compared with the list's count unsigned (`JNC` 0x00803D26):
+/// past the end it is the default entry's [`TATTOO_DEFAULT_COMPONENT`].
+pub fn set_tattoo_intensity(tattoo: f32, tattoos: &[TattooEntry]) -> Option<i32> {
+    if tattoo < TATTOO_WORN_THRESHOLD || tattoos.is_empty() {
+        return None;
+    }
+    let cut = tattoo.trunc();
+    // The f32 range of i64: [-2^63, 2^63); outside it, or NaN, the integer indefinite.
+    let whole = if cut >= i64::MIN as f32 && cut < -(i64::MIN as f32) {
+        cut as i64
+    } else {
+        FISTP_INDEFINITE
+    };
+    let at = whole as u32;
+    Some(
+        tattoos
+            .get(at as usize)
+            .map_or(TATTOO_DEFAULT_COMPONENT, |e| e.component),
+    )
+}
+
 /// The tint slots the tattoo colour fills (`GUIPaperdoll::SetTattooColor`, 0x00804F60: its entry of `tattoo_colors` into four
 /// slots, +0xA8, +0xC4, +0xE0 and +0xFC of the recipe's tints, 0x1C each): 6 to 9. (DAOLib dev/CHARGEN.md says three, 6 to 8;
 /// the code writes four.)
@@ -951,6 +987,73 @@ pub fn slider_base_of(name: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tattoo list of plain entries whose components are 10, 11, 12, ... by place.
+    fn intensity_list(n: usize) -> Vec<TattooEntry> {
+        (0..n)
+            .map(|i| TattooEntry {
+                mask: format!("M{i}"),
+                component: 10 + i as i32,
+            })
+            .collect()
+    }
+
+    /// 0x00803CC2: a Tattoo value below the threshold writes nothing.
+    #[test]
+    fn set_tattoo_intensity_below_the_threshold_writes_nothing() {
+        let list = intensity_list(3);
+        assert_eq!(set_tattoo_intensity(0.0, &list), None);
+        assert_eq!(set_tattoo_intensity(TATTOO_WORN_THRESHOLD / 2.0, &list), None);
+        assert_eq!(set_tattoo_intensity(-1.0, &list), None);
+    }
+
+    /// 0x00803CBF: TEST AH,0x41 lets an equal value through.
+    #[test]
+    fn set_tattoo_intensity_at_the_threshold_is_worn() {
+        let list = intensity_list(3);
+        assert_eq!(set_tattoo_intensity(TATTOO_WORN_THRESHOLD, &list), Some(10));
+    }
+
+    /// 0x00803CD0, 0x00803CE1: an empty list writes nothing.
+    #[test]
+    fn set_tattoo_intensity_with_an_empty_list_writes_nothing() {
+        assert_eq!(set_tattoo_intensity(1.0, &[]), None);
+        assert_eq!(set_tattoo_intensity(5.0, &[]), None);
+    }
+
+    /// 0x00803D34: the intensity goes to the entry's component.
+    #[test]
+    fn set_tattoo_intensity_takes_the_entrys_component() {
+        let list = intensity_list(4);
+        assert_eq!(set_tattoo_intensity(1.0, &list), Some(11));
+        assert_eq!(set_tattoo_intensity(3.0, &list), Some(13));
+    }
+
+    /// 0x00803CFC: the place is truncated, not rounded.
+    #[test]
+    fn set_tattoo_intensity_truncates_the_place() {
+        let list = intensity_list(4);
+        assert_eq!(set_tattoo_intensity(2.9, &list), Some(12));
+        assert_eq!(set_tattoo_intensity(0.6, &list), Some(10));
+    }
+
+    /// 0x00803D26: a place at or past the end takes the default entry's component.
+    #[test]
+    fn set_tattoo_intensity_past_the_end_takes_the_default_component() {
+        let list = intensity_list(3);
+        assert_eq!(set_tattoo_intensity(3.0, &list), Some(TATTOO_DEFAULT_COMPONENT));
+        assert_eq!(set_tattoo_intensity(100.0, &list), Some(TATTOO_DEFAULT_COMPONENT));
+    }
+
+    /// 0x00803CBF, 0x00803D0B: NaN goes on and its integer indefinite is entry 0.
+    #[test]
+    fn set_tattoo_intensity_nan_is_entry_zero() {
+        let list = intensity_list(3);
+        assert_eq!(set_tattoo_intensity(f32::NAN, &list), Some(10));
+        // A value past the 64-bit integers is the indefinite too, and 2^32's low dword is 0.
+        assert_eq!(set_tattoo_intensity(1e20, &list), Some(10));
+        assert_eq!(set_tattoo_intensity(4_294_967_296.0, &list), Some(10));
+    }
 
     /// `BuildMorphRecipe` 0x00809980 (0x00809C1E): only a target holding more than 0.001 either way is taken out by a beard.
     #[test]
