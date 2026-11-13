@@ -21,6 +21,20 @@ const MOST_PARTICLES: usize = 256;
 /// A ribbon holds at most 255 particles: a ring of 256 whose spawn is dropped when full.
 const MOST_LINKED: usize = 255;
 
+/// The radius a physics particle's sphere is given by its emitter's fill (`SetActorRadius` 0x00553FB0, called at 0x00551908
+/// by `FillQuadsStandardVertex` 0x00551450): the larger of its two half-extents, the age map's scales at its share of life
+/// times the live scale X and Y and its size, with the object's scale once (the fill's corners take it twice). The next
+/// step's sweep uses it, so it is read here at the age the fill saw.
+pub(crate) fn set_actor_radius(
+    age_map: &[daolib_sys::AgeKey],
+    live: &crate::render::vfx::emitter::Live,
+    p: &Particle,
+    scale: f32,
+) -> f32 {
+    let (_, sa, sb) = evaluate_age_map(age_map, life_share(p));
+    (sa.abs() * live.scale_x.abs()).max(sb.abs() * live.scale_y.abs()) * p.size.abs() * scale
+}
+
 /// One step of an emitter (`Sprite<SpriteParticle>`'s update, 0x00552CF0, which the ribbon shares):
 /// its particles carried with its inheritance frame, moved, aged and killed (0x005528E0,
 /// 0x0057BF30; a ribbon's 0x00584C20), then the step's births (0x0053EC80; 0x00552AF0, a
@@ -97,8 +111,7 @@ pub(crate) fn step_emitter(
                 let world = live.world_acceleration + Vec3::new(0.0, 0.0, -PARTICLE_GRAVITY * gravity);
                 let v = p.body + world * h;
                 let to = p.position + v * h;
-                let (_, sa, sb) = evaluate_age_map(&emitter.age_map, life_share(p));
-                let radius = (sa.abs() * live.scale_x.abs()).max(sb.abs() * live.scale_y.abs()) * p.size.abs() * scale;
+                let radius = set_actor_radius(&emitter.age_map, &live, p, scale);
                 // 0.1 at its creation (0x00554080), its fill's after.
                 let radius = if p.age <= h { 0.1 } else { radius.max(1e-3) };
                 if emitter.can_particles_splat
@@ -341,6 +354,39 @@ pub(crate) fn step_emitter(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FillQuadsStandardVertex 0x00551450, SetActorRadius at 0x00551908: the sphere's radius is the larger half-extent
+    /// with the object's scale once, though the quad's corners take it twice.
+    #[test]
+    fn fill_quads_standard_vertex_gives_the_sphere_the_larger_half_extent() {
+        let emitter = Emitter {
+            is_physics_emitter: true,
+            age_map_scale_x_multiplier: 1.0,
+            age_map_scale_y_multiplier: 1.0,
+            age_map: vec![daolib_sys::AgeKey {
+                life_elapsed: 0.0,
+                scale_x: 2.0,
+                scale_y: 3.0,
+                colour: [1.0; 4],
+            }],
+            ..Emitter::default()
+        };
+        let live = crate::render::vfx::emitter::Live::of(&emitter);
+        let p = Particle {
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            body: Vec3::ZERO,
+            age: 0.5,
+            inv_life: 1.0,
+            size: 0.5,
+            spin: 0.0,
+            angle: 0.0,
+            frame: 0.0,
+            axes: (Vec3::X, Vec3::Y),
+        };
+        // max(2, 3) x 0.5 x 2: the scale once, not 3 x 0.5 x 4.
+        assert_eq!(set_actor_radius(&emitter.age_map, &live, &p, 2.0), 3.0);
+    }
 
     #[test]
     fn a_ribbons_death_takes_every_older_joint() {

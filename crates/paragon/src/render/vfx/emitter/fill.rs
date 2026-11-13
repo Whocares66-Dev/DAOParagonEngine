@@ -347,6 +347,166 @@ fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, eye: &Eye, emitter_at: Vec3
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::vfx::emitter::Live;
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{PrimitiveTopology, VertexAttributeValues};
+
+    /// A physics emitter flat to its birth axes (A along x, B along y) with one age key: `colour`, scales A and B.
+    fn physics_emitter(colour: [f32; 4], sa: f32, sb: f32) -> Emitter {
+        Emitter {
+            is_physics_emitter: true,
+            orientation_behavior: 1,
+            age_map_colour_multiplier: [1.0; 4],
+            age_map_scale_x_multiplier: 1.0,
+            age_map_scale_y_multiplier: 1.0,
+            age_map: vec![daolib_sys::AgeKey {
+                life_elapsed: 0.0,
+                scale_x: sa,
+                scale_y: sb,
+                colour,
+            }],
+            ..Emitter::default()
+        }
+    }
+
+    fn particle(at: Vec3, size: f32, frame: f32) -> Particle {
+        Particle {
+            position: at,
+            velocity: Vec3::ZERO,
+            body: Vec3::ZERO,
+            age: 0.5,
+            inv_life: 1.0,
+            size,
+            spin: 0.0,
+            angle: 0.0,
+            frame,
+            axes: (Vec3::X, Vec3::Y),
+        }
+    }
+
+    fn eye() -> Eye {
+        Eye {
+            at: Vec3::new(0.0, 0.0, 10.0),
+            forward: Vec3::NEG_Z,
+            up: Vec3::Y,
+            right: Vec3::X,
+        }
+    }
+
+    /// What the fill wrote: positions, uvs, frames (TEXCOORD0.zw) and colours, by vertex; None where it filled nothing.
+    struct Filled {
+        positions: Vec<[f32; 3]>,
+        uvs: Vec<[f32; 2]>,
+        frames: Vec<[f32; 2]>,
+        colours: Vec<[f32; 4]>,
+    }
+
+    fn fill_of(emitter: &Emitter, particles: Vec<Particle>, scale: f32, opacity: f32) -> Option<Filled> {
+        let mut meshes = Assets::<Mesh>::default();
+        let mut sim = EmitterSim::bare(emitter);
+        sim.live = Live::of(emitter);
+        sim.mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
+        sim.particles = particles;
+        let mut budget = QuadBudget::default();
+        fill(
+            &sim,
+            emitter,
+            &eye(),
+            Vec3::ZERO,
+            scale,
+            opacity,
+            false,
+            &mut budget,
+            &mut meshes,
+        )?;
+        let mesh = meshes.get(&sim.mesh).unwrap();
+        let read3 = |id| match mesh.attribute(id) {
+            Some(VertexAttributeValues::Float32x3(v)) => v.clone(),
+            _ => panic!("no positions"),
+        };
+        let read2 = |id| match mesh.attribute(id) {
+            Some(VertexAttributeValues::Float32x2(v)) => v.clone(),
+            _ => panic!("no pairs"),
+        };
+        let colours = match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
+            Some(VertexAttributeValues::Float32x4(v)) => v.clone(),
+            _ => panic!("no colours"),
+        };
+        Some(Filled {
+            positions: read3(Mesh::ATTRIBUTE_POSITION),
+            uvs: read2(Mesh::ATTRIBUTE_UV_0),
+            frames: read2(ATTRIBUTE_VFX_FRAME),
+            colours,
+        })
+    }
+
+    /// FillQuadsStandardVertex 0x00551450: no particles (GetParticleCount 0, 0x0055146F), nothing filled.
+    #[test]
+    fn fill_quads_standard_vertex_fills_nothing_without_particles() {
+        let emitter = physics_emitter([1.0; 4], 1.0, 1.0);
+        assert!(fill_of(&emitter, Vec::new(), 1.0, 1.0).is_none());
+    }
+
+    /// FillQuadsStandardVertex 0x00551450, 0x00551623-0x00551658: the life share is 0 for an inverse life of -1, 1 for a
+    /// negative age or a share past 1, else age x inverse life.
+    #[test]
+    fn fill_quads_standard_vertex_takes_the_life_share() {
+        let with = |age: f32, inv_life: f32| Particle {
+            age,
+            inv_life,
+            ..particle(Vec3::ZERO, 1.0, 0.0)
+        };
+        assert_eq!(life_share(&with(5.0, -1.0)), 0.0);
+        assert_eq!(life_share(&with(-0.5, 1.0)), 1.0);
+        assert_eq!(life_share(&with(3.0, 0.5)), 1.0);
+        assert_eq!(life_share(&with(0.25, 2.0)), 0.5);
+    }
+
+    /// FillQuadsStandardVertex 0x00551450: the age map's colour times the live multiplier, its alpha times the opacity
+    /// (0x005516AB), clamped to 0..1 (Saturate 0x0053DD70).
+    #[test]
+    fn fill_quads_standard_vertex_colours_by_the_age_map_and_opacity() {
+        let mut emitter = physics_emitter([0.5, 4.0, 1.0, 0.5], 1.0, 1.0);
+        emitter.age_map_colour_multiplier = [2.0, 0.5, 0.25, 1.0];
+        let filled = fill_of(&emitter, vec![particle(Vec3::ZERO, 1.0, 0.0)], 1.0, 0.5).unwrap();
+        for c in filled.colours {
+            assert_eq!(c, [1.0, 1.0, 0.25, 0.25]);
+        }
+    }
+
+    /// FillQuadsStandardVertex 0x00551450, 0x00551711-0x0055177E: a half-extent is the age map's scale times the live
+    /// scale and the size, then the object's scale twice; corners P -/+ A -/+ B with uvs (0,0), (0,1), (1,1), (1,0)
+    /// (0x005517CB-0x005518A7).
+    #[test]
+    fn fill_quads_standard_vertex_corners_take_the_scale_twice() {
+        let emitter = physics_emitter([1.0; 4], 2.0, 3.0);
+        let at = Vec3::new(10.0, 0.0, 0.0);
+        let filled = fill_of(&emitter, vec![particle(at, 0.5, 0.0)], 2.0, 1.0).unwrap();
+        // A = 2 x 0.5 x 4 along x, B = 3 x 0.5 x 4 along y.
+        assert_eq!(
+            filled.positions,
+            [[6.0, -6.0, 0.0], [14.0, -6.0, 0.0], [14.0, 6.0, 0.0], [6.0, 6.0, 0.0]]
+        );
+        assert_eq!(filled.uvs, [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]]);
+    }
+
+    /// FillQuadsStandardVertex 0x00551450: TEXCOORD0.z is the frame (+0x30, 0x005517B9) and .w the landed byte (+0x75,
+    /// 0x00551600), 0 for a particle not landed; a landed one is removed before the fill (0x00552491).
+    #[test]
+    fn fill_quads_standard_vertex_writes_the_frame_and_the_landed_byte() {
+        let emitter = physics_emitter([1.0; 4], 1.0, 1.0);
+        let filled = fill_of(&emitter, vec![particle(Vec3::ZERO, 1.0, 3.0)], 1.0, 1.0).unwrap();
+        assert_eq!(filled.frames, [[3.0, 0.0]; 4]);
+    }
+
+    /// FillQuadsStandardVertex 0x00551450: a pool that refuses the quads (Allocate 0x00562570 null, 0x00551504) draws
+    /// nothing this frame.
+    #[test]
+    fn fill_quads_standard_vertex_draws_nothing_when_the_pool_refuses() {
+        let emitter = physics_emitter([1.0; 4], 1.0, 1.0);
+        let many = vec![particle(Vec3::ZERO, 1.0, 0.0); MOST_QUADS_A_DRAW as usize + 1];
+        assert!(fill_of(&emitter, many, 1.0, 1.0).is_none());
+    }
 
     #[test]
     fn the_sort_centre_is_the_middle_of_the_quads() {
