@@ -5732,6 +5732,45 @@ mod tests {
         assert!(!tree.0.lock().unwrap().drag.active);
     }
 
+    /// `RegisterHandler_StopDraggingMessage` 0x0060FA30: `StopDraggingMessage` is registered to
+    /// `HandleMessage_StopDraggingMessage` 0x0060F5E0 (stored at 0x0060FA4F, registered at 0x0060FAB5), so the message is
+    /// handled and the external drag ends: `GUI.Dragging` cleared and the host asked to end it.
+    #[test]
+    fn register_handler_stop_dragging_message_0x0060fa30_routes_the_message_to_its_handler() {
+        let tree = SharedTree::default();
+        tree.0.lock().unwrap().drag.active = true;
+        assert!(drag_message("GUI.StopDragging", &tree));
+        let drag = tree.0.lock().unwrap().drag.clone();
+        assert!(!drag.active, "GUI.Dragging cleared");
+        assert!(drag.ending, "the host asked to end");
+        assert!(!drag.beginning);
+    }
+
+    /// 0x0060FA30 registers the handler for `StopDraggingMessage` alone: another message does not end a drag in progress.
+    #[test]
+    fn register_handler_stop_dragging_message_0x0060fa30_routes_no_other_message() {
+        let tree = SharedTree::default();
+        tree.0.lock().unwrap().drag.active = true;
+        assert!(!drag_message("GUI.StopDraggingX", &tree));
+        assert!(!drag_message("GUI.SetCursor hand2", &tree));
+        let drag = tree.0.lock().unwrap().drag.clone();
+        assert!(drag.active, "the drag still runs");
+        assert!(!drag.ending);
+    }
+
+    /// The two registrations (0x0060F9A0, 0x0060FA30) go to separate handlers: a drag started and then stopped before the
+    /// host's turn is left ended, not still beginning.
+    #[test]
+    fn register_handler_stop_dragging_message_0x0060fa30_ends_a_drag_the_start_handler_began() {
+        let tree = SharedTree::default();
+        assert!(drag_message("GUI.StartDragging 1 2", &tree));
+        assert!(drag_message("GUI.StopDragging", &tree));
+        let drag = tree.0.lock().unwrap().drag.clone();
+        assert!(!drag.active);
+        assert!(drag.ending);
+        assert!(!drag.beginning, "the begin is withdrawn");
+    }
+
     /// `CCCreatureStats::SetRacialType` (0x00719EB0): the race's `Name` string id gives `RaceName` its text (empty where the
     /// talk table has none); a race with no row or cell gives the text "Failed race name lookup!".
     #[test]
