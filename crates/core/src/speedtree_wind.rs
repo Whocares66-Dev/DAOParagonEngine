@@ -549,8 +549,8 @@ impl Wind {
     /// at 0x0052D0A7) into a qword whose low dword is the index (0x0052D0B4). So a fraction of 0 to 1 picks every
     /// instance alike, 1 itself the last. A product a qword cannot hold (or a NaN) is the integer indefinite, low dword
     /// 0: the first instance. The instance is `GetWindInstance` 0x00A566C0's (the vtable's +0x8): none past the count
-    /// (0x00A566CA, the array's default, a null pointer), so a negative product picks none. The position the exe passes
-    /// is not read.
+    /// (0x00A566CA, the array's default, a null pointer), so a negative product picks none. Of its two arguments the exe
+    /// reads the fraction alone ([ESP+0x14] at 0x0052D07A), so the pick takes the fraction and the world's wind.
     pub fn get_wind_by_fraction(winds: Option<&[Self]>, fraction: f32) -> Option<&Self> {
         let winds = winds?;
         let count = winds.len() as u32;
@@ -2926,8 +2926,8 @@ mod tests {
         assert_eq!(before, after);
     }
 
-    /// The pick does not hang on where the proxy is: `GetWindByFraction` does not read the position `UpdateWind`
-    /// passes (0x0052D0ED).
+    /// The pick hangs on the proxy's fraction alone: `GetWindByFraction` reads the fraction `UpdateWind` passes
+    /// (0x0052D0E3, its [ESP+0x14] at 0x0052D07A) and the world's wind, so proxies far apart with one fraction pick alike.
     #[test]
     fn update_wind_proxies_0x005324e0_the_position_does_not_pick() {
         let winds = Wind::create(5);
