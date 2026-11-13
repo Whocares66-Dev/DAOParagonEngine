@@ -885,4 +885,154 @@ mod tests {
         assert_eq!(region.reverb.as_deref(), Some("hall"));
         assert_eq!(area.sound_objects.len(), 2, "no sound was made or lost by the change");
     }
+
+    /// The one sound object `s` of an area, as a `.das` written over a blank and read again holds it (the SND1 struct the
+    /// writer 0x007C2970 fills).
+    fn sound_back(s: daolib_sys::save::SavedSound) -> daolib_sys::save::SavedSound {
+        let mut save = hero_save();
+        save.areas.push(SavedArea {
+            tag: "tst200ar_sound".into(),
+            id: 9,
+            sounds: 1,
+            sound_objects: vec![s],
+            ..Default::default()
+        });
+        let blank = daolib_sys::save::blank().expect("core makes a blank");
+        let written = save.write_original(&blank).expect("written");
+        let back = Save::parse(&written.bytes).expect("reads");
+        let mut area = back.area("tst200ar_sound").expect("the area");
+        assert_eq!(area.sound_objects.len(), 1);
+        area.sound_objects.remove(0)
+    }
+
+    /// 0x007C2970 writes the object's own fields first (CCObject::SaveToStruct 0x00697EE0): its id is kept.
+    #[test]
+    fn save_to_struct_writes_the_objects_id() {
+        let s = daolib_sys::save::SavedSound {
+            id: 0x1234,
+            ..sound("amb", true)
+        };
+        assert_eq!(sound_back(s).id, 0x1234);
+    }
+
+    /// 0x4204 (SoundTag) is the object's tag as it stands.
+    #[test]
+    fn save_to_struct_writes_the_tag() {
+        assert_eq!(sound_back(sound("amb_cave_drip", true)).tag, "amb_cave_drip");
+    }
+
+    /// 0x4205 is the Active byte as an int, 1 or 0: both survive.
+    #[test]
+    fn save_to_struct_writes_the_active_flag_either_way() {
+        assert!(sound_back(sound("amb", true)).active);
+        assert!(!sound_back(sound("amb", false)).active);
+    }
+
+    /// 0x4206 (SoundName) is the event's path.
+    #[test]
+    fn save_to_struct_writes_the_event_path() {
+        let s = daolib_sys::save::SavedSound {
+            event: "global_amb/wind/gust".into(),
+            ..sound("amb", true)
+        };
+        assert_eq!(sound_back(s).event, "global_amb/wind/gust");
+    }
+
+    /// 0x4207-0x4209 are the position's x, y and z, each its own.
+    #[test]
+    fn save_to_struct_writes_the_position() {
+        let s = daolib_sys::save::SavedSound {
+            position: [10.5, -20.25, 3.75],
+            ..sound("amb", true)
+        };
+        assert_eq!(sound_back(s).position, [10.5, -20.25, 3.75]);
+    }
+
+    /// 0x420A-0x420C are the orientation's x, y and z, each its own.
+    #[test]
+    fn save_to_struct_writes_the_orientation_xyz() {
+        let s = daolib_sys::save::SavedSound {
+            orientation: [0.25, 0.5, 0.75, 1.0],
+            ..sound("amb", true)
+        };
+        let o = sound_back(s).orientation;
+        assert_eq!([o[0], o[1], o[2]], [0.25, 0.5, 0.75]);
+    }
+
+    /// 0x420D, the orientation's w, is written as 1.0 whatever the object holds (FLD1 at 0x007C2A32).
+    #[test]
+    fn save_to_struct_writes_the_orientations_w_as_one() {
+        let s = daolib_sys::save::SavedSound {
+            orientation: [0.0, 0.0, 0.6, 0.8],
+            ..sound("amb", true)
+        };
+        assert_eq!(sound_back(s).orientation, [0.0, 0.0, 0.6, 1.0]);
+    }
+
+    /// 0x420E and 0x420F are the volume and the pitch.
+    #[test]
+    fn save_to_struct_writes_volume_and_pitch() {
+        let s = daolib_sys::save::SavedSound {
+            volume: -6.5,
+            pitch: 1.25,
+            ..sound("amb", true)
+        };
+        let back = sound_back(s);
+        assert_eq!((back.volume, back.pitch), (-6.5, 1.25));
+    }
+
+    /// 0x4210 and 0x4211 are the fade-in and fade-out in ms, as ints.
+    #[test]
+    fn save_to_struct_writes_the_fades() {
+        let s = daolib_sys::save::SavedSound {
+            fade_in_ms: 250,
+            fade_out_ms: 1500,
+            ..sound("amb", true)
+        };
+        let back = sound_back(s);
+        assert_eq!((back.fade_in_ms, back.fade_out_ms), (250, 1500));
+    }
+
+    /// 0x4212-0x4215 are the max distance multiplier and the cone's inside, outside and volume, each its own.
+    #[test]
+    fn save_to_struct_writes_the_distance_and_cone() {
+        let s = daolib_sys::save::SavedSound {
+            max_distance_mult: 1.5,
+            cone_inside: 90.0,
+            cone_outside: 180.0,
+            cone_volume: 0.25,
+            ..sound("amb", true)
+        };
+        let back = sound_back(s);
+        assert_eq!(
+            (
+                back.max_distance_mult,
+                back.cone_inside,
+                back.cone_outside,
+                back.cone_volume
+            ),
+            (1.5, 90.0, 180.0, 0.25)
+        );
+    }
+
+    /// 0x4216 is the priority.
+    #[test]
+    fn save_to_struct_writes_the_priority() {
+        let s = daolib_sys::save::SavedSound {
+            priority: 77,
+            ..sound("amb", true)
+        };
+        assert_eq!(sound_back(s).priority, 77);
+    }
+
+    /// 0x4217 is the Occludable byte as an int, 1 or 0: both survive.
+    #[test]
+    fn save_to_struct_writes_occludable_either_way() {
+        let on = daolib_sys::save::SavedSound {
+            occludable: true,
+            ..sound("amb", true)
+        };
+        assert!(sound_back(on).occludable);
+        assert!(!sound_back(sound("amb", true)).occludable);
+    }
 }
