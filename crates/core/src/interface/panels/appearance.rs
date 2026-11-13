@@ -677,8 +677,147 @@ mod tests {
         // A race or background with nothing of its own takes the config's, four components each.
         assert_eq!(tattoo_list(1, 4, &config).len(), 1 + 8);
         assert_eq!(tattoo_list(0, 0, &[]).len(), 1);
+    }
+
+    /// A Dalish elf and a dwarf commoner wear their mark as the preset loads (0x00809F50); no one else does.
+    #[test]
+    fn default_tattoo_is_the_dalish_elf_and_the_dwarf_commoner() {
         assert!(default_tattoo(2, 1) && default_tattoo(1, 2));
         assert!(!default_tattoo(2, 2) && !default_tattoo(3, 1));
+    }
+
+    /// A list's (mask, component) pairs.
+    fn pairs(list: &[TattooEntry]) -> Vec<(&str, i32)> {
+        list.iter().map(|e| (e.mask.as_str(), e.component)).collect()
+    }
+
+    /// `mask` with components 0 to 3.
+    fn four(mask: &str) -> Vec<(&str, i32)> {
+        (0..4).map(|c| (mask, c)).collect()
+    }
+
+    /// The elf's marks: ED1 2, 3, 0, 1, then ED2 to ED4 0 to 3 (0x00804601).
+    fn elf_marks() -> Vec<(&'static str, i32)> {
+        let mut v: Vec<(&str, i32)> = [2, 3, 0, 1].iter().map(|&c| ("UH_TAT_ED1_0T", c)).collect();
+        for m in ["UH_TAT_ED2_0T", "UH_TAT_ED3_0T", "UH_TAT_ED4_0T"] {
+            v.extend(four(m));
+        }
+        v
+    }
+
+    /// The human's marks: H01 then H02, 0 to 3 (0x00804445).
+    fn human_marks() -> Vec<(&'static str, i32)> {
+        [four("UH_PCT_H01_0T"), four("UH_PCT_H02_0T")].concat()
+    }
+
+    fn config_ab() -> Vec<String> {
+        vec!["a".to_owned(), "b".to_owned()]
+    }
+
+    /// 0x00804390 rebuilds the list from none (0x008043C2, 0x008043E4): whatever the hero, entry 0 is the empty mask,
+    /// component 0, and only one such leads.
+    #[test]
+    fn build_tattoo_list_starts_with_none() {
+        for (race, background) in [(3, 5), (2, 1), (2, 6), (1, 2), (1, 4), (0, 0)] {
+            let list = tattoo_list(race, background, &config_ab());
+            assert_eq!(pairs(&list[..1]), [("", 0)], "race {race} background {background}");
+            assert_ne!(pairs(&list[1..2]), [("", 0)], "race {race} background {background}");
+        }
+    }
+
+    /// 0x00804445: a human takes H01 then H02, each 0 to 3, and nothing else, whatever the background.
+    #[test]
+    fn build_tattoo_list_gives_a_human_the_two_human_marks() {
+        let want = [vec![("", 0)], human_marks()].concat();
+        for background in [1, 2, 5, 6] {
+            assert_eq!(
+                pairs(&tattoo_list(3, background, &config_ab())),
+                want,
+                "background {background}"
+            );
+        }
+    }
+
+    /// 0x0080443A: a Dalish elf (background 1) takes the elf's marks alone, ED1 in the order 2, 3, 0, 1.
+    #[test]
+    fn build_tattoo_list_gives_a_dalish_elf_the_elf_marks_alone() {
+        let want = [vec![("", 0)], elf_marks()].concat();
+        assert_eq!(pairs(&tattoo_list(2, 1, &config_ab())), want);
+    }
+
+    /// 0x008045E5: an elf of background 6 takes the human's marks, then the elf's.
+    #[test]
+    fn build_tattoo_list_gives_an_elf_of_background_six_both() {
+        let want = [vec![("", 0)], human_marks(), elf_marks()].concat();
+        assert_eq!(pairs(&tattoo_list(2, 6, &config_ab())), want);
+    }
+
+    /// 0x008045F8: an elf of any background but 1 and 6 takes the human's marks only.
+    #[test]
+    fn build_tattoo_list_gives_another_elf_the_human_marks() {
+        let want = [vec![("", 0)], human_marks()].concat();
+        for background in [0, 2, 3, 4, 5, 7] {
+            assert_eq!(
+                pairs(&tattoo_list(2, background, &config_ab())),
+                want,
+                "background {background}"
+            );
+        }
+    }
+
+    /// 0x0080494E: a dwarf of background 5 (noble) takes DN1, 0 to 3.
+    #[test]
+    fn build_tattoo_list_gives_a_dwarf_noble_dn1() {
+        let want = [vec![("", 0)], four("UH_PCT_DN1_0T")].concat();
+        assert_eq!(pairs(&tattoo_list(1, 5, &config_ab())), want);
+    }
+
+    /// 0x00804A34: a dwarf of background 2 takes PMT_001 at component 3 alone, then DC1 0 to 3; of background 6, DN1 first.
+    #[test]
+    fn build_tattoo_list_gives_a_dwarf_commoner_pmt_then_dc1() {
+        let commoner = [vec![("", 0), ("UH_PMT_001_0T", 3)], four("UH_PCT_DC1_0T")].concat();
+        assert_eq!(pairs(&tattoo_list(1, 2, &config_ab())), commoner);
+        let six = [
+            vec![("", 0)],
+            four("UH_PCT_DN1_0T"),
+            vec![("UH_PMT_001_0T", 3)],
+            four("UH_PCT_DC1_0T"),
+        ]
+        .concat();
+        assert_eq!(pairs(&tattoo_list(1, 6, &config_ab())), six);
+    }
+
+    /// 0x00804B48: only a list holding none alone takes the config's names, each in order with 0 to 3: a dwarf of another
+    /// background and an unknown race do, a race with marks of its own never does.
+    #[test]
+    fn build_tattoo_list_takes_the_config_only_when_nothing_else() {
+        let want = [vec![("", 0)], four("a"), four("b")].concat();
+        for (race, background) in [(1, 1), (1, 3), (1, 4), (0, 0), (4, 1), (-1, 6)] {
+            assert_eq!(
+                pairs(&tattoo_list(race, background, &config_ab())),
+                want,
+                "race {race} background {background}"
+            );
+        }
+        for (race, background) in [(3, 1), (2, 1), (2, 3), (1, 2), (1, 5)] {
+            let list = tattoo_list(race, background, &config_ab());
+            assert!(
+                list.iter().all(|e| e.mask != "a" && e.mask != "b"),
+                "race {race} background {background}"
+            );
+        }
+    }
+
+    /// 0x00804B48 over Load's (0x00802290) empty tattoos list, which holds one empty name: the fallback adds four empty
+    /// masks, 0 to 3, five entries in all; a config list truly empty adds none.
+    #[test]
+    fn build_tattoo_list_with_no_config_tattoos_takes_the_one_empty_name() {
+        let loaded = vec![String::new()];
+        assert_eq!(
+            pairs(&tattoo_list(1, 4, &loaded)),
+            [("", 0), ("", 0), ("", 1), ("", 2), ("", 3)]
+        );
+        assert_eq!(pairs(&tattoo_list(1, 4, &[])), [("", 0)]);
     }
 
     /// A tattoo entry holds its own copy of the mask it is built with (0x007FEC70: wstring_copy into +0x00, 0x007FECB3):
